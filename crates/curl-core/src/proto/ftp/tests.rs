@@ -307,9 +307,7 @@ fn the_data_connection_s_filters_name_its_socket() {
     said_in_order(
         &said,
         &[
-            "[SETUP-1] added\n",
             "created DNS filter for 127.0.0.1:8022, transport=3\n",
-            "[DNS-1] added\n",
             "Connecting to 127.0.0.1 port 8022\n",
             "cf_dns_start host 127.0.0.1:8022\n",
             "[DNS] cache lookup 127.0.0.1:8022",
@@ -1120,7 +1118,7 @@ fn data_setup_said(said: &str) -> Vec<String> {
     const SAYS: [&str; 8] = [
         "[SETUP-1] connect [CHAIN-1]",
         "[DNS-1] Curl_conn_connect",
-        "[SETUP-1] added",
+        "[SETUP-1] added SSL filter",
         "connected [CHAIN-1]",
         "reduced to [CHAIN-1]",
         "failed to connect",
@@ -1183,9 +1181,8 @@ fn a_protected_data_connection_says_each_call_of_its_handshake() {
     let waits = "[DNS-1] Curl_conn_connect(block=0) -> 0, done=0";
     // Dialed, then its TLS added as the call that connected it ends.
     assert_eq!(
-        lines[..8],
+        lines[..7],
         [
-            "[SETUP-1] added",
             "[SETUP-1] connect [CHAIN-1][!DNS][!SETUP]",
             "[SETUP-1] connect [CHAIN-1][!DNS][!SETUP][!HAPPY-EYEBALLS]",
             waits,
@@ -1197,7 +1194,7 @@ fn a_protected_data_connection_says_each_call_of_its_handshake() {
         "{said}"
     );
     // Each call while the handshake waits says the chain it enters, once.
-    let (middle, end) = lines[8..].split_at(lines.len() - 8 - 6);
+    let (middle, end) = lines[7..].split_at(lines.len() - 7 - 6);
     assert!(middle.len() >= 4, "{said}");
     for pair in middle.chunks(2) {
         assert_eq!(pair, [tls_chain, waits], "{said}");
@@ -2374,7 +2371,6 @@ fn an_active_download_accepts_the_server_s_connection() {
     said_in_order(
         &said,
         &[
-            "[TCP-ACCEPT-1] added\n",
             "[TCP-ACCEPT-1] set filter for listen socket fd=",
             "[TCP-ACCEPT-1] Checking for incoming on fd=",
             "[TCP-ACCEPT-1] socket_check -> 1\n",

@@ -47,10 +47,7 @@ pub(crate) enum Shaken {
 /// let go of what they hold (`Curl_conn_cf_discard_all`).
 pub(crate) fn chain_set_up<H: Host>(cx: &mut StepCx<'_, H>, route: &NetRoute) {
     names::filters_done(cx, Some(ConnRank::Second));
-    cx.as_second(|cx| {
-        trace::of(cx, Component::Setup, format_args!("added"));
-        names::chain_set_up(cx, route, false, false);
-    });
+    cx.as_second(|cx| names::chain_set_up(cx, route, false, false));
 }
 
 /// A call of the chain's connect (`Curl_conn_connect`) reaches the name's

@@ -116,7 +116,6 @@ fn a_unix_socket_is_connected_in_place_of_the_host() {
         setup_lines(&ran),
         lines(
             "[DNS] [A+AAAA] created DNS filter for /tmp/t.sock:0, transport=6
-            [DNS] added
             [DNS] [A+AAAA] cf_dns_start unix-domain-socket /tmp/t.sock:0
             [DNS] resolved unix:///tmp/t.sock
             [HAPPY-EYEBALLS] init ip ballers for transport 6
@@ -220,11 +219,11 @@ fn an_abstract_name_shows_as_nothing() {
     assert_eq!(ran.result, Ok(()));
     let lines = setup_lines(&ran);
     assert_eq!(
-        lines[7],
+        lines[6],
         "[DNS] get 0th result for t-abs:0, family=1, dns=1"
     );
-    assert_eq!(lines[3], "[DNS] resolved unix://t-abs");
-    assert_eq!(lines[10], "  Trying :0...");
+    assert_eq!(lines[2], "[DNS] resolved unix://t-abs");
+    assert_eq!(lines[9], "  Trying :0...");
     assert_eq!(
         lines[lines.len() - 6..],
         [
@@ -281,7 +280,6 @@ fn a_path_too_long_is_not_resolved() {
         setup_lines(&ran),
         [
             format!("[DNS] [A+AAAA] created DNS filter for {long}:0, transport=6"),
-            "[DNS] added".to_owned(),
             format!("[DNS] [A+AAAA] cf_dns_start unix-domain-socket {long}:0"),
             said,
             format!("Could not resolve: {long}")

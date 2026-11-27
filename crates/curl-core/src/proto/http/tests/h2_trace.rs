@@ -80,8 +80,7 @@ fn a_get_traces_the_filter_s_lines_in_c_s_order() {
     assert_eq!(
         h2_lines(&ran.seen),
         expect(
-            "[HTTP/2] added
-             [HTTP/2] switching connection to HTTP/2
+            "[HTTP/2] switching connection to HTTP/2
              [HTTP/2] [0] created h2 session
              [HTTP/2] [0] -> FRAME[SETTINGS, len=18]
              [HTTP/2] cf_connect() -> 0, 1,

@@ -49,8 +49,7 @@ fn expect(lines: &str) -> Vec<String> {
 /// call, which finds it connected.
 fn raced(to: &str, first: &str) -> String {
     format!(
-        "[SETUP] added
-        [SETUP] connect [CHAIN][!DNS][!SETUP]
+        "[SETUP] connect [CHAIN][!DNS][!SETUP]
         [SETUP] happy eyeballing to {to} {first}
         [SETUP] connect [CHAIN][!DNS][!SETUP][!HAPPY-EYEBALLS]
         [SETUP] connect [CHAIN][!DNS][!SETUP][!HAPPY-EYEBALLS]"
@@ -435,7 +434,6 @@ fn an_https_setup_is_traced_as_c() {
 fn name_lines(ran: &Ran) -> Vec<String> {
     let life = [
         "] created DNS filter for ",
-        "[DNS] added",
         "] cf_dns_start ",
         "[DNS] connected filter chain below",
         "[DNS] removing connected setup filter",
@@ -469,7 +467,6 @@ fn a_socks4_target_s_name_has_a_dns_filter_of_its_own() {
     assert_eq!(ran.result, Ok(()));
     let want = expect(&format!(
         "[DNS] [A+AAAA] created DNS filter for 127.0.0.1:{PORT}, transport=3
-        [DNS] added
         [DNS] [A+AAAA] cf_dns_start host 127.0.0.1:{PORT}
         [DNS] [A] created DNS filter for localhost:8990, transport=3
         [SETUP] added SOCKS filter to localhost:8990

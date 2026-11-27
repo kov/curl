@@ -334,11 +334,6 @@ pub(crate) fn upgrade<H: Host>(
     cx: &mut StepCx<'_, H>,
 ) -> Result<Shake, ErrorKind> {
     let ssl = Component::Ssl;
-    // Its filter goes on top of the chain first (`Curl_conn_cf_add`).
-    let adds = !carrier.over_tls();
-    if adds {
-        trace::of(cx, ssl, format_args!("added"));
-    }
     let shaken = upgrade_resuming(carrier, identity, peer, in_place.via.as_deref(), None, cx);
     let code = trace::Code(shaken.map(|_| ()));
     let done = u8::from(shaken == Ok(Shake::Done));
@@ -529,7 +524,6 @@ pub(crate) fn assert_upgraded_in_place(said: &str, block: u8, next: &str) {
         said.find(line)
             .unwrap_or_else(|| panic!("{line:?} in {said}"))
     };
-    let added = at("[SSL] added\n");
     let shaking = at("[SSL] cf_connect()\n");
     let waiting = said
         .find(&format!(
@@ -548,7 +542,7 @@ pub(crate) fn assert_upgraded_in_place(said: &str, block: u8, next: &str) {
         .map(|(i, _)| i)
         .collect();
     assert_eq!(established.len(), 2, "{said}");
-    assert!(established[0] < added && added < shaking, "{said}");
+    assert!(established[0] < shaking, "{said}");
     assert!(shaking < waiting && waiting < shaken, "{said}");
     assert!(shaken < timed && timed < established[1], "{said}");
     assert!(established[1] < connected && connected < reduced, "{said}");

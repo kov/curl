@@ -603,14 +603,14 @@ C tries before its first poll in PERFORMING, which the engine does not make; a t
 SOCKS handshake's reads and writes, as C reads a proxy's answer to `CONNECT` a byte at a time
 from the socket, where the engine reads what is there.
 
-`SETUP` traces cf-setup.c's lines as the transfer's step meets the points C passes: `added` as
-a new connection's setup starts, `happy eyeballing to origin|proxy H:P` as the race starts,
-`added SOCKS filter to H:P`, `added HTTP proxy tunnel filter` and `added HAPROXY filter` as each
+`SETUP` traces cf-setup.c's lines as the transfer's step meets the points C passes: `happy
+eyeballing to origin|proxy H:P` as the race starts, `added SOCKS filter to H:P`, `added HTTP proxy tunnel filter` and `added HAPROXY filter` as each
 handshake starts, `retrying connect` with the try's number as a 407 redials, and `removing
 connected setup filter` and `destroy` as the connection is up. `HTTP-PROXY` and `HAPROXY`, setup filters too,
 trace their removal and `destroy` with it, and the tunnel's two filters (`HTTP-PROXY`,
 `H1-PROXY`) their `destroy` as a redial discards them. The `DNS` and `HAPPY-EYEBALLS` filters,
-setup filters as well, go with them in the chain's order (`Chain::going`).
+setup filters as well, go with them in the chain's order (`Chain::going`). No filter says it
+was added to a chain, as C's do not since 123c11cbac.
 `HTTP-PROXY` says `CONNECT` (`CONNECT-UDP`) under each `[SETUP] connect` line while the tunnel
 is to be made, and `installing subfilter for HTTP/x` once the proxy's ALPN, or its type, names
 the tunnel's protocol (`http_proxy_cf_connect`). Not traced: the `SOCKS` and `H1-PROXY`
@@ -655,7 +655,7 @@ the reference build's c-ares does; the answer kept, or the no. The queries are n
 version and an address's own family make them; the debug build's `hostip_resolv` line comes with
 the `debug-hooks` feature. C's DNS filters' own lines (`multi/state/names.rs`) are traced where
 they fall: each `created DNS filter for H:P, transport=T` as the chain is set up, the HTTPS
-record's first and `added`, then the addresses' (`added` only when it is the first), and a
+record's first, then the addresses', and a
 SOCKS target resolved here's before its SOCKS filter is added; each `cf_dns_start` as the
 first connect reaches it (a Unix socket's with `resolved unix://P`); one `connected filter
 chain below` each as the chain is up. The queries are named from the IP version alone; the
@@ -663,7 +663,7 @@ transport is the connection's wanted one, 6 for a Unix socket, 5 only where an a
 service switched the origin to HTTP/3 (`AltSvcSaid::SwitchedToH3`), else 3, HTTP/3 asked for
 otherwise being the HTTPS connect filter's choice over a TCP connection. A STARTTLS upgrade
 (IMAP, POP3, SMTP, FTP's `AUTH`) says its connect as C's `Curl_conn_connect` does, under `SSL`:
-`added`, `Curl_conn_connect(block=B) -> R, done=D` (block=1 for FTP's, which waits), and once
+`Curl_conn_connect(block=B) -> R, done=D` (block=1 for FTP's, which waits), and once
 done the `APPCONNECT` time, `Established connection` and the chain `connected`/`reduced to`; a
 failure says `filter returned R` and `failed to connect` with the chain. Each resolve's record
 is said as C's are: `[DNS] [N] shutdown async` as the transfer is done, `[DNS] [N] destroy
@@ -691,7 +691,7 @@ handshake lines (`TLSv1.3 (OUT), TLS handshake, Client hello (1):`) beside the r
 SSL data. `HTTPS-CONNECT`, the filter C puts above SETUP for an `https` origin with ALPN on and
 no forwarding proxy (`multi/state/https.rs`), is rendered in the chain with the DNS filter that
 asks for the origin's HTTPS-RR above the name's (`[CHAIN][!DNS][!DNS][!HTTPS-CONNECT][!SETUP]`, one
-DNS filter for an address) and traces `added` in place of SETUP's, `connect, init`, `HTTPS-RR
+DNS filter for an address) and traces `connect, init`, `HTTPS-RR
 not available`, `1st attempt uses h1 from wanted versions`, its `connect -> R, done=D` at the end
 of each connect call (after `connect, all attempts failed` for a failure, whose chain C names
 truncated at it) and `adjust_pollset -> 0, N socks`. `query ALPN` is traced by the filter a
@@ -1830,7 +1830,7 @@ announced to the socket callback first. A transfer whose receiving is paused is 
   eyeballs race, then SOCKS, then the proxy's TLS, then the HTTP proxy's `CONNECT`, then the
   PROXY line, then the origin's TLS (or its QUIC through a CONNECT-UDP tunnel). Each handshake,
   once made, ends with none under way, and the step goes on to the next within the same call,
-  tracing SETUP's `added` line for it; with none left the connection is open. The PROXY line goes
+  tracing SETUP's `added … filter` line for it; with none left the connection is open. The PROXY line goes
   before the connection is `Open`, so no `Open` connection exists with it unsent, and a transfer
   taken out mid-setup gives back a connection that is not open, which closes.
 - **Handshake drivers.** The machine does only a handshake's I/O; the transfer makes it

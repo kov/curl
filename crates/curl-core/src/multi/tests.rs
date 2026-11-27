@@ -3246,7 +3246,6 @@ fn dns_only(lines: Vec<String>) -> Vec<String> {
 fn filter_life(line: &str) -> bool {
     [
         "] created DNS filter for ",
-        "[DNS] added",
         "] cf_dns_start ",
         "[DNS] resolved unix://",
         "[DNS] connected filter chain below",
@@ -4653,7 +4652,6 @@ fn the_debug_build_fails_ipv6_resolves_when_asked() {
         lines,
         [
             "[DNS] [AAAA] created DNS filter for localhost:1, transport=3\n",
-            "[DNS] added\n",
             "[DNS] [AAAA] cf_dns_start host localhost:1\n",
             "[DNS] [AAAA] hostip_resolv(localhost:1)\n",
             "DEBUG fail ipv6 resolve\n",

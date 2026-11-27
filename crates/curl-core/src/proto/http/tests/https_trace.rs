@@ -86,8 +86,7 @@ fn an_https_setup_to_an_address_asks_for_no_record() {
     );
     // The fake's handshake is answered whole as the connect is seen.
     let want = expect(
-        "[HTTPS-CONNECT] added
-        [HTTPS-CONNECT] connect, init
+        "[HTTPS-CONNECT] connect, init
         [HTTPS-CONNECT] HTTPS-RR not available
         [HTTPS-CONNECT] 1st attempt uses h1 from wanted versions
         [HTTPS-CONNECT] HTTPS-RR not available
@@ -282,8 +281,7 @@ fn an_https_setup_to_a_name_waits_for_its_record_once() {
     ];
     let got = lines(&first, &starts);
     let want = expect(&format!(
-        "[HTTPS-CONNECT] added
-        [DNS] cache lookup localhost:{PORT} queries=HTTPS -> 0 not found
+        "[DNS] cache lookup localhost:{PORT} queries=HTTPS -> 0 not found
         [DNS] cache lookup localhost:{PORT} queries=HTTPS -> 0 not found
         [DNS] cache lookup localhost:{PORT} queries=A -> 0 not found
         [DNS] cached entry for localhost:{PORT} queries=A
@@ -322,8 +320,7 @@ fn an_https_setup_to_a_name_waits_for_its_record_once() {
     assert_eq!(second.result, Ok(()));
     let got = lines(&second, &starts);
     let want = expect(&format!(
-        "[HTTPS-CONNECT] added
-        [DNS] cache lookup localhost:{PORT} queries=HTTPS -> 0 found
+        "[DNS] cache lookup localhost:{PORT} queries=HTTPS -> 0 found
         Hostname localhost was found in DNS cache
         HTTPS-RR localhost:{PORT}: -
         [DNS] cache lookup localhost:{PORT} queries=A -> 0 found
@@ -715,8 +712,7 @@ fn an_https_setup_to_a_name_goes_on_without_a_record_never_answered() {
     assert_eq!(first.result, Ok(()));
     let got = lines(&first, &starts);
     let want = expect(&format!(
-        "[HTTPS-CONNECT] added
-        [DNS] cache lookup localhost:{PORT} queries=HTTPS -> 0 not found
+        "[DNS] cache lookup localhost:{PORT} queries=HTTPS -> 0 not found
         [DNS] cache lookup localhost:{PORT} queries=HTTPS -> 0 not found
         [DNS] cache lookup localhost:{PORT} queries=A -> 0 not found
         [DNS] cached entry for localhost:{PORT} queries=A
@@ -738,8 +734,7 @@ fn an_https_setup_to_a_name_goes_on_without_a_record_never_answered() {
     assert_eq!(second.result, Ok(()));
     let got = lines(&second, &starts);
     let want = expect(&format!(
-        "[HTTPS-CONNECT] added
-        [DNS] cache lookup localhost:{PORT} queries=HTTPS -> 0 not found
+        "[DNS] cache lookup localhost:{PORT} queries=HTTPS -> 0 not found
         [DNS] cache lookup localhost:{PORT} queries=HTTPS -> 0 not found
         [DNS] cache lookup localhost:{PORT} queries=A -> 0 found
         Hostname localhost was found in DNS cache
@@ -773,11 +768,12 @@ fn an_https_setup_without_alpn_has_no_https_connect_filter() {
             .any(|l| l.contains("HTTPS-CONNECT") || l.contains("ALPN_")),
         "{text:?}"
     );
+    // The setup filter heads the chain.
     assert_eq!(
         text.iter()
-            .find(|l| l.ends_with("] added\n"))
+            .find(|l| l.contains(" connect [CHAIN]"))
             .map(String::as_str),
-        Some("[SETUP] added\n")
+        Some("[SETUP] connect [CHAIN][!DNS][!SETUP]\n")
     );
 }
 
@@ -1169,16 +1165,12 @@ fn an_https_setup_to_a_name_has_the_record_s_dns_filter_and_the_addresses() {
     let starts = [
         "[DNS] [HTTPS] c",
         "[DNS] [A] c",
-        "[DNS] added",
         "[DNS] connected",
         "[DNS] removing",
         "[DNS] destroy",
-        "[HTTPS-CONNECT] added",
     ];
     let want = expect(&format!(
-        "[HTTPS-CONNECT] added
-        [DNS] [HTTPS] created DNS filter for localhost:{PORT}, transport=3
-        [DNS] added
+        "[DNS] [HTTPS] created DNS filter for localhost:{PORT}, transport=3
         [DNS] [A] created DNS filter for localhost:{PORT}, transport=3
         [DNS] [HTTPS] cf_dns_start host localhost:{PORT}
         [DNS] [A] cf_dns_start host localhost:{PORT}

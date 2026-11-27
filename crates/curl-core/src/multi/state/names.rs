@@ -32,16 +32,9 @@ fn at(peer: &Peer) -> Text<8> {
     Text::clipped(format_args!(":{}", peer.port())).0
 }
 
-/// A DNS filter for `peer` asking `queries` is made, and `added` at the
-/// chain's end when it is its first (`cf_dns_add`), not put after
-/// another (`cf_dns_insert_after`).
-fn created<H: Host>(
-    cx: &mut StepCx<'_, H>,
-    queries: &str,
-    peer: &Peer,
-    transport: u8,
-    added: bool,
-) {
+/// A DNS filter for `peer` asking `queries` is made (`cf_dns_add`,
+/// `cf_dns_insert_after`).
+fn created<H: Host>(cx: &mut StepCx<'_, H>, queries: &str, peer: &Peer, transport: u8) {
     let head = Text::<48>::clipped(format_args!("[{queries}] created DNS filter for ")).0;
     let tail = Text::<24>::clipped(format_args!(", transport={transport:x}")).0;
     trace::of_with(
@@ -49,9 +42,6 @@ fn created<H: Host>(
         Component::Dns,
         &[head.bytes(), peer.name(), at(peer).bytes(), tail.bytes()],
     );
-    if added {
-        trace::of(cx, Component::DnsFilter, format_args!("added"));
-    }
 }
 
 /// The chain is set up over `route` (`Curl_conn_setup`): the filter
@@ -75,10 +65,10 @@ pub(super) fn chain_set_up<H: Host>(
         3
     };
     if record {
-        created(cx, "HTTPS", route.target(), transport, true);
+        created(cx, "HTTPS", route.target(), transport);
     }
     let queries = queries(route.ip(), cx.rest.ipv6_works);
-    created(cx, queries, first, transport, !record);
+    created(cx, queries, first, transport);
 }
 
 /// The origin's TLS, added where no HTTPS connect filter heads the setup,
@@ -87,7 +77,7 @@ pub(super) fn chain_set_up<H: Host>(
 /// `cf_dns_insert_after`).
 pub(super) fn tls_record_created<H: Host>(cx: &mut StepCx<'_, H>, route: &NetRoute) {
     let transport = if route.destination().is_unix() { 6 } else { 3 };
-    created(cx, "HTTPS", route.target(), transport, false);
+    created(cx, "HTTPS", route.target(), transport);
 }
 
 /// The HTTPS record's filter starts, for the origin (`cf_dns_start`).
@@ -294,7 +284,7 @@ fn said<H: Host>(cx: &mut StepCx<'_, H>, id: ResolveNumber, what: &str) {
 /// (`socks_proxy_cf_insert_after`).
 pub(super) fn target_created<H: Host>(cx: &mut StepCx<'_, H>, target: &Peer, ip: IpVersion) {
     let queries = queries(ip, cx.rest.ipv6_works);
-    created(cx, queries, target, 3, false);
+    created(cx, queries, target, 3);
 }
 
 /// The SOCKS proxy's target's filter starts as the handshake does

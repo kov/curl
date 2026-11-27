@@ -167,7 +167,6 @@ impl DataConn {
     ) -> DataConn {
         cx.as_second(|cx| {
             let accept = Component::TcpAccept;
-            trace::of(cx, accept, format_args!("added"));
             let (fd, ip, port) = listens_at(&sock);
             trace::of(
                 cx,

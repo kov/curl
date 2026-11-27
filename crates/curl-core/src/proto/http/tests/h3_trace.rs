@@ -2512,7 +2512,6 @@ fn a_silent_quic_peer_gives_way_to_tcp_at_the_soft_timeout() {
     assert_eq!(ran.seen.body(), b"hello");
     let want = expect(
         "
-        [HTTPS-CONNECT] added
         [HTTPS-CONNECT] connect, init
         [HTTPS-CONNECT] HTTPS-RR not available
         [HTTPS-CONNECT] 1st attempt uses h3 from wanted versions
@@ -4915,7 +4914,7 @@ fn http3_through_an_http_proxy_goes_over_connect_udp() {
         &[
             "Establishing",
             "CONNECT-UDP",
-            "[SETUP] added",
+            "[SETUP] added ",
             "[SETUP] connect [",
             "[MULTI] [CONNECTING] connected [",
             "[MULTI] [CONNECTING] reduced",
@@ -5263,7 +5262,7 @@ fn http3_through_an_http3_proxy_is_quic_in_quic() {
             "CONNECT-UDP",
             "[H3-PROXY] created",
             "[H3-PROXY] [0] -> [",
-            "[SETUP] added",
+            "[SETUP] added ",
             "[SETUP] connect [",
             "[MULTI] [CONNECTING] connected [",
             "[MULTI] [CONNECTING] reduced",

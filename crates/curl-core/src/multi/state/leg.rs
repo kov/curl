@@ -1361,11 +1361,6 @@ pub(super) fn setup<H: Host>(cx: &mut StepCx<'_, H>, plan: Plan) -> TransferStat
         // filter below it as its attempt starts; or the setup filter does
         // (`Curl_cf_https_setup`, `Curl_cf_setup_insert_after`).
         https = https::HttpsConnect::heading(&route, cx.easy().options().tls.options.alpn);
-        let first = match https {
-            Some(_) => Component::HttpsConnect,
-            None => Component::Setup,
-        };
-        trace::of(cx, first, format_args!("added"));
         // It asks for the origin's record (`cf_hc_add`).
         record_ask = https.and_then(|_| https::RecordAsk::heading(&route));
         let wants_quic = proto.negotiation().is_some_and(|n| n.wants_quic());

@@ -590,7 +590,6 @@ impl Request {
         if h2 && lease.conn().h2().is_none() {
             if alpn != Some(Chosen::H2) {
                 // The filter goes on the connection now (`Curl_http2_switch`).
-                trace::of(cx, H2, format_args!("added"));
                 trace::of(cx, H2, format_args!("switching connection to HTTP/2"));
             }
             open_session(cx, lease)?;
@@ -644,7 +643,6 @@ impl Request {
         lease: &mut ConnLease,
     ) -> Result<(), ErrorKind> {
         trace::info(cx, format_args!("Received 101, Switching to HTTP/2"));
-        trace::of(cx, H2, format_args!("added"));
         trace::of(cx, H2, format_args!("upgrading connection to HTTP/2"));
         let Some(super::Upgrade::H2c(settings)) = self.upgrade.take() else {
             unreachable!("an upgrade to HTTP/2 asked for");

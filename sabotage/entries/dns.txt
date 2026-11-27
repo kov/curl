@@ -557,15 +557,6 @@ features: test-util
         head.tls_record,
         |cx, holder| match holder {
 
-=== the addresses' DNS filter after the HTTPS record's is traced as added
-file: crates/curl-core/src/multi/state/names.rs
-witness: curl-core proto::http::tests::https_trace::an_https_setup_to_a_name_has_the_record_s_dns_filter_and_the_addresses
-features: test-util
---- old
-    created(cx, queries, first, transport, !record);
---- new
-    created(cx, queries, first, transport, true);
-
 === the name's DNS filter is traced as started at every connect of the setup
 file: crates/curl-core/src/multi/state/connecting.rs
 witness: curl-core proto::http::tests::https_trace::an_https_setup_to_a_name_has_the_record_s_dns_filter_and_the_addresses

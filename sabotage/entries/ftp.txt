@@ -249,13 +249,6 @@ witness: curl-core proto::ftp::tests::a_data_connection_s_handshake_stalls_no_ot
 --- new
                             drop(late);
 
-=== the TLS put on in place is not said added
-file: crates/curl-core/src/multi/state/tls.rs
-witness: curl-core proto::ftp::tests::a_connection_upgraded_after_auth_is_timed_and_said_connected
---- old
-        trace::of(cx, ssl, format_args!("added"));
---- new
-
 === FTP's connect after AUTH is said as one that does not block
 file: crates/curl-core/src/proto/ftp.rs
 witness: curl-core proto::ftp::tests::a_connection_upgraded_after_auth_is_timed_and_said_connected

@@ -720,8 +720,11 @@ fn an_https_setup_to_a_name_goes_on_without_a_record_never_answered() {
         [HTTPS-CONNECT] HTTPS-RR not available
         [HTTPS-CONNECT] 1st attempt uses h1 from wanted versions
         [HTTPS-CONNECT] HTTPS-RR not available
+        [HTTPS-CONNECT] h1 [CHAIN]...[!SETUP]
         [HTTPS-CONNECT] connect -> 0, done=0
         [HTTPS-CONNECT] adjust_pollset -> 0, 1 socks
+        [HTTPS-CONNECT] h1 [CHAIN]...[!SETUP][!HAPPY-EYEBALLS]
+        [HTTPS-CONNECT] merged winner [CHAIN][!DNS][!DNS][HTTPS-CONNECT][SETUP][SSL][HAPPY-EYEBALLS][TCP]<fd=1000>
         [HTTPS-CONNECT] connect -> 0, done=1
         [DNS] connected filter chain below
         [DNS] connected filter chain below

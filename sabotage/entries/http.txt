@@ -1702,10 +1702,7 @@ witness: curl-core proto::http::tests::a_digest_challenge_the_build_cannot_answe
 --- old
             cx.easy().libraries().hashes(),
 --- new
-            crate::tls::Hashes {
-                sha512_256: true,
-                ..cx.easy().libraries().hashes()
-            },
+            crate::tls::Hashes { sha512_256: true },
 
 
 === a body of unknown size is said done as a request without one

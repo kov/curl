@@ -229,12 +229,10 @@ impl TlsBackend for WolfSsl {
         SUPPORT
     }
 
-    /// As C's build over it has them: those its configure kept
-    /// (`USE_WOLFSSL_MD5` without `NO_MD5`, and the others).
+    /// As C's build over it has them: SHA-512/256 where its configure kept
+    /// it (`USE_WOLFSSL_SHA512_256` without `WOLFSSL_NOSHA512_256`).
     fn hashes(&self) -> Hashes {
         Hashes {
-            md5: !cfg!(no_md5),
-            sha256: !cfg!(no_sha256),
             sha512_256: !cfg!(no_sha512_256),
         }
     }

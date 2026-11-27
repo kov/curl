@@ -48,11 +48,11 @@ pub(crate) fn support() -> TlsSupport {
     TLS.support()
 }
 
-/// The hashes the build has, its library's and the system's.
+/// The hashes the build takes from its TLS library, as C's does.
 // Read by curlinfo alone; the tool asks the library what it can do.
 #[allow(dead_code)]
 pub(crate) fn hashes() -> Hashes {
-    Hashes::of_build(TLS.hashes())
+    TLS.hashes()
 }
 
 /// What it trusts where a transfer names nothing.

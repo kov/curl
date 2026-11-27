@@ -136,7 +136,7 @@ impl TlsBackend for Rustls {
         SUPPORT
     }
 
-    /// None: C takes no hash from Rustls (`USE_RUSTLS`, "not supported").
+    /// None: C takes no SHA-512/256 from Rustls.
     fn hashes(&self) -> Hashes {
         Hashes::NONE
     }

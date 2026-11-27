@@ -109,9 +109,7 @@ pub trait TlsBackend: Send + Sync {
     /// for what it lacks is not built in.
     fn support(&self) -> TlsSupport;
 
-    /// The hashes it computes, which C takes from the TLS library alone
-    /// (`CURL_HAVE_MD5` and the others); [`Hashes::of_build`] adds the
-    /// system's.
+    /// The hashes it computes that C's build over it takes from it.
     fn hashes(&self) -> Hashes;
 
     /// Its name and version, as a session's key in the cache names the
@@ -244,40 +242,22 @@ pub struct TlsSupport {
     pub engines: bool,
 }
 
-/// The hashes a build has (C's `CURL_HAVE_MD5`, `CURL_HAVE_SHA256` and
-/// `CURL_HAVE_SHA512_256`). C has no hashes of its own: each comes from
-/// the TLS library, or from the system, and a build lacking one lacks
-/// what needs it (`curlinfo` says so). The rewrite computes all three
-/// itself; this is what C's build with the same libraries has.
+/// The hashes a build takes from its TLS library, which C takes from it
+/// alone, and lacks what needs one where the library lacks it
+/// (`CURL_HAVE_SHA512_256`, which `curlinfo` reports). The rewrite
+/// computes all its hashes itself (`hash.rs`), and holds SHA-512/256
+/// Digest to C's build with the same library. MD5 and SHA-256, which C
+/// also takes from the TLS library or the system (`CURL_HAVE_MD5`,
+/// `CURL_HAVE_SHA256`), every build has (`DIVERGENCE.md`, "Hashes C
+/// takes from its TLS library").
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Hashes {
-    pub md5: bool,
-    pub sha256: bool,
     pub sha512_256: bool,
 }
 
 impl Hashes {
-    /// None: a build without a TLS library, on a system with none to lend.
-    pub const NONE: Hashes = Hashes {
-        md5: false,
-        sha256: false,
-        sha512_256: false,
-    };
-
-    /// The build's, those of its TLS library `tls` with the system's:
-    /// Windows' CryptoAPI has MD5 and SHA-256 (`USE_WIN32_CRYPTO`, every
-    /// desktop build), Apple's CommonCrypto SHA-256 (`USE_APPLE_SHA256`)
-    /// but MD5 only for systems before macOS 10.15 and iOS 13, which the
-    /// rewrite does not build for (`USE_APPLE_MD5`).
-    pub const fn of_build(tls: Hashes) -> Hashes {
-        let windows = cfg!(windows);
-        let apple = cfg!(target_vendor = "apple");
-        Hashes {
-            md5: tls.md5 || windows,
-            sha256: tls.sha256 || windows || apple,
-            sha512_256: tls.sha512_256,
-        }
-    }
+    /// None: a build without a TLS library.
+    pub const NONE: Hashes = Hashes { sha512_256: false };
 }
 
 impl TlsSupport {

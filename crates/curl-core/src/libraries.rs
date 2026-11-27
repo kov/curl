@@ -143,14 +143,11 @@ impl Random for ForcedEntropy {
 }
 
 impl Libraries {
-    /// The hashes the build has, its TLS library's with the system's: C
-    /// has none of its own (`CURL_HAVE_SHA512_256` and the others).
+    /// The hashes the build takes from its TLS library, as C's does.
     pub(crate) fn hashes(&self) -> crate::tls::Hashes {
-        let tls = self
-            .tls
+        self.tls
             .as_ref()
-            .map_or(crate::tls::Hashes::NONE, |tls| tls.hashes());
-        crate::tls::Hashes::of_build(tls)
+            .map_or(crate::tls::Hashes::NONE, |tls| tls.hashes())
     }
 
     /// SSPI, where it is the security library.

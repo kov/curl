@@ -167,16 +167,10 @@ impl TlsBackend for MbedTls {
         SUPPORT
     }
 
-    /// As C's build over it has them: MD5 and SHA-256 through PSA, which
-    /// mbedTLS's own configuration enables (`USE_MBEDTLS_MD5`,
-    /// `USE_MBEDTLS_SHA256`), and no SHA-512/256, which C takes from no
-    /// mbedTLS.
+    /// As C's build over it has them: no SHA-512/256, which C takes from
+    /// no mbedTLS.
     fn hashes(&self) -> Hashes {
-        Hashes {
-            md5: true,
-            sha256: true,
-            sha512_256: false,
-        }
+        Hashes { sha512_256: false }
     }
 
     /// It has no ECH: never said.

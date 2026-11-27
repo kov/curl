@@ -454,8 +454,12 @@ def compare(now, base, tests):
             cls = {"ok": "passes", "failed": "fails"}.get(r, "absent")
         elif r == "ok":
             cls = "newly passes"
+        elif r == b["result"]:
+            cls = f"{r} on both"
         else:
-            cls = f"{b['result']} on both"
+            # Run where C's was not, or skipped where C's failed: a
+            # failure here must not read as C's skip.
+            cls = f"{r}, {b['result']} on C"
         classes.setdefault(cls, []).append(n)
     return classes
 
@@ -469,8 +473,10 @@ def compare_pytest(now, base):
                    "not collected": "absent"}.get(r, "fails")
         elif r == "passed":
             cls = "newly passes"
+        elif r == b["outcome"]:
+            cls = f"{r} on both"
         else:
-            cls = f"{b['outcome']} on both"
+            cls = f"{r}, {b['outcome']} on C"
         classes.setdefault(cls, []).append(case)
     for case in sorted(set(now) - set(base)):
         classes.setdefault("not in baseline", []).append(case)

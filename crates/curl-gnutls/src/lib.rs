@@ -175,15 +175,11 @@ impl TlsBackend for GnuTls {
         SUPPORT
     }
 
-    /// As C's build over it has them, from nettle (`USE_GNUTLS_MD5`,
-    /// `USE_GNUTLS_SHA256`, and `USE_GNUTLS_SHA512_256`, which every nettle
-    /// this build accepts has).
+    /// As C's build over it has them, from nettle
+    /// (`USE_GNUTLS_SHA512_256`, which every nettle this build accepts
+    /// has).
     fn hashes(&self) -> Hashes {
-        Hashes {
-            md5: true,
-            sha256: true,
-            sha512_256: true,
-        }
+        Hashes { sha512_256: true }
     }
 
     /// It has no ECH: never said.

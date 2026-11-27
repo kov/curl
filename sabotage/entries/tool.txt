@@ -2045,3 +2045,13 @@ witness: curl-tool saves_the_etag_only_of_a_transfer_that_succeeded
             save.forget();
         }
 --- new
+
+=== curlinfo says SHA-256 is missing, which the test suites then skip what needs on the Rust leg
+file: crates/curl-tool/src/bin/curlinfo.rs
+witness: curl-tool tests::the_hashes_are_reported_as_the_build_has_them
+--- old
+    ("sha256", true),
+    // Asked of the TLS library: see `toggles`.
+--- new
+    ("sha256", false),
+    // Asked of the TLS library: see `toggles`.

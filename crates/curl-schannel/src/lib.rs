@@ -82,8 +82,7 @@ mod backend {
             SUPPORT
         }
 
-        /// None of Schannel's own: Windows' CryptoAPI lends MD5 and SHA-256
-        /// to every build there ([`Hashes::of_build`]).
+        /// None: C takes no SHA-512/256 from Schannel.
         fn hashes(&self) -> Hashes {
             Hashes::NONE
         }

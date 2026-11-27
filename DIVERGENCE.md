@@ -809,6 +809,20 @@ so: weaknesses kept because C has them.
   `the_version_names_the_rustls_linked` (`crates/curl-rustls/src/tests/real.rs`), which also
   ties the rustls named to the one in `Cargo.lock`.
 
+## Hashes C takes from its TLS library
+
+- **Every build has MD5 and SHA-256, Rustls's and one without TLS among them.** C has no hashes
+  of its own (upstream ff18b2469c): it takes them from the TLS library or the system, and a
+  build with neither, as over Rustls, has no HTTP Digest, CRAM-MD5, DIGEST-MD5, APOP or
+  `--aws-sigv4`, and fails the TLS session cache's hashing of a peer's key; its `curlinfo` says
+  `md5: OFF` and `sha256: OFF`, and the test suites skip what needs them. The rewrite computes
+  both itself (`crates/curl-core/src/hash.rs`), does all of these over any TLS library, and its
+  `curlinfo` says `md5: ON` and `sha256: ON`, so the suites run those tests on the Rust leg
+  (`score.py --rustls` scores them as run where C's were skipped). SHA-512/256 Digest follows
+  C's build with the same TLS library. Pinned by `the_hashes_are_reported_as_the_build_has_them`
+  (`crates/curl-tool/src/bin/curlinfo.rs`), and by the suite's tests needing `md5` or `sha256`
+  on the Rustls leg.
+
 ## Files C empties before it knows their name
 
 - **`-O -J` empties no file while the server may still name another.** A response whose

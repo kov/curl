@@ -1091,8 +1091,6 @@ pub(crate) mod arbitrary {
                     digest_nonce,
                     sspi_digest: false,
                     hashes: crate::tls::Hashes {
-                        md5: true,
-                        sha256: true,
                         sha512_256: digest_nonce,
                     },
                 }
@@ -1185,11 +1183,7 @@ mod tests {
     fn a_digest_algorithm_the_build_lacks_is_passed_over() {
         let read = |values: &[&[u8]], sha512_256| {
             let asked = PeerAsked {
-                hashes: Hashes {
-                    md5: true,
-                    sha256: true,
-                    sha512_256,
-                },
+                hashes: Hashes { sha512_256 },
                 ..PeerAsked::DEFAULT
             };
             let mut c = Challenges::default();

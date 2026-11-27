@@ -46,9 +46,12 @@ const TOGGLES: &[(&str, bool)] = &[
     // `time_t` and `curl_off_t` are 64 bits wide.
     ("large-time", true),
     ("large-size", true),
-    // Asked of the TLS library and the system: see `toggles`.
+    // The rewrite's own, whatever the TLS library: C's build takes them
+    // from its TLS library or the system, and over Rustls has neither
+    // (`DIVERGENCE.md`, "Hashes C takes from its TLS library").
     ("md5", true),
     ("sha256", true),
+    // Asked of the TLS library: see `toggles`.
     ("sha512-256", true),
     ("win32-ca-searchpath", false),
     ("win32-ca-search-safe", false),
@@ -60,9 +63,8 @@ const TOGGLES: &[(&str, bool)] = &[
     ("getrlimit", true),
 ];
 
-/// Each toggle, `httpsig` ON where the library signs messages, `md5`,
-/// `sha256` and `sha512-256` where the build's TLS library or system has
-/// the hash, `cert-status` ON where the TLS library checks a stapled
+/// Each toggle, `httpsig` ON where the library signs messages,
+/// `sha512-256` where the build's TLS library has the hash, `cert-status` ON where the TLS library checks a stapled
 /// status, `resolv-threaded` ON when the library resolves with the
 /// threaded resolver, and `override-dns` where a debug build's c-ares takes
 /// `CURL_DNS_SERVER`. On Windows `wakeup` and `getrlimit` are OFF, as C's
@@ -82,9 +84,7 @@ fn toggles() -> impl Iterator<Item = (&'static str, bool)> {
         "httpsig" => (name, on && signs),
         // Schannel checks no stapled status, as C's build with it.
         "cert-status" => (name, on && tlslib::support().cert_status),
-        // C has a hash only where its TLS library or the system has one.
-        "md5" => (name, on && tlslib::hashes().md5),
-        "sha256" => (name, on && tlslib::hashes().sha256),
+        // C has SHA-512/256 only where its TLS library has it.
         "sha512-256" => (name, on && tlslib::hashes().sha512_256),
         _ => (name, on),
     })
@@ -152,17 +152,16 @@ mod tests {
         assert_eq!(ours, c);
     }
 
-    /// The hashes are reported as the build's TLS library and system have
-    /// them, as C's build with the same takes them: none from Rustls.
+    /// MD5 and SHA-256 are reported present in every build, Rustls's
+    /// among them, whose C build has neither: the rewrite computes both
+    /// itself, so the test suites run what needs them. SHA-512/256 is
+    /// reported as the build's TLS library has it, as C's build with the
+    /// same takes it.
     #[test]
-    fn the_hashes_are_reported_as_the_tls_library_has_them() {
+    fn the_hashes_are_reported_as_the_build_has_them() {
         let on = |name| toggles().find(|&(n, _)| n == name).map(|(_, on)| on);
-        let rustls = cfg!(feature = "rustls");
-        assert_eq!(on("md5"), Some(!rustls || cfg!(windows)));
-        assert_eq!(
-            on("sha256"),
-            Some(!rustls || cfg!(windows) || cfg!(target_vendor = "apple"))
-        );
+        assert_eq!(on("md5"), Some(true));
+        assert_eq!(on("sha256"), Some(true));
         assert_eq!(
             on("sha512-256"),
             Some(cfg!(any(

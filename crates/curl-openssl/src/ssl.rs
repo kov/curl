@@ -177,13 +177,10 @@ impl TlsBackend for OpenSsl {
         SUPPORT
     }
 
-    /// As C's build over it has them (`USE_OPENSSL_MD5` unless the library
-    /// leaves MD5 out, `USE_OPENSSL_SHA256`, `USE_OPENSSL_SHA512_256` but
-    /// over a LibreSSL before 3.8).
+    /// As C's build over it has them (`USE_OPENSSL_SHA512_256` but over a
+    /// LibreSSL before 3.8).
     fn hashes(&self) -> Hashes {
         Hashes {
-            md5: !cfg!(no_md5),
-            sha256: true,
             sha512_256: !cfg!(no_sha512_256),
         }
     }

@@ -214,18 +214,18 @@ witness: curl-core proto::imap::tests::over_the_wire::starttls_is_timed_and_said
             let _ = marked;
 
 === STARTTLS's connect is said as one that blocks
-file: crates/curl-core/src/proto/imap.rs
+file: crates/curl-core/src/multi/state/tls.rs
 witness: curl-core proto::imap::tests::over_the_wire::starttls_is_timed_and_said_connected
 --- old
-                crate::multi::state::tls::Blocks::No,
+        format_args!("Curl_conn_connect(block=0) -> {code}, done={done}"),
 --- new
-                crate::multi::state::tls::Blocks::Yes,
+        format_args!("Curl_conn_connect(block=1) -> {code}, done={done}"),
 
 === a call of the connect of TLS made in place is not said
 file: crates/curl-core/src/multi/state/tls.rs
 witness: curl-core proto::imap::tests::over_the_wire::starttls_is_timed_and_said_connected
 --- old
-        format_args!("Curl_conn_connect(block={block}) -> {code}, done={done}"),
+        format_args!("Curl_conn_connect(block=0) -> {code}, done={done}"),
 --- new
         format_args!(""),
 

@@ -180,12 +180,21 @@ pub(crate) struct FtpConn {
     /// The TLS identity it is upgraded with, made for it as it was set
     /// up, if it may be (`NetRoute::upgrade`).
     upgrade: Option<TryArc<crate::tls::TlsIdentity>>,
+    /// The protocol's connect was called on it, its connecting is next
+    /// (`bits.protoconnstart`).
+    proto_connecting: bool,
 }
 
 impl FtpConn {
     /// Where its back and forth stands between two requests
-    /// ([`Pingpong::rest`]).
+    /// ([`Pingpong::rest`]). A login that did not finish failed the
+    /// connect, which closed the connection without marking it
+    /// (`cf_ftp_connect`): at rest until its protocol's connect is
+    /// reached.
     pub(crate) fn rest(&self) -> crate::conn::line::Rest {
+        if !self.proto_connecting {
+            return crate::conn::line::Rest::AtRest;
+        }
         self.pp.rest()
     }
 }
@@ -325,6 +334,12 @@ pub(crate) struct Request {
     /// What TLS is made with and said as as the control connection is
     /// upgraded.
     in_place: crate::multi::state::tls::InPlace,
+    /// The login is driven as the connection is set up, by FTP's filter
+    /// below the setup filter (`cf_ftp_connect`).
+    in_setup: bool,
+    /// When the control connection's TLS, put on in place during the
+    /// login, was made: the connection's TLS time, said as it is up.
+    tls_made: Option<Instant>,
     /// The answers' bytes (`req.headerbytecount`).
     header_bytes: u64,
     /// DONE's step, once it reads on the control connection.
@@ -435,6 +450,8 @@ impl Request {
             upload_done: false,
             control: None,
             in_place: Default::default(),
+            in_setup: false,
+            tls_made: None,
             header_bytes: 0,
             ending: None,
             ending_read: 0,
@@ -630,12 +647,59 @@ impl Request {
             use_ssl: options.line.use_ssl,
             cold: lease.conn().net_route().and_then(|r| r.cold.clone()),
             upgrade: lease.conn().net_route().and_then(|r| r.upgrade().cloned()),
+            proto_connecting: false,
         };
         let line = curl_alloc::try_box(LineConn::Ftp(pc)).map_err(|_| ErrorKind::OutOfMemory)?;
         lease.get().put_line(line);
         let (pc, _) = ftp_of(lease);
         set_state(cx, pc, State::Wait220);
         Ok(())
+    }
+
+    /// FTP's filter put in below the setup filter, once the chain below
+    /// it is connected (`ftp_setup_filters`): the connection's FTP state,
+    /// the greeting awaited, its login then driven as the connection is
+    /// set up.
+    pub(crate) fn setup_filters<H: Host>(
+        &mut self,
+        cx: &mut StepCx<'_, H>,
+        lease: &mut ConnLease,
+    ) -> Result<(), ErrorKind> {
+        self.in_setup = true;
+        self.conn_state(cx, lease)
+    }
+
+    /// Move the login on as FTP's filter connects (`cf_ftp_connect`):
+    /// whether it is over.
+    pub(crate) fn log_in<H: Host>(
+        &mut self,
+        cx: &mut StepCx<'_, H>,
+        lease: &mut ConnLease,
+    ) -> Result<bool, ErrorKind> {
+        let done = self.run(cx, lease)?;
+        if done {
+            self.in_setup = false;
+        }
+        Ok(done)
+    }
+
+    /// The TLS the login put on the control connection in place, if it
+    /// did, made or not; none once `CCC` took it off.
+    pub(crate) fn tls_in_place(&self, lease: &mut ConnLease) -> Option<bool> {
+        if self.upgrading.is_some() {
+            return Some(false);
+        }
+        let from_start = lease
+            .conn()
+            .net_route()
+            .is_some_and(NetRoute::secured_from_start);
+        let (_, carrier) = ftp_of(lease);
+        (!from_start && carrier.over_tls()).then_some(true)
+    }
+
+    /// When the login's TLS was made, if it put any on.
+    pub(crate) fn tls_made(&self) -> Option<Instant> {
+        self.tls_made
     }
 
     /// What the transfer knows of its control connection, read as a
@@ -681,12 +745,24 @@ impl Request {
         lease: &mut ConnLease,
     ) -> Result<bool, ErrorKind> {
         let limit = cx.easy().options().line.server_response;
-        self.in_place = crate::multi::state::tls::InPlace::of(lease.conn());
+        let in_place = crate::multi::state::tls::InPlace::of(lease.conn());
+        self.in_place = if self.in_setup {
+            in_place.in_setup()
+        } else {
+            in_place
+        };
         let (pc, mut carrier) = ftp_of(lease);
         let ran = if self.clearing.is_some() {
             // As C blocks for it, the shutdown's own time limits it, not
             // the server's to answer.
             self.clear_tls(cx, pc, &mut carrier)
+        } else if self.in_setup
+            && let Some(ready) = self.upgrading
+        {
+            // The TLS `AUTH` put on is the chain's below FTP's filter: its
+            // handshake moves on alone, the connect's time limiting it,
+            // and FTP's machine runs once it is made (`cf_ftp_connect`).
+            self.upgrade_tls(cx, pc, &mut carrier, ready)
         } else {
             match drive::timed(cx, &pc.pp, limit) {
                 Ok(()) => self.machine(cx, pc, &mut carrier),
@@ -1004,13 +1080,15 @@ impl Request {
             &identity,
             self.base.peer(),
             &self.in_place,
-            crate::multi::state::tls::Blocks::Yes,
             cx,
         )?;
         if shaken == crate::tls::Handshake::Waiting {
             return Ok(());
         }
         self.upgrading = None;
+        if self.in_setup {
+            self.tls_made = Some(cx.now());
+        }
         pc.data_tls = false;
         match tls_gate(pc.use_ssl, carrier.over_tls(), false) {
             TlsGate::Proceed(gate) => self.user(cx, pc, carrier, gate),
@@ -3135,8 +3213,17 @@ impl super::Phases for Request {
         cx: &mut StepCx<'_, H>,
         lease: &mut ConnLease,
     ) -> Result<Connect, ErrorKind> {
-        if !lease.conn().keeps_line() {
-            self.conn_state(cx, lease)?;
+        assert!(
+            lease.conn().keeps_line(),
+            "FTP's filter logged in as the connection was set up"
+        );
+        // FTP has no protocol connect of its own, only its connecting
+        // (`connect_it` none, `ftp_multi_statemach`): the first call
+        // goes on to it, each after moves the back and forth on.
+        let (pc, _) = ftp_of(lease);
+        if !pc.proto_connecting {
+            pc.proto_connecting = true;
+            return Ok(Connect::Waiting);
         }
         Ok(if self.run(cx, lease)? {
             Connect::Done

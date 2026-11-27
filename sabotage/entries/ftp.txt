@@ -249,14 +249,6 @@ witness: curl-core proto::ftp::tests::a_data_connection_s_handshake_stalls_no_ot
 --- new
                             drop(late);
 
-=== FTP's connect after AUTH is said as one that does not block
-file: crates/curl-core/src/proto/ftp.rs
-witness: curl-core proto::ftp::tests::a_connection_upgraded_after_auth_is_timed_and_said_connected
---- old
-            crate::multi::state::tls::Blocks::Yes,
---- new
-            crate::multi::state::tls::Blocks::No,
-
 === PORT's address that stands for none fails as PORT's alone
 file: crates/curl-core/src/conn/connect.rs
 witness: curl-core proto::ftp::tests::the_address_port_offers_is_resolved_as_c_resolves_it
@@ -800,3 +792,83 @@ features: test-util
             cx.side_shutdown_in(left);
 --- new
             let _ = left;
+
+=== FTP's filter is left out of the chain its login connects
+file: crates/curl-core/src/conn/chain.rs
+witness: curl-core proto::ftp::tests::a_connection_upgraded_after_auth_is_up_once_its_login_is
+features: test-util debug-hooks
+--- old
+        if head.ftp {
+            push(Component::Ftp);
+        }
+--- new
+        if false && head.ftp {
+            push(Component::Ftp);
+        }
+
+=== the TLS AUTH put on is left out of the chain below FTP's filter
+file: crates/curl-core/src/proto/ftp.rs
+witness: curl-core proto::ftp::tests::a_connection_upgraded_after_auth_is_up_once_its_login_is
+features: test-util debug-hooks
+--- old
+        (!from_start && carrier.over_tls()).then_some(true)
+--- new
+        (!from_start && carrier.over_tls() && false).then_some(true)
+
+=== an upgrade made in the setup says the connection up as one made after it does
+file: crates/curl-core/src/multi/state/tls.rs
+witness: curl-core proto::ftp::tests::a_connection_upgraded_after_auth_is_up_once_its_login_is
+features: test-util debug-hooks
+--- old
+    if in_place.in_setup {
+        return shaken;
+    }
+--- new
+    if in_place.in_setup && false {
+        return shaken;
+    }
+
+=== the TLS the login made is not timed as the connection's
+file: crates/curl-core/src/multi/state/connecting.rs
+witness: curl-core proto::ftp::tests::a_connection_upgraded_after_auth_is_up_once_its_login_is
+features: test-util debug-hooks
+--- old
+            && let Some(made) = request.tls_made()
+--- new
+            && let Some(made) = request.tls_made().filter(|_| false)
+
+=== FTP's protocol connect runs its connecting at once
+file: crates/curl-core/src/proto/ftp.rs
+witness: curl-core proto::ftp::tests::a_connection_upgraded_after_auth_is_up_once_its_login_is
+features: test-util debug-hooks
+--- old
+        if !pc.proto_connecting {
+            pc.proto_connecting = true;
+            return Ok(Connect::Waiting);
+        }
+--- new
+        if !pc.proto_connecting {
+            pc.proto_connecting = true;
+        }
+
+=== a login that failed the connect marks its connection to close
+file: crates/curl-core/src/proto/ftp.rs
+witness: curl-core proto::ftp::tests::a_login_never_answered_runs_out_of_the_connect_limit
+features: test-util debug-hooks
+--- old
+        if !self.proto_connecting {
+            return crate::conn::line::Rest::AtRest;
+--- new
+        if false && !self.proto_connecting {
+            return crate::conn::line::Rest::AtRest;
+
+=== input a layer holds during the login is not looked for
+file: crates/curl-core/src/multi/state.rs
+witness: curl-core proto::ftp::tests::an_answer_a_layer_holds_in_the_login_is_read_without_waiting
+features: test-util debug-hooks
+--- old
+        TransferState::Connecting(c) if c.login.is_some() => {
+            return Some((&mut c.lease, &c.proto, Some(Waiting::Connecting)));
+--- new
+        TransferState::Connecting(c) if c.login.is_some() && false => {
+            return Some((&mut c.lease, &c.proto, Some(Waiting::Connecting)));

@@ -125,18 +125,14 @@ so: weaknesses kept because C has them.
   late: C's `LIST` beside an APPEND took 1.003 s, ours 1.5 ms; C's `VRFY` beside a mail, to a
   server that greets half a second late, took 1.005 s, ours 0.504 s; measured 2026-10-30, C's
   FTP download beside one whose 226 comes a second after its data, from a server greeting it
-  half a second late, took 1.051 s, ours 0.551 s. FTP's TLS handshakes, which C makes
-  blocking (`Curl_conn_connect` with `blocking`), wait the same way: the control connection's
-  after `AUTH` is taken (`ftp_state_auth_resp`), and a protected data connection's
-  (`ftp_initiate_transfer`); each waits for the server's flight as a connection's own
-  handshake does, the other transfers going on meanwhile. Their bytes on the wire and their
-  result are C's, and so is what the end of C's connect says: the handshake's time
-  (`PGRS-APPCONNECT`, `%{time_appconnect}`), "Established connection" again for the control
-  connection and "Established 2nd connection" for the data, after the handshake. The control
-  connection's connect also says each of its calls, `Curl_conn_connect(block=1) -> 0, done=0`,
-  and once done the chain it says `connected` and `reduced to`. Not said are the blocking
-  connect's waits, `do poll` and `Curl_poll() -> 1`, which the multi's pollset and wait lines
-  stand in for; their timing was not measured against the C build. As C's blocking connect
+  half a second late, took 1.051 s, ours 0.551 s. A protected data connection's TLS
+  handshake, which C makes blocking (`ftp_initiate_transfer`, `Curl_conn_connect` with
+  `blocking`), waits the same way: for the server's flight as a connection's own handshake
+  does, the other transfers going on meanwhile. Its bytes on the wire and its result are C's,
+  and so is what the end of C's connect says: the handshake's time (`PGRS-APPCONNECT`,
+  `%{time_appconnect}`) and "Established 2nd connection", after the handshake. Not said are
+  the blocking connect's waits, `do poll` and `Curl_poll() -> 1`, which the multi's pollset
+  and wait lines stand in for; their timing was not measured against the C build. As C's blocking connect
   polls the data connection alone, so does the transfer's pollset while a passive data
   connection's handshake waits: input the control connection's TLS holds unread is no reason
   to run again (`a_data_connection_s_handshake_waits_on_it_alone`). A resolve of the data
@@ -465,6 +461,16 @@ so: weaknesses kept because C has them.
   (`crates/curl-os/src/time.rs`, run on Windows).
 
 ## Traces C cuts short
+
+- **The `USER` sent after `AUTH` is traced.** C puts the TLS in below FTP's filter as the 234
+  comes and sends `USER` at once (`ftp_state_auth_resp`, `ftp_state_user`): the TLS, its
+  handshake under way, takes none of it, so C traces an empty `> ` and `[AUTH] -> [USER]`
+  before the handshake is made, and the command, sent once it is (`Curl_pp_flushsend`), is
+  never traced. Here `USER` waits for the handshake, as nothing may be sent before it is
+  made, and is traced as it goes, `> USER anonymous` then `[AUTH] -> [USER]`, after the
+  handshake's lines. The bytes on the wire are C's. Pinned by
+  `a_connection_upgraded_after_auth_is_up_once_its_login_is`
+  (`crates/curl-core/src/proto/ftp/tests.rs`).
 
 - **With the ids on, traced bytes reach the debug handler whole.** `Curl_debug`
   (`lib/curl_trc.c`) writes the ids and then the bytes into one line with `"%.*s"` when the

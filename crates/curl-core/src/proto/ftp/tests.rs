@@ -44,8 +44,15 @@ impl Text {
 
 impl DebugHandler for Text {
     fn debug(&self, _: &mut TransferCx<'_>, kind: DebugKind, data: &[u8]) {
-        if kind == DebugKind::Text {
-            self.0.lock().unwrap().extend_from_slice(data);
+        match kind {
+            DebugKind::Text => self.0.lock().unwrap().extend_from_slice(data),
+            // The commands sent, as the tool shows them.
+            DebugKind::HeaderOut => {
+                let mut text = self.0.lock().unwrap();
+                text.extend_from_slice(b"> ");
+                text.extend_from_slice(data);
+            }
+            _ => {}
         }
     }
 }
@@ -259,6 +266,25 @@ fn an_answer_a_layer_holds_in_doing_more_is_read_without_waiting() {
     assert_eq!(result, Ok(()), "{}", text.text());
     assert_eq!(*body.0.lock().unwrap(), b"hello");
     let line = "[MULTI] [DOING_MORE] pollset[] has POLLIN, but there is still buffered input -> \
+                mark as dirty\n";
+    assert!(text.text().contains(line), "{}", text.text());
+}
+
+/// An answer to the login a layer takes in and holds where a poll cannot
+/// see it runs the setup again in the next pass, as C's pollset finds it
+/// for FTP's filter connecting (`cf_ftp_adjust_pollset`,
+/// `multi_adjust_pollset`).
+#[test]
+fn an_answer_a_layer_holds_in_the_login_is_read_without_waiting() {
+    use crate::conn::layer::testing::holdback;
+    let talk = control(&[b"150 here\r\n226 done\r\n"]).late_replies();
+    let file = data(b"hello");
+    let mut m = serving(&[&talk], &[&file]);
+    let (id, body, text) = added(&mut m, URL, |o| o.layer = Some(holdback));
+    let result = drive_to_completion(&mut m, id, &mut NoEvents).unwrap();
+    assert_eq!(result, Ok(()), "{}", text.text());
+    assert_eq!(*body.0.lock().unwrap(), b"hello");
+    let line = "[MULTI] [CONNECTING] pollset[] has POLLIN, but there is still buffered input -> \
                 mark as dirty\n";
     assert!(text.text().contains(line), "{}", text.text());
 }
@@ -579,13 +605,14 @@ fn with_tls() -> SharedLibraries {
     .unwrap()
 }
 
-/// The control connection's TLS after `AUTH` is said as C says a filter
-/// put on top of the chain (`Curl_conn_cf_add`), each call of its
-/// connect said, and once its handshake is made the connection is timed
-/// and said connected again, then its chain, as C's `Curl_conn_connect`
-/// does each time the whole chain connects, before the login goes on.
+/// The control connection's TLS after `AUTH` goes in below FTP's filter
+/// as the connection is set up (`Curl_cf_ssl_insert_after`): the setup
+/// filter's connect says it, the login goes on once it is made, and the
+/// connection is timed and said up once, as the login ends, its chain
+/// with FTP's filter over the TLS (`cf_ftp_connect`). Nothing is
+/// connected blocking.
 #[test]
-fn a_connection_upgraded_after_auth_is_timed_and_said_connected() {
+fn a_connection_upgraded_after_auth_is_up_once_its_login_is() {
     use crate::options::UseSsl;
     use crate::tls::fake::{self, WELCOME};
     let tls = |plain: &[u8]| fake::records(plain).unwrap();
@@ -609,20 +636,49 @@ fn a_connection_upgraded_after_auth_is_timed_and_said_connected() {
     let mut m = serving(&[&first], &[&one]);
     let mut e = Easy::new();
     e.set_libraries(with_tls());
-    let (id, body, text) = added_tracing(&mut m, URL, e, b"multi,ssl,ftp", |o| {
+    let (id, body, text) = added_tracing(&mut m, URL, e, b"multi,ssl,ftp,setup", |o| {
         o.line.make_mut().unwrap().use_ssl = UseSsl::Control;
     });
     let result = drive_to_completion(&mut m, id, &mut NoEvents).unwrap();
     let said = text.text();
     assert_eq!(result, Ok(()), "{said}");
     assert_eq!(*body.0.lock().unwrap(), b"hello");
-    crate::multi::state::tls::assert_upgraded_in_place(&said, 1, "[FTP] [AUTH] -> [USER]");
+    let at = |line: &str| {
+        said.find(line)
+            .unwrap_or_else(|| panic!("{line:?} in {said}"))
+    };
+    let order = [
+        "[FTP] [WAIT220] -> [AUTH]",
+        "[SSL] cf_connect() -> 0, done=1\n",
+        "[FTP] [AUTH] -> [USER]",
+        "[SETUP] connect [CHAIN][!DNS][!SETUP][!FTP][SSL][HAPPY-EYEBALLS][TCP]",
+        "[FTP] [PWD] -> [STOP]",
+        "[FTP] connected\n",
+        "[CONNECTING] [PGRS-APPCONNECT] added",
+        "Established connection to",
+        "[CONNECTING] connected [CHAIN][DNS][SETUP][FTP][SSL][HAPPY-EYEBALLS][TCP]",
+        "[CONNECTING] reduced to [CHAIN][FTP][SSL][TCP]",
+        "[PROTOCONNECT] -> [PROTOCONNECTING]",
+    ];
+    for pair in order.windows(2) {
+        assert!(at(pair[0]) < at(pair[1]), "{pair:?} in {said}");
+    }
+    assert_eq!(
+        said.matches("Established connection to").count(),
+        1,
+        "{said}"
+    );
+    // `USER` goes once the TLS is made, and is traced as it goes; C sends
+    // it under the handshake and never traces it (DIVERGENCE.md).
+    let made = at("[SSL] cf_connect() -> 0, done=1\n");
+    assert!(made < at("> USER anonymous\r\n"), "{said}");
+    assert!(!said.contains("block=1"), "{said}");
+    assert!(!said.contains("[PROTOCONNECTING] connected"), "{said}");
 }
 
 /// The control connection's TLS handshake after `AUTH` is taken waits for
-/// the server's flight without stalling the multi's other transfers. C
-/// makes it blocking (`ftp_state_auth_resp`'s `Curl_conn_connect` with
-/// `blocking`), so a transfer beside it waits for it (DIVERGENCE.md).
+/// the server's flight without stalling the multi's other transfers, as
+/// C's setup connects it below FTP's filter (`cf_ftp_connect`).
 #[test]
 fn a_handshake_after_auth_stalls_no_other_transfer() {
     use crate::options::UseSsl;
@@ -801,6 +857,48 @@ fn a_data_connection_s_stalled_handshake_runs_out_of_the_connect_limit() {
     let said = text.text();
     assert!(said.contains("connect timeout"), "{said}");
     assert!(!said.contains("Operation timed out"), "{said}");
+}
+
+/// A server that never finishes the login runs the setup out of its
+/// connect limit: the login is FTP's filter's connect, so the transfer
+/// fails in CONNECTING as a connect that took too long, and the
+/// connection goes unmarked, closed as a setup that failed
+/// (`cf_ftp_connect`, `multi_handle_timeout`).
+#[test]
+fn a_login_never_answered_runs_out_of_the_connect_limit() {
+    // The greeting comes, the answer to USER does not.
+    let replies: [&[u8]; 2] = [b"220 hi\r\n", b"331 password?\r\n"];
+    let control = Conversation::replies(&replies, false).greeting().held();
+    control.allow(1);
+    let (mut m, _, clock) = clocked(&[&control], &[]);
+    let (id, _, text) = added_tracing(&mut m, URL, Easy::new(), b"multi,ftp", |o| {
+        o.limits.connect = crate::time::TimeLimit::from_millis(2000);
+    });
+    for _ in 0..40 {
+        m.perform(&mut NoEvents).unwrap();
+    }
+    assert!(m.info_read().is_none(), "the answer to USER is awaited");
+    clock.advance(std::time::Duration::from_millis(2000));
+    m.perform(&mut NoEvents).unwrap();
+    let ended = m.info_read().expect("out of time");
+    let said = text.text();
+    assert_eq!(
+        (ended.id, ended.result),
+        (id, Err(ErrorKind::OperationTimedout)),
+        "{said}"
+    );
+    assert!(
+        said.contains("Connection timed out after 2000 milliseconds"),
+        "{said}"
+    );
+    assert!(said.contains("[FTP] [WAIT220] -> [USER]"), "{said}");
+    assert!(!said.contains("[PROTOCONNECT]"), "{said}");
+    assert!(
+        said.contains(
+            "[CONNECTING] multi_done, terminating conn #0 to 127.0.0.1:8021, forbid=0, close=0,"
+        ),
+        "{said}"
+    );
 }
 
 /// The connect limit counts from the data connection's start while the
@@ -1374,7 +1472,10 @@ fn cleared(ccc: Ccc, after_ccc: &[u8]) -> (Result<(), ErrorKind>, Vec<u8>, Strin
         b"150 here\r\n226 done\r\n".to_vec(),
     ];
     let control: Vec<&[u8]> = control.iter().map(Vec::as_slice).collect();
-    let control = Conversation::replies(&control, false).per_send();
+    // Active `CCC`'s close_notify is answered by none of the replies.
+    let control = Conversation::replies(&control, false)
+        .per_send()
+        .unanswered(fake::CLOSE);
     let file = [WELCOME.to_vec(), tls(b"hello")];
     let file: Vec<&[u8]> = file.iter().map(Vec::as_slice).collect();
     let file = Conversation::replies(&file, true).per_send();

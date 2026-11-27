@@ -662,10 +662,12 @@ chain below` each as the chain is up. The queries are named from the IP version 
 transport is the connection's wanted one, 6 for a Unix socket, 5 only where an alternative
 service switched the origin to HTTP/3 (`AltSvcSaid::SwitchedToH3`), else 3, HTTP/3 asked for
 otherwise being the HTTPS connect filter's choice over a TCP connection. A STARTTLS upgrade
-(IMAP, POP3, SMTP, FTP's `AUTH`) says its connect as C's `Curl_conn_connect` does, under `SSL`:
-`Curl_conn_connect(block=B) -> R, done=D` (block=1 for FTP's, which waits), and once
+(IMAP, POP3, SMTP) says its connect as C's `Curl_conn_connect` does, under `SSL`:
+`Curl_conn_connect(block=0) -> R, done=D`, and once
 done the `APPCONNECT` time, `Established connection` and the chain `connected`/`reduced to`; a
-failure says `filter returned R` and `failed to connect` with the chain. Each resolve's record
+failure says `filter returned R` and `failed to connect` with the chain. FTP's `AUTH` puts its
+TLS in below FTP's filter during the login, which the setup's connect says (`[!FTP][!SSL]`,
+then `[!FTP][SSL]`), and the connection is said up once, as the login ends. Each resolve's record
 is said as C's are: `[DNS] [N] shutdown async` as the transfer is done, `[DNS] [N] destroy
 async` as its filter's chain connects or the handle lets go of it. The pollset's lines say a
 resolve's sockets in the set, not as a socket filter's. Not traced: a SOCKS proxy's
@@ -2125,7 +2127,16 @@ up, once the chain below the setup filter is connected (`cf_setup_add_protocol_f
 (offered first where the handle has an HTTP/2 library and its version allows it,
 `alpn_get_spec`) or by prior knowledge with no forwarding proxy between, the session made then
 and its filter shown in the chain right below the setup filter, which is said to connect again
-over it; otherwise HTTP/1. The connection then speaks it for good. What the connection speaks is one field, `conn::mux::Speaks`: not
+over it; otherwise HTTP/1. The connection then speaks it for good. FTP's protocol filter goes in
+there too (`ftp_setup_filters`): the connection's `FtpConn` is put on, the greeting awaited, and
+the login runs as the setup filter connects the chain again over it, each pass of the setup a
+pass of the login (`cf_ftp_connect`, `connecting::Login`). The connection is up, timed and said
+`Established`, once the login is over; `AUTH`'s TLS, made in place during it, is timed as the
+connection's `APPCONNECT` and shown below FTP's filter in the chain. While it logs in, the
+transfer waits as the login's back and forth does, its connect limit the setup's ("Connection
+timed out after"), and a login that fails fails the connect. PROTOCONNECT then only moves to
+PROTOCONNECTING, whose one pass finds the login over (C's FTP has a `connecting` and no
+`connect_it`). What the connection speaks is one field, `conn::mux::Speaks`: not
 found yet (`Unmade`, as a connection is made, and for good on one no HTTP request found it out
 on), HTTP/1 (`Http1`, no session; a local connection's from the start), a session made (`Made`),
 a protocol's own state with no session (`Line`, `conn/line.rs`'s `LineConn`: what FTP, IMAP,

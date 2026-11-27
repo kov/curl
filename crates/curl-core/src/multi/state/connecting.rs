@@ -45,6 +45,18 @@ pub(crate) struct Connecting {
     /// on the connection whose filters it makes again, and handed to the
     /// connection as it comes up.
     pub(super) negotiate: Option<Box<crate::proto::http::negotiate::Negotiate>>,
+    /// FTP's login, while its filter below the setup filter drives it as
+    /// the connection is set up (`cf_ftp_connect`).
+    pub(super) login: Option<Box<Login>>,
+}
+
+/// What the chain below FTP's filter said as it connected, kept while the
+/// login goes on above it: the connection is up once the login is over.
+#[derive(Debug)]
+pub(crate) struct Login {
+    ends: Ends,
+    at: Instant,
+    preface: bool,
 }
 
 /// A machine and its handshake apart, for as long as a handshake's driver
@@ -543,7 +555,9 @@ impl Connecting {
             name,
             race,
             negotiate,
+            login,
         } = self;
+        assert!(login.is_none(), "FTP's login is over once the chain is up");
         assert!(
             !name.going(),
             "the name's resolve goes as the chain connects"
@@ -657,12 +671,21 @@ fn connecting_step<H: Host>(
             }
         };
         // What is known of a partly made connection is kept: TCP up, the
-        // TLS handshake still under way.
-        report_failed(cx, c.lead().and_then(ConnectMachine::partly_made));
+        // TLS handshake still under way, or FTP's login.
+        let partly = match c.login.as_deref() {
+            Some(login) => Some((login.ends.remote.clone(), login.ends.local, login.at)),
+            None => c.lead().and_then(ConnectMachine::partly_made),
+        };
+        report_failed(cx, partly);
         return (TransferState::Connecting(c).fail(kind), Wake::Again);
     }
     if StepCx::pause(cx).recv != RecvPause::Running {
         return (TransferState::Connecting(c), Wake::Idle);
+    }
+    // The chain below FTP's filter is connected: the setup filter
+    // connects it again, FTP's login moving on.
+    if c.login.is_some() {
+        return log_in(c, cx);
     }
     // One call of C's `Curl_conn_connect`: on until the setup waits, is
     // up or fails.
@@ -692,6 +715,10 @@ fn connecting_step<H: Host>(
     }
     let mut entered = false;
     loop {
+        // The chain below FTP's filter connected in this call.
+        if c.login.is_some() {
+            return log_in(c, cx);
+        }
         // The attempt the lease held failed, and the race went on: the
         // second starts, the other attempt is waited for, or every one
         // failed.
@@ -840,6 +867,22 @@ fn head_of(c: &Connecting) -> Head {
         record: c.record_ask.is_some_and(|a| a.heads()),
         tls_record: c.record_ask.is_some_and(|a| !a.heads()),
         h2: false,
+        ftp: false,
+        tls_in_place: None,
+    }
+}
+
+/// The same, with FTP's filter below the setup filter once it is put in,
+/// and the TLS its login put on in place below it.
+fn head_with_ftp(c: &mut Connecting) -> Head {
+    let head = head_of(c);
+    match &c.proto {
+        ProtoState::Ftp(request) if c.lease.conn().keeps_line() => Head {
+            ftp: true,
+            tls_in_place: request.tls_in_place(&mut c.lease),
+            ..head
+        },
+        _ => head,
     }
 }
 
@@ -2077,9 +2120,78 @@ fn report_failed<H: Host>(
     mstate::marked(cx, Timer::Connect, marked);
 }
 
+/// The chain below the setup filter is connected between `ends`, its
+/// socket at `at`; `preface` if the PROXY protocol's line was sent over
+/// it. FTP's filter goes in below the setup filter and logs in before the
+/// connection is up (`ftp_setup_filters`, `cf_ftp_connect`); any other's
+/// is up now.
+pub(super) fn up<H: Host>(
+    mut c: Connecting,
+    cx: &mut StepCx<'_, H>,
+    ends: Ends,
+    at: Instant,
+    preface: bool,
+    lost: Option<ConnectMachine>,
+) -> (TransferState, Wake) {
+    if let ProtoState::Ftp(request) = &mut c.proto {
+        assert!(lost.is_none(), "an FTP setup races no other attempt");
+        if let Err(kind) = request.setup_filters(cx, &mut c.lease) {
+            chain_connect_ended(cx, Err(kind));
+            return (TransferState::Connecting(c).fail(kind), Wake::Again);
+        }
+        let Ok(login) = curl_alloc::try_box(Login { ends, at, preface }) else {
+            let kind = ErrorKind::OutOfMemory;
+            return (TransferState::Connecting(c).fail(kind), Wake::Again);
+        };
+        // The setup filter connects the chain again, in the same call.
+        c.login = Some(login);
+        return (TransferState::Connecting(c), Wake::Again);
+    }
+    up_now(c, cx, ends, at, preface, lost)
+}
+
+/// The setup filter connects the chain again over FTP's filter, which
+/// moves the login on (`cf_ftp_connect`): the connection is up once it is
+/// over; a failure is the chain's, its socket's connect reported.
+fn log_in<H: Host>(mut c: Connecting, cx: &mut StepCx<'_, H>) -> (TransferState, Wake) {
+    let login = c.login.as_deref().expect("logging in");
+    let preface = login.preface;
+    let tunnel = tunnel_of(&c);
+    let head = head_with_ftp(&mut c);
+    let chain = Chain::reentered(c.lease.conn(), head, preface, tunnel);
+    super::side::setup_connect(cx, &chain);
+    let ProtoState::Ftp(request) = &mut c.proto else {
+        unreachable!("FTP's login is FTP's");
+    };
+    match request.log_in(cx, &mut c.lease) {
+        Ok(false) => {
+            chain_connect_ended(cx, Ok(false));
+            (TransferState::Connecting(c), Wake::Idle)
+        }
+        Ok(true) => {
+            trace::of(cx, Component::Ftp, format_args!("connected"));
+            let Login { ends, at, preface } = *c.login.take().expect("logging in");
+            up_now(c, cx, ends, at, preface, None)
+        }
+        Err(kind) => {
+            chain_connect_ended(cx, Err(kind));
+            let head = head_with_ftp(&mut c);
+            let chain = Chain::reentered(c.lease.conn(), head, preface, tunnel);
+            mstate::trace(cx, format_args!("failed to connect {}", chain.failed()));
+            let login = c.login.take().expect("logging in");
+            report_failed(cx, Some((login.ends.remote, login.ends.local, login.at)));
+            mstate::trace(
+                cx,
+                format_args!("connect failed -> {}", trace::Code(Err(kind))),
+            );
+            (TransferState::Connecting(c).fail(kind), Wake::Again)
+        }
+    }
+}
+
 /// The connection is set up (`conn_connect_trace`) between `ends`: timed
 /// and traced; `preface` if the PROXY protocol's line was sent over it.
-pub(super) fn up<H: Host>(
+fn up_now<H: Host>(
     mut c: Connecting,
     cx: &mut StepCx<'_, H>,
     ends: Ends,
@@ -2094,7 +2206,7 @@ pub(super) fn up<H: Host>(
     if let Some(closing) = closing {
         closing.apply(c.lease.get());
     }
-    let mut head = head_of(&c);
+    let mut head = head_with_ftp(&mut c);
     // The protocol's own filters go in below the setup filter as the
     // chain below it is connected (`cf_setup_add_protocol_filters`):
     // HTTP's decides what the connection speaks, and HTTP/2's filter,
@@ -2181,6 +2293,12 @@ pub(super) fn up<H: Host>(
         if c.route.secured_from_start() && c.lease.query(LayerQuery::TlsDeferred).is_none() {
             let now = cx.now();
             let marked = cx.report_mut().timings_mut().mark(Timer::AppConnect, now);
+            mstate::marked(cx, Timer::AppConnect, marked);
+        } else if let ProtoState::Ftp(request) = &c.proto
+            && let Some(made) = request.tls_made()
+        {
+            // The TLS FTP's login put on in place, timed as it was made.
+            let marked = cx.report_mut().timings_mut().mark(Timer::AppConnect, made);
             mstate::marked(cx, Timer::AppConnect, marked);
         }
         let marked = cx.report_mut().timings_mut().mark(Timer::Connect, at);

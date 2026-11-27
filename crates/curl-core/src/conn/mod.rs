@@ -2010,8 +2010,8 @@ impl Conn {
         self.session = mux::Speaks::Made(mux::Session::H3(h3));
     }
 
-    /// Its first request found it speaks HTTP/1: no session
-    /// (`http_check_new_conn`).
+    /// Its setup found it speaks HTTP/1: no session
+    /// (`Curl_http_setup_filters`).
     pub(crate) fn speaks_http1(&mut self) {
         assert!(
             matches!(self.session, mux::Speaks::Unmade | mux::Speaks::Http1),
@@ -2328,19 +2328,6 @@ impl Conn {
     /// its next keep-alive is due an interval from then.
     pub(crate) fn returned(&mut self, now: Instant) {
         self.upkept_ms = now.ms_since(self.created);
-    }
-
-    /// The filter at the top of its chain once it is up, which a question
-    /// of it is asked of first (`conn->cfilter[FIRSTSOCKET]`).
-    pub(crate) fn top(&self) -> crate::components::Component {
-        // An HTTP/2 session's filter goes on top (`Curl_http2_switch_at`,
-        // `Curl_http2_switch`).
-        if self.h2().is_some() {
-            return crate::components::Component::Http2;
-        }
-        self.chain().map_or(crate::components::Component::Tcp, |c| {
-            c.top().expect("a connection has a socket")
-        })
     }
 
     /// Its chain of filters once it is up, its setup's gone

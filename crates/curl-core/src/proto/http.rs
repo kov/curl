@@ -50,7 +50,7 @@ use std::num::NonZeroUsize;
 pub(crate) mod alt_svc;
 pub(crate) mod cookies;
 mod h2;
-pub(crate) use h2::{decode_status, open_session};
+pub(crate) use h2::decode_status;
 mod h3;
 pub(crate) use h3::StreamSend;
 
@@ -1391,11 +1391,6 @@ impl Request {
             cookies::custom_host(&options.http.headers, self.base.gate().same_origin())
                 .map_err(|_| ErrorKind::OutOfMemory)?;
         let reused = lease.conn().reused();
-        // On a connection's first request, which finds what it speaks
-        // (`http_check_new_conn`).
-        if !reused {
-            self.check_new_conn(cx, lease)?;
-        }
         // Reused or new, the request goes as its session speaks.
         self.wire = Wire::of(lease.conn());
         let http_proxy = lease.conn().http_proxy();

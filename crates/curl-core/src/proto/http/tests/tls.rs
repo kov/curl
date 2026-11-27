@@ -1986,7 +1986,8 @@ fn a_handshake_put_off_that_fails_fails_the_transfer_with_its_error() {
     assert_eq!(got.result, Err(ErrorKind::SslConnectError));
     let text = got.seen.text();
     assert!(
-        text.iter().any(|l| l.starts_with("using HTTP/1.x")),
+        text.iter()
+            .any(|l| l.starts_with("Established connection to 127.0.0.1")),
         "{text:#?}"
     );
     assert!(!text.iter().any(|l| l.contains("failure")), "{text:#?}");
@@ -2112,7 +2113,6 @@ fn a_tunnel_through_an_http_2_proxy_is_a_stream() {
             "CONNECT phase completed for HTTP/2 proxy\n",
         ]
     );
-    assert!(text.iter().any(|l| l == "using HTTP/1.x\n"), "{text:?}");
 }
 
 /// What a run's trace says the session with an HTTP/2 proxy sent the
@@ -2642,7 +2642,6 @@ fn a_tunnel_through_an_http_2_proxy_traces_what_it_reads() {
             "CONNECT tunnel established, response 200",
             "[H2-PROXY] [1] new tunnel state 'established'",
             "CONNECT phase completed for HTTP/2 proxy",
-            "[H2-PROXY] query ALPN",
             "[H2-PROXY] [0] read 50 bytes nw data -> 0, 50",
             "[H2-PROXY] [1] <- FRAME[DATA, len=41, eos=0, padlen=0]",
             "[H2-PROXY] [0] 50 bytes to nghttp2 -> 50",

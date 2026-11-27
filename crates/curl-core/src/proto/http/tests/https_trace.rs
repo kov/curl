@@ -798,7 +798,10 @@ fn http3_alone_without_alpn_goes_over_tcp() {
             .any(|l| l.contains("QUIC") || l.contains("HTTPS-CONNECT")),
         "{text:?}"
     );
-    assert!(text.iter().any(|l| l == "using HTTP/1.x\n"), "{text:?}");
+    assert!(
+        text.iter().any(|l| l == "[SETUP] using HTTP/1.x\n"),
+        "{text:?}"
+    );
 }
 
 /// A failed attempt fails the filter, which says so, and the chain the
@@ -825,11 +828,10 @@ fn a_failed_https_setup_names_the_chain_to_its_filter() {
     );
 }
 
-/// What was agreed by ALPN is asked of a new connection twice: by the
-/// HTTPS connect filter, from the setup filter, as its attempt wins
-/// (`baller_connected`), and by HTTP, from the top of the chain, before
-/// its first request (`http_check_new_conn`); the TLS filter answers with
-/// what its peer chose. A reused connection is not asked.
+/// What was agreed by ALPN is asked of a new connection once, from the
+/// setup filter as the chain below it is connected, by HTTP's protocol
+/// filters (`Curl_http_setup_filters`); the TLS filter answers with what
+/// its peer chose. A reused connection is not asked.
 #[test]
 fn what_alpn_agreed_is_asked_of_a_new_connection_only() {
     let backend: &'static FakeTls = Box::leak(Box::new(FakeTls::agreeing().unwrap()));
@@ -849,9 +851,9 @@ fn what_alpn_agreed_is_asked_of_a_new_connection_only() {
     };
     let starts = [
         "[SETUP] query",
+        "[SETUP] using",
         "[SSL] query",
         "[HTTPS-CONNECT] connect ->",
-        "using",
     ];
     let first = https_get(&mut m, e(), &url, |_| {});
     assert_eq!(first.result, Ok(()));
@@ -861,10 +863,8 @@ fn what_alpn_agreed_is_asked_of_a_new_connection_only() {
             "[HTTPS-CONNECT] connect -> 0, done=0
             [SETUP] query ALPN
             [SSL] query ALPN: returning 'http/1.1'
-            [HTTPS-CONNECT] connect -> 0, done=1
-            [SSL] query ALPN
-            [SSL] query ALPN: returning 'http/1.1'
-            using HTTP/1.x"
+            [SETUP] using HTTP/1.x
+            [HTTPS-CONNECT] connect -> 0, done=1"
         )
     );
     let again = https_get(&mut m, e(), &url, |_| {});
@@ -1005,7 +1005,7 @@ fn tls_in_tls_sets_up_as_c() {
                 || l.starts_with("[SSL] cf_connect()")
                 || l.starts_with("Establishing")
                 || l.contains("query ALPN")
-                || l.starts_with("using")
+                || l.starts_with("[SETUP] using")
                 || l.starts_with("CONNECT")
         })
         .collect();
@@ -1027,9 +1027,7 @@ fn tls_in_tls_sets_up_as_c() {
             "[SSL] cf_connect() -> 0, done=1",
             "[SETUP] query ALPN",
             "[SSL] query ALPN: returning '(nil)'",
-            "[SSL] query ALPN",
-            "[SSL] query ALPN: returning '(nil)'",
-            "using HTTP/1.x",
+            "[SETUP] using HTTP/1.x",
         ],
         "{got:#?}"
     );
@@ -1038,10 +1036,10 @@ fn tls_in_tls_sets_up_as_c() {
     assert_eq!(backend.log().asked(), [1; 32]);
 }
 
-/// Plain HTTP tunneled through an HTTPS proxy: the tunnel's filter,
-/// asked what ALPN agreed, keeps the question (`cf_h1_proxy_query`), so
-/// the proxy's TLS below it, which answered for the CONNECT, says
-/// nothing.
+/// Plain HTTP tunneled through an HTTPS proxy: the setup filter asks
+/// what ALPN agreed and the tunnel's filter below it keeps the question
+/// (`cf_h1_proxy_query`), so the proxy's TLS below that, which answered
+/// for the CONNECT, says nothing.
 #[test]
 fn a_tunnel_through_an_https_proxy_keeps_the_alpn_question() {
     let (_, libraries) = super::tls::tls();
@@ -1054,7 +1052,9 @@ fn a_tunnel_through_an_https_proxy_keeps_the_alpn_question() {
         .iter()
         .map(String::as_str)
         .filter(|l| {
-            l.contains("query ALPN") || l.starts_with("using") || l.starts_with("[SETUP] added ")
+            l.contains("query ALPN")
+                || l.starts_with("[SETUP] using")
+                || l.starts_with("[SETUP] added ")
         })
         .collect();
     assert_eq!(
@@ -1064,8 +1064,8 @@ fn a_tunnel_through_an_https_proxy_keeps_the_alpn_question() {
             "[SETUP] added HTTP proxy tunnel filter",
             "[SSL-PROXY] query ALPN",
             "[SSL-PROXY] query ALPN: returning '(nil)'",
-            "[H1-PROXY] query ALPN",
-            "using HTTP/1.x",
+            "[SETUP] query ALPN",
+            "[SETUP] using HTTP/1.x",
         ],
         "{got:#?}"
     );

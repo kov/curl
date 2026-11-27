@@ -2095,19 +2095,24 @@ pub(super) fn up<H: Host>(
         closing.apply(c.lease.get());
     }
     let mut head = head_of(&c);
-    if c.https.is_some() {
-        // The winner's chain is asked whether HTTP/2 was agreed
-        // (`baller_connected`), from its SETUP filter: if it was, the
-        // HTTP/2 filter goes in below the HTTPS connect filter and is
-        // connected there and then (`Curl_http2_switch_at`).
-        let alpn = query_alpn(cx, c.lease.query(LayerQuery::Alpn), Component::Setup);
-        if alpn == Some(crate::tls::Chosen::H2) && cx.easy().libraries().h2.is_some() {
-            if let Err(kind) = crate::proto::http::open_session(cx, &mut c.lease) {
+    // The protocol's own filters go in below the setup filter as the
+    // chain below it is connected (`cf_setup_add_protocol_filters`):
+    // HTTP's decides what the connection speaks, and HTTP/2's filter,
+    // put in, is connected as the setup filter connects its chain again.
+    let tunnel = tunnel_of(&c);
+    if let ProtoState::Http(request) = &mut c.proto {
+        let entered = |cx: &mut StepCx<'_, H>, lease: &ConnLease| {
+            let h2 = Head { h2: true, ..head };
+            let chain = Chain::reentered(lease.conn(), h2, preface, tunnel);
+            super::side::setup_connect(cx, &chain);
+        };
+        match request.setup_filters(cx, &mut c.lease, entered) {
+            Ok(h2) => head.h2 = h2,
+            Err(kind) => {
                 https::call_ended(c.https, cx, Err(kind));
                 chain_connect_ended(cx, Err(kind));
                 return (TransferState::Connecting(c).fail(kind), Wake::Again);
             }
-            head.h2 = true;
         }
     }
     if c.https.is_some() {

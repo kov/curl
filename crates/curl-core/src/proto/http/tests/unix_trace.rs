@@ -139,8 +139,7 @@ fn a_unix_socket_is_connected_in_place_of_the_host() {
             [DNS] removing connected setup filter
             [DNS] destroy
             [HAPPY-EYEBALLS] removing connected setup filter
-            [HAPPY-EYEBALLS] destroy
-            [UNIX] query ALPN"
+            [HAPPY-EYEBALLS] destroy"
         )
     );
     let ends = ran.easy.report().primary().expect("the ends");
@@ -225,14 +224,13 @@ fn an_abstract_name_shows_as_nothing() {
     assert_eq!(lines[2], "[DNS] resolved unix://t-abs");
     assert_eq!(lines[9], "  Trying :0...");
     assert_eq!(
-        lines[lines.len() - 6..],
+        lines[lines.len() - 5..],
         [
             "Established connection to t-abs ( port 0) from  port 0",
             "[DNS] removing connected setup filter",
             "[DNS] destroy",
             "[HAPPY-EYEBALLS] removing connected setup filter",
             "[HAPPY-EYEBALLS] destroy",
-            "[UNIX] query ALPN"
         ]
     );
 }

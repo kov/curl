@@ -695,11 +695,12 @@ DNS filter for an address) and traces `connect, init`, `HTTPS-RR
 not available`, `1st attempt uses h1 from wanted versions`, its `connect -> R, done=D` at the end
 of each connect call (after `connect, all attempts failed` for a failure, whose chain C names
 truncated at it) and `adjust_pollset -> 0, N socks`. `query ALPN` is traced by the filter a
-question of what ALPN agreed is asked of: by `SETUP` as the HTTPS connect filter's attempt
-wins, by `HAPPY-EYEBALLS` or `SOCKS` under a tunnel's `CONNECT`, and by the top of the chain as
-HTTP starts on a new connection (`http_check_new_conn`: `[TCP]`, `[UNIX]`, `[SOCKS]`,
-`[H1-PROXY]`, `[SSL]`, `[HTTP/2]`); the TLS layer adds what it answers (`query ALPN: returning
-'http/1.1'`, `'(nil)'` for none). Each call of the chain's connect ends with its top filter's
+question of what ALPN agreed is asked of: by `SETUP` as the chain below it is connected, for
+HTTP's protocol filters (`Curl_http_setup_filters`), and by `HAPPY-EYEBALLS` or `SOCKS` under a
+tunnel's `CONNECT`; the TLS layer adds what it answers (`query ALPN: returning 'http/1.1'`,
+`'(nil)'` for none). `SETUP` then says the version it found: `using HTTP/3 (via ALPN)`,
+`adding HTTP/2 filter` and `using HTTP/2 (via ALPN)` or `(over clean TCP)`, or `using
+HTTP/1.x`; nothing says the version as the first request is sent. Each call of the chain's connect ends with its top filter's
 `[DNS] Curl_conn_connect(block=0) -> R, done=D`. `SSLS` traces the session cache's lookups,
 additions and takings as C's (§4.9). `SSL-PROXY` traces an HTTPS proxy's TLS layer as `SSL`
 traces the origin's, its part of a pollset said once, and twice once a tunnel through it is made
@@ -2117,14 +2118,13 @@ a `Part` over the stream (`Carrier`: the stream, its socket's trace and the conn
 close), so the connection's health check and goodbye ask it first with no case for its version,
 and a `Mux`, which answers what the pool asks of any session: the version it speaks and the
 peer's limit on streams. The pool and the engine ask `Conn::multiplexes`, never a version; the
-HTTP code reaches `H2Conn` by matching. Where the HTTPS connect filter's winner agreed on `h2`
-by ALPN, which is offered first where the handle has an HTTP/2 library and its version allows it
-(`alpn_get_spec`), the session is made as the connection is set up, its filter shown in the
-chain below the HTTPS connect filter (`baller_connected`, `Curl_http2_switch_at`). Otherwise
-the connection's first request finds what the connection speaks (`http_check_new_conn`):
-HTTP/2 if ALPN agreed on it with no HTTPS connect filter (an HTTPS proxy forwarding), or by
-prior knowledge with nothing between, the session made then; the connection then speaks
-HTTP/2 for good, or HTTP/1. What the connection speaks is one field, `conn::mux::Speaks`: not
+HTTP code reaches `H2Conn` by matching. What an HTTP connection speaks is found as it is set
+up, once the chain below the setup filter is connected (`cf_setup_add_protocol_filters`,
+`Curl_http_setup_filters`): HTTP/3 if its QUIC filter won; HTTP/2 if ALPN agreed on `h2`
+(offered first where the handle has an HTTP/2 library and its version allows it,
+`alpn_get_spec`) or by prior knowledge with no forwarding proxy between, the session made then
+and its filter shown in the chain right below the setup filter, which is said to connect again
+over it; otherwise HTTP/1. The connection then speaks it for good. What the connection speaks is one field, `conn::mux::Speaks`: not
 found yet (`Unmade`, as a connection is made, and for good on one no HTTP request found it out
 on), HTTP/1 (`Http1`, no session; a local connection's from the start), a session made (`Made`),
 a protocol's own state with no session (`Line`, `conn/line.rs`'s `LineConn`: what FTP, IMAP,

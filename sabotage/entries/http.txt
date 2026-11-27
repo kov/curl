@@ -1223,11 +1223,11 @@ witness: curl-core proto::http::tests::a_connection_that_answered_http10_is_aske
 --- new
     } else if after_http10 || wanted == HttpVersion::Http10
 
-=== a new connection's first request does not say its HTTP version
+=== a new connection's setup does not say it speaks HTTP/1.x
 file: crates/curl-core/src/proto/http/h2.rs
-witness: curl-core proto::http::tests::a_get_is_sent_and_its_response_delivered
+witness: curl-core proto::http::tests::setup_trace::a_direct_setup_is_traced_as_c
 --- old
-        trace::info(cx, format_args!("using {version}"));
+            trace::of(cx, setup, format_args!("using HTTP/1.x"));
 --- new
 
 === a step reads for as long as its peer sends

@@ -87,9 +87,55 @@ witness: curl-core proto::http::tests::h2::a_connection_closed_under_a_stream_fa
 file: crates/curl-core/src/proto/http/h2.rs
 witness: curl-core proto::http::tests::h2::a_get_goes_as_fields_and_its_response_comes_as_lines
 --- old
-            Some(_) => prior,
+        } else if self.may_switch(cx, lease) {
 --- new
-            Some(_) => false,
+        } else if false {
+
+=== the HTTP/2 filter goes above the setup filter, where the HTTPS connect filter put it
+file: crates/curl-core/src/conn/chain.rs
+witness: curl-core proto::http::tests::h2_trace::alpn_agreeing_h2_makes_the_session_as_the_connection_is_set_up
+--- old
+        if head.https {
+            push(Component::HttpsConnect);
+        }
+        push(Component::Setup);
+        // The protocol's filter goes in right below it, once the chain
+        // below is connected (`cf_setup_add_protocol_filters`).
+        if head.h2 {
+            push(Component::Http2);
+        }
+--- new
+        if head.https {
+            push(Component::HttpsConnect);
+        }
+        if head.h2 {
+            push(Component::Http2);
+        }
+        push(Component::Setup);
+
+=== the setup filter is not said to connect its chain again once HTTP/2's filter is in
+file: crates/curl-core/src/proto/http/h2.rs
+witness: curl-core proto::http::tests::h2_trace::alpn_agreeing_h2_makes_the_session_as_the_connection_is_set_up
+--- old
+        entered(cx, lease);
+--- new
+        let _ = entered;
+
+=== a request forwarded to an HTTPS proxy is never told what the proxy's TLS agreed
+file: crates/curl-core/src/proto/http/h2.rs
+witness: curl-core proto::http::tests::tls::http_through_an_http_2_proxy_goes_as_its_streams_fields
+--- old
+        let tunneled = lease.conn().forwarding().is_none();
+--- new
+        let tunneled = true;
+
+=== what a new connection speaks is decided at its first request, not as it connects
+file: crates/curl-core/src/multi/state/connecting.rs
+witness: curl-core proto::http::tests::setup_trace::a_direct_setup_is_traced_as_c
+--- old
+    if let ProtoState::Http(request) = &mut c.proto {
+--- new
+    if let (ProtoState::Http(request), true) = (&mut c.proto, false) {
 
 === ALPN offers h2 without a library to speak it
 file: crates/curl-core/src/multi/state/https.rs
@@ -772,29 +818,13 @@ witness: curl-core proto::http::tests::h2_trace::a_step_reads_frames_however_man
             reads += 1;
             let closed = lease.conn().h2().is_none_or(H2Conn::closed);
 
-=== the HTTP/2 filter the HTTPS connect filter inserts is left out of its chains
+=== the HTTP/2 filter the protocol's filters put in is left out of its chains
 file: crates/curl-core/src/multi/state/connecting.rs
 witness: curl-core proto::http::tests::h2_trace::alpn_agreeing_h2_makes_the_session_as_the_connection_is_set_up
 --- old
-            head.h2 = true;
+            Ok(h2) => head.h2 = h2,
 --- new
-            head.h2 = false;
-
-=== a connection made HTTP/2 as it was set up is asked of its TLS filter first
-file: crates/curl-core/src/conn/mod.rs
-witness: curl-core proto::http::tests::h2_trace::alpn_agreeing_h2_makes_the_session_as_the_connection_is_set_up
---- old
-        if self.h2().is_some() {
---- new
-        if self.h2().is_some() && false {
-
-=== the request makes a second session over one made as the connection was set up
-file: crates/curl-core/src/proto/http/h2.rs
-witness: curl-core proto::http::tests::h2_trace::alpn_agreeing_h2_makes_the_session_as_the_connection_is_set_up
---- old
-        if h2 && lease.conn().h2().is_none() {
---- new
-        if h2 {
+            Ok(_) => head.h2 = false,
 
 === an HTTP/2 session's held input is not pending on its connection
 file: crates/curl-core/src/proto/http2.rs

@@ -80,8 +80,7 @@ fn a_get_traces_the_filter_s_lines_in_c_s_order() {
     assert_eq!(
         h2_lines(&ran.seen),
         expect(
-            "[HTTP/2] switching connection to HTTP/2
-             [HTTP/2] [0] created h2 session
+            "[HTTP/2] [0] created h2 session
              [HTTP/2] [0] -> FRAME[SETTINGS, len=18]
              [HTTP/2] cf_connect() -> 0, 1,
              [HTTP/2] [1] submit -> 0, 75
@@ -224,7 +223,7 @@ fn multi_states(seen: &Seen) -> Vec<String> {
 
 /// A server's stream limit other than the one last said is news to the
 /// multi, which hears it as the transfer's next step starts, after the
-/// connection found to multiplex was, in DID: C's lines, as the C build
+/// connection found to multiplex was, in PROTOCONNECT: C's lines, as the C build
 /// says them against nghttpd's `-m 50` (`on_frame_recv`'s
 /// `Curl_multi_connchanged`, `multi_runsingle`).
 #[test]
@@ -240,9 +239,9 @@ fn a_new_stream_limit_is_said_as_the_next_step_starts() {
             "[MULTI] [SETUP] -> [CONNECT]".to_owned(),
             "[MULTI] [CONNECT] -> [CONNECTING]".to_owned(),
             "[MULTI] [CONNECTING] -> [PROTOCONNECT]".to_owned(),
+            format!("[MULTI] [PROTOCONNECT] {changed}"),
             "[MULTI] [PROTOCONNECT] -> [DO]".to_owned(),
             "[MULTI] [DO] -> [DID]".to_owned(),
-            format!("[MULTI] [DID] {changed}"),
             "[MULTI] [DID] -> [PERFORMING]".to_owned(),
             "[HTTP/2] [0] MAX_CONCURRENT_STREAMS: 50".to_owned(),
             "[HTTP/2] [0] notify MAX_CONCURRENT_STREAMS: 50".to_owned(),
@@ -358,8 +357,9 @@ fn a_step_reads_frames_however_many_reads_they_take() {
 }
 
 /// Over TLS with ALPN agreeing `h2`, the session is made as the HTTPS
-/// connect filter's attempt wins, its filter in the chains the connect
-/// traces, and the request asks it what was agreed.
+/// connect filter's attempt connects, by the protocol's filters its setup
+/// filter adds, the HTTP/2 filter below it in the chains the connect
+/// traces; the request asks nothing.
 #[test]
 fn alpn_agreeing_h2_makes_the_session_as_the_connection_is_set_up() {
     use crate::libraries::Library;
@@ -398,27 +398,29 @@ fn alpn_agreeing_h2_makes_the_session_as_the_connection_is_set_up() {
                 "connected [",
                 "reduced to [",
                 "created h2 session",
+                "HTTP/2 filter",
+                "[!HTTP/2]",
+                "] using HTTP/",
             ]
             .iter()
             .any(|n| l.contains(n))
-                || l.ends_with("] using HTTP/2")
         })
         .collect();
-    // C's, from pytest test_02_08 (h2, `CURL_DEBUG=all`), with its
-    // connect's SETTINGS between the first three and the chain's. The
+    // C's, from pytest test_01_03 (h2, `CURL_DEBUG=all`), with its
+    // connect's SETTINGS between the session's line and the chain's. The
     // fake's chain has one `[DNS]`, its resolve being one filter.
     assert_eq!(
         lines,
         expect(
             "[0-0] [SETUP] query ALPN
              [0-0] [SSL] query ALPN: returning 'h2'
+             [0-0] [SETUP] adding HTTP/2 filter
+             [0-0] [SETUP] using HTTP/2 (via ALPN)
+             [0-0] [SETUP] connect [CHAIN]...[!SETUP][!HTTP/2][SSL][HAPPY-EYEBALLS][TCP]<fd=1000>
              [0-0] [HTTP/2] [0] created h2 session
              [0-0] [MULTI] [CONNECTING] connected \
-                 [CHAIN][DNS][HTTPS-CONNECT][HTTP/2][SETUP][SSL][HAPPY-EYEBALLS][TCP]<fd=1000>
-             [0-0] [MULTI] [CONNECTING] reduced to [CHAIN][HTTP/2][SSL][TCP]<fd=1000>
-             [0-0] [HTTP/2] query ALPN
-             [0-0] [SSL] query ALPN: returning 'h2'
-             [0-0] using HTTP/2"
+                 [CHAIN][DNS][HTTPS-CONNECT][SETUP][HTTP/2][SSL][HAPPY-EYEBALLS][TCP]<fd=1000>
+             [0-0] [MULTI] [CONNECTING] reduced to [CHAIN][HTTP/2][SSL][TCP]<fd=1000>"
         ),
         "{lines:#?}"
     );

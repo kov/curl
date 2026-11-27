@@ -108,7 +108,7 @@ pub(super) fn dialed<H: Host>(
     // it.
     let what = method_name(s.machine.dialing().asks_udp());
     let kind = lent.route.proxy.as_ref().map(|p| p.kind);
-    let chosen = super::query_alpn(cx, s.machine.query(LayerQuery::Alpn), below);
+    let chosen = super::query_alpn(cx, s.machine.query(LayerQuery::Alpn), below, false);
     let h2 = match chosen {
         Some(chosen) => {
             let name = chosen.name();

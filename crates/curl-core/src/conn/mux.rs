@@ -38,11 +38,11 @@ pub(crate) enum Session {
 /// the connection's readers see as a session or none.
 #[derive(Debug)]
 pub(crate) enum Speaks {
-    /// No request found what it speaks yet: an HTTP connection's first
-    /// request finds it (`http_check_new_conn`), and one of another
-    /// protocol stays so. Read as no session.
+    /// Not found what it speaks yet: an HTTP connection's protocol
+    /// filters find it as it is set up (`Curl_http_setup_filters`), and
+    /// one of another protocol stays so. Read as no session.
     Unmade,
-    /// No session: HTTP/1, as its first request found, or a connection
+    /// No session: HTTP/1, as its setup found, or a connection
     /// that moves no bytes over a network.
     Http1,
     /// The session it multiplexes over, HTTP/2's or HTTP/3's.

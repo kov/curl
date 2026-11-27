@@ -63,17 +63,6 @@ features: test-util
 --- new
         if !https || forwarded {
 
-=== a reused connection is asked what ALPN agreed
-file: crates/curl-core/src/proto/http.rs
-witness: curl-core proto::http::tests::https_trace::what_alpn_agreed_is_asked_of_a_new_connection_only
-features: test-util
---- old
-        if !reused {
-            self.check_new_conn(cx, lease)?;
-        }
---- new
-        self.check_new_conn(cx, lease)?;
-
 === the TLS filter answers what ALPN agreed with none
 file: crates/curl-core/src/conn/tls.rs
 witness: curl-core proto::http::tests::https_trace::what_alpn_agreed_is_asked_of_a_new_connection_only
@@ -84,13 +73,18 @@ features: test-util
             LayerQuery::Alpn => Some(LayerAnswer::Alpn(None, self.filter)),
 
 === the winning attempt is not asked what ALPN agreed
-file: crates/curl-core/src/multi/state/connecting.rs
+file: crates/curl-core/src/proto/http/h2.rs
 witness: curl-core proto::http::tests::https_trace::what_alpn_agreed_is_asked_of_a_new_connection_only
 features: test-util
 --- old
-        let alpn = query_alpn(cx, c.lease.query(LayerQuery::Alpn), Component::Setup);
+        let alpn = crate::multi::state::query_alpn(
+            cx,
+            lease.query(crate::conn::layer::LayerQuery::Alpn),
+            setup,
+            tunneled,
+        );
 --- new
-        let alpn = c.lease.conn().h2().map(|_| crate::tls::Chosen::H2);
+        let alpn = lease.conn().h2().map(|_| Chosen::H2);
 
 === the tunnel asks the proxy's dialer for ALPN where a SOCKS proxy is below
 file: crates/curl-core/src/multi/state/tunnel.rs

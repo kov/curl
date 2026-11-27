@@ -31,9 +31,9 @@ pub(crate) enum SetupPoint {
 /// filter, for an `https` origin no proxy forwards to with ALPN on
 /// (`Curl_cf_https_setup`), and above the name's DNS filter the one that
 /// asks for the origin's HTTPS record, unless the origin is an address.
-/// Below the HTTPS connect filter, once its winner agreed on HTTP/2, the
-/// HTTP/2 filter it inserts (`baller_connected`). Without the HTTPS
-/// connect filter, the origin's TLS, added, may ask for the record
+/// Below the setup filter, once HTTP/2 was agreed or is known, the
+/// HTTP/2 filter HTTP's protocol filters put in
+/// (`Curl_http_setup_filters`). Without the HTTPS connect filter, the origin's TLS, added, may ask for the record
 /// itself, its DNS filter put after the others (`tls_record`,
 /// `Curl_cf_ssl_insert_after`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -197,6 +197,30 @@ impl Chain {
         Chain::connected_over(route, head, haproxy, tunnel, sock)
     }
 
+    /// The chain of `conn`'s setup as its setup filter connects it again,
+    /// the protocol's filter put in below it (`cf_setup_connect_steps`):
+    /// connected from there down, the filter put in and those above not.
+    pub(crate) fn reentered(
+        conn: &super::Conn,
+        head: Head,
+        haproxy: bool,
+        tunnel: Component,
+    ) -> Chain {
+        let mut chain = Chain::connected(conn, head, haproxy, tunnel);
+        let len = chain.len;
+        for (filter, connected) in &mut chain.filters[..len] {
+            let above = matches!(
+                filter,
+                Component::DnsFilter
+                    | Component::HttpsConnect
+                    | Component::Setup
+                    | Component::Http2
+            );
+            *connected = !above;
+        }
+        chain
+    }
+
     /// The same, over `route` and its socket.
     fn connected_over(
         route: Dialing<'_>,
@@ -244,11 +268,13 @@ impl Chain {
         }
         if head.https {
             push(Component::HttpsConnect);
-            if head.h2 {
-                push(Component::Http2);
-            }
         }
         push(Component::Setup);
+        // The protocol's filter goes in right below it, once the chain
+        // below is connected (`cf_setup_add_protocol_filters`).
+        if head.h2 {
+            push(Component::Http2);
+        }
         // Each filter the setup adds goes right below it, so the last,
         // TLS's, is on top. An HTTPS proxy's TLS goes below its tunnel,
         // or, with none, is the origin's filter (`origin_is_proxy`), added

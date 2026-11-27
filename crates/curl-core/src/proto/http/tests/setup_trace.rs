@@ -65,11 +65,12 @@ fn a_direct_setup_is_traced_as_c() {
     assert_eq!(ran.result, Ok(()));
     let mut want = expect(&raced("origin", &format!("127.0.0.1:{PORT}")));
     want.extend(expect(
-        "[MULTI] [CONNECTING] connected [CHAIN][DNS][SETUP][HAPPY-EYEBALLS][TCP]<fd=1000>
+        "[SETUP] query ALPN
+        [SETUP] using HTTP/1.x
+        [MULTI] [CONNECTING] connected [CHAIN][DNS][SETUP][HAPPY-EYEBALLS][TCP]<fd=1000>
         [SETUP] removing connected setup filter
         [SETUP] destroy
-        [MULTI] [CONNECTING] reduced to [CHAIN][TCP]<fd=1000>
-        [TCP] query ALPN",
+        [MULTI] [CONNECTING] reduced to [CHAIN][TCP]<fd=1000>",
     ));
     assert_eq!(setup_lines(&ran), want);
 }
@@ -101,13 +102,14 @@ fn the_proxy_protocol_s_filter_is_added_and_goes() {
     want.extend(expect(
         "[SETUP] added HAPROXY filter
         [SETUP] connect [CHAIN][!DNS][!SETUP][!HAPROXY][HAPPY-EYEBALLS][TCP]<fd=1000>
+        [SETUP] query ALPN
+        [SETUP] using HTTP/1.x
         [MULTI] [CONNECTING] connected [CHAIN][DNS][SETUP][HAPROXY][HAPPY-EYEBALLS][TCP]<fd=1000>
         [SETUP] removing connected setup filter
         [SETUP] destroy
         [HAPROXY] removing connected setup filter
         [HAPROXY] destroy
-        [MULTI] [CONNECTING] reduced to [CHAIN][TCP]<fd=1000>
-        [TCP] query ALPN",
+        [MULTI] [CONNECTING] reduced to [CHAIN][TCP]<fd=1000>",
     ));
     assert_eq!(setup_lines(&ran), want);
 }
@@ -124,13 +126,14 @@ const TUNNEL: &str = "[SETUP] added HTTP proxy tunnel filter
     [HTTP-PROXY] CONNECT";
 
 const TUNNEL_UP_TRACE: &str =
-    "[MULTI] [CONNECTING] connected [CHAIN][DNS][SETUP][HTTP-PROXY][H1-PROXY][HAPPY-EYEBALLS][TCP]<fd=1000>
+    "[SETUP] query ALPN
+    [SETUP] using HTTP/1.x
+    [MULTI] [CONNECTING] connected [CHAIN][DNS][SETUP][HTTP-PROXY][H1-PROXY][HAPPY-EYEBALLS][TCP]<fd=1000>
     [SETUP] removing connected setup filter
     [SETUP] destroy
     [HTTP-PROXY] removing connected setup filter
     [HTTP-PROXY] destroy
-    [MULTI] [CONNECTING] reduced to [CHAIN][H1-PROXY][TCP]<fd=1000>
-    [H1-PROXY] query ALPN";
+    [MULTI] [CONNECTING] reduced to [CHAIN][H1-PROXY][TCP]<fd=1000>";
 
 /// Through an HTTP proxy's tunnel, its answer read in the call after the
 /// one that sent the `CONNECT`.
@@ -162,6 +165,8 @@ fn the_proxy_line_after_a_tunnel_is_traced_as_c() {
     want.extend(expect(
         "[SETUP] added HAPROXY filter
         [SETUP] connect [CHAIN][!DNS][!SETUP][!HAPROXY][HTTP-PROXY][H1-PROXY][HAPPY-EYEBALLS][TCP]<fd=1000>
+        [SETUP] query ALPN
+        [SETUP] using HTTP/1.x
         [MULTI] [CONNECTING] connected [CHAIN][DNS][SETUP][HAPROXY][HTTP-PROXY][H1-PROXY][HAPPY-EYEBALLS][TCP]<fd=1000>
         [SETUP] removing connected setup filter
         [SETUP] destroy
@@ -169,8 +174,7 @@ fn the_proxy_line_after_a_tunnel_is_traced_as_c() {
         [HAPROXY] destroy
         [HTTP-PROXY] removing connected setup filter
         [HTTP-PROXY] destroy
-        [MULTI] [CONNECTING] reduced to [CHAIN][H1-PROXY][TCP]<fd=1000>
-        [H1-PROXY] query ALPN",
+        [MULTI] [CONNECTING] reduced to [CHAIN][H1-PROXY][TCP]<fd=1000>",
     ));
     assert_eq!(setup_lines(&ran), want);
 }
@@ -228,11 +232,12 @@ fn a_socks_proxy_s_setup_is_traced_as_c() {
         {socks}
         {socks}
         {socks}
+        [SETUP] query ALPN
+        [SETUP] using HTTP/1.x
         [MULTI] [CONNECTING] connected [CHAIN][DNS][SETUP][SOCKS][HAPPY-EYEBALLS][TCP]<fd=1000>
         [SETUP] removing connected setup filter
         [SETUP] destroy
-        [MULTI] [CONNECTING] reduced to [CHAIN][SOCKS][TCP]<fd=1000>
-        [SOCKS] query ALPN"
+        [MULTI] [CONNECTING] reduced to [CHAIN][SOCKS][TCP]<fd=1000>"
     )));
     assert_eq!(setup_lines(&ran), want);
 }
@@ -274,13 +279,14 @@ fn a_pre_proxy_s_and_a_tunnel_s_setup_is_traced_as_c() {
         [HTTP-PROXY] installing subfilter for HTTP/1.1
         [SETUP] connect [CHAIN][!DNS][!DNS][!SETUP][!HTTP-PROXY][!H1-PROXY][SOCKS][HAPPY-EYEBALLS][TCP]<fd=1000>
         [HTTP-PROXY] CONNECT
+        [SETUP] query ALPN
+        [SETUP] using HTTP/1.x
         [MULTI] [CONNECTING] connected [CHAIN][DNS][DNS][SETUP][HTTP-PROXY][H1-PROXY][SOCKS][HAPPY-EYEBALLS][TCP]<fd=1000>
         [SETUP] removing connected setup filter
         [SETUP] destroy
         [HTTP-PROXY] removing connected setup filter
         [HTTP-PROXY] destroy
-        [MULTI] [CONNECTING] reduced to [CHAIN][H1-PROXY][SOCKS][TCP]<fd=1000>
-        [H1-PROXY] query ALPN"
+        [MULTI] [CONNECTING] reduced to [CHAIN][H1-PROXY][SOCKS][TCP]<fd=1000>"
     )));
     assert_eq!(setup_lines(&ran), want);
 }
@@ -419,12 +425,11 @@ fn an_https_setup_is_traced_as_c() {
         [SETUP] connect [CHAIN]...[!SETUP][!SSL][HAPPY-EYEBALLS][TCP]<fd=1000>
         [SETUP] query ALPN
         [SSL] query ALPN: returning '(nil)'
+        [SETUP] using HTTP/1.x
         [MULTI] [CONNECTING] connected [CHAIN][DNS][HTTPS-CONNECT][SETUP][SSL][HAPPY-EYEBALLS][TCP]<fd=1000>
         [SETUP] removing connected setup filter
         [SETUP] destroy
-        [MULTI] [CONNECTING] reduced to [CHAIN][SSL][TCP]<fd=1000>
-        [SSL] query ALPN
-        [SSL] query ALPN: returning '(nil)'"
+        [MULTI] [CONNECTING] reduced to [CHAIN][SSL][TCP]<fd=1000>"
     ));
     assert_eq!(setup_lines(&ran), want);
 }

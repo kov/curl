@@ -34,17 +34,21 @@ http
 
 <verify>
 <file name="%LOGDIR/stderr%TESTNUMBER" mode="text">
-* [SETUP] added
-* [MULTI] [CONNECTING] cf_setup_connect [0][!DNS][!SETUP]
-* [MULTI] [CONNECTING] cf_setup_connect [0][!DNS][!SETUP][!HAPPY-EYEBALLS]
-* [MULTI] [CONNECTING] cf_setup_connect [0][!DNS][!SETUP][!HAPPY-EYEBALLS]
-* [MULTI] [CONNECTING] connected [0][DNS][SETUP][HAPPY-EYEBALLS][TCP]
+* [SETUP] connect [CHAIN][!DNS][!SETUP]
+* [SETUP] happy eyeballing to origin ADDRESS
+* [SETUP] connect [CHAIN][!DNS][!SETUP][!HAPPY-EYEBALLS]
+* [SETUP] connect [CHAIN][!DNS][!SETUP][!HAPPY-EYEBALLS]
+* [SETUP] query ALPN
+* [SETUP] using HTTP/1.x
+* [MULTI] [CONNECTING] connected [CHAIN][DNS][SETUP][HAPPY-EYEBALLS][TCP]
 * [SETUP] removing connected setup filter
 * [SETUP] destroy
-* [MULTI] [CONNECTING] reduced to [0][TCP]
+* [MULTI] [CONNECTING] reduced to [CHAIN][TCP]
 </file>
 <stripfile>
-$_ = '' if !/^\* \[(?:SETUP\] (?:added\s*$|removing|destroy)|MULTI\] \[CONNECTING\] (?:cf_setup_connect|connected|reduced to))/
+$_ = '' if !/^\* \[(?:SETUP\] |MULTI\] \[CONNECTING\] (?:connected|reduced to) )/
+s/<fd=\d+>//
+s/(happy eyeballing to origin )\S+/${1}ADDRESS/
 </stripfile>
 </verify>
 </testcase>

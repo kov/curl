@@ -1002,17 +1002,19 @@ pub(crate) fn native_of(answer: Option<LayerAnswer>) -> Option<TlsNative> {
 /// (`Curl_conn_cf_get_alpn_negotiated`), its layers having answered
 /// `LayerQuery::Alpn` with `answer`: the filter says it is asked, and the
 /// TLS session, if one answers, what it answers; the others answer none,
-/// or pass the question on, saying nothing.
+/// or pass the question on, saying nothing. `tunneled` if a tunnel
+/// through the proxy is between `top` and the proxy's TLS.
 pub(crate) fn query_alpn<H: Host>(
     cx: &mut StepCx<'_, H>,
     answer: Option<LayerAnswer>,
     top: Component,
+    tunneled: bool,
 ) -> Option<crate::tls::Chosen> {
     trace::of(cx, top, format_args!("query ALPN"));
-    // An HTTPS proxy's TLS answers only when asked first: a tunnel's
-    // filter above it keeps the question (`cf_h1_proxy_query`).
+    // An HTTPS proxy's TLS answers only when no tunnel is between: a
+    // tunnel's filter above it keeps the question (`cf_h1_proxy_query`).
     if let Some(LayerAnswer::Alpn(chosen, filter)) = answer
-        && (filter != Component::SslProxy || top == Component::SslProxy)
+        && (filter != Component::SslProxy || !tunneled)
     {
         // QUIC's filter answers saying nothing (`cf_ngtcp2_query`).
         if filter != Component::Http3 {

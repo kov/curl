@@ -97,9 +97,12 @@ fn a_get_goes_as_fields_and_its_response_comes_as_lines() {
         "the head is traced as it was made"
     );
     let text = ran.seen.text();
-    let opened = text.iter().position(|l| l == "using HTTP/2\n").unwrap();
+    let opened = text
+        .iter()
+        .position(|l| l.starts_with("[HTTP/2] [1] OPENED stream"))
+        .unwrap();
     assert_eq!(
-        text[opened + 1..opened + 9],
+        text[opened..opened + 8],
         [
             format!("[HTTP/2] [1] OPENED stream for http://127.0.0.1:{PORT}/x?y\n"),
             "[HTTP/2] [1] [:method: GET]\n".to_owned(),
@@ -323,7 +326,11 @@ fn an_alternative_in_http_2_is_reached_in_http_2() {
         let connecting =
             format!("Alt-svc connecting from [{src}]127.0.0.1:1 to [h2]127.0.0.1:{PORT}\n");
         assert!(text.contains(&connecting), "{text:?}");
-        assert!(text.iter().any(|l| l == "using HTTP/2\n"), "{text:?}");
+        assert!(
+            text.iter()
+                .any(|l| l.starts_with("[HTTP/2] [1] OPENED stream")),
+            "{text:?}"
+        );
         ran.easy.save_alt_svc().unwrap();
         let kept = std::fs::read_to_string(&file).unwrap();
         std::fs::remove_file(&file).unwrap();
@@ -383,13 +390,11 @@ fn alpn_offers_h2_where_a_library_speaks_it() {
         assert_eq!(ran.result, Ok(()), "{:?}", ran.seen.text());
         assert_eq!(ran.seen.body(), b"hello");
         let text = ran.seen.text();
-        let using = if h2_spoken {
-            "using HTTP/2\n"
-        } else {
-            "using HTTP/1.x\n"
-        };
         assert_eq!(backend.log().alpn, Some(offer), "{version:?}");
-        assert!(text.iter().any(|l| l == using), "{text:?}");
+        let opened = text
+            .iter()
+            .any(|l| l.starts_with("[HTTP/2] [1] OPENED stream"));
+        assert_eq!(opened, h2_spoken, "{text:?}");
         let first = if h2_spoken { "h2" } else { "h1" };
         let line = format!("[HTTPS-CONNECT] 1st attempt uses {first} from wanted versions\n");
         assert!(text.contains(&line), "{version:?} {text:?}");
@@ -1780,9 +1785,6 @@ fn two_transfers_share_a_connection() {
         text.iter().any(|l| l == "Multiplexed connection found\n"),
         "{text:?}"
     );
-    // The connection is reused: its first request's check is not made
-    // again (`http_check_new_conn`, only on `!conn->bits.reuse`).
-    assert!(!text.iter().any(|l| l == "using HTTP/2\n"), "{text:?}");
 }
 
 /// A transfer taken out of the multi with its stream still open resets
@@ -2094,26 +2096,27 @@ fn h2_pair_traced(second: &[u8]) -> Vec<String> {
     multi_states(&both)
 }
 
-/// A connection found to speak HTTP/2 by prior knowledge, as its request
-/// is made, is news the multi hears as the transfer's next step starts,
-/// in DID, once: the one waiting is let out then, and DID would let out
-/// another (`Curl_conn_set_multiplex`, `multi_runsingle`,
-/// `multistate_did`). The C build says the same against nghttpd
+/// A connection found to speak HTTP/2 by prior knowledge, as its setup
+/// filter connects it, lets the one waiting out at once, and is news the
+/// multi hears as the transfer's next step starts, in PROTOCONNECT, once
+/// (`Curl_http_setup_filters`, `Curl_conn_set_multiplex`,
+/// `multi_runsingle`). The C build says the same against nghttpd
 /// (`--http2-prior-knowledge -Z`).
 #[test]
 fn a_connection_found_to_multiplex_is_said_once_as_the_next_step_starts() {
     let states = h2_pair_traced(SECOND);
-    let did = states
+    let pending = states
         .iter()
-        .position(|l| l == "[MULTI] [DO] -> [DID]")
+        .position(|l| l == "[MULTI] [CONNECT] -> [PENDING]")
         .unwrap();
     assert_eq!(
-        states[did..did + 4],
+        states[pending..pending + 5],
         [
-            "[MULTI] [DO] -> [DID]",
-            "[MULTI] [DID] multi changed, check CONNECT_PEND queue",
+            "[MULTI] [CONNECT] -> [PENDING]",
             "[MULTI] [PENDING] -> [CONNECT]",
-            "[MULTI] [DID] -> [PERFORMING]",
+            "[MULTI] [CONNECTING] -> [PROTOCONNECT]",
+            "[MULTI] [PROTOCONNECT] multi changed, check CONNECT_PEND queue",
+            "[MULTI] [PROTOCONNECT] -> [DO]",
         ],
         "{states:#?}"
     );
@@ -2162,25 +2165,25 @@ fn h2_three_traced() -> (Vec<String>, Vec<Option<crate::report::Ends>>) {
     (multi_states(&all), ends)
 }
 
-/// In DID, the news that the first's connection multiplexes lets one
-/// waiting out, and DID lets out the other (`multistate_did`), before
-/// the first goes on, as the C build does against nghttpd
+/// The first's connection found to multiplex as it connects lets one
+/// waiting out, and the news of it, heard in PROTOCONNECT, the other,
+/// before the first goes on, as the C build does against nghttpd
 /// (`--http2-prior-knowledge -Z` of three URLs).
 #[test]
 fn did_over_a_multiplexing_connection_lets_one_more_out() {
     let (states, _) = h2_three_traced();
-    let did = states
+    let connected = states
         .iter()
-        .position(|l| l == "[MULTI] [DO] -> [DID]")
+        .position(|l| l == "[MULTI] [CONNECTING] -> [PROTOCONNECT]")
         .unwrap();
     assert_eq!(
-        states[did..did + 5],
+        states[connected - 1..connected + 4],
         [
-            "[MULTI] [DO] -> [DID]",
-            "[MULTI] [DID] multi changed, check CONNECT_PEND queue",
             "[MULTI] [PENDING] -> [CONNECT]",
+            "[MULTI] [CONNECTING] -> [PROTOCONNECT]",
+            "[MULTI] [PROTOCONNECT] multi changed, check CONNECT_PEND queue",
             "[MULTI] [PENDING] -> [CONNECT]",
-            "[MULTI] [DID] -> [PERFORMING]",
+            "[MULTI] [PROTOCONNECT] -> [DO]",
         ],
         "{states:#?}"
     );
@@ -2237,7 +2240,7 @@ fn a_goaway_is_said_as_the_next_step_starts() {
     assert_eq!(changed.len(), 2, "{states:#?}");
     assert_eq!(
         changed[0],
-        "[MULTI] [DID] multi changed, check CONNECT_PEND queue"
+        "[MULTI] [PROTOCONNECT] multi changed, check CONNECT_PEND queue"
     );
 }
 

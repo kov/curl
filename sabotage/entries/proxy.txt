@@ -613,9 +613,9 @@ witness: curl-core proto::http::tests::https_trace::tls_in_tls_sets_up_as_c
 file: crates/curl-core/src/multi/state/cx.rs
 witness: curl-core proto::http::tests::https_trace::a_tunnel_through_an_https_proxy_keeps_the_alpn_question
 --- old
-        && (filter != Component::SslProxy || top == Component::SslProxy)
+        && (filter != Component::SslProxy || !tunneled)
 --- new
-        && (filter != Component::SslProxy || top != Component::Ssl)
+        && (filter != Component::SslProxy || tunneled || !tunneled)
 
 === the proxy's verification is kept as the origin's
 file: crates/curl-core/src/multi/state/cx.rs

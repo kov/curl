@@ -550,60 +550,75 @@ enum StreamRecv {
 }
 
 impl Request {
-    /// What a connection's first request finds it speaks
-    /// (`http_check_new_conn`): HTTP/2 if its TLS agreed on it, or if the
-    /// application knows the origin speaks it and nothing is between;
-    /// HTTP/1 otherwise. The session is made as the connection is found
-    /// to speak HTTP/2 (`Curl_http2_switch`).
-    pub(super) fn check_new_conn<H: Host>(
+    /// What a new connection speaks, decided once its setup filter's
+    /// chain below is connected (`Curl_http_setup_filters`, run by
+    /// `cf_setup_add_protocol_filters`): HTTP/3 if QUIC agreed on it,
+    /// HTTP/2 if TLS did, or if the application knows the origin speaks it
+    /// and nothing is between, HTTP/1 otherwise. For HTTP/2 the filter
+    /// goes in below the setup filter, which connects its chain again:
+    /// `entered` says so before the session is made and connected
+    /// (`Curl_http2_switch_at`). Says whether HTTP/2's went in.
+    pub(crate) fn setup_filters<H: Host>(
         &mut self,
         cx: &mut StepCx<'_, H>,
         lease: &mut ConnLease,
-    ) -> Result<(), ErrorKind> {
-        let top = lease.conn().top();
+        entered: impl FnOnce(&mut StepCx<'_, H>, &ConnLease),
+    ) -> Result<bool, ErrorKind> {
+        let setup = Component::Setup;
+        // A request forwarded to the proxy goes over its TLS alone; one
+        // through its tunnel goes over the tunnel's filter.
+        let tunneled = lease.conn().forwarding().is_none();
         let alpn = crate::multi::state::query_alpn(
             cx,
             lease.query(crate::conn::layer::LayerQuery::Alpn),
-            top,
+            setup,
+            tunneled,
         );
         if alpn == Some(Chosen::H3) {
             // Its session came with its handshake.
-            trace::info(cx, format_args!("using HTTP/3"));
-            return Ok(());
+            trace::of(cx, setup, format_args!("using HTTP/3 (via ALPN)"));
+            return Ok(false);
         }
         let library = cx.easy().libraries().h2;
-        let prior = self.neg.prior && self.neg.wanted.h2;
-        let h2 = match library {
-            None => false,
-            Some(_) if alpn == Some(Chosen::H2) => true,
-            Some(_) if prior && lease.conn().forwarding().is_some() => {
-                trace::info(
-                    cx,
-                    format_args!("Ignoring HTTP/2 prior knowledge due to proxy"),
-                );
-                false
+        let clean = if library.is_some() && alpn == Some(Chosen::H2) {
+            false
+        } else if self.may_switch(cx, lease) {
+            true
+        } else {
+            // RTSP keeps a state of its own on the connection, put there
+            // as its first request goes.
+            if self.rtsp.is_none() {
+                lease.get().speaks_http1();
             }
-            Some(_) => prior,
+            trace::of(cx, setup, format_args!("using HTTP/1.x"));
+            return Ok(false);
         };
-        // One the HTTPS connect filter set up has its session already
-        // (`baller_connected`).
-        if h2 && lease.conn().h2().is_none() {
-            if alpn != Some(Chosen::H2) {
-                // The filter goes on the connection now (`Curl_http2_switch`).
-                trace::of(cx, H2, format_args!("switching connection to HTTP/2"));
-            }
-            open_session(cx, lease)?;
-            if prior {
-                // No ALPN said so, but the connection speaks it now.
-                lease.get().saw_version(ResponseVersion::Http2);
-            }
+        trace::of(cx, setup, format_args!("adding HTTP/2 filter"));
+        let over = if clean { "over clean TCP" } else { "via ALPN" };
+        trace::of(cx, setup, format_args!("using HTTP/2 ({over})"));
+        entered(cx, lease);
+        open_session(cx, lease)?;
+        if clean {
+            // No ALPN said so, but the connection speaks it now.
+            lease.get().saw_version(ResponseVersion::Http2);
         }
-        if !h2 {
-            lease.get().speaks_http1();
+        Ok(true)
+    }
+
+    /// HTTP/2 by prior knowledge, where a library speaks it and no proxy
+    /// forwards the request (`Curl_http2_may_switch_at`).
+    fn may_switch<H: Host>(&self, cx: &mut StepCx<'_, H>, lease: &ConnLease) -> bool {
+        if cx.easy().libraries().h2.is_none() || !(self.neg.prior && self.neg.wanted.h2) {
+            return false;
         }
-        let version = if h2 { "HTTP/2" } else { "HTTP/1.x" };
-        trace::info(cx, format_args!("using {version}"));
-        Ok(())
+        if lease.conn().forwarding().is_some() {
+            trace::info(
+                cx,
+                format_args!("Ignoring HTTP/2 prior knowledge due to proxy"),
+            );
+            return false;
+        }
+        true
     }
 
     /// The settings a request asks to go on in HTTP/2 with, over a

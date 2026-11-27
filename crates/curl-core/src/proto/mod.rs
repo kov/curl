@@ -1702,6 +1702,20 @@ impl ProtoState {
         }
     }
 
+    /// The sockets of the second connection's attempts while its first
+    /// hop is dialed, FTP's data, and what their filter traces as.
+    pub(crate) fn side_racing(
+        &self,
+    ) -> Option<(
+        impl Iterator<Item = crate::conn::io::SocketKey> + '_,
+        crate::components::Component,
+    )> {
+        match self {
+            ProtoState::Ftp(r) => r.data_racing(),
+            _ => None,
+        }
+    }
+
     /// Whether the request may be made again on a fresh connection, its
     /// reused one having died (`Curl_retry_request`): it got nothing
     /// back, and its protocol answers every request, as HTTP does, or it

@@ -554,6 +554,17 @@ impl Request {
             .flat_map(move |d| d.pollset(wanted, transfer))
     }
 
+    /// The sockets of the data connection's attempts while its first hop
+    /// is dialed, and what its socket filter traces as.
+    pub(crate) fn data_racing(
+        &self,
+    ) -> Option<(
+        impl Iterator<Item = crate::conn::io::SocketKey> + '_,
+        Component,
+    )> {
+        self.data.as_deref().and_then(DataConn::racing)
+    }
+
     /// `f` run with the data connection, if there is one, and the request
     /// beside it, which its setup borrows; the data connection is the
     /// request's again whatever `f` returns.

@@ -1701,7 +1701,10 @@ drivers from FTP's own phases (`SideSetup`, as C's ftp.c connects the second soc
 over what FTP's request lends them; or listened for and accepted, with TLS of the control connection's identity
 when protected, resuming first the copy of its latest session the control connection's TLS
 layer keeps (`tls::OwnSessions`, C's `connssl->session`), as servers may insist on; its socket joins the transfer's pollset (`ProtoState::side_pollset`,
-for what `ProtoState::side_interest` wants of it), and the transfer's DONE closes it (`ftp_done`),
+for what `ProtoState::side_interest` wants of it; in DO and DO_MORE, once up, for what the
+control connection waits for, as C's FTP filter adds it, `cf_ftp_adjust_pollset`, and while its
+first hop is dialed its socket and happy eyeballs filters say the pollset as the second chain's,
+`ProtoState::side_racing`), and the transfer's DONE closes it (`ftp_done`),
 whatever ended the transfer, its removal from the multi among them: one owner and one closer, so
 no later transfer on the connection can reach it, and one left unclosed is a socket dropped, which
 panics. FTP's `CCC` takes the control

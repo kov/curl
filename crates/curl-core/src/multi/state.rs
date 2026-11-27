@@ -1230,8 +1230,9 @@ impl TransferState {
                         set.add(s, events)?;
                     }
                     // A second connection, set up beside it, waits for
-                    // what its setup does (`ftp_domore_pollset`).
-                    if let Some(side) = x.proto.side_pollset(Events::NONE, waits) {
+                    // what its setup does; once up, for what the control
+                    // connection waits for (`cf_ftp_adjust_pollset`).
+                    if let Some(side) = x.proto.side_pollset(events, waits) {
                         for (s, events) in side {
                             set.add(s, events)?;
                         }
@@ -1343,6 +1344,11 @@ pub(crate) struct PollsetTrace<T> {
     proto: Option<Events>,
     /// While the setup runs, what its sockets' filters say.
     setup: Option<SetupTrace>,
+    /// While a second connection's first hop is dialed, FTP's data, its
+    /// attempts' sockets and what their filter traces as: said by its
+    /// chain's filters as FTP's adjusts the pollset
+    /// (`cf_ftp_adjust_pollset`).
+    side: Option<(Vec<SocketKey>, Component)>,
     /// What the origin's TLS session waits for, if it waits.
     tls: Option<TlsWait>,
     /// What an HTTPS proxy's waits for, if it waits, and whether a tunnel
@@ -1422,6 +1428,19 @@ impl Run {
             }),
             _ => None,
         };
+        let side = match &self.state {
+            TransferState::Doing(x) | TransferState::DoingMore(x) => match x.proto.side_racing() {
+                Some((keys, component)) => {
+                    let mut all = Vec::new();
+                    for key in keys {
+                        all.try_push(key)?;
+                    }
+                    Some((all, component))
+                }
+                None => None,
+            },
+            _ => None,
+        };
         // A protocol's own pollset, which C asks for in these states only.
         let proto = match &self.state {
             TransferState::Connecting(c) if c.login.is_some() => c
@@ -1439,6 +1458,7 @@ impl Run {
             wants,
             proto,
             setup,
+            side,
             tls: self.state.tls_waits(pool),
             proxy_tls: self.state.proxy_tls_waits(pool),
             h2_proxy: self.state.tunnels_h2(pool),
@@ -1480,6 +1500,7 @@ impl PollsetTrace<std::iter::Empty<(Instant, TimerKind)>> {
             wants: Wants::NONE,
             proto: None,
             setup: None,
+            side: None,
             tls: None,
             proxy_tls: None,
             h2_proxy: false,
@@ -1601,6 +1622,21 @@ impl<T: Iterator<Item = (Instant, TimerKind)> + Clone> PollsetTrace<T> {
                 let line = format_args!("adjust_pollset -> 0, {n} socks");
                 trace::of(cx, Component::HttpsConnect, line);
             }
+        }
+        // The second chain's socket filter says each attempt's socket, and
+        // its happy eyeballs filter how many sockets the pollset has so
+        // far, the control connection's first (`ftp_pollset`).
+        if let Some((keys, component)) = &self.side
+            && let Some(last) = all.iter().rposition(|(k, _)| keys.contains(k))
+        {
+            cx.as_second(|cx| {
+                for key in keys {
+                    let fd = key.get();
+                    let line = format_args!("adjust_pollset, !connected, POLLOUT fd={fd}");
+                    trace::of(cx, *component, line);
+                }
+                eyeballs(cx, last + 1);
+            });
         }
         if !trace::traces(cx, Component::Multi) {
             return;

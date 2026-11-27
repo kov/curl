@@ -289,6 +289,64 @@ fn an_answer_a_layer_holds_in_the_login_is_read_without_waiting() {
     assert!(text.text().contains(line), "{}", text.text());
 }
 
+/// The data connection is in the pollset as C's FTP filter puts it there
+/// (`cf_ftp_adjust_pollset`): while its first hop is dialed, its socket
+/// filter says its socket not connected and its happy eyeballs filter
+/// the sockets so far, the control connection's first; once it is up, it
+/// waits for what the control connection does, as DO_MORE's commands go
+/// on over that.
+#[test]
+fn the_data_connection_waits_beside_the_control_connection_in_doing_more() {
+    // Held from the answer to `TYPE` on.
+    let talk = control(&[b"150 here\r\n226 done\r\n"]).held();
+    talk.allow(5);
+    let file = data(b"hello");
+    let mut m = serving(&[&talk], &[&file]);
+    let (id, body, text) = added_tracing(
+        &mut m,
+        URL,
+        Easy::new(),
+        b"multi,tcp,happy-eyeballs",
+        |_| {},
+    );
+    for _ in 0..40 {
+        m.perform(&mut NoEvents).unwrap();
+        // Each pass's pollset traced, as `curl_multi_fdset` traces it.
+        m.sockets(&mut NoEvents, |_, _| {}).unwrap();
+    }
+    assert!(m.info_read().is_none(), "the answer to TYPE is awaited");
+    let said = text.text();
+    let at = |line: &str| {
+        said.find(line)
+            .unwrap_or_else(|| panic!("{line:?} in {said}"))
+    };
+    let dialing = at("[TCP-1] adjust_pollset, !connected, POLLOUT fd=1001\n");
+    assert!(
+        said[dialing..].starts_with(
+            "[TCP-1] adjust_pollset, !connected, POLLOUT fd=1001\n\
+             [HAPPY-EYEBALLS-1] adjust_pollset -> 0, 2 socks\n"
+        ),
+        "{said}"
+    );
+    let up = at("Established 2nd connection");
+    assert!(dialing < up, "{said}");
+    let waits: Vec<&str> = said[up..]
+        .lines()
+        .filter(|l| l.contains("[DOING_MORE] pollset["))
+        .collect();
+    assert!(!waits.is_empty(), "{said}");
+    assert!(
+        waits
+            .iter()
+            .all(|l| l.contains("pollset[fd=1000 IN, fd=1001 IN]")),
+        "{waits:#?}"
+    );
+    talk.allow(8);
+    let result = drive_to_completion(&mut m, id, &mut NoEvents).unwrap();
+    assert_eq!(result, Ok(()), "{}", text.text());
+    assert_eq!(*body.0.lock().unwrap(), b"hello");
+}
+
 /// The data connection goes as the transfer ends, its control connection
 /// kept for the next; each is counted as one the transfer made.
 #[test]

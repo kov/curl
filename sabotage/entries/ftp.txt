@@ -872,3 +872,21 @@ features: test-util debug-hooks
 --- new
         TransferState::Connecting(c) if c.login.is_some() && false => {
             return Some((&mut c.lease, &c.proto, Some(Waiting::Connecting)));
+
+=== a data connection up waits for nothing of its own in DOING_MORE
+file: crates/curl-core/src/multi/state.rs
+witness: curl-core proto::ftp::tests::the_data_connection_waits_beside_the_control_connection_in_doing_more
+features: test-util debug-hooks
+--- old
+                    if let Some(side) = x.proto.side_pollset(events, waits) {
+--- new
+                    if let Some(side) = x.proto.side_pollset(Events::NONE, waits) {
+
+=== the data connection's filters say nothing of the pollset as it is dialed
+file: crates/curl-core/src/multi/state.rs
+witness: curl-core proto::ftp::tests::the_data_connection_waits_beside_the_control_connection_in_doing_more
+features: test-util debug-hooks
+--- old
+        if let Some((keys, component)) = &self.side
+--- new
+        if let Some((keys, component)) = &self.side.as_ref().filter(|_| false)

@@ -13,7 +13,7 @@ use curl_alloc::TryArc;
 
 use crate::components::Component;
 use crate::conn::chain::{Chain, Head, SetupPoint};
-use crate::conn::io::{Closer, Events, Net, Remote, Sock, Socket};
+use crate::conn::io::{Closer, Events, Net, Remote, Sock, Socket, SocketKey};
 use crate::conn::mux::Carrier;
 use crate::conn::shutdown::ConnSettings;
 use crate::conn::{ConnNumber, Dial, NetRoute, Peer, Stream};
@@ -603,6 +603,21 @@ impl DataConn {
             .wants()
             .chain(racing.into_iter().flatten())
             .chain(up)
+    }
+
+    /// While its first hop is dialed, its attempts' sockets, which its
+    /// socket filter says in the pollset as not connected, and what that
+    /// filter traces as (`cf_socket_adjust_pollset`); none once a
+    /// handshake runs over the hop or it is up.
+    pub(crate) fn racing(&self) -> Option<(impl Iterator<Item = SocketKey> + '_, Component)> {
+        let Some(Phase::Connecting(m, _)) = self.phase.as_ref() else {
+            return None;
+        };
+        if m.handshake.is_some() {
+            return None;
+        }
+        let component = m.dialing().socket_component();
+        Some((m.racing_wants().map(|(s, _)| s.key()), component))
     }
 
     /// Move the shutdown of its direction the transfer used on, once it

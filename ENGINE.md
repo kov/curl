@@ -705,7 +705,8 @@ HTTP/1.x`; nothing says the version as the first request is sent. Each call of t
 additions and takings as C's (§4.9). `SSL-PROXY` traces an HTTPS proxy's TLS layer as `SSL`
 traces the origin's, its part of a pollset said once, and twice once a tunnel through it is made
 (the tunnel's filter asks it again); a tunnel's filter keeps the ALPN question it is asked, so
-the proxy's layer answers only when it is the top. The tunnel's answer is read through it a
+the proxy's layer answers only where no tunnel is between it and the filter asked: for the
+CONNECT itself, and for a request forwarded to the proxy. The tunnel's answer is read through it a
 byte at a time, as C's `recv_CONNECT_resp` reads, each read the socket's. C's `[SHUTDOWN]` lines and a
 shutdown's TLS lines are its internal handle's, so on the internal trace (§4.6).
 

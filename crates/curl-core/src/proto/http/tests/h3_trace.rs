@@ -2494,7 +2494,7 @@ fn race_lines(ran: &Ran) -> Vec<String> {
             "[UDP] destroy",
             "[TCP] destroy",
             "[TIMER] [ALPN_EYEBALLS]",
-            "using HTTP",
+            "[SETUP] using HTTP",
         ],
     )
 }
@@ -2536,6 +2536,8 @@ fn a_silent_quic_peer_gives_way_to_tcp_at_the_soft_timeout() {
     assert_eq!(got[..want.len()], want[..], "{got:#?}");
     let end = expect(
         "
+        [SETUP] using HTTP/1.x
+        [HTTPS-CONNECT] merged winner [CHAIN][!DNS][HTTPS-CONNECT][SETUP][SSL][HAPPY-EYEBALLS][TCP]<fd=1001>
         [HTTPS-CONNECT] connect -> 0, done=1
         [HTTPS-CONNECT] removing connected setup filter
         [HTTPS-CONNECT] destroy
@@ -2759,6 +2761,7 @@ fn a_stalled_quic_peer_gives_way_to_tcp_at_the_hard_timeout() {
         [HAPPY-EYEBALLS] query connect reply: 0ms
         [TIMER] [ALPN_EYEBALLS] set for 100000us
         [HTTPS-CONNECT] h3 inconclusive after 200, starting h1
+        [SETUP] using HTTP/1.x
         [HTTPS-CONNECT] destroy
         [SETUP] destroy
         [HAPPY-EYEBALLS] destroy
@@ -2796,6 +2799,7 @@ fn a_refused_quic_attempt_starts_tcp_at_once() {
         [HTTP/3] destroy
         [UDP] destroy
         [HTTPS-CONNECT] h3 baller failed, starting h1
+        [SETUP] using HTTP/1.x
         [HTTPS-CONNECT] removing connected setup filter
         [HTTPS-CONNECT] destroy
         [SETUP] destroy
@@ -2838,6 +2842,7 @@ fn a_late_quic_peer_wins_over_a_tcp_attempt_running() {
     let want = expect(
         "
         [HTTPS-CONNECT] h3 has not seen any data after 100ms, starting h1
+        [SETUP] using HTTP/3 (via ALPN)
         [HTTPS-CONNECT] connect -> 0, done=1
         [HTTPS-CONNECT] removing connected setup filter
         [HTTPS-CONNECT] destroy
@@ -2876,6 +2881,7 @@ fn a_late_quic_peer_wins_over_a_tcp_attempt_shaking_hands() {
     let want = expect(
         "
         [HTTPS-CONNECT] h3 has not seen any data after 100ms, starting h1
+        [SETUP] using HTTP/3 (via ALPN)
         [HTTPS-CONNECT] connect -> 0, done=1
         [HTTPS-CONNECT] removing connected setup filter
         [HTTPS-CONNECT] destroy
@@ -2920,6 +2926,7 @@ fn a_late_quic_peer_wins_after_the_leading_tcp_attempt_failed() {
         [TCP] destroy
         [HTTPS-CONNECT] connect -> 0, done=0
         [HTTPS-CONNECT] adjust_pollset -> 0, 1 socks
+        [SETUP] using HTTP/3 (via ALPN)
         [HTTPS-CONNECT] merged winner [CHAIN][!DNS][HTTPS-CONNECT][SETUP][HAPPY-EYEBALLS][HTTP/3][UDP]<fd=1000>
         [HTTPS-CONNECT] connect -> 0, done=1
         [HTTPS-CONNECT] removing connected setup filter
@@ -3038,6 +3045,7 @@ fn an_alternative_here_in_http3_is_tried_first() {
         [HTTPS-CONNECT] 1st attempt uses h3 from preferred version
         [HTTPS-CONNECT] 2nd attempt uses h1 from wanted versions
         [HTTPS-CONNECT] h3 baller failed, starting h1
+        [SETUP] using HTTP/1.x
         ",
     );
     assert!(in_order(&got, &want), "{got:#?}");
@@ -3068,6 +3076,7 @@ fn an_alternative_here_in_http1_leads_an_http3_transfer() {
         [HTTPS-CONNECT] 1st attempt uses h1 from preferred version
         [HTTPS-CONNECT] 2nd attempt uses h3 from wanted versions
         [TIMER] [ALPN_EYEBALLS] set for 100000us
+        [SETUP] using HTTP/1.x
         ",
     );
     assert!(in_order(&got, &want), "{got:#?}");
@@ -3098,6 +3107,7 @@ fn a_silent_tcp_first_gives_way_to_quic_at_the_soft_timeout() {
         [HAPPY-EYEBALLS] query connect reply: -1ms
         [HTTPS-CONNECT] h1 has not seen any data after 100ms, starting h3
         [HTTPS-CONNECT] adjust_pollset -> 0, 2 socks
+        [SETUP] using HTTP/3 (via ALPN)
         [HTTPS-CONNECT] connect -> 0, done=1
         [HTTPS-CONNECT] removing connected setup filter
         [HTTPS-CONNECT] destroy
@@ -3141,6 +3151,7 @@ fn a_refused_tcp_first_starts_quic_at_once() {
     let want = expect(
         "
         [HTTPS-CONNECT] h1 baller failed, starting h3
+        [SETUP] using HTTP/3 (via ALPN)
         [HTTPS-CONNECT] connect -> 0, done=1
         [HTTPS-CONNECT] destroy
         [SETUP] destroy
@@ -3236,6 +3247,7 @@ fn an_alternative_elsewhere_in_http3_is_dialed_over_quic() {
     let want = expect(
         "
         [HTTPS-CONNECT] 1st attempt uses h3 from wanted versions
+        [SETUP] using HTTP/3 (via ALPN)
         ",
     );
     assert!(in_order(&got, &want), "{got:#?}");
@@ -3507,13 +3519,14 @@ fn a_request_goes_as_early_data_under_a_session_resumed() {
                 "[HTTP/3] [0] cf_send(len=",
                 "[HTTP/3] handshake complete",
                 "[HTTP/3] server did",
-                "using HTTP/3",
+                "[SETUP] using HTTP/3",
             ],
         );
         let did = if rejected { " not" } else { "" };
         let want = expect(&format!(
             "SSL session allows 16384 bytes of early data, reusing ALPN 'h3'
             [HTTP/3] connect -> 0, done=1
+            [SETUP] using HTTP/3 (via ALPN)
             [HTTP/3] egress, send collected 2 packets in 2400 bytes
             [HTTP/3] [0] cf_send(len=74, eos=1) -> 0, 74
             [HTTP/3] handshake complete after 0ms, remote transport[max_udp_payload=1452, initial_max_data=786432]
@@ -5940,7 +5953,8 @@ fn a_get_over_quiche_is_traced_as_its_filter_traces_it() {
         &ran,
         &[
             "[HTTP/3]",
-            "using",
+            "[SETUP] query",
+            "[SETUP] using",
             "Request completely sent off",
             "[WRITE] xfer_write_resp",
             "Connection #0",
@@ -5954,6 +5968,8 @@ fn a_get_over_quiche_is_traced_as_its_filter_traces_it() {
         [HTTP/3] ingress, recvmmsg -> EAGAIN
         [HTTP/3] vquic_recvmmsg(len=13, packets=1, calls=1) -> 0
         [HTTP/3] peer verified
+        [SETUP] query ALPN
+        [SETUP] using HTTP/3 (via ALPN)
         [HTTP/3] ingress, recvmmsg -> EAGAIN
         [HTTP/3] quiche_send_request() -> 0
         [HTTP/3] [0] OPENED stream for https://localhost:{PORT}/

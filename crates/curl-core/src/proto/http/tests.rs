@@ -7913,7 +7913,10 @@ fn the_plain_build_says_no_debug_lines() {
     assert_eq!(ran_cut.result, Err(ErrorKind::PartialFile));
     for ran in [&ran, &ran_cut] {
         let text = ran.seen.of("text");
-        assert!(text.iter().any(|l| l.starts_with(b"using HTTP/1.x")));
+        assert!(
+            text.iter()
+                .any(|l| l.starts_with(b"Established connection to"))
+        );
         assert!(
             !text.iter().any(|l| crate::trace::debug_only(l)),
             "{text:?}"

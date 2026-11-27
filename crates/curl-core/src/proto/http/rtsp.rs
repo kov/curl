@@ -452,7 +452,8 @@ pub(crate) fn cseq(value: &[u8]) -> Option<u32> {
 impl Request {
     /// A request for `url`, whose scheme is `rtsp`, as the transfer's
     /// earlier ones left it `before`: in HTTP/1.1 alone, as C reads its
-    /// responses.
+    /// responses, and refused where the version asked for leaves HTTP/1.x
+    /// out (`rtsp_setup_connection`).
     pub(crate) fn rtsp<H: Host>(
         url: &crate::url::Url,
         to: super::super::Addressed<'_>,
@@ -460,6 +461,10 @@ impl Request {
         cx: &mut StepCx<'_, H>,
     ) -> Result<Box<Request>, ErrorKind> {
         let mut request = Request::of_scheme(url, to, before, cx)?;
+        if !request.neg.wanted.h1 || !request.neg.allowed.h1 {
+            let said = format_args!("RTSP is only supported over HTTP/1.x");
+            return Err(trace::fail(cx, ErrorKind::FailedInit, said));
+        }
         request.neg.h1_only();
         request.neg.only_10 = false;
         let options = cx.easy().options();

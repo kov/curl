@@ -118,6 +118,24 @@ fn an_options_request_is_sent_as_c_sends_it() {
     assert_eq!(ran.easy.rtsp().cseq_recv(), 1);
 }
 
+/// RTSP is spoken over HTTP/1.x alone: asked for in a version that
+/// leaves HTTP/1.x out, it is refused before anything is sent
+/// (`rtsp_setup_connection`, test 3708); asked for in one that has it,
+/// it goes in HTTP/1.x.
+#[test]
+fn rtsp_asked_for_without_http1_is_refused() {
+    use crate::options::HttpVersion;
+    let ok: &[u8] = b"RTSP/1.0 200 OK\r\nCSeq: 1\r\n\r\n";
+    for version in [HttpVersion::Http2Prior, HttpVersion::Http3Only] {
+        let (ran, _) = rtsp(&[ok], |o| o.http.version = version);
+        assert_eq!(ran.result, Err(ErrorKind::FailedInit), "{version:?}");
+        assert!(ran.request.is_empty(), "{version:?}");
+    }
+    let (ran, _) = rtsp(&[ok], |o| o.http.version = HttpVersion::Http2);
+    assert_eq!(ran.result, Ok(()));
+    assert!(ran.request.starts_with(b"OPTIONS * RTSP/1.0\r\n"));
+}
+
 /// Collects the multi's own trace.
 #[derive(Clone, Default)]
 struct Internal(Arc<Lock<Vec<u8>>>);

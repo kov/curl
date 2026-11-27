@@ -55,6 +55,9 @@ static CURLcode test_lib567(const char *URL)
   easy_setopt(curl, CURLOPT_USERAGENT, "test567");
   if(testnum == 1688)
     easy_setopt(curl, CURLOPT_NOBODY, 1L);
+  if(testnum == 3708)
+    easy_setopt(curl, CURLOPT_HTTP_VERSION,
+                (long)CURL_HTTP_VERSION_2_PRIOR_KNOWLEDGE);
 
   custom_headers = curl_slist_append(custom_headers, "Test-Number: 567");
   easy_setopt(curl, CURLOPT_RTSPHEADER, custom_headers);

@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="US-ASCII"?>
+<testcase>
+<info>
+<keywords>
+RTSP
+HTTP/2
+</keywords>
+</info>
+
+<client>
+<server>
+rtsp
+</server>
+<tool>
+lib567
+</tool>
+<name>
+RTSP over HTTP/2 by prior knowledge is refused before connecting
+</name>
+<command>
+rtsp://%HOSTIP:%RTSPPORT/%TESTNUMBER
+</command>
+</client>
+
+<verify>
+<errorcode>
+2
+</errorcode>
+<file name="%LOGDIR/stderr%TESTNUMBER" mode="text">
+* RTSP is only supported over HTTP/1.x
+</file>
+<stripfile>
+$_ = '' if !/^\*\s+(?:RTSP is only|Trying|Connected|Established)/
+</stripfile>
+</verify>
+</testcase>

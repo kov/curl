@@ -195,7 +195,6 @@ features: test-util debug-hooks
                 &identity,
                 self.base.peer(),
                 &self.in_place,
-                crate::multi::state::tls::Blocks::Yes,
                 cx,
             )?;
         }

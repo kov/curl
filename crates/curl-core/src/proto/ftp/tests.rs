@@ -535,7 +535,8 @@ fn a_refused_file_fails_though_done_goes_well() {
 }
 
 /// The replies and the file are read in the multi's buffer, grown to the
-/// most a read asked of it: the file's, cut at its size.
+/// most a read asked of it: the buffer's size, as the file, its size said,
+/// is read to its data connection's end (`CF_TYPE_SAFE_EOS`).
 #[test]
 fn the_replies_and_the_file_are_read_in_the_multis_buffer() {
     let mut replies = LOGIN_AND_SETUP[..6].to_vec();
@@ -547,7 +548,7 @@ fn the_replies_and_the_file_are_read_in_the_multis_buffer() {
     let result = drive_to_completion(&mut m, id, &mut NoEvents).unwrap();
     assert_eq!(result, Ok(()), "{}", text.text());
     assert_eq!(*body.0.lock().unwrap(), [b'f'; 2000]);
-    assert_eq!(m.recv_buf_room(), 2000, "the file read in it");
+    assert_eq!(m.recv_buf_room(), 16384, "the file read in it");
 }
 
 /// The data connection is the transfer's: a multi that goes with a
@@ -6099,11 +6100,53 @@ fn a_protected_connection_s_entry_is_let_go_as_it_is_established() {
     );
 }
 
-/// A file's size said, its reads ask for no more than is left of it: what
-/// the data connection sends past it is not read (`xfer_recv_resp`'s
-/// `totalleft`).
+/// A download asked for no range is read to its data connection's end,
+/// which FTP's filter says reliably (`CF_TYPE_SAFE_EOS`): in the read
+/// that met it, the data connection is shut down and closed, all said as
+/// FTP's filter's reads, as C's says them (`cf_ftp_recv`), and DONE has
+/// no data connection left to close.
 #[test]
-fn a_sized_file_is_read_no_further_than_its_size() {
+fn a_download_is_read_to_its_data_connection_s_end() {
+    let talk = control(&[b"150 here\r\n226 done\r\n"]);
+    let file = data(b"hello");
+    let mut m = serving(&[&talk], &[&file]);
+    let (id, body, text) = added_tracing(&mut m, URL, Easy::new(), b"all", |_| {});
+    let result = drive_to_completion(&mut m, id, &mut NoEvents).unwrap();
+    let said = text.text();
+    assert_eq!(result, Ok(()), "{said}");
+    assert_eq!(*body.0.lock().unwrap(), b"hello", "{said}");
+    said_in_order(
+        &said,
+        &[
+            "[MULTI] [DID] -> [PERFORMING]\n",
+            "[TCP-1] recv(len=16384) -> 0, 5\n",
+            "[FTP] recv(len=16384) -> 0, 5\n",
+            "[TCP-1] recv(len=16384) -> 0, 0\n",
+            "[MULTI] [PERFORMING] shutdown start on secondary connection\n",
+            "[TCP-1] destroy\n",
+            "[TCP-1] cf_socket_close, fd=1001\n",
+            "[FTP] recv(len=16384) -> 0, 0\n",
+            "[MULTI] [PERFORMING] -> [DONE]\n",
+        ],
+    );
+    // A debug build says the end as it is met.
+    #[cfg(feature = "debug-hooks")]
+    said_in_order(
+        &said,
+        &[
+            "[FTP] recv(len=16384) -> 0, 0\n",
+            "sendrecv_dl: we are done\n",
+        ],
+    );
+    assert!(!said.contains("closing DATA connection"), "{said}");
+}
+
+/// A file longer than its size said is read to its end all the same, and
+/// all of it written, its size then found wrong: the transfer fails, its
+/// connection closed, as C's build fails it against such a server
+/// (`Curl_sendrecv`'s "bytes remaining to read", measured 2026-11-27).
+#[test]
+fn a_file_longer_than_its_size_is_read_to_its_end_and_fails() {
     let talk = control(&[b"150 here\r\n226 done\r\n"]);
     let file = Conversation::replies(&[b"hello world"], true)
         .greeting()
@@ -6112,9 +6155,53 @@ fn a_sized_file_is_read_no_further_than_its_size() {
     let (id, body, text) = added(&mut m, URL, |_| {});
     let result = drive_to_completion(&mut m, id, &mut NoEvents).unwrap();
     let said = text.text();
-    assert_eq!(result, Ok(()), "{said}");
-    assert_eq!(*body.0.lock().unwrap(), b"hello", "{said}");
+    assert_eq!(result, Err(ErrorKind::PartialFile), "{said}");
+    assert_eq!(*body.0.lock().unwrap(), b"hello world", "{said}");
+    assert!(
+        said.contains("transfer closed with -6 bytes remaining to read"),
+        "{said}"
+    );
     assert!(!said.contains("Excess"), "{said}");
+}
+
+/// A resumed download's reads ask for no more than is left of its size:
+/// what the data connection sends past it is not read (`xfer_recv_resp`'s
+/// cap, a range's end not being its data connection's), and the data
+/// connection is closed as the transfer is done, unshut
+/// (`ftp_done_secondary_socket`).
+#[test]
+fn a_resumed_file_is_read_no_further_than_its_size() {
+    let talk = logged_in(&[
+        b"229 Entering Extended Passive Mode (|||8022|)\r\n",
+        b"200 binary\r\n",
+        b"213 5\r\n",
+        b"350 restarting\r\n",
+        b"150 here\r\n226 done\r\n",
+    ]);
+    let file = Conversation::replies(&[b"llo world"], true)
+        .greeting()
+        .giving(std::num::NonZeroUsize::new(3).unwrap());
+    let mut m = serving(&[&talk], &[&file]);
+    let e = Easy::new();
+    let (id, body, text) = added_tracing(&mut m, URL, e, b"all", |o| {
+        o.resume = Some(crate::options::Resume::At(
+            crate::options::ResumeOffset::new(2).unwrap(),
+        ));
+    });
+    let result = drive_to_completion(&mut m, id, &mut NoEvents).unwrap();
+    let said = text.text();
+    assert_eq!(result, Ok(()), "{said}");
+    assert_eq!(*body.0.lock().unwrap(), b"llo", "{said}");
+    assert!(said.contains("[FTP] recv(len=3) -> 0, 3\n"), "{said}");
+    assert!(!said.contains("shutdown start"), "{said}");
+    said_in_order(
+        &said,
+        &[
+            "[MULTI] [PERFORMING] -> [DONE]\n",
+            "[FTP] [STOP] closing DATA connection\n",
+            "[TCP-1] destroy\n",
+        ],
+    );
 }
 
 /// A control connection serves only a transfer logging in with the same

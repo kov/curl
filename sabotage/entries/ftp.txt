@@ -362,11 +362,11 @@ witness: curl-core proto::ftp::tests::the_data_connection_s_filters_name_its_soc
 --- new
     if cx.rank() == ConnRank::Second {
 
-=== a download's end does not wait for the data connection's shutdown
+=== a download's read does not wait for the data connection's shutdown
 file: crates/curl-core/src/proto/ftp.rs
 witness: curl-core proto::ftp::tests::the_data_connection_s_filters_name_its_socket
 --- old
-        if !source.0.shutdown(cx)? {
+        if done == Ok(false) {
 --- new
         if false {
 
@@ -380,7 +380,7 @@ witness: curl-core proto::ftp::tests::done_reads_once_before_it_waits
 
 === a read asks for more than is left of the size said
 file: crates/curl-core/src/proto/xfer.rs
-witness: curl-core proto::ftp::tests::a_sized_file_is_read_no_further_than_its_size
+witness: curl-core proto::ftp::tests::a_resumed_file_is_read_no_further_than_its_size
 features: test-util debug-hooks
 --- old
                     let left = size.saturating_sub(sink.bytecount());
@@ -899,3 +899,51 @@ features: test-util debug-hooks
         if let Some(side::SideSays::Shaking(key, waits)) = &self.side
 --- new
         if let Some(side::SideSays::Shaking(key, waits)) = &self.side.as_ref().filter(|_| false)
+
+=== a download asked for no range stops at its size
+file: crates/curl-core/src/proto/ftp.rs
+witness: curl-core proto::ftp::tests::a_download_is_read_to_its_data_connection_s_end
+features: test-util debug-hooks
+--- old
+            safe_eos: cx.easy().options().ranged().is_none(),
+--- new
+            safe_eos: false,
+
+=== a resumed download is read to its data connection's end
+file: crates/curl-core/src/proto/ftp.rs
+witness: curl-core proto::ftp::tests::a_resumed_file_is_read_no_further_than_its_size
+features: test-util debug-hooks
+--- old
+            safe_eos: cx.easy().options().ranged().is_none(),
+--- new
+            safe_eos: true,
+
+=== a data connection read to its end is left for DONE to close
+file: crates/curl-core/src/proto/ftp.rs
+witness: curl-core proto::ftp::tests::a_download_is_read_to_its_data_connection_s_end
+features: test-util debug-hooks
+--- old
+        self.failed = done.err();
+        self.spare = self.data.close_spent(cx);
+--- new
+        self.failed = done.err();
+
+=== a download's reads are not said as FTP's filter's
+file: crates/curl-core/src/proto/ftp.rs
+witness: curl-core proto::ftp::tests::a_download_is_read_to_its_data_connection_s_end
+features: test-util debug-hooks
+--- old
+            Component::Ftp,
+            format_args!("recv(len={max}) -> {code}, {n}"),
+--- new
+            Component::Smtp,
+            format_args!("recv(len={max}) -> {code}, {n}"),
+
+=== a download to its data connection's end stops reading once its body is done
+file: crates/curl-core/src/proto/xfer.rs
+witness: curl-core proto::ftp::tests::a_file_longer_than_its_size_is_read_to_its_end_and_fails
+features: test-util debug-hooks
+--- old
+                Some(size) if !safe_eos => {
+--- new
+                Some(size) => {

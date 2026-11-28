@@ -22,6 +22,12 @@ pub(crate) trait Source<H: Host>: HoldsRx {
     fn recv(&mut self, cx: &mut StepCx<'_, H>, max: usize) -> Result<Recv, RecvFailed>;
     /// Whether its layers hold bytes the socket will not wake for.
     fn data_pending(&mut self) -> bool;
+    /// Whether its end is the body's, said reliably by a layer that knows
+    /// it (`Curl_conn_has_safe_eos`): then it is read to its end, whatever
+    /// size the body is said to be.
+    fn safe_eos(&self) -> bool {
+        false
+    }
 }
 
 impl<H: Host> Source<H> for ConnLease {
@@ -190,14 +196,16 @@ impl Receive {
                 Some(allowed) => max.min(usize::try_from(allowed).unwrap_or(usize::MAX)),
                 None => max,
             };
-            // A size said is all that is read: what follows it is not
-            // asked for (`xfer_recv_resp`).
+            // A size said is all that is read, unless the source's end is
+            // the body's: what follows it is not asked for
+            // (`xfer_recv_resp`).
+            let safe_eos = source.safe_eos();
             let max = match self.size {
-                Some(size) => {
+                Some(size) if !safe_eos => {
                     let left = size.saturating_sub(sink.bytecount());
                     max.min(usize::try_from(left).unwrap_or(usize::MAX))
                 }
-                None => max,
+                _ => max,
             };
             // All is here, or the end is under way: the end is moved on,
             // and nothing more read (`xfer_recv_resp`).
@@ -238,7 +246,9 @@ impl Receive {
                 Ok(Recv::Data(_)) => {
                     let (all, fed) = fed.expect("what came was written");
                     deliver::write_resp(cx, all, false, fed.map(|_| ()));
-                    if fed? {
+                    // A body done is read no more, unless the source's end
+                    // is to be read (`sendrecv_dl`).
+                    if fed? && !safe_eos {
                         self.receiving = false;
                     }
                 }

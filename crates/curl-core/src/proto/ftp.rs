@@ -27,6 +27,8 @@ use super::xfer::{Receive, Sink, Source, write_end};
 use super::{Connect, DoPhase, DoStep, Finish, ProtoStep, Waiting};
 use crate::auth::creds::{Credentials, Takes};
 use crate::components::Component;
+use crate::conn::RecvFailed;
+use crate::conn::io::Recv;
 use std::net::{IpAddr, SocketAddr};
 
 use crate::conn::io::{Closer, Events, InterfaceAddress, Remote, Sock, Socket};
@@ -570,7 +572,10 @@ impl Request {
         let mut data = self.data.take()?;
         let r = f(self, &mut data);
         assert!(self.data.is_none(), "one data connection at a time");
-        self.data = Some(data);
+        // One a read closed at its end is gone.
+        if !data.closed() {
+            self.data = Some(data);
+        }
         Some(r)
     }
 
@@ -2414,43 +2419,104 @@ impl<H: Host> crate::upload::sending::Outlet<H> for DataOutlet<'_> {
 }
 
 /// What a download reads from: the data connection, its reads the second
-/// chain's.
-struct DataSource<'a>(&'a mut DataConn);
+/// chain's, read through FTP's filter (`cf_ftp_recv`). With no range
+/// asked for, its end is the download's, which FTP's filter says
+/// reliably (`CF_TYPE_SAFE_EOS`): the data connection is read to it, then
+/// shut down and closed in the read that met it, as the transfer goes on.
+struct DataSource<'a> {
+    data: &'a mut DataConn,
+    /// The buffer the multi lent the read in, once the read closed the
+    /// data connection it was in.
+    spare: crate::conn::RecvBuf,
+    /// Its end is the download's (`Curl_conn_has_safe_eos`, unless
+    /// `use_range`).
+    safe_eos: bool,
+    /// The shutdown at its end failed: the read that met it ends the
+    /// download with this.
+    failed: Option<ErrorKind>,
+}
 
-impl DataSource<'_> {
+impl<'a> DataSource<'a> {
+    fn new<H: Host>(cx: &StepCx<'_, H>, data: &'a mut DataConn) -> Self {
+        DataSource {
+            data,
+            spare: Default::default(),
+            safe_eos: cx.easy().options().ranged().is_none(),
+            failed: None,
+        }
+    }
+
     /// Its carrier, which exists as long as the download is read.
     fn with<R>(&mut self, f: impl FnOnce(&mut Carrier<'_>) -> R) -> R {
         let mut close = false;
         let mut carrier = self
-            .0
+            .data
             .carrier(&mut close)
             .expect("a download is read over a connected data connection");
         f(&mut carrier)
     }
+
+    /// The data connection's shutdown moved on; once it is done, the
+    /// connection closed (`Curl_cshutdn_cfchain_try_once`,
+    /// `Curl_cfchain_reset`), as it is once it failed, the failure kept
+    /// for the download's end: the read's answer, its end once it closed.
+    fn shut<H: Host>(&mut self, cx: &mut StepCx<'_, H>) -> Recv {
+        let done = self.data.shutdown(cx);
+        if done == Ok(false) {
+            return Recv::WouldBlock;
+        }
+        self.failed = done.err();
+        self.spare = self.data.close_spent(cx);
+        Recv::Eof
+    }
 }
 
 impl<H: Host> Source<H> for DataSource<'_> {
-    fn recv(
-        &mut self,
-        cx: &mut StepCx<'_, H>,
-        max: usize,
-    ) -> Result<crate::conn::io::Recv, crate::conn::RecvFailed> {
-        self.with(|carrier| cx.as_second(|cx| carrier.recv(cx, max)))
+    fn recv(&mut self, cx: &mut StepCx<'_, H>, max: usize) -> Result<Recv, RecvFailed> {
+        let got = if self.data.shutting() {
+            // Its end was met: only its shutdown is moved on.
+            Ok(self.shut(cx))
+        } else {
+            match self.with(|carrier| cx.as_second(|cx| carrier.recv(cx, max))) {
+                Ok(Recv::Eof) if self.safe_eos => Ok(self.shut(cx)),
+                got => got,
+            }
+        };
+        let (code, n) = match (&got, self.failed) {
+            (_, Some(kind)) => (kind.number(), 0),
+            (Ok(Recv::Data(n)), None) => (0, n.get()),
+            (Ok(Recv::Eof), None) => (0, 0),
+            (Ok(Recv::WouldBlock), None) => (crate::error::AGAIN_NUMBER, 0),
+            (Err(RecvFailed::OutOfMemory), None) => (ErrorKind::OutOfMemory.number(), 0),
+            (Err(RecvFailed::Os(_)), None) => (ErrorKind::RecvError.number(), 0),
+        };
+        trace::of(
+            cx,
+            Component::Ftp,
+            format_args!("recv(len={max}) -> {code}, {n}"),
+        );
+        got
     }
 
     fn data_pending(&mut self) -> bool {
-        self.with(|carrier| carrier.reborrow().data_pending())
+        !self.data.closed() && self.with(|carrier| carrier.reborrow().data_pending())
+    }
+
+    fn safe_eos(&self) -> bool {
+        self.safe_eos
     }
 }
 
 impl crate::conn::buf::HoldsRx for DataSource<'_> {
     fn swap_rx(&mut self, rx: crate::conn::RecvBuf) -> crate::conn::RecvBuf {
+        if self.data.closed() {
+            return std::mem::replace(&mut self.spare, rx);
+        }
         self.with(|carrier| std::mem::replace(carrier.rx_mut(), rx))
     }
 }
 
-/// Where a download's bytes go. Its end shuts the data connection down
-/// first, which may wait, and fails a body short of its size.
+/// Where a download's bytes go. Its end fails a body short of its size.
 struct DataBody<'a>(&'a mut Pipeline);
 
 impl<'s, H: Host> Sink<H, DataSource<'s>> for DataBody<'_> {
@@ -2463,17 +2529,20 @@ impl<'s, H: Host> Sink<H, DataSource<'s>> for DataBody<'_> {
         self.0.bytecount()
     }
 
-    /// The data connection shut down, then the end written through the
-    /// writers, which check a range's size (`cw_download_write`); then all
-    /// its bytes came, if it said how many (`Curl_sendrecv`).
+    /// The end written through the writers, which check a range's size
+    /// (`cw_download_write`); then all its bytes came, if it said how
+    /// many (`Curl_sendrecv`). A data connection read to its end is closed
+    /// by then; one read to its size is closed as the transfer is done
+    /// (`ftp_done_secondary_socket`).
     fn end(
         &mut self,
         cx: &mut StepCx<'_, H>,
         source: &mut DataSource<'s>,
         size: Option<u64>,
     ) -> Result<Option<ProtoStep>, ErrorKind> {
-        if !source.0.shutdown(cx)? {
-            return Ok(Some(ProtoStep::Blocked));
+        // Its shutdown failed: the read failed (`cf_ftp_recv`).
+        if let Some(kind) = source.failed.take() {
+            return Err(kind);
         }
         write_end(cx, self.0)?;
         let got = self.0.bytecount();
@@ -2742,7 +2811,7 @@ impl Request {
             self.upload_done = true;
         }
         if self.receive.is_receiving() {
-            let mut source = DataSource(data);
+            let mut source = DataSource::new(cx, data);
             let read = self
                 .receive
                 .read(cx, &mut source, &mut DataBody(&mut self.base.pipeline));

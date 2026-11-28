@@ -87,6 +87,17 @@ fn a_request_is_traced_through_c_s_states() {
         [MULTI] [COMPLETED] removed from multi, mid=1, running=0, total=1",
     ));
     assert_eq!(multi_lines(&ran), want);
+    // The connect under way is polled at the next call, not stepped
+    // again in the one that started it: the transfer waits once in
+    // CONNECTING, for its socket to write (`cf_tcp_connect`'s
+    // `EINPROGRESS`).
+    let said = ran.seen.text();
+    let waits: Vec<_> = said
+        .iter()
+        .filter(|l| l.contains("[CONNECTING] multi_wait(") || l.contains("[CONNECTING] pollset["))
+        .collect();
+    assert_eq!(waits.len(), 2, "{waits:?}");
+    assert!(waits[0].contains("pollset[fd=1000 OUT]"), "{waits:?}");
 }
 
 /// A redirect followed is done with in PERFORMING, and the next request

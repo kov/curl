@@ -1279,6 +1279,64 @@ fn a_data_connection_whose_goodbye_waits_is_not_read_again() {
     );
 }
 
+/// An upload's end, sent through FTP's filter, shuts the data connection
+/// down and closes it in the send that carried it, the bytes said sent
+/// only then (`cf_ftp_send`); an empty upload's end goes through the
+/// filter all the same (`xfer_send` of no bytes). DONE finds no data
+/// connection left to close either way, as C's build traces it.
+#[test]
+fn an_upload_s_end_shuts_its_data_connection_down_and_closes_it() {
+    let run = |body: &'static [u8]| {
+        let control = logged_in(&[
+            b"229 Entering Extended Passive Mode (|||8022|)\r\n",
+            b"200 binary\r\n",
+            b"150 go on\r\n226 stored\r\n",
+        ]);
+        let file = Conversation::replies(&[], false).greeting();
+        let mut m = serving(&[&control], &[&file]);
+        let (id, _, text) = added_tracing(&mut m, URL, Easy::new(), b"all", |o| {
+            o.method = crate::options::Method::Upload;
+            o.upload = crate::options::UploadSource::Bytes(
+                curl_alloc::TryArc::try_new(body.to_vec()).unwrap(),
+            );
+        });
+        let result = drive_to_completion(&mut m, id, &mut NoEvents).unwrap();
+        let said = text.text();
+        assert_eq!(result, Ok(()), "{said}");
+        assert_eq!(file.received(), body, "{said}");
+        assert!(!said.contains("closing DATA connection"), "{said}");
+        said
+    };
+    let said = run(b"up");
+    said_in_order(
+        &said,
+        &[
+            "[MULTI] [DID] -> [PERFORMING]\n",
+            "[TCP-1] send(len=2) -> 0, 2\n",
+            "shutdown start on secondary connection\n",
+            "[TCP-1] shut down successfully\n",
+            "[TCP-1] destroy\n",
+            "[TCP-1] cf_socket_close, fd=1001\n",
+            "[FTP] send(len=2, eos=1) -> 0, 2\n",
+            "upload completely sent off: 2 bytes\n",
+            "[MULTI] [PERFORMING] -> [DONE]\n",
+        ],
+    );
+    let said = run(b"");
+    said_in_order(
+        &said,
+        &[
+            "[MULTI] [DID] -> [PERFORMING]\n",
+            "shutdown start on secondary connection\n",
+            "[TCP-1] shut down successfully\n",
+            "[TCP-1] destroy\n",
+            "[FTP] send(len=0, eos=1) -> 0, 0\n",
+            "Request completely sent off\n",
+            "[MULTI] [PERFORMING] -> [DONE]\n",
+        ],
+    );
+}
+
 /// A protected upload's data connection whose peer never answers its
 /// goodbye gives up on it once a shutdown's time is out, woken by the
 /// transfer's `SHUTDOWN` timer, and the upload ends as the server says
@@ -1328,9 +1386,12 @@ fn an_upload_s_goodbye_never_answered_ends_once_its_time_is_out() {
             "shutdown start on secondary connection\n",
             "[SSL-1] shut down not done yet\n",
             "[TIMER] [SHUTDOWN] set for 2000000us\n",
+            "[FTP] send(len=2, eos=1) -> 81, 0\n",
             // A second's poll later, set again for what is left.
             "[TIMER] [SHUTDOWN] set for 1000000us\n",
             "shutdown timeout\n",
+            "[TCP-1] destroy\n",
+            "[FTP] send(len=2, eos=1) -> 0, 2\n",
             "upload completely sent off: 2 bytes\n",
             "[MULTI] [PERFORMING] -> [DONE]\n",
             "[WRITE] download_write header(type=2, blen=12) -> 0\n",

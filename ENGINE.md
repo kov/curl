@@ -1340,8 +1340,8 @@ pub(crate) struct Starts { op: Instant, single: Instant }  // in Timings: TIMER_
   shutdown it drives itself (`Curl_cshutdn_cfchain_try_once`): each try that is not done asks,
   through `SideDue`, for what is left of a connection shutdown's 2 s counted from the first,
   armed at the step's end unless it fires sooner (`arm_no_later`); a try once that is out says
-  "shutdown timeout" and fails with `OperationTimedout`, which an upload ignores, as C's send
-  does, and a download's read returns, as C's FTP filter's does.
+  "shutdown timeout" and fails with `OperationTimedout`, which an upload's send ignores and a
+  download's read returns, as C's FTP filter's do.
 - **`TimerQueue`** is an indexed binary min-heap with one entry per transfer, holding
   `deadlines.wake_at()` of that transfer, keyed by its `Key` with the position index by row.
   Capacity is reserved at `add`, and `update(key, Option<Instant>)` is O(log n) with no
@@ -1709,8 +1709,10 @@ A download is read through FTP's filter, as C's (`cf_ftp_recv`, `[FTP] recv(...)
 data chain's own reads): asked for no range, it is read to the data connection's end, whatever
 size was said, as FTP's filter says that end reliably (`CF_TYPE_SAFE_EOS`,
 `xfer::Source::safe_eos`), and the read that meets it shuts the data connection down and closes
-it, the transfer going on without it; a range or a resume is read to its size alone. The
-transfer's DONE closes a data connection still there (`ftp_done`), whatever ended the transfer,
+it, the transfer going on without it; a range or a resume is read to its size alone. An
+upload goes through FTP's filter too (`cf_ftp_send`, `[FTP] send(...)`): the send that carries
+its end, even with no bytes in it, shuts the data connection down, its bytes said sent only once
+that is done, and closes it. The transfer's DONE closes a data connection still there (`ftp_done`), whatever ended the transfer,
 its removal from the multi among them: one owner and one closer, so no later transfer on the
 connection can reach it, and one left unclosed is a socket dropped, which panics. FTP's `CCC` takes the control
 connection's own TLS off again (`LayerStack::clear_tls`, `Curl_ssl_cfilter_remove`): its

@@ -479,6 +479,17 @@ so: weaknesses kept because C has them.
   after the ids are the bytes traced, zeros and all. Pinned by
   `traced_bytes_with_the_ids_keep_a_zero_byte` (`crates/curl-core/src/proto/http/tests.rs`).
 
+## Sends of nothing
+
+- **An empty upload's end sends nothing to the socket.** C passes the end of an upload with no
+  bytes left down the connection's filters (`xfer_send`, `Curl_xfer_try_send`), and the socket's
+  filter traces a send of no bytes, `[TCP-1] send(len=0) -> 0, 0` (`cf_socket_send`). Here a
+  socket is never asked to send nothing: an FTP upload's empty end still goes through FTP's
+  filter, which shuts the data connection down, closes it and traces
+  `[FTP] send(len=0, eos=1) -> 0, 0` as C's does, but the socket's line is not said. The bytes
+  on the wire are C's. Pinned by `an_upload_s_end_shuts_its_data_connection_down_and_closes_it`
+  (`crates/curl-core/src/proto/ftp/tests.rs`).
+
 ## What C's quiche filter drops
 
 - **A stream reset over quiche keeps the peer's code.** quiche gives the code a stream was reset

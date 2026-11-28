@@ -28,7 +28,7 @@ use super::{Connect, DoPhase, DoStep, Finish, ProtoStep, Waiting};
 use crate::auth::creds::{Credentials, Takes};
 use crate::components::Component;
 use crate::conn::RecvFailed;
-use crate::conn::io::Recv;
+use crate::conn::io::{Recv, Sent};
 use std::net::{IpAddr, SocketAddr};
 
 use crate::conn::io::{Closer, Events, InterfaceAddress, Remote, Sock, Socket};
@@ -2390,31 +2390,72 @@ impl Request {
     }
 }
 
-/// The data connection, as an upload's body goes to it: shut down once
-/// the body is all sent, a failure to taken as done, as C takes it
-/// (`Curl_xfer_set_shutdown(data, TRUE, TRUE)`).
+/// The data connection, as an upload's body goes to it through FTP's
+/// filter (`cf_ftp_send`): the send that ends the body shuts the data
+/// connection down and, once that is done, closes it, the bytes said sent
+/// only then; each send said as the filter's.
 struct DataOutlet<'d>(&'d mut DataConn);
 
+impl DataOutlet<'_> {
+    /// The data connection's shutdown moved on, a failure of it, its
+    /// time's running out among them, taken as done: the server's answer
+    /// says how the upload went. Once done, the connection is closed. What
+    /// the send of `len` bytes answers, and whether it is done: all of
+    /// them once it is, none until then.
+    fn shut_down<H: Host>(&mut self, cx: &mut StepCx<'_, H>, len: usize) -> (Sent, bool) {
+        if !self.0.shutdown(cx).unwrap_or(true) {
+            return (Sent::WouldBlock, false);
+        }
+        self.0.close_spent(cx);
+        let sent = std::num::NonZeroUsize::new(len).map_or(Sent::WouldBlock, Sent::Bytes);
+        (sent, true)
+    }
+}
+
 impl<H: Host> crate::upload::sending::Outlet<H> for DataOutlet<'_> {
-    fn put(
-        &mut self,
-        cx: &mut StepCx<'_, H>,
-        bytes: &[u8],
-        _: bool,
-    ) -> std::io::Result<crate::conn::io::Sent> {
-        let mut close = false;
-        let mut carrier = self
-            .0
-            .carrier(&mut close)
-            .expect("an upload goes over a connected data connection");
-        cx.as_second(|cx| carrier.send(cx, bytes))
+    fn put(&mut self, cx: &mut StepCx<'_, H>, bytes: &[u8], eos: bool) -> std::io::Result<Sent> {
+        let len = bytes.len();
+        let (sent, done) = if self.0.shutting() {
+            // The body is all sent: only its shutdown is moved on.
+            let (sent, done) = self.shut_down(cx, len);
+            (Ok(sent), done)
+        } else if bytes.is_empty() {
+            assert!(eos, "nothing is sent but the end");
+            let (sent, done) = self.shut_down(cx, 0);
+            (Ok(sent), done)
+        } else {
+            let mut close = false;
+            let mut carrier = self
+                .0
+                .carrier(&mut close)
+                .expect("an upload goes over a connected data connection");
+            match cx.as_second(|cx| carrier.send(cx, bytes)) {
+                Ok(Sent::Bytes(n)) if eos && n.get() == len => {
+                    let (sent, done) = self.shut_down(cx, len);
+                    (Ok(sent), done)
+                }
+                sent => (sent, true),
+            }
+        };
+        let (code, n) = match &sent {
+            Ok(Sent::Bytes(n)) => (0, n.get()),
+            Ok(Sent::WouldBlock) if done => (0, 0),
+            Ok(Sent::WouldBlock) => (crate::error::AGAIN_NUMBER, 0),
+            Err(_) => (ErrorKind::SendError.number(), 0),
+        };
+        let eos = u8::from(eos);
+        trace::of(
+            cx,
+            Component::Ftp,
+            format_args!("send(len={len}, eos={eos}) -> {code}, {n}"),
+        );
+        sent
     }
 
-    /// The data connection's shutdown, a failure of it ignored, its
-    /// time's running out among them: the server's answer says how the
-    /// upload went (`cf_ftp_data_send`).
-    fn shut(&mut self, cx: &mut StepCx<'_, H>) -> Result<bool, ErrorKind> {
-        Ok(self.0.shutdown(cx).unwrap_or(true))
+    /// Its end goes through FTP's filter even with nothing in it, which
+    /// shuts the data connection down (`xfer_send` of no bytes).
+    fn sends_its_end(&self) -> bool {
+        true
     }
 }
 

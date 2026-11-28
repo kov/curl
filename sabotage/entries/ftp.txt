@@ -977,3 +977,14 @@ features: test-util
         if !self.0.shutdown(cx).unwrap_or(true) {
 --- new
         if !self.0.shutdown(cx).unwrap_or(true) && false {
+
+=== a download whose size is not what was said is not failed
+file: crates/curl-core/src/proto/ftp.rs
+witness: curl-core proto::ftp::tests::a_file_longer_than_its_size_is_read_to_its_end_and_fails
+features: test-util debug-hooks
+--- old
+            if let Some(size) = self.receive.size()
+                && size != got
+--- new
+            if let Some(size) = self.receive.size().filter(|_| false)
+                && size != got

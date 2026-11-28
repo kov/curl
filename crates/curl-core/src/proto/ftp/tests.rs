@@ -6227,6 +6227,8 @@ fn a_file_longer_than_its_size_is_read_to_its_end_and_fails() {
         said.contains("transfer closed with -6 bytes remaining to read"),
         "{said}"
     );
+    // Found once the reads are over, not by one (`Curl_sendrecv`).
+    assert!(!said.contains("sendrecv_dl() -> 18"), "{said}");
     assert!(!said.contains("Excess"), "{said}");
 }
 

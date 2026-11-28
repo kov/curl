@@ -2571,32 +2571,20 @@ impl<'s, H: Host> Sink<H, DataSource<'s>> for DataBody<'_> {
     }
 
     /// The end written through the writers, which check a range's size
-    /// (`cw_download_write`); then all its bytes came, if it said how
-    /// many (`Curl_sendrecv`). A data connection read to its end is closed
+    /// (`cw_download_write`). A data connection read to its end is closed
     /// by then; one read to its size is closed as the transfer is done
     /// (`ftp_done_secondary_socket`).
     fn end(
         &mut self,
         cx: &mut StepCx<'_, H>,
         source: &mut DataSource<'s>,
-        size: Option<u64>,
+        _: Option<u64>,
     ) -> Result<Option<ProtoStep>, ErrorKind> {
         // Its shutdown failed: the read failed (`cf_ftp_recv`).
         if let Some(kind) = source.failed.take() {
             return Err(kind);
         }
         write_end(cx, self.0)?;
-        let got = self.0.bytecount();
-        if let Some(size) = size
-            && size != got
-        {
-            let left = i128::from(size) - i128::from(got);
-            return Err(trace::fail(
-                cx,
-                ErrorKind::PartialFile,
-                format_args!("transfer closed with {left} bytes remaining to read"),
-            ));
-        }
         Ok(None)
     }
 }
@@ -2858,6 +2846,20 @@ impl Request {
                 .read(cx, &mut source, &mut DataBody(&mut self.base.pipeline));
             if read? != ProtoStep::Done {
                 return read;
+            }
+            // The read is over: all of the body came, if its size was
+            // said, as the transfer checks once its reads are
+            // (`Curl_sendrecv`).
+            let got = self.base.pipeline.bytecount();
+            if let Some(size) = self.receive.size()
+                && size != got
+            {
+                let left = i128::from(size) - i128::from(got);
+                return Err(trace::fail(
+                    cx,
+                    ErrorKind::PartialFile,
+                    format_args!("transfer closed with {left} bytes remaining to read"),
+                ));
             }
         }
         if self.base.pipeline.holds_output() {

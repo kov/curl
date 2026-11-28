@@ -372,11 +372,7 @@ impl Request {
     /// Its setup for the connection, said (`ftp_setup_connection`'s
     /// trace).
     pub(crate) fn set_up_said<H: Host>(cx: &mut StepCx<'_, H>) {
-        trace::of(
-            cx,
-            Component::Ftp,
-            format_args!("[STOP] setup connection -> 0"),
-        );
+        trace::of(cx, Component::Ftp, format_args!("setup connection -> 0"));
     }
 
     /// A transfer of `url`, `ftps` if `secured`: its peer, the

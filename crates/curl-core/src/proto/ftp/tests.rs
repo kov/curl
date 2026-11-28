@@ -6269,6 +6269,28 @@ fn a_protected_connection_s_entry_is_let_go_as_it_is_established() {
     );
 }
 
+/// The transfer's FTP state is set up as it connects, said without a
+/// state, as C's says it now that the state is its FTP filter's, made
+/// after (`ftp_setup_connection`).
+#[test]
+fn the_setup_is_said_without_a_state() {
+    let talk = control(&[b"150 here\r\n226 done\r\n"]);
+    let file = data(b"hello");
+    let mut m = serving(&[&talk], &[&file]);
+    let (id, _, text) = added_tracing(&mut m, URL, Easy::new(), b"all", |_| {});
+    let result = drive_to_completion(&mut m, id, &mut NoEvents).unwrap();
+    let said = text.text();
+    assert_eq!(result, Ok(()), "{said}");
+    said_in_order(
+        &said,
+        &[
+            "[MULTI] [CONNECT] [PGRS-POSTQUEUE] set\n",
+            "[FTP] setup connection -> 0\n",
+            "[MULTI] [CONNECT] [CPOOL] added connection 0.",
+        ],
+    );
+}
+
 /// A download asked for no range is read to its data connection's end,
 /// which FTP's filter says reliably (`CF_TYPE_SAFE_EOS`): in the read
 /// that met it, the data connection is shut down and closed, all said as

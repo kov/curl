@@ -1024,3 +1024,12 @@ features: test-util debug-hooks
         !matches!(self, LineConn::Ftp(_) | LineConn::Ws(_) | LineConn::Rtsp(_))
 --- new
         !matches!(self, LineConn::Ws(_) | LineConn::Rtsp(_))
+
+=== FTP's setup is said with a state
+file: crates/curl-core/src/proto/ftp.rs
+witness: curl-core proto::ftp::tests::the_setup_is_said_without_a_state
+features: test-util debug-hooks
+--- old
+        trace::of(cx, Component::Ftp, format_args!("setup connection -> 0"));
+--- new
+        trace::of(cx, Component::Ftp, format_args!("[STOP] setup connection -> 0"));

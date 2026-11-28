@@ -2898,8 +2898,7 @@ impl Request {
             // The server's verdict, its time to answer from now.
             pc.pp.restart_response_timer(cx.now());
             self.ending = Some(Ending::Reply);
-            self.ending_read = 0;
-            self.round = drive::Blocking::default();
+            self.await_answer(cx);
             return self.finishing(cx, lease, exchanged);
         }
         self.after_reply(cx, lease, result, exchanged)
@@ -3008,6 +3007,30 @@ impl Request {
         result
     }
 
+    /// Start awaiting an answer in DONE, as C's blocking read of it
+    /// starts (`getftpresponse`), said as it says it.
+    fn await_answer<H: Host>(&mut self, cx: &mut StepCx<'_, H>) {
+        self.ending_read = 0;
+        self.round = drive::Blocking::default();
+        trace::of(cx, Component::Ftp, format_args!("getftpresponse start"));
+    }
+
+    /// The answer awaited in DONE is read, or its read failed with
+    /// `result`, said as C's blocking read says it ends (`getftpresponse`):
+    /// what was read of it, and its code, none on a failure.
+    fn answer_ended<H: Host>(&self, cx: &mut StepCx<'_, H>, result: Result<u32, ErrorKind>) {
+        let (result, code) = match result {
+            Ok(code) => (0, code),
+            Err(e) => (e.number(), 0),
+        };
+        let read = self.ending_read;
+        trace::of(
+            cx,
+            Component::Ftp,
+            format_args!("getftpresponse -> result={result}, nread={read}, ftpcode={code}"),
+        );
+    }
+
     /// Read on what DONE awaits, as far as the connection lets it now:
     /// C reads it blocking (`getftpresponse`, `ftp_sendquote`).
     pub(crate) fn finishing<H: Host>(
@@ -3053,12 +3076,17 @@ impl Request {
                 Ok(Some(code)) => {
                     self.due = None;
                     self.round = drive::Blocking::default();
+                    self.answer_ended(cx, Ok(code));
                     if let Some(finish) = self.answered(cx, lease, code, exchanged) {
                         return finish;
                     }
                 }
                 Err(e) => {
                     self.due = None;
+                    // Out of time, C's read returns unsaid.
+                    if e != ErrorKind::OperationTimedout {
+                        self.answer_ended(cx, Err(e));
+                    }
                     return self.ending_failed(cx, lease, e, exchanged);
                 }
             }
@@ -3199,7 +3227,7 @@ impl Request {
             return Some(self.finished(cx, lease, Err(e)));
         }
         self.ending = Some(Ending::Postquote(at));
-        self.round = drive::Blocking::default();
+        self.await_answer(cx);
         Some(self.finishing(cx, lease, true))
     }
 

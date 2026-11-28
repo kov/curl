@@ -569,6 +569,43 @@ fn the_data_connection_closes_with_its_transfer() {
     drop(m);
 }
 
+/// Each answer DONE awaits, the server's verdict on the data and the
+/// answer to each command after the transfer, is said as C's blocking
+/// read of it says it (`getftpresponse`): its start, then what was read
+/// of it and its code once it is read, as C's build traces it.
+#[test]
+fn the_answers_done_awaits_are_said_as_c_s_blocking_read_says_them() {
+    let talk = control(&[b"150 here\r\n226 done\r\n", b"200 NOOP ok.\r\n"]);
+    let file = data(b"hello");
+    let mut m = serving(&[&talk], &[&file]);
+    let (id, _, text) = added_tracing(&mut m, URL, Easy::new(), b"all", |o| {
+        o.line
+            .make_mut()
+            .unwrap()
+            .postquote
+            .set([&b"NOOP"[..]])
+            .unwrap();
+    });
+    let result = drive_to_completion(&mut m, id, &mut NoEvents).unwrap();
+    let said = text.text();
+    assert_eq!(result, Ok(()), "{said}");
+    said_in_order(
+        &said,
+        &[
+            "[MULTI] [PERFORMING] -> [DONE]\n",
+            "Remembering we are in directory",
+            "[FTP] getftpresponse start\n",
+            // Read with the 150, so nothing is read for it: C counts what
+            // came since the last answer ended (`nread_resp`).
+            "[FTP] getftpresponse -> result=0, nread=0, ftpcode=226\n",
+            "[TCP] send(len=6) -> 0, 6\n",
+            "[FTP] getftpresponse start\n",
+            "[FTP] getftpresponse -> result=0, nread=14, ftpcode=200\n",
+            "[FTP] [STOP] done, result=0\n",
+        ],
+    );
+}
+
 /// The answer to a command sent after the transfer (`-Q -NOOP`) is
 /// awaited in DONE without stalling the multi's other transfers. C reads
 /// it blocking in `ftp_done` (`ftp_sendquote`), so a transfer beside it
@@ -3811,13 +3848,16 @@ fn a_verdict_that_never_comes_times_out() {
         let control = control(&[b"150 here\r\n"]);
         let file = data(b"hello");
         let mut m = serving(&[&control], &[&file]);
-        let (id, _, text) = added(&mut m, URL, |_| {});
+        let (id, _, text) = added_tracing(&mut m, URL, Easy::new(), b"ftp", |_| {});
         let result = drive_to_completion(&mut m, id, &mut NoEvents).unwrap();
         (result, text.text())
     };
     let (result, said) = run();
     assert_eq!(result, Err(ErrorKind::OperationTimedout), "{said}");
     assert!(said.contains("control connection looks dead"), "{said}");
+    // Out of time, C's blocking read returns without saying its end.
+    assert!(said.contains("[FTP] getftpresponse start\n"), "{said}");
+    assert!(!said.contains("getftpresponse ->"), "{said}");
     assert!(
         said.contains("closing connection #0") || said.contains("shutting down connection #0"),
         "{said}"

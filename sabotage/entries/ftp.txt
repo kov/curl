@@ -988,3 +988,30 @@ features: test-util debug-hooks
 --- new
             if let Some(size) = self.receive.size().filter(|_| false)
                 && size != got
+
+=== an answer awaited in DONE does not say its start
+file: crates/curl-core/src/proto/ftp.rs
+witness: curl-core proto::ftp::tests::the_answers_done_awaits_are_said_as_c_s_blocking_read_says_them
+features: test-util debug-hooks
+--- old
+        trace::of(cx, Component::Ftp, format_args!("getftpresponse start"));
+--- new
+        trace::of(cx, Component::Ftp, format_args!("getftpresponse begun"));
+
+=== an answer read in DONE does not say its end
+file: crates/curl-core/src/proto/ftp.rs
+witness: curl-core proto::ftp::tests::the_answers_done_awaits_are_said_as_c_s_blocking_read_says_them
+features: test-util debug-hooks
+--- old
+                    self.answer_ended(cx, Ok(code));
+--- new
+                    let _ = code;
+
+=== an answer DONE ran out of time for says its end
+file: crates/curl-core/src/proto/ftp.rs
+witness: curl-core proto::ftp::tests::a_verdict_that_never_comes_times_out
+features: test-util debug-hooks
+--- old
+                    if e != ErrorKind::OperationTimedout {
+--- new
+                    if true {

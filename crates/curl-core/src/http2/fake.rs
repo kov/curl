@@ -31,6 +31,9 @@
 //!
 //! - `XW <id>\n`: the next setting of stream `<id>`'s receive window
 //!   fails, as nghttp2's fails out of memory.
+//! - `XWI <id>\n`: the next setting of stream `<id>`'s receive window
+//!   fails without ending the session, as nghttp2's refuses an invalid
+//!   argument.
 //! - `XF\n`: from here on, a header block's fields are told as their
 //!   lines come, before the block's end has, as nghttp2 tells the fields
 //!   of a block split across reads (a HEADERS frame and its CONTINUATION,
@@ -196,8 +199,9 @@ struct Stream {
     window: i32,
     /// What the client used of its data and did not tell the peer yet.
     consumed: i32,
-    /// The next setting of its receive window fails.
-    window_fails: bool,
+    /// The next setting of its receive window fails, ending the session
+    /// if `fatal`.
+    window_fails: Option<bool>,
     /// What the server sent on it since the client last opened its
     /// window by as much (`effective_recv_data_length`).
     received: i32,
@@ -479,10 +483,11 @@ impl FakeSession {
                 self.fields_as_they_come = true;
                 Ok(Some(nl + 1))
             }
-            "XW" => {
+            "XW" | "XWI" => {
                 let id = num(1)? as i32;
+                let fatal = words[0] == "XW";
                 if let Some(s) = self.stream(id) {
-                    s.window_fails = true;
+                    s.window_fails = Some(fatal);
                 }
                 Ok(Some(nl + 1))
             }
@@ -841,12 +846,22 @@ impl Session for FakeSession {
         let Some(s) = self.open(stream.0) else {
             return Ok(());
         };
-        if std::mem::take(&mut s.window_fails) {
-            return Err(FrameError {
-                code: -901,
-                text: "Out of memory",
-                fatal: true,
-            });
+        match s.window_fails.take() {
+            Some(true) => {
+                return Err(FrameError {
+                    code: -901,
+                    text: "Out of memory",
+                    fatal: true,
+                });
+            }
+            Some(false) => {
+                return Err(FrameError {
+                    code: -501,
+                    text: "Invalid argument",
+                    fatal: false,
+                });
+            }
+            None => {}
         }
         s.window = size - STREAM_WINDOW;
         Ok(())

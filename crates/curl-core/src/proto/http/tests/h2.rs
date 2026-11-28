@@ -3309,6 +3309,57 @@ fn a_stream_whose_window_cannot_be_set_in_a_siblings_step_ends_the_session() {
     }
 }
 
+/// A sibling's window that cannot be set, nghttp2 refusing it without
+/// ending the session, resets the sibling's stream in the step that
+/// tried, as C's resets a stream whose write failed at its next data
+/// (`h2_xfer_write_resp`, `NGHTTP2_ERR_CALLBACK_FAILURE`); the session
+/// goes on and the step's own stream ends well. `/b` leaves the pass
+/// once its request is sent (`multistate_did`), so `/a` reads `/b`'s
+/// body, which pauses `/b` in `/a`'s step.
+#[test]
+fn a_siblings_window_refused_in_a_step_resets_its_stream() {
+    let talk = Conversation::replies(
+        &[
+            b"S\nH 1 0\n:status: 200\n\n",
+            WINDOW_SENT,
+            b"H 3 0\n:status: 200\n\nD 3 2 0\naaXWI 3\nD 3 2 0\nbbD 1 1 1\nc",
+        ],
+        false,
+    )
+    .per_send();
+    let mut m = serving(Peer::Accepts, &[&talk]);
+    let mut ids = Vec::new();
+    for path in ["/a", "/b"] {
+        let mut e = Easy::new();
+        e.set_libraries(with_h2());
+        let o = e.options_mut();
+        let url = format!("http://127.0.0.1:{PORT}{path}");
+        o.set_url(Some(url.as_bytes())).unwrap();
+        o.limits.total = crate::time::TimeLimit::from_millis(10_000);
+        o.http.version = HttpVersion::Http2Prior;
+        let w = if path == "/b" {
+            Handler::write(PausesOnceAt(2, Arc::default())).unwrap()
+        } else {
+            Handler::write(Seen::default()).unwrap()
+        };
+        o.callbacks.write = Some(w);
+        ids.push(m.add(Box::new(e), (), &mut NoEvents).unwrap());
+        for _ in 0..3 {
+            m.perform(&mut NoEvents).unwrap();
+        }
+    }
+    assert_eq!(
+        drive_to_completion(&mut m, ids[0], &mut NoEvents).unwrap(),
+        Ok(())
+    );
+    let sent = String::from_utf8(talk.received()).unwrap();
+    assert!(sent.contains("R 3 "), "{sent}");
+    assert!(!sent.contains("R 1 "), "{sent}");
+    for id in ids {
+        m.remove(id, &mut NoEvents).unwrap();
+    }
+}
+
 /// `/a` then `/b` over one connection by prior knowledge, tracing the
 /// HTTP/2 filter, to `talk`, run until both are done or ten passes went:
 /// each one's result, in that order, and its lines.

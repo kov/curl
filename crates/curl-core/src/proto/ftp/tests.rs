@@ -1226,9 +1226,10 @@ fn a_protected_data_connection_resumes_its_control_connection_s_session() {
 }
 
 /// A protected data connection whose goodbye waits once its peer has
-/// ended is not read again: the goodbye is moved on until done
-/// (`xfer_recv_resp`), as a TLS library that fails a read past the end
-/// (mbedTLS) needs.
+/// ended is not read again: the goodbye is moved on until done, each read
+/// of FTP's filter meanwhile answering AGAIN, and the connection is
+/// closed only then (`cf_ftp_recv`), as a TLS library that fails a read
+/// past the end (mbedTLS) needs.
 #[test]
 fn a_data_connection_whose_goodbye_waits_is_not_read_again() {
     use crate::tls::fake::{self, WELCOME};
@@ -1269,7 +1270,11 @@ fn a_data_connection_whose_goodbye_waits_is_not_read_again() {
         &[
             "shutdown start on secondary connection\n",
             "shut down not done yet\n",
+            "[FTP] recv(len=16384) -> 81, 0\n",
             "[SSL-1] shut down successfully\n",
+            "[TCP-1] destroy\n",
+            "[FTP] recv(len=16384) -> 0, 0\n",
+            "[MULTI] [PERFORMING] -> [DONE]\n",
         ],
     );
 }

@@ -1702,16 +1702,15 @@ impl ProtoState {
         }
     }
 
-    /// The sockets of the second connection's attempts while its first
-    /// hop is dialed, FTP's data, and what their filter traces as.
-    pub(crate) fn side_racing(
+    /// What the second connection, FTP's data, says in the pollset while
+    /// it is made.
+    pub(crate) fn side_says(
         &self,
-    ) -> Option<(
-        impl Iterator<Item = crate::conn::io::SocketKey> + '_,
-        crate::components::Component,
-    )> {
+    ) -> Option<
+        crate::multi::state::side::SideSays<impl Iterator<Item = crate::conn::io::SocketKey> + '_>,
+    > {
         match self {
-            ProtoState::Ftp(r) => r.data_racing(),
+            ProtoState::Ftp(r) => r.data_says(),
             _ => None,
         }
     }

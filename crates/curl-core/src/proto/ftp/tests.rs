@@ -347,6 +347,73 @@ fn the_data_connection_waits_beside_the_control_connection_in_doing_more() {
     assert_eq!(*body.0.lock().unwrap(), b"hello");
 }
 
+/// While a protected data connection's TLS is made in DO_MORE, its TLS
+/// filter says what the handshake waits for in each pass's pollset,
+/// before the control connection's says its own, as C's FTP filter
+/// adjusts the data chain's pollset first (`cf_ftp_adjust_pollset`).
+#[test]
+fn a_data_connection_s_handshake_is_said_in_the_pollset_in_doing_more() {
+    use crate::tls::fake::{self, WELCOME};
+    let tls = |plain: &[u8]| fake::records(plain).unwrap();
+    let replies = [
+        WELCOME.to_vec(),
+        tls(b"220 hi\r\n"),
+        tls(b"331 password?\r\n"),
+        tls(b"230 in\r\n"),
+        tls(b"200 PBSZ\r\n"),
+        tls(b"200 PROT\r\n"),
+        tls(b"257 \"/\" is it\r\n"),
+        tls(b"229 Entering Extended Passive Mode (|||8022|)\r\n"),
+        tls(b"200 binary\r\n"),
+        tls(b"213 5\r\n"),
+        tls(b"150 here\r\n226 done\r\n"),
+    ];
+    let replies: Vec<&[u8]> = replies.iter().map(Vec::as_slice).collect();
+    // Held from the answer to `TYPE` on.
+    let control = Conversation::replies(&replies, false).per_send().held();
+    control.allow(8);
+    let file = [WELCOME.to_vec(), tls(b"hello")];
+    let file: Vec<&[u8]> = file.iter().map(Vec::as_slice).collect();
+    // Its TLS is not answered.
+    let file = Conversation::replies(&file, true).per_send().held();
+    let mut m = serving(&[&control], &[&file]);
+    let e = {
+        let mut e = Easy::new();
+        e.set_libraries(with_tls());
+        e
+    };
+    let url = "ftps://127.0.0.1:PORT/f";
+    let (id, body, text) = added_tracing(&mut m, url, e, b"multi,ssl", |_| {});
+    for _ in 0..40 {
+        m.perform(&mut NoEvents).unwrap();
+        // Each pass's pollset traced, as `curl_multi_fdset` traces it.
+        m.sockets(&mut NoEvents, |_, _| {}).unwrap();
+    }
+    assert!(m.info_read().is_none(), "the handshake waits");
+    let said = text.text();
+    let pollsets: Vec<usize> = said
+        .match_indices("[MULTI] [DOING_MORE] pollset[fd=1000 IN, fd=1001 IN]")
+        .map(|(at, _)| at)
+        .collect();
+    assert!(!pollsets.is_empty(), "{said}");
+    for at in pollsets {
+        let before = &said[..at];
+        let data = before
+            .rfind("[SSL-1] adjust_pollset, POLLIN fd=1001\n")
+            .unwrap_or_else(|| panic!("no data handshake's line before {at} in {said}"));
+        let pass = before.rfind("pollset[], timeouts=0").unwrap_or(0);
+        assert!(pass < data, "{said}");
+        if let Some(control) = before.rfind("[SSL] adjust_pollset, POLLIN fd=1000\n") {
+            assert!(data < control, "{said}");
+        }
+    }
+    control.allow(replies.len());
+    file.allow(2);
+    let result = drive_to_completion(&mut m, id, &mut NoEvents).unwrap();
+    assert_eq!(result, Ok(()), "{}", text.text());
+    assert_eq!(*body.0.lock().unwrap(), b"hello");
+}
+
 /// The data connection goes as the transfer ends, its control connection
 /// kept for the next; each is counted as one the transfer made.
 #[test]

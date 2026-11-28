@@ -1344,11 +1344,10 @@ pub(crate) struct PollsetTrace<T> {
     proto: Option<Events>,
     /// While the setup runs, what its sockets' filters say.
     setup: Option<SetupTrace>,
-    /// While a second connection's first hop is dialed, FTP's data, its
-    /// attempts' sockets and what their filter traces as: said by its
-    /// chain's filters as FTP's adjusts the pollset
+    /// What a second connection, FTP's data, says while it is made: said
+    /// by its chain's filters as FTP's adjusts the pollset
     /// (`cf_ftp_adjust_pollset`).
-    side: Option<(Vec<SocketKey>, Component)>,
+    side: Option<side::SideSays<Vec<SocketKey>>>,
     /// What the origin's TLS session waits for, if it waits.
     tls: Option<TlsWait>,
     /// What an HTTPS proxy's waits for, if it waits, and whether a tunnel
@@ -1429,13 +1428,16 @@ impl Run {
             _ => None,
         };
         let side = match &self.state {
-            TransferState::Doing(x) | TransferState::DoingMore(x) => match x.proto.side_racing() {
-                Some((keys, component)) => {
+            TransferState::Doing(x) | TransferState::DoingMore(x) => match x.proto.side_says() {
+                Some(side::SideSays::Racing(keys, component)) => {
                     let mut all = Vec::new();
                     for key in keys {
                         all.try_push(key)?;
                     }
-                    Some((all, component))
+                    Some(side::SideSays::Racing(all, component))
+                }
+                Some(side::SideSays::Shaking(key, waits)) => {
+                    Some(side::SideSays::Shaking(key, waits))
                 }
                 None => None,
             },
@@ -1557,6 +1559,23 @@ impl<T: Iterator<Item = (Instant, TimerKind)> + Clone> PollsetTrace<T> {
         // The connection's own socket, under its TLS, past the resolves'.
         let socket = wants.iter().find(|(k, _)| own(*k));
         udp(cx, first, first.len());
+        // The second chain's TLS filter, made over its socket, says what
+        // its session waits for, as FTP's filter above the control
+        // connection's adjusts the pollset (`cf_ftp_adjust_pollset`).
+        if let Some(side::SideSays::Shaking(key, waits)) = &self.side
+            && all.iter().any(|(k, _)| k == key)
+        {
+            let fd = key.get();
+            cx.as_second(|cx| {
+                let line = match waits {
+                    TlsWait::Send => format_args!("adjust_pollset, POLLOUT fd={fd}"),
+                    TlsWait::Recv | TlsWait::Nothing => {
+                        format_args!("adjust_pollset, POLLIN fd={fd}")
+                    }
+                };
+                trace::of(cx, Component::Ssl, line);
+            });
+        }
         // The TLS filter puts its socket in for what its session waits
         // for (`Curl_ssl_adjust_pollset`).
         if let (Some(waits), Some(&(key, _))) = (self.tls, socket) {
@@ -1626,7 +1645,7 @@ impl<T: Iterator<Item = (Instant, TimerKind)> + Clone> PollsetTrace<T> {
         // The second chain's socket filter says each attempt's socket, and
         // its happy eyeballs filter how many sockets the pollset has so
         // far, the control connection's first (`ftp_pollset`).
-        if let Some((keys, component)) = &self.side
+        if let Some(side::SideSays::Racing(keys, component)) = &self.side
             && let Some(last) = all.iter().rposition(|(k, _)| keys.contains(k))
         {
             cx.as_second(|cx| {

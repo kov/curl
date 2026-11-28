@@ -887,6 +887,15 @@ file: crates/curl-core/src/multi/state.rs
 witness: curl-core proto::ftp::tests::the_data_connection_waits_beside_the_control_connection_in_doing_more
 features: test-util debug-hooks
 --- old
-        if let Some((keys, component)) = &self.side
+        if let Some(side::SideSays::Racing(keys, component)) = &self.side
 --- new
-        if let Some((keys, component)) = &self.side.as_ref().filter(|_| false)
+        if let Some(side::SideSays::Racing(keys, component)) = &self.side.as_ref().filter(|_| false)
+
+=== a data connection's handshake says nothing of the pollset in DOING_MORE
+file: crates/curl-core/src/multi/state.rs
+witness: curl-core proto::ftp::tests::a_data_connection_s_handshake_is_said_in_the_pollset_in_doing_more
+features: test-util debug-hooks
+--- old
+        if let Some(side::SideSays::Shaking(key, waits)) = &self.side
+--- new
+        if let Some(side::SideSays::Shaking(key, waits)) = &self.side.as_ref().filter(|_| false)

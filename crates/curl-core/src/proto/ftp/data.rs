@@ -14,6 +14,7 @@ use curl_alloc::TryArc;
 use crate::components::Component;
 use crate::conn::chain::{Chain, Head, SetupPoint};
 use crate::conn::io::{Closer, Events, Net, Remote, Sock, Socket, SocketKey};
+use crate::conn::layer::{LayerAnswer, LayerQuery};
 use crate::conn::mux::Carrier;
 use crate::conn::shutdown::ConnSettings;
 use crate::conn::{ConnNumber, Dial, NetRoute, Peer, Stream};
@@ -22,7 +23,9 @@ use crate::error::ErrorKind;
 use crate::multi::Host;
 use crate::multi::cx::DriveCx;
 use crate::multi::state::side;
+use crate::multi::state::side::SideSays;
 use crate::multi::state::{ConnRank, SetupLend, Shaken, SideSetup, StepCx};
+use crate::tls::TlsWait;
 use crate::tls::{Handshake, TlsIdentity};
 use crate::trace;
 
@@ -605,19 +608,32 @@ impl DataConn {
             .chain(up)
     }
 
-    /// While its first hop is dialed, its attempts' sockets, which its
-    /// socket filter says in the pollset as not connected, and what that
-    /// filter traces as (`cf_socket_adjust_pollset`); none once a
-    /// handshake runs over the hop or it is up.
-    pub(crate) fn racing(&self) -> Option<(impl Iterator<Item = SocketKey> + '_, Component)> {
-        let Some(Phase::Connecting(m, _)) = self.phase.as_ref() else {
-            return None;
+    /// What it says in the pollset while it is made: while its first hop
+    /// is dialed, its attempts' sockets, which its socket filter says as
+    /// not connected (`cf_socket_adjust_pollset`); while its TLS is made,
+    /// what the session waits for, which its TLS filter says
+    /// (`Curl_ssl_adjust_pollset`). Nothing while another handshake runs
+    /// over the hop, nor once it is up.
+    pub(crate) fn says(&self) -> Option<SideSays<impl Iterator<Item = SocketKey> + '_>> {
+        let (query, socket) = match self.phase.as_ref()? {
+            Phase::Connecting(m, _) if m.handshake.is_none() => {
+                let component = m.dialing().socket_component();
+                let keys = m.racing_wants().map(|(s, _)| s.key());
+                return Some(SideSays::Racing(keys, component));
+            }
+            Phase::Connecting(m, _) => (m.query(LayerQuery::TlsWaits), m.sockets().next()?),
+            Phase::Up {
+                stream,
+                shaken: false,
+                ..
+            } => (stream.query(LayerQuery::TlsWaits), stream.socket()),
+            Phase::Listening { .. } | Phase::Up { shaken: true, .. } => return None,
         };
-        if m.handshake.is_some() {
-            return None;
+        match query? {
+            LayerAnswer::TlsWaits(TlsWait::Nothing) => None,
+            LayerAnswer::TlsWaits(waits) => Some(SideSays::Shaking(socket.key(), waits)),
+            _ => unreachable!("an answer of another question"),
         }
-        let component = m.dialing().socket_component();
-        Some((m.racing_wants().map(|(s, _)| s.key()), component))
     }
 
     /// Move the shutdown of its direction the transfer used on, once it

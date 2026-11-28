@@ -554,15 +554,13 @@ impl Request {
             .flat_map(move |d| d.pollset(wanted, transfer))
     }
 
-    /// The sockets of the data connection's attempts while its first hop
-    /// is dialed, and what its socket filter traces as.
-    pub(crate) fn data_racing(
+    /// What the data connection says in the pollset while it is made.
+    pub(crate) fn data_says(
         &self,
-    ) -> Option<(
-        impl Iterator<Item = crate::conn::io::SocketKey> + '_,
-        Component,
-    )> {
-        self.data.as_deref().and_then(DataConn::racing)
+    ) -> Option<
+        crate::multi::state::side::SideSays<impl Iterator<Item = crate::conn::io::SocketKey> + '_>,
+    > {
+        self.data.as_deref().and_then(DataConn::says)
     }
 
     /// `f` run with the data connection, if there is one, and the request

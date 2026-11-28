@@ -2574,14 +2574,12 @@ impl<'s, H: Host> Sink<H, DataSource<'s>> for DataBody<'_> {
         &mut self,
         cx: &mut StepCx<'_, H>,
         source: &mut DataSource<'s>,
-        _: Option<u64>,
-    ) -> Result<Option<ProtoStep>, ErrorKind> {
+    ) -> Result<(), ErrorKind> {
         // Its shutdown failed: the read failed (`cf_ftp_recv`).
         if let Some(kind) = source.failed.take() {
             return Err(kind);
         }
-        write_end(cx, self.0)?;
-        Ok(None)
+        write_end(cx, self.0)
     }
 }
 

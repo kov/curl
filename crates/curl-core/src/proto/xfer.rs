@@ -46,14 +46,9 @@ pub(crate) trait Sink<H: Host, S> {
     fn body(&mut self, cx: &mut StepCx<'_, H>, bytes: &[u8]) -> Result<bool, ErrorKind>;
     /// The body's bytes so far, against the size said.
     fn bytecount(&self) -> u64;
-    /// The source ended, or the `size` said is all here. A step to return
-    /// if the end has to wait, none once it is over; a failure ends it too.
-    fn end(
-        &mut self,
-        cx: &mut StepCx<'_, H>,
-        source: &mut S,
-        size: Option<u64>,
-    ) -> Result<Option<ProtoStep>, ErrorKind>;
+    /// The source ended, or the size said is all here; a failure ends it
+    /// too.
+    fn end(&mut self, cx: &mut StepCx<'_, H>, source: &mut S) -> Result<(), ErrorKind>;
 }
 
 /// The end of the body writes through the writers (`CLIENTWRITE_EOS`).
@@ -67,14 +62,8 @@ impl<H: Host, S> Sink<H, S> for Pipeline {
         Pipeline::bytecount(self)
     }
 
-    fn end(
-        &mut self,
-        cx: &mut StepCx<'_, H>,
-        _: &mut S,
-        _: Option<u64>,
-    ) -> Result<Option<ProtoStep>, ErrorKind> {
-        write_end(cx, self)?;
-        Ok(None)
+    fn end(&mut self, cx: &mut StepCx<'_, H>, _: &mut S) -> Result<(), ErrorKind> {
+        write_end(cx, self)
     }
 }
 
@@ -97,10 +86,6 @@ pub(crate) struct Receive {
     size: Option<u64>,
     /// It is being read (`KEEP_RECV`).
     receiving: bool,
-    /// The source's end was met and its end is under way, waiting:
-    /// nothing more is read from it, only the end moved on
-    /// (`xfer_recv_shutdown_started`).
-    ending: bool,
 }
 
 impl Receive {
@@ -121,14 +106,12 @@ impl Receive {
     /// Start reading it.
     pub(crate) fn start(&mut self) {
         self.receiving = true;
-        self.ending = false;
     }
 
     /// Start reading a body of `size` (`Curl_xfer_setup_recv`).
     pub(crate) fn start_sized(&mut self, size: u64) {
         self.size = Some(size);
         self.receiving = true;
-        self.ending = false;
     }
 
     /// Start reading a body of no size said, to its end, said as C says it
@@ -142,7 +125,6 @@ impl Receive {
             },
         );
         self.receiving = true;
-        self.ending = false;
     }
 
     /// Read no more.
@@ -207,12 +189,10 @@ impl Receive {
                 }
                 _ => max,
             };
-            // All is here, or the end is under way: the end is moved on,
-            // and nothing more read (`xfer_recv_resp`).
-            if max == 0 || self.ending {
-                if let Some(step) = self.end(cx, source, sink)? {
-                    return Ok(step);
-                }
+            // All is here: the body ends, and nothing more is read
+            // (`xfer_recv_resp`).
+            if max == 0 {
+                self.end(cx, source, sink)?;
                 continue;
             }
             reads += 1;
@@ -237,12 +217,7 @@ impl Receive {
                     return Ok(ProtoStep::AtReadLimit);
                 }
                 Ok(Recv::WouldBlock) => return Ok(ProtoStep::Blocked),
-                Ok(Recv::Eof) => {
-                    self.ending = true;
-                    if let Some(step) = self.end(cx, source, sink)? {
-                        return Ok(step);
-                    }
-                }
+                Ok(Recv::Eof) => self.end(cx, source, sink)?,
                 Ok(Recv::Data(_)) => {
                     let (all, fed) = fed.expect("what came was written");
                     deliver::write_resp(cx, all, false, fed.map(|_| ()));
@@ -268,17 +243,14 @@ impl Receive {
         }
     }
 
-    /// The end, the source's or the size's: over unless it asks to wait.
+    /// The end, the source's or the size's: nothing more is read.
     fn end<H: Host, S: Source<H>>(
         &mut self,
         cx: &mut StepCx<'_, H>,
         source: &mut S,
         sink: &mut impl Sink<H, S>,
-    ) -> Result<Option<ProtoStep>, ErrorKind> {
-        let ended = sink.end(cx, source, self.size);
-        if !matches!(ended, Ok(Some(_))) {
-            self.receiving = false;
-        }
-        ended
+    ) -> Result<(), ErrorKind> {
+        self.receiving = false;
+        sink.end(cx, source)
     }
 }

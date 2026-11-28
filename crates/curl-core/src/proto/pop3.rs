@@ -124,15 +124,10 @@ impl<H: Host, S> Sink<H, S> for Body<'_> {
         self.pipeline.bytecount()
     }
 
-    fn end(
-        &mut self,
-        cx: &mut StepCx<'_, H>,
-        _: &mut S,
-        _: Option<u64>,
-    ) -> Result<Option<ProtoStep>, ErrorKind> {
+    fn end(&mut self, cx: &mut StepCx<'_, H>, _: &mut S) -> Result<(), ErrorKind> {
         trace::debug_info(cx, format_args!("sendrecv_dl: we are done"));
         crate::deliver::write_resp(cx, 0, true, Ok(()));
-        Ok(None)
+        Ok(())
     }
 }
 

@@ -671,7 +671,6 @@ impl Request {
                 &identity,
                 self.base.peer(),
                 &in_place,
-                crate::multi::state::tls::Blocks::No,
                 cx,
             )?;
             shaken == crate::tls::Handshake::Done

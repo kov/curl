@@ -23,6 +23,18 @@ use crate::components::Component;
 use crate::conn::NetRoute;
 use crate::trace;
 
+/// What a side connection still being made says in the transfer's
+/// pollset, as the protocol's filter adjusts it with its chain's
+/// (`cf_ftp_adjust_pollset`).
+#[derive(Debug)]
+pub(crate) enum SideSays<K> {
+    /// Its first hop is dialed: each attempt's socket, said by their
+    /// filter, which traces as the component given.
+    Racing(K, Component),
+    /// Its TLS is being made over the socket: what the session waits for.
+    Shaking(crate::conn::io::SocketKey, crate::tls::TlsWait),
+}
+
 /// What a side connection's setup keeps beside its machine: the Negotiate
 /// context with the proxy its tunnel goes through.
 #[derive(Debug, Default)]

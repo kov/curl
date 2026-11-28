@@ -606,7 +606,6 @@ impl Request {
                 &identity,
                 self.base.peer(),
                 &self.in_place,
-                crate::multi::state::tls::Blocks::No,
                 cx,
             );
             let (code, done) = match &shaken {

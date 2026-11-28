@@ -673,6 +673,9 @@ impl TransferState {
     /// for (it blocks), so it is the server's time to answer's.
     pub(crate) fn due(&self) -> Option<(TimerKind, Instant)> {
         match self {
+            TransferState::Connecting(c) if c.login.is_some() => {
+                c.proto.due().map(|at| (c.proto.due_timer(), at))
+            }
             TransferState::ProtoConnecting(x)
             | TransferState::Doing(x)
             | TransferState::DoingMore(x)
@@ -1176,6 +1179,20 @@ impl TransferState {
     ) -> Result<Pollset<'a>, OutOfMemory> {
         let mut set = Pollset::new();
         match self {
+            // FTP's login, as its filter connects, waits as its back and
+            // forth does (`cf_ftp_adjust_pollset`).
+            TransferState::Connecting(c) if c.login.is_some() => {
+                // Its step waits while receiving is paused.
+                if pause.recv == RecvPause::Running
+                    && let Some(slot) = pool.slot_of(&c.lease)
+                {
+                    let waits = c.proto.waits(Waiting::Connecting, slot.line());
+                    let events = slot.adjust_pollset(waits, None);
+                    for s in slot.sockets() {
+                        set.add(s, events)?;
+                    }
+                }
+            }
             TransferState::Connecting(c) if pause.recv == RecvPause::Running => {
                 // The race's attempts in their order (`cf_hc_adjust_pollset`):
                 // the one out of the lease first if it is the first.
@@ -1213,8 +1230,9 @@ impl TransferState {
                         set.add(s, events)?;
                     }
                     // A second connection, set up beside it, waits for
-                    // what its setup does (`ftp_domore_pollset`).
-                    if let Some(side) = x.proto.side_pollset(Events::NONE, waits) {
+                    // what its setup does; once up, for what the control
+                    // connection waits for (`cf_ftp_adjust_pollset`).
+                    if let Some(side) = x.proto.side_pollset(events, waits) {
                         for (s, events) in side {
                             set.add(s, events)?;
                         }
@@ -1326,6 +1344,10 @@ pub(crate) struct PollsetTrace<T> {
     proto: Option<Events>,
     /// While the setup runs, what its sockets' filters say.
     setup: Option<SetupTrace>,
+    /// What a second connection, FTP's data, says while it is made: said
+    /// by its chain's filters as FTP's adjusts the pollset
+    /// (`cf_ftp_adjust_pollset`).
+    side: Option<side::SideSays<Vec<SocketKey>>>,
     /// What the origin's TLS session waits for, if it waits.
     tls: Option<TlsWait>,
     /// What an HTTPS proxy's waits for, if it waits, and whether a tunnel
@@ -1380,7 +1402,7 @@ impl Run {
         let wants = self.state.pollset(pause, pool)?.into_wants();
         let setup = match &self.state {
             // A QUIC socket is connected as its attempt starts.
-            TransferState::Connecting(c) => Some(SetupTrace {
+            TransferState::Connecting(c) if c.login.is_none() => Some(SetupTrace {
                 // The name's filter's sockets, ahead of the attempts', go
                 // with the first's turn while it runs beside the lead.
                 other: c.other().map_or(0, |m| {
@@ -1405,8 +1427,27 @@ impl Run {
             }),
             _ => None,
         };
+        let side = match &self.state {
+            TransferState::Doing(x) | TransferState::DoingMore(x) => match x.proto.side_says() {
+                Some(side::SideSays::Racing(keys, component)) => {
+                    let mut all = Vec::new();
+                    for key in keys {
+                        all.try_push(key)?;
+                    }
+                    Some(side::SideSays::Racing(all, component))
+                }
+                Some(side::SideSays::Shaking(key, waits)) => {
+                    Some(side::SideSays::Shaking(key, waits))
+                }
+                None => None,
+            },
+            _ => None,
+        };
         // A protocol's own pollset, which C asks for in these states only.
         let proto = match &self.state {
+            TransferState::Connecting(c) if c.login.is_some() => c
+                .proto
+                .pollset_said(false, pool.slot_of(&c.lease).and_then(ConnSlot::line)),
             TransferState::ProtoConnecting(x) | TransferState::Doing(x) => x
                 .proto
                 .pollset_said(false, pool.slot_of(&x.lease).and_then(ConnSlot::line)),
@@ -1419,6 +1460,7 @@ impl Run {
             wants,
             proto,
             setup,
+            side,
             tls: self.state.tls_waits(pool),
             proxy_tls: self.state.proxy_tls_waits(pool),
             h2_proxy: self.state.tunnels_h2(pool),
@@ -1460,6 +1502,7 @@ impl PollsetTrace<std::iter::Empty<(Instant, TimerKind)>> {
             wants: Wants::NONE,
             proto: None,
             setup: None,
+            side: None,
             tls: None,
             proxy_tls: None,
             h2_proxy: false,
@@ -1516,6 +1559,23 @@ impl<T: Iterator<Item = (Instant, TimerKind)> + Clone> PollsetTrace<T> {
         // The connection's own socket, under its TLS, past the resolves'.
         let socket = wants.iter().find(|(k, _)| own(*k));
         udp(cx, first, first.len());
+        // The second chain's TLS filter, made over its socket, says what
+        // its session waits for, as FTP's filter above the control
+        // connection's adjusts the pollset (`cf_ftp_adjust_pollset`).
+        if let Some(side::SideSays::Shaking(key, waits)) = &self.side
+            && all.iter().any(|(k, _)| k == key)
+        {
+            let fd = key.get();
+            cx.as_second(|cx| {
+                let line = match waits {
+                    TlsWait::Send => format_args!("adjust_pollset, POLLOUT fd={fd}"),
+                    TlsWait::Recv | TlsWait::Nothing => {
+                        format_args!("adjust_pollset, POLLIN fd={fd}")
+                    }
+                };
+                trace::of(cx, Component::Ssl, line);
+            });
+        }
         // The TLS filter puts its socket in for what its session waits
         // for (`Curl_ssl_adjust_pollset`).
         if let (Some(waits), Some(&(key, _))) = (self.tls, socket) {
@@ -1581,6 +1641,21 @@ impl<T: Iterator<Item = (Instant, TimerKind)> + Clone> PollsetTrace<T> {
                 let line = format_args!("adjust_pollset -> 0, {n} socks");
                 trace::of(cx, Component::HttpsConnect, line);
             }
+        }
+        // The second chain's socket filter says each attempt's socket, and
+        // its happy eyeballs filter how many sockets the pollset has so
+        // far, the control connection's first (`ftp_pollset`).
+        if let Some(side::SideSays::Racing(keys, component)) = &self.side
+            && let Some(last) = all.iter().rposition(|(k, _)| keys.contains(k))
+        {
+            cx.as_second(|cx| {
+                for key in keys {
+                    let fd = key.get();
+                    let line = format_args!("adjust_pollset, !connected, POLLOUT fd={fd}");
+                    trace::of(cx, *component, line);
+                }
+                eyeballs(cx, last + 1);
+            });
         }
         if !trace::traces(cx, Component::Multi) {
             return;
@@ -2297,10 +2372,16 @@ fn expired<H: Host>(run: &Run, cx: &StepCx<'_, H>, proto: &ProtoState) -> bool {
 
 /// A transfer in `state` whose pollset is adjusted for what its
 /// connection holds (`multi_adjust_pollset`), from PROTOCONNECT to
-/// PERFORMING but in RATELIMITING, which polls nothing: the transfer, and
-/// the protocol's phase it waits in, none for its exchange.
-pub(crate) fn input_polled(state: &mut TransferState) -> Option<(&mut Attached, Option<Waiting>)> {
-    Some(match state {
+/// PERFORMING but in RATELIMITING, which polls nothing, and while FTP's
+/// filter logs in as the connection is set up: its connection, its
+/// protocol, and the protocol's phase it waits in, none for its exchange.
+pub(crate) fn input_polled(
+    state: &mut TransferState,
+) -> Option<(&mut ConnLease, &ProtoState, Option<Waiting>)> {
+    let (x, phase) = match state {
+        TransferState::Connecting(c) if c.login.is_some() => {
+            return Some((&mut c.lease, &c.proto, Some(Waiting::Connecting)));
+        }
         TransferState::ProtoConnect(x) | TransferState::ProtoConnecting(x) => {
             (x, Some(Waiting::Connecting))
         }
@@ -2308,7 +2389,8 @@ pub(crate) fn input_polled(state: &mut TransferState) -> Option<(&mut Attached, 
         TransferState::DoingMore(x) => (x, Some(Waiting::More)),
         TransferState::Did(x) | TransferState::Exchanging(x) => (x, None),
         _ => return None,
-    })
+    };
+    Some((&mut x.lease, &x.proto, phase))
 }
 
 /// The transfer's pollset is made (`Curl_multi_pollset`), as the multi
@@ -2341,19 +2423,19 @@ pub(crate) fn buffered_input<H: Host>(run: &mut Run, cx: &mut StepCx<'_, H>) {
 
 /// `buffered_input`'s look, its connection out.
 fn marks_buffered<H: Host>(run: &mut Run, cx: &mut StepCx<'_, H>) {
-    let Some((x, phase)) = input_polled(&mut run.state) else {
+    let Some((lease, proto, phase)) = input_polled(&mut run.state) else {
         return;
     };
     let wants = match phase {
-        Some(phase) => x.proto.waits(phase, x.lease.conn().line()),
-        None => x.proto.interest(StepCx::pause(cx), x.lease.conn().line()),
+        Some(phase) => proto.waits(phase, lease.conn().line()),
+        None => proto.interest(StepCx::pause(cx), lease.conn().line()),
     };
     // Receiving paused is blocked as one out of tokens is
     // (`Curl_rlimit_avail` of a blocked limit).
     let blocked =
         StepCx::pause(cx).recv_paused() || matches!(cx.rate_allowance(Way::Recv), Some(..=0));
     let wants = wants.contains(Events::IN) && !blocked;
-    if wants && x.lease.get().data_pending() {
+    if wants && lease.get().data_pending() {
         mstate::trace(
             cx,
             format_args!(

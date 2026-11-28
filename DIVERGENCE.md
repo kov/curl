@@ -125,18 +125,14 @@ so: weaknesses kept because C has them.
   late: C's `LIST` beside an APPEND took 1.003 s, ours 1.5 ms; C's `VRFY` beside a mail, to a
   server that greets half a second late, took 1.005 s, ours 0.504 s; measured 2026-10-30, C's
   FTP download beside one whose 226 comes a second after its data, from a server greeting it
-  half a second late, took 1.051 s, ours 0.551 s. FTP's TLS handshakes, which C makes
-  blocking (`Curl_conn_connect` with `blocking`), wait the same way: the control connection's
-  after `AUTH` is taken (`ftp_state_auth_resp`), and a protected data connection's
-  (`ftp_initiate_transfer`); each waits for the server's flight as a connection's own
-  handshake does, the other transfers going on meanwhile. Their bytes on the wire and their
-  result are C's, and so is what the end of C's connect says: the handshake's time
-  (`PGRS-APPCONNECT`, `%{time_appconnect}`), "Established connection" again for the control
-  connection and "Established 2nd connection" for the data, after the handshake. The control
-  connection's connect also says each of its calls, `Curl_conn_connect(block=1) -> 0, done=0`,
-  and once done the chain it says `connected` and `reduced to`. Not said are the blocking
-  connect's waits, `do poll` and `Curl_poll() -> 1`, which the multi's pollset and wait lines
-  stand in for; their timing was not measured against the C build. As C's blocking connect
+  half a second late, took 1.051 s, ours 0.551 s. A protected data connection's TLS
+  handshake, which C makes blocking (`ftp_initiate_transfer`, `Curl_conn_connect` with
+  `blocking`), waits the same way: for the server's flight as a connection's own handshake
+  does, the other transfers going on meanwhile. Its bytes on the wire and its result are C's,
+  and so is what the end of C's connect says: the handshake's time (`PGRS-APPCONNECT`,
+  `%{time_appconnect}`) and "Established 2nd connection", after the handshake. Not said are
+  the blocking connect's waits, `do poll` and `Curl_poll() -> 1`, which the multi's pollset
+  and wait lines stand in for; their timing was not measured against the C build. As C's blocking connect
   polls the data connection alone, so does the transfer's pollset while a passive data
   connection's handshake waits: input the control connection's TLS holds unread is no reason
   to run again (`a_data_connection_s_handshake_waits_on_it_alone`). A resolve of the data
@@ -466,12 +462,46 @@ so: weaknesses kept because C has them.
 
 ## Traces C cuts short
 
+- **The `USER` sent after `AUTH` is traced.** C puts the TLS in below FTP's filter as the 234
+  comes and sends `USER` at once (`ftp_state_auth_resp`, `ftp_state_user`): the TLS, its
+  handshake under way, takes none of it, so C traces an empty `> ` and `[AUTH] -> [USER]`
+  before the handshake is made, and the command, sent once it is (`Curl_pp_flushsend`), is
+  never traced. Here `USER` waits for the handshake, as nothing may be sent before it is
+  made, and is traced as it goes, `> USER anonymous` then `[AUTH] -> [USER]`, after the
+  handshake's lines. The bytes on the wire are C's. Pinned by
+  `a_connection_upgraded_after_auth_is_up_once_its_login_is`
+  (`crates/curl-core/src/proto/ftp/tests.rs`).
+
 - **With the ids on, traced bytes reach the debug handler whole.** `Curl_debug`
   (`lib/curl_trc.c`) writes the ids and then the bytes into one line with `"%.*s"` when the
   two fit a trace line, so the handler sees them cut at their first zero byte: a TLS record of
   271 bytes arrives as 7 or 9, and so does any body or header holding a zero. Here the bytes
   after the ids are the bytes traced, zeros and all. Pinned by
   `traced_bytes_with_the_ids_keep_a_zero_byte` (`crates/curl-core/src/proto/http/tests.rs`).
+
+## Sends of nothing
+
+- **An empty upload's end sends nothing to the socket.** C passes the end of an upload with no
+  bytes left down the connection's filters (`xfer_send`, `Curl_xfer_try_send`), and the socket's
+  filter traces a send of no bytes, `[TCP-1] send(len=0) -> 0, 0` (`cf_socket_send`). Here a
+  socket is never asked to send nothing: an FTP upload's empty end still goes through FTP's
+  filter, which shuts the data connection down, closes it and traces
+  `[FTP] send(len=0, eos=1) -> 0, 0` as C's does, but the socket's line is not said. The bytes
+  on the wire are C's. Pinned by `an_upload_s_end_shuts_its_data_connection_down_and_closes_it`
+  (`crates/curl-core/src/proto/ftp/tests.rs`).
+
+## Shutdowns C fails
+
+- **An FTP control connection is shut down politely as the multi closes it.** C shuts the
+  connection down through its FTP filter (`cf_ftp_shutdown`), which runs the FTP state
+  machine on the handle doing the shutdown; at a multi's or share's cleanup that is the
+  internal handle, which holds no FTP request, so the machine fails (`ftp_pp_statemachine`'s
+  `CURLE_FAILED_INIT`, traced `[FTP] shut down failed with 2`) and the connection is closed at
+  once: an FTPS control connection's TLS says no close_notify, and TCP is not shut down. Here
+  the connection's layers shut down as any connection's do, the TLS saying its goodbye first.
+  Neither sends `QUIT`. Pinned by
+  `a_protected_control_connection_says_its_goodbye_as_the_multi_closes`
+  (`crates/curl-core/src/proto/ftp/tests.rs`).
 
 ## What C's quiche filter drops
 

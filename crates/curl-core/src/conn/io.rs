@@ -1103,6 +1103,10 @@ struct Wire {
     /// The peer answers each send with its next reply, not each
     /// request's head: a handshake whose messages have no blank line.
     per_send: bool,
+    /// A send of exactly these bytes the peer answers nothing to, and the
+    /// sends of them so far: a TLS close_notify, which a server meets
+    /// with its own or nothing, never with its next reply.
+    unanswered: Option<(&'static [u8], usize)>,
     /// Its datagrams from the reply numbered first on come from this
     /// address, not the peer's.
     datagrams_from: Option<(usize, SocketAddr)>,
@@ -1172,7 +1176,7 @@ impl Wire {
         let asked = if self.greets {
             self.lines + 1
         } else if self.per_send {
-            self.sends
+            self.sends - self.unanswered.map_or(0, |(_, seen)| seen)
         } else {
             self.heads()
         };
@@ -1257,6 +1261,16 @@ impl Conversation {
             .lock()
             .expect("no test panics holding the wire")
             .per_send = true;
+        self
+    }
+
+    /// The same peer, answering nothing to a send of exactly `send`, as a
+    /// server answers a TLS close_notify with no reply of its exchange.
+    pub fn unanswered(self, send: &'static [u8]) -> Conversation {
+        self.0
+            .lock()
+            .expect("no test panics holding the wire")
+            .unanswered = Some((send, 0));
         self
     }
 
@@ -2688,6 +2702,11 @@ impl Socket for FakeSocket {
             .try_extend_from_slice(buf)
             .map_err(|_| io::ErrorKind::OutOfMemory)?;
         wire.sends += 1;
+        if let Some((unanswered, seen)) = &mut wire.unanswered
+            && buf == *unanswered
+        {
+            *seen += 1;
+        }
         if wire.received.ends_with(b"\r\n") {
             wire.lines += 1;
         }

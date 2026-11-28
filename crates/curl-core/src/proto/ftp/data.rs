@@ -2,10 +2,12 @@
 //! the peer a passive answer names, as the control connection was, or
 //! accepted from the server on a socket listening here for an active
 //! one; its TLS made over it once connected if the data is protected,
-//! and closed as each transfer ends. The transfer's FTP request holds it, and
-//! its DONE closes it, whatever ended the transfer: no connection, and no
-//! later transfer on it, can reach a data connection its own transfer is done
-//! with.
+//! and closed as each transfer ends. The transfer's FTP request holds it:
+//! a download read to its end shuts it down and closes it in the read
+//! that met that end, as C's FTP filter does (`cf_ftp_recv`), and the
+//! transfer's DONE closes what is left, whatever ended the transfer: no
+//! connection, and no later transfer on it, can reach a data connection its
+//! own transfer is done with.
 
 use crate::handler::{Configured, SocketPurpose, SocketToSet};
 use crate::multi::TransferCx;
@@ -13,7 +15,8 @@ use curl_alloc::TryArc;
 
 use crate::components::Component;
 use crate::conn::chain::{Chain, Head, SetupPoint};
-use crate::conn::io::{Closer, Events, Net, Remote, Sock, Socket};
+use crate::conn::io::{Closer, Events, Net, Remote, Sock, Socket, SocketKey};
+use crate::conn::layer::{LayerAnswer, LayerQuery};
 use crate::conn::mux::Carrier;
 use crate::conn::shutdown::ConnSettings;
 use crate::conn::{ConnNumber, Dial, NetRoute, Peer, Stream};
@@ -22,7 +25,9 @@ use crate::error::ErrorKind;
 use crate::multi::Host;
 use crate::multi::cx::DriveCx;
 use crate::multi::state::side;
+use crate::multi::state::side::SideSays;
 use crate::multi::state::{ConnRank, SetupLend, Shaken, SideSetup, StepCx};
+use crate::tls::TlsWait;
 use crate::tls::{Handshake, TlsIdentity};
 use crate::trace;
 
@@ -605,6 +610,34 @@ impl DataConn {
             .chain(up)
     }
 
+    /// What it says in the pollset while it is made: while its first hop
+    /// is dialed, its attempts' sockets, which its socket filter says as
+    /// not connected (`cf_socket_adjust_pollset`); while its TLS is made,
+    /// what the session waits for, which its TLS filter says
+    /// (`Curl_ssl_adjust_pollset`). Nothing while another handshake runs
+    /// over the hop, nor once it is up.
+    pub(crate) fn says(&self) -> Option<SideSays<impl Iterator<Item = SocketKey> + '_>> {
+        let (query, socket) = match self.phase.as_ref()? {
+            Phase::Connecting(m, _) if m.handshake.is_none() => {
+                let component = m.dialing().socket_component();
+                let keys = m.racing_wants().map(|(s, _)| s.key());
+                return Some(SideSays::Racing(keys, component));
+            }
+            Phase::Connecting(m, _) => (m.query(LayerQuery::TlsWaits), m.sockets().next()?),
+            Phase::Up {
+                stream,
+                shaken: false,
+                ..
+            } => (stream.query(LayerQuery::TlsWaits), stream.socket()),
+            Phase::Listening { .. } | Phase::Up { shaken: true, .. } => return None,
+        };
+        match query? {
+            LayerAnswer::TlsWaits(TlsWait::Nothing) => None,
+            LayerAnswer::TlsWaits(waits) => Some(SideSays::Shaking(socket.key(), waits)),
+            _ => unreachable!("an answer of another question"),
+        }
+    }
+
     /// Move the shutdown of its direction the transfer used on, once it
     /// moved all its bytes (`Curl_cshutdn_cfchain_try_once`): whether it
     /// is done. Its time, counted from its first try, is a connection
@@ -649,7 +682,34 @@ impl DataConn {
 
     /// Close it at once for the transfer (`Curl_conn_cf_discard_all`),
     /// its sockets' closes said.
-    pub(crate) fn discard<H: Host>(self, cx: &mut StepCx<'_, H>) {
+    pub(crate) fn discard<H: Host>(mut self, cx: &mut StepCx<'_, H>) {
+        self.discard_now(cx);
+    }
+
+    /// Whether its shutdown started: a read from it moves that on.
+    pub(crate) fn shutting(&self) -> bool {
+        self.shut.is_some()
+    }
+
+    /// Whether it is closed, its sockets gone.
+    pub(crate) fn closed(&self) -> bool {
+        self.phase.is_none()
+    }
+
+    /// Close it for the transfer once a read met its end and its shutdown
+    /// is done (`Curl_cfchain_reset`), its sockets' closes said: the
+    /// buffer its reads were in, which the multi lent it, given back to
+    /// the reader. What is left of it says it is closed.
+    pub(crate) fn close_spent<H: Host>(&mut self, cx: &mut StepCx<'_, H>) -> crate::conn::RecvBuf {
+        let rx = match self.phase.as_mut() {
+            Some(Phase::Up { stream, .. }) => std::mem::take(stream.rx_mut()),
+            _ => panic!("a data connection read to its end is up"),
+        };
+        self.discard_now(cx);
+        rx
+    }
+
+    fn discard_now<H: Host>(&mut self, cx: &mut StepCx<'_, H>) {
         cx.as_second(|cx| {
             let open = match self.phase.as_ref() {
                 Some(Phase::Up { stream, .. }) => Some(stream.socket().key().get()),
@@ -661,12 +721,12 @@ impl DataConn {
                 trace::of(cx, self.socket, format_args!("cf_socket_close, fd={fd}"));
             }
             let mut dcx = DriveCx::new(cx, None);
-            self.close(&mut dcx);
+            self.close_now(&mut dcx);
         });
     }
 
     /// Close it at once.
-    pub(crate) fn close(mut self, net: &mut dyn Net) {
+    fn close_now(&mut self, net: &mut dyn Net) {
         self.name.late.end();
         match self.phase.take() {
             Some(Phase::Connecting(machine, _)) => machine.close(net),

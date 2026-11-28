@@ -1378,6 +1378,7 @@ pub(super) fn setup<H: Host>(cx: &mut StepCx<'_, H>, plan: Plan) -> TransferStat
         name: crate::conn::Late::default(),
         race: None,
         negotiate: None,
+        login: None,
     })
 }
 

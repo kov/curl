@@ -44,8 +44,15 @@ impl Text {
 
 impl DebugHandler for Text {
     fn debug(&self, _: &mut TransferCx<'_>, kind: DebugKind, data: &[u8]) {
-        if kind == DebugKind::Text {
-            self.0.lock().unwrap().extend_from_slice(data);
+        match kind {
+            DebugKind::Text => self.0.lock().unwrap().extend_from_slice(data),
+            // The commands sent, as the tool shows them.
+            DebugKind::HeaderOut => {
+                let mut text = self.0.lock().unwrap();
+                text.extend_from_slice(b"> ");
+                text.extend_from_slice(data);
+            }
+            _ => {}
         }
     }
 }
@@ -263,6 +270,150 @@ fn an_answer_a_layer_holds_in_doing_more_is_read_without_waiting() {
     assert!(text.text().contains(line), "{}", text.text());
 }
 
+/// An answer to the login a layer takes in and holds where a poll cannot
+/// see it runs the setup again in the next pass, as C's pollset finds it
+/// for FTP's filter connecting (`cf_ftp_adjust_pollset`,
+/// `multi_adjust_pollset`).
+#[test]
+fn an_answer_a_layer_holds_in_the_login_is_read_without_waiting() {
+    use crate::conn::layer::testing::holdback;
+    let talk = control(&[b"150 here\r\n226 done\r\n"]).late_replies();
+    let file = data(b"hello");
+    let mut m = serving(&[&talk], &[&file]);
+    let (id, body, text) = added(&mut m, URL, |o| o.layer = Some(holdback));
+    let result = drive_to_completion(&mut m, id, &mut NoEvents).unwrap();
+    assert_eq!(result, Ok(()), "{}", text.text());
+    assert_eq!(*body.0.lock().unwrap(), b"hello");
+    let line = "[MULTI] [CONNECTING] pollset[] has POLLIN, but there is still buffered input -> \
+                mark as dirty\n";
+    assert!(text.text().contains(line), "{}", text.text());
+}
+
+/// The data connection is in the pollset as C's FTP filter puts it there
+/// (`cf_ftp_adjust_pollset`): while its first hop is dialed, its socket
+/// filter says its socket not connected and its happy eyeballs filter
+/// the sockets so far, the control connection's first; once it is up, it
+/// waits for what the control connection does, as DO_MORE's commands go
+/// on over that.
+#[test]
+fn the_data_connection_waits_beside_the_control_connection_in_doing_more() {
+    // Held from the answer to `TYPE` on.
+    let talk = control(&[b"150 here\r\n226 done\r\n"]).held();
+    talk.allow(5);
+    let file = data(b"hello");
+    let mut m = serving(&[&talk], &[&file]);
+    let (id, body, text) = added_tracing(
+        &mut m,
+        URL,
+        Easy::new(),
+        b"multi,tcp,happy-eyeballs",
+        |_| {},
+    );
+    for _ in 0..40 {
+        m.perform(&mut NoEvents).unwrap();
+        // Each pass's pollset traced, as `curl_multi_fdset` traces it.
+        m.sockets(&mut NoEvents, |_, _| {}).unwrap();
+    }
+    assert!(m.info_read().is_none(), "the answer to TYPE is awaited");
+    let said = text.text();
+    let at = |line: &str| {
+        said.find(line)
+            .unwrap_or_else(|| panic!("{line:?} in {said}"))
+    };
+    let dialing = at("[TCP-1] adjust_pollset, !connected, POLLOUT fd=1001\n");
+    assert!(
+        said[dialing..].starts_with(
+            "[TCP-1] adjust_pollset, !connected, POLLOUT fd=1001\n\
+             [HAPPY-EYEBALLS-1] adjust_pollset -> 0, 2 socks\n"
+        ),
+        "{said}"
+    );
+    let up = at("Established 2nd connection");
+    assert!(dialing < up, "{said}");
+    let waits: Vec<&str> = said[up..]
+        .lines()
+        .filter(|l| l.contains("[DOING_MORE] pollset["))
+        .collect();
+    assert!(!waits.is_empty(), "{said}");
+    assert!(
+        waits
+            .iter()
+            .all(|l| l.contains("pollset[fd=1000 IN, fd=1001 IN]")),
+        "{waits:#?}"
+    );
+    talk.allow(8);
+    let result = drive_to_completion(&mut m, id, &mut NoEvents).unwrap();
+    assert_eq!(result, Ok(()), "{}", text.text());
+    assert_eq!(*body.0.lock().unwrap(), b"hello");
+}
+
+/// While a protected data connection's TLS is made in DO_MORE, its TLS
+/// filter says what the handshake waits for in each pass's pollset,
+/// before the control connection's says its own, as C's FTP filter
+/// adjusts the data chain's pollset first (`cf_ftp_adjust_pollset`).
+#[test]
+fn a_data_connection_s_handshake_is_said_in_the_pollset_in_doing_more() {
+    use crate::tls::fake::{self, WELCOME};
+    let tls = |plain: &[u8]| fake::records(plain).unwrap();
+    let replies = [
+        WELCOME.to_vec(),
+        tls(b"220 hi\r\n"),
+        tls(b"331 password?\r\n"),
+        tls(b"230 in\r\n"),
+        tls(b"200 PBSZ\r\n"),
+        tls(b"200 PROT\r\n"),
+        tls(b"257 \"/\" is it\r\n"),
+        tls(b"229 Entering Extended Passive Mode (|||8022|)\r\n"),
+        tls(b"200 binary\r\n"),
+        tls(b"213 5\r\n"),
+        tls(b"150 here\r\n226 done\r\n"),
+    ];
+    let replies: Vec<&[u8]> = replies.iter().map(Vec::as_slice).collect();
+    // Held from the answer to `TYPE` on.
+    let control = Conversation::replies(&replies, false).per_send().held();
+    control.allow(8);
+    let file = [WELCOME.to_vec(), tls(b"hello")];
+    let file: Vec<&[u8]> = file.iter().map(Vec::as_slice).collect();
+    // Its TLS is not answered.
+    let file = Conversation::replies(&file, true).per_send().held();
+    let mut m = serving(&[&control], &[&file]);
+    let e = {
+        let mut e = Easy::new();
+        e.set_libraries(with_tls());
+        e
+    };
+    let url = "ftps://127.0.0.1:PORT/f";
+    let (id, body, text) = added_tracing(&mut m, url, e, b"multi,ssl", |_| {});
+    for _ in 0..40 {
+        m.perform(&mut NoEvents).unwrap();
+        // Each pass's pollset traced, as `curl_multi_fdset` traces it.
+        m.sockets(&mut NoEvents, |_, _| {}).unwrap();
+    }
+    assert!(m.info_read().is_none(), "the handshake waits");
+    let said = text.text();
+    let pollsets: Vec<usize> = said
+        .match_indices("[MULTI] [DOING_MORE] pollset[fd=1000 IN, fd=1001 IN]")
+        .map(|(at, _)| at)
+        .collect();
+    assert!(!pollsets.is_empty(), "{said}");
+    for at in pollsets {
+        let before = &said[..at];
+        let data = before
+            .rfind("[SSL-1] adjust_pollset, POLLIN fd=1001\n")
+            .unwrap_or_else(|| panic!("no data handshake's line before {at} in {said}"));
+        let pass = before.rfind("pollset[], timeouts=0").unwrap_or(0);
+        assert!(pass < data, "{said}");
+        if let Some(control) = before.rfind("[SSL] adjust_pollset, POLLIN fd=1000\n") {
+            assert!(data < control, "{said}");
+        }
+    }
+    control.allow(replies.len());
+    file.allow(2);
+    let result = drive_to_completion(&mut m, id, &mut NoEvents).unwrap();
+    assert_eq!(result, Ok(()), "{}", text.text());
+    assert_eq!(*body.0.lock().unwrap(), b"hello");
+}
+
 /// The data connection goes as the transfer ends, its control connection
 /// kept for the next; each is counted as one the transfer made.
 #[test]
@@ -384,7 +535,8 @@ fn a_refused_file_fails_though_done_goes_well() {
 }
 
 /// The replies and the file are read in the multi's buffer, grown to the
-/// most a read asked of it: the file's, cut at its size.
+/// most a read asked of it: the buffer's size, as the file, its size said,
+/// is read to its data connection's end (`CF_TYPE_SAFE_EOS`).
 #[test]
 fn the_replies_and_the_file_are_read_in_the_multis_buffer() {
     let mut replies = LOGIN_AND_SETUP[..6].to_vec();
@@ -396,7 +548,7 @@ fn the_replies_and_the_file_are_read_in_the_multis_buffer() {
     let result = drive_to_completion(&mut m, id, &mut NoEvents).unwrap();
     assert_eq!(result, Ok(()), "{}", text.text());
     assert_eq!(*body.0.lock().unwrap(), [b'f'; 2000]);
-    assert_eq!(m.recv_buf_room(), 2000, "the file read in it");
+    assert_eq!(m.recv_buf_room(), 16384, "the file read in it");
 }
 
 /// The data connection is the transfer's: a multi that goes with a
@@ -415,6 +567,43 @@ fn the_data_connection_closes_with_its_transfer() {
     }
     assert!(body.0.lock().unwrap().starts_with(b"hello"));
     drop(m);
+}
+
+/// Each answer DONE awaits, the server's verdict on the data and the
+/// answer to each command after the transfer, is said as C's blocking
+/// read of it says it (`getftpresponse`): its start, then what was read
+/// of it and its code once it is read, as C's build traces it.
+#[test]
+fn the_answers_done_awaits_are_said_as_c_s_blocking_read_says_them() {
+    let talk = control(&[b"150 here\r\n226 done\r\n", b"200 NOOP ok.\r\n"]);
+    let file = data(b"hello");
+    let mut m = serving(&[&talk], &[&file]);
+    let (id, _, text) = added_tracing(&mut m, URL, Easy::new(), b"all", |o| {
+        o.line
+            .make_mut()
+            .unwrap()
+            .postquote
+            .set([&b"NOOP"[..]])
+            .unwrap();
+    });
+    let result = drive_to_completion(&mut m, id, &mut NoEvents).unwrap();
+    let said = text.text();
+    assert_eq!(result, Ok(()), "{said}");
+    said_in_order(
+        &said,
+        &[
+            "[MULTI] [PERFORMING] -> [DONE]\n",
+            "Remembering we are in directory",
+            "[FTP] getftpresponse start\n",
+            // Read with the 150, so nothing is read for it: C counts what
+            // came since the last answer ended (`nread_resp`).
+            "[FTP] getftpresponse -> result=0, nread=0, ftpcode=226\n",
+            "[TCP] send(len=6) -> 0, 6\n",
+            "[FTP] getftpresponse start\n",
+            "[FTP] getftpresponse -> result=0, nread=14, ftpcode=200\n",
+            "[FTP] [STOP] done, result=0\n",
+        ],
+    );
 }
 
 /// The answer to a command sent after the transfer (`-Q -NOOP`) is
@@ -579,13 +768,14 @@ fn with_tls() -> SharedLibraries {
     .unwrap()
 }
 
-/// The control connection's TLS after `AUTH` is said as C says a filter
-/// put on top of the chain (`Curl_conn_cf_add`), each call of its
-/// connect said, and once its handshake is made the connection is timed
-/// and said connected again, then its chain, as C's `Curl_conn_connect`
-/// does each time the whole chain connects, before the login goes on.
+/// The control connection's TLS after `AUTH` goes in below FTP's filter
+/// as the connection is set up (`Curl_cf_ssl_insert_after`): the setup
+/// filter's connect says it, the login goes on once it is made, and the
+/// connection is timed and said up once, as the login ends, its chain
+/// with FTP's filter over the TLS (`cf_ftp_connect`). Nothing is
+/// connected blocking.
 #[test]
-fn a_connection_upgraded_after_auth_is_timed_and_said_connected() {
+fn a_connection_upgraded_after_auth_is_up_once_its_login_is() {
     use crate::options::UseSsl;
     use crate::tls::fake::{self, WELCOME};
     let tls = |plain: &[u8]| fake::records(plain).unwrap();
@@ -609,20 +799,49 @@ fn a_connection_upgraded_after_auth_is_timed_and_said_connected() {
     let mut m = serving(&[&first], &[&one]);
     let mut e = Easy::new();
     e.set_libraries(with_tls());
-    let (id, body, text) = added_tracing(&mut m, URL, e, b"multi,ssl,ftp", |o| {
+    let (id, body, text) = added_tracing(&mut m, URL, e, b"multi,ssl,ftp,setup", |o| {
         o.line.make_mut().unwrap().use_ssl = UseSsl::Control;
     });
     let result = drive_to_completion(&mut m, id, &mut NoEvents).unwrap();
     let said = text.text();
     assert_eq!(result, Ok(()), "{said}");
     assert_eq!(*body.0.lock().unwrap(), b"hello");
-    crate::multi::state::tls::assert_upgraded_in_place(&said, 1, "[FTP] [AUTH] -> [USER]");
+    let at = |line: &str| {
+        said.find(line)
+            .unwrap_or_else(|| panic!("{line:?} in {said}"))
+    };
+    let order = [
+        "[FTP] [WAIT220] -> [AUTH]",
+        "[SSL] cf_connect() -> 0, done=1\n",
+        "[FTP] [AUTH] -> [USER]",
+        "[SETUP] connect [CHAIN][!DNS][!SETUP][!FTP][SSL][HAPPY-EYEBALLS][TCP]",
+        "[FTP] [PWD] -> [STOP]",
+        "[FTP] connected\n",
+        "[CONNECTING] [PGRS-APPCONNECT] added",
+        "Established connection to",
+        "[CONNECTING] connected [CHAIN][DNS][SETUP][FTP][SSL][HAPPY-EYEBALLS][TCP]",
+        "[CONNECTING] reduced to [CHAIN][FTP][SSL][TCP]",
+        "[PROTOCONNECT] -> [PROTOCONNECTING]",
+    ];
+    for pair in order.windows(2) {
+        assert!(at(pair[0]) < at(pair[1]), "{pair:?} in {said}");
+    }
+    assert_eq!(
+        said.matches("Established connection to").count(),
+        1,
+        "{said}"
+    );
+    // `USER` goes once the TLS is made, and is traced as it goes; C sends
+    // it under the handshake and never traces it (DIVERGENCE.md).
+    let made = at("[SSL] cf_connect() -> 0, done=1\n");
+    assert!(made < at("> USER anonymous\r\n"), "{said}");
+    assert!(!said.contains("block=1"), "{said}");
+    assert!(!said.contains("[PROTOCONNECTING] connected"), "{said}");
 }
 
 /// The control connection's TLS handshake after `AUTH` is taken waits for
-/// the server's flight without stalling the multi's other transfers. C
-/// makes it blocking (`ftp_state_auth_resp`'s `Curl_conn_connect` with
-/// `blocking`), so a transfer beside it waits for it (DIVERGENCE.md).
+/// the server's flight without stalling the multi's other transfers, as
+/// C's setup connects it below FTP's filter (`cf_ftp_connect`).
 #[test]
 fn a_handshake_after_auth_stalls_no_other_transfer() {
     use crate::options::UseSsl;
@@ -801,6 +1020,48 @@ fn a_data_connection_s_stalled_handshake_runs_out_of_the_connect_limit() {
     let said = text.text();
     assert!(said.contains("connect timeout"), "{said}");
     assert!(!said.contains("Operation timed out"), "{said}");
+}
+
+/// A server that never finishes the login runs the setup out of its
+/// connect limit: the login is FTP's filter's connect, so the transfer
+/// fails in CONNECTING as a connect that took too long, and the
+/// connection goes unmarked, closed as a setup that failed
+/// (`cf_ftp_connect`, `multi_handle_timeout`).
+#[test]
+fn a_login_never_answered_runs_out_of_the_connect_limit() {
+    // The greeting comes, the answer to USER does not.
+    let replies: [&[u8]; 2] = [b"220 hi\r\n", b"331 password?\r\n"];
+    let control = Conversation::replies(&replies, false).greeting().held();
+    control.allow(1);
+    let (mut m, _, clock) = clocked(&[&control], &[]);
+    let (id, _, text) = added_tracing(&mut m, URL, Easy::new(), b"multi,ftp", |o| {
+        o.limits.connect = crate::time::TimeLimit::from_millis(2000);
+    });
+    for _ in 0..40 {
+        m.perform(&mut NoEvents).unwrap();
+    }
+    assert!(m.info_read().is_none(), "the answer to USER is awaited");
+    clock.advance(std::time::Duration::from_millis(2000));
+    m.perform(&mut NoEvents).unwrap();
+    let ended = m.info_read().expect("out of time");
+    let said = text.text();
+    assert_eq!(
+        (ended.id, ended.result),
+        (id, Err(ErrorKind::OperationTimedout)),
+        "{said}"
+    );
+    assert!(
+        said.contains("Connection timed out after 2000 milliseconds"),
+        "{said}"
+    );
+    assert!(said.contains("[FTP] [WAIT220] -> [USER]"), "{said}");
+    assert!(!said.contains("[PROTOCONNECT]"), "{said}");
+    assert!(
+        said.contains(
+            "[CONNECTING] multi_done, terminating conn #0 to 127.0.0.1:8021, forbid=0, close=0,"
+        ),
+        "{said}"
+    );
 }
 
 /// The connect limit counts from the data connection's start while the
@@ -1002,9 +1263,10 @@ fn a_protected_data_connection_resumes_its_control_connection_s_session() {
 }
 
 /// A protected data connection whose goodbye waits once its peer has
-/// ended is not read again: the goodbye is moved on until done
-/// (`xfer_recv_resp`), as a TLS library that fails a read past the end
-/// (mbedTLS) needs.
+/// ended is not read again: the goodbye is moved on until done, each read
+/// of FTP's filter meanwhile answering AGAIN, and the connection is
+/// closed only then (`cf_ftp_recv`), as a TLS library that fails a read
+/// past the end (mbedTLS) needs.
 #[test]
 fn a_data_connection_whose_goodbye_waits_is_not_read_again() {
     use crate::tls::fake::{self, WELCOME};
@@ -1045,7 +1307,132 @@ fn a_data_connection_whose_goodbye_waits_is_not_read_again() {
         &[
             "shutdown start on secondary connection\n",
             "shut down not done yet\n",
+            "[FTP] recv(len=16384) -> 81, 0\n",
             "[SSL-1] shut down successfully\n",
+            "[TCP-1] destroy\n",
+            "[FTP] recv(len=16384) -> 0, 0\n",
+            "[MULTI] [PERFORMING] -> [DONE]\n",
+        ],
+    );
+}
+
+/// A protected control connection kept after its transfer says its TLS
+/// goodbye as the multi closes it, and no protocol handler's shutdown is
+/// said: C's FTP has none (`Curl_protocol_ftp`'s `disconnect`), and its
+/// FTP filter's shutdown, which fails on the multi's own handle there
+/// (`ftp_pp_statemachine`'s `CURLE_FAILED_INIT`), closes it without that
+/// goodbye (DIVERGENCE.md).
+#[test]
+fn a_protected_control_connection_says_its_goodbye_as_the_multi_closes() {
+    use crate::tls::fake::{self, CLOSE, WELCOME};
+    let tls = |plain: &[u8]| fake::records(plain).unwrap();
+    let replies = [
+        WELCOME.to_vec(),
+        tls(b"220 hi\r\n"),
+        tls(b"331 password?\r\n"),
+        tls(b"230 in\r\n"),
+        tls(b"200 PBSZ\r\n"),
+        tls(b"200 PROT\r\n"),
+        tls(b"257 \"/\" is it\r\n"),
+        tls(b"229 Entering Extended Passive Mode (|||8022|)\r\n"),
+        tls(b"200 binary\r\n"),
+        tls(b"213 5\r\n"),
+        tls(b"150 here\r\n226 done\r\n"),
+        CLOSE.to_vec(),
+    ];
+    let replies: Vec<&[u8]> = replies.iter().map(Vec::as_slice).collect();
+    let control = Conversation::replies(&replies, false).per_send();
+    let file = [WELCOME.to_vec(), tls(b"hello")];
+    let file: Vec<&[u8]> = file.iter().map(Vec::as_slice).collect();
+    let file = Conversation::replies(&file, true).per_send();
+    let mut m = serving(&[&control], &[&file]);
+    // What the multi's own handle says as it closes the connection.
+    #[derive(Clone, Default)]
+    struct Internal(Arc<curl_alloc::Lock<Vec<u8>>>);
+    impl crate::handler::TextSink for Internal {
+        fn write(&self, text: &[u8]) {
+            self.0.lock().unwrap().extend_from_slice(text);
+        }
+    }
+    let internal = Internal::default();
+    let components = crate::components::Components::new().unwrap();
+    components.set(
+        crate::components::Component::Multi,
+        crate::components::Level::Info,
+    );
+    m.trace_internally_to(
+        components,
+        crate::handler::Handler::text(internal.clone()).unwrap(),
+    );
+    let mut e = Easy::new();
+    e.set_libraries(with_tls());
+    let url = "ftps://127.0.0.1:PORT/f";
+    let (id, body, text) = added_tracing(&mut m, url, e, b"all", |_| {});
+    let result = drive_to_completion(&mut m, id, &mut NoEvents).unwrap();
+    assert_eq!(result, Ok(()), "{}", text.text());
+    assert_eq!(*body.0.lock().unwrap(), b"hello");
+    assert!(!control.received().ends_with(CLOSE), "kept open");
+    drop(m);
+    let said = String::from_utf8_lossy(&internal.0.lock().unwrap()).into_owned();
+    assert!(control.received().ends_with(CLOSE), "{said}");
+    assert!(said.contains("shutdown start on connection"), "{said}");
+    assert!(!said.contains("shutdown protocol handler"), "{said}");
+}
+
+/// An upload's end, sent through FTP's filter, shuts the data connection
+/// down and closes it in the send that carried it, the bytes said sent
+/// only then (`cf_ftp_send`); an empty upload's end goes through the
+/// filter all the same (`xfer_send` of no bytes). DONE finds no data
+/// connection left to close either way, as C's build traces it.
+#[test]
+fn an_upload_s_end_shuts_its_data_connection_down_and_closes_it() {
+    let run = |body: &'static [u8]| {
+        let control = logged_in(&[
+            b"229 Entering Extended Passive Mode (|||8022|)\r\n",
+            b"200 binary\r\n",
+            b"150 go on\r\n226 stored\r\n",
+        ]);
+        let file = Conversation::replies(&[], false).greeting();
+        let mut m = serving(&[&control], &[&file]);
+        let (id, _, text) = added_tracing(&mut m, URL, Easy::new(), b"all", |o| {
+            o.method = crate::options::Method::Upload;
+            o.upload = crate::options::UploadSource::Bytes(
+                curl_alloc::TryArc::try_new(body.to_vec()).unwrap(),
+            );
+        });
+        let result = drive_to_completion(&mut m, id, &mut NoEvents).unwrap();
+        let said = text.text();
+        assert_eq!(result, Ok(()), "{said}");
+        assert_eq!(file.received(), body, "{said}");
+        assert!(!said.contains("closing DATA connection"), "{said}");
+        said
+    };
+    let said = run(b"up");
+    said_in_order(
+        &said,
+        &[
+            "[MULTI] [DID] -> [PERFORMING]\n",
+            "[TCP-1] send(len=2) -> 0, 2\n",
+            "shutdown start on secondary connection\n",
+            "[TCP-1] shut down successfully\n",
+            "[TCP-1] destroy\n",
+            "[TCP-1] cf_socket_close, fd=1001\n",
+            "[FTP] send(len=2, eos=1) -> 0, 2\n",
+            "upload completely sent off: 2 bytes\n",
+            "[MULTI] [PERFORMING] -> [DONE]\n",
+        ],
+    );
+    let said = run(b"");
+    said_in_order(
+        &said,
+        &[
+            "[MULTI] [DID] -> [PERFORMING]\n",
+            "shutdown start on secondary connection\n",
+            "[TCP-1] shut down successfully\n",
+            "[TCP-1] destroy\n",
+            "[FTP] send(len=0, eos=1) -> 0, 0\n",
+            "Request completely sent off\n",
+            "[MULTI] [PERFORMING] -> [DONE]\n",
         ],
     );
 }
@@ -1099,9 +1486,12 @@ fn an_upload_s_goodbye_never_answered_ends_once_its_time_is_out() {
             "shutdown start on secondary connection\n",
             "[SSL-1] shut down not done yet\n",
             "[TIMER] [SHUTDOWN] set for 2000000us\n",
+            "[FTP] send(len=2, eos=1) -> 81, 0\n",
             // A second's poll later, set again for what is left.
             "[TIMER] [SHUTDOWN] set for 1000000us\n",
             "shutdown timeout\n",
+            "[TCP-1] destroy\n",
+            "[FTP] send(len=2, eos=1) -> 0, 2\n",
             "upload completely sent off: 2 bytes\n",
             "[MULTI] [PERFORMING] -> [DONE]\n",
             "[WRITE] download_write header(type=2, blen=12) -> 0\n",
@@ -1374,7 +1764,10 @@ fn cleared(ccc: Ccc, after_ccc: &[u8]) -> (Result<(), ErrorKind>, Vec<u8>, Strin
         b"150 here\r\n226 done\r\n".to_vec(),
     ];
     let control: Vec<&[u8]> = control.iter().map(Vec::as_slice).collect();
-    let control = Conversation::replies(&control, false).per_send();
+    // Active `CCC`'s close_notify is answered by none of the replies.
+    let control = Conversation::replies(&control, false)
+        .per_send()
+        .unanswered(fake::CLOSE);
     let file = [WELCOME.to_vec(), tls(b"hello")];
     let file: Vec<&[u8]> = file.iter().map(Vec::as_slice).collect();
     let file = Conversation::replies(&file, true).per_send();
@@ -3518,13 +3911,16 @@ fn a_verdict_that_never_comes_times_out() {
         let control = control(&[b"150 here\r\n"]);
         let file = data(b"hello");
         let mut m = serving(&[&control], &[&file]);
-        let (id, _, text) = added(&mut m, URL, |_| {});
+        let (id, _, text) = added_tracing(&mut m, URL, Easy::new(), b"ftp", |_| {});
         let result = drive_to_completion(&mut m, id, &mut NoEvents).unwrap();
         (result, text.text())
     };
     let (result, said) = run();
     assert_eq!(result, Err(ErrorKind::OperationTimedout), "{said}");
     assert!(said.contains("control connection looks dead"), "{said}");
+    // Out of time, C's blocking read returns without saying its end.
+    assert!(said.contains("[FTP] getftpresponse start\n"), "{said}");
+    assert!(!said.contains("getftpresponse ->"), "{said}");
     assert!(
         said.contains("closing connection #0") || said.contains("shutting down connection #0"),
         "{said}"
@@ -5873,11 +6269,75 @@ fn a_protected_connection_s_entry_is_let_go_as_it_is_established() {
     );
 }
 
-/// A file's size said, its reads ask for no more than is left of it: what
-/// the data connection sends past it is not read (`xfer_recv_resp`'s
-/// `totalleft`).
+/// The transfer's FTP state is set up as it connects, said without a
+/// state, as C's says it now that the state is its FTP filter's, made
+/// after (`ftp_setup_connection`).
 #[test]
-fn a_sized_file_is_read_no_further_than_its_size() {
+fn the_setup_is_said_without_a_state() {
+    let talk = control(&[b"150 here\r\n226 done\r\n"]);
+    let file = data(b"hello");
+    let mut m = serving(&[&talk], &[&file]);
+    let (id, _, text) = added_tracing(&mut m, URL, Easy::new(), b"all", |_| {});
+    let result = drive_to_completion(&mut m, id, &mut NoEvents).unwrap();
+    let said = text.text();
+    assert_eq!(result, Ok(()), "{said}");
+    said_in_order(
+        &said,
+        &[
+            "[MULTI] [CONNECT] [PGRS-POSTQUEUE] set\n",
+            "[FTP] setup connection -> 0\n",
+            "[MULTI] [CONNECT] [CPOOL] added connection 0.",
+        ],
+    );
+}
+
+/// A download asked for no range is read to its data connection's end,
+/// which FTP's filter says reliably (`CF_TYPE_SAFE_EOS`): in the read
+/// that met it, the data connection is shut down and closed, all said as
+/// FTP's filter's reads, as C's says them (`cf_ftp_recv`), and DONE has
+/// no data connection left to close.
+#[test]
+fn a_download_is_read_to_its_data_connection_s_end() {
+    let talk = control(&[b"150 here\r\n226 done\r\n"]);
+    let file = data(b"hello");
+    let mut m = serving(&[&talk], &[&file]);
+    let (id, body, text) = added_tracing(&mut m, URL, Easy::new(), b"all", |_| {});
+    let result = drive_to_completion(&mut m, id, &mut NoEvents).unwrap();
+    let said = text.text();
+    assert_eq!(result, Ok(()), "{said}");
+    assert_eq!(*body.0.lock().unwrap(), b"hello", "{said}");
+    said_in_order(
+        &said,
+        &[
+            "[MULTI] [DID] -> [PERFORMING]\n",
+            "[TCP-1] recv(len=16384) -> 0, 5\n",
+            "[FTP] recv(len=16384) -> 0, 5\n",
+            "[TCP-1] recv(len=16384) -> 0, 0\n",
+            "[MULTI] [PERFORMING] shutdown start on secondary connection\n",
+            "[TCP-1] destroy\n",
+            "[TCP-1] cf_socket_close, fd=1001\n",
+            "[FTP] recv(len=16384) -> 0, 0\n",
+            "[MULTI] [PERFORMING] -> [DONE]\n",
+        ],
+    );
+    // A debug build says the end as it is met.
+    #[cfg(feature = "debug-hooks")]
+    said_in_order(
+        &said,
+        &[
+            "[FTP] recv(len=16384) -> 0, 0\n",
+            "sendrecv_dl: we are done\n",
+        ],
+    );
+    assert!(!said.contains("closing DATA connection"), "{said}");
+}
+
+/// A file longer than its size said is read to its end all the same, and
+/// all of it written, its size then found wrong: the transfer fails, its
+/// connection closed, as C's build fails it against such a server
+/// (`Curl_sendrecv`'s "bytes remaining to read", measured 2026-11-27).
+#[test]
+fn a_file_longer_than_its_size_is_read_to_its_end_and_fails() {
     let talk = control(&[b"150 here\r\n226 done\r\n"]);
     let file = Conversation::replies(&[b"hello world"], true)
         .greeting()
@@ -5886,9 +6346,55 @@ fn a_sized_file_is_read_no_further_than_its_size() {
     let (id, body, text) = added(&mut m, URL, |_| {});
     let result = drive_to_completion(&mut m, id, &mut NoEvents).unwrap();
     let said = text.text();
-    assert_eq!(result, Ok(()), "{said}");
-    assert_eq!(*body.0.lock().unwrap(), b"hello", "{said}");
+    assert_eq!(result, Err(ErrorKind::PartialFile), "{said}");
+    assert_eq!(*body.0.lock().unwrap(), b"hello world", "{said}");
+    assert!(
+        said.contains("transfer closed with -6 bytes remaining to read"),
+        "{said}"
+    );
+    // Found once the reads are over, not by one (`Curl_sendrecv`).
+    assert!(!said.contains("sendrecv_dl() -> 18"), "{said}");
     assert!(!said.contains("Excess"), "{said}");
+}
+
+/// A resumed download's reads ask for no more than is left of its size:
+/// what the data connection sends past it is not read (`xfer_recv_resp`'s
+/// cap, a range's end not being its data connection's), and the data
+/// connection is closed as the transfer is done, unshut
+/// (`ftp_done_secondary_socket`).
+#[test]
+fn a_resumed_file_is_read_no_further_than_its_size() {
+    let talk = logged_in(&[
+        b"229 Entering Extended Passive Mode (|||8022|)\r\n",
+        b"200 binary\r\n",
+        b"213 5\r\n",
+        b"350 restarting\r\n",
+        b"150 here\r\n226 done\r\n",
+    ]);
+    let file = Conversation::replies(&[b"llo world"], true)
+        .greeting()
+        .giving(std::num::NonZeroUsize::new(3).unwrap());
+    let mut m = serving(&[&talk], &[&file]);
+    let e = Easy::new();
+    let (id, body, text) = added_tracing(&mut m, URL, e, b"all", |o| {
+        o.resume = Some(crate::options::Resume::At(
+            crate::options::ResumeOffset::new(2).unwrap(),
+        ));
+    });
+    let result = drive_to_completion(&mut m, id, &mut NoEvents).unwrap();
+    let said = text.text();
+    assert_eq!(result, Ok(()), "{said}");
+    assert_eq!(*body.0.lock().unwrap(), b"llo", "{said}");
+    assert!(said.contains("[FTP] recv(len=3) -> 0, 3\n"), "{said}");
+    assert!(!said.contains("shutdown start"), "{said}");
+    said_in_order(
+        &said,
+        &[
+            "[MULTI] [PERFORMING] -> [DONE]\n",
+            "[FTP] [STOP] closing DATA connection\n",
+            "[TCP-1] destroy\n",
+        ],
+    );
 }
 
 /// A control connection serves only a transfer logging in with the same

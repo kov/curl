@@ -27,6 +27,8 @@ use super::xfer::{Receive, Sink, Source, write_end};
 use super::{Connect, DoPhase, DoStep, Finish, ProtoStep, Waiting};
 use crate::auth::creds::{Credentials, Takes};
 use crate::components::Component;
+use crate::conn::RecvFailed;
+use crate::conn::io::{Recv, Sent};
 use std::net::{IpAddr, SocketAddr};
 
 use crate::conn::io::{Closer, Events, InterfaceAddress, Remote, Sock, Socket};
@@ -180,12 +182,21 @@ pub(crate) struct FtpConn {
     /// The TLS identity it is upgraded with, made for it as it was set
     /// up, if it may be (`NetRoute::upgrade`).
     upgrade: Option<TryArc<crate::tls::TlsIdentity>>,
+    /// The protocol's connect was called on it, its connecting is next
+    /// (`bits.protoconnstart`).
+    proto_connecting: bool,
 }
 
 impl FtpConn {
     /// Where its back and forth stands between two requests
-    /// ([`Pingpong::rest`]).
+    /// ([`Pingpong::rest`]). A login that did not finish failed the
+    /// connect, which closed the connection without marking it
+    /// (`cf_ftp_connect`): at rest until its protocol's connect is
+    /// reached.
     pub(crate) fn rest(&self) -> crate::conn::line::Rest {
+        if !self.proto_connecting {
+            return crate::conn::line::Rest::AtRest;
+        }
         self.pp.rest()
     }
 }
@@ -325,6 +336,12 @@ pub(crate) struct Request {
     /// What TLS is made with and said as as the control connection is
     /// upgraded.
     in_place: crate::multi::state::tls::InPlace,
+    /// The login is driven as the connection is set up, by FTP's filter
+    /// below the setup filter (`cf_ftp_connect`).
+    in_setup: bool,
+    /// When the control connection's TLS, put on in place during the
+    /// login, was made: the connection's TLS time, said as it is up.
+    tls_made: Option<Instant>,
     /// The answers' bytes (`req.headerbytecount`).
     header_bytes: u64,
     /// DONE's step, once it reads on the control connection.
@@ -355,11 +372,7 @@ impl Request {
     /// Its setup for the connection, said (`ftp_setup_connection`'s
     /// trace).
     pub(crate) fn set_up_said<H: Host>(cx: &mut StepCx<'_, H>) {
-        trace::of(
-            cx,
-            Component::Ftp,
-            format_args!("[STOP] setup connection -> 0"),
-        );
+        trace::of(cx, Component::Ftp, format_args!("setup connection -> 0"));
     }
 
     /// A transfer of `url`, `ftps` if `secured`: its peer, the
@@ -435,6 +448,8 @@ impl Request {
             upload_done: false,
             control: None,
             in_place: Default::default(),
+            in_setup: false,
+            tls_made: None,
             header_bytes: 0,
             ending: None,
             ending_read: 0,
@@ -537,6 +552,15 @@ impl Request {
             .flat_map(move |d| d.pollset(wanted, transfer))
     }
 
+    /// What the data connection says in the pollset while it is made.
+    pub(crate) fn data_says(
+        &self,
+    ) -> Option<
+        crate::multi::state::side::SideSays<impl Iterator<Item = crate::conn::io::SocketKey> + '_>,
+    > {
+        self.data.as_deref().and_then(DataConn::says)
+    }
+
     /// `f` run with the data connection, if there is one, and the request
     /// beside it, which its setup borrows; the data connection is the
     /// request's again whatever `f` returns.
@@ -544,7 +568,10 @@ impl Request {
         let mut data = self.data.take()?;
         let r = f(self, &mut data);
         assert!(self.data.is_none(), "one data connection at a time");
-        self.data = Some(data);
+        // One a read closed at its end is gone.
+        if !data.closed() {
+            self.data = Some(data);
+        }
         Some(r)
     }
 
@@ -630,12 +657,59 @@ impl Request {
             use_ssl: options.line.use_ssl,
             cold: lease.conn().net_route().and_then(|r| r.cold.clone()),
             upgrade: lease.conn().net_route().and_then(|r| r.upgrade().cloned()),
+            proto_connecting: false,
         };
         let line = curl_alloc::try_box(LineConn::Ftp(pc)).map_err(|_| ErrorKind::OutOfMemory)?;
         lease.get().put_line(line);
         let (pc, _) = ftp_of(lease);
         set_state(cx, pc, State::Wait220);
         Ok(())
+    }
+
+    /// FTP's filter put in below the setup filter, once the chain below
+    /// it is connected (`ftp_setup_filters`): the connection's FTP state,
+    /// the greeting awaited, its login then driven as the connection is
+    /// set up.
+    pub(crate) fn setup_filters<H: Host>(
+        &mut self,
+        cx: &mut StepCx<'_, H>,
+        lease: &mut ConnLease,
+    ) -> Result<(), ErrorKind> {
+        self.in_setup = true;
+        self.conn_state(cx, lease)
+    }
+
+    /// Move the login on as FTP's filter connects (`cf_ftp_connect`):
+    /// whether it is over.
+    pub(crate) fn log_in<H: Host>(
+        &mut self,
+        cx: &mut StepCx<'_, H>,
+        lease: &mut ConnLease,
+    ) -> Result<bool, ErrorKind> {
+        let done = self.run(cx, lease)?;
+        if done {
+            self.in_setup = false;
+        }
+        Ok(done)
+    }
+
+    /// The TLS the login put on the control connection in place, if it
+    /// did, made or not; none once `CCC` took it off.
+    pub(crate) fn tls_in_place(&self, lease: &mut ConnLease) -> Option<bool> {
+        if self.upgrading.is_some() {
+            return Some(false);
+        }
+        let from_start = lease
+            .conn()
+            .net_route()
+            .is_some_and(NetRoute::secured_from_start);
+        let (_, carrier) = ftp_of(lease);
+        (!from_start && carrier.over_tls()).then_some(true)
+    }
+
+    /// When the login's TLS was made, if it put any on.
+    pub(crate) fn tls_made(&self) -> Option<Instant> {
+        self.tls_made
     }
 
     /// What the transfer knows of its control connection, read as a
@@ -681,12 +755,24 @@ impl Request {
         lease: &mut ConnLease,
     ) -> Result<bool, ErrorKind> {
         let limit = cx.easy().options().line.server_response;
-        self.in_place = crate::multi::state::tls::InPlace::of(lease.conn());
+        let in_place = crate::multi::state::tls::InPlace::of(lease.conn());
+        self.in_place = if self.in_setup {
+            in_place.in_setup()
+        } else {
+            in_place
+        };
         let (pc, mut carrier) = ftp_of(lease);
         let ran = if self.clearing.is_some() {
             // As C blocks for it, the shutdown's own time limits it, not
             // the server's to answer.
             self.clear_tls(cx, pc, &mut carrier)
+        } else if self.in_setup
+            && let Some(ready) = self.upgrading
+        {
+            // The TLS `AUTH` put on is the chain's below FTP's filter: its
+            // handshake moves on alone, the connect's time limiting it,
+            // and FTP's machine runs once it is made (`cf_ftp_connect`).
+            self.upgrade_tls(cx, pc, &mut carrier, ready)
         } else {
             match drive::timed(cx, &pc.pp, limit) {
                 Ok(()) => self.machine(cx, pc, &mut carrier),
@@ -1004,13 +1090,15 @@ impl Request {
             &identity,
             self.base.peer(),
             &self.in_place,
-            crate::multi::state::tls::Blocks::Yes,
             cx,
         )?;
         if shaken == crate::tls::Handshake::Waiting {
             return Ok(());
         }
         self.upgrading = None;
+        if self.in_setup {
+            self.tls_made = Some(cx.now());
+        }
         pc.data_tls = false;
         match tls_gate(pc.use_ssl, carrier.over_tls(), false) {
             TlsGate::Proceed(gate) => self.user(cx, pc, carrier, gate),
@@ -2298,72 +2386,174 @@ impl Request {
     }
 }
 
-/// The data connection, as an upload's body goes to it: shut down once
-/// the body is all sent, a failure to taken as done, as C takes it
-/// (`Curl_xfer_set_shutdown(data, TRUE, TRUE)`).
+/// The data connection, as an upload's body goes to it through FTP's
+/// filter (`cf_ftp_send`): the send that ends the body shuts the data
+/// connection down and, once that is done, closes it, the bytes said sent
+/// only then; each send said as the filter's.
 struct DataOutlet<'d>(&'d mut DataConn);
 
+impl DataOutlet<'_> {
+    /// The data connection's shutdown moved on, a failure of it, its
+    /// time's running out among them, taken as done: the server's answer
+    /// says how the upload went. Once done, the connection is closed. What
+    /// the send of `len` bytes answers, and whether it is done: all of
+    /// them once it is, none until then.
+    fn shut_down<H: Host>(&mut self, cx: &mut StepCx<'_, H>, len: usize) -> (Sent, bool) {
+        if !self.0.shutdown(cx).unwrap_or(true) {
+            return (Sent::WouldBlock, false);
+        }
+        self.0.close_spent(cx);
+        let sent = std::num::NonZeroUsize::new(len).map_or(Sent::WouldBlock, Sent::Bytes);
+        (sent, true)
+    }
+}
+
 impl<H: Host> crate::upload::sending::Outlet<H> for DataOutlet<'_> {
-    fn put(
-        &mut self,
-        cx: &mut StepCx<'_, H>,
-        bytes: &[u8],
-        _: bool,
-    ) -> std::io::Result<crate::conn::io::Sent> {
-        let mut close = false;
-        let mut carrier = self
-            .0
-            .carrier(&mut close)
-            .expect("an upload goes over a connected data connection");
-        cx.as_second(|cx| carrier.send(cx, bytes))
+    fn put(&mut self, cx: &mut StepCx<'_, H>, bytes: &[u8], eos: bool) -> std::io::Result<Sent> {
+        let len = bytes.len();
+        let (sent, done) = if self.0.shutting() {
+            // The body is all sent: only its shutdown is moved on.
+            let (sent, done) = self.shut_down(cx, len);
+            (Ok(sent), done)
+        } else if bytes.is_empty() {
+            assert!(eos, "nothing is sent but the end");
+            let (sent, done) = self.shut_down(cx, 0);
+            (Ok(sent), done)
+        } else {
+            let mut close = false;
+            let mut carrier = self
+                .0
+                .carrier(&mut close)
+                .expect("an upload goes over a connected data connection");
+            match cx.as_second(|cx| carrier.send(cx, bytes)) {
+                Ok(Sent::Bytes(n)) if eos && n.get() == len => {
+                    let (sent, done) = self.shut_down(cx, len);
+                    (Ok(sent), done)
+                }
+                sent => (sent, true),
+            }
+        };
+        let (code, n) = match &sent {
+            Ok(Sent::Bytes(n)) => (0, n.get()),
+            Ok(Sent::WouldBlock) if done => (0, 0),
+            Ok(Sent::WouldBlock) => (crate::error::AGAIN_NUMBER, 0),
+            Err(_) => (ErrorKind::SendError.number(), 0),
+        };
+        let eos = u8::from(eos);
+        trace::of(
+            cx,
+            Component::Ftp,
+            format_args!("send(len={len}, eos={eos}) -> {code}, {n}"),
+        );
+        sent
     }
 
-    /// The data connection's shutdown, a failure of it ignored, its
-    /// time's running out among them: the server's answer says how the
-    /// upload went (`cf_ftp_data_send`).
-    fn shut(&mut self, cx: &mut StepCx<'_, H>) -> Result<bool, ErrorKind> {
-        Ok(self.0.shutdown(cx).unwrap_or(true))
+    /// Its end goes through FTP's filter even with nothing in it, which
+    /// shuts the data connection down (`xfer_send` of no bytes).
+    fn sends_its_end(&self) -> bool {
+        true
     }
 }
 
 /// What a download reads from: the data connection, its reads the second
-/// chain's.
-struct DataSource<'a>(&'a mut DataConn);
+/// chain's, read through FTP's filter (`cf_ftp_recv`). With no range
+/// asked for, its end is the download's, which FTP's filter says
+/// reliably (`CF_TYPE_SAFE_EOS`): the data connection is read to it, then
+/// shut down and closed in the read that met it, as the transfer goes on.
+struct DataSource<'a> {
+    data: &'a mut DataConn,
+    /// The buffer the multi lent the read in, once the read closed the
+    /// data connection it was in.
+    spare: crate::conn::RecvBuf,
+    /// Its end is the download's (`Curl_conn_has_safe_eos`, unless
+    /// `use_range`).
+    safe_eos: bool,
+    /// The shutdown at its end failed: the read that met it ends the
+    /// download with this.
+    failed: Option<ErrorKind>,
+}
 
-impl DataSource<'_> {
+impl<'a> DataSource<'a> {
+    fn new<H: Host>(cx: &StepCx<'_, H>, data: &'a mut DataConn) -> Self {
+        DataSource {
+            data,
+            spare: Default::default(),
+            safe_eos: cx.easy().options().ranged().is_none(),
+            failed: None,
+        }
+    }
+
     /// Its carrier, which exists as long as the download is read.
     fn with<R>(&mut self, f: impl FnOnce(&mut Carrier<'_>) -> R) -> R {
         let mut close = false;
         let mut carrier = self
-            .0
+            .data
             .carrier(&mut close)
             .expect("a download is read over a connected data connection");
         f(&mut carrier)
     }
+
+    /// The data connection's shutdown moved on; once it is done, the
+    /// connection closed (`Curl_cshutdn_cfchain_try_once`,
+    /// `Curl_cfchain_reset`), as it is once it failed, the failure kept
+    /// for the download's end: the read's answer, its end once it closed.
+    fn shut<H: Host>(&mut self, cx: &mut StepCx<'_, H>) -> Recv {
+        let done = self.data.shutdown(cx);
+        if done == Ok(false) {
+            return Recv::WouldBlock;
+        }
+        self.failed = done.err();
+        self.spare = self.data.close_spent(cx);
+        Recv::Eof
+    }
 }
 
 impl<H: Host> Source<H> for DataSource<'_> {
-    fn recv(
-        &mut self,
-        cx: &mut StepCx<'_, H>,
-        max: usize,
-    ) -> Result<crate::conn::io::Recv, crate::conn::RecvFailed> {
-        self.with(|carrier| cx.as_second(|cx| carrier.recv(cx, max)))
+    fn recv(&mut self, cx: &mut StepCx<'_, H>, max: usize) -> Result<Recv, RecvFailed> {
+        let got = if self.data.shutting() {
+            // Its end was met: only its shutdown is moved on.
+            Ok(self.shut(cx))
+        } else {
+            match self.with(|carrier| cx.as_second(|cx| carrier.recv(cx, max))) {
+                Ok(Recv::Eof) if self.safe_eos => Ok(self.shut(cx)),
+                got => got,
+            }
+        };
+        let (code, n) = match (&got, self.failed) {
+            (_, Some(kind)) => (kind.number(), 0),
+            (Ok(Recv::Data(n)), None) => (0, n.get()),
+            (Ok(Recv::Eof), None) => (0, 0),
+            (Ok(Recv::WouldBlock), None) => (crate::error::AGAIN_NUMBER, 0),
+            (Err(RecvFailed::OutOfMemory), None) => (ErrorKind::OutOfMemory.number(), 0),
+            (Err(RecvFailed::Os(_)), None) => (ErrorKind::RecvError.number(), 0),
+        };
+        trace::of(
+            cx,
+            Component::Ftp,
+            format_args!("recv(len={max}) -> {code}, {n}"),
+        );
+        got
     }
 
     fn data_pending(&mut self) -> bool {
-        self.with(|carrier| carrier.reborrow().data_pending())
+        !self.data.closed() && self.with(|carrier| carrier.reborrow().data_pending())
+    }
+
+    fn safe_eos(&self) -> bool {
+        self.safe_eos
     }
 }
 
 impl crate::conn::buf::HoldsRx for DataSource<'_> {
     fn swap_rx(&mut self, rx: crate::conn::RecvBuf) -> crate::conn::RecvBuf {
+        if self.data.closed() {
+            return std::mem::replace(&mut self.spare, rx);
+        }
         self.with(|carrier| std::mem::replace(carrier.rx_mut(), rx))
     }
 }
 
-/// Where a download's bytes go. Its end shuts the data connection down
-/// first, which may wait, and fails a body short of its size.
+/// Where a download's bytes go. Its end fails a body short of its size.
 struct DataBody<'a>(&'a mut Pipeline);
 
 impl<'s, H: Host> Sink<H, DataSource<'s>> for DataBody<'_> {
@@ -2376,31 +2566,20 @@ impl<'s, H: Host> Sink<H, DataSource<'s>> for DataBody<'_> {
         self.0.bytecount()
     }
 
-    /// The data connection shut down, then the end written through the
-    /// writers, which check a range's size (`cw_download_write`); then all
-    /// its bytes came, if it said how many (`Curl_sendrecv`).
+    /// The end written through the writers, which check a range's size
+    /// (`cw_download_write`). A data connection read to its end is closed
+    /// by then; one read to its size is closed as the transfer is done
+    /// (`ftp_done_secondary_socket`).
     fn end(
         &mut self,
         cx: &mut StepCx<'_, H>,
         source: &mut DataSource<'s>,
-        size: Option<u64>,
-    ) -> Result<Option<ProtoStep>, ErrorKind> {
-        if !source.0.shutdown(cx)? {
-            return Ok(Some(ProtoStep::Blocked));
+    ) -> Result<(), ErrorKind> {
+        // Its shutdown failed: the read failed (`cf_ftp_recv`).
+        if let Some(kind) = source.failed.take() {
+            return Err(kind);
         }
-        write_end(cx, self.0)?;
-        let got = self.0.bytecount();
-        if let Some(size) = size
-            && size != got
-        {
-            let left = i128::from(size) - i128::from(got);
-            return Err(trace::fail(
-                cx,
-                ErrorKind::PartialFile,
-                format_args!("transfer closed with {left} bytes remaining to read"),
-            ));
-        }
-        Ok(None)
+        write_end(cx, self.0)
     }
 }
 
@@ -2655,12 +2834,26 @@ impl Request {
             self.upload_done = true;
         }
         if self.receive.is_receiving() {
-            let mut source = DataSource(data);
+            let mut source = DataSource::new(cx, data);
             let read = self
                 .receive
                 .read(cx, &mut source, &mut DataBody(&mut self.base.pipeline));
             if read? != ProtoStep::Done {
                 return read;
+            }
+            // The read is over: all of the body came, if its size was
+            // said, as the transfer checks once its reads are
+            // (`Curl_sendrecv`).
+            let got = self.base.pipeline.bytecount();
+            if let Some(size) = self.receive.size()
+                && size != got
+            {
+                let left = i128::from(size) - i128::from(got);
+                return Err(trace::fail(
+                    cx,
+                    ErrorKind::PartialFile,
+                    format_args!("transfer closed with {left} bytes remaining to read"),
+                ));
             }
         }
         if self.base.pipeline.holds_output() {
@@ -2699,8 +2892,7 @@ impl Request {
             // The server's verdict, its time to answer from now.
             pc.pp.restart_response_timer(cx.now());
             self.ending = Some(Ending::Reply);
-            self.ending_read = 0;
-            self.round = drive::Blocking::default();
+            self.await_answer(cx);
             return self.finishing(cx, lease, exchanged);
         }
         self.after_reply(cx, lease, result, exchanged)
@@ -2809,6 +3001,30 @@ impl Request {
         result
     }
 
+    /// Start awaiting an answer in DONE, as C's blocking read of it
+    /// starts (`getftpresponse`), said as it says it.
+    fn await_answer<H: Host>(&mut self, cx: &mut StepCx<'_, H>) {
+        self.ending_read = 0;
+        self.round = drive::Blocking::default();
+        trace::of(cx, Component::Ftp, format_args!("getftpresponse start"));
+    }
+
+    /// The answer awaited in DONE is read, or its read failed with
+    /// `result`, said as C's blocking read says it ends (`getftpresponse`):
+    /// what was read of it, and its code, none on a failure.
+    fn answer_ended<H: Host>(&self, cx: &mut StepCx<'_, H>, result: Result<u32, ErrorKind>) {
+        let (result, code) = match result {
+            Ok(code) => (0, code),
+            Err(e) => (e.number(), 0),
+        };
+        let read = self.ending_read;
+        trace::of(
+            cx,
+            Component::Ftp,
+            format_args!("getftpresponse -> result={result}, nread={read}, ftpcode={code}"),
+        );
+    }
+
     /// Read on what DONE awaits, as far as the connection lets it now:
     /// C reads it blocking (`getftpresponse`, `ftp_sendquote`).
     pub(crate) fn finishing<H: Host>(
@@ -2854,12 +3070,17 @@ impl Request {
                 Ok(Some(code)) => {
                     self.due = None;
                     self.round = drive::Blocking::default();
+                    self.answer_ended(cx, Ok(code));
                     if let Some(finish) = self.answered(cx, lease, code, exchanged) {
                         return finish;
                     }
                 }
                 Err(e) => {
                     self.due = None;
+                    // Out of time, C's read returns unsaid.
+                    if e != ErrorKind::OperationTimedout {
+                        self.answer_ended(cx, Err(e));
+                    }
                     return self.ending_failed(cx, lease, e, exchanged);
                 }
             }
@@ -3000,7 +3221,7 @@ impl Request {
             return Some(self.finished(cx, lease, Err(e)));
         }
         self.ending = Some(Ending::Postquote(at));
-        self.round = drive::Blocking::default();
+        self.await_answer(cx);
         Some(self.finishing(cx, lease, true))
     }
 
@@ -3135,8 +3356,17 @@ impl super::Phases for Request {
         cx: &mut StepCx<'_, H>,
         lease: &mut ConnLease,
     ) -> Result<Connect, ErrorKind> {
-        if !lease.conn().keeps_line() {
-            self.conn_state(cx, lease)?;
+        assert!(
+            lease.conn().keeps_line(),
+            "FTP's filter logged in as the connection was set up"
+        );
+        // FTP has no protocol connect of its own, only its connecting
+        // (`connect_it` none, `ftp_multi_statemach`): the first call
+        // goes on to it, each after moves the back and forth on.
+        let (pc, _) = ftp_of(lease);
+        if !pc.proto_connecting {
+            pc.proto_connecting = true;
+            return Ok(Connect::Waiting);
         }
         Ok(if self.run(cx, lease)? {
             Connect::Done

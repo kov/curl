@@ -17,7 +17,7 @@ features: test-util debug-hooks
 
 === the data connection outlives the transfer that made it
 file: crates/curl-core/src/proto/ftp.rs
-witness: curl-core proto::ftp::tests::a_file_is_retrieved_over_a_passive_data_connection
+witness: curl-core proto::ftp::tests::the_data_connection_closes_with_its_transfer
 features: test-util debug-hooks
 --- old
         if let Some(data) = self.data.take() {
@@ -195,7 +195,6 @@ features: test-util debug-hooks
                 &identity,
                 self.base.peer(),
                 &self.in_place,
-                crate::multi::state::tls::Blocks::Yes,
                 cx,
             )?;
         }
@@ -248,14 +247,6 @@ witness: curl-core proto::ftp::tests::a_data_connection_s_handshake_stalls_no_ot
                             connected_all(cx, host, peer.as_ref(), &stream, made, late);
 --- new
                             drop(late);
-
-=== FTP's connect after AUTH is said as one that does not block
-file: crates/curl-core/src/proto/ftp.rs
-witness: curl-core proto::ftp::tests::a_connection_upgraded_after_auth_is_timed_and_said_connected
---- old
-            crate::multi::state::tls::Blocks::Yes,
---- new
-            crate::multi::state::tls::Blocks::No,
 
 === PORT's address that stands for none fails as PORT's alone
 file: crates/curl-core/src/conn/connect.rs
@@ -370,11 +361,11 @@ witness: curl-core proto::ftp::tests::the_data_connection_s_filters_name_its_soc
 --- new
     if cx.rank() == ConnRank::Second {
 
-=== a download's end does not wait for the data connection's shutdown
+=== a download's read does not wait for the data connection's shutdown
 file: crates/curl-core/src/proto/ftp.rs
-witness: curl-core proto::ftp::tests::the_data_connection_s_filters_name_its_socket
+witness: curl-core proto::ftp::tests::a_data_connection_whose_goodbye_waits_is_not_read_again
 --- old
-        if !source.0.shutdown(cx)? {
+        if done == Ok(false) {
 --- new
         if false {
 
@@ -388,7 +379,7 @@ witness: curl-core proto::ftp::tests::done_reads_once_before_it_waits
 
 === a read asks for more than is left of the size said
 file: crates/curl-core/src/proto/xfer.rs
-witness: curl-core proto::ftp::tests::a_sized_file_is_read_no_further_than_its_size
+witness: curl-core proto::ftp::tests::a_resumed_file_is_read_no_further_than_its_size
 features: test-util debug-hooks
 --- old
                     let left = size.saturating_sub(sink.bytecount());
@@ -514,14 +505,6 @@ witness: curl-core proto::ftp::data::tests::unit2606_second_chain
 --- old
                     None if transfer.is_empty() => Events::NONE,
 --- new
-
-=== a source whose end waits is read again
-file: crates/curl-core/src/proto/xfer.rs
-witness: curl-core proto::ftp::tests::a_data_connection_whose_goodbye_waits_is_not_read_again
---- old
-            if max == 0 || self.ending {
---- new
-            if max == 0 {
 
 === the data connection's late resolve is not looked at once its TCP is up
 file: crates/curl-core/src/proto/ftp/data.rs
@@ -800,3 +783,244 @@ features: test-util
             cx.side_shutdown_in(left);
 --- new
             let _ = left;
+
+=== FTP's filter is left out of the chain its login connects
+file: crates/curl-core/src/conn/chain.rs
+witness: curl-core proto::ftp::tests::a_connection_upgraded_after_auth_is_up_once_its_login_is
+features: test-util debug-hooks
+--- old
+        if head.ftp {
+            push(Component::Ftp);
+        }
+--- new
+        if false && head.ftp {
+            push(Component::Ftp);
+        }
+
+=== the TLS AUTH put on is left out of the chain below FTP's filter
+file: crates/curl-core/src/proto/ftp.rs
+witness: curl-core proto::ftp::tests::a_connection_upgraded_after_auth_is_up_once_its_login_is
+features: test-util debug-hooks
+--- old
+        (!from_start && carrier.over_tls()).then_some(true)
+--- new
+        (!from_start && carrier.over_tls() && false).then_some(true)
+
+=== an upgrade made in the setup says the connection up as one made after it does
+file: crates/curl-core/src/multi/state/tls.rs
+witness: curl-core proto::ftp::tests::a_connection_upgraded_after_auth_is_up_once_its_login_is
+features: test-util debug-hooks
+--- old
+    if in_place.in_setup {
+        return shaken;
+    }
+--- new
+    if in_place.in_setup && false {
+        return shaken;
+    }
+
+=== the TLS the login made is not timed as the connection's
+file: crates/curl-core/src/multi/state/connecting.rs
+witness: curl-core proto::ftp::tests::a_connection_upgraded_after_auth_is_up_once_its_login_is
+features: test-util debug-hooks
+--- old
+            && let Some(made) = request.tls_made()
+--- new
+            && let Some(made) = request.tls_made().filter(|_| false)
+
+=== FTP's protocol connect runs its connecting at once
+file: crates/curl-core/src/proto/ftp.rs
+witness: curl-core proto::ftp::tests::a_connection_upgraded_after_auth_is_up_once_its_login_is
+features: test-util debug-hooks
+--- old
+        if !pc.proto_connecting {
+            pc.proto_connecting = true;
+            return Ok(Connect::Waiting);
+        }
+--- new
+        if !pc.proto_connecting {
+            pc.proto_connecting = true;
+        }
+
+=== a login that failed the connect marks its connection to close
+file: crates/curl-core/src/proto/ftp.rs
+witness: curl-core proto::ftp::tests::a_login_never_answered_runs_out_of_the_connect_limit
+features: test-util debug-hooks
+--- old
+        if !self.proto_connecting {
+            return crate::conn::line::Rest::AtRest;
+--- new
+        if false && !self.proto_connecting {
+            return crate::conn::line::Rest::AtRest;
+
+=== input a layer holds during the login is not looked for
+file: crates/curl-core/src/multi/state.rs
+witness: curl-core proto::ftp::tests::an_answer_a_layer_holds_in_the_login_is_read_without_waiting
+features: test-util debug-hooks
+--- old
+        TransferState::Connecting(c) if c.login.is_some() => {
+            return Some((&mut c.lease, &c.proto, Some(Waiting::Connecting)));
+--- new
+        TransferState::Connecting(c) if c.login.is_some() && false => {
+            return Some((&mut c.lease, &c.proto, Some(Waiting::Connecting)));
+
+=== a data connection up waits for nothing of its own in DOING_MORE
+file: crates/curl-core/src/multi/state.rs
+witness: curl-core proto::ftp::tests::the_data_connection_waits_beside_the_control_connection_in_doing_more
+features: test-util debug-hooks
+--- old
+                    if let Some(side) = x.proto.side_pollset(events, waits) {
+--- new
+                    if let Some(side) = x.proto.side_pollset(Events::NONE, waits) {
+
+=== the data connection's filters say nothing of the pollset as it is dialed
+file: crates/curl-core/src/multi/state.rs
+witness: curl-core proto::ftp::tests::the_data_connection_waits_beside_the_control_connection_in_doing_more
+features: test-util debug-hooks
+--- old
+        if let Some(side::SideSays::Racing(keys, component)) = &self.side
+--- new
+        if let Some(side::SideSays::Racing(keys, component)) = &self.side.as_ref().filter(|_| false)
+
+=== a data connection's handshake says nothing of the pollset in DOING_MORE
+file: crates/curl-core/src/multi/state.rs
+witness: curl-core proto::ftp::tests::a_data_connection_s_handshake_is_said_in_the_pollset_in_doing_more
+features: test-util debug-hooks
+--- old
+        if let Some(side::SideSays::Shaking(key, waits)) = &self.side
+--- new
+        if let Some(side::SideSays::Shaking(key, waits)) = &self.side.as_ref().filter(|_| false)
+
+=== a download asked for no range stops at its size
+file: crates/curl-core/src/proto/ftp.rs
+witness: curl-core proto::ftp::tests::a_download_is_read_to_its_data_connection_s_end
+features: test-util debug-hooks
+--- old
+            safe_eos: cx.easy().options().ranged().is_none(),
+--- new
+            safe_eos: false,
+
+=== a resumed download is read to its data connection's end
+file: crates/curl-core/src/proto/ftp.rs
+witness: curl-core proto::ftp::tests::a_resumed_file_is_read_no_further_than_its_size
+features: test-util debug-hooks
+--- old
+            safe_eos: cx.easy().options().ranged().is_none(),
+--- new
+            safe_eos: true,
+
+=== a data connection read to its end is left for DONE to close
+file: crates/curl-core/src/proto/ftp.rs
+witness: curl-core proto::ftp::tests::a_download_is_read_to_its_data_connection_s_end
+features: test-util debug-hooks
+--- old
+        self.failed = done.err();
+        self.spare = self.data.close_spent(cx);
+--- new
+        self.failed = done.err();
+
+=== a download's reads are not said as FTP's filter's
+file: crates/curl-core/src/proto/ftp.rs
+witness: curl-core proto::ftp::tests::a_download_is_read_to_its_data_connection_s_end
+features: test-util debug-hooks
+--- old
+            Component::Ftp,
+            format_args!("recv(len={max}) -> {code}, {n}"),
+--- new
+            Component::Smtp,
+            format_args!("recv(len={max}) -> {code}, {n}"),
+
+=== a download to its data connection's end stops reading once its body is done
+file: crates/curl-core/src/proto/xfer.rs
+witness: curl-core proto::ftp::tests::a_file_longer_than_its_size_is_read_to_its_end_and_fails
+features: test-util debug-hooks
+--- old
+                Some(size) if !safe_eos => {
+--- new
+                Some(size) => {
+
+=== an upload's end leaves its data connection for DONE to close
+file: crates/curl-core/src/proto/ftp.rs
+witness: curl-core proto::ftp::tests::an_upload_s_end_shuts_its_data_connection_down_and_closes_it
+features: test-util debug-hooks
+--- old
+        self.0.close_spent(cx);
+        let sent = std::num::NonZeroUsize::new(len).map_or(Sent::WouldBlock, Sent::Bytes);
+--- new
+        let sent = std::num::NonZeroUsize::new(len).map_or(Sent::WouldBlock, Sent::Bytes);
+
+=== an empty upload's end is not put through FTP's filter
+file: crates/curl-core/src/proto/ftp.rs
+witness: curl-core proto::ftp::tests::an_upload_s_end_shuts_its_data_connection_down_and_closes_it
+features: test-util debug-hooks
+--- old
+    fn sends_its_end(&self) -> bool {
+        true
+--- new
+    fn sends_its_end(&self) -> bool {
+        false
+
+=== an upload's end does not wait for its shutdown
+file: crates/curl-core/src/proto/ftp.rs
+witness: curl-core proto::ftp::tests::an_upload_s_goodbye_never_answered_ends_once_its_time_is_out
+features: test-util
+--- old
+        if !self.0.shutdown(cx).unwrap_or(true) {
+--- new
+        if !self.0.shutdown(cx).unwrap_or(true) && false {
+
+=== a download whose size is not what was said is not failed
+file: crates/curl-core/src/proto/ftp.rs
+witness: curl-core proto::ftp::tests::a_file_longer_than_its_size_is_read_to_its_end_and_fails
+features: test-util debug-hooks
+--- old
+            if let Some(size) = self.receive.size()
+                && size != got
+--- new
+            if let Some(size) = self.receive.size().filter(|_| false)
+                && size != got
+
+=== an answer awaited in DONE does not say its start
+file: crates/curl-core/src/proto/ftp.rs
+witness: curl-core proto::ftp::tests::the_answers_done_awaits_are_said_as_c_s_blocking_read_says_them
+features: test-util debug-hooks
+--- old
+        trace::of(cx, Component::Ftp, format_args!("getftpresponse start"));
+--- new
+        trace::of(cx, Component::Ftp, format_args!("getftpresponse begun"));
+
+=== an answer read in DONE does not say its end
+file: crates/curl-core/src/proto/ftp.rs
+witness: curl-core proto::ftp::tests::the_answers_done_awaits_are_said_as_c_s_blocking_read_says_them
+features: test-util debug-hooks
+--- old
+                    self.answer_ended(cx, Ok(code));
+--- new
+                    let _ = code;
+
+=== an answer DONE ran out of time for says its end
+file: crates/curl-core/src/proto/ftp.rs
+witness: curl-core proto::ftp::tests::a_verdict_that_never_comes_times_out
+features: test-util debug-hooks
+--- old
+                    if e != ErrorKind::OperationTimedout {
+--- new
+                    if true {
+
+=== FTP says a protocol handler's goodbye as its connection shuts down
+file: crates/curl-core/src/conn/line.rs
+witness: curl-core proto::ftp::tests::a_protected_control_connection_says_its_goodbye_as_the_multi_closes
+features: test-util debug-hooks
+--- old
+        !matches!(self, LineConn::Ftp(_) | LineConn::Ws(_) | LineConn::Rtsp(_))
+--- new
+        !matches!(self, LineConn::Ws(_) | LineConn::Rtsp(_))
+
+=== FTP's setup is said with a state
+file: crates/curl-core/src/proto/ftp.rs
+witness: curl-core proto::ftp::tests::the_setup_is_said_without_a_state
+features: test-util debug-hooks
+--- old
+        trace::of(cx, Component::Ftp, format_args!("setup connection -> 0"));
+--- new
+        trace::of(cx, Component::Ftp, format_args!("[STOP] setup connection -> 0"));

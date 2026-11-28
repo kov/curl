@@ -662,10 +662,12 @@ chain below` each as the chain is up. The queries are named from the IP version 
 transport is the connection's wanted one, 6 for a Unix socket, 5 only where an alternative
 service switched the origin to HTTP/3 (`AltSvcSaid::SwitchedToH3`), else 3, HTTP/3 asked for
 otherwise being the HTTPS connect filter's choice over a TCP connection. A STARTTLS upgrade
-(IMAP, POP3, SMTP, FTP's `AUTH`) says its connect as C's `Curl_conn_connect` does, under `SSL`:
-`Curl_conn_connect(block=B) -> R, done=D` (block=1 for FTP's, which waits), and once
+(IMAP, POP3, SMTP) says its connect as C's `Curl_conn_connect` does, under `SSL`:
+`Curl_conn_connect(block=0) -> R, done=D`, and once
 done the `APPCONNECT` time, `Established connection` and the chain `connected`/`reduced to`; a
-failure says `filter returned R` and `failed to connect` with the chain. Each resolve's record
+failure says `filter returned R` and `failed to connect` with the chain. FTP's `AUTH` puts its
+TLS in below FTP's filter during the login, which the setup's connect says (`[!FTP][!SSL]`,
+then `[!FTP][SSL]`), and the connection is said up once, as the login ends. Each resolve's record
 is said as C's are: `[DNS] [N] shutdown async` as the transfer is done, `[DNS] [N] destroy
 async` as its filter's chain connects or the handle lets go of it. The pollset's lines say a
 resolve's sockets in the set, not as a socket filter's. Not traced: a SOCKS proxy's
@@ -1338,8 +1340,8 @@ pub(crate) struct Starts { op: Instant, single: Instant }  // in Timings: TIMER_
   shutdown it drives itself (`Curl_cshutdn_cfchain_try_once`): each try that is not done asks,
   through `SideDue`, for what is left of a connection shutdown's 2 s counted from the first,
   armed at the step's end unless it fires sooner (`arm_no_later`); a try once that is out says
-  "shutdown timeout" and fails with `OperationTimedout`, which an upload ignores, as C's send
-  does, and a download's end returns.
+  "shutdown timeout" and fails with `OperationTimedout`, which an upload's send ignores and a
+  download's read returns, as C's FTP filter's do.
 - **`TimerQueue`** is an indexed binary min-heap with one entry per transfer, holding
   `deadlines.wake_at()` of that transfer, keyed by its `Key` with the position index by row.
   Capacity is reserved at `add`, and `update(key, Option<Instant>)` is O(log n) with no
@@ -1699,10 +1701,20 @@ drivers from FTP's own phases (`SideSetup`, as C's ftp.c connects the second soc
 over what FTP's request lends them; or listened for and accepted, with TLS of the control connection's identity
 when protected, resuming first the copy of its latest session the control connection's TLS
 layer keeps (`tls::OwnSessions`, C's `connssl->session`), as servers may insist on; its socket joins the transfer's pollset (`ProtoState::side_pollset`,
-for what `ProtoState::side_interest` wants of it), and the transfer's DONE closes it (`ftp_done`),
-whatever ended the transfer, its removal from the multi among them: one owner and one closer, so
-no later transfer on the connection can reach it, and one left unclosed is a socket dropped, which
-panics. FTP's `CCC` takes the control
+for what `ProtoState::side_interest` wants of it; in DO and DO_MORE, once up, for what the
+control connection waits for, as C's FTP filter adds it, `cf_ftp_adjust_pollset`, and while its
+first hop is dialed its socket and happy eyeballs filters say the pollset as the second chain's,
+and while its TLS is made its TLS filter says what the handshake waits for, `ProtoState::side_says`).
+A download is read through FTP's filter, as C's (`cf_ftp_recv`, `[FTP] recv(...)` beside the
+data chain's own reads): asked for no range, it is read to the data connection's end, whatever
+size was said, as FTP's filter says that end reliably (`CF_TYPE_SAFE_EOS`,
+`xfer::Source::safe_eos`), and the read that meets it shuts the data connection down and closes
+it, the transfer going on without it; a range or a resume is read to its size alone. An
+upload goes through FTP's filter too (`cf_ftp_send`, `[FTP] send(...)`): the send that carries
+its end, even with no bytes in it, shuts the data connection down, its bytes said sent only once
+that is done, and closes it. The transfer's DONE closes a data connection still there (`ftp_done`), whatever ended the transfer,
+its removal from the multi among them: one owner and one closer, so no later transfer on the
+connection can reach it, and one left unclosed is a socket dropped, which panics. FTP's `CCC` takes the control
 connection's own TLS off again (`LayerStack::clear_tls`, `Curl_ssl_cfilter_remove`): its
 session's goodbye is moved on (`tls::Goodbye`, mutual when active, only the server's read when
 passive) without blocking, in the time a shutdown has, and its layer goes once the goodbye is
@@ -2125,7 +2137,16 @@ up, once the chain below the setup filter is connected (`cf_setup_add_protocol_f
 (offered first where the handle has an HTTP/2 library and its version allows it,
 `alpn_get_spec`) or by prior knowledge with no forwarding proxy between, the session made then
 and its filter shown in the chain right below the setup filter, which is said to connect again
-over it; otherwise HTTP/1. The connection then speaks it for good. What the connection speaks is one field, `conn::mux::Speaks`: not
+over it; otherwise HTTP/1. The connection then speaks it for good. FTP's protocol filter goes in
+there too (`ftp_setup_filters`): the connection's `FtpConn` is put on, the greeting awaited, and
+the login runs as the setup filter connects the chain again over it, each pass of the setup a
+pass of the login (`cf_ftp_connect`, `connecting::Login`). The connection is up, timed and said
+`Established`, once the login is over; `AUTH`'s TLS, made in place during it, is timed as the
+connection's `APPCONNECT` and shown below FTP's filter in the chain. While it logs in, the
+transfer waits as the login's back and forth does, its connect limit the setup's ("Connection
+timed out after"), and a login that fails fails the connect. PROTOCONNECT then only moves to
+PROTOCONNECTING, whose one pass finds the login over (C's FTP has a `connecting` and no
+`connect_it`). What the connection speaks is one field, `conn::mux::Speaks`: not
 found yet (`Unmade`, as a connection is made, and for good on one no HTTP request found it out
 on), HTTP/1 (`Http1`, no session; a local connection's from the start), a session made (`Made`),
 a protocol's own state with no session (`Line`, `conn/line.rs`'s `LineConn`: what FTP, IMAP,

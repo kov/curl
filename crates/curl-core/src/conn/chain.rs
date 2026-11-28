@@ -31,17 +31,22 @@ pub(crate) enum SetupPoint {
 /// filter, for an `https` origin no proxy forwards to with ALPN on
 /// (`Curl_cf_https_setup`), and above the name's DNS filter the one that
 /// asks for the origin's HTTPS record, unless the origin is an address.
-/// Below the setup filter, once HTTP/2 was agreed or is known, the
-/// HTTP/2 filter HTTP's protocol filters put in
-/// (`Curl_http_setup_filters`). Without the HTTPS connect filter, the origin's TLS, added, may ask for the record
-/// itself, its DNS filter put after the others (`tls_record`,
-/// `Curl_cf_ssl_insert_after`).
+/// Below the setup filter, the protocol's filters put in once the chain
+/// below it is connected (`cf_setup_add_protocol_filters`): the HTTP/2
+/// filter HTTP's put in once HTTP/2 was agreed or is known
+/// (`Curl_http_setup_filters`), or FTP's control filter
+/// (`ftp_setup_filters`), above the TLS FTP's `AUTH` puts on in place
+/// (`tls_in_place`, made or not). Without the HTTPS connect filter, the
+/// origin's TLS, added, may ask for the record itself, its DNS filter put
+/// after the others (`tls_record`, `Curl_cf_ssl_insert_after`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Head {
     pub(crate) https: bool,
     pub(crate) record: bool,
     pub(crate) tls_record: bool,
     pub(crate) h2: bool,
+    pub(crate) ftp: bool,
+    pub(crate) tls_in_place: Option<bool>,
 }
 
 /// The most filters a chain holds: three DNS, HTTPS-CONNECT, HTTP/2,
@@ -215,8 +220,11 @@ impl Chain {
                     | Component::HttpsConnect
                     | Component::Setup
                     | Component::Http2
+                    | Component::Ftp
             );
-            *connected = !above;
+            // TLS put on in place is connected once made.
+            let tls = *filter == Component::Ssl && head.tls_in_place == Some(false);
+            *connected = !above && !tls;
         }
         chain
     }
@@ -274,6 +282,15 @@ impl Chain {
         // below is connected (`cf_setup_add_protocol_filters`).
         if head.h2 {
             push(Component::Http2);
+        }
+        if head.ftp {
+            push(Component::Ftp);
+        }
+        // FTP's `AUTH` puts TLS on right below its filter
+        // (`Curl_ssl_cfilter_insert_after`), connected once made
+        // (`reentered`).
+        if head.tls_in_place.is_some() {
+            push(Component::Ssl);
         }
         // Each filter the setup adds goes right below it, so the last,
         // TLS's, is on top. An HTTPS proxy's TLS goes below its tunnel,

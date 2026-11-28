@@ -284,12 +284,14 @@ pub(super) fn put_on<H: Host>(
 /// protocol starts: the peer a connect-to entry names in the origin's
 /// place, which the TLS is made with; the host the connection is said to
 /// be to (`CURL_CONN_HOST_DISPNAME`); and the chain the TLS goes on top
-/// of.
+/// of. Upgraded as the connection is set up (FTP's `AUTH` in its
+/// filter's connect), the setup's connect says the rest.
 #[derive(Debug, Default)]
 pub(crate) struct InPlace {
     via: Option<TryArc<Peer>>,
     shown: Option<TryArc<Peer>>,
     below: Option<Chain>,
+    in_setup: bool,
 }
 
 impl InPlace {
@@ -299,19 +301,17 @@ impl InPlace {
             via: route.and_then(|r| r.via.clone()),
             shown: route.map(|r| r.destination_shared().clone()),
             below: conn.chain(),
+            in_setup: false,
         }
     }
-}
 
-/// Whether the connect of an upgrade waits for its end, as C's says
-/// (`Curl_conn_connect`'s `blocking`). Here neither waits: the handshake
-/// moves on as the socket lets it, as a connection's own does.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Blocks {
-    /// STARTTLS's (`imap_perform_upgrade_tls` and the others).
-    No,
-    /// FTP's after `AUTH` (`ftp_state_auth_resp`).
-    Yes,
+    /// The same, for an upgrade made as the connection is set up.
+    pub(crate) fn in_setup(self) -> InPlace {
+        InPlace {
+            in_setup: true,
+            ..self
+        }
+    }
 }
 
 /// Upgrade an open connection to TLS in place (STARTTLS,
@@ -324,24 +324,27 @@ pub(crate) enum Blocks {
 /// chain is connected again: its TLS timed, and the connection said
 /// established, then its chain, as C's connect does
 /// (`conn_report_stats`, `conn_connect_trace`, `Curl_conn_trc_filters`).
-/// A failure is said as C's connect says its filter's.
+/// A failure is said as C's connect says its filter's. Made as the
+/// connection is set up, the handshake's own lines are all it says: the
+/// setup's connect says the rest as it ends.
 pub(crate) fn upgrade<H: Host>(
     carrier: &mut crate::conn::mux::Carrier<'_>,
     identity: &TryArc<TlsIdentity>,
     peer: &Peer,
     in_place: &InPlace,
-    blocks: Blocks,
     cx: &mut StepCx<'_, H>,
 ) -> Result<Shake, ErrorKind> {
     let ssl = Component::Ssl;
     let shaken = upgrade_resuming(carrier, identity, peer, in_place.via.as_deref(), None, cx);
+    if in_place.in_setup {
+        return shaken;
+    }
     let code = trace::Code(shaken.map(|_| ()));
     let done = u8::from(shaken == Ok(Shake::Done));
-    let block = u8::from(blocks == Blocks::Yes);
     trace::of(
         cx,
         ssl,
-        format_args!("Curl_conn_connect(block={block}) -> {code}, done={done}"),
+        format_args!("Curl_conn_connect(block=0) -> {code}, done={done}"),
     );
     let chain = |connected| in_place.below.map(|below| below.under(ssl, connected));
     match shaken {

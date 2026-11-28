@@ -1702,6 +1702,19 @@ impl ProtoState {
         }
     }
 
+    /// What the second connection, FTP's data, says in the pollset while
+    /// it is made.
+    pub(crate) fn side_says(
+        &self,
+    ) -> Option<
+        crate::multi::state::side::SideSays<impl Iterator<Item = crate::conn::io::SocketKey> + '_>,
+    > {
+        match self {
+            ProtoState::Ftp(r) => r.data_says(),
+            _ => None,
+        }
+    }
+
     /// Whether the request may be made again on a fresh connection, its
     /// reused one having died (`Curl_retry_request`): it got nothing
     /// back, and its protocol answers every request, as HTTP does, or it

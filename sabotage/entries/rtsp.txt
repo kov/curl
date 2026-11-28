@@ -125,9 +125,9 @@ file: crates/curl-core/src/conn/line.rs
 witness: curl-core proto::http::tests::rtsp::an_rtsp_connection_says_no_goodbye
 features: test-util debug-hooks
 --- old
-        !matches!(self, LineConn::Ws(_) | LineConn::Rtsp(_))
+        !matches!(self, LineConn::Ftp(_) | LineConn::Ws(_) | LineConn::Rtsp(_))
 --- new
-        !matches!(self, LineConn::Ws(_))
+        !matches!(self, LineConn::Ftp(_) | LineConn::Ws(_))
 
 === an RTSP head takes the byte C's buffer keeps for its end
 file: crates/curl-core/src/proto/http1/request/rtsp.rs

@@ -73,7 +73,7 @@ impl Sending {
 
     /// Send the body on to `out`, as [`send`](Self::send) sends it over
     /// the transfer's connection: FTP's goes over its data connection,
-    /// shut down once the body is all sent.
+    /// which the send of its end shuts down.
     pub(crate) fn send_to<H: Host>(
         &mut self,
         cx: &mut StepCx<'_, H>,
@@ -90,8 +90,8 @@ impl Sending {
                     trace::debug_info(cx, format_args!("sending last upload chunk of {len} bytes"));
                 }
                 // The end said with nothing left to send sends nothing
-                // (`xfer_send` of no bytes).
-                let (n, failed) = if len == 0 {
+                // (`xfer_send` of no bytes), unless the outlet takes it.
+                let (n, failed) = if len == 0 && !out.sends_its_end() {
                     (0, None)
                 } else {
                     match out.put(cx, piece, eos) {
@@ -122,9 +122,6 @@ impl Sending {
                 continue;
             }
             if self.eos {
-                if !out.shut(cx)? {
-                    return Ok(ProtoStep::Blocked);
-                }
                 // All of it sent (`req_set_upload_done`).
                 if cx.mstate() >= MState::Did {
                     cx.mark(Timer::PostTransfer);
@@ -180,10 +177,11 @@ pub(crate) trait Outlet<H: Host> {
     /// body if `eos`.
     fn put(&mut self, cx: &mut StepCx<'_, H>, bytes: &[u8], eos: bool) -> std::io::Result<Sent>;
 
-    /// The direction shut down once the body is all sent, if it is to be
-    /// (`Curl_xfer_send_shutdown`): whether that is done.
-    fn shut(&mut self, _: &mut StepCx<'_, H>) -> Result<bool, ErrorKind> {
-        Ok(true)
+    /// Whether the body's end is put to it even with no bytes left, as C
+    /// sends the end through the connection's filters (`xfer_send` of no
+    /// bytes); otherwise such an end sends nothing.
+    fn sends_its_end(&self) -> bool {
+        false
     }
 }
 

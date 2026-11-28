@@ -1015,3 +1015,12 @@ features: test-util debug-hooks
                     if e != ErrorKind::OperationTimedout {
 --- new
                     if true {
+
+=== FTP says a protocol handler's goodbye as its connection shuts down
+file: crates/curl-core/src/conn/line.rs
+witness: curl-core proto::ftp::tests::a_protected_control_connection_says_its_goodbye_as_the_multi_closes
+features: test-util debug-hooks
+--- old
+        !matches!(self, LineConn::Ftp(_) | LineConn::Ws(_) | LineConn::Rtsp(_))
+--- new
+        !matches!(self, LineConn::Ws(_) | LineConn::Rtsp(_))

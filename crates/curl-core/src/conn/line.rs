@@ -74,7 +74,7 @@ impl LineConn {
     /// Whether it says a goodbye as the connection shuts down, which C's
     /// debug build traces (the scheme has a `disconnect`).
     pub(crate) fn says_goodbye(&self) -> bool {
-        !matches!(self, LineConn::Ws(_) | LineConn::Rtsp(_))
+        !matches!(self, LineConn::Ftp(_) | LineConn::Ws(_) | LineConn::Rtsp(_))
     }
 
     /// Say goodbye to the peer as the connection shuts down, asked once
@@ -94,8 +94,8 @@ impl LineConn {
         dead: bool,
     ) -> Goodbye {
         match *self {
-            // FTP closes without a word: C's disconnect says no `QUIT`
-            // (`ftp_disconnect`).
+            // FTP has no goodbye: C's protocol has no disconnect, and its
+            // filter's shutdown says no `QUIT` (`cf_ftp_shutdown`).
             LineConn::Ftp(_) => {}
             LineConn::Pop3(ref mut p) => return p.goodbye(cx, below, dead),
             LineConn::Imap(ref mut p) => return p.goodbye(cx, below, dead),

@@ -490,6 +490,19 @@ so: weaknesses kept because C has them.
   on the wire are C's. Pinned by `an_upload_s_end_shuts_its_data_connection_down_and_closes_it`
   (`crates/curl-core/src/proto/ftp/tests.rs`).
 
+## Shutdowns C fails
+
+- **An FTP control connection is shut down politely as the multi closes it.** C shuts the
+  connection down through its FTP filter (`cf_ftp_shutdown`), which runs the FTP state
+  machine on the handle doing the shutdown; at a multi's or share's cleanup that is the
+  internal handle, which holds no FTP request, so the machine fails (`ftp_pp_statemachine`'s
+  `CURLE_FAILED_INIT`, traced `[FTP] shut down failed with 2`) and the connection is closed at
+  once: an FTPS control connection's TLS says no close_notify, and TCP is not shut down. Here
+  the connection's layers shut down as any connection's do, the TLS saying its goodbye first.
+  Neither sends `QUIT`. Pinned by
+  `a_protected_control_connection_says_its_goodbye_as_the_multi_closes`
+  (`crates/curl-core/src/proto/ftp/tests.rs`).
+
 ## What C's quiche filter drops
 
 - **A stream reset over quiche keeps the peer's code.** quiche gives the code a stream was reset

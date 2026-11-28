@@ -1316,6 +1316,69 @@ fn a_data_connection_whose_goodbye_waits_is_not_read_again() {
     );
 }
 
+/// A protected control connection kept after its transfer says its TLS
+/// goodbye as the multi closes it, and no protocol handler's shutdown is
+/// said: C's FTP has none (`Curl_protocol_ftp`'s `disconnect`), and its
+/// FTP filter's shutdown, which fails on the multi's own handle there
+/// (`ftp_pp_statemachine`'s `CURLE_FAILED_INIT`), closes it without that
+/// goodbye (DIVERGENCE.md).
+#[test]
+fn a_protected_control_connection_says_its_goodbye_as_the_multi_closes() {
+    use crate::tls::fake::{self, CLOSE, WELCOME};
+    let tls = |plain: &[u8]| fake::records(plain).unwrap();
+    let replies = [
+        WELCOME.to_vec(),
+        tls(b"220 hi\r\n"),
+        tls(b"331 password?\r\n"),
+        tls(b"230 in\r\n"),
+        tls(b"200 PBSZ\r\n"),
+        tls(b"200 PROT\r\n"),
+        tls(b"257 \"/\" is it\r\n"),
+        tls(b"229 Entering Extended Passive Mode (|||8022|)\r\n"),
+        tls(b"200 binary\r\n"),
+        tls(b"213 5\r\n"),
+        tls(b"150 here\r\n226 done\r\n"),
+        CLOSE.to_vec(),
+    ];
+    let replies: Vec<&[u8]> = replies.iter().map(Vec::as_slice).collect();
+    let control = Conversation::replies(&replies, false).per_send();
+    let file = [WELCOME.to_vec(), tls(b"hello")];
+    let file: Vec<&[u8]> = file.iter().map(Vec::as_slice).collect();
+    let file = Conversation::replies(&file, true).per_send();
+    let mut m = serving(&[&control], &[&file]);
+    // What the multi's own handle says as it closes the connection.
+    #[derive(Clone, Default)]
+    struct Internal(Arc<curl_alloc::Lock<Vec<u8>>>);
+    impl crate::handler::TextSink for Internal {
+        fn write(&self, text: &[u8]) {
+            self.0.lock().unwrap().extend_from_slice(text);
+        }
+    }
+    let internal = Internal::default();
+    let components = crate::components::Components::new().unwrap();
+    components.set(
+        crate::components::Component::Multi,
+        crate::components::Level::Info,
+    );
+    m.trace_internally_to(
+        components,
+        crate::handler::Handler::text(internal.clone()).unwrap(),
+    );
+    let mut e = Easy::new();
+    e.set_libraries(with_tls());
+    let url = "ftps://127.0.0.1:PORT/f";
+    let (id, body, text) = added_tracing(&mut m, url, e, b"all", |_| {});
+    let result = drive_to_completion(&mut m, id, &mut NoEvents).unwrap();
+    assert_eq!(result, Ok(()), "{}", text.text());
+    assert_eq!(*body.0.lock().unwrap(), b"hello");
+    assert!(!control.received().ends_with(CLOSE), "kept open");
+    drop(m);
+    let said = String::from_utf8_lossy(&internal.0.lock().unwrap()).into_owned();
+    assert!(control.received().ends_with(CLOSE), "{said}");
+    assert!(said.contains("shutdown start on connection"), "{said}");
+    assert!(!said.contains("shutdown protocol handler"), "{said}");
+}
+
 /// An upload's end, sent through FTP's filter, shuts the data connection
 /// down and closes it in the send that carried it, the bytes said sent
 /// only then (`cf_ftp_send`); an empty upload's end goes through the

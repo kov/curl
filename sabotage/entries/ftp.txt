@@ -954,11 +954,9 @@ file: crates/curl-core/src/proto/ftp.rs
 witness: curl-core proto::ftp::tests::an_upload_s_end_shuts_its_data_connection_down_and_closes_it
 features: test-util debug-hooks
 --- old
-    fn sends_its_end(&self) -> bool {
-        true
+        let (_, done) = self.shut_down(cx, 0);
 --- new
-    fn sends_its_end(&self) -> bool {
-        false
+        let done = true;
 
 === an upload's end does not wait for its shutdown
 file: crates/curl-core/src/proto/ftp.rs
@@ -1024,3 +1022,12 @@ features: test-util debug-hooks
         trace::of(cx, Component::Ftp, format_args!("setup connection -> 0"));
 --- new
         trace::of(cx, Component::Ftp, format_args!("[STOP] setup connection -> 0"));
+
+=== an upload's end read alone is sent before its data connection's shutdown is done
+file: crates/curl-core/src/upload/sending.rs
+witness: curl-core proto::ftp::tests::an_upload_s_end_read_alone_waits_for_its_data_connection_s_shutdown
+features: test-util debug-hooks
+--- old
+                        Ok(went) => (0, None, went),
+--- new
+                        Ok(_) => (0, None, true),

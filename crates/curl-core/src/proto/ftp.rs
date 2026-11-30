@@ -2415,10 +2415,6 @@ impl<H: Host> crate::upload::sending::Outlet<H> for DataOutlet<'_> {
             // The body is all sent: only its shutdown is moved on.
             let (sent, done) = self.shut_down(cx, len);
             (Ok(sent), done)
-        } else if bytes.is_empty() {
-            assert!(eos, "nothing is sent but the end");
-            let (sent, done) = self.shut_down(cx, 0);
-            (Ok(sent), done)
         } else {
             let mut close = false;
             let mut carrier = self
@@ -2449,9 +2445,17 @@ impl<H: Host> crate::upload::sending::Outlet<H> for DataOutlet<'_> {
     }
 
     /// Its end goes through FTP's filter even with nothing in it, which
-    /// shuts the data connection down (`xfer_send` of no bytes).
-    fn sends_its_end(&self) -> bool {
-        true
+    /// shuts the data connection down (`xfer_send` of no bytes): it went
+    /// once the shutdown is done, AGAIN until then.
+    fn put_end(&mut self, cx: &mut StepCx<'_, H>) -> std::io::Result<bool> {
+        let (_, done) = self.shut_down(cx, 0);
+        let code = if done { 0 } else { crate::error::AGAIN_NUMBER };
+        trace::of(
+            cx,
+            Component::Ftp,
+            format_args!("send(len=0, eos=1) -> {code}, 0"),
+        );
+        Ok(done)
     }
 }
 

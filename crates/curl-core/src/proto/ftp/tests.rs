@@ -1501,6 +1501,90 @@ fn an_upload_s_goodbye_never_answered_ends_once_its_time_is_out() {
     assert!(!said.contains("Broken server"), "{said}");
 }
 
+/// An upload whose reader gives its end in a read of its own sends that
+/// end alone through FTP's filter, which answers AGAIN until the data
+/// connection's shutdown is done (`cf_ftp_send`), and the upload is sent
+/// only then, as C's `req_flush` waits for `eos_sent`.
+#[test]
+fn an_upload_s_end_read_alone_waits_for_its_data_connection_s_shutdown() {
+    use crate::handler::{Read, ReadHandler};
+    use crate::tls::fake::{self, WELCOME};
+    /// Gives `up`, then the end in a read of its own.
+    struct Up(crate::test_cell::Cell<bool>);
+    impl ReadHandler for Up {
+        fn read(&self, _: &mut TransferCx<'_>, buf: &mut [u8]) -> Read {
+            if self.0.get() {
+                return Read::Eof;
+            }
+            self.0.set(true);
+            buf[..2].copy_from_slice(b"up");
+            Read::Data(std::num::NonZeroUsize::new(2).unwrap())
+        }
+    }
+    let tls = |plain: &[u8]| fake::records(plain).unwrap();
+    let control = [
+        WELCOME.to_vec(),
+        tls(b"220 hi\r\n"),
+        tls(b"331 password?\r\n"),
+        tls(b"230 in\r\n"),
+        tls(b"200 PBSZ\r\n"),
+        tls(b"200 PROT\r\n"),
+        tls(b"257 \"/\" is it\r\n"),
+        tls(b"229 Entering Extended Passive Mode (|||8022|)\r\n"),
+        tls(b"200 binary\r\n"),
+        tls(b"150 go on\r\n226 stored\r\n"),
+    ];
+    let control: Vec<&[u8]> = control.iter().map(Vec::as_slice).collect();
+    let control = Conversation::replies(&control, false).per_send();
+    // The peer finishes its handshake, then says nothing and stays open.
+    let file = [WELCOME.to_vec()];
+    let file: Vec<&[u8]> = file.iter().map(Vec::as_slice).collect();
+    let file = Conversation::replies(&file, false).per_send();
+    let (mut m, _, clock) = clocked(&[&control], &[&file]);
+    let url = "ftps://127.0.0.1:PORT/f";
+    let mut e = Easy::new();
+    e.set_libraries(with_tls());
+    let (id, _, text) = added_tracing(&mut m, url, e, b"all", |o| {
+        o.method = crate::options::Method::Upload;
+        o.upload = crate::options::UploadSource::Read {
+            handler: Handler::read(Up(crate::test_cell::Cell::new(false))).unwrap(),
+            rewind: None,
+            size: None,
+        };
+    });
+    let start = crate::time::Clock::now(&clock);
+    let result = crate::multi::drive_within(&mut m, id, 20, &mut NoEvents).unwrap();
+    let said = text.text();
+    assert_eq!(result, Ok(()), "{said}");
+    let took = crate::time::Clock::now(&clock).since(start);
+    assert!(took >= std::time::Duration::from_secs(2), "{took:?} {said}");
+    said_in_order(
+        &said,
+        &[
+            "[FTP] send(len=2, eos=0) -> 0, 2\n",
+            "shutdown start on secondary connection\n",
+            "[FTP] send(len=0, eos=1) -> 81, 0\n",
+            "shutdown timeout\n",
+            "[TCP-1] destroy\n",
+            "[FTP] send(len=0, eos=1) -> 0, 0\n",
+            "upload completely sent off: 2 bytes\n",
+            "[MULTI] [PERFORMING] -> [DONE]\n",
+        ],
+    );
+    // The debug build says the transfer's sends too (`Curl_xfer_send`).
+    if cfg!(feature = "debug-hooks") {
+        said_in_order(
+            &said,
+            &[
+                "[FTP] send(len=0, eos=1) -> 81, 0\n",
+                "Curl_xfer_send(len=0, eos=1) -> 81, 0\n",
+                "[FTP] send(len=0, eos=1) -> 0, 0\n",
+                "Curl_xfer_send(len=0, eos=1) -> 0, 0\n",
+            ],
+        );
+    }
+}
+
 /// The lines of a trace that say how the data connection's chain is set
 /// up, each call of its connect and what it reached, as C's build says
 /// them, without the transfer's ids.

@@ -89,23 +89,38 @@ impl Sending {
                 if eos {
                     trace::debug_info(cx, format_args!("sending last upload chunk of {len} bytes"));
                 }
-                // The end said with nothing left to send sends nothing
-                // (`xfer_send` of no bytes), unless the outlet takes it.
-                let (n, failed) = if len == 0 && !out.sends_its_end() {
-                    (0, None)
+                // The end said with nothing left to send goes as the
+                // outlet takes it (`xfer_send` of no bytes): whether it
+                // went, and AGAIN until it does.
+                let (n, failed, ended) = if len == 0 {
+                    match out.put_end(cx) {
+                        Ok(went) => (0, None, went),
+                        Err(_) => (0, Some(ErrorKind::SendError), false),
+                    }
                 } else {
                     match out.put(cx, piece, eos) {
-                        Ok(Sent::Bytes(n)) => (n.get(), None),
-                        Ok(_) => (0, None),
-                        Err(_) => (0, Some(ErrorKind::SendError)),
+                        Ok(Sent::Bytes(n)) => (n.get(), None, eos && n.get() == len),
+                        Ok(_) => (0, None, false),
+                        Err(_) => (0, Some(ErrorKind::SendError), false),
                     }
                 };
-                trace::xfer_sent(cx, len, eos, n, failed);
+                if len == 0 && !ended && failed.is_none() {
+                    let again = crate::error::AGAIN_NUMBER;
+                    trace::debug_info(
+                        cx,
+                        format_args!("Curl_xfer_send(len=0, eos=1) -> {again}, 0"),
+                    );
+                } else {
+                    trace::xfer_sent(cx, len, eos, n, failed);
+                }
                 if let Some(kind) = failed {
                     return Err(kind);
                 }
-                if eos && n == len {
+                if ended {
                     self.eos_sent = true;
+                } else if len == 0 {
+                    // The end not taken yet is the send's AGAIN (`req_flush`).
+                    return Ok(ProtoStep::Blocked);
                 }
                 sent(cx, &piece[..n]);
                 self.at += n;
@@ -177,11 +192,12 @@ pub(crate) trait Outlet<H: Host> {
     /// body if `eos`.
     fn put(&mut self, cx: &mut StepCx<'_, H>, bytes: &[u8], eos: bool) -> std::io::Result<Sent>;
 
-    /// Whether the body's end is put to it even with no bytes left, as C
-    /// sends the end through the connection's filters (`xfer_send` of no
-    /// bytes); otherwise such an end sends nothing.
-    fn sends_its_end(&self) -> bool {
-        false
+    /// Put the body's end to it with no bytes left: whether it went. C
+    /// sends such an end through the connection's filters (`xfer_send` of
+    /// no bytes), and one of them may take more than one call to take
+    /// it; by default it sends nothing and goes at once.
+    fn put_end(&mut self, _: &mut StepCx<'_, H>) -> std::io::Result<bool> {
+        Ok(true)
     }
 }
 

@@ -1202,7 +1202,7 @@ impl TransferState {
                     Some(other) if leads => [Some(other), Some(lead)],
                     other => [Some(lead), other],
                 };
-                if let Some(connecting::RecordLookup::Library(r)) = &c.record_lookup {
+                if let Some(connecting::RecordLookup::Library(r)) = c.record_lookup.as_deref() {
                     for (s, events) in r.wants() {
                         set.add(&**s, *events)?;
                     }
@@ -1474,7 +1474,7 @@ impl Run {
 /// and each attempt's.
 fn resolver_sockets(c: &Connecting) -> Result<Vec<SocketKey>, OutOfMemory> {
     let mut keys = Vec::new();
-    if let Some(connecting::RecordLookup::Library(r)) = &c.record_lookup {
+    if let Some(connecting::RecordLookup::Library(r)) = c.record_lookup.as_deref() {
         for (s, _) in r.wants() {
             keys.try_push(s.key())?;
         }

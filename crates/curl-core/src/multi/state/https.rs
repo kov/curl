@@ -410,7 +410,7 @@ pub(super) fn connect_call<H: Host>(
                 h.first_by_record = kept.is_some();
             }
             c.record = kept;
-            c.record_lookup = lookup;
+            c.record_lookup = boxed(lookup)?;
             Ok(())
         }
         // It starts as the pollset is made.
@@ -428,7 +428,7 @@ pub(super) fn connect_call<H: Host>(
                 known(c);
                 return Ok(());
             }
-            let lookup = c.record_lookup.as_mut().expect("looked at above");
+            let lookup = c.record_lookup.as_deref_mut().expect("looked at above");
             let (found, doh) = match lookup {
                 RecordLookup::Doh(lookup) => {
                     say_lookup(&c.route, false, cx);
@@ -457,7 +457,7 @@ pub(super) fn connect_call<H: Host>(
                 cx.easy_mut()
                     .asyncs
                     .answered_by_library(crate::conn::asyncs::Holder::Record);
-                if let Some(RecordLookup::Library(r)) = &c.record_lookup {
+                if let Some(RecordLookup::Library(r)) = c.record_lookup.as_deref() {
                     let status = r.status();
                     trace::of(
                         cx,
@@ -518,7 +518,7 @@ pub(super) fn tls_ask_starts<H: Host>(
     let (record, kept, lookup) = look_up(&c.route, false, cx)?;
     c.record_ask = Some(RecordAsk { at: record, ..ask });
     c.record = kept;
-    c.record_lookup = lookup;
+    c.record_lookup = boxed(lookup)?;
     Ok(())
 }
 
@@ -687,6 +687,14 @@ fn say_record<H: Host>(
 }
 
 /// What the setup knows of the record, what it is, and the resolve under way.
+/// A record's resolve kept on the setup, boxed.
+fn boxed(lookup: Option<RecordLookup>) -> Result<Option<Box<RecordLookup>>, ErrorKind> {
+    lookup
+        .map(curl_alloc::try_box)
+        .transpose()
+        .map_err(|OutOfMemory| ErrorKind::OutOfMemory)
+}
+
 type LookedUp = (Record, Option<TryArc<HttpsRecord>>, Option<RecordLookup>);
 
 /// The origin's record looked for in the cache, as C traces it

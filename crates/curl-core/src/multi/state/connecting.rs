@@ -28,8 +28,9 @@ pub(crate) struct Connecting {
     pub(super) record_ask: Option<https::RecordAsk>,
     /// The origin's HTTPS record, once known that it has one.
     pub(super) record: Option<curl_alloc::TryArc<crate::doh::HttpsRecord>>,
-    /// Its resolve over DoH, while it goes on: gone with the setup.
-    pub(super) record_lookup: Option<RecordLookup>,
+    /// Its resolve over DoH, while it goes on: gone with the setup. Boxed,
+    /// as few setups ask for the record.
+    pub(super) record_lookup: Option<Box<RecordLookup>>,
     /// The name's DNS filter, above the HTTPS connect filter and so above
     /// both attempts of a race (`cf_dns`): the resolve of the first hop's
     /// name, once the first attempt's race began on part of its answer,
@@ -607,7 +608,7 @@ pub(super) fn connecting<H: Host>(
             // `CURL_TIMEOUT_RESOLVE_MS`.
             TimeLeft::Unlimited => Duration::from_secs(300),
         };
-        let record = match &c.record_lookup {
+        let record = match c.record_lookup.as_deref() {
             Some(RecordLookup::Library(r)) => Some(now.after(r.due(left).min(left))),
             _ => None,
         };
@@ -2252,7 +2253,7 @@ fn up_now<H: Host>(
         head.record,
         head.tls_record,
         |cx, holder| match holder {
-            Holder::Record if matches!(lookup, Some(RecordLookup::Doh(_))) => {
+            Holder::Record if matches!(lookup.as_deref(), Some(RecordLookup::Doh(_))) => {
                 *lookup = None;
                 trace::of(cx, Component::Dns, format_args!("[DoH] probe done"));
             }

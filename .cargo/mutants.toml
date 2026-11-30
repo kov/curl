@@ -838,6 +838,13 @@ exclude_re = [
     # tested. Without the threaded resolver its own arm says what the
     # table does.
     'curl-tool/src/bin/curlinfo\.rs:.*: (replace main with \(\)|delete match arm "resolv-threaded" in toggles)$',
+    # Only Schannel's build checks no stapled status, so elsewhere the
+    # `cert-status` arm says what the table does.
+    'curl-tool/src/bin/curlinfo\.rs:.*: (delete match arm "cert-status" in toggles|replace && with \|\| in toggles)$',
+    # C's version setup gives HTTP/1.x to what a transfer wants and what it
+    # allows alike (`Curl_http_neg_init`), so RTSP's check of the two
+    # (`rtsp_setup_connection`) refuses the same with either joined.
+    'curl-core/src/proto/http/rtsp\.rs:.*: replace \|\| with && in Request::rtsp$',
     # libidn2's strings freed, its reservations sized, its answers on
     # success never NULL, an allocation of its failing, and its flags'
     # disjoint bits: none observable but by a leak checker, an

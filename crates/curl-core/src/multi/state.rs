@@ -673,9 +673,9 @@ impl TransferState {
     /// for (it blocks), so it is the server's time to answer's.
     pub(crate) fn due(&self) -> Option<(TimerKind, Instant)> {
         match self {
-            TransferState::Connecting(c) if c.login.is_some() => {
-                c.proto.due().map(|at| (c.proto.due_timer(), at))
-            }
+            // As the setup connects, only FTP's login has a time of its
+            // own: the shutdown's after `CCC`.
+            TransferState::Connecting(c) => c.proto.due().map(|at| (c.proto.due_timer(), at)),
             TransferState::ProtoConnecting(x)
             | TransferState::Doing(x)
             | TransferState::DoingMore(x)

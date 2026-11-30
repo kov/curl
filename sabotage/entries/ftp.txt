@@ -1039,3 +1039,11 @@ witness: curl-core proto::ftp::tests::a_range_cleared_by_a_handler_on_the_way_st
             let mut source = DataSource::new(data, self.use_range);
 --- new
             let mut source = DataSource::new(data, cx.easy().options().ranged().is_some());
+
+=== a login's shutdown after CCC is no timer of the transfer's as the setup connects
+file: crates/curl-core/src/multi/state.rs
+witness: curl-core proto::ftp::tests::a_ccc_the_server_never_closes_fails_in_the_shutdown_s_time
+--- old
+            TransferState::Connecting(c) => c.proto.due().map(|at| (c.proto.due_timer(), at)),
+--- new
+            TransferState::Connecting(_) => None,

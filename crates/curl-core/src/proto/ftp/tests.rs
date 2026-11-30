@@ -1064,6 +1064,43 @@ fn a_login_never_answered_runs_out_of_the_connect_limit() {
     );
 }
 
+/// A login whose answer is late wakes the transfer as the server's time to
+/// answer runs out, sooner than the connect limit, and fails it there, as
+/// C's FTP filter's connect runs the pingpong's state machine, which sets
+/// that timer and fails past it (`Curl_pp_statemach`'s
+/// `EXPIRE_SERVER_RESPONSE`, "server response timeout").
+#[test]
+fn a_login_answered_late_wakes_and_fails_as_the_server_s_time_runs_out() {
+    let replies: [&[u8]; 2] = [b"220 hi\r\n", b"331 password?\r\n"];
+    let control = Conversation::replies(&replies, false).greeting().held();
+    control.allow(1);
+    let (mut m, _, clock) = clocked(&[&control], &[]);
+    let (id, _, text) = added_tracing(&mut m, URL, Easy::new(), b"multi,ftp", |o| {
+        o.limits.connect = crate::time::TimeLimit::from_millis(10_000);
+        o.line.make_mut().unwrap().server_response = crate::time::TimeLimit::from_millis(1000);
+    });
+    for _ in 0..40 {
+        m.perform(&mut NoEvents).unwrap();
+    }
+    assert!(m.info_read().is_none(), "the answer to USER is awaited");
+    assert_eq!(
+        m.timeout(),
+        Some(std::time::Duration::from_millis(1000)),
+        "{}",
+        text.text()
+    );
+    clock.advance(std::time::Duration::from_millis(1000));
+    m.perform(&mut NoEvents).unwrap();
+    let ended = m.info_read().expect("out of time");
+    let said = text.text();
+    assert_eq!(
+        (ended.id, ended.result),
+        (id, Err(ErrorKind::OperationTimedout)),
+        "{said}"
+    );
+    assert!(said.contains("server response timeout"), "{said}");
+}
+
 /// The connect limit counts from the data connection's start while the
 /// transfer waits for the server to say it moves the data, its data
 /// connection's TLS not made: past it, the transfer is out of time as
@@ -1829,8 +1866,11 @@ fn a_data_connection_s_late_resolve_lasts_through_its_tls() {
 /// An FTPS download whose control connection is cleared by `CCC` as
 /// `ccc` says, the server answering with `after_ccc` and then, in clear,
 /// the rest of the login: the result, what the server was sent as it
-/// reads it, and the trace.
-fn cleared(ccc: Ccc, after_ccc: &[u8]) -> (Result<(), ErrorKind>, Vec<u8>, String) {
+/// reads it, the trace, and how long the transfer took.
+fn cleared(
+    ccc: Ccc,
+    after_ccc: &[u8],
+) -> (Result<(), ErrorKind>, Vec<u8>, String, std::time::Duration) {
     use crate::tls::fake::{self, FakeTls, WELCOME};
     let tls = |plain: &[u8]| fake::records(plain).unwrap();
     let control = [
@@ -1855,7 +1895,7 @@ fn cleared(ccc: Ccc, after_ccc: &[u8]) -> (Result<(), ErrorKind>, Vec<u8>, Strin
     let file = [WELCOME.to_vec(), tls(b"hello")];
     let file: Vec<&[u8]> = file.iter().map(Vec::as_slice).collect();
     let file = Conversation::replies(&file, true).per_send();
-    let mut m = serving(&[&control], &[&file]);
+    let (mut m, _, clock) = clocked(&[&control], &[&file]);
     let backend: &'static FakeTls = Box::leak(Box::new(FakeTls::ticketing().unwrap()));
     let libraries = SharedLibraries::new(Libraries {
         tls: Some(Library::Static(backend)),
@@ -1866,7 +1906,9 @@ fn cleared(ccc: Ccc, after_ccc: &[u8]) -> (Result<(), ErrorKind>, Vec<u8>, Strin
     let (id, body, text) = added_with(&mut m, url, Some(libraries), |o| {
         o.line.make_mut().unwrap().ftp.ssl_ccc = ccc;
     });
+    let start = crate::time::Clock::now(&clock);
     let result = drive_to_completion(&mut m, id, &mut NoEvents).unwrap();
+    let took = crate::time::Clock::now(&clock).since(start);
     if result.is_ok() {
         assert_eq!(*body.0.lock().unwrap(), b"hello", "{}", text.text());
         // The data connection had no session of the control's to resume:
@@ -1875,7 +1917,7 @@ fn cleared(ccc: Ccc, after_ccc: &[u8]) -> (Result<(), ErrorKind>, Vec<u8>, Strin
     }
     drop(m);
     let sent = fake::read_client(&control.received()).unwrap();
-    (result, sent, text.text())
+    (result, sent, text.text(), took)
 }
 
 /// The commands after `CCC`, whatever came before it.
@@ -1955,7 +1997,7 @@ fn a_passive_ccc_hears_the_server_s_goodbye_and_says_none() {
     use crate::tls::fake::{self, CLOSE};
     let mut ccc = fake::records(b"200 CCC\r\n").unwrap();
     ccc.extend_from_slice(CLOSE);
-    let (result, sent, said) = cleared(Ccc::Passive, &ccc);
+    let (result, sent, said, _) = cleared(Ccc::Passive, &ccc);
     assert_eq!(result, Ok(()), "{said}");
     assert_eq!(
         after_ccc(&sent),
@@ -1971,7 +2013,7 @@ fn an_active_ccc_says_its_goodbye_too() {
     use crate::tls::fake::{self, CLOSE};
     let mut ccc = fake::records(b"200 CCC\r\n").unwrap();
     ccc.extend_from_slice(CLOSE);
-    let (result, sent, said) = cleared(Ccc::Active, &ccc);
+    let (result, sent, said, _) = cleared(Ccc::Active, &ccc);
     assert_eq!(result, Ok(()), "{said}");
     let close = String::from_utf8_lossy(CLOSE);
     assert_eq!(
@@ -1983,12 +2025,18 @@ fn an_active_ccc_says_its_goodbye_too() {
 
 /// A server that never says its close_notify fails the transfer once
 /// the shutdown's time is out, the TLS taken off unsaid, as C's
-/// blocking shutdown does (`vtls_shutdown_blocking`).
+/// blocking shutdown does (`vtls_shutdown_blocking`): the login, under
+/// way as the setup connects, wakes for that time and no later.
 #[test]
 fn a_ccc_the_server_never_closes_fails_in_the_shutdown_s_time() {
     let ccc = crate::tls::fake::records(b"200 CCC\r\n").unwrap();
-    let (result, sent, said) = cleared(Ccc::Passive, &ccc);
+    let (result, sent, said, took) = cleared(Ccc::Passive, &ccc);
     assert_eq!(result, Err(ErrorKind::OperationTimedout), "{said}");
+    let time = crate::conn::shutdown::ConnSettings::DEFAULT.shutdown_time();
+    assert_eq!(took, time, "{said}");
+    // The multi's next timer is the shutdown's, not the connect limit's.
+    let ms = time.as_millis();
+    assert!(said.contains(&format!("tinternal={ms}\n")), "{said}");
     assert!(said.contains("SSL shutdown timeout"), "{said}");
     assert!(
         said.contains("Failed to clear the command channel (CCC)"),

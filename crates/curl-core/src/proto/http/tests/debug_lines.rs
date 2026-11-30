@@ -480,3 +480,68 @@ fn what_a_send_leaves_is_said_after_what_went() {
         [left(22_768), left(45_536), left(35_536), left(25_536)]
     );
 }
+
+/// A body read through a handler, `left` bytes of `x`.
+struct Feed(crate::test_cell::Cell<usize>);
+
+impl crate::handler::ReadHandler for Feed {
+    fn read(&self, _: &mut crate::multi::TransferCx<'_>, buf: &mut [u8]) -> crate::handler::Read {
+        let n = self.0.get().min(buf.len());
+        buf[..n].fill(b'x');
+        self.0.set(self.0.get() - n);
+        std::num::NonZeroUsize::new(n).map_or(crate::handler::Read::Eof, crate::handler::Read::Data)
+    }
+}
+
+/// A request buffer full as a pass starts, part of it sent short before,
+/// is flushed and the pass ends: nothing is read behind it to be sent in
+/// the same pass, as C reads only into a buffer that is not full
+/// (`Curl_req_send_more`, `Curl_bufq_is_full` of a chunk partly read).
+/// The first pass sends the head and the first buffer short, then flushes
+/// it; the next buffer goes in the next pass.
+#[test]
+fn a_full_request_buffer_is_flushed_alone_in_its_pass() {
+    use crate::conn::io::ScriptedSend::Takes;
+    let (mut m, talk, _clock) = server(&[], false);
+    let talk = talk.scripted_sends(&[
+        Takes(100),
+        Takes(1 << 20),
+        Takes(1 << 20),
+        Takes(1 << 20),
+        Takes(1 << 20),
+    ]);
+    let seen = Seen::default();
+    let mut e = tracing_tcp();
+    let o = e.options_mut();
+    o.set_url(Some(format!("http://127.0.0.1:{PORT}/").as_bytes()))
+        .unwrap();
+    o.method = Method::Post;
+    o.limits.upload_buffer = crate::options::UploadBufferSize::clamped(16_384);
+    o.upload = UploadSource::Read {
+        handler: Handler::read(Feed(crate::test_cell::Cell::new(50_000))).unwrap(),
+        rewind: None,
+        size: Some(50_000),
+    };
+    o.output.verbose = true;
+    o.callbacks
+        .rare
+        .set(
+            |r| &mut r.debug,
+            Some(Handler::debug(seen.clone()).unwrap()),
+        )
+        .unwrap();
+    m.add(Box::new(e), (), &mut NoEvents).unwrap();
+    let mut sends = Vec::new();
+    for _ in 0..6 {
+        m.perform(&mut NoEvents).unwrap();
+        let all = seen
+            .of("text")
+            .into_iter()
+            .filter(|l| l.starts_with(b"[TCP] send("))
+            .count();
+        sends.push(all);
+    }
+    // Each pass's sends, counted as they add up.
+    assert_eq!(sends, [0, 2, 3, 4, 5, 5], "{:?}", talk.offered());
+    assert_eq!(talk.offered(), [16_384, 16_284, 16_384, 16_384, 974]);
+}

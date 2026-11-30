@@ -1283,7 +1283,8 @@ witness: curl-core proto::http::tests::h3_trace::a_failed_read_run_by_a_timer_fa
 
 === a request buffer full as the pass starts is refilled and sent again in the pass that flushed it
 file: crates/curl-core/src/proto/http.rs
-witness: curl-core proto::http::tests::h3_trace::a_body_in_flight_waits_for_its_acknowledgement
+witness: curl-core proto::http::tests::debug_lines::a_full_request_buffer_is_flushed_alone_in_its_pass
+features: test-util debug-hooks
 --- old
         if self.sent < self.filled && self.filled == self.out.len() {
 --- new

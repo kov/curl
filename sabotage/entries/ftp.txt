@@ -843,15 +843,13 @@ features: test-util debug-hooks
         }
 
 === a login that failed the connect marks its connection to close
-file: crates/curl-core/src/proto/ftp.rs
+file: crates/curl-core/src/multi/state.rs
 witness: curl-core proto::ftp::tests::a_login_never_answered_runs_out_of_the_connect_limit
 features: test-util debug-hooks
 --- old
-        if !self.proto_connecting {
-            return crate::conn::line::Rest::AtRest;
+    let judged = d.proto.is_some();
 --- new
-        if false && !self.proto_connecting {
-            return crate::conn::line::Rest::AtRest;
+    let judged = true;
 
 === input a layer holds during the login is not looked for
 file: crates/curl-core/src/multi/state.rs

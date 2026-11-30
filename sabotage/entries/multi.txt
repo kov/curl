@@ -443,9 +443,16 @@ witness: curl-core multi::tests::a_paused_transfer_does_not_connect
 file: crates/curl-core/src/multi/state.rs
 witness: curl-core multi::tests::removing_a_connecting_transfer_closes_its_socket
 --- old
-    release(cx, d.lease, premature, stream_closed, d.origin.as_ref());
+    release(
+        cx,
+        d.lease,
+        premature,
+        stream_closed,
+        judged,
+        d.origin.as_ref(),
+    );
 --- new
-    let _ = stream_closed;
+    let _ = (stream_closed, judged);
     let lease = d.lease;
     let home = lease.home().clone();
     let now = cx.rest.now;

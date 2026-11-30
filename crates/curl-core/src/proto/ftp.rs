@@ -189,14 +189,8 @@ pub(crate) struct FtpConn {
 
 impl FtpConn {
     /// Where its back and forth stands between two requests
-    /// ([`Pingpong::rest`]). A login that did not finish failed the
-    /// connect, which closed the connection without marking it
-    /// (`cf_ftp_connect`): at rest until its protocol's connect is
-    /// reached.
+    /// ([`Pingpong::rest`]).
     pub(crate) fn rest(&self) -> crate::conn::line::Rest {
-        if !self.proto_connecting {
-            return crate::conn::line::Rest::AtRest;
-        }
         self.pp.rest()
     }
 }

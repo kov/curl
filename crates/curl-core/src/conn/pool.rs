@@ -211,6 +211,13 @@ impl ConnLease {
         matches!(self.slot(), ConnSlot::Open(conn) if conn.closes())
     }
 
+    /// The connection is up and marked to close, or spent, whatever its
+    /// protocol's exchange: what a request leaves it that no protocol's
+    /// DONE judged, as its setup failed.
+    pub(crate) fn marked_to_close(&self) -> bool {
+        matches!(self.slot(), ConnSlot::Open(conn) if conn.marked_to_close())
+    }
+
     /// Whether the connection is up and multiplexes.
     pub(crate) fn multiplexes(&self) -> bool {
         matches!(self.slot(), ConnSlot::Open(conn) if conn.multiplexes())
@@ -258,11 +265,15 @@ impl Conn {
     /// failed does (`ssl_cf_connect_deferred`), or its protocol is
     /// mid-exchange ([`LineConn::rest`](super::line::LineConn::rest)).
     fn closes(&self) -> bool {
-        self.close
-            || matches!(self.query(LayerQuery::Spent), Some(LayerAnswer::Spent))
+        self.marked_to_close()
             || self
                 .line()
                 .is_some_and(|l| l.rest() != super::line::Rest::AtRest)
+    }
+
+    /// The same, but for its protocol's exchange: marked so, or spent.
+    fn marked_to_close(&self) -> bool {
+        self.close || matches!(self.query(LayerQuery::Spent), Some(LayerAnswer::Spent))
     }
 
     /// It is to be kept up while its transfer moves nothing: its session

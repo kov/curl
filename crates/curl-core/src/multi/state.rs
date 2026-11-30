@@ -1003,7 +1003,15 @@ fn multi_done<H: Host>(
             close(m);
         }
     }
-    release(cx, d.lease, premature, stream_closed, d.origin.as_ref());
+    let judged = d.proto.is_some();
+    release(
+        cx,
+        d.lease,
+        premature,
+        stream_closed,
+        judged,
+        d.origin.as_ref(),
+    );
     // A resolve the setup still had went with it.
     cx.libraries_closed();
     Ok(RequestEnd {
@@ -1044,12 +1052,16 @@ fn client_start<H: Host>(cx: &mut StepCx<'_, H>) {
 ///
 /// `stream_closed` says the transfer marked the connection for closing
 /// as it failed past its request (`streamclose`), which only the trace
-/// tells: a premature end closes it anyway.
+/// tells: a premature end closes it anyway. `judged` says its protocol's
+/// DONE ran, which closes a connection its exchange left mid-way; one
+/// whose setup failed, FTP's login cut short among them, is closed
+/// unmarked (`cf_ftp_connect`).
 fn release<H: Host>(
     cx: &mut StepCx<'_, H>,
     lease: ConnLease,
     premature: bool,
     stream_closed: bool,
+    judged: bool,
     origin: Option<&Origin>,
 ) {
     // The connection's objects go with its lease: the step lends them no
@@ -1086,7 +1098,10 @@ fn release<H: Host>(
     // (`CF_CTRL_DATA_DONE`).
     names::filters_done(cx, None);
     let home = lease.home().clone();
-    let closes = lease.closes() || stream_closed;
+    let closes = match judged {
+        true => lease.closes(),
+        false => lease.marked_to_close(),
+    } || stream_closed;
     let multiplex = u8::from(lease.multiplexes());
     let released = match home {
         // A share's lease, lent to the multi: the last key gives it back to

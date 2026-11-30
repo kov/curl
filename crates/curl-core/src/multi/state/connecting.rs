@@ -878,7 +878,8 @@ fn head_of(c: &Connecting) -> Head {
 fn head_with_ftp(c: &mut Connecting) -> Head {
     let head = head_of(c);
     match &c.proto {
-        ProtoState::Ftp(request) if c.lease.conn().keeps_line() => Head {
+        // FTP's filter, put in as the chain below connected, keeps its line.
+        ProtoState::Ftp(request) => Head {
             ftp: true,
             tls_in_place: request.tls_in_place(&mut c.lease),
             ..head

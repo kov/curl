@@ -1063,3 +1063,11 @@ witness: curl-core proto::ftp::tests::a_handshake_after_auth_stalls_no_other_tra
             let tls = *filter == Component::Ssl && head.tls_in_place == Some(false);
 --- new
             let tls = false && head.tls_in_place == Some(false);
+
+=== a range the data ends short of is left for DONE to close
+file: crates/curl-core/src/proto/ftp.rs
+witness: curl-core proto::ftp::tests::a_range_cut_short_by_the_data_s_end_shuts_it_down_in_the_read
+--- old
+                Ok(Recv::Eof) => Ok(self.shut(cx)),
+--- new
+                Ok(Recv::Eof) if self.safe_eos => Ok(self.shut(cx)),

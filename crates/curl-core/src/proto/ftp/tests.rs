@@ -5356,6 +5356,37 @@ fn a_range_cut_short_closes_its_control_connection() {
     assert_eq!(received(&fresh), COMMANDS);
 }
 
+/// A range the server's data ends short of: the read that meets the end
+/// shuts the data connection down and closes it, as C's FTP filter does
+/// for any end it reads (`cf_ftp_recv`'s `data_shutdown`), and the
+/// download fails as partial. C's build says the same against a server
+/// that says 100 bytes and sends 5, asked for `0-9`.
+#[test]
+fn a_range_cut_short_by_the_data_s_end_shuts_it_down_in_the_read() {
+    let mut replies = LOGIN_AND_SETUP.to_vec();
+    replies[6] = b"213 100\r\n";
+    replies.push(b"150 here\r\n226 done\r\n");
+    let control = Conversation::replies(&replies, false).greeting();
+    let file = data(b"hello");
+    let mut m = serving(&[&control], &[&file]);
+    let (id, body, text) = added_tracing(&mut m, URL, Easy::new(), b"multi,ftp", |o| {
+        o.range = Some(b"0-9".to_vec());
+    });
+    let result = drive_to_completion(&mut m, id, &mut NoEvents).unwrap();
+    let said = text.text();
+    assert_eq!(result, Err(ErrorKind::PartialFile), "{said}");
+    assert_eq!(*body.0.lock().unwrap(), b"hello");
+    said_in_order(
+        &said,
+        &[
+            "[FTP] recv(len=10) -> 0, 5\n",
+            "shutdown start on secondary connection\n",
+            "[FTP] recv(len=5) -> 0, 0\n",
+        ],
+    );
+    assert!(!said.contains("closing DATA connection"), "{said}");
+}
+
 /// A range is the download's as it starts: a write handler that clears
 /// it on the way does not make the rest of the file read, as C reads its
 /// span once (`setup_range`'s `state.use_range`).

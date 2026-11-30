@@ -2464,10 +2464,11 @@ impl<H: Host> crate::upload::sending::Outlet<H> for DataOutlet<'_> {
 }
 
 /// What a download reads from: the data connection, its reads the second
-/// chain's, read through FTP's filter (`cf_ftp_recv`). With no range
-/// asked for, its end is the download's, which FTP's filter says
-/// reliably (`CF_TYPE_SAFE_EOS`): the data connection is read to it, then
-/// shut down and closed in the read that met it, as the transfer goes on.
+/// chain's, read through FTP's filter (`cf_ftp_recv`). Whatever end a read
+/// meets, the data connection is shut down and closed in that read, as
+/// the transfer goes on. With no range asked for, that end is the
+/// download's, which FTP's filter says reliably (`CF_TYPE_SAFE_EOS`): the
+/// data connection is read to it.
 struct DataSource<'a> {
     data: &'a mut DataConn,
     /// The buffer the multi lent the read in, once the read closed the
@@ -2523,7 +2524,9 @@ impl<H: Host> Source<H> for DataSource<'_> {
             Ok(self.shut(cx))
         } else {
             match self.with(|carrier| cx.as_second(|cx| carrier.recv(cx, max))) {
-                Ok(Recv::Eof) if self.safe_eos => Ok(self.shut(cx)),
+                // Any end met is shut down in the read, a range's cut
+                // short among them (`cf_ftp_recv`'s `data_shutdown`).
+                Ok(Recv::Eof) => Ok(self.shut(cx)),
                 got => got,
             }
         };

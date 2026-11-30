@@ -3368,6 +3368,7 @@ fn a_siblings_window_refused_in_a_step_resets_its_stream() {
     .per_send();
     let mut m = serving(Peer::Accepts, &[&talk]);
     let mut ids = Vec::new();
+    let said = Seen::default();
     for path in ["/a", "/b"] {
         let mut e = Easy::new();
         e.set_libraries(with_h2());
@@ -3376,6 +3377,14 @@ fn a_siblings_window_refused_in_a_step_resets_its_stream() {
         o.set_url(Some(url.as_bytes())).unwrap();
         o.limits.total = crate::time::TimeLimit::from_millis(10_000);
         o.http.version = HttpVersion::Http2Prior;
+        o.output.verbose = true;
+        o.callbacks
+            .rare
+            .set(
+                |r| &mut r.debug,
+                Some(Handler::debug(said.clone()).unwrap()),
+            )
+            .unwrap();
         let w = if path == "/b" {
             Handler::write(PausesOnceAt(2, Arc::default())).unwrap()
         } else {
@@ -3394,6 +3403,9 @@ fn a_siblings_window_refused_in_a_step_resets_its_stream() {
     let sent = String::from_utf8(talk.received()).unwrap();
     assert!(sent.contains("R 3 "), "{sent}");
     assert!(!sent.contains("R 1 "), "{sent}");
+    // The library's refusal is said with its code.
+    let text = said.text().concat();
+    assert!(text.contains("failed: Invalid argument(-501)"), "{text}");
     for id in ids {
         m.remove(id, &mut NoEvents).unwrap();
     }

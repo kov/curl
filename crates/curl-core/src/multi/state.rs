@@ -1445,9 +1445,6 @@ impl Run {
         };
         // A protocol's own pollset, which C asks for in these states only.
         let proto = match &self.state {
-            TransferState::Connecting(c) if c.login.is_some() => c
-                .proto
-                .pollset_said(false, pool.slot_of(&c.lease).and_then(ConnSlot::line)),
             TransferState::ProtoConnecting(x) | TransferState::Doing(x) => x
                 .proto
                 .pollset_said(false, pool.slot_of(&x.lease).and_then(ConnSlot::line)),

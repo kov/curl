@@ -799,7 +799,7 @@ fn a_connection_upgraded_after_auth_is_up_once_its_login_is() {
     let mut m = serving(&[&first], &[&one]);
     let mut e = Easy::new();
     e.set_libraries(with_tls());
-    let (id, body, text) = added_tracing(&mut m, URL, e, b"multi,ssl,ftp,setup", |o| {
+    let (id, body, text) = added_tracing(&mut m, URL, e, b"multi,ssl,ftp,setup,tcp", |o| {
         o.line.make_mut().unwrap().use_ssl = UseSsl::Control;
     });
     let result = drive_to_completion(&mut m, id, &mut NoEvents).unwrap();
@@ -837,6 +837,13 @@ fn a_connection_upgraded_after_auth_is_up_once_its_login_is() {
     assert!(made < at("> USER anonymous\r\n"), "{said}");
     assert!(!said.contains("block=1"), "{said}");
     assert!(!said.contains("[PROTOCONNECTING] connected"), "{said}");
+    // As it logs in, its socket is connected: the setup's own pollset
+    // lines, of a socket still connecting, are not said.
+    let login = &said[at("[FTP] [WAIT220] -> [AUTH]")..];
+    assert!(
+        !login.contains("[TCP] adjust_pollset, !connected"),
+        "{said}"
+    );
 }
 
 /// The control connection's TLS handshake after `AUTH` is taken waits for

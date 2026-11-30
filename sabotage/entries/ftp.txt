@@ -1047,3 +1047,11 @@ witness: curl-core proto::ftp::tests::a_ccc_the_server_never_closes_fails_in_the
             TransferState::Connecting(c) => c.proto.due().map(|at| (c.proto.due_timer(), at)),
 --- new
             TransferState::Connecting(_) => None,
+
+=== a login's pollset is said as the setup's sockets still connecting
+file: crates/curl-core/src/multi/state.rs
+witness: curl-core proto::ftp::tests::a_connection_upgraded_after_auth_is_up_once_its_login_is
+--- old
+            TransferState::Connecting(c) if c.login.is_none() => Some(SetupTrace {
+--- new
+            TransferState::Connecting(c) => Some(SetupTrace {

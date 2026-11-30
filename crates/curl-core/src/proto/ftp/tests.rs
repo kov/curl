@@ -879,7 +879,9 @@ fn a_handshake_after_auth_stalls_no_other_transfer() {
     // The transfer beside it connects for its data first.
     let (one, two) = (data(b"hello"), data(b"world"));
     let mut m = serving(&[&first, &second], &[&two, &one]);
-    let (waiting, body, text) = added_with(&mut m, URL, Some(with_tls()), |o| {
+    let mut e = Easy::new();
+    e.set_libraries(with_tls());
+    let (waiting, body, text) = added_tracing(&mut m, URL, e, b"multi,setup", |o| {
         o.line.make_mut().unwrap().use_ssl = UseSsl::Control;
     });
     for _ in 0..40 {
@@ -893,6 +895,13 @@ fn a_handshake_after_auth_stalls_no_other_transfer() {
         text.text()
     );
     assert!(m.info_read().is_none(), "the handshake waits");
+    // The setup connects its chain again over the TLS not yet made, the
+    // filters below it connected (`cf_setup_connect`).
+    let said = text.text();
+    assert!(
+        said.contains("[SETUP] connect [CHAIN][!DNS][!SETUP][!FTP][!SSL][HAPPY-EYEBALLS][TCP]"),
+        "{said}"
+    );
     let (beside, other, _) = added(&mut m, URL, |_| {});
     let result = drive_to_completion(&mut m, beside, &mut NoEvents).unwrap();
     assert_eq!(result, Ok(()));

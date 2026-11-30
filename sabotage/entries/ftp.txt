@@ -1055,3 +1055,11 @@ witness: curl-core proto::ftp::tests::a_connection_upgraded_after_auth_is_up_onc
             TransferState::Connecting(c) if c.login.is_none() => Some(SetupTrace {
 --- new
             TransferState::Connecting(c) => Some(SetupTrace {
+
+=== the TLS AUTH put on, not yet made, is said connected as the setup connects again
+file: crates/curl-core/src/conn/chain.rs
+witness: curl-core proto::ftp::tests::a_handshake_after_auth_stalls_no_other_transfer
+--- old
+            let tls = *filter == Component::Ssl && head.tls_in_place == Some(false);
+--- new
+            let tls = false && head.tls_in_place == Some(false);

@@ -896,7 +896,7 @@ file: crates/curl-core/src/proto/ftp.rs
 witness: curl-core proto::ftp::tests::a_download_is_read_to_its_data_connection_s_end
 features: test-util debug-hooks
 --- old
-            safe_eos: cx.easy().options().ranged().is_none(),
+            safe_eos: !use_range,
 --- new
             safe_eos: false,
 
@@ -905,7 +905,7 @@ file: crates/curl-core/src/proto/ftp.rs
 witness: curl-core proto::ftp::tests::a_resumed_file_is_read_no_further_than_its_size
 features: test-util debug-hooks
 --- old
-            safe_eos: cx.easy().options().ranged().is_none(),
+            safe_eos: !use_range,
 --- new
             safe_eos: true,
 
@@ -1031,3 +1031,11 @@ features: test-util debug-hooks
                         Ok(went) => (0, None, went),
 --- new
                         Ok(_) => (0, None, true),
+
+=== a download's range is read again from the options at each step
+file: crates/curl-core/src/proto/ftp.rs
+witness: curl-core proto::ftp::tests::a_range_cleared_by_a_handler_on_the_way_still_ends_the_download
+--- old
+            let mut source = DataSource::new(data, self.use_range);
+--- new
+            let mut source = DataSource::new(data, cx.easy().options().ranged().is_some());

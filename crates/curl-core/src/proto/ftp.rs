@@ -270,6 +270,9 @@ pub(crate) struct Request {
     /// The download is of a range: its end is not checked
     /// (`dont_check`).
     dont_check: bool,
+    /// The download asks for a range, taken as it starts
+    /// (`state.use_range`): the data connection's end is not its end.
+    use_range: bool,
     /// The second connection is to be made after DO (`bits.do_more`).
     do_more: bool,
     /// The connection carried a transfer before this one (`bits.reuse`).
@@ -422,6 +425,7 @@ impl Request {
             resume_from: 0,
             max_download: None,
             dont_check: false,
+            use_range: false,
             do_more: false,
             reused: false,
             upgrading: None,
@@ -2478,11 +2482,11 @@ struct DataSource<'a> {
 }
 
 impl<'a> DataSource<'a> {
-    fn new<H: Host>(cx: &StepCx<'_, H>, data: &'a mut DataConn) -> Self {
+    fn new(data: &'a mut DataConn, use_range: bool) -> Self {
         DataSource {
             data,
             spare: Default::default(),
-            safe_eos: cx.easy().options().ranged().is_none(),
+            safe_eos: !use_range,
             failed: None,
         }
     }
@@ -2780,6 +2784,7 @@ impl Request {
                 // A range that cannot be read fails the download, as a
                 // file's does (test 1449).
                 let span = super::file::span_of(cx)?;
+                self.use_range = cx.easy().options().ranged().is_some();
                 self.resume_from = span.resume;
                 self.max_download = span.max.and_then(|m| u64::try_from(m).ok());
                 if self.max_download.is_some() {
@@ -2838,7 +2843,7 @@ impl Request {
             self.upload_done = true;
         }
         if self.receive.is_receiving() {
-            let mut source = DataSource::new(cx, data);
+            let mut source = DataSource::new(data, self.use_range);
             let read = self
                 .receive
                 .read(cx, &mut source, &mut DataBody(&mut self.base.pipeline));

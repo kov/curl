@@ -5292,6 +5292,42 @@ fn a_range_cut_short_closes_its_control_connection() {
     assert_eq!(received(&fresh), COMMANDS);
 }
 
+/// A range is the download's as it starts: a write handler that clears
+/// it on the way does not make the rest of the file read, as C reads its
+/// span once (`setup_range`'s `state.use_range`).
+#[test]
+fn a_range_cleared_by_a_handler_on_the_way_still_ends_the_download() {
+    /// Keeps what is written, and clears the transfer's range.
+    struct Clearing(Body);
+    impl WriteHandler for Clearing {
+        fn write(&self, cx: &mut crate::handler::WriteCx<'_>, body: &[u8]) -> Write {
+            let me = cx.me();
+            cx.options_mut(me).unwrap().range = None;
+            self.0.0.lock().unwrap().extend_from_slice(body);
+            Write::Took(body.len())
+        }
+    }
+    let mut replies = LOGIN_AND_SETUP.to_vec();
+    replies.push(b"150 here\r\n");
+    replies.push(b"426 aborted\r\n");
+    let control = Conversation::replies(&replies, false).greeting();
+    let file = data(b"hello world").giving(std::num::NonZeroUsize::new(1).unwrap());
+    let mut m = serving(&[&control], &[&file]);
+    let kept = Body::default();
+    let (id, _, text) = added(&mut m, URL, |o| {
+        o.range = Some(b"0-3".to_vec());
+        // A byte a second: the download goes over several steps.
+        o.flow.make_mut().unwrap().max_recv_speed = std::num::NonZeroU64::new(1);
+        o.limits.total = crate::time::TimeLimit::from_millis(60_000);
+        o.callbacks.write = Some(Handler::write(Clearing(kept.clone())).unwrap());
+    });
+    let result = drive_to_completion(&mut m, id, &mut NoEvents).unwrap();
+    let said = text.text();
+    assert_eq!(result, Ok(()), "{said}");
+    assert_eq!(*kept.0.lock().unwrap(), b"hell", "{said}");
+    assert!(received(&control).ends_with("RETR f\r\nABOR\r\n"), "{said}");
+}
+
 /// The answers to a range cut short, `0-1` of `hello`: the transfer's
 /// and its end's to `RETR`, then `abor` to `ABOR`.
 fn cut_short(abor: &'static [u8]) -> Conversation {

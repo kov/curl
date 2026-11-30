@@ -279,6 +279,9 @@ pub(crate) enum TransferState {
     Setup(Plan),
     /// Holding a connection being set up (C's CONNECTING).
     Connecting(Connecting),
+    /// Holding a connection set up as far as FTP's filter, which logs in
+    /// over it before it is up (C's CONNECTING, `cf_ftp_connect`).
+    LoggingIn(LoggingIn),
     /// Holding a connection, the protocol to connect over it (C's
     /// PROTOCONNECT).
     ProtoConnect(Attached),
@@ -423,10 +426,33 @@ impl TransferState {
         self.lease().is_some()
     }
 
+    /// The connection's setup, while the transfer holds one being set up,
+    /// FTP's login over it among it.
+    fn setup(&self) -> Option<&Connecting> {
+        match self {
+            TransferState::Connecting(c) | TransferState::LoggingIn(LoggingIn { setup: c, .. }) => {
+                Some(c)
+            }
+            _ => None,
+        }
+    }
+
+    /// The same, to change.
+    pub(super) fn setup_mut(&mut self) -> Option<&mut Connecting> {
+        match self {
+            TransferState::Connecting(c) | TransferState::LoggingIn(LoggingIn { setup: c, .. }) => {
+                Some(c)
+            }
+            _ => None,
+        }
+    }
+
     /// The lease the transfer holds, if it holds one.
     pub(crate) fn lease(&self) -> Option<&ConnLease> {
         match self {
-            TransferState::Connecting(c) => Some(&c.lease),
+            TransferState::Connecting(c) | TransferState::LoggingIn(LoggingIn { setup: c, .. }) => {
+                Some(&c.lease)
+            }
             TransferState::Done(d) => Some(&d.lease),
             _ => self.attached().map(|a| &a.lease),
         }
@@ -439,7 +465,7 @@ impl TransferState {
     /// A key's connection is reached through `pool`; without it, or
     /// while another transfer's step has it out, it has none.
     pub(crate) fn tls_native(&self, pool: Option<&Pool>) -> Option<TlsNative> {
-        if let TransferState::Connecting(c) = self {
+        if let Some(c) = self.setup() {
             return native_of(c.query(LayerQuery::TlsNative));
         }
         let lease = self.lease()?;
@@ -469,7 +495,7 @@ impl TransferState {
     fn proxy_tls_waits(&self, pool: &Pool) -> Option<(TlsWait, bool)> {
         let waits = self.waits(LayerQuery::ProxyTlsWaits, pool)?;
         let tunneled = match self {
-            TransferState::Connecting(c) => {
+            TransferState::Connecting(c) | TransferState::LoggingIn(LoggingIn { setup: c, .. }) => {
                 matches!(c.lead().map(ConnectMachine::reached), Some(SetupPoint::Dialed(m, _)) if m.tunnel.is_some())
             }
             state => state
@@ -486,7 +512,7 @@ impl TransferState {
     fn tunnels_h2(&self, pool: &Pool) -> bool {
         let answer = match self {
             TransferState::Done(_) => None,
-            TransferState::Connecting(c) => {
+            TransferState::Connecting(c) | TransferState::LoggingIn(LoggingIn { setup: c, .. }) => {
                 if matches!(
                     c.lead_handshake(),
                     Some(connecting::Handshake::H2Connect(_))
@@ -506,7 +532,9 @@ impl TransferState {
     fn waits(&self, q: LayerQuery, pool: &Pool) -> Option<TlsWait> {
         let answer = match self {
             TransferState::Done(_) => None,
-            TransferState::Connecting(c) => c.query(q),
+            TransferState::Connecting(c) | TransferState::LoggingIn(LoggingIn { setup: c, .. }) => {
+                c.query(q)
+            }
             state => state.slot(pool)?.query(q),
         };
         match answer? {
@@ -527,7 +555,9 @@ impl TransferState {
     /// The lease the transfer holds, if it holds one.
     fn lease_mut(&mut self) -> Option<&mut ConnLease> {
         match self {
-            TransferState::Connecting(c) => Some(&mut c.lease),
+            TransferState::Connecting(c) | TransferState::LoggingIn(LoggingIn { setup: c, .. }) => {
+                Some(&mut c.lease)
+            }
             TransferState::Done(d) => Some(&mut d.lease),
             _ => self.attached_mut().map(|a| &mut a.lease),
         }
@@ -675,7 +705,10 @@ impl TransferState {
         match self {
             // As the setup connects, only FTP's login has a time of its
             // own: the shutdown's after `CCC`.
-            TransferState::Connecting(c) => c.proto.due().map(|at| (c.proto.due_timer(), at)),
+            TransferState::LoggingIn(l) => {
+                let proto = &l.setup.proto;
+                proto.due().map(|at| (proto.due_timer(), at))
+            }
             TransferState::ProtoConnecting(x)
             | TransferState::Doing(x)
             | TransferState::DoingMore(x)
@@ -699,19 +732,22 @@ impl TransferState {
             TransferState::Init | TransferState::Pending | TransferState::Setup(_) => {
                 TransferState::Completed(Completed { outcome: Err(err) })
             }
-            TransferState::Connecting(mut c) => TransferState::Done(Done {
-                unconnected_chain: c.proto.pipeline_mut().is_some_and(|p| p.made()),
-                lease: c.lease,
-                proto: None,
-                result: Err(err),
-                premature: true,
-                reached: Reached::Unmade,
-                origin: Some(c.route.origin),
-                next: AfterRequest::Complete,
-                race: c.race,
-                name: c.name,
-                ending: Ending::Ahead,
-            }),
+            TransferState::Connecting(mut c)
+            | TransferState::LoggingIn(LoggingIn { setup: mut c, .. }) => {
+                TransferState::Done(Done {
+                    unconnected_chain: c.proto.pipeline_mut().is_some_and(|p| p.made()),
+                    lease: c.lease,
+                    proto: None,
+                    result: Err(err),
+                    premature: true,
+                    reached: Reached::Unmade,
+                    origin: Some(c.route.origin),
+                    next: AfterRequest::Complete,
+                    race: c.race,
+                    name: c.name,
+                    ending: Ending::Ahead,
+                })
+            }
             TransferState::ProtoConnect(x)
             | TransferState::ProtoConnecting(x)
             | TransferState::Do(x) => TransferState::Done(x.done(Err(err), true, Reached::Unmade)),
@@ -750,7 +786,7 @@ impl TransferState {
             TransferState::Init => return None,
             TransferState::Pending => MState::Pending,
             TransferState::Setup(_) => MState::Connect,
-            TransferState::Connecting(_) => MState::Connecting,
+            TransferState::Connecting(_) | TransferState::LoggingIn(_) => MState::Connecting,
             TransferState::ProtoConnect(_) => MState::ProtoConnect,
             TransferState::ProtoConnecting(_) => MState::ProtoConnecting,
             TransferState::Do(_) => MState::Do,
@@ -785,7 +821,8 @@ impl TransferState {
                 return;
             }
             TransferState::Init | TransferState::Setup(_) | TransferState::Completed(_) => return,
-            TransferState::Connecting(mut c) => Done {
+            TransferState::Connecting(mut c)
+            | TransferState::LoggingIn(LoggingIn { setup: mut c, .. }) => Done {
                 unconnected_chain: c.proto.pipeline_mut().is_some_and(|p| p.made()),
                 lease: c.lease,
                 proto: None,
@@ -1181,7 +1218,7 @@ impl TransferState {
         match self {
             // FTP's login, as its filter connects, waits as its back and
             // forth does (`cf_ftp_adjust_pollset`).
-            TransferState::Connecting(c) if c.login.is_some() => {
+            TransferState::LoggingIn(LoggingIn { setup: c, .. }) => {
                 // Its step waits while receiving is paused.
                 if pause.recv == RecvPause::Running
                     && let Some(slot) = pool.slot_of(&c.lease)
@@ -1402,7 +1439,7 @@ impl Run {
         let wants = self.state.pollset(pause, pool)?.into_wants();
         let setup = match &self.state {
             // A QUIC socket is connected as its attempt starts.
-            TransferState::Connecting(c) if c.login.is_none() => Some(SetupTrace {
+            TransferState::Connecting(c) => Some(SetupTrace {
                 // The name's filter's sockets, ahead of the attempts', go
                 // with the first's turn while it runs beside the lead.
                 other: c.other().map_or(0, |m| {
@@ -1893,6 +1930,7 @@ fn step_lent<H: Host>(run: &mut Run, cx: &mut StepCx<'_, H>) -> Wake {
             (next, Wake::Again)
         }
         TransferState::Connecting(c) => connecting(run, c, cx),
+        TransferState::LoggingIn(l) => connecting::logging_in(run, l, cx),
         // A reused connection's protocol connected as it was made
         // (`multistate_protoconnect`, `bits.reuse`).
         TransferState::ProtoConnect(x) if x.lease.conn().reused() => enter_do(x, cx),
@@ -2376,7 +2414,7 @@ pub(crate) fn input_polled(
     state: &mut TransferState,
 ) -> Option<(&mut ConnLease, &ProtoState, Option<Waiting>)> {
     let (x, phase) = match state {
-        TransferState::Connecting(c) if c.login.is_some() => {
+        TransferState::LoggingIn(LoggingIn { setup: c, .. }) => {
             return Some((&mut c.lease, &c.proto, Some(Waiting::Connecting)));
         }
         TransferState::ProtoConnect(x) | TransferState::ProtoConnecting(x) => {

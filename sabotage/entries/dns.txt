@@ -348,9 +348,9 @@ witness: curl-sys-abi handle_tests::the_resolver_s_options_are_the_build_s
 file: crates/curl-core/src/multi/state/connecting.rs
 witness: curl-core multi::tests::a_resolve_that_never_answers_times_out_as_resolving
 --- old
-                let resolving = c.name.going() || c.lead().is_some_and(ConnectMachine::resolving);
+            let resolving = c.name.going() || c.lead().is_some_and(ConnectMachine::resolving);
 --- new
-                let resolving = c.name.going();
+            let resolving = c.name.going();
 
 === the threaded resolver's queries are traced IPv6's first, as queued
 file: crates/curl-core/src/conn/connect.rs
@@ -1172,9 +1172,9 @@ file: crates/curl-core/src/multi/state/connecting.rs
 witness: curl-core multi::late_tests::a_handshake_timed_out_beside_the_resolve_times_out_as_resolving
 features: test-util
 --- old
-                let resolving = c.name.going() || c.lead().is_some_and(ConnectMachine::resolving);
+            let resolving = c.name.going() || c.lead().is_some_and(ConnectMachine::resolving);
 --- new
-                let resolving = c.lead().is_some_and(ConnectMachine::resolving);
+            let resolving = c.lead().is_some_and(ConnectMachine::resolving);
 
 === a library's answered resolve stops arming the name's timer while its record is kept
 file: crates/curl-core/src/conn/connect.rs

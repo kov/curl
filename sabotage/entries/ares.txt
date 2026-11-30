@@ -82,9 +82,9 @@ witness: curl-tool the_race_begins_before_a_late_a_as_aaaa_has_answered
 file: crates/curl-core/src/multi/state/connecting.rs
 witness: curl-tool a_resolve_that_does_not_end_times_out_as_resolving
 --- old
-                let resolving = c.name.going() || c.lead().is_some_and(ConnectMachine::resolving);
+            let resolving = c.name.going() || c.lead().is_some_and(ConnectMachine::resolving);
 --- new
-                let resolving = c.lead().is_some_and(ConnectMachine::resolving);
+            let resolving = c.lead().is_some_and(ConnectMachine::resolving);
 
 === a second attempt gives up while the first's resolve goes on
 file: crates/curl-core/src/conn/connect.rs

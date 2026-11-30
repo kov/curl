@@ -415,17 +415,17 @@ witness: curl-core proto::http::tests::h3_trace::a_silent_quic_peer_gives_way_to
 file: crates/curl-core/src/multi/state.rs
 witness: curl-core proto::http::tests::h3_trace::a_race_timed_out_closes_both_attempts
 --- old
-                next: AfterRequest::Complete,
-                race: c.race,
-                name: c.name,
-                ending: Ending::Ahead,
-            }),
+                    next: AfterRequest::Complete,
+                    race: c.race,
+                    name: c.name,
+                    ending: Ending::Ahead,
+                })
 --- new
-                next: AfterRequest::Complete,
-                race: None,
-                name: c.name,
-                ending: Ending::Ahead,
-            }),
+                    next: AfterRequest::Complete,
+                    race: None,
+                    name: c.name,
+                    ending: Ending::Ahead,
+                })
 
 === an HTTP/3 second is polled before the TCP first it races
 file: crates/curl-core/src/multi/state.rs

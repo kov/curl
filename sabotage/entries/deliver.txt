@@ -471,11 +471,13 @@ features: test-util
 file: crates/curl-core/src/multi/state.rs
 witness: curl-core proto::http::tests::write_trace::an_empty_reply_says_the_output_s_end
 --- old
-            TransferState::Connecting(mut c) => TransferState::Done(Done {
-                unconnected_chain: c.proto.pipeline_mut().is_some_and(|p| p.made()),
+            | TransferState::LoggingIn(LoggingIn { setup: mut c, .. }) => {
+                TransferState::Done(Done {
+                    unconnected_chain: c.proto.pipeline_mut().is_some_and(|p| p.made()),
 --- new
-            TransferState::Connecting(mut c) => TransferState::Done(Done {
-                unconnected_chain: false,
+            | TransferState::LoggingIn(LoggingIn { setup: mut c, .. }) => {
+                TransferState::Done(Done {
+                    unconnected_chain: false,
 
 === HTTP's chain of writers is made only by its first output
 file: crates/curl-core/src/deliver/mod.rs

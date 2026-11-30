@@ -858,10 +858,10 @@ file: crates/curl-core/src/multi/state.rs
 witness: curl-core proto::ftp::tests::an_answer_a_layer_holds_in_the_login_is_read_without_waiting
 features: test-util debug-hooks
 --- old
-        TransferState::Connecting(c) if c.login.is_some() => {
+        TransferState::LoggingIn(LoggingIn { setup: c, .. }) => {
             return Some((&mut c.lease, &c.proto, Some(Waiting::Connecting)));
 --- new
-        TransferState::Connecting(c) if c.login.is_some() && false => {
+        TransferState::LoggingIn(LoggingIn { setup: c, .. }) if false => {
             return Some((&mut c.lease, &c.proto, Some(Waiting::Connecting)));
 
 === a data connection up waits for nothing of its own in DOING_MORE
@@ -1044,17 +1044,20 @@ witness: curl-core proto::ftp::tests::a_range_cleared_by_a_handler_on_the_way_st
 file: crates/curl-core/src/multi/state.rs
 witness: curl-core proto::ftp::tests::a_ccc_the_server_never_closes_fails_in_the_shutdown_s_time
 --- old
-            TransferState::Connecting(c) => c.proto.due().map(|at| (c.proto.due_timer(), at)),
+            TransferState::LoggingIn(l) => {
+                let proto = &l.setup.proto;
+                proto.due().map(|at| (proto.due_timer(), at))
+            }
 --- new
-            TransferState::Connecting(_) => None,
+            TransferState::LoggingIn(_) => None,
 
 === a login's pollset is said as the setup's sockets still connecting
 file: crates/curl-core/src/multi/state.rs
 witness: curl-core proto::ftp::tests::a_connection_upgraded_after_auth_is_up_once_its_login_is
 --- old
-            TransferState::Connecting(c) if c.login.is_none() => Some(SetupTrace {
---- new
             TransferState::Connecting(c) => Some(SetupTrace {
+--- new
+            TransferState::Connecting(c) | TransferState::LoggingIn(LoggingIn { setup: c, .. }) => Some(SetupTrace {
 
 === the TLS AUTH put on, not yet made, is said connected as the setup connects again
 file: crates/curl-core/src/conn/chain.rs
@@ -1071,3 +1074,13 @@ witness: curl-core proto::ftp::tests::a_range_cut_short_by_the_data_s_end_shuts_
                 Ok(Recv::Eof) => Ok(self.shut(cx)),
 --- new
                 Ok(Recv::Eof) if self.safe_eos => Ok(self.shut(cx)),
+
+=== a login's connect limit is judged as the transfer's
+file: crates/curl-core/src/multi/state/connecting.rs
+witness: curl-core proto::ftp::tests::a_login_never_answered_runs_out_of_the_connect_limit
+--- old
+    if let TimeLeft::Expired(_) = run.deadlines.time_left(starts(cx), now, Phase::Connecting) {
+        let kind = setup_timed_out(&mut l.setup, cx);
+--- new
+    if let TimeLeft::Expired(_) = run.deadlines.time_left(starts(cx), now, Phase::Transferring) {
+        let kind = setup_timed_out(&mut l.setup, cx);

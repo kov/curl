@@ -995,6 +995,7 @@ pub(crate) enum TransferState {
     Pending,                           // PENDING: no lease, runs only when its time is up
     Setup(Plan),                       // CONNECT from PENDING: let look for a connection again
     Connecting(Connecting),            // holds a lease on a ConnSlot::Connecting
+    LoggingIn(LoggingIn),              // CONNECTING too: FTP's filter logs in over the chain below it
     ProtoConnect(Attached),            // PROTOCONNECT: one step, never waited in
     ProtoConnecting(Attached),         // PROTOCONNECTING: the protocol's connect waits
     Do(Attached),                      // DO
@@ -2140,7 +2141,9 @@ and its filter shown in the chain right below the setup filter, which is said to
 over it; otherwise HTTP/1. The connection then speaks it for good. FTP's protocol filter goes in
 there too (`ftp_setup_filters`): the connection's `FtpConn` is put on, the greeting awaited, and
 the login runs as the setup filter connects the chain again over it, each pass of the setup a
-pass of the login (`cf_ftp_connect`, `connecting::Login`). The connection is up, timed and said
+pass of the login (`cf_ftp_connect`). The login is a state of its own, `LoggingIn`: the
+setup, its attempts over, and the ends the chain below FTP's filter connected between, which
+C shows as CONNECTING still. The connection is up, timed and said
 `Established`, once the login is over; `AUTH`'s TLS, made in place during it, is timed as the
 connection's `APPCONNECT` and shown below FTP's filter in the chain. While it logs in, the
 transfer waits as the login's back and forth does, its connect limit the setup's ("Connection

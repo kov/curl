@@ -386,16 +386,20 @@ file: crates/curl-core/src/multi/state/connecting.rs
 witness: curl-core multi::tests::a_silent_peer_times_out_at_the_connect_limit
 --- old
     if let TimeLeft::Expired(_) = run.deadlines.time_left(starts(cx), now, Phase::Connecting) {
+        let kind = setup_timed_out(&mut c, cx);
 --- new
     if let TimeLeft::Expired(_) = run.deadlines.time_left(starts(cx), now, Phase::Transferring) {
+        let kind = setup_timed_out(&mut c, cx);
 
 === a paused transfer connects
 file: crates/curl-core/src/multi/state/connecting.rs
 witness: curl-core multi::tests::a_paused_transfer_does_not_connect
 --- old
     if StepCx::pause(cx).recv != RecvPause::Running {
+        return (TransferState::Connecting(c), Wake::Idle);
 --- new
     if false {
+        return (TransferState::Connecting(c), Wake::Idle);
 
 === a refused connect is not reported
 file: crates/curl-core/src/conn/connect.rs

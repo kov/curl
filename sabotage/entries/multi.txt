@@ -1046,7 +1046,7 @@ witness: curl-core proto::http::tests::h3_trace::a_connection_made_to_multiplex_
 
 === DID over a multiplexing connection lets no one waiting out
 file: crates/curl-core/src/multi/state.rs
-witness: curl-core proto::http::tests::h2::did_over_a_multiplexing_connection_lets_one_more_out
+witness: curl-core proto::http::tests::h2::did_over_a_multiplexing_connection_lets_the_fourth_out
 --- old
             if x.lease.multiplexes() {
                 schedule_pending(&mut cx.rest);

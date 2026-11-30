@@ -2131,11 +2131,18 @@ fn a_connection_found_to_multiplex_is_said_once_as_the_next_step_starts() {
 /// the third waiting for the first's connection: the multi's lines of
 /// all three, in order, and the connection's ends each transfer says.
 fn h2_three_traced() -> (Vec<String>, Vec<Option<crate::report::Ends>>) {
+    h2_traced(&["/a", "/b", "/c"])
+}
+
+/// Transfers by prior knowledge to `paths`, added together, all but the
+/// first waiting for the first's connection: the multi's lines of all,
+/// in order, and the connection's ends each transfer says.
+fn h2_traced(paths: &[&str]) -> (Vec<String>, Vec<Option<crate::report::Ends>>) {
     let talk = Conversation::replies(&[b"S 100\nH 1 0\n:status: 200\n\n"], false).per_send();
     let mut m = serving(Peer::Accepts, &[&talk]);
     let all = Seen::default();
-    let ids: Vec<TransferId> = ["/a", "/b", "/c"]
-        .into_iter()
+    let ids: Vec<TransferId> = paths
+        .iter()
         .map(|path| {
             let mut e = Easy::new();
             e.set_libraries(with_h2());
@@ -2187,6 +2194,38 @@ fn did_over_a_multiplexing_connection_lets_one_more_out() {
         ],
         "{states:#?}"
     );
+}
+
+/// With a fourth waiting, the first's DID over the connection found to
+/// multiplex lets it out, after the connect and its news let out the
+/// second and the third (`multistate_did`'s `multi_schedule_pending`):
+/// the C build's lines against nghttpd (`--http2-prior-knowledge -Z` of
+/// four URLs).
+#[test]
+fn did_over_a_multiplexing_connection_lets_the_fourth_out() {
+    let (states, _) = h2_traced(&["/a", "/b", "/c", "/d"]);
+    let did = states
+        .iter()
+        .position(|l| l == "[MULTI] [DO] -> [DID]")
+        .unwrap();
+    assert_eq!(
+        states[did - 4..did + 3],
+        [
+            "[MULTI] [CONNECTING] -> [PROTOCONNECT]",
+            "[MULTI] [PROTOCONNECT] multi changed, check CONNECT_PEND queue",
+            "[MULTI] [PENDING] -> [CONNECT]",
+            "[MULTI] [PROTOCONNECT] -> [DO]",
+            "[MULTI] [DO] -> [DID]",
+            "[MULTI] [PENDING] -> [CONNECT]",
+            "[MULTI] [DID] -> [PERFORMING]",
+        ],
+        "{states:#?}"
+    );
+    let left = states
+        .iter()
+        .filter(|l| l.as_str() == "[MULTI] [PENDING] -> [CONNECT]")
+        .count();
+    assert_eq!(left, 3, "{states:#?}");
 }
 
 /// A transfer let out onto a connection another is on is connected at

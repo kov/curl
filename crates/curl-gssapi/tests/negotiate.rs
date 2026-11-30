@@ -231,7 +231,6 @@ fn first_token_in_a_child() {
     assert_eq!(
         seen.lines(),
         [
-            "* using HTTP/1.x",
             "* Server auth using Negotiate with user ''",
             "=> GET /2056 HTTP/1.1",
             "<= HTTP/1.1 200 OK",
@@ -264,9 +263,9 @@ fn ntlm_alone_in_a_child() {
     assert_eq!(
         seen.lines()[..3],
         [
-            "* using HTTP/1.x",
             NTLM_REFUSED,
             "* Server auth using Negotiate with user ''",
+            "=> GET /2057 HTTP/1.1",
         ]
     );
 }
@@ -301,7 +300,6 @@ fn round_trip_in_a_child() {
     assert_eq!(
         seen.lines(),
         [
-            "* using HTTP/1.x",
             "=> GET /a HTTP/1.1",
             "<= HTTP/1.1 401 Who",
             "<= WWW-Authenticate: Negotiate",
@@ -352,7 +350,6 @@ fn refused_in_a_child() {
             request("/a", Some(&token("KRB5_Alice")))
         );
         let mut want = vec![
-            "* using HTTP/1.x".to_owned(),
             "* Server auth using Negotiate with user ''".to_owned(),
             "=> GET /a HTTP/1.1".to_owned(),
             "<= HTTP/1.1 401 Who".to_owned(),
@@ -469,7 +466,6 @@ fn forwarding_407_in_a_child() {
     assert_eq!(
         seen.lines(),
         [
-            "* using HTTP/1.x",
             "=> GET http://origin.example/x HTTP/1.1",
             "<= HTTP/1.1 407 Who",
             "<= Proxy-Authenticate: Negotiate",
@@ -541,7 +537,6 @@ fn tunnel_407_in_a_child() {
             "<=",
             "* CONNECT phase completed for HTTP proxy",
             "* CONNECT tunnel established, response 200",
-            "* using HTTP/1.x",
             "=> GET /x HTTP/1.1",
             "<= HTTP/1.1 200 OK",
             "<= Content-Length: 3",

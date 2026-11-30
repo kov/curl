@@ -1162,11 +1162,3 @@ witness: curl-sys-abi handle_tests::connect_to_and_resolve_entries_appended_afte
             Some(lines) => options.connect_to.set(lines.iter().map(|l| &l[..]))?,
 --- new
             Some(_) => options.connect_to.set_source(slist(p)?.expect("a list"))?,
-
-=== the shim's resolve list is the application's, read as each transfer starts
-file: crates/curl-sys-abi/src/setopt/mod.rs
-witness: curl-sys-abi handle_tests::connect_to_and_resolve_entries_appended_after_the_option_wait_for_it_set_again
---- old
-            Some(lines) => options.resolve.set(lines.iter().map(|l| &l[..]))?,
---- new
-            Some(_) => options.resolve.set_source(slist(p)?.expect("a list")),

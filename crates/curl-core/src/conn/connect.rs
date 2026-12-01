@@ -1332,13 +1332,13 @@ impl ConnectMachine {
         }
     }
 
-    /// What its attempts connect to, the addresses or the Unix socket,
-    /// once known.
+    /// What its attempts race to, the addresses or the Unix socket, once
+    /// the race begins. A dialed first hop keeps them only to race again
+    /// on a redial, which reads them itself: nothing asks one for them.
     pub(crate) fn addresses(&self) -> Option<&Addresses> {
         match &self.stage {
-            Stage::Resolving(_) => None,
             Stage::Racing(r) => Some(&r.eyeballs.answer),
-            Stage::Dialed(d) => Some(&d.answer),
+            Stage::Resolving(_) | Stage::Dialed(_) => None,
         }
     }
 

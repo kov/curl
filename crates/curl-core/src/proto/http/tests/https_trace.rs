@@ -1357,6 +1357,11 @@ fn a_get_through_a_socks5_proxy_over_a_unix_socket_with_the_record_late_races() 
             .unwrap();
     });
     assert_eq!(ran.result, Ok(()), "{:#?}", ran.seen.text());
+    let got = lines(&ran, &["[DNS] get"]);
+    let want = expect(&format!(
+        "[DNS] get 0th result for {path}:1080, family=1, dns=1"
+    ));
+    assert_eq!(got[..1], want, "{:#?}", ran.seen.text());
     let got = lines(&ran, &["[HTTPS-CONNECT]", "[DNS] [HTTPS] ares_take_result"]);
     let want = expect(
         "[HTTPS-CONNECT] connect, init

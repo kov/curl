@@ -863,12 +863,13 @@ fn asking(route: &NetRoute) -> Asking<'_> {
     let peer = route.destination();
     Asking {
         name: peer.name(),
-        port: if peer.is_unix() { 0 } else { peer.port() },
+        port: peer.port(),
     }
 }
 
 /// The peer a race asks its addresses for, as C's trace names it: its
-/// name and port, a Unix socket's path and 0.
+/// name and port, a Unix socket's path and the peer's port, 0 for the
+/// origin's socket and the proxy's for a proxy's.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Asking<'a> {
     name: &'a [u8],

@@ -1316,6 +1316,63 @@ fn a_get_through_a_socks_proxy_over_a_unix_socket_races_the_socket() {
     assert_eq!(got, want, "{:#?}", ran.seen.text());
 }
 
+/// Through a SOCKS5 proxy over a Unix socket that does not resolve the
+/// name, the origin's record is asked for here, and its setup races
+/// over the socket while the record is late: the race starts with the
+/// socket for its addresses. C's tool over c-ares, its DNS server
+/// holding the origin's address back and answering the record with
+/// `alpn=http/1.1`, started its second attempt over the socket too
+/// (test3709).
+#[test]
+fn a_get_through_a_socks5_proxy_over_a_unix_socket_with_the_record_late_races() {
+    use crate::conn::io::{Remote, UnixPeer};
+    use crate::conn::{Peer as Host, Scheme};
+    static LATE_RECORD: Ares = Ares {
+        late: false,
+        record_at: 3,
+        with_alpn: false,
+    };
+    let path = "/tmp/socks-over-unix";
+    let peer = Host::unix(Scheme::HTTP, path.as_bytes().to_vec(), 1080, false);
+    let at = Remote::Unix(UnixPeer::of(curl_alloc::TryArc::try_new(peer).unwrap()));
+    let clock = ManualClock::new().unwrap();
+    let response = fake::records(OK).unwrap();
+    let talk =
+        Conversation::replies(&[b"\x05\x00", SOCKS5_GRANTED, WELCOME, &response], true).per_send();
+    let net = FakeNet::new(clock.clone())
+        .with_peer_at(at.clone(), Peer::Accepts)
+        .with_conversation_at(at, talk.clone());
+    let env = Env {
+        clock: Box::new(clock),
+        net: Box::new(net),
+        arena: ArenaPolicy::new(16, 0).unwrap(),
+        waker: None,
+    };
+    let mut m = Multi::with_env(env).unwrap();
+    let e = tracing_over(&LATE_RECORD, b"dns,https-connect");
+    let url = format!("https://origin.example:{PORT}/");
+    let ran = get_with(&mut m, e, "/", talk, |o| {
+        o.set_url(Some(url.as_bytes())).unwrap();
+        o.set_proxy_url(Some(format!("socks5://localhost{path}").into_bytes()))
+            .unwrap();
+    });
+    assert_eq!(ran.result, Ok(()), "{:#?}", ran.seen.text());
+    let got = lines(&ran, &["[HTTPS-CONNECT]", "[DNS] [HTTPS] ares_take_result"]);
+    let want = expect(
+        "[HTTPS-CONNECT] connect, init
+        [HTTPS-CONNECT] HTTPS-RR not available
+        [HTTPS-CONNECT] 1st attempt uses h1 from wanted versions
+        [HTTPS-CONNECT] connect -> 0, done=0
+        [HTTPS-CONNECT] adjust_pollset -> 0, 1 socks
+        [DNS] [HTTPS] ares_take_result, result=6, ares_result=0, ares_status=1, dns=not found
+        [HTTPS-CONNECT] HTTPS-RR not available
+        [HTTPS-CONNECT] connect -> 0, done=1
+        [HTTPS-CONNECT] removing connected setup filter
+        [HTTPS-CONNECT] destroy",
+    );
+    assert_eq!(got, want, "{:#?}", ran.seen.text());
+}
+
 /// A resolve as c-ares's of `localhost`: its addresses at once, its
 /// record at the run `record_at` says, an ECHConfigList of four bytes for
 /// the origin itself, or for another name if `elsewhere`.

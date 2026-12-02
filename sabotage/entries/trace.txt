@@ -782,9 +782,7 @@ features: test-util
         self.entries = list.entries.clone();
 --- new
         let mut copy = Packed::default();
-        for line in list.entries() {
-            copy.push(line).expect("room for the copy");
-        }
+        list.try_each(|line| copy.push(line)).expect("room for the copy");
         self.entries = copy.shared().expect("room for the copy");
 
 === a handler changing a transfer's options mid-step leaves the step's verbose as it read it

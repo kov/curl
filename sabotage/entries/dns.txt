@@ -724,7 +724,7 @@ features: test-util
 --- old
                 for (s, events) in c.name.wants() {
 --- new
-                for (s, events) in c.name.wants().filter(|_| c.lead().is_none_or(ConnectMachine::races)) {
+                for (s, events) in c.name.wants().filter(|_| c.lead().is_none_or(|m| m.racing_wants().next().is_some())) {
 
 === a DoH resolve let go of as the chain connects does not say its probe is done
 file: crates/curl-core/src/conn/connect.rs

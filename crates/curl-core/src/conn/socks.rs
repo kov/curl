@@ -6,7 +6,7 @@
 //! is states of the same handshake, in `gss`.
 
 use std::fmt;
-use std::net::{IpAddr, Ipv6Addr};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
 use curl_alloc::{OutOfMemory, TryVec as _};
 
@@ -164,10 +164,120 @@ struct Kept {
     service: Vec<u8>,
 }
 
+/// C's states of the handshake (`socks_state_t`), named and numbered as
+/// C's are, for its trace (`socksstate`, `socks_cf_adjust_pollset`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum State {
+    Init,
+    Socks4Start,
+    Socks4Resolving,
+    Socks4Send,
+    Socks4Recv,
+    Socks5Start,
+    Req0Send,
+    Resp0Recv,
+    GssapiInit,
+    AuthInit,
+    AuthSend,
+    AuthRecv,
+    Req1Init,
+    Resolving,
+    Req1Send,
+    Resp1Recv,
+    Success,
+    Failed,
+}
+
+impl State {
+    /// C's name (`cf_socks_statename`).
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            State::Init => "SOCKS_INIT",
+            State::Socks4Start => "SOCKS4_START",
+            State::Socks4Resolving => "SOCKS4_RESOLVING",
+            State::Socks4Send => "SOCKS4_SEND",
+            State::Socks4Recv => "SOCKS4_RECV",
+            State::Socks5Start => "SOCKS5_START",
+            State::Req0Send => "SOCKS5_REQ0_SEND",
+            State::Resp0Recv => "SOCKS5_RESP0_RECV",
+            State::GssapiInit => "SOCKS5_GSSAPI_INIT",
+            State::AuthInit => "SOCKS5_AUTH_INIT",
+            State::AuthSend => "SOCKS5_AUTH_SEND",
+            State::AuthRecv => "SOCKS5_AUTH_RECV",
+            State::Req1Init => "SOCKS5_REQ1_INIT",
+            State::Resolving => "SOCKS5_RESOLVING",
+            State::Req1Send => "SOCKS5_REQ1_SEND",
+            State::Resp1Recv => "SOCKS5_RESP1_RECV",
+            State::Success => "SOCKS_SUCCESS",
+            State::Failed => "SOCKS_FAILED",
+        }
+    }
+
+    /// C's number for it, as its pollset line says it.
+    pub(crate) fn number(self) -> u8 {
+        self as u8
+    }
+}
+
+/// What C says along the way: its state's changes, which only its debug
+/// build traces (`socksstate`); the filter's own lines (`CURL_TRC_CF`);
+/// and the GSS-API method's (`infof`).
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum SocksLine<'a> {
+    State(State, State),
+    /// The handshake starts, for this name and port.
+    Connecting(Version, &'a [u8], u16),
+    /// SOCKS5's request names the destination as given.
+    Remotely(&'a [u8], u16),
+    /// SOCKS4's request gives this address.
+    Locally4(Ipv4Addr),
+    /// SOCKS5's request gives this address and port.
+    Locally5(IpAddr, u16),
+    /// The proxy connected to the destination.
+    Granted(Version),
+    Gss(GssLine<'a>),
+}
+
+impl fmt::Display for SocksLine<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let four = |v: &Version| if *v == Version::V4a { "a" } else { "" };
+        match self {
+            SocksLine::State(from, to) => write!(f, "[{}] -> [{}]", from.name(), to.name()),
+            SocksLine::Connecting(v @ (Version::V4 | Version::V4a), name, port) => {
+                write!(f, "SOCKS4{} connecting to {}:{port}", four(v), Text(name))
+            }
+            SocksLine::Connecting(_, name, port) => {
+                write!(f, "SOCKS5: connecting to {}:{port}", Text(name))
+            }
+            SocksLine::Remotely(name, port) => write!(
+                f,
+                "SOCKS5 connect to {}:{port} (remotely resolved)",
+                Text(name)
+            ),
+            SocksLine::Locally4(ip) => {
+                write!(f, "SOCKS4 connect to IPv4 {ip} (locally resolved)")
+            }
+            SocksLine::Locally5(IpAddr::V4(ip), port) => {
+                write!(f, "SOCKS5 connect to {ip}:{port} (locally resolved)")
+            }
+            SocksLine::Locally5(IpAddr::V6(ip), port) => {
+                write!(f, "SOCKS5 connect to [{ip}]:{port} (locally resolved)")
+            }
+            SocksLine::Granted(v @ (Version::V4 | Version::V4a)) => {
+                write!(f, "SOCKS4{} request granted.", four(v))
+            }
+            SocksLine::Granted(_) => f.write_str("SOCKS5 request granted."),
+            SocksLine::Gss(line) => write!(f, "{line}"),
+        }
+    }
+}
+
 /// A handshake under way.
 #[derive(Debug)]
 pub(crate) struct Handshake {
     version: Version,
+    /// Where C's would be.
+    state: State,
     /// What is to be sent, and how much of it went.
     out: Vec<u8>,
     sent: usize,
@@ -312,6 +422,16 @@ impl SocksError {
         })
     }
 
+    /// C fails the handshake with it through `socks_failed`, its state
+    /// said to change to failed; not the GSS-API method's failure nor the
+    /// protection it cannot give, which C returns at once.
+    pub(crate) fn fails_state(&self) -> bool {
+        !matches!(
+            self,
+            SocksError::Gss(_) | SocksError::GssProtection | SocksError::OutOfMemory
+        )
+    }
+
     /// What C says of it, if anything (`failf`); a GSS-API failure's
     /// lines are its own.
     pub(crate) fn said(&self) -> Option<Said<'_>> {
@@ -441,10 +561,8 @@ impl fmt::Display for Text<'_> {
 const MAX_FIELD: usize = 255;
 
 impl Handshake {
-    /// A handshake with a proxy of `version` for `dest`: its first
-    /// request made, SOCKS4's whole (`socks4_connect`), SOCKS5's offer of
-    /// methods (`socks5_req0_init`), GSS-API's among them where `gss`
-    /// builds it in.
+    /// A handshake with a proxy of `version` for `dest`, started.
+    #[cfg(test)]
     pub(crate) fn new(
         version: Version,
         dest: Dest<'_>,
@@ -452,6 +570,19 @@ impl Handshake {
         auth: Socks5Auth,
         gss: Option<GssMethod>,
     ) -> Result<Handshake, SocksError> {
+        let mut handshake = Handshake::made(version, dest, creds, auth, gss)?;
+        handshake.start(&mut |_| {})?;
+        Ok(handshake)
+    }
+
+    /// A handshake with a proxy of `version` for `dest`, not started.
+    pub(crate) fn made(
+        version: Version,
+        dest: Dest<'_>,
+        creds: Option<Creds<'_>>,
+        auth: Socks5Auth,
+        gss: Option<GssMethod>,
+    ) -> Result<Handshake, OutOfMemory> {
         let mut name = Vec::new();
         name.try_extend_from_slice(dest.name)?;
         let creds = match creds {
@@ -472,8 +603,9 @@ impl Handshake {
             }
             None => None,
         };
-        let mut handshake = Handshake {
+        Ok(Handshake {
             version,
+            state: State::Init,
             out: Vec::new(),
             sent: 0,
             awaiting: Awaiting::Done,
@@ -488,12 +620,52 @@ impl Handshake {
             can: gss::Level::None,
             granted: 0,
             framing: gss::Framing::None,
-        };
-        match version {
-            Version::V4 | Version::V4a => handshake.request4()?,
-            Version::V5 | Version::V5Hostname => handshake.offer()?,
+        })
+    }
+
+    /// Make its first request: SOCKS4's whole (`socks4_connect`),
+    /// SOCKS5's offer of methods (`socks5_req0_init`), GSS-API's among
+    /// them where `gss` builds it in.
+    pub(crate) fn start(&mut self, say: &mut dyn FnMut(SocksLine<'_>)) -> Result<(), SocksError> {
+        match self.version {
+            Version::V4 | Version::V4a => self.request4(say),
+            Version::V5 | Version::V5Hostname => self.offer(say),
         }
-        Ok(handshake)
+    }
+
+    /// Where C's handshake would be.
+    pub(crate) fn state(&self) -> State {
+        self.state
+    }
+
+    /// Move to `to`, said if it is another state (`socksstate`).
+    fn go(&mut self, to: State, say: &mut dyn FnMut(SocksLine<'_>)) {
+        if self.state != to {
+            say(SocksLine::State(self.state, to));
+            self.state = to;
+        }
+    }
+
+    /// The request went whole: its reply is awaited (`socks_flush`'s
+    /// `done`). One whose GSS-API protection was granted goes no
+    /// further, which C cannot give.
+    pub(crate) fn flushed(&mut self, say: &mut dyn FnMut(SocksLine<'_>)) {
+        if !self.to_send().is_empty() {
+            return;
+        }
+        let next = match self.state {
+            State::Socks4Send => State::Socks4Recv,
+            State::Req0Send => State::Resp0Recv,
+            State::AuthSend => State::AuthRecv,
+            State::Req1Send if self.granted == 0 => State::Resp1Recv,
+            _ => return,
+        };
+        self.go(next, say);
+    }
+
+    /// It failed with what C fails through `socks_failed`.
+    pub(crate) fn failed(&mut self, say: &mut dyn FnMut(SocksLine<'_>)) {
+        self.go(State::Failed, say);
     }
 
     /// What is to be sent next.
@@ -530,7 +702,7 @@ impl Handshake {
     pub(crate) fn take_saying(
         &mut self,
         input: &[u8],
-        say: &mut dyn FnMut(GssLine<'_>),
+        say: &mut dyn FnMut(SocksLine<'_>),
     ) -> Result<Took, SocksError> {
         assert!(
             self.to_send().is_empty(),
@@ -542,10 +714,10 @@ impl Handshake {
             return Err(SocksError::GssProtection);
         }
         match self.awaiting {
-            Awaiting::Granted4 => fixed(input, |r| self.granted4(r)),
-            Awaiting::Method => fixed(input, |r| self.method(r)),
-            Awaiting::Authenticated => fixed(input, |r| self.authenticated_reply(r)),
-            Awaiting::Connected => self.connected(input),
+            Awaiting::Granted4 => fixed(input, |r| self.granted4(r, say)),
+            Awaiting::Method => fixed(input, |r| self.method(r, say)),
+            Awaiting::Authenticated => fixed(input, |r| self.authenticated_reply(r, say)),
+            Awaiting::Connected => self.connected(input, say),
             Awaiting::GssToken => self.gss_token(input, say),
             Awaiting::GssLevel => self.gss_level(input, say),
             Awaiting::GssStart => unreachable!("the context is made first"),
@@ -564,18 +736,23 @@ impl Handshake {
 
     /// SOCKS4's request, the destination's address or, for SOCKS4a, the
     /// invalid one and its name after the user.
-    fn request4(&mut self) -> Result<(), SocksError> {
+    fn request4(&mut self, say: &mut dyn FnMut(SocksLine<'_>)) -> Result<(), SocksError> {
+        self.go(State::Socks4Start, say);
+        say(SocksLine::Connecting(self.version, &self.name, self.port));
         let [hi, lo] = self.port.to_be_bytes();
         let head = [4, 1, hi, lo];
-        let user = self.creds.as_ref().map_or(&[][..], |c| &c.user[..]);
         let addr = if self.version == Version::V4a {
             if self.name.len() + 1 > MAX_FIELD {
                 return Err(SocksError::LongHostname4);
             }
             [0, 0, 0, 1]
         } else {
+            self.go(State::Socks4Resolving, say);
             match self.resolved {
-                Resolved::Address(IpAddr::V4(v4)) => v4.octets(),
+                Resolved::Address(IpAddr::V4(v4)) => {
+                    say(SocksLine::Locally4(v4));
+                    v4.octets()
+                }
                 Resolved::Failed => {
                     return Err(SocksError::Unresolved(take(&mut self.name), self.port));
                 }
@@ -584,6 +761,7 @@ impl Handshake {
                 }
             }
         };
+        let user = self.creds.as_ref().map_or(&[][..], |c| &c.user[..]);
         if user.len() > MAX_FIELD {
             return Err(SocksError::LongUser4);
         }
@@ -598,11 +776,16 @@ impl Handshake {
         self.out = out;
         self.sent = 0;
         self.awaiting = Awaiting::Granted4;
+        self.go(State::Socks4Send, say);
         Ok(())
     }
 
     /// SOCKS4's 8 bytes: granted, or why not (`socks4_check_resp`).
-    fn granted4(&mut self, r: &[u8; 8]) -> Result<(), SocksError> {
+    fn granted4(
+        &mut self,
+        r: &[u8; 8],
+        say: &mut dyn FnMut(SocksLine<'_>),
+    ) -> Result<(), SocksError> {
         if r[0] != 0 {
             return Err(SocksError::BadVersion4);
         }
@@ -613,13 +796,17 @@ impl Handshake {
                 ip: [r[4], r[5], r[6], r[7]],
             });
         }
+        say(SocksLine::Granted(self.version));
+        self.go(State::Success, say);
         self.awaiting = Awaiting::Done;
         Ok(())
     }
 
     /// SOCKS5's offer of methods: none unless only authenticating is
     /// allowed, and the user and password if there are any.
-    fn offer(&mut self) -> Result<(), SocksError> {
+    fn offer(&mut self, say: &mut dyn FnMut(SocksLine<'_>)) -> Result<(), SocksError> {
+        self.go(State::Socks5Start, say);
+        say(SocksLine::Connecting(self.version, &self.name, self.port));
         if self.version == Version::V5Hostname && self.name.len() > MAX_FIELD {
             return Err(SocksError::LongHostname5);
         }
@@ -643,29 +830,37 @@ impl Handshake {
         let count = [5, n as u8];
         self.queue(&[&count, &methods[..n]])?;
         self.awaiting = Awaiting::Method;
+        self.go(State::Req0Send, say);
         Ok(())
     }
 
     /// SOCKS5's pick of method (`socks5_check_resp0`).
-    fn method(&mut self, r: &[u8; 2]) -> Result<(), SocksError> {
+    fn method(
+        &mut self,
+        r: &[u8; 2],
+        say: &mut dyn FnMut(SocksLine<'_>),
+    ) -> Result<(), SocksError> {
         if r[0] != 5 {
             return Err(SocksError::BadVersion5Method);
         }
         match r[1] {
             0 if self.auth.only => return Err(SocksError::NoAuthSelected),
-            0 => self.request5()?,
+            0 => self.request5(say)?,
             1 if self.auth.gssapi && self.gss.is_some() => {
                 self.authenticated = true;
+                self.go(State::GssapiInit, say);
                 self.awaiting = Awaiting::GssStart;
             }
             1 if self.auth.gssapi => {
                 self.authenticated = true;
+                self.go(State::GssapiInit, say);
                 return Err(SocksError::GssapiNotSupported);
             }
             1 => return Err(SocksError::GssapiNotEnabled),
             2 if self.auth.basic => {
                 self.authenticated = true;
-                self.login()?;
+                self.go(State::AuthInit, say);
+                self.login(say)?;
             }
             2 => return Err(SocksError::BasicNotEnabled),
             255 => return Err(SocksError::NoneAcceptable),
@@ -676,7 +871,7 @@ impl Handshake {
 
     /// SOCKS5's user and password, each empty for none
     /// (`socks5_auth_init`).
-    fn login(&mut self) -> Result<(), SocksError> {
+    fn login(&mut self, say: &mut dyn FnMut(SocksLine<'_>)) -> Result<(), SocksError> {
         let (user, password) = match &self.creds {
             Some(c) => (&c.user[..], &c.password[..]),
             None => (&[][..], &[][..]),
@@ -699,23 +894,32 @@ impl Handshake {
         self.out = out;
         self.sent = 0;
         self.awaiting = Awaiting::Authenticated;
+        self.go(State::AuthSend, say);
         Ok(())
     }
 
     /// SOCKS5's answer to the user and password
     /// (`socks5_check_auth_resp`).
-    fn authenticated_reply(&mut self, r: &[u8; 2]) -> Result<(), SocksError> {
+    fn authenticated_reply(
+        &mut self,
+        r: &[u8; 2],
+        say: &mut dyn FnMut(SocksLine<'_>),
+    ) -> Result<(), SocksError> {
         if r[1] != 0 {
             return Err(SocksError::UserRejected(r[0], r[1]));
         }
-        self.request5()?;
+        self.request5(say)?;
         Ok(())
     }
 
     /// SOCKS5's request: the address resolved here, or the name as the
     /// proxy is to resolve it, an address if it is one
     /// (`socks5_req1_init`, `socks5_resolving`).
-    fn request5(&mut self) -> Result<(), SocksError> {
+    fn request5(&mut self, say: &mut dyn FnMut(SocksLine<'_>)) -> Result<(), SocksError> {
+        self.go(State::Req1Init, say);
+        if self.resolved != Resolved::Remote {
+            self.go(State::Resolving, say);
+        }
         let [hi, lo] = self.port.to_be_bytes();
         let (v4, v6);
         let (kind, addr): (u8, &[u8]) = match self.resolved {
@@ -747,6 +951,10 @@ impl Handshake {
                 return Err(SocksError::Unresolved(take(&mut self.name), self.port));
             }
         };
+        match self.resolved {
+            Resolved::Address(ip) => say(SocksLine::Locally5(ip, self.port)),
+            _ => say(SocksLine::Remotely(&self.name, self.port)),
+        }
         let mut out = Vec::new();
         out.try_extend_from_slice(&[5, 1, 0, kind])?;
         if kind == 3 {
@@ -759,13 +967,18 @@ impl Handshake {
         self.sent = 0;
         self.framing = gss::Framing::None;
         self.awaiting = Awaiting::Connected;
+        self.go(State::Req1Send, say);
         Ok(())
     }
 
     /// SOCKS5's answer to the request, once all of it is there
     /// (`socks5_recv_resp1`): its first 8 bytes checked, then its length
     /// read from its address type.
-    fn connected(&mut self, input: &[u8]) -> Result<Took, SocksError> {
+    fn connected(
+        &mut self,
+        input: &[u8],
+        say: &mut dyn FnMut(SocksLine<'_>),
+    ) -> Result<Took, SocksError> {
         let r = match head::<8>(input) {
             Ok(r) => r,
             Err(need) => return Ok(need),
@@ -780,6 +993,8 @@ impl Handshake {
         if input.len() < len {
             return Ok(Took::Need(len));
         }
+        say(SocksLine::Granted(self.version));
+        self.go(State::Success, say);
         self.awaiting = Awaiting::Done;
         Ok(Took::Read(len))
     }

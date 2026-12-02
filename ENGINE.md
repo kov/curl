@@ -599,9 +599,10 @@ part of the chain. A socket whose
 connect fails at once traces its opening, `Immediate connect fail`, its close and the failure,
 as C does. The health check's `is_alive` lines are the multi's internal trace's, as C makes
 that check on its internal handle. Not traced: the receive
-C tries before its first poll in PERFORMING, which the engine does not make; a tunnel's and
-SOCKS handshake's reads and writes, as C reads a proxy's answer to `CONNECT` a byte at a time
-from the socket, where the engine reads what is there.
+C tries before its first poll in PERFORMING, which the engine does not make; a tunnel's reads
+and writes, as C reads a proxy's answer to `CONNECT` a byte at a time from the socket, where
+the engine reads what is there. A SOCKS handshake's are traced, each read asking for what the
+reply still needs, as C's `socks_recv` does.
 
 `SETUP` traces cf-setup.c's lines as the transfer's step meets the points C passes: `happy
 eyeballing to origin|proxy H:P` as the race starts, `added SOCKS filter to H:P`, `added HTTP proxy tunnel filter` and `added HAPROXY filter` as each
@@ -613,9 +614,11 @@ setup filters as well, go with them in the chain's order (`Chain::going`). No fi
 was added to a chain, as C's do not since 123c11cbac.
 `HTTP-PROXY` says `CONNECT` (`CONNECT-UDP`) under each `[SETUP] connect` line while the tunnel
 is to be made, and `installing subfilter for HTTP/x` once the proxy's ALPN, or its type, names
-the tunnel's protocol (`http_proxy_cf_connect`). Not traced: the `SOCKS` and `H1-PROXY`
-components' own lines: SOCKS's state changes, which name C's machine's states and source lines
-where the engine's sans-IO handshake has states of its own, and its `adjust pollset in (N)`;
+the tunnel's protocol (`http_proxy_cf_connect`). `SOCKS` traces C's filter's lines from the
+sans-IO handshake, which keeps C's state (`conn::socks::State`, numbered as `socks_state_t`):
+each change of state, as only C's debug build does (the `debug-hooks` feature, without its
+source line), the destination it connects to and how it is resolved, the grant, and, in place
+of the socket's pollset line, `adjust pollset in|out (N)` while it runs. Not traced:
 H1-PROXY's `connect`, `CONNECT send`/`receive`/`response`, `new tunnel state` and its header
 lines, `CONNECT response chunked` and `close-delimited` among them, which follow C's
 byte-at-a-time read of the answer.

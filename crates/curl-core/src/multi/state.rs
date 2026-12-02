@@ -1423,6 +1423,10 @@ pub(crate) struct SetupTrace {
     /// Whether the leading setup's sockets are connected, a handshake
     /// under way over the one dialed.
     dialed: bool,
+    /// A SOCKS handshake under way over it: C's state's number, and what
+    /// it waits for. C's SOCKS filter, above the connection's socket,
+    /// says the pollset in its place (`socks_cf_adjust_pollset`).
+    socks: Option<(u8, Events)>,
     /// What their filter traces as.
     component: Component,
     /// The leading setup's happy eyeballs filter is not connected yet:
@@ -1469,6 +1473,10 @@ impl Run {
                     c.lead().map(ConnectMachine::reached),
                     Some(SetupPoint::Dialed(..))
                 ) || c.lead().is_some_and(|m| m.dial() == Dial::Quic),
+                socks: match c.lead_handshake() {
+                    Some(connecting::Handshake::Socks(socks)) => Some(socks.says()),
+                    _ => None,
+                },
                 component: c.socket_component(),
                 eyeballs: matches!(
                     c.lead().map(ConnectMachine::reached),
@@ -1660,6 +1668,7 @@ impl<T: Iterator<Item = (Instant, TimerKind)> + Clone> PollsetTrace<T> {
         }
         if let Some(SetupTrace {
             dialed,
+            socks,
             component,
             eyeballs: racing,
             https,
@@ -1668,7 +1677,15 @@ impl<T: Iterator<Item = (Instant, TimerKind)> + Clone> PollsetTrace<T> {
         {
             for &(key, _) in wants.iter().filter(|(k, _)| own(*k)) {
                 let fd = key.get();
-                if dialed {
+                if let (true, Some((state, events))) = (dialed, socks) {
+                    let way = if events.contains(Events::OUT) {
+                        "out"
+                    } else {
+                        "in"
+                    };
+                    let line = format_args!("adjust pollset {way} ({state})");
+                    trace::of(cx, Component::Socks, line);
+                } else if dialed {
                     let line = format_args!("adjust_pollset, sub-chain, POLLIN fd={fd}");
                     trace::of(cx, component, line);
                 } else {

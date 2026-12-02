@@ -231,7 +231,58 @@ fn a_proxy_closing_is_said_of_the_message_awaited() {
     );
 }
 
-/// A send that fails mid-message is said of that message.
+/// While GSS-API's messages wait on the proxy, the SOCKS filter says the
+/// pollset in C's GSS-API state, 8, which C never says: it blocks through
+/// them (DIVERGENCE.md, "Waits C makes blocking"). The state's changes
+/// into and out of it are C's.
+#[test]
+fn a_gss_api_wait_is_said_in_its_state() {
+    let (gss, libraries) = scripted();
+    gss.then_token(b"first")
+        .then(Answer::Stepped(complete(true, true), b"last".to_vec()))
+        .then(Answer::Initiator(Ok(b"alice@EXAMPLE.TEST".to_vec())))
+        .then(Answer::Wrapped(Ok(b"W2".to_vec())))
+        .then(Answer::Unwrapped(Ok(b"\x00".to_vec())));
+    let replies: [&[u8]; 5] = [
+        b"\x05\x01",
+        b"\x01\x01\x00\x02AB",
+        b"\x01\x02\x00\x02U0",
+        b"\x05\x00\x00\x01\x7f\x00\x00\x01\x00\x50",
+        OK,
+    ];
+    let talk = Conversation::replies(&replies, false)
+        .per_send()
+        .late_replies();
+    let mut m = serving(Peer::Accepts, &[&talk]);
+    let mut e = Easy::new();
+    e.set_libraries(libraries);
+    let components = crate::components::Components::new().unwrap();
+    components.configure(b"socks");
+    e.set_components(Some(components));
+    let ran = get_with(&mut m, e, "/", talk, |o| {
+        through_socks(o, "socks5h", b"http://origin.example/a");
+    });
+    assert_eq!(ran.result, Ok(()));
+    let said: Vec<String> = ran
+        .seen
+        .text()
+        .into_iter()
+        .map(|l| l.trim_end().to_owned())
+        .filter(|l| l.starts_with("[SOCKS] "))
+        .collect();
+    let at = |line: &str| said.iter().position(|l| l == line);
+    let waits = at("[SOCKS] adjust pollset in (8)");
+    assert!(waits.is_some(), "{said:#?}");
+    if cfg!(feature = "debug-hooks") {
+        let into = at("[SOCKS] [SOCKS5_RESP0_RECV] -> [SOCKS5_GSSAPI_INIT]");
+        let out = at("[SOCKS] [SOCKS5_GSSAPI_INIT] -> [SOCKS5_REQ1_INIT]");
+        assert!(into.is_some() && into < waits && waits < out, "{said:#?}");
+    }
+}
+
+/// A send that fails mid-message is said of that message, after the
+/// socket's own failure, which C's socket filter below the method says
+/// first (`cf_socket_send`) and the transfer keeps.
 #[test]
 fn a_failed_send_is_said_of_its_message() {
     let (gss, libraries) = scripted();
@@ -245,10 +296,14 @@ fn a_failed_send_is_said_of_its_message() {
     let ran = get_with(&mut m, e, "/", talk.clone(), |o| {
         through_socks(o, "socks5h", b"http://origin.example/a");
     });
-    assert_eq!(
-        ran.easy.report().failure(),
-        Some(&b"Failed to send GSS-API authentication request."[..])
-    );
+    let failure = ran.easy.report().failure().unwrap();
+    assert!(failure.starts_with(b"Send failure: "), "{failure:?}");
+    let text = ran.seen.text();
+    let socket = text.iter().position(|l| l.starts_with("Send failure: "));
+    let message = text
+        .iter()
+        .position(|l| l == "Failed to send GSS-API authentication request.\n");
+    assert!(socket.is_some() && socket < message, "{text:#?}");
     assert_eq!(ran.easy.report().proxy_error(), Some(ProxyError::Gssapi));
 }
 

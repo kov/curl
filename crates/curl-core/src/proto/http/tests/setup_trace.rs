@@ -242,6 +242,114 @@ fn a_socks_proxy_s_setup_is_traced_as_c() {
     assert_eq!(setup_lines(&ran), want);
 }
 
+/// The SOCKS filter's lines while its handshake runs, and those of the
+/// socket below it it sends and reads over, up to the connection opened
+/// or failed. C's state lines are its debug build's alone.
+fn socks_lines(ran: &Ran) -> Vec<String> {
+    ran.seen
+        .text()
+        .into_iter()
+        .map(|l| l.trim_end().to_owned())
+        .take_while(|l| {
+            !l.starts_with("Opened SOCKS connection") && !l.contains("failed to connect")
+        })
+        .filter(|l| {
+            l.starts_with("[SOCKS] ")
+                || l.starts_with("[TCP] send(")
+                || l.starts_with("[TCP] recv(")
+        })
+        .collect()
+}
+
+/// `lines`, without C's state lines in a build that is not its debug
+/// build's.
+fn socks_expected(lines: &str) -> Vec<String> {
+    expect(lines)
+        .into_iter()
+        .filter(|l| cfg!(feature = "debug-hooks") || !l.contains("] -> ["))
+        .collect()
+}
+
+/// A SOCKS5 proxy that logs the user in, given the name: each state the
+/// handshake goes through, its sends and reads of what each reply still
+/// needs, and what it waits for while the proxy is late, as the C build
+/// traces them against such a proxy (`socksstate`, `socks_recv`,
+/// `socks_cf_adjust_pollset`).
+#[test]
+fn a_socks5_handshake_s_states_and_reads_are_traced_as_c() {
+    let replies: [&[u8]; 4] = [b"\x05\x02", b"\x01\x00", SOCKS5_GRANTED, OK];
+    let talk = Conversation::replies(&replies, false)
+        .per_send()
+        .late_replies();
+    let mut m = serving(Peer::Accepts, &[&talk]);
+    let ran = get_with(&mut m, tracing_setup(), "/", talk, |o| {
+        through_socks(o, "socks5h", b"http://origin.example/a");
+        o.proxy.make_mut().unwrap().user = Some(b"u".to_vec());
+        o.proxy.make_mut().unwrap().password = Some(b"p".to_vec());
+    });
+    assert_eq!(ran.result, Ok(()));
+    let want = socks_expected(
+        "[SOCKS] [SOCKS_INIT] -> [SOCKS5_START]
+        [SOCKS] SOCKS5: connecting to origin.example:80
+        [SOCKS] [SOCKS5_START] -> [SOCKS5_REQ0_SEND]
+        [TCP] send(len=4) -> 0, 4
+        [SOCKS] [SOCKS5_REQ0_SEND] -> [SOCKS5_RESP0_RECV]
+        [TCP] recv(len=2) -> 81, 0
+        [SOCKS] adjust pollset in (7)
+        [TCP] recv(len=2) -> 0, 2
+        [SOCKS] [SOCKS5_RESP0_RECV] -> [SOCKS5_AUTH_INIT]
+        [SOCKS] [SOCKS5_AUTH_INIT] -> [SOCKS5_AUTH_SEND]
+        [TCP] send(len=5) -> 0, 5
+        [SOCKS] [SOCKS5_AUTH_SEND] -> [SOCKS5_AUTH_RECV]
+        [TCP] recv(len=2) -> 81, 0
+        [SOCKS] adjust pollset in (11)
+        [TCP] recv(len=2) -> 0, 2
+        [SOCKS] [SOCKS5_AUTH_RECV] -> [SOCKS5_REQ1_INIT]
+        [SOCKS] SOCKS5 connect to origin.example:80 (remotely resolved)
+        [SOCKS] [SOCKS5_REQ1_INIT] -> [SOCKS5_REQ1_SEND]
+        [TCP] send(len=21) -> 0, 21
+        [SOCKS] [SOCKS5_REQ1_SEND] -> [SOCKS5_RESP1_RECV]
+        [TCP] recv(len=8) -> 81, 0
+        [SOCKS] adjust pollset in (15)
+        [TCP] recv(len=8) -> 0, 8
+        [TCP] recv(len=2) -> 0, 2
+        [SOCKS] SOCKS5 request granted.
+        [SOCKS] [SOCKS5_RESP1_RECV] -> [SOCKS_SUCCESS]",
+    );
+    assert_eq!(socks_lines(&ran), want);
+}
+
+/// A SOCKS4 proxy that refuses: the address resolved here said, the
+/// refusal, then the state failed, as the C build traces them
+/// (`socks4_check_resp`, `socks_failed`).
+#[test]
+fn a_socks4_refusal_is_traced_as_c() {
+    let refused: &[u8] = b"\x00\x5b\x00\x00\x00\x00\x00\x00";
+    let talk = Conversation::replies(&[refused], false)
+        .per_send()
+        .late_replies();
+    let mut m = serving(Peer::Accepts, &[&talk]);
+    let ran = get_with(&mut m, tracing_setup(), "/", talk, |o| {
+        through_socks(o, "socks4", b"http://localhost:8990/a");
+    });
+    assert_eq!(ran.result, Err(ErrorKind::Proxy));
+    let want = socks_expected(
+        "[SOCKS] [SOCKS_INIT] -> [SOCKS4_START]
+        [SOCKS] SOCKS4 connecting to localhost:8990
+        [SOCKS] [SOCKS4_START] -> [SOCKS4_RESOLVING]
+        [SOCKS] SOCKS4 connect to IPv4 127.0.0.1 (locally resolved)
+        [SOCKS] [SOCKS4_RESOLVING] -> [SOCKS4_SEND]
+        [TCP] send(len=9) -> 0, 9
+        [SOCKS] [SOCKS4_SEND] -> [SOCKS4_RECV]
+        [TCP] recv(len=8) -> 81, 0
+        [SOCKS] adjust pollset in (4)
+        [TCP] recv(len=8) -> 0, 8
+        [SOCKS] cannot complete SOCKS4 connection to 0.0.0.0:0. (91), request rejected or failed.
+        [SOCKS] [SOCKS4_RECV] -> [SOCKS_FAILED]",
+    );
+    assert_eq!(socks_lines(&ran), want);
+}
+
 /// A SOCKS pre-proxy given an address, in front of an HTTP proxy that
 /// tunnels: C adds a DNS filter for the address, and the tunnel's filters
 /// go above the SOCKS one.

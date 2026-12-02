@@ -359,7 +359,7 @@ struct Framer<'a> {
     out: &'a mut Vec<u8>,
     /// The token does not fit its 16-bit length.
     too_long: bool,
-    say: &'a mut dyn FnMut(GssLine<'_>),
+    say: &'a mut dyn FnMut(super::SocksLine<'_>),
 }
 
 impl StepSink for Framer<'_> {
@@ -381,7 +381,9 @@ impl StepSink for Framer<'_> {
         match note {
             // SPNEGO's alone.
             GssNote::SetNegMechs(_) => {}
-            GssNote::NoDelegationPolicy => (self.say)(GssLine::NoDelegationPolicy),
+            GssNote::NoDelegationPolicy => {
+                (self.say)(super::SocksLine::Gss(GssLine::NoDelegationPolicy))
+            }
         }
     }
 }
@@ -398,7 +400,7 @@ impl Handshake {
     pub(crate) fn start_gss(
         &mut self,
         proxy: &[u8],
-        say: &mut dyn FnMut(GssLine<'_>),
+        say: &mut dyn FnMut(super::SocksLine<'_>),
     ) -> Result<(), SocksError> {
         let method = self.gss.expect("GSS-API is built in when picked");
         let service = match &self.creds {
@@ -452,7 +454,7 @@ impl Handshake {
     fn gss_step(
         &mut self,
         input: Option<&[u8]>,
-        say: &mut dyn FnMut(GssLine<'_>),
+        say: &mut dyn FnMut(super::SocksLine<'_>),
     ) -> Result<(), SocksError> {
         self.out.clear();
         self.sent = 0;
@@ -507,7 +509,7 @@ impl Handshake {
     pub(super) fn gss_token(
         &mut self,
         input: &[u8],
-        say: &mut dyn FnMut(GssLine<'_>),
+        say: &mut dyn FnMut(super::SocksLine<'_>),
     ) -> Result<Took, SocksError> {
         let r = match head::<4>(input) {
             Ok(r) => r,
@@ -532,11 +534,11 @@ impl Handshake {
 
     /// Who the context says it authenticated (`socks5_gss_auth_verify`).
     /// SSPI's, the credentials' user.
-    fn verify(&mut self, say: &mut dyn FnMut(GssLine<'_>)) -> Result<(), SocksError> {
+    fn verify(&mut self, say: &mut dyn FnMut(super::SocksLine<'_>)) -> Result<(), SocksError> {
         match self.context.as_mut().expect("a context is made") {
             MethodContext::Gss(context) => context
                 .initiator(&mut |user| {
-                    say(GssLine::Authenticated(user));
+                    say(super::SocksLine::Gss(GssLine::Authenticated(user)));
                     Ok(())
                 })
                 .map_err(|f| GssError::of(f, Failed::Username).into()),
@@ -545,7 +547,7 @@ impl Handshake {
                 context.user_name(&mut user).map_err(|f| {
                     GssError::of_sspi(f, SspiCall::QueryCredentialsAttributes, Failed::Username)
                 })?;
-                say(GssLine::Authenticated(&user));
+                say(super::SocksLine::Gss(GssLine::Authenticated(&user)));
                 Ok(())
             }
         }
@@ -553,9 +555,9 @@ impl Handshake {
 
     /// The protection level asked for, after what is to be sent: wrapped
     /// by the context, or alone in NEC's way (`socks5_gss_negotiate_enc`).
-    fn ask_level(&mut self, say: &mut dyn FnMut(GssLine<'_>)) -> Result<(), SocksError> {
+    fn ask_level(&mut self, say: &mut dyn FnMut(super::SocksLine<'_>)) -> Result<(), SocksError> {
         let level = self.can;
-        say(GssLine::Supports(level));
+        say(super::SocksLine::Gss(GssLine::Supports(level)));
         let method = self.gss.expect("GSS-API is built in when picked");
         if method.nec {
             self.out
@@ -601,7 +603,7 @@ impl Handshake {
     pub(super) fn gss_level(
         &mut self,
         input: &[u8],
-        say: &mut dyn FnMut(GssLine<'_>),
+        say: &mut dyn FnMut(super::SocksLine<'_>),
     ) -> Result<Took, SocksError> {
         let r = match head::<4>(input) {
             Ok(r) => r,
@@ -652,15 +654,15 @@ impl Handshake {
                 }
             }
         };
-        say(match method.library {
+        say(super::SocksLine::Gss(match method.library {
             Security::Gss(_) => GssLine::Granted(granted),
             Security::Sspi(_) => GssLine::GrantedNotUsed(granted),
-        });
+        }));
         self.granted = granted;
         if granted == 0 {
             self.context = None;
         }
-        self.request5()?;
+        self.request5(say)?;
         Ok(Took::Read(len))
     }
 

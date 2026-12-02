@@ -13,9 +13,9 @@ witness: curl-core proto::ssh::tests::the_socket_is_handed_over_past_a_tunnel
 file: crates/curl-core/src/multi/state/socks.rs
 witness: curl-core proto::ssh::tests::the_socket_is_handed_over_past_a_socks_grant
 --- old
-            need.saturating_sub(received).max(1)
+        let size = need.saturating_sub(received).max(1);
 --- new
-            need.saturating_sub(received).max(READ_SIZE)
+        let size = need.saturating_sub(received).max(512);
 
 === the socket is handed over with received bytes unread
 file: crates/curl-core/src/conn/stream.rs

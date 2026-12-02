@@ -53,6 +53,19 @@ pub(crate) fn debug_info<H: Host>(cx: &mut StepCx<'_, H>, args: fmt::Arguments<'
     }
 }
 
+/// A line of `component`'s only C's debug build traces (`CURL_TRC_CF`
+/// under `DEBUGBUILD`): `of` in the debug-hooks build, nothing in any
+/// other.
+pub(crate) fn debug_of<H: Host>(
+    cx: &mut StepCx<'_, H>,
+    component: Component,
+    args: fmt::Arguments<'_>,
+) {
+    if cfg!(feature = "debug-hooks") {
+        of(cx, component, args);
+    }
+}
+
 /// What a send of `len` bytes, the last of the body if `eos`, came to,
 /// as C's debug build says it before an AGAIN is taken for nothing sent
 /// (`Curl_xfer_try_send`, upstream eda23d0405): `n` sent, or the failure;

@@ -113,10 +113,14 @@ fn offered(library: &'static Scripted, nec: bool) -> Handshake {
 /// The lines said while `f` runs on `h`.
 fn saying<T>(
     h: &mut Handshake,
-    f: impl FnOnce(&mut Handshake, &mut dyn FnMut(GssLine<'_>)) -> T,
+    f: impl FnOnce(&mut Handshake, &mut dyn FnMut(SocksLine<'_>)) -> T,
 ) -> (T, Vec<String>) {
     let mut lines = Vec::new();
-    let got = f(h, &mut |line| lines.push(line.to_string()));
+    let got = f(h, &mut |line| {
+        if let SocksLine::Gss(line) = line {
+            lines.push(line.to_string());
+        }
+    });
     (got, lines)
 }
 

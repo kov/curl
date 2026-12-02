@@ -6,10 +6,11 @@
 use curl_alloc::try_box;
 
 use super::{Failure, Handshake, Ip, Lent, SetupMut, StepCx, Wake, report_resolved};
+use crate::components::Component;
 use crate::conn::io::{Events, Recv, Sent};
 use crate::conn::socks::{
-    Creds, Dest, Failed, GssError, GssLine, GssMethod, Handshake as Exchange, Resolved, SocksError,
-    Status, Took, Version,
+    Creds, Dest, Failed, GssError, GssMethod, Handshake as Exchange, Resolved, SocksError,
+    SocksLine, Status, Took, Version,
 };
 use crate::conn::{Handshook, RecvFailed, SocksTarget};
 use crate::error::ErrorKind;
@@ -18,9 +19,6 @@ use crate::libraries::Security;
 use crate::multi::Host;
 use crate::options::Socks5Auth;
 use crate::trace;
-
-/// The most one read takes.
-const READ_SIZE: usize = 512;
 
 /// A SOCKS handshake under way.
 #[derive(Debug)]
@@ -34,6 +32,12 @@ impl Socks {
         } else {
             Events::OUT
         }
+    }
+
+    /// C's state's number, and what it waits for, as C's filter says
+    /// them in the pollset.
+    pub(crate) fn says(&self) -> (u8, Events) {
+        (self.0.state().number(), self.interest())
     }
 }
 
@@ -150,7 +154,11 @@ fn start<H: Host>(
         nec: setup.is_some_and(|s| s.nec),
         delegation: lent.route.proxy_delegation(),
     });
-    let exchange = Exchange::new(version, dest, creds, auth, gss).map_err(|e| refused(cx, &e))?;
+    let mut exchange =
+        Exchange::made(version, dest, creds, auth, gss).map_err(|_| ErrorKind::OutOfMemory)?;
+    if let Err(e) = exchange.start(&mut |line| say(cx, line)) {
+        return Err(refused_in(cx, &mut exchange, &e));
+    }
     try_box(Handshake::Socks(Socks(exchange))).map_err(|_| ErrorKind::OutOfMemory)
 }
 
@@ -174,20 +182,28 @@ fn run<H: Host>(
     lent: &mut Lent<'_>,
     cx: &mut StepCx<'_, H>,
 ) -> Result<bool, ErrorKind> {
+    // The socket's sends and receives, traced as C's socket filter below
+    // the SOCKS filter traces them.
+    let traced = Some(s.machine.dialing().socket_component());
     loop {
         let h = socks(&mut s.handshake);
         let dialed = s.machine.dialed().stream();
         if !h.to_send().is_empty() {
-            match dialed.send(cx, h.to_send(), None) {
-                Ok(Sent::Bytes(n)) => h.sent(n.get()),
+            match dialed.send(cx, h.to_send(), traced) {
+                Ok(Sent::Bytes(n)) => {
+                    h.sent(n.get());
+                    h.flushed(&mut |line| say(cx, line));
+                }
                 Ok(Sent::WouldBlock) => return Ok(false),
                 Err(_) if let Some(e) = h.gss_send_failed() => return Err(refused(cx, &e)),
                 Err(_) => {
-                    return Err(failed(
+                    let kind = failed(
                         cx,
                         crate::conn::ProxyError::SendConnect,
                         format_args!("Failed to send SOCKS request: {}", ErrorKind::SendError),
-                    ));
+                    );
+                    h.failed(&mut |line| say(cx, line));
+                    return Err(kind);
                 }
             }
             continue;
@@ -207,37 +223,37 @@ fn run<H: Host>(
                 continue;
             }
             Ok(Took::Need(need)) => need,
-            Err(e) => return Err(refused(cx, &e)),
+            Err(e) => return Err(refused_in(cx, h, &e)),
         };
         let received = dialed.received().len();
-        // For a scheme whose library is handed the socket, no further than
-        // the answer needs, as C reads it: what follows is the server's,
-        // for the library to read past any buffer of ours.
-        let size = if lent.route.target().scheme().hands_socket_over() {
-            need.saturating_sub(received).max(1)
-        } else {
-            READ_SIZE
-        };
-        match dialed.recv(cx, size, None) {
+        // No further than the answer needs, as C reads it (`socks_recv`):
+        // what follows is the server's, for a library handed the socket
+        // to read past any buffer of ours.
+        let size = need.saturating_sub(received).max(1);
+        match dialed.recv(cx, size, traced) {
             Ok(Recv::Data(_)) => {}
             Ok(Recv::WouldBlock) => return Ok(false),
             Ok(Recv::Eof) | Err(RecvFailed::Os(_)) if let Some(e) = h.gss_recv_failed(received) => {
                 return Err(refused(cx, &e));
             }
             Ok(Recv::Eof) => {
-                return Err(failed(
+                let kind = failed(
                     cx,
                     crate::conn::ProxyError::RecvConnect,
                     format_args!("Failed to receive SOCKS response, proxy closed connection"),
-                ));
+                );
+                h.failed(&mut |line| say(cx, line));
+                return Err(kind);
             }
             Err(RecvFailed::OutOfMemory) => return Err(ErrorKind::OutOfMemory),
             Err(RecvFailed::Os(_)) => {
-                return Err(failed(
+                let kind = failed(
                     cx,
                     crate::conn::ProxyError::RecvConnect,
                     format_args!("Failed to receive SOCKS response: {}", ErrorKind::RecvError),
-                ));
+                );
+                h.failed(&mut |line| say(cx, line));
+                return Err(kind);
             }
         }
     }
@@ -301,9 +317,25 @@ fn failed<H: Host>(
     trace::fail(cx, ErrorKind::Proxy, said)
 }
 
-/// A line of the GSS-API method's, traced.
-fn say<H: Host>(cx: &mut StepCx<'_, H>, line: GssLine<'_>) {
-    trace::info(cx, format_args!("{line}"));
+/// A line of C's, traced: the GSS-API method's as information, the
+/// state's changes as only C's debug build traces them, the rest as the
+/// SOCKS filter's.
+fn say<H: Host>(cx: &mut StepCx<'_, H>, line: SocksLine<'_>) {
+    match line {
+        SocksLine::Gss(_) => trace::info(cx, format_args!("{line}")),
+        SocksLine::State(..) => trace::debug_of(cx, Component::Socks, format_args!("{line}")),
+        _ => trace::of(cx, Component::Socks, format_args!("{line}")),
+    }
+}
+
+/// A handshake refused, said as C says it, then its state said to fail
+/// where C fails it through `socks_failed`.
+fn refused_in<H: Host>(cx: &mut StepCx<'_, H>, h: &mut Exchange, e: &SocksError) -> ErrorKind {
+    let kind = refused(cx, e);
+    if e.fails_state() {
+        h.failed(&mut |line| say(cx, line));
+    }
+    kind
 }
 
 /// A handshake refused, said as C says it.

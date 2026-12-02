@@ -1,0 +1,71 @@
+=== a SOCKS request sent whole leaves C's state at its sending
+file: crates/curl-core/src/multi/state/socks.rs
+witness: curl-core proto::http::tests::setup_trace::a_socks5_handshake_s_states_and_reads_are_traced_as_c
+features: test-util debug-hooks
+--- old
+                    h.flushed(&mut |line| say(cx, line));
+--- new
+                    // The request's end unsaid.
+
+=== a SOCKS reply is read more than it still needs at a time
+file: crates/curl-core/src/multi/state/socks.rs
+witness: curl-core proto::http::tests::setup_trace::a_socks5_handshake_s_states_and_reads_are_traced_as_c
+features: test-util debug-hooks
+--- old
+        let size = need.saturating_sub(received).max(1);
+--- new
+        let size = need.max(512);
+
+=== a SOCKS handshake's sends and reads are not traced as the socket's
+file: crates/curl-core/src/multi/state/socks.rs
+witness: curl-core proto::http::tests::setup_trace::a_socks5_handshake_s_states_and_reads_are_traced_as_c
+features: test-util debug-hooks
+--- old
+    let traced = Some(s.machine.dialing().socket_component());
+--- new
+    let traced = None;
+
+=== a SOCKS handshake's wait is said as the socket's, not the SOCKS filter's
+file: crates/curl-core/src/multi/state.rs
+witness: curl-core proto::http::tests::setup_trace::a_socks5_handshake_s_states_and_reads_are_traced_as_c
+features: test-util debug-hooks
+--- old
+                if let (true, Some((state, events))) = (dialed, socks) {
+--- new
+                if let (false, Some((state, events))) = (dialed, socks) {
+
+=== a SOCKS proxy's refusal leaves C's state unsaid as failed
+file: crates/curl-core/src/multi/state/socks.rs
+witness: curl-core proto::http::tests::setup_trace::a_socks4_refusal_is_traced_as_c
+features: test-util debug-hooks
+--- old
+    if e.fails_state() {
+        h.failed(&mut |line| say(cx, line));
+    }
+--- new
+    if !e.fails_state() {
+        h.failed(&mut |line| say(cx, line));
+    }
+
+=== C's SOCKS state lines are traced outside its debug build
+file: crates/curl-core/src/multi/state/socks.rs
+witness: curl-core proto::http::tests::setup_trace::a_socks5_handshake_s_states_and_reads_are_traced_as_c
+features: test-util
+--- old
+        SocksLine::State(..) => trace::debug_of(cx, Component::Socks, format_args!("{line}")),
+--- new
+        SocksLine::State(..) => trace::of(cx, Component::Socks, format_args!("{line}")),
+
+=== a SOCKS5 proxy's grant is not said
+file: crates/curl-core/src/conn/socks.rs
+witness: curl-core proto::http::tests::setup_trace::a_socks5_handshake_s_states_and_reads_are_traced_as_c
+features: test-util debug-hooks
+--- old
+        say(SocksLine::Granted(self.version));
+        self.go(State::Success, say);
+        self.awaiting = Awaiting::Done;
+        Ok(Took::Read(len))
+--- new
+        self.go(State::Success, say);
+        self.awaiting = Awaiting::Done;
+        Ok(Took::Read(len))

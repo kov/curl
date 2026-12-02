@@ -233,11 +233,10 @@ witness: curl-core proto::http::tests::an_unauthenticated_socks5_connection_serv
 file: crates/curl-core/src/conn/socks.rs
 witness: curl-core proto::http::tests::a_socks5_proxy_logs_the_user_in_and_connects
 --- old
-                self.authenticated = true;
-                self.login()?;
+                self.go(State::AuthInit, say);
+                self.login(say)?;
 --- new
-                self.authenticated = true;
-                self.request5()?;
+                self.request5(say)?;
 
 === a SOCKS5 answer naming a host is read short of its name
 file: crates/curl-core/src/conn/socks.rs
@@ -251,9 +250,11 @@ witness: curl-core conn::socks::tests::socks5_sends_the_name_and_reads_the_whole
 file: crates/curl-core/src/conn/socks.rs
 witness: curl-core proto::http::tests::a_socks4_proxy_is_asked_for_the_address_resolved_here
 --- old
-                Resolved::Address(IpAddr::V4(v4)) => v4.octets(),
+                    say(SocksLine::Locally4(v4));
+                    v4.octets()
 --- new
-                Resolved::Address(IpAddr::V4(_)) => [0, 0, 0, 1],
+                    say(SocksLine::Locally4(v4));
+                    [0, 0, 0, 1]
 
 === SOCKS5 resolved here prefers IPv4 where either goes
 file: crates/curl-core/src/conn/socks.rs

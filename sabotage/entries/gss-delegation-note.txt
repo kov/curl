@@ -18,6 +18,8 @@ witness: curl-core auth::sasl::tests::gssapi_gss::refusals_are_c_s
 file: crates/curl-core/src/conn/socks/gss.rs
 witness: curl-core conn::socks::tests::gss::delegation_the_library_cannot_do_is_said_at_each_step
 --- old
-            GssNote::NoDelegationPolicy => (self.say)(GssLine::NoDelegationPolicy),
+            GssNote::NoDelegationPolicy => {
+                (self.say)(super::SocksLine::Gss(GssLine::NoDelegationPolicy))
+            }
 --- new
             GssNote::NoDelegationPolicy => {}

@@ -121,9 +121,11 @@ so: weaknesses kept because C has them.
   handshake, sent and read without blocking, the other transfers going on meanwhile. The bytes
   on the wire, the lines said, and a read whose time runs out failing the method (97, "Failed
   to receive GSS-API authentication response.") are C's, measured against the C build with its
-  GSS-API stub and a hand-rolled RFC 1961 proxy. Pinned by
-  `a_socks5_proxy_authenticates_by_gss_api` and
-  `an_unanswered_message_fails_its_read_when_the_time_is_out`
+  GSS-API stub and a hand-rolled RFC 1961 proxy. While a message waits, the SOCKS filter says
+  the pollset in C's GSS-API state, `[SOCKS] adjust pollset in (8)` or `out (8)`, a line C never
+  says. Pinned by `a_socks5_proxy_authenticates_by_gss_api`,
+  `an_unanswered_message_fails_its_read_when_the_time_is_out` and
+  `a_gss_api_wait_is_said_in_its_state`
   (`crates/curl-core/src/proto/http/tests/socks_gss.rs`).
 
 - **IMAP's answer after a FETCH or an APPEND, SMTP's after a mail's body, and FTP's after a

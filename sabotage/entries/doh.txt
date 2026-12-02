@@ -139,10 +139,10 @@ witness: curl-core multi::doh_tests::a_probes_lines_say_whose_they_are
 file: crates/curl-core/src/multi/state/connecting.rs
 witness: curl-core multi::doh_tests::a_probes_lines_say_whose_they_are
 --- old
-                    over_doh: false,
-                    library_status,
+            over_doh: false,
+            library_status,
 --- new
-                    library_status,
+            library_status,
 
 === a probe's handle is the application's to use
 file: crates/curl-sys-abi/src/easy.rs
@@ -182,16 +182,20 @@ witness: curl-core multi::doh_tests::a_race_out_of_addresses_waits_for_the_rest
             return Err(ConnectError::Failed(error, kind));
 
 === a SOCKS handshake starts before the destination's name is known
-file: crates/curl-core/src/conn/connect.rs
+file: crates/curl-core/src/multi/state/socks.rs
 witness: curl-core multi::doh_tests::a_socks_destination_goes_over_doh
 --- old
-            Taken::Waiting(p) => {
-                d.target_late = Some(p);
-                return Ok(false);
+            let Some(answer) = found else {
+                return waits(s, lent, cx);
+            };
 --- new
-            Taken::Waiting(p) => {
-                d.target_late = Some(p);
-                return Ok(true);
+            let Some(answer) = found else {
+                let h = socks(&mut s.handshake);
+                return match h.resolved(Resolved::NoAddress, &mut |_| {}) {
+                    Ok(()) => Ok(Ran::Blocked),
+                    Err(e) => Err(refused(cx, &e)),
+                };
+            };
 
 === a record for another port is followed
 file: crates/curl-core/src/doh.rs

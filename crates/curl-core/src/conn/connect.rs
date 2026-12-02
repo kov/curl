@@ -67,6 +67,10 @@ pub(crate) struct ConnectMachine {
     /// connected: a proxy's, the PROXY line or TLS. It goes with the
     /// machine.
     pub(crate) handshake: Option<Box<crate::multi::state::Handshake>>,
+    /// The setup filter is to connect the chain below it again, its line
+    /// said again: a DNS filter above it, added by the handshake under way,
+    /// started (`cf_dns_connect`'s `sub_chain_connect`).
+    pub(crate) reenters: bool,
 }
 
 #[derive(Debug)]
@@ -106,7 +110,7 @@ pub(crate) struct Dialed {
     /// The destination's addresses, for a SOCKS proxy that is not to
     /// resolve its name.
     target: SocksTarget,
-    /// Its resolve, while it goes on (its own DNS filter's, below the
+    /// Its resolve, while it goes on (its own DNS filter's, above the
     /// setup's): `target` then says nothing yet.
     target_late: Option<Pending>,
     /// A SOCKS5 proxy on the way authenticated the user.
@@ -673,8 +677,10 @@ pub(crate) enum Found {
 pub(crate) enum SocksTarget {
     /// The proxy resolves the name itself, or there is no SOCKS proxy.
     None,
-    /// The name was looked up here and did not resolve.
-    Unresolved,
+    /// The name is to be looked up here, its lookup not started: C's DNS
+    /// filter for it starts as the SOCKS handshake first waits
+    /// (`cf_dns_connect`, run after the filters below it).
+    Unlooked,
     /// The name's addresses; where they came from was said as they were
     /// looked up.
     Found(TryArc<Answer>),
@@ -878,8 +884,8 @@ pub(crate) struct Asking<'a> {
 
 // The address families as C's trace numbers them, Linux's.
 const AF_UNIX: u8 = 1;
-const AF_INET: u8 = 2;
-const AF_INET6: u8 = 10;
+pub(crate) const AF_INET: u8 = 2;
+pub(crate) const AF_INET6: u8 = 10;
 
 /// A socket connecting to one address, and over it what decides the
 /// attempt (C's `cf_ip_attempt` and its filter).
@@ -1109,6 +1115,7 @@ impl ConnectMachine {
             closer,
             settings,
             handshake: None,
+            reenters: false,
         }
     }
 
@@ -1144,6 +1151,7 @@ impl ConnectMachine {
             closer,
             settings,
             handshake: None,
+            reenters: false,
         }
     }
 
@@ -1437,7 +1445,7 @@ impl ConnectMachine {
             last_start: None,
             target: match d.target {
                 found @ SocksTarget::Found(..) => Some(found),
-                SocksTarget::None | SocksTarget::Unresolved => None,
+                SocksTarget::None | SocksTarget::Unlooked => None,
             },
         });
         true
@@ -2306,13 +2314,7 @@ impl ConnectMachine {
             let answer = r.eyeballs.answer.clone();
             let kept = r.target.take();
             let kept_target = kept.is_some();
-            let (target, target_late) = match self.socks_target(cx, setup, kept) {
-                Ok(target) => target,
-                Err(e) => {
-                    cx.net().close(won.socket);
-                    return Err(e);
-                }
-            };
+            let target = self.socks_target(kept);
             // A QUIC connection is connected as its first datagram came.
             let connected_at = tunnel
                 .as_ref()
@@ -2347,7 +2349,7 @@ impl ConnectMachine {
                 connected_at,
                 answer,
                 target,
-                target_late,
+                target_late: None,
                 socks5_authenticated: false,
                 made,
                 // With no proxy's handshake to make first, the stage is
@@ -2476,64 +2478,91 @@ impl ConnectMachine {
     /// resolve its name (`Curl_conn_dns_add_addr_resolve`); a resolver
     /// that finds nothing is for the handshake to say. Those `kept` from
     /// before a redial are the ones, not looked up again.
-    fn socks_target(
-        &self,
-        cx: &mut dyn ConnCx,
-        setup: DriveOptions,
-        kept: Option<SocksTarget>,
-    ) -> Result<(SocksTarget, Option<Pending>), ConnectError> {
+    fn socks_target(&self, kept: Option<SocksTarget>) -> SocksTarget {
         if let Some(kept) = kept {
-            return Ok((kept, None));
+            return kept;
         }
-        let Some(leg) = self.route.socks() else {
-            return Ok((SocksTarget::None, None));
-        };
-        if !leg.version.resolves_locally() {
-            return Ok((SocksTarget::None, None));
-        }
-        let family = family(leg.version.ip(self.route.ip()), cx);
-        let at = (leg.to.name(), leg.to.port());
-        match lookup_start(at, family, cx, setup, true, Holder::Target) {
-            Ok(Looked::Found(answer, _)) => {
-                cx.hold(Holder::Target);
-                Ok((SocksTarget::Found(answer), None))
-            }
-            // As the proxy's own name's, its answer comes later.
-            Ok(Looked::Pending(p)) => Ok((SocksTarget::None, Some(p))),
-            // The SOCKS handshake says the name failed, whatever the why.
-            Err(ConnectError::Unresolved(_)) => Ok((SocksTarget::Unresolved, None)),
-            Err(e) => Err(e),
+        match self.route.socks() {
+            Some(leg) if leg.version.resolves_locally() => SocksTarget::Unlooked,
+            _ => SocksTarget::None,
         }
     }
 
-    /// Whether what a SOCKS handshake needs of the destination's name has
-    /// come (`Curl_conn_dns_addr_result`).
-    pub(crate) fn target_known(&mut self, cx: &mut dyn ConnCx) -> Result<bool, ConnectError> {
+    /// Move the lookup of a SOCKS proxy's destination on, as its DNS
+    /// filter does as it is connected (`cf_dns_connect`): started if it
+    /// is not, its answer taken if it is due. The addresses, if they came
+    /// just now, to be reported; a failure, as the lookup's.
+    pub(crate) fn target_look(
+        &mut self,
+        cx: &mut dyn ConnCx,
+        setup: DriveOptions,
+    ) -> Result<Option<TryArc<Answer>>, ConnectError> {
         let Stage::Dialed(d) = &mut self.stage else {
             panic!("a handshake goes over a dialed connection");
         };
-        let Some(p) = d.target_late.take() else {
-            return Ok(true);
-        };
         let leg = self.route.socks().expect("through a SOCKS proxy");
         let at = (leg.to.name(), leg.to.port());
-        let done = match p.take(at, cx) {
-            Taken::Waiting(p) => {
-                d.target_late = Some(p);
-                return Ok(false);
+        let done = if let Some(p) = d.target_late.take() {
+            match p.take(at, cx) {
+                Taken::Waiting(p) => {
+                    d.target_late = Some(p);
+                    return Ok(None);
+                }
+                Taken::Done(done) => {
+                    let (answer, _) = done?;
+                    cx.hold(Holder::Target);
+                    answer
+                }
             }
-            Taken::Done(done) => done,
-        };
-        d.target = match done {
-            Ok((answer, _)) => {
-                cx.hold(Holder::Target);
-                SocksTarget::Found(answer)
+        } else if let SocksTarget::Unlooked = d.target {
+            let family = family(leg.version.ip(self.route.ip()), cx);
+            let looked = match lookup_start(at, family, cx, setup, true, Holder::Target)? {
+                // One that says its own lines is looked at again as soon
+                // as it started, as the filter takes the answer right after
+                // its start (`cf_dns_connect`'s `Curl_resolv_take_result`).
+                Looked::Pending(p) if p.says_its_own() || p.live.is_some() => {
+                    match p.take(at, cx) {
+                        Taken::Done(done) => {
+                            let (answer, found) = done?;
+                            Looked::Found(answer, found)
+                        }
+                        Taken::Waiting(p) => Looked::Pending(p),
+                    }
+                }
+                other => other,
+            };
+            match looked {
+                Looked::Found(answer, _) => {
+                    cx.hold(Holder::Target);
+                    answer
+                }
+                Looked::Pending(p) => {
+                    d.target_late = Some(p);
+                    return Ok(None);
+                }
             }
-            Err(ConnectError::Unresolved(_)) => SocksTarget::Unresolved,
-            Err(e) => return Err(e),
+        } else {
+            return Ok(None);
         };
-        Ok(true)
+        d.target = SocksTarget::Found(done.clone());
+        Ok(Some(done))
     }
+
+    /// Whether a SOCKS proxy's destination's lookup goes on.
+    pub(crate) fn target_pending(&self) -> bool {
+        matches!(&self.stage, Stage::Dialed(d) if d.target_late.is_some())
+    }
+
+    /// Whether a SOCKS proxy's destination is still to be looked up.
+    pub(crate) fn target_unlooked(&self) -> bool {
+        match &self.stage {
+            Stage::Dialed(d) => {
+                matches!(d.target, SocksTarget::Unlooked) && d.target_late.is_none()
+            }
+            _ => false,
+        }
+    }
+
     /// The connection set up over `stream` to `remote`, found connected
     /// at `at`.
     /// The connection the setup `made` (its number, route, start and

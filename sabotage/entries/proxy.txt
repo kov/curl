@@ -250,11 +250,11 @@ witness: curl-core conn::socks::tests::socks5_sends_the_name_and_reads_the_whole
 file: crates/curl-core/src/conn/socks.rs
 witness: curl-core proto::http::tests::a_socks4_proxy_is_asked_for_the_address_resolved_here
 --- old
-                    say(SocksLine::Locally4(v4));
-                    v4.octets()
+                say(SocksLine::Locally4(v4));
+                self.request4_to(v4.octets(), say)
 --- new
-                    say(SocksLine::Locally4(v4));
-                    [0, 0, 0, 1]
+                say(SocksLine::Locally4(v4));
+                self.request4_to([0, 0, 0, 1], say)
 
 === SOCKS5 resolved here prefers IPv4 where either goes
 file: crates/curl-core/src/conn/socks.rs
@@ -492,10 +492,9 @@ witness: curl-core proto::http::tests::a_progress_abort_ends_the_tunnel_at_once
 file: crates/curl-core/src/multi/state/connecting.rs
 witness: curl-core multi::tests::an_unresolved_proxy_is_named_in_the_failure
 --- old
-            let (host, at) = (first.name(), port_text(first.port()));
+                peer: first,
 --- new
-            let to = route.via.as_deref().unwrap_or(&route.origin);
-            let (host, at) = (to.name(), port_text(to.port()));
+                peer: route.via.as_deref().unwrap_or(&route.origin),
 
 === a failed connect names the HTTP proxy behind a pre-proxy
 file: crates/curl-core/src/multi/state/connecting.rs
@@ -814,10 +813,12 @@ file: crates/curl-core/src/multi/state/socks.rs
 witness: curl-core proto::http::tests::a_socks_target_found_in_the_cache_is_said_once
 features: test-util debug-hooks
 --- old
-        SocksTarget::Found(answer) => {
+                SocksTarget::Found(answer) => Some(answer.clone()),
 --- new
-        SocksTarget::Found(answer) => {
-            trace::info_with(cx, &[b"Hostname ", answer.name(), b" was found in DNS cache"]);
+                SocksTarget::Found(answer) => {
+                    trace::info_with(cx, &[b"Hostname ", answer.name(), b" was found in DNS cache"]);
+                    Some(answer.clone())
+                }
 
 === a tunnel through an HTTP/1.0 proxy says it installs HTTP/1.1's filter
 file: crates/curl-core/src/multi/state/tunnel.rs

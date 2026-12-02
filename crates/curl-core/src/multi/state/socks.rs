@@ -5,29 +5,49 @@
 
 use curl_alloc::try_box;
 
-use super::{Failure, Handshake, Ip, Lent, SetupMut, StepCx, Wake, report_resolved};
+use std::net::IpAddr;
+
+use super::{Failure, Handshake, Ip, Lent, Lookup, SetupMut, StepCx, Wake, report_resolved};
 use crate::components::Component;
 use crate::conn::io::{Events, Recv, Sent};
 use crate::conn::socks::{
     Creds, Dest, Failed, GssError, GssMethod, Handshake as Exchange, Resolved, SocksError,
     SocksLine, Status, Took, Version,
 };
-use crate::conn::{Handshook, RecvFailed, SocksTarget};
+
+use crate::conn::{AF_INET, AF_INET6, Answer, ConnectError, Handshook, RecvFailed, SocksTarget};
 use crate::error::ErrorKind;
 use crate::gss::Style;
 use crate::libraries::Security;
 use crate::multi::Host;
-use crate::options::Socks5Auth;
+use crate::options::{IpVersion, Socks5Auth};
+use crate::report::Timer;
 use crate::trace;
 
 /// A SOCKS handshake under way.
 #[derive(Debug)]
-pub(crate) struct Socks(Exchange);
+pub(crate) struct Socks {
+    exchange: Exchange,
+    /// Whether the destination's DNS filter, above the SOCKS one, was
+    /// asked for its answer in this call already.
+    asked: Asked,
+}
+
+/// What the destination's DNS filter said as it was asked, before the
+/// setup filter below it was entered (`cf_dns_connect`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Asked {
+    NotYet,
+    /// Asked: it waits, or answered, which was reported.
+    Yes,
+    /// Its lookup failed, which was said: the setup fails with it.
+    Failed(ErrorKind),
+}
 
 impl Socks {
     /// What the handshake waits for on its socket.
     pub(super) fn interest(&self) -> Events {
-        if self.0.to_send().is_empty() {
+        if self.exchange.to_send().is_empty() {
             Events::IN
         } else {
             Events::OUT
@@ -37,33 +57,28 @@ impl Socks {
     /// C's state's number, and what it waits for, as C's filter says
     /// them in the pollset.
     pub(crate) fn says(&self) -> (u8, Events) {
-        (self.0.state().number(), self.interest())
+        (self.exchange.state().number(), self.interest())
     }
 }
 
 /// The handshake under way.
 fn socks(handshake: &mut Option<Box<Handshake>>) -> &mut Exchange {
     match handshake.as_deref_mut() {
-        Some(Handshake::Socks(s)) => &mut s.0,
+        Some(Handshake::Socks(s)) => &mut s.exchange,
         _ => unreachable!("a SOCKS handshake is under way"),
     }
 }
 
 /// Connected to the proxy: the handshake's first request is made, for
-/// the destination, its name resolved here if `version` has it so.
+/// the destination, whose name, if `version` resolves it here, is looked
+/// up as the handshake first waits.
 pub(super) fn dialed<H: Host>(
     s: &mut SetupMut<'_>,
     lent: &mut Lent<'_>,
     cx: &mut StepCx<'_, H>,
     version: Version,
 ) -> Result<Wake, Failure> {
-    if !target_known(s, cx)? {
-        s.handshake = try_box(Handshake::SocksTarget(version))
-            .map(Some)
-            .map_err(|_| Failure::Transfer(ErrorKind::OutOfMemory))?;
-        return Ok(Wake::Idle);
-    }
-    match start(s, lent, cx, version) {
+    match start(lent, cx, version) {
         Ok(handshake) => {
             s.handshake = Some(handshake);
             Ok(Wake::Again)
@@ -72,60 +87,13 @@ pub(super) fn dialed<H: Host>(
     }
 }
 
-/// Whether the destination's name is resolved, as far as the handshake
-/// needs: said once it is (`Curl_conn_dns_addr_result`).
-fn target_known<H: Host>(s: &mut SetupMut<'_>, cx: &mut StepCx<'_, H>) -> Result<bool, Failure> {
-    let known = s
-        .machine
-        .target_known(&mut crate::multi::cx::DriveCx::new(cx, None));
-    match known {
-        Ok(known) => Ok(known),
-        Err(crate::conn::ConnectError::Aborted) => {
-            Err(Failure::Transfer(ErrorKind::AbortedByCallback))
-        }
-        Err(_) => Err(Failure::Transfer(ErrorKind::OutOfMemory)),
-    }
-}
-
-/// The handshake waits for the destination's name.
-pub(super) fn awaited<H: Host>(
-    s: &mut SetupMut<'_>,
-    lent: &mut Lent<'_>,
-    cx: &mut StepCx<'_, H>,
-) -> Result<Wake, Failure> {
-    let Some(Handshake::SocksTarget(version)) = s.handshake.as_deref() else {
-        unreachable!("the name is waited for");
-    };
-    let version = *version;
-    if !target_known(s, cx)? {
-        return Ok(Wake::Idle);
-    }
-    s.handshake = None;
-    dialed(s, lent, cx, version)
-}
-
 fn start<H: Host>(
-    s: &mut SetupMut<'_>,
     lent: &mut Lent<'_>,
     cx: &mut StepCx<'_, H>,
     version: Version,
 ) -> Result<Box<Handshake>, ErrorKind> {
-    let ip = lent.route.ip();
-    let found = s.machine.dialed().target().clone();
     let leg = lent.route.socks().expect("through a SOCKS proxy");
     let target = leg.to;
-    if version.resolves_locally() && !s.machine.dialed().made().target_filter {
-        super::names::target_started(cx, target, version.ip(lent.route.ip()));
-    }
-    let resolved = match found {
-        SocksTarget::None => Resolved::Remote,
-        // Whether the cache had it was said as it was looked up.
-        SocksTarget::Found(answer) => {
-            report_resolved(cx, &answer, target.port());
-            Resolved::pick(version, answer.addrs(), ip)
-        }
-        SocksTarget::Unresolved => Resolved::Failed,
-    };
     let creds = leg.creds.map(|c| Creds {
         user: &c.user,
         password: &c.password,
@@ -134,7 +102,6 @@ fn start<H: Host>(
     let dest = Dest {
         name: target.name(),
         port: target.port(),
-        resolved,
     };
     // How the proxy may log the user in is the connection's, as its first
     // transfer allowed; whether it must is this transfer's.
@@ -159,7 +126,11 @@ fn start<H: Host>(
     if let Err(e) = exchange.start(&mut |line| say(cx, line)) {
         return Err(refused_in(cx, &mut exchange, &e));
     }
-    try_box(Handshake::Socks(Socks(exchange))).map_err(|_| ErrorKind::OutOfMemory)
+    let socks = Socks {
+        exchange,
+        asked: Asked::NotYet,
+    };
+    try_box(Handshake::Socks(socks)).map_err(|_| ErrorKind::OutOfMemory)
 }
 
 /// Move the handshake on as far as its socket lets it.
@@ -169,10 +140,22 @@ pub(super) fn step<H: Host>(
     cx: &mut StepCx<'_, H>,
 ) -> Result<Wake, Failure> {
     match run(s, lent, cx) {
-        Ok(false) => Ok(Wake::Idle),
-        Ok(true) => opened(s, lent, cx),
+        Ok(Ran::Blocked) => Ok(Wake::Idle),
+        Ok(Ran::Again) => Ok(Wake::Again),
+        Ok(Ran::Done) => opened(s, lent, cx),
         Err(kind) => Err(Failure::Transfer(kind)),
     }
+}
+
+/// How far a run of the handshake got.
+enum Ran {
+    /// It waits, on its socket or for the destination's address.
+    Blocked,
+    /// It waits, and the destination's lookup started: the setup connects
+    /// the filters below that lookup's again (`cf_dns_connect`).
+    Again,
+    /// The proxy connected to the destination.
+    Done,
 }
 
 /// Send and read until the socket blocks, or the proxy connected to the
@@ -181,7 +164,16 @@ fn run<H: Host>(
     s: &mut SetupMut<'_>,
     lent: &mut Lent<'_>,
     cx: &mut StepCx<'_, H>,
-) -> Result<bool, ErrorKind> {
+) -> Result<Ran, ErrorKind> {
+    // The destination's own DNS filter, above the SOCKS one, is connected
+    // first: a lookup under way is asked for its answer, unless it was as
+    // the setup was entered.
+    match std::mem::replace(asked(&mut s.handshake), Asked::NotYet) {
+        Asked::Failed(kind) => return Err(kind),
+        Asked::Yes => {}
+        Asked::NotYet if s.machine.target_pending() => look(s, lent, cx)?,
+        Asked::NotYet => {}
+    }
     // The socket's sends and receives, traced as C's socket filter below
     // the SOCKS filter traces them.
     let traced = Some(s.machine.dialing().socket_component());
@@ -194,7 +186,9 @@ fn run<H: Host>(
                     h.sent(n.get());
                     h.flushed(&mut |line| say(cx, line));
                 }
-                Ok(Sent::WouldBlock) => return Ok(false),
+                Ok(Sent::WouldBlock) => {
+                    return waits(s, lent, cx);
+                }
                 Err(_) if let Some(e) = h.gss_send_failed() => return Err(refused(cx, &e)),
                 Err(_) => {
                     let kind = failed(
@@ -209,7 +203,22 @@ fn run<H: Host>(
             continue;
         }
         if h.done() {
-            return Ok(true);
+            return Ok(Ran::Done);
+        }
+        if h.awaits_target() {
+            let found = match s.machine.dialed().target() {
+                SocksTarget::Found(answer) => Some(answer.clone()),
+                SocksTarget::None | SocksTarget::Unlooked => None,
+            };
+            let Some(answer) = found else {
+                return waits(s, lent, cx);
+            };
+            let resolved = address_of(cx, lent, &answer);
+            let h = socks(&mut s.handshake);
+            if let Err(e) = h.resolved(resolved, &mut |line| say(cx, line)) {
+                return Err(refused_in(cx, h, &e));
+            }
+            continue;
         }
         let took = h.take_saying(dialed.received(), &mut |line| say(cx, line));
         let need = match took {
@@ -232,7 +241,9 @@ fn run<H: Host>(
         let size = need.saturating_sub(received).max(1);
         match dialed.recv(cx, size, traced) {
             Ok(Recv::Data(_)) => {}
-            Ok(Recv::WouldBlock) => return Ok(false),
+            Ok(Recv::WouldBlock) => {
+                return waits(s, lent, cx);
+            }
             Ok(Recv::Eof) | Err(RecvFailed::Os(_)) if let Some(e) = h.gss_recv_failed(received) => {
                 return Err(refused(cx, &e));
             }
@@ -257,6 +268,115 @@ fn run<H: Host>(
             }
         }
     }
+}
+
+/// The handshake waits, on its socket or for the destination's address:
+/// as it first does, the destination's DNS filter, above it, starts, and
+/// the filters below it are connected again (`cf_dns_connect`).
+fn waits<H: Host>(
+    s: &mut SetupMut<'_>,
+    lent: &mut Lent<'_>,
+    cx: &mut StepCx<'_, H>,
+) -> Result<Ran, ErrorKind> {
+    if !s.machine.target_unlooked() {
+        return Ok(Ran::Blocked);
+    }
+    let leg = lent.route.socks().expect("through a SOCKS proxy");
+    super::names::target_started(cx, leg.to, leg.version.ip(lent.route.ip()));
+    look(s, lent, cx)?;
+    // Asked as it started, it is not again as the chain below it is.
+    *asked(&mut s.handshake) = Asked::Yes;
+    s.machine.reenters = true;
+    Ok(Ran::Again)
+}
+
+/// Whether the handshake's destination's DNS filter was asked in this
+/// call.
+fn asked(handshake: &mut Option<Box<Handshake>>) -> &mut Asked {
+    match handshake.as_deref_mut() {
+        Some(Handshake::Socks(s)) => &mut s.asked,
+        _ => unreachable!("a SOCKS handshake is under way"),
+    }
+}
+
+/// The setup filter is entered: the destination's DNS filter above it,
+/// whose lookup goes on, is asked first (`cf_dns_connect`). Whether its
+/// lookup failed, which the setup then fails with, its filter not
+/// entered.
+pub(super) fn ask_first<H: Host>(
+    s: &mut SetupMut<'_>,
+    lent: &mut Lent<'_>,
+    cx: &mut StepCx<'_, H>,
+) -> bool {
+    if *asked(&mut s.handshake) != Asked::NotYet || !s.machine.target_pending() {
+        return false;
+    }
+    let looked = look(s, lent, cx);
+    let now = match looked {
+        Ok(()) => Asked::Yes,
+        Err(kind) => Asked::Failed(kind),
+    };
+    *asked(&mut s.handshake) = now;
+    matches!(now, Asked::Failed(_))
+}
+
+/// The destination's lookup moved on (`cf_dns_connect`): its answer, as
+/// it comes, marks the name's time and is reported; its failure is the
+/// transfer's, said as the name's, the SOCKS filter never run again.
+fn look<H: Host>(
+    s: &mut SetupMut<'_>,
+    lent: &mut Lent<'_>,
+    cx: &mut StepCx<'_, H>,
+) -> Result<(), ErrorKind> {
+    let options = super::drive_options(cx);
+    let looked = s
+        .machine
+        .target_look(&mut crate::multi::cx::DriveCx::new(cx, None), options);
+    let leg = lent.route.socks().expect("through a SOCKS proxy");
+    match looked {
+        Ok(None) => Ok(()),
+        Ok(Some(answer)) => {
+            cx.mark(Timer::NameLookup);
+            report_resolved(cx, &answer, leg.to.port());
+            Ok(())
+        }
+        Err(ConnectError::Unresolved(why)) => {
+            let of = Lookup {
+                peer: leg.to,
+                ip: leg.version.ip(lent.route.ip()),
+                proxy: false,
+            };
+            Err(super::unresolved(cx, of, why))
+        }
+        Err(ConnectError::OutOfMemory) => Err(ErrorKind::OutOfMemory),
+        Err(ConnectError::Aborted) => Err(ErrorKind::AbortedByCallback),
+        Err(ConnectError::Refused(kind)) => Err(kind),
+        Err(ConnectError::Failed(..)) => unreachable!("a lookup makes no attempt"),
+    }
+}
+
+/// The address the handshake asks for, of the destination's `answer`,
+/// each family asked of its DNS filter traced (`Curl_dns_cf_get_ai`):
+/// SOCKS5's IPv6 first unless IPv4 is insisted on.
+fn address_of<H: Host>(cx: &mut StepCx<'_, H>, lent: &Lent<'_>, answer: &Answer) -> Resolved {
+    let leg = lent.route.socks().expect("through a SOCKS proxy");
+    let ip = lent.route.ip();
+    let resolved = Resolved::pick(leg.version, answer.addrs(), ip);
+    let mut ask = |family: u8| {
+        let mut line = trace::Line::new();
+        line.text(format_args!("get 0th result for "))
+            .raw(leg.to.name())
+            .text(format_args!(":{}, family={family}, dns=1", leg.to.port()));
+        trace::of_with(cx, Component::DnsFilter, &[line.bytes()]);
+    };
+    if leg.version == Version::V5 && ip != IpVersion::V4 {
+        ask(AF_INET6);
+        if let Resolved::Address(IpAddr::V6(_)) = resolved {
+            return resolved;
+        }
+    }
+    ask(AF_INET);
+    resolved
 }
 
 /// The time to connect ran out: if a GSS-API message was awaited, the

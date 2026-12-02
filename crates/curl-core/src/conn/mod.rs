@@ -31,10 +31,10 @@ pub mod threaded;
 pub(crate) mod tls;
 
 pub(crate) use connect::{
-    Addresses, Asked, ConnCx, ConnectError, ConnectMachine, DriveOptions, Drove, Found, Handshook,
-    Held, Late, LateLook, MAX_ATTEMPTS, Made, OfFamily, Opened, OriginRecord, Progress, QuicMaking,
-    Reply, SocketSetup, SocksTarget, Tunneled, Unresolved, family, queries, resolve_blocking,
-    say_answered, say_queued,
+    AF_INET, AF_INET6, Addresses, Asked, ConnCx, ConnectError, ConnectMachine, DriveOptions, Drove,
+    Found, Handshook, Held, Late, LateLook, MAX_ATTEMPTS, Made, OfFamily, Opened, OriginRecord,
+    Progress, QuicMaking, Reply, SocketSetup, SocksTarget, Tunneled, Unresolved, family, queries,
+    resolve_blocking, say_answered, say_queued,
 };
 pub(crate) use connect_to::{BadVia, via};
 pub(crate) use dns::{

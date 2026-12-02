@@ -673,8 +673,12 @@ TLS in below FTP's filter during the login, which the setup's connect says (`[!F
 then `[!FTP][SSL]`), and the connection is said up once, as the login ends. Each resolve's record
 is said as C's are: `[DNS] [N] shutdown async` as the transfer is done, `[DNS] [N] destroy
 async` as its filter's chain connects or the handle lets go of it. The pollset's lines say a
-resolve's sockets in the set, not as a socket filter's. Not traced: a SOCKS proxy's
-lookup of the destination. How many times `resolve incomplete` and its cache lookup are
+resolve's sockets in the set, not as a socket filter's. A SOCKS proxy's destination resolved
+here is looked up as C's DNS filter for it, above the setup filter, looks it up: started
+(`cf_dns_start`) as the SOCKS handshake first waits, the setup filter then entered again; asked
+for its answer each call before the setup filter is entered, its answer marking the name's time
+and reported there; and asked for the address as the handshake reaches its RESOLVING state
+(`get 0th result`). How many times `resolve incomplete` and its cache lookup are
 said depends on when answers arrive, in C as here.
 
 The TLS components, as the reference build traces them on the transfer. `SSL` (the origin's
@@ -1762,7 +1766,8 @@ struct Attempt { remote: Remote, socket: Sock, link: Link }
 enum Link { Connect, Quic(Box<Quic>), Tunnel(Box<H3Proxy>) }   // what decides the attempt
 pub(crate) struct Dialed {             // connected to the first hop, its handshakes to make
     remote: Remote, stream: Stream, connected_at: Instant, answer: Addresses,
-    target: Option<..>,                // the destination, resolved here for SOCKS4/5
+    target: SocksTarget,               // the destination for SOCKS4/5: to look up, or found
+    target_late: Option<Pending>,      // its lookup, while it goes on
     socks5_authenticated: bool, made: Made, preface: Option<bool>,
     quic: Option<Box<Quic>>,           // the origin's, made through a CONNECT-UDP tunnel
 }
@@ -1878,8 +1883,12 @@ announced to the socket callback first. A transfer whose receiving is paused is 
   (`ConnectMachine::redial`, cf-setup.c's "AGAIN"), at most 5 times; each connection to the proxy
   counts toward `CURLINFO_NUM_CONNECTS` as it is made.
 - **SOCKS** likewise (`multi/state/socks.rs`, over the sans-IO `conn::socks::Handshake`). For
-  SOCKS4 and SOCKS5, which resolve the destination here, the machine resolves it as it dials,
-  through the same cache, and `Dialed` carries the answer. A failure is `ErrorKind::Proxy` with
+  SOCKS4 and SOCKS5, which resolve the destination here, the handshake stops at C's RESOLVING
+  state for the address (`Handshake::resolved`); the lookup, through the same cache, starts as
+  the handshake first waits and is moved on as C's DNS filter above the setup filter is
+  (`ConnectMachine::target_look`), and `Dialed` carries the answer. A lookup that fails fails the
+  transfer as the name's, `ErrorKind::CouldntResolveHost`, the SOCKS handshake not run again.
+  A handshake's failure is `ErrorKind::Proxy` with
   the `ProxyError` kept for `CURLINFO_PROXY_ERROR`, and the SOCKS handshake, like C's, takes no
   stock of the transfer; a SOCKS5 proxy that authenticated the user marks the `Conn`, which alone
   serves a transfer insisting on it (`CURLAUTH_ONLY`). SOCKS5's GSS-API method is offered where

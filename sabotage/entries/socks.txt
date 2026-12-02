@@ -69,3 +69,60 @@ features: test-util debug-hooks
         self.go(State::Success, say);
         self.awaiting = Awaiting::Done;
         Ok(Took::Read(len))
+
+=== a SOCKS proxy's destination is looked up before the handshake first waits
+file: crates/curl-core/src/multi/state/socks.rs
+witness: curl-core proto::http::tests::setup_trace::a_socks5_target_is_looked_up_as_the_handshake_first_waits
+features: test-util debug-hooks
+--- old
+        Asked::NotYet if s.machine.target_pending() => look(s, lent, cx)?,
+--- new
+        Asked::NotYet if s.machine.target_pending() || s.machine.target_unlooked() => {
+            look(s, lent, cx)?
+        }
+
+=== a SOCKS proxy's destination that does not resolve fails as the proxy's error
+file: crates/curl-core/src/multi/state/socks.rs
+witness: curl-core proto::http::tests::setup_trace::a_socks_target_that_does_not_resolve_fails_as_the_name
+features: test-util debug-hooks
+--- old
+            Err(super::unresolved(cx, of, why))
+--- new
+            let _ = (of, why);
+            Err(ErrorKind::Proxy)
+
+=== a SOCKS proxy's late destination is asked after the setup filter is entered
+file: crates/curl-core/src/multi/state/socks.rs
+witness: curl-core proto::http::tests::setup_trace::a_late_socks_target_is_asked_before_the_setup_is_entered
+features: test-util debug-hooks
+--- old
+    if *asked(&mut s.handshake) != Asked::NotYet || !s.machine.target_pending() {
+--- new
+    if true {
+
+=== a SOCKS proxy's destination is asked again as its started filter connects the chain
+file: crates/curl-core/src/multi/state/socks.rs
+witness: curl-core proto::http::tests::setup_trace::a_late_socks_target_is_asked_before_the_setup_is_entered
+features: test-util debug-hooks
+--- old
+    *asked(&mut s.handshake) = Asked::Yes;
+--- new
+    *asked(&mut s.handshake) = Asked::NotYet;
+
+=== a SOCKS proxy's destination's started filter does not enter the setup filter again
+file: crates/curl-core/src/multi/state/socks.rs
+witness: curl-core proto::http::tests::setup_trace::a_socks5_target_is_looked_up_as_the_handshake_first_waits
+features: test-util debug-hooks
+--- old
+    s.machine.reenters = true;
+--- new
+    s.machine.reenters = false;
+
+=== a SOCKS proxy's destination's answer leaves the name's time unmarked
+file: crates/curl-core/src/multi/state/socks.rs
+witness: curl-core proto::http::tests::setup_trace::a_late_socks_target_is_asked_before_the_setup_is_entered
+features: test-util debug-hooks
+--- old
+            cx.mark(Timer::NameLookup);
+--- new
+            let _ = Timer::NameLookup;

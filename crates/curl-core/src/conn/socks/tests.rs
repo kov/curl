@@ -9,12 +9,8 @@ mod sspi;
 
 const LOOPBACK: IpAddr = IpAddr::V4(Ipv4Addr::LOCALHOST);
 
-fn dest(name: &[u8], resolved: Resolved) -> Dest<'_> {
-    Dest {
-        name,
-        port: 8990,
-        resolved,
-    }
+fn dest(name: &[u8]) -> Dest<'_> {
+    Dest { name, port: 8990 }
 }
 
 fn creds<'a>(user: &'a [u8], password: &'a [u8]) -> Option<Creds<'a>> {
@@ -40,7 +36,7 @@ fn said(e: &SocksError) -> String {
 /// then the 8 bytes granting it.
 #[test]
 fn socks4_asks_for_the_address_resolved_here() {
-    let d = dest(b"localhost", Resolved::Address(LOOPBACK));
+    let d = dest(b"localhost");
     let mut h = Handshake::new(
         Version::V4,
         d,
@@ -49,6 +45,11 @@ fn socks4_asks_for_the_address_resolved_here() {
         None,
     )
     .unwrap();
+    // Nothing is sent before the address is handed in.
+    assert!(h.awaits_target());
+    assert_eq!(send(&mut h), b"");
+    h.resolved(Resolved::Address(LOOPBACK), &mut |_| {})
+        .unwrap();
     assert_eq!(send(&mut h), b"\x04\x01\x23\x1e\x7f\x00\x00\x01u\x00");
     assert_eq!(h.take(b"\x00\x5a\x00"), Ok(Took::Need(8)));
     assert_eq!(
@@ -56,8 +57,9 @@ fn socks4_asks_for_the_address_resolved_here() {
         Ok(Took::Read(8))
     );
     assert!(h.done());
-    let d = dest(b"v6.example", Resolved::NoAddress);
-    let e = Handshake::new(Version::V4, d, None, Socks5Auth::default(), None).unwrap_err();
+    let d = dest(b"v6.example");
+    let mut h = Handshake::new(Version::V4, d, None, Socks5Auth::default(), None).unwrap();
+    let e = h.resolved(Resolved::NoAddress, &mut |_| {}).unwrap_err();
     assert_eq!(said(&e), "SOCKS4 connection to v6.example not supported");
     assert_eq!(e.code(), Some(ProxyError::ResolveHost));
 }
@@ -66,38 +68,23 @@ fn socks4_asks_for_the_address_resolved_here() {
 /// with its NUL; a name of 255 bytes with its NUL is too long.
 #[test]
 fn socks4a_sends_the_name() {
-    let d = dest(b"host.example", Resolved::Remote);
+    let d = dest(b"host.example");
     let mut h = Handshake::new(Version::V4a, d, None, Socks5Auth::default(), None).unwrap();
     assert_eq!(
         send(&mut h),
         b"\x04\x01\x23\x1e\x00\x00\x00\x01\x00host.example\x00"
     );
     let name = [b'h'; 254];
-    assert!(
-        Handshake::new(
-            Version::V4a,
-            dest(&name, Resolved::Remote),
-            None,
-            Socks5Auth::default(),
-            None
-        )
-        .is_ok()
-    );
+    assert!(Handshake::new(Version::V4a, dest(&name), None, Socks5Auth::default(), None).is_ok());
     let name = [b'h'; 255];
-    let e = Handshake::new(
-        Version::V4a,
-        dest(&name, Resolved::Remote),
-        None,
-        Socks5Auth::default(),
-        None,
-    )
-    .unwrap_err();
+    let e =
+        Handshake::new(Version::V4a, dest(&name), None, Socks5Auth::default(), None).unwrap_err();
     assert_eq!(
         (said(&e).as_str(), e.code()),
         ("SOCKS4: too long hostname", Some(ProxyError::LongHostname))
     );
     let user = [b'a'; 256];
-    let d = dest(b"h", Resolved::Remote);
+    let d = dest(b"h");
     let e = Handshake::new(
         Version::V4a,
         d,
@@ -116,8 +103,10 @@ fn socks4a_sends_the_name() {
 #[test]
 fn socks4_refusals_are_said_as_c() {
     let refused = |reply: &[u8]| {
-        let d = dest(b"127.0.0.1", Resolved::Address(LOOPBACK));
+        let d = dest(b"127.0.0.1");
         let mut h = Handshake::new(Version::V4, d, None, Socks5Auth::default(), None).unwrap();
+        h.resolved(Resolved::Address(LOOPBACK), &mut |_| {})
+            .unwrap();
         send(&mut h);
         h.take(reply).unwrap_err()
     };
@@ -151,7 +140,7 @@ fn socks4_refusals_are_said_as_c() {
 /// type gives.
 #[test]
 fn socks5_sends_the_name_and_reads_the_whole_answer() {
-    let d = dest(b"host.example", Resolved::Remote);
+    let d = dest(b"host.example");
     let mut h = Handshake::new(Version::V5Hostname, d, None, Socks5Auth::default(), None).unwrap();
     assert_eq!(send(&mut h), b"\x05\x01\x00");
     assert_eq!(h.take(b"\x05\x00"), Ok(Took::Read(2)));
@@ -169,7 +158,7 @@ fn socks5_sends_the_name_and_reads_the_whole_answer() {
 /// sent when picked; addresses the URL names sent as addresses.
 #[test]
 fn socks5_logs_in_when_asked() {
-    let d = dest(b"2200::33", Resolved::Remote);
+    let d = dest(b"2200::33");
     let mut h = Handshake::new(
         Version::V5Hostname,
         d,
@@ -187,7 +176,7 @@ fn socks5_logs_in_when_asked() {
     want.extend_from_slice(b"\x23\x1e");
     assert_eq!(send(&mut h), want);
     assert!(h.authenticated());
-    let d = dest(b"12.34.56.78", Resolved::Remote);
+    let d = dest(b"12.34.56.78");
     let mut h = Handshake::new(Version::V5Hostname, d, None, Socks5Auth::default(), None).unwrap();
     send(&mut h);
     h.take(b"\x05\x00").unwrap();
@@ -232,15 +221,22 @@ fn socks5_asks_for_the_address_resolved_here() {
         Resolved::pick(Version::V4, &[v6], IpVersion::Any),
         Resolved::NoAddress
     );
-    let d = dest(b"localhost", Resolved::Address(LOOPBACK));
+    // The offer goes before the address is waited for, after the
+    // method's reply.
+    let d = dest(b"localhost");
+    let mut h = Handshake::new(Version::V5, d, None, Socks5Auth::default(), None).unwrap();
+    assert!(!h.awaits_target());
+    send(&mut h);
+    h.take(b"\x05\x00").unwrap();
+    assert!(h.awaits_target());
+    h.resolved(Resolved::Address(LOOPBACK), &mut |_| {})
+        .unwrap();
+    assert_eq!(send(&mut h), b"\x05\x01\x00\x01\x7f\x00\x00\x01\x23\x1e");
+    let d = dest(b"nowhere");
     let mut h = Handshake::new(Version::V5, d, None, Socks5Auth::default(), None).unwrap();
     send(&mut h);
     h.take(b"\x05\x00").unwrap();
-    assert_eq!(send(&mut h), b"\x05\x01\x00\x01\x7f\x00\x00\x01\x23\x1e");
-    let d = dest(b"nowhere", Resolved::NoAddress);
-    let mut h = Handshake::new(Version::V5, d, None, Socks5Auth::default(), None).unwrap();
-    send(&mut h);
-    let e = h.take(b"\x05\x00").unwrap_err();
+    let e = h.resolved(Resolved::NoAddress, &mut |_| {}).unwrap_err();
     assert_eq!(
         said(&e),
         "Failed to resolve \"nowhere\" for SOCKS5 connect."
@@ -254,7 +250,7 @@ fn socks5_refusals_are_said_as_c() {
         only: true,
         ..Socks5Auth::default()
     };
-    let d = dest(b"h", Resolved::Remote);
+    let d = dest(b"h");
     let e = Handshake::new(Version::V5Hostname, d, None, only, None).unwrap_err();
     assert_eq!(
         said(&e),
@@ -307,7 +303,7 @@ fn socks5_refusals_are_said_as_c() {
     let name = [b'c'; 256];
     let e = Handshake::new(
         Version::V5Hostname,
-        dest(&name, Resolved::Remote),
+        dest(&name),
         None,
         Socks5Auth::default(),
         None,
@@ -316,7 +312,7 @@ fn socks5_refusals_are_said_as_c() {
     assert_eq!(e.code(), Some(ProxyError::LongHostname));
     let mut h = Handshake::new(
         Version::V5Hostname,
-        dest(b"host", Resolved::Remote),
+        dest(b"host"),
         None,
         Socks5Auth::default(),
         None,
@@ -399,7 +395,7 @@ fn reply_codes_are_c_s() {
 #[test]
 fn fields_of_255_bytes_go() {
     let long = [b'x'; 255];
-    let d = dest(b"h", Resolved::Remote);
+    let d = dest(b"h");
     let mut h = Handshake::new(
         Version::V4a,
         d,
@@ -409,13 +405,13 @@ fn fields_of_255_bytes_go() {
     )
     .unwrap();
     assert_eq!(send(&mut h).len(), 8 + 256 + 2);
-    let d = dest(&long, Resolved::Remote);
+    let d = dest(&long);
     let mut h = Handshake::new(Version::V5Hostname, d, None, Socks5Auth::default(), None).unwrap();
     send(&mut h);
     h.take(b"\x05\x00").unwrap();
     assert_eq!(send(&mut h).len(), 5 + 255 + 2);
     let login = |user: &[u8], password: &[u8]| {
-        let d = dest(b"h", Resolved::Remote);
+        let d = dest(b"h");
         let auth = Socks5Auth::default();
         let mut h =
             Handshake::new(Version::V5Hostname, d, creds(user, password), auth, None).unwrap();
@@ -438,7 +434,7 @@ fn fields_of_255_bytes_go() {
 #[test]
 fn a_socks5_proxy_s_pick_is_checked_against_what_is_allowed() {
     let pick = |reply: &[u8], auth: Socks5Auth| {
-        let d = dest(b"h", Resolved::Remote);
+        let d = dest(b"h");
         let mut h = Handshake::new(Version::V5Hostname, d, creds(b"u", b"p"), auth, None).unwrap();
         send(&mut h);
         let e = h.take(reply).unwrap_err();
@@ -480,7 +476,7 @@ fn a_socks5_proxy_s_pick_is_checked_against_what_is_allowed() {
 #[test]
 fn a_socks5_answer_is_read_by_its_address_type() {
     let connecting = |name: &[u8]| {
-        let d = dest(name, Resolved::Remote);
+        let d = dest(name);
         let mut h =
             Handshake::new(Version::V5Hostname, d, None, Socks5Auth::default(), None).unwrap();
         send(&mut h);
@@ -518,8 +514,13 @@ struct Shook {
 }
 
 /// Run a handshake against the proxy's `pieces`, as the connection does:
-/// each request sent, then its reply read once enough of it came.
-fn shake(start: impl Fn() -> Result<Handshake, SocksError>, pieces: &[&[u8]]) -> Shook {
+/// each request sent, then its reply read once enough of it came; `given`
+/// handed in as the destination's name resolved here, if it waits for it.
+fn shake(
+    start: impl Fn() -> Result<Handshake, SocksError>,
+    given: Resolved,
+    pieces: &[&[u8]],
+) -> Shook {
     let mut got = Shook {
         sent: Vec::new(),
         used: 0,
@@ -536,6 +537,12 @@ fn shake(start: impl Fn() -> Result<Handshake, SocksError>, pieces: &[&[u8]]) ->
     let mut received = Vec::new();
     let mut pieces = pieces.iter();
     while !h.done() {
+        if h.awaits_target()
+            && let Err(e) = h.resolved(given, &mut |_| {})
+        {
+            got.error = Some(e);
+            break;
+        }
         got.sent.extend_from_slice(&send(&mut h));
         match h.take(&received) {
             Ok(Took::Need(n)) => {
@@ -626,9 +633,7 @@ fn version() -> impl Strategy<Value = Version> {
 
 fn resolved() -> impl Strategy<Value = Resolved> {
     prop_oneof![
-        Just(Resolved::Remote),
         Just(Resolved::NoAddress),
-        Just(Resolved::Failed),
         any::<[u8; 4]>().prop_map(|a| Resolved::Address(IpAddr::from(a))),
         any::<[u8; 16]>().prop_map(|a| Resolved::Address(IpAddr::from(a))),
     ]
@@ -663,7 +668,7 @@ proptest! {
     ) {
         let start = || {
             let creds = creds.as_ref().map(|(user, password)| Creds { user, password, service: b"" });
-            let d = Dest { name: &name, port, resolved };
+            let d = Dest { name: &name, port };
             let library = library.map(|nec| GssMethod {
                 library: crate::libraries::Security::Gss(&gss::ECHO),
                 nec,
@@ -671,9 +676,9 @@ proptest! {
             });
             Handshake::new(version, d, creds, Socks5Auth { basic, gssapi, only }, library)
         };
-        let whole = shake(start, &[&reply]);
+        let whole = shake(start, resolved, &[&reply]);
         let pieces = crate::untrusted::pieces(&reply, &cuts);
-        prop_assert_eq!(shake(start, &pieces), whole);
+        prop_assert_eq!(shake(start, resolved, &pieces), whole);
     }
 
     /// Likewise for a SOCKS5 proxy offered GSS-API, its messages whole or
@@ -686,7 +691,7 @@ proptest! {
         basic in any::<bool>(),
     ) {
         let start = || {
-            let d = Dest { name: b"h", port: 80, resolved: Resolved::Remote };
+            let d = Dest { name: b"h", port: 80 };
             let library = Some(GssMethod {
                 library: crate::libraries::Security::Gss(&gss::ECHO),
                 nec,
@@ -695,8 +700,10 @@ proptest! {
             let auth = Socks5Auth { basic, ..Socks5Auth::default() };
             Handshake::new(Version::V5Hostname, d, None, auth, library)
         };
-        let whole = shake(start, &[&reply]);
+        // A name the proxy resolves: nothing is handed in.
+        let given = Resolved::NoAddress;
+        let whole = shake(start, given, &[&reply]);
         let pieces = crate::untrusted::pieces(&reply, &cuts);
-        prop_assert_eq!(shake(start, &pieces), whole);
+        prop_assert_eq!(shake(start, given, &pieces), whole);
     }
 }

@@ -97,7 +97,7 @@ fn method(library: &'static Scripted, nec: bool) -> Option<GssMethod> {
 
 /// A handshake through a proxy offering GSS-API, its offer sent.
 fn offered(library: &'static Scripted, nec: bool) -> Handshake {
-    let d = dest(b"host.example", Resolved::Remote);
+    let d = dest(b"host.example");
     let mut h = Handshake::new(
         Version::V5Hostname,
         d,
@@ -180,7 +180,7 @@ fn gss_error(e: SocksError) -> GssError {
 fn gss_api_is_offered_where_built_in_and_allowed() {
     let gss = Scripted::leaked();
     let greet = |creds, auth, built: bool| {
-        let d = dest(b"h", Resolved::Remote);
+        let d = dest(b"h");
         let library = if built { method(gss, false) } else { None };
         let mut h = Handshake::new(Version::V5Hostname, d, creds, auth, library).unwrap();
         send(&mut h)
@@ -205,7 +205,7 @@ fn gss_api_is_offered_where_built_in_and_allowed() {
     };
     assert_eq!(greet(up(), gss_only, true), b"\x05\x02\x00\x01");
     // Picked though not built in, or not allowed.
-    let d = dest(b"h", Resolved::Remote);
+    let d = dest(b"h");
     let mut h = Handshake::new(Version::V5Hostname, d, None, all, None).unwrap();
     send(&mut h);
     assert_eq!(h.take(b"\x05\x01"), Err(SocksError::GssapiNotSupported));
@@ -451,7 +451,7 @@ fn the_service_is_the_credentials_or_rcmd() {
             GssCall::InitSecContext,
             status(1, 2),
         )));
-        let d = dest(b"h", Resolved::Remote);
+        let d = dest(b"h");
         let c = Some(Creds {
             user: b"u",
             password: b"p",

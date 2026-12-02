@@ -370,9 +370,9 @@ fn a_pre_proxy_s_and_a_tunnel_s_setup_is_traced_as_c() {
     });
     assert_eq!(ran.result, Ok(()));
     let mut want = expect(&raced("proxy", &format!("127.0.0.1:{PORT}")));
-    // C's DNS filter for the proxy's address makes a call of its own
-    // before the SOCKS handshake's second, which is not made here: its
-    // lookup is not traced (ENGINE.md 2.5).
+    // The SOCKS filter is entered as it is added; the DNS filter for the
+    // proxy's address, started as the handshake first waits, enters it
+    // again (`cf_dns_connect`); the proxy's grant comes at the third.
     let socks = "[SETUP] connect [CHAIN][!DNS][!DNS][!SETUP][!SOCKS][HAPPY-EYEBALLS][TCP]<fd=1000>";
     want.extend(expect(&format!(
         "[SETUP] added SOCKS filter to 127.0.0.2:3128
@@ -559,6 +559,212 @@ fn name_lines(ran: &Ran) -> Vec<String> {
         .map(|l| l.trim_end().to_owned())
         .filter(|l| life.iter().any(|p| l.contains(p)))
         .collect()
+}
+
+/// A handle tracing the SOCKS filter, the socket below it, the DNS
+/// filters and the setup filter.
+fn tracing_socks_names() -> Easy {
+    let mut e = Easy::new();
+    let components = Components::new().unwrap();
+    components.configure(b"setup,dns,socks,tcp,multi");
+    e.set_components(Some(components));
+    e
+}
+
+/// Where `line` is first said, which it must be.
+fn said_at(said: &[String], line: &str) -> usize {
+    said.iter()
+        .position(|l| l == line)
+        .unwrap_or_else(|| panic!("{line:?} in {said:#?}"))
+}
+
+/// The text of a run, each line trimmed.
+fn lines_of(ran: &Ran) -> Vec<String> {
+    ran.seen
+        .text()
+        .into_iter()
+        .map(|l| l.trim_end().to_owned())
+        .collect()
+}
+
+/// Through a SOCKS5 proxy given an address, the destination's name is
+/// looked up as the handshake first waits, its offer sent: its DNS filter,
+/// above the SOCKS one, starts after the SOCKS filter's first call, then
+/// connects the filters below it again, the setup filter saying so; the
+/// address is asked of it as the handshake reaches its RESOLVING state
+/// (`cf_dns_connect`, `socks5_resolving`). The C build traces the same
+/// order against such a proxy.
+#[test]
+fn a_socks5_target_is_looked_up_as_the_handshake_first_waits() {
+    let replies: [&[u8]; 3] = [b"\x05\x00", SOCKS5_GRANTED, OK];
+    let talk = Conversation::replies(&replies, false)
+        .per_send()
+        .late_replies();
+    let mut m = serving(Peer::Accepts, &[&talk]);
+    let ran = get_with(&mut m, tracing_socks_names(), "/", talk.clone(), |o| {
+        through_socks(o, "socks5", b"http://localhost:8990/a");
+    });
+    assert_eq!(ran.result, Ok(()));
+    let said = lines_of(&ran);
+    let chain = "[SETUP] connect [CHAIN][!DNS][!DNS][!SETUP][!SOCKS][HAPPY-EYEBALLS][TCP]<fd=1000>";
+    let added = said_at(&said, "[SETUP] added SOCKS filter to localhost:8990");
+    let offered = said_at(&said, "[TCP] send(len=3) -> 0, 3");
+    let waits = said_at(&said, "[TCP] recv(len=2) -> 81, 0");
+    let starts = said_at(&said, "[DNS] [A+AAAA] cf_dns_start host localhost:8990");
+    let granted = said_at(&said, "[TCP] recv(len=2) -> 0, 2");
+    let asked = said_at(
+        &said,
+        "[DNS] get 0th result for localhost:8990, family=10, dns=1",
+    );
+    assert!(
+        added < offered && offered < waits && waits < starts,
+        "{said:#?}"
+    );
+    assert!(starts < granted && granted < asked, "{said:#?}");
+    if cfg!(feature = "debug-hooks") {
+        let resolving = said_at(&said, "[SOCKS] [SOCKS5_REQ1_INIT] -> [SOCKS5_RESOLVING]");
+        assert!(granted < resolving && resolving < asked, "{said:#?}");
+    }
+    // The setup filter is entered as the SOCKS filter is added, and again
+    // as the destination's filter, started, connects it.
+    let entered: Vec<usize> = said
+        .iter()
+        .enumerate()
+        .filter(|(_, l)| *l == chain)
+        .map(|(n, _)| n)
+        .collect();
+    assert!(entered.len() >= 2, "{said:#?}");
+    assert!(
+        entered[0] < offered && starts < entered[1] && entered[1] < granted,
+        "{said:#?}"
+    );
+}
+
+/// A SOCKS5 proxy's destination answered late: its DNS filter, above the
+/// setup filter, is asked for the answer each call before the setup
+/// filter is entered, the answer reported there, and not asked again as
+/// it connects the filters below it just after its start
+/// (`cf_dns_connect`). The C build over c-ares says its lines in this
+/// order.
+#[test]
+fn a_late_socks_target_is_asked_before_the_setup_is_entered() {
+    let clock = ManualClock::new().unwrap();
+    let replies: [&[u8]; 3] = [b"\x05\x00", SOCKS5_GRANTED, OK];
+    let talk = Conversation::replies(&replies, false).per_send();
+    let late = crate::conn::io::Late::new();
+    let at = std::net::SocketAddr::from(([127, 0, 0, 1], PORT));
+    let net = records_as_built(FakeNet::new(clock.clone()).with_peer(at, Peer::Accepts))
+        .with_conversation(at, talk.clone())
+        .with_late_name("late.test", &[[127, 0, 0, 1].into()], &late);
+    let mut m = Multi::with_env(Env {
+        clock: Box::new(clock.clone()),
+        net: Box::new(net),
+        arena: ArenaPolicy::new(16, 0).unwrap(),
+        waker: None,
+    })
+    .unwrap();
+    let seen = Seen::default();
+    let mut e = tracing_socks_names();
+    let o = e.options_mut();
+    o.output.verbose = true;
+    o.callbacks
+        .rare
+        .set(
+            |r| &mut r.debug,
+            Some(Handler::debug(seen.clone()).unwrap()),
+        )
+        .unwrap();
+    through_socks(o, "socks5", b"http://late.test:8990/a");
+    let id = m.add(Box::new(e), (), &mut NoEvents).unwrap();
+    let run = |m: &mut Multi| {
+        for _ in 0..20 {
+            m.perform(&mut NoEvents).unwrap();
+            clock.advance(std::time::Duration::from_millis(1));
+        }
+    };
+    run(&mut m);
+    late.release();
+    let result = drive_to_completion(&mut m, id, &mut NoEvents).unwrap();
+    let said: Vec<String> = seen
+        .text()
+        .into_iter()
+        .map(|l| l.trim_end().to_owned())
+        .collect();
+    assert_eq!(result, Ok(()), "{said:#?}");
+    let chain = "[SETUP] connect [CHAIN][!DNS][!DNS][!SETUP][!SOCKS][HAPPY-EYEBALLS][TCP]<fd=1000>";
+    let start = said_at(&said, "[DNS] [A+AAAA] cf_dns_start host late.test:8990");
+    let answered = said_at(&said, "Host late.test:8990 was resolved.");
+    // Each call until the answer asks once, right before the setup filter
+    // is entered; the start's own ask stands for the call that started it.
+    let waiting = &said[start..answered];
+    let asks = "[DNS] [A+AAAA] resolve incomplete, responses=-, ongoing=2 for late.test:8990";
+    let entries: Vec<usize> = (0..waiting.len())
+        .filter(|&n| waiting[n] == chain)
+        .collect();
+    assert!(entries.len() >= 2, "{said:#?}");
+    for &n in &entries {
+        assert_eq!(
+            waiting[n - 1],
+            asks,
+            "asked as the setup is entered: {said:#?}"
+        );
+    }
+    let asked = waiting.iter().filter(|l| *l == asks).count();
+    assert_eq!(asked, entries.len(), "{said:#?}");
+    // The answer marks the name's time as it is reported, on the
+    // connection's own chain (`cf_dns_connect`'s `Curl_pgrsTime`).
+    let marked = &said[answered - 1];
+    assert!(
+        marked.starts_with("[MULTI] [CONNECTING] [PGRS-NAMELOOKUP] added "),
+        "{said:#?}"
+    );
+    // The answer is reported, then the setup filter entered, then the
+    // address asked for.
+    let entered = answered + said_at(&said[answered..], chain);
+    let address = said_at(
+        &said,
+        "[DNS] get 0th result for late.test:8990, family=10, dns=1",
+    );
+    assert!(answered < entered && entered < address, "{said:#?}");
+}
+
+/// A SOCKS proxy's destination that does not resolve fails the transfer
+/// as the name's lookup, its DNS filter failing before the SOCKS one runs
+/// again: C's words and code for a host not resolved, no proxy error, and
+/// the SOCKS state not said to fail. SOCKS4 sends nothing; SOCKS5's offer
+/// went before the lookup started (`cf_dns_connect`).
+#[test]
+fn a_socks_target_that_does_not_resolve_fails_as_the_name() {
+    for (kind, sent) in [("socks4", &b""[..]), ("socks5", &b"\x05\x01\x00"[..])] {
+        let talk = Conversation::replies(&[b"\x05\x00"], false).per_send();
+        let mut m = serving(Peer::Accepts, &[&talk]);
+        let ran = get_with(&mut m, tracing_socks_names(), "/", talk.clone(), |o| {
+            through_socks(o, kind, b"http://nosuch.test/a");
+        });
+        let said = lines_of(&ran);
+        assert_eq!(
+            ran.result,
+            Err(ErrorKind::CouldntResolveHost),
+            "{kind} {said:#?}"
+        );
+        let failure = ran.easy.report().failure().unwrap();
+        assert!(
+            failure.starts_with(b"Could not resolve host: nosuch.test"),
+            "{failure:?}"
+        );
+        assert_eq!(ran.easy.report().proxy_error(), None, "{kind}");
+        assert!(
+            !said.iter().any(|l| l.contains("SOCKS_FAILED")),
+            "{kind} {said:#?}"
+        );
+        assert!(
+            !said
+                .iter()
+                .any(|l| l.contains("resolving SOCKS destination")),
+            "{said:#?}"
+        );
+        assert_eq!(talk.received(), sent, "{kind}");
+    }
 }
 
 /// Through a SOCKS4 proxy, which is given an address, the origin's name

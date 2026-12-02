@@ -4,6 +4,7 @@
 use super::*;
 use crate::conn::asyncs::Holder;
 use crate::conn::{Late, LateLook};
+use crate::options::IpVersion;
 
 /// Who is asked for an origin's HTTPS record.
 #[derive(Debug)]
@@ -332,8 +333,6 @@ impl Attempt {
 #[derive(Debug)]
 pub(crate) enum Handshake {
     Socks(socks::Socks),
-    /// A SOCKS handshake about to start, the destination's name to come.
-    SocksTarget(crate::conn::socks::Version),
     /// An HTTP proxy's tunnel, with `CONNECT`.
     Connect(tunnel::Tunnel),
     /// An HTTPS proxy's tunnel, with `CONNECT` as a stream of an HTTP/2
@@ -359,7 +358,7 @@ impl Handshake {
     /// The filter C's chain holds for it.
     pub(super) fn filter(&self) -> Component {
         match self {
-            Handshake::Socks(_) | Handshake::SocksTarget(_) => Component::Socks,
+            Handshake::Socks(_) => Component::Socks,
             Handshake::Connect(_) => Component::HttpProxy,
             Handshake::H2Connect(_) => Component::H2Proxy,
             Handshake::Quic(_) => Component::Http3,
@@ -376,7 +375,6 @@ impl Handshake {
     pub(super) fn interest(&self, setup: &ConnectMachine) -> Events {
         match self {
             Handshake::Socks(s) => setup.handshake_pollset(s.interest()),
-            Handshake::SocksTarget(_) => setup.handshake_pollset(Events::NONE),
             Handshake::Connect(t) => setup.handshake_pollset(t.interest()),
             Handshake::H2Connect(p) => setup.handshake_pollset(p.connect_interest()),
             Handshake::Quic(q) => setup.handshake_pollset(q.wants()),
@@ -702,7 +700,6 @@ fn setup_timed_out<H: Host>(c: &mut Connecting, cx: &mut StepCx<'_, H>) -> Error
         ),
         Some(
             Handshake::Socks(_)
-            | Handshake::SocksTarget(_)
             | Handshake::Haproxy(_)
             | Handshake::Tls(_)
             | Handshake::EchRecord(_)
@@ -831,6 +828,12 @@ fn connecting_step<H: Host>(
             }
         }
         let lead = c.leader();
+        // A DNS filter a handshake added above the setup filter started,
+        // and connects the chain below it again.
+        if c.attempt(lead).is_some_and(|m| m.reenters) {
+            c.attempt_mut(lead).reenters = false;
+            entered = false;
+        }
         let chain = enter_setup(&mut c, cx, &mut entered, lead);
         let partly = c.lead().and_then(ConnectMachine::partly_made);
         let https = c.https;
@@ -955,9 +958,10 @@ fn resolved<H: Host>(
     }
     // A Unix socket's address is made, not looked up (`resolv_unix`).
     if !c.route.destination().is_unix() {
-        trace_lookup(cx, &c.route, Some(found));
+        let of = Lookup::first(&c.route);
+        trace_lookup(cx, of, Some(found));
         if let Found::Stale(asked) | Found::Resolved(asked) = found {
-            trace_resolved(cx, &c.route, Some(asked), answer.as_deref());
+            trace_resolved(cx, of, Some(asked), answer.as_deref());
         }
     }
     cx.mark(Timer::NameLookup);
@@ -1002,6 +1006,15 @@ fn enter_setup<H: Host>(
     entered: &mut bool,
     a: Attempt,
 ) -> Option<Chain> {
+    // A SOCKS proxy's destination's DNS filter sits above the setup
+    // filter, and is connected first: a failed lookup fails the call
+    // before the setup filter is entered.
+    if !*entered && let Some(Handshake::Socks(_)) = c.handshake(a) {
+        let (mut s, mut t) = c.shaking(a);
+        if socks::ask_first(&mut s, &mut t, cx) {
+            *entered = true;
+        }
+    }
     let head = head_of(c);
     let mut ask = c.record_ask;
     let baller = https::baller(c, a);
@@ -1659,7 +1672,6 @@ pub(super) fn step_handshake<H: Host>(
 ) -> Result<Wake, Failure> {
     let under_way = match s.handshake.as_deref().expect("a handshake under way") {
         Handshake::Socks(_) => socks::step,
-        Handshake::SocksTarget(_) => socks::awaited,
         Handshake::Connect(_) => tunnel::step,
         Handshake::H2Connect(_) => h2tunnel::step,
         Handshake::Quic(_) => quictunnel::step,
@@ -1672,12 +1684,12 @@ pub(super) fn step_handshake<H: Host>(
 
 /// The name `route` connects to first, missing from the cache, is not
 /// resolved for IPv6 alone without IPv6 (`can_resolve_dns_queries`).
-fn no_ipv6<H: Host>(cx: &mut StepCx<'_, H>, route: &NetRoute, proxy: bool) -> ErrorKind {
-    trace_lookup(cx, route, Some(Found::Resolved(Asked::Resolver(None))));
-    let peer = route.destination();
+fn no_ipv6<H: Host>(cx: &mut StepCx<'_, H>, of: Lookup<'_>) -> ErrorKind {
+    trace_lookup(cx, of, Some(Found::Resolved(Asked::Resolver(None))));
+    let peer = of.peer;
     let (host, at) = (peer.name(), port_text(peer.port()));
-    let queries = queries(peer, route.ip(), cx.rest.ipv6_works);
-    let kind = if proxy {
+    let queries = queries(peer, of.ip, cx.rest.ipv6_works);
+    let kind = if of.proxy {
         ErrorKind::CouldntResolveProxy
     } else {
         ErrorKind::CouldntResolveHost
@@ -1701,14 +1713,14 @@ fn port_text(port: u16) -> Text<8> {
 /// The debug build failed the resolve of IPv6 addresses alone of the name
 /// `route` connects to first, before the cache was looked in
 /// (`hostip_resolv`, `CURL_DBG_RESOLV_FAIL_IPV6`).
-fn debug_failed_ipv6<H: Host>(cx: &mut StepCx<'_, H>, route: &NetRoute, proxy: bool) -> ErrorKind {
-    let peer = route.destination();
+fn debug_failed_ipv6<H: Host>(cx: &mut StepCx<'_, H>, of: Lookup<'_>) -> ErrorKind {
+    let peer = of.peer;
     let (host, at) = (peer.name(), port_text(peer.port()));
     // The C debug build's line, which the lookup said in a debug build;
     // said here in any other, as only a debug build fails the resolve.
     #[cfg(not(feature = "debug-hooks"))]
     {
-        let queries = queries(peer, route.ip(), cx.rest.ipv6_works).as_bytes();
+        let queries = queries(peer, of.ip, cx.rest.ipv6_works).as_bytes();
         trace::of_with(
             cx,
             Component::Dns,
@@ -1716,7 +1728,7 @@ fn debug_failed_ipv6<H: Host>(cx: &mut StepCx<'_, H>, route: &NetRoute, proxy: b
         );
     }
     trace::info(cx, format_args!("DEBUG fail ipv6 resolve"));
-    let (what, kind): (&[u8], _) = if proxy {
+    let (what, kind): (&[u8], _) = if of.proxy {
         (b"proxy", ErrorKind::CouldntResolveProxy)
     } else {
         (b"host", ErrorKind::CouldntResolveHost)
@@ -1730,12 +1742,12 @@ fn debug_failed_ipv6<H: Host>(cx: &mut StepCx<'_, H>, route: &NetRoute, proxy: b
 /// lines the lookup said as it looked (`hostip_resolv`,
 /// `Curl_dnscache_get`): what is left is the queries of a resolve that
 /// queued its own and said none as it went.
-fn trace_lookup<H: Host>(cx: &mut StepCx<'_, H>, route: &NetRoute, found: Option<Found>) {
+fn trace_lookup<H: Host>(cx: &mut StepCx<'_, H>, of: Lookup<'_>, found: Option<Found>) {
     if let Some(
         Found::Stale(Asked::Resolver(Some(q))) | Found::Resolved(Asked::Resolver(Some(q))),
     ) = found
     {
-        let peer = route.destination();
+        let peer = of.peer;
         let (name, at) = (peer.name(), port_text(peer.port()));
         let xfer = cx.easy().report().transfer_number().map_or(0, |n| n.get());
         let dns = Component::Dns;
@@ -1888,9 +1900,10 @@ pub(crate) fn side_resolved_at<H: Host>(
     if route.destination().is_unix() {
         return;
     }
-    trace_lookup(cx, route, Some(found));
+    let of = Lookup::first(route);
+    trace_lookup(cx, of, Some(found));
     if let Found::Stale(asked) | Found::Resolved(asked) = found {
-        trace_resolved(cx, route, Some(asked), answer);
+        trace_resolved(cx, of, Some(asked), answer);
     }
     if let Some(answer) = answer {
         report_resolved(cx, answer, route.destination().port());
@@ -1945,16 +1958,16 @@ fn side_name_due<H: Host>(
 /// its polls not traced.
 fn trace_resolved<H: Host>(
     cx: &mut StepCx<'_, H>,
-    route: &NetRoute,
+    of: Lookup<'_>,
     asked: Option<Asked>,
     answer: Option<&crate::conn::Answer>,
 ) {
     let addrs = answer.map_or(&[][..], |a| a.addrs());
-    let peer = route.destination();
+    let peer = of.peer;
     let (name, at, queries) = (
         peer.name(),
         port_text(peer.port()),
-        queries(peer, route.ip(), cx.rest.ipv6_works),
+        queries(peer, of.ip, cx.rest.ipv6_works),
     );
     let at = at.bytes();
     let code = match asked {
@@ -2450,178 +2463,12 @@ pub(crate) fn connect_failed<H: Host>(
         ConnectError::Aborted => return ErrorKind::AbortedByCallback,
         ConnectError::Refused(kind) => return kind,
         ConnectError::Unresolved(why) => {
-            match why {
-                Unresolved::GaveUp => unreachable!("said of a blocking resolve, to its caller"),
-                Unresolved::NoIpv6 => return no_ipv6(cx, route, proxy.is_some()),
-                Unresolved::DebugFailIpv6 => return debug_failed_ipv6(cx, route, proxy.is_some()),
-                Unresolved::UnixPathTooLong => {
-                    // `resolv_unix`, then the name's filter, which says
-                    // the path alone.
-                    let path = first.name();
-                    let kind = ErrorKind::CouldntResolveHost;
-                    let kind =
-                        trace::fail_with(cx, kind, &[b"Unix socket path too long: '", path, b"'"]);
-                    trace::info_with(cx, &[b"Could not resolve: ", path]);
-                    return kind;
-                }
-                Unresolved::Onion => {
-                    let (onion, at) = (first.name(), port_text(first.port()));
-                    let kind = match proxy {
-                        Some(_) => ErrorKind::CouldntResolveProxy,
-                        None => ErrorKind::CouldntResolveHost,
-                    };
-                    let why = format_args!("Not resolving .onion address (RFC 7686)");
-                    let kind = trace::fail(cx, kind, why);
-                    trace::info_with(cx, &[b"Could not resolve: ", onion, at.bytes()]);
-                    trace::info_with(cx, &[b"Could not resolve: ", onion]);
-                    return kind;
-                }
-                Unresolved::Negative => trace_lookup(cx, route, None),
-                Unresolved::NegativeMeanwhile
-                | Unresolved::Resolver {
-                    says_its_own: true, ..
-                } => {}
-                Unresolved::Resolver { queued, .. } => {
-                    // A setup's resolve that queued its queries said its
-                    // own lines as they were answered (`says_its_own`).
-                    assert!(queued.is_none(), "a queued resolve says its own lines");
-                    trace_lookup(cx, route, Some(Found::Resolved(Asked::Resolver(None))));
-                    trace_resolved(cx, route, None, None);
-                }
-                Unresolved::NoAddress(found) => {
-                    trace_lookup(cx, route, Some(found));
-                    if let Found::Stale(asked) | Found::Resolved(asked) = found {
-                        trace_resolved(cx, route, Some(asked), None);
-                    }
-                }
-            }
-            // The name looked up is the first peer's: with a proxy, the
-            // first proxy's.
-            let (host, at) = (first.name(), port_text(first.port()));
-            let at = at.bytes();
-            let (what, kind): (&[u8], _) = match proxy {
-                Some(_) => (b"Could not resolve proxy: ", ErrorKind::CouldntResolveProxy),
-                None => (b"Could not resolve host: ", ErrorKind::CouldntResolveHost),
+            let of = Lookup {
+                peer: first,
+                ip: route.ip(),
+                proxy: proxy.is_some(),
             };
-            if why == Unresolved::Negative {
-                trace::info(cx, format_args!("Negative DNS entry"));
-            }
-            let kind = match why {
-                // The resolver says so as it answers, with its reason if
-                // it gives one, as the reference build's c-ares does
-                // (`ares_strerror`), and the lookup again without
-                // (`Curl_async_failed`, twice).
-                Unresolved::Resolver {
-                    explained,
-                    over_doh: false,
-                    library_status,
-                    ..
-                } => {
-                    let kind = match explained {
-                        Some(reason) => trace::fail_with(
-                            cx,
-                            kind,
-                            &[what, host, b" (", reason.as_bytes(), b")"],
-                        ),
-                        None => trace::fail_with(cx, kind, &[what, host]),
-                    };
-                    if let Some(status) = library_status {
-                        let queries = queries(first, route.ip(), cx.rest.ipv6_works);
-                        let code = trace::Code(Err(kind));
-                        trace::of(
-                            cx,
-                            Component::Dns,
-                            format_args!(
-                                "[{queries}] ares_take_result, result={code}, ares_result=0, \
-                                 ares_status={status}, dns=not found"
-                            ),
-                        );
-                    }
-                    trace::fail_with(cx, kind, &[what, host])
-                }
-                _ => trace::fail_with(cx, kind, &[what, host]),
-            };
-            // Failed inside its start, the resolve's record goes, and the
-            // start says it is done (`hostip_resolv_start`'s
-            // `Curl_async_destroy`, `hostip_resolv`).
-            if let Unresolved::Resolver {
-                in_start: Some(holder),
-                ..
-            } = why
-            {
-                super::names::async_gone(cx, holder);
-                let queries = queries(first, route.ip(), cx.rest.ipv6_works);
-                let code = trace::Code(Err(kind));
-                trace::of(
-                    cx,
-                    Component::Dns,
-                    format_args!("[{queries}] hostip_resolv started -> {code}"),
-                );
-            }
-            // What the resolver said no to is kept as said
-            // (`Curl_dnscache_add_negative`).
-            if let Unresolved::Resolver {
-                why: ResolveFailure::NotFound | ResolveFailure::NoData,
-                ..
-            } = why
-            {
-                let queries = queries(first, route.ip(), cx.rest.ipv6_works);
-                trace::of_with(
-                    cx,
-                    Component::Dns,
-                    &[
-                        b"cache negative name resolve for ",
-                        host,
-                        at,
-                        b" type=",
-                        queries.as_bytes(),
-                    ],
-                );
-            }
-            // Said once, by the resolve, and only that it failed
-            // (`Curl_async_failed`).
-            if why == Unresolved::NegativeMeanwhile {
-                let queries = queries(first, route.ip(), cx.rest.ipv6_works);
-                let code = trace::Code(Err(kind));
-                trace::of(
-                    cx,
-                    Component::Dns,
-                    format_args!("[{queries}] error resolving: {code}"),
-                );
-                return kind;
-            }
-            trace::info_with(cx, &[b"Could not resolve: ", host, at]);
-            // The name's filter says so of any resolver's failure
-            // (`cf_dns_connect`).
-            if let Unresolved::Resolver {
-                over_doh: false,
-                in_start,
-                ..
-            } = why
-            {
-                // A start that failed says so itself (`cf_dns_start`).
-                if in_start.is_some() {
-                    trace::info_with(cx, &[b"Could not resolve: ", host]);
-                }
-                let queries = queries(first, route.ip(), cx.rest.ipv6_works);
-                let code = trace::Code(Err(kind));
-                trace::of(
-                    cx,
-                    Component::Dns,
-                    format_args!("[{queries}] error resolving: {code}"),
-                );
-            }
-            if why == Unresolved::Negative {
-                trace::info_with(cx, &[b"Could not resolve: ", host]);
-                let queries = queries(first, route.ip(), cx.rest.ipv6_works);
-                let code = trace::Code(Err(kind));
-                trace::of(
-                    cx,
-                    Component::Dns,
-                    format_args!("[{queries}] error resolving: {code}"),
-                );
-            }
-            return kind;
+            return unresolved(cx, of, why);
         }
         ConnectError::Failed(_, kind) => {
             // The drive traced the failure, and kept its number.
@@ -2665,6 +2512,209 @@ pub(crate) fn connect_failed<H: Host>(
     let why = failure.message();
     line.text(format_args!("after {ms} ms: {why}"));
     trace::fail_with(cx, failure, &[line.bytes()])
+}
+
+/// A name a setup looks up, as its DNS filter looks it up: the first
+/// peer, or a SOCKS proxy's destination resolved here.
+#[derive(Clone, Copy)]
+pub(super) struct Lookup<'a> {
+    pub(super) peer: &'a Peer,
+    /// The IP version its queries ask for.
+    pub(super) ip: IpVersion,
+    /// It is a proxy's name (`for_proxy`), its failure said as one.
+    pub(super) proxy: bool,
+}
+
+impl<'a> Lookup<'a> {
+    /// The name `route` connects to first.
+    pub(super) fn first(route: &'a NetRoute) -> Lookup<'a> {
+        Lookup {
+            peer: route.destination(),
+            ip: route.ip(),
+            proxy: route.proxy.is_some(),
+        }
+    }
+}
+
+/// The lookup of `of` failed, `why`, as C's resolve and the name's
+/// filter say it (`Curl_async_failed`, `cf_dns_connect`).
+pub(super) fn unresolved<H: Host>(
+    cx: &mut StepCx<'_, H>,
+    of: Lookup<'_>,
+    why: Unresolved,
+) -> ErrorKind {
+    let first = of.peer;
+    match why {
+        Unresolved::GaveUp => unreachable!("said of a blocking resolve, to its caller"),
+        Unresolved::NoIpv6 => return no_ipv6(cx, of),
+        Unresolved::DebugFailIpv6 => return debug_failed_ipv6(cx, of),
+        Unresolved::UnixPathTooLong => {
+            // `resolv_unix`, then the name's filter, which says
+            // the path alone.
+            let path = first.name();
+            let kind = ErrorKind::CouldntResolveHost;
+            let kind = trace::fail_with(cx, kind, &[b"Unix socket path too long: '", path, b"'"]);
+            trace::info_with(cx, &[b"Could not resolve: ", path]);
+            return kind;
+        }
+        Unresolved::Onion => {
+            let (onion, at) = (first.name(), port_text(first.port()));
+            let kind = if of.proxy {
+                ErrorKind::CouldntResolveProxy
+            } else {
+                ErrorKind::CouldntResolveHost
+            };
+            let why = format_args!("Not resolving .onion address (RFC 7686)");
+            let kind = trace::fail(cx, kind, why);
+            trace::info_with(cx, &[b"Could not resolve: ", onion, at.bytes()]);
+            trace::info_with(cx, &[b"Could not resolve: ", onion]);
+            return kind;
+        }
+        Unresolved::Negative => trace_lookup(cx, of, None),
+        Unresolved::NegativeMeanwhile
+        | Unresolved::Resolver {
+            says_its_own: true, ..
+        } => {}
+        Unresolved::Resolver { queued, .. } => {
+            // A setup's resolve that queued its queries said its
+            // own lines as they were answered (`says_its_own`).
+            assert!(queued.is_none(), "a queued resolve says its own lines");
+            trace_lookup(cx, of, Some(Found::Resolved(Asked::Resolver(None))));
+            trace_resolved(cx, of, None, None);
+        }
+        Unresolved::NoAddress(found) => {
+            trace_lookup(cx, of, Some(found));
+            if let Found::Stale(asked) | Found::Resolved(asked) = found {
+                trace_resolved(cx, of, Some(asked), None);
+            }
+        }
+    }
+    // The name looked up is the first peer's: with a proxy, the
+    // first proxy's.
+    let (host, at) = (first.name(), port_text(first.port()));
+    let at = at.bytes();
+    let (what, kind): (&[u8], _) = if of.proxy {
+        (b"Could not resolve proxy: ", ErrorKind::CouldntResolveProxy)
+    } else {
+        (b"Could not resolve host: ", ErrorKind::CouldntResolveHost)
+    };
+    if why == Unresolved::Negative {
+        trace::info(cx, format_args!("Negative DNS entry"));
+    }
+    let kind = match why {
+        // The resolver says so as it answers, with its reason if
+        // it gives one, as the reference build's c-ares does
+        // (`ares_strerror`), and the lookup again without
+        // (`Curl_async_failed`, twice).
+        Unresolved::Resolver {
+            explained,
+            over_doh: false,
+            library_status,
+            ..
+        } => {
+            let kind = match explained {
+                Some(reason) => {
+                    trace::fail_with(cx, kind, &[what, host, b" (", reason.as_bytes(), b")"])
+                }
+                None => trace::fail_with(cx, kind, &[what, host]),
+            };
+            if let Some(status) = library_status {
+                let queries = queries(first, of.ip, cx.rest.ipv6_works);
+                let code = trace::Code(Err(kind));
+                trace::of(
+                    cx,
+                    Component::Dns,
+                    format_args!(
+                        "[{queries}] ares_take_result, result={code}, ares_result=0, \
+                             ares_status={status}, dns=not found"
+                    ),
+                );
+            }
+            trace::fail_with(cx, kind, &[what, host])
+        }
+        _ => trace::fail_with(cx, kind, &[what, host]),
+    };
+    // Failed inside its start, the resolve's record goes, and the
+    // start says it is done (`hostip_resolv_start`'s
+    // `Curl_async_destroy`, `hostip_resolv`).
+    if let Unresolved::Resolver {
+        in_start: Some(holder),
+        ..
+    } = why
+    {
+        super::names::async_gone(cx, holder);
+        let queries = queries(first, of.ip, cx.rest.ipv6_works);
+        let code = trace::Code(Err(kind));
+        trace::of(
+            cx,
+            Component::Dns,
+            format_args!("[{queries}] hostip_resolv started -> {code}"),
+        );
+    }
+    // What the resolver said no to is kept as said
+    // (`Curl_dnscache_add_negative`).
+    if let Unresolved::Resolver {
+        why: ResolveFailure::NotFound | ResolveFailure::NoData,
+        ..
+    } = why
+    {
+        let queries = queries(first, of.ip, cx.rest.ipv6_works);
+        trace::of_with(
+            cx,
+            Component::Dns,
+            &[
+                b"cache negative name resolve for ",
+                host,
+                at,
+                b" type=",
+                queries.as_bytes(),
+            ],
+        );
+    }
+    // Said once, by the resolve, and only that it failed
+    // (`Curl_async_failed`).
+    if why == Unresolved::NegativeMeanwhile {
+        let queries = queries(first, of.ip, cx.rest.ipv6_works);
+        let code = trace::Code(Err(kind));
+        trace::of(
+            cx,
+            Component::Dns,
+            format_args!("[{queries}] error resolving: {code}"),
+        );
+        return kind;
+    }
+    trace::info_with(cx, &[b"Could not resolve: ", host, at]);
+    // The name's filter says so of any resolver's failure
+    // (`cf_dns_connect`).
+    if let Unresolved::Resolver {
+        over_doh: false,
+        in_start,
+        ..
+    } = why
+    {
+        // A start that failed says so itself (`cf_dns_start`).
+        if in_start.is_some() {
+            trace::info_with(cx, &[b"Could not resolve: ", host]);
+        }
+        let queries = queries(first, of.ip, cx.rest.ipv6_works);
+        let code = trace::Code(Err(kind));
+        trace::of(
+            cx,
+            Component::Dns,
+            format_args!("[{queries}] error resolving: {code}"),
+        );
+    }
+    if why == Unresolved::Negative {
+        trace::info_with(cx, &[b"Could not resolve: ", host]);
+        let queries = queries(first, of.ip, cx.rest.ipv6_works);
+        let code = trace::Code(Err(kind));
+        trace::of(
+            cx,
+            Component::Dns,
+            format_args!("[{queries}] error resolving: {code}"),
+        );
+    }
+    kind
 }
 
 /// The addresses `answer` a name resolved to, found for port `port`, each

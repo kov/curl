@@ -416,11 +416,11 @@ witness: curl-core conn::threaded::tests::a_failure_is_given_no_reason
 file: crates/curl-core/src/multi/state/connecting.rs
 witness: curl-core multi::tests::a_failure_without_a_reason_is_said_twice
 --- old
-                    trace::fail_with(cx, kind, &[what, host])
-                }
-                _ => trace::fail_with(cx, kind, &[what, host]),
+            trace::fail_with(cx, kind, &[what, host])
+        }
+        _ => trace::fail_with(cx, kind, &[what, host]),
 --- new
-                    kind
+            kind
                 }
                 _ => trace::fail_with(cx, kind, &[what, host]),
 
@@ -490,15 +490,19 @@ witness: curl-core multi::tests::an_onion_name_is_never_resolved
 file: crates/curl-core/src/multi/state/connecting.rs
 witness: curl-core multi::tests::an_onion_name_is_never_resolved
 --- old
-                        Some(_) => ErrorKind::CouldntResolveProxy,
-                        None => ErrorKind::CouldntResolveHost,
-                    };
-                    let why = format_args!("Not resolving .onion address (RFC 7686)");
+            let kind = if of.proxy {
+                ErrorKind::CouldntResolveProxy
+            } else {
+                ErrorKind::CouldntResolveHost
+            };
+            let why = format_args!("Not resolving .onion address (RFC 7686)");
 --- new
-                        Some(_) => ErrorKind::CouldntResolveHost,
-                        None => ErrorKind::CouldntResolveHost,
-                    };
-                    let why = format_args!("Not resolving .onion address (RFC 7686)");
+            let kind = if of.proxy {
+                ErrorKind::CouldntResolveHost
+            } else {
+                ErrorKind::CouldntResolveHost
+            };
+            let why = format_args!("Not resolving .onion address (RFC 7686)");
 
 === a resolve entry's name not UTF-8 is traced lossily as it is added
 file: crates/curl-core/src/multi/state/leg.rs
@@ -919,13 +923,13 @@ file: crates/curl-core/src/multi/state/connecting.rs
 witness: curl-core multi::tests::the_dns_cache_traces_what_it_keeps_and_lets_go
 features: test-util
 --- old
-                trace::info_with(cx, &[b"Could not resolve: ", host]);
-                let queries = queries(first, route.ip(), cx.rest.ipv6_works);
-                let code = trace::Code(Err(kind));
+        trace::info_with(cx, &[b"Could not resolve: ", host]);
+        let queries = queries(first, of.ip, cx.rest.ipv6_works);
+        let code = trace::Code(Err(kind));
 --- new
-                trace::info_with(cx, &[b"Could not resolve: ", host]);
-                let queries = queries(first, route.ip(), cx.rest.ipv6_works);
-                let code = trace::Code(Ok(()));
+        trace::info_with(cx, &[b"Could not resolve: ", host]);
+        let queries = queries(first, of.ip, cx.rest.ipv6_works);
+        let code = trace::Code(Ok(()));
 
 === the threaded resolver says nothing as its resolve goes
 file: crates/curl-core/src/conn/connect.rs
@@ -979,9 +983,9 @@ file: crates/curl-core/src/multi/state/connecting.rs
 witness: curl-core multi::tests::a_failure_a_library_has_at_its_first_look_is_said_inside_the_start
 features: test-util
 --- old
-                super::names::async_gone(cx, holder);
+        super::names::async_gone(cx, holder);
 --- new
-                let _ = holder;
+        let _ = holder;
 
 === a blocking resolve's answer at the start's first look is taken in the wait
 file: crates/curl-core/src/conn/connect.rs

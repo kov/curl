@@ -114,34 +114,31 @@ pub(crate) struct Dest<'a> {
     /// The name, an address without brackets or a host (`dest->hostname`).
     pub(crate) name: &'a [u8],
     pub(crate) port: u16,
-    /// What resolving the name here found, for a version that does.
-    pub(crate) resolved: Resolved,
 }
 
-/// What resolving a destination's name here came to.
+/// What the destination's name, resolved here, gave the handshake.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Resolved {
-    /// It is not resolved here.
-    Remote,
     /// The address to ask for, of the families the version takes.
     Address(IpAddr),
     /// Resolved, to no address of those families.
     NoAddress,
-    /// The resolver could not resolve it.
-    Failed,
 }
 
 impl Resolved {
-    /// The address to ask a proxy of `version` for, of those `addrs`
-    /// (`Curl_conn_dns_get_ai`): SOCKS4's first IPv4 one, SOCKS5's first
-    /// IPv6 one where IPv4 is not insisted on, else its first IPv4 one.
+    /// The address to ask a proxy of `version`, which resolves here, for,
+    /// of those `addrs` (`Curl_conn_dns_get_ai`): SOCKS4's first IPv4
+    /// one, SOCKS5's first IPv6 one where IPv4 is not insisted on, else
+    /// its first IPv4 one.
     pub(crate) fn pick(version: Version, addrs: &[IpAddr], ip: IpVersion) -> Resolved {
+        assert!(
+            version.resolves_locally(),
+            "only a name resolved here is picked from"
+        );
         let first = |v6: bool| addrs.iter().copied().find(|a| a.is_ipv6() == v6);
         let picked = match version {
-            Version::V4 => first(false),
             Version::V5 if ip != IpVersion::V4 => first(true).or_else(|| first(false)),
-            Version::V5 => first(false),
-            Version::V4a | Version::V5Hostname => return Resolved::Remote,
+            _ => first(false),
         };
         picked.map_or(Resolved::NoAddress, Resolved::Address)
     }
@@ -285,7 +282,6 @@ pub(crate) struct Handshake {
     /// The destination, for the requests and C's words.
     name: Vec<u8>,
     port: u16,
-    resolved: Resolved,
     /// The user and password, unless SOCKS5's basic authentication is
     /// not allowed.
     creds: Option<Kept>,
@@ -325,6 +321,9 @@ enum Awaiting {
     GssToken,
     /// An RFC 1961 protection-level message, likewise.
     GssLevel,
+    /// Nothing: the destination's address, resolved here, is to be
+    /// handed in (`SOCKS4_RESOLVING`, `SOCKS5_RESOLVING`).
+    Target,
     /// Nothing: the proxy connected to the destination.
     Done,
 }
@@ -346,7 +345,6 @@ pub(crate) enum SocksError {
     LongUser4,
     LongHostname4,
     NotIpv4(Vec<u8>),
-    Unresolved(Vec<u8>, u16),
     Refused4 {
         code: u8,
         port: u16,
@@ -383,9 +381,7 @@ impl SocksError {
             SocksError::OutOfMemory => return None,
             SocksError::LongUser4 | SocksError::LongUser5 => ProxyError::LongUser,
             SocksError::LongHostname4 | SocksError::LongHostname5 => ProxyError::LongHostname,
-            SocksError::NotIpv4(_) | SocksError::Unresolved(..) | SocksError::NotResolved5(_) => {
-                ProxyError::ResolveHost
-            }
+            SocksError::NotIpv4(_) | SocksError::NotResolved5(_) => ProxyError::ResolveHost,
             SocksError::Refused4 { code, .. } => match code {
                 91 => ProxyError::RequestFailed,
                 92 => ProxyError::Identd,
@@ -459,13 +455,6 @@ impl fmt::Display for Said<'_> {
             SocksError::NotIpv4(name) => {
                 write!(f, "SOCKS4 connection to {} not supported", Text(name))
             }
-            // C gives the resolve's CURLcode, which is the one for a host
-            // not resolved.
-            SocksError::Unresolved(name, port) => write!(
-                f,
-                "error 6 resolving SOCKS destination {}:{port}",
-                Text(name)
-            ),
             SocksError::Refused4 { code, port, ip } => {
                 let [a, b, c, d] = ip;
                 write!(
@@ -611,7 +600,6 @@ impl Handshake {
             awaiting: Awaiting::Done,
             name,
             port: dest.port,
-            resolved: dest.resolved,
             creds,
             auth,
             authenticated: false,
@@ -682,6 +670,54 @@ impl Handshake {
         self.sent += n;
     }
 
+    /// It waits for the destination's address, resolved here, to go on.
+    pub(crate) fn awaits_target(&self) -> bool {
+        self.awaiting == Awaiting::Target
+    }
+
+    /// The destination's name resolved here to `resolved`: the request is
+    /// made with the address, or the handshake fails without one of the
+    /// families its version takes (`socks4_resolving`,
+    /// `socks5_resolving`).
+    pub(crate) fn resolved(
+        &mut self,
+        resolved: Resolved,
+        say: &mut dyn FnMut(SocksLine<'_>),
+    ) -> Result<(), SocksError> {
+        assert!(
+            self.awaits_target(),
+            "the address is handed as it is waited for"
+        );
+        match (self.version, resolved) {
+            (Version::V4, Resolved::Address(IpAddr::V4(v4))) => {
+                say(SocksLine::Locally4(v4));
+                self.request4_to(v4.octets(), say)
+            }
+            (Version::V4, _) => Err(SocksError::NotIpv4(take(&mut self.name))),
+            (Version::V5, Resolved::Address(ip)) => {
+                say(SocksLine::Locally5(ip, self.port));
+                let (v4, v6);
+                let (kind, addr): (u8, &[u8]) = match ip {
+                    IpAddr::V4(ip) => {
+                        v4 = ip.octets();
+                        (1, &v4[..])
+                    }
+                    IpAddr::V6(ip) => {
+                        v6 = ip.octets();
+                        (4, &v6[..])
+                    }
+                };
+                self.request5_to(kind, addr, say)
+            }
+            (Version::V5, Resolved::NoAddress) => {
+                Err(SocksError::NotResolved5(take(&mut self.name)))
+            }
+            (Version::V4a | Version::V5Hostname, _) => {
+                unreachable!("only a name resolved here is waited for")
+            }
+        }
+    }
+
     /// The proxy connected to the destination.
     pub(crate) fn done(&self) -> bool {
         self.awaiting == Awaiting::Done
@@ -721,6 +757,7 @@ impl Handshake {
             Awaiting::GssToken => self.gss_token(input, say),
             Awaiting::GssLevel => self.gss_level(input, say),
             Awaiting::GssStart => unreachable!("the context is made first"),
+            Awaiting::Target => unreachable!("the address is handed first"),
             Awaiting::Done => unreachable!("nothing is awaited"),
         }
     }
@@ -739,28 +776,25 @@ impl Handshake {
     fn request4(&mut self, say: &mut dyn FnMut(SocksLine<'_>)) -> Result<(), SocksError> {
         self.go(State::Socks4Start, say);
         say(SocksLine::Connecting(self.version, &self.name, self.port));
-        let [hi, lo] = self.port.to_be_bytes();
-        let head = [4, 1, hi, lo];
-        let addr = if self.version == Version::V4a {
+        if self.version == Version::V4a {
             if self.name.len() + 1 > MAX_FIELD {
                 return Err(SocksError::LongHostname4);
             }
-            [0, 0, 0, 1]
-        } else {
-            self.go(State::Socks4Resolving, say);
-            match self.resolved {
-                Resolved::Address(IpAddr::V4(v4)) => {
-                    say(SocksLine::Locally4(v4));
-                    v4.octets()
-                }
-                Resolved::Failed => {
-                    return Err(SocksError::Unresolved(take(&mut self.name), self.port));
-                }
-                Resolved::Address(IpAddr::V6(_)) | Resolved::NoAddress | Resolved::Remote => {
-                    return Err(SocksError::NotIpv4(take(&mut self.name)));
-                }
-            }
-        };
+            return self.request4_to([0, 0, 0, 1], say);
+        }
+        self.go(State::Socks4Resolving, say);
+        self.awaiting = Awaiting::Target;
+        Ok(())
+    }
+
+    /// SOCKS4's request for `addr`, then the user.
+    fn request4_to(
+        &mut self,
+        addr: [u8; 4],
+        say: &mut dyn FnMut(SocksLine<'_>),
+    ) -> Result<(), SocksError> {
+        let [hi, lo] = self.port.to_be_bytes();
+        let head = [4, 1, hi, lo];
         let user = self.creds.as_ref().map_or(&[][..], |c| &c.user[..]);
         if user.len() > MAX_FIELD {
             return Err(SocksError::LongUser4);
@@ -917,58 +951,50 @@ impl Handshake {
     /// (`socks5_req1_init`, `socks5_resolving`).
     fn request5(&mut self, say: &mut dyn FnMut(SocksLine<'_>)) -> Result<(), SocksError> {
         self.go(State::Req1Init, say);
-        if self.resolved != Resolved::Remote {
+        if self.version.resolves_locally() {
             self.go(State::Resolving, say);
+            self.awaiting = Awaiting::Target;
+            return Ok(());
         }
-        let [hi, lo] = self.port.to_be_bytes();
         let (v4, v6);
-        let (kind, addr): (u8, &[u8]) = match self.resolved {
-            Resolved::Remote => {
-                if self.name.contains(&b':') {
-                    let text = std::str::from_utf8(&self.name).map_err(|_| SocksError::BadIpv6)?;
-                    v6 = text
-                        .parse::<Ipv6Addr>()
-                        .map_err(|_| SocksError::BadIpv6)?
-                        .octets();
-                    (4, &v6[..])
-                } else if let Some(ip) = ipv4(&self.name) {
-                    v4 = ip;
-                    (1, &v4[..])
-                } else {
-                    (3, &self.name[..])
-                }
-            }
-            Resolved::Address(IpAddr::V4(ip)) => {
-                v4 = ip.octets();
-                (1, &v4[..])
-            }
-            Resolved::Address(IpAddr::V6(ip)) => {
-                v6 = ip.octets();
-                (4, &v6[..])
-            }
-            Resolved::NoAddress => return Err(SocksError::NotResolved5(take(&mut self.name))),
-            Resolved::Failed => {
-                return Err(SocksError::Unresolved(take(&mut self.name), self.port));
-            }
+        let (kind, addr): (u8, &[u8]) = if self.name.contains(&b':') {
+            let text = std::str::from_utf8(&self.name).map_err(|_| SocksError::BadIpv6)?;
+            v6 = text
+                .parse::<Ipv6Addr>()
+                .map_err(|_| SocksError::BadIpv6)?
+                .octets();
+            (4, &v6[..])
+        } else if let Some(ip) = ipv4(&self.name) {
+            v4 = ip;
+            (1, &v4[..])
+        } else {
+            (3, &self.name[..])
         };
-        match self.resolved {
-            Resolved::Address(ip) => say(SocksLine::Locally5(ip, self.port)),
-            _ => say(SocksLine::Remotely(&self.name, self.port)),
-        }
-        let mut out = Vec::new();
-        out.try_extend_from_slice(&[5, 1, 0, kind])?;
-        if kind == 3 {
-            // Held to a byte's worth when the offer was made.
-            out.try_push(addr.len() as u8)?;
-        }
-        out.try_extend_from_slice(addr)?;
-        out.try_extend_from_slice(&[hi, lo])?;
+        say(SocksLine::Remotely(&self.name, self.port));
+        let out = request5_bytes(kind, addr, self.port)?;
+        self.request5_out(out, say);
+        Ok(())
+    }
+
+    /// SOCKS5's request for `addr` of the address type `kind`.
+    fn request5_to(
+        &mut self,
+        kind: u8,
+        addr: &[u8],
+        say: &mut dyn FnMut(SocksLine<'_>),
+    ) -> Result<(), SocksError> {
+        let out = request5_bytes(kind, addr, self.port)?;
+        self.request5_out(out, say);
+        Ok(())
+    }
+
+    /// SOCKS5's request `out`, to be sent.
+    fn request5_out(&mut self, out: Vec<u8>, say: &mut dyn FnMut(SocksLine<'_>)) {
         self.out = out;
         self.sent = 0;
         self.framing = gss::Framing::None;
         self.awaiting = Awaiting::Connected;
         self.go(State::Req1Send, say);
-        Ok(())
     }
 
     /// SOCKS5's answer to the request, once all of it is there
@@ -1036,6 +1062,20 @@ fn ipv4(name: &[u8]) -> Option<[u8; 4]> {
 }
 
 /// The name, moved into an error that says it.
+/// SOCKS5's request for `addr`, of the address type `kind`, at `port`.
+fn request5_bytes(kind: u8, addr: &[u8], port: u16) -> Result<Vec<u8>, OutOfMemory> {
+    let [hi, lo] = port.to_be_bytes();
+    let mut out = Vec::new();
+    out.try_extend_from_slice(&[5, 1, 0, kind])?;
+    if kind == 3 {
+        // Held to a byte's worth when the offer was made.
+        out.try_push(addr.len() as u8)?;
+    }
+    out.try_extend_from_slice(addr)?;
+    out.try_extend_from_slice(&[hi, lo])?;
+    Ok(out)
+}
+
 fn take(name: &mut Vec<u8>) -> Vec<u8> {
     std::mem::take(name)
 }

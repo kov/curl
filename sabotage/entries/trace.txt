@@ -517,13 +517,13 @@ witness: curl-core multi::tests::the_dns_cache_is_traced_as_c_looks_in_it
 file: crates/curl-core/src/multi/state/connecting.rs
 witness: curl-core multi::tests::the_dns_cache_traces_what_it_keeps_and_lets_go
 --- old
-                        b"cache negative name resolve for ",
-                        host,
-                        at,
-                        b" type=",
-                        queries.as_bytes(),
+                b"cache negative name resolve for ",
+                host,
+                at,
+                b" type=",
+                queries.as_bytes(),
 --- new
-                        b"cache negative name resolve for ",
+                b"cache negative name resolve for ",
                         host,
                         at,
 

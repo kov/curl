@@ -11,7 +11,7 @@ use crate::sspi::{Initialized, Output, Package, Req, SecStatus, Sizes, SspiFailu
 const PROXY: &[u8] = b"proxy.example";
 
 fn offered(sspi: &'static Scripted, service: Option<&[u8]>, nec: bool) -> Handshake {
-    let d = dest(b"host.example", Resolved::Remote);
+    let d = dest(b"host.example");
     let c = service.map(|service| Creds {
         user: b"u",
         password: b"p",

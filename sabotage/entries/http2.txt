@@ -886,7 +886,7 @@ features: test-util debug-hooks
 
 === a failed read leaves the session readable for the other streams
 file: crates/curl-core/src/proto/http/h2.rs
-witness: curl-core proto::http::tests::h2::a_failed_read_fails_every_stream_on_the_connection
+witness: curl-core a_read_refused_memory_fails_a_push_it_started
 --- old
             with_session(lease, |h2, _| h2.set_broken());
 --- new

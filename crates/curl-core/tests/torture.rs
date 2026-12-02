@@ -144,6 +144,10 @@ fn main() {
             a_push_that_cannot_start_leaves_nothing_running,
         ),
         (
+            "a_read_refused_memory_fails_a_push_it_started",
+            a_read_refused_memory_fails_a_push_it_started,
+        ),
+        (
             "a_lost_trailer_line_fails_the_request",
             a_lost_trailer_line_fails_the_request,
         ),
@@ -1690,6 +1694,10 @@ struct PushRun {
     unpushed: usize,
     /// Messages for transfers other than the parent.
     pushed_messages: usize,
+    /// The last pushed transfer's result, if one ended.
+    pushed: Option<Result<(), ErrorKind>>,
+    /// How many pushed transfers failed.
+    pushes_failed: usize,
     body_at_unpushed: Option<u64>,
     /// The promised stream's cancels sent.
     cancels: usize,
@@ -1706,14 +1714,20 @@ struct PushRun {
 /// driven until nothing runs: the multi must count no transfer running
 /// once the parent is done, whatever became of the push.
 fn push_scenario() -> Result<PushRun, OutOfMemory> {
-    static FAKE: curl_core::http2::fake::FakeH2 = curl_core::http2::fake::FakeH2;
     const REPLY: &[u8] = b"S\nH 1 0\n:status: 200\n\nPP 1 2\n:method: GET\n:scheme: http\n\
         :authority: 127.0.0.1\n:path: /pushed\n\nH 2 0\n:status: 200\n\n\
         D 2 3 1\nabcD 1 2 1\nok";
+    push_scenario_of(&[REPLY, b""])
+}
+
+/// As `push_scenario`, the server answering each of the client's sends
+/// with the next of `replies`.
+fn push_scenario_of(replies: &[&'static [u8]]) -> Result<PushRun, OutOfMemory> {
+    static FAKE: curl_core::http2::fake::FakeH2 = curl_core::http2::fake::FakeH2;
     let (clock, net, talk, libraries) = track::untracked(|| {
         let clock = ManualClock::new().expect("a clock");
         let at = std::net::SocketAddr::from(([127, 0, 0, 1], 80));
-        let talk = Conversation::replies(&[REPLY, b""], false).per_send();
+        let talk = Conversation::replies(replies, false).per_send();
         let net = FakeNet::new(clock.clone())
             .with_peer(at, Peer::Accepts)
             .with_conversation(at, talk.clone());
@@ -1765,6 +1779,8 @@ fn push_scenario() -> Result<PushRun, OutOfMemory> {
         accepted: 0,
         unpushed: 0,
         pushed_messages: 0,
+        pushed: None,
+        pushes_failed: 0,
         body_at_unpushed: None,
         cancels: 0,
         running: u32::MAX,
@@ -1778,6 +1794,8 @@ fn push_scenario() -> Result<PushRun, OutOfMemory> {
                 run.parent = Some(msg.result);
             } else {
                 run.pushed_messages += 1;
+                run.pushed = Some(msg.result);
+                run.pushes_failed += usize::from(msg.result.is_err());
             }
         }
     }
@@ -1892,6 +1910,46 @@ fn a_push_that_cannot_start_leaves_nothing_running() {
              {failed_by_read} failing a read with it running"
         );
     });
+}
+
+/// A read refused memory partway, as it routes a stream a push it took
+/// was promised on, fails the parent's read and with it the session's:
+/// what the session took of the bytes is gone, so the pushes already
+/// started, their bodies still to come, fail as they next run rather than
+/// read the session again (`DIVERGENCE.md`). Four promises in one read,
+/// so that routing the last one's stream needs room the table lacks.
+fn a_read_refused_memory_fails_a_push_it_started() {
+    const PROMISES: &[u8] = b"S\nH 1 0\n:status: 200\n\n\
+        PP 1 2\n:method: GET\n:scheme: http\n:authority: 127.0.0.1\n:path: /a\n\n\
+        PP 1 4\n:method: GET\n:scheme: http\n:authority: 127.0.0.1\n:path: /b\n\n\
+        PP 1 6\n:method: GET\n:scheme: http\n:authority: 127.0.0.1\n:path: /c\n\n\
+        PP 1 8\n:method: GET\n:scheme: http\n:authority: 127.0.0.1\n:path: /d\n\n\
+        H 2 0\n:status: 200\n\nH 4 0\n:status: 200\n\n\
+        H 6 0\n:status: 200\n\nH 8 0\n:status: 200\n\n";
+    const BODIES: &[u8] = b"D 2 1 1\naD 4 1 1\nbD 6 1 1\ncD 8 1 1\ndD 1 2 1\nok";
+    let mut limit = 0;
+    let mut failed = 0;
+    loop {
+        let (outcome, refused) =
+            track::fail_once_after(limit, || push_scenario_of(&[PROMISES, BODIES, b""]));
+        if let Ok(run) = &outcome
+            && run.parent == Some(Err(ErrorKind::OutOfMemory))
+            && run.pushes_failed > 0
+        {
+            failed += 1;
+        }
+        if !refused {
+            let run = outcome.expect("nothing refused");
+            assert_eq!((run.pushed_messages, run.pushes_failed), (4, 0), "{run:?}");
+            break;
+        }
+        limit += 1;
+        assert!(limit < 100_000, "the scenario never ran to the end");
+    }
+    assert!(
+        failed > 0,
+        "no refusal in a read failed the pushes it started"
+    );
 }
 
 /// A count the handlers keep, `Sync` as a handler is; its lock is made

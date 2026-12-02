@@ -289,6 +289,27 @@ fn an_answer_a_layer_holds_in_the_login_is_read_without_waiting() {
     assert!(text.text().contains(line), "{}", text.text());
 }
 
+/// The file's bytes a layer of the data connection takes in and holds
+/// where a poll cannot see them, its read giving none, run the transfer
+/// again at once, the data chain asked whether it holds input as C's FTP
+/// filter asks it (`cf_ftp_data_pending`, `sendrecv_dl`).
+#[test]
+fn file_bytes_a_data_layer_holds_are_read_without_waiting() {
+    use crate::conn::layer::testing::holdback;
+    let talk = control(&[b"150 here\r\n226 done\r\n"]);
+    let file = data(b"hello");
+    let mut m = serving(&[&talk], &[&file]);
+    let (id, body, text) = added_tracing(&mut m, URL, Easy::new(), b"multi", |o| {
+        o.layer = Some(holdback);
+    });
+    let result = drive_to_completion(&mut m, id, &mut NoEvents).unwrap();
+    let said = text.text();
+    assert_eq!(result, Ok(()), "{said}");
+    assert_eq!(*body.0.lock().unwrap(), b"hello");
+    let line = "[MULTI] [PERFORMING] sendrecv_dl() no EAGAIN/pending data, mark as dirty\n";
+    assert_eq!(said.matches(line).count(), 1, "{said}");
+}
+
 /// The data connection is in the pollset as C's FTP filter puts it there
 /// (`cf_ftp_adjust_pollset`): while its first hop is dialed, its socket
 /// filter says its socket not connected and its happy eyeballs filter
@@ -411,6 +432,66 @@ fn a_data_connection_s_handshake_is_said_in_the_pollset_in_doing_more() {
     file.allow(2);
     let result = drive_to_completion(&mut m, id, &mut NoEvents).unwrap();
     assert_eq!(result, Ok(()), "{}", text.text());
+    assert_eq!(*body.0.lock().unwrap(), b"hello");
+}
+
+/// A protected data connection's handshake that waits for nothing on the
+/// socket, the session having paused the transfer's receiving, has its
+/// TLS filter say nothing in the pollset, as C's says only a need for
+/// input or output (`Curl_ssl_adjust_pollset`'s `io_need`).
+#[test]
+fn a_data_connection_s_handshake_waiting_for_nothing_says_nothing() {
+    use crate::multi::PauseRequest;
+    use crate::tls::fake::{self, FakeTls, WELCOME};
+    let tls = |plain: &[u8]| fake::records(plain).unwrap();
+    let replies = [
+        WELCOME.to_vec(),
+        tls(b"220 hi\r\n"),
+        tls(b"331 password?\r\n"),
+        tls(b"230 in\r\n"),
+        tls(b"200 PBSZ\r\n"),
+        tls(b"200 PROT\r\n"),
+        tls(b"257 \"/\" is it\r\n"),
+        tls(b"229 Entering Extended Passive Mode (|||8022|)\r\n"),
+        tls(b"200 binary\r\n"),
+        tls(b"213 5\r\n"),
+        tls(b"150 here\r\n226 done\r\n"),
+    ];
+    let replies: Vec<&[u8]> = replies.iter().map(Vec::as_slice).collect();
+    let control = Conversation::replies(&replies, false).per_send();
+    let file = [WELCOME.to_vec(), tls(b"hello")];
+    let file: Vec<&[u8]> = file.iter().map(Vec::as_slice).collect();
+    let file = Conversation::replies(&file, true).per_send();
+    let mut m = serving(&[&control], &[&file]);
+    // Each session pauses the transfer's receiving as it reads the
+    // peer's flight.
+    let backend: &'static FakeTls = Box::leak(Box::new(FakeTls::pausing().unwrap()));
+    let libraries = SharedLibraries::new(Libraries {
+        tls: Some(Library::Static(backend)),
+        ..Libraries::NONE
+    })
+    .unwrap();
+    let mut e = Easy::new();
+    e.set_libraries(libraries);
+    let url = "ftps://127.0.0.1:PORT/f";
+    let (id, body, text) = added_tracing(&mut m, url, e, b"multi,ssl", |_| {});
+    let mut paused = 0;
+    for _ in 0..80 {
+        m.perform(&mut NoEvents).unwrap();
+        // Each pass's pollset traced, as `curl_multi_fdset` traces it.
+        m.sockets(&mut NoEvents, |_, _| {}).unwrap();
+        if m.info_read().is_some() {
+            break;
+        }
+        if backend.log().handshakes == 1 && !text.text().contains("Established 2nd connection") {
+            paused += 1;
+        }
+        m.pause(id, PauseRequest::CONT, &mut NoEvents).unwrap();
+    }
+    let said = text.text();
+    assert!(paused > 0, "{said}");
+    assert_eq!(backend.log().handshakes, 2, "{said}");
+    assert!(!said.contains("[SSL-1] adjust_pollset"), "{said}");
     assert_eq!(*body.0.lock().unwrap(), b"hello");
 }
 

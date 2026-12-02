@@ -743,7 +743,8 @@ fn a_stream_limit_read_while_idle_in_a_failed_read_is_dead() {
         clock.advance(std::time::Duration::from_millis(1000));
     }
     assert!(!fresh.received().is_empty(), "a new connection was made");
-    // The internal handle says the session's failure, as C's does.
+    // The internal handle says the session's failure, then the prune's
+    // close, as C's does.
     let internal = String::from_utf8(written.0.lock().unwrap().clone()).unwrap();
     let said: Vec<&str> = internal
         .lines()
@@ -751,7 +752,7 @@ fn a_stream_limit_read_while_idle_in_a_failed_read_is_dead() {
             !l.contains("FRAME[") && !l.contains("MAX_CONCURRENT") && !l.contains("ENABLE_PUSH")
         })
         .skip_while(|l| !l.starts_with("* [HTTP/2] connisalive"))
-        .take(3)
+        .take(5)
         .collect();
     assert_eq!(
         said,
@@ -759,6 +760,8 @@ fn a_stream_limit_read_while_idle_in_a_failed_read_is_dead() {
             "* [HTTP/2] connisalive, recv pending input -> 0, 239",
             "* nghttp2 recv error -505: Received bad client magic byte string",
             "* [HTTP/2] conn alive -> 0, input_pending=0",
+            "* shutting down connection #0",
+            "* [MULTI] shutdown start on connection",
         ],
         "{internal}"
     );

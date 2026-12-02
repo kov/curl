@@ -1558,3 +1558,12 @@ features: test-util debug-hooks
                     cx.info(format_args!("nghttp2 recv error {n}: {text}"));
 --- new
                     let _ = (n, text);
+
+=== the prune closes a dead connection without saying so on the internal trace
+file: crates/curl-core/src/conn/pool.rs
+witness: curl-core proto::http::tests::h2::a_stream_limit_read_while_idle_in_a_failed_read_is_dead
+features: test-util debug-hooks
+--- old
+            close_internally(conns, id, exits, now);
+--- new
+            close(conns, id, Evicted::Linger, exits, now);

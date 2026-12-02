@@ -2132,8 +2132,8 @@ fn over_limit(
 /// (`cpool_check_limits`): past either limit, close the idle connections
 /// longest unused, first among those to the same destination, then the
 /// oldest shutting down in the multi's set, which count toward both; why
-/// there is none, if there is not. The closes trace nowhere, as C's go to
-/// its internal handle.
+/// there is none, if there is not. The closes trace nowhere, where C's
+/// internal handle says each (`cpool_evict_conn`).
 fn make_room(
     conns: &mut Arena<Place, ConnSlot>,
     to: &Peer,
@@ -2240,8 +2240,9 @@ fn oldest_idle(
     oldest.map(|(id, _)| id)
 }
 
-/// Close the idle connections that are not healthy, saying nothing: C's
-/// prune traces to its internal handle (`cpool_prune_dead`).
+/// Close the idle connections that are not healthy, saying nothing to
+/// the transfer: C's prune works on its internal handle
+/// (`cpool_prune_dead`), and says its closes there.
 fn prune(
     conns: &mut Arena<Place, ConnSlot>,
     stale_below: u64,
@@ -2256,9 +2257,26 @@ fn prune(
             && let Use::Idle { since, .. } = conn.use_
             && (conn.number.get() < stale_below || health(conn, since, rules, now, exits).is_err())
         {
-            close(conns, id, Evicted::Linger, exits, now);
+            close_internally(conns, id, exits, now);
         }
     }
+}
+
+/// Close the idle connection `id` as C's internal handle does, saying so
+/// on the multi's internal trace first (`cpool_conn_close` on
+/// `Curl_get_admin`'s handle).
+fn close_internally(
+    conns: &mut Arena<Place, ConnSlot>,
+    id: ConnId,
+    exits: &mut dyn Exits,
+    now: Instant,
+) {
+    if let Some(trace) = internal(exits)
+        && let Some(conn) = conns.get(id).and_then(Place::idle)
+    {
+        trace.info(format_args!("shutting down connection {}", conn.number));
+    }
+    close(conns, id, Evicted::Linger, exits, now);
 }
 
 /// What becomes of an idle connection a pool evicts to make room

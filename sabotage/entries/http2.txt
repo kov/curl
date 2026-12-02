@@ -296,7 +296,7 @@ witness: curl-core proto::http::tests::h2::two_transfers_share_a_connection
 
 === a transfer joining a connection checks it as a new one
 file: crates/curl-core/src/conn/pool.rs
-witness: curl-core proto::http::tests::h2::two_transfers_share_a_connection
+witness: curl-core proto::http::tests::h2::a_joining_request_that_cannot_be_sent_goes_on_a_fresh_connection
 --- old
         conn.served = true;
         // Out with the step that joined it.

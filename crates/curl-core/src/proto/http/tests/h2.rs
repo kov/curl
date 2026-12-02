@@ -1792,6 +1792,51 @@ fn two_transfers_share_a_connection() {
     );
 }
 
+/// A transfer joining a connection another's request is on takes it as
+/// reused: its request failing to go out on it, the connection gone, is
+/// made again on a fresh one, as C's DO retries a send error on a reused
+/// connection (`multi_do`'s `CURLE_SEND_ERROR`, `Curl_retry_request`).
+#[test]
+fn a_joining_request_that_cannot_be_sent_goes_on_a_fresh_connection() {
+    // `/a`'s answer, its body yet to come; the connection breaks as `/b`'s
+    // request goes.
+    let dying = Conversation::replies(&[b"S\nH 1 0\n:status: 200\n\n", WINDOW_SENT], false)
+        .per_send()
+        .breaking_after(2);
+    let fresh = Conversation::replies(&[b"S\nH 1 0\n:status: 201\n\nD 1 1 1\nb"], false).per_send();
+    let mut m = serving(Peer::Accepts, &[&dying, &fresh]);
+    let mut ids = Vec::new();
+    let mut seen = Vec::new();
+    for path in ["/a", "/b"] {
+        let mut e = Easy::new();
+        e.set_libraries(with_h2());
+        let s = Seen::default();
+        let o = e.options_mut();
+        let url = format!("http://127.0.0.1:{PORT}{path}");
+        o.set_url(Some(url.as_bytes())).unwrap();
+        o.output.verbose = true;
+        o.limits.total = crate::time::TimeLimit::from_millis(10_000);
+        o.http.version = HttpVersion::Http2Prior;
+        o.callbacks.write = Some(Handler::write(s.clone()).unwrap());
+        o.callbacks
+            .rare
+            .set(|r| &mut r.debug, Some(Handler::debug(s.clone()).unwrap()))
+            .unwrap();
+        ids.push(m.add(Box::new(e), (), &mut NoEvents).unwrap());
+        seen.push(s);
+        for _ in 0..3 {
+            m.perform(&mut NoEvents).unwrap();
+        }
+    }
+    let b = drive_to_completion(&mut m, ids[1], &mut NoEvents).unwrap();
+    let text = seen[1].text();
+    assert_eq!(b, Ok(()), "{text:#?}");
+    assert_eq!(seen[1].body(), b"b");
+    let retried = "Connection died, retrying a fresh connect (retry count: 1)\n";
+    assert!(text.iter().any(|l| l == retried), "{text:#?}");
+    assert!(!fresh.received().is_empty(), "a new connection was made");
+}
+
 /// A transfer taken out of the multi with its stream still open resets
 /// the stream, and the reset goes as it is taken out, not with whichever
 /// transfer next steps on the connection (`http2_data_done`): a server

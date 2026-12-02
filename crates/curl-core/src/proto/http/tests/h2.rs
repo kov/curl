@@ -698,7 +698,11 @@ fn a_stream_limit_read_while_idle_is_news_to_the_multi() {
 /// A stream limit read while idle in a read that fails leaves the
 /// connection dead all the same, and the next transfer makes a new one:
 /// a failed read is "immediate error, considered dead"
-/// (`http2_connisalive`).
+/// (`http2_connisalive`). The prune a second after the last finds it so
+/// and closes it, saying nothing on the transfer (`cpool_prune_dead`),
+/// before its search would. C against a server whose idle read gives a
+/// limit then a PING flood does the same in two reads: the prune's read
+/// takes the limit, alive, and the search's the flood, dead and said.
 #[test]
 fn a_stream_limit_read_while_idle_in_a_failed_read_is_dead() {
     let mut first = b"S 100\nH 1 0\n:status: 200\ncontent-length: 5\n\nD 1 5 1\nhello".to_vec();
@@ -722,7 +726,8 @@ fn a_stream_limit_read_while_idle_in_a_failed_read_is_dead() {
         assert_eq!(ran.seen.body(), body);
         let text = ran.seen.text();
         assert!(
-            !text.iter().any(|l| l.starts_with("Reusing existing")),
+            !text.iter().any(|l| l.starts_with("Reusing existing")
+                || l.ends_with("seems to be dead, terminating\n")),
             "{text:?}"
         );
         clock.advance(std::time::Duration::from_millis(1000));

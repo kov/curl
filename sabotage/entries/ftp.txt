@@ -1101,3 +1101,12 @@ features: test-util debug-hooks
             LayerAnswer::TlsWaits(waits) => Some(SideSays::Shaking(socket.key(), waits)),
 --- new
             LayerAnswer::TlsWaits(waits) => Some(SideSays::Shaking(socket.key(), waits)),
+
+=== a data read that would block runs again for input it does not hold
+file: crates/curl-core/src/proto/ftp.rs
+witness: curl-core proto::ftp::tests::a_data_read_that_would_block_waits_whatever_the_control_tls_says
+features: test-util debug-hooks
+--- old
+        !self.data.closed() && self.with(|carrier| carrier.reborrow().data_pending())
+--- new
+        true

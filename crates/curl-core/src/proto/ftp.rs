@@ -2540,6 +2540,10 @@ impl<H: Host> Source<H> for DataSource<'_> {
         got
     }
 
+    /// Asked of the data connection alone: the control connection's TLS
+    /// may say input is pending from its last reply for the whole
+    /// download, which C's filter asks too (`cf_ftp_data_pending`) and
+    /// runs the transfer again on until the file's bytes come.
     fn data_pending(&mut self) -> bool {
         !self.data.closed() && self.with(|carrier| carrier.reborrow().data_pending())
     }

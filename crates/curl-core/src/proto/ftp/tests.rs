@@ -495,6 +495,63 @@ fn a_data_connection_s_handshake_waiting_for_nothing_says_nothing() {
     assert_eq!(*body.0.lock().unwrap(), b"hello");
 }
 
+/// A data read that would block waits on the data connection, whatever
+/// the control connection's TLS says of input it may hold: OpenSSL's
+/// says some may be pending from the last reply read until a read finds
+/// none (`input_pending`), and no read of the control connection comes
+/// while the file is read. C's FTP filter asks it too
+/// (`cf_ftp_data_pending`) and runs the transfer again at once, for as
+/// long as the file's bytes are late.
+#[test]
+fn a_data_read_that_would_block_waits_whatever_the_control_tls_says() {
+    use crate::tls::fake::{self, FakeTls, WELCOME};
+    let tls = |plain: &[u8]| fake::records(plain).unwrap();
+    let replies = [
+        WELCOME.to_vec(),
+        tls(b"220 hi\r\n"),
+        tls(b"331 password?\r\n"),
+        tls(b"230 in\r\n"),
+        tls(b"200 PBSZ\r\n"),
+        tls(b"200 PROT\r\n"),
+        tls(b"257 \"/\" is it\r\n"),
+        tls(b"229 Entering Extended Passive Mode (|||8022|)\r\n"),
+        tls(b"200 binary\r\n"),
+        tls(b"213 5\r\n"),
+        tls(b"150 here\r\n226 done\r\n"),
+    ];
+    let replies: Vec<&[u8]> = replies.iter().map(Vec::as_slice).collect();
+    let control = Conversation::replies(&replies, false).per_send();
+    let file = [WELCOME.to_vec(), tls(b"hello")];
+    let file: Vec<&[u8]> = file.iter().map(Vec::as_slice).collect();
+    // Its handshake is answered, the file late.
+    let file = Conversation::replies(&file, true).per_send().held();
+    file.allow(1);
+    let mut m = serving(&[&control], &[&file]);
+    let backend: &'static FakeTls = Box::leak(Box::new(FakeTls::sticky_pending().unwrap()));
+    let libraries = SharedLibraries::new(Libraries {
+        tls: Some(Library::Static(backend)),
+        ..Libraries::NONE
+    })
+    .unwrap();
+    let mut e = Easy::new();
+    e.set_libraries(libraries);
+    let url = "ftps://127.0.0.1:PORT/f";
+    let (id, body, text) = added_tracing(&mut m, url, e, b"multi,ftp", |_| {});
+    for _ in 0..40 {
+        m.perform(&mut NoEvents).unwrap();
+    }
+    let said = text.text();
+    assert!(m.info_read().is_none(), "the file is late: {said}");
+    let blocked = "[FTP] recv(len=16384) -> 81, 0\n";
+    assert!(said.contains(blocked), "{said}");
+    let again = "[MULTI] [PERFORMING] sendrecv_dl() no EAGAIN/pending data, mark as dirty\n";
+    assert!(!said.contains(again), "{said}");
+    file.allow(2);
+    let result = drive_to_completion(&mut m, id, &mut NoEvents).unwrap();
+    assert_eq!(result, Ok(()), "{}", text.text());
+    assert_eq!(*body.0.lock().unwrap(), b"hello");
+}
+
 /// The data connection goes as the transfer ends, its control connection
 /// kept for the next; each is counted as one the transfer made.
 #[test]

@@ -98,6 +98,20 @@ so: weaknesses kept because C has them.
   `a_file_refused_again_is_not_tried_again` and `missing_directories_are_made_once`
   (`crates/curl-core/src/proto/ssh/tests.rs`).
 
+## Waits C spins through
+
+- **An FTPS download waits on its data connection while the file's bytes are late.** A data
+  read that would block is tried again at once only for input the data connection holds. C's
+  FTP filter also asks the control connection (`cf_ftp_data_pending`), whose OpenSSL filter
+  says input may be pending from the last reply read until a read finds none
+  (`input_pending`); nothing reads the control connection while the file is read, so each
+  read that would block marks the transfer to run again (`sendrecv_dl`) until the bytes come.
+  Measured 2026-12-02 against the C build with OpenSSL, the file sent a second after `150`:
+  61382 `sendrecv_dl() no EAGAIN/pending data, mark as dirty` lines and 1.0 s of CPU in a
+  1.05 s wait; here none, and no CPU time. Pinned by
+  `a_data_read_that_would_block_waits_whatever_the_control_tls_says`
+  (`crates/curl-core/src/proto/ftp/tests.rs`).
+
 ## Waits C makes blocking
 
 - **SOCKS5's GSS-API messages are sent and read as the socket lets them.** C makes the socket

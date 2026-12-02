@@ -612,18 +612,19 @@ impl DataConn {
 
     /// What it says in the pollset while it is made: while its first hop
     /// is dialed, its attempts' sockets, which its socket filter says as
-    /// not connected (`cf_socket_adjust_pollset`); while its TLS is made,
+    /// not connected (`cf_socket_adjust_pollset`), none once a proxy's
+    /// handshake runs over the hop; while its TLS is made, once it is up,
     /// what the session waits for, which its TLS filter says
-    /// (`Curl_ssl_adjust_pollset`). Nothing while another handshake runs
-    /// over the hop, nor once it is up.
+    /// (`Curl_ssl_adjust_pollset`). Nothing once that is made too.
     pub(crate) fn says(&self) -> Option<SideSays<impl Iterator<Item = SocketKey> + '_>> {
         let (query, socket) = match self.phase.as_ref()? {
-            Phase::Connecting(m, _) if m.handshake.is_none() => {
+            // Its setup makes no TLS of the origin's (`data_setup`): its route
+            // has none.
+            Phase::Connecting(m, _) => {
                 let component = m.dialing().socket_component();
                 let keys = m.racing_wants().map(|(s, _)| s.key());
                 return Some(SideSays::Racing(keys, component));
             }
-            Phase::Connecting(m, _) => (m.query(LayerQuery::TlsWaits), m.sockets().next()?),
             Phase::Up {
                 stream,
                 shaken: false,

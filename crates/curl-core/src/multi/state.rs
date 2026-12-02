@@ -1611,9 +1611,7 @@ impl<T: Iterator<Item = (Instant, TimerKind)> + Clone> PollsetTrace<T> {
         // The second chain's TLS filter, made over its socket, says what
         // its session waits for, as FTP's filter above the control
         // connection's adjusts the pollset (`cf_ftp_adjust_pollset`).
-        if let Some(side::SideSays::Shaking(key, waits)) = &self.side
-            && all.iter().any(|(k, _)| k == key)
-        {
+        if let Some(side::SideSays::Shaking(key, waits)) = &self.side {
             let fd = key.get();
             cx.as_second(|cx| {
                 let line = match waits {

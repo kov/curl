@@ -8,6 +8,16 @@ use crate::libraries::{Libraries, SharedLibraries};
 use crate::multi::TransferId;
 use crate::options::HttpVersion;
 
+/// What a multi's internal trace wrote.
+#[derive(Clone, Default)]
+struct Written(Arc<Lock<Vec<u8>>>);
+
+impl crate::handler::TextSink for Written {
+    fn write(&self, text: &[u8]) {
+        self.0.lock().unwrap().extend_from_slice(text);
+    }
+}
+
 /// Libraries with the fake HTTP/2 library.
 fn with_h2() -> SharedLibraries {
     static FAKE: FakeH2 = FakeH2;
@@ -603,13 +613,6 @@ fn an_idle_connection_s_frames_are_read_and_it_is_reused() {
 /// made by the prune and again by the reuse.
 #[test]
 fn a_stream_limit_read_while_idle_is_news_to_the_multi() {
-    #[derive(Clone, Default)]
-    struct Written(Arc<Lock<Vec<u8>>>);
-    impl crate::handler::TextSink for Written {
-        fn write(&self, text: &[u8]) {
-            self.0.lock().unwrap().extend_from_slice(text);
-        }
-    }
     let mut first = b"S 100\nH 1 0\n:status: 200\ncontent-length: 5\n\nD 1 5 1\nhello".to_vec();
     // The first read leaves the frames behind the response, the limit
     // last, to the health check.
@@ -715,6 +718,13 @@ fn a_stream_limit_read_while_idle_in_a_failed_read_is_dead() {
     let fresh =
         Conversation::replies(&[b"S 100\nH 1 0\n:status: 200\n\nD 1 2 1\nok"], false).per_send();
     let (mut m, clock) = clocked(&[&talk, &fresh]);
+    let components = crate::components::Components::new().unwrap();
+    components.configure(b"http/2,multi");
+    let written = Written::default();
+    m.trace_internally_to(
+        components,
+        crate::handler::Handler::text(written.clone()).unwrap(),
+    );
     for (path, body, conversation) in [("/1", &b"hello"[..], &talk), ("/2", b"ok", &fresh)] {
         let mut e = Easy::new();
         e.set_libraries(with_h2());
@@ -733,6 +743,25 @@ fn a_stream_limit_read_while_idle_in_a_failed_read_is_dead() {
         clock.advance(std::time::Duration::from_millis(1000));
     }
     assert!(!fresh.received().is_empty(), "a new connection was made");
+    // The internal handle says the session's failure, as C's does.
+    let internal = String::from_utf8(written.0.lock().unwrap().clone()).unwrap();
+    let said: Vec<&str> = internal
+        .lines()
+        .filter(|l| {
+            !l.contains("FRAME[") && !l.contains("MAX_CONCURRENT") && !l.contains("ENABLE_PUSH")
+        })
+        .skip_while(|l| !l.starts_with("* [HTTP/2] connisalive"))
+        .take(3)
+        .collect();
+    assert_eq!(
+        said,
+        [
+            "* [HTTP/2] connisalive, recv pending input -> 0, 239",
+            "* nghttp2 recv error -505: Received bad client magic byte string",
+            "* [HTTP/2] conn alive -> 0, input_pending=0",
+        ],
+        "{internal}"
+    );
 }
 
 /// An idle connection whose server closed it, sending no GOAWAY, is alive
@@ -745,13 +774,6 @@ fn a_stream_limit_read_while_idle_in_a_failed_read_is_dead() {
 /// fails the transfer with `CURLE_HTTP2`, making no new connection.
 #[test]
 fn an_idle_connection_its_server_closed_is_alive_and_reused() {
-    #[derive(Clone, Default)]
-    struct Written(Arc<Lock<Vec<u8>>>);
-    impl crate::handler::TextSink for Written {
-        fn write(&self, text: &[u8]) {
-            self.0.lock().unwrap().extend_from_slice(text);
-        }
-    }
     let talk = Conversation::replies(&[RESPONSE], true).per_send();
     let (mut m, clock) = clocked(&[&talk]);
     let components = crate::components::Components::new().unwrap();

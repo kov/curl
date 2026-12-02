@@ -702,6 +702,12 @@ impl H2Conn {
                 rx.consume(all);
                 *below.rx_mut() = rx;
                 self.broken = read.is_err();
+                // Said on the handle that looks, C's internal one
+                // (`h2_process_pending_input`'s `failf`).
+                if let Err(e) = &read {
+                    let (n, text) = (e.code, e.text);
+                    cx.info(format_args!("nghttp2 recv error {n}: {text}"));
+                }
                 let wants = self.session.wants();
                 let alive = read.is_ok() && !goaway && (wants.read || wants.write);
                 if alive && limit_changed {

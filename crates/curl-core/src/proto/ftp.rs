@@ -234,6 +234,48 @@ enum Ending {
 
 /// An FTP transfer (`struct FTP`, and what C's request and connection
 /// keep of it while it runs).
+/// A transfer's data connection, as far as it came (C's `chain_data`,
+/// told apart by `data_shutdown`).
+#[derive(Debug, Default)]
+enum Data {
+    /// None is open: none was set up yet, or the one set up was given up
+    /// before its end.
+    #[default]
+    NotOpen,
+    /// Set up: being made, or up.
+    Open(Box<DataConn>),
+    /// Read or sent to its end, then shut down and closed in the exchange
+    /// (`data_shutdown`).
+    Spent,
+}
+
+impl Data {
+    fn open(&self) -> Option<&DataConn> {
+        match self {
+            Data::Open(data) => Some(data),
+            Data::NotOpen | Data::Spent => None,
+        }
+    }
+
+    fn open_mut(&mut self) -> Option<&mut DataConn> {
+        match self {
+            Data::Open(data) => Some(data),
+            Data::NotOpen | Data::Spent => None,
+        }
+    }
+
+    /// The open one, taken: none is open after.
+    fn take_open(&mut self) -> Option<Box<DataConn>> {
+        match std::mem::take(self) {
+            Data::Open(data) => Some(data),
+            other => {
+                *self = other;
+                None
+            }
+        }
+    }
+}
+
 #[derive(Debug)]
 pub(crate) struct Request {
     pub(super) base: super::base::RequestBase,
@@ -321,7 +363,7 @@ pub(crate) struct Request {
     /// The data connection (C's `SECONDARYSOCKET`), from the command
     /// that sets it up to DONE, which closes it (`ftp_done`): the
     /// transfer's alone, so that nothing past its end can reach it.
-    data: Option<Box<DataConn>>,
+    data: Data,
     /// The upload as it goes.
     sending: Option<Box<Sending>>,
     /// The download: the size the server says it is (`req.size`), and
@@ -440,7 +482,7 @@ impl Request {
             passive: Passive::Epsv,
             port_cmd: None,
             trying_alternative: false,
-            data: None,
+            data: Data::NotOpen,
             sending: None,
             receive: Receive::default(),
             upload_done: false,
@@ -500,7 +542,7 @@ impl Request {
     /// Since when its data connection is being made, if it is not made
     /// yet.
     pub(crate) fn second_connecting(&self) -> Option<Instant> {
-        self.data.as_deref().and_then(DataConn::connecting_since)
+        self.data.open().and_then(DataConn::connecting_since)
     }
 
     /// It waits for its data connection to be made after the transfer
@@ -545,7 +587,7 @@ impl Request {
         transfer: Events,
     ) -> impl Iterator<Item = (&dyn Socket, Events)> {
         self.data
-            .as_deref()
+            .open()
             .into_iter()
             .flat_map(move |d| d.pollset(wanted, transfer))
     }
@@ -556,20 +598,25 @@ impl Request {
     ) -> Option<
         crate::multi::state::side::SideSays<impl Iterator<Item = crate::conn::io::SocketKey> + '_>,
     > {
-        self.data.as_deref().and_then(DataConn::says)
+        self.data.open().and_then(DataConn::says)
     }
 
     /// `f` run with the data connection, if there is one, and the request
     /// beside it, which its setup borrows; the data connection is the
     /// request's again whatever `f` returns.
     fn with_data<R>(&mut self, f: impl FnOnce(&mut Self, &mut DataConn) -> R) -> Option<R> {
-        let mut data = self.data.take()?;
+        let mut data = self.data.take_open()?;
         let r = f(self, &mut data);
-        assert!(self.data.is_none(), "one data connection at a time");
-        // One a read closed at its end is gone.
-        if !data.closed() {
-            self.data = Some(data);
-        }
+        assert!(
+            matches!(self.data, Data::NotOpen),
+            "one data connection at a time"
+        );
+        // One a read or a send closed at its end is spent.
+        self.data = if data.closed() {
+            Data::Spent
+        } else {
+            Data::Open(data)
+        };
         Some(r)
     }
 
@@ -1897,7 +1944,7 @@ impl Request {
         &mut self,
         cx: &mut StepCx<'_, H>,
     ) -> Option<Result<Reached, ErrorKind>> {
-        let data = self.data.as_deref_mut()?;
+        let data = self.data.open_mut()?;
         let control = self
             .control
             .as_ref()
@@ -2026,10 +2073,10 @@ impl Request {
         route.origin = TryArc::try_new(origin).map_err(|_| ErrorKind::OutOfMemory)?;
         let closer = socket_closer(cx);
         let data = DataConn::start(cx, control.number, route, closer, tls)?;
-        if let Some(old) = self.data.take() {
+        if let Some(old) = self.data.take_open() {
             old.discard(cx);
         }
-        self.data = Some(curl_alloc::try_box(data).map_err(|_| ErrorKind::OutOfMemory)?);
+        self.data = Data::Open(curl_alloc::try_box(data).map_err(|_| ErrorKind::OutOfMemory)?);
         trace::info_with(
             cx,
             &[
@@ -2051,7 +2098,7 @@ impl Request {
             Component::Ftp,
             format_args!("[{state}] closing DATA connection"),
         );
-        if let Some(data) = self.data.take() {
+        if let Some(data) = self.data.take_open() {
             data.discard(cx);
         }
     }
@@ -2626,10 +2673,7 @@ impl Request {
         };
         let (pc, _) = ftp_of(lease);
         let state = pc.state.name();
-        let connected = self
-            .data
-            .as_deref()
-            .is_some_and(|d| d.reached() == Reached::Up);
+        let connected = self.data.open().is_some_and(|d| d.reached() == Reached::Up);
         if connected {
             trace::info(
                 cx,
@@ -2691,7 +2735,7 @@ impl Request {
     ) -> Result<DoStep, ErrorKind> {
         {
             let (pc, mut carrier) = ftp_of(lease);
-            let listened = self.data.as_deref().is_some_and(DataConn::listens);
+            let listened = self.data.open().is_some_and(DataConn::listens);
             if let Some(connected) = self.connect_data(cx) {
                 // One the server is to connect to is not waited for here:
                 // it connects once told what to move.
@@ -2700,7 +2744,7 @@ impl Request {
                     Err(ErrorKind::OutOfMemory) => return Err(ErrorKind::OutOfMemory),
                     Err(e) => {
                         // Its failure left nothing of it open.
-                        self.data = None;
+                        self.data = Data::NotOpen;
                         if !listens && self.passive == Passive::Epsv {
                             // An `EPSV` port that cannot be reached: `PASV`.
                             self.epsv_disable(cx, pc, &mut carrier)?;
@@ -2716,7 +2760,7 @@ impl Request {
                 // An active one is waited for until it is up, its TLS
                 // made, the control connection looked at meanwhile.
                 let active = self.port_cmd.is_some();
-                let up = self.data.as_deref().map(DataConn::reached) == Some(Reached::Up);
+                let up = self.data.open().map(DataConn::reached) == Some(Reached::Up);
                 if active && !up {
                     self.check_ctrl(cx, pc, &mut carrier)?;
                     return Ok(DoStep::More);
@@ -2877,7 +2921,10 @@ impl Request {
         if !lease.conn().keeps_line() {
             // It failed before its connection had FTP's state, so before
             // any command could set up its data connection.
-            assert!(self.data.is_none(), "a data connection without FTP's state");
+            assert!(
+                matches!(self.data, Data::NotOpen),
+                "a data connection without FTP's state"
+            );
             return Finish::Done(result);
         }
         let mut result = self.done_status(cx, lease, result, premature);
@@ -2978,7 +3025,8 @@ impl Request {
         mut result: Result<(), ErrorKind>,
     ) -> Result<(), ErrorKind> {
         let (pc, mut carrier) = ftp_of(lease);
-        if self.data.is_none() {
+        // One spent is closed already, as C's chain is reset at its end.
+        if self.data.open().is_none() {
             return result;
         }
         if result.is_ok() && self.dont_check && self.max_download.is_some_and(|m| m > 0) {
@@ -3474,11 +3522,11 @@ impl Request {
         let since = cx.now();
         let listening = sock.take().expect("a socket listens");
         let data = DataConn::listening(cx, listening, tls, since, timeout);
-        if let Some(old) = self.data.take() {
+        if let Some(old) = self.data.take_open() {
             old.discard(cx);
         }
         match curl_alloc::try_box_or_back(data) {
-            Ok(data) => self.data = Some(data),
+            Ok(data) => self.data = Data::Open(data),
             Err(data) => {
                 data.discard(cx);
                 return Err(ErrorKind::OutOfMemory);

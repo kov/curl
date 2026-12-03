@@ -119,6 +119,7 @@ witness: curl-core proto::http::tests::rtsp::an_rtsp_connection_is_reused_only_w
 --- old
             ProtoState::Http(r) => r.rtsp_login()?,
 --- new
+            ProtoState::Http(_) => None,
 
 === an RTSP connection says a goodbye it has none of
 file: crates/curl-core/src/conn/line.rs

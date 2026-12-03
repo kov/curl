@@ -81,7 +81,7 @@ features: test-util
             cx,
             lease.query(crate::conn::layer::LayerQuery::Alpn),
             setup,
-            tunneled,
+            lease.conn().net_route(),
         );
 --- new
         let alpn = lease.conn().h2().map(|_| Chosen::H2);

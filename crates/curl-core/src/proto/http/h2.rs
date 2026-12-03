@@ -565,14 +565,11 @@ impl Request {
         entered: impl FnOnce(&mut StepCx<'_, H>, &ConnLease),
     ) -> Result<bool, ErrorKind> {
         let setup = Component::Setup;
-        // A request forwarded to the proxy goes over its TLS alone; one
-        // through its tunnel goes over the tunnel's filter.
-        let tunneled = lease.conn().forwarding().is_none();
         let alpn = crate::multi::state::query_alpn(
             cx,
             lease.query(crate::conn::layer::LayerQuery::Alpn),
             setup,
-            tunneled,
+            lease.conn().net_route(),
         );
         if alpn == Some(Chosen::H3) {
             // Its session came with its handshake.

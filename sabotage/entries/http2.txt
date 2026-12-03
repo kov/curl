@@ -122,12 +122,12 @@ witness: curl-core proto::http::tests::h2_trace::alpn_agreeing_h2_makes_the_sess
         let _ = entered;
 
 === a request forwarded to an HTTPS proxy is never told what the proxy's TLS agreed
-file: crates/curl-core/src/proto/http/h2.rs
+file: crates/curl-core/src/multi/state/cx.rs
 witness: curl-core proto::http::tests::tls::http_through_an_http_2_proxy_goes_as_its_streams_fields
 --- old
-        let tunneled = lease.conn().forwarding().is_none();
+            .is_some_and(crate::conn::ProxyRoute::tunnels);
 --- new
-        let tunneled = true;
+            .is_some();
 
 === what a new connection speaks is decided at its first request, not as it connects
 file: crates/curl-core/src/multi/state/connecting.rs

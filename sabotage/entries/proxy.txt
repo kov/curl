@@ -488,6 +488,15 @@ witness: curl-core proto::http::tests::a_progress_abort_ends_the_tunnel_at_once
 --- new
         for _ in 0..0 {
 
+=== the tunnel being made through an HTTPS proxy is kept from what the proxy's TLS agreed
+file: crates/curl-core/src/multi/state/cx.rs
+witness: curl-core proto::http::tests::https_trace::a_tunnel_says_the_protocol_its_proxy_negotiated
+--- old
+    let tunneled = top == Component::Setup
+        && route
+--- new
+    let tunneled = route
+
 === an unresolved SOCKS proxy is named as the origin
 file: crates/curl-core/src/multi/state/connecting.rs
 witness: curl-core multi::tests::an_unresolved_proxy_is_named_in_the_failure

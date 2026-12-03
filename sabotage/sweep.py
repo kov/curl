@@ -11,7 +11,9 @@ witness, and puts the file back, whatever happens. Verdicts:
             killed at the memory cap, the test binary aborted (a panic
             that cannot unwind) or crashed (unsafe code reading what
             the fault left unmade), or the build refused the change outside
-            the replaced text: caught
+            the replaced text (its first error printed beneath, to tell a
+            type that forbids the fault from a match the fault left
+            without a case, which never runs the witness): caught
   BROKEN    the replacement itself does not compile, or the witness ran
             no test: the entry checks nothing
   SURVIVED  the witness passed with the invariant broken: a hole
@@ -188,6 +190,15 @@ def build_error_inside(out, e, start, end):
     return False
 
 
+def first_build_error(out):
+    """The compiler's first error and where it points, as two lines."""
+    m = re.search(r"^(error(?:\[E\d+\])?: (?!could not compile|aborting).*)$", out, re.MULTILINE)
+    if not m:
+        return "(no compiler error found in the output)"
+    at = re.search(r"--> \S+", out[m.end():])
+    return m[1] + ("\n" + at[0] if at else "")
+
+
 def main():
     names = sys.argv[1:]
     entries = [e for p in sorted(ENTRIES.glob("*.txt")) for e in parse(p)]
@@ -256,6 +267,12 @@ def main():
         else:
             result, holes = "SURVIVED", holes + 1
         print(f"{result}  -- {e.name}", flush=True)
+        # A refused build is caught only if the refusal is the type system
+        # rejecting the fault; one that is a match left non-exhaustive by
+        # the fault itself never runs the witness. Shown, so it can be told.
+        if verdict == "failed" and "could not compile" in out:
+            for line in first_build_error(out).split("\n"):
+                print(f"          {line}", flush=True)
     print(f"{len(chosen)} entries, {holes} holes, {len(elsewhere)} not run here")
     sys.exit(1 if holes else 0)
 

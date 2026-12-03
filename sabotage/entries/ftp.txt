@@ -912,10 +912,19 @@ file: crates/curl-core/src/proto/ftp.rs
 witness: curl-core proto::ftp::tests::a_download_is_read_to_its_data_connection_s_end
 features: test-util debug-hooks
 --- old
-        self.failed = done.err();
         self.spare = self.data.close_spent(cx);
+        done.map(|_| Recv::Eof)
 --- new
-        self.failed = done.err();
+        done.map(|_| Recv::Eof)
+
+=== a download's data connection whose shutdown failed ends it as read
+file: crates/curl-core/src/proto/ftp.rs
+witness: curl-core proto::ftp::tests::a_download_s_failed_goodbye_fails_it
+features: test-util debug-hooks
+--- old
+        done.map(|_| Recv::Eof)
+--- new
+        Ok(Recv::Eof)
 
 === a download's reads are not said as FTP's filter's
 file: crates/curl-core/src/proto/ftp.rs
@@ -1069,9 +1078,9 @@ witness: curl-core proto::ftp::tests::a_handshake_after_auth_stalls_no_other_tra
 file: crates/curl-core/src/proto/ftp.rs
 witness: curl-core proto::ftp::tests::a_range_cut_short_by_the_data_s_end_shuts_it_down_in_the_read
 --- old
-                Ok(Recv::Eof) => Ok(self.shut(cx)),
+                Ok(Recv::Eof) => self.shut(cx).map_err(ReadFailed::Shutdown),
 --- new
-                Ok(Recv::Eof) if self.safe_eos => Ok(self.shut(cx)),
+                Ok(Recv::Eof) if self.safe_eos => self.shut(cx).map_err(ReadFailed::Shutdown),
 
 === a login's connect limit is judged as the transfer's
 file: crates/curl-core/src/multi/state/connecting.rs

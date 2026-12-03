@@ -23,7 +23,7 @@ use self::path::{Path, PathError, TypeCode};
 use super::pingpong::drive::{self, Read};
 use super::pingpong::ftp::Ftp as Ends;
 use super::pingpong::{ClearOrTls, Pingpong, TlsGate, UpgradeReady, tls_gate, upgrade_refused};
-use super::xfer::{Receive, Sink, Source, write_end};
+use super::xfer::{ReadFailed, Receive, Sink, Source, write_end};
 use super::{Connect, DoPhase, DoStep, Finish, ProtoStep, Waiting};
 use crate::auth::creds::{Credentials, Takes};
 use crate::components::Component;
@@ -2471,9 +2471,6 @@ struct DataSource<'a> {
     /// Its end is the download's (`Curl_conn_has_safe_eos`, unless
     /// `use_range`).
     safe_eos: bool,
-    /// The shutdown at its end failed: the read that met it ends the
-    /// download with this.
-    failed: Option<ErrorKind>,
 }
 
 impl<'a> DataSource<'a> {
@@ -2482,7 +2479,6 @@ impl<'a> DataSource<'a> {
             data,
             spare: Default::default(),
             safe_eos: !use_range,
-            failed: None,
         }
     }
 
@@ -2498,39 +2494,38 @@ impl<'a> DataSource<'a> {
 
     /// The data connection's shutdown moved on; once it is done, the
     /// connection closed (`Curl_cshutdn_cfchain_try_once`,
-    /// `Curl_cfchain_reset`), as it is once it failed, the failure kept
-    /// for the download's end: the read's answer, its end once it closed.
-    fn shut<H: Host>(&mut self, cx: &mut StepCx<'_, H>) -> Recv {
+    /// `Curl_cfchain_reset`), as it is once it failed: the read's answer,
+    /// its end once it closed, or the failure the read fails with.
+    fn shut<H: Host>(&mut self, cx: &mut StepCx<'_, H>) -> Result<Recv, ErrorKind> {
         let done = self.data.shutdown(cx);
         if done == Ok(false) {
-            return Recv::WouldBlock;
+            return Ok(Recv::WouldBlock);
         }
-        self.failed = done.err();
         self.spare = self.data.close_spent(cx);
-        Recv::Eof
+        done.map(|_| Recv::Eof)
     }
 }
 
 impl<H: Host> Source<H> for DataSource<'_> {
-    fn recv(&mut self, cx: &mut StepCx<'_, H>, max: usize) -> Result<Recv, RecvFailed> {
+    fn recv(&mut self, cx: &mut StepCx<'_, H>, max: usize) -> Result<Recv, ReadFailed> {
         let got = if self.data.shutting() {
             // Its end was met: only its shutdown is moved on.
-            Ok(self.shut(cx))
+            self.shut(cx).map_err(ReadFailed::Shutdown)
         } else {
             match self.with(|carrier| cx.as_second(|cx| carrier.recv(cx, max))) {
                 // Any end met is shut down in the read, a range's cut
                 // short among them (`cf_ftp_recv`'s `data_shutdown`).
-                Ok(Recv::Eof) => Ok(self.shut(cx)),
-                got => got,
+                Ok(Recv::Eof) => self.shut(cx).map_err(ReadFailed::Shutdown),
+                got => Ok(got?),
             }
         };
-        let (code, n) = match (&got, self.failed) {
-            (_, Some(kind)) => (kind.number(), 0),
-            (Ok(Recv::Data(n)), None) => (0, n.get()),
-            (Ok(Recv::Eof), None) => (0, 0),
-            (Ok(Recv::WouldBlock), None) => (crate::error::AGAIN_NUMBER, 0),
-            (Err(RecvFailed::OutOfMemory), None) => (ErrorKind::OutOfMemory.number(), 0),
-            (Err(RecvFailed::Os(_)), None) => (ErrorKind::RecvError.number(), 0),
+        let (code, n) = match &got {
+            Ok(Recv::Data(n)) => (0, n.get()),
+            Ok(Recv::Eof) => (0, 0),
+            Ok(Recv::WouldBlock) => (crate::error::AGAIN_NUMBER, 0),
+            Err(ReadFailed::Shutdown(kind)) => (kind.number(), 0),
+            Err(ReadFailed::Recv(RecvFailed::OutOfMemory)) => (ErrorKind::OutOfMemory.number(), 0),
+            Err(ReadFailed::Recv(RecvFailed::Os(_))) => (ErrorKind::RecvError.number(), 0),
         };
         trace::of(
             cx,
@@ -2579,15 +2574,7 @@ impl<'s, H: Host> Sink<H, DataSource<'s>> for DataBody<'_> {
     /// (`cw_download_write`). A data connection read to its end is closed
     /// by then; one read to its size is closed as the transfer is done
     /// (`ftp_done_secondary_socket`).
-    fn end(
-        &mut self,
-        cx: &mut StepCx<'_, H>,
-        source: &mut DataSource<'s>,
-    ) -> Result<(), ErrorKind> {
-        // Its shutdown failed: the read failed (`cf_ftp_recv`).
-        if let Some(kind) = source.failed.take() {
-            return Err(kind);
-        }
+    fn end(&mut self, cx: &mut StepCx<'_, H>, _: &mut DataSource<'s>) -> Result<(), ErrorKind> {
         write_end(cx, self.0)
     }
 }

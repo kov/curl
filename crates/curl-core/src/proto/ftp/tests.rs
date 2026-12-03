@@ -1628,6 +1628,63 @@ fn an_upload_s_end_shuts_its_data_connection_down_and_closes_it() {
     );
 }
 
+/// A protected download whose data connection's goodbye cannot be sent
+/// fails with that send, in the read that met the file's end, as C's FTP
+/// filter returns its data connection's shutdown failure from that read
+/// (`cf_ftp_recv`'s `data_shutdown`).
+#[test]
+fn a_download_s_failed_goodbye_fails_it() {
+    use crate::conn::io::ScriptedSend;
+    use crate::tls::fake::{self, WELCOME};
+    let tls = |plain: &[u8]| fake::records(plain).unwrap();
+    let control = [
+        WELCOME.to_vec(),
+        tls(b"220 hi\r\n"),
+        tls(b"331 password?\r\n"),
+        tls(b"230 in\r\n"),
+        tls(b"200 PBSZ\r\n"),
+        tls(b"200 PROT\r\n"),
+        tls(b"257 \"/\" is it\r\n"),
+        tls(b"229 Entering Extended Passive Mode (|||8022|)\r\n"),
+        tls(b"200 binary\r\n"),
+        tls(b"213 5\r\n"),
+        tls(b"150 here\r\n226 done\r\n"),
+    ];
+    let control: Vec<&[u8]> = control.iter().map(Vec::as_slice).collect();
+    let control = Conversation::replies(&control, false).per_send();
+    // The handshake's sends go; the goodbye's fails, as on a connection
+    // the peer closed.
+    let file = [WELCOME.to_vec(), tls(b"hello")];
+    let file: Vec<&[u8]> = file.iter().map(Vec::as_slice).collect();
+    let file = Conversation::replies(&file, true)
+        .per_send()
+        .scripted_sends(&[
+            ScriptedSend::Takes(fake::RECORD),
+            ScriptedSend::Takes(fake::RECORD),
+            ScriptedSend::Fails,
+        ]);
+    let mut m = serving(&[&control], &[&file]);
+    let url = "ftps://127.0.0.1:PORT/f";
+    let mut e = Easy::new();
+    e.set_libraries(with_tls());
+    let (id, body, text) = added_tracing(&mut m, url, e, b"all", |_| {});
+    let result = drive_to_completion(&mut m, id, &mut NoEvents).unwrap();
+    let said = text.text();
+    assert_eq!(file.script_left(), 0, "{said}");
+    assert_eq!(result, Err(ErrorKind::SendError), "{said}");
+    assert_eq!(*body.0.lock().unwrap(), b"hello");
+    said_in_order(
+        &said,
+        &[
+            "[FTP] recv(len=",
+            "shutdown start on secondary connection\n",
+            "[SSL-1] shut down failed with 55\n",
+            "[FTP] recv(len=",
+        ],
+    );
+    assert!(said.contains(") -> 55, 0\n"), "{said}");
+}
+
 /// A protected upload's data connection whose peer never answers its
 /// goodbye gives up on it once a shutdown's time is out, woken by the
 /// transfer's `SHUTDOWN` timer, and the upload ends as the server says

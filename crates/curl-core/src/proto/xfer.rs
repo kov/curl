@@ -15,11 +15,27 @@ use crate::multi::state::StepCx;
 use crate::progress::rate::Way;
 use crate::trace;
 
+/// Why a source's read failed.
+#[derive(Debug)]
+pub(crate) enum ReadFailed {
+    /// Its connection's read did.
+    Recv(RecvFailed),
+    /// Its end was met, and the shutdown that follows it failed, said by
+    /// the layer that failed: the read fails with it (`cf_ftp_recv`).
+    Shutdown(ErrorKind),
+}
+
+impl From<RecvFailed> for ReadFailed {
+    fn from(failed: RecvFailed) -> Self {
+        ReadFailed::Recv(failed)
+    }
+}
+
 /// What a pass reads from: its buffer is out of it for as long as a body
 /// is written.
 pub(crate) trait Source<H: Host>: HoldsRx {
     /// Read once, up to `max` bytes, into its buffer.
-    fn recv(&mut self, cx: &mut StepCx<'_, H>, max: usize) -> Result<Recv, RecvFailed>;
+    fn recv(&mut self, cx: &mut StepCx<'_, H>, max: usize) -> Result<Recv, ReadFailed>;
     /// Whether its layers hold bytes the socket will not wake for.
     fn data_pending(&mut self) -> bool;
     /// Whether its end is the body's, said reliably by a layer that knows
@@ -31,8 +47,8 @@ pub(crate) trait Source<H: Host>: HoldsRx {
 }
 
 impl<H: Host> Source<H> for ConnLease {
-    fn recv(&mut self, cx: &mut StepCx<'_, H>, max: usize) -> Result<Recv, RecvFailed> {
-        self.get().recv(cx, max)
+    fn recv(&mut self, cx: &mut StepCx<'_, H>, max: usize) -> Result<Recv, ReadFailed> {
+        Ok(self.get().recv(cx, max)?)
     }
 
     fn data_pending(&mut self) -> bool {
@@ -227,11 +243,14 @@ impl Receive {
                         self.receiving = false;
                     }
                 }
-                Err(RecvFailed::OutOfMemory) => return Err(ErrorKind::OutOfMemory),
-                Err(RecvFailed::Os(_)) if cx.easy().report().reasons() > said => {
+                Err(ReadFailed::Shutdown(kind)) => return Err(kind),
+                Err(ReadFailed::Recv(RecvFailed::OutOfMemory)) => {
+                    return Err(ErrorKind::OutOfMemory);
+                }
+                Err(ReadFailed::Recv(RecvFailed::Os(_))) if cx.easy().report().reasons() > said => {
                     return Err(ErrorKind::RecvError);
                 }
-                Err(RecvFailed::Os(e)) => {
+                Err(ReadFailed::Recv(RecvFailed::Os(e))) => {
                     let why = curl_os::error::ErrorText::of(&e);
                     return Err(trace::fail_with(
                         cx,

@@ -14,6 +14,22 @@ reports), and the analysis in `build/vuln-<sha10>/`. What outlives a catch-up is
 `DIVERGENCE.md`, `HARDENING.md` and the private `build/UPSTREAM-REGISTER.md`; what it leaves
 undone moves to the next catch-up's notes.
 
+The port list opens with the nine steps as a checklist, written at the survey, each ticked
+with its date as it ends, and each of step 9's items ticked on its own. A catch-up runs over
+many sessions and many summaries of them; the checklist is what survives, and a step not
+ticked is not done, whatever a summary says.
+
+Every agent the catch-up starts, whatever its step, gets a brief carrying what it cannot learn
+from the tree: the commit it starts from, and that ports land while it works, so it gives each
+verdict with the commit it holds at; a worktree it works in is cut from that commit, never
+from `master`; step 7's rule that no tracked text may say C is weak, so an unfixed C weakness
+it finds goes to the register and never to a `DIVERGENCE.md` entry it proposes; and a
+directory of its own under `build/vuln-<sha10>/`, with what it may delete.
+
+A call made while the owner is away (`build/M6-JUDGEMENTS.md`) is reversible and stays the
+owner's: it is listed on the next page published to them as decided while away, and put to
+them at the next contact. A divergence (step 7) is never decided while away.
+
 ## 1. Survey
 
 Before merging, establish what moved, with `date` run first:
@@ -35,7 +51,10 @@ Before merging, establish what moved, with `date` run first:
 
 1. Score the Rust leg on the unmerged tree (`inventory/measure/score.py`) and keep the result
    (`build/rust/score/` copied to `build/vuln-<sha10>/score-before/`): without it a failure
-   after the merge cannot be told from one that was already there.
+   after the merge cannot be told from one that was already there. If any commit touched the
+   C tree (`tests/` included) since the baseline was last measured, remeasure it first
+   (`inventory/measure/baseline.py --run`), or the score is against a stale C. The notes say
+   which machine each score and baseline ran on; the two being compared run on the same one.
 2. Renumber the tests this tree added that collide with upstream's new numbers, in a commit of
    its own before the merge.
 3. Merge `upstream/master` into the working branch. Conflicts are in the test lists
@@ -44,11 +63,15 @@ Before merging, establish what moved, with `date` run first:
    merge, or changes to it never make the inventory stale.
 4. Run upstream's test linter over the tree's added tests (`cd tests && perl ./test-linter.pl
    ../build/c`) and fix what it reports.
-5. Rebuild the C reference (`build/c`), then regenerate the inventory (`inventory/gen/all.py`,
-   then `--check`) in a commit separate from any C-tree change: its stamp is the last commit
-   that touched the C tree. Regenerate the Rust files generated from C sources (`gen/all.py`)
-   in a commit of their own too; `generated_is_fresh` fails until then. Then remeasure the
-   baseline (`inventory/measure/baseline.py --run`).
+5. Rebuild the C reference (`build/c`) with its test programs (`ninja -C build/c testdeps`):
+   a stale libtest fails the same tests on both legs, which reads as agreement. Then
+   regenerate the inventory (`inventory/gen/all.py`, then `--check`) in a commit separate from
+   any C-tree change: its stamp is the last commit that touched the C tree. Any change under
+   `include/`, a comment's included, makes the foreign ABI targets stale: remeasure each on its
+   machine (`inventory/measure/abi_msvc.py`, `abi_darwin.py`) against the new `abi.json`.
+   Regenerate the Rust files generated from C sources (`gen/all.py`) in a commit of their own
+   too; `generated_is_fresh` fails until then. Then remeasure the baseline
+   (`inventory/measure/baseline.py --run`).
 
 ## 3. Score
 
@@ -90,20 +113,19 @@ design (the type or owner named); not applicable; or unknown, with what would de
 affected row gets the structural fix that would make it impossible, not only the patch.
 Upstream's "not a bug" still gets a statement of what the rewrite does.
 
-Every agent's brief carries what it cannot learn from the tree: the commit it starts from,
-and that ports land while it works, so it gives each verdict with the commit it holds at; step
-7's rule that no tracked text may say C is weak, so an unfixed C weakness it finds goes to the
-register and never to a `DIVERGENCE.md` entry it proposes; and a directory of its own under
-`build/vuln-<sha10>/`, with what it may delete.
-
 For an inventory of more than a few dozen rows, the `vuln-exposure` workflow
 (`.claude/workflows/vuln-exposure.js`, args `{inventory, out, ranges}` with `out` under
 `build/`) runs readers per range of rows, read-only, then an independent reviewer that re-reads
 every verdict at its lines. For a small one, one reader and one reviewer agent do the same.
 Launching a workflow is the owner's call. A reader's claim is a hypothesis: the reviewer refutes
 some, and so does the C tree (a test "lost" in the merge that upstream merged into another).
-Publish the result to the owner as a private page: the table, the counts per verdict, the
-affected list with the fixes proposed.
+Publish the result to the owner as a private page as soon as the reviewer reports, before
+porting goes on: the table, the counts per verdict, the affected list with the fixes proposed.
+A question about this window's reports is answered from that page, not from memory.
+
+Each affected row's line in the notes carries the state of both its fixes: the patch (landed,
+with its commit, or not), and the structural fix (landed, with its commit; not landed; or
+declined by the owner). A patch alone does not close the row.
 
 ## 6. Port
 
@@ -125,6 +147,11 @@ security, then behaviour.
   is not. For a range of more than about a hundred such commits, add a reader per area,
   read-only, listing each upstream commit that is not ported, with the Rust `file:line` it
   would change; the audit finds what triage missed.
+- Then compare the two builds' traces, which finds what reading misses: a fixed set of shapes
+  (plain HTTP, HTTPS, HTTP/2, HTTP/3, through an HTTP and an HTTPS proxy, FTP), each run with
+  `--trace-ascii - --trace-config all` against the test servers on the C leg and on the Rust
+  leg, and diffed after the addresses, ports and times are masked. Each difference is a port
+  owed, a `DIVERGENCE.md` entry, or a test-environment artefact named as such.
 
 ## 7. Diverge
 
@@ -160,6 +187,10 @@ the owner approves: patterns `HARDENING.md` lacks are added to it.
 
 ## 9. Close
 
+No commit of the catch-up is pushed before the whole-workspace check, the register grep and
+the idiom audit of the unpushed diff (step 8) have run and been ticked. The owner's leave to
+push does not waive them: say which has not run, and ask again.
+
 - The whole-workspace check (the local, untracked `build/m4-check.sh`, on banana), which runs
   every crate's tests in every feature set: a stale expectation in a crate the port did not
   touch shows only there.
@@ -179,10 +210,14 @@ the owner approves: patterns `HARDENING.md` lacks are added to it.
   their conclusions landed.
 - A new private page for the owner, published last: the CVE analysis as it stands after this
   catch-up. It carries the previous page's open rows forward with what changed for each, adds
-  this catch-up's rows with their counts per verdict, the affected list with the fixes
-  proposed, the decisions waiting on the owner and the patterns, and links the previous page.
+  this catch-up's rows with their counts per verdict, the affected list with each row's patch
+  and structural fix state, the decisions waiting on the owner (those decided while away
+  among them, marked so) and the patterns, and links the previous page.
   Each catch-up gets a page of its own, so the earlier ones stay as they were; its link goes in
   the notes the next catch-up starts from.
+- An outcome section at the top of the port list: what landed, what is open and where it
+  went, the page's link. The catch-up is closed when this and the checklist's last tick are
+  written.
 
 ## Pitfalls
 

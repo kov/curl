@@ -14,7 +14,7 @@ use std::time::Duration;
 use crate::doh::HttpsRecord;
 use curl_alloc::{OutOfMemory, TryArc, TryVec as _};
 
-use crate::conn::io::Family;
+use crate::conn::io::{Family, ScopedIp};
 use crate::time::Instant;
 
 /// The addresses a name stands for, in the order they were found (C's
@@ -24,7 +24,8 @@ pub(crate) struct Answer {
     /// The name as it was resolved, or given: an address, a host, or `*`
     /// for any.
     name: Vec<u8>,
-    addrs: Vec<IpAddr>,
+    /// Each with the scope the resolver gave it, if any.
+    addrs: Vec<ScopedIp>,
     /// The addresses asked for (`dns_queries`): an answer for one family
     /// answers no lookup for both.
     family: Family,
@@ -35,14 +36,14 @@ pub(crate) struct Answer {
 
 impl Answer {
     /// The addresses of either family `name` stands for.
-    pub(crate) fn new(name: &[u8], addrs: Vec<IpAddr>) -> Result<Answer, OutOfMemory> {
+    pub(crate) fn new(name: &[u8], addrs: Vec<ScopedIp>) -> Result<Answer, OutOfMemory> {
         Answer::of(name, addrs, Family::Any)
     }
 
     /// What a resolver answered for `name`, asked for `family`.
     pub(crate) fn of(
         name: &[u8],
-        addrs: Vec<IpAddr>,
+        addrs: Vec<ScopedIp>,
         family: Family,
     ) -> Result<Answer, OutOfMemory> {
         let mut owned = Vec::new();
@@ -59,7 +60,7 @@ impl Answer {
         &self.name
     }
 
-    pub(crate) fn addrs(&self) -> &[IpAddr] {
+    pub(crate) fn addrs(&self) -> &[ScopedIp] {
         &self.addrs
     }
 
@@ -76,7 +77,7 @@ impl Answer {
     }
 
     /// The addresses, to be put in another order.
-    pub(crate) fn addrs_mut(&mut self) -> &mut [IpAddr] {
+    pub(crate) fn addrs_mut(&mut self) -> &mut [ScopedIp] {
         &mut self.addrs
     }
 
@@ -92,8 +93,8 @@ impl Answer {
 /// with four of `random`'s bytes. Random bytes that cannot be had leave
 /// the order as it is, as C leaves it. Whether there were two addresses
 /// or more to shuffle.
-pub(crate) fn shuffle(
-    addrs: &mut [IpAddr],
+pub(crate) fn shuffle<A>(
+    addrs: &mut [A],
     random: &mut dyn FnMut(&mut [u8]) -> bool,
 ) -> Result<bool, OutOfMemory> {
     let n = addrs.len();
@@ -591,7 +592,7 @@ impl DnsCache {
     /// whether for good, without aging them; for the tests that look in
     /// a multi's cache as C's look in its hash.
     #[cfg(test)]
-    pub(crate) fn kept(&self, name: &[u8], port: u16) -> Option<(&[IpAddr], bool)> {
+    pub(crate) fn kept(&self, name: &[u8], port: u16) -> Option<(&[ScopedIp], bool)> {
         let probe = Probe(name, port, Keeps::Addresses);
         let (key, entry) = self.entries.get_key_value(probe.key())?;
         Some((&key.answer.addrs, entry.permanent))
@@ -650,12 +651,13 @@ impl DnsCache {
     /// Keep the answer kept for `name` and `port` from `now`, for good or
     /// not, if it is the one a new answer of `name`'s with `addrs` would
     /// be: the same name, byte for byte, the same addresses in the same
-    /// order, for either family, never shuffled. Whether it was; a new
-    /// answer in its place would have been kept just so.
+    /// order, for either family, never shuffled, none in a scope (an entry
+    /// gives none). Whether it was; a new answer in its place would have
+    /// been kept just so.
     fn renew(
         &mut self,
         (name, port): (&[u8], u16),
-        mut addrs: impl Iterator<Item = IpAddr>,
+        addrs: impl Iterator<Item = IpAddr>,
         now: Instant,
         permanent: bool,
     ) -> bool {
@@ -668,7 +670,7 @@ impl DnsCache {
             && answer.family == Family::Any
             && !answer.shuffled
             && !answer.addrs.is_empty()
-            && answer.addrs.iter().copied().eq(&mut addrs);
+            && answer.addrs.iter().copied().eq(addrs.map(ScopedIp::from));
         if !same {
             return false;
         }
@@ -820,12 +822,13 @@ impl<'a> EntryAddrs<'a> {
         Reading(Cursor(self.0)).map(|a| a.expect("the addresses were read and found good"))
     }
 
-    /// The addresses, put in a list of their own.
-    pub(crate) fn to_vec(self) -> Result<Vec<IpAddr>, OutOfMemory> {
+    /// The addresses, put in a list of their own, each with no scope, as
+    /// an entry gives none.
+    pub(crate) fn to_vec(self) -> Result<Vec<ScopedIp>, OutOfMemory> {
         let mut addrs = Vec::new();
         addrs.try_reserve_exact(self.iter().count())?;
         for ip in self.iter() {
-            addrs.try_push(ip)?;
+            addrs.try_push(ScopedIp::from(ip))?;
         }
         Ok(addrs)
     }
@@ -1011,8 +1014,8 @@ mod tests {
 
     const MAX_AGE: Option<Duration> = Some(Duration::from_secs(60));
 
-    fn ip(s: &str) -> IpAddr {
-        s.parse().unwrap()
+    fn ip(s: &str) -> ScopedIp {
+        ScopedIp::from(s.parse::<IpAddr>().unwrap())
     }
 
     /// unit1608: eight addresses shuffled with the system's random bytes
@@ -1020,7 +1023,7 @@ mod tests {
     /// relinks C's list.
     #[test]
     fn unit1608_shuffle_reorders() {
-        let given: Vec<IpAddr> = (1..=8).map(|n| ip(&format!("10.0.0.{n}"))).collect();
+        let given: Vec<ScopedIp> = (1..=8).map(|n| ip(&format!("10.0.0.{n}"))).collect();
         let mut addrs = given.clone();
         let libraries = crate::libraries::Libraries::NONE;
         for _ in 0..10 {
@@ -1031,7 +1034,7 @@ mod tests {
         }
         assert_ne!(addrs, given, "the addresses are not reordered");
         let mut sorted = addrs.clone();
-        sorted.sort();
+        sorted.sort_by_key(|a| a.ip());
         assert_eq!(sorted, given, "the same addresses");
     }
 
@@ -1065,15 +1068,15 @@ mod tests {
     fn an_answer_is_renewed_only_if_it_is_the_one_made_anew() {
         let now = ManualClock::new().unwrap().now();
         let later = now.after(Duration::from_secs(50));
-        let answer = |name: &[u8], addrs: &[IpAddr], family| {
+        let answer = |name: &[u8], addrs: &[ScopedIp], family| {
             TryArc::try_new(Answer::of(name, addrs.to_vec(), family).unwrap()).unwrap()
         };
         let two = [ip("1.1.1.1"), ip("::1")];
         let mut cache = DnsCache::default();
         let a = answer(b"a.test", &two, Family::Any);
         cache.put(a.clone(), 1, now, true).unwrap();
-        let renew = |cache: &mut DnsCache, name: &[u8], port, addrs: &[IpAddr]| {
-            cache.renew((name, port), addrs.iter().copied(), later, false)
+        let renew = |cache: &mut DnsCache, name: &[u8], port, addrs: &[ScopedIp]| {
+            cache.renew((name, port), addrs.iter().map(|a| a.ip()), later, false)
         };
         assert!(!renew(&mut cache, b"A.test", 1, &two), "another case");
         assert!(!renew(&mut cache, b"a.test", 2, &two), "another port");
@@ -1112,6 +1115,15 @@ mod tests {
             .put(TryArc::try_new(shuffled).unwrap(), 1, now, false)
             .unwrap();
         assert!(!renew(&mut cache, b"s.test", 1, &two), "shuffled");
+        // An entry gives no scope: an answer in one is not the one it
+        // would make.
+        let link_local = Ipv6Addr::new(0xfe80, 0, 0, 0, 0, 0, 0, 1);
+        let scoped = [ScopedIp::V6(link_local, std::num::NonZeroU32::new(2))];
+        cache
+            .put(answer(b"ll.test", &scoped, Family::Any), 1, now, false)
+            .unwrap();
+        let bare = [ScopedIp::V6(link_local, None)];
+        assert!(!renew(&mut cache, b"ll.test", 1, &bare), "in a scope");
         cache
             .put(answer(b"none.test", &[], Family::Any), 1, now, false)
             .unwrap();
@@ -1315,7 +1327,7 @@ mod tests {
         Read::Add(
             name,
             port,
-            addrs.iter().map(|a| ip(a)).collect(),
+            addrs.iter().map(|a| ip(a).ip()).collect(),
             permanent,
             given,
         )
@@ -1390,7 +1402,7 @@ mod tests {
     fn the_cache_s_timeout_decides_what_is_stale() {
         let clock = ManualClock::new().unwrap();
         let now = clock.now();
-        let answer = |name: &[u8], addrs: Vec<IpAddr>| {
+        let answer = |name: &[u8], addrs: Vec<ScopedIp>| {
             TryArc::try_new(Answer::new(name, addrs).unwrap()).unwrap()
         };
         let mut cache = DnsCache::default();

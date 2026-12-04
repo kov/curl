@@ -80,12 +80,12 @@ impl LibraryResolve {
     fn answered(&self) -> bool {
         self.aaaa.load(Ordering::Relaxed)
     }
-    fn addrs(&self) -> Vec<IpAddr> {
+    fn addrs(&self) -> Vec<crate::conn::io::ScopedIp> {
         let mut addrs = Vec::new();
         if self.answered() && !self.fails {
-            addrs.push(Ipv6Addr::LOCALHOST.into());
+            addrs.push(IpAddr::from(Ipv6Addr::LOCALHOST).into());
         }
-        addrs.push([127, 0, 0, 1].into());
+        addrs.push(IpAddr::from([127, 0, 0, 1]).into());
         addrs
     }
 }
@@ -131,7 +131,9 @@ impl crate::conn::io::DnsResolve for LibraryResolve {
             (false, true) => (0, "A+AAAA"),
         }
     }
-    fn answer(&mut self) -> Option<Result<Vec<IpAddr>, crate::conn::io::ResolveFailure>> {
+    fn answer(
+        &mut self,
+    ) -> Option<Result<Vec<crate::conn::io::ScopedIp>, crate::conn::io::ResolveFailure>> {
         if self.fails && !self.record {
             return self
                 .answered()
@@ -1445,7 +1447,7 @@ impl crate::conn::io::DnsResolve for FailingResolve {
     }
     fn partial(&self) -> Result<crate::conn::io::Partial, curl_alloc::OutOfMemory> {
         Ok(crate::conn::io::Partial {
-            addrs: vec![[127, 0, 0, 1].into()],
+            addrs: vec![IpAddr::from([127, 0, 0, 1]).into()],
             v6_answered: false,
             v4_answered: true,
         })
@@ -1453,7 +1455,9 @@ impl crate::conn::io::DnsResolve for FailingResolve {
     fn ongoing(&self) -> (u32, &'static str) {
         if self.record { (0, "-") } else { (1, "A") }
     }
-    fn answer(&mut self) -> Option<Result<Vec<IpAddr>, crate::conn::io::ResolveFailure>> {
+    fn answer(
+        &mut self,
+    ) -> Option<Result<Vec<crate::conn::io::ScopedIp>, crate::conn::io::ResolveFailure>> {
         if self.record {
             return Some(Ok(Vec::new()));
         }

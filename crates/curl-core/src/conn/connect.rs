@@ -27,8 +27,8 @@ use super::dns::{Answer, Lookup, Names};
 use super::h3proxy::H3Proxy;
 use super::io::{
     Closer, Connect, DnsRefused, DnsResolve, Events, Family, Net, Partial, Remote, Resolve,
-    ResolveFailure, Resolving, Sock, Socket, SocketKind, SocketOption, SocketPoll, UnixPeer,
-    Waiter,
+    ResolveFailure, Resolving, ScopedIp, Sock, Socket, SocketKind, SocketOption, SocketPoll,
+    UnixPeer, Waiter,
 };
 use super::layer::{LayerAnswer, LayerCx, LayerQuery};
 use super::quic::Quic;
@@ -342,7 +342,7 @@ pub(crate) trait ConnCx: LayerCx {
     /// the transfer asks for it (`CURLOPT_DNS_SHUFFLE_ADDRESSES`), as the
     /// entry they go in is made (`dnsc_entry_assign_addr`); whether they
     /// were shuffled, which the caller says where C says it.
-    fn shuffle(&mut self, addrs: &mut [IpAddr]) -> Result<bool, OutOfMemory>;
+    fn shuffle(&mut self, addrs: &mut [ScopedIp]) -> Result<bool, OutOfMemory>;
 
     /// Whether the transfer has a resolver library.
     fn has_dns_library(&self) -> bool;
@@ -599,7 +599,7 @@ impl ConnCx for Plain<'_> {
         false
     }
 
-    fn shuffle(&mut self, _: &mut [IpAddr]) -> Result<bool, OutOfMemory> {
+    fn shuffle(&mut self, _: &mut [ScopedIp]) -> Result<bool, OutOfMemory> {
         Ok(false)
     }
 
@@ -712,7 +712,8 @@ pub(crate) enum Addresses {
 
 /// An address an attempt is made to.
 enum Candidate {
-    Ip(IpAddr),
+    /// An address, with the scope its resolver gave it, if any.
+    Ip(ScopedIp),
     /// The route's Unix socket.
     Unix,
 }
@@ -769,12 +770,12 @@ impl Eyeballs {
     }
 
     /// The `n`th address of IPv6 if `v6`, else of IPv4.
-    fn nth(&self, v6: bool, n: usize) -> Option<IpAddr> {
+    fn nth(&self, v6: bool, n: usize) -> Option<ScopedIp> {
         let Addresses::Resolved(answer) = &self.answer else {
             return None;
         };
         let usable = if v6 { self.use_v6 } else { self.use_v4 };
-        let of = |a: &&IpAddr| a.is_ipv6() == v6;
+        let of = |a: &&ScopedIp| a.is_ipv6() == v6;
         answer
             .addrs()
             .iter()
@@ -1701,7 +1702,7 @@ impl ConnectMachine {
         // A Unix socket's family is not IPv4's either.
         let (which, v) = (
             if first { "first" } else { "next" },
-            if matches!(candidate, Candidate::Ip(IpAddr::V4(_))) {
+            if matches!(candidate, Candidate::Ip(ScopedIp::V4(_))) {
                 4
             } else {
                 6
@@ -3027,21 +3028,22 @@ fn targets_localhost(ip: IpAddr) -> bool {
 
 /// The address an attempt to `ip` on `peer` connects to, and the scope
 /// taken from a local interface for it, if one was. An IPv6 address is in
-/// the application's scope, or else the peer's (`conn->scope_id`); a
-/// link-local one with neither is in the first local interface's that
-/// has a link-local address, as it is unreachable without one
-/// (cf-socket.c's `get_scope_id`).
+/// the application's scope, or else the peer's (`conn->scope_id`), or
+/// else the one its resolver gave it (`sin6_scope_id`); a link-local one
+/// with none of them is in the first local interface's that has a
+/// link-local address, as it is unreachable without one (cf-socket.c's
+/// `get_scope_id`).
 fn address(
-    ip: IpAddr,
+    ip: ScopedIp,
     peer: &Peer,
     given: Option<NonZeroU32>,
     net: &mut dyn Net,
 ) -> (SocketAddr, Option<NonZeroU32>) {
     let port = peer.port();
-    let IpAddr::V6(v6) = ip else {
-        return (SocketAddr::new(ip, port), None);
+    let ScopedIp::V6(v6, resolved) = ip else {
+        return (SocketAddr::new(ip.ip(), port), None);
     };
-    let scope = given.or(peer.scope());
+    let scope = given.or(peer.scope()).or(resolved);
     let found = match scope {
         None if v6.is_unicast_link_local() => net.link_local_scope(),
         _ => None,
@@ -3083,7 +3085,7 @@ pub(crate) struct Held(Option<TryArc<Answer>>);
 
 impl Held {
     /// The addresses it holds.
-    pub(crate) fn addrs(&self) -> &[IpAddr] {
+    pub(crate) fn addrs(&self) -> &[ScopedIp] {
         self.0.as_ref().expect("held until let go of").addrs()
     }
 
@@ -3340,7 +3342,7 @@ pub(crate) fn say_answered(
     q: Queued,
     name: &[u8],
     at: &[u8],
-    addrs: &[IpAddr],
+    addrs: &[ScopedIp],
     say: &mut dyn FnMut(&[&[u8]]),
 ) {
     for (queued, v6) in [(q.v4, false), (q.v6, true)] {
@@ -3355,8 +3357,9 @@ pub(crate) fn say_answered(
 }
 
 /// The addresses of a family, IPv6 if `.1`, among `.0`, as the threaded
-/// resolver says them: in order, or `(none)`.
-pub(crate) struct OfFamily<'a>(pub(crate) &'a [IpAddr], pub(crate) bool);
+/// resolver says them: in order, or `(none)`; without their scopes, as
+/// C prints the address alone (`Curl_printable_address`).
+pub(crate) struct OfFamily<'a>(pub(crate) &'a [ScopedIp], pub(crate) bool);
 
 impl std::fmt::Display for OfFamily<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -3364,8 +3367,8 @@ impl std::fmt::Display for OfFamily<'_> {
         let Some(first) = of.next() else {
             return f.write_str("(none)");
         };
-        first.fmt(f)?;
-        of.try_for_each(|a| write!(f, ", {a}"))
+        first.ip().fmt(f)?;
+        of.try_for_each(|a| write!(f, ", {}", a.ip()))
     }
 }
 
@@ -3431,7 +3434,7 @@ fn await_library(
     family: Family,
     (name, port): (&[u8], u16),
     cx: &mut dyn ConnCx,
-) -> Option<(Result<Vec<IpAddr>, ResolveFailure>, TakenAt)> {
+) -> Option<(Result<Vec<ScopedIp>, ResolveFailure>, TakenAt)> {
     let queries = family_queries(family);
     let since = cx.now();
     let dns = Component::Dns;
@@ -3495,7 +3498,7 @@ enum TakenAt {
 /// build says it, as the entry is made (`dnsc_entry_assign_addr`): for a
 /// library's answer before its take is said, for an address or
 /// `localhost` before the resolve is said to have started.
-fn shuffle_said(addrs: &mut [IpAddr], cx: &mut dyn ConnCx) -> Result<(), OutOfMemory> {
+fn shuffle_said(addrs: &mut [ScopedIp], cx: &mut dyn ConnCx) -> Result<(), OutOfMemory> {
     if cx.shuffle(addrs)? {
         say_shuffled(addrs.len(), cx);
     }
@@ -3971,7 +3974,7 @@ impl Pending {
         &mut self,
         (name, port): (&[u8], u16),
         cx: &mut dyn ConnCx,
-    ) -> Option<Result<Vec<IpAddr>, ResolveFailure>> {
+    ) -> Option<Result<Vec<ScopedIp>, ResolveFailure>> {
         match &mut self.via {
             Via::Library(resolve) => {
                 let queries = family_queries(self.family);
@@ -4115,7 +4118,7 @@ fn say_came(
     came: Queried,
     name: &[u8],
     at: &[u8],
-    addrs: &[IpAddr],
+    addrs: &[ScopedIp],
     cx: &mut dyn ConnCx,
 ) {
     let new = Queued {
@@ -4477,7 +4480,7 @@ fn take_in_start(
     queries: &str,
     (name, port): (&[u8], u16),
     cx: &mut dyn ConnCx,
-) -> Result<Option<Result<Vec<IpAddr>, ResolveFailure>>, ConnectError> {
+) -> Result<Option<Result<Vec<ScopedIp>, ResolveFailure>>, ConnectError> {
     if resolve.ongoing().0 == 0 {
         return Ok(None);
     }
@@ -4523,7 +4526,7 @@ fn take_in_start(
 /// record goes with the failure's words, which come first
 /// (`Curl_async_failed`): the failure says when.
 fn taken_in_start(
-    answer: Result<Vec<IpAddr>, ResolveFailure>,
+    answer: Result<Vec<ScopedIp>, ResolveFailure>,
     (name, port): (&[u8], u16),
     pending: Pending,
     cx: &mut dyn ConnCx,
@@ -4582,7 +4585,7 @@ pub(super) struct Keeping {
 /// `keeping` says; that the name does not exist kept too, if the lookup
 /// keeps negative answers.
 pub(super) fn settle(
-    answer: Result<Vec<IpAddr>, ResolveFailure>,
+    answer: Result<Vec<ScopedIp>, ResolveFailure>,
     (name, port): (&[u8], u16),
     keeping: Keeping,
     cx: &mut dyn ConnCx,
@@ -4657,10 +4660,10 @@ pub(super) fn settle(
 fn shortcut(name: &[u8]) -> Result<Option<Answer>, OutOfMemory> {
     let mut addrs = Vec::new();
     if let Some(ip) = literal(name) {
-        addrs.try_push(ip)?;
+        addrs.try_push(ScopedIp::from(ip))?;
     } else if is_localhost(name) {
-        addrs.try_push(IpAddr::V6(Ipv6Addr::LOCALHOST))?;
-        addrs.try_push(IpAddr::V4(Ipv4Addr::LOCALHOST))?;
+        addrs.try_push(ScopedIp::V6(Ipv6Addr::LOCALHOST, None))?;
+        addrs.try_push(ScopedIp::V4(Ipv4Addr::LOCALHOST))?;
     } else {
         return Ok(None);
     }
@@ -4725,11 +4728,11 @@ mod tests {
     struct Unanswered;
 
     impl Resolving for Unanswered {
-        fn answer(&mut self) -> Option<Result<Vec<IpAddr>, ResolveFailure>> {
+        fn answer(&mut self) -> Option<Result<Vec<ScopedIp>, ResolveFailure>> {
             None
         }
 
-        fn wait(&mut self) -> Result<Vec<IpAddr>, ResolveFailure> {
+        fn wait(&mut self) -> Result<Vec<ScopedIp>, ResolveFailure> {
             unreachable!("not waited for")
         }
     }
@@ -4807,8 +4810,9 @@ mod tests {
             tls: None,
             cold: None,
         };
-        let answer =
-            |addrs: Vec<IpAddr>| TryArc::try_new(Answer::new(b"abc.test", addrs).unwrap()).unwrap();
+        let answer = |addrs: Vec<ScopedIp>| {
+            TryArc::try_new(Answer::new(b"abc.test", addrs).unwrap()).unwrap()
+        };
         let setup = || DriveOptions {
             wildcard: false,
             max_age: Some(Duration::from_secs(60)),
@@ -4843,7 +4847,7 @@ mod tests {
         else {
             panic!("it waits for what comes");
         };
-        let mut name = name_with(answer(vec![at.ip()]), true);
+        let mut name = name_with(answer(vec![at.ip().into()]), true);
         let Ok(Drove::Connecting(m, Progress::Trying { .. })) =
             m.drive(&mut cx, setup(), &mut name)
         else {
@@ -4893,7 +4897,11 @@ mod tests {
             last_failed: None,
             eyeballs: Eyeballs::new(
                 Addresses::Resolved(
-                    TryArc::try_new(Answer::new(b"abc.test", addrs).unwrap()).unwrap(),
+                    TryArc::try_new(
+                        Answer::new(b"abc.test", addrs.iter().map(|&a| a.into()).collect())
+                            .unwrap(),
+                    )
+                    .unwrap(),
                 ),
                 ip,
             ),
@@ -5513,8 +5521,8 @@ mod tests {
         }
         let answer = shortcut(b"localhost").unwrap().unwrap();
         let loopback = [
-            IpAddr::V6(Ipv6Addr::LOCALHOST),
-            IpAddr::V4(Ipv4Addr::LOCALHOST),
+            ScopedIp::V6(Ipv6Addr::LOCALHOST, None),
+            ScopedIp::V4(Ipv4Addr::LOCALHOST),
         ];
         assert_eq!((answer.addrs(), answer.resolved()), (&loopback[..], true));
         let answer = shortcut(b"::1").unwrap().unwrap();
@@ -5527,7 +5535,7 @@ mod tests {
     /// answer's order; `IpVersion` limits a name's, not an address's.
     #[test]
     fn eyeballs_alternate_the_families() {
-        let ip = |s: &str| s.parse::<IpAddr>().unwrap();
+        let ip = |s: &str| ScopedIp::from(s.parse::<IpAddr>().unwrap());
         let addrs = ["1.1.1.1", "::1", "2.2.2.2", "3.3.3.3", "::2"].map(ip);
         let answer = || {
             Addresses::Resolved(
@@ -5597,7 +5605,10 @@ mod tests {
             };
             let answer = resolve_blocking(&mut cx, host.as_bytes(), 0, Family::Any, setup).unwrap();
             let answer = answer.unwrap_or_else(|| panic!("{host} resolved"));
-            assert_eq!(answer.addrs(), [ip.parse::<IpAddr>().unwrap()]);
+            assert_eq!(
+                answer.addrs(),
+                [ScopedIp::from(ip.parse::<IpAddr>().unwrap())]
+            );
             answer.let_go(&mut cx);
         }
         let mut cx = Plain {

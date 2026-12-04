@@ -897,7 +897,8 @@ fn a_library_s_socket_closing_is_removed_though_its_number_comes_back() {
         }
         fn answer(
             &mut self,
-        ) -> Option<Result<Vec<std::net::IpAddr>, crate::conn::io::ResolveFailure>> {
+        ) -> Option<Result<Vec<crate::conn::io::ScopedIp>, crate::conn::io::ResolveFailure>>
+        {
             None
         }
         fn record(&mut self) -> Option<crate::doh::RecordAnswer> {
@@ -998,7 +999,9 @@ impl crate::conn::io::DnsResolve for Closing {
     fn ongoing(&self) -> (u32, &'static str) {
         (2, "-")
     }
-    fn answer(&mut self) -> Option<Result<Vec<std::net::IpAddr>, crate::conn::io::ResolveFailure>> {
+    fn answer(
+        &mut self,
+    ) -> Option<Result<Vec<crate::conn::io::ScopedIp>, crate::conn::io::ResolveFailure>> {
         None
     }
     fn record(&mut self) -> Option<crate::doh::RecordAnswer> {
@@ -1170,7 +1173,9 @@ impl crate::conn::io::DnsResolve for NoSuchName {
             _ => (0, "A+AAAA"),
         }
     }
-    fn answer(&mut self) -> Option<Result<Vec<std::net::IpAddr>, crate::conn::io::ResolveFailure>> {
+    fn answer(
+        &mut self,
+    ) -> Option<Result<Vec<crate::conn::io::ScopedIp>, crate::conn::io::ResolveFailure>> {
         (self.performed > 4).then_some(Err(crate::conn::io::ResolveFailure::NotFound))
     }
     fn record(&mut self) -> Option<crate::doh::RecordAnswer> {
@@ -1468,7 +1473,7 @@ fn a_library_s_resolve_is_run_again_when_it_says() {
             let racing = self.case == Case::Racing;
             let mut addrs = Vec::new();
             if racing {
-                addrs.push(IpAddr::from([0u16, 0, 0, 0, 0, 0, 0, 1]));
+                addrs.push(IpAddr::from([0u16, 0, 0, 0, 0, 0, 0, 1]).into());
             }
             Ok(Partial {
                 addrs,
@@ -1479,9 +1484,12 @@ fn a_library_s_resolve_is_run_again_when_it_says() {
         fn ongoing(&self) -> (u32, &'static str) {
             (1, "-")
         }
-        fn answer(&mut self) -> Option<Result<Vec<IpAddr>, crate::conn::io::ResolveFailure>> {
+        fn answer(
+            &mut self,
+        ) -> Option<Result<Vec<crate::conn::io::ScopedIp>, crate::conn::io::ResolveFailure>>
+        {
             (self.case == Case::Record && !self.record)
-                .then(|| Ok(vec![IpAddr::from([127, 0, 0, 1])]))
+                .then(|| Ok(vec![IpAddr::from([127, 0, 0, 1]).into()]))
         }
         fn record(&mut self) -> Option<crate::doh::RecordAnswer> {
             None

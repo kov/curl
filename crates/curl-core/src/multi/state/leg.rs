@@ -155,7 +155,7 @@ fn read_resolve<H: Host>(cx: &mut StepCx<'_, H>) -> Result<(), ErrorKind> {
 /// `dnsc_entry_assign_addr`); whether they were shuffled.
 pub(crate) fn shuffle<H: Host>(
     cx: &mut StepCx<'_, H>,
-    addrs: &mut [IpAddr],
+    addrs: &mut [crate::conn::io::ScopedIp],
 ) -> Result<bool, OutOfMemory> {
     if !cx.easy().options().dns_shuffle {
         return Ok(false);

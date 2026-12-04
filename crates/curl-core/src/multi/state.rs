@@ -5,7 +5,7 @@
 //! only `Done` gives it back.
 
 use std::fmt;
-use std::net::{IpAddr, SocketAddr};
+use std::net::SocketAddr;
 use std::time::Duration;
 
 use curl_alloc::{OutOfMemory, TryArc, TryVec};

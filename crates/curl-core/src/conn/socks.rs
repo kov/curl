@@ -10,6 +10,7 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
 use curl_alloc::{OutOfMemory, TryVec as _};
 
+use crate::conn::io::ScopedIp;
 use crate::options::{IpVersion, ProxyType, Socks5Auth};
 
 mod gss;
@@ -130,12 +131,12 @@ impl Resolved {
     /// of those `addrs` (`Curl_conn_dns_get_ai`): SOCKS4's first IPv4
     /// one, SOCKS5's first IPv6 one where IPv4 is not insisted on, else
     /// its first IPv4 one.
-    pub(crate) fn pick(version: Version, addrs: &[IpAddr], ip: IpVersion) -> Resolved {
+    pub(crate) fn pick(version: Version, addrs: &[ScopedIp], ip: IpVersion) -> Resolved {
         assert!(
             version.resolves_locally(),
             "only a name resolved here is picked from"
         );
-        let first = |v6: bool| addrs.iter().copied().find(|a| a.is_ipv6() == v6);
+        let first = |v6: bool| addrs.iter().find(|a| a.is_ipv6() == v6).map(|a| a.ip());
         let picked = match version {
             Version::V5 if ip != IpVersion::V4 => first(true).or_else(|| first(false)),
             _ => first(false),

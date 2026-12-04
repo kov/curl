@@ -201,7 +201,7 @@ fn where_to_bind(
         found = match resolve_host(cx, host, v6, setup)? {
             // Let go of once said, as C does (`Curl_dns_entry_unlink`).
             Some(held) => {
-                let ip = held.addrs().first().copied();
+                let ip = held.addrs().first().map(|a| a.ip());
                 if let Some(ip) = ip {
                     let h_af = if ip.is_ipv6() { AF_INET6 } else { AF_INET };
                     let rest = Text::<128>::clipped(format_args!(

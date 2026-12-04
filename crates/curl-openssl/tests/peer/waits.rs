@@ -260,7 +260,9 @@ impl Net for Stutter {
     fn with_resolver(&mut self, f: &mut dyn FnMut(&mut dyn Resolver)) {
         if self.1.any_name {
             f(&mut AtOnce(|_: &[u8], _| {
-                Ok(track::untracked(|| vec![IpAddr::from([127, 0, 0, 1])]))
+                Ok(track::untracked(|| {
+                    vec![IpAddr::from([127, 0, 0, 1]).into()]
+                }))
             }));
             return;
         }

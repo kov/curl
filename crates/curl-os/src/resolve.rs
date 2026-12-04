@@ -9,6 +9,7 @@
 use std::ffi::CString;
 use std::mem;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+use std::num::NonZeroU32;
 use std::ptr;
 
 use curl_alloc::{OutOfMemory, TryVec as _};
@@ -41,9 +42,56 @@ impl From<OutOfMemory> for Failure {
     }
 }
 
-/// The addresses of `name`, of `family`.
+/// An address a name was found to have: an IPv4 one, or an IPv6 one with
+/// the scope (the interface's index) the resolver gave it, if any, as
+/// `sin6_scope_id` carries it beside the address. An IPv4 address has no
+/// scope.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ScopedIp {
+    V4(Ipv4Addr),
+    V6(Ipv6Addr, Option<NonZeroU32>),
+}
+
+impl ScopedIp {
+    /// The address, without its scope.
+    pub fn ip(self) -> IpAddr {
+        match self {
+            ScopedIp::V4(v4) => IpAddr::V4(v4),
+            ScopedIp::V6(v6, _) => IpAddr::V6(v6),
+        }
+    }
+
+    /// The scope the resolver gave an IPv6 address; none for IPv4.
+    pub fn scope(self) -> Option<NonZeroU32> {
+        match self {
+            ScopedIp::V4(_) => None,
+            ScopedIp::V6(_, scope) => scope,
+        }
+    }
+
+    pub fn is_ipv6(self) -> bool {
+        matches!(self, ScopedIp::V6(..))
+    }
+
+    pub fn is_ipv4(self) -> bool {
+        matches!(self, ScopedIp::V4(_))
+    }
+}
+
+/// An address with no scope, as one not from the system's resolver has.
+impl From<IpAddr> for ScopedIp {
+    fn from(ip: IpAddr) -> ScopedIp {
+        match ip {
+            IpAddr::V4(v4) => ScopedIp::V4(v4),
+            IpAddr::V6(v6) => ScopedIp::V6(v6, None),
+        }
+    }
+}
+
+/// The addresses of `name`, of `family`, each once: the same address in
+/// two scopes is two.
 #[cfg(unix)]
-pub fn lookup(name: &[u8], family: Family) -> Result<Vec<IpAddr>, Failure> {
+pub fn lookup(name: &[u8], family: Family) -> Result<Vec<ScopedIp>, Failure> {
     let mut text = Vec::new();
     text.try_reserve_exact(name.len() + 1)
         .map_err(|_| Failure::OutOfMemory)?;
@@ -69,7 +117,7 @@ pub fn lookup(name: &[u8], family: Family) -> Result<Vec<IpAddr>, Failure> {
         return Err(failure(rc));
     }
     let list = List(first);
-    let mut addrs: Vec<IpAddr> = Vec::new();
+    let mut addrs: Vec<ScopedIp> = Vec::new();
     let mut at = list.0;
     while !at.is_null() {
         // SAFETY: a node of the list `getaddrinfo` made, which `list`
@@ -99,9 +147,9 @@ fn failure(rc: libc::c_int) -> Failure {
     }
 }
 
-/// The address a node holds, if of a family known here.
+/// The address a node holds, with its scope, if of a family known here.
 #[cfg(unix)]
-fn address(node: &libc::addrinfo) -> Option<IpAddr> {
+fn address(node: &libc::addrinfo) -> Option<ScopedIp> {
     let len = usize::try_from(node.ai_addrlen).ok()?;
     if node.ai_addr.is_null() {
         return None;
@@ -111,14 +159,17 @@ fn address(node: &libc::addrinfo) -> Option<IpAddr> {
             // SAFETY: an AF_INET address of a sockaddr_in's length, which
             // the list keeps; read unaligned, as nothing promises more.
             let sin = unsafe { ptr::read_unaligned(node.ai_addr.cast::<libc::sockaddr_in>()) };
-            Some(IpAddr::V4(Ipv4Addr::from(u32::from_be(
+            Some(ScopedIp::V4(Ipv4Addr::from(u32::from_be(
                 sin.sin_addr.s_addr,
             ))))
         }
         libc::AF_INET6 if len >= mem::size_of::<libc::sockaddr_in6>() => {
             // SAFETY: as above, for AF_INET6 and a sockaddr_in6.
             let sin6 = unsafe { ptr::read_unaligned(node.ai_addr.cast::<libc::sockaddr_in6>()) };
-            Some(IpAddr::V6(Ipv6Addr::from(sin6.sin6_addr.s6_addr)))
+            Some(ScopedIp::V6(
+                Ipv6Addr::from(sin6.sin6_addr.s6_addr),
+                NonZeroU32::new(sin6.sin6_scope_id),
+            ))
         }
         _ => None,
     }
@@ -144,7 +195,7 @@ use windows_sys::Win32::Networking::WinSock as ws;
 /// The addresses of `name`, of `family`, as Winsock's `getaddrinfo`
 /// gives them, in the ANSI code page C hands it the name in.
 #[cfg(windows)]
-pub fn lookup(name: &[u8], family: Family) -> Result<Vec<IpAddr>, Failure> {
+pub fn lookup(name: &[u8], family: Family) -> Result<Vec<ScopedIp>, Failure> {
     let mut text = Vec::new();
     text.try_reserve_exact(name.len() + 1)
         .map_err(|_| Failure::OutOfMemory)?;
@@ -176,7 +227,7 @@ pub fn lookup(name: &[u8], family: Family) -> Result<Vec<IpAddr>, Failure> {
         return Err(failure(rc));
     }
     let list = List(first);
-    let mut addrs: Vec<IpAddr> = Vec::new();
+    let mut addrs: Vec<ScopedIp> = Vec::new();
     let mut at = list.0;
     while !at.is_null() {
         // SAFETY: a node of the list `getaddrinfo` made, which `list`
@@ -206,9 +257,9 @@ fn failure(rc: i32) -> Failure {
     }
 }
 
-/// The address a node holds, if of a family known here.
+/// The address a node holds, with its scope, if of a family known here.
 #[cfg(windows)]
-fn address(node: &ws::ADDRINFOA) -> Option<IpAddr> {
+fn address(node: &ws::ADDRINFOA) -> Option<ScopedIp> {
     if node.ai_addr.is_null() {
         return None;
     }
@@ -220,13 +271,16 @@ fn address(node: &ws::ADDRINFOA) -> Option<IpAddr> {
         // SAFETY: every field of the union is a reading of the same four
         // bytes.
         let raw = unsafe { sin.sin_addr.S_un.S_addr };
-        Some(IpAddr::V4(Ipv4Addr::from(u32::from_be(raw))))
+        Some(ScopedIp::V4(Ipv4Addr::from(u32::from_be(raw))))
     } else if family == ws::AF_INET6 && node.ai_addrlen >= mem::size_of::<ws::SOCKADDR_IN6>() {
         // SAFETY: as above, for AF_INET6 and a SOCKADDR_IN6.
         let sin6 = unsafe { ptr::read_unaligned(node.ai_addr.cast::<ws::SOCKADDR_IN6>()) };
         // SAFETY: as above, the sixteen bytes.
         let bytes = unsafe { sin6.sin6_addr.u.Byte };
-        Some(IpAddr::V6(Ipv6Addr::from(bytes)))
+        // SAFETY: every field of the union is a reading of the same four
+        // bytes of the scope, its plain number among them.
+        let scope = unsafe { sin6.Anonymous.sin6_scope_id };
+        Some(ScopedIp::V6(Ipv6Addr::from(bytes), NonZeroU32::new(scope)))
     } else {
         None
     }
@@ -256,12 +310,12 @@ mod windows_tests {
     fn looks_up_names_as_the_system_knows_them() {
         std::mem::forget(crate::net::Winsock::start().unwrap());
         let v4 = lookup(b"127.0.0.1", Family::Any).unwrap();
-        assert_eq!(v4, [IpAddr::V4(Ipv4Addr::LOCALHOST)]);
+        assert_eq!(v4, [ScopedIp::V4(Ipv4Addr::LOCALHOST)]);
         let v6 = lookup(b"::1", Family::V6).unwrap();
-        assert_eq!(v6, [IpAddr::V6(Ipv6Addr::LOCALHOST)]);
+        assert_eq!(v6, [ScopedIp::V6(Ipv6Addr::LOCALHOST, None)]);
         assert!(lookup(b"::1", Family::V4).is_err());
         let localhost = lookup(b"localhost", Family::V4).unwrap();
-        assert!(localhost.iter().all(IpAddr::is_ipv4), "{localhost:?}");
+        assert!(localhost.iter().all(|a| a.is_ipv4()), "{localhost:?}");
         assert!(!localhost.is_empty());
         assert_eq!(
             lookup(b"nonexist.invalid", Family::Any),
@@ -296,12 +350,12 @@ mod tests {
     #[cfg_attr(miri, ignore = "Miri's getaddrinfo takes no family")]
     fn looks_up_names_as_the_system_knows_them() {
         let v4 = lookup(b"127.0.0.1", Family::Any).unwrap();
-        assert_eq!(v4, [IpAddr::V4(Ipv4Addr::LOCALHOST)]);
+        assert_eq!(v4, [ScopedIp::V4(Ipv4Addr::LOCALHOST)]);
         let v6 = lookup(b"::1", Family::V6).unwrap();
-        assert_eq!(v6, [IpAddr::V6(Ipv6Addr::LOCALHOST)]);
+        assert_eq!(v6, [ScopedIp::V6(Ipv6Addr::LOCALHOST, None)]);
         assert!(lookup(b"::1", Family::V4).is_err());
         let localhost = lookup(b"localhost", Family::V4).unwrap();
-        assert!(localhost.iter().all(IpAddr::is_ipv4), "{localhost:?}");
+        assert!(localhost.iter().all(|a| a.is_ipv4()), "{localhost:?}");
         assert!(!localhost.is_empty());
         let mut seen = localhost.clone();
         seen.dedup();
@@ -309,6 +363,36 @@ mod tests {
         assert!(lookup(b"nonexist.invalid", Family::Any).is_err());
         assert_eq!(lookup(b"bad\0name", Family::Any), Err(Failure::NotFound));
         assert!(lookup(b"", Family::Any).is_err());
+    }
+
+    /// A numeric link-local address in a scope is found in that scope,
+    /// as `getaddrinfo` reads it from the text after the `%`; the same
+    /// address in another scope is another address.
+    #[test]
+    #[cfg_attr(miri, ignore = "Miri's getaddrinfo takes no family")]
+    fn an_address_keeps_the_scope_it_is_found_in() {
+        let link_local = Ipv6Addr::new(0xfe80, 0, 0, 0, 0, 0, 0, 1);
+        let one = lookup(b"fe80::1%1", Family::V6).unwrap();
+        assert_eq!(one, [ScopedIp::V6(link_local, NonZeroU32::new(1))]);
+        assert_eq!(one[0].scope(), NonZeroU32::new(1));
+        assert_eq!(one[0].ip(), IpAddr::V6(link_local));
+        let none = lookup(b"fe80::1", Family::V6).unwrap();
+        assert_eq!(none, [ScopedIp::V6(link_local, None)]);
+        assert_ne!(one, none);
+    }
+
+    /// An address from elsewhere has no scope, and an IPv4 one never has.
+    #[test]
+    fn an_address_from_elsewhere_has_no_scope() {
+        let v4 = ScopedIp::from(IpAddr::V4(Ipv4Addr::LOCALHOST));
+        assert_eq!(
+            (v4.ip(), v4.scope()),
+            (IpAddr::V4(Ipv4Addr::LOCALHOST), None)
+        );
+        assert!(v4.is_ipv4() && !v4.is_ipv6());
+        let v6 = ScopedIp::from(IpAddr::V6(Ipv6Addr::LOCALHOST));
+        assert_eq!(v6, ScopedIp::V6(Ipv6Addr::LOCALHOST, None));
+        assert!(v6.is_ipv6() && !v6.is_ipv4());
     }
 
     /// Each of `getaddrinfo`'s failures says what it means.
@@ -326,7 +410,8 @@ mod tests {
         }
     }
 
-    /// A node's address is read only when it is as long as its family's.
+    /// A node's address is read only when it is as long as its family's;
+    /// an IPv6 one's scope with it.
     #[test]
     fn a_short_address_is_none() {
         let mut sin = libc::sockaddr_in {
@@ -368,12 +453,22 @@ mod tests {
         );
         assert_eq!(
             address(&node(libc::AF_INET, v4, len4)),
-            Some(IpAddr::V4(Ipv4Addr::new(192, 0, 2, 1)))
+            Some(ScopedIp::V4(Ipv4Addr::new(192, 0, 2, 1)))
         );
         assert_eq!(address(&node(libc::AF_INET, v4, len4 - 1)), None);
         assert_eq!(
             address(&node(libc::AF_INET6, v6, len6)),
-            Some(IpAddr::V6(Ipv6Addr::LOCALHOST))
+            Some(ScopedIp::V6(Ipv6Addr::LOCALHOST, None))
+        );
+        let mut scoped = libc::sockaddr_in6 {
+            sin6_scope_id: 7,
+            ..sin6
+        };
+        let scoped = (&raw mut scoped).cast::<libc::sockaddr>();
+        assert_eq!(
+            address(&node(libc::AF_INET6, scoped, len6)),
+            Some(ScopedIp::V6(Ipv6Addr::LOCALHOST, NonZeroU32::new(7))),
+            "the scope is the address's"
         );
         assert_eq!(address(&node(libc::AF_INET6, v6, len6 - 1)), None);
         assert_eq!(address(&node(libc::AF_INET, ptr::null_mut(), len4)), None);

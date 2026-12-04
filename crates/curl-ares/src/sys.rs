@@ -33,14 +33,17 @@ mod platform {
         super::Ipv4Addr::from(u32::from_be(sa.sin_addr.s_addr))
     }
 
-    /// The address of an `AF_INET6` socket address.
+    /// The address of an `AF_INET6` socket address, and its scope.
     ///
     /// # Safety
     /// `sa` points to a `sockaddr_in6`, alive for the call.
-    pub unsafe fn v6(sa: *const Sockaddr) -> super::Ipv6Addr {
+    pub unsafe fn v6(sa: *const Sockaddr) -> (super::Ipv6Addr, u32) {
         // SAFETY: as the caller says.
         let sa = unsafe { &*sa.cast::<libc::sockaddr_in6>() };
-        super::Ipv6Addr::from(sa.sin6_addr.s6_addr)
+        (
+            super::Ipv6Addr::from(sa.sin6_addr.s6_addr),
+            sa.sin6_scope_id,
+        )
     }
 }
 
@@ -78,16 +81,19 @@ mod platform {
         super::Ipv4Addr::from(u32::from_be(raw))
     }
 
-    /// The address of an `AF_INET6` socket address.
+    /// The address of an `AF_INET6` socket address, and its scope.
     ///
     /// # Safety
     /// `sa` points to a `SOCKADDR_IN6`, alive for the call.
-    pub unsafe fn v6(sa: *const Sockaddr) -> super::Ipv6Addr {
+    pub unsafe fn v6(sa: *const Sockaddr) -> (super::Ipv6Addr, u32) {
         // SAFETY: as the caller says.
         let sa = unsafe { &*sa.cast::<ws::SOCKADDR_IN6>() };
         // SAFETY: every field of the union is the address's sixteen bytes.
         let raw = unsafe { sa.sin6_addr.u.Byte };
-        super::Ipv6Addr::from(raw)
+        // SAFETY: every field of the union is a reading of the same four
+        // bytes of the scope, its plain number among them.
+        let scope = unsafe { sa.Anonymous.sin6_scope_id };
+        (super::Ipv6Addr::from(raw), scope)
     }
 }
 

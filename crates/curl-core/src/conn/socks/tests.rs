@@ -3,6 +3,7 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use proptest::prelude::*;
 
 use super::*;
+use crate::conn::io::ScopedIp;
 
 mod gss;
 mod sspi;
@@ -209,16 +210,17 @@ fn socks5_logs_in_when_asked() {
 #[test]
 fn socks5_asks_for_the_address_resolved_here() {
     let v6 = IpAddr::V6(Ipv6Addr::LOCALHOST);
+    let both = [ScopedIp::from(LOOPBACK), ScopedIp::from(v6)];
     assert_eq!(
-        Resolved::pick(Version::V5, &[LOOPBACK, v6], IpVersion::Any),
+        Resolved::pick(Version::V5, &both, IpVersion::Any),
         Resolved::Address(v6)
     );
     assert_eq!(
-        Resolved::pick(Version::V5, &[LOOPBACK, v6], IpVersion::V4),
+        Resolved::pick(Version::V5, &both, IpVersion::V4),
         Resolved::Address(LOOPBACK)
     );
     assert_eq!(
-        Resolved::pick(Version::V4, &[v6], IpVersion::Any),
+        Resolved::pick(Version::V4, &both[1..], IpVersion::Any),
         Resolved::NoAddress
     );
     // The offer goes before the address is waited for, after the

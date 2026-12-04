@@ -8,14 +8,16 @@ mod sys;
 use core::ffi::{CStr, c_char, c_int, c_void};
 use core::ptr::NonNull;
 use std::io;
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
+use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr};
+use std::num::NonZeroU32;
 use std::sync::Once;
 use std::time::Duration;
 
 use curl_alloc::{OutOfMemory, TryVec, try_box};
 use curl_core::conn::io::{
     Connect, DnsAsk, DnsLibrary, DnsRefused, DnsResolve, DnsSay, Events, Family, Partial, PollFd,
-    Readiness, Recv, Remote, ResolveFailure, Sent, Socket, SocketKey, SocketOption, SocketsClosed,
+    Readiness, Recv, Remote, ResolveFailure, ScopedIp, Sent, Socket, SocketKey, SocketOption,
+    SocketsClosed,
 };
 use curl_core::doh::{HttpsRecord, RecordAnswer, RecordError};
 
@@ -84,8 +86,8 @@ struct Answers {
     aaaa_answered: bool,
     asked_v6: bool,
     asked_v4: bool,
-    v6: Vec<IpAddr>,
-    v4: Vec<IpAddr>,
+    v6: Vec<ScopedIp>,
+    v4: Vec<ScopedIp>,
     /// C's `ares_status`: the last failure, success never overwritten.
     status: c_int,
     /// A failure other than the name's not existing, or having no records.
@@ -171,7 +173,8 @@ unsafe extern "C" fn v6_done(arg: *mut c_void, status: c_int, t: c_int, ai: *mut
     unsafe { addresses_done(arg, status, t, ai, true) };
 }
 
-/// The addresses of the family asked in the list `node` starts, without
+/// The addresses of the family asked in the list `node` starts, each
+/// IPv6 one with its scope, as C copies the whole socket address, without
 /// repeats, at most 256 (`async_ares_node2addr`).
 ///
 /// # Safety
@@ -179,7 +182,7 @@ unsafe extern "C" fn v6_done(arg: *mut c_void, status: c_int, t: c_int, ai: *mut
 unsafe fn node_addresses(
     mut node: *const sys::AddrinfoNode,
     v6: bool,
-) -> Result<Vec<IpAddr>, OutOfMemory> {
+) -> Result<Vec<ScopedIp>, OutOfMemory> {
     let mut found = Vec::new();
     while !node.is_null() && found.len() < MAX_ADDRESSES {
         // SAFETY: not null, and alive as the caller says.
@@ -190,9 +193,12 @@ unsafe fn node_addresses(
         }
         let ip = match n.ai_family {
             // SAFETY: of family `AF_INET`, it is a `sockaddr_in`.
-            sys::AF_INET if !v6 => IpAddr::V4(unsafe { sys::v4(n.ai_addr) }),
-            // SAFETY: of family `AF_INET6`, it is a `sockaddr_in6`.
-            sys::AF_INET6 if v6 => IpAddr::V6(unsafe { sys::v6(n.ai_addr) }),
+            sys::AF_INET if !v6 => ScopedIp::V4(unsafe { sys::v4(n.ai_addr) }),
+            sys::AF_INET6 if v6 => {
+                // SAFETY: of family `AF_INET6`, it is a `sockaddr_in6`.
+                let (ip, scope) = unsafe { sys::v6(n.ai_addr) };
+                ScopedIp::V6(ip, NonZeroU32::new(scope))
+            }
             _ => continue,
         };
         if !found.contains(&ip) {
@@ -731,7 +737,7 @@ impl DnsResolve for Resolving {
         (a.ongoing, responses)
     }
 
-    fn answer(&mut self) -> Option<Result<Vec<IpAddr>, ResolveFailure>> {
+    fn answer(&mut self) -> Option<Result<Vec<ScopedIp>, ResolveFailure>> {
         let a = self.answers_mut();
         if a.ongoing > 0 {
             return None;
@@ -870,6 +876,51 @@ mod tests {
         assert!(c_text(b"a\0b", "bad name").is_err());
     }
 
+    /// An IPv6 address keeps the scope c-ares gave it, as C copies the
+    /// whole socket address; the same address in another scope is another
+    /// address, and a repeat of one in the same scope is passed over.
+    #[cfg(unix)]
+    #[test]
+    fn an_address_keeps_its_scope() {
+        let link_local = Ipv6Addr::new(0xfe80, 0, 0, 0, 0, 0, 0, 1);
+        let sin6 = |scope| libc::sockaddr_in6 {
+            #[cfg(target_vendor = "apple")]
+            sin6_len: 0,
+            sin6_family: libc::AF_INET6 as libc::sa_family_t,
+            sin6_port: 0,
+            sin6_flowinfo: 0,
+            sin6_addr: libc::in6_addr {
+                s6_addr: link_local.octets(),
+            },
+            sin6_scope_id: scope,
+        };
+        let addrs = [sin6(2), sin6(0), sin6(2)];
+        let len = core::mem::size_of::<libc::sockaddr_in6>();
+        let node = |at: usize, next: *const sys::AddrinfoNode| sys::AddrinfoNode {
+            ai_ttl: 0,
+            ai_flags: 0,
+            ai_family: libc::AF_INET6,
+            ai_socktype: libc::SOCK_STREAM,
+            ai_protocol: 0,
+            ai_addrlen: u32::try_from(len).unwrap(),
+            ai_addr: (&raw const addrs[at]).cast(),
+            ai_next: next,
+        };
+        let third = node(2, core::ptr::null());
+        let second = node(1, &raw const third);
+        let first = node(0, &raw const second);
+        // SAFETY: a list of three nodes, each with a `sockaddr_in6`, all
+        // alive for the call.
+        let found = unsafe { node_addresses(&raw const first, true) }.unwrap();
+        assert_eq!(
+            found,
+            [
+                ScopedIp::V6(link_local, NonZeroU32::new(2)),
+                ScopedIp::V6(link_local, None),
+            ]
+        );
+    }
+
     #[test]
     fn a_socket_with_nothing_to_wait_for_is_told_to_close() {
         library_init();
@@ -931,7 +982,7 @@ mod tests {
         }
         let found = r.answer().expect("answered").unwrap();
         assert!(
-            found.contains(&IpAddr::V4(Ipv4Addr::LOCALHOST)),
+            found.contains(&ScopedIp::V4(Ipv4Addr::LOCALHOST)),
             "{found:?}"
         );
         assert!(

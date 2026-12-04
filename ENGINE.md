@@ -1826,8 +1826,9 @@ announced to the socket callback first. A transfer whose receiving is paused is 
   failing the transfer (`failed to open socket`, a bind's) is let go as the race starts the next
   attempt, connects, or ends with none left (`Curl_reset_fail`): the reason kept is the race's, or
   none. An IPv6 attempt's address carries C's `conn->scope_id`: `CURLOPT_ADDRESS_SCOPE`, else the
-  destination peer's scope, else, for a link-local address, the first non-loopback interface's
-  (`Net::link_local_scope`, `get_scope_id`), which `Progress::Trying` carries for its trace.
+  destination peer's scope, else the scope its resolver gave the address (`ScopedIp`, §4.8),
+  else, for a link-local address, the first non-loopback interface's (`Net::link_local_scope`,
+  `get_scope_id`), which `Progress::Trying` carries for its trace.
 - **What decides an attempt** is its `Link`, as C's transport table gives each attempt its
   filter (`cf-ip-happy.c`): a TCP or Unix socket's connect; a QUIC connection's handshake
   (`Curl_cf_quic_create`); or, to an HTTP/3 proxy, the tunnel over the QUIC connection to it
@@ -2990,13 +2991,21 @@ pub trait Resolver {
     fn retry(&self) -> Option<Duration>;                                         // default: None
     fn asked_for_records(&self) -> bool;                                         // default: false
 }
-pub enum Resolve { Answer(Vec<IpAddr>), Pending { resolve: Box<dyn Resolving>, v6: bool, v4: bool } }
+pub enum Resolve { Answer(Vec<ScopedIp>), Pending { resolve: Box<dyn Resolving>, v6: bool, v4: bool } }
 pub trait Resolving: Send {   // dropped, it ends: its queries and answer leave the resolver
-    fn answer(&mut self) -> Option<Result<Vec<IpAddr>, ResolveFailure>>;
+    fn answer(&mut self) -> Option<Result<Vec<ScopedIp>, ResolveFailure>>;
     fn partial(&mut self) -> Result<Option<Partial>, OutOfMemory>;               // default: None
-    fn wait(&mut self) -> Result<Vec<IpAddr>, ResolveFailure>;
+    fn wait(&mut self) -> Result<Vec<ScopedIp>, ResolveFailure>;
 }
+pub enum ScopedIp { V4(Ipv4Addr), V6(Ipv6Addr, Option<NonZeroU32>) }   // curl_os::resolve
 ```
+
+An answer's address carries the scope its resolver gave it (`sin6_scope_id`), an IPv6 one's
+alone: the system's resolver and c-ares read it, DoH, `CURLOPT_RESOLVE` and the shortcuts give
+none (`From<IpAddr>`). It travels with the address through the cache to the attempt, which
+connects in the application's scope, else the URL's zone, else the resolver's, and only then,
+for a link-local address, a local interface's (`get_scope_id`). Said addresses (the resolved
+lines, a bind's or a SOCKS request's) are the address alone, as C prints them.
 
 The network has its resolver, as it has its sockets, lent to a closure (`Net::with_resolver`,
 so that a network a test shares behind a lock lends it too): the system's network the system's

@@ -29,10 +29,10 @@ witness: curl-core multi::tests::a_link_local_address_without_a_scope_takes_an_i
 file: crates/curl-core/src/conn/connect.rs
 witness: curl-core multi::tests::a_link_local_address_without_a_scope_takes_an_interface_s
 --- old
-    let scope = given.or(peer.scope());
+    let scope = given.or(peer.scope()).or(resolved);
     let found = match scope {
 --- new
-    let scope = given.or(peer.scope());
+    let scope = given.or(peer.scope()).or(resolved);
     let found = match None::<NonZeroU32> {
 
 === the application's scope does not replace the URL's zone
@@ -79,3 +79,43 @@ witness: curl-os net::tests::interfaces_are_found_by_name
     if name.contains(&0) || name.len() >= libc::IF_NAMESIZE {
 --- new
     if name.contains(&0) {
+
+=== a link-local address drops the scope its resolver gave it
+file: crates/curl-core/src/conn/connect.rs
+witness: curl-core multi::tests::a_link_local_address_keeps_the_resolver_s_scope
+--- old
+    let scope = given.or(peer.scope()).or(resolved);
+--- new
+    let scope = given.or(peer.scope());
+
+=== the resolver's scope overrides the application's
+file: crates/curl-core/src/conn/connect.rs
+witness: curl-core multi::tests::a_link_local_address_keeps_the_resolver_s_scope
+--- old
+    let scope = given.or(peer.scope()).or(resolved);
+--- new
+    let scope = resolved.or(given).or(peer.scope());
+
+=== the system resolver's scope is not read
+file: crates/curl-os/src/resolve.rs
+witness: curl-os resolve::tests::an_address_keeps_the_scope_it_is_found_in
+--- old
+                NonZeroU32::new(sin6.sin6_scope_id),
+--- new
+                NonZeroU32::new(0),
+
+=== c-ares's scope is not read
+file: crates/curl-ares/src/lib.rs
+witness: curl-ares tests::an_address_keeps_its_scope
+--- old
+                ScopedIp::V6(ip, NonZeroU32::new(scope))
+--- new
+                ScopedIp::V6(ip, None)
+
+=== a CURLOPT_RESOLVE entry renews an answer kept in a scope
+file: crates/curl-core/src/conn/dns.rs
+witness: curl-core conn::dns::tests::an_answer_is_renewed_only_if_it_is_the_one_made_anew
+--- old
+            && answer.addrs.iter().copied().eq(addrs.map(ScopedIp::from));
+--- new
+            && answer.addrs.iter().map(|a| a.ip()).eq(addrs);

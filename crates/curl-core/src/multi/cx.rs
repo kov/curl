@@ -611,7 +611,7 @@ impl<H: Host> ConnCx for DriveCx<'_, '_, H> {
         self.step.easy().options().doh.url.is_some()
     }
 
-    fn shuffle(&mut self, addrs: &mut [std::net::IpAddr]) -> Result<bool, OutOfMemory> {
+    fn shuffle(&mut self, addrs: &mut [crate::conn::io::ScopedIp]) -> Result<bool, OutOfMemory> {
         super::state::shuffle(self.step, addrs)
     }
 

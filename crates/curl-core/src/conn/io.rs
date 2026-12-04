@@ -3,7 +3,9 @@
 
 use std::fmt;
 use std::io;
-use std::net::{IpAddr, SocketAddr};
+#[cfg(any(test, feature = "test-util"))]
+use std::net::IpAddr;
+use std::net::SocketAddr;
 use std::num::NonZeroU32;
 use std::time::Duration;
 
@@ -20,7 +22,7 @@ pub use curl_os::net::{
     adopt, adopt_udp, ipv6_scope, open, open_udp,
 };
 pub use curl_os::poll::{Events, PollFd};
-pub use curl_os::resolve::{Failure as ResolveFailure, Family};
+pub use curl_os::resolve::{Failure as ResolveFailure, Family, ScopedIp};
 pub use curl_os::socket::{BorrowedSocket, RawSocket};
 pub use curl_os::wake::Waker;
 
@@ -400,7 +402,7 @@ impl Waiter {
 /// resolve wants.
 #[derive(Debug)]
 pub enum Resolve {
-    Answer(Vec<IpAddr>),
+    Answer(Vec<ScopedIp>),
     Pending {
         resolve: Box<dyn Resolving>,
         v6: bool,
@@ -415,7 +417,7 @@ pub enum Resolve {
 pub trait Resolving: Send + fmt::Debug {
     /// Its answer, once it has come, taken; none while it has not. Taken
     /// once: asked again, it is a bug.
-    fn answer(&mut self) -> Option<Result<Vec<IpAddr>, ResolveFailure>>;
+    fn answer(&mut self) -> Option<Result<Vec<ScopedIp>, ResolveFailure>>;
 
     /// What has come while it goes on (`Curl_resolv_get_ai`), for a
     /// resolver that answers each query as it can.
@@ -424,7 +426,7 @@ pub trait Resolving: Send + fmt::Debug {
     }
 
     /// Its answer, waited for (C's `Curl_async_await`).
-    fn wait(&mut self) -> Result<Vec<IpAddr>, ResolveFailure>;
+    fn wait(&mut self) -> Result<Vec<ScopedIp>, ResolveFailure>;
 }
 
 /// What a resolve has found so far: every address of the queries that
@@ -432,7 +434,7 @@ pub trait Resolving: Send + fmt::Debug {
 /// address, or were never asked.
 #[derive(Debug)]
 pub struct Partial {
-    pub addrs: Vec<IpAddr>,
+    pub addrs: Vec<ScopedIp>,
     pub v6_answered: bool,
     pub v4_answered: bool,
 }
@@ -518,7 +520,7 @@ pub trait DnsResolve: Send + fmt::Debug {
     fn ongoing(&self) -> (u32, &'static str);
     /// The answer of a resolve of addresses, once every query has one. A
     /// failure other than for memory is given again if asked again.
-    fn answer(&mut self) -> Option<Result<Vec<IpAddr>, ResolveFailure>>;
+    fn answer(&mut self) -> Option<Result<Vec<ScopedIp>, ResolveFailure>>;
     /// The answer of a resolve of an HTTPS record.
     fn record(&mut self) -> Option<crate::doh::RecordAnswer>;
     /// What it says of its failure beside the name, if anything.
@@ -1571,7 +1573,7 @@ pub struct FakeNet {
     /// apart from its streams': a QUIC peer gone, its TCP one there.
     datagram_peers: Vec<(Remote, Peer)>,
     /// The names it knows, with their addresses in the order answered.
-    names: Vec<(Vec<u8>, Vec<IpAddr>)>,
+    names: Vec<(Vec<u8>, Vec<ScopedIp>)>,
     /// The names answered only once their test lets them, each with its
     /// gate; a resolve of one waits until then.
     late: Vec<(Vec<u8>, Late)>,
@@ -1667,14 +1669,14 @@ struct FakeResolve {
     all: FakeResolves,
     id: u64,
     gate: Late,
-    answer: Option<Result<Vec<IpAddr>, ResolveFailure>>,
+    answer: Option<Result<Vec<ScopedIp>, ResolveFailure>>,
     partial: Option<Partial>,
 }
 
 #[cfg(any(test, feature = "test-util"))]
 impl FakeResolve {
     /// Its answer, its place among those waiting let go of.
-    fn take(&mut self) -> Result<Vec<IpAddr>, ResolveFailure> {
+    fn take(&mut self) -> Result<Vec<ScopedIp>, ResolveFailure> {
         self.forget();
         self.answer
             .take()
@@ -1695,7 +1697,7 @@ fn lock_resolves(all: &FakeResolves) -> curl_alloc::LockGuard<'_, Vec<FakeWaitin
 
 #[cfg(any(test, feature = "test-util"))]
 impl Resolving for FakeResolve {
-    fn answer(&mut self) -> Option<Result<Vec<IpAddr>, ResolveFailure>> {
+    fn answer(&mut self) -> Option<Result<Vec<ScopedIp>, ResolveFailure>> {
         self.gate.released().then(|| self.take())
     }
 
@@ -1712,7 +1714,7 @@ impl Resolving for FakeResolve {
         }))
     }
 
-    fn wait(&mut self) -> Result<Vec<IpAddr>, ResolveFailure> {
+    fn wait(&mut self) -> Result<Vec<ScopedIp>, ResolveFailure> {
         self.take()
     }
 }
@@ -1876,7 +1878,19 @@ impl FakeNet {
 
     /// A peer at `addr`.
     /// `name` resolves to `addrs`; any name not given is not found.
-    pub fn with_name(mut self, name: &str, addrs: &[IpAddr]) -> FakeNet {
+    pub fn with_name(self, name: &str, addrs: &[IpAddr]) -> FakeNet {
+        let mut scoped = Vec::new();
+        for &ip in addrs {
+            scoped
+                .try_push(ScopedIp::from(ip))
+                .expect("a test's names fit");
+        }
+        self.with_scoped_name(name, &scoped)
+    }
+
+    /// `name` resolves to `addrs`, each IPv6 one in the scope it gives,
+    /// as the system's resolver may answer.
+    pub fn with_scoped_name(mut self, name: &str, addrs: &[ScopedIp]) -> FakeNet {
         let (mut n, mut a) = (Vec::new(), Vec::new());
         n.try_extend_from_slice(name.as_bytes())
             .expect("a test's names fit");
@@ -1939,13 +1953,13 @@ impl FakeNet {
     }
 
     /// The addresses of `family` the test gave `name`.
-    fn lookup(&self, name: &[u8], family: Family) -> Result<Vec<IpAddr>, ResolveFailure> {
+    fn lookup(&self, name: &[u8], family: Family) -> Result<Vec<ScopedIp>, ResolveFailure> {
         let (_, addrs) = self
             .names
             .iter()
             .find(|(n, _)| n.eq_ignore_ascii_case(name))
             .ok_or(ResolveFailure::NotFound)?;
-        let wanted = |a: &&IpAddr| match family {
+        let wanted = |a: &&ScopedIp| match family {
             Family::Any => true,
             Family::V4 => a.is_ipv4(),
             Family::V6 => a.is_ipv6(),
@@ -2841,7 +2855,7 @@ impl Resolver for FakeNet {
 pub struct AtOnce<F>(pub F);
 
 #[cfg(any(test, feature = "test-util"))]
-impl<F: FnMut(&[u8], Family) -> Result<Vec<IpAddr>, ResolveFailure>> Resolver for AtOnce<F> {
+impl<F: FnMut(&[u8], Family) -> Result<Vec<ScopedIp>, ResolveFailure>> Resolver for AtOnce<F> {
     fn start(&mut self, name: &[u8], family: Family, _: Waiter) -> Result<Resolve, ResolveFailure> {
         (self.0)(name, family).map(Resolve::Answer)
     }
@@ -3025,7 +3039,10 @@ mod tests {
         let Ok(Resolve::Answer(addrs)) = &answers[0] else {
             panic!("{answers:?}");
         };
-        assert!(addrs.contains(&IpAddr::from([127, 0, 0, 1])), "{addrs:?}");
+        assert!(
+            addrs.contains(&ScopedIp::from(IpAddr::from([127, 0, 0, 1]))),
+            "{addrs:?}"
+        );
         assert!(answers[1].is_err(), "{answers:?}");
     }
 

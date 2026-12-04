@@ -27,7 +27,7 @@ use curl_alloc::{OutOfMemory, TryArc, TryVec, try_box};
 use super::timers::TimeLeft;
 use super::{EventCx, Host, Owner, Rows, Slots, StepCx, TransferId};
 use crate::conn::ConnectError;
-use crate::conn::io::{Family, ResolveFailure};
+use crate::conn::io::{Family, ResolveFailure, ScopedIp};
 use crate::doh::{
     DohError, HttpsRecord, QueryType, RecordAnswer, RecordError, decode_answer,
     decode_https_record, encode_query,
@@ -217,7 +217,7 @@ pub(crate) enum Polled {
         responses: &'static str,
     },
     /// Every probe ended: the addresses, IPv6's first, or why none.
-    Done(Result<Vec<IpAddr>, ResolveFailure>),
+    Done(Result<Vec<ScopedIp>, ResolveFailure>),
 }
 
 impl Lookup {
@@ -229,7 +229,7 @@ impl Lookup {
         let mut addrs = Vec::new();
         for query in &state.queries {
             if let Query::Ended(Ok(found)) = query {
-                addrs.try_extend_from_slice(found)?;
+                scopeless(&mut addrs, found)?;
             }
         }
         Ok(crate::conn::io::Partial {
@@ -255,7 +255,7 @@ impl Lookup {
     }
 
     pub(crate) fn poll(&self) -> Polled {
-        let mut state = lock(&self.0);
+        let state = lock(&self.0);
         let ended = |q: &Query| matches!(q, Query::Ended(_));
         let [v6, v4] = &state.queries;
         let waiting = |q: &Query| matches!(q, Query::Waiting(_));
@@ -271,12 +271,11 @@ impl Lookup {
         }
         let mut addrs = Vec::new();
         let mut negative = true;
-        for query in &mut state.queries {
+        for query in &state.queries {
             if let Query::Ended(ended) = query {
                 match ended {
-                    Ok(found) if addrs.is_empty() => addrs = std::mem::take(found),
                     Ok(found) => {
-                        if addrs.try_extend_from_slice(found).is_err() {
+                        if scopeless(&mut addrs, found).is_err() {
                             return Polled::Done(Err(ResolveFailure::OutOfMemory));
                         }
                     }
@@ -329,6 +328,15 @@ impl From<StartFailed> for ConnectError {
             StartFailed::NoTimeLeft => ConnectError::Failed(None, ErrorKind::OperationTimedout),
         }
     }
+}
+
+/// `found` added to `addrs`, each with no scope, as an answer over DoH
+/// has none.
+fn scopeless(addrs: &mut Vec<ScopedIp>, found: &[IpAddr]) -> Result<(), OutOfMemory> {
+    for &ip in found {
+        addrs.try_push(ScopedIp::from(ip))?;
+    }
+    Ok(())
 }
 
 /// Start the resolve of `name` in `family` over DoH, if the transfer of
@@ -616,7 +624,7 @@ mod tests {
     #[test]
     fn a_lookup_going_on_says_which_queries_answered() {
         let waiting = || Query::Waiting(Vec::new());
-        let ip = |a: &str| a.parse::<IpAddr>().unwrap();
+        let ip = |a: &str| ScopedIp::from(a.parse::<IpAddr>().unwrap());
         for (queries, v6, v4, addrs) in [
             ([waiting(), waiting()], false, false, vec![]),
             ([found("::1"), waiting()], true, false, vec![ip("::1")]),
@@ -669,7 +677,7 @@ mod tests {
             Polled::Done(answer) => answer,
             Polled::Waiting { .. } => panic!("every probe ended"),
         };
-        let ip = |a: &str| a.parse::<IpAddr>().unwrap();
+        let ip = |a: &str| ScopedIp::from(a.parse::<IpAddr>().unwrap());
         assert_eq!(
             done([found("::1"), found("127.0.0.1")]),
             Ok(vec![ip("::1"), ip("127.0.0.1")])

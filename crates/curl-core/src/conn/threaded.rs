@@ -18,7 +18,6 @@
 // infallibly (macOS), as starting the thread it serves already does.
 #![allow(clippy::disallowed_types)]
 
-use std::net::IpAddr;
 use std::num::NonZeroU32;
 use std::sync::{Condvar, Mutex, MutexGuard};
 use std::thread::JoinHandle;
@@ -26,7 +25,9 @@ use std::time::Duration;
 
 use curl_alloc::{OutOfMemory, TryArc, TryVec as _, try_box};
 
-use super::io::{Family, Partial, Resolve, ResolveFailure, Resolver, Resolving, Waiter, Waker};
+use super::io::{
+    Family, Partial, Resolve, ResolveFailure, Resolver, Resolving, ScopedIp, Waiter, Waker,
+};
 
 /// How many threads a pool keeps at most, and how long an idle one
 /// waits for work before it ends.
@@ -153,7 +154,7 @@ struct Query {
 struct Done {
     id: Id,
     family: Family,
-    result: Result<Vec<IpAddr>, ResolveFailure>,
+    result: Result<Vec<ScopedIp>, ResolveFailure>,
 }
 
 /// What the threads, the resolver and its resolves share, under the
@@ -214,8 +215,8 @@ struct Ongoing {
     asked_v6: bool,
     /// IPv4's were.
     asked_v4: bool,
-    v6: Option<Result<Vec<IpAddr>, ResolveFailure>>,
-    v4: Option<Result<Vec<IpAddr>, ResolveFailure>>,
+    v6: Option<Result<Vec<ScopedIp>, ResolveFailure>>,
+    v4: Option<Result<Vec<ScopedIp>, ResolveFailure>>,
     /// Its queries left when it was last told of.
     told: Option<u8>,
 }
@@ -367,9 +368,9 @@ fn collect(state: &mut State) {
 /// with none, a failure, negative only if every query said the name has
 /// none (`Curl_async_take_result`).
 fn merged(
-    v6: Option<Result<Vec<IpAddr>, ResolveFailure>>,
-    v4: Option<Result<Vec<IpAddr>, ResolveFailure>>,
-) -> Result<Vec<IpAddr>, ResolveFailure> {
+    v6: Option<Result<Vec<ScopedIp>, ResolveFailure>>,
+    v4: Option<Result<Vec<ScopedIp>, ResolveFailure>>,
+) -> Result<Vec<ScopedIp>, ResolveFailure> {
     let mut addrs = Vec::new();
     let mut failures = [None, None];
     for (at, answer) in [v6, v4].into_iter().enumerate() {
@@ -567,7 +568,7 @@ struct Handle {
 }
 
 impl Resolving for Handle {
-    fn answer(&mut self) -> Option<Result<Vec<IpAddr>, ResolveFailure>> {
+    fn answer(&mut self) -> Option<Result<Vec<ScopedIp>, ResolveFailure>> {
         let taken = {
             let mut state = self.shared.lock();
             collect(&mut state);
@@ -605,7 +606,7 @@ impl Resolving for Handle {
         }))
     }
 
-    fn wait(&mut self) -> Result<Vec<IpAddr>, ResolveFailure> {
+    fn wait(&mut self) -> Result<Vec<ScopedIp>, ResolveFailure> {
         loop {
             if let Some(answer) = self.answer() {
                 return answer;
@@ -693,6 +694,7 @@ impl Drop for ThreadedResolver {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::net::IpAddr;
 
     /// The resolve of `name` in `family` started, to wait for.
     fn start(r: &mut ThreadedResolver, name: &[u8], family: Family) -> Box<dyn Resolving> {
@@ -703,7 +705,9 @@ mod tests {
     }
 
     /// Every resolve's answer, waited for, as `answered` tells of each.
-    fn answer_all(resolves: &mut [Box<dyn Resolving>]) -> Vec<Result<Vec<IpAddr>, ResolveFailure>> {
+    fn answer_all(
+        resolves: &mut [Box<dyn Resolving>],
+    ) -> Vec<Result<Vec<ScopedIp>, ResolveFailure>> {
         resolves.iter_mut().map(|r| r.wait()).collect()
     }
 
@@ -719,7 +723,10 @@ mod tests {
     fn a_name_resolves_in_a_thread() {
         let mut r = ThreadedResolver::new(Threads::MULTI).unwrap();
         let answer = start(&mut r, b"localhost", Family::V4).wait().unwrap();
-        assert!(answer.contains(&IpAddr::from([127, 0, 0, 1])), "{answer:?}");
+        assert!(
+            answer.contains(&ScopedIp::from(IpAddr::from([127, 0, 0, 1]))),
+            "{answer:?}"
+        );
         let mut resolve = start(&mut r, b"localhost", Family::V4);
         // Told once, then taken.
         let mut told = Vec::new();
@@ -743,15 +750,18 @@ mod tests {
         ];
         let answers = answer_all(&mut resolves);
         let found = answers[0].as_ref().unwrap();
-        assert!(found.contains(&IpAddr::from([127, 0, 0, 1])), "{found:?}");
+        assert!(
+            found.contains(&ScopedIp::from(IpAddr::from([127, 0, 0, 1]))),
+            "{found:?}"
+        );
         // Each family's answer is kept: IPv6's too, where the system has
         // one for the name.
         for v6 in curl_os::resolve::lookup(b"localhost", Family::V6).unwrap_or_default() {
-            assert!(found.contains(&v6), "{v6} in {found:?}");
+            assert!(found.contains(&v6), "{v6:?} in {found:?}");
         }
-        if let Some(v6) = found.iter().position(IpAddr::is_ipv6) {
+        if let Some(v6) = found.iter().position(|a| a.is_ipv6()) {
             assert!(
-                found[..v6].iter().all(IpAddr::is_ipv6),
+                found[..v6].iter().all(|a| a.is_ipv6()),
                 "IPv6's first: {found:?}"
             );
         }
@@ -783,7 +793,7 @@ mod tests {
     #[test]
     fn a_failure_is_negative_only_if_every_query_says_so() {
         use ResolveFailure::*;
-        let addr = IpAddr::from([127, 0, 0, 1]);
+        let addr = ScopedIp::from(IpAddr::from([127, 0, 0, 1]));
         assert_eq!(
             merged(Some(Err(NoData)), Some(Ok(vec![addr]))),
             Ok(vec![addr])
@@ -825,7 +835,7 @@ mod tests {
         {
             let mut state = r.shared.lock();
             state.resolving[0].left = 1;
-            state.resolving[0].v4 = Some(Ok(vec![IpAddr::from([127, 0, 0, 1])]));
+            state.resolving[0].v4 = Some(Ok(vec![ScopedIp::from(IpAddr::from([127, 0, 0, 1]))]));
         }
         assert_eq!(told(&mut r), 1, "A came");
         assert_eq!(told(&mut r), 0, "told once");
@@ -938,7 +948,7 @@ mod tests {
             std::thread::yield_now();
         };
         assert!(
-            part.addrs.iter().any(|a| a.is_loopback()),
+            part.addrs.iter().any(|a| a.ip().is_loopback()),
             "{:?}",
             part.addrs
         );

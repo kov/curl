@@ -3602,7 +3602,7 @@ impl Request {
         let mut dcx = DriveCx::new(cx, None);
         let mut opened = None;
         let mut why = None;
-        for &ip in addrs.addrs() {
+        for ip in addrs.addrs().iter().map(|a| a.ip()) {
             use crate::conn::ConnCx as _;
             let mut at = Remote::Inet(SocketAddr::new(ip, 0));
             let open = dcx.open_socket(&mut at, crate::conn::io::SocketKind::Stream);

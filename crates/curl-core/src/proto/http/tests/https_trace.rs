@@ -178,9 +178,11 @@ impl crate::conn::io::DnsResolve for AresResolve {
             (0, "A")
         }
     }
-    fn answer(&mut self) -> Option<Result<Vec<std::net::IpAddr>, crate::conn::io::ResolveFailure>> {
+    fn answer(
+        &mut self,
+    ) -> Option<Result<Vec<crate::conn::io::ScopedIp>, crate::conn::io::ResolveFailure>> {
         (!self.record && (!self.late || self.performed >= 3))
-            .then(|| Ok(vec![std::net::IpAddr::from([127, 0, 0, 1])]))
+            .then(|| Ok(vec![std::net::IpAddr::from([127, 0, 0, 1]).into()]))
     }
     fn record(&mut self) -> Option<crate::doh::RecordAnswer> {
         if self.performed < self.record_at {
@@ -1414,8 +1416,10 @@ impl crate::conn::io::DnsResolve for EchResolve {
             (0, "A")
         }
     }
-    fn answer(&mut self) -> Option<Result<Vec<std::net::IpAddr>, crate::conn::io::ResolveFailure>> {
-        (!self.record).then(|| Ok(vec![std::net::IpAddr::from([127, 0, 0, 1])]))
+    fn answer(
+        &mut self,
+    ) -> Option<Result<Vec<crate::conn::io::ScopedIp>, crate::conn::io::ResolveFailure>> {
+        (!self.record).then(|| Ok(vec![std::net::IpAddr::from([127, 0, 0, 1]).into()]))
     }
     fn record(&mut self) -> Option<crate::doh::RecordAnswer> {
         if self.performed < self.record_at {

@@ -3555,7 +3555,7 @@ impl crate::conn::io::DnsResolve for FirstLookResolve {
     fn partial(&self) -> Result<crate::conn::io::Partial, curl_alloc::OutOfMemory> {
         let done = self.ongoing().0 == 0;
         let addrs = match done && !self.asked.missing {
-            true => vec![std::net::IpAddr::from([127, 0, 0, 1])],
+            true => vec![std::net::IpAddr::from([127, 0, 0, 1]).into()],
             false => Vec::new(),
         };
         Ok(crate::conn::io::Partial {
@@ -3570,7 +3570,9 @@ impl crate::conn::io::DnsResolve for FirstLookResolve {
             false => (0, "A"),
         }
     }
-    fn answer(&mut self) -> Option<Result<Vec<std::net::IpAddr>, crate::conn::io::ResolveFailure>> {
+    fn answer(
+        &mut self,
+    ) -> Option<Result<Vec<crate::conn::io::ScopedIp>, crate::conn::io::ResolveFailure>> {
         if self.ongoing().0 > 0 {
             None
         } else if self.oom {
@@ -3578,9 +3580,12 @@ impl crate::conn::io::DnsResolve for FirstLookResolve {
         } else if self.asked.missing {
             Some(Err(crate::conn::io::ResolveFailure::NotFound))
         } else if self.twice {
-            Some(Ok(vec![[127, 0, 0, 1].into(), [127, 0, 0, 2].into()]))
+            Some(Ok(vec![
+                std::net::IpAddr::from([127, 0, 0, 1]).into(),
+                std::net::IpAddr::from([127, 0, 0, 2]).into(),
+            ]))
         } else {
-            Some(Ok(vec![std::net::IpAddr::from([127, 0, 0, 1])]))
+            Some(Ok(vec![std::net::IpAddr::from([127, 0, 0, 1]).into()]))
         }
     }
     fn record(&mut self) -> Option<crate::doh::RecordAnswer> {
@@ -4306,7 +4311,7 @@ fn kept_by_resolve(
     m.caches
         .dns
         .kept(host, port)
-        .map(|(addrs, permanent)| (addrs.to_vec(), permanent))
+        .map(|(addrs, permanent)| (addrs.iter().map(|a| a.ip()).collect(), permanent))
 }
 
 /// unit1607: each entry of its table read into a new multi's cache
@@ -4411,7 +4416,9 @@ fn shuffled_resolve_entries_are_kept_in_another_order() {
 #[test]
 fn shuffled_resolver_answers_are_said_before_they_complete() {
     let (mut m, clock) = networked();
-    let given: Vec<std::net::IpAddr> = (1..=8).map(|n| [127, 0, 0, n].into()).collect();
+    let given: Vec<crate::conn::io::ScopedIp> = (1..=8)
+        .map(|n| std::net::IpAddr::from([127, 0, 0, n]).into())
+        .collect();
     let mut changed = false;
     for _ in 0..10 {
         let lines = dns_lines(&mut m, "tcp://many.test:1/", |o| o.dns_shuffle = true);
@@ -4425,7 +4432,7 @@ fn shuffled_resolver_answers_are_said_before_they_complete() {
         );
         let (kept, _) = m.caches.dns.kept(b"many.test", 1).unwrap();
         let mut sorted = kept.to_vec();
-        sorted.sort();
+        sorted.sort_by_key(|a| a.ip());
         assert_eq!(sorted, given);
         if kept != given {
             changed = true;
@@ -6035,6 +6042,58 @@ fn a_link_local_address_without_a_scope_takes_an_interface_s() {
     let (result, trace) = run_traced(&mut m, e, &lines);
     assert_eq!(result, Err(ErrorKind::CouldntConnect));
     assert_eq!(trace[0], "  Trying [fe80::1]:6 scope_id=4...\n");
+}
+
+/// A link-local address the resolver gave a scope is connected to in
+/// that scope, not a local interface's; the application's scope takes
+/// its place; the addresses are said without it (`get_scope_id`'s
+/// `sin6_scope_id`, `Curl_printable_address`).
+#[test]
+fn a_link_local_address_keeps_the_resolver_s_scope() {
+    use crate::conn::io::{Peer, ScopedIp};
+    use std::net::{Ipv6Addr, SocketAddr, SocketAddrV6};
+    let clock = ManualClock::new().unwrap();
+    let link_local = Ipv6Addr::new(0xfe80, 0, 0, 0, 0, 0, 0, 1);
+    let at = |scope| SocketAddr::V6(SocketAddrV6::new(link_local, 6, 0, scope));
+    let net = FakeNet::new(clock.clone())
+        .with_peer(at(5), Peer::Accepts)
+        .with_peer(at(3), Peer::Accepts)
+        .with_scoped_name(
+            "ll.test",
+            &[ScopedIp::V6(link_local, std::num::NonZeroU32::new(5))],
+        )
+        .with_link_local_scope(std::num::NonZeroU32::new(3).unwrap());
+    let env = Env {
+        clock: Box::new(clock),
+        net: Box::new(net),
+        arena: ArenaPolicy::new(16, 0).unwrap(),
+        waker: None,
+    };
+    let mut m = Multi::with_env(env).unwrap();
+    let said = |trace: &[String]| -> Vec<String> {
+        trace
+            .iter()
+            .filter(|l| l.contains("Trying") || l.contains("scope_id") || l.starts_with("IPv6"))
+            .cloned()
+            .collect()
+    };
+    let (e, lines) = traced("tcp://ll.test:6/");
+    let (result, trace) = run_traced(&mut m, e, &lines);
+    assert_eq!(result, Ok(()), "{trace:?}");
+    assert_eq!(
+        said(&trace),
+        ["IPv6: fe80::1\n", "  Trying [fe80::1]:6 scope_id=5...\n"],
+        "{trace:?}"
+    );
+    let (mut e, lines) = traced("tcp://ll.test:6/");
+    e.options_mut().address_scope = std::num::NonZeroU32::new(7);
+    let (result, trace) = run_traced(&mut m, e, &lines);
+    assert_eq!(result, Err(ErrorKind::CouldntConnect), "{trace:?}");
+    assert_eq!(
+        said(&trace),
+        ["IPv6: fe80::1\n", "  Trying [fe80::1]:6 scope_id=7...\n"],
+        "{trace:?}"
+    );
 }
 
 /// The application's scope takes the place of the URL's zone

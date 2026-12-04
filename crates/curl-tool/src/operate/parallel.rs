@@ -694,7 +694,10 @@ impl Meter {
         let (since, dl, ul) = if self.wrapped {
             let (dl, ul, stamp) = self.speeds[self.speed_at];
             let stamp = stamp.expect("every draw stamped once wrapped");
-            (stamp, dlnow - dl, ulnow - ul)
+            // A count that went down since, its attempt's counts started
+            // over (a redirect, an auth round), moved nothing: C's signed
+            // difference shows such a speed negative.
+            (stamp, dlnow.saturating_sub(dl), ulnow.saturating_sub(ul))
         } else {
             (start, dlnow, ulnow)
         };
@@ -1034,6 +1037,24 @@ mod tests {
             drawn(&mut meter, &mut list, at(start, 1000, 1, 1, false)),
             "\r  0 --      0     0     1     1           00:00:01              0      "
         );
+    }
+
+    /// A transfer whose counts start over after the speeds wrapped (a
+    /// redirect or an auth round after a large body) draws no speed for
+    /// it, where C's signed difference draws a negative one: never an
+    /// underflow.
+    #[test]
+    fn a_count_that_goes_down_draws_no_speed() {
+        let start = Instant::now();
+        let mut meter = Meter::new();
+        let mut list = [counted(0, 0, 0, 0)];
+        for n in 1..=10u64 {
+            list[0].gauge.downloaded.store(n * 1000, Ordering::Relaxed);
+            drawn(&mut meter, &mut list, at(start, n * 1000, 1, 1, false));
+        }
+        list[0].gauge.downloaded.store(5, Ordering::Relaxed);
+        let line = drawn(&mut meter, &mut list, at(start, 11_000, 1, 1, false));
+        assert!(line.ends_with("     0      "), "{line:?}");
     }
 
     /// A transfer's counts and totals stay in those of the ended

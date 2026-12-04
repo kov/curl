@@ -307,3 +307,11 @@ witness: curl-core multi::tests::a_report_times_the_phases_a_transfer_reached
     if (MState::Do..MState::Did).contains(&from) {
 --- new
     if from >= MState::Do {
+
+=== the parallel meter's speed underflows when a transfer's counts start over
+file: crates/curl-tool/src/operate/parallel.rs
+witness: curl-tool operate::parallel::tests::a_count_that_goes_down_draws_no_speed
+--- old
+            (stamp, dlnow.saturating_sub(dl), ulnow.saturating_sub(ul))
+--- new
+            (stamp, dlnow - dl, ulnow - ul)

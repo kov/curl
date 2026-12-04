@@ -1657,6 +1657,49 @@ fn an_upload_s_end_shuts_its_data_connection_down_and_closes_it() {
     );
 }
 
+/// A data connection's send that would block, or fails, goes back
+/// through FTP's filter untraced: C's `cf_ftp_send` returns its next
+/// filter's error before its trace, and only a send that went is said.
+#[test]
+fn an_upload_s_blocked_or_failed_send_is_not_said_by_ftp_s_filter() {
+    use crate::conn::io::ScriptedSend;
+    let run = |script: &[ScriptedSend]| {
+        let control = logged_in(&[
+            b"229 Entering Extended Passive Mode (|||8022|)\r\n",
+            b"200 binary\r\n",
+            b"150 go on\r\n226 stored\r\n",
+        ]);
+        let file = Conversation::replies(&[], false)
+            .greeting()
+            .scripted_sends(script);
+        let mut m = serving(&[&control], &[&file]);
+        let (id, _, text) = added_tracing(&mut m, URL, Easy::new(), b"all", |o| {
+            o.method = crate::options::Method::Upload;
+            o.upload = crate::options::UploadSource::Bytes(
+                curl_alloc::TryArc::try_new(b"up".to_vec()).unwrap(),
+            );
+        });
+        let result = drive_to_completion(&mut m, id, &mut NoEvents).unwrap();
+        (result, text.text())
+    };
+    let (result, said) = run(&[ScriptedSend::Takes(0)]);
+    assert_eq!(result, Ok(()), "{said}");
+    said_in_order(
+        &said,
+        &[
+            "[TCP-1] send(len=2) -> 81, 0\n",
+            "[TCP-1] send(len=2) -> 0, 2\n",
+            "[FTP] send(len=2, eos=1) -> 0, 2\n",
+        ],
+    );
+    assert_eq!(said.matches("[FTP] send(").count(), 1, "{said}");
+    let (result, said) = run(&[ScriptedSend::Fails]);
+    assert_eq!(result, Err(ErrorKind::SendError), "{said}");
+    // The positive control: the upload reached the data connection.
+    assert!(said.contains("[MULTI] [DID] -> [PERFORMING]\n"), "{said}");
+    assert!(!said.contains("[FTP] send("), "{said}");
+}
+
 /// A protected download whose data connection's goodbye cannot be sent
 /// fails with that send, in the read that met the file's end, as C's FTP
 /// filter returns its data connection's shutdown failure from that read

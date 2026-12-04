@@ -2456,29 +2456,28 @@ impl DataOutlet<'_> {
 impl<H: Host> crate::upload::sending::Outlet<H> for DataOutlet<'_> {
     fn put(&mut self, cx: &mut StepCx<'_, H>, bytes: &[u8], eos: bool) -> std::io::Result<Sent> {
         let len = bytes.len();
-        let (sent, done) = if self.0.shutting() {
+        // Never empty: an empty end goes to `put_end`. So the shutdown's
+        // answer is the bytes once done, AGAIN until then.
+        let sent = if self.0.shutting() {
             // The body is all sent: only its shutdown is moved on.
-            let (sent, done) = self.shut_down(cx, len);
-            (Ok(sent), done)
+            self.shut_down(cx, len).0
         } else {
             let mut close = false;
             let mut carrier = self
                 .0
                 .carrier(&mut close)
                 .expect("an upload goes over a connected data connection");
-            match cx.as_second(|cx| carrier.send(cx, bytes)) {
-                Ok(Sent::Bytes(n)) if eos && n.get() == len => {
-                    let (sent, done) = self.shut_down(cx, len);
-                    (Ok(sent), done)
-                }
-                sent => (sent, true),
+            // The data connection's AGAIN or failure goes back untraced,
+            // as C's filter returns its next filter's error at once.
+            match cx.as_second(|cx| carrier.send(cx, bytes))? {
+                Sent::Bytes(n) if eos && n.get() == len => self.shut_down(cx, len).0,
+                Sent::Bytes(n) => Sent::Bytes(n),
+                Sent::WouldBlock => return Ok(Sent::WouldBlock),
             }
         };
-        let (code, n) = match &sent {
-            Ok(Sent::Bytes(n)) => (0, n.get()),
-            Ok(Sent::WouldBlock) if done => (0, 0),
-            Ok(Sent::WouldBlock) => (crate::error::AGAIN_NUMBER, 0),
-            Err(_) => (ErrorKind::SendError.number(), 0),
+        let (code, n) = match sent {
+            Sent::Bytes(n) => (0, n.get()),
+            Sent::WouldBlock => (crate::error::AGAIN_NUMBER, 0),
         };
         let eos = u8::from(eos);
         trace::of(
@@ -2486,7 +2485,7 @@ impl<H: Host> crate::upload::sending::Outlet<H> for DataOutlet<'_> {
             Component::Ftp,
             format_args!("send(len={len}, eos={eos}) -> {code}, {n}"),
         );
-        sent
+        Ok(sent)
     }
 
     /// Its end goes through FTP's filter even with nothing in it, which

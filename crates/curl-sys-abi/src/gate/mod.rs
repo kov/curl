@@ -751,6 +751,22 @@ mod tests {
         });
     }
 
+    /// What only the notify callback may call is refused from a callback
+    /// lent its own frame under a call the notify callback made, as C's
+    /// `mapi_in_ntfy_cb` admits it at the notification's own depth alone.
+    #[test]
+    fn a_callback_nested_under_a_notification_is_not_it() {
+        let m = MultiStack::default();
+        let _perform = m.enter(MultiCall::Perform).unwrap();
+        m.lend(Frame::Notify(NonNull::dangling()), || {
+            assert!(m.enter(MultiCall::AddHandle).is_ok());
+            let _remove = m.enter(MultiCall::RemoveHandle).unwrap();
+            m.lend(transfer_frame(), || {
+                assert_eq!(m.enter(MultiCall::AddHandle).err(), Some(Recursive));
+            });
+        });
+    }
+
     /// A debug line traced with nothing lent under a notify callback's
     /// call is not the notify callback: what only that may call is
     /// refused there, as C's debug callback pushed on the stack makes it.

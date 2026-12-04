@@ -158,10 +158,19 @@ impl<R: io::Read> io::Read for Reader<R> {
             }
             if b == b'\r' && self.at + 1 == self.end {
                 // What follows is not read yet: the carriage return is
-                // kept for it.
+                // kept for it, at the start, whatever the read does to
+                // the room after it. A read that fails leaves it held,
+                // and gives what was translated before it.
+                let read = self.inner.read(&mut self.buf[1..]);
                 self.buf[0] = b'\r';
                 self.at = 0;
-                self.end = 1 + self.inner.read(&mut self.buf[1..])?;
+                match read {
+                    Ok(m) => self.end = 1 + m,
+                    Err(e) => {
+                        self.end = 1;
+                        return if n > 0 { Ok(n) } else { Err(e) };
+                    }
+                }
             }
             if b == b'\r' && self.at + 1 < self.end && self.buf[self.at + 1] == b'\n' {
                 out[n] = b'\n';
@@ -274,6 +283,49 @@ mod tests {
         assert_eq!(r.read(&mut buf).unwrap(), 1);
         assert_eq!(r.read(&mut buf).unwrap(), 0);
         assert_eq!(r.read(&mut buf).unwrap(), 0);
+    }
+
+    /// Reads of `parts` in turn, each failing with `Interrupted` where
+    /// it is `None`.
+    struct Parts(std::collections::VecDeque<Option<&'static [u8]>>);
+
+    impl io::Read for Parts {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            match self.0.pop_front() {
+                None => Ok(0),
+                Some(None) => {
+                    // A failed read may still have scribbled on the room.
+                    buf.fill(b'!');
+                    Err(io::ErrorKind::Interrupted.into())
+                }
+                Some(Some(part)) => {
+                    buf[..part.len()].copy_from_slice(part);
+                    Ok(part.len())
+                }
+            }
+        }
+    }
+
+    /// A read that fails right after a chunk ending in a carriage return
+    /// loses nothing and gives nothing twice: what was translated is
+    /// given, the carriage return stays held, and the stream read on
+    /// after the failure, as a caller retrying `Interrupted` does, is the
+    /// file's once.
+    #[test]
+    fn a_failed_read_after_a_held_carriage_return_loses_nothing() {
+        let parts = [Some(&b"ab\r"[..]), None, Some(&b"\ncd"[..])];
+        let mut r = Reader::new(Parts(parts.into_iter().collect()), Mode::Text);
+        let mut got = Vec::new();
+        let mut buf = [0; 16];
+        loop {
+            match r.read(&mut buf) {
+                Ok(0) => break,
+                Ok(n) => got.extend_from_slice(&buf[..n]),
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+                Err(e) => panic!("{e}"),
+            }
+        }
+        assert_eq!(got, b"ab\ncd");
     }
 
     /// Only Windows opens text as text.

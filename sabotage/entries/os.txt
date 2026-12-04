@@ -424,9 +424,16 @@ witness: curl-os text::tests::a_ctrl_z_ends_the_file_for_good
 file: crates/curl-os/src/text.rs
 witness: curl-os text::tests::reads_a_line_end_as_its_line_feed_up_to_a_ctrl_z
 --- old
+                let read = self.inner.read(&mut self.buf[1..]);
                 self.buf[0] = b'\r';
                 self.at = 0;
-                self.end = 1 + self.inner.read(&mut self.buf[1..])?;
+                match read {
+                    Ok(m) => self.end = 1 + m,
+                    Err(e) => {
+                        self.end = 1;
+                        return if n > 0 { Ok(n) } else { Err(e) };
+                    }
+                }
 --- new
                 self.at += 1;
                 continue;
@@ -509,3 +516,11 @@ platform: windows
             index: (u64::from(info.nFileIndexHigh) << 32) | u64::from(info.nFileIndexLow),
 --- new
             index: (u64::from(info.nFileIndexHigh) >> 32) | u64::from(info.nFileIndexLow),
+
+=== a text read failing after a held carriage return drops what it translated
+file: crates/curl-os/src/text.rs
+witness: curl-os text::tests::a_failed_read_after_a_held_carriage_return_loses_nothing
+--- old
+                        return if n > 0 { Ok(n) } else { Err(e) };
+--- new
+                        return Err(e);

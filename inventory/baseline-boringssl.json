@@ -1,9 +1,9 @@
 {
- "c-commit": "687a4fbdc2c0cfaf398bdf552de3b0818a3651bd",
+ "c-commit": "5bbe924545323639f1073131fc166355ee73bf18",
  "data": {
   "cmake-args": {
    "BUILD_TESTING": "ON",
-   "CMAKE_BUILD_RPATH": "/srv/vm/work/p1-tree/build/deps/ngtcp2-boringssl/lib;/srv/vm/work/p1-tree/build/deps/boringssl/lib",
+   "CMAKE_BUILD_RPATH": "/home/kov/Projects/curl/build/deps/ngtcp2-boringssl/lib;/home/kov/Projects/curl/build/deps/boringssl/lib",
    "CMAKE_BUILD_TYPE": "Debug",
    "CURL_BROTLI": "ON",
    "CURL_DISABLE_HTTPSIG": "OFF",
@@ -16,11 +16,11 @@
    "DANTED": "/usr/bin/sockd",
    "ENABLE_ARES": "ON",
    "ENABLE_DEBUG": "ON",
-   "H2O": "/srv/vm/work/p1-tree/build/deps/h2o/bin/h2o",
-   "HTTPD_NGHTTPX": "/srv/vm/work/p1-tree/build/deps/ech/bin/nghttpx",
-   "OPENSSL_ROOT_DIR": "/srv/vm/work/p1-tree/build/deps/boringssl",
+   "H2O": "/home/kov/Projects/curl/build/deps/h2o/bin/h2o",
+   "HTTPD_NGHTTPX": "/home/kov/Projects/curl/build/deps/ech/bin/nghttpx",
+   "OPENSSL_ROOT_DIR": "/home/kov/Projects/curl/build/deps/boringssl",
    "SFTPD": "/usr/libexec/openssh/sftp-server",
-   "TEST_NGHTTPX": "/srv/vm/work/p1-tree/build/deps/ech/bin/nghttpx",
+   "TEST_NGHTTPX": "/home/kov/Projects/curl/build/deps/ech/bin/nghttpx",
    "USE_ECH": "ON",
    "USE_HTTPSRR": "ON",
    "USE_LIBIDN2": "ON",
@@ -31,14 +31,14 @@
   },
   "compiler": "/usr/bin/cc",
   "counts": {
-   "considered": 2203,
-   "failed": 60,
-   "ok": 2053,
-   "ran": 2113,
-   "skipped": 90
+   "considered": 2202,
+   "failed": 61,
+   "ok": 2100,
+   "ran": 2161,
+   "skipped": 41
   },
   "curl-version": [
-   "curl 8.23.1-DEV (Linux) libcurl/8.23.1-DEV BoringSSL zlib/1.3.1.zlib-ng brotli/1.2.0 zstd/1.5.7 c-ares/1.34.8 libidn2/2.3.8 libpsl/0.21.5 libssh2/1.11.1 nghttp2/1.68.0 ngtcp2/1.25.0 nghttp3/1.18.0 mit-krb5/1.22.2 OpenLDAP/2.6.15",
+   "curl 8.23.1-DEV (Linux) libcurl/8.23.1-DEV BoringSSL zlib/1.3.1.zlib-ng brotli/1.2.0 zstd/1.5.7 c-ares/1.34.8 libidn2/2.3.8 libpsl/0.21.5 libssh2/1.11.1 nghttp2/1.68.0 ngtcp2/1.26.0 nghttp3/1.18.0 mit-krb5/1.22.2 OpenLDAP/2.6.15",
    "Release-Date: [unreleased]",
    "Protocols: dict file ftp ftps gopher gophers http https imap imaps ipfs ipns ldap ldaps mqtt mqtts pop3 pop3s rtsp scp sftp smtp smtps telnet tftp ws wss",
    "Features: alt-svc AsynchDNS brotli Debug ECH GSS-API HSTS HTTP2 HTTP3 HTTPS-proxy HTTPSIG HTTPSRR IDN IPv6 Kerberos Largefile libz proxy-HTTP3 PSL SPNEGO SSL SSLS-EXPORT threadsafe UnixSockets zstd"
@@ -314,8 +314,8 @@
    ]
   },
   "measured": {
-   "finished": "2026-11-12T01:08:52Z",
-   "started": "2026-11-12T00:47:18Z"
+   "finished": "2026-12-04T12:45:56Z",
+   "started": "2026-12-04T12:32:45Z"
   },
   "protocols": [
    "dict",
@@ -1118,6 +1118,30 @@
      "message": null,
      "outcome": "passed"
     },
+    "test_02_download::test_02_38_trailers[0-h2]": {
+     "message": null,
+     "outcome": "passed"
+    },
+    "test_02_download::test_02_38_trailers[0-h3]": {
+     "message": "nghttpx does not proxy trailers",
+     "outcome": "skipped"
+    },
+    "test_02_download::test_02_38_trailers[0-http/1.1]": {
+     "message": "httpd does not send the trailers on http/1.1",
+     "outcome": "skipped"
+    },
+    "test_02_download::test_02_38_trailers[100-h2]": {
+     "message": null,
+     "outcome": "passed"
+    },
+    "test_02_download::test_02_38_trailers[100-h3]": {
+     "message": "nghttpx does not proxy trailers",
+     "outcome": "skipped"
+    },
+    "test_02_download::test_02_38_trailers[100-http/1.1]": {
+     "message": "httpd does not send the trailers on http/1.1",
+     "outcome": "skipped"
+    },
     "test_03_goaway::test_03_01_h2_goaway": {
      "message": null,
      "outcome": "passed"
@@ -1223,6 +1247,10 @@
      "outcome": "passed"
     },
     "test_05_errors::test_05_10_limits": {
+     "message": null,
+     "outcome": "passed"
+    },
+    "test_05_errors::test_05_11_pure_resp": {
      "message": null,
      "outcome": "passed"
     },
@@ -2727,7 +2755,7 @@
      "outcome": "skipped"
     },
     "test_17_ssl_use::test_17_09_ssl_min_max[TLSv1-none-1.0]": {
-     "message": "AssertionError: should succeed, server=0301, curl=[0301, 0301], allowed=[769]\n  >>--stdout ----------------------------------------------\n  >>--stderr ----------------------------------------------\n  21:49:51.374743 [0-x] * !!! WARNING !!!\n  21:49:51.374788 [0-x] * This is a debug build of libcurl, ",
+     "message": "AssertionError: should succeed, server=0301, curl=[0301, 0301], allowed=[769]\n  >>--stdout ----------------------------------------------\n  >>--stderr ----------------------------------------------\n  09:35:02.351273 [0-x] * !!! WARNING !!!\n  09:35:02.351327 [0-x] * This is a debug build of libcurl, ",
      "outcome": "failed"
     },
     "test_17_ssl_use::test_17_09_ssl_min_max[TLSv1-none-1.1]": {
@@ -2747,43 +2775,43 @@
      "outcome": "passed"
     },
     "test_17_ssl_use::test_17_09_ssl_min_max[TLSv1-tlsv1-1.0]": {
-     "message": "AssertionError: should succeed, server=0301, curl=[0301, 0301], allowed=[769]\n  >>--stdout ----------------------------------------------\n  >>--stderr ----------------------------------------------\n  21:49:51.458446 [0-x] * !!! WARNING !!!\n  21:49:51.458492 [0-x] * This is a debug build of libcurl, ",
+     "message": "AssertionError: should succeed, server=0301, curl=[0301, 0301], allowed=[769]\n  >>--stdout ----------------------------------------------\n  >>--stderr ----------------------------------------------\n  09:35:02.451629 [0-x] * !!! WARNING !!!\n  09:35:02.451684 [0-x] * This is a debug build of libcurl, ",
      "outcome": "failed"
     },
     "test_17_ssl_use::test_17_09_ssl_min_max[TLSv1-tlsv1-1.1]": {
-     "message": "AssertionError: should succeed, server=0301, curl=[0301, 0302], allowed=[769, 770]\n  >>--stdout ----------------------------------------------\n  >>--stderr ----------------------------------------------\n  21:49:51.481806 [0-x] * !!! WARNING !!!\n  21:49:51.481867 [0-x] * This is a debug build of libc",
+     "message": "AssertionError: should succeed, server=0301, curl=[0301, 0302], allowed=[769, 770]\n  >>--stdout ----------------------------------------------\n  >>--stderr ----------------------------------------------\n  09:35:02.474653 [0-x] * !!! WARNING !!!\n  09:35:02.474698 [0-x] * This is a debug build of libc",
      "outcome": "failed"
     },
     "test_17_ssl_use::test_17_09_ssl_min_max[TLSv1-tlsv1-1.2]": {
-     "message": "AssertionError: should succeed, server=0301, curl=[0301, 0303], allowed=[769, 770, 771]\n  >>--stdout ----------------------------------------------\n  >>--stderr ----------------------------------------------\n  21:49:51.502384 [0-x] * !!! WARNING !!!\n  21:49:51.502429 [0-x] * This is a debug build of",
+     "message": "AssertionError: should succeed, server=0301, curl=[0301, 0303], allowed=[769, 770, 771]\n  >>--stdout ----------------------------------------------\n  >>--stderr ----------------------------------------------\n  09:35:02.504668 [0-x] * !!! WARNING !!!\n  09:35:02.504730 [0-x] * This is a debug build of",
      "outcome": "failed"
     },
     "test_17_ssl_use::test_17_09_ssl_min_max[TLSv1-tlsv1-1.3]": {
-     "message": "AssertionError: should succeed, server=0301, curl=[0301, 0304], allowed=[769, 770, 771, 772]\n  >>--stdout ----------------------------------------------\n  >>--stderr ----------------------------------------------\n  21:49:51.523582 [0-x] * !!! WARNING !!!\n  21:49:51.523631 [0-x] * This is a debug bui",
+     "message": "AssertionError: should succeed, server=0301, curl=[0301, 0304], allowed=[769, 770, 771, 772]\n  >>--stdout ----------------------------------------------\n  >>--stderr ----------------------------------------------\n  09:35:02.531887 [0-x] * !!! WARNING !!!\n  09:35:02.531955 [0-x] * This is a debug bui",
      "outcome": "failed"
     },
     "test_17_ssl_use::test_17_09_ssl_min_max[TLSv1-tlsv1-none]": {
-     "message": "AssertionError: should succeed, server=0301, curl=[0301, 0304], allowed=[769, 770, 771, 772]\n  >>--stdout ----------------------------------------------\n  >>--stderr ----------------------------------------------\n  21:49:51.437012 [0-x] * !!! WARNING !!!\n  21:49:51.437060 [0-x] * This is a debug bui",
+     "message": "AssertionError: should succeed, server=0301, curl=[0301, 0304], allowed=[769, 770, 771, 772]\n  >>--stdout ----------------------------------------------\n  >>--stderr ----------------------------------------------\n  09:35:02.426930 [0-x] * !!! WARNING !!!\n  09:35:02.426975 [0-x] * This is a debug bui",
      "outcome": "failed"
     },
     "test_17_ssl_use::test_17_09_ssl_min_max[TLSv1-tlsv1.0-1.0]": {
-     "message": "AssertionError: should succeed, server=0301, curl=[0301, 0301], allowed=[769]\n  >>--stdout ----------------------------------------------\n  >>--stderr ----------------------------------------------\n  21:49:51.338867 [0-x] * !!! WARNING !!!\n  21:49:51.338929 [0-x] * This is a debug build of libcurl, ",
+     "message": "AssertionError: should succeed, server=0301, curl=[0301, 0301], allowed=[769]\n  >>--stdout ----------------------------------------------\n  >>--stderr ----------------------------------------------\n  09:35:02.596375 [0-x] * !!! WARNING !!!\n  09:35:02.596446 [0-x] * This is a debug build of libcurl, ",
      "outcome": "failed"
     },
     "test_17_ssl_use::test_17_09_ssl_min_max[TLSv1-tlsv1.0-1.1]": {
-     "message": "AssertionError: should succeed, server=0301, curl=[0301, 0302], allowed=[769, 770]\n  >>--stdout ----------------------------------------------\n  >>--stderr ----------------------------------------------\n  21:49:51.358348 [0-x] * !!! WARNING !!!\n  21:49:51.358375 [0-x] * This is a debug build of libc",
+     "message": "AssertionError: should succeed, server=0301, curl=[0301, 0302], allowed=[769, 770]\n  >>--stdout ----------------------------------------------\n  >>--stderr ----------------------------------------------\n  09:35:02.645444 [0-x] * !!! WARNING !!!\n  09:35:02.645493 [0-x] * This is a debug build of libc",
      "outcome": "failed"
     },
     "test_17_ssl_use::test_17_09_ssl_min_max[TLSv1-tlsv1.0-1.2]": {
-     "message": "AssertionError: should succeed, server=0301, curl=[0301, 0303], allowed=[769, 770, 771]\n  >>--stdout ----------------------------------------------\n  >>--stderr ----------------------------------------------\n  21:49:51.376187 [0-x] * !!! WARNING !!!\n  21:49:51.376221 [0-x] * This is a debug build of",
+     "message": "AssertionError: should succeed, server=0301, curl=[0301, 0303], allowed=[769, 770, 771]\n  >>--stdout ----------------------------------------------\n  >>--stderr ----------------------------------------------\n  09:35:02.411148 [0-x] * !!! WARNING !!!\n  09:35:02.411209 [0-x] * This is a debug build of",
      "outcome": "failed"
     },
     "test_17_ssl_use::test_17_09_ssl_min_max[TLSv1-tlsv1.0-1.3]": {
-     "message": "AssertionError: should succeed, server=0301, curl=[0301, 0304], allowed=[769, 770, 771, 772]\n  >>--stdout ----------------------------------------------\n  >>--stderr ----------------------------------------------\n  21:49:51.395983 [0-x] * !!! WARNING !!!\n  21:49:51.396029 [0-x] * This is a debug bui",
+     "message": "AssertionError: should succeed, server=0301, curl=[0301, 0304], allowed=[769, 770, 771, 772]\n  >>--stdout ----------------------------------------------\n  >>--stderr ----------------------------------------------\n  09:35:02.443510 [0-x] * !!! WARNING !!!\n  09:35:02.443562 [0-x] * This is a debug bui",
      "outcome": "failed"
     },
     "test_17_ssl_use::test_17_09_ssl_min_max[TLSv1-tlsv1.0-none]": {
-     "message": "AssertionError: should succeed, server=0301, curl=[0301, 0304], allowed=[769, 770, 771, 772]\n  >>--stdout ----------------------------------------------\n  >>--stderr ----------------------------------------------\n  21:49:51.297847 [0-x] * !!! WARNING !!!\n  21:49:51.297901 [0-x] * This is a debug bui",
+     "message": "AssertionError: should succeed, server=0301, curl=[0301, 0304], allowed=[769, 770, 771, 772]\n  >>--stdout ----------------------------------------------\n  >>--stderr ----------------------------------------------\n  09:35:02.564638 [0-x] * !!! WARNING !!!\n  09:35:02.564699 [0-x] * This is a debug bui",
      "outcome": "failed"
     },
     "test_17_ssl_use::test_17_09_ssl_min_max[TLSv1-tlsv1.1-1.0]": {
@@ -2851,7 +2879,7 @@
      "outcome": "passed"
     },
     "test_17_ssl_use::test_17_09_ssl_min_max[TLSv1.1-none-1.1]": {
-     "message": "AssertionError: should succeed, server=0302, curl=[0302, 0302], allowed=[770]\n  >>--stdout ----------------------------------------------\n  >>--stderr ----------------------------------------------\n  21:49:51.560636 [0-x] * !!! WARNING !!!\n  21:49:51.560675 [0-x] * This is a debug build of libcurl, ",
+     "message": "AssertionError: should succeed, server=0302, curl=[0302, 0302], allowed=[770]\n  >>--stdout ----------------------------------------------\n  >>--stderr ----------------------------------------------\n  09:35:02.796258 [0-x] * !!! WARNING !!!\n  09:35:02.796309 [0-x] * This is a debug build of libcurl, ",
      "outcome": "failed"
     },
     "test_17_ssl_use::test_17_09_ssl_min_max[TLSv1.1-none-1.2]": {
@@ -2871,19 +2899,19 @@
      "outcome": "passed"
     },
     "test_17_ssl_use::test_17_09_ssl_min_max[TLSv1.1-tlsv1-1.1]": {
-     "message": "AssertionError: should succeed, server=0302, curl=[0301, 0302], allowed=[769, 770]\n  >>--stdout ----------------------------------------------\n  >>--stderr ----------------------------------------------\n  21:49:51.570693 [0-x] * !!! WARNING !!!\n  21:49:51.570742 [0-x] * This is a debug build of libc",
+     "message": "AssertionError: should succeed, server=0302, curl=[0301, 0302], allowed=[769, 770]\n  >>--stdout ----------------------------------------------\n  >>--stderr ----------------------------------------------\n  09:35:11.002537 [0-x] * !!! WARNING !!!\n  09:35:11.002608 [0-x] * This is a debug build of libc",
      "outcome": "failed"
     },
     "test_17_ssl_use::test_17_09_ssl_min_max[TLSv1.1-tlsv1-1.2]": {
-     "message": "AssertionError: should succeed, server=0302, curl=[0301, 0303], allowed=[769, 770, 771]\n  >>--stdout ----------------------------------------------\n  >>--stderr ----------------------------------------------\n  21:49:51.593884 [0-x] * !!! WARNING !!!\n  21:49:51.593949 [0-x] * This is a debug build of",
+     "message": "AssertionError: should succeed, server=0302, curl=[0301, 0303], allowed=[769, 770, 771]\n  >>--stdout ----------------------------------------------\n  >>--stderr ----------------------------------------------\n  09:35:11.029114 [0-x] * !!! WARNING !!!\n  09:35:11.029179 [0-x] * This is a debug build of",
      "outcome": "failed"
     },
     "test_17_ssl_use::test_17_09_ssl_min_max[TLSv1.1-tlsv1-1.3]": {
-     "message": "AssertionError: should succeed, server=0302, curl=[0301, 0304], allowed=[769, 770, 771, 772]\n  >>--stdout ----------------------------------------------\n  >>--stderr ----------------------------------------------\n  21:49:51.611792 [0-x] * !!! WARNING !!!\n  21:49:51.611866 [0-x] * This is a debug bui",
+     "message": "AssertionError: should succeed, server=0302, curl=[0301, 0304], allowed=[769, 770, 771, 772]\n  >>--stdout ----------------------------------------------\n  >>--stderr ----------------------------------------------\n  09:35:11.054749 [0-x] * !!! WARNING !!!\n  09:35:11.054815 [0-x] * This is a debug bui",
      "outcome": "failed"
     },
     "test_17_ssl_use::test_17_09_ssl_min_max[TLSv1.1-tlsv1-none]": {
-     "message": "AssertionError: should succeed, server=0302, curl=[0301, 0304], allowed=[769, 770, 771, 772]\n  >>--stdout ----------------------------------------------\n  >>--stderr ----------------------------------------------\n  21:49:51.595925 [0-x] * !!! WARNING !!!\n  21:49:51.595969 [0-x] * This is a debug bui",
+     "message": "AssertionError: should succeed, server=0302, curl=[0301, 0304], allowed=[769, 770, 771, 772]\n  >>--stdout ----------------------------------------------\n  >>--stderr ----------------------------------------------\n  09:35:10.949981 [0-x] * !!! WARNING !!!\n  09:35:10.950047 [0-x] * This is a debug bui",
      "outcome": "failed"
     },
     "test_17_ssl_use::test_17_09_ssl_min_max[TLSv1.1-tlsv1.0-1.0]": {
@@ -2891,19 +2919,19 @@
      "outcome": "passed"
     },
     "test_17_ssl_use::test_17_09_ssl_min_max[TLSv1.1-tlsv1.0-1.1]": {
-     "message": "AssertionError: should succeed, server=0302, curl=[0301, 0302], allowed=[769, 770]\n  >>--stdout ----------------------------------------------\n  >>--stderr ----------------------------------------------\n  21:49:51.671616 [0-x] * !!! WARNING !!!\n  21:49:51.671666 [0-x] * This is a debug build of libc",
+     "message": "AssertionError: should succeed, server=0302, curl=[0301, 0302], allowed=[769, 770]\n  >>--stdout ----------------------------------------------\n  >>--stderr ----------------------------------------------\n  09:35:02.577408 [0-x] * !!! WARNING !!!\n  09:35:02.577468 [0-x] * This is a debug build of libc",
      "outcome": "failed"
     },
     "test_17_ssl_use::test_17_09_ssl_min_max[TLSv1.1-tlsv1.0-1.2]": {
-     "message": "AssertionError: should succeed, server=0302, curl=[0301, 0303], allowed=[769, 770, 771]\n  >>--stdout ----------------------------------------------\n  >>--stderr ----------------------------------------------\n  21:49:51.695826 [0-x] * !!! WARNING !!!\n  21:49:51.695873 [0-x] * This is a debug build of",
+     "message": "AssertionError: should succeed, server=0302, curl=[0301, 0303], allowed=[769, 770, 771]\n  >>--stdout ----------------------------------------------\n  >>--stderr ----------------------------------------------\n  09:35:02.603383 [0-x] * !!! WARNING !!!\n  09:35:02.603440 [0-x] * This is a debug build of",
      "outcome": "failed"
     },
     "test_17_ssl_use::test_17_09_ssl_min_max[TLSv1.1-tlsv1.0-1.3]": {
-     "message": "AssertionError: should succeed, server=0302, curl=[0301, 0304], allowed=[769, 770, 771, 772]\n  >>--stdout ----------------------------------------------\n  >>--stderr ----------------------------------------------\n  21:49:51.712530 [0-x] * !!! WARNING !!!\n  21:49:51.712572 [0-x] * This is a debug bui",
+     "message": "AssertionError: should succeed, server=0302, curl=[0301, 0304], allowed=[769, 770, 771, 772]\n  >>--stdout ----------------------------------------------\n  >>--stderr ----------------------------------------------\n  09:35:02.645233 [0-x] * !!! WARNING !!!\n  09:35:02.645301 [0-x] * This is a debug bui",
      "outcome": "failed"
     },
     "test_17_ssl_use::test_17_09_ssl_min_max[TLSv1.1-tlsv1.0-none]": {
-     "message": "AssertionError: should succeed, server=0302, curl=[0301, 0304], allowed=[769, 770, 771, 772]\n  >>--stdout ----------------------------------------------\n  >>--stderr ----------------------------------------------\n  21:49:51.637014 [0-x] * !!! WARNING !!!\n  21:49:51.637061 [0-x] * This is a debug bui",
+     "message": "AssertionError: should succeed, server=0302, curl=[0301, 0304], allowed=[769, 770, 771, 772]\n  >>--stdout ----------------------------------------------\n  >>--stderr ----------------------------------------------\n  09:35:11.080965 [0-x] * !!! WARNING !!!\n  09:35:11.081033 [0-x] * This is a debug bui",
      "outcome": "failed"
     },
     "test_17_ssl_use::test_17_09_ssl_min_max[TLSv1.1-tlsv1.1-1.0]": {
@@ -2911,19 +2939,19 @@
      "outcome": "passed"
     },
     "test_17_ssl_use::test_17_09_ssl_min_max[TLSv1.1-tlsv1.1-1.1]": {
-     "message": "AssertionError: should succeed, server=0302, curl=[0302, 0302], allowed=[770]\n  >>--stdout ----------------------------------------------\n  >>--stderr ----------------------------------------------\n  21:49:51.630558 [0-x] * !!! WARNING !!!\n  21:49:51.630602 [0-x] * This is a debug build of libcurl, ",
+     "message": "AssertionError: should succeed, server=0302, curl=[0302, 0302], allowed=[770]\n  >>--stdout ----------------------------------------------\n  >>--stderr ----------------------------------------------\n  09:35:02.707886 [0-x] * !!! WARNING !!!\n  09:35:02.707947 [0-x] * This is a debug build of libcurl, ",
      "outcome": "failed"
     },
     "test_17_ssl_use::test_17_09_ssl_min_max[TLSv1.1-tlsv1.1-1.2]": {
-     "message": "AssertionError: should succeed, server=0302, curl=[0302, 0303], allowed=[770, 771]\n  >>--stdout ----------------------------------------------\n  >>--stderr ----------------------------------------------\n  21:49:51.652275 [0-x] * !!! WARNING !!!\n  21:49:51.652321 [0-x] * This is a debug build of libc",
+     "message": "AssertionError: should succeed, server=0302, curl=[0302, 0303], allowed=[770, 771]\n  >>--stdout ----------------------------------------------\n  >>--stderr ----------------------------------------------\n  09:35:02.735562 [0-x] * !!! WARNING !!!\n  09:35:02.735612 [0-x] * This is a debug build of libc",
      "outcome": "failed"
     },
     "test_17_ssl_use::test_17_09_ssl_min_max[TLSv1.1-tlsv1.1-1.3]": {
-     "message": "AssertionError: should succeed, server=0302, curl=[0302, 0304], allowed=[770, 771, 772]\n  >>--stdout ----------------------------------------------\n  >>--stderr ----------------------------------------------\n  21:49:51.678179 [0-x] * !!! WARNING !!!\n  21:49:51.678224 [0-x] * This is a debug build of",
+     "message": "AssertionError: should succeed, server=0302, curl=[0302, 0304], allowed=[770, 771, 772]\n  >>--stdout ----------------------------------------------\n  >>--stderr ----------------------------------------------\n  09:35:02.759283 [0-x] * !!! WARNING !!!\n  09:35:02.759338 [0-x] * This is a debug build of",
      "outcome": "failed"
     },
     "test_17_ssl_use::test_17_09_ssl_min_max[TLSv1.1-tlsv1.1-none]": {
-     "message": "AssertionError: should succeed, server=0302, curl=[0302, 0304], allowed=[770, 771, 772]\n  >>--stdout ----------------------------------------------\n  >>--stderr ----------------------------------------------\n  21:49:51.730602 [0-x] * !!! WARNING !!!\n  21:49:51.730653 [0-x] * This is a debug build of",
+     "message": "AssertionError: should succeed, server=0302, curl=[0302, 0304], allowed=[770, 771, 772]\n  >>--stdout ----------------------------------------------\n  >>--stderr ----------------------------------------------\n  09:35:02.675979 [0-x] * !!! WARNING !!!\n  09:35:02.676037 [0-x] * This is a debug build of",
      "outcome": "failed"
     },
     "test_17_ssl_use::test_17_09_ssl_min_max[TLSv1.1-tlsv1.2-1.0]": {
@@ -3378,6 +3406,18 @@
      "message": null,
      "outcome": "passed"
     },
+    "test_17_ssl_use::test_17_25_no_common_name_fallback[h2]": {
+     "message": null,
+     "outcome": "passed"
+    },
+    "test_17_ssl_use::test_17_25_no_common_name_fallback[h3]": {
+     "message": null,
+     "outcome": "passed"
+    },
+    "test_17_ssl_use::test_17_25_no_common_name_fallback[http/1.1]": {
+     "message": null,
+     "outcome": "passed"
+    },
     "test_18_methods::test_18_01_delete[h2]": {
      "message": null,
      "outcome": "passed"
@@ -3515,6 +3555,22 @@
      "outcome": "passed"
     },
     "test_20_websockets::test_20_14_write_err": {
+     "message": null,
+     "outcome": "passed"
+    },
+    "test_20_websockets::test_20_15_dl_10mb": {
+     "message": null,
+     "outcome": "passed"
+    },
+    "test_20_websockets::test_20_16_meta_large_callback": {
+     "message": null,
+     "outcome": "passed"
+    },
+    "test_20_websockets::test_20_17_fail_upgrade": {
+     "message": null,
+     "outcome": "passed"
+    },
+    "test_20_websockets::test_20_18_late_http_answer": {
      "message": null,
      "outcome": "passed"
     },
@@ -3670,6 +3726,42 @@
      "message": null,
      "outcome": "passed"
     },
+    "test_22_httpsrr::test_22_07_httpsrr_cert_error[--http1.1-DNS]": {
+     "message": null,
+     "outcome": "passed"
+    },
+    "test_22_httpsrr::test_22_07_httpsrr_cert_error[--http1.1-DoH]": {
+     "message": null,
+     "outcome": "passed"
+    },
+    "test_22_httpsrr::test_22_07_httpsrr_cert_error[--http2-prior-knowledge-DNS]": {
+     "message": null,
+     "outcome": "passed"
+    },
+    "test_22_httpsrr::test_22_07_httpsrr_cert_error[--http2-prior-knowledge-DoH]": {
+     "message": null,
+     "outcome": "passed"
+    },
+    "test_22_httpsrr::test_22_08_httpsrr_tls_error[--http1.1-DNS]": {
+     "message": null,
+     "outcome": "passed"
+    },
+    "test_22_httpsrr::test_22_08_httpsrr_tls_error[--http1.1-DoH]": {
+     "message": null,
+     "outcome": "passed"
+    },
+    "test_22_httpsrr::test_22_08_httpsrr_tls_error[--http2-prior-knowledge-DNS]": {
+     "message": null,
+     "outcome": "passed"
+    },
+    "test_22_httpsrr::test_22_08_httpsrr_tls_error[--http2-prior-knowledge-DoH]": {
+     "message": null,
+     "outcome": "passed"
+    },
+    "test_22_httpsrr::test_22_09_httpsrr_h2_to_h1": {
+     "message": null,
+     "outcome": "passed"
+    },
     "test_23_ech::test_23_01_ech_no_config[false-None-0]": {
      "message": null,
      "outcome": "passed"
@@ -3711,12 +3803,12 @@
      "outcome": "passed"
     },
     "test_23_ech::test_23_03_ech_bad_config[hard-rejected-101]": {
-     "message": null,
-     "outcome": "passed"
+     "message": "AssertionError: expected exit code 101, got 60\n  >>--stdout ----------------------------------------------\n  {\"certs\":\"\",\"conn_id\":0,\"content_type\":null,\"errormsg\":\"SSL certificate problem: Hostname mismatch\",\"exitcode\":60,\"filename_effective\":\"download_#1.data\",\"ftp_entry_path\":null,\"http_code\":0,\"",
+     "outcome": "failed"
     },
     "test_23_ech::test_23_03_ech_bad_config[true-rejected-101]": {
-     "message": null,
-     "outcome": "passed"
+     "message": "AssertionError: expected exit code 101, got 60\n  >>--stdout ----------------------------------------------\n  {\"certs\":\"\",\"conn_id\":0,\"content_type\":null,\"errormsg\":\"SSL certificate problem: Hostname mismatch\",\"exitcode\":60,\"filename_effective\":\"download_#1.data\",\"ftp_entry_path\":null,\"http_code\":0,\"",
+     "outcome": "failed"
     },
     "test_23_ech::test_23_04_ech_outer[hard-succeeded-innocent.invalid]": {
      "message": "needs OpenSSL",
@@ -4183,91 +4275,95 @@
      "outcome": "passed"
     },
     "test_50_scp::test_50_01_insecure": {
-     "message": "failed on setup with \"AssertionError: >>--sshd log ----------------------------------------------\n  Server listening on 127.0.0.1 port 41619.\n  WARNING: 'UsePAM no' is not supported in this build and may cause several problems.\n  main: SHA1 in signatures is disabled for RSA keys\n  Connection from 12",
+     "message": "failed on setup with \"AssertionError: >>--sshd log ----------------------------------------------\n  Server listening on 127.0.0.1 port 42575.\n  WARNING: 'UsePAM no' is not supported in this build and may cause several problems.\n  main: SHA1 in signatures is disabled for RSA keys\n  Connection from 12",
      "outcome": "error"
     },
     "test_50_scp::test_50_02_unknown_hosts": {
-     "message": "failed on setup with \"AssertionError: >>--sshd log ----------------------------------------------\n  Server listening on 127.0.0.1 port 60773.\n  WARNING: 'UsePAM no' is not supported in this build and may cause several problems.\n  main: SHA1 in signatures is disabled for RSA keys\n  Connection from 12",
+     "message": "failed on setup with \"AssertionError: >>--sshd log ----------------------------------------------\n  Server listening on 127.0.0.1 port 52793.\n  WARNING: 'UsePAM no' is not supported in this build and may cause several problems.\n  main: SHA1 in signatures is disabled for RSA keys\n  Connection from 12",
      "outcome": "error"
     },
     "test_50_scp::test_50_03_known_hosts": {
-     "message": "failed on setup with \"AssertionError: >>--sshd log ----------------------------------------------\n  Server listening on 127.0.0.1 port 60773.\n  WARNING: 'UsePAM no' is not supported in this build and may cause several problems.\n  main: SHA1 in signatures is disabled for RSA keys\n  Connection from 12",
+     "message": "failed on setup with \"AssertionError: >>--sshd log ----------------------------------------------\n  Server listening on 127.0.0.1 port 42575.\n  WARNING: 'UsePAM no' is not supported in this build and may cause several problems.\n  main: SHA1 in signatures is disabled for RSA keys\n  Connection from 12",
      "outcome": "error"
     },
     "test_50_scp::test_50_04_unauth_user": {
-     "message": "failed on setup with \"AssertionError: >>--sshd log ----------------------------------------------\n  Server listening on 127.0.0.1 port 53965.\n  WARNING: 'UsePAM no' is not supported in this build and may cause several problems.\n  main: SHA1 in signatures is disabled for RSA keys\n  Connection from 12",
+     "message": "failed on setup with \"AssertionError: >>--sshd log ----------------------------------------------\n  Server listening on 127.0.0.1 port 52793.\n  WARNING: 'UsePAM no' is not supported in this build and may cause several problems.\n  main: SHA1 in signatures is disabled for RSA keys\n  Connection from 12",
      "outcome": "error"
     },
     "test_50_scp::test_50_10_dl_single": {
-     "message": "failed on setup with \"AssertionError: >>--sshd log ----------------------------------------------\n  Server listening on 127.0.0.1 port 53965.\n  WARNING: 'UsePAM no' is not supported in this build and may cause several problems.\n  main: SHA1 in signatures is disabled for RSA keys\n  Connection from 12",
+     "message": "failed on setup with \"AssertionError: >>--sshd log ----------------------------------------------\n  Server listening on 127.0.0.1 port 55385.\n  WARNING: 'UsePAM no' is not supported in this build and may cause several problems.\n  main: SHA1 in signatures is disabled for RSA keys\n  Connection from 12",
      "outcome": "error"
     },
     "test_50_scp::test_50_11_dl_serial": {
-     "message": "failed on setup with \"AssertionError: >>--sshd log ----------------------------------------------\n  Server listening on 127.0.0.1 port 33967.\n  WARNING: 'UsePAM no' is not supported in this build and may cause several problems.\n  main: SHA1 in signatures is disabled for RSA keys\n  Connection from 12",
+     "message": "failed on setup with \"AssertionError: >>--sshd log ----------------------------------------------\n  Server listening on 127.0.0.1 port 55385.\n  WARNING: 'UsePAM no' is not supported in this build and may cause several problems.\n  main: SHA1 in signatures is disabled for RSA keys\n  Connection from 12",
      "outcome": "error"
     },
     "test_50_scp::test_50_12_dl_parallel": {
-     "message": "failed on setup with \"AssertionError: >>--sshd log ----------------------------------------------\n  Server listening on 127.0.0.1 port 33967.\n  WARNING: 'UsePAM no' is not supported in this build and may cause several problems.\n  main: SHA1 in signatures is disabled for RSA keys\n  Connection from 12",
+     "message": "failed on setup with \"AssertionError: >>--sshd log ----------------------------------------------\n  Server listening on 127.0.0.1 port 36641.\n  WARNING: 'UsePAM no' is not supported in this build and may cause several problems.\n  main: SHA1 in signatures is disabled for RSA keys\n  Connection from 12",
      "outcome": "error"
     },
     "test_50_scp::test_50_20_ul_single": {
-     "message": "failed on setup with \"AssertionError: >>--sshd log ----------------------------------------------\n  Server listening on 127.0.0.1 port 36493.\n  WARNING: 'UsePAM no' is not supported in this build and may cause several problems.\n  main: SHA1 in signatures is disabled for RSA keys\n  Connection from 12",
+     "message": "failed on setup with \"AssertionError: >>--sshd log ----------------------------------------------\n  Server listening on 127.0.0.1 port 45319.\n  WARNING: 'UsePAM no' is not supported in this build and may cause several problems.\n  main: SHA1 in signatures is disabled for RSA keys\n  Connection from 12",
      "outcome": "error"
     },
     "test_50_scp::test_50_21_ul_serial": {
-     "message": "failed on setup with \"AssertionError: >>--sshd log ----------------------------------------------\n  Server listening on 127.0.0.1 port 44023.\n  WARNING: 'UsePAM no' is not supported in this build and may cause several problems.\n  main: SHA1 in signatures is disabled for RSA keys\n  Connection from 12",
+     "message": "failed on setup with \"AssertionError: >>--sshd log ----------------------------------------------\n  Server listening on 127.0.0.1 port 40625.\n  WARNING: 'UsePAM no' is not supported in this build and may cause several problems.\n  main: SHA1 in signatures is disabled for RSA keys\n  Connection from 12",
      "outcome": "error"
     },
     "test_50_scp::test_50_22_ul_parallel": {
-     "message": "failed on setup with \"AssertionError: >>--sshd log ----------------------------------------------\n  Server listening on 127.0.0.1 port 38281.\n  WARNING: 'UsePAM no' is not supported in this build and may cause several problems.\n  main: SHA1 in signatures is disabled for RSA keys\n  Connection from 12",
+     "message": "failed on setup with \"AssertionError: >>--sshd log ----------------------------------------------\n  Server listening on 127.0.0.1 port 53641.\n  WARNING: 'UsePAM no' is not supported in this build and may cause several problems.\n  main: SHA1 in signatures is disabled for RSA keys\n  Connection from 12",
+     "outcome": "error"
+    },
+    "test_50_scp::test_50_23_ul_cut": {
+     "message": "failed on setup with \"AssertionError: >>--sshd log ----------------------------------------------\n  Server listening on 127.0.0.1 port 42575.\n  WARNING: 'UsePAM no' is not supported in this build and may cause several problems.\n  main: SHA1 in signatures is disabled for RSA keys\n  Connection from 12",
      "outcome": "error"
     },
     "test_51_sftp::test_51_01_insecure": {
-     "message": "failed on setup with \"AssertionError: >>--sshd log ----------------------------------------------\n  Server listening on 127.0.0.1 port 51945.\n  WARNING: 'UsePAM no' is not supported in this build and may cause several problems.\n  main: SHA1 in signatures is disabled for RSA keys\n  Connection from 12",
+     "message": "failed on setup with \"AssertionError: >>--sshd log ----------------------------------------------\n  Server listening on 127.0.0.1 port 42575.\n  WARNING: 'UsePAM no' is not supported in this build and may cause several problems.\n  main: SHA1 in signatures is disabled for RSA keys\n  Connection from 12",
      "outcome": "error"
     },
     "test_51_sftp::test_51_02_unknown_hosts": {
-     "message": "failed on setup with \"AssertionError: >>--sshd log ----------------------------------------------\n  Server listening on 127.0.0.1 port 35097.\n  WARNING: 'UsePAM no' is not supported in this build and may cause several problems.\n  main: SHA1 in signatures is disabled for RSA keys\n  Connection from 12",
+     "message": "failed on setup with \"AssertionError: >>--sshd log ----------------------------------------------\n  Server listening on 127.0.0.1 port 42575.\n  WARNING: 'UsePAM no' is not supported in this build and may cause several problems.\n  main: SHA1 in signatures is disabled for RSA keys\n  Connection from 12",
      "outcome": "error"
     },
     "test_51_sftp::test_51_03_known_hosts": {
-     "message": "failed on setup with \"AssertionError: >>--sshd log ----------------------------------------------\n  Server listening on 127.0.0.1 port 56643.\n  WARNING: 'UsePAM no' is not supported in this build and may cause several problems.\n  main: SHA1 in signatures is disabled for RSA keys\n  Connection from 12",
+     "message": "failed on setup with \"AssertionError: >>--sshd log ----------------------------------------------\n  Server listening on 127.0.0.1 port 42575.\n  WARNING: 'UsePAM no' is not supported in this build and may cause several problems.\n  main: SHA1 in signatures is disabled for RSA keys\n  Connection from 12",
      "outcome": "error"
     },
     "test_51_sftp::test_51_04_unauth_user": {
-     "message": "failed on setup with \"AssertionError: >>--sshd log ----------------------------------------------\n  Server listening on 127.0.0.1 port 50319.\n  WARNING: 'UsePAM no' is not supported in this build and may cause several problems.\n  main: SHA1 in signatures is disabled for RSA keys\n  Connection from 12",
+     "message": "failed on setup with \"AssertionError: >>--sshd log ----------------------------------------------\n  Server listening on 127.0.0.1 port 42575.\n  WARNING: 'UsePAM no' is not supported in this build and may cause several problems.\n  main: SHA1 in signatures is disabled for RSA keys\n  Connection from 12",
      "outcome": "error"
     },
     "test_51_sftp::test_51_10_dl_single": {
-     "message": "failed on setup with \"AssertionError: >>--sshd log ----------------------------------------------\n  Server listening on 127.0.0.1 port 57589.\n  WARNING: 'UsePAM no' is not supported in this build and may cause several problems.\n  main: SHA1 in signatures is disabled for RSA keys\n  Connection from 12",
+     "message": "failed on setup with \"AssertionError: >>--sshd log ----------------------------------------------\n  Server listening on 127.0.0.1 port 42575.\n  WARNING: 'UsePAM no' is not supported in this build and may cause several problems.\n  main: SHA1 in signatures is disabled for RSA keys\n  Connection from 12",
      "outcome": "error"
     },
     "test_51_sftp::test_51_11_dl_serial": {
-     "message": "failed on setup with \"AssertionError: >>--sshd log ----------------------------------------------\n  Server listening on 127.0.0.1 port 41619.\n  WARNING: 'UsePAM no' is not supported in this build and may cause several problems.\n  main: SHA1 in signatures is disabled for RSA keys\n  Connection from 12",
+     "message": "failed on setup with \"AssertionError: >>--sshd log ----------------------------------------------\n  Server listening on 127.0.0.1 port 42575.\n  WARNING: 'UsePAM no' is not supported in this build and may cause several problems.\n  main: SHA1 in signatures is disabled for RSA keys\n  Connection from 12",
      "outcome": "error"
     },
     "test_51_sftp::test_51_12_dl_parallel": {
-     "message": "failed on setup with \"AssertionError: >>--sshd log ----------------------------------------------\n  Server listening on 127.0.0.1 port 60773.\n  WARNING: 'UsePAM no' is not supported in this build and may cause several problems.\n  main: SHA1 in signatures is disabled for RSA keys\n  Connection from 12",
+     "message": "failed on setup with \"AssertionError: >>--sshd log ----------------------------------------------\n  Server listening on 127.0.0.1 port 42575.\n  WARNING: 'UsePAM no' is not supported in this build and may cause several problems.\n  main: SHA1 in signatures is disabled for RSA keys\n  Connection from 12",
      "outcome": "error"
     },
     "test_51_sftp::test_51_13_dl_reuse": {
-     "message": "failed on setup with \"AssertionError: >>--sshd log ----------------------------------------------\n  Server listening on 127.0.0.1 port 60773.\n  WARNING: 'UsePAM no' is not supported in this build and may cause several problems.\n  main: SHA1 in signatures is disabled for RSA keys\n  Connection from 12",
+     "message": "failed on setup with \"AssertionError: >>--sshd log ----------------------------------------------\n  Server listening on 127.0.0.1 port 42575.\n  WARNING: 'UsePAM no' is not supported in this build and may cause several problems.\n  main: SHA1 in signatures is disabled for RSA keys\n  Connection from 12",
      "outcome": "error"
     },
     "test_51_sftp::test_51_14_dl_no_reuse": {
-     "message": "failed on setup with \"AssertionError: >>--sshd log ----------------------------------------------\n  Server listening on 127.0.0.1 port 60773.\n  WARNING: 'UsePAM no' is not supported in this build and may cause several problems.\n  main: SHA1 in signatures is disabled for RSA keys\n  Connection from 12",
+     "message": "failed on setup with \"AssertionError: >>--sshd log ----------------------------------------------\n  Server listening on 127.0.0.1 port 42575.\n  WARNING: 'UsePAM no' is not supported in this build and may cause several problems.\n  main: SHA1 in signatures is disabled for RSA keys\n  Connection from 12",
      "outcome": "error"
     },
     "test_51_sftp::test_51_20_ul_single": {
-     "message": "failed on setup with \"AssertionError: >>--sshd log ----------------------------------------------\n  Server listening on 127.0.0.1 port 60773.\n  WARNING: 'UsePAM no' is not supported in this build and may cause several problems.\n  main: SHA1 in signatures is disabled for RSA keys\n  Connection from 12",
+     "message": "failed on setup with \"AssertionError: >>--sshd log ----------------------------------------------\n  Server listening on 127.0.0.1 port 42575.\n  WARNING: 'UsePAM no' is not supported in this build and may cause several problems.\n  main: SHA1 in signatures is disabled for RSA keys\n  Connection from 12",
      "outcome": "error"
     },
     "test_51_sftp::test_51_21_ul_serial": {
-     "message": "failed on setup with \"AssertionError: >>--sshd log ----------------------------------------------\n  Server listening on 127.0.0.1 port 60773.\n  WARNING: 'UsePAM no' is not supported in this build and may cause several problems.\n  main: SHA1 in signatures is disabled for RSA keys\n  Connection from 12",
+     "message": "failed on setup with \"AssertionError: >>--sshd log ----------------------------------------------\n  Server listening on 127.0.0.1 port 42575.\n  WARNING: 'UsePAM no' is not supported in this build and may cause several problems.\n  main: SHA1 in signatures is disabled for RSA keys\n  Connection from 12",
      "outcome": "error"
     },
     "test_51_sftp::test_51_22_ul_parallel": {
-     "message": "failed on setup with \"AssertionError: >>--sshd log ----------------------------------------------\n  Server listening on 127.0.0.1 port 60773.\n  WARNING: 'UsePAM no' is not supported in this build and may cause several problems.\n  main: SHA1 in signatures is disabled for RSA keys\n  Connection from 12",
+     "message": "failed on setup with \"AssertionError: >>--sshd log ----------------------------------------------\n  Server listening on 127.0.0.1 port 42575.\n  WARNING: 'UsePAM no' is not supported in this build and may cause several problems.\n  main: SHA1 in signatures is disabled for RSA keys\n  Connection from 12",
      "outcome": "error"
     },
     "test_60_h3_proxy::test_60_01_connect_tunnel[h1_over_h3_proxytunnel]": {
@@ -4388,10 +4484,10 @@
     }
    },
    "counts": {
-    "error": 22,
-    "failed": 24,
-    "passed": 836,
-    "skipped": 126
+    "error": 23,
+    "failed": 26,
+    "passed": 853,
+    "skipped": 130
    },
    "exit-status": 1,
    "functions-without-cases": []
@@ -4429,11 +4525,6 @@
    },
    "1007": {
     "result": "ok"
-   },
-   "1008": {
-    "class": "out of scope",
-    "reason": "curl lacks NTLM support",
-    "result": "skipped"
    },
    "1009": {
     "result": "ok"
@@ -4476,11 +4567,6 @@
    },
    "1020": {
     "result": "ok"
-   },
-   "1021": {
-    "class": "out of scope",
-    "reason": "curl lacks NTLM support",
-    "result": "skipped"
    },
    "1022": {
     "result": "ok"
@@ -4728,11 +4814,6 @@
    "1096": {
     "result": "ok"
    },
-   "1097": {
-    "class": "out of scope",
-    "reason": "curl lacks NTLM support",
-    "result": "skipped"
-   },
    "1098": {
     "result": "ok"
    },
@@ -4744,11 +4825,6 @@
    },
    "110": {
     "result": "ok"
-   },
-   "1100": {
-    "class": "out of scope",
-    "reason": "curl lacks NTLM support",
-    "result": "skipped"
    },
    "1101": {
     "result": "ok"
@@ -5135,11 +5211,6 @@
    },
    "1214": {
     "result": "ok"
-   },
-   "1215": {
-    "class": "out of scope",
-    "reason": "curl lacks NTLM support",
-    "result": "skipped"
    },
    "1216": {
     "result": "ok"
@@ -5817,12 +5888,6 @@
    "1417": {
     "result": "ok"
    },
-   "1418": {
-    "result": "ok"
-   },
-   "1419": {
-    "result": "ok"
-   },
    "142": {
     "result": "ok"
    },
@@ -6100,11 +6165,6 @@
    "15": {
     "result": "ok"
    },
-   "150": {
-    "class": "out of scope",
-    "reason": "curl lacks NTLM support",
-    "result": "skipped"
-   },
    "1500": {
     "result": "ok"
    },
@@ -6269,11 +6329,6 @@
    "1549": {
     "result": "ok"
    },
-   "155": {
-    "class": "out of scope",
-    "reason": "curl lacks NTLM support",
-    "result": "skipped"
-   },
    "1550": {
     "result": "ok"
    },
@@ -6406,11 +6461,6 @@
    "1589": {
     "result": "ok"
    },
-   "159": {
-    "class": "out of scope",
-    "reason": "curl lacks NTLM support",
-    "result": "skipped"
-   },
    "1590": {
     "result": "ok"
    },
@@ -6447,11 +6497,6 @@
    "160": {
     "result": "ok"
    },
-   "1600": {
-    "class": "out of scope",
-    "reason": "curl lacks NTLM support",
-    "result": "skipped"
-   },
    "1601": {
     "result": "ok"
    },
@@ -6482,22 +6527,10 @@
    "161": {
     "result": "ok"
    },
-   "1610": {
-    "result": "ok"
-   },
-   "1611": {
-    "result": "ok"
-   },
-   "1612": {
-    "result": "ok"
-   },
    "1613": {
     "result": "ok"
    },
    "1614": {
-    "result": "ok"
-   },
-   "1615": {
     "result": "ok"
    },
    "1616": {
@@ -6511,11 +6544,6 @@
    },
    "1619": {
     "result": "ok"
-   },
-   "162": {
-    "class": "out of scope",
-    "reason": "curl lacks NTLM support",
-    "result": "skipped"
    },
    "1620": {
     "result": "ok"
@@ -6745,11 +6773,6 @@
    "1689": {
     "result": "ok"
    },
-   "169": {
-    "class": "out of scope",
-    "reason": "curl lacks NTLM support",
-    "result": "skipped"
-   },
    "1690": {
     "result": "ok"
    },
@@ -6762,13 +6785,26 @@
    "1693": {
     "result": "ok"
    },
-   "17": {
+   "1694": {
     "result": "ok"
    },
-   "170": {
-    "class": "out of scope",
-    "reason": "curl lacks NTLM support",
-    "result": "skipped"
+   "1695": {
+    "result": "ok"
+   },
+   "1696": {
+    "result": "ok"
+   },
+   "1697": {
+    "result": "ok"
+   },
+   "1698": {
+    "result": "ok"
+   },
+   "1699": {
+    "result": "ok"
+   },
+   "17": {
+    "result": "ok"
    },
    "1700": {
     "result": "ok"
@@ -6826,6 +6862,15 @@
    "1716": {
     "result": "ok"
    },
+   "1717": {
+    "result": "ok"
+   },
+   "1718": {
+    "result": "ok"
+   },
+   "1719": {
+    "result": "ok"
+   },
    "172": {
     "result": "ok"
    },
@@ -6877,11 +6922,6 @@
    "175": {
     "result": "ok"
    },
-   "176": {
-    "class": "out of scope",
-    "reason": "curl lacks NTLM support",
-    "result": "skipped"
-   },
    "177": {
     "result": "ok"
    },
@@ -6895,6 +6935,9 @@
     "result": "ok"
    },
    "1791": {
+    "result": "ok"
+   },
+   "1792": {
     "result": "ok"
    },
    "18": {
@@ -6915,6 +6958,9 @@
     "result": "ok"
    },
    "181": {
+    "result": "ok"
+   },
+   "1816": {
     "result": "ok"
    },
    "182": {
@@ -7046,6 +7092,9 @@
    "1922": {
     "result": "ok"
    },
+   "1923": {
+    "result": "ok"
+   },
    "193": {
     "result": "ok"
    },
@@ -7098,6 +7147,9 @@
     "result": "ok"
    },
    "1948": {
+    "result": "ok"
+   },
+   "1949": {
     "result": "ok"
    },
    "195": {
@@ -7280,44 +7332,14 @@
    "2024": {
     "result": "ok"
    },
-   "2025": {
-    "class": "out of scope",
-    "reason": "curl lacks NTLM support",
-    "result": "skipped"
-   },
    "2026": {
     "result": "ok"
    },
    "2027": {
     "result": "ok"
    },
-   "2028": {
-    "class": "out of scope",
-    "reason": "curl lacks NTLM support",
-    "result": "skipped"
-   },
-   "2029": {
-    "class": "out of scope",
-    "reason": "curl lacks NTLM support",
-    "result": "skipped"
-   },
    "203": {
     "result": "ok"
-   },
-   "2030": {
-    "class": "out of scope",
-    "reason": "curl lacks NTLM support",
-    "result": "skipped"
-   },
-   "2031": {
-    "class": "out of scope",
-    "reason": "curl lacks NTLM support",
-    "result": "skipped"
-   },
-   "2032": {
-    "class": "out of scope",
-    "reason": "curl lacks NTLM support",
-    "result": "skipped"
    },
    "2033": {
     "class": "feature missing from build",
@@ -7516,9 +7538,7 @@
     "result": "ok"
    },
    "209": {
-    "class": "out of scope",
-    "reason": "curl lacks NTLM support",
-    "result": "skipped"
+    "result": "ok"
    },
    "2090": {
     "result": "ok"
@@ -7625,15 +7645,19 @@
    "2120": {
     "result": "ok"
    },
-   "213": {
-    "class": "out of scope",
-    "reason": "curl lacks NTLM support",
-    "result": "skipped"
+   "2121": {
+    "result": "ok"
+   },
+   "2122": {
+    "result": "ok"
    },
    "214": {
     "result": "ok"
    },
    "215": {
+    "result": "ok"
+   },
+   "2155": {
     "result": "ok"
    },
    "216": {
@@ -7777,6 +7801,9 @@
    "2311": {
     "result": "ok"
    },
+   "2312": {
+    "result": "ok"
+   },
    "2318": {
     "result": "ok"
    },
@@ -7809,11 +7836,6 @@
    },
    "2380": {
     "result": "ok"
-   },
-   "239": {
-    "class": "out of scope",
-    "reason": "curl lacks NTLM support",
-    "result": "skipped"
    },
    "2397": {
     "result": "ok"
@@ -7883,11 +7905,6 @@
    },
    "2429": {
     "result": "ok"
-   },
-   "243": {
-    "class": "out of scope",
-    "reason": "curl lacks NTLM support",
-    "result": "skipped"
    },
    "244": {
     "result": "ok"
@@ -7994,6 +8011,9 @@
    "2606": {
     "result": "ok"
    },
+   "2607": {
+    "result": "ok"
+   },
    "261": {
     "result": "ok"
    },
@@ -8009,18 +8029,19 @@
    "264": {
     "result": "ok"
    },
-   "265": {
-    "class": "out of scope",
-    "reason": "curl lacks NTLM support",
+   "2640": {
+    "class": "feature missing from build",
+    "reason": "curl lacks rustls support",
     "result": "skipped"
+   },
+   "2641": {
+    "result": "ok"
+   },
+   "2642": {
+    "result": "ok"
    },
    "266": {
     "result": "ok"
-   },
-   "267": {
-    "class": "out of scope",
-    "reason": "curl lacks NTLM support",
-    "result": "skipped"
    },
    "268": {
     "result": "ok"
@@ -8112,6 +8133,9 @@
    "2723": {
     "result": "ok"
    },
+   "2724": {
+    "result": "ok"
+   },
    "273": {
     "result": "ok"
    },
@@ -8128,6 +8152,9 @@
     "result": "ok"
    },
    "278": {
+    "result": "ok"
+   },
+   "2785": {
     "result": "ok"
    },
    "279": {
@@ -8200,6 +8227,9 @@
     "result": "ok"
    },
    "295": {
+    "result": "ok"
+   },
+   "2952": {
     "result": "ok"
    },
    "296": {
@@ -8364,7 +8394,19 @@
    "3038": {
     "result": "ok"
    },
+   "3039": {
+    "result": "ok"
+   },
    "304": {
+    "result": "ok"
+   },
+   "3040": {
+    "result": "ok"
+   },
+   "3041": {
+    "result": "ok"
+   },
+   "3042": {
     "result": "ok"
    },
    "305": {
@@ -8432,10 +8474,16 @@
    "315": {
     "result": "ok"
    },
+   "3150": {
+    "result": "ok"
+   },
    "316": {
     "result": "ok"
    },
    "317": {
+    "result": "ok"
+   },
+   "3173": {
     "result": "ok"
    },
    "318": {
@@ -8559,12 +8607,6 @@
     "result": "ok"
    },
    "3234": {
-    "result": "ok"
-   },
-   "3235": {
-    "result": "ok"
-   },
-   "3236": {
     "result": "ok"
    },
    "3237": {
@@ -8694,6 +8736,9 @@
     "result": "ok"
    },
    "3306": {
+    "result": "ok"
+   },
+   "3307": {
     "result": "ok"
    },
    "331": {
@@ -8831,6 +8876,9 @@
    "3596": {
     "result": "ok"
    },
+   "3598": {
+    "result": "ok"
+   },
    "36": {
     "result": "ok"
    },
@@ -8844,6 +8892,9 @@
     "result": "ok"
    },
    "3612": {
+    "result": "ok"
+   },
+   "3613": {
     "class": "feature missing from build",
     "reason": "curl lacks libssh support",
     "result": "skipped"
@@ -8864,13 +8915,13 @@
    },
    "3632": {
     "failed-parts": [
-     "output (log/2/upload.3632)"
+     "output (log/8/upload.3632)"
     ],
     "result": "failed"
    },
    "3633": {
     "failed-parts": [
-     "output (log/2/upload.3633)"
+     "output (log/8/upload.3633)"
     ],
     "result": "failed"
    },
@@ -8931,6 +8982,21 @@
    "3704": {
     "result": "ok"
    },
+   "3705": {
+    "result": "ok"
+   },
+   "3706": {
+    "result": "ok"
+   },
+   "3707": {
+    "result": "ok"
+   },
+   "3708": {
+    "result": "ok"
+   },
+   "3709": {
+    "result": "ok"
+   },
    "371": {
     "result": "ok"
    },
@@ -8966,6 +9032,9 @@
    "381": {
     "result": "ok"
    },
+   "382": {
+    "result": "ok"
+   },
    "383": {
     "result": "ok"
    },
@@ -8991,6 +9060,9 @@
     "result": "ok"
    },
    "390": {
+    "result": "ok"
+   },
+   "3903": {
     "result": "ok"
    },
    "391": {
@@ -9149,6 +9221,18 @@
    "427": {
     "result": "ok"
    },
+   "4271": {
+    "result": "ok"
+   },
+   "4272": {
+    "result": "ok"
+   },
+   "4273": {
+    "result": "ok"
+   },
+   "4274": {
+    "result": "ok"
+   },
    "428": {
     "result": "ok"
    },
@@ -9277,12 +9361,18 @@
    "4644": {
     "result": "ok"
    },
+   "465": {
+    "result": "ok"
+   },
    "4656": {
     "class": "disabled",
     "reason": "configured as DISABLED",
     "result": "skipped"
    },
    "4657": {
+    "result": "ok"
+   },
+   "4658": {
     "result": "ok"
    },
    "467": {
@@ -9298,6 +9388,9 @@
     "result": "ok"
    },
    "470": {
+    "result": "ok"
+   },
+   "4702": {
     "result": "ok"
    },
    "471": {
@@ -9401,6 +9494,12 @@
     "result": "ok"
    },
    "499": {
+    "result": "ok"
+   },
+   "4997": {
+    "result": "ok"
+   },
+   "4998": {
     "result": "ok"
    },
    "5": {
@@ -9512,6 +9611,27 @@
     "result": "ok"
    },
    "5030": {
+    "result": "ok"
+   },
+   "5031": {
+    "result": "ok"
+   },
+   "5032": {
+    "result": "ok"
+   },
+   "5033": {
+    "result": "ok"
+   },
+   "5034": {
+    "result": "ok"
+   },
+   "5035": {
+    "result": "ok"
+   },
+   "5036": {
+    "result": "ok"
+   },
+   "5037": {
     "result": "ok"
    },
    "504": {
@@ -9657,16 +9777,6 @@
    "546": {
     "result": "ok"
    },
-   "547": {
-    "class": "out of scope",
-    "reason": "curl lacks NTLM support",
-    "result": "skipped"
-   },
-   "548": {
-    "class": "out of scope",
-    "reason": "curl lacks NTLM support",
-    "result": "skipped"
-   },
    "549": {
     "result": "ok"
    },
@@ -9687,11 +9797,6 @@
    },
    "554": {
     "result": "ok"
-   },
-   "555": {
-    "class": "out of scope",
-    "reason": "curl lacks NTLM support",
-    "result": "skipped"
    },
    "556": {
     "result": "ok"
@@ -9809,11 +9914,6 @@
    },
    "59": {
     "result": "ok"
-   },
-   "590": {
-    "class": "out of scope",
-    "reason": "curl lacks NTLM support",
-    "result": "skipped"
    },
    "591": {
     "result": "ok"
@@ -10213,11 +10313,6 @@
    "669": {
     "result": "ok"
    },
-   "67": {
-    "class": "out of scope",
-    "reason": "curl lacks NTLM support",
-    "result": "skipped"
-   },
    "670": {
     "result": "ok"
    },
@@ -10247,11 +10342,6 @@
    },
    "679": {
     "result": "ok"
-   },
-   "68": {
-    "class": "out of scope",
-    "reason": "curl lacks NTLM support",
-    "result": "skipped"
    },
    "680": {
     "result": "ok"
@@ -10283,11 +10373,6 @@
    "689": {
     "result": "ok"
    },
-   "69": {
-    "class": "out of scope",
-    "reason": "curl lacks NTLM support",
-    "result": "skipped"
-   },
    "690": {
     "result": "ok"
    },
@@ -10301,9 +10386,10 @@
     "result": "ok"
    },
    "694": {
-    "class": "out of scope",
-    "reason": "curl lacks NTLM support",
-    "result": "skipped"
+    "failed-parts": [
+     "exit"
+    ],
+    "result": "failed"
    },
    "695": {
     "result": "ok"
@@ -10523,11 +10609,6 @@
    "759": {
     "result": "ok"
    },
-   "76": {
-    "class": "out of scope",
-    "reason": "curl lacks NTLM support",
-    "result": "skipped"
-   },
    "760": {
     "result": "ok"
    },
@@ -10575,11 +10656,6 @@
    },
    "774": {
     "result": "ok"
-   },
-   "775": {
-    "class": "out of scope",
-    "reason": "curl lacks NTLM support",
-    "result": "skipped"
    },
    "777": {
     "result": "ok"
@@ -10692,11 +10768,6 @@
    "809": {
     "result": "ok"
    },
-   "81": {
-    "class": "out of scope",
-    "reason": "curl lacks NTLM support",
-    "result": "skipped"
-   },
    "810": {
     "result": "ok"
    },
@@ -10727,19 +10798,11 @@
    "819": {
     "result": "ok"
    },
-   "82": {
-    "result": "ok"
-   },
    "820": {
     "result": "ok"
    },
    "821": {
     "result": "ok"
-   },
-   "822": {
-    "class": "out of scope",
-    "reason": "curl lacks NTLM support",
-    "result": "skipped"
    },
    "823": {
     "result": "ok"
@@ -10753,11 +10816,6 @@
    "826": {
     "result": "ok"
    },
-   "827": {
-    "class": "out of scope",
-    "reason": "curl lacks NTLM support",
-    "result": "skipped"
-   },
    "828": {
     "result": "ok"
    },
@@ -10770,21 +10828,11 @@
    "830": {
     "result": "ok"
    },
-   "831": {
-    "class": "out of scope",
-    "reason": "curl lacks NTLM support",
-    "result": "skipped"
-   },
    "832": {
     "result": "ok"
    },
    "833": {
     "result": "ok"
-   },
-   "834": {
-    "class": "out of scope",
-    "reason": "curl lacks NTLM support",
-    "result": "skipped"
    },
    "835": {
     "result": "ok"
@@ -10896,11 +10944,6 @@
    "867": {
     "result": "ok"
    },
-   "868": {
-    "class": "out of scope",
-    "reason": "curl lacks NTLM support",
-    "result": "skipped"
-   },
    "869": {
     "result": "ok"
    },
@@ -10916,11 +10959,6 @@
    "872": {
     "result": "ok"
    },
-   "873": {
-    "class": "out of scope",
-    "reason": "curl lacks NTLM support",
-    "result": "skipped"
-   },
    "874": {
     "result": "ok"
    },
@@ -10930,11 +10968,6 @@
    "876": {
     "result": "ok"
    },
-   "877": {
-    "class": "out of scope",
-    "reason": "curl lacks NTLM support",
-    "result": "skipped"
-   },
    "878": {
     "result": "ok"
    },
@@ -10943,11 +10976,6 @@
    },
    "88": {
     "result": "ok"
-   },
-   "880": {
-    "class": "out of scope",
-    "reason": "curl lacks NTLM support",
-    "result": "skipped"
    },
    "881": {
     "result": "ok"
@@ -10977,11 +11005,6 @@
    },
    "889": {
     "result": "ok"
-   },
-   "89": {
-    "class": "out of scope",
-    "reason": "curl lacks NTLM support",
-    "result": "skipped"
    },
    "890": {
     "result": "ok"
@@ -11016,11 +11039,6 @@
    "9": {
     "result": "ok"
    },
-   "90": {
-    "class": "out of scope",
-    "reason": "curl lacks NTLM support",
-    "result": "skipped"
-   },
    "900": {
     "result": "ok"
    },
@@ -11052,11 +11070,6 @@
    },
    "909": {
     "result": "ok"
-   },
-   "91": {
-    "class": "out of scope",
-    "reason": "curl lacks NTLM support",
-    "result": "skipped"
    },
    "910": {
     "result": "ok"
@@ -11094,11 +11107,6 @@
    "920": {
     "result": "ok"
    },
-   "921": {
-    "class": "out of scope",
-    "reason": "curl lacks NTLM support",
-    "result": "skipped"
-   },
    "922": {
     "result": "ok"
    },
@@ -11135,21 +11143,11 @@
    "932": {
     "result": "ok"
    },
-   "933": {
-    "class": "out of scope",
-    "reason": "curl lacks NTLM support",
-    "result": "skipped"
-   },
    "934": {
     "result": "ok"
    },
    "935": {
     "result": "ok"
-   },
-   "936": {
-    "class": "out of scope",
-    "reason": "curl lacks NTLM support",
-    "result": "skipped"
    },
    "937": {
     "result": "ok"
@@ -11375,7 +11373,7 @@
   "runtests-exit-status": 1,
   "system": [
    "* curl 8.23.1-DEV (Linux) ",
-   "* libcurl/8.23.1-DEV BoringSSL zlib/1.3.1.zlib-ng brotli/1.2.0 zstd/1.5.7 c-ares/1.34.8 libidn2/2.3.8 libpsl/0.21.5 libssh2/1.11.1 nghttp2/1.68.0 ngtcp2/1.25.0 nghttp3/1.18.0 mit-krb5/1.22.2 OpenLDAP/2.6.15",
+   "* libcurl/8.23.1-DEV BoringSSL zlib/1.3.1.zlib-ng brotli/1.2.0 zstd/1.5.7 c-ares/1.34.8 libidn2/2.3.8 libpsl/0.21.5 libssh2/1.11.1 nghttp2/1.68.0 ngtcp2/1.26.0 nghttp3/1.18.0 mit-krb5/1.22.2 OpenLDAP/2.6.15",
    "* Protocols: dict file ftp ftps gopher gophers http https imap imaps ipfs ipns ldap ldaps mqtt mqtts pop3 pop3s rtsp scp sftp smtp smtps telnet tftp ws wss",
    "* Features: alt-svc AsynchDNS brotli Debug ECH GSS-API HSTS HTTP2 HTTP3 HTTPS-proxy HTTPSIG HTTPSRR IDN IPv6 Kerberos Largefile libz proxy-HTTP3 PSL SPNEGO SSL SSLS-EXPORT threadsafe UnixSockets zstd",
    "* Disabled: resolv-threaded, win32-ca-searchpath, win32-ca-search-safe, cert-status",
@@ -11386,7 +11384,7 @@
    "* Args: -a -n -j8",
    "* Jobs: 8",
    "* Env: nghttpx-h3 ",
-   "* Seed: 218786",
+   "* Seed: 252474",
    "* Servers: SSL HTTP-IPv6 HTTP-unix FTP-IPv6"
   ]
  },

@@ -1,9 +1,9 @@
 {
- "c-commit": "687a4fbdc2c0cfaf398bdf552de3b0818a3651bd",
+ "c-commit": "5bbe924545323639f1073131fc166355ee73bf18",
  "data": {
   "cmake-args": {
    "BUILD_TESTING": "ON",
-   "CMAKE_BUILD_RPATH": "/srv/vm/work/p1-tree/build/deps/rustls-ffi/lib",
+   "CMAKE_BUILD_RPATH": "/home/kov/Projects/curl/build/deps/rustls-ffi/lib",
    "CMAKE_BUILD_TYPE": "Debug",
    "CURL_BROTLI": "ON",
    "CURL_DISABLE_HTTPSIG": "ON",
@@ -17,10 +17,10 @@
    "DANTED": "/usr/bin/sockd",
    "ENABLE_ARES": "ON",
    "ENABLE_DEBUG": "ON",
-   "H2O": "/srv/vm/work/p1-tree/build/deps/h2o/bin/h2o",
-   "HTTPD_NGHTTPX": "/srv/vm/work/p1-tree/build/deps/ech/bin/nghttpx",
+   "H2O": "/home/kov/Projects/curl/build/deps/h2o/bin/h2o",
+   "HTTPD_NGHTTPX": "/home/kov/Projects/curl/build/deps/ech/bin/nghttpx",
    "SFTPD": "/usr/libexec/openssh/sftp-server",
-   "TEST_NGHTTPX": "/srv/vm/work/p1-tree/build/deps/ech/bin/nghttpx",
+   "TEST_NGHTTPX": "/home/kov/Projects/curl/build/deps/ech/bin/nghttpx",
    "USE_ECH": "ON",
    "USE_HTTPSRR": "ON",
    "USE_LIBIDN2": "ON",
@@ -31,14 +31,14 @@
   },
   "compiler": "/usr/bin/cc",
   "counts": {
-   "considered": 2203,
-   "failed": 1,
-   "ok": 2068,
-   "ran": 2069,
-   "skipped": 134
+   "considered": 2202,
+   "failed": 2,
+   "ok": 2011,
+   "ran": 2013,
+   "skipped": 189
   },
   "curl-version": [
-   "curl 8.23.1-DEV (Linux) libcurl/8.23.1-DEV rustls-ffi/0.15.5/rustls/0.23.46/aws-lc-rs zlib/1.3.1.zlib-ng brotli/1.2.0 zstd/1.5.7 c-ares/1.34.8 libidn2/2.3.8 libpsl/0.21.5 libssh2/1.11.1 nghttp2/1.68.0 mit-krb5/1.22.2 OpenLDAP/2.6.15",
+   "curl 8.23.1-DEV (Linux) libcurl/8.23.1-DEV rustls-ffi/0.15.7/rustls/0.23.46/aws-lc-rs zlib/1.3.1.zlib-ng brotli/1.2.0 zstd/1.5.7 c-ares/1.34.8 libidn2/2.3.8 libpsl/0.21.5 libssh2/1.11.1 nghttp2/1.68.0 mit-krb5/1.22.2 OpenLDAP/2.6.15",
    "Release-Date: [unreleased]",
    "Protocols: dict file ftp ftps gopher gophers http https imap imaps ipfs ipns ldap ldaps mqtt mqtts pop3 pop3s rtsp scp sftp smtp smtps telnet tftp ws wss",
    "Features: alt-svc AsynchDNS brotli Debug ECH GSS-API HSTS HTTP2 HTTPS-proxy HTTPSRR IDN IPv6 Kerberos Largefile libz PSL SPNEGO SSL SSLS-EXPORT threadsafe UnixSockets zstd"
@@ -215,8 +215,8 @@
    ]
   },
   "measured": {
-   "finished": "2026-11-12T00:46:08Z",
-   "started": "2026-11-12T00:42:57Z"
+   "finished": "2026-12-04T12:51:34Z",
+   "started": "2026-12-04T12:48:58Z"
   },
   "protocols": [
    "dict",
@@ -672,100 +672,100 @@
      "outcome": "skipped"
     },
     "test_02_download::test_02_33_max_host_conns[False-0-h2]": {
-     "message": null,
-     "outcome": "passed"
+     "message": "Rustls unreliable here",
+     "outcome": "skipped"
     },
     "test_02_download::test_02_33_max_host_conns[False-0-http/1.1]": {
-     "message": null,
-     "outcome": "passed"
+     "message": "Rustls unreliable here",
+     "outcome": "skipped"
     },
     "test_02_download::test_02_33_max_host_conns[False-1-h2]": {
-     "message": null,
-     "outcome": "passed"
+     "message": "Rustls unreliable here",
+     "outcome": "skipped"
     },
     "test_02_download::test_02_33_max_host_conns[False-1-http/1.1]": {
-     "message": null,
-     "outcome": "passed"
+     "message": "Rustls unreliable here",
+     "outcome": "skipped"
     },
     "test_02_download::test_02_33_max_host_conns[False-5-h2]": {
-     "message": null,
-     "outcome": "passed"
+     "message": "Rustls unreliable here",
+     "outcome": "skipped"
     },
     "test_02_download::test_02_33_max_host_conns[False-5-http/1.1]": {
-     "message": null,
-     "outcome": "passed"
+     "message": "Rustls unreliable here",
+     "outcome": "skipped"
     },
     "test_02_download::test_02_33_max_host_conns[True-0-h2]": {
-     "message": null,
-     "outcome": "passed"
+     "message": "Rustls unreliable here",
+     "outcome": "skipped"
     },
     "test_02_download::test_02_33_max_host_conns[True-0-http/1.1]": {
-     "message": null,
-     "outcome": "passed"
+     "message": "Rustls unreliable here",
+     "outcome": "skipped"
     },
     "test_02_download::test_02_33_max_host_conns[True-1-h2]": {
-     "message": null,
-     "outcome": "passed"
+     "message": "Rustls unreliable here",
+     "outcome": "skipped"
     },
     "test_02_download::test_02_33_max_host_conns[True-1-http/1.1]": {
-     "message": null,
-     "outcome": "passed"
+     "message": "Rustls unreliable here",
+     "outcome": "skipped"
     },
     "test_02_download::test_02_33_max_host_conns[True-5-h2]": {
-     "message": null,
-     "outcome": "passed"
+     "message": "Rustls unreliable here",
+     "outcome": "skipped"
     },
     "test_02_download::test_02_33_max_host_conns[True-5-http/1.1]": {
-     "message": null,
-     "outcome": "passed"
+     "message": "Rustls unreliable here",
+     "outcome": "skipped"
     },
     "test_02_download::test_02_34_max_total_conns[False-0-h2]": {
-     "message": null,
-     "outcome": "passed"
+     "message": "Rustls unreliable here",
+     "outcome": "skipped"
     },
     "test_02_download::test_02_34_max_total_conns[False-0-http/1.1]": {
-     "message": null,
-     "outcome": "passed"
+     "message": "Rustls unreliable here",
+     "outcome": "skipped"
     },
     "test_02_download::test_02_34_max_total_conns[False-1-h2]": {
-     "message": null,
-     "outcome": "passed"
+     "message": "Rustls unreliable here",
+     "outcome": "skipped"
     },
     "test_02_download::test_02_34_max_total_conns[False-1-http/1.1]": {
-     "message": null,
-     "outcome": "passed"
+     "message": "Rustls unreliable here",
+     "outcome": "skipped"
     },
     "test_02_download::test_02_34_max_total_conns[False-5-h2]": {
-     "message": null,
-     "outcome": "passed"
+     "message": "Rustls unreliable here",
+     "outcome": "skipped"
     },
     "test_02_download::test_02_34_max_total_conns[False-5-http/1.1]": {
-     "message": null,
-     "outcome": "passed"
+     "message": "Rustls unreliable here",
+     "outcome": "skipped"
     },
     "test_02_download::test_02_34_max_total_conns[True-0-h2]": {
-     "message": null,
-     "outcome": "passed"
+     "message": "Rustls unreliable here",
+     "outcome": "skipped"
     },
     "test_02_download::test_02_34_max_total_conns[True-0-http/1.1]": {
-     "message": null,
-     "outcome": "passed"
+     "message": "Rustls unreliable here",
+     "outcome": "skipped"
     },
     "test_02_download::test_02_34_max_total_conns[True-1-h2]": {
-     "message": null,
-     "outcome": "passed"
+     "message": "Rustls unreliable here",
+     "outcome": "skipped"
     },
     "test_02_download::test_02_34_max_total_conns[True-1-http/1.1]": {
-     "message": null,
-     "outcome": "passed"
+     "message": "Rustls unreliable here",
+     "outcome": "skipped"
     },
     "test_02_download::test_02_34_max_total_conns[True-5-h2]": {
-     "message": null,
-     "outcome": "passed"
+     "message": "Rustls unreliable here",
+     "outcome": "skipped"
     },
     "test_02_download::test_02_34_max_total_conns[True-5-http/1.1]": {
-     "message": null,
-     "outcome": "passed"
+     "message": "Rustls unreliable here",
+     "outcome": "skipped"
     },
     "test_02_download::test_02_35_pause_bomb[h2]": {
      "message": null,
@@ -826,6 +826,22 @@
     "test_02_download::test_02_37_pending_timeout": {
      "message": null,
      "outcome": "passed"
+    },
+    "test_02_download::test_02_38_trailers[0-h2]": {
+     "message": null,
+     "outcome": "passed"
+    },
+    "test_02_download::test_02_38_trailers[0-http/1.1]": {
+     "message": "httpd does not send the trailers on http/1.1",
+     "outcome": "skipped"
+    },
+    "test_02_download::test_02_38_trailers[100-h2]": {
+     "message": null,
+     "outcome": "passed"
+    },
+    "test_02_download::test_02_38_trailers[100-http/1.1]": {
+     "message": "httpd does not send the trailers on http/1.1",
+     "outcome": "skipped"
     },
     "test_03_goaway::test_03_01_h2_goaway": {
      "message": null,
@@ -908,6 +924,10 @@
      "outcome": "passed"
     },
     "test_05_errors::test_05_10_limits": {
+     "message": null,
+     "outcome": "passed"
+    },
+    "test_05_errors::test_05_11_pure_resp": {
      "message": null,
      "outcome": "passed"
     },
@@ -2799,6 +2819,14 @@
      "message": null,
      "outcome": "passed"
     },
+    "test_17_ssl_use::test_17_25_no_common_name_fallback[h2]": {
+     "message": null,
+     "outcome": "passed"
+    },
+    "test_17_ssl_use::test_17_25_no_common_name_fallback[http/1.1]": {
+     "message": null,
+     "outcome": "passed"
+    },
     "test_18_methods::test_18_01_delete[h2]": {
      "message": null,
      "outcome": "passed"
@@ -2928,6 +2956,22 @@
      "outcome": "passed"
     },
     "test_20_websockets::test_20_14_write_err": {
+     "message": null,
+     "outcome": "passed"
+    },
+    "test_20_websockets::test_20_15_dl_10mb": {
+     "message": null,
+     "outcome": "passed"
+    },
+    "test_20_websockets::test_20_16_meta_large_callback": {
+     "message": null,
+     "outcome": "passed"
+    },
+    "test_20_websockets::test_20_17_fail_upgrade": {
+     "message": null,
+     "outcome": "passed"
+    },
+    "test_20_websockets::test_20_18_late_http_answer": {
      "message": null,
      "outcome": "passed"
     },
@@ -3080,6 +3124,42 @@
      "outcome": "passed"
     },
     "test_22_httpsrr::test_22_06_httpsrr_proxy[DoH]": {
+     "message": null,
+     "outcome": "passed"
+    },
+    "test_22_httpsrr::test_22_07_httpsrr_cert_error[--http1.1-DNS]": {
+     "message": null,
+     "outcome": "passed"
+    },
+    "test_22_httpsrr::test_22_07_httpsrr_cert_error[--http1.1-DoH]": {
+     "message": null,
+     "outcome": "passed"
+    },
+    "test_22_httpsrr::test_22_07_httpsrr_cert_error[--http2-prior-knowledge-DNS]": {
+     "message": null,
+     "outcome": "passed"
+    },
+    "test_22_httpsrr::test_22_07_httpsrr_cert_error[--http2-prior-knowledge-DoH]": {
+     "message": null,
+     "outcome": "passed"
+    },
+    "test_22_httpsrr::test_22_08_httpsrr_tls_error[--http1.1-DNS]": {
+     "message": null,
+     "outcome": "passed"
+    },
+    "test_22_httpsrr::test_22_08_httpsrr_tls_error[--http1.1-DoH]": {
+     "message": null,
+     "outcome": "passed"
+    },
+    "test_22_httpsrr::test_22_08_httpsrr_tls_error[--http2-prior-knowledge-DNS]": {
+     "message": null,
+     "outcome": "passed"
+    },
+    "test_22_httpsrr::test_22_08_httpsrr_tls_error[--http2-prior-knowledge-DoH]": {
+     "message": null,
+     "outcome": "passed"
+    },
+    "test_22_httpsrr::test_22_09_httpsrr_h2_to_h1": {
      "message": null,
      "outcome": "passed"
     },
@@ -3627,6 +3707,10 @@
      "message": null,
      "outcome": "passed"
     },
+    "test_50_scp::test_50_23_ul_cut": {
+     "message": null,
+     "outcome": "passed"
+    },
     "test_51_sftp::test_51_01_insecure": {
      "message": null,
      "outcome": "passed"
@@ -3794,8 +3878,8 @@
    },
    "counts": {
     "failed": 2,
-    "passed": 714,
-    "skipped": 168
+    "passed": 709,
+    "skipped": 194
    },
    "exit-status": 1,
    "functions-without-cases": []
@@ -3814,10 +3898,14 @@
     "result": "ok"
    },
    "1001": {
-    "result": "ok"
+    "class": "feature missing from build",
+    "reason": "curl lacks md5 support",
+    "result": "skipped"
    },
    "1002": {
-    "result": "ok"
+    "class": "feature missing from build",
+    "reason": "curl lacks md5 support",
+    "result": "skipped"
    },
    "1003": {
     "result": "ok"
@@ -3833,11 +3921,6 @@
    },
    "1007": {
     "result": "ok"
-   },
-   "1008": {
-    "class": "out of scope",
-    "reason": "curl lacks NTLM support",
-    "result": "skipped"
    },
    "1009": {
     "result": "ok"
@@ -3881,11 +3964,6 @@
    "1020": {
     "result": "ok"
    },
-   "1021": {
-    "class": "out of scope",
-    "reason": "curl lacks NTLM support",
-    "result": "skipped"
-   },
    "1022": {
     "result": "ok"
    },
@@ -3914,7 +3992,9 @@
     "result": "ok"
    },
    "1030": {
-    "result": "ok"
+    "class": "feature missing from build",
+    "reason": "curl lacks md5 support",
+    "result": "skipped"
    },
    "1031": {
     "result": "ok"
@@ -4013,10 +4093,14 @@
     "result": "ok"
    },
    "1060": {
-    "result": "ok"
+    "class": "feature missing from build",
+    "reason": "curl lacks md5 support",
+    "result": "skipped"
    },
    "1061": {
-    "result": "ok"
+    "class": "feature missing from build",
+    "reason": "curl lacks md5 support",
+    "result": "skipped"
    },
    "1062": {
     "result": "ok"
@@ -4049,10 +4133,14 @@
     "result": "ok"
    },
    "1071": {
-    "result": "ok"
+    "class": "feature missing from build",
+    "reason": "curl lacks md5 support",
+    "result": "skipped"
    },
    "1072": {
-    "result": "ok"
+    "class": "feature missing from build",
+    "reason": "curl lacks md5 support",
+    "result": "skipped"
    },
    "1073": {
     "result": "ok"
@@ -4073,7 +4161,9 @@
     "result": "ok"
    },
    "1079": {
-    "result": "ok"
+    "class": "feature missing from build",
+    "reason": "curl lacks md5 support",
+    "result": "skipped"
    },
    "108": {
     "result": "ok"
@@ -4127,15 +4217,12 @@
     "result": "ok"
    },
    "1095": {
-    "result": "ok"
+    "class": "feature missing from build",
+    "reason": "curl lacks md5 support",
+    "result": "skipped"
    },
    "1096": {
     "result": "ok"
-   },
-   "1097": {
-    "class": "out of scope",
-    "reason": "curl lacks NTLM support",
-    "result": "skipped"
    },
    "1098": {
     "result": "ok"
@@ -4148,11 +4235,6 @@
    },
    "110": {
     "result": "ok"
-   },
-   "1100": {
-    "class": "out of scope",
-    "reason": "curl lacks NTLM support",
-    "result": "skipped"
    },
    "1101": {
     "result": "ok"
@@ -4540,11 +4622,6 @@
    "1214": {
     "result": "ok"
    },
-   "1215": {
-    "class": "out of scope",
-    "reason": "curl lacks NTLM support",
-    "result": "skipped"
-   },
    "1216": {
     "result": "ok"
    },
@@ -4588,7 +4665,9 @@
     "result": "ok"
    },
    "1229": {
-    "result": "ok"
+    "class": "feature missing from build",
+    "reason": "curl lacks md5 support",
+    "result": "skipped"
    },
    "123": {
     "result": "ok"
@@ -4771,13 +4850,19 @@
     "result": "ok"
    },
    "1284": {
-    "result": "ok"
+    "class": "feature missing from build",
+    "reason": "curl lacks md5 support",
+    "result": "skipped"
    },
    "1285": {
-    "result": "ok"
+    "class": "feature missing from build",
+    "reason": "curl lacks md5 support",
+    "result": "skipped"
    },
    "1286": {
-    "result": "ok"
+    "class": "feature missing from build",
+    "reason": "curl lacks md5 support",
+    "result": "skipped"
    },
    "1287": {
     "result": "ok"
@@ -5204,7 +5289,9 @@
     "result": "ok"
    },
    "1412": {
-    "result": "ok"
+    "class": "feature missing from build",
+    "reason": "curl lacks md5 support",
+    "result": "skipped"
    },
    "1413": {
     "result": "ok"
@@ -5219,12 +5306,6 @@
     "result": "ok"
    },
    "1417": {
-    "result": "ok"
-   },
-   "1418": {
-    "result": "ok"
-   },
-   "1419": {
     "result": "ok"
    },
    "142": {
@@ -5285,7 +5366,9 @@
     "result": "ok"
    },
    "1437": {
-    "result": "ok"
+    "class": "feature missing from build",
+    "reason": "curl lacks md5 support",
+    "result": "skipped"
    },
    "1438": {
     "result": "ok"
@@ -5498,11 +5581,6 @@
    "15": {
     "result": "ok"
    },
-   "150": {
-    "class": "out of scope",
-    "reason": "curl lacks NTLM support",
-    "result": "skipped"
-   },
    "1500": {
     "result": "ok"
    },
@@ -5602,7 +5680,9 @@
     "result": "ok"
    },
    "153": {
-    "result": "ok"
+    "class": "feature missing from build",
+    "reason": "curl lacks md5 support",
+    "result": "skipped"
    },
    "1530": {
     "result": "ok"
@@ -5635,7 +5715,9 @@
     "result": "ok"
    },
    "154": {
-    "result": "ok"
+    "class": "feature missing from build",
+    "reason": "curl lacks md5 support",
+    "result": "skipped"
    },
    "1540": {
     "result": "ok"
@@ -5666,11 +5748,6 @@
    },
    "1549": {
     "result": "ok"
-   },
-   "155": {
-    "class": "out of scope",
-    "reason": "curl lacks NTLM support",
-    "result": "skipped"
    },
    "1550": {
     "result": "ok"
@@ -5730,7 +5807,9 @@
     "result": "ok"
    },
    "1568": {
-    "result": "ok"
+    "class": "feature missing from build",
+    "reason": "curl lacks md5 support",
+    "result": "skipped"
    },
    "1569": {
     "result": "ok"
@@ -5800,14 +5879,13 @@
     "result": "skipped"
    },
    "1588": {
-    "result": "ok"
+    "class": "feature missing from build",
+    "reason": "curl lacks md5 support",
+    "result": "skipped"
    },
    "1589": {
-    "result": "ok"
-   },
-   "159": {
-    "class": "out of scope",
-    "reason": "curl lacks NTLM support",
+    "class": "feature missing from build",
+    "reason": "curl lacks md5 support",
     "result": "skipped"
    },
    "1590": {
@@ -5846,11 +5924,6 @@
    "160": {
     "result": "ok"
    },
-   "1600": {
-    "class": "out of scope",
-    "reason": "curl lacks NTLM support",
-    "result": "skipped"
-   },
    "1601": {
     "result": "ok"
    },
@@ -5881,22 +5954,10 @@
    "161": {
     "result": "ok"
    },
-   "1610": {
-    "result": "ok"
-   },
-   "1611": {
-    "result": "ok"
-   },
-   "1612": {
-    "result": "ok"
-   },
    "1613": {
     "result": "ok"
    },
    "1614": {
-    "result": "ok"
-   },
-   "1615": {
     "result": "ok"
    },
    "1616": {
@@ -5910,11 +5971,6 @@
    },
    "1619": {
     "result": "ok"
-   },
-   "162": {
-    "class": "out of scope",
-    "reason": "curl lacks NTLM support",
-    "result": "skipped"
    },
    "1620": {
     "result": "ok"
@@ -6004,7 +6060,9 @@
     "result": "ok"
    },
    "1647": {
-    "result": "ok"
+    "class": "feature missing from build",
+    "reason": "curl lacks md5 support",
+    "result": "skipped"
    },
    "1648": {
     "result": "ok"
@@ -6079,7 +6137,9 @@
     "result": "ok"
    },
    "167": {
-    "result": "ok"
+    "class": "feature missing from build",
+    "reason": "curl lacks md5 support",
+    "result": "skipped"
    },
    "1670": {
     "result": "ok"
@@ -6106,13 +6166,18 @@
     "result": "ok"
    },
    "1678": {
-    "result": "ok"
+    "failed-parts": [
+     "exit"
+    ],
+    "result": "failed"
    },
    "1679": {
     "result": "ok"
    },
    "168": {
-    "result": "ok"
+    "class": "feature missing from build",
+    "reason": "curl lacks md5 support",
+    "result": "skipped"
    },
    "1680": {
     "result": "ok"
@@ -6133,7 +6198,9 @@
     "result": "ok"
    },
    "1686": {
-    "result": "ok"
+    "class": "feature missing from build",
+    "reason": "curl lacks md5 support",
+    "result": "skipped"
    },
    "1687": {
     "result": "ok"
@@ -6143,11 +6210,6 @@
    },
    "1689": {
     "result": "ok"
-   },
-   "169": {
-    "class": "out of scope",
-    "reason": "curl lacks NTLM support",
-    "result": "skipped"
    },
    "1690": {
     "result": "ok"
@@ -6161,13 +6223,26 @@
    "1693": {
     "result": "ok"
    },
-   "17": {
+   "1694": {
     "result": "ok"
    },
-   "170": {
-    "class": "out of scope",
-    "reason": "curl lacks NTLM support",
-    "result": "skipped"
+   "1695": {
+    "result": "ok"
+   },
+   "1696": {
+    "result": "ok"
+   },
+   "1697": {
+    "result": "ok"
+   },
+   "1698": {
+    "result": "ok"
+   },
+   "1699": {
+    "result": "ok"
+   },
+   "17": {
+    "result": "ok"
    },
    "1700": {
     "result": "ok"
@@ -6225,6 +6300,15 @@
    "1716": {
     "result": "ok"
    },
+   "1717": {
+    "result": "ok"
+   },
+   "1718": {
+    "result": "ok"
+   },
+   "1719": {
+    "result": "ok"
+   },
    "172": {
     "result": "ok"
    },
@@ -6273,11 +6357,6 @@
    "175": {
     "result": "ok"
    },
-   "176": {
-    "class": "out of scope",
-    "reason": "curl lacks NTLM support",
-    "result": "skipped"
-   },
    "177": {
     "result": "ok"
    },
@@ -6291,6 +6370,9 @@
     "result": "ok"
    },
    "1791": {
+    "result": "ok"
+   },
+   "1792": {
     "result": "ok"
    },
    "18": {
@@ -6311,6 +6393,9 @@
     "result": "ok"
    },
    "181": {
+    "result": "ok"
+   },
+   "1816": {
     "result": "ok"
    },
    "182": {
@@ -6442,26 +6527,41 @@
    "1922": {
     "result": "ok"
    },
+   "1923": {
+    "result": "ok"
+   },
    "193": {
     "result": "ok"
    },
    "1933": {
-    "result": "ok"
+    "class": "feature missing from build",
+    "reason": "curl lacks sha256 support",
+    "result": "skipped"
    },
    "1934": {
-    "result": "ok"
+    "class": "feature missing from build",
+    "reason": "curl lacks sha256 support",
+    "result": "skipped"
    },
    "1935": {
-    "result": "ok"
+    "class": "feature missing from build",
+    "reason": "curl lacks sha256 support",
+    "result": "skipped"
    },
    "1936": {
-    "result": "ok"
+    "class": "feature missing from build",
+    "reason": "curl lacks sha256 support",
+    "result": "skipped"
    },
    "1937": {
-    "result": "ok"
+    "class": "feature missing from build",
+    "reason": "curl lacks sha256 support",
+    "result": "skipped"
    },
    "1938": {
-    "result": "ok"
+    "class": "feature missing from build",
+    "reason": "curl lacks sha256 support",
+    "result": "skipped"
    },
    "1939": {
     "result": "ok"
@@ -6496,23 +6596,36 @@
    "1948": {
     "result": "ok"
    },
+   "1949": {
+    "result": "ok"
+   },
    "195": {
     "result": "ok"
    },
    "1955": {
-    "result": "ok"
+    "class": "feature missing from build",
+    "reason": "curl lacks sha256 support",
+    "result": "skipped"
    },
    "1956": {
-    "result": "ok"
+    "class": "feature missing from build",
+    "reason": "curl lacks sha256 support",
+    "result": "skipped"
    },
    "1957": {
-    "result": "ok"
+    "class": "feature missing from build",
+    "reason": "curl lacks sha256 support",
+    "result": "skipped"
    },
    "1958": {
-    "result": "ok"
+    "class": "feature missing from build",
+    "reason": "curl lacks sha256 support",
+    "result": "skipped"
    },
    "1959": {
-    "result": "ok"
+    "class": "feature missing from build",
+    "reason": "curl lacks sha256 support",
+    "result": "skipped"
    },
    "196": {
     "result": "ok"
@@ -6524,13 +6637,17 @@
     "result": "ok"
    },
    "1964": {
-    "result": "ok"
+    "class": "feature missing from build",
+    "reason": "curl lacks sha256 support",
+    "result": "skipped"
    },
    "1965": {
     "result": "ok"
    },
    "1966": {
-    "result": "ok"
+    "class": "feature missing from build",
+    "reason": "curl lacks md5 support",
+    "result": "skipped"
    },
    "1967": {
     "result": "ok"
@@ -6539,31 +6656,47 @@
     "result": "ok"
    },
    "1970": {
-    "result": "ok"
+    "class": "feature missing from build",
+    "reason": "curl lacks sha256 support",
+    "result": "skipped"
    },
    "1971": {
-    "result": "ok"
+    "class": "feature missing from build",
+    "reason": "curl lacks sha256 support",
+    "result": "skipped"
    },
    "1972": {
-    "result": "ok"
+    "class": "feature missing from build",
+    "reason": "curl lacks sha256 support",
+    "result": "skipped"
    },
    "1973": {
-    "result": "ok"
+    "class": "feature missing from build",
+    "reason": "curl lacks sha256 support",
+    "result": "skipped"
    },
    "1974": {
-    "result": "ok"
+    "class": "feature missing from build",
+    "reason": "curl lacks sha256 support",
+    "result": "skipped"
    },
    "1975": {
-    "result": "ok"
+    "class": "feature missing from build",
+    "reason": "curl lacks sha256 support",
+    "result": "skipped"
    },
    "1976": {
-    "result": "ok"
+    "class": "feature missing from build",
+    "reason": "curl lacks sha256 support",
+    "result": "skipped"
    },
    "1977": {
     "result": "ok"
    },
    "1978": {
-    "result": "ok"
+    "class": "feature missing from build",
+    "reason": "curl lacks sha256 support",
+    "result": "skipped"
    },
    "1979": {
     "result": "ok"
@@ -6587,7 +6720,9 @@
     "result": "ok"
    },
    "1985": {
-    "result": "ok"
+    "class": "feature missing from build",
+    "reason": "curl lacks md5 support",
+    "result": "skipped"
    },
    "1989": {
     "result": "ok"
@@ -6668,46 +6803,22 @@
     "result": "ok"
    },
    "2024": {
-    "result": "ok"
-   },
-   "2025": {
-    "class": "out of scope",
-    "reason": "curl lacks NTLM support",
+    "class": "feature missing from build",
+    "reason": "curl lacks md5 support",
     "result": "skipped"
    },
    "2026": {
-    "result": "ok"
-   },
-   "2027": {
-    "result": "ok"
-   },
-   "2028": {
-    "class": "out of scope",
-    "reason": "curl lacks NTLM support",
+    "class": "feature missing from build",
+    "reason": "curl lacks md5 support",
     "result": "skipped"
    },
-   "2029": {
-    "class": "out of scope",
-    "reason": "curl lacks NTLM support",
+   "2027": {
+    "class": "feature missing from build",
+    "reason": "curl lacks md5 support",
     "result": "skipped"
    },
    "203": {
     "result": "ok"
-   },
-   "2030": {
-    "class": "out of scope",
-    "reason": "curl lacks NTLM support",
-    "result": "skipped"
-   },
-   "2031": {
-    "class": "out of scope",
-    "reason": "curl lacks NTLM support",
-    "result": "skipped"
-   },
-   "2032": {
-    "class": "out of scope",
-    "reason": "curl lacks NTLM support",
-    "result": "skipped"
    },
    "2033": {
     "class": "feature missing from build",
@@ -6809,43 +6920,69 @@
     "result": "ok"
    },
    "2058": {
-    "result": "ok"
+    "class": "feature missing from build",
+    "reason": "curl lacks sha256 support",
+    "result": "skipped"
    },
    "2059": {
-    "result": "ok"
+    "class": "feature missing from build",
+    "reason": "curl lacks sha256 support",
+    "result": "skipped"
    },
    "206": {
-    "result": "ok"
+    "class": "feature missing from build",
+    "reason": "curl lacks md5 support",
+    "result": "skipped"
    },
    "2060": {
-    "result": "ok"
+    "class": "feature missing from build",
+    "reason": "curl lacks sha512-256 support",
+    "result": "skipped"
    },
    "2061": {
-    "result": "ok"
+    "class": "feature missing from build",
+    "reason": "curl lacks sha256 support",
+    "result": "skipped"
    },
    "2062": {
-    "result": "ok"
+    "class": "feature missing from build",
+    "reason": "curl lacks sha512-256 support",
+    "result": "skipped"
    },
    "2063": {
-    "result": "ok"
+    "class": "feature missing from build",
+    "reason": "curl lacks sha256 support",
+    "result": "skipped"
    },
    "2064": {
-    "result": "ok"
+    "class": "feature missing from build",
+    "reason": "curl lacks sha256 support",
+    "result": "skipped"
    },
    "2065": {
-    "result": "ok"
+    "class": "feature missing from build",
+    "reason": "curl lacks sha512-256 support",
+    "result": "skipped"
    },
    "2066": {
-    "result": "ok"
+    "class": "feature missing from build",
+    "reason": "curl lacks sha256 support",
+    "result": "skipped"
    },
    "2067": {
-    "result": "ok"
+    "class": "feature missing from build",
+    "reason": "curl lacks sha256 support",
+    "result": "skipped"
    },
    "2068": {
-    "result": "ok"
+    "class": "feature missing from build",
+    "reason": "curl lacks sha512-256 support",
+    "result": "skipped"
    },
    "2069": {
-    "result": "ok"
+    "class": "feature missing from build",
+    "reason": "curl lacks sha256 support",
+    "result": "skipped"
    },
    "207": {
     "result": "ok"
@@ -6871,7 +7008,9 @@
     "result": "ok"
    },
    "2076": {
-    "result": "ok"
+    "class": "feature missing from build",
+    "reason": "curl lacks md5 support",
+    "result": "skipped"
    },
    "2077": {
     "result": "ok"
@@ -6920,15 +7059,15 @@
     "result": "ok"
    },
    "209": {
-    "class": "out of scope",
-    "reason": "curl lacks NTLM support",
-    "result": "skipped"
+    "result": "ok"
    },
    "2090": {
     "result": "ok"
    },
    "2091": {
-    "result": "ok"
+    "class": "feature missing from build",
+    "reason": "curl lacks md5 support",
+    "result": "skipped"
    },
    "2092": {
     "result": "ok"
@@ -6940,7 +7079,9 @@
     "result": "ok"
    },
    "2095": {
-    "result": "ok"
+    "class": "feature missing from build",
+    "reason": "curl lacks sha256 support",
+    "result": "skipped"
    },
    "2096": {
     "result": "ok"
@@ -7029,20 +7170,21 @@
     "result": "ok"
    },
    "2120": {
-    "failed-parts": [
-     "stderr"
-    ],
-    "result": "failed"
+    "result": "ok"
    },
-   "213": {
-    "class": "out of scope",
-    "reason": "curl lacks NTLM support",
-    "result": "skipped"
+   "2121": {
+    "result": "ok"
+   },
+   "2122": {
+    "result": "ok"
    },
    "214": {
     "result": "ok"
    },
    "215": {
+    "result": "ok"
+   },
+   "2155": {
     "result": "ok"
    },
    "216": {
@@ -7186,6 +7328,9 @@
    "2311": {
     "result": "ok"
    },
+   "2312": {
+    "result": "ok"
+   },
    "2318": {
     "result": "ok"
    },
@@ -7218,11 +7363,6 @@
    },
    "2380": {
     "result": "ok"
-   },
-   "239": {
-    "class": "out of scope",
-    "reason": "curl lacks NTLM support",
-    "result": "skipped"
    },
    "2397": {
     "result": "ok"
@@ -7285,7 +7425,9 @@
     "result": "ok"
    },
    "2418": {
-    "result": "ok"
+    "class": "feature missing from build",
+    "reason": "curl lacks sha256 support",
+    "result": "skipped"
    },
    "242": {
     "result": "ok"
@@ -7293,22 +7435,21 @@
    "2429": {
     "result": "ok"
    },
-   "243": {
-    "class": "out of scope",
-    "reason": "curl lacks NTLM support",
-    "result": "skipped"
-   },
    "244": {
     "result": "ok"
    },
    "245": {
-    "result": "ok"
+    "class": "feature missing from build",
+    "reason": "curl lacks md5 support",
+    "result": "skipped"
    },
    "2453": {
     "result": "ok"
    },
    "246": {
-    "result": "ok"
+    "class": "feature missing from build",
+    "reason": "curl lacks md5 support",
+    "result": "skipped"
    },
    "247": {
     "result": "ok"
@@ -7376,13 +7517,17 @@
     "result": "ok"
    },
    "258": {
-    "result": "ok"
+    "class": "feature missing from build",
+    "reason": "curl lacks md5 support",
+    "result": "skipped"
    },
    "2582": {
     "result": "ok"
    },
    "259": {
-    "result": "ok"
+    "class": "feature missing from build",
+    "reason": "curl lacks md5 support",
+    "result": "skipped"
    },
    "26": {
     "result": "ok"
@@ -7411,6 +7556,9 @@
    "2606": {
     "result": "ok"
    },
+   "2607": {
+    "result": "ok"
+   },
    "261": {
     "result": "ok"
    },
@@ -7426,18 +7574,19 @@
    "264": {
     "result": "ok"
    },
-   "265": {
-    "class": "out of scope",
-    "reason": "curl lacks NTLM support",
+   "2640": {
+    "result": "ok"
+   },
+   "2641": {
+    "class": "feature missing from build",
+    "reason": "curl lacks OpenSSL support",
     "result": "skipped"
+   },
+   "2642": {
+    "result": "ok"
    },
    "266": {
     "result": "ok"
-   },
-   "267": {
-    "class": "out of scope",
-    "reason": "curl lacks NTLM support",
-    "result": "skipped"
    },
    "268": {
     "result": "ok"
@@ -7529,8 +7678,13 @@
    "2723": {
     "result": "ok"
    },
-   "273": {
+   "2724": {
     "result": "ok"
+   },
+   "273": {
+    "class": "feature missing from build",
+    "reason": "curl lacks md5 support",
+    "result": "skipped"
    },
    "274": {
     "result": "ok"
@@ -7545,6 +7699,9 @@
     "result": "ok"
    },
    "278": {
+    "result": "ok"
+   },
+   "2785": {
     "result": "ok"
    },
    "279": {
@@ -7566,7 +7723,9 @@
     "result": "ok"
    },
    "2824": {
-    "result": "ok"
+    "class": "feature missing from build",
+    "reason": "curl lacks md5 support",
+    "result": "skipped"
    },
    "283": {
     "result": "ok"
@@ -7619,11 +7778,16 @@
    "295": {
     "result": "ok"
    },
+   "2952": {
+    "result": "ok"
+   },
    "296": {
     "result": "ok"
    },
    "2967": {
-    "result": "ok"
+    "class": "feature missing from build",
+    "reason": "curl lacks md5 support",
+    "result": "skipped"
    },
    "297": {
     "result": "ok"
@@ -7775,7 +7939,19 @@
    "3038": {
     "result": "ok"
    },
+   "3039": {
+    "result": "ok"
+   },
    "304": {
+    "result": "ok"
+   },
+   "3040": {
+    "result": "ok"
+   },
+   "3041": {
+    "result": "ok"
+   },
+   "3042": {
     "result": "ok"
    },
    "305": {
@@ -7845,10 +8021,16 @@
    "315": {
     "result": "ok"
    },
+   "3150": {
+    "result": "ok"
+   },
    "316": {
     "result": "ok"
    },
    "317": {
+    "result": "ok"
+   },
+   "3173": {
     "result": "ok"
    },
    "318": {
@@ -7935,10 +8117,14 @@
     "result": "ok"
    },
    "3221": {
-    "result": "ok"
+    "class": "feature missing from build",
+    "reason": "curl lacks md5 support",
+    "result": "skipped"
    },
    "3222": {
-    "result": "ok"
+    "class": "feature missing from build",
+    "reason": "curl lacks sha256 support",
+    "result": "skipped"
    },
    "3223": {
     "result": "ok"
@@ -7974,12 +8160,6 @@
     "result": "ok"
    },
    "3234": {
-    "result": "ok"
-   },
-   "3235": {
-    "result": "ok"
-   },
-   "3236": {
     "result": "ok"
    },
    "3237": {
@@ -8115,6 +8295,9 @@
    "3306": {
     "result": "ok"
    },
+   "3307": {
+    "result": "ok"
+   },
    "331": {
     "result": "ok"
    },
@@ -8149,7 +8332,9 @@
     "result": "ok"
    },
    "335": {
-    "result": "ok"
+    "class": "feature missing from build",
+    "reason": "curl lacks md5 support",
+    "result": "skipped"
    },
    "336": {
     "result": "ok"
@@ -8247,6 +8432,9 @@
    "3596": {
     "result": "ok"
    },
+   "3598": {
+    "result": "ok"
+   },
    "36": {
     "result": "ok"
    },
@@ -8260,6 +8448,9 @@
     "result": "ok"
    },
    "3612": {
+    "result": "ok"
+   },
+   "3613": {
     "class": "feature missing from build",
     "reason": "curl lacks libssh support",
     "result": "skipped"
@@ -8341,6 +8532,24 @@
    "3704": {
     "result": "ok"
    },
+   "3705": {
+    "result": "ok"
+   },
+   "3706": {
+    "failed-parts": [
+     "stderr"
+    ],
+    "result": "failed"
+   },
+   "3707": {
+    "result": "ok"
+   },
+   "3708": {
+    "result": "ok"
+   },
+   "3709": {
+    "result": "ok"
+   },
    "371": {
     "result": "ok"
    },
@@ -8376,6 +8585,9 @@
    "381": {
     "result": "ok"
    },
+   "382": {
+    "result": "ok"
+   },
    "383": {
     "result": "ok"
    },
@@ -8392,7 +8604,9 @@
     "result": "ok"
    },
    "388": {
-    "result": "ok"
+    "class": "feature missing from build",
+    "reason": "curl lacks md5 support",
+    "result": "skipped"
    },
    "389": {
     "result": "ok"
@@ -8401,6 +8615,9 @@
     "result": "ok"
    },
    "390": {
+    "result": "ok"
+   },
+   "3903": {
     "result": "ok"
    },
    "391": {
@@ -8550,6 +8767,18 @@
    "427": {
     "result": "ok"
    },
+   "4271": {
+    "result": "ok"
+   },
+   "4272": {
+    "result": "ok"
+   },
+   "4273": {
+    "result": "ok"
+   },
+   "4274": {
+    "result": "ok"
+   },
    "428": {
     "result": "ok"
    },
@@ -8587,7 +8816,9 @@
     "result": "ok"
    },
    "439": {
-    "result": "ok"
+    "class": "feature missing from build",
+    "reason": "curl lacks sha256 support",
+    "result": "skipped"
    },
    "44": {
     "result": "ok"
@@ -8678,12 +8909,18 @@
    "4644": {
     "result": "ok"
    },
+   "465": {
+    "result": "ok"
+   },
    "4656": {
     "class": "disabled",
     "reason": "configured as DISABLED",
     "result": "skipped"
    },
    "4657": {
+    "result": "ok"
+   },
+   "4658": {
     "result": "ok"
    },
    "467": {
@@ -8699,6 +8936,9 @@
     "result": "ok"
    },
    "470": {
+    "result": "ok"
+   },
+   "4702": {
     "result": "ok"
    },
    "471": {
@@ -8802,6 +9042,12 @@
     "result": "ok"
    },
    "499": {
+    "result": "ok"
+   },
+   "4997": {
+    "result": "ok"
+   },
+   "4998": {
     "result": "ok"
    },
    "5": {
@@ -8950,10 +9196,14 @@
     "result": "skipped"
    },
    "5026": {
-    "result": "ok"
+    "class": "feature missing from build",
+    "reason": "curl lacks sha256 support",
+    "result": "skipped"
    },
    "5027": {
-    "result": "ok"
+    "class": "feature missing from build",
+    "reason": "curl lacks sha256 support",
+    "result": "skipped"
    },
    "5028": {
     "result": "ok"
@@ -8965,6 +9215,27 @@
     "result": "ok"
    },
    "5030": {
+    "result": "ok"
+   },
+   "5031": {
+    "result": "ok"
+   },
+   "5032": {
+    "result": "ok"
+   },
+   "5033": {
+    "result": "ok"
+   },
+   "5034": {
+    "result": "ok"
+   },
+   "5035": {
+    "result": "ok"
+   },
+   "5036": {
+    "result": "ok"
+   },
+   "5037": {
     "result": "ok"
    },
    "504": {
@@ -9090,7 +9361,9 @@
     "result": "ok"
    },
    "540": {
-    "result": "ok"
+    "class": "feature missing from build",
+    "reason": "curl lacks md5 support",
+    "result": "skipped"
    },
    "541": {
     "result": "ok"
@@ -9110,16 +9383,6 @@
    "546": {
     "result": "ok"
    },
-   "547": {
-    "class": "out of scope",
-    "reason": "curl lacks NTLM support",
-    "result": "skipped"
-   },
-   "548": {
-    "class": "out of scope",
-    "reason": "curl lacks NTLM support",
-    "result": "skipped"
-   },
    "549": {
     "result": "ok"
    },
@@ -9130,21 +9393,20 @@
     "result": "ok"
    },
    "551": {
-    "result": "ok"
+    "class": "feature missing from build",
+    "reason": "curl lacks md5 support",
+    "result": "skipped"
    },
    "552": {
-    "result": "ok"
+    "class": "feature missing from build",
+    "reason": "curl lacks md5 support",
+    "result": "skipped"
    },
    "553": {
     "result": "ok"
    },
    "554": {
     "result": "ok"
-   },
-   "555": {
-    "class": "out of scope",
-    "reason": "curl lacks NTLM support",
-    "result": "skipped"
    },
    "556": {
     "result": "ok"
@@ -9177,7 +9439,9 @@
     "result": "ok"
    },
    "565": {
-    "result": "ok"
+    "class": "feature missing from build",
+    "reason": "curl lacks md5 support",
+    "result": "skipped"
    },
    "566": {
     "result": "ok"
@@ -9222,7 +9486,9 @@
     "result": "ok"
    },
    "579": {
-    "result": "ok"
+    "class": "feature missing from build",
+    "reason": "curl lacks md5 support",
+    "result": "skipped"
    },
    "58": {
     "result": "ok"
@@ -9259,11 +9525,6 @@
    },
    "59": {
     "result": "ok"
-   },
-   "590": {
-    "class": "out of scope",
-    "reason": "curl lacks NTLM support",
-    "result": "skipped"
    },
    "591": {
     "result": "ok"
@@ -9430,7 +9691,9 @@
     "result": "ok"
    },
    "64": {
-    "result": "ok"
+    "class": "feature missing from build",
+    "reason": "curl lacks md5 support",
+    "result": "skipped"
    },
    "640": {
     "result": "ok"
@@ -9463,7 +9726,9 @@
     "result": "ok"
    },
    "65": {
-    "result": "ok"
+    "class": "feature missing from build",
+    "reason": "curl lacks md5 support",
+    "result": "skipped"
    },
    "650": {
     "result": "ok"
@@ -9528,11 +9793,6 @@
    "669": {
     "result": "ok"
    },
-   "67": {
-    "class": "out of scope",
-    "reason": "curl lacks NTLM support",
-    "result": "skipped"
-   },
    "670": {
     "result": "ok"
    },
@@ -9558,15 +9818,12 @@
     "result": "ok"
    },
    "678": {
-    "result": "ok"
+    "class": "feature missing from build",
+    "reason": "curl lacks sha256 support",
+    "result": "skipped"
    },
    "679": {
     "result": "ok"
-   },
-   "68": {
-    "class": "out of scope",
-    "reason": "curl lacks NTLM support",
-    "result": "skipped"
    },
    "680": {
     "result": "ok"
@@ -9598,11 +9855,6 @@
    "689": {
     "result": "ok"
    },
-   "69": {
-    "class": "out of scope",
-    "reason": "curl lacks NTLM support",
-    "result": "skipped"
-   },
    "690": {
     "result": "ok"
    },
@@ -9616,9 +9868,7 @@
     "result": "ok"
    },
    "694": {
-    "class": "out of scope",
-    "reason": "curl lacks NTLM support",
-    "result": "skipped"
+    "result": "ok"
    },
    "695": {
     "result": "ok"
@@ -9707,7 +9957,9 @@
     "result": "ok"
    },
    "72": {
-    "result": "ok"
+    "class": "feature missing from build",
+    "reason": "curl lacks md5 support",
+    "result": "skipped"
    },
    "720": {
     "result": "ok"
@@ -9838,11 +10090,6 @@
    "759": {
     "result": "ok"
    },
-   "76": {
-    "class": "out of scope",
-    "reason": "curl lacks NTLM support",
-    "result": "skipped"
-   },
    "760": {
     "result": "ok"
    },
@@ -9890,11 +10137,6 @@
    },
    "774": {
     "result": "ok"
-   },
-   "775": {
-    "class": "out of scope",
-    "reason": "curl lacks NTLM support",
-    "result": "skipped"
    },
    "777": {
     "result": "ok"
@@ -10007,11 +10249,6 @@
    "809": {
     "result": "ok"
    },
-   "81": {
-    "class": "out of scope",
-    "reason": "curl lacks NTLM support",
-    "result": "skipped"
-   },
    "810": {
     "result": "ok"
    },
@@ -10042,22 +10279,18 @@
    "819": {
     "result": "ok"
    },
-   "82": {
-    "result": "ok"
-   },
    "820": {
     "result": "ok"
    },
    "821": {
-    "result": "ok"
-   },
-   "822": {
-    "class": "out of scope",
-    "reason": "curl lacks NTLM support",
+    "class": "feature missing from build",
+    "reason": "curl lacks md5 support",
     "result": "skipped"
    },
    "823": {
-    "result": "ok"
+    "class": "feature missing from build",
+    "reason": "curl lacks md5 support",
+    "result": "skipped"
    },
    "824": {
     "result": "ok"
@@ -10067,11 +10300,6 @@
    },
    "826": {
     "result": "ok"
-   },
-   "827": {
-    "class": "out of scope",
-    "reason": "curl lacks NTLM support",
-    "result": "skipped"
    },
    "828": {
     "result": "ok"
@@ -10085,24 +10313,18 @@
    "830": {
     "result": "ok"
    },
-   "831": {
-    "class": "out of scope",
-    "reason": "curl lacks NTLM support",
-    "result": "skipped"
-   },
    "832": {
-    "result": "ok"
+    "class": "feature missing from build",
+    "reason": "curl lacks md5 support",
+    "result": "skipped"
    },
    "833": {
     "result": "ok"
    },
-   "834": {
-    "class": "out of scope",
-    "reason": "curl lacks NTLM support",
-    "result": "skipped"
-   },
    "835": {
-    "result": "ok"
+    "class": "feature missing from build",
+    "reason": "curl lacks md5 support",
+    "result": "skipped"
    },
    "836": {
     "class": "disabled",
@@ -10200,7 +10422,9 @@
     "result": "ok"
    },
    "864": {
-    "result": "ok"
+    "class": "feature missing from build",
+    "reason": "curl lacks md5 support",
+    "result": "skipped"
    },
    "865": {
     "result": "ok"
@@ -10209,15 +10433,14 @@
     "result": "ok"
    },
    "867": {
-    "result": "ok"
-   },
-   "868": {
-    "class": "out of scope",
-    "reason": "curl lacks NTLM support",
+    "class": "feature missing from build",
+    "reason": "curl lacks md5 support",
     "result": "skipped"
    },
    "869": {
-    "result": "ok"
+    "class": "feature missing from build",
+    "reason": "curl lacks md5 support",
+    "result": "skipped"
    },
    "87": {
     "result": "ok"
@@ -10231,11 +10454,6 @@
    "872": {
     "result": "ok"
    },
-   "873": {
-    "class": "out of scope",
-    "reason": "curl lacks NTLM support",
-    "result": "skipped"
-   },
    "874": {
     "result": "ok"
    },
@@ -10245,27 +10463,23 @@
    "876": {
     "result": "ok"
    },
-   "877": {
-    "class": "out of scope",
-    "reason": "curl lacks NTLM support",
-    "result": "skipped"
-   },
    "878": {
-    "result": "ok"
+    "class": "feature missing from build",
+    "reason": "curl lacks md5 support",
+    "result": "skipped"
    },
    "879": {
     "result": "ok"
    },
    "88": {
-    "result": "ok"
-   },
-   "880": {
-    "class": "out of scope",
-    "reason": "curl lacks NTLM support",
+    "class": "feature missing from build",
+    "reason": "curl lacks md5 support",
     "result": "skipped"
    },
    "881": {
-    "result": "ok"
+    "class": "feature missing from build",
+    "reason": "curl lacks md5 support",
+    "result": "skipped"
    },
    "882": {
     "class": "disabled",
@@ -10293,16 +10507,13 @@
    "889": {
     "result": "ok"
    },
-   "89": {
-    "class": "out of scope",
-    "reason": "curl lacks NTLM support",
-    "result": "skipped"
-   },
    "890": {
     "result": "ok"
    },
    "891": {
-    "result": "ok"
+    "class": "feature missing from build",
+    "reason": "curl lacks md5 support",
+    "result": "skipped"
    },
    "892": {
     "result": "ok"
@@ -10331,11 +10542,6 @@
    "9": {
     "result": "ok"
    },
-   "90": {
-    "class": "out of scope",
-    "reason": "curl lacks NTLM support",
-    "result": "skipped"
-   },
    "900": {
     "result": "ok"
    },
@@ -10352,7 +10558,9 @@
     "result": "ok"
    },
    "905": {
-    "result": "ok"
+    "class": "feature missing from build",
+    "reason": "curl lacks md5 support",
+    "result": "skipped"
    },
    "906": {
     "class": "out of scope",
@@ -10360,18 +10568,15 @@
     "result": "skipped"
    },
    "907": {
-    "result": "ok"
+    "class": "feature missing from build",
+    "reason": "curl lacks md5 support",
+    "result": "skipped"
    },
    "908": {
     "result": "ok"
    },
    "909": {
     "result": "ok"
-   },
-   "91": {
-    "class": "out of scope",
-    "reason": "curl lacks NTLM support",
-    "result": "skipped"
    },
    "910": {
     "result": "ok"
@@ -10409,11 +10614,6 @@
    "920": {
     "result": "ok"
    },
-   "921": {
-    "class": "out of scope",
-    "reason": "curl lacks NTLM support",
-    "result": "skipped"
-   },
    "922": {
     "result": "ok"
    },
@@ -10450,24 +10650,18 @@
    "932": {
     "result": "ok"
    },
-   "933": {
-    "class": "out of scope",
-    "reason": "curl lacks NTLM support",
-    "result": "skipped"
-   },
    "934": {
-    "result": "ok"
+    "class": "feature missing from build",
+    "reason": "curl lacks md5 support",
+    "result": "skipped"
    },
    "935": {
     "result": "ok"
    },
-   "936": {
-    "class": "out of scope",
-    "reason": "curl lacks NTLM support",
-    "result": "skipped"
-   },
    "937": {
-    "result": "ok"
+    "class": "feature missing from build",
+    "reason": "curl lacks md5 support",
+    "result": "skipped"
    },
    "938": {
     "class": "disabled",
@@ -10690,10 +10884,10 @@
   "runtests-exit-status": 1,
   "system": [
    "* curl 8.23.1-DEV (Linux) ",
-   "* libcurl/8.23.1-DEV rustls-ffi/0.15.5/rustls/0.23.46/aws-lc-rs zlib/1.3.1.zlib-ng brotli/1.2.0 zstd/1.5.7 c-ares/1.34.8 libidn2/2.3.8 libpsl/0.21.5 libssh2/1.11.1 nghttp2/1.68.0 mit-krb5/1.22.2 OpenLDAP/2.6.15",
+   "* libcurl/8.23.1-DEV rustls-ffi/0.15.7/rustls/0.23.46/aws-lc-rs zlib/1.3.1.zlib-ng brotli/1.2.0 zstd/1.5.7 c-ares/1.34.8 libidn2/2.3.8 libpsl/0.21.5 libssh2/1.11.1 nghttp2/1.68.0 mit-krb5/1.22.2 OpenLDAP/2.6.15",
    "* Protocols: dict file ftp ftps gopher gophers http https imap imaps ipfs ipns ldap ldaps mqtt mqtts pop3 pop3s rtsp scp sftp smtp smtps telnet tftp ws wss",
    "* Features: alt-svc AsynchDNS brotli Debug ECH GSS-API HSTS HTTP2 HTTPS-proxy HTTPSRR IDN IPv6 Kerberos Largefile libz PSL SPNEGO SSL SSLS-EXPORT threadsafe UnixSockets zstd",
-   "* Disabled: httpsig, resolv-threaded, win32-ca-searchpath, win32-ca-search-safe, cert-status",
+   "* Disabled: httpsig, resolv-threaded, md5, sha256, sha512-256, win32-ca-searchpath, win32-ca-search-safe, cert-status",
    "* Host: banana",
    "* System: Linux banana 7.2.9-201.fc44.x86_64 #1 SMP PREEMPT_DYNAMIC Fri Oct  9 15:04:46 UTC 2026 x86_64 GNU/Linux",
    "* OS: linux",
@@ -10701,7 +10895,7 @@
    "* Args: -a -n -j8",
    "* Jobs: 8",
    "* Env: nghttpx-h3 ",
-   "* Seed: 267522",
+   "* Seed: 224718",
    "* Servers: SSL HTTP-IPv6 HTTP-unix FTP-IPv6"
   ]
  },

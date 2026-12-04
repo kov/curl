@@ -1,5 +1,5 @@
 {
- "c-commit": "c25939b488b24fc42c38c180c5f5427c33866160",
+ "c-commit": "5bbe924545323639f1073131fc166355ee73bf18",
  "data": {
   "cmake-args": {
    "BUILD_TESTING": "ON",
@@ -28,10 +28,10 @@
   },
   "compiler": "/usr/bin/cc",
   "counts": {
-   "considered": 2200,
-   "failed": 1,
-   "ok": 2155,
-   "ran": 2156,
+   "considered": 2202,
+   "failed": 0,
+   "ok": 2158,
+   "ran": 2158,
    "skipped": 44
   },
   "curl-version": [
@@ -214,8 +214,8 @@
    ]
   },
   "measured": {
-   "finished": "2026-11-26T12:51:56Z",
-   "started": "2026-11-26T12:49:33Z"
+   "finished": "2026-12-04T12:04:46Z",
+   "started": "2026-12-04T12:02:23Z"
   },
   "protocols": [
    "dict",
@@ -8549,10 +8549,7 @@
     "result": "ok"
    },
    "3283": {
-    "failed-parts": [
-     "output (log/3/stderr3283)"
-    ],
-    "result": "failed"
+    "result": "ok"
    },
    "3284": {
     "result": "ok"
@@ -8859,6 +8856,12 @@
     "result": "ok"
    },
    "3707": {
+    "result": "ok"
+   },
+   "3708": {
+    "result": "ok"
+   },
+   "3709": {
     "result": "ok"
    },
    "371": {
@@ -11088,7 +11091,7 @@
    "-n",
    "-j8"
   ],
-  "runtests-exit-status": 1,
+  "runtests-exit-status": 0,
   "system": [
    "* curl 8.23.1-DEV (Linux) ",
    "* libcurl/8.23.1-DEV OpenSSL/3.5.9 zlib/1.3.1.zlib-ng brotli/1.2.0 zstd/1.5.7 c-ares/1.34.8 libidn2/2.3.8 libpsl/0.21.5 libssh2/1.11.1 nghttp2/1.68.0 ngtcp2/1.26.0 nghttp3/1.18.0 mit-krb5/1.22.2 OpenLDAP/2.6.15",
@@ -11102,7 +11105,7 @@
    "* Args: -a -n -j8",
    "* Jobs: 8",
    "* Env: nghttpx-h3 ",
-   "* Seed: 234085",
+   "* Seed: 234086",
    "* Servers: SSL HTTP-IPv6 HTTP-unix FTP-IPv6"
   ]
  },

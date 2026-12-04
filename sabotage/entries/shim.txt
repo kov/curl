@@ -704,3 +704,11 @@ witness: curl-sys-abi handle_tests::a_stream_the_default_reader_fails_on_fails_t
     if unsafe { libc::ferror(stream.cast()) } != 0 {
 --- new
     if false && unsafe { libc::ferror(stream.cast()) } != 0 {
+
+=== a handle a call is working on is added to a multi from that call's callback
+file: crates/curl-sys-abi/src/multi.rs
+witness: curl-sys-abi handle_tests::a_handle_added_from_its_share_s_lock_function_is_refused
+--- old
+    if easy.out_of_reach() {
+--- new
+    if easy.out_of_reach() && false {

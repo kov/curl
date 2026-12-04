@@ -685,12 +685,20 @@ impl ShimEasy {
         assert!(matches!(was, Home::Nowhere), "attached once detached");
     }
 
-    /// Where the handle is: its multi and id, if in one.
+    /// Where the handle is: its multi and id, if in one. A home borrowed
+    /// is one being worked on outside a multi (`with_home`'s detached
+    /// arm), so in none.
     pub(crate) fn added(&self) -> Option<(NonNull<ShimMulti>, TransferId)> {
-        match *self.home.borrow() {
+        match *self.home.try_borrow().ok()? {
             Home::Added { multi, id } => Some((multi, id)),
             Home::Detached(_) | Home::Internal(_) | Home::Alone(_) | Home::Nowhere => None,
         }
+    }
+
+    /// Whether the handle is being worked on by a call under way, from
+    /// whose callbacks it cannot be moved into or out of a multi.
+    pub(crate) fn out_of_reach(&self) -> bool {
+        self.home.try_borrow_mut().is_err()
     }
 
     /// Whether the handle holds a connection, as far as can be asked: not

@@ -11888,3 +11888,111 @@ fn a_reset_s_debug_function_asking_another_handle_is_refused() {
         assert_eq!(curl_multi_cleanup(multi), CURLM_OK);
     }
 }
+
+/// A handle whose share's lock function, told of the handle's own jar
+/// being saved, adds the handle to a multi or takes it out is answered
+/// with a code, never an abort: the handle is out of reach while the call
+/// works on it.
+#[test]
+fn a_handle_added_from_its_share_s_lock_function_is_refused() {
+    struct Adding {
+        c: *mut CURL,
+        m: *mut CURLM,
+        armed: bool,
+        codes: Vec<ffi::CURLMcode>,
+    }
+    unsafe extern "C" fn lock(
+        curl: *mut CURL,
+        _: ffi::curl_lock_data,
+        _: ffi::curl_lock_access,
+        user: *mut c_void,
+    ) {
+        // SAFETY: the `Adding` below, live while the share is.
+        let adding = unsafe { &mut *user.cast::<Adding>() };
+        if curl == adding.c && adding.armed && adding.codes.is_empty() {
+            // SAFETY: a live multi and handle.
+            let added = unsafe { curl_multi_add_handle(adding.m, adding.c) };
+            // SAFETY: as above.
+            let removed = unsafe { curl_multi_remove_handle(adding.m, adding.c) };
+            adding.codes.extend([added, removed]);
+        }
+    }
+    unsafe extern "C" fn unlock(_: *mut CURL, _: ffi::curl_lock_data, _: *mut c_void) {}
+    let c = curl_easy_init();
+    let m = curl_multi_init();
+    let sh = crate::share::curl_share_init();
+    let mut adding = Adding {
+        c,
+        m,
+        armed: false,
+        codes: Vec::new(),
+    };
+    let at = &raw mut adding;
+    let user: *mut c_void = at.cast();
+    let lock: ffi::curl_lock_function = Some(lock);
+    let unlock: ffi::curl_unlock_function = Some(unlock);
+    // SAFETY: a live share, its lock functions and their data outliving it.
+    unsafe {
+        assert_eq!(
+            crate::share::curl_share_setopt(sh, ffi::CURLSHOPT_LOCKFUNC, lock),
+            ffi::CURLSHE_OK
+        );
+    }
+    // SAFETY: as above.
+    unsafe {
+        assert_eq!(
+            crate::share::curl_share_setopt(sh, ffi::CURLSHOPT_UNLOCKFUNC, unlock),
+            ffi::CURLSHE_OK
+        );
+    }
+    // SAFETY: as above.
+    unsafe {
+        assert_eq!(
+            crate::share::curl_share_setopt(sh, ffi::CURLSHOPT_USERDATA, user),
+            ffi::CURLSHE_OK
+        );
+    }
+    // SAFETY: as above.
+    unsafe {
+        let cookies = ffi::CURL_LOCK_DATA_COOKIE;
+        assert_eq!(
+            crate::share::curl_share_setopt(sh, ffi::CURLSHOPT_SHARE, cookies),
+            ffi::CURLSHE_OK
+        );
+    }
+    assert_eq!(
+        pointer(c, ffi::CURLOPT_SHARE, sh.cast::<c_void>()),
+        CURLE_OK
+    );
+    let jar = std::env::temp_dir().join(format!("curl-shim-lock-add-{}", std::process::id()));
+    let name = std::ffi::CString::new(jar.as_os_str().as_encoded_bytes()).unwrap();
+    assert_eq!(
+        pointer(c, ffi::CURLOPT_COOKIEJAR, name.as_ptr().cast_mut()),
+        CURLE_OK
+    );
+    // SAFETY: the test's own `Adding`, no reference to it held.
+    unsafe { (*at).armed = true };
+    // The jar saved under the share's lock, the handle's own command.
+    assert_eq!(
+        pointer(c, ffi::CURLOPT_COOKIELIST, c"FLUSH".as_ptr().cast_mut()),
+        CURLE_OK
+    );
+    let _ = std::fs::remove_file(&jar);
+    // SAFETY: as above.
+    let codes = unsafe { (*at).codes.clone() };
+    // C adds it and takes it out again, both 0 (measured against its
+    // debug build); here the add is refused, and the handle is in no multi
+    // to take out of.
+    assert_eq!(codes, [ffi::CURLM_RECURSIVE_API_CALL, ffi::CURLM_OK]);
+    // SAFETY: live handles, then not used again.
+    unsafe {
+        assert_eq!(curl_multi_remove_handle(m, c), ffi::CURLM_OK);
+        assert_eq!(
+            pointer(c, ffi::CURLOPT_SHARE, ptr::null_mut::<c_void>()),
+            CURLE_OK
+        );
+        curl_easy_cleanup(c);
+        assert_eq!(curl_multi_cleanup(m), ffi::CURLM_OK);
+        assert_eq!(crate::share::curl_share_cleanup(sh), ffi::CURLSHE_OK);
+    }
+}

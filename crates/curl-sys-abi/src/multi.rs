@@ -655,6 +655,11 @@ pub unsafe extern "C" fn curl_multi_add_handle(m: *mut CURLM, curl: *mut CURL) -
     let Some(easy) = (unsafe { easy::handle(curl) }) else {
         return CURLM_BAD_EASY_HANDLE;
     };
+    // From a callback of a call working on the handle, it stays where it
+    // is (DIVERGENCE.md).
+    if easy.out_of_reach() {
+        return CURLM_RECURSIVE_API_CALL;
+    }
     if easy.added().is_none() {
         // The handle's own multi goes (multi.c:521).
         easy.drop_private();

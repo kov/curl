@@ -1054,6 +1054,14 @@ so: weaknesses kept because C has them.
   `CURLM_RECURSIVE_API_CALL`. C's `curl_multi_add_handle` adds it. Pinned by
   `a_handle_being_cleaned_up_is_not_added_from_its_callback`
   (`crates/curl-sys-abi/src/handle_tests.rs`).
+- **A handle is not added to a multi from a callback of a call working on it.** A
+  `CURLOPT_COOKIELIST` "FLUSH" saves the handle's jar under its share's lock, so the share's
+  lock function is told of the handle while the call has it. A `curl_multi_add_handle` of that
+  handle from the lock function is refused with `CURLM_RECURSIVE_API_CALL`, and a
+  `curl_multi_remove_handle` answers `CURLM_OK`, the handle being in no multi. C adds it and
+  takes it out again: measured 2026-12-04 against C's debug build, both return 0. Pinned by
+  `a_handle_added_from_its_share_s_lock_function_is_refused`
+  (`crates/curl-sys-abi/src/handle_tests.rs`).
 
 ## A form set again during its upload
 

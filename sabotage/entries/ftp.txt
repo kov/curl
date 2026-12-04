@@ -1086,10 +1086,10 @@ witness: curl-core proto::ftp::tests::a_range_cut_short_by_the_data_s_end_shuts_
 file: crates/curl-core/src/multi/state/connecting.rs
 witness: curl-core proto::ftp::tests::a_login_never_answered_runs_out_of_the_connect_limit
 --- old
-    if let TimeLeft::Expired(_) = run.deadlines.time_left(starts(cx), now, Phase::Connecting) {
+    if let TimeLeft::Expired(_) = cx.time_left_in(now, Phase::Connecting) {
         let kind = setup_timed_out(&mut l.setup, cx);
 --- new
-    if let TimeLeft::Expired(_) = run.deadlines.time_left(starts(cx), now, Phase::Transferring) {
+    if let TimeLeft::Expired(_) = cx.time_left_in(now, Phase::Transferring) {
         let kind = setup_timed_out(&mut l.setup, cx);
 
 === a data read that would block leaves bytes the data chain holds unread

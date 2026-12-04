@@ -68,7 +68,7 @@ use super::mstate::{self, MState};
 use super::pending::PendingQueue;
 use super::sched::RowSet;
 use super::sockets::{Pollset, Wants};
-use super::timers::{Deadlines, Phase, TimeLeft, TimerKind, wait_ms};
+use super::timers::{Deadlines, Phase, TimeLeft, TimeLimits, TimerKind, wait_ms};
 use super::{Census, Host, Life, PushFields, PushOffer, Pushed, Rows, Slots, TransferId};
 use tls::TlsSide;
 
@@ -136,7 +136,7 @@ impl Run {
     pub(crate) fn new() -> Run {
         Run {
             state: TransferState::Init,
-            deadlines: Deadlines::new(None, None),
+            deadlines: Deadlines::new(),
             url: Vec::new(),
             retries: 0,
             first: crate::auth::gate::FirstOrigin::fresh(),
@@ -1912,8 +1912,7 @@ fn step_lent<H: Host>(run: &mut Run, cx: &mut StepCx<'_, H>) -> Wake {
                     return Wake::Idle;
                 }
             }
-            let limits = cx.easy().options().limits;
-            run.deadlines = Deadlines::new(limits.total, limits.connect);
+            run.deadlines = Deadlines::new();
             let now = cx.rest.now;
             cx.report_mut().restart(now);
             *cx.speedometer_mut() = Speedometer::default();
@@ -1930,7 +1929,7 @@ fn step_lent<H: Host>(run: &mut Run, cx: &mut StepCx<'_, H>) -> Wake {
             }
             (next, Wake::Again)
         }
-        TransferState::Pending => pending(run, cx),
+        TransferState::Pending => pending(cx),
         TransferState::Setup(mut plan) => {
             // Let out of PENDING by another transfer (`multi_schedule_pending`).
             mstate::enter(cx, MState::Connect);
@@ -1943,7 +1942,7 @@ fn step_lent<H: Host>(run: &mut Run, cx: &mut StepCx<'_, H>) -> Wake {
             // version then (`allocate_conn`, `url_match_conn`).
             let ip = plan.route.set_ip(cx.easy().options().ip_version);
             let now = cx.rest.now;
-            let next = match run.deadlines.time_left(starts(cx), now, Phase::Connecting) {
+            let next = match cx.time_left_in(now, Phase::Connecting) {
                 _ if ip.is_err() => TransferState::Init.fail(ErrorKind::OutOfMemory),
                 TimeLeft::Expired(_) => {
                     let kind = timed_out(cx, Phase::Connecting, true);
@@ -1984,8 +1983,7 @@ fn step_lent<H: Host>(run: &mut Run, cx: &mut StepCx<'_, H>) -> Wake {
         // `Curl_is_connecting`).
         TransferState::ProtoConnecting(x)
             if matches!(
-                run.deadlines
-                    .time_left(starts(cx), cx.rest.now, Phase::Connecting),
+                cx.time_left_in(cx.rest.now, Phase::Connecting),
                 TimeLeft::Expired(_)
             ) =>
         {
@@ -2045,7 +2043,7 @@ fn step_lent<H: Host>(run: &mut Run, cx: &mut StepCx<'_, H>) -> Wake {
         // Out of time as the step starts (`multi_handle_timeout`), unless
         // the protocol times its DOING itself, as C's TELNET does in DO.
         TransferState::Doing(x) | TransferState::DoingMore(x)
-            if !x.proto.times_itself() && expired(run, cx, &x.proto) =>
+            if !x.proto.times_itself() && expired(cx, &x.proto) =>
         {
             let kind = timed_out(cx, past_do(&x.proto), x.proto.sizes_request());
             // Either half ends the same: past DO, cut short.
@@ -2088,7 +2086,7 @@ fn step_lent<H: Host>(run: &mut Run, cx: &mut StepCx<'_, H>) -> Wake {
         // (`multistate_did`).
         // Out of time as the step starts, the request made: over
         // (`multi_handle_timeout`, ahead of the state's work).
-        TransferState::Did(x) if expired(run, cx, &x.proto) => {
+        TransferState::Did(x) if expired(cx, &x.proto) => {
             let kind = timed_out(cx, past_do(&x.proto), x.proto.sizes_request());
             (TransferState::Did(x).fail(kind), Wake::Again)
         }
@@ -2125,7 +2123,7 @@ fn step_lent<H: Host>(run: &mut Run, cx: &mut StepCx<'_, H>) -> Wake {
         }
         // Out of time as the pass starts: nothing more is read or sent
         // (`multi_handle_timeout`, ahead of the state's work).
-        TransferState::Exchanging(x) if expired(run, cx, &x.proto) => {
+        TransferState::Exchanging(x) if expired(cx, &x.proto) => {
             let kind = timed_out(cx, past_do(&x.proto), true);
             (TransferState::Exchanging(x).fail(kind), Wake::Again)
         }
@@ -2135,7 +2133,7 @@ fn step_lent<H: Host>(run: &mut Run, cx: &mut StepCx<'_, H>) -> Wake {
             (TransferState::RateLimiting(x), Wake::Idle)
         }
         TransferState::RateLimiting(mut x) => {
-            if expired(run, cx, &x.proto) {
+            if expired(cx, &x.proto) {
                 let kind = timed_out(cx, past_do(&x.proto), true);
                 (TransferState::RateLimiting(x).fail(kind), Wake::Again)
             } else {
@@ -2427,12 +2425,9 @@ fn past_do(proto: &ProtoState) -> Phase {
 /// Whether the transfer's time is up, as of the step's start: a connect
 /// of its request's, `proto`, still going on counts the connect limit
 /// too.
-fn expired<H: Host>(run: &Run, cx: &StepCx<'_, H>, proto: &ProtoState) -> bool {
+fn expired<H: Host>(cx: &StepCx<'_, H>, proto: &ProtoState) -> bool {
     let phase = past_do(proto);
-    matches!(
-        run.deadlines.time_left(starts(cx), cx.rest.now, phase),
-        TimeLeft::Expired(_)
-    )
+    matches!(cx.time_left_in(cx.rest.now, phase), TimeLeft::Expired(_))
 }
 
 /// A transfer in `state` whose pollset is adjusted for what its
@@ -2589,9 +2584,9 @@ fn progress_after_step<H: Host>(
 /// A transfer waiting for a connection runs only to find its time up
 /// (`multi_handle_timeout` from the timer sweep, "PENDING handle
 /// timeout"), and then fails as it looks for one again.
-fn pending<H: Host>(run: &mut Run, cx: &mut StepCx<'_, H>) -> (TransferState, Wake) {
+fn pending<H: Host>(cx: &mut StepCx<'_, H>) -> (TransferState, Wake) {
     let now = cx.rest.now;
-    match run.deadlines.time_left(starts(cx), now, Phase::Connecting) {
+    match cx.time_left_in(now, Phase::Connecting) {
         TimeLeft::Expired(_) => {
             // Out of the queue as it looks again (`move_pending_to_connect`),
             // before its handlers hear of it: a transfer whose run is out
@@ -2694,8 +2689,7 @@ pub(crate) fn start_pushed<H: Host>(
     match cx.rest.tell.came_alive(&mut *cx.rest.events) {
         Ok(()) | Err(super::Abort) => {}
     }
-    let limits = cx.easy().options().limits;
-    run.deadlines = Deadlines::new(limits.total, limits.connect);
+    run.deadlines = Deadlines::new();
     let now = cx.rest.now;
     cx.report_mut().restart(now);
     *cx.speedometer_mut() = Speedometer::default();

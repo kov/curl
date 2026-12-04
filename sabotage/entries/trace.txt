@@ -332,11 +332,11 @@ features: debug-hooks
 file: crates/curl-core/src/multi/state/leg.rs
 witness: curl-core proto::http::tests::timer_trace::a_leg_arms_its_limits_and_the_race_clears_its_timer
 --- old
-    for (kind, at) in run.deadlines.start_leg(cx.rest.now).into_iter().flatten() {
+    for (kind, at) in armed.into_iter().flatten() {
         trace_set(cx, kind, at);
     }
 --- new
-    for (_kind, _at) in run.deadlines.start_leg(cx.rest.now).into_iter().flatten() {}
+    for (_kind, _at) in armed.into_iter().flatten() {}
 
 === a timer's wait is traced from the pass's start, not the clock
 file: crates/curl-core/src/multi/state/connecting.rs

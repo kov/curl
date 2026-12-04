@@ -219,3 +219,12 @@ witness: curl-core time::tests::unit1323_ms_since
         (s1 - s0) * 1000 + (u1 - u0) / 1000
 --- new
         (s1 * 1_000_000 + u1 - s0 * 1_000_000 - u0).div_euclid(1000)
+
+=== the transfer's time is judged without its connect limit wherever it is asked
+file: crates/curl-core/src/multi/state/cx.rs
+witness: curl-core multi::tests::a_connect_limit_lowered_while_connecting_counts_at_once
+--- old
+        self.time_limits().time_left(starts(self), now, phase)
+--- new
+        let _ = phase;
+        self.time_limits().time_left(starts(self), now, Phase::Transferring)

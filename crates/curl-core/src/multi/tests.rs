@@ -2217,6 +2217,36 @@ fn a_silent_peer_times_out_at_the_connect_limit() {
     );
 }
 
+/// A connect limit the options lower once the transfer is connecting
+/// counts at its next step, as C's `Curl_timeleft_ms` reads the options
+/// live: not the limit they gave as it started.
+#[test]
+fn a_connect_limit_lowered_while_connecting_counts_at_once() {
+    let (mut m, clock) = networked();
+    let (mut e, _lines) = traced("tcp://127.0.0.1:3/");
+    e.options_mut().limits.connect = TimeLimit::from_millis(10_000);
+    let id = m.add(Box::new(e), (), &mut NoEvents).unwrap();
+    let start = clock.now();
+    m.perform(&mut NoEvents).unwrap();
+    m.easy_mut(id).unwrap().options_mut().limits.connect = TimeLimit::from_millis(1500);
+    assert_eq!(
+        m.wait(
+            &mut [],
+            Duration::from_secs(2),
+            WaitMode::Wait,
+            &mut NoEvents
+        )
+        .unwrap(),
+        0
+    );
+    assert_eq!(clock.now().since(start), Duration::from_secs(2));
+    m.perform(&mut NoEvents).unwrap();
+    assert_eq!(
+        messages(&mut m),
+        [(id.index(), Err(ErrorKind::OperationTimedout), 0)]
+    );
+}
+
 /// A host with no address, and one whose connect fails before any poll.
 #[test]
 fn unresolved_and_immediate_failures() {

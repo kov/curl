@@ -88,11 +88,9 @@ witness: curl-core multi::tests::a_dead_multi_fails_its_transfers_and_takes_no_m
 file: crates/curl-core/src/multi/state.rs
 witness: curl-core multi::tests::timers_wake_transfers_through_socket_action
 --- old
-    matches!(
-        run.deadlines.time_left(starts(cx), cx.rest.now, phase),
+    matches!(cx.time_left_in(cx.rest.now, phase), TimeLeft::Expired(_))
 --- new
-    false && matches!(
-        run.deadlines.time_left(starts(cx), cx.rest.now, phase),
+    false && matches!(cx.time_left_in(cx.rest.now, phase), TimeLeft::Expired(_))
 
 === a fired timer stays armed
 file: crates/curl-core/src/multi/mod.rs
@@ -385,10 +383,10 @@ witness: curl-core easy::tests::performs_a_path_with_the_default_protocol
 file: crates/curl-core/src/multi/state/connecting.rs
 witness: curl-core multi::tests::a_silent_peer_times_out_at_the_connect_limit
 --- old
-    if let TimeLeft::Expired(_) = run.deadlines.time_left(starts(cx), now, Phase::Connecting) {
+    if let TimeLeft::Expired(_) = cx.time_left_in(now, Phase::Connecting) {
         let kind = setup_timed_out(&mut c, cx);
 --- new
-    if let TimeLeft::Expired(_) = run.deadlines.time_left(starts(cx), now, Phase::Transferring) {
+    if let TimeLeft::Expired(_) = cx.time_left_in(now, Phase::Transferring) {
         let kind = setup_timed_out(&mut c, cx);
 
 === a paused transfer connects
@@ -749,9 +747,9 @@ witness: curl-core multi::tests::a_transfer_waits_for_room_under_the_host_limit
 file: crates/curl-core/src/multi/state.rs
 witness: curl-core proto::http::tests::a_transfer_out_of_time_reads_no_more
 --- old
-        TransferState::Exchanging(x) if expired(run, cx, &x.proto) => {
+        TransferState::Exchanging(x) if expired(cx, &x.proto) => {
 --- new
-        TransferState::Exchanging(x) if false && expired(run, cx, &x.proto) => {
+        TransferState::Exchanging(x) if false && expired(cx, &x.proto) => {
 
 === a transfer over its limit is said to wait before it changes state
 file: crates/curl-core/src/multi/state.rs
@@ -790,9 +788,9 @@ file: crates/curl-core/src/multi/state.rs
 witness: curl-core proto::file::tests::an_upload_past_its_time_limit_is_written_then_times_out
 features: test-util
 --- old
-        TransferState::Did(x) if expired(run, cx, &x.proto) => {
+        TransferState::Did(x) if expired(cx, &x.proto) => {
 --- new
-        TransferState::Did(x) if false && expired(run, cx, &x.proto) => {
+        TransferState::Did(x) if false && expired(cx, &x.proto) => {
 
 === a transfer let out of PENDING by a removal stays traced as pending
 file: crates/curl-core/src/multi/mod.rs
@@ -892,9 +890,9 @@ witness: curl-core multi::tests::a_reused_connection_skips_the_protocol_connect
 file: crates/curl-core/src/multi/state.rs
 witness: curl-core multi::tests::a_waiting_protocol_connect_times_out_at_the_connect_limit
 --- old
-                    .time_left(starts(cx), cx.rest.now, Phase::Connecting),
+                cx.time_left_in(cx.rest.now, Phase::Connecting),
 --- new
-                    .time_left(starts(cx), cx.rest.now, Phase::Transferring),
+                cx.time_left_in(cx.rest.now, Phase::Transferring),
 
 === DOING runs again in the same pass
 file: crates/curl-core/src/multi/state.rs
@@ -926,7 +924,7 @@ witness: curl-core multi::tests::a_reused_connection_skips_the_protocol_connect
 file: crates/curl-core/src/multi/state.rs
 witness: curl-core multi::tests::a_request_waiting_to_be_made_times_out_closing_its_connection
 --- old
-            if !x.proto.times_itself() && expired(run, cx, &x.proto) =>
+            if !x.proto.times_itself() && expired(cx, &x.proto) =>
 --- new
             if false =>
 

@@ -607,17 +607,13 @@ pub(super) fn logging_in<H: Host>(
     l: LoggingIn,
     cx: &mut StepCx<'_, H>,
 ) -> (TransferState, Wake) {
-    let (state, wake) = login_step(run, l, cx);
+    let (state, wake) = login_step(l, cx);
     after_step(run, state, wake, cx)
 }
 
-fn login_step<H: Host>(
-    run: &mut Run,
-    mut l: LoggingIn,
-    cx: &mut StepCx<'_, H>,
-) -> (TransferState, Wake) {
+fn login_step<H: Host>(mut l: LoggingIn, cx: &mut StepCx<'_, H>) -> (TransferState, Wake) {
     let now = cx.rest.now;
-    if let TimeLeft::Expired(_) = run.deadlines.time_left(starts(cx), now, Phase::Connecting) {
+    if let TimeLeft::Expired(_) = cx.time_left_in(now, Phase::Connecting) {
         let kind = setup_timed_out(&mut l.setup, cx);
         let LoggingIn { setup, login } = l;
         report_failed(cx, Some(login.partly()));
@@ -654,7 +650,7 @@ fn after_step<H: Host>(
     // its record goes: it fires, or the transfer's timers are cleared.
     if let Some(c) = state.setup_mut() {
         let now = cx.rest.clock.now();
-        let left = match run.deadlines.time_left(starts(cx), now, Phase::Connecting) {
+        let left = match cx.time_left_in(now, Phase::Connecting) {
             TimeLeft::Remaining(left) => left,
             TimeLeft::Expired(_) => Duration::ZERO,
             // `CURL_TIMEOUT_RESOLVE_MS`.
@@ -726,7 +722,7 @@ fn connecting_step<H: Host>(
     cx: &mut StepCx<'_, H>,
 ) -> (TransferState, Wake) {
     let now = cx.rest.now;
-    if let TimeLeft::Expired(_) = run.deadlines.time_left(starts(cx), now, Phase::Connecting) {
+    if let TimeLeft::Expired(_) = cx.time_left_in(now, Phase::Connecting) {
         let kind = setup_timed_out(&mut c, cx);
         // What is known of a partly made connection is kept: TCP up, or
         // the TLS handshake still under way.
@@ -2042,9 +2038,7 @@ pub(super) fn waiting<H: Host>(run: &mut Run, cx: &mut StepCx<'_, H>, until: Opt
 /// the end of the time left to connect if that comes first.
 fn name_retry<H: Host>(run: &mut Run, cx: &mut StepCx<'_, H>, at: Instant) {
     let mut wait = wait_ms(cx.now(), at);
-    let left = run
-        .deadlines
-        .time_left(starts(cx), cx.now(), Phase::Connecting);
+    let left = cx.time_left_in(cx.now(), Phase::Connecting);
     if let TimeLeft::Remaining(left) = left {
         wait = wait.min(left);
     }
@@ -2058,7 +2052,7 @@ fn eyeballs_due<H: Host>(run: &mut Run, cx: &mut StepCx<'_, H>, at: Instant) {
     // The time read again, after the attempts' work (`cf_ip_ballers_run`).
     let now = cx.rest.clock.now();
     let mut wait = wait_ms(now, at);
-    if let TimeLeft::Remaining(left) = run.deadlines.time_left(starts(cx), now, Phase::Connecting) {
+    if let TimeLeft::Remaining(left) = cx.time_left_in(now, Phase::Connecting) {
         wait = wait.min(left);
     }
     let ms = wait.as_millis();

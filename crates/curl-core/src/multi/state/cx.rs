@@ -686,12 +686,9 @@ impl<H: Host> StepCx<'_, H> {
     /// The transfer's time is up, as of the step's start
     /// (`Curl_timeleft_ms` below zero).
     pub(crate) fn time_up(&self) -> bool {
-        let limits = self.easy().options().limits;
-        let left = Deadlines::new(limits.total, limits.connect).time_left(
-            starts(self),
-            self.now(),
-            Phase::Transferring,
-        );
+        let left = self
+            .time_limits()
+            .time_left(starts(self), self.now(), Phase::Transferring);
         matches!(left, TimeLeft::Expired(_))
     }
 
@@ -736,25 +733,37 @@ impl<H: Host> StepCx<'_, H> {
 
     /// What is left of the transfer's time at `now`.
     pub(crate) fn time_left_at(&self, now: Instant) -> TimeLeft {
-        let limits = self.easy().options().limits;
         let phase = if self.mstate() < MState::Do {
             Phase::Connecting
         } else {
             Phase::Transferring
         };
-        Deadlines::new(limits.total, limits.connect).time_left(starts(self), now, phase)
+        self.time_left_in(now, phase)
+    }
+
+    /// What is left of the transfer's time at `now` in `phase`, from its
+    /// limits as the options give them now, as C's `Curl_timeleft_ms`
+    /// reads them: the one answer every check of the transfer's time
+    /// takes, its timers armed apart.
+    pub(crate) fn time_left_in(&self, now: Instant, phase: Phase) -> TimeLeft {
+        self.time_limits().time_left(starts(self), now, phase)
+    }
+
+    /// The transfer's time limits, as its options give them now.
+    pub(crate) fn time_limits(&self) -> TimeLimits {
+        let limits = &self.easy().options().limits;
+        TimeLimits {
+            total: limits.total,
+            connect: limits.connect,
+        }
     }
 
     /// What is left of the transfer's time now, past DO, with a connect
     /// of its request's going on since `since`: its connect limit counts
     /// from there (`Curl_timeleft_now_ms` with `connect_start_ms`).
     pub(crate) fn time_left_connecting_since(&self, since: Instant) -> TimeLeft {
-        let limits = self.easy().options().limits;
-        Deadlines::new(limits.total, limits.connect).time_left(
-            starts(self),
-            self.now(),
-            Phase::SecondConnecting(since),
-        )
+        self.time_limits()
+            .time_left(starts(self), self.now(), Phase::SecondConnecting(since))
     }
 
     /// The calendar time, read now (`time(NULL)`).

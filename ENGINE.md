@@ -32,9 +32,11 @@ numbers are those of `SCOPE.md`.
    build's check holds its entries to the `Pending` variants both ways. Counters are an
    index with one writer (the transition function) and a full recount in the debug build after
    every pass.
-4. **`Deadlines` is the only owner of time limits.** The wake-up and the "is it late" check are
-   both derived from the same stored instants, the report's `Starts`, which the getinfo times
-   are taken from too. The timer queue is an index over it.
+4. **The options are the only owner of time limits.** No copy of them is kept: each check reads
+   them as it asks (`TimeLimits`), so a limit changed mid-transfer counts at once, as in C. The
+   wake-up and the "is it late" check are both derived from the same stored instants, the
+   report's `Starts`, which the getinfo times are taken from too. `Deadlines` holds only the
+   armed timers; the timer queue is an index over them.
 5. **Connection identity is an immutable `Route`; reuse matching names every field.** The
    comparison destructures each struct it compares without `..`, so a new field does not
    compile until it is compared or excused with a reason. Nothing on a pooled connection is rewritten on
@@ -1260,19 +1262,22 @@ that fails or times out with its first hop connected keeps what is known of it, 
 
 ```rust
 pub(crate) struct Deadlines {
-    total: Option<TimeLimit>, connect: Option<TimeLimit>,
-    armed: [Option<Instant>; TimerKind::COUNT],   // C's per-transfer expire list
+    at: [Option<Instant>; TimerKind::COUNT],      // C's per-transfer expire list
 }
+pub(crate) struct TimeLimits { total: Option<TimeLimit>, connect: Option<TimeLimit> }  // the options', as asked
 pub(crate) enum TimerKind { Total, Connect, Proto, AsyncName, HappyEyeballs, SpeedCheck,
                             TooFast, Quic, FtpAccept, AlpnEyeballs, Shutdown, ServerResponse }
 impl Deadlines {
-    fn start_leg(&mut self, now: Instant);                 // SETUP: arms Total and Connect
+    fn start_leg(&mut self, now: Instant, limits: TimeLimits);  // SETUP: arms Total and Connect
     fn arm_in(&mut self, kind: TimerKind, now: Instant, wait: Duration);
     fn clear(&mut self, kind: TimerKind); fn clear_all(&mut self);
     fn wake_at(&self) -> Option<Instant>;                  // earliest armed timer
     fn expire(&mut self, now: Instant);                    // an expiry pass consumed them
-    fn time_left(&self, starts: Starts, now: Instant, phase: Phase) -> TimeLeft;  // timeleft_now_ms
 }
+impl TimeLimits {
+    fn time_left(self, starts: Starts, now: Instant, phase: Phase) -> TimeLeft;  // timeleft_now_ms
+}
+// StepCx::time_limits() reads them from the options; StepCx::time_left_in(now, phase) asks.
 pub(crate) struct Starts { op: Instant, single: Instant }  // in Timings: TIMER_STARTOP, _STARTSINGLE
 ```
 

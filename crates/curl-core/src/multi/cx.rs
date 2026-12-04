@@ -655,7 +655,7 @@ impl<H: Host> ConnCx for DriveCx<'_, '_, H> {
         name: &[u8],
         family: crate::conn::io::Family,
     ) -> Result<crate::multi::doh::Lookup, crate::conn::ConnectError> {
-        crate::multi::doh::start(self.step, name, family)
+        crate::multi::doh::start(self.step, name, family).map_err(crate::conn::ConnectError::from)
     }
 
     fn announce_resolve(&mut self) -> Result<(), crate::conn::ConnectError> {

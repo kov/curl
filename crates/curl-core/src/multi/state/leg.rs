@@ -585,7 +585,8 @@ pub(super) fn start_leg<H: Host>(
     }
     cx.report_mut().set_method(run.method);
     cx.mark(Timer::StartSingle);
-    for (kind, at) in run.deadlines.start_leg(cx.rest.now).into_iter().flatten() {
+    let armed = run.deadlines.start_leg(cx.rest.now, cx.time_limits());
+    for (kind, at) in armed.into_iter().flatten() {
         trace_set(cx, kind, at);
     }
     mstate::enter(cx, MState::Connect);

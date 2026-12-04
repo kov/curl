@@ -351,7 +351,8 @@ fn look<H: Host>(
         Err(ConnectError::OutOfMemory) => Err(ErrorKind::OutOfMemory),
         Err(ConnectError::Aborted) => Err(ErrorKind::AbortedByCallback),
         Err(ConnectError::Refused(kind)) => Err(kind),
-        Err(ConnectError::Failed(..)) => unreachable!("a lookup makes no attempt"),
+        // A probe that found no time left (`doh_probe_run`).
+        Err(ConnectError::Failed(_, kind)) => Err(kind),
     }
 }
 

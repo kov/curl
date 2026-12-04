@@ -754,7 +754,7 @@ fn look_up<H: Host>(
         let lookup = if cx.easy().options().doh.url.is_some() {
             match crate::multi::doh::start_https(cx, name, peer.port()) {
                 Ok(lookup) => Some(RecordLookup::Doh(lookup)),
-                Err(_) => return Err(ErrorKind::OutOfMemory),
+                Err(e) => return Err(e.kind()),
             }
         } else {
             match crate::multi::dns::start(cx, name, peer.port(), None) {

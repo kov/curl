@@ -140,34 +140,44 @@ pub(crate) fn keeps_earlier(armed: Option<Instant>, now: Instant, wait: Duration
     armed.is_some_and(|at| at > now && at.since(now).as_millis() < wait.as_millis())
 }
 
-/// A transfer's time limits and armed timers. The instants the limits are
-/// judged from are the report's (`Starts`).
+/// A transfer's time limits, as its options give them at the moment
+/// asked: never kept, so that every check of the transfer's time reads
+/// them as C's `Curl_timeleft_ms` does, from the options as they are now.
+/// The instants they are judged from are the report's (`Starts`).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct TimeLimits {
+    pub(crate) total: Option<TimeLimit>,
+    pub(crate) connect: Option<TimeLimit>,
+}
+
+/// A transfer's armed timers. Its limits are not among them: they are
+/// the options', read as each is asked for ([`TimeLimits`]).
 #[derive(Debug)]
 pub(crate) struct Deadlines {
-    total: Option<TimeLimit>,
-    connect: Option<TimeLimit>,
     /// When each armed timer fires. A timer stays armed until an expiry
     /// pass at or after its instant, even once it is in the past.
     at: [Option<Instant>; TimerKind::COUNT],
 }
 
 impl Deadlines {
-    /// A transfer's limits, no timer armed.
-    pub(crate) fn new(total: Option<TimeLimit>, connect: Option<TimeLimit>) -> Self {
+    /// No timer armed.
+    pub(crate) fn new() -> Self {
         Deadlines {
-            total,
-            connect,
             at: [None; TimerKind::COUNT],
         }
     }
 
-    /// A new leg starts at `now` (C's SETUP state): both limits are armed
+    /// A new leg starts at `now` (C's SETUP state): both `limits` are armed
     /// from it, the connect limit's default where none is set. The total limit is still judged from the transfer's start,
     /// so it wakes the transfer later than it is due; C does the same.
     /// Returns the timers armed, and when each fires, in the order C
     /// arms them (`multistate_setup`).
-    pub(crate) fn start_leg(&mut self, now: Instant) -> [Option<(TimerKind, Instant)>; 2] {
-        let total = self.total.map(|total| {
+    pub(crate) fn start_leg(
+        &mut self,
+        now: Instant,
+        limits: TimeLimits,
+    ) -> [Option<(TimerKind, Instant)>; 2] {
+        let total = limits.total.map(|total| {
             (
                 TimerKind::Total,
                 self.arm_in(TimerKind::Total, now, total.duration()),
@@ -175,7 +185,7 @@ impl Deadlines {
         });
         // Armed with the default without a limit of the application's: a
         // transfer still connecting past DO is woken by it.
-        let limit = self.connect.map_or(DEFAULT_CONNECT, TimeLimit::duration);
+        let limit = limits.connect.map_or(DEFAULT_CONNECT, TimeLimit::duration);
         let at = self.arm_in(TimerKind::Connect, now, limit);
         [total, Some((TimerKind::Connect, at))]
     }
@@ -261,10 +271,12 @@ impl Deadlines {
             }
         }
     }
+}
 
+impl TimeLimits {
     /// What is left at `now` of the time of a transfer that started at
     /// `starts` (`timeleft_now_ms`).
-    pub(crate) fn time_left(&self, starts: Starts, now: Instant, phase: Phase) -> TimeLeft {
+    pub(crate) fn time_left(self, starts: Starts, now: Instant, phase: Phase) -> TimeLeft {
         // C's arithmetic, in signed milliseconds where 0 means no limit.
         let left = |limit: Duration, anchor: Instant| -> i64 {
             let limit = i64::try_from(limit.as_millis()).unwrap_or(i64::MAX);
@@ -604,7 +616,7 @@ mod tests {
             (Some(us(20_000)), false),
         ] {
             assert_eq!(keeps_earlier(armed, now, wait), keeps, "{armed:?}");
-            let mut d = Deadlines::new(None, None);
+            let mut d = Deadlines::new();
             if let Some(at) = armed {
                 d.at[TimerKind::Quic.ordinal()] = Some(at);
             }
@@ -697,7 +709,7 @@ mod tests {
     /// as C's does.
     #[test]
     fn every_kind_keeps_its_own_instant() {
-        let mut d = Deadlines::new(None, None);
+        let mut d = Deadlines::new();
         let now = at_ms(0);
         for (i, kind) in (1u64..).zip(TimerKind::ALL) {
             d.arm_in(kind, now, Duration::from_millis(i));
@@ -715,7 +727,7 @@ mod tests {
     /// the accept's to fire first (test 593).
     #[test]
     fn the_accept_wait_outlives_the_answer_time() {
-        let mut d = Deadlines::new(None, None);
+        let mut d = Deadlines::new();
         let now = at_ms(0);
         d.arm_in(TimerKind::FtpAccept, now, Duration::from_millis(2000));
         d.arm_in(
@@ -765,11 +777,10 @@ mod tests {
     fn unit1303_time_left() {
         for case in c_tests::UNIT1303 {
             let start = Instant::EPOCH.after(Duration::from_secs(c_tests::UNIT1303_BASE));
-            let mut d = Deadlines::new(
-                TimeLimit::from_millis(case.timeout_ms),
-                TimeLimit::from_millis(case.connect_timeout_ms),
-            );
-            d.start_leg(start);
+            let limits = TimeLimits {
+                total: TimeLimit::from_millis(case.timeout_ms),
+                connect: TimeLimit::from_millis(case.connect_timeout_ms),
+            };
             let starts = Starts {
                 op: start,
                 single: start,
@@ -781,7 +792,7 @@ mod tests {
             } else {
                 Phase::Transferring
             };
-            let got = match d.time_left(starts, now, phase) {
+            let got = match limits.time_left(starts, now, phase) {
                 TimeLeft::Unlimited => 0,
                 TimeLeft::Remaining(d) => i64::try_from(d.as_millis()).unwrap(),
                 TimeLeft::Expired(d) => -i64::try_from(d.as_millis()).unwrap(),
@@ -792,12 +803,13 @@ mod tests {
 
     #[test]
     fn limits_are_armed_per_leg_and_judged_from_their_anchors() {
-        let mut d = Deadlines::new(
-            TimeLimit::from_millis(10_000),
-            TimeLimit::from_millis(3_000),
-        );
+        let limits = TimeLimits {
+            total: TimeLimit::from_millis(10_000),
+            connect: TimeLimit::from_millis(3_000),
+        };
+        let mut d = Deadlines::new();
         assert_eq!(d.wake_at(), None);
-        d.start_leg(at_ms(4_000));
+        d.start_leg(at_ms(4_000), limits);
         let starts = Starts {
             op: at_ms(0),
             single: at_ms(4_000),
@@ -805,18 +817,18 @@ mod tests {
         assert_eq!(d.wake_at(), Some(at_ms(7_000)));
         // The connect limit counts from the leg, the total from the start.
         assert_eq!(
-            d.time_left(starts, at_ms(6_000), Phase::Connecting),
+            limits.time_left(starts, at_ms(6_000), Phase::Connecting),
             TimeLeft::Remaining(Duration::from_secs(1))
         );
         assert_eq!(
-            d.time_left(starts, at_ms(6_000), Phase::Transferring),
+            limits.time_left(starts, at_ms(6_000), Phase::Transferring),
             TimeLeft::Remaining(Duration::from_secs(4))
         );
         d.expire(at_ms(7_000));
         // The total wakes from the leg, though it is due from the start.
         assert_eq!(d.wake_at(), Some(at_ms(14_000)));
         assert_eq!(
-            d.time_left(starts, at_ms(12_000), Phase::Transferring),
+            limits.time_left(starts, at_ms(12_000), Phase::Transferring),
             TimeLeft::Expired(Duration::from_secs(2))
         );
         d.arm_in(

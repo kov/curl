@@ -295,6 +295,42 @@ impl Lookup {
     }
 }
 
+/// Why a DoH lookup did not start: the two ways it can fail, and no
+/// other (`doh_probe_run`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum StartFailed {
+    OutOfMemory,
+    /// The transfer had no time left to give its probes.
+    NoTimeLeft,
+}
+
+impl StartFailed {
+    /// The transfer's error for it.
+    pub(crate) fn kind(self) -> ErrorKind {
+        match self {
+            StartFailed::OutOfMemory => ErrorKind::OutOfMemory,
+            StartFailed::NoTimeLeft => ErrorKind::OperationTimedout,
+        }
+    }
+}
+
+impl From<OutOfMemory> for StartFailed {
+    fn from(_: OutOfMemory) -> Self {
+        StartFailed::OutOfMemory
+    }
+}
+
+impl From<StartFailed> for ConnectError {
+    /// As a resolve's failure: no time left fails it as an attempt that
+    /// timed out would.
+    fn from(e: StartFailed) -> Self {
+        match e {
+            StartFailed::OutOfMemory => ConnectError::OutOfMemory,
+            StartFailed::NoTimeLeft => ConnectError::Failed(None, ErrorKind::OperationTimedout),
+        }
+    }
+}
+
 /// Start the resolve of `name` in `family` over DoH, if the transfer of
 /// `cx` wants that, a probe for each query, IPv6's first as it has the
 /// preference in happy eyeballing (`Curl_doh`).
@@ -302,12 +338,8 @@ pub(crate) fn start<H: Host>(
     cx: &mut StepCx<'_, H>,
     name: &[u8],
     family: Family,
-) -> Result<Lookup, ConnectError> {
-    let released = cx
-        .rest
-        .reaping
-        .share()
-        .map_err(|OutOfMemory| ConnectError::OutOfMemory)?;
+) -> Result<Lookup, StartFailed> {
+    let released = cx.rest.reaping.share()?;
     let mut queries = [Query::Unasked, Query::Unasked];
     if family != Family::V4 {
         queries[0] = Query::Waiting(Vec::new());
@@ -320,8 +352,7 @@ pub(crate) fn start<H: Host>(
         queries,
         record: None,
         released,
-    }))
-    .map_err(|OutOfMemory| ConnectError::OutOfMemory)?;
+    }))?;
     // Whatever failed part of the way, the probes started go with this.
     let lookup = Lookup(shared.clone());
     for (query, what) in [(0, QueryType::Aaaa), (1, QueryType::A)] {
@@ -343,23 +374,21 @@ pub(crate) fn start_https<H: Host>(
     cx: &mut StepCx<'_, H>,
     name: &[u8],
     port: u16,
-) -> Result<Lookup, ConnectError> {
-    let oom = |OutOfMemory| ConnectError::OutOfMemory;
-    let released = cx.rest.reaping.share().map_err(oom)?;
+) -> Result<Lookup, StartFailed> {
+    let released = cx.rest.reaping.share()?;
     let shared = TryArc::try_new(Lock::new(State {
         gone: false,
         queries: [Query::Waiting(Vec::new()), Query::Unasked],
         record: None,
         released,
-    }))
-    .map_err(oom)?;
+    }))?;
     let lookup = Lookup(shared.clone());
     let mut asked = Vec::new();
     if port != 443 {
         let prefix = crate::text::Text::<24>::clipped(format_args!("_{port}._https."));
-        asked.try_extend_from_slice(prefix.0.bytes()).map_err(oom)?;
+        asked.try_extend_from_slice(prefix.0.bytes())?;
     }
-    asked.try_extend_from_slice(name).map_err(oom)?;
+    asked.try_extend_from_slice(name)?;
     let probe = Probe {
         shared,
         query: 0,
@@ -374,8 +403,7 @@ fn run_probe<H: Host>(
     cx: &mut StepCx<'_, H>,
     name: &[u8],
     probe: Probe,
-) -> Result<(), ConnectError> {
-    let oom = |OutOfMemory| ConnectError::OutOfMemory;
+) -> Result<(), StartFailed> {
     let query = match encode_query(name, probe.what) {
         Ok(query) => query,
         // C says so, and fails as if out of memory.
@@ -385,20 +413,18 @@ fn run_probe<H: Host>(
                 ErrorKind::OutOfMemory,
                 format_args!("Failed to encode DoH packet [{}]", number(e)),
             );
-            return Err(ConnectError::OutOfMemory);
+            return Err(StartFailed::OutOfMemory);
         }
     };
     // What is left of the master's time is the probe's.
     let left = match cx.time_left() {
         TimeLeft::Unlimited => None,
         TimeLeft::Remaining(left) => Some(left),
-        TimeLeft::Expired(_) => {
-            return Err(ConnectError::Failed(None, ErrorKind::OperationTimedout));
-        }
+        TimeLeft::Expired(_) => return Err(StartFailed::NoTimeLeft),
     };
-    let body = Handler::write(ProbeBody(probe.clone())).map_err(oom)?;
-    let easy = cx.easy().doh_probe(&query, body, left).map_err(oom)?;
-    let easy = try_box(easy).map_err(oom)?;
+    let body = Handler::write(ProbeBody(probe.clone()))?;
+    let easy = cx.easy().doh_probe(&query, body, left)?;
+    let easy = try_box(easy)?;
     let master = cx.me;
     let rest = &mut cx.rest;
     let t = &mut rest.tell;
@@ -412,7 +438,7 @@ fn run_probe<H: Host>(
         // The pool is the step's, apart from the multi meanwhile.
         pool: None,
     };
-    let (easy, host) = rest.events.internal(&mut ecx, master, easy).map_err(oom)?;
+    let (easy, host) = rest.events.internal(&mut ecx, master, easy)?;
     let rows = Rows {
         slots: &mut *rest.tell.slots,
         timers: &mut *rest.timers,
@@ -437,7 +463,7 @@ fn run_probe<H: Host>(
             if let Owner::Internal { host: Some(h), .. } = owner {
                 rest.events.internal_gone(refused.easy, h);
             }
-            return Err(ConnectError::OutOfMemory);
+            return Err(StartFailed::OutOfMemory);
         }
     };
     rest.tell.counts.internal_added();

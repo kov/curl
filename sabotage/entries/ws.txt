@@ -224,9 +224,9 @@ file: crates/curl-core/src/multi/timers.rs
 witness: curl-core multi::tests::the_timer_hears_of_add_and_remove
 features: test-util
 --- old
-        let limit = self.connect.map_or(DEFAULT_CONNECT, TimeLimit::duration);
+        let limit = limits.connect.map_or(DEFAULT_CONNECT, TimeLimit::duration);
 --- new
-        let Some(limit) = self.connect.map(TimeLimit::duration) else {
+        let Some(limit) = limits.connect.map(TimeLimit::duration) else {
             return [total, None];
         };
 

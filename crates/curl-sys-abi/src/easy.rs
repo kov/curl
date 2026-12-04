@@ -116,7 +116,8 @@ pub(crate) enum PostBody {
 
 /// What the string infos point to, each ended by a zero byte: replaced
 /// only by a different text, so a pointer handed out lives until a later
-/// transfer's differs, or the handle goes.
+/// transfer's differs, or the handle goes; the addresses' are written in
+/// place, as C's arrays are, so theirs lives as long as the handle.
 #[derive(Default)]
 pub(crate) struct StringInfos {
     pub(crate) effective_url: Vec<u8>,
@@ -126,9 +127,35 @@ pub(crate) struct StringInfos {
     pub(crate) method: Vec<u8>,
     pub(crate) referer: Vec<u8>,
     pub(crate) rtsp_session_id: Vec<u8>,
-    pub(crate) primary_ip: Vec<u8>,
-    pub(crate) local_ip: Vec<u8>,
+    pub(crate) primary_ip: IpText,
+    pub(crate) local_ip: IpText,
     pub(crate) certinfo: crate::certinfo::Kept,
+}
+
+/// An address's text for `CURLINFO_PRIMARY_IP` or `CURLINFO_LOCAL_IP`, in
+/// room of C's `MAX_IPADR_LEN` (urldata.h's `remote_ip`, `local_ip`):
+/// written in place, so a pointer to it stays readable however the text
+/// changes, and clipped to the room as C's `curl_msnprintf` clips a Unix
+/// socket's path.
+pub(crate) struct IpText([u8; IpText::ROOM]);
+
+impl IpText {
+    /// `sizeof("ffff:ffff:ffff:ffff:ffff:ffff:255.255.255.255")`.
+    pub(crate) const ROOM: usize = 46;
+
+    /// Hold `text`, clipped, with a zero byte after it; where it is.
+    pub(crate) fn set(&mut self, text: &[u8]) -> *const core::ffi::c_char {
+        let n = text.len().min(Self::ROOM - 1);
+        self.0[..n].copy_from_slice(&text[..n]);
+        self.0[n] = 0;
+        self.0.as_ptr().cast()
+    }
+}
+
+impl Default for IpText {
+    fn default() -> Self {
+        IpText([0; Self::ROOM])
+    }
 }
 
 /// Where the handle's transfer is.

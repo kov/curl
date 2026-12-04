@@ -174,6 +174,20 @@ fn kept(
     Ok(kept.as_ptr().cast())
 }
 
+/// `text` kept in the handle's address info `which` says, written in
+/// place (`IpText`); the infos are made the first time.
+fn kept_ip(
+    easy: &ShimEasy,
+    which: fn(&mut StringInfos) -> &mut crate::easy::IpText,
+    text: &[u8],
+) -> Result<*const c_char, OutOfMemory> {
+    let mut infos = easy.string_infos.borrow_mut();
+    if infos.is_none() {
+        *infos = Some(try_box(StringInfos::default())?);
+    }
+    Ok(which(infos.as_deref_mut().expect("made above")).set(text))
+}
+
 /// An address as C writes it for the infos (`Curl_addr2string`): an
 /// IPv6 one without brackets.
 fn ip_text(ip: IpAddr) -> Result<Vec<u8>, OutOfMemory> {
@@ -343,20 +357,20 @@ fn value(easy: &ShimEasy, r: &TransferReport, info: CURLINFO, path_as_is: bool) 
         // Empty, and ports of -1, before any connection.
         ffi::CURLINFO_PRIMARY_IP => match r.primary().map(|ends| &ends.remote) {
             Some(Remote::Inet(remote)) => {
-                string(ip_text(remote.ip()).and_then(|t| kept(easy, |i| &mut i.primary_ip, &t)))
+                string(ip_text(remote.ip()).and_then(|t| kept_ip(easy, |i| &mut i.primary_ip, &t)))
             }
             // A Unix socket's path.
             Some(remote) => {
                 let path = remote.unix_path().unwrap_or_default();
-                string(kept(easy, |i| &mut i.primary_ip, path))
+                string(kept_ip(easy, |i| &mut i.primary_ip, path))
             }
-            None => string(kept(easy, |i| &mut i.primary_ip, b"")),
+            None => string(kept_ip(easy, |i| &mut i.primary_ip, b"")),
         },
         ffi::CURLINFO_LOCAL_IP => match r.primary().and_then(|ends| ends.local) {
             Some(local) => {
-                string(ip_text(local.ip()).and_then(|t| kept(easy, |i| &mut i.local_ip, &t)))
+                string(ip_text(local.ip()).and_then(|t| kept_ip(easy, |i| &mut i.local_ip, &t)))
             }
-            None => string(kept(easy, |i| &mut i.local_ip, b"")),
+            None => string(kept_ip(easy, |i| &mut i.local_ip, b"")),
         },
         // A Unix socket has no ports (`CUR_IP_QUAD_HAS_PORTS`).
         ffi::CURLINFO_PRIMARY_PORT => Value::Long(match r.primary().map(|ends| &ends.remote) {

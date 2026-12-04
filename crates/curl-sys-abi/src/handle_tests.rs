@@ -7385,6 +7385,46 @@ unsafe extern "C" fn access_unlock(_: *mut CURL, data: ffi::curl_lock_data, user
     calls.lock().unwrap().push((None, data.0 as c_int));
 }
 
+/// A pointer an address info gave stays where it was when a later
+/// transfer's address differs, and reads the new one: the text is written
+/// in place, as C's `remote_ip` and `local_ip` arrays are, never freed
+/// under the application.
+#[test]
+fn an_address_info_is_written_where_it_was() {
+    const OK: &[u8] = b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+    let first = answering(OK);
+    // A second address on the loopback network.
+    let other = std::net::TcpListener::bind("127.0.0.2:0").unwrap();
+    let second = other.local_addr().unwrap().port();
+    std::thread::spawn(move || {
+        use std::io::{Read as _, Write as _};
+        let (mut peer, _) = other.accept().unwrap();
+        let mut chunk = [0; 1024];
+        let _read = peer.read(&mut chunk);
+        let _gone = peer.write_all(OK);
+    });
+    let c = curl_easy_init();
+    long(c, ffi::CURLOPT_TIMEOUT, 10);
+    let mut kept = Vec::new();
+    for (host, port) in [("127.0.0.1", first), ("127.0.0.2", second)] {
+        let url = std::ffi::CString::new(format!("http://{host}:{port}/")).unwrap();
+        pointer(c, ffi::CURLOPT_URL, url.as_ptr().cast_mut());
+        // SAFETY: a live handle.
+        assert_eq!(unsafe { curl_easy_perform(c) }, CURLE_OK);
+        let at = [ffi::CURLINFO_PRIMARY_IP, ffi::CURLINFO_LOCAL_IP]
+            .map(|ip| info::<*const c_char>(c, ip));
+        if kept.is_empty() {
+            kept.extend(at);
+        }
+        assert_eq!(at.as_slice(), kept.as_slice(), "{host}");
+        // The kernel connects from 127.0.0.1 to either.
+        assert_eq!(text_of(kept[0]), host);
+        assert_eq!(text_of(kept[1]), "127.0.0.1");
+    }
+    // SAFETY: a live handle, not used again.
+    unsafe { curl_easy_cleanup(c) };
+}
+
 /// A server on this machine answering each connection with `reply`.
 fn answering(reply: &'static [u8]) -> u16 {
     use std::io::{Read as _, Write as _};

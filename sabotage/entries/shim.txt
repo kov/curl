@@ -712,3 +712,13 @@ witness: curl-sys-abi handle_tests::a_handle_added_from_its_share_s_lock_functio
     if easy.out_of_reach() {
 --- new
     if easy.out_of_reach() && false {
+
+=== an address info's text moves when a later transfer's address differs
+file: crates/curl-sys-abi/src/getinfo.rs
+witness: curl-sys-abi handle_tests::an_address_info_is_written_where_it_was
+--- old
+    Ok(which(infos.as_deref_mut().expect("made above")).set(text))
+--- new
+    let mut moved = Box::new(crate::easy::IpText::default());
+    let _ = which(infos.as_deref_mut().expect("made above"));
+    Ok(Box::leak(moved).set(text))

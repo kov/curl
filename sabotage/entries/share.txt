@@ -752,3 +752,13 @@ features: test-util
         let reachable = self.handle_own || easy.shared(Kind::Connections).is_some();
 --- new
         let reachable = self.handle_own;
+
+=== a share cleaned up is freed though its lock function linked a handle to it
+file: crates/curl-sys-abi/src/share.rs
+witness: curl-sys-abi share::tests::a_handle_its_lock_function_links_keeps_a_cleaned_share
+--- old
+    // share then stays the handles', the last of which frees it.
+    if shim.in_use() {
+--- new
+    // share then stays the handles', the last of which frees it.
+    if shim.in_use() && false {

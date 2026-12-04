@@ -46,6 +46,10 @@ struct Settings {
     user: *mut c_void,
     /// A handle has been given it (`has_been_shared`).
     linked_once: bool,
+    /// The application cleaned it up while a handle its lock function
+    /// linked held it: the last handle to let go frees it, as C's count
+    /// does.
+    cleaned: bool,
 }
 
 // SAFETY: `user` is the application's, only handed back to its own lock
@@ -67,6 +71,18 @@ impl ShimShare {
     /// Whether a handle holds it.
     fn in_use(&self) -> bool {
         self.core.holders() > 1
+    }
+
+    /// Whether the caller, which let go of it, was the last to hold a
+    /// share the application already cleaned up, and so frees it; asked
+    /// under the settings' lock, so only one caller is told yes.
+    fn last_of_cleaned(&self) -> bool {
+        let mut set = self.settings.lock().expect("no panic holds it");
+        let last = set.cleaned && !self.in_use();
+        if last {
+            set.cleaned = false;
+        }
+        last
     }
 
     /// Lock the share itself for `curl`, where both lock functions are
@@ -129,6 +145,7 @@ pub extern "C" fn curl_share_init() -> *mut CURLSH {
             unlock: None,
             user: ptr::null_mut(),
             linked_once: false,
+            cleaned: false,
         }),
     };
     match try_box(shim) {
@@ -296,11 +313,33 @@ pub unsafe extern "C" fn curl_share_cleanup(sh: *mut CURLSH) -> CURLSHcode {
         return CURLSHE_IN_USE;
     }
     let locked = shim.lock_share(ptr::null_mut());
-    shim.magic.store(0, Ordering::Release);
+    // The lock function may have linked a handle: asked again under the
+    // lock, as C decides on the count it takes there (`share_unlink`). The
+    // share then stays the handles', the last of which frees it.
+    if shim.in_use() {
+        shim.change(|set| set.cleaned = true);
+        shim.unlock_share(ptr::null_mut(), locked);
+        return CURLSHE_OK;
+    }
     // SAFETY: the share came from `Box::leak` in `curl_share_init`, no
-    // handle holds it, and the caller does not use it again. The lock
-    // functions are copied out before it goes.
-    let gone = unsafe { Box::from_raw(sh.cast::<ShimShare>()) };
+    // handle holds it, and the caller does not use it again.
+    unsafe { destroy(sh.cast::<ShimShare>(), locked) };
+    CURLSHE_OK
+}
+const _: ffi::proto::curl_share_cleanup = curl_share_cleanup;
+
+/// Free the share at `sh`, its connections closed under their lock, the
+/// share's own lock let go first if `locked` (`share_destroy`).
+///
+/// # Safety
+///
+/// `sh` came from `Box::leak` in `curl_share_init`, no handle holds it,
+/// and nothing uses it again.
+unsafe fn destroy(sh: *mut ShimShare, locked: bool) {
+    // SAFETY: as the caller guarantees.
+    let gone = unsafe { Box::from_raw(sh) };
+    gone.magic.store(0, Ordering::Release);
+    // The lock functions are copied out before it goes.
     let Settings {
         lock, unlock, user, ..
     } = gone.settings();
@@ -324,9 +363,7 @@ pub unsafe extern "C" fn curl_share_cleanup(sh: *mut CURLSH) -> CURLSHcode {
     if connections {
         locks.unlock(Kind::Connections);
     }
-    CURLSHE_OK
 }
-const _: ffi::proto::curl_share_cleanup = curl_share_cleanup;
 
 /// `CURLOPT_SHARE`: refused while the handle holds a connection, as C
 /// refuses it with `data->conn` set (`setopt_share`), saying so to a verbose
@@ -377,15 +414,24 @@ pub(crate) fn unlink(easy: &ShimEasy) -> Result<(), Refused> {
         return Ok(());
     };
     // SAFETY: a share outlives the handles holding it: cleanup refuses it
-    // while they do.
-    let old = unsafe { old.as_ref() };
+    // while they do, or leaves it to the last of them.
+    let share = unsafe { old.as_ref() };
     let curl = easy.as_curl();
-    let locked = old.lock_share(curl);
+    let locked = share.lock_share(curl);
     let unlinked = set_core(easy, None);
     if unlinked.is_ok() {
         easy.share.set(None);
+        let last = share.last_of_cleaned();
+        // Let go before it is freed, as C's `share_unlink` does.
+        share.unlock_share(curl, locked);
+        if last {
+            // SAFETY: the application cleaned it up, this handle was the
+            // last to hold it, and nothing reaches it through the handle.
+            unsafe { destroy(old.as_ptr(), false) };
+        }
+        return unlinked;
     }
-    old.unlock_share(curl, locked);
+    share.unlock_share(curl, locked);
     unlinked
 }
 
@@ -473,5 +519,92 @@ mod tests {
         assert_eq!(kind(shim, ffi::CURL_LOCK_DATA_DNS, true), CURLSHE_OK);
         // SAFETY: a live share, held by none, not used again.
         assert_eq!(unsafe { curl_share_cleanup(sh) }, CURLSHE_OK);
+    }
+
+    /// What the lock functions of `a_handle_its_lock_function_links_keeps_a_cleaned_share`
+    /// reach: the handle to link, the share, and whether cleanup asked.
+    struct Linker {
+        curl: *mut CURL,
+        sh: *mut CURLSH,
+        armed: bool,
+    }
+
+    unsafe extern "C" fn linking_lock(
+        curl: *mut CURL,
+        _: curl_lock_data,
+        _: ffi::curl_lock_access,
+        user: *mut c_void,
+    ) {
+        // SAFETY: the test's `Linker`, which outlives the share.
+        let linker = unsafe { &mut *user.cast::<Linker>() };
+        if curl.is_null() && linker.armed {
+            linker.armed = false;
+            // SAFETY: a live handle and share.
+            let set = unsafe {
+                crate::setopt::curl_easy_setopt(linker.curl, ffi::CURLOPT_SHARE, linker.sh)
+            };
+            assert_eq!(set, ffi::CURLE_OK);
+        }
+    }
+
+    unsafe extern "C" fn linking_unlock(_: *mut CURL, _: curl_lock_data, _: *mut c_void) {}
+
+    /// A handle the lock function links while the share is cleaned up
+    /// holds it: the share stays, in use, until that handle lets go, which
+    /// frees it, as C's count decides under the lock (`share_unlink`).
+    #[test]
+    fn a_handle_its_lock_function_links_keeps_a_cleaned_share() {
+        let run = || {
+            let sh = curl_share_init();
+            let curl = crate::easy::curl_easy_init();
+            let mut linker = Linker {
+                curl,
+                sh,
+                armed: false,
+            };
+            // Reached only through this pointer, as the lock function does.
+            let at = &raw mut linker;
+            let lock: ffi::curl_lock_function = Some(linking_lock);
+            let unlock: ffi::curl_unlock_function = Some(linking_unlock);
+            let user: *mut c_void = at.cast();
+            let none: *mut CURLSH = ptr::null_mut();
+            let dns = ffi::CURL_LOCK_DATA_DNS;
+            // SAFETY: a live share, its lock functions and their data
+            // outliving it.
+            let set_lock = unsafe { curl_share_setopt(sh, ffi::CURLSHOPT_LOCKFUNC, lock) };
+            assert_eq!(set_lock, CURLSHE_OK);
+            // SAFETY: as above.
+            let set_unlock = unsafe { curl_share_setopt(sh, ffi::CURLSHOPT_UNLOCKFUNC, unlock) };
+            assert_eq!(set_unlock, CURLSHE_OK);
+            // SAFETY: as above.
+            let set_user = unsafe { curl_share_setopt(sh, ffi::CURLSHOPT_USERDATA, user) };
+            assert_eq!(set_user, CURLSHE_OK);
+            // Linked once and let go, so cleanup takes the lock.
+            for value in [sh, none] {
+                // SAFETY: a live handle, and a live share or none.
+                let set =
+                    unsafe { crate::setopt::curl_easy_setopt(curl, ffi::CURLOPT_SHARE, value) };
+                assert_eq!(set, ffi::CURLE_OK);
+            }
+            // SAFETY: the test's own `Linker`, no reference to it held.
+            unsafe { (*at).armed = true };
+            // SAFETY: a live share; the handle the lock function links
+            // holds it after.
+            assert_eq!(unsafe { curl_share_cleanup(sh) }, CURLSHE_OK);
+            // SAFETY: as above.
+            assert!(!unsafe { (*at).armed }, "the lock function was called");
+            // Still a share, and the handle's.
+            // SAFETY: the share the handle holds.
+            let set_dns = unsafe { curl_share_setopt(sh, ffi::CURLSHOPT_SHARE, dns) };
+            assert_eq!(set_dns, CURLSHE_IN_USE);
+            // SAFETY: a live handle, not used again.
+            unsafe { crate::easy::curl_easy_cleanup(curl) };
+        };
+        run();
+        #[cfg(feature = "debug-hooks")]
+        {
+            let ((), m) = curl_alloc::track::measure(run);
+            assert_eq!(m.bytes, 0, "the last handle to let go freed it");
+        }
     }
 }

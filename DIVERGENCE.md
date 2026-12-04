@@ -892,6 +892,17 @@ so: weaknesses kept because C has them.
   `the_remote_time_dates_only_a_file_the_transfer_opened`
   (`crates/curl-tool/tests/transfers.rs`) and tests 3041 and 3042.
 
+## Speeds C draws below zero
+
+- **The parallel meter draws a speed of 0 for a transfer whose counts both went down.** Once
+  the meter's ten stored draws have wrapped, its speed is the counts' change since the oldest
+  draw. A transfer whose attempt started over (a redirect, an authentication round) after a
+  larger body has counts below the stored ones: the rewrite counts such a change as none.
+  C subtracts signed `curl_off_t` (`progress_meter`, `src/tool_progress.c`) and draws the
+  larger of the two directions' speeds, so with one direction gone down it draws the other's,
+  as the rewrite does, and with both gone down a negative speed. Read from the code. Pinned by
+  `a_count_that_goes_down_draws_no_speed` (`crates/curl-tool/src/operate/parallel.rs`).
+
 ## Files C lets two transfers write
 
 - **A file a server names for `-J` is given up to a transfer of the same run that opens it

@@ -695,8 +695,10 @@ impl Meter {
             let (dl, ul, stamp) = self.speeds[self.speed_at];
             let stamp = stamp.expect("every draw stamped once wrapped");
             // A count that went down since, its attempt's counts started
-            // over (a redirect, an auth round), moved nothing: C's signed
-            // difference shows such a speed negative.
+            // over (a redirect, an auth round), moved nothing. C's signed
+            // differences give the faster direction's speed too, so they
+            // differ only when both went down: C's is then negative
+            // (DIVERGENCE.md).
             (stamp, dlnow.saturating_sub(dl), ulnow.saturating_sub(ul))
         } else {
             (start, dlnow, ulnow)
@@ -1041,20 +1043,29 @@ mod tests {
 
     /// A transfer whose counts start over after the speeds wrapped (a
     /// redirect or an auth round after a large body) draws no speed for
-    /// it, where C's signed difference draws a negative one: never an
-    /// underflow.
+    /// it: never an underflow. One direction gone down draws the other's
+    /// speed, 0 here, as C's larger of the two does; both gone down draw
+    /// 0 too, where C's signed differences draw a negative speed.
     #[test]
     fn a_count_that_goes_down_draws_no_speed() {
-        let start = Instant::now();
-        let mut meter = Meter::new();
-        let mut list = [counted(0, 0, 0, 0)];
-        for n in 1..=10u64 {
-            list[0].gauge.downloaded.store(n * 1000, Ordering::Relaxed);
-            drawn(&mut meter, &mut list, at(start, n * 1000, 1, 1, false));
+        for both in [false, true] {
+            let start = Instant::now();
+            let mut meter = Meter::new();
+            let mut list = [counted(0, 0, 0, 0)];
+            for n in 1..=10u64 {
+                list[0].gauge.downloaded.store(n * 1000, Ordering::Relaxed);
+                if both {
+                    list[0].gauge.uploaded.store(n * 1000, Ordering::Relaxed);
+                }
+                drawn(&mut meter, &mut list, at(start, n * 1000, 1, 1, false));
+            }
+            list[0].gauge.downloaded.store(5, Ordering::Relaxed);
+            if both {
+                list[0].gauge.uploaded.store(5, Ordering::Relaxed);
+            }
+            let line = drawn(&mut meter, &mut list, at(start, 11_000, 1, 1, false));
+            assert!(line.ends_with("     0      "), "both={both} {line:?}");
         }
-        list[0].gauge.downloaded.store(5, Ordering::Relaxed);
-        let line = drawn(&mut meter, &mut list, at(start, 11_000, 1, 1, false));
-        assert!(line.ends_with("     0      "), "{line:?}");
     }
 
     /// A transfer's counts and totals stay in those of the ended

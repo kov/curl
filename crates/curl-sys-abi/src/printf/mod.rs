@@ -822,6 +822,20 @@ mod tests {
             snprintf!(c"%*2d|", 3 as c_int, 2 as c_int),
             (0, String::new())
         );
+        // A zero is a digit there too, and a `*` with an index is still a
+        // `*`; each run against the C build.
+        assert_eq!(
+            snprintf!(c"%*0d|", 1 as c_int, 2 as c_int),
+            (0, String::new())
+        );
+        assert_eq!(
+            snprintf!(c"%*05d|", 1 as c_int, 2 as c_int),
+            (0, String::new())
+        );
+        assert_eq!(
+            snprintf!(c"%1$*2$5d|", 1 as c_int, 2 as c_int),
+            (0, String::new())
+        );
     }
 
     /// A width or precision given more than once is read as C's build

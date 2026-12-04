@@ -9,6 +9,7 @@ use curl_core::error::ErrorKind;
 use curl_core::tls::{TlsCx, TlsIdentity};
 
 use crate::crypt::{self, CertContext, CertStore, StoreLocation};
+use crate::named::{Named, named};
 use crate::session::wide;
 use crate::text::{Text, Wide};
 
@@ -100,10 +101,10 @@ pub(crate) fn certificate(
     io: &mut TlsCx<'_>,
 ) -> Result<(Option<CertStore>, Option<CertContext>), ErrorKind> {
     let o = &identity.options;
-    let (cert, blob) = match (&o.cert, &o.cert_blob) {
-        (Some(c), _) => (Some(c.as_slice()), None),
-        (None, Some(b)) => (None, Some(b.as_slice())),
-        (None, None) => return Ok((None, None)),
+    let (cert, blob) = match named(o.cert_blob.as_deref(), o.cert.as_deref()) {
+        Some(Named::Blob(b)) => (None, Some(b)),
+        Some(Named::Name(n)) => (Some(n), None),
+        None => return Ok((None, None)),
     };
     let mut located = None;
     let mut file = None;

@@ -41,3 +41,11 @@ platform: windows
             if plain > bytes.len() {
 --- new
             if false && plain > bytes.len() {
+
+=== Schannel presents the certificate file or store when a blob is set too
+file: crates/curl-schannel/src/named.rs
+witness: curl-schannel named::tests::the_blob_is_named_before_the_file
+--- old
+    match (blob, name) {
+--- new
+    match (blob.filter(|_| name.is_none()), name) {

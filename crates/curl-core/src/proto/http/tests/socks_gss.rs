@@ -389,6 +389,48 @@ fn granted_protection_fails_after_the_request() {
     assert!(!lines.iter().any(|l| l.starts_with("Unable")), "{lines:?}");
 }
 
+/// Granted protection fails the handshake in the request's state: C
+/// fails it after the request's flush, before its state would move to
+/// the reply's (`SOCKS5_ST_REQ1_SEND`). The changes are traced in the
+/// debug build.
+#[cfg(feature = "debug-hooks")]
+#[test]
+fn granted_protection_fails_before_the_reply_is_awaited() {
+    let (gss, libraries) = scripted();
+    gss.then(Answer::Stepped(complete(true, true), b"t".to_vec()))
+        .then(Answer::Initiator(Ok(b"u".to_vec())))
+        .then(Answer::Wrapped(Ok(b"w".to_vec())))
+        .then(Answer::Unwrapped(Ok(b"\x02".to_vec())));
+    let replies: [&[u8]; 3] = [b"\x05\x01", b"\x01\x02\x00\x01w", b"\x05\x00"];
+    let talk = Conversation::replies(&replies, false).per_send();
+    let mut m = serving(Peer::Accepts, &[&talk]);
+    let mut e = Easy::new();
+    e.set_libraries(libraries);
+    let components = crate::components::Components::new().unwrap();
+    components.configure(b"socks");
+    e.set_components(Some(components));
+    let ran = get_with(&mut m, e, "/", talk, |o| {
+        through_socks(o, "socks5h", b"http://origin.example/a");
+    });
+    assert_eq!(ran.result, Err(ErrorKind::Proxy));
+    let said: Vec<String> = ran
+        .seen
+        .text()
+        .into_iter()
+        .map(|l| l.trim_end().to_owned())
+        .filter(|l| l.starts_with("[SOCKS] ["))
+        .collect();
+    // The positive control: the request's state is said as it is made.
+    assert!(
+        said.iter().any(|l| l.ends_with("-> [SOCKS5_REQ1_SEND]")),
+        "{said:#?}"
+    );
+    assert!(
+        !said.iter().any(|l| l.ends_with("-> [SOCKS5_RESP1_RECV]")),
+        "{said:#?}"
+    );
+}
+
 /// The proxy's service names the context, at the proxy's host; it makes
 /// the proxy's credentials, so the user and password method is offered
 /// too.

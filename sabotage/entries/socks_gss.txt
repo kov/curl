@@ -164,3 +164,12 @@ features: test-util,debug-hooks
             SocksError::Gss(_) | SocksError::GssProtection | SocksError::OutOfMemory
 --- new
             SocksError::GssProtection | SocksError::OutOfMemory
+
+=== granted GSS-API protection moves on to await the reply
+file: crates/curl-core/src/conn/socks.rs
+witness: curl-core proto::http::tests::socks_gss::granted_protection_fails_before_the_reply_is_awaited
+features: test-util,debug-hooks
+--- old
+            State::Req1Send if self.granted == 0 => State::Resp1Recv,
+--- new
+            State::Req1Send => State::Resp1Recv,

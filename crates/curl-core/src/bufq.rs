@@ -218,8 +218,12 @@ impl ChunkQueue {
     pub(crate) fn pass<E>(&mut self, to: &mut PassTo<'_, E>) -> Result<usize, E> {
         let mut went = 0;
         while !self.is_empty() {
+            let given = self.peek().len();
             match to(self.peek()) {
                 Passed::Bytes(n) => {
+                    // Our own layers take what they were given or less:
+                    // one saying more would drop bytes never sent.
+                    assert!(n.get() <= given, "passed on no more than given");
                     self.skip(n.get());
                     went += n.get();
                 }
@@ -302,6 +306,19 @@ mod tests {
         assert_eq!(q.peek(), b"gh");
         q.skip(3);
         assert_eq!(q.peek(), b"j");
+    }
+
+    /// A receiver saying it took more than the chunk it was handed is a
+    /// fault of ours, caught there, not bytes of the next chunk dropped
+    /// unsent.
+    #[test]
+    #[should_panic(expected = "passed on no more than given")]
+    fn a_receiver_taking_past_its_chunk_is_caught() {
+        let mut q = ChunkQueue::new(4, 3);
+        q.write(b"abcdefgh").unwrap();
+        let mut over =
+            |b: &[u8]| Passed::<OutOfMemory>::Bytes(NonZeroUsize::new(b.len() + 2).unwrap());
+        let _ = q.pass(&mut over);
     }
 
     /// A write passed on goes on filling the chunks each time they are

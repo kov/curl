@@ -91,3 +91,11 @@ witness: curl-core proto::http::tests::each_transfer_reads_its_own_size_in_the_m
             let max = self.read_size(cx.easy().options().limits.buffer_size.get());
 --- new
             let max = self.read_size(cx.easy().options().limits.buffer_size.get().max(32768));
+
+=== a receiver saying it took past its chunk drops the next chunk's bytes unsent
+file: crates/curl-core/src/bufq.rs
+witness: curl-core bufq::tests::a_receiver_taking_past_its_chunk_is_caught
+--- old
+                    assert!(n.get() <= given, "passed on no more than given");
+--- new
+                    let _ = given;

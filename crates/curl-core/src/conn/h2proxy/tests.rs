@@ -206,6 +206,12 @@ fn a_tunnel_holding_the_origin_s_data_has_input_pending() {
             },
             "held {held}"
         );
+        // Said as C says it (daeacceb47).
+        let said = format!(
+            "trace: [0] conn alive -> 1, input_pending={}",
+            u8::from(held)
+        );
+        assert!(notes.0.contains(&said), "{:?}", notes.0);
     }
 }
 
@@ -238,6 +244,11 @@ fn a_tunnel_whose_session_ended_is_dead_and_says_no_goodbye() {
             }
         };
         assert_eq!(alive, expected, "ended {ended}");
+        let said = format!(
+            "trace: [0] conn alive -> {}, input_pending=0",
+            u8::from(!ended)
+        );
+        assert!(notes.0.contains(&said), "{:?}", notes.0);
         let shut = p.shutdown(&mut notes, Below::new(&mut layers, &socket));
         if ended {
             assert_eq!(shut, Ok(Handshake::Done));

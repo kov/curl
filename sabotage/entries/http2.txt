@@ -1486,10 +1486,13 @@ witness: curl-core proto::http2::tests::a_connection_whose_session_ended_takes_n
 file: crates/curl-core/src/conn/h2proxy.rs
 witness: curl-core conn::h2proxy::tests::a_tunnel_whose_session_ended_is_dead_and_says_no_goodbye
 --- old
-        if self.session.ended().is_some() {
-            return Alive::Dead;
-        }
+        let answer = if self.session.ended().is_some() {
+            Alive::Dead
+        } else {
 --- new
+        let answer = if false {
+            Alive::Dead
+        } else {
 
 === a tunnel whose session ended says goodbye
 file: crates/curl-core/src/conn/h2proxy.rs
@@ -1567,3 +1570,11 @@ features: test-util debug-hooks
             close_internally(conns, id, exits, now);
 --- new
             close(conns, id, Evicted::Linger, exits, now);
+
+=== an HTTP/2 proxy tunnel's alive check is said in other words than C's
+file: crates/curl-core/src/conn/h2proxy.rs
+witness: curl-core conn::h2proxy::tests::a_tunnel_holding_the_origin_s_data_has_input_pending
+--- old
+                "[0] conn alive -> {}, input_pending={}",
+--- new
+                "[0] conn alive -> {}, pending={}",

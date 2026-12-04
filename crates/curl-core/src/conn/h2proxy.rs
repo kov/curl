@@ -895,52 +895,28 @@ impl Part<Below<'_>> for H2Proxy {
 
     /// Alive while the layers below are and the session is not over: what
     /// an idle connection was sent, the proxy's frames, is read; input is
-    /// pending where the tunnel holds data the origin sent
-    /// (`proxy_h2_connisalive`).
-    fn is_alive(&mut self, cx: &mut dyn LayerCx, mut below: Below<'_>) -> Alive {
-        if self.session.ended().is_some() {
-            return Alive::Dead;
-        }
-        let alive = match below.reborrow().alive(cx) {
-            Alive::Dead => Alive::Dead,
-            Alive::Alive {
-                input_pending: false,
-            } => Alive::Alive {
-                input_pending: false,
-            },
-            Alive::Changed => Alive::Changed,
-            Alive::Alive {
-                input_pending: true,
-            } => {
-                let mut buf = [0u8; CHUNK];
-                let alive = match below.recv(cx, &mut buf) {
-                    Ok(Recv::Data(n)) => {
-                        self.input.try_extend_from_slice(&buf[..n.get()]).is_ok()
-                            && self.feed(cx).is_ok()
-                            && !self.over()
-                    }
-                    Ok(Recv::Eof) => {
-                        self.conn_closed = true;
-                        !self.over()
-                    }
-                    Ok(Recv::WouldBlock) => true,
-                    Err(_) => false,
-                };
-                if alive {
-                    Alive::Alive {
-                        input_pending: false,
-                    }
-                } else {
-                    Alive::Dead
-                }
-            }
+    /// pending where the tunnel holds data the origin sent; the answer is
+    /// traced (`cf_h2_proxy_is_alive`).
+    fn is_alive(&mut self, cx: &mut dyn LayerCx, below: Below<'_>) -> Alive {
+        let answer = if self.session.ended().is_some() {
+            Alive::Dead
+        } else {
+            self.connisalive(cx, below)
         };
-        match alive {
-            Alive::Alive { .. } => Alive::Alive {
-                input_pending: !self.tunnel.held().is_empty(),
-            },
-            other => other,
-        }
+        let (alive, pending) = match answer {
+            Alive::Dead => (false, false),
+            Alive::Changed => (true, false),
+            Alive::Alive { input_pending } => (true, input_pending),
+        };
+        cx.of(
+            Component::H2Proxy,
+            format_args!(
+                "[0] conn alive -> {}, input_pending={}",
+                u8::from(alive),
+                u8::from(pending)
+            ),
+        );
+        answer
     }
 
     fn filter(&self) -> Option<Component> {
@@ -1036,6 +1012,51 @@ impl Layer for H2Proxy {
 }
 
 impl H2Proxy {
+    /// The tunnel's own answer, the session known not ended
+    /// (`proxy_h2_connisalive`).
+    fn connisalive(&mut self, cx: &mut dyn LayerCx, mut below: Below<'_>) -> Alive {
+        let alive = match below.reborrow().alive(cx) {
+            Alive::Dead => Alive::Dead,
+            Alive::Alive {
+                input_pending: false,
+            } => Alive::Alive {
+                input_pending: false,
+            },
+            Alive::Changed => Alive::Changed,
+            Alive::Alive {
+                input_pending: true,
+            } => {
+                let mut buf = [0u8; CHUNK];
+                let alive = match below.recv(cx, &mut buf) {
+                    Ok(Recv::Data(n)) => {
+                        self.input.try_extend_from_slice(&buf[..n.get()]).is_ok()
+                            && self.feed(cx).is_ok()
+                            && !self.over()
+                    }
+                    Ok(Recv::Eof) => {
+                        self.conn_closed = true;
+                        !self.over()
+                    }
+                    Ok(Recv::WouldBlock) => true,
+                    Err(_) => false,
+                };
+                if alive {
+                    Alive::Alive {
+                        input_pending: false,
+                    }
+                } else {
+                    Alive::Dead
+                }
+            }
+        };
+        match alive {
+            Alive::Alive { .. } => Alive::Alive {
+                input_pending: !self.tunnel.held().is_empty(),
+            },
+            other => other,
+        }
+    }
+
     /// The code and length C's lines give what a receive came to.
     fn code_of(&self, got: &io::Result<Recv>) -> (u16, usize) {
         match got {

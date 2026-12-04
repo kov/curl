@@ -183,10 +183,11 @@ impl fmt::Display for Alpn<'_> {
 /// key, and the settings its connection was made with, which a session
 /// found must also match.
 pub struct SessionPeer {
-    /// The key, written once: its length is its own.
+    /// The key, written once, then the origin's name, as `kind` says it
+    /// is, in one allocation.
     key: Vec<u8>,
-    /// The origin's name, as `kind` says it is.
-    name: Vec<u8>,
+    /// Where the key ends: the length the one pass wrote.
+    key_len: usize,
     identity: TryArc<TlsIdentity>,
     /// The connection's TLS keeps the sessions the peer gives; not over a
     /// QUIC library that takes none (`Flavour::keeps_sessions`), which
@@ -212,12 +213,10 @@ impl SessionPeer {
         dial: Dial,
     ) -> Result<SessionPeer, OutOfMemory> {
         let peer = super::TlsPeer::of(origin, false, None);
-        let key = peer_key(identity, origin, via, tls_id, dial)?;
-        let mut name = Vec::new();
-        name.try_extend_from_slice(peer.name)?;
+        let (key, key_len) = peer_key(identity, origin, via, tls_id, dial, peer.name)?;
         Ok(SessionPeer {
             key,
-            name,
+            key_len,
             identity: identity.clone(),
             keeps: true,
             kind: peer.kind,
@@ -246,7 +245,7 @@ impl SessionPeer {
 
     /// The key, as the trace shows it.
     pub fn key(&self) -> &[u8] {
-        &self.key
+        &self.key[..self.key_len]
     }
 
     /// The identity the connection's TLS was made with.
@@ -256,7 +255,7 @@ impl SessionPeer {
 
     /// The origin's name and what it is (`TlsPeer`'s).
     pub(crate) fn name(&self) -> (&[u8], super::TlsPeerKind) {
-        (&self.name, self.kind)
+        (&self.key[self.key_len..], self.kind)
     }
 
     /// The connection's sessions are kept (`CURLOPT_SSL_SESSIONID_CACHE`),
@@ -1061,19 +1060,31 @@ fn peer_key(
     via: Option<&Peer>,
     tls_id: &dyn fmt::Display,
     dial: Dial,
-) -> Result<Vec<u8>, OutOfMemory> {
+    name: &[u8],
+) -> Result<(Vec<u8>, usize), OutOfMemory> {
     // One pass, as C's dynbuf: the paths in it are resolved once, so the
-    // key is what they were then, whatever the directory does after.
+    // key is what they were then, whatever the directory does after. Room
+    // for a key of the usual size and the name is taken at once, so the
+    // buffer grows only for a longer one.
+    let mut key = Vec::new();
+    key.try_reserve(KEY_ROOM + name.len())?;
     let mut fill = Fill {
-        key: Vec::new(),
+        key,
         out_of_memory: false,
     };
     write_key(&mut fill, identity, origin, via, tls_id, dial);
     if fill.out_of_memory {
         return Err(OutOfMemory);
     }
-    Ok(fill.key)
+    let key_len = fill.key.len();
+    fill.key.try_extend_from_slice(name)?;
+    Ok((fill.key, key_len))
 }
+
+/// The room taken for a key before it is written: a peer's name and
+/// port, its settings and the library's name, and two of its paths at
+/// their usual length.
+const KEY_ROOM: usize = 256;
 
 fn write_key(
     out: &mut dyn Sink,

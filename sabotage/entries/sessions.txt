@@ -207,3 +207,11 @@ features: test-util
     write_key(&mut fill, identity, origin, via, tls_id, dial);
     write_key(&mut fill, identity, origin, via, tls_id, dial);
     if fill.out_of_memory {
+
+=== a peer's session key grows as it is written
+file: crates/curl-core/src/tls/cache.rs
+witness: curl-core an_https_get_stays_within_its_allocation_budget
+--- old
+    key.try_reserve(KEY_ROOM + name.len())?;
+--- new
+    key.try_reserve(0)?;

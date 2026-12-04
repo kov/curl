@@ -192,3 +192,11 @@ witness: curl-core multi::sockets::tests::a_pollset_grows_past_its_room_in_place
             }
 --- new
             Store::Inline { .. } => {}
+
+=== the longest abstract Unix name handed to an opener counts its leading zero against the room
+file: crates/curl-sys-abi/src/sockets.rs
+witness: curl-sys-abi sockets::tests::the_longest_abstract_name_fills_the_address
+--- old
+        assert!(path.len() < un.sun_path.len(), "a Unix path fits");
+--- new
+        assert!(at + path.len() < un.sun_path.len(), "a Unix path fits");

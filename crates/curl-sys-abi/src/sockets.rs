@@ -162,8 +162,9 @@ impl SockaddrEx {
         let mut un: sys::sockaddr_un = unsafe { core::mem::zeroed() };
         un.sun_family = sys::AF_UNIX as sys::sa_family_t;
         let at = usize::from(abstract_name);
-        // The setup refused a path too long for it.
-        assert!(at + path.len() < un.sun_path.len(), "a Unix path fits");
+        // The setup refused a name of the room or longer (`UNIX_PATH_ROOM`):
+        // a path takes its terminator, an abstract name its leading zero.
+        assert!(path.len() < un.sun_path.len(), "a Unix path fits");
         for (to, &b) in un.sun_path[at..].iter_mut().zip(path) {
             *to = b as core::ffi::c_char;
         }
@@ -668,5 +669,31 @@ mod tests {
         let name: Vec<u8> = un.sun_path[..8].iter().map(|&c| c as u8).collect();
         assert_eq!(name, b"\0s46abs\0");
         assert_eq!(abs.read(), None, "not read back as TCP's");
+    }
+
+    /// An abstract name as long as the setup lets through, one short of
+    /// the room, fills it: the zero before it and the name, as C's
+    /// `Curl_unix2addr` writes it, never an abort.
+    #[test]
+    fn the_longest_abstract_name_fills_the_address() {
+        // SAFETY: all-zero bytes are a valid `sockaddr_un`.
+        let room = unsafe { core::mem::zeroed::<sys::sockaddr_un>() }
+            .sun_path
+            .len();
+        let name = vec![b'n'; room - 1];
+        let abs = SockaddrEx::unix(&name, true);
+        let at = core::mem::offset_of!(sys::sockaddr_un, sun_path);
+        assert_eq!(abs.addrlen as usize, at + room);
+        // SAFETY: the storage holds the `sockaddr_un` written.
+        let un = unsafe { (&raw const abs.addr).cast::<sys::sockaddr_un>().read() };
+        assert_eq!(un.sun_path[0], 0);
+        assert!(
+            un.sun_path[1..]
+                .iter()
+                .all(|&c| c == b'n' as core::ffi::c_char)
+        );
+        // And a path as long, with its terminator.
+        let path = SockaddrEx::unix(&name, false);
+        assert_eq!(path.addrlen as usize, at + room);
     }
 }

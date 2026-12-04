@@ -639,10 +639,12 @@ pub(crate) unsafe fn set_post(easy: NonNull<ShimEasy>, mime: *mut c_void) -> Res
     {
         return Ok(());
     }
-    detach(shim);
     let Some(m) = mime else {
+        detach(shim);
         return Ok(());
     };
+    // A tree refused leaves the handle posting what it did: the checks
+    // come before the old tree goes (`Curl_mime_set_subparts`).
     let posted = shim.posted_or_make().map_err(|_| Refused::OutOfMemory)?;
     // SAFETY: as the caller guarantees.
     let tree = unsafe { &mut *m.as_ptr() };
@@ -652,6 +654,7 @@ pub(crate) unsafe fn set_post(easy: NonNull<ShimEasy>, mime: *mut c_void) -> Res
     if !rewind_tree(tree) {
         return Err(Refused::Rewind);
     }
+    detach(shim);
     tree.parent = Parent::Easy(easy);
     posted.mime.set(Some(m));
     Ok(())
@@ -1232,6 +1235,32 @@ mod tests {
         assert!(posted(c).is_none(), "the handle let go of it");
         // SAFETY: a live handle, not used again.
         unsafe { curl_easy_cleanup(c) };
+    }
+
+    /// A tree `CURLOPT_MIMEPOST` refuses, one another part holds, leaves
+    /// the handle posting the tree it did, as C checks before it lets go
+    /// (`Curl_mime_set_subparts`).
+    #[test]
+    fn a_refused_tree_leaves_the_handle_posting_its_own() {
+        let c = curl_easy_init();
+        let m = form(c"f", b"v");
+        assert_eq!(post(c, m), CURLE_OK);
+        let other = form(c"g", b"w");
+        let held = form(c"h", b"x");
+        // SAFETY: a live tree, its new part, and a tree the part takes.
+        unsafe {
+            let part = curl_mime_addpart(other);
+            assert_eq!(curl_mime_subparts(part, held), CURLE_OK);
+        }
+        assert_eq!(post(c, held), ffi::CURLE_BAD_FUNCTION_ARGUMENT);
+        let mime = posted(c).expect("still a tree");
+        assert_eq!(mime.parts()[0].name.as_deref(), Some(&b"f"[..]));
+        // SAFETY: a live handle and trees, each freed once.
+        unsafe {
+            curl_easy_cleanup(c);
+            curl_mime_free(m);
+            curl_mime_free(other);
+        }
     }
 
     /// `CURLOPT_MIMEPOST` makes the handle a MIME POST, of nothing for

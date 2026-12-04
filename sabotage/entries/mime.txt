@@ -339,3 +339,17 @@ witness: curl-core mime::tests::a_file_grown_since_it_was_measured_is_read_to_it
             let n = usize::try_from(left).map_or(buf.len(), |left| left.min(buf.len()));
 --- new
             let n = buf.len().max(usize::try_from(left).unwrap_or(0));
+
+=== a tree MIMEPOST refuses leaves the handle posting nothing
+file: crates/curl-sys-abi/src/mime.rs
+witness: curl-sys-abi mime::tests::a_refused_tree_leaves_the_handle_posting_its_own
+--- old
+    let Some(m) = mime else {
+        detach(shim);
+        return Ok(());
+    };
+--- new
+    detach(shim);
+    let Some(m) = mime else {
+        return Ok(());
+    };

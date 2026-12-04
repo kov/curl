@@ -322,3 +322,11 @@ witness: curl-core a_get_stays_within_its_allocation_budget
                 .try_reserve_exact(header.len().max(FIRST_BYTES))
 --- new
                 .try_reserve_exact(header.len())
+
+=== early data past 2 GiB aborts the process as it is counted
+file: crates/curl-core/src/report.rs
+witness: curl-core report::tests::early_data_counts_any_size_a_ticket_allows
+--- old
+        self.earlydata_sent = sent;
+--- new
+        self.earlydata_sent = i64::from(i32::try_from(sent).expect("at most what a session allows"));

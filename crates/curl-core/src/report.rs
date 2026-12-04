@@ -191,8 +191,9 @@ pub struct TransferReport {
     proxy_verify_result: i64,
     /// The bytes the last handshake with early data sent as it, negative
     /// if the server refused them: the handle's, kept as transfers start
-    /// over (`progress.earlydata_sent`). At most a session's 64 KiB.
-    earlydata_sent: i32,
+    /// over (`progress.earlydata_sent`), a `curl_off_t` in C: a ticket's
+    /// limit may be any `u32`, so no narrower type holds it.
+    earlydata_sent: i64,
 }
 
 impl TransferReport {
@@ -366,11 +367,11 @@ impl TransferReport {
     /// The bytes sent as TLS early data, negative if the server refused
     /// them (`CURLINFO_EARLYDATA_SENT_T`).
     pub fn earlydata_sent(&self) -> i64 {
-        i64::from(self.earlydata_sent)
+        self.earlydata_sent
     }
 
     pub(crate) fn set_earlydata_sent(&mut self, sent: i64) {
-        self.earlydata_sent = i32::try_from(sent).expect("at most what a session allows");
+        self.earlydata_sent = sent;
     }
 
     pub fn certinfo(&self) -> Option<&CertInfo> {
@@ -1075,6 +1076,18 @@ pub(crate) fn tests_told_sink() -> (
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Early data past 2 GiB, which a ticket whose limit is a large `u32`
+    /// allows, is counted as it is, never an abort; refused, negative.
+    #[test]
+    fn early_data_counts_any_size_a_ticket_allows() {
+        let mut r = TransferReport::default();
+        let big = i64::from(u32::MAX);
+        r.set_earlydata_sent(big);
+        assert_eq!(r.earlydata_sent(), big);
+        r.set_earlydata_sent(-big);
+        assert_eq!(r.earlydata_sent(), -big);
+    }
 
     /// The debug build's numbers as `curlx_str_number` reads them.
     #[cfg(feature = "debug-hooks")]

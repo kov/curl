@@ -320,7 +320,13 @@ impl Upload {
         } else {
             Read::Eof
         };
+        // A read that failed returns before the read is traced, as C's check
+        // of its default reader's stream does.
+        let failed = matches!(answer, Read::Fail);
         let got = self.answered(cx, answer, size, room, pausable);
+        if failed {
+            return got;
+        }
         let (code, n, eos) = match got {
             Ok(Readout { n, eos }) => (trace::Code(Ok(())), n, eos),
             Err(e) => (trace::Code(Err(e)), 0, false),

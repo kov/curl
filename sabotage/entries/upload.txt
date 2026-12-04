@@ -431,3 +431,11 @@ features: test-util
     // Taken as it is parsed, its text not read again.
 --- new
     // Taken as it is parsed, its text not read again.
+
+=== a read that failed is traced as a read
+file: crates/curl-core/src/upload/mod.rs
+witness: curl-core upload::tests::a_failed_read_is_not_traced_as_a_read
+--- old
+        let failed = matches!(answer, Read::Fail);
+--- new
+        let failed = matches!(answer, Read::Fail) && false;

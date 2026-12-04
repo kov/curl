@@ -880,6 +880,28 @@ fn a_resumed_body_fails_as_c_s_does() {
     assert_eq!(r.reads, [150, 50], "the whole body, then its end");
 }
 
+/// A read that failed is said, and fails, before the read's trace, as C's
+/// `ferror` on its default reader returns; an abort is traced as any read.
+#[test]
+fn a_failed_read_is_not_traced_as_a_read() {
+    let data = [5u8; 100];
+    let r = resumed(&data, Some(100), 0, None, |_| Some(Read::Fail));
+    assert_eq!(r.result, Err(ErrorKind::ReadError));
+    assert!(
+        r.text.contains(&b"Error reading upload data\n".to_vec()),
+        "{:?}",
+        r.text
+    );
+    let traced = |text: &[Vec<u8>]| {
+        text.iter()
+            .any(|l| l.windows(11).any(|w| w == b"cr_in_read("))
+    };
+    assert!(!traced(&r.text), "{:?}", r.text);
+    let r = resumed(&data, Some(100), 0, None, |_| Some(Read::Abort));
+    assert_eq!(r.result, Err(ErrorKind::AbortedByCallback));
+    assert!(traced(&r.text), "{:?}", r.text);
+}
+
 /// A rewind handler that does not say how to seek cannot: the bytes
 /// before the point are read.
 #[test]

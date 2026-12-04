@@ -642,18 +642,20 @@ impl Stream {
         CStr::from_bytes_with_nul(name).expect("a file name, ended by a zero byte")
     }
 
-    /// Open the output file to add to what it holds, for a resumed
-    /// download. C reports the failure itself (`setup_outfile`).
-    pub(crate) fn open_to_append(&mut self) -> bool {
+    /// Open the output file to add to what it holds, for a download
+    /// resumed `from` an offset: where the output starts, which an
+    /// attempt thrown away is cut back to, whatever the file's size. C
+    /// reports the failure itself (`setup_outfile`).
+    pub(crate) fn open_to_append(&mut self, from: u64) -> bool {
         let Target::File { name, file } = &mut self.target else {
             unreachable!("only a file is resumed");
         };
         let name = name.bytes();
         match fs::open_write(Stream::c_name(name), Keep::Everything, NEW_FILE_MODE) {
             Ok(f) => {
-                // C takes the size it was told to resume from; it is the
-                // file's, read just before.
-                self.init = f.metadata().map_or(0, |m| m.len());
+                // The offset resumed from, the file's size only for
+                // `-C -` (`outs->init = config->resume_from`).
+                self.init = from;
                 *file = Some(Stdio::new(OutFile {
                     file: f,
                     taken: None,
@@ -1869,13 +1871,33 @@ mod tests {
     /// What an attempt wrote is thrown away back to where the file was
     /// opened, and the next attempt written after it; or kept, the next
     /// added to it (`retrycheck`).
+    /// A download resumed from an offset short of the file's end, `-C 2`
+    /// on a five-byte file, starts its output there: an attempt thrown
+    /// away cuts the file back to the offset, as C's `outs->init` does,
+    /// and the next attempt's body follows it (measured with the C build:
+    /// "abXYZ").
+    #[test]
+    fn a_resume_short_of_the_end_starts_at_its_offset() {
+        let path = scratch("resumed-short");
+        std::fs::write(&path, b"abcde").unwrap();
+        let out = Output::file(path.as_os_str().as_encoded_bytes(), quiet()).unwrap();
+        let mut s = out.stream();
+        assert!(s.open_to_append(2));
+        assert_eq!(s.start(), 2);
+        assert_eq!(s.body(b"X"), Write::Accepted);
+        assert!(s.throw_away());
+        assert_eq!(s.body(b"XYZ"), Write::Accepted);
+        assert_eq!(s.flush(), Ok(()));
+        assert_eq!(std::fs::read(&path).unwrap(), b"abXYZ");
+    }
+
     #[test]
     fn throws_away_or_keeps_what_an_attempt_wrote() {
         let path = scratch("retried");
         std::fs::write(&path, b"held").unwrap();
         let out = Output::file(path.as_os_str().as_encoded_bytes(), quiet()).unwrap();
         let mut s = out.stream();
-        assert!(s.open_to_append());
+        assert!(s.open_to_append(4));
         assert_eq!(s.start(), 4);
         assert_eq!(s.body(b"first"), Write::Accepted);
         assert_eq!(s.written(), 5);

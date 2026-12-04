@@ -2055,3 +2055,11 @@ witness: curl-tool tests::the_hashes_are_reported_as_the_build_has_them
 --- new
     ("sha256", false),
     // Asked of the TLS library: see `toggles`.
+
+=== a resumed download starts its output at the file's size, not the offset resumed from
+file: crates/curl-tool/src/output.rs
+witness: curl-tool output::tests::a_resume_short_of_the_end_starts_at_its_offset
+--- old
+                self.init = from;
+--- new
+                self.init = f.metadata().map_or(from, |m| m.len());

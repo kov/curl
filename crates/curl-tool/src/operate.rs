@@ -1192,7 +1192,9 @@ fn create<'a, 'l>(run: &Shared<'_, '_>, item: Item<'a, '_, 'l>) -> Made<'a, 'l> 
         if op.resume == Some(Resume::FromOutput) {
             resume_from = stat().ok().map(|m| m.len());
         }
-        if resume_from.is_some_and(|n| n > 0) && !out.stream().open_to_append() {
+        if let Some(from) = resume_from.filter(|n| *n > 0)
+            && !out.stream().open_to_append(from)
+        {
             return failed(easy, ErrorKind::WriteError);
         }
     }
@@ -5421,7 +5423,7 @@ mod tests {
         std::fs::write(path, b"held").unwrap();
         let out =
             output::Output::file(path.as_os_str().as_encoded_bytes(), Messages::new()).unwrap();
-        assert!(out.stream().open_to_append());
+        assert!(out.stream().open_to_append(4));
         let mut op = Operation {
             resume: Some(Resume::FromOutput),
             ..Operation::default()

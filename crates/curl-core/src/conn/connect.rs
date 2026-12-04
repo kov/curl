@@ -2518,18 +2518,16 @@ impl ConnectMachine {
         } else if let SocksTarget::Unlooked = d.target {
             let family = family(leg.version.ip(self.route.ip()), cx);
             let looked = match lookup_start(at, family, cx, setup, true, Holder::Target)? {
-                // One that says its own lines is looked at again as soon
-                // as it started, as the filter takes the answer right after
-                // its start (`cf_dns_connect`'s `Curl_resolv_take_result`).
-                Looked::Pending(p) if p.says_its_own() || p.live.is_some() => {
-                    match p.take(at, cx) {
-                        Taken::Done(done) => {
-                            let (answer, found) = done?;
-                            Looked::Found(answer, found)
-                        }
-                        Taken::Waiting(p) => Looked::Pending(p),
+                // Looked at again as soon as it started, whatever resolves
+                // it, as the filter takes the answer right after its start
+                // (`cf_dns_connect`'s `Curl_resolv_take_result`).
+                Looked::Pending(p) => match p.take(at, cx) {
+                    Taken::Done(done) => {
+                        let (answer, found) = done?;
+                        Looked::Found(answer, found)
                     }
-                }
+                    Taken::Waiting(p) => Looked::Pending(p),
+                },
                 other => other,
             };
             match looked {

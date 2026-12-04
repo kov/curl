@@ -415,7 +415,11 @@ pub(crate) enum Reach {
 #[derive(Clone, Copy)]
 pub(crate) struct Direct(());
 
-/// An admitted multi call; leaving it pops the call.
+/// An admitted multi call; leaving it pops the call. One that reaches
+/// the core through a callback's frame holds the frame out of the stack
+/// while it lives: a call made from inside it (a callback it runs with
+/// nothing lent) finds none, and is refused, never handed the context
+/// the call is using.
 pub(crate) struct MultiEntry<'a> {
     stack: &'a MultiStack,
     pub(crate) reach: Reach,
@@ -423,6 +427,13 @@ pub(crate) struct MultiEntry<'a> {
 
 impl Drop for MultiEntry<'_> {
     fn drop(&mut self) {
+        if let Reach::Frame(frame) = self.reach {
+            let held = self.stack.frame.replace(Some(frame));
+            assert!(
+                held.is_none(),
+                "a callback lent inside a call returned its frame"
+            );
+        }
         self.stack.depth.set(self.stack.depth.get() - 1);
     }
 }
@@ -467,6 +478,9 @@ impl MultiStack {
             return Err(Recursive);
         }
         self.depth.set(self.depth.get() + 1);
+        if let Reach::Frame(_) = reach {
+            self.frame.set(None);
+        }
         Ok(MultiEntry { stack: self, reach })
     }
 
@@ -519,12 +533,15 @@ impl MultiStack {
 
     /// Run `f`, a debug callback made with nothing of the handle lent (a
     /// line traced outside a transfer while the handle is in the multi):
-    /// it lets in only read-only easy calls, as C's pushed on the multi's
-    /// call stack does.
+    /// it lets in only read-only easy calls, and a notify callback under
+    /// it is no longer the innermost, as C's pushed on the multi's call
+    /// stack (`lib/curl_trc.c`, `mapi_in_ntfy_cb`).
     pub(crate) fn debug_unlent<R>(&self, f: impl FnOnce() -> R) -> R {
         self.readonly.set(self.readonly.get() + 1);
+        let outer_notify = self.notify_at.replace(None);
         // Panics abort, so the restore below always runs.
         let r = f();
+        self.notify_at.set(outer_notify);
         self.readonly.set(self.readonly.get() - 1);
         r
     }
@@ -708,17 +725,78 @@ mod tests {
         assert!(!m.in_readonly());
     }
 
+    /// A call that reached a callback's frame holds it while it runs: a
+    /// call from inside it with nothing lent (a socket's close function, a
+    /// mime part's free function) is refused, multi or easy, and the frame
+    /// is the callback's again once the call ends.
+    #[test]
+    fn a_call_holds_the_frame_it_reached() {
+        let m = MultiStack::default();
+        let _perform = m.enter(MultiCall::Perform).unwrap();
+        m.lend(Frame::Notify(NonNull::dangling()), || {
+            let remove = m.enter(MultiCall::RemoveHandle).unwrap();
+            assert!(matches!(remove.reach, Reach::Frame(Frame::Notify(_))));
+            assert!(m.frame().is_none());
+            assert_eq!(m.enter(MultiCall::Assign).err(), Some(Recursive));
+            assert_eq!(m.enter(MultiCall::InfoRead).err(), Some(Recursive));
+            assert_eq!(m.hold().err(), Some(Recursive));
+            // A callback the call runs lends its own.
+            m.lend(transfer_frame(), || {
+                assert!(m.enter(MultiCall::InfoRead).is_ok());
+            });
+            assert!(m.frame().is_none());
+            drop(remove);
+            assert!(matches!(m.frame(), Some(Frame::Notify(_))));
+            assert!(m.hold().is_ok());
+        });
+    }
+
+    /// A debug line traced with nothing lent under a notify callback's
+    /// call is not the notify callback: what only that may call is
+    /// refused there, as C's debug callback pushed on the stack makes it.
+    #[test]
+    fn a_debug_line_under_a_notification_is_not_it() {
+        let m = MultiStack::default();
+        let _perform = m.enter(MultiCall::Perform).unwrap();
+        m.lend(Frame::Notify(NonNull::dangling()), || {
+            assert!(m.enter(MultiCall::AddHandle).is_ok());
+            m.debug_unlent(|| {
+                assert_eq!(m.enter(MultiCall::AddHandle).err(), Some(Recursive));
+            });
+            assert!(m.enter(MultiCall::AddHandle).is_ok());
+        });
+    }
+
+    /// A call that may recurse, made from a callback that a call made
+    /// from a callback runs, and so on: admitted at each level until C's
+    /// depth.
+    fn nest(m: &MultiStack, levels: u8) -> Vec<bool> {
+        let entry = m.enter(MultiCall::InfoRead);
+        let admitted = entry.is_ok();
+        if !admitted || levels == 0 {
+            return vec![admitted];
+        }
+        let mut below = m.lend(transfer_frame(), || nest(m, levels - 1));
+        below.insert(0, admitted);
+        below
+    }
+
     /// Calls nest no deeper than C lets them.
     #[test]
     fn limits_the_depth() {
         let m = MultiStack::default();
         let _perform = m.enter(MultiCall::Perform).unwrap();
         m.lend(transfer_frame(), || {
-            let entries: Vec<_> = (2..MULTI_MAX_DEPTH)
-                .map(|_| m.enter(MultiCall::InfoRead).unwrap())
-                .collect();
-            assert_eq!(m.enter(MultiCall::InfoRead).err(), Some(Recursive));
-            drop(entries);
+            // Perform and its callback count 2: each level a call and the
+            // callback it runs, the last call refused at the depth.
+            let admitted = nest(&m, MULTI_MAX_DEPTH);
+            let calls = usize::from(MULTI_MAX_DEPTH - 2).div_ceil(2);
+            assert_eq!(
+                admitted.iter().filter(|a| **a).count(),
+                calls,
+                "{admitted:?}"
+            );
+            assert_eq!(admitted.last(), Some(&false));
             assert!(m.enter(MultiCall::InfoRead).is_ok());
         });
         let e = EasyStack::default();

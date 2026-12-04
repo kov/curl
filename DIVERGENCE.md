@@ -1103,6 +1103,17 @@ so: weaknesses kept because C has them.
   answers both. Measured 2026-11-19 against C's release build: both return 0 there. Pinned by
   `a_lock_function_s_call_during_upkeep_is_refused`
   (`crates/curl-sys-abi/src/handle_tests.rs`).
+- **A call from a callback that a call on the same multi runs with nothing lent is refused.** A
+  call that reached the multi through a callback's context holds that context while it runs: a
+  `curl_multi_remove_handle` from a notify callback, or a `curl_easy_setopt` of
+  `CURLOPT_MIMEPOST` from a transfer's callback. The functions it runs meanwhile with nothing of
+  the multi lent (a socket's close function as the removed transfer's connection closes, a mime
+  part's free or seek function as the old tree goes) get `CURLM_RECURSIVE_API_CALL` from
+  `curl_multi_assign`, `curl_multi_info_read` or the notify switches, and
+  `CURLE_RECURSIVE_API_CALL` from `curl_easy_pause`, `curl_easy_setopt` or `curl_easy_getinfo`
+  of a handle of that multi, as any call inside a multi call is. C answers them: read from the
+  code, these calls may recurse there (`lib/api.c`), and nothing C holds is borrowed. Pinned by
+  `a_call_holds_the_frame_it_reached` (`crates/curl-sys-abi/src/gate/mod.rs`).
 - **A reset handle's debug function reaches that handle alone.** `curl_easy_reset` of a handle
   in a multi traces the resolves it still keeps as it lets them go, and lends its debug
   function that handle only. A `curl_easy_getinfo` of another handle of the same multi from

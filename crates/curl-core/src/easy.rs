@@ -225,16 +225,35 @@ impl EasyView<'_> {
         self.easy.save_cookies()
     }
 
-    /// Do `command` to the handle's jar, its trace lines given to `notes`.
+    /// Do `command` to the handle's jar, its trace lines given to `notes`:
+    /// a save that failed is warned of there (`Curl_flush_cookies`).
     pub fn jar_command(
         &mut self,
         command: JarCommand<'_>,
-        notes: impl FnMut(&[u8]),
+        mut notes: impl FnMut(&[u8]),
     ) -> Result<(), JarError> {
         match command {
             JarCommand::Clear => self.clear_cookies().map_err(JarError::from),
             JarCommand::ClearSession => self.clear_session_cookies().map_err(JarError::from),
-            JarCommand::Save => self.save_cookies().map_err(JarError::Save),
+            JarCommand::Save => {
+                let saved = self.save_cookies();
+                if let Err(e) = &saved
+                    && let Some(name) = self.easy.options.http.cookies.save_to()
+                {
+                    let why = match e {
+                        save::SaveError::OutOfMemory => ErrorKind::OutOfMemory,
+                        save::SaveError::Write => ErrorKind::WriteError,
+                    };
+                    let parts: [&[u8]; 4] = [
+                        b"WARNING: failed to save cookies in ",
+                        name,
+                        b": ",
+                        why.message().as_bytes(),
+                    ];
+                    notes(trace::line_with(&parts).ended().bytes());
+                }
+                saved.map_err(JarError::Save)
+            }
             JarCommand::Reload => self.reload_cookies(notes).map_err(JarError::Load),
             JarCommand::Add(line) => self.add_cookie(line, notes).map_err(JarError::from),
         }

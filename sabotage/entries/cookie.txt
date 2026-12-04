@@ -502,3 +502,11 @@ witness: curl-core cookie::tests::reads_netscape_lines_as_c
                         let _ = ();
                     }
                     name = field;
+
+=== a jar the application asks to save that cannot be written is not warned of
+file: crates/curl-core/src/easy.rs
+witness: curl-core proto::http::tests::a_jar_that_cannot_be_saved_is_warned_of
+--- old
+                    notes(trace::line_with(&parts).ended().bytes());
+--- new
+                    let _ = parts;

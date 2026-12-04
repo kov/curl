@@ -4590,6 +4590,40 @@ fn cookies_are_counted_with_the_request_s_as_c_counts_them() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// A jar the application asks to save that cannot be written is warned
+/// of, with its name and why, as `Curl_flush_cookies` says it; one saved
+/// says nothing.
+#[test]
+fn a_jar_that_cannot_be_saved_is_warned_of() {
+    let dir = std::env::temp_dir().join(format!("curl-jar-warn-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    for (name, said) in [
+        (dir.join("none").join("jar"), true),
+        (dir.join("jar"), false),
+    ] {
+        let mut e = Easy::new();
+        let cookies = e.options_mut().http.cookies.make_mut().unwrap();
+        cookies.set_save_to(Some(name.as_os_str().as_encoded_bytes().to_vec()));
+        cookies.files.push(b"").unwrap();
+        e.reload_cookies(|_| {}).unwrap();
+        let mut notes = Vec::new();
+        let done = e
+            .view()
+            .jar_command(crate::easy::JarCommand::Save, |l| notes.push(l.to_vec()));
+        assert_eq!(done.is_err(), said, "{name:?}");
+        let warning = format!(
+            "WARNING: failed to save cookies in {}: Failed writing received data to disk/application\n",
+            name.display()
+        );
+        let want: Vec<Vec<u8>> = match said {
+            true => vec![warning.into_bytes()],
+            false => vec![],
+        };
+        assert_eq!(notes, want, "{name:?}");
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 /// Handles given a share that keeps cookies use its jar: a cookie one
 /// stores, the other lists and saves; a share that does not keep them
 /// leaves each its own.

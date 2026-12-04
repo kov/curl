@@ -1218,6 +1218,35 @@ fn a_login_never_answered_runs_out_of_the_connect_limit() {
     );
 }
 
+/// A login the server hangs up on fails the connect, and its connection
+/// is ended unmarked, `close=0`, as C's is: its pingpong's read of the
+/// end marks nothing ("response reading failed"), and no DONE runs to
+/// judge the exchange (`cf_ftp_connect`). Measured against the C build.
+#[test]
+fn a_login_the_server_hangs_up_on_ends_its_connection_unmarked() {
+    let replies: [&[u8]; 1] = [b"220 hi\r\n"];
+    let control = Conversation::replies(&replies, true).greeting();
+    let (mut m, _, _clock) = clocked(&[&control], &[]);
+    let (id, _, text) = added_tracing(&mut m, URL, Easy::new(), b"multi,ftp", |_| {});
+    let mut ended = None;
+    for _ in 0..40 {
+        m.perform(&mut NoEvents).unwrap();
+        if let Some(msg) = m.info_read() {
+            ended = Some((msg.id, msg.result));
+            break;
+        }
+    }
+    let said = text.text();
+    assert_eq!(ended, Some((id, Err(ErrorKind::RecvError))), "{said}");
+    assert!(said.contains("response reading failed"), "{said}");
+    assert!(
+        said.contains(
+            "[CONNECTING] multi_done, terminating conn #0 to 127.0.0.1:8021, forbid=0, close=0,"
+        ),
+        "{said}"
+    );
+}
+
 /// A login whose answer is late wakes the transfer as the server's time to
 /// answer runs out, sooner than the connect limit, and fails it there, as
 /// C's FTP filter's connect runs the pingpong's state machine, which sets

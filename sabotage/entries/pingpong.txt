@@ -270,3 +270,12 @@ features: test-util
         if carrier.ready_now(drive::waits(&pc.pp)) {
             self.machine(cx, pc, &mut carrier)?;
         }
+
+=== a login the server hangs up on marks its connection to close
+file: crates/curl-core/src/proto/pingpong/drive.rs
+witness: curl-core proto::ftp::tests::a_login_the_server_hangs_up_on_ends_its_connection_unmarked
+features: test-util,debug-hooks
+--- old
+            // short goes unmarked with its failed setup.
+--- new
+            carrier.mark_close();

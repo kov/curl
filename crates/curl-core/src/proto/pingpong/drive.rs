@@ -170,8 +170,10 @@ fn recv<H: Host>(
     match got {
         Ok(Recv::WouldBlock) => Ok(None),
         Ok(Recv::Eof) => {
-            // Closed by the server under a command: not reused.
-            carrier.mark_close();
+            // Closed by the server under a command. Not marked, as C's
+            // read marks nothing (`Curl_pp_readresp`): the exchange left
+            // mid-way closes it at the protocol's DONE, and a login cut
+            // short goes unmarked with its failed setup.
             let e = pp
                 .push(&[])
                 .expect_err("an empty read is the server closing");

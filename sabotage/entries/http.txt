@@ -1035,9 +1035,9 @@ witness: curl-core netrc::tests::finds_a_host_in_any_case_and_no_user_for_an_emp
 file: crates/curl-core/src/netrc.rs
 witness: curl-core netrc::tests::reads_the_rest_of_the_grammar
 --- old
-        (Some(login), Some(user)) => login == user && entry.password.is_some(),
+            crate::auth::creds::same_secret(login, user) && entry.password.is_some()
 --- new
-        (Some(login), Some(user)) => login == user,
+            crate::auth::creds::same_secret(login, user)
 
 === netrc comment lines are read as entries
 file: crates/curl-core/src/netrc.rs

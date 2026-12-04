@@ -451,7 +451,10 @@ fn end_entry(entry: &mut Entry, user: Option<&[u8]>) -> Result<Option<Found>, Ne
         return Ok(None);
     }
     let found = match (&entry.login, user) {
-        (Some(login), Some(user)) => login == user && entry.password.is_some(),
+        // Compared as C's `Curl_timestrcmp` compares them.
+        (Some(login), Some(user)) => {
+            crate::auth::creds::same_secret(login, user) && entry.password.is_some()
+        }
         (Some(_), None) => true,
         (None, _) => entry.password.is_some(),
     };

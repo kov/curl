@@ -1420,9 +1420,9 @@ witness: curl-tool operate::tests::allows_the_tls_versions_c_allows
 file: crates/curl-tool/src/operate.rs
 witness: curl-tool an_upload_ends_once_its_time_is_up
 --- old
-        match open_upload(file, limit) {
+        match open_upload(file, limit, run.msgs) {
 --- new
-        match open_upload(file, None) {
+        match open_upload(file, None, run.msgs) {
 
 === a read of the upload past `--max-time` still reads
 file: crates/curl-tool/src/operate/nonblocking.rs
@@ -2063,3 +2063,12 @@ witness: curl-tool output::tests::a_resume_short_of_the_end_starts_at_its_offset
                 self.init = from;
 --- new
                 self.init = f.metadata().map_or(from, |m| m.len());
+
+=== a file grown since its size was taken is sent whole, unwarned
+file: crates/curl-tool/src/operate.rs
+witness: curl-tool a_grown_upload_is_cut_at_its_size_and_warned_of
+features: debug-hooks
+--- old
+                    let n = self.within_size(n);
+--- new
+                    let n = n;

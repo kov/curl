@@ -3062,3 +3062,42 @@ fn a_configuration_file_is_read_as_text() {
     assert_eq!(s.read("out"), b"body");
     assert!(!s.exists("other"));
 }
+
+/// A file grown since its size was taken, here `CURL_UPLOAD_SIZE` saying
+/// it held less, is sent over TELNET, whose reads ask for a whole buffer,
+/// only up to that size, the rest warned of, as C's read callback cuts it
+/// (`tool_read_cb`; test 447's case, measured with the C build).
+#[cfg(feature = "debug-hooks")]
+#[test]
+fn a_grown_upload_is_cut_at_its_size_and_warned_of() {
+    use std::io::Read as _;
+    let dir = Scratch::new("grown-upload");
+    dir.write("up", &b"hello".repeat(100));
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let sink = std::thread::spawn(move || {
+        let (mut peer, _) = listener.accept().unwrap();
+        peer.set_read_timeout(Some(std::time::Duration::from_secs(10)))
+            .unwrap();
+        let mut got = Vec::new();
+        let mut buf = [0; 4096];
+        while let Ok(n @ 1..) = peer.read(&mut buf) {
+            got.extend_from_slice(&buf[..n]);
+        }
+        got
+    });
+    let url = format!("telnet://127.0.0.1:{port}");
+    let run = curl_env(
+        &dir,
+        &["--no-progress-meter", "-T", "up", &url],
+        &[("CURL_UPLOAD_SIZE", "498"), ("COLUMNS", "79")],
+    );
+    assert_eq!(run.code, 0, "{}", run.stderr);
+    // Wrapped at 79 columns, as the C build writes it.
+    assert_eq!(
+        run.stderr,
+        "Warning: File size larger in the end than when started. Dropping at least 2 \n\
+         Warning: bytes\n"
+    );
+    assert_eq!(sink.join().unwrap().len(), 498);
+}

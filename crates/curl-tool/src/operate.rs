@@ -910,6 +910,8 @@ impl PerTransfer<'_, '_> {
             let rewind = UploadFile {
                 file: stdin.file(),
                 limit: None,
+                size: None,
+                msgs: run.msgs,
             };
             let source = UploadSource::Read {
                 handler: stdin.reader(limit).map_err(oom)?,
@@ -918,7 +920,7 @@ impl PerTransfer<'_, '_> {
             };
             return upload_setopts(easy, run, source).map_err(Pre::Failed);
         }
-        match open_upload(file, limit) {
+        match open_upload(file, limit, run.msgs) {
             Ok(source) => upload_setopts(easy, run, source).map_err(Pre::Failed),
             Err(Unopened::OutOfMemory) => Err(Pre::Failed(ErrorKind::OutOfMemory)),
             Err(Unopened::Io) => {
@@ -4194,7 +4196,13 @@ fn standard_input(
     let Some(file) = file else {
         return Ok(None);
     };
-    let input = Handler::read(UploadFile { file, limit }).map_err(|_| ErrorKind::OutOfMemory)?;
+    let input = UploadFile {
+        file,
+        limit,
+        size: None,
+        msgs: run.msgs,
+    };
+    let input = Handler::read(input).map_err(|_| ErrorKind::OutOfMemory)?;
     Ok(Some(input))
 }
 
@@ -4243,10 +4251,12 @@ fn upload_setopts(
 
 /// The file to upload, opened, with its size if it is a regular file;
 /// standard input for `-`, of a size not known, and started over only if
-/// it is a file. Its reads are bounded by `limit`.
+/// it is a file. Its reads are bounded by `limit`, and cut at the size, which
+/// `msgs` warns of.
 fn open_upload(
     name: &[u8],
     limit: Option<nonblocking::ReadLimit>,
+    msgs: Messages,
 ) -> Result<UploadSource, Unopened> {
     let (file, size) = if name == b"-" {
         (curl_os::fs::stdin().map_err(|_| Unopened::Io)?, None)
@@ -4270,9 +4280,16 @@ fn open_upload(
     let upload = UploadFile {
         file: file.clone(),
         limit,
+        size,
+        msgs,
     };
     let handler = Handler::read(upload).map_err(|_| Unopened::OutOfMemory)?;
-    let rewind = UploadFile { file, limit: None };
+    let rewind = UploadFile {
+        file,
+        limit: None,
+        size: None,
+        msgs,
+    };
     let rewind = Handler::rewind(rewind).map_err(|_| Unopened::OutOfMemory)?;
     Ok(UploadSource::Read {
         handler,
@@ -4287,10 +4304,21 @@ struct UploadFile {
     file: curl_alloc::TryArc<curl_alloc::Lock<File>>,
     /// `--max-time`, for its reads.
     limit: Option<nonblocking::ReadLimit>,
+    /// The size measured as the upload was set up, which no read goes
+    /// past (`per->uploadfilesize`); none if not known.
+    size: Option<u64>,
+    /// Where a read cut at the size is warned of.
+    msgs: Messages,
 }
 
 impl ReadHandler for UploadFile {
     fn read(&self, _: &mut TransferCx<'_>, buf: &mut [u8]) -> Read {
+        // C compares the size with what it sent, a count it never raises
+        // (`per->uploadedsofar`): an empty file ends at once, and each
+        // read is held to the whole size on its own.
+        if self.size == Some(0) {
+            return Read::Eof;
+        }
         if let Some(limit) = self.limit
             && !limit.wait(&self.file)
         {
@@ -4301,11 +4329,35 @@ impl ReadHandler for UploadFile {
         // (DIVERGENCE.md).
         loop {
             match self.file.lock().expect("no panic holds it").read(buf) {
-                Ok(n) => return NonZeroUsize::new(n).map_or(Read::Eof, Read::Data),
+                Ok(n) => {
+                    let n = self.within_size(n);
+                    return NonZeroUsize::new(n).map_or(Read::Eof, Read::Data);
+                }
                 Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
                 Err(_) => return Read::Fail,
             }
         }
+    }
+}
+
+impl UploadFile {
+    /// `n` bytes read, cut to the size measured and the cut warned of, as
+    /// C's read callback does with a file grown since (`tool_read_cb`).
+    fn within_size(&self, n: usize) -> usize {
+        let Some(size) = self.size else {
+            return n;
+        };
+        let read = u64::try_from(n).expect("a read's count fits");
+        if read <= size {
+            return n;
+        }
+        let delta = read - size;
+        if let Ok(text) = curl_alloc::try_format(format_args!(
+            "File size larger in the end than when started. Dropping at least {delta} bytes"
+        )) {
+            self.msgs.warn(&[text.as_bytes()]);
+        }
+        usize::try_from(size).expect("less than a read's count")
     }
 }
 
@@ -4796,7 +4848,7 @@ mod tests {
             setopts(&mut s, op, &run, &out, &config).ok()?;
         }
         if let Some(file) = upload {
-            upload_setopts(&mut easy, &run, open_upload(file, None).ok()?).ok()?;
+            upload_setopts(&mut easy, &run, open_upload(file, None, run.msgs).ok()?).ok()?;
         }
         // As the run would: the options written as comments go before it.
         program.borrow_mut().perform().unwrap();

@@ -165,6 +165,55 @@ fn a_gss_api_failure_gives_c_s_three_reasons() {
     );
 }
 
+/// A GSS-API failure ends the handshake where it is, its state not said
+/// to change to failed, as C returns it at once (`do_SOCKS5`'s
+/// `SOCKS5_ST_GSSAPI_INIT`), not through `socks_failed`; a refusal of the
+/// proxy's goes through it. The changes are traced in the debug build.
+#[cfg(feature = "debug-hooks")]
+#[test]
+fn a_gss_api_failure_leaves_the_state_unfailed() {
+    let run = |gss_fails: bool| {
+        let (gss, libraries) = scripted();
+        // The library fails on the proxy's token, as the handshake reads
+        // it: a failure at the method's start is refused before any
+        // state could be said.
+        gss.then_token(b"first")
+            .then(Answer::Fails(GssFailure::status(
+                GssCall::InitSecContext,
+                GssStatus::new(9, 8),
+            )));
+        // The proxy picks GSS-API, or, for the control, refuses every
+        // method offered.
+        let replies: [&[u8]; 2] = if gss_fails {
+            [b"\x05\x01", b"\x01\x01\x00\x02AB"]
+        } else {
+            [b"\x05\xff", b""]
+        };
+        let talk = Conversation::replies(&replies, false).per_send();
+        let mut m = serving(Peer::Accepts, &[&talk]);
+        let mut e = Easy::new();
+        e.set_libraries(libraries);
+        let components = crate::components::Components::new().unwrap();
+        components.configure(b"socks");
+        e.set_components(Some(components));
+        let ran = get_with(&mut m, e, "/", talk, |o| {
+            through_socks(o, "socks5h", b"http://origin.example/a");
+        });
+        assert_eq!(ran.result, Err(ErrorKind::Proxy));
+        let failed = ran
+            .seen
+            .text()
+            .into_iter()
+            .any(|l| l.starts_with("[SOCKS] [") && l.trim_end().ends_with("-> [SOCKS_FAILED]"));
+        (failed, ran.seen.text().join(""))
+    };
+    let (failed, said) = run(true);
+    assert!(!failed, "{said}");
+    // The positive control: a refusal said through `socks_failed`.
+    let (failed, said) = run(false);
+    assert!(failed, "{said}");
+}
+
 /// The proxy's refusal is the transfer's reason, the method's end after
 /// it.
 #[test]

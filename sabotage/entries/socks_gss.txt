@@ -155,3 +155,12 @@ features: test-util,debug-hooks
         proxy_delegation: options.proxy.delegation,
 --- new
         proxy_delegation: options.login.delegation,
+
+=== a GSS-API failure says its state changed to failed
+file: crates/curl-core/src/conn/socks.rs
+witness: curl-core proto::http::tests::socks_gss::a_gss_api_failure_leaves_the_state_unfailed
+features: test-util,debug-hooks
+--- old
+            SocksError::Gss(_) | SocksError::GssProtection | SocksError::OutOfMemory
+--- new
+            SocksError::GssProtection | SocksError::OutOfMemory

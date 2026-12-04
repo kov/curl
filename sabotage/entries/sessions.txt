@@ -195,3 +195,15 @@ features: test-util,debug-hooks
         out.bytes(b":AUTOC");
     }
 --- new
+
+=== a peer's session key is written in two passes that can disagree
+file: crates/curl-core/src/tls/cache.rs
+witness: curl-core tls::cache::tests::a_peer_s_key_is_written_once_and_its_name_is_the_origin_s
+features: test-util
+--- old
+    write_key(&mut fill, identity, origin, via, tls_id, dial);
+    if fill.out_of_memory {
+--- new
+    write_key(&mut fill, identity, origin, via, tls_id, dial);
+    write_key(&mut fill, identity, origin, via, tls_id, dial);
+    if fill.out_of_memory {

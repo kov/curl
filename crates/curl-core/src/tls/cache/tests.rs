@@ -543,10 +543,7 @@ fn a_session_serves_only_its_client() {
         });
         let mut p = SessionPeer::new(&id, &o, None, &"X", Dial::Stream).unwrap();
         // The same key for all, so the client alone tells them apart.
-        let name = p.key.split_off(p.key_len);
         p.key = b"same".to_vec();
-        p.key_len = p.key.len();
-        p.key.extend_from_slice(&name);
         p
     };
     let plain = with(None, None);
@@ -906,15 +903,25 @@ fn an_export_stops_at_what_will_not_pack() {
     assert_eq!(out.failed, Some(ExportStop::Packing(ErrorKind::TooLarge)));
 }
 
-/// A peer's key and the name after it are one allocation of their
-/// length, and the peer shows its key, not the name.
+/// A peer's key is written once, its paths resolved once, as C's dynbuf
+/// makes it, and its name is the origin's, kept apart from the key: no
+/// offset into the key that a second pass could move. The peer shows
+/// its key, not the name.
 #[test]
-fn a_peer_s_key_is_one_allocation_and_shown_alone() {
-    let p = SessionPeer::testing();
-    assert_eq!(p.key.capacity(), p.key.len());
-    assert!(p.key.len() > p.key_len, "the name follows the key");
+fn a_peer_s_key_is_written_once_and_its_name_is_the_origin_s() {
+    let id = identity(|i| i.options.ca_file = CaSetting::Given(b"relative/ca.pem".to_vec()));
+    let o = origin("www.example.com", 443);
+    let p = SessionPeer::new(&id, &o, None, &"X", Dial::Stream).unwrap();
+    assert_eq!(p.name().0, b"www.example.com");
+    let mut once = Fill {
+        key: Vec::new(),
+        out_of_memory: false,
+    };
+    write_key(&mut once, &id, &o, None, &"X", Dial::Stream);
+    assert_eq!(p.key(), once.key.as_slice());
     let key = std::str::from_utf8(p.key()).unwrap();
-    assert!(key.ends_with(":G"), "{key}");
+    assert!(key.ends_with(":G") || key.ends_with(":L"), "{key}");
+    assert_eq!(key.matches(":IMPL-").count(), 1, "{key}");
     assert_eq!(format!("{p:?}"), format!("SessionPeer({key})"));
 }
 

@@ -1,5 +1,5 @@
 {
- "c-commit": "c25939b488b24fc42c38c180c5f5427c33866160",
+ "c-commit": "5bbe924545323639f1073131fc166355ee73bf18",
  "data": {
   "backends": {
    "all": [
@@ -8015,7 +8015,7 @@
    },
    "runtests-regexes-matching-no-printed-feature": [],
    "table-missing-from-docs": [],
-   "test-feature-blocks": 1051,
+   "test-feature-blocks": 1052,
    "test-feature-vocabulary": [
     {
      "name": "--libcurl",
@@ -8123,7 +8123,7 @@
       ],
       "regex": "HTTPSRR"
      },
-     "tests": 1
+     "tests": 2
     },
     {
      "name": "IDN",
@@ -8320,7 +8320,7 @@
       ],
       "regex": "UnixSockets"
      },
-     "tests": 6
+     "tests": 7
     },
     {
      "name": "alt-svc",
@@ -8680,7 +8680,7 @@
      "origin": {
       "kind": "src/curlinfo.c"
      },
-     "tests": 3
+     "tests": 4
     },
     {
      "name": "pop3",
@@ -8694,7 +8694,7 @@
      "origin": {
       "kind": "src/curlinfo.c"
      },
-     "tests": 263
+     "tests": 264
     },
     {
      "name": "python",
@@ -8839,7 +8839,7 @@
       "kind": "runtests.pl-assignment",
       "line": 560
      },
-     "tests": 31
+     "tests": 32
     },
     {
      "name": "wolfssl",
@@ -8885,7 +8885,7 @@
      "tests": 2
     }
    ],
-   "test-files-with-features": 1051,
+   "test-files-with-features": 1052,
    "tool-added-features": [
     {
      "bit": null,

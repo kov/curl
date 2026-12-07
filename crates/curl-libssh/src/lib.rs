@@ -390,6 +390,42 @@ impl Libsession {
     }
 }
 
+impl Libsession {
+    /// The server's name as libssh looks it up in a known-hosts file, a
+    /// C string: lower case, and `[host]:port` for a port other than 22
+    /// (`ssh_session_get_host_port`).
+    fn host_port(&self) -> Result<Vec<u8>, Failed> {
+        let mut host = ptr::null_mut();
+        // SAFETY: the session, and an out-pointer libssh sets to a string
+        // of its own.
+        let rc =
+            unsafe { sys::ssh_options_get(self.session, sys::SSH_OPTIONS_HOST, &raw mut host) };
+        let host = LibsshString(host);
+        let host = match host.copied() {
+            Ok(Some(host)) if rc == sys::SSH_OK => host,
+            _ => return Err(Failed),
+        };
+        let mut port: c_uint = 0;
+        // SAFETY: the session, and room for the port.
+        if unsafe { sys::ssh_options_get_port(self.session, &raw mut port) } != sys::SSH_OK {
+            return Err(Failed);
+        }
+        let mut named = Vec::new();
+        let made = if port == 22 {
+            named.try_extend_from_slice(&host)
+        } else {
+            let port = curl_alloc::try_format(format_args!("]:{port}")).map_err(|_| Failed)?;
+            named
+                .try_push(b'[')
+                .and_then(|()| named.try_extend_from_slice(&host))
+                .and_then(|()| named.try_extend_from_slice(port.as_bytes()))
+        };
+        made.and_then(|()| named.try_push(0)).map_err(|_| Failed)?;
+        named.make_ascii_lowercase();
+        Ok(named)
+    }
+}
+
 impl Session for Libsession {
     fn set_host(&mut self, host: &[u8]) -> Result<(), Refused> {
         self.set_str(sys::SSH_OPTIONS_HOST, host)
@@ -543,6 +579,45 @@ impl Session for Libsession {
     fn update_known_hosts(&mut self) -> Rc {
         // SAFETY: the session.
         rc(unsafe { sys::ssh_session_update_known_hosts(self.session) })
+    }
+
+    fn names_the_server_s_key_type(&mut self, line: &[u8]) -> Result<bool, Failed> {
+        let mut key = ptr::null_mut();
+        // SAFETY: the session, and an out-pointer libssh sets to a key of
+        // its own.
+        let rc = unsafe { sys::ssh_get_server_publickey(self.session, &raw mut key) };
+        let key = Key(key);
+        if rc != sys::SSH_OK || key.0.is_null() {
+            return Err(Failed);
+        }
+        // SAFETY: a key libssh made.
+        let offered = unsafe { sys::ssh_key_type(key.0) };
+        let host = self.host_port()?;
+        let line = terminated(line).map_err(|_| Failed)?;
+        let mut entry = ptr::null_mut();
+        // SAFETY: two C strings, alive for the call, and an out-pointer
+        // libssh sets to an entry of its own, or leaves NULL.
+        let rc = unsafe {
+            sys::ssh_known_hosts_parse_line(
+                host.as_ptr().cast(),
+                line.as_ptr().cast(),
+                &raw mut entry,
+            )
+        };
+        if entry.is_null() {
+            return Ok(false);
+        }
+        let named = {
+            // SAFETY: the entry libssh made, alive until freed below.
+            let e = unsafe { &*entry };
+            // SAFETY: the entry's key, which libssh made, when it has one.
+            rc == sys::SSH_OK
+                && !e.publickey.is_null()
+                && unsafe { sys::ssh_key_type(e.publickey) } == offered
+        };
+        // SAFETY: the entry libssh made, freed once, here.
+        unsafe { sys::ssh_knownhosts_entry_free(entry) };
+        Ok(named)
     }
 
     fn auth_none(&mut self) -> Auth {

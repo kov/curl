@@ -343,6 +343,12 @@ pub trait Session: fmt::Debug + Send {
     fn known_host(&mut self) -> (KnownHosts, Option<Result<KnownKey, Failed>>);
     /// Add the server's key to the known-hosts file.
     fn update_known_hosts(&mut self) -> Rc;
+    /// Whether `line`, one of the known-hosts file's without its line
+    /// end, is an entry for the server's host, as the library matches
+    /// it, of the type of the key the server offered: one a key the
+    /// application takes in its place replaces
+    /// (`ssh_known_hosts_parse_line`). `Err` if the library failed.
+    fn names_the_server_s_key_type(&mut self, line: &[u8]) -> Result<bool, Failed>;
 
     // The logins (`ssh_userauth_*`), each as the user set.
 

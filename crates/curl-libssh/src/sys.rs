@@ -222,6 +222,17 @@ unsafe extern "C" {
     ) -> c_int;
     pub(crate) fn ssh_knownhosts_entry_free(entry: *mut ssh_knownhosts_entry);
     pub(crate) fn ssh_session_update_known_hosts(session: ssh_session) -> c_int;
+    pub(crate) fn ssh_known_hosts_parse_line(
+        host: *const c_char,
+        line: *const c_char,
+        entry: *mut *mut ssh_knownhosts_entry,
+    ) -> c_int;
+    pub(crate) fn ssh_options_get(
+        session: ssh_session,
+        kind: c_int,
+        value: *mut *mut c_char,
+    ) -> c_int;
+    pub(crate) fn ssh_options_get_port(session: ssh_session, port: *mut c_uint) -> c_int;
     pub(crate) fn ssh_pki_import_privkey_file(
         filename: *const c_char,
         passphrase: *const c_char,

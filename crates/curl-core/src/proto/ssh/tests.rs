@@ -295,6 +295,11 @@ impl Session for FakeSession {
             Rc::Ok
         }
     }
+    fn names_the_server_s_key_type(&mut self, line: &[u8]) -> Result<bool, Failed> {
+        self.w().call("names", &[line]);
+        // The server's key is an Ed25519 one, for this host alone.
+        Ok(line.starts_with(b"127.0.0.1 ssh-ed25519 "))
+    }
     fn auth_none(&mut self) -> Auth {
         if self.w().waits("auth_none") {
             return Auth::Again;
@@ -1666,6 +1671,50 @@ fn the_known_hosts_file_and_the_key_handler_decide() {
     assert_eq!(seen, [KeyMatch::Mismatch], "{said}");
     let (_, said, _, seen) = checked(KnownHosts::Error, Some(V::Reject));
     assert_eq!(seen, [KeyMatch::Missing], "{said}");
+}
+
+/// A key the key handler takes in place of the known-hosts file's
+/// (`FineReplace`) is fine, and replaces the file's entries for the host
+/// of its type: the file is written again without them, every other line
+/// kept, and the key added. C's libssh machine refuses the key, where
+/// its libssh2 machine replaces the entry (DIVERGENCE.md).
+#[test]
+fn a_key_taken_in_place_of_the_file_s_replaces_its_entry() {
+    let dir = std::env::temp_dir().join(format!("curl-ssh-replace-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let kh = dir.join("known_hosts");
+    let file = "# mine\n127.0.0.1 ssh-ed25519 OLD\n127.0.0.1 ssh-rsa KEEP\n\nother ssh-ed25519 X\n@revoked * ssh-ed25519 Y";
+    std::fs::write(&kh, file).unwrap();
+    let w = world_with(&[("/home/u/f", "x")], |w| {
+        w.known = Some(KnownHosts::Changed)
+    });
+    let seen = Arc::new(Lock::new(Vec::new()));
+    let v = crate::handler::KeyVerdict::FineReplace;
+    let handler = crate::handler::Handler::ssh_key(Decides(v, seen.clone())).unwrap();
+    let path = kh.to_str().unwrap().as_bytes().to_vec();
+    let (result, _, said, calls) = run_in(&w, "sftp://u@127.0.0.1:PORT/~/f", |o| {
+        let ssh = o.ssh.make_mut().unwrap();
+        ssh.known_hosts = Some(path);
+        ssh.key_handler = Some(handler);
+    });
+    assert_eq!(result, Ok(()), "{said}");
+    assert_eq!(*seen.lock().unwrap(), [KeyMatch::Mismatch]);
+    assert!(!said.contains("WARNING: writing"), "{said}");
+    // The fake adds nothing; what is left is the file without the entry,
+    // its last line given its end.
+    let left = std::fs::read_to_string(&kh).unwrap();
+    assert_eq!(
+        left,
+        "# mine\n127.0.0.1 ssh-rsa KEEP\n\nother ssh-ed25519 X\n@revoked * ssh-ed25519 Y\n"
+    );
+    // Only entries are asked of the library, and the key is added after.
+    let names: Vec<_> = calls.iter().filter(|c| c.starts_with("names ")).collect();
+    assert_eq!(names.len(), 3, "{calls:?}");
+    let last_name = calls.iter().rposition(|c| c.starts_with("names ")).unwrap();
+    let added = calls.iter().position(|c| c == "update_known_hosts");
+    assert!(added.is_some_and(|a| a > last_name), "{calls:?}");
+    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 /// A key the key handler would add to the known-hosts file is fine even

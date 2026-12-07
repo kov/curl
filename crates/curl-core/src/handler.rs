@@ -326,8 +326,7 @@ pub enum KeyVerdict {
     Reject,
     /// Not now: the connection is refused, as for a rejected key.
     Defer,
-    /// Fine, to replace the file's (which libssh's SSH does not do: it
-    /// refuses the key).
+    /// Fine, and to replace the file's entry for the host of its type.
     FineReplace,
 }
 

@@ -453,6 +453,58 @@ fn the_host_key_is_the_server_s_and_known_as_the_file_says() {
     sshd.ends();
 }
 
+/// A line names the server's key where libssh matches it to the host,
+/// hashed or not, with a key of the type the server offered: not another
+/// host's, another port's, or a key of another type.
+#[test]
+fn a_line_names_the_server_s_key_type_as_libssh_matches_it() {
+    let (sshd, ours) = Sshd::serving();
+    let known = sshd.dir.join("known_hosts");
+    let mut session = sshd.connected(&ours, &known);
+    let keygen = |args: &[&str], path: &std::path::Path| {
+        let made = Command::new("ssh-keygen")
+            .args(args)
+            .arg(path)
+            .status()
+            .unwrap();
+        assert!(made.success());
+    };
+    let ecdsa = sshd.dir.join("ecdsa");
+    keygen(&["-q", "-t", "ecdsa", "-N", "", "-f"], &ecdsa);
+    let key_of = |file: &str| {
+        let text = std::fs::read_to_string(sshd.dir.join(file)).unwrap();
+        text.split(' ').take(2).collect::<Vec<_>>().join(" ")
+    };
+    let other = key_of("user.pub");
+    let ecdsa = key_of("ecdsa.pub");
+    let named = |line: String, s: &mut Box<dyn Session>| {
+        s.names_the_server_s_key_type(line.as_bytes()).unwrap()
+    };
+    assert!(named(format!("localhost {other}"), &mut session));
+    assert!(named(
+        format!("otherhost,localhost {other} a comment"),
+        &mut session
+    ));
+    assert!(!named(format!("otherhost {other}"), &mut session));
+    assert!(!named(format!("[localhost]:2222 {other}"), &mut session));
+    assert!(!named(format!("localhost {ecdsa}"), &mut session));
+    assert!(!named("localhost ssh-ed25519 !!".to_owned(), &mut session));
+    // A hashed name, as `ssh-keygen -H` writes it.
+    std::fs::write(&known, format!("localhost {other}\n")).unwrap();
+    keygen(&["-q", "-H", "-f"], &known);
+    let hashed = std::fs::read_to_string(&known).unwrap();
+    assert!(hashed.starts_with("|1|"), "{hashed}");
+    assert!(named(hashed.trim_end().to_owned(), &mut session));
+    // On another port, the name is `[host]:port`, in lower case.
+    session.set_port(2222).unwrap();
+    assert!(named(format!("[LOCALHOST]:2222 {other}"), &mut session));
+    assert!(!named(format!("localhost {other}"), &mut session));
+    session.disconnect();
+    drop(session);
+    drop(ours);
+    sshd.ends();
+}
+
 /// A goodbye ends the server's side while the socket is still open.
 #[test]
 fn a_goodbye_ends_the_server_s_side() {

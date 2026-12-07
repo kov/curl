@@ -89,9 +89,9 @@ witness: curl-core proto::ssh::tests::the_host_key_s_fingerprints_are_checked
 file: crates/curl-core/src/proto/ssh/mod.rs
 witness: curl-core proto::ssh::tests::the_known_hosts_file_and_the_key_handler_decide
 --- old
-        if verdict == KeyVerdict::FineAddToFile && sc.session().update_known_hosts() != Rc::Ok {
+            KeyVerdict::FineAddToFile => sc.session().update_known_hosts() == Rc::Ok,
 --- new
-        if verdict == KeyVerdict::FineAddToFile && Rc::Ok != Rc::Ok {
+            KeyVerdict::FineAddToFile => true,
 
 === a postquote that waits is never waited on as the transfer ends
 file: crates/curl-core/src/proto/mod.rs
@@ -433,3 +433,47 @@ witness: curl-core proto::ssh::tests::a_key_the_file_cannot_be_given_is_fine_wit
             trace::info_with(cx, &[b"WARNING: writing ", c_string(file), b" failed"]);
             return None;
         }
+
+=== a line of a key of another type names the server's key
+file: crates/curl-libssh/src/lib.rs
+witness: curl-libssh tests::a_line_names_the_server_s_key_type_as_libssh_matches_it
+--- old
+                && unsafe { sys::ssh_key_type(e.publickey) } == offered
+--- new
+                && unsafe { sys::ssh_key_type(e.publickey) } != -1
+
+=== libssh's machine names the host without its port off port 22
+file: crates/curl-libssh/src/lib.rs
+witness: curl-libssh tests::a_line_names_the_server_s_key_type_as_libssh_matches_it
+--- old
+        let made = if port == 22 {
+--- new
+        let made = if port != 0 {
+
+=== a key taken in place of the file's is added beside the entry it replaces
+file: crates/curl-core/src/proto/ssh/mod.rs
+witness: curl-core proto::ssh::tests::a_key_taken_in_place_of_the_file_s_replaces_its_entry
+--- old
+                drop_known_entries(sc.session(), c_string(file)).is_ok()
+                    && sc.session().update_known_hosts() == Rc::Ok
+--- new
+                sc.session().update_known_hosts() == Rc::Ok
+
+=== the entry a key replaces is kept in the known-hosts file
+file: crates/curl-core/src/proto/ssh/mod.rs
+witness: curl-core proto::ssh::tests::a_key_taken_in_place_of_the_file_s_replaces_its_entry
+--- old
+        if named {
+            dropped = true;
+            continue;
+        }
+--- new
+        dropped |= named;
+
+=== the known-hosts file's last line is left without its end before a key is added
+file: crates/curl-core/src/proto/ssh/mod.rs
+witness: curl-core proto::ssh::tests::a_key_taken_in_place_of_the_file_s_replaces_its_entry
+--- old
+                kept.try_push(b'\n')
+--- new
+                Ok(())

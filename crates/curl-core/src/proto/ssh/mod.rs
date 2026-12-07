@@ -20,6 +20,7 @@ mod path;
 use std::fmt;
 
 use curl_alloc::{TryArc, TryVec as _};
+use curl_os::fs;
 
 use super::{Connect, DoPhase, DoStep, Finish, ProtoStep, Waiting};
 use crate::auth::creds::{Credentials, Takes};
@@ -1331,16 +1332,23 @@ impl Request {
             },
             matched,
         );
-        // Not yet replaced here: refused, as C's `myssh_is_known` refuses it.
-        if verdict == KeyVerdict::FineReplace {
-            return None;
-        }
         let verified = HostVerified::of(Evidence::KeyHandler(verdict))?;
+        // The file's entry of the key's type is replaced, as libssh2's
+        // machine replaces it; C's libssh machine refuses the key
+        // (DIVERGENCE.md).
+        let file = ssh.known_hosts.as_deref().unwrap_or_default();
+        let written = match verdict {
+            KeyVerdict::FineReplace => {
+                drop_known_entries(sc.session(), c_string(file)).is_ok()
+                    && sc.session().update_known_hosts() == Rc::Ok
+            }
+            KeyVerdict::FineAddToFile => sc.session().update_known_hosts() == Rc::Ok,
+            _ => true,
+        };
         // A key the file could not be given is still fine, with a warning,
         // as libssh2's machine takes it; C's libssh machine refuses it
         // (DIVERGENCE.md).
-        if verdict == KeyVerdict::FineAddToFile && sc.session().update_known_hosts() != Rc::Ok {
-            let file = ssh.known_hosts.as_deref().unwrap_or_default();
+        if !written {
             trace::info_with(cx, &[b"WARNING: writing ", c_string(file), b" failed"]);
         }
         Some(verified)
@@ -3278,3 +3286,64 @@ fn download_from(resume: Resume, size: i64) -> Result<i64, i64> {
 
 #[cfg(test)]
 mod tests;
+
+/// Write the known-hosts file `file` again without its entries for the
+/// server's host of the type of key the server offered, as libssh
+/// matches them: what a key the application takes in their place
+/// replaces, before it is added (libssh2's machine,
+/// `knownhost_del_found` then `knownhost_writefile`). Every other line,
+/// comments and markers included, is kept as it was, the last given its
+/// line end; a file that does not open has nothing to drop.
+fn drop_known_entries(session: &mut dyn Session, file: &[u8]) -> Result<(), Failed> {
+    use std::io::{Read as _, Write as _};
+    let text = fs::with_c_name(file, |name| {
+        let Ok(mut f) = fs::open_read(name) else {
+            return Ok(None);
+        };
+        let mut text = Vec::new();
+        let mut chunk = [0u8; 4096];
+        loop {
+            match f.read(&mut chunk) {
+                Ok(0) => return Ok(Some(text)),
+                Ok(n) => text
+                    .try_extend_from_slice(&chunk[..n])
+                    .map_err(|_| std::io::Error::from(std::io::ErrorKind::OutOfMemory))?,
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+                Err(e) => return Err(e),
+            }
+        }
+    })
+    .map_err(|_| Failed)?;
+    let Some(text) = text else {
+        return Ok(());
+    };
+    let mut kept = Vec::new();
+    let mut dropped = false;
+    for line in text.split_inclusive(|&b| b == b'\n') {
+        let bare = line.strip_suffix(b"\n").unwrap_or(line);
+        let entry = bare.trim_ascii_start();
+        // libssh reads no entry from a blank line, a comment or a marker.
+        let named = !(entry.is_empty() || entry[0] == b'#' || entry[0] == b'@')
+            && session.names_the_server_s_key_type(bare)?;
+        if named {
+            dropped = true;
+            continue;
+        }
+        let made = kept.try_extend_from_slice(line).and_then(|()| {
+            if line.ends_with(b"\n") {
+                Ok(())
+            } else {
+                kept.try_push(b'\n')
+            }
+        });
+        made.map_err(|_| Failed)?;
+    }
+    if !dropped {
+        return Ok(());
+    }
+    fs::with_c_name(file, |name| {
+        let mut f = fs::open_write(name, fs::Keep::Nothing, 0o666)?;
+        f.write_all(&kept)
+    })
+    .map_err(|_| Failed)
+}

@@ -1202,6 +1202,16 @@ so: weaknesses kept because C has them.
 
 ## Key verdicts C's SSH backends read apart
 
+- **libssh replaces the entry a key handler's `CURLKHSTAT_FINE_REPLACE` asks it to.** Documented
+  since 7.73.0 as taking the key and replacing the file's entry; C's libssh backend refuses the
+  connection (`lib/vssh/libssh.c` `myssh_is_known`, its default case), and its libssh2 backend
+  replaces it. Here the libssh machine writes the known-hosts file again without the entries
+  libssh matches to the host with a key of the server key's type, keeping every other line, and
+  adds the key, as libssh2's does; a write that fails warns, as below. libssh2's C writes the
+  file from its own list of entries, so comments and lines it cannot read are lost; here they
+  are kept. Read from the code. Pinned by `a_key_taken_in_place_of_the_file_s_replaces_its_entry`
+  (`crates/curl-core/src/proto/ssh/tests.rs`) and
+  `a_line_names_the_server_s_key_type_as_libssh_matches_it` (`crates/curl-libssh/src/tests.rs`).
 - **A key the known-hosts file could not be given is still fine with libssh.** A key handler
   answering `CURLKHSTAT_FINE_ADD_TO_FILE` asks for the key to be taken and added; where adding
   it to the file fails, C's libssh backend refuses the connection (`lib/vssh/libssh.c`

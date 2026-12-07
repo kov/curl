@@ -1200,6 +1200,17 @@ so: weaknesses kept because C has them.
   and it does not. Pinned by `the_proxy_protocol_is_decided_as_the_transfer_is_routed`
   (`crates/curl-core/src/multi/tests.rs`).
 
+## Key verdicts C's SSH backends read apart
+
+- **A key the known-hosts file could not be given is still fine with libssh.** A key handler
+  answering `CURLKHSTAT_FINE_ADD_TO_FILE` asks for the key to be taken and added; where adding
+  it to the file fails, C's libssh backend refuses the connection (`lib/vssh/libssh.c`
+  `myssh_is_known`), and its libssh2 backend takes it with `WARNING: writing <file> failed`
+  (`lib/vssh/libssh2.c`). Both machines here take it with that warning: the key was verified,
+  and the file is a record of it. Read from the code. Pinned by
+  `a_key_the_file_cannot_be_given_is_fine_with_a_warning`
+  (`crates/curl-core/src/proto/ssh/tests.rs`).
+
 ## Residuals shared with C
 
 Weaknesses the rewrite has because C has them, kept to do what C does. Closing one would be a

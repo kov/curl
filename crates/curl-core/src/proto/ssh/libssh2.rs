@@ -19,7 +19,7 @@ use std::time::Duration;
 
 use curl_alloc::{TryArc, TryVec as _};
 
-use super::hostkey::HostVerified;
+use super::hostkey::{Evidence, HostVerified};
 use super::path::{self, Home, RangeError};
 use super::{
     Keys, QuoteRun, Quotes, Request, S_IFLNK, S_IFMT, SshSetup, c_string, copy, quote_command,
@@ -1614,7 +1614,10 @@ impl Request {
                 return denied(cx, sc);
             }
             trace::info_with(cx, &[b"SSH: SHA256 fingerprint '", &found, b"'"]);
-            verified = HostVerified::sha256(want, &found);
+            verified = HostVerified::of(Evidence::Sha256 {
+                want,
+                found: &found,
+            });
             if verified.is_none() {
                 trace::fail_with(
                     cx,
@@ -1644,7 +1647,10 @@ impl Request {
             if let Some(hex) = hex.as_ref() {
                 trace::info_with(cx, &[b"SSH: MD5 fingerprint '", hex, b"'"]);
             }
-            match hex.as_ref().map(|hex| HostVerified::md5(want, hex)) {
+            match hex
+                .as_ref()
+                .map(|hex| HostVerified::of(Evidence::Md5 { want, found: hex }))
+            {
                 // The SHA-256 fingerprint's check, if one was made too, says
                 // how.
                 Some(Some(md5)) => verified = verified.or(Some(md5)),
@@ -1685,7 +1691,7 @@ impl Request {
             };
             let key = copy(key)?;
             let fine = handler.check(&mut crate::multi::TransferCx::new(cx), key_type(kind), &key);
-            let Some(verified) = HostVerified::by_handler(fine) else {
+            let Some(verified) = HostVerified::of(Evidence::HostKeyHandler(fine)) else {
                 sc.to(cx, State::SessionFree);
                 return Err(Halt::Fail(trace::fail(
                     cx,
@@ -1713,7 +1719,7 @@ impl Request {
         let cold = sc.cold.clone();
         let ssh = &super::setup(cold.as_deref()).host;
         let Some(file) = ssh.known_hosts.as_deref() else {
-            let verified = HostVerified::not_requested(ssh);
+            let verified = HostVerified::of(Evidence::Asked(ssh));
             trace::info(cx, format_args!("SSH: no knownhosts file configured"));
             return verified.ok_or(Halt::Fail(ErrorKind::PeerFailedVerification));
         };
@@ -1800,7 +1806,7 @@ impl Request {
                 if verdict == KeyVerdict::FineReplace {
                     sc.session().knownhost_del_found();
                 }
-                let verified = HostVerified::by_known_hosts(true)
+                let verified = HostVerified::of(Evidence::KeyHandler(verdict))
                     .ok_or(Halt::Fail(ErrorKind::PeerFailedVerification))?;
                 if check == Check::Match {
                     trace::info(cx, format_args!("SSH: knownhost entry matches host key"));

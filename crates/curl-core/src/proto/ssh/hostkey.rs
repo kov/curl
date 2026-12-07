@@ -5,7 +5,7 @@
 
 use curl_alloc::OutOfMemory;
 
-use crate::handler::{Handler, SshHostKeyHandler, SshKeyHandler};
+use crate::handler::{Handler, KeyMatch, KeyVerdict, SshHostKeyHandler, SshKeyHandler};
 use crate::options::Ssh;
 
 /// What a transfer asks the server's host key be checked against: kept
@@ -98,6 +98,28 @@ pub(super) enum HostCheck {
     NotRequested,
 }
 
+/// What a check of the server's key found, from which alone a
+/// `HostVerified` is made.
+#[derive(Clone, Copy, Debug)]
+pub(super) enum Evidence<'a> {
+    /// The key's SHA-256 fingerprint, `found` in base64, against `want`.
+    Sha256 { want: &'a [u8], found: &'a [u8] },
+    /// The key's MD5 fingerprint, `found` in hex, against `want`.
+    Md5 { want: &'a [u8], found: &'a [u8] },
+    /// The application's host key handler's answer, whether the key is
+    /// fine (`CURLOPT_SSH_HOSTKEYFUNCTION`).
+    HostKeyHandler(bool),
+    /// How the key compared with the known-hosts file's, with no key
+    /// handler to decide.
+    KnownHosts(KeyMatch),
+    /// What the key handler decided against the known-hosts file
+    /// (`CURLOPT_SSH_KEYFUNCTION`).
+    KeyHandler(KeyVerdict),
+    /// What the transfer asked: a key is taken unchecked only where it
+    /// asked for no check.
+    Asked(&'a HostAsk),
+}
+
 impl HostVerified {
     /// How the key was checked.
     #[cfg_attr(
@@ -111,39 +133,39 @@ impl HostVerified {
         self.0
     }
 
-    /// The key's SHA-256 fingerprint, `found` in base64, is `want`, the
-    /// two compared up to their padding.
-    pub(super) fn sha256(want: &[u8], found: &[u8]) -> Option<HostVerified> {
-        let unpadded = |s: &[u8]| s.iter().position(|&b| b == b'=').unwrap_or(s.len());
-        let (w, f) = (unpadded(want), unpadded(found));
-        (w == f && want[..w] == found[..w]).then_some(HostVerified(HostCheck::Sha256))
-    }
-
-    /// The key's MD5 fingerprint, `found` in hex, is `want`, whatever the
-    /// case of either.
-    pub(super) fn md5(want: &[u8], found: &[u8]) -> Option<HostVerified> {
-        found
-            .eq_ignore_ascii_case(want)
-            .then_some(HostVerified(HostCheck::Md5))
-    }
-
-    /// The application's host key handler took the key.
-    pub(super) fn by_handler(took: bool) -> Option<HostVerified> {
-        took.then_some(HostVerified(HostCheck::Handler))
-    }
-
-    /// The known-hosts file, with the key handler deciding if one is
-    /// set, took the key.
-    pub(super) fn by_known_hosts(took: bool) -> Option<HostVerified> {
-        took.then_some(HostVerified(HostCheck::KnownHosts))
-    }
-
-    /// No check of the key was asked: no fingerprint and no known-hosts
-    /// file. The host key handler, which only libssh2's machine asks
+    /// The key is the one expected, as `evidence` shows, or not (`None`).
+    /// A fingerprint is compared up to its padding (SHA-256) or whatever
+    /// its case (MD5). A key handler's every verdict that says fine is
+    /// taken; what follows from it, adding the key to the file or
+    /// replacing the file's, is the machine's. No check asked takes any
+    /// key: the host key handler, which only libssh2's machine asks
     /// first, is the caller's to have asked.
-    pub(super) fn not_requested(ask: &HostAsk) -> Option<HostVerified> {
-        let asked = ask.sha256.is_some() || ask.md5.is_some() || ask.known_hosts.is_some();
-        (!asked).then_some(HostVerified(HostCheck::NotRequested))
+    pub(super) fn of(evidence: Evidence<'_>) -> Option<HostVerified> {
+        let how = match evidence {
+            Evidence::Sha256 { want, found } => {
+                let unpadded = |s: &[u8]| s.iter().position(|&b| b == b'=').unwrap_or(s.len());
+                let (w, f) = (unpadded(want), unpadded(found));
+                (w == f && want[..w] == found[..w]).then_some(HostCheck::Sha256)
+            }
+            Evidence::Md5 { want, found } => {
+                found.eq_ignore_ascii_case(want).then_some(HostCheck::Md5)
+            }
+            Evidence::HostKeyHandler(took) => took.then_some(HostCheck::Handler),
+            Evidence::KnownHosts(matched) => {
+                (matched == KeyMatch::Ok).then_some(HostCheck::KnownHosts)
+            }
+            Evidence::KeyHandler(verdict) => match verdict {
+                KeyVerdict::Fine | KeyVerdict::FineAddToFile | KeyVerdict::FineReplace => {
+                    Some(HostCheck::KnownHosts)
+                }
+                KeyVerdict::Reject | KeyVerdict::Defer => None,
+            },
+            Evidence::Asked(ask) => {
+                let asked = ask.sha256.is_some() || ask.md5.is_some() || ask.known_hosts.is_some();
+                (!asked).then_some(HostCheck::NotRequested)
+            }
+        };
+        how.map(HostVerified)
     }
 }
 
@@ -153,18 +175,36 @@ mod tests {
     use crate::options::ColdGroup as _;
 
     /// A fingerprint is taken only where it is the one given, SHA-256's
-    /// up to its padding, MD5's in either case; each says which.
+    /// up to its padding, MD5's in either case; a handler's answer and
+    /// the known-hosts file's match only where they say fine; each says
+    /// which.
     #[test]
-    fn a_fingerprint_is_verified_only_where_it_is_the_one_given() {
-        let sha = HostVerified::sha256(b"abcd", b"abcd==");
-        assert_eq!(sha.map(HostVerified::how), Some(HostCheck::Sha256));
-        assert_eq!(HostVerified::sha256(b"abcd", b"abce"), None);
-        assert_eq!(HostVerified::sha256(b"abc", b"abcd"), None);
-        let md5 = HostVerified::md5(b"0A1b", b"0a1B");
-        assert_eq!(md5.map(HostVerified::how), Some(HostCheck::Md5));
-        assert_eq!(HostVerified::md5(b"0a1b", b"0a1c"), None);
-        assert_eq!(HostVerified::by_handler(false), None);
-        assert_eq!(HostVerified::by_known_hosts(false), None);
+    fn a_key_is_verified_only_on_evidence_that_says_so() {
+        let of = |e| HostVerified::of(e).map(HostVerified::how);
+        let sha = |want, found| of(Evidence::Sha256 { want, found });
+        let md5 = |want, found| of(Evidence::Md5 { want, found });
+        assert_eq!(sha(b"abcd", b"abcd=="), Some(HostCheck::Sha256));
+        assert_eq!(sha(b"abcd", b"abce"), None);
+        assert_eq!(sha(b"abc", b"abcd"), None);
+        assert_eq!(md5(b"0A1b", b"0a1B"), Some(HostCheck::Md5));
+        assert_eq!(md5(b"0a1b", b"0a1c"), None);
+        assert_eq!(of(Evidence::HostKeyHandler(true)), Some(HostCheck::Handler));
+        assert_eq!(of(Evidence::HostKeyHandler(false)), None);
+        let known = Some(HostCheck::KnownHosts);
+        assert_eq!(of(Evidence::KnownHosts(KeyMatch::Ok)), known);
+        for m in [KeyMatch::Mismatch, KeyMatch::Missing, KeyMatch::Failure] {
+            assert_eq!(of(Evidence::KnownHosts(m)), None, "{m:?}");
+        }
+        for v in [
+            KeyVerdict::Fine,
+            KeyVerdict::FineAddToFile,
+            KeyVerdict::FineReplace,
+        ] {
+            assert_eq!(of(Evidence::KeyHandler(v)), known, "{v:?}");
+        }
+        for v in [KeyVerdict::Reject, KeyVerdict::Defer] {
+            assert_eq!(of(Evidence::KeyHandler(v)), None, "{v:?}");
+        }
     }
 
     /// Any key is taken only where no check was asked: no fingerprint
@@ -172,7 +212,7 @@ mod tests {
     #[test]
     fn a_key_is_taken_unchecked_only_where_no_check_is_asked() {
         let none = HostAsk::of(&Ssh::NONE).unwrap();
-        let taken = HostVerified::not_requested(&none).map(HostVerified::how);
+        let taken = HostVerified::of(Evidence::Asked(&none)).map(HostVerified::how);
         assert_eq!(taken, Some(HostCheck::NotRequested));
         let asks: [fn(&mut Ssh); 3] = [
             |s| s.host_key_sha256 = Some(b"x".to_vec()),
@@ -183,7 +223,7 @@ mod tests {
             let mut ssh = Ssh::NONE;
             ask(&mut ssh);
             let ask = HostAsk::of(&ssh).unwrap();
-            assert_eq!(HostVerified::not_requested(&ask), None, "{ssh:?}");
+            assert_eq!(HostVerified::of(Evidence::Asked(&ask)), None, "{ssh:?}");
         }
     }
 }

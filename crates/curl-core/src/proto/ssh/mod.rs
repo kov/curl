@@ -44,7 +44,7 @@ use crate::upload::Upload;
 use crate::upload::chain::{Body, WireSize};
 use crate::upload::sending::{Outlet, Sending};
 use crate::url::{GetOptions, Part, Url};
-use hostkey::{HostAsk, HostVerified};
+use hostkey::{Evidence, HostAsk, HostVerified};
 use path::{Home, RangeError};
 
 /// What an SCP or SFTP connection is set up with, as its first transfer
@@ -1236,7 +1236,10 @@ impl Request {
             let mut found = Vec::new();
             crate::base64::encode(&sha, &mut found).ok()?;
             trace::info_with(cx, &[b"SSH SHA256 fingerprint: ", &found]);
-            let verified = HostVerified::sha256(&want, &found);
+            let verified = HostVerified::of(Evidence::Sha256 {
+                want: &want,
+                found: &found,
+            });
             if verified.is_none() {
                 trace::fail_with(
                     cx,
@@ -1268,7 +1271,10 @@ impl Request {
                 found[2 * i + 1] = HEX[usize::from(b & 0xf)];
             }
             trace::info_with(cx, &[b"SSH MD5 fingerprint: ", &found]);
-            let verified = HostVerified::md5(&want, &found);
+            let verified = HostVerified::of(Evidence::Md5 {
+                want: &want,
+                found: &found,
+            });
             if verified.is_none() {
                 trace::fail_with(
                     cx,
@@ -1283,7 +1289,7 @@ impl Request {
             }
             return verified;
         }
-        if let Some(verified) = HostVerified::not_requested(ssh) {
+        if let Some(verified) = HostVerified::of(Evidence::Asked(ssh)) {
             return Some(verified);
         }
         let handler = ssh.key_handler.clone();
@@ -1305,7 +1311,7 @@ impl Request {
             }
         };
         let Some(handler) = handler else {
-            return HostVerified::by_known_hosts(matched == KeyMatch::Ok);
+            return HostVerified::of(Evidence::KnownHosts(matched));
         };
         let found = key.base64.as_deref()?;
         if key.kind == KeyType::Other {
@@ -1325,12 +1331,19 @@ impl Request {
             },
             matched,
         );
-        let took = match verdict {
-            KeyVerdict::FineAddToFile => sc.session().update_known_hosts() == Rc::Ok,
-            KeyVerdict::Fine => true,
-            KeyVerdict::Reject | KeyVerdict::Defer | KeyVerdict::FineReplace => false,
-        };
-        HostVerified::by_known_hosts(took)
+        // Not yet replaced here: refused, as C's `myssh_is_known` refuses it.
+        if verdict == KeyVerdict::FineReplace {
+            return None;
+        }
+        let verified = HostVerified::of(Evidence::KeyHandler(verdict))?;
+        // A key the file could not be given is still fine, with a warning,
+        // as libssh2's machine takes it; C's libssh machine refuses it
+        // (DIVERGENCE.md).
+        if verdict == KeyVerdict::FineAddToFile && sc.session().update_known_hosts() != Rc::Ok {
+            let file = ssh.known_hosts.as_deref().unwrap_or_default();
+            trace::info_with(cx, &[b"WARNING: writing ", c_string(file), b" failed"]);
+        }
+        Some(verified)
     }
 
     /// `SSH_SFTP_QUOTE_INIT`: the request's path worked out, then the

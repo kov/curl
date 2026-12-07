@@ -81,19 +81,17 @@ witness: curl-core proto::ssh::tests::missing_directories_are_made_once
 file: crates/curl-core/src/proto/ssh/hostkey.rs
 witness: curl-core proto::ssh::tests::the_host_key_s_fingerprints_are_checked
 --- old
-        found
-            .eq_ignore_ascii_case(want)
-            .then_some(HostVerified(HostCheck::Md5))
+                found.eq_ignore_ascii_case(want).then_some(HostCheck::Md5)
 --- new
-        Some(HostVerified(HostCheck::Md5)).filter(|_| !found.is_empty() || want.is_empty())
+                Some(HostCheck::Md5).filter(|_| !found.is_empty() || want.is_empty())
 
 === a key the handler would add to the known-hosts file is not added
 file: crates/curl-core/src/proto/ssh/mod.rs
 witness: curl-core proto::ssh::tests::the_known_hosts_file_and_the_key_handler_decide
 --- old
-            KeyVerdict::FineAddToFile => sc.session().update_known_hosts() == Rc::Ok,
+        if verdict == KeyVerdict::FineAddToFile && sc.session().update_known_hosts() != Rc::Ok {
 --- new
-            KeyVerdict::FineAddToFile => true,
+        if verdict == KeyVerdict::FineAddToFile && Rc::Ok != Rc::Ok {
 
 === a postquote that waits is never waited on as the transfer ends
 file: crates/curl-core/src/proto/mod.rs
@@ -219,25 +217,25 @@ witness: curl-core proto::ssh::tests::the_known_hosts_file_and_the_key_handler_d
 file: crates/curl-core/src/proto/ssh/hostkey.rs
 witness: curl-core proto::ssh::hostkey::tests::a_key_is_taken_unchecked_only_where_no_check_is_asked
 --- old
-        let asked = ask.sha256.is_some() || ask.md5.is_some() || ask.known_hosts.is_some();
+                let asked = ask.sha256.is_some() || ask.md5.is_some() || ask.known_hosts.is_some();
 --- new
-        let asked = ask.sha256.is_some() || ask.md5.is_some() || ask.known_hosts.is_none();
+                let asked = ask.sha256.is_some() || ask.md5.is_some() || ask.known_hosts.is_none();
 
 === a key is taken unchecked though a known-hosts file is set, end to end
 file: crates/curl-core/src/proto/ssh/hostkey.rs
 witness: curl-core proto::ssh::tests::the_known_hosts_file_and_the_key_handler_decide
 --- old
-        let asked = ask.sha256.is_some() || ask.md5.is_some() || ask.known_hosts.is_some();
+                let asked = ask.sha256.is_some() || ask.md5.is_some() || ask.known_hosts.is_some();
 --- new
-        let asked = ask.sha256.is_some() || ask.md5.is_some() || ask.known_hosts.is_none();
+                let asked = ask.sha256.is_some() || ask.md5.is_some() || ask.known_hosts.is_none();
 
 === a SHA-256 fingerprint is taken whatever comes after its first bytes
 file: crates/curl-core/src/proto/ssh/hostkey.rs
-witness: curl-core proto::ssh::hostkey::tests::a_fingerprint_is_verified_only_where_it_is_the_one_given
+witness: curl-core proto::ssh::hostkey::tests::a_key_is_verified_only_on_evidence_that_says_so
 --- old
-        (w == f && want[..w] == found[..w]).then_some(HostVerified(HostCheck::Sha256))
+                (w == f && want[..w] == found[..w]).then_some(HostCheck::Sha256)
 --- new
-        (w == f).then_some(HostVerified(HostCheck::Sha256))
+                (w == f).then_some(HostCheck::Sha256)
 
 === an SCP upload converting its line ends is offered at a size it outruns
 file: crates/curl-core/src/proto/ssh/mod.rs
@@ -408,3 +406,30 @@ features: test-util
                     trace::fail_with(cx, kind, &[b"libssh2_channel_write failed: ", &text]);
 --- new
                     let _ = text;
+
+=== a key handler's verdict to refuse a key is taken as fine
+file: crates/curl-core/src/proto/ssh/hostkey.rs
+witness: curl-core proto::ssh::hostkey::tests::a_key_is_verified_only_on_evidence_that_says_so
+--- old
+                KeyVerdict::Reject | KeyVerdict::Defer => None,
+--- new
+                KeyVerdict::Reject | KeyVerdict::Defer => Some(HostCheck::KnownHosts),
+
+=== a key handler's refusal lets libssh's machine log in
+file: crates/curl-core/src/proto/ssh/hostkey.rs
+witness: curl-core proto::ssh::tests::the_known_hosts_file_and_the_key_handler_decide
+--- old
+                KeyVerdict::Reject | KeyVerdict::Defer => None,
+--- new
+                KeyVerdict::Reject | KeyVerdict::Defer => Some(HostCheck::KnownHosts),
+
+=== libssh's machine refuses a key the known-hosts file could not be given
+file: crates/curl-core/src/proto/ssh/mod.rs
+witness: curl-core proto::ssh::tests::a_key_the_file_cannot_be_given_is_fine_with_a_warning
+--- old
+            trace::info_with(cx, &[b"WARNING: writing ", c_string(file), b" failed"]);
+        }
+--- new
+            trace::info_with(cx, &[b"WARNING: writing ", c_string(file), b" failed"]);
+            return None;
+        }

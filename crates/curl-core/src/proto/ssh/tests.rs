@@ -76,6 +76,8 @@ struct World {
     open_code: Option<u32>,
     /// The known-hosts file's key is of a type the library has no name for.
     known_other: bool,
+    /// Adding the server's key to the known-hosts file fails.
+    update_fails: bool,
     /// The trace says the SSH component's lines.
     trace_ssh: bool,
     /// The trace says the writers' lines.
@@ -287,7 +289,11 @@ impl Session for FakeSession {
     }
     fn update_known_hosts(&mut self) -> Rc {
         self.w().call("update_known_hosts", &[]);
-        Rc::Ok
+        if self.w().update_fails {
+            Rc::Error
+        } else {
+            Rc::Ok
+        }
     }
     fn auth_none(&mut self) -> Auth {
         if self.w().waits("auth_none") {
@@ -1660,6 +1666,28 @@ fn the_known_hosts_file_and_the_key_handler_decide() {
     assert_eq!(seen, [KeyMatch::Mismatch], "{said}");
     let (_, said, _, seen) = checked(KnownHosts::Error, Some(V::Reject));
     assert_eq!(seen, [KeyMatch::Missing], "{said}");
+}
+
+/// A key the key handler would add to the known-hosts file is fine even
+/// where adding it fails, with a warning, as libssh2's machine takes it.
+/// C's libssh machine refuses the connection there (DIVERGENCE.md).
+#[test]
+fn a_key_the_file_cannot_be_given_is_fine_with_a_warning() {
+    let w = world_with(&[("/home/u/f", "x")], |w| w.update_fails = true);
+    let seen = Arc::new(Lock::new(Vec::new()));
+    let v = crate::handler::KeyVerdict::FineAddToFile;
+    let handler = crate::handler::Handler::ssh_key(Decides(v, seen)).unwrap();
+    let (result, _, said, calls) = run_in(&w, "sftp://u@127.0.0.1:PORT/~/f", |o| {
+        let ssh = o.ssh.make_mut().unwrap();
+        ssh.known_hosts = Some(b"/kh".to_vec());
+        ssh.key_handler = Some(handler);
+    });
+    assert_eq!(result, Ok(()), "{said}");
+    assert!(
+        calls.contains(&"update_known_hosts".to_owned()),
+        "{calls:?}"
+    );
+    assert!(said.contains("WARNING: writing /kh failed"), "{said}");
 }
 
 /// The keyboard-interactive login answers its one question with the

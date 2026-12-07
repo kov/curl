@@ -419,6 +419,13 @@ impl H3Proxy {
         &self.quic
     }
 
+    /// The tunnel holds data the origin sent, which a read gives and
+    /// which an idle connection to be reused must not have: the one
+    /// answer both `data_pending` and `is_alive` give of the tunnel.
+    fn origin_data_held(&self) -> bool {
+        !self.tunnel.held().is_empty()
+    }
+
     /// The tunnel over `quic`, a connection to the proxy whose handshake
     /// is done; nothing asked of it yet.
     pub(crate) fn new(quic: Box<Quic>, udp: bool) -> H3Proxy {
@@ -728,7 +735,7 @@ impl Part<Below<'_>> for H3Proxy {
     }
 
     fn data_pending(&self, below: Below<'_>) -> bool {
-        !self.tunnel.held().is_empty() || below.data_pending()
+        self.origin_data_held() || below.data_pending()
     }
 
     /// Alive while the connection may be used, its socket is, and what
@@ -756,7 +763,7 @@ impl Part<Below<'_>> for H3Proxy {
         };
         match alive {
             Alive::Alive { .. } => Alive::Alive {
-                input_pending: !self.tunnel.held().is_empty(),
+                input_pending: self.origin_data_held(),
             },
             other => other,
         }

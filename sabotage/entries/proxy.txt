@@ -1118,9 +1118,9 @@ features: test-util
 file: crates/curl-core/src/conn/h2proxy.rs
 witness: curl-core conn::h2proxy::tests::a_tunnel_holding_the_origin_s_data_has_input_pending
 --- old
-                input_pending: !self.tunnel.held().is_empty(),
+                input_pending: self.origin_data_held(),
 --- new
-                input_pending: false && !self.tunnel.held().is_empty(),
+                input_pending: false && self.origin_data_held(),
 
 === an IPv4 /0 holds only the network it names
 file: crates/curl-core/src/conn/proxy.rs
@@ -1137,7 +1137,7 @@ file: crates/curl-core/src/conn/h3proxy.rs
 witness: curl-core conn::h3proxy::tests::a_tunnel_holding_the_origin_s_data_has_input_pending
 features: test-util
 --- old
-                input_pending: !self.tunnel.held().is_empty(),
+                input_pending: self.origin_data_held(),
 --- new
                 input_pending: false,
 

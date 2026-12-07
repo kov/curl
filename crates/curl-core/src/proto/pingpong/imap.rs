@@ -81,6 +81,11 @@ pub(crate) enum Literals {
     /// sections answers, fails the transfer ("Multiple literals in FETCH
     /// response", C's code -1) rather than be dropped.
     Refused,
+    /// The untagged lines of a custom `FETCH` of several messages are
+    /// read, and a literal one announces is passed on as it is, no line
+    /// of it taken for the command's tagged reply (#22865: C looks for
+    /// the tag in a message's lines).
+    Framed,
 }
 
 /// IMAP's replies, in the state the transfer is in.
@@ -144,9 +149,51 @@ impl Ends for Imap<'_> {
         // imap.c:400: a literal while only the tagged reply is waited for.
         match self.literals {
             Literals::Refused if find_literal(line).is_some() => Some(ImapReply::ExtraLiteral),
+            Literals::Refused | Literals::Ignored | Literals::Framed => None,
+        }
+    }
+
+    fn literal(&self, line: &[u8]) -> Option<u64> {
+        match self.literals {
+            Literals::Framed => literal_at_end(line),
             Literals::Refused | Literals::Ignored => None,
         }
     }
+}
+
+/// The size of the literal that ends `line`, `{N}` before its CRLF or LF
+/// and outside a quoted string, as IMAP announces one (RFC 9051 4.3): the
+/// line's own bytes are not a literal's.
+fn literal_at_end(line: &[u8]) -> Option<u64> {
+    let line = line.strip_suffix(b"\n")?;
+    let line = line.strip_suffix(b"\r").unwrap_or(line);
+    let body = line.strip_suffix(b"}")?;
+    let digits = body.iter().rev().take_while(|b| b.is_ascii_digit()).count();
+    let open = body.len().checked_sub(digits + 1)?;
+    if digits == 0 || body[open] != b'{' || quoted_at(line, open) {
+        return None;
+    }
+    body[open + 1..].iter().try_fold(0u64, |n, d| {
+        n.checked_mul(10)
+            .and_then(|n| n.checked_add(u64::from(d - b'0')))
+            .filter(|&n| i64::try_from(n).is_ok())
+    })
+}
+
+/// Whether `at` in `line` is inside a quoted string, a backslash in one
+/// escaping the byte after it.
+fn quoted_at(line: &[u8], at: usize) -> bool {
+    let mut quoted = false;
+    let mut i = 0;
+    while i < at {
+        match line[i] {
+            b'\\' if quoted => i += 1,
+            b'"' => quoted = !quoted,
+            _ => {}
+        }
+        i += 1;
+    }
+    quoted
 }
 
 /// The commands whose untagged answers a custom request reads, whatever

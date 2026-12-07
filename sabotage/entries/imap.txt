@@ -284,3 +284,21 @@ witness: curl-core proto::imap::tests::over_the_wire::a_custom_fetch_answered_wi
                 let another = find_literal(&after[chunk..]).is_some();
 --- new
                 let another = false;
+
+=== a custom FETCH listing's literal is looked through for the tag
+file: crates/curl-core/src/proto/imap.rs
+witness: curl-core proto::imap::tests::over_the_wire::a_custom_fetch_listing_s_literals_end_nothing
+features: test-util
+--- old
+                State::List if self.custom_fetch_listing() => Literals::Framed,
+--- new
+                State::List if self.custom_fetch_listing() => Literals::Ignored,
+
+=== a literal announced after another on the same line is looked through for the tag
+file: crates/curl-core/src/proto/pingpong.rs
+witness: curl-core proto::imap::tests::over_the_wire::a_custom_fetch_listing_s_literals_end_nothing
+features: test-util
+--- old
+                self.literal = ends.literal(&line[at..]).unwrap_or(0);
+--- new
+                self.literal = 0;

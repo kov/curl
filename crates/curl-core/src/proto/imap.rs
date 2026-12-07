@@ -605,6 +605,7 @@ impl Request {
             };
             let literals = match pc.state {
                 State::FetchFinal => Literals::Refused,
+                State::List if self.custom_fetch_listing() => Literals::Framed,
                 _ => Literals::Ignored,
             };
             let ends = Imap {

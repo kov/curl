@@ -361,6 +361,17 @@ so: weaknesses kept because C has them.
 
 ## Input C misreads
 
+- **A literal in the answer to a custom IMAP FETCH of several messages ends nothing.** A
+  `CURLOPT_CUSTOMREQUEST` of `FETCH` or `UID FETCH` with a range or a list of messages has its
+  untagged lines read one by one, and C looks for the command's tag at the start of each, the
+  lines of a message's literal (`{N}`) among them: a message holding a line that starts
+  `A003 NO`, which anyone who can send mail to the mailbox can plant, ends the command there,
+  as a failure or, with `OK`, as a success with the rest of the answer left on the connection
+  (upstream #22865, open). Here the `N` bytes after a line that announces a literal are passed
+  on as they come, split at line ends as before, none taken for a reply; what follows the
+  literal continues its line and may announce another. Read from the code (`imap_endofresp`
+  sees every line). Pinned by `a_custom_fetch_listing_s_literals_end_nothing`
+  (`crates/curl-core/src/proto/imap/tests/over_the_wire.rs`).
 - **An SFTP quote command's group or owner is read as a number, over libssh2.** `chgrp` and
   `chown` take a decimal id up to what a `curl_off_t` holds, as C's libssh2 build means to
   (`curlx_str_number` bounded by `ULONG_MAX`, `lib/vssh/libssh2.c`). That bound is -1 as a

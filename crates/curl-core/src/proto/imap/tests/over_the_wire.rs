@@ -402,6 +402,43 @@ fn a_custom_fetch_answered_with_two_literals_fails() {
     }
 }
 
+/// A custom FETCH of several messages reads each literal as it is: a
+/// message's line that starts with the command's tag ends nothing, where
+/// C takes it for the tagged answer (#22865, DIVERGENCE.md). What follows
+/// a literal continues its line, and may announce another.
+#[test]
+fn a_custom_fetch_listing_s_literals_end_nothing() {
+    let first: &[u8] = b"Subject: x\r\n\r\nA003 NO planted\r\n";
+    let second: &[u8] = b"A003 NO planted too\r\n";
+    let mut answered = Vec::new();
+    answered.extend_from_slice(format!("* 1 FETCH (BODY[] {{{}}}\r\n", first.len()).as_bytes());
+    answered.extend_from_slice(first);
+    answered.extend_from_slice(format!(" FLAGS () BODY[1] {{{}}}\r\n", second.len()).as_bytes());
+    answered.extend_from_slice(second);
+    answered
+        .extend_from_slice(format!(")\r\n* 2 FETCH (BODY[] {{{}}}\r\n", first.len()).as_bytes());
+    answered.extend_from_slice(first);
+    answered.extend_from_slice(b")\r\nA003 OK done\r\n");
+    for n in [3, 64, 4096] {
+        let talk = Conversation::replies(&[GREETING, CAPABILITY, LOGGED_IN, &answered], false)
+            .greeting()
+            .giving(NonZeroUsize::new(n).unwrap());
+        let mut m = serving(&[&talk]);
+        let ran = transfer(&mut m, &plain(), "imap://u:p@127.0.0.1:PORT/", |o| {
+            o.http.custom.make_mut().unwrap().method = Some(b"FETCH 1:2 BODY[]".to_vec());
+        });
+        assert_eq!(ran.result, Ok(()), "{n}: {}", ran.text);
+    }
+    // The same line outside a literal is the tagged answer.
+    let refused: &[u8] = b"* 1 FETCH (FLAGS ())\r\nA003 NO planted\r\n";
+    let talk = Conversation::replies(&[GREETING, CAPABILITY, LOGGED_IN, refused], false).greeting();
+    let mut m = serving(&[&talk]);
+    let ran = transfer(&mut m, &plain(), "imap://u:p@127.0.0.1:PORT/", |o| {
+        o.http.custom.make_mut().unwrap().method = Some(b"FETCH 1:2 BODY[]".to_vec());
+    });
+    assert_eq!(ran.result, Err(ErrorKind::QuoteError));
+}
+
 /// An upload APPENDs its body, its size and flags said, after the
 /// server's go-ahead; an empty line ends it.
 #[test]

@@ -133,6 +133,13 @@ pub(crate) trait Ends {
     type Reply: Copy;
 
     fn ends(&self, line: &[u8]) -> Option<Self::Reply>;
+
+    /// The size of the literal `line` announces at its end, whose bytes
+    /// follow as they are, no line of them a reply: IMAP's `{N}`, where
+    /// the state frames them. None where the protocol has none.
+    fn literal(&self, _line: &[u8]) -> Option<u64> {
+        None
+    }
 }
 
 /// The connection may carry a login as the transfer asks of TLS
@@ -315,6 +322,9 @@ pub(crate) struct Pingpong {
     scan: Scan,
     /// Bytes pushed since the last reply ended (`nread_resp`).
     pushed: usize,
+    /// The bytes of a literal still to come, which end no reply
+    /// ([`Ends::literal`]).
+    literal: u64,
     send: Vec<u8>,
     sent: Sent,
     /// When the server's time to answer started: the last command fully
@@ -347,6 +357,7 @@ impl Pingpong {
             recv: Vec::new(),
             scan: Scan::Starved,
             pushed: 0,
+            literal: 0,
             send: Vec::new(),
             sent: Sent::Idle,
             response: now,
@@ -457,15 +468,30 @@ impl Pingpong {
             return Err(self.fail(ReadError::Nul));
         }
         let line = &self.recv[..length];
+        if self.literal > 0 {
+            // A literal's bytes end nothing, as many of the line as it
+            // holds; what follows it continues the line that announced
+            // it, and may announce another.
+            let inside = u64::try_from(length).map_or(self.literal, |n| n.min(self.literal));
+            self.literal -= inside;
+            if self.literal == 0 {
+                let at = usize::try_from(inside).expect("no more than the line");
+                self.literal = ends.literal(&line[at..]).unwrap_or(0);
+            }
+            self.scan = Scan::Line(length);
+            return Ok(Event::Line(line));
+        }
         match ends.ends(line) {
             Some(reply) => {
                 self.scan = Scan::Reply(length);
                 self.turn = Turn::Ours;
                 let size = ReplySize(std::mem::take(&mut self.pushed));
+                self.literal = ends.literal(line).unwrap_or(0);
                 Ok(Event::Reply { line, reply, size })
             }
             None => {
                 self.scan = Scan::Line(length);
+                self.literal = ends.literal(line).unwrap_or(0);
                 Ok(Event::Line(line))
             }
         }
@@ -622,6 +648,8 @@ impl Pingpong {
         }
         self.send.try_extend_from_slice(b"\r\n")?;
         self.pending = true;
+        // A literal of the last answer frames nothing of the next.
+        self.literal = 0;
         Ok(Unsent { pp: self })
     }
 

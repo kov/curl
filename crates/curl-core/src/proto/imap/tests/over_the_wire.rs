@@ -408,7 +408,8 @@ fn a_custom_fetch_answered_with_two_literals_fails() {
 /// a literal continues its line, and may announce another.
 #[test]
 fn a_custom_fetch_listing_s_literals_end_nothing() {
-    let first: &[u8] = b"Subject: x\r\n\r\nA003 NO planted\r\n";
+    // It ends inside a line, the next literal announced on the rest.
+    let first: &[u8] = b"Subject: x\r\n\r\nA003 NO planted\r\nlast";
     let second: &[u8] = b"A003 NO planted too\r\n";
     let mut answered = Vec::new();
     answered.extend_from_slice(format!("* 1 FETCH (BODY[] {{{}}}\r\n", first.len()).as_bytes());

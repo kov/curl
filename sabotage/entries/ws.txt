@@ -273,3 +273,11 @@ witness: curl-core proto::ws::tests::a_pong_without_room_for_its_frame_waits_who
         if self.sendbuf.room() <= CONTROL_HEAD {
 --- new
         if false {
+
+=== a pong waits with room for its head and more, or goes into a head's room alone
+file: crates/curl-core/src/proto/ws/frame.rs
+witness: curl-core proto::ws::tests::a_pong_needs_room_past_its_head
+--- old
+pub(crate) const CONTROL_HEAD: usize = 2 + 4;
+--- new
+pub(crate) const CONTROL_HEAD: usize = 2 * 4;

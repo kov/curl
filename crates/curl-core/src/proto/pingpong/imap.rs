@@ -478,4 +478,40 @@ mod tests {
         assert_eq!(literal(b"{9223372036854775808}"), None);
         assert_eq!(literal(b"{99999999999999999999999}"), None);
     }
+
+    /// A literal a framed listing reads is `{N}` at the very end of its
+    /// line, before its CRLF or LF, and outside a quoted string.
+    #[test]
+    fn a_literal_ends_its_line_outside_quotes() {
+        let cases: &[(&[u8], Option<u64>)] = &[
+            (b"* 1 FETCH (BODY[] {12}\r\n", Some(12)),
+            (b"* 1 FETCH (BODY[] {12}\n", Some(12)),
+            (b"{0}\r\n", Some(0)),
+            // Not at the line's end, or no line's end at all.
+            (b"* 1 FETCH (BODY[] {12}", None),
+            (b"{12} more\r\n", None),
+            // Not digits in braces.
+            (b"{}\r\n", None),
+            (b"x5}\r\n", None),
+            (b"{x5}\r\n", None),
+            // Inside a string still open; after one closed.
+            (b"* X \"a {12}\r\n", None),
+            (b"* X \"a\" {12}\r\n", Some(12)),
+            // A backslash escapes only inside a string: here it opens one.
+            (b"\\\"{3}\r\n", None),
+            // Inside one, it keeps the quote after it from closing it.
+            (b"\"a\\\" {3}\r\n", None),
+            (b"\"a\\\"\" {3}\r\n", Some(3)),
+            (b"{9223372036854775807}\r\n", Some(i64::MAX as u64)),
+            (b"{9223372036854775808}\r\n", None),
+        ];
+        for &(line, want) in cases {
+            assert_eq!(
+                literal_at_end(line),
+                want,
+                "{:?}",
+                String::from_utf8_lossy(line)
+            );
+        }
+    }
 }

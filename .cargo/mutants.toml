@@ -1436,4 +1436,20 @@ exclude_re = [
     # peer after the handshake (`x509::sectrust`), which is macOS's
     # build alone: elsewhere it is never called. Its tests run on macOS.
     'curl-openssl/src/ssl\.rs:\d+:\d+: replace verify_continues -> c_int with Default::default\(\)$',
+    # A section's network is asked only to close: a pool section polls
+    # nothing, resolves nothing and asks for no interface, so what the
+    # held network forwards of those is never reached through it.
+    'curl-core/src/conn/shutdown\.rs:.*: replace <impl Net for CloseLater<.*>>::(poll|with_resolver|link_local_scope)( ->.*)? with .*$',
+    # A date of 0 is none whichever way it is compared: `NonZeroI64`
+    # has no 0 for the guard to see.
+    'curl-core/src/tls/cache\.rs:.*: replace > with >= in Expiry::from_unix$',
+    # A session's `Debug` is for a developer's eye; nothing reads it.
+    'curl-core/src/tls/cache\.rs:.*: replace <impl fmt::Debug for TlsTicket>::fmt -> fmt::Result with Ok\(Default::default\(\)\)$',
+    # The byte at `at` is the literal's `{`, never a quote or backslash,
+    # so scanning it too changes nothing.
+    'curl-core/src/proto/pingpong/imap\.rs:.*: replace < with <= in quoted_at$',
+    # A literal of no bytes and none are one to the scanner, which takes
+    # the answer `unwrap_or(0)`: the default giving `Some(0)` is no
+    # literal, as `None` is.
+    'curl-core/src/proto/pingpong\.rs:.*: replace Ends::literal -> Option<u64> with Some\(0\)$',
 ]

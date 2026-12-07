@@ -11624,6 +11624,61 @@ fn the_cookie_list_is_read_from_a_callback() {
     std::fs::remove_file(path).unwrap();
 }
 
+/// `CURLOPT_RTSP_SESSION_ID` set from the transfer's own callback is
+/// the handle's session from then on, read back there and after, as C's
+/// setopt sets it wherever it is called.
+#[test]
+fn an_rtsp_session_id_is_set_and_read_from_a_callback() {
+    unsafe extern "C" fn setting(_: *mut c_char, size: usize, n: usize, out: *mut c_void) -> usize {
+        // SAFETY: the `Set` below, live through the transfer.
+        let out = unsafe { &mut *out.cast::<Set>() };
+        let id = c"from-callback";
+        // SAFETY: the handle under way, from its own callback, and a C
+        // string the handle copies.
+        out.set = unsafe { curl_easy_setopt(out.c, ffi::CURLOPT_RTSP_SESSION_ID, id.as_ptr()) };
+        let mut p: *const c_char = ptr::null();
+        // SAFETY: as above, and a pointer for the info.
+        out.got = unsafe { curl_easy_getinfo(out.c, ffi::CURLINFO_RTSP_SESSION_ID, &raw mut p) };
+        // SAFETY: a C string the handle keeps until the next call, or NULL.
+        out.read = (!p.is_null()).then(|| unsafe { CStr::from_ptr(p) }.to_owned());
+        size * n
+    }
+    struct Set {
+        c: *mut CURL,
+        set: CURLcode,
+        got: CURLcode,
+        read: Option<std::ffi::CString>,
+    }
+    let (path, url) = file("rtsp-session-in-callback", b"x");
+    let c = curl_easy_init();
+    let mut set = Set {
+        c,
+        set: ffi::CURLE_UNKNOWN_OPTION,
+        got: ffi::CURLE_UNKNOWN_OPTION,
+        read: None,
+    };
+    function(
+        c,
+        ffi::CURLOPT_WRITEFUNCTION,
+        setting as WriteFn as *const (),
+    );
+    pointer(c, ffi::CURLOPT_WRITEDATA, (&raw mut set).cast::<c_void>());
+    pointer(c, ffi::CURLOPT_URL, url.as_ptr().cast_mut());
+    // SAFETY: a live handle, `set` live through the transfer.
+    assert_eq!(unsafe { curl_easy_perform(c) }, CURLE_OK);
+    assert_eq!((set.set, set.got), (CURLE_OK, CURLE_OK));
+    assert_eq!(set.read.as_deref(), Some(c"from-callback"));
+    let mut p: *const c_char = ptr::null();
+    // SAFETY: a live handle, and a pointer for the info.
+    let got = unsafe { curl_easy_getinfo(c, ffi::CURLINFO_RTSP_SESSION_ID, &raw mut p) };
+    assert_eq!(got, CURLE_OK);
+    // SAFETY: a C string the handle keeps until the next call.
+    assert_eq!(unsafe { CStr::from_ptr(p) }, c"from-callback");
+    // SAFETY: a live handle, not used again.
+    unsafe { curl_easy_cleanup(c) };
+    std::fs::remove_file(path).unwrap();
+}
+
 /// A debug function that, as it is told a record is destroyed, adds the
 /// handle to a multi of its own, and keeps what it was answered.
 #[cfg(feature = "c-ares")]

@@ -302,3 +302,11 @@ features: test-util
                 self.literal = ends.literal(&line[at..]).unwrap_or(0);
 --- new
                 self.literal = 0;
+
+=== a literal announced inside a quoted string frames the bytes after the line
+file: crates/curl-core/src/proto/pingpong/imap.rs
+witness: curl-core proto::pingpong::imap::tests::a_literal_ends_its_line_outside_quotes
+--- old
+            b'"' => quoted = !quoted,
+--- new
+            b'"' => {}

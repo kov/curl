@@ -1154,6 +1154,27 @@ fn a_send_buffer_with_room_takes_the_pong() {
     assert_eq!(ws.sendbuf.len(), 3 + 6 + 1);
 }
 
+/// A pong is taken where the buffer has room past a control frame's
+/// six-byte head, its payload following as room is made; with no more
+/// room than the head, it waits.
+#[test]
+fn a_pong_needs_room_past_its_head() {
+    for (held, taken) in [(9, true), (10, false)] {
+        let mut rec = Rec {
+            takes: Some(0),
+            ..Rec::default()
+        };
+        let mut ws = WsConn::new(&mut rec).unwrap();
+        // One chunk, which a flush adds a pong to while it is not full.
+        ws.sendbuf = ChunkQueue::new(16, 1);
+        ws.sendbuf.write(&vec![0; held]).unwrap();
+        assert_eq!(ws.sendbuf.room(), 16 - held);
+        ws.add_pong(b"p");
+        assert_eq!(ws.flush(&mut rec, false), Err(Stop::Again));
+        assert_eq!(!ws.pending(), taken, "{held} held");
+    }
+}
+
 /// The debug build's sizes are decimal numbers of at most a MiB, as C
 /// reads them (`curlx_str_number`); anything else is not one.
 #[test]

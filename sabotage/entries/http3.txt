@@ -1546,9 +1546,9 @@ witness: curl-ngtcp2 another_library_s_session_is_refused
 file: crates/curl-ngtcp2/src/lib.rs
 witness: curl-ngtcp2 another_library_s_session_is_refused
 --- old
-        let ctx = of_crypto(ctx)?;
+        let ctx = of_crypto(fresh.native())?;
 --- new
-        let ctx = ctx;
+        let ctx = fresh.native();
 
 === the room behind the packets collected is sent with them
 file: crates/curl-core/src/conn/quic.rs

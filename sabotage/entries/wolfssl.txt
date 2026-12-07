@@ -135,7 +135,7 @@ witness: curl-wolfssl tests::quic::a_quic_session_is_made_as_vquic_tls_c_makes_i
 file: crates/curl-wolfssl/src/session.rs
 witness: curl-wolfssl tests::quic::the_quic_library_s_failed_setup_fails_the_session_as_c_says_it
 --- old
-            if let Err(why) = setup(native) {
+            if let Err(why) = setup(self.ctx().fresh_quic()) {
 --- new
             if let Err(why) = Ok::<(), &str>(()) {
 

@@ -1487,31 +1487,34 @@ impl MultiEvents<NoHost> for NativeSeen {
 }
 
 /// The socket callback reaches a transfer's TLS objects once its
-/// handshake is under way (`CURLINFO_TLS_SSL_PTR` from the callback),
-/// ALPN off so that no HTTPS connect filter heads the setup:
+/// handshake is under way (`CURLINFO_TLS_SSL_PTR` from the callback):
 /// told the socket is read while the handshake waits for the server, but
 /// not told it is written while TCP connects, before there are any, nor
 /// that it goes once the transfer is done, its connection kept and no
-/// longer the transfer's.
+/// longer the transfer's. With ALPN the HTTPS connect filter heads the
+/// setup, and the handshake's objects are out of reach until it is up.
 #[test]
 fn the_socket_callback_reaches_a_transfer_s_tls_objects() {
-    let talk = tls_talk().late_replies();
-    let (mut m, _wire, tls) = over_tls(&talk);
-    let mut e = closing_tls(tls);
-    e.options_mut().limits.reuse.forbid = false;
-    e.options_mut().tls.options.make_mut().unwrap().alpn = false;
-    let mut ev = NativeSeen::default();
-    let id = m.add(e, (), &mut ev).unwrap();
-    by_events(&mut m, id, 1000, &mut ev);
-    m.remove(id, &mut ev).unwrap();
-    assert_eq!(
-        ev.0,
-        [
-            (SocketWhat::Out, false),
-            (SocketWhat::In, true),
-            (SocketWhat::Remove, false)
-        ]
-    );
+    for alpn in [false, true] {
+        let talk = tls_talk().late_replies();
+        let (mut m, _wire, tls) = over_tls(&talk);
+        let mut e = closing_tls(tls);
+        e.options_mut().limits.reuse.forbid = false;
+        e.options_mut().tls.options.make_mut().unwrap().alpn = alpn;
+        let mut ev = NativeSeen::default();
+        let id = m.add(e, (), &mut ev).unwrap();
+        by_events(&mut m, id, 1000, &mut ev);
+        m.remove(id, &mut ev).unwrap();
+        assert_eq!(
+            ev.0,
+            [
+                (SocketWhat::Out, false),
+                (SocketWhat::In, !alpn),
+                (SocketWhat::Remove, false)
+            ],
+            "alpn={alpn}"
+        );
+    }
 }
 
 /// The socket callback reaches the TLS objects of a transfer past its

@@ -505,7 +505,7 @@ features: test-util
 
 === a setup under the HTTPS connect filter answers its leading attempt's TLS objects
 file: crates/curl-core/src/multi/state.rs
-witness: curl-core proto::http::tests::tls::a_new_https_connection_s_tls_objects_are_reached_once_it_is_up
+witness: curl-core multi::shutdown_tests::the_socket_callback_reaches_a_transfer_s_tls_objects
 features: test-util
 --- old
             if c.https.is_some() {

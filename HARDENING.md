@@ -34,6 +34,14 @@ bug. Store the fact once and derive the decision from it at the point of use:
 Two values that must agree are one value: a count and its buffer, a state and a flag about the
 state, two containers holding one handle.
 
+### A value read once for every decision it takes
+
+A value that decides two things is read once, and both decisions take that read. Read again
+from a source that can change between the reads (the live options, a buffer the peer fills, a
+callback's answer), it gives two answers that only agree by timing. A connection's TLS context
+handler is the one its pooled identity holds, read as the identity is made, not read again
+from the transfer's options as the context is set up (`TlsCx::configure_context`).
+
 ### No permissive sentinel
 
 An absent or zero value that means "allowed" (`None` for "any origin", `0` for "all", `-1` for
@@ -53,6 +61,13 @@ A sentinel that means "not known" is the same hazard in the other direction: a d
 replace the width while the flag still said it came from an argument. "Not known" is `None` of
 a `NonZero` type, or a variant of an enum whose every state is a real case (a width that is
 fixed, from an argument, or absent), so a later write cannot leave the two halves out of step.
+
+### An empty message is a message
+
+Zero bytes do not stand for an answer. Where a count of nothing also means "nothing yet" or
+"the end", an empty message is lost: a WebSocket frame of no payload, written to a handler
+that paused on it, was counted as taken and never given again. What was taken is its own
+variant (`Took::All`, `Took::Part`), so an empty write not taken is held like any other.
 
 ### Origin-bound values only through the gate
 
@@ -99,6 +114,15 @@ have every later step read what was taken: SMTP's recipients at DO, FTP's postqu
 starts, an SFTP quote run's list as it starts (`QuoteRun`), the cookie string before the jar is
 traced. Where C reads live at each step, read live, and let a missing entry end the list.
 
+### What the application hands over is copied as it is handed
+
+What an option points at is copied when it is set, unless the API documents that the
+application keeps it alive while the handle has it. A list read in place at each transfer
+reads lines appended later, and reads freed memory once the application lets the list go after
+setting it. `CURLOPT_RESOLVE`, `CURLOPT_CONNECT_TO`, the quote lists, the mail's recipients,
+TELNET's options and the HTTP/1.0 200 aliases are copied at setopt (`slist_copied`); the
+header lists, which the documentation says are kept, are still read in place.
+
 ### A callback reaches only what it was lent
 
 Every call into application code either lends the callback a frame through which its calls
@@ -114,6 +138,14 @@ give the same bytes again. A shorter retry made rustls count bytes the caller no
 and Schannel abort. A call that blocks either takes nothing or reports what it took; where a
 library keeps the duty, it refuses a retry that breaks it, and the core refuses a count larger
 than the bytes it handed down (`TlsLayer::send`).
+
+### The peer does not choose how long we work
+
+Every loop driven by peer input returns to the multi after bounded work, and every wait taken
+from the peer has a cap set by our side or the user. A layer says data is pending only when a
+read would give something, or the transfer reads again and again for nothing: the capsule
+layer answers from its parser, not its byte count (`CapsuleLayer::data_pending`). A delay the
+peer names is clamped where it is read (`MAX_RETRY_AFTER`).
 
 ### A failure is not a count
 
@@ -160,7 +192,9 @@ the read it guards are one function.
 `assert!` and `expect` are for violated internal invariants. A state that peer input can reach
 through another module's dispatch is not internal: there the function returns an error, or
 takes a value only the right state can produce. A failed operation leaves its state failed, not
-at a value that can be entered again (a TLS layer whose handshake failed stays failed). The same
+at a value that can be entered again (a TLS layer whose handshake failed stays failed). A
+failure returned once and not kept lets the next call go on as if nothing failed: each stage
+that can fail keeps its failure as its own state, as a WebSocket decoder does outside the step. The same
 holds for states an application can reach from its own callbacks: a handle added from inside its
 own cleanup is refused with an error, not an `unreachable!`.
 
@@ -171,6 +205,15 @@ make, and the step takes it: `OriginTrusted` and `SameOrigin` from the gate, `Ho
 the SSH host-key check, `Checked` from TLS verification. A `bool` at a decision point is a
 question someone answered elsewhere; an enum with a variant per case names the answer, and two
 positional `bool`s are a call site waiting to swap them.
+
+### Check, then change through what the check returns
+
+A setter checks everything that can refuse it before it changes anything, and changes state
+only through the value the check returns. A change made first and checked after leaves the
+state half changed when the check refuses, or freed when it was still in use: a mime tree
+attached as a handle's post is let go of only through `Attachable::into_post`, which only
+`attachable` makes, after it has refused a tree attached elsewhere, the tree itself, or a
+rewind.
 
 ### One door to the application's handlers
 
@@ -232,6 +275,9 @@ Sweep the tree for the patterns above, without waiting for a report:
 - `assert!`, `expect`, `unreachable!` and indexing in modules that peer input reaches;
 - flags set by `mark_*` at one site and read at another;
 - two fields or containers that hold one fact;
+- `Copy` types holding pointers, and pointers handed out through the ABI into storage that can
+  move or be freed while the application holds them;
+- narrowing with `try_from().expect` and unchecked subtraction of counts;
 - `as` casts on lengths and offsets; `let _ =`, `.ok()`, `unwrap_or_default()` and
   `Err(_) => {}` on a `Result`, a foreign library's above all;
 - a `RefCell` borrow, or a `&mut` into the core, held across a call into application code;

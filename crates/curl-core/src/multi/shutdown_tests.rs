@@ -1033,14 +1033,16 @@ impl crate::handler::DebugHandler for Reached {
 
 /// A transfer's handlers, called as the event drive's socket callback
 /// traces on it, reach its options, to change or to read, and, once its
-/// handshake is done, its TLS library's objects, but cannot pause it, as
-/// only its step may.
+/// handshake is under way, its TLS library's objects (ALPN off, so that
+/// no HTTPS connect filter heads the setup), but cannot pause it, as only
+/// its step may.
 #[test]
 fn a_handler_hearing_the_socket_callback_reaches_its_transfer() {
     // Answered late, so it waits to read with its session up.
     let talk = tls_talk().late_replies();
     let (mut m, _wire, tls) = over_tls(&talk);
     let mut e = closing_tls(tls);
+    e.options_mut().tls.options.make_mut().unwrap().alpn = false;
     let reached = Reached::default();
     e.options_mut().output.verbose = true;
     e.options_mut()
@@ -1485,7 +1487,8 @@ impl MultiEvents<NoHost> for NativeSeen {
 }
 
 /// The socket callback reaches a transfer's TLS objects once its
-/// handshake is under way (`CURLINFO_TLS_SSL_PTR` from the callback):
+/// handshake is under way (`CURLINFO_TLS_SSL_PTR` from the callback),
+/// ALPN off so that no HTTPS connect filter heads the setup:
 /// told the socket is read while the handshake waits for the server, but
 /// not told it is written while TCP connects, before there are any, nor
 /// that it goes once the transfer is done, its connection kept and no
@@ -1496,6 +1499,7 @@ fn the_socket_callback_reaches_a_transfer_s_tls_objects() {
     let (mut m, _wire, tls) = over_tls(&talk);
     let mut e = closing_tls(tls);
     e.options_mut().limits.reuse.forbid = false;
+    e.options_mut().tls.options.make_mut().unwrap().alpn = false;
     let mut ev = NativeSeen::default();
     let id = m.add(e, (), &mut ev).unwrap();
     by_events(&mut m, id, 1000, &mut ev);

@@ -88,46 +88,52 @@ fn https(libraries: &SharedLibraries, set: impl FnOnce(&mut Options)) -> Box<Eas
 }
 
 /// The context handler is given the context before the session's own
-/// object is made, and the transfer reaches it meanwhile as its
-/// connection's (`CURLINFO_TLS_SESSION` in the callback); the write
-/// handler reaches the same context and the session's object; and once
-/// the transfer is over, nothing.
+/// object is made. Without ALPN the transfer reaches it meanwhile as its
+/// connection's (`CURLINFO_TLS_SESSION` in the callback); with ALPN the
+/// HTTPS connect filter heads the setup, and it reaches nothing until the
+/// connection is up, as C's filter has no chain below it until then. The
+/// write handler reaches the same context and the session's object; and
+/// once the transfer is over, nothing.
 #[test]
 fn the_context_handler_and_the_handlers_reach_the_library_s_objects() {
-    let (_, libraries) = library(FakeTls::new().unwrap());
-    let [welcome, response] = [WELCOME.to_vec(), fake::records(OK).unwrap()];
-    let talk = Conversation::replies(&[&welcome, &response], false);
-    let mut m = serving(Peer::Accepts, &[&talk]);
-    let notes = Notes::default();
-    let e = https(&libraries, |o| {
-        let configure = Configure(notes.clone(), Ok(()));
-        o.tls.options.make_mut().unwrap().context = Some(Handler::tls_context(configure).unwrap());
-        let write = Reaching(notes.clone(), Arc::default());
-        o.callbacks.write = Some(Handler::write(write).unwrap());
-    });
-    let id = m.add(e, (), &mut NoEvents).unwrap();
-    assert_eq!(
-        drive_to_completion(&mut m, id, &mut NoEvents).unwrap(),
-        Ok(())
-    );
-    assert_eq!(
-        m.tls_native(id),
-        None,
-        "a transfer over holds no connection"
-    );
-    let notes = notes.all();
-    let [
-        ("given", Some(given)),
-        ("reached", Some(reached)),
-        ("write", Some(write)),
-    ] = notes[..]
-    else {
-        panic!("{notes:?}");
-    };
-    assert_eq!(given.1, None, "the session's object is made after");
-    assert_eq!(reached, given);
-    assert_eq!(write.0, given.0, "the same context");
-    assert!(write.1.is_some_and(|s| s != write.0), "{write:?}");
+    for alpn in [false, true] {
+        let (_, libraries) = library(FakeTls::new().unwrap());
+        let [welcome, response] = [WELCOME.to_vec(), fake::records(OK).unwrap()];
+        let talk = Conversation::replies(&[&welcome, &response], false);
+        let mut m = serving(Peer::Accepts, &[&talk]);
+        let notes = Notes::default();
+        let e = https(&libraries, |o| {
+            let configure = Configure(notes.clone(), Ok(()));
+            let tls = o.tls.options.make_mut().unwrap();
+            tls.context = Some(Handler::tls_context(configure).unwrap());
+            tls.alpn = alpn;
+            let write = Reaching(notes.clone(), Arc::default());
+            o.callbacks.write = Some(Handler::write(write).unwrap());
+        });
+        let id = m.add(e, (), &mut NoEvents).unwrap();
+        assert_eq!(
+            drive_to_completion(&mut m, id, &mut NoEvents).unwrap(),
+            Ok(())
+        );
+        assert_eq!(
+            m.tls_native(id),
+            None,
+            "a transfer over holds no connection"
+        );
+        let notes = notes.all();
+        let [
+            ("given", Some(given)),
+            ("reached", reached),
+            ("write", Some(write)),
+        ] = notes[..]
+        else {
+            panic!("{notes:?}");
+        };
+        assert_eq!(given.1, None, "the session's object is made after");
+        assert_eq!(reached, (!alpn).then_some(given), "alpn={alpn}");
+        assert_eq!(write.0, given.0, "the same context");
+        assert!(write.1.is_some_and(|s| s != write.0), "{write:?}");
+    }
 }
 
 /// A context handler's error fails the transfer with its kind, said as C

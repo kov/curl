@@ -464,8 +464,13 @@ impl TransferState {
     /// C's `multi_done` detaches it only then.
     /// A key's connection is reached through `pool`; without it, or
     /// while another transfer's step has it out, it has none.
+    /// A setup headed by the HTTPS connect filter has none until it is
+    /// up, as C's filter has no chain below it until then.
     pub(crate) fn tls_native(&self, pool: Option<&Pool>) -> Option<TlsNative> {
         if let Some(c) = self.setup() {
+            if c.https.is_some() {
+                return None;
+            }
             return native_of(c.query(LayerQuery::TlsNative));
         }
         let lease = self.lease()?;
@@ -1846,6 +1851,7 @@ pub(crate) fn step<H: Host>(run: &mut Run, cx: &mut StepCx<'_, H>) -> Wake {
     cx.lent = run.state.tls_native(Some(&cx.rest.caches.pool));
     let wake = step_lent(run, cx);
     cx.lent = None;
+    cx.setup_hides_tls = false;
     // A connection found to multiplex is news to the multi, once: one
     // waiting may join it, as it looks again when a step next starts
     // (`Curl_conn_set_multiplex`).

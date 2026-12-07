@@ -733,6 +733,7 @@ fn connecting_step<H: Host>(
     if StepCx::pause(cx).recv != RecvPause::Running {
         return (TransferState::Connecting(c), Wake::Idle);
     }
+    cx.setup_hides_tls = c.https.is_some();
     // One call of C's `Curl_conn_connect`: on until the setup waits, is
     // up or fails.
     if let Err(kind) = https::connect_call(&mut c, cx) {
@@ -2364,6 +2365,11 @@ fn up_now<H: Host>(
         }
         let marked = cx.report_mut().timings_mut().mark(Timer::Connect, at);
         mstate::marked(cx, Timer::Connect, marked);
+    }
+    // The HTTPS connect filter has the winner's chain below it now.
+    if cx.setup_hides_tls {
+        cx.setup_hides_tls = false;
+        cx.lend(native_of(c.lease.query(LayerQuery::TlsNative)));
     }
     // `CURL_CONN_HOST_DISPNAME`.
     say_established(cx, c.route.destination().shown(), &ends.remote, ends.local);

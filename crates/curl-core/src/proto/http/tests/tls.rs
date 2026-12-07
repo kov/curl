@@ -592,6 +592,49 @@ fn a_transfer_reusing_a_connection_reaches_its_tls_objects_as_it_connects() {
     assert!(heard[at].1, "{heard:#?}");
 }
 
+/// A new connection to an `https` origin is set up under the HTTPS
+/// connect filter, whose chain below is no connection's until one
+/// attempt has made it: the TLS library's objects are out of its
+/// handlers' reach while it connects, until the line saying it is up.
+/// Without ALPN the filter is not put on, and they reach the objects as
+/// the handshake makes them, as C's `Curl_conn_get_ssl_info` finds them.
+#[test]
+fn a_new_https_connection_s_tls_objects_are_reached_once_it_is_up() {
+    for alpn in [true, false] {
+        let (_, libraries) = tls();
+        let [welcome, response] = served(OK);
+        let talk = Conversation::replies(&[&welcome, &response], false);
+        let mut m = serving(Peer::Accepts, &[&talk]);
+        let heard = NativeHeard::default();
+        let mut e = Easy::new();
+        e.set_libraries(libraries.clone());
+        let c = crate::components::Components::new().unwrap();
+        c.configure(b"all");
+        e.set_components(Some(c));
+        let ran = get_with(&mut m, e, "/a", talk.clone(), |o| {
+            let url = format!("https://127.0.0.1:{PORT}/a");
+            o.set_url(Some(url.as_bytes())).unwrap();
+            o.tls.options.make_mut().unwrap().alpn = alpn;
+            o.callbacks
+                .rare
+                .set(
+                    |r| &mut r.debug,
+                    Some(crate::handler::Handler::debug(heard.clone()).unwrap()),
+                )
+                .unwrap();
+        });
+        assert_eq!(ran.result, Ok(()));
+        let heard = heard.0.lock().unwrap().clone();
+        let up = heard
+            .iter()
+            .position(|(l, _)| l.contains("Established connection"))
+            .unwrap_or_else(|| panic!("the connection is said up: {heard:#?}"));
+        assert!(heard[up].1, "{heard:#?}");
+        let before = heard[..up].iter().any(|(_, native)| *native);
+        assert_eq!(before, !alpn, "alpn={alpn}: {heard:#?}");
+    }
+}
+
 /// What a transfer's pollset says between the passes of `m` until the
 /// transfer `id` completes: each set of events it waits on, in turn, a
 /// set the same as the one before not said again.

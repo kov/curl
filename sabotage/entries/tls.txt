@@ -246,9 +246,13 @@ file: crates/curl-core/src/multi/state/cx.rs
 witness: curl-core proto::http::tests::tls_hands::the_context_handler_and_the_handlers_reach_the_library_s_objects
 features: test-util
 --- old
-        let lent = self.lent.replace(native);
+        } else {
+            self.lent.replace(native)
+        };
 --- new
-        let lent = self.lent;
+        } else {
+            self.lent
+        };
 
 === a TLS layer's pause of the transfer's receiving is not kept
 file: crates/curl-core/src/deliver/pause.rs

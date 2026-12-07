@@ -480,3 +480,37 @@ features: test-util,debug-hooks
         port: peer.port(),
 --- new
         port: if peer.is_unix() { 0 } else { peer.port() },
+
+=== a TLS step under the HTTPS connect filter lends its objects before the connection is up
+file: crates/curl-core/src/multi/state/cx.rs
+witness: curl-core proto::http::tests::tls::a_new_https_connection_s_tls_objects_are_reached_once_it_is_up
+features: test-util
+--- old
+        self.lent = native.filter(|_| !self.setup_hides_tls);
+--- new
+        self.lent = native;
+
+=== the context handler reaches the context under the HTTPS connect filter
+file: crates/curl-core/src/multi/state/cx.rs
+witness: curl-core proto::http::tests::tls_hands::the_context_handler_and_the_handlers_reach_the_library_s_objects
+features: test-util
+--- old
+        let lent = if self.setup_hides_tls {
+            self.lent
+        } else {
+            self.lent.replace(native)
+        };
+--- new
+        let lent = self.lent.replace(native);
+
+=== a setup under the HTTPS connect filter answers its leading attempt's TLS objects
+file: crates/curl-core/src/multi/state.rs
+witness: curl-core proto::http::tests::tls::a_new_https_connection_s_tls_objects_are_reached_once_it_is_up
+features: test-util
+--- old
+            if c.https.is_some() {
+                return None;
+            }
+            return native_of(c.query(LayerQuery::TlsNative));
+--- new
+            return native_of(c.query(LayerQuery::TlsNative));

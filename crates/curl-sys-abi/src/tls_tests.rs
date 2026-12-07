@@ -280,38 +280,51 @@ fn handle(port: u16, seen: *mut Seen, pair: *mut (*mut Seen, *mut CURL)) -> *mut
 
 /// Before and after a transfer, and with no connection, getinfo names
 /// OpenSSL and hands out NULL (`curl_tlssessioninfo`); during it, the
-/// function is given the connection's `SSL_CTX`, which the transfer
-/// reaches inside it while its `SSL` is not yet made; the write callback
-/// reaches the same `SSL_CTX` and the connection's `SSL`, made of it.
+/// function is given the connection's `SSL_CTX`. Without ALPN the
+/// transfer reaches it inside the function while its `SSL` is not yet
+/// made; with ALPN, the HTTPS connect filter heading the setup, it
+/// reaches nothing there, as C's has no chain below it until the
+/// connection is up. The write callback reaches the same `SSL_CTX` and
+/// the connection's `SSL`, made of it.
 #[test]
 fn the_ssl_ctx_function_and_getinfo_hand_out_the_connection_s_objects() {
-    let (port, server) = serve();
-    let mut seen = Seen::default();
-    let mut pair: (*mut Seen, *mut CURL) = (&raw mut seen, ptr::null_mut());
-    let c = handle(port, &raw mut seen, &raw mut pair);
-    let openssl = ffi::CURLSSLBACKEND_OPENSSL.0;
-    for info in [ffi::CURLINFO_TLS_SSL_PTR, ffi::CURLINFO_TLS_SESSION] {
-        assert_eq!(session_info(c, info), (CURLE_OK, openssl, ptr::null_mut()));
-    }
-    // SAFETY: a live handle.
-    assert_eq!(unsafe { crate::easy::curl_easy_perform(c) }, CURLE_OK);
-    for info in [ffi::CURLINFO_TLS_SSL_PTR, ffi::CURLINFO_TLS_SESSION] {
-        assert_eq!(session_info(c, info), (CURLE_OK, openssl, ptr::null_mut()));
-    }
-    // SAFETY: a live handle, not used again.
-    unsafe { curl_easy_cleanup(c) };
-    server.join().unwrap();
-    let [(curl, ctx)] = seen.calls[..] else {
-        panic!("{} calls", seen.calls.len());
-    };
-    assert_eq!(curl, c);
-    assert!(!ctx.is_null());
-    assert_eq!(seen.in_function, [(ctx, ptr::null_mut())]);
-    assert!(!seen.in_write.is_empty());
-    for &(session, ssl, own) in &seen.in_write {
-        assert_eq!(session, ctx);
-        assert!(!ssl.is_null());
-        assert_eq!(own, ctx, "the SSL is made of the context");
+    for alpn in [0 as c_long, 1] {
+        let (port, server) = serve();
+        let mut seen = Seen::default();
+        let mut pair: (*mut Seen, *mut CURL) = (&raw mut seen, ptr::null_mut());
+        let c = handle(port, &raw mut seen, &raw mut pair);
+        // SAFETY: a live handle, and an option of its type.
+        let set = unsafe { curl_easy_setopt(c, ffi::CURLOPT_SSL_ENABLE_ALPN, alpn) };
+        assert_eq!(set, CURLE_OK);
+        let openssl = ffi::CURLSSLBACKEND_OPENSSL.0;
+        for info in [ffi::CURLINFO_TLS_SSL_PTR, ffi::CURLINFO_TLS_SESSION] {
+            assert_eq!(session_info(c, info), (CURLE_OK, openssl, ptr::null_mut()));
+        }
+        // SAFETY: a live handle.
+        assert_eq!(unsafe { crate::easy::curl_easy_perform(c) }, CURLE_OK);
+        for info in [ffi::CURLINFO_TLS_SSL_PTR, ffi::CURLINFO_TLS_SESSION] {
+            assert_eq!(session_info(c, info), (CURLE_OK, openssl, ptr::null_mut()));
+        }
+        // SAFETY: a live handle, not used again.
+        unsafe { curl_easy_cleanup(c) };
+        server.join().unwrap();
+        let [(curl, ctx)] = seen.calls[..] else {
+            panic!("{} calls", seen.calls.len());
+        };
+        assert_eq!(curl, c);
+        assert!(!ctx.is_null());
+        let reached = if alpn == 0 { ctx } else { ptr::null_mut() };
+        assert_eq!(
+            seen.in_function,
+            [(reached, ptr::null_mut())],
+            "alpn={alpn}"
+        );
+        assert!(!seen.in_write.is_empty());
+        for &(session, ssl, own) in &seen.in_write {
+            assert_eq!(session, ctx);
+            assert!(!ssl.is_null());
+            assert_eq!(own, ctx, "the SSL is made of the context");
+        }
     }
 }
 

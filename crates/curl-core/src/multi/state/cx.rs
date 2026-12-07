@@ -128,7 +128,11 @@ impl<H: Host> crate::conn::layer::ForTransfer for StepCx<'_, H> {
         let Some(handler) = self.easy().options().tls.options.context.clone() else {
             return Ok(());
         };
-        let lent = self.lent.replace(native);
+        let lent = if self.setup_hides_tls {
+            self.lent
+        } else {
+            self.lent.replace(native)
+        };
         let configured = handler.configure(&mut TransferCx::new(self), native);
         self.lent = lent;
         configured
@@ -275,6 +279,12 @@ pub(crate) struct StepCx<'a, H: Host> {
     /// lent for the step, whose run is out of reach of its handlers
     /// (`TransferCx::tls_native`).
     pub(super) lent: Option<TlsNative>,
+    /// The setup the step moves on is headed by the HTTPS connect filter,
+    /// whose chain below is no connection's until an attempt has made it
+    /// (`cf_hc_connect` sets `cf->next` only then): its attempts' TLS
+    /// objects are lent to no handler meanwhile, as C's
+    /// `Curl_conn_get_ssl_info` finds no TLS filter below it.
+    pub(super) setup_hides_tls: bool,
     /// When the QUIC library asked the step to call it again, the
     /// transfer's `QUIC` timer once the step is over.
     pub(crate) quic_at: Option<Instant>,
@@ -332,7 +342,7 @@ impl<'a, H: Host> StepCx<'a, H> {
     /// The connection's TLS objects as the step changed them, lent for
     /// the rest of it.
     pub(in crate::multi) fn lend(&mut self, native: Option<TlsNative>) {
-        self.lent = native;
+        self.lent = native.filter(|_| !self.setup_hides_tls);
     }
 
     pub(crate) fn new(me: TransferId, rest: EngineRest<'a, H>) -> StepCx<'a, H> {
@@ -341,6 +351,7 @@ impl<'a, H: Host> StepCx<'a, H> {
             me,
             rest,
             lent: None,
+            setup_hides_tls: false,
             quic_at: None,
             quic_armed: None,
             server_response_at: None,
@@ -405,6 +416,7 @@ impl<H: Host> StepCx<'_, H> {
             me: self.me,
             rest: self.rest.reborrow(),
             lent: self.lent,
+            setup_hides_tls: self.setup_hides_tls,
             quic_at: self.quic_at,
             quic_armed: self.quic_armed,
             server_response_at: self.server_response_at,

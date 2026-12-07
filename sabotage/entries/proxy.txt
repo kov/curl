@@ -1188,3 +1188,15 @@ witness: curl-core conn::proxy::tests::unit1614_ranges_hold_addresses
             Some(_) => None,
 --- new
             Some(_) => Some(Prefix::Whole),
+
+=== a CONNECT-UDP capsule layer that failed reads on as if it had not
+file: crates/curl-core/src/conn/capsule.rs
+witness: curl-core conn::capsule::tests::a_part_is_not_pending_and_the_end_under_it_fails
+--- old
+        if let Some(kind) = self.failure {
+            return Err(self.failed(kind));
+        }
+--- new
+        if let Some(kind) = self.failure.filter(|_| false) {
+            return Err(self.failed(kind));
+        }

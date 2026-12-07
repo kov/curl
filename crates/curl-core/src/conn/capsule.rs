@@ -260,6 +260,10 @@ impl Layer for CapsuleLayer {
         mut below: Below<'_>,
         buf: &mut [u8],
     ) -> io::Result<Recv> {
+        // A failed layer stays failed: what it held is no longer framed.
+        if let Some(kind) = self.failure {
+            return Err(self.failed(kind));
+        }
         while self.rx.filled().len() < HOLD {
             let room = CHUNK - self.rx.filled().len() % CHUNK;
             match self.rx.fill(room, |room| below.reborrow().recv(cx, room)) {
@@ -842,7 +846,7 @@ mod tests {
                     Some(LayerAnswer::Failure(ErrorKind::RecvError))
                 );
                 assert!(!c.data_pending(below.reborrow()));
-                assert_eq!(c.recv(cx, below, &mut buf).unwrap(), Recv::Eof);
+                assert!(c.recv(cx, below, &mut buf).is_err(), "it stays failed");
             });
         });
         let script = Arc::new(Lock::new(Script {

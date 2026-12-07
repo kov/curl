@@ -1093,6 +1093,37 @@ fn a_full_send_buffer_takes_no_pong() {
     assert_eq!(rec.sent[8..10], [0x8a, 0x81]);
 }
 
+/// A pong waiting goes into the send buffer whole or not at all: with
+/// its head filling the buffer, it waits, and the application's frame
+/// starts with the encoder at a frame's start, its payload never taken
+/// for the pong's.
+#[test]
+fn a_pong_without_room_for_its_frame_waits_whole() {
+    let mut rec = Rec {
+        takes: Some(0),
+        ..Rec::default()
+    };
+    let mut ws = WsConn::new(&mut rec).unwrap();
+    ws.sendbuf = ChunkQueue::new(8, 2);
+    ws.sendbuf.write(&[0; 13]).unwrap();
+    ws.add_pong(b"pq");
+    let binary = SendFlags {
+        kind: Some(FrameKind::Binary),
+        more: false,
+    };
+    assert_eq!(ws.write_head(&mut rec, binary, 2), Ok(()));
+    assert!(ws.pending(), "no room for the pong's frame");
+    assert_eq!(ws.sendbuf.len(), 13 + 6, "the application's head alone");
+    rec.takes = None;
+    assert_eq!(ws.flush(&mut rec, false), Ok(()));
+    assert_eq!(rec.sent[13], 0x82, "the application's frame, not a pong");
+    assert_eq!(ws.encode_payload(&mut rec, b"ab"), Ok(2));
+    assert_eq!(ws.flush(&mut rec, false), Ok(()));
+    assert!(!ws.pending(), "sent once the frame under way is");
+    assert_eq!(rec.sent.len(), 13 + 6 + 2 + 6 + 2);
+    assert_eq!(rec.sent[21..23], [0x8a, 0x82], "the pong, whole, after");
+}
+
 /// The debug build's chunk limit cuts a send only of a chunk longer than
 /// it: a chunk as long goes whole, and the next with it.
 #[test]

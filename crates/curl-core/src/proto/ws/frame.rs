@@ -23,6 +23,10 @@ const MASK: u8 = 0x80;
 /// The longest payload of a control frame (RFC 6455 5.5).
 pub(crate) const MAX_CONTROL: usize = 125;
 
+/// A control frame's head as a client sends it: two bytes, its payload
+/// short enough for the length in the second, and the mask.
+pub(crate) const CONTROL_HEAD: usize = 2 + 4;
+
 /// A control frame's payload length, `MAX_CONTROL` at most: what a ping
 /// may be, and so its pong.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

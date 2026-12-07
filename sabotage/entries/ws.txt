@@ -265,3 +265,11 @@ features: test-util
         if self.left < 4 {
 --- new
         if self.left < MASK_POOL {
+
+=== a pong is started in a send buffer without room for its frame
+file: crates/curl-core/src/proto/ws.rs
+witness: curl-core proto::ws::tests::a_pong_without_room_for_its_frame_waits_whole
+--- old
+        if self.sendbuf.room() <= CONTROL_HEAD {
+--- new
+        if false {

@@ -19,7 +19,7 @@ use curl_alloc::OutOfMemory;
 use crate::bufq::ChunkQueue;
 use crate::error::ErrorKind;
 use crate::ws::{Asked, AskedFrame, Frame, FrameKind, FrameLen, FrameType, SendFlags, Sent};
-use frame::{ControlLen, Decoder, Encoder, MAX_CONTROL, Passed, Take};
+use frame::{CONTROL_HEAD, ControlLen, Decoder, Encoder, MAX_CONTROL, Passed, Take};
 
 /// The size of a WebSocket buffer's chunks (`WS_CHUNK_SIZE`), and how
 /// many make one full (`WS_CHUNK_COUNT`).
@@ -303,6 +303,14 @@ impl WsConn {
             more: false,
         };
         let payload = &pong.payload[..usize::from(pong.len)];
+        // The whole frame or none of it: a head without its payload would
+        // leave the encoder mid-frame, the application's next send taken
+        // for the pong's payload. The payload is taken whole unless the
+        // head fills the buffer, whose limit holds only until a write
+        // starts.
+        if self.sendbuf.room() <= CONTROL_HEAD {
+            return Err(Stop::Again);
+        }
         if let Err(kind) = self.add_frame(wire, pong_flags, payload.len() as u64) {
             let code = kind.number();
             wire.ws(format_args!("ws_enc_cntrl(), error adding head: {code}"));

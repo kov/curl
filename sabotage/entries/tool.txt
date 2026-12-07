@@ -2072,3 +2072,12 @@ features: debug-hooks
                     let n = self.within_size(n);
 --- new
                     let n = n;
+
+=== a read of the upload past --max-time ends the input
+file: crates/curl-tool/src/operate/nonblocking.rs
+witness: curl-tool operate::nonblocking::limit_tests::a_read_past_the_limit_pauses
+features: debug-hooks
+--- old
+            return Some(Read::Pause);
+--- new
+            return Some(Read::Eof);

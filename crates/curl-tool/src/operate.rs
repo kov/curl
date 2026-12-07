@@ -4319,10 +4319,8 @@ impl ReadHandler for UploadFile {
         if self.size == Some(0) {
             return Read::Eof;
         }
-        if let Some(limit) = self.limit
-            && !limit.wait(&self.file)
-        {
-            return Read::Eof;
+        if let Some(read) = self.limit.and_then(|limit| limit.wait(&self.file)) {
+            return read;
         }
         // C takes a failed read for the end of the file; here it fails
         // the transfer rather than send part of the file as all of it

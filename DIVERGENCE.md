@@ -15,6 +15,17 @@ so: weaknesses kept because C has them.
   GitHub using `-T` (measured 2026-10-21) had no argument that could name a directory. Pinned by
   `an_upload_that_cannot_be_read_fails` (`crates/curl-tool/tests/transfers.rs`).
 
+- **An upload of unknown size is not ended by the tool's own `--max-time`.** `-T -`, a FIFO
+  or a device: a read of it made once the tool's limit has passed pauses the upload, and the
+  library's own limit ends the transfer as timed out (28). C's read callback returns 0 there
+  (`src/tool_cb_rea.c`), which ends the body: a chunked upload gets its last chunk, and a server
+  may take what came so far as all of it. Read from the code: the tool's limit counts from
+  just before the library's, which is checked first in the cases run, so both builds sent the
+  same bytes and exited 28 (measured 2026-12-07, `(printf hello; sleep 2; printf world; sleep
+  5) | curl -m 1 -T - URL`: `5\r\nhello\r\n5\r\nworld\r\n`, no last chunk, on both).
+  Debian's scripts (Debian Code Search, December 2026) have no `-T -` with `-m` on one line.
+  Pinned by `a_read_past_the_limit_pauses` (`crates/curl-tool/src/operate/nonblocking.rs`).
+
 - **A file of lines that cannot be read fails the command line.** A file read a line at a
   time, `-K file`, `--url @file`, `-H @file`, `--proxy-header @file` or `-F
   'name=value;headers=@file'`, that opens but fails a read, such as a directory, fails the way

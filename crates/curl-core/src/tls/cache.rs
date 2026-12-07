@@ -48,9 +48,8 @@ pub struct TlsTicket {
     /// encoded, which early data on a connection resuming it is sent
     /// under (`quic_tp`); empty for TCP's.
     pub quic_params: Vec<u8>,
-    /// When it is no longer good, in seconds since 1970; 0 or less for
-    /// none known.
-    valid_until: i64,
+    /// When it is no longer good.
+    expiry: Expiry,
     /// Its peer was verified by Apple's SecTrust (`sectrust_verified`):
     /// a peer that resumes it is trusted as SecTrust trusted it.
     sectrust: bool,
@@ -90,7 +89,7 @@ impl TlsTicket {
             alpn: alpn.map(TicketAlpn::Known),
             earlydata_max,
             quic_params: Vec::new(),
-            valid_until,
+            expiry: Expiry::from_unix(valid_until),
             sectrust: false,
         }
     }
@@ -144,13 +143,50 @@ impl TlsTicket {
             alpn,
             earlydata_max: self.earlydata_max,
             quic_params,
-            valid_until: self.valid_until,
+            expiry: self.expiry,
             sectrust: self.sectrust,
         })
     }
 
+    /// When it is no longer good, in seconds since 1970; 0 for none
+    /// known.
+    pub fn valid_until(&self) -> i64 {
+        self.expiry.unix()
+    }
+
     fn expired(&self, now: i64) -> bool {
-        self.valid_until > 0 && self.valid_until < now
+        matches!(self.expiry, Expiry::At(t) if t.get() < now)
+    }
+}
+
+/// When a session is no longer good: none known, or a second since 1970
+/// past 0, as 63 bits hold it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Expiry {
+    Unknown,
+    At(std::num::NonZeroI64),
+}
+
+impl Expiry {
+    /// 0 or less is none known, as a TLS library says it.
+    pub(crate) fn from_unix(secs: i64) -> Expiry {
+        match std::num::NonZeroI64::new(secs) {
+            Some(t) if secs > 0 => Expiry::At(t),
+            _ => Expiry::Unknown,
+        }
+    }
+
+    /// As a packed session says it, in 64 bits; past 63 is none.
+    pub(crate) fn from_wire(secs: u64) -> Option<Expiry> {
+        i64::try_from(secs).ok().map(Expiry::from_unix)
+    }
+
+    /// In seconds since 1970, 0 for none known, as it goes out.
+    pub(crate) fn unix(self) -> i64 {
+        match self {
+            Expiry::Unknown => 0,
+            Expiry::At(t) => t.get(),
+        }
     }
 }
 
@@ -161,7 +197,7 @@ impl fmt::Debug for TlsTicket {
             .field("version", &self.version)
             .field("alpn", &self.alpn)
             .field("quic_params", &self.quic_params.len())
-            .field("valid_until", &self.valid_until)
+            .field("expiry", &self.expiry)
             .finish_non_exhaustive()
     }
 }
@@ -705,15 +741,16 @@ impl SessionCache {
         if self.slots == 0 {
             return Ok(());
         }
-        if s.valid_until <= 0 {
-            s.valid_until = now + DEFAULT_LIFETIME;
-        }
+        let until = match s.expiry {
+            Expiry::Unknown => now + DEFAULT_LIFETIME,
+            Expiry::At(t) => t.get(),
+        };
         let most = if s.version == TLS1_3 {
             MOST_13
         } else {
             MOST_12
         };
-        s.valid_until = s.valid_until.min(now + most);
+        s.expiry = Expiry::from_unix(until.min(now + most));
         if s.expired(now) {
             trace(format_args!("add, session already expired"));
             return Ok(());
@@ -727,7 +764,7 @@ impl SessionCache {
                 return Err(OutOfMemory);
             }
         };
-        let valid = s.valid_until - now;
+        let valid = s.valid_until() - now;
         let per_peer = self.per_peer;
         let slot = &mut self.peers[i];
         if slot.add(s, now, per_peer).is_err() {
@@ -943,16 +980,12 @@ fn export_peer(
     };
     let oom = |OutOfMemory| ExportStop::Other(ErrorKind::OutOfMemory);
     for s in &peer.sessions {
-        // A blob may say so. C refuses it before it packs, saying nothing.
-        if s.valid_until < 0 {
-            return Err(ExportStop::Other(ErrorKind::BadFunctionArgument));
-        }
         let packed = spack::pack(s).map_err(ExportStop::Packing)?;
         let ticket = ExportedTicket {
             key: peer.key.as_deref().map(copy).transpose().map_err(oom)?,
             salted_hmac: hmac.bytes(),
             packed,
-            valid_until: s.valid_until,
+            valid_until: s.valid_until(),
             version: s.version,
             alpn: s.alpn_name().map(copy).transpose().map_err(oom)?,
             earlydata_max: s.earlydata_max,

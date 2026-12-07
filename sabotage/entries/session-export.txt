@@ -59,7 +59,7 @@ witness: curl-core tls::cache::tests::an_import_leaves_the_lifetime_alone
         let peer = &mut self.peers[i];
 --- new
         let mut s = s;
-        s.valid_until = s.valid_until.min(now + MOST_13);
+        s.expiry = Expiry::from_unix(s.valid_until().min(now + MOST_13));
         let per_peer = self.per_peer;
         let peer = &mut self.peers[i];
 
@@ -86,10 +86,10 @@ witness: curl-core tls::cache::spack::tests::fields_read_in_any_order_and_pack_i
     out.add(&[IETF_ID])?;
     out.add(&s.version.to_be_bytes())?;
     out.add(&[VALID_UNTIL])?;
-    out.add(&s.valid_until.to_be_bytes())?;
+    out.add(&s.valid_until().to_be_bytes())?;
 --- new
     out.add(&[VALID_UNTIL])?;
-    out.add(&s.valid_until.to_be_bytes())?;
+    out.add(&s.valid_until().to_be_bytes())?;
     out.add(&[IETF_ID])?;
     out.add(&s.version.to_be_bytes())?;
 
@@ -97,9 +97,9 @@ witness: curl-core tls::cache::spack::tests::fields_read_in_any_order_and_pack_i
 file: crates/curl-core/src/tls/cache/spack.rs
 witness: curl-core tls::cache::spack::tests::fields_read_in_any_order_and_pack_in_c_s
 --- old
-                s.valid_until = i64::try_from(u64::from_be_bytes(r.array()?))
+                s.expiry = Expiry::from_wire(u64::from_be_bytes(r.array()?))
 --- new
-                s.valid_until = i64::try_from(u64::from_le_bytes(r.array()?))
+                s.expiry = Expiry::from_wire(u64::from_le_bytes(r.array()?))
 
 === a length past the end is read as far as there is, not refused
 file: crates/curl-core/src/tls/cache/spack.rs
@@ -322,11 +322,18 @@ witness: curl-core tls::cache::spack::tests::a_session_without_a_ticket_or_a_dat
     }
 --- new
 
-=== a session good until past 63 bits is imported as good until before 1970
-file: crates/curl-core/src/tls/cache/spack.rs
+=== a session good until past 63 bits is imported as good until none known
+file: crates/curl-core/src/tls/cache.rs
 witness: curl-core tls::cache::spack::tests::a_session_without_a_ticket_or_a_date_is_refused
 --- old
-                s.valid_until = i64::try_from(u64::from_be_bytes(r.array()?))
-                    .map_err(|_| ErrorKind::ReadError)?;
+        i64::try_from(secs).ok().map(Expiry::from_unix)
 --- new
-                s.valid_until = u64::from_be_bytes(r.array()?) as i64;
+        Some(Expiry::from_unix(secs as i64))
+
+=== a date before 1970 is kept as a date
+file: crates/curl-core/src/tls/cache.rs
+witness: curl-core tls::cache::tests::an_export_stops_at_what_will_not_pack
+--- old
+            Some(t) if secs > 0 => Expiry::At(t),
+--- new
+            Some(t) => Expiry::At(t),

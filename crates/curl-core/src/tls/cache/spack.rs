@@ -10,7 +10,7 @@
 
 use curl_alloc::{OutOfMemory, TryVec as _};
 
-use super::{TicketAlpn, TlsTicket, copy};
+use super::{Expiry, TicketAlpn, TlsTicket, copy};
 use crate::error::ErrorKind;
 use crate::tls::Chosen;
 
@@ -27,19 +27,17 @@ const SECTRUST: u8 = 0x08;
 /// counted (`CURL_SSL_TICKET_MAX`).
 const PACKED_MAX: usize = 16 * 1024;
 
-/// `s`, of a date not before 1970, which the export refuses first,
-/// packed (`Curl_ssl_session_pack`). A field longer than its length says or
+/// `s` packed (`Curl_ssl_session_pack`). A field longer than its length says or
 /// early data past 32 bits is a bad argument, and more than a packed
 /// session may take is too large.
 pub(super) fn pack(s: &TlsTicket) -> Result<Vec<u8>, ErrorKind> {
-    assert!(s.valid_until >= 0, "refused by the export");
     let mut out = Packer(Vec::new());
     out.add(&[VERSION, TICKET])?;
     out.data16(&s.data)?;
     out.add(&[IETF_ID])?;
     out.add(&s.version.to_be_bytes())?;
     out.add(&[VALID_UNTIL])?;
-    out.add(&s.valid_until.to_be_bytes())?;
+    out.add(&s.valid_until().to_be_bytes())?;
     if let Some(name) = s.alpn_name() {
         out.add(&[ALPN])?;
         out.data16(name)?;
@@ -91,7 +89,7 @@ pub(crate) fn unpack(blob: &[u8]) -> Result<TlsTicket, ErrorKind> {
         alpn: None,
         earlydata_max: 0,
         quic_params: Vec::new(),
-        valid_until: 0,
+        expiry: Expiry::Unknown,
         sectrust: false,
     };
     while let [tag, rest @ ..] = r.0 {
@@ -106,8 +104,8 @@ pub(crate) fn unpack(blob: &[u8]) -> Result<TlsTicket, ErrorKind> {
             QUICTP => s.quic_params = copy(r.data16()?).map_err(oom)?,
             TICKET => s.data = copy(r.data16()?).map_err(oom)?,
             VALID_UNTIL => {
-                s.valid_until = i64::try_from(u64::from_be_bytes(r.array()?))
-                    .map_err(|_| ErrorKind::ReadError)?;
+                s.expiry = Expiry::from_wire(u64::from_be_bytes(r.array()?))
+                    .ok_or(ErrorKind::ReadError)?;
             }
             SECTRUST => s.sectrust = true,
             _ => return Err(ErrorKind::ReadError),

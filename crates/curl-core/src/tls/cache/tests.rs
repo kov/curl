@@ -406,7 +406,7 @@ fn a_peer_keeps_its_two_newest_tickets_while_they_are_good() {
         .unwrap();
     // At 4500 the one good until 4000 is out of date.
     let next = cache.take(&p, 4500, &mut trace).unwrap();
-    assert_eq!(next.valid_until, 5000);
+    assert_eq!(next.valid_until(), 5000);
     assert!(cache.take(&p, 4500, &mut trace).is_none());
 }
 
@@ -762,9 +762,9 @@ fn an_import_leaves_the_lifetime_alone() {
     let far = NOW + 100 * MOST_13;
     let mut cache = SessionCache::new(5);
     import_by_key(&mut cache, b"far:G", imported(TLS1_3, far));
-    assert_eq!(cache.peers[0].sessions[0].valid_until, far);
+    assert_eq!(cache.peers[0].sessions[0].valid_until(), far);
     import_by_key(&mut cache, b"none:G", imported(TLS1_3, 0));
-    assert_eq!(cache.peers[1].sessions[0].valid_until, 0);
+    assert_eq!(cache.peers[1].sessions[0].valid_until(), 0);
     import_by_key(&mut cache, b"old:G", imported(TLS1_3, NOW - 1));
     assert_eq!(cache.peers[2].sessions.len(), 1);
     let out = exported(&mut cache);
@@ -784,7 +784,7 @@ fn an_import_keeps_what_a_peer_keeps() {
         c.peers[0]
             .sessions
             .iter()
-            .map(|s| s.valid_until)
+            .map(|s| s.valid_until())
             .collect::<Vec<_>>()
     };
     assert_eq!(until(&cache), [NOW + 2, NOW + 3]);
@@ -880,22 +880,22 @@ fn what_is_confidential_or_local_stays() {
     assert_eq!(out.peers, 2);
 }
 
-/// One that will not pack ends the export there, those before it going out.
-/// A date before 1970 is a bad argument with nothing said, too large is
-/// said.
+/// One that will not pack ends the export there, those before it going out:
+/// too large is said. A date of 1970 or before is none known, and goes
+/// out as 0.
 #[test]
 fn an_export_stops_at_what_will_not_pack() {
     let mut cache = SessionCache::new(5);
     let before_1970 = TlsTicket::new(vec![1], TLS1_3, None, 0, -1);
+    assert_eq!(before_1970.expiry, Expiry::Unknown);
     import_by_key(&mut cache, b"a:G", imported(TLS1_3, 0));
     import_by_key(&mut cache, b"b:G", before_1970);
-    import_by_key(&mut cache, b"c:G", imported(TLS1_3, 0));
     let out = exported(&mut cache);
-    assert_eq!(out.tickets.len(), 1);
-    assert_eq!(
-        out.failed,
-        Some(ExportStop::Other(ErrorKind::BadFunctionArgument))
-    );
+    assert_eq!(out.failed, None);
+    let dates: Vec<_> = out.tickets.iter().map(|t| t.view().valid_until).collect();
+    assert_eq!(dates, [0, 0]);
+    assert_eq!(Expiry::from_wire(1 << 63), None, "past 63 bits");
+    assert_eq!(Expiry::from_wire(0), Some(Expiry::Unknown));
 
     let mut cache = SessionCache::new(5);
     import_by_key(&mut cache, b"a:G", imported(TLS1_3, 0));

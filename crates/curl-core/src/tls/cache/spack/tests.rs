@@ -38,7 +38,7 @@ fn fields_read_in_any_order_and_pack_in_c_s() {
     let s = unpack(WHOLE).unwrap();
     assert_eq!(s.data, b"der");
     assert_eq!(s.version, TLS13);
-    assert_eq!(s.valid_until, 0x6553_f100);
+    assert_eq!(s.valid_until(), 0x6553_f100);
     assert_eq!(s.chosen(), Some(Chosen::H2));
     assert_eq!(s.earlydata_max, 65536);
     assert!(s.sectrust);
@@ -104,7 +104,7 @@ fn a_session_without_a_ticket_or_a_date_is_refused() {
     assert_eq!(dated(1 << 63).unwrap_err(), ErrorKind::ReadError);
     assert_eq!(dated(u64::MAX).unwrap_err(), ErrorKind::ReadError);
     let latest = dated(i64::MAX as u64).unwrap();
-    assert_eq!(latest.valid_until, i64::MAX);
+    assert_eq!(latest.valid_until(), i64::MAX);
     assert!(pack(&latest).is_ok());
 }
 
@@ -165,7 +165,7 @@ fn a_corrupt_blob_is_only_ever_an_answer() {
                 let mut bad = blob.to_vec();
                 bad[i] ^= 1 << bit;
                 if let Ok(s) = unpack(&bad)
-                    && s.valid_until >= 0
+                    && s.valid_until() >= 0
                 {
                     drop(pack(&s));
                 }
@@ -185,7 +185,7 @@ fn a_corrupt_blob_is_only_ever_an_answer() {
         let len = (x % 300) as usize;
         noise[0] = 1;
         if let Ok(s) = unpack(&noise[..len.max(1)])
-            && s.valid_until >= 0
+            && s.valid_until() >= 0
         {
             drop(pack(&s));
         }

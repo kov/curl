@@ -452,17 +452,17 @@ witness: curl-core proto::http::tests::a_1xx_location_is_not_the_answer_s
 file: crates/curl-core/src/proto/http1/framing.rs
 witness: curl-core proto::http::tests::a_416_saying_another_size_fails_the_resume
 --- old
-                && Some(size) != offset
+                if !matches!(resume, Resume::At(from) if from.get() == size) {
 --- new
-                && Some(size) != offset
-                && false
+                if false {
 
 === a 416's size followed by more is read as the size
 file: crates/curl-core/src/proto/http1/framing.rs
 witness: curl-core proto::http::tests::a_416_saying_another_size_fails_the_resume
 --- old
-                && matches!(after.first(), None | Some(b'\r' | b'\n'))
+        ContentRange::Unsatisfied(number(&total[..digits]).filter(|_| ends))
 --- new
+        ContentRange::Unsatisfied(number(&total[..digits]))
 
 === an application's header whose name is only blanks is sent
 file: crates/curl-core/src/proto/http1/request.rs
@@ -477,6 +477,16 @@ file: crates/curl-core/src/proto/http1/framing.rs
 witness: curl-core proto::http::tests::range::a_get_resumed_at_the_end_asks_from_minus_one
 features: test-util
 --- old
-                Resume::AtEnd => Some(-1),
+                if !matches!(resume, Resume::At(from) if from.get() == size) {
 --- new
-                Resume::AtEnd => Some(1),
+                if !matches!(resume, Resume::At(from) if from.get() == size)
+                    && !(matches!(resume, Resume::AtEnd) && size == 1)
+                {
+
+=== a 416 to a GET resumed at the end is taken as the document's size
+file: crates/curl-core/src/proto/http1/framing.rs
+witness: curl-core proto::http1::response::tests::a_416_s_size_must_be_where_the_get_resumes
+--- old
+                if !matches!(resume, Resume::At(from) if from.get() == size) {
+--- new
+                if !matches!(resume, Resume::AtEnd) && !matches!(resume, Resume::At(from) if from.get() == size) {

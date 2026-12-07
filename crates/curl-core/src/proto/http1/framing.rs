@@ -210,6 +210,49 @@ pub(crate) enum FramingError {
     OutOfMemory,
 }
 
+/// What a `Content-Range` says, as far as it is read: from its first
+/// digit or `*`, whatever is before (`bytes `, `bytes: `, nothing).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ContentRange {
+    /// `N-...`: a range starting at `N`, none if `N` is too large.
+    Starts(Option<u64>),
+    /// `*/size`: no range satisfied, of a document of `size` bytes; none
+    /// if no size, too large a one, or more than the line's end after it.
+    Unsatisfied(Option<u64>),
+    /// Anything else.
+    Other,
+}
+
+impl ContentRange {
+    pub(crate) fn read(v: &[u8]) -> ContentRange {
+        // A number as C reads it, a signed 64-bit one.
+        let number = |digits: &[u8]| {
+            std::str::from_utf8(digits)
+                .ok()
+                .and_then(|d| d.parse::<i64>().ok())
+                .and_then(|n| u64::try_from(n).ok())
+        };
+        let at = v
+            .iter()
+            .position(|&b| b.is_ascii_digit() || b == b'*')
+            .unwrap_or(v.len());
+        let v = &v[at..];
+        let digits = v.iter().take_while(|b| b.is_ascii_digit()).count();
+        if digits > 0 {
+            return ContentRange::Starts(number(&v[..digits]));
+        }
+        let Some(total) = v.strip_prefix(b"*/") else {
+            return ContentRange::Other;
+        };
+        let digits = total.iter().take_while(|b| b.is_ascii_digit()).count();
+        let ends = matches!(
+            skip_blanks(&total[digits..]).first(),
+            None | Some(b'\r' | b'\n')
+        );
+        ContentRange::Unsatisfied(number(&total[..digits]).filter(|_| ends))
+    }
+}
+
 impl FramingError {
     /// The reason of one that names a coding the peer sent, in three
     /// parts, the coding's bytes as they are between the others, as C's
@@ -587,48 +630,30 @@ impl Meta {
         Ok(None)
     }
 
-    /// `Content-Range`: `bytes N-`, `bytes: N-`, `N-`, or `*/total` for
-    /// a range not satisfied. Only where it starts is read, and for a 416
-    /// to a resumed GET, the size it says, which must be where the GET
-    /// resumes: a file of another size is not the one being resumed.
+    /// `Content-Range`, as `ContentRange::read` reads it: a range starting
+    /// where a resumed GET resumes is the one asked for; a 416 to a
+    /// resumed GET says the document's size, which must be where the GET
+    /// resumes, a file of another size not being the one resumed; and
+    /// another range of a success says nothing of where it starts.
     fn range(&mut self, v: &[u8], status: Status, asked: &Asked) -> Result<(), FramingError> {
-        let at = v
-            .iter()
-            .position(|&b| b.is_ascii_digit() || b == b'*')
-            .unwrap_or(v.len());
-        let v = &v[at..];
-        let digits = v.iter().take_while(|b| b.is_ascii_digit()).count();
-        if digits > 0 {
-            let start = std::str::from_utf8(&v[..digits])
-                .ok()
-                .and_then(|d| d.parse::<i64>().ok());
-            if let (Some(start), Some(Resume::At(from))) = (start, asked.resume_from)
-                && u64::try_from(start) == Ok(from.get())
-            {
-                self.content_range = true;
+        match (ContentRange::read(v), status.code, asked.resume_from) {
+            (ContentRange::Starts(start), _, Some(Resume::At(from))) => {
+                if start == Some(from.get()) {
+                    self.content_range = true;
+                }
             }
-        } else if let (Some(b"*/"), 416, Some(resume)) =
-            (v.get(..2), status.code, asked.resume_from)
-        {
-            let total = &v[2..];
-            let digits = total.iter().take_while(|b| b.is_ascii_digit()).count();
-            let size = std::str::from_utf8(&total[..digits])
-                .ok()
-                .and_then(|d| d.parse::<i64>().ok());
-            let after = skip_blanks(&total[digits..]);
-            // C's offset: the end is -1, which no size is.
-            let offset = match resume {
-                Resume::At(n) => i64::try_from(n.get()).ok(),
-                Resume::AtEnd => Some(-1),
-            };
-            if let Some(size) = size
-                && matches!(after.first(), None | Some(b'\r' | b'\n'))
-                && Some(size) != offset
-            {
-                return Err(FramingError::SizeNotOffset);
+            (ContentRange::Starts(_), _, _) => {}
+            (ContentRange::Unsatisfied(Some(size)), 416, Some(resume)) => {
+                // Resuming at the end is resuming at no size.
+                if !matches!(resume, Resume::At(from) if from.get() == size) {
+                    return Err(FramingError::SizeNotOffset);
+                }
             }
-        } else if status.code < 300 {
-            self.whole = true;
+            (ContentRange::Unsatisfied(None), 416, Some(_)) => {}
+            (ContentRange::Unsatisfied(_) | ContentRange::Other, code, _) if code < 300 => {
+                self.whole = true;
+            }
+            (ContentRange::Unsatisfied(_) | ContentRange::Other, _, _) => {}
         }
         Ok(())
     }

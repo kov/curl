@@ -264,9 +264,9 @@ witness: curl-core proto::http::tests::a_resumed_get_takes_only_the_rest
 file: crates/curl-core/src/proto/http1/framing.rs
 witness: curl-core proto::http::tests::a_resumed_get_takes_only_the_rest
 --- old
-                && u64::try_from(start) == Ok(from.get())
+                if start == Some(from.get()) {
 --- new
-                && u64::try_from(start) != Ok(from.get().wrapping_add(1))
+                if start != Some(from.get().wrapping_add(1)) {
 
 === `Content-Range: */total` still fails a resume
 file: crates/curl-core/src/proto/http1/framing.rs

@@ -537,6 +537,54 @@ fn asked(f: impl FnOnce(&mut Asked)) -> Exchange {
     exchange
 }
 
+/// `Content-Range` is read from its first digit or `*`: where a range
+/// starts, or the size of a document no range of which was satisfied,
+/// that only if the line ends after it.
+#[test]
+fn a_content_range_is_read_as_c_reads_it() {
+    use crate::proto::http1::framing::ContentRange::{self, Other, Starts, Unsatisfied};
+    for (v, read) in [
+        (&b"bytes 5-9/10"[..], Starts(Some(5))),
+        (b"bytes: 7-", Starts(Some(7))),
+        (b"0-", Starts(Some(0))),
+        (b"99999999999999999999-", Starts(None)),
+        (b"*/10", Unsatisfied(Some(10))),
+        (b"bytes */10 \r\n", Unsatisfied(Some(10))),
+        (b"*/10x", Unsatisfied(None)),
+        (b"*/", Unsatisfied(None)),
+        (b"*/99999999999999999999", Unsatisfied(None)),
+        (b"*5", Other),
+        (b"bytes", Other),
+    ] {
+        assert_eq!(
+            ContentRange::read(v),
+            read,
+            "{:?}",
+            String::from_utf8_lossy(v)
+        );
+    }
+}
+
+/// A 416 to a resumed GET fails it unless the size it says is where the
+/// GET resumes; resuming at the end is resuming at no size.
+#[test]
+fn a_416_s_size_must_be_where_the_get_resumes() {
+    use crate::options::{Resume, ResumeOffset};
+    let reply = b"HTTP/1.1 416 Range\r\nContent-Range: */10\r\nContent-Length: 0\r\n\r\n";
+    let at = |n| asked(|a| a.resume_from = Some(Resume::At(ResumeOffset::new(n).unwrap())));
+    assert_eq!(outcome(reply, at(10)).error, None);
+    let refused = Some(HeadError::Framing(FramingError::SizeNotOffset));
+    assert_eq!(outcome(reply, at(9)).error, refused);
+    let end = asked(|a| a.resume_from = Some(Resume::AtEnd));
+    assert_eq!(outcome(reply, end).error, refused);
+    let unread = b"HTTP/1.1 416 Range\r\nContent-Range: */10x\r\nContent-Length: 0\r\n\r\n";
+    assert_eq!(
+        outcome(unread, end).error,
+        None,
+        "no size read, none to compare"
+    );
+}
+
 /// Transfer-Encoding overrides Content-Length, and a coding other than
 /// chunked is ended by the close; with `--raw` an unknown one is passed
 /// on (tests 365, 2918).

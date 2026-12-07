@@ -888,7 +888,10 @@ impl Part<Below<'_>> for H2Proxy {
     }
 
     fn data_pending(&self, below: Below<'_>) -> bool {
-        !self.input.is_empty() || self.origin_data_held() || below.data_pending()
+        // A read gives what the tunnel holds only once it is established.
+        !self.input.is_empty()
+            || (self.tunnel.state == TunnelState::Established && self.origin_data_held())
+            || below.data_pending()
     }
 
     /// Alive while the layers below are and the session is not over: what
@@ -1055,11 +1058,11 @@ impl H2Proxy {
         }
     }
 
-    /// The tunnel holds data the origin sent, which a read gives and
-    /// which an idle connection to be reused must not have: the one
-    /// answer both `data_pending` and `is_alive` give of the tunnel.
+    /// The tunnel holds data the origin sent, which an idle connection to
+    /// be reused must not have, whatever its state: the one answer both
+    /// `data_pending` and `is_alive` take of the tunnel.
     fn origin_data_held(&self) -> bool {
-        self.tunnel.state == TunnelState::Established && !self.tunnel.held().is_empty()
+        !self.tunnel.held().is_empty()
     }
 
     /// The code and length C's lines give what a receive came to.

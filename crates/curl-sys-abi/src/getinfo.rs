@@ -636,11 +636,11 @@ fn active_socket(easy: &ShimEasy) -> Result<Option<SocketKey>, Recursive> {
                 Some(m) => {
                     // SAFETY: the handle owns its private multi.
                     let m = unsafe { m.as_ref() };
-                    // SAFETY: nothing runs on it once its perform is done.
-                    unsafe { m.core_mut(m.between_performs()) }.active_socket_for(e)
+                    m.with_private_core(|core| core.active_socket_for(e)).ok()
                 }
-                None => e.active_socket(),
+                None => Some(e.active_socket()),
             })
+            .flatten()
             .ok_or(Recursive);
     };
     // SAFETY: the handle's multi outlives its `Added`.

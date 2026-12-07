@@ -489,18 +489,6 @@ impl MultiStack {
         self.frame.get()
     }
 
-    /// The witness that nothing runs on a handle's private multi, which
-    /// only `curl_easy_perform` drives and no application call names:
-    /// between its performs, nothing.
-    pub(crate) fn between_performs(&self) -> Direct {
-        match self.reach() {
-            Ok(Reach::Direct(direct)) => direct,
-            Ok(Reach::Frame(_)) | Err(Recursive) => {
-                unreachable!("nothing runs on a private multi between its performs")
-            }
-        }
-    }
-
     /// How a call admitted now reaches the core. A call under way without
     /// a callback running is one on another thread, or one whose callback
     /// was lent nothing, which the gate cannot let in. Private: a call

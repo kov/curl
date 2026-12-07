@@ -652,19 +652,6 @@ witness: curl-sys-abi handle_tests::a_lock_function_s_call_during_upkeep_is_refu
 --- new
         if false && self.home.try_borrow_mut().is_err() {
 
-=== an added handle's upkeep reaches the multi without counting as a call on it
-file: crates/curl-sys-abi/src/easy.rs
-witness: curl-sys-abi handle_tests::a_lock_function_s_call_during_upkeep_is_refused
---- old
-            let on_multi = m.stack.hold();
-            let Ok(Reach::Direct(direct)) = on_multi.as_ref().map(|e| e.reach) else {
-                return CURLE_RECURSIVE_API_CALL;
-            };
-            let mut ev = ShimEvents::new(m);
---- new
-            let direct = m.stack.between_performs();
-            let mut ev = ShimEvents::new(m);
-
 === a call naming a handle the lent frame does not reach aborts
 file: crates/curl-sys-abi/src/easy.rs
 witness: curl-sys-abi handle_tests::a_reset_s_debug_function_asking_another_handle_is_refused

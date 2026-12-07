@@ -273,7 +273,7 @@ witness: curl-sys-abi handle_tests::a_ws_send_of_no_frame_says_c_s_lines
 file: crates/curl-sys-abi/src/easy.rs
 witness: curl-sys-abi handle_tests::a_detached_connection_shows_its_ssl_pointer_once_taken_up
 --- old
-            return Ok(native.flatten());
+            return native.unwrap_or(Ok(None));
 --- new
             drop(native);
             return Ok(None);

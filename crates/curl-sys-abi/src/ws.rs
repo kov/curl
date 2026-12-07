@@ -121,12 +121,11 @@ fn reach_noting(
                 Some(m) => {
                     // SAFETY: the handle owns its private multi.
                     let m = unsafe { m.as_ref() };
-                    // SAFETY: nothing runs on it once its perform is done.
-                    unsafe { m.core_mut(m.between_performs()) }.ws_for(e, call, notes)
+                    m.with_private_core(|core| core.ws_for(e, call, notes)).ok()
                 }
-                None => e.ws(call, notes),
+                None => Some(e.ws(call, notes)),
             });
-            done.ok_or(CURLE_RECURSIVE_API_CALL)
+            done.flatten().ok_or(CURLE_RECURSIVE_API_CALL)
         }
         Some((multi, id)) => {
             // SAFETY: the handle's multi outlives its `Added`.

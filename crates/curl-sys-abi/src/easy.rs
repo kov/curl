@@ -573,12 +573,11 @@ impl ShimEasy {
                 Some(m) => {
                     // SAFETY: the handle owns its private multi.
                     let m = unsafe { m.as_ref() };
-                    // SAFETY: nothing runs on it once its perform is done.
-                    unsafe { m.core_mut(m.between_performs()) }.tls_native_for(e)
+                    m.with_private_core(|core| core.tls_native_for(e))
                 }
-                None => e.tls_native(),
+                None => Ok(e.tls_native()),
             });
-            return Ok(native.flatten());
+            return native.unwrap_or(Ok(None));
         };
         // SAFETY: the handle's multi outlives its `Added`.
         let multi = unsafe { multi.as_ref() };
@@ -1122,12 +1121,11 @@ pub unsafe extern "C" fn curl_easy_upkeep(curl: *mut CURL) -> CURLcode {
                     // SAFETY: the handle owns its private multi.
                     let m = unsafe { m.as_ref() };
                     let mut ev = ShimEvents::new(m);
-                    // SAFETY: nothing runs on it once its perform is done.
-                    unsafe { m.core_mut(m.between_performs()) }.upkeep_for(e, &mut ev)
+                    m.with_private_core(|core| core.upkeep_for(e, &mut ev)).ok()
                 }
-                None => e.upkeep(),
+                None => Some(e.upkeep()),
             });
-            let Some(kept) = kept else {
+            let Some(kept) = kept.flatten() else {
                 return CURLE_RECURSIVE_API_CALL;
             };
             kept
@@ -1302,12 +1300,18 @@ fn perform(easy: &ShimEasy, drive: Drive) -> CURLcode {
     let max = easy
         .with_options(|o| o.limits.reuse.max_connects)
         .expect("perform is not called from a callback");
-    // SAFETY: nothing else runs on the private multi.
-    unsafe { m.core_mut(m.between_performs()) }
-        .conn_limits_mut()
-        .max_connects = Some(max);
-    // Nothing but this call runs on the private multi.
-    if let Err(e) = crate::multi::add(m, Reach::Direct(m.between_performs()), easy) {
+    if m.with_private_core(|core| core.conn_limits_mut().max_connects = Some(max))
+        .is_err()
+    {
+        return CURLE_RECURSIVE_API_CALL;
+    }
+    // Counted as a call on the private multi while it adds: a function it
+    // calls with nothing lent finds the multi busy.
+    let added = match m.stack.hold() {
+        Ok(entry) => crate::multi::add(m, entry.reach, easy),
+        Err(Recursive) => return CURLE_RECURSIVE_API_CALL,
+    };
+    if let Err(e) = added {
         return match e {
             MultiError::Core(MultiErrorKind::OutOfMemory) => CURLE_OUT_OF_MEMORY,
             _ => CURLE_FAILED_INIT,
@@ -1340,8 +1344,11 @@ fn perform(easy: &ShimEasy, drive: Drive) -> CURLcode {
         Err(MultiErrorKind::OutOfMemory) => Err(ErrorKind::OutOfMemory),
         Err(_) => Err(ErrorKind::BadFunctionArgument),
     };
-    // The handle has its transfer back for the next call.
-    let removed = crate::multi::remove(m, Reach::Direct(m.between_performs()), easy);
+    // The handle has its transfer back for the next call, counted as a
+    // call on the private multi as the add is.
+    let entry = m.stack.hold().expect("the perform's own call is over");
+    let removed = crate::multi::remove(m, entry.reach, easy);
+    drop(entry);
     assert!(removed.is_ok(), "a private multi's handle comes out");
     match result {
         Ok(()) => CURLE_OK,
@@ -1591,19 +1598,19 @@ unsafe fn raw(curl: *mut CURL, call: EasyCall, buffer: Raw, n: *mut usize) -> CU
                 (Some(m), Bytes::In(buf)) => {
                     // SAFETY: the handle owns its private multi.
                     let m = unsafe { m.as_ref() };
-                    // SAFETY: nothing runs on it once its perform is done.
-                    unsafe { m.core_mut(m.between_performs()) }.recv_raw_for(e, buf, notes)
+                    m.with_private_core(|core| core.recv_raw_for(e, buf, notes))
+                        .ok()
                 }
                 (Some(m), Bytes::Out(out)) => {
                     // SAFETY: as above.
                     let m = unsafe { m.as_ref() };
-                    // SAFETY: as above.
-                    unsafe { m.core_mut(m.between_performs()) }.send_raw_for(e, out, notes)
+                    m.with_private_core(|core| core.send_raw_for(e, out, notes))
+                        .ok()
                 }
-                (None, Bytes::In(buf)) => e.recv_raw(buf, notes),
-                (None, Bytes::Out(out)) => e.send_raw(out, notes),
+                (None, Bytes::In(buf)) => Some(e.recv_raw(buf, notes)),
+                (None, Bytes::Out(out)) => Some(e.send_raw(out, notes)),
             });
-            let Some(got) = got else {
+            let Some(got) = got.flatten() else {
                 return CURLE_RECURSIVE_API_CALL;
             };
             got

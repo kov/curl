@@ -48,17 +48,34 @@ fn off(c: *mut CURL, o: CURLoption, v: curl_off_t) -> CURLcode {
     unsafe { curl_easy_setopt(c, o, v) }
 }
 
-/// The core of `m`, which a test reaches between calls, with the gate's
-/// witness that nothing runs on it.
-#[expect(
-    clippy::mut_from_ref,
-    reason = "the gate's witness keeps the borrow unique"
-)]
-fn core_of(m: &crate::multi::ShimMulti) -> &mut curl_core::multi::Multi<crate::multi::CHost> {
-    let direct = m.stack.between_performs();
-    // SAFETY: nothing runs on the multi, as the gate says, and the test
-    // makes no call on it while the borrow lasts.
-    unsafe { m.core_mut(direct) }
+/// `f` given the core of `m`, which a test reaches between calls, as a
+/// call on the multi.
+fn with_core<R>(
+    m: &crate::multi::ShimMulti,
+    f: impl FnOnce(&mut curl_core::multi::Multi<crate::multi::CHost>) -> R,
+) -> R {
+    m.with_private_core(f).expect("nothing runs on the multi")
+}
+
+/// A private multi's core is lent only as a call on the multi, counted
+/// while it runs: lent while another call holds the multi, it is refused,
+/// as a function that call runs with nothing lent finds it.
+#[test]
+fn a_private_multi_s_core_is_lent_only_as_a_counted_call() {
+    let owned = crate::multi::ShimMulti::private().unwrap();
+    // SAFETY: the multi just made, alive while `owned` is.
+    let m = unsafe { owned.as_ptr().as_ref() };
+    let held = m.stack.hold().unwrap();
+    assert_eq!(
+        m.with_private_core(|_| ()).err(),
+        Some(crate::gate::Recursive)
+    );
+    let nested = m.with_private_core(|_| m.with_private_core(|_| ()).err());
+    drop(held);
+    assert_eq!(nested.err(), Some(crate::gate::Recursive));
+    let inner = m.with_private_core(|_| m.with_private_core(|_| ()).err());
+    assert_eq!(inner, Ok(Some(crate::gate::Recursive)));
+    assert_eq!(m.with_private_core(|_| ()), Ok(()));
 }
 
 fn pointer<T>(c: *mut CURL, o: CURLoption, v: *mut T) -> CURLcode {
@@ -4565,7 +4582,7 @@ fn the_multi_s_callbacks_run_with_their_frames() {
                 ffi::CURLM_BAD_FUNCTION_ARGUMENT
             );
         }
-        let limits = *core_of(crate::multi::multi(m)).conn_limits_mut();
+        let limits = with_core(crate::multi::multi(m), |c| *c.conn_limits_mut());
         assert_eq!(limits.max_connects, core::num::NonZeroU32::new(1));
         assert_eq!(
             (limits.max_host, limits.max_total),
@@ -4578,7 +4595,7 @@ fn the_multi_s_callbacks_run_with_their_frames() {
         );
         assert_eq!(curl_multi_setopt(m, host, 2 as c_long), CURLM_OK);
         assert_eq!(curl_multi_setopt(m, total, 3 as c_long), CURLM_OK);
-        let limits = *core_of(crate::multi::multi(m)).conn_limits_mut();
+        let limits = with_core(crate::multi::multi(m), |c| *c.conn_limits_mut());
         let n = core::num::NonZeroU32::new;
         assert_eq!((limits.max_host, limits.max_total), (n(2), n(3)));
         assert_eq!(
@@ -4588,7 +4605,7 @@ fn the_multi_s_callbacks_run_with_their_frames() {
         // Multiplexing on or off, and the streams a server may open: none,
         // or more than an int holds, is 100; the dropped pipelining
         // options are taken.
-        let limits = |m| *core_of(crate::multi::multi(m)).conn_limits_mut();
+        let limits = |m| with_core(crate::multi::multi(m), |c| *c.conn_limits_mut());
         assert!(limits(m).multiplex, "on by default");
         assert_eq!(
             curl_multi_setopt(m, ffi::CURLMOPT_PIPELINING, 0 as c_long),
@@ -5398,7 +5415,9 @@ fn a_closing_connection_s_socket_is_removed_by_the_internal_handle() {
         .with_conversation(at, talk);
     let shim = ShimMulti::boxed_with(Box::new(net)).unwrap();
     // SAFETY: the multi just made, alive.
-    core_of(unsafe { shim.as_ref() }).linger_connections(Some(Linger::UntilPeer));
+    with_core(unsafe { shim.as_ref() }, |c| {
+        c.linger_connections(Some(Linger::UntilPeer));
+    });
     let m: *mut CURLM = shim.as_ptr().cast();
     let mut log = SocketLog {
         m,

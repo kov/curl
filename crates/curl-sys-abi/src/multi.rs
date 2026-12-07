@@ -165,10 +165,22 @@ impl ShimMulti {
         drop(unsafe { Box::from_raw(multi.as_ptr()) });
     }
 
-    /// The witness that nothing runs on a handle's private multi, which
-    /// only `curl_easy_perform` drives: between its performs, nothing.
-    pub(crate) fn between_performs(&self) -> Direct {
-        self.stack.between_performs()
+    /// The core of a handle's private multi, which only
+    /// `curl_easy_perform` drives and no application call names, lent to
+    /// `f` as a call on the multi, counted while it runs: a function `f`
+    /// calls with nothing lent (a share's lock function, a socket's close
+    /// function) finds the multi busy, and its call is refused, as one
+    /// inside any multi call is.
+    pub(crate) fn with_private_core<R>(
+        &self,
+        f: impl FnOnce(&mut Multi<CHost>) -> R,
+    ) -> Result<R, Recursive> {
+        let entry = self.stack.hold()?;
+        let Reach::Direct(direct) = entry.reach else {
+            return Err(Recursive);
+        };
+        // SAFETY: the witness is of `entry`, held while the borrow lasts.
+        Ok(f(unsafe { self.core_mut(direct) }))
     }
 
     /// The core, borrowed, with the gate's witness that nothing runs on

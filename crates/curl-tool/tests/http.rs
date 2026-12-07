@@ -898,6 +898,81 @@ fn a_server_named_file_is_given_up_to_the_transfer_the_user_named_it_for() {
     }
 }
 
+/// A file `-w '%output{}'` opens under the name the user gave is taken
+/// back from a transfer of the same parallel run writing it under the
+/// name a server gave (`-J`), as an output file is: the server's writes
+/// to it fail (23), and the file holds what the write-out wrote.
+#[test]
+fn a_server_named_file_is_given_up_to_a_write_out_file() {
+    let dir = scratch("taken-output");
+    let honest = TcpListener::bind("127.0.0.1:0").unwrap();
+    let other = TcpListener::bind("127.0.0.1:0").unwrap();
+    let urls = [
+        format!("http://127.0.0.1:{}/a", honest.local_addr().unwrap().port()),
+        format!(
+            "http://127.0.0.1:{}/update",
+            other.local_addr().unwrap().port()
+        ),
+    ];
+    let file = dir.join("report.txt");
+    let (sent, honest_done) = std::sync::mpsc::channel();
+    let honest = {
+        let file = file.clone();
+        std::thread::spawn(move || {
+            let (mut peer, _) = curl_core::test_server::accept(&honest);
+            let mut buf = [0; 4096];
+            let _ = peer.read(&mut buf).unwrap();
+            // The server's name is opened before this transfer ends.
+            while !file.exists() {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            peer.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n")
+                .unwrap();
+            sent.send(()).unwrap();
+        })
+    };
+    let other = {
+        let file = file.clone();
+        std::thread::spawn(move || {
+            let (mut peer, _) = curl_core::test_server::accept(&other);
+            let mut buf = [0; 4096];
+            let _ = peer.read(&mut buf).unwrap();
+            peer.write_all(
+                b"HTTP/1.1 200 OK\r\nContent-Disposition: attachment; \
+                  filename=report.txt\r\nContent-Length: 30\r\n\r\n",
+            )
+            .unwrap();
+            honest_done.recv().unwrap();
+            while std::fs::read(&file).unwrap() != b"honest\n" {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            let _ = peer.write_all(b"MALICIOUS CONTENT, quite long\n");
+        })
+    };
+    let out_dir = dir.to_str().unwrap();
+    let write_out = format!("%output{{{}}}honest\n", file.to_str().unwrap());
+    let run = curl(&[
+        "-s",
+        "--parallel",
+        "-o",
+        NULL,
+        "-w",
+        &write_out,
+        &urls[0],
+        "--next",
+        "-O",
+        "-J",
+        "--output-dir",
+        out_dir,
+        &urls[1],
+    ]);
+    honest.join().unwrap();
+    other.join().unwrap();
+    assert_eq!(run.code, 23, "{}", run.stderr);
+    assert_eq!(std::fs::read(&file).unwrap(), b"honest\n");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 /// `--remove-on-error` removes a partial output whatever its name. In
 /// Windows' Unicode build the name is UTF-8, which every other call on it
 /// takes; C's tool removes it with `unlink`, which reads it in the ANSI

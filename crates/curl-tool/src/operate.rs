@@ -1042,7 +1042,12 @@ fn create<'a, 'l>(run: &Shared<'_, '_>, item: Item<'a, '_, 'l>) -> Made<'a, 'l> 
                 return Made::Failed(e);
             }
             match output::EtagSave::open(name, run.stdout, &msgs) {
-                Some(save) => Some(save),
+                Some(save) => {
+                    if let output::EtagSave::File { file, .. } = &save {
+                        run.server_named.take_back_file(file);
+                    }
+                    Some(save)
+                }
                 None => return Made::Abandoned,
             }
         }
@@ -1161,7 +1166,7 @@ fn create<'a, 'l>(run: &Shared<'_, '_>, item: Item<'a, '_, 'l>) -> Made<'a, 'l> 
         {
             return failed(easy, e);
         }
-        match out.dump_to(name, first, run.stdout) {
+        match out.dump_to(name, first, run.stdout, &run.server_named) {
             Ok(()) => {}
             Err(output::DumpFailed::OutOfMemory) => return failed(easy, ErrorKind::OutOfMemory),
             Err(output::DumpFailed::Open) => return failed(easy, ErrorKind::WriteError),
@@ -3759,6 +3764,7 @@ fn finish(
             filename: stream.file_name(),
             method: easy.effective_method(),
             report: easy.report(),
+            server_named: Some(&run.server_named),
         };
         write_out::write(format.bytes(), &facts, run.stdout);
     }

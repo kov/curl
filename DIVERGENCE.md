@@ -909,7 +909,9 @@ so: weaknesses kept because C has them.
   under a name the user gave.** Each file a transfer opens is known by its device and number
   (`st_dev` and `st_ino`; the volume's serial number and the file's index on Windows), and the
   run keeps those opened under a name a server gave. A transfer that opens one of them under
-  its own name (`-o`, `-O`) takes it back: the server-named transfer's next write fails, 23,
+  a name the user gave, as its output (`-o`, `-O`), its header dump (`-D`), its ETag file
+  (`--etag-save`) or a write-out file (`%output{}`), takes it back: the server-named
+  transfer's next write fails, 23,
   and its failure removes nothing under `--remove-on-error`. C's tool checks a server's name
   only by creating it with `O_EXCL`, so in a parallel run a server that names the file another
   transfer is yet to open writes its own body over that transfer's, or removes it, both
@@ -919,8 +921,11 @@ so: weaknesses kept because C has them.
   --remote-name-all -J` of an honest `/report.txt` and a server naming `report.txt` that
   sends its body last leaves C's file holding the server's body, both transfers exiting 0;
   the rewrite's holds the honest body and the server's transfer exits 23. Upstream: #23761.
-  Pinned by `a_server_named_file_is_given_up_to_the_transfer_the_user_named_it_for`
-  (`crates/curl-tool/tests/http.rs`) and `removes_only_the_file_it_opened`
+  Measured 2026-12-07 for a write-out file: the same run with the honest transfer's
+  `-w '%output{report.txt}honest'` in place of its output exits 0 on the C build and 23 here.
+  Pinned by `a_server_named_file_is_given_up_to_the_transfer_the_user_named_it_for` and
+  `a_server_named_file_is_given_up_to_a_write_out_file` (`crates/curl-tool/tests/http.rs`),
+  `a_dump_file_is_taken_back_from_a_server_named_one` and `removes_only_the_file_it_opened`
   (`crates/curl-tool/src/output.rs`).
 
 ## Records C keeps of a transfer that failed

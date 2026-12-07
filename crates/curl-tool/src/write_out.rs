@@ -226,6 +226,9 @@ pub(crate) struct Facts<'a> {
     /// `CURLINFO_EFFECTIVE_METHOD`.
     pub(crate) method: &'a [u8],
     pub(crate) report: &'a TransferReport,
+    /// The run's files written under a name a server gave, which a file
+    /// `%output{}` opens is taken back from.
+    pub(crate) server_named: Option<&'a crate::output::ServerNamed>,
 }
 
 /// A format, as given or as read from a file.
@@ -442,6 +445,9 @@ fn write_to(format: &[u8], facts: &Facts<'_>, stdout: &mut dyn Write, stderr: &m
                     Keep::Nothing
                 };
                 if let Ok(file) = fs::with_c_name(name, |c| fs::open_write(c, keep, 0o666)) {
+                    if let Some(run) = facts.server_named {
+                        run.take_back_file(&file);
+                    }
                     to = To::File(TextFile(file));
                 }
             }
@@ -1070,6 +1076,7 @@ mod tests {
             filename: None,
             method: b"GET",
             report: &report,
+            server_named: None,
         };
         let mut out = Vec::new();
         value(lookup(name.as_bytes()).unwrap().var, &facts)
@@ -1091,6 +1098,7 @@ mod tests {
             filename: None,
             method: b"GET",
             report: &report,
+            server_named: None,
         };
         let mut out = Vec::new();
         json(&facts, &mut out).unwrap();
@@ -1217,6 +1225,7 @@ mod tests {
             filename: None,
             method: b"GET",
             report: &report,
+            server_named: None,
         };
         let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
         write_to(format.as_bytes(), &facts, &mut stdout, &mut stderr);
@@ -1470,6 +1479,7 @@ mod tests {
                 filename: None,
                 method: b"GET",
                 report: &report,
+            server_named: None,
             };
             let store = HeaderStore::of_requests(&[
                 &[b"Name: one\r\n", b"name: two\r\n"],

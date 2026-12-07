@@ -133,6 +133,15 @@ impl ServerNamed {
         });
     }
 
+    /// `file` is opened under a name the user gave for another of the
+    /// transfer's outputs (`--dump-header`, `--etag-save`, `%output{}`):
+    /// taken back as an output file is.
+    pub(crate) fn take_back_file(&self, file: &File) {
+        if let Some(id) = fs::status_of(file).ok().and_then(|s| s.id()) {
+            self.take_back(id);
+        }
+    }
+
     /// The transfer whose flag is `taken` closed its file.
     fn release(&self, taken: &TryArc<AtomicBool>) {
         self.list().retain(|(_, t)| !TryArc::ptr_eq(t, taken));
@@ -474,6 +483,7 @@ impl Output {
         name: &[u8],
         fresh: bool,
         stdout: &Stdout,
+        server_named: &ServerNamed,
     ) -> Result<(), DumpFailed> {
         let mut owned = Vec::new();
         owned
@@ -504,7 +514,10 @@ impl Output {
                     Keep::Everything
                 };
                 match fs::open_write(c_name, keep, NEW_FILE_MODE) {
-                    Ok(file) => DumpTarget::File(Stdio::new(file)),
+                    Ok(file) => {
+                        server_named.take_back_file(&file);
+                        DumpTarget::File(Stdio::new(file))
+                    }
                     Err(_) => {
                         stream.msgs.error(&[b"Failed to open ", name]);
                         return Err(DumpFailed::Open);
@@ -2092,7 +2105,10 @@ mod tests {
         let stdout = Stdout::new().unwrap();
         for (fresh, line) in [(true, &b"A: 1\r\n"[..]), (false, b"B: 2\r\n")] {
             let out = Output::null(quiet()).unwrap();
-            assert!(out.dump_to(name, fresh, &stdout).is_ok());
+            assert!(
+                out.dump_to(name, fresh, &stdout, &ServerNamed::new().unwrap())
+                    .is_ok()
+            );
             assert_eq!(out.stream().header(line, None, None, None), Write::Accepted);
         }
         assert_eq!(std::fs::read(&path).unwrap(), b"A: 1\r\nB: 2\r\n");
@@ -2100,9 +2116,33 @@ mod tests {
         let out = Output::null(quiet()).unwrap();
         let missing = scratch("no/such/dir");
         assert!(matches!(
-            out.dump_to(missing.as_os_str().as_encoded_bytes(), true, &stdout),
+            out.dump_to(
+                missing.as_os_str().as_encoded_bytes(),
+                true,
+                &stdout,
+                &ServerNamed::new().unwrap(),
+            ),
             Err(DumpFailed::Open)
         ));
+    }
+
+    /// A header dump opened under the name the user gave takes its file
+    /// back from a transfer of the run writing it under a server's name,
+    /// as an output file does.
+    #[test]
+    fn a_dump_file_is_taken_back_from_a_server_named_one() {
+        let path = scratch("dump-taken");
+        let file = File::create(&path).unwrap();
+        let run = ServerNamed::new().unwrap();
+        let id = fs::status_of(&file).unwrap().id().unwrap();
+        let taken = run.hold(id).unwrap();
+        let out = Output::null(quiet()).unwrap();
+        let stdout = Stdout::new().unwrap();
+        let name = path.as_os_str().as_encoded_bytes();
+        assert!(out.dump_to(name, true, &stdout, &run).is_ok());
+        assert!(taken.load(Ordering::Relaxed));
+        drop(file);
+        std::fs::remove_file(&path).unwrap();
     }
 
     /// A header line too long for the buffer fails at once, its count
@@ -2113,7 +2153,10 @@ mod tests {
     fn dumps_headers_short_to_a_full_device() {
         let stdout = Stdout::new().unwrap();
         let out = Output::null(quiet()).unwrap();
-        assert!(out.dump_to(b"/dev/full", true, &stdout).is_ok());
+        assert!(
+            out.dump_to(b"/dev/full", true, &stdout, &ServerNamed::new().unwrap())
+                .is_ok()
+        );
         let mut long = vec![b'x'; 16384];
         long.extend_from_slice(b": y\r\n");
         assert_eq!(out.stream().header(&long, None, None, None), Write::Took(0));

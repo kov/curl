@@ -2072,3 +2072,14 @@ features: debug-hooks
                     let n = self.within_size(n);
 --- new
                     let n = n;
+
+=== a header dump, ETag or write-out file leaves a server-named transfer writing it
+file: crates/curl-tool/src/output.rs
+witness: curl-tool output::tests::a_dump_file_is_taken_back_from_a_server_named_one
+features: debug-hooks
+--- old
+        if let Some(id) = fs::status_of(file).ok().and_then(|s| s.id()) {
+            self.take_back(id);
+        }
+--- new
+        let _ = file;

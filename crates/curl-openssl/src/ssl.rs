@@ -923,7 +923,7 @@ impl Session {
         }
         if self.offered.is_none() && io.caches_sessions() {
             let taken = io.take_session();
-            if let Some(t) = taken.as_ref().filter(|t| !t.data.is_empty()) {
+            if let Some(t) = taken.as_ref().filter(|t| t.ticket().is_some()) {
                 self.resume(ssl, t, io);
             }
             if self.quic && self.offered.is_some() {
@@ -1434,13 +1434,13 @@ impl Session {
     /// Resume `ticket` on `ssl`, if the library takes it and, for a peer
     /// to verify, its connection was verified (`ossl_apply_session`).
     fn resume(&mut self, ssl: NonNull<SSL>, ticket: &TlsTicket, io: &mut TlsCx<'_>) {
-        // An imported session may have no ticket: nothing to resume with,
-        // and nothing said (`ossl_init_session_and_alpns`).
-        if ticket.data.is_empty() {
+        // One without the library's form has nothing to resume with, and
+        // nothing is said (`ossl_init_session_and_alpns`).
+        let Some(data) = ticket.ticket() else {
             return;
-        }
-        let mut der = ticket.data.as_ptr();
-        let len = c_long::try_from(ticket.data.len()).unwrap_or(c_long::MAX);
+        };
+        let mut der = data.as_ptr();
+        let len = c_long::try_from(data.len()).unwrap_or(c_long::MAX);
         // SAFETY: `len` bytes at `der`, the ticket's; the session made is
         // this function's, freed below.
         let session = unsafe { openssl_sys::d2i_SSL_SESSION(ptr::null_mut(), &mut der, len) };

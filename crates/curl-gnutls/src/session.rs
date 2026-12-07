@@ -364,12 +364,12 @@ impl<G: Gnutls> Session<G> {
             None => true,
             Some(_) => ticket.chosen().is_some_and(|c| self.alpn.offers(c)),
         };
-        if ticket.data.is_empty() || !offered {
+        let Some(data) = ticket.ticket().filter(|_| offered) else {
             return Ok(false);
-        }
+        };
         self.client_init(io, ticket.earlydata_max)?;
         let gs = self.gs.as_mut().expect("made above");
-        if gs.set_data(&ticket.data) < 0 {
+        if gs.set_data(data) < 0 {
             io.info(format_args!(
                 "SSL session not accepted by GnuTLS, continuing without"
             ));

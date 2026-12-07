@@ -10,7 +10,7 @@
 
 use curl_alloc::{OutOfMemory, TryVec as _};
 
-use super::{Expiry, TicketAlpn, TlsTicket, copy};
+use super::{Expiry, Ticket, TicketAlpn, TlsTicket, copy};
 use crate::error::ErrorKind;
 use crate::tls::Chosen;
 
@@ -31,9 +31,12 @@ const PACKED_MAX: usize = 16 * 1024;
 /// early data past 32 bits is a bad argument, and more than a packed
 /// session may take is too large.
 pub(super) fn pack(s: &TlsTicket) -> Result<Vec<u8>, ErrorKind> {
+    let ticket = s
+        .ticket()
+        .expect("a cache keeps only sessions with a ticket");
     let mut out = Packer(Vec::new());
     out.add(&[VERSION, TICKET])?;
-    out.data16(&s.data)?;
+    out.data16(ticket)?;
     out.add(&[IETF_ID])?;
     out.add(&s.version.to_be_bytes())?;
     out.add(&[VALID_UNTIL])?;
@@ -84,7 +87,7 @@ pub(crate) fn unpack(blob: &[u8]) -> Result<TlsTicket, ErrorKind> {
         return Err(ErrorKind::ReadError);
     }
     let mut s = TlsTicket {
-        data: Vec::new(),
+        ticket: None,
         version: 0,
         alpn: None,
         earlydata_max: 0,
@@ -102,7 +105,7 @@ pub(crate) fn unpack(blob: &[u8]) -> Result<TlsTicket, ErrorKind> {
             }
             IETF_ID => s.version = u16::from_be_bytes(r.array()?),
             QUICTP => s.quic_params = copy(r.data16()?).map_err(oom)?,
-            TICKET => s.data = copy(r.data16()?).map_err(oom)?,
+            TICKET => s.ticket = Ticket::new(copy(r.data16()?).map_err(oom)?),
             VALID_UNTIL => {
                 s.expiry = Expiry::from_wire(u64::from_be_bytes(r.array()?))
                     .ok_or(ErrorKind::ReadError)?;
@@ -111,7 +114,7 @@ pub(crate) fn unpack(blob: &[u8]) -> Result<TlsTicket, ErrorKind> {
             _ => return Err(ErrorKind::ReadError),
         }
     }
-    if s.data.is_empty() {
+    if s.ticket.is_none() {
         return Err(ErrorKind::ReadError);
     }
     Ok(s)

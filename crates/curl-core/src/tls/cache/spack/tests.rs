@@ -36,7 +36,7 @@ const TLS13: u16 = 0x304;
 #[test]
 fn fields_read_in_any_order_and_pack_in_c_s() {
     let s = unpack(WHOLE).unwrap();
-    assert_eq!(s.data, b"der");
+    assert_eq!(s.ticket(), Some(&b"der"[..]));
     assert_eq!(s.version, TLS13);
     assert_eq!(s.valid_until(), 0x6553_f100);
     assert_eq!(s.chosen(), Some(Chosen::H2));
@@ -65,7 +65,7 @@ fn the_last_of_a_tag_wins() {
         1, 4, 0, 1, b'A', 5, 0, 1, b'a', 7, 0, 1, b'Q', 4, 0, 1, b'B', 5, 0, 1, b'b', 7, 0, 1, b'R',
     ])
     .unwrap();
-    assert_eq!(s.data, b"B");
+    assert_eq!(s.ticket(), Some(&b"B"[..]));
     assert_eq!(s.alpn_name(), Some(&b"b"[..]));
     assert_eq!(s.quic_params, b"R");
 }

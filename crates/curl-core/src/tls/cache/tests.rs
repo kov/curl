@@ -410,6 +410,20 @@ fn a_peer_keeps_its_two_newest_tickets_while_they_are_good() {
     assert!(cache.take(&p, 4500, &mut trace).is_none());
 }
 
+/// A session without its library's form is not kept, as C's
+/// `Curl_ssl_session_create` refuses it: an export finds nothing to pack.
+#[test]
+fn a_session_without_a_ticket_is_not_kept() {
+    let mut cache = SessionCache::new(5);
+    let p = peer(|_| {});
+    let none = TlsTicket::new(Vec::new(), TLS1_3, None, 0, 0);
+    assert_eq!(none.ticket(), None);
+    cache.put(&p, none, NOW, &mut say_nothing()).unwrap();
+    assert!(cache.take(&p, NOW, &mut say_nothing()).is_none());
+    let out = exported(&mut cache);
+    assert!(out.tickets.is_empty() && out.failed.is_none());
+}
+
 /// A session before TLS 1.3 replaces every other, and a TLS 1.3 ticket
 /// every one before it.
 #[test]
@@ -833,7 +847,7 @@ fn an_export_says_what_an_import_takes() {
         .unwrap();
     let found = other.find(b"k:G", Auth::NONE, &mut say_nothing()).unwrap();
     assert_eq!(found, Some(0), "found by its key");
-    assert_eq!(other.peers[0].sessions[0].data, b"der");
+    assert_eq!(other.peers[0].sessions[0].ticket(), Some(&b"der"[..]));
 
     let again = cache.export(NOW, &mut no_salt);
     assert_eq!(

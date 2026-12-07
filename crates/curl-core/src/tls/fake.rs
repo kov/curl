@@ -517,7 +517,7 @@ impl TlsBackend for FakeTls {
         };
         if self.quic_tickets.is_some() && cx.caches_sessions() {
             let taken = cx.take_session();
-            if taken.as_ref().is_some_and(|t| t.data == TICKET) {
+            if taken.as_ref().is_some_and(|t| t.ticket() == Some(TICKET)) {
                 self.log
                     .lock()
                     .expect("no test panics holding the log")
@@ -810,13 +810,13 @@ impl TlsSession for FakeSession {
             // A session given, its control connection's, is resumed
             // before the cache's, as OpenSSL's is.
             let given = io.take_given_session();
-            if given.as_ref().is_some_and(|t| t.data == TICKET) {
+            if given.as_ref().is_some_and(|t| t.ticket() == Some(TICKET)) {
                 let mut log = self.log();
                 log.resumed += 1;
                 log.resumed_given += 1;
             } else if self.tickets && io.caches_sessions() {
                 let taken = io.take_session();
-                if let Some(t) = taken.as_ref().filter(|t| t.data == TICKET) {
+                if let Some(t) = taken.as_ref().filter(|t| t.ticket() == Some(TICKET)) {
                     self.log().resumed += 1;
                     if let Some(alpn) = t.chosen().filter(|&a| self.alpn.offers(a))
                         && t.earlydata_max > 0

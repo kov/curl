@@ -317,7 +317,7 @@ witness: curl-core multi::ssls::tests::a_multi_marks_its_cache_only_for_an_expor
 file: crates/curl-core/src/tls/cache/spack.rs
 witness: curl-core tls::cache::spack::tests::a_session_without_a_ticket_or_a_date_is_refused
 --- old
-    if s.data.is_empty() {
+    if s.ticket.is_none() {
         return Err(ErrorKind::ReadError);
     }
 --- new
@@ -337,3 +337,11 @@ witness: curl-core tls::cache::tests::an_export_stops_at_what_will_not_pack
             Some(t) if secs > 0 => Expiry::At(t),
 --- new
             Some(t) => Expiry::At(t),
+
+=== a session without a ticket is kept, and its export packs nothing
+file: crates/curl-core/src/tls/cache.rs
+witness: curl-core tls::cache::tests::a_session_without_a_ticket_is_not_kept
+--- old
+        if self.slots == 0 || s.ticket.is_none() {
+--- new
+        if self.slots == 0 {

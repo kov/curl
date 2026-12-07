@@ -691,10 +691,10 @@ impl<W: Wolfssl> Session<W> {
             None => true,
             Some(_) => ticket.chosen().is_some_and(|c| self.alpn.offers(c)),
         };
-        if ticket.data.is_empty() || !offered {
+        let Some(data) = ticket.ticket().filter(|_| offered) else {
             return false;
-        }
-        match self.ssl().resume(&ticket.data) {
+        };
+        match self.ssl().resume(data) {
             Resume::Undecoded => {
                 io.fail(
                     ErrorKind::SslConnectError,

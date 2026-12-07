@@ -36,8 +36,10 @@ pub const TLS1_3: u16 = 0x304;
 /// What a session a peer gave can be resumed with: the library's own
 /// form of it, and what the cache knows of it (C's `Curl_ssl_session`).
 pub struct TlsTicket {
-    /// The library's form of the session (OpenSSL's DER), opaque here.
-    pub data: Vec<u8>,
+    /// The library's form of the session (OpenSSL's DER), opaque here;
+    /// none for what a QUIC connection keeps of a session it resumes to
+    /// decide on early data, which is never kept in a cache.
+    ticket: Option<Ticket>,
     /// The version it was made for, as on the wire (`ietf_tls_id`).
     pub version: u16,
     /// The protocol ALPN chose on its connection, if any.
@@ -84,7 +86,7 @@ impl TlsTicket {
         valid_until: i64,
     ) -> TlsTicket {
         TlsTicket {
-            data,
+            ticket: Ticket::new(data),
             version,
             alpn: alpn.map(TicketAlpn::Known),
             earlydata_max,
@@ -126,10 +128,17 @@ impl TlsTicket {
         self.alpn.as_ref().map(TicketAlpn::name)
     }
 
+    /// The library's form of the session, if it has one: never empty.
+    pub fn ticket(&self) -> Option<&[u8]> {
+        self.ticket.as_ref().map(|t| &t.0[..])
+    }
+
     /// A copy of it (`Curl_ssl_session_dup`).
     pub(crate) fn try_clone(&self) -> Result<TlsTicket, OutOfMemory> {
-        let mut data = Vec::new();
-        data.try_extend_from_slice(&self.data)?;
+        let ticket = match &self.ticket {
+            Some(t) => Some(Ticket(copy(&t.0)?)),
+            None => None,
+        };
         let mut quic_params = Vec::new();
         quic_params.try_extend_from_slice(&self.quic_params)?;
         let alpn = match &self.alpn {
@@ -138,7 +147,7 @@ impl TlsTicket {
             None => None,
         };
         Ok(TlsTicket {
-            data,
+            ticket,
             version: self.version,
             alpn,
             earlydata_max: self.earlydata_max,
@@ -156,6 +165,17 @@ impl TlsTicket {
 
     fn expired(&self, now: i64) -> bool {
         matches!(self.expiry, Expiry::At(t) if t.get() < now)
+    }
+}
+
+/// A session in its TLS library's form, which is never empty: a library
+/// that gives none gives no session (`Curl_ssl_session_create`), and a
+/// packed session without one is not read.
+pub(crate) struct Ticket(Vec<u8>);
+
+impl Ticket {
+    pub(crate) fn new(bytes: Vec<u8>) -> Option<Ticket> {
+        (!bytes.is_empty()).then_some(Ticket(bytes))
     }
 }
 
@@ -193,7 +213,7 @@ impl Expiry {
 impl fmt::Debug for TlsTicket {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("TlsTicket")
-            .field("len", &self.data.len())
+            .field("len", &self.ticket().map_or(0, <[u8]>::len))
             .field("version", &self.version)
             .field("alpn", &self.alpn)
             .field("quic_params", &self.quic_params.len())
@@ -738,7 +758,9 @@ impl SessionCache {
         now: i64,
         trace: &mut dyn FnMut(fmt::Arguments<'_>),
     ) -> Result<(), OutOfMemory> {
-        if self.slots == 0 {
+        // One without the library's form is no session, as C's
+        // `Curl_ssl_session_create` refuses it.
+        if self.slots == 0 || s.ticket.is_none() {
             return Ok(());
         }
         let until = match s.expiry {

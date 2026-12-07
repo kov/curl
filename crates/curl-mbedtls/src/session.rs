@@ -477,10 +477,10 @@ impl<G: Mbedtls> Session<G> {
     /// Resume `ticket`, if it has a session, saying how it went: whether
     /// it was resumed.
     fn apply(&mut self, io: &mut TlsCx<'_>, ticket: &TlsTicket) -> bool {
-        if ticket.data.is_empty() {
+        let Some(data) = ticket.ticket() else {
             return false;
-        }
-        match self.conn().resume(&ticket.data) {
+        };
+        match self.conn().resume(data) {
             Resume::Done => {
                 io.info(format_args!("SSL reusing session ID"));
                 true

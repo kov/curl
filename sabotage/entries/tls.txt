@@ -302,10 +302,10 @@ witness: curl-openssl a_get_through_an_https_proxy_stays_within_its_allocation_b
 file: crates/curl-openssl/src/ssl.rs
 witness: curl-openssl a_resumed_get_stays_within_its_allocation_budget
 --- old
-        let mut der = ticket.data.as_ptr();
+        let mut der = data.as_ptr();
 --- new
         drop(curl_alloc::try_box(0u8));
-        let mut der = ticket.data.as_ptr();
+        let mut der = data.as_ptr();
 
 === the tool opens SSLKEYLOGFILE as it starts, as C's global init does
 file: crates/curl-tool/src/operate.rs

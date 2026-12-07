@@ -213,12 +213,14 @@ pub(crate) trait ForTransfer {
     /// `set.proxy_ssl.certverifyresult`).
     fn peer_verified(&mut self, filter: Component, result: i64);
 
-    /// It has a TLS context handler (`CURLOPT_SSL_CTX_FUNCTION`).
-    fn has_tls_handler(&self) -> bool;
-
-    /// Hand the context in `native` to its TLS context handler; its
-    /// error, if it gives one.
-    fn hand_tls_context(&mut self, native: crate::tls::TlsNative) -> Result<(), ErrorKind>;
+    /// Hand the context in `native` to `handler`, the TLS context handler
+    /// the connection is set up with (`CURLOPT_SSL_CTX_FUNCTION`), as the
+    /// transfer's; its error, if it gives one.
+    fn hand_tls_context(
+        &mut self,
+        handler: &crate::handler::Handler<dyn crate::handler::TlsContextHandler>,
+        native: crate::tls::TlsNative,
+    ) -> Result<(), ErrorKind>;
 
     /// It stops receiving until the application unpauses it
     /// (`Curl_xfer_pause_recv`).
@@ -376,20 +378,6 @@ pub(crate) trait LayerCalls: LayerCx {
     fn tls_verified(&mut self, filter: Component, result: i64) {
         if let Some(transfer) = self.transfer() {
             transfer.peer_verified(filter, result);
-        }
-    }
-
-    /// The transfer has a TLS context handler.
-    fn configures_tls(&mut self) -> bool {
-        self.transfer().is_some_and(|t| t.has_tls_handler())
-    }
-
-    /// Hand the context in `native` to the transfer's TLS context
-    /// handler; its error, if it gives one.
-    fn configure_tls(&mut self, native: crate::tls::TlsNative) -> Result<(), ErrorKind> {
-        match self.transfer() {
-            Some(transfer) => transfer.hand_tls_context(native),
-            None => Ok(()),
         }
     }
 

@@ -118,16 +118,13 @@ impl<H: Host> crate::conn::layer::ForTransfer for StepCx<'_, H> {
         }
     }
 
-    fn has_tls_handler(&self) -> bool {
-        self.easy().options().tls.options.context.is_some()
-    }
-
     /// The handler is given the context, which the transfer's handlers
     /// reach meanwhile as its connection's (`CURLINFO_TLS_SESSION`).
-    fn hand_tls_context(&mut self, native: TlsNative) -> Result<(), ErrorKind> {
-        let Some(handler) = self.easy().options().tls.options.context.clone() else {
-            return Ok(());
-        };
+    fn hand_tls_context(
+        &mut self,
+        handler: &crate::handler::Handler<dyn crate::handler::TlsContextHandler>,
+        native: TlsNative,
+    ) -> Result<(), ErrorKind> {
         let lent = if self.setup_hides_tls {
             self.lent
         } else {

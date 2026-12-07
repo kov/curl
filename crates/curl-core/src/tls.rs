@@ -1179,18 +1179,27 @@ impl TlsCx<'_> {
         self.cx.now()
     }
 
-    /// The transfer's application sets each context up itself
-    /// (`CURLOPT_SSL_CTX_FUNCTION`): a library makes the context whole,
-    /// its trust store too, before it hands it over.
+    /// The application sets each context up itself
+    /// (`CURLOPT_SSL_CTX_FUNCTION`), through the handler the connection's
+    /// identity holds, for a transfer to set it up for: a library makes
+    /// the context whole, its trust store too, before it hands it over.
     pub fn configures_context(&mut self) -> bool {
-        self.cx.configures_tls()
+        self.peer.identity().context_setup().is_some() && self.cx.transfer().is_some()
     }
 
-    /// Hand the context in `native` to the application to set up
+    /// Hand the context in `native` to the context handler the
+    /// connection's identity holds, the one it is pooled under
     /// (`CURLOPT_SSL_CTX_FUNCTION`). If it says no, the transfer fails
     /// with the kind it gave, said as C says it.
     pub fn configure_context(&mut self, native: TlsNative) -> Result<(), ErrorKind> {
-        self.cx.configure_tls(native).map_err(|kind| {
+        let Some(setup) = self.peer.identity().context_setup() else {
+            return Ok(());
+        };
+        let handler = setup.handler().clone();
+        let Some(transfer) = self.cx.transfer() else {
+            return Ok(());
+        };
+        transfer.hand_tls_context(&handler, native).map_err(|kind| {
             self.cx
                 .fails(kind, format_args!("error signaled by SSL ctx callback"))
         })
@@ -1485,6 +1494,8 @@ pub struct ContextHandler {
     /// The error it answers with, if any.
     pub refuses: Option<ErrorKind>,
     pub handed: usize,
+    /// The handler it was last asked to hand a context to.
+    pub through: Option<Handler<dyn TlsContextHandler>>,
     /// The transfer's report, where the chain is asked for
     /// (`CURLOPT_CERTINFO`).
     pub report: Option<crate::report::TransferReport>,
@@ -1504,12 +1515,13 @@ impl crate::conn::layer::ForTransfer for ContextHandler {
 
     fn peer_verified(&mut self, _: Component, _: i64) {}
 
-    fn has_tls_handler(&self) -> bool {
-        true
-    }
-
-    fn hand_tls_context(&mut self, _: TlsNative) -> Result<(), ErrorKind> {
+    fn hand_tls_context(
+        &mut self,
+        handler: &Handler<dyn TlsContextHandler>,
+        _: TlsNative,
+    ) -> Result<(), ErrorKind> {
         self.handed += 1;
+        self.through = Some(handler.clone());
         self.refuses.map_or(Ok(()), Err)
     }
 
@@ -1842,7 +1854,7 @@ impl TlsIdentity {
     #[cfg(any(test, feature = "test-util"))]
     pub fn with_context_for_tests(self, key: SetupKey) -> TlsIdentity {
         TlsIdentity {
-            context: Some(ContextSetup::Keyed(key)),
+            context: Some(ContextSetup::keyed_for_tests(key)),
             ..self
         }
     }
@@ -1921,30 +1933,49 @@ impl TlsIdentity {
     }
 }
 
-/// What a transfer's context handler set a connection's TLS up as, kept by
-/// the connection: the key that names it, or, for a handler without one,
-/// the handler itself, kept so that no other takes its place. It is never
-/// called through: only compared.
+/// The context handler a connection's TLS is set up with, kept by the
+/// connection, and what it sets the TLS up as: the key that names it, read
+/// once, as the connection is made; or, for a handler without one, the
+/// handler itself, so that no other takes its place. The handler is called
+/// through it, so that the connection is set up by the handler it is
+/// pooled under.
 #[derive(Debug)]
-enum ContextSetup {
-    Keyed(SetupKey),
+pub(crate) enum ContextSetup {
+    Keyed(SetupKey, Handler<dyn TlsContextHandler>),
     Own(Handler<dyn TlsContextHandler>),
 }
 
 impl ContextSetup {
     fn view(&self) -> SetupRef<'_> {
         match self {
-            ContextSetup::Keyed(key) => SetupRef::Keyed(*key),
+            ContextSetup::Keyed(key, handler) => SetupRef::Keyed(*key, handler),
             ContextSetup::Own(handler) => SetupRef::Own(handler),
         }
+    }
+
+    /// One keyed `key`, whose handler does nothing, for tests.
+    #[cfg(any(test, feature = "test-util"))]
+    pub(crate) fn keyed_for_tests(key: SetupKey) -> ContextSetup {
+        struct Untouched;
+        impl TlsContextHandler for Untouched {
+            fn configure(
+                &self,
+                _: &mut crate::multi::TransferCx<'_>,
+                _: TlsNative,
+            ) -> Result<(), ErrorKind> {
+                Ok(())
+            }
+        }
+        let handler = Handler::tls_context(Untouched).expect("memory for a test");
+        ContextSetup::Keyed(key, handler)
     }
 }
 
 /// A context handler's setup as a transfer's settings or an identity see
-/// it: equal where the handlers set contexts up alike.
+/// it, with the handler: equal where the handlers set contexts up alike.
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum SetupRef<'a> {
-    Keyed(SetupKey),
+    Keyed(SetupKey, &'a Handler<dyn TlsContextHandler>),
     Own(&'a Handler<dyn TlsContextHandler>),
 }
 
@@ -1952,13 +1983,20 @@ impl<'a> SetupRef<'a> {
     fn of(handler: &'a Handler<dyn TlsContextHandler>) -> SetupRef<'a> {
         handler
             .setup_key()
-            .map_or(SetupRef::Own(handler), SetupRef::Keyed)
+            .map_or(SetupRef::Own(handler), |key| SetupRef::Keyed(key, handler))
     }
 
     fn kept(self) -> ContextSetup {
         match self {
-            SetupRef::Keyed(key) => ContextSetup::Keyed(key),
+            SetupRef::Keyed(key, handler) => ContextSetup::Keyed(key, handler.clone()),
             SetupRef::Own(handler) => ContextSetup::Own(handler.clone()),
+        }
+    }
+
+    /// The handler.
+    pub(crate) fn handler(self) -> &'a Handler<dyn TlsContextHandler> {
+        match self {
+            SetupRef::Keyed(_, handler) | SetupRef::Own(handler) => handler,
         }
     }
 }
@@ -1966,9 +2004,9 @@ impl<'a> SetupRef<'a> {
 impl PartialEq for SetupRef<'_> {
     fn eq(&self, other: &SetupRef<'_>) -> bool {
         match (self, other) {
-            (SetupRef::Keyed(a), SetupRef::Keyed(b)) => a == b,
+            (SetupRef::Keyed(a, _), SetupRef::Keyed(b, _)) => a == b,
             (SetupRef::Own(a), SetupRef::Own(b)) => Handler::ptr_eq(a, b),
-            (SetupRef::Keyed(_), SetupRef::Own(_)) | (SetupRef::Own(_), SetupRef::Keyed(_)) => {
+            (SetupRef::Keyed(..), SetupRef::Own(_)) | (SetupRef::Own(_), SetupRef::Keyed(..)) => {
                 false
             }
         }

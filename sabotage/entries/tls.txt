@@ -272,9 +272,9 @@ file: crates/curl-core/src/tls.rs
 witness: curl-core proto::http::tests::tls_hands::the_context_handler_s_error_fails_the_transfer
 features: test-util
 --- old
-        self.cx.configure_tls(native).map_err(|kind| {
+        transfer.hand_tls_context(&handler, native).map_err(|kind| {
 --- new
-        let _ = self.cx.configure_tls(native);
+        let _ = transfer.hand_tls_context(&handler, native);
         Ok(()).map_err(|kind: ErrorKind| {
 
 === a pinned key's file is named by a copy that aborts when memory runs out
@@ -813,3 +813,22 @@ witness: curl-core tls::blocked::tests::a_retry_is_the_blocked_bytes_or_refused
         if digest(again) != self.digest {
 --- new
         if false {
+
+=== a connection's context is handed to no handler where its identity holds one
+file: crates/curl-core/src/tls.rs
+witness: curl-core tls::tests::a_context_is_handed_to_the_handler_its_identity_holds
+features: test-util
+--- old
+        self.peer.identity().context_setup().is_some() && self.cx.transfer().is_some()
+--- new
+        self.cx.transfer().is_some()
+
+=== a connection's context is handed to the transfer's handler, not the one its identity holds
+file: crates/curl-core/src/tls.rs
+witness: curl-core tls::tests::a_context_is_handed_to_the_handler_its_identity_holds
+features: test-util
+--- old
+        let handler = setup.handler().clone();
+--- new
+        let handler = setup.handler().clone();
+        let handler = crate::tls::ContextSetup::keyed_for_tests(SetupKey::new(0)).view().handler().clone();

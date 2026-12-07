@@ -1271,7 +1271,7 @@ fn write_key(
     // alone, never exported. One with no key keeps none (`caches`), and
     // its key finds none. C keys none.
     match identity.context_setup() {
-        Some(SetupRef::Keyed(key)) => {
+        Some(SetupRef::Keyed(key, _)) => {
             w(out, format_args!(":CTX-{:x}", key.get()));
             local = true;
         }

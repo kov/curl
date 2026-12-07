@@ -351,10 +351,11 @@ impl crate::conn::layer::ForTransfer for Asked {
     fn peer_verified(&mut self, filter: Component, result: i64) {
         self.calls.push(format!("tls_verified {filter:?} {result}"));
     }
-    fn has_tls_handler(&self) -> bool {
-        self.yes
-    }
-    fn hand_tls_context(&mut self, _: crate::tls::TlsNative) -> Result<(), ErrorKind> {
+    fn hand_tls_context(
+        &mut self,
+        _: &crate::handler::Handler<dyn crate::handler::TlsContextHandler>,
+        _: crate::tls::TlsNative,
+    ) -> Result<(), ErrorKind> {
         Err(ErrorKind::SslEngineInitfailed)
     }
     fn stop_recv(&mut self) {
@@ -423,17 +424,20 @@ fn a_call_into_the_proxy_s_connection_is_the_transfer_s() {
         };
         assert_eq!(over.debugs(), yes);
         assert_eq!(over.verbose(), yes);
-        assert_eq!(over.configures_tls(), yes);
         assert_eq!(over.has_tls_sessions(), yes);
         assert_eq!(over.unix_time(), 1_700_000_000);
         // The proxy's connection receives in the transfer's room.
         assert_eq!(over.recv_room().is_some(), yes);
         assert!(std::ptr::eq(over.certinfo_report().unwrap(), report));
         let native = crate::tls::TlsNative::other(std::ptr::NonNull::dangling(), None);
-        assert_eq!(
-            over.configure_tls(native),
-            Err(ErrorKind::SslEngineInitfailed)
-        );
+        let handler = crate::tls::ContextSetup::keyed_for_tests(crate::handler::SetupKey::new(1));
+        let handler = match &handler {
+            crate::tls::ContextSetup::Keyed(_, h) | crate::tls::ContextSetup::Own(h) => h.clone(),
+        };
+        let handed = over
+            .transfer()
+            .map(|t| t.hand_tls_context(&handler, native));
+        assert_eq!(handed, Some(Err(ErrorKind::SslEngineInitfailed)));
         over.info(format_args!("said"));
         over.socket_failed(&io::Error::other("gone"));
         over.bytes(crate::handler::DebugKind::DataIn, b"in");

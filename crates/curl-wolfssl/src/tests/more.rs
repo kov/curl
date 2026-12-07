@@ -14,7 +14,17 @@ use curl_core::tls::{Chosen, ContextHandler};
 fn the_context_callback_gets_the_store_set_up() {
     let run = |refuses: Option<ErrorKind>| {
         let lib = Fake::new(World::default());
-        let id = identity(|i| i.options.ca_file = CaSetting::Given(b"/ca.pem".to_vec()));
+        // Made under a context handler, which the transfer sets it up for.
+        let mut id = TlsIdentity::for_tests(
+            true,
+            true,
+            TlsOptions::NONE,
+            CaDefaults::NONE,
+            curl_core::tls::TlsOrigin::First,
+        );
+        id.options.ca_file = CaSetting::Given(b"/ca.pem".to_vec());
+        let under = id.with_context_for_tests(curl_core::handler::SetupKey::new(1));
+        let id = curl_alloc::TryArc::try_new(under).unwrap();
         let shared = TlsShared::testing();
         let mut s = session(lib, &id, Alpn::None, &shared);
         let mut kept = Kept::new();

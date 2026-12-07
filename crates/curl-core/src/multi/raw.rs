@@ -198,11 +198,11 @@ impl crate::conn::layer::ForTransfer for RawCx<'_> {
 
     fn peer_verified(&mut self, _: Component, _: i64) {}
 
-    fn has_tls_handler(&self) -> bool {
-        false
-    }
-
-    fn hand_tls_context(&mut self, _: crate::tls::TlsNative) -> Result<(), ErrorKind> {
+    fn hand_tls_context(
+        &mut self,
+        _: &crate::handler::Handler<dyn crate::handler::TlsContextHandler>,
+        _: crate::tls::TlsNative,
+    ) -> Result<(), ErrorKind> {
         Ok(())
     }
 

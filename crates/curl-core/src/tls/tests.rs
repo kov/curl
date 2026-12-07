@@ -842,3 +842,38 @@ fn a_context_handler_s_setup_tells_identities_apart() {
     assert_ne!(*proxy(&handles[0]), *proxy(&handles[2]));
     assert_ne!(*proxy(&handles[0]), *proxy(&none));
 }
+
+/// A connection's context is handed to the context handler its identity
+/// holds, the one it is pooled under, whatever else the transfer has; a
+/// connection made under none hands it to none.
+#[test]
+fn a_context_is_handed_to_the_handler_its_identity_holds() {
+    let plain = || {
+        TlsIdentity::for_tests(
+            true,
+            true,
+            TlsOptions::NONE,
+            CaDefaults::NONE,
+            TlsOrigin::First,
+        )
+    };
+    let native = TlsNative::other(std::ptr::NonNull::dangling(), None);
+    let under = TryArc::try_new(plain().with_context_for_tests(SetupKey::new(7))).unwrap();
+    let mut kept = Kept::new();
+    kept.context = Some(ContextHandler::default());
+    TlsCx::testing_kept(&under, b"example.com", &mut kept, |_, cx| {
+        assert!(cx.configures_context());
+        assert_eq!(cx.configure_context(native), Ok(()));
+    });
+    let held = under.context_setup().map(SetupRef::handler).unwrap();
+    let through = kept.context.as_ref().unwrap().through.as_ref();
+    assert!(through.is_some_and(|h| Handler::ptr_eq(h, held)));
+    let none = TryArc::try_new(plain()).unwrap();
+    let mut kept = Kept::new();
+    kept.context = Some(ContextHandler::default());
+    TlsCx::testing_kept(&none, b"example.com", &mut kept, |_, cx| {
+        assert!(!cx.configures_context());
+        assert_eq!(cx.configure_context(native), Ok(()));
+    });
+    assert_eq!(kept.context.as_ref().unwrap().handed, 0);
+}

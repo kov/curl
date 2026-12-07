@@ -176,7 +176,19 @@ fn residuals_are_kept_where_they_weaken_the_check() {
             assert!(!c.residuals().has(Residual::Testing));
         });
     }
-    let id = identity(true, true, None);
+    // The connection is made under a context handler, which the transfer
+    // sets it up for; a transfer alone has no say.
+    let plain = || {
+        TlsIdentity::for_tests(
+            true,
+            true,
+            TlsOptions::NONE,
+            CaDefaults::NONE,
+            TlsOrigin::First,
+        )
+    };
+    let under = plain().with_context_for_tests(crate::handler::SetupKey::new(1));
+    let id = TryArc::try_new(under).unwrap();
     let mut kept = Kept::new();
     kept.context = Some(ContextHandler::default());
     TlsCx::testing_kept(&id, b"example.com", &mut kept, |_, cx| {

@@ -947,7 +947,7 @@ fn a_session_made_under_a_context_handler_is_keyed_by_it_and_local() {
     let ca = keyed("CA", CA);
     let under = |key: usize| {
         peer(|i| {
-            i.context = Some(crate::tls::ContextSetup::Keyed(
+            i.context = Some(crate::tls::ContextSetup::keyed_for_tests(
                 crate::handler::SetupKey::new(key),
             ))
         })

@@ -195,6 +195,8 @@ pub(crate) struct CapsuleLayer {
     sent: usize,
     /// Why it failed, if it failed of its own.
     failure: Option<ErrorKind>,
+    /// The layers below said the stream ended: nothing more comes.
+    ended: bool,
 }
 
 impl CapsuleLayer {
@@ -262,13 +264,26 @@ impl Layer for CapsuleLayer {
             let room = CHUNK - self.rx.filled().len() % CHUNK;
             match self.rx.fill(room, |room| below.reborrow().recv(cx, room)) {
                 Ok(Recv::Data(_)) => {}
-                Ok(Recv::WouldBlock | Recv::Eof) => break,
+                Ok(Recv::WouldBlock) => break,
+                Ok(Recv::Eof) => {
+                    self.ended = true;
+                    break;
+                }
                 Err(RecvFailed::OutOfMemory) => return Err(self.failed(ErrorKind::OutOfMemory)),
                 Err(RecvFailed::Os(e)) => return Err(e),
             }
         }
         let full = self.rx.filled().len() >= HOLD;
         match next(self.rx.filled(), buf.len(), full) {
+            // The stream's end, passed up; a capsule cut short by it is
+            // refused, never waited for.
+            Next::More if self.ended && self.rx.filled().is_empty() => Ok(Recv::Eof),
+            Next::More if self.ended => {
+                let held = self.rx.filled().len();
+                self.rx.consume(held);
+                cx.info(format_args!("Error! Capsule cut short by the stream's end"));
+                Err(self.failed(ErrorKind::RecvError))
+            }
             Next::More => Ok(Recv::WouldBlock),
             Next::Datagram { at, len } => {
                 buf[..len].copy_from_slice(&self.rx.filled()[at..at + len]);
@@ -329,8 +344,13 @@ impl Part<Below<'_>> for CapsuleLayer {
         }
     }
 
+    /// A read now gives something: a whole capsule held, or a part the
+    /// stream's end cut short; a part still to be completed is not
+    /// pending, or the transfer would read it again and again.
     fn data_pending(&self, below: Below<'_>) -> bool {
-        !self.rx.filled().is_empty() || below.data_pending()
+        let held = self.rx.filled();
+        let whole = !matches!(next(held, usize::MAX, held.len() >= HOLD), Next::More);
+        whole || (self.ended && !held.is_empty()) || below.data_pending()
     }
 
     /// What it holds to send goes, as far as it can now
@@ -495,6 +515,8 @@ mod tests {
         sent: Vec<u8>,
         /// A flush leaves something unsent.
         stuck: bool,
+        /// The stream ends once what is incoming is read.
+        ends: bool,
     }
 
     #[derive(Debug)]
@@ -506,7 +528,7 @@ mod tests {
         fn recv(&mut self, _: &mut dyn LayerCx, _: Below<'_>, buf: &mut [u8]) -> io::Result<Recv> {
             let mut s = self.0.lock().unwrap();
             let Some(mut chunk) = s.incoming.pop_front() else {
-                return Ok(Recv::WouldBlock);
+                return Ok(if s.ends { Recv::Eof } else { Recv::WouldBlock });
             };
             let n = chunk.len().min(buf.len());
             buf[..n].copy_from_slice(&chunk[..n]);
@@ -785,6 +807,77 @@ mod tests {
                     cx.0,
                     ["Error! Capsule does not fit the receive buffer: 70000"]
                 );
+            });
+        });
+    }
+
+    /// A part of a capsule is not pending, so the transfer does not read
+    /// it again and again; the stream ending under it fails the read,
+    /// and the end with nothing held is the end, passed up.
+    #[test]
+    fn a_part_is_not_pending_and_the_end_under_it_fails() {
+        let script = Arc::new(Lock::new(Script::default()));
+        let whole = capsule(b"whole");
+        script
+            .lock()
+            .unwrap()
+            .incoming
+            .push_back(whole[..5].to_vec());
+        over(&script, |call| {
+            call(&mut |c, mut below, cx| {
+                let mut buf = [0; 64];
+                assert_eq!(
+                    c.recv(cx, below.reborrow(), &mut buf).unwrap(),
+                    Recv::WouldBlock
+                );
+                assert!(!c.data_pending(below), "a part is no read's");
+            });
+            script.lock().unwrap().ends = true;
+            call(&mut |c, mut below, cx| {
+                let mut buf = [0; 64];
+                assert!(c.recv(cx, below.reborrow(), &mut buf).is_err());
+                assert_eq!(cx.0, ["Error! Capsule cut short by the stream's end"]);
+                assert_eq!(
+                    c.query(LayerQuery::Failure),
+                    Some(LayerAnswer::Failure(ErrorKind::RecvError))
+                );
+                assert!(!c.data_pending(below.reborrow()));
+                assert_eq!(c.recv(cx, below, &mut buf).unwrap(), Recv::Eof);
+            });
+        });
+        let script = Arc::new(Lock::new(Script {
+            ends: true,
+            ..Script::default()
+        }));
+        script.lock().unwrap().incoming.push_back(capsule(b"last"));
+        over(&script, |call| {
+            call(&mut |c, mut below, cx| {
+                let mut buf = [0; 64];
+                assert_eq!(
+                    c.recv(cx, below.reborrow(), &mut buf).unwrap(),
+                    Recv::Data(NonZeroUsize::new(4).unwrap())
+                );
+                assert_eq!(c.recv(cx, below, &mut buf).unwrap(), Recv::Eof);
+                assert!(cx.0.is_empty());
+            });
+        });
+        // A part behind a whole capsule, the end seen as both were read:
+        // pending, so the read that refuses it comes.
+        let script = Arc::new(Lock::new(Script {
+            ends: true,
+            ..Script::default()
+        }));
+        let cut = [capsule(b"last"), capsule(b"cut")[..3].to_vec()].concat();
+        script.lock().unwrap().incoming.push_back(cut);
+        over(&script, |call| {
+            call(&mut |c, mut below, cx| {
+                let mut buf = [0; 64];
+                assert_eq!(
+                    c.recv(cx, below.reborrow(), &mut buf).unwrap(),
+                    Recv::Data(NonZeroUsize::new(4).unwrap())
+                );
+                assert!(c.data_pending(below.reborrow()), "the cut part's refusal");
+                assert!(c.recv(cx, below, &mut buf).is_err());
             });
         });
     }

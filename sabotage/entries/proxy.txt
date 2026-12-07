@@ -1138,3 +1138,35 @@ features: test-util
                 input_pending: !self.tunnel.held().is_empty(),
 --- new
                 input_pending: false,
+
+=== a part of a capsule is pending, the transfer reading it again and again
+file: crates/curl-core/src/conn/capsule.rs
+witness: curl-core conn::capsule::tests::a_part_is_not_pending_and_the_end_under_it_fails
+--- old
+        whole || (self.ended && !held.is_empty()) || below.data_pending()
+--- new
+        !held.is_empty() || below.data_pending()
+
+=== a part behind a whole capsule, the end seen, is not pending
+file: crates/curl-core/src/conn/capsule.rs
+witness: curl-core conn::capsule::tests::a_part_is_not_pending_and_the_end_under_it_fails
+--- old
+        whole || (self.ended && !held.is_empty()) || below.data_pending()
+--- new
+        whole || below.data_pending()
+
+=== a capsule cut short by the stream's end is waited for
+file: crates/curl-core/src/conn/capsule.rs
+witness: curl-core conn::capsule::tests::a_part_is_not_pending_and_the_end_under_it_fails
+--- old
+            Next::More if self.ended => {
+--- new
+            Next::More if false => {
+
+=== the stream's end is swallowed by the capsule layer
+file: crates/curl-core/src/conn/capsule.rs
+witness: curl-core conn::capsule::tests::a_part_is_not_pending_and_the_end_under_it_fails
+--- old
+            Next::More if self.ended && self.rx.filled().is_empty() => Ok(Recv::Eof),
+--- new
+            Next::More if false => Ok(Recv::Eof),

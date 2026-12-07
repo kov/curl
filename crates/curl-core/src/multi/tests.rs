@@ -2744,9 +2744,11 @@ fn a_connection_closes_its_sockets_through_its_maker_s_closer() {
     assert_eq!(net.lock().unwrap().0.open_sockets(), 0);
 }
 
-/// Asks, as it closes a socket, whether the share's pool is locked.
+/// Asks, as it closes a socket, whether the share's pool or the
+/// application's lock on it is held.
 struct LockChecking {
     share: std::sync::Arc<curl_alloc::Lock<Option<crate::share::Share>>>,
+    app: std::sync::Arc<std::sync::atomic::AtomicBool>,
     locked: std::sync::Arc<curl_alloc::Lock<Vec<bool>>>,
 }
 
@@ -2756,14 +2758,30 @@ impl crate::handler::SocketCloser for LockChecking {
         let share = self.share.lock().unwrap();
         let locked = share
             .as_ref()
-            .is_some_and(crate::share::Share::pool_is_locked);
+            .is_some_and(crate::share::Share::pool_is_locked)
+            || self.app.load(Ordering::Relaxed);
         self.locked.lock().unwrap().push(locked);
     }
 }
 
-/// The sockets a share's pool section closes are closed once its lock is
-/// let go, so the application's closer never runs under it: one given
-/// back that may not be reused, and one a search finds dead.
+/// The application's lock on a share, said held between its lock and
+/// unlock.
+struct AppLock(std::sync::Arc<std::sync::atomic::AtomicBool>);
+
+impl crate::share::ShareLock for AppLock {
+    fn lock(&self, _: crate::share::Kind, _: crate::share::Access) {
+        self.0.store(true, Ordering::Relaxed);
+    }
+
+    fn unlock(&self, _: crate::share::Kind) {
+        self.0.store(false, Ordering::Relaxed);
+    }
+}
+
+/// The sockets a share's pool section closes are closed once its lock and
+/// the application's are let go, so the application's closer never runs
+/// under either: one given back that may not be reused, and one a search
+/// finds dead. C closes them under both (DIVERGENCE.md).
 #[test]
 fn a_share_s_sockets_close_out_of_its_lock() {
     use crate::conn::io::{Peer, SocketKey};
@@ -2785,12 +2803,19 @@ fn a_share_s_sockets_close_out_of_its_lock() {
     share.keep(Kind::Connections).unwrap();
     let held = std::sync::Arc::new(curl_alloc::Lock::new(Some(share.clone())));
     let locked = std::sync::Arc::new(curl_alloc::Lock::new(Vec::new()));
+    let app = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let made = |forbid: bool| {
         let mut e = easy("tcp://127.0.0.1:1/");
-        e.set_share(Some(share.clone())).unwrap();
+        let watch = crate::handler::Handler::<dyn crate::share::ShareLock>::new(
+            AppLock(app.clone()),
+            |b| b,
+        )
+        .unwrap();
+        e.set_share_watched(share.clone(), watch).unwrap();
         e.options_mut().limits.reuse.forbid = forbid;
         let closer = LockChecking {
             share: held.clone(),
+            app: app.clone(),
             locked: locked.clone(),
         };
         let closer = crate::handler::Handler::socket_closer(closer).unwrap();

@@ -46,16 +46,14 @@ witness: curl-core multi::tests::a_share_keeps_connections_across_handles
 file: crates/curl-core/src/multi/cx.rs
 witness: curl-core multi::tests::a_share_keeps_connections_across_handles
 --- old
-                watched(watch.as_deref(), share, Kind::Connections, || {
+                let (r, held) = watched(watch.as_deref(), share, Kind::Connections, || {
                     let mut later = CloseLater::new(&mut net);
-                    let r = {
-                        let mut pool = share.pool();
+                    let mut pool = share.pool();
 --- new
-                let mut held = share.pool();
-                watched(watch.as_deref(), share, Kind::Connections, || {
+                let mut taken = share.pool();
+                let (r, held) = watched(watch.as_deref(), share, Kind::Connections, || {
                     let mut later = CloseLater::new(&mut net);
-                    let r = {
-                        let mut pool = &mut held;
+                    let mut pool = &mut taken;
 
 === a transfer's jar ignores its share's
 file: crates/curl-core/src/proto/http/cookies.rs
@@ -770,10 +768,16 @@ features: test-util
 --- old
             Ok::<_, OutOfMemory>(later.held())
         })?;
-        // The share's lock and the application's are let go.
-        held.close(&mut **lock(&self.0.net));
+        // The share's lock and the application's are let go; each socket
+        // is closed out of its network's lock too, which a closer
+        // reaching the share's upkeep again would wait on.
+        held.close_each(|socket| {
+            let released = lock(&self.0.net).release(socket);
+            released.close();
+        });
 --- new
-            later.close();
+            let held = later.held();
+            held.close(&mut **net);
             Ok::<_, OutOfMemory>(())
         })?;
         let () = held;
@@ -788,7 +792,36 @@ features: test-util
     // The share's lock and the application's are let go.
     held.close(net);
 --- new
-        later.close();
+        later.held().close(net);
         Ok::<_, OutOfMemory>(())
     })?;
     let () = held;
+
+=== a share section's sockets close under the application's lock on the share
+file: crates/curl-core/src/multi/cx.rs
+witness: curl-core multi::tests::a_share_s_sockets_close_out_of_its_lock
+--- old
+                    let r = section(&mut pool, &mut exits, home);
+                    Ok::<_, OutOfMemory>((r, later.held()))
+                })?;
+                // The share's lock and the application's are let go: a
+                // closer reaching the share again waits on neither.
+                held.close(&mut net);
+--- new
+                    let r = section(&mut pool, &mut exits, home);
+                    drop(pool);
+                    later.held().close(&mut net);
+                    Ok::<_, OutOfMemory>((r, ()))
+                })?;
+                let () = held;
+
+=== a share's own upkeep closes its sockets under the share's network lock
+file: crates/curl-core/src/share.rs
+witness: curl-core proto::http::tests::h2::a_share_s_connection_whose_upkeep_fails_closes_out_of_its_locks
+--- old
+        held.close_each(|socket| {
+            let released = lock(&self.0.net).release(socket);
+            released.close();
+        });
+--- new
+        held.close(&mut **lock(&self.0.net));

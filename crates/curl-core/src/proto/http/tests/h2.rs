@@ -936,20 +936,21 @@ fn a_handle_s_own_multi_keeps_its_connection_alive() {
     assert_eq!(&talk.received()[request..], b"P\n");
 }
 
-/// Whether the share's pool and the application's lock on it are held,
-/// as a socket closes.
+/// Whether the share's pool, the application's lock on it and the
+/// share's own network are held, as a socket closes.
 #[derive(Clone)]
 struct LocksSeen {
     share: crate::share::Share,
     app: std::sync::Arc<std::sync::atomic::AtomicBool>,
-    seen: std::sync::Arc<curl_alloc::Lock<Vec<(bool, bool)>>>,
+    seen: std::sync::Arc<curl_alloc::Lock<Vec<(bool, bool, bool)>>>,
 }
 
 impl crate::handler::SocketCloser for LocksSeen {
     fn close(&self, _: crate::conn::io::SocketKey) {
         let app = self.app.load(std::sync::atomic::Ordering::Relaxed);
         let pool = self.share.pool_is_locked();
-        self.seen.lock().unwrap().push((pool, app));
+        let net = self.share.net_is_locked();
+        self.seen.lock().unwrap().push((pool, app, net));
     }
 }
 
@@ -965,8 +966,9 @@ impl crate::share::ShareLock for LocksSeen {
 
 /// An idle connection of a share whose keep-alive fails is closed once
 /// the share's lock and the application's are let go, by a multi's
-/// upkeep and by a handle's own: a closer reaching the share again waits
-/// on neither. C closes it under both (DIVERGENCE.md).
+/// upkeep and by a handle's own, and out of the share's own network's
+/// lock: a closer reaching the share again waits on none of them. C
+/// closes it under both (DIVERGENCE.md).
 #[test]
 fn a_share_s_connection_whose_upkeep_fails_closes_out_of_its_locks() {
     use crate::share::{Kind, Share};
@@ -1010,7 +1012,7 @@ fn a_share_s_connection_whose_upkeep_fails_closes_out_of_its_locks() {
         assert_eq!(share.pool().len(), 0, "in_multi {in_multi}: closed");
         assert_eq!(
             *locks.seen.lock().unwrap(),
-            [(false, false)],
+            [(false, false, false)],
             "in_multi {in_multi}"
         );
     }

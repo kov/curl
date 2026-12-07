@@ -628,6 +628,15 @@ pub trait Net {
     /// Close a socket the network opened, through its closer.
     fn close(&mut self, socket: Sock);
 
+    /// Let go of a socket the network opened, for the caller to close
+    /// through its closer once out of any lock it holds the network
+    /// under: the application's closer may reach what holds that lock.
+    /// A network that keeps more than a record of it closes it here.
+    fn release(&mut self, socket: Sock) -> Released {
+        self.close(socket);
+        Released::Closed
+    }
+
     /// `f` given the network's resolver.
     fn with_resolver(&mut self, f: &mut dyn FnMut(&mut dyn Resolver));
 
@@ -883,6 +892,29 @@ impl SystemNet {
     }
 }
 
+/// What [`Net::release`] did with a socket.
+#[must_use = "a socket handed back is closed by the caller"]
+#[derive(Debug)]
+pub enum Released {
+    /// The network closed it.
+    Closed,
+    /// Its own to close, the network's record of it gone.
+    ToClose(Unrecorded),
+}
+
+impl Released {
+    /// Close what is still to close.
+    pub fn close(self) {
+        if let Released::ToClose(u) = self {
+            u.0.close_with(drop);
+        }
+    }
+}
+
+/// A socket no network keeps a record of any more, to be closed.
+#[derive(Debug)]
+pub struct Unrecorded(Sock);
+
 impl Net for SystemNet {
     fn poll(
         &mut self,
@@ -899,6 +931,10 @@ impl Net for SystemNet {
 
     fn close(&mut self, socket: Sock) {
         socket.close_with(drop);
+    }
+
+    fn release(&mut self, socket: Sock) -> Released {
+        Released::ToClose(Unrecorded(socket))
     }
 
     fn with_resolver(&mut self, f: &mut dyn FnMut(&mut dyn Resolver)) {
@@ -2179,13 +2215,17 @@ impl Net for FakeNet {
     }
 
     fn close(&mut self, socket: Sock) {
+        self.release(socket).close();
+    }
+
+    fn release(&mut self, socket: Sock) -> Released {
         let row = usize::try_from(socket.key().0 - FIRST_FAKE).expect("a fake socket's number");
         assert!(
             self.open[row].take().is_some(),
             "{:?} closed twice",
             socket.key()
         );
-        socket.close_with(drop);
+        Released::ToClose(Unrecorded(socket))
     }
 
     fn with_resolver(&mut self, f: &mut dyn FnMut(&mut dyn Resolver)) {

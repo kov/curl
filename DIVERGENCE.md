@@ -1141,7 +1141,14 @@ so: weaknesses kept because C has them.
   on a lock its own thread holds. Here the connection's goodbye is tried under the locks, and its
   socket held and closed once the pool's lock and the application's are let go. Read from the
   code. Pinned by `a_share_s_connection_whose_upkeep_fails_closes_out_of_its_locks`
-  (`crates/curl-core/src/proto/http/tests/h2.rs`).
+  (`crates/curl-core/src/proto/http/tests/h2.rs`), which also pins that a handle's own upkeep
+  closes out of the lock on the share's own network.
+- **A pool search or a connection given back closes a share's sockets once the share's locks
+  are let go.** A connection a share keeps that a transfer's pool search finds dead, or one
+  given back that may not be reused, is closed by C under the same lock (`CPOOL_LOCK`, the
+  application's lock function holding it). Here its socket is held and closed once the pool's
+  lock and the application's are let go. Read from the code. Pinned by
+  `a_share_s_sockets_close_out_of_its_lock` (`crates/curl-core/src/multi/tests.rs`).
 
 ## Calls C lets in from callbacks
 

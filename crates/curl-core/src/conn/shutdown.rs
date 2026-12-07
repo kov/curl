@@ -920,9 +920,14 @@ impl Held {
 
     /// Close them through `net`, in the order they were.
     pub(crate) fn close(self, net: &mut (impl Net + ?Sized)) {
+        self.close_each(|socket| net.close(socket));
+    }
+
+    /// Give each to `close`, in the order they were.
+    pub(crate) fn close_each(self, mut close: impl FnMut(super::io::Sock)) {
         let Held { few, more } = self;
         for socket in few.into_iter().flatten().chain(more) {
-            net.close(socket);
+            close(socket);
         }
     }
 }
@@ -941,12 +946,6 @@ impl<'n, N: ?Sized + Net> CloseLater<'n, N> {
     /// Room for `n` more sockets than the few held without allocating.
     pub(crate) fn make_room(&mut self, n: usize) -> Result<(), OutOfMemory> {
         self.held.more.try_reserve_exact(n).map_err(|_| OutOfMemory)
-    }
-
-    /// Close the sockets held, in the order they were.
-    pub(crate) fn close(self) {
-        let CloseLater { net, held } = self;
-        held.close(net);
     }
 
     /// How many sockets it holds without allocating, and in the room

@@ -194,27 +194,27 @@ impl<H: Host> EngineRest<'_, H> {
                 // The set is capped by the multi's own pool, whichever
                 // pool a connection left (conncache.c:236).
                 let multi_pool = Some(self.caches.pool.len());
-                watched(watch.as_deref(), share, Kind::Connections, || {
+                let (r, held) = watched(watch.as_deref(), share, Kind::Connections, || {
                     let mut later = CloseLater::new(&mut net);
-                    let r = {
-                        let mut pool = share.pool();
-                        if room == Room::EachConnection {
-                            let each = usize::try_from(pool.len()).expect("a pool's size fits");
-                            later.make_room(each + set.len())?;
-                        }
-                        let mut exits = WithSet {
-                            net: &mut later,
-                            set,
-                            max_total,
-                            multi_pool,
-                            room: recv,
-                        };
-                        section(&mut pool, &mut exits, home)
+                    let mut pool = share.pool();
+                    if room == Room::EachConnection {
+                        let each = usize::try_from(pool.len()).expect("a pool's size fits");
+                        later.make_room(each + set.len())?;
+                    }
+                    let mut exits = WithSet {
+                        net: &mut later,
+                        set,
+                        max_total,
+                        multi_pool,
+                        room: recv,
                     };
-                    // The share's lock is let go.
-                    later.close();
-                    r
-                })
+                    let r = section(&mut pool, &mut exits, home);
+                    Ok::<_, OutOfMemory>((r, later.held()))
+                })?;
+                // The share's lock and the application's are let go: a
+                // closer reaching the share again waits on neither.
+                held.close(&mut net);
+                r
             }
         };
         // Told after the section, and out of a share's lock, but before
@@ -1800,7 +1800,7 @@ mod tests {
         }
         let few = crate::conn::shutdown::Held::FEW;
         assert_eq!(later.holding(), (few, 2), "none closed yet");
-        later.close();
+        later.held().close(&mut net);
         let want: Vec<crate::conn::io::RawSocket> =
             (1000..1000 + crate::conn::shutdown::Held::FEW as crate::conn::io::RawSocket + 2)
                 .collect();
@@ -1819,7 +1819,7 @@ mod tests {
         for s in socks {
             Net::close(&mut later, s);
         }
-        later.close();
+        later.held().close(&mut net);
         assert_eq!(net.1.len(), n);
         assert_eq!(net.0.open_sockets(), 0);
     }

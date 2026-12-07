@@ -278,6 +278,12 @@ impl Share {
         self.0.pool.try_lock().is_err()
     }
 
+    /// Whether its own network is locked now, for the same tests.
+    #[cfg(test)]
+    pub(crate) fn net_is_locked(&self) -> bool {
+        self.0.net.try_lock().is_err()
+    }
+
     /// The time its names and public suffixes are stamped and aged by:
     /// the system's, or in a test the clock of the multis that use it.
     pub(crate) fn now(&self) -> Instant {
@@ -364,8 +370,13 @@ impl Share {
             }
             Ok::<_, OutOfMemory>(later.held())
         })?;
-        // The share's lock and the application's are let go.
-        held.close(&mut **lock(&self.0.net));
+        // The share's lock and the application's are let go; each socket
+        // is closed out of its network's lock too, which a closer
+        // reaching the share's upkeep again would wait on.
+        held.close_each(|socket| {
+            let released = lock(&self.0.net).release(socket);
+            released.close();
+        });
         Ok(())
     }
 

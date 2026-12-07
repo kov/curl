@@ -711,3 +711,30 @@ witness: curl-sys-abi handle_tests::a_handle_in_a_multi_is_not_reset
     if false {
         return;
     }
+
+=== the quote lists are walked in place as each transfer reads them
+file: crates/curl-sys-abi/src/setopt/mod.rs
+witness: curl-sys-abi handle_tests::the_lists_upstream_freezes_are_copied_as_they_are_set
+--- old
+            match slist_copied(p)? {
+                Some(lines) => quote_list(options.line.make_mut()?, option)
+                    .set(lines.iter().map(|l| &l[..]))?,
+--- new
+            match slist(p)? {
+                Some(source) => quote_list(options.line.make_mut()?, option).set_source(source)?,
+
+=== the HTTP/1.0 200 aliases are walked in place as each request reads them
+file: crates/curl-sys-abi/src/setopt/mod.rs
+witness: curl-sys-abi handle_tests::the_lists_upstream_freezes_are_copied_as_they_are_set
+--- old
+        (ffi::CURLOPT_HTTP200ALIASES, Ptr(p)) => match slist_copied(p)? {
+            Some(lines) => {
+                let custom = options.http.custom.make_mut()?;
+                custom.aliases_200.set(lines.iter().map(|l| &l[..]))?;
+            }
+--- new
+        (ffi::CURLOPT_HTTP200ALIASES, Ptr(p)) => match slist(p)? {
+            Some(source) => {
+                let custom = options.http.custom.make_mut()?;
+                custom.aliases_200.set_source(source)?;
+            }

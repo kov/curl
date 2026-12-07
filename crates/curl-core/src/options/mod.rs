@@ -1929,6 +1929,12 @@ impl Lines {
         self.0.refill()
     }
 
+    /// Whether the lines are read from a source again each time they are
+    /// used, rather than kept as given.
+    pub fn read_again(&self) -> bool {
+        self.0.0.as_deref().is_some_and(|i| i.source.is_some())
+    }
+
     /// `line` after those given before.
     pub fn push(&mut self, line: &[u8]) -> Result<(), OutOfMemory> {
         self.0.push(copy(line)?)

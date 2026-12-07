@@ -243,6 +243,59 @@ fn a_request_target_is_kept() {
     unsafe { curl_easy_cleanup(c) };
 }
 
+/// The quote lists, the mail's recipients, TELNET's options and the
+/// HTTP/1.0 200 aliases are copied as they are set, as upstream's frozen
+/// lists are since 3984ccd82d, past the C tree's range (DIVERGENCE.md): a
+/// line appended after the option is not taken, and the list may be freed
+/// at once.
+#[test]
+fn the_lists_upstream_freezes_are_copied_as_they_are_set() {
+    let c = curl_easy_init();
+    let lists = [
+        ffi::CURLOPT_QUOTE,
+        ffi::CURLOPT_POSTQUOTE,
+        ffi::CURLOPT_PREQUOTE,
+        ffi::CURLOPT_MAIL_RCPT,
+        ffi::CURLOPT_TELNETOPTIONS,
+        ffi::CURLOPT_HTTP200ALIASES,
+    ];
+    let read = |c, option| {
+        options(c, |o| {
+            let lines = match option {
+                ffi::CURLOPT_QUOTE => &o.line.quote,
+                ffi::CURLOPT_POSTQUOTE => &o.line.postquote,
+                ffi::CURLOPT_PREQUOTE => &o.line.prequote,
+                ffi::CURLOPT_MAIL_RCPT => &o.line.mail_rcpt,
+                ffi::CURLOPT_TELNETOPTIONS => &o.small.telnet,
+                _ => &o.http.custom.aliases_200,
+            };
+            assert!(!lines.read_again(), "{option:?}: copied, not read again");
+            lines.iter().map(<[u8]>::to_vec).collect::<Vec<_>>()
+        })
+    };
+    for option in lists {
+        let mut list = ptr::null_mut();
+        for line in [c"one", c"two"] {
+            // SAFETY: a list made here, and a C string.
+            list = unsafe { crate::strings::curl_slist_append(list, line.as_ptr()) };
+        }
+        assert_eq!(pointer(c, option, list), CURLE_OK);
+        // SAFETY: the list made above, a C string appended to it.
+        unsafe { crate::strings::curl_slist_append(list, c"three".as_ptr()) };
+        // SAFETY: the list made above, not used again.
+        unsafe { crate::strings::curl_slist_free_all(list) };
+        assert_eq!(
+            read(c, option),
+            [b"one".to_vec(), b"two".to_vec()],
+            "{option:?}"
+        );
+        assert_eq!(pointer(c, option, ptr::null_mut::<c_char>()), CURLE_OK);
+        assert!(read(c, option).is_empty(), "{option:?}");
+    }
+    // SAFETY: a live handle, not used again.
+    unsafe { curl_easy_cleanup(c) };
+}
+
 /// RTSP's strings are copied, and NULL unsets each; a session id set is
 /// the application's, from no server's origin.
 #[test]

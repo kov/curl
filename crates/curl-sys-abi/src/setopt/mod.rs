@@ -1228,9 +1228,12 @@ fn apply(
             let value = unsafe { owned(p) }?;
             options.line.set(|g| &mut g.mail_auth, value)?;
         }
-        // The application's list, walked as each mail is sent.
-        (ffi::CURLOPT_MAIL_RCPT, Ptr(p)) => match slist(p)? {
-            Some(source) => options.line.make_mut()?.mail_rcpt.set_source(source)?,
+        // Copied as it is set, as upstream's frozen list is (3984ccd82d).
+        (ffi::CURLOPT_MAIL_RCPT, Ptr(p)) => match slist_copied(p)? {
+            Some(lines) => {
+                let line = options.line.make_mut()?;
+                line.mail_rcpt.set(lines.iter().map(|l| &l[..]))?;
+            }
             None => {
                 if let Some(line) = options.line.made_mut() {
                     line.mail_rcpt.set([])?;
@@ -1290,9 +1293,12 @@ fn apply(
             callbacks::sync_interleave(options, me, &c)?;
             room.set(c);
         }
-        // The application's list, walked as each TELNET transfer starts.
-        (ffi::CURLOPT_TELNETOPTIONS, Ptr(p)) => match slist(p)? {
-            Some(source) => options.small.make_mut()?.telnet.set_source(source)?,
+        // Copied as it is set, as upstream's frozen list is (3984ccd82d).
+        (ffi::CURLOPT_TELNETOPTIONS, Ptr(p)) => match slist_copied(p)? {
+            Some(lines) => {
+                let small = options.small.make_mut()?;
+                small.telnet.set(lines.iter().map(|l| &l[..]))?;
+            }
             None => {
                 if let Some(small) = options.small.made_mut() {
                     small.telnet.set([])?;
@@ -1385,10 +1391,12 @@ fn apply(
                 value.map(ForOrigin::new),
             )?;
         }
-        // The application's lists, walked as each transfer sends them.
+        // Copied as they are set, as upstream's frozen lists are
+        // (3984ccd82d).
         (ffi::CURLOPT_QUOTE | ffi::CURLOPT_POSTQUOTE | ffi::CURLOPT_PREQUOTE, Ptr(p)) => {
-            match slist(p)? {
-                Some(source) => quote_list(options.line.make_mut()?, option).set_source(source)?,
+            match slist_copied(p)? {
+                Some(lines) => quote_list(options.line.make_mut()?, option)
+                    .set(lines.iter().map(|l| &l[..]))?,
                 None => {
                     if let Some(line) = options.line.made_mut() {
                         quote_list(line, option).set([])?;
@@ -1540,10 +1548,10 @@ fn apply(
             Some(lines) => options.connect_to.set(lines.iter().map(|l| &l[..]))?,
             None => options.connect_to.set([])?,
         },
-        (ffi::CURLOPT_HTTP200ALIASES, Ptr(p)) => match slist(p)? {
-            Some(source) => {
+        (ffi::CURLOPT_HTTP200ALIASES, Ptr(p)) => match slist_copied(p)? {
+            Some(lines) => {
                 let custom = options.http.custom.make_mut()?;
-                custom.aliases_200.set_source(source)?;
+                custom.aliases_200.set(lines.iter().map(|l| &l[..]))?;
             }
             None => {
                 if let Some(custom) = options.http.custom.made_mut() {

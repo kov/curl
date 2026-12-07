@@ -35,9 +35,9 @@ witness: curl-core options::tests::a_copy_keeps_the_mail_options
 file: crates/curl-sys-abi/src/setopt/mod.rs
 witness: curl-sys-abi handle_tests::the_mail_options_reach_the_handle
 --- old
-            Some(source) => options.line.make_mut()?.mail_rcpt.set_source(source)?,
+                line.mail_rcpt.set(lines.iter().map(|l| &l[..]))?;
 --- new
-            Some(_) => {}
+                let _ = (line, lines);
 
 === `--libcurl` writes the mail's submitter and SASL's options once, though config2setopts.c sets them twice
 file: crates/curl-tool/src/operate.rs

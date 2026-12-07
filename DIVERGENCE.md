@@ -1164,6 +1164,15 @@ so: weaknesses kept because C has them.
   of a handle of that multi, as any call inside a multi call is. C answers them: read from the
   code, these calls may recurse there (`lib/api.c`), and nothing C holds is borrowed. Pinned by
   `a_call_holds_the_frame_it_reached` (`crates/curl-sys-abi/src/gate/mod.rs`).
+- **Six list options are copied as they are set.** `CURLOPT_QUOTE`, `CURLOPT_POSTQUOTE`,
+  `CURLOPT_PREQUOTE`, `CURLOPT_MAIL_RCPT`, `CURLOPT_TELNETOPTIONS` and `CURLOPT_HTTP200ALIASES`
+  keep a copy of the application's list, as upstream's frozen lists do since 3984ccd82d,
+  past the C tree this is measured against, which walks the application's list as each
+  transfer reads it: there a line appended after the option is set is sent, and a list freed
+  while the handle keeps it is read after it is freed. `CURLOPT_HTTPHEADER` and
+  `CURLOPT_PROXYHEADER` are still walked in place, as upstream's are. Pinned by
+  `the_lists_upstream_freezes_are_copied_as_they_are_set`
+  (`crates/curl-sys-abi/src/handle_tests.rs`).
 - **A handle in a multi is not reset.** `curl_easy_reset` of a handle added to a multi, from
   a callback or not, changes nothing: its options, the resolves it keeps and its debug function
   stay, until it is taken out. This is upstream's rule since cc4fb3a18f (#24073), past the C

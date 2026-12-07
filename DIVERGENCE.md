@@ -1164,12 +1164,12 @@ so: weaknesses kept because C has them.
   of a handle of that multi, as any call inside a multi call is. C answers them: read from the
   code, these calls may recurse there (`lib/api.c`), and nothing C holds is borrowed. Pinned by
   `a_call_holds_the_frame_it_reached` (`crates/curl-sys-abi/src/gate/mod.rs`).
-- **A reset handle's debug function reaches that handle alone.** `curl_easy_reset` of a handle
-  in a multi traces the resolves it still keeps as it lets them go, and lends its debug
-  function that handle only. A `curl_easy_getinfo` of another handle of the same multi from
-  there gets `CURLE_RECURSIVE_API_CALL`; C answers it. Measured 2026-11-20 against C's debug
-  build with c-ares: 0 there. Pinned by `a_reset_s_debug_function_asking_another_handle_is_refused`
-  (`crates/curl-sys-abi/src/handle_tests.rs`).
+- **A handle in a multi is not reset.** `curl_easy_reset` of a handle added to a multi, from
+  a callback or not, changes nothing: its options, the resolves it keeps and its debug function
+  stay, until it is taken out. This is upstream's rule since cc4fb3a18f (#24073), past the C
+  tree this is measured against, whose reset goes ahead and lets the handle's state go under
+  the multi; documented upstream as a use the application must not make (d2a55de209, #23846).
+  Pinned by `a_handle_in_a_multi_is_not_reset` (`crates/curl-sys-abi/src/handle_tests.rs`).
 
 ## Connections C reuses whatever they were set up with
 

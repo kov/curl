@@ -3986,9 +3986,8 @@ fn asyncs_seen(seen: &Seen) -> Vec<&str> {
 /// handle still keeps, as C's `Curl_close` and `curl_easy_reset` do before
 /// they stop tracing: C's tool says `[DNS] [1] shutdown async` for
 /// `https://localhost:1/` as the transfer is done, and `[DNS] [1] destroy
-/// async` as the handle goes. A handle reset in its multi is told as that
-/// multi's transfer, which a debug function asking it for its response
-/// code finds.
+/// async` as the handle goes. A handle in a multi is not reset, and lets
+/// go of nothing until it is taken out (upstream cc4fb3a18f).
 #[cfg(feature = "c-ares")]
 #[test]
 fn cleanup_and_reset_tell_the_debug_function_of_the_resolves_let_go() {
@@ -4017,7 +4016,7 @@ fn cleanup_and_reset_tell_the_debug_function_of_the_resolves_let_go() {
     let c = refused_tracing_dns(debug_asking, &mut seen);
     let multi = curl_multi_init();
     // SAFETY: a live multi and handle, the handle reset while added and
-    // the transfer done, then both let go of.
+    // the transfer done and again once taken out, then both let go of.
     unsafe {
         assert_eq!(curl_multi_add_handle(multi, c), CURLM_OK);
         let mut running = 1;
@@ -4031,8 +4030,10 @@ fn cleanup_and_reset_tell_the_debug_function_of_the_resolves_let_go() {
         }
         assert_eq!(asyncs_seen(&seen), [shut]);
         crate::easy::curl_easy_reset(c);
-        assert_eq!(asyncs_seen(&seen), [shut, destroyed]);
+        assert_eq!(asyncs_seen(&seen), [shut], "not reset while added");
         assert_eq!(curl_multi_remove_handle(multi, c), CURLM_OK);
+        crate::easy::curl_easy_reset(c);
+        assert_eq!(asyncs_seen(&seen), [shut, destroyed]);
         curl_easy_cleanup(c);
         assert_eq!(curl_multi_cleanup(multi), CURLM_OK);
     }
@@ -11917,13 +11918,13 @@ unsafe extern "C" fn debug_asking_sibling(
     r
 }
 
-/// A handle reset while in a multi lends its debug function that handle
-/// alone: asked there of another handle of the multi, the call is refused
-/// (`CURLE_RECURSIVE_API_CALL`), where it aborted on finding the other
-/// handle out of the frame's reach.
+/// A handle in a multi is not reset, as upstream's `curl_easy_reset`
+/// refuses since cc4fb3a18f, past the C tree's range (DIVERGENCE.md): its
+/// options and the resolves it keeps stay, its debug function told of
+/// nothing, until it is taken out.
 #[cfg(feature = "c-ares")]
 #[test]
-fn a_reset_s_debug_function_asking_another_handle_is_refused() {
+fn a_handle_in_a_multi_is_not_reset() {
     let mut seen = Seen::default();
     let c = refused_tracing_dns(debug_asking_sibling, &mut seen);
     let other = curl_easy_init();
@@ -11944,9 +11945,25 @@ fn a_reset_s_debug_function_asking_another_handle_is_refused() {
             assert!(rounds < 100, "the transfer never ends");
         }
         assert_eq!(asyncs_seen(&seen).len(), 1, "a resolve kept to let go of");
+        let mut mark = 7u8;
+        assert_eq!(pointer(c, ffi::CURLOPT_PRIVATE, &raw mut mark), CURLE_OK);
         crate::easy::curl_easy_reset(c);
-        assert_eq!(SIBLING.lock().unwrap().1, [CURLE_RECURSIVE_API_CALL]);
+        assert_eq!(asyncs_seen(&seen).len(), 1, "nothing let go of");
+        assert!(SIBLING.lock().unwrap().1.is_empty(), "nothing told");
+        let mut p: *mut c_char = ptr::null_mut();
+        assert_eq!(
+            curl_easy_getinfo(c, ffi::CURLINFO_PRIVATE, &raw mut p),
+            CURLE_OK
+        );
+        assert_eq!(p.cast::<u8>(), &raw mut mark, "the options kept");
         assert_eq!(curl_multi_remove_handle(multi, c), CURLM_OK);
+        crate::easy::curl_easy_reset(c);
+        assert_eq!(asyncs_seen(&seen).len(), 2, "let go of once out");
+        assert_eq!(
+            curl_easy_getinfo(c, ffi::CURLINFO_PRIVATE, &raw mut p),
+            CURLE_OK
+        );
+        assert!(p.is_null(), "the options reset once out");
         assert_eq!(curl_multi_remove_handle(multi, other), CURLM_OK);
         curl_easy_cleanup(c);
         curl_easy_cleanup(other);

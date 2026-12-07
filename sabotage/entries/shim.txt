@@ -652,16 +652,6 @@ witness: curl-sys-abi handle_tests::a_lock_function_s_call_during_upkeep_is_refu
 --- new
         if false && self.home.try_borrow_mut().is_err() {
 
-=== a call naming a handle the lent frame does not reach aborts
-file: crates/curl-sys-abi/src/easy.rs
-witness: curl-sys-abi handle_tests::a_reset_s_debug_function_asking_another_handle_is_refused
---- old
-                let report = unsafe { frame.info(id) };
-                report.map(f).ok_or(Recursive)
---- new
-                let report = unsafe { frame.info(id) };
-                Ok(f(report.expect("an added handle is in its multi")))
-
 === a callback part's adapter needs the tree the form set again let go of
 file: crates/curl-sys-abi/src/mime.rs
 witness: curl-sys-abi mime::tests::a_form_set_again_from_its_read_function_finishes_its_upload
@@ -709,3 +699,15 @@ witness: curl-sys-abi handle_tests::an_address_info_is_written_where_it_was
     let mut moved = Box::new(crate::easy::IpText::default());
     let _ = which(infos.as_deref_mut().expect("made above"));
     Ok(Box::leak(moved).set(text))
+
+=== a handle in a multi is reset
+file: crates/curl-sys-abi/src/easy.rs
+witness: curl-sys-abi handle_tests::a_handle_in_a_multi_is_not_reset
+--- old
+    if easy.multi().is_some() {
+        return;
+    }
+--- new
+    if false {
+        return;
+    }

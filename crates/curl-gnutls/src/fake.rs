@@ -496,9 +496,14 @@ impl library::Session for FakeSession {
         curl_core::tls::TlsNative::other(s, Some(s))
     }
 
-    fn fresh_quic(&self) -> curl_core::tls::FreshQuicTls<'_> {
+    fn fresh_quic(&self) -> Option<curl_core::tls::FreshQuicTls<'_>> {
         let s = core::ptr::NonNull::dangling();
-        curl_core::tls::FreshQuicTls::other(s, Some(s))
+        Some(curl_core::tls::FreshQuicTls::other(s, Some(s)))
+    }
+
+    fn lend(&mut self) -> curl_core::tls::LentQuicTls<'_> {
+        let s = core::ptr::NonNull::dangling();
+        curl_core::tls::LentQuicTls::other(s, Some(s))
     }
 }
 

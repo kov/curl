@@ -860,10 +860,11 @@ static H3_CALLBACKS: sys::nghttp3_callbacks = sys::nghttp3_callbacks {
 impl Connection {
     /// A client connection with C's settings (`cf_connect_start`,
     /// `quic_settings`).
-    fn client(setup: &ClientSetup, tls: Box<dyn QuicTls>) -> Result<Connection, ConnectFailed> {
+    fn client(setup: &ClientSetup, mut tls: Box<dyn QuicTls>) -> Result<Connection, ConnectFailed> {
         // A session of another library is refused before any of it is
-        // read: its objects are not what the crypto reads.
-        let ssl = of_crypto(tls.native())
+        // read: its objects are not what the crypto reads. The session is
+        // the one written into below, lent by its owner for that alone.
+        let ssl = of_crypto(tls.lend().native())
             .map_err(|why| ConnectFailed::Crypto { why })?
             .session()
             .expect("a QUIC session is made with its SSL")

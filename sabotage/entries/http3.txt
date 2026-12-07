@@ -1534,11 +1534,12 @@ witness: curl-core http3::tests::qlogdir_unset_or_empty_names_none
 file: crates/curl-ngtcp2/src/lib.rs
 witness: curl-ngtcp2 another_library_s_session_is_refused
 --- old
-        let ssl = of_crypto(tls.native())
+        let ssl = of_crypto(tls.lend().native())
             .map_err(|why| ConnectFailed::Crypto { why })?
             .session()
 --- new
         let ssl = tls
+            .lend()
             .native()
             .session()
 

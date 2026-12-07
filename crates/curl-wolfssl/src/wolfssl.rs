@@ -147,6 +147,7 @@ impl library::Wolfssl for Real {
         Ok(Ctx {
             ctx,
             method: method.clone(),
+            used: Cell::new(false),
         })
     }
 
@@ -185,6 +186,9 @@ impl library::Wolfssl for Real {
 pub(crate) struct Ctx {
     ctx: NonNull<sys::WOLFSSL_CTX>,
     method: TryArc<Method>,
+    /// A session object was made of it, or a QUIC library set up on it,
+    /// after which it is not fresh (`fresh_quic`).
+    used: Cell<bool>,
 }
 
 // SAFETY: the context is changed only through `&mut self`, from one thread
@@ -384,15 +388,27 @@ impl library::Ctx for Ctx {
         unsafe { TlsNative::new(TlsKind::WolfSsl, self.ctx.cast(), ssl) }
     }
 
-    fn fresh_quic(&self) -> FreshQuicTls<'_> {
-        // SAFETY: a `WOLFSSL_CTX`, as `native` says; the backend asks for
-        // it only as a QUIC session's context is just made, before its
-        // session object or any handshake, and no other connection shares
-        // it; borrowed from `self`, it lives while the token does.
-        unsafe { FreshQuicTls::new(self.native(None)) }
+    fn fresh_quic(&self) -> Option<FreshQuicTls<'_>> {
+        if self.used.replace(true) {
+            return None;
+        }
+        // SAFETY: a `WOLFSSL_CTX`, as `native` says, of which no session
+        // object was made and on which no QUIC library was set up
+        // (`used`, set by each), so no handshake has used it; no other
+        // connection shares it, and borrowed from `self`, it lives, and
+        // nothing through `&mut self` changes it, while the token does.
+        Some(unsafe { FreshQuicTls::new(self.native(None)) })
+    }
+
+    fn lend<'a>(&'a mut self, ssl: &'a mut Ssl) -> curl_core::tls::LentQuicTls<'a> {
+        // SAFETY: a `WOLFSSL_CTX` and a `WOLFSSL` made of it, as `native`
+        // says, this connection's own, which no other shares; borrowed
+        // from their owner, they live while the loan does.
+        unsafe { curl_core::tls::LentQuicTls::new(self.native(Some(ssl))) }
     }
 
     fn ssl(&mut self) -> Result<Ssl, OutOfMemory> {
+        self.used.set(true);
         let slot = try_box(Slot(Cell::new(ptr::null_mut())))?;
         // SAFETY: the context, which the session object takes a reference
         // to.
@@ -1071,5 +1087,26 @@ impl library::Ssl for Ssl {
         } else {
             AlpnGot::Failed(rc)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::library::{Ctx as _, Wolfssl as _};
+
+    /// A context is fresh for a QUIC library's setup once, and not after
+    /// a session object is made of it: what vouches that no handshake has
+    /// used it is the context's own state, whatever its caller does.
+    #[test]
+    fn a_context_is_fresh_for_quic_once_and_before_its_session() {
+        assert!(init());
+        let method = TryArc::try_new(Method::new().unwrap()).unwrap();
+        let ctx = Real.ctx(&method).unwrap();
+        assert!(ctx.fresh_quic().is_some());
+        assert!(ctx.fresh_quic().is_none(), "once");
+        let mut used = Real.ctx(&method).unwrap();
+        let _ssl = used.ssl().unwrap();
+        assert!(used.fresh_quic().is_none(), "a session object made of it");
     }
 }

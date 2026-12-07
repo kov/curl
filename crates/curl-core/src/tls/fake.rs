@@ -1272,6 +1272,10 @@ impl QuicTls for FakeQuicSession {
         TlsNative::other(NonNull::dangling(), Some(NonNull::dangling()))
     }
 
+    fn lend(&mut self) -> crate::tls::LentQuicTls<'_> {
+        crate::tls::LentQuicTls::other(NonNull::dangling(), Some(NonNull::dangling()))
+    }
+
     fn early_data(&self) -> Option<&TlsTicket> {
         self.early.as_ref()
     }

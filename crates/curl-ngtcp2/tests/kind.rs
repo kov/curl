@@ -50,6 +50,14 @@ impl QuicTls for Claiming {
         unreadable(self.0)
     }
 
+    #[allow(unsafe_code)]
+    fn lend(&mut self) -> curl_core::tls::LentQuicTls<'_> {
+        // SAFETY: a false claim, on purpose, as `unreadable`'s: the QUIC
+        // library must refuse the objects by their kind before it reads
+        // or writes either.
+        unsafe { curl_core::tls::LentQuicTls::new(unreadable(self.0)) }
+    }
+
     fn early_data(&self) -> Option<&TlsTicket> {
         None
     }

@@ -194,6 +194,13 @@ impl<W: Wolfssl> Session<W> {
         self.ctx.as_mut().expect("made at the first step")
     }
 
+    /// The context and its session object, lent to the QUIC library.
+    pub(crate) fn lend(&mut self) -> curl_core::tls::LentQuicTls<'_> {
+        let ctx = self.ctx.as_mut().expect("made as the session is");
+        let ssl = self.ssl.as_mut().expect("made as the session is");
+        ctx.lend(ssl)
+    }
+
     fn ssl(&mut self) -> &mut SslOf<W> {
         self.ssl.as_mut().expect("made at the first step")
     }
@@ -339,7 +346,11 @@ impl<W: Wolfssl> Session<W> {
             self.ctx().tell_sessions();
         }
         if let Some(setup) = setup {
-            if let Err(why) = setup(self.ctx().fresh_quic()) {
+            let fresh = self
+                .ctx()
+                .fresh_quic()
+                .expect("just made, and no session object made of it");
+            if let Err(why) = setup(fresh) {
                 return Err(io.fail(ErrorKind::FailedInit, format_args!("{why}")));
             }
             // Over QUIC, the sessions are kept with the connection's

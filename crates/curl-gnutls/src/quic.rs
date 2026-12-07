@@ -57,7 +57,8 @@ impl<G: Gnutls> QuicSession<G> {
             let fresh =
                 s.gs.as_ref()
                     .expect("made by the client's init")
-                    .fresh_quic();
+                    .fresh_quic()
+                    .expect("just made by the client's init, and not used");
             if let Err(why) = setup(fresh) {
                 return Err(cx.fail(ErrorKind::FailedInit, format_args!("{why}")));
             }
@@ -80,6 +81,10 @@ where
     /// The `gnutls_session_t`, as both the session and the context.
     fn native(&self) -> TlsNative {
         self.0.native_objects().expect("made as the session is")
+    }
+
+    fn lend(&mut self) -> curl_core::tls::LentQuicTls<'_> {
+        self.0.gs.as_mut().expect("made as the session is").lend()
     }
 
     fn early_data(&self) -> Option<&TlsTicket> {

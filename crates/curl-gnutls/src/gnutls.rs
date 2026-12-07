@@ -14,6 +14,7 @@
 
 #![allow(unsafe_code)]
 
+use core::cell::Cell;
 use core::ffi::{CStr, c_char, c_int, c_uint, c_void};
 use core::ptr::{self, NonNull};
 
@@ -82,7 +83,7 @@ impl library::Gnutls for Real {
         // SAFETY: a pointer to fill in, and the flags.
         let rc = unsafe { sys::gnutls_init(&mut s, flags) };
         match NonNull::new(s) {
-            Some(s) if rc == 0 => Ok(Session(s)),
+            Some(s) if rc == 0 => Ok(Session(s, Cell::new(false))),
             _ => Err(rc),
         }
     }
@@ -240,8 +241,10 @@ impl library::Creds for Creds {
     }
 }
 
-/// A session the library made, deinitialised as it goes.
-pub(crate) struct Session(NonNull<sys::gnutls_session_int>);
+/// A session the library made, deinitialised as it goes; and whether it
+/// has been used, by a call that talks through it or by a QUIC library
+/// set up on it, after which it is not fresh (`fresh_quic`).
+pub(crate) struct Session(NonNull<sys::gnutls_session_int>, Cell<bool>);
 
 // SAFETY: a session is used from one thread at a time, which `&mut self`
 // ensures, and GnuTLS lets it move between threads.
@@ -639,6 +642,7 @@ impl library::Session for Session {
         check: &mut dyn FnMut(&mut Session, &mut TlsCx<'_>) -> Result<Checked, ErrorKind>,
         op: &mut dyn FnMut(&mut dyn DriveCall),
     ) {
+        self.1.set(true);
         let s = self.s();
         let session: *mut Session = self;
         let mut slot = Slot { call, session: s };
@@ -658,11 +662,13 @@ impl library::Session for Session {
     }
 
     fn handshake(&mut self, call: &mut Call<'_, '_, Creds>) -> Rc {
+        self.1.set(true);
         // SAFETY: the session, its callbacks reaching `call`.
         self.with_call(call, |s| unsafe { sys::gnutls_handshake(s) })
     }
 
     fn send(&mut self, call: &mut Call<'_, '_, Creds>, bytes: &[u8]) -> isize {
+        self.1.set(true);
         let (from, len) = (bytes.as_ptr(), bytes.len());
         // SAFETY: the session and `len` bytes at `from`, the caller's.
         self.with_call(call, |s| unsafe {
@@ -671,6 +677,7 @@ impl library::Session for Session {
     }
 
     fn recv(&mut self, call: &mut Call<'_, '_, Creds>, buf: &mut [u8]) -> isize {
+        self.1.set(true);
         let (room, len) = (buf.as_mut_ptr(), buf.len());
         // SAFETY: the session and `len` bytes of room at `room`, the
         // caller's, not otherwise used during the call.
@@ -859,12 +866,23 @@ impl library::Session for Session {
         unsafe { TlsNative::new(TlsKind::GnuTls, s, Some(s)) }
     }
 
-    fn fresh_quic(&self) -> curl_core::tls::FreshQuicTls<'_> {
-        // SAFETY: a `gnutls_session_t`, as `native` says; the backend asks
-        // for it only as a QUIC session's object is just made by the
-        // client's init, before any handshake, and nothing else holds it;
-        // borrowed from `self`, it lives while the token does.
-        unsafe { curl_core::tls::FreshQuicTls::new(self.native()) }
+    fn fresh_quic(&self) -> Option<curl_core::tls::FreshQuicTls<'_>> {
+        if self.1.replace(true) {
+            return None;
+        }
+        // SAFETY: a `gnutls_session_t`, as `native` says, which no call has
+        // talked through and no QUIC library was set up on (`self.1`, set
+        // by each); no other connection holds it, and borrowed from
+        // `self`, it lives, and no call through `&mut self` runs, while
+        // the token does.
+        Some(unsafe { curl_core::tls::FreshQuicTls::new(self.native()) })
+    }
+
+    fn lend(&mut self) -> curl_core::tls::LentQuicTls<'_> {
+        // SAFETY: a `gnutls_session_t`, as `native` says, this session's
+        // own, made for its one connection, which nothing else holds;
+        // borrowed from `self`, it lives while the loan does.
+        unsafe { curl_core::tls::LentQuicTls::new(self.native()) }
     }
 }
 
@@ -1061,5 +1079,21 @@ impl library::Cert for Cert {
         // SAFETY: the library wrote `len2` bytes from the start.
         unsafe { der.set_len(len2) };
         Some(der)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::library::{Gnutls as _, Session as _};
+
+    /// A session is fresh for a QUIC library's setup once: what vouches
+    /// that no handshake has used it is the session's own state, whatever
+    /// its caller does.
+    #[test]
+    fn a_session_is_fresh_for_quic_once() {
+        let s = Real.session(sys::GNUTLS_CLIENT).unwrap();
+        assert!(s.fresh_quic().is_some());
+        assert!(s.fresh_quic().is_none(), "once");
     }
 }

@@ -207,3 +207,15 @@ witness: curl-gnutls tests::the_chain_s_verdict_is_said_as_c_says_it
     } else if status & sys::GNUTLS_CERT_PURPOSE_MISMATCH != 0 {
 --- new
     } else if status & sys::GNUTLS_CERT_PURPOSE_MISMATCH != 0 && false {
+
+=== a GnuTLS session is vouched fresh for a QUIC library more than once
+file: crates/curl-gnutls/src/gnutls.rs
+witness: curl-gnutls gnutls::tests::a_session_is_fresh_for_quic_once
+--- old
+        if self.1.replace(true) {
+            return None;
+        }
+--- new
+        if self.1.get() {
+            return None;
+        }

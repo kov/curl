@@ -502,9 +502,14 @@ pub trait TlsSession: Send {
 /// own callbacks reach the transfer, and to check the peer when the QUIC
 /// library says the handshake is done.
 pub trait QuicTls: Send {
-    /// The library's own objects, its session among them, for the QUIC
-    /// library to drive.
+    /// The library's own objects, its session among them, as the
+    /// application is told them and for their kind to be checked; a QUIC
+    /// library writes through none of these.
     fn native(&self) -> TlsNative;
+
+    /// The same objects, the session's own, lent to the QUIC library to
+    /// write its connection into as it makes it.
+    fn lend(&mut self) -> LentQuicTls<'_>;
 
     /// The session the cache kept that this one resumes, if early data
     /// may be sent under it: the transfer asks for early data, and the
@@ -596,7 +601,7 @@ pub trait BindingNotes {
     fn fail(&mut self, kind: ErrorKind, why: fmt::Arguments<'_>) -> ErrorKind;
 }
 
-pub use curl_tls_native::{FreshQuicTls, TlsKind, TlsNative};
+pub use curl_tls_native::{FreshQuicTls, LentQuicTls, TlsKind, TlsNative};
 
 /// What the QUIC library does to a QUIC session's objects (C's
 /// `cb_setup`, `cf_ngtcp2_tls_ctx_setup`): handed the context once it is

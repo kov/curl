@@ -194,9 +194,14 @@ pub(crate) trait Ctx: Send {
     /// `CURLINFO_TLS_SSL_PTR`) and the QUIC library.
     fn native(&self, ssl: Option<&Self::Ssl>) -> curl_core::tls::TlsNative;
 
-    /// The context, just made for a QUIC session and not yet shared, for
-    /// the QUIC library to set up.
-    fn fresh_quic(&self) -> curl_core::tls::FreshQuicTls<'_>;
+    /// The context, for the QUIC library to set up, while it is just made
+    /// and not yet shared: once, before any session object is made of it.
+    /// None after.
+    fn fresh_quic(&self) -> Option<curl_core::tls::FreshQuicTls<'_>>;
+
+    /// The context and `ssl`, the session object made of it, theirs
+    /// alone, lent to the QUIC library to write its connection into.
+    fn lend<'a>(&'a mut self, ssl: &'a mut Self::Ssl) -> curl_core::tls::LentQuicTls<'a>;
 
     /// The session's object (`wolfSSL_new`); none out of memory. Its
     /// callbacks reach the call under way once it has its BIO

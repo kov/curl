@@ -135,9 +135,9 @@ witness: curl-wolfssl tests::quic::a_quic_session_is_made_as_vquic_tls_c_makes_i
 file: crates/curl-wolfssl/src/session.rs
 witness: curl-wolfssl tests::quic::the_quic_library_s_failed_setup_fails_the_session_as_c_says_it
 --- old
-            if let Err(why) = setup(self.ctx().fresh_quic()) {
+            if let Err(why) = setup(fresh) {
 --- new
-            if let Err(why) = Ok::<(), &str>(()) {
+            if let Err(why) = Ok::<(), &str>(drop(fresh)) {
 
 === a QUIC session early data goes under offers every protocol
 file: crates/curl-wolfssl/src/session.rs
@@ -386,3 +386,12 @@ witness: curl-wolfssl tests::quic::a_quic_session_s_trust_is_set_up_once_before_
                 self.0 = Stage::Waiting(shared);
                 r
             }
+
+=== a wolfSSL context is vouched fresh for a QUIC library after a session object is made of it
+file: crates/curl-wolfssl/src/wolfssl.rs
+witness: curl-wolfssl wolfssl::tests::a_context_is_fresh_for_quic_once_and_before_its_session
+--- old
+    fn ssl(&mut self) -> Result<Ssl, OutOfMemory> {
+        self.used.set(true);
+--- new
+    fn ssl(&mut self) -> Result<Ssl, OutOfMemory> {

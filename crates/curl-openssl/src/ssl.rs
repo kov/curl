@@ -1945,6 +1945,15 @@ impl QuicTls for QuicSession {
         self.0.native().expect("made as the session is")
     }
 
+    fn lend(&mut self) -> curl_core::tls::LentQuicTls<'_> {
+        let native = self.0.native().expect("made as the session is");
+        // SAFETY: an `SSL_CTX` and its `SSL`, as `native` says, which this
+        // session made for its one QUIC connection and owns in `objs`:
+        // no other connection or handle shares them, and they live while
+        // the session does, borrowed for the loan.
+        unsafe { curl_core::tls::LentQuicTls::new(native) }
+    }
+
     fn early_data(&self) -> Option<&TlsTicket> {
         self.0.resumed.as_ref().filter(|_| self.0.quic_early)
     }

@@ -73,6 +73,10 @@ impl<W: Wolfssl> QuicTls for QuicSession<W> {
         self.0.native().expect("made as the session is")
     }
 
+    fn lend(&mut self) -> curl_core::tls::LentQuicTls<'_> {
+        self.0.lend()
+    }
+
     fn early_data(&self) -> Option<&TlsTicket> {
         self.0.quic_early.as_ref()
     }

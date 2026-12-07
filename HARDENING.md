@@ -189,10 +189,11 @@ residual is asserted by the test that shows the weakness).
 Observable behaviour follows C, except where C's behaviour is the weakness. Then the rewrite
 does the safe thing: a new connection where C reuses one, an error where C proceeds, a refusal
 where C aborts or corrupts. Each such divergence is the owner's decision, is recorded in
-`DIVERGENCE.md` with the test that pins it, and is described there neutrally as what each side
-does. An unfixed weakness in C is described only in the private `build/UPSTREAM-REGISTER.md`,
-never in a tracked file or a commit message. Run the C build on the case before writing the
-divergence, so the entry rests on an observation.
+`DIVERGENCE.md` with the test that pins it, as what each side does. A weakness already public
+(an upstream issue, a disclosed report) is described plainly, citing it; one not yet public
+is described only in the private `build/UPSTREAM-REGISTER.md`, never in a tracked file or a
+commit message, until it is. Run the C build on the case before writing the divergence, so
+the entry rests on an observation.
 
 ## Reviews
 

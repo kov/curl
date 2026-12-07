@@ -22,8 +22,9 @@ ticked is not done, whatever a summary says.
 Every agent the catch-up starts, whatever its step, gets a brief carrying what it cannot learn
 from the tree: the commit it starts from, and that ports land while it works, so it gives each
 verdict with the commit it holds at; a worktree it works in is cut from that commit, never
-from `master`; step 7's rule that no tracked text may say C is weak, so an unfixed C weakness
-it finds goes to the register and never to a `DIVERGENCE.md` entry it proposes; and a
+from `master`; step 7's rule that no tracked text may describe a C weakness that is not yet public, so
+such a weakness it finds goes to the register and never to a `DIVERGENCE.md` entry it
+proposes; and a
 directory of its own under `build/vuln-<sha10>/`, with what it may delete.
 
 A call made while the owner is away (`build/M6-JUDGEMENTS.md`) is reversible and stays the
@@ -162,12 +163,13 @@ Where a report is a weakness C keeps, the rewrite may do the safe thing (`HARDEN
   what real users (`WebKit`, the command-line corpus) do.
 - Run the C build on the case first. The `DIVERGENCE.md` entry says what each side does,
   measured, or labelled as read from the code; it carries the test that pins it.
-- No tracked text says C is weak: not the entry, a test name, a code comment, or a commit
-  message. "Against the C build, X does Y" in a commit message is such a text. The weakness, its
-  reproducer and its state go to `build/UPSTREAM-REGISTER.md`.
-- A report to curl's security team is drafted (`build/UPSTREAM-REPORTS-DRAFT.md`, reproducers
-  in `build/upstream-repro/`) and sent by the owner before the commits that diverge are
-  pushed.
+- A weakness already public (an upstream issue, a disclosed report) is described plainly in
+  tracked text, citing it. One that is not yet public is described in no tracked text: not
+  the entry, a test name, a code comment, or a commit message. "Against the C build, X does Y"
+  in a commit message is such a text. Its reproducer and state go to
+  `build/UPSTREAM-REGISTER.md`, and a report to curl's security team is drafted
+  (`build/UPSTREAM-REPORTS-DRAFT.md`, reproducers in `build/upstream-repro/`) and sent by the
+  owner before the commits that diverge are pushed.
 
 ## 8. Review
 

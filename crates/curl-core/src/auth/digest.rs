@@ -22,6 +22,16 @@ enum Algorithm {
     Sha512_256,
 }
 
+/// A known algorithm a challenge named: its hash, whether it is a `-sess`
+/// one, and its name as the server spelled it, sent back as it was. Kept
+/// only once the challenge naming it is taken.
+#[derive(Debug)]
+struct Named {
+    hash: Algorithm,
+    session: bool,
+    name: Vec<u8>,
+}
+
 /// Which protection the response is computed with.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Qop {
@@ -47,11 +57,8 @@ pub(crate) struct Digest {
     realm: Option<Vec<u8>>,
     opaque: Option<Vec<u8>>,
     qop: Option<Qop>,
-    /// The algorithm as the server named it, sent back as it was.
-    algorithm: Option<Vec<u8>>,
-    algo: Option<Algorithm>,
-    /// `-sess`: the first hash takes in the nonces.
-    session: bool,
+    /// The algorithm the challenge named, if it named one.
+    algorithm: Option<Named>,
     /// The nonce count, from 1.
     nc: u32,
     stale: bool,
@@ -61,9 +68,13 @@ pub(crate) struct Digest {
 /// Why a challenge was refused.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum DigestError {
-    /// Malformed, without a nonce, a new nonce where one was answered and
-    /// not called stale, or an algorithm not known.
+    /// Malformed, without a nonce, a `-sess` algorithm without a qop, or
+    /// an algorithm not known.
     Bad,
+    /// An algorithm whose hash the build lacks (C has SHA-512/256 only
+    /// from its TLS library): refused as it is named, as C refuses it
+    /// (`CURLE_NOT_BUILT_IN`).
+    Unusable,
     OutOfMemory,
 }
 
@@ -149,23 +160,32 @@ pub(crate) fn pair(s: &[u8]) -> Result<Option<Pair<'_>>, OutOfMemory> {
 
 impl Digest {
     /// The challenge after `Digest `, read in place of what was known
-    /// before; `had_nonce` says a nonce was answered already. The state is
-    /// kept even where the challenge is refused, as C keeps it
-    /// (`Curl_auth_decode_digest_http_message`).
-    pub(crate) fn decode(challenge: &[u8], had_nonce: bool) -> (Digest, Result<(), DigestError>) {
+    /// before, with the hashes the build has
+    /// (`Curl_auth_decode_digest_http_message`). One refused leaves
+    /// nothing of itself: C keeps what it read of it, an algorithm it does
+    /// not know among it, and answers a later challenge with that
+    /// (DIVERGENCE.md). Whether a nonce answered already makes it a
+    /// refusal is the caller's to say (`stale`).
+    pub(crate) fn decode(
+        challenge: &[u8],
+        hashes: crate::tls::Hashes,
+    ) -> Result<Digest, DigestError> {
         let mut d = Digest::default();
-        let read = d.read(challenge);
-        let checked = read.and_then(|()| {
-            if had_nonce && !d.stale || d.nonce.is_none() || d.session && d.qop.is_none() {
-                Err(DigestError::Bad)
-            } else {
-                Ok(())
-            }
-        });
-        (d, checked)
+        d.read(challenge, hashes)?;
+        let session = d.algorithm.as_ref().is_some_and(|a| a.session);
+        if d.nonce.is_none() || session && d.qop.is_none() {
+            return Err(DigestError::Bad);
+        }
+        Ok(d)
     }
 
-    fn read(&mut self, mut s: &[u8]) -> Result<(), DigestError> {
+    /// The server called the nonce answered before stale: a new one
+    /// after it is no refusal of the credentials.
+    pub(crate) fn stale(&self) -> bool {
+        self.stale
+    }
+
+    fn read(&mut self, mut s: &[u8], hashes: crate::tls::Hashes) -> Result<(), DigestError> {
         loop {
             s = skip_blanks(s);
             let Some((name, content, rest)) = pair(s)? else {
@@ -221,12 +241,16 @@ impl Digest {
                 } else if says("SHA-512-256-SESS") {
                     (Algorithm::Sha512_256, true)
                 } else {
-                    self.algorithm = Some(content);
                     return Err(DigestError::Bad);
                 };
-                self.algorithm = Some(content);
-                self.algo = Some(algo);
-                self.session = session;
+                if algo == Algorithm::Sha512_256 && !hashes.sha512_256 {
+                    return Err(DigestError::Unusable);
+                }
+                self.algorithm = Some(Named {
+                    hash: algo,
+                    session,
+                    name: content,
+                });
             } else if is("userhash") && says("true") {
                 self.userhash = true;
             }
@@ -234,15 +258,6 @@ impl Digest {
             if s.first() == Some(&b',') {
                 s = &s[1..];
             }
-        }
-    }
-
-    /// Whether the build can answer it: it has the hash its algorithm
-    /// takes (C has SHA-512/256 only from its TLS library).
-    pub(crate) fn usable(&self, hashes: crate::tls::Hashes) -> bool {
-        match self.algo {
-            Some(Algorithm::Sha512_256) => hashes.sha512_256,
-            Some(Algorithm::Md5 | Algorithm::Sha256) | None => true,
         }
     }
 
@@ -264,7 +279,7 @@ impl Digest {
         uri: &[u8],
         random: impl FnOnce(&mut [u8; 12]) -> Result<(), ()>,
     ) -> Result<Vec<u8>, Unmade> {
-        match self.algo.unwrap_or(Algorithm::Md5) {
+        match self.algorithm.as_ref().map_or(Algorithm::Md5, |a| a.hash) {
             Algorithm::Md5 => self.response_with::<Md5>(user, password, method, uri, random),
             Algorithm::Sha256 => self.response_with::<Sha256>(user, password, method, uri, random),
             Algorithm::Sha512_256 => {
@@ -301,7 +316,7 @@ impl Digest {
         let cnonce = self.cnonce.as_deref().expect("made above");
         let userhash = self.userhash.then(|| hex_of::<H>(&[user, b":", realm]));
         let mut ha1 = hex_of::<H>(&[user, b":", realm, b":", password]);
-        if self.session {
+        if self.algorithm.as_ref().is_some_and(|a| a.session) {
             ha1 = hex_of::<H>(&[ha1.as_bytes(), b":", nonce, b":", cnonce]);
         }
         let empty = hex_of::<H>(&[]);
@@ -362,7 +377,7 @@ impl Digest {
         }
         if let Some(algorithm) = &self.algorithm {
             out.put(b", algorithm=")?;
-            out.put(algorithm)?;
+            out.put(&algorithm.name)?;
         }
         if self.userhash {
             out.put(b", userhash=true")?;
@@ -459,9 +474,11 @@ impl HexDigest {
 mod tests {
     use super::*;
 
+    /// Every hash, as a build with a TLS library that has SHA-512/256.
+    const ALL: crate::tls::Hashes = crate::tls::Hashes { sha512_256: true };
+
     fn decoded(challenge: &str) -> Result<Digest, DigestError> {
-        let (d, result) = Digest::decode(challenge.as_bytes(), false);
-        result.map(|()| d)
+        Digest::decode(challenge.as_bytes(), ALL)
     }
 
     fn respond(challenge: &str, user: &str, password: &str, method: &str, uri: &str) -> String {
@@ -600,10 +617,10 @@ mod tests {
             "a session without a qop"
         );
         assert!(decoded("nonce=\"n\", algorithm=md5-SESS, qop=auth").is_ok());
-        let (_, again) = Digest::decode(b"nonce=\"n\"", true);
-        assert_eq!(again, Err(DigestError::Bad), "a new nonce, not stale");
-        let (d, stale) = Digest::decode(b"nonce=\"n\", stale=TRUE", true);
-        assert_eq!((stale, d.nc), (Ok(()), 1));
+        let again = Digest::decode(b"nonce=\"n\"", ALL).unwrap();
+        assert!(!again.stale(), "a new nonce, not stale");
+        let stale = Digest::decode(b"nonce=\"n\", stale=TRUE", ALL).unwrap();
+        assert_eq!((stale.stale(), stale.nc), (true, 1));
         let d = decoded("nonce=n,realm=\"a\\\"b\"  ,  opaque=x y,qop=\"crazy, auth-int\"").unwrap();
         assert_eq!(d.nonce.as_deref(), Some(&b"n"[..]));
         assert_eq!(d.realm.as_deref(), Some(&b"a\"b"[..]));
@@ -786,11 +803,12 @@ mod tests {
         fn any_challenge_is_read_and_answered(
             challenge in crate::untrusted::input(WORDS, SAMPLES, 24),
             long in proptest::collection::vec(proptest::prelude::any::<u8>(), 0..1500),
-            had_nonce in proptest::prelude::any::<bool>(),
             which in 0..4usize,
         ) {
-            let (mut d, _) = Digest::decode(&challenge, had_nonce);
-            for v in [&d.nonce, &d.realm, &d.opaque, &d.algorithm].into_iter().flatten() {
+            let mut d = Digest::decode(&challenge, ALL)
+                .unwrap_or_default();
+            let named = d.algorithm.as_ref().map(|a| &a.name);
+            for v in [d.nonce.as_ref(), d.realm.as_ref(), d.opaque.as_ref(), named].into_iter().flatten() {
                 proptest::prop_assert!(v.len() < MAX_CONTENT);
             }
             // Any one of the request's parts long and odd.

@@ -885,30 +885,41 @@ impl Challenges {
             self.digest = read.map(DigestRead::Sspi);
             return Ok(());
         }
-        let (digest, read) = match rest.first() {
+        let read = match rest.first() {
             // The blanks are passed as those between pairs are.
-            Some(b' ' | b'\t') => Digest::decode(rest, asked.digest_nonce),
+            Some(b' ' | b'\t') => Digest::decode(rest, asked.hashes),
             // Nothing after the name, or a comma: no challenge.
-            _ => (Digest::default(), Err(DigestError::Bad)),
+            _ => Err(DigestError::Bad),
         };
         // An algorithm the build lacks: not offered, the challenge
         // forgotten, so that a Digest one after it is read
         // (`CURLE_NOT_BUILT_IN`, upstream 397689396f).
-        if !matches!(read, Err(DigestError::OutOfMemory)) && !digest.usable(asked.hashes) {
+        if read.as_ref().err() == Some(&DigestError::Unusable) {
             heard.push(HeardNote::UnusableDigest);
             self.digest = Some(DigestRead::Own(Digest::default()));
             return Ok(());
         }
         self.offered = self.offered | AuthMethods::DIGEST;
         *open = *open | AuthMethods::DIGEST;
-        match read {
-            Ok(()) => {}
+        // A challenge refused leaves nothing of itself (DIVERGENCE.md);
+        // a new nonce after one answered, not called stale, refuses the
+        // credentials, not the challenge, which is kept, as C keeps it:
+        // the application answers it with others (test 2027).
+        let digest = match read {
+            Ok(digest) => {
+                if asked.digest_nonce && !digest.stale() {
+                    self.refused = true;
+                    heard.push(HeardNote::Problem(AuthMethods::DIGEST));
+                }
+                digest
+            }
             Err(DigestError::OutOfMemory) => return Err(OutOfMemory),
-            Err(DigestError::Bad) => {
+            Err(DigestError::Bad | DigestError::Unusable) => {
                 self.refused = true;
                 heard.push(HeardNote::Problem(AuthMethods::DIGEST));
+                Digest::default()
             }
-        }
+        };
         self.digest = Some(DigestRead::Own(digest));
         Ok(())
     }
@@ -1215,9 +1226,11 @@ mod tests {
         assert_eq!((c.open.unwrap(), c.offered), (d, d));
     }
 
-    /// A Digest challenge is read whole, the first in a response only,
-    /// and kept even where it is refused; one without a blank after the
-    /// name, or a new nonce not called stale, is a problem.
+    /// A Digest challenge is read whole, the first in a response only;
+    /// one without a blank after the name, or a new nonce not called
+    /// stale, is a problem. One malformed leaves nothing of itself: C
+    /// keeps it, an algorithm it does not know among it (DIVERGENCE.md);
+    /// one well formed after a nonce answered is kept, as C keeps it.
     #[test]
     fn reads_digest_challenges_as_c() {
         let read = |values: &[&[u8]], had_nonce| {
@@ -1265,17 +1278,26 @@ mod tests {
                 .unwrap()
                 .is_empty()
         );
-        for bad in [&b"Digest"[..], b"Digest,nonce=1", b"Digest realm=\"r\""] {
+        let left_nothing =
+            |c: &Challenges| matches!(&c.digest, Some(DigestRead::Own(d)) if !d.has_nonce());
+        let unknown = b"Digest nonce=\"1\", algorithm=\"MD5; x=y\"";
+        for bad in [
+            &b"Digest"[..],
+            b"Digest,nonce=1",
+            b"Digest realm=\"r\"",
+            unknown,
+        ] {
             let (c, notes) = read(&[bad], false);
             assert_eq!(
                 (c.refused(), notes),
                 (true, vec![HeardNote::Problem(d)]),
                 "{bad:?}"
             );
-            assert!(c.digest.is_some(), "kept anyway");
+            assert!(left_nothing(&c), "{bad:?}");
         }
         let (c, _) = read(&[b"Digest nonce=\"2\""], true);
         assert!(c.refused, "a nonce answered, and a new one not stale");
+        assert!(!left_nothing(&c), "kept, for other credentials to answer");
         let (c, _) = read(&[b"Digest nonce=\"2\", stale=true"], true);
         assert!(!c.refused);
         // However many a line has, what it says is bounded.
@@ -1650,8 +1672,7 @@ mod tests {
         let peer = |host: &[u8]| Peer::new(HTTP, host.to_vec(), 80, None);
         let creds = |password: &[u8]| Credentials::of_options(b"u", password, b"");
         let read = |auth: &mut PeerAuth| {
-            let (digest, read) = Digest::decode(b"realm=\"r\", nonce=\"n\"", false);
-            read.unwrap();
+            let digest = Digest::decode(b"realm=\"r\", nonce=\"n\"", Hashes::NONE).unwrap();
             let challenges = Challenges {
                 open: Some(AuthMethods::DIGEST),
                 offered: AuthMethods::DIGEST,
@@ -1706,15 +1727,15 @@ mod tests {
         read(&mut auth);
         assert!(answers(&mut auth, &a, &creds(b"ab")));
         assert!(!answers(&mut auth, &a, &creds(b"ba")), "other credentials");
-        // A challenge refused for want of a nonce is kept, and answers
-        // nothing.
-        let (digest, refused) = Digest::decode(b"realm=\"r\"", false);
-        assert!(refused.is_err());
+        // A challenge refused for want of a nonce leaves nothing, and
+        // answers nothing.
+        let refused = Digest::decode(b"realm=\"r\"", Hashes::NONE);
+        assert_eq!(refused.err(), Some(DigestError::Bad));
         let challenges = Challenges {
             open: Some(AuthMethods::DIGEST),
             offered: AuthMethods::DIGEST,
             refused: true,
-            digest: Some(DigestRead::Own(digest)),
+            digest: Some(DigestRead::Own(Digest::default())),
             ..Challenges::default()
         };
         auth.apply(None, false, challenges, &a, None).unwrap();

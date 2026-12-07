@@ -1174,12 +1174,12 @@ witness: curl-core auth::digest::tests::answers_with_a_qop
             self.nc = self.nc.max(1);
 
 === a new nonce not called stale is taken
-file: crates/curl-core/src/auth/digest.rs
+file: crates/curl-core/src/auth/http.rs
 witness: curl-core proto::http::tests::a_digest_answer_refused_ends_the_transfer
 --- old
-            if had_nonce && !d.stale || d.nonce.is_none() || d.session && d.qop.is_none() {
+                if asked.digest_nonce && !digest.stale() {
 --- new
-            if d.nonce.is_none() || d.session && d.qop.is_none() {
+                if false {
 
 === a quote in a quoted string goes unescaped
 file: crates/curl-core/src/auth/digest.rs
@@ -1684,17 +1684,17 @@ witness: curl-core multi::state::https::tests::a_record_is_looked_up_here_only_w
 file: crates/curl-core/src/auth/http.rs
 witness: curl-core auth::http::tests::a_digest_algorithm_the_build_lacks_is_passed_over
 --- old
-        if !matches!(read, Err(DigestError::OutOfMemory)) && !digest.usable(asked.hashes) {
+        if read.as_ref().err() == Some(&DigestError::Unusable) {
 --- new
-        if !matches!(read, Err(DigestError::OutOfMemory)) && !digest.usable(asked.hashes) && false {
+        if false {
 
 === SHA-512/256 is taken as answerable whatever the build has
 file: crates/curl-core/src/auth/digest.rs
 witness: curl-core auth::http::tests::a_digest_algorithm_the_build_lacks_is_passed_over
 --- old
-            Some(Algorithm::Sha512_256) => hashes.sha512_256,
+                if algo == Algorithm::Sha512_256 && !hashes.sha512_256 {
 --- new
-            Some(Algorithm::Sha512_256) => hashes.sha512_256 || true,
+                if algo == Algorithm::Sha512_256 && !hashes.sha512_256 && false {
 
 === a request reads its challenges with hashes its build does not have
 file: crates/curl-core/src/proto/http.rs
@@ -1735,3 +1735,25 @@ features: test-util,debug-hooks
                 let left = self.filled - self.sent;
                 trace::debug_info(cx, format_args!("Curl_req_flush(len={left}) -> EAGAIN"));
                 return Ok(false);
+
+=== a Digest challenge refused for its credentials is forgotten
+file: crates/curl-core/src/auth/http.rs
+witness: curl-core auth::http::tests::reads_digest_challenges_as_c
+--- old
+                    heard.push(HeardNote::Problem(AuthMethods::DIGEST));
+                }
+                digest
+--- new
+                    heard.push(HeardNote::Problem(AuthMethods::DIGEST));
+                    self.digest = Some(DigestRead::Own(Digest::default()));
+                    return Ok(());
+                }
+                digest
+
+=== a -sess algorithm without a qop is answered
+file: crates/curl-core/src/auth/digest.rs
+witness: curl-core auth::digest::tests::reads_challenges_as_c
+--- old
+        if d.nonce.is_none() || session && d.qop.is_none() {
+--- new
+        if d.nonce.is_none() {

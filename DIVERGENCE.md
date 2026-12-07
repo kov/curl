@@ -252,6 +252,17 @@ so: weaknesses kept because C has them.
 
 ## State C carries across transfers
 
+- **A Digest challenge refused as malformed leaves nothing behind.** C reads a challenge into
+  the handle's Digest state before it checks it (`Curl_auth_decode_digest_http_message`): one
+  refused for want of a nonce, for a `-sess` algorithm without a qop, or for an `algorithm` it
+  does not know stays there, the unknown name kept as the server wrote it and sent back, unquoted,
+  as the `algorithm` of a later answer to the same server. Here a challenge that does not read
+  leaves an empty state, and an algorithm is kept only where it is one the build knows, with the
+  name the server spelled it with. A well-formed challenge refused only because a nonce was
+  answered already and the new one is not called stale is kept, as C keeps it: an application
+  retrying with other credentials answers it (test 2027). Read from the code. Pinned by
+  `reads_digest_challenges_as_c` (`crates/curl-core/src/auth/http.rs`).
+
 - **`--etag-compare` sends one `If-None-Match:` a transfer.** Each transfer of a URL pattern
   reads the file again and sends its ETag once. C's `etag_compare` (`src/tool_operate.c`) adds
   the header to the operation's own list, `add2list(&config->headers, header)`, for every

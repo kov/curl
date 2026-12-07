@@ -619,7 +619,7 @@ impl Request {
         let session = cx
             .easy()
             .rtsp_session()
-            .filter(|s| s.goes_to(self.base.peer(), options.http.unrestricted_auth));
+            .and_then(|s| s.sent_to(self.base.peer(), options.http.unrestricted_auth));
         if headers.replaces(b"CSeq") {
             return Err(trace::fail(
                 cx,
@@ -731,7 +731,7 @@ impl Request {
             method,
             stream_uri: &stream_uri,
             cseq: next_cseq,
-            session: session.map(RtspSession::id),
+            session,
             transport: transport.as_deref(),
             accept_sdp: kind == RtspRequest::Describe && !headers.replaces(b"Accept"),
             accept_encoding,
@@ -931,8 +931,8 @@ impl Request {
                 ));
             };
             match cx.easy().rtsp_session() {
-                Some(session) if session.id() != id => {
-                    let wanted = super::copied(session.id())?;
+                Some(session) if !session.is(id) => {
+                    let wanted = super::copied(session.told())?;
                     return Err(trace::fail_with(
                         cx,
                         ErrorKind::RtspSessionError,
@@ -947,12 +947,10 @@ impl Request {
                 }
                 Some(_) => {}
                 None => {
-                    let session = RtspSession {
-                        id: super::copied(id)?,
-                        from: crate::easy::SessionFrom::Server(
-                            origin.try_clone().map_err(|_| ErrorKind::OutOfMemory)?,
-                        ),
-                    };
+                    let session = RtspSession::from_server(
+                        super::copied(id)?,
+                        origin.try_clone().map_err(|_| ErrorKind::OutOfMemory)?,
+                    );
                     cx.easy_mut()
                         .set_rtsp_session(Some(session))
                         .map_err(|_| ErrorKind::OutOfMemory)?;

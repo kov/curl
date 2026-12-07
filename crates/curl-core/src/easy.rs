@@ -298,8 +298,8 @@ impl From<OutOfMemory> for JarError {
 /// from (`STRING_RTSP_SESSION_ID`, `state.rtsp_session_origin`).
 #[derive(Debug)]
 pub struct RtspSession {
-    pub(crate) id: Vec<u8>,
-    pub(crate) from: SessionFrom,
+    id: Vec<u8>,
+    from: SessionFrom,
 }
 
 /// Who gave an RTSP session's id, which decides where it goes.
@@ -322,17 +322,35 @@ impl RtspSession {
         }
     }
 
-    /// Whether it goes to `peer`: an id the application gave goes
-    /// anywhere, a server's back to its origin, or anywhere where
-    /// credentials may go anywhere (`unrestricted`).
-    pub(crate) fn goes_to(&self, peer: &crate::conn::Peer, unrestricted: bool) -> bool {
-        match &self.from {
-            SessionFrom::Application => true,
-            SessionFrom::Server(origin) => origin == peer || unrestricted,
+    /// An id the server at `origin` named in a response.
+    pub(crate) fn from_server(id: Vec<u8>, origin: crate::conn::Peer) -> RtspSession {
+        RtspSession {
+            id,
+            from: SessionFrom::Server(origin),
         }
     }
 
-    pub fn id(&self) -> &[u8] {
+    /// The id a request to `peer` sends, if it goes there: one the
+    /// application gave goes anywhere, a server's back to its origin, or
+    /// anywhere where credentials may go anywhere (`unrestricted`). The
+    /// check and the read are one, so a request cannot read it unchecked.
+    pub(crate) fn sent_to(&self, peer: &crate::conn::Peer, unrestricted: bool) -> Option<&[u8]> {
+        let goes = match &self.from {
+            SessionFrom::Application => true,
+            SessionFrom::Server(origin) => origin == peer || unrestricted,
+        };
+        goes.then_some(&self.id[..])
+    }
+
+    /// Whether a response names this session.
+    pub(crate) fn is(&self, id: &[u8]) -> bool {
+        crate::auth::creds::same_secret(&self.id, id)
+    }
+
+    /// The id as the application is told it (`CURLINFO_RTSP_SESSION_ID`)
+    /// and a trace shows it; never what a request sends, which is
+    /// [`RtspSession::sent_to`]'s.
+    pub fn told(&self) -> &[u8] {
         &self.id
     }
 

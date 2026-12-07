@@ -179,3 +179,12 @@ features: test-util
             rtsp.session = None;
         }
 --- new
+
+=== a response naming another session is taken for the handle's
+file: crates/curl-core/src/easy.rs
+witness: curl-core proto::http::tests::rtsp::a_session_named_is_kept_and_checked
+--- old
+        crate::auth::creds::same_secret(&self.id, id)
+--- new
+        let _ = id;
+        true

@@ -227,7 +227,7 @@ fn rtsp_info(easy: &ShimEasy, info: CURLINFO) -> Result<Option<Value>, Recursive
     if info == ffi::CURLINFO_RTSP_SESSION_ID {
         return easy.with_rtsp_session(|s| {
             Some(match s {
-                Some(session) => string(kept(easy, |i| &mut i.rtsp_session_id, session.id())),
+                Some(session) => string(kept(easy, |i| &mut i.rtsp_session_id, session.told())),
                 None => Value::Ptr(ptr::null_mut()),
             })
         });

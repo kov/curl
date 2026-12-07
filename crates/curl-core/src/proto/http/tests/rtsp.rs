@@ -377,7 +377,7 @@ fn a_session_named_is_kept_and_checked() {
     let first: &[u8] = b"RTSP/1.0 200 OK\r\nCSeq: 1\r\nSession: abc;timeout=9\r\n\r\n";
     let (ran, _) = rtsp(&[first], |_| {});
     assert_eq!(ran.result, Ok(()));
-    let session = ran.easy.rtsp_session().map(RtspSession::id);
+    let session = ran.easy.rtsp_session().map(RtspSession::told);
     assert_eq!(session, Some(&b"abc"[..]));
     // The same id again is the same session.
     let same: &[u8] = b"RTSP/1.0 200 OK\r\nCSeq: 2\r\nSession: abc\r\n\r\n";
@@ -408,7 +408,7 @@ fn a_copy_of_the_handle_leaves_a_server_s_session() {
     let first: &[u8] = b"RTSP/1.0 200 OK\r\nCSeq: 1\r\nSession: abc\r\n\r\n";
     let (ran, _) = rtsp(&[first], |_| {});
     assert_eq!(ran.result, Ok(()));
-    let session = |e: &Easy| e.rtsp_session().map(|s| s.id().to_vec());
+    let session = |e: &Easy| e.rtsp_session().map(|s| s.told().to_vec());
     assert_eq!(session(&ran.easy), Some(b"abc".to_vec()));
     assert_eq!(session(&ran.easy.try_clone().unwrap()), None);
     let mut given = Easy::new();
@@ -440,24 +440,23 @@ fn a_server_s_session_is_kept_until_reset() {
 fn a_session_goes_only_to_the_origin_that_named_it() {
     let ok: &[u8] = b"RTSP/1.0 200 OK\r\nCSeq: 1\r\n\r\n";
     let elsewhere = || {
-        crate::easy::SessionFrom::Server(crate::conn::Peer::new(
-            crate::conn::Scheme::of("rtsp"),
-            b"example.com".to_vec(),
-            PORT,
-            None,
-        ))
+        RtspSession::from_server(
+            b"abc".to_vec(),
+            crate::conn::Peer::new(
+                crate::conn::Scheme::of("rtsp"),
+                b"example.com".to_vec(),
+                PORT,
+                None,
+            ),
+        )
     };
-    for (from, unrestricted, sent) in [
+    for (session, unrestricted, sent) in [
         (elsewhere(), false, false),
         (elsewhere(), true, true),
-        (crate::easy::SessionFrom::Application, false, true),
+        (RtspSession::given(b"abc".to_vec()), false, true),
     ] {
         let mut e = Easy::new();
-        e.set_rtsp_session(Some(RtspSession {
-            id: b"abc".to_vec(),
-            from,
-        }))
-        .unwrap();
+        e.set_rtsp_session(Some(session)).unwrap();
         let (ran, _) = rtsp_with(e, &[ok], false, usize::MAX, |o| {
             o.http.unrestricted_auth = unrestricted;
         });

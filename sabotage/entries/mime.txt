@@ -353,3 +353,11 @@ witness: curl-sys-abi mime::tests::a_refused_tree_leaves_the_handle_posting_its_
     let Some(m) = mime else {
         return Ok(());
     };
+
+=== a tree checked only as a handle's post goes under a part, its root never checked
+file: crates/curl-sys-abi/src/mime.rs
+witness: curl-sys-abi mime::tests::a_tree_is_attached_once
+--- old
+    let ready = match unsafe { attachable_under(sub, root) } {
+--- new
+    let ready = match unsafe { attachable_to_post(sub) } {

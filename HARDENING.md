@@ -210,10 +210,11 @@ positional `bool`s are a call site waiting to swap them.
 
 A setter checks everything that can refuse it before it changes anything, and changes state
 only through the value the check returns. A change made first and checked after leaves the
-state half changed when the check refuses, or freed when it was still in use: a mime tree
-attached as a handle's post is let go of only through `Attachable::into_post`, which only
-`attachable` makes, after it has refused a tree attached elsewhere, the tree itself, or a
-rewind.
+state half changed when the check refuses, or freed when it was still in use: a handle's
+posted mime tree is let go of only through `ForPost::into_post`, which only
+`attachable_to_post` makes, after it has refused a tree attached elsewhere or one that does not
+rewind. Where two uses check different things, each has its own value: a tree checked for a
+handle is not one checked against a part's root (`ForPart`).
 
 ### One door to the application's handlers
 

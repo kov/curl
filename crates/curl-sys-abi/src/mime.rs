@@ -526,7 +526,7 @@ pub unsafe extern "C" fn curl_mime_subparts(
         root = unsafe { up.as_ref() }.mime;
     }
     // SAFETY: as the caller guarantees.
-    let ready = match unsafe { attachable(sub, Some(root)) } {
+    let ready = match unsafe { attachable_under(sub, root) } {
         Ok(ready) => ready,
         Err(NotAttachable::Attached | NotAttachable::Itself) => return CURLE_BAD_FUNCTION_ARGUMENT,
         Err(NotAttachable::Rewind) => return CURLE_SEND_FAIL_REWIND,
@@ -538,13 +538,20 @@ pub unsafe extern "C" fn curl_mime_subparts(
     CURLE_OK
 }
 
-/// A tree checked to be one a part or a handle may take
-/// (`Curl_mime_set_subparts`'s checks): attached to nothing, not the root
-/// of the part it goes under, and rewound. Only [`attachable`] makes one,
-/// and only what takes it lets go of what was there before, so nothing
-/// is let go of for a tree that is then refused.
+/// A tree checked to be one a part may take (`Curl_mime_set_subparts`'s
+/// checks): attached to nothing, not the root of the part's tree, and
+/// rewound. Only [`attachable_under`] makes one, and only what takes it
+/// lets go of what the part held, so nothing is let go of for a tree
+/// that is then refused.
 #[must_use]
-struct Attachable(NonNull<ShimMime>);
+struct ForPart(NonNull<ShimMime>);
+
+/// A tree checked to be one a handle may post: attached to nothing, and
+/// rewound. Only [`attachable_to_post`] makes one, and only what takes it
+/// lets go of what the handle posted. One checked for a handle has not
+/// been checked against a part's root, so it cannot go under a part.
+#[must_use]
+struct ForPost(NonNull<ShimMime>);
 
 /// Why a tree may not be taken.
 enum NotAttachable {
@@ -556,6 +563,29 @@ enum NotAttachable {
     Rewind,
 }
 
+/// Check `tree` may go under a part of the tree `root` heads.
+///
+/// # Safety
+///
+/// `tree` is a live tree, and `root` the live root of the part's tree.
+unsafe fn attachable_under(
+    tree: NonNull<ShimMime>,
+    root: NonNull<ShimMime>,
+) -> Result<ForPart, NotAttachable> {
+    // SAFETY: as the caller guarantees.
+    unsafe { attachable(tree, Some(root)) }.map(ForPart)
+}
+
+/// Check `tree` may be what a handle posts.
+///
+/// # Safety
+///
+/// `tree` is a live tree.
+unsafe fn attachable_to_post(tree: NonNull<ShimMime>) -> Result<ForPost, NotAttachable> {
+    // SAFETY: as the caller guarantees.
+    unsafe { attachable(tree, None) }.map(ForPost)
+}
+
 /// Check `tree` may be taken, under the tree `root` heads if a part takes
 /// it, in C's order: attached, its own root, rewound.
 ///
@@ -565,7 +595,7 @@ enum NotAttachable {
 unsafe fn attachable(
     tree: NonNull<ShimMime>,
     root: Option<NonNull<ShimMime>>,
-) -> Result<Attachable, NotAttachable> {
+) -> Result<NonNull<ShimMime>, NotAttachable> {
     // SAFETY: as the caller guarantees.
     let t = unsafe { &mut *tree.as_ptr() };
     if t.parent != Parent::None {
@@ -577,10 +607,10 @@ unsafe fn attachable(
     if !rewind_tree(t) {
         return Err(NotAttachable::Rewind);
     }
-    Ok(Attachable(tree))
+    Ok(tree)
 }
 
-impl Attachable {
+impl ForPart {
     /// Make it `p`'s subparts, `p` being the part at `at`, letting go of
     /// what `p` held.
     fn into_subparts(self, p: &mut ShimPart, at: NonNull<ShimPart>) {
@@ -590,7 +620,9 @@ impl Attachable {
         unsafe { (*self.0.as_ptr()).parent = Parent::Part(at) };
         p.content = PartContent::Subparts(self.0);
     }
+}
 
+impl ForPost {
     /// Make it what the handle at `easy` posts, letting go of what it
     /// posted.
     fn into_post(self, easy: NonNull<ShimEasy>, posted: &Posted) {
@@ -703,7 +735,7 @@ pub(crate) unsafe fn set_post(easy: NonNull<ShimEasy>, mime: *mut c_void) -> Res
     // (`Curl_mime_set_subparts`).
     let posted = shim.posted_or_make().map_err(|_| Refused::OutOfMemory)?;
     // SAFETY: as the caller guarantees.
-    let ready = unsafe { attachable(m, None) }.map_err(|e| match e {
+    let ready = unsafe { attachable_to_post(m) }.map_err(|e| match e {
         NotAttachable::Attached | NotAttachable::Itself => Refused::Attached,
         NotAttachable::Rewind => Refused::Rewind,
     })?;

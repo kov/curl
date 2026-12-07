@@ -196,7 +196,9 @@ fn a_corrupt_blob_is_only_ever_an_answer() {
 /// past its length field a bad argument, as is early data past 32 bits.
 #[test]
 fn what_does_not_fit_is_refused_as_c_refuses_it() {
-    let sized = |n: usize| TlsTicket::new(vec![b'x'; n], TLS13, None, 0, 1);
+    let made = |n: usize| TlsTicket::new(vec![b'x'; n], TLS13, None, 0, 1);
+    let kept = |s: TlsTicket| Kept::of(s).ok().unwrap();
+    let sized = |n: usize| kept(made(n));
     // The rest of the blob is 1+1+2 before and 3+9 after; a zero byte ends it.
     let most = PACKED_MAX - 1 - (4 + 3 + 9);
     assert_eq!(pack(&sized(most)).unwrap().len(), PACKED_MAX - 1);
@@ -205,9 +207,14 @@ fn what_does_not_fit_is_refused_as_c_refuses_it() {
         pack(&sized(0x1_0000)).unwrap_err(),
         ErrorKind::BadFunctionArgument
     );
-    let mut early = sized(1);
-    early.earlydata_max = u32::MAX as usize + 1;
-    assert_eq!(pack(&early).unwrap_err(), ErrorKind::BadFunctionArgument);
-    early.earlydata_max = u32::MAX as usize;
-    assert!(pack(&early).is_ok());
+    let early = |max: usize| {
+        let mut s = made(1);
+        s.earlydata_max = max;
+        kept(s)
+    };
+    assert_eq!(
+        pack(&early(u32::MAX as usize + 1)).unwrap_err(),
+        ErrorKind::BadFunctionArgument
+    );
+    assert!(pack(&early(u32::MAX as usize)).is_ok());
 }

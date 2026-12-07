@@ -168,6 +168,49 @@ impl TlsTicket {
     }
 }
 
+/// A session a cache may keep: one with its library's form. Only
+/// [`Kept::of`] makes one, so a peer's sessions, and what is packed from
+/// them, never lack a ticket.
+#[derive(Debug)]
+pub(crate) struct Kept(TlsTicket);
+
+impl Kept {
+    /// `s`, if it has its library's form; given back if not.
+    pub(crate) fn of(s: TlsTicket) -> Result<Kept, TlsTicket> {
+        if s.ticket.is_some() {
+            Ok(Kept(s))
+        } else {
+            Err(s)
+        }
+    }
+
+    /// The library's form of it.
+    pub(crate) fn ticket_bytes(&self) -> &[u8] {
+        match &self.0.ticket {
+            Some(t) => &t.0,
+            None => unreachable!("only `of` makes one, with a ticket"),
+        }
+    }
+
+    /// Good until `expiry` from now on.
+    fn set_expiry(&mut self, expiry: Expiry) {
+        self.0.expiry = expiry;
+    }
+
+    /// The session, to resume.
+    pub(crate) fn into_session(self) -> TlsTicket {
+        self.0
+    }
+}
+
+impl std::ops::Deref for Kept {
+    type Target = TlsTicket;
+
+    fn deref(&self) -> &TlsTicket {
+        &self.0
+    }
+}
+
 /// A session in its TLS library's form, which is never empty: a library
 /// that gives none gives no session (`Curl_ssl_session_create`), and a
 /// packed session without one is not read.
@@ -491,7 +534,7 @@ struct CachePeer {
     cert: PeerCert,
     password: Option<Vec<u8>>,
     /// Oldest first; two at most, so taken from the front in place.
-    sessions: Vec<TlsTicket>,
+    sessions: Vec<Kept>,
     /// What the TLS library keeps for the peer in place of sessions, of
     /// its own type (`sobj`): Schannel's credential, which resumes the
     /// sessions the system keeps for it. Dropped with the slot.
@@ -546,7 +589,7 @@ impl CachePeer {
     /// Add `s` (`cf_scache_peer_add_session`): a session not of TLS 1.3
     /// replaces all others; one of TLS 1.3 goes after those still good,
     /// the oldest dropped past `most`.
-    fn add(&mut self, s: TlsTicket, now: i64, most: usize) -> Result<(), OutOfMemory> {
+    fn add(&mut self, s: Kept, now: i64, most: usize) -> Result<(), OutOfMemory> {
         if s.version != TLS1_3 {
             self.sessions.clear();
         } else {
@@ -754,15 +797,15 @@ impl SessionCache {
     pub(crate) fn put(
         &mut self,
         peer: &SessionPeer,
-        mut s: TlsTicket,
+        s: TlsTicket,
         now: i64,
         trace: &mut dyn FnMut(fmt::Arguments<'_>),
     ) -> Result<(), OutOfMemory> {
         // One without the library's form is no session, as C's
         // `Curl_ssl_session_create` refuses it.
-        if self.slots == 0 || s.ticket.is_none() {
+        let (true, Ok(mut s)) = (self.slots != 0, Kept::of(s)) else {
             return Ok(());
-        }
+        };
         let until = match s.expiry {
             Expiry::Unknown => now + DEFAULT_LIFETIME,
             Expiry::At(t) => t.get(),
@@ -772,7 +815,7 @@ impl SessionCache {
         } else {
             MOST_12
         };
-        s.expiry = Expiry::from_unix(until.min(now + most));
+        s.set_expiry(Expiry::from_unix(until.min(now + most)));
         if s.expired(now) {
             trace(format_args!("add, session already expired"));
             return Ok(());
@@ -817,7 +860,7 @@ impl SessionCache {
     pub(crate) fn import(
         &mut self,
         who: SessionFor<'_>,
-        s: TlsTicket,
+        s: Kept,
         now: i64,
         trace: &mut dyn FnMut(fmt::Arguments<'_>),
     ) -> Result<(), ErrorKind> {
@@ -919,7 +962,7 @@ impl SessionCache {
                     s.earlydata_max,
                     yes_no(!s.quic_params.is_empty()),
                 ));
-                Some(s)
+                Some(s.into_session())
             }
             None => {
                 trace(format_args!("no cached session for {}", Shown(key)));

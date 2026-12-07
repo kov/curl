@@ -10,7 +10,7 @@
 
 use curl_alloc::{OutOfMemory, TryVec as _};
 
-use super::{Expiry, Ticket, TicketAlpn, TlsTicket, copy};
+use super::{Expiry, Kept, Ticket, TicketAlpn, TlsTicket, copy};
 use crate::error::ErrorKind;
 use crate::tls::Chosen;
 
@@ -30,10 +30,8 @@ const PACKED_MAX: usize = 16 * 1024;
 /// `s` packed (`Curl_ssl_session_pack`). A field longer than its length says or
 /// early data past 32 bits is a bad argument, and more than a packed
 /// session may take is too large.
-pub(super) fn pack(s: &TlsTicket) -> Result<Vec<u8>, ErrorKind> {
-    let ticket = s
-        .ticket()
-        .expect("a cache keeps only sessions with a ticket");
+pub(super) fn pack(s: &Kept) -> Result<Vec<u8>, ErrorKind> {
+    let ticket = s.ticket_bytes();
     let mut out = Packer(Vec::new());
     out.add(&[VERSION, TICKET])?;
     out.data16(ticket)?;
@@ -81,7 +79,7 @@ impl Packer {
 /// The session `blob` holds (`Curl_ssl_session_unpack`). A blob not of this
 /// version, cut short, with a tag unknown, a date past what 63 bits hold,
 /// or no ticket or an empty one cannot be read.
-pub(crate) fn unpack(blob: &[u8]) -> Result<TlsTicket, ErrorKind> {
+pub(crate) fn unpack(blob: &[u8]) -> Result<Kept, ErrorKind> {
     let mut r = Reader(blob);
     if r.array::<1>()? != [VERSION] {
         return Err(ErrorKind::ReadError);
@@ -114,10 +112,7 @@ pub(crate) fn unpack(blob: &[u8]) -> Result<TlsTicket, ErrorKind> {
             _ => return Err(ErrorKind::ReadError),
         }
     }
-    if s.ticket.is_none() {
-        return Err(ErrorKind::ReadError);
-    }
-    Ok(s)
+    Kept::of(s).map_err(|_| ErrorKind::ReadError)
 }
 
 /// The protocol a blob names: as C's string, up to any zero byte in it.

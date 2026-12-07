@@ -622,6 +622,11 @@ fn imported(version: u16, valid_until: i64) -> TlsTicket {
     TlsTicket::new(b"ticket".to_vec(), version, None, 0, valid_until)
 }
 
+/// `s`, which has a ticket, as a cache keeps it.
+fn kept(s: TlsTicket) -> Kept {
+    Kept::of(s).ok().unwrap()
+}
+
 fn say_nothing() -> impl FnMut(fmt::Arguments<'_>) {
     |_| {}
 }
@@ -629,7 +634,7 @@ fn say_nothing() -> impl FnMut(fmt::Arguments<'_>) {
 /// A peer of `key` with default settings, as the cache looks one up.
 fn import_by_key(cache: &mut SessionCache, key: &[u8], s: TlsTicket) {
     cache
-        .import(SessionFor::Key(key), s, NOW, &mut say_nothing())
+        .import(SessionFor::Key(key), kept(s), NOW, &mut say_nothing())
         .unwrap();
 }
 
@@ -706,7 +711,7 @@ fn another_key_finds_nothing_of_an_imported_peer() {
 fn an_imported_peer_is_not_a_free_slot() {
     let mut cache = SessionCache::new(5);
     let both = [3; 64];
-    let s = imported(TLS1_3, 0);
+    let s = kept(imported(TLS1_3, 0));
     cache
         .import(SessionFor::SaltedHmac(&both), s, NOW, &mut say_nothing())
         .unwrap();
@@ -722,13 +727,13 @@ fn an_imported_peer_is_not_a_free_slot() {
 fn a_salted_hmac_is_64_bytes() {
     let mut cache = SessionCache::new(5);
     for bad in [&[0u8; 63][..], &[0; 65], &[]] {
-        let s = imported(TLS1_3, 0);
+        let s = kept(imported(TLS1_3, 0));
         let got = cache.import(SessionFor::SaltedHmac(bad), s, NOW, &mut say_nothing());
         assert_eq!(got, Err(ErrorKind::BadFunctionArgument), "{}", bad.len());
     }
     assert!(cache.peers.is_empty());
     for _ in 0..2 {
-        let s = imported(TLS1_3, 0);
+        let s = kept(imported(TLS1_3, 0));
         cache
             .import(SessionFor::SaltedHmac(&[1; 64]), s, NOW, &mut say_nothing())
             .unwrap();
@@ -744,7 +749,7 @@ fn a_salted_hmac_of_a_known_key_joins_its_peer() {
     let mut cache = SessionCache::new(5);
     import_by_key(&mut cache, b"known:G", imported(TLS1_3, 0));
     let first = SaltedHmac::of_key([1; 32], b"known:G");
-    let s = imported(TLS1_3, 0);
+    let s = kept(imported(TLS1_3, 0));
     cache
         .import(
             SessionFor::SaltedHmac(&first.bytes()),
@@ -756,7 +761,7 @@ fn a_salted_hmac_of_a_known_key_joins_its_peer() {
     assert_eq!(cache.peers.len(), 1, "one peer");
     assert_eq!(cache.peers[0].hmac, Some(first), "the salt taken");
     let second = SaltedHmac::of_key([2; 32], b"known:G");
-    let s = imported(TLS1_3, 0);
+    let s = kept(imported(TLS1_3, 0));
     cache
         .import(
             SessionFor::SaltedHmac(&second.bytes()),
@@ -811,7 +816,7 @@ fn an_import_keeps_what_a_peer_keeps() {
 fn a_cache_of_no_slot_keeps_nothing() {
     let mut cache = SessionCache::new(0);
     import_by_key(&mut cache, b"k:G", imported(TLS1_3, 0));
-    let s = imported(TLS1_3, 0);
+    let s = kept(imported(TLS1_3, 0));
     cache
         .import(SessionFor::SaltedHmac(&[0; 64]), s, NOW, &mut say_nothing())
         .unwrap();
@@ -883,7 +888,7 @@ fn what_is_confidential_or_local_stays() {
         0,
         "`:G` alone is no key"
     );
-    let s = imported(TLS1_3, 0);
+    let s = kept(imported(TLS1_3, 0));
     cache
         .import(SessionFor::SaltedHmac(&[1; 64]), s, NOW, &mut say_nothing())
         .unwrap();

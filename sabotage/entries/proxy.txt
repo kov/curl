@@ -1126,9 +1126,11 @@ witness: curl-core conn::h2proxy::tests::a_tunnel_holding_the_origin_s_data_has_
 file: crates/curl-core/src/conn/proxy.rs
 witness: curl-core conn::proxy::tests::unit1614_ranges_hold_addresses
 --- old
-        Some(0) => true,
+        Prefix::Nothing => true,
+        Prefix::Leading(bits) => (ip ^ net) & (u32::MAX << (32 - bits)) == 0,
 --- new
-        Some(0) => ip == net,
+        Prefix::Nothing => ip == net,
+        Prefix::Leading(bits) => (ip ^ net) & (u32::MAX << (32 - bits)) == 0,
 
 === an idle HTTP/3 tunnel holding the origin's data has no input pending
 file: crates/curl-core/src/conn/h3proxy.rs
@@ -1170,3 +1172,19 @@ witness: curl-core conn::capsule::tests::a_part_is_not_pending_and_the_end_under
             Next::More if self.ended && self.rx.filled().is_empty() => Ok(Recv::Eof),
 --- new
             Next::More if false => Ok(Recv::Eof),
+
+=== a prefix of a family's whole length is taken for its leading bits
+file: crates/curl-core/src/conn/proxy.rs
+witness: curl-core conn::proxy::tests::a_prefix_length_is_read_for_its_family
+--- old
+            Some(b) if b < len => Some(Prefix::Leading(b)),
+--- new
+            Some(b) if b <= len => Some(Prefix::Leading(b)),
+
+=== a prefix longer than its family's is taken as the whole address
+file: crates/curl-core/src/conn/proxy.rs
+witness: curl-core conn::proxy::tests::unit1614_ranges_hold_addresses
+--- old
+            Some(_) => None,
+--- new
+            Some(_) => Some(Prefix::Whole),

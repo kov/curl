@@ -93,10 +93,38 @@ fn match_ip(v6: bool, token: &[u8], name: &[u8]) -> bool {
         },
         None => (token, None),
     };
+    let Some(prefix) = Prefix::read(bits, if v6 { 128 } else { 32 }) else {
+        return false;
+    };
     if v6 {
-        cidr6(name, net, bits)
+        cidr6(name, net, prefix)
     } else {
-        cidr4(name, net, bits)
+        cidr4(name, net, prefix)
+    }
+}
+
+/// How much of a network's address an entry compares, from the prefix
+/// length it gives, if any, for a family of `len` bits.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Prefix {
+    /// All of it: no length, or the family's whole length.
+    Whole,
+    /// None of it: `/0`, which holds every address.
+    Nothing,
+    /// The leading bits, more than none and fewer than all.
+    Leading(u32),
+}
+
+impl Prefix {
+    /// None for a length longer than the family's, which holds nothing.
+    fn read(bits: Option<u32>, len: u32) -> Option<Prefix> {
+        match bits {
+            None => Some(Prefix::Whole),
+            Some(0) => Some(Prefix::Nothing),
+            Some(b) if b < len => Some(Prefix::Leading(b)),
+            Some(b) if b == len => Some(Prefix::Whole),
+            Some(_) => None,
+        }
     }
 }
 
@@ -116,42 +144,35 @@ fn number(s: &[u8], max: u32) -> Option<u32> {
     Some(n)
 }
 
-/// Whether the IPv4 address `ip` is in `net`, of `bits` leading bits, all
-/// of them if none (`cidr4_match`).
-fn cidr4(ip: &[u8], net: &[u8], bits: Option<u32>) -> bool {
-    if bits.is_some_and(|b| b > 32) {
-        return false;
-    }
+/// Whether the IPv4 address `ip` is in `net`, as much of it as `prefix`
+/// says (`cidr4_match`); both must be addresses, whatever it says.
+fn cidr4(ip: &[u8], net: &[u8], prefix: Prefix) -> bool {
     let (Some(ip), Some(net)) = (pton4(ip), pton4(net)) else {
         return false;
     };
     let (ip, net) = (u32::from_be_bytes(ip), u32::from_be_bytes(net));
-    match bits {
-        Some(bits @ 1..=31) => {
-            let mask = u32::MAX << (32 - bits);
-            (ip ^ net) & mask == 0
-        }
-        // A /0 holds every address, whatever the network says.
-        Some(0) => true,
-        _ => ip == net,
+    match prefix {
+        Prefix::Whole => ip == net,
+        Prefix::Nothing => true,
+        Prefix::Leading(bits) => (ip ^ net) & (u32::MAX << (32 - bits)) == 0,
     }
 }
 
-/// Whether the IPv6 address `ip` is in `net`, of `bits` leading bits, all
-/// of them if none (`cidr6_match`).
-fn cidr6(ip: &[u8], net: &[u8], bits: Option<u32>) -> bool {
-    let bits = bits.unwrap_or(128);
-    let (bytes, rest) = ((bits / 8) as usize, bits & 7);
-    if bytes > 16 || (bytes == 16 && rest != 0) {
-        return false;
-    }
+/// Whether the IPv6 address `ip` is in `net`, as much of it as `prefix`
+/// says (`cidr6_match`); both must be addresses, whatever it says.
+fn cidr6(ip: &[u8], net: &[u8], prefix: Prefix) -> bool {
     let (Some(ip), Some(net)) = (pton6(ip), pton6(net)) else {
         return false;
     };
-    if ip[..bytes] != net[..bytes] {
-        return false;
+    match prefix {
+        Prefix::Whole => ip == net,
+        Prefix::Nothing => true,
+        Prefix::Leading(bits) => {
+            let (bytes, rest) = ((bits / 8) as usize, bits % 8);
+            ip[..bytes] == net[..bytes]
+                && (rest == 0 || (ip[bytes] ^ net[bytes]) & (0xff << (8 - rest)) == 0)
+        }
     }
-    rest == 0 || (ip[bytes] ^ net[bytes]) & (0xff << (8 - rest)) == 0
 }
 
 /// What reads an environment variable: its value, if set.

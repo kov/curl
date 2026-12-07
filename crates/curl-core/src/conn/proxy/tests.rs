@@ -32,14 +32,14 @@ fn unit1614_ranges_hold_addresses() {
     assert_eq!(list4.len(), 44);
     for row in &list4 {
         let (ip, net, want) = (row[0].str(), row[1].str(), truth(&row[3]));
-        let got = cidr4(ip, net, bits(&row[2]));
+        let got = Prefix::read(bits(&row[2]), 32).is_some_and(|p| cidr4(ip, net, p));
         assert_eq!(got, want, "{row:?}");
     }
     let list6 = unit1614_rows("list6[] =");
     assert_eq!(list6.len(), 139);
     for row in &list6 {
         let (ip, net, want) = (row[0].str(), row[1].str(), truth(&row[3]));
-        let got = cidr6(ip, net, bits(&row[2]));
+        let got = Prefix::read(bits(&row[2]), 128).is_some_and(|p| cidr6(ip, net, p));
         assert_eq!(got, want, "{row:?}");
     }
 }
@@ -55,8 +55,27 @@ fn an_ipv6_prefix_ends_inside_a_byte() {
         ("2001:db8::400:0:0:1", "2001:db8::", 70, false),
         ("2001:db8::200:0:0:1", "2001:db8::", 71, false),
     ] {
-        let got = cidr6(ip.as_bytes(), net.as_bytes(), Some(b));
+        let got = cidr6(ip.as_bytes(), net.as_bytes(), Prefix::Leading(b));
         assert_eq!(got, want, "{ip} in {net}/{b}");
+    }
+}
+
+/// A prefix length is all of a family's address, none of it, the
+/// leading bits, or too long to hold anything.
+#[test]
+fn a_prefix_length_is_read_for_its_family() {
+    for (bits, len, read) in [
+        (None, 32, Some(Prefix::Whole)),
+        (Some(32), 32, Some(Prefix::Whole)),
+        (Some(0), 32, Some(Prefix::Nothing)),
+        (Some(1), 32, Some(Prefix::Leading(1))),
+        (Some(31), 32, Some(Prefix::Leading(31))),
+        (Some(33), 32, None),
+        (Some(128), 128, Some(Prefix::Whole)),
+        (Some(127), 128, Some(Prefix::Leading(127))),
+        (Some(129), 128, None),
+    ] {
+        assert_eq!(Prefix::read(bits, len), read, "{bits:?} of {len}");
     }
 }
 

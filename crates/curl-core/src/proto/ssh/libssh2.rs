@@ -295,6 +295,22 @@ impl From<ErrorKind> for Halt {
 /// How a state's work went.
 type Ran = Result<(), Halt>;
 
+/// How the file or directory open closed (`libssh2_sftp_close_handle`),
+/// a failure said already. One that failed fails the transfer, or is let
+/// go of by name where nothing more can fail.
+#[must_use = "a close that failed fails the transfer, or is let go of by name"]
+#[derive(Clone, Copy, Debug)]
+enum Closed {
+    Done,
+    Failed(Code),
+}
+
+impl Closed {
+    /// A broken transfer's close: whatever it came to, it was said, and
+    /// the transfer has failed already.
+    fn let_go(self) {}
+}
+
 /// The most directory entries a listing's step reads before it gives the
 /// others their turn (`SFTP_READDIR_MAX_ENTRIES`).
 const SFTP_READDIR_MAX_ENTRIES: u32 = 1000;
@@ -561,7 +577,7 @@ impl Ssh2Conn {
     /// the SFTP session.
     fn sftp_shutdown(&mut self, says: &mut dyn Says) -> Ran {
         // A broken transfer's close failing is said, and goes on.
-        self.close_handle(says)?;
+        self.close_handle(says)?.let_go();
         let s = self.session();
         if s.has_sftp() {
             match s.sftp_shutdown(Let::Wait) {
@@ -575,9 +591,8 @@ impl Ssh2Conn {
         Ok(())
     }
 
-    /// The file or directory open closed, a failure said: the code it
-    /// failed with, if it did.
-    fn close_handle(&mut self, says: &mut dyn Says) -> Result<Option<Code>, Halt> {
+    /// The file or directory open closed, a failure said.
+    fn close_handle(&mut self, says: &mut dyn Says) -> Result<Closed, Halt> {
         let s = self.session();
         if s.has_handle() {
             match s.sftp_close(Let::Wait) {
@@ -590,12 +605,12 @@ impl Ssh2Conn {
                         b" ",
                         &text,
                     ]);
-                    return Ok(Some(rc));
+                    return Ok(Closed::Failed(rc));
                 }
                 Ok(()) => {}
             }
         }
-        Ok(None)
+        Ok(Closed::Done)
     }
 
     /// `SSH_SESSION_DISCONNECT`: a channel still open freed first, then
@@ -1321,12 +1336,12 @@ impl Request {
                 ran
             }
             State::SftpClose => {
-                let failed = sc.close_handle(cx)?;
+                let closed = sc.close_handle(cx)?;
                 self.path = None;
                 cx.ssh(format_args!("SFTP DONE done"));
                 // A close that fails fails the transfer, and nothing
                 // after it runs (`ssh_state_sftp_close`).
-                if let Some(rc) = failed {
+                if let Closed::Failed(rc) = closed {
                     sc.next = None;
                     sc.to(cx, State::Stop);
                     return session_failure(rc);

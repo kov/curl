@@ -237,32 +237,19 @@ impl ReadLimit {
         })
     }
 
-    /// Before a read of `file`: past the time allowed, the read pauses
-    /// (`Some`), and the transfer's own limit ends it as timed out, rather
-    /// than end the input and send what came so far as all of it, as C's
-    /// read callback does (DIVERGENCE.md); before it, wait for the rest of
-    /// it for something to read, except on Windows, which cannot wait for
-    /// a file. A file that blocks is then read as it is.
-    pub(super) fn wait(self, file: &Lock<File>) -> Option<Read> {
+    /// Before a read of `file`: past the time allowed, there is nothing
+    /// more to send (false); before it, wait for the rest of it for
+    /// something to read, except on Windows, which cannot wait for a file.
+    /// A file that blocks is then read as it is.
+    pub(super) fn wait(self, file: &Lock<File>) -> bool {
         let Some(left) = self.timeout.checked_sub(self.start.elapsed()) else {
-            return Some(Read::Pause);
+            return false;
         };
         #[cfg(unix)]
         wait_readable(&file.lock().expect("no panic holds it"), left);
         #[cfg(windows)]
         let _ = (file, left);
-        None
-    }
-
-    /// One whose time has run out, for tests.
-    #[cfg(test)]
-    pub(super) fn spent() -> ReadLimit {
-        ReadLimit {
-            start: Instant::now()
-                .checked_sub(Duration::from_secs(1))
-                .expect("a second since the clock's start"),
-            timeout: Duration::ZERO,
-        }
+        true
     }
 }
 
@@ -275,8 +262,10 @@ struct Reader {
 
 impl ReadHandler for Reader {
     fn read(&self, _: &mut TransferCx<'_>, buf: &mut [u8]) -> Read {
-        if let Some(read) = self.limit.and_then(|limit| limit.wait(&self.stdin.0.file)) {
-            return read;
+        if let Some(limit) = self.limit
+            && !limit.wait(&self.stdin.0.file)
+        {
+            return Read::Eof;
         }
         let state = &self.stdin.0;
         let read = loop {
@@ -458,23 +447,5 @@ mod relay {
             assert_eq!(got, data);
             std::fs::remove_file(&path).unwrap();
         }
-    }
-}
-
-#[cfg(test)]
-mod limit_tests {
-    use super::*;
-
-    /// Past `--max-time` a read of the input pauses, and never ends it;
-    /// before it, the read goes on.
-    #[test]
-    fn a_read_past_the_limit_pauses() {
-        let path = std::env::temp_dir().join(format!("curl-limit-{}", std::process::id()));
-        std::fs::write(&path, b"x").unwrap();
-        let file = Lock::new(File::open(&path).unwrap());
-        assert!(matches!(ReadLimit::spent().wait(&file), Some(Read::Pause)));
-        let open = ReadLimit::starting_now(Some(Duration::from_secs(60))).unwrap();
-        assert!(open.wait(&file).is_none());
-        std::fs::remove_file(&path).unwrap();
     }
 }

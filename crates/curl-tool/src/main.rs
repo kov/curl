@@ -1,6 +1,7 @@
 //! The curl command-line tool.
 
-#![forbid(unsafe_code)]
+// One statement in `main` is unsafe, allowed where it stands.
+#![deny(unsafe_code)]
 // Tests may allocate infallibly; the non-test build is still checked.
 #![cfg_attr(test, allow(clippy::disallowed_methods, clippy::disallowed_macros))]
 
@@ -111,7 +112,14 @@ fn main() -> ExitCode {
         linked.open_key_log();
     }
     // C takes the environment's locale but for numbers (`operate`).
-    curl_os::locale::from_environment_but_numbers();
+    // SAFETY: no other thread runs yet: the TLS libraries' initialisation,
+    // Winsock's and the key log's opening above start none, and the
+    // transfers' threads (the parallel drive, the threaded resolver) start
+    // in `operate`, after.
+    #[allow(unsafe_code)]
+    unsafe {
+        curl_os::locale::from_environment_but_numbers();
+    }
     let curlrc = if config::reads_curlrc(&argv) {
         let found = config::find_curlrc(
             |var| curl_os::env::var(var.as_bytes()),

@@ -179,6 +179,8 @@ Allowed to use unsafe, each opting in with `#![allow(unsafe_code)]`:
 - `crates/curl-os/src/time.rs`: the monotonic clock on Windows, the local time of day, and
   formatting it in the process's locale (`strftime`).
 - `crates/curl-os/src/locale.rs`: the process's locale, from the environment (`setlocale`).
+- `crates/curl-tool/src/main.rs`: one statement, the call taking the process's locale from the
+  environment before any thread starts.
 - `crates/curl-os/src/users.rs`: the user database.
 - `crates/curl-os/src/xattr.rs`: setting an open file's extended attributes (`fsetxattr`, macOS's
   with its position and options); on Windows writing a file's alternate data stream.

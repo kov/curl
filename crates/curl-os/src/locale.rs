@@ -8,13 +8,17 @@
 /// locale's, as C's tool sets it (`operate`): an operating-system error's
 /// text comes in the environment's language and a time with its names,
 /// while a number is read and written with a `.` whatever the language.
-/// The C library starts in the C locale. Call it before any thread
-/// starts: the locale is the process's.
-pub fn from_environment_but_numbers() {
-    // SAFETY: the empty string is a C string; the caller makes sure no
-    // other thread runs, as `setlocale` is not thread-safe. A locale the
-    // environment names that does not exist leaves the C locale, as it
-    // leaves C's.
+/// The C library starts in the C locale. A locale the environment names
+/// that does not exist leaves the C locale, as it leaves C's.
+///
+/// # Safety
+///
+/// No other thread runs: the locale is the process's, and `setlocale`
+/// races with every other thread's reading of it (an error's text, a
+/// time's names, a conversion of text).
+pub unsafe fn from_environment_but_numbers() {
+    // SAFETY: the empty string is a C string; no other thread runs, as
+    // the caller guarantees.
     unsafe { libc::setlocale(libc::LC_ALL, c"".as_ptr()) };
     // SAFETY: as above.
     unsafe { libc::setlocale(libc::LC_NUMERIC, c"C".as_ptr()) };
@@ -66,7 +70,9 @@ mod tests {
             return;
         }
         assert_eq!(current(libc::LC_CTYPE), "C");
-        from_environment_but_numbers();
+        // SAFETY: the child process runs this one test; the harness's
+        // main thread waits for it meanwhile, reading no locale.
+        unsafe { from_environment_but_numbers() };
         #[cfg(unix)]
         for category in [
             libc::LC_CTYPE,

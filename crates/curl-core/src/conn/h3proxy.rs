@@ -732,12 +732,14 @@ impl Part<Below<'_>> for H3Proxy {
     }
 
     /// Alive while the connection may be used, its socket is, and what
-    /// waits on it reads (`Curl_cf_ngtcp2_cmn_conn_is_alive`).
+    /// waits on it reads (`Curl_cf_ngtcp2_cmn_conn_is_alive`); input is
+    /// pending exactly when the tunnel holds data, which a connection to
+    /// be reused must not have, as the HTTP/2 tunnel's is.
     fn is_alive(&mut self, cx: &mut dyn LayerCx, mut below: Below<'_>) -> Alive {
         if !self.quic.usable() {
             return Alive::Dead;
         }
-        match below.reborrow().alive(cx) {
+        let alive = match below.reborrow().alive(cx) {
             Alive::Alive {
                 input_pending: true,
             } => {
@@ -751,6 +753,12 @@ impl Part<Below<'_>> for H3Proxy {
                 }
             }
             alive => alive,
+        };
+        match alive {
+            Alive::Alive { .. } => Alive::Alive {
+                input_pending: !self.tunnel.held().is_empty(),
+            },
+            other => other,
         }
     }
 

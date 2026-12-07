@@ -639,6 +639,31 @@ fn a_tunnel_is_alive_while_its_connection_is_usable() {
     );
 }
 
+/// An idle tunnel holding data the origin sent has input pending, which
+/// a connection about to be reused must not have, whether or not the
+/// layers below have any, as the HTTP/2 tunnel's (`proxy_h2_connisalive`).
+#[test]
+fn a_tunnel_holding_the_origin_s_data_has_input_pending() {
+    let script = Script::new();
+    let (mut p, _clock) = proxy(&script);
+    let socket = Scripted::default();
+    let mut notes = Notes::default();
+    for held in [false, true] {
+        p.tunnel.recv = crate::conn::buf::HeldBytes::default();
+        if held {
+            p.tunnel.recv.push(b"HTTP/1.1 200 OK\r\n\r\n").unwrap();
+        }
+        let mut layers: [Box<dyn Layer>; 1] = [Box::new(Under { pending: false })];
+        assert_eq!(
+            p.is_alive(&mut notes, Below::new(&mut layers, &socket)),
+            Alive::Alive {
+                input_pending: held
+            },
+            "held {held}"
+        );
+    }
+}
+
 /// A layer that counts the times it is asked to keep its connection up.
 #[derive(Debug, Default)]
 struct Kept(Arc<std::sync::atomic::AtomicUsize>);

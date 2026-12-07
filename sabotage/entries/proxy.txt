@@ -1129,3 +1129,12 @@ witness: curl-core conn::proxy::tests::unit1614_ranges_hold_addresses
         Some(0) => true,
 --- new
         Some(0) => ip == net,
+
+=== an idle HTTP/3 tunnel holding the origin's data has no input pending
+file: crates/curl-core/src/conn/h3proxy.rs
+witness: curl-core conn::h3proxy::tests::a_tunnel_holding_the_origin_s_data_has_input_pending
+features: test-util
+--- old
+                input_pending: !self.tunnel.held().is_empty(),
+--- new
+                input_pending: false,

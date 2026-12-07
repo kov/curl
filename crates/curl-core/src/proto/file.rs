@@ -89,8 +89,30 @@ enum Doing {
     /// closed after it.
     Ending {
         check: bool,
-        written: Option<std::fs::File>,
+        written: Option<Written>,
     },
+}
+
+/// The file an upload wrote to: its writes count as done only once it is
+/// closed, a close that fails failing the upload (`file_upload`). Only
+/// `finish` ends it as done.
+#[derive(Debug)]
+pub(crate) struct Written(std::fs::File);
+
+impl Written {
+    /// Close it: the upload is done, or failed with a write error.
+    fn finish<H: Host>(self, cx: &StepCx<'_, H>) -> Result<(), ErrorKind> {
+        let closed = fs::close(self.0);
+        #[cfg(test)]
+        let closed = if cx.easy().options().file_faults.close_fails {
+            Err(std::io::Error::other("injected"))
+        } else {
+            closed
+        };
+        #[cfg(not(test))]
+        let _ = cx;
+        closed.map_err(|_| ErrorKind::WriteError)
+    }
 }
 
 /// `file:` opens its file before a connection is leased (`file_connect`,
@@ -196,20 +218,12 @@ impl Request {
                     progress::check(cx, false)?;
                 }
                 progress::update(cx, false)?;
-                let closed = written.map(fs::close);
-                #[cfg(test)]
-                let closed = match closed {
-                    Some(_) if cx.easy().options().file_faults.close_fails => {
-                        Some(Err(std::io::Error::other("injected")))
-                    }
-                    closed => closed,
-                };
                 // A close that fails fails the upload, unless it failed
                 // before (`file_upload`).
-                match closed {
-                    Some(Err(_)) => Err(ErrorKind::WriteError),
-                    _ => Ok(DoStep::Did),
+                if let Some(written) = written {
+                    written.finish(cx)?;
                 }
+                Ok(DoStep::Did)
             }
         }
     }
@@ -539,7 +553,7 @@ impl Request {
         if got.n == 0 {
             self.doing = Doing::Ending {
                 check: false,
-                written: self.file.take(),
+                written: self.file.take().map(Written),
             };
             return Ok(DoStep::Piece);
         }
@@ -553,7 +567,7 @@ impl Request {
         self.doing = if got.eos {
             Doing::Ending {
                 check: true,
-                written: self.file.take(),
+                written: self.file.take().map(Written),
             }
         } else {
             Doing::Writing { upload, skip }

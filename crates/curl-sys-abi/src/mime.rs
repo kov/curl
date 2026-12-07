@@ -517,13 +517,6 @@ pub unsafe extern "C" fn curl_mime_subparts(
         clear_content(p);
         return CURLE_OK;
     };
-    // The new tree is checked before the part's content is let go of: a
-    // tree nested in the subparts the part holds is freed with them.
-    // SAFETY: as the caller guarantees.
-    let tree = unsafe { &mut *sub.as_ptr() };
-    if tree.parent != Parent::None {
-        return CURLE_BAD_FUNCTION_ARGUMENT;
-    }
     // Not under itself: its root is the topmost tree above the part.
     let mut root = p.mime;
     // SAFETY: a part's tree and the parts trees are attached to outlive
@@ -532,19 +525,82 @@ pub unsafe extern "C" fn curl_mime_subparts(
         // SAFETY: as above.
         root = unsafe { up.as_ref() }.mime;
     }
-    if root == sub {
-        return CURLE_BAD_FUNCTION_ARGUMENT;
-    }
-    if !rewind_tree(tree) {
-        return CURLE_SEND_FAIL_REWIND;
-    }
-    clear_content(p);
+    // SAFETY: as the caller guarantees.
+    let ready = match unsafe { attachable(sub, Some(root)) } {
+        Ok(ready) => ready,
+        Err(NotAttachable::Attached | NotAttachable::Itself) => return CURLE_BAD_FUNCTION_ARGUMENT,
+        Err(NotAttachable::Rewind) => return CURLE_SEND_FAIL_REWIND,
+    };
     // The part itself, not a pointer made from `p`: the write through `p`
-    // below would invalidate one.
+    // would invalidate one.
     let at = NonNull::new(part.cast::<ShimPart>()).expect("a part was found at it");
-    tree.parent = Parent::Part(at);
-    p.content = PartContent::Subparts(sub);
+    ready.into_subparts(p, at);
     CURLE_OK
+}
+
+/// A tree checked to be one a part or a handle may take
+/// (`Curl_mime_set_subparts`'s checks): attached to nothing, not the root
+/// of the part it goes under, and rewound. Only [`attachable`] makes one,
+/// and only what takes it lets go of what was there before, so nothing
+/// is let go of for a tree that is then refused.
+#[must_use]
+struct Attachable(NonNull<ShimMime>);
+
+/// Why a tree may not be taken.
+enum NotAttachable {
+    /// It is attached elsewhere already.
+    Attached,
+    /// It is the root of the part it would go under.
+    Itself,
+    /// A part read before could not be rewound.
+    Rewind,
+}
+
+/// Check `tree` may be taken, under the tree `root` heads if a part takes
+/// it, in C's order: attached, its own root, rewound.
+///
+/// # Safety
+///
+/// `tree` is a live tree, and `root` the live root of the part's tree.
+unsafe fn attachable(
+    tree: NonNull<ShimMime>,
+    root: Option<NonNull<ShimMime>>,
+) -> Result<Attachable, NotAttachable> {
+    // SAFETY: as the caller guarantees.
+    let t = unsafe { &mut *tree.as_ptr() };
+    if t.parent != Parent::None {
+        return Err(NotAttachable::Attached);
+    }
+    if root == Some(tree) {
+        return Err(NotAttachable::Itself);
+    }
+    if !rewind_tree(t) {
+        return Err(NotAttachable::Rewind);
+    }
+    Ok(Attachable(tree))
+}
+
+impl Attachable {
+    /// Make it `p`'s subparts, `p` being the part at `at`, letting go of
+    /// what `p` held.
+    fn into_subparts(self, p: &mut ShimPart, at: NonNull<ShimPart>) {
+        clear_content(p);
+        // SAFETY: checked live by `attachable`, and attached to nothing
+        // until now.
+        unsafe { (*self.0.as_ptr()).parent = Parent::Part(at) };
+        p.content = PartContent::Subparts(self.0);
+    }
+
+    /// Make it what the handle at `easy` posts, letting go of what it
+    /// posted.
+    fn into_post(self, easy: NonNull<ShimEasy>, posted: &Posted) {
+        // SAFETY: the handle is live while its options are set.
+        detach(unsafe { easy.as_ref() });
+        // SAFETY: checked live by `attachable`, and attached to nothing
+        // until now.
+        unsafe { (*self.0.as_ptr()).parent = Parent::Easy(easy) };
+        posted.mime.set(Some(self.0));
+    }
 }
 const _: ffi::proto::curl_mime_subparts = curl_mime_subparts;
 
@@ -643,20 +699,15 @@ pub(crate) unsafe fn set_post(easy: NonNull<ShimEasy>, mime: *mut c_void) -> Res
         detach(shim);
         return Ok(());
     };
-    // A tree refused leaves the handle posting what it did: the checks
-    // come before the old tree goes (`Curl_mime_set_subparts`).
+    // A tree refused leaves the handle posting what it did
+    // (`Curl_mime_set_subparts`).
     let posted = shim.posted_or_make().map_err(|_| Refused::OutOfMemory)?;
     // SAFETY: as the caller guarantees.
-    let tree = unsafe { &mut *m.as_ptr() };
-    if tree.parent != Parent::None {
-        return Err(Refused::Attached);
-    }
-    if !rewind_tree(tree) {
-        return Err(Refused::Rewind);
-    }
-    detach(shim);
-    tree.parent = Parent::Easy(easy);
-    posted.mime.set(Some(m));
+    let ready = unsafe { attachable(m, None) }.map_err(|e| match e {
+        NotAttachable::Attached | NotAttachable::Itself => Refused::Attached,
+        NotAttachable::Rewind => Refused::Rewind,
+    })?;
+    ready.into_post(easy, posted);
     Ok(())
 }
 

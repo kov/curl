@@ -16,7 +16,7 @@
 use std::num::NonZeroU32;
 use std::time::Duration;
 
-use curl_alloc::TryVec as _;
+use curl_alloc::{OutOfMemory, TryVec as _};
 
 use super::io::{Events, Net, Socket, SocketKey, SocketPoll};
 use super::layer::Handshake;
@@ -892,6 +892,131 @@ impl<N: Net> Exits for N {
 
     fn clock(&self) -> Option<SharedClock> {
         None
+    }
+}
+
+/// A network whose sockets closed are held, to be closed later: out of a
+/// share's lock, and out of the application's lock on it where the
+/// caller holds them past that (`held`). It holds a few without
+/// allocating, and more in room made before the section; a socket it has
+/// no room for is a bug, never closed under the lock.
+pub(crate) struct CloseLater<'n, N: ?Sized + Net> {
+    net: &'n mut N,
+    held: Held,
+}
+
+/// Sockets held to close once the locks they were closed under are let
+/// go.
+pub(crate) struct Held {
+    few: [Option<super::io::Sock>; Held::FEW],
+    more: Vec<super::io::Sock>,
+}
+
+impl Held {
+    /// The most sockets a lease given back closes: each attempt of a
+    /// setup under way, and the idle connection the pool closes over its
+    /// limit.
+    pub(crate) const FEW: usize = crate::conn::MAX_ATTEMPTS + 1;
+
+    /// Close them through `net`, in the order they were.
+    pub(crate) fn close(self, net: &mut (impl Net + ?Sized)) {
+        let Held { few, more } = self;
+        for socket in few.into_iter().flatten().chain(more) {
+            net.close(socket);
+        }
+    }
+}
+
+impl<'n, N: ?Sized + Net> CloseLater<'n, N> {
+    pub(crate) fn new(net: &'n mut N) -> CloseLater<'n, N> {
+        CloseLater {
+            net,
+            held: Held {
+                few: [const { None }; Held::FEW],
+                more: Vec::new(),
+            },
+        }
+    }
+
+    /// Room for `n` more sockets than the few held without allocating.
+    pub(crate) fn make_room(&mut self, n: usize) -> Result<(), OutOfMemory> {
+        self.held.more.try_reserve_exact(n).map_err(|_| OutOfMemory)
+    }
+
+    /// Close the sockets held, in the order they were.
+    pub(crate) fn close(self) {
+        let CloseLater { net, held } = self;
+        held.close(net);
+    }
+
+    /// How many sockets it holds without allocating, and in the room
+    /// made.
+    #[cfg(test)]
+    pub(crate) fn holding(&self) -> (usize, usize) {
+        (self.held.few.iter().flatten().count(), self.held.more.len())
+    }
+
+    /// The sockets held, for the caller to close once it lets go of a
+    /// lock it holds past this network.
+    pub(crate) fn held(self) -> Held {
+        self.held
+    }
+}
+
+impl<N: ?Sized + SectionNet> SectionNet for CloseLater<'_, N> {
+    fn tls_wants(&self) -> Option<TlsWants<'_>> {
+        self.net.tls_wants()
+    }
+}
+
+impl<N: ?Sized + Net> Net for CloseLater<'_, N> {
+    fn poll(
+        &mut self,
+        sockets: &mut [SocketPoll<'_>],
+        fds: &mut [super::io::PollFd<'_>],
+        timeout: Duration,
+    ) -> std::io::Result<u32> {
+        self.net.poll(sockets, fds, timeout)
+    }
+
+    fn open(
+        &mut self,
+        addr: &crate::conn::io::Remote,
+        kind: crate::conn::io::SocketKind,
+    ) -> std::io::Result<Box<dyn Socket>> {
+        self.net.open(addr, kind)
+    }
+
+    fn close(&mut self, socket: super::io::Sock) {
+        let held = &mut self.held;
+        if let Some(free) = held.few.iter_mut().find(|s| s.is_none()) {
+            *free = Some(socket);
+            return;
+        }
+        assert!(
+            held.more.len() < held.more.capacity(),
+            "no room for {:?}, which would close under the share's lock",
+            socket.key()
+        );
+        held.more.try_push(socket).expect("room was made");
+    }
+
+    fn with_resolver(&mut self, f: &mut dyn FnMut(&mut dyn crate::conn::io::Resolver)) {
+        self.net.with_resolver(f);
+    }
+
+    fn link_local_scope(&mut self) -> Option<NonZeroU32> {
+        self.net.link_local_scope()
+    }
+
+    fn interface_address(
+        &mut self,
+        name: &[u8],
+        v6: bool,
+        remote_scope: crate::conn::io::Ipv6Scope,
+        scope_id: u32,
+    ) -> crate::conn::io::InterfaceAddress {
+        self.net.interface_address(name, v6, remote_scope, scope_id)
     }
 }
 

@@ -936,6 +936,86 @@ fn a_handle_s_own_multi_keeps_its_connection_alive() {
     assert_eq!(&talk.received()[request..], b"P\n");
 }
 
+/// Whether the share's pool and the application's lock on it are held,
+/// as a socket closes.
+#[derive(Clone)]
+struct LocksSeen {
+    share: crate::share::Share,
+    app: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    seen: std::sync::Arc<curl_alloc::Lock<Vec<(bool, bool)>>>,
+}
+
+impl crate::handler::SocketCloser for LocksSeen {
+    fn close(&self, _: crate::conn::io::SocketKey) {
+        let app = self.app.load(std::sync::atomic::Ordering::Relaxed);
+        let pool = self.share.pool_is_locked();
+        self.seen.lock().unwrap().push((pool, app));
+    }
+}
+
+impl crate::share::ShareLock for LocksSeen {
+    fn lock(&self, _: crate::share::Kind, _: crate::share::Access) {
+        self.app.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    fn unlock(&self, _: crate::share::Kind) {
+        self.app.store(false, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+/// An idle connection of a share whose keep-alive fails is closed once
+/// the share's lock and the application's are let go, by a multi's
+/// upkeep and by a handle's own: a closer reaching the share again waits
+/// on neither. C closes it under both (DIVERGENCE.md).
+#[test]
+fn a_share_s_connection_whose_upkeep_fails_closes_out_of_its_locks() {
+    use crate::share::{Kind, Share};
+    for in_multi in [true, false] {
+        // The request goes; the PING after it finds the peer gone.
+        let talk = Conversation::replies(&[RESPONSE], false)
+            .per_send()
+            .breaking_after(1);
+        let (mut m, clock) = clocked(&[&talk]);
+        let share = Share::new().unwrap();
+        share.keep(Kind::Connections).unwrap();
+        let locks = LocksSeen {
+            share: share.clone(),
+            app: std::sync::Arc::default(),
+            seen: std::sync::Arc::default(),
+        };
+        let watch = || Handler::<dyn crate::share::ShareLock>::new(locks.clone(), |b| b).unwrap();
+        let mut e = Easy::new();
+        e.set_libraries(with_h2());
+        e.set_share_watched(share.clone(), watch()).unwrap();
+        let ran = get_with(&mut m, e, "/", talk.clone(), |o| {
+            o.http.version = HttpVersion::Http2Prior;
+            let closer = Handler::socket_closer(locks.clone()).unwrap();
+            o.sockets.make_mut().unwrap().close = Some(closer);
+        });
+        assert_eq!(ran.result, Ok(()), "{:?}", ran.seen.text());
+        assert_eq!(share.pool().len(), 1, "kept by the share");
+        let mut asking = Easy::new();
+        asking.set_share_watched(share.clone(), watch()).unwrap();
+        asking.options_mut().limits.reuse.upkeep =
+            crate::options::UpkeepInterval(Duration::from_millis(1));
+        clock.advance(Duration::from_secs(60));
+        if in_multi {
+            m.upkeep_for(&asking, &mut NoEvents).unwrap();
+        } else {
+            // A handle no multi ran reads the system's clock, past a
+            // millisecond after the test's started.
+            std::thread::sleep(Duration::from_millis(2));
+            asking.upkeep().unwrap();
+        }
+        assert_eq!(share.pool().len(), 0, "in_multi {in_multi}: closed");
+        assert_eq!(
+            *locks.seen.lock().unwrap(),
+            [(false, false)],
+            "in_multi {in_multi}"
+        );
+    }
+}
+
 /// An idle HTTP/1 connection is sent nothing by the upkeep: it has no
 /// keep-alive of its own to send (`Curl_cf_def_conn_keep_alive`).
 #[test]

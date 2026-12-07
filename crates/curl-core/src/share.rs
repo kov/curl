@@ -21,7 +21,7 @@ use std::sync::atomic::{AtomicU8, Ordering};
 use curl_alloc::{OutOfMemory, TryArc, try_box};
 
 use crate::conn::io::{Net, SystemNet};
-use crate::conn::shutdown::NoSet;
+use crate::conn::shutdown::{CloseLater, NoSet};
 use crate::conn::{DnsCache, Pool};
 use crate::cookie::Jar;
 use crate::hsts::Hsts;
@@ -337,14 +337,36 @@ impl Share {
     }
 
     /// Keep alive its connections that have gone `interval` without, for
-    /// a handle with no multi (`Curl_cpool_upkeep`): an idle one whose
-    /// keep-alive fails closes through the share's own network, as the
-    /// pool closes one when the share goes.
-    pub(crate) fn upkeep(&self, interval: std::time::Duration, now: crate::time::Instant) {
-        let mut net = lock(&self.0.net);
+    /// a handle with no multi, which watches the share with `watch`
+    /// (`Curl_cpool_upkeep`): an idle one whose keep-alive fails closes
+    /// through the share's own network, as the pool closes one when the
+    /// share goes, once the share's lock and the application's are let
+    /// go, so that a closer reaching the share again waits on neither (C
+    /// closes under them, DIVERGENCE.md).
+    pub(crate) fn upkeep(
+        &self,
+        interval: std::time::Duration,
+        now: crate::time::Instant,
+        watch: Option<&dyn ShareLock>,
+    ) -> Result<(), OutOfMemory> {
         let clock = self.0.clock();
-        let mut exits = NoSet(&mut **net, clock, self.0.internal.get().cloned());
-        self.pool().upkeep(interval, &mut exits, now);
+        let internal = self.0.internal.get().cloned();
+        let held = watched(watch, self, Kind::Connections, || {
+            let mut net = lock(&self.0.net);
+            let mut later = CloseLater::new(&mut **net);
+            {
+                let mut pool = self.pool();
+                // Each connection may close.
+                let each = usize::try_from(pool.len()).expect("a pool's size fits");
+                later.make_room(each)?;
+                let mut exits = NoSet(&mut later, clock, internal);
+                pool.upkeep(interval, &mut exits, now);
+            }
+            Ok::<_, OutOfMemory>(later.held())
+        })?;
+        // The share's lock and the application's are let go.
+        held.close(&mut **lock(&self.0.net));
+        Ok(())
     }
 
     /// Whether its sessions are going out; none before its first export.

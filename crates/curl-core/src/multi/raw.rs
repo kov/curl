@@ -611,9 +611,7 @@ impl Easy {
                 if let Some(share) = self.shared(Kind::Connections) {
                     let watch = self.share_watch.as_deref();
                     let interval = self.options().limits.reuse.upkeep.0;
-                    watched(watch, share, Kind::Connections, || {
-                        share.upkeep(interval, no_clock());
-                    });
+                    share.upkeep(interval, no_clock(), watch)?;
                 }
                 Ok(())
             }

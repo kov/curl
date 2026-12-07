@@ -1120,6 +1120,18 @@ so: weaknesses kept because C has them.
   `a_get_through_a_socks_proxy_over_a_unix_socket_races_the_socket`
   (`crates/curl-core/src/proto/http/tests/https_trace.rs`).
 
+## Closes C makes under a share's lock
+
+- **An upkeep closes a share's failed connections once the share's locks are let go.** A
+  connection kept by a share whose keep-alive fails during `curl_easy_upkeep`, from a handle in
+  a multi or in none, is closed by C under the share's connection lock (`Curl_cpool_upkeep`
+  under `CPOOL_LOCK`): the application's lock function holds it while the close-socket function
+  runs, so a close-socket function that reaches the share again, through another handle, waits
+  on a lock its own thread holds. Here the connection's goodbye is tried under the locks, and its
+  socket held and closed once the pool's lock and the application's are let go. Read from the
+  code. Pinned by `a_share_s_connection_whose_upkeep_fails_closes_out_of_its_locks`
+  (`crates/curl-core/src/proto/http/tests/h2.rs`).
+
 ## Calls C lets in from callbacks
 
 - **A call from a callback lent nothing of the transfer is refused.** `curl_easy_upkeep` holds

@@ -3,7 +3,7 @@
 //! context only if C allows that call from that callback.
 
 use crate::conn::buf::Rooms;
-use curl_alloc::{OutOfMemory, TryArc, TryVec as _};
+use curl_alloc::{OutOfMemory, TryArc};
 use std::num::NonZeroU32;
 
 use std::io;
@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use crate::conn::io::{Events, Net, PollFd, Resolver, Sock, Socket, SocketKey, SocketPoll, Waker};
 use crate::conn::layer::LayerCx;
-use crate::conn::shutdown::{Exits, Linger, SectionNet, ShutdownSet, WithSet};
+use crate::conn::shutdown::{CloseLater, Exits, Linger, SectionNet, ShutdownSet, WithSet};
 use crate::conn::threaded::ResolverThreads;
 use crate::conn::{Caches, ConnCx, DnsCache, Home, Names, Opened, Pool};
 use crate::deliver::PauseRequest;
@@ -127,7 +127,7 @@ impl<H: Host> EngineRest<'_, H> {
     /// with the application told around it, or the multi's own. The
     /// sockets the section closes are closed once the share's lock is let
     /// go, as closing one tells the socket callback; the section closes no
-    /// more than `CloseLater::FEW` (a lease given back), as room for more
+    /// more than `crate::conn::shutdown::Held::FEW` (a lease given back), as room for more
     /// is not made. A connection that joined the set is announced after.
     pub(crate) fn pool_section<R>(
         &mut self,
@@ -269,8 +269,10 @@ impl<H: Host> EngineRest<'_, H> {
 
 /// Keep alive the connections of the pool a handle's are in, every
 /// `interval` (`Curl_cpool_upkeep`): `share`'s, if it keeps connections,
-/// under its lock, whose idle connections a failed keep-alive closes
-/// once the lock is let go; else `pool`, the multi's. A connection closed
+/// under its lock and the application's, whose idle connections a failed
+/// keep-alive closes once both are let go, so that a closer reaching the
+/// share again waits on neither (C closes under them, DIVERGENCE.md);
+/// else `pool`, the multi's. A connection closed
 /// goes through `net` into the multi's set, `multi`, as the multi's own
 /// work.
 pub(super) fn upkeep(
@@ -300,8 +302,8 @@ pub(super) fn upkeep(
     };
     // The set is capped by the multi's own pool (conncache.c:236).
     let multi_pool = Some(pool.len());
-    watched(watch, share, Kind::Connections, || {
-        let mut later = CloseLater::new(net);
+    let held = watched(watch, share, Kind::Connections, || {
+        let mut later = CloseLater::new(&mut *net);
         {
             let mut shared = share.pool();
             // Each connection may close.
@@ -316,10 +318,11 @@ pub(super) fn upkeep(
             };
             shared.upkeep(interval, &mut exits, now);
         }
-        // The share's lock is let go.
-        later.close();
-        Ok(())
-    })
+        Ok::<_, OutOfMemory>(later.held())
+    })?;
+    // The share's lock and the application's are let go.
+    held.close(net);
+    Ok(())
 }
 
 /// As `EngineRest::announce_closing`, on the multi's parts.
@@ -743,100 +746,6 @@ impl Kept {
 enum Room {
     Few,
     EachConnection,
-}
-
-/// A network whose sockets closed are held, to be closed later: out of a
-/// share's lock. It holds a few without allocating, and more in room made
-/// before the section; a socket it has no room for is a bug, never closed
-/// under the lock.
-struct CloseLater<'n> {
-    net: &'n mut dyn SectionNet,
-    few: [Option<Sock>; CloseLater::FEW],
-    more: Vec<Sock>,
-}
-
-impl<'n> CloseLater<'n> {
-    /// The most sockets a lease given back closes: each attempt of a
-    /// setup under way, and the idle connection the pool closes over its
-    /// limit.
-    const FEW: usize = crate::conn::MAX_ATTEMPTS + 1;
-
-    fn new(net: &'n mut dyn SectionNet) -> CloseLater<'n> {
-        CloseLater {
-            net,
-            few: [const { None }; CloseLater::FEW],
-            more: Vec::new(),
-        }
-    }
-
-    /// Room for `n` more sockets than `FEW`.
-    fn make_room(&mut self, n: usize) -> Result<(), OutOfMemory> {
-        self.more.try_reserve_exact(n).map_err(|_| OutOfMemory)
-    }
-
-    /// Close the sockets held, in the order they were.
-    fn close(self) {
-        let CloseLater { net, few, more } = self;
-        for socket in few.into_iter().flatten().chain(more) {
-            net.close(socket);
-        }
-    }
-}
-
-impl SectionNet for CloseLater<'_> {
-    fn tls_wants(&self) -> Option<crate::conn::TlsWants<'_>> {
-        self.net.tls_wants()
-    }
-}
-
-impl Net for CloseLater<'_> {
-    fn poll(
-        &mut self,
-        sockets: &mut [SocketPoll<'_>],
-        fds: &mut [PollFd<'_>],
-        timeout: Duration,
-    ) -> io::Result<u32> {
-        self.net.poll(sockets, fds, timeout)
-    }
-
-    fn open(
-        &mut self,
-        addr: &crate::conn::io::Remote,
-        kind: crate::conn::io::SocketKind,
-    ) -> io::Result<Box<dyn Socket>> {
-        self.net.open(addr, kind)
-    }
-
-    fn close(&mut self, socket: Sock) {
-        if let Some(free) = self.few.iter_mut().find(|s| s.is_none()) {
-            *free = Some(socket);
-            return;
-        }
-        assert!(
-            self.more.len() < self.more.capacity(),
-            "no room for {:?}, which would close under the share's lock",
-            socket.key()
-        );
-        self.more.try_push(socket).expect("room was made");
-    }
-
-    fn with_resolver(&mut self, f: &mut dyn FnMut(&mut dyn Resolver)) {
-        self.net.with_resolver(f);
-    }
-
-    fn link_local_scope(&mut self) -> Option<std::num::NonZeroU32> {
-        self.net.link_local_scope()
-    }
-
-    fn interface_address(
-        &mut self,
-        name: &[u8],
-        v6: bool,
-        remote_scope: crate::conn::io::Ipv6Scope,
-        scope_id: u32,
-    ) -> crate::conn::io::InterfaceAddress {
-        self.net.interface_address(name, v6, remote_scope, scope_id)
-    }
 }
 
 /// The multi's network as its pool uses it: a socket a transfer waits on
@@ -1836,17 +1745,18 @@ mod tests {
     /// without room made, more in the room made.
     #[test]
     fn sockets_held_close_in_order_once_told() {
-        let (mut net, socks) = opened(CloseLater::FEW + 2);
+        let (mut net, socks) = opened(crate::conn::shutdown::Held::FEW + 2);
         let mut later = CloseLater::new(&mut net);
         later.make_room(2).unwrap();
         for s in socks {
             Net::close(&mut later, s);
         }
-        assert!(later.few.iter().all(Option::is_some));
-        assert_eq!(later.more.len(), 2, "none closed yet");
+        let few = crate::conn::shutdown::Held::FEW;
+        assert_eq!(later.holding(), (few, 2), "none closed yet");
         later.close();
         let want: Vec<crate::conn::io::RawSocket> =
-            (1000..1000 + CloseLater::FEW as crate::conn::io::RawSocket + 2).collect();
+            (1000..1000 + crate::conn::shutdown::Held::FEW as crate::conn::io::RawSocket + 2)
+                .collect();
         assert_eq!(net.1, want);
         assert_eq!(net.0.open_sockets(), 0);
     }
@@ -1872,7 +1782,7 @@ mod tests {
     #[test]
     #[should_panic = "would close under the share's lock"]
     fn a_socket_without_room_is_caught() {
-        let (mut net, socks) = opened(CloseLater::FEW + 1);
+        let (mut net, socks) = opened(crate::conn::shutdown::Held::FEW + 1);
         let mut later = CloseLater::new(&mut net);
         for s in socks {
             Net::close(&mut later, s);

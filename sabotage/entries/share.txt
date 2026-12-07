@@ -156,15 +156,15 @@ witness: curl-core proto::http::tests::a_share_s_uses_are_told_where_c_locks_the
         names(&mut self.step.rest.caches.dns, now, None)
 
 === a share's pool section closes a socket under its lock
-file: crates/curl-core/src/multi/cx.rs
+file: crates/curl-core/src/conn/shutdown.rs
 witness: curl-core multi::tests::a_share_s_sockets_close_out_of_its_lock
 --- old
-        if let Some(free) = self.few.iter_mut().find(|s| s.is_none()) {
+        if let Some(free) = held.few.iter_mut().find(|s| s.is_none()) {
             *free = Some(socket);
             return;
         }
 --- new
-        if self.few.iter_mut().any(|s| s.is_none()) {
+        if held.few.iter_mut().any(|s| s.is_none()) {
             self.net.close(socket);
             return;
         }
@@ -762,3 +762,33 @@ witness: curl-sys-abi share::tests::a_handle_its_lock_function_links_keeps_a_cle
 --- new
     // share then stays the handles', the last of which frees it.
     if shim.in_use() && false {
+
+=== a share's own upkeep closes a failed connection under the application's lock
+file: crates/curl-core/src/share.rs
+witness: curl-core proto::http::tests::h2::a_share_s_connection_whose_upkeep_fails_closes_out_of_its_locks
+features: test-util
+--- old
+            Ok::<_, OutOfMemory>(later.held())
+        })?;
+        // The share's lock and the application's are let go.
+        held.close(&mut **lock(&self.0.net));
+--- new
+            later.close();
+            Ok::<_, OutOfMemory>(())
+        })?;
+        let () = held;
+
+=== a multi's upkeep closes a share's failed connection under the application's lock
+file: crates/curl-core/src/multi/cx.rs
+witness: curl-core proto::http::tests::h2::a_share_s_connection_whose_upkeep_fails_closes_out_of_its_locks
+features: test-util
+--- old
+        Ok::<_, OutOfMemory>(later.held())
+    })?;
+    // The share's lock and the application's are let go.
+    held.close(net);
+--- new
+        later.close();
+        Ok::<_, OutOfMemory>(())
+    })?;
+    let () = held;

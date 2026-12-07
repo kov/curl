@@ -596,7 +596,7 @@ pub trait BindingNotes {
     fn fail(&mut self, kind: ErrorKind, why: fmt::Arguments<'_>) -> ErrorKind;
 }
 
-pub use curl_tls_native::{TlsKind, TlsNative};
+pub use curl_tls_native::{FreshQuicTls, TlsKind, TlsNative};
 
 /// What the QUIC library does to a QUIC session's objects (C's
 /// `cb_setup`, `cf_ngtcp2_tls_ctx_setup`): handed the context once it is
@@ -604,7 +604,7 @@ pub use curl_tls_native::{TlsKind, TlsNative};
 /// whose QUIC setup is the context's (OpenSSL, wolfSSL); the session's
 /// object too, once it is made, by one whose setup is the session's
 /// (GnuTLS). Why it could not, as C says it, if it could not.
-pub type QuicContextSetup<'a> = &'a dyn Fn(TlsNative) -> Result<(), &'static str>;
+pub type QuicContextSetup<'a> = &'a dyn Fn(FreshQuicTls<'_>) -> Result<(), &'static str>;
 
 /// Whose close_notify a session's goodbye is made of (C's
 /// `send_shutdown`).

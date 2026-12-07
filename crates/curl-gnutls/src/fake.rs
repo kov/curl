@@ -495,6 +495,11 @@ impl library::Session for FakeSession {
         let s = core::ptr::NonNull::dangling();
         curl_core::tls::TlsNative::other(s, Some(s))
     }
+
+    fn fresh_quic(&self) -> curl_core::tls::FreshQuicTls<'_> {
+        let s = core::ptr::NonNull::dangling();
+        curl_core::tls::FreshQuicTls::other(s, Some(s))
+    }
 }
 
 /// A certificate, the world's leaf whatever it imports.

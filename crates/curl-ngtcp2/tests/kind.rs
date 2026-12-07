@@ -73,6 +73,7 @@ impl QuicTls for Claiming {
 }
 
 #[test]
+#[allow(unsafe_code)]
 fn another_library_s_session_is_refused() {
     let setup = ClientSetup {
         local: "127.0.0.1:1".parse().unwrap(),
@@ -85,11 +86,11 @@ fn another_library_s_session_is_refused() {
     };
     let why = "ngtcp2's crypto is not for the TLS library of the session";
     for kind in others() {
-        assert_eq!(
-            NGTCP2.setup_tls_context(unreadable(kind)),
-            Err(why),
-            "{kind:?}"
-        );
+        // SAFETY: broken on purpose, as `unreadable` says: what is under
+        // test is that the QUIC library refuses another library's objects
+        // before it reads them.
+        let fresh = unsafe { curl_core::tls::FreshQuicTls::new(unreadable(kind)) };
+        assert_eq!(NGTCP2.setup_tls_context(fresh), Err(why), "{kind:?}");
         let made = NGTCP2.client(&setup, Box::new(Claiming(kind)));
         assert_eq!(made.unwrap_err(), ConnectFailed::Crypto { why }, "{kind:?}");
     }

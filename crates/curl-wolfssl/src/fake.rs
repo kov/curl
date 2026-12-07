@@ -348,6 +348,10 @@ impl library::Ctx for FakeCtx {
         curl_core::tls::TlsNative::other(NonNull::<u64>::dangling().cast(), ssl)
     }
 
+    fn fresh_quic(&self) -> curl_core::tls::FreshQuicTls<'_> {
+        curl_core::tls::FreshQuicTls::other(NonNull::<u64>::dangling().cast(), None)
+    }
+
     fn ssl(&mut self) -> Result<FakeSsl, OutOfMemory> {
         let mut w = self.w();
         w.calls.push("ssl".into());

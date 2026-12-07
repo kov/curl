@@ -54,8 +54,11 @@ impl<G: Gnutls> QuicSession<G> {
             s.client_init(cx, 0)
         };
         let made = made.and_then(|()| {
-            let native = s.native_objects().expect("made by the client's init");
-            if let Err(why) = setup(native) {
+            let fresh =
+                s.gs.as_ref()
+                    .expect("made by the client's init")
+                    .fresh_quic();
+            if let Err(why) = setup(fresh) {
                 return Err(cx.fail(ErrorKind::FailedInit, format_args!("{why}")));
             }
             // Where the sessions are kept, the peer's tickets are kept with

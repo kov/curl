@@ -12,8 +12,8 @@ use curl_core::options::{
 };
 use curl_core::tls::{
     Alpn, CaDefaults, Chosen, DriveCall, Goodbye, Handshake, Kept, QuicContextSetup, QuicTls as _,
-    SharedKeyLog, TlsCx, TlsIdentity, TlsIo, TlsNative, TlsPeer, TlsPeerKind, TlsSession as _,
-    TlsShared, TlsWait,
+    SharedKeyLog, TlsCx, TlsIdentity, TlsIo, TlsPeer, TlsPeerKind, TlsSession as _, TlsShared,
+    TlsWait,
 };
 
 use crate::fake::{Act, Fake, Wire, World};
@@ -2125,10 +2125,10 @@ fn a_quic_session_is_made_as_vquic_tls_c_makes_it() {
     let id = identity(|i| i.options.session_cache = false);
     let mut kept = Kept::new();
     let seen = std::cell::Cell::new(None);
-    let setup = |native: TlsNative| {
+    let setup = |fresh: curl_core::tls::FreshQuicTls<'_>| {
         // The session itself, as soon as it is made, before its hook and
         // its ALPN offer.
-        seen.set(Some((native.session(), lib.w().calls.len())));
+        seen.set(Some((fresh.native().session(), lib.w().calls.len())));
         Ok(())
     };
     let s = quic(lib, &id, &mut kept, false, &setup).expect("made");

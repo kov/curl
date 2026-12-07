@@ -858,6 +858,14 @@ impl library::Session for Session {
         // lives and frees as it drops.
         unsafe { TlsNative::new(TlsKind::GnuTls, s, Some(s)) }
     }
+
+    fn fresh_quic(&self) -> curl_core::tls::FreshQuicTls<'_> {
+        // SAFETY: a `gnutls_session_t`, as `native` says; the backend asks
+        // for it only as a QUIC session's object is just made by the
+        // client's init, before any handshake, and nothing else holds it;
+        // borrowed from `self`, it lives while the token does.
+        unsafe { curl_core::tls::FreshQuicTls::new(self.native()) }
+    }
 }
 
 /// An OCSP response the library made, deinitialised as it goes.

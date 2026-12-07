@@ -178,6 +178,10 @@ pub(crate) trait Session: Send {
     /// The session's own object, as both the session and the context,
     /// for the application (`CURLINFO_TLS_SSL_PTR`) and the QUIC library.
     fn native(&self) -> curl_core::tls::TlsNative;
+
+    /// The same, just made for a QUIC session and not yet used, for the
+    /// QUIC library to set up.
+    fn fresh_quic(&self) -> curl_core::tls::FreshQuicTls<'_>;
 }
 
 /// What the peer's stapled status came to, at each step C says it fails

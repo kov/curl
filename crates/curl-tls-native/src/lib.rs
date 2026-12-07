@@ -1,15 +1,18 @@
 //! A TLS library's own objects, tagged with the library that made them,
 //! which `curl_core::tls` re-exports.
 //!
-//! A crate of its own for one declaration: claiming that two pointers are
-//! a named library's objects is unsafe (`TlsNative::new`), as a QUIC
-//! library built for that library casts them to its own types on the
-//! claim's word. `curl-core` forbids unsafe code, so the claim is made
-//! here. There are no unsafe blocks outside the tests.
+//! A crate of its own for two declarations: claiming that two pointers
+//! are a named library's objects is unsafe (`TlsNative::new`), and so is
+//! claiming that they were just made for one QUIC session, which nothing
+//! else uses (`FreshQuicTls::new`), as a QUIC library built for that
+//! library casts them to its own types and sets them up on those claims'
+//! word. `curl-core` forbids unsafe code, so the claims are made here.
+//! There are no unsafe blocks outside the tests.
 
 #![allow(unsafe_code)]
 
 use std::ffi::c_void;
+use std::marker::PhantomData;
 use std::ptr::NonNull;
 
 /// Which TLS library a backend is, as far as anything bound beside it
@@ -40,7 +43,8 @@ pub enum TlsKind {
 /// which a transfer reaches only while it holds it. They carry the kind
 /// of library that made them, which a QUIC library whose crypto reads
 /// them checks before it looks through them: one built for another
-/// library refuses them.
+/// library refuses them. Safe code only reads the pointers: a QUIC
+/// library looks through them only as a [`FreshQuicTls`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TlsNative {
     kind: TlsKind,
@@ -58,9 +62,7 @@ impl TlsNative {
     /// `context`, and `session` when given, are live objects of the
     /// library `kind` names, of the types it hands out for them (for
     /// OpenSSL an `SSL_CTX` and an `SSL`), and they live while the
-    /// connection that hands them out does. A QUIC library built for
-    /// that library casts them to its own types once it has checked the
-    /// kind.
+    /// connection that hands them out does.
     pub unsafe fn new(
         kind: TlsKind,
         context: NonNull<c_void>,
@@ -101,6 +103,69 @@ impl TlsNative {
     }
 }
 
+/// A QUIC session's TLS objects, just made for it and given to the QUIC
+/// library to set up before anything else uses them
+/// (`cf_ngtcp2_tls_ctx_setup`): the one way a QUIC library is handed
+/// objects it may look through. Only a backend making a QUIC session
+/// makes one ([`FreshQuicTls::new`]); it is neither copied nor kept past
+/// the setup it is lent to.
+///
+/// Objects handed out to anyone, a [`TlsNative`], make none in safe code:
+///
+/// ```compile_fail,E0133
+/// use curl_tls_native::{FreshQuicTls, TlsNative};
+/// fn vouch(native: TlsNative) -> FreshQuicTls<'static> {
+///     FreshQuicTls::new(native)
+/// }
+/// ```
+///
+/// and one lent to a setup is not kept by copying it:
+///
+/// ```compile_fail,E0599
+/// use curl_tls_native::FreshQuicTls;
+/// fn keep<'a>(fresh: &FreshQuicTls<'a>) -> FreshQuicTls<'a> {
+///     fresh.clone()
+/// }
+/// ```
+#[derive(Debug)]
+pub struct FreshQuicTls<'a> {
+    native: TlsNative,
+    /// Not `Send` or `Sync`, and borrowed for the setup alone.
+    setup: PhantomData<&'a mut *mut ()>,
+}
+
+impl<'a> FreshQuicTls<'a> {
+    /// The objects `native` names, for a QUIC library to set up.
+    ///
+    /// # Safety
+    ///
+    /// `native`'s objects are the library's its kind names, of the types
+    /// [`TlsNative::new`] says; they were just made for one QUIC session,
+    /// nothing else uses them while `'a` lasts (no handshake has started,
+    /// no other connection shares them), and they live for `'a`.
+    pub unsafe fn new(native: TlsNative) -> FreshQuicTls<'a> {
+        FreshQuicTls {
+            native,
+            setup: PhantomData,
+        }
+    }
+
+    /// The objects of a library none of the others names, which no QUIC
+    /// library looks through: each refuses [`TlsKind::Other`].
+    pub fn other(context: NonNull<c_void>, session: Option<NonNull<c_void>>) -> FreshQuicTls<'a> {
+        FreshQuicTls {
+            native: TlsNative::other(context, session),
+            setup: PhantomData,
+        }
+    }
+
+    /// The objects, whose pointers the QUIC library may look through as
+    /// the library their kind names, while it is lent them.
+    pub fn native(&self) -> TlsNative {
+        self.native
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -110,6 +175,12 @@ mod tests {
         let n = TlsNative::other(NonNull::dangling(), None);
         assert_eq!(n.kind(), TlsKind::Other);
         assert_eq!(n.session(), None);
+    }
+
+    #[test]
+    fn a_token_of_no_library_is_made_in_safe_code() {
+        let fresh = FreshQuicTls::other(NonNull::dangling(), None);
+        assert_eq!(fresh.native().kind(), TlsKind::Other);
     }
 
     #[test]

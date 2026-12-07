@@ -458,7 +458,7 @@ pub trait Http3: fmt::Debug + Send + Sync {
     /// is made from it, or for a library whose crypto sets the session up
     /// (GnuTLS), the session, as soon as it is made; why it could not, as
     /// C says it.
-    fn setup_tls_context(&self, ctx: crate::tls::TlsNative) -> Result<(), &'static str> {
+    fn setup_tls_context(&self, ctx: crate::tls::FreshQuicTls<'_>) -> Result<(), &'static str> {
         let _ = ctx;
         Ok(())
     }

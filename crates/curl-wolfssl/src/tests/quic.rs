@@ -5,7 +5,7 @@
 
 use super::*;
 use crate::quic::QuicSession;
-use curl_core::tls::{Chosen, DriveCall, QuicContextSetup, QuicTls as _, TlsCx, TlsNative};
+use curl_core::tls::{Chosen, DriveCall, QuicContextSetup, QuicTls as _, TlsCx};
 use std::ptr::NonNull;
 
 /// A QUIC session of `lib` for `id` to `name`, of `kind`, the transfer
@@ -75,9 +75,9 @@ fn a_quic_session_is_made_as_vquic_tls_c_makes_it() {
     let id = plain();
     let mut kept = Kept::new();
     let seen = std::cell::Cell::new(None);
-    let setup = |native: TlsNative| {
+    let setup = |fresh: curl_core::tls::FreshQuicTls<'_>| {
         // The context alone, before the session's object is made.
-        seen.set(Some((native.session(), lib.w().calls.len())));
+        seen.set(Some((fresh.native().session(), lib.w().calls.len())));
         Ok(())
     };
     let s = quic(lib, &id, &mut kept, false, &setup).expect("made");

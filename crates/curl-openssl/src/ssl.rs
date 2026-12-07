@@ -17,10 +17,10 @@ use curl_core::conn::io::{Recv, Sent};
 use curl_core::error::ErrorKind;
 use curl_core::options::{SslOptions, TlsMaxVersion, TlsMinVersion};
 use curl_core::tls::{
-    Alpn, BlockedWrite, CaDefaults, Checked, Chosen, Deferred, DriveCall, Goodbye, Handshake,
-    Hashes, KeyLog, QuicContextSetup, QuicTls, QuicheTls, RecordWait, Retry, Shaken, SharedKeyLog,
-    SystemStore, TlsBackend, TlsCx, TlsIdentity, TlsIo, TlsKind, TlsNative, TlsPeer, TlsPeerKind,
-    TlsSession, TlsShared, TlsSupport, TlsTicket, TlsWait,
+    Alpn, BlockedWrite, CaDefaults, Checked, Chosen, Deferred, DriveCall, FreshQuicTls, Goodbye,
+    Handshake, Hashes, KeyLog, QuicContextSetup, QuicTls, QuicheTls, RecordWait, Retry, Shaken,
+    SharedKeyLog, SystemStore, TlsBackend, TlsCx, TlsIdentity, TlsIo, TlsKind, TlsNative, TlsPeer,
+    TlsPeerKind, TlsSession, TlsShared, TlsSupport, TlsTicket, TlsWait,
 };
 use curl_os::error::ErrorText;
 use openssl_sys::{SSL, SSL_CTX, SSL_SESSION};
@@ -688,10 +688,16 @@ impl Session {
             ));
         };
         self.objs.ctx = Some(Ctx(ctx));
-        if let Some(setup) = setup
-            && let Err(why) = setup(self.objs.ctx.as_ref().expect("made above").native(None))
-        {
-            return Err(io.fail(ErrorKind::FailedInit, format_args!("{why}")));
+        if let Some(setup) = setup {
+            let native = self.objs.ctx.as_ref().expect("made above").native(None);
+            // SAFETY: an `SSL_CTX`, as `native` says, just made for this
+            // session, which no handshake has used and no other connection
+            // shares; it lives in `self.objs` past the setup, which is lent
+            // it for the call alone.
+            let fresh = unsafe { FreshQuicTls::new(native) };
+            if let Err(why) = setup(fresh) {
+                return Err(io.fail(ErrorKind::FailedInit, format_args!("{why}")));
+            }
         }
         // QUIC's records are not TLS's, which the trace reads.
         if io.debugs() && !self.quic {

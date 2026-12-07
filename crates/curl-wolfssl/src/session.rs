@@ -339,8 +339,7 @@ impl<W: Wolfssl> Session<W> {
             self.ctx().tell_sessions();
         }
         if let Some(setup) = setup {
-            let native = self.ctx().native(None);
-            if let Err(why) = setup(native) {
+            if let Err(why) = setup(self.ctx().fresh_quic()) {
                 return Err(io.fail(ErrorKind::FailedInit, format_args!("{why}")));
             }
             // Over QUIC, the sessions are kept with the connection's

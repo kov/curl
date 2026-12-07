@@ -42,7 +42,7 @@ use curl_core::http3::{
     StreamEvent, StreamId, SubmitFailed, Took,
 };
 use curl_core::time::Instant;
-use curl_core::tls::{DriveCall, QuicTls, TlsCx, TlsKind, TlsNative};
+use curl_core::tls::{DriveCall, FreshQuicTls, QuicTls, TlsCx, TlsKind, TlsNative};
 
 /// The libraries, as the handles are given them.
 pub static NGTCP2: Ngtcp2 = Ngtcp2;
@@ -96,27 +96,32 @@ impl Http3 for Ngtcp2 {
     /// (`ngtcp2_crypto_gnutls_configure_client_session`); OpenSSL's needs
     /// nothing (`OPENSSL_QUIC_API2`). Another library's objects are
     /// refused.
-    fn setup_tls_context(&self, ctx: TlsNative) -> Result<(), &'static str> {
-        let ctx = of_crypto(ctx)?;
+    fn setup_tls_context(&self, fresh: FreshQuicTls<'_>) -> Result<(), &'static str> {
+        // Its pointers are looked through below, as `fresh`'s maker
+        // vouched: just made for this session, used by nothing else.
+        let ctx = of_crypto(fresh.native())?;
         #[cfg(crypto = "libressl")]
-        // SAFETY: the session's context, just made, not yet shared; an
-        // OpenSSL-family `SSL_CTX`, as its kind says (`of_crypto`).
+        // SAFETY: the session's context, just made and not yet shared, as
+        // `FreshQuicTls` vouches; an OpenSSL-family `SSL_CTX`, as its kind
+        // says (`of_crypto`).
         if unsafe { sys::ngtcp2_crypto_quictls_configure_client_context(ctx.context().as_ptr()) }
             != 0
         {
             return Err("ngtcp2_crypto_quictls_configure_client_context failed");
         }
         #[cfg(crypto = "boringssl")]
-        // SAFETY: the session's context, just made, not yet shared; an
-        // OpenSSL-family `SSL_CTX`, as its kind says (`of_crypto`).
+        // SAFETY: the session's context, just made and not yet shared, as
+        // `FreshQuicTls` vouches; an OpenSSL-family `SSL_CTX`, as its kind
+        // says (`of_crypto`).
         if unsafe { sys::ngtcp2_crypto_boringssl_configure_client_context(ctx.context().as_ptr()) }
             != 0
         {
             return Err("ngtcp2_crypto_boringssl_configure_client_context failed");
         }
         #[cfg(crypto = "wolfssl")]
-        // SAFETY: the session's context, just made, not yet shared; a
-        // `WOLFSSL_CTX`, as its kind says (`of_crypto`).
+        // SAFETY: the session's context, just made and not yet shared, as
+        // `FreshQuicTls` vouches; a `WOLFSSL_CTX`, as its kind says
+        // (`of_crypto`).
         if unsafe { sys::ngtcp2_crypto_wolfssl_configure_client_context(ctx.context().as_ptr()) }
             != 0
         {
@@ -127,8 +132,9 @@ impl Http3 for Ngtcp2 {
             let session = ctx
                 .session()
                 .expect("a GnuTLS QUIC session is set up once it is made");
-            // SAFETY: the session, just made, which no call is using; a
-            // `gnutls_session_t`, as its kind says (`of_crypto`).
+            // SAFETY: the session, just made, which no call is using, as
+            // `FreshQuicTls` vouches; a `gnutls_session_t`, as its kind
+            // says (`of_crypto`).
             if unsafe { sys::ngtcp2_crypto_gnutls_configure_client_session(session.as_ptr()) } != 0
             {
                 return Err("ngtcp2_crypto_gnutls_configure_client_session failed");

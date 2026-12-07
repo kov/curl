@@ -12,7 +12,7 @@ use core::ptr::{self, NonNull};
 
 use curl_alloc::{OutOfMemory, TryArc, TryVec as _, try_box};
 use curl_core::error::ErrorKind;
-use curl_core::tls::{Checked, DriveCall, TlsCx, TlsKind, TlsNative};
+use curl_core::tls::{Checked, DriveCall, FreshQuicTls, TlsCx, TlsKind, TlsNative};
 
 use crate::library::{
     self, AlpnGot, Call, FileType, Moved, NewSession, NoCtx, PeerKey, Rc, Resume, Tls12Keys, Words,
@@ -382,6 +382,14 @@ impl library::Ctx for Ctx {
         // library `WolfSsl` names, freed as they drop, which the
         // backend's session holds while its connection lives.
         unsafe { TlsNative::new(TlsKind::WolfSsl, self.ctx.cast(), ssl) }
+    }
+
+    fn fresh_quic(&self) -> FreshQuicTls<'_> {
+        // SAFETY: a `WOLFSSL_CTX`, as `native` says; the backend asks for
+        // it only as a QUIC session's context is just made, before its
+        // session object or any handshake, and no other connection shares
+        // it; borrowed from `self`, it lives while the token does.
+        unsafe { FreshQuicTls::new(self.native(None)) }
     }
 
     fn ssl(&mut self) -> Result<Ssl, OutOfMemory> {

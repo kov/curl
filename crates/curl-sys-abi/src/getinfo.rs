@@ -225,8 +225,8 @@ fn socket_as_long(s: ffi::curl_socket_t) -> c_long {
 fn rtsp_info(easy: &ShimEasy, info: CURLINFO) -> Result<Option<Value>, Recursive> {
     let long = |n: u32| Value::Long(long_of(n));
     if info == ffi::CURLINFO_RTSP_SESSION_ID {
-        return easy.with_options(|o| {
-            Some(match &o.small.rtsp_session {
+        return easy.with_rtsp_session(|s| {
+            Some(match s {
                 Some(session) => string(kept(easy, |i| &mut i.rtsp_session_id, session.id())),
                 None => Value::Ptr(ptr::null_mut()),
             })

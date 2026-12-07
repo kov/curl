@@ -249,9 +249,15 @@ fn a_request_target_is_kept() {
 fn rtsp_strings_are_kept() {
     let c = curl_easy_init();
     let kept = |c| {
+        let mut p: *const c_char = ptr::null();
+        // SAFETY: a live handle, and a value of the info's type.
+        let info = unsafe { curl_easy_getinfo(c, ffi::CURLINFO_RTSP_SESSION_ID, &raw mut p) };
+        assert_eq!(info, CURLE_OK);
+        // SAFETY: a C string the handle keeps until the next call, or NULL.
+        let id = (!p.is_null()).then(|| unsafe { CStr::from_ptr(p) }.to_bytes().to_vec());
         options(c, |o| {
             (
-                o.small.rtsp_session.as_ref().map(|s| s.id().to_vec()),
+                id,
                 o.small.rtsp_stream_uri.clone(),
                 o.small.rtsp_transport.clone(),
             )

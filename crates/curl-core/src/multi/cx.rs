@@ -1056,12 +1056,26 @@ impl<'a> TransferCx<'a> {
         self.calls.easy(id).map(Easy::rtsp)
     }
 
+    /// The RTSP session a transfer's requests are of, if any.
+    pub fn rtsp_session(&self, id: TransferId) -> Option<Option<&crate::easy::RtspSession>> {
+        self.calls.easy(id).map(Easy::rtsp_session)
+    }
+
     /// The same, to change.
     pub fn rtsp_mut(
         &mut self,
         id: TransferId,
     ) -> Option<Result<&mut crate::easy::RtspState, OutOfMemory>> {
         self.calls.easy_mut(id).map(Easy::rtsp_mut)
+    }
+
+    /// Make `session` the one a transfer's RTSP requests are of.
+    pub fn set_rtsp_session(
+        &mut self,
+        id: TransferId,
+        session: Option<crate::easy::RtspSession>,
+    ) -> Option<Result<(), OutOfMemory>> {
+        self.calls.easy_mut(id).map(|e| e.set_rtsp_session(session))
     }
 
     /// Do `command` to the jar a transfer uses (`CURLOPT_COOKIELIST`,
@@ -1409,12 +1423,28 @@ impl<H: Host> EventCx<'_, H> {
         self.slots.app(id).map(|s| s.easy.rtsp())
     }
 
+    /// As `TransferCx::rtsp_session`.
+    pub fn rtsp_session(&self, id: TransferId) -> Option<Option<&crate::easy::RtspSession>> {
+        self.slots.app(id).map(|s| s.easy.rtsp_session())
+    }
+
     /// As `TransferCx::rtsp_mut`.
     pub fn rtsp_mut(
         &mut self,
         id: TransferId,
     ) -> Option<Result<&mut crate::easy::RtspState, OutOfMemory>> {
         self.slots.app_easy_mut(id).map(Easy::rtsp_mut)
+    }
+
+    /// As `TransferCx::set_rtsp_session`.
+    pub fn set_rtsp_session(
+        &mut self,
+        id: TransferId,
+        session: Option<crate::easy::RtspSession>,
+    ) -> Option<Result<(), OutOfMemory>> {
+        self.slots
+            .app_easy_mut(id)
+            .map(|e| e.set_rtsp_session(session))
     }
 
     /// As `TransferCx::jar_command`.
@@ -1623,12 +1653,29 @@ impl<H: Host> NotifyCx<'_, H> {
         self.multi.easy(id).map(Easy::rtsp)
     }
 
+    /// As `TransferCx::rtsp_session`.
+    pub fn rtsp_session(&self, id: TransferId) -> Option<Option<&crate::easy::RtspSession>> {
+        self.multi.easy(id).map(Easy::rtsp_session)
+    }
+
     /// As `TransferCx::rtsp_mut`.
     pub fn rtsp_mut(
         &mut self,
         id: TransferId,
     ) -> Option<Result<&mut crate::easy::RtspState, OutOfMemory>> {
         self.multi.slots.app_easy_mut(id).map(Easy::rtsp_mut)
+    }
+
+    /// As `TransferCx::set_rtsp_session`.
+    pub fn set_rtsp_session(
+        &mut self,
+        id: TransferId,
+        session: Option<crate::easy::RtspSession>,
+    ) -> Option<Result<(), OutOfMemory>> {
+        self.multi
+            .slots
+            .app_easy_mut(id)
+            .map(|e| e.set_rtsp_session(session))
     }
 
     /// As `TransferCx::jar_command`.

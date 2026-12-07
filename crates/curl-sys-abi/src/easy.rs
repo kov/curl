@@ -842,6 +842,40 @@ impl ShimEasy {
         .and_then(core::convert::identity)
     }
 
+    /// Run `f` on the RTSP session the handle's requests are of, if any,
+    /// wherever it is.
+    pub(crate) fn with_rtsp_session<R>(
+        &self,
+        f: impl FnOnce(Option<&curl_core::easy::RtspSession>) -> R,
+    ) -> Result<R, Recursive> {
+        self.with_easy(|e| match e {
+            EasyRef::Easy(easy) => Ok(f(easy.rtsp_session())),
+            EasyRef::Frame(frame, id) => {
+                // SAFETY: as in `with_options`.
+                let session = unsafe { frame.rtsp_session(id) };
+                session.map(f).ok_or(Recursive)
+            }
+        })
+        .and_then(core::convert::identity)
+    }
+
+    /// Make `session` the one the handle's RTSP requests are of,
+    /// wherever it is.
+    pub(crate) fn set_rtsp_session(
+        &self,
+        session: Option<curl_core::easy::RtspSession>,
+    ) -> Result<Result<(), OutOfMemory>, Recursive> {
+        self.with_easy(|e| match e {
+            EasyRef::Easy(mut easy) => Ok(easy.set_rtsp_session(session)),
+            EasyRef::Frame(frame, id) => {
+                // SAFETY: as in `with_options`.
+                let set = unsafe { frame.set_rtsp_session(id, session) };
+                set.ok_or(Recursive)
+            }
+        })
+        .and_then(core::convert::identity)
+    }
+
     /// Run `f` on what the handle's transfer reports.
     pub(crate) fn with_report<R>(
         &self,

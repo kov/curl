@@ -2803,9 +2803,6 @@ pub struct Small {
     pub rtsp_stream_uri: Option<Vec<u8>>,
     /// The `Transport:` an RTSP SETUP sends (`CURLOPT_RTSP_TRANSPORT`).
     pub rtsp_transport: Option<Vec<u8>>,
-    /// The RTSP session the requests are of, as the application set it
-    /// or a server gave it (`CURLOPT_RTSP_SESSION_ID`).
-    pub rtsp_session: Option<RtspSession>,
     /// Takes the RTP packets interleaved on an RTSP connection, whole;
     /// without one, the write handler does (`CURLOPT_INTERLEAVEFUNCTION`).
     pub interleave: Option<Handler<dyn WriteHandler>>,
@@ -2845,60 +2842,6 @@ impl RtspRequest {
         RtspRequest::Record,
         RtspRequest::Receive,
     ];
-}
-
-/// An RTSP session's id, and the origin that gave it if a server did:
-/// one value, so that the id set again forgets where an older one came
-/// from (`STRING_RTSP_SESSION_ID`, `state.rtsp_session_origin`).
-#[derive(Debug)]
-pub struct RtspSession {
-    pub(crate) id: Vec<u8>,
-    pub(crate) from: SessionFrom,
-}
-
-/// Who gave an RTSP session's id, which decides where it goes.
-#[derive(Debug)]
-pub(crate) enum SessionFrom {
-    /// The application (`CURLOPT_RTSP_SESSION_ID`): to any origin, as it
-    /// chose.
-    Application,
-    /// A server, in a response: back to that origin alone, unless
-    /// credentials may go anywhere.
-    Server(crate::conn::Peer),
-}
-
-impl RtspSession {
-    /// An id the application gives (`CURLOPT_RTSP_SESSION_ID`).
-    pub fn given(id: Vec<u8>) -> RtspSession {
-        RtspSession {
-            id,
-            from: SessionFrom::Application,
-        }
-    }
-
-    /// Whether it goes to `peer`: an id the application gave goes
-    /// anywhere, a server's back to its origin, or anywhere where
-    /// credentials may go anywhere (`unrestricted`).
-    pub(crate) fn goes_to(&self, peer: &crate::conn::Peer, unrestricted: bool) -> bool {
-        match &self.from {
-            SessionFrom::Application => true,
-            SessionFrom::Server(origin) => origin == peer || unrestricted,
-        }
-    }
-
-    pub fn id(&self) -> &[u8] {
-        &self.id
-    }
-
-    /// A copy for a copy of the handle: the application's id, and none a
-    /// server named, which is the transfer's and not an option
-    /// (`curl_easy_duphandle` copies the option, not `state.session_id`).
-    fn copied(&self) -> Option<Result<RtspSession, OutOfMemory>> {
-        match self.from {
-            SessionFrom::Application => Some(copy(&self.id).map(RtspSession::given)),
-            SessionFrom::Server(_) => None,
-        }
-    }
 }
 
 /// A TFTP block size, within what TFTP allows.
@@ -3008,7 +2951,6 @@ impl ColdGroup for Small {
         rtsp_request: RtspRequest::Options,
         rtsp_stream_uri: None,
         rtsp_transport: None,
-        rtsp_session: None,
         interleave: None,
     };
 }
@@ -3023,11 +2965,6 @@ impl Small {
             rtsp_request: self.rtsp_request,
             rtsp_stream_uri: self.rtsp_stream_uri.as_deref().map(copy).transpose()?,
             rtsp_transport: self.rtsp_transport.as_deref().map(copy).transpose()?,
-            rtsp_session: self
-                .rtsp_session
-                .as_ref()
-                .and_then(RtspSession::copied)
-                .transpose()?,
             interleave: self.interleave.clone(),
         })
     }

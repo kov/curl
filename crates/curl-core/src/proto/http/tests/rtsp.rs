@@ -3,7 +3,8 @@
 //! out for the interleave handler.
 
 use super::*;
-use crate::options::{RtspRequest, RtspSession};
+use crate::easy::RtspSession;
+use crate::options::RtspRequest;
 
 /// Reads the transfer's sequence numbers from inside its write handler,
 /// and sets the server's.
@@ -376,13 +377,7 @@ fn a_session_named_is_kept_and_checked() {
     let first: &[u8] = b"RTSP/1.0 200 OK\r\nCSeq: 1\r\nSession: abc;timeout=9\r\n\r\n";
     let (ran, _) = rtsp(&[first], |_| {});
     assert_eq!(ran.result, Ok(()));
-    let session = ran
-        .easy
-        .options()
-        .small
-        .rtsp_session
-        .as_ref()
-        .map(RtspSession::id);
+    let session = ran.easy.rtsp_session().map(RtspSession::id);
     assert_eq!(session, Some(&b"abc"[..]));
     // The same id again is the same session.
     let same: &[u8] = b"RTSP/1.0 200 OK\r\nCSeq: 2\r\nSession: abc\r\n\r\n";
@@ -413,19 +408,30 @@ fn a_copy_of_the_handle_leaves_a_server_s_session() {
     let first: &[u8] = b"RTSP/1.0 200 OK\r\nCSeq: 1\r\nSession: abc\r\n\r\n";
     let (ran, _) = rtsp(&[first], |_| {});
     assert_eq!(ran.result, Ok(()));
-    let session = |e: &Easy| {
-        e.options()
-            .small
-            .rtsp_session
-            .as_ref()
-            .map(|s| s.id().to_vec())
-    };
+    let session = |e: &Easy| e.rtsp_session().map(|s| s.id().to_vec());
     assert_eq!(session(&ran.easy), Some(b"abc".to_vec()));
     assert_eq!(session(&ran.easy.try_clone().unwrap()), None);
     let mut given = Easy::new();
-    given.options_mut().small.make_mut().unwrap().rtsp_session =
-        Some(RtspSession::given(b"mine".to_vec()));
+    given
+        .set_rtsp_session(Some(RtspSession::given(b"mine".to_vec())))
+        .unwrap();
     assert_eq!(session(&given.try_clone().unwrap()), Some(b"mine".to_vec()));
+}
+
+/// A session a server named is the handle's until `reset`, which
+/// forgets it as C frees `state.session_id`; options set again keep it.
+#[test]
+fn a_server_s_session_is_kept_until_reset() {
+    let first: &[u8] = b"RTSP/1.0 200 OK\r\nCSeq: 1\r\nSession: abc\r\n\r\n";
+    let (mut ran, _) = rtsp(&[first], |_| {});
+    assert_eq!(ran.result, Ok(()));
+    *ran.easy.options_mut() = Options::default();
+    assert!(
+        ran.easy.rtsp_session().is_some(),
+        "options set again keep it"
+    );
+    ran.easy.reset();
+    assert!(ran.easy.rtsp_session().is_none(), "reset forgets it");
 }
 
 /// A session a server named goes back only to its origin, unless
@@ -434,24 +440,26 @@ fn a_copy_of_the_handle_leaves_a_server_s_session() {
 fn a_session_goes_only_to_the_origin_that_named_it() {
     let ok: &[u8] = b"RTSP/1.0 200 OK\r\nCSeq: 1\r\n\r\n";
     let elsewhere = || {
-        crate::options::SessionFrom::Server(crate::conn::Peer::new(
+        crate::easy::SessionFrom::Server(crate::conn::Peer::new(
             crate::conn::Scheme::of("rtsp"),
             b"example.com".to_vec(),
             PORT,
             None,
         ))
     };
-    for (origin, unrestricted, sent) in [
+    for (from, unrestricted, sent) in [
         (elsewhere(), false, false),
         (elsewhere(), true, true),
-        (crate::options::SessionFrom::Application, false, true),
+        (crate::easy::SessionFrom::Application, false, true),
     ] {
-        let (ran, _) = rtsp(&[ok], |o| {
+        let mut e = Easy::new();
+        e.set_rtsp_session(Some(RtspSession {
+            id: b"abc".to_vec(),
+            from,
+        }))
+        .unwrap();
+        let (ran, _) = rtsp_with(e, &[ok], false, usize::MAX, |o| {
             o.http.unrestricted_auth = unrestricted;
-            o.small.make_mut().unwrap().rtsp_session = Some(RtspSession {
-                id: b"abc".to_vec(),
-                from: origin,
-            });
         });
         assert_eq!(ran.result, Ok(()));
         let request = String::from_utf8_lossy(&ran.request).into_owned();
@@ -578,7 +586,16 @@ fn ok_for(cseq: u32) -> Vec<u8> {
 
 /// `set`'s request, with no user agent: what it came to and what went.
 fn sent(replies: &[&[u8]], set: impl FnOnce(&mut Options)) -> (Result<(), ErrorKind>, String) {
-    let (ran, _) = rtsp(replies, |o| {
+    sent_on(Easy::new(), replies, set)
+}
+
+/// As `sent`, on `e`.
+fn sent_on(
+    e: Easy,
+    replies: &[&[u8]],
+    set: impl FnOnce(&mut Options),
+) -> (Result<(), ErrorKind>, String) {
+    let (ran, _) = rtsp_with(e, replies, false, usize::MAX, |o| {
         o.http.user_agent = None;
         set(o);
     });
@@ -725,7 +742,6 @@ fn each_kind_s_own_headers_are_sent_as_c_sends_them() {
         });
     }
     fn ranged(o: &mut Options) {
-        o.small.make_mut().unwrap().rtsp_session = Some(RtspSession::given(b"s1".to_vec()));
         o.range = Some(b"npt=0-".to_vec());
     }
     let ok = ok_for(1);
@@ -782,7 +798,17 @@ fn each_kind_s_own_headers_are_sent_as_c_sends_them() {
         ),
     ];
     for (name, set, want) in cases {
-        assert_eq!(sent(&[&ok], set), (Ok(()), want.to_string()), "{name}");
+        // The ranged cases are of a session the application set.
+        let mut e = Easy::new();
+        if name.ends_with("range") {
+            e.set_rtsp_session(Some(RtspSession::given(b"s1".to_vec())))
+                .unwrap();
+        }
+        assert_eq!(
+            sent_on(e, &[&ok], set),
+            (Ok(()), want.to_string()),
+            "{name}"
+        );
     }
 }
 

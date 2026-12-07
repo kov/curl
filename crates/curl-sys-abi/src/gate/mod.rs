@@ -20,7 +20,7 @@ use core::cell::{Cell, OnceCell};
 use core::ptr::NonNull;
 
 use curl_alloc::OutOfMemory;
-use curl_core::easy::{Easy, RtspState};
+use curl_core::easy::{Easy, RtspSession, RtspState};
 use curl_core::multi::{EventCx, NotifyCx, SessionsOut, TransferCx, TransferId};
 use curl_core::options::Options;
 use curl_core::report::TransferReport;
@@ -229,6 +229,62 @@ impl Frame {
                 // SAFETY: as the caller guarantees, the adapter that lent
                 // the context does not use it until its callback returns.
                 unsafe { &mut *cx.as_ptr() }.rtsp_mut(id)
+            }
+        }
+    }
+
+    /// The RTSP session a transfer's requests are of, through the
+    /// context lent.
+    ///
+    /// # Safety
+    ///
+    /// As `options_mut`.
+    pub(crate) unsafe fn rtsp_session<'a>(self, id: TransferId) -> Option<Option<&'a RtspSession>> {
+        match self {
+            Frame::Transfer(cx) => {
+                // SAFETY: as the caller guarantees, the adapter that lent
+                // the context does not use it until its callback returns.
+                unsafe { &*cx.as_ptr() }.rtsp_session(id)
+            }
+            Frame::Event(cx) => {
+                // SAFETY: as the caller guarantees, the adapter that lent
+                // the context does not use it until its callback returns.
+                unsafe { &*cx.as_ptr() }.rtsp_session(id)
+            }
+            Frame::Notify(cx) => {
+                // SAFETY: as the caller guarantees, the adapter that lent
+                // the context does not use it until its callback returns.
+                unsafe { &*cx.as_ptr() }.rtsp_session(id)
+            }
+        }
+    }
+
+    /// Make `session` the one a transfer's RTSP requests are of, through
+    /// the context lent.
+    ///
+    /// # Safety
+    ///
+    /// As `options_mut`.
+    pub(crate) unsafe fn set_rtsp_session(
+        self,
+        id: TransferId,
+        session: Option<RtspSession>,
+    ) -> Option<Result<(), OutOfMemory>> {
+        match self {
+            Frame::Transfer(cx) => {
+                // SAFETY: as the caller guarantees, the adapter that lent
+                // the context does not use it until its callback returns.
+                unsafe { &mut *cx.as_ptr() }.set_rtsp_session(id, session)
+            }
+            Frame::Event(cx) => {
+                // SAFETY: as the caller guarantees, the adapter that lent
+                // the context does not use it until its callback returns.
+                unsafe { &mut *cx.as_ptr() }.set_rtsp_session(id, session)
+            }
+            Frame::Notify(cx) => {
+                // SAFETY: as the caller guarantees, the adapter that lent
+                // the context does not use it until its callback returns.
+                unsafe { &mut *cx.as_ptr() }.set_rtsp_session(id, session)
             }
         }
     }

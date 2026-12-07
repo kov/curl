@@ -33,7 +33,7 @@ use curl_core::options::{
     UploadFlags, UseSsl, UserHeaders,
 };
 use curl_core::options::{
-    Ccc, CreateDirs, ForOrigin, FtpMethod, RtspRequest, RtspSession, SslAuth, TftpBlockSize,
+    Ccc, CreateDirs, ForOrigin, FtpMethod, RtspRequest, SslAuth, TftpBlockSize,
 };
 use curl_core::time::TimeLimit;
 use curl_core::tls::TlsSupport;
@@ -358,6 +358,28 @@ fn set_schemes(
         }
     }
     Ok(())
+}
+
+/// Set the RTSP session the handle's requests are of: the handle's, not
+/// an option, as C's `state.session_id` is. An id set is the
+/// application's, from no origin of a server's (`Curl_peer_unlink`).
+///
+/// # Safety
+///
+/// `p` is a C string or NULL.
+unsafe fn rtsp_session_option(easy: &ShimEasy, p: *mut c_void) -> CURLcode {
+    // SAFETY: as the caller guarantees.
+    let value = match unsafe { owned(p) } {
+        Ok(value) => value,
+        Err(Refused::OutOfMemory) => return CURLE_OUT_OF_MEMORY,
+        Err(_) => return CURLE_BAD_FUNCTION_ARGUMENT,
+    };
+    let session = value.map(curl_core::easy::RtspSession::given);
+    match easy.set_rtsp_session(session) {
+        Ok(Ok(())) => CURLE_OK,
+        Ok(Err(OutOfMemory)) => CURLE_OUT_OF_MEMORY,
+        Err(_) => CURLE_RECURSIVE_API_CALL,
+    }
 }
 
 /// A copy of the string at `p`, or none for NULL.
@@ -1237,15 +1259,6 @@ fn apply(
             if *kind != RtspRequest::default() || options.small.made_mut().is_some() {
                 options.small.assign(|g| &mut g.rtsp_request, *kind)?;
             }
-        }
-        // An id set is the application's, from no origin of a server's
-        // (`Curl_peer_unlink`).
-        (ffi::CURLOPT_RTSP_SESSION_ID, Ptr(p)) => {
-            // SAFETY: the application passes a C string or NULL.
-            let value = unsafe { owned(p) }?;
-            options
-                .small
-                .set(|g| &mut g.rtsp_session, value.map(RtspSession::given))?;
         }
         (ffi::CURLOPT_RTSP_STREAM_URI, Ptr(p)) => {
             // SAFETY: the application passes a C string or NULL.
@@ -2195,6 +2208,10 @@ unsafe fn set_arg(easy: &ShimEasy, option: CURLoption, arg: Arg) -> CURLcode {
         (ffi::CURLOPT_RTSP_CLIENT_CSEQ | ffi::CURLOPT_RTSP_SERVER_CSEQ, Arg::Long(n)) => Some(*n),
         _ => None,
     };
+    if let (ffi::CURLOPT_RTSP_SESSION_ID, Arg::Ptr(p)) = (option, &arg) {
+        // SAFETY: the application passes a C string or NULL.
+        return unsafe { rtsp_session_option(easy, *p) };
+    }
     let me = NonNull::from(easy);
     let applied = easy.with_options(|o| apply(me, o, option, arg));
     if option == ffi::CURLOPT_URL && applied.is_ok() {

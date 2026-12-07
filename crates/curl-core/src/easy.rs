@@ -93,11 +93,9 @@ pub struct Easy {
     /// one, only the lines of a verbose transfer that belong to no
     /// component are traced.
     components: Option<Components>,
-    /// RTSP's sequence numbers and interleaved channels, from one
-    /// request and connection to the next: kept through `reset`, not
-    /// copied with the handle (C's `state.rtsp_*`). Made the first time
-    /// either is set: few handles speak RTSP.
-    rtsp: Option<Box<RtspState>>,
+    /// What RTSP keeps from one request to the next. Made the first
+    /// time any of it is set: few handles speak RTSP.
+    rtsp: Option<Box<RtspKept>>,
     /// What C keeps of the resolves its transfers started and has not let
     /// go of yet (`state.async`): not copied with the handle.
     pub(crate) asyncs: crate::conn::asyncs::Asyncs,
@@ -167,6 +165,10 @@ impl EasyView<'_> {
 
     pub fn rtsp_mut(&mut self) -> Result<&mut RtspState, OutOfMemory> {
         self.easy.rtsp_mut()
+    }
+
+    pub fn set_rtsp_session(&mut self, session: Option<RtspSession>) -> Result<(), OutOfMemory> {
+        self.easy.set_rtsp_session(session)
     }
 
     pub fn set_libraries(&mut self, libraries: SharedLibraries) {
@@ -289,6 +291,76 @@ impl From<OutOfMemory> for JarError {
     fn from(_: OutOfMemory) -> JarError {
         JarError::OutOfMemory
     }
+}
+
+/// An RTSP session's id, and the origin that gave it if a server did:
+/// one value, so that the id set again forgets where an older one came
+/// from (`STRING_RTSP_SESSION_ID`, `state.rtsp_session_origin`).
+#[derive(Debug)]
+pub struct RtspSession {
+    pub(crate) id: Vec<u8>,
+    pub(crate) from: SessionFrom,
+}
+
+/// Who gave an RTSP session's id, which decides where it goes.
+#[derive(Debug)]
+pub(crate) enum SessionFrom {
+    /// The application (`CURLOPT_RTSP_SESSION_ID`): to any origin, as it
+    /// chose.
+    Application,
+    /// A server, in a response: back to that origin alone, unless
+    /// credentials may go anywhere.
+    Server(crate::conn::Peer),
+}
+
+impl RtspSession {
+    /// An id the application gives (`CURLOPT_RTSP_SESSION_ID`).
+    pub fn given(id: Vec<u8>) -> RtspSession {
+        RtspSession {
+            id,
+            from: SessionFrom::Application,
+        }
+    }
+
+    /// Whether it goes to `peer`: an id the application gave goes
+    /// anywhere, a server's back to its origin, or anywhere where
+    /// credentials may go anywhere (`unrestricted`).
+    pub(crate) fn goes_to(&self, peer: &crate::conn::Peer, unrestricted: bool) -> bool {
+        match &self.from {
+            SessionFrom::Application => true,
+            SessionFrom::Server(origin) => origin == peer || unrestricted,
+        }
+    }
+
+    pub fn id(&self) -> &[u8] {
+        &self.id
+    }
+
+    /// A copy for a copy of the handle: the application's id, and none a
+    /// server named, which is the transfer's and not an option
+    /// (`curl_easy_duphandle` copies the option, not `state.session_id`).
+    pub(crate) fn copied(&self) -> Option<Result<RtspSession, OutOfMemory>> {
+        match self.from {
+            SessionFrom::Application => {
+                Some(crate::options::copy(&self.id).map(RtspSession::given))
+            }
+            SessionFrom::Server(_) => None,
+        }
+    }
+}
+
+/// What RTSP keeps from one request to the next.
+#[derive(Debug, Default)]
+struct RtspKept {
+    /// Its sequence numbers and interleaved channels, from one request
+    /// and connection to the next: kept through `reset`, not copied with
+    /// the handle (C's `state.rtsp_*`).
+    state: RtspState,
+    /// The session the requests are of, as the application set it or a
+    /// server gave it (`CURLOPT_RTSP_SESSION_ID`, `state.session_id`): the
+    /// handle's, not an option, so that a copy of the handle carries the
+    /// application's alone, and `reset` forgets it.
+    session: Option<RtspSession>,
 }
 
 /// What RTSP keeps from one request and connection to the next, through
@@ -726,7 +798,13 @@ impl Easy {
             share_watch: None,
             libraries: self.libraries.clone(),
             components: self.components.clone(),
-            rtsp: None,
+            rtsp: match self.rtsp_session().and_then(RtspSession::copied) {
+                Some(session) => Some(try_box(RtspKept {
+                    state: RtspState::default(),
+                    session: Some(session?),
+                })?),
+                None => None,
+            },
             asyncs: Default::default(),
         };
         prepare(&mut copy.options)?;
@@ -796,6 +874,9 @@ impl Easy {
         self.wildcard_resolve = false;
         self.auth = Auth::default();
         self.set_cookies = 0;
+        if let Some(rtsp) = &mut self.rtsp {
+            rtsp.session = None;
+        }
     }
 
     /// Let go of what the handle keeps of the resolves its transfers
@@ -826,13 +907,37 @@ impl Easy {
 
     /// What RTSP keeps from one request to the next.
     pub fn rtsp(&self) -> RtspState {
-        self.rtsp.as_deref().copied().unwrap_or_default()
+        self.rtsp.as_deref().map(|r| r.state).unwrap_or_default()
     }
 
     /// The same, to change: made now if not yet.
     pub fn rtsp_mut(&mut self) -> Result<&mut RtspState, curl_alloc::OutOfMemory> {
+        Ok(&mut self.rtsp_kept()?.state)
+    }
+
+    /// The RTSP session its requests are of, if any.
+    pub fn rtsp_session(&self) -> Option<&RtspSession> {
+        self.rtsp.as_deref().and_then(|r| r.session.as_ref())
+    }
+
+    /// Make `session` the one its requests are of: an id the application
+    /// gives, or a server's. None forgets one without making room.
+    pub fn set_rtsp_session(
+        &mut self,
+        session: Option<RtspSession>,
+    ) -> Result<(), curl_alloc::OutOfMemory> {
+        match (session, &mut self.rtsp) {
+            (None, None) => {}
+            (None, Some(rtsp)) => rtsp.session = None,
+            (Some(session), _) => self.rtsp_kept()?.session = Some(session),
+        }
+        Ok(())
+    }
+
+    /// What RTSP keeps, made now if not yet.
+    fn rtsp_kept(&mut self) -> Result<&mut RtspKept, curl_alloc::OutOfMemory> {
         if self.rtsp.is_none() {
-            self.rtsp = Some(curl_alloc::try_box(RtspState::default())?);
+            self.rtsp = Some(try_box(RtspKept::default())?);
         }
         Ok(self.rtsp.as_deref_mut().expect("made above"))
     }

@@ -24,10 +24,11 @@ use crate::conn::line::LineConn;
 use crate::conn::{ConnLease, Peer};
 use crate::date::{HttpDate, OutOfRange};
 use crate::deliver::{Directions, Expect, Pipeline};
+use crate::easy::RtspSession;
 use crate::error::ErrorKind;
 use crate::multi::Host;
 use crate::multi::state::StepCx;
-use crate::options::{AuthMethods, Follow, Method, RtspRequest, RtspSession, UploadSource};
+use crate::options::{AuthMethods, Follow, Method, RtspRequest, UploadSource};
 use crate::proto::http1::framing::{Asked, Framing};
 use crate::proto::http1::request::{Accepted, Conditional, RtspContent, RtspHead, render_rtsp};
 use crate::proto::http1::response::{self, Exchange, HeadParser};
@@ -605,7 +606,6 @@ impl Request {
         auth_trace(cx, "Server", auth.used, credentials);
         let options = cx.easy().options();
         let headers = &options.http.headers;
-        let small = &options.small;
         let range = match kind {
             RtspRequest::Play | RtspRequest::Pause | RtspRequest::Record
                 if !headers.replaces(b"Range") =>
@@ -616,9 +616,9 @@ impl Request {
         };
         // A session a server gave goes back only to its origin, unless
         // credentials may go anywhere.
-        let session = small
-            .rtsp_session
-            .as_ref()
+        let session = cx
+            .easy()
+            .rtsp_session()
             .filter(|s| s.goes_to(self.base.peer(), options.http.unrestricted_auth));
         if headers.replaces(b"CSeq") {
             return Err(trace::fail(
@@ -930,8 +930,7 @@ impl Request {
                     format_args!("Got a blank Session ID"),
                 ));
             };
-            let small = &cx.easy().options().small;
-            match &small.rtsp_session {
+            match cx.easy().rtsp_session() {
                 Some(session) if session.id() != id => {
                     let wanted = super::copied(session.id())?;
                     return Err(trace::fail_with(
@@ -950,16 +949,13 @@ impl Request {
                 None => {
                     let session = RtspSession {
                         id: super::copied(id)?,
-                        from: crate::options::SessionFrom::Server(
+                        from: crate::easy::SessionFrom::Server(
                             origin.try_clone().map_err(|_| ErrorKind::OutOfMemory)?,
                         ),
                     };
                     cx.easy_mut()
-                        .options_mut()
-                        .small
-                        .make_mut()
-                        .map_err(|_| ErrorKind::OutOfMemory)?
-                        .rtsp_session = Some(session);
+                        .set_rtsp_session(Some(session))
+                        .map_err(|_| ErrorKind::OutOfMemory)?;
                 }
             }
         } else if starts(line, b"Transport:") {

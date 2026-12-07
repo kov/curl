@@ -24,7 +24,7 @@ witness: curl-core proto::http::tests::rtsp::a_cseq_other_than_the_request_s_fai
         if false {
 
 === a session a server named goes to another origin
-file: crates/curl-core/src/options/mod.rs
+file: crates/curl-core/src/easy.rs
 witness: curl-core proto::http::tests::rtsp::a_session_goes_only_to_the_origin_that_named_it
 --- old
             SessionFrom::Server(origin) => origin == peer || unrestricted,
@@ -147,7 +147,7 @@ witness: curl-core proto::http::tests::rtsp::requests_with_bodies_are_sent_as_c_
             _ if false => None,
 
 === a session id the application gave goes nowhere else
-file: crates/curl-core/src/options/mod.rs
+file: crates/curl-core/src/easy.rs
 witness: curl-core proto::http::tests::rtsp::a_session_goes_only_to_the_origin_that_named_it
 --- old
             SessionFrom::Application => true,
@@ -155,12 +155,12 @@ witness: curl-core proto::http::tests::rtsp::a_session_goes_only_to_the_origin_t
             SessionFrom::Application => false,
 
 === a copy of the handle takes a server's RTSP session as the application's
-file: crates/curl-core/src/options/mod.rs
+file: crates/curl-core/src/easy.rs
 witness: curl-core proto::http::tests::rtsp::a_copy_of_the_handle_leaves_a_server_s_session
 --- old
             SessionFrom::Server(_) => None,
 --- new
-            SessionFrom::Server(_) => Some(copy(&self.id).map(RtspSession::given)),
+            SessionFrom::Server(_) => Some(crate::options::copy(&self.id).map(RtspSession::given)),
 
 === RTSP is spoken over HTTP/2 or HTTP/3 where it is asked for without HTTP/1.x
 file: crates/curl-core/src/proto/http/rtsp.rs
@@ -169,3 +169,13 @@ witness: curl-core proto::http::tests::rtsp::rtsp_asked_for_without_http1_is_ref
         if !request.neg.wanted.h1 || !request.neg.allowed.h1 {
 --- new
         if false {
+
+=== a reset keeps the session a server named
+file: crates/curl-core/src/easy.rs
+witness: curl-core proto::http::tests::rtsp::a_server_s_session_is_kept_until_reset
+features: test-util
+--- old
+        if let Some(rtsp) = &mut self.rtsp {
+            rtsp.session = None;
+        }
+--- new

@@ -313,23 +313,43 @@ mod over_the_wire {
         assert!(!ran.text.contains("TFTP error"), "{}", ran.text);
     }
 
-    /// Once the server answered, a datagram from elsewhere fails the
-    /// transfer.
+    /// Once the server answered, a datagram from another port is answered
+    /// with ERROR 5 and ignored, the transfer carried on (RFC 1350).
     #[test]
-    fn a_datagram_from_another_address_fails() {
-        let other = SocketAddr::from(([127, 0, 0, 2], PORT));
+    fn a_datagram_from_another_port_is_refused_and_ignored() {
+        let other = SocketAddr::from(([127, 0, 0, 1], 9));
         let full = [b'a'; 512];
-        let talk = Conversation::replies(&[&data(1, &full), &data(2, b"")], false)
+        let talk = Conversation::replies(&[&data(1, &full), &data(2, b"z")], false)
             .per_send()
-            .datagrams_from(1, other);
-        let (_, ran) = against(talk, "tftp://127.0.0.1:PORT/f", |_| {});
-        assert_eq!(ran.result, Some(Err(ErrorKind::RecvError)), "{}", ran.text);
+            .stray(1, other, &data(2, b"evil"));
+        let (_, ran) = against(talk.clone(), "tftp://127.0.0.1:PORT/f", |_| {});
+        assert_eq!(ran.result, Some(Ok(())), "{}", ran.text);
+        assert_eq!(ran.body, [&full[..], b"z"].concat());
+        assert_eq!(
+            talk.sent_to_stray(),
+            [b"\0\x05\0\x05Unknown transfer ID\0".to_vec()]
+        );
         assert!(
-            ran.text.contains("Data received from another address"),
+            ran.text
+                .contains("Data received from another address, ignored"),
             "{}",
             ran.text
         );
-        assert_eq!(ran.body, full);
+    }
+
+    /// The first answer is taken only from the address asked: one from
+    /// another host, there first, is refused and the server's taken.
+    #[test]
+    fn a_first_answer_from_another_host_is_refused() {
+        let other = SocketAddr::from(([127, 0, 0, 2], PORT));
+        let talk = Conversation::replies(&[&data(1, b"good")], false)
+            .per_send()
+            .stray(0, other, &data(1, b"evil"));
+        let (said, ran) = against(talk.clone(), "tftp://127.0.0.1:PORT/f", |_| {});
+        assert_eq!(ran.result, Some(Ok(())), "{}", ran.text);
+        assert_eq!(ran.body, b"good");
+        assert_eq!(talk.sent_to_stray().len(), 1);
+        assert_eq!(said, [RRQ, &ack(1)].concat());
     }
 
     /// A datagram too short for its head is taken as a time-out, the

@@ -1109,9 +1109,11 @@ struct Wire {
     /// sends of them so far: a TLS close_notify, which a server meets
     /// with its own or nothing, never with its next reply.
     unanswered: Option<(&'static [u8], usize)>,
-    /// Its datagrams from the reply numbered first on come from this
-    /// address, not the peer's.
-    datagrams_from: Option<(usize, SocketAddr)>,
+    /// A datagram from another address, read just before the reply it
+    /// names (counted from 0) once that reply is ready; and what was
+    /// sent to that address, which the peer does not answer.
+    stray: Option<(usize, SocketAddr, Vec<u8>)>,
+    to_stray: Vec<Vec<u8>>,
     /// The peer speaks first: its first reply is there before anything
     /// is sent, a line protocol's greeting, and each send after that ends
     /// a line with CRLF is answered with the next (a fake TLS handshake's
@@ -1240,14 +1242,23 @@ impl Conversation {
         )
     }
 
-    /// The same peer, its datagrams from reply `first` on (counted from
-    /// 0) coming from `from`.
-    pub fn datagrams_from(self, first: usize, from: SocketAddr) -> Conversation {
+    /// The same peer, a datagram of `bytes` from `from` arriving just
+    /// before its reply numbered `before` (counted from 0).
+    pub fn stray(self, before: usize, from: SocketAddr, bytes: &[u8]) -> Conversation {
+        let mut copy = Vec::new();
+        copy.try_extend_from_slice(bytes)
+            .expect("a test's datagram fits");
         self.0
             .lock()
             .expect("no test panics holding the wire")
-            .datagrams_from = Some((first, from));
+            .stray = Some((before, from, copy));
         self
+    }
+
+    /// What was sent to the stray datagram's address, each datagram.
+    pub fn sent_to_stray(&self) -> Vec<Vec<u8>> {
+        let wire = self.0.lock().expect("no test panics holding the wire");
+        wire.to_stray.clone()
     }
 
     /// The same peer, answering each send with its next reply.
@@ -2608,15 +2619,20 @@ impl Socket for FakeSocket {
     /// A datagram to the address it was opened for, or the one its
     /// datagrams come from, as a stream's send.
     fn send_to(&self, buf: &[u8], to: SocketAddr) -> io::Result<usize> {
-        let other = self
-            .wire
-            .0
-            .lock()
-            .expect("no test panics holding the wire")
-            .datagrams_from
-            .map(|(_, from)| from);
+        {
+            let mut wire = self.wire.0.lock().expect("no test panics holding the wire");
+            if wire.stray.as_ref().is_some_and(|(_, from, _)| *from == to) {
+                let mut copy = Vec::new();
+                copy.try_extend_from_slice(buf)
+                    .map_err(|_| io::Error::from(io::ErrorKind::OutOfMemory))?;
+                wire.to_stray
+                    .try_push(copy)
+                    .map_err(|_| io::Error::from(io::ErrorKind::OutOfMemory))?;
+                return Ok(buf.len());
+            }
+        }
         assert!(
-            Remote::Inet(to) == self.opened_for || Some(to) == other,
+            Remote::Inet(to) == self.opened_for,
             "sent to its peer, not {to}"
         );
         match self.send(buf)? {
@@ -2625,20 +2641,28 @@ impl Socket for FakeSocket {
         }
     }
 
-    /// Each reply is a datagram from the address it was opened for, or
-    /// from the one `Conversation::datagrams_from` names; what of one
-    /// does not fit is lost, as a datagram's is.
+    /// Each reply is a datagram from the address it was opened for, the
+    /// stray one `Conversation::stray` names read before its reply; what
+    /// of one does not fit is lost, as a datagram's is.
     fn recv_from(&self, buf: &mut [u8]) -> io::Result<Option<(usize, SocketAddr)>> {
         let Remote::Inet(peer) = self.opened_for else {
             return Err(io::ErrorKind::Unsupported.into());
         };
-        let from = {
-            let wire = self.wire.0.lock().expect("no test panics holding the wire");
-            match wire.datagrams_from {
-                Some((first, from)) if wire.answered >= first => from,
-                _ => peer,
+        {
+            let mut wire = self.wire.0.lock().expect("no test panics holding the wire");
+            let due = wire.stray.as_ref().is_some_and(|(before, _, bytes)| {
+                *before == wire.answered && wire.read == 0 && !bytes.is_empty()
+            });
+            if due && wire.readable() {
+                let (_, from, bytes) = wire.stray.as_mut().expect("due");
+                let n = bytes.len().min(buf.len());
+                buf[..n].copy_from_slice(&bytes[..n]);
+                // Read once; the address stays, for what is sent to it.
+                bytes.clear();
+                return Ok(Some((n, *from)));
             }
-        };
+        }
+        let from = peer;
         Ok(match self.recv(buf)? {
             Recv::Data(n) => {
                 let mut wire = self.wire.0.lock().expect("no test panics holding the wire");

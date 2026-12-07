@@ -38,6 +38,10 @@ const BLKSIZE_DEFAULT: usize = 512;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Event(u16);
 
+/// What a datagram from a stranger is answered with: ERROR 5, unknown
+/// transfer ID (RFC 1350, section 4).
+const UNKNOWN_TRANSFER_ID: &[u8] = b"\0\x05\0\x05Unknown transfer ID\0";
+
 impl Event {
     const INIT: Event = Event(0);
     const RRQ: Event = Event(1);
@@ -809,7 +813,7 @@ impl Request {
     }
 
     /// Read the packet waiting, if one does (`tftp_receive_packet`):
-    /// whether one was.
+    /// whether one from the server was.
     fn receive<H: Host>(
         &mut self,
         cx: &mut StepCx<'_, H>,
@@ -830,16 +834,30 @@ impl Request {
             Err(_) => (0, None),
         };
         if let Some(from) = from {
-            match self.remote {
-                Some(pinned) if pinned != from => {
-                    return Err(trace::fail(
-                        cx,
-                        ErrorKind::RecvError,
-                        format_args!("Data received from another address"),
-                    ));
+            // The first answer is taken only from the address asked, on
+            // whichever port the server chose; after it, only from that
+            // port. Another's is answered as RFC 1350 says, and the
+            // transfer carries on.
+            let ours = match self.remote {
+                Some(pinned) => pinned == from,
+                None => match lease.conn().remote() {
+                    Some(Remote::Inet(asked)) => asked.ip() == from.ip(),
+                    _ => return Err(ErrorKind::FailedInit),
+                },
+            };
+            if !ours {
+                trace::info(
+                    cx,
+                    format_args!("Data received from another address, ignored"),
+                );
+                if let Err(e) = socket.send_to(UNKNOWN_TRANSFER_ID, from) {
+                    let why = ErrorText::of(&e);
+                    trace::info_with(cx, &[b"Answering it failed: ", why.as_bytes()]);
                 }
-                Some(_) => {}
-                None => self.remote = Some(from),
+                return Ok(false);
+            }
+            if self.remote.is_none() {
+                self.remote = Some(from);
             }
         }
         self.rbytes = n;

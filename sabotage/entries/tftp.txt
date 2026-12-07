@@ -38,13 +38,41 @@ witness: curl-core proto::tftp::tests::the_first_packet_is_made_as_c_makes_it
 --- new
         if blksize <= at {
 
-=== a datagram from another address is taken
+=== a datagram from another port, once the server answered, is taken
 file: crates/curl-core/src/proto/tftp.rs
-witness: curl-core proto::tftp::tests::over_the_wire::a_datagram_from_another_address_fails
+witness: curl-core proto::tftp::tests::over_the_wire::a_datagram_from_another_port_is_refused_and_ignored
 --- old
-                Some(pinned) if pinned != from => {
+                Some(pinned) => pinned == from,
 --- new
-                Some(pinned) if false && pinned != from => {
+                Some(_) => true,
+
+=== the first answer is taken from whichever host sends it
+file: crates/curl-core/src/proto/tftp.rs
+witness: curl-core proto::tftp::tests::over_the_wire::a_first_answer_from_another_host_is_refused
+--- old
+                    Some(Remote::Inet(asked)) => asked.ip() == from.ip(),
+--- new
+                    Some(Remote::Inet(_)) => true,
+
+=== a stranger's datagram fails the transfer
+file: crates/curl-core/src/proto/tftp.rs
+witness: curl-core proto::tftp::tests::over_the_wire::a_datagram_from_another_port_is_refused_and_ignored
+--- old
+                return Ok(false);
+            }
+            if self.remote.is_none() {
+--- new
+                return Err(ErrorKind::RecvError);
+            }
+            if self.remote.is_none() {
+
+=== a stranger is not answered
+file: crates/curl-core/src/proto/tftp.rs
+witness: curl-core proto::tftp::tests::over_the_wire::a_datagram_from_another_port_is_refused_and_ignored
+--- old
+                if let Err(e) = socket.send_to(UNKNOWN_TRANSFER_ID, from) {
+--- new
+                if let Err(e) = Ok::<usize, std::io::Error>(0) {
 
 === a block sent again is delivered again
 file: crates/curl-core/src/proto/tftp.rs

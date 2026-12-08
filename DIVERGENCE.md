@@ -1257,7 +1257,7 @@ so: weaknesses kept because C has them.
   connection (`lib/vssh/libssh.c` `myssh_is_known`, its default case), and its libssh2 backend
   replaces it. Here the libssh machine writes the known-hosts file again without the entries
   libssh matches to the host with a key of the server key's type, keeping every other line, and
-  adds the key, as libssh2's does; a write that fails warns, as below. libssh2's C writes the
+  adds the key, as libssh2's does; a write that fails warns, as below. The C over libssh2 writes the
   file from its own list of entries, so comments and lines it cannot read are lost; here they
   are kept. Read from the code. Pinned by `a_key_taken_in_place_of_the_file_s_replaces_its_entry`
   (`crates/curl-core/src/proto/ssh/tests.rs`) and
@@ -1277,7 +1277,7 @@ so: weaknesses kept because C has them.
   first (`Curl_cf_ngtcp2_ctx_cleanup`, "as ngtcp2 objects might be registered there"), so as
   `ngtcp2_conn_del` runs, the connection's native handle names a freed session (GnuTLS's,
   wolfSSL's and BoringSSL's and LibreSSL's session object itself; OpenSSL's crypto state,
-  which outlives it). ngtcp2 1.26 reads no handle as it frees a connection, so nothing in C
+  which outlives it). Version 1.26 of ngtcp2 reads no handle as it frees a connection, so nothing in C
   goes wrong today. Here the session is first cleared of what leads back to the connection
   (`SSL_set_app_data(ssl, NULL)` or the library's equivalent, as `ngtcp2_crypto_ossl.h` asks of
   a session freed after its connection), then the connection is freed, then the session, then

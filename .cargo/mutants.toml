@@ -1438,9 +1438,21 @@ exclude_re = [
     # build alone: elsewhere it is never called. Its tests run on macOS.
     'curl-openssl/src/ssl\.rs:\d+:\d+: replace verify_continues -> c_int with Default::default\(\)$',
     # A section's network is asked only to close: a pool section polls
-    # nothing, resolves nothing and asks for no interface, so what the
-    # held network forwards of those is never reached through it.
-    'curl-core/src/conn/shutdown\.rs:.*: replace <impl Net for CloseLater<.*>>::(poll|with_resolver|link_local_scope)( ->.*)? with .*$',
+    # nothing, resolves nothing, asks for no interface and opens no
+    # socket to read knobs for, so what the held network forwards of
+    # those is never reached through it.
+    'curl-core/src/conn/shutdown\.rs:.*: replace <impl Net for CloseLater<.*>>::(poll|with_resolver|link_local_scope|socket_knobs)( ->.*)? with .*$',
+    # The network that tells the socket callback of a close is used only
+    # to close and shut connections down; an attempt reads its socket's
+    # knobs through the transfer's own network, never through it.
+    'curl-core/src/multi/cx\.rs:.*: replace <impl Net for Announcing<.*>>::socket_knobs -> .* with Default::default\(\)$',
+    # The system's knobs are read from the process's environment, which a
+    # unit test cannot set without racing the other test threads (and
+    # curl-core forbids the unsafe `set_var`); the knobs' parse is tested
+    # from given values, and the environment's reading by the debug
+    # build's runs that set them: tests 2209 and 2210, and test_19_08.
+    'curl-core/src/conn/io\.rs:.*: replace <impl Net for SystemNet>::socket_knobs -> .* with Default::default\(\)$',
+    'curl-core/src/conn/knobs\.rs:.*: replace SocketKnobs::from_env -> SocketKnobs with Default::default\(\)$',
     # A date of 0 is none whichever way it is compared: `NonZeroI64`
     # has no 0 for the guard to see.
     'curl-core/src/tls/cache\.rs:.*: replace > with >= in Expiry::from_unix$',

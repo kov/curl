@@ -6930,3 +6930,57 @@ fn the_socket_knobs_fail_ipv6_and_wait_on_a_connect() {
         at("[TCP] local address 127.0.0.1 port 40000") + 1
     );
 }
+
+/// `CURL_DBG_SOCK_FAIL_IPV6` fails only the IPv6 sockets the library
+/// opens itself: one the application's opener opens is opened, and the
+/// transfer over it done (`socket_open`).
+#[test]
+fn fail_ipv6_leaves_the_application_s_sockets_be() {
+    use crate::conn::io::{Conversation, Peer, Remote, SharedNet, SocketKind};
+    use crate::conn::knobs::{GivenKnobs, SocketKnobs};
+    use crate::handler::{Handler, SocketOpener};
+    struct Opener(Arc<curl_alloc::Lock<FakeNet>>);
+    impl SocketOpener for Opener {
+        fn open(
+            &self,
+            _: &mut TransferCx<'_>,
+            address: &mut Remote,
+            kind: SocketKind,
+        ) -> std::io::Result<Box<dyn crate::conn::io::Socket>> {
+            self.0.lock().unwrap().open(address, kind)
+        }
+    }
+    let clock = ManualClock::new().unwrap();
+    let at = std::net::SocketAddr::from((std::net::Ipv6Addr::LOCALHOST, 1));
+    let answer: &[u8] = b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n";
+    let fail = SocketKnobs::from_given(GivenKnobs {
+        fail_ipv6: true,
+        ..GivenKnobs::default()
+    });
+    let net = FakeNet::new(clock.clone())
+        .with_socket_knobs(fail)
+        .with_peer(at, Peer::Accepts)
+        .with_conversation(at, Conversation::new(answer, true));
+    let shared = Arc::new(curl_alloc::Lock::new(net));
+    let env = Env {
+        clock: Box::new(clock.clone()),
+        net: Box::new(SharedNet(shared.clone())),
+        arena: ArenaPolicy::new(16, 0).unwrap(),
+        waker: None,
+    };
+    let mut m: Multi = Multi::with_env(env).unwrap();
+    let (mut e, lines) = traced("http://[::1]:1/");
+    let components = crate::components::Components::new().unwrap();
+    components.configure(b"tcp");
+    e.set_components(Some(components));
+    e.options_mut().sockets.make_mut().unwrap().open =
+        Some(Handler::socket_opener(Opener(shared)).unwrap());
+    let id = m.add(Box::new(e), (), &mut NoEvents).unwrap();
+    let done = drive_by_events(&mut m, id).unwrap();
+    let lines = trace_of(&lines);
+    assert_eq!(done, Ok(()), "{lines:#?}");
+    assert!(
+        !lines.iter().any(|l| l.contains("CURL_DBG_SOCK_FAIL_IPV6")),
+        "{lines:#?}"
+    );
+}

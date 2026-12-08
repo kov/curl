@@ -109,3 +109,20 @@ witness: curl-core multi::tests::the_socket_knobs_fail_ipv6_and_wait_on_a_connec
             cx.of(component, format_args!("debug connect wait {ms} ms"));
 --- new
             let _ = ms;
+
+=== a socket knob's draw is always the same byte
+file: crates/curl-core/src/conn/knobs.rs
+witness: curl-core conn::knobs::tests::a_knob_s_draw_is_random
+--- old
+        Ok(()) => byte[0],
+--- new
+        Ok(()) => 0,
+
+=== FAIL_IPV6 fails the sockets the application's opener opens too
+file: crates/curl-core/src/conn/connect.rs
+witness: curl-core multi::tests::fail_ipv6_leaves_the_application_s_sockets_be
+--- old
+            && matches!(remote, Remote::Inet(SocketAddr::V6(_)))
+            && !cx.application_opens()
+--- new
+            && matches!(remote, Remote::Inet(SocketAddr::V6(_)))

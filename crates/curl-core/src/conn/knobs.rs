@@ -212,6 +212,14 @@ mod tests {
         }
     }
 
+    /// A knob's draw is the system's random byte, not one fixed value:
+    /// 64 draws are not all alike (by chance, once in 256^63).
+    #[test]
+    fn a_knob_s_draw_is_random() {
+        let first = drawn();
+        assert!((1..64).any(|_| drawn() != first), "always {first}");
+    }
+
     /// A receive with RBLOCK set answers it would block for a byte at or
     /// above the threshold and reads for one below; with none set, no
     /// byte is drawn.

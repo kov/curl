@@ -877,3 +877,84 @@ fn a_context_is_handed_to_the_handler_its_identity_holds() {
     });
     assert_eq!(kept.context.as_ref().unwrap().handed, 0);
 }
+
+/// A QUIC session quiche can take over, of no library's, whose early
+/// data and failed check are what it is made with.
+struct Forwarded {
+    early: Option<TlsTicket>,
+    unverified: Option<ErrorKind>,
+}
+
+impl QuicTls for Forwarded {
+    fn native(&self) -> TlsNative {
+        TlsNative::other(NonNull::dangling(), Some(NonNull::dangling()))
+    }
+
+    fn lend(&mut self) -> LentQuicTls<'_> {
+        LentQuicTls::other(NonNull::dangling(), Some(NonNull::dangling()))
+    }
+
+    fn early_data(&self) -> Option<&TlsTicket> {
+        self.early.as_ref()
+    }
+
+    fn early_data_decided(&mut self, _: &mut TlsCx<'_>, _: bool) -> Result<(), ErrorKind> {
+        Ok(())
+    }
+
+    fn before_recv(&mut self, _: &mut TlsCx<'_>) -> Result<(), ErrorKind> {
+        Ok(())
+    }
+
+    fn drive(
+        &mut self,
+        _: &mut TlsCx<'_>,
+        _: &mut dyn FnMut() -> Option<Vec<u8>>,
+        _: &mut dyn FnMut(&mut dyn DriveCall),
+    ) {
+    }
+
+    fn quiche(&mut self) -> Option<&mut dyn QuicheTls> {
+        Some(self)
+    }
+}
+
+impl QuicheTls for Forwarded {
+    fn give_up_session(&mut self) -> NonNull<c_void> {
+        NonNull::dangling()
+    }
+
+    fn unverified(&mut self, _: &mut TlsCx<'_>) -> Option<ErrorKind> {
+        self.unverified
+    }
+}
+
+/// A QUIC library is given the session's early data, its being one
+/// quiche takes over, and its failed check, as the session says them,
+/// through the `QuicSession` that holds it.
+#[test]
+fn a_quic_session_says_what_its_session_says() {
+    let ticket = TlsTicket::new(b"ticket".to_vec(), 0x0304, None, 0, 0);
+    let mut s = QuicSession::new(Box::new(Forwarded {
+        early: Some(ticket),
+        unverified: Some(ErrorKind::PeerFailedVerification),
+    }));
+    assert!(s.early_data().is_some());
+    assert_eq!(s.kind(), TlsKind::Other);
+    let id = TryArc::try_new(identity(|_| {})).unwrap();
+    let mut notes = Notes::default();
+    let failed = TlsCx::testing(&id, b"example.com", &mut notes, |_, cx| {
+        s.quiche().expect("one quiche takes over").unverified(cx)
+    });
+    assert_eq!(failed, Some(ErrorKind::PeerFailedVerification));
+    let mut s = QuicSession::new(Box::new(Forwarded {
+        early: None,
+        unverified: None,
+    }));
+    assert!(s.early_data().is_none());
+    let id = TryArc::try_new(identity(|_| {})).unwrap();
+    let failed = TlsCx::testing(&id, b"example.com", &mut notes, |_, cx| {
+        s.quiche().expect("one quiche takes over").unverified(cx)
+    });
+    assert_eq!(failed, None);
+}

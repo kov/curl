@@ -832,3 +832,15 @@ features: test-util
 --- new
         let handler = setup.handler().clone();
         let handler = crate::tls::ContextSetup::keyed_for_tests(SetupKey::new(0)).view().handler().clone();
+
+=== quiche is told no check failed whatever its session's says
+file: crates/curl-core/src/tls.rs
+witness: curl-core tls::tests::a_quic_session_says_what_its_session_says
+features: test-util debug-hooks
+--- old
+        self.0.unverified(cx)
+--- new
+        {
+            let _ = cx;
+            None
+        }

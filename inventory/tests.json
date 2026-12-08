@@ -1,56 +1,56 @@
 {
- "c-commit": "5bbe924545323639f1073131fc166355ee73bf18",
+ "c-commit": "fcb23515c867bd221263d46f6d42130e79a7a054",
  "data": {
   "attribute_value_counts": {
    "base64=yes": 2,
-   "crlf=headers": 1104,
-   "crlf=yes": 619,
+   "crlf=headers": 1115,
+   "crlf=yes": 620,
    "delay=1": 3,
-   "mode=text": 220,
+   "mode=text": 226,
    "mode=warn": 2,
-   "nocheck=yes": 558,
+   "nocheck=yes": 569,
    "nonewline=yes": 173,
    "option=binary-trace": 30,
-   "option=force-output": 1,
-   "option=no-include": 49,
-   "option=no-memdebug": 2,
-   "option=no-output": 48,
+   "option=force-output": 2,
+   "option=no-include": 51,
+   "option=no-memdebug": 3,
+   "option=no-output": 49,
    "option=no-output no-include": 6,
-   "option=no-output,no-include": 102,
+   "option=no-output,no-include": 106,
    "option=no-output/no-include": 1,
    "option=no-q": 2,
    "option=no-stdout": 1,
    "sendzero=yes": 4,
-   "type=perl": 28
+   "type=perl": 29
   },
   "command_option_counts": {
    "binary-trace": 30,
-   "force-output": 1,
-   "no-include": 49,
-   "no-memdebug": 2,
-   "no-output": 48,
+   "force-output": 2,
+   "no-include": 51,
+   "no-memdebug": 3,
+   "no-output": 49,
    "no-output no-include": 6,
-   "no-output,no-include": 102,
+   "no-output,no-include": 106,
    "no-output/no-include": 1,
    "no-q": 2,
    "no-stdout": 1
   },
   "command_type_counts": {
-   "perl": 28
+   "perl": 29
   },
   "counts": {
    "c_server_programs": 8,
-   "default_run_candidates": 2188,
+   "default_run_candidates": 2213,
    "disabled_conditional_only": 5,
    "disabled_entries": 20,
    "disabled_unconditional": 14,
-   "libtest_programs": 300,
+   "libtest_programs": 308,
    "perf_programs": 14,
-   "pytest_functions": 371,
+   "pytest_functions": 381,
    "server_keywords_mapped": 36,
-   "test_files": 2202,
+   "test_files": 2227,
    "tunit_programs": 7,
-   "unit_programs": 86
+   "unit_programs": 87
   },
   "data_dir_other_files": [
    "DISABLED",
@@ -257,7 +257,7 @@
      "test": 2047
     },
     {
-     "comment": "We can't close down the TLS connection nicely enough to make this work reliably",
+     "comment": "We cannot close down the TLS connection nicely enough to make this work reliably",
      "conditions": [],
      "line": 68,
      "test": 4656
@@ -350,7 +350,7 @@
      405,
      2096,
      2101,
-     3240
+     3710
     ]
    }
   ],
@@ -360,7 +360,7 @@
    "%else": 2,
    "%endif": 2,
    "%if": 2,
-   "0": 71,
+   "0": 74,
    "1": 21,
    "10": 4,
    "100": 5,
@@ -372,15 +372,15 @@
    "14": 1,
    "16": 1,
    "17": 1,
-   "18": 8,
+   "18": 9,
    "19": 3,
-   "2": 34,
+   "2": 36,
    "21": 3,
-   "22": 13,
+   "22": 14,
    "23": 12,
    "25": 8,
    "26": 12,
-   "28": 23,
+   "28": 24,
    "3": 39,
    "30": 1,
    "33": 7,
@@ -424,24 +424,25 @@
    "IDN": 3,
    "IPv6": 1,
    "MultiSSL": 1,
-   "SSPI": 78,
+   "SSPI": 79,
    "Schannel": 11,
    "badlibssh": 1,
    "c-ares": 1,
    "cygwin": 2,
    "libressl-4.4.0": 3,
    "mbedtls": 2,
+   "md5": 1,
    "proxy": 1,
    "rustls": 1,
    "threaded-resolver": 1,
-   "torture": 5,
-   "win32": 30,
-   "wolfssl": 4,
+   "torture": 6,
+   "win32": 31,
+   "wolfssl": 3,
    "wolfssl-5.9.2": 1
   },
   "feature_required_counts": {
    "--libcurl": 14,
-   "Debug": 160,
+   "Debug": 161,
    "DoH": 6,
    "ECH": 3,
    "GSS-API": 18,
@@ -456,7 +457,7 @@
    "NTLM": 2,
    "OpenSSL": 6,
    "PSL": 9,
-   "SSL": 103,
+   "SSL": 104,
    "SSLS-EXPORT": 1,
    "SSLpinning": 10,
    "Schannel": 8,
@@ -464,26 +465,26 @@
    "Unicode": 2,
    "UnixSockets": 7,
    "alt-svc": 14,
-   "asyn-rr": 1,
+   "asyn-rr": 2,
    "aws": 26,
    "blank-env": 1,
    "brotli": 5,
    "codeset-utf8": 21,
-   "cookies": 72,
-   "crypto": 106,
+   "cookies": 75,
+   "crypto": 107,
    "dict": 3,
-   "digest": 82,
-   "file": 19,
+   "digest": 83,
+   "file": 20,
    "form-api": 10,
    "ftp": 23,
-   "getrlimit": 4,
+   "getrlimit": 5,
    "gopher": 1,
    "h2c": 8,
    "headers-api": 15,
-   "http": 110,
+   "http": 111,
    "http/2": 10,
    "http/3": 4,
-   "https": 14,
+   "https": 15,
    "httpsig": 28,
    "imap": 2,
    "ipfs": 22,
@@ -491,12 +492,13 @@
    "large-time": 5,
    "ldap": 2,
    "libssh": 5,
+   "libssh-aio": 1,
    "libssh2": 4,
    "libz": 24,
    "local-http": 30,
-   "manual": 7,
+   "manual": 8,
    "md5": 65,
-   "mqtt": 30,
+   "mqtt": 31,
    "mqtts": 3,
    "netrc": 2,
    "nghttpx": 14,
@@ -509,7 +511,7 @@
    "rustls": 1,
    "scp": 1,
    "sftp": 8,
-   "sha256": 62,
+   "sha256": 63,
    "sha512-256": 4,
    "shuffle-dns": 1,
    "smtp": 2,
@@ -518,11 +520,11 @@
    "tftp": 2,
    "threaded-resolver": 1,
    "threadsafe": 1,
-   "unittest": 94,
-   "verbose-strings": 13,
+   "unittest": 95,
+   "verbose-strings": 14,
    "wakeup": 5,
    "win32": 2,
-   "ws": 33,
+   "ws": 35,
    "xattr": 3,
    "zstd": 2
   },
@@ -568,6 +570,7 @@
    "libidn2",
    "libressl-4.4.0",
    "libssh",
+   "libssh-aio",
    "libssh2",
    "libz",
    "local-http",
@@ -693,6 +696,9 @@
    "test1792.pl": [],
    "test307.pl": [],
    "test3500.pl": [],
+   "test3772.pl": [
+    3772
+   ],
    "test3990.pl": [],
    "test610.pl": [],
    "test613.pl": [],
@@ -721,18 +727,18 @@
    "--disable-epsv": 2,
    "--disallow-username-in-url": 1,
    "--dump-header": 2,
-   "--etag-compare": 1,
-   "--etag-save": 2,
+   "--etag-compare": 3,
+   "--etag-save": 5,
    "--fail": 7,
    "--fail-early": 2,
-   "--fail-with-body": 3,
+   "--fail-with-body": 4,
    "--follow": 3,
    "--ftp-account": 1,
    "--ftp-alternative-to-user": 2,
    "--ftp-create-dirs": 2,
    "--ftp-method": 5,
    "--header": 1,
-   "--help": 6,
+   "--help": 7,
    "--ignore-content-length": 1,
    "--insecure": 1,
    "--interface": 9,
@@ -748,17 +754,18 @@
    "--max-redirs": 2,
    "--netrc-file": 1,
    "--next": 12,
-   "--no-clobber": 6,
+   "--no-clobber": 7,
    "--no-remote-name": 1,
    "--output-dir": 5,
-   "--parallel": 2,
-   "--path-as-is": 1,
+   "--parallel": 3,
+   "--path-as-is": 2,
    "--proto": 5,
    "--proto-default": 8,
    "--proto-redir": 4,
    "--proxy-anyauth": 4,
    "--proxytunnel": 1,
    "--quote": 1,
+   "--rate": 1,
    "--raw": 2,
    "--remote-header-name": 1,
    "--remote-time": 8,
@@ -766,9 +773,11 @@
    "--request": 1,
    "--request-target": 3,
    "--resolve": 26,
-   "--retry": 6,
+   "--retry": 8,
+   "--retry-all-errors": 2,
    "--retry-connrefused": 1,
    "--retry-delay": 1,
+   "--retry-max-time": 1,
    "--show-headers": 5,
    "--silent": 1,
    "--speed-time": 1,
@@ -776,25 +785,26 @@
    "--stderr": 1,
    "--styled-output": 2,
    "--test-event": 1,
+   "--tls-max": 1,
    "--trace-config": 2,
    "--upload-file": 1,
    "--url": 2,
    "--url-query": 2,
-   "--variable": 8,
+   "--variable": 9,
    "--write-out": 36,
    "-A": 1,
    "-F": 1,
    "-G": 4,
    "-H": 2,
-   "-J": 39,
+   "-J": 40,
    "-K": 1,
-   "-O": 9,
+   "-O": 10,
    "-d": 1,
    "-f": 1,
    "-w": 11,
    "-z": 9,
    ".localhost": 1,
-   "103": 2,
+   "103": 3,
    "204": 1,
    "308": 1,
    "421": 1,
@@ -822,7 +832,8 @@
    "CURLE_PARTIAL_FILE": 3,
    "CURLFOLLOW_FIRSTONLY": 4,
    "CURLFOLLOW_OBEYCODE": 7,
-   "CURLINFO_EFFECTIVE_URL": 4,
+   "CURLINFO_CONTENT_LENGTH_DOWNLOAD_T": 1,
+   "CURLINFO_EFFECTIVE_URL": 5,
    "CURLINFO_FILETIME": 1,
    "CURLINFO_LOW_SPEED_LIMIT": 1,
    "CURLINFO_PROTOCOL": 1,
@@ -893,25 +904,25 @@
    "DELETE": 1,
    "DH": 1,
    "DICT": 1,
-   "DNS": 1,
+   "DNS": 2,
    "DNS cache": 1,
    "DNS fail": 1,
    "DOH": 5,
-   "Digest": 2,
+   "Digest": 3,
    "Duplicate-header": 2,
    "ECH GREASE": 1,
    "ECH try real and fail": 1,
    "EPRT": 5,
    "EPRT refused": 6,
    "EPSV": 39,
-   "ETag": 2,
+   "ETag": 5,
    "EXAMINE": 1,
    "EXPN": 2,
    "EXPUNGE": 1,
-   "Early Hints": 2,
+   "Early Hints": 3,
    "Expect: 100-continue": 4,
    "FETCH": 18,
-   "FILE": 48,
+   "FILE": 50,
    "FLUSH": 1,
    "FORM": 8,
    "FTP": 300,
@@ -927,7 +938,7 @@
    "HELP": 1,
    "HMAC": 1,
    "HSTS": 23,
-   "HTTP": 1112,
+   "HTTP": 1124,
    "HTTP 1xx response code": 1,
    "HTTP Basic": 3,
    "HTTP Basic auth": 36,
@@ -935,7 +946,7 @@
    "HTTP DELETE": 1,
    "HTTP Digest auth": 50,
    "HTTP FORMPOST": 17,
-   "HTTP GET": 681,
+   "HTTP GET": 692,
    "HTTP HEAD": 9,
    "HTTP MIME": 4,
    "HTTP MIME POST": 7,
@@ -961,12 +972,12 @@
    "HTTPS": 66,
    "HTTPS GET": 1,
    "HTTPS PUT": 1,
-   "HTTPS RR": 1,
+   "HTTPS RR": 2,
    "HTTPS proxy": 6,
    "HTTPS proxy Basic auth": 1,
    "HTTPS-RR": 1,
    "IDN": 16,
-   "IMAP": 73,
+   "IMAP": 74,
    "IMAPS": 1,
    "INDEX": 3,
    "IPFS": 20,
@@ -974,6 +985,7 @@
    "IPv6": 22,
    "IPv6-hostname": 1,
    "If-Modified-Since": 10,
+   "If-Unmodified-Since": 1,
    "LDAP": 1,
    "LIST": 44,
    "LSUB": 1,
@@ -983,7 +995,7 @@
    "MDTM": 3,
    "MDTM fail": 1,
    "MIME": 7,
-   "MQTT": 32,
+   "MQTT": 33,
    "MQTT CONNACK": 1,
    "MQTT PUBLISH": 8,
    "MQTT SUBSCRIBE": 19,
@@ -1039,7 +1051,7 @@
    "Range": 20,
    "Referer": 1,
    "Resume": 36,
-   "SASL": 75,
+   "SASL": 76,
    "SASL AUTH +LOGIN": 1,
    "SASL AUTH CRAM-MD5": 9,
    "SASL AUTH DIGEST-MD5": 10,
@@ -1048,7 +1060,7 @@
    "SASL AUTH LOGIN": 6,
    "SASL AUTH NTLM": 1,
    "SASL AUTH OAUTH2": 18,
-   "SASL AUTH PLAIN": 22,
+   "SASL AUTH PLAIN": 23,
    "SASL CANCELLATION": 6,
    "SASL DOWNGRADE": 6,
    "SASL-IR": 21,
@@ -1058,8 +1070,8 @@
    "SELECT": 3,
    "SELECTOR": 1,
    "SESSION_ID": 2,
-   "SFTP": 53,
-   "SFTP put": 8,
+   "SFTP": 54,
+   "SFTP put": 9,
    "SHA256": 3,
    "SHA512-256": 1,
    "SITE": 2,
@@ -1084,10 +1096,10 @@
    "Schannel": 1,
    "Secure": 1,
    "TELNET": 8,
-   "TFTP": 20,
+   "TFTP": 21,
    "TFTP RRQ": 15,
-   "TFTP WRQ": 4,
-   "TLS": 5,
+   "TFTP WRQ": 5,
+   "TLS": 6,
    "TOP": 1,
    "TYPE A": 6,
    "Too long tftp filename": 1,
@@ -1104,11 +1116,12 @@
    "UnixSockets": 6,
    "VRFY": 11,
    "WebSocket": 1,
-   "WebSockets": 32,
+   "WebSockets": 33,
    "[] range": 3,
    "acceptfail": 2,
    "all_proxy": 4,
    "asterisk": 2,
+   "auth": 1,
    "autoreferer": 1,
    "aws-sigv4": 26,
    "base64": 1,
@@ -1125,7 +1138,7 @@
    "checksrc": 1,
    "chunked Transfer-Encoding": 45,
    "cipher_suite": 1,
-   "cmdline": 8,
+   "cmdline": 9,
    "compressed": 26,
    "config": 1,
    "config file": 4,
@@ -1134,7 +1147,7 @@
    "connection reuse": 12,
    "cookie path": 1,
    "cookiejar": 12,
-   "cookies": 80,
+   "cookies": 83,
    "crash": 1,
    "curl": 4,
    "curl tool": 1,
@@ -1187,7 +1200,7 @@
    "etags": 1,
    "expand": 1,
    "flaky": 11,
-   "followlocation": 95,
+   "followlocation": 96,
    "frzn_strs": 1,
    "ftp_213_date": 1,
    "ftplistparser": 9,
@@ -1220,7 +1233,7 @@
    "known_hosts": 4,
    "libcurl.def": 1,
    "libssh2": 3,
-   "libtest": 393,
+   "libtest": 402,
    "list": 1,
    "llist": 1,
    "long URL": 1,
@@ -1237,7 +1250,7 @@
    "mode=": 2,
    "monthname": 1,
    "mprintf": 1,
-   "multi": 60,
+   "multi": 63,
    "multi-threaded": 1,
    "multi_socket": 1,
    "multicwd": 1,
@@ -1269,7 +1282,7 @@
    "redirect_url": 6,
    "referer": 2,
    "resolve": 3,
-   "retry": 11,
+   "retry": 12,
    "rewind": 1,
    "runtests.pl": 2,
    "rustls": 1,
@@ -1288,6 +1301,7 @@
    "speedcheck": 2,
    "splay": 1,
    "ssls-import": 1,
+   "stdin": 2,
    "strerror": 1,
    "stripcredentials": 1,
    "strparse": 1,
@@ -1295,7 +1309,7 @@
    "thread-safe": 1,
    "threads": 3,
    "time2str": 1,
-   "timeout": 18,
+   "timeout": 23,
    "timing-dependent": 7,
    "tool-progress": 1,
    "tool-sizeparser": 1,
@@ -1308,19 +1322,21 @@
    "uint32_tbl": 1,
    "uint_bset": 1,
    "uint_spbset": 1,
-   "unittest": 87,
+   "unittest": 88,
+   "unknown upload size": 1,
    "unsupported scheme": 2,
-   "upload": 2,
+   "upload": 4,
    "url": 1,
    "url_effective": 1,
    "urlapi": 7,
-   "variables": 18,
-   "verbose logs": 9,
+   "variables": 19,
+   "verbose logs": 10,
    "wakeup": 3,
    "warning": 1,
    "weekday": 1,
    "wildcardmatch": 10,
    "wrong option": 1,
+   "ws": 1,
    "x509": 2,
    "x509asn1": 2,
    "xattr": 3,
@@ -1328,19 +1344,19 @@
    "{} list": 9
   },
   "macro_counts": {
-   "AMP": 3,
+   "AMP": 4,
    "CR": 112,
    "EMPTY": 3,
-   "GT": 85,
-   "LT": 7,
+   "GT": 86,
+   "LT": 8,
    "SP": 32,
    "TAB": 14,
-   "b64": 170,
+   "b64": 171,
    "days": 6,
    "hex": 114,
-   "if": 21,
+   "if": 22,
    "include": 26,
-   "repeat": 99
+   "repeat": 100
   },
   "makefile_am": {
    "extra_dist": [
@@ -1374,47 +1390,47 @@
     "data1706-stdout.txt",
     "DISABLED"
    ],
-   "testcases_listed": 2202
+   "testcases_listed": 2227
   },
   "part_counts": {
-   "client/command": 2091,
+   "client/command": 2114,
    "client/connectport": 1,
    "client/disable": 11,
-   "client/features": 1051,
-   "client/file": 391,
+   "client/features": 1064,
+   "client/file": 397,
    "client/file1": 14,
    "client/file2": 17,
    "client/file3": 4,
    "client/file4": 2,
    "client/killserver": 14,
-   "client/name": 2202,
+   "client/name": 2227,
    "client/precheck": 27,
-   "client/server": 1943,
-   "client/setenv": 208,
-   "client/stdin": 89,
+   "client/server": 1961,
+   "client/setenv": 210,
+   "client/stdin": 90,
    "client/stdout": 5,
    "client/tool": 110,
    "client/verify": 1,
-   "info/keywords": 2202,
+   "info/keywords": 2227,
    "reply/connect": 78,
    "reply/connect1": 2,
    "reply/connect1000": 3,
    "reply/connect2": 1,
-   "reply/data": 1543,
-   "reply/data1": 135,
+   "reply/data": 1556,
+   "reply/data1": 139,
    "reply/data100": 5,
    "reply/data1000": 51,
    "reply/data1001": 9,
-   "reply/data1002": 3,
+   "reply/data1002": 4,
    "reply/data1003": 4,
    "reply/data1100": 2,
    "reply/data1200": 2,
    "reply/data1300": 2,
    "reply/data1400": 2,
    "reply/data1500": 2,
-   "reply/data2": 197,
+   "reply/data2": 200,
    "reply/data200": 4,
-   "reply/data3": 37,
+   "reply/data3": 38,
    "reply/data300": 4,
    "reply/data4": 15,
    "reply/data400": 3,
@@ -1427,33 +1443,33 @@
    "reply/dns": 4,
    "reply/mdtm": 10,
    "reply/postcmd": 6,
-   "reply/servercmd": 322,
+   "reply/servercmd": 325,
    "reply/size": 18,
    "verify/data": 1,
    "verify/dns": 1,
-   "verify/errorcode": 551,
-   "verify/file": 187,
-   "verify/file1": 73,
-   "verify/file2": 74,
+   "verify/errorcode": 559,
+   "verify/file": 192,
+   "verify/file1": 77,
+   "verify/file2": 78,
    "verify/file3": 27,
    "verify/limits": 33,
    "verify/notexists": 49,
    "verify/postcheck": 30,
-   "verify/protocol": 1638,
+   "verify/protocol": 1650,
    "verify/proxy": 43,
    "verify/socks": 6,
    "verify/stderr": 68,
-   "verify/stdout": 286,
+   "verify/stdout": 293,
    "verify/strip": 125,
-   "verify/stripfile": 54,
+   "verify/stripfile": 56,
    "verify/stripfile2": 26,
    "verify/strippart": 113,
-   "verify/upload": 90,
+   "verify/upload": 91,
    "verify/valgrind": 1
   },
   "perf": {
    "base64dec": {
-    "bytes": 2686,
+    "bytes": 2639,
     "curl_api_calls": [
      "curl_mfprintf",
      "curl_mprintf"
@@ -2005,7 +2021,7 @@
     ]
    },
    "urldecode": {
-    "bytes": 3241,
+    "bytes": 3167,
     "curl_api_calls": [
      "curl_easy_unescape",
      "curl_free",
@@ -3236,7 +3252,7 @@
     ]
    },
    "lib1301": {
-    "bytes": 2359,
+    "bytes": 2640,
     "curl_api_calls": [
      "curl_mfprintf",
      "curl_strequal",
@@ -5015,7 +5031,7 @@
     ]
    },
    "lib1558": {
-    "bytes": 2608,
+    "bytes": 4230,
     "curl_api_calls": [
      "curl_easy_cleanup",
      "curl_easy_getinfo",
@@ -5027,11 +5043,20 @@
     ],
     "curl_symbols": [
      "CURLE_OK",
+     "CURLE_OPERATION_TIMEDOUT",
      "CURLE_PARTIAL_FILE",
+     "CURLINFO_CONTENT_LENGTH_DOWNLOAD_T",
      "CURLINFO_PROTOCOL",
+     "CURLOPT_BUFFERSIZE",
      "CURLOPT_HEADERDATA",
      "CURLOPT_HEADERFUNCTION",
+     "CURLOPT_RANGE",
+     "CURLOPT_TIMEOUT_MS",
      "CURLOPT_URL",
+     "CURLOPT_WRITEDATA",
+     "CURLOPT_WRITEFUNCTION",
+     "CURL_ARRAYSIZE",
+     "CURL_FORMAT_CURL_OFF_T",
      "CURL_GLOBAL_ALL",
      "CURL_WRITEFUNC_ERROR"
     ],
@@ -5084,7 +5109,7 @@
     ]
    },
    "lib1560": {
-    "bytes": 93502,
+    "bytes": 95319,
     "curl_api_calls": [
      "curl_free",
      "curl_mfprintf",
@@ -5833,7 +5858,7 @@
     ]
    },
    "lib1616": {
-    "bytes": 3217,
+    "bytes": 3211,
     "curl_api_calls": [
      "curl_easy_cleanup",
      "curl_easy_init",
@@ -6090,7 +6115,7 @@
     ]
    },
    "lib1742": {
-    "bytes": 2210,
+    "bytes": 2176,
     "curl_api_calls": [
      "curl_easy_cleanup",
      "curl_easy_init",
@@ -6128,7 +6153,7 @@
     ]
    },
    "lib1744": {
-    "bytes": 2180,
+    "bytes": 2152,
     "curl_api_calls": [
      "curl_easy_cleanup",
      "curl_easy_init",
@@ -6163,7 +6188,7 @@
     ]
    },
    "lib1745": {
-    "bytes": 2241,
+    "bytes": 2213,
     "curl_api_calls": [
      "curl_easy_cleanup",
      "curl_easy_init",
@@ -6535,7 +6560,7 @@
     ]
    },
    "lib1911": {
-    "bytes": 2983,
+    "bytes": 2979,
     "curl_api_calls": [
      "curl_easy_cleanup",
      "curl_easy_init",
@@ -6897,6 +6922,81 @@
     "kind": "libtest",
     "tests": [
      1923
+    ]
+   },
+   "lib1924": {
+    "bytes": 3312,
+    "curl_api_calls": [
+     "curl_easy_cleanup",
+     "curl_global_cleanup",
+     "curl_mprintf",
+     "curl_multi_cleanup",
+     "curl_multi_info_read",
+     "curl_multi_remove_handle"
+    ],
+    "curl_symbols": [
+     "CURLE_OK",
+     "CURLE_OPERATION_TIMEDOUT",
+     "CURLMOPT_MAX_TOTAL_CONNECTIONS",
+     "CURLMSG_DONE",
+     "CURLOPT_CONNECTTIMEOUT_MS",
+     "CURLOPT_URL",
+     "CURLOPT_VERBOSE",
+     "CURLOPT_WRITEFUNCTION",
+     "CURL_GLOBAL_ALL",
+     "CURL_WRITEFUNC_PAUSE"
+    ],
+    "entry": [
+     "test_lib1924"
+    ],
+    "file": "tests/libtest/lib1924.c",
+    "generated": false,
+    "includes": [
+     "first.h"
+    ],
+    "kind": "libtest",
+    "tests": [
+     1924
+    ]
+   },
+   "lib1925": {
+    "bytes": 3279,
+    "curl_api_calls": [
+     "curl_easy_cleanup",
+     "curl_easy_pause",
+     "curl_global_cleanup",
+     "curl_mfprintf",
+     "curl_mprintf",
+     "curl_multi_cleanup",
+     "curl_multi_info_read",
+     "curl_multi_remove_handle"
+    ],
+    "curl_symbols": [
+     "CURLE_OK",
+     "CURLE_OPERATION_TIMEDOUT",
+     "CURLE_UNSUPPORTED_PROTOCOL",
+     "CURLINFO_HEADER_OUT",
+     "CURLMSG_DONE",
+     "CURLOPT_CONNECTTIMEOUT_MS",
+     "CURLOPT_DEBUGDATA",
+     "CURLOPT_DEBUGFUNCTION",
+     "CURLOPT_URL",
+     "CURLOPT_VERBOSE",
+     "CURLPAUSE_RECV",
+     "CURL_DISABLE_WEBSOCKETS",
+     "CURL_GLOBAL_ALL"
+    ],
+    "entry": [
+     "test_lib1925"
+    ],
+    "file": "tests/libtest/lib1925.c",
+    "generated": false,
+    "includes": [
+     "first.h"
+    ],
+    "kind": "libtest",
+    "tests": [
+     1925
     ]
    },
    "lib1933": {
@@ -7949,7 +8049,7 @@
     ]
    },
    "lib1985": {
-    "bytes": 2731,
+    "bytes": 2696,
     "curl_api_calls": [
      "curl_easy_cleanup",
      "curl_easy_init",
@@ -8249,6 +8349,42 @@
      2121
     ]
    },
+   "lib2267": {
+    "bytes": 3708,
+    "curl_api_calls": [
+     "curl_easy_cleanup",
+     "curl_easy_init",
+     "curl_easy_perform",
+     "curl_global_cleanup",
+     "curl_global_init",
+     "curl_mfprintf",
+     "curl_mprintf"
+    ],
+    "curl_symbols": [
+     "CURLE_OK",
+     "CURLOPT_COOKIEFILE",
+     "CURLOPT_COOKIEJAR",
+     "CURLOPT_URL",
+     "CURLOPT_VERBOSE",
+     "CURLOPT_WRITEFUNCTION",
+     "CURL_GLOBAL_ALL"
+    ],
+    "entry": [
+     "test_lib2267",
+     "test_lib2267"
+    ],
+    "file": "tests/libtest/lib2267.c",
+    "generated": false,
+    "includes": [
+     "first.h",
+     "signal.h",
+     "sys/resource.h"
+    ],
+    "kind": "libtest",
+    "tests": [
+     2267
+    ]
+   },
    "lib2270": {
     "bytes": 3407,
     "curl_api_calls": [
@@ -8493,6 +8629,102 @@
     "kind": "libtest",
     "tests": [
      2309
+    ]
+   },
+   "lib2313": {
+    "bytes": 13290,
+    "curl_api_calls": [
+     "curl_easy_cleanup",
+     "curl_easy_perform",
+     "curl_global_cleanup",
+     "curl_mfprintf",
+     "curl_ws_recv",
+     "curl_ws_send"
+    ],
+    "curl_symbols": [
+     "CURLE_AGAIN",
+     "CURLE_BAD_FUNCTION_ARGUMENT",
+     "CURLE_OK",
+     "CURLE_OPERATION_TIMEDOUT",
+     "CURLE_SEND_ERROR",
+     "CURLOPT_CLOSESOCKETFUNCTION",
+     "CURLOPT_CONNECT_ONLY",
+     "CURLOPT_OPENSOCKETDATA",
+     "CURLOPT_OPENSOCKETFUNCTION",
+     "CURLOPT_PREREQDATA",
+     "CURLOPT_PREREQFUNCTION",
+     "CURLOPT_SOCKOPTFUNCTION",
+     "CURLOPT_URL",
+     "CURLWS_BINARY",
+     "CURLWS_OFFSET",
+     "CURL_DISABLE_WEBSOCKETS",
+     "CURL_GLOBAL_ALL",
+     "CURL_PREREQFUNC_ABORT",
+     "CURL_PREREQFUNC_OK",
+     "CURL_SOCKETPAIR",
+     "CURL_SOCKOPT_ALREADY_CONNECTED"
+    ],
+    "entry": [
+     "test_lib2313",
+     "test_lib2313"
+    ],
+    "file": "tests/libtest/lib2313.c",
+    "generated": false,
+    "includes": [
+     "first.h"
+    ],
+    "kind": "libtest",
+    "tests": [
+     2313
+    ]
+   },
+   "lib2343": {
+    "bytes": 5099,
+    "curl_api_calls": [
+     "curl_easy_cleanup",
+     "curl_easy_getinfo",
+     "curl_easy_perform",
+     "curl_easy_strerror",
+     "curl_global_cleanup",
+     "curl_mfprintf",
+     "curl_mprintf"
+    ],
+    "curl_symbols": [
+     "CURLE_OK",
+     "CURLINFO_SIZE_UPLOAD_T",
+     "CURLOPT_INFILESIZE_LARGE",
+     "CURLOPT_READDATA",
+     "CURLOPT_READFUNCTION",
+     "CURLOPT_SSH_AUTH_TYPES",
+     "CURLOPT_SSH_PRIVATE_KEYFILE",
+     "CURLOPT_SSH_PUBLIC_KEYFILE",
+     "CURLOPT_SSL_VERIFYHOST",
+     "CURLOPT_SSL_VERIFYPEER",
+     "CURLOPT_TIMEOUT",
+     "CURLOPT_UPLOAD",
+     "CURLOPT_UPLOAD_BUFFERSIZE",
+     "CURLOPT_URL",
+     "CURLOPT_USERNAME",
+     "CURLOPT_VERBOSE",
+     "CURLOPT_WRITEDATA",
+     "CURLOPT_WRITEFUNCTION",
+     "CURLSSH_AUTH_PUBLICKEY",
+     "CURL_FORMAT_CURL_OFF_T",
+     "CURL_GLOBAL_ALL",
+     "CURL_READFUNC_ABORT",
+     "CURL_WRITEFUNC_ERROR"
+    ],
+    "entry": [
+     "test_lib2343"
+    ],
+    "file": "tests/libtest/lib2343.c",
+    "generated": false,
+    "includes": [
+     "first.h"
+    ],
+    "kind": "libtest",
+    "tests": [
+     2343
     ]
    },
    "lib2380": {
@@ -9012,6 +9244,42 @@
      2724
     ]
    },
+   "lib2786": {
+    "bytes": 4885,
+    "curl_api_calls": [
+     "curl_easy_cleanup",
+     "curl_easy_init",
+     "curl_easy_perform",
+     "curl_global_cleanup",
+     "curl_global_init",
+     "curl_mfprintf",
+     "curl_msnprintf"
+    ],
+    "curl_symbols": [
+     "CURLE_ABORTED_BY_CALLBACK",
+     "CURLE_OK",
+     "CURLOPT_RESOLVER_START_FUNCTION",
+     "CURLOPT_URL",
+     "CURLOPT_VERBOSE",
+     "CURL_GLOBAL_ALL",
+     "CURL_SOCKET",
+     "CURL_SOCKET_BAD"
+    ],
+    "entry": [
+     "test_lib2786"
+    ],
+    "file": "tests/libtest/lib2786.c",
+    "generated": false,
+    "includes": [
+     "arpa/inet.h",
+     "first.h",
+     "netinet/in.h"
+    ],
+    "kind": "libtest",
+    "tests": [
+     2786
+    ]
+   },
    "lib2805": {
     "bytes": 2104,
     "curl_api_calls": [
@@ -9070,6 +9338,39 @@
     "kind": "libtest",
     "tests": [
      2924
+    ]
+   },
+   "lib2968": {
+    "bytes": 3050,
+    "curl_api_calls": [
+     "curl_easy_cleanup",
+     "curl_easy_getinfo",
+     "curl_easy_init",
+     "curl_easy_perform",
+     "curl_global_cleanup",
+     "curl_global_init",
+     "curl_mfprintf"
+    ],
+    "curl_symbols": [
+     "CURLAUTH_DIGEST",
+     "CURLE_OK",
+     "CURLINFO_RESPONSE_CODE",
+     "CURLOPT_HTTPAUTH",
+     "CURLOPT_URL",
+     "CURLOPT_USERPWD",
+     "CURL_GLOBAL_ALL"
+    ],
+    "entry": [
+     "test_lib2968"
+    ],
+    "file": "tests/libtest/lib2968.c",
+    "generated": false,
+    "includes": [
+     "first.h"
+    ],
+    "kind": "libtest",
+    "tests": [
+     2968
     ]
    },
    "lib3010": {
@@ -9944,7 +10245,7 @@
     ]
    },
    "lib3598": {
-    "bytes": 3273,
+    "bytes": 3267,
     "curl_api_calls": [
      "curl_easy_cleanup",
      "curl_easy_duphandle",
@@ -10026,7 +10327,7 @@
     ]
    },
    "lib464": {
-    "bytes": 5599,
+    "bytes": 5367,
     "curl_api_calls": [
      "curl_easy_cleanup",
      "curl_easy_init",
@@ -10037,7 +10338,7 @@
      "curl_msnprintf"
     ],
     "curl_symbols": [
-     "CURLE_COULDNT_CONNECT",
+     "CURLE_ABORTED_BY_CALLBACK",
      "CURLE_OK",
      "CURLOPT_RESOLVER_START_FUNCTION",
      "CURLOPT_SSL_VERIFYHOST",
@@ -10669,7 +10970,7 @@
     ]
    },
    "lib515": {
-    "bytes": 1998,
+    "bytes": 2000,
     "curl_api_calls": [
      "curl_easy_cleanup",
      "curl_easy_init",
@@ -10701,7 +11002,7 @@
     ]
    },
    "lib516": {
-    "bytes": 1948,
+    "bytes": 1950,
     "curl_api_calls": [
      "curl_easy_cleanup",
      "curl_easy_init",
@@ -11442,7 +11743,7 @@
     ]
    },
    "lib552": {
-    "bytes": 3662,
+    "bytes": 3652,
     "curl_api_calls": [
      "curl_easy_cleanup",
      "curl_easy_perform",
@@ -11608,7 +11909,7 @@
     ]
    },
    "lib557": {
-    "bytes": 60151,
+    "bytes": 60147,
     "curl_api_calls": [
      "curl_free",
      "curl_mfprintf",
@@ -12439,7 +12740,7 @@
     "tests": []
    },
    "lib589": {
-    "bytes": 2353,
+    "bytes": 2355,
     "curl_api_calls": [
      "curl_easy_cleanup",
      "curl_easy_init",
@@ -12473,6 +12774,46 @@
     "tests": [
      584,
      589
+    ]
+   },
+   "lib590": {
+    "bytes": 3663,
+    "curl_api_calls": [
+     "curl_easy_cleanup",
+     "curl_global_cleanup",
+     "curl_mfprintf",
+     "curl_mprintf",
+     "curl_msnprintf",
+     "curl_multi_cleanup",
+     "curl_multi_info_read",
+     "curl_multi_remove_handle",
+     "curl_multi_wait",
+     "curl_slist_append",
+     "curl_slist_free_all"
+    ],
+    "curl_symbols": [
+     "CURLE_OK",
+     "CURLMSG_DONE",
+     "CURLM_OK",
+     "CURLOPT_CONNECTTIMEOUT_MS",
+     "CURLOPT_NOSIGNAL",
+     "CURLOPT_RESOLVE",
+     "CURLOPT_TIMEOUT_MS",
+     "CURLOPT_URL",
+     "CURLOPT_VERBOSE",
+     "CURL_GLOBAL_ALL"
+    ],
+    "entry": [
+     "test_lib590"
+    ],
+    "file": "tests/libtest/lib590.c",
+    "generated": false,
+    "includes": [
+     "first.h"
+    ],
+    "kind": "libtest",
+    "tests": [
+     590
     ]
    },
    "lib591": {
@@ -12824,7 +13165,7 @@
     ]
    },
    "lib654": {
-    "bytes": 4883,
+    "bytes": 4913,
     "curl_api_calls": [
      "curl_easy_cleanup",
      "curl_easy_duphandle",
@@ -12843,7 +13184,8 @@
      "curl_mime_init",
      "curl_mime_name",
      "curl_mime_type",
-     "curl_slist_append"
+     "curl_slist_append",
+     "curl_slist_free_all"
     ],
     "curl_symbols": [
      "CURLE_OK",
@@ -13596,7 +13938,7 @@
     ]
    },
    "tool1394": {
-    "bytes": 4854,
+    "bytes": 4855,
     "curl_api_calls": [
      "curl_mprintf"
     ],
@@ -13752,7 +14094,7 @@
     ]
    },
    "tool1623": {
-    "bytes": 5498,
+    "bytes": 5779,
     "curl_api_calls": [
      "curl_mprintf"
     ],
@@ -14082,7 +14424,7 @@
     ]
    },
    "unit1303": {
-    "bytes": 5794,
+    "bytes": 8258,
     "curl_api_calls": [
      "curl_easy_cleanup",
      "curl_easy_init",
@@ -14108,6 +14450,12 @@
      "urldata.h"
     ],
     "internal_functions": {
+     "Curl_timeleft_total_now_ms": {
+      "files": [
+       "lib/connect.c"
+      ],
+      "unittest_exposed": false
+     },
      "timeleft_now_ms": {
       "files": [
        "lib/connect.c"
@@ -14306,7 +14654,7 @@
     ]
    },
    "unit1309": {
-    "bytes": 6161,
+    "bytes": 6171,
     "curl_api_calls": [
      "curl_mprintf"
     ],
@@ -14568,7 +14916,7 @@
     ]
    },
    "unit1601": {
-    "bytes": 8993,
+    "bytes": 8936,
     "curl_api_calls": [
      "curl_global_cleanup"
     ],
@@ -14582,8 +14930,8 @@
      "CURL_HAVE_SHA256",
      "CURL_HAVE_SHA512_256",
      "CURL_MD5_DIGEST_LEN",
-     "CURL_SHA256_DIGEST_LENGTH",
-     "CURL_SHA512_256_DIGEST_LENGTH"
+     "CURL_SHA256_DIGEST_LEN",
+     "CURL_SHA512_256_DIGEST_LEN"
     ],
     "entry": [
      "test_unit1601"
@@ -14839,7 +15187,7 @@
     ]
    },
    "unit1607": {
-    "bytes": 8962,
+    "bytes": 9082,
     "curl_api_calls": [
      "curl_easy_cleanup",
      "curl_easy_init",
@@ -14850,6 +15198,7 @@
      "curl_multi_add_handle",
      "curl_multi_cleanup",
      "curl_multi_init",
+     "curl_multi_remove_handle",
      "curl_slist_append",
      "curl_slist_free_all",
      "curl_strequal"
@@ -14963,7 +15312,7 @@
     ]
    },
    "unit1614": {
-    "bytes": 14471,
+    "bytes": 14513,
     "curl_api_calls": [
      "curl_mfprintf"
     ],
@@ -15486,7 +15835,7 @@
     ]
    },
    "unit1654": {
-    "bytes": 13929,
+    "bytes": 14155,
     "curl_api_calls": [
      "curl_easy_cleanup",
      "curl_easy_duphandle",
@@ -15501,6 +15850,7 @@
      "CURLALTSVC_H2",
      "CURLALTSVC_H3",
      "CURLALTSVC_READONLYFILE",
+     "CURLE_WRITE_ERROR",
      "CURLOPT_ALTSVC_CTRL",
      "CURL_ARRAYSIZE",
      "CURL_DISABLE_ALTSVC",
@@ -15583,7 +15933,7 @@
      "lib/urldata.h"
     ],
     "kind": "unit",
-    "platform_conditional": false,
+    "platform_conditional": true,
     "tests": [
      1654
     ]
@@ -15626,7 +15976,7 @@
     ]
    },
    "unit1656": {
-    "bytes": 4474,
+    "bytes": 4454,
     "curl_api_calls": [
      "curl_global_cleanup",
      "curl_global_init",
@@ -15847,7 +16197,7 @@
     ]
    },
    "unit1660": {
-    "bytes": 7355,
+    "bytes": 10019,
     "curl_api_calls": [
      "curl_easy_cleanup",
      "curl_easy_init",
@@ -15860,6 +16210,7 @@
     "curl_symbols": [
      "CURLE_BAD_FUNCTION_ARGUMENT",
      "CURLE_OK",
+     "CURLE_WRITE_ERROR",
      "CURL_DISABLE_HSTS",
      "CURL_DISABLE_HTTP",
      "CURL_FORMAT_CURL_OFF_T",
@@ -15882,6 +16233,12 @@
     ],
     "internal_functions": {
      "Curl_hsts_cleanup": {
+      "files": [
+       "lib/hsts.c"
+      ],
+      "unittest_exposed": false
+     },
+     "Curl_hsts_copy": {
       "files": [
        "lib/hsts.c"
       ],
@@ -15929,7 +16286,7 @@
      "lib/urldata.h"
     ],
     "kind": "unit",
-    "platform_conditional": false,
+    "platform_conditional": true,
     "tests": [
      1660
     ]
@@ -16477,7 +16834,7 @@
     ]
    },
    "unit1675": {
-    "bytes": 18146,
+    "bytes": 18503,
     "curl_api_calls": [
      "curl_free",
      "curl_maprintf",
@@ -16741,7 +17098,7 @@
     ]
    },
    "unit1694": {
-    "bytes": 16687,
+    "bytes": 16691,
     "curl_api_calls": [
      "curl_easy_cleanup",
      "curl_easy_init",
@@ -16844,7 +17201,7 @@
     ]
    },
    "unit1961": {
-    "bytes": 5138,
+    "bytes": 5151,
     "curl_api_calls": [],
     "curl_symbols": [
      "CURL_ARRAYSIZE"
@@ -17102,7 +17459,7 @@
     ]
    },
    "unit2600": {
-    "bytes": 14221,
+    "bytes": 14220,
     "curl_api_calls": [
      "curl_easy_cleanup",
      "curl_easy_init",
@@ -18595,7 +18952,7 @@
     ]
    },
    "unit3214": {
-    "bytes": 3747,
+    "bytes": 3748,
     "curl_api_calls": [
      "curl_mfprintf",
      "curl_mprintf"
@@ -18714,7 +19071,7 @@
     ]
    },
    "unit3227": {
-    "bytes": 6029,
+    "bytes": 6728,
     "curl_api_calls": [
      "curl_easy_cleanup",
      "curl_easy_init",
@@ -19233,7 +19590,7 @@
     ]
    },
    "unit3304": {
-    "bytes": 8761,
+    "bytes": 8758,
     "curl_api_calls": [],
     "curl_symbols": [],
     "entry": [
@@ -19662,7 +20019,7 @@
     ]
    },
    "unit4997": {
-    "bytes": 3992,
+    "bytes": 4006,
     "curl_api_calls": [
      "curl_easy_cleanup",
      "curl_easy_getinfo",
@@ -19780,6 +20137,64 @@
     "platform_conditional": false,
     "tests": [
      4998
+    ]
+   },
+   "unit4999": {
+    "bytes": 9706,
+    "curl_api_calls": [
+     "curl_easy_cleanup",
+     "curl_easy_init",
+     "curl_easy_setopt",
+     "curl_global_cleanup"
+    ],
+    "curl_symbols": [
+     "CURLE_AGAIN",
+     "CURLE_OK",
+     "CURLE_WEIRD_SERVER_REPLY",
+     "CURLOPT_WRITEDATA",
+     "CURLOPT_WRITEFUNCTION",
+     "CURL_ARRAYSIZE",
+     "CURL_DISABLE_MQTT",
+     "CURL_GLOBAL_ALL",
+     "CURL_HASH_TYPE_BYTES"
+    ],
+    "entry": [
+     "test_unit4999"
+    ],
+    "exercises_files": [
+     "lib/hash.c"
+    ],
+    "file": "tests/unit/unit4999.c",
+    "generated": false,
+    "includes": [
+     "hash.h",
+     "mqtt.h",
+     "unitcheck.h",
+     "urldata.h"
+    ],
+    "internal_functions": {
+     "Curl_hash_destroy": {
+      "files": [
+       "lib/hash.c"
+      ],
+      "unittest_exposed": false
+     },
+     "Curl_hash_init": {
+      "files": [
+       "lib/hash.c"
+      ],
+      "unittest_exposed": false
+     }
+    },
+    "internal_headers": [
+     "lib/hash.h",
+     "lib/mqtt.h",
+     "lib/urldata.h"
+    ],
+    "kind": "unit",
+    "platform_conditional": false,
+    "tests": [
+     4999
     ]
    }
   },
@@ -21253,6 +21668,47 @@
          ],
          "line": 751,
          "name": "test_02_38_trailers"
+        },
+        {
+         "decorators": [
+          {
+           "call": "pytest.mark.skipif",
+           "condition": "not Env.have_h2_curl()",
+           "kind": "skipif",
+           "reason": "'curl without h2'",
+           "text": "pytest.mark.skipif(condition=not Env.have_h2_curl(), reason='curl without h2')"
+          },
+          {
+           "call": "pytest.mark.skipif",
+           "condition": "not Env.curl_is_verbose()",
+           "kind": "skipif",
+           "reason": "'needs curl verbose strings'",
+           "text": "pytest.mark.skipif(condition=not Env.curl_is_verbose(), reason='needs curl verbose strings')"
+          }
+         ],
+         "fixtures": [
+          "env",
+          "httpd"
+         ],
+         "line": 773,
+         "name": "test_02_39_h2_window_update"
+        },
+        {
+         "decorators": [
+          {
+           "call": "pytest.mark.skipif",
+           "condition": "not Env.have_h2_curl()",
+           "kind": "skipif",
+           "reason": "'curl without h2'",
+           "text": "pytest.mark.skipif(condition=not Env.have_h2_curl(), reason='curl without h2')"
+          }
+         ],
+         "fixtures": [
+          "env",
+          "httpd"
+         ],
+         "line": 792,
+         "name": "test_02_40_h2_small_window"
         }
        ]
       }
@@ -21292,7 +21748,7 @@
           "httpd",
           "nghttpx"
          ],
-         "line": 79,
+         "line": 80,
          "name": "test_03_03_h1_goaway"
         }
        ]
@@ -21414,6 +21870,11 @@
        "tests": []
       },
       {
+       "decorators": [],
+       "name": "TimedReplies",
+       "tests": []
+      },
+      {
        "decorators": [
         {
          "call": "pytest.mark.skipif",
@@ -21441,7 +21902,7 @@
           "nghttpx",
           "proto"
          ],
-         "line": 117,
+         "line": 189,
          "name": "test_05_01_partial_1"
         },
         {
@@ -21460,7 +21921,7 @@
           "nghttpx",
           "proto"
          ],
-         "line": 138,
+         "line": 210,
          "name": "test_05_02_partial_20"
         },
         {
@@ -21478,7 +21939,7 @@
           "httpd",
           "nghttpx"
          ],
-         "line": 160,
+         "line": 232,
          "name": "test_05_03_required"
         },
         {
@@ -21497,7 +21958,7 @@
           "nghttpx",
           "proto"
          ],
-         "line": 185,
+         "line": 257,
          "name": "test_05_04_unclean_tls_shutdown"
         },
         {
@@ -21516,7 +21977,7 @@
           "httpd",
           "nghttpx"
          ],
-         "line": 209,
+         "line": 281,
          "name": "test_05_05_failed_peer"
         },
         {
@@ -21526,7 +21987,7 @@
           "httpd",
           "nghttpx"
          ],
-         "line": 222,
+         "line": 294,
          "name": "test_05_06_retry_502"
         },
         {
@@ -21536,7 +21997,7 @@
           "httpd",
           "nghttpx"
          ],
-         "line": 236,
+         "line": 308,
          "name": "test_05_07_retry_502_parallel"
         },
         {
@@ -21546,7 +22007,7 @@
           "httpd",
           "nghttpx"
          ],
-         "line": 247,
+         "line": 319,
          "name": "test_05_08_retry_401"
         },
         {
@@ -21554,7 +22015,7 @@
          "fixtures": [
           "env"
          ],
-         "line": 259,
+         "line": 331,
          "name": "test_05_09_handshake_eof"
         },
         {
@@ -21571,7 +22032,7 @@
           "env",
           "httpd"
          ],
-         "line": 294,
+         "line": 366,
          "name": "test_05_10_limits"
         },
         {
@@ -21580,8 +22041,33 @@
           "env",
           "pr_server"
          ],
-         "line": 312,
+         "line": 384,
          "name": "test_05_11_pure_resp"
+        },
+        {
+         "decorators": [
+          {
+           "argnames": "'delay'",
+           "call": "pytest.mark.parametrize",
+           "kind": "parametrize",
+           "n_values": 2,
+           "text": "pytest.mark.parametrize('delay', [0.2, 1.2])"
+          }
+         ],
+         "fixtures": [
+          "env",
+          "delay"
+         ],
+         "line": 400,
+         "name": "test_05_12_retry_delay_parallel"
+        },
+        {
+         "decorators": [],
+         "fixtures": [
+          "env"
+         ],
+         "line": 429,
+         "name": "test_05_13_retry_after_parallel"
         }
        ]
       }
@@ -25698,7 +26184,7 @@
           "dnsd",
           "dns_method"
          ],
-         "line": 69,
+         "line": 70,
          "name": "test_22_01_httpsrr_h1"
         },
         {
@@ -25725,7 +26211,7 @@
           "nghttpx",
           "dns_method"
          ],
-         "line": 83,
+         "line": 84,
          "name": "test_22_02_httpsrr_h3"
         },
         {
@@ -25752,7 +26238,7 @@
           "nghttpx",
           "dns_method"
          ],
-         "line": 98,
+         "line": 99,
          "name": "test_22_03_httpsrr_h3"
         },
         {
@@ -25771,7 +26257,7 @@
           "dnsd",
           "dns_method"
          ],
-         "line": 111,
+         "line": 112,
          "name": "test_22_04_httpsrr_wrong_target"
         },
         {
@@ -25790,7 +26276,7 @@
           "dnsd",
           "dns_method"
          ],
-         "line": 124,
+         "line": 125,
          "name": "test_22_05_httpsrr_no_default_alpn"
         },
         {
@@ -25824,7 +26310,7 @@
           "dnsd",
           "dns_method"
          ],
-         "line": 140,
+         "line": 141,
          "name": "test_22_06_httpsrr_proxy"
         },
         {
@@ -25851,7 +26337,7 @@
           "dns_method",
           "http_version"
          ],
-         "line": 154,
+         "line": 155,
          "name": "test_22_07_httpsrr_cert_error"
         },
         {
@@ -25879,7 +26365,7 @@
           "dns_method",
           "http_version"
          ],
-         "line": 175,
+         "line": 176,
          "name": "test_22_08_httpsrr_tls_error"
         },
         {
@@ -25903,7 +26389,7 @@
           "env",
           "dnsd"
          ],
-         "line": 193,
+         "line": 194,
          "name": "test_22_09_httpsrr_h2_to_h1"
         }
        ]
@@ -26238,8 +26724,8 @@
          "call": "pytest.mark.skipif",
          "condition": "not Env.have_openssl_ech()",
          "kind": "skipif",
-         "reason": "'no modern openssl available'",
-         "text": "pytest.mark.skipif(condition=not Env.have_openssl_ech(), reason='no modern openssl available')"
+         "reason": "'no modern OpenSSL available'",
+         "text": "pytest.mark.skipif(condition=not Env.have_openssl_ech(), reason='no modern OpenSSL available')"
         },
         {
          "call": "pytest.mark.skipif",
@@ -27158,6 +27644,57 @@
          ],
          "line": 97,
          "name": "test_40_04_ul_serial"
+        },
+        {
+         "decorators": [
+          {
+           "call": "pytest.mark.skipif",
+           "condition": "not Env.curl_has_feature('IPv6')",
+           "kind": "skipif",
+           "reason": "'no IPv6'",
+           "text": "pytest.mark.skipif(condition=not Env.curl_has_feature('IPv6'), reason='no IPv6')"
+          }
+         ],
+         "fixtures": [
+          "env",
+          "danted",
+          "httpd"
+         ],
+         "line": 114,
+         "name": "test_40_05_socks5_ipv6"
+        },
+        {
+         "decorators": [
+          {
+           "call": "pytest.mark.skipif",
+           "condition": "not Env.curl_is_debug()",
+           "kind": "skipif",
+           "reason": "'needs curl debug'",
+           "text": "pytest.mark.skipif(condition=not Env.curl_is_debug(), reason='needs curl debug')"
+          },
+          {
+           "call": "pytest.mark.skipif",
+           "condition": "not Env.curl_has_feature('IPv6')",
+           "kind": "skipif",
+           "reason": "'no IPv6'",
+           "text": "pytest.mark.skipif(condition=not Env.curl_has_feature('IPv6'), reason='no IPv6')"
+          },
+          {
+           "call": "pytest.mark.skipif",
+           "condition": "not Env.curl_has_feature('AsynchDNS')",
+           "kind": "skipif",
+           "reason": "'needs AsynchDNS'",
+           "text": "pytest.mark.skipif(condition=not Env.curl_has_feature('AsynchDNS'), reason='needs AsynchDNS')"
+          }
+         ],
+         "fixtures": [
+          "env",
+          "danted",
+          "httpd",
+          "dnsd"
+         ],
+         "line": 127,
+         "name": "test_40_06_socks5_ipv_retry"
         }
        ]
       }
@@ -27329,7 +27866,7 @@
           "env",
           "sshd"
          ],
-         "line": 48,
+         "line": 49,
          "name": "test_51_01_insecure"
         },
         {
@@ -27338,7 +27875,7 @@
           "env",
           "sshd"
          ],
-         "line": 60,
+         "line": 61,
          "name": "test_51_02_unknown_hosts"
         },
         {
@@ -27347,7 +27884,7 @@
           "env",
           "sshd"
          ],
-         "line": 72,
+         "line": 73,
          "name": "test_51_03_known_hosts"
         },
         {
@@ -27356,7 +27893,7 @@
           "env",
           "sshd"
          ],
-         "line": 85,
+         "line": 86,
          "name": "test_51_04_unauth_user"
         },
         {
@@ -27365,7 +27902,7 @@
           "env",
           "sshd"
          ],
-         "line": 97,
+         "line": 98,
          "name": "test_51_10_dl_single"
         },
         {
@@ -27374,7 +27911,7 @@
           "env",
           "sshd"
          ],
-         "line": 111,
+         "line": 112,
          "name": "test_51_11_dl_serial"
         },
         {
@@ -27383,7 +27920,7 @@
           "env",
           "sshd"
          ],
-         "line": 125,
+         "line": 126,
          "name": "test_51_12_dl_parallel"
         },
         {
@@ -27392,7 +27929,7 @@
           "env",
           "sshd"
          ],
-         "line": 140,
+         "line": 141,
          "name": "test_51_13_dl_reuse"
         },
         {
@@ -27401,7 +27938,7 @@
           "env",
           "sshd"
          ],
-         "line": 155,
+         "line": 156,
          "name": "test_51_14_dl_no_reuse"
         },
         {
@@ -27410,7 +27947,7 @@
           "env",
           "sshd"
          ],
-         "line": 174,
+         "line": 175,
          "name": "test_51_20_ul_single"
         },
         {
@@ -27419,7 +27956,7 @@
           "env",
           "sshd"
          ],
-         "line": 188,
+         "line": 189,
          "name": "test_51_21_ul_serial"
         },
         {
@@ -27428,8 +27965,44 @@
           "env",
           "sshd"
          ],
-         "line": 204,
+         "line": 205,
          "name": "test_51_22_ul_parallel"
+        },
+        {
+         "decorators": [],
+         "fixtures": [
+          "env",
+          "sshd"
+         ],
+         "line": 222,
+         "name": "test_51_23_ul_no_dir"
+        },
+        {
+         "decorators": [],
+         "fixtures": [
+          "env",
+          "sshd"
+         ],
+         "line": 237,
+         "name": "test_51_24_ul_mkdir"
+        },
+        {
+         "decorators": [],
+         "fixtures": [
+          "env",
+          "sshd"
+         ],
+         "line": 254,
+         "name": "test_51_25_ls"
+        },
+        {
+         "decorators": [],
+         "fixtures": [
+          "env",
+          "sshd"
+         ],
+         "line": 269,
+         "name": "test_51_26_ls_mkdir"
         }
        ]
       }
@@ -27894,13 +28467,14 @@
     "configures_httpd": 28,
     "configures_nghttpx": 2,
     "count": 3,
-    "danted": 5,
+    "danted": 7,
+    "delay": 1,
     "delay_ms": 2,
     "dns_method": 15,
-    "dnsd": 18,
+    "dnsd": 19,
     "docname": 13,
     "ech_mode": 5,
-    "env": 371,
+    "env": 381,
     "exp_err": 1,
     "exp_exit": 4,
     "exp_ok": 1,
@@ -27912,7 +28486,7 @@
     "h2o_server": 13,
     "http_version": 2,
     "httpcode": 1,
-    "httpd": 271,
+    "httpd": 275,
     "indata": 3,
     "max_arg": 1,
     "max_host_conns": 1,
@@ -27937,7 +28511,7 @@
     "server_tls": 1,
     "share_connect": 3,
     "sproto": 5,
-    "sshd": 23,
+    "sshd": 27,
     "sshd_cutoff": 1,
     "succeed12": 1,
     "succeed13": 1,
@@ -27977,29 +28551,29 @@
     "Env.httpd_is_at_least('2.5.0')": 1,
     "Env.setup_incomplete()": 10,
     "not Env.curl_can_cert_status()": 1,
-    "not Env.curl_has_feature('AsynchDNS')": 18,
+    "not Env.curl_has_feature('AsynchDNS')": 19,
     "not Env.curl_has_feature('ECH')": 9,
     "not Env.curl_has_feature('HTTPS-proxy')": 9,
     "not Env.curl_has_feature('HTTPSRR')": 11,
-    "not Env.curl_has_feature('IPv6')": 7,
+    "not Env.curl_has_feature('IPv6')": 9,
     "not Env.curl_has_feature('SPNEGO')": 1,
     "not Env.curl_has_feature('SSLS-EXPORT')": 2,
     "not Env.curl_has_protocol('scp')": 11,
-    "not Env.curl_has_protocol('sftp')": 12,
+    "not Env.curl_has_protocol('sftp')": 16,
     "not Env.curl_has_protocol('ws')": 18,
-    "not Env.curl_is_debug()": 61,
-    "not Env.curl_is_verbose()": 22,
+    "not Env.curl_is_debug()": 62,
+    "not Env.curl_is_verbose()": 23,
     "not Env.curl_override_dns()": 1,
     "not Env.curl_resolv_threaded()": 5,
     "not Env.curl_uses_lib('c-ares')": 2,
     "not Env.curl_uses_lib('ngtcp2')": 1,
     "not Env.curl_uses_lib('openssl')": 5,
     "not Env.has_caddy()": 9,
-    "not Env.has_danted()": 5,
-    "not Env.has_sftpd()": 12,
+    "not Env.has_danted()": 7,
+    "not Env.has_sftpd()": 16,
     "not Env.has_sshd()": 11,
     "not Env.has_vsftpd()": 41,
-    "not Env.have_h2_curl()": 25,
+    "not Env.have_h2_curl()": 27,
     "not Env.have_h3()": 17,
     "not Env.have_h3_server()": 2,
     "not Env.have_nghttpx()": 15,
@@ -28007,7 +28581,7 @@
     "not Env.have_openssl()": 2,
     "not Env.have_openssl_ech()": 10,
     "not Env.have_ssl_curl()": 30,
-    "not Env.httpd_is_at_least('2.4.55')": 11,
+    "not Env.httpd_is_at_least('2.4.55')": 13,
     "not Env.httpd_is_at_least('2.4.64')": 4,
     "not Env.tcpdump()": 8,
     "not ssl.HAS_ALPN": 1
@@ -28037,10 +28611,10 @@
    ],
    "tests_per_file": {
     "tests/http/test_01_basic.py": 20,
-    "tests/http/test_02_download.py": 39,
+    "tests/http/test_02_download.py": 41,
     "tests/http/test_03_goaway.py": 2,
     "tests/http/test_04_stuttered.py": 4,
-    "tests/http/test_05_errors.py": 11,
+    "tests/http/test_05_errors.py": 13,
     "tests/http/test_06_eyeballs.py": 16,
     "tests/http/test_07_upload.py": 38,
     "tests/http/test_08_caddy.py": 9,
@@ -28063,18 +28637,18 @@
     "tests/http/test_30_vsftpd.py": 13,
     "tests/http/test_31_vsftpds.py": 14,
     "tests/http/test_32_ftps_vsftpd.py": 14,
-    "tests/http/test_40_socks.py": 5,
+    "tests/http/test_40_socks.py": 7,
     "tests/http/test_50_scp.py": 11,
-    "tests/http/test_51_sftp.py": 12,
+    "tests/http/test_51_sftp.py": 16,
     "tests/http/test_60_h3_proxy.py": 18
    }
   },
   "runner_counts": {
-   "curl": 1686,
-   "libtest": 394,
-   "perl-script": 28,
+   "curl": 1701,
+   "libtest": 402,
+   "perl-script": 29,
    "tunit": 7,
-   "unit": 87
+   "unit": 88
   },
   "server_certs_requested": {
    "https": [
@@ -28089,14 +28663,14 @@
   "server_counts": {
    "dict": 1,
    "dns": 4,
-   "file": 30,
+   "file": 31,
    "ftp": 271,
    "ftp-ipv6": 6,
    "ftps": 10,
    "gopher": 5,
    "gopher-ipv6": 1,
    "gophers": 1,
-   "http": 1207,
+   "http": 1221,
    "http-ipv6": 15,
    "http-proxy": 51,
    "http-unix": 2,
@@ -28105,7 +28679,7 @@
    "https": 77,
    "https-mtls": 3,
    "https-proxy": 7,
-   "imap": 73,
+   "imap": 74,
    "imaps": 1,
    "mqtt": 26,
    "mqtts": 3,
@@ -28113,14 +28687,14 @@
    "pop3s": 1,
    "rtsp": 14,
    "scp": 15,
-   "sftp": 52,
+   "sftp": 53,
    "smtp": 89,
    "smtps": 1,
    "socks4": 6,
    "socks5": 23,
    "socks5unix": 4,
    "telnet": 2,
-   "tftp": 19
+   "tftp": 20
   },
   "servers": {
    "c_programs": {
@@ -28681,6 +29255,8 @@
    "NO_PROXY": 9,
    "SSLKEYLOGFILE": 1,
    "SSL_CERT_FILE": 13,
+   "TEST_MISSING": 1,
+   "TEST_RANGE": 1,
    "TZ": 9,
    "USERPROFILE": 1,
    "VALUE2": 4,
@@ -38413,7 +38989,7 @@
     "attr_values": [
      "crlf=yes"
     ],
-    "bytes": 809,
+    "bytes": 810,
     "command": "ftp://%HOSTIP:%FTPPORT/%TESTNUMBER -P 1.2.3.4",
     "command_option": null,
     "command_type": null,
@@ -61939,7 +62515,7 @@
    },
    {
     "attr_values": [],
-    "bytes": 1410,
+    "bytes": 1322,
     "command": "http://%HOSTIP:%HTTPPORT/%TESTNUMBER",
     "command_option": null,
     "command_type": null,
@@ -62137,7 +62713,7 @@
    },
    {
     "attr_values": [],
-    "bytes": 576,
+    "bytes": 642,
     "command": "file://%FILE_PWD/%LOGDIR/data%TESTNUMBER %LOGDIR/data%TESTNUMBER",
     "command_option": null,
     "command_type": null,
@@ -62150,6 +62726,7 @@
     "has_command": true,
     "has_precheck": false,
     "keywords": [
+     "CURLINFO_CONTENT_LENGTH_DOWNLOAD_T",
      "CURLINFO_PROTOCOL",
      "FILE",
      "curl_easy_getinfo",
@@ -62157,7 +62734,7 @@
     ],
     "killserver": [],
     "macros": [],
-    "name": "CURLINFO_PROTOCOL and premature EOF for file:// transfers",
+    "name": "file:// protocol info, range length, timeout and premature EOF",
     "non_ascii": false,
     "nul": false,
     "number": 1558,
@@ -65198,6 +65775,70 @@
      "FTPPORT",
      "HOSTIP",
      "TESTNUMBER"
+    ]
+   },
+   {
+    "attr_values": [
+     "crlf=headers",
+     "nocheck=yes",
+     "option=no-output"
+    ],
+    "bytes": 1347,
+    "command": "--parallel --parallel-max 1 --limit-rate 1000 http://%HOSTIP:%HTTPPORT/%TESTNUMBER0001 -o %LOGDIR/first%TESTNUMBER --next --retry 1 --retry-delay 0.1 --retry-max-time 1 http://%HOSTIP:%HTTPPORT/%TESTNUMBER0002 -o %LOGDIR/out%TESTNUMBER",
+    "command_option": "no-output",
+    "command_type": null,
+    "disable": [],
+    "eol": "lf",
+    "errorcode": null,
+    "features": [],
+    "has_command": true,
+    "has_precheck": false,
+    "keywords": [
+     "--parallel",
+     "--retry",
+     "--retry-max-time",
+     "HTTP",
+     "HTTP GET"
+    ],
+    "killserver": [],
+    "macros": [
+     "repeat"
+    ],
+    "name": "--parallel --retry-max-time counts from transfer start, not queueing",
+    "non_ascii": false,
+    "nul": false,
+    "number": 1610,
+    "parts": [
+     "client/command",
+     "client/name",
+     "client/server",
+     "info/keywords",
+     "reply/data1",
+     "reply/data2",
+     "reply/data3",
+     "verify/file",
+     "verify/protocol"
+    ],
+    "postcheck": false,
+    "precheck": null,
+    "runner": "curl",
+    "server_names": [
+     "http"
+    ],
+    "servers": [
+     "http"
+    ],
+    "setenv": [],
+    "tool": null,
+    "tool_name": null,
+    "variables": [
+     "HOSTIP",
+     "HTTPPORT",
+     "LOGDIR",
+     "TESTNUMBER",
+     "TESTNUMBER0001",
+     "TESTNUMBER0002",
+     "VERSION"
     ]
    },
    {
@@ -69087,11 +69728,12 @@
    },
    {
     "attr_values": [
+     "mode=text",
      "nocheck=yes",
      "option=no-output"
     ],
-    "bytes": 1161,
-    "command": "http://%HOSTIP:%HTTPPORT/%TESTNUMBER -o %LOGDIR/exist%TESTNUMBER --no-clobber",
+    "bytes": 1320,
+    "command": "http://%HOSTIP:%HTTPPORT/%TESTNUMBER -o %LOGDIR/exist%TESTNUMBER --no-clobber --retry 1 --retry-all-errors -w '%{num_retries} %{filename_effective}\\n'",
     "command_option": "no-output",
     "command_type": null,
     "disable": [],
@@ -69105,6 +69747,8 @@
     "has_precheck": true,
     "keywords": [
      "--no-clobber",
+     "--retry",
+     "--retry-all-errors",
      "HTTP",
      "HTTP GET"
     ],
@@ -69113,7 +69757,7 @@
      "GT",
      "LT"
     ],
-    "name": "HTTP GET without clobber when 100 files already exist",
+    "name": "Retry when --no-clobber runs out of numbered filenames",
     "non_ascii": false,
     "nul": false,
     "number": 1683,
@@ -69129,7 +69773,8 @@
      "reply/data",
      "verify/errorcode",
      "verify/file",
-     "verify/postcheck"
+     "verify/postcheck",
+     "verify/stdout"
     ],
     "postcheck": true,
     "precheck": "%PERL -e 'for my $i ((1..100)) { my $filename = \"%LOGDIR/exist%TESTNUMBER.$i\"; open(FH, \"%GT\", $filename) or die $!; print FH \"to stay the same\" ; close(FH) }'",
@@ -71576,6 +72221,49 @@
     ]
    },
    {
+    "attr_values": [
+     "mode=text"
+    ],
+    "bytes": 393,
+    "command": "--help --no-fail-early",
+    "command_option": null,
+    "command_type": null,
+    "disable": [],
+    "eol": "lf",
+    "errorcode": null,
+    "features": [
+     "manual"
+    ],
+    "has_command": true,
+    "has_precheck": false,
+    "keywords": [
+     "--help"
+    ],
+    "killserver": [],
+    "macros": [],
+    "name": "Show help for a negated long option without a short form",
+    "non_ascii": false,
+    "nul": false,
+    "number": 1726,
+    "parts": [
+     "client/command",
+     "client/features",
+     "client/name",
+     "info/keywords",
+     "verify/stdout",
+     "verify/stripfile"
+    ],
+    "postcheck": false,
+    "precheck": null,
+    "runner": "curl",
+    "server_names": [],
+    "servers": [],
+    "setenv": [],
+    "tool": null,
+    "tool_name": null,
+    "variables": []
+   },
+   {
     "attr_values": [],
     "bytes": 1355,
     "command": "http://%HOSTIP:%HTTPPORT/we/want/%TESTNUMBER -F field1=contents1 -F \"fileupload=@-;filename=%DEV_NULL;type=text/x-null;format=x-curl\"",
@@ -71628,6 +72316,67 @@
      "DEV_NULL",
      "HOSTIP",
      "HTTPPORT",
+     "TESTNUMBER",
+     "VERSION"
+    ]
+   },
+   {
+    "attr_values": [
+     "crlf=headers",
+     "mode=text"
+    ],
+    "bytes": 859,
+    "command": "-v http://%HOSTIP:%HTTPPORT/%TESTNUMBER -c %LOGDIR/jar%TESTNUMBER",
+    "command_option": null,
+    "command_type": null,
+    "disable": [],
+    "eol": "lf",
+    "errorcode": null,
+    "features": [
+     "cookies",
+     "verbose-strings"
+    ],
+    "has_command": true,
+    "has_precheck": false,
+    "keywords": [
+     "HTTP",
+     "HTTP GET",
+     "cookies",
+     "verbose logs"
+    ],
+    "killserver": [],
+    "macros": [],
+    "name": "HTTP cookie with a domain not matching the host in the verbose log",
+    "non_ascii": false,
+    "nul": false,
+    "number": 1737,
+    "parts": [
+     "client/command",
+     "client/features",
+     "client/name",
+     "client/server",
+     "info/keywords",
+     "reply/data",
+     "verify/file",
+     "verify/protocol",
+     "verify/stripfile"
+    ],
+    "postcheck": false,
+    "precheck": null,
+    "runner": "curl",
+    "server_names": [
+     "http"
+    ],
+    "servers": [
+     "http"
+    ],
+    "setenv": [],
+    "tool": null,
+    "tool_name": null,
+    "variables": [
+     "HOSTIP",
+     "HTTPPORT",
+     "LOGDIR",
      "TESTNUMBER",
      "VERSION"
     ]
@@ -72838,6 +73587,67 @@
    },
    {
     "attr_values": [
+     "crlf=headers",
+     "mode=text",
+     "nocheck=yes"
+    ],
+    "bytes": 964,
+    "command": "http://example.test:%HTTPPORT/%TESTNUMBER --resolve example.test:%HTTPPORT:%HOSTIP -c %LOGDIR/jar%TESTNUMBER --silent",
+    "command_option": null,
+    "command_type": null,
+    "disable": [],
+    "eol": "lf",
+    "errorcode": null,
+    "features": [
+     "cookies",
+     "http"
+    ],
+    "has_command": true,
+    "has_precheck": false,
+    "keywords": [
+     "103",
+     "Early Hints",
+     "HTTP",
+     "cookies"
+    ],
+    "killserver": [],
+    "macros": [],
+    "name": "Ignore Set-Cookie in 103 responses",
+    "non_ascii": false,
+    "nul": false,
+    "number": 1817,
+    "parts": [
+     "client/command",
+     "client/features",
+     "client/name",
+     "client/server",
+     "info/keywords",
+     "reply/data",
+     "verify/file",
+     "verify/protocol"
+    ],
+    "postcheck": false,
+    "precheck": null,
+    "runner": "curl",
+    "server_names": [
+     "http"
+    ],
+    "servers": [
+     "http"
+    ],
+    "setenv": [],
+    "tool": null,
+    "tool_name": null,
+    "variables": [
+     "HOSTIP",
+     "HTTPPORT",
+     "LOGDIR",
+     "TESTNUMBER",
+     "VERSION"
+    ]
+   },
+   {
+    "attr_values": [
      "crlf=yes",
      "sendzero=yes"
     ],
@@ -73637,6 +74447,64 @@
      "TESTNUMBER",
      "TESTNUMBER0002",
      "VERSION"
+    ]
+   },
+   {
+    "attr_values": [
+     "crlf=yes",
+     "mode=text",
+     "option=force-output"
+    ],
+    "bytes": 971,
+    "command": "'imap://user;AUTH=PLAIN:hunter2;s3cr3t@%HOSTIP:%IMAPPORT/%TESTNUMBER/;MAILINDEX=1' -w 'EFFECTIVE_URL=%{url_effective}\\n'",
+    "command_option": "force-output",
+    "command_type": null,
+    "disable": [],
+    "eol": "lf",
+    "errorcode": null,
+    "features": [],
+    "has_command": true,
+    "has_precheck": false,
+    "keywords": [
+     "CURLINFO_EFFECTIVE_URL",
+     "IMAP",
+     "SASL",
+     "SASL AUTH PLAIN"
+    ],
+    "killserver": [],
+    "macros": [
+     "b64"
+    ],
+    "name": "IMAP login options before a password with semicolon, effective URL",
+    "non_ascii": false,
+    "nul": false,
+    "number": 1878,
+    "parts": [
+     "client/command",
+     "client/name",
+     "client/server",
+     "info/keywords",
+     "reply/data",
+     "reply/servercmd",
+     "verify/protocol",
+     "verify/stdout"
+    ],
+    "postcheck": false,
+    "precheck": null,
+    "runner": "curl",
+    "server_names": [
+     "imap"
+    ],
+    "servers": [
+     "imap"
+    ],
+    "setenv": [],
+    "tool": null,
+    "tool_name": null,
+    "variables": [
+     "HOSTIP",
+     "IMAPPORT",
+     "TESTNUMBER"
     ]
    },
    {
@@ -75206,6 +76074,117 @@
     "tool_name": "lib1923",
     "variables": [
      "LOGDIR",
+     "TESTNUMBER"
+    ]
+   },
+   {
+    "attr_values": [
+     "crlf=headers",
+     "nocheck=yes"
+    ],
+    "bytes": 661,
+    "command": "http://%HOSTIP:%HTTPPORT/%TESTNUMBER",
+    "command_option": null,
+    "command_type": null,
+    "disable": [],
+    "eol": "lf",
+    "errorcode": null,
+    "features": [],
+    "has_command": true,
+    "has_precheck": false,
+    "keywords": [
+     "HTTP",
+     "HTTP GET",
+     "libtest",
+     "multi",
+     "timeout"
+    ],
+    "killserver": [],
+    "macros": [],
+    "name": "multi: connect timeout for a transfer queued by a connection limit",
+    "non_ascii": false,
+    "nul": false,
+    "number": 1924,
+    "parts": [
+     "client/command",
+     "client/name",
+     "client/server",
+     "info/keywords",
+     "reply/data",
+     "verify/protocol",
+     "verify/stdout"
+    ],
+    "postcheck": false,
+    "precheck": null,
+    "runner": "libtest",
+    "server_names": [
+     "http"
+    ],
+    "servers": [
+     "http"
+    ],
+    "setenv": [],
+    "tool": null,
+    "tool_name": "lib1924",
+    "variables": [
+     "HOSTIP",
+     "HTTPPORT",
+     "TESTNUMBER"
+    ]
+   },
+   {
+    "attr_values": [
+     "nocheck=yes"
+    ],
+    "bytes": 482,
+    "command": "ws://%HOSTIP:%HTTPPORT/%TESTNUMBER",
+    "command_option": null,
+    "command_type": null,
+    "disable": [],
+    "eol": "lf",
+    "errorcode": null,
+    "features": [
+     "ws"
+    ],
+    "has_command": true,
+    "has_precheck": false,
+    "keywords": [
+     "WebSockets",
+     "libtest",
+     "multi",
+     "timeout"
+    ],
+    "killserver": [],
+    "macros": [],
+    "name": "WebSockets: connect timeout with receiving paused, no Upgrade response",
+    "non_ascii": false,
+    "nul": false,
+    "number": 1925,
+    "parts": [
+     "client/command",
+     "client/features",
+     "client/name",
+     "client/server",
+     "info/keywords",
+     "reply/data",
+     "reply/servercmd",
+     "verify/stdout"
+    ],
+    "postcheck": false,
+    "precheck": null,
+    "runner": "libtest",
+    "server_names": [
+     "http"
+    ],
+    "servers": [
+     "http"
+    ],
+    "setenv": [],
+    "tool": null,
+    "tool_name": "lib1925",
+    "variables": [
+     "HOSTIP",
+     "HTTPPORT",
      "TESTNUMBER"
     ]
    },
@@ -84389,7 +85368,7 @@
    },
    {
     "attr_values": [],
-    "bytes": 723,
+    "bytes": 739,
     "command": "http://examplehost.invalid/%TESTNUMBER http://examplehost.invalid/%TESTNUMBER http://examplehost.invalid/%TESTNUMBER",
     "command_option": null,
     "command_type": null,
@@ -84405,7 +85384,9 @@
      "DNS cache"
     ],
     "killserver": [],
-    "macros": [],
+    "macros": [
+     "if"
+    ],
     "name": "Get three URLs with bad hostname - cache",
     "non_ascii": false,
     "nul": false,
@@ -85240,7 +86221,7 @@
    },
    {
     "attr_values": [],
-    "bytes": 477,
+    "bytes": 468,
     "command": "https://localhost:%HTTPSPORT/%TESTNUMBER",
     "command_option": null,
     "command_type": null,
@@ -85249,7 +86230,6 @@
     "errorcode": "60",
     "features": [
      "!rustls",
-     "!wolfssl",
      "SSL",
      "local-http"
     ],
@@ -86013,6 +86993,49 @@
     ]
    },
    {
+    "attr_values": [],
+    "bytes": 356,
+    "command": "--variable \"%TEST_MISSING[1-]\" --version",
+    "command_option": null,
+    "command_type": null,
+    "disable": [],
+    "eol": "lf",
+    "errorcode": "2",
+    "features": [],
+    "has_command": true,
+    "has_precheck": false,
+    "keywords": [
+     "--variable",
+     "variables"
+    ],
+    "killserver": [],
+    "macros": [],
+    "name": "Import a byte range from a missing environment variable",
+    "non_ascii": false,
+    "nul": false,
+    "number": 2194,
+    "parts": [
+     "client/command",
+     "client/name",
+     "client/setenv",
+     "info/keywords",
+     "verify/errorcode"
+    ],
+    "postcheck": false,
+    "precheck": null,
+    "runner": "curl",
+    "server_names": [],
+    "servers": [],
+    "setenv": [
+     "TEST_MISSING"
+    ],
+    "tool": null,
+    "tool_name": null,
+    "variables": [
+     "TEST_MISSING"
+    ]
+   },
+   {
     "attr_values": [
      "crlf=headers",
      "crlf=yes"
@@ -86468,7 +87491,7 @@
      "nocheck=yes",
      "option=binary-trace"
     ],
-    "bytes": 1080,
+    "bytes": 1077,
     "command": "mqtt://%HOSTIP:%MQTTPORT/%TESTNUMBER",
     "command_option": "binary-trace",
     "command_type": null,
@@ -86486,7 +87509,7 @@
     ],
     "killserver": [],
     "macros": [],
-    "name": "MQTT reject PINGRESP with nonzero remaining_length in place of CONNACK",
+    "name": "MQTT reject PINGRESP with remaining_length != 0 in place of CONNACK",
     "non_ascii": false,
     "nul": false,
     "number": 2206,
@@ -86525,7 +87548,7 @@
      "nocheck=yes",
      "option=binary-trace"
     ],
-    "bytes": 1042,
+    "bytes": 1043,
     "command": "mqtt://%HOSTIP:%MQTTPORT/%TESTNUMBER",
     "command_option": "binary-trace",
     "command_type": null,
@@ -86543,7 +87566,7 @@
     ],
     "killserver": [],
     "macros": [],
-    "name": "MQTT reject DISCONNECT with nonzero remaining_length",
+    "name": "MQTT reject DISCONNECT with non-zero remaining_length",
     "non_ascii": false,
     "nul": false,
     "number": 2207,
@@ -87206,6 +88229,62 @@
     "variables": [
      "FTPPORT",
      "HOSTIP",
+     "TESTNUMBER"
+    ]
+   },
+   {
+    "attr_values": [
+     "nocheck=yes",
+     "option=no-memdebug"
+    ],
+    "bytes": 17781,
+    "command": "http://%HOSTIP:%HTTPPORT/%TESTNUMBER %LOGDIR/jar%TESTNUMBER",
+    "command_option": "no-memdebug",
+    "command_type": null,
+    "disable": [],
+    "eol": "lf",
+    "errorcode": null,
+    "features": [
+     "cookies",
+     "getrlimit"
+    ],
+    "has_command": true,
+    "has_precheck": false,
+    "keywords": [
+     "cookies",
+     "libtest"
+    ],
+    "killserver": [],
+    "macros": [],
+    "name": "cookie jar save does not keep partial data on write failure",
+    "non_ascii": false,
+    "nul": false,
+    "number": 2267,
+    "parts": [
+     "client/command",
+     "client/features",
+     "client/file",
+     "client/name",
+     "client/server",
+     "info/keywords",
+     "reply/data"
+    ],
+    "postcheck": false,
+    "precheck": null,
+    "runner": "libtest",
+    "server_names": [
+     "http"
+    ],
+    "servers": [
+     "http"
+    ],
+    "setenv": [],
+    "tool": null,
+    "tool_name": "lib2267",
+    "variables": [
+     "HOSTIP",
+     "HTTPPORT",
+     "LOGDIR",
      "TESTNUMBER"
     ]
    },
@@ -88458,6 +89537,50 @@
     ]
    },
    {
+    "attr_values": [],
+    "bytes": 356,
+    "command": "ws://%HOSTIP/%TESTNUMBER",
+    "command_option": null,
+    "command_type": null,
+    "disable": [],
+    "eol": "lf",
+    "errorcode": "0",
+    "features": [
+     "ws"
+    ],
+    "has_command": true,
+    "has_precheck": false,
+    "keywords": [
+     "libtest",
+     "ws"
+    ],
+    "killserver": [],
+    "macros": [],
+    "name": "ws PONG queued while send buffer is blocked, oversized offset frame",
+    "non_ascii": false,
+    "nul": false,
+    "number": 2313,
+    "parts": [
+     "client/command",
+     "client/features",
+     "client/name",
+     "info/keywords",
+     "verify/errorcode"
+    ],
+    "postcheck": false,
+    "precheck": null,
+    "runner": "libtest",
+    "server_names": [],
+    "servers": [],
+    "setenv": [],
+    "tool": null,
+    "tool_name": "lib2313",
+    "variables": [
+     "HOSTIP",
+     "TESTNUMBER"
+    ]
+   },
+   {
     "attr_values": [
      "crlf=headers"
     ],
@@ -88756,6 +89879,61 @@
      "TESTNUMBER",
      "TESTNUMBER0002",
      "VERSION"
+    ]
+   },
+   {
+    "attr_values": [],
+    "bytes": 517,
+    "command": "sftp://%HOSTIP:%SSHPORT%SFTP_PWD/%LOGDIR/upload.%TESTNUMBER %USER %LOGDIR/server/curl_client_key %LOGDIR/server/curl_client_key.pub",
+    "command_option": null,
+    "command_type": null,
+    "disable": [],
+    "eol": "lf",
+    "errorcode": "0",
+    "features": [
+     "libssh-aio"
+    ],
+    "has_command": true,
+    "has_precheck": false,
+    "keywords": [
+     "SFTP",
+     "SFTP put",
+     "libtest",
+     "unknown upload size"
+    ],
+    "killserver": [],
+    "macros": [],
+    "name": "SFTP unknown-size upload reports EOF after WRITE acknowledgment",
+    "non_ascii": false,
+    "nul": false,
+    "number": 2343,
+    "parts": [
+     "client/command",
+     "client/features",
+     "client/name",
+     "client/server",
+     "info/keywords",
+     "verify/errorcode"
+    ],
+    "postcheck": false,
+    "precheck": null,
+    "runner": "libtest",
+    "server_names": [
+     "sftp"
+    ],
+    "servers": [
+     "sftp"
+    ],
+    "setenv": [],
+    "tool": null,
+    "tool_name": "lib2343",
+    "variables": [
+     "HOSTIP",
+     "LOGDIR",
+     "SFTP_PWD",
+     "SSHPORT",
+     "TESTNUMBER",
+     "USER"
     ]
    },
    {
@@ -90681,6 +91859,44 @@
      "LOGDIR",
      "TESTNUMBER"
     ]
+   },
+   {
+    "attr_values": [],
+    "bytes": 289,
+    "command": "--rate 2.5/s --version",
+    "command_option": null,
+    "command_type": null,
+    "disable": [],
+    "eol": "lf",
+    "errorcode": "2",
+    "features": [],
+    "has_command": true,
+    "has_precheck": false,
+    "keywords": [
+     "--rate",
+     "cmdline"
+    ],
+    "killserver": [],
+    "macros": [],
+    "name": "Reject a fractional transfer count in --rate",
+    "non_ascii": false,
+    "nul": false,
+    "number": 2471,
+    "parts": [
+     "client/command",
+     "client/name",
+     "info/keywords",
+     "verify/errorcode"
+    ],
+    "postcheck": false,
+    "precheck": null,
+    "runner": "curl",
+    "server_names": [],
+    "servers": [],
+    "setenv": [],
+    "tool": null,
+    "tool_name": null,
+    "variables": []
    },
    {
     "attr_values": [
@@ -95170,6 +96386,49 @@
     ]
    },
    {
+    "attr_values": [],
+    "bytes": 321,
+    "command": "",
+    "command_option": null,
+    "command_type": null,
+    "disable": [],
+    "eol": "lf",
+    "errorcode": "0",
+    "features": [
+     "Debug",
+     "asyn-rr",
+     "https"
+    ],
+    "has_command": false,
+    "has_precheck": false,
+    "keywords": [
+     "DNS",
+     "HTTPS RR",
+     "libtest"
+    ],
+    "killserver": [],
+    "macros": [],
+    "name": "HTTPS RR resolve aborted by callback returns CURLE_ABORTED_BY_CALLBACK",
+    "non_ascii": false,
+    "nul": false,
+    "number": 2786,
+    "parts": [
+     "client/features",
+     "client/name",
+     "info/keywords",
+     "verify/errorcode"
+    ],
+    "postcheck": false,
+    "precheck": null,
+    "runner": "libtest",
+    "server_names": [],
+    "servers": [],
+    "setenv": [],
+    "tool": null,
+    "tool_name": "lib2786",
+    "variables": []
+   },
+   {
     "attr_values": [
      "crlf=headers",
      "crlf=yes"
@@ -95287,7 +96546,7 @@
      "crlf=yes",
      "mode=text"
     ],
-    "bytes": 1231,
+    "bytes": 1232,
     "command": "ftp://%HOSTIP:%FTPPORT/%TESTNUMBER/ --ftp-alternative-to-user \"USER replacement\"",
     "command_option": null,
     "command_type": null,
@@ -96641,6 +97900,69 @@
      "HOSTIP",
      "SMTPPORT",
      "TESTNUMBER"
+    ]
+   },
+   {
+    "attr_values": [
+     "crlf=headers"
+    ],
+    "bytes": 2138,
+    "command": "http://%HOSTIP:%HTTPPORT/%TESTNUMBER0001 http://%HOSTIP:%HTTPPORT/%TESTNUMBER0002",
+    "command_option": null,
+    "command_type": null,
+    "disable": [],
+    "eol": "lf",
+    "errorcode": null,
+    "features": [
+     "!SSPI",
+     "!md5",
+     "crypto",
+     "digest",
+     "sha256"
+    ],
+    "has_command": true,
+    "has_precheck": false,
+    "keywords": [
+     "Digest",
+     "HTTP",
+     "HTTP GET",
+     "auth",
+     "libtest"
+    ],
+    "killserver": [],
+    "macros": [],
+    "name": "HTTP Digest: declined MD5 challenge does not break later transfers",
+    "non_ascii": false,
+    "nul": false,
+    "number": 2968,
+    "parts": [
+     "client/command",
+     "client/features",
+     "client/name",
+     "client/server",
+     "info/keywords",
+     "reply/data1",
+     "reply/data1002",
+     "reply/data2",
+     "verify/protocol"
+    ],
+    "postcheck": false,
+    "precheck": null,
+    "runner": "libtest",
+    "server_names": [
+     "http"
+    ],
+    "servers": [
+     "http"
+    ],
+    "setenv": [],
+    "tool": null,
+    "tool_name": "lib2968",
+    "variables": [
+     "HOSTIP",
+     "HTTPPORT",
+     "TESTNUMBER0001",
+     "TESTNUMBER0002"
     ]
    },
    {
@@ -99252,7 +100574,7 @@
      "nocheck=yes",
      "option=no-output"
     ],
-    "bytes": 941,
+    "bytes": 989,
     "command": "http://%HOSTIP:%HTTPPORT/victim%TESTNUMBER -O -J -i --etag-save %LOGDIR/etag%TESTNUMBER --output-dir %LOGDIR",
     "command_option": "no-output",
     "command_type": null,
@@ -99288,6 +100610,7 @@
      "reply/data",
      "verify/errorcode",
      "verify/file1",
+     "verify/file2",
      "verify/protocol"
     ],
     "postcheck": false,
@@ -99680,6 +101003,61 @@
    },
    {
     "attr_values": [
+     "crlf=headers",
+     "nocheck=yes",
+     "option=no-include"
+    ],
+    "bytes": 768,
+    "command": "-z \"-Wed, 01 Jan 2020 00:00:00 GMT\" -w '%{response_code}\\n' http://%HOSTIP:%HTTPPORT/%TESTNUMBER",
+    "command_option": "no-include",
+    "command_type": null,
+    "disable": [],
+    "eol": "lf",
+    "errorcode": null,
+    "features": [],
+    "has_command": true,
+    "has_precheck": false,
+    "keywords": [
+     "HTTP",
+     "HTTP GET",
+     "If-Unmodified-Since"
+    ],
+    "killserver": [],
+    "macros": [],
+    "name": "If-Unmodified-Since matches the Last-Modified date exactly",
+    "non_ascii": false,
+    "nul": false,
+    "number": 3059,
+    "parts": [
+     "client/command",
+     "client/name",
+     "client/server",
+     "info/keywords",
+     "reply/data",
+     "verify/protocol",
+     "verify/stdout"
+    ],
+    "postcheck": false,
+    "precheck": null,
+    "runner": "curl",
+    "server_names": [
+     "http"
+    ],
+    "servers": [
+     "http"
+    ],
+    "setenv": [],
+    "tool": null,
+    "tool_name": null,
+    "variables": [
+     "HOSTIP",
+     "HTTPPORT",
+     "TESTNUMBER",
+     "VERSION"
+    ]
+   },
+   {
+    "attr_values": [
      "crlf=headers"
     ],
     "bytes": 610,
@@ -99908,7 +101286,7 @@
      "crlf=headers",
      "mode=text"
     ],
-    "bytes": 5725,
+    "bytes": 6215,
     "command": "http://test31.curl:%HTTPPORT/we/want/%TESTNUMBER -b none -c %LOGDIR/jar%TESTNUMBER.txt --resolve test31.curl:%HTTPPORT:127.0.0.1",
     "command_option": null,
     "command_type": null,
@@ -100597,6 +101975,194 @@
      "CERTDIR",
      "HTTPSPORT",
      "TESTNUMBER"
+    ]
+   },
+   {
+    "attr_values": [
+     "crlf=headers",
+     "nocheck=yes",
+     "option=no-output,no-include"
+    ],
+    "bytes": 956,
+    "command": "http://%HOSTIP:%HTTPPORT/%TESTNUMBER --etag-compare %LOGDIR/etag%TESTNUMBER --etag-save %LOGDIR/etag%TESTNUMBER -o %LOGDIR/out%TESTNUMBER",
+    "command_option": "no-output,no-include",
+    "command_type": null,
+    "disable": [],
+    "eol": "lf",
+    "errorcode": "18",
+    "features": [],
+    "has_command": true,
+    "has_precheck": false,
+    "keywords": [
+     "--etag-compare",
+     "--etag-save",
+     "ETag",
+     "HTTP",
+     "HTTP GET"
+    ],
+    "killserver": [],
+    "macros": [],
+    "name": "--etag-save preserves existing ETag on partial transfer",
+    "non_ascii": false,
+    "nul": false,
+    "number": 3110,
+    "parts": [
+     "client/command",
+     "client/file",
+     "client/name",
+     "client/server",
+     "info/keywords",
+     "reply/data",
+     "verify/errorcode",
+     "verify/file1",
+     "verify/file2",
+     "verify/protocol"
+    ],
+    "postcheck": false,
+    "precheck": null,
+    "runner": "curl",
+    "server_names": [
+     "http"
+    ],
+    "servers": [
+     "http"
+    ],
+    "setenv": [],
+    "tool": null,
+    "tool_name": null,
+    "variables": [
+     "HOSTIP",
+     "HTTPPORT",
+     "LOGDIR",
+     "TESTNUMBER",
+     "VERSION"
+    ]
+   },
+   {
+    "attr_values": [
+     "crlf=headers",
+     "nocheck=yes",
+     "option=no-output,no-include"
+    ],
+    "bytes": 1221,
+    "command": "--retry 1 --retry-delay 0 --retry-all-errors http://%HOSTIP:%HTTPPORT/%TESTNUMBER --etag-compare %LOGDIR/etag%TESTNUMBER --etag-save %LOGDIR/etag%TESTNUMBER -o %LOGDIR/out%TESTNUMBER",
+    "command_option": "no-output,no-include",
+    "command_type": null,
+    "disable": [],
+    "eol": "lf",
+    "errorcode": null,
+    "features": [],
+    "has_command": true,
+    "has_precheck": false,
+    "keywords": [
+     "--etag-compare",
+     "--etag-save",
+     "--retry-all-errors",
+     "ETag",
+     "HTTP",
+     "HTTP GET",
+     "retry"
+    ],
+    "killserver": [],
+    "macros": [],
+    "name": "--etag-save discards ETag from failed attempt on retry",
+    "non_ascii": false,
+    "nul": false,
+    "number": 3111,
+    "parts": [
+     "client/command",
+     "client/file",
+     "client/name",
+     "client/server",
+     "info/keywords",
+     "reply/data",
+     "reply/data1",
+     "verify/file1",
+     "verify/file2",
+     "verify/protocol"
+    ],
+    "postcheck": false,
+    "precheck": null,
+    "runner": "curl",
+    "server_names": [
+     "http"
+    ],
+    "servers": [
+     "http"
+    ],
+    "setenv": [],
+    "tool": null,
+    "tool_name": null,
+    "variables": [
+     "HOSTIP",
+     "HTTPPORT",
+     "LOGDIR",
+     "TESTNUMBER",
+     "VERSION"
+    ]
+   },
+   {
+    "attr_values": [
+     "crlf=headers",
+     "nocheck=yes",
+     "option=no-output,no-include"
+    ],
+    "bytes": 1146,
+    "command": "-L --fail-with-body http://%HOSTIP:%HTTPPORT/%TESTNUMBER --etag-save %LOGDIR/etag%TESTNUMBER -o %LOGDIR/out%TESTNUMBER",
+    "command_option": "no-output,no-include",
+    "command_type": null,
+    "disable": [],
+    "eol": "lf",
+    "errorcode": "22",
+    "features": [],
+    "has_command": true,
+    "has_precheck": false,
+    "keywords": [
+     "--etag-save",
+     "--fail-with-body",
+     "ETag",
+     "HTTP",
+     "HTTP GET",
+     "followlocation"
+    ],
+    "killserver": [],
+    "macros": [],
+    "name": "--etag-save skips redirect ETag when final response fails",
+    "non_ascii": false,
+    "nul": false,
+    "number": 3112,
+    "parts": [
+     "client/command",
+     "client/file",
+     "client/name",
+     "client/server",
+     "info/keywords",
+     "reply/data",
+     "reply/data2",
+     "verify/errorcode",
+     "verify/file1",
+     "verify/file2",
+     "verify/protocol"
+    ],
+    "postcheck": false,
+    "precheck": null,
+    "runner": "curl",
+    "server_names": [
+     "http"
+    ],
+    "servers": [
+     "http"
+    ],
+    "setenv": [],
+    "tool": null,
+    "tool_name": null,
+    "variables": [
+     "HOSTIP",
+     "HTTPPORT",
+     "LOGDIR",
+     "TESTNUMBER",
+     "TESTNUMBER0002",
+     "VERSION"
     ]
    },
    {
@@ -103387,55 +104953,59 @@
     ]
    },
    {
-    "attr_values": [],
-    "bytes": 750,
-    "command": "https://%HOSTIP:%HTTPSPORT/want/%TESTNUMBER --ca-native --cacert \"%LOGDIR/cacert\"",
+    "attr_values": [
+     "crlf=headers"
+    ],
+    "bytes": 678,
+    "command": "--tlsv1.2 --tls-max default http://%HOSTIP:%HTTPPORT/%TESTNUMBER",
     "command_option": null,
     "command_type": null,
     "disable": [],
     "eol": "lf",
-    "errorcode": "60,77",
+    "errorcode": null,
     "features": [
      "SSL"
     ],
     "has_command": true,
     "has_precheck": false,
     "keywords": [
+     "--tls-max",
+     "HTTP",
      "HTTP GET",
-     "HTTPS"
+     "TLS"
     ],
     "killserver": [],
     "macros": [],
-    "name": "HTTPS with the native CA store and a CA file that does not load",
+    "name": "--tls-max default combined with a minimum TLS version",
     "non_ascii": false,
     "nul": false,
     "number": 3240,
     "parts": [
      "client/command",
      "client/features",
-     "client/file",
      "client/name",
      "client/server",
      "info/keywords",
-     "verify/errorcode"
+     "reply/data",
+     "verify/protocol"
     ],
     "postcheck": false,
     "precheck": null,
     "runner": "curl",
     "server_names": [
-     "https"
+     "http"
     ],
     "servers": [
-     "https"
+     "http"
     ],
     "setenv": [],
     "tool": null,
     "tool_name": null,
     "variables": [
      "HOSTIP",
-     "HTTPSPORT",
-     "LOGDIR",
-     "TESTNUMBER"
+     "HTTPPORT",
+     "TESTNUMBER",
+     "VERSION"
     ]
    },
    {
@@ -109865,7 +111435,7 @@
     "attr_values": [
      "mode=text"
     ],
-    "bytes": 556,
+    "bytes": 564,
     "command": "rtsp://%HOSTIP:%RTSPPORT/%TESTNUMBER",
     "command_option": null,
     "command_type": null,
@@ -109877,7 +111447,8 @@
     "has_precheck": false,
     "keywords": [
      "HTTP/2",
-     "RTSP"
+     "RTSP",
+     "libtest"
     ],
     "killserver": [],
     "macros": [],
@@ -110039,6 +111610,58 @@
      "LOGDIR",
      "TESTNUMBER",
      "VERSION"
+    ]
+   },
+   {
+    "attr_values": [],
+    "bytes": 750,
+    "command": "https://%HOSTIP:%HTTPSPORT/want/%TESTNUMBER --ca-native --cacert \"%LOGDIR/cacert\"",
+    "command_option": null,
+    "command_type": null,
+    "disable": [],
+    "eol": "lf",
+    "errorcode": "60,77",
+    "features": [
+     "SSL"
+    ],
+    "has_command": true,
+    "has_precheck": false,
+    "keywords": [
+     "HTTP GET",
+     "HTTPS"
+    ],
+    "killserver": [],
+    "macros": [],
+    "name": "HTTPS with the native CA store and a CA file that does not load",
+    "non_ascii": false,
+    "nul": false,
+    "number": 3710,
+    "parts": [
+     "client/command",
+     "client/features",
+     "client/file",
+     "client/name",
+     "client/server",
+     "info/keywords",
+     "verify/errorcode"
+    ],
+    "postcheck": false,
+    "precheck": null,
+    "runner": "curl",
+    "server_names": [
+     "https"
+    ],
+    "servers": [
+     "https"
+    ],
+    "setenv": [],
+    "tool": null,
+    "tool_name": null,
+    "variables": [
+     "HOSTIP",
+     "HTTPSPORT",
+     "LOGDIR",
+     "TESTNUMBER"
     ]
    },
    {
@@ -110314,6 +111937,160 @@
      "LOGDIR",
      "TESTNUMBER",
      "VERSION"
+    ]
+   },
+   {
+    "attr_values": [
+     "type=perl"
+    ],
+    "bytes": 396,
+    "command": "%SRCDIR/test3772.pl %CURL %FILE_PWD/%LOGDIR/result%TESTNUMBER.txt",
+    "command_option": null,
+    "command_type": "perl",
+    "disable": [],
+    "eol": "lf",
+    "errorcode": "28",
+    "features": [
+     "!win32",
+     "file"
+    ],
+    "has_command": true,
+    "has_precheck": false,
+    "keywords": [
+     "FILE",
+     "stdin",
+     "timeout",
+     "upload"
+    ],
+    "killserver": [],
+    "macros": [],
+    "name": "--max-time expires while waiting for upload stdin",
+    "non_ascii": false,
+    "nul": false,
+    "number": 3772,
+    "parts": [
+     "client/command",
+     "client/features",
+     "client/name",
+     "info/keywords",
+     "verify/errorcode"
+    ],
+    "postcheck": false,
+    "precheck": null,
+    "runner": "perl-script",
+    "server_names": [],
+    "servers": [],
+    "setenv": [],
+    "tool": null,
+    "tool_name": null,
+    "variables": [
+     "CURL",
+     "FILE_PWD",
+     "LOGDIR",
+     "SRCDIR",
+     "TESTNUMBER"
+    ]
+   },
+   {
+    "attr_values": [
+     "option=no-include"
+    ],
+    "bytes": 464,
+    "command": "--max-time 10 -T - file://localhost%FILE_PWD/%LOGDIR/result%TESTNUMBER.txt",
+    "command_option": "no-include",
+    "command_type": null,
+    "disable": [],
+    "eol": "lf",
+    "errorcode": null,
+    "features": [],
+    "has_command": true,
+    "has_precheck": false,
+    "keywords": [
+     "FILE",
+     "stdin",
+     "timeout",
+     "upload"
+    ],
+    "killserver": [],
+    "macros": [],
+    "name": "--max-time with upload data ready on stdin",
+    "non_ascii": false,
+    "nul": false,
+    "number": 3773,
+    "parts": [
+     "client/command",
+     "client/name",
+     "client/server",
+     "client/stdin",
+     "info/keywords",
+     "verify/file"
+    ],
+    "postcheck": false,
+    "precheck": null,
+    "runner": "curl",
+    "server_names": [
+     "file"
+    ],
+    "servers": [
+     "file"
+    ],
+    "setenv": [],
+    "tool": null,
+    "tool_name": null,
+    "variables": [
+     "FILE_PWD",
+     "LOGDIR",
+     "TESTNUMBER"
+    ]
+   },
+   {
+    "attr_values": [],
+    "bytes": 521,
+    "command": "--tftp-blksize 8 -T %LOGDIR/test%TESTNUMBER.txt tftp://%HOSTIP:%TFTPPORT//",
+    "command_option": null,
+    "command_type": null,
+    "disable": [],
+    "eol": "lf",
+    "errorcode": null,
+    "features": [],
+    "has_command": true,
+    "has_precheck": false,
+    "keywords": [
+     "TFTP",
+     "TFTP WRQ"
+    ],
+    "killserver": [],
+    "macros": [],
+    "name": "TFTP upload with repeated OACK before and after ACK 1",
+    "non_ascii": false,
+    "nul": false,
+    "number": 3774,
+    "parts": [
+     "client/command",
+     "client/file",
+     "client/name",
+     "client/server",
+     "info/keywords",
+     "reply/servercmd",
+     "verify/upload"
+    ],
+    "postcheck": false,
+    "precheck": null,
+    "runner": "curl",
+    "server_names": [
+     "tftp"
+    ],
+    "servers": [
+     "tftp"
+    ],
+    "setenv": [],
+    "tool": null,
+    "tool_name": null,
+    "variables": [
+     "HOSTIP",
+     "LOGDIR",
+     "TESTNUMBER",
+     "TFTPPORT"
     ]
    },
    {
@@ -113632,8 +115409,8 @@
      "nocheck=yes",
      "option=no-include"
     ],
-    "bytes": 1043,
-    "command": "\"http://uuuu:pppp@%HOSTIP:%HTTPPORT/%TESTNUMBER?qqqq#ffff\" \"h55p://hello2000:1/%TESTNUMBER?qqqq#ffff\" \"local host\" \"http://u22u:p22p@%HOSTIP:%HTTPPORT/%TESTNUMBER?qqqq#ffff\" -w '%{url.host}+%{url.path}+%{url.scheme}+%{url.user}+%{url.password}+%{url.port}+%{url.query}+%{url.fragment}\\n'",
+    "bytes": 1229,
+    "command": "\"http://uuuu:pppp@%HOSTIP:%HTTPPORT/%TESTNUMBER?qqqq#ffff\" \"h55p://hello2000:1/%TESTNUMBER?qqqq#ffff\" \"local host\" \"http://u22u:p22p@%HOSTIP:%HTTPPORT/one/./two/../%TESTNUMBER?qqqq#ffff\" -w '%{url.host}+%{url.path}+%{url.scheme}+%{url.user}+%{url.password}+%{url.port}+%{url.query}+%{url.fragment}\\n' --next --path-as-is \"http://%HOSTIP:%HTTPPORT/one/./two/../%TESTNUMBER\" -w '%{url.path} %{urle.path}\\n'",
     "command_option": "no-include",
     "command_type": null,
     "disable": [],
@@ -113643,6 +115420,7 @@
     "has_command": true,
     "has_precheck": false,
     "keywords": [
+     "--path-as-is",
      "--write-out",
      "-w"
     ],
@@ -114157,7 +115935,7 @@
      "crlf=yes",
      "nonewline=yes"
     ],
-    "bytes": 1205,
+    "bytes": 1249,
     "command": "http://%HOSTIP:%HTTPPORT/%TESTNUMBER -K %LOGDIR/cmd",
     "command_option": null,
     "command_type": null,
@@ -114175,7 +115953,9 @@
      "variables"
     ],
     "killserver": [],
-    "macros": [],
+    "macros": [
+     "AMP"
+    ],
     "name": "Expand environment variables within config file",
     "non_ascii": false,
     "nul": false,
@@ -116598,6 +118378,65 @@
     ]
    },
    {
+    "attr_values": [
+     "mode=text",
+     "nocheck=yes",
+     "option=no-output,no-include"
+    ],
+    "bytes": 859,
+    "command": "http://%HOSTIP:%HTTPPORT/%TESTNUMBER -O -J --no-clobber --output-dir %LOGDIR -w '%{filename_effective}\\n'",
+    "command_option": "no-output,no-include",
+    "command_type": null,
+    "disable": [],
+    "eol": "lf",
+    "errorcode": null,
+    "features": [],
+    "has_command": true,
+    "has_precheck": false,
+    "keywords": [
+     "--no-clobber",
+     "-J",
+     "-O",
+     "HTTP",
+     "HTTP GET"
+    ],
+    "killserver": [],
+    "macros": [],
+    "name": "--no-clobber with an existing Content-Disposition filename",
+    "non_ascii": false,
+    "nul": false,
+    "number": 4645,
+    "parts": [
+     "client/command",
+     "client/file",
+     "client/name",
+     "client/server",
+     "info/keywords",
+     "reply/data",
+     "verify/file",
+     "verify/file1",
+     "verify/stdout"
+    ],
+    "postcheck": false,
+    "precheck": null,
+    "runner": "curl",
+    "server_names": [
+     "http"
+    ],
+    "servers": [
+     "http"
+    ],
+    "setenv": [],
+    "tool": null,
+    "tool_name": null,
+    "variables": [
+     "HOSTIP",
+     "HTTPPORT",
+     "LOGDIR",
+     "TESTNUMBER"
+    ]
+   },
+   {
     "attr_values": [],
     "bytes": 356,
     "command": "--variable what=AA== --expand-url \"http://%HOSTIP:%NOLISTENPORT/{{what:64dec}}/%TESTNUMBER\"",
@@ -119013,6 +120852,46 @@
     "setenv": [],
     "tool": null,
     "tool_name": "unit4998",
+    "variables": []
+   },
+   {
+    "attr_values": [],
+    "bytes": 217,
+    "command": "",
+    "command_option": null,
+    "command_type": null,
+    "disable": [],
+    "eol": "lf",
+    "errorcode": null,
+    "features": [
+     "mqtt",
+     "unittest"
+    ],
+    "has_command": false,
+    "has_precheck": false,
+    "keywords": [
+     "MQTT",
+     "unittest"
+    ],
+    "killserver": [],
+    "macros": [],
+    "name": "MQTT fixed header validation",
+    "non_ascii": false,
+    "nul": false,
+    "number": 4999,
+    "parts": [
+     "client/features",
+     "client/name",
+     "info/keywords"
+    ],
+    "postcheck": false,
+    "precheck": null,
+    "runner": "unit",
+    "server_names": [],
+    "servers": [],
+    "setenv": [],
+    "tool": null,
+    "tool_name": "unit4999",
     "variables": []
    },
    {
@@ -121688,7 +123567,7 @@
     "attr_values": [
      "mode=text"
     ],
-    "bytes": 7511,
+    "bytes": 7441,
     "command": "http://%HOSTIP:%HTTPPORT/%TESTNUMBER %LOGDIR/jar%TESTNUMBER",
     "command_option": null,
     "command_type": null,
@@ -126476,7 +128355,7 @@
     "attr_values": [
      "crlf=yes"
     ],
-    "bytes": 1077,
+    "bytes": 1078,
     "command": "ftp://%HOSTIP:%FTPPORT/path/%TESTNUMBER %LOGDIR/upload%TESTNUMBER",
     "command_option": null,
     "command_type": null,
@@ -126640,9 +128519,66 @@
    },
    {
     "attr_values": [
+     "crlf=headers",
+     "nocheck=yes"
+    ],
+    "bytes": 748,
+    "command": "http://%HOSTIP:%HTTPPORT/%TESTNUMBER %HOSTIP %HTTPPORT",
+    "command_option": null,
+    "command_type": null,
+    "disable": [],
+    "eol": "lf",
+    "errorcode": null,
+    "features": [
+     "!torture"
+    ],
+    "has_command": true,
+    "has_precheck": false,
+    "keywords": [
+     "HTTP",
+     "HTTP GET",
+     "libtest",
+     "multi",
+     "timeout"
+    ],
+    "killserver": [],
+    "macros": [],
+    "name": "multi: connect completes while the app is away, short connect timeout",
+    "non_ascii": false,
+    "nul": false,
+    "number": 590,
+    "parts": [
+     "client/command",
+     "client/features",
+     "client/name",
+     "client/server",
+     "info/keywords",
+     "reply/data",
+     "verify/protocol"
+    ],
+    "postcheck": false,
+    "precheck": null,
+    "runner": "libtest",
+    "server_names": [
+     "http"
+    ],
+    "servers": [
+     "http"
+    ],
+    "setenv": [],
+    "tool": null,
+    "tool_name": "lib590",
+    "variables": [
+     "HOSTIP",
+     "HTTPPORT",
+     "TESTNUMBER"
+    ]
+   },
+   {
+    "attr_values": [
      "crlf=yes"
     ],
-    "bytes": 1069,
+    "bytes": 1070,
     "command": "ftp://%HOSTIP:%FTPPORT/path/%TESTNUMBER %FTPTIME2 %LOGDIR/upload%TESTNUMBER",
     "command_option": null,
     "command_type": null,
@@ -126704,7 +128640,7 @@
     "attr_values": [
      "crlf=yes"
     ],
-    "bytes": 1146,
+    "bytes": 1147,
     "command": "ftp://%HOSTIP:%FTPPORT/path/%TESTNUMBER %FTPTIME2 %LOGDIR/upload%TESTNUMBER",
     "command_option": null,
     "command_type": null,
@@ -126767,7 +128703,7 @@
     "attr_values": [
      "crlf=yes"
     ],
-    "bytes": 1083,
+    "bytes": 1084,
     "command": "ftp://%HOSTIP:%FTPPORT/path/%TESTNUMBER %FTPTIME2 %LOGDIR/upload%TESTNUMBER",
     "command_option": null,
     "command_type": null,
@@ -126830,7 +128766,7 @@
     "attr_values": [
      "crlf=yes"
     ],
-    "bytes": 1087,
+    "bytes": 1088,
     "command": "ftp://%HOSTIP:%FTPPORT/path/%TESTNUMBER %FTPTIME2 %LOGDIR/upload%TESTNUMBER",
     "command_option": null,
     "command_type": null,
@@ -136978,8 +138914,8 @@
      "nocheck=yes",
      "option=no-output"
     ],
-    "bytes": 950,
-    "command": "http://%HOSTIP:%HTTPPORT/%TESTNUMBER -L -w '%header{this:all:***}\\n' -o %LOGDIR/%TESTNUMBER.out",
+    "bytes": 1179,
+    "command": "http://%HOSTIP:%HTTPPORT/%TESTNUMBER -L -w '%header{this:all:***}\\nlink=[%header{link:all:***}]\\nmissing=[%header{missing:all:***}]\\n' -o %LOGDIR/%TESTNUMBER.out",
     "command_option": "no-output",
     "command_type": null,
     "disable": [],
@@ -136997,8 +138933,11 @@
      "HTTP GET"
     ],
     "killserver": [],
-    "macros": [],
-    "name": "-w with multiple header output",
+    "macros": [
+     "GT",
+     "LT"
+    ],
+    "name": "-w with multiple header output across redirects",
     "non_ascii": false,
     "nul": false,
     "number": 764,
@@ -137009,6 +138948,7 @@
      "client/server",
      "info/keywords",
      "reply/data",
+     "reply/data1",
      "reply/data2",
      "verify/stdout"
     ],
@@ -137029,6 +138969,7 @@
      "HTTPPORT",
      "LOGDIR",
      "TESTNUMBER",
+     "TESTNUMBER0001",
      "TESTNUMBER0002"
     ]
    },
@@ -138272,8 +140213,8 @@
      "crlf=headers",
      "nonewline=yes"
     ],
-    "bytes": 979,
-    "command": "http://%HOSTIP:%HTTPPORT/%TESTNUMBER --variable \"name[5-15]@-\" --expand-data '{{name}}'",
+    "bytes": 1012,
+    "command": "http://%HOSTIP:%HTTPPORT/%TESTNUMBER --variable \"name[5-15]@-\" --variable \"next[0-2]@-\" --expand-data '{{name}}|{{next}}'",
     "command_option": null,
     "command_type": null,
     "disable": [],
@@ -138288,7 +140229,7 @@
     ],
     "killserver": [],
     "macros": [],
-    "name": "--variable with a file byte range, reading from stdin",
+    "name": "--variable with consecutive byte ranges on stdin",
     "non_ascii": false,
     "nul": false,
     "number": 786,
@@ -138539,8 +140480,8 @@
      "crlf=yes",
      "nonewline=yes"
     ],
-    "bytes": 885,
-    "command": "http://%HOSTIP:%HTTPPORT/%TESTNUMBER --variable \"name[5-9]=0123456789abcdef\" --expand-data '{{name}}'",
+    "bytes": 1005,
+    "command": "http://%HOSTIP:%HTTPPORT/%TESTNUMBER --variable \"name[5-9]=0123456789abcdef\" --variable \"%TEST_RANGE[5-9]\" --expand-data '{{name}}:{{TEST_RANGE}}'",
     "command_option": null,
     "command_type": null,
     "disable": [],
@@ -138555,7 +140496,7 @@
     ],
     "killserver": [],
     "macros": [],
-    "name": "--variable with a byte range using plain assign",
+    "name": "--variable with byte ranges on a literal and an environment variable",
     "non_ascii": false,
     "nul": false,
     "number": 790,
@@ -138563,6 +140504,7 @@
      "client/command",
      "client/name",
      "client/server",
+     "client/setenv",
      "info/keywords",
      "reply/data",
      "verify/protocol"
@@ -138576,13 +140518,16 @@
     "servers": [
      "http"
     ],
-    "setenv": [],
+    "setenv": [
+     "TEST_RANGE"
+    ],
     "tool": null,
     "tool_name": null,
     "variables": [
      "HOSTIP",
      "HTTPPORT",
      "TESTNUMBER",
+     "TEST_RANGE",
      "VERSION"
     ]
    },
@@ -139113,7 +141058,7 @@
     "attr_values": [
      "crlf=headers"
     ],
-    "bytes": 2889,
+    "bytes": 2887,
     "command": "http://%HOSTIP:%HTTPPORT/we/want/%TESTNUMBER -b %LOGDIR/heads%TESTNUMBER.txt",
     "command_option": null,
     "command_type": null,
@@ -150109,8 +152054,8 @@
      "crlf=headers",
      "mode=text"
     ],
-    "bytes": 801,
-    "command": "http://%HOSTIP:%HTTPPORT/%TESTNUMBER -w '%output{%LOGDIR/output}%{http_code}\\n'",
+    "bytes": 858,
+    "command": "http://%HOSTIP:%HTTPPORT/%TESTNUMBER -w '%output{%LOGDIR/output}first result%output{%LOGDIR/output}%{http_code}\\n'",
     "command_option": null,
     "command_type": null,
     "disable": [],
@@ -150126,7 +152071,7 @@
     ],
     "killserver": [],
     "macros": [],
-    "name": "use -w %output{}",
+    "name": "reopen the same file with -w %output{}",
     "non_ascii": false,
     "nul": false,
     "number": 990,
@@ -150657,7 +152602,7 @@
     ]
    }
   ],
-  "tests_without_server_section": 260,
+  "tests_without_server_section": 267,
   "variable_counts": {
    "A1": 2,
    "A2": 3,
@@ -150686,7 +152631,7 @@
    "CLIENT6IP": 5,
    "CLIENTIP": 15,
    "CRX": 1,
-   "CURL": 4,
+   "CURL": 5,
    "D5": 1,
    "D8": 2,
    "D9": 1,
@@ -150703,7 +152648,7 @@
    "F7": 1,
    "FA": 1,
    "FD": 1,
-   "FILE_PWD": 43,
+   "FILE_PWD": 45,
    "FTP6PORT": 6,
    "FTPPORT": 271,
    "FTPSPORT": 10,
@@ -150720,20 +152665,20 @@
    "GTT": 1,
    "H2CVER": 2,
    "HOST6IP": 22,
-   "HOSTIP": 1884,
+   "HOSTIP": 1902,
    "HTTP2PORT": 5,
    "HTTP2TLSPORT": 6,
    "HTTP3PORT": 4,
    "HTTP6PORT": 14,
-   "HTTPPORT": 1187,
+   "HTTPPORT": 1201,
    "HTTPS": 3,
    "HTTPSPORT": 73,
    "HTTPSPROXYPORT": 7,
    "HTTPUNIXPATH": 2,
-   "IMAPPORT": 73,
+   "IMAPPORT": 74,
    "IMAPSPORT": 1,
    "LIBTESTS": 5,
-   "LOGDIR": 690,
+   "LOGDIR": 702,
    "LT1972": 1,
    "LTA": 2,
    "LTB27397": 6,
@@ -150753,14 +152698,14 @@
    "RESOLVE": 3,
    "RTSPPORT": 14,
    "SCP_PWD": 16,
-   "SFTP_PWD": 52,
+   "SFTP_PWD": 53,
    "SMTPPORT": 89,
    "SMTPSPORT": 1,
    "SOCKSPORT": 29,
    "SOCKSUNIXPATH": 4,
-   "SRCDIR": 99,
+   "SRCDIR": 100,
    "SSHKEYALGO": 1,
-   "SSHPORT": 67,
+   "SSHPORT": 68,
    "SSHSRVMD5": 2,
    "SSHSRVSHA256": 3,
    "TAB0": 6,
@@ -150771,12 +152716,12 @@
    "TABTRUE": 4,
    "TELNETPORT": 2,
    "TESTNUM": 1,
-   "TESTNUMBER": 1861,
+   "TESTNUMBER": 1880,
    "TESTNUMBER000": 1,
    "TESTNUMBER0000": 1,
    "TESTNUMBER00001": 1,
-   "TESTNUMBER0001": 88,
-   "TESTNUMBER0002": 195,
+   "TESTNUMBER0001": 91,
+   "TESTNUMBER0002": 198,
    "TESTNUMBER0003": 30,
    "TESTNUMBER0004": 10,
    "TESTNUMBER0005": 2,
@@ -150792,10 +152737,12 @@
    "TESTNUMBER1000": 2,
    "TESTNUMBER1002": 2,
    "TESTNUMBERMMM": 3,
-   "TFTPPORT": 19,
-   "USER": 63,
+   "TEST_MISSING": 1,
+   "TEST_RANGE": 1,
+   "TFTPPORT": 20,
+   "USER": 64,
    "VALUE2": 2,
-   "VERSION": 903
+   "VERSION": 911
   }
  },
  "generated-by": "inventory/gen/tests.py",
@@ -151471,6 +153418,7 @@
   "tests/data/test1608",
   "tests/data/test1609",
   "tests/data/test161",
+  "tests/data/test1610",
   "tests/data/test1613",
   "tests/data/test1614",
   "tests/data/test1616",
@@ -151592,7 +153540,9 @@
   "tests/data/test1723",
   "tests/data/test1724",
   "tests/data/test1725",
+  "tests/data/test1726",
   "tests/data/test173",
+  "tests/data/test1737",
   "tests/data/test174",
   "tests/data/test1740",
   "tests/data/test1741",
@@ -151614,6 +153564,7 @@
   "tests/data/test1802",
   "tests/data/test181",
   "tests/data/test1816",
+  "tests/data/test1817",
   "tests/data/test182",
   "tests/data/test1827",
   "tests/data/test183",
@@ -151628,6 +153579,7 @@
   "tests/data/test187",
   "tests/data/test1876",
   "tests/data/test1877",
+  "tests/data/test1878",
   "tests/data/test188",
   "tests/data/test189",
   "tests/data/test19",
@@ -151658,6 +153610,8 @@
   "tests/data/test1921",
   "tests/data/test1922",
   "tests/data/test1923",
+  "tests/data/test1924",
+  "tests/data/test1925",
   "tests/data/test193",
   "tests/data/test1933",
   "tests/data/test1934",
@@ -151846,6 +153800,7 @@
   "tests/data/test2173",
   "tests/data/test218",
   "tests/data/test219",
+  "tests/data/test2194",
   "tests/data/test22",
   "tests/data/test220",
   "tests/data/test2200",
@@ -151867,6 +153822,7 @@
   "tests/data/test224",
   "tests/data/test225",
   "tests/data/test226",
+  "tests/data/test2267",
   "tests/data/test227",
   "tests/data/test2270",
   "tests/data/test2271",
@@ -151889,11 +153845,13 @@
   "tests/data/test2310",
   "tests/data/test2311",
   "tests/data/test2312",
+  "tests/data/test2313",
   "tests/data/test2318",
   "tests/data/test232",
   "tests/data/test233",
   "tests/data/test2330",
   "tests/data/test234",
+  "tests/data/test2343",
   "tests/data/test2349",
   "tests/data/test235",
   "tests/data/test236",
@@ -151928,6 +153886,7 @@
   "tests/data/test2453",
   "tests/data/test246",
   "tests/data/test247",
+  "tests/data/test2471",
   "tests/data/test248",
   "tests/data/test249",
   "tests/data/test25",
@@ -152006,6 +153965,7 @@
   "tests/data/test277",
   "tests/data/test278",
   "tests/data/test2785",
+  "tests/data/test2786",
   "tests/data/test279",
   "tests/data/test28",
   "tests/data/test280",
@@ -152033,6 +153993,7 @@
   "tests/data/test2952",
   "tests/data/test296",
   "tests/data/test2967",
+  "tests/data/test2968",
   "tests/data/test297",
   "tests/data/test298",
   "tests/data/test299",
@@ -152087,6 +154048,7 @@
   "tests/data/test3041",
   "tests/data/test3042",
   "tests/data/test305",
+  "tests/data/test3059",
   "tests/data/test306",
   "tests/data/test307",
   "tests/data/test308",
@@ -152103,6 +154065,9 @@
   "tests/data/test3107",
   "tests/data/test3109",
   "tests/data/test311",
+  "tests/data/test3110",
+  "tests/data/test3111",
+  "tests/data/test3112",
   "tests/data/test312",
   "tests/data/test313",
   "tests/data/test314",
@@ -152276,11 +154241,15 @@
   "tests/data/test3708",
   "tests/data/test3709",
   "tests/data/test371",
+  "tests/data/test3710",
   "tests/data/test372",
   "tests/data/test373",
   "tests/data/test374",
   "tests/data/test375",
   "tests/data/test376",
+  "tests/data/test3772",
+  "tests/data/test3773",
+  "tests/data/test3774",
   "tests/data/test378",
   "tests/data/test379",
   "tests/data/test38",
@@ -152392,6 +154361,7 @@
   "tests/data/test463",
   "tests/data/test464",
   "tests/data/test4644",
+  "tests/data/test4645",
   "tests/data/test465",
   "tests/data/test4656",
   "tests/data/test4657",
@@ -152437,6 +154407,7 @@
   "tests/data/test499",
   "tests/data/test4997",
   "tests/data/test4998",
+  "tests/data/test4999",
   "tests/data/test5",
   "tests/data/test50",
   "tests/data/test500",
@@ -152573,6 +154544,7 @@
   "tests/data/test588",
   "tests/data/test589",
   "tests/data/test59",
+  "tests/data/test590",
   "tests/data/test591",
   "tests/data/test592",
   "tests/data/test593",
@@ -153163,6 +155135,8 @@
   "tests/libtest/lib1921.c",
   "tests/libtest/lib1922.c",
   "tests/libtest/lib1923.c",
+  "tests/libtest/lib1924.c",
+  "tests/libtest/lib1925.c",
   "tests/libtest/lib1933.c",
   "tests/libtest/lib1934.c",
   "tests/libtest/lib1935.c",
@@ -153200,6 +155174,7 @@
   "tests/libtest/lib2095.c",
   "tests/libtest/lib2118.c",
   "tests/libtest/lib2120.c",
+  "tests/libtest/lib2267.c",
   "tests/libtest/lib2270.c",
   "tests/libtest/lib2301.c",
   "tests/libtest/lib2302.c",
@@ -153207,6 +155182,8 @@
   "tests/libtest/lib2306.c",
   "tests/libtest/lib2308.c",
   "tests/libtest/lib2309.c",
+  "tests/libtest/lib2313.c",
+  "tests/libtest/lib2343.c",
   "tests/libtest/lib2380.c",
   "tests/libtest/lib2397.c",
   "tests/libtest/lib2402.c",
@@ -153220,8 +155197,10 @@
   "tests/libtest/lib2505.c",
   "tests/libtest/lib2506.c",
   "tests/libtest/lib2700.c",
+  "tests/libtest/lib2786.c",
   "tests/libtest/lib2805.c",
   "tests/libtest/lib2924.c",
+  "tests/libtest/lib2968.c",
   "tests/libtest/lib3010.c",
   "tests/libtest/lib3025.c",
   "tests/libtest/lib3026.c",
@@ -153315,6 +155294,7 @@
   "tests/libtest/lib583.c",
   "tests/libtest/lib586.c",
   "tests/libtest/lib589.c",
+  "tests/libtest/lib590.c",
   "tests/libtest/lib591.c",
   "tests/libtest/lib597.c",
   "tests/libtest/lib598.c",
@@ -153470,6 +155450,7 @@
   "tests/unit/unit4781.c",
   "tests/unit/unit4782.c",
   "tests/unit/unit4997.c",
-  "tests/unit/unit4998.c"
+  "tests/unit/unit4998.c",
+  "tests/unit/unit4999.c"
  ]
 }

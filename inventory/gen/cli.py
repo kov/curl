@@ -834,7 +834,7 @@ def generated_files(opts):
          "categories": sorted(cats)},
         {"output": "src/tool_hugehelp.c",
          "generator": "src/mkhelp.pl (reads the plain-text manual on stdin; "
-                      "-c gzips it; wrapped in #ifndef HAVE_LIBZ ... #else)",
+                      "-c gzips it; wrapped in #ifndef CURL_HAVE_ZLIB ... #else)",
          "invocation": ("autotools rule in src/Makefile.am; CMake custom "
                         "command in src/CMakeLists.txt; needs Perl"),
          "inputs": [("docs/cmdline-opts/curl.txt (built by "

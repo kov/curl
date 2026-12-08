@@ -1,10 +1,10 @@
 {
- "c-commit": "5bbe924545323639f1073131fc166355ee73bf18",
+ "c-commit": "fcb23515c867bd221263d46f6d42130e79a7a054",
  "data": {
-  "c-tree-version": "8.23.1-DEV",
+  "c-tree-version": "8.24.0-DEV",
   "counts": {
    "docs/DEPRECATE.md": {
-    "entries": 4,
+    "entries": 2,
     "section-intros": 1
    },
    "docs/EXPERIMENTAL.md": {
@@ -29,7 +29,7 @@
    {
     "claim-state": "removed",
     "kind": "past-removal",
-    "line": 54,
+    "line": 27,
     "path": "docs/DEPRECATE.md",
     "status": "hypothesis",
     "version": "7.63.0",
@@ -38,7 +38,7 @@
    {
     "claim-state": "removed",
     "kind": "past-removal",
-    "line": 55,
+    "line": 28,
     "path": "docs/DEPRECATE.md",
     "status": "hypothesis",
     "version": "7.65.0",
@@ -47,7 +47,7 @@
    {
     "claim-state": "removed",
     "kind": "past-removal",
-    "line": 56,
+    "line": 29,
     "path": "docs/DEPRECATE.md",
     "status": "hypothesis",
     "version": "7.69.0",
@@ -56,7 +56,7 @@
    {
     "claim-state": "removed",
     "kind": "past-removal",
-    "line": 57,
+    "line": 30,
     "path": "docs/DEPRECATE.md",
     "status": "hypothesis",
     "version": "7.86.0",
@@ -65,7 +65,7 @@
    {
     "claim-state": "removed",
     "kind": "past-removal",
-    "line": 58,
+    "line": 31,
     "path": "docs/DEPRECATE.md",
     "status": "hypothesis",
     "version": "8.0.0",
@@ -74,7 +74,7 @@
    {
     "claim-state": "removed",
     "kind": "past-removal",
-    "line": 59,
+    "line": 32,
     "path": "docs/DEPRECATE.md",
     "status": "hypothesis",
     "version": "8.3.0",
@@ -83,7 +83,7 @@
    {
     "claim-state": "removed",
     "kind": "past-removal",
-    "line": 60,
+    "line": 33,
     "path": "docs/DEPRECATE.md",
     "status": "hypothesis",
     "version": "8.3.0",
@@ -92,7 +92,7 @@
    {
     "claim-state": "removed",
     "kind": "past-removal",
-    "line": 61,
+    "line": 34,
     "path": "docs/DEPRECATE.md",
     "status": "hypothesis",
     "version": "8.4.0",
@@ -101,7 +101,7 @@
    {
     "claim-state": "removed",
     "kind": "past-removal",
-    "line": 62,
+    "line": 35,
     "path": "docs/DEPRECATE.md",
     "status": "hypothesis",
     "version": "8.8.0",
@@ -110,7 +110,7 @@
    {
     "claim-state": "removed",
     "kind": "past-removal",
-    "line": 63,
+    "line": 36,
     "path": "docs/DEPRECATE.md",
     "status": "hypothesis",
     "version": "8.9.0",
@@ -119,7 +119,7 @@
    {
     "claim-state": "removed",
     "kind": "past-removal",
-    "line": 64,
+    "line": 37,
     "path": "docs/DEPRECATE.md",
     "status": "hypothesis",
     "version": "8.12.0",
@@ -128,7 +128,7 @@
    {
     "claim-state": "removed",
     "kind": "past-removal",
-    "line": 65,
+    "line": 38,
     "path": "docs/DEPRECATE.md",
     "status": "hypothesis",
     "version": "8.13.0",
@@ -137,7 +137,7 @@
    {
     "claim-state": "removed",
     "kind": "past-removal",
-    "line": 66,
+    "line": 39,
     "path": "docs/DEPRECATE.md",
     "status": "hypothesis",
     "version": "8.15.0",
@@ -146,7 +146,7 @@
    {
     "claim-state": "removed",
     "kind": "past-removal",
-    "line": 67,
+    "line": 40,
     "path": "docs/DEPRECATE.md",
     "status": "hypothesis",
     "version": "8.15.0",
@@ -155,7 +155,7 @@
    {
     "claim-state": "removed",
     "kind": "past-removal",
-    "line": 68,
+    "line": 41,
     "path": "docs/DEPRECATE.md",
     "status": "hypothesis",
     "version": "8.16.0",
@@ -164,7 +164,7 @@
    {
     "claim-state": "removed",
     "kind": "past-removal",
-    "line": 69,
+    "line": 42,
     "path": "docs/DEPRECATE.md",
     "status": "hypothesis",
     "version": "8.17.0",
@@ -173,7 +173,7 @@
    {
     "claim-state": "removed",
     "kind": "past-removal",
-    "line": 70,
+    "line": 43,
     "path": "docs/DEPRECATE.md",
     "status": "hypothesis",
     "version": "8.18.0",
@@ -182,7 +182,7 @@
    {
     "claim-state": "removed",
     "kind": "past-removal",
-    "line": 71,
+    "line": 44,
     "path": "docs/DEPRECATE.md",
     "status": "hypothesis",
     "version": "8.18.0",
@@ -191,7 +191,7 @@
    {
     "claim-state": "removed",
     "kind": "past-removal",
-    "line": 72,
+    "line": 45,
     "path": "docs/DEPRECATE.md",
     "status": "hypothesis",
     "version": "8.18.0",
@@ -200,7 +200,7 @@
    {
     "claim-state": "removed",
     "kind": "past-removal",
-    "line": 73,
+    "line": 46,
     "path": "docs/DEPRECATE.md",
     "status": "hypothesis",
     "version": "8.19.0",
@@ -209,7 +209,7 @@
    {
     "claim-state": "removed",
     "kind": "past-removal",
-    "line": 74,
+    "line": 47,
     "path": "docs/DEPRECATE.md",
     "status": "hypothesis",
     "version": "8.19.0",
@@ -218,7 +218,7 @@
    {
     "claim-state": "removed",
     "kind": "past-removal",
-    "line": 75,
+    "line": 48,
     "path": "docs/DEPRECATE.md",
     "status": "hypothesis",
     "version": "8.20.0",
@@ -227,7 +227,7 @@
    {
     "claim-state": "removed",
     "kind": "past-removal",
-    "line": 76,
+    "line": 49,
     "path": "docs/DEPRECATE.md",
     "status": "hypothesis",
     "version": "8.20.0",
@@ -236,7 +236,7 @@
    {
     "claim-state": "became opt-in",
     "kind": "past-removal",
-    "line": 77,
+    "line": 50,
     "path": "docs/DEPRECATE.md",
     "status": "hypothesis",
     "version": "8.20.0",
@@ -245,7 +245,7 @@
    {
     "claim-state": "became opt-in",
     "kind": "past-removal",
-    "line": 78,
+    "line": 51,
     "path": "docs/DEPRECATE.md",
     "status": "hypothesis",
     "version": "8.20.0",
@@ -254,7 +254,7 @@
    {
     "claim-state": "removed",
     "kind": "past-removal",
-    "line": 79,
+    "line": 52,
     "path": "docs/DEPRECATE.md",
     "status": "hypothesis",
     "version": "8.20.0",
@@ -263,7 +263,7 @@
    {
     "claim-state": "removed",
     "kind": "past-removal",
-    "line": 80,
+    "line": 53,
     "path": "docs/DEPRECATE.md",
     "status": "hypothesis",
     "version": "8.22.0",
@@ -272,7 +272,7 @@
    {
     "claim-state": "removed",
     "kind": "past-removal",
-    "line": 81,
+    "line": 54,
     "path": "docs/DEPRECATE.md",
     "status": "hypothesis",
     "version": "8.23.0",
@@ -281,7 +281,7 @@
    {
     "claim-state": "removed",
     "kind": "past-removal",
-    "line": 82,
+    "line": 55,
     "path": "docs/DEPRECATE.md",
     "status": "hypothesis",
     "version": "8.24.0",
@@ -290,11 +290,20 @@
    {
     "claim-state": "removed",
     "kind": "past-removal",
-    "line": 83,
+    "line": 56,
     "path": "docs/DEPRECATE.md",
     "status": "hypothesis",
     "version": "8.24.0",
     "what": "Local crypto implementations"
+   },
+   {
+    "claim-state": "removed",
+    "kind": "past-removal",
+    "line": 57,
+    "path": "docs/DEPRECATE.md",
+    "status": "hypothesis",
+    "version": "8.24.0",
+    "what": "Common Name support in TLS certificates for OpenSSL"
    }
   ],
   "records": [
@@ -326,45 +335,11 @@
     "title": "HTTP/2 Server Push"
    },
    {
-    "first-paragraph": "The Common Name, (`CN`) field is deprecated since RFC 2818. It was downgraded\nto a SHOULD in RFC 6125 and finally removed in RFC 9525. Browsers have not\nsupported this field since 2012.",
-    "heading": "Common Name support in TLS certificates for OpenSSL",
+    "first-paragraph": "- axTLS (removed in 7.63.0)\n- Pipelining (removed in 7.65.0)\n- PolarSSL (removed in 7.69.0)\n- NPN (removed in 7.86.0)\n- Support for systems without 64-bit data types (removed in 8.0.0)\n- NSS (removed in 8.3.0)\n- gskit (removed in 8.3.0)\n- MinGW v1 (removed in 8.4.0)\n- NTLM_WB (removed in 8.8.0)\n- space-separated `NOPROXY` patterns (removed in 8.9.0)\n- hyper (removed in 8.12.0)\n- Support for Visual Studio 2005 and older (removed in 8.13.0)\n- Secure Transport (removed in 8.15.0)\n- BearSSL (removed in 8.15.0)\n- msh3 (removed in 8.16.0)\n- winbuild build system (removed in 8.17.0)\n- Windows CE (removed in 8.18.0)\n- Support for Visual Studio 2008 (removed in 8.18.0)\n- OpenSSL 1.1.1 and older (removed in 8.18.0)\n- Support for Windows XP (removed in 8.19.0)\n- OpenSSL-QUIC (removed in 8.19.0)\n- CMake 3.17 and older (removed in 8.20.0)\n- RTMP (removed in 8.20.0)\n- SMB (became opt-in in 8.20.0)\n- NTLM (became opt-in in 8.20.0)\n- c-ares < 1.16.0 (removed in 8.20.0)\n- TLS-SRP (removed in 8.22.0)\n- SMB support (removed in 8.23.0)\n- NTLM (removed in 8.24.0)\n- Local crypto implementations (removed in 8.24.0)\n- Common Name support in TLS certificates for OpenSSL (8.24.0)",
+    "heading": "Past removals",
     "kind": "entry",
     "line": 25,
     "ordinal": "1.2",
-    "path": "docs/DEPRECATE.md",
-    "scheduled": {
-     "after-release": "8.23.0",
-     "pending-pr": "https://github.com/curl/curl/pull/22845",
-     "removal-date": null,
-     "sentence": "In the release after 8.23.0 curl removes support for this field in code we control - which primarily means in the OpenSSL (and forks) backend."
-    },
-    "section": "Items to be removed from future curl releases",
-    "status": "hypothesis",
-    "title": "Common Name support in TLS certificates for OpenSSL"
-   },
-   {
-    "first-paragraph": "The mbedTLS team has\n[announced](https://lists.trustedfirmware.org/archives/list/mbed-tls@lists.trustedfirmware.org/thread/YPIGCB7WN6GCHOGEGKOJXUYAP7OK527W/)\nthey plan to cease their involvement in development and maintenance from April\n2027.",
-    "heading": "mbedTLS",
-    "kind": "entry",
-    "line": 37,
-    "ordinal": "1.3",
-    "path": "docs/DEPRECATE.md",
-    "scheduled": {
-     "after-release": null,
-     "pending-pr": null,
-     "removal-date": "May 2027",
-     "sentence": "Provided there is not a believable maintainer team at that point, we drop support for mbedTLS from curl in May 2027."
-    },
-    "section": "Items to be removed from future curl releases",
-    "status": "hypothesis",
-    "title": "mbedTLS"
-   },
-   {
-    "first-paragraph": "- axTLS (removed in 7.63.0)\n- Pipelining (removed in 7.65.0)\n- PolarSSL (removed in 7.69.0)\n- NPN (removed in 7.86.0)\n- Support for systems without 64-bit data types (removed in 8.0.0)\n- NSS (removed in 8.3.0)\n- gskit (removed in 8.3.0)\n- MinGW v1 (removed in 8.4.0)\n- NTLM_WB (removed in 8.8.0)\n- space-separated `NOPROXY` patterns (removed in 8.9.0)\n- hyper (removed in 8.12.0)\n- Support for Visual Studio 2005 and older (removed in 8.13.0)\n- Secure Transport (removed in 8.15.0)\n- BearSSL (removed in 8.15.0)\n- msh3 (removed in 8.16.0)\n- winbuild build system (removed in 8.17.0)\n- Windows CE (removed in 8.18.0)\n- Support for Visual Studio 2008 (removed in 8.18.0)\n- OpenSSL 1.1.1 and older (removed in 8.18.0)\n- Support for Windows XP (removed in 8.19.0)\n- OpenSSL-QUIC (removed in 8.19.0)\n- CMake 3.17 and older (removed in 8.20.0)\n- RTMP (removed in 8.20.0)\n- SMB (became opt-in in 8.20.0)\n- NTLM (became opt-in in 8.20.0)\n- c-ares < 1.16.0 (removed in 8.20.0)\n- TLS-SRP (removed in 8.22.0)\n- SMB support (removed in 8.23.0)\n- NTLM (removed in 8.24.0)\n- Local crypto implementations (removed in 8.24.0)",
-    "heading": "Past removals",
-    "kind": "entry",
-    "line": 52,
-    "ordinal": "1.4",
     "path": "docs/DEPRECATE.md",
     "section": "Items to be removed from future curl releases",
     "status": "hypothesis",

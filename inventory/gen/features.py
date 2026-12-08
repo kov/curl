@@ -909,7 +909,7 @@ BACKENDS = [
     ("http2", "nghttp2", ["lib/http2.c"], "nghttp2", "USE_NGHTTP2 (USE_HTTP2)", "USE_NGHTTP2", "--with-nghttp2", ""),
     ("http2", "nghttp2-proxy", ["lib/cf-h2-proxy.c"], "nghttp2", "USE_NGHTTP2 && !CURL_DISABLE_PROXY", "USE_NGHTTP2", "--with-nghttp2", ""),
     # Compression
-    ("compression", "zlib", ["lib/content_encoding.c"], "zlib", "HAVE_LIBZ", "CURL_ZLIB", "--with-zlib", "gzip/deflate"),
+    ("compression", "zlib", ["lib/content_encoding.c"], "zlib", "CURL_HAVE_ZLIB", "CURL_ZLIB", "--with-zlib", "gzip/deflate"),
     ("compression", "brotli", ["lib/content_encoding.c"], "brotli (decoder)", "HAVE_BROTLI", "CURL_BROTLI", "--with-brotli", ""),
     ("compression", "zstd", ["lib/content_encoding.c"], "zstd", "HAVE_ZSTD", "CURL_ZSTD", "--with-zstd", ""),
     # IDN / PSL

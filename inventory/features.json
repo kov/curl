@@ -1,5 +1,5 @@
 {
- "c-commit": "5bbe924545323639f1073131fc166355ee73bf18",
+ "c-commit": "fcb23515c867bd221263d46f6d42130e79a7a054",
  "data": {
   "backends": {
    "all": [
@@ -310,7 +310,7 @@
         "zlib.h",
         "zstd.h"
        ],
-       "first-guard": "defined(HAVE_LIBZ)",
+       "first-guard": "defined(CURL_HAVE_ZLIB)",
        "first-guard-line": 29,
        "path": "lib/content_encoding.c"
       }
@@ -320,7 +320,7 @@
      "notes": ""
     },
     {
-     "build-macro": "HAVE_LIBZ",
+     "build-macro": "CURL_HAVE_ZLIB",
      "category": "compression",
      "cmake-enclosing-conditions": [],
      "cmake-option": "CURL_ZLIB",
@@ -333,7 +333,7 @@
         "zlib.h",
         "zstd.h"
        ],
-       "first-guard": "defined(HAVE_LIBZ)",
+       "first-guard": "defined(CURL_HAVE_ZLIB)",
        "first-guard-line": 29,
        "path": "lib/content_encoding.c"
       }
@@ -356,7 +356,7 @@
         "zlib.h",
         "zstd.h"
        ],
-       "first-guard": "defined(HAVE_LIBZ)",
+       "first-guard": "defined(CURL_HAVE_ZLIB)",
        "first-guard-line": 29,
        "path": "lib/content_encoding.c"
       }
@@ -449,7 +449,7 @@
         "wolfssl/wolfcrypt/sha256.h"
        ],
        "first-guard": "!defined(CURL_DISABLE_AWS) || !defined(CURL_DISABLE_HTTPSIG) || !defined(CURL_DISABLE_DIGEST_AUTH) || defined(USE_LIBSSH2) || defined(USE_SSL)",
-       "first-guard-line": 27,
+       "first-guard-line": 26,
        "path": "lib/sha256.c"
       }
      ],
@@ -1424,7 +1424,7 @@
       {
        "external-includes": [],
        "first-guard": "defined(USE_ECH)",
-       "first-guard-line": 132,
+       "first-guard-line": 133,
        "path": "lib/vtls/vtls_config.c"
       }
      ],
@@ -1644,7 +1644,7 @@
        "defined(USE_WOLFSSL)"
       ],
       "index": 0,
-      "line": 678,
+      "line": 681,
       "symbol": "wolfssl"
      },
      {
@@ -1653,7 +1653,7 @@
        "defined(USE_GNUTLS)"
       ],
       "index": 1,
-      "line": 681,
+      "line": 684,
       "symbol": "gnutls"
      },
      {
@@ -1662,7 +1662,7 @@
        "defined(USE_MBEDTLS)"
       ],
       "index": 2,
-      "line": 684,
+      "line": 687,
       "symbol": "mbedtls"
      },
      {
@@ -1671,7 +1671,7 @@
        "defined(USE_OPENSSL)"
       ],
       "index": 3,
-      "line": 687,
+      "line": 690,
       "symbol": "openssl"
      },
      {
@@ -1680,7 +1680,7 @@
        "defined(USE_SCHANNEL)"
       ],
       "index": 4,
-      "line": 690,
+      "line": 693,
       "symbol": "schannel"
      },
      {
@@ -1689,7 +1689,7 @@
        "defined(USE_RUSTLS)"
       ],
       "index": 5,
-      "line": 693,
+      "line": 696,
       "symbol": "rustls"
      }
     ],
@@ -1736,7 +1736,7 @@
       "enum": "GNUTLS",
       "file": "lib/vtls/gtls.c",
       "id": 2,
-      "line": 2255,
+      "line": 2259,
       "name": "gnutls",
       "symbol": "gnutls"
      },
@@ -1864,7 +1864,7 @@
       "enum": "OPENSSL",
       "file": "lib/vtls/openssl.c",
       "id": 1,
-      "line": 5524,
+      "line": 5533,
       "name": "openssl",
       "symbol": "openssl"
      },
@@ -1936,7 +1936,7 @@
       "enum": "SCHANNEL",
       "file": "lib/vtls/schannel.c",
       "id": 8,
-      "line": 2833,
+      "line": 2884,
       "name": "schannel",
       "symbol": "schannel"
      },
@@ -1994,7 +1994,7 @@
       "enum": "WOLFSSL",
       "file": "lib/vtls/wolfssl.c",
       "id": 7,
-      "line": 2251,
+      "line": 2195,
       "name": "wolfssl",
       "symbol": "wolfssl"
      }
@@ -5863,7 +5863,7 @@
       "configure-define": true,
       "documented": true,
       "name": "CURL_DISABLE_FTP",
-      "used-in-code-files": 22
+      "used-in-code-files": 23
      },
      {
       "cmake-option": true,
@@ -5911,7 +5911,7 @@
       "configure-define": true,
       "documented": true,
       "name": "CURL_DISABLE_HSTS",
-      "used-in-code-files": 13
+      "used-in-code-files": 14
      },
      {
       "cmake-option": true,
@@ -6114,7 +6114,7 @@
       "configure-define": true,
       "documented": true,
       "name": "CURL_DISABLE_PROXY",
-      "used-in-code-files": 52
+      "used-in-code-files": 53
      },
      {
       "cmake-option": true,
@@ -6157,7 +6157,7 @@
       "configure-define": true,
       "documented": true,
       "name": "CURL_DISABLE_SMTP",
-      "used-in-code-files": 15
+      "used-in-code-files": 17
      },
      {
       "cmake-option": true,
@@ -6179,7 +6179,7 @@
       "configure-define": true,
       "documented": true,
       "name": "CURL_DISABLE_TELNET",
-      "used-in-code-files": 7
+      "used-in-code-files": 9
      },
      {
       "cmake-option": true,
@@ -6384,55 +6384,55 @@
      "explained-by": "proxy variable name built at run time (see patterns)",
      "file": "lib/proxy.c",
      "function": "curl_getenv",
-     "line": 328
+     "line": 324
     },
     {
      "explained-by": "proxy variable name built at run time (see patterns)",
      "file": "lib/proxy.c",
      "function": "curl_getenv",
-     "line": 331
+     "line": 327
     },
     {
      "explained-by": "proxy variable name built at run time (see patterns)",
      "file": "lib/proxy.c",
      "function": "curl_getenv",
-     "line": 340
+     "line": 336
     },
     {
      "explained-by": "proxy variable name built at run time (see patterns)",
      "file": "lib/proxy.c",
      "function": "curl_getenv",
-     "line": 343
+     "line": 339
     },
     {
      "explained-by": "proxy variable name built at run time (see patterns)",
      "file": "lib/proxy.c",
      "function": "curl_getenv",
-     "line": 361
+     "line": 357
     },
     {
      "explained-by": "proxy variable name built at run time (see patterns)",
      "file": "lib/proxy.c",
      "function": "curl_getenv",
-     "line": 367
+     "line": 363
     },
     {
      "explained-by": "proxy variable name built at run time (see patterns)",
      "file": "lib/proxy.c",
      "function": "curl_getenv",
-     "line": 370
+     "line": 366
     },
     {
      "explained-by": "proxy variable name built at run time (see patterns)",
      "file": "lib/proxy.c",
      "function": "curl_getenv",
-     "line": 521
+     "line": 517
     },
     {
      "explained-by": "proxy variable name built at run time (see patterns)",
      "file": "lib/proxy.c",
      "function": "curl_getenv",
-     "line": 524
+     "line": 520
     },
     {
      "explained-by": "OpenVMS getenv shim definitions",
@@ -6465,7 +6465,7 @@
      "documented-as": "ALL_PROXY",
      "documented-in": "env",
      "read-sites": [
-      "lib/proxy.c:369"
+      "lib/proxy.c:365"
      ],
      "scope": "lib",
      "sites-in-DEBUGBUILD-conditional": 0,
@@ -6475,8 +6475,8 @@
      "all-sites-in-DEBUGBUILD-conditional": true,
      "documented-in": "env-dbg",
      "read-sites": [
-      "lib/http.c:3056",
-      "lib/url.c:1741"
+      "lib/http.c:3061",
+      "lib/url.c:1771"
      ],
      "scope": "lib",
      "sites-in-DEBUGBUILD-conditional": 2,
@@ -6496,7 +6496,7 @@
      "all-sites-in-DEBUGBUILD-conditional": true,
      "documented-in": "env-dbg",
      "read-sites": [
-      "lib/transfer.c:547"
+      "lib/transfer.c:554"
      ],
      "scope": "lib",
      "sites-in-DEBUGBUILD-conditional": 1,
@@ -6529,7 +6529,7 @@
      "scope": "lib",
      "sites-in-DEBUGBUILD-conditional": 0,
      "tool-read-sites": [
-      "src/config2setopts.c:1064"
+      "src/config2setopts.c:1063"
      ],
      "var": "CURL_DBG_NO_USE_SSL_ON_FIRST"
     },
@@ -6567,7 +6567,7 @@
      "all-sites-in-DEBUGBUILD-conditional": true,
      "documented-in": "env-dbg",
      "read-sites": [
-      "lib/vdns/hostip.c:743"
+      "lib/vdns/hostip.c:732"
      ],
      "scope": "lib",
      "sites-in-DEBUGBUILD-conditional": 1,
@@ -6597,7 +6597,7 @@
      "all-sites-in-DEBUGBUILD-conditional": true,
      "documented-in": "env-dbg",
      "read-sites": [
-      "lib/cf-socket.c:1083"
+      "lib/cf-socket.c:1087"
      ],
      "scope": "lib",
      "sites-in-DEBUGBUILD-conditional": 1,
@@ -6617,7 +6617,7 @@
      "all-sites-in-DEBUGBUILD-conditional": true,
      "documented-in": "env-dbg",
      "read-sites": [
-      "lib/cf-socket.c:1071"
+      "lib/cf-socket.c:1075"
      ],
      "scope": "lib",
      "sites-in-DEBUGBUILD-conditional": 1,
@@ -6627,7 +6627,7 @@
      "all-sites-in-DEBUGBUILD-conditional": true,
      "documented-in": "env-dbg",
      "read-sites": [
-      "lib/cf-socket.c:1077"
+      "lib/cf-socket.c:1081"
      ],
      "scope": "lib",
      "sites-in-DEBUGBUILD-conditional": 1,
@@ -6637,7 +6637,7 @@
      "all-sites-in-DEBUGBUILD-conditional": true,
      "documented-in": "env-dbg",
      "read-sites": [
-      "lib/cf-socket.c:1059"
+      "lib/cf-socket.c:1063"
      ],
      "scope": "lib",
      "sites-in-DEBUGBUILD-conditional": 1,
@@ -6647,7 +6647,7 @@
      "all-sites-in-DEBUGBUILD-conditional": true,
      "documented-in": "env-dbg",
      "read-sites": [
-      "lib/cf-socket.c:1065"
+      "lib/cf-socket.c:1069"
      ],
      "scope": "lib",
      "sites-in-DEBUGBUILD-conditional": 1,
@@ -6657,7 +6657,7 @@
      "all-sites-in-DEBUGBUILD-conditional": true,
      "documented-in": "env-dbg",
      "read-sites": [
-      "lib/sendf.c:187"
+      "lib/sendf.c:188"
      ],
      "scope": "lib",
      "sites-in-DEBUGBUILD-conditional": 1,
@@ -6667,7 +6667,7 @@
      "all-sites-in-DEBUGBUILD-conditional": true,
      "documented-in": "env-dbg",
      "read-sites": [
-      "lib/thrdpool.c:335"
+      "lib/thrdpool.c:336"
      ],
      "scope": "lib",
      "sites-in-DEBUGBUILD-conditional": 1,
@@ -6677,8 +6677,8 @@
      "all-sites-in-DEBUGBUILD-conditional": true,
      "documented-in": "env-dbg",
      "read-sites": [
-      "lib/curl_share.c:91",
-      "lib/curl_trc.c:681",
+      "lib/curl_share.c:96",
+      "lib/curl_trc.c:682",
       "lib/multi.c:287"
      ],
      "scope": "lib",
@@ -6709,8 +6709,8 @@
      "all-sites-in-DEBUGBUILD-conditional": false,
      "documented-in": "env-dbg",
      "read-sites": [
-      "lib/curl_addrinfo.c:567",
-      "lib/curl_addrinfo.c:599",
+      "lib/curl_addrinfo.c:553",
+      "lib/curl_addrinfo.c:585",
       "lib/fake_addrinfo.c:168",
       "lib/vdns/asyn-ares.c:689",
       "lib/vdns/asyn-ares.c:690",
@@ -6739,8 +6739,8 @@
      "scope": "lib",
      "sites-in-DEBUGBUILD-conditional": 0,
      "tool-read-sites": [
-      "src/tool_operate.c:1628",
-      "src/tool_operate.c:2141"
+      "src/tool_operate.c:1687",
+      "src/tool_operate.c:2213"
      ],
      "var": "CURL_FORBID_REUSE"
     },
@@ -6748,8 +6748,8 @@
      "all-sites-in-DEBUGBUILD-conditional": true,
      "documented-in": "env-dbg",
      "read-sites": [
-      "lib/http_aws_sigv4.c:938",
-      "lib/http_httpsig.c:476"
+      "lib/http_aws_sigv4.c:943",
+      "lib/http_httpsig.c:477"
      ],
      "scope": "lib",
      "sites-in-DEBUGBUILD-conditional": 2,
@@ -6799,7 +6799,7 @@
      "all-sites-in-DEBUGBUILD-conditional": true,
      "documented-in": "env-dbg",
      "read-sites": [
-      "lib/http.c:3430"
+      "lib/http.c:3437"
      ],
      "scope": "lib",
      "sites-in-DEBUGBUILD-conditional": 1,
@@ -6809,7 +6809,7 @@
      "all-sites-in-DEBUGBUILD-conditional": true,
      "documented-in": "none",
      "read-sites": [
-      "lib/http_httpsig.c:478"
+      "lib/http_httpsig.c:479"
      ],
      "scope": "lib",
      "sites-in-DEBUGBUILD-conditional": 1,
@@ -6832,8 +6832,8 @@
      "scope": "lib",
      "sites-in-DEBUGBUILD-conditional": 0,
      "tool-read-sites": [
-      "src/config2setopts.c:1219",
-      "src/tool_operate.c:2022"
+      "src/config2setopts.c:1218",
+      "src/tool_operate.c:2091"
      ],
      "var": "CURL_QUICK_EXIT"
     },
@@ -6862,7 +6862,7 @@
      "all-sites-in-DEBUGBUILD-conditional": true,
      "documented-in": "env-dbg",
      "read-sites": [
-      "lib/cfilters.c:1042"
+      "lib/cfilters.c:1050"
      ],
      "scope": "lib",
      "sites-in-DEBUGBUILD-conditional": 1,
@@ -6872,7 +6872,7 @@
      "all-sites-in-DEBUGBUILD-conditional": false,
      "documented-in": "env",
      "read-sites": [
-      "lib/vtls/vtls.c:765"
+      "lib/vtls/vtls.c:768"
      ],
      "scope": "lib",
      "sites-in-DEBUGBUILD-conditional": 0,
@@ -6900,7 +6900,7 @@
      "all-sites-in-DEBUGBUILD-conditional": true,
      "documented-in": "env-dbg",
      "read-sites": [
-      "lib/altsvc.c:65",
+      "lib/altsvc.c:56",
       "lib/getinfo.c:240",
       "lib/getinfo.c:436",
       "lib/getinfo.c:537",
@@ -6909,7 +6909,7 @@
      "scope": "lib",
      "sites-in-DEBUGBUILD-conditional": 5,
      "tool-read-sites": [
-      "src/tool_writeout.c:549"
+      "src/tool_writeout.c:550"
      ],
      "var": "CURL_TIME"
     },
@@ -6927,7 +6927,7 @@
      "all-sites-in-DEBUGBUILD-conditional": true,
      "documented-in": "env-dbg",
      "read-sites": [
-      "lib/ws.c:1828"
+      "lib/ws.c:1892"
      ],
      "scope": "lib",
      "sites-in-DEBUGBUILD-conditional": 1,
@@ -6937,7 +6937,7 @@
      "all-sites-in-DEBUGBUILD-conditional": true,
      "documented-in": "env-dbg",
      "read-sites": [
-      "lib/ws.c:1505"
+      "lib/ws.c:1563"
      ],
      "scope": "lib",
      "sites-in-DEBUGBUILD-conditional": 1,
@@ -6947,7 +6947,7 @@
      "all-sites-in-DEBUGBUILD-conditional": true,
      "documented-in": "env-dbg",
      "read-sites": [
-      "lib/ws.c:1027"
+      "lib/ws.c:1033"
      ],
      "scope": "lib",
      "sites-in-DEBUGBUILD-conditional": 1,
@@ -6958,7 +6958,7 @@
      "documented-in": "env",
      "read-sites": [
       "lib/netrc.c:600",
-      "lib/vssh/vssh.c:384"
+      "lib/vssh/vssh.c:386"
      ],
      "scope": "lib",
      "sites-in-DEBUGBUILD-conditional": 0,
@@ -6973,7 +6973,7 @@
      "documented-as": "[scheme]_proxy",
      "documented-in": "env",
      "read-sites": [
-      "lib/proxy.c:342"
+      "lib/proxy.c:338"
      ],
      "scope": "lib",
      "sites-in-DEBUGBUILD-conditional": 0,
@@ -6994,7 +6994,7 @@
      "documented-as": "NO_PROXY",
      "documented-in": "env",
      "read-sites": [
-      "lib/proxy.c:523"
+      "lib/proxy.c:519"
      ],
      "scope": "lib",
      "sites-in-DEBUGBUILD-conditional": 0,
@@ -7045,7 +7045,7 @@
      "documented-as": "ALL_PROXY",
      "documented-in": "env",
      "read-sites": [
-      "lib/proxy.c:366"
+      "lib/proxy.c:362"
      ],
      "scope": "lib",
      "sites-in-DEBUGBUILD-conditional": 0,
@@ -7056,7 +7056,7 @@
      "documented-as": "[scheme]_proxy",
      "documented-in": "env",
      "read-sites": [
-      "lib/proxy.c:360"
+      "lib/proxy.c:356"
      ],
      "scope": "lib",
      "sites-in-DEBUGBUILD-conditional": 0,
@@ -7067,7 +7067,7 @@
      "documented-as": "[scheme]_proxy",
      "documented-in": "env",
      "read-sites": [
-      "lib/proxy.c:339"
+      "lib/proxy.c:335"
      ],
      "scope": "lib",
      "sites-in-DEBUGBUILD-conditional": 0,
@@ -7078,7 +7078,7 @@
      "documented-as": "NO_PROXY",
      "documented-in": "env",
      "read-sites": [
-      "lib/proxy.c:520"
+      "lib/proxy.c:516"
      ],
      "scope": "lib",
      "sites-in-DEBUGBUILD-conditional": 0,
@@ -7198,7 +7198,7 @@
      "name": "Largefile"
     },
     {
-     "condition": "HAVE_LIBZ",
+     "condition": "CURL_HAVE_ZLIB",
      "line": 2061,
      "name": "libz"
     },
@@ -7694,7 +7694,7 @@
      "bit": "LIBZ",
      "bit-number": 3,
      "conditions": [
-      "defined(HAVE_LIBZ)"
+      "defined(CURL_HAVE_ZLIB)"
      ],
      "line": 486,
      "name": "libz",
@@ -7845,28 +7845,29 @@
     "SSLpinning": 572,
     "Schannel": 571,
     "WinIDN": 626,
-    "badlibssh": 643,
+    "badlibssh": 644,
     "blank-env": 568,
     "c-ares": 615,
-    "codeset-utf8": 819,
-    "crypto": 817,
+    "codeset-utf8": 820,
+    "crypto": 818,
     "cygwin": 563,
     "h2c": 620,
     "libidn2": 629,
     "libressl-4.4.0": 602,
     "libssh": 637,
+    "libssh-aio": 638,
     "libssh2": 632,
-    "local-http": 818,
-    "manual": 802,
+    "local-http": 819,
+    "manual": 803,
     "mbedtls": 611,
-    "nghttpx": 813,
-    "nghttpx-h3": 814,
-    "python": 811,
+    "nghttpx": 814,
+    "nghttpx-h3": 815,
+    "python": 812,
     "rustls": 583,
     "sshkeyalgo": 633,
-    "threaded-resolver": 708,
-    "torture": 742,
-    "unittest": 812,
+    "threaded-resolver": 709,
+    "torture": 743,
+    "unittest": 813,
     "win32": 560,
     "wolfssl": 586,
     "wolfssl-5.9.2": 589
@@ -7874,148 +7875,148 @@
    "runtests-features-line-regexes": {
     "CAcert": {
      "ignore-case": true,
-     "line": 675,
+     "line": 676,
      "regex": "CAcert"
     },
     "Debug": {
      "ignore-case": false,
-     "line": 669,
+     "line": 670,
      "regex": "\\bDebug"
     },
     "ECH": {
      "ignore-case": false,
-     "line": 737,
+     "line": 738,
      "regex": "ECH"
     },
     "GSS-API": {
      "ignore-case": true,
-     "line": 693,
+     "line": 694,
      "regex": "GSS-API"
     },
     "HSTS": {
      "ignore-case": true,
-     "line": 703,
+     "line": 704,
      "regex": "HSTS"
     },
     "HTTPS-proxy": {
      "ignore-case": false,
-     "line": 726,
+     "line": 727,
      "regex": "HTTPS-proxy"
     },
     "HTTPSRR": {
      "ignore-case": false,
-     "line": 736,
+     "line": 737,
      "regex": "HTTPSRR"
     },
     "IDN": {
      "ignore-case": true,
-     "line": 679,
+     "line": 680,
      "regex": "IDN"
     },
     "IPv6": {
      "ignore-case": true,
-     "line": 681,
+     "line": 682,
      "regex": "IPv6"
     },
     "Kerberos": {
      "ignore-case": true,
-     "line": 695,
+     "line": 696,
      "regex": "Kerberos"
     },
     "Largefile": {
      "ignore-case": true,
-     "line": 677,
+     "line": 678,
      "regex": "Largefile"
     },
     "MultiSSL": {
      "ignore-case": true,
-     "line": 673,
+     "line": 674,
      "regex": "MultiSSL"
     },
     "PSL": {
      "ignore-case": true,
-     "line": 699,
+     "line": 700,
      "regex": "PSL"
     },
     "SPNEGO": {
      "ignore-case": true,
-     "line": 697,
+     "line": 698,
      "regex": "SPNEGO"
     },
     "SSL": {
      "ignore-case": true,
-     "line": 671,
+     "line": 672,
      "regex": "SSL"
     },
     "SSLS-EXPORT": {
      "ignore-case": false,
-     "line": 731,
+     "line": 732,
      "regex": "SSLS-EXPORT"
     },
     "SSPI": {
      "ignore-case": true,
-     "line": 691,
+     "line": 692,
      "regex": "SSPI"
     },
     "TrackMemory": {
      "ignore-case": false,
-     "line": 667,
+     "line": 668,
      "regex": "\\bDebug"
     },
     "Unicode": {
      "ignore-case": true,
-     "line": 733,
+     "line": 734,
      "regex": "Unicode"
     },
     "UnixSockets": {
      "ignore-case": true,
-     "line": 683,
+     "line": 684,
      "regex": "UnixSockets"
     },
     "alt-svc": {
      "ignore-case": true,
-     "line": 701,
+     "line": 702,
      "regex": "alt-svc"
     },
     "asyn-rr": {
      "ignore-case": false,
-     "line": 704,
+     "line": 705,
      "regex": "asyn-rr"
     },
     "brotli": {
      "ignore-case": true,
-     "line": 687,
+     "line": 688,
      "regex": "brotli"
     },
     "http/2": {
      "ignore-case": false,
-     "line": 716,
+     "line": 717,
      "regex": "HTTP2"
     },
     "http/3": {
      "ignore-case": false,
-     "line": 721,
+     "line": 722,
      "regex": "HTTP3"
     },
     "libz": {
      "ignore-case": true,
-     "line": 685,
+     "line": 686,
      "regex": "libz"
     },
     "threadsafe": {
      "ignore-case": true,
-     "line": 735,
+     "line": 736,
      "regex": "threadsafe"
     },
     "zstd": {
      "ignore-case": true,
-     "line": 689,
+     "line": 690,
      "regex": "zstd"
     }
    },
    "runtests-regexes-matching-no-printed-feature": [],
    "table-missing-from-docs": [],
-   "test-feature-blocks": 1052,
+   "test-feature-blocks": 1065,
    "test-feature-vocabulary": [
     {
      "name": "--libcurl",
@@ -8037,13 +8038,13 @@
      "origin": {
       "ignore-case": false,
       "kind": "features-line-regex",
-      "line": 669,
+      "line": 670,
       "matches-printed-features": [
        "Debug"
       ],
       "regex": "\\bDebug"
      },
-     "tests": 160
+     "tests": 161
     },
     {
      "name": "DoH",
@@ -8057,7 +8058,7 @@
      "origin": {
       "ignore-case": false,
       "kind": "features-line-regex",
-      "line": 737,
+      "line": 738,
       "matches-printed-features": [
        "ECH"
       ],
@@ -8070,7 +8071,7 @@
      "origin": {
       "ignore-case": true,
       "kind": "features-line-regex",
-      "line": 693,
+      "line": 694,
       "matches-printed-features": [
        "GSS-API"
       ],
@@ -8091,7 +8092,7 @@
      "origin": {
       "ignore-case": true,
       "kind": "features-line-regex",
-      "line": 703,
+      "line": 704,
       "matches-printed-features": [
        "HSTS"
       ],
@@ -8104,7 +8105,7 @@
      "origin": {
       "ignore-case": false,
       "kind": "features-line-regex",
-      "line": 726,
+      "line": 727,
       "matches-printed-features": [
        "HTTPS-proxy"
       ],
@@ -8117,7 +8118,7 @@
      "origin": {
       "ignore-case": false,
       "kind": "features-line-regex",
-      "line": 736,
+      "line": 737,
       "matches-printed-features": [
        "HTTPSRR"
       ],
@@ -8130,7 +8131,7 @@
      "origin": {
       "ignore-case": true,
       "kind": "features-line-regex",
-      "line": 679,
+      "line": 680,
       "matches-printed-features": [
        "IDN"
       ],
@@ -8143,7 +8144,7 @@
      "origin": {
       "ignore-case": true,
       "kind": "features-line-regex",
-      "line": 681,
+      "line": 682,
       "matches-printed-features": [
        "IPv6"
       ],
@@ -8156,7 +8157,7 @@
      "origin": {
       "ignore-case": true,
       "kind": "features-line-regex",
-      "line": 695,
+      "line": 696,
       "matches-printed-features": [
        "Kerberos"
       ],
@@ -8169,7 +8170,7 @@
      "origin": {
       "ignore-case": true,
       "kind": "features-line-regex",
-      "line": 677,
+      "line": 678,
       "matches-printed-features": [
        "Largefile"
       ],
@@ -8189,7 +8190,7 @@
      "origin": {
       "ignore-case": true,
       "kind": "features-line-regex",
-      "line": 673,
+      "line": 674,
       "matches-printed-features": [
        "MultiSSL"
       ],
@@ -8218,7 +8219,7 @@
      "origin": {
       "ignore-case": true,
       "kind": "features-line-regex",
-      "line": 699,
+      "line": 700,
       "matches-printed-features": [
        "PSL"
       ],
@@ -8231,7 +8232,7 @@
      "origin": {
       "ignore-case": true,
       "kind": "features-line-regex",
-      "line": 671,
+      "line": 672,
       "matches-printed-features": [
        "MultiSSL",
        "SSL",
@@ -8239,14 +8240,14 @@
       ],
       "regex": "SSL"
      },
-     "tests": 103
+     "tests": 104
     },
     {
      "name": "SSLS-EXPORT",
      "origin": {
       "ignore-case": false,
       "kind": "features-line-regex",
-      "line": 731,
+      "line": 732,
       "matches-printed-features": [
        "SSLS-EXPORT"
       ],
@@ -8267,13 +8268,13 @@
      "origin": {
       "ignore-case": true,
       "kind": "features-line-regex",
-      "line": 691,
+      "line": 692,
       "matches-printed-features": [
        "SSPI"
       ],
       "regex": "SSPI"
      },
-     "tests": 78
+     "tests": 79
     },
     {
      "name": "Schannel",
@@ -8288,7 +8289,7 @@
      "origin": {
       "ignore-case": false,
       "kind": "features-line-regex",
-      "line": 667,
+      "line": 668,
       "matches-printed-features": [
        "Debug"
       ],
@@ -8301,7 +8302,7 @@
      "origin": {
       "ignore-case": true,
       "kind": "features-line-regex",
-      "line": 733,
+      "line": 734,
       "matches-printed-features": [
        "Unicode"
       ],
@@ -8314,7 +8315,7 @@
      "origin": {
       "ignore-case": true,
       "kind": "features-line-regex",
-      "line": 683,
+      "line": 684,
       "matches-printed-features": [
        "UnixSockets"
       ],
@@ -8327,7 +8328,7 @@
      "origin": {
       "ignore-case": true,
       "kind": "features-line-regex",
-      "line": 701,
+      "line": 702,
       "matches-printed-features": [
        "alt-svc"
       ],
@@ -8340,13 +8341,13 @@
      "origin": {
       "ignore-case": false,
       "kind": "features-line-regex",
-      "line": 704,
+      "line": 705,
       "matches-printed-features": [
        "asyn-rr"
       ],
       "regex": "asyn-rr"
      },
-     "tests": 1
+     "tests": 2
     },
     {
      "name": "aws",
@@ -8359,7 +8360,7 @@
      "name": "badlibssh",
      "origin": {
       "kind": "runtests.pl-assignment",
-      "line": 643
+      "line": 644
      },
      "tests": 1
     },
@@ -8376,7 +8377,7 @@
      "origin": {
       "ignore-case": true,
       "kind": "features-line-regex",
-      "line": 687,
+      "line": 688,
       "matches-printed-features": [
        "brotli"
       ],
@@ -8396,7 +8397,7 @@
      "name": "codeset-utf8",
      "origin": {
       "kind": "runtests.pl-assignment",
-      "line": 819
+      "line": 820
      },
      "tests": 21
     },
@@ -8405,15 +8406,15 @@
      "origin": {
       "kind": "src/curlinfo.c"
      },
-     "tests": 72
+     "tests": 75
     },
     {
      "name": "crypto",
      "origin": {
       "kind": "runtests.pl-assignment",
-      "line": 817
+      "line": 818
      },
-     "tests": 106
+     "tests": 107
     },
     {
      "name": "cygwin",
@@ -8435,14 +8436,14 @@
      "origin": {
       "kind": "src/curlinfo.c"
      },
-     "tests": 82
+     "tests": 83
     },
     {
      "name": "file",
      "origin": {
       "kind": "protocol-as-feature"
      },
-     "tests": 19
+     "tests": 20
     },
     {
      "name": "form-api",
@@ -8463,7 +8464,7 @@
      "origin": {
       "kind": "src/curlinfo.c"
      },
-     "tests": 4
+     "tests": 5
     },
     {
      "name": "gopher",
@@ -8492,14 +8493,14 @@
      "origin": {
       "kind": "protocol-as-feature"
      },
-     "tests": 110
+     "tests": 111
     },
     {
      "name": "http/2",
      "origin": {
       "ignore-case": false,
       "kind": "features-line-regex",
-      "line": 716,
+      "line": 717,
       "matches-printed-features": [
        "HTTP2"
       ],
@@ -8512,7 +8513,7 @@
      "origin": {
       "ignore-case": false,
       "kind": "features-line-regex",
-      "line": 721,
+      "line": 722,
       "matches-printed-features": [
        "HTTP3",
        "proxy-HTTP3"
@@ -8526,7 +8527,7 @@
      "origin": {
       "kind": "protocol-as-feature"
      },
-     "tests": 14
+     "tests": 15
     },
     {
      "name": "httpsig",
@@ -8587,6 +8588,14 @@
      "tests": 5
     },
     {
+     "name": "libssh-aio",
+     "origin": {
+      "kind": "runtests.pl-assignment",
+      "line": 638
+     },
+     "tests": 1
+    },
+    {
      "name": "libssh2",
      "origin": {
       "kind": "runtests.pl-assignment",
@@ -8599,7 +8608,7 @@
      "origin": {
       "ignore-case": true,
       "kind": "features-line-regex",
-      "line": 685,
+      "line": 686,
       "matches-printed-features": [
        "libz"
       ],
@@ -8611,7 +8620,7 @@
      "name": "local-http",
      "origin": {
       "kind": "runtests.pl-assignment",
-      "line": 818
+      "line": 819
      },
      "tests": 30
     },
@@ -8619,9 +8628,9 @@
      "name": "manual",
      "origin": {
       "kind": "runtests.pl-assignment",
-      "line": 802
+      "line": 803
      },
-     "tests": 7
+     "tests": 8
     },
     {
      "name": "mbedtls",
@@ -8636,14 +8645,14 @@
      "origin": {
       "kind": "src/curlinfo.c"
      },
-     "tests": 65
+     "tests": 66
     },
     {
      "name": "mqtt",
      "origin": {
       "kind": "protocol-as-feature"
      },
-     "tests": 30
+     "tests": 31
     },
     {
      "name": "mqtts",
@@ -8663,7 +8672,7 @@
      "name": "nghttpx",
      "origin": {
       "kind": "runtests.pl-assignment",
-      "line": 813
+      "line": 814
      },
      "tests": 14
     },
@@ -8671,7 +8680,7 @@
      "name": "nghttpx-h3",
      "origin": {
       "kind": "runtests.pl-assignment",
-      "line": 814
+      "line": 815
      },
      "tests": 4
     },
@@ -8700,7 +8709,7 @@
      "name": "python",
      "origin": {
       "kind": "runtests.pl-assignment",
-      "line": 811
+      "line": 812
      },
      "tests": 3
     },
@@ -8738,7 +8747,7 @@
      "origin": {
       "kind": "src/curlinfo.c"
      },
-     "tests": 62
+     "tests": 63
     },
     {
      "name": "sha512-256",
@@ -8786,7 +8795,7 @@
      "name": "threaded-resolver",
      "origin": {
       "kind": "runtests.pl-assignment",
-      "line": 708
+      "line": 709
      },
      "tests": 2
     },
@@ -8795,7 +8804,7 @@
      "origin": {
       "ignore-case": true,
       "kind": "features-line-regex",
-      "line": 735,
+      "line": 736,
       "matches-printed-features": [
        "threadsafe"
       ],
@@ -8807,24 +8816,24 @@
      "name": "torture",
      "origin": {
       "kind": "runtests.pl-assignment",
-      "line": 742
+      "line": 743
      },
-     "tests": 5
+     "tests": 6
     },
     {
      "name": "unittest",
      "origin": {
       "kind": "runtests.pl-assignment",
-      "line": 812
+      "line": 813
      },
-     "tests": 94
+     "tests": 95
     },
     {
      "name": "verbose-strings",
      "origin": {
       "kind": "src/curlinfo.c"
      },
-     "tests": 13
+     "tests": 14
     },
     {
      "name": "wakeup",
@@ -8839,7 +8848,7 @@
       "kind": "runtests.pl-assignment",
       "line": 560
      },
-     "tests": 32
+     "tests": 33
     },
     {
      "name": "wolfssl",
@@ -8847,7 +8856,7 @@
       "kind": "runtests.pl-assignment",
       "line": 586
      },
-     "tests": 4
+     "tests": 3
     },
     {
      "name": "wolfssl-5.9.2",
@@ -8862,7 +8871,7 @@
      "origin": {
       "kind": "protocol-as-feature"
      },
-     "tests": 33
+     "tests": 35
     },
     {
      "name": "xattr",
@@ -8876,7 +8885,7 @@
      "origin": {
       "ignore-case": true,
       "kind": "features-line-regex",
-      "line": 689,
+      "line": 690,
       "matches-printed-features": [
        "zstd"
       ],
@@ -8885,7 +8894,7 @@
      "tests": 2
     }
    ],
-   "test-files-with-features": 1052,
+   "test-files-with-features": 1065,
    "tool-added-features": [
     {
      "bit": null,
@@ -8893,7 +8902,7 @@
      "conditions": [
       "defined(CURL_CA_EMBED)"
      ],
-     "line": 371,
+     "line": 372,
      "name": "CAcert",
      "runtime-check": null,
      "source": "src/tool_help.c"
@@ -8904,7 +8913,7 @@
      "conditions": [
       "defined(CURL_DEBUG_GLOBAL_MEM)"
      ],
-     "line": 374,
+     "line": 375,
      "name": "global-mem-debug",
      "runtime-check": null,
      "source": "src/tool_help.c"
@@ -10266,13 +10275,13 @@
     "file": [
      {
       "file": "lib/file.c",
-      "line": 743
+      "line": 752
      }
     ],
     "ftp": [
      {
       "file": "lib/ftp.c",
-      "line": 4759
+      "line": 4749
      }
     ],
     "gopher": [
@@ -10290,7 +10299,7 @@
     "http": [
      {
       "file": "lib/http.c",
-      "line": 4960
+      "line": 4967
      }
     ],
     "imap": [
@@ -10312,19 +10321,19 @@
     "mqtt": [
      {
       "file": "lib/mqtt.c",
-      "line": 1056
+      "line": 1066
      }
     ],
     "mqtts": [
      {
       "file": "lib/mqtt.c",
-      "line": 1030
+      "line": 1040
      }
     ],
     "pop3": [
      {
       "file": "lib/pop3.c",
-      "line": 1695
+      "line": 1699
      }
     ],
     "rtsp": [
@@ -10336,45 +10345,45 @@
     "scp": [
      {
       "file": "lib/vssh/libssh.c",
-      "line": 3233
+      "line": 3253
      },
      {
       "file": "lib/vssh/libssh2.c",
-      "line": 4001
+      "line": 4019
      }
     ],
     "sftp": [
      {
       "file": "lib/vssh/libssh.c",
-      "line": 3257
+      "line": 3277
      },
      {
       "file": "lib/vssh/libssh2.c",
-      "line": 4025
+      "line": 4043
      }
     ],
     "smtp": [
      {
       "file": "lib/smtp.c",
-      "line": 1996
+      "line": 2001
      }
     ],
     "telnet": [
      {
       "file": "lib/telnet.c",
-      "line": 1563
+      "line": 1565
      }
     ],
     "tftp": [
      {
       "file": "lib/tftp.c",
-      "line": 1343
+      "line": 1355
      }
     ],
     "ws": [
      {
       "file": "lib/ws.c",
-      "line": 2125
+      "line": 2192
      }
     ]
    },

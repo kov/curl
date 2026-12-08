@@ -1,5 +1,5 @@
 {
- "c-commit": "5bbe924545323639f1073131fc166355ee73bf18",
+ "c-commit": "fcb23515c867bd221263d46f6d42130e79a7a054",
  "data": {
   "api-calls": {
    "cbapi": {
@@ -11638,11 +11638,11 @@
    },
    {
     "c-type": "char *",
-    "expr": "\"8.23.1-DEV\"",
+    "expr": "\"8.24.0-DEV\"",
     "header": "curlver.h",
     "kind": "macro",
     "name": "LIBCURL_VERSION",
-    "value": "\"8.23.1-DEV\""
+    "value": "\"8.24.0-DEV\""
    },
    {
     "c-type": "int",
@@ -11654,27 +11654,27 @@
    },
    {
     "c-type": "int",
-    "expr": "23",
+    "expr": "24",
     "header": "curlver.h",
     "kind": "macro",
     "name": "LIBCURL_VERSION_MINOR",
-    "value": "23"
+    "value": "24"
    },
    {
     "c-type": "int",
-    "expr": "0x081701",
+    "expr": "0x081800",
     "header": "curlver.h",
     "kind": "macro",
     "name": "LIBCURL_VERSION_NUM",
-    "value": "530177"
+    "value": "530432"
    },
    {
     "c-type": "int",
-    "expr": "1",
+    "expr": "0",
     "header": "curlver.h",
     "kind": "macro",
     "name": "LIBCURL_VERSION_PATCH",
-    "value": "1"
+    "value": "0"
    },
    {
     "c-type": null,
@@ -15387,13 +15387,13 @@
     "lib/memdebug.c:365"
    ],
    "curl_dbg_freeaddrinfo": [
-    "lib/curl_addrinfo.c:558"
+    "lib/curl_addrinfo.c:544"
    ],
    "curl_dbg_freopen": [
     "lib/memdebug.c:488"
    ],
    "curl_dbg_getaddrinfo": [
-    "lib/curl_addrinfo.c:589"
+    "lib/curl_addrinfo.c:575"
    ],
    "curl_dbg_log": [
     "lib/memdebug.c:565"

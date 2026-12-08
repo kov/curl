@@ -147,10 +147,12 @@ def deprecate_extras(recs, lines):
     start = next(i for i, ln in enumerate(lines) if ln.strip() == "## Past removals")
     bullets = [(i + 1, ln) for i, ln in enumerate(lines[start:], start) if ln.startswith("- ")]
     for ln_no, ln in bullets:
-        m = re.match(r"^- (.*) \((removed|became opt-in) in (\d+\.\d+\.\d+)\)$", ln)
+        # A bare version, "(8.24.0)", is a removal too.
+        m = re.match(r"^- (.*) \((?:(removed|became opt-in) in )?(\d+\.\d+\.\d+)\)$", ln)
         check(m is not None, f"DEPRECATE.md:{ln_no}: past-removal bullet parses: {ln!r}")
         past.append({"path": "docs/DEPRECATE.md", "line": ln_no, "kind": "past-removal",
-                     "what": m.group(1), "claim-state": m.group(2), "version": m.group(3),
+                     "what": m.group(1), "claim-state": m.group(2) or "removed",
+                     "version": m.group(3),
                      "status": "hypothesis"})
     check(len(past) == sum(1 for ln in lines if ln.startswith("- ")),
           "every DEPRECATE bullet is a past removal")
@@ -189,11 +191,11 @@ def main():
         records.extend(recs)
 
     by_title = {(r["path"], r["title"]): r for r in records if r["kind"] == "entry"}
-    check(("docs/DEPRECATE.md", "mbedTLS") in by_title, "mbedTLS deprecation present")
+    check(("docs/DEPRECATE.md", "HTTP/2 Server Push") in by_title, "Server Push deprecation present")
     check(by_title[("docs/KNOWN_BUGS.md", "IMAPS connection fails with Rustls error")]["section"] == "TLS",
           "Rustls IMAPS bug is in the TLS section")
-    mbedtls = by_title[("docs/DEPRECATE.md", "mbedTLS")]
-    check(mbedtls["scheduled"]["removal-date"] == "May 2027", "mbedTLS removal date parsed")
+    push = by_title[("docs/DEPRECATE.md", "HTTP/2 Server Push")]
+    check(push["scheduled"]["removal-date"] == "March 2027", "Server Push removal date parsed")
     exp = [r for r in records if r["path"] == "docs/EXPERIMENTAL.md" and r["kind"] == "entry"
            and r["title"] != "Graduation"]
     check(all(r["graduation-requirements"] for r in exp),

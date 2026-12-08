@@ -1,5 +1,5 @@
 {
- "c-commit": "5bbe924545323639f1073131fc166355ee73bf18",
+ "c-commit": "fcb23515c867bd221263d46f6d42130e79a7a054",
  "data": {
   "discrepancies": [
    {
@@ -178,11 +178,6 @@
     "long": "tlsuser"
    },
    {
-    "detail": "table npn ['ARG_DEPR']",
-    "kind": "doc-no-prefix-but-table-lacks-ARG_NO",
-    "long": "no-npn"
-   },
-   {
     "detail": "C_HTTPSIG_ALGORITHM (derived would be C_HTTPSIG_ALGO)",
     "kind": "table-cmd-name-not-derived-from-long",
     "long": "httpsig-algo"
@@ -348,7 +343,7 @@
     "long": "key-type"
    },
    {
-    "detail": "doc Requires ['TLS'] table ['ARG_DEPR']",
+    "detail": "doc Requires ['TLS'] table ['ARG_DEPR', 'ARG_NO']",
     "kind": "tls-flag-vs-Requires-TLS",
     "long": "no-npn"
    },
@@ -548,7 +543,6 @@
    "CURLcode-not-in-exit-code-docs-obsolete": 13,
    "boolean-differs": 13,
    "deprecated-differs": 7,
-   "doc-no-prefix-but-table-lacks-ARG_NO": 1,
    "table-cmd-name-not-derived-from-long": 3,
    "table-only-debug-or-platform": 3,
    "table-option-not-in-docs": 6,
@@ -2569,7 +2563,10 @@
     "category": [
      "http",
      "ftp",
-     "file"
+     "file",
+     "imap",
+     "pop3",
+     "smtp"
     ],
     "examples": [
      "--dump-header store.txt $URL",
@@ -2599,7 +2596,10 @@
     "protocols": [
      "HTTP",
      "FTP",
-     "FILE"
+     "FILE",
+     "IMAP",
+     "POP3",
+     "SMTP"
     ],
     "requires": [],
     "scope": null,
@@ -7112,6 +7112,7 @@
     "requires": [],
     "scope": null,
     "see_also": [
+     "follow",
      "location",
      "post302",
      "post303"
@@ -7154,6 +7155,7 @@
     "requires": [],
     "scope": null,
     "see_also": [
+     "follow",
      "location",
      "post301",
      "post303"
@@ -7196,6 +7198,7 @@
     "requires": [],
     "scope": null,
     "see_also": [
+     "follow",
      "location",
      "post301",
      "post302"
@@ -10967,7 +10970,8 @@
     "arg": "<time>",
     "category": [
      "http",
-     "ftp"
+     "ftp",
+     "file"
     ],
     "examples": [
      "-z \"Wed 01 Sep 2021 12:18:00\" $URL",
@@ -10997,7 +11001,8 @@
     "mutexed": [],
     "protocols": [
      "HTTP",
-     "FTP"
+     "FTP",
+     "FILE"
     ],
     "requires": [],
     "scope": null,
@@ -13698,7 +13703,7 @@
   ],
   "environment": {
    "comment_mentions_skipped": [
-    "src/var.c:405"
+    "src/var.c:406"
    ],
    "config_file_lookup": {
     "after_env": "getpwuid(geteuid())->pw_dir checked with the plain file name (no dot/underscore variants) when HAVE_GETPWUID && HAVE_GETEUID",
@@ -13817,7 +13822,7 @@
      "name": "http_proxy",
      "read_in_tool": [],
      "string_literal_in_lib": [
-      "lib/proxy.c:360"
+      "lib/proxy.c:356"
      ],
      "where": "lib"
     },
@@ -13826,8 +13831,8 @@
      "name": "HTTPS_PROXY",
      "read_in_tool": [],
      "string_literal_in_lib": [
-      "lib/proxy.c:339",
-      "lib/proxy.c:342"
+      "lib/proxy.c:335",
+      "lib/proxy.c:338"
      ],
      "where": "lib"
     },
@@ -13836,7 +13841,7 @@
      "name": "[url-protocol]_PROXY",
      "read_in_tool": [],
      "string_literal_in_lib": [
-      "lib/proxy.c:326"
+      "lib/proxy.c:322"
      ],
      "where": "lib"
     },
@@ -13845,8 +13850,8 @@
      "name": "ALL_PROXY",
      "read_in_tool": [],
      "string_literal_in_lib": [
-      "lib/proxy.c:366",
-      "lib/proxy.c:369"
+      "lib/proxy.c:362",
+      "lib/proxy.c:365"
      ],
      "where": "lib"
     },
@@ -13855,8 +13860,8 @@
      "name": "NO_PROXY",
      "read_in_tool": [],
      "string_literal_in_lib": [
-      "lib/proxy.c:520",
-      "lib/proxy.c:523"
+      "lib/proxy.c:516",
+      "lib/proxy.c:519"
      ],
      "where": "lib"
     },
@@ -13880,7 +13885,7 @@
      "heading": "CURL_CA_BUNDLE <file>",
      "name": "CURL_CA_BUNDLE",
      "read_in_tool": [
-      "src/tool_operate.c:2288"
+      "src/tool_operate.c:2360"
      ],
      "string_literal_in_lib": [],
      "where": "tool"
@@ -13897,7 +13902,7 @@
      "name": "CURL_SSL_BACKEND",
      "read_in_tool": [],
      "string_literal_in_lib": [
-      "lib/vtls/vtls.c:765"
+      "lib/vtls/vtls.c:768"
      ],
      "where": "lib"
     },
@@ -13910,9 +13915,9 @@
      ],
      "string_literal_in_lib": [
       "lib/netrc.c:600",
-      "lib/vssh/libssh.c:1424",
+      "lib/vssh/libssh.c:1432",
       "lib/vssh/libssh2.c:1798",
-      "lib/vssh/vssh.c:384"
+      "lib/vssh/vssh.c:386"
      ],
      "where": "tool"
     },
@@ -13948,7 +13953,7 @@
      "heading": "SSL_CERT_DIR <directory>",
      "name": "SSL_CERT_DIR",
      "read_in_tool": [
-      "src/tool_operate.c:2296"
+      "src/tool_operate.c:2368"
      ],
      "string_literal_in_lib": [],
      "where": "tool"
@@ -13957,7 +13962,7 @@
      "heading": "SSL_CERT_FILE <path>",
      "name": "SSL_CERT_FILE",
      "read_in_tool": [
-      "src/tool_operate.c:2304"
+      "src/tool_operate.c:2376"
      ],
      "string_literal_in_lib": [],
      "where": "tool"
@@ -14024,7 +14029,7 @@
      "expr": null,
      "file": "src/config2setopts.c",
      "helper": "getenv",
-     "line": 935,
+     "line": 934,
      "name": "CURL_BUFFERSIZE"
     },
     {
@@ -14032,7 +14037,7 @@
      "expr": null,
      "file": "src/config2setopts.c",
      "helper": "getenv",
-     "line": 1064,
+     "line": 1063,
      "name": "CURL_DBG_NO_USE_SSL_ON_FIRST"
     },
     {
@@ -14040,7 +14045,7 @@
      "expr": null,
      "file": "src/config2setopts.c",
      "helper": "getenv",
-     "line": 1219,
+     "line": 1218,
      "name": "CURL_QUICK_EXIT"
     },
     {
@@ -14056,7 +14061,7 @@
      "expr": null,
      "file": "src/tool_cb_hdr.c",
      "helper": "getenv",
-     "line": 72,
+     "line": 68,
      "name": "VTE_VERSION"
     },
     {
@@ -14145,7 +14150,7 @@
      "expr": null,
      "file": "src/tool_operate.c",
      "helper": "getenv",
-     "line": 305,
+     "line": 306,
      "name": "CURL_UPLOAD_SIZE"
     },
     {
@@ -14153,7 +14158,7 @@
      "expr": null,
      "file": "src/tool_operate.c",
      "helper": "getenv",
-     "line": 585,
+     "line": 589,
      "name": "CURL_DBG_TRUNCATE_FAIL"
     },
     {
@@ -14161,7 +14166,7 @@
      "expr": null,
      "file": "src/tool_operate.c",
      "helper": "getenv",
-     "line": 1363,
+     "line": 1412,
      "name": "CURL_ISATTY"
     },
     {
@@ -14169,7 +14174,7 @@
      "expr": null,
      "file": "src/tool_operate.c",
      "helper": "getenv",
-     "line": 1628,
+     "line": 1687,
      "name": "CURL_FORBID_REUSE"
     },
     {
@@ -14177,7 +14182,7 @@
      "expr": null,
      "file": "src/tool_operate.c",
      "helper": "getenv",
-     "line": 2022,
+     "line": 2091,
      "name": "CURL_QUICK_EXIT"
     },
     {
@@ -14185,7 +14190,7 @@
      "expr": null,
      "file": "src/tool_operate.c",
      "helper": "getenv",
-     "line": 2141,
+     "line": 2213,
      "name": "CURL_FORBID_REUSE"
     },
     {
@@ -14193,7 +14198,7 @@
      "expr": null,
      "file": "src/tool_operate.c",
      "helper": "curl_getenv",
-     "line": 2288,
+     "line": 2360,
      "name": "CURL_CA_BUNDLE"
     },
     {
@@ -14201,7 +14206,7 @@
      "expr": null,
      "file": "src/tool_operate.c",
      "helper": "curl_getenv",
-     "line": 2296,
+     "line": 2368,
      "name": "SSL_CERT_DIR"
     },
     {
@@ -14209,7 +14214,7 @@
      "expr": null,
      "file": "src/tool_operate.c",
      "helper": "curl_getenv",
-     "line": 2304,
+     "line": 2376,
      "name": "SSL_CERT_FILE"
     },
     {
@@ -14225,7 +14230,7 @@
      "expr": null,
      "file": "src/tool_writeout.c",
      "helper": "getenv",
-     "line": 549,
+     "line": 550,
      "name": "CURL_TIME"
     },
     {
@@ -14250,7 +14255,7 @@
      "expr": "name",
      "file": "src/var.c",
      "helper": "getenv",
-     "line": 413,
+     "line": 414,
      "name": null
     }
    ],
@@ -15312,7 +15317,7 @@
      "PARAM_MANUAL_REQUESTED",
      "PARAM_VERSION_INFO_REQUESTED"
     ],
-    "source": "src/tool_operate.c:2474",
+    "source": "src/tool_operate.c:2546",
     "specific": [
      {
       "param": "PARAM_LIBCURL_UNSUPPORTED_PROTOCOL",
@@ -15385,7 +15390,7 @@
     "consumers": [
      "src/tool_operate.c hugehelp() for --manual"
     ],
-    "generator": "src/mkhelp.pl (reads the plain-text manual on stdin; -c gzips it; wrapped in #ifndef HAVE_LIBZ ... #else)",
+    "generator": "src/mkhelp.pl (reads the plain-text manual on stdin; -c gzips it; wrapped in #ifndef CURL_HAVE_ZLIB ... #else)",
     "gitignored": true,
     "header": "src/tool_hugehelp.h (hand-written, tracked)",
     "inputs": [
@@ -17053,7 +17058,8 @@
      "cmd": "C_NPN",
      "file": "src/tool_getparam.c",
      "flags": [
-      "ARG_DEPR"
+      "ARG_DEPR",
+      "ARG_NO"
      ],
      "guard": null,
      "line": 222,
@@ -19065,7 +19071,10 @@
     "categories": [
      "file",
      "ftp",
-     "http"
+     "http",
+     "imap",
+     "pop3",
+     "smtp"
     ],
     "desc": "Write the received headers to <filename>",
     "guard": null,
@@ -19078,7 +19087,7 @@
     ],
     "desc": "Configure ECH",
     "guard": null,
-    "line": 176,
+    "line": 177,
     "opt": "    --ech <config>"
    },
    {
@@ -19087,7 +19096,7 @@
     ],
     "desc": "EGD socket path for random data",
     "guard": null,
-    "line": 179,
+    "line": 180,
     "opt": "    --egd-file <file>"
    },
    {
@@ -19096,7 +19105,7 @@
     ],
     "desc": "Crypto engine to use",
     "guard": null,
-    "line": 182,
+    "line": 183,
     "opt": "    --engine <name>"
    },
    {
@@ -19105,7 +19114,7 @@
     ],
     "desc": "Load ETag from file",
     "guard": null,
-    "line": 185,
+    "line": 186,
     "opt": "    --etag-compare <file>"
    },
    {
@@ -19114,7 +19123,7 @@
     ],
     "desc": "Parse incoming ETag and save to a file",
     "guard": null,
-    "line": 188,
+    "line": 189,
     "opt": "    --etag-save <file>"
    },
    {
@@ -19124,7 +19133,7 @@
     ],
     "desc": "How long to wait for 100-continue",
     "guard": null,
-    "line": 191,
+    "line": 192,
     "opt": "    --expect100-timeout <seconds>"
    },
    {
@@ -19134,7 +19143,7 @@
     ],
     "desc": "Fail fast with no output on HTTP errors",
     "guard": null,
-    "line": 194,
+    "line": 195,
     "opt": "-f, --fail"
    },
    {
@@ -19144,7 +19153,7 @@
     ],
     "desc": "Fail on first transfer error",
     "guard": null,
-    "line": 197,
+    "line": 198,
     "opt": "    --fail-early"
    },
    {
@@ -19154,7 +19163,7 @@
     ],
     "desc": "Fail on HTTP errors but save the body",
     "guard": null,
-    "line": 200,
+    "line": 201,
     "opt": "    --fail-with-body"
    },
    {
@@ -19163,7 +19172,7 @@
     ],
     "desc": "Enable TLS False Start",
     "guard": null,
-    "line": 203,
+    "line": 204,
     "opt": "    --false-start"
    },
    {
@@ -19172,7 +19181,7 @@
     ],
     "desc": "Follow redirects per spec",
     "guard": null,
-    "line": 206,
+    "line": 207,
     "opt": "    --follow"
    },
    {
@@ -19185,7 +19194,7 @@
     ],
     "desc": "Specify multipart MIME data",
     "guard": null,
-    "line": 209,
+    "line": 210,
     "opt": "-F, --form <name=content>"
    },
    {
@@ -19198,7 +19207,7 @@
     ],
     "desc": "Escape form fields using backslash",
     "guard": null,
-    "line": 213,
+    "line": 214,
     "opt": "    --form-escape"
    },
    {
@@ -19211,7 +19220,7 @@
     ],
     "desc": "Specify multipart MIME data",
     "guard": null,
-    "line": 217,
+    "line": 218,
     "opt": "    --form-string <name=string>"
    },
    {
@@ -19221,7 +19230,7 @@
     ],
     "desc": "Account data string",
     "guard": null,
-    "line": 221,
+    "line": 222,
     "opt": "    --ftp-account <data>"
    },
    {
@@ -19230,7 +19239,7 @@
     ],
     "desc": "String to replace USER [name]",
     "guard": null,
-    "line": 224,
+    "line": 225,
     "opt": "    --ftp-alternative-to-user <command>"
    },
    {
@@ -19240,7 +19249,7 @@
     ],
     "desc": "Create the remote dirs if not present",
     "guard": null,
-    "line": 227,
+    "line": 228,
     "opt": "    --ftp-create-dirs"
    },
    {
@@ -19249,7 +19258,7 @@
     ],
     "desc": "Control CWD usage",
     "guard": null,
-    "line": 230,
+    "line": 231,
     "opt": "    --ftp-method <method>"
    },
    {
@@ -19258,7 +19267,7 @@
     ],
     "desc": "Send PASV/EPSV instead of PORT",
     "guard": null,
-    "line": 233,
+    "line": 234,
     "opt": "    --ftp-pasv"
    },
    {
@@ -19267,7 +19276,7 @@
     ],
     "desc": "Send PORT instead of PASV",
     "guard": null,
-    "line": 236,
+    "line": 237,
     "opt": "-P, --ftp-port <address>"
    },
    {
@@ -19276,7 +19285,7 @@
     ],
     "desc": "Send PRET before PASV",
     "guard": null,
-    "line": 239,
+    "line": 240,
     "opt": "    --ftp-pret"
    },
    {
@@ -19285,7 +19294,7 @@
     ],
     "desc": "Skip the IP address for PASV",
     "guard": null,
-    "line": 242,
+    "line": 243,
     "opt": "    --ftp-skip-pasv-ip"
    },
    {
@@ -19295,7 +19304,7 @@
     ],
     "desc": "Send CCC after authenticating",
     "guard": null,
-    "line": 245,
+    "line": 246,
     "opt": "    --ftp-ssl-ccc"
    },
    {
@@ -19305,7 +19314,7 @@
     ],
     "desc": "Set CCC mode",
     "guard": null,
-    "line": 248,
+    "line": 249,
     "opt": "    --ftp-ssl-ccc-mode <active/passive>"
    },
    {
@@ -19315,7 +19324,7 @@
     ],
     "desc": "Require TLS for login, clear for transfer",
     "guard": null,
-    "line": 251,
+    "line": 252,
     "opt": "    --ftp-ssl-control"
    },
    {
@@ -19324,7 +19333,7 @@
     ],
     "desc": "Put the post data in the URL and use GET",
     "guard": null,
-    "line": 254,
+    "line": 255,
     "opt": "-G, --get"
    },
    {
@@ -19333,7 +19342,7 @@
     ],
     "desc": "Disable URL globbing with {} and []",
     "guard": null,
-    "line": 257,
+    "line": 258,
     "opt": "-g, --globoff"
    },
    {
@@ -19343,7 +19352,7 @@
     ],
     "desc": "Time for IPv6 before IPv4",
     "guard": null,
-    "line": 260,
+    "line": 261,
     "opt": "    --happy-eyeballs-timeout-ms <ms>"
    },
    {
@@ -19353,7 +19362,7 @@
     ],
     "desc": "Set address in HAProxy PROXY",
     "guard": null,
-    "line": 263,
+    "line": 264,
     "opt": "    --haproxy-clientip <ip>"
    },
    {
@@ -19363,7 +19372,7 @@
     ],
     "desc": "Send HAProxy PROXY protocol v1 header",
     "guard": null,
-    "line": 266,
+    "line": 267,
     "opt": "    --haproxy-protocol"
    },
    {
@@ -19375,7 +19384,7 @@
     ],
     "desc": "Show document info only",
     "guard": null,
-    "line": 269,
+    "line": 270,
     "opt": "-I, --head"
    },
    {
@@ -19387,7 +19396,7 @@
     ],
     "desc": "Pass custom header(s) to server",
     "guard": null,
-    "line": 272,
+    "line": 273,
     "opt": "-H, --header <header/@file>"
    },
    {
@@ -19397,7 +19406,7 @@
     ],
     "desc": "Get help for commands",
     "guard": null,
-    "line": 275,
+    "line": 276,
     "opt": "-h, --help <subject>"
    },
    {
@@ -19408,7 +19417,7 @@
     ],
     "desc": "Acceptable MD5 hash of host public key",
     "guard": null,
-    "line": 278,
+    "line": 279,
     "opt": "    --hostpubmd5 <md5>"
    },
    {
@@ -19419,7 +19428,7 @@
     ],
     "desc": "Acceptable SHA256 hash of host public key",
     "guard": null,
-    "line": 281,
+    "line": 282,
     "opt": "    --hostpubsha256 <sha256>"
    },
    {
@@ -19428,7 +19437,7 @@
     ],
     "desc": "Enable HSTS with this cache file",
     "guard": null,
-    "line": 284,
+    "line": 285,
     "opt": "    --hsts <filename>"
    },
    {
@@ -19437,7 +19446,7 @@
     ],
     "desc": "Allow HTTP/0.9 responses",
     "guard": null,
-    "line": 287,
+    "line": 288,
     "opt": "    --http0.9"
    },
    {
@@ -19446,7 +19455,7 @@
     ],
     "desc": "Use HTTP/1.0",
     "guard": null,
-    "line": 290,
+    "line": 291,
     "opt": "-0, --http1.0"
    },
    {
@@ -19455,7 +19464,7 @@
     ],
     "desc": "Use HTTP/1.1",
     "guard": null,
-    "line": 293,
+    "line": 294,
     "opt": "    --http1.1"
    },
    {
@@ -19464,7 +19473,7 @@
     ],
     "desc": "Use HTTP/2",
     "guard": null,
-    "line": 296,
+    "line": 297,
     "opt": "    --http2"
    },
    {
@@ -19473,7 +19482,7 @@
     ],
     "desc": "Use HTTP/2 without HTTP/1.1 Upgrade",
     "guard": null,
-    "line": 299,
+    "line": 300,
     "opt": "    --http2-prior-knowledge"
    },
    {
@@ -19482,7 +19491,7 @@
     ],
     "desc": "Use HTTP/3",
     "guard": null,
-    "line": 302,
+    "line": 303,
     "opt": "    --http3"
    },
    {
@@ -19491,7 +19500,7 @@
     ],
     "desc": "Use HTTP/3 only",
     "guard": null,
-    "line": 305,
+    "line": 306,
     "opt": "    --http3-only"
    },
    {
@@ -19501,7 +19510,7 @@
     ],
     "desc": "Algorithm for HTTP Message Signatures",
     "guard": "!defined(CURL_DISABLE_HTTPSIG)",
-    "line": 309,
+    "line": 310,
     "opt": "    --httpsig-algo <algorithm>"
    },
    {
@@ -19511,7 +19520,7 @@
     ],
     "desc": "Components to sign for HTTP Message Signatures",
     "guard": "!defined(CURL_DISABLE_HTTPSIG)",
-    "line": 314,
+    "line": 315,
     "opt": "    --httpsig-headers <components>"
    },
    {
@@ -19521,7 +19530,7 @@
     ],
     "desc": "Key for HTTP Message Signatures",
     "guard": "!defined(CURL_DISABLE_HTTPSIG)",
-    "line": 319,
+    "line": 320,
     "opt": "    --httpsig-key <key/file>"
    },
    {
@@ -19531,7 +19540,7 @@
     ],
     "desc": "Key identifier for HTTP Message Signatures",
     "guard": "!defined(CURL_DISABLE_HTTPSIG)",
-    "line": 324,
+    "line": 325,
     "opt": "    --httpsig-keyid <id>"
    },
    {
@@ -19541,7 +19550,7 @@
     ],
     "desc": "Ignore the size of the remote resource",
     "guard": null,
-    "line": 328,
+    "line": 329,
     "opt": "    --ignore-content-length"
    },
    {
@@ -19553,7 +19562,7 @@
     ],
     "desc": "Allow insecure server connections",
     "guard": null,
-    "line": 331,
+    "line": 332,
     "opt": "-k, --insecure"
    },
    {
@@ -19562,7 +19571,7 @@
     ],
     "desc": "Use network interface",
     "guard": null,
-    "line": 334,
+    "line": 335,
     "opt": "    --interface <name>"
    },
    {
@@ -19571,7 +19580,7 @@
     ],
     "desc": "Set IP Type of Service or Traffic Class",
     "guard": null,
-    "line": 337,
+    "line": 338,
     "opt": "    --ip-tos <string>"
    },
    {
@@ -19580,7 +19589,7 @@
     ],
     "desc": "Gateway for IPFS",
     "guard": "!defined(CURL_DISABLE_IPFS)",
-    "line": 341,
+    "line": 342,
     "opt": "    --ipfs-gateway <URL>"
    },
    {
@@ -19590,7 +19599,7 @@
     ],
     "desc": "Resolve names to IPv4 addresses",
     "guard": null,
-    "line": 345,
+    "line": 346,
     "opt": "-4, --ipv4"
    },
    {
@@ -19600,7 +19609,7 @@
     ],
     "desc": "Resolve names to IPv6 addresses",
     "guard": null,
-    "line": 348,
+    "line": 349,
     "opt": "-6, --ipv6"
    },
    {
@@ -19611,7 +19620,7 @@
     ],
     "desc": "HTTP POST JSON",
     "guard": null,
-    "line": 351,
+    "line": 352,
     "opt": "    --json <data>"
    },
    {
@@ -19620,7 +19629,7 @@
     ],
     "desc": "Ignore session cookies read from file",
     "guard": null,
-    "line": 354,
+    "line": 355,
     "opt": "-j, --junk-session-cookies"
    },
    {
@@ -19629,7 +19638,7 @@
     ],
     "desc": "Maximum number of keepalive probes",
     "guard": null,
-    "line": 357,
+    "line": 358,
     "opt": "    --keepalive-cnt <integer>"
    },
    {
@@ -19639,7 +19648,7 @@
     ],
     "desc": "Interval time for keepalive probes",
     "guard": null,
-    "line": 360,
+    "line": 361,
     "opt": "    --keepalive-time <seconds>"
    },
    {
@@ -19651,7 +19660,7 @@
     ],
     "desc": "Private key filename",
     "guard": null,
-    "line": 363,
+    "line": 364,
     "opt": "    --key <key>"
    },
    {
@@ -19660,7 +19669,7 @@
     ],
     "desc": "Private key file type (DER/PEM/ENG)",
     "guard": null,
-    "line": 366,
+    "line": 367,
     "opt": "    --key-type <type>"
    },
    {
@@ -19671,7 +19680,7 @@
     ],
     "desc": "Specify knownhosts path",
     "guard": null,
-    "line": 369,
+    "line": 370,
     "opt": "    --knownhosts <file>"
    },
    {
@@ -19680,7 +19689,7 @@
     ],
     "desc": "Enable Kerberos with security <level>",
     "guard": null,
-    "line": 372,
+    "line": 373,
     "opt": "    --krb <level>"
    },
    {
@@ -19690,7 +19699,7 @@
     ],
     "desc": "Generate libcurl code for this command line",
     "guard": null,
-    "line": 375,
+    "line": 376,
     "opt": "    --libcurl <file>"
    },
    {
@@ -19699,7 +19708,7 @@
     ],
     "desc": "Limit transfer speed to RATE",
     "guard": null,
-    "line": 378,
+    "line": 379,
     "opt": "    --limit-rate <speed>"
    },
    {
@@ -19711,7 +19720,7 @@
     ],
     "desc": "List only mode",
     "guard": null,
-    "line": 381,
+    "line": 382,
     "opt": "-l, --list-only"
    },
    {
@@ -19720,7 +19729,7 @@
     ],
     "desc": "Use a local port number within RANGE",
     "guard": null,
-    "line": 384,
+    "line": 385,
     "opt": "    --local-port <range>"
    },
    {
@@ -19729,7 +19738,7 @@
     ],
     "desc": "Follow redirects",
     "guard": null,
-    "line": 387,
+    "line": 388,
     "opt": "-L, --location"
    },
    {
@@ -19739,7 +19748,7 @@
     ],
     "desc": "As --location, but send secrets to other hosts",
     "guard": null,
-    "line": 390,
+    "line": 391,
     "opt": "    --location-trusted"
    },
    {
@@ -19752,7 +19761,7 @@
     ],
     "desc": "Server login options",
     "guard": null,
-    "line": 393,
+    "line": 394,
     "opt": "    --login-options <options>"
    },
    {
@@ -19761,7 +19770,7 @@
     ],
     "desc": "Originator address of the original email",
     "guard": null,
-    "line": 397,
+    "line": 398,
     "opt": "    --mail-auth <address>"
    },
    {
@@ -19770,7 +19779,7 @@
     ],
     "desc": "Mail from this address",
     "guard": null,
-    "line": 400,
+    "line": 401,
     "opt": "    --mail-from <address>"
    },
    {
@@ -19779,7 +19788,7 @@
     ],
     "desc": "Mail to this address",
     "guard": null,
-    "line": 403,
+    "line": 404,
     "opt": "    --mail-rcpt <address>"
    },
    {
@@ -19788,7 +19797,7 @@
     ],
     "desc": "Allow RCPT TO command to fail",
     "guard": null,
-    "line": 406,
+    "line": 407,
     "opt": "    --mail-rcpt-allowfails"
    },
    {
@@ -19797,7 +19806,7 @@
     ],
     "desc": "Display the full manual",
     "guard": null,
-    "line": 409,
+    "line": 410,
     "opt": "-M, --manual"
    },
    {
@@ -19809,7 +19818,7 @@
     ],
     "desc": "Maximum file size to download",
     "guard": null,
-    "line": 412,
+    "line": 413,
     "opt": "    --max-filesize <bytes>"
    },
    {
@@ -19818,7 +19827,7 @@
     ],
     "desc": "Maximum number of redirects allowed",
     "guard": null,
-    "line": 415,
+    "line": 416,
     "opt": "    --max-redirs <num>"
    },
    {
@@ -19828,7 +19837,7 @@
     ],
     "desc": "Maximum time allowed for transfer",
     "guard": null,
-    "line": 418,
+    "line": 419,
     "opt": "-m, --max-time <seconds>"
    },
    {
@@ -19837,7 +19846,7 @@
     ],
     "desc": "Process given URLs as metalink XML file",
     "guard": null,
-    "line": 421,
+    "line": 422,
     "opt": "    --metalink"
    },
    {
@@ -19846,7 +19855,7 @@
     ],
     "desc": "Enable Multipath TCP",
     "guard": null,
-    "line": 424,
+    "line": 425,
     "opt": "    --mptcp"
    },
    {
@@ -19856,7 +19865,7 @@
     ],
     "desc": "Use HTTP Negotiate (SPNEGO) authentication",
     "guard": null,
-    "line": 427,
+    "line": 428,
     "opt": "    --negotiate"
    },
    {
@@ -19865,7 +19874,7 @@
     ],
     "desc": "Must read .netrc for username and password",
     "guard": null,
-    "line": 430,
+    "line": 431,
     "opt": "-n, --netrc"
    },
    {
@@ -19874,7 +19883,7 @@
     ],
     "desc": "Specify FILE for netrc",
     "guard": null,
-    "line": 433,
+    "line": 434,
     "opt": "    --netrc-file <filename>"
    },
    {
@@ -19883,7 +19892,7 @@
     ],
     "desc": "Use either .netrc or URL",
     "guard": null,
-    "line": 436,
+    "line": 437,
     "opt": "    --netrc-optional"
    },
    {
@@ -19892,7 +19901,7 @@
     ],
     "desc": "Make next URL use separate options",
     "guard": null,
-    "line": 439,
+    "line": 440,
     "opt": "-:, --next"
    },
    {
@@ -19902,7 +19911,7 @@
     ],
     "desc": "Disable the ALPN TLS extension",
     "guard": null,
-    "line": 442,
+    "line": 443,
     "opt": "    --no-alpn"
    },
    {
@@ -19911,7 +19920,7 @@
     ],
     "desc": "Disable buffering of the output stream",
     "guard": null,
-    "line": 445,
+    "line": 446,
     "opt": "-N, --no-buffer"
    },
    {
@@ -19920,7 +19929,7 @@
     ],
     "desc": "Do not overwrite files that already exist",
     "guard": null,
-    "line": 448,
+    "line": 449,
     "opt": "    --no-clobber"
    },
    {
@@ -19929,7 +19938,7 @@
     ],
     "desc": "Disable TCP keepalive on the connection",
     "guard": null,
-    "line": 451,
+    "line": 452,
     "opt": "    --no-keepalive"
    },
    {
@@ -19938,7 +19947,7 @@
     ],
     "desc": "Disable the NPN TLS extension",
     "guard": null,
-    "line": 454,
+    "line": 455,
     "opt": "    --no-npn"
    },
    {
@@ -19947,7 +19956,7 @@
     ],
     "desc": "Do not show the progress meter",
     "guard": null,
-    "line": 457,
+    "line": 458,
     "opt": "    --no-progress-meter"
    },
    {
@@ -19956,7 +19965,7 @@
     ],
     "desc": "Disable SSL session-ID reusing",
     "guard": null,
-    "line": 460,
+    "line": 461,
     "opt": "    --no-sessionid"
    },
    {
@@ -19965,7 +19974,7 @@
     ],
     "desc": "List of hosts which do not use proxy",
     "guard": null,
-    "line": 463,
+    "line": 464,
     "opt": "    --noproxy <no-proxy-list>"
    },
    {
@@ -19975,7 +19984,7 @@
     ],
     "desc": "HTTP NTLM authentication",
     "guard": null,
-    "line": 466,
+    "line": 467,
     "opt": "    --ntlm"
    },
    {
@@ -19984,7 +19993,7 @@
     ],
     "desc": "HTTP NTLM authentication with winbind",
     "guard": null,
-    "line": 469,
+    "line": 470,
     "opt": "    --ntlm-wb"
    },
    {
@@ -19998,7 +20007,7 @@
     ],
     "desc": "OAuth 2 Bearer Token",
     "guard": null,
-    "line": 472,
+    "line": 473,
     "opt": "    --oauth2-bearer <token>"
    },
    {
@@ -20007,7 +20016,7 @@
     ],
     "desc": "Discard response data into the void",
     "guard": null,
-    "line": 476,
+    "line": 477,
     "opt": "    --out-null"
    },
    {
@@ -20017,7 +20026,7 @@
     ],
     "desc": "Write to file instead of stdout",
     "guard": null,
-    "line": 479,
+    "line": 480,
     "opt": "-o, --output <file>"
    },
    {
@@ -20026,7 +20035,7 @@
     ],
     "desc": "Directory to save files in",
     "guard": null,
-    "line": 482,
+    "line": 483,
     "opt": "    --output-dir <dir>"
    },
    {
@@ -20037,7 +20046,7 @@
     ],
     "desc": "Perform transfers in parallel",
     "guard": null,
-    "line": 485,
+    "line": 486,
     "opt": "-Z, --parallel"
    },
    {
@@ -20048,7 +20057,7 @@
     ],
     "desc": "Do not wait for multiplexing",
     "guard": null,
-    "line": 488,
+    "line": 489,
     "opt": "    --parallel-immediate"
    },
    {
@@ -20059,7 +20068,7 @@
     ],
     "desc": "Maximum concurrency for parallel transfers",
     "guard": null,
-    "line": 491,
+    "line": 492,
     "opt": "    --parallel-max <num>"
    },
    {
@@ -20070,7 +20079,7 @@
     ],
     "desc": "Maximum connections to a single host",
     "guard": null,
-    "line": 494,
+    "line": 495,
     "opt": "    --parallel-max-host <num>"
    },
    {
@@ -20083,7 +20092,7 @@
     ],
     "desc": "Passphrase for the private key",
     "guard": null,
-    "line": 497,
+    "line": 498,
     "opt": "    --pass <phrase>"
    },
    {
@@ -20092,7 +20101,7 @@
     ],
     "desc": "Do not squash .. sequences in URL path",
     "guard": null,
-    "line": 501,
+    "line": 502,
     "opt": "    --path-as-is"
    },
    {
@@ -20101,7 +20110,7 @@
     ],
     "desc": "Public key to verify peer against",
     "guard": null,
-    "line": 504,
+    "line": 505,
     "opt": "    --pinnedpubkey <hashes>"
    },
    {
@@ -20111,7 +20120,7 @@
     ],
     "desc": "Do not switch to GET after a 301 redirect",
     "guard": null,
-    "line": 507,
+    "line": 508,
     "opt": "    --post301"
    },
    {
@@ -20121,7 +20130,7 @@
     ],
     "desc": "Do not switch to GET after a 302 redirect",
     "guard": null,
-    "line": 510,
+    "line": 511,
     "opt": "    --post302"
    },
    {
@@ -20131,7 +20140,7 @@
     ],
     "desc": "Do not switch to GET after a 303 redirect",
     "guard": null,
-    "line": 513,
+    "line": 514,
     "opt": "    --post303"
    },
    {
@@ -20140,7 +20149,7 @@
     ],
     "desc": "Use this proxy first",
     "guard": null,
-    "line": 516,
+    "line": 517,
     "opt": "    --preproxy <[protocol://]host[:port]>"
    },
    {
@@ -20150,7 +20159,7 @@
     ],
     "desc": "Display transfer progress as a bar",
     "guard": null,
-    "line": 519,
+    "line": 520,
     "opt": "-#, --progress-bar"
    },
    {
@@ -20160,7 +20169,7 @@
     ],
     "desc": "Enable/disable PROTOCOLS",
     "guard": null,
-    "line": 522,
+    "line": 523,
     "opt": "    --proto <protocols>"
    },
    {
@@ -20170,7 +20179,7 @@
     ],
     "desc": "Use PROTOCOL for any URL missing a scheme",
     "guard": null,
-    "line": 525,
+    "line": 526,
     "opt": "    --proto-default <protocol>"
    },
    {
@@ -20180,7 +20189,7 @@
     ],
     "desc": "Enable/disable PROTOCOLS on redirect",
     "guard": null,
-    "line": 528,
+    "line": 529,
     "opt": "    --proto-redir <protocols>"
    },
    {
@@ -20189,7 +20198,7 @@
     ],
     "desc": "Use this proxy",
     "guard": null,
-    "line": 531,
+    "line": 532,
     "opt": "-x, --proxy <[protocol://]host[:port]>"
    },
    {
@@ -20199,7 +20208,7 @@
     ],
     "desc": "Pick any proxy authentication method",
     "guard": null,
-    "line": 534,
+    "line": 535,
     "opt": "    --proxy-anyauth"
    },
    {
@@ -20209,7 +20218,7 @@
     ],
     "desc": "Use Basic authentication on the proxy",
     "guard": null,
-    "line": 537,
+    "line": 538,
     "opt": "    --proxy-basic"
    },
    {
@@ -20218,7 +20227,7 @@
     ],
     "desc": "Load CA certs from the OS to verify proxy",
     "guard": null,
-    "line": 540,
+    "line": 541,
     "opt": "    --proxy-ca-native"
    },
    {
@@ -20228,7 +20237,7 @@
     ],
     "desc": "CA certificates to verify proxy against",
     "guard": null,
-    "line": 543,
+    "line": 544,
     "opt": "    --proxy-cacert <file>"
    },
    {
@@ -20238,7 +20247,7 @@
     ],
     "desc": "CA directory to verify proxy against",
     "guard": null,
-    "line": 546,
+    "line": 547,
     "opt": "    --proxy-capath <dir>"
    },
    {
@@ -20248,7 +20257,7 @@
     ],
     "desc": "Set client certificate for proxy",
     "guard": null,
-    "line": 549,
+    "line": 550,
     "opt": "    --proxy-cert <cert[:passwd]>"
    },
    {
@@ -20258,7 +20267,7 @@
     ],
     "desc": "Client certificate type for HTTPS proxy",
     "guard": null,
-    "line": 552,
+    "line": 553,
     "opt": "    --proxy-cert-type <type>"
    },
    {
@@ -20268,7 +20277,7 @@
     ],
     "desc": "TLS 1.2 (1.1, 1.0) ciphers to use for proxy",
     "guard": null,
-    "line": 555,
+    "line": 556,
     "opt": "    --proxy-ciphers <list>"
    },
    {
@@ -20278,7 +20287,7 @@
     ],
     "desc": "Set a CRL list for proxy",
     "guard": null,
-    "line": 558,
+    "line": 559,
     "opt": "    --proxy-crlfile <file>"
    },
    {
@@ -20288,7 +20297,7 @@
     ],
     "desc": "Digest auth with the proxy",
     "guard": null,
-    "line": 561,
+    "line": 562,
     "opt": "    --proxy-digest"
    },
    {
@@ -20298,7 +20307,7 @@
     ],
     "desc": "Pass custom header(s) to proxy",
     "guard": null,
-    "line": 564,
+    "line": 565,
     "opt": "    --proxy-header <header/@file>"
    },
    {
@@ -20308,7 +20317,7 @@
     ],
     "desc": "Use HTTP/2 with HTTPS proxy",
     "guard": null,
-    "line": 567,
+    "line": 568,
     "opt": "    --proxy-http2"
    },
    {
@@ -20318,7 +20327,7 @@
     ],
     "desc": "Use HTTP/3 with HTTPS proxy",
     "guard": null,
-    "line": 570,
+    "line": 571,
     "opt": "    --proxy-http3"
    },
    {
@@ -20328,7 +20337,7 @@
     ],
     "desc": "Skip HTTPS proxy cert verification",
     "guard": null,
-    "line": 573,
+    "line": 574,
     "opt": "    --proxy-insecure"
    },
    {
@@ -20338,7 +20347,7 @@
     ],
     "desc": "Private key for HTTPS proxy",
     "guard": null,
-    "line": 576,
+    "line": 577,
     "opt": "    --proxy-key <key>"
    },
    {
@@ -20348,7 +20357,7 @@
     ],
     "desc": "Private key file type for proxy",
     "guard": null,
-    "line": 579,
+    "line": 580,
     "opt": "    --proxy-key-type <type>"
    },
    {
@@ -20358,7 +20367,7 @@
     ],
     "desc": "HTTP Negotiate (SPNEGO) auth with the proxy",
     "guard": null,
-    "line": 582,
+    "line": 583,
     "opt": "    --proxy-negotiate"
    },
    {
@@ -20368,7 +20377,7 @@
     ],
     "desc": "NTLM authentication with the proxy",
     "guard": null,
-    "line": 585,
+    "line": 586,
     "opt": "    --proxy-ntlm"
    },
    {
@@ -20379,7 +20388,7 @@
     ],
     "desc": "Passphrase for private key for HTTPS proxy",
     "guard": null,
-    "line": 588,
+    "line": 589,
     "opt": "    --proxy-pass <phrase>"
    },
    {
@@ -20389,7 +20398,7 @@
     ],
     "desc": "FILE/HASHES public key to verify proxy with",
     "guard": null,
-    "line": 591,
+    "line": 592,
     "opt": "    --proxy-pinnedpubkey <hashes>"
    },
    {
@@ -20399,7 +20408,7 @@
     ],
     "desc": "SPNEGO proxy service name",
     "guard": null,
-    "line": 594,
+    "line": 595,
     "opt": "    --proxy-service-name <name>"
    },
    {
@@ -20409,7 +20418,7 @@
     ],
     "desc": "Allow this security flaw for HTTPS proxy",
     "guard": null,
-    "line": 597,
+    "line": 598,
     "opt": "    --proxy-ssl-allow-beast"
    },
    {
@@ -20419,7 +20428,7 @@
     ],
     "desc": "Auto client certificate for proxy",
     "guard": null,
-    "line": 600,
+    "line": 601,
     "opt": "    --proxy-ssl-auto-client-cert"
    },
    {
@@ -20429,7 +20438,7 @@
     ],
     "desc": "TLS 1.3 proxy cipher suites",
     "guard": null,
-    "line": 603,
+    "line": 604,
     "opt": "    --proxy-tls13-ciphers <list>"
    },
    {
@@ -20440,7 +20449,7 @@
     ],
     "desc": "TLS authentication type for HTTPS proxy",
     "guard": null,
-    "line": 606,
+    "line": 607,
     "opt": "    --proxy-tlsauthtype <type>"
    },
    {
@@ -20451,7 +20460,7 @@
     ],
     "desc": "TLS password for HTTPS proxy",
     "guard": null,
-    "line": 609,
+    "line": 610,
     "opt": "    --proxy-tlspassword <string>"
    },
    {
@@ -20462,7 +20471,7 @@
     ],
     "desc": "TLS username for HTTPS proxy",
     "guard": null,
-    "line": 612,
+    "line": 613,
     "opt": "    --proxy-tlsuser <name>"
    },
    {
@@ -20473,7 +20482,7 @@
     ],
     "desc": "TLSv1 for HTTPS proxy",
     "guard": null,
-    "line": 615,
+    "line": 616,
     "opt": "    --proxy-tlsv1"
    },
    {
@@ -20483,7 +20492,7 @@
     ],
     "desc": "Proxy user and password",
     "guard": null,
-    "line": 618,
+    "line": 619,
     "opt": "-U, --proxy-user <user:password>"
    },
    {
@@ -20492,7 +20501,7 @@
     ],
     "desc": "Use HTTP/1.0 proxy on given port",
     "guard": null,
-    "line": 621,
+    "line": 622,
     "opt": "    --proxy1.0 <host[:port]>"
    },
    {
@@ -20501,7 +20510,7 @@
     ],
     "desc": "HTTP proxy tunnel (using CONNECT)",
     "guard": null,
-    "line": 624,
+    "line": 625,
     "opt": "-p, --proxytunnel"
    },
    {
@@ -20513,7 +20522,7 @@
     ],
     "desc": "SSH Public key filename",
     "guard": null,
-    "line": 627,
+    "line": 628,
     "opt": "    --pubkey <key>"
    },
    {
@@ -20523,7 +20532,7 @@
     ],
     "desc": "Send command(s) to server before transfer",
     "guard": null,
-    "line": 630,
+    "line": 631,
     "opt": "-Q, --quote <command>"
    },
    {
@@ -20532,7 +20541,7 @@
     ],
     "desc": "File for reading random data from",
     "guard": null,
-    "line": 633,
+    "line": 634,
     "opt": "    --random-file <file>"
    },
    {
@@ -20544,7 +20553,7 @@
     ],
     "desc": "Retrieve only the bytes within RANGE",
     "guard": null,
-    "line": 636,
+    "line": 637,
     "opt": "-r, --range <range>"
    },
    {
@@ -20554,7 +20563,7 @@
     ],
     "desc": "Request rate for serial transfers",
     "guard": null,
-    "line": 639,
+    "line": 640,
     "opt": "    --rate <max request rate>"
    },
    {
@@ -20563,7 +20572,7 @@
     ],
     "desc": "Do HTTP raw; no transfer decoding",
     "guard": null,
-    "line": 642,
+    "line": 643,
     "opt": "    --raw"
    },
    {
@@ -20572,7 +20581,7 @@
     ],
     "desc": "Referrer URL",
     "guard": null,
-    "line": 645,
+    "line": 646,
     "opt": "-e, --referer <URL>"
    },
    {
@@ -20582,7 +20591,7 @@
     ],
     "desc": "Use the header-provided filename",
     "guard": null,
-    "line": 648,
+    "line": 649,
     "opt": "-J, --remote-header-name"
    },
    {
@@ -20592,7 +20601,7 @@
     ],
     "desc": "Write output to file named as remote file",
     "guard": null,
-    "line": 651,
+    "line": 652,
     "opt": "-O, --remote-name"
    },
    {
@@ -20601,7 +20610,7 @@
     ],
     "desc": "Use the remote filename for all URLs",
     "guard": null,
-    "line": 654,
+    "line": 655,
     "opt": "    --remote-name-all"
    },
    {
@@ -20610,7 +20619,7 @@
     ],
     "desc": "Set remote file's time on local output",
     "guard": null,
-    "line": 657,
+    "line": 658,
     "opt": "-R, --remote-time"
    },
    {
@@ -20619,7 +20628,7 @@
     ],
     "desc": "Remove output file on errors",
     "guard": null,
-    "line": 660,
+    "line": 661,
     "opt": "    --remove-on-error"
    },
    {
@@ -20632,7 +20641,7 @@
     ],
     "desc": "Specify request method to use",
     "guard": null,
-    "line": 663,
+    "line": 664,
     "opt": "-X, --request <method>"
    },
    {
@@ -20641,7 +20650,7 @@
     ],
     "desc": "Specify the target for this request",
     "guard": null,
-    "line": 667,
+    "line": 668,
     "opt": "    --request-target <path>"
    },
    {
@@ -20651,7 +20660,7 @@
     ],
     "desc": "Resolve host+port to address",
     "guard": null,
-    "line": 670,
+    "line": 671,
     "opt": "    --resolve <[+]host:port:addr[,addr]...>"
    },
    {
@@ -20660,7 +20669,7 @@
     ],
     "desc": "Retry request if transient problems occur",
     "guard": null,
-    "line": 673,
+    "line": 674,
     "opt": "    --retry <num>"
    },
    {
@@ -20669,7 +20678,7 @@
     ],
     "desc": "Retry all errors (with --retry)",
     "guard": null,
-    "line": 676,
+    "line": 677,
     "opt": "    --retry-all-errors"
    },
    {
@@ -20678,7 +20687,7 @@
     ],
     "desc": "Retry on connection refused (with --retry)",
     "guard": null,
-    "line": 679,
+    "line": 680,
     "opt": "    --retry-connrefused"
    },
    {
@@ -20688,7 +20697,7 @@
     ],
     "desc": "Wait time between retries",
     "guard": null,
-    "line": 682,
+    "line": 683,
     "opt": "    --retry-delay <seconds>"
    },
    {
@@ -20698,7 +20707,7 @@
     ],
     "desc": "Retry only within this period",
     "guard": null,
-    "line": 685,
+    "line": 686,
     "opt": "    --retry-max-time <seconds>"
    },
    {
@@ -20711,7 +20720,7 @@
     ],
     "desc": "Identity for SASL PLAIN authentication",
     "guard": null,
-    "line": 688,
+    "line": 689,
     "opt": "    --sasl-authzid <identity>"
    },
    {
@@ -20724,7 +20733,7 @@
     ],
     "desc": "Initial response in SASL authentication",
     "guard": null,
-    "line": 692,
+    "line": 693,
     "opt": "    --sasl-ir"
    },
    {
@@ -20733,7 +20742,7 @@
     ],
     "desc": "SPNEGO service name",
     "guard": null,
-    "line": 696,
+    "line": 697,
     "opt": "    --service-name <name>"
    },
    {
@@ -20743,7 +20752,7 @@
     ],
     "desc": "Show error even when -s is used",
     "guard": null,
-    "line": 699,
+    "line": 700,
     "opt": "-S, --show-error"
    },
    {
@@ -20757,7 +20766,7 @@
     ],
     "desc": "Show response headers in output",
     "guard": null,
-    "line": 702,
+    "line": 703,
     "opt": "-i, --show-headers"
    },
    {
@@ -20766,7 +20775,7 @@
     ],
     "desc": "TLS signature algorithms to use",
     "guard": null,
-    "line": 706,
+    "line": 707,
     "opt": "    --sigalgs <list>"
    },
    {
@@ -20776,7 +20785,7 @@
     ],
     "desc": "Silent mode",
     "guard": null,
-    "line": 709,
+    "line": 710,
     "opt": "-s, --silent"
    },
    {
@@ -20786,7 +20795,7 @@
     ],
     "desc": "Skip download if local file already exists",
     "guard": null,
-    "line": 712,
+    "line": 713,
     "opt": "    --skip-existing"
    },
    {
@@ -20795,7 +20804,7 @@
     ],
     "desc": "SOCKS4 proxy on given host + port",
     "guard": null,
-    "line": 715,
+    "line": 716,
     "opt": "    --socks4 <host[:port]>"
    },
    {
@@ -20804,7 +20813,7 @@
     ],
     "desc": "SOCKS4a proxy on given host + port",
     "guard": null,
-    "line": 718,
+    "line": 719,
     "opt": "    --socks4a <host[:port]>"
    },
    {
@@ -20813,7 +20822,7 @@
     ],
     "desc": "SOCKS5 proxy on given host + port",
     "guard": null,
-    "line": 721,
+    "line": 722,
     "opt": "    --socks5 <host[:port]>"
    },
    {
@@ -20823,7 +20832,7 @@
     ],
     "desc": "Username/password auth for SOCKS5 proxies",
     "guard": null,
-    "line": 724,
+    "line": 725,
     "opt": "    --socks5-basic"
    },
    {
@@ -20833,7 +20842,7 @@
     ],
     "desc": "Enable GSS-API auth for SOCKS5 proxies",
     "guard": null,
-    "line": 727,
+    "line": 728,
     "opt": "    --socks5-gssapi"
    },
    {
@@ -20843,7 +20852,7 @@
     ],
     "desc": "Compatibility with NEC SOCKS5 server",
     "guard": null,
-    "line": 730,
+    "line": 731,
     "opt": "    --socks5-gssapi-nec"
    },
    {
@@ -20853,7 +20862,7 @@
     ],
     "desc": "SOCKS5 proxy service name for GSS-API",
     "guard": null,
-    "line": 733,
+    "line": 734,
     "opt": "    --socks5-gssapi-service <name>"
    },
    {
@@ -20862,7 +20871,7 @@
     ],
     "desc": "SOCKS5 proxy, pass hostname to proxy",
     "guard": null,
-    "line": 736,
+    "line": 737,
     "opt": "    --socks5-hostname <host[:port]>"
    },
    {
@@ -20871,7 +20880,7 @@
     ],
     "desc": "Stop transfers slower than this",
     "guard": null,
-    "line": 739,
+    "line": 740,
     "opt": "-Y, --speed-limit <speed>"
    },
    {
@@ -20881,7 +20890,7 @@
     ],
     "desc": "Trigger 'speed-limit' abort after this time",
     "guard": null,
-    "line": 742,
+    "line": 743,
     "opt": "-y, --speed-time <seconds>"
    },
    {
@@ -20895,7 +20904,7 @@
     ],
     "desc": "Try enabling TLS",
     "guard": null,
-    "line": 745,
+    "line": 746,
     "opt": "    --ssl"
    },
    {
@@ -20904,7 +20913,7 @@
     ],
     "desc": "Allow security flaw to improve interop",
     "guard": null,
-    "line": 749,
+    "line": 750,
     "opt": "    --ssl-allow-beast"
    },
    {
@@ -20913,7 +20922,7 @@
     ],
     "desc": "Use auto client certificate (Schannel)",
     "guard": null,
-    "line": 752,
+    "line": 753,
     "opt": "    --ssl-auto-client-cert"
    },
    {
@@ -20922,7 +20931,7 @@
     ],
     "desc": "Disable cert revocation checks (Schannel)",
     "guard": null,
-    "line": 755,
+    "line": 756,
     "opt": "    --ssl-no-revoke"
    },
    {
@@ -20936,7 +20945,7 @@
     ],
     "desc": "Require SSL/TLS",
     "guard": null,
-    "line": 758,
+    "line": 759,
     "opt": "    --ssl-reqd"
    },
    {
@@ -20945,7 +20954,7 @@
     ],
     "desc": "Ignore missing cert CRL dist points",
     "guard": null,
-    "line": 762,
+    "line": 763,
     "opt": "    --ssl-revoke-best-effort"
    },
    {
@@ -20954,7 +20963,7 @@
     ],
     "desc": "Load/save SSL session tickets from/to this file",
     "guard": null,
-    "line": 765,
+    "line": 766,
     "opt": "    --ssl-sessions <filename>"
    },
    {
@@ -20963,7 +20972,7 @@
     ],
     "desc": "SSLv2",
     "guard": null,
-    "line": 768,
+    "line": 769,
     "opt": "-2, --sslv2"
    },
    {
@@ -20972,7 +20981,7 @@
     ],
     "desc": "SSLv3",
     "guard": null,
-    "line": 771,
+    "line": 772,
     "opt": "-3, --sslv3"
    },
    {
@@ -20982,7 +20991,7 @@
     ],
     "desc": "Where to redirect stderr",
     "guard": null,
-    "line": 774,
+    "line": 775,
     "opt": "    --stderr <file>"
    },
    {
@@ -20992,7 +21001,7 @@
     ],
     "desc": "Enable styled output for HTTP headers",
     "guard": null,
-    "line": 777,
+    "line": 778,
     "opt": "    --styled-output"
    },
    {
@@ -21001,7 +21010,7 @@
     ],
     "desc": "Suppress proxy CONNECT response headers",
     "guard": null,
-    "line": 780,
+    "line": 781,
     "opt": "    --suppress-connect-headers"
    },
    {
@@ -21010,7 +21019,7 @@
     ],
     "desc": "Use TCP Fast Open",
     "guard": null,
-    "line": 783,
+    "line": 784,
     "opt": "    --tcp-fastopen"
    },
    {
@@ -21019,7 +21028,7 @@
     ],
     "desc": "Set TCP_NODELAY",
     "guard": null,
-    "line": 786,
+    "line": 787,
     "opt": "    --tcp-nodelay"
    },
    {
@@ -21028,7 +21037,7 @@
     ],
     "desc": "Set telnet option",
     "guard": null,
-    "line": 789,
+    "line": 790,
     "opt": "-t, --telnet-option <opt=val>"
    },
    {
@@ -21037,7 +21046,7 @@
     ],
     "desc": "Set TFTP BLKSIZE option",
     "guard": null,
-    "line": 792,
+    "line": 793,
     "opt": "    --tftp-blksize <value>"
    },
    {
@@ -21046,17 +21055,18 @@
     ],
     "desc": "Do not send any TFTP options",
     "guard": null,
-    "line": 795,
+    "line": 796,
     "opt": "    --tftp-no-options"
    },
    {
     "categories": [
+     "file",
      "ftp",
      "http"
     ],
     "desc": "Transfer based on a time condition",
     "guard": null,
-    "line": 798,
+    "line": 799,
     "opt": "-z, --time-cond <time>"
    },
    {
@@ -21065,7 +21075,7 @@
     ],
     "desc": "Allow use of TLSv1.3 early data (0RTT)",
     "guard": null,
-    "line": 801,
+    "line": 802,
     "opt": "    --tls-earlydata"
    },
    {
@@ -21074,7 +21084,7 @@
     ],
     "desc": "Maximum allowed TLS version",
     "guard": null,
-    "line": 804,
+    "line": 805,
     "opt": "    --tls-max <VERSION>"
    },
    {
@@ -21083,7 +21093,7 @@
     ],
     "desc": "TLS 1.3 cipher suites to use",
     "guard": null,
-    "line": 807,
+    "line": 808,
     "opt": "    --tls13-ciphers <list>"
    },
    {
@@ -21093,7 +21103,7 @@
     ],
     "desc": "TLS authentication type",
     "guard": null,
-    "line": 810,
+    "line": 811,
     "opt": "    --tlsauthtype <type>"
    },
    {
@@ -21103,7 +21113,7 @@
     ],
     "desc": "TLS password",
     "guard": null,
-    "line": 813,
+    "line": 814,
     "opt": "    --tlspassword <string>"
    },
    {
@@ -21113,7 +21123,7 @@
     ],
     "desc": "TLS username",
     "guard": null,
-    "line": 816,
+    "line": 817,
     "opt": "    --tlsuser <name>"
    },
    {
@@ -21122,7 +21132,7 @@
     ],
     "desc": "TLSv1.0 or greater",
     "guard": null,
-    "line": 819,
+    "line": 820,
     "opt": "-1, --tlsv1"
    },
    {
@@ -21131,7 +21141,7 @@
     ],
     "desc": "TLSv1.0 or greater",
     "guard": null,
-    "line": 822,
+    "line": 823,
     "opt": "    --tlsv1.0"
    },
    {
@@ -21140,7 +21150,7 @@
     ],
     "desc": "TLSv1.1 or greater",
     "guard": null,
-    "line": 825,
+    "line": 826,
     "opt": "    --tlsv1.1"
    },
    {
@@ -21149,7 +21159,7 @@
     ],
     "desc": "TLSv1.2 or greater",
     "guard": null,
-    "line": 828,
+    "line": 829,
     "opt": "    --tlsv1.2"
    },
    {
@@ -21158,7 +21168,7 @@
     ],
     "desc": "TLSv1.3 or greater",
     "guard": null,
-    "line": 831,
+    "line": 832,
     "opt": "    --tlsv1.3"
    },
    {
@@ -21167,7 +21177,7 @@
     ],
     "desc": "Request compressed transfer encoding",
     "guard": null,
-    "line": 834,
+    "line": 835,
     "opt": "    --tr-encoding"
    },
    {
@@ -21177,7 +21187,7 @@
     ],
     "desc": "Write a debug trace to FILE",
     "guard": null,
-    "line": 837,
+    "line": 838,
     "opt": "    --trace <file>"
    },
    {
@@ -21187,7 +21197,7 @@
     ],
     "desc": "Like --trace, but without hex output",
     "guard": null,
-    "line": 840,
+    "line": 841,
     "opt": "    --trace-ascii <file>"
    },
    {
@@ -21197,7 +21207,7 @@
     ],
     "desc": "Details to log in trace/verbose output",
     "guard": null,
-    "line": 843,
+    "line": 844,
     "opt": "    --trace-config <string>"
    },
    {
@@ -21207,7 +21217,7 @@
     ],
     "desc": "Transfer + connection ids in verbose output",
     "guard": null,
-    "line": 846,
+    "line": 847,
     "opt": "    --trace-ids"
    },
    {
@@ -21217,7 +21227,7 @@
     ],
     "desc": "Add time stamps to trace/verbose output",
     "guard": null,
-    "line": 849,
+    "line": 850,
     "opt": "    --trace-time"
    },
    {
@@ -21227,7 +21237,7 @@
     ],
     "desc": "Connect through this Unix domain socket",
     "guard": null,
-    "line": 852,
+    "line": 853,
     "opt": "    --unix-socket <path>"
    },
    {
@@ -21238,7 +21248,7 @@
     ],
     "desc": "Transfer local FILE to destination",
     "guard": null,
-    "line": 855,
+    "line": 856,
     "opt": "-T, --upload-file <file>"
    },
    {
@@ -21250,7 +21260,7 @@
     ],
     "desc": "IMAP upload behavior",
     "guard": null,
-    "line": 858,
+    "line": 859,
     "opt": "    --upload-flags <flags>"
    },
    {
@@ -21259,7 +21269,7 @@
     ],
     "desc": "URL(s) to work with",
     "guard": null,
-    "line": 861,
+    "line": 862,
     "opt": "    --url <url/file>"
    },
    {
@@ -21270,7 +21280,7 @@
     ],
     "desc": "Add a URL query part",
     "guard": null,
-    "line": 864,
+    "line": 865,
     "opt": "    --url-query <data>"
    },
    {
@@ -21282,7 +21292,7 @@
     ],
     "desc": "Use ASCII/text transfer",
     "guard": null,
-    "line": 867,
+    "line": 868,
     "opt": "-B, --use-ascii"
    },
    {
@@ -21292,7 +21302,7 @@
     ],
     "desc": "Server user and password",
     "guard": null,
-    "line": 870,
+    "line": 871,
     "opt": "-u, --user <user:password>"
    },
    {
@@ -21302,7 +21312,7 @@
     ],
     "desc": "Send User-Agent <name> to server",
     "guard": null,
-    "line": 873,
+    "line": 874,
     "opt": "-A, --user-agent <name>"
    },
    {
@@ -21311,7 +21321,7 @@
     ],
     "desc": "Set variable",
     "guard": null,
-    "line": 876,
+    "line": 877,
     "opt": "    --variable <[%]name=text/@file>"
    },
    {
@@ -21322,7 +21332,7 @@
     ],
     "desc": "Make the operation more talkative",
     "guard": null,
-    "line": 879,
+    "line": 880,
     "opt": "-v, --verbose"
    },
    {
@@ -21332,7 +21342,7 @@
     ],
     "desc": "Show version number and quit",
     "guard": null,
-    "line": 882,
+    "line": 883,
     "opt": "-V, --version"
    },
    {
@@ -21341,7 +21351,7 @@
     ],
     "desc": "Set VLAN priority",
     "guard": null,
-    "line": 885,
+    "line": 886,
     "opt": "    --vlan-priority <priority>"
    },
    {
@@ -21350,7 +21360,7 @@
     ],
     "desc": "Output FORMAT after completion",
     "guard": null,
-    "line": 888,
+    "line": 889,
     "opt": "-w, --write-out <format>"
    },
    {
@@ -21359,7 +21369,7 @@
     ],
     "desc": "Store metadata in extended file attributes",
     "guard": null,
-    "line": 891,
+    "line": 892,
     "opt": "    --xattr"
    }
   ],
@@ -21451,17 +21461,17 @@
     {
      "form": "%header{...}",
      "in_docs": true,
-     "line": 816
+     "line": 815
     },
     {
      "form": "%time{...}",
      "in_docs": true,
-     "line": 820
+     "line": 819
     },
     {
      "form": "%output{...}",
      "in_docs": true,
-     "line": 823
+     "line": 822
     }
    ],
    "time_format_specifiers": [
@@ -21515,7 +21525,7 @@
      "id": "VAR_CERT",
      "in_docs": true,
      "json_member": true,
-     "line": 428,
+     "line": 429,
      "name": "certs",
      "reads_source": "certinfo(per); if(per->certinfo) { int i; bool error = FALSE; for(i = 0; (i < per->certinfo->num_of_certs) && !error; i++) { struct curl_slist *slist; for(slist = per->certinfo->certinfo[i]; slist; slist = slist->next) { size_t len; if(curl_strnequal(slist->data, \"cert:\", 5)) { if(curlx_dyn_add(&buf, &slist->data[5])) { error = TRUE;",
      "type": "string",
@@ -21529,7 +21539,7 @@
      "id": "VAR_CONN_ID",
      "in_docs": true,
      "json_member": true,
-     "line": 429,
+     "line": 430,
      "name": "conn_id",
      "reads_source": null,
      "type": "curl_off_t",
@@ -21543,7 +21553,7 @@
      "id": "VAR_CONTENT_TYPE",
      "in_docs": true,
      "json_member": true,
-     "line": 430,
+     "line": 431,
      "name": "content_type",
      "reads_source": null,
      "type": "string",
@@ -21557,7 +21567,7 @@
      "id": "VAR_ERRORMSG",
      "in_docs": true,
      "json_member": true,
-     "line": 431,
+     "line": 432,
      "name": "errormsg",
      "reads_source": "if(per_result) { strinfo = per->errorbuffer[0] ? per->errorbuffer : curl_easy_strerror(per_result); valid = TRUE; }",
      "type": "string",
@@ -21571,7 +21581,7 @@
      "id": "VAR_EXITCODE",
      "in_docs": true,
      "json_member": true,
-     "line": 432,
+     "line": 433,
      "name": "exitcode",
      "reads_source": "longinfo = (long)per_result; valid = TRUE;",
      "type": "long",
@@ -21585,7 +21595,7 @@
      "id": "VAR_EFFECTIVE_FILENAME",
      "in_docs": true,
      "json_member": true,
-     "line": 433,
+     "line": 434,
      "name": "filename_effective",
      "reads_source": "if(per->outs.filename) { strinfo = per->outs.filename; valid = TRUE; }",
      "type": "string",
@@ -21599,7 +21609,7 @@
      "id": "VAR_FTP_ENTRY_PATH",
      "in_docs": true,
      "json_member": true,
-     "line": 434,
+     "line": 435,
      "name": "ftp_entry_path",
      "reads_source": null,
      "type": "string",
@@ -21613,7 +21623,7 @@
      "id": "VAR_HEADER_JSON",
      "in_docs": true,
      "json_member": false,
-     "line": 436,
+     "line": 437,
      "name": "header_json",
      "reads_source": "headerJSON(stream, per);",
      "type": "special",
@@ -21627,7 +21637,7 @@
      "id": "VAR_HTTP_CODE",
      "in_docs": true,
      "json_member": true,
-     "line": 437,
+     "line": 438,
      "name": "http_code",
      "reads_source": null,
      "type": "long",
@@ -21641,7 +21651,7 @@
      "id": "VAR_HTTP_CODE_PROXY",
      "in_docs": true,
      "json_member": true,
-     "line": 438,
+     "line": 439,
      "name": "http_connect",
      "reads_source": null,
      "type": "long",
@@ -21655,7 +21665,7 @@
      "id": "VAR_HTTP_VERSION",
      "in_docs": true,
      "json_member": true,
-     "line": 440,
+     "line": 441,
      "name": "http_version",
      "reads_source": null,
      "type": "string",
@@ -21669,7 +21679,7 @@
      "id": "VAR_JSON",
      "in_docs": true,
      "json_member": false,
-     "line": 441,
+     "line": 442,
      "name": "json",
      "reads_source": "ourWriteOutJSON(stream, variables, CURL_ARRAYSIZE(variables), per, per_result);",
      "type": "special",
@@ -21683,7 +21693,7 @@
      "id": "VAR_LOCAL_IP",
      "in_docs": true,
      "json_member": true,
-     "line": 442,
+     "line": 443,
      "name": "local_ip",
      "reads_source": null,
      "type": "string",
@@ -21697,7 +21707,7 @@
      "id": "VAR_LOCAL_PORT",
      "in_docs": true,
      "json_member": true,
-     "line": 443,
+     "line": 444,
      "name": "local_port",
      "reads_source": null,
      "type": "long",
@@ -21711,7 +21721,7 @@
      "id": "VAR_EFFECTIVE_METHOD",
      "in_docs": true,
      "json_member": true,
-     "line": 444,
+     "line": 445,
      "name": "method",
      "reads_source": null,
      "type": "string",
@@ -21725,7 +21735,7 @@
      "id": "VAR_NUM_CERTS",
      "in_docs": true,
      "json_member": true,
-     "line": 445,
+     "line": 446,
      "name": "num_certs",
      "reads_source": "certinfo(per); longinfo = per->certinfo ? per->certinfo->num_of_certs : 0; valid = TRUE;",
      "type": "long",
@@ -21739,7 +21749,7 @@
      "id": "VAR_NUM_CONNECTS",
      "in_docs": true,
      "json_member": true,
-     "line": 446,
+     "line": 447,
      "name": "num_connects",
      "reads_source": null,
      "type": "long",
@@ -21753,7 +21763,7 @@
      "id": "VAR_NUM_HEADERS",
      "in_docs": true,
      "json_member": true,
-     "line": 447,
+     "line": 448,
      "name": "num_headers",
      "reads_source": "longinfo = per->num_headers; valid = TRUE;",
      "type": "long",
@@ -21767,7 +21777,7 @@
      "id": "VAR_REDIRECT_COUNT",
      "in_docs": true,
      "json_member": true,
-     "line": 448,
+     "line": 449,
      "name": "num_redirects",
      "reads_source": null,
      "type": "long",
@@ -21781,7 +21791,7 @@
      "id": "VAR_NUM_RETRY",
      "in_docs": true,
      "json_member": true,
-     "line": 449,
+     "line": 450,
      "name": "num_retries",
      "reads_source": "longinfo = per->num_retries; valid = TRUE;",
      "type": "long",
@@ -21795,7 +21805,7 @@
      "id": "VAR_ONERROR",
      "in_docs": true,
      "json_member": false,
-     "line": 450,
+     "line": 451,
      "name": "onerror",
      "reads_source": "if(per_result == CURLE_OK) /* this is not error so skip the rest */ done = TRUE;",
      "type": "special",
@@ -21809,7 +21819,7 @@
      "id": "VAR_PROXY_SSL_VERIFY_RESULT",
      "in_docs": true,
      "json_member": true,
-     "line": 451,
+     "line": 452,
      "name": "proxy_ssl_verify_result",
      "reads_source": null,
      "type": "long",
@@ -21823,7 +21833,7 @@
      "id": "VAR_PROXY_USED",
      "in_docs": true,
      "json_member": true,
-     "line": 453,
+     "line": 454,
      "name": "proxy_used",
      "reads_source": null,
      "type": "long",
@@ -21837,7 +21847,7 @@
      "id": "VAR_REDIRECT_URL",
      "in_docs": true,
      "json_member": true,
-     "line": 454,
+     "line": 455,
      "name": "redirect_url",
      "reads_source": null,
      "type": "string",
@@ -21851,7 +21861,7 @@
      "id": "VAR_REFERER",
      "in_docs": true,
      "json_member": true,
-     "line": 455,
+     "line": 456,
      "name": "referer",
      "reads_source": null,
      "type": "string",
@@ -21865,7 +21875,7 @@
      "id": "VAR_PRIMARY_IP",
      "in_docs": true,
      "json_member": true,
-     "line": 456,
+     "line": 457,
      "name": "remote_ip",
      "reads_source": null,
      "type": "string",
@@ -21879,7 +21889,7 @@
      "id": "VAR_PRIMARY_PORT",
      "in_docs": true,
      "json_member": true,
-     "line": 457,
+     "line": 458,
      "name": "remote_port",
      "reads_source": null,
      "type": "long",
@@ -21893,7 +21903,7 @@
      "id": "VAR_HTTP_CODE",
      "in_docs": true,
      "json_member": true,
-     "line": 458,
+     "line": 459,
      "name": "response_code",
      "reads_source": null,
      "type": "long",
@@ -21907,7 +21917,7 @@
      "id": "VAR_SCHEME",
      "in_docs": true,
      "json_member": true,
-     "line": 459,
+     "line": 460,
      "name": "scheme",
      "reads_source": null,
      "type": "string",
@@ -21921,7 +21931,7 @@
      "id": "VAR_SIZE_DELIVERED",
      "in_docs": true,
      "json_member": true,
-     "line": 460,
+     "line": 461,
      "name": "size_delivered",
      "reads_source": null,
      "type": "curl_off_t",
@@ -21935,7 +21945,7 @@
      "id": "VAR_SIZE_DOWNLOAD",
      "in_docs": true,
      "json_member": true,
-     "line": 462,
+     "line": 463,
      "name": "size_download",
      "reads_source": null,
      "type": "curl_off_t",
@@ -21949,7 +21959,7 @@
      "id": "VAR_HEADER_SIZE",
      "in_docs": true,
      "json_member": true,
-     "line": 464,
+     "line": 465,
      "name": "size_header",
      "reads_source": null,
      "type": "long",
@@ -21963,7 +21973,7 @@
      "id": "VAR_REQUEST_SIZE",
      "in_docs": true,
      "json_member": true,
-     "line": 465,
+     "line": 466,
      "name": "size_request",
      "reads_source": null,
      "type": "long",
@@ -21977,7 +21987,7 @@
      "id": "VAR_SIZE_UPLOAD",
      "in_docs": true,
      "json_member": true,
-     "line": 466,
+     "line": 467,
      "name": "size_upload",
      "reads_source": null,
      "type": "curl_off_t",
@@ -21991,7 +22001,7 @@
      "id": "VAR_SPEED_DOWNLOAD",
      "in_docs": true,
      "json_member": true,
-     "line": 467,
+     "line": 468,
      "name": "speed_download",
      "reads_source": null,
      "type": "curl_off_t",
@@ -22005,7 +22015,7 @@
      "id": "VAR_SPEED_UPLOAD",
      "in_docs": true,
      "json_member": true,
-     "line": 469,
+     "line": 470,
      "name": "speed_upload",
      "reads_source": null,
      "type": "curl_off_t",
@@ -22019,7 +22029,7 @@
      "id": "VAR_SSL_VERIFY_RESULT",
      "in_docs": true,
      "json_member": true,
-     "line": 470,
+     "line": 471,
      "name": "ssl_verify_result",
      "reads_source": null,
      "type": "long",
@@ -22033,7 +22043,7 @@
      "id": "VAR_STDERR",
      "in_docs": true,
      "json_member": false,
-     "line": 472,
+     "line": 473,
      "name": "stderr",
      "reads_source": "if(fclose_stream) curlx_fclose(stream); fclose_stream = FALSE; stream = tool_stderr;",
      "type": "special",
@@ -22047,7 +22057,7 @@
      "id": "VAR_STDOUT",
      "in_docs": true,
      "json_member": false,
-     "line": 473,
+     "line": 474,
      "name": "stdout",
      "reads_source": "if(fclose_stream) curlx_fclose(stream); fclose_stream = FALSE; stream = stdout;",
      "type": "special",
@@ -22061,7 +22071,7 @@
      "id": "VAR_APPCONNECT_TIME",
      "in_docs": true,
      "json_member": true,
-     "line": 474,
+     "line": 475,
      "name": "time_appconnect",
      "reads_source": null,
      "type": "time-us",
@@ -22075,7 +22085,7 @@
      "id": "VAR_CONNECT_TIME",
      "in_docs": true,
      "json_member": true,
-     "line": 476,
+     "line": 477,
      "name": "time_connect",
      "reads_source": null,
      "type": "time-us",
@@ -22089,7 +22099,7 @@
      "id": "VAR_NAMELOOKUP_TIME",
      "in_docs": true,
      "json_member": true,
-     "line": 477,
+     "line": 478,
      "name": "time_namelookup",
      "reads_source": null,
      "type": "time-us",
@@ -22103,7 +22113,7 @@
      "id": "VAR_POSTTRANSFER_TIME",
      "in_docs": true,
      "json_member": true,
-     "line": 479,
+     "line": 480,
      "name": "time_posttransfer",
      "reads_source": null,
      "type": "time-us",
@@ -22117,7 +22127,7 @@
      "id": "VAR_PRETRANSFER_TIME",
      "in_docs": true,
      "json_member": true,
-     "line": 481,
+     "line": 482,
      "name": "time_pretransfer",
      "reads_source": null,
      "type": "time-us",
@@ -22131,7 +22141,7 @@
      "id": "VAR_QUEUE_TIME",
      "in_docs": true,
      "json_member": true,
-     "line": 483,
+     "line": 484,
      "name": "time_queue",
      "reads_source": null,
      "type": "time-us",
@@ -22145,7 +22155,7 @@
      "id": "VAR_REDIRECT_TIME",
      "in_docs": true,
      "json_member": true,
-     "line": 484,
+     "line": 485,
      "name": "time_redirect",
      "reads_source": null,
      "type": "time-us",
@@ -22159,7 +22169,7 @@
      "id": "VAR_STARTTRANSFER_TIME",
      "in_docs": true,
      "json_member": true,
-     "line": 485,
+     "line": 486,
      "name": "time_starttransfer",
      "reads_source": null,
      "type": "time-us",
@@ -22173,7 +22183,7 @@
      "id": "VAR_TOTAL_TIME",
      "in_docs": true,
      "json_member": true,
-     "line": 487,
+     "line": 488,
      "name": "time_total",
      "reads_source": null,
      "type": "time-us",
@@ -22187,7 +22197,7 @@
      "id": "VAR_TLS_EARLYDATA_SENT",
      "in_docs": true,
      "json_member": true,
-     "line": 488,
+     "line": 489,
      "name": "tls_earlydata",
      "reads_source": null,
      "type": "curl_off_t",
@@ -22201,7 +22211,7 @@
      "id": "VAR_INPUT_URL",
      "in_docs": true,
      "json_member": true,
-     "line": 490,
+     "line": 491,
      "name": "url",
      "reads_source": "if(per->url) { strinfo = per->url; valid = TRUE; }",
      "type": "string",
@@ -22215,7 +22225,7 @@
      "id": "VAR_INPUT_URLFRAGMENT",
      "in_docs": true,
      "json_member": true,
-     "line": 491,
+     "line": 492,
      "name": "url.fragment",
      "reads_source": "cpart = CURLUPART_FRAGMENT; ;; if(per->url && !urlpart(per, wovar->id, &strinfo)) { freestr = strinfo; valid = TRUE; }",
      "type": "string",
@@ -22229,7 +22239,7 @@
      "id": "VAR_INPUT_URLHOST",
      "in_docs": true,
      "json_member": true,
-     "line": 492,
+     "line": 493,
      "name": "url.host",
      "reads_source": "cpart = CURLUPART_HOST; ;; if(per->url && !urlpart(per, wovar->id, &strinfo)) { freestr = strinfo; valid = TRUE; }",
      "type": "string",
@@ -22243,7 +22253,7 @@
      "id": "VAR_INPUT_URLOPTIONS",
      "in_docs": true,
      "json_member": true,
-     "line": 493,
+     "line": 494,
      "name": "url.options",
      "reads_source": "cpart = CURLUPART_OPTIONS; ;; if(per->url && !urlpart(per, wovar->id, &strinfo)) { freestr = strinfo; valid = TRUE; }",
      "type": "string",
@@ -22257,7 +22267,7 @@
      "id": "VAR_INPUT_URLPASSWORD",
      "in_docs": true,
      "json_member": true,
-     "line": 494,
+     "line": 495,
      "name": "url.password",
      "reads_source": "cpart = CURLUPART_PASSWORD; ;; if(per->url && !urlpart(per, wovar->id, &strinfo)) { freestr = strinfo; valid = TRUE; }",
      "type": "string",
@@ -22271,7 +22281,7 @@
      "id": "VAR_INPUT_URLPATH",
      "in_docs": true,
      "json_member": true,
-     "line": 495,
+     "line": 496,
      "name": "url.path",
      "reads_source": "cpart = CURLUPART_PATH; ;; if(per->url && !urlpart(per, wovar->id, &strinfo)) { freestr = strinfo; valid = TRUE; }",
      "type": "string",
@@ -22285,7 +22295,7 @@
      "id": "VAR_INPUT_URLPORT",
      "in_docs": true,
      "json_member": true,
-     "line": 496,
+     "line": 497,
      "name": "url.port",
      "reads_source": "cpart = CURLUPART_PORT; ;; if(per->url && !urlpart(per, wovar->id, &strinfo)) { freestr = strinfo; valid = TRUE; }",
      "type": "string",
@@ -22299,7 +22309,7 @@
      "id": "VAR_INPUT_URLQUERY",
      "in_docs": true,
      "json_member": true,
-     "line": 497,
+     "line": 498,
      "name": "url.query",
      "reads_source": "cpart = CURLUPART_QUERY; ;; if(per->url && !urlpart(per, wovar->id, &strinfo)) { freestr = strinfo; valid = TRUE; }",
      "type": "string",
@@ -22313,7 +22323,7 @@
      "id": "VAR_INPUT_URLSCHEME",
      "in_docs": true,
      "json_member": true,
-     "line": 498,
+     "line": 499,
      "name": "url.scheme",
      "reads_source": "cpart = CURLUPART_SCHEME; ;; if(per->url && !urlpart(per, wovar->id, &strinfo)) { freestr = strinfo; valid = TRUE; }",
      "type": "string",
@@ -22327,7 +22337,7 @@
      "id": "VAR_INPUT_URLUSER",
      "in_docs": true,
      "json_member": true,
-     "line": 499,
+     "line": 500,
      "name": "url.user",
      "reads_source": "cpart = CURLUPART_USER; ;; if(per->url && !urlpart(per, wovar->id, &strinfo)) { freestr = strinfo; valid = TRUE; }",
      "type": "string",
@@ -22341,7 +22351,7 @@
      "id": "VAR_INPUT_URLZONEID",
      "in_docs": true,
      "json_member": true,
-     "line": 500,
+     "line": 501,
      "name": "url.zoneid",
      "reads_source": "cpart = CURLUPART_ZONEID; ;; if(per->url && !urlpart(per, wovar->id, &strinfo)) { freestr = strinfo; valid = TRUE; }",
      "type": "string",
@@ -22355,7 +22365,7 @@
      "id": "VAR_EFFECTIVE_URL",
      "in_docs": true,
      "json_member": true,
-     "line": 501,
+     "line": 502,
      "name": "url_effective",
      "reads_source": null,
      "type": "string",
@@ -22369,7 +22379,7 @@
      "id": "VAR_INPUT_URLEFRAGMENT",
      "in_docs": true,
      "json_member": true,
-     "line": 502,
+     "line": 503,
      "name": "urle.fragment",
      "reads_source": "cpart = CURLUPART_FRAGMENT; ;; if(per->url && !urlpart(per, wovar->id, &strinfo)) { freestr = strinfo; valid = TRUE; }",
      "type": "string",
@@ -22383,7 +22393,7 @@
      "id": "VAR_INPUT_URLEHOST",
      "in_docs": true,
      "json_member": true,
-     "line": 503,
+     "line": 504,
      "name": "urle.host",
      "reads_source": "cpart = CURLUPART_HOST; ;; if(per->url && !urlpart(per, wovar->id, &strinfo)) { freestr = strinfo; valid = TRUE; }",
      "type": "string",
@@ -22397,7 +22407,7 @@
      "id": "VAR_INPUT_URLEOPTIONS",
      "in_docs": true,
      "json_member": true,
-     "line": 504,
+     "line": 505,
      "name": "urle.options",
      "reads_source": "cpart = CURLUPART_OPTIONS; ;; if(per->url && !urlpart(per, wovar->id, &strinfo)) { freestr = strinfo; valid = TRUE; }",
      "type": "string",
@@ -22411,7 +22421,7 @@
      "id": "VAR_INPUT_URLEPASSWORD",
      "in_docs": true,
      "json_member": true,
-     "line": 505,
+     "line": 506,
      "name": "urle.password",
      "reads_source": "cpart = CURLUPART_PASSWORD; ;; if(per->url && !urlpart(per, wovar->id, &strinfo)) { freestr = strinfo; valid = TRUE; }",
      "type": "string",
@@ -22425,7 +22435,7 @@
      "id": "VAR_INPUT_URLEPATH",
      "in_docs": true,
      "json_member": true,
-     "line": 506,
+     "line": 507,
      "name": "urle.path",
      "reads_source": "cpart = CURLUPART_PATH; ;; if(per->url && !urlpart(per, wovar->id, &strinfo)) { freestr = strinfo; valid = TRUE; }",
      "type": "string",
@@ -22439,7 +22449,7 @@
      "id": "VAR_INPUT_URLEPORT",
      "in_docs": true,
      "json_member": true,
-     "line": 507,
+     "line": 508,
      "name": "urle.port",
      "reads_source": "cpart = CURLUPART_PORT; ;; if(per->url && !urlpart(per, wovar->id, &strinfo)) { freestr = strinfo; valid = TRUE; }",
      "type": "string",
@@ -22453,7 +22463,7 @@
      "id": "VAR_INPUT_URLEQUERY",
      "in_docs": true,
      "json_member": true,
-     "line": 508,
+     "line": 509,
      "name": "urle.query",
      "reads_source": "cpart = CURLUPART_QUERY; ;; if(per->url && !urlpart(per, wovar->id, &strinfo)) { freestr = strinfo; valid = TRUE; }",
      "type": "string",
@@ -22467,7 +22477,7 @@
      "id": "VAR_INPUT_URLESCHEME",
      "in_docs": true,
      "json_member": true,
-     "line": 509,
+     "line": 510,
      "name": "urle.scheme",
      "reads_source": "cpart = CURLUPART_SCHEME; ;; if(per->url && !urlpart(per, wovar->id, &strinfo)) { freestr = strinfo; valid = TRUE; }",
      "type": "string",
@@ -22481,7 +22491,7 @@
      "id": "VAR_INPUT_URLEUSER",
      "in_docs": true,
      "json_member": true,
-     "line": 510,
+     "line": 511,
      "name": "urle.user",
      "reads_source": "cpart = CURLUPART_USER; ;; if(per->url && !urlpart(per, wovar->id, &strinfo)) { freestr = strinfo; valid = TRUE; }",
      "type": "string",
@@ -22495,7 +22505,7 @@
      "id": "VAR_INPUT_URLEZONEID",
      "in_docs": true,
      "json_member": true,
-     "line": 511,
+     "line": 512,
      "name": "urle.zoneid",
      "reads_source": "cpart = CURLUPART_ZONEID; ;; if(per->url && !urlpart(per, wovar->id, &strinfo)) { freestr = strinfo; valid = TRUE; }",
      "type": "string",
@@ -22509,7 +22519,7 @@
      "id": "VAR_URLNUM",
      "in_docs": true,
      "json_member": true,
-     "line": 512,
+     "line": 513,
      "name": "urlnum",
      "reads_source": "if(per->urlnum <= INT_MAX) { offinfo = per->urlnum; valid = TRUE; }",
      "type": "curl_off_t",
@@ -22523,7 +22533,7 @@
      "id": "VAR_EASY_ID",
      "in_docs": true,
      "json_member": true,
-     "line": 513,
+     "line": 514,
      "name": "xfer_id",
      "reads_source": null,
      "type": "curl_off_t",

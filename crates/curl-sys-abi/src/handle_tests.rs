@@ -11679,6 +11679,126 @@ fn an_rtsp_session_id_is_set_and_read_from_a_callback() {
     std::fs::remove_file(path).unwrap();
 }
 
+/// What the multi's callbacks did with a transfer's RTSP session id.
+struct RtspInCallbacks {
+    easy: *mut CURL,
+    /// From the timer callback (an event frame, which lets in only calls
+    /// that read the handle): set, read, as read.
+    timer: Option<(CURLcode, CURLcode, Option<std::ffi::CString>)>,
+    /// From the notify callback (a notify frame), as the transfer ends.
+    notify: Option<(CURLcode, CURLcode, Option<std::ffi::CString>)>,
+}
+
+/// Set `id` as the easy's RTSP session id and read it back.
+///
+/// # Safety
+///
+/// `c` is a live handle; the call is made from one of its multi's
+/// callbacks.
+unsafe fn set_and_read_rtsp(
+    c: *mut CURL,
+    id: &CStr,
+) -> (CURLcode, CURLcode, Option<std::ffi::CString>) {
+    // SAFETY: as the caller guarantees, and a C string the handle copies.
+    let set = unsafe { curl_easy_setopt(c, ffi::CURLOPT_RTSP_SESSION_ID, id.as_ptr()) };
+    let mut p: *const c_char = ptr::null();
+    // SAFETY: as above, and a pointer for the info.
+    let got = unsafe { curl_easy_getinfo(c, ffi::CURLINFO_RTSP_SESSION_ID, &raw mut p) };
+    // SAFETY: a C string the handle keeps until the next call, or NULL.
+    let read = (!p.is_null()).then(|| unsafe { CStr::from_ptr(p) }.to_owned());
+    (set, got, read)
+}
+
+unsafe extern "C" fn rtsp_timer(_: *mut CURLM, _: c_long, data: *mut c_void) -> c_int {
+    // SAFETY: the `RtspInCallbacks` below, live through the multi.
+    let r = unsafe { &mut *data.cast::<RtspInCallbacks>() };
+    if r.timer.is_none() {
+        // SAFETY: the transfer's live handle, from its multi's callback.
+        r.timer = Some(unsafe { set_and_read_rtsp(r.easy, c"from-timer") });
+    }
+    0
+}
+
+unsafe extern "C" fn rtsp_notify(_: *mut CURLM, kind: c_uint, easy: *mut CURL, data: *mut c_void) {
+    // SAFETY: as in `rtsp_timer`.
+    let r = unsafe { &mut *data.cast::<RtspInCallbacks>() };
+    if kind == ffi::CURLMNOTIFY_EASY_DONE as c_uint && easy == r.easy {
+        // SAFETY: as in `rtsp_timer`.
+        r.notify = Some(unsafe { set_and_read_rtsp(easy, c"from-notify") });
+    }
+}
+
+/// A transfer's RTSP session id is read from the multi's timer callback,
+/// which refuses setting it as it refuses every option (C's
+/// `Curl_eapi_enter`), and set and read from its notify callback, each
+/// through the frame the callback runs in.
+#[test]
+fn an_rtsp_session_id_is_set_and_read_from_the_multi_s_callbacks() {
+    let (path, url) = file("rtsp-session-in-multi-callbacks", b"x");
+    let m = curl_multi_init();
+    let c = curl_easy_init();
+    let mut r = RtspInCallbacks {
+        easy: c,
+        timer: None,
+        notify: None,
+    };
+    pointer(c, ffi::CURLOPT_URL, url.as_ptr().cast_mut());
+    function(c, ffi::CURLOPT_WRITEFUNCTION, sink as WriteFn as *const ());
+    // SAFETY: a live handle, and a C string it copies.
+    let before = unsafe { curl_easy_setopt(c, ffi::CURLOPT_RTSP_SESSION_ID, c"before".as_ptr()) };
+    assert_eq!(before, CURLE_OK);
+    // SAFETY: live handles throughout, until their cleanups, and data
+    // that outlives them.
+    unsafe {
+        let t = rtsp_timer as TimerFn as *mut c_void;
+        let n = rtsp_notify as NotifyFn as *mut c_void;
+        let data = (&raw mut r).cast::<c_void>();
+        assert_eq!(
+            curl_multi_setopt(m, ffi::CURLMOPT_TIMERFUNCTION, t),
+            CURLM_OK
+        );
+        assert_eq!(
+            curl_multi_setopt(m, ffi::CURLMOPT_TIMERDATA, data),
+            CURLM_OK
+        );
+        assert_eq!(
+            curl_multi_setopt(m, ffi::CURLMOPT_NOTIFYFUNCTION, n),
+            CURLM_OK
+        );
+        assert_eq!(
+            curl_multi_setopt(m, ffi::CURLMOPT_NOTIFYDATA, data),
+            CURLM_OK
+        );
+        let done = ffi::CURLMNOTIFY_EASY_DONE as c_uint;
+        assert_eq!(curl_multi_notify_enable(m, done), CURLM_OK);
+        assert_eq!(curl_multi_add_handle(m, c), CURLM_OK);
+        let mut still = 1;
+        for _ in 0..50 {
+            assert_eq!(curl_multi_perform(m, &raw mut still), CURLM_OK);
+            if still == 0 {
+                break;
+            }
+        }
+        assert_eq!(still, 0, "the transfer ended");
+        let from = |id: &CStr| Some((CURLE_OK, CURLE_OK, Some(id.to_owned())));
+        let refused = ffi::CURLE_RECURSIVE_API_CALL;
+        assert_eq!(
+            r.timer,
+            Some((refused, CURLE_OK, Some(c"before".to_owned())))
+        );
+        assert_eq!(r.notify, from(c"from-notify"));
+        // What the notify callback set is the handle's after.
+        let mut p: *const c_char = ptr::null();
+        let got = curl_easy_getinfo(c, ffi::CURLINFO_RTSP_SESSION_ID, &raw mut p);
+        assert_eq!(got, CURLE_OK);
+        assert_eq!(CStr::from_ptr(p), c"from-notify");
+        assert_eq!(curl_multi_remove_handle(m, c), CURLM_OK);
+        curl_multi_cleanup(m);
+        curl_easy_cleanup(c);
+    }
+    std::fs::remove_file(path).unwrap();
+}
+
 /// A debug function that, as it is told a record is destroyed, adds the
 /// handle to a multi of its own, and keeps what it was answered.
 #[cfg(feature = "c-ares")]

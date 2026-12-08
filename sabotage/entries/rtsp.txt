@@ -188,3 +188,27 @@ witness: curl-core proto::http::tests::rtsp::a_session_named_is_kept_and_checked
 --- new
         let _ = id;
         true
+
+=== a session id set from the notify callback is lost
+file: crates/curl-core/src/multi/cx.rs
+witness: curl-sys-abi handle_tests::an_rtsp_session_id_is_set_and_read_from_the_multi_s_callbacks
+features: debug-hooks
+--- old
+        self.multi
+            .slots
+            .app_easy_mut(id)
+            .map(|e| e.set_rtsp_session(session))
+--- new
+        self.multi.slots.app_easy_mut(id).map(|_| {
+            let _ = session;
+            Ok(())
+        })
+
+=== the timer callback reads no session id where the transfer has one
+file: crates/curl-core/src/multi/cx.rs
+witness: curl-sys-abi handle_tests::an_rtsp_session_id_is_set_and_read_from_the_multi_s_callbacks
+features: debug-hooks
+--- old
+        self.slots.app(id).map(|s| s.easy.rtsp_session())
+--- new
+        self.slots.app(id).map(|_| None)

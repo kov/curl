@@ -17,7 +17,9 @@ use curl_core::http3::{
 };
 use curl_core::options::{CaSetting, ColdGroup as _, FileMode, TlsOptions};
 use curl_core::time::SystemClock;
-use curl_core::tls::{CaDefaults, Notes, TlsBackend, TlsCx, TlsIdentity, TlsPeer, TlsPeerKind};
+use curl_core::tls::{
+    CaDefaults, Notes, QuicSession, TlsBackend, TlsCx, TlsIdentity, TlsPeer, TlsPeerKind,
+};
 use curl_quiche::QUICHE;
 use openssl::asn1::Asn1Time;
 use openssl::bn::BigNum;
@@ -346,7 +348,7 @@ pub fn with_client_qlog<R>(
                 QlogDir::new(dir, FileMode::default()).unwrap()
             }),
         };
-        let mut conn = QUICHE.client(&setup, tls).unwrap();
+        let mut conn = QUICHE.client(&setup, QuicSession::new(tls)).unwrap();
         let over = Over {
             sock: &sock,
             clock: &clock,

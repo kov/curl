@@ -1271,6 +1271,20 @@ so: weaknesses kept because C has them.
   `a_key_the_file_cannot_be_given_is_fine_with_a_warning`
   (`crates/curl-core/src/proto/ssh/tests.rs`).
 
+## Frees C leaves pointing at freed memory
+
+- **An HTTP/3 connection over ngtcp2 is freed before its TLS session.** C frees the session
+  first (`Curl_cf_ngtcp2_ctx_cleanup`, "as ngtcp2 objects might be registered there"), so as
+  `ngtcp2_conn_del` runs, the connection's native handle names a freed session (GnuTLS's,
+  wolfSSL's and BoringSSL's and LibreSSL's session object itself; OpenSSL's crypto state,
+  which outlives it). ngtcp2 1.26 reads no handle as it frees a connection, so nothing in C
+  goes wrong today. Here the session is first cleared of what leads back to the connection
+  (`SSL_set_app_data(ssl, NULL)` or the library's equivalent, as `ngtcp2_crypto_ossl.h` asks of
+  a session freed after its connection), then the connection is freed, then the session, then
+  OpenSSL's crypto state: at no point does a library hold a pointer to something freed. Nothing
+  is sent or traced differently. Pinned by
+  `a_session_is_freed_after_its_connection_and_leads_to_none` (`crates/curl-ngtcp2/src/lib.rs`).
+
 ## Residuals shared with C
 
 Weaknesses the rewrite has because C has them, kept to do what C does. Closing one would be a

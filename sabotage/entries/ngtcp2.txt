@@ -47,3 +47,22 @@ witness: curl-ngtcp2 tests::a_qlog_record_is_written_whole
     out.write_all(bytes).is_ok()
 --- new
     out.write(bytes).is_ok()
+
+=== a session freed after its connection still leads to it
+file: crates/curl-ngtcp2/src/lib.rs
+witness: curl-ngtcp2 tests::a_session_is_freed_after_its_connection_and_leads_to_none
+--- old
+        unsafe { detach(self.ssl) };
+--- new
+        let _ = self.ssl;
+
+=== a connection outlives the session its native handle names
+file: crates/curl-ngtcp2/src/lib.rs
+witness: curl-ngtcp2 tests::a_session_is_freed_after_its_connection_and_leads_to_none
+--- old
+        unsafe { sys::ngtcp2_conn_del(conn) };
+        state.h3 = ptr::null_mut();
+        state.conn = ptr::null_mut();
+--- new
+        let _ = conn;
+        state.h3 = ptr::null_mut();

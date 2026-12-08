@@ -28,7 +28,6 @@ mod sys;
 use core::ffi::{CStr, c_int, c_void};
 use core::ptr::{self, NonNull};
 use std::fmt;
-use std::mem::ManuallyDrop;
 use std::net::SocketAddr;
 use std::num::NonZeroUsize;
 use std::sync::OnceLock;
@@ -728,18 +727,40 @@ unsafe fn answered(inner: *mut Inner, rv: c_int, ends: Ends) -> c_int {
 }
 
 /// A client connection (`ngtcp2_conn` and `nghttp3_conn`).
+///
+/// Freed in the order the fields are declared, after the connections
+/// themselves (`Drop`): the session, then OpenSSL's crypto's state, then
+/// the state the callbacks reach. Each goes after everything that points
+/// at it, so no library holds a pointer to something freed.
 pub struct Connection {
-    inner: UserData,
+    /// The session ngtcp2's crypto drives, freed after the connection
+    /// whose native handle it is, once it no longer leads back to it.
+    tls: Box<dyn QuicTls>,
     /// OpenSSL's crypto's state for the session; LibreSSL's keeps it in
     /// the session itself.
     #[cfg(crypto = "ossl")]
-    ossl_ctx: *mut sys::ngtcp2_crypto_ossl_ctx,
-    /// The session ngtcp2's crypto drives, freed first as C frees it.
-    tls: ManuallyDrop<Box<dyn QuicTls>>,
+    ossl_ctx: OsslCtx,
+    inner: UserData,
     /// Its library's own object, of the library the crypto is built for,
     /// as checked once at connect (`of_crypto`): read from here on, never
     /// asked of the session again.
     ssl: *mut c_void,
+}
+
+/// OpenSSL's crypto's state for a session (`ngtcp2_crypto_ossl_ctx`),
+/// none until it is made: freed after the session, whose records may
+/// point into its buffers until the session is freed.
+#[cfg(crypto = "ossl")]
+struct OsslCtx(*mut sys::ngtcp2_crypto_ossl_ctx);
+
+#[cfg(crypto = "ossl")]
+impl Drop for OsslCtx {
+    fn drop(&mut self) {
+        // SAFETY: made by `ngtcp2_crypto_ossl_ctx_new`, or null, which it
+        // takes; freed once, after the connection and the session that
+        // used it.
+        unsafe { sys::ngtcp2_crypto_ossl_ctx_del(self.0) };
+    }
 }
 
 // SAFETY: the connection is used by one thread at a time, through
@@ -760,25 +781,45 @@ impl Drop for Connection {
         // writes of it is not written.
         // SAFETY: the state, between calls.
         drop(unsafe { (*inner).qlog.take() });
-        // SAFETY: dropped once, here, as C frees the session next; nothing
-        // calls it after.
-        unsafe { ManuallyDrop::drop(&mut self.tls) };
+        // The session leads to the connection no more, so what freeing it
+        // calls back finds none (`ngtcp2_crypto_ossl.h` asks it of a
+        // session freed after its connection; the other cryptos' calls
+        // back are the handshake's, which freeing makes none of). C frees
+        // the session first, leaving the connection's native handle
+        // pointing at freed memory while it is freed.
+        // SAFETY: the session's object, alive until `tls` goes after this.
+        unsafe { detach(self.ssl) };
         // SAFETY: the state, alive until `inner` goes after this; freeing
         // the connection is always allowed.
-        let state = unsafe { &*inner };
+        let state = unsafe { &mut *inner };
         let (h3, conn) = (state.h3, state.conn);
         if !h3.is_null() {
             // SAFETY: made by `nghttp3_conn_client_new`, freed once.
             unsafe { sys::nghttp3_conn_del(h3) };
         }
-        // SAFETY: made by `ngtcp2_conn_client_new`, freed once.
+        // SAFETY: made by `ngtcp2_conn_client_new`, freed once, while the
+        // session and the crypto's state its native handle names live.
         unsafe { sys::ngtcp2_conn_del(conn) };
-        #[cfg(crypto = "ossl")]
-        // SAFETY: made by `ngtcp2_crypto_ossl_ctx_new`, freed once, after
-        // the connection that used it.
-        unsafe {
-            sys::ngtcp2_crypto_ossl_ctx_del(self.ossl_ctx)
-        };
+        state.h3 = ptr::null_mut();
+        state.conn = ptr::null_mut();
+    }
+}
+
+/// Take the connection out of the session's reach: the pointer its
+/// library hands ngtcp2's crypto's callbacks, cleared.
+///
+/// # Safety
+///
+/// `ssl` is a live object of the library the crypto is built for.
+unsafe fn detach(ssl: *mut c_void) {
+    // SAFETY: as the caller guarantees; storing null reads nothing.
+    unsafe {
+        #[cfg(any(crypto = "ossl", crypto = "libressl", crypto = "boringssl"))]
+        sys::ssl_set_app_data(ssl, ptr::null_mut());
+        #[cfg(crypto = "gnutls")]
+        sys::gnutls_session_set_ptr(ssl, ptr::null_mut());
+        #[cfg(crypto = "wolfssl")]
+        sys::wolfSSL_set_app_data(ssl, ptr::null_mut());
     }
 }
 
@@ -972,19 +1013,19 @@ impl Connection {
         unsafe { sys::ngtcp2_ccerr_default(&mut state.last_error) };
         let conn_ref = ptr::from_mut(&mut state.conn_ref);
         let mut made = Connection {
-            inner,
+            tls,
             #[cfg(crypto = "ossl")]
-            ossl_ctx: ptr::null_mut(),
-            tls: ManuallyDrop::new(tls),
+            ossl_ctx: OsslCtx(ptr::null_mut()),
+            inner,
             ssl,
         };
         // SAFETY: the session's object, of the library the crypto is
         // built for, as the kind its library gave it says (`of_crypto`),
         // alive while `made` is; the pointer its library hands back to the
         // crypto's callbacks is ngtcp2's crypto's, which finds the
-        // connection through it, until the object goes: OpenSSL's and wolfSSL's application data, and
-        // GnuTLS's session pointer, none of which the TLS crates use for
-        // a QUIC session.
+        // connection through it until the connection goes (`detach`):
+        // OpenSSL's and wolfSSL's application data, and GnuTLS's session
+        // pointer, none of which the TLS crates use for a QUIC session.
         unsafe {
             #[cfg(any(crypto = "ossl", crypto = "libressl", crypto = "boringssl"))]
             sys::ssl_set_app_data(ssl, conn_ref.cast());
@@ -1007,14 +1048,14 @@ impl Connection {
         ssl: *mut c_void,
     ) -> Result<(), ConnectFailed> {
         // SAFETY: an out pointer, and the session's SSL.
-        if unsafe { sys::ngtcp2_crypto_ossl_ctx_new(&mut self.ossl_ctx, ssl) } != 0 {
+        if unsafe { sys::ngtcp2_crypto_ossl_ctx_new(&mut self.ossl_ctx.0, ssl) } != 0 {
             return Err(ConnectFailed::Crypto {
                 why: "ngtcp2_crypto_ossl_ctx_new failed",
             });
         }
         // SAFETY: the connection, and the crypto context, which outlives
         // it.
-        unsafe { sys::ngtcp2_conn_set_tls_native_handle(conn, self.ossl_ctx.cast()) };
+        unsafe { sys::ngtcp2_conn_set_tls_native_handle(conn, self.ossl_ctx.0.cast()) };
         // SAFETY: the session's SSL.
         if unsafe { sys::ngtcp2_crypto_ossl_configure_client_session(ssl) } != 0 {
             return Err(ConnectFailed::Crypto {
@@ -2403,6 +2444,150 @@ mod tests {
     #![allow(clippy::disallowed_macros, clippy::disallowed_methods)]
 
     use super::*;
+
+    /// The session a connection is made over, watched as it is freed:
+    /// what its library and the connection's state say then.
+    #[cfg(crypto = "ossl")]
+    struct Watched {
+        tls: Box<dyn QuicTls>,
+        /// The connection's state, known once it is made.
+        state: std::sync::Arc<std::sync::atomic::AtomicPtr<Inner>>,
+        seen: std::sync::Arc<Seen>,
+    }
+
+    /// What a watched session's freeing saw.
+    #[cfg(crypto = "ossl")]
+    #[derive(Default)]
+    struct Seen {
+        freed: std::sync::atomic::AtomicBool,
+        /// Its library still led to the connection.
+        leads: std::sync::atomic::AtomicBool,
+        /// The connection was still there.
+        there: std::sync::atomic::AtomicBool,
+    }
+
+    #[cfg(crypto = "ossl")]
+    impl QuicTls for Watched {
+        fn native(&self) -> TlsNative {
+            self.tls.native()
+        }
+
+        fn lend(&mut self) -> curl_core::tls::LentQuicTls<'_> {
+            self.tls.lend()
+        }
+
+        fn early_data(&self) -> Option<&curl_core::tls::TlsTicket> {
+            self.tls.early_data()
+        }
+
+        fn early_data_decided(&mut self, cx: &mut TlsCx<'_>, early: bool) -> Result<(), ErrorKind> {
+            self.tls.early_data_decided(cx, early)
+        }
+
+        fn before_recv(&mut self, cx: &mut TlsCx<'_>) -> Result<(), ErrorKind> {
+            self.tls.before_recv(cx)
+        }
+
+        fn drive(
+            &mut self,
+            cx: &mut TlsCx<'_>,
+            params: &mut dyn FnMut() -> Option<Vec<u8>>,
+            call: &mut dyn FnMut(&mut dyn DriveCall),
+        ) {
+            self.tls.drive(cx, params, call)
+        }
+    }
+
+    #[cfg(crypto = "ossl")]
+    impl Drop for Watched {
+        fn drop(&mut self) {
+            let ssl = self.tls.lend().native().session().unwrap().as_ptr();
+            // SAFETY: the session's live SSL; slot 0 is its application
+            // data, which is only read.
+            let leads = !unsafe { openssl_sys::SSL_get_ex_data(ssl.cast(), 0) }.is_null();
+            let state = self.state.load(std::sync::atomic::Ordering::SeqCst);
+            // SAFETY: the connection's state, freed after its session.
+            let there = !unsafe { (*state).conn }.is_null();
+            use std::sync::atomic::Ordering::SeqCst;
+            self.seen.leads.store(leads, SeqCst);
+            self.seen.there.store(there, SeqCst);
+            self.seen.freed.store(true, SeqCst);
+        }
+    }
+
+    /// A connection is freed before its session, and the session no
+    /// longer leads to it as it is freed: no library holds a pointer to
+    /// something freed, where C frees the session first and leaves the
+    /// connection's native handle dangling as the connection is freed.
+    #[cfg(crypto = "ossl")]
+    #[test]
+    fn a_session_is_freed_after_its_connection_and_leads_to_none() {
+        use curl_core::options::{ColdGroup as _, TlsOptions};
+        use curl_core::tls::{
+            CaDefaults, Notes, TlsBackend, TlsIdentity, TlsOrigin, TlsPeer, TlsPeerKind,
+        };
+
+        let identity = curl_alloc::TryArc::try_new(TlsIdentity::for_tests(
+            true,
+            true,
+            TlsOptions::NONE,
+            CaDefaults::NONE,
+            TlsOrigin::First,
+        ))
+        .unwrap();
+        let peer = TlsPeer {
+            name: b"localhost",
+            port: 443,
+            kind: TlsPeerKind::Name,
+            early_data: false,
+            ech_configs: None,
+        };
+        let seen = std::sync::Arc::new(Seen::default());
+        let mut notes = Notes::default();
+        TlsCx::testing(&identity, b"localhost", &mut notes, |shared, cx| {
+            let tls = curl_openssl::OPENSSL
+                .quic_session(
+                    &identity,
+                    &peer,
+                    shared,
+                    &|ctx| NGTCP2.setup_tls_context(ctx),
+                    cx,
+                )
+                .unwrap();
+            let state = std::sync::Arc::new(std::sync::atomic::AtomicPtr::new(ptr::null_mut()));
+            let watched = Box::new(Watched {
+                tls,
+                state: state.clone(),
+                seen: seen.clone(),
+            });
+            let at = "127.0.0.1:443".parse().unwrap();
+            let setup = ClientSetup {
+                local: "127.0.0.1:40000".parse().unwrap(),
+                remote: at,
+                now: curl_core::time::SystemClock::new().now(),
+                handshake_timeout: core::time::Duration::from_secs(10),
+                max_window: 1024 * 1024,
+                stream_window: 32 * 1024,
+                qlog: None,
+            };
+            let conn = Connection::client(&setup, watched).unwrap();
+            state.store(conn.inner.ptr(), std::sync::atomic::Ordering::SeqCst);
+            // While it lives, the session leads to the connection.
+            // SAFETY: the connection's live SSL; slot 0 is only read.
+            assert!(!unsafe { openssl_sys::SSL_get_ex_data(conn.ssl.cast(), 0) }.is_null());
+            drop(conn);
+        });
+        use std::sync::atomic::Ordering::SeqCst;
+        assert!(seen.freed.load(SeqCst));
+        assert!(
+            !seen.leads.load(SeqCst),
+            "the session still led to its connection"
+        );
+        assert!(
+            !seen.there.load(SeqCst),
+            "the connection outlived its session"
+        );
+    }
 
     /// A file that answers each write as its script says: interrupted,
     /// taking at most so many bytes, or failing; then taking all.

@@ -19,7 +19,7 @@ use curl_core::http3::{
 use curl_core::options::{CaSetting, ColdGroup as _, FileMode, TlsOptions};
 use curl_core::time::SystemClock;
 use curl_core::tls::{
-    CaDefaults, Kept, Notes, TlsBackend, TlsCx, TlsIdentity, TlsPeer, TlsPeerKind,
+    CaDefaults, Kept, Notes, QuicSession, TlsBackend, TlsCx, TlsIdentity, TlsPeer, TlsPeerKind,
 };
 use curl_ngtcp2::NGTCP2;
 use openssl::asn1::Asn1Time;
@@ -479,7 +479,7 @@ fn with_conn_certs<R>(
                 QlogDir::new(dir, FileMode::default()).unwrap()
             }),
         };
-        let mut conn = NGTCP2.client(&setup, tls).unwrap();
+        let mut conn = NGTCP2.client(&setup, QuicSession::new(tls)).unwrap();
         let over = Over {
             sock: &sock,
             clock: &clock,
@@ -944,7 +944,7 @@ fn a_resumed_session_sends_its_get_as_early_data() {
                 stream_window: 32 * 1024,
                 qlog: None,
             };
-            let mut conn = NGTCP2.client(&setup, tls).unwrap();
+            let mut conn = NGTCP2.client(&setup, QuicSession::new(tls)).unwrap();
             let over = Over {
                 sock: &sock,
                 clock: &clock,

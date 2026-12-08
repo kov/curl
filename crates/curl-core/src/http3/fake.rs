@@ -20,7 +20,7 @@ use super::{
 };
 use crate::error::ErrorKind;
 use crate::time::Instant;
-use crate::tls::{DriveCall, QuicTls, TlsCx};
+use crate::tls::{DriveCall, QuicSession, TlsCx};
 
 /// Run `f`, the fake's own bookkeeping, untracked: a library's memory is
 /// its own, not the core's to account for, and the torture tests refuse
@@ -270,7 +270,7 @@ impl Http3 for FakeHttp3 {
     fn client(
         &self,
         setup: &ClientSetup,
-        tls: Box<dyn QuicTls>,
+        tls: QuicSession,
     ) -> Result<Box<dyn Connection>, ConnectFailed> {
         own(|| self.connection(setup, tls))
     }
@@ -291,7 +291,7 @@ impl FakeHttp3 {
     fn connection(
         &self,
         setup: &ClientSetup,
-        tls: Box<dyn QuicTls>,
+        tls: QuicSession,
     ) -> Result<Box<dyn Connection>, ConnectFailed> {
         let mut setups = self.setups.lock().unwrap_or_else(PoisonError::into_inner);
         let script = match setups.len() {
@@ -334,7 +334,7 @@ impl FakeHttp3 {
 /// A connection the script drives.
 struct FakeConnection {
     script: Arc<Lock<Script>>,
-    tls: Box<dyn QuicTls>,
+    tls: QuicSession,
     next_stream: i64,
 }
 
@@ -609,8 +609,8 @@ impl Connection for FakeConnection {
         self.tls.before_recv(cx)
     }
 
-    fn tls_native(&self) -> crate::tls::TlsNative {
-        self.tls.native()
+    fn tls(&self) -> &QuicSession {
+        &self.tls
     }
 
     fn early_data_decided(&mut self, cx: &mut TlsCx<'_>, early: bool) -> Result<(), ErrorKind> {

@@ -30,7 +30,7 @@ use curl_alloc::OutOfMemory;
 
 use crate::error::ErrorKind;
 use crate::time::Instant;
-use crate::tls::{QuicTls, TlsCx};
+use crate::tls::{QuicSession, TlsCx};
 
 /// A QUIC stream, by its id: a request's is a client-opened
 /// bidirectional one (`int64_t stream_id`).
@@ -446,7 +446,7 @@ pub trait Http3: fmt::Debug + Send + Sync {
     fn client(
         &self,
         setup: &ClientSetup,
-        tls: Box<dyn QuicTls>,
+        tls: QuicSession,
     ) -> Result<Box<dyn Connection>, ConnectFailed>;
 
     /// The libraries' names and versions, as curl's version says them:
@@ -538,8 +538,8 @@ pub trait Connection: fmt::Debug + Send {
     /// if it is not (`Curl_vquic_tls_before_recv`).
     fn before_recv(&mut self, cx: &mut TlsCx<'_>) -> Result<(), ErrorKind>;
 
-    /// Its TLS session's library objects.
-    fn tls_native(&self) -> crate::tls::TlsNative;
+    /// Its TLS session.
+    fn tls(&self) -> &QuicSession;
 
     /// Packets went at `now` (`ngtcp2_conn_update_pkt_tx_time`).
     fn sent_at(&mut self, now: Instant);

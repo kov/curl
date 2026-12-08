@@ -34,7 +34,7 @@ use curl_core::http3::{
     StreamId, SubmitFailed, Took,
 };
 use curl_core::time::Instant;
-use curl_core::tls::{DriveCall, QuicTls, TlsCx, TlsKind, TlsNative};
+use curl_core::tls::{DriveCall, QuicSession, TlsCx, TlsKind};
 use quiche::h3::NameValue as _;
 
 /// Run `f`, a call into quiche, its allocations kept from the debug
@@ -63,7 +63,7 @@ impl Http3 for Quiche {
     fn client(
         &self,
         setup: &ClientSetup,
-        tls: Box<dyn QuicTls>,
+        tls: QuicSession,
     ) -> Result<Box<dyn curl_core::http3::Connection>, ConnectFailed> {
         let conn = Connection::client(setup, tls)?;
         Ok(try_box(conn)?)
@@ -234,7 +234,7 @@ pub struct Connection {
     // context, callbacks and BIO method the SSL used until then.
     h3: Option<quiche::h3::Connection>,
     quic: Box<quiche::Connection>,
-    tls: Box<dyn QuicTls>,
+    tls: QuicSession,
     h3_config: quiche::h3::Config,
     /// The socket's own end, which each datagram came to.
     local: SocketAddr,
@@ -270,7 +270,7 @@ impl fmt::Debug for Connection {
 impl Connection {
     /// The session, the room a packet is read into, and the rest a call
     /// into quiche reaches.
-    fn parts(&mut self) -> (&mut Box<dyn QuicTls>, &mut Vec<u8>, Parts<'_>) {
+    fn parts(&mut self) -> (&mut QuicSession, &mut Vec<u8>, Parts<'_>) {
         let Connection {
             h3,
             quic,
@@ -306,11 +306,11 @@ impl Connection {
     /// A client connection over `tls`, with C's settings
     /// (`cf_quiche_ctx_open`): quiche takes the session's SSL, whatever
     /// comes of its making.
-    fn client(setup: &ClientSetup, mut tls: Box<dyn QuicTls>) -> Result<Connection, ConnectFailed> {
+    fn client(setup: &ClientSetup, mut tls: QuicSession) -> Result<Connection, ConnectFailed> {
         let crypto = |why| ConnectFailed::Crypto { why };
         // quiche runs over OpenSSL's family alone: a session of another
         // library is refused before any of it is read.
-        if tls.native().kind() != TlsKind::OpenSsl || tls.quiche().is_none() {
+        if tls.kind() != TlsKind::OpenSsl || tls.quiche().is_none() {
             return Err(crypto(OTHER_LIBRARY));
         }
         let mut config = quiet(|| quiche::Config::new(quiche::PROTOCOL_VERSION))
@@ -819,8 +819,8 @@ impl curl_core::http3::Connection for Connection {
         self.tls.before_recv(cx)
     }
 
-    fn tls_native(&self) -> TlsNative {
-        self.tls.native()
+    fn tls(&self) -> &QuicSession {
+        &self.tls
     }
 
     fn sent_at(&mut self, _now: Instant) {}

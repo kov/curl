@@ -941,7 +941,7 @@ impl Quic {
 
     /// Its TLS session's library objects.
     pub(crate) fn tls_native(&self) -> crate::tls::TlsNative {
-        self.conn.tls_native()
+        self.conn.tls().native()
     }
 
     /// Whether it may still be used, as far as it knows itself
@@ -2418,7 +2418,10 @@ pub(crate) mod tests {
         };
         let h3 = FakeHttp3::new(script.clone());
         let conn = h3
-            .client(&setup, crate::tls::fake::quic_session().unwrap())
+            .client(
+                &setup,
+                crate::tls::QuicSession::new(crate::tls::fake::quic_session().unwrap()),
+            )
             .unwrap();
         let identity =
             crate::tls::TlsIdentity::of(&Default::default(), crate::tls::CaDefaults::NONE).unwrap();

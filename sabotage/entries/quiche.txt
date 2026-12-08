@@ -253,7 +253,7 @@ file: crates/curl-quiche/src/lib.rs
 witness: curl-quiche another_library_s_session_is_refused
 openssl-fork: quiche
 --- old
-        if tls.native().kind() != TlsKind::OpenSsl || tls.quiche().is_none() {
+        if tls.kind() != TlsKind::OpenSsl || tls.quiche().is_none() {
 --- new
         if tls.quiche().is_none() {
 
@@ -262,9 +262,9 @@ file: crates/curl-quiche/src/lib.rs
 witness: curl-quiche another_library_s_session_is_refused
 openssl-fork: quiche
 --- old
-        if tls.native().kind() != TlsKind::OpenSsl || tls.quiche().is_none() {
+        if tls.kind() != TlsKind::OpenSsl || tls.quiche().is_none() {
 --- new
-        if tls.native().kind() != TlsKind::OpenSsl {
+        if tls.kind() != TlsKind::OpenSsl {
 
 === a body quiche refuses is taken for one its flow control holds back
 file: crates/curl-quiche/src/lib.rs

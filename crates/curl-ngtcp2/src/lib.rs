@@ -41,7 +41,7 @@ use curl_core::http3::{
     StreamEvent, StreamId, SubmitFailed, Took,
 };
 use curl_core::time::Instant;
-use curl_core::tls::{DriveCall, FreshQuicTls, QuicTls, TlsCx, TlsKind, TlsNative};
+use curl_core::tls::{DriveCall, FreshQuicTls, QuicSession, TlsCx, TlsKind, TlsNative};
 
 /// The libraries, as the handles are given them.
 pub static NGTCP2: Ngtcp2 = Ngtcp2;
@@ -76,7 +76,7 @@ impl Http3 for Ngtcp2 {
     fn client(
         &self,
         setup: &ClientSetup,
-        tls: Box<dyn QuicTls>,
+        tls: QuicSession,
     ) -> Result<Box<dyn curl_core::http3::Connection>, ConnectFailed> {
         let conn = Connection::client(setup, tls)?;
         Ok(try_box(conn)?)
@@ -735,7 +735,7 @@ unsafe fn answered(inner: *mut Inner, rv: c_int, ends: Ends) -> c_int {
 pub struct Connection {
     /// The session ngtcp2's crypto drives, freed after the connection
     /// whose native handle it is, once it no longer leads back to it.
-    tls: Box<dyn QuicTls>,
+    tls: QuicSession,
     /// OpenSSL's crypto's state for the session; LibreSSL's keeps it in
     /// the session itself.
     #[cfg(crypto = "ossl")]
@@ -901,7 +901,7 @@ static H3_CALLBACKS: sys::nghttp3_callbacks = sys::nghttp3_callbacks {
 impl Connection {
     /// A client connection with C's settings (`cf_connect_start`,
     /// `quic_settings`).
-    fn client(setup: &ClientSetup, mut tls: Box<dyn QuicTls>) -> Result<Connection, ConnectFailed> {
+    fn client(setup: &ClientSetup, mut tls: QuicSession) -> Result<Connection, ConnectFailed> {
         // A session of another library is refused before any of it is
         // read: its objects are not what the crypto reads. The session is
         // the one written into below, lent by its owner for that alone.
@@ -1231,8 +1231,8 @@ impl curl_core::http3::Connection for Connection {
         self.tls.before_recv(cx)
     }
 
-    fn tls_native(&self) -> curl_core::tls::TlsNative {
-        self.tls.native()
+    fn tls(&self) -> &QuicSession {
+        &self.tls
     }
 
     fn early_data_decided(&mut self, cx: &mut TlsCx<'_>, early: bool) -> Result<(), ErrorKind> {
@@ -2449,7 +2449,7 @@ mod tests {
     /// what its library and the connection's state say then.
     #[cfg(crypto = "ossl")]
     struct Watched {
-        tls: Box<dyn QuicTls>,
+        tls: Box<dyn curl_core::tls::QuicTls>,
         /// The connection's state, known once it is made.
         state: std::sync::Arc<std::sync::atomic::AtomicPtr<Inner>>,
         seen: std::sync::Arc<Seen>,
@@ -2467,7 +2467,7 @@ mod tests {
     }
 
     #[cfg(crypto = "ossl")]
-    impl QuicTls for Watched {
+    impl curl_core::tls::QuicTls for Watched {
         fn native(&self) -> TlsNative {
             self.tls.native()
         }
@@ -2555,11 +2555,11 @@ mod tests {
                 )
                 .unwrap();
             let state = std::sync::Arc::new(std::sync::atomic::AtomicPtr::new(ptr::null_mut()));
-            let watched = Box::new(Watched {
+            let watched = QuicSession::new(Box::new(Watched {
                 tls,
                 state: state.clone(),
                 seen: seen.clone(),
-            });
+            }));
             let at = "127.0.0.1:443".parse().unwrap();
             let setup = ClientSetup {
                 local: "127.0.0.1:40000".parse().unwrap(),

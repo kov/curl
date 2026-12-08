@@ -2173,7 +2173,7 @@ impl ConnectMachine {
             // (`Curl_qlogdir`).
             qlog: crate::http3::QlogDir::from_env(making.file_mode),
         };
-        let conn = match h3.client(&setup, tls) {
+        let conn = match h3.client(&setup, crate::tls::QuicSession::new(tls)) {
             Ok(conn) => conn,
             Err(crate::http3::ConnectFailed::OutOfMemory) => return Err(ErrorKind::OutOfMemory),
             Err(crate::http3::ConnectFailed::Refused) => {

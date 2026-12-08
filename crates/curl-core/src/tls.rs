@@ -575,6 +575,103 @@ pub trait QuicheTls: QuicTls {
     fn unverified(&mut self, cx: &mut TlsCx<'_>) -> Option<ErrorKind>;
 }
 
+/// A QUIC session as a QUIC library holds it: every call of the
+/// session's but `native`, whose objects the library reaches only as the
+/// session lends them (`lend`), to write its connection into, or, for
+/// quiche, takes over (`QuicheSession::give_up_session`). The core alone
+/// reads the objects as the application is told them (`native`).
+///
+/// A QUIC library cannot reach them otherwise:
+///
+/// ```compile_fail
+/// fn objects(tls: &curl_core::tls::QuicSession) -> curl_core::tls::TlsNative {
+///     tls.native()
+/// }
+/// ```
+///
+/// where what the session lends is reached:
+///
+/// ```
+/// fn objects(tls: &mut curl_core::tls::QuicSession) -> curl_core::tls::TlsNative {
+///     tls.lend().native()
+/// }
+/// ```
+pub struct QuicSession(Box<dyn QuicTls>);
+
+impl fmt::Debug for QuicSession {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("QuicSession")
+    }
+}
+
+impl QuicSession {
+    /// `tls`, held for a QUIC library.
+    pub fn new(tls: Box<dyn QuicTls>) -> QuicSession {
+        QuicSession(tls)
+    }
+
+    /// The library's own objects, as the application is told them.
+    pub(crate) fn native(&self) -> TlsNative {
+        self.0.native()
+    }
+
+    /// The library the session's objects are of.
+    pub fn kind(&self) -> TlsKind {
+        self.0.native().kind()
+    }
+
+    /// As [`QuicTls::lend`].
+    pub fn lend(&mut self) -> LentQuicTls<'_> {
+        self.0.lend()
+    }
+
+    /// As [`QuicTls::early_data`].
+    pub fn early_data(&self) -> Option<&TlsTicket> {
+        self.0.early_data()
+    }
+
+    /// As [`QuicTls::early_data_decided`].
+    pub fn early_data_decided(&mut self, cx: &mut TlsCx<'_>, early: bool) -> Result<(), ErrorKind> {
+        self.0.early_data_decided(cx, early)
+    }
+
+    /// As [`QuicTls::before_recv`].
+    pub fn before_recv(&mut self, cx: &mut TlsCx<'_>) -> Result<(), ErrorKind> {
+        self.0.before_recv(cx)
+    }
+
+    /// As [`QuicTls::drive`].
+    pub fn drive(
+        &mut self,
+        cx: &mut TlsCx<'_>,
+        params: &mut dyn FnMut() -> Option<Vec<u8>>,
+        call: &mut dyn FnMut(&mut dyn DriveCall),
+    ) {
+        self.0.drive(cx, params, call)
+    }
+
+    /// As [`QuicTls::quiche`]: the session as quiche takes it over.
+    pub fn quiche(&mut self) -> Option<QuicheSession<'_>> {
+        self.0.quiche().map(QuicheSession)
+    }
+}
+
+/// A QUIC session quiche takes over ([`QuicheTls`]), without its
+/// objects but the one it is given.
+pub struct QuicheSession<'a>(&'a mut dyn QuicheTls);
+
+impl QuicheSession<'_> {
+    /// As [`QuicheTls::give_up_session`].
+    pub fn give_up_session(&mut self) -> NonNull<c_void> {
+        self.0.give_up_session()
+    }
+
+    /// As [`QuicheTls::unverified`].
+    pub fn unverified(&mut self, cx: &mut TlsCx<'_>) -> Option<ErrorKind> {
+        self.0.unverified(cx)
+    }
+}
+
 /// What a QUIC library's callbacks reach during a call `QuicTls::drive`
 /// runs. Neither method may be called from inside the other.
 pub trait DriveCall {

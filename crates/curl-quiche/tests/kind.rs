@@ -12,7 +12,9 @@ use std::time::Duration;
 use curl_core::error::ErrorKind;
 use curl_core::http3::{ClientSetup, ConnectFailed, Http3};
 use curl_core::time::SystemClock;
-use curl_core::tls::{DriveCall, QuicTls, QuicheTls, TlsCx, TlsKind, TlsNative, TlsTicket};
+use curl_core::tls::{
+    DriveCall, QuicSession, QuicTls, QuicheTls, TlsCx, TlsKind, TlsNative, TlsTicket,
+};
 use curl_quiche::QUICHE;
 
 /// Libraries other than OpenSSL's family: an application's own, and real
@@ -107,11 +109,14 @@ fn another_library_s_session_is_refused() {
     };
     for kind in OTHERS {
         for offers in [false, true] {
-            let made = QUICHE.client(&setup, Box::new(Claiming(kind, offers)));
+            let made = QUICHE.client(&setup, QuicSession::new(Box::new(Claiming(kind, offers))));
             assert_eq!(made.unwrap_err(), refused, "{kind:?}");
         }
     }
     // A session saying it is OpenSSL's that cannot be handed over.
-    let made = QUICHE.client(&setup, Box::new(Claiming(TlsKind::OpenSsl, false)));
+    let made = QUICHE.client(
+        &setup,
+        QuicSession::new(Box::new(Claiming(TlsKind::OpenSsl, false))),
+    );
     assert_eq!(made.unwrap_err(), refused);
 }

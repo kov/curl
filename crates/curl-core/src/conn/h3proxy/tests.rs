@@ -486,7 +486,10 @@ fn proxy(script: &Arc<Lock<Script>>) -> (H3Proxy, ManualClock) {
         qlog: None,
     };
     let conn = FakeHttp3::new(script.clone())
-        .client(&setup, crate::tls::fake::quic_session().unwrap())
+        .client(
+            &setup,
+            crate::tls::QuicSession::new(crate::tls::fake::quic_session().unwrap()),
+        )
         .unwrap();
     let identity =
         crate::tls::TlsIdentity::of(&Default::default(), crate::tls::CaDefaults::NONE).unwrap();

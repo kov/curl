@@ -10,7 +10,7 @@ use std::time::Duration;
 use curl_core::error::ErrorKind;
 use curl_core::http3::{ClientSetup, ConnectFailed, Http3};
 use curl_core::time::SystemClock;
-use curl_core::tls::{DriveCall, QuicTls, TlsCx, TlsKind, TlsNative, TlsTicket};
+use curl_core::tls::{DriveCall, QuicSession, QuicTls, TlsCx, TlsKind, TlsNative, TlsTicket};
 use curl_ngtcp2::NGTCP2;
 
 // The library ngtcp2's wolfSSL crypto calls, which nothing here names.
@@ -99,11 +99,11 @@ fn another_library_s_session_is_refused() {
         // before it reads them.
         let fresh = unsafe { curl_core::tls::FreshQuicTls::new(unreadable(kind)) };
         assert_eq!(NGTCP2.setup_tls_context(fresh), Err(why), "{kind:?}");
-        let made = NGTCP2.client(&setup, Box::new(Claiming(kind)));
+        let made = NGTCP2.client(&setup, QuicSession::new(Box::new(Claiming(kind))));
         assert_eq!(made.unwrap_err(), ConnectFailed::Crypto { why }, "{kind:?}");
     }
     // The tests' fake, of no library ngtcp2 knows.
     let fake = curl_core::tls::fake::quic_session().unwrap();
-    let made = NGTCP2.client(&setup, fake);
+    let made = NGTCP2.client(&setup, QuicSession::new(fake));
     assert_eq!(made.unwrap_err(), ConnectFailed::Crypto { why });
 }

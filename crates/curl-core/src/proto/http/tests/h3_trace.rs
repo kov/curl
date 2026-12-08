@@ -3339,6 +3339,10 @@ fn a_race_timed_out_closes_both_attempts() {
 struct Closes(FakeNet, Arc<Lock<Vec<crate::conn::io::RawSocket>>>);
 
 impl crate::conn::io::Net for Closes {
+    fn socket_knobs(&mut self) -> crate::conn::knobs::SocketKnobs {
+        self.0.socket_knobs()
+    }
+
     fn poll(
         &mut self,
         sockets: &mut [crate::conn::io::SocketPoll<'_>],

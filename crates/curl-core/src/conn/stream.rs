@@ -9,6 +9,7 @@ use std::net::SocketAddr;
 use super::io::{Events, Recv, Sent, Sock, Socket};
 use curl_alloc::OutOfMemory;
 
+use super::knobs::SocketKnobs;
 use super::layer::{
     Alive, Handshake, Layer, LayerAnswer, LayerCalls as _, LayerCx, LayerQuery, LayerStack,
     SocketKept,
@@ -68,12 +69,14 @@ pub(crate) struct Stream {
 }
 
 impl Stream {
-    pub(crate) fn new(socket: Sock) -> Stream {
+    /// The stream over `socket`, which the filter `filter` made, the
+    /// debug build's knobs read for it as `knobs`.
+    pub(crate) fn new(socket: Sock, filter: Component, knobs: SocketKnobs) -> Stream {
         Stream {
             socket,
             layers: LayerStack::default(),
             rx: RecvBuf::default(),
-            kept: SocketKept::default(),
+            kept: SocketKept::new(filter, knobs),
         }
     }
 
@@ -248,7 +251,7 @@ impl Stream {
     ) -> Result<Handshake, ErrorKind> {
         if self
             .layers
-            .shutdown(self.socket.socket(), traced, cx, shut)?
+            .shutdown(self.socket.socket(), Some(&self.kept), traced, cx, shut)?
             == Handshake::Waiting
         {
             return Ok(Handshake::Waiting);
@@ -314,7 +317,11 @@ mod tests {
         let mut net = FakeNet::new(clock.clone())
             .with_peer(at, Peer::Accepts)
             .with_conversation(at, talk);
-        let mut stream = Stream::new(Sock::new(dial(&mut net, at), Closer::System));
+        let mut stream = Stream::new(
+            Sock::new(dial(&mut net, at), Closer::System),
+            Component::Tcp,
+            SocketKnobs::NONE,
+        );
         assert!(stream.bare_socket().is_some(), "nothing received yet");
         let mut cx = Silent(clock.now());
         assert!(matches!(stream.recv(&mut cx, 4, None), Ok(Recv::Data(_))));

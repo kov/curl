@@ -661,6 +661,13 @@ pub trait Net {
     fn probe_ipv6(&mut self) -> Result<bool, OutOfMemory> {
         Ok(true)
     }
+
+    /// What the debug build makes the filter of a socket about to be
+    /// made do to it, read as the filter is made (`cf_socket_ctx_init`):
+    /// the system's network reads the environment; a network of the
+    /// tests' has none unless it says. Each network says, with no
+    /// default, so that one standing over another cannot drop them.
+    fn socket_knobs(&mut self) -> super::knobs::SocketKnobs;
 }
 
 impl Socket for curl_os::net::TcpSocket {
@@ -960,6 +967,10 @@ impl Net for SystemNet {
 
     fn probe_ipv6(&mut self) -> Result<bool, OutOfMemory> {
         curl_os::net::probe_ipv6().map_err(|_| OutOfMemory)
+    }
+
+    fn socket_knobs(&mut self) -> super::knobs::SocketKnobs {
+        super::knobs::SocketKnobs::from_env()
     }
 }
 
@@ -1640,6 +1651,9 @@ pub struct FakeNet {
     link_local: Option<NonZeroU32>,
     /// Whether IPv6 works, as a multi's probe finds.
     ipv6: bool,
+    /// What the debug build's knobs make each socket's filter do, as a
+    /// test sets them in place of the environment.
+    knobs: super::knobs::SocketKnobs,
     /// The sockets open, by number from `FIRST_FAKE`, each with its
     /// conversation: a closed number is handed out again, lowest first, as
     /// the kernel does.
@@ -1817,6 +1831,7 @@ impl FakeNet {
             incoming: Vec::new(),
             link_local: None,
             ipv6: true,
+            knobs: super::knobs::SocketKnobs::NONE,
             open,
             interfaces: Vec::new(),
             binding: None,
@@ -1891,6 +1906,12 @@ impl FakeNet {
             return InterfaceAddress::Found(ip, scope);
         }
         found
+    }
+
+    /// The debug build's knobs set as `knobs`, for each socket opened.
+    pub fn with_socket_knobs(mut self, knobs: super::knobs::SocketKnobs) -> FakeNet {
+        self.knobs = knobs;
+        self
     }
 
     /// A system where IPv6 does not work: a multi's probe finds none.
@@ -2248,6 +2269,10 @@ impl Net for FakeNet {
 
     fn probe_ipv6(&mut self) -> Result<bool, OutOfMemory> {
         Ok(self.ipv6)
+    }
+
+    fn socket_knobs(&mut self) -> super::knobs::SocketKnobs {
+        self.knobs
     }
 }
 
@@ -2981,6 +3006,10 @@ impl Net for SharedNet {
 
     fn probe_ipv6(&mut self) -> Result<bool, OutOfMemory> {
         self.0.lock().unwrap().probe_ipv6()
+    }
+
+    fn socket_knobs(&mut self) -> super::knobs::SocketKnobs {
+        self.0.lock().unwrap().socket_knobs()
     }
 }
 

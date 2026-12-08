@@ -30,6 +30,7 @@ use super::io::{
     ResolveFailure, Resolving, ScopedIp, Sock, Socket, SocketKind, SocketOption, SocketPoll,
     UnixPeer, Waiter,
 };
+use super::knobs::SocketKnobs;
 use super::layer::{LayerAnswer, LayerCx, LayerQuery};
 use super::quic::Quic;
 use super::shutdown::ConnSettings;
@@ -317,6 +318,10 @@ pub(crate) trait ConnCx: LayerCx {
     /// change the address, or else the network's (`socket_open`).
     fn open_socket(&mut self, address: &mut Remote, kind: SocketKind) -> Opened;
 
+    /// Whether the application opens the sockets, with an opener of its
+    /// own (`data->set.fopensocket`).
+    fn application_opens(&self) -> bool;
+
     /// The socket set by the application's configurer, if it has one,
     /// before it connects.
     fn configure_socket(&mut self, socket: &dyn Socket) -> Configured;
@@ -585,6 +590,10 @@ impl ConnCx for Plain<'_> {
             socket: self.net.open(address, kind),
             by_application: false,
         }
+    }
+
+    fn application_opens(&self) -> bool {
+        false
     }
 
     fn configure_socket(&mut self, _: &dyn Socket) -> Configured {
@@ -894,6 +903,9 @@ pub(crate) const AF_INET6: u8 = 10;
 struct Attempt {
     remote: Remote,
     socket: Sock,
+    /// What the debug build's knobs make its socket's filter do, read as
+    /// the attempt was made (`cf_socket_ctx_init`).
+    knobs: SocketKnobs,
     /// Its end here, as the system said when last asked (C's
     /// `ctx->ip.local_*`, which `set_local_ip` sets): as its connect
     /// started, and again as it connected.
@@ -1767,6 +1779,18 @@ impl ConnectMachine {
                 "determined scope_id={scope} for link-local address from local interface"
             ));
         }
+        // The knobs are read as the socket's filter is made; an IPv6
+        // socket the library opens itself may be made to fail
+        // (`cf_socket_ctx_init`, `socket_open`).
+        let knobs = cx.net().socket_knobs();
+        if knobs.fails_ipv6()
+            && matches!(remote, Remote::Inet(SocketAddr::V6(_)))
+            && !cx.application_opens()
+        {
+            cx.fail_with(&[b"CURL_DBG_SOCK_FAIL_IPV6: failed to open socket"]);
+            let none = io::Error::from_raw_os_error(0);
+            return self.not_opened(cx, None, ErrorKind::CouldntConnect, none);
+        }
         let opened = cx.open_socket(&mut remote, kind);
         let socket = match opened.socket {
             Ok(socket) => socket,
@@ -1844,7 +1868,7 @@ impl ConnectMachine {
         }
         cx.of(component, format_args!("cf_socket_open() -> 0, fd={fd}"));
         if kind == SocketKind::Datagram && self.dial != super::Dial::Udp {
-            return self.quic_attempt(cx, socket, remote, delay);
+            return self.quic_attempt(cx, socket, knobs, remote, delay);
         }
         let Stage::Racing(r) = &mut self.stage else {
             unreachable!("an attempt is made in a race");
@@ -1861,6 +1885,7 @@ impl ConnectMachine {
                 .try_push(Attempt {
                     remote,
                     socket,
+                    knobs,
                     local,
                     link: Link::Connect,
                 })
@@ -1878,6 +1903,13 @@ impl ConnectMachine {
         let local = asked_local(&self.route, &*socket);
         let (lip, lport) = (Ip(local.map(|l| l.ip())), local.map_or(0, |l| l.port()));
         cx.of(component, format_args!("local address {lip} port {lport}"));
+        // The debug build's wait once the connect started, whatever it
+        // came to (`cf_tcp_connect`).
+        if let Some(wait) = knobs.connect_wait() {
+            let ms = wait.as_millis();
+            cx.of(component, format_args!("debug connect wait {ms} ms"));
+            std::thread::sleep(wait);
+        }
         let socket = Sock::new(socket, self.closer.clone());
         match connect {
             Ok(connect) => {
@@ -1885,6 +1917,7 @@ impl ConnectMachine {
                     .try_push(Attempt {
                         remote: remote.clone(),
                         socket,
+                        knobs,
                         local,
                         link: Link::Connect,
                     })
@@ -1936,6 +1969,7 @@ impl ConnectMachine {
         self,
         cx: &mut dyn ConnCx,
         socket: Box<dyn Socket>,
+        knobs: SocketKnobs,
         remote: Remote,
         delay: Duration,
     ) -> Result<Drove, ConnectError> {
@@ -1982,7 +2016,8 @@ impl ConnectMachine {
                     remote: addr,
                 };
                 let link = Link::Record(wait);
-                return Ok(self.attempt_on(cx, remote, socket, Some(local), link, false, delay));
+                let opened = (socket, knobs);
+                return Ok(self.attempt_on(cx, remote, opened, Some(local), link, false, delay));
             }
             Some(local) => Self::make_quic(&self.route, cx, local, addr, false),
             None => Err(ErrorKind::QuicConnectError),
@@ -2007,7 +2042,8 @@ impl ConnectMachine {
                 return self.quic_failed(cx, None, kind);
             }
         };
-        Ok(self.attempt_on(cx, remote, socket, local, Link::Quic(quic), done, delay))
+        let opened = (socket, knobs);
+        Ok(self.attempt_on(cx, remote, opened, local, Link::Quic(quic), done, delay))
     }
 
     /// The QUIC attempt over `socket` to `remote`, its end here `local`,
@@ -2018,7 +2054,7 @@ impl ConnectMachine {
         mut self,
         cx: &mut dyn ConnCx,
         remote: Remote,
-        socket: Sock,
+        (socket, knobs): (Sock, SocketKnobs),
         local: Option<SocketAddr>,
         link: Link,
         done: bool,
@@ -2032,6 +2068,7 @@ impl ConnectMachine {
             .try_push(Attempt {
                 remote: remote.clone(),
                 socket,
+                knobs,
                 local,
                 link,
             })
@@ -2328,7 +2365,7 @@ impl ConnectMachine {
                 Made::default()
             };
             made.target_filter = kept_target;
-            let mut stream = Stream::new(won.socket);
+            let mut stream = Stream::new(won.socket, component, won.knobs);
             // The tunnel is the layer its bytes pass through.
             if let Some(tunnel) = tunnel {
                 let pushed = stream.push_over_received(|received| {
@@ -2393,7 +2430,7 @@ impl ConnectMachine {
                 not(any(test, feature = "test-util")),
                 expect(unused_mut, reason = "tests push a layer")
             )]
-            let mut stream = Stream::new(won.socket);
+            let mut stream = Stream::new(won.socket, component, won.knobs);
             #[cfg(test)]
             if let Some(layer) = setup.layer {
                 stream.layers_mut().push(layer()).expect("a test's memory");

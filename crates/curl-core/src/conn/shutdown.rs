@@ -1017,6 +1017,10 @@ impl<N: ?Sized + Net> Net for CloseLater<'_, N> {
     ) -> crate::conn::io::InterfaceAddress {
         self.net.interface_address(name, v6, remote_scope, scope_id)
     }
+
+    fn socket_knobs(&mut self) -> crate::conn::knobs::SocketKnobs {
+        self.net.socket_knobs()
+    }
 }
 
 /// A network known only by reference, which keeps no connection, the

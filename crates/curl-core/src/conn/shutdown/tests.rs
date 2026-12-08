@@ -72,7 +72,11 @@ fn layers_shut_down_from_the_top_one_at_a_time() {
         .with_peer(at, Peer::Accepts)
         .with_conversation(at, talk.clone());
     let socket = Sock::new(crate::conn::io::dial(&mut net, at), Closer::System);
-    let mut stream = Stream::new(socket);
+    let mut stream = Stream::new(
+        socket,
+        crate::components::Component::Tcp,
+        crate::conn::knobs::SocketKnobs::NONE,
+    );
     let log = std::sync::Arc::new(curl_alloc::Lock::new(Vec::new()));
     for name in ["bottom", "top"] {
         let layer = Logged {
@@ -101,4 +105,83 @@ fn layers_shut_down_from_the_top_one_at_a_time() {
     assert_eq!(shut, 2);
     assert_eq!(talk.reads(), (1, 1024), "drained once, last");
     net.close(stream.into_socket());
+}
+
+/// Waits in its shutdown until it reads the peer's last word, as a TLS
+/// session waits for the peer's close_notify.
+#[derive(Debug)]
+struct Awaits;
+
+impl crate::conn::layer::Part<crate::conn::layer::Below<'_>> for Awaits {
+    fn shutdown(
+        &mut self,
+        cx: &mut dyn crate::conn::layer::LayerCx,
+        below: crate::conn::layer::Below<'_>,
+    ) -> Result<Handshake, crate::error::ErrorKind> {
+        let mut buf = [0u8; 8];
+        match below.recv(cx, &mut buf) {
+            Ok(crate::conn::io::Recv::WouldBlock) => Ok(Handshake::Waiting),
+            Ok(_) => Ok(Handshake::Done),
+            Err(_) => Err(crate::error::ErrorKind::RecvError),
+        }
+    }
+}
+
+impl crate::conn::layer::Layer for Awaits {
+    fn recv(
+        &mut self,
+        cx: &mut dyn crate::conn::layer::LayerCx,
+        below: crate::conn::layer::Below<'_>,
+        buf: &mut [u8],
+    ) -> std::io::Result<crate::conn::io::Recv> {
+        below.recv(cx, buf)
+    }
+
+    fn send(
+        &mut self,
+        cx: &mut dyn crate::conn::layer::LayerCx,
+        below: crate::conn::layer::Below<'_>,
+        bytes: &[u8],
+    ) -> std::io::Result<crate::conn::io::Sent> {
+        below.send(cx, bytes)
+    }
+}
+
+/// A layer's shutdown reads through the socket's filter as the
+/// transfer's reads do, the debug build's knobs and all: with every
+/// receive made to block (`CURL_DBG_SOCK_RBLOCK=100`), the shutdown waits
+/// though the peer's word is there, the socket not read
+/// (`cf_socket_recv`).
+#[test]
+fn a_shutdown_reads_through_the_socket_s_knobs() {
+    use crate::conn::Stream;
+    use crate::conn::io::{Closer, Conversation, FakeNet, Peer, Sock};
+    use crate::conn::knobs::{GivenKnobs, SocketKnobs};
+    use crate::time::{Clock as _, ManualClock};
+    let clock = ManualClock::new().unwrap();
+    let at = std::net::SocketAddr::from(([127, 0, 0, 1], 1));
+    let shut_down = |knobs: SocketKnobs| {
+        let talk = Conversation::new(b"bye", false).greeting();
+        let mut net = FakeNet::new(clock.clone())
+            .with_peer(at, Peer::Accepts)
+            .with_conversation(at, talk.clone());
+        let socket = Sock::new(crate::conn::io::dial(&mut net, at), Closer::System);
+        let mut stream = Stream::new(socket, crate::components::Component::Tcp, knobs);
+        stream
+            .layers_mut()
+            .push(curl_alloc::try_box(Awaits).unwrap())
+            .unwrap();
+        let mut cx = crate::conn::layer::Silent(clock.now());
+        let mut shut = 0;
+        let r = stream.shutdown(&mut cx, crate::components::Component::Tcp, &mut shut);
+        let reads = talk.reads().0;
+        net.close(stream.into_socket());
+        (r, reads)
+    };
+    assert_eq!(shut_down(SocketKnobs::NONE), (Ok(Handshake::Done), 2));
+    let blocked = SocketKnobs::from_given(GivenKnobs {
+        rblock: Some(b"100"),
+        ..GivenKnobs::default()
+    });
+    assert_eq!(shut_down(blocked), (Ok(Handshake::Waiting), 0));
 }

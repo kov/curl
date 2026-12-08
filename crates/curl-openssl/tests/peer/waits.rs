@@ -229,6 +229,10 @@ impl Socket for StutterSocket {
 }
 
 impl Net for Stutter {
+    fn socket_knobs(&mut self) -> curl_core::conn::knobs::SocketKnobs {
+        self.0.socket_knobs()
+    }
+
     fn poll(
         &mut self,
         sockets: &mut [SocketPoll<'_>],

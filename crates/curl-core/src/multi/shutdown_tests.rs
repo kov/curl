@@ -108,6 +108,10 @@ impl Wire {
 }
 
 impl Net for Wire {
+    fn socket_knobs(&mut self) -> crate::conn::knobs::SocketKnobs {
+        self.0.lock().unwrap().net.socket_knobs()
+    }
+
     fn poll(
         &mut self,
         sockets: &mut [SocketPoll<'_>],

@@ -15,6 +15,7 @@ use std::time::Duration;
 use curl_alloc::{OutOfMemory, TryVec as _, try_box};
 
 use super::io::{Events, Recv, Sent, Socket, SocketPoll, poll_together};
+use super::knobs::{Knobbed, SocketKnobs, drawn};
 pub(crate) use super::part::{Lower, Part};
 use crate::components::Component;
 use crate::error::{AGAIN_NUMBER, ErrorKind};
@@ -553,21 +554,40 @@ pub(crate) trait Layer: for<'a> Part<Below<'a>> + Send + fmt::Debug {
     }
 }
 
-/// The layers below one, then the socket: the stack split at the layer
-/// being called, so a layer reads and writes the ones below without
-/// aliasing itself.
 /// What a socket's filter keeps of its socket (`cf_socket_ctx`), which
-/// its stream holds: whether it received a byte (`got_first_byte`), and,
-/// on Windows, the size its send buffer was last set to and when that
-/// was last asked (`sndbuf_size`, `last_sndbuf_query_at`).
-#[derive(Debug, Default)]
+/// its stream holds: the filter it is, which says what it does; what the
+/// debug build's knobs make it do; whether it received a byte
+/// (`got_first_byte`); and, on Windows, the size its send buffer was
+/// last set to and when that was last asked (`sndbuf_size`,
+/// `last_sndbuf_query_at`).
+#[derive(Debug)]
 pub(crate) struct SocketKept {
+    filter: Component,
+    knobs: SocketKnobs,
     pub(crate) heard: Cell<bool>,
     #[cfg(windows)]
     send_buffer: Cell<(Option<Instant>, u32)>,
 }
 
 impl SocketKept {
+    /// What the filter `filter` keeps of a socket it has just made, the
+    /// debug build's knobs set as `knobs`.
+    pub(crate) fn new(filter: Component, knobs: SocketKnobs) -> SocketKept {
+        SocketKept {
+            filter,
+            knobs,
+            heard: Cell::new(false),
+            #[cfg(windows)]
+            send_buffer: Cell::new((None, 0)),
+        }
+    }
+
+    /// Whether its socket is UDP's, which the knobs leave alone but for
+    /// the sends they block (`Curl_cft_udp`).
+    fn udp(&self) -> bool {
+        self.filter == Component::Udp
+    }
+
     /// After a send that went, the send buffer sized to what the system
     /// finds ideal, asked at most once a second, as C's
     /// `win_update_sndbuf_size` does after each.
@@ -582,6 +602,9 @@ impl SocketKept {
     }
 }
 
+/// The layers below one, then the socket: the stack split at the layer
+/// being called, so a layer reads and writes the ones below without
+/// aliasing itself.
 pub(crate) struct Below<'a> {
     /// Bottom first.
     layers: &'a mut [Box<dyn Layer>],
@@ -657,6 +680,27 @@ impl Below<'_> {
         match self.layers.split_last_mut() {
             Some((top, layers)) => top.recv(cx, Below { layers, ..self }, buf),
             None => {
+                // The debug build's knobs first, said in the filter's name
+                // (`cf_socket_recv`): a receive blocked is said alone.
+                let mut buf = buf;
+                if let Some(kept) = self.kept {
+                    let len = buf.len();
+                    match kept.knobs.recv(len, kept.udp(), drawn) {
+                        Knobbed::Block => {
+                            let line = format_args!("recv(len={len}) SIMULATE EWOULDBLOCK");
+                            cx.of(kept.filter, line);
+                            return Ok(Recv::WouldBlock);
+                        }
+                        Knobbed::Cut(max) => {
+                            cx.of(
+                                kept.filter,
+                                format_args!("recv(len={len}) SIMULATE max read of {max} bytes"),
+                            );
+                            buf = &mut buf[..max];
+                        }
+                        Knobbed::AsAsked => {}
+                    }
+                }
                 let got = self.socket.recv(buf);
                 if let Err(e) = &got {
                     cx.socket_failed(e);
@@ -688,6 +732,28 @@ impl Below<'_> {
         match self.layers.split_last_mut() {
             Some((top, layers)) => top.send(cx, Below { layers, ..self }, bytes),
             None => {
+                // The debug build's knobs first, said in the filter's name
+                // (`cf_socket_send`): a send blocked is said alone, and a
+                // send cut short is said at the length it was asked.
+                let len = bytes.len();
+                let mut bytes = bytes;
+                if let Some(kept) = self.kept {
+                    match kept.knobs.send(len, kept.udp(), drawn) {
+                        Knobbed::Block => {
+                            let line = format_args!("send(len={len}) SIMULATE EWOULDBLOCK");
+                            cx.of(kept.filter, line);
+                            return Ok(Sent::WouldBlock);
+                        }
+                        Knobbed::Cut(n) => {
+                            cx.of(
+                                kept.filter,
+                                format_args!("send(len={len}) SIMULATE partial write of {n} bytes"),
+                            );
+                            bytes = &bytes[..n];
+                        }
+                        Knobbed::AsAsked => {}
+                    }
+                }
                 let sent = self.socket.send(bytes);
                 if let Err(e) = &sent {
                     cx.socket_failed(e);
@@ -707,7 +773,6 @@ impl Below<'_> {
                             (kind.number(), 0)
                         }
                     };
-                    let len = bytes.len();
                     cx.of(component, format_args!("send(len={len}) -> {code}, {n}"));
                 }
                 sent
@@ -942,6 +1007,7 @@ impl LayerStack {
     pub(crate) fn shutdown(
         &mut self,
         socket: &dyn Socket,
+        kept: Option<&SocketKept>,
         traced: Component,
         cx: &mut dyn LayerCx,
         shut: &mut usize,
@@ -956,7 +1022,7 @@ impl LayerStack {
                 layers: below,
                 socket,
                 traced: Some(traced),
-                kept: None,
+                kept,
             };
             // Each layer's end said in its name (`Curl_cshutdn_try_once_idx`).
             let filter = top[0].filter();
@@ -1528,5 +1594,192 @@ mod tests {
             kept: None,
         };
         assert!(!below.data_pending());
+    }
+
+    /// A context noting the lines said in a filter's name.
+    #[derive(Default)]
+    struct Lines(Vec<String>);
+
+    impl LayerCx for Lines {
+        fn now(&self) -> Instant {
+            ManualClock::new().unwrap().now()
+        }
+
+        fn trace(&mut self) -> Option<&mut dyn Trace> {
+            Some(self)
+        }
+
+        fn failures(&mut self) -> Option<&mut dyn Failures> {
+            None
+        }
+
+        fn transfer(&mut self) -> Option<&mut dyn ForTransfer> {
+            None
+        }
+
+        fn tls_sessions(&mut self) -> Option<&mut dyn TlsSessions> {
+            None
+        }
+
+        fn early_data(&mut self) -> Option<&mut dyn EarlyData> {
+            None
+        }
+
+        fn quic_timer(&mut self) -> Option<&mut dyn QuicTimer> {
+            None
+        }
+
+        fn h3_event(
+            &mut self,
+            _stream: crate::http3::StreamId,
+            _event: &crate::http3::StreamEvent<'_>,
+        ) -> crate::http3::Heard {
+            crate::http3::Heard::Fine
+        }
+
+        fn recv_room(&mut self) -> Option<&mut crate::conn::quic::RecvRoom> {
+            None
+        }
+
+        fn recv_buf(&mut self) -> Option<&mut crate::conn::buf::XferBuf> {
+            None
+        }
+    }
+
+    impl Trace for Lines {
+        fn line(&mut self, component: Component, line: fmt::Arguments<'_>) {
+            self.0.push(format!("[{}] {line}", component.name()));
+        }
+        fn line_with(&mut self, _: Component, _: &[&[u8]]) {
+            unreachable!("the socket's lines are text")
+        }
+        fn info_line(&mut self, _: fmt::Arguments<'_>) {}
+        fn info_line_with(&mut self, _: &[&[u8]]) {}
+        fn says_info(&self) -> bool {
+            false
+        }
+        fn traces(&self, _: Component) -> bool {
+            true
+        }
+    }
+
+    /// The knobs `given` sets, the rest none.
+    fn knobs(given: crate::conn::knobs::GivenKnobs<'_>) -> SocketKnobs {
+        SocketKnobs::from_given(given)
+    }
+
+    /// A socket's receive the debug build's RBLOCK blocks answers it
+    /// would block without reading, said alone in the filter's name, and
+    /// is not a byte heard; over UDP the knob leaves it be.
+    #[test]
+    fn rblock_blocks_a_receive_before_the_socket() {
+        let given = crate::conn::knobs::GivenKnobs {
+            rblock: Some(b"100"),
+            ..Default::default()
+        };
+        let talk = Conversation::new(b"0123456789", false).greeting();
+        let (s, _) = socket(Peer::Accepts, &talk);
+        let kept = SocketKept::new(Component::Tcp, knobs(given));
+        let mut cx = Lines::default();
+        let below = Below {
+            layers: &mut [],
+            socket: &*s,
+            traced: Some(Component::Tcp),
+            kept: Some(&kept),
+        };
+        let mut buf = [0u8; 16];
+        assert_eq!(below.recv(&mut cx, &mut buf).unwrap(), Recv::WouldBlock);
+        assert_eq!(cx.0, ["[TCP] recv(len=16) SIMULATE EWOULDBLOCK"]);
+        assert_eq!(talk.reads().0, 0, "the socket was not read");
+        assert!(!kept.heard.get());
+        let udp = SocketKept::new(Component::Udp, knobs(given));
+        let below = Below {
+            layers: &mut [],
+            socket: &*s,
+            traced: None,
+            kept: Some(&udp),
+        };
+        assert!(matches!(below.recv(&mut cx, &mut buf), Ok(Recv::Data(_))));
+    }
+
+    /// RMAX holds a receive to its size, said first, then the receive
+    /// said at that size, as C says it.
+    #[test]
+    fn rmax_holds_a_receive_to_its_size() {
+        let given = crate::conn::knobs::GivenKnobs {
+            rmax: Some(b"4"),
+            ..Default::default()
+        };
+        let talk = Conversation::new(b"0123456789", false).greeting();
+        let (s, _) = socket(Peer::Accepts, &talk);
+        let kept = SocketKept::new(Component::Tcp, knobs(given));
+        let mut cx = Lines::default();
+        let below = Below {
+            layers: &mut [],
+            socket: &*s,
+            traced: Some(Component::Tcp),
+            kept: Some(&kept),
+        };
+        let mut buf = [0u8; 16];
+        let got = below.recv(&mut cx, &mut buf).unwrap();
+        assert_eq!(got, Recv::Data(std::num::NonZeroUsize::new(4).unwrap()));
+        assert_eq!(&buf[..4], b"0123");
+        assert_eq!(
+            cx.0,
+            [
+                "[TCP] recv(len=16) SIMULATE max read of 4 bytes",
+                "[TCP] recv(len=4) -> 0, 4",
+            ]
+        );
+        assert_eq!(talk.reads(), (1, 4));
+    }
+
+    /// WPARTIAL cuts a send to its share, said first, then the send said
+    /// at the length it was asked; WBLOCK blocks a send before the
+    /// socket, said alone, UDP's too.
+    #[test]
+    fn wpartial_and_wblock_shape_a_send() {
+        let given = crate::conn::knobs::GivenKnobs {
+            wpartial: Some(b"50"),
+            ..Default::default()
+        };
+        let talk = Conversation::new(b"", false);
+        let (s, _) = socket(Peer::Accepts, &talk);
+        let kept = SocketKept::new(Component::Unix, knobs(given));
+        let mut cx = Lines::default();
+        let below = Below {
+            layers: &mut [],
+            socket: &*s,
+            traced: Some(Component::Unix),
+            kept: Some(&kept),
+        };
+        let sent = below.send(&mut cx, b"0123456789abcdefghij").unwrap();
+        assert_eq!(sent, Sent::Bytes(std::num::NonZeroUsize::new(10).unwrap()));
+        assert_eq!(talk.received(), b"0123456789");
+        assert_eq!(
+            cx.0,
+            [
+                "[UNIX] send(len=20) SIMULATE partial write of 10 bytes",
+                "[UNIX] send(len=20) -> 0, 10",
+            ]
+        );
+        let given = crate::conn::knobs::GivenKnobs {
+            wblock: Some(b"100"),
+            ..Default::default()
+        };
+        for filter in [Component::Tcp, Component::Udp] {
+            let kept = SocketKept::new(filter, knobs(given));
+            let mut cx = Lines::default();
+            let below = Below {
+                layers: &mut [],
+                socket: &*s,
+                traced: Some(filter),
+                kept: Some(&kept),
+            };
+            assert_eq!(below.send(&mut cx, b"abc").unwrap(), Sent::WouldBlock);
+            let name = filter.name();
+            assert_eq!(cx.0, [format!("[{name}] send(len=3) SIMULATE EWOULDBLOCK")]);
+        }
+        assert_eq!(talk.received(), b"0123456789", "nothing more went");
     }
 }

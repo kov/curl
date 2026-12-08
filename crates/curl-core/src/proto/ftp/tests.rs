@@ -69,6 +69,10 @@ impl Counted {
 }
 
 impl crate::conn::io::Net for Counted {
+    fn socket_knobs(&mut self) -> crate::conn::knobs::SocketKnobs {
+        self.0.lock().unwrap().socket_knobs()
+    }
+
     fn poll(
         &mut self,
         sockets: &mut [crate::conn::io::SocketPoll<'_>],

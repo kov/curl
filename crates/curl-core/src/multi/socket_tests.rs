@@ -93,6 +93,10 @@ impl MultiEvents<Tagged> for Sockets {
 struct Counting(FakeNet, Arc<Cell<u32>>);
 
 impl Net for Counting {
+    fn socket_knobs(&mut self) -> crate::conn::knobs::SocketKnobs {
+        self.0.socket_knobs()
+    }
+
     fn poll(
         &mut self,
         sockets: &mut [SocketPoll<'_>],
@@ -470,6 +474,10 @@ impl crate::conn::io::Resolver for Woken<'_> {
 struct Waking(FakeNet, TryArc<Waker>, Option<ResolverThreads>);
 
 impl Net for Waking {
+    fn socket_knobs(&mut self) -> crate::conn::knobs::SocketKnobs {
+        self.0.socket_knobs()
+    }
+
     fn poll(
         &mut self,
         sockets: &mut [SocketPoll<'_>],
@@ -681,6 +689,10 @@ impl crate::conn::io::Resolver for Stalled<'_> {
 struct Stalling(Arc<Lock<FakeNet>>);
 
 impl Net for Stalling {
+    fn socket_knobs(&mut self) -> crate::conn::knobs::SocketKnobs {
+        self.0.lock().unwrap().socket_knobs()
+    }
+
     fn poll(
         &mut self,
         sockets: &mut [SocketPoll<'_>],

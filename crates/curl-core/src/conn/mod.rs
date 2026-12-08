@@ -17,6 +17,7 @@ mod dns;
 pub(crate) mod h2proxy;
 pub(crate) mod h3proxy;
 pub mod io;
+pub mod knobs;
 pub(crate) mod layer;
 pub(crate) mod line;
 pub(crate) mod mux;

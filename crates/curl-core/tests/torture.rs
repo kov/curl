@@ -1554,6 +1554,10 @@ fn an_ftp_data_tunnel_s_wait_allocates_nothing_per_pass() {
 struct SharedNet(TryArc<curl_alloc::Lock<FakeNet>>);
 
 impl Net for SharedNet {
+    fn socket_knobs(&mut self) -> curl_core::conn::knobs::SocketKnobs {
+        self.0.lock().unwrap().socket_knobs()
+    }
+
     fn poll(
         &mut self,
         sockets: &mut [curl_core::conn::io::SocketPoll<'_>],

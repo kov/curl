@@ -1097,6 +1097,10 @@ fn a_wake_ends_a_wait_without_counting_and_is_consumed() {
 struct BrokenNet;
 
 impl Net for BrokenNet {
+    fn socket_knobs(&mut self) -> crate::conn::knobs::SocketKnobs {
+        crate::conn::knobs::SocketKnobs::NONE
+    }
+
     fn poll(
         &mut self,
         _: &mut [crate::conn::io::SocketPoll<'_>],
@@ -1787,6 +1791,10 @@ struct Patient {
 }
 
 impl Net for Patient {
+    fn socket_knobs(&mut self) -> crate::conn::knobs::SocketKnobs {
+        self.net.socket_knobs()
+    }
+
     fn poll(
         &mut self,
         sockets: &mut [crate::conn::io::SocketPoll<'_>],
@@ -2518,6 +2526,10 @@ fn the_next_transfer_reuses_the_connection_left() {
 struct Closes(FakeNet, std::sync::Arc<AtomicU32>);
 
 impl Net for Closes {
+    fn socket_knobs(&mut self) -> crate::conn::knobs::SocketKnobs {
+        self.0.socket_knobs()
+    }
+
     fn poll(
         &mut self,
         sockets: &mut [crate::conn::io::SocketPoll<'_>],
@@ -2564,6 +2576,10 @@ impl Net for Closes {
 struct OneNet(std::sync::Arc<curl_alloc::Lock<Closes>>);
 
 impl Net for OneNet {
+    fn socket_knobs(&mut self) -> crate::conn::knobs::SocketKnobs {
+        self.0.lock().unwrap().socket_knobs()
+    }
+
     fn poll(
         &mut self,
         sockets: &mut [crate::conn::io::SocketPoll<'_>],
@@ -6554,6 +6570,10 @@ struct Probed(
 );
 
 impl Net for Probed {
+    fn socket_knobs(&mut self) -> crate::conn::knobs::SocketKnobs {
+        self.0.socket_knobs()
+    }
+
     fn poll(
         &mut self,
         sockets: &mut [crate::conn::io::SocketPoll<'_>],
@@ -6773,5 +6793,140 @@ fn membership_reads_the_clock_only_when_the_multi_is_traced() {
             "[MULTI] [INIT] added to multi, mid=1, running=1, total=2\n",
             "[MULTI] [COMPLETED] removed from multi, mid=1, running=0, total=1\n",
         ]
+    );
+}
+
+/// The debug build's knobs the network gives for a socket reach the
+/// transfer's sends and receives through the multi: the request is sent
+/// half at a time and the answer read 4 bytes at a time, each said in the
+/// socket's filter's name (`cf_socket_ctx_init`, `cf_socket_send`,
+/// `cf_socket_recv`).
+#[test]
+fn the_network_s_socket_knobs_reach_a_transfer() {
+    use crate::conn::io::{Conversation, Peer};
+    use crate::conn::knobs::{GivenKnobs, SocketKnobs};
+    let clock = ManualClock::new().unwrap();
+    let at = std::net::SocketAddr::from(([127, 0, 0, 1], 1));
+    let answer: &[u8] = b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok";
+    let talk = Conversation::new(answer, true);
+    let knobs = SocketKnobs::from_given(GivenKnobs {
+        wpartial: Some(b"50"),
+        rmax: Some(b"4"),
+        ..GivenKnobs::default()
+    });
+    let net = FakeNet::new(clock.clone())
+        .with_peer(at, Peer::Accepts)
+        .with_conversation(at, talk.clone())
+        .with_socket_knobs(knobs);
+    let env = Env {
+        clock: Box::new(clock.clone()),
+        net: Box::new(net),
+        arena: ArenaPolicy::new(16, 0).unwrap(),
+        waker: None,
+    };
+    let mut m: Multi = Multi::with_env(env).unwrap();
+    let (mut e, lines) = traced("http://127.0.0.1:1/");
+    let components = crate::components::Components::new().unwrap();
+    components.configure(b"tcp");
+    e.set_components(Some(components));
+    let id = m.add(Box::new(e), (), &mut NoEvents).unwrap();
+    assert_eq!(drive_by_events(&mut m, id), Ok(Ok(())));
+    let request = talk.received();
+    assert!(request.ends_with(b"\r\n\r\n"), "the whole request went");
+    let lines = trace_of(&lines);
+    let first = request.len();
+    let half = first / 2;
+    let said = |line: String| {
+        assert!(
+            lines.iter().any(|l| l.ends_with(&format!("{line}\n"))),
+            "no {line}: {lines:#?}"
+        );
+    };
+    said(format!(
+        "[TCP] send(len={first}) SIMULATE partial write of {half} bytes"
+    ));
+    said(format!("[TCP] send(len={first}) -> 0, {half}"));
+    said("[TCP] recv(len=4) -> 0, 4".to_owned());
+    assert!(
+        lines
+            .iter()
+            .any(|l| l.contains("SIMULATE max read of 4 bytes")),
+        "{lines:#?}"
+    );
+    assert_eq!(talk.reads().1, 4, "each read had room for 4 bytes");
+}
+
+/// A transfer of `url` over a network whose sockets get `knobs`, peers
+/// at 127.0.0.1 and ::1 port 1 answering; what it came to, and its
+/// trace with the socket's filter's lines.
+fn knobbed(
+    knobs: crate::conn::knobs::SocketKnobs,
+    url: &str,
+) -> (Result<(), ErrorKind>, Vec<String>) {
+    use crate::conn::io::{Conversation, Peer};
+    let clock = ManualClock::new().unwrap();
+    let answer: &[u8] = b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n";
+    let mut net = FakeNet::new(clock.clone()).with_socket_knobs(knobs);
+    for ip in [
+        std::net::IpAddr::from([127, 0, 0, 1]),
+        std::net::Ipv6Addr::LOCALHOST.into(),
+    ] {
+        let at = std::net::SocketAddr::new(ip, 1);
+        net = net
+            .with_peer(at, Peer::Accepts)
+            .with_conversation(at, Conversation::new(answer, true));
+    }
+    let env = Env {
+        clock: Box::new(clock.clone()),
+        net: Box::new(net),
+        arena: ArenaPolicy::new(16, 0).unwrap(),
+        waker: None,
+    };
+    let mut m: Multi = Multi::with_env(env).unwrap();
+    let (mut e, lines) = traced(url);
+    let components = crate::components::Components::new().unwrap();
+    components.configure(b"tcp");
+    e.set_components(Some(components));
+    let id = m.add(Box::new(e), (), &mut NoEvents).unwrap();
+    let done = drive_by_events(&mut m, id).unwrap();
+    (done, trace_of(&lines))
+}
+
+/// The debug build's `CURL_DBG_SOCK_FAIL_IPV6` fails an IPv6 socket the
+/// library opens, with C's words, and leaves IPv4's be; its
+/// `CURL_DBG_SOCK_CONNECT_WAIT_MS` waits once a connect started, said
+/// in the socket's filter's name (`socket_open`, `cf_tcp_connect`).
+#[test]
+fn the_socket_knobs_fail_ipv6_and_wait_on_a_connect() {
+    use crate::conn::knobs::{GivenKnobs, SocketKnobs};
+    let fail = SocketKnobs::from_given(GivenKnobs {
+        fail_ipv6: true,
+        ..GivenKnobs::default()
+    });
+    let (done, lines) = knobbed(fail, "http://[::1]:1/");
+    assert_eq!(done, Err(ErrorKind::CouldntConnect));
+    assert!(
+        lines.contains(&"CURL_DBG_SOCK_FAIL_IPV6: failed to open socket\n".to_owned()),
+        "{lines:#?}"
+    );
+    let (done, _) = knobbed(fail, "http://127.0.0.1:1/");
+    assert_eq!(done, Ok(()));
+    let (done, lines) = knobbed(SocketKnobs::NONE, "http://[::1]:1/");
+    assert_eq!(done, Ok(()), "{lines:#?}");
+    let wait = SocketKnobs::from_given(GivenKnobs {
+        connect_wait_ms: Some(b"1"),
+        ..GivenKnobs::default()
+    });
+    let (done, lines) = knobbed(wait, "http://127.0.0.1:1/");
+    assert_eq!(done, Ok(()));
+    let at = |what: &str| {
+        lines
+            .iter()
+            .position(|l| l.ends_with(&format!("{what}\n")))
+            .unwrap_or_else(|| panic!("no {what}: {lines:#?}"))
+    };
+    assert_eq!(
+        at("[TCP] debug connect wait 1 ms"),
+        at("[TCP] local address 127.0.0.1 port 40000") + 1
     );
 }

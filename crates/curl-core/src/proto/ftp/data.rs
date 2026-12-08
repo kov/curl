@@ -385,7 +385,8 @@ impl DataConn {
                             return Err(ErrorKind::AbortedByCallback);
                         }
                     }
-                    let stream = Stream::new(sock);
+                    let knobs = DriveCx::new(cx, None).socket_knobs();
+                    let stream = Stream::new(sock, accept, knobs);
                     let chain = Chain::accepted(stream.socket().key());
                     self.up_with(cx, host, stream, peer, chain)?;
                 }
@@ -842,7 +843,11 @@ mod tests {
             }
             let calls = Arc::new(AtomicUsize::new(0));
             let socket = Sock::new(crate::conn::io::dial(&mut net, at), Closer::System);
-            let mut stream = Stream::new(socket);
+            let mut stream = Stream::new(
+                socket,
+                Component::Tcp,
+                crate::conn::knobs::SocketKnobs::NONE,
+            );
             stream
                 .layers_mut()
                 .push(curl_alloc::try_box(Asked(calls.clone())).unwrap())

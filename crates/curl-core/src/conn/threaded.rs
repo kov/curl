@@ -119,11 +119,14 @@ impl DebugVars {
 
 /// The number `given` starts with, if it is one no larger than `max`
 /// (`curlx_str_number`).
-fn number(given: Option<&[u8]>, max: u64) -> Option<u64> {
+pub(crate) fn number(given: Option<&[u8]>, max: u64) -> Option<u64> {
     let digits = given?.iter().take_while(|b| b.is_ascii_digit());
     let mut n: Option<u64> = None;
     for &d in digits {
-        let next = n.unwrap_or(0) * 10 + u64::from(d - b'0');
+        let next = n
+            .unwrap_or(0)
+            .checked_mul(10)?
+            .checked_add(u64::from(d - b'0'))?;
         if next > max {
             return None;
         }

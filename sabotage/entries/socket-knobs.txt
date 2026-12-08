@@ -1,0 +1,111 @@
+=== a socket knob's share takes the byte above C's threshold only
+file: crates/curl-core/src/conn/knobs.rs
+witness: curl-core conn::knobs::tests::a_share_takes_the_bytes_from_cs_threshold_up
+--- old
+        u32::from(drawn) >= (100 - u32::from(self.0)) * 256 / 100
+--- new
+        u32::from(drawn) > (100 - u32::from(self.0)) * 256 / 100
+
+=== a share over 100 is taken as a socket knob's
+file: crates/curl-core/src/conn/knobs.rs
+witness: curl-core conn::knobs::tests::values_are_read_as_c_reads_them
+--- old
+        let percent = |v| Percent::of(number(v, 100));
+--- new
+        let percent = |v| Percent::of(number(v, 255).map(|n| n.min(100)));
+
+=== a send cut short by WPARTIAL may take no byte
+file: crates/curl-core/src/conn/knobs.rs
+witness: curl-core conn::knobs::tests::wpartial_cuts_a_send_of_more_than_eight_bytes
+--- old
+            return Knobbed::Cut((len * usize::from(self.wpartial.0) / 100).max(1));
+--- new
+            return Knobbed::Cut(len * usize::from(self.wpartial.0) / 100);
+
+=== WPARTIAL cuts a send of 8 bytes too
+file: crates/curl-core/src/conn/knobs.rs
+witness: curl-core conn::knobs::tests::wpartial_cuts_a_send_of_more_than_eight_bytes
+--- old
+        if !udp && !self.wpartial.is_none() && len > 8 {
+--- new
+        if !udp && !self.wpartial.is_none() && len >= 8 {
+
+=== RBLOCK and RMAX reach UDP's receives
+file: crates/curl-core/src/conn/knobs.rs
+witness: curl-core conn::layer::tests::rblock_blocks_a_receive_before_the_socket
+--- old
+        if udp {
+            return Knobbed::AsAsked;
+        }
+        if !self.rblock.is_none() && self.rblock.takes(draw()) {
+--- new
+        if !self.rblock.is_none() && self.rblock.takes(draw()) {
+
+=== a receive RBLOCK blocks still reads the socket
+file: crates/curl-core/src/conn/layer.rs
+witness: curl-core conn::layer::tests::rblock_blocks_a_receive_before_the_socket
+--- old
+                            cx.of(kept.filter, line);
+                            return Ok(Recv::WouldBlock);
+--- new
+                            cx.of(kept.filter, line);
+
+=== a receive RMAX holds is given all its room
+file: crates/curl-core/src/conn/layer.rs
+witness: curl-core conn::layer::tests::rmax_holds_a_receive_to_its_size
+--- old
+                            buf = &mut buf[..max];
+--- new
+
+=== a send WPARTIAL cut short is said at its cut length
+file: crates/curl-core/src/conn/layer.rs
+witness: curl-core conn::layer::tests::wpartial_and_wblock_shape_a_send
+--- old
+                    cx.of(component, format_args!("send(len={len}) -> {code}, {n}"));
+--- new
+                    let len = bytes.len();
+                    cx.of(component, format_args!("send(len={len}) -> {code}, {n}"));
+
+=== a layer's shutdown reads past the socket's knobs
+file: crates/curl-core/src/conn/layer.rs
+witness: curl-core conn::shutdown::tests::a_shutdown_reads_through_the_socket_s_knobs
+--- old
+                traced: Some(traced),
+                kept,
+--- new
+                traced: Some(traced),
+                kept: None,
+
+=== a transfer's network does not pass its socket knobs on
+file: crates/curl-core/src/multi/cx.rs
+witness: curl-core multi::tests::the_network_s_socket_knobs_reach_a_transfer
+--- old
+        self.step.rest.net.socket_knobs()
+--- new
+        crate::conn::knobs::SocketKnobs::NONE
+
+=== the stream an attempt becomes drops the knobs read for its socket
+file: crates/curl-core/src/conn/connect.rs
+witness: curl-core multi::tests::the_network_s_socket_knobs_reach_a_transfer
+--- old
+            let mut stream = Stream::new(won.socket, component, won.knobs);
+            #[cfg(test)]
+--- new
+            let mut stream = Stream::new(won.socket, component, SocketKnobs::NONE);
+            #[cfg(test)]
+
+=== FAIL_IPV6 fails IPv4's sockets too
+file: crates/curl-core/src/conn/connect.rs
+witness: curl-core multi::tests::the_socket_knobs_fail_ipv6_and_wait_on_a_connect
+--- old
+            && matches!(remote, Remote::Inet(SocketAddr::V6(_)))
+--- new
+            && matches!(remote, Remote::Inet(_))
+
+=== the connect wait is not said
+file: crates/curl-core/src/conn/connect.rs
+witness: curl-core multi::tests::the_socket_knobs_fail_ipv6_and_wait_on_a_connect
+--- old
+            cx.of(component, format_args!("debug connect wait {ms} ms"));
+--- new
+            let _ = ms;

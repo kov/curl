@@ -591,6 +591,10 @@ impl<H: Host> ConnCx for DriveCx<'_, '_, H> {
         }
     }
 
+    fn application_opens(&self) -> bool {
+        self.step.easy().options().sockets.open.is_some()
+    }
+
     fn configure_socket(&mut self, socket: &dyn Socket) -> Configured {
         let configurer = self.step.easy().options().sockets.configure.clone();
         match configurer {
@@ -725,6 +729,10 @@ impl<H: Host> Net for DriveCx<'_, '_, H> {
             .net
             .interface_address(name, v6, remote_scope, scope_id)
     }
+
+    fn socket_knobs(&mut self) -> crate::conn::knobs::SocketKnobs {
+        self.step.rest.net.socket_knobs()
+    }
 }
 
 /// A transfer's share, which keeps a kind of data, and what the
@@ -826,6 +834,10 @@ impl<H: Host> Net for Announcing<'_, H> {
         scope_id: u32,
     ) -> crate::conn::io::InterfaceAddress {
         self.net.interface_address(name, v6, remote_scope, scope_id)
+    }
+
+    fn socket_knobs(&mut self) -> crate::conn::knobs::SocketKnobs {
+        self.net.socket_knobs()
     }
 }
 
@@ -1731,6 +1743,10 @@ mod tests {
     }
 
     impl Net for Recording {
+        fn socket_knobs(&mut self) -> crate::conn::knobs::SocketKnobs {
+            self.0.socket_knobs()
+        }
+
         fn poll(
             &mut self,
             sockets: &mut [SocketPoll<'_>],

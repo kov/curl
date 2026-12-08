@@ -6,9 +6,8 @@
 use std::fmt;
 
 use crate::components::{Component, Components};
-use crate::conn::io::Sent;
 use crate::conn::{ConnNumber, TransferNumber};
-use crate::error::{AGAIN_NUMBER, ErrorKind};
+use crate::error::ErrorKind;
 use crate::handler::DebugKind;
 use crate::multi::raw::Notes;
 use crate::multi::state::{ConnRank, StepCx};
@@ -175,26 +174,6 @@ fn push_name<H: Host>(cx: &StepCx<'_, H>, line: &mut Text<LINE_MAX>, component: 
     } else {
         line.push_fmt(format_args!("[{name}] "));
     }
-}
-
-/// What a send of `len` bytes on the connection came to (`cf_socket_send`),
-/// in the socket's filter's name, `component`.
-pub(crate) fn sent<H: Host>(
-    cx: &mut StepCx<'_, H>,
-    component: Component,
-    len: usize,
-    sent: &std::io::Result<Sent>,
-) {
-    let (code, n) = match sent {
-        Ok(Sent::Bytes(n)) => (0, n.get()),
-        Ok(Sent::WouldBlock) => (AGAIN_NUMBER, 0),
-        Err(_) => (ErrorKind::SendError.number(), 0),
-    };
-    of(
-        cx,
-        component,
-        format_args!("send(len={len}) -> {code}, {n}"),
-    );
 }
 
 /// `of` with a line made of `parts`, which need not be text.

@@ -17,7 +17,6 @@ use crate::conn::io::{Events, Remote, Sent};
 use crate::error::ErrorKind;
 use crate::multi::Host;
 use crate::proto::http1::request::decimal;
-use crate::trace;
 
 /// The line being sent.
 #[derive(Debug)]
@@ -126,25 +125,18 @@ pub(super) fn step<H: Host>(
         Some(Handshake::Haproxy(p)) => p,
         _ => unreachable!("the PROXY line is being sent"),
     };
+    // The socket's filter traces each send and says why one failed
+    // (`cf_socket_send`).
     while p.sent < p.line.len() {
         let sent = s
             .machine
             .dialed()
             .stream()
-            .send(cx, &p.line[p.sent..], None);
-        trace::sent(cx, component, p.line.len() - p.sent, &sent);
+            .send(cx, &p.line[p.sent..], Some(component));
         match sent {
             Ok(Sent::Bytes(n)) => p.sent += n.get(),
             Ok(Sent::WouldBlock) => return Ok(Wake::Idle),
-            Err(e) => {
-                let why = curl_os::error::ErrorText::of(&e);
-                let kind = trace::fail_with(
-                    cx,
-                    ErrorKind::SendError,
-                    &[b"Send failure: ", why.as_bytes()],
-                );
-                return Err(Failure::Transfer(kind));
-            }
+            Err(_) => return Err(Failure::Transfer(ErrorKind::SendError)),
         }
     }
     s.machine.dialed().mark_made(Handshook::Preface);

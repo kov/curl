@@ -169,7 +169,10 @@ Where a report is a weakness C keeps, the rewrite may do the safe thing (`HARDEN
   in a commit message is such a text. Its reproducer and state go to
   `build/UPSTREAM-REGISTER.md`, and a report to curl's security team is drafted
   (`build/UPSTREAM-REPORTS-DRAFT.md`, reproducers in `build/upstream-repro/`) and sent by the
-  owner before the commits that diverge are pushed.
+  owner before the commits that diverge are pushed. This holds only for a weakness curl
+  would treat as a vulnerability under its `docs/VULN-DISCLOSURE-POLICY.md`; any other is
+  an ordinary bug, described plainly, and holds back no push (`HARDENING.md`, "Diverging
+  from C for security").
 
 ## 8. Review
 

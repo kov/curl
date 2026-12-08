@@ -239,6 +239,14 @@ is described only in the private `build/UPSTREAM-REGISTER.md`, never in a tracke
 commit message, until it is. Run the C build on the case before writing the divergence, so
 the entry rests on an observation.
 
+Keeping a weakness private is only for one curl itself would treat as a vulnerability, judged
+by its `docs/VULN-DISCLOSURE-POLICY.md` and its record. Its "not security issues" list rules
+out, among others, flaws in experimental features, busy loops a timeout ends, and a server or
+proxy the user chose doing what its position already allows. Such a flaw, and one upstream
+has already dismissed, is an ordinary bug: described plainly in tracked text, it holds back
+no push and needs no report to the security team. Judge each against the policy before
+treating it as secret; do not default to secrecy.
+
 ## Reviews
 
 Two kinds, run as a pair after each batch of upstream security reports and at the end of a

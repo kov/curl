@@ -1200,3 +1200,12 @@ witness: curl-core conn::capsule::tests::a_part_is_not_pending_and_the_end_under
         if let Some(kind) = self.failure.filter(|_| false) {
             return Err(self.failed(kind));
         }
+
+=== a read of a tunnel not yet established says the proxy's answer is pending
+file: crates/curl-core/src/conn/h2proxy.rs
+witness: curl-core conn::h2proxy::tests::a_read_has_data_pending_where_the_tunnel_gives_some
+features: test-util debug-hooks
+--- old
+            || (self.tunnel.state == TunnelState::Established && self.origin_data_held())
+--- new
+            || self.origin_data_held()

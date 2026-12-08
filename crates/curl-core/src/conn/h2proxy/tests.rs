@@ -215,6 +215,43 @@ fn a_tunnel_holding_the_origin_s_data_has_input_pending() {
     }
 }
 
+/// A read has data pending where the session's input holds bytes, or an
+/// established tunnel holds what the origin sent; what a tunnel not yet
+/// established holds is the proxy's answer, which no read gives
+/// (`cf_h2_proxy_data_pending`).
+#[test]
+fn a_read_has_data_pending_where_the_tunnel_gives_some() {
+    use crate::conn::quic::tests::Scripted;
+    for (state, held, input, pending) in [
+        (TunnelState::Established, false, false, false),
+        (TunnelState::Established, true, false, true),
+        (TunnelState::Connect, true, false, false),
+        (TunnelState::Connect, false, true, true),
+        (TunnelState::Established, false, true, true),
+    ] {
+        let mut p = H2Proxy::open(&crate::http2::fake::FakeH2, 100).unwrap();
+        p.tunnel.state = state;
+        p.tunnel.stream = Some(StreamId(1));
+        if held {
+            let data = Event::Data {
+                stream: StreamId(1),
+                bytes: b"HTTP/1.1 200 OK\r\n\r\n",
+            };
+            assert_eq!(p.tunnel.heard(&data), Ok(Heard::Fine));
+        }
+        if input {
+            p.input.extend_from_slice(b"\0");
+        }
+        let socket = Scripted::default();
+        let mut layers: [Box<dyn Layer>; 1] = [Box::new(Under)];
+        assert_eq!(
+            p.data_pending(Below::new(&mut layers, &socket)),
+            pending,
+            "{state:?} held {held} input {input}"
+        );
+    }
+}
+
 /// A tunnel whose session a fatal failure ended is dead, whatever is
 /// below, and shuts down at once, saying no goodbye it could not send
 /// (`Curl_ngh2_valid` in `cf_h2_proxy_is_alive` and

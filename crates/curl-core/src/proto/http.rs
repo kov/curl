@@ -49,6 +49,7 @@ use std::num::NonZeroUsize;
 
 pub(crate) mod alt_svc;
 pub(crate) mod cookies;
+mod final_head;
 mod h2;
 pub(crate) use h2::decode_status;
 mod h3;
@@ -69,7 +70,9 @@ pub(crate) mod negotiate;
 pub(crate) mod rtsp;
 pub(crate) mod sigv4;
 pub(crate) mod ws;
+
 use super::http1::response::{self, Exchange, HeadError, HeadEvent, HeadParser, LineKind};
+pub(crate) use final_head::FinalHead;
 
 /// The most reads one step makes (`sendrecv_dl`: the first and
 /// `maxloops`' ten more), so a peer that sends faster than it is read
@@ -2735,6 +2738,8 @@ impl Request {
             .first()
             .map(u8::to_ascii_lowercase)
             .filter(|_| line.kind == LineKind::Header);
+        // A header line's head is the one its status line began.
+        let final_head = FinalHead::unless_interim(*interim);
         // What its challenges offer is the report's as the line is read,
         // before it is delivered (`Curl_http_input_auth`).
         let (host, proxy) = line.offered;
@@ -2811,34 +2816,38 @@ impl Request {
                     negotiated = Some((side, any || taken, taken));
                 }
             }
-            if cx.easy().auth.host_picks_negotiate()
+            if let Some(fin) = final_head
+                && cx.easy().auth.host_picks_negotiate()
                 && strip_name(line.bytes, b"Persistent-Auth:").is_some()
             {
                 let value = fields::header_value(line.bytes).unwrap_or(&[]);
-                negotiate::persistence(cx, lease.get(), value)?;
+                negotiate::persistence(cx, fin, lease.get(), value)?;
             }
         }
         // A cookie is stored before its line is traced (`http_header`).
-        if letter == Some(b's')
+        if let Some(fin) = final_head
+            && letter == Some(b's')
             && let Some(value) = strip_name(line.bytes, b"Set-Cookie:")
         {
             let proxied = cx.report_mut().used_proxy();
             let site = cookie_site(cookie_host, target, peer, proxied);
-            cookies::set_by_server(cx, value, &site)?;
+            cookies::set_by_server(cx, fin, value, &site)?;
         }
         // As is a host's HSTS, from a response over HTTPS (`http_header_s`).
-        if letter == Some(b's')
+        if let Some(fin) = final_head
+            && letter == Some(b's')
             && let Some(value) = strip_name(line.bytes, b"Strict-Transport-Security:")
         {
             let value = value.strip_suffix(b"\n").unwrap_or(value);
             let value = value.strip_suffix(b"\r").unwrap_or(value);
-            hsts::from_field(cx, peer.name(), value, peer.scheme().over_tls())?;
+            hsts::from_field(cx, fin, peer.name(), value, peer.scheme().over_tls())?;
         }
         // And its alternative services (`http_header_a`).
-        if letter == Some(b'a')
+        if let Some(fin) = final_head
+            && letter == Some(b'a')
             && let Some(value) = strip_name(line.bytes, b"Alt-Svc:")
         {
-            alt_svc::from_field(cx, peer, over, value, peer.scheme().over_tls())?;
+            alt_svc::from_field(cx, fin, peer, over, value, peer.scheme().over_tls())?;
         }
         // And what RTSP reads of it (`Curl_rtsp_parseheader`).
         if line.kind == LineKind::Header
@@ -2867,12 +2876,14 @@ impl Request {
                 pipeline.status(cx, line.bytes, *interim)?;
             }
             LineKind::Header => {
-                if letter == Some(b'r')
+                if final_head.is_some()
+                    && letter == Some(b'r')
                     && let Some(wait) = framing::retry_after(line.bytes, cx.unix_time())
                 {
                     cx.report_mut().set_retry_after(wait);
                 }
-                if letter == Some(b'c')
+                if final_head.is_some()
+                    && letter == Some(b'c')
                     && let Some(media) = framing::content_type(line.bytes)
                 {
                     cx.report_mut()

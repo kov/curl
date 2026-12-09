@@ -4221,6 +4221,27 @@ fn a_cookie_set_goes_with_the_next_request() {
     assert!(added.is_some() && added < line, "{added:?} {line:?}");
 }
 
+/// What a 1xx response says changes nothing that outlives it: its cookie
+/// is not stored, nor its retry wait or media type kept; the final
+/// response's are (upstream #24166, test 1817).
+#[test]
+fn an_interim_response_sets_nothing() {
+    let reply = b"HTTP/1.1 103 Early Hints\r\nSet-Cookie: early=1; path=/\r\n\
+        Retry-After: 30\r\nContent-Type: text/x-early\r\n\r\n\
+        HTTP/1.1 200 OK\r\nSet-Cookie: final=2; path=/\r\nContent-Length: 0\r\n\r\n";
+    let (mut m, talk, _) = server(&[reply], false);
+    let mut ran = get(&mut m, "/", talk, |o| {
+        o.http.cookies.make_mut().unwrap().files.push(b"").unwrap();
+    });
+    assert_eq!(ran.result, Ok(()));
+    assert_eq!(ran.easy.report().retry_after(), None);
+    assert_eq!(ran.easy.report().content_type(), None);
+    assert_eq!(
+        ran.easy.cookie_list().unwrap(),
+        [b"127.0.0.1\tFALSE\t/\tFALSE\t0\tfinal\t2".to_vec()]
+    );
+}
+
 /// Without the jar on, a server's cookies are not kept.
 #[test]
 fn no_jar_keeps_no_cookies() {

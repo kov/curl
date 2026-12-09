@@ -17,6 +17,7 @@ use crate::trace;
 /// the version the response came in.
 pub(crate) fn from_field<H: Host>(
     cx: &mut StepCx<'_, H>,
+    _: super::FinalHead,
     origin: &Peer,
     over: Alpn,
     value: &[u8],

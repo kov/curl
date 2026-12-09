@@ -588,9 +588,9 @@ impl Meta {
     }
 
     /// A `Proxy-Connection:` line, which C reads for nothing more
-    /// (`http_header_p`).
+    /// (`http_header_p`); a 1xx's says nothing of the connection.
     fn proxy_connection(&mut self, line: &[u8], status: Status, asked: &Asked) -> Option<Note> {
-        if !asked.http_proxy {
+        if !asked.http_proxy || status.code < 200 {
             return None;
         }
         match status.version {

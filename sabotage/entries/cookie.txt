@@ -6,26 +6,29 @@ file: crates/curl-core/src/proto/http.rs
 witness: curl-core proto::http::tests::a_cookie_set_goes_with_the_next_request
 --- old
         // A cookie is stored before its line is traced (`http_header`).
-        if letter == Some(b's')
+        if let Some(fin) = final_head
+            && letter == Some(b's')
             && let Some(value) = strip_name(line.bytes, b"Set-Cookie:")
         {
             let proxied = cx.report_mut().used_proxy();
             let site = cookie_site(cookie_host, target, peer, proxied);
-            cookies::set_by_server(cx, value, &site)?;
+            cookies::set_by_server(cx, fin, value, &site)?;
         }
         // As is a host's HSTS, from a response over HTTPS (`http_header_s`).
-        if letter == Some(b's')
+        if let Some(fin) = final_head
+            && letter == Some(b's')
             && let Some(value) = strip_name(line.bytes, b"Strict-Transport-Security:")
         {
             let value = value.strip_suffix(b"\n").unwrap_or(value);
             let value = value.strip_suffix(b"\r").unwrap_or(value);
-            hsts::from_field(cx, peer.name(), value, peer.scheme().over_tls())?;
+            hsts::from_field(cx, fin, peer.name(), value, peer.scheme().over_tls())?;
         }
         // And its alternative services (`http_header_a`).
-        if letter == Some(b'a')
+        if let Some(fin) = final_head
+            && letter == Some(b'a')
             && let Some(value) = strip_name(line.bytes, b"Alt-Svc:")
         {
-            alt_svc::from_field(cx, peer, over, value, peer.scheme().over_tls())?;
+            alt_svc::from_field(cx, fin, peer, over, value, peer.scheme().over_tls())?;
         }
         // And what RTSP reads of it (`Curl_rtsp_parseheader`).
         if line.kind == LineKind::Header
@@ -42,18 +45,20 @@ witness: curl-core proto::http::tests::a_cookie_set_goes_with_the_next_request
         trace::bytes(cx, DebugKind::HeaderIn, line.bytes);
 --- new
         // As is a host's HSTS, from a response over HTTPS (`http_header_s`).
-        if letter == Some(b's')
+        if let Some(fin) = final_head
+            && letter == Some(b's')
             && let Some(value) = strip_name(line.bytes, b"Strict-Transport-Security:")
         {
             let value = value.strip_suffix(b"\n").unwrap_or(value);
             let value = value.strip_suffix(b"\r").unwrap_or(value);
-            hsts::from_field(cx, peer.name(), value, peer.scheme().over_tls())?;
+            hsts::from_field(cx, fin, peer.name(), value, peer.scheme().over_tls())?;
         }
         // And its alternative services (`http_header_a`).
-        if letter == Some(b'a')
+        if let Some(fin) = final_head
+            && letter == Some(b'a')
             && let Some(value) = strip_name(line.bytes, b"Alt-Svc:")
         {
-            alt_svc::from_field(cx, peer, over, value, peer.scheme().over_tls())?;
+            alt_svc::from_field(cx, fin, peer, over, value, peer.scheme().over_tls())?;
         }
         // And what RTSP reads of it (`Curl_rtsp_parseheader`).
         if line.kind == LineKind::Header
@@ -68,14 +73,14 @@ witness: curl-core proto::http::tests::a_cookie_set_goes_with_the_next_request
             trace_codings(cx, tale);
         }
         trace::bytes(cx, DebugKind::HeaderIn, line.bytes);
-        if letter == Some(b's')
+        if let Some(fin) = final_head
+            && letter == Some(b's')
             && let Some(value) = strip_name(line.bytes, b"Set-Cookie:")
         {
             let proxied = cx.report_mut().used_proxy();
             let site = cookie_site(cookie_host, target, peer, proxied);
-            cookies::set_by_server(cx, value, &site)?;
+            cookies::set_by_server(cx, fin, value, &site)?;
         }
-
 === the application's cookies go without the jar's
 file: crates/curl-core/src/proto/http/cookies.rs
 witness: curl-core proto::http::tests::a_cookie_set_goes_with_the_next_request

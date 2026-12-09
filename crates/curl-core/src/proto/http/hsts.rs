@@ -69,6 +69,7 @@ pub(crate) fn upgrade<H: Host>(
 /// said so (`http_header_s`).
 pub(crate) fn from_field<H: Host>(
     cx: &mut StepCx<'_, H>,
+    _: super::FinalHead,
     host: &[u8],
     value: &[u8],
     secured: bool,

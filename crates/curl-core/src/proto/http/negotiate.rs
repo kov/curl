@@ -420,6 +420,7 @@ pub(crate) fn challenged<H: Host>(
 /// each request authenticates again, as the server says.
 pub(crate) fn persistence<H: Host>(
     cx: &mut StepCx<'_, H>,
+    _: super::FinalHead,
     conn: &mut Conn,
     value: &[u8],
 ) -> Result<(), ErrorKind> {

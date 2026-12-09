@@ -1757,3 +1757,11 @@ witness: curl-core auth::digest::tests::reads_challenges_as_c
         if d.nonce.is_none() || session && d.qop.is_none() {
 --- new
         if d.nonce.is_none() {
+
+=== a 1xx response's headers change state as a final response's do
+file: crates/curl-core/src/proto/http/final_head.rs
+witness: curl-core proto::http::tests::an_interim_response_sets_nothing
+--- old
+        (!interim).then_some(FinalHead(()))
+--- new
+        Some(FinalHead(())).filter(|_| interim || !interim)

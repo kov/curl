@@ -324,6 +324,7 @@ fn read_all(file: &mut impl std::io::Read) -> Result<Vec<u8>, LoadError> {
 /// since the request started.
 pub(super) fn set_by_server<H: Host>(
     cx: &mut StepCx<'_, H>,
+    _: super::FinalHead,
     value: &[u8],
     site: &Site<'_>,
 ) -> Result<(), ErrorKind> {

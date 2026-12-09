@@ -11,7 +11,7 @@
 use curl_alloc::{OutOfMemory, TryVec as _};
 
 use crate::error::ErrorKind;
-use crate::hash::hmac_sha256;
+use crate::hash::{Secret, hmac_sha256};
 use crate::libraries::{ED25519_KEY_LEN, ED25519_SIGNATURE_LEN, Ed25519, Ed25519Error};
 use crate::multi::Host;
 use crate::multi::state::StepCx;
@@ -185,38 +185,18 @@ pub(crate) fn sign(request: &Request<'_>) -> Signing {
     Signing { notes, result }
 }
 
-/// The key, zeroed when dropped.
-struct Secret(Vec<u8>);
-
-impl Drop for Secret {
-    fn drop(&mut self) {
-        self.0.fill(0);
-        std::hint::black_box(&self.0);
-    }
-}
-
 /// The signature made, zeroed when dropped.
 enum Mac {
-    HmacSha256([u8; 32]),
-    Ed25519([u8; ED25519_SIGNATURE_LEN]),
+    HmacSha256(Secret<[u8; 32]>),
+    Ed25519(Secret<[u8; ED25519_SIGNATURE_LEN]>),
 }
 
 impl Mac {
     fn bytes(&self) -> &[u8] {
         match self {
-            Mac::HmacSha256(bytes) => bytes,
-            Mac::Ed25519(bytes) => bytes,
+            Mac::HmacSha256(bytes) => &bytes.0,
+            Mac::Ed25519(bytes) => &bytes.0,
         }
-    }
-}
-
-impl Drop for Mac {
-    fn drop(&mut self) {
-        match self {
-            Mac::HmacSha256(bytes) => bytes.fill(0),
-            Mac::Ed25519(bytes) => bytes.fill(0),
-        }
-        std::hint::black_box(&*self);
     }
 }
 
@@ -324,7 +304,7 @@ fn signed(request: &Request<'_>, notes: &mut Vec<Vec<u8>>) -> Result<Option<Vec<
     notes.try_push(joined(&[b"httpsig: Signature base: [", &base.0, b"]"])?)?;
     let mac = match algorithm {
         SignatureAlgorithm::Ed25519 => {
-            Mac::Ed25519(signed_ed25519(request.ed25519, &key, &base.0)?)
+            Mac::Ed25519(Secret(signed_ed25519(request.ed25519, &key, &base.0)?))
         }
         SignatureAlgorithm::HmacSha256 => Mac::HmacSha256(hmac_sha256(&key.0, &[&base.0])),
     };
@@ -351,7 +331,7 @@ fn signed(request: &Request<'_>, notes: &mut Vec<Vec<u8>>) -> Result<Option<Vec<
 /// (`Curl_ed25519_sign`).
 fn signed_ed25519(
     signer: Option<&dyn Ed25519>,
-    key: &Secret,
+    key: &Secret<Vec<u8>>,
     base: &[u8],
 ) -> Result<[u8; ED25519_SIGNATURE_LEN], SignError> {
     let key: &[u8; ED25519_KEY_LEN] = key
@@ -386,7 +366,7 @@ fn algorithm_name(algorithm: SignatureAlgorithm) -> &'static [u8] {
 
 /// The key's bytes, from its hex with its line ends left out
 /// (`decode_hex_key`).
-fn decode_hex_key(hex: &[u8]) -> Result<Secret, SignError> {
+fn decode_hex_key(hex: &[u8]) -> Result<Secret<Vec<u8>>, SignError> {
     let end = hex
         .iter()
         .rposition(|&b| b != b'\r' && b != b'\n')

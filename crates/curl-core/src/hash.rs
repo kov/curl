@@ -251,41 +251,58 @@ impl Hash for Sha256 {
     }
 }
 
+/// Bytes that are a secret, or are made from one, zeroed as they are
+/// dropped: a key, a password made into one, a key derived from either.
+/// Built in place, a growable buffer reserved whole first, so that no
+/// copy is left behind as it grows.
+pub(crate) struct Secret<B: AsMut<[u8]>>(pub(crate) B);
+
+impl<B: AsMut<[u8]>> Drop for Secret<B> {
+    fn drop(&mut self) {
+        let bytes = self.0.as_mut();
+        bytes.fill(0);
+        std::hint::black_box(bytes);
+    }
+}
+
 /// HMAC (RFC 2104) over SHA-256 of `parts`, one after the other, under
 /// `key` (`Curl_hmacit` with `Curl_HMAC_SHA256`): a key longer than a
-/// block is hashed first.
-pub(crate) fn hmac_sha256(key: &[u8], parts: &[&[u8]]) -> [u8; 32] {
+/// block is hashed first. What it makes is a key as often as not, and is
+/// zeroed as it is dropped.
+pub(crate) fn hmac_sha256(key: &[u8], parts: &[&[u8]]) -> Secret<[u8; 32]> {
     hmac::<Sha256>(key, parts)
 }
 
 /// HMAC over MD5, likewise (`Curl_HMAC_MD5`), its 16 bytes.
 pub(crate) fn hmac_md5(key: &[u8], parts: &[&[u8]]) -> [u8; 16] {
     let mut out = [0; 16];
-    out.copy_from_slice(&hmac::<Md5>(key, parts)[..16]);
+    out.copy_from_slice(&hmac::<Md5>(key, parts).0[..16]);
     out
 }
 
-/// HMAC over `H`, whose blocks are 64 bytes, as MD5's and SHA-256's are.
-fn hmac<H: Hash>(key: &[u8], parts: &[&[u8]]) -> [u8; 32] {
+/// HMAC over `H`, whose blocks are 64 bytes, as MD5's and SHA-256's are:
+/// the key's block, its two pads and the inner digest zeroed as they go.
+fn hmac<H: Hash>(key: &[u8], parts: &[&[u8]]) -> Secret<[u8; 32]> {
     const BLOCK: usize = 64;
-    let mut padded = [0u8; BLOCK];
+    let mut padded = Secret([0u8; BLOCK]);
     if key.len() > BLOCK {
         let mut hashed = H::default();
         hashed.update(key);
-        padded[..H::LEN].copy_from_slice(&hashed.finish()[..H::LEN]);
+        let hashed = Secret(hashed.finish());
+        padded.0[..H::LEN].copy_from_slice(&hashed.0[..H::LEN]);
     } else {
-        padded[..key.len()].copy_from_slice(key);
+        padded.0[..key.len()].copy_from_slice(key);
     }
     let mut inner = H::default();
-    inner.update(&padded.map(|b| b ^ 0x36));
+    inner.update(&Secret(padded.0.map(|b| b ^ 0x36)).0);
     for part in parts {
         inner.update(part);
     }
-    let inner = inner.finish();
+    let inner = Secret(inner.finish());
     let mut outer = H::default();
-    outer.update(&padded.map(|b| b ^ 0x5c));
-    outer.update(&inner[..H::LEN]);
-    outer.finish()
+    outer.update(&Secret(padded.0.map(|b| b ^ 0x5c)).0);
+    outer.update(&inner.0[..H::LEN]);
+    Secret(outer.finish())
 }
 
 const SHA512_K: [u64; 80] = [
@@ -481,9 +498,20 @@ mod tests {
         let short = [0x5a; 63];
         let block = [&short[..], &[0]].concat();
         assert_eq!(
-            hmac_sha256(&short, &[b"message"]),
-            hmac_sha256(&block, &[b"message"])
+            hmac_sha256(&short, &[b"message"]).0,
+            hmac_sha256(&block, &[b"message"]).0
         );
+    }
+
+    /// A secret's bytes are zeroed as it is dropped, whatever holds them.
+    #[test]
+    fn a_secret_is_zeroed_as_it_is_dropped() {
+        let mut held = [7u8; 32];
+        drop(Secret(&mut held[..]));
+        assert_eq!(held, [0; 32]);
+        let mut grown = vec![7u8; 5];
+        drop(Secret(&mut grown));
+        assert_eq!(grown, [0; 5]);
     }
 
     /// The test cases of RFC 4231, the fifth's output truncated as it
@@ -531,10 +559,10 @@ mod tests {
             ),
         ];
         for (key, data, want) in cases {
-            let mac = hex(&hmac_sha256(key, &[data]));
+            let mac = hex(&hmac_sha256(key, &[data]).0);
             assert!(mac.starts_with(want), "{mac} for {want}");
             let (a, b) = data.split_at(data.len() / 3);
-            assert_eq!(hex(&hmac_sha256(key, &[a, b])), mac);
+            assert_eq!(hex(&hmac_sha256(key, &[a, b]).0), mac);
         }
     }
 

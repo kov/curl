@@ -2906,7 +2906,7 @@ fn an_imported_session_resumes_the_peer_its_hmac_names() {
     assert_eq!(backend.log().resumed, 0);
 
     let salt = [9u8; 32];
-    let hmac = crate::hash::hmac_sha256(&salt, &[key.as_bytes()]);
+    let hmac = crate::hash::hmac_sha256(&salt, &[key.as_bytes()]).0;
     let both = [salt, hmac].concat();
     let ticket = crate::tls::fake::TICKET;
     let len = u16::try_from(ticket.len()).unwrap().to_be_bytes();

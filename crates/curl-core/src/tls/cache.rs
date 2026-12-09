@@ -429,7 +429,7 @@ impl SaltedHmac {
     fn of_key(salt: [u8; SALT_LEN], key: &[u8]) -> SaltedHmac {
         SaltedHmac {
             salt,
-            hmac: hmac_sha256(&salt, &[key]),
+            hmac: hmac_sha256(&salt, &[key]).0,
         }
     }
 

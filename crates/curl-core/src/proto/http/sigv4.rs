@@ -8,7 +8,7 @@ use curl_alloc::{OutOfMemory, TryVec as _};
 
 use crate::error::ErrorKind;
 use crate::handler::LentBytes;
-use crate::hash::{Hash as _, Sha256, hmac_sha256};
+use crate::hash::{Hash as _, Secret, Sha256, hmac_sha256};
 use crate::proto::http1::request::UserHeaders;
 
 /// The longest provider, region or service (`MAX_SIGV4_LEN`).
@@ -265,13 +265,22 @@ fn signed(request: &Request<'_>, notes: &mut Vec<Vec<u8>>) -> Result<Vec<u8>, Si
         &to_sign,
         b"]",
     ])?)?;
-    let mut secret = joined(&[params.provider0, b"4", request.password])?;
-    secret[..params.provider0.len()].make_ascii_uppercase();
-    let key = hmac_sha256(&secret, &[date]);
-    let key = hmac_sha256(&key, &[params.region]);
-    let key = hmac_sha256(&key, &[params.service]);
-    let key = hmac_sha256(&key, &[&request_type]);
-    let signature = hex(&hmac_sha256(&key, &[&to_sign]))?;
+    // The password made into the first key, and each key derived from it,
+    // are zeroed as they are dropped.
+    let mut secret = Secret(Vec::new());
+    secret
+        .0
+        .try_reserve_exact(params.provider0.len() + 1 + request.password.len())
+        .map_err(|_| OutOfMemory)?;
+    for part in [params.provider0, b"4", request.password] {
+        secret.0.try_extend_from_slice(part)?;
+    }
+    secret.0[..params.provider0.len()].make_ascii_uppercase();
+    let key = hmac_sha256(&secret.0, &[date]);
+    let key = hmac_sha256(&key.0, &[params.region]);
+    let key = hmac_sha256(&key.0, &[params.service]);
+    let key = hmac_sha256(&key.0, &[&request_type]);
+    let signature = hex(&hmac_sha256(&key.0, &[&to_sign]).0)?;
     notes.try_push(joined(&[b"aws_sigv4: Signature - ", &signature])?)?;
     let user = crate::url::escape(request.user)?;
     let mut lines = joined(&[

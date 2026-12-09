@@ -23,3 +23,12 @@ witness: curl-core hash::tests::unit1601_md5
         *word = u32::from_le_bytes(block[i * 4..i * 4 + 4].try_into().expect("four bytes"));
 --- new
         *word = u32::from_be_bytes(block[i * 4..i * 4 + 4].try_into().expect("four bytes"));
+
+=== a secret is left in memory as it is dropped
+file: crates/curl-core/src/hash.rs
+witness: curl-core hash::tests::a_secret_is_zeroed_as_it_is_dropped
+--- old
+        bytes.fill(0);
+        std::hint::black_box(bytes);
+--- new
+        std::hint::black_box(bytes);

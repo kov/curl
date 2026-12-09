@@ -889,8 +889,13 @@ impl PerTransfer<'_, '_> {
         finish(self.op, run, given, easy, &self.out, bar, ended)
     }
 
-    /// Open what it uploads, for an attempt (`pre_transfer`).
-    fn pre_transfer(&self, run: &Shared<'_, '_>, easy: &mut Easy) -> Result<(), Pre> {
+    /// Open what it uploads, for an attempt (`pre_transfer`). The first
+    /// attempt starts the `--retry-max-time` clock: not the transfer's
+    /// making, which in parallel may be long before a slot is free.
+    fn pre_transfer(&mut self, run: &Shared<'_, '_>, easy: &mut Easy) -> Result<(), Pre> {
+        if self.retrying.retries == 0 {
+            self.retrying.start = Instant::now();
+        }
         // Every read of the upload waits no longer than `--max-time` from
         // the attempt's start, and none is made past it (`tool_read_cb`).
         let timeout = Some(self.op.timeout_ms)
@@ -1486,7 +1491,8 @@ const MAX_REQUEST_COOKIE: usize = 8200;
 /// What `--retry` keeps across one transfer's attempts (C's
 /// `per_transfer`'s `retry_*`).
 struct Retrying {
-    /// When the first attempt started.
+    /// When the first attempt started; until then, when the transfer was
+    /// made.
     start: Instant,
     /// Attempts made again so far.
     retries: u64,

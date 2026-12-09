@@ -10,7 +10,9 @@ use std::time::Duration;
 use curl_alloc::{OutOfMemory, TryVec, try_format};
 use curl_core::conn::io::Remote;
 use curl_core::error::ErrorKind;
-use curl_core::report::{CertInfo, HeaderStore, Origins, Request, ResponseVersion, TransferReport};
+use curl_core::report::{
+    CertInfo, HeaderError, HeaderStore, Origins, Request, ResponseVersion, TransferReport,
+};
 use curl_core::url::{GetOptions, ParseOptions, Part, Url};
 use curl_os::fs::{self, Keep};
 
@@ -229,6 +231,8 @@ pub(crate) struct Facts<'a> {
     /// The run's files written under a name a server gave, which a file
     /// `%output{}` opens is taken back from.
     pub(crate) server_named: Option<&'a crate::output::ServerNamed>,
+    /// `--path-as-is`: the URL's parts are read with its dot segments.
+    pub(crate) path_as_is: bool,
 }
 
 /// A format, as given or as read from a file.
@@ -542,20 +546,27 @@ fn header_value(
     };
     let (mut request, mut index) = (0u16, 0);
     let mut written = false;
-    while let Ok(h) = headers.get(name, index, ORIGIN, Request::Nth(request)) {
-        if written {
-            separator(sep, out)?;
+    loop {
+        match headers.get(name, index, ORIGIN, Request::Nth(request)) {
+            Ok(h) => {
+                if written {
+                    separator(sep, out)?;
+                }
+                out.write_all(h.value)?;
+                written = true;
+                if h.index + 1 < h.amount {
+                    index += 1;
+                    continue;
+                }
+            }
+            // A response without the header, a redirect's say: the next.
+            Err(HeaderError::Missing) => {}
+            Err(_) => break,
         }
-        out.write_all(h.value)?;
-        written = true;
-        if h.index + 1 < h.amount {
-            index += 1;
-        } else {
-            let Some(next) = request.checked_add(1) else {
-                break;
-            };
-            (request, index) = (next, 0);
-        }
+        let Some(next) = request.checked_add(1) else {
+            break;
+        };
+        (request, index) = (next, 0);
     }
     Ok(())
 }
@@ -809,7 +820,7 @@ fn value<'a>(var: Var, facts: &Facts<'a>) -> Value<'a> {
             } else {
                 facts.url
             };
-            url_part(url, part).map_or(Value::Missing, Value::Owned)
+            url_part(url, part, facts.path_as_is).map_or(Value::Missing, Value::Owned)
         }
         Var::UrlEffective => Value::Bytes(r.url().unwrap_or_default()),
         Var::UrlNum => number(facts.urlnum),
@@ -946,11 +957,13 @@ fn write_seconds(out: &mut dyn Write, d: Duration) -> std::io::Result<()> {
 }
 
 /// `part` of `url`, read as `urlpart` reads it: a scheme guessed if none
-/// is given, any scheme allowed, the scheme's port if none is given.
-fn url_part(url: &[u8], part: Part) -> Option<Vec<u8>> {
+/// is given, any scheme allowed, the scheme's port if none is given, and
+/// the path as the transfer takes it.
+fn url_part(url: &[u8], part: Part, path_as_is: bool) -> Option<Vec<u8>> {
     let parse = ParseOptions {
         guess_scheme: true,
         non_support_scheme: true,
+        path_as_is,
         ..ParseOptions::NONE
     };
     let get = GetOptions {
@@ -1077,6 +1090,7 @@ mod tests {
             method: b"GET",
             report: &report,
             server_named: None,
+            path_as_is: false,
         };
         let mut out = Vec::new();
         value(lookup(name.as_bytes()).unwrap().var, &facts)
@@ -1099,6 +1113,7 @@ mod tests {
             method: b"GET",
             report: &report,
             server_named: None,
+            path_as_is: false,
         };
         let mut out = Vec::new();
         json(&facts, &mut out).unwrap();
@@ -1226,6 +1241,7 @@ mod tests {
             method: b"GET",
             report: &report,
             server_named: None,
+            path_as_is: false,
         };
         let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
         write_to(format.as_bytes(), &facts, &mut stdout, &mut stderr);
@@ -1267,7 +1283,7 @@ mod tests {
     }
 
     /// `%header{}`: the last response's first of a name, or every
-    /// request's in turn with a separator, until a request lacks it
+    /// request's in turn with a separator, past a request that lacks it
     /// (tests 764, 765, 1670).
     #[test]
     fn writes_headers_as_c() {
@@ -1279,12 +1295,16 @@ mod tests {
         ]);
         let value =
             |name: &[u8], all: Option<&[u8]>| written(|out| header_value(&store, name, all, out));
-        assert_eq!(value(b"this", Some(b"***")), "one***two***three");
+        assert_eq!(value(b"this", Some(b"***")), "one***two***three***four");
         assert_eq!(
             value(b"this", Some(b"-{\\}-\\n\\q")),
-            "one-{}-\n\\qtwo-{}-\n\\qthree"
+            "one-{}-\n\\qtwo-{}-\n\\qthree-{}-\n\\qfour"
         );
-        assert_eq!(value(b"this", Some(b"\\r|\\t")), "one\r|\ttwo\r|\tthree");
+        assert_eq!(
+            value(b"this", Some(b"\\r|\\t")),
+            "one\r|\ttwo\r|\tthree\r|\tfour"
+        );
+        assert_eq!(value(b"none", Some(b",")), "");
         assert_eq!(value(b"this", None), "four");
         assert_eq!(value(b"other", None), "");
         let piece = |format: &[u8]| render(format);
@@ -1480,6 +1500,7 @@ mod tests {
                 method: b"GET",
                 report: &report,
             server_named: None,
+            path_as_is: false,
             };
             let store = HeaderStore::of_requests(&[
                 &[b"Name: one\r\n", b"name: two\r\n"],

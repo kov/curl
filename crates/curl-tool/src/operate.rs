@@ -3765,6 +3765,7 @@ fn finish(
             method: easy.effective_method(),
             report: easy.report(),
             server_named: Some(&run.server_named),
+            path_as_is: op.path_as_is,
         };
         write_out::write(format.bytes(), &facts, run.stdout);
     }

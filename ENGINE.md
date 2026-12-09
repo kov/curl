@@ -1701,9 +1701,10 @@ borrows it too, where C reads into the connection's own `inbufq`: what reaches t
 the same bytes in the same reads. An idle connection in the pool holds a receive buffer of its own only where a read left it
 bytes (a proxy's answer, a WebSocket's 101) or a handshake or a read with no multi read in it. The
 end of input marks the connection `close` only where its protocol closes there, as HTTP's read
-and a line protocol's command do; a POP3 or IMAP body the server ends by closing leaves it to
-go back to the pool, "left intact", for the next transfer's health check to find dead, as C
-does. A connection that multiplexes (§4.4) is
+and a line protocol's command do; an IMAP body the server ends by closing leaves it to go back
+to the pool, "left intact", for the next transfer's health check to find dead, as C does. A
+POP3 body ended so, before its end-of-body marker, fails the transfer as a partial file, and the
+failure closes the connection. A connection that multiplexes (§4.4) is
 leased by several transfers at once: `Use::Leased(n)` counts them, one more for each that joins
 it and each pushed transfer. FTP's data connection is a second stream beside the control
 connection, held by the transfer's FTP request (`proto::ftp::Request`, `proto::ftp::data::DataConn`),

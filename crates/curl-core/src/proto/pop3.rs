@@ -107,8 +107,9 @@ pub(crate) struct Pop3Conn {
 }
 
 /// Where a retrieval's bytes go: through the end-of-body scan. The
-/// connection's end writes nothing through the writers, as C's `pop3_write`
-/// passes over `is_eos`.
+/// connection's end comes only before the end-of-body marker, which stops
+/// the reading once whole, and fails the transfer as a partial file
+/// (`pop3_write` with `is_eos`).
 struct Body<'a> {
     pipeline: &'a mut Pipeline,
     eob: &'a mut Eob,
@@ -126,8 +127,13 @@ impl<H: Host, S> Sink<H, S> for Body<'_> {
 
     fn end(&mut self, cx: &mut StepCx<'_, H>, _: &mut S) -> Result<(), ErrorKind> {
         trace::debug_info(cx, format_args!("sendrecv_dl: we are done"));
-        crate::deliver::write_resp(cx, 0, true, Ok(()));
-        Ok(())
+        let cut = trace::fail(
+            cx,
+            ErrorKind::PartialFile,
+            format_args!("POP3 response ended before the end-of-body marker"),
+        );
+        crate::deliver::write_resp(cx, 0, true, Err(cut));
+        Err(cut)
     }
 }
 

@@ -330,7 +330,7 @@ addressed(url, b"pop3", &mut crate::auth::gate::FirstOrigin::fresh(), cx)?
 
 === the connection's end marks every protocol's connection for closing
 file: crates/curl-core/src/conn/mux.rs
-witness: curl-core proto::pop3::tests::over_the_wire::a_body_ended_by_closing_leaves_the_connection_to_the_pool
+witness: curl-core conn::pool::tests::a_connection_moves_bytes_both_ways
 --- old
         stream.recv(cx, max, Some(socket))
     }
@@ -444,3 +444,14 @@ features: test-util
 --- new
     pub(crate) fn goodbye_wants(&self) -> Events {
         Events::NONE
+
+=== a POP3 body the server ends by closing, before the end-of-body marker, ends the transfer well
+file: crates/curl-core/src/proto/pop3.rs
+witness: curl-core proto::pop3::tests::over_the_wire::a_body_ended_by_closing_is_a_partial_file
+features: test-util
+--- old
+        crate::deliver::write_resp(cx, 0, true, Err(cut));
+        Err(cut)
+--- new
+        crate::deliver::write_resp(cx, 0, true, Err(cut));
+        Ok(())

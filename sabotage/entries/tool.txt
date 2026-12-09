@@ -1376,12 +1376,12 @@ witness: curl-tool uploads_standard_input_without_waiting_for_it
 file: crates/curl-tool/src/operate/nonblocking.rs
 witness: curl-tool uploads_standard_input_without_waiting_for_it
 --- old
-            match wait_readable(&file.lock().expect("no panic holds it"), left) {
+    match wait_readable(&file.lock().expect("no panic holds it"), left) {
 --- new
-            match {
-                let _ = (file, left);
-                Ok::<u32, std::io::Error>(1)
-            } {
+    match {
+        let _ = (file, left);
+        Ok::<u32, std::io::Error>(1)
+    } {
 
 === the progress bar lets `-T .` go on when it draws nothing, too soon
 file: crates/curl-tool/src/bar.rs
@@ -1449,6 +1449,14 @@ witness: curl-tool an_upload_ends_once_its_time_is_up
             };
 --- new
             let left = self.timeout.saturating_sub(self.start.elapsed());
+
+=== a wait for the upload that ends with nothing is taken as input there
+file: crates/curl-tool/src/operate/nonblocking.rs
+witness: curl-tool an_upload_ends_once_its_time_is_up
+--- old
+        Ok(0) => None,
+--- new
+        Ok(0) => Some(Waited::Ready),
 
 === a backslash escapes only a colon in `--cert`'s name
 file: crates/curl-tool/src/options/cert.rs

@@ -240,7 +240,8 @@ pub(super) enum Waited {
     Ready,
     /// The time allowed is spent, and that is told.
     TimedOut,
-    /// The wait itself failed.
+    /// The wait itself failed; Windows does not wait.
+    #[cfg_attr(windows, expect(dead_code, reason = "Windows reads a file as it is"))]
     Failed,
 }
 
@@ -272,20 +273,29 @@ impl ReadLimit {
                 self.timed_out.store(true, Ordering::Relaxed);
                 return Waited::TimedOut;
             };
-            #[cfg(unix)]
-            match wait_readable(&file.lock().expect("no panic holds it"), left) {
-                Ok(0) => {}
-                Ok(_) => return Waited::Ready,
-                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
-                Err(_) => return Waited::Failed,
-            }
-            #[cfg(windows)]
-            {
-                let _ = (file, left);
-                return Waited::Ready;
+            if let Some(waited) = wait_once(file, left) {
+                return waited;
             }
         }
     }
+}
+
+/// One wait of at most `left` for something to read in `file`: none if it
+/// ended with nothing, to be looked at again.
+#[cfg(unix)]
+fn wait_once(file: &Lock<File>, left: Duration) -> Option<Waited> {
+    match wait_readable(&file.lock().expect("no panic holds it"), left) {
+        Ok(0) => None,
+        Ok(_) => Some(Waited::Ready),
+        Err(e) if e.kind() == std::io::ErrorKind::Interrupted => None,
+        Err(_) => Some(Waited::Failed),
+    }
+}
+
+/// Windows cannot wait for a file: it is read as it is.
+#[cfg(windows)]
+fn wait_once(_: &Lock<File>, _: Duration) -> Option<Waited> {
+    Some(Waited::Ready)
 }
 
 /// Reads standard input for one attempt (`tool_read_cb`).

@@ -43,35 +43,16 @@ pub enum CacheFile {
     ReadOnly,
 }
 
-/// What a file's failed close does to its save: a write the kernel held
-/// may fail only then.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum OnClose {
-    /// The save fails, and the target keeps what it held (the cookie jar,
-    /// `cookie_output`).
-    Fails,
-    /// The save goes on as if it had closed (HSTS and alt-svc, whose
-    /// `fclose` C does not check).
-    Ignored,
-}
-
-impl OnClose {
-    /// What the save makes of the file's close, which `closed` says.
-    fn verdict(self, closed: io::Result<()>) -> Result<(), SaveError> {
-        match (self, closed) {
-            (OnClose::Fails, Err(_)) => Err(SaveError::Write),
-            _ => Ok(()),
-        }
-    }
-}
-
 /// How many random letters and digits name the file written first.
 const TEMP_NAME: usize = 40;
 
 /// Write `text` to the file at `path`, in place of what it held. On
 /// Windows C looks at no file there first: it always writes a new one
-/// and renames it over, in text mode.
-pub(crate) fn replace(path: &[u8], text: &[u8], on_close: OnClose) -> Result<(), SaveError> {
+/// and renames it over, in text mode. A write that fails, its close
+/// included (a write the kernel held may fail only then), fails the
+/// save and leaves the target as it was (`cookie_output`,
+/// `Curl_hsts_save`, `Curl_altsvc_save`).
+pub(crate) fn replace(path: &[u8], text: &[u8]) -> Result<(), SaveError> {
     let target = c_path(path)?;
     // Opened as C's `fopen(.., "a")` opens it: made if missing, what it
     // holds kept until the new file replaces it; a file that is not a
@@ -83,15 +64,15 @@ pub(crate) fn replace(path: &[u8], text: &[u8], on_close: OnClose) -> Result<(),
         if !was.is_file() {
             let mut out = Writer::new(file, Mode::TEXT);
             out.write_all(text)?;
-            return on_close.verdict(fs::close(out.into_inner()));
+            return Ok(fs::close(out.into_inner())?);
         }
         was
     };
     let temp = temp_beside(path)?;
     #[cfg(unix)]
-    let written = write_temp(&temp, &was, text, on_close);
+    let written = write_temp(&temp, &was, text);
     #[cfg(windows)]
-    let written = write_temp(&temp, text, on_close);
+    let written = write_temp(&temp, text);
     let renamed = written.and_then(|()| Ok(fs::rename(&temp, &target)?));
     if renamed.is_err() {
         let _ = fs::remove(&temp);
@@ -121,12 +102,7 @@ fn temp_beside(path: &[u8]) -> Result<std::ffi::CString, SaveError> {
 /// Write `text` to a new file at `temp`, with the mode of the file it is
 /// to replace if the same user and group own them.
 #[cfg(unix)]
-fn write_temp(
-    temp: &CStr,
-    was: &std::fs::Metadata,
-    text: &[u8],
-    on_close: OnClose,
-) -> Result<(), SaveError> {
+fn write_temp(temp: &CStr, was: &std::fs::Metadata, text: &[u8]) -> Result<(), SaveError> {
     let file = fs::open_write(temp, Keep::Absent, 0o600)?;
     let new = file.metadata()?;
     if new.uid() == was.uid() && new.gid() == was.gid() {
@@ -138,18 +114,18 @@ fn write_temp(
     // As text (`FOPEN_WRITETEXT`), which is binary here.
     let mut out = Writer::new(file, Mode::TEXT);
     out.write_all(text)?;
-    on_close.verdict(fs::close(out.into_inner()))
+    Ok(fs::close(out.into_inner())?)
 }
 
 /// Write `text` to a new file at `temp`, readable and writable, in text
 /// mode as C's `fdopen(.., "wt")` writes it: each line feed after a
 /// carriage return. Windows has no mode to copy (`HAVE_FCHMOD`).
 #[cfg(windows)]
-fn write_temp(temp: &CStr, text: &[u8], on_close: OnClose) -> Result<(), SaveError> {
+fn write_temp(temp: &CStr, text: &[u8]) -> Result<(), SaveError> {
     let file = fs::open_write(temp, Keep::Absent, 0o600)?;
     let mut out = Writer::new(file, Mode::TEXT);
     out.write_all(text)?;
-    on_close.verdict(fs::close(out.into_inner()))
+    Ok(fs::close(out.into_inner())?)
 }
 
 /// What C puts after the directory a temporary file is made in
@@ -210,17 +186,6 @@ fn c_path(path: &[u8]) -> Result<std::ffi::CString, SaveError> {
 mod tests {
     use super::*;
 
-    /// A failed close fails the cookie jar's save and not a cache's,
-    /// whose close C does not check; a close that went fails neither.
-    #[test]
-    fn a_failed_close_fails_only_the_save_that_asks() {
-        let failed = || Err(io::Error::from_raw_os_error(5));
-        assert_eq!(OnClose::Fails.verdict(failed()), Err(SaveError::Write));
-        assert_eq!(OnClose::Ignored.verdict(failed()), Ok(()));
-        assert_eq!(OnClose::Fails.verdict(Ok(())), Ok(()));
-        assert_eq!(OnClose::Ignored.verdict(Ok(())), Ok(()));
-    }
-
     #[test]
     fn finds_the_directory_as_c() {
         assert_eq!(dir_of(b"/a/b/file"), Some(&b"/a/b"[..]));
@@ -265,17 +230,12 @@ mod tests {
         let dir = scratch("text");
         let path = dir.join("jar");
         std::fs::write(&path, b"old and longer").unwrap();
-        replace(
-            path.as_os_str().as_encoded_bytes(),
-            b"a\nb\n\nc",
-            OnClose::Fails,
-        )
-        .unwrap();
+        replace(path.as_os_str().as_encoded_bytes(), b"a\nb\n\nc").unwrap();
         assert_eq!(std::fs::read(&path).unwrap(), b"a\r\nb\r\n\r\nc");
         // Nothing is left beside it.
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
         std::fs::remove_dir_all(&dir).unwrap();
-        assert_eq!(replace(b"", b"new", OnClose::Fails), Err(SaveError::Write));
+        assert_eq!(replace(b"", b"new"), Err(SaveError::Write));
     }
 
     #[cfg(unix)]
@@ -287,7 +247,7 @@ mod tests {
         std::fs::write(&path, b"old and longer").unwrap();
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o640)).unwrap();
         let bytes = path.as_os_str().as_encoded_bytes();
-        replace(bytes, b"new", OnClose::Fails).unwrap();
+        replace(bytes, b"new").unwrap();
         assert_eq!(std::fs::read(&path).unwrap(), b"new");
         let mode = std::fs::metadata(&path).unwrap().mode() & 0o777;
         assert_eq!(mode, 0o640);
@@ -310,12 +270,12 @@ mod tests {
         let path = dir.join("jar");
         std::fs::write(&path, b"old").unwrap();
         let before = std::fs::metadata(&path).unwrap().ino();
-        replace(path.as_os_str().as_encoded_bytes(), b"new", OnClose::Fails).unwrap();
+        replace(path.as_os_str().as_encoded_bytes(), b"new").unwrap();
         assert_ne!(std::fs::metadata(&path).unwrap().ino(), before);
         std::fs::remove_dir_all(&dir).unwrap();
         // No file could be made beside `/dev/null`.
-        assert_eq!(replace(b"/dev/null", b"new", OnClose::Fails), Ok(()));
-        assert_eq!(replace(b"", b"new", OnClose::Fails), Err(SaveError::Write));
+        assert_eq!(replace(b"/dev/null", b"new"), Ok(()));
+        assert_eq!(replace(b"", b"new"), Err(SaveError::Write));
     }
 
     // The user's groups from `/proc`, which only Linux has.
@@ -343,7 +303,7 @@ mod tests {
         std::fs::write(&path, b"old").unwrap();
         std::os::unix::fs::chown(&path, None, Some(other)).unwrap();
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o640)).unwrap();
-        replace(path.as_os_str().as_encoded_bytes(), b"new", OnClose::Fails).unwrap();
+        replace(path.as_os_str().as_encoded_bytes(), b"new").unwrap();
         let meta = std::fs::metadata(&path).unwrap();
         assert_eq!((meta.gid(), meta.mode() & 0o777), (egid, 0o600));
         std::fs::remove_dir_all(&dir).unwrap();
@@ -359,7 +319,7 @@ mod tests {
         let dir = scratch("long");
         let path = dir.join("j".repeat(255));
         std::fs::write(&path, b"old").unwrap();
-        replace(path.as_os_str().as_encoded_bytes(), b"new", OnClose::Fails).unwrap();
+        replace(path.as_os_str().as_encoded_bytes(), b"new").unwrap();
         assert_eq!(std::fs::read(&path).unwrap(), b"new");
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
         std::fs::remove_dir_all(&dir).unwrap();
@@ -376,7 +336,7 @@ mod tests {
         let path = dir.join("jar");
         std::fs::write(&path, b"old").unwrap();
         std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o500)).unwrap();
-        let saved = replace(path.as_os_str().as_encoded_bytes(), b"new", OnClose::Fails);
+        let saved = replace(path.as_os_str().as_encoded_bytes(), b"new");
         let left = std::fs::read(&path).unwrap();
         std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
         std::fs::remove_dir_all(&dir).unwrap();

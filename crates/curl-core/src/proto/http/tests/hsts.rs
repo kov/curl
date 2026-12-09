@@ -535,3 +535,20 @@ fn a_read_only_file_is_not_written_back() {
     e.save_hsts().unwrap();
     assert!(file.text().contains("\nkept.example \""), "{}", file.text());
 }
+
+/// A cache that cannot be written fails its save (unit1660, upstream
+/// f13c9e4f26).
+#[cfg(target_os = "linux")]
+#[test]
+fn a_cache_that_cannot_be_written_fails_its_save() {
+    let (mut m, talk) = named_server(&[OK]);
+    let mut e = Easy::new();
+    e.enable_hsts(CacheFile::ReadWrite).unwrap();
+    let url = format!("http://sts.example:{PORT}/a");
+    let mut ran = get_with(&mut m, e, "/a", talk, |o| {
+        o.set_url(Some(url.as_bytes())).unwrap();
+        o.http.hsts.make_mut().unwrap().file = Some(b"/dev/full".to_vec());
+    });
+    assert_eq!(ran.result, Ok(()));
+    assert_eq!(ran.easy.save_hsts(), Err(crate::save::SaveError::Write));
+}

@@ -281,3 +281,12 @@ witness: curl-core altsvc::tests::unit1654_percent_encoded_protocol_ids
     if !token.contains(&b'%') {
 --- new
     if true {
+
+=== a cache file that cannot be written is saved all the same
+file: crates/curl-core/src/easy.rs
+witness: curl-core proto::http::tests::alt_svc::a_cache_that_cannot_be_written_fails_its_save
+features: test-util
+--- old
+                crate::save::replace(file, &alt_svc.text()?)
+--- new
+                crate::save::replace(file, &alt_svc.text()?).or(Ok(()))

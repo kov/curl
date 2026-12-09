@@ -352,3 +352,18 @@ fn ipv6_alternative(dst: &str) {
         ran.seen.text()
     );
 }
+
+/// A cache that cannot be written fails its save (unit1654, upstream
+/// f13c9e4f26).
+#[cfg(target_os = "linux")]
+#[test]
+fn a_cache_that_cannot_be_written_fails_its_save() {
+    let (mut m, talk, _) = server(&[OK], false);
+    let mut e = Easy::new();
+    e.add_alt_svc_file(None).unwrap();
+    let mut ran = get_with(&mut m, e, "/", talk, |o| {
+        o.http.alt_svc.make_mut().unwrap().file = Some(b"/dev/full".to_vec());
+    });
+    assert_eq!(ran.result, Ok(()));
+    assert_eq!(ran.easy.save_alt_svc(), Err(crate::save::SaveError::Write));
+}

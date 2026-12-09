@@ -1190,6 +1190,20 @@ so: weaknesses kept because C has them.
   `proxy_header_lines_appended_after_the_option_are_sent`
   (`crates/curl-sys-abi/src/handle_tests.rs`).
 
+## State C hands the application
+
+- **The resolver-start callback is given no resolver state.** `CURLOPT_RESOLVER_START_FUNCTION`
+  is called with NULL as its `resolver_state` for every lookup. C's c-ares build hands it the
+  c-ares channel of each name it resolves, the HTTPS record's and the addresses' alike
+  (`Curl_resolv_announce_start`, `lib/vdns/asyn-ares.c`), which its documentation says can set
+  up the channel's DNS servers; its threaded build without c-ares, and the shortcuts for an
+  address or `localhost`, hand NULL as here. The rewrite's c-ares channel belongs to its
+  resolver crate and is not lent to the application. Measured 2026-12-09 against the default
+  C build: `state=set` on both calls there, NULL here. Of the libcurl users surveyed, pycurl
+  calls the callback and ignores the state, and ethon and node-libcurl do not offer it. Pinned by
+  `the_resolver_start_callback_is_given_no_resolver_state`
+  (`crates/curl-sys-abi/src/handle_tests.rs`).
+
 ## Connections C reuses whatever they were set up with
 
 - **An SSH connection serves a transfer that asks for a host key check only if it was checked

@@ -6602,6 +6602,55 @@ fn header_lines_appended_after_the_option_are_sent() {
     }
 }
 
+/// What `the_resolver_start_callback_is_given_no_resolver_state` saw.
+#[derive(Default)]
+struct ResolveStarts {
+    calls: usize,
+    state_given: bool,
+}
+
+unsafe extern "C" fn resolve_starts(
+    state: *mut c_void,
+    _: *mut c_void,
+    data: *mut c_void,
+) -> c_int {
+    // SAFETY: the test's `ResolveStarts`, which outlives the transfer.
+    let seen = unsafe { &mut *data.cast::<ResolveStarts>() };
+    seen.calls += 1;
+    seen.state_given |= !state.is_null();
+    1
+}
+
+/// The resolver-start callback is given no resolver state: C's c-ares
+/// build hands it the c-ares channel of a name it resolves
+/// (`Curl_resolv_announce_start`, `lib/vdns/asyn-ares.c`), the rewrite
+/// NULL (DIVERGENCE.md). Its veto fails the transfer before anything is
+/// asked of the network.
+#[test]
+fn the_resolver_start_callback_is_given_no_resolver_state() {
+    let mut seen = ResolveStarts::default();
+    let c = curl_easy_init();
+    pointer(
+        c,
+        ffi::CURLOPT_URL,
+        c"http://example.invalid/".as_ptr().cast_mut(),
+    );
+    type StartFn = unsafe extern "C" fn(*mut c_void, *mut c_void, *mut c_void) -> c_int;
+    function(
+        c,
+        ffi::CURLOPT_RESOLVER_START_FUNCTION,
+        resolve_starts as StartFn as *const (),
+    );
+    pointer(c, ffi::CURLOPT_RESOLVER_START_DATA, &raw mut seen);
+    // SAFETY: a live handle, its callback's data alive through the transfer.
+    let result = unsafe { curl_easy_perform(c) };
+    assert_eq!(result, ffi::CURLE_ABORTED_BY_CALLBACK);
+    assert_eq!(seen.calls, 1);
+    assert!(!seen.state_given);
+    // SAFETY: a live handle, not used again.
+    unsafe { curl_easy_cleanup(c) };
+}
+
 /// Where the body of `an_early_redirect_rewinds_a_body_sent_after_it`
 /// stands, and how often it was sought back to its start.
 #[derive(Default)]

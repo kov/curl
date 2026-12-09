@@ -236,8 +236,9 @@ unsafe fn list_lines<'a>(p: *mut c_void) -> impl Iterator<Item = &'a [u8]> {
 /// The application's `curl_slist`, walked each time the core reads the
 /// option it was given for: the application may append to it while the
 /// handle keeps it, and keeps it alive until it sets another, clears the
-/// option or cleans the handle up, as C's documentation of each list
-/// option asks.
+/// option or cleans the handle up, as libcurl's documentation of the
+/// request's and the proxy's header lists asked before 8.24.0, which
+/// copies them (DIVERGENCE.md).
 struct Slist(NonNull<ffi::curl_slist>);
 
 // SAFETY: the list is the application's, walked only by the transfers of
@@ -256,9 +257,10 @@ impl LineSource for Slist {
         // changed only by appending, through the setopt call that copies
         // it, or, for the lists not copied, while the handle has it and
         // through each of its transfers, the debug handler and the other
-        // callbacks a line given here reaches included: the options'
-        // contract (CURLOPT_HTTPHEADER.md and the others alike), as C
-        // reads those lists in place, calling back between their nodes.
+        // callbacks a line given here reaches included: the contract of
+        // the header lists before libcurl 8.24.0 (CURLOPT_HTTPHEADER.md,
+        // CURLOPT_PROXYHEADER.md), which this shim keeps; C now copies
+        // them, and lets the application free them at once.
         for text in unsafe { list_lines(self.0.as_ptr().cast()) } {
             if line(text).is_break() {
                 return;
@@ -1941,9 +1943,8 @@ fn apply_stateful(
             set.curlu = p.cast_const().cast();
             options.set_shared_url(None);
         }
-        // Each list is the application's, read as C walks it: the
-        // headers as each request starts, CONNECT_TO as each connection
-        // is looked for, RESOLVE as the next transfer starts.
+        // The application's list, read as each request starts, where C
+        // copies it as it is set (DIVERGENCE.md).
         (ffi::CURLOPT_HTTPHEADER, Ptr(p)) => {
             options.http.headers = match slist(p)? {
                 Some(source) => UserHeaders::from_source(source)?,

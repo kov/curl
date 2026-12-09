@@ -6602,6 +6602,108 @@ fn header_lines_appended_after_the_option_are_sent() {
     }
 }
 
+/// Where the body of `an_early_redirect_rewinds_a_body_sent_after_it`
+/// stands, and how often it was sought back to its start.
+#[derive(Default)]
+struct Hello {
+    at: usize,
+    seeks: usize,
+}
+
+unsafe extern "C" fn hello_read(buf: *mut c_char, _: usize, _: usize, data: *mut c_void) -> usize {
+    // SAFETY: the test's `Hello`, which outlives the transfer.
+    let h = unsafe { &mut *data.cast::<Hello>() };
+    let rest = &b"hello"[h.at..];
+    // SAFETY: room for the 5 bytes at most this gives.
+    unsafe { ptr::copy_nonoverlapping(rest.as_ptr(), buf.cast(), rest.len()) };
+    h.at = 5;
+    rest.len()
+}
+
+unsafe extern "C" fn hello_seek(data: *mut c_void, _: curl_off_t, _: c_int) -> c_int {
+    // SAFETY: as above.
+    let h = unsafe { &mut *data.cast::<Hello>() };
+    h.at = 0;
+    h.seeks += 1;
+    ffi::CURL_SEEKFUNC_OK
+}
+
+/// A body still waiting for `100 Continue` when a redirect comes, then
+/// sent under `CURLOPT_KEEP_SENDING_ON_ERROR`, is rewound for the request
+/// the redirect makes, which sends it whole. C decides on the rewind as
+/// the `Location:` line comes, before the body is read, so it does not
+/// rewind, sends the second request without its body and fails with
+/// `CURLE_READ_ERROR` (upstream #24334; DIVERGENCE.md).
+#[test]
+fn an_early_redirect_rewinds_a_body_sent_after_it() {
+    use std::io::{Read as _, Write as _};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let server = std::thread::spawn(move || {
+        let (mut peer, _) = listener.accept().unwrap();
+        let mut got = Vec::new();
+        let mut buf = [0u8; 4096];
+        while !got.windows(4).any(|w| w == b"\r\n\r\n") {
+            let n = peer.read(&mut buf).unwrap();
+            assert!(n > 0, "the head");
+            got.extend_from_slice(&buf[..n]);
+        }
+        peer.write_all(
+            b"HTTP/1.1 307 Temporary Redirect\r\nLocation: /again\r\nContent-Length: 0\r\n\r\n",
+        )
+        .unwrap();
+        // Past the second request's wait for `100 Continue`, as the
+        // reporter's server waits.
+        peer.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+        loop {
+            match peer.read(&mut buf) {
+                Ok(0) => break,
+                Ok(n) => got.extend_from_slice(&buf[..n]),
+                Err(_) => {
+                    let ok = b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n";
+                    peer.write_all(ok).unwrap();
+                    break;
+                }
+            }
+        }
+        got
+    });
+    let mut hello = Hello::default();
+    let c = curl_easy_init();
+    let url = std::ffi::CString::new(format!("http://127.0.0.1:{port}/")).unwrap();
+    pointer(c, ffi::CURLOPT_URL, url.as_ptr().cast_mut());
+    long(c, ffi::CURLOPT_UPLOAD, 1);
+    long(c, ffi::CURLOPT_INFILESIZE, 5);
+    function(
+        c,
+        ffi::CURLOPT_READFUNCTION,
+        hello_read as ReadFn as *const (),
+    );
+    pointer(c, ffi::CURLOPT_READDATA, &raw mut hello);
+    function(
+        c,
+        ffi::CURLOPT_SEEKFUNCTION,
+        hello_seek as SeekFn as *const (),
+    );
+    pointer(c, ffi::CURLOPT_SEEKDATA, &raw mut hello);
+    let list = append(ptr::null_mut(), &[c"Expect: 100-continue"]);
+    pointer(c, ffi::CURLOPT_HTTPHEADER, list);
+    long(c, ffi::CURLOPT_FOLLOWLOCATION, 1);
+    long(c, ffi::CURLOPT_KEEP_SENDING_ON_ERROR, 1);
+    long(c, ffi::CURLOPT_TIMEOUT, 10);
+    // SAFETY: a live handle, its list and body alive through the transfer.
+    assert_eq!(unsafe { curl_easy_perform(c) }, CURLE_OK);
+    let got = String::from_utf8(server.join().unwrap()).unwrap();
+    let again = &got[got.find("PUT /again HTTP/1.1").expect("sent again")..];
+    assert!(again.ends_with("\r\n\r\nhello"), "{got}");
+    assert_eq!(hello.seeks, 1);
+    // SAFETY: a live handle, not used again; then the list it kept.
+    unsafe {
+        curl_easy_cleanup(c);
+        crate::strings::curl_slist_free_all(list);
+    }
+}
+
 /// `CURLMINFO_XFERS_CURRENT`, `RUNNING`, `PENDING`, `DONE` and `ADDED`
 /// of multi `m`, each with its code.
 fn census_of(m: *mut CURLM) -> [(ffi::CURLMcode, curl_off_t); 5] {

@@ -240,6 +240,24 @@ so: weaknesses kept because C has them.
   Measured against the C build. Pinned by `a_tree_posted_again_starts_over_what_was_reached`
   (`crates/curl-sys-abi/src/handle_tests.rs`) and `a_part_reached_before_starts_over_as_c_s`
   (`crates/curl-core/src/mime/tests.rs`).
+- **An upload is rewound for the request HTTP_1_1_REQUIRED makes again.** When a server resets
+  an HTTP/2 stream with `HTTP_1_1_REQUIRED` on a fresh connection, the request is made again
+  in HTTP/1.1 with its body from the start, as any request made again is: a file is sought
+  back and sent whole, and a body that cannot be rewound, such as standard input, fails with
+  `CURLE_SEND_FAIL_REWIND` (65). C sets that request up without a rewind: a body from the read
+  callback goes as what is left of it, so `echo hello | curl --http2-prior-knowledge -T -`
+  sends an empty body and exits 0, and a file fails with `CURLE_READ_ERROR` (26). Measured
+  2026-12-09 with the reporter's server on both legs. Upstream: #24330. Pinned by
+  `an_upload_downgraded_to_http_1_1_is_sent_again_from_its_start`
+  (`crates/curl-tool/tests/http.rs`).
+- **A body sent after an early redirect is rewound for the next request.** With
+  `CURLOPT_KEEP_SENDING_ON_ERROR`, a body still waiting for `100 Continue` when a 307 comes is
+  sent, and the request the redirect makes rewinds it through the seek function and sends it
+  whole. C decides on the rewind as the `Location:` line comes, before the body was read, so it
+  does not rewind: the second request goes without its body and the transfer fails with
+  `CURLE_READ_ERROR` (26); a 401 or 407 does the same. Measured 2026-12-09 with the reporter's
+  program and server against both libraries. Upstream: #24334. Pinned by
+  `an_early_redirect_rewinds_a_body_sent_after_it` (`crates/curl-sys-abi/src/handle_tests.rs`).
 
 ## Options C loses
 

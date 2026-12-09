@@ -3173,6 +3173,53 @@ fn a_silent_upload_of_standard_input_draws_no_meter() {
     );
 }
 
+/// The frames a server answers an HTTP/2 preface with when it wants the
+/// request in HTTP/1.1: SETTINGS, the client's SETTINGS acknowledged, and
+/// stream 1 reset with HTTP_1_1_REQUIRED.
+const H2_RESET_TO_H1: &[u8] = b"\0\0\0\x04\0\0\0\0\0\
+    \0\0\0\x04\x01\0\0\0\0\
+    \0\0\x04\x03\0\0\0\0\x01\0\0\0\x0d";
+
+/// An upload whose HTTP/2 stream is reset with HTTP_1_1_REQUIRED on a
+/// fresh connection is made again in HTTP/1.1 from its start: a file is
+/// sent again whole, and standard input, which cannot be rewound, fails
+/// with 65. C sends a body it cannot rewind as what is left of it, an
+/// empty one here, and exits 0, and fails a file with 26 (upstream
+/// #24330; DIVERGENCE.md); this test fails on its tool.
+#[test]
+fn an_upload_downgraded_to_http_1_1_is_sent_again_from_its_start() {
+    let dir = scratch("h2-downgrade-upload");
+    std::fs::create_dir_all(&dir).unwrap();
+    let body = dir.join("body.txt");
+    std::fs::write(&body, b"hello\n").unwrap();
+    let ok = b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n".to_vec();
+    let s = Server::script(vec![vec![H2_RESET_TO_H1.to_vec()], vec![ok]]);
+    let url = s.url();
+    let run = curl(&[
+        "-s",
+        "--http2-prior-knowledge",
+        "-T",
+        body.to_str().unwrap(),
+        &url,
+    ]);
+    assert_eq!(run.code, 0, "{}", run.stderr);
+    let sent = s.request();
+    let again = &sent[sent.find("PUT /body.txt HTTP/1.1").expect("sent again")..];
+    assert!(
+        again.ends_with("Content-Length: 6\r\n\r\nhello\n"),
+        "{again}"
+    );
+    let s = Server::script(vec![vec![H2_RESET_TO_H1.to_vec()]]);
+    let url = s.url();
+    let run = curl_input(
+        &["-s", "--http2-prior-knowledge", "-T", "-", &url],
+        b"hello\n",
+    );
+    assert_eq!(run.code, 65, "{}", run.stderr);
+    drop(s.request());
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 /// Run the tool with `args`, `input` on its standard input.
 fn curl_input(args: &[&str], input: &[u8]) -> Run {
     let tool = std::env::var_os("CURL_TOOL_UNDER_TEST")

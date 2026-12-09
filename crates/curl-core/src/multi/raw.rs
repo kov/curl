@@ -873,7 +873,7 @@ fn ws_on_conn(
             crate::proto::ws::api_send(ws, &mut wire, raw, bytes, &asked, false).map(Answer::Sent)
         }
         WsCall::StartFrame(asked) => {
-            crate::proto::ws::api_start_frame(ws, &mut wire, &asked).map(|()| Answer::Started)
+            crate::proto::ws::api_start_frame(ws, &mut wire, &asked, false).map(Answer::Started)
         }
     }
 }

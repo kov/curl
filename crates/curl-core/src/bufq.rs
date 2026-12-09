@@ -185,6 +185,7 @@ impl ChunkQueue {
     }
 
     /// One byte put after what is held.
+    #[cfg(test)]
     pub(crate) fn push(&mut self, byte: u8) -> Result<(), OutOfMemory> {
         self.write(&[byte])
     }

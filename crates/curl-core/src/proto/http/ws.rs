@@ -19,7 +19,7 @@ use crate::multi::timers::TimeLeft;
 use crate::proto::ws::{Said, Wire, WsConn};
 use crate::trace;
 use crate::upload::{self, Upload, chain};
-use crate::ws::{Asked, AskedFrame, Received, Sent as WsSent};
+use crate::ws::{Asked, AskedFrame, Received, Sent as WsSent, Started};
 
 /// What a WebSocket says, on the transfer's trace.
 pub(crate) struct StepSaid<'w, 'c, H: Host>(pub(crate) &'w mut StepCx<'c, H>);
@@ -161,7 +161,7 @@ pub(crate) fn lent_send<H: Host>(
 pub(crate) fn lent_start_frame<H: Host>(
     cx: &mut StepCx<'_, H>,
     asked: &Asked<'_>,
-) -> Result<(), ErrorKind> {
+) -> Result<Started, ErrorKind> {
     if cx.easy().options().ws.raw {
         let why = format_args!("cannot curl_ws_start_frame() with CURLWS_RAW_MODE enabled");
         return Err(trace::fail(cx, ErrorKind::FailedInit, why));
@@ -169,7 +169,7 @@ pub(crate) fn lent_start_frame<H: Host>(
     crate::proto::ws::start_enters(asked, |line| trace::of(cx, Component::Ws, line));
     let started = cx.with_ws_conn(|cx, conn| {
         let (ws, mut wire) = lent(cx, conn);
-        crate::proto::ws::api_start_frame(ws, &mut wire, asked)
+        crate::proto::ws::api_start_frame(ws, &mut wire, asked, true)
     });
     started.unwrap_or_else(|| {
         let why = format_args!("[WS] Not a websocket transfer");

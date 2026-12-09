@@ -502,7 +502,6 @@ fn callback_mode_traces_its_frames_as_c_does() {
             "[WS] passed 1 bytes payload, 0 remain",
             "[WS] decoded passing [TEXT payload=1/1]",
             "[WS] WS-ENC: sending [PONG payload=0/2]",
-            "[WS] WS-ENC: buffered [PONG payload=2/2]",
             "[WS] flushed 8 bytes",
             "[WS] websocket established, callback mode",
         ]

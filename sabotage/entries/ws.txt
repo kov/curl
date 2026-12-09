@@ -266,18 +266,68 @@ features: test-util
 --- new
         if self.left < MASK_POOL {
 
-=== a pong is started in a send buffer without room for its frame
+=== a pong's payload waits on a buffer its head filled
 file: crates/curl-core/src/proto/ws.rs
-witness: curl-core proto::ws::tests::a_pong_without_room_for_its_frame_waits_whole
+witness: curl-core proto::ws::tests::a_pong_s_payload_goes_past_the_buffer_s_limit
 --- old
-        if self.sendbuf.room() <= CONTROL_HEAD {
+        let written = self.enc.write_control_payload(payload, &mut self.sendbuf);
 --- new
-        if false {
+        let written = self.enc.write_payload(wire, payload, &mut self.sendbuf).map(|_| ());
 
-=== a pong waits with room for its head and more, or goes into a head's room alone
-file: crates/curl-core/src/proto/ws/frame.rs
-witness: curl-core proto::ws::tests::a_pong_needs_room_past_its_head
+=== a pong waits for room past its head in a buffer not full
+file: crates/curl-core/src/proto/ws.rs
+witness: curl-core proto::ws::tests::a_pong_waits_only_for_a_full_buffer
 --- old
-pub(crate) const CONTROL_HEAD: usize = 2 + 4;
+        if self.enc.remain > 0 || self.sendbuf.is_full() {
 --- new
-pub(crate) const CONTROL_HEAD: usize = 2 * 4;
+        if self.enc.remain > 0 || self.sendbuf.len() + 6 >= 2 * self.sendbuf.chunk_size() {
+
+=== a frame starts ahead of a pong waiting on a full buffer
+file: crates/curl-core/src/proto/ws.rs
+witness: curl-core proto::ws::tests::a_start_behind_a_waiting_pong_flushes_or_waits
+--- old
+            Err(Stop::Again) if self.enc.remain == 0 => {
+                self.flush(wire, blocking)?;
+                self.add_pending(wire)
+            }
+            added => added,
+--- new
+            Err(Stop::Again) | Ok(()) => Ok(()),
+            added => added,
+
+=== a pong that waited for room is left behind by the flush that empties the buffer
+file: crates/curl-core/src/proto/ws.rs
+witness: curl-core proto::ws::tests::a_full_send_buffer_takes_its_pong_once_emptied
+--- old
+            if self.pending.is_none() || self.enc.remain > 0 {
+                return Ok(());
+            }
+--- new
+            if true {
+                return Ok(());
+            }
+
+=== a send whose payload another flush sent starts a new frame
+file: crates/curl-core/src/proto/ws.rs
+witness: curl-core proto::ws::tests::a_send_whose_rest_a_receive_sent_is_not_sent_again
+--- old
+            || self.sendbuf_payload > 0
+            || self.sendbuf.holds_before(self.data_end)
+--- new
+            || self.sendbuf.holds_before(self.data_end)
+
+=== an empty frame another flush sent is sent again
+file: crates/curl-core/src/proto/ws.rs
+witness: curl-core proto::ws::tests::an_empty_frame_a_receive_sent_is_not_sent_again
+--- old
+            || self.send_unreported;
+--- new
+            || false;
+
+=== a pong's bytes held after a send's payload count as its payload unsent
+file: crates/curl-core/src/proto/ws.rs
+witness: curl-core proto::ws::tests::a_send_blocked_in_a_pong_after_it_counts_its_payload
+--- old
+            .held_before(self.data_end)
+--- new
+            .held_before(self.sendbuf.end())

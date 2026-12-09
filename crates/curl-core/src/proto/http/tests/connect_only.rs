@@ -497,6 +497,6 @@ Connection: Upgrade\r\n\r\n\x81\x03txt\x82\x02bi";
     assert_eq!(payload, b"abc");
     assert_eq!(
         m.ws(id, Call::StartFrame(text, 3), &mut |_, _| {}).unwrap(),
-        Ok(Answer::Started)
+        Ok(Answer::Started(crate::ws::Started::Frame))
     );
 }

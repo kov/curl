@@ -76,6 +76,14 @@ pub enum Sent {
     BytesThenWouldBlock(usize),
 }
 
+/// What a frame's start did: started it, or nothing for now, the
+/// connection not yet taking what must go ahead of it (`CURLE_AGAIN`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Started {
+    Frame,
+    WouldBlock,
+}
+
 /// What a receive got: payload bytes of a frame, or none for now.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Received {
@@ -141,5 +149,5 @@ pub struct Refusal<'a> {
 pub enum Answer {
     Received(Received),
     Sent(Sent),
-    Started,
+    Started(Started),
 }

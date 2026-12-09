@@ -15,7 +15,7 @@ use core::slice;
 use curl_core::error::ErrorKind;
 use curl_core::ws::{
     Answer, Asked, AskedFrame, Call, Frame, FrameKind, FrameLen, Meta, Received, Refusal,
-    SendFlags, Sent,
+    SendFlags, Sent, Started,
 };
 
 use crate::callbacks::Held;
@@ -152,11 +152,9 @@ fn reach_noting(
                             cx.ws_send_asked(bytes, &asked).map(Answer::Sent)
                         }
                         Call::StartFrame(flags, len) => {
-                            cx.ws_start_frame(flags, len).map(|()| Answer::Started)
+                            cx.ws_start_frame(flags, len).map(Answer::Started)
                         }
-                        Call::StartAsked(asked) => {
-                            cx.ws_start_asked(&asked).map(|()| Answer::Started)
-                        }
+                        Call::StartAsked(asked) => cx.ws_start_asked(&asked).map(Answer::Started),
                     })
                 }
                 Ok(Reach::Frame(_)) | Err(_) => Err(CURLE_RECURSIVE_API_CALL),
@@ -373,6 +371,7 @@ pub unsafe extern "C" fn curl_ws_start_frame(
     };
     match reach(easy, Call::StartAsked(asked)) {
         Ok(a) => match a {
+            Ok(Answer::Started(Started::WouldBlock)) => CURLE_AGAIN,
             Ok(_) => CURLE_OK,
             Err(kind) => easy_code(kind),
         },

@@ -9,6 +9,7 @@
 //! through a [`Said`].
 
 pub(crate) mod frame;
+pub(crate) mod sendbuf;
 #[cfg(test)]
 mod tests;
 
@@ -18,8 +19,11 @@ use curl_alloc::OutOfMemory;
 
 use crate::bufq::ChunkQueue;
 use crate::error::ErrorKind;
-use crate::ws::{Asked, AskedFrame, Frame, FrameKind, FrameLen, FrameType, SendFlags, Sent};
-use frame::{CONTROL_HEAD, ControlLen, Decoder, Encoder, MAX_CONTROL, Passed, Take};
+use crate::ws::{
+    Asked, AskedFrame, Frame, FrameKind, FrameLen, FrameType, SendFlags, Sent, Started,
+};
+use frame::{ControlLen, Decoder, Encoder, MAX_CONTROL, Passed, Take};
+use sendbuf::{Mark, SendBuf};
 
 /// The size of a WebSocket buffer's chunks (`WS_CHUNK_SIZE`), and how
 /// many make one full (`WS_CHUNK_COUNT`).
@@ -145,10 +149,16 @@ pub(crate) struct WsConn {
     /// application's receives (`recvbuf`).
     pub(crate) recvbuf: ChunkQueue,
     /// What is encoded and not yet sent (`sendbuf`).
-    sendbuf: ChunkQueue,
+    sendbuf: SendBuf,
     /// Of what is in `sendbuf`, the application's payload, not yet said
     /// to have gone (`sendbuf_payload`).
     sendbuf_payload: usize,
+    /// Where the data frame's bytes queued so far end in `sendbuf`
+    /// (`data_end`): control frames may sit before or after them.
+    data_end: Mark,
+    /// The application's send started a frame and has not been told it
+    /// went (`send_unreported`).
+    send_unreported: bool,
     /// The frame the bytes last received are of (`recvframe`).
     meta: Option<Frame>,
     pending: Option<Pong>,
@@ -170,8 +180,10 @@ impl WsConn {
             dec: Decoder::default(),
             enc: Encoder::default(),
             recvbuf: ChunkQueue::new(chunk, CHUNK_COUNT),
-            sendbuf: ChunkQueue::new(chunk, CHUNK_COUNT),
+            sendbuf: SendBuf::new(chunk, CHUNK_COUNT),
             sendbuf_payload: 0,
+            data_end: Mark::default(),
+            send_unreported: false,
             meta: None,
             pending: None,
             ping: [0; MAX_CONTROL],
@@ -241,19 +253,35 @@ impl WsConn {
 
     /// Start a frame, `len` bytes long, its head into the send buffer:
     /// after the control frame waiting, if one is (`ws_enc_write_head`).
+    /// The frame waits while the pong does, the send buffer flushed for
+    /// it, waiting for the connection if `blocking`.
     pub(crate) fn write_head(
         &mut self,
         wire: &mut dyn Wire,
         flags: SendFlags,
         len: u64,
-    ) -> Result<(), ErrorKind> {
-        if self.pending.is_some() {
-            match self.add_pending(wire) {
-                Ok(()) | Err(Stop::Again) => {}
-                Err(Stop::Failed(kind)) => return Err(kind),
-            }
+        blocking: bool,
+    ) -> Result<(), Stop> {
+        self.pending_first(wire, blocking)?;
+        self.add_frame(wire, flags, len)?;
+        self.data_end = self.sendbuf.end();
+        Ok(())
+    }
+
+    /// The control frame waiting, if one is, into the send buffer ahead
+    /// of a frame to start, the buffer flushed first if that is all that
+    /// keeps it out (`ws_enc_write_head`).
+    fn pending_first(&mut self, wire: &mut dyn Wire, blocking: bool) -> Result<(), Stop> {
+        if self.pending.is_none() {
+            return Ok(());
         }
-        self.add_frame(wire, flags, len)
+        match self.add_pending(wire) {
+            Err(Stop::Again) if self.enc.remain == 0 => {
+                self.flush(wire, blocking)?;
+                self.add_pending(wire)
+            }
+            added => added,
+        }
     }
 
     /// The head of the frame `frame` asks for, whose payload is `these`
@@ -264,16 +292,18 @@ impl WsConn {
         wire: &mut dyn Wire,
         frame: AskedFrame<'_>,
         these: usize,
-    ) -> Result<(), ErrorKind> {
+        blocking: bool,
+    ) -> Result<(), Stop> {
         match frame {
-            AskedFrame::Frame(FrameLen::These, flags) => self.write_head(wire, flags, these as u64),
-            AskedFrame::Frame(FrameLen::Total(total), flags) => self.write_head(wire, flags, total),
+            AskedFrame::Frame(FrameLen::These, flags) => {
+                self.write_head(wire, flags, these as u64, blocking)
+            }
+            AskedFrame::Frame(FrameLen::Total(total), flags) => {
+                self.write_head(wire, flags, total, blocking)
+            }
             AskedFrame::None(no) | AskedFrame::NoBytes { why: no, .. } => {
-                match self.add_pending(wire) {
-                    Ok(()) | Err(Stop::Again) => {}
-                    Err(Stop::Failed(kind)) => return Err(kind),
-                }
-                Err(wire.fail(no.kind, format_args!("{}", no.why)))
+                self.pending_first(wire, blocking)?;
+                Err(Stop::Failed(wire.fail(no.kind, format_args!("{}", no.why))))
             }
         }
     }
@@ -290,12 +320,13 @@ impl WsConn {
     }
 
     /// The control frame waiting, encoded into the send buffer unless a
-    /// frame's payload is under way there (`ws_enc_add_pending`).
+    /// frame's payload is under way there or the buffer is full
+    /// (`ws_enc_add_pending`).
     fn add_pending(&mut self, wire: &mut dyn Wire) -> Result<(), Stop> {
         let Some(pong) = self.pending else {
             return Ok(());
         };
-        if self.enc.remain > 0 {
+        if self.enc.remain > 0 || self.sendbuf.is_full() {
             return Err(Stop::Again);
         }
         let pong_flags = SendFlags {
@@ -303,29 +334,22 @@ impl WsConn {
             more: false,
         };
         let payload = &pong.payload[..usize::from(pong.len)];
-        // The whole frame or none of it: a head without its payload would
-        // leave the encoder mid-frame, the application's next send taken
-        // for the pong's payload. The payload is taken whole unless the
-        // head fills the buffer, whose limit holds only until a write
-        // starts.
-        if self.sendbuf.room() <= CONTROL_HEAD {
-            return Err(Stop::Again);
-        }
         if let Err(kind) = self.add_frame(wire, pong_flags, payload.len() as u64) {
             let code = kind.number();
             wire.ws(format_args!("ws_enc_cntrl(), error adding head: {code}"));
             return Err(Stop::Failed(kind));
         }
-        match self.enc.write_payload(wire, payload, &mut self.sendbuf) {
-            Ok(n) => assert_eq!(n, payload.len(), "a control frame always fits"),
-            Err(stop) => {
-                let code = match stop {
-                    Stop::Again => crate::error::AGAIN_NUMBER,
-                    Stop::Failed(kind) => kind.number(),
-                };
-                wire.ws(format_args!("ws_enc_cntrl(), error adding payload: {code}"));
-                return Err(stop);
-            }
+        // The head is in: its payload follows it whole, past the buffer's
+        // limit if need be, or the encoder would be left inside the pong,
+        // the application's next send taken for its payload.
+        let written = self.enc.write_control_payload(payload, &mut self.sendbuf);
+        if let Err(stop) = written {
+            let code = match stop {
+                Stop::Again => crate::error::AGAIN_NUMBER,
+                Stop::Failed(kind) => kind.number(),
+            };
+            wire.ws(format_args!("ws_enc_cntrl(), error adding payload: {code}"));
+            return Err(stop);
         }
         self.pending = None;
         Ok(())
@@ -334,13 +358,29 @@ impl WsConn {
     /// Send what is encoded, as far as the connection takes it, the
     /// control frame waiting added first if there is room; waiting for
     /// the connection if `blocking` (`ws_flush`).
+    /// A control frame that waited for room goes once the buffer is
+    /// emptied.
     pub(crate) fn flush(&mut self, wire: &mut dyn Wire, blocking: bool) -> Result<(), Stop> {
-        if self.sendbuf.len() < self.sendbuf.chunk_size() {
-            match self.add_pending(wire) {
-                Ok(()) | Err(Stop::Again) => {}
-                Err(stop) => return Err(stop),
+        loop {
+            if self.sendbuf.len() < self.sendbuf.chunk_size() {
+                match self.add_pending(wire) {
+                    Ok(()) | Err(Stop::Again) => {}
+                    Err(stop) => return Err(stop),
+                }
+            }
+            if self.sendbuf.is_empty() {
+                return Ok(());
+            }
+            self.send_held(wire, blocking)?;
+            if self.pending.is_none() || self.enc.remain > 0 {
+                return Ok(());
             }
         }
+    }
+
+    /// Send what the send buffer holds, as far as the connection takes
+    /// it.
+    fn send_held(&mut self, wire: &mut dyn Wire, blocking: bool) -> Result<(), Stop> {
         // The debug test build blocks a send after so many bytes.
         let chunk_eagain = self.debugging.chunk_eagain;
         let mut eagain_next = false;
@@ -405,8 +445,13 @@ impl WsConn {
         in_callback: bool,
         sent: &mut usize,
     ) -> Result<usize, Stop> {
-        if self.enc.remain > 0 || !self.sendbuf.is_empty() {
-            // A frame is under way, its payload in the buffer or to come.
+        let ongoing = self.enc.remain > 0
+            || self.sendbuf_payload > 0
+            || self.sendbuf.holds_before(self.data_end)
+            || self.send_unreported;
+        if ongoing {
+            // A frame is under way, its payload in the buffer or to come,
+            // or sent and not yet said to have gone.
             let buffered = self.sendbuf_payload;
             if buffer.len() < buffered {
                 let why = format_args!(
@@ -426,15 +471,22 @@ impl WsConn {
             }
         } else {
             self.flush(wire, in_callback)?;
-            if let Err(kind) = self.head_asked(wire, frame, buffer.len()) {
-                let code = kind.number();
+            if let Err(stop) = self.head_asked(wire, frame, buffer.len(), in_callback) {
+                let code = match stop {
+                    Stop::Again => crate::error::AGAIN_NUMBER,
+                    Stop::Failed(kind) => kind.number(),
+                };
                 wire.ws(format_args!(
                     "curl_ws_send(), error writing frame head {code}"
                 ));
-                return Err(Stop::Failed(kind));
+                return Err(stop);
             }
+            self.send_unreported = true;
         }
-        while !self.sendbuf.is_empty() || buffer.len() > self.sendbuf_payload {
+        while !self.sendbuf.is_empty()
+            || self.sendbuf_payload > 0
+            || buffer.len() > self.sendbuf_payload
+        {
             if buffer.len() > self.sendbuf_payload {
                 let before = self.sendbuf.len();
                 let more = &buffer[self.sendbuf_payload..];
@@ -443,6 +495,7 @@ impl WsConn {
                     Err(stop) => return Err(stop),
                 }
                 self.sendbuf_payload += self.sendbuf.len() - before;
+                self.data_end = self.sendbuf.end();
                 if self.sendbuf_payload == 0 {
                     return Err(Stop::Again);
                 }
@@ -453,13 +506,17 @@ impl WsConn {
                     buffer = &buffer[self.sendbuf_payload..];
                     self.sendbuf_payload = 0;
                 }
-                Ok(()) => return Ok(*sent),
-                Err(Stop::Again) if self.sendbuf_payload > self.sendbuf.len() => {
-                    // Blocked with some of the payload gone: that much
-                    // went.
-                    let flushed = self.sendbuf_payload - self.sendbuf.len();
+                Ok(()) => {
+                    self.send_unreported = false;
+                    return Ok(*sent);
+                }
+                Err(Stop::Again) if self.sendbuf_payload > self.payload_unsent() => {
+                    // Blocked with some of the payload gone, whoever sent
+                    // it: that much went.
+                    let flushed = self.sendbuf_payload - self.payload_unsent();
                     *sent += flushed;
                     self.sendbuf_payload -= flushed;
+                    self.send_unreported = false;
                     return Ok(*sent);
                 }
                 Err(Stop::Again) => {
@@ -475,7 +532,17 @@ impl WsConn {
                 Err(stop) => return Err(stop),
             }
         }
+        self.send_unreported = false;
         Ok(*sent)
+    }
+
+    /// Of the application's payload in the send buffer, what is not sent
+    /// yet: the data frame's, the last queued, ending at its end
+    /// (`ws_payload_unsent`).
+    fn payload_unsent(&self) -> usize {
+        self.sendbuf
+            .held_before(self.data_end)
+            .min(self.sendbuf_payload)
     }
 
     /// Send the application's `buffer` as it is, what is encoded first
@@ -511,19 +578,25 @@ impl WsConn {
     }
 
     /// Start a frame `len` long whose payload the application gives
-    /// after (`curl_ws_start_frame`): refused while one is under way.
+    /// after (`curl_ws_start_frame`): refused while one is under way; to
+    /// be asked again while a pong waits for the connection to take what
+    /// is ahead of it. Inside a callback, the connection is waited for.
     pub(crate) fn start_frame(
         &mut self,
         wire: &mut dyn Wire,
         frame: AskedFrame<'_>,
-    ) -> Result<(), ErrorKind> {
+        in_callback: bool,
+    ) -> Result<(), Stop> {
         if self.enc.remain > 0 {
             let why = format_args!("[WS] previous frame not finished");
-            return Err(wire.fail(ErrorKind::SendError, why));
+            return Err(Stop::Failed(wire.fail(ErrorKind::SendError, why)));
         }
-        let headed = self.head_asked(wire, frame, 0);
-        if let Err(kind) = headed {
-            let code = kind.number();
+        let headed = self.head_asked(wire, frame, 0, in_callback);
+        if let Err(stop) = headed {
+            let code = match stop {
+                Stop::Again => crate::error::AGAIN_NUMBER,
+                Stop::Failed(kind) => kind.number(),
+            };
             wire.ws(format_args!(
                 "curl_start_frame(), error adding frame head {code}"
             ));
@@ -532,7 +605,7 @@ impl WsConn {
     }
 
     /// What is encoded and not sent, for the upload's reader to take.
-    pub(crate) fn sendbuf_mut(&mut self) -> &mut ChunkQueue {
+    pub(crate) fn sendbuf_mut(&mut self) -> &mut SendBuf {
         &mut self.sendbuf
     }
 
@@ -767,13 +840,19 @@ pub(crate) fn api_send(
 }
 
 /// The application starts the frame `asked` says, its payload to follow in
-/// its sends, having said so in the trace (`curl_ws_start_frame`).
+/// its sends, having said so in the trace (`curl_ws_start_frame`). Inside
+/// a callback, the connection is waited for.
 pub(crate) fn api_start_frame(
     ws: &mut WsConn,
     wire: &mut dyn Wire,
     asked: &Asked<'_>,
-) -> Result<(), ErrorKind> {
-    ws.start_frame(wire, asked.frame)
+    in_callback: bool,
+) -> Result<Started, ErrorKind> {
+    match ws.start_frame(wire, asked.frame, in_callback) {
+        Ok(()) => Ok(Started::Frame),
+        Err(Stop::Again) => Ok(Started::WouldBlock),
+        Err(Stop::Failed(kind)) => Err(kind),
+    }
 }
 
 /// The application receives into `buf` what has come of the next frame

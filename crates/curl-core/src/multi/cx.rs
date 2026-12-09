@@ -1188,19 +1188,23 @@ impl<'a> TransferCx<'a> {
 
     /// Start a frame `len` long on this transfer's WebSocket, its payload
     /// to come in the sends after, from its write or read handler: a read
-    /// handler's upload gives it (`curl_ws_start_frame`).
+    /// handler's upload gives it (`curl_ws_start_frame`). The debug test
+    /// build's blocked sends can leave it to be asked again.
     pub fn ws_start_frame(
         &mut self,
         flags: crate::ws::SendFlags,
         len: u64,
-    ) -> Result<(), ErrorKind> {
+    ) -> Result<crate::ws::Started, ErrorKind> {
         let asked = crate::proto::ws::start_asked_of(flags, len);
         self.calls.ws_start_frame(&asked)
     }
 
     /// [`ws_start_frame`](Self::ws_start_frame), the arguments as a host
     /// read them from its own.
-    pub fn ws_start_asked(&mut self, asked: &crate::ws::Asked<'_>) -> Result<(), ErrorKind> {
+    pub fn ws_start_asked(
+        &mut self,
+        asked: &crate::ws::Asked<'_>,
+    ) -> Result<crate::ws::Started, ErrorKind> {
         self.calls.ws_start_frame(asked)
     }
 
@@ -1236,7 +1240,10 @@ pub(crate) trait TransferCalls {
         bytes: &[u8],
         asked: &crate::ws::Asked<'_>,
     ) -> Result<crate::ws::Sent, ErrorKind>;
-    fn ws_start_frame(&mut self, asked: &crate::ws::Asked<'_>) -> Result<(), ErrorKind>;
+    fn ws_start_frame(
+        &mut self,
+        asked: &crate::ws::Asked<'_>,
+    ) -> Result<crate::ws::Started, ErrorKind>;
     fn ws_recv(&mut self, buf: &mut [u8]) -> Result<crate::ws::Received, ErrorKind>;
     fn ws_meta(&self) -> Option<crate::ws::Meta>;
 }
@@ -1290,7 +1297,10 @@ impl<H: Host> TransferCalls for EventCalls<'_, '_, H> {
         Err(ErrorKind::SendError)
     }
 
-    fn ws_start_frame(&mut self, _: &crate::ws::Asked<'_>) -> Result<(), ErrorKind> {
+    fn ws_start_frame(
+        &mut self,
+        _: &crate::ws::Asked<'_>,
+    ) -> Result<crate::ws::Started, ErrorKind> {
         Err(ErrorKind::SendError)
     }
 
@@ -1354,7 +1364,10 @@ impl TransferCalls for LoneCalls<'_> {
         Err(ErrorKind::SendError)
     }
 
-    fn ws_start_frame(&mut self, _: &crate::ws::Asked<'_>) -> Result<(), ErrorKind> {
+    fn ws_start_frame(
+        &mut self,
+        _: &crate::ws::Asked<'_>,
+    ) -> Result<crate::ws::Started, ErrorKind> {
         Err(ErrorKind::SendError)
     }
 

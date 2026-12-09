@@ -981,7 +981,10 @@ impl<H: Host> TransferCalls for StepCx<'_, H> {
         crate::proto::http::ws::lent_send(self, bytes, asked)
     }
 
-    fn ws_start_frame(&mut self, asked: &crate::ws::Asked<'_>) -> Result<(), ErrorKind> {
+    fn ws_start_frame(
+        &mut self,
+        asked: &crate::ws::Asked<'_>,
+    ) -> Result<crate::ws::Started, ErrorKind> {
         crate::proto::http::ws::lent_start_frame(self, asked)
     }
 

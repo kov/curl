@@ -309,7 +309,8 @@ curl-core/src/
                              `Location:` leads, HTTP's `Inherited`); tunnel.rs, CONNECT and the proxy's
                              answer; fixture.rs, the test cases' sections (tests)
     ws.rs, ws/               WebSocket (ws.c): what a connection that switched to it keeps,
-                             frames sent; frame.rs, the codec; queue.rs, C's `bufq` chunks
+                             frames sent; frame.rs, the codec; sendbuf.rs, the send buffer,
+                             counting what is taken out of it
     ftp.rs, ftp/             FTP and FTPS (ftp.c): the control connection's machine; data.rs,
                              the data connection; path.rs, port.rs, reply.rs; list.rs and
                              wildcard.rs, a wildcard download's listing and walk

@@ -5,6 +5,7 @@
 
 use std::fmt;
 
+use super::sendbuf::SendBuf;
 use super::{Said, Stop, Wire};
 use crate::bufq::ChunkQueue;
 use crate::error::ErrorKind;
@@ -22,10 +23,6 @@ const MASK: u8 = 0x80;
 
 /// The longest payload of a control frame (RFC 6455 5.5).
 pub(crate) const MAX_CONTROL: usize = 125;
-
-/// A control frame's head as a client sends it: two bytes, its payload
-/// short enough for the length in the second, and the mask.
-pub(crate) const CONTROL_HEAD: usize = 2 + 4;
 
 /// A control frame's payload length, `MAX_CONTROL` at most: what a ping
 /// may be, and so its pong.
@@ -537,7 +534,7 @@ impl Encoder {
         wire: &mut dyn Wire,
         flags: SendFlags,
         len: u64,
-        out: &mut ChunkQueue,
+        out: &mut SendBuf,
         zero_mask: bool,
     ) -> Result<(), ErrorKind> {
         if self.remain > 0 {
@@ -598,19 +595,45 @@ impl Encoder {
         &mut self,
         said: &mut dyn Said,
         buf: &[u8],
-        out: &mut ChunkQueue,
+        out: &mut SendBuf,
     ) -> Result<usize, Stop> {
         if out.is_full() {
             return Err(Stop::Again);
         }
         let n = usize::try_from(self.remain).map_or(buf.len(), |r| r.min(buf.len()));
-        for &b in &buf[..n] {
-            out.push(b ^ self.mask[self.xori])
-                .map_err(|_| Stop::Failed(ErrorKind::OutOfMemory))?;
-            self.xori = (self.xori + 1) & 3;
-        }
-        self.remain -= n as u64;
+        self.mask_into(&buf[..n], out)?;
         self.info(said, "buffered");
         Ok(n)
+    }
+
+    /// Mask all of `buf`, the rest of a control frame's payload, into
+    /// `out` past its limit, as the frame's head is in it already
+    /// (`ws_enc_mask_write` in `ws_enc_add_pending`).
+    pub(crate) fn write_control_payload(
+        &mut self,
+        buf: &[u8],
+        out: &mut SendBuf,
+    ) -> Result<(), Stop> {
+        assert!(
+            buf.len() as u64 <= self.remain,
+            "a control frame's payload is its head's"
+        );
+        self.mask_into(buf, out)
+    }
+
+    /// `buf` masked into `out`, all of it, as more of the frame's payload
+    /// (`ws_enc_mask_write`).
+    fn mask_into(&mut self, buf: &[u8], out: &mut SendBuf) -> Result<(), Stop> {
+        let mut tmp = [0u8; 1024];
+        for piece in buf.chunks(tmp.len()) {
+            for (t, &b) in tmp.iter_mut().zip(piece) {
+                *t = b ^ self.mask[self.xori];
+                self.xori = (self.xori + 1) & 3;
+            }
+            out.write(&tmp[..piece.len()])
+                .map_err(|_| Stop::Failed(ErrorKind::OutOfMemory))?;
+            self.remain -= piece.len() as u64;
+        }
+        Ok(())
     }
 }

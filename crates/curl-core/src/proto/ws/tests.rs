@@ -3,6 +3,7 @@ use std::fmt;
 use proptest::prelude::*;
 
 use super::frame::{Decoder, Encoder, Passed, Take, send_byte};
+use super::sendbuf::SendBuf;
 use super::*;
 use crate::bufq::ChunkQueue;
 use crate::untrusted;
@@ -413,7 +414,7 @@ fn text() -> SendFlags {
 fn a_frame_is_masked_and_sized() {
     let mut rec = Rec::default();
     let mut enc = Encoder::default();
-    let mut out = ChunkQueue::new(CHUNK_SIZE, 2);
+    let mut out = SendBuf::new(CHUNK_SIZE, 2);
     enc.add_frame(&mut rec, text(), 3, &mut out, false).unwrap();
     assert_eq!(enc.write_payload(&mut rec, b"abc", &mut out), Ok(3));
     let mut got = vec![0u8; out.len()];
@@ -421,7 +422,7 @@ fn a_frame_is_masked_and_sized() {
     assert_eq!(got, [0x81, 0x83, 1, 2, 3, 4, b'a' ^ 1, b'b' ^ 2, b'c' ^ 3]);
     for (len, head) in [(125u64, 2usize), (126, 4), (65535, 4), (65536, 10)] {
         let mut enc = Encoder::default();
-        let mut out = ChunkQueue::new(CHUNK_SIZE, 2);
+        let mut out = SendBuf::new(CHUNK_SIZE, 2);
         enc.add_frame(&mut rec, text(), len, &mut out, true)
             .unwrap();
         assert_eq!(out.len(), head + 4, "{len}");
@@ -437,7 +438,7 @@ fn masks_are_taken_from_a_pool_drawn_at_once() {
     let mut enc = Encoder::default();
     let mut masks = Vec::new();
     for _ in 0..65 {
-        let mut out = ChunkQueue::new(CHUNK_SIZE, 2);
+        let mut out = SendBuf::new(CHUNK_SIZE, 2);
         enc.add_frame(&mut rec, text(), 0, &mut out, false).unwrap();
         let mut head = vec![0u8; out.len()];
         out.read(&mut head);
@@ -458,7 +459,7 @@ fn masks_are_taken_from_a_pool_drawn_at_once() {
 fn a_long_control_frame_is_not_sent() {
     let mut rec = Rec::default();
     let mut enc = Encoder::default();
-    let mut out = ChunkQueue::new(CHUNK_SIZE, 2);
+    let mut out = SendBuf::new(CHUNK_SIZE, 2);
     let ping = SendFlags {
         kind: Some(FrameKind::Ping),
         more: false,
@@ -521,12 +522,20 @@ fn a_frame_s_payload_comes_after_its_length() {
         Ok(2)
     );
     assert_eq!(
-        ws.start_frame(&mut rec, AskedFrame::Frame(FrameLen::Total(1), binary)),
+        ws.start_frame(
+            &mut rec,
+            AskedFrame::Frame(FrameLen::Total(1), binary),
+            false
+        ),
         Ok(())
     );
     assert_eq!(
-        ws.start_frame(&mut rec, AskedFrame::Frame(FrameLen::Total(1), binary)),
-        Err(ErrorKind::SendError)
+        ws.start_frame(
+            &mut rec,
+            AskedFrame::Frame(FrameLen::Total(1), binary),
+            false
+        ),
+        Err(Stop::Failed(ErrorKind::SendError))
     );
 }
 
@@ -908,7 +917,6 @@ fn a_ping_before_a_close_traces_as_c_s_2708() {
             "[WS] decoded head [CLOSE payload=0/0]",
             "[WS] curl_ws_recv(len=0) -> 0 bytes (frame at 0, 0 left)",
             "[WS] WS-ENC: sending [PONG payload=0/4]",
-            "[WS] WS-ENC: buffered [PONG payload=4/4]",
             "[WS] flushed 10 bytes",
             "[WS] curl_ws_send(len=0, fragsize=0, flags=28), raw=0",
             "[WS] WS-ENC: sending [CLOSE payload=0/0]",
@@ -980,7 +988,7 @@ fn a_refused_frame_leaves_the_decoder_as_new() {
 fn an_encoder_refuses_what_c_refuses() {
     let mut rec = Rec::default();
     let mut enc = Encoder::default();
-    let mut out = ChunkQueue::new(CHUNK_SIZE, 2);
+    let mut out = SendBuf::new(CHUNK_SIZE, 2);
     enc.add_frame(&mut rec, text(), 3, &mut out, false).unwrap();
     assert_eq!(
         enc.add_frame(&mut rec, text(), 1, &mut out, false),
@@ -1001,7 +1009,7 @@ fn an_encoder_refuses_what_c_refuses() {
             more: false,
         };
         let mut enc = Encoder::default();
-        let mut out = ChunkQueue::new(CHUNK_SIZE, 2);
+        let mut out = SendBuf::new(CHUNK_SIZE, 2);
         assert_eq!(enc.add_frame(&mut rec, flags, 125, &mut out, false), Ok(()));
         let mut enc = Encoder::default();
         assert_eq!(
@@ -1026,7 +1034,7 @@ fn long_lengths_are_sent_as_rfc_6455_says() {
         (65536, vec![0x81, 0xff, 0, 0, 0, 0, 0, 1, 0, 0]),
     ] {
         let mut enc = Encoder::default();
-        let mut out = ChunkQueue::new(CHUNK_SIZE, 2);
+        let mut out = SendBuf::new(CHUNK_SIZE, 2);
         enc.add_frame(&mut rec, text(), len, &mut out, true)
             .unwrap();
         let mut got = vec![0u8; out.len()];
@@ -1072,56 +1080,25 @@ fn a_raw_send_goes_as_it_is() {
 }
 
 /// A send buffer exactly one chunk full takes no pong at a flush: it
-/// waits for the room the buffer's chunk has (`ws_flush`).
+/// waits for the room the buffer's chunk has, and goes with the same
+/// flush once that empties the buffer (`ws_flush`).
 #[test]
-fn a_full_send_buffer_takes_no_pong() {
+fn a_full_send_buffer_takes_its_pong_once_emptied() {
     let mut rec = Rec {
         takes: Some(0),
         ..Rec::default()
     };
     let mut ws = WsConn::new(&mut rec).unwrap();
-    ws.sendbuf = ChunkQueue::new(8, 2);
+    ws.sendbuf = SendBuf::new(8, 2);
     ws.sendbuf.write(&[0; 8]).unwrap();
     ws.add_pong(b"p");
     assert_eq!(ws.flush(&mut rec, false), Err(Stop::Again));
     assert!(ws.pending(), "no room for the pong");
     rec.takes = None;
     assert_eq!(ws.flush(&mut rec, false), Ok(()));
-    assert_eq!(rec.sent.len(), 8);
-    assert_eq!(ws.flush(&mut rec, false), Ok(()));
     assert!(!ws.pending());
+    assert_eq!(rec.sent.len(), 8 + 6 + 1);
     assert_eq!(rec.sent[8..10], [0x8a, 0x81]);
-}
-
-/// A pong waiting goes into the send buffer whole or not at all: with
-/// its head filling the buffer, it waits, and the application's frame
-/// starts with the encoder at a frame's start, its payload never taken
-/// for the pong's.
-#[test]
-fn a_pong_without_room_for_its_frame_waits_whole() {
-    let mut rec = Rec {
-        takes: Some(0),
-        ..Rec::default()
-    };
-    let mut ws = WsConn::new(&mut rec).unwrap();
-    ws.sendbuf = ChunkQueue::new(8, 2);
-    ws.sendbuf.write(&[0; 13]).unwrap();
-    ws.add_pong(b"pq");
-    let binary = SendFlags {
-        kind: Some(FrameKind::Binary),
-        more: false,
-    };
-    assert_eq!(ws.write_head(&mut rec, binary, 2), Ok(()));
-    assert!(ws.pending(), "no room for the pong's frame");
-    assert_eq!(ws.sendbuf.len(), 13 + 6, "the application's head alone");
-    rec.takes = None;
-    assert_eq!(ws.flush(&mut rec, false), Ok(()));
-    assert_eq!(rec.sent[13], 0x82, "the application's frame, not a pong");
-    assert_eq!(ws.encode_payload(&mut rec, b"ab"), Ok(2));
-    assert_eq!(ws.flush(&mut rec, false), Ok(()));
-    assert!(!ws.pending(), "sent once the frame under way is");
-    assert_eq!(rec.sent.len(), 13 + 6 + 2 + 6 + 2);
-    assert_eq!(rec.sent[21..23], [0x8a, 0x82], "the pong, whole, after");
 }
 
 /// The debug build's chunk limit cuts a send only of a chunk longer than
@@ -1130,7 +1107,7 @@ fn a_pong_without_room_for_its_frame_waits_whole() {
 fn a_chunk_as_long_as_the_debug_limit_goes_whole() {
     let mut rec = Rec::default();
     let mut ws = WsConn::new(&mut rec).unwrap();
-    ws.sendbuf = ChunkQueue::new(4, 2);
+    ws.sendbuf = SendBuf::new(4, 2);
     ws.sendbuf.write(b"abcdefgh").unwrap();
     ws.debugging.chunk_eagain = 4;
     assert_eq!(ws.flush(&mut rec, false), Ok(()));
@@ -1146,7 +1123,7 @@ fn a_send_buffer_with_room_takes_the_pong() {
         ..Rec::default()
     };
     let mut ws = WsConn::new(&mut rec).unwrap();
-    ws.sendbuf = ChunkQueue::new(16, 2);
+    ws.sendbuf = SendBuf::new(16, 2);
     ws.sendbuf.write(&[0; 3]).unwrap();
     ws.add_pong(b"p");
     assert_eq!(ws.flush(&mut rec, false), Err(Stop::Again));
@@ -1154,25 +1131,166 @@ fn a_send_buffer_with_room_takes_the_pong() {
     assert_eq!(ws.sendbuf.len(), 3 + 6 + 1);
 }
 
-/// A pong is taken where the buffer has room past a control frame's
-/// six-byte head, its payload following as room is made; with no more
-/// room than the head, it waits.
+/// A pong waits only for a full send buffer: with a byte of room, its
+/// head and payload go in ahead of the frame being started; full, it
+/// waits, and so does the frame, the buffer flushed for it and the
+/// connection taking none (`ws_enc_add_pending`, `ws_enc_write_head`).
 #[test]
-fn a_pong_needs_room_past_its_head() {
-    for (held, taken) in [(9, true), (10, false)] {
+fn a_pong_waits_only_for_a_full_buffer() {
+    for (held, taken) in [(31, true), (32, false)] {
         let mut rec = Rec {
             takes: Some(0),
             ..Rec::default()
         };
         let mut ws = WsConn::new(&mut rec).unwrap();
-        // One chunk, which a flush adds a pong to while it is not full.
-        ws.sendbuf = ChunkQueue::new(16, 1);
+        ws.sendbuf = SendBuf::new(16, 2);
         ws.sendbuf.write(&vec![0; held]).unwrap();
-        assert_eq!(ws.sendbuf.room(), 16 - held);
+        assert_eq!(ws.sendbuf.room(), 32 - held);
         ws.add_pong(b"p");
-        assert_eq!(ws.flush(&mut rec, false), Err(Stop::Again));
+        let started = ws.write_head(&mut rec, text(), 1, false);
+        assert_eq!(started.is_ok(), taken, "{held} held");
         assert_eq!(!ws.pending(), taken, "{held} held");
+        let len = if taken { held + 6 + 1 + 6 } else { held };
+        assert_eq!(ws.sendbuf.len(), len, "{held} held");
     }
+}
+
+/// A frame's start with a pong waiting on a full send buffer flushes it
+/// to make room: none taken, the start is to be asked again and nothing
+/// of it is in; taken, the pong goes ahead of the frame
+/// (`ws_enc_write_head`, `curl_ws_start_frame` returning `CURLE_AGAIN`).
+#[test]
+fn a_start_behind_a_waiting_pong_flushes_or_waits() {
+    let mut rec = Rec {
+        takes: Some(0),
+        ..Rec::default()
+    };
+    let mut ws = WsConn::new(&mut rec).unwrap();
+    ws.sendbuf = SendBuf::new(8, 2);
+    ws.sendbuf.write(&[0; 16]).unwrap();
+    ws.add_pong(b"p");
+    let asked = asked_of(FrameLen::Total(2), text());
+    let started = super::api_start_frame(&mut ws, &mut rec, &asked, false);
+    assert_eq!(started, Ok(Started::WouldBlock));
+    assert!(ws.pending());
+    assert_eq!((ws.sendbuf.len(), ws.enc.remain), (16, 0));
+    rec.takes = None;
+    let started = super::api_start_frame(&mut ws, &mut rec, &asked, false);
+    assert_eq!(started, Ok(Started::Frame));
+    assert!(!ws.pending());
+    assert_eq!(rec.sent.len(), 16 + 6 + 1, "what was held, and the pong");
+    assert_eq!(rec.sent[16..18], [0x8a, 0x81]);
+    assert_eq!(
+        ws.sendbuf.peek()[..2],
+        [0x81, 0x82],
+        "the frame's head after"
+    );
+}
+
+/// A pong's head that fills the send buffer has its payload after it
+/// all the same, past the buffer's limit: the encoder is never left
+/// inside the pong, the application's frame after it whole
+/// (`ws_enc_add_pending`'s `ws_enc_mask_write`).
+#[test]
+fn a_pong_s_payload_goes_past_the_buffer_s_limit() {
+    let mut rec = Rec {
+        takes: Some(0),
+        ..Rec::default()
+    };
+    let mut ws = WsConn::new(&mut rec).unwrap();
+    ws.sendbuf = SendBuf::new(8, 2);
+    ws.sendbuf.write(&[0; 13]).unwrap();
+    ws.add_pong(b"pq");
+    let binary = SendFlags {
+        kind: Some(FrameKind::Binary),
+        more: false,
+    };
+    assert_eq!(ws.write_head(&mut rec, binary, 2, false), Ok(()));
+    assert!(!ws.pending(), "the pong went in");
+    assert_eq!(ws.sendbuf.len(), 13 + 6 + 2 + 6);
+    assert_eq!(ws.encode_payload(&mut rec, b"ab"), Err(Stop::Again));
+    rec.takes = None;
+    assert_eq!(ws.flush(&mut rec, false), Ok(()));
+    assert_eq!(ws.encode_payload(&mut rec, b"ab"), Ok(2));
+    assert_eq!(ws.flush(&mut rec, false), Ok(()));
+    assert_eq!(rec.sent.len(), 13 + 6 + 2 + 6 + 2);
+    assert_eq!(rec.sent[13..15], [0x8a, 0x82], "the pong, whole, first");
+    let mask = &rec.sent[15..19];
+    assert_eq!([rec.sent[19] ^ mask[0], rec.sent[20] ^ mask[1]], *b"pq");
+    assert_eq!(rec.sent[21..23], [0x82, 0x82], "the application's frame");
+}
+
+/// A send told part of it went, whose rest a receive's flush then sent
+/// with a pong behind it, is told the rest went when given it again, not
+/// sent a second time (`ws_enc_send`'s `sendbuf_payload` and `data_end`).
+#[test]
+fn a_send_whose_rest_a_receive_sent_is_not_sent_again() {
+    let mut rec = Rec {
+        takes: Some(6 + 4),
+        ..Rec::default()
+    };
+    let mut ws = WsConn::new(&mut rec).unwrap();
+    ws.sendbuf = SendBuf::new(16, 2);
+    let payload = b"0123456789";
+    let sent = ws.send(&mut rec, payload, FrameLen::These, text(), false);
+    assert_eq!(sent, Ok(4), "the head and four bytes went");
+    rec.takes = None;
+    ws.add_pong(b"p");
+    ws.send_pending(&mut rec, false);
+    assert_eq!(rec.sent.len(), 6 + 10 + 6 + 1, "the frame and the pong");
+    let sent = ws.send(&mut rec, &payload[4..], FrameLen::These, text(), false);
+    assert_eq!(sent, Ok(6));
+    assert_eq!(rec.sent.len(), 6 + 10 + 6 + 1, "the frame not sent again");
+    let sent = ws.send(&mut rec, b"x", FrameLen::These, text(), false);
+    assert_eq!(sent, Ok(1));
+    assert_eq!(rec.sent[23], 0x81, "a frame of its own after");
+}
+
+/// An empty frame whose head a receive's flush sent is told it went
+/// when given again, not sent a second time (`send_unreported`).
+#[test]
+fn an_empty_frame_a_receive_sent_is_not_sent_again() {
+    let mut rec = Rec {
+        takes: Some(0),
+        ..Rec::default()
+    };
+    let mut ws = WsConn::new(&mut rec).unwrap();
+    let sent = ws.send(&mut rec, b"", FrameLen::These, text(), false);
+    assert_eq!(sent, Err(Stop::Again));
+    rec.takes = None;
+    ws.add_pong(b"p");
+    ws.send_pending(&mut rec, false);
+    assert_eq!(rec.sent.len(), 6 + 6 + 1, "the frame and the pong");
+    let sent = ws.send(&mut rec, b"", FrameLen::These, text(), false);
+    assert_eq!(sent, Ok(0));
+    assert_eq!(rec.sent.len(), 6 + 6 + 1, "the frame not sent again");
+    let sent = ws.send(&mut rec, b"", FrameLen::These, text(), false);
+    assert_eq!(sent, Ok(0));
+    assert_eq!(rec.sent.len(), 6 + 6 + 1 + 6, "the next frame is one");
+}
+
+/// A send blocked inside the pong queued behind its payload counts all
+/// its payload gone: the pong's bytes still held are not the
+/// application's (`ws_payload_unsent`).
+#[test]
+fn a_send_blocked_in_a_pong_after_it_counts_its_payload() {
+    let mut rec = Rec {
+        takes: Some(0),
+        ..Rec::default()
+    };
+    let mut ws = WsConn::new(&mut rec).unwrap();
+    ws.sendbuf = SendBuf::new(64, 2);
+    let started = ws.start_frame(
+        &mut rec,
+        AskedFrame::Frame(FrameLen::Total(10), text()),
+        false,
+    );
+    assert_eq!(started, Ok(()));
+    ws.add_pong(b"p");
+    rec.takes = Some(6 + 10 + 3);
+    let sent = ws.send(&mut rec, b"0123456789", FrameLen::These, text(), false);
+    assert_eq!(sent, Ok(10));
+    assert_eq!(ws.sendbuf.len(), 4, "the rest of the pong");
 }
 
 /// The debug build's sizes are decimal numbers of at most a MiB, as C
@@ -1251,12 +1369,20 @@ fn a_frame_started_over_another_says_why() {
         more: false,
     };
     assert_eq!(
-        ws.start_frame(&mut rec, AskedFrame::Frame(FrameLen::Total(2), binary)),
+        ws.start_frame(
+            &mut rec,
+            AskedFrame::Frame(FrameLen::Total(2), binary),
+            false
+        ),
         Ok(())
     );
     assert_eq!(
-        ws.start_frame(&mut rec, AskedFrame::Frame(FrameLen::Total(2), binary)),
-        Err(ErrorKind::SendError)
+        ws.start_frame(
+            &mut rec,
+            AskedFrame::Frame(FrameLen::Total(2), binary),
+            false
+        ),
+        Err(Stop::Failed(ErrorKind::SendError))
     );
     assert_eq!(rec.failed, ["[WS] previous frame not finished"]);
 }
@@ -1323,7 +1449,7 @@ fn a_send_blocked_after_its_head_is_given_again() {
 fn more_of_a_frame_a_full_buffer_takes_none_of_is_given_again() {
     let mut rec = Rec::default();
     let mut ws = WsConn::new(&mut rec).unwrap();
-    ws.sendbuf = ChunkQueue::new(8, 2);
+    ws.sendbuf = SendBuf::new(8, 2);
     ws.sendbuf.write(&[0; 16]).unwrap();
     ws.enc.remain = 3;
     let sent = ws.send(&mut rec, b"abc", FrameLen::These, text(), false);
@@ -1418,7 +1544,7 @@ fn a_refused_frame_start_encodes_the_pong_waiting() {
             why: "[WS] unknown flags: 3",
         }),
     };
-    let started = super::api_start_frame(&mut ws, &mut rec, &asked);
+    let started = super::api_start_frame(&mut ws, &mut rec, &asked, false);
     assert_eq!(started, Err(ErrorKind::BadFunctionArgument));
     assert_eq!(rec.failed, ["[WS] unknown flags: 3"]);
     assert!(!ws.sendbuf_mut().is_empty(), "the pong is encoded");

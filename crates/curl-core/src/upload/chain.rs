@@ -100,8 +100,7 @@ impl WsFrames {
                             kind: Some(crate::ws::FrameKind::Binary),
                             more: false,
                         };
-                        ws.write_head(&mut wire, binary, got.n as u64)
-                            .map_err(crate::proto::ws::Stop::Failed)?;
+                        ws.write_head(&mut wire, binary, got.n as u64, false)?;
                     }
                     ws.encode_payload(&mut wire, &dest[..got.n])
                 })

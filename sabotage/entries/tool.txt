@@ -2129,3 +2129,11 @@ witness: curl-tool saves_the_etag_to_standard_output_only_of_a_transfer_that_suc
         }
         self.pending = Some(kept);
         true
+
+=== `--tls-max default` is refused below an oldest version set
+file: crates/curl-tool/src/options/apply.rs
+witness: curl-tool sets_the_tls_options_as_c_does
+--- old
+            if max != 0 && max < tls.version {
+--- new
+            if max < tls.version {

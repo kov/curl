@@ -2464,6 +2464,12 @@ fn sets_the_tls_options_as_c_does() {
             vec![version("CURL_SSLVERSION_TLSv1_3")],
         ),
         (&["--tls-max", "default"], vec![], vec![tls12.to_owned()]),
+        // `default` sets no newest version, so none is below an oldest set.
+        (
+            &["--tlsv1.2", "--tls-max", "default"],
+            vec![],
+            vec![tls12.to_owned()],
+        ),
         (
             &["--tls-max", "1.0"],
             vec![],
@@ -2581,11 +2587,6 @@ fn sets_the_tls_options_as_c_does() {
         ),
         (
             &["--tlsv1.3", "--tls-max", "1.2"],
-            "2: curl: --tls-max set lower than minimum accepted version".to_owned(),
-        ),
-        // A newest version of the default is lower than any oldest set.
-        (
-            &["--tlsv1.2", "--tls-max", "default"],
             "2: curl: --tls-max set lower than minimum accepted version".to_owned(),
         ),
     ] {

@@ -1,5 +1,5 @@
 {
- "c-commit": "5bbe924545323639f1073131fc166355ee73bf18",
+ "c-commit": "fcb23515c867bd221263d46f6d42130e79a7a054",
  "data": {
   "cmake-args": {
    "BUILD_TESTING": "ON",
@@ -31,14 +31,14 @@
   },
   "compiler": "/usr/bin/cc",
   "counts": {
-   "considered": 2202,
-   "failed": 1,
-   "ok": 2151,
-   "ran": 2152,
-   "skipped": 50
+   "considered": 2227,
+   "failed": 2,
+   "ok": 2173,
+   "ran": 2175,
+   "skipped": 52
   },
   "curl-version": [
-   "curl 8.23.1-DEV (Linux) libcurl/8.23.1-DEV wolfSSL/5.9.4 zlib/1.3.1.zlib-ng brotli/1.2.0 zstd/1.5.7 c-ares/1.34.8 libidn2/2.3.8 libpsl/0.21.5 libssh2/1.11.1 nghttp2/1.68.0 ngtcp2/1.26.0 nghttp3/1.18.0 mit-krb5/1.22.2 OpenLDAP/2.6.15",
+   "curl 8.24.0-DEV (Linux) libcurl/8.24.0-DEV wolfSSL/5.9.4 zlib/1.3.1.zlib-ng brotli/1.2.0 zstd/1.5.7 c-ares/1.34.8 libidn2/2.3.8 libpsl/0.21.5 libssh2/1.11.1 nghttp2/1.68.0 ngtcp2/1.26.0 nghttp3/1.18.0 mit-krb5/1.22.2 OpenLDAP/2.6.15",
    "Release-Date: [unreleased]",
    "Protocols: dict file ftp ftps gopher gophers http https imap imaps ipfs ipns ldap ldaps mqtt mqtts pop3 pop3s rtsp scp sftp smtp smtps telnet tftp ws wss",
    "Features: alt-svc AsynchDNS brotli Debug ECH GSS-API HSTS HTTP2 HTTP3 HTTPS-proxy HTTPSIG HTTPSRR IDN IPv6 Kerberos Largefile libz PSL SPNEGO SSL SSLS-EXPORT threadsafe UnixSockets zstd"
@@ -217,8 +217,8 @@
    ]
   },
   "measured": {
-   "finished": "2026-12-04T12:12:52Z",
-   "started": "2026-12-04T12:10:13Z"
+   "finished": "2026-12-08T15:19:30Z",
+   "started": "2026-12-08T15:16:49Z"
   },
   "protocols": [
    "dict",
@@ -1045,6 +1045,14 @@
      "message": "httpd does not send the trailers on http/1.1",
      "outcome": "skipped"
     },
+    "test_02_download::test_02_39_h2_window_update": {
+     "message": null,
+     "outcome": "passed"
+    },
+    "test_02_download::test_02_40_h2_small_window": {
+     "message": null,
+     "outcome": "passed"
+    },
     "test_03_goaway::test_03_01_h2_goaway": {
      "message": null,
      "outcome": "passed"
@@ -1154,6 +1162,18 @@
      "outcome": "passed"
     },
     "test_05_errors::test_05_11_pure_resp": {
+     "message": null,
+     "outcome": "passed"
+    },
+    "test_05_errors::test_05_12_retry_delay_parallel[0.2]": {
+     "message": null,
+     "outcome": "passed"
+    },
+    "test_05_errors::test_05_12_retry_delay_parallel[1.2]": {
+     "message": null,
+     "outcome": "passed"
+    },
+    "test_05_errors::test_05_13_retry_after_parallel": {
      "message": null,
      "outcome": "passed"
     },
@@ -4177,6 +4197,14 @@
      "message": null,
      "outcome": "passed"
     },
+    "test_40_socks::test_40_05_socks5_ipv6": {
+     "message": null,
+     "outcome": "passed"
+    },
+    "test_40_socks::test_40_06_socks5_ipv_retry": {
+     "message": null,
+     "outcome": "passed"
+    },
     "test_50_scp::test_50_01_insecure": {
      "message": null,
      "outcome": "passed"
@@ -4266,6 +4294,22 @@
      "outcome": "passed"
     },
     "test_51_sftp::test_51_22_ul_parallel": {
+     "message": null,
+     "outcome": "passed"
+    },
+    "test_51_sftp::test_51_23_ul_no_dir": {
+     "message": null,
+     "outcome": "passed"
+    },
+    "test_51_sftp::test_51_24_ul_mkdir": {
+     "message": null,
+     "outcome": "passed"
+    },
+    "test_51_sftp::test_51_25_ls": {
+     "message": null,
+     "outcome": "passed"
+    },
+    "test_51_sftp::test_51_26_ls_mkdir": {
      "message": null,
      "outcome": "passed"
     },
@@ -4388,7 +4432,7 @@
    },
    "counts": {
     "failed": 1,
-    "passed": 945,
+    "passed": 956,
     "skipped": 86
    },
    "exit-status": 1,
@@ -6424,6 +6468,9 @@
    "161": {
     "result": "ok"
    },
+   "1610": {
+    "result": "ok"
+   },
    "1613": {
     "result": "ok"
    },
@@ -6789,7 +6836,13 @@
    "1725": {
     "result": "ok"
    },
+   "1726": {
+    "result": "ok"
+   },
    "173": {
+    "result": "ok"
+   },
+   "1737": {
     "result": "ok"
    },
    "174": {
@@ -6857,6 +6910,9 @@
    "1816": {
     "result": "ok"
    },
+   "1817": {
+    "result": "ok"
+   },
    "182": {
     "result": "ok"
    },
@@ -6897,6 +6953,9 @@
     "result": "ok"
    },
    "1877": {
+    "result": "ok"
+   },
+   "1878": {
     "result": "ok"
    },
    "188": {
@@ -6987,6 +7046,12 @@
     "result": "ok"
    },
    "1923": {
+    "result": "ok"
+   },
+   "1924": {
+    "result": "ok"
+   },
+   "1925": {
     "result": "ok"
    },
    "193": {
@@ -7522,9 +7587,7 @@
     "result": "ok"
    },
    "2118": {
-    "class": "test requires a feature to be absent",
-    "reason": "curl has wolfssl support",
-    "result": "skipped"
+    "result": "ok"
    },
    "2119": {
     "result": "ok"
@@ -7563,6 +7626,9 @@
     "result": "ok"
    },
    "219": {
+    "result": "ok"
+   },
+   "2194": {
     "result": "ok"
    },
    "22": {
@@ -7626,6 +7692,9 @@
     "result": "ok"
    },
    "226": {
+    "result": "ok"
+   },
+   "2267": {
     "result": "ok"
    },
    "227": {
@@ -7694,6 +7763,9 @@
    "2312": {
     "result": "ok"
    },
+   "2313": {
+    "result": "ok"
+   },
    "2318": {
     "result": "ok"
    },
@@ -7708,6 +7780,11 @@
    },
    "234": {
     "result": "ok"
+   },
+   "2343": {
+    "class": "feature missing from build",
+    "reason": "curl lacks libssh-aio support",
+    "result": "skipped"
    },
    "2349": {
     "result": "ok"
@@ -7809,6 +7886,9 @@
     "result": "ok"
    },
    "247": {
+    "result": "ok"
+   },
+   "2471": {
     "result": "ok"
    },
    "248": {
@@ -8049,6 +8129,11 @@
    "2785": {
     "result": "ok"
    },
+   "2786": {
+    "class": "feature missing from build",
+    "reason": "curl lacks asyn-rr support",
+    "result": "skipped"
+   },
    "279": {
     "result": "ok"
    },
@@ -8129,6 +8214,11 @@
    },
    "2967": {
     "result": "ok"
+   },
+   "2968": {
+    "class": "test requires a feature to be absent",
+    "reason": "curl has md5 support",
+    "result": "skipped"
    },
    "297": {
     "result": "ok"
@@ -8298,6 +8388,9 @@
    "305": {
     "result": "ok"
    },
+   "3059": {
+    "result": "ok"
+   },
    "306": {
     "result": "ok"
    },
@@ -8350,6 +8443,15 @@
     "result": "ok"
    },
    "311": {
+    "result": "ok"
+   },
+   "3110": {
+    "result": "ok"
+   },
+   "3111": {
+    "result": "ok"
+   },
+   "3112": {
     "result": "ok"
    },
    "312": {
@@ -8507,7 +8609,10 @@
     "result": "ok"
    },
    "3238": {
-    "result": "ok"
+    "failed-parts": [
+     "stdout"
+    ],
+    "result": "failed"
    },
    "3239": {
     "result": "ok"
@@ -8888,6 +8993,9 @@
    "371": {
     "result": "ok"
    },
+   "3710": {
+    "result": "ok"
+   },
    "372": {
     "result": "ok"
    },
@@ -8903,6 +9011,15 @@
     "result": "skipped"
    },
    "376": {
+    "result": "ok"
+   },
+   "3772": {
+    "result": "ok"
+   },
+   "3773": {
+    "result": "ok"
+   },
+   "3774": {
     "result": "ok"
    },
    "378": {
@@ -9242,6 +9359,9 @@
    "4644": {
     "result": "ok"
    },
+   "4645": {
+    "result": "ok"
+   },
    "465": {
     "result": "ok"
    },
@@ -9381,6 +9501,9 @@
     "result": "ok"
    },
    "4998": {
+    "result": "ok"
+   },
+   "4999": {
     "result": "ok"
    },
    "5": {
@@ -9791,6 +9914,9 @@
     "result": "ok"
    },
    "59": {
+    "result": "ok"
+   },
+   "590": {
     "result": "ok"
    },
    "591": {
@@ -11112,8 +11238,8 @@
   ],
   "runtests-exit-status": 1,
   "system": [
-   "* curl 8.23.1-DEV (Linux) ",
-   "* libcurl/8.23.1-DEV wolfSSL/5.9.4 zlib/1.3.1.zlib-ng brotli/1.2.0 zstd/1.5.7 c-ares/1.34.8 libidn2/2.3.8 libpsl/0.21.5 libssh2/1.11.1 nghttp2/1.68.0 ngtcp2/1.26.0 nghttp3/1.18.0 mit-krb5/1.22.2 OpenLDAP/2.6.15",
+   "* curl 8.24.0-DEV (Linux) ",
+   "* libcurl/8.24.0-DEV wolfSSL/5.9.4 zlib/1.3.1.zlib-ng brotli/1.2.0 zstd/1.5.7 c-ares/1.34.8 libidn2/2.3.8 libpsl/0.21.5 libssh2/1.11.1 nghttp2/1.68.0 ngtcp2/1.26.0 nghttp3/1.18.0 mit-krb5/1.22.2 OpenLDAP/2.6.15",
    "* Protocols: dict file ftp ftps gopher gophers http https imap imaps ipfs ipns ldap ldaps mqtt mqtts pop3 pop3s rtsp scp sftp smtp smtps telnet tftp ws wss",
    "* Features: alt-svc AsynchDNS brotli Debug ECH GSS-API HSTS HTTP2 HTTP3 HTTPS-proxy HTTPSIG HTTPSRR IDN IPv6 Kerberos Largefile libz PSL SPNEGO SSL SSLS-EXPORT threadsafe UnixSockets zstd",
    "* Disabled: resolv-threaded, win32-ca-searchpath, win32-ca-search-safe, cert-status",
@@ -11124,7 +11250,7 @@
    "* Args: -a -n -j8",
    "* Jobs: 8",
    "* Env: nghttpx-h3 ",
-   "* Seed: 210778",
+   "* Seed: 249354",
    "* Servers: SSL HTTP-IPv6 HTTP-unix FTP-IPv6"
   ]
  },

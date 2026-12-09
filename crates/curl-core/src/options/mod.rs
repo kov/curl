@@ -1560,7 +1560,8 @@ impl TimeCondition {
             Condition::ModifiedSince | Condition::LastModified if doc <= self.time => {
                 Err(Unmet::NotNewEnough)
             }
-            Condition::UnmodifiedSince if doc >= self.time => Err(Unmet::NotOldEnough),
+            // A document of the very time asked for is not newer.
+            Condition::UnmodifiedSince if doc > self.time => Err(Unmet::NotOldEnough),
             _ => Ok(()),
         }
     }
@@ -3646,6 +3647,21 @@ pub enum Progress {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Each condition includes its own time: a document modified at that
+    /// very time is neither newer nor older (RFC 9110, 13.1.3 and 13.1.4).
+    #[test]
+    fn a_time_condition_at_its_own_time() {
+        let at = |when| TimeCondition { when, time: 100 };
+        let since = at(Condition::ModifiedSince);
+        assert_eq!(since.met_by(100), Err(Unmet::NotNewEnough));
+        assert_eq!(since.met_by(101), Ok(()));
+        let unmodified = at(Condition::UnmodifiedSince);
+        assert_eq!(unmodified.met_by(100), Ok(()));
+        assert_eq!(unmodified.met_by(101), Err(Unmet::NotOldEnough));
+        // Not known: met.
+        assert_eq!(unmodified.met_by(0), Ok(()));
+    }
 
     /// unit1663's calls, read from its source: an interface option, and
     /// the device, interface and host C's `Curl_parse_interface` reads

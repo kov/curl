@@ -1533,7 +1533,8 @@ pub(crate) fn apply<'a>(
             };
             let tls = &mut line.current().tls;
             tls.version_max = max;
-            if max < tls.version {
+            // `default` sets no maximum, so no minimum is above it.
+            if max != 0 && max < tls.version {
                 msgs.error(&[b"--tls-max set lower than minimum accepted version"]);
                 return Err(ParamError::BadUse);
             }

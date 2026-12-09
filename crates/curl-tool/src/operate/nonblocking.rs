@@ -412,8 +412,8 @@ mod relay {
     use std::io::{self, Read as _, Write as _};
     use std::net::{Ipv4Addr, Shutdown, TcpListener, TcpStream};
 
-    /// The UCRT's `BUFSIZ`: what the thread reads at a time.
-    const BUFSIZ: usize = 512;
+    /// What the thread reads at a time, as C's (upstream f888ac4695).
+    const CHUNK: usize = 64 * 1024;
 
     /// Set it up as C does: a listener on a loopback port, a connection to
     /// it, accepted; a random number sent from the reading end and checked
@@ -449,7 +449,7 @@ mod relay {
     /// connection's sending and wait for the other end to close
     /// (`win_stdin_thread_func`).
     fn pump(mut input: File, writing: &TcpStream) {
-        let mut buf = [0u8; BUFSIZ];
+        let mut buf = [0u8; CHUNK];
         loop {
             let n = match input.read(&mut buf) {
                 Ok(0) | Err(_) => break,
@@ -474,7 +474,8 @@ mod relay {
         #[test]
         fn the_input_comes_out_of_the_reading_end_whole() {
             let path = std::env::temp_dir().join(format!("curl-relay-{}", std::process::id()));
-            let data: Vec<u8> = (0..5000u32).map(|i| (i % 251) as u8).collect();
+            // Several of the thread's reads, the last a part of one.
+            let data: Vec<u8> = (0..3 * CHUNK + 17).map(|i| (i % 251) as u8).collect();
             std::fs::write(&path, &data).unwrap();
             let reading = start(File::open(&path).unwrap()).unwrap();
             let mut got = Vec::new();

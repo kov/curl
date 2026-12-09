@@ -1070,7 +1070,7 @@ fn create<'a, 'l>(run: &Shared<'_, '_>, item: Item<'a, '_, 'l>) -> Made<'a, 'l> 
             }
             match output::EtagSave::open(name, run.stdout, &msgs) {
                 Some(save) => {
-                    if let output::EtagSave::File { file, .. } = &save {
+                    if let Some(file) = save.file() {
                         run.server_named.take_back_file(file);
                     }
                     Some(save)
@@ -3741,10 +3741,6 @@ fn finish(
             if result.is_ok() && !easy.report().condition_unmet() && !stream.create_at_end() {
                 result = Err(ErrorKind::WriteError);
             }
-            // The ETag goes to its file once the transfer has succeeded.
-            if result.is_ok() && stream.etag_save.as_mut().is_some_and(|e| !e.commit()) {
-                result = Err(ErrorKind::WriteError);
-            }
             let opened = stream.is_open_file();
             // The time is set through the file this transfer opened, before
             // it closes; C sets it by name after a close that succeeded
@@ -3780,6 +3776,15 @@ fn finish(
                 && let Some(name) = stream.file_name()
             {
                 file_time_failed(name, t, &e, msgs);
+            }
+            // The ETag is written once the transfer has succeeded and its
+            // output closed (`post_etag_save`).
+            if result.is_ok()
+                && let Some(save) = stream.etag_save.as_mut()
+                && save.commit().is_err()
+            {
+                msgs.error(&[b"Failed writing etag"]);
+                result = Err(ErrorKind::WriteError);
             }
             result
         }

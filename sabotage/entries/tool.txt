@@ -1268,9 +1268,9 @@ witness: curl-tool form::tests::a_header_file_that_cannot_be_read_is_refused
 file: crates/curl-tool/src/output.rs
 witness: curl-tool compares_and_saves_etags
 --- old
-        if file.metadata().is_ok_and(|m| m.is_file()) && fs::truncate(file, 0).is_err() {
+                if file.metadata().is_ok_and(|m| m.is_file()) && fs::truncate(file, 0).is_err() {
 --- new
-        if file.metadata().is_ok_and(|m| m.is_file()) && false && fs::truncate(file, 0).is_err() {
+                if file.metadata().is_ok_and(|m| m.is_file()) && false && fs::truncate(file, 0).is_err() {
 
 === an ETag file that does not open passes over one URL only
 file: crates/curl-tool/src/operate.rs
@@ -2049,9 +2049,13 @@ witness: curl-tool output::tests::takes_back_and_releases_only_the_file_named
 file: crates/curl-tool/src/operate.rs
 witness: curl-tool saves_the_etag_only_of_a_transfer_that_succeeded
 --- old
-            if result.is_ok() && stream.etag_save.as_mut().is_some_and(|e| !e.commit()) {
+            if result.is_ok()
+                && let Some(save) = stream.etag_save.as_mut()
+                && save.commit().is_err()
 --- new
-            if stream.etag_save.as_mut().is_some_and(|e| !e.commit()) && result.is_ok() {
+            if let Some(save) = stream.etag_save.as_mut()
+                && save.commit().is_err()
+                && result.is_ok()
 
 === a retried attempt's ETag is saved by the attempt after it
 file: crates/curl-tool/src/operate.rs
@@ -2099,3 +2103,29 @@ features: debug-hooks
         }
 --- new
         let _ = file;
+
+=== a failed write of the ETag is taken for done
+file: crates/curl-tool/src/operate.rs
+witness: curl-tool saves_the_etag_to_standard_output_only_of_a_transfer_that_succeeded
+--- old
+                && save.commit().is_err()
+            {
+--- new
+                && save.commit().is_err()
+                && false
+            {
+
+=== an ETag to standard output is written as its header comes
+file: crates/curl-tool/src/output.rs
+witness: curl-tool saves_the_etag_to_standard_output_only_of_a_transfer_that_succeeded
+--- old
+        self.pending = Some(kept);
+        true
+--- new
+        if let EtagTarget::Stdout(out) = &self.target {
+            out.fwrite(&kept);
+            out.fwrite(b"\n");
+            return true;
+        }
+        self.pending = Some(kept);
+        true

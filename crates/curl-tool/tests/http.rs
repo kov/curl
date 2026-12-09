@@ -1045,6 +1045,46 @@ fn saves_the_etag_only_of_a_transfer_that_succeeded() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// `--etag-save -` writes the ETag to standard output as a file is
+/// written, once the transfer has succeeded; a write that fails, here
+/// to a device that is always full, fails the transfer with 23
+/// (`post_etag_save`).
+#[test]
+fn saves_the_etag_to_standard_output_only_of_a_transfer_that_succeeded() {
+    let dir = scratch("etag-stdout");
+    std::fs::create_dir_all(&dir).unwrap();
+    let out = dir.join("out");
+    const CUT: &[u8] =
+        b"HTTP/1.1 200 OK\r\nETag: \"full\"\r\nContent-Length: 100\r\n\r\n0123456789";
+    const WHOLE: &[u8] =
+        b"HTTP/1.1 200 OK\r\nETag: \"full\"\r\nContent-Length: 10\r\n\r\n0123456789";
+    let cut = Server::new(CUT);
+    let o = out.to_str().unwrap();
+    let run = curl(&["-s", "--etag-save", "-", "-o", o, &cut.url()]);
+    assert_eq!(
+        (run.code, &run.stdout[..]),
+        (18, &b""[..]),
+        "{}",
+        run.stderr
+    );
+    let whole = Server::new(WHOLE);
+    let run = curl(&["-s", "--etag-save", "-", "-o", o, &whole.url()]);
+    assert_eq!(
+        (run.code, &run.stdout[..]),
+        (0, &b"\"full\"\n"[..]),
+        "{}",
+        run.stderr
+    );
+    #[cfg(target_os = "linux")]
+    {
+        let whole = Server::new(WHOLE);
+        let run = curl(&["-sS", "--etag-save", "/dev/full", "-o", o, &whole.url()]);
+        assert_eq!(run.code, 23, "{}", run.stderr);
+        assert!(run.stderr.contains("Failed writing etag"), "{}", run.stderr);
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 /// `-c` saves the cookies the server set once the transfer is done; a
 /// jar that cannot be written goes unsaid, as C traces nothing after its
 /// transfer is cleaned up.
@@ -2889,11 +2929,11 @@ fn compares_and_saves_etags() {
         assert_eq!(if_none_match(&s.request()), ["If-None-Match: \"\""]);
     }
 
-    // To standard output, as the header comes; a response without one
-    // leaves the file as it was.
+    // To standard output once the transfer is done, after its body; a
+    // response without one leaves the file as it was.
     let s = Server::new(TAGGED);
     let run = curl(&["-s", "--etag-save", "-", &s.url()]);
-    assert_eq!((run.code, &run.stdout[..]), (0, &b"\"new\"\nok\n"[..]));
+    assert_eq!((run.code, &run.stdout[..]), (0, &b"ok\n\"new\"\n"[..]));
     drop(s.request());
     std::fs::write(&tag, b"kept\n").unwrap();
     let s = Server::new(OK);

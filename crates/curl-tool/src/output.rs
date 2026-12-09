@@ -187,50 +187,65 @@ enum Naming {
     Failed,
 }
 
-/// Where `--etag-save` writes the ETag: standard output for `-`, as it
-/// comes; or a file, opened to add to, which is given the last ETag the
-/// transfer received only once it has succeeded, emptied of the one it
-/// held. C writes the file as the ETag comes, so a transfer that fails
-/// after it leaves an ETag for a document it did not deliver.
-pub(crate) enum EtagSave {
-    Stdout(Stdout),
-    File {
-        file: File,
-        /// The ETag to write once the transfer succeeds.
-        pending: Option<Vec<u8>>,
-    },
+/// Where `--etag-save` writes the ETag, standard output for `-` or a
+/// file opened to add to, and the last ETag the transfer received, kept
+/// until it has succeeded and its output is closed: only then is it
+/// written, a regular file emptied of the one it held first
+/// (`post_etag_save`).
+pub(crate) struct EtagSave {
+    target: EtagTarget,
+    /// The ETag to write once the transfer succeeds.
+    pending: Option<Vec<u8>>,
 }
+
+enum EtagTarget {
+    Stdout(Stdout),
+    File(File),
+}
+
+/// Writing the ETag failed: "Failed writing etag" and exit 23.
+#[derive(Debug)]
+pub(crate) struct EtagFailed;
 
 impl EtagSave {
     /// The file `name`, `-` for standard output, opened as `etag_store`
     /// opens it, or `None` once said (`Failed creating file for saving
     /// etags`).
     pub(crate) fn open(name: &[u8], stdout: &Stdout, msgs: &Messages) -> Option<EtagSave> {
-        if name == b"-" {
+        let target = if name == b"-" {
             // Always binary, as C makes it for header output.
             fs::set_binary(fs::Std::Out);
-            return Some(EtagSave::Stdout(stdout.clone()));
-        }
-        match fs::with_c_name(name, |c| fs::open_write(c, Keep::Everything, NEW_FILE_MODE)) {
-            Ok(file) => Some(EtagSave::File {
-                file,
-                pending: None,
-            }),
-            Err(_) => {
-                msgs.warn(&[
-                    b"Failed creating file for saving etags: \"",
-                    name,
-                    b"\". Skip this transfer",
-                ]);
-                None
+            EtagTarget::Stdout(stdout.clone())
+        } else {
+            match fs::with_c_name(name, |c| fs::open_write(c, Keep::Everything, NEW_FILE_MODE)) {
+                Ok(file) => EtagTarget::File(file),
+                Err(_) => {
+                    msgs.warn(&[
+                        b"Failed creating file for saving etags: \"",
+                        name,
+                        b"\". Skip this transfer",
+                    ]);
+                    return None;
+                }
             }
+        };
+        Some(EtagSave {
+            target,
+            pending: None,
+        })
+    }
+
+    /// The file it writes to, if not standard output.
+    pub(crate) fn file(&self) -> Option<&File> {
+        match &self.target {
+            EtagTarget::File(file) => Some(file),
+            EtagTarget::Stdout(_) => None,
         }
     }
 
-    /// Take the ETag in `value`, what follows `ETag:` in a whole header
-    /// line, without the blanks around it (`save_etag`): written with a
-    /// newline after it to standard output now, or kept for a file.
-    /// `false` if it could not be kept.
+    /// Keep the ETag in `value`, what follows `ETag:` in a whole header
+    /// line, without the blanks around it (`save_etag`), in place of one
+    /// kept before. `false` if it could not be kept.
     fn save(&mut self, value: &[u8]) -> bool {
         let Some((&b'\n', _)) = value.split_last() else {
             return true;
@@ -242,50 +257,42 @@ impl EtagSave {
         let Some(end) = value.iter().rposition(|&b| !is_space(b)) else {
             return true;
         };
-        let etag = &value[start..=end];
-        // C does not check these writes.
-        match self {
-            EtagSave::Stdout(out) => {
-                out.fwrite(etag);
-                out.fwrite(b"\n");
-                drop(out.flush());
-            }
-            EtagSave::File { pending, .. } => {
-                let mut kept = Vec::new();
-                if kept.try_extend_from_slice(etag).is_err() {
-                    return false;
-                }
-                *pending = Some(kept);
-            }
+        let mut kept = Vec::new();
+        if kept.try_extend_from_slice(&value[start..=end]).is_err() {
+            return false;
         }
+        self.pending = Some(kept);
         true
     }
 
-    /// The transfer succeeded: write the ETag kept, if any, with a
-    /// newline after it, a regular file emptied of the one it held first.
-    /// `false` if emptying it failed, as C fails the transfer then.
-    pub(crate) fn commit(&mut self) -> bool {
-        let EtagSave::File { file, pending } = self else {
-            return true;
+    /// The transfer succeeded and its output closed: write the ETag kept,
+    /// if any, with a newline after it, a regular file emptied of the one
+    /// it held first (`post_etag_save`).
+    pub(crate) fn commit(&mut self) -> Result<(), EtagFailed> {
+        let Some(etag) = self.pending.take() else {
+            return Ok(());
         };
-        let Some(etag) = pending.take() else {
-            return true;
-        };
-        if file.metadata().is_ok_and(|m| m.is_file()) && fs::truncate(file, 0).is_err() {
-            return false;
+        match &mut self.target {
+            EtagTarget::Stdout(out) => {
+                if out.fwrite(&etag) != etag.len() || out.fwrite(b"\n") != 1 {
+                    return Err(EtagFailed);
+                }
+                out.flush().map_err(|_| EtagFailed)
+            }
+            EtagTarget::File(file) => {
+                if file.metadata().is_ok_and(|m| m.is_file()) && fs::truncate(file, 0).is_err() {
+                    return Err(EtagFailed);
+                }
+                file.write_all(&etag).map_err(|_| EtagFailed)?;
+                file.write_all(b"\n").map_err(|_| EtagFailed)
+            }
         }
-        // C does not check these writes.
-        drop(file.write_all(&etag));
-        drop(file.write_all(b"\n"));
-        true
     }
 
     /// Forget the ETag kept: the attempt that received it is to be made
     /// again, and the next one's response says its own.
     pub(crate) fn forget(&mut self) {
-        if let EtagSave::File { pending, .. } = self {
-            *pending = None;
-        }
+        self.pending = None;
     }
 }
 
@@ -1952,10 +1959,6 @@ mod tests {
         assert_eq!(s.written(), 3);
     }
 
-    /// An ETag is saved without the blanks before it and the spaces
-    /// after it, a newline added, the file emptied of the last one; a
-    /// value of spaces alone, or a line without its newline, saves
-    /// nothing and leaves the file as it is (`save_etag`).
     /// `--remove-on-error` may remove only the file the transfer opened,
     /// still by its name: once another file has taken the name, or none
     /// has, it is not the transfer's to remove.
@@ -2008,12 +2011,16 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
+    /// An ETag is saved without the blanks before it and the spaces
+    /// after it, a newline added, the file emptied of the last one; a
+    /// value of spaces alone, or a line without its newline, saves
+    /// nothing and leaves the file as it is (`save_etag`).
     #[test]
     fn saves_an_etag_as_c_does() {
         let path = scratch("etag-save");
         std::fs::write(&path, b"old\n").unwrap();
-        let mut save = EtagSave::File {
-            file: File::options().append(true).open(&path).unwrap(),
+        let mut save = EtagSave {
+            target: EtagTarget::File(File::options().append(true).open(&path).unwrap()),
             pending: None,
         };
         for (value, want) in [
@@ -2026,7 +2033,7 @@ mod tests {
             (b"\x0bz\x0c\n", b"\x0bz\n"),
         ] {
             assert!(save.save(value), "{}", value.escape_ascii());
-            assert!(save.commit());
+            save.commit().unwrap();
             assert_eq!(
                 std::fs::read(&path).unwrap().escape_ascii().to_string(),
                 want.escape_ascii().to_string(),
@@ -2043,19 +2050,35 @@ mod tests {
     fn an_etag_is_written_only_once_the_transfer_succeeds() {
         let path = scratch("etag-pending");
         std::fs::write(&path, b"old\n").unwrap();
-        let mut save = EtagSave::File {
-            file: File::options().append(true).open(&path).unwrap(),
+        let mut save = EtagSave {
+            target: EtagTarget::File(File::options().append(true).open(&path).unwrap()),
             pending: None,
         };
         assert!(save.save(b" \"new\"\r\n"));
         assert_eq!(std::fs::read(&path).unwrap(), b"old\n");
         save.forget();
-        assert!(save.commit());
+        save.commit().unwrap();
         assert_eq!(std::fs::read(&path).unwrap(), b"old\n");
         assert!(save.save(b" \"one\"\r\n"));
         assert!(save.save(b" \"two\"\r\n"));
-        assert!(save.commit());
+        save.commit().unwrap();
         assert_eq!(std::fs::read(&path).unwrap(), b"\"two\"\n");
+        std::fs::remove_file(&path).unwrap();
+    }
+
+    /// A write of the ETag that fails is said to have failed, not taken
+    /// for done (`post_etag_save`); with nothing kept nothing is written.
+    #[test]
+    fn a_failed_etag_write_fails() {
+        let path = scratch("etag-readonly");
+        std::fs::write(&path, b"old\n").unwrap();
+        let mut save = EtagSave {
+            target: EtagTarget::File(File::open(&path).unwrap()),
+            pending: None,
+        };
+        save.commit().unwrap();
+        assert!(save.save(b" \"new\"\r\n"));
+        assert!(save.commit().is_err());
         std::fs::remove_file(&path).unwrap();
     }
 

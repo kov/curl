@@ -367,10 +367,6 @@ pub trait Session: fmt::Debug + Send {
     /// (`nghttp2_session_get_stream_remote_window_size`).
     fn stream_remote_window(&self, stream: StreamId) -> i32;
 
-    /// Tell the peer it may send `increment` more on `stream`
-    /// (`nghttp2_submit_window_update`).
-    fn submit_window_update(&mut self, stream: StreamId, increment: i32) -> Result<(), FrameError>;
-
     /// The caller has used `n` bytes of `stream`'s data: its window opens
     /// by as much.
     fn consume(&mut self, stream: StreamId, n: usize) -> Result<(), FrameError>;

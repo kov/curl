@@ -471,13 +471,6 @@ impl curl_core::http2::Session for Session {
         unsafe { sys::nghttp2_session_get_stream_remote_window_size(self.raw.as_ptr(), stream.0) }
     }
 
-    fn submit_window_update(&mut self, stream: StreamId, increment: i32) -> Result<(), FrameError> {
-        // SAFETY: the session.
-        check_h2(unsafe {
-            sys::nghttp2_submit_window_update(self.raw.as_ptr(), 0, stream.0, increment)
-        })
-    }
-
     fn resume(&mut self, stream: StreamId) -> Result<(), FrameError> {
         // SAFETY: the session.
         check_h2(unsafe { sys::nghttp2_session_resume_data(self.raw.as_ptr(), stream.0) })

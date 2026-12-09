@@ -368,11 +368,12 @@ fn a_streams_window_is_set_and_grown() {
     assert_eq!(client.stream_window(stream), 65535);
     client.set_stream_window(stream, 0).unwrap();
     assert_eq!(client.stream_window(stream), 0);
+    // Growing it sends the peer the WINDOW_UPDATE by itself: no other is
+    // asked for. A consume of nothing finds nothing more to send.
     client.set_stream_window(stream, 1 << 20).unwrap();
-    // Nothing received to make up for, the update grows the window by as
-    // much again, as nghttp2 documents it.
-    client.submit_window_update(stream, 1 << 20).unwrap();
-    assert_eq!(client.stream_window(stream), 2 << 20);
+    assert_eq!(client.stream_window(stream), 1 << 20);
+    client.consume(stream, 0).unwrap();
+    assert_eq!(client.stream_window(stream), 1 << 20);
     let mut seen = Vec::new();
     pump(&mut client, &mut server, &mut Vec::new(), &mut seen);
     assert!(seen.contains(&Seen::WindowUpdate), "{seen:?}");

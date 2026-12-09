@@ -123,10 +123,6 @@ impl Session for Latched {
         self.ask(0, |s| s.stream_remote_window(stream))
     }
 
-    fn submit_window_update(&mut self, stream: StreamId, increment: i32) -> Result<(), FrameError> {
-        self.call(|s| s.submit_window_update(stream, increment))
-    }
-
     fn consume(&mut self, stream: StreamId, n: usize) -> Result<(), FrameError> {
         self.call(|s| s.consume(stream, n))
     }

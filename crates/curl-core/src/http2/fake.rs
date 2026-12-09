@@ -863,7 +863,13 @@ impl Session for FakeSession {
             }
             None => {}
         }
+        // Growing it, nghttp2 tells the peer by how much itself.
+        let by = size - STREAM_WINDOW - s.window;
         s.window = size - STREAM_WINDOW;
+        if by > 0 {
+            let id = stream.0;
+            own(|| self.queued.push_back(format!("U {id} {by}\n").into_bytes()));
+        }
         Ok(())
     }
 
@@ -907,15 +913,6 @@ impl Session for FakeSession {
             .map_or(-1, |(_, s)| {
                 i32::try_from(self.send_room(s)).unwrap_or(i32::MAX)
             })
-    }
-
-    fn submit_window_update(&mut self, stream: StreamId, by: i32) -> Result<(), FrameError> {
-        let id = stream.0;
-        if self.open(id).is_none() {
-            return Ok(());
-        }
-        own(|| self.queued.push_back(format!("U {id} {by}\n").into_bytes()));
-        Ok(())
     }
 
     fn resume(&mut self, stream: StreamId) -> Result<(), FrameError> {

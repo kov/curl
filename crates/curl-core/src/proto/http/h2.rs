@@ -326,9 +326,9 @@ fn window_failed<H: Host>(
             );
             trace::fail(cx, kind, why)
         }
-        WindowFailed::Update(e) => {
+        WindowFailed::Consume(e) => {
             let (code, text) = (e.code, e.text);
-            let why = format_args!("[{id}] nghttp2_submit_window_update() failed: {text}({code})");
+            let why = format_args!("[{id}] nghttp2_session_consume() failed: {text}({code})");
             trace::fail(cx, kind, why)
         }
     }

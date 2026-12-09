@@ -95,10 +95,6 @@ impl Session for Counted {
         self.count();
         7
     }
-    fn submit_window_update(&mut self, _: StreamId, _: i32) -> Result<(), FrameError> {
-        self.count();
-        Ok(())
-    }
     fn consume(&mut self, _: StreamId, _: usize) -> Result<(), FrameError> {
         self.count();
         Ok(())
@@ -166,7 +162,6 @@ fn every_call(s: &mut Latched) -> Vec<Result<i64, FrameError>> {
         Ok(i64::from(s.peer_enables_push())),
         Ok(i64::from(s.remote_window())),
         Ok(i64::from(s.stream_remote_window(id))),
-        s.submit_window_update(id, 1).map(|()| 0),
         s.consume(id, 1).map(|()| 0),
         s.resume(id).map(|()| 0),
         s.reset(id, H2Error::CANCEL).map(|()| 0),
@@ -176,7 +171,7 @@ fn every_call(s: &mut Latched) -> Vec<Result<i64, FrameError>> {
     ]
 }
 
-const CALLS: usize = 20;
+const CALLS: usize = 19;
 
 /// A session that failed fatally reaches the library no more: each call
 /// that could fail answers the failure that ended it, and each question
@@ -212,7 +207,6 @@ fn a_session_ended_by_a_fatal_failure_is_called_no_more() {
         Ok(0),
         Ok(0),
         Ok(0), // the questions
-        failed,
         failed,
         failed,
         failed,

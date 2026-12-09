@@ -170,8 +170,8 @@ fn sent(cx: &mut dyn LayerCx, library: &dyn Http2, frame: &Frame<'_>, sent_goawa
 pub(crate) enum WindowFailed {
     /// Setting its size, growing it or not.
     Set { grows: bool, e: FrameError },
-    /// Telling the peer it grew.
-    Update(FrameError),
+    /// Looking again at what was consumed, once it grew.
+    Consume(FrameError),
 }
 
 impl std::fmt::Debug for H2Conn {
@@ -417,7 +417,9 @@ impl H2Conn {
     /// Ask for `stream`'s receive window to be `wanted`, as its transfer
     /// can take: none while its output is paused, so that the server
     /// holds back what it would only buffer (`cf_h2_update_local_win`).
-    /// Growing it, the peer is told by how much, as C tells it.
+    /// Growing it, nghttp2 tells the peer by how much; bytes consumed
+    /// before a shrink are then looked at again, so that a window grown
+    /// back is acknowledged.
     /// Traced on `cx`, the stream's transfer's, as C traces it.
     pub(crate) fn window_to(
         &mut self,
@@ -438,8 +440,8 @@ impl H2Conn {
             .map_err(|e| WindowFailed::Set { grows, e })?;
         if grows {
             self.session
-                .submit_window_update(stream, wanted - now)
-                .map_err(WindowFailed::Update)?;
+                .consume(stream, 0)
+                .map_err(WindowFailed::Consume)?;
         }
         *window = wanted;
         let id = stream.0;

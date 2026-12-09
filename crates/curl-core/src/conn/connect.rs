@@ -364,6 +364,12 @@ pub(crate) trait ConnCx: LayerCx {
     /// (`Curl_timeleft_ms`, `CURL_TIMEOUT_RESOLVE_MS`).
     fn await_resolve_left(&mut self, since: Instant) -> Option<Duration>;
 
+    /// Whether the transfer's time is up, its connect limit counted,
+    /// read from the clock now: the race asks once it has checked its
+    /// running attempts and none connected (`cf_ip_ballers_run`'s
+    /// `Curl_timeleft_now_ms`).
+    fn connect_time_up(&mut self) -> bool;
+
     /// The application hears of the transfer's progress while a blocking
     /// resolve waits, and may stop it (`Curl_pgrsUpdate`).
     #[allow(clippy::result_unit_err)]
@@ -633,6 +639,10 @@ impl ConnCx for Plain<'_> {
 
     fn await_resolve_left(&mut self, _: Instant) -> Option<Duration> {
         None
+    }
+
+    fn connect_time_up(&mut self) -> bool {
+        false
     }
 
     fn await_resolve_tick(&mut self) -> Result<(), ()> {
@@ -1043,6 +1053,10 @@ pub(crate) enum Progress {
     /// proxy answers; the next attempt is due at `until`, as `Waiting`
     /// has it.
     Tunnel { until: Option<Instant> },
+    /// None of its attempts connected, and the transfer's time is up as
+    /// the race looked: the setup fails, said as the race says it
+    /// (`cf_ip_ballers_run`).
+    TimedOut,
 }
 
 /// Why a setup failed; any socket it had is closed.
@@ -1631,7 +1645,13 @@ impl ConnectMachine {
                                         return Ok(Drove::Connecting(self, Progress::Failed));
                                     }
                                 }
+                                // Nothing to wait for before the race runs,
+                                // with no address: it looks at the time
+                                // (`cf_ip_ballers_run`).
                                 self.stage = Stage::Resolving(Some(p));
+                                if cx.connect_time_up() {
+                                    return Ok(Drove::Connecting(self, Progress::TimedOut));
+                                }
                                 let progress = Progress::Resolving { retry, aaaa: None };
                                 return Ok(Drove::Connecting(self, progress));
                             }
@@ -1662,6 +1682,11 @@ impl ConnectMachine {
         // more, and without more the last failure is the setup's.
         let idle = r.attempts.is_empty() && !r.eyeballs.more();
         if idle && !r.eyeballs.coming() {
+            // With nothing running to check, the time is looked at
+            // before the setup gives up (`cf_ip_ballers_run`).
+            if cx.connect_time_up() {
+                return Ok(Drove::Connecting(self, Progress::TimedOut));
+            }
             // Looked for once more, as C's run does before it gives up.
             assert!(r.eyeballs.next(cx, of).is_none(), "no address is left");
             let (error, kind) = r
@@ -1683,6 +1708,9 @@ impl ConnectMachine {
             );
         }
         if idle {
+            if cx.connect_time_up() {
+                return Ok(Drove::Connecting(self, Progress::TimedOut));
+            }
             assert!(r.eyeballs.next(cx, of).is_none(), "no address is left");
             r.eyeballs.more_asked(cx, of);
             // The resolve's own timer, not the race's: the race has
@@ -1718,6 +1746,12 @@ impl ConnectMachine {
                     .failed(cx, of, None, kind)
                     .map(|p| Drove::Connecting(self, p));
             }
+        }
+        // None connected. Only now is the time looked at: an attempt that
+        // connected while the transfer was not run is taken, however late
+        // the application is to run it (`cf_ip_ballers_run`).
+        if cx.connect_time_up() {
+            return Ok(Drove::Connecting(self, Progress::TimedOut));
         }
         // With none running another is wanted; with some, one is if an
         // address is left and the last started long enough ago, in
@@ -5032,6 +5066,7 @@ mod tests {
                             unreachable!("resolved already")
                         }
                         Progress::Dialed | Progress::Tunnel { .. } => unreachable!("no proxy"),
+                        Progress::TimedOut => unreachable!("no time limit"),
                     }
                 }
                 Ok(Drove::Established(conn)) => panic!("{conn:?}"),

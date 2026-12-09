@@ -3311,11 +3311,17 @@ fn a_race_timed_out_closes_both_attempts() {
         .into_iter()
         .map(|l| l.trim_end().to_owned())
         .collect();
+    // Each attempt's race finds the time up, then the setup fails.
+    let timeouts = text
+        .iter()
+        .filter(|l| l.starts_with("Connection timeout after 300 ms"))
+        .count();
+    assert_eq!(timeouts, 2, "{text:#?}");
     let from = text
         .iter()
-        .position(|l| l.starts_with("Connection timed out"))
-        .expect("the race runs out");
-    let after: Vec<&str> = text[from..]
+        .position(|l| l.ends_with("[CONNECTING] connect failed -> 28"))
+        .unwrap_or_else(|| panic!("the race runs out: {text:#?}"));
+    let after: Vec<&str> = text[from + 1..]
         .iter()
         .map(String::as_str)
         .filter(|l| l.starts_with("[0-0] [MULTI]") || l.starts_with("[0-0] closing"))
@@ -6492,7 +6498,10 @@ fn a_server_closing_as_quiche_connects_is_a_weird_reply() {
             assert_eq!(got, want);
         } else {
             assert_eq!(result, Err(ErrorKind::OperationTimedout), "{flavour:?}");
-            assert_eq!(got, [] as [String; 0], "{flavour:?}");
+            // The race, its attempt the QUIC connection, finds the time up.
+            let failed =
+                format!("Failed to connect to localhost:{PORT} after 2000 ms: Timeout was reached");
+            assert_eq!(got, [failed], "{flavour:?}");
         }
     }
 }

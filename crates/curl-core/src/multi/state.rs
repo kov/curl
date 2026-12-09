@@ -1984,14 +1984,11 @@ fn step_lent<H: Host>(run: &mut Run, cx: &mut StepCx<'_, H>) -> Wake {
                 ),
             }
         }
-        // Out of time as the step starts, its connect not done: over, the
-        // time counted from the leg's start (`multi_handle_timeout`,
-        // `Curl_is_connecting`).
+        // Out of its overall time as the step starts, its connect not
+        // done: over, the time said from the leg's start
+        // (`multi_handle_timeout`, `Curl_is_connecting`).
         TransferState::ProtoConnecting(x)
-            if matches!(
-                cx.time_left_in(cx.rest.now, Phase::Connecting),
-                TimeLeft::Expired(_)
-            ) =>
+            if matches!(cx.total_left_at(cx.rest.now), TimeLeft::Expired(_)) =>
         {
             let kind = timed_out(cx, Phase::Connecting, x.proto.sizes_request());
             (TransferState::ProtoConnecting(x).fail(kind), Wake::Again)
@@ -2049,7 +2046,7 @@ fn step_lent<H: Host>(run: &mut Run, cx: &mut StepCx<'_, H>) -> Wake {
         // Out of time as the step starts (`multi_handle_timeout`), unless
         // the protocol times its DOING itself, as C's TELNET does in DO.
         TransferState::Doing(x) | TransferState::DoingMore(x)
-            if !x.proto.times_itself() && expired(cx, &x.proto) =>
+            if !x.proto.times_itself() && expired(cx) =>
         {
             let kind = timed_out(cx, past_do(&x.proto), x.proto.sizes_request());
             // Either half ends the same: past DO, cut short.
@@ -2092,7 +2089,7 @@ fn step_lent<H: Host>(run: &mut Run, cx: &mut StepCx<'_, H>) -> Wake {
         // (`multistate_did`).
         // Out of time as the step starts, the request made: over
         // (`multi_handle_timeout`, ahead of the state's work).
-        TransferState::Did(x) if expired(cx, &x.proto) => {
+        TransferState::Did(x) if expired(cx) => {
             let kind = timed_out(cx, past_do(&x.proto), x.proto.sizes_request());
             (TransferState::Did(x).fail(kind), Wake::Again)
         }
@@ -2129,7 +2126,7 @@ fn step_lent<H: Host>(run: &mut Run, cx: &mut StepCx<'_, H>) -> Wake {
         }
         // Out of time as the pass starts: nothing more is read or sent
         // (`multi_handle_timeout`, ahead of the state's work).
-        TransferState::Exchanging(x) if expired(cx, &x.proto) => {
+        TransferState::Exchanging(x) if expired(cx) => {
             let kind = timed_out(cx, past_do(&x.proto), true);
             (TransferState::Exchanging(x).fail(kind), Wake::Again)
         }
@@ -2139,7 +2136,7 @@ fn step_lent<H: Host>(run: &mut Run, cx: &mut StepCx<'_, H>) -> Wake {
             (TransferState::RateLimiting(x), Wake::Idle)
         }
         TransferState::RateLimiting(mut x) => {
-            if expired(cx, &x.proto) {
+            if expired(cx) {
                 let kind = timed_out(cx, past_do(&x.proto), true);
                 (TransferState::RateLimiting(x).fail(kind), Wake::Again)
             } else {
@@ -2365,6 +2362,7 @@ fn step_lent<H: Host>(run: &mut Run, cx: &mut StepCx<'_, H>) -> Wake {
         if let Some(state) = next.c_state() {
             mstate::enter(cx, state);
         }
+        let (next, wake) = connect_limit_after_step(next, wake, cx);
         progress_after_step(next, wake, cx)
     };
     if next.is_completed() {
@@ -2428,12 +2426,64 @@ fn past_do(proto: &ProtoState) -> Phase {
         .map_or(Phase::Transferring, Phase::SecondConnecting)
 }
 
-/// Whether the transfer's time is up, as of the step's start: a connect
-/// of its request's, `proto`, still going on counts the connect limit
-/// too.
-fn expired<H: Host>(cx: &StepCx<'_, H>, proto: &ProtoState) -> bool {
-    let phase = past_do(proto);
-    matches!(cx.time_left_in(cx.rest.now, phase), TimeLeft::Expired(_))
+/// The step over and the transfer waiting, the connect limit of one
+/// still connecting is judged, on the clock read now: its own connection
+/// before DO, a request still connecting after it (a WebSocket's switch
+/// awaiting its 101) or a connect of the request's own (an FTP data
+/// connection). Judged only once the step has looked at the connection,
+/// which may have come up while the application did not run the
+/// transfer, and not while the step runs again at once, nor while a
+/// connection of the multi's changed, either of which may yet bring it up
+/// (`multi_runsingle`'s check after its switch). A protocol that times
+/// its own wait for its connection is left to it.
+fn connect_limit_after_step<H: Host>(
+    next: TransferState,
+    wake: Wake,
+    cx: &mut StepCx<'_, H>,
+) -> (TransferState, Wake) {
+    if wake == Wake::Again || cx.rest.shutdowns.changed() {
+        return (next, wake);
+    }
+    let (phase, sized) = match &next {
+        TransferState::Connecting(_) | TransferState::LoggingIn(_) => (Phase::Connecting, true),
+        TransferState::ProtoConnecting(x) | TransferState::ProtoConnect(x) => {
+            (Phase::Connecting, x.proto.sizes_request())
+        }
+        TransferState::Do(x)
+        | TransferState::Doing(x)
+        | TransferState::DoingMore(x)
+        | TransferState::Did(x)
+            if !x.proto.times_itself() =>
+        {
+            (past_do(&x.proto), x.proto.sizes_request())
+        }
+        TransferState::Exchanging(x) | TransferState::RateLimiting(x) => (past_do(&x.proto), true),
+        _ => return (next, wake),
+    };
+    if phase == Phase::Transferring {
+        return (next, wake);
+    }
+    let now = cx.rest.clock.now();
+    if !matches!(cx.time_left_in(now, phase), TimeLeft::Expired(_)) {
+        return (next, wake);
+    }
+    let failed = match next {
+        setup @ (TransferState::Connecting(_) | TransferState::LoggingIn(_)) => {
+            connecting::setup_out_of_time(setup, cx, now)
+        }
+        next => {
+            let kind = connecting::timed_out_at(cx, phase, sized, now);
+            next.fail(kind)
+        }
+    };
+    (failed, Wake::Again)
+}
+
+/// Whether the transfer's overall time is up, as of the step's start: a
+/// connect of its request's still going on has its connect limit judged
+/// once the step has looked at it (`Curl_timeleft_total_now_ms`).
+fn expired<H: Host>(cx: &StepCx<'_, H>) -> bool {
+    matches!(cx.total_left_at(cx.rest.now), TimeLeft::Expired(_))
 }
 
 /// A transfer in `state` whose pollset is adjusted for what its

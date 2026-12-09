@@ -288,9 +288,9 @@ features: test-util,debug-hooks
         if let Some(state) = next.c_state() {
             mstate::enter(cx, state);
         }
-        progress_after_step(next, wake, cx)
+        let (next, wake) = connect_limit_after_step(next, wake, cx);
 --- new
-        progress_after_step(next, wake, cx)
+        let (next, wake) = connect_limit_after_step(next, wake, cx);
 
 === a transfer failing before DO gets the request's times
 file: crates/curl-core/src/multi/state.rs

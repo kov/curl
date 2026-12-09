@@ -1293,7 +1293,7 @@ fn a_race_failed_with_the_resolve_going_on_lets_go_of_it() {
     at(&said, 0, "[HTTPS-CONNECT] h1 baller failed, starting h3");
     assert!(
         said.iter()
-            .any(|l| l.starts_with("Resolving timed out after ")),
+            .any(|l| l.starts_with("Connection timeout after ")),
         "{said:#?}"
     );
     assert!(!alive, "let go of");

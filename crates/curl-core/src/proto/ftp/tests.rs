@@ -1113,6 +1113,65 @@ fn a_data_connection_s_handshake_stalls_no_other_transfer() {
     );
 }
 
+/// A passive data connection to a silent address runs out of the connect
+/// limit as its race looks, counted from the data connection's start, not
+/// the transfer's (`cf_ip_ballers_run`'s `Curl_timeleft_now_ms` with
+/// `connect_start_ms`), said as the race says it.
+#[test]
+fn a_silent_data_address_runs_out_of_the_connect_limit_from_its_start() {
+    let mut replies = LOGIN_AND_SETUP.to_vec();
+    replies.push(b"150 here\r\n");
+    // Held before the answer to EPSV, so that the data connection starts
+    // a second after the transfer.
+    let control = Conversation::replies(&replies, false).greeting().held();
+    control.allow(4);
+    let clock = ManualClock::new().unwrap();
+    let net = FakeNet::new(clock.clone())
+        .with_peer(SocketAddr::from(([127, 0, 0, 1], PORT)), Net::Accepts)
+        .with_peer(SocketAddr::from(([127, 0, 0, 1], DATA_PORT)), Net::Silent)
+        .with_conversation(SocketAddr::from(([127, 0, 0, 1], PORT)), control.clone());
+    let env = Env {
+        clock: Box::new(clock.clone()),
+        net: Box::new(Counted(Arc::new(Lock::new(net)))),
+        arena: ArenaPolicy::new(16, 0).unwrap(),
+        waker: None,
+    };
+    let mut m = Multi::with_env(env).unwrap();
+    let (id, _, text) = added_easy(&mut m, URL, Easy::new(), |o| {
+        o.limits.connect = crate::time::TimeLimit::from_millis(2000);
+    });
+    for _ in 0..40 {
+        m.perform(&mut NoEvents).unwrap();
+    }
+    clock.advance(std::time::Duration::from_millis(1000));
+    control.allow(LOGIN_AND_SETUP.len());
+    for _ in 0..40 {
+        m.perform(&mut NoEvents).unwrap();
+    }
+    let said = text.text();
+    assert!(said.contains("  Trying 127.0.0.1:8022...\n"), "{said}");
+    // Past the limit from the transfer's start, within it from the data
+    // connection's.
+    clock.advance(std::time::Duration::from_millis(1999));
+    m.perform(&mut NoEvents).unwrap();
+    assert!(m.info_read().is_none(), "within the limit: {}", text.text());
+    clock.advance(std::time::Duration::from_millis(1));
+    m.perform(&mut NoEvents).unwrap();
+    let ended = m.info_read().expect("out of time");
+    let said = text.text();
+    let timeout = at_in(&said, "Connection timeout after 3000 ms\n");
+    let failed = at_in(&said, " after 3000 ms: Timeout was reached\n");
+    assert!(timeout < failed, "{said}");
+    // A data connection that failed after EPSV has PASV tried, as any
+    // does (`ftp_do_more`), which this server does not answer.
+    assert!(
+        failed < at_in(&said, "Failed EPSV attempt. Disabling EPSV"),
+        "{said}"
+    );
+    assert_eq!(ended.id, id);
+    assert_eq!(ended.result, Err(ErrorKind::FtpWeirdPasvReply), "{said}");
+}
+
 /// A passive data connection whose TLS is never made after the server
 /// said it would move the data runs out of the connect limit, counted
 /// from the data connection's start, as C's blocking connect does: a
@@ -1181,9 +1240,11 @@ fn a_data_connection_s_stalled_handshake_runs_out_of_the_connect_limit() {
 }
 
 /// A server that never finishes the login runs the setup out of its
-/// connect limit: the login is FTP's filter's connect, so the transfer
-/// fails in CONNECTING as a connect that took too long, and the
-/// connection goes unmarked, closed as a setup that failed
+/// connect limit: the login is FTP's filter's connect, its wait for an
+/// answer under the limit, which runs out in the step before the multi
+/// judges the connect limit after it (`Curl_pp_statemach`); the transfer
+/// fails in CONNECTING, and the connection goes unmarked, closed as a
+/// setup that failed
 /// (`cf_ftp_connect`, `multi_handle_timeout`).
 #[test]
 fn a_login_never_answered_runs_out_of_the_connect_limit() {
@@ -1208,10 +1269,7 @@ fn a_login_never_answered_runs_out_of_the_connect_limit() {
         (id, Err(ErrorKind::OperationTimedout)),
         "{said}"
     );
-    assert!(
-        said.contains("Connection timed out after 2000 milliseconds"),
-        "{said}"
-    );
+    assert!(said.contains("server response timeout"), "{said}");
     assert!(said.contains("[FTP] [WAIT220] -> [USER]"), "{said}");
     assert!(!said.contains("[PROTOCONNECT]"), "{said}");
     assert!(
@@ -1290,9 +1348,11 @@ fn a_login_answered_late_wakes_and_fails_as_the_server_s_time_runs_out() {
 
 /// The connect limit counts from the data connection's start while the
 /// transfer waits for the server to say it moves the data, its data
-/// connection's TLS not made: past it, the transfer is out of time as
-/// the multi looks (`Curl_timeleft_ms` with `connect_start_ms`), within
-/// a total limit not run out.
+/// connection's TLS not made: the step that comes back past it reads the
+/// server's word first, the connect limit judged only after, and the wait
+/// C blocks in for the data connection finds it run out
+/// (`Curl_conn_connect` with `connect_start_ms`), within a total limit
+/// not run out.
 #[test]
 fn the_connect_limit_counts_while_the_data_connection_is_unmade() {
     use crate::tls::fake::{self, WELCOME};
@@ -1340,14 +1400,12 @@ fn the_connect_limit_counts_while_the_data_connection_is_unmade() {
         "{}",
         text.text()
     );
-    // As the multi looks, before the 150 is read: at the connect limit,
-    // the total's still to run.
+    // After the 150 is read: at the connect limit, the total's still to
+    // run.
     let said = text.text();
-    assert!(
-        said.contains("Operation timed out after 2000 milliseconds"),
-        "{said}"
-    );
-    assert!(!said.contains("connect timeout"), "{said}");
+    assert!(said.contains("Getting file with size: 5"), "{said}");
+    assert!(said.contains("connect timeout"), "{said}");
+    assert!(!said.contains("Operation timed out"), "{said}");
 }
 
 /// While a passive data connection's TLS is made after the server said

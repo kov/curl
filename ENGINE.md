@@ -1228,7 +1228,7 @@ before DID and none from Done on (§3.6).
 | Setup | Connecting / Pending / Completed | the search again, as from setup; past its time, fails with the timeout traced a second time |
 | Connecting | ProtoConnect | the slot became `Open`; not advanced while `recv != Running` |
 | ProtoConnect | Do / ProtoConnecting / Done | over a reused connection, Do at once; else `ProtoState::connect` (`Connect::Done` or `Waiting`); a failure is premature; prereq callback at DO entry |
-| ProtoConnecting | Do / ProtoConnecting / Done | `connect` again, a pass each while `Waiting`; past the connect limit from STARTSINGLE (C's `Curl_is_connecting`), "Operation timed out …", the connection left as it is |
+| ProtoConnecting | Do / ProtoConnecting / Done | `connect` again, a pass each while `Waiting`; past the overall limit as the step starts, or the connect limit after it (§3.4), from STARTSINGLE (C's `Curl_is_connecting`), "Operation timed out …", the connection left as it is |
 | Do | Do / Doing / DoingMore / Did / Done | `ProtoState::make(DoPhase::Do)`: `DoStep::Did` made the request, `Doing` or `More` go on in that phase in the same pass, `Piece` (`file:`'s each piece read or written, C's one call: the step stays in Do, with no progress pass of its own, so the drive's clock read times each piece); DID entry marks PRETRANSFER (+POSTTRANSFER if nothing to send); a failure is Done, not premature |
 | Doing / DoingMore | Did / Doing / DoingMore / Done | `make(DoPhase::Doing / More)`, a pass each while it stays; DOING_MORE's `Doing` is DOMORE_GOBACK; a failure is Done, not premature; past the transfer's time, cut short with the connection closed (C's `mstate > MSTATE_DO`) |
 | Did | Exchanging / Done | past its time, fails (C's loop-top `multi_handle_timeout`; `file:` writes its whole upload first); Done at once if the protocol exchanges nothing more (`file:`, C's DID without sockets); an HTTP-family protocol yields once when more than one transfer is alive (C returns CURLM_OK there) |
@@ -1252,7 +1252,10 @@ since a bare path is no URL.
 
 Timeout errors come from one function on the state, producing C's texts: in `Connecting`,
 "Resolving timed out after N milliseconds" or "Connection timed out after N milliseconds";
-elsewhere "Operation timed out after N milliseconds with X out of Y bytes received". A setup
+elsewhere "Operation timed out after N milliseconds with X out of Y bytes received". A race
+that finds the time up with none of its attempts connected says it itself, "Connection
+timeout after N ms", then "Failed to connect to H:P after N ms: Timeout was reached"
+(`cf_ip_ballers_run`, `is_connected`). A setup
 that fails or times out with its first hop connected keeps what is known of it, as
 `Curl_conn_report_failed` does: the connection's ends (`CURLINFO_PRIMARY_IP` and the rest) and
 `TIMER_CONNECT` at the moment TCP connected, so a TLS handshake cut short still reports them
@@ -1291,6 +1294,16 @@ pub(crate) struct Starts { op: Instant, single: Instant }  // in Timings: TIMER_
   in the error text follows C's two checks: the multi-level check reports the time since
   `Starts::single` while connecting and since `Starts::op` after (multi.c:1820), the check at the
   end of a receive/send pass always since `Starts::single` (transfer.c:382-393).
+- **The connect limit is judged once the step has looked at the connection**: a step checks
+  only the overall limit as it starts (`StepCx::total_left_at`, C's
+  `Curl_timeleft_total_now_ms`), so that a connection that came up while the application did
+  not run the transfer is taken, however late. The connect limit is judged by the race after
+  it polls its attempts, and after the step (`connect_limit_after_step`, on the clock read
+  then) for a transfer that waits still connecting: its setup, its protocol's connect, a
+  request still connecting past DO, or a connect of the request's own. Not while the step
+  runs again at once or a connection of the multi's changed (C's `CURLM_CALL_MULTI_PERFORM`
+  and `multi_ischanged`). SETUP and PENDING, where no connect is under way, check both limits
+  as they start.
 - **A WebSocket is still connecting until its 101**: past DO, a request whose switch no 101
   has taken up yet (`ProtoState::still_connecting`, C's `state.still_connecting`) is timed in
   `Phase::Connecting`, its connect limit from `Starts::single` and its error's N since then.
@@ -1803,7 +1816,9 @@ again for as long as one call of C's `Curl_conn_connect` would go on (`multi/sta
 made; a connect under way ends the call, as `cf_tcp_connect` returns at once on `EINPROGRESS`,
 and the attempt is first polled at the transfer's next run, so its socket is waited on and
 announced to the socket callback first. A transfer whose receiving is paused is not driven
-(`multistate_connecting`), and the connect limit is judged before each drive.
+(`multistate_connecting`). The overall limit is judged before each drive, the connect limit
+after it: by the race once its running attempts are polled (`ConnCx::connect_time_up`), and by
+the step's end for a setup waiting past the race (§3.4).
 
 - **Resolving** answers what C answers without a resolver backend (an IP literal, and the
   loopback addresses for `localhost` and the names under it), else asks the resolver through the
@@ -2175,8 +2190,10 @@ setup, its attempts over, and the ends the chain below FTP's filter connected be
 C shows as CONNECTING still. The connection is up, timed and said
 `Established`, once the login is over; `AUTH`'s TLS, made in place during it, is timed as the
 connection's `APPCONNECT` and shown below FTP's filter in the chain. While it logs in, the
-transfer waits as the login's back and forth does, its connect limit the setup's ("Connection
-timed out after"), and a login that fails fails the connect. PROTOCONNECT then only moves to
+transfer waits as the login's back and forth does, its connect limit the setup's: the wait for
+an answer counts it and runs out in the step ("server response timeout", `Curl_pp_statemach`),
+before the step's end would judge it ("Connection timed out after"), and a login that fails
+fails the connect. PROTOCONNECT then only moves to
 PROTOCONNECTING, whose one pass finds the login over (C's FTP has a `connecting` and no
 `connect_it`). What the connection speaks is one field, `conn::mux::Speaks`: not
 found yet (`Unmade`, as a connection is made, and for good on one no HTTP request found it out
@@ -3110,7 +3127,9 @@ they are taken. The transfer in `queueing query [transfer/id]` is the transfer's
 id the number of the record kept of the resolve (`ResolveNumber`, `hostip_async_new`), taken
 as the resolve starts, for the setup's resolve and for a blocking one alike; the resolver's
 own resolves have no number the trace sees. A blocking resolve's other lines are written as it ends. A name not answered within
-the connect limit times out as "Resolving", not "Connection".
+the connect limit fails as the race finds the time up ("Connection timeout after N ms"), the
+race running with no address; while the name's filter still holds the race back for AAAA,
+the step's end times it out as "Resolving", not "Connection".
 
 Built so far (step 48b): the pool, its queries and answers, the eventfd it wakes, `SystemNet`
 holding it in a build with the feature, the multi listening on that eventfd, the two options,

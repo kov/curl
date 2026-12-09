@@ -2,7 +2,8 @@
 """
 Generate the transfer timers' test cases from C's own tests.
 
-From tests/unit/unit1303.c, which tests the time left of a transfer, and
+From tests/unit/unit1303.c, which tests the time left of a transfer, with
+and without its connect limit, and
 tests/data/test1309, the expected output of unit1309.c, which tests the
 timer tree:
 
@@ -24,6 +25,8 @@ OUT = ROOT / "crates" / "curl-core" / "src" / "multi" / "timers" / "c_tests.rs"
 
 ROW = re.compile(r'\{\s*BASE \+ (\d+),\s*(\d+),\s*(\d+),\s*(\d+),\s*(TRUE|FALSE),'
                  r'\s*(-?\d+),\s*"([^"]*)"\s*\}')
+ROW2 = re.compile(r'\{\s*BASE \+ (\d+),\s*(\d+),\s*(\d+),\s*(\d+),\s*(TRUE|FALSE),'
+                  r'\s*(TRUE|FALSE),\s*(TRUE|FALSE),\s*(-?\d+),\s*"([^"]*)"\s*\}')
 
 
 def unit1303():
@@ -39,6 +42,25 @@ def unit1303():
         f'comment: "{comment}" }},\n'
         for s, us, t, c, conn, r, comment in rows)
     return base, out, len(rows)
+
+
+def unit1303_total():
+    """unit1303's second table: the time left with the connect limit left
+    out (`Curl_timeleft_total_now_ms`) beside it, and for a transfer that
+    only connects."""
+    src = UNIT1303.read_text()
+    base = int(re.search(r"#define BASE (\d+)", src)[1])
+    table = src[src.index("static const struct timetest2 run2[] = {"):]
+    table = table[:table.index("};")]
+    rows = ROW2.findall(table)
+    check(len(rows) == table.count("{BASE"), "a unit1303 run2 row did not parse")
+    out = "".join(
+        f"    Case1303Total {{ now_s: {base + int(s)}, now_us: {us}, timeout_ms: {t}, "
+        f"connect_timeout_ms: {c}, connecting: {conn.lower()}, "
+        f"connect_only: {only.lower()}, total: {total.lower()}, result: {r}, "
+        f'comment: "{comment}" }},\n'
+        for s, us, t, c, conn, only, total, r, comment in rows)
+    return out, len(rows)
 
 
 def unit1309():
@@ -63,6 +85,7 @@ def table(rows):
 
 def main():
     base, cases, n = unit1303()
+    totals, n_totals = unit1303_total()
     copies, shared = unit1309()
     inputs = [UNIT1303, TEST1309, ROOT / "gen" / "genlib.py", HERE]
     genlib.write(OUT, f"""{genlib.header(HERE, inputs)}\
@@ -86,6 +109,25 @@ pub(super) struct Case1303 {{
 /// unit1303's {n} cases.
 pub(super) static UNIT1303: &[Case1303] = &[
 {cases}];
+
+/// A row of unit1303's second table: as `Case1303`, for a transfer that
+/// only connects if `connect_only`, and the time left with its connect
+/// limit left out (`Curl_timeleft_total_now_ms`) if `total`.
+pub(super) struct Case1303Total {{
+    pub(super) now_s: u64,
+    pub(super) now_us: u64,
+    pub(super) timeout_ms: u64,
+    pub(super) connect_timeout_ms: u64,
+    pub(super) connecting: bool,
+    pub(super) connect_only: bool,
+    pub(super) total: bool,
+    pub(super) result: i64,
+    pub(super) comment: &'static str,
+}}
+
+/// unit1303's second table's {n_totals} cases.
+pub(super) static UNIT1303_TOTAL: &[Case1303Total] = &[
+{totals}];
 
 /// unit1309, with each key queued 1 to 3 times: the pass's time, the key
 /// and the copy, in the order test1309 expects them out.

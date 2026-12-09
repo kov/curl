@@ -270,7 +270,19 @@ impl DataConn {
                         }
                     }
                     let route = machine.route().clone();
-                    match crate::multi::state::side_drive(cx, machine, &mut self.name.late) {
+                    match crate::multi::state::side_drive(
+                        cx,
+                        machine,
+                        &mut self.name.late,
+                        self.started,
+                    ) {
+                        // Its race found the time up: the request fails,
+                        // and the attempts go, as with a failed handshake.
+                        Ok(Drove::Connecting(m, Progress::TimedOut)) => {
+                            let kind = crate::multi::state::race_timed_out(cx, &route);
+                            discard_in(cx, m);
+                            return Err(kind);
+                        }
                         Ok(Drove::Connecting(mut m, progress)) => {
                             if let Progress::Resolved(found) = progress {
                                 crate::multi::state::side_resolved(cx, &m, found);

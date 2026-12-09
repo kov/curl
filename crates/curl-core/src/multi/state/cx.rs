@@ -758,6 +758,15 @@ impl<H: Host> StepCx<'_, H> {
         self.time_limits().time_left(starts(self), now, phase)
     }
 
+    /// What is left at `now` of the transfer's overall time, its connect
+    /// limit left out (`Curl_timeleft_total_now_ms`): what a step checks
+    /// as it starts, the connect limit judged only once the step has
+    /// looked at the connection, which may have come up while the
+    /// application did not run the transfer (`multi_runsingle`).
+    pub(crate) fn total_left_at(&self, now: Instant) -> TimeLeft {
+        self.time_left_in(now, Phase::Transferring)
+    }
+
     /// The transfer's time limits, as its options give them now.
     pub(crate) fn time_limits(&self) -> TimeLimits {
         let limits = &self.easy().options().limits;

@@ -588,8 +588,9 @@ impl Connecting {
 }
 
 /// A step of the connection's setup (`multistate_connecting`): not while
-/// receiving is paused, and not past the connect deadline
-/// (`multi_handle_timeout`).
+/// receiving is paused, and not past the transfer's overall time
+/// (`multi_handle_timeout`); its connect limit is judged once the step
+/// has looked at the connection, by its race or after the step.
 pub(super) fn connecting<H: Host>(
     run: &mut Run,
     c: Connecting,
@@ -601,7 +602,8 @@ pub(super) fn connecting<H: Host>(
 
 /// A step of FTP's login as the setup filter connects the chain again
 /// over FTP's filter: not while receiving is paused, nor past the
-/// connect deadline, which the login is under as the setup's.
+/// transfer's overall time; its connect limit, which the login is under
+/// as the setup's, is judged after the step.
 pub(super) fn logging_in<H: Host>(
     run: &mut Run,
     l: LoggingIn,
@@ -611,13 +613,13 @@ pub(super) fn logging_in<H: Host>(
     after_step(run, state, wake, cx)
 }
 
-fn login_step<H: Host>(mut l: LoggingIn, cx: &mut StepCx<'_, H>) -> (TransferState, Wake) {
+fn login_step<H: Host>(l: LoggingIn, cx: &mut StepCx<'_, H>) -> (TransferState, Wake) {
     let now = cx.rest.now;
-    if let TimeLeft::Expired(_) = cx.time_left_in(now, Phase::Connecting) {
-        let kind = setup_timed_out(&mut l.setup, cx);
-        let LoggingIn { setup, login } = l;
-        report_failed(cx, Some(login.partly()));
-        return (TransferState::Connecting(setup).fail(kind), Wake::Again);
+    if let TimeLeft::Expired(_) = cx.total_left_at(now) {
+        return (
+            setup_out_of_time(TransferState::LoggingIn(l), cx, now),
+            Wake::Again,
+        );
     }
     if StepCx::pause(cx).recv != RecvPause::Running {
         return (TransferState::LoggingIn(l), Wake::Idle);
@@ -675,10 +677,37 @@ fn after_step<H: Host>(
     (state, wake)
 }
 
-/// The connect deadline passed with the setup under way: the failure, as
-/// the handshake it is in says it (`multi_handle_timeout`).
-fn setup_timed_out<H: Host>(c: &mut Connecting, cx: &mut StepCx<'_, H>) -> ErrorKind {
-    let ms = cx.easy().report().timings().since_single_ms(cx.rest.now);
+/// The transfer's time ran out at `now` with its setup, `state`, under
+/// way, in CONNECTING: it fails as the handshake it is in says it, what is
+/// known of a partly made connection kept (`multi_handle_timeout`,
+/// `Curl_cfchain_report_failed`).
+pub(super) fn setup_out_of_time<H: Host>(
+    state: TransferState,
+    cx: &mut StepCx<'_, H>,
+    now: Instant,
+) -> TransferState {
+    match state {
+        TransferState::Connecting(mut c) => {
+            let kind = setup_timed_out(&mut c, cx, now);
+            // TCP up, or the TLS handshake still under way.
+            let partly = c.lead().and_then(ConnectMachine::partly_made);
+            report_failed(cx, partly);
+            TransferState::Connecting(c).fail(kind)
+        }
+        TransferState::LoggingIn(mut l) => {
+            let kind = setup_timed_out(&mut l.setup, cx, now);
+            let LoggingIn { setup, login } = l;
+            report_failed(cx, Some(login.partly()));
+            TransferState::Connecting(setup).fail(kind)
+        }
+        _ => unreachable!("only a setup is in CONNECTING"),
+    }
+}
+
+/// The connect deadline passed at `now` with the setup under way: the
+/// failure, as the handshake it is in says it (`multi_handle_timeout`).
+fn setup_timed_out<H: Host>(c: &mut Connecting, cx: &mut StepCx<'_, H>, now: Instant) -> ErrorKind {
+    let ms = cx.easy().report().timings().since_single_ms(now);
     let kind = ErrorKind::OperationTimedout;
     // C reads SOCKS5's GSS-API messages blocking, until its own check
     // of the time left fails the read.
@@ -722,13 +751,11 @@ fn connecting_step<H: Host>(
     cx: &mut StepCx<'_, H>,
 ) -> (TransferState, Wake) {
     let now = cx.rest.now;
-    if let TimeLeft::Expired(_) = cx.time_left_in(now, Phase::Connecting) {
-        let kind = setup_timed_out(&mut c, cx);
-        // What is known of a partly made connection is kept: TCP up, or
-        // the TLS handshake still under way.
-        let partly = c.lead().and_then(ConnectMachine::partly_made);
-        report_failed(cx, partly);
-        return (TransferState::Connecting(c).fail(kind), Wake::Again);
+    if let TimeLeft::Expired(_) = cx.total_left_at(now) {
+        return (
+            setup_out_of_time(TransferState::Connecting(c), cx, now),
+            Wake::Again,
+        );
     }
     if StepCx::pause(cx).recv != RecvPause::Running {
         return (TransferState::Connecting(c), Wake::Idle);
@@ -1287,6 +1314,7 @@ fn connect_once<H: Host>(
                     | Progress::Waiting { .. }
                     | Progress::Tunnel { .. }
                     | Progress::Resolving { .. }
+                    | Progress::TimedOut
             ))
         )
     {
@@ -1300,6 +1328,12 @@ fn connect_once<H: Host>(
         }
         // The drive traced the failure.
         Ok(Connected::Connecting(Progress::Failed)) => (TransferState::Connecting(c), Wake::Again),
+        // Out of time as the race looked, none of its attempts connected:
+        // the attempt fails, its machine let go as any failed attempt's.
+        Ok(Connected::Connecting(Progress::TimedOut)) => {
+            let kind = race_timed_out(cx, &c.route);
+            attempt_failed(c, cx, a, kind)
+        }
         Ok(Connected::Connecting(Progress::Trying { at_once, until, .. })) => {
             if at_once {
                 return (TransferState::Connecting(c), Wake::Again);
@@ -1765,16 +1799,19 @@ fn trace_lookup<H: Host>(cx: &mut StepCx<'_, H>, of: Lookup<'_>, found: Option<F
     }
 }
 
-/// A second connection's `setup` moves on by one event beside `name`, the
-/// resolve of its first hop's name, as the transfer's own does: through
-/// the names the transfer keeps, its share's if it shares them.
+/// A second connection's `setup`, started at `since`, moves on by one
+/// event beside `name`, the resolve of its first hop's name, as the
+/// transfer's own does: through the names the transfer keeps, its share's
+/// if it shares them; its race's connect limit counts from `since`.
 pub(crate) fn side_drive<H: Host>(
     cx: &mut StepCx<'_, H>,
     setup: ConnectMachine,
     name: &mut Late,
+    since: Instant,
 ) -> Result<Drove, ConnectError> {
     let options = drive_options(cx);
-    setup.drive(&mut DriveCx::new(cx, None), options, name)
+    let mut dcx = DriveCx::new(cx, None).connecting_since(since);
+    setup.drive(&mut dcx, options, name)
 }
 
 /// What one of a second connection's waits asks of its timer.
@@ -1846,7 +1883,8 @@ pub(crate) fn side_progress<H: Host>(
             let (remote, merged) = dialed();
             side_won(cx, route, &remote, merged);
         }
-        Progress::Failed => {}
+        // Its failure is the request's to say.
+        Progress::Failed | Progress::TimedOut => {}
     }
 }
 
@@ -2462,22 +2500,17 @@ pub(crate) fn connect_failed<H: Host>(
     route: &NetRoute,
     e: ConnectError,
 ) -> ErrorKind {
-    // The peer connected to: the first proxy, else what a connect-to
-    // names in the origin's place, else the origin
-    // (`Curl_conn_get_first_peer`).
-    let first = route.destination();
-    // The proxy named in a failure: the SOCKS one when there are two
-    // (`socks_proxy` before `http_proxy`), which is the first.
-    let proxy = route.proxy.as_ref().map(ProxyRoute::first_peer);
     let failure = match e {
         ConnectError::OutOfMemory => return ErrorKind::OutOfMemory,
         ConnectError::Aborted => return ErrorKind::AbortedByCallback,
         ConnectError::Refused(kind) => return kind,
         ConnectError::Unresolved(why) => {
+            // The first peer's name (`Curl_conn_get_first_peer`).
+            let first = route.destination();
             let of = Lookup {
                 peer: first,
                 ip: route.ip(),
-                proxy: proxy.is_some(),
+                proxy: route.proxy.is_some(),
             };
             return unresolved(cx, of, why);
         }
@@ -2495,6 +2528,36 @@ pub(crate) fn connect_failed<H: Host>(
             kind
         }
     };
+    failed_to_connect(cx, route, failure)
+}
+
+/// The race found the transfer's time up with none of its attempts
+/// connected: the setup fails, said as C's race says it, then as its
+/// filter says any failed connect (`cf_ip_ballers_run`, `is_connected`).
+pub(crate) fn race_timed_out<H: Host>(cx: &mut StepCx<'_, H>, route: &NetRoute) -> ErrorKind {
+    // Read from the clock now, as `Curl_pgrs_now` reads it.
+    let at = cx.rest.clock.now();
+    let ms = cx.easy().report().timings().since_single_ms(at);
+    let kind = ErrorKind::OperationTimedout;
+    trace::fail(cx, kind, format_args!("Connection timeout after {ms} ms"));
+    failed_to_connect(cx, route, kind)
+}
+
+/// The setup over `route` failed with `failure`: said as the race's
+/// filter says it, naming the origin, the peer dialed instead and the
+/// proxy (`is_connected`).
+fn failed_to_connect<H: Host>(
+    cx: &mut StepCx<'_, H>,
+    route: &NetRoute,
+    failure: ErrorKind,
+) -> ErrorKind {
+    // The peer connected to: the first proxy, else what a connect-to
+    // names in the origin's place, else the origin
+    // (`Curl_conn_get_first_peer`).
+    let first = route.destination();
+    // The proxy named in a failure: the SOCKS one when there are two
+    // (`socks_proxy` before `http_proxy`), which is the first.
+    let proxy = route.proxy.as_ref().map(ProxyRoute::first_peer);
     let origin = &*route.origin;
     let mut line = trace::Line::new();
     line.raw(b"Failed to connect to ").raw(origin.name());
@@ -2756,10 +2819,21 @@ pub(super) fn report_resolved<H: Host>(cx: &mut StepCx<'_, H>, answer: &Answer, 
 /// (`multi_handle_timeout`: from `TIMER_STARTSINGLE` while
 /// `Curl_is_connecting`, else `TIMER_STARTOP`; `req.size`).
 pub(super) fn timed_out<H: Host>(cx: &mut StepCx<'_, H>, phase: Phase, sized: bool) -> ErrorKind {
+    let now = cx.rest.now;
+    timed_out_at(cx, phase, sized, now)
+}
+
+/// The same, found at `now`.
+pub(super) fn timed_out_at<H: Host>(
+    cx: &mut StepCx<'_, H>,
+    phase: Phase,
+    sized: bool,
+    now: Instant,
+) -> ErrorKind {
     let timings = cx.easy().report().timings();
     let ms = match phase {
-        Phase::Connecting => timings.since_single_ms(cx.rest.now),
-        Phase::Transferring | Phase::SecondConnecting(_) => timings.since_op_ms(cx.rest.now),
+        Phase::Connecting => timings.since_single_ms(now),
+        Phase::Transferring | Phase::SecondConnecting(_) => timings.since_op_ms(now),
     };
     let report = cx.easy().report();
     let sizes = report.sizes();

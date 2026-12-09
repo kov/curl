@@ -1636,11 +1636,9 @@ fn a_late_answer_is_waited_for() {
     assert_eq!(shared.lock().unwrap().resolving(), 0, "cancelled");
 }
 
-/// A resolve that does not answer within the connect limit fails the
-/// transfer as resolving, not connecting (`multi_handle_timeout`'s
-/// `dns_resolved`), and is cancelled.
-#[test]
-fn a_resolve_that_never_answers_times_out_as_resolving() {
+/// A transfer whose name never answers, out of time at 1500 ms with the
+/// limits `limit` sets: its trace, and whether its resolve was cancelled.
+fn never_answered(limit: impl FnOnce(&mut crate::options::Limits)) -> (Vec<String>, bool) {
     use crate::conn::io::{Late, SharedNet};
     let clock = ManualClock::new().unwrap();
     let never = Late::new();
@@ -1655,7 +1653,7 @@ fn a_resolve_that_never_answers_times_out_as_resolving() {
     };
     let mut m: Multi = Multi::with_env(env).unwrap();
     let (mut e, lines) = traced("tcp://never.test:1/");
-    e.options_mut().limits.connect = TimeLimit::from_millis(1500);
+    limit(&mut e.options_mut().limits);
     let id = m.add(Box::new(e), (), &mut NoEvents).unwrap();
     m.perform(&mut NoEvents).unwrap();
     assert_eq!(m.timeout(), Some(Duration::from_millis(1500)));
@@ -1665,14 +1663,42 @@ fn a_resolve_that_never_answers_times_out_as_resolving() {
         messages(&mut m),
         [(id.index(), Err(ErrorKind::OperationTimedout), 0)]
     );
+    let cancelled = shared.lock().unwrap().resolving() == 0;
+    (trace_of(&lines), cancelled)
+}
+
+/// A resolve that does not answer within the connect limit fails the
+/// transfer as the race, running with no address, finds the time up
+/// (`cf_ip_ballers_run`), and is cancelled.
+#[test]
+fn a_resolve_that_never_answers_times_out_in_the_race() {
+    let (trace, cancelled) = never_answered(|l| l.connect = TimeLimit::from_millis(1500));
     assert_eq!(
-        trace_of(&lines),
+        trace,
+        [
+            "Connection timeout after 1500 ms\n",
+            "Failed to connect to never.test:1 after 1500 ms: Timeout was reached\n",
+            "closing connection #0\n",
+        ]
+    );
+    assert!(cancelled);
+}
+
+/// The overall limit running out as the step starts fails the transfer
+/// as resolving, not connecting, its name not answered
+/// (`multi_handle_timeout`'s `dns_resolved`), and the resolve is
+/// cancelled.
+#[test]
+fn a_resolve_that_never_answers_times_out_as_resolving() {
+    let (trace, cancelled) = never_answered(|l| l.total = TimeLimit::from_millis(1500));
+    assert_eq!(
+        trace,
         [
             "Resolving timed out after 1500 milliseconds\n",
             "closing connection #0\n",
         ]
     );
-    assert_eq!(shared.lock().unwrap().resolving(), 0, "cancelled");
+    assert!(cancelled);
 }
 
 /// A connection established before the next attempt was due leaves no
@@ -2204,6 +2230,55 @@ fn a_transfer_that_never_connects_shows_no_progress() {
     }
 }
 
+/// A connect that completed while the application did not run the
+/// transfer is taken, though the application comes back past the connect
+/// limit: the limit is judged only once the step has polled the attempt
+/// (test 590, `multi_runsingle`, `cf_ip_ballers_run`).
+#[test]
+fn a_connect_made_before_a_late_perform_is_taken_past_the_connect_limit() {
+    let (mut m, clock) = networked();
+    let (mut e, lines) = traced("tcp://127.0.0.1:4/");
+    e.options_mut().limits.connect = TimeLimit::from_millis(200);
+    let id = m.add(Box::new(e), (), &mut NoEvents).unwrap();
+    m.perform(&mut NoEvents).unwrap();
+    // The peer answers after 5 ms; the application is away for 600.
+    clock.advance(Duration::from_millis(600));
+    m.perform(&mut NoEvents).unwrap();
+    assert_eq!(
+        messages(&mut m),
+        [(id.index(), Ok(()), 0)],
+        "{:#?}",
+        trace_of(&lines)
+    );
+}
+
+/// The overall limit still fails a transfer that comes back past it as it
+/// connects, before the step looks at its connection: said as C's check
+/// at the step's start says it in CONNECTING.
+#[test]
+fn the_overall_limit_fails_a_late_perform_before_its_connect_is_looked_at() {
+    let (mut m, clock) = networked();
+    let (mut e, lines) = traced("tcp://127.0.0.1:4/");
+    e.options_mut().limits.connect = TimeLimit::from_millis(10_000);
+    e.options_mut().limits.total = TimeLimit::from_millis(200);
+    let id = m.add(Box::new(e), (), &mut NoEvents).unwrap();
+    m.perform(&mut NoEvents).unwrap();
+    clock.advance(Duration::from_millis(600));
+    m.perform(&mut NoEvents).unwrap();
+    assert_eq!(
+        messages(&mut m),
+        [(id.index(), Err(ErrorKind::OperationTimedout), 0)]
+    );
+    assert_eq!(
+        trace_of(&lines),
+        [
+            "  Trying 127.0.0.1:4...\n",
+            "Connection timed out after 600 milliseconds\n",
+            "closing connection #0\n",
+        ]
+    );
+}
+
 #[test]
 fn a_silent_peer_times_out_at_the_connect_limit() {
     let (mut m, clock) = networked();
@@ -2238,7 +2313,8 @@ fn a_silent_peer_times_out_at_the_connect_limit() {
         trace_of(&lines),
         [
             "  Trying 127.0.0.1:3...\n",
-            "Connection timed out after 1500 milliseconds\n",
+            "Connection timeout after 1500 ms\n",
+            "Failed to connect to 127.0.0.1:3 after 1500 ms: Timeout was reached\n",
             "closing connection #0\n",
         ]
     );

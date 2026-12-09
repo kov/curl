@@ -801,6 +801,49 @@ mod tests {
         }
     }
 
+    /// Unit 1303's second table: the time left with the connect limit
+    /// left out, as a step checks it as it starts
+    /// (`Curl_timeleft_total_now_ms`), is the overall limit's alone,
+    /// connecting or not. Its rows for a transfer that only connects,
+    /// once connected, have no counterpart: such a transfer is over as
+    /// it connects, and nothing asks its time after (C's "no limit").
+    #[test]
+    fn unit1303_time_left_without_the_connect_limit() {
+        let mut skipped = 0;
+        for case in c_tests::UNIT1303_TOTAL {
+            if case.connect_only && !case.connecting {
+                skipped += 1;
+                continue;
+            }
+            let start = Instant::EPOCH.after(Duration::from_secs(c_tests::UNIT1303_BASE));
+            let limits = TimeLimits {
+                total: TimeLimit::from_millis(case.timeout_ms),
+                connect: TimeLimit::from_millis(case.connect_timeout_ms),
+            };
+            let starts = Starts {
+                op: start,
+                single: start,
+            };
+            let now =
+                Instant::EPOCH.after(Duration::from_micros(case.now_s * 1_000_000 + case.now_us));
+            let phase = if case.connecting && !case.total {
+                Phase::Connecting
+            } else {
+                Phase::Transferring
+            };
+            let got = match limits.time_left(starts, now, phase) {
+                TimeLeft::Unlimited => 0,
+                TimeLeft::Remaining(d) => i64::try_from(d.as_millis()).unwrap(),
+                TimeLeft::Expired(d) => -i64::try_from(d.as_millis()).unwrap(),
+            };
+            assert_eq!(got, case.result, "{}", case.comment);
+        }
+        assert_eq!(
+            skipped, 2,
+            "the rows of a connect-only transfer once connected"
+        );
+    }
+
     #[test]
     fn limits_are_armed_per_leg_and_judged_from_their_anchors() {
         let limits = TimeLimits {

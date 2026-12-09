@@ -768,8 +768,8 @@ fn the_race_s_timer_stays_armed_with_no_attempt_left() {
         .expect("the last address is tried");
     let to = text
         .iter()
-        .position(|l| l.starts_with("Connection timed out"))
-        .expect("the connect runs out");
+        .position(|l| l.starts_with("Connection timeout after "))
+        .unwrap_or_else(|| panic!("the connect runs out: {text:#?}"));
     let timers: Vec<&String> = text[from..to]
         .iter()
         .filter(|l| l.starts_with("[TIMER]") || l.contains("pollset["))

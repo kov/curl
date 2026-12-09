@@ -388,6 +388,10 @@ pub(crate) struct DriveCx<'c, 'a, H: Host> {
     /// drive makes: set where the transfer drives its attempts, and known
     /// to be none elsewhere, where none is made.
     record: crate::conn::OriginRecord,
+    /// When the connection it drives started, if it is one of the
+    /// request's own past DO, as an FTP data connection: its connect
+    /// limit counts from there (C's `connect_start_ms`).
+    connecting_since: Option<Instant>,
 }
 
 impl<'c, 'a, H: Host> DriveCx<'c, 'a, H> {
@@ -401,7 +405,15 @@ impl<'c, 'a, H: Host> DriveCx<'c, 'a, H> {
             kept,
             deadlines,
             record: crate::conn::OriginRecord::Known(None),
+            connecting_since: None,
         }
+    }
+
+    /// The same, driving a connection of the request's own past DO that
+    /// started at `since`.
+    pub(crate) fn connecting_since(mut self, since: Instant) -> DriveCx<'c, 'a, H> {
+        self.connecting_since = Some(since);
+        self
     }
 
     /// The same, a QUIC attempt it makes knowing `record` of the origin's
@@ -634,6 +646,17 @@ impl<H: Host> ConnCx for DriveCx<'_, '_, H> {
                 (left > 0).then(|| Duration::from_millis(left.unsigned_abs()))
             }
         }
+    }
+
+    fn connect_time_up(&mut self) -> bool {
+        let now = self.step.rest.clock.now();
+        let left = match self.connecting_since {
+            Some(since) => self
+                .step
+                .time_left_in(now, super::timers::Phase::SecondConnecting(since)),
+            None => self.step.time_left_at(now),
+        };
+        matches!(left, super::timers::TimeLeft::Expired(_))
     }
 
     fn libraries_closed(&mut self) {

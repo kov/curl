@@ -331,3 +331,11 @@ witness: curl-core proto::ws::tests::a_send_blocked_in_a_pong_after_it_counts_it
             .held_before(self.data_end)
 --- new
             .held_before(self.sendbuf.end())
+
+=== a new frame longer than its size sends what waited and the frame's head
+file: crates/curl-core/src/proto/ws.rs
+witness: curl-core proto::ws::tests::a_new_frame_longer_than_its_size_is_refused_whole
+--- old
+            if asked.flags & OFFSET != 0 && buffer.len() as i128 > i128::from(asked.length) {
+--- new
+            if false {

@@ -9923,7 +9923,7 @@ fn a_ws_send_of_no_frame_says_c_s_lines() {
             b"HTTP/1.1 101 Switching\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n",
         )
         .unwrap();
-        let mut got = vec![0u8; 8 + 2 + 7 + 7 + 7];
+        let mut got = vec![0u8; 7 + 7 + 6 + 4];
         peer.read_exact(&mut got).unwrap();
     });
     let c = curl_easy_init();
@@ -10023,28 +10023,30 @@ fn a_ws_send_of_no_frame_says_c_s_lines() {
             "[WS] curl_ws_send(len=1, fragsize=0, flags=3, raw=0) -> 43, 0\n",
         ]
     );
+    // A frame's size short of the bytes given is refused first, a size
+    // below zero among them, before the flags are read.
     assert_eq!(
         send(x, 1, -1, CURLWS_TEXT | CURLWS_OFFSET).0,
-        ffi::CURLE_SEND_ERROR
+        CURLE_BAD_FUNCTION_ARGUMENT
     );
     assert_eq!(
         said(&mut asks),
         [
             "[WS] curl_ws_send(len=1, fragsize=-1, flags=21), raw=0\n",
-            "[WS] starting new frame with negative payload length -1\n",
-            "[WS] curl_ws_send(), error writing frame head 55\n",
-            "[WS] curl_ws_send(len=1, fragsize=-1, flags=21, raw=0) -> 55, 0\n",
+            "[WS] unaligned frame size (sending 1 instead of -1)\n",
+            "[WS] curl_ws_send(len=1, fragsize=-1, flags=21, raw=0) -> 43, 0\n",
         ]
     );
-    // Both bad, the length is found first.
-    assert_eq!(send(x, 1, -1, bad | CURLWS_OFFSET).0, ffi::CURLE_SEND_ERROR);
+    assert_eq!(
+        send(x, 1, -1, bad | CURLWS_OFFSET).0,
+        CURLE_BAD_FUNCTION_ARGUMENT
+    );
     assert_eq!(
         said(&mut asks),
         [
             "[WS] curl_ws_send(len=1, fragsize=-1, flags=23), raw=0\n",
-            "[WS] starting new frame with negative payload length -1\n",
-            "[WS] curl_ws_send(), error writing frame head 55\n",
-            "[WS] curl_ws_send(len=1, fragsize=-1, flags=23, raw=0) -> 55, 0\n",
+            "[WS] unaligned frame size (sending 1 instead of -1)\n",
+            "[WS] curl_ws_send(len=1, fragsize=-1, flags=23, raw=0) -> 43, 0\n",
         ]
     );
     // With no `CURLWS_OFFSET` the size is not read, and the lines name it.
@@ -10098,15 +10100,19 @@ fn a_ws_send_of_no_frame_says_c_s_lines() {
             "[WS] curl_ws_send(len=1, fragsize=-1, flags=20, raw=0) -> 0, 1\n",
         ]
     );
-    // Bytes past the frame's end: what went is told with `CURLE_AGAIN`.
+    // Bytes past the new frame's end: refused, none of them sent.
     let frame_of_one = (CURLWS_TEXT | CURLWS_OFFSET, 1);
     assert_eq!(
         send(ab, 2, frame_of_one.1, frame_of_one.0),
-        (ffi::CURLE_AGAIN, 1)
+        (CURLE_BAD_FUNCTION_ARGUMENT, 0)
     );
     assert_eq!(
-        said(&mut asks).last().map(String::as_str),
-        Some("[WS] curl_ws_send(len=2, fragsize=1, flags=21, raw=0) -> 81, 1\n")
+        said(&mut asks),
+        [
+            "[WS] curl_ws_send(len=2, fragsize=1, flags=21), raw=0\n",
+            "[WS] unaligned frame size (sending 2 instead of 1)\n",
+            "[WS] curl_ws_send(len=2, fragsize=1, flags=21, raw=0) -> 43, 0\n",
+        ]
     );
     // Raw, each refusal names the arguments as given.
     assert_eq!(

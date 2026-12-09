@@ -317,7 +317,7 @@ witness: curl-sys-abi handle_tests::a_ws_send_of_no_frame_says_c_s_lines
         if ongoing {
             // A frame is under way, its payload in the buffer or to come,
 --- new
-        if ongoing && matches!(frame, AskedFrame::Frame(..)) {
+        if ongoing && matches!(asked.frame, AskedFrame::Frame(..)) {
             // A frame is under way, its payload in the buffer or to come,
 
 === a frame's start says nothing of itself
@@ -345,12 +345,12 @@ file: crates/curl-core/src/proto/ws.rs
 witness: curl-sys-abi handle_tests::a_ws_send_of_no_frame_says_why_if_the_flush_before_it_fails
 --- old
             self.flush(wire, in_callback)?;
-            if let Err(stop) = self.head_asked(wire, frame, buffer.len(), in_callback) {
+            if let Err(stop) = self.head_asked(wire, asked.frame, buffer.len(), in_callback) {
 --- new
-            if matches!(frame, AskedFrame::Frame(..)) {
+            if matches!(asked.frame, AskedFrame::Frame(..)) {
                 self.flush(wire, in_callback)?;
             }
-            if let Err(stop) = self.head_asked(wire, frame, buffer.len(), in_callback) {
+            if let Err(stop) = self.head_asked(wire, asked.frame, buffer.len(), in_callback) {
 
 === a send that failed says nothing on leaving
 file: crates/curl-core/src/proto/ws.rs

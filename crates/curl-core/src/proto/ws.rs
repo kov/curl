@@ -431,17 +431,15 @@ impl WsConn {
         flags: SendFlags,
         in_callback: bool,
     ) -> Result<usize, Stop> {
-        let frame = AskedFrame::Frame(len, flags);
-        self.send_counting(wire, buffer, frame, in_callback, &mut 0)
+        self.send_counting(wire, buffer, &asked_of(len, flags), in_callback, &mut 0)
     }
 
-    /// `send`, `sent` counting what went even as it stops: bytes past the
-    /// frame's end stop it with the frame's gone.
+    /// `send`, as `asked`, `sent` counting what went even as it stops.
     fn send_counting(
         &mut self,
         wire: &mut dyn Wire,
         mut buffer: &[u8],
-        frame: AskedFrame<'_>,
+        asked: &Asked<'_>,
         in_callback: bool,
         sent: &mut usize,
     ) -> Result<usize, Stop> {
@@ -470,8 +468,18 @@ impl WsConn {
                 return Err(Stop::Failed(wire.fail(ErrorKind::BadFunctionArgument, why)));
             }
         } else {
+            // More payload than the frame is said to have is refused
+            // before anything is sent, as more of a frame is.
+            if asked.flags & OFFSET != 0 && buffer.len() as i128 > i128::from(asked.length) {
+                let why = format_args!(
+                    "[WS] unaligned frame size (sending {} instead of {})",
+                    buffer.len(),
+                    asked.length
+                );
+                return Err(Stop::Failed(wire.fail(ErrorKind::BadFunctionArgument, why)));
+            }
             self.flush(wire, in_callback)?;
-            if let Err(stop) = self.head_asked(wire, frame, buffer.len(), in_callback) {
+            if let Err(stop) = self.head_asked(wire, asked.frame, buffer.len(), in_callback) {
                 let code = match stop {
                     Stop::Again => crate::error::AGAIN_NUMBER,
                     Stop::Failed(kind) => kind.number(),
@@ -728,9 +736,13 @@ fn c_args(len: FrameLen, flags: SendFlags) -> (u64, u32) {
     let more = if flags.more { 4 } else { 0 };
     match len {
         FrameLen::These => (0, kind | more),
-        FrameLen::Total(total) => (total, kind | more | 0x20),
+        FrameLen::Total(total) => (total, kind | more | OFFSET),
     }
 }
+
+/// The bit of C's `flags` that says the frame's whole length is given
+/// (`CURLWS_OFFSET`).
+const OFFSET: u32 = 0x20;
 
 /// What a send's result comes to for the application: how much went, or
 /// none for now.
@@ -827,7 +839,7 @@ pub(crate) fn api_send(
         return sent_of(ws.send_raw(wire, bytes, in_callback));
     }
     let mut counted = 0;
-    let sent = ws.send_counting(wire, bytes, asked.frame, in_callback, &mut counted);
+    let sent = ws.send_counting(wire, bytes, asked, in_callback, &mut counted);
     let (code, went) = match sent {
         Ok(went) => (0, went),
         Err(Stop::Again) => (crate::error::AGAIN_NUMBER, counted),

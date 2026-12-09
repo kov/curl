@@ -71,8 +71,8 @@ pub enum FrameLen {
 pub enum Sent {
     Bytes(usize),
     WouldBlock,
-    /// These went, and the connection took no more of what was given,
-    /// which goes past the frame (`CURLE_AGAIN`, with a count).
+    /// These went, and then the connection took none of the rest
+    /// (`CURLE_AGAIN`, with a count).
     BytesThenWouldBlock(usize),
 }
 

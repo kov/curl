@@ -1479,19 +1479,64 @@ fn a_blocked_send_counts_what_went_before() {
         false,
     );
     assert_eq!(sent, Ok(Sent::WouldBlock), "only the head went");
-    // Bytes past the frame's end stop the send with the frame's gone.
+    // What was buffered goes, then none of the rest: that much is told.
+    let mut rec = Rec {
+        takes: Some(0),
+        ..Rec::default()
+    };
+    let mut ws = WsConn::new(&mut rec).unwrap();
+    ws.sendbuf = SendBuf::new(8, 2);
+    let payload = [b'x'; 20];
+    let sent = ws.send(&mut rec, &payload[..10], FrameLen::Total(20), flags, false);
+    assert_eq!(sent, Err(Stop::Again), "the buffer full, none sent");
+    rec.takes = Some(16);
+    let sent = api_send(
+        &mut ws,
+        &mut rec,
+        false,
+        &payload,
+        FrameLen::These,
+        flags,
+        false,
+    );
+    assert_eq!(sent, Ok(Sent::BytesThenWouldBlock(10)));
+}
+
+/// A new frame given more bytes than its size says is refused before
+/// anything of it, or of what waits to go, is sent, and the next frame
+/// starts afresh (`ws_enc_send`'s check for `CURLWS_OFFSET`).
+#[test]
+fn a_new_frame_longer_than_its_size_is_refused_whole() {
     let mut rec = Rec::default();
     let mut ws = WsConn::new(&mut rec).unwrap();
+    ws.sendbuf.write(b"zz").unwrap();
     let sent = api_send(
         &mut ws,
         &mut rec,
         false,
         b"abcde",
         FrameLen::Total(3),
-        flags,
+        text(),
         false,
     );
-    assert_eq!(sent, Ok(Sent::BytesThenWouldBlock(3)));
+    assert_eq!(sent, Err(ErrorKind::BadFunctionArgument));
+    assert_eq!(
+        rec.failed,
+        ["[WS] unaligned frame size (sending 5 instead of 3)"]
+    );
+    assert_eq!(rec.sent, b"", "nothing sent, what waited either");
+    assert_eq!(ws.enc.remain, 0, "no frame started");
+    let sent = api_send(
+        &mut ws,
+        &mut rec,
+        false,
+        b"abc",
+        FrameLen::Total(3),
+        text(),
+        false,
+    );
+    assert_eq!(sent, Ok(Sent::Bytes(3)));
+    assert_eq!(rec.sent[2..4], [0x81, 0x83], "the frame after what waited");
 }
 
 /// C's line on entering `curl_ws_start_frame` has no closing parenthesis.

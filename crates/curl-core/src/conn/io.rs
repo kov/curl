@@ -448,10 +448,35 @@ pub trait DnsLibrary: Send + Sync + fmt::Debug {
         ask: DnsAsk<'_>,
         say: &mut DnsSay<'_>,
     ) -> Result<Box<dyn DnsResolve>, DnsRefused>;
+
+    /// Start a resolve as [`resolve`](Self::resolve) does, the application
+    /// told it starts once the library is set up for it and before it asks
+    /// anything (`Curl_async_getaddrinfo`: the channel made, then
+    /// `Curl_resolv_announce_start`): settings it refuses are refused
+    /// untold, and a resolve the application stops asks nothing. A library
+    /// set up as it asks tells it first.
+    fn resolve_told(
+        &self,
+        ask: DnsAsk<'_>,
+        tell: &mut dyn DnsTell,
+    ) -> Result<Box<dyn DnsResolve>, DnsRefused> {
+        tell.starts()
+            .map_err(|crate::multi::Abort| DnsRefused::Stopped)?;
+        self.resolve(ask, &mut |parts| tell.say(parts))
+    }
 }
 
 /// What is said of a resolve as it starts, in parts of a line.
 pub type DnsSay<'a> = dyn FnMut(&[&[u8]]) + 'a;
+
+/// Who hears of a resolve as it starts: what C traces of it, and the
+/// application, which may stop it.
+pub trait DnsTell {
+    /// Say a line made of `parts`.
+    fn say(&mut self, parts: &[&[u8]]);
+    /// Tell the application the resolve starts (`Curl_resolv_announce_start`).
+    fn starts(&mut self) -> Result<(), crate::multi::Abort>;
+}
 
 /// What a transfer asks of a [`DnsLibrary`].
 #[derive(Debug)]
@@ -504,6 +529,9 @@ pub enum DnsRefused {
     BadOption(&'static str),
     /// An answer's record could not be read.
     BadRecord,
+    /// The application stopped it as it was told it starts
+    /// (`CURLE_ABORTED_BY_CALLBACK`).
+    Stopped,
 }
 
 /// One resolve under way in a [`DnsLibrary`].

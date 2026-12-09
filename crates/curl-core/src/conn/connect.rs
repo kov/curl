@@ -380,7 +380,8 @@ pub(crate) trait ConnCx: LayerCx {
     fn libraries_closed(&mut self);
 
     /// The resolve of `name` in `family` by the transfer's resolver library,
-    /// if it has one (`Curl_async_getaddrinfo`).
+    /// if it has one (`Curl_async_getaddrinfo`), told to the application
+    /// once the library has taken its settings.
     fn dns_start(
         &mut self,
         name: &[u8],
@@ -4415,16 +4416,19 @@ fn start<V: Backend>(
     let doh = V::doh(cx);
     let over_doh = doh.is_some();
     if over_doh || (cx.has_dns_library() && !(family == Family::V6 && !ipv6)) {
-        // A library's resolve has its record made first; DoH's after.
-        if cx.announce_resolve().is_err() {
-            let kept = (!over_doh).then_some(holder);
-            return Err(vetoed::<V>(queries, (name, port), kept, cx));
+        // DoH's resolve is told before its record is made; a library's
+        // after, once its settings are taken (`Curl_async_getaddrinfo`).
+        if over_doh && cx.announce_resolve().is_err() {
+            return Err(vetoed::<V>(queries, (name, port), None, cx));
         }
         let via = if let Some(doh) = doh {
             cx.doh_start(name, family).map(doh)
         } else {
             match cx.dns_start(name, port, family) {
                 Some(Ok(resolve)) => Ok(V::library(resolve)),
+                Some(Err(DnsRefused::Stopped)) => {
+                    return Err(vetoed::<V>(queries, (name, port), Some(holder), cx));
+                }
                 Some(Err(DnsRefused::OutOfMemory)) | None => Err(ConnectError::OutOfMemory),
                 Some(Err(DnsRefused::Init)) => Err(ConnectError::Refused(ErrorKind::FailedInit)),
                 Some(Err(DnsRefused::BadOption(why))) => {

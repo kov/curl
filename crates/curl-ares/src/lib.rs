@@ -15,11 +15,12 @@ use std::time::Duration;
 
 use curl_alloc::{OutOfMemory, TryVec, try_box};
 use curl_core::conn::io::{
-    Connect, DnsAsk, DnsLibrary, DnsRefused, DnsResolve, DnsSay, Events, Family, Partial, PollFd,
-    Readiness, Recv, Remote, ResolveFailure, ScopedIp, Sent, Socket, SocketKey, SocketOption,
-    SocketsClosed,
+    Connect, DnsAsk, DnsLibrary, DnsRefused, DnsResolve, DnsSay, DnsTell, Events, Family, Partial,
+    PollFd, Readiness, Recv, Remote, ResolveFailure, ScopedIp, Sent, Socket, SocketKey,
+    SocketOption, SocketsClosed,
 };
 use curl_core::doh::{HttpsRecord, RecordAnswer, RecordError};
+use curl_core::multi::Abort;
 
 /// The most addresses kept of one answer (`async_ares_node2addr`).
 const MAX_ADDRESSES: usize = 256;
@@ -56,15 +57,43 @@ impl DnsLibrary for Ares {
         ask: DnsAsk<'_>,
         say: &mut DnsSay<'_>,
     ) -> Result<Box<dyn DnsResolve>, DnsRefused> {
-        library_init();
-        let resolving = Resolving::new(ask.closed)?;
-        let mut boxed = try_box(resolving).map_err(|OutOfMemory| DnsRefused::OutOfMemory)?;
-        boxed.configure(&ask)?;
-        boxed.say_servers(say);
-        boxed.ask(&ask, say)?;
-        boxed.refresh();
-        Ok(boxed)
+        let boxed = configured(&ask)?;
+        asked(boxed, &ask, say)
     }
+
+    /// The channel made and set up, then the application told, then the
+    /// servers said and the queries sent (`Curl_async_getaddrinfo`).
+    fn resolve_told(
+        &self,
+        ask: DnsAsk<'_>,
+        tell: &mut dyn DnsTell,
+    ) -> Result<Box<dyn DnsResolve>, DnsRefused> {
+        let boxed = configured(&ask)?;
+        tell.starts().map_err(|Abort| DnsRefused::Stopped)?;
+        asked(boxed, &ask, &mut |parts| tell.say(parts))
+    }
+}
+
+/// A resolve's channel, made and given the transfer's settings
+/// (`async_ares_init`).
+fn configured(ask: &DnsAsk<'_>) -> Result<Box<Resolving>, DnsRefused> {
+    library_init();
+    let resolving = Resolving::new(ask.closed)?;
+    let mut boxed = try_box(resolving).map_err(|OutOfMemory| DnsRefused::OutOfMemory)?;
+    boxed.configure(ask)?;
+    Ok(boxed)
+}
+
+/// `resolving`'s servers said and its queries sent.
+fn asked(
+    mut resolving: Box<Resolving>,
+    ask: &DnsAsk<'_>,
+    say: &mut DnsSay<'_>,
+) -> Result<Box<dyn DnsResolve>, DnsRefused> {
+    resolving.say_servers(say);
+    resolving.ask(ask, say)?;
+    resolving.refresh();
+    Ok(resolving)
 }
 
 /// c-ares's own start, once, before its first channel: on Windows a
@@ -1020,6 +1049,54 @@ mod tests {
             ARES.resolve(ask(b"nul\0name", Some(Family::V4), &options), &mut say)
                 .is_err()
         );
+    }
+
+    /// What a resolve says as it starts, and whether the application was
+    /// told, which stops it if `stops`.
+    struct Heard {
+        lines: Vec<Vec<u8>>,
+        told: u32,
+        stops: bool,
+    }
+
+    impl DnsTell for Heard {
+        fn say(&mut self, parts: &[&[u8]]) {
+            self.lines.push(parts.concat());
+        }
+        fn starts(&mut self) -> Result<(), Abort> {
+            self.told += 1;
+            if self.stops { Err(Abort) } else { Ok(()) }
+        }
+    }
+
+    /// The application is told a resolve starts once its channel has
+    /// taken the settings and before its servers are said or anything is
+    /// asked, as C's `Curl_async_getaddrinfo` tells it after
+    /// `async_ares_init`: settings it refuses are refused untold, and a
+    /// resolve the application stops says and asks nothing.
+    #[test]
+    fn the_application_is_told_between_the_settings_and_the_queries() {
+        let heard = |options: &DnsOptions, stops: bool| {
+            let mut heard = Heard {
+                lines: Vec::new(),
+                told: 0,
+                stops,
+            };
+            let ask = ask(b"localhost", Some(Family::V4), options);
+            let started = ARES.resolve_told(ask, &mut heard).err();
+            (started, heard.told, heard.lines)
+        };
+        let mut bad = DnsOptions::NONE_SET;
+        bad.servers = Some(b"not a server".to_vec());
+        let refused = Some(DnsRefused::BadOption("bad servers set"));
+        assert_eq!(heard(&bad, false), (refused, 0, Vec::new()));
+        let good = DnsOptions::NONE_SET;
+        let (stopped, told, lines) = heard(&good, true);
+        assert_eq!((stopped, told), (Some(DnsRefused::Stopped), 1));
+        assert!(lines.is_empty(), "{lines:?}");
+        let (started, told, lines) = heard(&good, false);
+        assert_eq!((started, told), (None, 1));
+        assert!(lines[0].starts_with(b"ares: servers="), "{lines:?}");
     }
 
     /// A name the server says does not exist ends the resolve with c-ares's

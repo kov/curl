@@ -3048,7 +3048,9 @@ each time it runs its own work, before the transfers (C's admin handle,
 `Curl_async_thrdd_multi_process`), and runs those again. The resolvers come in order: the
 shortcuts (IP literals and `localhost`), then the resolver; the resolver-start callback is
 announced for the shortcuts too (655 and 464), and for a name's HTTPS record where C asks for
-it (over DoH, a resolver library or the threaded resolver), before the addresses'. A resolve
+it (over DoH, a resolver library or the threaded resolver), before the addresses'. A resolver
+library tells it once its channel has taken the transfer's settings and before it asks anything
+(`DnsLibrary::resolve_told`), so settings it refuses fail the resolve untold. A resolve
 the callback stops fails its start as C's `hostip_resolv` says it, the record made first for
 it, by a library or the threaded resolver, let go at once; stopping the record's fails the
 setup as its filter connects (2786), where any other failure of the record's is not one of

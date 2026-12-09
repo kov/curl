@@ -2155,6 +2155,87 @@ impl crate::conn::io::DnsLibrary for NoRecords {
     }
 }
 
+/// A resolver library that refuses the transfer's settings as its
+/// channel takes them, before the application would be told
+/// (`async_ares_init`).
+#[derive(Debug)]
+struct BadSettings;
+
+impl crate::conn::io::DnsLibrary for BadSettings {
+    fn resolve(
+        &self,
+        _: crate::conn::io::DnsAsk<'_>,
+        _: &mut crate::conn::io::DnsSay<'_>,
+    ) -> Result<Box<dyn crate::conn::io::DnsResolve>, crate::conn::io::DnsRefused> {
+        Err(crate::conn::io::DnsRefused::BadOption("bad servers set"))
+    }
+
+    fn resolve_told(
+        &self,
+        ask: crate::conn::io::DnsAsk<'_>,
+        tell: &mut dyn crate::conn::io::DnsTell,
+    ) -> Result<Box<dyn crate::conn::io::DnsResolve>, crate::conn::io::DnsRefused> {
+        self.resolve(ask, &mut |parts| tell.say(parts))
+    }
+}
+
+/// Settings the library refuses fail each resolve as it starts, the
+/// application never told of either (`async_ares_init` before
+/// `Curl_resolv_announce_start`): the record's start fails as C's
+/// `hostip_resolv` says, which the setup goes on without, then the
+/// addresses' fails it. C's debug build over c-ares, with
+/// `CURLOPT_DNS_SERVERS` it cannot read, traces the same lines for
+/// `https://example.invalid/` and keeps the first reason.
+#[test]
+fn settings_the_library_refuses_fail_each_start_untold() {
+    static BAD: BadSettings = BadSettings;
+    let stop = Arc::new(StopAt {
+        told: std::sync::atomic::AtomicU32::new(0),
+        at: 0,
+    });
+    let told = Told::default();
+    let mut m = tls_server(1);
+    let tls: &'static FakeTls = Box::leak(Box::new(FakeTls::new().unwrap()));
+    let libraries = SharedLibraries::new(Libraries {
+        tls: Some(Library::Static(tls)),
+        dns: Some(&BAD),
+        ..Libraries::NONE
+    })
+    .unwrap();
+    let mut e = tracing(b"dns,multi");
+    e.set_libraries(libraries);
+    let at = format!("name.test:{PORT}");
+    let ran = https_get(&mut m, e, &format!("https://{at}/"), |o| {
+        stopping(o, &stop, &told);
+    });
+    assert_eq!(ran.result, Err(ErrorKind::BadFunctionArgument));
+    assert_eq!(stop.told.load(std::sync::atomic::Ordering::Relaxed), 0);
+    assert_eq!(
+        String::from_utf8(told.0.lock().unwrap().clone()).unwrap(),
+        format!("Error 43 resolving {at}")
+    );
+    let got = stopped_lines(&ran, "[DNS] [HTTPS] cf_dns_start");
+    let want = expect(&format!(
+        "[DNS] [HTTPS] cf_dns_start host {at}
+        [DNS] cache lookup {at} queries=HTTPS -> 0 not found
+        [DNS] [1] destroy async
+        [DNS] [HTTPS] hostip_resolv started -> 43
+        Error 43 resolving {at}
+        [DNS] [A] cf_dns_start host {at}
+        [DNS] cache lookup {at} queries=A -> 0 not found
+        [DNS] [2] destroy async
+        [DNS] [A] hostip_resolv started -> 43
+        Error 43 resolving {at}
+        Could not resolve: name.test
+        [DNS] [A] error resolving: 43
+        [DNS] Curl_conn_connect(block=0) -> 43, done=0
+        [DNS] Curl_conn_connect(), filter returned 43
+        [MULTI] [CONNECTING] failed to connect [CHAIN][!DNS][!DNS][!HTTPS-CONNECT]
+        [MULTI] [CONNECTING] connect failed -> 43"
+    ));
+    assert_eq!(got, want);
+}
+
 /// The record is looked for on the side: a failure of its resolve other
 /// than the application's stopping it fails nothing, and the setup goes
 /// on to the addresses without it (`cf_dns_connect`).

@@ -761,7 +761,6 @@ fn look_up<H: Host>(
         // asked if it says so, and never answers: C's threaded one
         // resolves only addresses (`Curl_async_getaddrinfo`).
         let mut unanswered = false;
-        let mut refused = false;
         let over_doh = cx.easy().options().doh.url.is_some();
         let library = !over_doh && cx.easy().libraries().dns.is_some();
         if !over_doh && !library {
@@ -771,10 +770,10 @@ fn look_up<H: Host>(
         }
         // The application hears of it wherever C's resolve is asked for
         // it, and may stop it (`Curl_resolv_announce_start`): over DoH
-        // before its record is made, by a library or the threaded
-        // resolver after.
-        if (over_doh || library || unanswered) && crate::multi::cx::announce_resolve(cx).is_err() {
-            return record_vetoed(route, library || unanswered, cx);
+        // before its record is made, by the threaded resolver after; a
+        // library tells it once it has taken its settings.
+        if (over_doh || unanswered) && crate::multi::cx::announce_resolve(cx).is_err() {
+            return record_vetoed(route, unanswered, cx);
         }
         let lookup = if over_doh {
             match crate::multi::doh::start_https(cx, name, peer.port()) {
@@ -782,28 +781,40 @@ fn look_up<H: Host>(
                 Err(e) => return Err(e.kind()),
             }
         } else {
+            use crate::conn::io::DnsRefused;
             match crate::multi::dns::start(cx, name, peer.port(), None) {
                 Some(Ok(resolve)) => Some(RecordLookup::Library(resolve)),
-                Some(Err(crate::conn::io::DnsRefused::OutOfMemory)) => {
-                    return Err(ErrorKind::OutOfMemory);
+                Some(Err(DnsRefused::OutOfMemory)) => return Err(ErrorKind::OutOfMemory),
+                Some(Err(DnsRefused::Stopped)) => return record_vetoed(route, true, cx),
+                // Settings it refuses fail the record's start, which the
+                // setup goes on without; the addresses' fail as well.
+                Some(Err(DnsRefused::BadOption(why))) => {
+                    // C's debug build says which.
+                    #[cfg(feature = "debug-hooks")]
+                    trace::info(cx, format_args!("{why}"));
+                    #[cfg(not(feature = "debug-hooks"))]
+                    let _ = why;
+                    let kind = ErrorKind::BadFunctionArgument;
+                    record_start_failed(route, kind, true, cx)?;
+                    return Ok((Record::Known, None, None));
                 }
-                // Refused settings fail the addresses' resolve as well.
-                Some(Err(_)) => {
-                    refused = true;
-                    None
+                Some(Err(DnsRefused::Init)) => {
+                    record_start_failed(route, ErrorKind::FailedInit, true, cx)?;
+                    return Ok((Record::Known, None, None));
+                }
+                Some(Err(DnsRefused::BadRecord)) => {
+                    let kind = ErrorKind::BadFunctionArgument;
+                    record_start_failed(route, kind, true, cx)?;
+                    return Ok((Record::Known, None, None));
                 }
                 None => None,
             }
         };
-        // Its record is made as it is asked for (`hostip_async_new`), and
-        // goes at once if the asking failed; the resolver C's threaded
-        // build asks, or the one a library-less build stands in for, keeps
-        // it as a library's resolve does.
+        // Its record is made as it is asked for (`hostip_async_new`); the
+        // resolver C's threaded build asks, or the one a library-less
+        // build stands in for, keeps it as a library's resolve does.
         let oom = |OutOfMemory| ErrorKind::OutOfMemory;
         names::async_kept(cx, Holder::Record).map_err(oom)?;
-        if refused {
-            names::async_gone(cx, Holder::Record);
-        }
         let mut lookup = lookup;
         if let Some(found) = look_in_start(route, &mut lookup, cx)? {
             return taken_by_library(route, found, Taken::InStart, lookup, cx);
@@ -865,25 +876,34 @@ fn record_vetoed<H: Host>(
     kept: bool,
     cx: &mut StepCx<'_, H>,
 ) -> Result<LookedUp, ErrorKind> {
+    record_start_failed(route, ErrorKind::AbortedByCallback, kept, cx)?;
+    Ok((Record::Aborted, None, None))
+}
+
+/// The record's resolve failed to start in `kind`: its record, if `kept`
+/// it was made, goes at once, and the start fails as C's `hostip_resolv`
+/// says it.
+fn record_start_failed<H: Host>(
+    route: &NetRoute,
+    kind: ErrorKind,
+    kept: bool,
+    cx: &mut StepCx<'_, H>,
+) -> Result<(), ErrorKind> {
     if kept {
         names::async_kept(cx, Holder::Record).map_err(|OutOfMemory| ErrorKind::OutOfMemory)?;
         names::async_gone(cx, Holder::Record);
     }
     let peer = route.target();
     let at = Text::<8>::clipped(format_args!(":{}", peer.port())).0;
-    let code = trace::Code(Err(ErrorKind::AbortedByCallback));
+    let code = trace::Code(Err(kind));
     trace::of(
         cx,
         Component::Dns,
         format_args!("[HTTPS] hostip_resolv started -> {code}"),
     );
     let error = Text::<32>::clipped(format_args!("Error {code} resolving ")).0;
-    trace::fail_with(
-        cx,
-        ErrorKind::AbortedByCallback,
-        &[error.bytes(), peer.name(), at.bytes()],
-    );
-    Ok((Record::Aborted, None, None))
+    trace::fail_with(cx, kind, &[error.bytes(), peer.name(), at.bytes()]);
+    Ok(())
 }
 
 /// The record's filter connects after the application stopped its resolve:

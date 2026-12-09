@@ -357,19 +357,27 @@ features: threaded-resolver
 --- new
                 .with_resolver(&mut |r| unanswered = r.asked_for_records() && false);
 
-=== the HTTPS record's resolve starts without the application told
+=== the HTTPS record's resolve over DoH starts without the application told
 file: crates/curl-core/src/multi/state/https.rs
 witness: curl-core proto::http::tests::https_trace::the_record_s_resolve_is_told_first_and_stopping_it_fails_the_setup
 --- old
-        if (over_doh || library || unanswered) && crate::multi::cx::announce_resolve(cx).is_err() {
+        if (over_doh || unanswered) && crate::multi::cx::announce_resolve(cx).is_err() {
 --- new
         if false {
+
+=== a resolver library's resolve starts without the application told
+file: crates/curl-core/src/multi/dns.rs
+witness: curl-core proto::http::tests::https_trace::the_record_s_resolve_is_told_first_and_stopping_it_fails_the_setup
+--- old
+        super::cx::announce_resolve(self.0)
+--- new
+        Ok(())
 
 === the HTTPS record's resolve stopped over DoH lets go of a record never made
 file: crates/curl-core/src/multi/state/https.rs
 witness: curl-core proto::http::tests::https_trace::the_record_s_resolve_is_told_first_and_stopping_it_fails_the_setup
 --- old
-            return record_vetoed(route, library || unanswered, cx);
+            return record_vetoed(route, unanswered, cx);
 --- new
             return record_vetoed(route, true, cx);
 
@@ -378,9 +386,33 @@ file: crates/curl-core/src/multi/state/https.rs
 witness: curl-core proto::http::tests::https_trace::the_threaded_resolver_s_record_stopped_fails_the_setup
 features: threaded-resolver
 --- old
-            return record_vetoed(route, library || unanswered, cx);
+            return record_vetoed(route, unanswered, cx);
 --- new
-            return record_vetoed(route, library, cx);
+            return record_vetoed(route, false, cx);
+
+=== settings the library refuses fail the HTTPS record's start without C's lines
+file: crates/curl-core/src/multi/state/https.rs
+witness: curl-core proto::http::tests::https_trace::settings_the_library_refuses_fail_each_start_untold
+--- old
+                    let kind = ErrorKind::BadFunctionArgument;
+                    record_start_failed(route, kind, true, cx)?;
+                    return Ok((Record::Known, None, None));
+                }
+                Some(Err(DnsRefused::Init)) => {
+--- new
+                    let _ = ErrorKind::BadFunctionArgument;
+                    return Ok((Record::Known, None, None));
+                }
+                Some(Err(DnsRefused::Init)) => {
+
+=== a resolver library's resolve is told before its settings are taken
+file: crates/curl-core/src/multi/dns.rs
+witness: curl-core proto::http::tests::https_trace::settings_the_library_refuses_fail_each_start_untold
+--- old
+    Some(library.resolve_told(ask, &mut Telling(cx)))
+--- new
+    let told = Telling(&mut *cx).starts();
+    Some(told.map_err(|Abort| DnsRefused::Stopped).and_then(|()| library.resolve(ask, &mut |p| Telling(&mut *cx).say(p))))
 
 === the HTTPS record's resolve stopped by the application goes on without it
 file: crates/curl-core/src/multi/state/https.rs
@@ -402,12 +434,11 @@ witness: curl-core proto::http::tests::https_trace::a_record_the_tls_asks_for_st
 file: crates/curl-core/src/multi/state/https.rs
 witness: curl-core proto::http::tests::https_trace::a_record_s_resolve_failing_otherwise_fails_nothing
 --- old
-                Some(Err(_)) => {
-                    refused = true;
-                    None
-                }
+                    record_start_failed(route, ErrorKind::FailedInit, true, cx)?;
+                    return Ok((Record::Known, None, None));
 --- new
-                Some(Err(_)) => return Err(ErrorKind::FailedInit),
+                    record_start_failed(route, ErrorKind::FailedInit, true, cx)?;
+                    return Err(ErrorKind::FailedInit);
 
 === a library's record is not looked for again right after its resolve starts
 file: crates/curl-core/src/multi/state/https.rs

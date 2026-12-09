@@ -472,9 +472,9 @@ witness: curl-core multi::tests::a_resolve_start_is_announced_unless_the_cache_a
 file: crates/curl-core/src/conn/connect.rs
 witness: curl-core multi::tests::a_stopped_resolve_fails_as_c_says_it
 --- old
-            let kept = (!over_doh).then_some(holder);
+                    return Err(vetoed::<V>(queries, (name, port), Some(holder), cx));
 --- new
-            let kept = None;
+                    return Err(vetoed::<V>(queries, (name, port), None, cx));
 
 === a resolve stopped by the application fails without saying so as C's does
 file: crates/curl-core/src/conn/connect.rs

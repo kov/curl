@@ -1,5 +1,15 @@
 # c-ares, against the tool's DNS server of its own.
 
+=== c-ares's resolve is told to the application before its channel takes the settings
+file: crates/curl-ares/src/lib.rs
+witness: curl-ares tests::the_application_is_told_between_the_settings_and_the_queries
+--- old
+        let boxed = configured(&ask)?;
+        tell.starts().map_err(|Abort| DnsRefused::Stopped)?;
+--- new
+        tell.starts().map_err(|Abort| DnsRefused::Stopped)?;
+        let boxed = configured(&ask)?;
+
 === the servers named are not told to c-ares
 file: crates/curl-ares/src/lib.rs
 witness: curl-tool the_servers_named_find_the_address

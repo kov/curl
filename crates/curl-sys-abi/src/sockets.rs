@@ -490,8 +490,10 @@ impl PrereqHandler for Adapter {
 }
 
 impl ResolveStartHandler for Adapter {
-    /// No resolver state is handed over, as C's threaded resolver hands
-    /// none; anything but 0 aborts.
+    /// The resolver state handed over is NULL: C's c-ares build hands the
+    /// application its c-ares channel, which here is the resolver crate's
+    /// own (`DIVERGENCE.md`, "The resolver-start callback is given no
+    /// resolver state"). Anything but 0 aborts.
     fn resolve_starts(&self, cx: &mut TransferCx<'_>) -> Result<(), Abort> {
         let c = self.sockets();
         let Some(f) = c.resolver_start else {

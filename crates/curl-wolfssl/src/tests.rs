@@ -1796,6 +1796,157 @@ fn a_session_never_set_up_says_no_goodbye() {
     assert!(s.native().is_none());
 }
 
+/// After wolfSSL answers a call that moves records fatally, nothing more
+/// is asked of the session's object: the library forbids any further I/O
+/// on it (curl/curl#24307). C's `wssl_shutdown` sends its close_notify
+/// after a fatal read for the peer's, and reads for the peer's after its
+/// own failed to go; here the first goodbye is over unsaid and the second
+/// fails, as that pull request has them. A read, a write or early data
+/// that met one leaves every later call failed without the library.
+#[test]
+fn nothing_is_asked_of_wolfssl_after_its_fatal_answer() {
+    let wire = Wire::default();
+    // The read for the peer's goodbye: ours is not sent.
+    let (mut s, lib, id) = connected(World::default());
+    lib.w().scripts = vec![("read", vec![Act::Return(-1, SOCKET_ERROR_E)])];
+    let before = lib.w().calls.len();
+    let mut kept = Kept::new();
+    let r = with_io(&mut s, &id, &mut kept, &wire, |s, io| {
+        s.shutdown(io, Goodbye::Mutual)
+    });
+    assert_eq!(r, Ok(Handshake::Done), "{:#?}", kept.notes.0);
+    assert_eq!(lib.w().calls[before..].to_vec(), ["read(1024)"]);
+    assert_eq!(lib.w().after_fatal, 0);
+    assert!(has(
+        &kept.notes.0,
+        "trace: SSL shutdown, fatal recv before send: 'error state on socket'(-308)"
+    ));
+    // Ours that failed to go: the peer's is not read for, and the goodbye
+    // fails; asked again, it is over.
+    let (mut s, lib, id) = connected(World::default());
+    lib.w().scripts = vec![("shutdown", vec![Act::Return(-1, SOCKET_ERROR_E)])];
+    let before = lib.w().calls.len();
+    let mut kept = Kept::new();
+    let (r, r2) = with_io(&mut s, &id, &mut kept, &wire, |s, io| {
+        (
+            s.shutdown(io, Goodbye::Mutual),
+            s.shutdown(io, Goodbye::Mutual),
+        )
+    });
+    assert_eq!((r, r2), (Err(ErrorKind::RecvError), Ok(Handshake::Done)));
+    assert_eq!(lib.w().calls[before..].to_vec(), ["read(1024)", "shutdown"]);
+    assert_eq!(lib.w().after_fatal, 0);
+    assert!(has(
+        &kept.notes.0,
+        "trace: SSL shutdown, ignore send error: 'error state on socket'(-308)"
+    ));
+    // A read or a write that met it: the reads, writes and goodbye after
+    // fail or end without the library, which holds nothing more to read.
+    for call in ["read", "write"] {
+        let (mut s, lib, id) = connected(World {
+            pending: true,
+            ..World::default()
+        });
+        lib.w().scripts = vec![(call, vec![Act::Return(-1, SOCKET_ERROR_E)])];
+        let mut kept = Kept::new();
+        let mut buf = [0u8; 8];
+        let first = with_io(&mut s, &id, &mut kept, &wire, |s, io| match call {
+            "read" => s.recv(io, &mut buf).map(|_| ()),
+            _ => s.send(io, b"x").map(|_| ()),
+        });
+        assert!(first.is_err());
+        let before = lib.w().calls.len();
+        let mut kept = Kept::new();
+        let (recv, send, shut) = with_io(&mut s, &id, &mut kept, &wire, |s, io| {
+            (
+                s.recv(io, &mut buf).map_err(|e| e.kind()),
+                s.send(io, b"x").map_err(|e| e.kind()),
+                s.shutdown(io, Goodbye::Mutual),
+            )
+        });
+        assert!(recv.is_err() && send.is_err(), "{call}");
+        assert_eq!(shut, Ok(Handshake::Done), "{call}");
+        assert!(!s.pending(), "{call}");
+        assert_eq!(lib.w().calls.len(), before, "{call}");
+        assert_eq!(lib.w().after_fatal, 0, "{call}");
+        let notes = &kept.notes.0;
+        for prefix in [
+            "fail: RecvError: SSL read: error state on socket, errno ",
+            "fail: SendError: SSL write: error state on socket, errno ",
+        ] {
+            assert_eq!(said(notes, prefix).len(), 1, "{call}: {notes:#?}");
+        }
+        assert!(has(
+            notes,
+            "trace: SSL shutdown, fatal error before: 'error state on socket'(-308)"
+        ));
+    }
+    // An error the wait below explains is a wait, as C reads it: the
+    // write after still reaches the library.
+    let (mut s, lib, id) = connected(World::default());
+    lib.w().scripts = vec![
+        ("write", vec![Act::Push(b"r")]),
+        ("write", vec![Act::Return(-1, SOCKET_ERROR_E)]),
+    ];
+    let full = Wire {
+        room: Some(0),
+        ..Wire::default()
+    };
+    let mut kept = Kept::new();
+    let r = with_io(&mut s, &id, &mut kept, &full, |s, io| {
+        (
+            s.send(io, b"x").map_err(|e| e.kind()),
+            s.send(io, b"x").map_err(|e| e.kind()),
+            s.send(io, b"x").map_err(|e| e.kind()),
+        )
+    });
+    assert!(
+        matches!(
+            r,
+            (
+                Ok(Sent::WouldBlock),
+                Ok(Sent::WouldBlock),
+                Ok(Sent::Bytes(_))
+            )
+        ),
+        "{r:?}"
+    );
+    assert_eq!(lib.w().made("write("), ["write(1)"; 3]);
+    // Early data that met it: the handshake goes no further.
+    let lib = Fake::new(World {
+        alpn: AlpnGot::Chose(b"h2".to_vec()),
+        session_early: 100,
+        ..World::default()
+    });
+    let shared = TlsShared::testing();
+    let mut kept = Kept::new();
+    keep_ticket(lib, &mut kept, &shared, 100);
+    let id = plain();
+    let to = peer(HOST, TlsPeerKind::Name, true);
+    let mut s = session_to(lib, &id, &to, Alpn::H2Http11, &shared, None);
+    let r = with_io(&mut s, &id, &mut kept, &wire, |s, io| {
+        s.handshake(io).map(|shaken| shaken.as_handshake())
+    });
+    assert_eq!(r, Ok(Handshake::Done));
+    assert!(s.deferred().is_some());
+    lib.w().scripts = vec![("write_early", vec![Act::Return(-1, SOCKET_ERROR_E)])];
+    let early = |s: &mut Session<Fake>, kept: &mut Kept| {
+        with_io(s, &id, kept, &wire, |s, io| {
+            s.handshake_early(io, b"early")
+                .map(|shaken| shaken.as_handshake())
+        })
+    };
+    assert_eq!(early(&mut s, &mut kept), Err(ErrorKind::SendError));
+    let before = lib.w().calls.len();
+    assert_eq!(early(&mut s, &mut kept), Err(ErrorKind::SendError));
+    let r = with_io(&mut s, &id, &mut kept, &wire, |s, io| {
+        s.handshake(io).map(|shaken| shaken.as_handshake())
+    });
+    assert_eq!(r, Err(ErrorKind::SendError));
+    assert_eq!(lib.w().calls.len(), before);
+    assert_eq!(lib.w().after_fatal, 0);
+}
+
 /// A goodbye whose close_notify blocked is retried with whatever the
 /// library writes then, all of it sent and counted: nothing held back,
 /// as `wssl_bio_cf_out_write` holds nothing back since wolfSSL fixed

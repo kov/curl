@@ -79,6 +79,26 @@ pub(crate) struct World {
     /// The ECHConfigList `wolfSSL_GetEchConfigs` answers, none for a
     /// failure.
     pub(crate) ech_configs: Option<Vec<u8>>,
+    /// A call that moves records answered fatally: wolfSSL forbids any
+    /// further I/O on the session (curl/curl#24307).
+    pub(crate) fatal: bool,
+    /// `wolfSSL_get_error` told of that answer.
+    pub(crate) fatal_told: bool,
+    /// What the session asked of its object after that answer, but for
+    /// the one `wolfSSL_get_error` that tells of it.
+    pub(crate) after_fatal: u32,
+}
+
+/// Whether `detail` is one wolfSSL forbids I/O after: anything but
+/// nothing, a wait and the peer's close_notify.
+fn fatal(detail: i32) -> bool {
+    !matches!(
+        detail,
+        sys::WOLFSSL_ERROR_NONE
+            | sys::WOLFSSL_ERROR_WANT_READ
+            | sys::WOLFSSL_ERROR_WANT_WRITE
+            | sys::WOLFSSL_ERROR_ZERO_RETURN
+    )
 }
 
 impl Default for World {
@@ -114,6 +134,9 @@ impl Default for World {
             uncounted: false,
             pulled: Vec::new(),
             ech_configs: None,
+            fatal: false,
+            fatal_told: false,
+            after_fatal: 0,
         }
     }
 }
@@ -394,8 +417,13 @@ impl DriveCall for Driving<'_, '_, '_> {
 pub(crate) struct FakeSsl(Arc<Lock<World>>);
 
 impl FakeSsl {
+    /// The world, each reach of it after a fatal answer counted.
     fn w(&self) -> LockGuard<'_, World> {
-        self.0.lock().unwrap()
+        let mut w = self.0.lock().unwrap();
+        if w.fatal {
+            w.after_fatal += 1;
+        }
+        w
     }
 
     fn note(&self, line: String) {
@@ -441,7 +469,12 @@ impl FakeSsl {
             }
             (1, 0)
         };
-        self.w().detail = detail;
+        let mut w = self.w();
+        w.detail = detail;
+        if matches!(name, "read" | "write" | "shutdown" | "write_early") && rc <= 0 && fatal(detail)
+        {
+            w.fatal = true;
+        }
         rc
     }
 }
@@ -550,7 +583,15 @@ impl library::Ssl for FakeSsl {
     }
 
     fn error(&self, rc: Rc) -> i32 {
-        if rc > 0 { 0 } else { self.w().detail }
+        let mut w = self.0.lock().unwrap();
+        if w.fatal {
+            // The one telling of the fatal answer is not counted.
+            if w.fatal_told {
+                w.after_fatal += 1;
+            }
+            w.fatal_told = true;
+        }
+        if rc > 0 { 0 } else { w.detail }
     }
 
     fn wants_read(&self) -> bool {

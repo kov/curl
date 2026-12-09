@@ -24,7 +24,7 @@ use curl_core::tls::{
 use curl_core::tls::{Checked, Residuals, Shaken};
 
 use crate::library::{
-    AGAIN, AlpnGot, Call, Ctx as _, FileType, IoResult, IoState, NoCtx, PeerKey, Reach, Resume,
+    AGAIN, AlpnGot, Call, Ctx as _, FileType, IoResult, IoState, NoCtx, PeerKey, Rc, Reach, Resume,
     Ssl, Wolfssl, as_c, c_string,
 };
 use crate::sys;
@@ -71,6 +71,32 @@ enum Early {
     Over { accepted: bool },
 }
 
+/// wolfSSL's fatal answer to a call that moves records: the library
+/// forbids any further I/O on the session (curl/curl#24307), so no later
+/// call reaches it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Fatal {
+    /// What `wolfSSL_get_error` detailed.
+    detail: i32,
+    /// What the call it answered failed with.
+    kind: ErrorKind,
+}
+
+/// Whether `detail`, `wolfSSL_get_error`'s of a call that moved records,
+/// is fatal: anything but nothing, a wait and the peer's close_notify,
+/// unless the I/O below `waited`, which explains it as `wssl_recv` and
+/// `wssl_send` read it.
+fn fatal(detail: i32, waited: bool) -> bool {
+    !waited
+        && !matches!(
+            detail,
+            sys::WOLFSSL_ERROR_NONE
+                | sys::WOLFSSL_ERROR_WANT_READ
+                | sys::WOLFSSL_ERROR_WANT_WRITE
+                | sys::WOLFSSL_ERROR_ZERO_RETURN
+        )
+}
+
 /// The session's object of a library's context.
 pub(crate) type SslOf<W> = <<W as Wolfssl>::Ctx as crate::library::Ctx>::Ssl;
 
@@ -96,6 +122,9 @@ pub(crate) struct Session<W: Wolfssl> {
     pub(crate) state: IoState,
     /// The goodbye is over or failed (the filter's `shutdown`).
     shut: bool,
+    /// The library answered a call that moves records fatally: nothing is
+    /// asked of it after.
+    dead: Option<Fatal>,
     keylog: Option<SharedKeyLog>,
     /// The transfer may send early data.
     early_data: bool,
@@ -164,6 +193,7 @@ impl<W: Wolfssl> Session<W> {
             waits: TlsWait::Nothing,
             state: IoState::default(),
             shut: false,
+            dead: None,
             keylog,
             early_data: peer.early_data,
             ech_record,
@@ -226,12 +256,17 @@ impl<W: Wolfssl> Session<W> {
 
     /// Run `op`, a call into the library on the session's object, with
     /// its callbacks reaching `io`; in the handshake, the trust store set
-    /// up at its first read if it is not.
+    /// up at its first read if it is not. Never after the library's fatal
+    /// answer.
     fn call<R>(
         &mut self,
         io: &mut TlsIo<'_>,
         op: impl FnOnce(&mut SslOf<W>, &mut Call<'_, '_>) -> R,
     ) -> R {
+        assert!(
+            self.dead.is_none(),
+            "nothing is asked of wolfSSL after its fatal answer"
+        );
         let Session {
             lib,
             ssl,
@@ -254,6 +289,37 @@ impl<W: Wolfssl> Session<W> {
             quic_params: None,
         };
         op(ssl, &mut call)
+    }
+
+    /// Run `op`, a call that moves records, as `call` runs it: its answer,
+    /// and what the library details of it. A fatal detail leaves the
+    /// session dead, the call failed with `kind`.
+    fn records(
+        &mut self,
+        io: &mut TlsIo<'_>,
+        kind: ErrorKind,
+        op: impl FnOnce(&mut SslOf<W>, &mut Call<'_, '_>) -> Rc,
+    ) -> (Rc, i32) {
+        let rc = self.call(io, op);
+        let detail = if rc > 0 {
+            sys::WOLFSSL_ERROR_NONE
+        } else {
+            self.ssl().error(rc)
+        };
+        if fatal(detail, self.state.result == IoResult::Again) {
+            self.dead = Some(Fatal { detail, kind });
+        }
+        (rc, detail)
+    }
+
+    /// A read's or a write's failure, `kind`, on a session the library
+    /// answered `fatal`ly before: said in its words of that answer, as
+    /// C's `wssl_recv` and `wssl_send` say the library's error, and nothing
+    /// asked of it.
+    fn fail_dead(&self, io: &mut TlsIo<'_>, fatal: Fatal, kind: ErrorKind, what: &str) {
+        let words = self.lib.strerror(fatal.detail.cast_unsigned());
+        let errno = errno();
+        io.fail(kind, format_args!("SSL {what}: {words}, errno {errno}"));
     }
 
     /// Make the context and the session's object, and set them up
@@ -790,14 +856,18 @@ impl<W: Wolfssl> Session<W> {
         while sent < early.len() {
             let rest = &early[sent..];
             let len = rest.len().min(i32::MAX as usize);
-            let (rc, n) = self.call(io, |ssl, call| ssl.write_early(call, &rest[..len]));
+            let mut n = 0;
+            let (rc, err) = self.records(io, ErrorKind::SendError, |ssl, call| {
+                let (rc, taken) = ssl.write_early(call, &rest[..len]);
+                n = taken;
+                rc
+            });
             io.trace(format_args!(
                 "wolfSSL_write_early_data(len={}) -> {rc}, {n}",
                 rest.len()
             ));
             if rc < 0 {
                 self.early = Early::Sending(sent);
-                let err = self.ssl().error(rc);
                 if matches!(
                     err,
                     sys::WOLFSSL_ERROR_NONE
@@ -1080,14 +1150,25 @@ impl<W: Wolfssl> Session<W> {
         }
     }
 
-    /// The goodbye (`wssl_shutdown`): `Ok(true)` once over.
+    /// The goodbye (`wssl_shutdown`): `Ok(true)` once over. The library's
+    /// fatal answer ends it, nothing asked of the library after, as
+    /// curl/curl#24307 ends C's: to the read for the peer's, the goodbye
+    /// is over unsaid; to ours, it fails.
     fn goodbye(&mut self, io: &mut TlsIo<'_>, goodbye: Goodbye) -> Result<bool, ErrorKind> {
         let mut buf = [0u8; 1024];
         if !self.ssl().sent_shutdown() {
             // Ours not begun: did the peer say its own already?
-            let nread = self.call(io, |ssl, call| ssl.read(call, &mut buf));
-            let err = self.ssl().error(nread);
+            let (nread, err) = self.records(io, ErrorKind::RecvError, |ssl, call| {
+                ssl.read(call, &mut buf)
+            });
             io.trace(format_args!("wolfSSL_read, nread={nread}, err={err}"));
+            if self.dead.is_some() {
+                let words = self.lib.strerror(err.cast_unsigned());
+                io.trace(format_args!(
+                    "SSL shutdown, fatal recv before send: '{words}'({err})"
+                ));
+                return Ok(true);
+            }
             if nread == 0 && err == sys::WOLFSSL_ERROR_ZERO_RETURN {
                 if !goodbye.sends() {
                     io.trace(format_args!("SSL shutdown received, not sending"));
@@ -1102,26 +1183,35 @@ impl<W: Wolfssl> Session<W> {
             }
         }
         if goodbye.sends() {
-            let rc = self.call(io, |ssl, call| ssl.shutdown(call));
+            let (rc, err) = self.records(io, ErrorKind::RecvError, |ssl, call| ssl.shutdown(call));
             if rc == 1 {
                 io.trace(format_args!("SSL shutdown finished"));
                 return Ok(true);
             }
-            if self.ssl().error(rc) == sys::WOLFSSL_ERROR_WANT_WRITE {
+            if err == sys::WOLFSSL_ERROR_WANT_WRITE {
                 io.trace(format_args!("SSL shutdown still wants to send"));
                 self.waits = TlsWait::Send;
                 return Ok(false);
             }
+            if self.dead.is_some() {
+                let words = self.lib.strerror(err.cast_unsigned());
+                io.trace(format_args!(
+                    "SSL shutdown, ignore send error: '{words}'({err})"
+                ));
+                return Err(ErrorKind::RecvError);
+            }
             // Ours sent, the peer's is read for.
         }
-        let mut nread = -1;
+        let mut err = sys::WOLFSSL_ERROR_NONE;
         for _ in 0..10 {
-            nread = self.call(io, |ssl, call| ssl.read(call, &mut buf));
+            let (nread, detail) = self.records(io, ErrorKind::RecvError, |ssl, call| {
+                ssl.read(call, &mut buf)
+            });
+            err = detail;
             if nread <= 0 {
                 break;
             }
         }
-        let err = self.ssl().error(nread);
         match err {
             sys::WOLFSSL_ERROR_ZERO_RETURN => {
                 io.trace(format_args!("SSL shutdown received"));
@@ -1224,6 +1314,9 @@ impl<W: Wolfssl> TlsSession for Session<W> {
         if let Step::Done(checked) = &self.step {
             return Ok(Shaken::Done(checked.clone()));
         }
+        if let Some(fatal) = self.dead {
+            return Err(fatal.kind);
+        }
         self.waits = TlsWait::Nothing;
         let done = self.connect(io);
         if matches!(done, Ok(Shaken::Done(_) | Shaken::Deferred(_)))
@@ -1243,13 +1336,18 @@ impl<W: Wolfssl> TlsSession for Session<W> {
     fn recv(&mut self, io: &mut TlsIo<'_>, buf: &mut [u8]) -> io::Result<Recv> {
         let len = buf.len();
         let room = len.min(i32::MAX as usize);
-        let nread = self.call(io, |ssl, call| ssl.read(call, &mut buf[..room]));
+        if let Some(fatal) = self.dead {
+            self.fail_dead(io, fatal, ErrorKind::RecvError, "read");
+            return Err(said());
+        }
+        let (nread, err) = self.records(io, ErrorKind::RecvError, |ssl, call| {
+            ssl.read(call, &mut buf[..room])
+        });
         if nread > 0 {
             let n = usize::try_from(nread).expect("positive");
             io.trace(format_args!("wssl_recv(len={len}) -> 0, {n}"));
             return Ok(Recv::Data(NonZeroUsize::new(n).expect("positive")));
         }
-        let err = self.ssl().error(nread);
         let pending = matches!(
             err,
             sys::WOLFSSL_ERROR_NONE | sys::WOLFSSL_ERROR_WANT_READ | sys::WOLFSSL_ERROR_WANT_WRITE
@@ -1287,7 +1385,15 @@ impl<W: Wolfssl> TlsSession for Session<W> {
     fn send(&mut self, io: &mut TlsIo<'_>, bytes: &[u8]) -> io::Result<Sent> {
         let len = bytes.len();
         let memlen = len.min(i32::MAX as usize);
-        let n = self.call(io, |ssl, call| ssl.write(call, &bytes[..memlen]));
+        if let Some(fatal) = self.dead {
+            self.fail_dead(io, fatal, ErrorKind::SendError, "write");
+            let code = ErrorKind::SendError.number();
+            io.trace(format_args!("wssl_send(len={len}) -> {code}, 0"));
+            return Err(said());
+        }
+        let (n, err) = self.records(io, ErrorKind::SendError, |ssl, call| {
+            ssl.write(call, &bytes[..memlen])
+        });
         let (got, code, written) = if n > 0 {
             let n = usize::try_from(n).expect("positive");
             (
@@ -1295,23 +1401,20 @@ impl<W: Wolfssl> TlsSession for Session<W> {
                 0,
                 n,
             )
+        } else if matches!(
+            err,
+            sys::WOLFSSL_ERROR_WANT_READ | sys::WOLFSSL_ERROR_WANT_WRITE
+        ) || self.state.result == IoResult::Again
+        {
+            (Ok(Sent::WouldBlock), AGAIN, 0)
         } else {
-            let err = self.ssl().error(n);
-            if matches!(
-                err,
-                sys::WOLFSSL_ERROR_WANT_READ | sys::WOLFSSL_ERROR_WANT_WRITE
-            ) || self.state.result == IoResult::Again
-            {
-                (Ok(Sent::WouldBlock), AGAIN, 0)
-            } else {
-                let words = self.lib.strerror(err.cast_unsigned());
-                let errno = errno();
-                io.fail(
-                    ErrorKind::SendError,
-                    format_args!("SSL write: {words}, errno {errno}"),
-                );
-                (Err(said()), ErrorKind::SendError.number(), 0)
-            }
+            let words = self.lib.strerror(err.cast_unsigned());
+            let errno = errno();
+            io.fail(
+                ErrorKind::SendError,
+                format_args!("SSL write: {words}, errno {errno}"),
+            );
+            (Err(said()), ErrorKind::SendError.number(), 0)
         };
         io.trace(format_args!("wssl_send(len={len}) -> {code}, {written}"));
         got
@@ -1322,6 +1425,19 @@ impl<W: Wolfssl> TlsSession for Session<W> {
             return Ok(Handshake::Done);
         }
         self.waits = TlsWait::Nothing;
+        if let Some(fatal) = self.dead {
+            // No goodbye can be said: over, as C's after a fatal read for
+            // the peer's (curl/curl#24307).
+            let (words, err) = (
+                self.lib.strerror(fatal.detail.cast_unsigned()),
+                fatal.detail,
+            );
+            io.trace(format_args!(
+                "SSL shutdown, fatal error before: '{words}'({err})"
+            ));
+            self.shut = true;
+            return Ok(Handshake::Done);
+        }
         let done = self.goodbye(io, goodbye);
         self.shut = !matches!(done, Ok(false));
         done.map(|done| {
@@ -1337,8 +1453,9 @@ impl<W: Wolfssl> TlsSession for Session<W> {
         self.waits
     }
 
+    /// Nothing once the library answered fatally: nothing more is read.
     fn pending(&self) -> bool {
-        self.ssl.as_ref().is_some_and(crate::library::Ssl::pending)
+        self.dead.is_none() && self.ssl.as_ref().is_some_and(crate::library::Ssl::pending)
     }
 
     /// What the peer chose, which is none before the handshake chose it,
@@ -1350,6 +1467,9 @@ impl<W: Wolfssl> TlsSession for Session<W> {
 
     fn handshake_early(&mut self, io: &mut TlsIo<'_>, early: &[u8]) -> Result<Shaken, ErrorKind> {
         assert!(self.deferred.is_some(), "a handshake put off");
+        if let Some(fatal) = self.dead {
+            return Err(fatal.kind);
+        }
         self.waits = TlsWait::Nothing;
         if self.early == Early::None {
             self.early = Early::Sending(0);

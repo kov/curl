@@ -547,6 +547,23 @@ so: weaknesses kept because C has them.
   `a_protected_control_connection_says_its_goodbye_as_the_multi_closes`
   (`crates/curl-core/src/proto/ftp/tests.rs`).
 
+## Calls C makes of a TLS library after its fatal error
+
+- **wolfSSL is asked nothing after a fatal answer.** A call that moves records
+  (`wolfSSL_read`, `wolfSSL_write`, `wolfSSL_shutdown`, `wolfSSL_write_early_data`) that wolfSSL
+  answers with anything but nothing, a wait or the peer's close_notify leaves the session dead, as
+  wolfSSL forbids any further I/O on it. Every later read and write fails in the library's words of
+  that answer, a later goodbye is over unsaid, a handshake put off for early data fails as its send
+  did, and nothing is pending to read, all without a call into wolfSSL. C's `wssl_shutdown`
+  (`lib/vtls/wolfssl.c`) goes on: after a fatal `wolfSSL_read` probing for the peer's close_notify
+  it sends its own, and after a fatal `wolfSSL_shutdown` it reads for the peer's, up to ten times;
+  its `wssl_recv` and `wssl_send` call the library whatever it answered before. The goodbye here
+  ends as curl/curl#24307 (open, not merged) has it end: over, traced `SSL shutdown, fatal recv
+  before send`, after the probe; failed with `CURLE_RECV_ERROR`, traced `SSL shutdown, ignore send
+  error`, after our close_notify. An error the I/O below's wait explains stays a wait, as
+  `wssl_recv` and `wssl_send` read it. Read from the code. Pinned by
+  `nothing_is_asked_of_wolfssl_after_its_fatal_answer` (`crates/curl-wolfssl/src/tests.rs`).
+
 ## What C's quiche filter drops
 
 - **A stream reset over quiche keeps the peer's code.** quiche gives the code a stream was reset

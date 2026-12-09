@@ -395,3 +395,59 @@ witness: curl-wolfssl tests::alpn_refused_after_early_data_fails_the_handshake
         curl_core::tls::alpn_negotiated(io, asked, &chosen)?;
 --- new
         let _ = curl_core::tls::alpn_negotiated(io, asked, &chosen);
+
+=== wolfSSL's fatal answer leaves the session alive, its later calls reaching the library
+file: crates/curl-wolfssl/src/session.rs
+witness: curl-wolfssl tests::nothing_is_asked_of_wolfssl_after_its_fatal_answer
+--- old
+            self.dead = Some(Fatal { detail, kind });
+--- new
+            let _ = Fatal { detail, kind };
+
+=== a fatal read for the peer's goodbye is followed by ours
+file: crates/curl-wolfssl/src/session.rs
+witness: curl-wolfssl tests::nothing_is_asked_of_wolfssl_after_its_fatal_answer
+--- old
+                    "SSL shutdown, fatal recv before send: '{words}'({err})"
+                ));
+                return Ok(true);
+--- new
+                    "SSL shutdown, fatal recv before send: '{words}'({err})"
+                ));
+
+=== our close_notify failing fatally is followed by a read for the peer's
+file: crates/curl-wolfssl/src/session.rs
+witness: curl-wolfssl tests::nothing_is_asked_of_wolfssl_after_its_fatal_answer
+--- old
+                    "SSL shutdown, ignore send error: '{words}'({err})"
+                ));
+                return Err(ErrorKind::RecvError);
+--- new
+                    "SSL shutdown, ignore send error: '{words}'({err})"
+                ));
+
+=== a session wolfSSL answered fatally reads again
+file: crates/curl-wolfssl/src/session.rs
+witness: curl-wolfssl tests::nothing_is_asked_of_wolfssl_after_its_fatal_answer
+--- old
+        if let Some(fatal) = self.dead {
+            self.fail_dead(io, fatal, ErrorKind::RecvError, "read");
+            return Err(said());
+        }
+--- new
+
+=== a session wolfSSL answered fatally asks it what it holds to read
+file: crates/curl-wolfssl/src/session.rs
+witness: curl-wolfssl tests::nothing_is_asked_of_wolfssl_after_its_fatal_answer
+--- old
+        self.dead.is_none() && self.ssl.as_ref().is_some_and(crate::library::Ssl::pending)
+--- new
+        self.ssl.as_ref().is_some_and(crate::library::Ssl::pending)
+
+=== an error a wait below explains leaves the session dead
+file: crates/curl-wolfssl/src/session.rs
+witness: curl-wolfssl tests::nothing_is_asked_of_wolfssl_after_its_fatal_answer
+--- old
+        if fatal(detail, self.state.result == IoResult::Again) {
+--- new
+        if fatal(detail, false) {

@@ -639,9 +639,12 @@ fn after_step<H: Host>(
     // pollset is made.
     if wake == Wake::Idle
         && let Some(c) = state.setup_mut()
-        && let Err(kind) = https::tls_ask_starts(c, cx)
     {
-        return (state.fail(kind), Wake::Again);
+        match https::tls_ask_starts(c, cx) {
+            Ok(false) => {}
+            Ok(true) => return (state, Wake::Again),
+            Err(kind) => return (state.fail(kind), Wake::Again),
+        }
     }
     // The resolves the setup goes on beside arm the name's timer as the
     // pollset is made, each for when it wants to run again within its
@@ -764,7 +767,7 @@ fn connecting_step<H: Host>(
     // One call of C's `Curl_conn_connect`: on until the setup waits, is
     // up or fails.
     if let Err(kind) = https::connect_call(&mut c, cx) {
-        return (TransferState::Connecting(c).fail(kind), Wake::Again);
+        return record_failed(c, cx, kind);
     }
     // The chain's first connect reaches the name's DNS filter, which
     // starts (`cf_dns_start`).
@@ -907,6 +910,40 @@ fn connecting_step<H: Host>(
             next => return (next, wake),
         }
     }
+}
+
+/// The record's filter, connected first, failed the call in `kind`
+/// before anything below it (`cf_dns_connect`): the call fails as any
+/// does, the chain as far as the setup got named, then its socket's
+/// connect reported (`Curl_conn_connect`, `Curl_conn_report_failed`).
+fn record_failed<H: Host>(
+    c: Connecting,
+    cx: &mut StepCx<'_, H>,
+    kind: ErrorKind,
+) -> (TransferState, Wake) {
+    chain_connect_ended(cx, Err(kind));
+    let head = head_of(&c);
+    let chain = match c.lead() {
+        Some(lead) => {
+            let under_way = c.handshake(c.leader()).map(Handshake::filter);
+            Chain::of(lead.dialing(), head, lead.reached(), under_way, true)
+        }
+        None => {
+            let dialing = crate::conn::Dialing {
+                route: &c.route,
+                dial: crate::conn::Dial::Stream,
+            };
+            Chain::of(dialing, head, SetupPoint::Resolving, None, true)
+        }
+    };
+    let chain = chain.on(cx.rank()).failed();
+    mstate::trace(cx, format_args!("failed to connect {chain}"));
+    report_failed(cx, c.lead().and_then(ConnectMachine::partly_made));
+    mstate::trace(
+        cx,
+        format_args!("connect failed -> {}", trace::Code(Err(kind))),
+    );
+    (TransferState::Connecting(c).fail(kind), Wake::Again)
 }
 
 /// A call of the chain's connect ends, up, under way or failed, as the

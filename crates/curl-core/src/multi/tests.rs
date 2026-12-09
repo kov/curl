@@ -5147,6 +5147,114 @@ fn a_resolve_start_is_announced_unless_the_cache_answers() {
     assert_eq!(go.told.load(Ordering::Relaxed), 2, "the cache answers");
 }
 
+/// A resolve of `url` over IPv4 on `m`, its start stopped by the
+/// application, the handle as `set` sets it: the result, the lines from
+/// the stop to the call's end, and the reason the error buffer keeps.
+fn stopped_resolve(
+    m: &mut Multi,
+    url: &str,
+    set: impl FnOnce(&mut Easy),
+) -> (Result<(), ErrorKind>, Vec<String>, String) {
+    let (mut e, lines) = traced(url);
+    e.options_mut().ip_version = IpVersion::V4;
+    let stop = Arc::new(ResolveStarts {
+        told: AtomicU32::new(0),
+        abort: true,
+    });
+    let handler = crate::handler::Handler::resolve_start(stop.clone()).unwrap();
+    e.options_mut().sockets.make_mut().unwrap().resolve_start = Some(handler);
+    let reason = MeterText::default();
+    e.options_mut().callbacks.failure =
+        Some(crate::handler::Handler::text(reason.clone()).unwrap());
+    set(&mut e);
+    let e = tracing(e, b"dns");
+    let id = m.add(Box::new(e), (), &mut NoEvents).unwrap();
+    let result = drive_to_completion(m, id, &mut NoEvents).unwrap();
+    m.remove(id, &mut NoEvents).unwrap();
+    assert_eq!(stop.told.load(Ordering::Relaxed), 1, "{url}");
+    let all: Vec<String> = trace_of(&lines)
+        .into_iter()
+        .map(|l| l.trim_end().to_owned())
+        .collect();
+    let from = all
+        .iter()
+        .position(|l| l == "[DNS] announcing resolve to application")
+        .expect("the start is told");
+    let to = all
+        .iter()
+        .position(|l| l.contains("Curl_conn_connect(block=0)"))
+        .expect("the call ends");
+    let reason = String::from_utf8(reason.0.lock().unwrap().clone()).unwrap();
+    (result, all[from..to].to_vec(), reason)
+}
+
+/// A resolve the application stops as it starts fails the transfer as
+/// aborted, said as C's `hostip_resolv` and DNS filter say it whichever
+/// way the name was to be resolved: the record of a resolve that
+/// answers later, made first by a resolver library or the threaded
+/// resolver, goes at once; one over DoH or answered at once has none.
+/// C's debug build over c-ares traces the same for `example.invalid`
+/// and `localhost`, and over DoH, with the callback refusing the second
+/// call (the first is the HTTPS record's).
+#[test]
+fn a_stopped_resolve_fails_as_c_says_it() {
+    let said = |name: &str, destroy: bool| {
+        let mut want = vec![
+            "[DNS] announcing resolve to application".to_owned(),
+            "[DNS] application aborted resolve".to_owned(),
+        ];
+        if destroy {
+            want.push("[DNS] [1] destroy async".to_owned());
+        }
+        want.extend([
+            "[DNS] [A] hostip_resolv started -> 42".to_owned(),
+            format!("Error 42 resolving {name}:1"),
+            format!("Could not resolve: {name}"),
+            "[DNS] [A] error resolving: 42".to_owned(),
+        ]);
+        want
+    };
+    let aborted = Err(ErrorKind::AbortedByCallback);
+    // The system's resolver, which answers as it is asked.
+    let (mut m, _clock) = networked();
+    let (result, lines, reason) = stopped_resolve(&mut m, "tcp://v4.test:1/", |_| {});
+    assert_eq!(result, aborted);
+    assert_eq!(lines, said("v4.test", false));
+    assert_eq!(reason, "Error 42 resolving v4.test:1");
+    // A name answered without a resolver.
+    let (result, lines, _) = stopped_resolve(&mut m, "tcp://localhost:1/", |_| {});
+    assert_eq!(result, aborted);
+    assert_eq!(lines, said("localhost", false));
+    // Over DoH: its probes are never added.
+    let (result, lines, _) = stopped_resolve(&mut m, "tcp://v4.test:1/", |e| {
+        let doh = b"https://127.0.0.1:1/dns".to_vec();
+        e.options_mut().doh.make_mut().unwrap().url = Some(doh);
+    });
+    assert_eq!(result, aborted);
+    assert_eq!(lines, said("v4.test", false));
+    // A resolver library, never asked: this one would refuse.
+    let (result, lines, _) = stopped_resolve(&mut m, "tcp://v4.test:1/", |e| {
+        e.set_libraries(with_dns(&RefusesToStart));
+    });
+    assert_eq!(result, aborted);
+    assert_eq!(lines, said("v4.test", true));
+    // The threaded resolver.
+    let clock = ManualClock::new().unwrap();
+    let net = FakeNet::new(clock.clone())
+        .with_name("v4.test", &[[127, 0, 0, 1].into()])
+        .with_records_asked();
+    let env = Env {
+        clock: Box::new(clock.clone()),
+        net: Box::new(net),
+        arena: ArenaPolicy::new(16, 0).unwrap(),
+        waker: None,
+    };
+    let mut m = Multi::with_env(env).unwrap();
+    let (result, lines, _) = stopped_resolve(&mut m, "tcp://v4.test:1/", |_| {});
+    assert_eq!(result, aborted);
+    assert_eq!(lines, said("v4.test", true));
+}
+
 /// A network change forgets the names resolved and the connections
 /// made, each as it is asked to (`CURLMOPT_NETWORK_CHANGED`).
 #[test]

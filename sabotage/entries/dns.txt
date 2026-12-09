@@ -441,26 +441,55 @@ file: crates/curl-core/src/conn/connect.rs
 witness: curl-core multi::tests::a_resolve_start_is_announced_unless_the_cache_answers
 --- old
         // Told though no resolver is asked, as C tells it.
-        cx.announce_resolve()?;
+        if cx.announce_resolve().is_err() {
 --- new
         // Told though no resolver is asked, as C tells it.
+        if false {
 
 === the resolver starts without the resolve announced
 file: crates/curl-core/src/conn/connect.rs
 witness: curl-core multi::tests::a_resolve_start_is_announced_unless_the_cache_answers
 --- old
-    cx.announce_resolve()?;
-    let waiter = cx.waiter();
+    if cx.announce_resolve().is_err() {
+        // C's threaded resolver
 --- new
-    let waiter = cx.waiter();
+    if false {
+        // C's threaded resolver
 
 === a resolve the application stopped goes on
 file: crates/curl-core/src/multi/cx.rs
 witness: curl-core multi::tests::a_resolve_start_is_announced_unless_the_cache_answers
 --- old
-                Err(crate::conn::ConnectError::Aborted)
+        say(step, format_args!("application aborted resolve"));
+    }
+    told
 --- new
-                Ok(())
+        say(step, format_args!("application aborted resolve"));
+    }
+    told.or(Ok(()))
+
+=== a resolve stopped by the application keeps no record of it, made first by a library
+file: crates/curl-core/src/conn/connect.rs
+witness: curl-core multi::tests::a_stopped_resolve_fails_as_c_says_it
+--- old
+            let kept = (!over_doh).then_some(holder);
+--- new
+            let kept = None;
+
+=== a resolve stopped by the application fails without saying so as C's does
+file: crates/curl-core/src/conn/connect.rs
+witness: curl-core multi::tests::a_stopped_resolve_fails_as_c_says_it
+--- old
+    start_failed::<V>(
+        queries,
+        (name, port),
+        ErrorKind::AbortedByCallback,
+        true,
+        cx,
+    );
+    ConnectError::Aborted
+--- new
+    ConnectError::Aborted
 
 === an onion name is resolved
 file: crates/curl-core/src/conn/connect.rs

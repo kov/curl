@@ -4393,7 +4393,9 @@ fn start<V: Backend>(
     let oom = |OutOfMemory| ConnectError::OutOfMemory;
     if let Some(mut answer) = shortcut(name).map_err(oom)? {
         // Told though no resolver is asked, as C tells it.
-        cx.announce_resolve()?;
+        if cx.announce_resolve().is_err() {
+            return Err(vetoed::<V>(queries, (name, port), None, cx));
+        }
         shuffle_said(answer.addrs_mut(), cx).map_err(oom)?;
         let answer = TryArc::try_new(answer).map_err(oom)?;
         // Started, then kept, each said where C says it: around the
@@ -4413,7 +4415,11 @@ fn start<V: Backend>(
     let doh = V::doh(cx);
     let over_doh = doh.is_some();
     if over_doh || (cx.has_dns_library() && !(family == Family::V6 && !ipv6)) {
-        cx.announce_resolve()?;
+        // A library's resolve has its record made first; DoH's after.
+        if cx.announce_resolve().is_err() {
+            let kept = (!over_doh).then_some(holder);
+            return Err(vetoed::<V>(queries, (name, port), kept, cx));
+        }
         let via = if let Some(doh) = doh {
             cx.doh_start(name, family).map(doh)
         } else {
@@ -4450,27 +4456,7 @@ fn start<V: Backend>(
                         cx.resolve_kept(holder).map_err(oom)?;
                         cx.resolve_gone(holder);
                     }
-                    let code = crate::trace::Code(Err(kind));
-                    let port = crate::text::Text::<8>::clipped(format_args!(":{port}")).0;
-                    let error =
-                        crate::text::Text::<32>::clipped(format_args!("Error {code} resolving ")).0;
-                    if !over_doh {
-                        cx.of(
-                            Component::Dns,
-                            format_args!("[{queries}] hostip_resolv started -> {code}"),
-                        );
-                    }
-                    cx.fail_with(&[error.bytes(), name, port.bytes()]);
-                    // The setup's filter says these; a blocking resolve has none.
-                    if V::SETUP {
-                        cx.fail_with(&[b"Could not resolve: ", name]);
-                        if !over_doh {
-                            cx.of(
-                                Component::Dns,
-                                format_args!("[{queries}] error resolving: {code}"),
-                            );
-                        }
-                    }
+                    start_failed::<V>(queries, (name, port), kind, !over_doh, cx);
                 }
                 return Err(e);
             }
@@ -4520,7 +4506,15 @@ fn start<V: Backend>(
     if family == Family::V6 && !ipv6 {
         return Err(ConnectError::Unresolved(Unresolved::NoIpv6));
     }
-    cx.announce_resolve()?;
+    if cx.announce_resolve().is_err() {
+        // C's threaded resolver has its record made first; its
+        // synchronous one makes none.
+        let mut threaded = false;
+        cx.net()
+            .with_resolver(&mut |r| threaded = r.asked_for_records());
+        let kept = threaded.then_some(holder);
+        return Err(vetoed::<V>(queries, (name, port), kept, cx));
+    }
     let waiter = cx.waiter();
     let mut started = None;
     cx.net()
@@ -4582,6 +4576,63 @@ fn start<V: Backend>(
         }
         Err(why) => {
             Err(settle(Err(why), (name, port), at_once, cx).expect_err("a failure settles as one"))
+        }
+    }
+}
+
+/// The application stopped the resolve as it started
+/// (`Curl_resolv_announce_start`): the record made for it first, if
+/// `kept`, goes at once, and the start fails as any does.
+fn vetoed<V: Backend>(
+    queries: &str,
+    (name, port): (&[u8], u16),
+    kept: Option<Holder>,
+    cx: &mut dyn ConnCx,
+) -> ConnectError {
+    if let Some(holder) = kept {
+        if cx.resolve_kept(holder).is_err() {
+            return ConnectError::OutOfMemory;
+        }
+        cx.resolve_gone(holder);
+    }
+    start_failed::<V>(
+        queries,
+        (name, port),
+        ErrorKind::AbortedByCallback,
+        true,
+        cx,
+    );
+    ConnectError::Aborted
+}
+
+/// A resolve that failed to start with `kind`, said as C says it: by the
+/// resolve, `started` if it says it started (`hostip_resolv`), and by
+/// the setup's filter (`cf_dns_start`, `cf_dns_connect`); a blocking
+/// resolve has no filter.
+fn start_failed<V: Backend>(
+    queries: &str,
+    (name, port): (&[u8], u16),
+    kind: ErrorKind,
+    started: bool,
+    cx: &mut dyn ConnCx,
+) {
+    let code = crate::trace::Code(Err(kind));
+    let port = crate::text::Text::<8>::clipped(format_args!(":{port}")).0;
+    let error = crate::text::Text::<32>::clipped(format_args!("Error {code} resolving ")).0;
+    if started {
+        cx.of(
+            Component::Dns,
+            format_args!("[{queries}] hostip_resolv started -> {code}"),
+        );
+    }
+    cx.fail_with(&[error.bytes(), name, port.bytes()]);
+    if V::SETUP {
+        cx.fail_with(&[b"Could not resolve: ", name]);
+        if started {
+            cx.of(
+                Component::Dns,
+                format_args!("[{queries}] error resolving: {code}"),
+            );
         }
     }
 }

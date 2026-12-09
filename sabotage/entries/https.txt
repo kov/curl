@@ -353,9 +353,61 @@ file: crates/curl-core/src/multi/state/https.rs
 witness: curl-core proto::http::tests::https_trace::an_https_setup_to_a_name_goes_on_without_a_record_never_answered
 features: threaded-resolver
 --- old
-                        .with_resolver(&mut |r| unanswered = r.asked_for_records());
+                .with_resolver(&mut |r| unanswered = r.asked_for_records());
 --- new
-                        .with_resolver(&mut |r| unanswered = r.asked_for_records() && false);
+                .with_resolver(&mut |r| unanswered = r.asked_for_records() && false);
+
+=== the HTTPS record's resolve starts without the application told
+file: crates/curl-core/src/multi/state/https.rs
+witness: curl-core proto::http::tests::https_trace::the_record_s_resolve_is_told_first_and_stopping_it_fails_the_setup
+--- old
+        if (over_doh || library || unanswered) && crate::multi::cx::announce_resolve(cx).is_err() {
+--- new
+        if false {
+
+=== the HTTPS record's resolve stopped over DoH lets go of a record never made
+file: crates/curl-core/src/multi/state/https.rs
+witness: curl-core proto::http::tests::https_trace::the_record_s_resolve_is_told_first_and_stopping_it_fails_the_setup
+--- old
+            return record_vetoed(route, library || unanswered, cx);
+--- new
+            return record_vetoed(route, true, cx);
+
+=== the HTTPS record's resolve stopped keeps the threaded resolver's record of it
+file: crates/curl-core/src/multi/state/https.rs
+witness: curl-core proto::http::tests::https_trace::the_threaded_resolver_s_record_stopped_fails_the_setup
+features: threaded-resolver
+--- old
+            return record_vetoed(route, library || unanswered, cx);
+--- new
+            return record_vetoed(route, library, cx);
+
+=== the HTTPS record's resolve stopped by the application goes on without it
+file: crates/curl-core/src/multi/state/https.rs
+witness: curl-core proto::http::tests::https_trace::the_record_s_resolve_is_told_first_and_stopping_it_fails_the_setup
+--- old
+    Ok((Record::Aborted, None, None))
+--- new
+    Ok((Record::Known, None, None))
+
+=== the HTTPS record's resolve the TLS asked for, stopped, fails nothing
+file: crates/curl-core/src/multi/state/https.rs
+witness: curl-core proto::http::tests::https_trace::a_record_the_tls_asks_for_stopped_fails_the_next_connect
+--- old
+        (_, Record::Aborted) => Err(record_aborted(cx)),
+--- new
+        (_, Record::Aborted) => Ok(()),
+
+=== an HTTPS record's resolve that could not start fails the setup
+file: crates/curl-core/src/multi/state/https.rs
+witness: curl-core proto::http::tests::https_trace::a_record_s_resolve_failing_otherwise_fails_nothing
+--- old
+                Some(Err(_)) => {
+                    refused = true;
+                    None
+                }
+--- new
+                Some(Err(_)) => return Err(ErrorKind::FailedInit),
 
 === a library's record is not looked for again right after its resolve starts
 file: crates/curl-core/src/multi/state/https.rs

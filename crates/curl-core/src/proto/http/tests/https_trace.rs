@@ -1914,3 +1914,316 @@ fn a_reused_tls_connection_still_pending_makes_the_wait_not_wait() {
         "{said:#?}"
     );
 }
+
+/// Counts the resolves the application hears start, and stops the one
+/// it hears at call `at`, counted from 1; none if 0.
+struct StopAt {
+    told: std::sync::atomic::AtomicU32,
+    at: u32,
+}
+
+impl crate::handler::ResolveStartHandler for Arc<StopAt> {
+    fn resolve_starts(&self, _: &mut TransferCx<'_>) -> Result<(), crate::multi::Abort> {
+        use std::sync::atomic::Ordering;
+        let call = self.told.fetch_add(1, Ordering::Relaxed) + 1;
+        match call == self.at {
+            true => Err(crate::multi::Abort),
+            false => Ok(()),
+        }
+    }
+}
+
+/// What the error buffer is told.
+#[derive(Clone, Default)]
+struct Told(Arc<Lock<Vec<u8>>>);
+
+impl crate::handler::TextSink for Told {
+    fn write(&self, text: &[u8]) {
+        self.0.lock().unwrap().extend_from_slice(text);
+    }
+}
+
+/// The handle's resolves stopped at call `at` as `stop` counts them, and
+/// its failure told to `told`.
+fn stopping(o: &mut Options, stop: &Arc<StopAt>, told: &Told) {
+    let handler = crate::handler::Handler::resolve_start(stop.clone()).unwrap();
+    o.sockets.make_mut().unwrap().resolve_start = Some(handler);
+    o.callbacks.failure = Some(crate::handler::Handler::text(told.clone()).unwrap());
+}
+
+/// The lines of a resolve stopped or told, its failure and the call's
+/// end, from `first` on, without the C debug build's own line.
+fn stopped_lines(ran: &Ran, first: &str) -> Vec<String> {
+    let starts = [
+        "[DNS]",
+        "Error ",
+        "Could not",
+        "[MULTI] [CONNECTING] failed to connect",
+        "[MULTI] [CONNECTING] connect failed",
+    ];
+    let mut got = lines(ran, &starts);
+    got.retain(|l| !l.contains("] hostip_resolv(") && !l.contains("created DNS filter"));
+    let from = got
+        .iter()
+        .position(|l| l.starts_with(first))
+        .unwrap_or_else(|| panic!("{first}: {got:#?}"));
+    got.split_off(from)
+}
+
+/// The application hears of the origin's HTTPS record's resolve as it
+/// starts, before the addresses', the record's made and its channel too
+/// (`Curl_resolv_announce_start` in `Curl_async_getaddrinfo`). Stopping
+/// it fails the setup as aborted at once, the addresses never asked for
+/// (`cf_dns_connect`'s hard failure, test 2786); stopping the addresses'
+/// instead fails it as their filter does. C's debug build over c-ares
+/// traces the same lines for `https://example.invalid/`, with the error
+/// buffer the first reason given.
+#[test]
+fn the_record_s_resolve_is_told_first_and_stopping_it_fails_the_setup() {
+    static ARES: Ares = Ares {
+        late: false,
+        record_at: 3,
+        with_alpn: false,
+    };
+    let at = format!("name.test:{PORT}");
+    let run_over = |stop_at: u32, doh: bool| {
+        let stop = Arc::new(StopAt {
+            told: std::sync::atomic::AtomicU32::new(0),
+            at: stop_at,
+        });
+        let told = Told::default();
+        let mut m = tls_server(1);
+        let e = tracing_over(&ARES, b"dns,multi");
+        let url = format!("https://{at}/");
+        let ran = https_get(&mut m, e, &url, |o| {
+            stopping(o, &stop, &told);
+            if doh {
+                let doh = format!("https://127.0.0.1:{PORT}/dns").into_bytes();
+                o.doh.make_mut().unwrap().url = Some(doh);
+            }
+        });
+        let calls = stop.told.load(std::sync::atomic::Ordering::Relaxed);
+        let told = String::from_utf8(told.0.lock().unwrap().clone()).unwrap();
+        (ran, calls, told)
+    };
+    let run = |stop_at: u32| run_over(stop_at, false);
+    // Told twice, the record's first, before its query is out.
+    let (ran, calls, _) = run(0);
+    assert_eq!(ran.result, Ok(()));
+    assert_eq!(calls, 2);
+    let got = stopped_lines(&ran, "[DNS] [HTTPS] cf_dns_start");
+    let want = expect(&format!(
+        "[DNS] [HTTPS] cf_dns_start host {at}
+        [DNS] cache lookup {at} queries=HTTPS -> 0 not found
+        [DNS] announcing resolve to application
+        [DNS] [HTTPS] resolve incomplete, responses=-, ongoing=1 for {at}
+        [DNS] [HTTPS] hostip_resolv started -> 81"
+    ));
+    assert_eq!(got[..want.len()], want, "{got:#?}");
+    let got = stopped_lines(&ran, "[DNS] [A] cf_dns_start");
+    let want = expect(&format!(
+        "[DNS] [A] cf_dns_start host {at}
+        [DNS] cache lookup {at} queries=A -> 0 not found
+        [DNS] announcing resolve to application"
+    ));
+    assert_eq!(got[..want.len()], want, "{got:#?}");
+    // The record's stopped: the setup fails before its addresses' filter
+    // starts.
+    let (ran, calls, told) = run(1);
+    assert_eq!(ran.result, Err(ErrorKind::AbortedByCallback));
+    assert_eq!(calls, 1);
+    assert_eq!(told, format!("Error 42 resolving {at}"));
+    let got = stopped_lines(&ran, "[DNS] [HTTPS] cf_dns_start");
+    let want = expect(&format!(
+        "[DNS] [HTTPS] cf_dns_start host {at}
+        [DNS] cache lookup {at} queries=HTTPS -> 0 not found
+        [DNS] announcing resolve to application
+        [DNS] application aborted resolve
+        [DNS] [1] destroy async
+        [DNS] [HTTPS] hostip_resolv started -> 42
+        Error 42 resolving {at}
+        [DNS] [HTTPS] error resolving: 42
+        [DNS] Curl_conn_connect(block=0) -> 42, done=0
+        [DNS] Curl_conn_connect(), filter returned 42
+        [MULTI] [CONNECTING] failed to connect [CHAIN][!DNS][!DNS][!HTTPS-CONNECT]
+        [MULTI] [CONNECTING] connect failed -> 42"
+    ));
+    assert_eq!(got, want);
+    // The addresses' stopped, the record's resolve going on.
+    let (ran, calls, told) = run(2);
+    assert_eq!(ran.result, Err(ErrorKind::AbortedByCallback));
+    assert_eq!(calls, 2);
+    assert_eq!(told, format!("Error 42 resolving {at}"));
+    let got = stopped_lines(&ran, "[DNS] [A] cf_dns_start");
+    let want = expect(&format!(
+        "[DNS] [A] cf_dns_start host {at}
+        [DNS] cache lookup {at} queries=A -> 0 not found
+        [DNS] announcing resolve to application
+        [DNS] application aborted resolve
+        [DNS] [2] destroy async
+        [DNS] [A] hostip_resolv started -> 42
+        Error 42 resolving {at}
+        Could not resolve: name.test
+        [DNS] [A] error resolving: 42
+        [DNS] Curl_conn_connect(block=0) -> 42, done=0
+        [DNS] Curl_conn_connect(), filter returned 42
+        [MULTI] [CONNECTING] failed to connect [CHAIN][!DNS][!DNS][!HTTPS-CONNECT]
+        [MULTI] [CONNECTING] connect failed -> 42
+        [DNS] [1] shutdown async"
+    ));
+    assert_eq!(got, want);
+    // Over DoH, told before its record is made: there is none to let go
+    // of, and no probe is added.
+    let (ran, calls, told) = run_over(1, true);
+    assert_eq!(ran.result, Err(ErrorKind::AbortedByCallback));
+    assert_eq!(calls, 1);
+    assert_eq!(told, format!("Error 42 resolving {at}"));
+    let got = stopped_lines(&ran, "[DNS] [HTTPS] cf_dns_start");
+    let want = expect(&format!(
+        "[DNS] [HTTPS] cf_dns_start host {at}
+        [DNS] cache lookup {at} queries=HTTPS -> 0 not found
+        [DNS] announcing resolve to application
+        [DNS] application aborted resolve
+        [DNS] [HTTPS] hostip_resolv started -> 42
+        Error 42 resolving {at}
+        [DNS] [HTTPS] error resolving: 42
+        [DNS] Curl_conn_connect(block=0) -> 42, done=0
+        [DNS] Curl_conn_connect(), filter returned 42
+        [MULTI] [CONNECTING] failed to connect [CHAIN][!DNS][!DNS][!HTTPS-CONNECT]
+        [MULTI] [CONNECTING] connect failed -> 42"
+    ));
+    assert_eq!(got, want);
+}
+
+/// The threaded resolver is asked for the record, and the application
+/// told, as C's threaded build asks and tells it, its record made first:
+/// stopped, it goes at once, and the setup fails.
+#[cfg(feature = "threaded-resolver")]
+#[test]
+fn the_threaded_resolver_s_record_stopped_fails_the_setup() {
+    let stop = Arc::new(StopAt {
+        told: std::sync::atomic::AtomicU32::new(0),
+        at: 1,
+    });
+    let told = Told::default();
+    let mut m = tls_server(1);
+    let e = tracing(b"dns,multi");
+    let at = format!("name.test:{PORT}");
+    let ran = https_get(&mut m, e, &format!("https://{at}/"), |o| {
+        stopping(o, &stop, &told);
+    });
+    assert_eq!(ran.result, Err(ErrorKind::AbortedByCallback));
+    assert_eq!(stop.told.load(std::sync::atomic::Ordering::Relaxed), 1);
+    let got = stopped_lines(&ran, "[DNS] [HTTPS] cf_dns_start");
+    let want = expect(&format!(
+        "[DNS] [HTTPS] cf_dns_start host {at}
+        [DNS] cache lookup {at} queries=HTTPS -> 0 not found
+        [DNS] announcing resolve to application
+        [DNS] application aborted resolve
+        [DNS] [1] destroy async
+        [DNS] [HTTPS] hostip_resolv started -> 42
+        Error 42 resolving {at}
+        [DNS] [HTTPS] error resolving: 42
+        [DNS] Curl_conn_connect(block=0) -> 42, done=0
+        [DNS] Curl_conn_connect(), filter returned 42
+        [MULTI] [CONNECTING] failed to connect [CHAIN][!DNS][!DNS][!HTTPS-CONNECT]
+        [MULTI] [CONNECTING] connect failed -> 42"
+    ));
+    assert_eq!(got, want);
+}
+
+/// A resolver library that cannot start the HTTPS record's resolve, as
+/// c-ares's channel cannot be made, and resolves addresses as [`Ares`].
+#[derive(Debug)]
+struct NoRecords;
+
+impl crate::conn::io::DnsLibrary for NoRecords {
+    fn resolve(
+        &self,
+        ask: crate::conn::io::DnsAsk<'_>,
+        say: &mut crate::conn::io::DnsSay<'_>,
+    ) -> Result<Box<dyn crate::conn::io::DnsResolve>, crate::conn::io::DnsRefused> {
+        static ADDRESSES: Ares = Ares {
+            late: false,
+            record_at: 3,
+            with_alpn: false,
+        };
+        match ask.family {
+            None => Err(crate::conn::io::DnsRefused::Init),
+            Some(_) => ADDRESSES.resolve(ask, say),
+        }
+    }
+}
+
+/// The record is looked for on the side: a failure of its resolve other
+/// than the application's stopping it fails nothing, and the setup goes
+/// on to the addresses without it (`cf_dns_connect`).
+#[test]
+fn a_record_s_resolve_failing_otherwise_fails_nothing() {
+    static NONE: NoRecords = NoRecords;
+    let mut m = tls_server(1);
+    let tls: &'static FakeTls = Box::leak(Box::new(FakeTls::new().unwrap()));
+    let libraries = SharedLibraries::new(Libraries {
+        tls: Some(Library::Static(tls)),
+        dns: Some(&NONE),
+        ..Libraries::NONE
+    })
+    .unwrap();
+    let mut e = tracing(b"dns");
+    e.set_libraries(libraries);
+    let ran = https_get(&mut m, e, &format!("https://name.test:{PORT}/"), |_| {});
+    assert_eq!(ran.result, Ok(()), "{:#?}", ran.seen.text());
+}
+
+/// The record the origin's TLS asks for, ECH taking its configurations
+/// from it, is told as its filter starts as the pollset is made; stopped,
+/// its filter fails the next connect call, the chain as far as the TLS
+/// (`cf_dns_adjust_pollset`, `cf_dns_connect`). C's debug build over
+/// wolfSSL starts that filter in the connect call that put it in, and
+/// fails that call: the same lines, without the call ending and
+/// `adjust_pollset, starting` before them.
+#[test]
+fn a_record_the_tls_asks_for_stopped_fails_the_next_connect() {
+    static ARES: EchAres = EchAres {
+        record_at: 2,
+        elsewhere: false,
+    };
+    let stop = Arc::new(StopAt {
+        told: std::sync::atomic::AtomicU32::new(0),
+        at: 2,
+    });
+    let told = Told::default();
+    let response = fake::records(OK).unwrap();
+    let talk = Conversation::replies(&[WELCOME, &response], true).late_replies();
+    let mut m = serving(Peer::Accepts, &[&talk]);
+    let url = format!("wss://localhost:{PORT}/");
+    let plain = crate::tls::RecordWait::Plain;
+    let mode = crate::options::EchMode::Try;
+    let (_, ran) = ech_run(&mut m, &ARES, mode, plain, &url, b"dns,multi", |o| {
+        stopping(o, &stop, &told);
+    });
+    assert_eq!(ran.result, Err(ErrorKind::AbortedByCallback));
+    assert_eq!(stop.told.load(std::sync::atomic::Ordering::Relaxed), 2);
+    let at = format!("localhost:{PORT}");
+    assert_eq!(
+        String::from_utf8(told.0.lock().unwrap().clone()).unwrap(),
+        format!("Error 42 resolving {at}")
+    );
+    let got = stopped_lines(&ran, "[DNS] adjust_pollset, starting");
+    let want = expect(&format!(
+        "[DNS] adjust_pollset, starting {at} queries=HTTPS
+        [DNS] [HTTPS] cf_dns_start host {at}
+        [DNS] cache lookup {at} queries=HTTPS -> 0 not found
+        [DNS] announcing resolve to application
+        [DNS] application aborted resolve
+        [DNS] [1] destroy async
+        [DNS] [HTTPS] hostip_resolv started -> 42
+        Error 42 resolving {at}
+        [DNS] [HTTPS] error resolving: 42
+        [DNS] Curl_conn_connect(block=0) -> 42, done=0
+        [DNS] Curl_conn_connect(), filter returned 42
+        [MULTI] [CONNECTING] failed to connect [CHAIN][!DNS][!DNS][!SETUP][!SSL][HAPPY-EYEBALLS][TCP]<fd=1000>
+        [MULTI] [CONNECTING] connect failed -> 42"
+    ));
+    assert_eq!(got, want);
+}

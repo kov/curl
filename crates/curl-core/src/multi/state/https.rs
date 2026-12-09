@@ -249,7 +249,7 @@ impl<'a> RecordNow<'a> {
     ) -> RecordNow<'a> {
         match ask.map(|a| (a.by, a.at)) {
             Some((Asker::Head, Record::Unasked) | (_, Record::Pending)) => RecordNow::Coming,
-            Some((Asker::Tls, Record::Unasked) | (_, Record::Known)) | None => {
+            Some((Asker::Tls, Record::Unasked) | (_, Record::Known | Record::Aborted)) | None => {
                 RecordNow::Known(record.map(|r| &**r))
             }
         }
@@ -371,6 +371,9 @@ enum Record {
     Pending,
     /// Known: what is known of it is the setup's `record`.
     Known,
+    /// Its resolve stopped by the application as it started, which fails
+    /// the setup as the filter connects; nothing is known of it.
+    Aborted,
 }
 
 impl HttpsConnect {
@@ -411,10 +414,16 @@ pub(super) fn connect_call<H: Host>(
             }
             c.record = kept;
             c.record_lookup = boxed(lookup)?;
-            Ok(())
+            // Its filter fails the setup on the connect it started in.
+            match record {
+                Record::Aborted => Err(record_aborted(cx)),
+                _ => Ok(()),
+            }
         }
         // It starts as the pollset is made.
         (Asker::Tls, Record::Unasked) => Ok(()),
+        // Stopped as the pollset was made, it fails the next connect.
+        (_, Record::Aborted) => Err(record_aborted(cx)),
         (_, Record::Pending) if c.record_lookup.is_some() => {
             // Looked for in the cache first, where another transfer may
             // have kept it meanwhile, which ends this one's resolve
@@ -492,16 +501,18 @@ pub(super) fn connect_call<H: Host>(
 
 /// The filter the origin's TLS put in starts as the pollset is made after
 /// the call it was put in (`cf_dns_adjust_pollset`): the record is looked
-/// for as the HTTPS connect filter's is as it starts.
+/// for as the HTTPS connect filter's is as it starts. Whether the setup
+/// runs again at once, its resolve stopped by the application, to fail
+/// as the filter connects (`Curl_multi_mark_dirty`).
 pub(super) fn tls_ask_starts<H: Host>(
     c: &mut Connecting,
     cx: &mut StepCx<'_, H>,
-) -> Result<(), ErrorKind> {
+) -> Result<bool, ErrorKind> {
     let Some(ask) = c.record_ask else {
-        return Ok(());
+        return Ok(false);
     };
     if (ask.by, ask.at) != (Asker::Tls, Record::Unasked) {
-        return Ok(());
+        return Ok(false);
     }
     let peer = c.route.target();
     let at = Text::<8>::clipped(format_args!(":{}", peer.port())).0;
@@ -519,7 +530,7 @@ pub(super) fn tls_ask_starts<H: Host>(
     c.record_ask = Some(RecordAsk { at: record, ..ask });
     c.record = kept;
     c.record_lookup = boxed(lookup)?;
-    Ok(())
+    Ok(record == Record::Aborted)
 }
 
 /// The record is known: come before the HTTPS connect filter's first
@@ -751,7 +762,21 @@ fn look_up<H: Host>(
         // resolves only addresses (`Curl_async_getaddrinfo`).
         let mut unanswered = false;
         let mut refused = false;
-        let lookup = if cx.easy().options().doh.url.is_some() {
+        let over_doh = cx.easy().options().doh.url.is_some();
+        let library = !over_doh && cx.easy().libraries().dns.is_some();
+        if !over_doh && !library {
+            cx.rest
+                .net
+                .with_resolver(&mut |r| unanswered = r.asked_for_records());
+        }
+        // The application hears of it wherever C's resolve is asked for
+        // it, and may stop it (`Curl_resolv_announce_start`): over DoH
+        // before its record is made, by a library or the threaded
+        // resolver after.
+        if (over_doh || library || unanswered) && crate::multi::cx::announce_resolve(cx).is_err() {
+            return record_vetoed(route, library || unanswered, cx);
+        }
+        let lookup = if over_doh {
             match crate::multi::doh::start_https(cx, name, peer.port()) {
                 Ok(lookup) => Some(RecordLookup::Doh(lookup)),
                 Err(e) => return Err(e.kind()),
@@ -767,12 +792,7 @@ fn look_up<H: Host>(
                     refused = true;
                     None
                 }
-                None => {
-                    cx.rest
-                        .net
-                        .with_resolver(&mut |r| unanswered = r.asked_for_records());
-                    None
-                }
+                None => None,
             }
         };
         // Its record is made as it is asked for (`hostip_async_new`), and
@@ -835,6 +855,48 @@ fn look_up<H: Host>(
         }
         Ok((Record::Pending, None, lookup))
     }
+}
+
+/// The application stopped the record's resolve as it started: its record,
+/// if `kept` it was made, goes at once, and the start fails as C's
+/// `hostip_resolv` says it; the filter fails the setup as it connects.
+fn record_vetoed<H: Host>(
+    route: &NetRoute,
+    kept: bool,
+    cx: &mut StepCx<'_, H>,
+) -> Result<LookedUp, ErrorKind> {
+    if kept {
+        names::async_kept(cx, Holder::Record).map_err(|OutOfMemory| ErrorKind::OutOfMemory)?;
+        names::async_gone(cx, Holder::Record);
+    }
+    let peer = route.target();
+    let at = Text::<8>::clipped(format_args!(":{}", peer.port())).0;
+    let code = trace::Code(Err(ErrorKind::AbortedByCallback));
+    trace::of(
+        cx,
+        Component::Dns,
+        format_args!("[HTTPS] hostip_resolv started -> {code}"),
+    );
+    let error = Text::<32>::clipped(format_args!("Error {code} resolving ")).0;
+    trace::fail_with(
+        cx,
+        ErrorKind::AbortedByCallback,
+        &[error.bytes(), peer.name(), at.bytes()],
+    );
+    Ok((Record::Aborted, None, None))
+}
+
+/// The record's filter connects after the application stopped its resolve:
+/// unlike any other failure of the record's, that fails the setup
+/// (`cf_dns_connect`).
+fn record_aborted<H: Host>(cx: &mut StepCx<'_, H>) -> ErrorKind {
+    let code = trace::Code(Err(ErrorKind::AbortedByCallback));
+    trace::of(
+        cx,
+        Component::DnsFilter,
+        format_args!("[HTTPS] error resolving: {code}"),
+    );
+    ErrorKind::AbortedByCallback
 }
 
 /// A library's resolve looked at inside its start if its query is out,

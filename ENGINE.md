@@ -3047,7 +3047,12 @@ started it (C's `mid` in each queued item): the multi asks the resolver which ha
 each time it runs its own work, before the transfers (C's admin handle,
 `Curl_async_thrdd_multi_process`), and runs those again. The resolvers come in order: the
 shortcuts (IP literals and `localhost`), then the resolver; the resolver-start callback is
-announced for the shortcuts too (655 and 464). Whether the resolver is asked for a name's HTTPS
+announced for the shortcuts too (655 and 464), and for a name's HTTPS record where C asks for
+it (over DoH, a resolver library or the threaded resolver), before the addresses'. A resolve
+the callback stops fails its start as C's `hostip_resolv` says it, the record made first for
+it, by a library or the threaded resolver, let go at once; stopping the record's fails the
+setup as its filter connects (2786), where any other failure of the record's is not one of
+the setup's. Whether the resolver is asked for a name's HTTPS
 record, which it never answers, is the resolver's to say (`asked_for_records`: the threaded
 one is, as in C's threaded build; the system's is not, as C's synchronous one is not).
 

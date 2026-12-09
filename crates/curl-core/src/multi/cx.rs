@@ -689,20 +689,24 @@ impl<H: Host> ConnCx for DriveCx<'_, '_, H> {
     }
 
     fn announce_resolve(&mut self) -> Result<(), crate::conn::ConnectError> {
-        let Some(handler) = self.step.easy().options().sockets.resolve_start.clone() else {
-            return Ok(());
-        };
-        let dns = crate::components::Component::Dns;
-        let say = |step: &mut StepCx<'_, H>, line| crate::trace::of(step, dns, line);
-        say(self.step, format_args!("announcing resolve to application"));
-        match handler.resolve_starts(&mut TransferCx::new(&mut *self.step)) {
-            Ok(()) => Ok(()),
-            Err(Abort) => {
-                say(self.step, format_args!("application aborted resolve"));
-                Err(crate::conn::ConnectError::Aborted)
-            }
-        }
+        announce_resolve(self.step).map_err(|Abort| crate::conn::ConnectError::Aborted)
     }
+}
+
+/// Tell the application a resolve starts, if it asked to hear of it: it
+/// may stop it (`Curl_resolv_announce_start`).
+pub(crate) fn announce_resolve<H: Host>(step: &mut StepCx<'_, H>) -> Result<(), Abort> {
+    let Some(handler) = step.easy().options().sockets.resolve_start.clone() else {
+        return Ok(());
+    };
+    let dns = crate::components::Component::Dns;
+    let say = |step: &mut StepCx<'_, H>, line| crate::trace::of(step, dns, line);
+    say(step, format_args!("announcing resolve to application"));
+    let told = handler.resolve_starts(&mut TransferCx::new(&mut *step));
+    if told.is_err() {
+        say(step, format_args!("application aborted resolve"));
+    }
+    told
 }
 
 impl<H: Host> Net for DriveCx<'_, '_, H> {

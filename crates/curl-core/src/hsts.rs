@@ -484,11 +484,20 @@ impl Hsts {
         Ok(copy)
     }
 
-    /// Keep `other`'s entries after these, as they are (`Curl_hsts_copy`
-    /// into a cache that read its own first).
-    pub fn merge(&mut self, other: Hsts) -> Result<(), OutOfMemory> {
+    /// Keep `other`'s entries after these (`Curl_hsts_copy` into a cache
+    /// that read its own first): a host already kept is one entry, with
+    /// the later expiry of the two and subdomains included if either
+    /// includes them; these are looked up at `now`, as C's `hsts_check`.
+    pub fn merge(&mut self, other: Hsts, now: i64) -> Result<(), OutOfMemory> {
         for e in other.entries {
-            self.create(&e.host, e.subdomains, e.expires)?;
+            match self.check(&e.host, false, now) {
+                Some(at) => {
+                    let kept = &mut self.entries[at];
+                    kept.expires = kept.expires.max(e.expires);
+                    kept.subdomains |= e.subdomains;
+                }
+                None => self.create(&e.host, e.subdomains, e.expires)?,
+            }
         }
         Ok(())
     }
@@ -1180,6 +1189,34 @@ expire.example [expire.example]: 1548369268
         assert!(
             h.alive_copy(i64::MAX - 1).unwrap().len() == 1,
             "the unlimited one"
+        );
+    }
+
+    /// A host the copy's cache already keeps is merged, not kept twice:
+    /// the later expiry, subdomains if either includes them; the others
+    /// are added (`Curl_hsts_copy`, upstream #24177).
+    #[test]
+    fn a_merged_host_already_kept_is_one_entry() {
+        let mut mine = Hsts::default();
+        mine.create(b"a.example", false, NOW + 10).unwrap();
+        mine.create(b"c.example", true, NOW + 50).unwrap();
+        let mut other = Hsts::default();
+        other.create(b"A.example.", true, NOW + 100).unwrap();
+        other.create(b"b.example", false, NOW + 20).unwrap();
+        other.create(b"c.example", false, NOW + 5).unwrap();
+        mine.merge(other, NOW).unwrap();
+        let kept: Vec<_> = mine
+            .entries
+            .iter()
+            .map(|e| (e.host.clone(), e.subdomains, e.expires))
+            .collect();
+        assert_eq!(
+            kept,
+            [
+                (b"a.example".to_vec(), true, NOW + 100),
+                (b"c.example".to_vec(), true, NOW + 50),
+                (b"b.example".to_vec(), false, NOW + 20),
+            ]
         );
     }
 }

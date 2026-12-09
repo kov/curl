@@ -37,7 +37,7 @@ witness: curl-core proto::http::tests::hsts::an_http_url_to_a_host_kept_goes_ove
 file: crates/curl-core/src/easy.rs
 witness: curl-core proto::http::tests::hsts::a_copy_of_the_handle_keeps_the_entries_alive
 --- old
-        copy.merge(alive)?;
+        copy.merge(alive, now)?;
 --- new
         drop(alive);
 
@@ -144,3 +144,11 @@ witness: curl-core hsts::tests::a_long_host_is_looked_up
 --- new
         // subdomains is still upgraded.
         if host.is_empty() || host.len() > MAX_HOST_LEN {
+
+=== a copied handle's cache keeps a host twice when its file has it too
+file: crates/curl-core/src/hsts.rs
+witness: curl-core hsts::tests::a_merged_host_already_kept_is_one_entry
+--- old
+            match self.check(&e.host, false, now) {
+--- new
+            match None::<usize>.filter(|_| now > 0) {

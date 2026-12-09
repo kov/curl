@@ -866,7 +866,7 @@ impl Easy {
         {
             return Err(OutOfMemory);
         }
-        copy.merge(alive)?;
+        copy.merge(alive, now)?;
         Ok(copy)
     }
 

@@ -1868,6 +1868,13 @@ impl ConnectMachine {
             return self.not_opened(cx, None, ErrorKind::CouldntConnect, none);
         }
         let opened = cx.open_socket(&mut remote, kind);
+        // The system's own `socket()` that failed keeps its number, the
+        // application's opener's does not (`socket_open`).
+        if let Err(error) = &opened.socket
+            && !opened.by_application
+        {
+            cx.socket_failed(error);
+        }
         let socket = match opened.socket {
             Ok(socket) => socket,
             Err(error) if !opened.by_application && error.kind() == io::ErrorKind::OutOfMemory => {

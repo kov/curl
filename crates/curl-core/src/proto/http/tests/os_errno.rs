@@ -1,5 +1,5 @@
 //! The operating system's error number a transfer keeps (`os_errno`):
-//! that of the last call on a socket that failed, a connect, a send or a
+//! that of the last call on a socket that failed, its opening, a connect, a send or a
 //! receive (`cf-socket.c`), whether or not the transfer failed with it;
 //! none again once the handle's next transfer starts (`easy_perform`,
 //! `curl_multi_add_handle`).
@@ -23,6 +23,34 @@ const EPIPE: i32 = 10058;
 
 fn errno(ran: &Ran) -> Option<i32> {
     ran.easy.report().os_errno().map(|e| e.get())
+}
+
+/// A socket the system could not open keeps its number (`socket_open`).
+#[test]
+fn a_socket_not_opened_keeps_its_number() {
+    // `EMFILE`, too many files open, on Linux and macOS; Winsock's
+    // `WSAEMFILE` on Windows.
+    #[cfg(unix)]
+    const EMFILE: i32 = 24;
+    #[cfg(windows)]
+    const EMFILE: i32 = 10024;
+    let clock = ManualClock::new().unwrap();
+    let net = FakeNet::new(clock.clone())
+        .with_peer(
+            SocketAddr::new(IpAddr::from([127, 0, 0, 1]), PORT),
+            Peer::Accepts,
+        )
+        .failing_opens(EMFILE);
+    let env = Env {
+        clock: Box::new(clock),
+        net: Box::new(net),
+        arena: ArenaPolicy::new(16, 0).unwrap(),
+        waker: None,
+    };
+    let mut m = Multi::with_env(env).unwrap();
+    let ran = get(&mut m, "/", Conversation::replies(&[], false), |_| {});
+    assert_eq!(ran.result, Err(ErrorKind::CouldntConnect));
+    assert_eq!(errno(&ran), Some(EMFILE));
 }
 
 /// A refused connect keeps its number.

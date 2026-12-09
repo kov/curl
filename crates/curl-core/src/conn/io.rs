@@ -1667,6 +1667,8 @@ pub struct FakeNet {
     /// Whether its resolver gives no reason for a failure, as the
     /// threaded resolver gives none, rather than c-ares's.
     no_reasons: bool,
+    /// The operating system's error every socket it opens fails with.
+    open_fails: Option<i32>,
     /// Whether its resolver is asked for a name's HTTPS record, which it
     /// never answers, as the threaded resolver is.
     records_asked: bool,
@@ -1836,6 +1838,7 @@ impl FakeNet {
             interfaces: Vec::new(),
             binding: None,
             no_reasons: false,
+            open_fails: None,
             records_asked: false,
             datagrams: 0,
             first: None,
@@ -1973,6 +1976,13 @@ impl FakeNet {
     /// resolver gives none.
     pub fn without_reasons(mut self) -> FakeNet {
         self.no_reasons = true;
+        self
+    }
+
+    /// Every socket it is asked to open fails with the operating
+    /// system's error `errno`, as `socket()` fails.
+    pub fn failing_opens(mut self, errno: i32) -> FakeNet {
+        self.open_fails = Some(errno);
         self
     }
 
@@ -2164,6 +2174,9 @@ impl Net for FakeNet {
     /// A socket for datagrams is counted, and carries its conversation as
     /// a stream's does, each send and receive a datagram's bytes.
     fn open(&mut self, addr: &Remote, kind: SocketKind) -> io::Result<Box<dyn Socket>> {
+        if let Some(errno) = self.open_fails {
+            return Err(io::Error::from_raw_os_error(errno));
+        }
         if kind == SocketKind::Datagram {
             self.datagrams += 1;
         }

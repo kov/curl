@@ -120,3 +120,19 @@ witness: curl-sys-abi handle_tests::the_os_errno_is_the_last_socket_failure_s
             told: self.told,
             ..self.cleared()
         }
+
+=== a socket the system could not open keeps no number
+file: crates/curl-core/src/conn/connect.rs
+witness: curl-core proto::http::tests::os_errno::a_socket_not_opened_keeps_its_number
+features: test-util
+--- old
+        if let Err(error) = &opened.socket
+            && !opened.by_application
+        {
+            cx.socket_failed(error);
+        }
+--- new
+        if let Err(error) = &opened.socket
+            && !opened.by_application
+        {
+        }

@@ -5,7 +5,7 @@
 use std::io::Write as _;
 use std::num::NonZeroU32;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, Instant};
 
 use curl_alloc::{OutOfMemory, TryArc, TryVec as _, try_box};
 use curl_core::error::{ErrorKind, MultiErrorKind};
@@ -51,6 +51,7 @@ pub(super) fn run_all(line: &CommandLine<'_>, run: &Shared<'_, '_>) -> Ending {
         all_added: 0,
         meter: Meter::new(),
         terminal: false,
+        retry_wait: None,
     };
     let result = p.drive();
     p.end_all(result)
@@ -133,9 +134,9 @@ struct Entry<'a, 'l> {
     per: PerTransfer<'a, 'l>,
     place: Place,
     counted: Counted,
-    /// Not added again before this second since the epoch, for a retry
-    /// (`startat`).
-    start_at: u64,
+    /// Tried again after a wait: when it started and how long it is
+    /// (`retry_start`, `retry_delay_ms`).
+    retry: Option<(Instant, Duration)>,
     /// It failed as it was made, and ends so at the end.
     unfinished: Option<Ended>,
 }
@@ -153,7 +154,7 @@ impl<'a, 'l> Entry<'a, 'l> {
             per,
             place: Place::Here(easy),
             counted,
-            start_at: 0,
+            retry: None,
             unfinished,
         })
         .map_err(|_| ErrorKind::OutOfMemory)
@@ -183,27 +184,18 @@ struct Parallel<'r, 'a, 'l> {
     /// The output of the transfer made last goes to a terminal: no meter
     /// (C's `global->noprogress`, set by each transfer made).
     terminal: bool,
+    /// Until the next retry waiting is due, as the last adding found it
+    /// (`retry_wait_ms`).
+    retry_wait: Option<Duration>,
 }
 
-/// Seconds since the epoch, as C's `time(NULL)`.
-fn unix_now() -> u64 {
-    SystemTime::now()
-        .duration_since(SystemTime::UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs())
-}
-
-/// Whether a transfer to be added again at the second `start_at` waits
-/// still, at the second `now`.
-fn waiting(now: u64, start_at: u64) -> bool {
-    now < start_at
-}
-
-/// The second a transfer tried again after `wait` is added again at, from
-/// the second `now`: the wait is counted in whole seconds, so one shorter
-/// than a second is none (`check_finished`).
-fn start_at(now: u64, wait: Duration) -> u64 {
-    let secs = u64::try_from(wait.as_millis() / 1000).unwrap_or(u64::MAX);
-    now.saturating_add(secs)
+/// What is left at `now` of a wait of `delay` from `started`, in whole
+/// milliseconds rounded up, so that a loop woken then finds it over; none
+/// once it is (`curlx_us_to_ceil_ms`).
+fn wait_left(started: Instant, delay: Duration, now: Instant) -> Option<Duration> {
+    let left = delay.saturating_sub(now.saturating_duration_since(started));
+    let ms = u64::try_from(left.as_micros().div_ceil(1000)).unwrap_or(u64::MAX);
+    (ms > 0).then(|| Duration::from_millis(ms))
 }
 
 /// The failure of a transfer that ended as it was made.
@@ -254,6 +246,7 @@ impl<'a, 'l> Parallel<'_, 'a, 'l> {
     /// attempt, and the one after each made (`add_parallel_transfers`).
     /// Whether more are left to add, and whether any was.
     fn add_more(&mut self) -> Result<(bool, bool), ErrorKind> {
+        self.retry_wait = None;
         if self.all_added >= self.max {
             // Not looked at: there may be.
             return Ok((true, false));
@@ -261,7 +254,7 @@ impl<'a, 'l> Parallel<'_, 'a, 'l> {
         if self.list.is_empty() {
             self.create_next()?;
         }
-        let now = unix_now();
+        let now = Instant::now();
         let (mut sleeping, mut added) = (false, false);
         // Stopped by the cap, transfers may be left (C's `per` not NULL).
         let mut capped = false;
@@ -276,9 +269,14 @@ impl<'a, 'l> Parallel<'_, 'a, 'l> {
             if entry.passed() {
                 continue;
             }
-            if waiting(now, entry.start_at) {
-                sleeping = true;
-                continue;
+            if let Some((started, delay)) = entry.retry {
+                if let Some(left) = wait_left(started, delay, now) {
+                    // Woken no earlier than the first is due.
+                    self.retry_wait = Some(self.retry_wait.map_or(left, |w| w.min(left)));
+                    sleeping = true;
+                    continue;
+                }
+                entry.retry = None;
             }
             let Place::Here(easy) = &mut entry.place else {
                 unreachable!("not added");
@@ -385,7 +383,12 @@ impl Parallel<'_, '_, '_> {
             }
             let ran = self
                 .multi
-                .wait(&mut [], WAIT_MAX, WaitMode::Poll, &mut NoEvents)
+                .wait(
+                    &mut [],
+                    self.retry_wait.map_or(WAIT_MAX, |w| w.min(WAIT_MAX)),
+                    WaitMode::Poll,
+                    &mut NoEvents,
+                )
                 .and_then(|_| self.multi.perform(&mut NoEvents));
             match ran {
                 Ok(running) => still_running = running > 0,
@@ -458,7 +461,7 @@ impl Parallel<'_, '_, '_> {
                 Again::After(wait) => {
                     let kept = entry.per.retrying.kept;
                     self.meter.reset_retry(&entry.counted, kept);
-                    entry.start_at = start_at(unix_now(), wait);
+                    entry.retry = (!wait.is_zero()).then(|| (Instant::now(), wait));
                     entry.place = Place::Here(easy);
                 }
                 Again::No(settled) => {
@@ -1179,14 +1182,24 @@ mod tests {
         assert!(draw(502, true).ends_with('\n'));
     }
 
-    /// A transfer tried again waits whole seconds: one second less than
-    /// it may, as C counts from the second it is in.
+    /// A transfer tried again waits its delay to the microsecond, what is
+    /// left of it rounded up to a whole millisecond, so that a loop woken
+    /// then finds it over.
     #[test]
-    fn retries_wait_whole_seconds() {
-        assert_eq!(start_at(100, Duration::from_millis(999)), 100);
-        assert_eq!(start_at(100, Duration::from_millis(2500)), 102);
-        assert!(waiting(101, 102));
-        assert!(!waiting(102, 102));
-        assert!(!waiting(103, 102));
+    fn retries_wait_their_delay() {
+        let t = Instant::now();
+        let at = |us: u64| t + Duration::from_micros(us);
+        let delay = Duration::from_millis(200);
+        assert_eq!(wait_left(t, delay, t), Some(Duration::from_millis(200)));
+        assert_eq!(
+            wait_left(t, delay, at(100)),
+            Some(Duration::from_millis(200))
+        );
+        assert_eq!(
+            wait_left(t, delay, at(199_001)),
+            Some(Duration::from_millis(1))
+        );
+        assert_eq!(wait_left(t, delay, at(200_000)), None);
+        assert_eq!(wait_left(t, delay, at(5_000_000)), None);
     }
 }

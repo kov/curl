@@ -97,8 +97,9 @@ pub(crate) fn octal(s: &[u8], max: u64) -> Result<u64, ParamError> {
 
 /// The shortest time between transfer starts `--rate` asks for, in
 /// milliseconds, as `set_rate` reads it: transfers per hour, or per `N`
-/// seconds, minutes, hours or days after a `/`, `N` 1 if not given. What
-/// follows the number, or the unit, is ignored. `bad` is told the error
+/// seconds, minutes, hours or days after a `/`, `N` 1 if not given.
+/// Anything else after the count is refused; what follows the unit's
+/// letter is ignored. `bad` is told the error
 /// C reports about the unit.
 pub(crate) fn rate(s: &[u8], bad: &mut dyn FnMut(&[u8])) -> Result<u64, ParamError> {
     const MAX: u64 = i64::MAX.unsigned_abs();
@@ -109,7 +110,9 @@ pub(crate) fn rate(s: &[u8], bad: &mut dyn FnMut(&[u8])) -> Result<u64, ParamErr
     let mut err = None;
     // Per hour unless said otherwise.
     let mut span: u64 = 60 * 60 * 1000;
-    if let Some(rest) = rest.strip_prefix(b"/") {
+    if !rest.is_empty() {
+        // Anything after the count starts with the `/` of a unit.
+        let rest = rest.strip_prefix(b"/").ok_or(ParamError::BadNumeric)?;
         let (units, rest) = leading_number(rest, MAX).unwrap_or((1, rest));
         match rest.first() {
             Some(b's') => span = 1000,
@@ -318,7 +321,6 @@ mod tests {
             ("10/m", 6000),
             ("1/h", 3_600_000),
             ("2", 1_800_000),
-            ("2x", 1_800_000),
             ("1/d", 86_400_000),
             ("1/2days", 172_800_000),
             ("1000/s", 1),
@@ -331,6 +333,9 @@ mod tests {
         assert_eq!(read("1/9223372036854776s").0, Err(NumberTooLarge));
         assert_eq!(read("0/s").0, Err(BadUse));
         assert_eq!(read("x").0, Err(BadNumeric));
+        // Text after the count that is not a unit's `/`.
+        assert_eq!(read("2x"), (Err(BadNumeric), vec![]));
+        assert_eq!(read("2.5/s"), (Err(BadNumeric), vec![]));
         assert_eq!(read("-1").0, Err(BadNumeric));
         assert_eq!(read("99999999999999999999").0, Err(BadNumeric));
         let unknown = vec!["unsupported --rate unit".to_string()];

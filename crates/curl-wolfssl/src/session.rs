@@ -1016,14 +1016,11 @@ impl<W: Wolfssl> Session<W> {
             }
         };
         let asked = self.deferred.map(|d| d.alpn.name().as_bytes());
-        // C goes on whatever the peer chose: a choice it refuses is said,
-        // and the connection is made all the same (`wssl_connect` drops
-        // what `Curl_alpn_set_negotiated` answers).
-        match curl_core::tls::alpn_negotiated(io, asked, &chosen) {
-            Ok(()) if asked.is_none() && !chosen.is_empty() => {
-                self.negotiated = Chosen::named(&chosen);
-            }
-            Ok(()) | Err(_) => {}
+        // A choice refused (another than the one put off for early data,
+        // none where one was, a name with a NUL) fails the handshake.
+        curl_core::tls::alpn_negotiated(io, asked, &chosen)?;
+        if asked.is_none() && !chosen.is_empty() {
+            self.negotiated = Chosen::named(&chosen);
         }
         Ok(())
     }

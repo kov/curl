@@ -395,3 +395,11 @@ witness: curl-wolfssl wolfssl::tests::a_context_is_fresh_for_quic_once_and_befor
         self.used.set(true);
 --- new
     fn ssl(&mut self) -> Result<Ssl, OutOfMemory> {
+
+=== a protocol the peer chose against the one early data went for is taken
+file: crates/curl-wolfssl/src/session.rs
+witness: curl-wolfssl tests::alpn_refused_after_early_data_fails_the_handshake
+--- old
+        curl_core::tls::alpn_negotiated(io, asked, &chosen)?;
+--- new
+        let _ = curl_core::tls::alpn_negotiated(io, asked, &chosen);

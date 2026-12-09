@@ -1530,6 +1530,60 @@ fn early_data_waits_fails_and_is_rejected_as_c_s() {
     }
 }
 
+#[test]
+fn alpn_refused_after_early_data_fails_the_handshake() {
+    // The peer, having taken the early data for h2, answers another
+    // protocol or none: the handshake fails, and stays failed.
+    for (chosen, line) in [
+        (
+            AlpnGot::Chose(b"http/1.1".to_vec()),
+            "fail: SslConnectError: ALPN: asked for 'h2' from previous session, but server selected 'http/1.1'. Refusing to continue.",
+        ),
+        (
+            AlpnGot::NotFound,
+            "fail: SslConnectError: ALPN: asked for 'h2' from previous session, but server did not confirm it. Refusing to continue.",
+        ),
+    ] {
+        let lib = Fake::new(World {
+            alpn: AlpnGot::Chose(b"h2".to_vec()),
+            session_early: 100,
+            ..World::default()
+        });
+        let shared = TlsShared::testing();
+        let mut kept = Kept::new();
+        keep_ticket(lib, &mut kept, &shared, 100);
+        let id = plain();
+        let to = peer(HOST, TlsPeerKind::Name, true);
+        let mut s = session_to(lib, &id, &to, Alpn::H2Http11, &shared, None);
+        let wire = Wire::default();
+        let r = with_io(&mut s, &id, &mut kept, &wire, |s, io| {
+            s.handshake(io).map(|shaken| shaken.as_handshake())
+        });
+        assert_eq!(r, Ok(Handshake::Done));
+        assert!(s.deferred().is_some());
+        lib.w().alpn = chosen;
+        for _ in 0..2 {
+            let r = with_io(&mut s, &id, &mut kept, &wire, |s, io| {
+                s.handshake_early(io, b"early")
+                    .map(|shaken| shaken.as_handshake())
+            });
+            assert_eq!(r, Err(ErrorKind::SslConnectError));
+        }
+        assert!(has(&kept.notes.0, line), "{:#?}", kept.notes.0);
+    }
+    // Not put off: a name with a NUL in it is refused all the same.
+    let world = World {
+        alpn: AlpnGot::Chose(b"h\0".to_vec()),
+        ..World::default()
+    };
+    let (r, notes, _) = shake(world, &plain());
+    assert_eq!(r, Err(ErrorKind::SslConnectError));
+    assert!(has(
+        &notes,
+        "fail: SslConnectError: ALPN: server selected protocol contains NUL. Refusing to continue."
+    ));
+}
+
 /// A connected session of `world`'s library, and its library.
 fn connected(world: World) -> (Session<Fake>, &'static Fake, TryArc<TlsIdentity>) {
     let lib = Fake::new(world);

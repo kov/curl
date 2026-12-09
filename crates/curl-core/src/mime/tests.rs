@@ -521,16 +521,19 @@ fn a_part_of_known_size_ends_without_a_read() {
     assert_eq!(r.size(), Some(p[0].len() as u64));
 }
 
-/// A body of known size that ends short is the read's failure, reported
-/// by its caller with the count; one that ends at its size is whole.
+/// A part of known size whose handler ends short of it fails the read
+/// once what it gave is read, and the failure sticks: the handler is not
+/// asked again (`read_part_content`, upstream cb5c3c124f).
 #[test]
 fn a_short_body_is_detected() {
     let mut r = reader(tree([named("a", callback(Some(5), false))]));
     let mut calls = Script::new([Answer::Data(b"ab".to_vec()), Answer::Eof]);
     let (p, end) = pieces(&mut r, &mut calls, 1024);
-    assert_eq!(end, None, "the reader's caller weighs the size");
-    let got: usize = p.iter().map(Vec::len).sum();
-    assert!((got as u64) < r.size().unwrap());
+    assert_eq!(end, Some(Got::Error));
+    assert!(p.concat().ends_with(b"\r\n\r\nab"), "{p:?}");
+    let mut buf = [0u8; 64];
+    assert_eq!(r.next_for_test(&mut buf, &mut calls), Got::Error);
+    assert_eq!(calls.rooms.len(), 2, "asked until it ended");
 }
 
 /// The encoders, as C's encode: base64 in lines of 76, quoted-printable
@@ -1216,8 +1219,9 @@ fn a_base64_part_s_size_is_c_s() {
 }
 
 /// A file is read until it ends: one larger than a read's room in as many
-/// reads as it takes, and one that ends short of the size it had ends the
-/// part in the same fill, with no read after it.
+/// reads as it takes, and one that ends short of the size it had gives
+/// what it has in one fill and fails the next, with no read after it
+/// (upstream cb5c3c124f).
 #[test]
 fn a_file_is_read_to_its_end() {
     let dir = std::env::temp_dir().join(format!("curl-mime-eof-{}", std::process::id()));
@@ -1247,10 +1251,33 @@ fn a_file_is_read_to_its_end() {
         named("n", bytes(b"v")),
     ]));
     let (p, end) = pieces(&mut r, &mut Script::default(), 1024);
-    assert_eq!(end, None);
+    assert_eq!(end, Some(Got::Error));
     assert_eq!(p.len(), 1, "one fill");
-    assert!(contains(&p[0], b"abc\r\n--"));
-    assert!(p[0].ends_with(&[&b"v\r\n--"[..], LINE, b"--\r\n"].concat()));
+    assert!(p[0].ends_with(b"\r\n\r\nabc"), "{p:?}");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// unit3227: a file that shrank after its part measured it gives what it
+/// still has, then fails the read rather than end the part short, and the
+/// failure sticks (upstream cb5c3c124f).
+#[test]
+fn unit3227_a_shrunk_file_fails_the_read() {
+    let dir = std::env::temp_dir().join(format!("curl-mime-shrunk-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("f.txt");
+    std::fs::write(&path, b"firstunexpected extra data").unwrap();
+    let data = FileData::new(path.as_os_str().as_encoded_bytes()).unwrap();
+    assert_eq!(data.size(), Some(26));
+    std::fs::write(&path, b"short").unwrap();
+    let mut r = reader(tree([named("f", Content::File(data))]));
+    let (p, end) = pieces(&mut r, &mut Script::default(), 1024);
+    assert_eq!(end, Some(Got::Error));
+    assert!(p.concat().ends_with(b"\r\n\r\nshort"), "{p:?}");
+    let mut buf = [0u8; 64];
+    assert_eq!(
+        r.next_for_test(&mut buf, &mut Script::default()),
+        Got::Error
+    );
     std::fs::remove_dir_all(&dir).unwrap();
 }
 

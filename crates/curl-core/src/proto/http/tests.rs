@@ -8529,8 +8529,9 @@ fn a_417_without_expect_stops_the_body() {
     );
 }
 
-/// A tree of known size whose handler ends short of it fails the read,
-/// saying how much came (`cr_mime_read`).
+/// A tree of known size whose handler ends short of it fails the read:
+/// its part ends short of its own size, which is a failure to read it
+/// (`read_part_content`, `cr_mime_read`, upstream cb5c3c124f).
 #[test]
 fn a_tree_ending_short_of_its_size_fails() {
     let ran = run("/p", OK_EMPTY, false, |o| {
@@ -8544,9 +8545,7 @@ fn a_tree_ending_short_of_its_size_fails() {
     assert_eq!(ran.result, Err(ErrorKind::ReadError));
     let text = ran.seen.text();
     assert!(
-        text.iter()
-            .any(|l| l.starts_with("client mime read EOF fail, only ")
-                && l.ends_with(" of needed bytes read\n")),
+        text.iter().any(|l| l == "read error getting mime data\n"),
         "{text:?}"
     );
 }

@@ -385,3 +385,11 @@ features: debug-hooks
         }
         return ffi::CURLE_OUT_OF_MEMORY;
     };
+
+=== a file that shrank since it was measured ends its part short, as if whole
+file: crates/curl-core/src/mime/read.rs
+witness: curl-core mime::tests::unit3227_a_shrunk_file_fails_the_read
+--- old
+        Got::Bytes(0) if src.size.is_some_and(|size| src.offset < size) => Got::Error,
+--- new
+        Got::Bytes(0) if false => Got::Error,

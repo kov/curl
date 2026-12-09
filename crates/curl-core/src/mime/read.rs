@@ -742,6 +742,13 @@ fn read_content(
             }
         }
     };
+    // Nothing read short of a known size, a file that shrank since it was
+    // measured or a handler that gave less than it said, is a failure,
+    // not the part's end.
+    let got = match got {
+        Got::Bytes(0) if src.size.is_some_and(|size| src.offset < size) => Got::Error,
+        got => got,
+    };
     match got {
         Got::Stop => {}
         Got::Pause => src.last = Last::Paused(calls.keep()),

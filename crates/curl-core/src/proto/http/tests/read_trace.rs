@@ -371,16 +371,21 @@ fn mime_read(
 }
 
 /// A read that fails as C's `cr_mime_read` returns early says what the
-/// tree gave and no more: a tree ending short of its size, and a handler
-/// giving more than its room.
+/// tree gave and no more: a handler giving more than its room. A part
+/// ending short of its size is a read error, which `cr_mime_read` says
+/// whole, the result after it (upstream cb5c3c124f).
 #[test]
 fn a_mime_read_that_fails_early_says_only_what_it_got() {
     let (result, lines) = mime_read(Handler::read(Stream::new(b"abc")).unwrap(), Some(10));
     assert_eq!(result, Err(ErrorKind::ReadError));
+    let [.., failed, said] = &lines[..] else {
+        panic!("{lines:?}")
+    };
     assert!(
-        lines.last().unwrap().ends_with("mime_read() -> 0"),
+        failed.ends_with("mime_read() -> 18446744073709551615"),
         "{lines:?}"
     );
+    assert!(said.ends_with(") -> 26, 0, 0"), "{lines:?}");
     let (result, lines) = mime_read(Handler::read(TooMuch).unwrap(), None);
     assert_eq!(result, Err(ErrorKind::ReadError));
     let last = lines.last().unwrap();

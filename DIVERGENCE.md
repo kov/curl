@@ -456,18 +456,6 @@ so: weaknesses kept because C has them.
   after it. Here it goes once, with the application's other headers. Pinned by
   `the_application_s_transport_goes_once` (`crates/curl-core/src/proto/http/tests/rtsp.rs`).
 
-- **A cookie with no domain is not sent to an empty host.** A custom `Host: []` names an empty
-  host for the cookies (`req.cookiehost`, the brackets taken off). C's `cookiehash` puts an empty
-  name in bucket 0, where addresses and cookies with no domain are kept, so `Curl_cookie_getlist`
-  sends the cookies with no domain a cookie file or `CURLOPT_COOKIELIST` gave, as it sends them to
-  an address. Here an empty name hashes as any name does, to bucket 26, and none goes. Measured
-  against the C build with a cookie file holding `Set-Cookie: nodomain=1; path=/` and a
-  `127.0.0.1` cookie, fetching `http://127.0.0.1:<port>/`: with `-H 'Host: []'` C sends `Cookie:
-  nodomain=1` and the rewrite no `Cookie:`; with no `Host:`, `Host: 127.0.0.1`, `Host: [::1]`,
-  `Host: [`, `Host: example.com` and the URL's host `localhost` both send the same. Pinned by
-  `a_cookie_without_a_domain_is_not_sent_to_an_empty_host`
-  (`crates/curl-core/src/proto/http/tests.rs`).
-
 ## Undefined behaviour in C, defined here
 
 - **A blob option's bytes are copied, `CURL_BLOB_NOCOPY` or not.** C keeps the application's

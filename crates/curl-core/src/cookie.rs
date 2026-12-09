@@ -1311,10 +1311,10 @@ fn send_order(a: &Cookie, b: &Cookie) -> Ordering {
 }
 
 /// Which bucket cookies for `domain` go in (`cookiehash`): one for
-/// addresses and for none, else by the last two labels of the name, in
-/// any case.
+/// addresses, for none and for an empty name, else by the last two labels
+/// of the name, in any case.
 fn bucket(domain: Option<&[u8]>) -> usize {
-    let Some(domain) = domain.filter(|d| !is_ip_address(d)) else {
+    let Some(domain) = domain.filter(|d| !d.is_empty() && !is_ip_address(d)) else {
         return 0;
     };
     let top = match domain.iter().rposition(|&b| b == b'.') {

@@ -516,13 +516,13 @@ witness: curl-core proto::http::tests::a_jar_that_cannot_be_saved_is_warned_of
 --- new
                     let _ = parts;
 
-=== an empty host looks where addresses and cookies with no domain are kept, as C does
+=== an empty host is hashed as a name, away from cookies with no domain
 file: crates/curl-core/src/cookie.rs
-witness: curl-core proto::http::tests::a_cookie_without_a_domain_is_not_sent_to_an_empty_host
+witness: curl-core proto::http::tests::a_cookie_without_a_domain_is_sent_to_an_empty_host
 --- old
-    let Some(domain) = domain.filter(|d| !is_ip_address(d)) else {
---- new
     let Some(domain) = domain.filter(|d| !d.is_empty() && !is_ip_address(d)) else {
+--- new
+    let Some(domain) = domain.filter(|d| !is_ip_address(d)) else {
 
 === a cookie with no domain goes to no host
 file: crates/curl-core/src/cookie.rs
@@ -536,6 +536,6 @@ witness: curl-core cookie::tests::a_cookie_without_a_domain_goes_to_every_addres
 file: crates/curl-core/src/cookie.rs
 witness: curl-core cookie::tests::a_cookie_without_a_domain_goes_to_every_address
 --- old
-    let Some(domain) = domain.filter(|d| !is_ip_address(d)) else {
+    let Some(domain) = domain.filter(|d| !d.is_empty() && !is_ip_address(d)) else {
 --- new
-    let Some(domain) = domain.filter(|_| true) else {
+    let Some(domain) = domain.filter(|d| !d.is_empty()) else {

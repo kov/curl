@@ -4323,18 +4323,19 @@ fn a_custom_host_in_brackets_names_the_cookies_host() {
 }
 
 /// A custom `Host: []` names an empty host for the cookies, to which a
-/// cookie with no domain is not sent, as it is to an address in brackets.
-/// C sends it there too: its hash of an empty name is the bucket of
-/// addresses and of cookies with no domain (DIVERGENCE.md).
+/// cookie with no domain is sent, as to an address in brackets and not to
+/// a name: an empty name is looked for where addresses and cookies with
+/// no domain are kept, as C's `cookiehash` puts it (#24048, C's behaviour
+/// kept on purpose).
 #[test]
-fn a_cookie_without_a_domain_is_not_sent_to_an_empty_host() {
+fn a_cookie_without_a_domain_is_sent_to_an_empty_host() {
     let dir = std::env::temp_dir().join(format!("curl-cookie-empty-host-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let file = dir.join("jar");
     std::fs::write(&file, b"Set-Cookie: nodomain=1; path=/\n").unwrap();
     let name = file.as_os_str().as_encoded_bytes().to_vec();
     let mut sent = Vec::new();
-    for host in [&b"Host: []"[..], b"Host: [::1]"] {
+    for host in [&b"Host: []"[..], b"Host: [::1]", b"Host: example.com"] {
         let ran = run("/", OK, false, |o| {
             o.http.headers = UserHeaders::new([host]).unwrap();
             o.http
@@ -4350,7 +4351,7 @@ fn a_cookie_without_a_domain_is_not_sent_to_an_empty_host() {
         sent.push(request.contains("\r\nCookie: nodomain=1\r\n"));
     }
     std::fs::remove_dir_all(&dir).unwrap();
-    assert_eq!(sent, [false, true]);
+    assert_eq!(sent, [true, true, false]);
 }
 
 /// The cookie files are read as a transfer starts and their cookies sent;

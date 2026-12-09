@@ -355,13 +355,9 @@ pub(super) fn ipv6(host: &mut Bytes) -> Result<Option<Bytes>, UrlErrorKind> {
     let addr = pton6(&host[1..1 + len]).ok_or(UrlErrorKind::BadIpv6)?;
     let mut text = Bytes::new();
     ntop6(&mut text, addr)?;
-    // C formats into the space the address had, and keeps it as written
-    // when the normal form is longer.
-    if text.len() <= len {
-        host.truncate(1);
-        push(host, &text)?;
-        push(host, b"]")?;
-    }
+    host.truncate(1);
+    push(host, &text)?;
+    push(host, b"]")?;
     Ok(zone)
 }
 
@@ -423,8 +419,8 @@ mod tests {
         assert_eq!(v6("[1:0:0:2::3:0]").unwrap().0, "[1::2:0:0:3:0]");
         // A single zero word is not shortened.
         assert_eq!(v6("[1:0:2:3:4:5:6:7]").unwrap().0, "[1:0:2:3:4:5:6:7]");
-        // Longer once normalised: kept as written.
-        assert_eq!(v6("[::ffff:a0a:a0a]").unwrap().0, "[::ffff:a0a:a0a]");
+        // Normalised even where the normal form is the longer.
+        assert_eq!(v6("[::ffff:a0a:a0a]").unwrap().0, "[::ffff:10.10.10.10]");
         assert_eq!(v6("[::1%]"), Err(UrlErrorKind::BadIpv6));
         assert_eq!(v6("[1:2:3]"), Err(UrlErrorKind::BadIpv6));
         for bad in [
@@ -465,7 +461,7 @@ mod tests {
         let rows = crate::c_source::table("tests/unit/unit1675.c", "ipv6_test tests[]", |c| {
             panic!("{c}")
         });
-        assert_eq!(rows.len(), 9, "the table was read");
+        assert_eq!(rows.len(), 13, "the table was read");
         let text =
             |v: &crate::c_source::Value| v.bytes().map(|b| String::from_utf8(b.to_vec()).unwrap());
         for row in rows {
@@ -491,8 +487,7 @@ mod tests {
         }
     }
 
-    /// `inet_ntop6` itself, below the URL's rule that keeps an address as
-    /// written when the normal form is no shorter.
+    /// `inet_ntop6` itself.
     #[test]
     fn ntop6_as_c_prints_it() {
         let ntop = |s: &str| {

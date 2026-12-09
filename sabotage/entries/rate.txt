@@ -107,11 +107,42 @@ file: crates/curl-core/src/progress/rate.rs
 witness: curl-core proto::http::tests::timer_trace::a_limit_s_first_step_is_a_whole_one
 features: test-util
 --- old
-        let elapsed_steps = if self.ts == never() {
-            self.spare_us = 0;
+        self.ts = now;
+        if let Some(total) = total {
 --- new
-        let elapsed_steps = if self.ts == never() {
-            self.spare_us = u32::try_from(micros_since(now, Instant::EPOCH) % self.step_us()).unwrap();
+        self.ts = Instant::EPOCH.after(Duration::from_secs(now.since(Instant::EPOCH).as_secs()));
+        if let Some(total) = total {
+
+=== a transfer's limits start as it first looks at them, after connecting
+file: crates/curl-core/src/multi/state/leg.rs
+witness: curl-core proto::http::tests::timer_trace::a_limit_s_first_step_is_timed_from_before_the_connection
+features: test-util
+--- old
+    cx.rate_start(Way::Recv, None);
+    cx.rate_start(Way::Send, None);
+--- new
+    // Started as they are first looked at.
+
+=== a transfer's limits start with a burst's tokens
+file: crates/curl-core/src/progress/rate.rs
+witness: curl-core proto::http::tests::timer_trace::a_limit_s_first_step_holds_its_rate
+features: test-util
+--- old
+        self.tokens = self.rate_per_step;
+        self.ts = now;
+--- new
+        self.tokens = self.burst_per_step();
+        self.ts = now;
+
+=== a redirect starts the send limit's step over
+file: crates/curl-core/src/multi/state/leg.rs
+witness: curl-core proto::http::tests::timer_trace::a_redirect_goes_on_with_the_limit_s_step
+features: test-util
+--- old
+    cx.easy_mut().set_cookies = 0;
+--- new
+    cx.easy_mut().set_cookies = 0;
+    cx.rate_start(Way::Send, None);
 
 === a limit set after none is not taken up
 file: crates/curl-core/src/progress/rate.rs

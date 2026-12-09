@@ -353,19 +353,6 @@ so: weaknesses kept because C has them.
   under it, may be smaller than C's. Pinned by `a_step_reads_a_buffer_of_the_connection_at_most`
   (`crates/curl-core/src/proto/http/tests/h2.rs`).
 
-## Waits C times from before the connection
-
-- **A speed limit's first step is a whole second from the first look at it.** A transfer under
-  `--limit-rate` or `CURLOPT_MAX_RECV_SPEED_LARGE` starts its limit's first step when it first
-  looks at it, as it starts performing, and arms its `TOOFAST` timer for the limit's next tokens
-  a second on. C starts the step in `Curl_pretransfer` (`lib/transfer.c`), before the connection
-  is made, so its first wait is a second less the time connecting and sending the request took.
-  Measured 2026-12-09 through an HTTP proxy that answers `CONNECT` after 500 ms: the first
-  `TOOFAST` timer as the transfer enters PERFORMING is set for 499 ms on the C build and for
-  1000 ms here; with nothing to wait for while connecting, both set it for a second. Once the
-  body starts, both buckets start afresh and agree. Pinned by
-  `a_limit_s_first_step_is_a_whole_one` (`crates/curl-core/src/proto/http/tests/timer_trace.rs`).
-
 ## Lengths C says of a converted body
 
 - **RTSP refuses a text transfer's upload, as it refuses `CURLOPT_CRLF`'s.** Under

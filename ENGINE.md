@@ -4186,7 +4186,10 @@ The speed limits are `RateLimits` in the slot beside the pause (`progress/rate.r
 `Curl_rlimit`): a token bucket per direction, its rate read from the options at each use (so a
 rate set mid-transfer applies, as C's setopt changes the bucket). C's `blocked` is the pause
 itself: a paused direction has no tokens, spends none and waits for none, and its unpause
-starts the bucket over, the time paused earning nothing. The receive bucket starts over at the
+starts the bucket over, the time paused earning nothing. Both buckets start as the transfer
+does, a step's tokens in hand, before its connection is made (`Curl_pretransfer`): its
+redirects and retries go on with that step, and a pushed response, which has no start, fills
+its buckets to their burst at their first use. The receive bucket starts over at the
 body's first write, tuned for its size if known, and takes the body's bytes as counted (before
 content decoding); the send bucket starts over at the body's first read and takes the body's
 bytes as sent, framing included. A read is cut to the receive tokens and stops when they are

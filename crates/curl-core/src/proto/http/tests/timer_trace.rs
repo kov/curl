@@ -251,17 +251,36 @@ fn a_receive_limit_s_waits_are_traced_as_c() {
     );
 }
 
-/// A limit's first step is a whole one from the first look at it, the
-/// clock wherever it is. C starts it in `Curl_pretransfer`, before the
-/// connection is made, so its first wait is shorter by the time
-/// connecting took (DIVERGENCE.md).
-#[test]
-fn a_limit_s_first_step_is_a_whole_one() {
-    let (mut m, _talks, clock) = endless_clocked(1);
+/// Under `set`'s limits, a GET of a peer that accepts `delay` after it is
+/// asked and answers with `replies`, or endlessly without them, traced:
+/// for each time the transfer enters PERFORMING, the time from its first
+/// pass to the start of that pass, and the first `TOOFAST` timer armed
+/// from there on.
+fn first_waits(
+    delay: Duration,
+    replies: Option<&[&[u8]]>,
+    set: impl FnOnce(&mut Options),
+) -> Vec<(Duration, String)> {
+    let clock = ManualClock::new().unwrap();
+    // Not on a whole second: C's first step once ended at the next one.
     clock.advance(Duration::from_millis(5_300));
+    let at = SocketAddr::from(([127, 0, 0, 1], PORT));
+    let talk = match replies {
+        Some(replies) => Conversation::replies(replies, false),
+        None => Conversation::new(UNTIL_CLOSE, false).endless(Duration::from_millis(1)),
+    };
+    let net = FakeNet::new(clock.clone())
+        .with_peer(at, Peer::AcceptsAfter(delay))
+        .with_conversation(at, talk);
+    let env = Env {
+        clock: Box::new(clock.clone()),
+        net: Box::new(net),
+        arena: ArenaPolicy::new(16, 0).unwrap(),
+        waker: None,
+    };
+    let mut m: Multi = Multi::with_env(env).unwrap();
     let seen = Seen::default();
-    let (mut e, drops) = endless_get(|o| {
-        o.flow.make_mut().unwrap().max_recv_speed = NonZeroU64::new(RECV_RATE);
+    let (mut e, _drops) = endless_get(|o| {
         o.output.verbose = true;
         o.callbacks
             .rare
@@ -270,26 +289,141 @@ fn a_limit_s_first_step_is_a_whole_one() {
                 Some(Handler::debug(seen.clone()).unwrap()),
             )
             .unwrap();
+        set(o);
     });
     let c = Components::new().unwrap();
     c.configure(b"timer,multi");
     e.set_components(Some(c));
     m.add(Box::new(e), (), &mut NoEvents).unwrap();
-    until_body(&mut m, &drops);
-    let text: Vec<_> = seen
-        .text()
+    let first = clock.now();
+    let mut entered = Vec::new();
+    m.perform(&mut NoEvents).unwrap();
+    // The peer accepts once the clock has gone `delay` on.
+    clock.advance(delay);
+    for _ in 0..100 {
+        if entered.len() == replies.map_or(1, <[_]>::len) {
+            break;
+        }
+        let at = clock.now();
+        let before = performing(&seen).len();
+        m.perform(&mut NoEvents).unwrap();
+        let after = performing(&seen);
+        entered.extend(after[before..].iter().map(|&i| (at.since(first), i)));
+    }
+    let text = lines(&seen);
+    entered
+        .into_iter()
+        .map(|(since, i)| {
+            let timer = text[i..]
+                .iter()
+                .find(|l| l.starts_with("[TIMER] [TOOFAST] set for "))
+                .unwrap_or_else(|| panic!("{text:?}"));
+            (since, timer.clone())
+        })
+        .collect()
+}
+
+/// The trace's lines, trimmed.
+fn lines(seen: &Seen) -> Vec<String> {
+    seen.text()
         .into_iter()
         .map(|l| l.trim_end().to_owned())
-        .collect();
-    let at = text
+        .collect()
+}
+
+/// Where the trace says the transfer enters PERFORMING from DID.
+fn performing(seen: &Seen) -> Vec<usize> {
+    lines(seen)
         .iter()
-        .position(|l| l == "[MULTI] [DID] -> [PERFORMING]")
-        .unwrap_or_else(|| panic!("{text:?}"));
-    let first = text[at..]
+        .enumerate()
+        .filter(|(_, l)| *l == "[MULTI] [DID] -> [PERFORMING]")
+        .map(|(i, _)| i)
+        .collect()
+}
+
+/// The `TOOFAST` timer for `wait`, as the trace says it.
+fn toofast(wait: Duration) -> String {
+    format!("[TIMER] [TOOFAST] set for {}us", wait.as_micros())
+}
+
+fn recv_limit(o: &mut Options) {
+    o.flow.make_mut().unwrap().max_recv_speed = NonZeroU64::new(RECV_RATE);
+}
+
+/// A limit's first step starts with the transfer, before its connection
+/// is made (`Curl_pretransfer`). With nothing to wait for while
+/// connecting, the first timer as the transfer enters PERFORMING is a
+/// whole step, whatever the clock's fraction of a second.
+#[test]
+fn a_limit_s_first_step_is_a_whole_one() {
+    let entered = first_waits(Duration::ZERO, None, recv_limit);
+    assert_eq!(entered, [(Duration::ZERO, toofast(Duration::from_secs(1)))]);
+}
+
+/// Through a connection that takes 500 ms, the first timer is what is
+/// left of the step started before it: C's is 498997us through a proxy
+/// that answers `CONNECT` after 500 ms, its clock not standing still.
+#[test]
+fn a_limit_s_first_step_is_timed_from_before_the_connection() {
+    let entered = first_waits(Duration::from_millis(500), None, recv_limit);
+    let [(since, timer)] = &entered[..] else {
+        panic!("{entered:?}")
+    };
+    assert!(*since >= Duration::from_millis(500), "{entered:?}");
+    assert_eq!(*timer, toofast(Duration::from_secs(1) - *since));
+}
+
+/// Through a connection that takes longer than a step, the steps it took
+/// are earned whole, and the first timer is what is left of the one it
+/// ends in.
+#[test]
+fn a_connection_longer_than_a_step_ends_in_one() {
+    let entered = first_waits(Duration::from_millis(1_500), None, recv_limit);
+    let [(since, timer)] = &entered[..] else {
+        panic!("{entered:?}")
+    };
+    assert!(*since >= Duration::from_millis(1_500), "{entered:?}");
+    let into_step = since.as_micros() % 1_000_000;
+    let left = Duration::from_micros(u64::try_from(1_000_000 - into_step).unwrap());
+    assert_eq!(*timer, toofast(left));
+}
+
+/// The step the transfer starts holds a rate's tokens, not a burst's: under
+/// a limit below the least burst, the response's head is read a rate's
+/// worth at most, as C's `recv(len=1000)` under `--limit-rate 1000`.
+#[test]
+fn a_limit_s_first_step_holds_its_rate() {
+    let (mut m, talk, _) = server(&[b"HTTP/1.1 200 OK\r\nContent-Length: 1\r\n\r\nx"], false);
+    let ran = get_with(&mut m, tracing(b"tcp"), "/", talk, |o| {
+        o.flow.make_mut().unwrap().max_recv_speed = NonZeroU64::new(1000);
+    });
+    assert_eq!(ran.result, Ok(()));
+    let text = lines(&ran.seen);
+    let first = text
         .iter()
-        .find(|l| l.starts_with("[TIMER] [TOOFAST] set for "))
+        .find(|l| l.starts_with("[TCP] recv(len=") && !l.ends_with("-> 81, 0"))
         .unwrap_or_else(|| panic!("{text:?}"));
-    assert_eq!(first, "[TIMER] [TOOFAST] set for 1000000us");
+    assert!(first.starts_with("[TCP] recv(len=1000) "), "{text:?}");
+}
+
+/// A redirect goes on with the step the transfer started: the send limit
+/// of a GET, which no body starts over, still counts from before the
+/// first connection as the second request goes (C starts it in
+/// `Curl_pretransfer` alone).
+#[test]
+fn a_redirect_goes_on_with_the_limit_s_step() {
+    let send = |o: &mut Options| {
+        o.flow.make_mut().unwrap().max_send_speed = NonZeroU64::new(RECV_RATE);
+        o.http.follow = Follow::All;
+    };
+    let moved: &[u8] = b"HTTP/1.1 302 Found\r\nLocation: /b\r\nContent-Length: 0\r\n\r\n";
+    let done: &[u8] = b"HTTP/1.1 200 OK\r\nContent-Length: 1\r\n\r\nx";
+    let entered = first_waits(Duration::from_millis(300), Some(&[moved, done]), send);
+    let [(first, _), (second, timer)] = &entered[..] else {
+        panic!("{entered:?}")
+    };
+    assert!(*first >= Duration::from_millis(300), "{entered:?}");
+    assert_eq!(*timer, toofast(Duration::from_secs(1) - *second));
 }
 
 /// A transfer that completes with a timer still armed, its time limit's or

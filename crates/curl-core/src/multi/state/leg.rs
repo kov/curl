@@ -66,6 +66,13 @@ pub(super) fn pretransfer<H: Host>(
         run.wildcard = Some(made.map_err(|_| ErrorKind::OutOfMemory)?);
     }
     crate::proto::http::hsts::load(cx)?;
+    // Both speed limits start afresh, a step's tokens in hand, before the
+    // connection is made: a limit's first wait is shortened by the time
+    // connecting takes. Its redirects and retries go on with the step,
+    // and the next transfer on the handle starts over
+    // (`Curl_pretransfer`).
+    cx.rate_start(Way::Recv, None);
+    cx.rate_start(Way::Send, None);
     // A new transfer lets go of the readers a last one may have kept to
     // rewind (`Curl_pretransfer`'s `Curl_client_reset`).
     crate::upload::trace_reset(cx, false);

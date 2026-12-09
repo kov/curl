@@ -38,9 +38,11 @@ pub(crate) struct Bucket {
     rate_per_step: i64,
     /// Tokens left, negative when more was taken than there was.
     tokens: i64,
-    /// The last update; `never()` before the first, which fills the bucket
-    /// and starts a whole step. C starts its step in `Curl_pretransfer`,
-    /// before the connection is made (DIVERGENCE.md).
+    /// The last update or start; `never()` before either, when the first
+    /// update fills the bucket to its burst and starts a whole step, as
+    /// C's zeroed time does. A transfer starts both buckets as it starts
+    /// (`Curl_pretransfer`), so only one it never started, as a pushed
+    /// response's, comes to that.
     ts: Instant,
     /// A step's length: a second, or as tuned, under 2 s.
     step_us: u32,
@@ -321,8 +323,9 @@ impl RateLimits {
     }
 
     /// Start `way` afresh at `now`, tuned for `total` bytes if known:
-    /// the body's first bytes for receiving, the first read of the
-    /// upload for sending, and either way an unpause.
+    /// either way as the transfer starts and at an unpause, the body's
+    /// first bytes for receiving, the first read of the upload for
+    /// sending.
     pub(crate) fn start(&mut self, way: Way, flow: &Flow, now: Instant, total: Option<u64>) {
         self.bucket(way, flow).start(now, total);
     }

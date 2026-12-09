@@ -94,8 +94,9 @@ impl HelpSearch {
     }
 }
 
-/// What to look for in the manual for `topic`: `--name`, `--no-name` for
-/// a boolean, or `-x`; `None` for no option.
+/// What to look for in the manual for `topic`: `-x`, the whole heading
+/// line of a boolean (`--name`, or `--no-name` for one documented so),
+/// or `--name`; `None` for no option.
 pub(crate) fn help_search(topic: &[u8]) -> Option<HelpSearch> {
     let spec = match topic {
         [b'-', b'-', name @ ..] => match name.strip_prefix(b"no-") {
@@ -106,10 +107,12 @@ pub(crate) fn help_search(topic: &[u8]) -> Option<HelpSearch> {
         _ => None,
     }?;
     let letter = spec.short.map(|l| [l]);
+    let long = spec.long.as_bytes();
     let parts: [&[u8]; 3] = match &letter {
         Some(letter) => [b"\n    -", letter, b", --"],
-        None if spec.short_negates => [b"\n    --no-", spec.long.as_bytes(), b""],
-        None => [b"\n    ", topic, b""],
+        None if spec.kind == ArgKind::Bool && spec.short_negates => [b"\n    --no-", long, b"\n"],
+        None if spec.kind == ArgKind::Bool => [b"\n    --", long, b"\n"],
+        None => [b"\n    --", long, b""],
     };
     let mut start = [0u8; 40];
     let mut len = 0;
@@ -169,13 +172,26 @@ mod tests {
         let start = |t: &str| help_search(t.as_bytes()).map(|h| h.start().to_vec());
         assert_eq!(start("--verbose"), Some(b"\n    -v, --".to_vec()));
         assert_eq!(start("-v"), Some(b"\n    -v, --".to_vec()));
-        assert_eq!(start("--no-clobber"), Some(b"\n    --no-clobber".to_vec()));
-        assert_eq!(start("--clobber"), Some(b"\n    --no-clobber".to_vec()));
-        assert_eq!(start("--compressed"), Some(b"\n    --compressed".to_vec()));
+        // A boolean's whole heading line, as the manual spells it.
+        assert_eq!(
+            start("--no-clobber"),
+            Some(b"\n    --no-clobber\n".to_vec())
+        );
+        assert_eq!(start("--clobber"), Some(b"\n    --no-clobber\n".to_vec()));
+        assert_eq!(
+            start("--compressed"),
+            Some(b"\n    --compressed\n".to_vec())
+        );
         assert_eq!(
             start("--no-compressed"),
-            Some(b"\n    --no-compressed".to_vec())
+            Some(b"\n    --compressed\n".to_vec())
         );
+        assert_eq!(
+            start("--no-fail-early"),
+            Some(b"\n    --fail-early\n".to_vec())
+        );
+        assert_eq!(start("--npn"), Some(b"\n    --no-npn\n".to_vec()));
+        assert_eq!(start("--url"), Some(b"\n    --url".to_vec()));
         assert_eq!(start("--no-url"), None, "not a boolean");
         assert_eq!(start("--badone"), None);
         assert_eq!(start("-vv"), None);

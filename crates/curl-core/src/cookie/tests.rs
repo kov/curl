@@ -293,7 +293,7 @@ fn caps_expiry_at_400_days() {
         b"/",
         b"c=d; expires=Fri, 13-Feb-2525 11:56:27 GMT",
     );
-    // `Max-Age` goes before `Expires`; one that cannot be read expires it.
+    // `Max-Age` goes before `Expires`; a negative one expires it.
     set(
         &mut jar,
         b"example.com",
@@ -306,6 +306,74 @@ fn caps_expiry_at_400_days() {
         .map(|(n, v, e)| format!("example.com\tFALSE\t/\tFALSE\t{e}\t{n}\t{v}"))
         .collect();
     assert_eq!(lines(&jar), want);
+}
+
+/// `Max-Age` and `Expires` as `parse_maxage` and `parse_expires` read
+/// them: the last date that can be read wins unless a `Max-Age` counted;
+/// a `Max-Age` with bytes after its number, or too large to read, does
+/// not count, but leaves the expiry time where C's reading of it left it:
+/// the number read (here long past, so the cookie is not kept), or the
+/// largest time, past the 400-day cap. Measured on the C build.
+#[test]
+fn reads_max_age_and_expires_as_c() {
+    let mut jar = running();
+    let date = |y: &str| format!("expires=Fri, 13-Feb-{y} 11:56:27 GMT");
+    // 2037 is past the 400-day cap from `NOW`.
+    let soon = (NOW + MAX_AGE + 30) / 60 * 60;
+    for (name, attrs) in [
+        (
+            "last",
+            format!("{}; {}; expires=bad", date("1999"), date("2037")),
+        ),
+        ("quoted", "max-age=\"60\"".to_owned()),
+        ("minus0", "max-age=-0".to_owned()),
+        ("junk", format!("{}; max-age=60x", date("2037"))),
+        ("none", format!("{}; max-age=x", date("2037"))),
+        ("huge", "max-age=99999999999999999999".to_owned()),
+        ("after", format!("max-age=x; {}", date("2037"))),
+    ] {
+        let line = format!("{name}=v; {attrs}");
+        set(&mut jar, b"example.com", b"/", line.as_bytes());
+    }
+    let mut got = lines(&jar);
+    got.sort();
+    let mut want: Vec<_> = [
+        ("after", soon),
+        ("huge", i64::MAX),
+        ("last", soon),
+        ("none", 0),
+        ("quoted", NOW + 60),
+    ]
+    .iter()
+    .map(|(n, e)| format!("example.com\tFALSE\t/\tFALSE\t{e}\t{n}\tv"))
+    .collect();
+    want.sort();
+    assert_eq!(got, want);
+}
+
+/// A `Path` not starting with `/` (inside quotes or not) is ignored, and
+/// the default path is used.
+#[test]
+fn ignores_a_path_without_a_slash() {
+    let mut jar = running();
+    set(
+        &mut jar,
+        b"example.com",
+        b"/we/want/x",
+        b"a=1; path=slashless",
+    );
+    set(&mut jar, b"example.com", b"/", b"b=2; path=\"slashless\"");
+    set(&mut jar, b"example.com", b"/", b"c=3; path=/p; path=q");
+    let mut got = lines(&jar);
+    got.sort();
+    assert_eq!(
+        got,
+        [
+            "example.com\tFALSE\t/\tFALSE\t0\tb\t2",
+            "example.com\tFALSE\t/p\tFALSE\t0\tc\t3",
+            "example.com\tFALSE\t/we/want\tFALSE\t0\ta\t1",
+        ]
+    );
 }
 
 #[test]
@@ -1174,8 +1242,11 @@ fn only_a_suffix_s_own_cookie_is_for_it_alone() {
 fn expiry_is_capped_without_overflowing() {
     const MAX: i64 = i64::MAX;
     let rounded = |now: i64| (now + MAX_AGE + 30) / 60 * 60;
-    let far = "max-age=99999999999999999999";
+    let far = "max-age=9223372036854775807";
     for (value, now, want) in [
+        // Too large to read: ignored, but the expiry left at the largest
+        // time, and not capped, as C leaves it.
+        ("max-age=99999999999999999999", NOW, MAX),
         // Exactly 400 days is not rounded.
         ("max-age=34560000", NOW, NOW + MAX_AGE),
         // Past the largest time from now: capped.

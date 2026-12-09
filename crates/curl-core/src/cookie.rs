@@ -954,6 +954,7 @@ fn header_cookie<'a>(
     let mut name_value: Option<(&[u8], &[u8])> = None;
     let mut path: &[u8] = b"";
     let mut domain: &[u8] = b"";
+    let mut used_max_age = false;
     let mut rest = value;
     loop {
         let end = rest
@@ -1001,7 +1002,15 @@ fn header_cookie<'a>(
             co.http_only = true;
         } else if sep {
             if name.eq_ignore_ascii_case(b"path") {
-                path = val;
+                // A path that does not start with `/`, inside quotes or
+                // not, is ignored: the default path is used.
+                let unquoted = match val {
+                    [b'"', rest @ ..] if !rest.is_empty() => rest,
+                    _ => val,
+                };
+                if unquoted.first() == Some(&b'/') {
+                    path = val;
+                }
             } else if name.eq_ignore_ascii_case(b"domain") {
                 if !val.is_empty() {
                     match domain_attribute(val, &mut host, suffixes.is_some()) {
@@ -1017,18 +1026,25 @@ fn header_cookie<'a>(
                     }
                 }
             } else if name.eq_ignore_ascii_case(b"max-age") && !val.is_empty() {
-                co.expires = capped(max_age(val, now), now);
+                match max_age(val, now) {
+                    MaxAge::Used(expires) => {
+                        co.expires = capped(expires, now);
+                        used_max_age = true;
+                    }
+                    MaxAge::Ignored(left) => co.expires = left,
+                }
             } else if name.eq_ignore_ascii_case(b"expires")
                 && !val.is_empty()
-                && co.expires == 0
+                && !used_max_age
                 && val.len() < MAX_DATE_LEN
             {
-                // A date that cannot be read leaves a session cookie.
-                co.expires = match crate::date::parse(val) {
-                    Ok(0) => 1,
-                    Ok(date) => date,
-                    Err(_) => 0,
-                };
+                // Max-Age wins; otherwise the last date that can be read.
+                // One that cannot is ignored.
+                match crate::date::parse(val) {
+                    Ok(0) => co.expires = 1,
+                    Ok(date) => co.expires = date,
+                    Err(_) => {}
+                }
                 co.expires = capped(co.expires, now);
             }
         }
@@ -1149,17 +1165,50 @@ fn on_public_suffix(
     (!acceptable).then_some(problem)
 }
 
-/// `Max-Age`, as the time it gives (`parse_maxage`): a number that
-/// cannot be read expires the cookie at once.
-fn max_age(val: &[u8], now: i64) -> i64 {
-    let val = val.strip_prefix(b"\"").unwrap_or(val);
-    match number(val) {
-        Number::Overflow => i64::MAX,
-        Number::None => 1,
-        Number::Ok(0) => 1,
-        // Past the latest time, the latest.
-        Number::Ok(n) => n.saturating_add(now),
+/// What a `Max-Age` attribute does (`parse_maxage`).
+enum MaxAge {
+    /// It counts, and sets the cookie's expiry time: a later `Expires` is
+    /// ignored.
+    Used(i64),
+    /// It is ignored, but leaves the expiry time as C's reading of it
+    /// does: 0 for no number, the number before trailing bytes, the
+    /// largest value for one too large.
+    Ignored(i64),
+}
+
+/// `Max-Age`, optionally quoted and optionally negative: zero or a
+/// negative number expires the cookie at once; anything after the
+/// number, or a number too large to read, is ignored.
+fn max_age(val: &[u8], now: i64) -> MaxAge {
+    let (quoted, unquoted) = match val.strip_prefix(b"\"") {
+        Some(rest) => (true, rest),
+        None => (false, val),
+    };
+    let (negative, digits) = match unquoted.strip_prefix(b"-") {
+        Some(rest) => (true, rest),
+        None => (false, unquoted),
+    };
+    let n = match number(digits) {
+        Number::None => return MaxAge::Ignored(0),
+        // C reads no further than where the number started, so the
+        // attribute never ends there.
+        Number::Overflow => return MaxAge::Ignored(i64::MAX),
+        Number::Ok(n) => n,
+    };
+    let len = digits.iter().take_while(|b| b.is_ascii_digit()).count();
+    let mut after = &digits[len..];
+    if quoted {
+        after = after.strip_prefix(b"\"").unwrap_or(after);
     }
+    if !after.is_empty() {
+        return MaxAge::Ignored(n);
+    }
+    MaxAge::Used(if negative || n == 0 {
+        1
+    } else {
+        // Past the latest time, the latest.
+        n.saturating_add(now)
+    })
 }
 
 /// No cookie lasts beyond 400 days, rounded to a minute for tests'

@@ -988,6 +988,20 @@ so: weaknesses kept because C has them.
   (measured with wolfSSL 5.9.4). Upstream: #23475, open. Pinned by
   `the_name_is_checked_whether_or_not_the_chain_is` (`crates/curl-wolfssl/src/tests.rs`).
 
+## Peers C takes a datagram from
+
+- **TFTP takes its first answer only from the host it asked.** The first datagram is accepted
+  from the address the request went to, on any port, and the transfer then keeps to that
+  address and port. A datagram from anyone else, before or after, is answered with ERROR 5
+  ("Unknown transfer ID", RFC 1350) and ignored, and the transfer carries on. C pins whichever
+  address answers first (`tftp_receive_packet`), so any host that answers before the server
+  becomes the peer; once pinned, a datagram from another address fails the transfer with
+  `CURLE_RECV_ERROR`, so a stray packet ends it. A sender that forges the server's own
+  address is still taken: UDP without a handshake cannot tell it apart. Upstream: #23583,
+  closed without a change. Pinned by `a_first_answer_from_another_host_is_refused` and
+  `a_datagram_from_another_port_is_refused_and_ignored`
+  (`crates/curl-core/src/proto/tftp/tests.rs`).
+
 ## Connections C keeps mid-exchange
 
 - **A connection whose protocol is mid-exchange is closed, not kept.** As a request ends, its

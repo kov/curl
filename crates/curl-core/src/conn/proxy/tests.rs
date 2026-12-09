@@ -36,7 +36,7 @@ fn unit1614_ranges_hold_addresses() {
         assert_eq!(got, want, "{row:?}");
     }
     let list6 = unit1614_rows("list6[] =");
-    assert_eq!(list6.len(), 139);
+    assert_eq!(list6.len(), 140);
     for row in &list6 {
         let (ip, net, want) = (row[0].str(), row[1].str(), truth(&row[3]));
         let got = Prefix::read(bits(&row[2]), 128).is_some_and(|p| cidr6(ip, net, p));

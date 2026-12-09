@@ -191,7 +191,8 @@ impl Stdin {
     /// Wait up to `timeout` for something to read (`waitfd`).
     #[cfg(unix)]
     fn wait(&self, timeout: Duration) {
-        wait_readable(&self.0.file.lock().expect("no panic holds it"), timeout);
+        // What came of it is the next read's to find, as in C.
+        let _waited = wait_readable(&self.0.file.lock().expect("no panic holds it"), timeout);
     }
 
     /// Sleep for `timeout` (`curlx_wait_ms`): Windows cannot wait for a
@@ -212,44 +213,78 @@ impl Stdin {
     }
 }
 
-/// Wait up to `timeout` for `file` to have something to read (`waitfd`).
+/// Wait up to `timeout` for `file` to have something to read (`waitfd`):
+/// how many of it are ready, 0 if none was in time.
 #[cfg(unix)]
-fn wait_readable(file: &File, timeout: Duration) {
+fn wait_readable(file: &File, timeout: Duration) -> std::io::Result<u32> {
     let mut fds = [PollFd::new(file.as_fd(), Events::IN)];
-    // What came of it is the next read's to find, as in C.
-    let _ = poll(&mut fds, timeout);
+    poll(&mut fds, timeout)
 }
 
 /// `--max-time` as the tool's reads of what it uploads see it, counted
 /// from the attempt's start (`tool_read_cb`'s `per->start`).
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub(super) struct ReadLimit {
     start: Instant,
     timeout: Duration,
+    /// Set when a read found the time spent: the attempt then fails as
+    /// out of time, whatever the transfer says (`per->readtimedout`).
+    timed_out: TryArc<AtomicBool>,
+}
+
+/// What a wait before a read came to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Waited {
+    /// Read now: something is there, or a file that blocks is read as
+    /// it is.
+    Ready,
+    /// The time allowed is spent, and that is told.
+    TimedOut,
+    /// The wait itself failed.
+    Failed,
 }
 
 impl ReadLimit {
-    /// `timeout` from now, if there is one.
-    pub(super) fn starting_now(timeout: Option<Duration>) -> Option<ReadLimit> {
+    /// `timeout` from now, if there is one, telling `timed_out` when it is
+    /// spent.
+    pub(super) fn starting_now(
+        timeout: Option<Duration>,
+        timed_out: &TryArc<AtomicBool>,
+    ) -> Option<ReadLimit> {
         timeout.map(|timeout| ReadLimit {
             start: Instant::now(),
             timeout,
+            timed_out: timed_out.clone(),
         })
     }
 
-    /// Before a read of `file`: past the time allowed, there is nothing
-    /// more to send (false); before it, wait for the rest of it for
-    /// something to read, except on Windows, which cannot wait for a file.
-    /// A file that blocks is then read as it is.
-    pub(super) fn wait(self, file: &Lock<File>) -> bool {
-        let Some(left) = self.timeout.checked_sub(self.start.elapsed()) else {
-            return false;
-        };
-        #[cfg(unix)]
-        wait_readable(&file.lock().expect("no panic holds it"), left);
-        #[cfg(windows)]
-        let _ = (file, left);
-        true
+    /// Before a read of `file`: wait for something to read for what is
+    /// left of the time, looking at the time again after each wait that
+    /// ends with nothing; Windows cannot wait for a file, and reads it as
+    /// it is.
+    pub(super) fn wait(&self, file: &Lock<File>) -> Waited {
+        loop {
+            let Some(left) = self
+                .timeout
+                .checked_sub(self.start.elapsed())
+                .filter(|left| !left.is_zero())
+            else {
+                self.timed_out.store(true, Ordering::Relaxed);
+                return Waited::TimedOut;
+            };
+            #[cfg(unix)]
+            match wait_readable(&file.lock().expect("no panic holds it"), left) {
+                Ok(0) => {}
+                Ok(_) => return Waited::Ready,
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+                Err(_) => return Waited::Failed,
+            }
+            #[cfg(windows)]
+            {
+                let _ = (file, left);
+                return Waited::Ready;
+            }
+        }
     }
 }
 
@@ -262,10 +297,10 @@ struct Reader {
 
 impl ReadHandler for Reader {
     fn read(&self, _: &mut TransferCx<'_>, buf: &mut [u8]) -> Read {
-        if let Some(limit) = self.limit
-            && !limit.wait(&self.stdin.0.file)
+        if let Some(limit) = &self.limit
+            && limit.wait(&self.stdin.0.file) != Waited::Ready
         {
-            return Read::Eof;
+            return Read::Abort;
         }
         let state = &self.stdin.0;
         let read = loop {

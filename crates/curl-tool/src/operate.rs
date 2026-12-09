@@ -14,6 +14,7 @@ use std::io::IsTerminal as _;
 use std::io::{Read as _, Seek as _, SeekFrom, Write as _};
 use std::num::{NonZeroU16, NonZeroU64, NonZeroUsize};
 use std::ops::{Deref, DerefMut};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use curl_alloc::{OutOfMemory, TryArc, TryVec as _, try_box, try_format};
@@ -824,6 +825,8 @@ struct PerTransfer<'a, 'l> {
     /// Its output goes to a terminal: no meter is drawn for it.
     terminal: bool,
     retrying: Retrying,
+    /// An attempt's read of its upload found `--max-time` spent.
+    read_timed_out: TryArc<AtomicBool>,
 }
 
 /// What came of making a transfer.
@@ -855,8 +858,9 @@ fn unfinished<'a, 'l>(
     given: Given<'_>,
     ended: Ended,
 ) -> Made<'a, 'l> {
-    match copy(given.text) {
-        Ok(url) => Made::Unfinished(
+    let made = copy(given.text).and_then(|url| Ok((url, TryArc::try_new(AtomicBool::new(false))?)));
+    match made {
+        Ok((url, read_timed_out)) => Made::Unfinished(
             PerTransfer {
                 op,
                 url,
@@ -869,6 +873,7 @@ fn unfinished<'a, 'l>(
                 skip: false,
                 terminal: false,
                 retrying: Retrying::new(op, None),
+                read_timed_out,
             },
             easy,
             ended,
@@ -878,6 +883,22 @@ fn unfinished<'a, 'l>(
 }
 
 impl PerTransfer<'_, '_> {
+    /// An attempt whose read of its upload found `--max-time` spent fails
+    /// as out of time, told by the kind's own text, whatever the transfer
+    /// said (`post_per_transfer`'s `readtimedout`); any other is as it
+    /// ended, told as `told`.
+    fn read_timeout<'w>(
+        &self,
+        result: Result<(), ErrorKind>,
+        told: Told<'w>,
+    ) -> (Result<(), ErrorKind>, Told<'w>) {
+        if self.read_timed_out.swap(false, Ordering::Relaxed) {
+            (Err(ErrorKind::OperationTimedout), Told::Kind)
+        } else {
+            (result, told)
+        }
+    }
+
     /// What is done once it is over, whatever its result
     /// (`post_per_transfer`); the result as it ends up.
     fn end(&self, run: &Shared<'_, '_>, easy: &Easy, ended: Ended) -> Result<(), ErrorKind> {
@@ -901,7 +922,7 @@ impl PerTransfer<'_, '_> {
         let timeout = Some(self.op.timeout_ms)
             .filter(|&ms| ms > 0)
             .map(Duration::from_millis);
-        let limit = nonblocking::ReadLimit::starting_now(timeout);
+        let limit = nonblocking::ReadLimit::starting_now(timeout, &self.read_timed_out);
         let Some(file) = self.upload.as_deref() else {
             // Without one, the read callback reads standard input, as
             // TELNET sends it (`per->infd`).
@@ -991,7 +1012,8 @@ impl PerTransfer<'_, '_> {
                 #[cfg(not(feature = "debug-hooks"))]
                 let result = easy.perform();
                 let result = result.map_err(|e| e.kind());
-                let result = settle(self.op, run, &self.url, &easy, &self.out, result, Told::Not);
+                let (result, told) = self.read_timeout(result, Told::Not);
+                let result = settle(self.op, run, &self.url, &easy, &self.out, result, told);
                 let attempt = Attempt {
                     result,
                     upload: self.upload.is_some(),
@@ -1380,6 +1402,9 @@ fn create<'a, 'l>(run: &Shared<'_, '_>, item: Item<'a, '_, 'l>) -> Made<'a, 'l> 
         Ok(upload) => upload,
         Err(OutOfMemory) => return failed(easy, ErrorKind::OutOfMemory),
     };
+    let Ok(read_timed_out) = TryArc::try_new(AtomicBool::new(false)) else {
+        return failed(easy, ErrorKind::OutOfMemory);
+    };
     let per = PerTransfer {
         op,
         url,
@@ -1392,6 +1417,7 @@ fn create<'a, 'l>(run: &Shared<'_, '_>, item: Item<'a, '_, 'l>) -> Made<'a, 'l> 
         skip,
         terminal,
         retrying: Retrying::new(op, resume_from),
+        read_timed_out,
     };
     Made::Ready(per, easy)
 }
@@ -3788,6 +3814,9 @@ enum Told<'w> {
     /// As this, in place of the transfer's (C's tool writing the error
     /// buffer).
     As(&'w [u8]),
+    /// By the kind's own text, the transfer's reason cleared (C's tool
+    /// emptying the error buffer).
+    Kind,
 }
 
 /// What follows a failed verification's error line (`CURL_CA_CERT_ERRORMSG`).
@@ -3818,6 +3847,7 @@ fn settle(
     {
         let why = match told {
             Told::As(why) => Some(why),
+            Told::Kind => None,
             Told::Not | Told::Already => easy.report().failure(),
         };
         match why {
@@ -4332,10 +4362,10 @@ impl ReadHandler for UploadFile {
         if self.size == Some(0) {
             return Read::Eof;
         }
-        if let Some(limit) = self.limit
-            && !limit.wait(&self.file)
+        if let Some(limit) = &self.limit
+            && limit.wait(&self.file) != nonblocking::Waited::Ready
         {
-            return Read::Eof;
+            return Read::Abort;
         }
         // C takes a failed read for the end of the file; here it fails
         // the transfer rather than send part of the file as all of it

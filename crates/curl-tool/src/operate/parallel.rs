@@ -442,6 +442,7 @@ impl Parallel<'_, '_, '_> {
                 _ => Told::Not,
             };
             let per = &mut entry.per;
+            let (ended, told) = per.read_timeout(ended, told);
             let settled = settle(per.op, run, &per.url, &easy, &per.out, ended, told);
             let attempt = Attempt {
                 result: settled,

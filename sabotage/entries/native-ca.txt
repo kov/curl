@@ -70,10 +70,29 @@ features: native-ca
             system: if cfg!(any(
                 any(),
 
-=== Windows' store keeps a blocked eMudhra root
+=== Windows' store keeps the Sectigo root eMudhra's are cross-signed by
 file: crates/curl-openssl/src/native.rs
 witness: curl-openssl native::tests::the_blocked_emudhra_names_are_left_out
 --- old
-    common_name.is_some_and(|name| BLOCKED.contains(&name))
+        name == BLOCKED_NAME || BLOCKED_PREFIXES.iter().any(|p| name.starts_with(p))
 --- new
-    common_name.is_some_and(|name| BLOCKED[1..].contains(&name))
+        BLOCKED_PREFIXES.iter().any(|p| name.starts_with(p))
+
+=== Windows' store keeps an eMudhra intermediate
+file: crates/curl-openssl/src/native.rs
+witness: curl-openssl native::tests::the_blocked_emudhra_names_are_left_out
+--- old
+        name == BLOCKED_NAME || BLOCKED_PREFIXES.iter().any(|p| name.starts_with(p))
+--- new
+        name == BLOCKED_NAME || BLOCKED_PREFIXES[..1].iter().any(|p| name.starts_with(p))
+
+=== Windows' store leaves out a name that only contains an eMudhra prefix
+file: crates/curl-openssl/src/native.rs
+witness: curl-openssl native::tests::the_blocked_emudhra_names_are_left_out
+--- old
+        name == BLOCKED_NAME || BLOCKED_PREFIXES.iter().any(|p| name.starts_with(p))
+--- new
+        name == BLOCKED_NAME
+            || BLOCKED_PREFIXES
+                .iter()
+                .any(|p| name.windows(p.len()).any(|w| w == *p))

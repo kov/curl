@@ -44,30 +44,24 @@ pub(crate) enum Uses {
     Named { server_auth: bool },
 }
 
-/// The common names of the eMudhra and emSign roots and intermediates
-/// left out whatever the system says of them, as C's blacklist names them
-/// (upstream 25f035ef89): Windows may still trust the roots, and OpenSSL
-/// does not read its list of blocked certificates.
-const BLOCKED: [&[u8]; 12] = [
-    b"emSign Root TLS CA - G3",
-    b"emSign Root CS CA - G3",
-    b"AAA Certificate Services",
-    b"emSign ECC Root CA - G3",
-    b"EM DV TLS CA - G3B",
-    b"EM OV TLS CA - G3B",
-    b"EM EV TLS CA - G3B",
-    b"EM DV TLS CA - G3C",
-    b"EM OV TLS CA - G3C",
-    b"EM EV TLS CA - G3C",
-    b"EM OV CS CA - G3B",
-    b"EM OV CS CA - G3C",
-];
+/// The common name of the old Sectigo root eMudhra's are cross-signed by,
+/// left out whatever the system says of it (`ossl_win_load_store`).
+const BLOCKED_NAME: &[u8] = b"AAA Certificate Services";
+
+/// The starts of the common names of eMudhra's roots (`emSign `) and
+/// intermediates (`EM DV `, `EM EV `, `EM OV `), all left out (upstream
+/// 7799f720cb): Windows without its trust list updates may still trust
+/// them, and OpenSSL does not read its list of blocked certificates.
+const BLOCKED_PREFIXES: [&[u8]; 4] = [b"emSign ", b"EM DV ", b"EM EV ", b"EM OV "];
 
 /// Whether a certificate whose common name is `common_name`, if it has a
-/// name, is one left out: the name whole, compared as C's `strcmp`
-/// compares it.
+/// name, is one left out: the Sectigo root's name whole, or a name
+/// starting as eMudhra's do, compared as C's `strcmp` and `strncmp`
+/// compare them.
 pub(crate) fn blocked(common_name: Option<&[u8]>) -> bool {
-    common_name.is_some_and(|name| BLOCKED.contains(&name))
+    common_name.is_some_and(|name| {
+        name == BLOCKED_NAME || BLOCKED_PREFIXES.iter().any(|p| name.starts_with(p))
+    })
 }
 
 /// Whether the object ids `oids` of a certificate's uses name server
@@ -195,22 +189,40 @@ mod tests {
         assert!(!names_server_auth(core::iter::empty()));
     }
 
-    /// Each of the eMudhra and emSign certificates C names is left out by
-    /// its common name, whole and as cased; a name like one of them, or
-    /// none, is not (`ossl_win_load_store`'s blacklist).
+    /// The Sectigo root by its whole name and every eMudhra root and
+    /// intermediate by how its name starts are left out, as cased; a name
+    /// like one of them, or none, is not (`ossl_win_load_store`).
     #[test]
     fn the_blocked_emudhra_names_are_left_out() {
-        for name in BLOCKED {
-            assert!(!importable(&Seen {
-                common_name: Some(name),
-                ..GOOD
-            }));
+        for name in [
+            &b"AAA Certificate Services"[..],
+            b"emSign Root TLS CA - G3",
+            b"emSign Root CA - G1",
+            b"emSign ECC Root CA - C3",
+            b"EM DV TLS CA - G3A",
+            b"EM EV TLS CA - G3B",
+            b"EM OV CS CA - G3C",
+            b"EM OV ",
+        ] {
+            assert!(
+                !importable(&Seen {
+                    common_name: Some(name),
+                    ..GOOD
+                }),
+                "{}",
+                String::from_utf8_lossy(name)
+            );
         }
         for name in [
-            &b"emSign Root TLS CA - G"[..],
-            b"emSign Root TLS CA - G3 ",
+            &b"AAA Certificate Services "[..],
+            b"AAA Certificate Service",
+            b"emSign",
             b"EMSIGN ROOT TLS CA - G3",
-            b"EM DV TLS CA - G3A",
+            b"emSignRoot",
+            b"EM DV",
+            b"EM CS CA - G3B",
+            b"em dv TLS CA - G3B",
+            b"Not emSign Root CA - G1",
         ] {
             assert!(importable(&Seen {
                 common_name: Some(name),

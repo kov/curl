@@ -304,6 +304,9 @@ pub(crate) struct Request {
     blksize: usize,
     requested_blksize: usize,
     block: u16,
+    /// The first block was sent after the server's OACK, and is not yet
+    /// acknowledged: an OACK again asks for it again (`awaiting_ack1`).
+    awaiting_ack1: bool,
     retries: i64,
     retry_time: i64,
     retry_max: i64,
@@ -359,6 +362,7 @@ impl Request {
             blksize: BLKSIZE_DEFAULT,
             requested_blksize: BLKSIZE_DEFAULT,
             block: 0,
+            awaiting_ack1: false,
             retries: 0,
             retry_time: 1,
             retry_max: 3,
@@ -482,6 +486,17 @@ impl Request {
             }
             State::Tx => {
                 trace::debug_info(cx, format_args!("TFTP_STATE_TX"));
+                // An OACK repeated while the first block waits for its
+                // ACK sends that block again, as a time-out would; any
+                // later is ignored.
+                let event = match event {
+                    Event::OACK if !self.awaiting_ack1 => return Ok(()),
+                    Event::OACK => {
+                        self.rx_time = cx.unix_time();
+                        Event::TIMEOUT
+                    }
+                    event => event,
+                };
                 self.tx(cx, lease, event)
             }
             State::Fin => {
@@ -731,8 +746,10 @@ impl Request {
                         return self.send(cx, lease, 4 + self.sbytes);
                     }
                     self.rx_time = cx.unix_time();
+                    self.awaiting_ack1 = false;
                     self.block = self.block.wrapping_add(1);
                 } else {
+                    self.awaiting_ack1 = true;
                     self.block = 1;
                 }
                 self.retries = 0;
@@ -822,7 +839,13 @@ impl Request {
         let Some(socket) = lease.conn().datagram_socket() else {
             return Err(ErrorKind::RecvError);
         };
-        let room = self.blksize + 4;
+        // Sending, an answer is at most an OACK, which may be longer than
+        // the block size agreed: room for the size asked, or the default.
+        let room = if self.state == State::Tx {
+            self.requested_blksize.max(BLKSIZE_DEFAULT) + 4
+        } else {
+            self.blksize + 4
+        };
         self.rpacket
             .try_resize(room, 0)
             .map_err(|_| ErrorKind::OutOfMemory)?;
@@ -896,6 +919,8 @@ impl Request {
                 }
             }
             Event::ACK => {}
+            // Sending, its options were taken already.
+            Event::OACK if self.state == State::Tx => {}
             Event::OACK => {
                 let uploading = self.upload;
                 let requested = self.requested_blksize;

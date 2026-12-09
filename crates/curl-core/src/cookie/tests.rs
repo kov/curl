@@ -619,6 +619,41 @@ fn matches_hosts_paths_and_security_as_c() {
     assert_eq!(sent(&jar, b"awww.example.com", b"/", true), ["d=1"]);
 }
 
+/// A cookie with no domain, from a cookie file or the application's list,
+/// goes to every host named by an address, IPv4 or IPv6, and to no host
+/// named by a name: it is kept in the bucket every address hashes to
+/// (`cookiehash`). This is curl/curl#24048's behaviour, closed upstream as
+/// not a bug, and kept on purpose as C has it (DIVERGENCE.md, "Residuals
+/// shared with C").
+#[test]
+fn a_cookie_without_a_domain_goes_to_every_address() {
+    let mut jar = running();
+    jar.load(
+        b"Set-Cookie: file=1\n",
+        false,
+        false,
+        None,
+        NOW,
+        &mut 0,
+        |_| {},
+    )
+    .unwrap();
+    jar.add_line(b"Set-Cookie: list=2", None, NOW, &mut 0)
+        .unwrap();
+    assert_eq!(lines(&jar), Vec::<String>::new(), "neither has a domain");
+    for host in [&b"127.0.0.1"[..], b"192.0.2.7", b"::1", b"2001:db8::1"] {
+        assert_eq!(
+            sent(&jar, host, b"/", false),
+            ["list=2", "file=1"],
+            "{}",
+            host.escape_ascii()
+        );
+    }
+    for host in [&b"localhost"[..], b"example.com"] {
+        assert!(sent(&jar, host, b"/", false).is_empty());
+    }
+}
+
 #[test]
 fn caps_the_cookies_a_request_sends() {
     let mut jar = Jar::default();

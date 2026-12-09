@@ -4322,6 +4322,37 @@ fn a_custom_host_in_brackets_names_the_cookies_host() {
     }
 }
 
+/// A custom `Host: []` names an empty host for the cookies, to which a
+/// cookie with no domain is not sent, as it is to an address in brackets.
+/// C sends it there too: its hash of an empty name is the bucket of
+/// addresses and of cookies with no domain (DIVERGENCE.md).
+#[test]
+fn a_cookie_without_a_domain_is_not_sent_to_an_empty_host() {
+    let dir = std::env::temp_dir().join(format!("curl-cookie-empty-host-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("jar");
+    std::fs::write(&file, b"Set-Cookie: nodomain=1; path=/\n").unwrap();
+    let name = file.as_os_str().as_encoded_bytes().to_vec();
+    let mut sent = Vec::new();
+    for host in [&b"Host: []"[..], b"Host: [::1]"] {
+        let ran = run("/", OK, false, |o| {
+            o.http.headers = UserHeaders::new([host]).unwrap();
+            o.http
+                .cookies
+                .make_mut()
+                .unwrap()
+                .files
+                .push(&name)
+                .unwrap();
+        });
+        assert_eq!(ran.result, Ok(()));
+        let request = String::from_utf8_lossy(&ran.request).into_owned();
+        sent.push(request.contains("\r\nCookie: nodomain=1\r\n"));
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert_eq!(sent, [false, true]);
+}
+
 /// The cookie files are read as a transfer starts and their cookies sent;
 /// one missing or a directory is warned of and passed over
 /// (`Curl_cookie_loadfiles`).

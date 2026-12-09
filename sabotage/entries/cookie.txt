@@ -515,3 +515,27 @@ witness: curl-core proto::http::tests::a_jar_that_cannot_be_saved_is_warned_of
                     notes(trace::line_with(&parts).ended().bytes());
 --- new
                     let _ = parts;
+
+=== an empty host looks where addresses and cookies with no domain are kept, as C does
+file: crates/curl-core/src/cookie.rs
+witness: curl-core proto::http::tests::a_cookie_without_a_domain_is_not_sent_to_an_empty_host
+--- old
+    let Some(domain) = domain.filter(|d| !is_ip_address(d)) else {
+--- new
+    let Some(domain) = domain.filter(|d| !d.is_empty() && !is_ip_address(d)) else {
+
+=== a cookie with no domain goes to no host
+file: crates/curl-core/src/cookie.rs
+witness: curl-core cookie::tests::a_cookie_without_a_domain_goes_to_every_address
+--- old
+                None => true,
+--- new
+                None => false,
+
+=== an address looks for its cookies where a name would
+file: crates/curl-core/src/cookie.rs
+witness: curl-core cookie::tests::a_cookie_without_a_domain_goes_to_every_address
+--- old
+    let Some(domain) = domain.filter(|d| !is_ip_address(d)) else {
+--- new
+    let Some(domain) = domain.filter(|_| true) else {

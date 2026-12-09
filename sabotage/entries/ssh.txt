@@ -477,3 +477,11 @@ witness: curl-core proto::ssh::tests::a_key_taken_in_place_of_the_file_s_replace
                 kept.try_push(b'\n')
 --- new
                 Ok(())
+
+=== a missing directory to list is not made with --ftp-create-dirs
+file: crates/curl-core/src/proto/ssh/mod.rs
+witness: curl-core proto::ssh::tests::a_missing_directory_to_list_is_made_once
+--- old
+            if create_dirs && !sc.second_create_dirs {
+--- new
+            if create_dirs && !sc.second_create_dirs && false {

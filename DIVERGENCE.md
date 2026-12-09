@@ -90,11 +90,12 @@ so: weaknesses kept because C has them.
 - **An SFTP upload with `--ftp-create-dirs` makes the directories once.** When the file
   cannot be opened, the directories up to it are made, and an open refused again fails the
   upload, as C's libssh2 code does (`secondCreateDirs`, `lib/vssh/libssh2.c:1022`). C's libssh
-  code, whose library the rewrite binds, sets the same flag (`lib/vssh/libssh.c:1087`) and never
-  reads it, so a server that keeps refusing the file is asked to make the directories again
-  for as long as it refuses. Measured 2026-11-01 on C's libssh build, uploading to a path
-  that is a directory, which OpenSSH's server refuses with `SSH_FX_FAILURE`: 4900 rounds in 5 s,
-  when `timeout` killed it; here one round, exit 79. Pinned by
+  code, whose library the rewrite binds, sets the same flag for an upload and reads it only
+  for a directory to list, so a server that keeps refusing the file is asked to make the
+  directories again for as long as it refuses. Measured 2026-11-01 on C's libssh build,
+  uploading to a path that is a directory, which OpenSSH's server refuses with
+  `SSH_FX_FAILURE`: 4900 rounds in 5 s, when `timeout` killed it; here one round, exit 79.
+  Pinned by
   `a_file_refused_again_is_not_tried_again` and `missing_directories_are_made_once`
   (`crates/curl-core/src/proto/ssh/tests.rs`).
 

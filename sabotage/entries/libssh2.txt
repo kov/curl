@@ -233,3 +233,20 @@ witness: curl-core proto::ssh::libssh2::tests::an_sftp_file_whose_close_fails_fa
                     sc.to(cx, State::Stop);
                     return session_failure(rc);
                 }
+
+=== a directory to list refused for another reason than missing is made
+file: crates/curl-core/src/proto/ssh/libssh2.rs
+witness: curl-core proto::ssh::libssh2::tests::a_missing_directory_to_list_is_made_once
+--- old
+                && matches!(fx, Fx::NO_SUCH_PATH | Fx::NO_SUCH_FILE)
+--- new
+                && fx.0 < 100
+
+=== a directory to list refused again is made again
+file: crates/curl-core/src/proto/ssh/libssh2.rs
+witness: curl-core proto::ssh::libssh2::tests::a_missing_directory_to_list_is_made_once
+--- old
+            if create_dirs
+                && !sc.second_create_dirs
+--- new
+            if create_dirs

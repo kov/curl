@@ -73,6 +73,8 @@ struct World {
     fx: Fx,
     /// Every file opened to write is refused as missing.
     refuses_writes: bool,
+    /// So many directories opened to list are refused, with `fx`.
+    refused_dirs: usize,
     /// Each attribute set, by path.
     set: Vec<(Vec<u8>, Attrs)>,
     /// What a session over pipes read of the server's banner.
@@ -137,6 +139,7 @@ impl Default for World {
             error: b"fake failure".to_vec(),
             fx: Fx::NO_SUCH_FILE,
             refuses_writes: false,
+            refused_dirs: 0,
             set: Vec::new(),
             heard: Vec::new(),
             authlist: Some(b"publickey,password".to_vec()),
@@ -557,6 +560,13 @@ impl Session2 for FakeSession {
     }
     fn sftp_opendir(&mut self, path: &[u8]) -> Result<(), Code> {
         self.called("sftp_opendir", &[path])?;
+        {
+            let mut w = self.w();
+            if w.refused_dirs > 0 {
+                w.refused_dirs -= 1;
+                return Err(Code::SFTP_PROTOCOL);
+            }
+        }
         self.dir = Some(0);
         Ok(())
     }
@@ -1147,6 +1157,48 @@ fn an_upload_s_directories_are_made_once() {
         said.contains("Creating the dir/file failed: No such file or directory\n"),
         "{said}"
     );
+}
+
+/// A directory to list that is missing, with `--ftp-create-dirs`, is
+/// made, its parents first, then listed; refused again, it is not made
+/// again. One refused for another reason is not made
+/// (`ssh_state_sftp_readdir_init`, upstream 35126ef8d8).
+#[test]
+fn a_missing_directory_to_list_is_made_once() {
+    let listed = |refused: usize, fx: Fx| {
+        let w = world_with(&[], |w| {
+            w.refused_dirs = refused;
+            w.fx = fx;
+        });
+        let (result, _, said, calls) = run_in(&w, "sftp://u@127.0.0.1:PORT/~/a/b/", |o| {
+            o.line.make_mut().unwrap().ftp.create_dirs = CreateDirs::Create;
+        });
+        let tried: Vec<_> = calls
+            .iter()
+            .filter(|c| c.starts_with("sftp_mkdir") || c.starts_with("sftp_opendir"))
+            .cloned()
+            .collect();
+        (result, said, tried)
+    };
+    let made = [
+        "sftp_opendir /home/u/a/b/",
+        "sftp_mkdir /home",
+        "sftp_mkdir /home/u",
+        "sftp_mkdir /home/u/a",
+        "sftp_mkdir /home/u/a/b",
+        "sftp_opendir /home/u/a/b/",
+    ];
+    for fx in [Fx::NO_SUCH_FILE, Fx::NO_SUCH_PATH] {
+        let (result, said, tried) = listed(1, fx);
+        assert_eq!(result, Ok(()), "{said}");
+        assert_eq!(tried, made);
+        let (result, said, tried) = listed(2, fx);
+        assert!(result.is_err(), "{said}");
+        assert_eq!(tried, made);
+    }
+    let (result, said, tried) = listed(1, Fx::PERMISSION_DENIED);
+    assert!(result.is_err(), "{said}");
+    assert_eq!(tried, ["sftp_opendir /home/u/a/b/"]);
 }
 
 /// An SFTP upload writes the file.

@@ -94,6 +94,8 @@ struct World {
     /// made fails with this code.
     refused_opens: usize,
     mkdir_code: Option<u32>,
+    /// So many directories opened to list are refused as missing.
+    refused_dirs: usize,
     /// A listed link says nothing of its permissions.
     link_without_flag: bool,
     /// What the session says a call that would wait waits for.
@@ -508,7 +510,12 @@ impl Session for FakeSession {
         Ok(Some(HOME.to_vec()))
     }
     fn opendir(&mut self, path: &[u8]) -> Result<(), SftpStatus> {
-        let w = self.w();
+        let mut w = self.w();
+        w.call("opendir", &[path]);
+        if w.refused_dirs > 0 {
+            w.refused_dirs -= 1;
+            return Err(SftpStatus::NoSuchFile);
+        }
         let mut entries = Vec::new();
         for (p, bytes) in &w.files {
             if let Some(name) = p.strip_prefix(path) {
@@ -1792,6 +1799,42 @@ fn missing_directories_are_made_once() {
             "open /home/u/a/b/f",
         ]
     );
+}
+
+/// A directory to list that is missing, with `--ftp-create-dirs`, is
+/// made, its parents first, then listed; refused again, it is not made
+/// again, and fails (`SSH_SFTP_READDIR_INIT`, upstream 35126ef8d8).
+#[test]
+fn a_missing_directory_to_list_is_made_once() {
+    for (refused, want) in [(1, Ok(())), (2, Err(ErrorKind::RemoteFileNotFound))] {
+        let w = world_with(&[], |w| w.refused_dirs = refused);
+        let (result, _, said, calls) = run_in(&w, "sftp://u@127.0.0.1:PORT/~/a/b/", |o| {
+            o.line.make_mut().unwrap().ftp.create_dirs = CreateDirs::Create;
+        });
+        assert_eq!(result, want, "{said}");
+        let tried: Vec<_> = calls
+            .iter()
+            .filter(|c| c.starts_with("opendir") || c.starts_with("mkdir"))
+            .map(String::as_str)
+            .collect();
+        assert_eq!(
+            tried,
+            [
+                "opendir /home/u/a/b/",
+                "mkdir /home",
+                "mkdir /home/u",
+                "mkdir /home/u/a",
+                "mkdir /home/u/a/b",
+                "opendir /home/u/a/b/",
+            ],
+            "{refused}"
+        );
+    }
+    // Without the option, the listing fails at once.
+    let w = world_with(&[], |w| w.refused_dirs = 1);
+    let (result, _, said, calls) = run_in(&w, "sftp://u@127.0.0.1:PORT/~/a/", |_| {});
+    assert_eq!(result, Err(ErrorKind::RemoteFileNotFound), "{said}");
+    assert!(!calls.iter().any(|c| c.starts_with("mkdir")), "{calls:?}");
 }
 
 /// A file refused twice is not tried a third time, though it would open

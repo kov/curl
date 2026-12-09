@@ -1030,23 +1030,14 @@ impl Request {
                     sc.to(cx, next);
                 }
                 State::SftpFiletime => self.sftp_filetime(cx, sc),
-                State::SftpTransInit => {
-                    let next = if self.upload {
-                        State::SftpUploadInit
-                    } else if self.path().last() == Some(&b'/') {
-                        State::SftpReaddirInit
-                    } else {
-                        State::SftpDownloadInit
-                    };
-                    sc.to(cx, next);
-                }
+                State::SftpTransInit => sc.to(cx, self.transfer_state()),
                 State::SftpUploadInit => self.sftp_upload_init(cx, sc),
                 State::SftpCreateDirsInit => {
                     if self.path().len() > 1 {
                         sc.slash = 1;
                         sc.to(cx, State::SftpCreateDirs);
                     } else {
-                        sc.to(cx, State::SftpUploadInit);
+                        sc.to(cx, self.transfer_state());
                     }
                 }
                 State::SftpCreateDirs => {
@@ -1058,7 +1049,7 @@ impl Request {
                             trace::info_with(cx, &[b"Creating directory '", dir, b"'"]);
                             sc.to(cx, State::SftpCreateDirsMkdir);
                         }
-                        None => sc.to(cx, State::SftpUploadInit),
+                        None => sc.to(cx, self.transfer_state()),
                     }
                 }
                 State::SftpCreateDirsMkdir => flow = self.sftp_create_dirs_mkdir(cx, sc),
@@ -1178,6 +1169,19 @@ impl Request {
             u8::from(block)
         ));
         (result, block)
+    }
+
+    /// Where the transfer starts (`SSH_SFTP_TRANS_INIT`): an upload, a
+    /// directory's listing for a path ending in a slash, or a download;
+    /// gone to straight from the directories made, as C calls it there.
+    fn transfer_state(&self) -> State {
+        if self.upload {
+            State::SftpUploadInit
+        } else if self.path().last() == Some(&b'/') {
+            State::SftpReaddirInit
+        } else {
+            State::SftpDownloadInit
+        }
     }
 
     /// The request's path, worked out as its DO started.
@@ -1689,6 +1693,17 @@ impl Request {
         let opened = sc.session().opendir(&path);
         self.path = Some(path);
         if let Err(status) = opened {
+            cx.ssh(format_args!(
+                "error opening path create={}",
+                u8::from(sc.second_create_dirs)
+            ));
+            // The directories up to it made once, as for an upload.
+            let create_dirs = cx.easy().options().line.ftp.create_dirs != CreateDirs::No;
+            if create_dirs && !sc.second_create_dirs {
+                sc.second_create_dirs = true;
+                sc.to(cx, State::SftpCreateDirsInit);
+                return;
+            }
             let text = sc.error_text();
             trace::fail_with(
                 cx,

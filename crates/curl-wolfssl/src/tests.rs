@@ -17,8 +17,7 @@ use curl_core::tls::{
 
 use crate::fake::{Act, Fake, SOCKET_ERROR_E, Wire, World};
 use crate::library::{
-    AlpnGot, Call, IoResult, IoState, Moved, NewSession, NoCtx, PeerKey, Reach, Resume, Tls12Keys,
-    Words,
+    AlpnGot, Call, IoState, Moved, NewSession, NoCtx, PeerKey, Reach, Resume, Tls12Keys, Words,
 };
 use crate::session::Session;
 use crate::sys;
@@ -1797,49 +1796,47 @@ fn a_session_never_set_up_says_no_goodbye() {
     assert!(s.native().is_none());
 }
 
-/// wolfSSL resends a blocked close_notify whole each time (wolfSSL#7784):
-/// the goodbye's retried write sends what blocked, and counts the rest.
+/// A goodbye whose close_notify blocked is retried with whatever the
+/// library writes then, all of it sent and counted: nothing held back,
+/// as `wssl_bio_cf_out_write` holds nothing back since wolfSSL fixed
+/// its resending of the whole record (wolfSSL#7784).
 #[test]
-fn a_blocked_goodbye_is_sent_as_it_blocked() {
-    let id = plain();
+fn a_blocked_goodbye_is_sent_as_the_library_retries_it() {
+    let (mut s, lib, id) = connected(World::default());
+    lib.w().scripts = vec![
+        (
+            "shutdown",
+            vec![
+                Act::Push(b"notify"),
+                Act::Return(-1, sys::WOLFSSL_ERROR_WANT_WRITE),
+            ],
+        ),
+        (
+            "shutdown",
+            vec![Act::Push(b"notifynotify"), Act::Return(1, 0)],
+        ),
+    ];
     let mut kept = Kept::new();
     let full = Wire {
         room: Some(0),
         ..Wire::default()
     };
-    let mut state = IoState {
-        shutting_down: true,
-        ..IoState::default()
-    };
-    TlsIo::testing(&id, HOST, &mut kept, &full, |io| {
-        let mut call = Call {
-            io: Reach::Stream(io),
-            state: &mut state,
-            store: None,
-            alpn: None,
-            quic_params: None,
-        };
-        assert_eq!(call.send(b"notify"), Moved::Again);
+    let r = with_io(&mut s, &id, &mut kept, &full, |s, io| {
+        s.shutdown(io, Goodbye::Mutual)
     });
-    assert_eq!(state.blocked_len, 6);
+    assert_eq!(r, Ok(Handshake::Waiting));
+    assert_eq!(s.waits(), TlsWait::Send);
     let wire = Wire::default();
-    TlsIo::testing(&id, HOST, &mut kept, &wire, |io| {
-        let mut call = Call {
-            io: Reach::Stream(io),
-            state: &mut state,
-            store: None,
-            alpn: None,
-            quic_params: None,
-        };
-        assert_eq!(call.send(b"notifynotify"), Moved::Bytes(12));
+    let r = with_io(&mut s, &id, &mut kept, &wire, |s, io| {
+        s.shutdown(io, Goodbye::Mutual)
     });
-    assert_eq!(wire.sent(), b"notify");
-    assert!(has(
-        &kept.notes.0,
-        "trace: bio_write, shutdown restrict send of 12 to 6 bytes"
-    ));
-    assert!(has(&kept.notes.0, "trace: bio_write(len=6) -> 0, 6"));
-    assert_eq!(state.result, IoResult::Ok);
+    assert_eq!(r, Ok(Handshake::Done), "{:#?}", kept.notes.0);
+    assert_eq!(wire.sent(), b"notifynotify");
+    assert!(
+        has(&kept.notes.0, "trace: bio_write(len=12) -> 0, 12"),
+        "{:#?}",
+        kept.notes.0
+    );
 }
 
 #[test]

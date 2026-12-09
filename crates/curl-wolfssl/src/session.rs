@@ -1082,7 +1082,6 @@ impl<W: Wolfssl> Session<W> {
 
     /// The goodbye (`wssl_shutdown`): `Ok(true)` once over.
     fn goodbye(&mut self, io: &mut TlsIo<'_>, goodbye: Goodbye) -> Result<bool, ErrorKind> {
-        self.state.shutting_down = true;
         let mut buf = [0u8; 1024];
         if !self.ssl().sent_shutdown() {
             // Ours not begun: did the peer say its own already?

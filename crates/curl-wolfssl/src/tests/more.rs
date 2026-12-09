@@ -296,7 +296,6 @@ fn the_io_below_keeps_what_the_goodbye_and_the_bio_ask() {
         };
         assert_eq!(call.send(b"data"), Moved::Again);
     });
-    assert_eq!(state.blocked_len, 0);
     let closed = Wire {
         closed: true,
         ..Wire::default()

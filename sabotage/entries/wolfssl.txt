@@ -35,14 +35,6 @@ witness: curl-wolfssl tests::the_store_is_set_up_at_the_handshake_s_first_read
         if false {
             // Set up before the server's answer is read, so the
 
-=== a retried close_notify is sent whole again (wolfSSL#7784)
-file: crates/curl-wolfssl/src/library.rs
-witness: curl-wolfssl tests::a_blocked_goodbye_is_sent_as_it_blocked
---- old
-        if s.shutting_down && s.blocked_len != 0 && s.blocked_len < len {
---- new
-        if false {
-
 === the multi's kept store is never taken
 file: crates/curl-wolfssl/src/trust.rs
 witness: curl-wolfssl tests::the_multi_keeps_the_store_while_it_may

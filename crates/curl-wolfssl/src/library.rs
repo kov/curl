@@ -380,10 +380,6 @@ pub(crate) struct IoState {
     pub(crate) result: IoResult,
     /// A read below met the connection's end (`peer_closed`).
     pub(crate) peer_closed: bool,
-    /// The goodbye is under way (`shutting_down`), and the length of the
-    /// write of it that would have blocked (`io_send_blocked_len`).
-    pub(crate) shutting_down: bool,
-    pub(crate) blocked_len: usize,
     /// The handshake's first step is over (`ssl_connect_2`): its reads
     /// set the trust store up first, if it is not.
     pub(crate) handshaking: bool,
@@ -462,24 +458,11 @@ impl Call<'_, '_> {
     /// or none, which the library reads as a failure or, with the retry
     /// flag set (`wolfSSL_BIO_set_retry_write`), a wait.
     pub(crate) fn send(&mut self, bytes: &[u8]) -> Moved {
-        let mut len = bytes.len();
-        let mut skip = 0;
-        let s = &mut *self.state;
-        if s.shutting_down && s.blocked_len != 0 && s.blocked_len < len {
-            // wolfSSL adds the close_notify again each time a blocked
-            // send of it is retried (wolfSSL/wolfssl#7784): only what
-            // blocked is sent, the rest counted as sent.
-            self.io.cx().trace(format_args!(
-                "bio_write, shutdown restrict send of {len} to {} bytes",
-                s.blocked_len
-            ));
-            skip = len - s.blocked_len;
-            len = s.blocked_len;
-        }
+        let len = bytes.len();
         let (result, n) = if len == 0 {
             (IoResult::Ok, 0)
         } else {
-            match self.io.below().send(&bytes[..len]) {
+            match self.io.below().send(bytes) {
                 Ok(Sent::Bytes(n)) => (IoResult::Ok, n.get()),
                 Ok(Sent::WouldBlock) => (IoResult::Again, 0),
                 Err(_) => (IoResult::Failed(ErrorKind::SendError), 0),
@@ -491,13 +474,8 @@ impl Call<'_, '_> {
             result.number()
         ));
         match result {
-            IoResult::Ok => Moved::Bytes(n + skip),
-            IoResult::Again => {
-                if self.state.shutting_down && self.state.blocked_len == 0 {
-                    self.state.blocked_len = len;
-                }
-                Moved::Again
-            }
+            IoResult::Ok => Moved::Bytes(n),
+            IoResult::Again => Moved::Again,
             IoResult::Failed(_) => Moved::Failed,
         }
     }

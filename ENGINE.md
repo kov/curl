@@ -3509,8 +3509,7 @@ first is not shareable), for a verified peer with no CA path, blob, CRL or nativ
 library checks the name (`wolfSSL_check_domain_name`); an address is checked after the
 handshake. Sessions are kept as the library tells of each, with what ALPN had agreed by then; a
 resumed TLS 1.3 session that allows early data puts the handshake off for it, the offer
-restricted to the session's protocol. The goodbye sends only what blocked when a blocked
-`close_notify` is retried (wolfSSL#7784). `CURLINFO_TLS_SSL_PTR` hands out the `WOLFSSL`,
+restricted to the session's protocol. `CURLINFO_TLS_SSL_PTR` hands out the `WOLFSSL`,
 `TLS_SESSION` and the context callback the `WOLFSSL_CTX`. A QUIC session (`quic.rs`) is made
 at once as `Curl_wssl_ctx_init` makes one for `TRNSPRT_QUIC`: the stream's steps with the
 transfer's versions (ngtcp2's setup makes them TLS 1.3), ngtcp2's setup of the context after

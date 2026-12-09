@@ -84,14 +84,16 @@ struct Pong {
 
 /// What the debug test build changes of a WebSocket, from its
 /// environment as the connection switches: the size of its buffers'
-/// chunks (`CURL_WS_CHUNK_SIZE`), the frames left unmasked
-/// (`CURL_WS_FORCE_ZERO_MASK`), and a send that blocks after this many
-/// bytes (`CURL_WS_CHUNK_EAGAIN`).
+/// chunks (`CURL_WS_CHUNK_SIZE`) and the frames left unmasked
+/// (`CURL_WS_FORCE_ZERO_MASK`). A send that blocks after so many bytes
+/// (`CURL_WS_CHUNK_EAGAIN`) is read at each flush, as C reads it.
 #[derive(Clone, Copy, Debug)]
 struct Debugging {
     chunk: usize,
     zero_mask: bool,
-    chunk_eagain: usize,
+    /// A send's limit a unit test sets in place of the environment's.
+    #[cfg(test)]
+    chunk_eagain: Option<usize>,
 }
 
 impl Debugging {
@@ -99,24 +101,40 @@ impl Debugging {
         let mut d = Debugging {
             chunk: CHUNK_SIZE,
             zero_mask: false,
-            chunk_eagain: 0,
+            #[cfg(test)]
+            chunk_eagain: None,
         };
         if cfg!(feature = "debug-hooks") {
-            let number = |name: &[u8]| {
-                let mut buf = [0u8; 32];
-                let given = curl_os::env::var_into(name, &mut buf)?;
-                curl_number(given, DEBUG_MAX)
-            };
-            if let Some(n) = number(b"CURL_WS_CHUNK_SIZE") {
+            if let Some(n) = debug_number(b"CURL_WS_CHUNK_SIZE") {
                 d.chunk = n;
-            }
-            if let Some(n) = number(b"CURL_WS_CHUNK_EAGAIN") {
-                d.chunk_eagain = n;
             }
             d.zero_mask = curl_os::env::is_set(b"CURL_WS_FORCE_ZERO_MASK");
         }
         d
     }
+
+    /// How many bytes the debug test build lets a send take before it
+    /// blocks, none if it does not, as the environment says now
+    /// (`CURL_WS_CHUNK_EAGAIN`, read by each `ws_flush`).
+    fn chunk_eagain(&self) -> usize {
+        #[cfg(test)]
+        if let Some(n) = self.chunk_eagain {
+            return n;
+        }
+        if cfg!(feature = "debug-hooks") {
+            debug_number(b"CURL_WS_CHUNK_EAGAIN").unwrap_or(0)
+        } else {
+            0
+        }
+    }
+}
+
+/// The debug test build's size the environment variable `name` gives,
+/// if it gives one.
+fn debug_number(name: &[u8]) -> Option<usize> {
+    let mut buf = [0u8; 32];
+    let given = curl_os::env::var_into(name, &mut buf)?;
+    curl_number(given, DEBUG_MAX)
 }
 
 /// The most the debug test build's sizes may be, a MiB (C's
@@ -387,7 +405,7 @@ impl WsConn {
     /// it.
     fn send_held(&mut self, wire: &mut dyn Wire, blocking: bool) -> Result<(), Stop> {
         // The debug test build blocks a send after so many bytes.
-        let chunk_eagain = self.debugging.chunk_eagain;
+        let chunk_eagain = self.debugging.chunk_eagain();
         let mut eagain_next = false;
         while !self.sendbuf.is_empty() {
             if eagain_next {

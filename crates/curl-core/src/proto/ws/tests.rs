@@ -695,13 +695,13 @@ fn a_flush_sends_the_pong_waiting() {
 fn a_debug_chunk_limit_cuts_each_flush() {
     let mut rec = Rec::default();
     let mut ws = WsConn::new(&mut rec).unwrap();
-    ws.debugging.chunk_eagain = 4;
+    ws.debugging.chunk_eagain = Some(4);
     ws.add_pong(b"hi");
     assert_eq!(ws.flush(&mut rec, false), Err(Stop::Again));
     assert_eq!(rec.sent.len(), 4);
     assert_eq!(ws.flush(&mut rec, false), Ok(()), "the last 4 fit");
     assert_eq!(rec.sent.len(), 8);
-    ws.debugging.chunk_eagain = 8;
+    ws.debugging.chunk_eagain = Some(8);
     ws.add_pong(b"hi");
     assert_eq!(
         ws.flush(&mut rec, false),
@@ -1114,7 +1114,7 @@ fn a_chunk_as_long_as_the_debug_limit_goes_whole() {
     let mut ws = WsConn::new(&mut rec).unwrap();
     ws.sendbuf = SendBuf::new(4, 2);
     ws.sendbuf.write(b"abcdefgh").unwrap();
-    ws.debugging.chunk_eagain = 4;
+    ws.debugging.chunk_eagain = Some(4);
     assert_eq!(ws.flush(&mut rec, false), Ok(()));
     assert_eq!(rec.sent, b"abcdefgh");
 }

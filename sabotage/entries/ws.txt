@@ -339,3 +339,29 @@ witness: curl-core proto::ws::tests::a_new_frame_longer_than_its_size_is_refused
             if asked.flags & OFFSET != 0 && buffer.len() as i128 > i128::from(asked.length) {
 --- new
             if false {
+
+=== a receive with nothing for now leaves the pong it read unsent
+file: crates/curl-core/src/proto/ws.rs
+witness: curl-core proto::ws::tests::a_lone_ping_is_answered_before_a_receive_would_block
+--- old
+        Err(Stop::Again) => crate::ws::Received::WouldBlock,
+--- new
+        Err(Stop::Again) => return Ok(crate::ws::Received::WouldBlock),
+
+=== a pong part sent waits for another to be read
+file: crates/curl-core/src/proto/ws.rs
+witness: curl-core proto::ws::tests::a_pong_part_sent_is_finished_by_the_next_receive
+--- old
+        let owed = self.pending.is_some() || self.sendbuf.holds_before(self.control_end);
+--- new
+        let owed = self.pending.is_some();
+
+=== a pong that fails to go reads as a receive to retry
+file: crates/curl-core/src/proto/ws.rs
+witness: curl-core proto::ws::tests::a_failed_pong_fails_only_a_receive_of_nothing
+--- old
+        if let (crate::ws::Received::WouldBlock, Err(Stop::Failed(kind))) = (got, flushed) {
+            return Err(kind);
+        }
+--- new
+        let _ = flushed;

@@ -10255,8 +10255,8 @@ fn a_ws_send_of_no_frame_says_why_if_the_flush_before_it_fails() {
     let mut buf = [0u8; 8];
     let (mut n, mut meta) = (0, ptr::null());
     let deadline = std::time::Instant::now() + Duration::from_secs(10);
-    // The text frame, then the ping behind it, whose pong waits: it is not
-    // sent while a receive finds nothing more.
+    // The text frame, the ping that came with it left for the next
+    // receive: a receive with nothing for now would send its pong.
     loop {
         // SAFETY: a live handle, the buffer, and where its results go.
         let got = unsafe {
@@ -10268,12 +10268,14 @@ fn a_ws_send_of_no_frame_says_why_if_the_flush_before_it_fails() {
                 &raw mut meta,
             )
         };
-        if got == ffi::CURLE_AGAIN && seen.texts.iter().any(|t| t.contains("auto PONG")) {
+        if got == CURLE_OK {
+            assert_eq!(&buf[..n], b"hi");
             break;
         }
-        assert!(got == CURLE_OK || got == ffi::CURLE_AGAIN, "{got:?}");
+        assert_eq!(got, ffi::CURLE_AGAIN);
         assert!(std::time::Instant::now() < deadline);
     }
+    assert!(!seen.texts.iter().any(|t| t.contains("auto PONG")));
     hang_up.send(()).unwrap();
     server.join().unwrap();
     // The reset must have arrived for the send to fail: Linux's loopback
@@ -10294,6 +10296,20 @@ fn a_ws_send_of_no_frame_says_why_if_the_flush_before_it_fails() {
         let ready = unsafe { libc::poll(&raw mut fd, 1, 5000) };
         assert_eq!(ready, 1, "the reset never came");
     }
+    // The ping is read and its pong waits: the receive fails at the reset,
+    // and a failed receive sends nothing.
+    // SAFETY: a live handle, the buffer, and where its results go.
+    let got = unsafe {
+        curl_ws_recv(
+            c,
+            buf.as_mut_ptr().cast(),
+            buf.len(),
+            &raw mut n,
+            &raw mut meta,
+        )
+    };
+    assert!(got != CURLE_OK && got != ffi::CURLE_AGAIN, "{got:?}");
+    assert!(seen.texts.iter().any(|t| t.contains("auto PONG")));
     seen.texts.clear();
     let mut went = 0;
     let bad = (CURLWS_TEXT | CURLWS_BINARY) as c_uint;

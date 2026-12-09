@@ -42,6 +42,8 @@ struct Rec {
     ends: bool,
     /// The most a receive gets at once: all there is if `None`.
     piece: Option<usize>,
+    /// What the sends fail with, if they do.
+    fails: Option<ErrorKind>,
 }
 
 impl Said for Rec {
@@ -70,6 +72,9 @@ impl Wire for Rec {
     }
 
     fn send(&mut self, bytes: &[u8]) -> Result<usize, ErrorKind> {
+        if let Some(kind) = self.fails {
+            return Err(kind);
+        }
         let n = self.takes.map_or(bytes.len(), |t| t.min(bytes.len()));
         if let Some(t) = self.takes.as_mut() {
             *t -= n;
@@ -551,7 +556,7 @@ fn a_ping_is_answered() {
     assert_eq!(frame.kind, ft(FrameKind::Text, false));
     assert_eq!(&buf[..frame.len], b"x");
     assert!(ws.pending());
-    ws.send_pending(&mut rec, false);
+    assert_eq!(ws.flush_controls(&mut rec, false), Ok(()));
     assert!(!ws.pending());
     assert_eq!(rec.sent, [0x8a, 0x82, 1, 2, 3, 4, b'h' ^ 1, b'i' ^ 2]);
 }
@@ -1236,7 +1241,7 @@ fn a_send_whose_rest_a_receive_sent_is_not_sent_again() {
     assert_eq!(sent, Ok(4), "the head and four bytes went");
     rec.takes = None;
     ws.add_pong(b"p");
-    ws.send_pending(&mut rec, false);
+    assert_eq!(ws.flush_controls(&mut rec, false), Ok(()));
     assert_eq!(rec.sent.len(), 6 + 10 + 6 + 1, "the frame and the pong");
     let sent = ws.send(&mut rec, &payload[4..], FrameLen::These, text(), false);
     assert_eq!(sent, Ok(6));
@@ -1259,7 +1264,7 @@ fn an_empty_frame_a_receive_sent_is_not_sent_again() {
     assert_eq!(sent, Err(Stop::Again));
     rec.takes = None;
     ws.add_pong(b"p");
-    ws.send_pending(&mut rec, false);
+    assert_eq!(ws.flush_controls(&mut rec, false), Ok(()));
     assert_eq!(rec.sent.len(), 6 + 6 + 1, "the frame and the pong");
     let sent = ws.send(&mut rec, b"", FrameLen::These, text(), false);
     assert_eq!(sent, Ok(0));
@@ -1396,7 +1401,7 @@ fn a_receive_flushes_only_for_a_pong() {
     ws.sendbuf.write(b"zz").unwrap();
     rec.incoming = b"\x81\x01x".to_vec();
     ws.recv(&mut rec, &mut [0u8; 4], true).unwrap();
-    ws.send_pending(&mut rec, false);
+    assert_eq!(ws.flush_controls(&mut rec, false), Ok(()));
     assert_eq!(rec.sent, b"");
 }
 
@@ -1594,4 +1599,65 @@ fn a_refused_frame_start_encodes_the_pong_waiting() {
     assert_eq!(rec.failed, ["[WS] unknown flags: 3"]);
     assert!(!ws.sendbuf_mut().is_empty(), "the pong is encoded");
     assert!(!ws.pending());
+}
+
+/// A receive that has nothing for now sends the pong a ping it read
+/// asked for before it says so, an empty ping's and a longest one's
+/// alike (`curl_ws_recv`'s flush before `CURLE_AGAIN`).
+#[test]
+fn a_lone_ping_is_answered_before_a_receive_would_block() {
+    for len in [0usize, 125] {
+        let mut rec = Rec::default();
+        let mut ws = WsConn::new(&mut rec).unwrap();
+        ws.debugging.zero_mask = true;
+        rec.incoming = vec![0x89, len as u8];
+        rec.incoming.extend(std::iter::repeat_n(b'p', len));
+        let got = api_recv(&mut ws, &mut rec, &mut [0u8; 16], false, true, false);
+        assert_eq!(got, Ok(crate::ws::Received::WouldBlock), "{len}");
+        let mut pong = vec![0x8a, 0x80 | len as u8, 0, 0, 0, 0];
+        pong.extend(std::iter::repeat_n(b'p', len));
+        assert_eq!(rec.sent, pong, "{len}");
+    }
+}
+
+/// A pong the connection took part of goes on with the next receive,
+/// though nothing more came (`control_end`).
+#[test]
+fn a_pong_part_sent_is_finished_by_the_next_receive() {
+    let mut rec = Rec {
+        takes: Some(5),
+        incoming: b"\x89\x04ping".to_vec(),
+        ..Rec::default()
+    };
+    let mut ws = WsConn::new(&mut rec).unwrap();
+    let got = api_recv(&mut ws, &mut rec, &mut [0u8; 16], false, true, false);
+    assert_eq!(got, Ok(crate::ws::Received::WouldBlock));
+    assert_eq!(rec.sent.len(), 5);
+    assert!(!ws.pending(), "the pong is queued");
+    rec.takes = None;
+    let got = api_recv(&mut ws, &mut rec, &mut [0u8; 16], false, true, false);
+    assert_eq!(got, Ok(crate::ws::Received::WouldBlock));
+    assert_eq!(rec.sent.len(), 6 + 4, "the rest of the pong");
+    assert_eq!(rec.sent[..2], [0x8a, 0x84]);
+}
+
+/// A pong that fails to go fails a receive that got nothing, which is
+/// then no receive to give again; after a frame received, the frame is
+/// the answer (`curl_ws_recv`).
+#[test]
+fn a_failed_pong_fails_only_a_receive_of_nothing() {
+    let mut rec = Rec {
+        fails: Some(ErrorKind::SendError),
+        incoming: b"\x89\x00".to_vec(),
+        ..Rec::default()
+    };
+    let mut ws = WsConn::new(&mut rec).unwrap();
+    let got = api_recv(&mut ws, &mut rec, &mut [0u8; 16], false, true, false);
+    assert_eq!(got, Err(ErrorKind::SendError));
+    rec.incoming = b"\x89\x00\x81\x01x".to_vec();
+    let got = api_recv(&mut ws, &mut rec, &mut [0u8; 16], false, true, false);
+    assert!(
+        matches!(got, Ok(crate::ws::Received::Frame(f)) if f.len == 1),
+        "{got:?}"
+    );
 }

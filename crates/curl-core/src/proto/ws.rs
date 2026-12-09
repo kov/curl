@@ -159,6 +159,9 @@ pub(crate) struct WsConn {
     /// The application's send started a frame and has not been told it
     /// went (`send_unreported`).
     send_unreported: bool,
+    /// Where the last automatic control frame queued ends in `sendbuf`
+    /// (`control_end`).
+    control_end: Mark,
     /// The frame the bytes last received are of (`recvframe`).
     meta: Option<Frame>,
     pending: Option<Pong>,
@@ -184,6 +187,7 @@ impl WsConn {
             sendbuf_payload: 0,
             data_end: Mark::default(),
             send_unreported: false,
+            control_end: Mark::default(),
             meta: None,
             pending: None,
             ping: [0; MAX_CONTROL],
@@ -351,6 +355,7 @@ impl WsConn {
             wire.ws(format_args!("ws_enc_cntrl(), error adding payload: {code}"));
             return Err(stop);
         }
+        self.control_end = self.sendbuf.end();
         self.pending = None;
         Ok(())
     }
@@ -627,13 +632,20 @@ impl WsConn {
         self.enc.write_payload(said, payload, &mut self.sendbuf)
     }
 
-    /// The pong waiting is sent now, if it can be, after a receive
-    /// (`curl_ws_recv`): a failure is no receive's.
-    pub(crate) fn send_pending(&mut self, wire: &mut dyn Wire, in_callback: bool) {
-        if self.pending.is_some() && self.add_pending(wire).is_ok() {
-            // As C's, whatever the flush comes to.
-            let _flushed = self.flush(wire, in_callback);
+    /// After a receive, the pong waiting, or the rest of one queued and
+    /// not all sent, is sent as far as the connection takes it, unless a
+    /// frame's payload is under way (`curl_ws_recv`'s flush): the
+    /// application may not send again for a while.
+    pub(crate) fn flush_controls(
+        &mut self,
+        wire: &mut dyn Wire,
+        in_callback: bool,
+    ) -> Result<(), Stop> {
+        let owed = self.pending.is_some() || self.sendbuf.holds_before(self.control_end);
+        if self.enc.remain > 0 || !owed {
+            return Ok(());
         }
+        self.flush(wire, in_callback)
     }
 
     /// Receive into `buf` what payload has come of the next frame, more
@@ -869,8 +881,10 @@ pub(crate) fn api_start_frame(
 
 /// The application receives into `buf` what has come of the next frame
 /// (`curl_ws_recv`), answering pings unless frames are `raw` or it
-/// answers them itself; the pong waiting is sent after, unless the
-/// upload sends it.
+/// answers them itself; the pong waiting, or the rest of one, is sent
+/// after, whether a frame came or none yet, unless the upload sends it.
+/// With none come, a pong that fails to go fails the receive; after a
+/// frame, it is no receive's failure.
 pub(crate) fn api_recv(
     ws: &mut WsConn,
     wire: &mut dyn Wire,
@@ -880,19 +894,24 @@ pub(crate) fn api_recv(
     in_callback: bool,
 ) -> Result<crate::ws::Received, ErrorKind> {
     let len = buf.len();
-    let frame = match ws.recv(wire, buf, auto_pong) {
-        Ok(frame) => frame,
-        Err(Stop::Again) => return Ok(crate::ws::Received::WouldBlock),
+    let got = match ws.recv(wire, buf, auto_pong) {
+        Ok(frame) => {
+            let (n, at, left) = (frame.len, frame.offset, frame.bytes_left);
+            wire.ws(format_args!(
+                "curl_ws_recv(len={len}) -> {n} bytes (frame at {at}, {left} left)"
+            ));
+            crate::ws::Received::Frame(frame)
+        }
+        Err(Stop::Again) => crate::ws::Received::WouldBlock,
         Err(Stop::Failed(kind)) => return Err(kind),
     };
-    let (n, at, left) = (frame.len, frame.offset, frame.bytes_left);
-    wire.ws(format_args!(
-        "curl_ws_recv(len={len}) -> {n} bytes (frame at {at}, {left} left)"
-    ));
     if !raw && !ws.using_reader {
-        ws.send_pending(wire, in_callback);
+        let flushed = ws.flush_controls(wire, in_callback);
+        if let (crate::ws::Received::WouldBlock, Err(Stop::Failed(kind))) = (got, flushed) {
+            return Err(kind);
+        }
     }
-    Ok(crate::ws::Received::Frame(frame))
+    Ok(got)
 }
 
 /// What takes the payload a receive gets into the application's buffer

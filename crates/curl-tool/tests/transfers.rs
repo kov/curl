@@ -1041,8 +1041,11 @@ fn upload_held_open(s: &Scratch, name: &str) -> (Duration, Option<i32>, Vec<u8>)
     let writer = std::thread::spawn(move || {
         input.write_all(b"abc").unwrap();
         std::thread::sleep(Duration::from_millis(1500));
-        input.write_all(b"def").unwrap();
-        std::thread::sleep(Duration::from_secs(6));
+        // The tool may have gone by then.
+        match input.write_all(b"def") {
+            Ok(()) => std::thread::sleep(Duration::from_secs(6)),
+            Err(e) => assert_eq!(e.kind(), std::io::ErrorKind::BrokenPipe),
+        }
     });
     let status = child.wait().unwrap();
     let took = start.elapsed();
@@ -1051,12 +1054,12 @@ fn upload_held_open(s: &Scratch, name: &str) -> (Duration, Option<i32>, Vec<u8>)
 }
 
 /// Under `--max-time`, a read of the upload waits for input no longer
-/// than the time left, and past it ends the upload without reading: a
-/// read that came back late with more is the last (`tool_read_cb`).
-/// Standard input and a named file alike; the tool is done when the
-/// late part came, not when its writer let go, and fails as out of time
-/// (exit 28): the library looks at its time limit as the upload ends.
-/// Windows has no FIFO, and C's tool waits for no input there.
+/// than the time left, and once it is spent aborts the transfer, which
+/// fails as out of time (exit 28) with what was read before: the late
+/// part is never read (`tool_read_cb`, upstream afcfc693e7). Standard
+/// input and a named file alike; the tool is done as its time is, not
+/// when the late part comes or its writer lets go. Windows has no FIFO,
+/// and C's tool waits for no input there.
 #[cfg(unix)]
 #[test]
 fn an_upload_ends_once_its_time_is_up() {
@@ -1065,10 +1068,10 @@ fn an_upload_ends_once_its_time_is_up() {
     assert!(made.success());
     for name in ["-", "fifo"] {
         let (took, code, wrote) = upload_held_open(&s, name);
-        assert_eq!(wrote, b"abcdef", "{name}");
-        // The upload over, the time limit is found spent.
+        assert_eq!(wrote, b"abc", "{name}");
         assert_eq!(code, Some(28), "{name}");
-        assert!(took < Duration::from_secs(5), "{name}: {took:?}");
+        // Before the late part comes, 1.5 s in.
+        assert!(took < Duration::from_millis(1400), "{name}: {took:?}");
     }
 }
 

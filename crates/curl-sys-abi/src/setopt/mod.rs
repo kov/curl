@@ -2154,7 +2154,9 @@ pub unsafe extern "C" fn curl_easy_setopt(
                 refused(easy, option);
                 CURLE_BAD_FUNCTION_ARGUMENT
             }
-            Err(crate::share::Refused::InCallback) => CURLE_BAD_FUNCTION_ARGUMENT,
+            Err(crate::share::Refused::InCallback | crate::share::Refused::NoShare) => {
+                CURLE_BAD_FUNCTION_ARGUMENT
+            }
             Err(crate::share::Refused::OutOfMemory) => ffi::CURLE_OUT_OF_MEMORY,
         };
     }

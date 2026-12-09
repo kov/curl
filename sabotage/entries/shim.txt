@@ -429,9 +429,11 @@ witness: curl-sys-abi handle_tests::a_bad_argument_in_a_callback_is_told_as_in_c
 file: crates/curl-sys-abi/src/setopt/mod.rs
 witness: curl-sys-abi handle_tests::a_callback_cannot_change_the_share
 --- old
-            Err(crate::share::Refused::InCallback) => CURLE_BAD_FUNCTION_ARGUMENT,
+            Err(crate::share::Refused::InCallback | crate::share::Refused::NoShare) => {
+                CURLE_BAD_FUNCTION_ARGUMENT
+            }
 --- new
-            Err(crate::share::Refused::InCallback) => {
+            Err(crate::share::Refused::InCallback | crate::share::Refused::NoShare) => {
                 refused(easy, option);
                 CURLE_BAD_FUNCTION_ARGUMENT
             }

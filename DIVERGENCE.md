@@ -720,13 +720,6 @@ so: weaknesses kept because C has them.
   runs under the share's own lock. A writer changing the cache sees no change in what it is given.
   Pinned by `a_share_s_cache_is_not_locked_across_the_application` (same file).
 
-## Handles the application never made
-
-- **The connection lock at share cleanup is called with no handle.** When `curl_share_cleanup`
-  closes the share's connections, the lock and unlock functions get NULL for the handle; C
-  gives them the share's internal admin handle, an easy handle the application never created.
-  Pinned by `a_share_is_held_and_locked_as_in_c` (`crates/curl-sys-abi/src/handle_tests.rs`).
-
 ## Handles C closes inside a read
 
 - **A pushed transfer that cannot start goes as its parent's step ends.** When the push

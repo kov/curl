@@ -92,8 +92,6 @@ lock cookie single
 unlock cookie
 lock share single
 unlock share
-lock share single
-unlock share
 </stdout>
 </verify>
 </testcase>

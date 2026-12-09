@@ -5984,14 +5984,9 @@ fn a_share_is_held_and_locked_as_in_c() {
         curl_easy_cleanup(one);
         curl_easy_cleanup(copy);
     }
-    // Its connections closed under their lock (`Curl_cpool_destroy`).
-    let null = ptr::null_mut();
-    let connect = (true, ffi::CURL_LOCK_DATA_CONNECT.0 as c_int, 0);
-    let unconnect = (false, ffi::CURL_LOCK_DATA_CONNECT.0 as c_int, 0);
-    assert_eq!(
-        std::mem::take(&mut *LOCKS.lock().unwrap()),
-        [share(null), unshare(null), connect, unconnect]
-    );
+    // Its cleanup calls no lock function, for the share itself or its
+    // connections as they close (`share_destroy`).
+    assert_eq!(std::mem::take(&mut *LOCKS.lock().unwrap()), []);
 }
 
 /// The proxy options reach the transfer's, checked as setopt.c checks

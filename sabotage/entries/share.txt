@@ -499,14 +499,6 @@ features: test-util debug-hooks
 --- new
         self.0 & bit != 0
 
-=== a share's cleanup tells CONNECT by a kind it does not keep
-file: crates/curl-sys-abi/src/share.rs
-witness: curl-sys-abi handle_tests::a_share_is_held_and_locked_as_in_c
---- old
-    let connections = gone.core.keeps(Kind::Connections);
---- new
-    let connections = gone.core.keeps(Kind::Names) && !gone.core.keeps(Kind::Connections);
-
 === a share says it keeps TLS sessions it has let go
 file: crates/curl-core/src/share.rs
 witness: curl-core share::tests::what_is_kept_changes_only_while_the_share_is_idle
@@ -751,16 +743,6 @@ features: test-util
 --- new
         let reachable = self.handle_own;
 
-=== a share cleaned up is freed though its lock function linked a handle to it
-file: crates/curl-sys-abi/src/share.rs
-witness: curl-sys-abi share::tests::a_handle_its_lock_function_links_keeps_a_cleaned_share
---- old
-    // share then stays the handles', the last of which frees it.
-    if shim.in_use() {
---- new
-    // share then stays the handles', the last of which frees it.
-    if shim.in_use() && false {
-
 === a share's own upkeep closes a failed connection under the application's lock
 file: crates/curl-core/src/share.rs
 witness: curl-core proto::http::tests::h2::a_share_s_connection_whose_upkeep_fails_closes_out_of_its_locks
@@ -825,3 +807,21 @@ witness: curl-core proto::http::tests::h2::a_share_s_connection_whose_upkeep_fai
         });
 --- new
         held.close(&mut **lock(&self.0.net));
+
+=== a share's cleanup calls the lock functions for itself
+file: crates/curl-sys-abi/src/share.rs
+witness: curl-sys-abi handle_tests::a_share_is_held_and_locked_as_in_c
+--- old
+    let gone = unsafe { Box::from_raw(sh.cast::<ShimShare>()) };
+--- new
+    let locked = shim.lock_share(ptr::null_mut());
+    shim.unlock_share(ptr::null_mut(), locked);
+    let gone = unsafe { Box::from_raw(sh.cast::<ShimShare>()) };
+
+=== a pointer that is no share is taken as none
+file: crates/curl-sys-abi/src/share.rs
+witness: curl-sys-abi share::tests::a_pointer_that_is_no_share_is_refused
+--- old
+        return Err(Refused::NoShare);
+--- new
+        return Ok(());

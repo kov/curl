@@ -361,3 +361,27 @@ witness: curl-sys-abi mime::tests::a_tree_is_attached_once
     let ready = match unsafe { attachable_under(sub, root) } {
 --- new
     let ready = match unsafe { attachable_to_post(sub) } {
+
+=== a part keeps the header list given it without freeing it
+file: crates/curl-sys-abi/src/mime.rs
+witness: curl-sys-abi mime::tests::a_part_copies_its_header_lines
+--- old
+    if take_ownership != 0 {
+--- new
+    if take_ownership != 0 && headers.is_null() {
+
+=== a part frees the header list given it though its copy failed
+file: crates/curl-sys-abi/src/mime.rs
+witness: curl-sys-abi mime::tests::a_part_copies_its_header_lines
+features: debug-hooks
+--- old
+    let Some(lines) = (unsafe { copy_list(headers) }) else {
+        return ffi::CURLE_OUT_OF_MEMORY;
+    };
+--- new
+    let Some(lines) = (unsafe { copy_list(headers) }) else {
+        if take_ownership != 0 {
+            unsafe { crate::strings::curl_slist_free_all(headers) };
+        }
+        return ffi::CURLE_OUT_OF_MEMORY;
+    };

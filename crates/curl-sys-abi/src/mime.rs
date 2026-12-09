@@ -63,10 +63,9 @@ pub(crate) struct ShimPart {
     filename: Option<Vec<u8>>,
     mime_type: Option<Vec<u8>>,
     encoder: Option<Encoder>,
-    /// `curl_mime_headers`: the application's list, freed with the part
-    /// if it gave it to the part.
-    headers: *mut curl_slist,
-    headers_owned: bool,
+    /// `curl_mime_headers`: the lines of the application's list, copied
+    /// as it was given (`Curl_frzn_strs_from_slist`).
+    headers: Vec<Vec<u8>>,
     content: PartContent,
     /// A request's reading reached it since it last started over: C's
     /// part state past its start, kept across the trees built of it.
@@ -171,8 +170,7 @@ unsafe fn add_part(mime: NonNull<ShimMime>) -> Option<NonNull<ShimPart>> {
         filename: None,
         mime_type: None,
         encoder: None,
-        headers: ptr::null_mut(),
-        headers_owned: false,
+        headers: Vec::new(),
         content: PartContent::None,
         reached: Reached::new().ok()?,
     })
@@ -441,16 +439,21 @@ pub unsafe extern "C" fn curl_mime_headers(
     let Some(p) = (unsafe { part_at(part) }) else {
         return CURLE_BAD_FUNCTION_ARGUMENT;
     };
-    if p.headers_owned {
-        // The same list given again stays.
-        if p.headers != headers {
-            // SAFETY: the part was given the list to free.
-            unsafe { crate::strings::curl_slist_free_all(p.headers) };
-        }
-        p.headers_owned = false;
+    // The lines it had go first, so a copy that fails leaves none.
+    p.headers = Vec::new();
+    if headers.is_null() {
+        return CURLE_OK;
     }
-    p.headers = headers;
-    p.headers_owned = !headers.is_null() && take_ownership != 0;
+    // SAFETY: as the caller guarantees, a live list.
+    let Some(lines) = (unsafe { copy_list(headers) }) else {
+        return ffi::CURLE_OUT_OF_MEMORY;
+    };
+    p.headers = lines;
+    // The part takes the list only when it took its lines.
+    if take_ownership != 0 {
+        // SAFETY: the application gave the part the list to free.
+        unsafe { crate::strings::curl_slist_free_all(headers) };
+    }
     CURLE_OK
 }
 const _: ffi::proto::curl_mime_headers = curl_mime_headers;
@@ -663,10 +666,6 @@ unsafe fn free_tree(mime: NonNull<ShimMime>) {
                 next = Some(sub);
             }
             clear_content(&mut part);
-            if part.headers_owned {
-                // SAFETY: the part was given the list to free.
-                unsafe { crate::strings::curl_slist_free_all(part.headers) };
-            }
         }
         // SAFETY: made by `Box::leak` in `new_tree`, freed once.
         drop(unsafe { Box::from_raw(m.as_ptr()) });
@@ -838,9 +837,8 @@ fn copy_tree(from: &ShimMime) -> Option<NonNull<ShimMime>> {
                     PartContent::Subparts(sub)
                 }
             };
-            if !src.headers.is_null() {
-                dst.headers = duplicate_list(src.headers)?;
-                dst.headers_owned = true;
+            for line in &src.headers {
+                dst.headers.try_push(copy(line).ok()?).ok()?;
             }
             dst.encoder = src.encoder;
             dst.mime_type = src.mime_type.as_deref().map(copy).transpose().ok()?;
@@ -857,25 +855,26 @@ fn copy_tree(from: &ShimMime) -> Option<NonNull<ShimMime>> {
     Some(to)
 }
 
-/// A copy of a list, its nodes the application's to free.
-fn duplicate_list(list: *mut curl_slist) -> Option<*mut curl_slist> {
-    let mut copy: *mut curl_slist = ptr::null_mut();
+/// The lines of the application's list at `list`, copied; none if
+/// memory runs out. A node without a string has no line.
+///
+/// # Safety
+///
+/// `list` is a live list from `curl_slist_append`.
+unsafe fn copy_list(list: *mut curl_slist) -> Option<Vec<Vec<u8>>> {
+    let mut lines = Vec::new();
     let mut at = list;
     while let Some(node) = NonNull::new(at) {
-        // SAFETY: a live list's nodes.
+        // SAFETY: a live list's nodes, as the caller guarantees.
         let node = unsafe { node.as_ref() };
-        // SAFETY: `copy` is NULL or the list built so far; `data` a C
-        // string.
-        let grown = unsafe { crate::strings::curl_slist_append(copy, node.data) };
-        if grown.is_null() {
-            // SAFETY: the list built so far, ours.
-            unsafe { crate::strings::curl_slist_free_all(copy) };
-            return None;
+        if !node.data.is_null() {
+            // SAFETY: each node holds a C string.
+            let line = unsafe { CStr::from_ptr(node.data) }.to_bytes();
+            lines.try_push(copy(line).ok()?).ok()?;
         }
-        copy = grown;
         at = node.next;
     }
-    Some(copy)
+    Some(lines)
 }
 
 /// What a handle may post besides its own body.
@@ -1065,16 +1064,8 @@ fn build(
             }
         };
         let mut headers = Vec::new();
-        let mut at = src.headers;
-        while let Some(node) = NonNull::new(at) {
-            // SAFETY: the application's live list.
-            let node = unsafe { node.as_ref() };
-            if !node.data.is_null() {
-                // SAFETY: each node holds a C string.
-                let line = unsafe { CStr::from_ptr(node.data) }.to_bytes();
-                headers.try_push(copy(line)?)?;
-            }
-            at = node.next;
+        for line in &src.headers {
+            headers.try_push(copy(line)?)?;
         }
         mime.add(Part {
             name: src.name.as_deref().map(copy).transpose()?,
@@ -1844,6 +1835,56 @@ mod tests {
             assert_eq!(copy.parts()[0].headers, [&b"X-A: 1"[..], b"X-B: 2"]);
             curl_easy_cleanup(d);
             curl_easy_cleanup(c);
+        }
+    }
+
+    /// A part copies the header lines it is given: the list may be freed
+    /// at once, a line appended after is not taken, and a list given to
+    /// the part is freed when its lines are taken (`curl_mime_headers`).
+    #[test]
+    fn a_part_copies_its_header_lines() {
+        let c = curl_easy_init();
+        // SAFETY: live trees, parts, lists and handles throughout.
+        unsafe {
+            let m = curl_mime_init(ptr::null_mut());
+            let p = curl_mime_addpart(m);
+            let list = crate::strings::curl_slist_append(ptr::null_mut(), c"X-A: 1".as_ptr());
+            assert_eq!(super::curl_mime_headers(p, list, 0), CURLE_OK);
+            crate::strings::curl_slist_append(list, c"X-B: 2".as_ptr());
+            crate::strings::curl_slist_free_all(list);
+            let q = curl_mime_addpart(m);
+            let given = crate::strings::curl_slist_append(ptr::null_mut(), c"X-C: 3".as_ptr());
+            assert_eq!(super::curl_mime_headers(q, given, 1), CURLE_OK);
+            assert_eq!(post(c, m), CURLE_OK);
+            let sent = posted(c).expect("the handle's");
+            assert_eq!(sent.parts()[0].headers, [&b"X-A: 1"[..]]);
+            assert_eq!(sent.parts()[1].headers, [&b"X-C: 3"[..]]);
+            curl_easy_cleanup(c);
+            curl_mime_free(m);
+        }
+        // A list given to the part is freed as its lines are taken, and
+        // only then: a copy that fails leaves it the caller's.
+        use crate::formdata::tests::{HELD, counting};
+        counting();
+        let held = || HELD.with(core::cell::Cell::get);
+        // SAFETY: a tree, its part and a list, made and freed here.
+        unsafe {
+            let m = curl_mime_init(ptr::null_mut());
+            let p = curl_mime_addpart(m);
+            let given = crate::strings::curl_slist_append(ptr::null_mut(), c"X-C: 3".as_ptr());
+            let before = held();
+            #[cfg(feature = "debug-hooks")]
+            {
+                let (refused, any) = curl_alloc::track::fail_once_after_here(0, || {
+                    super::curl_mime_headers(p, given, 1)
+                });
+                assert!(any, "the copy allocates");
+                assert_eq!(refused, ffi::CURLE_OUT_OF_MEMORY);
+                assert_eq!(held(), before, "the list is still the caller's");
+            }
+            assert_eq!(super::curl_mime_headers(p, given, 1), CURLE_OK);
+            assert_eq!(held(), before - 2, "the list's node and string are freed");
+            curl_mime_free(m);
         }
     }
 }

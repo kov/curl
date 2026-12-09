@@ -678,8 +678,9 @@ fn libcurl_part(p: &ToolPart, n: &[u8], source: &mut Source) -> Result<(), OutOf
         let list = source.slist(p.headers.iter().map(Vec::as_slice))?;
         let list = try_format(format_args!("{list}"))?;
         let list = list.as_bytes();
-        source.code(&[b"curl_mime_headers(part", n, b", slist", list, b", 1);"])?;
-        // Freed with the part.
+        // The part copies the list, which is freed at once.
+        source.code(&[b"curl_mime_headers(part", n, b", slist", list, b", 0);"])?;
+        source.code(&[b"curl_slist_free_all(slist", list, b");"])?;
         source.code(&[b"slist", list, b" = NULL;"])?;
     }
     Ok(())
@@ -1229,7 +1230,8 @@ mod tests {
   part1 = curl_mime_addpart(mime1);
   curl_mime_filedata(part1, \"h.txt\");
   curl_mime_name(part1, \"g\");
-  curl_mime_headers(part1, slist1, 1);
+  curl_mime_headers(part1, slist1, 0);
+  curl_slist_free_all(slist1);
   slist1 = NULL;
   part1 = curl_mime_addpart(mime1);
   mime2 = curl_mime_init(curl);

@@ -50,7 +50,7 @@ pub(super) enum Query {
     NotYet,
 }
 
-const UPPER_HEX: &[u8; 16] = b"0123456789ABCDEF";
+pub(super) const UPPER_HEX: &[u8; 16] = b"0123456789ABCDEF";
 
 /// Each byte's value as a hex digit, 0xff for none (C's `hextable`): two
 /// digits' values or'ed have no high bits set exactly when both are

@@ -295,6 +295,26 @@ impl Whole<'_> {
         self.written += s.len();
         self.sink.write(s).map_err(sink_out_of_memory)
     }
+
+    /// `s`, each `sep` in it written as `%XX` (`encode_sep`).
+    fn put_encoding(&mut self, s: &[u8], sep: Option<u8>) -> Result<(), UrlErrorKind> {
+        let Some(sep) = sep else {
+            return self.put(s);
+        };
+        let mut pieces = s.split(|&b| b == sep);
+        if let Some(first) = pieces.next() {
+            self.put(first)?;
+        }
+        for piece in pieces {
+            self.put(&[
+                b'%',
+                encode::UPPER_HEX[usize::from(sep >> 4)],
+                encode::UPPER_HEX[usize::from(sep & 0xf)],
+            ])?;
+            self.put(piece)?;
+        }
+        Ok(())
+    }
 }
 
 /// A part of a URL, as `CURLUPART_*` names it.
@@ -1296,6 +1316,31 @@ impl Url {
             .options
             .as_deref()
             .filter(|_| known.is_none_or(|k| k.flags.url_options));
+        // A scheme with login options reads the user and the password up
+        // to a `;`, and the options up to a `:` when no password comes
+        // first: such a byte in the part is written encoded, so the URL
+        // reads back into the same parts.
+        let separators = |part: Option<&[u8]>, sep: u8| -> Option<u8> {
+            known
+                .is_some_and(|k| k.flags.url_options)
+                .then_some(sep)
+                .filter(|&sep| part.is_some_and(|p| p.contains(&sep)))
+        };
+        let user_sep = separators(user, b';');
+        let password_sep = separators(password, b';');
+        let options_sep = separators(options, b':').filter(|_| password.is_none());
+        // Each such byte takes two more as `%XX`.
+        let encoded = [
+            (user, user_sep),
+            (password, password_sep),
+            (options, options_sep),
+        ]
+        .iter()
+        .filter_map(|&(part, sep)| {
+            let (part, sep) = (part?, sep?);
+            Some(part.iter().filter(|&&b| b == sep).count() * 2)
+        })
+        .sum::<usize>();
         let shown_host = if host.first() == Some(&b'[') {
             match &self.zone_id {
                 Some(zone) => {
@@ -1312,7 +1357,7 @@ impl Url {
         } else {
             opts.idn(host, host, idn)?
         };
-        sink.reserve(room(shown_host.as_ref().map_or(0, Vec::len)))
+        sink.reserve(room(shown_host.as_ref().map_or(0, Vec::len) + encoded))
             .map_err(sink_out_of_memory)?;
         let mut out = Whole { sink, written: 0 };
         if !opts.no_guess_scheme || !self.scheme.as_ref().is_some_and(|s| s.guessed) {
@@ -1320,15 +1365,15 @@ impl Url {
             out.put(b"://")?;
         }
         if let Some(user) = user {
-            out.put(user)?;
+            out.put_encoding(user, user_sep)?;
         }
         if let Some(password) = password {
             out.put(b":")?;
-            out.put(password)?;
+            out.put_encoding(password, password_sep)?;
         }
         if let Some(options) = options {
             out.put(b";")?;
-            out.put(options)?;
+            out.put_encoding(options, options_sep)?;
         }
         if user.is_some() || password.is_some() || options.is_some() {
             out.put(b"@")?;

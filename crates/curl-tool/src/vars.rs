@@ -7,7 +7,7 @@ use curl_alloc::{OutOfMemory, TryVec as _, try_format};
 use crate::msgs::Messages;
 use crate::options::ParamError;
 use crate::slurp::{self, As, ReadFailed};
-use curl_os::text::Mode;
+use curl_os::text::{Mode, Reader};
 
 /// The longest expansion, and the longest result of a function, less one
 /// (`MAX_EXPAND_CONTENT`, its terminating zero counted).
@@ -82,18 +82,12 @@ impl Variables {
             msgs.warn(&[text.as_bytes()]);
             return Ok(());
         }
-        let mut imported = None;
-        if import {
-            // Not `curl_getenv`, so that a value set empty is one.
-            match curl_os::env::var(name)? {
-                Some(value) => imported = Some(value),
-                None if line.is_empty() => {
-                    msgs.error(&[b"Variable '", name, b"' import fail, not set"]);
-                    return Err(ParamError::ExpandError);
-                }
-                None => {}
-            }
-        }
+        // Not `curl_getenv`, so that a value set empty is one.
+        let imported = if import {
+            curl_os::env::var(name)?
+        } else {
+            None
+        };
         let mut start: u64 = 0;
         let mut end: Option<u64> = None;
         if line.first() == Some(&b'[') && line.get(1).is_some_and(u8::is_ascii_digit) {
@@ -115,12 +109,23 @@ impl Variables {
                 return Err(ParamError::VarSyntax);
             }
         }
-        // The environment's value is taken whole.
-        let content = if let Some(value) = imported {
-            value
-        } else if let Some(file) = line.strip_prefix(b"@") {
+        // Known missing only now, so that a range after the name is read
+        // first.
+        if import && imported.is_none() && line.is_empty() {
+            msgs.error(&[b"Variable '", name, b"' import fail, not set"]);
+            return Err(ParamError::ExpandError);
+        }
+        // The environment's value, or else the content given, takes the
+        // range as an assignment does.
+        let given = match &imported {
+            Some(value) => Some(&value[..]),
+            None => line.strip_prefix(b"="),
+        };
+        let content = if imported.is_none()
+            && let Some(file) = line.strip_prefix(b"@")
+        {
             read_range(file, start, end, msgs)?
-        } else if let Some(text) = line.strip_prefix(b"=") {
+        } else if let Some(text) = given {
             let len = text.len() as u64;
             let taken = if start == 0 && end.is_none() {
                 text
@@ -165,9 +170,11 @@ impl Variables {
         let mut added = false;
         while let Some(at) = find(line, b"{{") {
             if at > 0 && line[at - 1] == b'\\' {
-                // Taken as it is, without the backslash.
+                // Taken as it is, without the backslash: a change to the
+                // line, even with no variable in it.
                 out.add(&line[..at - 1])?;
                 out.add(b"{{")?;
+                added = true;
                 line = &line[at + 2..];
                 continue;
             }
@@ -384,7 +391,7 @@ fn read_range(
     msgs: &Messages,
 ) -> Result<Vec<u8>, ParamError> {
     let read = if name == b"-" {
-        slurp::read(name, As::Binary, Mode::Binary)
+        return read_stdin_range(start, end);
     } else {
         match curl_os::fs::with_c_name(name, curl_os::fs::open_read) {
             Ok(mut file) => slurp::read_from(&mut file, As::Binary, Mode::Binary),
@@ -408,9 +415,72 @@ fn read_range(
     Ok(bytes)
 }
 
+/// The bytes of standard input from `start` to `end`, both included,
+/// counted from where it is: no byte after `end` is read, so the next
+/// reader of standard input starts there (`file2memory_range`).
+fn read_stdin_range(start: u64, end: Option<u64>) -> Result<Vec<u8>, ParamError> {
+    let mut file = curl_os::fs::stdin().map_err(|_| ParamError::ReadError)?;
+    let mode = curl_os::fs::mode(curl_os::fs::Std::In);
+    read_stream_range(&mut Reader::new(&mut file, mode), start, end)
+}
+
+/// `read_stdin_range` on any stream.
+fn read_stream_range(
+    stream: &mut dyn std::io::Read,
+    start: u64,
+    end: Option<u64>,
+) -> Result<Vec<u8>, ParamError> {
+    let mut bytes = Vec::new();
+    let mut at: u64 = 0;
+    let mut buf = [0; 4096];
+    loop {
+        // Never past `end`: once there, the loop has ended.
+        let want = end.map_or(buf.len(), |end| {
+            usize::try_from(end - at + 1).map_or(buf.len(), |left| left.min(buf.len()))
+        });
+        let n = match stream.read(&mut buf[..want]) {
+            Ok(0) => break,
+            Ok(n) => n,
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(_) => return Err(ParamError::ReadError),
+        };
+        // Bytes before `start` are read and dropped.
+        let skip = usize::try_from(start.saturating_sub(at)).map_or(n, |skip| skip.min(n));
+        bytes.try_extend_from_slice(&buf[skip..n])?;
+        at += n as u64;
+        if end.is_some_and(|end| at > end) {
+            break;
+        }
+    }
+    Ok(bytes)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A range of a stream reads no byte past its end, so a second range
+    /// reads on from there; bytes before the start are dropped.
+    #[test]
+    fn a_range_reads_no_further_than_its_end() {
+        /// A stream that says how far it was read.
+        struct Counted<'a>(&'a [u8], usize);
+        impl std::io::Read for Counted<'_> {
+            fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+                // At most three bytes a read, as a pipe may give them.
+                let n = buf.len().min(3).min(self.0.len() - self.1);
+                buf[..n].copy_from_slice(&self.0[self.1..self.1 + n]);
+                self.1 += n;
+                Ok(n)
+            }
+        }
+        let mut s = Counted(b"0123456789abcdef", 0);
+        assert_eq!(read_stream_range(&mut s, 2, Some(6)).unwrap(), b"23456");
+        assert_eq!(s.1, 7, "read through the end only");
+        assert_eq!(read_stream_range(&mut s, 0, Some(1)).unwrap(), b"78");
+        assert_eq!(read_stream_range(&mut s, 3, None).unwrap(), b"cdef");
+        assert_eq!(read_stream_range(&mut s, 0, None).unwrap(), b"");
+    }
 
     fn quiet() -> Messages {
         let mut msgs = Messages::new();
@@ -458,9 +528,11 @@ mod tests {
             &format!("{{{{{long}}}}}y"),
         );
         // Nothing replaced: the line is used as it is.
-        for line in ["plain", "\\{{a}}", "{{a", "{{a.b}}", "{{}}"] {
+        for line in ["plain", "{{a", "{{a.b}}", "{{}}"] {
             assert_eq!(expand(&v, line), Ok(None), "{line}");
         }
+        // An escaped `{{` alone is a change: the backslash goes.
+        same("\\{{a}}", "{{a}}");
         for line in ["{{a:}}", "{{a:trim,url}}", "{{a:super}}", "{{a:trimx}}"] {
             assert_eq!(expand(&v, line), Err(ParamError::ExpandError), "{line}");
         }

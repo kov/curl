@@ -137,34 +137,23 @@ pub(crate) fn rate(s: &[u8], bad: &mut dyn FnMut(&[u8])) -> Result<u64, ParamErr
 }
 
 /// A number of seconds with an optional fraction, in milliseconds, as
-/// `secs2ms` reads it: nothing may follow it.
+/// `secs2ms` reads it: nothing may follow it. Fraction digits past the
+/// third are read but count for nothing.
 pub(crate) fn seconds_as_millis(s: &[u8]) -> Result<u64, ParamError> {
-    const DIGITS: [u64; 9] = [
-        1,
-        10,
-        100,
-        1000,
-        10000,
-        100_000,
-        1_000_000,
-        10_000_000,
-        100_000_000,
-    ];
     let (secs, rest) = leading_number(s, LONG_MAX / 1000 - 1).ok_or(ParamError::BadNumeric)?;
     let mut millis = 0;
     let mut rest = rest;
     if let Some(fraction) = rest.strip_prefix(b".") {
-        let (mut fracs, mut len) =
-            digits_up_to(fraction, 10, LONG_MAX).map_err(|()| ParamError::NumberTooLarge)?;
+        let len = fraction.iter().take_while(|b| b.is_ascii_digit()).count();
         if len == 0 {
             return Err(ParamError::BadNumeric);
         }
+        millis = fraction[..len]
+            .iter()
+            .zip([100, 10, 1])
+            .map(|(&d, place)| u64::from(d - b'0') * place)
+            .sum();
         rest = &fraction[len..];
-        while len > DIGITS.len() || fracs > LONG_MAX / 100 {
-            fracs /= 10;
-            len -= 1;
-        }
-        millis = fracs * 100 / DIGITS[len - 1];
     }
     if !rest.is_empty() {
         return Err(ParamError::BadNumeric);
@@ -197,27 +186,20 @@ pub(crate) fn size(s: &[u8]) -> Result<u64, ParamError> {
         None | Some(b'b') if plen > 0 => return Err(ParamError::BadUse),
         None | Some(b'b') => (1, 0),
         Some(u) => {
-            let (mul, mlen): (u64, usize) = match u {
-                b'p' => (1 << 50, 16),
-                b't' => (1 << 40, 13),
-                b'g' => (1 << 30, 10),
-                b'm' => (1 << 20, 7),
-                b'k' => (1 << 10, 4),
+            let mul: u64 = match u {
+                b'p' => 1 << 50,
+                b't' => 1 << 40,
+                b'g' => 1 << 30,
+                b'm' => 1 << 20,
+                b'k' => 1 << 10,
                 _ => return Err(ParamError::BadUse),
             };
+            // The fraction scaled one digit at a time, from the right: the
+            // sum stays below ten units, and no digit is dropped.
             let mut add = 0;
-            if prec != 0 {
-                // Digits past what the unit can tell apart are dropped.
-                while mlen <= plen {
-                    prec /= 10;
-                    plen -= 1;
-                }
-                let frac = 10u64.pow(u32::try_from(plen).expect("fewer digits than the unit's"));
-                add = if LONG_MAX / mul > prec {
-                    mul * prec / frac
-                } else {
-                    (mul / frac) * prec
-                };
+            for _ in 0..plen {
+                add = ((prec % 10) * mul + add) / 10;
+                prec /= 10;
             }
             (mul, add)
         }
@@ -295,12 +277,9 @@ mod tests {
         for (input, want) in cases {
             assert_eq!(size(input.as_bytes()), want, "{input}");
         }
-        // A fraction as long as the unit's digits is cut by one: the C
-        // tool takes `1.1234k` as 1149 bytes, as `1.123k`.
-        assert_eq!(size(b"1.1234k"), Ok(1149));
-        // At `LONG_MAX / mul == prec` C takes the second form, which rounds
-        // the unit down first.
-        assert_eq!(size(b"0.8191p"), Ok(922_224_613_692_644));
+        // Every digit of the fraction counts, however many the unit has.
+        assert_eq!(size(b"1.1234k"), Ok(1150));
+        assert_eq!(size(b"0.8191p"), Ok(922_224_613_694_793));
         // The fraction counts against the limit.
         assert_eq!(size(b"9007199254740991.5k"), Ok(9_223_372_036_854_775_296));
         assert_eq!(

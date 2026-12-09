@@ -1087,6 +1087,14 @@ pub(super) fn enter_chain<H: Host>(
     };
     match reached {
         SetupPoint::Resolving => return chain(head, reached, None, true),
+        // Retrying, the SOCKS filter put the happy eyeballs filter below
+        // it itself (`socks_proxy_cf_connect`): SETUP adds none.
+        SetupPoint::Racing { started: false } if setup.socks_retry().is_some() => {
+            let racing = chain(head, SetupPoint::Racing { started: true }, None, true);
+            entry(cx, racing);
+            *entered = true;
+            return racing;
+        }
         SetupPoint::Racing { started: false } => {
             // The happy eyeballs filter is added (`cf_setup_add_ip_happy`).
             entry(cx, chain(head, reached, None, true));
@@ -1140,12 +1148,15 @@ pub(super) fn enter_chain<H: Host>(
             if leg.version.resolves_locally() && !made.target_filter {
                 names::target_created(cx, leg.to, leg.version.ip(plan.ip()));
             }
-            let at = port_text(leg.to.port());
-            trace::of_with(
-                cx,
-                Component::Setup,
-                &[b"added SOCKS filter to ", leg.to.name(), at.bytes()],
-            );
+            // A handshake retried is the same filter's, added once.
+            if setup.socks_retry().is_none() {
+                let at = port_text(leg.to.port());
+                trace::of_with(
+                    cx,
+                    Component::Setup,
+                    &[b"added SOCKS filter to ", leg.to.name(), at.bytes()],
+                );
+            }
             Component::Socks
         }
         Due::Tunnel => {

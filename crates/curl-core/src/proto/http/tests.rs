@@ -5448,6 +5448,234 @@ fn a_socks_refusal_fails_with_the_proxy_s_error() {
     );
 }
 
+/// A SOCKS5 proxy's refusal of the address type, code 8.
+const SOCKS5_NO_ADDRESS_TYPE: &[u8] = b"\x05\x08\x00\x01\x00\x00\x00\x00\x00\x00";
+
+/// What a SOCKS5 proxy is sent for `ip` at port 80: the offer of no
+/// authentication, then the request.
+fn socks5_asked(ip: std::net::IpAddr) -> Vec<u8> {
+    let mut want = b"\x05\x01\x00\x05\x01\x00".to_vec();
+    match ip {
+        std::net::IpAddr::V4(v4) => {
+            want.push(1);
+            want.extend_from_slice(&v4.octets());
+        }
+        std::net::IpAddr::V6(v6) => {
+            want.push(4);
+            want.extend_from_slice(&v6.octets());
+        }
+    }
+    want.extend_from_slice(b"\x00\x50");
+    want
+}
+
+/// Through a SOCKS5 proxy that resolves here, to `dual.example`, which
+/// resolves to `addrs`.
+fn through_socks5_to_dual(o: &mut Options, addrs: &str) {
+    through_socks(o, "socks5", b"http://dual.example/a");
+    let entry = format!("dual.example:80:{addrs}");
+    o.resolve.set([entry.as_bytes()]).unwrap();
+}
+
+/// A SOCKS5 proxy that refuses the address type of the IPv6 address it
+/// was asked for, the name having resolved to IPv4 too, is connected to
+/// again and asked for the IPv4 one, said as C says it; it is no failure
+/// (`socks5_connect`'s retry, test_40_06).
+#[test]
+fn a_socks5_proxy_refusing_ipv6_is_asked_for_ipv4_over_a_new_connection() {
+    let first = Conversation::replies(&[b"\x05\x00", SOCKS5_NO_ADDRESS_TYPE], false).per_send();
+    let second = Conversation::replies(&[b"\x05\x00", SOCKS5_GRANTED, OK], false).per_send();
+    let mut m = serving(Peer::Accepts, &[&first, &second]);
+    let mut e = Easy::new();
+    let components = crate::components::Components::new().unwrap();
+    components.configure(b"socks,dns,setup");
+    e.set_components(Some(components));
+    let ran = get_with(&mut m, e, "/", second.clone(), |o| {
+        through_socks5_to_dual(o, "[::1],127.0.0.1");
+    });
+    let said = ran.seen.text();
+    assert_eq!(ran.result, Ok(()), "{said:?}");
+    assert_eq!(
+        first.received(),
+        socks5_asked(std::net::Ipv6Addr::LOCALHOST.into())
+    );
+    assert!(
+        ran.request
+            .starts_with(&socks5_asked(std::net::Ipv4Addr::LOCALHOST.into())),
+        "{:?}",
+        String::from_utf8_lossy(&ran.request)
+    );
+    assert_eq!(ran.easy.report().connects(), 2);
+    assert_eq!(ran.easy.report().proxy_error(), None);
+    let at = |line: &str| {
+        said.iter()
+            .position(|l| l == line)
+            .unwrap_or_else(|| panic!("{line:?} not in {said:?}"))
+    };
+    let retried = [
+        at("[SOCKS] proxy replied with code=8\n"),
+        at("[DNS] get 0th result for dual.example:80, family=2, dns=1\n"),
+        at("[SOCKS] proxy does not support ipv6, trying the other one\n"),
+        at("[SOCKS] opening new connection for retry\n"),
+        at("[SOCKS] SOCKS5 connect to 127.0.0.1:80 (locally resolved)\n"),
+    ];
+    assert!(retried.is_sorted(), "{said:?}");
+    assert!(
+        !said.iter().any(|l| l.contains("cannot complete")),
+        "{said:?}"
+    );
+    // The SOCKS filter and SETUP's eyeballs are added once, and the setup
+    // does not start over.
+    for added in ["[SETUP] added SOCKS filter", "[SETUP] happy eyeballing to "] {
+        let n = said.iter().filter(|l| l.starts_with(added)).count();
+        assert_eq!(n, 1, "{added}: {said:?}");
+    }
+    assert!(
+        !said.iter().any(|l| l.contains("retrying connect")),
+        "{said:?}"
+    );
+}
+
+/// A SOCKS5 proxy that refuses the address type again, asked for the
+/// other family, fails the transfer: the handshake is retried once.
+#[test]
+fn a_socks5_handshake_is_retried_in_the_other_family_once() {
+    let talk = || Conversation::replies(&[b"\x05\x00", SOCKS5_NO_ADDRESS_TYPE], false).per_send();
+    let (first, second, third) = (talk(), talk(), talk());
+    let mut m = serving(Peer::Accepts, &[&first, &second, &third]);
+    let ran = get(&mut m, "/", second.clone(), |o| {
+        through_socks5_to_dual(o, "[::1],127.0.0.1");
+    });
+    let said = ran.seen.text();
+    assert_eq!(ran.result, Err(ErrorKind::Proxy), "{said:?}");
+    assert_eq!(
+        ran.request,
+        socks5_asked(std::net::Ipv4Addr::LOCALHOST.into()),
+        "{said:?}"
+    );
+    assert!(third.received().is_empty());
+    assert_eq!(ran.easy.report().connects(), 2);
+    assert_eq!(
+        ran.easy.report().proxy_error(),
+        Some(crate::conn::ProxyError::ReplyAddressTypeNotSupported)
+    );
+    let failed = said
+        .iter()
+        .filter(|l| *l == "cannot complete SOCKS5 connection to dual.example. (8)\n")
+        .count();
+    assert_eq!(failed, 1, "{said:?}");
+}
+
+/// A setup started over for an HTTP proxy's 407 makes its SOCKS5
+/// pre-proxy's handshake anew, as C makes the SOCKS filter anew
+/// (`cf_setup_connect`): one retried in IPv4 before asks for IPv6 again,
+/// and may be retried again.
+#[test]
+fn a_redial_for_a_407_makes_the_socks5_retry_anew() {
+    let challenge: &[u8] = b"HTTP/1.1 407 Who\r\n\
+        Proxy-Authenticate: Basic realm=\"p\"\r\nProxy-Connection: close\r\n\
+        Content-Length: 0\r\n\r\n";
+    let refusing =
+        || Conversation::replies(&[b"\x05\x00", SOCKS5_NO_ADDRESS_TYPE], false).per_send();
+    let first = refusing();
+    let second = Conversation::replies(&[b"\x05\x00", SOCKS5_GRANTED, challenge], true).per_send();
+    let third = refusing();
+    let fourth =
+        Conversation::replies(&[b"\x05\x00", SOCKS5_GRANTED, TUNNEL_UP, OK], false).per_send();
+    let mut m = serving(Peer::Accepts, &[&first, &second, &third, &fourth]);
+    let ran = get(&mut m, "/", fourth.clone(), |o| {
+        o.set_url(Some(b"http://origin.example/a")).unwrap();
+        o.set_proxy_url(Some(b"http://dual.example:3128".to_vec()))
+            .unwrap();
+        o.resolve
+            .set([&b"dual.example:3128:[::1],127.0.0.1"[..]])
+            .unwrap();
+        let proxy = o.proxy.make_mut().unwrap();
+        proxy.pre_proxy = Some(format!("socks5://127.0.0.1:{PORT}").into_bytes());
+        proxy.tunnel = true;
+        proxy.user = Some(b"u".to_vec());
+        proxy.password = Some(b"p".to_vec());
+        proxy.auth = crate::options::HttpAuth(AuthMethods::ANY);
+    });
+    let said = ran.seen.text();
+    assert_eq!(ran.result, Ok(()), "{said:?}");
+    assert_eq!(ran.easy.report().connects(), 4, "{said:?}");
+    let ipv6 = b"\x05\x01\x00\x05\x01\x00\x04";
+    let ipv4 = b"\x05\x01\x00\x05\x01\x00\x01";
+    for (n, talk, want) in [(1, &first, ipv6), (2, &second, ipv4), (3, &third, ipv6)] {
+        let got = talk.received();
+        assert!(
+            got.starts_with(want),
+            "{n}: {:?}",
+            String::from_utf8_lossy(&got)
+        );
+    }
+    assert!(ran.request.starts_with(ipv4));
+}
+
+/// A SOCKS5 proxy's refusal of the address type fails the transfer on
+/// the first connection where there is no other family to ask for: the
+/// destination is an address, IPv4 is insisted on, the proxy resolves
+/// the name, or the name resolved to one family alone. Only for the last
+/// is the destination's DNS filter asked for the other, as C checks the
+/// name and the IP version first (`Curl_is_ipaddr`).
+#[test]
+fn a_socks5_handshake_is_not_retried_without_another_family_to_ask() {
+    /// A case's name, whether the other family is asked for, and its
+    /// options.
+    type Case = (&'static str, bool, fn(&mut Options));
+    let cases: [Case; 5] = [
+        ("an IPv6 address", false, |o| {
+            through_socks(o, "socks5", b"http://[::1]/a");
+        }),
+        ("IPv4 insisted on", false, |o| {
+            through_socks5_to_dual(o, "[::1],127.0.0.1");
+            o.ip_version = crate::options::IpVersion::V4;
+        }),
+        ("the proxy resolving", false, |o| {
+            through_socks(o, "socks5h", b"http://dual.example/a");
+        }),
+        ("IPv6 alone", true, |o| through_socks5_to_dual(o, "[::1]")),
+        ("IPv4 alone", true, |o| {
+            through_socks5_to_dual(o, "127.0.0.1")
+        }),
+    ];
+    for (case, asks_other, set) in cases {
+        let talk =
+            || Conversation::replies(&[b"\x05\x00", SOCKS5_NO_ADDRESS_TYPE], false).per_send();
+        let (first, second) = (talk(), talk());
+        let mut m = serving(Peer::Accepts, &[&first, &second]);
+        let mut e = Easy::new();
+        let components = crate::components::Components::new().unwrap();
+        components.configure(b"socks,dns");
+        e.set_components(Some(components));
+        let ran = get_with(&mut m, e, "/", first.clone(), set);
+        let said = ran.seen.text();
+        assert_eq!(ran.result, Err(ErrorKind::Proxy), "{case}: {said:?}");
+        assert_eq!(ran.easy.report().connects(), 1, "{case}: {said:?}");
+        assert!(second.received().is_empty(), "{case}");
+        let replied = said
+            .iter()
+            .position(|l| l == "[SOCKS] proxy replied with code=8\n")
+            .unwrap_or_else(|| panic!("{case}: {said:?}"));
+        let asked = said[replied..]
+            .iter()
+            .any(|l| l.starts_with("[DNS] get 0th result for "));
+        assert_eq!(asked, asks_other, "{case}: {said:?}");
+        let failed = said
+            .iter()
+            .filter(|l| {
+                l.starts_with("cannot complete SOCKS5 connection to ") && l.ends_with(". (8)\n")
+            })
+            .count();
+        assert_eq!(failed, 1, "{case}: {said:?}");
+        assert!(
+            !said.iter().any(|l| l.contains("trying the other one")),
+            "{case}: {said:?}"
+        );
+    }
+}
+
 /// A connection whose SOCKS5 proxy did not authenticate the user serves
 /// no transfer that insists it must (test 1744); one it did serves both.
 #[test]

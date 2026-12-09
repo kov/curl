@@ -127,21 +127,89 @@ pub(crate) enum Resolved {
 }
 
 impl Resolved {
-    /// The address to ask a proxy of `version`, which resolves here, for,
-    /// of those `addrs` (`Curl_conn_dns_get_ai`): SOCKS4's first IPv4
-    /// one, SOCKS5's first IPv6 one where IPv4 is not insisted on, else
-    /// its first IPv4 one.
-    pub(crate) fn pick(version: Version, addrs: &[ScopedIp], ip: IpVersion) -> Resolved {
+    /// The address to ask a proxy of `version`, which resolves here, for
+    /// `name`, of those `addrs` (`Curl_conn_dns_get_ai`): SOCKS4's first
+    /// IPv4 one; SOCKS5's first of the families `families` asks, in its
+    /// order.
+    pub(crate) fn pick(
+        version: Version,
+        addrs: &[ScopedIp],
+        families: Families,
+        name: &[u8],
+    ) -> Resolved {
         assert!(
             version.resolves_locally(),
             "only a name resolved here is picked from"
         );
         let first = |v6: bool| addrs.iter().find(|a| a.is_ipv6() == v6).map(|a| a.ip());
         let picked = match version {
-            Version::V5 if ip != IpVersion::V4 => first(true).or_else(|| first(false)),
+            Version::V5 => {
+                let v6 = families.v6().then(|| first(true)).flatten();
+                v6.or_else(|| families.v4(name).then(|| first(false)).flatten())
+            }
             _ => first(false),
         };
         picked.map_or(Resolved::NoAddress, Resolved::Address)
+    }
+}
+
+/// An address family a SOCKS5 handshake is retried in, its proxy having
+/// refused the other's address type.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Family {
+    V4,
+    V6,
+}
+
+impl Family {
+    /// The family insisted on.
+    pub(crate) fn ip(self) -> IpVersion {
+        match self {
+            Family::V4 => IpVersion::V4,
+            Family::V6 => IpVersion::V6,
+        }
+    }
+}
+
+/// The families a SOCKS5 handshake that resolves here asks its
+/// destination's addresses in (`socks5_resolving`): those of the
+/// connection's IP version, or the family it was retried in
+/// (`sx->ip_version`, `socks5_addr_retried`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Families {
+    ip: IpVersion,
+    retried: bool,
+}
+
+impl Families {
+    /// Those of `ip`, unless the handshake was `retried` in a family.
+    pub(crate) fn of(ip: IpVersion, retried: Option<Family>) -> Families {
+        Families {
+            ip: retried.map_or(ip, Family::ip),
+            retried: retried.is_some(),
+        }
+    }
+
+    /// The families asked for, as an IP version says them.
+    pub(crate) fn ip(self) -> IpVersion {
+        self.ip
+    }
+
+    /// The handshake was retried in a family already.
+    pub(crate) fn retried(self) -> bool {
+        self.retried
+    }
+
+    /// IPv6 is asked for first: unless IPv4 is insisted on.
+    pub(crate) fn v6(self) -> bool {
+        self.ip != IpVersion::V4
+    }
+
+    /// IPv4 is asked for, if IPv6 gave nothing: unless IPv6 is insisted
+    /// on, where it is only for a `name` that is an IPv4 address, and not
+    /// once retried.
+    pub(crate) fn v4(self, name: &[u8]) -> bool {
+        self.ip != IpVersion::V6 || (!self.retried && ipv4(name).is_some())
     }
 }
 
@@ -234,6 +302,15 @@ pub(crate) enum SocksLine<'a> {
     /// The proxy connected to the destination.
     Granted(Version),
     Gss(GssLine<'a>),
+    /// SOCKS5's handshake is entered at this state (`socks5_connect`).
+    Entered(State),
+    /// The SOCKS5 proxy refused the request with this code.
+    Replied(u8),
+    /// The SOCKS5 proxy refused the address type of this family: the
+    /// other is tried.
+    Unsupported(Family),
+    /// A new connection to the proxy is made, to retry over.
+    Reopening,
 }
 
 impl fmt::Display for SocksLine<'_> {
@@ -266,6 +343,18 @@ impl fmt::Display for SocksLine<'_> {
             }
             SocksLine::Granted(_) => f.write_str("SOCKS5 request granted."),
             SocksLine::Gss(line) => write!(f, "{line}"),
+            SocksLine::Entered(state) => {
+                write!(f, "socks5_connect, state={}", state.number())
+            }
+            SocksLine::Replied(code) => write!(f, "proxy replied with code={code}"),
+            SocksLine::Unsupported(family) => {
+                let name = match family {
+                    Family::V4 => "ipv4",
+                    Family::V6 => "ipv6",
+                };
+                write!(f, "proxy does not support {name}, trying the other one")
+            }
+            SocksLine::Reopening => f.write_str("opening new connection for retry"),
         }
     }
 }
@@ -283,6 +372,9 @@ pub(crate) struct Handshake {
     /// The destination, for the requests and C's words.
     name: Vec<u8>,
     port: u16,
+    /// The address SOCKS5's request asks for, resolved here
+    /// (`ipv_used`); none before, or for a name the proxy resolves.
+    asked: Option<IpAddr>,
     /// The user and password, unless SOCKS5's basic authentication is
     /// not allowed.
     creds: Option<Kept>,
@@ -370,8 +462,11 @@ pub(crate) enum SocksError {
     GssProtection,
     NotResolved5(Vec<u8>),
     BadIpv6,
-    BadVersion5,
-    Refused5(Vec<u8>, u8),
+    /// The version byte of SOCKS5's answer to the request.
+    BadVersion5(u8),
+    /// The code SOCKS5's answer to the request refused it with, which C
+    /// traces alone (`proxy replied with code`).
+    Refused5(u8),
     BadAddressType,
 }
 
@@ -389,9 +484,9 @@ impl SocksError {
                 93 => ProxyError::IdentdDiffer,
                 _ => ProxyError::UnknownFail,
             },
-            SocksError::BadVersion4 | SocksError::BadVersion5Method | SocksError::BadVersion5 => {
-                ProxyError::BadVersion
-            }
+            SocksError::BadVersion4
+            | SocksError::BadVersion5Method
+            | SocksError::BadVersion5(_) => ProxyError::BadVersion,
             SocksError::NoMethod
             | SocksError::NoAuthSelected
             | SocksError::BasicNotEnabled
@@ -405,7 +500,7 @@ impl SocksError {
             SocksError::Gss(_) => ProxyError::Gssapi,
             SocksError::GssProtection => ProxyError::GssapiProtection,
             SocksError::BadIpv6 | SocksError::BadAddressType => ProxyError::BadAddressType,
-            SocksError::Refused5(_, code) => match code {
+            SocksError::Refused5(code) => match code {
                 1 => ProxyError::ReplyGeneralServerFailure,
                 2 => ProxyError::ReplyNotAllowed,
                 3 => ProxyError::ReplyNetworkUnreachable,
@@ -433,7 +528,10 @@ impl SocksError {
     /// lines are its own.
     pub(crate) fn said(&self) -> Option<Said<'_>> {
         match self {
-            SocksError::OutOfMemory | SocksError::BadIpv6 | SocksError::Gss(_) => None,
+            SocksError::OutOfMemory
+            | SocksError::BadIpv6
+            | SocksError::Gss(_)
+            | SocksError::Refused5(_) => None,
             _ => Some(Said(self)),
         }
     }
@@ -514,20 +612,38 @@ impl fmt::Display for Said<'_> {
                     Text(name)
                 )
             }
-            SocksError::BadVersion5 => {
-                f.write_str("SOCKS5 reply has wrong version, version should be 5.")
-            }
-            SocksError::Refused5(name, code) => write!(
+            SocksError::BadVersion5(version) => write!(
                 f,
-                "cannot complete SOCKS5 connection to {}. ({code})",
-                Text(name)
+                "SOCKS5 reply has version {version}, version should be 5."
             ),
             SocksError::BadAddressType => f.write_str("SOCKS5 reply has wrong address type."),
             SocksError::GssProtection => {
                 f.write_str("SOCKS5 GSS-API protection not yet implemented.")
             }
-            SocksError::OutOfMemory | SocksError::BadIpv6 | SocksError::Gss(_) => Ok(()),
+            SocksError::OutOfMemory
+            | SocksError::BadIpv6
+            | SocksError::Gss(_)
+            | SocksError::Refused5(_) => Ok(()),
         }
+    }
+}
+
+/// SOCKS5's answer to the request failed as it was read: said after what
+/// failed, with the code the answer came with, 0 if it came with none
+/// (`socks5_connect`'s `sx_code`).
+pub(crate) struct Uncompleted<'a> {
+    name: &'a [u8],
+    code: u8,
+}
+
+impl fmt::Display for Uncompleted<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "cannot complete SOCKS5 connection to {}. ({})",
+            Text(self.name),
+            self.code
+        )
     }
 }
 
@@ -601,6 +717,7 @@ impl Handshake {
             awaiting: Awaiting::Done,
             name,
             port: dest.port,
+            asked: None,
             creds,
             auth,
             authenticated: false,
@@ -627,12 +744,67 @@ impl Handshake {
         self.state
     }
 
+    /// The handshake is entered, as C's SOCKS5 one says at each entry
+    /// (`socks5_connect`).
+    pub(crate) fn entered(&self, say: &mut dyn FnMut(SocksLine<'_>)) {
+        if self.version.is_v5() {
+            say(SocksLine::Entered(self.state));
+        }
+    }
+
+    /// The family other than the one SOCKS5's request asked for, an
+    /// address resolved here: IPv4 if it asked for IPv6, else IPv6. None
+    /// if it asked for a name.
+    pub(crate) fn other_family(&self) -> Option<Family> {
+        match self.asked? {
+            IpAddr::V6(_) => Some(Family::V4),
+            IpAddr::V4(_) => Some(Family::V6),
+        }
+    }
+
+    /// The proxy refused the address type of the family asked for, and
+    /// the other is to be asked for over a new connection: the handshake
+    /// goes back to its start (`SOCKS_ST_INIT`), to be made anew.
+    pub(crate) fn retries(&mut self, say: &mut dyn FnMut(SocksLine<'_>)) {
+        let refused = match self.other_family() {
+            Some(Family::V4) => Family::V6,
+            Some(Family::V6) => Family::V4,
+            None => unreachable!("only an address resolved here is retried"),
+        };
+        say(SocksLine::Unsupported(refused));
+        self.go(State::Init, say);
+    }
+
+    /// What C says once reading SOCKS5's answer to the request failed,
+    /// after what failed it, with `received` what came of it; nothing for
+    /// a failure elsewhere (`socks5_connect`'s `SOCKS5_ST_RESP1_RECV`).
+    pub(crate) fn uncompleted(&self, received: &[u8]) -> Option<Uncompleted<'_>> {
+        if self.state != State::Resp1Recv {
+            return None;
+        }
+        let code = match received {
+            [5, code, _, _, _, _, _, _, ..] => *code,
+            _ => 0,
+        };
+        Some(Uncompleted {
+            name: &self.name,
+            code,
+        })
+    }
+
     /// Move to `to`, said if it is another state (`socksstate`).
     fn go(&mut self, to: State, say: &mut dyn FnMut(SocksLine<'_>)) {
         if self.state != to {
             say(SocksLine::State(self.state, to));
             self.state = to;
         }
+    }
+
+    /// Move to `to`, and enter the handshake again there, as C's SOCKS5
+    /// one does where it jumps back to its start (`goto process_state`).
+    fn again(&mut self, to: State, say: &mut dyn FnMut(SocksLine<'_>)) {
+        self.go(to, say);
+        self.entered(say);
     }
 
     /// The request went whole: its reply is awaited (`socks_flush`'s
@@ -697,6 +869,7 @@ impl Handshake {
             (Version::V4, _) => Err(SocksError::NotIpv4(take(&mut self.name))),
             (Version::V5, Resolved::Address(ip)) => {
                 say(SocksLine::Locally5(ip, self.port));
+                self.asked = Some(ip);
                 let (v4, v6);
                 let (kind, addr): (u8, &[u8]) = match ip {
                     IpAddr::V4(ip) => {
@@ -878,23 +1051,28 @@ impl Handshake {
         if r[0] != 5 {
             return Err(SocksError::BadVersion5Method);
         }
+        // The state the pick leads to is entered again (`goto
+        // process_state`).
         match r[1] {
             0 if self.auth.only => return Err(SocksError::NoAuthSelected),
-            0 => self.request5(say)?,
+            0 => {
+                self.again(State::Req1Init, say);
+                self.request5(say)?;
+            }
             1 if self.auth.gssapi && self.gss.is_some() => {
                 self.authenticated = true;
-                self.go(State::GssapiInit, say);
+                self.again(State::GssapiInit, say);
                 self.awaiting = Awaiting::GssStart;
             }
             1 if self.auth.gssapi => {
                 self.authenticated = true;
-                self.go(State::GssapiInit, say);
+                self.again(State::GssapiInit, say);
                 return Err(SocksError::GssapiNotSupported);
             }
             1 => return Err(SocksError::GssapiNotEnabled),
             2 if self.auth.basic => {
                 self.authenticated = true;
-                self.go(State::AuthInit, say);
+                self.again(State::AuthInit, say);
                 self.login(say)?;
             }
             2 => return Err(SocksError::BasicNotEnabled),
@@ -974,6 +1152,7 @@ impl Handshake {
         say(SocksLine::Remotely(&self.name, self.port));
         let out = request5_bytes(kind, addr, self.port)?;
         self.request5_out(out, say);
+        self.entered(say);
         Ok(())
     }
 
@@ -999,8 +1178,8 @@ impl Handshake {
     }
 
     /// SOCKS5's answer to the request, once all of it is there
-    /// (`socks5_recv_resp1`): its first 8 bytes checked, then its length
-    /// read from its address type.
+    /// (`socks5_recv_resp1`): its version checked, then its length read
+    /// from its address type, then, all of it in, its code.
     fn connected(
         &mut self,
         input: &[u8],
@@ -1011,14 +1190,15 @@ impl Handshake {
             Err(need) => return Ok(need),
         };
         if r[0] != 5 {
-            return Err(SocksError::BadVersion5);
-        }
-        if r[1] != 0 {
-            return Err(SocksError::Refused5(take(&mut self.name), r[1]));
+            return Err(SocksError::BadVersion5(r[0]));
         }
         let len = connected_len(r)?;
         if input.len() < len {
             return Ok(Took::Need(len));
+        }
+        if r[1] != 0 {
+            say(SocksLine::Replied(r[1]));
+            return Err(SocksError::Refused5(r[1]));
         }
         say(SocksLine::Granted(self.version));
         self.go(State::Success, say);

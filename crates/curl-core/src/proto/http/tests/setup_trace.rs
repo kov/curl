@@ -271,10 +271,11 @@ fn socks_expected(lines: &str) -> Vec<String> {
 }
 
 /// A SOCKS5 proxy that logs the user in, given the name: each state the
-/// handshake goes through, its sends and reads of what each reply still
-/// needs, and what it waits for while the proxy is late, as the C build
-/// traces them against such a proxy (`socksstate`, `socks_recv`,
-/// `socks_cf_adjust_pollset`).
+/// handshake goes through and is entered at, its sends and reads of what
+/// each reply still needs, and what it waits for while the proxy is late,
+/// as the C build traces them against such a proxy (`socksstate`,
+/// `socks_recv`, `socks_cf_adjust_pollset`); its entries to the
+/// handshake as `socks5_connect` says them at each call and jump back.
 #[test]
 fn a_socks5_handshake_s_states_and_reads_are_traced_as_c() {
     let replies: [&[u8]; 4] = [b"\x05\x02", b"\x01\x00", SOCKS5_GRANTED, OK];
@@ -289,28 +290,34 @@ fn a_socks5_handshake_s_states_and_reads_are_traced_as_c() {
     });
     assert_eq!(ran.result, Ok(()));
     let want = socks_expected(
-        "[SOCKS] [SOCKS_INIT] -> [SOCKS5_START]
+        "[SOCKS] socks5_connect, state=0
+        [SOCKS] [SOCKS_INIT] -> [SOCKS5_START]
         [SOCKS] SOCKS5: connecting to origin.example:80
         [SOCKS] [SOCKS5_START] -> [SOCKS5_REQ0_SEND]
         [TCP] send(len=4) -> 0, 4
         [SOCKS] [SOCKS5_REQ0_SEND] -> [SOCKS5_RESP0_RECV]
         [TCP] recv(len=2) -> 81, 0
         [SOCKS] adjust pollset in (7)
+        [SOCKS] socks5_connect, state=7
         [TCP] recv(len=2) -> 0, 2
         [SOCKS] [SOCKS5_RESP0_RECV] -> [SOCKS5_AUTH_INIT]
+        [SOCKS] socks5_connect, state=9
         [SOCKS] [SOCKS5_AUTH_INIT] -> [SOCKS5_AUTH_SEND]
         [TCP] send(len=5) -> 0, 5
         [SOCKS] [SOCKS5_AUTH_SEND] -> [SOCKS5_AUTH_RECV]
         [TCP] recv(len=2) -> 81, 0
         [SOCKS] adjust pollset in (11)
+        [SOCKS] socks5_connect, state=11
         [TCP] recv(len=2) -> 0, 2
         [SOCKS] [SOCKS5_AUTH_RECV] -> [SOCKS5_REQ1_INIT]
         [SOCKS] SOCKS5 connect to origin.example:80 (remotely resolved)
         [SOCKS] [SOCKS5_REQ1_INIT] -> [SOCKS5_REQ1_SEND]
+        [SOCKS] socks5_connect, state=14
         [TCP] send(len=21) -> 0, 21
         [SOCKS] [SOCKS5_REQ1_SEND] -> [SOCKS5_RESP1_RECV]
         [TCP] recv(len=8) -> 81, 0
         [SOCKS] adjust pollset in (15)
+        [SOCKS] socks5_connect, state=15
         [TCP] recv(len=8) -> 0, 8
         [TCP] recv(len=2) -> 0, 2
         [SOCKS] SOCKS5 request granted.

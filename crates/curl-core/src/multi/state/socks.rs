@@ -11,11 +11,14 @@ use super::{Failure, Handshake, Ip, Lent, Lookup, SetupMut, StepCx, Wake, report
 use crate::components::Component;
 use crate::conn::io::{Events, Recv, Sent};
 use crate::conn::socks::{
-    Creds, Dest, Failed, GssError, GssMethod, Handshake as Exchange, Resolved, SocksError,
-    SocksLine, Status, Took, Version,
+    Creds, Dest, Failed, Families, Family, GssError, GssMethod, Handshake as Exchange, Resolved,
+    SocksError, SocksLine, Status, Took, Version,
 };
 
-use crate::conn::{AF_INET, AF_INET6, Answer, ConnectError, Handshook, RecvFailed, SocksTarget};
+use crate::conn::{
+    AF_INET, AF_INET6, Answer, ConnectError, Handshook, ProxyError, RecvFailed, SocksTarget,
+    literal,
+};
 use crate::error::ErrorKind;
 use crate::gss::Style;
 use crate::libraries::Security;
@@ -31,6 +34,9 @@ pub(crate) struct Socks {
     /// Whether the destination's DNS filter, above the SOCKS one, was
     /// asked for its answer in this call already.
     asked: Asked,
+    /// Just started, the handshake goes on within the call that entered
+    /// it, not entered again.
+    continues: bool,
 }
 
 /// What the destination's DNS filter said as it was asked, before the
@@ -123,12 +129,14 @@ fn start<H: Host>(
     });
     let mut exchange =
         Exchange::made(version, dest, creds, auth, gss).map_err(|_| ErrorKind::OutOfMemory)?;
+    exchange.entered(&mut |line| say(cx, line));
     if let Err(e) = exchange.start(&mut |line| say(cx, line)) {
-        return Err(refused_in(cx, &mut exchange, &e));
+        return Err(refused_in(cx, &mut exchange, &e, &[]));
     }
     let socks = Socks {
         exchange,
         asked: Asked::NotYet,
+        continues: true,
     };
     try_box(Handshake::Socks(socks)).map_err(|_| ErrorKind::OutOfMemory)
 }
@@ -139,6 +147,11 @@ pub(super) fn step<H: Host>(
     lent: &mut Lent<'_>,
     cx: &mut StepCx<'_, H>,
 ) -> Result<Wake, Failure> {
+    if let Some(Handshake::Socks(socks)) = s.handshake.as_deref_mut()
+        && !std::mem::replace(&mut socks.continues, false)
+    {
+        socks.exchange.entered(&mut |line| say(cx, line));
+    }
     match run(s, lent, cx) {
         Ok(Ran::Blocked) => Ok(Wake::Idle),
         Ok(Ran::Again) => Ok(Wake::Again),
@@ -213,14 +226,22 @@ fn run<H: Host>(
             let Some(answer) = found else {
                 return waits(s, lent, cx);
             };
-            let resolved = address_of(cx, lent, &answer);
+            let families = Families::of(lent.route.ip(), s.machine.socks_retry());
+            let resolved = address_of(cx, lent, &answer, families);
             let h = socks(&mut s.handshake);
             if let Err(e) = h.resolved(resolved, &mut |line| say(cx, line)) {
-                return Err(refused_in(cx, h, &e));
+                return Err(refused_in(cx, h, &e, &[]));
             }
             continue;
         }
         let took = h.take_saying(dialed.received(), &mut |line| say(cx, line));
+        if let Err(e) = &took
+            && retries(s, lent, cx, e)
+        {
+            return Ok(Ran::Again);
+        }
+        let h = socks(&mut s.handshake);
+        let dialed = s.machine.dialed().stream();
         let need = match took {
             Ok(Took::Read(n)) => {
                 dialed.consume(n);
@@ -232,7 +253,7 @@ fn run<H: Host>(
                 continue;
             }
             Ok(Took::Need(need)) => need,
-            Err(e) => return Err(refused_in(cx, h, &e)),
+            Err(e) => return Err(refused_in(cx, h, &e, dialed.received())),
         };
         let received = dialed.received().len();
         // No further than the answer needs, as C reads it (`socks_recv`):
@@ -253,6 +274,7 @@ fn run<H: Host>(
                     crate::conn::ProxyError::RecvConnect,
                     format_args!("Failed to receive SOCKS response, proxy closed connection"),
                 );
+                uncompleted(cx, h, dialed.received());
                 h.failed(&mut |line| say(cx, line));
                 return Err(kind);
             }
@@ -263,6 +285,7 @@ fn run<H: Host>(
                     crate::conn::ProxyError::RecvConnect,
                     format_args!("Failed to receive SOCKS response: {}", ErrorKind::RecvError),
                 );
+                uncompleted(cx, h, dialed.received());
                 h.failed(&mut |line| say(cx, line));
                 return Err(kind);
             }
@@ -358,26 +381,86 @@ fn look<H: Host>(
 
 /// The address the handshake asks for, of the destination's `answer`,
 /// each family asked of its DNS filter traced (`Curl_dns_cf_get_ai`):
-/// SOCKS5's IPv6 first unless IPv4 is insisted on.
-fn address_of<H: Host>(cx: &mut StepCx<'_, H>, lent: &Lent<'_>, answer: &Answer) -> Resolved {
+/// SOCKS4's IPv4; SOCKS5's in the order and of the `families` it asks.
+fn address_of<H: Host>(
+    cx: &mut StepCx<'_, H>,
+    lent: &Lent<'_>,
+    answer: &Answer,
+    families: Families,
+) -> Resolved {
     let leg = lent.route.socks().expect("through a SOCKS proxy");
-    let ip = lent.route.ip();
-    let resolved = Resolved::pick(leg.version, answer.addrs(), ip);
-    let mut ask = |family: u8| {
-        let mut line = trace::Line::new();
-        line.text(format_args!("get 0th result for "))
-            .raw(leg.to.name())
-            .text(format_args!(":{}, family={family}, dns=1", leg.to.port()));
-        trace::of_with(cx, Component::DnsFilter, &[line.bytes()]);
-    };
-    if leg.version == Version::V5 && ip != IpVersion::V4 {
-        ask(AF_INET6);
+    let name = leg.to.name();
+    let resolved = Resolved::pick(leg.version, answer.addrs(), families, name);
+    if leg.version != Version::V5 {
+        ask(cx, lent, AF_INET);
+        return resolved;
+    }
+    if families.v6() {
+        ask(cx, lent, AF_INET6);
         if let Resolved::Address(IpAddr::V6(_)) = resolved {
             return resolved;
         }
     }
-    ask(AF_INET);
+    if families.v4(name) {
+        ask(cx, lent, AF_INET);
+    }
     resolved
+}
+
+/// The destination's DNS filter is asked for its first address of
+/// `family`, traced (`Curl_dns_cf_get_ai`).
+fn ask<H: Host>(cx: &mut StepCx<'_, H>, lent: &Lent<'_>, family: u8) {
+    let leg = lent.route.socks().expect("through a SOCKS proxy");
+    let mut line = trace::Line::new();
+    line.text(format_args!("get 0th result for "))
+        .raw(leg.to.name())
+        .text(format_args!(":{}, family={family}, dns=1", leg.to.port()));
+    trace::of_with(cx, Component::DnsFilter, &[line.bytes()]);
+}
+
+/// The SOCKS5 proxy refused `e`, the address type of the family it was
+/// asked for (`CURLPX_REPLY_ADDRESS_TYPE_NOT_SUPPORTED`): if the
+/// destination's name, resolved here and no address itself, resolved to
+/// the other family too, and the connection insists on neither, the
+/// handshake is made again over a new connection to the proxy, asking for
+/// the other, once (`socks5_connect`'s `pretry`). Whether it is.
+fn retries<H: Host>(
+    s: &mut SetupMut<'_>,
+    lent: &Lent<'_>,
+    cx: &mut StepCx<'_, H>,
+    e: &SocksError,
+) -> bool {
+    let leg = lent.route.socks().expect("through a SOCKS proxy");
+    let families = Families::of(lent.route.ip(), s.machine.socks_retry());
+    if e.code() != Some(ProxyError::ReplyAddressTypeNotSupported)
+        || !leg.version.resolves_locally()
+        || families.retried()
+        || literal(leg.to.name()).is_some()
+        || families.ip() != IpVersion::Any
+    {
+        return false;
+    }
+    let Some(other) = socks(&mut s.handshake).other_family() else {
+        return false;
+    };
+    let (family, v6) = match other {
+        Family::V4 => (AF_INET, false),
+        Family::V6 => (AF_INET6, true),
+    };
+    ask(cx, lent, family);
+    let found = match s.machine.dialed().target() {
+        SocksTarget::Found(answer) => answer.addrs().iter().any(|a| a.is_ipv6() == v6),
+        SocksTarget::None | SocksTarget::Unlooked => false,
+    };
+    if !found {
+        return false;
+    }
+    socks(&mut s.handshake).retries(&mut |line| say(cx, line));
+    s.handshake = None;
+    s.machine
+        .redial_socks(&mut crate::multi::cx::DriveCx::new(cx, None), other);
+    say(cx, SocksLine::Reopening);
+    true
 }
 
 /// The time to connect ran out: if a GSS-API message was awaited, the
@@ -449,14 +532,30 @@ fn say<H: Host>(cx: &mut StepCx<'_, H>, line: SocksLine<'_>) {
     }
 }
 
-/// A handshake refused, said as C says it, then its state said to fail
-/// where C fails it through `socks_failed`.
-fn refused_in<H: Host>(cx: &mut StepCx<'_, H>, h: &mut Exchange, e: &SocksError) -> ErrorKind {
+/// A handshake refused, said as C says it, as is its answer to the
+/// request not read to the end of the `received`, then its state said to
+/// fail where C fails it through `socks_failed`.
+fn refused_in<H: Host>(
+    cx: &mut StepCx<'_, H>,
+    h: &mut Exchange,
+    e: &SocksError,
+    received: &[u8],
+) -> ErrorKind {
     let kind = refused(cx, e);
+    uncompleted(cx, h, received);
     if e.fails_state() {
         h.failed(&mut |line| say(cx, line));
     }
     kind
+}
+
+/// Reading SOCKS5's answer to the request failed: C says so after what
+/// failed, with the code of what was `received` of it, the transfer's
+/// reason only if nothing was said before.
+fn uncompleted<H: Host>(cx: &mut StepCx<'_, H>, h: &Exchange, received: &[u8]) {
+    if let Some(said) = h.uncompleted(received) {
+        trace::fail(cx, ErrorKind::Proxy, format_args!("{said}"));
+    }
 }
 
 /// A handshake refused, said as C says it.

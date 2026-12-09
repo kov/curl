@@ -126,3 +126,129 @@ features: test-util debug-hooks
             cx.mark(Timer::NameLookup);
 --- new
             let _ = Timer::NameLookup;
+
+=== a SOCKS5 proxy refusing the address type of IPv6 fails the transfer though the name has IPv4
+file: crates/curl-core/src/multi/state/socks.rs
+witness: curl-core proto::http::tests::a_socks5_proxy_refusing_ipv6_is_asked_for_ipv4_over_a_new_connection
+--- old
+    let families = Families::of(lent.route.ip(), s.machine.socks_retry());
+    if e.code()
+--- new
+    let families = Families::of(lent.route.ip(), s.machine.socks_retry());
+    if true || e.code()
+
+=== a SOCKS5 handshake retried in the other family is retried again
+file: crates/curl-core/src/multi/state/socks.rs
+witness: curl-core proto::http::tests::a_socks5_handshake_is_retried_in_the_other_family_once
+--- old
+    let families = Families::of(lent.route.ip(), s.machine.socks_retry());
+    if e.code()
+--- new
+    let families = Families::of(lent.route.ip(), None);
+    if e.code()
+
+=== a SOCKS5 handshake to an IP address asks its DNS filter for the other family on code 8
+file: crates/curl-core/src/multi/state/socks.rs
+witness: curl-core proto::http::tests::a_socks5_handshake_is_not_retried_without_another_family_to_ask
+--- old
+        || literal(leg.to.name()).is_some()
+--- new
+        || false
+
+=== a SOCKS5 handshake insisting on IPv4 is retried in IPv6
+file: crates/curl-core/src/multi/state/socks.rs
+witness: curl-core proto::http::tests::a_socks5_handshake_is_not_retried_without_another_family_to_ask
+--- old
+        || families.ip() != IpVersion::Any
+--- new
+        || false
+
+=== a failed read of SOCKS5's answer to the request is not said as an uncompleted connection
+file: crates/curl-core/src/multi/state/socks.rs
+witness: curl-core proto::http::tests::a_socks5_handshake_is_retried_in_the_other_family_once
+--- old
+    if let Some(said) = h.uncompleted(received) {
+--- new
+    if let Some(said) = h.uncompleted(received).filter(|_| false) {
+
+=== SOCKS5 retried in IPv6 falls back to IPv4 for an IPv4 address
+file: crates/curl-core/src/conn/socks.rs
+witness: curl-core conn::socks::tests::socks5_picks_of_the_families_asked
+--- old
+        self.ip != IpVersion::V6 || (!self.retried && ipv4(name).is_some())
+--- new
+        self.ip != IpVersion::V6 || ipv4(name).is_some()
+
+=== a SOCKS5 refusal fails before it is read to the end its address type gives
+file: crates/curl-core/src/conn/socks.rs
+witness: curl-core conn::socks::tests::a_socks5_refusal_is_read_whole_and_said_after_what_failed
+--- old
+        let len = connected_len(r)?;
+        if input.len() < len {
+            return Ok(Took::Need(len));
+        }
+        if r[1] != 0 {
+            say(SocksLine::Replied(r[1]));
+            return Err(SocksError::Refused5(r[1]));
+        }
+--- new
+        if r[1] != 0 {
+            say(SocksLine::Replied(r[1]));
+            return Err(SocksError::Refused5(r[1]));
+        }
+        let len = connected_len(r)?;
+        if input.len() < len {
+            return Ok(Took::Need(len));
+        }
+
+=== a SOCKS5 handshake jumping back to its start does not say it is entered
+file: crates/curl-core/src/conn/socks.rs
+witness: curl-core conn::socks::tests::a_socks5_handshake_says_its_state_as_it_is_entered
+--- old
+        self.go(to, say);
+        self.entered(say);
+--- new
+        self.go(to, say);
+
+=== a SOCKS5 handshake entered again by the transfer does not say so
+file: crates/curl-core/src/multi/state/socks.rs
+witness: curl-core proto::http::tests::setup_trace::a_socks5_handshake_s_states_and_reads_are_traced_as_c
+features: test-util debug-hooks
+--- old
+        socks.exchange.entered(&mut |line| say(cx, line));
+--- new
+        let _ = &socks.exchange;
+
+=== a SOCKS5 retry says the SOCKS filter is added again
+file: crates/curl-core/src/multi/state/connecting.rs
+witness: curl-core proto::http::tests::a_socks5_proxy_refusing_ipv6_is_asked_for_ipv4_over_a_new_connection
+--- old
+            if setup.socks_retry().is_none() {
+--- new
+            if true {
+
+=== a SOCKS5 retry says SETUP adds its happy eyeballs filter again
+file: crates/curl-core/src/multi/state/connecting.rs
+witness: curl-core proto::http::tests::a_socks5_proxy_refusing_ipv6_is_asked_for_ipv4_over_a_new_connection
+--- old
+        SetupPoint::Racing { started: false } if setup.socks_retry().is_some() => {
+--- new
+        SetupPoint::Racing { started: false } if false => {
+
+=== a SOCKS5 retry starts the whole setup over, as a 407's redial
+file: crates/curl-core/src/multi/state/socks.rs
+witness: curl-core proto::http::tests::a_socks5_proxy_refusing_ipv6_is_asked_for_ipv4_over_a_new_connection
+--- old
+    s.machine
+        .redial_socks(&mut crate::multi::cx::DriveCx::new(cx, None), other);
+--- new
+    let _ = other;
+    s.machine.redial(&mut crate::multi::cx::DriveCx::new(cx, None));
+
+=== a setup started over for a 407 keeps its SOCKS5 handshake's earlier retry
+file: crates/curl-core/src/conn/connect.rs
+witness: curl-core proto::http::tests::a_redial_for_a_407_makes_the_socks5_retry_anew
+--- old
+        self.socks_retry = socks_retry;
+--- new
+        self.socks_retry = socks_retry.or(self.socks_retry);

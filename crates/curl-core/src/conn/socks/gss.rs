@@ -15,7 +15,7 @@ use std::fmt;
 
 use curl_alloc::TryVec as _;
 
-use super::{Awaiting, Handshake, SocksError, Took, head};
+use super::{Awaiting, Handshake, SocksError, State, Took, head};
 use crate::gss::{
     Flags, GssCall, GssContext, GssFailure, GssFailureKind, GssNote, GssStatus, Mech, Progress,
     StepSink, Target,
@@ -662,6 +662,9 @@ impl Handshake {
         if granted == 0 {
             self.context = None;
         }
+        // C's method is done as it is entered, and enters the handshake
+        // again at the request (`goto process_state`).
+        self.again(State::Req1Init, say);
         self.request5(say)?;
         Ok(Took::Read(len))
     }

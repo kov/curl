@@ -34,6 +34,7 @@ use super::knobs::SocketKnobs;
 use super::layer::{LayerAnswer, LayerCx, LayerQuery};
 use super::quic::Quic;
 use super::shutdown::ConnSettings;
+use super::socks::Family as SocksFamily;
 use super::{Conn, ConnNumber, Dial, Dialing, NetRoute, Peer, Route, Stream, Transport, Use};
 use crate::components::Component;
 use crate::conn::layer::LayerCalls as _;
@@ -60,6 +61,12 @@ pub(crate) struct ConnectMachine {
     /// The setup was started over, for a proxy that closed the connection
     /// when asking for credentials (`retry_count`).
     redials: u8,
+    /// The family its SOCKS5 proxy is asked for the destination in, the
+    /// proxy having refused the other's address type and the connection
+    /// to it made anew; asked once, never retried again
+    /// (`socks5_addr_retried`). A setup started over makes its SOCKS
+    /// handshake anew, and clears it.
+    socks_retry: Option<SocksFamily>,
     /// What closes each socket it opens: the creating transfer's.
     closer: Closer,
     /// What the connection keeps of the creating transfer's settings.
@@ -1125,6 +1132,7 @@ impl ConnectMachine {
             created,
             stage: Stage::Resolving(None),
             redials: 0,
+            socks_retry: None,
             closer,
             settings,
             handshake: None,
@@ -1161,6 +1169,7 @@ impl ConnectMachine {
                 target: None,
             }),
             redials: 0,
+            socks_retry: None,
             closer,
             settings,
             handshake: None,
@@ -1432,17 +1441,51 @@ impl ConnectMachine {
             return false;
         }
         self.redials += 1;
-        let Stage::Dialed(d) = std::mem::replace(&mut self.stage, Stage::Resolving(None)) else {
-            panic!("only a dialed setup is redialed");
-        };
         let n = self.redials;
         cx.of(
             Component::Setup,
             format_args!("retrying connect, {n}. time"),
         );
         // The chain below the setup filter is discarded: of the setup
-        // filters in it, the tunnel's says so.
+        // filters in it, the tunnel's says so. The SOCKS filter among
+        // them is made anew.
         self.tunnel_goes(cx);
+        self.race_again(cx, None);
+        true
+    }
+
+    /// The SOCKS5 proxy refused the address type of the family it was
+    /// asked for: the connection to it is made anew, racing the addresses
+    /// its name resolved to, and its handshake asks for `family` over it
+    /// (`socks_proxy_cf_connect`, which discards the chain below the SOCKS
+    /// filter and puts a happy eyeballs filter there). Once: a handshake
+    /// retried is not again.
+    pub(crate) fn redial_socks(&mut self, cx: &mut dyn ConnCx, family: SocksFamily) {
+        assert!(
+            self.socks_retry.is_none(),
+            "a SOCKS5 handshake is retried once"
+        );
+        // The happy eyeballs filter below the SOCKS one goes first, then
+        // its socket's.
+        cx.of(Component::HappyEyeballs, format_args!("destroy"));
+        self.race_again(cx, Some(family));
+    }
+
+    /// The family a SOCKS5 handshake was retried in, if it was.
+    pub(crate) fn socks_retry(&self) -> Option<SocksFamily> {
+        self.socks_retry
+    }
+
+    /// The connection to the first hop is closed, and the race to it
+    /// starts again, over the addresses its name resolved to; the
+    /// destination's, a SOCKS proxy's target, kept if found. Its SOCKS5
+    /// handshake is retried in `socks_retry`, if in a family: each start
+    /// over says which, a 407's making the handshake anew.
+    fn race_again(&mut self, cx: &mut dyn ConnCx, socks_retry: Option<SocksFamily>) {
+        self.socks_retry = socks_retry;
+        let Stage::Dialed(d) = std::mem::replace(&mut self.stage, Stage::Resolving(None)) else {
+            panic!("only a dialed setup is redialed");
+        };
         discard(
             cx,
             self.dialing().socket_component(),
@@ -1461,7 +1504,6 @@ impl ConnectMachine {
                 SocksTarget::None | SocksTarget::Unlooked => None,
             },
         });
-        true
     }
 
     /// Move the setup on by one event, `name` the resolve of its first
@@ -4750,7 +4792,7 @@ pub(crate) fn queries(peer: &Peer, ip: IpVersion, ipv6_works: bool) -> &'static 
 /// `name`, a host without brackets, as an address if it is one: IPv4
 /// dotted, or IPv6 without a zone (`Curl_is_ipaddr`, whose
 /// `inet_pton` takes no zone either).
-fn literal(name: &[u8]) -> Option<IpAddr> {
+pub(crate) fn literal(name: &[u8]) -> Option<IpAddr> {
     std::str::from_utf8(name).ok()?.parse().ok()
 }
 

@@ -211,16 +211,22 @@ fn socks5_logs_in_when_asked() {
 fn socks5_asks_for_the_address_resolved_here() {
     let v6 = IpAddr::V6(Ipv6Addr::LOCALHOST);
     let both = [ScopedIp::from(LOOPBACK), ScopedIp::from(v6)];
+    let any = Families::of(IpVersion::Any, None);
     assert_eq!(
-        Resolved::pick(Version::V5, &both, IpVersion::Any),
+        Resolved::pick(Version::V5, &both, any, b"localhost"),
         Resolved::Address(v6)
     );
     assert_eq!(
-        Resolved::pick(Version::V5, &both, IpVersion::V4),
+        Resolved::pick(
+            Version::V5,
+            &both,
+            Families::of(IpVersion::V4, None),
+            b"localhost"
+        ),
         Resolved::Address(LOOPBACK)
     );
     assert_eq!(
-        Resolved::pick(Version::V4, &both[1..], IpVersion::Any),
+        Resolved::pick(Version::V4, &both[1..], any, b"localhost"),
         Resolved::NoAddress
     );
     // The offer goes before the address is waited for, after the
@@ -323,14 +329,200 @@ fn socks5_refusals_are_said_as_c() {
     send(&mut h);
     h.take(b"\x05\x00").unwrap();
     send(&mut h);
-    let e = h.take(b"\x05\x05\x00\x01\0\0\0\0\0\0").unwrap_err();
+    h.flushed(&mut |_| {});
+    let refusal = b"\x05\x05\x00\x01\0\0\0\0\0\0";
+    let e = h.take(refusal).unwrap_err();
+    assert_eq!(
+        (said(&e).as_str(), e.code()),
+        ("", Some(ProxyError::ReplyConnectionRefused))
+    );
+    assert_eq!(
+        h.uncompleted(refusal).unwrap().to_string(),
+        "cannot complete SOCKS5 connection to host. (5)"
+    );
+}
+
+/// SOCKS5's answer to the request: a refusal is read to its end, by its
+/// address type, before it fails, its code traced; a failure reading it
+/// is said again with the code it came with, 0 before one came or for an
+/// answer of another version.
+#[test]
+fn a_socks5_refusal_is_read_whole_and_said_after_what_failed() {
+    let requested = || {
+        let d = dest(b"host");
+        let mut h =
+            Handshake::new(Version::V5Hostname, d, None, Socks5Auth::default(), None).unwrap();
+        send(&mut h);
+        h.take(b"\x05\x00").unwrap();
+        // Not read until it went.
+        assert!(h.uncompleted(b"").is_none());
+        send(&mut h);
+        h.flushed(&mut |_| {});
+        h
+    };
+    let mut h = requested();
+    let mut v6 = b"\x05\x08\x00\x04".to_vec();
+    v6.extend_from_slice(&[0; 16 + 2]);
+    assert_eq!(h.take(&v6[..8]), Ok(Took::Need(22)));
+    let mut lines = Vec::new();
+    let e = h
+        .take_saying(&v6, &mut |l| lines.push(l.to_string()))
+        .unwrap_err();
+    assert_eq!(e, SocksError::Refused5(8));
+    assert_eq!(e.code(), Some(ProxyError::ReplyAddressTypeNotSupported));
+    assert_eq!(lines, ["proxy replied with code=8"]);
+    let uncompleted = |h: &Handshake, received: &[u8]| h.uncompleted(received).unwrap().to_string();
+    assert_eq!(
+        uncompleted(&h, &v6),
+        "cannot complete SOCKS5 connection to host. (8)"
+    );
+    assert_eq!(
+        uncompleted(&h, &v6[..7]),
+        "cannot complete SOCKS5 connection to host. (0)"
+    );
+    let mut h = requested();
+    let e = h.take(b"\x04\x00\x00\x01\0\0\0\0\0\0").unwrap_err();
     assert_eq!(
         (said(&e).as_str(), e.code()),
         (
-            "cannot complete SOCKS5 connection to host. (5)",
-            Some(ProxyError::ReplyConnectionRefused)
+            "SOCKS5 reply has version 4, version should be 5.",
+            Some(ProxyError::BadVersion)
         )
     );
+    assert_eq!(
+        uncompleted(&h, b"\x04\x00\x00\x01\0\0\0\0\0\0"),
+        "cannot complete SOCKS5 connection to host. (0)"
+    );
+    // A refusal of no known address type fails as that, with its code.
+    let mut h = requested();
+    let bad = b"\x05\x03\x00\x09\0\0\0\0";
+    let e = h.take(bad).unwrap_err();
+    assert_eq!(e.code(), Some(ProxyError::BadAddressType));
+    assert_eq!(
+        uncompleted(&h, bad),
+        "cannot complete SOCKS5 connection to host. (3)"
+    );
+}
+
+/// SOCKS5 resolved here asks for IPv6 first, then IPv4, unless one is
+/// insisted on; insisting on IPv6, IPv4 only for a name that is an IPv4
+/// address, and not once retried in IPv6 (`socks5_resolving`).
+#[test]
+fn socks5_picks_of_the_families_asked() {
+    let v6 = IpAddr::V6(Ipv6Addr::LOCALHOST);
+    let both = [ScopedIp::from(LOOPBACK), ScopedIp::from(v6)];
+    let v4 = [ScopedIp::from(LOOPBACK)];
+    let only6 = [ScopedIp::from(v6)];
+    let pick = |addrs: &[ScopedIp], ip, retried, name: &[u8]| {
+        Resolved::pick(Version::V5, addrs, Families::of(ip, retried), name)
+    };
+    let to = Resolved::Address;
+    assert_eq!(pick(&v4, IpVersion::Any, None, b"h"), to(LOOPBACK));
+    assert_eq!(pick(&only6, IpVersion::V4, None, b"h"), Resolved::NoAddress);
+    assert_eq!(pick(&v4, IpVersion::V6, None, b"h"), Resolved::NoAddress);
+    assert_eq!(pick(&v4, IpVersion::V6, None, b"127.0.0.1"), to(LOOPBACK));
+    assert_eq!(pick(&both, IpVersion::V6, None, b"h"), to(v6));
+    // Retried, the family retried in alone, whatever the connection's.
+    assert_eq!(
+        pick(&both, IpVersion::Any, Some(Family::V4), b"h"),
+        to(LOOPBACK)
+    );
+    assert_eq!(
+        pick(&v4, IpVersion::Any, Some(Family::V6), b"127.0.0.1"),
+        Resolved::NoAddress
+    );
+    let retried = Families::of(IpVersion::Any, Some(Family::V4));
+    assert_eq!((retried.ip(), retried.retried()), (IpVersion::V4, true));
+    let fresh = Families::of(IpVersion::V6, None);
+    assert_eq!((fresh.ip(), fresh.retried()), (IpVersion::V6, false));
+}
+
+/// A SOCKS5 handshake that asked for an address knows the other family,
+/// and retrying says which was refused and goes back to its start; one
+/// that asked for a name has none.
+#[test]
+fn a_socks5_handshake_retries_in_the_other_family() {
+    let asked = |ip: IpAddr| {
+        let mut h =
+            Handshake::new(Version::V5, dest(b"h"), None, Socks5Auth::default(), None).unwrap();
+        send(&mut h);
+        h.take(b"\x05\x00").unwrap();
+        h.resolved(Resolved::Address(ip), &mut |_| {}).unwrap();
+        h
+    };
+    let mut h = asked(IpAddr::V6(Ipv6Addr::LOCALHOST));
+    assert_eq!(h.other_family(), Some(Family::V4));
+    let mut lines = Vec::new();
+    h.retries(&mut |l| lines.push(l.to_string()));
+    assert_eq!(
+        lines,
+        [
+            "proxy does not support ipv6, trying the other one",
+            "[SOCKS5_REQ1_SEND] -> [SOCKS_INIT]",
+        ]
+    );
+    assert_eq!(h.state(), State::Init);
+    let mut h = asked(LOOPBACK);
+    assert_eq!(h.other_family(), Some(Family::V6));
+    let mut lines = Vec::new();
+    h.retries(&mut |l| lines.push(l.to_string()));
+    assert_eq!(
+        lines[0],
+        "proxy does not support ipv4, trying the other one"
+    );
+    let mut h = Handshake::new(
+        Version::V5Hostname,
+        dest(b"h"),
+        None,
+        Socks5Auth::default(),
+        None,
+    )
+    .unwrap();
+    send(&mut h);
+    h.take(b"\x05\x00").unwrap();
+    assert_eq!(h.other_family(), None);
+    assert_eq!(
+        SocksLine::Reopening.to_string(),
+        "opening new connection for retry"
+    );
+}
+
+/// C's SOCKS5 handshake says its state each time it is entered, and
+/// where it jumps back to its start: after the method's pick and before
+/// a request it need not resolve for (`socks5_connect`).
+#[test]
+fn a_socks5_handshake_says_its_state_as_it_is_entered() {
+    let mut h = Handshake::made(
+        Version::V5Hostname,
+        dest(b"h"),
+        None,
+        Socks5Auth::default(),
+        None,
+    )
+    .unwrap();
+    let mut lines = Vec::new();
+    let mut say = |l: SocksLine<'_>| {
+        if let SocksLine::Entered(_) = l {
+            lines.push(l.to_string());
+        }
+    };
+    h.entered(&mut say);
+    h.start(&mut say).unwrap();
+    send(&mut h);
+    h.take_saying(b"\x05\x00", &mut say).unwrap();
+    assert_eq!(
+        lines,
+        [
+            "socks5_connect, state=0",
+            "socks5_connect, state=12",
+            "socks5_connect, state=14",
+        ]
+    );
+    // SOCKS4's says nothing of it.
+    let h = Handshake::new(Version::V4a, dest(b"h"), None, Socks5Auth::default(), None).unwrap();
+    let mut said = false;
+    h.entered(&mut |_| said = true);
+    assert!(!said);
 }
 
 /// SOCKS4 resolves the destination in IPv4 alone; the others in the
@@ -362,12 +554,9 @@ fn reply_codes_are_c_s() {
         (8, ProxyError::ReplyAddressTypeNotSupported),
         (9, ProxyError::ReplyUnassigned),
     ] {
-        let e = SocksError::Refused5(b"h".to_vec(), code);
+        let e = SocksError::Refused5(code);
         assert_eq!(e.code(), Some(want), "{code}");
-        assert_eq!(
-            said(&e),
-            format!("cannot complete SOCKS5 connection to h. ({code})")
-        );
+        assert!(e.said().is_none(), "traced, not said");
     }
     let refused4 = |code| SocksError::Refused4 {
         code,

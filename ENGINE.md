@@ -1765,6 +1765,7 @@ pub(crate) struct ConnectMachine {     // conn/connect.rs: one setup of one conn
     number: ConnNumber, route: NetRoute,
     dial: Dial,                        // Stream | Quic: how it dials the first hop
     created: Instant, stage: Stage, redials: u8, closer: Closer, settings: ConnSettings,
+    socks_retry: Option<socks::Family>, // the family a SOCKS5 handshake was retried in
 }
 enum Stage { Resolving(Option<Pending>), Racing(Racing), Dialed(Dialed) }
 struct Racing { eyeballs: Eyeballs, attempts: Vec<Attempt>, last_start: Option<Instant> }
@@ -1895,6 +1896,15 @@ announced to the socket callback first. A transfer whose receiving is paused is 
   the handshake first waits and is moved on as C's DNS filter above the setup filter is
   (`ConnectMachine::target_look`), and `Dialed` carries the answer. A lookup that fails fails the
   transfer as the name's, `ErrorKind::CouldntResolveHost`, the SOCKS handshake not run again.
+  A SOCKS5 proxy that refuses the address type of the family it was asked for (code 8), the
+  destination's name not an address, the connection insisting on no family and the name
+  resolved to the other too, is connected to again: the handshake goes back to its start, the
+  machine discards the connection and races the proxy's addresses again
+  (`ConnectMachine::redial_socks`, not counted as the 407's redials and not said as SETUP's),
+  and the new handshake asks for the other family, which the machine keeps as the one fact
+  that it was retried (`socks5_addr_retried`): never again in that setup, and cleared when a
+  407's redial makes the SOCKS handshake anew. SETUP's lines for the eyeballs and the SOCKS
+  filter are not said again, as C's SOCKS filter puts its own eyeballs filter below it.
   A handshake's failure is `ErrorKind::Proxy` with
   the `ProxyError` kept for `CURLINFO_PROXY_ERROR`, and the SOCKS handshake, like C's, takes no
   stock of the transfer; a SOCKS5 proxy that authenticated the user marks the `Conn`, which alone

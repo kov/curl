@@ -22,6 +22,7 @@ use crate::trace;
 use crate::url::{GetOptions, Part, Url, decode_but_control};
 
 const MSG_CONNECT: u8 = 0x10;
+const MSG_CONNACK: u8 = 0x20;
 const MSG_PUBLISH: u8 = 0x30;
 const MSG_SUBSCRIBE: u8 = 0x82;
 const MSG_SUBACK: u8 = 0x90;
@@ -397,13 +398,20 @@ impl Request {
         self.received.drain(..n);
     }
 
-    /// Check the CONNACK's answer: whether it was all there
-    /// (`mqtt_verify_connack`).
+    /// Check the CONNACK: a CONNACK, its reserved bits clear, and its
+    /// answer, whether it was all there (`mqtt_verify_connack`).
     fn verify_connack<H: Host>(
         &mut self,
         cx: &mut StepCx<'_, H>,
         lease: &mut ConnLease,
     ) -> Result<bool, ErrorKind> {
+        if self.first_byte != MSG_CONNACK {
+            return Err(trace::fail(
+                cx,
+                ErrorKind::WeirdServerReply,
+                format_args!("Expected CONNACK (0x20) but got 0x{:02x}", self.first_byte),
+            ));
+        }
         if self.remaining_length != 2 {
             return Err(trace::fail(
                 cx,

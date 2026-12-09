@@ -290,6 +290,35 @@ fn a_bad_connack_fails() {
     }
 }
 
+/// unit4999: the server's packets, each on its own: a whole subscription
+/// delivers its PUBLISH; in place of the CONNACK, a CONNACK with its
+/// reserved bits set, a PUBLISH or an unknown packet fails the transfer,
+/// though its length and answer are a CONNACK's.
+#[test]
+fn unit4999_fixed_headers() {
+    let talk = Conversation::replies(&[CONNACK, SUBACK, PUBLISH, DISCONNECT], true)
+        .per_send()
+        .volunteering(3);
+    let (_, ran) = against(talk, "mqtt://127.0.0.1:PORT/topic", |_| {});
+    assert_eq!(ran.result, Some(Ok(())), "{}", ran.text);
+    assert_eq!(ran.body, DELIVERED);
+    for first in [0x21u8, 0x30, 0xff] {
+        let ack = [first, 0x02, 0x00, 0x00];
+        let talk = Conversation::replies(&[&ack[..], DISCONNECT], true)
+            .per_send()
+            .volunteering(1);
+        let (_, ran) = against(talk, "mqtt://127.0.0.1:PORT/topic", |_| {});
+        assert_eq!(
+            ran.result,
+            Some(Err(ErrorKind::WeirdServerReply)),
+            "0x{first:02x}: {}",
+            ran.text
+        );
+        let says = format!("Expected CONNACK (0x20) but got 0x{first:02x}\n");
+        assert!(ran.text.contains(&says), "{}", ran.text);
+    }
+}
+
 /// A SUBACK for another packet id fails the transfer.
 #[test]
 fn a_suback_for_another_packet_fails() {

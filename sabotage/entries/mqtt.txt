@@ -72,3 +72,11 @@ witness: curl-core proto::mqtt::tests::a_suback_read_in_parts_is_finished
 --- new
             State::SubackComing => Ok(true),
             State::Suback | State::PubWait | State::PubRemain => self.read_publish(cx, lease),
+
+=== a packet other than a CONNACK is taken as one
+file: crates/curl-core/src/proto/mqtt.rs
+witness: curl-core proto::mqtt::tests::unit4999_fixed_headers
+--- old
+        if self.first_byte != MSG_CONNACK {
+--- new
+        if false {

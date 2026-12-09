@@ -2159,11 +2159,12 @@ impl DebugHandler for AppendsOnTrying {
     }
 }
 
-/// A POST read from a handler, asked chunked by a header line the
-/// application adds after the transfer started, goes chunked and is read
-/// to its end whatever size it was given; an upload keeps its size. C
-/// reads the list and decides as it builds the request (`set_reader`,
-/// `http_req_set_TE`); the C build sends all 20 bytes.
+/// A POST read from a handler, asked chunked by a header line a Rust
+/// application's source gives after the transfer started, goes chunked
+/// and is read to its end whatever size it was given; an upload keeps its
+/// size. C decides as it builds the request (`set_reader`,
+/// `http_req_set_TE`), and sends all 20 bytes when the list it copied
+/// asks for chunks.
 #[test]
 fn a_post_asked_chunked_as_its_request_is_built_reads_to_the_end() {
     for (method, sent) in [
@@ -5168,6 +5169,73 @@ fn a_connect_to_source_is_read_again_as_the_transfer_starts() {
         on.store(true, std::sync::atomic::Ordering::Relaxed);
     });
     assert_eq!(ran.result, Ok(()), "{:?}", ran.seen.text());
+}
+
+/// Adds a line to the proxy's list as the proxy asks for credentials, and
+/// one to the origin's as a redirect comes.
+struct AppendsOnAsk {
+    origin: Appendable,
+    proxy: Appendable,
+}
+
+impl HeaderHandler for AppendsOnAsk {
+    fn header(&self, _: &mut crate::handler::WriteCx<'_>, line: &[u8], _: HeaderOrigin) -> Write {
+        if line.starts_with(b"HTTP/1.1 407") {
+            self.proxy.0.lock().unwrap().push(b"X-Late: p".to_vec());
+        }
+        if line.starts_with(b"HTTP/1.1 302") {
+            self.origin.0.lock().unwrap().push(b"X-Late: o".to_vec());
+        }
+        Write::Accepted
+    }
+}
+
+/// Header lists a source gives are read again as each `CONNECT` and each
+/// request is built: a line the proxy's list gives after its 407 goes
+/// with the `CONNECT` that answers it, and one the origin's gives after a
+/// redirect with the request the redirect makes.
+#[test]
+fn header_sources_are_read_again_for_each_connect_and_request() {
+    let moved: &[u8] = b"HTTP/1.1 302 Found\r\nLocation: /b\r\nContent-Length: 0\r\n\r\n";
+    let (mut m, talk, _) = server(&[PROXY_CHALLENGE, TUNNEL_UP, moved, OK], false);
+    let asks = AppendsOnAsk {
+        origin: Appendable::default(),
+        proxy: Appendable::default(),
+    };
+    asks.origin.0.lock().unwrap().push(b"X-O: 1".to_vec());
+    asks.proxy.0.lock().unwrap().push(b"X-P: 1".to_vec());
+    let (origin, proxy) = (asks.origin.clone(), asks.proxy.clone());
+    let ran = get(&mut m, "/", talk, |o| {
+        o.set_url(Some(b"http://origin.example/a")).unwrap();
+        o.http.follow = Follow::All;
+        o.http.headers = UserHeaders::from_source(Handler::lines(origin).unwrap()).unwrap();
+        o.callbacks.header = Some(Handler::header(asks).unwrap());
+        let p = o.proxy.make_mut().unwrap();
+        p.tunnel = true;
+        p.unified_headers = false;
+        p.headers = UserHeaders::from_source(Handler::lines(proxy).unwrap()).unwrap();
+        p.user = Some(b"u".to_vec());
+        p.password = Some(b"p".to_vec());
+        p.auth = crate::options::HttpAuth(AuthMethods::ANY);
+        o.set_proxy_url(Some(format!("127.0.0.1:{PORT}").into_bytes()))
+            .unwrap();
+    });
+    assert_eq!(ran.result, Ok(()), "{:?}", ran.seen.text());
+    let text = String::from_utf8_lossy(&ran.request).into_owned();
+    let heads: Vec<Vec<&str>> = text
+        .split_terminator("\r\n\r\n")
+        .map(|h| h.split("\r\n").filter(|l| l.starts_with("X-")).collect())
+        .collect();
+    assert_eq!(
+        heads,
+        [
+            vec!["X-P: 1"],
+            vec!["X-P: 1", "X-Late: p"],
+            vec!["X-O: 1"],
+            vec!["X-O: 1", "X-Late: o"],
+        ],
+        "{text}"
+    );
 }
 
 const PROXY_CHALLENGE: &[u8] = b"HTTP/1.1 407 Who\r\n\

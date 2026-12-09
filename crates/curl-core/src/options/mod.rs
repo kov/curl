@@ -803,8 +803,9 @@ impl Login {
 }
 
 impl Options {
-    /// The application's header lists read again from their sources, as
-    /// C walks them each time it builds a request or a `CONNECT`.
+    /// The header lists a Rust application gives as sources read again,
+    /// each time a request or a `CONNECT` is built, where C walks its
+    /// copies; a list given as it is stays as it is.
     pub(crate) fn reread_headers(&mut self) -> Result<(), OutOfMemory> {
         self.http.headers.refill()?;
         if let Some(custom) = self.http.custom.made_mut() {

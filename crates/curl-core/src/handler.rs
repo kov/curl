@@ -150,10 +150,10 @@ pub trait LentBytes: Send + Sync {
     fn copy_at(&self, at: u64, buf: &mut [u8]) -> usize;
 }
 
-/// A list of lines the application keeps, and may change after giving
+/// A list of lines a Rust application keeps, and may change after giving
 /// it: read again each time a transfer would read the option it is given
-/// for, so that a line added since is seen (`CURLOPT_HTTPHEADER` and the
-/// other `curl_slist` options, which C walks where it uses them).
+/// for, so that a line added since is seen. The C ABI gives none: it
+/// copies each `curl_slist` option as it is set, as C does.
 pub trait LineSource: Send + Sync {
     /// Give each line, in order, to `line`, until it says to stop. The
     /// line it is given may reach the application (a trace, the debug

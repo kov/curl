@@ -498,9 +498,10 @@ cargo-mutants run on the milestone's diff.
     (647, 1553, 1590), TLS (304, 1972), NTLM (170), the `crypto` gate (258, 259),
     `--libcurl` (1404) and the manual (1708).
 38. **Matching C, and what the milestone's reviews found.** **Done.**
-    - The application's lists (`HTTPHEADER`, `PROXYHEADER`, `CONNECT_TO`, `RESOLVE`) read at
-      each leg, as C reads them per request, not copied at setopt; the WebKit backend's pattern
-      (set once, appended to after) tested through the C ABI on both legs.
+    - The application's lists copied as they are set, as C 8.24 freezes them: `HTTPHEADER` and
+      `PROXYHEADER` as `CONNECT_TO` and `RESOLVE` already were, so a line appended after the
+      option is not sent until the list is set again, and the list may be freed at once
+      (the WebKit backend's append-after-set pattern no longer reaches the wire, on either leg).
     - The read half bounded to C's 11 reads a pass, then run again while data may be pending, so
       a fast peer cannot starve timeouts, progress or other transfers.
     - The tool's password prompt for `-u` and `-U` without one (`checkpasswd`).

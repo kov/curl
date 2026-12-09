@@ -119,9 +119,8 @@ traced. Where C reads live at each step, read live, and let a missing entry end 
 What an option points at is copied when it is set, unless the API documents that the
 application keeps it alive while the handle has it. A list read in place at each transfer
 reads lines appended later, and reads freed memory once the application lets the list go after
-setting it. `CURLOPT_RESOLVE`, `CURLOPT_CONNECT_TO`, the quote lists, the mail's recipients,
-TELNET's options and the HTTP/1.0 200 aliases are copied at setopt (`slist_copied`); the
-header lists, which the documentation says are kept, are still read in place.
+setting it. Every `curl_slist` option is copied at setopt (`slist_copied`), as C's frozen
+lists are; the shim keeps no pointer to the application's list.
 
 ### A callback reaches only what it was lent
 

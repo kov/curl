@@ -15,7 +15,6 @@ mod tls;
 
 use core::ffi::{CStr, VaList, c_char, c_int, c_long, c_uint, c_void};
 use core::num::{NonZeroU16, NonZeroU32, NonZeroU64};
-use core::ops::ControlFlow;
 use core::ptr::NonNull;
 use core::time::Duration;
 
@@ -24,7 +23,6 @@ use curl_core::altsvc::{AltSvcCtrl, Versions};
 use curl_core::cookie::LoadError;
 use curl_core::easy::{CacheFile, JarCommand, JarError};
 use curl_core::error::ErrorKind;
-use curl_core::handler::{Handler, LineSource};
 use curl_core::hsts::LoadError as CacheLoadError;
 use curl_core::options::{
     BufferSize, ColdGroup, ConnectOnly, ContinueWait, EyeballsDelay, FileMode, Follow, HttpVersion,
@@ -197,99 +195,56 @@ fn spnego() -> bool {
 }
 
 /// The lines of the list at `p`, in order; a node without a string is
-/// passed over. A node's link is read as the line after it is asked for,
-/// as C's walk reads `next` once it is done with a node, so a line
-/// appended meanwhile is given too.
+/// passed over.
 ///
 /// # Safety
 ///
-/// `p` is NULL or a `curl_slist` whose nodes and strings live, and are
-/// not changed but by appending, through the walk.
+/// `p` is NULL or a `curl_slist` whose nodes and strings live, unchanged,
+/// while the lines are read.
 unsafe fn list_lines<'a>(p: *mut c_void) -> impl Iterator<Item = &'a [u8]> {
     let mut next = p.cast::<ffi::curl_slist>().cast_const();
-    let mut last: *const ffi::curl_slist = core::ptr::null();
     core::iter::from_fn(move || {
-        loop {
-            // The nodes are read through the list's own pointers, never a
-            // reference held across a line given: the application may
-            // append to the last node meanwhile.
-            if !last.is_null() {
-                // SAFETY: `last` is the node given before, alive as the
-                // caller guarantees.
-                next = unsafe { (*last).next };
-            }
-            if next.is_null() {
-                return None;
-            }
-            last = next;
+        while !next.is_null() {
             // SAFETY: as the caller guarantees, `next` is a live node.
-            let data = unsafe { (*next).data };
-            if !data.is_null() {
-                // SAFETY: a node's string is a C string, unchanged while
-                // the list is walked.
-                return Some(unsafe { CStr::from_ptr(data) }.to_bytes());
+            let node = unsafe { &*next };
+            next = node.next;
+            if !node.data.is_null() {
+                // SAFETY: a node's string is a C string, alive and
+                // unchanged while the lines are read.
+                return Some(unsafe { CStr::from_ptr(node.data) }.to_bytes());
             }
         }
+        None
     })
-}
-
-/// The application's `curl_slist`, walked each time the core reads the
-/// option it was given for: the application may append to it while the
-/// handle keeps it, and keeps it alive until it sets another, clears the
-/// option or cleans the handle up, as libcurl's documentation of the
-/// request's and the proxy's header lists asked before 8.24.0, which
-/// copies them (DIVERGENCE.md).
-struct Slist(NonNull<ffi::curl_slist>);
-
-// SAFETY: the list is the application's, walked only by the transfers of
-// the handle it was given to and of its copies (`curl_easy_duphandle`
-// copies the pointer, as C's does), or, for the lists copied as they are
-// set, by the setopt call alone; C lets one thread use a handle at a
-// time, and makes the application keep its list from changing while
-// another handle reads it, as C reads it too.
-unsafe impl Send for Slist {}
-// SAFETY: as above; walking the list changes nothing.
-unsafe impl Sync for Slist {}
-
-impl LineSource for Slist {
-    fn lines(&self, line: &mut dyn FnMut(&[u8]) -> ControlFlow<()>) {
-        // SAFETY: the application keeps the list and its strings alive,
-        // changed only by appending, through the setopt call that copies
-        // it, or, for the lists not copied, while the handle has it and
-        // through each of its transfers, the debug handler and the other
-        // callbacks a line given here reaches included: the contract of
-        // the header lists before libcurl 8.24.0 (CURLOPT_HTTPHEADER.md,
-        // CURLOPT_PROXYHEADER.md), which this shim keeps; C now copies
-        // them, and lets the application free them at once.
-        for text in unsafe { list_lines(self.0.as_ptr().cast()) } {
-            if line(text).is_break() {
-                return;
-            }
-        }
-    }
 }
 
 /// The lines of the application's list at `p`, copied now: what the
 /// handle keeps of it, no longer the application's after the call
-/// returns (`Curl_frzn_strs_from_slist`); none for NULL.
+/// returns, which may free it at once (`Curl_frzn_strs_from_slist`);
+/// none for NULL.
 fn slist_copied(p: *mut c_void) -> Result<Option<Vec<Vec<u8>>>, OutOfMemory> {
-    let Some(list) = NonNull::new(p.cast::<ffi::curl_slist>()) else {
+    if p.is_null() {
         return Ok(None);
-    };
+    }
     let mut lines = Vec::new();
-    (&Slist(list) as &dyn LineSource).try_lines(|line| {
+    // SAFETY: the application gives a live list, left as it is through
+    // the setopt call that copies it here (`curl_easy_setopt`).
+    for line in unsafe { list_lines(p) } {
         let mut copy = Vec::new();
         copy.try_extend_from_slice(line)?;
-        lines.try_push(copy)
-    })?;
+        lines.try_push(copy)?;
+    }
     Ok(Some(lines))
 }
 
-/// A source of the list at `p`, or none for NULL.
-fn slist(p: *mut c_void) -> Result<Option<Handler<dyn LineSource>>, OutOfMemory> {
-    NonNull::new(p.cast::<ffi::curl_slist>())
-        .map(|list| Handler::lines(Slist(list)))
-        .transpose()
+/// The header lines of the application's list at `p`, copied now; none
+/// for NULL. A copy that fails leaves the option with none, as C frees
+/// the lines it had before it copies (`setopt_slist`).
+fn header_list(p: *mut c_void) -> Result<UserHeaders, OutOfMemory> {
+    match slist_copied(p)? {
+        Some(lines) => UserHeaders::new(lines.iter().map(|l| &l[..])),
+        None => Ok(UserHeaders::NONE),
+    }
 }
 
 /// The HTTP version a request asks for (`setopt_HTTP_VERSION`).
@@ -1530,14 +1485,15 @@ fn apply(
             // SAFETY: as above.
             options.http.user_agent = unsafe { owned(p) }?;
         }
-        (ffi::CURLOPT_PROXYHEADER, Ptr(p)) => match slist(p)? {
-            Some(source) => options.proxy.make_mut()?.headers = UserHeaders::from_source(source)?,
-            None => {
-                if let Some(proxy) = options.proxy.made_mut() {
-                    proxy.headers = UserHeaders::default();
-                }
+        // Copied as it is set, as the request's list is.
+        (ffi::CURLOPT_PROXYHEADER, Ptr(p)) => {
+            if let Some(proxy) = options.proxy.made_mut() {
+                proxy.headers = UserHeaders::NONE;
             }
-        },
+            if !p.is_null() {
+                options.proxy.make_mut()?.headers = header_list(p)?;
+            }
+        }
         // Any bit but `CURLHEADER_SEPARATE`'s is ignored, as in C.
         (ffi::CURLOPT_HEADEROPT, Long(n)) => {
             options.proxy.assign(
@@ -1943,15 +1899,17 @@ fn apply_stateful(
             set.curlu = p.cast_const().cast();
             options.set_shared_url(None);
         }
-        // The application's list, read as each request starts, where C
-        // copies it as it is set (DIVERGENCE.md).
+        // Copied as it is set, as C's frozen list is: lines appended to
+        // the application's list afterwards wait for it to be set again.
         (ffi::CURLOPT_HTTPHEADER, Ptr(p)) => {
-            options.http.headers = match slist(p)? {
-                Some(source) => UserHeaders::from_source(source)?,
-                None => UserHeaders::default(),
+            let (headers, copied) = match header_list(p) {
+                Ok(headers) => (headers, Ok(())),
+                Err(e) => (UserHeaders::NONE, Err(e)),
             };
+            options.http.headers = headers;
             // A POST's body depends on its `Transfer-Encoding`.
             callbacks::sync_upload(options, me, set)?;
+            copied?;
         }
         (ffi::CURLOPT_ERRORBUFFER, Ptr(p)) => {
             *errbuf = p.cast();
@@ -2496,14 +2454,12 @@ fn proxies_over_h3() -> bool {
 mod tests {
     use super::*;
 
-    /// The application's list is walked in place, a node's link read once
-    /// its line is done with, as C's walk reads `next`: a line appended
-    /// while the last one is given is given too, a node without a string
-    /// is passed over, and the walk stops where it is told to. The nodes
-    /// are made here, not by `curl_slist_append`, whose `strdup` Miri
-    /// cannot run.
+    /// The application's list is copied line by line, a node without a
+    /// string passed over, and the copy outlives the list; NULL is no
+    /// list. The nodes are made here, not by `curl_slist_append`, whose
+    /// `strdup` Miri cannot run.
     #[test]
-    fn an_application_s_list_is_walked_in_place() {
+    fn an_application_s_list_is_copied_line_by_line() {
         let node = |line: Option<&CStr>| {
             Box::into_raw(Box::new(ffi::curl_slist {
                 data: line.map_or(core::ptr::null_mut(), |l| l.to_owned().into_raw()),
@@ -2515,28 +2471,10 @@ mod tests {
         unsafe { (*a).next = b };
         // SAFETY: as above.
         unsafe { (*b).next = c };
-        let source = slist(a.cast()).unwrap().unwrap();
-        let mut seen = Vec::new();
-        source.lines(&mut |line| {
-            seen.push(line.to_vec());
-            if line == b"c" {
-                // SAFETY: the last node, which the walk is done with but
-                // for its link, as an application appending would.
-                unsafe { (*c).next = node(Some(c"d")) };
-            }
-            ControlFlow::Continue(())
-        });
-        assert_eq!(seen, [&b"a"[..], b"c", b"d"]);
-        let mut first = Vec::new();
-        source.lines(&mut |line| {
-            first.push(line.to_vec());
-            ControlFlow::Break(())
-        });
-        assert_eq!(first, [b"a"]);
-        drop(source);
+        let copied = slist_copied(a.cast()).unwrap().unwrap();
         let mut at = a;
         while !at.is_null() {
-            // SAFETY: each node made above, freed once, no longer walked.
+            // SAFETY: each node made above, freed once, no longer read.
             let here = unsafe { Box::from_raw(at) };
             if !here.data.is_null() {
                 // SAFETY: a string made above by `into_raw`.
@@ -2544,6 +2482,8 @@ mod tests {
             }
             at = here.next;
         }
+        assert_eq!(copied, [&b"a"[..], b"c"]);
+        assert_eq!(slist_copied(core::ptr::null_mut()).unwrap(), None);
     }
 
     /// One capability of a library's, to change.

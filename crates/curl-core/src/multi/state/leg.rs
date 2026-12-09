@@ -584,9 +584,9 @@ pub(super) fn start_leg<H: Host>(
     // Cookies are counted from nothing for each request
     // (`Curl_req_hard_reset`).
     cx.easy_mut().set_cookies = 0;
-    // The connect-to entries as the application's source has them now,
-    // as C walks them for each connection it sets up; the header lists
-    // are read as the request is built.
+    // The connect-to entries as a source a Rust application gives has
+    // them now (the shim's are copied as they are set, as C's are); the
+    // header lists are read as the request is built.
     if let Err(OutOfMemory) = cx.easy_mut().options_mut().connect_to.refill() {
         return TransferState::Init.fail(ErrorKind::OutOfMemory);
     }

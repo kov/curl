@@ -6565,13 +6565,13 @@ fn x_lines(request: &[u8]) -> Vec<String> {
 
 const OK: &[u8] = b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
 
-/// The application's header list is read as each transfer starts, not
-/// copied when it is set: lines appended after `CURLOPT_HTTPHEADER`, as
-/// WebKit appends them, go out, and so do those appended between two
-/// transfers, and a copy of the handle reads the same list. C copies the
-/// list as it is set (DIVERGENCE.md).
+/// The application's header list is copied as `CURLOPT_HTTPHEADER` is
+/// set, as C 8.24 freezes it (`Curl_frzn_strs_from_slist`): lines
+/// appended afterwards, as WebKit appends them, are not sent until the
+/// list is set again, and a copy of the handle keeps the lines it was
+/// copied with.
 #[test]
-fn header_lines_appended_after_the_option_are_sent() {
+fn header_lines_appended_after_the_option_are_not_sent() {
     let (port, server) = serve(vec![OK, OK, OK]);
     let c = curl_easy_init();
     let url = std::ffi::CString::new(format!("http://127.0.0.1:{port}/")).unwrap();
@@ -6580,24 +6580,24 @@ fn header_lines_appended_after_the_option_are_sent() {
     long(c, ffi::CURLOPT_TIMEOUT, 10);
     let list = append(ptr::null_mut(), &[c"X-A: 1"]);
     assert_eq!(pointer(c, ffi::CURLOPT_HTTPHEADER, list), CURLE_OK);
-    assert_eq!(append(list, &[c"X-B: 2", c"X-C: 3", c"X-D: 4"]), list);
-    // SAFETY: a live handle, whose list lives through the transfer.
+    assert_eq!(append(list, &[c"X-B: 2"]), list);
+    // SAFETY: a live handle.
     assert_eq!(unsafe { curl_easy_perform(c) }, CURLE_OK);
-    append(list, &[c"X-E: 5"]);
+    assert_eq!(pointer(c, ffi::CURLOPT_HTTPHEADER, list), CURLE_OK);
+    append(list, &[c"X-C: 3"]);
     // SAFETY: as above.
     assert_eq!(unsafe { curl_easy_perform(c) }, CURLE_OK);
     // SAFETY: a live handle.
     let copy = unsafe { easy::curl_easy_duphandle(c) };
     assert!(!copy.is_null());
-    append(list, &[c"X-F: 6"]);
-    // SAFETY: the copy, live, with the same list.
+    assert_eq!(pointer(c, ffi::CURLOPT_HTTPHEADER, list), CURLE_OK);
+    // SAFETY: the copy, live.
     assert_eq!(unsafe { curl_easy_perform(copy) }, CURLE_OK);
     let requests = server.join().unwrap();
-    let four = ["X-A: 1", "X-B: 2", "X-C: 3", "X-D: 4"];
-    assert_eq!(x_lines(&requests[0]), four);
-    assert_eq!(x_lines(&requests[1])[4..], ["X-E: 5"]);
-    assert_eq!(x_lines(&requests[2])[4..], ["X-E: 5", "X-F: 6"]);
-    // SAFETY: live handles, not used again; then the list they kept.
+    assert_eq!(x_lines(&requests[0]), ["X-A: 1"]);
+    assert_eq!(x_lines(&requests[1]), ["X-A: 1", "X-B: 2"]);
+    assert_eq!(x_lines(&requests[2]), ["X-A: 1", "X-B: 2"], "the copy's");
+    // SAFETY: live handles, not used again; then the list.
     unsafe {
         curl_easy_cleanup(copy);
         curl_easy_cleanup(c);
@@ -6928,11 +6928,11 @@ unsafe extern "C" fn append_on_redirect(
     size * n
 }
 
-/// The header list is read again for each request of a transfer: a line
-/// appended between a redirect's requests goes with the second, as C
-/// sends it.
+/// A line appended to the header list between a redirect's requests
+/// does not go with the second: the list was copied as it was set, as C
+/// 8.24 freezes it.
 #[test]
-fn header_lines_appended_during_a_redirect_go_with_the_next_request() {
+fn header_lines_appended_during_a_redirect_do_not_go_with_the_next_request() {
     let (port, server) = serve(vec![
         b"HTTP/1.1 302 Moved\r\nLocation: /b\r\nContent-Length: 0\r\n\
           Connection: close\r\n\r\n",
@@ -6952,12 +6952,12 @@ fn header_lines_appended_during_a_redirect_go_with_the_next_request() {
         append_on_redirect as WriteFn as *const (),
     );
     pointer(c, ffi::CURLOPT_HEADERDATA, &raw mut list);
-    // SAFETY: a live handle, whose list lives through the transfer.
+    // SAFETY: a live handle, whose header data lives through the transfer.
     assert_eq!(unsafe { curl_easy_perform(c) }, CURLE_OK);
     let requests = server.join().unwrap();
     assert_eq!(x_lines(&requests[0]), ["X-Early: yes"]);
-    assert_eq!(x_lines(&requests[1]), ["X-Early: yes", "X-Late: yes"]);
-    // SAFETY: a live handle, not used again; then the list it kept.
+    assert_eq!(x_lines(&requests[1]), ["X-Early: yes"]);
+    // SAFETY: a live handle, not used again; then the list.
     unsafe {
         curl_easy_cleanup(c);
         crate::strings::curl_slist_free_all(list);
@@ -7023,12 +7023,11 @@ fn a_challenge_is_available_to_the_header_function_as_its_line_arrives() {
     unsafe { curl_easy_cleanup(c) };
 }
 
-/// `CURLOPT_PROXYHEADER`'s list is read as each `CONNECT` is made: a line
-/// appended after the option goes to the proxy, and one appended as the
-/// proxy asks for credentials goes with the `CONNECT` that gives them. C
-/// copies the list as it is set (DIVERGENCE.md).
+/// `CURLOPT_PROXYHEADER`'s list is copied as it is set, as C 8.24 freezes
+/// it: neither a line appended after the option nor one appended as the
+/// proxy asks for credentials goes to the proxy.
 #[test]
-fn proxy_header_lines_appended_after_the_option_are_sent() {
+fn proxy_header_lines_appended_after_the_option_are_not_sent() {
     use std::io::Write as _;
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
@@ -7072,22 +7071,19 @@ fn proxy_header_lines_appended_after_the_option_are_sent() {
         append_on_redirect as WriteFn as *const (),
     );
     pointer(c, ffi::CURLOPT_HEADERDATA, &raw mut list);
-    // SAFETY: a live handle, whose list lives through the transfer.
+    // SAFETY: a live handle, whose header data lives through the transfer.
     assert_eq!(unsafe { curl_easy_perform(c) }, CURLE_OK);
     let (first, connect, get) = server.join().unwrap();
     assert!(first.starts_with(b"CONNECT origin.invalid:80 "));
-    assert_eq!(x_lines(&first), ["X-P: 1", "X-Q: 2"]);
+    assert_eq!(x_lines(&first), ["X-P: 1"]);
     let connect = String::from_utf8(connect).unwrap();
     assert!(
         connect.contains("\r\nProxy-Authorization: Basic dTpw\r\n"),
         "{connect}"
     );
-    assert_eq!(
-        x_lines(connect.as_bytes()),
-        ["X-P: 1", "X-Q: 2", "X-Late: yes"]
-    );
+    assert_eq!(x_lines(connect.as_bytes()), ["X-P: 1"]);
     assert!(x_lines(&get).is_empty(), "the proxy's alone");
-    // SAFETY: a live handle, not used again; then the list it kept.
+    // SAFETY: a live handle, not used again; then the list.
     unsafe {
         curl_easy_cleanup(c);
         crate::strings::curl_slist_free_all(list);
@@ -7182,6 +7178,109 @@ fn a_resolve_or_connect_to_list_may_go_once_set() {
     unsafe { curl_easy_cleanup(c) };
 }
 
+/// The request's and the proxy's header lists are the handle's once set,
+/// as C 8.24 copies them: the application may change and free its own at
+/// once, and the `CONNECT` and the request through the tunnel still carry
+/// the lines given.
+#[test]
+fn header_lists_may_go_once_set() {
+    use std::io::Write as _;
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let server = std::thread::spawn(move || {
+        let (mut peer, _) = curl_core::test_server::accept(&listener);
+        peer.set_read_timeout(Some(Duration::from_secs(10)))
+            .unwrap();
+        let connect = read_request(&mut peer);
+        peer.write_all(b"HTTP/1.1 200 Connection established\r\n\r\n")
+            .unwrap();
+        let get = read_request(&mut peer);
+        peer.write_all(OK).unwrap();
+        (connect, get)
+    });
+    let c = curl_easy_init();
+    pointer(
+        c,
+        ffi::CURLOPT_URL,
+        c"http://origin.invalid/".as_ptr().cast_mut(),
+    );
+    let proxy = std::ffi::CString::new(format!("http://127.0.0.1:{port}")).unwrap();
+    pointer(c, ffi::CURLOPT_PROXY, proxy.as_ptr().cast_mut());
+    long(c, ffi::CURLOPT_HTTPPROXYTUNNEL, 1);
+    long(c, ffi::CURLOPT_HEADEROPT, ffi::CURLHEADER_SEPARATE);
+    function(c, ffi::CURLOPT_WRITEFUNCTION, sink as WriteFn as *const ());
+    long(c, ffi::CURLOPT_TIMEOUT, 10);
+    for (option, line) in [
+        (ffi::CURLOPT_HTTPHEADER, c"X-A: 1"),
+        (ffi::CURLOPT_PROXYHEADER, c"X-P: 1"),
+    ] {
+        let list = append(ptr::null_mut(), &[line]);
+        assert_eq!(pointer(c, option, list), CURLE_OK);
+        // SAFETY: the list made above, its string the copy
+        // `curl_slist_append` made, changed in place and then freed, as
+        // the application may once the option is set.
+        unsafe {
+            *(*list).data = b'Y' as c_char;
+            crate::strings::curl_slist_free_all(list);
+        }
+    }
+    // SAFETY: a live handle.
+    assert_eq!(unsafe { curl_easy_perform(c) }, CURLE_OK);
+    let (connect, get) = server.join().unwrap();
+    assert!(connect.starts_with(b"CONNECT origin.invalid:80 "));
+    assert_eq!(x_lines(&connect), ["X-P: 1"]);
+    assert_eq!(x_lines(&get), ["X-A: 1"]);
+    // SAFETY: a live handle, not used again.
+    unsafe { curl_easy_cleanup(c) };
+}
+
+/// Setting a header list that cannot be copied for want of memory fails
+/// with CURLE_OUT_OF_MEMORY and leaves the option without the lines it
+/// had, as C frees them before it copies (`setopt_slist`); with the
+/// memory, the new lines are kept.
+#[cfg(feature = "debug-hooks")]
+#[test]
+fn a_header_list_not_copied_leaves_none() {
+    use curl_alloc::track::fail_once_after_here;
+    let c = curl_easy_init();
+    let old = append(ptr::null_mut(), &[c"X-Old: 1"]);
+    let new = append(ptr::null_mut(), &[c"X-New: 1", c"X-New: 2"]);
+    let lines = |c, option| {
+        options(c, |o| {
+            let headers = if option == ffi::CURLOPT_HTTPHEADER {
+                &o.http.headers
+            } else {
+                &o.proxy.headers
+            };
+            headers.lines().map(<[u8]>::to_vec).collect::<Vec<_>>()
+        })
+    };
+    for option in [ffi::CURLOPT_HTTPHEADER, ffi::CURLOPT_PROXYHEADER] {
+        let mut emptied = 0;
+        for limit in 0.. {
+            assert_eq!(pointer(c, option, old), CURLE_OK);
+            assert_eq!(lines(c, option), [b"X-Old: 1".to_vec()]);
+            let (code, refused) = fail_once_after_here(limit, || pointer(c, option, new));
+            let now = lines(c, option);
+            if !refused {
+                assert_eq!(code, CURLE_OK);
+                assert_eq!(now, [b"X-New: 1".to_vec(), b"X-New: 2".to_vec()]);
+                break;
+            }
+            assert_eq!(code, ffi::CURLE_OUT_OF_MEMORY, "{option:?} {limit}");
+            assert_ne!(now, [b"X-Old: 1".to_vec()], "{option:?} {limit}");
+            emptied += usize::from(now.is_empty());
+        }
+        assert!(emptied > 0, "{option:?}: a copy refused leaves none");
+    }
+    // SAFETY: a live handle, not used again; then the lists.
+    unsafe {
+        curl_easy_cleanup(c);
+        crate::strings::curl_slist_free_all(old);
+        crate::strings::curl_slist_free_all(new);
+    }
+}
+
 /// The trailer function's lines end a chunked body, and its abort ends
 /// the transfer as `add_last_chunk` ends it.
 #[test]
@@ -7236,34 +7335,12 @@ fn the_trailer_function_ends_a_chunked_body() {
     assert!(!request.contains("X-T"), "{request}");
 }
 
-/// Appends `Transfer-Encoding: chunked` to the list at `data` as the
-/// connection is first tried: after the transfer started, before its
-/// request is built.
-unsafe extern "C" fn chunked_on_trying(
-    _: *mut CURL,
-    kind: ffi::curl_infotype,
-    ptr: *mut c_char,
-    n: usize,
-    data: *mut c_void,
-) -> c_int {
-    // SAFETY: the shim's `n` bytes.
-    let text = unsafe { core::slice::from_raw_parts(ptr.cast::<u8>(), n) };
-    if kind == ffi::CURLINFO_TEXT && text.starts_with(b"  Trying") {
-        // SAFETY: `data` is the list's head, which an append keeps.
-        append(
-            unsafe { *data.cast::<*mut ffi::curl_slist>() },
-            &[c"Transfer-Encoding: chunked"],
-        );
-    }
-    0
-}
-
 /// A POST from the read function is sent chunked, and read to its end
-/// whatever `CURLOPT_POSTFIELDSIZE` said, if its request is asked chunked
-/// when it is built: the C build sends all 20 bytes when the line is
-/// appended after the transfer started (`set_reader`, `http_req_set_TE`).
+/// whatever `CURLOPT_POSTFIELDSIZE` said, if the header list asks for it
+/// chunked: the C build sends all 20 bytes (`set_reader`,
+/// `http_req_set_TE`).
 #[test]
-fn a_post_asked_chunked_as_its_request_is_built_reads_to_the_end() {
+fn a_post_asked_chunked_reads_to_the_end() {
     let (port, server) = serve(vec![OK]);
     let url = std::ffi::CString::new(format!("http://127.0.0.1:{port}/")).unwrap();
     let mut feed = Feed {
@@ -7279,16 +7356,9 @@ fn a_post_asked_chunked_as_its_request_is_built_reads_to_the_end() {
     long(c, ffi::CURLOPT_POSTFIELDSIZE, 5);
     function(c, ffi::CURLOPT_READFUNCTION, read as ReadFn as *const ());
     pointer(c, ffi::CURLOPT_READDATA, &raw mut feed);
-    let mut list = append(ptr::null_mut(), &[c"X-A: 1"]);
+    let list = append(ptr::null_mut(), &[c"X-A: 1", c"Transfer-Encoding: chunked"]);
     pointer(c, ffi::CURLOPT_HTTPHEADER, list);
-    long(c, ffi::CURLOPT_VERBOSE, 1);
-    function(
-        c,
-        ffi::CURLOPT_DEBUGFUNCTION,
-        chunked_on_trying as DebugFn as *const (),
-    );
-    pointer(c, ffi::CURLOPT_DEBUGDATA, &raw mut list);
-    // SAFETY: a live handle, whose list lives through the transfer.
+    // SAFETY: a live handle.
     assert_eq!(unsafe { curl_easy_perform(c) }, CURLE_OK);
     let request = String::from_utf8(server.join().unwrap().remove(0)).unwrap();
     assert!(
@@ -7297,7 +7367,7 @@ fn a_post_asked_chunked_as_its_request_is_built_reads_to_the_end() {
             && request.ends_with("\r\n\r\n14\r\n0123456789abcdefghij\r\n0\r\n\r\n"),
         "{request}"
     );
-    // SAFETY: a live handle, not used again; then the list it kept.
+    // SAFETY: a live handle, not used again; then the list.
     unsafe {
         curl_easy_cleanup(c);
         crate::strings::curl_slist_free_all(list);

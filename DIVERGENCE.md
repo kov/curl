@@ -1164,19 +1164,6 @@ so: weaknesses kept because C has them.
   code, these calls may recurse there (`lib/api.c`), and nothing C holds is borrowed. Pinned by
   `a_call_holds_the_frame_it_reached` (`crates/curl-sys-abi/src/gate/mod.rs`).
 
-## Lists C copies as they are set
-
-- **The request's and the proxy's header lists are read in place.** `CURLOPT_HTTPHEADER` and
-  `CURLOPT_PROXYHEADER` keep the application's list and walk it as each request, or each
-  `CONNECT`, is made, so a line appended after the option is set is sent, as WebKit relies on
-  when it appends headers to a list it has already set. C copies both lists as they are set
-  (`Curl_frzn_strs_from_slist`, `lib/setopt.c`) and sends only the lines there then: measured
-  2026-12-09, a line appended after `CURLOPT_HTTPHEADER` goes out here and not from the C
-  build. C's documentation of both options now lets the application free the list once it is
-  set; here a list freed while the handle keeps it is read after it is freed. Pinned by `header_lines_appended_after_the_option_are_sent` and
-  `proxy_header_lines_appended_after_the_option_are_sent`
-  (`crates/curl-sys-abi/src/handle_tests.rs`).
-
 ## State C hands the application
 
 - **The resolver-start callback is given no resolver state.** `CURLOPT_RESOLVER_START_FUNCTION`

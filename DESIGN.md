@@ -321,10 +321,10 @@ arguments read by a small C helper (`csrc/va_fetch.c`), unless the shim is built
   re-entrant C call through the live context, by a table generated from `lib/api.c`.
 - **Options are read when C reads them.** C reads options live, so a setopt during a transfer
   takes effect per piece, per request or per transfer depending on the option. The core reads
-  each option where C does (handlers at each call, limits at the transfer's start). A list the
-  application keeps and may append to after setopt (`CURLOPT_HTTPHEADER`, `PROXYHEADER`,
-  `CONNECT_TO`, `RESOLVE`) is a `LineSource` handler the core reads again where C walks the
-  list; the shim's walks the application's `curl_slist`, which it keeps as C does. A MIME
+  each option where C does (handlers at each call, limits at the transfer's start). The shim
+  copies every `curl_slist` option as it is set, as C's frozen lists are; a Rust application
+  may instead give a list (all but the resolve list) as a `LineSource` handler, which the
+  core reads again where C walks its copy. A MIME
   tree (`CURLOPT_MIMEPOST`) is the same: a `MimeSource` the core asks for the tree at each
   request; the C-shaped `curl_mime` stays in the shim (ENGINE.md §5.4.1).
 - **A security check ends in a value only the check makes.** Code past a check holds proof of

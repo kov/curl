@@ -50,7 +50,7 @@ witness: curl-sys-abi handle_tests::the_post_options_combine_as_in_c
 
 === a chunked POST from the read function stops at its size
 file: crates/curl-core/src/proto/http.rs
-witness: curl-sys-abi handle_tests::a_post_asked_chunked_as_its_request_is_built_reads_to_the_end
+witness: curl-sys-abi handle_tests::a_post_asked_chunked_reads_to_the_end
 --- old
             if asked == Some(true) && self.method == Method::Post {
 --- new
@@ -714,6 +714,131 @@ witness: curl-sys-abi handle_tests::a_handle_in_a_multi_is_not_reset
         return;
     }
 
+=== a request's header list not copied for want of memory keeps the lines it had
+file: crates/curl-sys-abi/src/setopt/mod.rs
+witness: curl-sys-abi handle_tests::a_header_list_not_copied_leaves_none
+features: debug-hooks
+--- old
+                Err(e) => (UserHeaders::NONE, Err(e)),
+--- new
+                Err(e) => (core::mem::take(&mut options.http.headers), Err(e)),
+
+=== a proxy's header list not copied for want of memory keeps the lines it had
+file: crates/curl-sys-abi/src/setopt/mod.rs
+witness: curl-sys-abi handle_tests::a_header_list_not_copied_leaves_none
+features: debug-hooks
+--- old
+            if let Some(proxy) = options.proxy.made_mut() {
+                proxy.headers = UserHeaders::NONE;
+            }
+            if !p.is_null() {
+--- new
+            if !p.is_null() {
+
+=== the request's header list is walked in place as each request is built
+file: crates/curl-sys-abi/src/setopt/mod.rs
+witness: curl-sys-abi handle_tests::header_lines_appended_after_the_option_are_not_sent
+--- old
+fn header_list(p: *mut c_void) -> Result<UserHeaders, OutOfMemory> {
+    match slist_copied(p)? {
+--- new
+fn header_list(p: *mut c_void) -> Result<UserHeaders, OutOfMemory> {
+    struct InPlace(*mut c_void);
+    unsafe impl Send for InPlace {}
+    unsafe impl Sync for InPlace {}
+    impl curl_core::handler::LineSource for InPlace {
+        fn lines(&self, line: &mut dyn FnMut(&[u8]) -> core::ops::ControlFlow<()>) {
+            for l in unsafe { list_lines(self.0) } {
+                if line(l).is_break() {
+                    return;
+                }
+            }
+        }
+    }
+    let in_place = curl_core::handler::Handler::lines(InPlace(p))?;
+    if !p.is_null() {
+        return UserHeaders::from_source(in_place);
+    }
+    match slist_copied(p)? {
+
+=== the request's header list is walked in place again for a redirect
+file: crates/curl-sys-abi/src/setopt/mod.rs
+witness: curl-sys-abi handle_tests::header_lines_appended_during_a_redirect_do_not_go_with_the_next_request
+--- old
+fn header_list(p: *mut c_void) -> Result<UserHeaders, OutOfMemory> {
+    match slist_copied(p)? {
+--- new
+fn header_list(p: *mut c_void) -> Result<UserHeaders, OutOfMemory> {
+    struct InPlace(*mut c_void);
+    unsafe impl Send for InPlace {}
+    unsafe impl Sync for InPlace {}
+    impl curl_core::handler::LineSource for InPlace {
+        fn lines(&self, line: &mut dyn FnMut(&[u8]) -> core::ops::ControlFlow<()>) {
+            for l in unsafe { list_lines(self.0) } {
+                if line(l).is_break() {
+                    return;
+                }
+            }
+        }
+    }
+    let in_place = curl_core::handler::Handler::lines(InPlace(p))?;
+    if !p.is_null() {
+        return UserHeaders::from_source(in_place);
+    }
+    match slist_copied(p)? {
+
+=== the proxy's header list is walked in place as each CONNECT is built
+file: crates/curl-sys-abi/src/setopt/mod.rs
+witness: curl-sys-abi handle_tests::proxy_header_lines_appended_after_the_option_are_not_sent
+--- old
+fn header_list(p: *mut c_void) -> Result<UserHeaders, OutOfMemory> {
+    match slist_copied(p)? {
+--- new
+fn header_list(p: *mut c_void) -> Result<UserHeaders, OutOfMemory> {
+    struct InPlace(*mut c_void);
+    unsafe impl Send for InPlace {}
+    unsafe impl Sync for InPlace {}
+    impl curl_core::handler::LineSource for InPlace {
+        fn lines(&self, line: &mut dyn FnMut(&[u8]) -> core::ops::ControlFlow<()>) {
+            for l in unsafe { list_lines(self.0) } {
+                if line(l).is_break() {
+                    return;
+                }
+            }
+        }
+    }
+    let in_place = curl_core::handler::Handler::lines(InPlace(p))?;
+    if !p.is_null() {
+        return UserHeaders::from_source(in_place);
+    }
+    match slist_copied(p)? {
+
+=== the header lists are walked in place after the application freed them
+file: crates/curl-sys-abi/src/setopt/mod.rs
+witness: curl-sys-abi handle_tests::header_lists_may_go_once_set
+--- old
+fn header_list(p: *mut c_void) -> Result<UserHeaders, OutOfMemory> {
+    match slist_copied(p)? {
+--- new
+fn header_list(p: *mut c_void) -> Result<UserHeaders, OutOfMemory> {
+    struct InPlace(*mut c_void);
+    unsafe impl Send for InPlace {}
+    unsafe impl Sync for InPlace {}
+    impl curl_core::handler::LineSource for InPlace {
+        fn lines(&self, line: &mut dyn FnMut(&[u8]) -> core::ops::ControlFlow<()>) {
+            for l in unsafe { list_lines(self.0) } {
+                if line(l).is_break() {
+                    return;
+                }
+            }
+        }
+    }
+    let in_place = curl_core::handler::Handler::lines(InPlace(p))?;
+    if !p.is_null() {
+        return UserHeaders::from_source(in_place);
+    }
+    match slist_copied(p)? {
+
 === the quote lists are walked in place as each transfer reads them
 file: crates/curl-sys-abi/src/setopt/mod.rs
 witness: curl-sys-abi handle_tests::the_lists_upstream_freezes_are_copied_as_they_are_set
@@ -722,8 +847,23 @@ witness: curl-sys-abi handle_tests::the_lists_upstream_freezes_are_copied_as_the
                 Some(lines) => quote_list(options.line.make_mut()?, option)
                     .set(lines.iter().map(|l| &l[..]))?,
 --- new
-            match slist(p)? {
-                Some(source) => quote_list(options.line.make_mut()?, option).set_source(source)?,
+            match slist_copied(p)? {
+                Some(_) => {
+                    struct InPlace(*mut c_void);
+                    unsafe impl Send for InPlace {}
+                    unsafe impl Sync for InPlace {}
+                    impl curl_core::handler::LineSource for InPlace {
+                        fn lines(&self, line: &mut dyn FnMut(&[u8]) -> core::ops::ControlFlow<()>) {
+                            for l in unsafe { list_lines(self.0) } {
+                                if line(l).is_break() {
+                                    return;
+                                }
+                            }
+                        }
+                    }
+                    let in_place = curl_core::handler::Handler::lines(InPlace(p))?;
+                    quote_list(options.line.make_mut()?, option).set_source(in_place)?
+                }
 
 === the HTTP/1.0 200 aliases are walked in place as each request reads them
 file: crates/curl-sys-abi/src/setopt/mod.rs
@@ -735,8 +875,44 @@ witness: curl-sys-abi handle_tests::the_lists_upstream_freezes_are_copied_as_the
                 custom.aliases_200.set(lines.iter().map(|l| &l[..]))?;
             }
 --- new
-        (ffi::CURLOPT_HTTP200ALIASES, Ptr(p)) => match slist(p)? {
-            Some(source) => {
+        (ffi::CURLOPT_HTTP200ALIASES, Ptr(p)) => match slist_copied(p)? {
+            Some(_) => {
+                struct InPlace(*mut c_void);
+                unsafe impl Send for InPlace {}
+                unsafe impl Sync for InPlace {}
+                impl curl_core::handler::LineSource for InPlace {
+                    fn lines(&self, line: &mut dyn FnMut(&[u8]) -> core::ops::ControlFlow<()>) {
+                        for l in unsafe { list_lines(self.0) } {
+                            if line(l).is_break() {
+                                return;
+                            }
+                        }
+                    }
+                }
+                let in_place = curl_core::handler::Handler::lines(InPlace(p))?;
                 let custom = options.http.custom.make_mut()?;
-                custom.aliases_200.set_source(source)?;
+                custom.aliases_200.set_source(in_place)?;
+            }
+
+=== the shim's connect-to list is the application's, read as each transfer starts
+file: crates/curl-sys-abi/src/setopt/mod.rs
+witness: curl-sys-abi handle_tests::connect_to_and_resolve_entries_appended_after_the_option_wait_for_it_set_again
+--- old
+            Some(lines) => options.connect_to.set(lines.iter().map(|l| &l[..]))?,
+--- new
+            Some(_) => {
+                struct InPlace(*mut c_void);
+                unsafe impl Send for InPlace {}
+                unsafe impl Sync for InPlace {}
+                impl curl_core::handler::LineSource for InPlace {
+                    fn lines(&self, line: &mut dyn FnMut(&[u8]) -> core::ops::ControlFlow<()>) {
+                        for l in unsafe { list_lines(self.0) } {
+                            if line(l).is_break() {
+                                return;
+                            }
+                        }
+                    }
+                }
+                let in_place = curl_core::handler::Handler::lines(InPlace(p))?;
+                options.connect_to.set_source(in_place)?
             }

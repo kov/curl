@@ -12,7 +12,9 @@ corpus of command lines for the tool. It is not built or compiled.
 What it relies on, found so far:
 - `CURLOPT_HTTPHEADER`/`CURLOPT_PROXYHEADER` set once, after the first `curl_slist_append`, with
   later headers appended in place: libcurl must read the list when it builds the request
-  (`CurlContext.cpp`, `CurlHandle::appendRequestHeader`).
+  (`CurlContext.cpp`, `CurlHandle::appendRequestHeader`). libcurl 8.24 and the rewrite copy
+  both lists as they are set, so a header appended afterwards is not sent: the backend has to
+  set the list again after appending.
 - Handles set up on one thread and added to a multi on another; one share (COOKIE, DNS,
   SSL_SESSION) with lock functions used across threads; `curl_multi_wakeup` from other threads.
 - `CURLOPT_CONNECT_ONLY` for WebSocket streams (`CurlStream.cpp`).

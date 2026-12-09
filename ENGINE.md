@@ -1089,9 +1089,9 @@ back is traced there, before the timer is armed, among its `[RLIMIT]` lines.
 
 **A transfer runs as legs.** Init runs C's pretransfer once (the report restarted, `Starts::op`,
 the option's URL parsed) and `start_leg` for the first request: `Starts::single`, the limits
-armed, the application's CONNECT_TO list read again from its source (as C walks it for each
-connection it sets up; the header lists are read again as each request and each `CONNECT` is
-built; a list's lines are shared, never changed in place, by a handle's copies and the handles
+armed, a CONNECT_TO list a Rust application gives as a source read again from it (the shim's,
+like every `curl_slist` option, is copied as it is set, as C's is; header lists a source gives
+are read again as each request and each `CONNECT` is built; a list's lines are shared, never changed in place, by a handle's copies and the handles
 given one list, and a source giving the same lines again leaves them as they were), the URL read back into `Run::url`, the protocol with its credentials, POSTQUEUE, and a
 connection.
 `Curl_retry_request` is the engine's: a request that got nothing back over a reused connection
@@ -3183,10 +3183,9 @@ with the resolver's reason if it gives one (`Resolver::explain`: c-ares's "Domai
 found" for the resolvers that stand in for the reference build's, none for the threaded
 resolver, as C's gives none), then said again without it. `CURLOPT_RESOLVE` entries are read into the cache when a transfer
 starts, once for each time the list is set (`Options::resolve` carries a stamp, the easy the
-stamp it last read), as its source has them then; the entries given are shared, never copied, by
-the handles set from one list and the transfer reading them, and a source's are walked in place as
-they are read, each reaching the trace before the next is read, as C walks the application's
-`curl_slist` (the shim keeps only the handler that walks it). A list set while one is read, from the
+stamp it last read); the entries given are shared, never copied, by the handles set from one list
+and the transfer reading them, and the shim copies the application's `curl_slist` as the option
+is set, as C does. A list set while one is read, from the
 debug handler, is taken as read too, as C clears `state.resolve` after reading. An entry whose answer is kept
 already, the same name byte for byte and the same addresses in order, unshuffled, is kept again from then
 (`DnsCache::renew`), as the answer C makes in its place would be. They are permanent unless given with `+`, and `*` answers for any name on
@@ -4257,8 +4256,8 @@ part of it the body's last bytes do not already give. FTP's ASCII uploads (`--cr
   once what it framed is taken, it reads the body into its own buffer, at least 1 KiB however
   little room the send buffer has, otherwise what fits framed (at most 64 KiB); each read is a
   chunk, and the body's end `0\r\n\r\n`. Whether a body goes chunked is decided as each request
-  is built, from the header lists read again then (`Options::reread_headers`, as C walks them in
-  `Curl_http`): the application's `Transfer-Encoding` line, or else a body of unknown size. A
+  is built, from the header lists as they are then (a source a Rust application gives read
+  again, `Options::reread_headers`; the shim's copied as set, as C's): the application's `Transfer-Encoding` line, or else a body of unknown size. A
   POST read from a handler and asked chunked is read to its end, whatever size it was given
   (`Upload::read_to_end`, `set_reader`).
 - A body needs a rewind (`Upload::needs_rewind`, which the head parser's `Unsent` carries and
@@ -4360,7 +4359,7 @@ pub(crate) struct MimeReader { mime: TryArc<Mime>, cursor: Cursor /* a tree besi
   (DIVERGENCE.md).
 - **One tree, the application's.** The application gives `UploadSource::Mime(Handler<dyn
   MimeSource>)`; the core asks it for the tree each time it builds a request with a body, as it
-  reads a header list again (`LineSource`, DESIGN.md), so a tree changed between performs
+  reads a header list a source gives again (`LineSource`, DESIGN.md), so a tree changed between performs
   (653) or given subparts after setopt (695) is sent as it is then, and one that is gone (`None`)
   is an empty POST, `Content-Length: 0`, as C's unbound part is (584, 654). The tree a request
   gets is shared (`TryArc`), not copied, and is dropped with the request.
@@ -4657,8 +4656,8 @@ the most the transfer may deliver.
 ### 5.11 TELNET
 
 `proto/telnet.rs` is `lib/telnet.c`. Its connection is never reused. DO reads the
-application's options (`Small::telnet`, read again from their source then, as C walks the
-list), adds the user as the `USER` variable, and runs the first round of C's loop; the
+application's options (`Small::telnet`, copied as the option is set, as C's are, or read again
+from a source a Rust application gives), adds the user as the `USER` variable, and runs the first round of C's loop; the
 rest are DOING, a round each pass: one read of the server's bytes, taken through `telrcv`'s
 states (commands out, an IAC doubled in, a NUL after a CR dropped, suboptions gathered in
 C's 512 bytes and answered), C's own negotiation once after the server has started one

@@ -671,7 +671,7 @@ witness: curl-core upload::tests::a_pause_blocks_an_upload_only_every_way_it_mov
 
 === the application's lists are read only when they are set
 file: crates/curl-core/src/proto/http.rs
-witness: curl-sys-abi handle_tests::header_lines_appended_after_the_option_are_sent
+witness: curl-core proto::http::tests::header_sources_are_read_again_for_each_connect_and_request
 --- old
             .reread_headers()
             .map_err(|_| ErrorKind::OutOfMemory)?;
@@ -681,7 +681,7 @@ witness: curl-sys-abi handle_tests::header_lines_appended_after_the_option_are_s
 
 === the application's lists are read only for a transfer's first request
 file: crates/curl-core/src/proto/http.rs
-witness: curl-sys-abi handle_tests::header_lines_appended_during_a_redirect_go_with_the_next_request
+witness: curl-core proto::http::tests::header_sources_are_read_again_for_each_connect_and_request
 --- old
         let options = cx.easy_mut().options_mut();
         options
@@ -693,7 +693,7 @@ witness: curl-sys-abi handle_tests::header_lines_appended_during_a_redirect_go_w
 
 === a CONNECT sent again for credentials reads the lists as the first did
 file: crates/curl-core/src/multi/state/tunnel.rs
-witness: curl-sys-abi handle_tests::proxy_header_lines_appended_after_the_option_are_sent
+witness: curl-core proto::http::tests::header_sources_are_read_again_for_each_connect_and_request
 --- old
     options
         .reread_headers()
@@ -701,23 +701,9 @@ witness: curl-sys-abi handle_tests::proxy_header_lines_appended_after_the_option
 --- new
     let _ = options;
 
-=== the application's list is walked a link ahead, missing a line appended to the last node
-file: crates/curl-sys-abi/src/setopt/mod.rs
-witness: curl-sys-abi setopt::tests::an_application_s_list_is_walked_in_place
---- old
-            last = next;
-            // SAFETY: as the caller guarantees, `next` is a live node.
-            let data = unsafe { (*next).data };
---- new
-            let here = next;
-            // SAFETY: as the caller guarantees, `next` is a live node.
-            next = unsafe { (*here).next };
-            // SAFETY: as above.
-            let data = unsafe { (*here).data };
-
 === a copy of the handle reads the lines it was copied with, not the list
 file: crates/curl-core/src/options/mod.rs
-witness: curl-sys-abi handle_tests::header_lines_appended_after_the_option_are_sent
+witness: curl-core options::tests::a_source_s_lines_are_read_again_as_refilled
 --- old
         Listed(self.0.clone())
 --- new
@@ -1222,11 +1208,3 @@ witness: curl-core multi::tests::a_transfer_its_layer_marks_dirty_is_due_at_once
     }
 --- new
     fn mark_dirty(&mut self) {}
-
-=== the shim's connect-to list is the application's, read as each transfer starts
-file: crates/curl-sys-abi/src/setopt/mod.rs
-witness: curl-sys-abi handle_tests::connect_to_and_resolve_entries_appended_after_the_option_wait_for_it_set_again
---- old
-            Some(lines) => options.connect_to.set(lines.iter().map(|l| &l[..]))?,
---- new
-            Some(_) => options.connect_to.set_source(slist(p)?.expect("a list"))?,

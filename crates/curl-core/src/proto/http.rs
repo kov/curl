@@ -1383,8 +1383,9 @@ impl Request {
         if self.rtsp.is_some() {
             return self.rtsp_do(cx, lease);
         }
-        // The application's header lists as they are now, as C walks them
-        // while it builds the request; the cookies' host is the one its
+        // The application's header lists as they are now (a source read
+        // again), as C walks its copies while it builds the request; the
+        // cookies' host is the one its
         // `Host:` names then (`http_set_aptr_host`).
         let options = cx.easy_mut().options_mut();
         options

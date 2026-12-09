@@ -4493,6 +4493,7 @@ unsafe extern "C" fn notify(m: *mut CURLM, kind: c_uint, easy: *mut CURL, data: 
 /// What the nested-call test's callbacks hold: the multi, the transfer
 /// the notify callback removes, a handle the closer tries to add, and
 /// what each call came to.
+#[cfg(unix)]
 struct Nested {
     multi: *mut CURLM,
     removed: *mut CURL,
@@ -4501,6 +4502,7 @@ struct Nested {
     add_in_closer: Vec<ffi::CURLMcode>,
 }
 
+#[cfg(unix)]
 unsafe extern "C" fn removing_notify(_: *mut CURLM, kind: c_uint, _: *mut CURL, data: *mut c_void) {
     // SAFETY: the test passes a `Nested`.
     let n = unsafe { &mut *data.cast::<Nested>() };
@@ -4510,6 +4512,7 @@ unsafe extern "C" fn removing_notify(_: *mut CURLM, kind: c_uint, _: *mut CURL, 
     }
 }
 
+#[cfg(unix)]
 unsafe extern "C" fn adding_closer(data: *mut c_void, fd: ffi::curl_socket_t) -> c_int {
     // SAFETY: the test passes a `Nested`.
     let n = unsafe { &mut *data.cast::<Nested>() };

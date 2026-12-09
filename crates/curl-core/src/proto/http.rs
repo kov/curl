@@ -3035,7 +3035,8 @@ impl Request {
         }
         if code == 417 && self.outgoing.announced() {
             // Made again without `Expect`, its body started over if any
-            // went.
+            // went. Its body cut short, the connection is not used again
+            // (`framed_whole`), the wait for the 100 too.
             if self.body_sent == 0 && matches!(self.outgoing, Sending::AwaitingContinue { .. }) {
                 trace::info(
                     cx,
@@ -3269,6 +3270,18 @@ impl Request {
         self.head().closes() || self.base.pipeline.body_closes() || self.closing
     }
 
+    /// The request went out whole: on HTTP/1, all of the body its head
+    /// announced, by `Content-Length` or chunked to its last chunk. One
+    /// that stopped short leaves the server waiting for the rest, which
+    /// it would read the next request as, so its connection is not used
+    /// again. C keeps it after a 417 heard while waiting for a 100
+    /// (DIVERGENCE.md). A stream ends on its own, its connection whole.
+    /// Asked only as the request ends: until then a body still going is
+    /// not one cut short.
+    fn framed_whole(&self) -> bool {
+        !matches!(self.wire, Wire::H1) || matches!(self.outgoing, Sending::Done)
+    }
+
     /// The connection hears the transfer is done with it
     /// (`Curl_conn_ev_data_done`): a stream still open goes
     /// (`http2_data_done`, `Curl_cf_ngtcp2_h3_stream_done`).
@@ -3328,7 +3341,7 @@ impl Request {
         if let Some(seen) = head.last_version() {
             lease.get().saw_version(seen);
         }
-        if self.closes() {
+        if self.closes() || !self.framed_whole() {
             lease.get().mark_close();
         }
         result?;

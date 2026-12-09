@@ -527,14 +527,6 @@ witness: curl-core proto::http::tests::an_error_response_stops_the_body
 --- new
         if false {
 
-=== a connection whose send was aborted is used again
-file: crates/curl-core/src/proto/http.rs
-witness: curl-core proto::http::tests::an_error_response_stops_the_body
---- old
-        self.head().closes() || self.base.pipeline.body_closes() || self.closing
---- new
-        self.head().closes() || self.base.pipeline.body_closes()
-
 === the library's Expect line is not sent
 file: crates/curl-core/src/proto/http.rs
 witness: curl-core proto::http::tests::a_body_waits_for_a_100
@@ -847,16 +839,29 @@ witness: curl-core proto::http::tests::a_417_has_the_request_made_again_without_
 --- new
             && true
 
-=== a 417 while waiting for a 100 closes the connection
+=== a request whose body was cut short leaves its connection to be used again
 file: crates/curl-core/src/proto/http.rs
 witness: curl-core proto::http::tests::a_417_has_the_request_made_again_without_expect
 --- old
-            self.expect_refused = true;
-            self.upload_done(cx, true);
+        if self.closes() || !self.framed_whole() {
 --- new
-            self.expect_refused = true;
-            self.closing = true;
-            self.upload_done(cx, true);
+        if self.closes() {
+
+=== a chunked body stopped before its last chunk is taken for one sent whole
+file: crates/curl-core/src/proto/http.rs
+witness: curl-core proto::http::tests::a_417_to_a_chunked_body_closes_the_connection
+--- old
+        !matches!(self.wire, Wire::H1) || matches!(self.outgoing, Sending::Done)
+--- new
+        !matches!(self.wire, Wire::H1) || matches!(self.outgoing, Sending::Done | Sending::Aborted)
+
+=== every HTTP/1 request is taken for one cut short
+file: crates/curl-core/src/proto/http.rs
+witness: curl-core proto::http::tests::a_body_sent_on_after_an_error_keeps_the_connection
+--- old
+        !matches!(self.wire, Wire::H1) || matches!(self.outgoing, Sending::Done)
+--- new
+        !matches!(self.wire, Wire::H1)
 
 === the shared URL is ignored
 file: crates/curl-core/src/multi/state/leg.rs

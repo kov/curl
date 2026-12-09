@@ -1034,6 +1034,23 @@ so: weaknesses kept because C has them.
   `the_back_and_forth_rests_only_between_a_reply_and_a_command`
   (`crates/curl-core/src/proto/pingpong/tests.rs`).
 
+- **An HTTP/1 connection whose request body was cut short is closed, not kept.** As a request
+  ends, HTTP/1 asks whether all of the body its head announced went, by `Content-Length` or
+  chunked to its last chunk, and closes the connection if not. The case C gets wrong is a 417
+  heard while waiting for a 100 (curl/curl#24332): C's `http_handle_send_error` aborts the
+  body without `streamclose` and makes the request again, without `Expect`, on the same
+  connection, where a server still reading the announced body takes the new request for it.
+  Measured against the C build with `curl -T` of a 2 MB file, and of standard input sent
+  chunked, to a server answering `Expect: 100-continue` with a 417: C sends the retry and a
+  second URL on the first connection; the rewrite sends the retry on a second connection.
+  Against a server that reads the refused 2 MB body, C hangs with the retry swallowed as that
+  body, and the rewrite completes. A body sent whole after an error, as
+  `CURLOPT_KEEP_SENDING_ON_ERROR` asks, keeps the connection. Pinned by
+  `a_417_has_the_request_made_again_without_expect`,
+  `a_417_to_a_chunked_body_closes_the_connection` and
+  `a_body_sent_on_after_an_error_keeps_the_connection`
+  (`crates/curl-core/src/proto/http/tests.rs`).
+
 ## Datagram sizes C keeps past their run
 
 - **What a failed write leaves of a QUIC run is cut at that run's size.** The packets collected

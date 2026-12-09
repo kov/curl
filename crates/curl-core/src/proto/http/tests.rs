@@ -3977,39 +3977,85 @@ fn a_redirect_s_own_credentials_go_with_it() {
     }
 }
 
-/// A 417 to a body held for a 100 has the request made again on the
-/// kept connection, without `Expect`, counted as a redirect; the
-/// library adds no `Expect` after.
+/// A 417 to a body held for a 100 has the request made again without
+/// `Expect`, counted as a redirect, on a new connection: the first still
+/// owes the server the body its head announced. The library adds no
+/// `Expect` after. C makes it again on the kept connection, where a
+/// server that reads the announced body takes the new request for it
+/// (curl/curl#24332, DIVERGENCE.md).
 #[test]
 fn a_417_has_the_request_made_again_without_expect() {
-    let refused = b"HTTP/1.1 417 Expectation Failed\r\nContent-Length: 0\r\n\r\n";
+    let refused: &[u8] = b"HTTP/1.1 417 Expectation Failed\r\nContent-Length: 0\r\n\r\n";
     // The 417 comes while the body waits for a 100, not before the wait
     // starts.
-    let (mut m, talk, _) = server(&[refused, OK], false);
-    let talk = talk.late_replies();
+    let first = Conversation::replies(&[refused], false).late_replies();
+    let second = Conversation::replies(&[OK], false);
+    let mut m = serving(Peer::Accepts, &[&first, &second]);
     let body = vec![b'x'; 2 * 1024 * 1024];
-    let ran = get(&mut m, "/a", talk, |o| {
+    let ran = get(&mut m, "/a", first.clone(), |o| {
         o.method = Method::Upload;
         o.upload = UploadSource::Bytes(curl_alloc::TryArc::try_new(body).unwrap());
     });
     assert_eq!(ran.result, Ok(()));
-    let text = String::from_utf8_lossy(&ran.request).into_owned();
-    let second = text.rfind("PUT /a HTTP/1.1").unwrap();
-    assert!(text[..second].contains("Expect: 100-continue\r\n"));
-    assert!(text[..second].ends_with("\r\n\r\n"), "no body went first");
-    assert!(
-        !text[second..].contains("Expect:"),
-        "{}",
-        &text[second..second + 200]
-    );
+    let first = String::from_utf8_lossy(&first.received()).into_owned();
+    assert!(first.starts_with("PUT /a HTTP/1.1\r\n"), "{first}");
+    assert!(first.contains("Expect: 100-continue\r\n"));
+    assert!(first.ends_with("\r\n\r\n"), "no body went first");
+    let second = String::from_utf8_lossy(&second.received()).into_owned();
+    assert!(second.starts_with("PUT /a HTTP/1.1\r\n"));
+    assert!(!second.contains("Expect:"), "{}", &second[..200]);
     assert_eq!(
-        text.len() - text[second..].find("\r\n\r\n").unwrap() - second - 4,
+        second.len() - second.find("\r\n\r\n").unwrap() - 4,
         2 * 1024 * 1024
     );
     let said = ran.seen.text();
     assert!(said.contains(&"Got HTTP failure 417 while waiting for a 100\n".to_string()));
     let report = ran.easy.report();
-    assert_eq!((report.redirects(), report.connects()), (1, 1));
+    assert_eq!((report.redirects(), report.connects()), (1, 2));
+}
+
+/// A chunked body refused with a 417 before any of it went owes its
+/// chunks to their last: the request is made again on a new connection,
+/// as one with a `Content-Length` is.
+#[test]
+fn a_417_to_a_chunked_body_closes_the_connection() {
+    let refused: &[u8] = b"HTTP/1.1 417 Expectation Failed\r\nContent-Length: 0\r\n\r\n";
+    let first = Conversation::replies(&[refused], false).late_replies();
+    let second = Conversation::replies(&[OK], false);
+    let mut m = serving(Peer::Accepts, &[&first, &second]);
+    let body = vec![b'x'; 2 * 1024 * 1024];
+    let ran = get(&mut m, "/a", first.clone(), |o| {
+        o.method = Method::Upload;
+        o.upload = UploadSource::Bytes(curl_alloc::TryArc::try_new(body).unwrap());
+        o.http.headers = UserHeaders::new([&b"Transfer-Encoding: chunked"[..]]).unwrap();
+    });
+    assert_eq!(ran.result, Ok(()));
+    let first = first.received();
+    assert!(fixture::find(&first, b"Expect: 100-continue\r\n").is_some());
+    assert!(first.ends_with(b"\r\n\r\n"), "no chunk went first");
+    let second = second.received();
+    assert!(fixture::find(&second, b"Expect:").is_none());
+    assert!(second.ends_with(b"\r\n0\r\n\r\n"), "the chunks went whole");
+    assert_eq!(ran.easy.report().connects(), 2);
+}
+
+/// A body the application has sent on after an error response goes
+/// whole, so its connection is used again.
+#[test]
+fn a_body_sent_on_after_an_error_keeps_the_connection() {
+    let not_found: &[u8] = b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n";
+    let (mut m, talk, _) = server(&[not_found, OK], false);
+    let ran = get(&mut m, "/p", talk.clone(), |o| {
+        o.method = Method::Post;
+        o.upload = UploadSource::Bytes(curl_alloc::TryArc::try_new(b"a=b".to_vec()).unwrap());
+        o.http.headers = UserHeaders::new([&b"Expect: 100-continue"[..]]).unwrap();
+        o.http.keep_sending_on_error = true;
+    });
+    assert_eq!(ran.result, Ok(()));
+    assert!(ran.request.ends_with(b"\r\n\r\na=b"));
+    let again = get(&mut m, "/q", talk, |_| {});
+    assert_eq!(again.result, Ok(()));
+    assert_eq!(again.easy.report().connects(), 0, "the connection kept");
 }
 
 /// The request a 417 has made again goes to its URL as given, the

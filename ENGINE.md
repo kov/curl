@@ -1180,7 +1180,8 @@ HTTP/1's framing: HTTP/2 keeps one per stream. Whether the connection is used ag
 part of it: the request's own decision (`streamclose`, `closing`), what the response's head
 says (`Connection: close`, a body read until the connection closes) and what its body showed
 (more than expected, or any where none was) stay separate sources, read together at the
-request's end.
+request's end, with, on HTTP/1, whether `Sending` reached `Done`: one `Aborted` or short of it
+left the body it announced owed.
 The request is over when its response is and nothing more of it is to send.
 
 A step reads first, until the socket has nothing, the response is over or receiving pauses, and
@@ -4820,7 +4821,9 @@ pub(crate) fn render_h1(head: &RequestHead<'_>, gate: &CredentialGate, out: &mut
   response of 300 or more before the body has gone, the connection not closing anyway, stops
   the send ("HTTP error before end of send, stop sending", then "abort upload") and the
   connection is not used again, unless keep-sending-on-error. A 417 makes the request again
-  without it, on a second leg (`follow::Inherited::no_expect`).
+  without it, on a second leg (`follow::Inherited::no_expect`) and a new connection. Whatever
+  stopped it, an HTTP/1 request whose body did not go whole closes its connection as it ends
+  (`framed_whole`): the server would read the next request as the rest of it.
   Unknown body length on HTTP/1.1 uses the chunk encoder (chunks ≤ 64 KiB, trailers from the
   trailer handler); on HTTP/1.0 it is UploadFailed.
 
@@ -4989,8 +4992,8 @@ it (a HEAD stays one).
 A failed rewind fails the transfer unless the next request is a GET. A retry rewinds the same
 way. A 417 to a body sent behind `Expect: 100-continue` makes the exchange end with a Follow
 to the request's own URL, as C's `newurl` does: counted as a redirect, and with
-`no_expect` set so the library adds no Expect again. The connection is kept if the
-body was still held, and closed if some of it went. A URL the application keeps (`SharedUrl`, `CURLOPT_CURLU`, which the shim's `CURLU *` is) goes
+`no_expect` set so the library adds no Expect again. The connection is closed, the body it
+announced not sent whole, as `DIVERGENCE.md` records. A URL the application keeps (`SharedUrl`, `CURLOPT_CURLU`, which the shim's `CURLU *` is) goes
 before the text URL. The shim keeps the option's pointer as given, never in `Options`, and the
 core asks its host for the URL behind it as each transfer starts (`Host::start_url`, before
 `Options::shared_url`), as C reads `set.uh` only in `Curl_pretransfer`: that share lasts the read,

@@ -2330,6 +2330,20 @@ impl Session {
             _ => {
                 // SAFETY: the thread's error queue, its earliest taken.
                 let e = unsafe { openssl_sys::ERR_get_error() };
+                if err == openssl_sys::SSL_ERROR_SSL
+                    && error_lib(e) == ffi::ERR_LIB_SSL
+                    && Some(error_reason(e)) == ffi::SSL_R_UNEXPECTED_EOF_WHILE_READING
+                {
+                    // The peer closed without its close_notify: the
+                    // library's words said, the failure in plain ones.
+                    let e = ErrText::of(e);
+                    io.info(format_args!("{PACKAGE} SSL_read: {}", e.versioned()));
+                    io.fail(
+                        ErrorKind::RecvError,
+                        format_args!("Unexpected TLS EOF (missing close_notify)"),
+                    );
+                    return Err(said(errno));
+                }
                 if nread < 0 || e != 0 {
                     if e != 0 {
                         let e = ErrText::of(e);

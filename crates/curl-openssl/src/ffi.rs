@@ -417,6 +417,17 @@ pub(crate) use reasons::*;
 #[cfg(boringssl_like)]
 pub(crate) const SSL_R_TLSV13_ALERT_CERTIFICATE_REQUIRED: Option<c_int> = None;
 
+/// `SSL_R_UNEXPECTED_EOF_WHILE_READING`, the peer gone without its
+/// close_notify: OpenSSL's and AWS-LC's. LibreSSL's and BoringSSL's
+/// headers do not define it: C's `#ifdef` leaves its case out.
+#[cfg(ossl3)]
+pub(crate) const SSL_R_UNEXPECTED_EOF_WHILE_READING: Option<c_int> = Some(294);
+#[cfg(awslc)]
+pub(crate) const SSL_R_UNEXPECTED_EOF_WHILE_READING: Option<c_int> =
+    Some(openssl_sys::SSL_R_UNEXPECTED_EOF_WHILE_READING as c_int);
+#[cfg(any(libressl, boringssl))]
+pub(crate) const SSL_R_UNEXPECTED_EOF_WHILE_READING: Option<c_int> = None;
+
 /// `OPENSSL_VERSION_STRING`: the version alone, `3.5.9`.
 #[cfg(ossl3)]
 pub(crate) const OPENSSL_VERSION_STRING: c_int = 6;
@@ -870,6 +881,8 @@ mod tests {
         }
         #[cfg(ossl3)]
         assert_eq!(OPENSSL_VERSION_STRING, 6);
+        #[cfg(ossl3)]
+        assert_eq!(SSL_R_UNEXPECTED_EOF_WHILE_READING, Some(294));
         #[cfg(libressl)]
         assert_eq!(OPENSSL_VERSION, 0);
         // C's expression over the headers' values: `XN_FLAG_SEP_SPLUS_SPC`
@@ -896,5 +909,9 @@ mod tests {
         );
         assert_eq!(SSL_R_SSLV3_ALERT_CERTIFICATE_EXPIRED, 1045);
         assert_eq!(SSL_R_TLSV13_ALERT_CERTIFICATE_REQUIRED, None);
+        #[cfg(awslc)]
+        assert_eq!(SSL_R_UNEXPECTED_EOF_WHILE_READING, Some(509));
+        #[cfg(boringssl)]
+        assert_eq!(SSL_R_UNEXPECTED_EOF_WHILE_READING, None);
     }
 }

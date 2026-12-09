@@ -116,9 +116,10 @@ fn a_close_notify_ends_a_body_read_to_its_end() {
 }
 
 /// A peer that closes the connection in the body's middle, without a
-/// close_notify, fails the read as OpenSSL 3 says it (an unexpected end),
-/// the library's version before its error. LibreSSL has no error for that
-/// end: the read finds the socket closed, said as C says it (`ossl_recv`).
+/// close_notify, fails the read as an unexpected end of TLS, OpenSSL's
+/// error said before it with the library's version (`ossl_recv`).
+/// LibreSSL and BoringSSL have no error for that end: the read finds the
+/// socket closed, said as C says it.
 fn a_peer_gone_without_close_notify_fails_the_read() {
     let certs = certs("abrupt", "localhost", &["localhost"]);
     let (at, server) = serve_then(
@@ -140,26 +141,24 @@ fn a_peer_gone_without_close_notify_fails_the_read() {
         "{:#?}",
         got.seen.lines
     );
-    #[cfg(not(any(libressl, boringssl_like)))]
-    assert_eq!(
-        String::from_utf8(got.failure).unwrap(),
-        format!(
-            "OpenSSL SSL_read: {}: error:0A000126:SSL routines::unexpected eof while \
-             reading, errno 0",
-            library()
-        )
-    );
-    // AWS-LC's error for the end, in its words.
-    #[cfg(awslc)]
-    assert_eq!(
-        String::from_utf8(got.failure).unwrap(),
-        format!(
-            "{PACKAGE} SSL_read: {}: error:100001fd:SSL routines:OPENSSL_internal:\
-             UNEXPECTED_EOF_WHILE_READING, errno 0",
-            library()
-        )
-    );
-    // BoringSSL, as LibreSSL, has none (`SSL_ERROR_SYSCALL`).
+    #[cfg(not(any(libressl, boringssl)))]
+    {
+        const EOF: &str = "Unexpected TLS EOF (missing close_notify)";
+        assert_eq!(got.failure, EOF.as_bytes());
+        #[cfg(not(boringssl_like))]
+        let error = "error:0A000126:SSL routines::unexpected eof while reading";
+        // AWS-LC's error for the end, in its words.
+        #[cfg(awslc)]
+        let error = "error:100001fd:SSL routines:OPENSSL_internal:UNEXPECTED_EOF_WHILE_READING";
+        let line = format!("{PACKAGE} SSL_read: {}: {error}", library());
+        let lines = &got.seen.lines;
+        let info = lines.iter().position(|l| *l == line);
+        let fail = lines.iter().position(|l| l == EOF);
+        assert!(
+            matches!((info, fail), (Some(i), Some(f)) if i < f),
+            "{line:?} before {EOF:?} in {lines:#?}"
+        );
+    }
     #[cfg(any(libressl, boringssl))]
     assert_eq!(got.failure, b"Connection closed abruptly");
 }

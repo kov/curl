@@ -175,6 +175,44 @@ witness: curl-core proto::file::tests::an_upload_writes_the_file
             upload::announce_size(cx, Some(size));
 --- new
 
+=== an upload empties its file before the body's first read
+file: crates/curl-core/src/proto/file.rs
+witness: curl-core proto::file::tests::an_upload_failing_before_its_first_byte_leaves_the_file
+--- old
+        let Ok(target) = fs::open_write(self.c_path(), Keep::Everything, mode) else {
+--- new
+        let Ok(target) = fs::open_write(self.c_path(), keep, mode) else {
+
+=== an upload empties its file whether or not the body's first read went well
+file: crates/curl-core/src/proto/file.rs
+witness: curl-core proto::file::tests::an_upload_failing_before_its_first_byte_leaves_the_file
+--- old
+        let got = got?;
+        if empty {
+--- new
+        if empty {
+            fs::truncate(self.file.as_ref().expect("opened to write"), 0)
+                .map_err(|_| ErrorKind::WriteError)?;
+        }
+        let got = got?;
+        if empty {
+
+=== an upload cuts what is not a file
+file: crates/curl-core/src/proto/file.rs
+witness: curl-core proto::file::tests::an_upload_failing_before_its_first_byte_leaves_the_file
+--- old
+                .map_or(true, |m| m.is_file() && m.len() > 0);
+--- new
+                .map_or(true, |_| true);
+
+=== an upload writes after what its file held
+file: crates/curl-core/src/proto/file.rs
+witness: curl-core proto::file::tests::an_upload_writes_the_file
+--- old
+        self.write_piece(cx, upload, skip, keep == Keep::Nothing)
+--- new
+        self.write_piece(cx, upload, skip, false)
+
 === a request skips the protocol-connect step
 file: crates/curl-core/src/multi/state/leg.rs
 witness: curl-core proto::file::tests::a_file_is_its_headers_then_its_body
@@ -324,10 +362,10 @@ witness: curl-core proto::file::tests::an_upload_past_its_time_limit_is_written_
 --- old
                 progress::check(cx, false)?;
                 timed_out(cx)?;
-                self.write_piece(cx, upload, skip)
+                self.write_piece(cx, upload, skip, false)
 --- new
                 progress::check(cx, false)?;
-                self.write_piece(cx, upload, skip)
+                self.write_piece(cx, upload, skip, false)
 
 === the end of an upload's body is in the step of its last read
 file: crates/curl-core/src/proto/file.rs

@@ -214,7 +214,7 @@ impl Request {
             Doing::Writing { upload, skip } => {
                 progress::check(cx, false)?;
                 timed_out(cx)?;
-                self.write_piece(cx, upload, skip)
+                self.write_piece(cx, upload, skip, false)
             }
             Doing::Ending { check, written } => {
                 if check {
@@ -514,7 +514,11 @@ impl Request {
             None => Keep::Nothing,
         };
         let mode = options.new_file_mode.bits().into();
-        let Ok(target) = fs::open_write(self.c_path(), keep, mode) else {
+        // Opened keeping what it holds, and emptied only once the body's
+        // first read has gone well: an upload that fails before it has
+        // anything to write leaves the file as it was. C opens it emptied
+        // (DIVERGENCE.md).
+        let Ok(target) = fs::open_write(self.c_path(), Keep::Everything, mode) else {
             let detail: [&[u8]; 3] = [b"cannot open ", path, b" for writing"];
             return Err(trace::fail_with(cx, ErrorKind::WriteError, &detail));
         };
@@ -545,22 +549,40 @@ impl Request {
             .map_err(|_| ErrorKind::OutOfMemory)?;
         self.file = Some(target);
         self.buf = buf;
-        self.write_piece(cx, upload, skip)
+        self.write_piece(cx, upload, skip, keep == Keep::Nothing)
     }
 
     /// Read a piece of the body and write it; at its end, on to the last
-    /// progress pass.
+    /// progress pass. The file is emptied first if `empty`, once the read
+    /// has gone well.
     fn write_piece<H: Host>(
         &mut self,
         cx: &mut StepCx<'_, H>,
         mut upload: Body,
         mut skip: u64,
+        empty: bool,
     ) -> Result<DoStep, ErrorKind> {
         // Not pausable: a pause is a read error. Never chunked: no
         // trailers are asked for.
         let got = upload.read(cx, &mut self.buf, false, |_| Ok(Vec::new()));
         upload::client_read(cx, self.buf.len(), &got);
         let got = got?;
+        if empty {
+            let target = self.file.as_ref().expect("opened to write");
+            // Only a file with something in it is cut, as `O_TRUNC` cuts
+            // only those: a device or a pipe (`/dev/null`) cannot be, and
+            // nor, on Windows, one the open made read-only by
+            // `new_file_mode`.
+            let held = target
+                .metadata()
+                .map_or(true, |m| m.is_file() && m.len() > 0);
+            if held && fs::truncate(target, 0).is_err() {
+                // What C's open fails with when it cannot empty the file.
+                let path = &self.path[..self.path.len() - 1];
+                let detail: [&[u8]; 3] = [b"cannot open ", path, b" for writing"];
+                return Err(trace::fail_with(cx, ErrorKind::WriteError, &detail));
+            }
+        }
         if got.n == 0 {
             self.doing = Doing::Ending {
                 check: false,

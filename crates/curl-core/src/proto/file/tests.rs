@@ -1114,6 +1114,66 @@ fn an_upload_resumes_by_appending() {
     assert_eq!(s.read("g"), [b'u'; 10]);
 }
 
+/// An upload whose body fails before its first read gives anything
+/// leaves the file it was to write as it was; one that does not exist is
+/// made, empty, as C makes it. C empties the file first (curl/curl#24298,
+/// DIVERGENCE.md). An empty body empties it.
+#[test]
+fn an_upload_failing_before_its_first_byte_leaves_the_file() {
+    struct Failing(Read);
+    impl ReadHandler for Failing {
+        fn read(&self, _: &mut TransferCx<'_>, _: &mut [u8]) -> Read {
+            self.0
+        }
+    }
+    let failing = |read| UploadSource::Read {
+        handler: Handler::read(Failing(read)).unwrap(),
+        rewind: None,
+        size: None,
+    };
+    let s = Scratch::new("upkeep");
+    for (read, kind) in [
+        (Read::Fail, ErrorKind::ReadError),
+        (Read::Abort, ErrorKind::AbortedByCallback),
+        (Read::Pause, ErrorKind::ReadError),
+    ] {
+        s.file("f", b"precious", Y2K_NOON);
+        let (e, _) = upload(&s.url("f"), failing(read));
+        assert_eq!(run(e).0, Err(kind), "{read:?}");
+        assert_eq!(s.read("f"), b"precious", "{read:?}");
+    }
+    let (e, _) = upload(&s.url("new"), failing(Read::Fail));
+    assert_eq!(run(e).0, Err(ErrorKind::ReadError));
+    assert_eq!(s.read("new"), b"");
+    let (e, _) = upload(&s.url("f"), bytes(b""));
+    assert_eq!(run(e).0, Ok(()));
+    assert_eq!(s.read("f"), b"");
+    // What is not a file is not cut, as `O_TRUNC` does not cut it.
+    #[cfg(unix)]
+    {
+        let (e, _) = upload(b"file:///dev/null", bytes(b"x"));
+        assert_eq!(run(e).0, Ok(()));
+    }
+    // A file that cannot be opened fails before the body is read, as in
+    // C.
+    struct Counted(Arc<crate::test_cell::Cell<usize>>);
+    impl ReadHandler for Counted {
+        fn read(&self, _: &mut TransferCx<'_>, _: &mut [u8]) -> Read {
+            self.0.set(self.0.get() + 1);
+            Read::Eof
+        }
+    }
+    let reads = Arc::new(crate::test_cell::Cell::new(0));
+    let counted = UploadSource::Read {
+        handler: Handler::read(Counted(reads.clone())).unwrap(),
+        rewind: None,
+        size: None,
+    };
+    let (e, _) = upload(&s.url("missing/f"), counted);
+    assert_eq!(run(e).0, Err(ErrorKind::WriteError));
+    assert_eq!(reads.get(), 0);
+}
+
 /// An upload to a path that cannot be written is a write error; to the
 /// root, which names nothing, a read error, as C has it.
 #[test]

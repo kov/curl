@@ -4458,8 +4458,10 @@ DO, so `Did` goes straight to `Done`.
   size at the status, a progress check after each; a directory is its names but those
   starting with a dot, a line each, without checks. A last progress update ends DO.
 - **Upload, all in DO:** a path with nothing after its first slash is FileCouldntReadFile;
-  the file is opened emptied, or appended to on resume, with `new_file_mode` (WriteError).
-  The body is read through `Upload` in 64 KiB pieces, the resume point (`AtEnd`: the file's
+  the file is opened keeping what it holds, with `new_file_mode` (WriteError), and unless the
+  upload resumes, emptied once the body's first read has gone well, so a body that fails
+  before it gives anything leaves the file as it was (C empties it as it opens it;
+  `DIVERGENCE.md`). The body is read through `Upload` in 64 KiB pieces, the resume point (`AtEnd`: the file's
   size) skipped, each piece written (SendError), counted without a DATA_OUT trace and
   checked; a last update ends DO.
 - Files are opened, renamed and removed and directories listed through `curl_os::fs`, which

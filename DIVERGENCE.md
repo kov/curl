@@ -14,6 +14,15 @@ so: weaknesses kept because C has them.
   sends what it has (nothing, for a directory) and exits 0. A sample of 161 shell scripts on
   GitHub using `-T` (measured 2026-10-21) had no argument that could name a directory. Pinned by
   `an_upload_that_cannot_be_read_fails` (`crates/curl-tool/tests/transfers.rs`).
+  To a `file://` URL, an upload that fails before its first read gives anything (a read that
+  fails, an abort, a pause) leaves the target as it was: the file is opened keeping what it
+  holds and emptied only once that read has gone well. C's `file_upload` opens it with
+  `O_TRUNC` first, so `curl -T dir file:///path` empties `path` (curl/curl#24298). Measured
+  against the C build: `-T dir`, and `-T -` with a directory as standard input, empty an
+  existing target and exit 0; the rewrite exits 26 and leaves it whole. A target that does not
+  exist is still made, empty, on both. Pinned by
+  `an_upload_failing_before_its_first_byte_leaves_the_file`
+  (`crates/curl-core/src/proto/file/tests.rs`).
 
 - **A file of lines that cannot be read fails the command line.** A file read a line at a
   time, `-K file`, `--url @file`, `-H @file`, `--proxy-header @file` or `-F

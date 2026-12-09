@@ -244,13 +244,13 @@ witness: curl-tool output::tests::shows_header_names_in_bold_on_a_terminal
 --- new
                 for part in [BOLD, BOLD_OFF, name, b":"] {
 
-=== a size's fraction keeps digits its unit cannot tell apart
+=== a size's fraction loses what each digit carries over
 file: crates/curl-tool/src/options/number.rs
 witness: curl-tool options::number::tests::tool1623_size
 --- old
-                while mlen <= plen {
+                add = ((prec % 10) * mul + add) / 10;
 --- new
-                while mlen < plen {
+                add = (prec % 10) * mul / 10 + add / 10;
 
 === a dumped headers file is added to by an operation's first transfer
 file: crates/curl-tool/src/output.rs
@@ -673,9 +673,17 @@ witness: curl-tool an_upload_that_cannot_be_read_fails
 file: crates/curl-tool/src/write_out.rs
 witness: curl-tool write_out::tests::writes_headers_as_c
 --- old
-            (request, index) = (next, 0);
+        (request, index) = (next, 0);
 --- new
-            break;
+        break;
+
+=== a header for every request stops at a response without it
+file: crates/curl-tool/src/write_out.rs
+witness: curl-tool write_out::tests::writes_headers_as_c
+--- old
+            Err(HeaderError::Missing) => {}
+--- new
+            Err(HeaderError::Missing) => break,
 
 === a header's end may follow a backslash
 file: crates/curl-tool/src/write_out.rs
@@ -1368,9 +1376,12 @@ witness: curl-tool uploads_standard_input_without_waiting_for_it
 file: crates/curl-tool/src/operate/nonblocking.rs
 witness: curl-tool uploads_standard_input_without_waiting_for_it
 --- old
-        wait_readable(&file.lock().expect("no panic holds it"), left);
+            match wait_readable(&file.lock().expect("no panic holds it"), left) {
 --- new
-        let _ = (file, left);
+            match {
+                let _ = (file, left);
+                Ok::<u32, std::io::Error>(1)
+            } {
 
 === the progress bar lets `-T .` go on when it draws nothing, too soon
 file: crates/curl-tool/src/bar.rs
@@ -1428,11 +1439,16 @@ witness: curl-tool an_upload_ends_once_its_time_is_up
 file: crates/curl-tool/src/operate/nonblocking.rs
 witness: curl-tool an_upload_ends_once_its_time_is_up
 --- old
-        let Some(left) = self.timeout.checked_sub(self.start.elapsed()) else {
-            return false;
-        };
+            let Some(left) = self
+                .timeout
+                .checked_sub(self.start.elapsed())
+                .filter(|left| !left.is_zero())
+            else {
+                self.timed_out.store(true, Ordering::Relaxed);
+                return Waited::TimedOut;
+            };
 --- new
-        let left = self.timeout.saturating_sub(self.start.elapsed());
+            let left = self.timeout.saturating_sub(self.start.elapsed());
 
 === a backslash escapes only a colon in `--cert`'s name
 file: crates/curl-tool/src/options/cert.rs

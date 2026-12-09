@@ -299,11 +299,35 @@ file: crates/curl-core/src/proto/file.rs
 witness: curl-core proto::file::tests::a_download_is_timed_piece_by_piece
 --- old
                 progress::check(cx, false)?;
+                timed_out(cx)?;
                 self.read_piece(cx, left)
 --- new
                 let read = self.read_piece(cx, left);
                 progress::check(cx, false)?;
+                timed_out(cx)?;
                 read
+
+=== a file read past its time limit is read on to its end
+file: crates/curl-core/src/proto/file.rs
+witness: curl-core proto::file::tests::a_download_past_its_time_limit_names_no_size
+--- old
+                progress::check(cx, false)?;
+                timed_out(cx)?;
+                self.read_piece(cx, left)
+--- new
+                progress::check(cx, false)?;
+                self.read_piece(cx, left)
+
+=== a file written past its time limit is written on to its end
+file: crates/curl-core/src/proto/file.rs
+witness: curl-core proto::file::tests::an_upload_past_its_time_limit_is_written_then_times_out
+--- old
+                progress::check(cx, false)?;
+                timed_out(cx)?;
+                self.write_piece(cx, upload, skip)
+--- new
+                progress::check(cx, false)?;
+                self.write_piece(cx, upload, skip)
 
 === the end of an upload's body is in the step of its last read
 file: crates/curl-core/src/proto/file.rs

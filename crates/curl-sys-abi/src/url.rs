@@ -425,6 +425,17 @@ mod tests {
             get(u, ffi::CURLUPART_URL, ffi::CURLU_URLENCODE).as_deref(),
             Ok(format!("http://{encoded}/").as_str())
         );
+        // A user's separators written encoded, past the slack for the
+        // URL's own separators.
+        let url = c"imap://host/";
+        assert_eq!(set(u, ffi::CURLUPART_URL, Some(url), 0), ffi::CURLUE_OK);
+        let user = c"a;a;a;a;a;a;a;a;a;a;a;a;a;a;a;a;a;a;a;a;";
+        assert_eq!(set(u, ffi::CURLUPART_USER, Some(user), 0), ffi::CURLUE_OK);
+        let user = "a%3B".repeat(20);
+        assert_eq!(
+            get(u, ffi::CURLUPART_URL, 0).as_deref(),
+            Ok(format!("imap://{user}@host/").as_str())
+        );
         // SAFETY: made above, not used again.
         unsafe { curl_url_cleanup(u) };
     }

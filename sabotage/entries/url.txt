@@ -164,13 +164,21 @@ witness: curl-core url::tests::branches_as_c_takes_them
 --- new
             .take(usize::MAX)
 
-=== an IPv6 address whose normal form is longer replaces the one written
+=== an IPv6 address whose normal form is longer is kept as written
 file: crates/curl-core/src/url/host.rs
 witness: curl-core url::host::tests::ipv6_as_c_prints_it
 --- old
-    if text.len() <= len {
+    host.truncate(1);
+    push(host, &text)?;
+    push(host, b"]")?;
+    Ok(zone)
 --- new
-    if true {
+    if text.len() <= len {
+        host.truncate(1);
+        push(host, &text)?;
+        push(host, b"]")?;
+    }
+    Ok(zone)
 
 === a host name ending in two dots is accepted
 file: crates/curl-core/src/url/host.rs
@@ -378,9 +386,17 @@ witness: curl-core url::tests::a_sink_is_asked_once_for_what_it_is_given
 file: crates/curl-core/src/url/mod.rs
 witness: curl-sys-abi url::tests::a_whole_url_fits_the_room_it_asks_for
 --- old
-        sink.reserve(room(shown_host.as_ref().map_or(0, Vec::len)))
+        sink.reserve(room(shown_host.as_ref().map_or(0, Vec::len) + encoded))
 --- new
-        sink.reserve(room(0))
+        sink.reserve(room(encoded))
+
+=== a whole URL's room leaves out its encoded login separators
+file: crates/curl-core/src/url/mod.rs
+witness: curl-sys-abi url::tests::a_whole_url_fits_the_room_it_asks_for
+--- old
+        sink.reserve(room(shown_host.as_ref().map_or(0, Vec::len) + encoded))
+--- new
+        sink.reserve(room(shown_host.as_ref().map_or(0, Vec::len)))
 
 === a port's digits are copied to be read
 file: crates/curl-core/src/url/mod.rs

@@ -1,15 +1,15 @@
 # Variables and `--expand-` (crates/curl-tool/src/vars.rs and the
 # parser's room for expansions), against the C build's `src/var.c`.
 
-=== an escaped {{ counts as an expansion
+=== an escaped {{ alone is no change, and keeps its backslash
 file: crates/curl-tool/src/vars.rs
 witness: curl-tool vars::tests::expands_as_c_does
 --- old
                 out.add(b"{{")?;
+                added = true;
                 line = &line[at + 2..];
 --- new
                 out.add(b"{{")?;
-                added = true;
                 line = &line[at + 2..];
 
 === the first variable set of a name is the one used

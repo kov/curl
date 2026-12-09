@@ -747,6 +747,24 @@ impl library::Session for Session {
         unsafe { c_text(name) }
     }
 
+    fn group_name(&mut self) -> Option<&'static [u8]> {
+        // SAFETY: the session.
+        let group = unsafe { sys::gnutls_group_get(self.s()) };
+        // SAFETY: any number; the library's static text or null.
+        let name = unsafe { sys::gnutls_group_get_name(group) };
+        // SAFETY: as above.
+        unsafe { c_text(name) }
+    }
+
+    fn sign_name(&mut self) -> Option<&'static [u8]> {
+        // SAFETY: the session.
+        let algorithm = unsafe { sys::gnutls_sign_algorithm_get(self.s()) };
+        // SAFETY: any number; the library's static text or null.
+        let name = unsafe { sys::gnutls_sign_get_name(algorithm) };
+        // SAFETY: as above.
+        unsafe { c_text(name) }
+    }
+
     fn alpn_selected(&mut self) -> &[u8] {
         let mut d = sys::gnutls_datum_t {
             data: ptr::null_mut(),

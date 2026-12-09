@@ -1024,7 +1024,7 @@ fn a_verbose_transfer_is_told_of_the_connection_and_the_certificate() {
     });
     assert_eq!(r, Ok(Handshake::Done));
     for line in [
-        "info: SSL connection using TLS1.3 / ECDHE_RSA_AES_128_GCM_SHA256",
+        "info: SSL connection using TLS1.3 / ECDHE_RSA_AES_128_GCM_SHA256 / SECP384R1 / RSA-PSS-RSAE-SHA256",
         "info:   certificate public key: RSA",
         "info:   certificate version: #3",
         "info:   subject: CN=example.com",
@@ -2141,8 +2141,8 @@ fn a_quic_session_is_made_as_vquic_tls_c_makes_it() {
             "server_name(example.com)",
             "default_priority",
             "priority(NORMAL:%PROFILE_MEDIUM:-VERS-ALL:+VERS-TLS1.3:-CIPHER-ALL:+AES-128-GCM:\
-             +AES-256-GCM:+CHACHA20-POLY1305:+AES-128-CCM:-GROUP-ALL:+GROUP-SECP256R1:\
-             +GROUP-X25519:+GROUP-SECP384R1:+GROUP-SECP521R1:%DISABLE_TLS13_COMPAT_MODE)",
+             +AES-256-GCM:+CHACHA20-POLY1305:+AES-128-CCM:-GROUP-ALL:+GROUP-SECP384R1:\
+             +GROUP-SECP521R1:+GROUP-X25519:+GROUP-SECP256R1:%DISABLE_TLS13_COMPAT_MODE)",
         ],
         "{calls:#?}"
     );

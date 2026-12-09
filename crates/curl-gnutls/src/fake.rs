@@ -472,6 +472,12 @@ impl library::Session for FakeSession {
     fn suite_name(&mut self) -> Option<&'static [u8]> {
         Some(b"ECDHE_RSA_AES_128_GCM_SHA256")
     }
+    fn group_name(&mut self) -> Option<&'static [u8]> {
+        Some(b"SECP384R1")
+    }
+    fn sign_name(&mut self) -> Option<&'static [u8]> {
+        Some(b"RSA-PSS-RSAE-SHA256")
+    }
     fn alpn_selected(&mut self) -> &[u8] {
         self.w().alpn
     }

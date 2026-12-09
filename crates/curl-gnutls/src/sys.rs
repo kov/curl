@@ -296,6 +296,11 @@ unsafe extern "C" {
         cipher_algorithm: c_int,
         mac_algorithm: c_int,
     ) -> *const c_char;
+    pub(crate) fn gnutls_group_get(session: gnutls_session_t) -> c_int;
+    pub(crate) fn gnutls_group_get_name(group: c_int) -> *const c_char;
+    pub(crate) fn gnutls_sign_algorithm_get(session: gnutls_session_t) -> c_int;
+    /// `gnutls_sign_algorithm_get_name`, a macro for it in the header.
+    pub(crate) fn gnutls_sign_get_name(algorithm: c_int) -> *const c_char;
     pub(crate) fn gnutls_session_get_flags(session: gnutls_session_t) -> c_uint;
     pub(crate) fn gnutls_certificate_get_peers(
         session: gnutls_session_t,

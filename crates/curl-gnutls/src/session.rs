@@ -801,10 +801,14 @@ pub(crate) fn report_handshake<S: library::Session>(gs: &mut S, io: &mut TlsCx<'
     }
     let suite = gs.suite_name();
     let version = gs.version_name();
+    let group = gs.group_name();
+    let sign = gs.sign_name();
     io.info(format_args!(
-        "SSL connection using {} / {}",
+        "SSL connection using {} / {} / {} / {}",
         Text(version.unwrap_or(b"(nil)")),
-        Text(suite.unwrap_or(b"(nil)"))
+        Text(suite.unwrap_or(b"(nil)")),
+        Text(group.unwrap_or(b"(nil)")),
+        Text(sign.unwrap_or(b"(nil)"))
     ));
 }
 

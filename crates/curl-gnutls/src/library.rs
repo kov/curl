@@ -161,6 +161,11 @@ pub(crate) trait Session: Send {
     /// `gnutls_cipher_suite_get_name` of the agreed key exchange,
     /// cipher and MAC.
     fn suite_name(&mut self) -> Option<&'static [u8]>;
+    /// `gnutls_group_get_name` of the agreed group (`gnutls_group_get`).
+    fn group_name(&mut self) -> Option<&'static [u8]>;
+    /// `gnutls_sign_algorithm_get_name` (`gnutls_sign_get_name`) of the
+    /// peer's signature algorithm (`gnutls_sign_algorithm_get`).
+    fn sign_name(&mut self) -> Option<&'static [u8]>;
     /// `gnutls_alpn_get_selected_protocol`, empty if none.
     fn alpn_selected(&mut self) -> &[u8];
     /// `gnutls_session_get_flags` has `GNUTLS_SFLAGS_EARLY_DATA`.

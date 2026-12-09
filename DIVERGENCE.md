@@ -335,18 +335,18 @@ so: weaknesses kept because C has them.
   under it, may be smaller than C's. Pinned by `a_step_reads_a_buffer_of_the_connection_at_most`
   (`crates/curl-core/src/proto/http/tests/h2.rs`).
 
-## Waits C times from the clock's origin
+## Waits C times from before the connection
 
-- **A speed limit's first step is a whole second from the first look at it.** Before the body
-  starts (`Curl_rlimit_start`), a transfer under `--limit-rate` or `CURLOPT_MAX_RECV_SPEED_LARGE`
-  arms its `TOOFAST` timer for the limit's next tokens a second on. C's bucket is never
-  initialised (`Curl_rlimit_init`, `lib/ratelimit.c`, has no caller): its time is zero, the origin
-  of `CLOCK_MONOTONIC_RAW`, so the first step's end falls at the clock's next whole second, a
-  wait anywhere from 0 to 1000 ms that depends on how long the machine has been up (measured
-  against the C build: each run's first wait was 1 s less the raw clock's fraction of a second).
-  Once the body starts, both buckets start afresh and agree. Matching it would mean timing every
-  multi from the raw clock's origin. Pinned by `a_limit_s_first_step_is_a_whole_one`
-  (`crates/curl-core/src/proto/http/tests/timer_trace.rs`).
+- **A speed limit's first step is a whole second from the first look at it.** A transfer under
+  `--limit-rate` or `CURLOPT_MAX_RECV_SPEED_LARGE` starts its limit's first step when it first
+  looks at it, as it starts performing, and arms its `TOOFAST` timer for the limit's next tokens
+  a second on. C starts the step in `Curl_pretransfer` (`lib/transfer.c`), before the connection
+  is made, so its first wait is a second less the time connecting and sending the request took.
+  Measured 2026-12-09 through an HTTP proxy that answers `CONNECT` after 500 ms: the first
+  `TOOFAST` timer as the transfer enters PERFORMING is set for 499 ms on the C build and for
+  1000 ms here; with nothing to wait for while connecting, both set it for a second. Once the
+  body starts, both buckets start afresh and agree. Pinned by
+  `a_limit_s_first_step_is_a_whole_one` (`crates/curl-core/src/proto/http/tests/timer_trace.rs`).
 
 ## Lengths C says of a converted body
 
@@ -799,15 +799,22 @@ so: weaknesses kept because C has them.
   `a_failed_connect_leaves_the_connection_s_socket` and
   `a_session_never_connected_closes_its_copy` (`crates/curl-libssh/src/tests.rs`).
 
-## Blocks C sizes exactly
+## Blocks C grows as it writes
 
-- **`curl_url_get` asks the application's allocator for the room a part may need.** The result
-  is written straight into the block, which keeps test 1560 inside its allocation limit. For a
-  whole URL the block can be larger than the string by about 32 bytes plus the shown host's
-  length; the bytes returned are C's. A URL with no host or scheme reports that even when the
-  allocator would fail, since no block is asked for first. The URL's lock is held across the
-  application's `curl_global_init_mem` malloc, so a malloc callback calling `curl_url_*` on the
-  same handle deadlocks. Pinned by `calls_cost_what_c_s_do` (`crates/curl-sys-abi/src/url.rs`).
+- **`curl_url_get` asks the application's allocator once.** The result is written straight
+  into one block: a part's is its size, a whole URL's can be larger than the string by about 32
+  bytes plus the shown host's length; the bytes returned are C's. C copies a part, then decodes
+  the copy into a second block the size of the undecoded part (`CURLU_URLDECODE`) or encodes
+  it into a growing buffer (`CURLU_URLENCODE`); a whole URL grows in such a buffer
+  (`urlget_url`, `lib/urlapi.c`), a `realloc` of 32 bytes and then one doubling it each time it
+  is outgrown, with a block of its own for each login part whose separators it encodes.
+  Measured 2026-12-09 through `curl_global_init_mem`, sizes net of the C debug build's 24-byte
+  header: `http://user:pw@host:8080/path?q#f` (34 bytes with its zero) costs C a `realloc` of 32
+  and one of 64, and one `malloc` of 54 here; the user `us%20er` with `CURLU_URLDECODE` costs C
+  two blocks of 8, and one of 6 here. Test 1560's run makes 3622 allocations on the C build
+  and 3654 here, against its limit of 3750. The URL's lock is held across the application's
+  malloc, so a malloc callback calling `curl_url_*` on the same handle deadlocks. Pinned by
+  `calls_cost_what_c_s_do` (`crates/curl-sys-abi/src/url.rs`).
 
 ## Lengths SSPI cannot count
 
@@ -977,16 +984,6 @@ so: weaknesses kept because C has them.
   the first, whose server then sends nothing for 1.5 seconds: C delivers the held bytes with
   the next ones after the stall, the rewrite as soon as the callback returns. Pinned by
   `an_unpaused_hold_goes_on_before_more_input` (`crates/curl-core/src/deliver/tests.rs`).
-
-## Names C leaves unchecked
-
-- **wolfSSL checks the name when the chain is not verified.** With `CURLOPT_SSL_VERIFYPEER` off
-  and `CURLOPT_SSL_VERIFYHOST` on, the session checks the name on the peer's certificate after
-  the handshake (`wolfSSL_X509_check_host`), as it already did for an address, and a mismatch
-  fails the handshake. C hands the name to `wolfSSL_check_domain_name` alone, whose mismatch
-  wolfSSL lets pass under `WOLFSSL_VERIFY_NONE`, so a certificate for any name is accepted
-  (measured with wolfSSL 5.9.4). Upstream: #23475, open. Pinned by
-  `the_name_is_checked_whether_or_not_the_chain_is` (`crates/curl-wolfssl/src/tests.rs`).
 
 ## Peers C takes a datagram from
 
@@ -1161,21 +1158,19 @@ so: weaknesses kept because C has them.
   of a handle of that multi, as any call inside a multi call is. C answers them: read from the
   code, these calls may recurse there (`lib/api.c`), and nothing C holds is borrowed. Pinned by
   `a_call_holds_the_frame_it_reached` (`crates/curl-sys-abi/src/gate/mod.rs`).
-- **Six list options are copied as they are set.** `CURLOPT_QUOTE`, `CURLOPT_POSTQUOTE`,
-  `CURLOPT_PREQUOTE`, `CURLOPT_MAIL_RCPT`, `CURLOPT_TELNETOPTIONS` and `CURLOPT_HTTP200ALIASES`
-  keep a copy of the application's list, as upstream's frozen lists do since 3984ccd82d,
-  past the C tree this is measured against, which walks the application's list as each
-  transfer reads it: there a line appended after the option is set is sent, and a list freed
-  while the handle keeps it is read after it is freed. `CURLOPT_HTTPHEADER` and
-  `CURLOPT_PROXYHEADER` are still walked in place, as upstream's are. Pinned by
-  `the_lists_upstream_freezes_are_copied_as_they_are_set`
+
+## Lists C copies as they are set
+
+- **The request's and the proxy's header lists are read in place.** `CURLOPT_HTTPHEADER` and
+  `CURLOPT_PROXYHEADER` keep the application's list and walk it as each request, or each
+  `CONNECT`, is made, so a line appended after the option is set is sent, as WebKit relies on
+  when it appends headers to a list it has already set. C copies both lists as they are set
+  (`Curl_frzn_strs_from_slist`, `lib/setopt.c`) and sends only the lines there then: measured
+  2026-12-09, a line appended after `CURLOPT_HTTPHEADER` goes out here and not from the C
+  build. C's documentation of both options now lets the application free the list once it is
+  set; here a list freed while the handle keeps it is read after it is freed. Pinned by `header_lines_appended_after_the_option_are_sent` and
+  `proxy_header_lines_appended_after_the_option_are_sent`
   (`crates/curl-sys-abi/src/handle_tests.rs`).
-- **A handle in a multi is not reset.** `curl_easy_reset` of a handle added to a multi, from
-  a callback or not, changes nothing: its options, the resolves it keeps and its debug function
-  stay, until it is taken out. This is upstream's rule since cc4fb3a18f (#24073), past the C
-  tree this is measured against, whose reset goes ahead and lets the handle's state go under
-  the multi; documented upstream as a use the application must not make (d2a55de209, #23846).
-  Pinned by `a_handle_in_a_multi_is_not_reset` (`crates/curl-sys-abi/src/handle_tests.rs`).
 
 ## Connections C reuses whatever they were set up with
 

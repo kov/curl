@@ -252,10 +252,9 @@ fn a_receive_limit_s_waits_are_traced_as_c() {
 }
 
 /// A limit's first step is a whole one from the first look at it, the
-/// clock wherever it is. C's bucket is never initialised
-/// (`Curl_rlimit_init` has no caller): its time is the monotonic clock's
-/// origin, so its first step ends at the clock's next whole second, here
-/// 700 ms on (DIVERGENCE.md).
+/// clock wherever it is. C starts it in `Curl_pretransfer`, before the
+/// connection is made, so its first wait is shorter by the time
+/// connecting took (DIVERGENCE.md).
 #[test]
 fn a_limit_s_first_step_is_a_whole_one() {
     let (mut m, _talks, clock) = endless_clocked(1);

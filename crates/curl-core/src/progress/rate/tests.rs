@@ -10,7 +10,7 @@ fn at(us: u64) -> Instant {
 }
 
 /// A bucket of `rate` a second, at most `burst` held, started at `now`
-/// (`Curl_rlimit_init`).
+/// (`Curl_rlimit_change`, then `Curl_rlimit_start`).
 fn bucket(rate: i64, burst: i64, now: Instant) -> Bucket {
     let mut b = Bucket::default();
     b.change(rate, burst);
@@ -137,8 +137,7 @@ fn a_new_rate_cuts_the_tokens() {
     assert!(!r.active());
 }
 
-/// A bucket never started fills to its burst at its first use, as C's
-/// zeroed one, dated to the clock's origin, does.
+/// A bucket never started fills to its burst at its first use.
 #[test]
 fn a_bucket_never_started_has_its_burst() {
     let mut r = Bucket::default();

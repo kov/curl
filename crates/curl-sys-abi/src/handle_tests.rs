@@ -244,10 +244,9 @@ fn a_request_target_is_kept() {
 }
 
 /// The quote lists, the mail's recipients, TELNET's options and the
-/// HTTP/1.0 200 aliases are copied as they are set, as upstream's frozen
-/// lists are since 3984ccd82d, past the C tree's range (DIVERGENCE.md): a
-/// line appended after the option is not taken, and the list may be freed
-/// at once.
+/// HTTP/1.0 200 aliases are copied as they are set, as C's frozen lists
+/// are: a line appended after the option is not taken, and the list may
+/// be freed at once.
 #[test]
 fn the_lists_upstream_freezes_are_copied_as_they_are_set() {
     let c = curl_easy_init();
@@ -6566,7 +6565,8 @@ const OK: &[u8] = b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\
 /// The application's header list is read as each transfer starts, not
 /// copied when it is set: lines appended after `CURLOPT_HTTPHEADER`, as
 /// WebKit appends them, go out, and so do those appended between two
-/// transfers, and a copy of the handle reads the same list.
+/// transfers, and a copy of the handle reads the same list. C copies the
+/// list as it is set (DIVERGENCE.md).
 #[test]
 fn header_lines_appended_after_the_option_are_sent() {
     let (port, server) = serve(vec![OK, OK, OK]);
@@ -6871,7 +6871,8 @@ fn a_challenge_is_available_to_the_header_function_as_its_line_arrives() {
 
 /// `CURLOPT_PROXYHEADER`'s list is read as each `CONNECT` is made: a line
 /// appended after the option goes to the proxy, and one appended as the
-/// proxy asks for credentials goes with the `CONNECT` that gives them.
+/// proxy asks for credentials goes with the `CONNECT` that gives them. C
+/// copies the list as it is set (DIVERGENCE.md).
 #[test]
 fn proxy_header_lines_appended_after_the_option_are_sent() {
     use std::io::Write as _;
@@ -12141,9 +12142,8 @@ unsafe extern "C" fn debug_asking_sibling(
     r
 }
 
-/// A handle in a multi is not reset, as upstream's `curl_easy_reset`
-/// refuses since cc4fb3a18f, past the C tree's range (DIVERGENCE.md): its
-/// options and the resolves it keeps stay, its debug function told of
+/// A handle in a multi is not reset, as C's `curl_easy_reset` refuses it:
+/// its options and the resolves it keeps stay, its debug function told of
 /// nothing, until it is taken out.
 #[cfg(feature = "c-ares")]
 #[test]

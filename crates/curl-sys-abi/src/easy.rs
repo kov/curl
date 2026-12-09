@@ -1197,8 +1197,8 @@ pub unsafe extern "C" fn curl_easy_reset(curl: *mut CURL) {
     let Ok(_entry) = easy.enter(EasyCall::Reset) else {
         return;
     };
-    // A handle added to a multi is not reset, its transfer's or not
-    // (upstream cc4fb3a18f, past the C tree's range: DIVERGENCE.md).
+    // A handle added to a multi is not reset, its transfer's or not, as
+    // C's `curl_easy_reset` refuses it.
     if easy.multi().is_some() {
         return;
     }

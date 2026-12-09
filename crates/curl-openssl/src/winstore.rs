@@ -18,9 +18,11 @@ use curl_core::tls::TlsCx;
 use openssl_sys::X509_STORE;
 use windows_sys::Win32::Foundation::{CRYPT_E_NOT_FOUND, FILETIME, GetLastError};
 use windows_sys::Win32::Security::Cryptography::{
-    CERT_CONTEXT, CERT_NAME_ATTR_TYPE, CERT_NAME_SIMPLE_DISPLAY_TYPE, CTL_USAGE, CertCloseStore,
-    CertEnumCertificatesInStore, CertFreeCertificateContext, CertGetEnhancedKeyUsage,
-    CertGetIntendedKeyUsage, CertGetNameStringA, CertOpenSystemStoreA, szOID_COMMON_NAME,
+    CERT_CONTEXT, CERT_NAME_ATTR_TYPE, CERT_NAME_SIMPLE_DISPLAY_TYPE,
+    CERT_STORE_OPEN_EXISTING_FLAG, CERT_STORE_PROV_SYSTEM_A, CERT_STORE_READONLY_FLAG,
+    CERT_SYSTEM_STORE_CURRENT_USER, CTL_USAGE, CertCloseStore, CertEnumCertificatesInStore,
+    CertFreeCertificateContext, CertGetEnhancedKeyUsage, CertGetIntendedKeyUsage,
+    CertGetNameStringA, CertOpenStore, szOID_COMMON_NAME,
 };
 use windows_sys::Win32::System::SystemInformation::GetSystemTimeAsFileTime;
 
@@ -60,7 +62,7 @@ struct Store(*mut core::ffi::c_void);
 
 impl Drop for Store {
     fn drop(&mut self) {
-        // SAFETY: opened by `CertOpenSystemStoreA`, closed once, after the
+        // SAFETY: opened by `CertOpenStore`, closed once, after the
         // last of its certificates is given back. C ignores the result.
         unsafe { CertCloseStore(self.0, 0) };
     }
@@ -73,8 +75,22 @@ fn load_store(
     name: &CStr,
     io: &mut TlsCx<'_>,
 ) -> Result<bool, ErrorKind> {
-    // SAFETY: no provider, and a C string naming the store.
-    let opened = unsafe { CertOpenSystemStoreA(0, name.as_ptr().cast()) };
+    // Read-only, and only if it exists: enumerating needs no write access,
+    // which a restricted process lacks, and opening for writing would
+    // fail it (upstream 69bc4c437d).
+    // SAFETY: the system store provider, given a C string naming the store,
+    // alive for the call.
+    let opened = unsafe {
+        CertOpenStore(
+            CERT_STORE_PROV_SYSTEM_A,
+            0,
+            0,
+            CERT_SYSTEM_STORE_CURRENT_USER
+                | CERT_STORE_READONLY_FLAG
+                | CERT_STORE_OPEN_EXISTING_FLAG,
+            name.as_ptr().cast(),
+        )
+    };
     if opened.is_null() {
         return Ok(false);
     }

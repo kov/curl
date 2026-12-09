@@ -20,6 +20,7 @@ use crate::error::url_error;
 use crate::handler::HeaderOrigin;
 use crate::multi::Host;
 use crate::multi::state::StepCx;
+use crate::multi::timers::TimeLeft;
 use crate::options::{Method, Ranged, Resume};
 use crate::progress;
 use crate::proto::DoStep;
@@ -207,10 +208,12 @@ impl Request {
             },
             Doing::Reading(left) => {
                 progress::check(cx, false)?;
+                timed_out(cx)?;
                 self.read_piece(cx, left)
             }
             Doing::Writing { upload, skip } => {
                 progress::check(cx, false)?;
+                timed_out(cx)?;
                 self.write_piece(cx, upload, skip)
             }
             Doing::Ending { check, written } => {
@@ -306,6 +309,8 @@ impl Request {
             }
             resume += st_size;
         }
+        // A size of 0 may be a virtual file with data to read: not known.
+        let mut size_known = expected > 0;
         if resume > 0 {
             if resume > expected {
                 let kind = ErrorKind::BadDownloadResume;
@@ -318,7 +323,12 @@ impl Request {
             expected -= resume;
         }
         if let Some(max) = max {
-            expected = max;
+            // A range can make what is left smaller, never the file
+            // larger.
+            if !size_known || max < expected {
+                expected = max;
+                size_known = true;
+            }
             // No more is delivered (`maxdownload`): a file's reads stop
             // there, a directory's listing is cut.
             self.pipeline.expect(Expect {
@@ -326,7 +336,8 @@ impl Request {
                 ..Expect::default()
             });
         }
-        let known = u64::try_from(expected).ok().filter(|&n| n > 0);
+        // Known, nothing may be left: a resume at the file's end.
+        let known = size_known.then(|| u64::try_from(expected).ok()).flatten();
         if known.is_some() {
             self.pipeline.announce_size(cx, known);
         }
@@ -741,6 +752,20 @@ fn dos_path(path: &mut Vec<u8>) {
 /// it was then (`file_check_eof`). A file the system sizes past what it
 /// reads (`/proc`'s) has not shrunk; a status that cannot be read says
 /// nothing.
+/// The transfer's time ran out between two pieces: a file is read or
+/// written in one go of the multi's loop after another, and the limit is
+/// looked at after each (`file_read`, `file_upload`).
+fn timed_out<H: Host>(cx: &mut StepCx<'_, H>) -> Result<(), ErrorKind> {
+    match cx.time_left() {
+        TimeLeft::Expired(_) => Err(trace::fail(
+            cx,
+            ErrorKind::OperationTimedout,
+            format_args!("File transfer timed out"),
+        )),
+        TimeLeft::Unlimited | TimeLeft::Remaining(_) => Ok(()),
+    }
+}
+
 fn shrunk(file: &File, sized: Sized, left: u64) -> bool {
     let read = sized.expected - left;
     sized.size - sized.from > read && file.metadata().is_ok_and(|m| m.len() < sized.size)

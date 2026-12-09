@@ -647,11 +647,8 @@ fn a_download_resumes_into_the_file() {
     let (r, seen, e) = resumed(&s, "f", at(5));
     assert_eq!(r, Ok(()));
     assert_eq!(seen.body(), b"");
-    assert_eq!(
-        e.report().sizes().download_expected(),
-        Some(5),
-        "unknown is not announced"
-    );
+    // What is left is known: nothing.
+    assert_eq!(e.report().sizes().download_expected(), Some(0));
     let (r, seen, e) = resumed(&s, "f", at(9));
     assert_eq!(r, Err(ErrorKind::BadDownloadResume));
     assert_eq!(seen.headers(), SMALL_HEADERS);
@@ -908,10 +905,9 @@ fn slowly_fed(n: usize, clock: &ManualClock, took: Duration) -> UploadSource {
     }
 }
 
-/// An upload whose reads take it past its time limit is written whole,
-/// then fails as out of time, with what it received: C's DO writes all
-/// its reader gives, and the next look at the time limit, at the top of
-/// `multi_runsingle`'s loop, finds it spent.
+/// An upload whose reads take it past its time limit fails as out of time
+/// once the piece read is written: the file's own loop looks at the limit
+/// after each (`file_upload`).
 #[test]
 fn an_upload_past_its_time_limit_is_written_then_times_out() {
     let s = Scratch::new("uptime");
@@ -927,9 +923,7 @@ fn an_upload_past_its_time_limit_is_written_then_times_out() {
     assert_eq!(s.read("f"), [b'u'; 70000]);
     let lines = lines.0.lock().unwrap();
     assert!(
-        lines
-            .iter()
-            .any(|l| l == "Operation timed out after 3000 milliseconds with 0 bytes received"),
+        lines.iter().any(|l| l == "File transfer timed out"),
         "{lines:?}"
     );
 }
@@ -996,9 +990,9 @@ fn a_download_is_timed_piece_by_piece() {
     );
 }
 
-/// A download that took it past its time limit fails as out of time with
-/// what it received, but not of how much: C's `file:` sizes only the
-/// progress, never the request (`req.size`), which the message names.
+/// A download that took it past its time limit fails as out of time once
+/// the piece it was writing is written: the file's own loop looks at the
+/// limit after each (`file_read`).
 #[test]
 fn a_download_past_its_time_limit_names_no_size() {
     let s = Scratch::new("downlimit");
@@ -1017,9 +1011,7 @@ fn a_download_past_its_time_limit_names_no_size() {
     assert_eq!(e.report().sizes().download_expected(), Some(5));
     let lines = lines.0.lock().unwrap();
     assert!(
-        lines
-            .iter()
-            .any(|l| l == "Operation timed out after 3000 milliseconds with 5 bytes received"),
+        lines.iter().any(|l| l == "File transfer timed out"),
         "{lines:?}"
     );
 }
@@ -1379,7 +1371,7 @@ fn ranged(s: &Scratch, name: &str, range: &[u8]) -> (Result<(), ErrorKind>, Seen
 }
 
 /// A download delivers the range asked for, its size announced as the
-/// range's however much of it the file has; the last bytes past the
+/// range's or, if smaller, what the file has of it; the last bytes past the
 /// start, a start past the end and a bad range fail after the headers.
 #[test]
 fn a_download_delivers_its_range() {
@@ -1389,7 +1381,8 @@ fn a_download_delivers_its_range() {
         (&b"1-4"[..], &b"2345"[..], Some(4)),
         (b"-3", b"90\n", Some(3)),
         (b"8-", b"90\n", Some(3)),
-        (b"0-99", b"1234567890\n", Some(100)),
+        (b"0-99", b"1234567890\n", Some(11)),
+        (b"2-99", b"34567890\n", Some(9)),
         (b"-1", b"\n", Some(1)),
     ] {
         let (r, seen, e) = ranged(&s, "f", range);

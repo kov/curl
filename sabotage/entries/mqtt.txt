@@ -80,3 +80,21 @@ witness: curl-core proto::mqtt::tests::unit4999_fixed_headers
         if self.first_byte != MSG_CONNACK {
 --- new
         if false {
+
+=== a PINGRESP sends the exchange to wait for a PUBLISH, though it came before the CONNACK
+file: crates/curl-core/src/proto/mqtt.rs
+witness: curl-core proto::mqtt::tests::unit4999_fixed_headers
+--- old
+                let next = self.next;
+                self.go(cx, State::First, next);
+--- new
+                self.go(cx, State::First, State::PubWait);
+
+=== an empty packet other than a DISCONNECT or a PINGRESP is passed over
+file: crates/curl-core/src/proto/mqtt.rs
+witness: curl-core proto::mqtt::tests::unit4999_fixed_headers
+--- old
+            other => Err(trace::fail(
+--- new
+            _ => Ok(false),
+            other => Err(trace::fail(

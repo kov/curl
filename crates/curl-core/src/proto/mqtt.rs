@@ -805,18 +805,30 @@ impl Request {
             self.go(cx, next, State::Unset);
             return Ok(false);
         }
-        self.go(cx, State::First, State::First);
-        let mut done = false;
-        if self.first_byte == MSG_DISCONNECT {
-            trace::info(cx, format_args!("Got DISCONNECT"));
-            done = true;
+        // Only a DISCONNECT and a PINGRESP may be empty. A PINGRESP
+        // keeps where the exchange was going: it may come before the
+        // CONNACK.
+        match self.first_byte {
+            MSG_DISCONNECT => {
+                trace::info(cx, format_args!("Got DISCONNECT"));
+                self.go(cx, State::First, State::First);
+                Ok(true)
+            }
+            MSG_PINGRESP => {
+                trace::info(cx, format_args!("Received ping response."));
+                self.ping_sent = false;
+                let next = self.next;
+                self.go(cx, State::First, next);
+                Ok(false)
+            }
+            other => Err(trace::fail(
+                cx,
+                ErrorKind::WeirdServerReply,
+                format_args!(
+                    "Broker sent unexpected zero-length packet (header byte=0x{other:02x})"
+                ),
+            )),
         }
-        if self.first_byte == MSG_PINGRESP {
-            trace::info(cx, format_args!("Received ping response."));
-            self.ping_sent = false;
-            self.go(cx, State::First, State::PubWait);
-        }
-        Ok(done)
     }
 
     /// Finish sending the PUBLISH, then say DISCONNECT and finish sending

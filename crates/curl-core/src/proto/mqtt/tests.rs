@@ -290,24 +290,51 @@ fn a_bad_connack_fails() {
     }
 }
 
+/// The server's `packets`, each read on its own, to a subscription.
+fn each_on_its_own(packets: &[&[u8]]) -> Ran {
+    let talk = Conversation::replies(packets, true)
+        .per_send()
+        .volunteering(packets.len() - 1);
+    against(talk, "mqtt://127.0.0.1:PORT/topic", |_| {}).1
+}
+
 /// unit4999: the server's packets, each on its own: a whole subscription
-/// delivers its PUBLISH; in place of the CONNACK, a CONNACK with its
-/// reserved bits set, a PUBLISH or an unknown packet fails the transfer,
-/// though its length and answer are a CONNACK's.
+/// delivers its PUBLISH, and so does one with a PINGRESP before its
+/// CONNACK and another before its PUBLISH; in place of the CONNACK, a
+/// CONNACK with its reserved bits set, a PUBLISH or an unknown packet
+/// fails the transfer, though its length and answer are a CONNACK's; an
+/// empty packet other than a DISCONNECT or a PINGRESP fails it too.
 #[test]
 fn unit4999_fixed_headers() {
-    let talk = Conversation::replies(&[CONNACK, SUBACK, PUBLISH, DISCONNECT], true)
-        .per_send()
-        .volunteering(3);
-    let (_, ran) = against(talk, "mqtt://127.0.0.1:PORT/topic", |_| {});
-    assert_eq!(ran.result, Some(Ok(())), "{}", ran.text);
-    assert_eq!(ran.body, DELIVERED);
+    const PINGRESP: &[u8] = b"\xd0\x00";
+    for packets in [
+        &[CONNACK, SUBACK, PUBLISH, DISCONNECT][..],
+        &[PINGRESP, CONNACK, SUBACK, PINGRESP, PUBLISH, DISCONNECT],
+    ] {
+        let ran = each_on_its_own(packets);
+        assert_eq!(ran.result, Some(Ok(())), "{}", ran.text);
+        assert_eq!(ran.body, DELIVERED);
+    }
+    for (packets, first) in [
+        (&[b"\x20\x00", CONNACK, DISCONNECT][..], 0x20u8),
+        (&[CONNACK, SUBACK, b"\x30\x00", PUBLISH, DISCONNECT], 0x30),
+        (&[CONNACK, b"\x90\x00", SUBACK, DISCONNECT], 0x90),
+        (&[CONNACK, SUBACK, b"\x00\x00", DISCONNECT], 0x00),
+    ] {
+        let ran = each_on_its_own(packets);
+        assert_eq!(
+            ran.result,
+            Some(Err(ErrorKind::WeirdServerReply)),
+            "0x{first:02x}: {}",
+            ran.text
+        );
+        let says =
+            format!("Broker sent unexpected zero-length packet (header byte=0x{first:02x})\n");
+        assert!(ran.text.contains(&says), "{}", ran.text);
+        assert!(ran.body.is_empty());
+    }
     for first in [0x21u8, 0x30, 0xff] {
-        let ack = [first, 0x02, 0x00, 0x00];
-        let talk = Conversation::replies(&[&ack[..], DISCONNECT], true)
-            .per_send()
-            .volunteering(1);
-        let (_, ran) = against(talk, "mqtt://127.0.0.1:PORT/topic", |_| {});
+        let ran = each_on_its_own(&[&[first, 0x02, 0x00, 0x00], DISCONNECT]);
         assert_eq!(
             ran.result,
             Some(Err(ErrorKind::WeirdServerReply)),

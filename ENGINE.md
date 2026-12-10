@@ -3268,7 +3268,9 @@ C's `doh_probe_run`). The message and its checks are `curl_core::doh`, free of t
   from the multi (`ResolveCount` in `Caches`, C's `last_resolv_id`) and a record on the handle
   (`Easy::asyncs`, C's `state.async`), naming the DNS filter it is for: the record's, a
   connection's addresses', the SOCKS target's, or a blocking resolve. The records are for the
-  lines alone; the resolves themselves end as their answers come. A record goes where C's does:
+  lines alone; the resolves themselves end as their answers come, or, still going as their filter
+  connects, with their record, a library's sockets said closed after its `destroy async`. A record
+  goes where C's does:
   as its filter connects (`destroy async` after that filter's `connected filter chain below`), at
   once if the ask failed, as a blocking resolve's wait ends, or, still kept, as the next request
   on the handle starts, as the handle is reset, or as it is dropped (`trace::of_lone`, through a

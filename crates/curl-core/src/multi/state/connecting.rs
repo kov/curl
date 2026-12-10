@@ -584,7 +584,7 @@ impl Connecting {
             https: _,
             record_ask: _,
             record: _,
-            record_lookup: _,
+            record_lookup,
             name,
             race,
             negotiate,
@@ -592,6 +592,10 @@ impl Connecting {
         assert!(
             !name.going(),
             "the name's resolve goes as the chain connects"
+        );
+        assert!(
+            record_lookup.is_none(),
+            "the record's resolve goes as the chain connects"
         );
         assert!(race.is_none(), "the race is over once its winner is up");
         assert!(
@@ -2392,11 +2396,12 @@ fn up_now<H: Host>(
     // The name's resolve still going on goes with the chain's DNS filter
     // above both attempts.
     let mut late = Some(std::mem::take(&mut c.name));
-    // The record's resolve over DoH, still going, goes with its filter's,
-    // its probe with it (`Curl_resolv_destroy`'s `doh_close`), and so does
-    // the name's. The probe is taken out of the multi after the step, not
-    // here as C's is (DIVERGENCE.md, "Probes C removes inside their
-    // master's step").
+    // The record's resolve, still going, goes as its filter lets go of
+    // its record (`Curl_resolv_destroy`): a library's sockets say they
+    // close, as `ares_destroy` closes its channel's, and DoH's probe says
+    // it is done (`doh_close`), as the name's does. The probe is taken out
+    // of the multi after the step, not here as C's is (DIVERGENCE.md,
+    // "Probes C removes inside their master's step").
     let lookup = &mut c.record_lookup;
     names::connected(
         cx,
@@ -2405,10 +2410,16 @@ fn up_now<H: Host>(
         head.record,
         head.tls_record,
         |cx, holder| match holder {
-            Holder::Record if matches!(lookup.as_deref(), Some(RecordLookup::Doh(_))) => {
-                *lookup = None;
-                trace::of(cx, Component::Dns, format_args!("[DoH] probe done"));
-            }
+            Holder::Record => match lookup.take().map(|l| *l) {
+                Some(RecordLookup::Doh(_)) => {
+                    trace::of(cx, Component::Dns, format_args!("[DoH] probe done"));
+                }
+                Some(RecordLookup::Library(resolve)) => {
+                    drop(resolve);
+                    cx.libraries_closed();
+                }
+                None => {}
+            },
             Holder::Addresses(ConnRank::First) => {
                 let late = late.take().expect("one filter for the name");
                 late.chain_connected(&mut DriveCx::new(cx, None));

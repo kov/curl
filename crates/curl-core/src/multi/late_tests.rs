@@ -41,11 +41,14 @@ enum Backend {
     Doh,
     /// A resolver library, as c-ares; its resolve, made once, is there
     /// while `alive` says so, counts its runs in `runs` and waits on the
-    /// socket numbered `fd`, which closes as it goes.
+    /// socket numbered `fd`, which closes as it goes. The origin's record
+    /// is answered at once, none; or, given `record_fd`, never, its
+    /// resolve waiting on a socket of its own, numbered there.
     Library {
         alive: Arc<AtomicBool>,
         runs: Arc<AtomicU32>,
         fd: Arc<AtomicU64>,
+        record_fd: Option<Arc<AtomicU64>>,
     },
     /// The network's resolver, which says its lines as C's threaded one.
     Resolver,
@@ -64,10 +67,12 @@ impl Gate {
 /// A resolve of the library [`Library`] stands for: 127.0.0.1 at once,
 /// ::1 too once its gate opens (or, if it `fails`, the resolve failed),
 /// waiting on its socket meanwhile, closed as it goes, as c-ares's
-/// `ares_destroy` closes its channel's; no record.
+/// `ares_destroy` closes its channel's; no record, at once, or never if
+/// the record is `late`, waiting on its own socket.
 #[derive(Debug)]
 struct LibraryResolve {
     record: bool,
+    late: bool,
     fails: bool,
     aaaa: Arc<AtomicBool>,
     alive: Arc<AtomicBool>,
@@ -109,7 +114,7 @@ impl crate::conn::io::DnsResolve for LibraryResolve {
         Ok(())
     }
     fn wants(&self) -> &[(Box<dyn crate::conn::io::Socket>, Events)] {
-        match self.answered() {
+        match self.answered() && !self.late {
             true => &[],
             false => &self.wants,
         }
@@ -126,7 +131,7 @@ impl crate::conn::io::DnsResolve for LibraryResolve {
     }
     fn ongoing(&self) -> (u32, &'static str) {
         match (self.record, self.answered()) {
-            (true, _) => (0, "-"),
+            (true, _) => (u32::from(self.late), "-"),
             (false, false) => (1, "A"),
             (false, true) => (0, "A+AAAA"),
         }
@@ -142,7 +147,7 @@ impl crate::conn::io::DnsResolve for LibraryResolve {
         self.answered().then(|| Ok(self.addrs()))
     }
     fn record(&mut self) -> Option<crate::doh::RecordAnswer> {
-        Some(crate::doh::RecordAnswer::NoSuchName)
+        (!self.late).then_some(crate::doh::RecordAnswer::NoSuchName)
     }
     fn explain(&self) -> Option<&'static str> {
         None
@@ -155,6 +160,8 @@ impl crate::conn::io::DnsResolve for LibraryResolve {
 /// A resolver library standing for c-ares, its resolves answering AAAA
 /// once `aaaa` opens, the addresses' each waiting on the next of
 /// `sockets`, and counted in `made`; failing then instead if it `fails`.
+/// Given `record_socket`, the record's resolve waits on it, never
+/// answered.
 #[derive(Debug)]
 struct Library {
     fails: bool,
@@ -163,6 +170,7 @@ struct Library {
     runs: Arc<AtomicU32>,
     made: Arc<AtomicU32>,
     sockets: Lock<Vec<Box<dyn crate::conn::io::Socket>>>,
+    record_socket: Lock<Option<Box<dyn crate::conn::io::Socket>>>,
 }
 
 impl crate::conn::io::DnsLibrary for Library {
@@ -173,6 +181,11 @@ impl crate::conn::io::DnsLibrary for Library {
     ) -> Result<Box<dyn crate::conn::io::DnsResolve>, crate::conn::io::DnsRefused> {
         let record = ask.family.is_none();
         let mut wants = Vec::new();
+        let mut late = false;
+        if record && let Some(socket) = self.record_socket.lock().unwrap().take() {
+            wants.push((socket, Events::IN));
+            late = true;
+        }
         if !record {
             self.alive.store(true, Ordering::Relaxed);
             self.made.fetch_add(1, Ordering::Relaxed);
@@ -182,6 +195,7 @@ impl crate::conn::io::DnsLibrary for Library {
         }
         Ok(Box::new(LibraryResolve {
             record,
+            late,
             fails: self.fails,
             aaaa: self.aaaa.clone(),
             alive: self.alive.clone(),
@@ -263,7 +277,12 @@ fn transfer_ending(
                     Conversation::new(&dns(1, &[127, 0, 0, 1]), false),
                 );
         }
-        Backend::Library { alive, runs, fd } => {
+        Backend::Library {
+            alive,
+            runs,
+            fd,
+            record_fd,
+        } => {
             // Its socket is the library's own, from a network of its own.
             let to = SocketAddr::from(([127, 0, 0, 1], 53));
             let own = Box::leak(Box::new(
@@ -281,6 +300,11 @@ fn transfer_ending(
             std::mem::forget(open(own));
             let socket = open(own);
             fd.store(socket_number(socket.key()), Ordering::Relaxed);
+            let record_socket = record_fd.as_ref().map(|record_fd| {
+                let socket = open(own);
+                record_fd.store(socket_number(socket.key()), Ordering::Relaxed);
+                socket
+            });
             let lib: &'static Library = Box::leak(Box::new(Library {
                 fails: false,
                 aaaa: gate.0.clone(),
@@ -288,6 +312,7 @@ fn transfer_ending(
                 runs: runs.clone(),
                 made: Arc::default(),
                 sockets: Lock::new(vec![socket]),
+                record_socket: Lock::new(record_socket),
             }));
             library = Some(lib as &'static dyn crate::conn::io::DnsLibrary);
         }
@@ -494,6 +519,7 @@ fn through_a_library_an_answer_during_the_handshake_is_kept() {
         alive: Arc::default(),
         runs: Arc::default(),
         fd: fd.clone(),
+        record_fd: None,
     };
     let said = transfer(&backend, true, |_, _| {}, |_, _| {});
     answered_meanwhile_is_said(&said);
@@ -522,6 +548,7 @@ fn through_a_library_a_resolve_still_going_on_goes_as_the_chain_connects() {
         alive: alive.clone(),
         runs: runs.clone(),
         fd: fd.clone(),
+        record_fd: None,
     };
     let ran = Arc::new(AtomicU32::new(0));
     let said = transfer(
@@ -542,6 +569,36 @@ fn through_a_library_a_resolve_still_going_on_goes_as_the_chain_connects() {
     let closed = format!("[MULTI] [CONNECTING] Curl_multi_will_close fd={fd}");
     assert_eq!(said[destroyed + 1], closed, "{said:#?}");
     polled_as_the_resolver_s(&said, fd);
+}
+
+/// Through a resolver library, the origin's record still unanswered as
+/// the chain connects goes as its DNS filter lets go of it, above the
+/// name's: its socket said closed right after its `destroy async`, in
+/// CONNECTING, as `ares_destroy` closes its channel's (`cf_dns_connect`'s
+/// `Curl_resolv_destroy`). C's tool over c-ares, the record never
+/// answered, says so as the connection completes, not once the transfer
+/// performs.
+#[test]
+fn through_a_library_a_record_still_going_on_goes_as_the_chain_connects() {
+    let record_fd = Arc::new(AtomicU64::new(0));
+    let backend = Backend::Library {
+        alive: Arc::default(),
+        runs: Arc::default(),
+        fd: Arc::default(),
+        record_fd: Some(record_fd.clone()),
+    };
+    let said = transfer(&backend, false, |_, _| {}, |_, _| {});
+    let name = at(&said, 0, "[DNS] [2] destroy async");
+    let record = at(&said, name, "[DNS] connected filter chain below");
+    assert_eq!(said[record + 1], "[DNS] [1] destroy async", "{said:#?}");
+    let fd = record_fd.load(Ordering::Relaxed);
+    let closed = format!("[MULTI] [CONNECTING] Curl_multi_will_close fd={fd}");
+    assert_eq!(said[record + 2], closed, "{said:#?}");
+    let closes = said
+        .iter()
+        .filter(|l| l.ends_with(&format!("Curl_multi_will_close fd={fd}")))
+        .count();
+    assert_eq!(closes, 1, "{said:#?}");
 }
 
 /// The library's socket `fd` is in the pollset through the handshake, as
@@ -657,6 +714,7 @@ fn through_a_library_the_name_timer_stays_armed_once_answered() {
         alive: Arc::default(),
         runs: Arc::default(),
         fd: Arc::default(),
+        record_fd: None,
     };
     let said = transfer(&backend, true, |_, _| {}, |_, _| {});
     let complete = at(
@@ -811,6 +869,7 @@ fn ftp_over_a_library(
         runs: Arc::default(),
         made: made.clone(),
         sockets: Lock::new(sockets),
+        record_socket: Lock::new(None),
     }));
     let mut m = Multi::with_env(Env {
         clock: Box::new(clock.clone()),
@@ -1154,6 +1213,7 @@ fn lost_to_the_second(config: &[u8], by_events: bool) -> (Vec<String>, u64) {
         runs: Arc::default(),
         made: Arc::default(),
         sockets: Lock::new(vec![socket]),
+        record_socket: Lock::new(None),
     }));
     let script = crate::http3::fake::Script::new();
     script
@@ -1342,6 +1402,7 @@ fn first_failed_once_dialed(answers: bool) -> (Vec<String>, bool) {
         runs: Arc::default(),
         made: Arc::default(),
         sockets: Lock::new(vec![socket]),
+        record_socket: Lock::new(None),
     }));
     let script = crate::http3::fake::Script::new();
     let h3: &'static crate::http3::fake::FakeHttp3 =

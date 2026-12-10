@@ -1338,3 +1338,13 @@ features: test-util
         Ok(LateLook::Failed(e)) => Err(connect_failed(cx, &c.route, e)),
 --- new
         Ok(LateLook::Failed(_)) => Ok(()),
+
+=== the origin's record still resolving as the chain connects says its library's socket closed only once the transfer performs
+file: crates/curl-core/src/multi/state/connecting.rs
+witness: curl-core multi::late_tests::through_a_library_a_record_still_going_on_goes_as_the_chain_connects
+features: test-util
+--- old
+                    drop(resolve);
+                    cx.libraries_closed();
+--- new
+                    drop(resolve);

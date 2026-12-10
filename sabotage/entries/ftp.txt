@@ -1160,3 +1160,26 @@ witness: curl-core proto::ftp::reply::tests::a_reply_s_numbers_are_those_read_at
                 .filter(|&v| v <= max);
 --- new
                 .filter(|&v| v <= max || v > 0);
+
+=== a PASV answer's first number is lost
+file: crates/curl-core/src/proto/ftp/reply.rs
+witness: curl-core proto::ftp::reply::tests::a_reply_s_numbers_are_those_read_at_each_offset
+--- old
+    out[0] = first as u8;
+--- new
+    out[0] = first as u8 / 2;
+
+=== a number is found at or past the limit
+file: crates/curl-core/src/proto/ftp/reply.rs
+witness: curl-core proto::ftp::reply::tests::a_number_is_found_before_the_limit_within_the_maximum
+--- old
+            && at + from < limit
+--- new
+            && at + from <= limit
+
+=== a run whose last digit is past the maximum gives a number
+file: crates/curl-core/src/proto/ftp/reply.rs
+witness: curl-core proto::ftp::reply::tests::a_number_is_found_before_the_limit_within_the_maximum
+--- old
+                None if i + 1 == run.len() => return None,
+--- new

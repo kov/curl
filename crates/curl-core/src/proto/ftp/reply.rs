@@ -349,6 +349,15 @@ mod tests {
                 }
                 let shown = String::from_utf8_lossy(&line);
                 assert_eq!(pasv_numbers(&line), pasv_at_each_offset(&line), "{shown:?}");
+                // Six numbers end in the line's last run, or, that
+                // failing, in one after it.
+                for tail in [&b",1,2,3,4,5,6,7"[..], b",1,256,3,4,5,6,7,8,9"] {
+                    let mut whole = line.clone();
+                    whole.extend_from_slice(tail);
+                    let shown = String::from_utf8_lossy(&whole);
+                    let got = pasv_numbers(&whole);
+                    assert_eq!(got, pasv_at_each_offset(&whole), "{shown:?}");
+                }
                 assert_eq!(
                     transfer_size(&line),
                     transfer_size_at_each_offset(&line),
@@ -362,6 +371,18 @@ mod tests {
                 at[i + 1..len].fill(0);
             }
         }
+    }
+
+    /// A number is found only at an offset before the limit, and only in
+    /// a run with a tail that fits the maximum.
+    #[test]
+    fn a_number_is_found_before_the_limit_within_the_maximum() {
+        let any = |_: &[u8]| Some(());
+        assert_eq!(first_number(b"1234 x", 3, 9, any), None);
+        assert_eq!(first_number(b"1234 x", 4, 9, any), Some((4, ())));
+        assert_eq!(first_number(b"0034 x", 4, 99, any), Some((34, ())));
+        assert_eq!(first_number(b"9 x", 3, 3, any), None);
+        assert_eq!(first_number(b"9 2 x", 5, 3, any), Some((2, ())));
     }
 
     /// A reply as long as a reply may be is read in steps a small

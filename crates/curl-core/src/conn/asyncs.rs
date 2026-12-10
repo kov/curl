@@ -185,6 +185,12 @@ impl Asyncs {
         id
     }
 
+    /// The `n`th, counting from the newest at 0: whose it is, and whether
+    /// a library answered it, its channel still open.
+    pub(crate) fn nth_newest_held(&self, n: usize) -> Option<(Holder, bool)> {
+        self.newest_nth(n).map(|k| (k.holder, k.arms))
+    }
+
     /// The `n`th, counting from the newest at 0.
     pub(crate) fn nth_newest(&self, n: usize) -> Option<ResolveNumber> {
         self.newest_nth(n).map(|k| k.id)

@@ -1251,6 +1251,15 @@ impl ConnectMachine {
             .map(|(s, e)| (&**s, *e))
     }
 
+    /// When its name's resolve, going on before its race begins, wants to
+    /// be looked at again, read now, if it is going on: none over DoH.
+    pub(crate) fn resolving_due(&self, cx: &mut dyn ConnCx) -> Option<Option<Instant>> {
+        match &self.stage {
+            Stage::Resolving(Some(p)) => Some(p.wake_at(cx)),
+            Stage::Resolving(None) | Stage::Racing(_) | Stage::Dialed(_) => None,
+        }
+    }
+
     /// When the SOCKS proxy's target's resolve, held beside the dialed
     /// connection, wants to run again, `left` the time it has.
     pub(crate) fn resolve_due(&self, now: Instant, left: Duration) -> Option<Instant> {
@@ -1590,14 +1599,7 @@ impl ConnectMachine {
                             // Nothing until the resolver answers, when the
                             // multi runs the transfer again.
                             Looked::Pending(mut p) => {
-                                let says_its_own = p.says_its_own();
-                                let mut retry = None;
-                                if !says_its_own {
-                                    cx.net().with_resolver(&mut |r| retry = r.retry());
-                                }
-                                let mut retry = retry.map(|after| cx.now().after(after));
-                                let left = cx.await_resolve_left(p.asked).unwrap_or_default();
-                                retry = retry.or(p.due(cx.now(), left));
+                                let retry = p.wake_at(cx);
                                 // AAAA is preferred, and waited for a while
                                 // before what came is connected to
                                 // (`cf_dns_ready_to_connect`).
@@ -4018,6 +4020,20 @@ impl Pending {
     /// Whether it says its own lines as it goes, not the network's resolver.
     fn says_its_own(&self) -> bool {
         !matches!(self.via, Via::Resolver(_))
+    }
+
+    /// When it wants to be looked at again, read now, before its race
+    /// begins: the network's resolver soon if a thread it needs could not
+    /// be started (`Curl_async_pollset`'s 100 ms); otherwise as `due`
+    /// says, within the time it has left to resolve.
+    fn wake_at(&self, cx: &mut dyn ConnCx) -> Option<Instant> {
+        let mut retry = None;
+        if !self.says_its_own() {
+            cx.net().with_resolver(&mut |r| retry = r.retry());
+        }
+        let retry = retry.map(|after| cx.now().after(after));
+        let left = cx.await_resolve_left(self.asked).unwrap_or_default();
+        retry.or(self.due(cx.now(), left))
     }
 
     /// When it wants to be looked at again, `left` the time it has

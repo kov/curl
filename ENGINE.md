@@ -3087,8 +3087,9 @@ is let go of all the same if dropped. FTP's data connection does the same over i
 it owns its name's resolve beside its setup and its connection (`DataName` in
 `proto/ftp/data.rs`); up before its TLS is made, it keeps it, looked at first in each call of
 its connect and its sockets first in its pollset, until all of the chain connects, the TLS too;
-each call asks the name's timer for it, and for a record a library answered while it is kept,
-as the transfer's own setup does. A race out of addresses waits for what is still to come. The system's resolver asks `getaddrinfo` and answers at once, as C's
+each call arms the name's timer once, for the soonest of its wait and of a record a library
+answered while it is kept, where C arms it from each DNS filter for each kept resolve, as the
+transfer's own setup does. A race out of addresses waits for what is still to come. The system's resolver asks `getaddrinfo` and answers at once, as C's
 synchronous resolver does; the threaded resolver (step 48b) answers
 later, from a thread pool, waking the multi.
 
@@ -3278,6 +3279,10 @@ C's `doh_probe_run`). The message and its checks are `curl_core::doh`, free of t
   shim lets go of them before it frees a handle, while the handle is whole, and asserts as it
   frees one that none is left. A transfer done tells each still kept it is not wanted, the newest
   first (`shutdown async` after `multi_done`), as does a record found in the cache meanwhile.
+  While the setup runs, each DNS filter of its chain arms `AsyncName` as the pollset is made, once
+  for each record kept, the newest first, whose resolve still runs or whose library answered it,
+  each for its own wait (`after_step`; C's `cf_dns_adjust_pollset`, `Curl_async_pollset`). The
+  timer being one, the oldest's wait stands, however soon a newer one's is.
 - **A name's HTTPS record.** `https.rs` starts a third probe of its own (`start_https`), named
   `_port._https.name` off port 443, before the name's addresses are asked for; over a Unix socket
   none is asked, its filter taking the socket's path as its address (`cf_dns_start`), and the

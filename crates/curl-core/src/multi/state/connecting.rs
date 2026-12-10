@@ -669,13 +669,13 @@ fn after_step<H: Host>(
             Err(kind) => return (state.fail(kind), Wake::Again),
         }
     }
-    // The resolves the setup goes on beside arm the name's timer as the
-    // pollset is made, each for when it wants to run again within its
-    // time left: a library's, which times out only if run again, and the
-    // network resolver's, until it has answered; and so does a library's
-    // answered, its channel still open until its record goes
-    // (`Curl_resolv_pollset`'s `EXPIRE_ASYNC_NAME`). Nothing disarms it as
-    // its record goes: it fires, or the transfer's timers are cleared.
+    // Each DNS filter of the chain, none connected while the setup runs,
+    // arms the name's timer as the pollset is made, once for each resolve
+    // the transfer keeps a record of, the newest first, that wants to run
+    // again (`cf_dns_adjust_pollset`, `Curl_resolv_pollset`,
+    // `Curl_async_pollset`). The timer is one, armed again each time: the
+    // oldest's wait stands, however soon a newer one's is. Nothing disarms
+    // it as a record goes: it fires, or the transfer's timers are cleared.
     if let Some(c) = state.setup_mut() {
         let now = cx.rest.clock.now();
         let left = match cx.time_left_in(now, Phase::Connecting) {
@@ -684,23 +684,57 @@ fn after_step<H: Host>(
             // `CURL_TIMEOUT_RESOLVE_MS`.
             TimeLeft::Unlimited => Duration::from_secs(300),
         };
-        let record = match c.record_lookup.as_deref() {
-            Some(RecordLookup::Library(r)) => Some(now.after(r.due(left).min(left))),
-            _ => None,
-        };
-        // The name's resolve, above the attempts, and a SOCKS proxy's
-        // target's beside either.
-        let held = [Attempt::First, Attempt::Second]
-            .into_iter()
-            .filter_map(|a| c.attempt(a)?.resolve_due(now, left))
-            .chain(c.name.due(now, left))
-            .min();
-        let answered = cx.easy().asyncs.arms().then(|| now.after(left));
-        if let Some(at) = [record, held, answered].into_iter().flatten().min() {
-            arm(&mut run.deadlines, cx, TimerKind::AsyncName, at.since(now));
+        for _ in 0..c.chain().dns_filters() {
+            for n in 0.. {
+                let Some((holder, answered)) = cx.easy().asyncs.nth_newest_held(n) else {
+                    break;
+                };
+                if let Some(at) = async_due(c, holder, answered, (now, left), cx) {
+                    arm(&mut run.deadlines, cx, TimerKind::AsyncName, at.since(now));
+                }
+            }
         }
     }
     (state, wake)
+}
+
+/// When the resolve whose record is kept for `holder` in setup `c` wants
+/// to run again, if it arms the name's timer, `left` the time it has from
+/// `now` (`Curl_async_pollset`): a library's while it runs, for when it
+/// says within that, and once `answered`, its channel still open until its
+/// record goes, at the end of it; the network resolver's until it has
+/// answered, at the end of it; DoH's never, its probes waking the multi.
+fn async_due<H: Host>(
+    c: &Connecting,
+    holder: Holder,
+    answered: bool,
+    (now, left): (Instant, Duration),
+    cx: &mut StepCx<'_, H>,
+) -> Option<Instant> {
+    let running = match holder {
+        Holder::Record => match c.record_lookup.as_deref() {
+            Some(RecordLookup::Library(r)) => Some(Some(now.after(r.due(left).min(left)))),
+            Some(RecordLookup::Doh(_)) => Some(None),
+            None => None,
+        },
+        // The name's, above the attempts: the setup's once its race
+        // began, its lead's before.
+        Holder::Addresses(ConnRank::First) if c.name.going() => Some(c.name.due(now, left)),
+        Holder::Addresses(ConnRank::First) => c
+            .lead()
+            .and_then(|m| m.resolving_due(&mut DriveCx::new(cx, None)))
+            .map(|due| due.map(|at| at.min(now.after(left)))),
+        // A SOCKS proxy's target's, beside either attempt's connection.
+        Holder::Target => [Attempt::First, Attempt::Second]
+            .into_iter()
+            .find_map(|a| c.attempt(a)?.resolve_due(now, left))
+            .map(Some),
+        Holder::Addresses(ConnRank::Second) | Holder::Blocking => None,
+    };
+    match running {
+        Some(due) => due,
+        None => answered.then(|| now.after(left)),
+    }
 }
 
 /// The transfer's time ran out at `now` with its setup, `state`, under
@@ -1401,13 +1435,11 @@ fn connect_once<H: Host>(
             waiting(run, cx, until);
             (TransferState::Connecting(c), Wake::Idle)
         }
-        // The resolver's answer wakes the multi; a thread it could not
-        // start is tried for again at `retry`, or the connect limit's
-        // own timer ends the wait (`Curl_async_pollset`).
+        // The resolve's own timer is armed as the pollset is made
+        // (`after_step`); over DoH, whose probes wake the multi, none.
         Ok(Connected::Connecting(Progress::Resolving { retry, aaaa })) => {
-            match retry {
-                Some(at) => name_retry(run, cx, at),
-                None => run.deadlines.clear(TimerKind::AsyncName),
+            if retry.is_none() {
+                run.deadlines.clear(TimerKind::AsyncName);
             }
             if let Some(at) = aaaa {
                 let wait = wait_ms(cx.now(), at);

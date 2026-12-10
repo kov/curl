@@ -801,17 +801,17 @@ features: test-util
 file: crates/curl-core/src/multi/state/connecting.rs
 witness: curl-core multi::socket_tests::a_library_s_resolve_is_run_again_when_it_says
 --- old
-            .chain(c.name.due(now, left))
+        Holder::Addresses(ConnRank::First) if c.name.going() => Some(c.name.due(now, left)),
 --- new
-            .chain(c.name.due(now, left).filter(|_| false))
+        Holder::Addresses(ConnRank::First) if c.name.going() => Some(None),
 
 === a library's record lookup is not run again when it says
 file: crates/curl-core/src/multi/state/connecting.rs
 witness: curl-core multi::socket_tests::a_library_s_resolve_is_run_again_when_it_says
 --- old
-            Some(RecordLookup::Library(r)) => Some(now.after(r.due(left).min(left))),
+            Some(RecordLookup::Library(r)) => Some(Some(now.after(r.due(left).min(left)))),
 --- new
-            Some(RecordLookup::Library(_)) => None,
+            Some(RecordLookup::Library(_)) => Some(None),
 
 === a DNS filter connected keeps its resolve's record
 file: crates/curl-core/src/multi/state/names.rs
@@ -1348,3 +1348,20 @@ features: test-util
                     cx.libraries_closed();
 --- new
                     drop(resolve);
+
+=== the DNS filters of the chain arm the name's timer once between them, not each
+file: crates/curl-core/src/multi/state/connecting.rs
+witness: curl-core multi::late_tests::each_dns_filter_arms_the_name_timer_for_each_resolve_kept
+features: test-util
+--- old
+        for _ in 0..c.chain().dns_filters() {
+--- new
+        for _ in 0..c.chain().dns_filters().min(1) {
+
+=== the name's resolve before the race begins arms nothing as the pollset is made
+file: crates/curl-core/src/multi/state/connecting.rs
+witness: curl-core multi::socket_tests::a_stalled_resolve_is_tried_again_by_its_timer
+--- old
+            .and_then(|m| m.resolving_due(&mut DriveCx::new(cx, None)))
+--- new
+            .and_then(|m| m.resolving_due(&mut DriveCx::new(cx, None)).filter(|_| false))

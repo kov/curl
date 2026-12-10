@@ -43,7 +43,8 @@ enum Backend {
     /// while `alive` says so, counts its runs in `runs` and waits on the
     /// socket numbered `fd`, which closes as it goes. The origin's record
     /// is answered at once, none; or, given `record_fd`, never, its
-    /// resolve waiting on a socket of its own, numbered there.
+    /// resolve waiting on a socket of its own, numbered there, and the
+    /// addresses' then wanting to run again within [`ADDRESSES_DUE`].
     Library {
         alive: Arc<AtomicBool>,
         runs: Arc<AtomicU32>,
@@ -64,6 +65,10 @@ impl Gate {
     }
 }
 
+/// How soon the addresses' resolve wants to run again beside a record
+/// that never answers, as c-ares's retry of its query.
+const ADDRESSES_DUE: Duration = Duration::from_millis(30);
+
 /// A resolve of the library [`Library`] stands for: 127.0.0.1 at once,
 /// ::1 too once its gate opens (or, if it `fails`, the resolve failed),
 /// waiting on its socket meanwhile, closed as it goes, as c-ares's
@@ -73,6 +78,8 @@ impl Gate {
 struct LibraryResolve {
     record: bool,
     late: bool,
+    /// The soonest it wants to run again, if sooner than its time left.
+    due: Option<Duration>,
     fails: bool,
     aaaa: Arc<AtomicBool>,
     alive: Arc<AtomicBool>,
@@ -120,7 +127,7 @@ impl crate::conn::io::DnsResolve for LibraryResolve {
         }
     }
     fn due(&self, within: Duration) -> Duration {
-        within
+        self.due.map_or(within, |due| due.min(within))
     }
     fn partial(&self) -> Result<crate::conn::io::Partial, curl_alloc::OutOfMemory> {
         Ok(crate::conn::io::Partial {
@@ -161,7 +168,7 @@ impl crate::conn::io::DnsResolve for LibraryResolve {
 /// once `aaaa` opens, the addresses' each waiting on the next of
 /// `sockets`, and counted in `made`; failing then instead if it `fails`.
 /// Given `record_socket`, the record's resolve waits on it, never
-/// answered.
+/// answered; the addresses' wants to run again within `addresses_due`.
 #[derive(Debug)]
 struct Library {
     fails: bool,
@@ -171,6 +178,7 @@ struct Library {
     made: Arc<AtomicU32>,
     sockets: Lock<Vec<Box<dyn crate::conn::io::Socket>>>,
     record_socket: Lock<Option<Box<dyn crate::conn::io::Socket>>>,
+    addresses_due: Option<Duration>,
 }
 
 impl crate::conn::io::DnsLibrary for Library {
@@ -196,6 +204,7 @@ impl crate::conn::io::DnsLibrary for Library {
         Ok(Box::new(LibraryResolve {
             record,
             late,
+            due: self.addresses_due.filter(|_| !record),
             fails: self.fails,
             aaaa: self.aaaa.clone(),
             alive: self.alive.clone(),
@@ -313,6 +322,7 @@ fn transfer_ending(
                 made: Arc::default(),
                 sockets: Lock::new(vec![socket]),
                 record_socket: Lock::new(record_socket),
+                addresses_due: record_fd.as_ref().map(|_| ADDRESSES_DUE),
             }));
             library = Some(lib as &'static dyn crate::conn::io::DnsLibrary);
         }
@@ -601,6 +611,62 @@ fn through_a_library_a_record_still_going_on_goes_as_the_chain_connects() {
     assert_eq!(closes, 1, "{said:#?}");
 }
 
+/// Each DNS filter of the chain arms the name's timer as the pollset is
+/// made, once for each resolve kept that runs, the newest first, each for
+/// its own wait; the timer is one, so the oldest's stands
+/// (`cf_dns_adjust_pollset`, `Curl_resolv_pollset`, `Curl_async_pollset`).
+/// C's tool over c-ares, with the origin's record and AAAA both late
+/// (pytest's test_21_09 against its DNS server), says four lines in each
+/// pass: the addresses', the record's, then both again, the record's the
+/// one that expires.
+#[test]
+fn each_dns_filter_arms_the_name_timer_for_each_resolve_kept() {
+    let backend = Backend::Library {
+        alive: Arc::default(),
+        runs: Arc::default(),
+        fd: Arc::default(),
+        record_fd: Some(Arc::default()),
+    };
+    let said = transfer(&backend, false, |_, _| {}, |_, _| {});
+    let us = |l: &str, head: &str| -> Option<u128> {
+        l.strip_prefix(head)?.strip_suffix("us")?.parse().ok()
+    };
+    let soon = ADDRESSES_DUE.as_micros();
+    // Each pass in CONNECTING: the lines armed since the last, and what
+    // the pollset then says expires.
+    let mut passes = Vec::new();
+    let mut from = 0;
+    for (i, l) in said.iter().enumerate() {
+        if !l.starts_with("[MULTI] [CONNECTING] pollset[") {
+            continue;
+        }
+        let armed: Vec<u128> = said[from..i]
+            .iter()
+            .filter_map(|l| us(l, "[TIMER] [ASYNC_NAME] set for "))
+            .collect();
+        let expires = said[i..]
+            .iter()
+            .take_while(|l| l.starts_with("[TIMER] ") || *l == &said[i])
+            .find_map(|l| us(l, "[TIMER] [ASYNC_NAME] expires in "));
+        passes.push((i, armed, expires));
+        from = i + 1;
+    }
+    let won = at(&said, 0, "[HAPPY-EYEBALLS] connect attempt #0 successful");
+    let connected = at(&said, won, "[DNS] connected filter chain below");
+    let kept: Vec<_> = passes.iter().filter(|p| p.0 < connected).collect();
+    assert!(kept.iter().any(|p| p.0 < won), "{said:#?}");
+    assert!(kept.iter().any(|p| p.0 > won), "{said:#?}");
+    for (_, armed, expires) in kept {
+        assert_eq!(armed.len(), 4, "{armed:?} {said:#?}");
+        assert_eq!([armed[0], armed[2]], [soon, soon], "{armed:?}");
+        assert!(armed[1] > soon && armed[3] == armed[1], "{armed:?}");
+        assert!(
+            expires.is_some_and(|e| e > soon),
+            "the record's stands: {said:#?}"
+        );
+    }
+}
+
 /// The library's socket `fd` is in the pollset through the handshake, as
 /// C's DNS filter puts it in (`Curl_resolv_pollset`), and said as no
 /// socket filter's: the TLS filter's line names the connection's.
@@ -870,6 +936,7 @@ fn ftp_over_a_library(
         made: made.clone(),
         sockets: Lock::new(sockets),
         record_socket: Lock::new(None),
+        addresses_due: None,
     }));
     let mut m = Multi::with_env(Env {
         clock: Box::new(clock.clone()),
@@ -1214,6 +1281,7 @@ fn lost_to_the_second(config: &[u8], by_events: bool) -> (Vec<String>, u64) {
         made: Arc::default(),
         sockets: Lock::new(vec![socket]),
         record_socket: Lock::new(None),
+        addresses_due: None,
     }));
     let script = crate::http3::fake::Script::new();
     script
@@ -1403,6 +1471,7 @@ fn first_failed_once_dialed(answers: bool) -> (Vec<String>, bool) {
         made: Arc::default(),
         sockets: Lock::new(vec![socket]),
         record_socket: Lock::new(None),
+        addresses_due: None,
     }));
     let script = crate::http3::fake::Script::new();
     let h3: &'static crate::http3::fake::FakeHttp3 =

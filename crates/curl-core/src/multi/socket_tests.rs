@@ -1446,8 +1446,8 @@ fn a_blocking_resolve_lets_go_of_its_record_as_its_wait_ends() {
 /// the library says, whatever stage it holds: resolving, beside a race
 /// begun on AAAA's answer, as the origin's record, or as a SOCKS proxy's
 /// destination beside the connection dialed to the proxy
-/// (`Curl_async_pollset`'s `EXPIRE_ASYNC_NAME`). The multi's timer is that
-/// soon, not later.
+/// (`Curl_async_pollset`'s `EXPIRE_ASYNC_NAME`). The only resolve kept,
+/// its wait is the multi's timer, that soon, not later.
 #[test]
 fn a_library_s_resolve_is_run_again_when_it_says() {
     use crate::conn::io::{DnsAsk, DnsLibrary, DnsRefused, DnsResolve, DnsSay, Partial};

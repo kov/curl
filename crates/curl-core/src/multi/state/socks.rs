@@ -432,9 +432,11 @@ fn retries<H: Host>(
 ) -> bool {
     let leg = lent.route.socks().expect("through a SOCKS proxy");
     let families = Families::of(lent.route.ip(), s.machine.socks_retry());
+    let Some(unretried) = s.machine.socks_unretried() else {
+        return false;
+    };
     if e.code() != Some(ProxyError::ReplyAddressTypeNotSupported)
         || !leg.version.resolves_locally()
-        || families.retried()
         || literal(leg.to.name()).is_some()
         || families.ip() != IpVersion::Any
     {
@@ -443,11 +445,12 @@ fn retries<H: Host>(
     let Some(other) = socks(&mut s.handshake).other_family() else {
         return false;
     };
-    let (family, v6) = match other {
+    let family = other.family();
+    let (af, v6) = match family {
         Family::V4 => (AF_INET, false),
         Family::V6 => (AF_INET6, true),
     };
-    ask(cx, lent, family);
+    ask(cx, lent, af);
     let found = match s.machine.dialed().target() {
         SocksTarget::Found(answer) => answer.addrs().iter().any(|a| a.is_ipv6() == v6),
         SocksTarget::None | SocksTarget::Unlooked => false,
@@ -455,10 +458,13 @@ fn retries<H: Host>(
     if !found {
         return false;
     }
-    socks(&mut s.handshake).retries(&mut |line| say(cx, line));
+    socks(&mut s.handshake).retries(other, &mut |line| say(cx, line));
     s.handshake = None;
-    s.machine
-        .redial_socks(&mut crate::multi::cx::DriveCx::new(cx, None), other);
+    s.machine.redial_socks(
+        &mut crate::multi::cx::DriveCx::new(cx, None),
+        unretried,
+        family,
+    );
     say(cx, SocksLine::Reopening);
     true
 }

@@ -171,6 +171,23 @@ impl Family {
     }
 }
 
+/// The family a SOCKS5 handshake that asked for an address resolved here
+/// may be retried in, and the one it asked for: made only by
+/// [`Handshake::other_family`], from the address it asked for, so a retry
+/// is only of a handshake that asked for one.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct OtherFamily {
+    refused: Family,
+    other: Family,
+}
+
+impl OtherFamily {
+    /// The family to ask for again.
+    pub(crate) fn family(&self) -> Family {
+        self.other
+    }
+}
+
 /// The families a SOCKS5 handshake that resolves here asks its
 /// destination's addresses in (`socks5_resolving`): those of the
 /// connection's IP version, or the family it was retried in
@@ -193,11 +210,6 @@ impl Families {
     /// The families asked for, as an IP version says them.
     pub(crate) fn ip(self) -> IpVersion {
         self.ip
-    }
-
-    /// The handshake was retried in a family already.
-    pub(crate) fn retried(self) -> bool {
-        self.retried
     }
 
     /// IPv6 is asked for first: unless IPv4 is insisted on.
@@ -754,24 +766,20 @@ impl Handshake {
 
     /// The family other than the one SOCKS5's request asked for, an
     /// address resolved here: IPv4 if it asked for IPv6, else IPv6. None
-    /// if it asked for a name.
-    pub(crate) fn other_family(&self) -> Option<Family> {
-        match self.asked? {
-            IpAddr::V6(_) => Some(Family::V4),
-            IpAddr::V4(_) => Some(Family::V6),
-        }
+    /// if it asked for a name, which is never retried.
+    pub(crate) fn other_family(&self) -> Option<OtherFamily> {
+        let (refused, other) = match self.asked? {
+            IpAddr::V6(_) => (Family::V6, Family::V4),
+            IpAddr::V4(_) => (Family::V4, Family::V6),
+        };
+        Some(OtherFamily { refused, other })
     }
 
     /// The proxy refused the address type of the family asked for, and
-    /// the other is to be asked for over a new connection: the handshake
+    /// `other` is to be asked for over a new connection: the handshake
     /// goes back to its start (`SOCKS_ST_INIT`), to be made anew.
-    pub(crate) fn retries(&mut self, say: &mut dyn FnMut(SocksLine<'_>)) {
-        let refused = match self.other_family() {
-            Some(Family::V4) => Family::V6,
-            Some(Family::V6) => Family::V4,
-            None => unreachable!("only an address resolved here is retried"),
-        };
-        say(SocksLine::Unsupported(refused));
+    pub(crate) fn retries(&mut self, other: OtherFamily, say: &mut dyn FnMut(SocksLine<'_>)) {
+        say(SocksLine::Unsupported(other.refused));
         self.go(State::Init, say);
     }
 

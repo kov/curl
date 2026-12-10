@@ -131,21 +131,17 @@ features: test-util debug-hooks
 file: crates/curl-core/src/multi/state/socks.rs
 witness: curl-core proto::http::tests::a_socks5_proxy_refusing_ipv6_is_asked_for_ipv4_over_a_new_connection
 --- old
-    let families = Families::of(lent.route.ip(), s.machine.socks_retry());
-    if e.code()
+    if e.code() != Some(ProxyError::ReplyAddressTypeNotSupported)
 --- new
-    let families = Families::of(lent.route.ip(), s.machine.socks_retry());
-    if true || e.code()
+    if true || e.code() != Some(ProxyError::ReplyAddressTypeNotSupported)
 
 === a SOCKS5 handshake retried in the other family is retried again
-file: crates/curl-core/src/multi/state/socks.rs
+file: crates/curl-core/src/conn/connect.rs
 witness: curl-core proto::http::tests::a_socks5_handshake_is_retried_in_the_other_family_once
 --- old
-    let families = Families::of(lent.route.ip(), s.machine.socks_retry());
-    if e.code()
+        self.socks_retry = socks_retry;
 --- new
-    let families = Families::of(lent.route.ip(), None);
-    if e.code()
+        self.socks_retry = socks_retry.filter(|_| false);
 
 === a SOCKS5 handshake to an IP address asks its DNS filter for the other family on code 8
 file: crates/curl-core/src/multi/state/socks.rs
@@ -239,10 +235,13 @@ witness: curl-core proto::http::tests::a_socks5_proxy_refusing_ipv6_is_asked_for
 file: crates/curl-core/src/multi/state/socks.rs
 witness: curl-core proto::http::tests::a_socks5_proxy_refusing_ipv6_is_asked_for_ipv4_over_a_new_connection
 --- old
-    s.machine
-        .redial_socks(&mut crate::multi::cx::DriveCx::new(cx, None), other);
+    s.machine.redial_socks(
+        &mut crate::multi::cx::DriveCx::new(cx, None),
+        unretried,
+        family,
+    );
 --- new
-    let _ = other;
+    let _ = (unretried, family);
     s.machine.redial(&mut crate::multi::cx::DriveCx::new(cx, None));
 
 === a setup started over for a 407 keeps its SOCKS5 handshake's earlier retry

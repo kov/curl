@@ -431,10 +431,16 @@ fn socks5_picks_of_the_families_asked() {
         pick(&v4, IpVersion::Any, Some(Family::V6), b"127.0.0.1"),
         Resolved::NoAddress
     );
-    let retried = Families::of(IpVersion::Any, Some(Family::V4));
-    assert_eq!((retried.ip(), retried.retried()), (IpVersion::V4, true));
-    let fresh = Families::of(IpVersion::V6, None);
-    assert_eq!((fresh.ip(), fresh.retried()), (IpVersion::V6, false));
+    let retried = Families {
+        ip: IpVersion::V4,
+        retried: true,
+    };
+    assert_eq!(Families::of(IpVersion::Any, Some(Family::V4)), retried);
+    let fresh = Families {
+        ip: IpVersion::V6,
+        retried: false,
+    };
+    assert_eq!(Families::of(IpVersion::V6, None), fresh);
 }
 
 /// A SOCKS5 handshake that asked for an address knows the other family,
@@ -451,9 +457,10 @@ fn a_socks5_handshake_retries_in_the_other_family() {
         h
     };
     let mut h = asked(IpAddr::V6(Ipv6Addr::LOCALHOST));
-    assert_eq!(h.other_family(), Some(Family::V4));
+    let other = h.other_family().unwrap();
+    assert_eq!(other.family(), Family::V4);
     let mut lines = Vec::new();
-    h.retries(&mut |l| lines.push(l.to_string()));
+    h.retries(other, &mut |l| lines.push(l.to_string()));
     assert_eq!(
         lines,
         [
@@ -463,9 +470,10 @@ fn a_socks5_handshake_retries_in_the_other_family() {
     );
     assert_eq!(h.state(), State::Init);
     let mut h = asked(LOOPBACK);
-    assert_eq!(h.other_family(), Some(Family::V6));
+    let other = h.other_family().unwrap();
+    assert_eq!(other.family(), Family::V6);
     let mut lines = Vec::new();
-    h.retries(&mut |l| lines.push(l.to_string()));
+    h.retries(other, &mut |l| lines.push(l.to_string()));
     assert_eq!(
         lines[0],
         "proxy does not support ipv4, trying the other one"

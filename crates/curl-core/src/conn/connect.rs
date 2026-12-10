@@ -97,6 +97,12 @@ enum Stage {
     Dialed(Dialed),
 }
 
+/// A setup's SOCKS5 handshake was not retried yet: made only by
+/// [`ConnectMachine::socks_unretried`], and taken by its redial, so a
+/// handshake is redialed at most once without a check elsewhere to trust.
+#[derive(Debug)]
+pub(crate) struct SocksUnretried(());
+
 /// The most times a setup is started over (cf-setup.c's arbitrary 5).
 const MAX_REDIALS: u8 = 5;
 
@@ -1482,13 +1488,14 @@ impl ConnectMachine {
     /// asked for: the connection to it is made anew, racing the addresses
     /// its name resolved to, and its handshake asks for `family` over it
     /// (`socks_proxy_cf_connect`, which discards the chain below the SOCKS
-    /// filter and puts a happy eyeballs filter there). Once: a handshake
-    /// retried is not again.
-    pub(crate) fn redial_socks(&mut self, cx: &mut dyn ConnCx, family: SocksFamily) {
-        assert!(
-            self.socks_retry.is_none(),
-            "a SOCKS5 handshake is retried once"
-        );
+    /// filter and puts a happy eyeballs filter there). Once: only a
+    /// handshake not retried yet gives the `SocksUnretried` it takes.
+    pub(crate) fn redial_socks(
+        &mut self,
+        cx: &mut dyn ConnCx,
+        _: SocksUnretried,
+        family: SocksFamily,
+    ) {
         // The happy eyeballs filter below the SOCKS one goes first, then
         // its socket's.
         cx.of(Component::HappyEyeballs, format_args!("destroy"));
@@ -1498,6 +1505,12 @@ impl ConnectMachine {
     /// The family a SOCKS5 handshake was retried in, if it was.
     pub(crate) fn socks_retry(&self) -> Option<SocksFamily> {
         self.socks_retry
+    }
+
+    /// Its SOCKS5 handshake was not retried yet, and may be, once: what
+    /// `redial_socks` takes.
+    pub(crate) fn socks_unretried(&self) -> Option<SocksUnretried> {
+        self.socks_retry.is_none().then_some(SocksUnretried(()))
     }
 
     /// The connection to the first hop is closed, and the race to it

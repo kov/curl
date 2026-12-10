@@ -1088,10 +1088,7 @@ impl<W: Wolfssl> Session<W> {
         let asked = self.deferred.map(|d| d.alpn.name().as_bytes());
         // A choice refused (another than the one put off for early data,
         // none where one was, a name with a NUL) fails the handshake.
-        curl_core::tls::alpn_negotiated(io, asked, &chosen)?;
-        if asked.is_none() && !chosen.is_empty() {
-            self.negotiated = Chosen::named(&chosen);
-        }
+        self.negotiated = curl_core::tls::alpn_negotiated(io, asked, &chosen)?;
         Ok(())
     }
 

@@ -773,10 +773,10 @@ impl<G: Rustls> Session<G> {
         let chosen = conn.alpn().unwrap_or_default();
         let asked = self.negotiated.map(|c| c.name().as_bytes());
         // `cr_set_negotiated_alpn` is void: a choice `Curl_alpn_set_negotiated`
-        // refuses is said, and the handshake goes on.
-        let _refused = curl_core::tls::alpn_negotiated(io, asked, chosen).is_err();
-        if self.negotiated.is_none() && !chosen.contains(&0) {
-            self.negotiated = Chosen::named(chosen);
+        // refuses is said, and the handshake goes on with what was agreed
+        // before, if anything; only an accepted one is kept.
+        if let Ok(agreed) = curl_core::tls::alpn_negotiated(io, asked, chosen) {
+            self.negotiated = agreed;
         }
     }
 

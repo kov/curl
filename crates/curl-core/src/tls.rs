@@ -951,12 +951,16 @@ pub fn sni_unlowered(name: &[u8], kind: TlsPeerKind) -> Option<&[u8]> {
 /// said, and refused where it may not be (`Curl_alpn_set_negotiated`):
 /// a session that asked for `asked` alone, as the session it resumed
 /// agreed, needs the peer to choose it again; a name with a zero byte in
-/// it is no name. The library keeps what was chosen.
+/// it is no name. What to speak, once accepted: the protocol agreed, if
+/// it is one this build offers, which the session keeps as negotiated;
+/// none if the peer chose nothing, or a name this build does not speak.
+/// Only an accepted choice gives one, so no session keeps a protocol the
+/// check refused.
 pub fn alpn_negotiated(
     cx: &mut TlsCx<'_>,
     asked: Option<&[u8]>,
     chosen: &[u8],
-) -> Result<(), ErrorKind> {
+) -> Result<Option<Chosen>, ErrorKind> {
     if let Some(asked) = asked {
         let asked = Text(asked);
         if chosen.is_empty() {
@@ -977,21 +981,22 @@ pub fn alpn_negotiated(
             ));
         }
         cx.info(format_args!("ALPN: server confirmed to use '{asked}'"));
-        return Ok(());
+        return Ok(Chosen::named(chosen));
     }
     if chosen.is_empty() {
         cx.info(format_args!(
             "ALPN: server did not agree on a protocol. Uses default."
         ));
-    } else if chosen.contains(&0) {
+        return Ok(None);
+    }
+    if chosen.contains(&0) {
         return Err(cx.fail(
             ErrorKind::SslConnectError,
             format_args!("ALPN: server selected protocol contains NUL. Refusing to continue."),
         ));
-    } else {
-        cx.info(format_args!("ALPN: server accepted {}", Text(chosen)));
     }
-    Ok(())
+    cx.info(format_args!("ALPN: server accepted {}", Text(chosen)));
+    Ok(Chosen::named(chosen))
 }
 
 /// Bytes as C's `%s` shows them in a library's line: text as it is, any

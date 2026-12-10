@@ -392,9 +392,10 @@ witness: curl-wolfssl wolfssl::tests::a_context_is_fresh_for_quic_once_and_befor
 file: crates/curl-wolfssl/src/session.rs
 witness: curl-wolfssl tests::alpn_refused_after_early_data_fails_the_handshake
 --- old
-        curl_core::tls::alpn_negotiated(io, asked, &chosen)?;
+        self.negotiated = curl_core::tls::alpn_negotiated(io, asked, &chosen)?;
 --- new
-        let _ = curl_core::tls::alpn_negotiated(io, asked, &chosen);
+        self.negotiated =
+            curl_core::tls::alpn_negotiated(io, asked, &chosen).unwrap_or(Chosen::named(&chosen));
 
 === wolfSSL's fatal answer leaves the session alive, its later calls reaching the library
 file: crates/curl-wolfssl/src/session.rs

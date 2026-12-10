@@ -589,10 +589,10 @@ fn the_protocol_chosen_is_said_and_refused_as_c_does() {
         (r, notes.0)
     };
     let (r, notes) = run(None, b"h2");
-    assert_eq!(r, Ok(()));
+    assert_eq!(r, Ok(Some(Chosen::H2)));
     assert_eq!(notes, ["info: ALPN: server accepted h2"]);
     let (r, notes) = run(None, b"");
-    assert_eq!(r, Ok(()));
+    assert_eq!(r, Ok(None));
     assert_eq!(
         notes,
         ["info: ALPN: server did not agree on a protocol. Uses default."]
@@ -606,8 +606,12 @@ fn the_protocol_chosen_is_said_and_refused_as_c_does() {
         ]
     );
     let (r, notes) = run(Some(b"h2"), b"h2");
-    assert_eq!(r, Ok(()));
+    assert_eq!(r, Ok(Some(Chosen::H2)));
     assert_eq!(notes, ["info: ALPN: server confirmed to use 'h2'"]);
+    // A name this build does not speak is accepted, and none to speak.
+    let (r, notes) = run(None, b"spdy/3");
+    assert_eq!(r, Ok(None));
+    assert_eq!(notes, ["info: ALPN: server accepted spdy/3"]);
     let (r, notes) = run(Some(b"h2"), b"http/1.1");
     assert_eq!(r, Err(ErrorKind::SslConnectError));
     assert_eq!(

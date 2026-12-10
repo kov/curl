@@ -235,6 +235,7 @@ impl OpenSsl {
             flags: Flags::default(),
             waits: TlsWait::Nothing,
             blocked_write: None,
+            agreed: None,
             shut: false,
             keylog: self.keylog.clone(),
             offered: None,
@@ -398,6 +399,9 @@ struct Session {
     /// A write the library could not finish, which it must be given
     /// again (`blocked_ssl_write_len`, its length; here its bytes too).
     blocked_write: Option<BlockedWrite>,
+    /// What ALPN agreed, once the handshake's choice was accepted
+    /// (`connssl->negotiated.alpn`), if a protocol this build speaks.
+    agreed: Option<Chosen>,
     /// The goodbye is over, or failed (the filter's `shutdown`).
     shut: bool,
     /// Where the secrets are logged, if anywhere.
@@ -1262,11 +1266,13 @@ impl Session {
         }
     }
 
-    /// What the peer chose of the ALPN offer (`Curl_alpn_set_negotiated`):
-    /// for a handshake put off, it must agree to it again.
-    fn negotiated(&self, io: &mut TlsCx<'_>) -> Result<(), ErrorKind> {
+    /// What the peer chose of the ALPN offer (`Curl_alpn_set_negotiated`),
+    /// kept once accepted: for a handshake put off, it must agree to it
+    /// again.
+    fn negotiated(&mut self, io: &mut TlsCx<'_>) -> Result<(), ErrorKind> {
         let asked = self.deferred.map(|d| d.alpn.name().as_bytes());
-        curl_core::tls::alpn_negotiated(io, asked, self.selected())
+        self.agreed = curl_core::tls::alpn_negotiated(io, asked, self.selected())?;
+        Ok(())
     }
 }
 
@@ -1912,7 +1918,7 @@ impl TlsSession for Session {
         self.objs.ssl.as_ref()?;
         match self.deferred {
             Some(d) if !self.step.done() => Some(d.alpn),
-            _ => Chosen::named(self.selected()),
+            _ => self.agreed,
         }
     }
 

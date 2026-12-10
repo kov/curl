@@ -128,8 +128,9 @@ pub(crate) struct Session {
     renegotiating: bool,
     /// A renegotiation under way: when it started and what it waits for.
     reneg: Option<(Instant, Need)>,
-    /// What ALPN agreed (`negotiated.alpn`).
-    negotiated: Option<Vec<u8>>,
+    /// What ALPN agreed (`negotiated.alpn`), if a protocol this build
+    /// speaks.
+    negotiated: Option<Chosen>,
     goodbye: Option<CloseNotify>,
     goodbye_made: bool,
     goodbye_sent: bool,
@@ -837,8 +838,8 @@ impl Session {
                 Some((id, len)) => {
                     let proto = &id[..len];
                     if self.renegotiating
-                        && let Some(was) = &self.negotiated
-                        && !strncmp_same(was, proto)
+                        && let Some(was) = self.negotiated
+                        && !strncmp_same(was.name().as_bytes(), proto)
                     {
                         return Err(io.fail(
                             ErrorKind::SslConnectError,
@@ -866,15 +867,11 @@ impl Session {
         Ok(())
     }
 
-    /// `Curl_alpn_set_negotiated`: what the peer chose, said, and kept
-    /// unless the session asked for one alone.
+    /// `Curl_alpn_set_negotiated`: what the peer chose, said, and kept;
+    /// a renegotiation's must be what was agreed before.
     fn set_negotiated(&mut self, io: &mut TlsCx<'_>, proto: &[u8]) -> Result<(), ErrorKind> {
-        curl_core::tls::alpn_negotiated(io, self.negotiated.as_deref(), proto)?;
-        if self.negotiated.is_none() && !proto.is_empty() {
-            let mut copy = Vec::new();
-            copy.try_extend_from_slice(proto).map_err(oom)?;
-            self.negotiated = Some(copy);
-        }
+        let asked = self.negotiated.map(|c| c.name().as_bytes());
+        self.negotiated = curl_core::tls::alpn_negotiated(io, asked, proto)?;
         Ok(())
     }
 
@@ -1307,7 +1304,7 @@ impl TlsSession for Session {
     }
 
     fn chosen(&self) -> Option<Chosen> {
-        self.negotiated.as_deref().and_then(Chosen::named)
+        self.negotiated
     }
 
     /// The context's handle, as C hands it out for either info

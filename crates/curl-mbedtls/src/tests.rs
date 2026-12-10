@@ -548,6 +548,29 @@ fn alpn_s_choice_is_taken() {
     assert!(has(&kept.notes.0, "info: ALPN: server accepted h2"));
 }
 
+/// A choice refused, a name with a NUL in it, fails the handshake and is
+/// not kept as the connection's protocol.
+#[test]
+fn alpn_s_refused_choice_fails_and_is_not_kept() {
+    let lib = Fake::new(World {
+        alpn: Some(b"h2\0"),
+        ..World::default()
+    });
+    let id = plain();
+    let mut s = session(lib, &id, Alpn::H2Http11);
+    let mut kept = Kept::new();
+    let wire = Wire::default();
+    let r = with_io(&mut s, &id, &mut kept, &wire, |s, io| {
+        s.handshake(io).map(|shaken| shaken.as_handshake())
+    });
+    assert_eq!(r, Err(ErrorKind::SslConnectError));
+    assert_eq!(s.chosen(), None);
+    assert!(has(
+        &kept.notes.0,
+        "fail: SslConnectError: ALPN: server selected protocol contains NUL. Refusing to continue."
+    ));
+}
+
 /// A TLS 1.2 session is kept after the handshake, and resumed by the next
 /// connection; TLS 1.3's are kept as their tickets come.
 #[test]

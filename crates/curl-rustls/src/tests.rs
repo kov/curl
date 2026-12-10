@@ -115,6 +115,32 @@ fn lines<'a>(notes: &'a [String], prefix: &str) -> Vec<&'a str> {
         .collect()
 }
 
+/// A choice `Curl_alpn_set_negotiated` refuses, a name with a NUL in it,
+/// is said and the handshake goes on, as C's `cr_set_negotiated_alpn`
+/// returns nothing; it is not kept as the connection's protocol.
+#[test]
+fn alpn_s_refused_choice_is_said_and_not_kept() {
+    let world = World {
+        alpn: Some(b"h2\0"),
+        ..World::one_round()
+    };
+    let lib = Fake::new(world);
+    let id = plain();
+    let mut s = session(lib, &id, Alpn::H2Http11);
+    let mut kept = Kept::new();
+    let wire = Wire::with(b"server-hello");
+    let r = with_io(&mut s, &id, &mut kept, &wire, |s, io| {
+        s.handshake(io).map(|shaken| shaken.as_handshake())
+    });
+    let notes = &kept.notes.0;
+    assert_eq!(r, Ok(Handshake::Done), "{notes:#?}");
+    assert!(has(
+        notes,
+        "fail: SslConnectError: ALPN: server selected protocol contains NUL. Refusing to continue."
+    ));
+    assert_eq!(s.chosen(), None);
+}
+
 /// A handshake builds the configuration and makes the connection in
 /// `cr_init_backend`'s order, then writes and reads until the library is
 /// done, says what was agreed, and lets it write its Finished.

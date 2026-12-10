@@ -436,15 +436,18 @@ pub trait TlsSession: Send {
     fn handshake(&mut self, io: &mut TlsIo<'_>) -> Result<Shaken, ErrorKind>;
 
     /// Read into `buf`, which is not empty, at most its length of what
-    /// the peer sent.
+    /// the peer sent. A read that fails leaves the session unusable: it
+    /// is not read from, written to nor said goodbye to again.
     fn recv(&mut self, io: &mut TlsIo<'_>, buf: &mut [u8]) -> io::Result<Recv>;
 
     /// Send from `bytes`, which is not empty: how many of them went,
     /// never more than their length (a larger count is refused as a
     /// failure). A library that took bytes on a send that would block
     /// counts them on the next, which the caller makes with the same
-    /// bytes first; given fewer, it refuses (`BadFunctionArgument`), never
-    /// counting them as sent from a buffer that does not hold them.
+    /// bytes first; given fewer, it refuses (`BadFunctionArgument`, said
+    /// through `io`), never counting them as sent from a buffer that does
+    /// not hold them, and the caller may send again. A send that fails
+    /// otherwise leaves the session unusable, as a read does.
     fn send(&mut self, io: &mut TlsIo<'_>, bytes: &[u8]) -> io::Result<Sent>;
 
     /// Move the goodbye on: the peer's close_notify read for, and ours
@@ -1083,6 +1086,9 @@ pub struct TlsCx<'a> {
     /// What the connection keeps of its sessions apart from the cache,
     /// for a session over a stream.
     own: Option<&'a mut OwnSessions>,
+    /// The session refused the call, as a caller's error
+    /// (`BadFunctionArgument`): it asked nothing of its library.
+    refused: bool,
 }
 
 /// What a connection's TLS keeps of its sessions apart from the cache
@@ -1163,7 +1169,14 @@ impl TlsCx<'_> {
     /// The transfer fails with `kind`, for the reason `why` (`failf`):
     /// kept if it is the first, and traced; `kind` back.
     pub fn fail(&mut self, kind: ErrorKind, why: fmt::Arguments<'_>) -> ErrorKind {
+        self.refused |= kind == ErrorKind::BadFunctionArgument;
         self.cx.fails(kind, why)
+    }
+
+    /// The session refused this call as the caller's error, failing it
+    /// with `BadFunctionArgument`.
+    pub(crate) fn refused(&self) -> bool {
+        self.refused
     }
 
     /// The bytes of a TLS record that went `way`, for the transfer's
@@ -1829,6 +1842,7 @@ impl<'a> TlsCx<'a> {
             component,
             peer,
             own: None,
+            refused: false,
         }
     }
 }

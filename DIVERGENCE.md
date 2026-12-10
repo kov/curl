@@ -558,6 +558,21 @@ so: weaknesses kept because C has them.
 
 ## Calls C makes of a TLS library after its fatal error
 
+- **No TLS session is said goodbye after a read or write of its records failed.** Once the
+  handshake is done, a read or write that fails, unless the session refused it as the caller's
+  error (`BadFunctionArgument`, a send retried with fewer or other bytes than the one that would
+  block), leaves the connection's TLS layer broken: its library is not read from, written to,
+  asked what it holds or said goodbye to again, whichever backend it is, and its connection is
+  not reused. C's `ssl_cf_shutdown` (`lib/vtls/vtls.c`) says goodbye to any session whose
+  handshake completed, and each backend's `shut_down` then calls into a library that has given
+  up on the session (mbedTLS's `mbedtls_ssl_close_notify` and up to ten reads, OpenSSL's probing
+  `SSL_read`), though mbedTLS and OpenSSL forbid further I/O after a fatal error, as wolfSSL does
+  (curl/curl#24307). Here such a goodbye is over unsaid, with no `cf_shutdown` trace. It is
+  reached by an idle HTTP/2 connection whose look at what the peer sent fails on a bad record
+  (`http2_connisalive`), which the pool then closes gracefully. Read from the code. Pinned by
+  `a_session_whose_read_or_write_failed_is_asked_nothing_more` and
+  `a_send_refused_as_the_caller_s_error_leaves_the_session_open`
+  (`crates/curl-core/src/conn/tls.rs`).
 - **wolfSSL is asked nothing after a fatal answer.** A call that moves records
   (`wolfSSL_read`, `wolfSSL_write`, `wolfSSL_shutdown`, `wolfSSL_write_early_data`) that wolfSSL
   answers with anything but nothing, a wait or the peer's close_notify leaves the session dead, as

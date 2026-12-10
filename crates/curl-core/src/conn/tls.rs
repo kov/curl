@@ -62,6 +62,12 @@ enum PeerState {
     },
     /// It failed with `kind`: so does each send and receive after.
     Failed(ErrorKind),
+    /// It was open, and a read or write of its records failed: its
+    /// library may not be asked to read, write or say goodbye again
+    /// (mbedTLS, OpenSSL and wolfSSL forbid it after a fatal error), so
+    /// each send and receive after fails, and it is left unsaid. The
+    /// failure was the transfer's when it came: none is kept to name.
+    Broken,
 }
 
 impl PeerState {
@@ -150,7 +156,9 @@ impl TlsLayer {
         let bytes = match peer_state {
             PeerState::Going { early } => early,
             PeerState::Open { .. } => return Ok(true),
-            PeerState::Failed(_) | PeerState::Shaking => return Err(io::ErrorKind::Other.into()),
+            PeerState::Failed(_) | PeerState::Broken | PeerState::Shaking => {
+                return Err(io::ErrorKind::Other.into());
+            }
             PeerState::Awaiting { .. } => unreachable!("given its early data first"),
         };
         let mut io = TlsIo::new(below, cx, early, *filter, peer, own);
@@ -197,6 +205,16 @@ impl TlsLayer {
     }
 }
 
+impl TlsLayer {
+    /// An open session whose read or write just failed, unless it refused
+    /// the call as the caller's error, is broken.
+    fn broken_by(&mut self, failed: bool) {
+        if failed && let PeerState::Open { .. } = self.peer_state {
+            self.peer_state = PeerState::Broken;
+        }
+    }
+}
+
 impl fmt::Debug for TlsLayer {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("TlsLayer")
@@ -214,7 +232,10 @@ impl Part<Below<'_>> for TlsLayer {
     fn connect(&mut self, cx: &mut dyn LayerCx, below: Below<'_>) -> Result<Handshake, ErrorKind> {
         match self.peer_state {
             PeerState::Shaking => {}
-            PeerState::Awaiting { .. } | PeerState::Going { .. } | PeerState::Open { .. } => {
+            PeerState::Awaiting { .. }
+            | PeerState::Going { .. }
+            | PeerState::Open { .. }
+            | PeerState::Broken => {
                 return Ok(Handshake::Done);
             }
             PeerState::Failed(kind) => return Err(kind),
@@ -275,6 +296,10 @@ impl Part<Below<'_>> for TlsLayer {
         if !self.peer_state.connected() {
             return below.data_pending();
         }
+        // A broken session's library is not asked what it holds.
+        if let PeerState::Broken = self.peer_state {
+            return !self.early.is_empty() || below.data_pending();
+        }
         !self.early.is_empty() || self.session.pending() || below.data_pending()
     }
 
@@ -285,7 +310,8 @@ impl Part<Below<'_>> for TlsLayer {
     fn shutdown(&mut self, cx: &mut dyn LayerCx, below: Below<'_>) -> Result<Handshake, ErrorKind> {
         // Only a session whose handshake is done says goodbye; one still
         // shaking, put off or failed is left as it is, unsaid
-        // (`ssl_cf_shutdown`).
+        // (`ssl_cf_shutdown`), and so is one whose read or write failed
+        // after, which C's says goodbye to.
         if !matches!(self.peer_state, PeerState::Open { .. }) {
             return Ok(Handshake::Done);
         }
@@ -317,7 +343,10 @@ impl Part<Below<'_>> for TlsLayer {
                 PeerState::Awaiting { .. } | PeerState::Going { .. } => {
                     Some(LayerAnswer::TlsDeferred)
                 }
-                PeerState::Shaking | PeerState::Open { .. } | PeerState::Failed(_) => None,
+                PeerState::Shaking
+                | PeerState::Open { .. }
+                | PeerState::Failed(_)
+                | PeerState::Broken => None,
             },
             LayerQuery::TlsDeferred | LayerQuery::Tunnel | LayerQuery::Maintained => None,
             LayerQuery::Failure => match self.peer_state {
@@ -325,7 +354,8 @@ impl Part<Below<'_>> for TlsLayer {
                 _ => None,
             },
             LayerQuery::Spent => {
-                matches!(self.peer_state, PeerState::Failed(_)).then_some(LayerAnswer::Spent)
+                matches!(self.peer_state, PeerState::Failed(_) | PeerState::Broken)
+                    .then_some(LayerAnswer::Spent)
             }
         }
     }
@@ -346,7 +376,10 @@ impl Layer for TlsLayer {
             return Ok(Recv::WouldBlock);
         }
         let (session, mut io) = self.parts(cx, below);
-        session.recv(&mut io, buf)
+        let r = session.recv(&mut io, buf);
+        let failed = r.is_err() && !io.refused();
+        self.broken_by(failed);
+        r
     }
 
     /// A handshake put off goes on with the first bytes sent as early
@@ -399,7 +432,10 @@ impl Layer for TlsLayer {
         }
         let (session, mut io) = self.parts(cx, below);
         let given = &bytes[skipped..];
-        match (session.send(&mut io, given), skip) {
+        let sent = session.send(&mut io, given);
+        let failed = sent.is_err() && !io.refused();
+        self.broken_by(failed);
+        match (sent, skip) {
             // A count past what it was given is the library's, or its
             // binding's, broken word: a caller advancing by it would read
             // past its buffer. Refused, never clamped.
@@ -439,6 +475,10 @@ impl Layer for TlsLayer {
     ) -> Option<Result<Handshake, ErrorKind>> {
         if self.filter != Component::Ssl {
             return None;
+        }
+        // A broken session's goodbye is over unsaid, as `shutdown`'s.
+        if let PeerState::Broken = self.peer_state {
+            return Some(Ok(Handshake::Done));
         }
         let (session, mut io) = self.parts(cx, below);
         Some(session.shutdown(&mut io, goodbye))
@@ -735,6 +775,168 @@ mod tests {
         };
         assert_eq!(put_off(Component::Ssl), Some(LayerAnswer::TlsDeferred));
         assert_eq!(put_off(Component::SslProxy), None);
+    }
+
+    /// How a read or write of an open session ends.
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    enum Ends {
+        Fine,
+        /// It fails, as a fatal error of the library's does.
+        Fails,
+        /// It is refused as the caller's error, once.
+        Refused,
+    }
+
+    /// A session open from its handshake whose reads and writes end as
+    /// `recv` and `send` say, noting each call into it in `reached`.
+    struct Answering {
+        recv: Ends,
+        send: Ends,
+        reached: std::sync::Arc<curl_alloc::Lock<Vec<&'static str>>>,
+    }
+
+    impl Answering {
+        fn reach(&self, what: &'static str) {
+            self.reached.lock().unwrap().push(what);
+        }
+    }
+
+    impl TlsSession for Answering {
+        fn handshake(&mut self, io: &mut TlsIo<'_>) -> Result<Shaken, ErrorKind> {
+            Ok(Shaken::Done(Checked::testing(io)))
+        }
+        fn recv(&mut self, io: &mut TlsIo<'_>, _: &mut [u8]) -> io::Result<Recv> {
+            self.reach("recv");
+            match self.recv {
+                Ends::Fine => Ok(Recv::WouldBlock),
+                Ends::Fails => {
+                    io.fail(ErrorKind::RecvError, format_args!("bad record mac"));
+                    Err(io::ErrorKind::Other.into())
+                }
+                Ends::Refused => unreachable!("a read is not refused"),
+            }
+        }
+        fn send(&mut self, io: &mut TlsIo<'_>, bytes: &[u8]) -> io::Result<Sent> {
+            self.reach("send");
+            match std::mem::replace(&mut self.send, Ends::Fine) {
+                Ends::Fine => Ok(Sent::Bytes(NonZeroUsize::new(bytes.len()).unwrap())),
+                Ends::Fails => {
+                    self.send = Ends::Fails;
+                    io.fail(ErrorKind::SendError, format_args!("bad record mac"));
+                    Err(io::ErrorKind::Other.into())
+                }
+                Ends::Refused => {
+                    let why = format_args!("re-send data shorter than previously");
+                    io.fail(ErrorKind::BadFunctionArgument, why);
+                    Err(io::ErrorKind::Other.into())
+                }
+            }
+        }
+        fn shutdown(
+            &mut self,
+            _: &mut TlsIo<'_>,
+            _: crate::tls::Goodbye,
+        ) -> Result<Handshake, ErrorKind> {
+            self.reach("shutdown");
+            Ok(Handshake::Done)
+        }
+        fn waits(&self) -> TlsWait {
+            TlsWait::Nothing
+        }
+        fn pending(&self) -> bool {
+            self.reach("pending");
+            false
+        }
+        fn channel_binding(
+            &self,
+            _: &mut dyn crate::tls::BindingNotes,
+        ) -> Result<Option<Vec<u8>>, ErrorKind> {
+            Ok(None)
+        }
+    }
+
+    /// Run `f` on a layer connected over a session whose reads and writes
+    /// end as `recv` and `send` say: the calls that reached the session.
+    fn answering(
+        recv: Ends,
+        send: Ends,
+        f: impl FnOnce(&mut dyn Layer, Below<'_>, &mut Noting),
+    ) -> Vec<&'static str> {
+        let clock = ManualClock::new().unwrap();
+        let at = std::net::SocketAddr::from(([127, 0, 0, 1], 1));
+        let mut net = FakeNet::new(clock)
+            .with_peer(at, Peer::Accepts)
+            .with_conversation(at, Conversation::new(b"", false));
+        let socket = crate::conn::io::dial(&mut net, at);
+        let reached = std::sync::Arc::new(curl_alloc::Lock::new(Vec::new()));
+        let session = Answering {
+            recv,
+            send,
+            reached: std::sync::Arc::clone(&reached),
+        };
+        let mut layers = [TlsLayer::boxed(
+            try_box(session).unwrap(),
+            Vec::new(),
+            SessionPeer::testing(),
+            OwnSessions::default(),
+            Component::Ssl,
+        )
+        .unwrap()];
+        let (top, rest) = layers.split_last_mut().unwrap();
+        let mut cx = Noting(None);
+        let shaken = top.connect(&mut cx, Below::new(rest, &*socket));
+        assert_eq!(shaken, Ok(Handshake::Done));
+        f(&mut **top, Below::new(rest, &*socket), &mut cx);
+        std::mem::take(&mut *reached.lock().unwrap())
+    }
+
+    /// Read, write, ask what is pending, say goodbye and clear the TLS of
+    /// the layer once each: none of it may reach a broken session.
+    fn use_after(layer: &mut dyn Layer, mut below: Below<'_>, cx: &mut Noting) {
+        let mut out = [0u8; 4];
+        assert!(layer.recv(cx, below.reborrow(), &mut out).is_err());
+        assert!(layer.send(cx, below.reborrow(), b"ab").is_err());
+        assert!(!layer.data_pending(below.reborrow()));
+        assert_eq!(layer.shutdown(cx, below.reborrow()), Ok(Handshake::Done));
+        let cleared = layer.clear_tls(cx, below, crate::tls::Goodbye::Mutual);
+        assert_eq!(cleared, Some(Ok(Handshake::Done)));
+        // Its connection serves no request again, and the failure was
+        // the transfer's as it came: none is kept to name.
+        assert_eq!(layer.query(LayerQuery::Spent), Some(LayerAnswer::Spent));
+        assert_eq!(layer.query(LayerQuery::Failure), None);
+    }
+
+    /// An open session whose read or write failed is asked nothing more:
+    /// no read, write or question of what it holds, and no goodbye, which
+    /// mbedTLS, OpenSSL and wolfSSL forbid after a fatal error and C's
+    /// `ssl_cf_shutdown` still says (curl/curl#24307).
+    #[test]
+    fn a_session_whose_read_or_write_failed_is_asked_nothing_more() {
+        let reached = answering(Ends::Fails, Ends::Fine, |layer, mut below, cx| {
+            let mut out = [0u8; 4];
+            assert!(layer.recv(cx, below.reborrow(), &mut out).is_err());
+            use_after(layer, below, cx);
+        });
+        assert_eq!(reached, ["recv"]);
+        let reached = answering(Ends::Fine, Ends::Fails, |layer, mut below, cx| {
+            assert!(layer.send(cx, below.reborrow(), b"ab").is_err());
+            use_after(layer, below, cx);
+        });
+        assert_eq!(reached, ["send"]);
+    }
+
+    /// A send the session refuses as the caller's error leaves it open:
+    /// the caller may send again, and it is said goodbye to.
+    #[test]
+    fn a_send_refused_as_the_caller_s_error_leaves_the_session_open() {
+        let reached = answering(Ends::Fine, Ends::Refused, |layer, mut below, cx| {
+            assert!(layer.send(cx, below.reborrow(), b"a").is_err());
+            let sent = layer.send(cx, below.reborrow(), b"ab").unwrap();
+            assert_eq!(sent, Sent::Bytes(NonZeroUsize::new(2).unwrap()));
+            assert_eq!(layer.query(LayerQuery::Spent), None);
+            assert_eq!(layer.shutdown(cx, below), Ok(Handshake::Done));
+        });
+        assert_eq!(reached, ["send", "send", "shutdown"]);
     }
 
     /// A session put off is said no goodbye, nor is one whose handshake

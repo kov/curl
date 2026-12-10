@@ -69,10 +69,10 @@ witness: curl-core proto::http::tests::tls::a_handshake_waits_to_write_while_it_
 file: crates/curl-core/src/conn/tls.rs
 witness: curl-core proto::http::tests::tls::a_read_asks_the_session_for_the_transfer_s_length
 --- old
-        session.recv(&mut io, buf)
+        let r = session.recv(&mut io, buf);
 --- new
         let n = buf.len().min(4096);
-        session.recv(&mut io, &mut buf[..n])
+        let r = session.recv(&mut io, &mut buf[..n]);
 
 === a TLS layer's shutdown says no goodbye
 file: crates/curl-core/src/conn/tls.rs
@@ -713,10 +713,12 @@ witness: curl-core conn::tls::tests::only_a_session_checked_for_its_own_peer_is_
 file: crates/curl-core/src/conn/tls.rs
 witness: curl-core conn::tls::tests::only_a_session_checked_for_its_own_peer_is_read_or_written
 --- old
-            PeerState::Failed(_) | PeerState::Shaking => return Err(io::ErrorKind::Other.into()),
+            PeerState::Failed(_) | PeerState::Broken | PeerState::Shaking => {
+                return Err(io::ErrorKind::Other.into());
+            }
 --- new
             PeerState::Shaking => return Ok(true),
-            PeerState::Failed(_) => return Err(io::ErrorKind::Other.into()),
+            PeerState::Failed(_) | PeerState::Broken => return Err(io::ErrorKind::Other.into()),
 
 === a QUIC connection takes a check made for another session
 file: crates/curl-core/src/conn/quic.rs
@@ -844,3 +846,58 @@ features: test-util debug-hooks
             let _ = cx;
             None
         }
+
+=== a TLS session whose read failed is read from and said goodbye to again
+file: crates/curl-core/src/conn/tls.rs
+witness: curl-core conn::tls::tests::a_session_whose_read_or_write_failed_is_asked_nothing_more
+--- old
+        let failed = r.is_err() && !io.refused();
+--- new
+        let failed = false && !io.refused();
+
+=== a TLS session whose write failed is written to and said goodbye to again
+file: crates/curl-core/src/conn/tls.rs
+witness: curl-core conn::tls::tests::a_session_whose_read_or_write_failed_is_asked_nothing_more
+--- old
+        let failed = sent.is_err() && !io.refused();
+--- new
+        let failed = false && !io.refused();
+
+=== a TLS send refused as the caller's error breaks the session
+file: crates/curl-core/src/conn/tls.rs
+witness: curl-core conn::tls::tests::a_send_refused_as_the_caller_s_error_leaves_the_session_open
+--- old
+        let failed = sent.is_err() && !io.refused();
+--- new
+        let failed = sent.is_err();
+
+=== a broken TLS session is asked what it holds
+file: crates/curl-core/src/conn/tls.rs
+witness: curl-core conn::tls::tests::a_session_whose_read_or_write_failed_is_asked_nothing_more
+--- old
+        if let PeerState::Broken = self.peer_state {
+            return !self.early.is_empty() || below.data_pending();
+        }
+--- new
+
+=== a broken TLS session is said goodbye to as its TLS is cleared
+file: crates/curl-core/src/conn/tls.rs
+witness: curl-core conn::tls::tests::a_session_whose_read_or_write_failed_is_asked_nothing_more
+--- old
+        if let PeerState::Broken = self.peer_state {
+            return Some(Ok(Handshake::Done));
+        }
+--- new
+
+=== a broken TLS session is read from and written to again
+file: crates/curl-core/src/conn/tls.rs
+witness: curl-core conn::tls::tests::a_session_whose_read_or_write_failed_is_asked_nothing_more
+--- old
+            PeerState::Failed(_) | PeerState::Broken | PeerState::Shaking => {
+                return Err(io::ErrorKind::Other.into());
+            }
+--- new
+            PeerState::Broken => return Ok(true),
+            PeerState::Failed(_) | PeerState::Shaking => {
+                return Err(io::ErrorKind::Other.into());
+            }

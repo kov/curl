@@ -417,6 +417,42 @@ fn reads_netscape_lines_as_c() {
     );
 }
 
+/// A file's or the application's line whose path, out of its quotes, is
+/// not empty and does not start with a slash is dropped, silently as C
+/// drops a line; an empty one is `/`, as in C. C keeps the cookie with
+/// path `/`, sent to every path (DIVERGENCE.md): measured with `-b` and
+/// `-c`, `foo` and `"foo"` written as `/` and sent to `/other/x`.
+#[test]
+fn a_line_s_path_without_a_slash_drops_it() {
+    let file = b"example.com\tFALSE\tfoo\tFALSE\t0\tbare\tv\n\
+        example.com\tFALSE\t\"foo\"\tFALSE\t0\tquoted\tv\n\
+        example.com\tFALSE\t\"foo\tFALSE\t0\topen\tv\n\
+        example.com\tFALSE\t\"\"\tFALSE\t0\tempty\tv\n\
+        example.com\tFALSE\t\"\tFALSE\t0\tquote\tv\n\
+        example.com\tFALSE\t\"/p\"\tFALSE\t0\tslash\tv\n";
+    let mut jar = Jar::default();
+    jar.load(file, false, false, None, NOW, &mut 0, |_| {})
+        .unwrap();
+    let mut got = lines(&jar);
+    got.sort();
+    let want = [
+        "example.com\tFALSE\t/\tFALSE\t0\tempty\tv",
+        "example.com\tFALSE\t/\tFALSE\t0\tquote\tv",
+        "example.com\tFALSE\t/p\tFALSE\t0\tslash\tv",
+    ];
+    assert_eq!(got, want);
+    let mut went = sent(&jar, b"example.com", b"/other/x", false);
+    went.sort();
+    assert_eq!(went, ["empty=v", "quote=v"]);
+    let mut jar = Jar::default();
+    for line in file.split(|&b| b == b'\n').filter(|l| !l.is_empty()) {
+        jar.add_line(line, None, NOW, &mut 0).unwrap();
+    }
+    let mut got = lines(&jar);
+    got.sort();
+    assert_eq!(got, want);
+}
+
 #[test]
 fn passes_over_session_cookies_in_a_new_session() {
     let mut jar = Jar::default();

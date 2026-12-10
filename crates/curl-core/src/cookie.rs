@@ -842,6 +842,12 @@ impl Jar {
                 // The file may leave the path out: a field that reads as
                 // the next is taken for it.
                 if !(is_prefix_of(field, b"TRUE") || is_prefix_of(field, b"FALSE")) {
+                    // One that is not empty and does not start with a
+                    // slash drops the line, where C sends the cookie to
+                    // every path as `/` (DIVERGENCE.md).
+                    if !matches!(unquoted_path(field).first(), None | Some(b'/')) {
+                        return Ok(Parsed::Dropped(None));
+                    }
                     path = sanitized_path(field);
                     fields += 1;
                     continue;
@@ -1288,10 +1294,7 @@ fn number(s: &[u8]) -> Number {
 /// some sites put it in, `/` for one that does not start with a slash,
 /// and without a trailing slash.
 fn sanitized_path(path: &[u8]) -> &[u8] {
-    let mut path = path;
-    if let Some(rest) = path.strip_prefix(b"\"") {
-        path = rest.strip_suffix(b"\"").unwrap_or(rest);
-    }
+    let mut path = unquoted_path(path);
     if path.first() != Some(&b'/') {
         return b"/";
     }
@@ -1299,6 +1302,15 @@ fn sanitized_path(path: &[u8]) -> &[u8] {
         path = path.strip_suffix(b"/").unwrap_or(path);
     }
     path
+}
+
+/// A cookie path out of the quotes some sites put it in: the first byte
+/// if it is one, then the last if it is one too.
+fn unquoted_path(path: &[u8]) -> &[u8] {
+    match path.strip_prefix(b"\"") {
+        Some(rest) => rest.strip_suffix(b"\"").unwrap_or(rest),
+        None => path,
+    }
 }
 
 /// Whether a cookie for domain `a` and one for `b` are for the same hosts

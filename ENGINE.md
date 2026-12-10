@@ -5098,7 +5098,8 @@ then `Cookies::send` if the gate trusts the origin and the application sends no 
 its own, under C's 8190-byte cap. A `Set-Cookie:` line is stored before it is traced, 50 a
 request at most; its expiry, from `Expires` or `Max-Age` (an ignored one's too, which C
 leaves uncapped; DIVERGENCE.md), no later than 400 days on (`Expiry::said`), where a file's
-is taken as written. `Easy::save_cookies` writes the jar to `save_to` (`Curl_flush_cookies`):
+is taken as written. A file's line whose path does not start with `/` is dropped (C
+sends it to every path; DIVERGENCE.md). `Easy::save_cookies` writes the jar to `save_to` (`Curl_flush_cookies`):
 the shim at `curl_easy_cleanup` and FLUSH, the tool as each transfer's handle is done with.
 Files are written whole and renamed into place (`save::replace`, C's `Curl_fopen`), the target
 kept as it was until then; a failed write or close fails the save, the jar's and the HSTS and

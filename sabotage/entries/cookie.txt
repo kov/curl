@@ -556,3 +556,11 @@ witness: curl-core cookie::tests::expiry_is_capped_without_overflowing
 --- new
         let _ = now;
         Expiry(expires)
+
+=== a cookie file's path without a slash is kept as `/`
+file: crates/curl-core/src/cookie.rs
+witness: curl-core cookie::tests::a_line_s_path_without_a_slash_drops_it
+--- old
+                    if !matches!(unquoted_path(field).first(), None | Some(b'/')) {
+--- new
+                    if unquoted_path(field).first().is_some_and(|_| false) {

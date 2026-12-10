@@ -1348,6 +1348,18 @@ so: weaknesses kept because C has them.
   Pinned by `reads_max_age_and_expires_as_c` and `expiry_is_capped_without_overflowing`
   (`crates/curl-core/src/cookie/tests.rs`).
 
+- **A cookie file's line whose path does not start with `/` is dropped.** A line in the
+  Netscape format, from a cookie file or `CURLOPT_COOKIELIST`, whose path field, out of the
+  quotes C strips, is not empty and does not start with a slash is dropped, silently, as C
+  drops a line it cannot read. C's `sanitize_cookie_path` makes such a path `/`, so the
+  cookie goes to every path on its host. An empty path is `/` on both, and a `Set-Cookie:`
+  line's `Path` without a slash still gives way to the default path on both. Measured
+  against the C build: lines with `foo` and `"foo"` as their path are written by `-c` with
+  `/` and sent with a request for `/other/x`; the rewrite's tool neither writes nor sends
+  them, and keeps a line with `""` as `/` as C does. No runtests case or real user in the corpus
+  writes such a line. Pinned by `a_line_s_path_without_a_slash_drops_it`
+  (`crates/curl-core/src/cookie/tests.rs`).
+
 ## Residuals shared with C
 
 Weaknesses the rewrite has because C has them, kept to do what C does. Closing one would be a

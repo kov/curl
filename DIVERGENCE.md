@@ -1216,8 +1216,10 @@ so: weaknesses kept because C has them.
   configuration from the record has none, as when the origin has no record. C asks for the
   record through both. Measured 2026-11-20 against C's debug build with c-ares for `socks5h`:
   `-x socks5h://... https://o.example/` sends one type-65 query for `o.example` to
-  `--dns-servers` and no address query, where this build sends none; through an HTTP tunnel, read
-  from the code (C's DNS filter for the record is added whatever the proxy). The record's filter is still in the chain, as C's is, and knows
+  `--dns-servers` and no address query, where this build sends none. Measured 2026-12-10 against
+  the same build through an HTTP proxy's CONNECT tunnel to `https://localhost` (a pytest server):
+  C's trace says `ares: query records for _PORT._https.localhost`, where this build's DNS filter
+  for the record starts and asks nothing. The record's filter is still in the chain, as C's is, and knows
   at once there is none, so the HTTPS connect filter chooses its second attempt before the first
   starts, as over C's threaded resolver. Pinned by
   `a_record_is_looked_up_here_only_where_the_name_is_resolved_here`

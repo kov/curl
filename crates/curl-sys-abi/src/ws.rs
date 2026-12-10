@@ -274,9 +274,20 @@ pub unsafe extern "C" fn curl_ws_send(
             why: bad("[WS] buffer is NULL when buflen is not"),
         }
     } else if raw && buffer.is_null() {
-        AskedFrame::None(bad("[WS] buffer is NULL in raw mode"))
+        AskedFrame::None {
+            offset: None,
+            why: bad("[WS] buffer is NULL in raw mode"),
+        }
     } else if raw && sent.is_null() {
-        AskedFrame::None(bad("[WS] sent is NULL in raw mode"))
+        AskedFrame::None {
+            offset: None,
+            why: bad("[WS] sent is NULL in raw mode"),
+        }
+    } else if raw && (fragsize != 0 || flags != 0) {
+        AskedFrame::None {
+            offset: None,
+            why: bad("[WS] fragsize and flags must be zero in raw mode"),
+        }
     } else if raw {
         let none = SendFlags {
             kind: None,
@@ -284,10 +295,13 @@ pub unsafe extern "C" fn curl_ws_send(
         };
         AskedFrame::Frame(FrameLen::These, none)
     } else if let Some((kind, why)) = &no {
-        AskedFrame::None(Refusal {
-            kind: *kind,
-            why: why.as_str(),
-        })
+        AskedFrame::None {
+            offset: length,
+            why: Refusal {
+                kind: *kind,
+                why: why.as_str(),
+            },
+        }
     } else {
         let typed = send_flags(flags).expect("no_frame read them");
         let len = match length.map(u64::try_from) {
@@ -355,10 +369,13 @@ pub unsafe extern "C" fn curl_ws_start_frame(
     };
     let no = no_frame(Some(frame_len), flags);
     let frame = match &no {
-        Some((kind, why)) => AskedFrame::None(Refusal {
-            kind: *kind,
-            why: why.as_str(),
-        }),
+        Some((kind, why)) => AskedFrame::None {
+            offset: None,
+            why: Refusal {
+                kind: *kind,
+                why: why.as_str(),
+            },
+        },
         None => AskedFrame::Frame(
             FrameLen::Total(frame_len as u64),
             send_flags(flags).expect("no_frame read them"),

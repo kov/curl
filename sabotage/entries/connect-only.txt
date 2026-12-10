@@ -379,10 +379,10 @@ file: crates/curl-core/src/proto/ws.rs
 witness: curl-core proto::ws::tests::a_refused_frame_start_encodes_the_pong_waiting
 features: test-util
 --- old
-            AskedFrame::None(no) | AskedFrame::NoBytes { why: no, .. } => {
+            AskedFrame::None { why: no, .. } | AskedFrame::NoBytes { why: no, .. } => {
                 self.pending_first(wire, blocking)?;
 --- new
-            AskedFrame::None(no) | AskedFrame::NoBytes { why: no, .. } => {
+            AskedFrame::None { why: no, .. } | AskedFrame::NoBytes { why: no, .. } => {
 
 === a raw read over a session never traces its records
 file: crates/curl-core/src/multi/raw.rs

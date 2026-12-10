@@ -117,9 +117,10 @@ pub enum Call<'a> {
 /// would start, not before, a send that is more of a frame not reading them.
 #[derive(Clone, Copy, Debug)]
 pub struct Asked<'a> {
-    /// The length, as the trace names it.
+    /// The length, as the trace names it, and nothing else: what is sent
+    /// is decided by `frame` alone.
     pub length: i64,
-    /// The flags, as the trace names them.
+    /// The flags, as the trace names them, and nothing else.
     pub flags: u32,
     pub frame: AskedFrame<'a>,
 }
@@ -127,11 +128,16 @@ pub struct Asked<'a> {
 /// What an [`Asked`] comes to.
 #[derive(Clone, Copy, Debug)]
 pub enum AskedFrame<'a> {
-    /// A frame, or as the bytes are if frames are raw.
+    /// A frame, or as the bytes are if frames are raw, which only a frame
+    /// of [`FrameLen::These`] with no kind and no more to follow is.
     Frame(FrameLen, SendFlags),
     /// No frame: refused once what waits to go has gone, if a frame would
-    /// start or frames are raw.
-    None(Refusal<'a>),
+    /// start or frames are raw. A send said to be `offset` long in all is
+    /// refused first for bytes past that, as a frame of that length is.
+    None {
+        offset: Option<i64>,
+        why: Refusal<'a>,
+    },
     /// No bytes, though the caller said `claimed` of them: refused before
     /// the connection is looked for.
     NoBytes { claimed: usize, why: Refusal<'a> },

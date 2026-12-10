@@ -323,7 +323,7 @@ impl WsConn {
             AskedFrame::Frame(FrameLen::Total(total), flags) => {
                 self.write_head(wire, flags, total, blocking)
             }
-            AskedFrame::None(no) | AskedFrame::NoBytes { why: no, .. } => {
+            AskedFrame::None { why: no, .. } | AskedFrame::NoBytes { why: no, .. } => {
                 self.pending_first(wire, blocking)?;
                 Err(Stop::Failed(wire.fail(no.kind, format_args!("{}", no.why))))
             }
@@ -492,12 +492,19 @@ impl WsConn {
             }
         } else {
             // More payload than the frame is said to have is refused
-            // before anything is sent, as more of a frame is.
-            if asked.flags & OFFSET != 0 && buffer.len() as i128 > i128::from(asked.length) {
+            // before anything is sent, as more of a frame is, and before
+            // the flags or the length are refused.
+            let total = match asked.frame {
+                AskedFrame::Frame(FrameLen::Total(total), _) => Some(i128::from(total)),
+                AskedFrame::None { offset, .. } => offset.map(i128::from),
+                AskedFrame::Frame(FrameLen::These, _) | AskedFrame::NoBytes { .. } => None,
+            };
+            if let Some(total) = total
+                && buffer.len() as i128 > total
+            {
                 let why = format_args!(
-                    "[WS] unaligned frame size (sending {} instead of {})",
-                    buffer.len(),
-                    asked.length
+                    "[WS] unaligned frame size (sending {} instead of {total})",
+                    buffer.len()
                 );
                 return Err(Stop::Failed(wire.fail(ErrorKind::BadFunctionArgument, why)));
             }
@@ -821,7 +828,7 @@ pub(crate) fn send_enters(
 ) {
     let n = match asked.frame {
         AskedFrame::NoBytes { claimed, .. } => claimed,
-        AskedFrame::Frame(..) | AskedFrame::None(_) => n,
+        AskedFrame::Frame(..) | AskedFrame::None { .. } => n,
     };
     let (length, bits, raw_n) = (asked.length, asked.flags, u8::from(raw));
     say(format_args!(
@@ -859,12 +866,19 @@ pub(crate) fn api_send(
             Err(Stop::Again) => return Ok(Sent::WouldBlock),
             Err(Stop::Failed(kind)) => return Err(kind),
         }
-        if let AskedFrame::None(no) = asked.frame {
-            return Err(wire.fail(no.kind, format_args!("{}", no.why)));
-        }
-        if fragsize != 0 || bits != 0 {
-            let why = format_args!("[WS] fragsize and flags must be zero in raw mode");
-            return Err(wire.fail(ErrorKind::BadFunctionArgument, why));
+        let as_they_are = SendFlags {
+            kind: None,
+            more: false,
+        };
+        match asked.frame {
+            AskedFrame::None { why: no, .. } | AskedFrame::NoBytes { why: no, .. } => {
+                return Err(wire.fail(no.kind, format_args!("{}", no.why)));
+            }
+            AskedFrame::Frame(FrameLen::These, flags) if flags == as_they_are => {}
+            AskedFrame::Frame(..) => {
+                let why = format_args!("[WS] fragsize and flags must be zero in raw mode");
+                return Err(wire.fail(ErrorKind::BadFunctionArgument, why));
+            }
         }
         return sent_of(ws.send_raw(wire, bytes, in_callback));
     }

@@ -1579,6 +1579,82 @@ fn a_raw_send_with_a_size_is_refused() {
     assert_eq!(rec.sent, b"");
 }
 
+/// A send's size, and whether it is raw, are read from the frame it
+/// comes to, not from the length and flags its trace names, which a host
+/// gives beside it: a frame of 5 is refused 10 bytes whatever the trace
+/// says, and a raw send of bytes as they are goes whatever it says.
+#[test]
+fn a_send_is_measured_by_its_frame_not_its_trace() {
+    let mut rec = Rec::default();
+    let mut ws = WsConn::new(&mut rec).unwrap();
+    let asked = Asked {
+        length: 0,
+        flags: 0,
+        frame: AskedFrame::Frame(FrameLen::Total(5), text()),
+    };
+    let sent = super::api_send(&mut ws, &mut rec, false, &[b'x'; 10], &asked, false);
+    assert_eq!(sent, Err(ErrorKind::BadFunctionArgument));
+    assert_eq!(
+        rec.failed,
+        ["[WS] unaligned frame size (sending 10 instead of 5)"]
+    );
+    assert_eq!(rec.sent, b"", "nothing sent");
+    assert_eq!(ws.enc.remain, 0, "no frame started");
+    let as_they_are = SendFlags {
+        kind: None,
+        more: false,
+    };
+    let asked = Asked {
+        length: 5,
+        flags: 0x21,
+        frame: AskedFrame::Frame(FrameLen::These, as_they_are),
+    };
+    let sent = super::api_send(&mut ws, &mut rec, true, b"raw", &asked, false);
+    assert_eq!(sent, Ok(Sent::Bytes(3)));
+    assert_eq!(rec.sent, b"raw");
+}
+
+/// A send of no frame, its flags unknown or its size below zero, is
+/// refused first for bytes past the size said with `CURLWS_OFFSET`, as C
+/// checks the size before it reads the rest (`ws_enc_send`); within its
+/// size, it is refused for what it is.
+#[test]
+fn a_send_of_no_frame_is_refused_first_for_bytes_past_its_size() {
+    let unknown = crate::ws::Refusal {
+        kind: ErrorKind::BadFunctionArgument,
+        why: "[WS] unknown flags: 3",
+    };
+    for (offset, n, why) in [
+        (
+            Some(2),
+            3,
+            "[WS] unaligned frame size (sending 3 instead of 2)",
+        ),
+        (
+            Some(-1),
+            0,
+            "[WS] unaligned frame size (sending 0 instead of -1)",
+        ),
+        (Some(2), 2, "[WS] unknown flags: 3"),
+        (None, 3, "[WS] unknown flags: 3"),
+    ] {
+        let mut rec = Rec::default();
+        let mut ws = WsConn::new(&mut rec).unwrap();
+        let asked = Asked {
+            length: offset.unwrap_or(0),
+            flags: if offset.is_some() { 0x23 } else { 3 },
+            frame: AskedFrame::None {
+                offset,
+                why: unknown,
+            },
+        };
+        let sent = super::api_send(&mut ws, &mut rec, false, &b"xyz"[..n], &asked, false);
+        assert_eq!(sent, Err(ErrorKind::BadFunctionArgument), "{offset:?} {n}");
+        assert_eq!(rec.failed, [why], "{offset:?} {n}");
+        assert_eq!(rec.sent, b"", "{offset:?} {n}");
+    }
+}
+
 /// A frame's start refused still leaves the pong waiting encoded, as its
 /// head would have (`ws_enc_write_head`), and says why after it.
 #[test]
@@ -1589,10 +1665,13 @@ fn a_refused_frame_start_encodes_the_pong_waiting() {
     let asked = Asked {
         length: 1,
         flags: 3,
-        frame: AskedFrame::None(crate::ws::Refusal {
-            kind: ErrorKind::BadFunctionArgument,
-            why: "[WS] unknown flags: 3",
-        }),
+        frame: AskedFrame::None {
+            offset: None,
+            why: crate::ws::Refusal {
+                kind: ErrorKind::BadFunctionArgument,
+                why: "[WS] unknown flags: 3",
+            },
+        },
     };
     let started = super::api_start_frame(&mut ws, &mut rec, &asked, false);
     assert_eq!(started, Err(ErrorKind::BadFunctionArgument));

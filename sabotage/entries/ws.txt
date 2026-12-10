@@ -71,12 +71,20 @@ witness: curl-core deliver::held::tests::an_empty_body_is_held_apart_from_body
                 .is_some_and(|e| e.kind == kind || e.kind == OutKind::Body);
 
 === a raw send's size without CURLWS_OFFSET is ignored
-file: crates/curl-core/src/proto/ws.rs
+file: crates/curl-sys-abi/src/ws.rs
 witness: curl-sys-abi handle_tests::a_ws_send_of_no_frame_says_c_s_lines
 --- old
-        if fragsize != 0 || bits != 0 {
+    } else if raw && (fragsize != 0 || flags != 0) {
 --- new
-        if bits != 0 {
+    } else if raw && flags != 0 {
+
+=== a typed raw send of a frame's size or kind is sent as it is
+file: crates/curl-core/src/proto/ws.rs
+witness: curl-core proto::ws::tests::a_raw_send_with_a_size_is_refused
+--- old
+            AskedFrame::Frame(FrameLen::These, flags) if flags == as_they_are => {}
+--- new
+            AskedFrame::Frame(..) if true => {}
 
 === a connection only made is closed by the server's end
 file: crates/curl-core/src/proto/http.rs
@@ -336,9 +344,30 @@ witness: curl-core proto::ws::tests::a_send_blocked_in_a_pong_after_it_counts_it
 file: crates/curl-core/src/proto/ws.rs
 witness: curl-core proto::ws::tests::a_new_frame_longer_than_its_size_is_refused_whole
 --- old
-            if asked.flags & OFFSET != 0 && buffer.len() as i128 > i128::from(asked.length) {
+            if let Some(total) = total
+                && buffer.len() as i128 > total
 --- new
-            if false {
+            if let Some(total) = total
+                && false
+                && buffer.len() as i128 > total
+
+=== a send refused for its flags or a size below zero is not first refused for bytes past its size
+file: crates/curl-core/src/proto/ws.rs
+witness: curl-core proto::ws::tests::a_send_of_no_frame_is_refused_first_for_bytes_past_its_size
+--- old
+                AskedFrame::None { offset, .. } => offset.map(i128::from),
+--- new
+                AskedFrame::None { .. } => None,
+
+=== a send's size is read from its trace, not from its frame
+file: crates/curl-core/src/proto/ws.rs
+witness: curl-core proto::ws::tests::a_send_is_measured_by_its_frame_not_its_trace
+--- old
+                AskedFrame::Frame(FrameLen::Total(total), _) => Some(i128::from(total)),
+--- new
+                AskedFrame::Frame(FrameLen::Total(_), _) => {
+                    (asked.flags & OFFSET != 0).then_some(i128::from(asked.length))
+                }
 
 === a receive with nothing for now leaves the pong it read unsent
 file: crates/curl-core/src/proto/ws.rs

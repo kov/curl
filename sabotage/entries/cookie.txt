@@ -539,3 +539,20 @@ witness: curl-core cookie::tests::a_cookie_without_a_domain_goes_to_every_addres
     let Some(domain) = domain.filter(|d| !d.is_empty() && !is_ip_address(d)) else {
 --- new
     let Some(domain) = domain.filter(|d| !d.is_empty()) else {
+
+=== an ignored Max-Age sets an expiry past 400 days
+file: crates/curl-core/src/cookie.rs
+witness: curl-core cookie::tests::reads_max_age_and_expires_as_c
+--- old
+                    MaxAge::Ignored(left) => co.expires = Expiry::said(left, now),
+--- new
+                    MaxAge::Ignored(left) => co.expires = Expiry::written(left),
+
+=== a server's expiry is stored uncapped
+file: crates/curl-core/src/cookie.rs
+witness: curl-core cookie::tests::expiry_is_capped_without_overflowing
+--- old
+        Expiry(capped(expires, now))
+--- new
+        let _ = now;
+        Expiry(expires)

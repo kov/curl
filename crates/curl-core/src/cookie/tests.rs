@@ -312,8 +312,11 @@ fn caps_expiry_at_400_days() {
 /// them: the last date that can be read wins unless a `Max-Age` counted;
 /// a `Max-Age` with bytes after its number, or too large to read, does
 /// not count, but leaves the expiry time where C's reading of it left it:
-/// the number read (here long past, so the cookie is not kept), or the
-/// largest time, past the 400-day cap. Measured on the C build.
+/// the number read (`60x` long past, so the cookie is not kept), or the
+/// largest time, then capped at 400 days as any other. C leaves those
+/// two uncapped, storing `99999999999x` and an overflowing number as
+/// 99999999999 and 9223372036854775807 (DIVERGENCE.md). Measured on the
+/// C build.
 #[test]
 fn reads_max_age_and_expires_as_c() {
     let mut jar = running();
@@ -330,6 +333,7 @@ fn reads_max_age_and_expires_as_c() {
         ("junk", format!("{}; max-age=60x", date("2037"))),
         ("none", format!("{}; max-age=x", date("2037"))),
         ("huge", "max-age=99999999999999999999".to_owned()),
+        ("far", "max-age=99999999999x".to_owned()),
         ("after", format!("max-age=x; {}", date("2037"))),
     ] {
         let line = format!("{name}=v; {attrs}");
@@ -339,7 +343,8 @@ fn reads_max_age_and_expires_as_c() {
     got.sort();
     let mut want: Vec<_> = [
         ("after", soon),
-        ("huge", i64::MAX),
+        ("far", soon),
+        ("huge", soon),
         ("last", soon),
         ("none", 0),
         ("quoted", NOW + 60),
@@ -1280,8 +1285,10 @@ fn expiry_is_capped_without_overflowing() {
     let far = "max-age=9223372036854775807";
     for (value, now, want) in [
         // Too large to read: ignored, but the expiry left at the largest
-        // time, and not capped, as C leaves it.
-        ("max-age=99999999999999999999", NOW, MAX),
+        // time, then capped (C leaves it uncapped; DIVERGENCE.md).
+        ("max-age=99999999999999999999", NOW, rounded(NOW)),
+        // Where 400 days do not fit, the largest time.
+        ("max-age=99999999999999999999", MAX - MAX_AGE - 30, MAX),
         // Exactly 400 days is not rounded.
         ("max-age=34560000", NOW, NOW + MAX_AGE),
         // Past the largest time from now: capped.
@@ -1305,7 +1312,7 @@ fn expiry_is_capped_without_overflowing() {
             now,
         );
         let co = jar.listed().next().unwrap();
-        assert_eq!(co.expires, want, "{value} at {now}");
+        assert_eq!(co.expires.secs(), want, "{value} at {now}");
     }
 }
 

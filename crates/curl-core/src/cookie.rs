@@ -12,6 +12,7 @@ use std::cmp::Ordering;
 use curl_alloc::{OutOfMemory, TryArc, TryVec as _};
 
 use crate::url::is_ip_address;
+use expiry::Expiry;
 
 /// Why the cookie files could not be read into the jar.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -143,9 +144,8 @@ pub(crate) struct Cookie {
     /// It has a domain, the end of its text: kept apart from the text so
     /// that a cookie stays small.
     has_domain: bool,
-    /// When it expires, in seconds since 1970; zero for a cookie that
-    /// lasts the session.
-    expires: i64,
+    /// When it expires.
+    expires: Expiry,
     /// When it was stored, counted per jar; unique, and kept by a cookie
     /// that replaces it.
     created: u32,
@@ -270,7 +270,7 @@ impl Cookie {
             truth(self.tailmatch),
             self.path(),
             truth(self.secure),
-            signed(self.expires, &mut digits),
+            signed(self.expires.secs(), &mut digits),
             self.name(),
             self.value(),
         ]
@@ -437,7 +437,7 @@ impl Said<'_> {
                 b", path ",
                 cookie.path(),
                 b", expire ",
-                signed(cookie.expires, &mut a),
+                signed(cookie.expires.secs(), &mut a),
             ]),
         }
     }
@@ -629,7 +629,7 @@ impl Jar {
         if co.prefix == Prefix::Host && !(co.secure && co.path() == b"/" && !co.tailmatch) {
             return Ok(None);
         }
-        if !self.running && self.new_session && co.expires == 0 {
+        if !self.running && self.new_session && co.expires.at().is_none() {
             return Ok(None);
         }
         // A server's cookie, or one the application gives, is live; one
@@ -657,8 +657,8 @@ impl Jar {
             }
             Replace::Nothing => false,
         };
-        if co.expires != 0 {
-            self.next_expiry = self.next_expiry.min(co.expires);
+        if let Some(at) = co.expires.at() {
+            self.next_expiry = self.next_expiry.min(at);
         }
         self.buckets[bucket].try_push(co)?;
         if !replaced {
@@ -722,11 +722,11 @@ impl Jar {
         self.next_expiry = i64::MAX;
         for bucket in &mut self.buckets {
             let before = bucket.len();
-            bucket.retain(|co| co.expires == 0 || co.expires >= now);
+            bucket.retain(|co| co.expires.at().is_none_or(|at| at >= now));
             self.count -= before - bucket.len();
             for co in bucket.iter() {
-                if co.expires != 0 {
-                    self.next_expiry = self.next_expiry.min(co.expires);
+                if let Some(at) = co.expires.at() {
+                    self.next_expiry = self.next_expiry.min(at);
                 }
             }
         }
@@ -806,7 +806,7 @@ impl Jar {
     pub(crate) fn clear_session(&mut self) {
         for bucket in &mut self.buckets {
             let before = bucket.len();
-            bucket.retain(|co| co.expires != 0);
+            bucket.retain(|co| co.expires.at().is_some());
             self.count -= before - bucket.len();
         }
     }
@@ -869,7 +869,7 @@ impl Jar {
                     }
                 }
                 4 => match number(field) {
-                    Number::Ok(n) => co.expires = n,
+                    Number::Ok(n) => co.expires = Expiry::written(n),
                     Number::None | Number::Overflow => return Ok(Parsed::Dropped(None)),
                 },
                 5 => {
@@ -924,7 +924,7 @@ impl Cookie {
         Cookie {
             text: Text::default(),
             has_domain: false,
-            expires: 0,
+            expires: Expiry::SESSION,
             created: 0,
             tailmatch: false,
             secure: false,
@@ -1028,10 +1028,12 @@ fn header_cookie<'a>(
             } else if name.eq_ignore_ascii_case(b"max-age") && !val.is_empty() {
                 match max_age(val, now) {
                     MaxAge::Used(expires) => {
-                        co.expires = capped(expires, now);
+                        co.expires = Expiry::said(expires, now);
                         used_max_age = true;
                     }
-                    MaxAge::Ignored(left) => co.expires = left,
+                    // Capped as a value used is, where C leaves it as read
+                    // (DIVERGENCE.md).
+                    MaxAge::Ignored(left) => co.expires = Expiry::said(left, now),
                 }
             } else if name.eq_ignore_ascii_case(b"expires")
                 && !val.is_empty()
@@ -1041,11 +1043,10 @@ fn header_cookie<'a>(
                 // Max-Age wins; otherwise the last date that can be read.
                 // One that cannot is ignored.
                 match crate::date::parse(val) {
-                    Ok(0) => co.expires = 1,
-                    Ok(date) => co.expires = date,
+                    Ok(0) => co.expires = Expiry::said(1, now),
+                    Ok(date) => co.expires = Expiry::said(date, now),
                     Err(_) => {}
                 }
-                co.expires = capped(co.expires, now);
             }
         }
         match rest.first() {
@@ -1165,6 +1166,53 @@ fn on_public_suffix(
     (!acceptable).then_some(problem)
 }
 
+/// A cookie's expiry, in a module of its own so that one said in a
+/// `Set-Cookie:` line is made only through the cap.
+mod expiry {
+    /// When a cookie expires: in seconds since 1970, or never, lasting the
+    /// session.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub(super) struct Expiry(i64);
+
+    impl Expiry {
+        pub(super) const SESSION: Expiry = Expiry(0);
+
+        /// What a server or the application said in a `Set-Cookie:` line,
+        /// `expires` (0 for the session), no later than 400 days after `now`.
+        pub(super) fn said(expires: i64, now: i64) -> Expiry {
+            Expiry(capped(expires, now))
+        }
+
+        /// What a cookie file's line says, as it says it: C caps no such
+        /// time.
+        pub(super) fn written(expires: i64) -> Expiry {
+            Expiry(expires)
+        }
+
+        /// When it expires, or `None` for the session.
+        pub(super) fn at(self) -> Option<i64> {
+            (self.0 != 0).then_some(self.0)
+        }
+
+        /// As a file writes it: 0 for the session.
+        pub(super) fn secs(self) -> i64 {
+            self.0
+        }
+    }
+
+    /// No cookie lasts beyond 400 days, rounded to a minute for tests'
+    /// sake (`cap_expires`).
+    fn capped(expires: i64, now: i64) -> i64 {
+        if expires != 0 && i64::MAX - super::MAX_AGE - 30 > now {
+            let cap = now + super::MAX_AGE;
+            if expires > cap {
+                return (cap + 30) / 60 * 60;
+            }
+        }
+        expires
+    }
+}
+
 /// What a `Max-Age` attribute does (`parse_maxage`).
 enum MaxAge {
     /// It counts, and sets the cookie's expiry time: a later `Expires` is
@@ -1172,7 +1220,8 @@ enum MaxAge {
     Used(i64),
     /// It is ignored, but leaves the expiry time as C's reading of it
     /// does: 0 for no number, the number before trailing bytes, the
-    /// largest value for one too large.
+    /// largest value for one too large; the 400-day cap then applies
+    /// to it as to any other.
     Ignored(i64),
 }
 
@@ -1209,18 +1258,6 @@ fn max_age(val: &[u8], now: i64) -> MaxAge {
         // Past the latest time, the latest.
         n.saturating_add(now)
     })
-}
-
-/// No cookie lasts beyond 400 days, rounded to a minute for tests'
-/// sake (`cap_expires`).
-fn capped(expires: i64, now: i64) -> i64 {
-    if expires != 0 && i64::MAX - MAX_AGE - 30 > now {
-        let cap = now + MAX_AGE;
-        if expires > cap {
-            return (cap + 30) / 60 * 60;
-        }
-    }
-    expires
 }
 
 enum Number {

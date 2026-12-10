@@ -1334,6 +1334,20 @@ so: weaknesses kept because C has them.
   is sent or traced differently. Pinned by
   `a_session_is_freed_after_its_connection_and_leads_to_none` (`crates/curl-ngtcp2/src/lib.rs`).
 
+## Cookies C keeps past what they were set for
+
+- **An ignored `Max-Age` is capped at 400 days.** A `Max-Age` with bytes after its number, or
+  one too large to read, does not count, but C leaves the expiry where its reading of the
+  number left it, and `parse_maxage` returns before `cap_expires`: `Max-Age=99999999999x`
+  expires in the year 5138 and `Max-Age=99999999999999999999999` at the largest time there is, past the 400-day limit
+  every other expiry a server sets is held to, and the jar writes them so. Here the value is
+  kept as C reads it and then capped as a valid one is, so a cookie it leaves a session cookie
+  stays one. Measured against the C build (`-c` after a response setting both): C writes
+  `99999999999` and `9223372036854775807`; the rewrite's tool writes the cap for both, 400
+  days on, rounded to the minute. A cookie file's expiry is taken as written by both. No runtests case sets either.
+  Pinned by `reads_max_age_and_expires_as_c` and `expiry_is_capped_without_overflowing`
+  (`crates/curl-core/src/cookie/tests.rs`).
+
 ## Residuals shared with C
 
 Weaknesses the rewrite has because C has them, kept to do what C does. Closing one would be a

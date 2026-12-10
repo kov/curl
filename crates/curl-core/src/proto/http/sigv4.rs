@@ -267,20 +267,13 @@ fn signed(request: &Request<'_>, notes: &mut Vec<Vec<u8>>) -> Result<Vec<u8>, Si
     ])?)?;
     // The password made into the first key, and each key derived from it,
     // are zeroed as they are dropped.
-    let mut secret = Secret(Vec::new());
-    secret
-        .0
-        .try_reserve_exact(params.provider0.len() + 1 + request.password.len())
-        .map_err(|_| OutOfMemory)?;
-    for part in [params.provider0, b"4", request.password] {
-        secret.0.try_extend_from_slice(part)?;
-    }
-    secret.0[..params.provider0.len()].make_ascii_uppercase();
-    let key = hmac_sha256(&secret.0, &[date]);
-    let key = hmac_sha256(&key.0, &[params.region]);
-    let key = hmac_sha256(&key.0, &[params.service]);
-    let key = hmac_sha256(&key.0, &[&request_type]);
-    let signature = hex(&hmac_sha256(&key.0, &[&to_sign]).0)?;
+    let mut secret = Secret::joined(&[params.provider0, b"4", request.password])?;
+    secret.bytes_mut()[..params.provider0.len()].make_ascii_uppercase();
+    let key = hmac_sha256(secret.bytes(), &[date]);
+    let key = hmac_sha256(key.bytes(), &[params.region]);
+    let key = hmac_sha256(key.bytes(), &[params.service]);
+    let key = hmac_sha256(key.bytes(), &[&request_type]);
+    let signature = hex(hmac_sha256(key.bytes(), &[&to_sign]).array())?;
     notes.try_push(joined(&[b"aws_sigv4: Signature - ", &signature])?)?;
     let user = crate::url::escape(request.user)?;
     let mut lines = joined(&[

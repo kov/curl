@@ -12,13 +12,16 @@ use crate::netrc::Found;
 use crate::options::{ForOrigin, Login, NetrcMode};
 use crate::url::{GetOptions, Part, Url, decode_but_control, decode_but_zero};
 
+/// A password, zeroed as it is let go of (`crate::hash::Secret`).
+type Password = crate::hash::Secret<Vec<u8>>;
+
 /// Credentials kept to tell when a later request's are others
 /// (`Curl_creds_same`): those a Digest challenge was answered with, or
 /// those a connection authenticated with Negotiate is bound to.
 #[derive(Debug)]
 pub(crate) struct Answered {
     user: Vec<u8>,
-    password: Vec<u8>,
+    password: Password,
     bearer: Vec<u8>,
     service: Vec<u8>,
     authzid: Vec<u8>,
@@ -30,7 +33,7 @@ pub(crate) struct Answered {
 #[derive(Debug)]
 pub(crate) struct Credentials {
     user: Vec<u8>,
-    password: Vec<u8>,
+    password: Password,
     proof: Proof,
     /// What only the application gives, there only where the request's
     /// gate trusts its origin.
@@ -162,7 +165,7 @@ impl Credentials {
     pub(crate) fn try_clone(&self) -> Result<Credentials, OutOfMemory> {
         Ok(Credentials {
             user: copy(&self.user)?,
-            password: copy(&self.password)?,
+            password: self.password.try_clone()?,
             proof: self.proof,
             app: self.app.as_ref().map(AppSecrets::try_clone).transpose()?,
         })
@@ -189,17 +192,17 @@ impl Credentials {
                 v.as_ref().map(|v| copy(v.get(trusted))).transpose()
             };
             user = given(&login.user)?;
-            password = given(&login.password)?;
+            password = given(&login.password)?.map(Password::new);
             app = AppSecrets::of(login, trusted)?;
             // `Curl_creds_create`'s check of what the application gave.
-            let given = [user.as_deref(), password.as_deref()];
+            let given = [user.as_deref(), password.as_ref().map(Password::bytes)];
             if !given.iter().flatten().all(|g| takes.allows(g)) {
                 return Err(CredentialsError::Control);
             }
             if let Some(user) = user.take_if(|u| !u.is_empty()) {
                 return Ok(Some(Credentials {
                     user,
-                    password: password.unwrap_or_default(),
+                    password: password.unwrap_or_else(|| Password::new(Vec::new())),
                     proof: Proof::Options(trusted),
                     app,
                 }));
@@ -207,7 +210,7 @@ impl Credentials {
         }
         if let Some((url_user, url_password)) = Self::of_url(url, takes)? {
             user = url_user.or(user);
-            password = url_password.or(password);
+            password = url_password.map(Password::new).or(password);
         } else if user.is_none() && password.is_none() && app.is_none() {
             return Ok(None);
         }
@@ -217,7 +220,7 @@ impl Credentials {
         let leave = trusted.map_or_else(|| Leave::own(OwnLeave::given()), Leave::of);
         Ok(Some(Credentials {
             user: user.unwrap_or_default(),
-            password: password.unwrap_or_default(),
+            password: password.unwrap_or_else(|| Password::new(Vec::new())),
             proof: Proof::Url(leave),
             app,
         }))
@@ -233,7 +236,7 @@ impl Credentials {
         });
         Credentials {
             user: user.to_vec(),
-            password: password.to_vec(),
+            password: Password::new(password.to_vec()),
             proof: Proof::Options(OriginTrusted::testing()),
             app,
         }
@@ -256,7 +259,9 @@ impl Credentials {
         match c.proof.source() {
             Source::Options => NetrcLookup::No,
             Source::Url
-                if mode == NetrcMode::Required || c.user.is_empty() || c.password.is_empty() =>
+                if mode == NetrcMode::Required
+                    || c.user.is_empty()
+                    || c.password.bytes().is_empty() =>
             {
                 NetrcLookup::For(Some(&c.user))
             }
@@ -271,7 +276,7 @@ impl Credentials {
     pub(crate) fn with_netrc(credentials: Option<Credentials>, found: Found) -> Credentials {
         Credentials {
             user: found.user,
-            password: found.password,
+            password: Password::new(found.password),
             proof: Proof::Netrc(OwnLeave::given()),
             // What the application gave the origin goes with the entry
             // for its host.
@@ -349,7 +354,7 @@ impl Credentials {
         let app = |part: fn(&AppSecrets) -> &[u8]| self.app.as_ref().map_or(&[][..], part);
         Secret {
             user: &self.user,
-            password: &self.password,
+            password: self.password.bytes(),
             bearer: app(|a| &a.bearer),
             service: app(|a| &a.service),
             authzid: app(|a| &a.authzid),
@@ -388,7 +393,7 @@ impl Shown {
     pub(crate) fn of(c: &Credentials) -> Result<Shown, OutOfMemory> {
         Ok(Shown {
             user: copy(&c.user)?,
-            password: !c.password.is_empty(),
+            password: !c.password.bytes().is_empty(),
             authzid: copy(c.secret().authzid())?,
             bearer: c.secret().has_bearer(),
             source: c.proof.source(),
@@ -494,7 +499,7 @@ impl<'a> Secret<'a> {
     pub(crate) fn answered(&self) -> Result<Answered, OutOfMemory> {
         Ok(Answered {
             user: copy(self.user)?,
-            password: copy(self.password)?,
+            password: Password::joined(&[self.password])?,
             bearer: copy(self.bearer)?,
             service: copy(self.service)?,
             authzid: copy(self.authzid)?,
@@ -513,7 +518,7 @@ impl<'a> Secret<'a> {
         } = answered;
         self.same(&Secret {
             user,
-            password,
+            password: password.bytes(),
             bearer,
             service,
             authzid,
@@ -547,15 +552,9 @@ impl<'a> Secret<'a> {
             return Ok(None);
         }
         // As C does: `user:password` put together, then encoded.
-        let mut plain = Vec::new();
-        plain
-            .try_reserve_exact(self.user.len() + 1 + self.password.len())
-            .map_err(|_| OutOfMemory)?;
-        plain.try_extend_from_slice(self.user)?;
-        plain.try_extend_from_slice(b":")?;
-        plain.try_extend_from_slice(self.password)?;
+        let plain = Password::joined(&[self.user, b":", self.password])?;
         let mut out = Vec::new();
-        crate::base64::encode(&plain, &mut out)?;
+        crate::base64::encode(plain.bytes(), &mut out)?;
         Ok(Some(out))
     }
 }
@@ -608,7 +607,7 @@ mod tests {
         let url = Url::parse(url.as_bytes(), ParseOptions::NONE).unwrap();
         Ok(
             Credentials::for_request(login, &gate(trusted), &url, Takes::ControlBytes)?
-                .map(|c| (c.source(), c.user, c.password))
+                .map(|c| (c.source(), c.user, c.password.bytes().to_vec()))
                 .map(|(source, user, password)| (user, password, source)),
         )
     }
@@ -830,7 +829,7 @@ mod tests {
         let made =
             Credentials::for_request(&Login::default(), &gate(true), &url, Takes::ControlBytes)
                 .unwrap()
-                .map(|c| (c.user, c.password));
+                .map(|c| (c.user, c.password.bytes().to_vec()));
         assert_eq!(made, Some((vec![], b"p".to_vec())));
     }
 
@@ -948,7 +947,7 @@ mod tests {
     fn looks_in_netrc_as_c() {
         let creds = |user: &[u8], password: &[u8], source| Credentials {
             user: user.to_vec(),
-            password: password.to_vec(),
+            password: Password::new(password.to_vec()),
             proof: match source {
                 Source::Options => Proof::Options(OriginTrusted::testing()),
                 Source::Url => Proof::Url(Leave::of(OriginTrusted::testing())),

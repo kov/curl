@@ -4,7 +4,7 @@
 
 use curl_alloc::{OutOfMemory, TryVec as _};
 
-use crate::hash::{Hash, Md5, Sha256, Sha512_256};
+use crate::hash::{Hash, Md5, Secret, Sha256, Sha512_256};
 
 /// The longest name before a value's `=`.
 const MAX_NAME: usize = 256;
@@ -437,11 +437,12 @@ fn hex_of<H: Hash>(parts: &[&[u8]]) -> HexDigest {
     for part in parts {
         h.update(part);
     }
-    let sum = h.finish();
-    let mut text = [0u8; 64];
-    for (i, b) in sum[..H::LEN].iter().enumerate() {
-        text[i * 2] = HEX_LOWER[usize::from(b >> 4)];
-        text[i * 2 + 1] = HEX_LOWER[usize::from(b & 15)];
+    let sum = Secret::new(h.finish());
+    let mut text = Secret::new([0u8; 64]);
+    let out = text.bytes_mut();
+    for (i, b) in sum.bytes()[..H::LEN].iter().enumerate() {
+        out[i * 2] = HEX_LOWER[usize::from(b >> 4)];
+        out[i * 2 + 1] = HEX_LOWER[usize::from(b & 15)];
     }
     HexDigest {
         text,
@@ -458,15 +459,16 @@ fn hex32(n: u32, out: &mut [u8; 8]) {
     }
 }
 
-/// A digest in hex, held without allocating.
+/// A digest in hex, held without allocating, zeroed as it is dropped:
+/// HA1 stands for the password, which it is made from.
 struct HexDigest {
-    text: [u8; 64],
+    text: Secret<[u8; 64]>,
     len: usize,
 }
 
 impl HexDigest {
     fn as_bytes(&self) -> &[u8] {
-        &self.text[..self.len]
+        &self.text.bytes()[..self.len]
     }
 }
 

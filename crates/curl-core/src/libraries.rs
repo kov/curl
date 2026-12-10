@@ -295,7 +295,7 @@ pub(crate) mod testing {
         ) -> Result<[u8; ED25519_SIGNATURE_LEN], Ed25519Error> {
             let mut signature = [0; ED25519_SIGNATURE_LEN];
             signature[..32].copy_from_slice(key);
-            signature[32..].copy_from_slice(&crate::hash::hmac_sha256(key, &[message]).0);
+            signature[32..].copy_from_slice(crate::hash::hmac_sha256(key, &[message]).bytes());
             Ok(signature)
         }
     }

@@ -187,7 +187,7 @@ fn needs_its_options_and_steps_aside_for_the_application_s() {
 /// The key is hex, its line ends left out (`decode_hex_key`).
 #[test]
 fn reads_the_key_as_c_does() {
-    assert_eq!(decode_hex_key(b"0aFf\r\n\n").unwrap().0, [0x0a, 0xff]);
+    assert_eq!(decode_hex_key(b"0aFf\r\n\n").unwrap().bytes(), [0x0a, 0xff]);
     assert_eq!(decode_hex_key(b"\n").err(), Some(SignError::KeyLength(0)));
     assert_eq!(decode_hex_key(b"abc").err(), Some(SignError::KeyLength(3)));
     assert_eq!(
@@ -292,7 +292,10 @@ fn an_hmac_key_has_any_length() {
 #[test]
 fn a_key_is_at_most_c_s_longest_option() {
     assert_eq!(
-        decode_hex_key(&vec![b'0'; 8_000_000]).unwrap().0.len(),
+        decode_hex_key(&vec![b'0'; 8_000_000])
+            .unwrap()
+            .bytes()
+            .len(),
         4_000_000
     );
     assert_eq!(
@@ -343,8 +346,8 @@ fn ed25519_signs_the_base_with_the_handle_s_signer() {
          \"@path\": /5002/resource\n\"@signature-params\": {params}"
     );
     let key = decode_hex_key(KEY).unwrap();
-    let mut want = key.0.clone();
-    want.extend_from_slice(&hmac_sha256(&key.0, &[base.as_bytes()]).0);
+    let mut want = key.bytes().to_vec();
+    want.extend_from_slice(hmac_sha256(key.bytes(), &[base.as_bytes()]).bytes());
     let mut encoded = Vec::new();
     crate::base64::encode(&want, &mut encoded).unwrap();
     let signature = format!("sig1=:{}:", text(&encoded));

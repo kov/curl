@@ -13,9 +13,9 @@ witness: curl-core tls::cache::tests::a_connection_finds_what_c_exported_by_its_
 file: crates/curl-core/src/tls/cache.rs
 witness: curl-core tls::cache::tests::a_connection_finds_what_c_exported_by_its_key
 --- old
-            hmac: hmac_sha256(&salt, &[key]).0,
+            hmac: *hmac_sha256(&salt, &[key]).array(),
 --- new
-            hmac: hmac_sha256(key, &[&salt]).0,
+            hmac: *hmac_sha256(key, &[&salt]).array(),
 
 === a peer known only by its HMAC reads as a free slot and is written over
 file: crates/curl-core/src/tls/cache.rs

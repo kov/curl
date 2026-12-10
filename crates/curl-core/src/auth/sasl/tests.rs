@@ -224,7 +224,10 @@ fn an_initial_response_too_long_is_left_for_the_continuation() {
 fn hmac_md5_is_rfc_2104_s() {
     // RFC 2104's second test vector.
     let digest = crate::hash::hmac_md5(b"Jefe", &[b"what do ya want for nothing?"]);
-    assert_eq!(hex(&digest).unwrap(), b"750c783e6ab0b503eaa86e310a5db738");
+    assert_eq!(
+        hex(digest.bytes()).unwrap(),
+        b"750c783e6ab0b503eaa86e310a5db738"
+    );
 }
 
 /// A step's context, as `with_cx`'s, that also keeps what is said.

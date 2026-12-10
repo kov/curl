@@ -194,8 +194,8 @@ enum Mac {
 impl Mac {
     fn bytes(&self) -> &[u8] {
         match self {
-            Mac::HmacSha256(bytes) => &bytes.0,
-            Mac::Ed25519(bytes) => &bytes.0,
+            Mac::HmacSha256(bytes) => bytes.bytes(),
+            Mac::Ed25519(bytes) => bytes.bytes(),
         }
     }
 }
@@ -253,8 +253,8 @@ fn signed(request: &Request<'_>, notes: &mut Vec<Vec<u8>>) -> Result<Option<Vec<
         return Ok(None);
     }
     let key = decode_hex_key(key)?;
-    if algorithm == SignatureAlgorithm::Ed25519 && key.0.len() != ED25519_KEY_LEN {
-        return Err(SignError::Ed25519KeyLength(key.0.len()));
+    if algorithm == SignatureAlgorithm::Ed25519 && key.bytes().len() != ED25519_KEY_LEN {
+        return Err(SignError::Ed25519KeyLength(key.bytes().len()));
     }
     let mut authority = Part::new();
     authority.put(&[request.authority])?;
@@ -304,9 +304,9 @@ fn signed(request: &Request<'_>, notes: &mut Vec<Vec<u8>>) -> Result<Option<Vec<
     notes.try_push(joined(&[b"httpsig: Signature base: [", &base.0, b"]"])?)?;
     let mac = match algorithm {
         SignatureAlgorithm::Ed25519 => {
-            Mac::Ed25519(Secret(signed_ed25519(request.ed25519, &key, &base.0)?))
+            Mac::Ed25519(Secret::new(signed_ed25519(request.ed25519, &key, &base.0)?))
         }
-        SignatureAlgorithm::HmacSha256 => Mac::HmacSha256(hmac_sha256(&key.0, &[&base.0])),
+        SignatureAlgorithm::HmacSha256 => Mac::HmacSha256(hmac_sha256(key.bytes(), &[&base.0])),
     };
     let mut signature = Part::new();
     let mut encoded = Vec::new();
@@ -335,8 +335,7 @@ fn signed_ed25519(
     base: &[u8],
 ) -> Result<[u8; ED25519_SIGNATURE_LEN], SignError> {
     let key: &[u8; ED25519_KEY_LEN] = key
-        .0
-        .as_slice()
+        .bytes()
         .try_into()
         .expect("the key's length is checked as it is decoded");
     let signer = signer.ok_or(SignError::NotBuiltIn)?;
@@ -378,16 +377,13 @@ fn decode_hex_key(hex: &[u8]) -> Result<Secret<Vec<u8>>, SignError> {
     if hex.len() > MAX_INPUT {
         return Err(SignError::KeyTooLong);
     }
-    let mut key = Secret(Vec::new());
-    key.0
-        .try_reserve_exact(hex.len() / 2)
-        .map_err(|_| OutOfMemory)?;
+    let mut key = Secret::with_capacity(hex.len() / 2)?;
     for (i, pair) in hex.as_chunks::<2>().0.iter().enumerate() {
         let digit = |b: u8| char::from(b).to_digit(16);
         let (Some(hi), Some(lo)) = (digit(pair[0]), digit(pair[1])) else {
             return Err(SignError::NotHex(i * 2, [pair[0], pair[1]]));
         };
-        key.0.try_push((hi << 4 | lo) as u8)?;
+        key.extend(&[(hi << 4 | lo) as u8]);
     }
     Ok(key)
 }

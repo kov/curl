@@ -836,7 +836,10 @@ fn an_export_says_what_an_import_takes() {
     let t = out.tickets[0].view();
     assert_eq!(t.key, Some(&b"k:G"[..]));
     assert_eq!(t.salted_hmac[..32], [7; 32]);
-    assert_eq!(t.salted_hmac[32..], hmac_sha256(&[7; 32], &[b"k:G"]).0);
+    assert_eq!(
+        t.salted_hmac[32..],
+        *hmac_sha256(&[7; 32], &[b"k:G"]).array()
+    );
     assert_eq!(
         (t.valid_until, t.version, t.earlydata_max),
         (NOW + 5, TLS1_3, 9)

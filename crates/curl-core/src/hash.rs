@@ -5,6 +5,8 @@
 
 use std::ops::{BitAnd, BitOr, BitXor, Not};
 
+use curl_alloc::{OutOfMemory, TryVec as _};
+
 /// A hash, fed in pieces.
 pub(crate) trait Hash: Default {
     /// The digest's length in bytes.
@@ -252,16 +254,90 @@ impl Hash for Sha256 {
 }
 
 /// Bytes that are a secret, or are made from one, zeroed as they are
-/// dropped: a key, a password made into one, a key derived from either.
-/// Built in place, a growable buffer reserved whole first, so that no
-/// copy is left behind as it grows.
-pub(crate) struct Secret<B: AsMut<[u8]>>(pub(crate) B);
+/// dropped: a password, a key, a key derived from either, a digest that
+/// stands for the password (Digest's HA1). Built in place, a growable
+/// buffer at its whole length first, so that no copy is left behind as it
+/// grows; its bytes are lent, never moved out, and it is neither copied
+/// nor printed.
+pub(crate) struct Secret<B: AsMut<[u8]>>(B);
+
+impl<B: AsMut<[u8]>> Secret<B> {
+    /// Hold `bytes`, already at their whole length: an array, or a buffer
+    /// that will not grow.
+    pub(crate) fn new(bytes: B) -> Secret<B> {
+        Secret(bytes)
+    }
+
+    /// The bytes, lent to be written in place.
+    pub(crate) fn bytes_mut(&mut self) -> &mut [u8] {
+        self.0.as_mut()
+    }
+}
+
+impl<B: AsMut<[u8]> + AsRef<[u8]>> Secret<B> {
+    /// The bytes, lent.
+    pub(crate) fn bytes(&self) -> &[u8] {
+        self.0.as_ref()
+    }
+}
+
+impl<const N: usize> Secret<[u8; N]> {
+    /// The bytes, lent as the array they are.
+    pub(crate) fn array(&self) -> &[u8; N] {
+        &self.0
+    }
+}
+
+impl Secret<Vec<u8>> {
+    /// `parts` one after the other, room for all of them taken first.
+    pub(crate) fn joined(parts: &[&[u8]]) -> Result<Secret<Vec<u8>>, OutOfMemory> {
+        let mut out = Secret(Vec::new());
+        out.0
+            .try_reserve_exact(parts.iter().map(|p| p.len()).sum())
+            .map_err(|_| OutOfMemory)?;
+        for part in parts {
+            out.extend(part);
+        }
+        Ok(out)
+    }
+
+    /// Room for `len` bytes, taken now, and none written yet.
+    pub(crate) fn with_capacity(len: usize) -> Result<Secret<Vec<u8>>, OutOfMemory> {
+        let mut out = Secret(Vec::new());
+        out.0.try_reserve_exact(len).map_err(|_| OutOfMemory)?;
+        Ok(out)
+    }
+
+    /// Add `bytes` in the room taken: they must fit, as a buffer that grew
+    /// would leave a copy of what it held behind.
+    pub(crate) fn extend(&mut self, bytes: &[u8]) {
+        assert!(
+            bytes.len() <= self.0.capacity() - self.0.len(),
+            "a secret grows only in the room taken for it"
+        );
+        self.0
+            .try_extend_from_slice(bytes)
+            .expect("it fits the room taken");
+    }
+
+    /// A copy of the secret, made at its whole length.
+    pub(crate) fn try_clone(&self) -> Result<Secret<Vec<u8>>, OutOfMemory> {
+        Secret::joined(&[&self.0])
+    }
+}
 
 impl<B: AsMut<[u8]>> Drop for Secret<B> {
     fn drop(&mut self) {
         let bytes = self.0.as_mut();
         bytes.fill(0);
         std::hint::black_box(bytes);
+    }
+}
+
+/// Its length alone: the bytes are a secret.
+impl<B: AsMut<[u8]> + AsRef<[u8]>> std::fmt::Debug for Secret<B> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Secret({} bytes)", self.0.as_ref().len())
     }
 }
 
@@ -274,9 +350,9 @@ pub(crate) fn hmac_sha256(key: &[u8], parts: &[&[u8]]) -> Secret<[u8; 32]> {
 }
 
 /// HMAC over MD5, likewise (`Curl_HMAC_MD5`), its 16 bytes.
-pub(crate) fn hmac_md5(key: &[u8], parts: &[&[u8]]) -> [u8; 16] {
-    let mut out = [0; 16];
-    out.copy_from_slice(&hmac::<Md5>(key, parts).0[..16]);
+pub(crate) fn hmac_md5(key: &[u8], parts: &[&[u8]]) -> Secret<[u8; 16]> {
+    let mut out = Secret([0; 16]);
+    out.0.copy_from_slice(&hmac::<Md5>(key, parts).0[..16]);
     out
 }
 
@@ -498,8 +574,8 @@ mod tests {
         let short = [0x5a; 63];
         let block = [&short[..], &[0]].concat();
         assert_eq!(
-            hmac_sha256(&short, &[b"message"]).0,
-            hmac_sha256(&block, &[b"message"]).0
+            hmac_sha256(&short, &[b"message"]).bytes(),
+            hmac_sha256(&block, &[b"message"]).bytes()
         );
     }
 
@@ -507,11 +583,38 @@ mod tests {
     #[test]
     fn a_secret_is_zeroed_as_it_is_dropped() {
         let mut held = [7u8; 32];
-        drop(Secret(&mut held[..]));
+        drop(Secret::new(&mut held[..]));
         assert_eq!(held, [0; 32]);
         let mut grown = vec![7u8; 5];
-        drop(Secret(&mut grown));
+        drop(Secret::new(&mut grown));
         assert_eq!(grown, [0; 5]);
+    }
+
+    /// A secret made of parts, or grown in its room, stays where it was
+    /// first put: no copy of it is left behind in memory let go of.
+    #[test]
+    fn a_secret_grows_only_in_its_room() {
+        let mut s = Secret::with_capacity(8).unwrap();
+        let at = s.bytes().as_ptr();
+        s.extend(b"pass");
+        s.extend(b"word");
+        assert_eq!(s.bytes(), b"password");
+        assert_eq!(s.bytes().as_ptr(), at, "not moved as it grew");
+        let joined = Secret::joined(&[b"pass", b"", b"word"]).unwrap();
+        assert_eq!(joined.bytes(), b"password");
+        assert_eq!(joined.0.capacity(), 8, "the room of its parts alone");
+        let copy = joined.try_clone().unwrap();
+        assert_eq!((copy.bytes(), copy.0.capacity()), (&b"password"[..], 8));
+        assert_eq!(format!("{copy:?}"), "Secret(8 bytes)");
+    }
+
+    /// Room a secret was not given is refused, not taken.
+    #[test]
+    #[should_panic = "a secret grows only in the room taken for it"]
+    fn a_secret_takes_no_room_it_was_not_given() {
+        let mut s = Secret::with_capacity(4).unwrap();
+        s.extend(b"pass");
+        s.extend(b"!");
     }
 
     /// The test cases of RFC 4231, the fifth's output truncated as it
@@ -559,10 +662,10 @@ mod tests {
             ),
         ];
         for (key, data, want) in cases {
-            let mac = hex(&hmac_sha256(key, &[data]).0);
+            let mac = hex(hmac_sha256(key, &[data]).bytes());
             assert!(mac.starts_with(want), "{mac} for {want}");
             let (a, b) = data.split_at(data.len() / 3);
-            assert_eq!(hex(&hmac_sha256(key, &[a, b]).0), mac);
+            assert_eq!(hex(hmac_sha256(key, &[a, b]).bytes()), mac);
         }
     }
 
@@ -594,11 +697,11 @@ mod tests {
     fn unit1612_hmac_md5() {
         let hex = |d: &[u8]| d.iter().map(|b| format!("{b:02x}")).collect::<String>();
         assert_eq!(
-            hex(&hmac_md5(b"Pa55worD", &[b"1"])),
+            hex(hmac_md5(b"Pa55worD", &[b"1"]).bytes()),
             "d129754358dcab78dfcd7f2b29311337"
         );
         assert_eq!(
-            hex(&hmac_md5(b"Pa55worD", &[b"hello-you-fool"])),
+            hex(hmac_md5(b"Pa55worD", &[b"hello-you-fool"]).bytes()),
             "75f1a7b9f540e5a498839f645a276dd0"
         );
     }

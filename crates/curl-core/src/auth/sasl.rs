@@ -7,7 +7,7 @@
 use curl_alloc::{OutOfMemory, TryVec as _};
 
 use crate::auth::creds::Secret;
-use crate::hash::{Hash as _, Md5};
+use crate::hash::{Hash as _, Md5, Secret as Hidden};
 use crate::libraries::Security;
 use crate::options::{AuthMethods, Delegation};
 use crate::sspi::{
@@ -871,7 +871,7 @@ fn md5(parts: &[&[u8]]) -> [u8; 16] {
 /// the password, in hex (`Curl_auth_create_cram_md5_message`).
 fn cram_md5(cx: &Ctx<'_>, chlg: &[u8]) -> Result<Vec<u8>, OutOfMemory> {
     let digest = crate::hash::hmac_md5(cx.password(), &[chlg]);
-    join(&[cx.user(), b" ", &hex(&digest)?])
+    join(&[cx.user(), b" ", &hex(digest.bytes())?])
 }
 
 /// The value of `key` in a DIGEST-MD5 challenge, its quotes and
@@ -982,12 +982,15 @@ fn digest_md5(cx: &mut Ctx<'_>, chlg: &[u8], service: &str) -> Result<Option<Vec
     (cx.random)(&mut random).map_err(|()| SaslError::Random)?;
     let cnonce = hex(&random)?;
     let (user, password) = (cx.user(), cx.password());
-    let a1 = md5(&[user, b":", &realm, b":", password]);
-    let ha1 = hex(&md5(&[&a1, b":", &nonce, b":", &cnonce]))?;
+    // The password's digest, and the session key made of it, stand for
+    // the password: zeroed as they go.
+    let a1 = Hidden::new(md5(&[user, b":", &realm, b":", password]));
+    let session = Hidden::new(md5(&[a1.bytes(), b":", &nonce, b":", &cnonce]));
+    let ha1 = Hidden::new(hex(session.bytes())?);
     let spn = join(&[cx.service(service), b"/", cx.host])?;
     let ha2 = hex(&md5(&[b"AUTHENTICATE:", &spn]))?;
     let response = hex(&md5(&[
-        &ha1,
+        ha1.bytes(),
         b":",
         &nonce,
         b":",

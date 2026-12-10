@@ -32,3 +32,21 @@ witness: curl-core hash::tests::a_secret_is_zeroed_as_it_is_dropped
         std::hint::black_box(bytes);
 --- new
         std::hint::black_box(bytes);
+
+=== a secret made of parts takes no room first, so it moves as it grows
+file: crates/curl-core/src/hash.rs
+witness: curl-core hash::tests::a_secret_grows_only_in_its_room
+--- old
+            .try_reserve_exact(parts.iter().map(|p| p.len()).sum())
+--- new
+            .try_reserve_exact(parts.iter().map(|p| p.len()).sum::<usize>() / 2)
+
+=== a secret grows past the room taken for it, leaving a copy behind
+file: crates/curl-core/src/hash.rs
+witness: curl-core hash::tests::a_secret_takes_no_room_it_was_not_given
+--- old
+        assert!(
+            bytes.len() <= self.0.capacity() - self.0.len(),
+            "a secret grows only in the room taken for it"
+        );
+--- new

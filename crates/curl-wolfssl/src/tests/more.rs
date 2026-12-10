@@ -196,6 +196,23 @@ fn a_failed_handshake_s_secret_is_logged() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// A write wolfSSL answers with the peer's close_notify fails, as C's
+/// `wssl_send` fails it, but does not leave the session dead: the next
+/// write reaches the library.
+#[test]
+fn a_write_the_library_left_alive_may_be_made_again() {
+    let (mut s, lib, id) = connected(World::default());
+    let closed = Act::Return(0, sys::WOLFSSL_ERROR_ZERO_RETURN);
+    lib.w().scripts = vec![("write", vec![closed])];
+    let mut kept = Kept::new();
+    let wire = Wire::default();
+    let r = with_io(&mut s, &id, &mut kept, &wire, |s, io| s.send(io, b"x"));
+    assert_eq!(r.map_err(|e| sent_failed(&e)), Err("retryable"));
+    let r = with_io(&mut s, &id, &mut kept, &wire, |s, io| s.send(io, b"x"));
+    assert!(matches!(r, Ok(Sent::Bytes(_))), "{r:?}");
+    assert_eq!(lib.w().made("write("), ["write(1)"; 2]);
+}
+
 /// A write the library answers 0 to failed, in C's words.
 #[test]
 fn a_write_of_nothing_fails() {

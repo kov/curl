@@ -598,11 +598,12 @@ so: weaknesses kept because C has them.
   the handshake is done, a read or write that fails with an error its library documents as
   ending the session (OpenSSL's `SSL_ERROR_SSL` and `SSL_ERROR_SYSCALL`, a GnuTLS code
   `gnutls_error_is_fatal` calls fatal, any mbedTLS code but `*_IN_PROGRESS`, one wolfSSL leaves
-  its session dead for, any of rustls's or Schannel's) leaves the connection's TLS layer broken:
-  its library is not read from, written to, asked what it holds or said goodbye to again, and
-  its connection is not reused. A send refused as the caller's error (a retry with fewer or
-  other bytes than the one that would block) and a failure the library documents as leaving
-  the session usable (a GnuTLS warning alert or `E_INTERRUPTED`, OpenSSL's
+  its session dead for, any rustls read and any rustls write but one that took no bytes, any
+  Schannel read and any Schannel send whose record SSPI made) leaves the connection's TLS layer
+  broken: its library is not read from, written to, asked what it holds or said goodbye to
+  again, and its connection is not reused. A send refused as the caller's error (a retry with
+  fewer or other bytes than the one that would block) and a failure the library documents as
+  leaving the session usable (a GnuTLS warning alert or `E_INTERRUPTED`, OpenSSL's
   `SSL_ERROR_WANT_X509_LOOKUP`, mbedTLS's `*_IN_PROGRESS`, rustls taking no bytes) leave it
   open, and the next call reaches the library, as C's does. Each backend's session says which
   it was (`RecvFailed`, `SendFailed` in `crates/curl-core/src/tls.rs`). C's `ssl_cf_shutdown`

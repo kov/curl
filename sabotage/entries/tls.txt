@@ -1027,3 +1027,19 @@ witness: curl-core conn::tls::tests::a_session_whose_read_or_write_failed_is_ask
             PeerState::Failed(_) | PeerState::Shaking => {
                 return Err(io::ErrorKind::Other.into());
             }
+
+=== a wolfSSL write the library left alive breaks the session
+file: crates/curl-wolfssl/src/session.rs
+witness: curl-wolfssl tests::more::a_write_the_library_left_alive_may_be_made_again
+--- old
+            None => SendFailed::Retryable(said()),
+--- new
+            None => SendFailed::Fatal(said()),
+
+=== an OpenSSL session speaks no protocol after its ALPN choice was accepted
+file: crates/curl-openssl/src/ssl.rs
+witness: curl-openssl a_resumed_session_speaks_its_http2_as_early_data
+--- old
+            _ => self.agreed,
+--- new
+            _ => None,

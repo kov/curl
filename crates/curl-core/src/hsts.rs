@@ -24,15 +24,160 @@ const CAP_MAX_AGE: i64 = 2 * 365 * 24 * 3600;
 /// An entry that never expires (`TIME_T_MAX`), written as `unlimited`.
 const UNLIMITED: i64 = i64::MAX;
 
-/// A host to reach only over HTTPS.
-#[derive(Debug)]
-struct Entry {
-    /// Without a trailing dot.
-    host: Vec<u8>,
-    /// Its subdomains too (`includeSubDomains`).
-    subdomains: bool,
-    /// When it expires, in seconds since 1970; `UNLIMITED` for never.
-    expires: i64,
+use store::{Again, Entries};
+
+/// The entries kept, one per host: the only way in looks the host up
+/// first, so no path that keeps an entry can keep a second one beside it,
+/// whose stale state would hide the live one (upstream #24177).
+mod store {
+    use curl_alloc::{OutOfMemory, TryVec as _};
+
+    use super::{MAX_ENTRIES, undotted};
+
+    /// A host to reach only over HTTPS.
+    #[derive(Debug)]
+    pub(super) struct Entry {
+        /// Without a trailing dot; set once, as the entry is kept.
+        host: Vec<u8>,
+        /// Its subdomains too (`includeSubDomains`).
+        pub(super) subdomains: bool,
+        /// When it expires, in seconds since 1970; `UNLIMITED` for never.
+        pub(super) expires: i64,
+    }
+
+    impl Entry {
+        pub(super) fn host(&self) -> &[u8] {
+            &self.host
+        }
+    }
+
+    /// What an entry already kept for a host becomes when the host is
+    /// kept again.
+    #[derive(Clone, Copy, Debug)]
+    pub(super) enum Again {
+        /// What is said now, as a server's header says it
+        /// (`Curl_hsts_parse`).
+        Replace,
+        /// The later expiry of the two, and subdomains if either includes
+        /// them, as a file, the application or a copied cache says it
+        /// (`hsts_add_host_expire`, `Curl_hsts_copy`).
+        Widen,
+    }
+
+    /// The entries, oldest first.
+    #[derive(Debug, Default)]
+    pub(super) struct Entries(Vec<Entry>);
+
+    impl Entries {
+        /// The entry for `host`, or with `subdomain` the one including it
+        /// with the longest name, at `now`; those expired go as they are
+        /// passed (`hsts_check`).
+        pub(super) fn check(&mut self, host: &[u8], subdomain: bool, now: i64) -> Option<usize> {
+            // No length limit: that is for names from a file or a callback,
+            // which are refused as they are read. A live host of any length
+            // is looked up, so a long one under an entry that includes
+            // subdomains is still upgraded.
+            if host.is_empty() {
+                return None;
+            }
+            let host = undotted(host);
+            self.0.retain(|e| e.expires > now);
+            let mut best: Option<(usize, usize)> = None;
+            for (at, e) in self.0.iter().enumerate() {
+                let tail = e.host.len();
+                if subdomain && e.subdomains && tail < host.len() {
+                    let offs = host.len() - tail;
+                    if host[offs - 1] == b'.'
+                        && host[offs..].eq_ignore_ascii_case(&e.host)
+                        && best.is_none_or(|(_, len)| tail > len)
+                    {
+                        best = Some((at, tail));
+                    }
+                }
+                if host.eq_ignore_ascii_case(&e.host) {
+                    return Some(at);
+                }
+            }
+            best.map(|(at, _)| at)
+        }
+
+        /// Keep `host` until `expires`, its subdomains too if `subdomains`:
+        /// the entry already kept for it at `now` becomes what `again`
+        /// says, or a new one is kept, the oldest going if full; a host
+        /// that is a dot alone is none.
+        pub(super) fn upsert(
+            &mut self,
+            host: &[u8],
+            subdomains: bool,
+            expires: i64,
+            now: i64,
+            again: Again,
+        ) -> Result<(), OutOfMemory> {
+            match self.check(host, false, now) {
+                Some(at) => {
+                    let e = &mut self.0[at];
+                    match again {
+                        Again::Replace => {
+                            e.expires = expires;
+                            e.subdomains = subdomains;
+                        }
+                        Again::Widen => {
+                            e.expires = e.expires.max(expires);
+                            e.subdomains |= subdomains;
+                        }
+                    }
+                    Ok(())
+                }
+                None => self.append(host, subdomains, expires),
+            }
+        }
+
+        /// Keep a new entry for a host not kept, the oldest going if full;
+        /// a host that is a dot alone is none (`hsts_create`).
+        fn append(
+            &mut self,
+            host: &[u8],
+            subdomains: bool,
+            expires: i64,
+        ) -> Result<(), OutOfMemory> {
+            let host = undotted(host);
+            if host.is_empty() {
+                return Ok(());
+            }
+            let mut copy = Vec::new();
+            copy.try_extend_from_slice(host)?;
+            if self.0.len() == MAX_ENTRIES {
+                self.0.remove(0);
+            }
+            self.0.try_push(Entry {
+                host: copy,
+                subdomains,
+                expires,
+            })
+        }
+
+        /// Let the entry at `at`, as [`Entries::check`] found it, go.
+        pub(super) fn remove(&mut self, at: usize) {
+            self.0.remove(at);
+        }
+
+        #[cfg(test)]
+        pub(super) fn get(&self, at: usize) -> &Entry {
+            &self.0[at]
+        }
+
+        pub(super) fn iter(&self) -> std::slice::Iter<'_, Entry> {
+            self.0.iter()
+        }
+
+        pub(super) fn len(&self) -> usize {
+            self.0.len()
+        }
+
+        pub(super) fn is_empty(&self) -> bool {
+            self.0.is_empty()
+        }
+    }
 }
 
 /// An entry as it is read from or given to the application and files:
@@ -111,8 +256,7 @@ pub enum PullError {
 /// The cache (C's `struct hsts`).
 #[derive(Debug, Default)]
 pub struct Hsts {
-    /// Oldest first.
-    entries: Vec<Entry>,
+    entries: Entries,
     /// The file last read, written back when no other is named.
     file: Option<Vec<u8>>,
 }
@@ -252,35 +396,9 @@ pub(crate) fn pull_into(
 
 impl Hsts {
     /// The entry for `host`, or with `subdomain` the one including it
-    /// with the longest name, at `now`; those expired go as they are
-    /// passed (`hsts_check`).
+    /// with the longest name, at `now` (`hsts_check`).
     fn check(&mut self, host: &[u8], subdomain: bool, now: i64) -> Option<usize> {
-        // No length limit: that is for names from a file or a callback,
-        // which are refused as they are read. A live host of any length
-        // is looked up, so a long one under an entry that includes
-        // subdomains is still upgraded.
-        if host.is_empty() {
-            return None;
-        }
-        let host = undotted(host);
-        self.entries.retain(|e| e.expires > now);
-        let mut best: Option<(usize, usize)> = None;
-        for (at, e) in self.entries.iter().enumerate() {
-            let tail = e.host.len();
-            if subdomain && e.subdomains && tail < host.len() {
-                let offs = host.len() - tail;
-                if host[offs - 1] == b'.'
-                    && host[offs..].eq_ignore_ascii_case(&e.host)
-                    && best.is_none_or(|(_, len)| tail > len)
-                {
-                    best = Some((at, tail));
-                }
-            }
-            if host.eq_ignore_ascii_case(&e.host) {
-                return Some(at);
-            }
-        }
-        best.map(|(at, _)| at)
+        self.entries.check(host, subdomain, now)
     }
 
     /// Whether `host` is to be reached only over HTTPS at `now`, by an
@@ -288,25 +406,6 @@ impl Hsts {
     /// (`Curl_hsts_applies`).
     pub fn applies(&mut self, host: &[u8], now: i64) -> bool {
         self.check(host, true, now).is_some()
-    }
-
-    /// Keep an entry, the oldest going if full; a host that is a dot
-    /// alone is none (`hsts_create`).
-    fn create(&mut self, host: &[u8], subdomains: bool, expires: i64) -> Result<(), OutOfMemory> {
-        let host = undotted(host);
-        if host.is_empty() {
-            return Ok(());
-        }
-        let mut copy = Vec::new();
-        copy.try_extend_from_slice(host)?;
-        if self.entries.len() == MAX_ENTRIES {
-            self.entries.remove(0);
-        }
-        self.entries.try_push(Entry {
-            host: copy,
-            subdomains,
-            expires,
-        })
     }
 
     /// Take what a `Strict-Transport-Security:` header from `host` says
@@ -328,14 +427,8 @@ impl Hsts {
             return Ok(());
         }
         let expires = now.checked_add(max_age).unwrap_or(UNLIMITED);
-        match self.check(host, false, now) {
-            Some(at) => {
-                let e = &mut self.entries[at];
-                e.expires = expires;
-                e.subdomains = directives.subdomains;
-            }
-            None => self.create(host, directives.subdomains, expires)?,
-        }
+        self.entries
+            .upsert(host, directives.subdomains, expires, now, Again::Replace)?;
         Ok(())
     }
 
@@ -363,16 +456,8 @@ impl Hsts {
         if host.is_empty() {
             return Ok(());
         }
-        match self.check(host, false, now) {
-            None => self.create(host, subdomains, expires)?,
-            Some(at) => {
-                let e = &mut self.entries[at];
-                if host.eq_ignore_ascii_case(&e.host) {
-                    e.expires = e.expires.max(expires);
-                    e.subdomains |= subdomains;
-                }
-            }
-        }
+        self.entries
+            .upsert(host, subdomains, expires, now, Again::Widen)?;
         Ok(())
     }
 
@@ -445,12 +530,12 @@ impl Hsts {
             b"# Your HSTS cache. https://curl.se/docs/hsts.html\n\
               # This file was generated by libcurl! Edit at your own risk.\n",
         )?;
-        for e in &self.entries {
+        for e in self.entries.iter() {
             let Some(date) = Expire::of(e.expires) else {
                 continue;
             };
             let dot: &[u8] = if e.subdomains { b"." } else { b"" };
-            for part in [dot, &e.host[..], b" \"", date.bytes(), b"\"\n"] {
+            for part in [dot, e.host(), b" \"", date.bytes(), b"\"\n"] {
                 out.try_extend_from_slice(part)?;
             }
         }
@@ -464,7 +549,7 @@ impl Hsts {
         for (index, e) in self.entries.iter().enumerate() {
             let date = Expire::of(e.expires);
             let entry = date.as_ref().map(|d| HstsEntry {
-                name: &e.host,
+                name: e.host(),
                 expire: d.bytes(),
                 subdomains: e.subdomains,
             });
@@ -479,7 +564,8 @@ impl Hsts {
     pub fn alive_copy(&self, now: i64) -> Result<Hsts, OutOfMemory> {
         let mut copy = Hsts::default();
         for e in self.entries.iter().filter(|e| e.expires > now) {
-            copy.create(&e.host, e.subdomains, e.expires)?;
+            copy.entries
+                .upsert(e.host(), e.subdomains, e.expires, now, Again::Widen)?;
         }
         Ok(copy)
     }
@@ -489,15 +575,9 @@ impl Hsts {
     /// the later expiry of the two and subdomains included if either
     /// includes them; these are looked up at `now`, as C's `hsts_check`.
     pub fn merge(&mut self, other: Hsts, now: i64) -> Result<(), OutOfMemory> {
-        for e in other.entries {
-            match self.check(&e.host, false, now) {
-                Some(at) => {
-                    let kept = &mut self.entries[at];
-                    kept.expires = kept.expires.max(e.expires);
-                    kept.subdomains |= e.subdomains;
-                }
-                None => self.create(&e.host, e.subdomains, e.expires)?,
-            }
+        for e in other.entries.iter() {
+            self.entries
+                .upsert(e.host(), e.subdomains, e.expires, now, Again::Widen)?;
         }
         Ok(())
     }
@@ -693,7 +773,7 @@ mod tests {
             .iter()
             .map(|e| {
                 (
-                    String::from_utf8_lossy(&e.host).into_owned(),
+                    String::from_utf8_lossy(e.host()).into_owned(),
                     e.subdomains,
                     e.expires,
                 )
@@ -1058,13 +1138,13 @@ mod tests {
         ) {
             None => out.push(format!("'{chost}' is not HSTS")),
             Some(at) => {
-                let e = &h.entries[at];
+                let e = h.entries.get(at);
                 let sub = if e.subdomains {
                     " includeSubDomains"
                 } else {
                     ""
                 };
-                let host = String::from_utf8_lossy(&e.host);
+                let host = String::from_utf8_lossy(e.host());
                 out.push(format!("{chost} [{host}]: {}{sub}", e.expires));
             }
         };
@@ -1192,23 +1272,59 @@ expire.example [expire.example]: 1548369268
         );
     }
 
+    /// Every way a host comes in keeps one entry for it, case and a
+    /// trailing dot aside: a header replaces what the entry says, a file's
+    /// or the application's entry and a merged cache widen it, and a copy
+    /// keeps it as it is (`hsts_check` before each `hsts_create`).
+    #[test]
+    fn a_host_kept_again_by_any_path_is_one_entry() {
+        let one = |subdomains, expires| vec![("one.example".to_string(), subdomains, expires)];
+        let mut h = Hsts::default();
+        h.parse(b"one.example", b"max-age=100", NOW).unwrap();
+        h.parse(b"ONE.example.", b"max-age=50; includeSubDomains", NOW)
+            .unwrap();
+        assert_eq!(names(&h), one(true, NOW + 50));
+        h.parse(b"one.example", b"max-age=40", NOW).unwrap();
+        assert_eq!(names(&h), one(false, NOW + 40), "a header replaces");
+        let entry = |name, expire| HstsEntry {
+            name,
+            expire,
+            subdomains: false,
+        };
+        h.add(entry(b"one.example.", b"unlimited"), NOW).unwrap();
+        h.add(entry(b".One.example", b"20300101 00:00:00"), NOW)
+            .unwrap();
+        assert_eq!(names(&h), one(true, UNLIMITED), "an entry widens");
+        let mut other = Hsts::default();
+        other.parse(b"one.EXAMPLE", b"max-age=10", NOW).unwrap();
+        h.merge(other, NOW).unwrap();
+        assert_eq!(names(&h), one(true, UNLIMITED), "a merge widens");
+        let copy = h.alive_copy(NOW).unwrap();
+        assert_eq!(names(&copy), one(true, UNLIMITED));
+    }
+
     /// A host the copy's cache already keeps is merged, not kept twice:
     /// the later expiry, subdomains if either includes them; the others
     /// are added (`Curl_hsts_copy`, upstream #24177).
     #[test]
     fn a_merged_host_already_kept_is_one_entry() {
         let mut mine = Hsts::default();
-        mine.create(b"a.example", false, NOW + 10).unwrap();
-        mine.create(b"c.example", true, NOW + 50).unwrap();
+        let keep = |h: &mut Hsts, host: &[u8], subdomains, expires| {
+            h.entries
+                .upsert(host, subdomains, expires, NOW, Again::Replace)
+                .unwrap()
+        };
+        keep(&mut mine, b"a.example", false, NOW + 10);
+        keep(&mut mine, b"c.example", true, NOW + 50);
         let mut other = Hsts::default();
-        other.create(b"A.example.", true, NOW + 100).unwrap();
-        other.create(b"b.example", false, NOW + 20).unwrap();
-        other.create(b"c.example", false, NOW + 5).unwrap();
+        keep(&mut other, b"A.example.", true, NOW + 100);
+        keep(&mut other, b"b.example", false, NOW + 20);
+        keep(&mut other, b"c.example", false, NOW + 5);
         mine.merge(other, NOW).unwrap();
         let kept: Vec<_> = mine
             .entries
             .iter()
-            .map(|e| (e.host.clone(), e.subdomains, e.expires))
+            .map(|e| (e.host().to_vec(), e.subdomains, e.expires))
             .collect();
         assert_eq!(
             kept,

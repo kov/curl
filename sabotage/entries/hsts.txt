@@ -119,9 +119,9 @@ witness: curl-core hsts::tests::unit3200_get_line
 file: crates/curl-core/src/hsts.rs
 witness: curl-core hsts::tests::unit1674_most_entries_kept
 --- old
-            self.entries.remove(0);
+                self.0.remove(0);
 --- new
-            self.entries.pop();
+                self.0.pop();
 
 === the tool's transfers keep an HSTS cache each
 file: crates/curl-tool/src/operate.rs
@@ -139,19 +139,35 @@ features: debug-hooks
 file: crates/curl-core/src/hsts.rs
 witness: curl-core hsts::tests::a_long_host_is_looked_up
 --- old
-        // subdomains is still upgraded.
-        if host.is_empty() {
+            // subdomains is still upgraded.
+            if host.is_empty() {
 --- new
-        // subdomains is still upgraded.
-        if host.is_empty() || host.len() > MAX_HOST_LEN {
+            // subdomains is still upgraded.
+            if host.is_empty() || host.len() > super::MAX_HOST_LEN {
 
 === a copied handle's cache keeps a host twice when its file has it too
 file: crates/curl-core/src/hsts.rs
 witness: curl-core hsts::tests::a_merged_host_already_kept_is_one_entry
 --- old
-            match self.check(&e.host, false, now) {
+            match self.check(host, false, now) {
 --- new
             match None::<usize>.filter(|_| now > 0) {
+
+=== a host a header, a file, the application or a copy keeps again is kept twice
+file: crates/curl-core/src/hsts.rs
+witness: curl-core hsts::tests::a_host_kept_again_by_any_path_is_one_entry
+--- old
+            match self.check(host, false, now) {
+--- new
+            match None::<usize>.filter(|_| now > 0) {
+
+=== a header's entry for a host already kept widens it, not replaces it
+file: crates/curl-core/src/hsts.rs
+witness: curl-core hsts::tests::a_host_kept_again_by_any_path_is_one_entry
+--- old
+            .upsert(host, directives.subdomains, expires, now, Again::Replace)?;
+--- new
+            .upsert(host, directives.subdomains, expires, now, Again::Widen)?;
 
 === a cache file that cannot be written is saved all the same
 file: crates/curl-core/src/easy.rs

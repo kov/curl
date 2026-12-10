@@ -399,9 +399,9 @@ witness: curl-core conn::tests::routes_compare_every_field
 file: crates/curl-core/src/multi/state.rs
 witness: curl-core multi::tests::a_waiting_transfer_reads_its_ip_version_as_it_looks_again
 --- old
-            let ip = plan.route.set_ip(cx.easy().options().ip_version);
+            let next = match plan.route.set_ip(cx.easy().options().ip_version) {
 --- new
-            let ip = Ok::<(), curl_alloc::OutOfMemory>(());
+            let next = match Ok::<(), OutOfMemory>(()) {
 
 === a socket that says it read more than its room is believed
 file: crates/curl-core/src/conn/buf.rs
@@ -908,9 +908,9 @@ features: test-util,debug-hooks
 file: crates/curl-core/src/multi/state.rs
 witness: curl-core a_waiting_transfer_s_new_ip_version_takes_no_refusal_for_success
 --- old
-                _ if ip.is_err() => TransferState::Init.fail(ErrorKind::OutOfMemory),
+                Err(OutOfMemory) => TransferState::Init.fail(ErrorKind::OutOfMemory),
 --- new
-                _ if false => TransferState::Init.fail(ErrorKind::OutOfMemory),
+                Err(OutOfMemory) => setup(cx, plan),
 
 === a clear connection serves an HTTP transfer that requires TLS
 file: crates/curl-core/src/conn/mod.rs

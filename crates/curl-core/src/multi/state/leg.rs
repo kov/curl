@@ -485,10 +485,11 @@ fn referer_of(url: &[u8]) -> Result<Vec<u8>, ErrorKind> {
 fn next_leg<H: Host>(run: &mut Run, cx: &mut StepCx<'_, H>, url: Url) -> TransferState {
     cx.report_mut().headers_mut().next_request();
     cx.mark(Timer::Redirect);
-    // The sizes to come are the new request's (`Curl_pgrsResetTransferSizes`).
-    let sizes = cx.report_mut().sizes_mut();
-    sizes.download_expected = None;
-    sizes.upload_expected = None;
+    // The request's count starts over (`Curl_req_soft_reset`). The sizes
+    // known are the last request's until CONNECT starts the next from
+    // nothing, as a timeout as it starts says them (`req.size`, reset in
+    // `Curl_req_hard_reset`).
+    cx.report_mut().sizes_mut().download = 0;
     mstate::enter(cx, MState::Setup);
     start_leg(run, cx, url, false)
 }
@@ -597,6 +598,11 @@ pub(super) fn start_leg<H: Host>(
         trace_set(cx, kind, at);
     }
     mstate::enter(cx, MState::Connect);
+    // Out of time as CONNECT's pass starts, as a leg after a request that
+    // took it is (`multi_handle_timeout`).
+    if let Some(kind) = super::connect_out_of_time(cx) {
+        return TransferState::Init.fail(kind);
+    }
     // The request starts from nothing (`Curl_req_hard_reset`).
     upload::trace_reset(cx, rewinding);
     super::names::asyncs_let_go(cx);

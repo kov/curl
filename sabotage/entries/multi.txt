@@ -413,28 +413,23 @@ witness: curl-core multi::tests::a_resolve_that_never_answers_times_out_in_the_r
                                 if false {
 
 === a setup's step judges the connect limit before it looks at the connection
-file: crates/curl-core/src/multi/state/connecting.rs
+file: crates/curl-core/src/multi/state.rs
 witness: curl-core multi::tests::a_connect_made_before_a_late_perform_is_taken_past_the_connect_limit
 --- old
-    if let TimeLeft::Expired(_) = cx.total_left_at(now) {
-        return (
-            setup_out_of_time(TransferState::Connecting(c), cx, now),
+        PassCheck::Setup if expired(cx) => {
 --- new
-    if let TimeLeft::Expired(_) = cx.time_left_in(now, Phase::Connecting) {
-        return (
-            setup_out_of_time(TransferState::Connecting(c), cx, now),
+        PassCheck::Setup if matches!(
+            cx.time_left_in(cx.rest.now, Phase::Connecting),
+            TimeLeft::Expired(_)
+        ) => {
 
 === a setup's step does not check the overall limit as it starts
-file: crates/curl-core/src/multi/state/connecting.rs
+file: crates/curl-core/src/multi/state.rs
 witness: curl-core multi::tests::the_overall_limit_fails_a_late_perform_before_its_connect_is_looked_at
 --- old
-    if let TimeLeft::Expired(_) = cx.total_left_at(now) {
-        return (
-            setup_out_of_time(TransferState::Connecting(c), cx, now),
+        PassCheck::Setup if expired(cx) => {
 --- new
-    if false {
-        return (
-            setup_out_of_time(TransferState::Connecting(c), cx, now),
+        PassCheck::Setup if false => {
 
 === a request still connecting past DO is not judged after its step
 file: crates/curl-core/src/multi/state.rs
@@ -788,9 +783,10 @@ witness: curl-core multi::tests::a_transfer_waits_for_room_under_the_host_limit
 file: crates/curl-core/src/multi/state.rs
 witness: curl-core proto::http::tests::a_transfer_out_of_time_reads_no_more
 --- old
-        TransferState::Exchanging(x) if expired(cx) => {
+            TransferState::Exchanging(x) | TransferState::RateLimiting(x) => PassCheck::Total {
 --- new
-        TransferState::Exchanging(x) if false && expired(cx) => {
+            TransferState::Exchanging(_) => PassCheck::Skipped,
+            TransferState::RateLimiting(x) => PassCheck::Total {
 
 === a transfer over its limit is said to wait before it changes state
 file: crates/curl-core/src/multi/state.rs
@@ -829,9 +825,16 @@ file: crates/curl-core/src/multi/state.rs
 witness: curl-core multi::tests::a_request_made_past_its_time_limit_times_out_in_did
 features: test-util
 --- old
-        TransferState::Did(x) if expired(cx) => {
+            TransferState::Do(x)
+            | TransferState::Doing(x)
+            | TransferState::DoingMore(x)
+            | TransferState::Did(x) => PassCheck::Total {
 --- new
-        TransferState::Did(x) if false && expired(cx) => {
+            TransferState::Did(_) => PassCheck::Skipped,
+            TransferState::Do(x)
+            | TransferState::Doing(x)
+            | TransferState::DoingMore(x)
+            | TransferState::Did(x) => PassCheck::Total {
 
 === a transfer let out of PENDING by a removal stays traced as pending
 file: crates/curl-core/src/multi/mod.rs
@@ -923,9 +926,9 @@ witness: curl-core proto::http::tests::h3_trace::a_tunnel_s_input_taken_in_as_th
 file: crates/curl-core/src/multi/state.rs
 witness: curl-core multi::tests::a_reused_connection_skips_the_protocol_connect
 --- old
-        TransferState::ProtoConnect(x) if x.lease.conn().reused() => enter_do(x, cx),
+        TransferState::ProtoConnect(x) if x.lease.conn().reused() => enter_do(x),
 --- new
-        TransferState::ProtoConnect(x) if false => enter_do(x, cx),
+        TransferState::ProtoConnect(x) if false => enter_do(x),
 
 === a waiting protocol connect is not judged after its step
 file: crates/curl-core/src/multi/state.rs
@@ -969,9 +972,9 @@ witness: curl-core multi::tests::a_reused_connection_skips_the_protocol_connect
 file: crates/curl-core/src/multi/state.rs
 witness: curl-core multi::tests::a_request_waiting_to_be_made_times_out_closing_its_connection
 --- old
-            if !x.proto.times_itself() && expired(cx) =>
+            TransferState::Doing(x) | TransferState::DoingMore(x) if x.proto.times_itself() => {
 --- new
-            if false =>
+            TransferState::Doing(x) | TransferState::DoingMore(x) if true || x.proto.times_itself() => {
 
 === a request cut short in DOING keeps its connection
 file: crates/curl-core/src/multi/state.rs
@@ -1208,3 +1211,76 @@ witness: curl-core multi::tests::a_transfer_its_layer_marks_dirty_is_due_at_once
     }
 --- new
     fn mark_dirty(&mut self) {}
+
+=== a transfer out of time as its protocol connect starts connects it
+file: crates/curl-core/src/multi/state.rs
+witness: curl-core proto::http::tests::a_transfer_out_of_time_as_its_protocol_connect_starts_fails_there
+features: test-util
+--- old
+            TransferState::Setup(_) => PassCheck::Connect,
+--- new
+            TransferState::Setup(_) => PassCheck::Connect,
+            TransferState::ProtoConnect(_) => PassCheck::Skipped,
+
+=== a transfer out of time as DO starts makes its request
+file: crates/curl-core/src/multi/state.rs
+witness: curl-core proto::http::tests::a_transfer_out_of_time_as_do_starts_makes_no_request
+features: test-util
+--- old
+            // DO's pieces are one call of C's.
+            TransferState::DoResumed(_) => PassCheck::Skipped,
+--- new
+            // DO's pieces are one call of C's.
+            TransferState::DoResumed(_) | TransferState::Do(_) => PassCheck::Skipped,
+
+=== the pre-request handler is told before DO checks the time left
+file: crates/curl-core/src/multi/state.rs
+witness: curl-core proto::http::tests::a_transfer_out_of_time_as_do_starts_makes_no_request
+features: test-util
+--- old
+    match PassCheck::of(&state) {
+--- new
+    if matches!(state, TransferState::Do(_)) {
+        let _ = prereq(cx);
+    }
+    match PassCheck::of(&state) {
+
+=== a transfer out of time as DONE starts completes
+file: crates/curl-core/src/multi/state.rs
+witness: curl-core proto::http::tests::a_transfer_out_of_time_as_done_starts_fails_with_the_whole_response
+features: test-util
+--- old
+                if d.ending == Ending::Ahead
+                    && d.result.is_ok()
+--- new
+                if false
+                    && d.ending == Ending::Ahead
+                    && d.result.is_ok()
+
+=== a transfer out of time as DONE starts keeps its connection
+file: crates/curl-core/src/multi/state.rs
+witness: curl-core proto::http::tests::a_transfer_out_of_time_as_done_starts_fails_with_the_whole_response
+features: test-util
+--- old
+                    d.premature = true;
+--- new
+                    d.premature = false;
+
+=== a leg after a request that took the transfer's time is not checked as CONNECT starts
+file: crates/curl-core/src/multi/state/leg.rs
+witness: curl-core proto::http::tests::a_redirect_followed_out_of_time_fails_as_its_connect_starts
+features: test-util
+--- old
+    if let Some(kind) = super::connect_out_of_time(cx) {
+--- new
+    if let Some(kind) = None::<ErrorKind> {
+
+=== a redirect's timeout as CONNECT starts says the bytes of the request before
+file: crates/curl-core/src/multi/state/leg.rs
+witness: curl-core proto::http::tests::a_redirect_followed_out_of_time_fails_as_its_connect_starts
+features: test-util
+--- old
+    cx.report_mut().sizes_mut().download = 0;
+    mstate::enter(cx, MState::Setup);
+--- new
+    mstate::enter(cx, MState::Setup);

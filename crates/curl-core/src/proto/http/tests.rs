@@ -2520,6 +2520,184 @@ fn a_pre_request_handler_hears_of_each_request_s_connection() {
     assert!(text.contains(&why), "{text:?}");
 }
 
+/// Takes 1.5 s of `clock`'s time as the progress handler is called the
+/// `nth` time, or as the body or a `Location:` header is written.
+struct Slow {
+    clock: ManualClock,
+    nth: Option<u32>,
+    calls: std::sync::atomic::AtomicU32,
+    on_body: bool,
+    on_location: bool,
+}
+
+impl Slow {
+    fn new(clock: &ManualClock) -> Slow {
+        Slow {
+            clock: clock.clone(),
+            nth: None,
+            calls: std::sync::atomic::AtomicU32::new(0),
+            on_body: false,
+            on_location: false,
+        }
+    }
+
+    fn take(&self) {
+        self.clock.advance(Duration::from_millis(1500));
+    }
+}
+
+impl crate::handler::ProgressHandler for Arc<Slow> {
+    fn progress(
+        &self,
+        _: &mut TransferCx<'_>,
+        _: crate::handler::ProgressNow,
+    ) -> crate::handler::ProgressVerdict {
+        let call = self
+            .calls
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+            + 1;
+        if self.nth == Some(call) {
+            self.take();
+        }
+        crate::handler::ProgressVerdict::Continue
+    }
+}
+
+impl WriteHandler for Arc<Slow> {
+    fn write(&self, _: &mut crate::handler::WriteCx<'_>, _: &[u8]) -> Write {
+        if self.on_body {
+            self.take();
+        }
+        Write::Accepted
+    }
+}
+
+impl HeaderHandler for Arc<Slow> {
+    fn header(&self, _: &mut crate::handler::WriteCx<'_>, line: &[u8], _: HeaderOrigin) -> Write {
+        if self.on_location && line.starts_with(b"Location:") {
+            self.take();
+        }
+        Write::Accepted
+    }
+}
+
+/// A GET of `/a` under a 1 s overall limit, `slow` taking its time where
+/// it says, from a server replying `replies`; the pre-request handler's
+/// calls counted.
+fn slow_get(replies: &[&[u8]], slow: impl FnOnce(&mut Slow)) -> (Ran, usize) {
+    let (mut m, talk, clock) = server(replies, false);
+    let mut s = Slow::new(&clock);
+    slow(&mut s);
+    let s = Arc::new(s);
+    let told = Arc::new(Prereq::default());
+    let ran = get(&mut m, "/a", talk, |o| {
+        o.limits.total = crate::time::TimeLimit::from_millis(1000);
+        o.http.follow = Follow::All;
+        let hook = Handler::prereq(told.clone()).unwrap();
+        o.sockets.make_mut().unwrap().prereq = Some(hook);
+        let progress = Handler::progress(s.clone()).unwrap();
+        o.progress = crate::options::Progress::Handler(progress);
+        if s.on_body {
+            o.callbacks.write = Some(Handler::write(s.clone()).unwrap());
+        }
+        if s.on_location {
+            o.callbacks.header = Some(Handler::header(s.clone()).unwrap());
+        }
+    });
+    let told = told.ports.lock().unwrap().len();
+    (ran, told)
+}
+
+/// A transfer whose time ran out in the pass that connected it fails as
+/// the next starts, in PROTOCONNECT, before its protocol connects, its
+/// request unmade and the pre-request handler not told: as the C build
+/// does with an `xferinfo` callback sleeping past the limit in its first
+/// call (`multi_handle_timeout` at the top of `multi_runsingle`'s loop).
+#[test]
+fn a_transfer_out_of_time_as_its_protocol_connect_starts_fails_there() {
+    let (ran, told) = slow_get(&[OK], |s| s.nth = Some(1));
+    assert_eq!(ran.result, Err(ErrorKind::OperationTimedout));
+    assert_eq!(ran.request, b"", "nothing of the request is sent");
+    assert_eq!(told, 0);
+    let text = ran.seen.text();
+    assert_eq!(
+        text[2..],
+        [
+            "Operation timed out after 1500 milliseconds with 0 bytes received\n",
+            "closing connection #0\n",
+        ],
+        "{text:?}"
+    );
+}
+
+/// A transfer whose time ran out in the pass that connected its protocol
+/// fails as DO's starts, its request unmade and the pre-request handler
+/// not told, which DO tells after the check: as the C build does with an
+/// `xferinfo` callback sleeping past the limit in its second call.
+#[test]
+fn a_transfer_out_of_time_as_do_starts_makes_no_request() {
+    let (ran, told) = slow_get(&[OK], |s| s.nth = Some(2));
+    assert_eq!(ran.result, Err(ErrorKind::OperationTimedout));
+    assert_eq!(ran.request, b"", "nothing of the request is sent");
+    assert_eq!(told, 0);
+    let text = ran.seen.text();
+    assert_eq!(
+        text[2..],
+        [
+            "Operation timed out after 1500 milliseconds with 0 bytes received\n",
+            "closing connection #0\n",
+        ],
+        "{text:?}"
+    );
+}
+
+/// A transfer whose time ran out as its last bytes were written fails as
+/// DONE's pass starts, though the whole response came, its connection
+/// closed: as the C build does with a write callback sleeping past the
+/// limit.
+#[test]
+fn a_transfer_out_of_time_as_done_starts_fails_with_the_whole_response() {
+    let (ran, told) = slow_get(&[OK], |s| s.on_body = true);
+    assert_eq!(ran.result, Err(ErrorKind::OperationTimedout));
+    assert_eq!(ran.request, request_of("/a"));
+    assert_eq!(told, 1);
+    let text = ran.seen.text();
+    let end = &text[text.len() - 2..];
+    assert_eq!(
+        end,
+        [
+            "Operation timed out after 1500 milliseconds with 3 out of 3 bytes received\n",
+            "closing connection #0\n",
+        ],
+        "{text:?}"
+    );
+}
+
+/// A redirect followed with the transfer's time spent fails as the next
+/// leg's CONNECT starts, the time said from that leg's start and the size
+/// the redirect's response said, nothing of it looked up or connected:
+/// as the C build does with a header callback sleeping past the limit on
+/// the `Location:` line.
+#[test]
+fn a_redirect_followed_out_of_time_fails_as_its_connect_starts() {
+    let first = moved("/b", false);
+    let (ran, told) = slow_get(&[&first, OK], |s| s.on_location = true);
+    assert_eq!(ran.result, Err(ErrorKind::OperationTimedout));
+    assert_eq!(ran.request, request_of("/a"));
+    assert_eq!(told, 1);
+    let text = ran.seen.text();
+    let end = &text[text.len() - 3..];
+    assert_eq!(
+        end,
+        [
+            &format!("Connection #0 to host 127.0.0.1:{PORT} left intact\n"),
+            &format!("Issue another request to this URL: 'http://127.0.0.1:{PORT}/b'\n"),
+            "Operation timed out after 0 milliseconds with 0 out of 5 bytes received\n",
+        ],
+        "{text:?}"
+    );
+}
+
 /// A response whose first line the application named as a 200's is read
 /// as one (`CURLOPT_HTTP200ALIASES`).
 #[test]

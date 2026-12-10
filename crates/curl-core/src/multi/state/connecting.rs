@@ -610,10 +610,10 @@ impl Connecting {
     }
 }
 
-/// A step of the connection's setup (`multistate_connecting`): not while
-/// receiving is paused, and not past the transfer's overall time
-/// (`multi_handle_timeout`); its connect limit is judged once the step
-/// has looked at the connection, by its race or after the step.
+/// A step of the connection's setup (`multistate_connecting`), its
+/// overall time checked as the pass started: not while receiving is
+/// paused; its connect limit is judged once the step has looked at the
+/// connection, by its race or after the step.
 pub(super) fn connecting<H: Host>(
     run: &mut Run,
     c: Connecting,
@@ -624,9 +624,9 @@ pub(super) fn connecting<H: Host>(
 }
 
 /// A step of FTP's login as the setup filter connects the chain again
-/// over FTP's filter: not while receiving is paused, nor past the
-/// transfer's overall time; its connect limit, which the login is under
-/// as the setup's, is judged after the step.
+/// over FTP's filter, its overall time checked as the pass started: not
+/// while receiving is paused; its connect limit, which the login is
+/// under as the setup's, is judged after the step.
 pub(super) fn logging_in<H: Host>(
     run: &mut Run,
     l: LoggingIn,
@@ -637,13 +637,6 @@ pub(super) fn logging_in<H: Host>(
 }
 
 fn login_step<H: Host>(l: LoggingIn, cx: &mut StepCx<'_, H>) -> (TransferState, Wake) {
-    let now = cx.rest.now;
-    if let TimeLeft::Expired(_) = cx.total_left_at(now) {
-        return (
-            setup_out_of_time(TransferState::LoggingIn(l), cx, now),
-            Wake::Again,
-        );
-    }
     if StepCx::pause(cx).recv != RecvPause::Running {
         return (TransferState::LoggingIn(l), Wake::Idle);
     }
@@ -826,13 +819,6 @@ fn connecting_step<H: Host>(
     mut c: Connecting,
     cx: &mut StepCx<'_, H>,
 ) -> (TransferState, Wake) {
-    let now = cx.rest.now;
-    if let TimeLeft::Expired(_) = cx.total_left_at(now) {
-        return (
-            setup_out_of_time(TransferState::Connecting(c), cx, now),
-            Wake::Again,
-        );
-    }
     if StepCx::pause(cx).recv != RecvPause::Running {
         return (TransferState::Connecting(c), Wake::Idle);
     }

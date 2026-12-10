@@ -278,10 +278,10 @@ witness: curl-core proto::http::tests::multi_trace::a_request_failing_in_do_gets
 file: crates/curl-core/src/multi/state/leg.rs
 witness: curl-core proto::http::tests::multi_trace::a_redirect_starts_over_from_setup
 --- old
-    sizes.upload_expected = None;
+    cx.report_mut().sizes_mut().download = 0;
     mstate::enter(cx, MState::Setup);
 --- new
-    sizes.upload_expected = None;
+    cx.report_mut().sizes_mut().download = 0;
 
 === a connection reused is set up again
 file: crates/curl-core/src/multi/state/leg.rs

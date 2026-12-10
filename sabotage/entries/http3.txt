@@ -1663,17 +1663,17 @@ witness: curl-core multi::timers::tests::a_timer_kept_no_later_stays_only_when_s
 file: crates/curl-core/src/multi/state.rs
 witness: curl-core proto::http::tests::h3_trace::a_held_back_transfer_keeps_its_quic_connection_up
 --- old
-                            match x.proto.maintain(cx, &mut x.lease) {
+                    match x.proto.maintain(cx, &mut x.lease) {
 --- new
-                            match Ok::<(), ErrorKind>(()) {
+                    match Ok::<(), ErrorKind>(()) {
 
 === a held-back transfer's failed upkeep is let go
 file: crates/curl-core/src/multi/state.rs
 witness: curl-core proto::http::tests::h3_trace::a_held_back_transfer_ends_when_its_upkeep_fails
 --- old
-                                Err(e) => (TransferState::RateLimiting(x).fail(e), Wake::Again),
+                        Err(e) => (TransferState::RateLimiting(x).fail(e), Wake::Again),
 --- new
-                                Err(_) => (TransferState::RateLimiting(x), Wake::Idle),
+                        Err(_) => (TransferState::RateLimiting(x), Wake::Idle),
 
 === a held-back transfer waits on nothing over a kept connection
 file: crates/curl-core/src/multi/state.rs

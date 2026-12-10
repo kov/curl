@@ -348,8 +348,10 @@ witness: curl-core proto::pop3::tests::over_the_wire::answers_a_layer_holds_are_
 features: test-util
 --- old
         TransferState::ProtoConnect(x) | TransferState::ProtoConnecting(x) => {
+            (x, Some(Waiting::Connecting))
 --- new
         TransferState::ProtoConnect(x) => {
+            (x, Some(Waiting::Connecting))
 
 === a connection over TLS from the start serves no transfer of its scheme requiring TLS
 file: crates/curl-core/src/conn/mod.rs
@@ -415,9 +417,9 @@ file: crates/curl-core/src/multi/state.rs
 witness: curl-core proto::pop3::tests::over_the_wire::an_answer_a_layer_holds_in_doing_is_read_without_waiting
 features: test-util
 --- old
-        TransferState::Do(x) | TransferState::Doing(x) => (x, Some(Waiting::Doing)),
+        TransferState::Do(x) | TransferState::DoResumed(x) | TransferState::Doing(x) => {
 --- new
-        TransferState::Do(x) => (x, Some(Waiting::Doing)),
+        TransferState::Do(x) | TransferState::DoResumed(x) => {
 
 === a POP3 connection known dead says QUIT
 file: crates/curl-core/src/proto/pop3.rs

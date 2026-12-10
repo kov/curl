@@ -71,10 +71,10 @@ witness: curl-core proto::http::tests::a_receive_limit_lets_its_rate_through_eac
 file: crates/curl-core/src/multi/state.rs
 witness: curl-core proto::http::tests::a_rate_limited_transfer_times_out
 --- old
-                (TransferState::RateLimiting(x).fail(kind), Wake::Again)
+            TransferState::Exchanging(x) | TransferState::RateLimiting(x) => PassCheck::Total {
 --- new
-                let _ = kind;
-                (TransferState::RateLimiting(x), Wake::Idle)
+            TransferState::RateLimiting(_) => PassCheck::Skipped,
+            TransferState::Exchanging(x) => PassCheck::Total {
 
 === the upload is read past the send limit
 file: crates/curl-core/src/proto/http.rs

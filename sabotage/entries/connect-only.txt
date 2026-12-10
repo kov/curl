@@ -2,9 +2,9 @@
 file: crates/curl-core/src/multi/state.rs
 witness: curl-core proto::http::tests::connect_only::a_handle_that_only_connects_talks_on_its_connection
 --- old
-        TransferState::Do(x) if !cx.easy().options().connect_only.requests() => (
+            Ok(()) if !cx.easy().options().connect_only.requests() => (
 --- new
-        TransferState::Do(x) if false => (
+            Ok(()) if false => (
 
 === a connection only connected goes idle for others
 file: crates/curl-core/src/multi/state.rs

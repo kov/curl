@@ -596,9 +596,10 @@ its filter goes: after the failure's `connect to … failed` for a failed attemp
 race's losers and its oldest attempt pruned, and a 407's redial). A connection that leaves the
 pool traces no `destroy`, as C closes it on its internal handle. With a pollset made while the
 connection is set up, the socket's part in it: `adjust_pollset, !connected, POLLOUT fd=N` for
-each attempt, and `adjust_pollset, sub-chain, POLLIN fd=N` for the socket a handshake runs over,
-which waits to read throughout as C's filter adds it, connected while still in its attempt's
-part of the chain. A socket whose
+each attempt, and `adjust_pollset, sub-chain, POLLIN fd=N` for the socket a handshake runs over
+while its filter is in a chain a parent holds, the race's attempt's or the HTTPS connect filter's
+attempt's (`Chain::socket_held_apart`, C's `cf->chain->parent`); merged into the connection's
+chain, it says nothing, the filters above putting the socket in. A socket whose
 connect fails at once traces its opening, `Immediate connect fail`, its close and the failure,
 as C does. The health check's `is_alive` lines are the multi's internal trace's, as C makes
 that check on its internal handle. Not traced: the receive

@@ -362,9 +362,12 @@ fn a_handler_told_of_a_socket_change_changes_its_transfer() {
     );
 }
 
-/// Through a proxy's tunnel: the wait for the answer to `CONNECT` is on
-/// the socket the handshake runs over, which waits to read as C's socket
-/// filter, connected but not yet in use, adds.
+/// Through a proxy's tunnel to an `http` origin: the wait for the answer
+/// to `CONNECT` is on the socket the handshake runs over, which the
+/// tunnel's filter puts in to read. The socket's filter, merged into the
+/// connection's chain once connected, says nothing: C's says its socket
+/// only from a chain of its own (`cf_socket_adjust_pollset`), and C's
+/// tool through a tunnel to `http://` says no line there.
 #[test]
 fn a_tunnel_s_waits_are_traced_as_c() {
     let talk = Conversation::replies(&[TUNNEL_UP, OK], false).late_replies();
@@ -381,7 +384,6 @@ fn a_tunnel_s_waits_are_traced_as_c() {
             [TIMER] [CONNECTTIMEOUT] expires in 300000000us
             [TIMER] [CONNECTTIMEOUT] gives multi timeout in 300000ms
             [MULTI] [CONNECTING] multi_wait(fds=2, timeout=1000) tinternal=300000
-            [TCP] adjust_pollset, sub-chain, POLLIN fd=1000
             [MULTI] [CONNECTING] pollset[fd=1000 IN], timeouts=1
             [TIMER] [CONNECTTIMEOUT] expires in 300000000us
             [TIMER] [CONNECTTIMEOUT] gives multi timeout in 300000ms

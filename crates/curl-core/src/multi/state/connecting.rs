@@ -401,6 +401,25 @@ pub(super) enum Reached {
 }
 
 impl Connecting {
+    /// The chain as far as the leading setup has got, the filter of the
+    /// handshake under way in it, a tunnel's shown installed.
+    pub(super) fn chain(&self) -> Chain {
+        let head = head_of(self);
+        match self.lead() {
+            Some(lead) => {
+                let under_way = self.handshake(self.leader()).map(Handshake::filter);
+                Chain::of(lead.dialing(), head, lead.reached(), under_way, true)
+            }
+            None => {
+                let dialing = crate::conn::Dialing {
+                    route: &self.route,
+                    dial: crate::conn::Dial::Stream,
+                };
+                Chain::of(dialing, head, SetupPoint::Resolving, None, true)
+            }
+        }
+    }
+
     /// What the socket of the leading setup traces as: a race's second's
     /// is TCP's where the first dials QUIC. With the leading second gone,
     /// the first's, which runs on.
@@ -922,21 +941,7 @@ fn record_failed<H: Host>(
     kind: ErrorKind,
 ) -> (TransferState, Wake) {
     chain_connect_ended(cx, Err(kind));
-    let head = head_of(&c);
-    let chain = match c.lead() {
-        Some(lead) => {
-            let under_way = c.handshake(c.leader()).map(Handshake::filter);
-            Chain::of(lead.dialing(), head, lead.reached(), under_way, true)
-        }
-        None => {
-            let dialing = crate::conn::Dialing {
-                route: &c.route,
-                dial: crate::conn::Dial::Stream,
-            };
-            Chain::of(dialing, head, SetupPoint::Resolving, None, true)
-        }
-    };
-    let chain = chain.on(cx.rank()).failed();
+    let chain = c.chain().on(cx.rank()).failed();
     mstate::trace(cx, format_args!("failed to connect {chain}"));
     report_failed(cx, c.lead().and_then(ConnectMachine::partly_made));
     mstate::trace(

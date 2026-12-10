@@ -30,9 +30,9 @@ file: crates/curl-core/src/multi/state.rs
 witness: curl-core proto::http::tests::setup_trace::a_socks5_handshake_s_states_and_reads_are_traced_as_c
 features: test-util debug-hooks
 --- old
-                if let (true, Some((state, events))) = (dialed, socks) {
+                if let Some((state, events)) = socks {
 --- new
-                if let (false, Some((state, events))) = (dialed, socks) {
+                if let Some((state, events)) = socks.filter(|_| false) {
 
 === a SOCKS proxy's refusal leaves C's state unsaid as failed
 file: crates/curl-core/src/multi/state/socks.rs

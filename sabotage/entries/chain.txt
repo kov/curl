@@ -260,3 +260,21 @@ features: test-util
 --- new
     cx.side_due.eyeballs = SideTimer::Clear;
     let _ = merged;
+
+=== a socket merged into the connection's chain says it waits from a sub-chain
+file: crates/curl-core/src/conn/chain.rs
+witness: curl-core proto::http::tests::wait_trace::a_tunnel_s_waits_are_traced_as_c
+--- old
+    pub(crate) fn socket_held_apart(&self) -> bool {
+        self.sock.is_none()
+--- new
+    pub(crate) fn socket_held_apart(&self) -> bool {
+        true || self.sock.is_none()
+
+=== a connected socket below the HTTPS connect filter says nothing of its wait
+file: crates/curl-core/src/multi/state.rs
+witness: curl-core proto::http::tests::setup_trace::a_socks_wait_to_an_https_origin_says_the_socket_s_too
+--- old
+                if held_apart {
+--- new
+                if false && held_apart {

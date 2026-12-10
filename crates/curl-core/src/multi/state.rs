@@ -1428,6 +1428,10 @@ pub(crate) struct SetupTrace {
     /// Whether the leading setup's sockets are connected, a handshake
     /// under way over the one dialed.
     dialed: bool,
+    /// Whether the filter of the leading setup's socket is in a chain a
+    /// parent holds, which C's says of its connected socket
+    /// (`cf_socket_adjust_pollset`'s `sub-chain`).
+    held_apart: bool,
     /// A SOCKS handshake under way over it: C's state's number, and what
     /// it waits for. C's SOCKS filter, above the connection's socket,
     /// says the pollset in its place (`socks_cf_adjust_pollset`).
@@ -1478,6 +1482,7 @@ impl Run {
                     c.lead().map(ConnectMachine::reached),
                     Some(SetupPoint::Dialed(..))
                 ) || c.lead().is_some_and(|m| m.dial() == Dial::Quic),
+                held_apart: c.chain().socket_held_apart(),
                 socks: match c.lead_handshake() {
                     Some(connecting::Handshake::Socks(socks)) => Some(socks.says()),
                     _ => None,
@@ -1673,6 +1678,7 @@ impl<T: Iterator<Item = (Instant, TimerKind)> + Clone> PollsetTrace<T> {
         }
         if let Some(SetupTrace {
             dialed,
+            held_apart,
             socks,
             component,
             eyeballs: racing,
@@ -1682,7 +1688,12 @@ impl<T: Iterator<Item = (Instant, TimerKind)> + Clone> PollsetTrace<T> {
         {
             for &(key, _) in wants.iter().filter(|(k, _)| own(*k)) {
                 let fd = key.get();
-                if let (true, Some((state, events))) = (dialed, socks) {
+                if !dialed {
+                    let line = format_args!("adjust_pollset, !connected, POLLOUT fd={fd}");
+                    trace::of(cx, component, line);
+                    continue;
+                }
+                if let Some((state, events)) = socks {
                     let way = if events.contains(Events::OUT) {
                         "out"
                     } else {
@@ -1690,11 +1701,12 @@ impl<T: Iterator<Item = (Instant, TimerKind)> + Clone> PollsetTrace<T> {
                     };
                     let line = format_args!("adjust pollset {way} ({state})");
                     trace::of(cx, Component::Socks, line);
-                } else if dialed {
+                }
+                // Connected, its socket filter adds it from a chain of its
+                // own only; merged into the connection's, it leaves the
+                // socket to the filters above, and says nothing.
+                if held_apart {
                     let line = format_args!("adjust_pollset, sub-chain, POLLIN fd={fd}");
-                    trace::of(cx, component, line);
-                } else {
-                    let line = format_args!("adjust_pollset, !connected, POLLOUT fd={fd}");
                     trace::of(cx, component, line);
                 }
             }

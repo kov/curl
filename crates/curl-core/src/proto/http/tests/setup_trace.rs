@@ -549,6 +549,49 @@ fn an_https_setup_is_traced_as_c() {
     assert_eq!(setup_lines(&ran), want);
 }
 
+/// Through a SOCKS proxy to an `https` origin, the SOCKS filter's wait is
+/// said, then the socket's, its filter still in the HTTPS connect filter's
+/// attempt (`cf_socket_adjust_pollset`'s `sub-chain`): C's tool through
+/// SOCKS5 says both to `https://`, the SOCKS filter's alone to `http://`.
+#[test]
+fn a_socks_wait_to_an_https_origin_says_the_socket_s_too() {
+    let (_, libraries) = super::tls::tls();
+    let welcome = crate::tls::fake::WELCOME;
+    let response = crate::tls::fake::records(OK).unwrap();
+    let replies: [&[u8]; 4] = [b"\x05\x00", SOCKS5_GRANTED, welcome, &response];
+    let talk = Conversation::replies(&replies, false)
+        .per_send()
+        .late_replies();
+    let mut m = serving(Peer::Accepts, &[&talk]);
+    let mut e = tracing_setup();
+    e.set_libraries(libraries.clone());
+    let ran = get_with(&mut m, e, "/", talk, |o| {
+        through_socks(o, "socks5h", b"https://origin.example/a");
+    });
+    assert_eq!(ran.result, Ok(()));
+    let said: Vec<String> = ran
+        .seen
+        .text()
+        .into_iter()
+        .map(|l| l.trim_end().to_owned())
+        .filter(|l| l.contains(" adjust pollset ") || l.contains(" adjust_pollset, "))
+        .collect();
+    let socks: Vec<usize> = said
+        .iter()
+        .enumerate()
+        .filter(|(_, l)| l.starts_with("[SOCKS] adjust pollset "))
+        .map(|(i, _)| i)
+        .collect();
+    assert!(!socks.is_empty(), "{said:#?}");
+    for at in socks {
+        assert_eq!(
+            said.get(at + 1).map(String::as_str),
+            Some("[TCP] adjust_pollset, sub-chain, POLLIN fd=1000"),
+            "{said:#?}"
+        );
+    }
+}
+
 /// The lines of a run about the DNS filters' own life and the SOCKS
 /// filter's adding.
 fn name_lines(ran: &Ran) -> Vec<String> {

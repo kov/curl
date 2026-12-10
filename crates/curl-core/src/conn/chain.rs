@@ -432,6 +432,19 @@ impl Chain {
         chain
     }
 
+    /// Whether the filter of its socket is in a chain a parent holds
+    /// (`cf->chain->parent`), which C's socket filter asks before it puts
+    /// its connected socket in the pollset (`cf_socket_adjust_pollset`):
+    /// the race's attempt's, not merged into this one yet, or the HTTPS
+    /// connect filter's attempt's below it, which `setup_view` shows as a
+    /// sub-chain.
+    pub(crate) fn socket_held_apart(&self) -> bool {
+        self.sock.is_none()
+            || self.filters[..self.len]
+                .iter()
+                .any(|&(filter, _)| filter == Component::HttpsConnect)
+    }
+
     /// How many DNS filters it holds.
     pub(crate) fn dns_filters(&self) -> usize {
         self.filters[..self.len]

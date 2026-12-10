@@ -1767,6 +1767,70 @@ witness: curl-core auth::digest::tests::reads_challenges_as_c
 file: crates/curl-core/src/proto/http/final_head.rs
 witness: curl-core proto::http::tests::an_interim_response_sets_nothing
 --- old
-        (!interim).then_some(FinalHead(()))
+        (code >= 200).then_some(FinalHead(()))
 --- new
-        Some(FinalHead(())).filter(|_| interim || !interim)
+        (code >= 100).then_some(FinalHead(()))
+
+=== a head below 100 is a final response's
+file: crates/curl-core/src/proto/http/final_head.rs
+witness: curl-core proto::http::tests::hsts::a_head_below_100_sets_nothing
+--- old
+        (code >= 200).then_some(FinalHead(()))
+--- new
+        (code >= 200 || code < 100).then_some(FinalHead(()))
+
+=== a cookie is stored from any head
+file: crates/curl-core/src/proto/http.rs
+witness: curl-core proto::http::tests::hsts::a_head_below_100_sets_nothing
+--- old
+        if let Some(fin) = final_head
+            && letter == Some(b's')
+            && let Some(value) = strip_name(line.bytes, b"Set-Cookie:")
+--- new
+        if let Some(fin) = final_head.or(FinalHead::of(200))
+            && letter == Some(b's')
+            && let Some(value) = strip_name(line.bytes, b"Set-Cookie:")
+
+=== an HSTS entry is kept from any head
+file: crates/curl-core/src/proto/http.rs
+witness: curl-core proto::http::tests::hsts::a_head_below_100_sets_nothing
+--- old
+        if let Some(fin) = final_head
+            && letter == Some(b's')
+            && let Some(value) = strip_name(line.bytes, b"Strict-Transport-Security:")
+--- new
+        if let Some(fin) = final_head.or(FinalHead::of(200))
+            && letter == Some(b's')
+            && let Some(value) = strip_name(line.bytes, b"Strict-Transport-Security:")
+
+=== an alternative service is kept from any head
+file: crates/curl-core/src/proto/http.rs
+witness: curl-core proto::http::tests::hsts::a_head_below_100_sets_nothing
+--- old
+        if let Some(fin) = final_head
+            && letter == Some(b'a')
+            && let Some(value) = strip_name(line.bytes, b"Alt-Svc:")
+--- new
+        if let Some(fin) = final_head.or(FinalHead::of(200))
+            && letter == Some(b'a')
+            && let Some(value) = strip_name(line.bytes, b"Alt-Svc:")
+
+=== a retry wait is taken from any head
+file: crates/curl-core/src/proto/http.rs
+witness: curl-core proto::http::tests::hsts::a_head_below_100_sets_nothing
+--- old
+                if let Some(fin) = final_head
+                    && letter == Some(b'r')
+--- new
+                if let Some(fin) = final_head.or(FinalHead::of(200))
+                    && letter == Some(b'r')
+
+=== a media type is taken from any head
+file: crates/curl-core/src/proto/http.rs
+witness: curl-core proto::http::tests::hsts::a_head_below_100_sets_nothing
+--- old
+                if let Some(fin) = final_head
+                    && letter == Some(b'c')
+--- new
+                if let Some(fin) = final_head.or(FinalHead::of(200))
+                    && letter == Some(b'c')

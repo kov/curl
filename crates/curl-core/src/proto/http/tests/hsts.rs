@@ -117,6 +117,59 @@ fn a_field_over_http_is_passed_over() {
     assert!(!file.text().contains("sts.example"), "{}", file.text());
 }
 
+/// A head whose status is below 100, refused once it ends, changes nothing
+/// before then: its cookie is not stored, its HSTS and alternative
+/// service not kept, its retry wait and media type not taken, as C's
+/// `httpcode/100 >= 2` passes them over; a 200's are.
+#[test]
+fn a_head_below_100_sets_nothing() {
+    for (status, kept) in [("042 X", false), ("200 OK", true)] {
+        let sts = Temp::new("below-100", "");
+        let alt = Temp::new("below-100-alt", "");
+        let (_backend, libraries) = super::tls::tls();
+        let response = format!(
+            "HTTP/1.1 {status}\r\nSet-Cookie: early=1; path=/\r\n\
+             Strict-Transport-Security: max-age=100\r\n\
+             Alt-Svc: h1=\"next.example:443\"; ma=60\r\n\
+             Retry-After: 30\r\nContent-Type: text/x-early\r\n\
+             Content-Length: 3\r\n\r\nok\n"
+        );
+        let records = fake::records(response.as_bytes()).unwrap();
+        let (mut m, talk) = named_server(&[WELCOME, &records]);
+        let mut e = Easy::new();
+        e.set_libraries(libraries);
+        e.add_hsts_file(Some(sts.name())).unwrap();
+        e.add_alt_svc_file(Some(alt.name())).unwrap();
+        let url = format!("https://sts.example:{PORT}/a");
+        let mut ran = get_with(&mut m, e, "/a", talk, |o| {
+            o.set_url(Some(url.as_bytes())).unwrap();
+            o.http.cookies.make_mut().unwrap().files.push(b"").unwrap();
+        });
+        let result = match kept {
+            true => Ok(()),
+            false => Err(ErrorKind::UnsupportedProtocol),
+        };
+        assert_eq!(ran.result, result, "{status}");
+        let cookies = ran.easy.cookie_list().unwrap();
+        assert_eq!(cookies.is_empty(), !kept, "{status}: {cookies:?}");
+        ran.easy.save_hsts().unwrap();
+        let hsts = sts.text();
+        assert_eq!(hsts.contains("sts.example"), kept, "{status}: {hsts}");
+        ran.easy.save_alt_svc().unwrap();
+        let alt_svc = alt.text();
+        assert_eq!(
+            alt_svc.contains("next.example"),
+            kept,
+            "{status}: {alt_svc}"
+        );
+        let report = ran.easy.report();
+        let wait = kept.then_some(std::time::Duration::from_secs(30));
+        assert_eq!(report.retry_after(), wait, "{status}");
+        let media = kept.then_some(&b"text/x-early"[..]);
+        assert_eq!(report.content_type(), media, "{status}");
+    }
+}
+
 /// Gives the entries it holds, then says it is done, or what `last` says.
 struct Giving {
     entries: Lock<Vec<(&'static str, &'static str, bool)>>,

@@ -13,6 +13,7 @@ use super::framing::{
 };
 use crate::error::ErrorKind;
 use crate::options::AuthMethods;
+use crate::proto::http::FinalHead;
 
 /// The most one assembled line may be, the byte C's buffer keeps for
 /// itself taken off (`CURL_MAX_HTTP_HEADER`).
@@ -68,6 +69,9 @@ pub(crate) struct Line<'a> {
     /// The methods the response's challenges have offered with this line,
     /// the origin's then the proxy's.
     pub(crate) offered: (AuthMethods, AuthMethods),
+    /// A header line's head is a final response's, as its status line
+    /// said: none for any other line.
+    pub(crate) final_head: Option<FinalHead>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -642,9 +646,12 @@ impl HeadParser {
             if kind == LineKind::Header {
                 let status = self.status.expect("headers follow their status line");
                 let following = self.meta.follow().is_some();
-                let heard = self
-                    .meta
-                    .on_header(&self.line, status, &self.exchange.asked);
+                let heard = self.meta.on_header(
+                    &self.line,
+                    status,
+                    FinalHead::of(status.code),
+                    &self.exchange.asked,
+                );
                 self.refused = heard.is_err();
                 note = Notes::one(heard.map_err(HeadError::Framing)?);
                 // A location to follow (`http_header_l`).
@@ -679,6 +686,11 @@ impl HeadParser {
             LineKind::Header => self.meta.coding_tale(&self.line, &self.exchange.asked),
             _ => None,
         };
+        // Made from the status its line read, as the framing's was.
+        let final_head = match kind {
+            LineKind::Header => self.status.and_then(|s| FinalHead::of(s.code)),
+            LineKind::Status(_) | LineKind::End { .. } => None,
+        };
         Ok(HeadEvent::Line(Line {
             bytes: &self.line,
             kind,
@@ -687,6 +699,7 @@ impl HeadParser {
             then,
             codings,
             offered: self.meta.offered(),
+            final_head,
         }))
     }
 

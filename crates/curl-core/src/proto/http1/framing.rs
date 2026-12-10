@@ -16,6 +16,7 @@ use super::response::{HttpVersion, Status};
 use crate::auth::http::{AuthAct, AuthAsked, Heard, HeardNote, Offered, Side};
 use crate::date::{self, BadDate};
 use crate::options::{AuthMethods, Resume, TimeCondition, Unmet};
+use crate::proto::http::FinalHead;
 
 /// The most transfer codings a response may stack (`MAX_ENCODE_STACK`).
 const MAX_CODINGS: u8 = 5;
@@ -497,6 +498,7 @@ impl Meta {
         &mut self,
         line: &[u8],
         status: Status,
+        final_head: Option<FinalHead>,
         asked: &Asked,
     ) -> Result<Option<Note>, FramingError> {
         self.walked = false;
@@ -505,7 +507,8 @@ impl Meta {
             Some(b'l') => return self.header_l(line, status, asked),
             Some(b'p') => {
                 if value_of(line, b"Proxy-Connection:").is_some() {
-                    return Ok(self.proxy_connection(line, status, asked));
+                    return Ok(final_head
+                        .and_then(|fin| self.proxy_connection(line, fin, status.version, asked)));
                 }
                 (status.code == 407
                     && asked.forwarded
@@ -587,13 +590,20 @@ impl Meta {
         Ok(None)
     }
 
-    /// A `Proxy-Connection:` line, which C reads for nothing more
-    /// (`http_header_p`); a 1xx's says nothing of the connection.
-    fn proxy_connection(&mut self, line: &[u8], status: Status, asked: &Asked) -> Option<Note> {
-        if !asked.http_proxy || status.code < 200 {
+    /// A final response's `Proxy-Connection:` line, which C reads for
+    /// nothing more (`http_header_p`); a 1xx's says nothing of the
+    /// connection.
+    fn proxy_connection(
+        &mut self,
+        line: &[u8],
+        _: FinalHead,
+        version: HttpVersion,
+        asked: &Asked,
+    ) -> Option<Note> {
+        if !asked.http_proxy {
             return None;
         }
-        match status.version {
+        match version {
             HttpVersion::Http10 if says(line, b"Proxy-Connection:", b"keep-alive") => {
                 self.close = false;
                 Some(Note::ProxyKeepAlive)

@@ -327,7 +327,12 @@ impl TransferReport {
         self.content_type.as_deref()
     }
 
-    pub(crate) fn set_content_type(&mut self, value: &[u8]) -> Result<(), OutOfMemory> {
+    /// The media type a final response's head gives.
+    pub(crate) fn set_content_type(
+        &mut self,
+        _: crate::proto::http::FinalHead,
+        value: &[u8],
+    ) -> Result<(), OutOfMemory> {
         let mut owned = Vec::new();
         owned.try_extend_from_slice(value)?;
         self.content_type = Some(owned);
@@ -519,7 +524,8 @@ impl TransferReport {
         self.used_proxy = used;
     }
 
-    pub(crate) fn set_retry_after(&mut self, wait: Duration) {
+    /// The wait a final response's head asks for.
+    pub(crate) fn set_retry_after(&mut self, _: crate::proto::http::FinalHead, wait: Duration) {
         self.retry_after = Some(wait);
     }
 

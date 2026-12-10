@@ -2740,7 +2740,7 @@ impl Request {
             .map(u8::to_ascii_lowercase)
             .filter(|_| line.kind == LineKind::Header);
         // A header line's head is the one its status line began.
-        let final_head = FinalHead::unless_interim(*interim);
+        let final_head = line.final_head;
         // What its challenges offer is the report's as the line is read,
         // before it is delivered (`Curl_http_input_auth`).
         let (host, proxy) = line.offered;
@@ -2877,18 +2877,18 @@ impl Request {
                 pipeline.status(cx, line.bytes, *interim)?;
             }
             LineKind::Header => {
-                if final_head.is_some()
+                if let Some(fin) = final_head
                     && letter == Some(b'r')
                     && let Some(wait) = framing::retry_after(line.bytes, cx.unix_time())
                 {
-                    cx.report_mut().set_retry_after(wait);
+                    cx.report_mut().set_retry_after(fin, wait);
                 }
-                if final_head.is_some()
+                if let Some(fin) = final_head
                     && letter == Some(b'c')
                     && let Some(media) = framing::content_type(line.bytes)
                 {
                     cx.report_mut()
-                        .set_content_type(media)
+                        .set_content_type(fin, media)
                         .map_err(|_| ErrorKind::OutOfMemory)?;
                 }
                 pipeline.header(cx, line.bytes, origin)?;

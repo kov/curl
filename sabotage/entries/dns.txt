@@ -1365,3 +1365,12 @@ witness: curl-core multi::socket_tests::a_stalled_resolve_is_tried_again_by_its_
             .and_then(|m| m.resolving_due(&mut DriveCx::new(cx, None)))
 --- new
             .and_then(|m| m.resolving_due(&mut DriveCx::new(cx, None)).filter(|_| false))
+
+=== the oldest resolve's wait stands over a newer one's sooner
+file: crates/curl-core/src/multi/state/connecting.rs
+witness: curl-core multi::late_tests::each_dns_filter_arms_the_name_timer_for_each_resolve_kept
+features: test-util
+--- old
+            && soonest < last
+--- new
+            && soonest < last && false

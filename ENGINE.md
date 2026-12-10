@@ -3282,7 +3282,8 @@ C's `doh_probe_run`). The message and its checks are `curl_core::doh`, free of t
   While the setup runs, each DNS filter of its chain arms `AsyncName` as the pollset is made, once
   for each record kept, the newest first, whose resolve still runs or whose library answered it,
   each for its own wait (`after_step`; C's `cf_dns_adjust_pollset`, `Curl_async_pollset`). The
-  timer being one, the oldest's wait stands, however soon a newer one's is.
+  timer being one, C's oldest's wait stands; here the soonest is armed once more after the walk
+  where it was not the last armed, so it stands (`DIVERGENCE.md`, "Waits C puts off").
 - **A name's HTTPS record.** `https.rs` starts a third probe of its own (`start_https`), named
   `_port._https.name` off port 443, before the name's addresses are asked for; over a Unix socket
   none is asked, its filter taking the socket's path as its address (`cf_dns_start`), and the

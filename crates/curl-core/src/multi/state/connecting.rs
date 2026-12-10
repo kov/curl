@@ -673,9 +673,12 @@ fn after_step<H: Host>(
     // arms the name's timer as the pollset is made, once for each resolve
     // the transfer keeps a record of, the newest first, that wants to run
     // again (`cf_dns_adjust_pollset`, `Curl_resolv_pollset`,
-    // `Curl_async_pollset`). The timer is one, armed again each time: the
-    // oldest's wait stands, however soon a newer one's is. Nothing disarms
-    // it as a record goes: it fires, or the transfer's timers are cleared.
+    // `Curl_async_pollset`). The timer is one, armed again each time; in
+    // C the oldest's wait stands, however soon a newer one's is, and a
+    // library's retry is lost. Here, where the last armed is not the
+    // soonest, the soonest is armed once more after the walk, traced as
+    // any arming is, so it stands (DIVERGENCE.md). Nothing disarms it as
+    // a record goes: it fires, or the transfer's timers are cleared.
     if let Some(c) = state.setup_mut() {
         let now = cx.rest.clock.now();
         let left = match cx.time_left_in(now, Phase::Connecting) {
@@ -684,6 +687,8 @@ fn after_step<H: Host>(
             // `CURL_TIMEOUT_RESOLVE_MS`.
             TimeLeft::Unlimited => Duration::from_secs(300),
         };
+        // The last armed, and the soonest.
+        let mut armed: Option<(Instant, Instant)> = None;
         for _ in 0..c.chain().dns_filters() {
             for n in 0.. {
                 let Some((holder, answered)) = cx.easy().asyncs.nth_newest_held(n) else {
@@ -691,8 +696,19 @@ fn after_step<H: Host>(
                 };
                 if let Some(at) = async_due(c, holder, answered, (now, left), cx) {
                     arm(&mut run.deadlines, cx, TimerKind::AsyncName, at.since(now));
+                    armed = Some((at, armed.map_or(at, |(_, soonest)| soonest.min(at))));
                 }
             }
+        }
+        if let Some((last, soonest)) = armed
+            && soonest < last
+        {
+            arm(
+                &mut run.deadlines,
+                cx,
+                TimerKind::AsyncName,
+                soonest.since(now),
+            );
         }
     }
     (state, wake)

@@ -613,12 +613,13 @@ fn through_a_library_a_record_still_going_on_goes_as_the_chain_connects() {
 
 /// Each DNS filter of the chain arms the name's timer as the pollset is
 /// made, once for each resolve kept that runs, the newest first, each for
-/// its own wait; the timer is one, so the oldest's stands
-/// (`cf_dns_adjust_pollset`, `Curl_resolv_pollset`, `Curl_async_pollset`).
-/// C's tool over c-ares, with the origin's record and AAAA both late
-/// (pytest's test_21_09 against its DNS server), says four lines in each
-/// pass: the addresses', the record's, then both again, the record's the
-/// one that expires.
+/// its own wait (`cf_dns_adjust_pollset`, `Curl_resolv_pollset`,
+/// `Curl_async_pollset`). C's tool over c-ares, with the origin's record
+/// and AAAA both late (pytest's test_21_09 against its DNS server), says
+/// four lines in each pass: the addresses', the record's, then both again,
+/// the record's, the oldest, the one that expires, and AAAA's retry is
+/// lost. Here a fifth line arms the newer addresses' sooner wait again,
+/// and it is the one that expires (DIVERGENCE.md).
 #[test]
 fn each_dns_filter_arms_the_name_timer_for_each_resolve_kept() {
     let backend = Backend::Library {
@@ -657,12 +658,12 @@ fn each_dns_filter_arms_the_name_timer_for_each_resolve_kept() {
     assert!(kept.iter().any(|p| p.0 < won), "{said:#?}");
     assert!(kept.iter().any(|p| p.0 > won), "{said:#?}");
     for (_, armed, expires) in kept {
-        assert_eq!(armed.len(), 4, "{armed:?} {said:#?}");
-        assert_eq!([armed[0], armed[2]], [soon, soon], "{armed:?}");
+        assert_eq!(armed.len(), 5, "{armed:?} {said:#?}");
+        assert_eq!([armed[0], armed[2], armed[4]], [soon; 3], "{armed:?}");
         assert!(armed[1] > soon && armed[3] == armed[1], "{armed:?}");
         assert!(
-            expires.is_some_and(|e| e > soon),
-            "the record's stands: {said:#?}"
+            expires.is_some_and(|e| e <= soon),
+            "the addresses' sooner wait stands: {said:#?}"
         );
     }
 }

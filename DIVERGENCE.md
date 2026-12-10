@@ -139,6 +139,25 @@ so: weaknesses kept because C has them.
   `a_data_read_that_would_block_waits_whatever_the_control_tls_says`
   (`crates/curl-core/src/proto/ftp/tests.rs`).
 
+## Waits C puts off
+
+- **A resolve's sooner wait is not replaced by an older one's.** While a connection is set up,
+  each DNS filter of its chain arms the transfer's one name timer (`ASYNC_NAME`) for each
+  resolve it keeps, the newest first, each for its own wait, and the trace says each, `[TIMER]
+  [ASYNC_NAME] set for N us`, as C's does (`cf_dns_adjust_pollset`, `Curl_resolv_pollset`,
+  `Curl_async_pollset` in `lib/`). In C the last armed stands: the oldest resolve's wait. With
+  an origin's HTTPS record and its addresses both resolving over c-ares, the record's wait,
+  up to the resolve's time left (300 s with no timeout set), replaces the sooner one c-ares
+  gives for the newer AAAA query's resend, about 2 s, so a lost DNS packet is not sent again
+  until other activity or the connect timeout; measured against C's debug build over c-ares
+  with pytest's `test_21_09`. Here, where the last armed is not the soonest, the soonest is
+  armed once more after the walk, so its line is traced too: one `set for` line more than C's
+  in such a pass, the last naming the wait that stands, and the `[TIMER] [ASYNC_NAME] expires
+  in` lines that follow show that sooner wait where C's show the older one. A pass whose last
+  armed is already the soonest, as with a single resolve, traces as C's does. Pinned by
+  `each_dns_filter_arms_the_name_timer_for_each_resolve_kept`
+  (`crates/curl-core/src/multi/late_tests.rs`).
+
 ## Waits C makes blocking
 
 - **SOCKS5's GSS-API messages are sent and read as the socket lets them.** C makes the socket

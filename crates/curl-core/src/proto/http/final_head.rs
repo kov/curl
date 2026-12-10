@@ -6,7 +6,9 @@
 /// or alternative-service entry, a retry wait, a media type, a Negotiate
 /// setting or a proxy's word on the connection the final response never
 /// sent (upstream #24166), and a head below 100, refused only once it
-/// ends, the same before it is refused (C's `httpcode/100 >= 2`).
+/// ends, the same before it is refused (C's `httpcode/100 >= 2`). An RTSP
+/// session id is taken only from a final head too, where C takes an
+/// interim one's (DIVERGENCE.md).
 ///
 /// Each handler of a header that changes such state takes one; only the
 /// head's reader makes it, from the status it read.

@@ -370,6 +370,21 @@ so: weaknesses kept because C has them.
   Measured against the C build. Pinned by `a_switch_nothing_asked_for_is_the_response`
   (`crates/curl-core/src/proto/http/tests.rs`).
 
+- **An RTSP session an interim response names is not kept.** A `Session:` in a 1xx head is
+  checked against the session the handle has, as in C, but becomes the handle's only when the
+  final head names it: a 1xx head changes no state that outlives it, as for cookies, HSTS and
+  alt-svc. C's `Curl_rtsp_parseheader` (`lib/rtsp.c`, called from `lib/http.c`'s header
+  handling for every head) keeps the first `Session:` it reads, interim or final: a server
+  answering `RTSP/1.0 100 Continue` with `Session: interim123`, then `200 OK` with none, gives
+  the handle that session, `CURLINFO_RTSP_SESSION_ID` reports it and the next requests send
+  `Session: interim123`; a final head then naming another session fails with
+  `CURLE_RTSP_SESSION_ERROR`. Here the handle has no session after it, the next request sends
+  none, and a final head's other session is taken. `CSeq:` is read from every head as in C: a
+  final head's replaces an interim one's, and an interim one's stands where the final head has
+  none. Measured against the C build with a libcurl program making four OPTIONS requests on
+  one handle. Pinned by `a_session_an_interim_head_names_is_not_kept`
+  (`crates/curl-core/src/proto/http/tests/rtsp.rs`).
+
 ## Reads C makes smaller
 
 - **A proxy's answer to `CONNECT` is read in bulk.** The tunnel reads what the socket holds, up

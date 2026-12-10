@@ -322,8 +322,12 @@ impl RtspSession {
         }
     }
 
-    /// An id the server at `origin` named in a response.
-    pub(crate) fn from_server(id: Vec<u8>, origin: crate::conn::Peer) -> RtspSession {
+    /// An id the server at `origin` named in a final response's head.
+    pub(crate) fn from_server(
+        id: Vec<u8>,
+        origin: crate::conn::Peer,
+        _: crate::proto::http::FinalHead,
+    ) -> RtspSession {
         RtspSession {
             id,
             from: SessionFrom::Server(origin),

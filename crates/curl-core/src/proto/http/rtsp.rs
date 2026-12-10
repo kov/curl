@@ -14,7 +14,8 @@ use std::fmt;
 use std::num::NonZeroUsize;
 
 use super::{
-    AfterHead, Authorization, Body, Reading, Request, Sending, Stage, auth_trace, made, random,
+    AfterHead, Authorization, Body, FinalHead, Reading, Request, Sending, Stage, auth_trace, made,
+    random,
 };
 use crate::auth::creds::Credentials;
 use crate::auth::gate::Leave;
@@ -902,12 +903,16 @@ impl Request {
 
     /// A header line of the final head or an interim one, after HTTP's own
     /// reading of it (`Curl_rtsp_parseheader`): the CSeq it numbers, the
-    /// session it names, the channels it interleaves.
+    /// session it names, the channels it interleaves. A session is taken
+    /// only from the final head, `final_head` the proof that this is it:
+    /// one an interim head names is checked against the handle's, but is
+    /// not kept for the requests after, where C keeps it.
     pub(super) fn rtsp_header<H: Host>(
         cx: &mut StepCx<'_, H>,
         rtsp: &mut Rtsp,
         origin: &Peer,
         line: &[u8],
+        final_head: Option<FinalHead>,
     ) -> Result<(), ErrorKind> {
         if starts(line, b"CSeq:") {
             let Some(n) = cseq(&line[5..]) else {
@@ -946,14 +951,18 @@ impl Request {
                     ));
                 }
                 Some(_) => {}
+                // An interim head's is not kept (DIVERGENCE.md).
                 None => {
-                    let session = RtspSession::from_server(
-                        super::copied(id)?,
-                        origin.try_clone().map_err(|_| ErrorKind::OutOfMemory)?,
-                    );
-                    cx.easy_mut()
-                        .set_rtsp_session(Some(session))
-                        .map_err(|_| ErrorKind::OutOfMemory)?;
+                    if let Some(fin) = final_head {
+                        let session = RtspSession::from_server(
+                            super::copied(id)?,
+                            origin.try_clone().map_err(|_| ErrorKind::OutOfMemory)?,
+                            fin,
+                        );
+                        cx.easy_mut()
+                            .set_rtsp_session(Some(session))
+                            .map_err(|_| ErrorKind::OutOfMemory)?;
+                    }
                 }
             }
         } else if starts(line, b"Transport:") {

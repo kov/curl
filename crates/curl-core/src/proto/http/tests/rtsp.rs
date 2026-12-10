@@ -400,6 +400,35 @@ fn a_session_named_is_kept_and_checked() {
     );
 }
 
+/// A session an interim head names is not kept: the request after goes
+/// without it, and the final head may name another. C keeps the interim
+/// head's, sends it with the requests after and refuses a final head
+/// naming another (DIVERGENCE.md). The interim head's CSeq is read as C
+/// reads it: the final head's replaces it, and stands for it where the
+/// final head has none.
+#[test]
+fn a_session_an_interim_head_names_is_not_kept() {
+    let first: &[u8] = b"RTSP/1.0 100 Continue\r\nCSeq: 1\r\nSession: early\r\n\r\n\
+RTSP/1.0 200 OK\r\nCSeq: 1\r\nContent-Length: 0\r\n\r\n";
+    let (ran, _) = rtsp(&[first], |_| {});
+    assert_eq!(ran.result, Ok(()));
+    assert!(ran.easy.rtsp_session().is_none());
+    let (ran, _) = rtsp_with(ran.easy, &[&ok_for(2)], false, usize::MAX, |_| {});
+    assert_eq!(ran.result, Ok(()));
+    let request = String::from_utf8_lossy(&ran.request).into_owned();
+    assert!(!request.contains("Session:"), "{request}");
+    let other: &[u8] = b"RTSP/1.0 100 Continue\r\nCSeq: 3\r\nSession: early\r\n\r\n\
+RTSP/1.0 200 OK\r\nSession: late\r\nContent-Length: 0\r\n\r\n";
+    let (ran, _) = rtsp_with(ran.easy, &[other], false, usize::MAX, |_| {});
+    assert_eq!(ran.result, Ok(()), "the interim head's CSeq stands");
+    let session = ran.easy.rtsp_session().map(RtspSession::told);
+    assert_eq!(session, Some(&b"late"[..]));
+    let numbered: &[u8] = b"RTSP/1.0 100 Continue\r\nCSeq: 9\r\n\r\n\
+RTSP/1.0 200 OK\r\nCSeq: 4\r\nSession: late\r\nContent-Length: 0\r\n\r\n";
+    let (ran, _) = rtsp_with(ran.easy, &[numbered], false, usize::MAX, |_| {});
+    assert_eq!(ran.result, Ok(()), "the final head's CSeq replaces it");
+}
+
 /// A copy of the handle takes the session the application set, and not
 /// one a server named: that one is the transfer's, and the copy, which
 /// knows no origin for it, would send it anywhere (#23861).
@@ -448,6 +477,7 @@ fn a_session_goes_only_to_the_origin_that_named_it() {
                 PORT,
                 None,
             ),
+            crate::proto::http::FinalHead::of(200).unwrap(),
         )
     };
     for (session, unrestricted, sent) in [

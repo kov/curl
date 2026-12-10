@@ -2854,7 +2854,7 @@ impl Request {
         if line.kind == LineKind::Header
             && let Some(rtsp) = rtsp
         {
-            Request::rtsp_header(cx, rtsp, peer, line.bytes)?;
+            Request::rtsp_header(cx, rtsp, peer, line.bytes, final_head)?;
         }
         let early = line.early.map_err(|e| head_failed(cx, &e));
         // What reading its transfer codings did, traced before the line, as

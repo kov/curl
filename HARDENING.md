@@ -32,7 +32,9 @@ bug. Store the fact once and derive the decision from it at the point of use:
   different combinations.
 
 Two values that must agree are one value: a count and its buffer, a state and a flag about the
-state, two containers holding one handle.
+state, two containers holding one handle. A keyed store has one insert, and it is an upsert: the
+raw append is private to the store, so no load, merge or copy path can keep a key twice
+(the HSTS cache's `upsert`).
 
 ### A value read once for every decision it takes
 
@@ -61,6 +63,12 @@ A sentinel that means "not known" is the same hazard in the other direction: a d
 replace the width while the flag still said it came from an argument. "Not known" is `None` of
 a `NonZero` type, or a variant of an enum whose every state is a real case (a width that is
 fixed, from an argument, or absent), so a later write cannot leave the two halves out of step.
+
+An invalid value narrows; it never widens. A scope (a path, a domain, a lifetime) that fails
+its check is refused or read as the narrowest it can mean, and an attribute that is ignored
+leaves nothing behind: a cookie file's path that does not start with `/` drops its line rather
+than become `/`, and a Max-Age that does not parse is capped as a valid one is (`Expiry::said`,
+the only way a server's word becomes an expiry).
 
 ### An empty message is a message
 
@@ -144,7 +152,9 @@ Every loop driven by peer input returns to the multi after bounded work, and eve
 from the peer has a cap set by our side or the user. A layer says data is pending only when a
 read would give something, or the transfer reads again and again for nothing: the capsule
 layer answers from its parser, not its byte count (`CapsuleLayer::data_pending`). A delay the
-peer names is clamped where it is read (`MAX_RETRY_AFTER`).
+peer names is clamped where it is read (`MAX_RETRY_AFTER`). A parse is linear in its input: a
+scan stops at the first byte that settles its answer, and a search over offsets never reads a
+run again from each one (FTP's 227 and 150 numbers, read one run of digits at a time).
 
 ### A failure is not a count
 
@@ -169,7 +179,10 @@ the fact, and every layer contributes to that place rather than overriding a sec
 `unwrap_or_default()`, `.ok()` and `Err(_) => {}` on a foreign library's result turn a refusal
 into a value that means something else: quiche's "stream stopped" became "nothing taken", and an
 upload was offered again for ever. A binding returns the library's answer as an enum the caller
-must match (`BodyRefused`).
+must match (`BodyRefused`; a TLS session's `RecvFailed` and `SendFailed`, each failure refused,
+retryable or fatal, with no conversion that picks one for it). A check that validates a value
+returns the validated value, so a caller has nothing to use after an `Err`: `alpn_negotiated`
+returns the protocol to speak, and no backend sets one itself.
 
 ### An unsafe module's safe surface is sound in any order
 
@@ -191,7 +204,9 @@ the read it guards are one function.
 `assert!` and `expect` are for violated internal invariants. A state that peer input can reach
 through another module's dispatch is not internal: there the function returns an error, or
 takes a value only the right state can produce. A failed operation leaves its state failed, not
-at a value that can be entered again (a TLS layer whose handshake failed stays failed). A
+at a value that can be entered again (a TLS layer whose handshake failed stays failed, and so
+does one whose session failed fatally after it: nothing more reaches the library, not even a
+goodbye). A
 failure returned once and not kept lets the next call go on as if nothing failed: each stage
 that can fail keeps its failure as its own state, as a WebSocket decoder does outside the step. The same
 holds for states an application can reach from its own callbacks: a handle added from inside its
@@ -203,7 +218,10 @@ Where a later step must only run after a check, the check returns a value only i
 make, and the step takes it: `OriginTrusted` and `SameOrigin` from the gate, `HostVerified` from
 the SSH host-key check, `Checked` from TLS verification. A `bool` at a decision point is a
 question someone answered elsewhere; an enum with a variant per case names the answer, and two
-positional `bool`s are a call site waiting to swap them.
+positional `bool`s are a call site waiting to swap them. A proof is made from the fact itself,
+not from a flag about it: a head is final by its status code (`FinalHead::of`), and every
+handler of state that outlives the response (cookies, HSTS, Alt-Svc, Retry-After, the media
+type, the RTSP session) takes the token, so a 1xx or a 0xx head changes none of it.
 
 ### Check, then change through what the check returns
 
@@ -213,12 +231,41 @@ state half changed when the check refuses, or freed when it was still in use: a 
 posted mime tree is let go of only through `ForPost::into_post`, which only
 `attachable_to_post` makes, after it has refused a tree attached elsewhere or one that does not
 rewind. Where two uses check different things, each has its own value: a tree checked for a
-handle is not one checked against a part's root (`ForPart`).
+handle is not one checked against a part's root (`ForPart`). A step that depends on an earlier
+one succeeding takes what that step returns, not a place in the statement order: the tool saves
+an ETag only with the `Closed` its output's close returned.
 
 ### One door to the application's handlers
 
 The write and header handlers are reached through `deliver` alone, which applies the pause and
-the size limit in one place. A second caller is a second place to forget them.
+the size limit in one place. A second caller is a second place to forget them. RTSP's
+interleaved RTP is still one, as in C (`deliver::rtp`, not counted against the size limit);
+upstream's fix is pending (#23804, #24169).
+
+### Teardown claims before it calls out
+
+An object being destroyed stops answering as live before any application code runs: a free
+function, a lock function, a socket callback. Then a call back into it finds nothing to free
+twice. A share clears its mark before its fields go and calls no lock function at cleanup; a
+mime tree is marked as being freed, and stays allocated, until its parts' free functions have
+run, and `curl_mime_free` refuses a tree so marked. No reference into the object is held across
+the call out.
+
+### A secret is zeroed where it is made
+
+A password and everything that stands for it (a key, a Digest HA1, an HMAC result) lives only in
+`Secret`, which zeroes its bytes as it goes, lends them and never moves them out. Each is built
+at its full length first, so no reallocation leaves a copy behind in freed memory. Not yet so:
+the options' login and the proxy's, netrc's and the URL's copies of a password, and bearer
+tokens.
+
+### Nothing is destroyed before what replaces it is in hand
+
+A target is emptied, cut or replaced only once the first read of what goes in its place has
+succeeded, or the new content is written beside it and renamed over it (`save::replace`). A
+`file://` upload opens its target whole and empties it after the body's first read; an SFTP
+upload reads its first piece before it opens the remote file to cut it (`Sending::read_first`).
+A source that fails at once leaves the target as it was.
 
 ### A record is checked, not trusted
 

@@ -826,7 +826,7 @@ features: test-util
 
 === a request made past its time limit is not checked against it before its end
 file: crates/curl-core/src/multi/state.rs
-witness: curl-core proto::file::tests::an_upload_past_its_time_limit_is_written_then_times_out
+witness: curl-core multi::tests::a_request_made_past_its_time_limit_times_out_in_did
 features: test-util
 --- old
         TransferState::Did(x) if expired(cx) => {

@@ -7187,3 +7187,56 @@ fn fail_ipv6_leaves_the_application_s_sockets_be() {
         "{lines:#?}"
     );
 }
+
+/// A pre-request handler that takes `took` of `clock`'s time.
+struct SlowPrereq {
+    clock: ManualClock,
+    took: Duration,
+}
+
+impl crate::handler::PrereqHandler for SlowPrereq {
+    fn prereq(
+        &self,
+        _: &mut TransferCx<'_>,
+        _: Option<&crate::report::Ends>,
+    ) -> Result<(), crate::multi::Abort> {
+        self.clock.advance(self.took);
+        Ok(())
+    }
+}
+
+/// A request made with the transfer's time spent, here in a pre-request
+/// handler, fails as out of time as DID's step starts, though the
+/// request itself went well: C checks the time left at the top of each
+/// pass of `multi_runsingle`'s loop, DID's too (`multi_handle_timeout`).
+/// A `file:` download of an empty file makes the whole request in DO,
+/// its loop reading nothing and so checking no limit (`file_read`), and
+/// has nothing to exchange: DID's check is the only one it meets.
+#[test]
+fn a_request_made_past_its_time_limit_times_out_in_did() {
+    let dir = std::env::temp_dir().join(format!("curl-core-did-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir(&dir).unwrap();
+    std::fs::write(dir.join("empty"), b"").unwrap();
+    #[cfg(unix)]
+    let url = format!("file://{}/empty", dir.display());
+    #[cfg(windows)]
+    let url = format!("file:///{}/empty", dir.display()).replace('\\', "/");
+    let (mut m, clock) = multi();
+    let mut e = easy(&url);
+    let o = e.options_mut();
+    o.limits.total = TimeLimit::from_millis(1000);
+    let slow = SlowPrereq {
+        clock: clock.clone(),
+        took: Duration::from_millis(1500),
+    };
+    let hook = crate::handler::Handler::prereq(slow).unwrap();
+    o.sockets.make_mut().unwrap().prereq = Some(hook);
+    let id = m.add(Box::new(e), (), &mut NoEvents).unwrap();
+    m.perform(&mut NoEvents).unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert_eq!(
+        messages(&mut m),
+        [(id.index(), Err(ErrorKind::OperationTimedout), 0)]
+    );
+}

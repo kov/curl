@@ -7,20 +7,96 @@
 use curl_alloc::TryVec as _;
 
 /// The decimal number `s` starts with, no more than `max`, and what
-/// follows it (`curlx_str_number`): none without a digit, or past `max`.
+/// follows it (`curlx_str_number`): none without a digit, or past `max`,
+/// read no further than the first digit past it.
 pub(crate) fn number(s: &[u8], max: u64) -> Option<(u64, &[u8])> {
-    let digits = s.iter().take_while(|b| b.is_ascii_digit()).count();
-    if digits == 0 {
-        return None;
-    }
     let mut n: u64 = 0;
-    for &d in &s[..digits] {
+    let mut digits = 0;
+    for &d in s {
+        step();
+        if !d.is_ascii_digit() {
+            break;
+        }
         n = n.checked_mul(10)?.checked_add(u64::from(d - b'0'))?;
         if n > max {
             return None;
         }
+        digits += 1;
     }
-    Some((n, &s[digits..]))
+    (digits > 0).then(|| (n, &s[digits..]))
+}
+
+/// The number `number` reads at the first offset of `s` before `limit`
+/// that has one `then` takes what follows of, and what `then` made of
+/// it: what reading at each offset in turn finds (C's loops over
+/// `curlx_str_number`), in steps linear in `s`, where reading at each
+/// offset in turn reads a run of digits once for each of its offsets.
+///
+/// From each offset of a run of digits, `number` reads to the run's end
+/// or fails past `max`, so what follows is the same for all those it
+/// reads at, and the value falls as the offset moves on: the first offset
+/// it reads at is the one, and if `then` refuses what follows, no other
+/// offset of the run is.
+fn first_number<T>(
+    s: &[u8],
+    limit: usize,
+    max: u64,
+    then: impl Fn(&[u8]) -> Option<T>,
+) -> Option<(u64, T)> {
+    let mut at = 0;
+    while at < limit.min(s.len()) {
+        step();
+        if !s[at].is_ascii_digit() {
+            at += 1;
+            continue;
+        }
+        let mut end = at;
+        while end < s.len() && s[end].is_ascii_digit() {
+            step();
+            end += 1;
+        }
+        if let Some((from, n)) = fitting_tail(&s[at..end], max)
+            && at + from < limit
+            && let Some(t) = then(&s[end..])
+        {
+            return Some((n, t));
+        }
+        at = end;
+    }
+    None
+}
+
+/// Where the longest tail of the run of digits `run` whose value is no
+/// more than `max` starts, and that value: none if no tail is.
+fn fitting_tail(run: &[u8], max: u64) -> Option<(usize, u64)> {
+    let mut value: u64 = 0;
+    // The place of the digit at `i`, none once past what a u64 holds.
+    let mut place = Some(1u64);
+    for i in (0..run.len()).rev() {
+        step();
+        let d = u64::from(run[i] - b'0');
+        if d != 0 {
+            let more = place
+                .and_then(|p| p.checked_mul(d))
+                .and_then(|v| v.checked_add(value))
+                .filter(|&v| v <= max);
+            match more {
+                Some(v) => value = v,
+                None if i + 1 == run.len() => return None,
+                None => return Some((i + 1, value)),
+            }
+        }
+        place = place.and_then(|p| p.checked_mul(10));
+    }
+    Some((0, value))
+}
+
+/// One byte looked at by the parses here, counted by the tests that
+/// bound their work.
+#[inline]
+fn step() {
+    #[cfg(test)]
+    tests::step();
 }
 
 /// The text after a reply's code and its space: from its fifth byte, as C
@@ -53,15 +129,18 @@ pub(crate) fn epsv_port(line: &[u8]) -> Result<Option<u16>, ()> {
 /// text: an IPv4 address and a port's two bytes (`match_pasv_6nums`).
 pub(crate) fn pasv_numbers(line: &[u8]) -> Option<[u8; 6]> {
     let s = text(line);
-    (0..s.len()).find_map(|at| six(&s[at..]))
+    let (first, rest) = first_number(s, s.len(), 0xff, five)?;
+    let mut out = [0u8; 6];
+    out[0] = first as u8;
+    out[1..].copy_from_slice(&rest);
+    Some(out)
 }
 
-fn six(mut p: &[u8]) -> Option<[u8; 6]> {
-    let mut out = [0u8; 6];
-    for (i, slot) in out.iter_mut().enumerate() {
-        if i > 0 {
-            p = p.strip_prefix(b",")?;
-        }
+/// The five numbers after a `PASV` answer's first, each after a comma.
+fn five(mut p: &[u8]) -> Option<[u8; 5]> {
+    let mut out = [0u8; 5];
+    for slot in &mut out {
+        p = p.strip_prefix(b",")?;
         let (n, rest) = number(p, 0xff)?;
         *slot = n as u8;
         p = rest;
@@ -129,10 +208,11 @@ pub(crate) fn size(line: &[u8]) -> Option<u64> {
 /// The size a `RETR` answer's `(N bytes)` says, the first number in the
 /// line followed by a space and `bytes` (`ftp_state_get_resp`).
 pub(crate) fn transfer_size(line: &[u8]) -> Option<u64> {
-    (0..line.len().saturating_sub(7)).find_map(|i| {
-        let (n, rest) = number(&line[i..], i64::MAX as u64)?;
-        rest.strip_prefix(b" ")?.starts_with(b"bytes").then_some(n)
-    })
+    // C looks at each offset before the last seven bytes, "1 bytes"'s
+    // length.
+    let limit = line.len().saturating_sub(7);
+    let bytes = |rest: &[u8]| rest.strip_prefix(b" ")?.starts_with(b"bytes").then_some(());
+    first_number(line, limit, i64::MAX as u64, bytes).map(|(n, ())| n)
 }
 
 /// A file's time an `MDTM` answer gives (213), `YYYYMMDDHHMMSS` at its
@@ -185,6 +265,158 @@ pub(crate) fn system(line: &[u8]) -> &[u8] {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::cell::Cell;
+
+    thread_local! {
+        /// The steps the parses here may take on this thread, and those
+        /// they took.
+        static STEPS: Cell<(u64, u64)> = const { Cell::new((u64::MAX, 0)) };
+    }
+
+    /// A step, past the budget a panic rather than a run of billions.
+    pub(super) fn step() {
+        STEPS.with(|s| {
+            let (budget, taken) = s.get();
+            assert!(taken < budget, "past the budget of {budget} steps");
+            s.set((budget, taken + 1));
+        });
+    }
+
+    /// What `f` makes in no more than `budget` steps.
+    fn within<T>(budget: u64, f: impl FnOnce() -> T) -> T {
+        STEPS.with(|s| s.set((budget, 0)));
+        let out = f();
+        STEPS.with(|s| s.set((u64::MAX, 0)));
+        out
+    }
+
+    /// C's reading of a `PASV` answer, at each offset in turn
+    /// (`match_pasv_6nums`).
+    fn pasv_at_each_offset(line: &[u8]) -> Option<[u8; 6]> {
+        let s = text(line);
+        (0..s.len()).find_map(|at| {
+            let mut p = &s[at..];
+            let mut out = [0u8; 6];
+            for (i, slot) in out.iter_mut().enumerate() {
+                if i > 0 {
+                    p = p.strip_prefix(b",")?;
+                }
+                let (n, rest) = number(p, 0xff)?;
+                *slot = n as u8;
+                p = rest;
+            }
+            Some(out)
+        })
+    }
+
+    /// C's reading of a `RETR` answer's size, at each offset in turn
+    /// (`ftp_state_get_resp`).
+    fn transfer_size_at_each_offset(line: &[u8]) -> Option<u64> {
+        (0..line.len().saturating_sub(7)).find_map(|i| {
+            let (n, rest) = number(&line[i..], i64::MAX as u64)?;
+            rest.strip_prefix(b" ")?.starts_with(b"bytes").then_some(n)
+        })
+    }
+
+    /// Every line of up to five of these pieces is read as reading at
+    /// each offset in turn reads it: numbers past each maximum, leading
+    /// zeros, and runs a number fits the end of.
+    #[test]
+    fn a_reply_s_numbers_are_those_read_at_each_offset() {
+        let pieces: [&[u8]; 12] = [
+            b"0",
+            b"1",
+            b"5",
+            b"25",
+            b"255",
+            b"256",
+            b",",
+            b"x",
+            b" bytes",
+            b"9223372036854775807",
+            b"9223372036854775808",
+            b"99999999999999999999",
+        ];
+        let mut line = Vec::new();
+        let mut at = [0usize; 5];
+        for len in 0..=at.len() {
+            at.fill(0);
+            loop {
+                line.clear();
+                line.extend_from_slice(b"227 ");
+                for &i in &at[..len] {
+                    line.extend_from_slice(pieces[i]);
+                }
+                let shown = String::from_utf8_lossy(&line);
+                assert_eq!(pasv_numbers(&line), pasv_at_each_offset(&line), "{shown:?}");
+                assert_eq!(
+                    transfer_size(&line),
+                    transfer_size_at_each_offset(&line),
+                    "{shown:?}"
+                );
+                // The next line of `len` pieces, or none.
+                let Some(i) = (0..len).rev().find(|&i| at[i] + 1 < pieces.len()) else {
+                    break;
+                };
+                at[i] += 1;
+                at[i + 1..len].fill(0);
+            }
+        }
+    }
+
+    /// A reply as long as a reply may be is read in steps a small
+    /// multiple of its length, whatever its digits: C's reading at each
+    /// offset in turn reads a run of zeros once for each of its offsets,
+    /// and a run of other digits up to the first past the maximum.
+    #[test]
+    fn a_reply_s_numbers_are_read_in_linear_steps() {
+        use crate::proto::pingpong::BUFFER_MAX;
+        let n = BUFFER_MAX - 8;
+        let run = |d: u8| vec![d; n];
+        // Runs of zeros, each run's four after it read again from it,
+        // and never six numbers.
+        let mut zeros_apart = Vec::new();
+        while zeros_apart.len() < n {
+            for _ in 0..4 {
+                zeros_apart.extend_from_slice(&[b'0'; 1000]);
+                zeros_apart.push(b',');
+            }
+            zeros_apart.extend_from_slice(&[b'0'; 1000]);
+            zeros_apart.push(b'x');
+        }
+        let mut zeros_then_nines = run(b'0');
+        zeros_then_nines.extend_from_slice(b"999");
+        let budget = 16 * BUFFER_MAX as u64;
+        for text in [
+            run(b'9'),
+            run(b'0'),
+            run(b'1'),
+            zeros_then_nines,
+            zeros_apart,
+        ] {
+            let mut line = b"227 ".to_vec();
+            line.extend_from_slice(&text);
+            let mut retr = line.clone();
+            retr.extend_from_slice(b"\r\n");
+            within(budget, || pasv_numbers(&line));
+            within(budget, || transfer_size(&retr));
+        }
+        // What is read stays what it was.
+        let mut zeros = b"227 ".to_vec();
+        zeros.extend_from_slice(&[b'0'; 6000]);
+        zeros.extend_from_slice(b"1,2,3,4,5,6");
+        assert_eq!(
+            within(budget, || pasv_numbers(&zeros)),
+            Some([1, 2, 3, 4, 5, 6])
+        );
+        let mut sized = b"150 (".to_vec();
+        sized.extend_from_slice(&[b'9'; 6000]);
+        sized.extend_from_slice(b"000123 bytes)\r\n");
+        assert_eq!(
+            within(budget, || transfer_size(&sized)),
+            Some(999_999_999_999_000_123)
+        );
+    }
 
     #[test]
     fn numbers_are_read_as_c_reads_them() {

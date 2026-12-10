@@ -1140,3 +1140,23 @@ features: test-util
                 .time_left_in(now, super::timers::Phase::SecondConnecting(since)),
 --- new
                 .time_left_in(now, super::timers::Phase::Connecting),
+
+=== a reply's run of digits is read again from each of its offsets
+file: crates/curl-core/src/proto/ftp/reply.rs
+witness: curl-core proto::ftp::reply::tests::a_reply_s_numbers_are_read_in_linear_steps
+--- old
+            return Some((n, t));
+        }
+        at = end;
+--- new
+            return Some((n, t));
+        }
+        at += 1;
+
+=== a run's tail past a reply number's maximum is taken for its number
+file: crates/curl-core/src/proto/ftp/reply.rs
+witness: curl-core proto::ftp::reply::tests::a_reply_s_numbers_are_those_read_at_each_offset
+--- old
+                .filter(|&v| v <= max);
+--- new
+                .filter(|&v| v <= max || v > 0);

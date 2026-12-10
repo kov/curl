@@ -187,8 +187,9 @@ witness: curl-sys-abi handle_tests::a_part_read_answering_stop_filling_fails
 file: crates/curl-sys-abi/src/mime.rs
 witness: curl-sys-abi mime::tests::frees_call_each_free_function_once
 --- old
-            clear_content(&mut part);
+            content => unsafe { release(content) },
 --- new
+            _ => {}
 
 === a POST of its own still sends the tree
 file: crates/curl-sys-abi/src/setopt/mod.rs
@@ -323,11 +324,16 @@ file: crates/curl-sys-abi/src/mime.rs
 witness: curl-sys-abi mime::tests::a_refused_tree_leaves_the_part_s_subparts
 --- old
     let Some(sub) = sub else {
-        clear_content(p);
+        // The part itself, `p` borrowed no more.
+        let at = NonNull::new(part.cast::<ShimPart>()).expect("a part was found at it");
+        // SAFETY: as the caller guarantees.
+        unsafe { clear_content(at) };
         return CURLE_OK;
     };
 --- new
-    clear_content(p);
+    let at = NonNull::new(part.cast::<ShimPart>()).expect("a part was found at it");
+    // SAFETY: as the caller guarantees.
+    unsafe { clear_content(at) };
     let Some(sub) = sub else {
         return CURLE_OK;
     };
@@ -393,3 +399,19 @@ witness: curl-core mime::tests::unit3227_a_shrunk_file_fails_the_read
         Got::Bytes(0) if src.size.is_some_and(|size| src.offset < size) => Got::Error,
 --- new
         Got::Bytes(0) if false => Got::Error,
+
+=== a tree freed again from inside its own free is freed twice
+file: crates/curl-sys-abi/src/mime.rs
+witness: curl-sys-abi mime::tests::a_free_function_freeing_its_tree_again_is_refused
+--- old
+        Parent::Freeing(_) => return,
+--- new
+        Parent::Freeing(_) => {}
+
+=== a part a free function adds to the tree being freed is left behind
+file: crates/curl-sys-abi/src/mime.rs
+witness: curl-sys-abi mime::tests::a_free_function_freeing_its_tree_again_is_refused
+--- old
+        while let Some(parts) = unsafe { taken_parts(m) } {
+--- new
+        for parts in unsafe { taken_parts(m) } {

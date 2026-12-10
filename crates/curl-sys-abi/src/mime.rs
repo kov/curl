@@ -282,10 +282,31 @@ pub unsafe extern "C" fn curl_mime_encoder(
 }
 const _: ffi::proto::curl_mime_encoder = curl_mime_encoder;
 
-/// Let go of a part's content (`cleanup_part_content`): the free function
-/// called, subparts freed.
-fn clear_content(p: &mut ShimPart) {
-    match core::mem::take(&mut p.content) {
+/// Take a part's content from it, its reading started over, for
+/// [`release`] once nothing borrows the part (`cleanup_part_content`).
+///
+/// # Safety
+///
+/// `part` is a live part no reference is held to.
+unsafe fn take_content(part: NonNull<ShimPart>) -> PartContent {
+    // SAFETY: as the caller guarantees; the borrow ends here, before
+    // anything calls out.
+    let p = unsafe { &mut *part.as_ptr() };
+    p.reached.set(false);
+    core::mem::take(&mut p.content)
+}
+
+/// Let go of content taken from a part (`cleanup_part_content`): the free
+/// function called, subparts freed. The application's code runs, and may
+/// reach the part and its tree through its own pointers, so nothing of
+/// either is borrowed across it.
+///
+/// # Safety
+///
+/// `content` was taken from its part ([`take_content`]), and no reference
+/// into a tree or part is held.
+unsafe fn release(content: PartContent) {
+    match content {
         PartContent::Callback(cb) => {
             if let Some(free) = cb.free {
                 // SAFETY: the application's free function takes its
@@ -297,7 +318,34 @@ fn clear_content(p: &mut ShimPart) {
         PartContent::Subparts(sub) => unsafe { free_tree(sub) },
         PartContent::None | PartContent::Data(_) | PartContent::File(_) => {}
     }
-    p.reached.set(false);
+}
+
+/// Let go of a part's content: taken from it, then released.
+///
+/// # Safety
+///
+/// `part` is a live part no reference is held to.
+unsafe fn clear_content(part: NonNull<ShimPart>) {
+    // SAFETY: as the caller guarantees.
+    let content = unsafe { take_content(part) };
+    // SAFETY: taken from the part just now, under a borrow that ended.
+    unsafe { release(content) };
+}
+
+/// The part at `part`, its content let go of first, as each of C's
+/// setters of a part's content begins (`cleanup_part_content`), or none
+/// for NULL. The reference is made after the application's free function
+/// has run, which may have reached the part through its own pointer.
+///
+/// # Safety
+///
+/// `part` is NULL or a live part no reference is held to.
+unsafe fn cleared<'a>(part: *mut curl_mimepart) -> Option<&'a mut ShimPart> {
+    let at = NonNull::new(part.cast::<ShimPart>())?;
+    // SAFETY: as the caller guarantees.
+    unsafe { clear_content(at) };
+    // SAFETY: as the caller guarantees.
+    unsafe { part_at(part) }
 }
 
 /// # Safety
@@ -311,10 +359,9 @@ pub unsafe extern "C" fn curl_mime_data(
     datasize: usize,
 ) -> CURLcode {
     // SAFETY: as the caller guarantees.
-    let Some(p) = (unsafe { part_at(part) }) else {
+    let Some(p) = (unsafe { cleared(part) }) else {
         return CURLE_BAD_FUNCTION_ARGUMENT;
     };
-    clear_content(p);
     if data.is_null() {
         return CURLE_OK;
     }
@@ -370,10 +417,9 @@ pub unsafe extern "C" fn curl_mime_filedata(
     filename: *const c_char,
 ) -> CURLcode {
     // SAFETY: as the caller guarantees.
-    let Some(p) = (unsafe { part_at(part) }) else {
+    let Some(p) = (unsafe { cleared(part) }) else {
         return CURLE_BAD_FUNCTION_ARGUMENT;
     };
-    clear_content(p);
     if filename.is_null() {
         return CURLE_OK;
     }
@@ -408,10 +454,9 @@ pub unsafe extern "C" fn curl_mime_data_cb(
     arg: *mut c_void,
 ) -> CURLcode {
     // SAFETY: as the caller guarantees.
-    let Some(p) = (unsafe { part_at(part) }) else {
+    let Some(p) = (unsafe { cleared(part) }) else {
         return CURLE_BAD_FUNCTION_ARGUMENT;
     };
-    clear_content(p);
     if let Some(read) = readfunc {
         p.content = PartContent::Callback(Callback {
             read,
@@ -517,7 +562,10 @@ pub unsafe extern "C" fn curl_mime_subparts(
         return CURLE_OK;
     }
     let Some(sub) = sub else {
-        clear_content(p);
+        // The part itself, `p` borrowed no more.
+        let at = NonNull::new(part.cast::<ShimPart>()).expect("a part was found at it");
+        // SAFETY: as the caller guarantees.
+        unsafe { clear_content(at) };
         return CURLE_OK;
     };
     // Not under itself: its root is the topmost tree above the part.
@@ -537,7 +585,8 @@ pub unsafe extern "C" fn curl_mime_subparts(
     // The part itself, not a pointer made from `p`: the write through `p`
     // would invalidate one.
     let at = NonNull::new(part.cast::<ShimPart>()).expect("a part was found at it");
-    ready.into_subparts(p, at);
+    // SAFETY: as the caller guarantees; `p` is borrowed no more.
+    unsafe { ready.into_subparts(at) };
     CURLE_OK
 }
 
@@ -614,14 +663,21 @@ unsafe fn attachable(
 }
 
 impl ForPart {
-    /// Make it `p`'s subparts, `p` being the part at `at`, letting go of
-    /// what `p` held.
-    fn into_subparts(self, p: &mut ShimPart, at: NonNull<ShimPart>) {
-        clear_content(p);
+    /// Make it the subparts of the part at `at`, letting go of what the
+    /// part held.
+    ///
+    /// # Safety
+    ///
+    /// `at` is a live part no reference is held to.
+    unsafe fn into_subparts(self, at: NonNull<ShimPart>) {
+        // SAFETY: as the caller guarantees.
+        unsafe { clear_content(at) };
         // SAFETY: checked live by `attachable`, and attached to nothing
         // until now.
         unsafe { (*self.0.as_ptr()).parent = Parent::Part(at) };
-        p.content = PartContent::Subparts(self.0);
+        // SAFETY: as the caller guarantees, the part borrowed only now,
+        // after the application's free function ran.
+        unsafe { (*at.as_ptr()).content = PartContent::Subparts(self.0) };
     }
 }
 
@@ -642,33 +698,75 @@ const _: ffi::proto::curl_mime_subparts = curl_mime_subparts;
 /// Free a tree and everything under it, without recursing: each tree of
 /// subparts is queued through its `parent` (`curl_mime_free`).
 ///
+/// The tree, and each tree queued, says it is being freed before any of
+/// the application's free functions runs, and stays allocated until its
+/// parts' have: one that frees it again from inside finds it being freed
+/// and is refused (`curl_mime_free`), and nothing of it is borrowed
+/// across a call out. A part a free function adds meanwhile is freed with
+/// the others, as C's loop reads the tree's first part again each time.
+///
 /// # Safety
 ///
-/// `mime` is a live tree, attached to nothing that will use it again.
+/// `mime` is a live tree, attached to nothing that will use it again, no
+/// reference to it held.
 unsafe fn free_tree(mime: NonNull<ShimMime>) {
     // SAFETY: as the caller guarantees.
     unsafe { (*mime.as_ptr()).parent = Parent::Freeing(None) };
     let mut next = Some(mime);
     while let Some(m) = next {
-        // SAFETY: queued trees are live and freed only here.
-        let tree = unsafe { &mut *m.as_ptr() };
-        next = match tree.parent {
+        // SAFETY: queued trees are live and freed only here; the borrow
+        // ends before anything calls out.
+        next = match unsafe { m.as_ref() }.parent {
             Parent::Freeing(after) => after,
             _ => unreachable!("a queued tree says what follows it"),
         };
-        for p in core::mem::take(&mut tree.parts) {
-            // SAFETY: made by `Box::leak` in `add_part`, owned by the tree.
-            let mut part = unsafe { Box::from_raw(p.as_ptr()) };
-            if let PartContent::Subparts(sub) = part.content {
-                part.content = PartContent::None;
-                // SAFETY: the part owned it; queued to be freed.
-                unsafe { (*sub.as_ptr()).parent = Parent::Freeing(next) };
-                next = Some(sub);
-            }
-            clear_content(&mut part);
+        // SAFETY: as above.
+        while let Some(parts) = unsafe { taken_parts(m) } {
+            // SAFETY: as above.
+            unsafe { free_parts(parts, &mut next) };
         }
-        // SAFETY: made by `Box::leak` in `new_tree`, freed once.
+        // SAFETY: made by `Box::leak` in `new_tree`, freed once, after
+        // every free function of its parts has run.
         drop(unsafe { Box::from_raw(m.as_ptr()) });
+    }
+}
+
+/// The parts a tree being freed holds, taken from it under a borrow that
+/// ends here, or none once it holds none.
+///
+/// # Safety
+///
+/// `m` is a live tree no reference is held to.
+unsafe fn taken_parts(m: NonNull<ShimMime>) -> Option<Vec<NonNull<ShimPart>>> {
+    // SAFETY: as the caller guarantees.
+    let tree = unsafe { &mut *m.as_ptr() };
+    Some(core::mem::take(&mut tree.parts)).filter(|parts| !parts.is_empty())
+}
+
+/// Free `parts`, taken from a tree being freed: each one's free function
+/// called, then the part freed, as C frees it; its subparts queued
+/// before `next`, to be freed after.
+///
+/// # Safety
+///
+/// `parts` are live parts their tree no longer holds, no reference to
+/// any of them or their trees held.
+unsafe fn free_parts(parts: Vec<NonNull<ShimPart>>, next: &mut Option<NonNull<ShimMime>>) {
+    for p in parts {
+        // SAFETY: owned by the tree, which no one else reaches now;
+        // no reference to it held.
+        match unsafe { take_content(p) } {
+            PartContent::Subparts(sub) => {
+                // SAFETY: the part owned it; queued to be freed.
+                unsafe { (*sub.as_ptr()).parent = Parent::Freeing(*next) };
+                *next = Some(sub);
+            }
+            // SAFETY: taken from its part, nothing borrowed.
+            content => unsafe { release(content) },
+        }
+        // SAFETY: made by `Box::leak` in `add_part`, owned by the
+        // tree, freed once, after its free function as C frees it.
+        drop(unsafe { Box::from_raw(p.as_ptr()) });
     }
 }
 
@@ -681,7 +779,8 @@ pub unsafe extern "C" fn curl_mime_free(mime: *mut curl_mime) {
         return;
     };
     // Taken from what it is attached to (`mime_subparts_unbind`).
-    // SAFETY: as the caller guarantees.
+    // SAFETY: as the caller guarantees: live, a tree being freed included,
+    // until its parts' free functions have run.
     match unsafe { m.as_ref() }.parent {
         Parent::Easy(easy) | Parent::OwnedBy(easy) => {
             // SAFETY: a handle a tree is attached to is live.
@@ -694,7 +793,12 @@ pub unsafe extern "C" fn curl_mime_free(mime: *mut curl_mime) {
             // is this tree, freed below and not here.
             unsafe { p.as_mut() }.content = PartContent::None;
         }
-        Parent::None | Parent::Freeing(_) => {}
+        Parent::None => {}
+        // Being freed already, by a call this one is made from inside
+        // (one of its parts' free functions): the tree is that call's to
+        // free, and freeing it here too would free it twice. C frees it
+        // here, and the call outside then reads what was freed.
+        Parent::Freeing(_) => return,
     }
     // SAFETY: as the caller guarantees, now attached to nothing.
     unsafe { free_tree(m) };
@@ -1533,6 +1637,104 @@ mod tests {
             curl_mime_free(top);
         }
         assert_eq!(FREED.with(Cell::get), 4);
+    }
+
+    /// A free function that frees, from inside, the tree being freed or
+    /// a tree of subparts queued to be is refused: the tree is freed once,
+    /// by the call outside, and every part's free function runs once. C
+    /// frees it again inside, and its call outside then reads what was
+    /// freed. A part a free function adds, here from the last part's, is
+    /// freed with the rest, its free function run; C leaves one added
+    /// from the last part's behind.
+    #[test]
+    fn a_free_function_freeing_its_tree_again_is_refused() {
+        thread_local! {
+            static TREES: Cell<[*mut curl_mime; 2]> = const { Cell::new([ptr::null_mut(); 2]) };
+            static FREED: Cell<u32> = const { Cell::new(0) };
+            static ADDED: Cell<*mut curl_mimepart> = const { Cell::new(ptr::null_mut()) };
+        }
+        unsafe extern "C" fn read(_: *mut c_char, _: usize, _: usize, _: *mut c_void) -> usize {
+            0
+        }
+        unsafe extern "C" fn again(_: *mut c_void) {
+            let [top, sub] = TREES.with(Cell::get);
+            // SAFETY: both trees are live, being freed.
+            unsafe {
+                let added = curl_mime_addpart(top);
+                ADDED.with(|a| a.set(added));
+                let set =
+                    curl_mime_data_cb(added, 0, Some(read), None, Some(count), ptr::null_mut());
+                assert_eq!(set, CURLE_OK);
+                curl_mime_free(sub);
+                curl_mime_free(top);
+            }
+            FREED.with(|f| f.set(f.get() + 1));
+        }
+        unsafe extern "C" fn count(_: *mut c_void) {
+            FREED.with(|f| f.set(f.get() + 1));
+        }
+        // SAFETY: live trees and parts throughout.
+        unsafe {
+            let top = curl_mime_init(ptr::null_mut());
+            let sub = curl_mime_init(ptr::null_mut());
+            let under = curl_mime_addpart(sub);
+            assert_eq!(
+                curl_mime_data_cb(under, 0, Some(read), None, Some(count), ptr::null_mut()),
+                CURLE_OK
+            );
+            assert_eq!(curl_mime_subparts(curl_mime_addpart(top), sub), CURLE_OK);
+            for free in [count, again] {
+                let p = curl_mime_addpart(top);
+                assert_eq!(
+                    curl_mime_data_cb(p, 0, Some(read), None, Some(free), ptr::null_mut()),
+                    CURLE_OK
+                );
+            }
+            TREES.with(|t| t.set([top, sub]));
+            curl_mime_free(top);
+        }
+        assert!(!ADDED.with(Cell::get).is_null(), "a part added");
+        assert_eq!(FREED.with(Cell::get), 4, "each part's free function once");
+    }
+
+    /// A free function a part's new content runs may set the part's
+    /// other fields through its own pointer: nothing of the part is
+    /// borrowed across it.
+    #[test]
+    fn a_free_function_may_reach_its_part() {
+        thread_local!(static PART: Cell<*mut curl_mimepart> = const { Cell::new(ptr::null_mut()) });
+        unsafe extern "C" fn read(_: *mut c_char, _: usize, _: usize, _: *mut c_void) -> usize {
+            0
+        }
+        unsafe extern "C" fn rename(_: *mut c_void) {
+            // SAFETY: the part is live, its content being replaced.
+            let named = unsafe { curl_mime_name(PART.with(Cell::get), c"n".as_ptr()) };
+            assert_eq!(named, CURLE_OK);
+        }
+        // SAFETY: live trees and parts throughout.
+        unsafe {
+            let m = curl_mime_init(ptr::null_mut());
+            let p = curl_mime_addpart(m);
+            PART.with(|c| c.set(p));
+            // Data, subparts and none, each in place of the content whose
+            // free function names the part.
+            for step in 0..3 {
+                assert_eq!(
+                    curl_mime_data_cb(p, 0, Some(read), None, Some(rename), ptr::null_mut()),
+                    CURLE_OK
+                );
+                let set = match step {
+                    0 => curl_mime_data(p, c"x".as_ptr(), 1),
+                    1 => curl_mime_subparts(p, curl_mime_init(ptr::null_mut())),
+                    _ => curl_mime_subparts(p, ptr::null_mut()),
+                };
+                assert_eq!(set, CURLE_OK, "{step}");
+                let named = part_at(p).unwrap().name.as_deref();
+                assert_eq!(named, Some(&b"n"[..]), "{step}");
+                part_at(p).unwrap().name = None;
+            }
+            curl_mime_free(m);
+        }
     }
 
     /// A part a request reached is started over before the

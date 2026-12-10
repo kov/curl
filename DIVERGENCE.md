@@ -542,6 +542,22 @@ so: weaknesses kept because C has them.
   with `(nil)=x`. Pinned by `canonical_queries_c_leaves_out`
   (`crates/curl-core/src/proto/http/sigv4/tests.rs`).
 
+- **A mime tree freed again from inside its own free is freed once.** A part's free function
+  (`curl_mime_data_cb`) that calls `curl_mime_free` on the tree being freed, or on a tree of
+  subparts queued to be, gets nothing done: the call returns at once, and the call outside
+  frees the tree and runs each part's free function once. C's `curl_mime_free`
+  (`lib/mime.c`) frees the tree again inside, the rest of its parts with it, and the call
+  outside then reads and frees it a second time. Measured against the C build with a tree of
+  two parts, the first's free function freeing the tree: both free functions run, then
+  `free(): double free detected in tcache 2` and an abort; valgrind shows `curl_mime_free`
+  reading the tree after the inner call freed it. A part a free function adds to the tree
+  (`curl_mime_addpart`) is freed with the rest and its free function run, as C does for one
+  added before its last part is freed; one added from the last part's free function C links
+  to the part being freed and leaves behind, its free function never run (measured: valgrind
+  reports the part's 472 bytes possibly lost). Pinned by
+  `a_free_function_freeing_its_tree_again_is_refused`
+  (`crates/curl-sys-abi/src/mime.rs`), under Miri as well.
+
 - **A form chain's file node without a file has no content.** `curl_formadd` refuses such a
   node, as C does, but an application can build a `curl_httppost` chain by hand with one:
   sending the form, or `curl_formget`, then gives that part no content, where C compares the

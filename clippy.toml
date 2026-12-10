@@ -78,7 +78,7 @@ disallowed-methods = [
     { path = "std::path::Path::metadata", reason = "copies the path infallibly" },
     { path = "std::path::Path::canonicalize", reason = "copies the path infallibly" },
     { path = "std::path::Path::read_dir", reason = "copies the path infallibly" },
-    { path = "std::os::unix::fs::symlink", reason = "copies the path infallibly" },
+    { path = "std::os::unix::fs::symlink", reason = "copies the path infallibly", allow-invalid = true },
 ]
 disallowed-macros = [
     { path = "std::format", reason = "use curl_alloc::try_format" },

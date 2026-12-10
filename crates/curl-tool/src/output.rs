@@ -203,6 +203,12 @@ enum EtagTarget {
     File(File),
 }
 
+/// A transfer's output closed and all it held written (`Stream::close`),
+/// which the ETag waits for (`EtagSave::commit`). Only this module makes
+/// one.
+#[derive(Debug)]
+pub(crate) struct Closed(());
+
 /// Writing the ETag failed: "Failed writing etag" and exit 23.
 #[derive(Debug)]
 pub(crate) struct EtagFailed;
@@ -268,7 +274,7 @@ impl EtagSave {
     /// The transfer succeeded and its output closed: write the ETag kept,
     /// if any, with a newline after it, a regular file emptied of the one
     /// it held first (`post_etag_save`).
-    pub(crate) fn commit(&mut self) -> Result<(), EtagFailed> {
+    pub(crate) fn commit(&mut self, _: &Closed) -> Result<(), EtagFailed> {
         let Some(etag) = self.pending.take() else {
             return Ok(());
         };
@@ -951,8 +957,9 @@ impl Stream {
     }
 
     /// Close the output file, if one is open (`fclose`): whether what it
-    /// held could be written.
-    pub(crate) fn close(&mut self) -> Result<(), stdio::Failed> {
+    /// held could be written, and if it could, the proof that the ETag
+    /// may now be written (`EtagSave::commit`).
+    pub(crate) fn close(&mut self) -> Result<Closed, stdio::Failed> {
         if let (Some(run), Some(taken)) = (&self.server_named, &self.taken) {
             run.release(taken);
         }
@@ -960,6 +967,7 @@ impl Stream {
             Target::File { file, .. } => file.take().map_or(Ok(()), stdio::close),
             Target::Stdout(_) | Target::Null => Ok(()),
         }
+        .map(|()| Closed(()))
     }
 
     /// `tool_write_cb`.
@@ -2033,7 +2041,7 @@ mod tests {
             (b"\x0bz\x0c\n", b"\x0bz\n"),
         ] {
             assert!(save.save(value), "{}", value.escape_ascii());
-            save.commit().unwrap();
+            save.commit(&Closed(())).unwrap();
             assert_eq!(
                 std::fs::read(&path).unwrap().escape_ascii().to_string(),
                 want.escape_ascii().to_string(),
@@ -2057,11 +2065,11 @@ mod tests {
         assert!(save.save(b" \"new\"\r\n"));
         assert_eq!(std::fs::read(&path).unwrap(), b"old\n");
         save.forget();
-        save.commit().unwrap();
+        save.commit(&Closed(())).unwrap();
         assert_eq!(std::fs::read(&path).unwrap(), b"old\n");
         assert!(save.save(b" \"one\"\r\n"));
         assert!(save.save(b" \"two\"\r\n"));
-        save.commit().unwrap();
+        save.commit(&Closed(())).unwrap();
         assert_eq!(std::fs::read(&path).unwrap(), b"\"two\"\n");
         std::fs::remove_file(&path).unwrap();
     }
@@ -2076,9 +2084,9 @@ mod tests {
             target: EtagTarget::File(File::open(&path).unwrap()),
             pending: None,
         };
-        save.commit().unwrap();
+        save.commit(&Closed(())).unwrap();
         assert!(save.save(b" \"new\"\r\n"));
-        assert!(save.commit().is_err());
+        assert!(save.commit(&Closed(())).is_err());
         std::fs::remove_file(&path).unwrap();
     }
 

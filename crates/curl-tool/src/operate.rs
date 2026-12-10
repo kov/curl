@@ -3749,7 +3749,8 @@ fn finish(
                 Some(t) if result.is_ok() && op.remote_time => stream.date(t).map(|r| (t, r)),
                 _ => None,
             };
-            if stream.close().is_err() && result.is_ok() {
+            let closed = stream.close();
+            if closed.is_err() && result.is_ok() {
                 let kind = ErrorKind::WriteError;
                 // C's text, with its prefix twice.
                 if let Ok(why) = try_format(format_args!(
@@ -3780,8 +3781,9 @@ fn finish(
             // The ETag is written once the transfer has succeeded and its
             // output closed (`post_etag_save`).
             if result.is_ok()
+                && let Ok(closed) = &closed
                 && let Some(save) = stream.etag_save.as_mut()
-                && save.commit().is_err()
+                && save.commit(closed).is_err()
             {
                 msgs.error(&[b"Failed writing etag"]);
                 result = Err(ErrorKind::WriteError);

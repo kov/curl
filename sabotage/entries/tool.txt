@@ -224,9 +224,9 @@ witness: curl-tool stdio::tests::sizes_the_buffer_by_the_block
 file: crates/curl-tool/src/operate.rs
 witness: curl-tool reports_output_it_cannot_write_when_stdio_would
 --- old
-            if stream.close().is_err() && result.is_ok() {
+            if closed.is_err() && result.is_ok() {
 --- new
-            if stream.close().is_err() && false {
+            if closed.is_err() && false {
 
 === output is written out as each piece comes, without --no-buffer
 file: crates/curl-tool/src/output.rs
@@ -2058,11 +2058,13 @@ file: crates/curl-tool/src/operate.rs
 witness: curl-tool saves_the_etag_only_of_a_transfer_that_succeeded
 --- old
             if result.is_ok()
+                && let Ok(closed) = &closed
                 && let Some(save) = stream.etag_save.as_mut()
-                && save.commit().is_err()
+                && save.commit(closed).is_err()
 --- new
-            if let Some(save) = stream.etag_save.as_mut()
-                && save.commit().is_err()
+            if let Ok(closed) = &closed
+                && let Some(save) = stream.etag_save.as_mut()
+                && save.commit(closed).is_err()
                 && result.is_ok()
 
 === a retried attempt's ETag is saved by the attempt after it
@@ -2116,10 +2118,10 @@ features: debug-hooks
 file: crates/curl-tool/src/operate.rs
 witness: curl-tool saves_the_etag_to_standard_output_only_of_a_transfer_that_succeeded
 --- old
-                && save.commit().is_err()
+                && save.commit(closed).is_err()
             {
 --- new
-                && save.commit().is_err()
+                && save.commit(closed).is_err()
                 && false
             {
 

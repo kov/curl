@@ -100,6 +100,43 @@ fn a_request_is_traced_through_c_s_states() {
     assert!(waits[0].contains("pollset[fd=1000 OUT]"), "{waits:?}");
 }
 
+/// A request made with the transfer's time spent, here in the pre-request
+/// handler DO tells after its own check, fails as DID's pass starts,
+/// before PERFORMING, its connection closed: C's trace with an `fprereq`
+/// callback sleeping past the limit.
+#[test]
+fn a_request_made_out_of_time_fails_as_did_starts() {
+    let (mut m, talk, clock) = server(&[OK], false);
+    let mut slow = Slow::new(&clock);
+    slow.on_prereq = true;
+    let slow = Arc::new(slow);
+    let ran = get_with(&mut m, tracing_multi(), "/", talk, |o| {
+        o.limits.total = crate::time::TimeLimit::from_millis(1000);
+        let hook = Handler::prereq(slow.clone()).unwrap();
+        o.sockets.make_mut().unwrap().prereq = Some(hook);
+    });
+    assert_eq!(ran.result, Err(ErrorKind::OperationTimedout));
+    let lines = multi_lines(&ran);
+    let from = lines.iter().position(|l| l.ends_with("-> [DO]")).unwrap();
+    assert_eq!(
+        lines[from..],
+        expect(&format!(
+            "[MULTI] [PROTOCONNECT] -> [DO]
+            [MULTI] [DO] xfer_setup: want_recv=1, want_send=1
+            [MULTI] [DO] -> [DID]
+            [MULTI] [DID] [PGRS-PRETRANSFER] added Nus
+            [MULTI] [DID] [PGRS-POSTRANSFER] added Nus
+            [MULTI] [DID] multi_done: status: 28 prem: 1 done: 0
+            [MULTI] [DID] multi_done_locked, in use=0
+            [MULTI] [DID] multi_done, terminating conn #0 to 127.0.0.1:{PORT}, forbid=0, close=1, premature=1, conn_multiplex=0
+            [MULTI] [DID] -> [COMPLETED]
+            [MULTI] [COMPLETED] [TIMEOUT] all cleared
+            [MULTI] [COMPLETED] -> [MSGSENT]
+            [MULTI] [COMPLETED] removed from multi, mid=1, running=0, total=1"
+        ))
+    );
+}
+
 /// A redirect followed is done with in PERFORMING, and the next request
 /// starts from SETUP over the connection kept.
 #[test]

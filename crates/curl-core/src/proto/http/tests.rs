@@ -2521,13 +2521,15 @@ fn a_pre_request_handler_hears_of_each_request_s_connection() {
 }
 
 /// Takes 1.5 s of `clock`'s time as the progress handler is called the
-/// `nth` time, or as the body or a `Location:` header is written.
+/// `nth` time, as the body or a `Location:` header is written, or as the
+/// pre-request handler is told.
 struct Slow {
     clock: ManualClock,
     nth: Option<u32>,
     calls: std::sync::atomic::AtomicU32,
     on_body: bool,
     on_location: bool,
+    on_prereq: bool,
 }
 
 impl Slow {
@@ -2538,6 +2540,7 @@ impl Slow {
             calls: std::sync::atomic::AtomicU32::new(0),
             on_body: false,
             on_location: false,
+            on_prereq: false,
         }
     }
 
@@ -2560,6 +2563,19 @@ impl crate::handler::ProgressHandler for Arc<Slow> {
             self.take();
         }
         crate::handler::ProgressVerdict::Continue
+    }
+}
+
+impl crate::handler::PrereqHandler for Arc<Slow> {
+    fn prereq(
+        &self,
+        _: &mut TransferCx<'_>,
+        _: Option<&crate::report::Ends>,
+    ) -> Result<(), crate::multi::Abort> {
+        if self.on_prereq {
+            self.take();
+        }
+        Ok(())
     }
 }
 

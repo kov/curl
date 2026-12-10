@@ -1458,6 +1458,110 @@ fn over(
     run_in(&w, url, set)
 }
 
+/// An upload that empties its file reads the body's first piece before
+/// it opens the file: a body failing there, aborted or failed, leaves the
+/// file as it was, and makes none where there was none. C opens the file
+/// emptying it, and makes one that is missing, before it reads
+/// (DIVERGENCE.md). An append opens it before the first read, as C does,
+/// as it empties nothing.
+#[test]
+fn an_upload_failing_before_its_first_byte_leaves_the_file() {
+    use crate::handler::{Handler, Read, ReadHandler};
+    use crate::options::UploadSource;
+    struct Failing(Read);
+    impl ReadHandler for Failing {
+        fn read(&self, _: &mut TransferCx<'_>, _: &mut [u8]) -> Read {
+            self.0
+        }
+    }
+    let failing = |read| UploadSource::Read {
+        handler: Handler::read(Failing(read)).unwrap(),
+        rewind: None,
+        size: None,
+    };
+    for (read, kind) in [
+        (Read::Fail, ErrorKind::ReadError),
+        (Read::Abort, ErrorKind::AbortedByCallback),
+    ] {
+        let w = world_with(&[("/home/u/f", "precious")], |_| {});
+        let (result, _, said, _) = run_in(&w, URL, |o| {
+            o.method = crate::options::Method::Upload;
+            o.upload = failing(read);
+        });
+        assert_eq!(result, Err(kind), "{read:?}: {said}");
+        let w = w.lock().unwrap();
+        assert_eq!(w.files, [(b"/home/u/f".to_vec(), b"precious".to_vec())]);
+        assert!(w.opened.is_empty(), "{:?}", w.opened);
+    }
+    let w = world_with(&[], |_| {});
+    let (result, _, said, _) = run_in(&w, URL, |o| {
+        o.method = crate::options::Method::Upload;
+        o.upload = failing(Read::Fail);
+    });
+    assert_eq!(result, Err(ErrorKind::ReadError), "{said}");
+    assert!(w.lock().unwrap().files.is_empty());
+    let w = world_with(&[("/home/u/f", "precious")], |_| {});
+    let (result, _, said, _) = run_in(&w, URL, |o| {
+        o.method = crate::options::Method::Upload;
+        o.upload = failing(Read::Fail);
+        o.line.make_mut().unwrap().ftp.append = true;
+    });
+    assert_eq!(result, Err(ErrorKind::ReadError), "{said}");
+    let w = w.lock().unwrap();
+    assert_eq!(w.opened.len(), 1);
+    assert_eq!(w.opened[0].1, OpenMode::Append);
+    assert_eq!(w.files, [(b"/home/u/f".to_vec(), b"precious".to_vec())]);
+}
+
+/// A body of `up`, its reads counted.
+struct Once(Arc<Lock<usize>>);
+
+impl crate::handler::ReadHandler for Once {
+    fn read(&self, _: &mut TransferCx<'_>, buf: &mut [u8]) -> crate::handler::Read {
+        let mut n = self.0.lock().unwrap();
+        *n += 1;
+        if *n > 1 {
+            return crate::handler::Read::Eof;
+        }
+        buf[..2].copy_from_slice(b"up");
+        crate::handler::Read::Data(std::num::NonZeroUsize::new(2).unwrap())
+    }
+}
+
+/// `o` uploads `up` through [`Once`], counting its reads in `reads`.
+fn uploads_once(o: &mut Options, reads: &Arc<Lock<usize>>) {
+    o.method = crate::options::Method::Upload;
+    o.upload = crate::options::UploadSource::Read {
+        handler: crate::handler::Handler::read(Once(reads.clone())).unwrap(),
+        rewind: None,
+        size: None,
+    };
+}
+
+/// An upload whose open waits, and is made again, reads its first piece
+/// once, and sends it. One the server refuses has read it before the
+/// refusal; C refuses it before any read.
+#[test]
+fn an_upload_s_first_piece_is_read_once_across_its_opens() {
+    let w = world_with(&[("/home/u/f", "precious")], |w| {
+        w.waiting = vec!["sftp_open"]
+    });
+    let reads = Arc::new(Lock::new(0));
+    let (result, _, said, calls) = run_in(&w, URL, |o| uploads_once(o, &reads));
+    assert_eq!(result, Ok(()), "{said}");
+    assert!(calls.contains(&"waits sftp_open".to_owned()), "{calls:?}");
+    assert_eq!(*reads.lock().unwrap(), 2);
+    assert_eq!(
+        w.lock().unwrap().files,
+        [(b"/home/u/f".to_vec(), b"up".to_vec())]
+    );
+    let w = world_with(&[], |w| w.refuses_writes = true);
+    let reads = Arc::new(Lock::new(0));
+    let (result, _, said, _) = run_in(&w, URL, |o| uploads_once(o, &reads));
+    assert!(result.is_err(), "{said}");
+    assert_eq!(*reads.lock().unwrap(), 1);
+}
+
 /// An upload of `bytes`.
 fn uploads(o: &mut Options, bytes: &[u8]) {
     o.method = crate::options::Method::Upload;

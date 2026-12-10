@@ -116,9 +116,9 @@ file: crates/curl-core/src/upload/sending.rs
 witness: curl-core proto::imap::tests::over_the_wire::an_append_s_body_keeps_to_the_send_limit
 features: test-util,debug-hooks
 --- old
-            let room = match cx.rate_allowance(Way::Send) {
+        let room = match cx.rate_allowance(Way::Send) {
 --- new
-            let room = match None::<i64> {
+        let room = match None::<i64> {
 
 === an answer after a FETCH's body is read before multi_done begins
 file: crates/curl-core/src/proto/imap.rs

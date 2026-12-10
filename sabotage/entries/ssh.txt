@@ -485,3 +485,22 @@ witness: curl-core proto::ssh::tests::a_missing_directory_to_list_is_made_once
             if create_dirs && !sc.second_create_dirs {
 --- new
             if create_dirs && !sc.second_create_dirs && false {
+
+=== an SFTP upload empties its file before the body's first read, over libssh
+file: crates/curl-core/src/proto/ssh/mod.rs
+witness: curl-core proto::ssh::tests::an_upload_failing_before_its_first_byte_leaves_the_file
+--- old
+        if mode == OpenMode::Truncate
+            && let Err(e) = self.prime(cx)
+--- new
+        if mode == OpenMode::Read
+            && let Err(e) = self.prime(cx)
+
+=== an SFTP upload reads its first piece again as its file is opened again
+file: crates/curl-core/src/proto/ssh/mod.rs
+witness: curl-core proto::ssh::tests::an_upload_s_first_piece_is_read_once_across_its_opens
+--- old
+        if self.primed.is_some() {
+            return Ok(());
+        }
+--- new

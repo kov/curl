@@ -4600,7 +4600,9 @@ range and resume point, and the body read or sent.
   key is taken as C takes it.
 - **DO** runs SFTP's quote commands, then the transfer's setup: a listing (each entry's line
   written as it is read), a download (its size, range and resume point), or an upload (the
-  directories made once if missing and asked for); SCP's channel is opened to read or write.
+  directories made once if missing and asked for; one that empties its file has the body's
+  first piece read before the file is opened, once however often the open is made, where C
+  reads it after: DIVERGENCE.md); SCP's channel is opened to read or write.
   The body is then read or sent in PERFORMING, at most `MAX_READS` reads a step.
 - **DONE** closes the file or channel and runs the commands after the transfer, blocking as
   C runs them, its waits answered as `Finish::Waiting`, each looked at again within a second

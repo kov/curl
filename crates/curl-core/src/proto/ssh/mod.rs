@@ -699,6 +699,9 @@ pub(crate) struct Request {
     receiving: bool,
     /// The upload as it goes out.
     sending: Option<Box<Sending>>,
+    /// An SFTP upload that empties its file, its first piece read, until
+    /// the file is opened.
+    primed: Option<Box<Sending>>,
     /// Where a read lands.
     buf: Vec<u8>,
 }
@@ -759,6 +762,7 @@ impl Request {
             ways: Directions::default(),
             receiving: false,
             sending: None,
+            primed: None,
             buf: Vec::new(),
         })
     }
@@ -1568,6 +1572,12 @@ impl Request {
         };
         let perms = u32::from(options.new_file_mode.bits());
         let create_dirs = options.line.ftp.create_dirs != CreateDirs::No;
+        if mode == OpenMode::Truncate
+            && let Err(e) = self.prime(cx)
+        {
+            sc.goto_error(cx, e);
+            return;
+        }
         let path = self.path.take().unwrap_or_default();
         let opened = sc.session().open(&path, mode, perms);
         self.path = Some(path);
@@ -1586,43 +1596,47 @@ impl Request {
             }
             return;
         }
-        let mut upload = match Upload::open(cx) {
-            Ok(u) => u,
-            Err(e) => {
-                sc.goto_error(cx, e);
-                return;
-            }
-        };
-        self.infilesize = upload.size();
-        if from > 0 && !append {
-            if let Err(e) = upload.resume_from(cx, from) {
-                sc.goto_error(cx, e);
-                return;
-            }
-            if let Some(size) = self.infilesize.filter(|&s| s > 0) {
-                if from > size {
-                    let kind = trace::fail(
-                        cx,
-                        ErrorKind::BadFunctionArgument,
-                        format_args!("Resume point beyond size"),
-                    );
-                    sc.goto_error(cx, kind);
+        if let Some(primed) = self.primed.take() {
+            self.sending = Some(primed);
+        } else {
+            let mut upload = match Upload::open(cx) {
+                Ok(u) => u,
+                Err(e) => {
+                    sc.goto_error(cx, e);
                     return;
                 }
-                self.infilesize = Some(size - from);
+            };
+            self.infilesize = upload.size();
+            if from > 0 && !append {
+                if let Err(e) = upload.resume_from(cx, from) {
+                    sc.goto_error(cx, e);
+                    return;
+                }
+                if let Some(size) = self.infilesize.filter(|&s| s > 0) {
+                    if from > size {
+                        let kind = trace::fail(
+                            cx,
+                            ErrorKind::BadFunctionArgument,
+                            format_args!("Resume point beyond size"),
+                        );
+                        sc.goto_error(cx, kind);
+                        return;
+                    }
+                    self.infilesize = Some(size - from);
+                    crate::upload::announce_size(cx, self.infilesize);
+                }
+                if let Err(status) = sc.session().seek(from) {
+                    sc.goto_close(cx, status);
+                    return;
+                }
+            }
+            if self.infilesize.is_some_and(|s| s > 0) {
                 crate::upload::announce_size(cx, self.infilesize);
             }
-            if let Err(status) = sc.session().seek(from) {
-                sc.goto_close(cx, status);
+            if let Err(e) = self.start_sending(cx, upload) {
+                sc.goto_error(cx, e);
                 return;
             }
-        }
-        if self.infilesize.is_some_and(|s| s > 0) {
-            crate::upload::announce_size(cx, self.infilesize);
-        }
-        if let Err(e) = self.start_sending(cx, upload) {
-            sc.goto_error(cx, e);
-            return;
         }
         self.xfer_setup(
             cx,
@@ -1633,6 +1647,28 @@ impl Request {
         );
         sc.writing = false;
         sc.to(cx, State::Stop);
+    }
+
+    /// An upload that empties its file opened, its size announced, and
+    /// its first piece read, before the file is opened: one that fails
+    /// there leaves the file as it was. C opens the file emptying it,
+    /// then reads (DIVERGENCE.md). Once only: the open may wait, or make
+    /// the directories up to the file first, and come here again.
+    fn prime<H: Host>(&mut self, cx: &mut StepCx<'_, H>) -> Result<(), ErrorKind> {
+        if self.primed.is_some() {
+            return Ok(());
+        }
+        let upload = Upload::open(cx)?;
+        self.infilesize = upload.size();
+        if self.infilesize.is_some_and(|s| s > 0) {
+            crate::upload::announce_size(cx, self.infilesize);
+        }
+        let body = body_of(cx, upload)?;
+        let room = cx.easy().options().limits.upload_buffer.get();
+        let mut sending = Sending::new(body, room)?;
+        sending.read_first(cx)?;
+        self.primed = Some(sending);
+        Ok(())
     }
 
     /// The upload's body made, to be sent once the request is.
@@ -2298,6 +2334,7 @@ impl Request {
         }
         self.receiving = false;
         self.sending = None;
+        self.primed = None;
         Finish::Done(result)
     }
 

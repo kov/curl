@@ -152,37 +152,56 @@ impl Sending {
             if cx.pause().send_paused() {
                 return Ok(ProtoStep::Blocked);
             }
-            if !self.read_started {
-                self.read_started = true;
-                cx.rate_start(Way::Send, None);
-            }
-            // Under a send limit, no more than it allows, and nothing once
-            // it is spent (`Curl_client_read`).
-            let room = match cx.rate_allowance(Way::Send) {
-                Some(..=0) => {
-                    let nothing = Ok(Readout { n: 0, eos: false });
-                    client_read(cx, self.buf.len(), &nothing);
-                    return Ok(ProtoStep::Blocked);
-                }
-                Some(allowed) => self
-                    .buf
-                    .len()
-                    .min(usize::try_from(allowed).unwrap_or(usize::MAX)),
-                None => self.buf.len(),
-            };
-            let got = self
-                .body
-                .read(cx, &mut self.buf[..room], true, |_| Ok(Vec::new()));
-            client_read(cx, room, &got);
-            let got = got?;
-            self.at = 0;
-            self.len = got.n;
-            self.eos = got.eos;
-            if got.n == 0 && !got.eos {
-                // Paused by its handler.
+            if !self.fill(cx)? {
                 return Ok(ProtoStep::Blocked);
             }
         }
+    }
+
+    /// Read the body's first piece now, as [`send_to`](Self::send_to)
+    /// would first read it, for it to send: an SFTP upload has it read
+    /// before it empties the file it writes. A read that fails is the
+    /// error; one paused, or held back by the send limit, has read
+    /// nothing, and `send_to` reads again.
+    pub(crate) fn read_first<H: Host>(&mut self, cx: &mut StepCx<'_, H>) -> Result<(), ErrorKind> {
+        if self.read_started || cx.pause().send_paused() {
+            return Ok(());
+        }
+        self.fill(cx).map(|_| ())
+    }
+
+    /// Read the next piece of the body into the buffer, the last one all
+    /// sent: whether it gave bytes or its end; nothing is a pause by its
+    /// handler, or the send limit holding it back.
+    fn fill<H: Host>(&mut self, cx: &mut StepCx<'_, H>) -> Result<bool, ErrorKind> {
+        if !self.read_started {
+            self.read_started = true;
+            cx.rate_start(Way::Send, None);
+        }
+        // Under a send limit, no more than it allows, and nothing once
+        // it is spent (`Curl_client_read`).
+        let room = match cx.rate_allowance(Way::Send) {
+            Some(..=0) => {
+                let nothing = Ok(Readout { n: 0, eos: false });
+                client_read(cx, self.buf.len(), &nothing);
+                return Ok(false);
+            }
+            Some(allowed) => self
+                .buf
+                .len()
+                .min(usize::try_from(allowed).unwrap_or(usize::MAX)),
+            None => self.buf.len(),
+        };
+        let got = self
+            .body
+            .read(cx, &mut self.buf[..room], true, |_| Ok(Vec::new()));
+        client_read(cx, room, &got);
+        let got = got?;
+        self.at = 0;
+        self.len = got.n;
+        self.eos = got.eos;
+        // Nothing and no end: paused by its handler.
+        Ok(got.n > 0 || got.eos)
     }
 }
 

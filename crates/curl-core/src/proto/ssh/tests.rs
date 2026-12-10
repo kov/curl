@@ -2196,6 +2196,115 @@ fn a_refused_upload_fails_as_its_code_says() {
     }
 }
 
+/// An upload that empties its file reads the body's first piece before
+/// it opens the file: a body failing there, aborted or failed, leaves the
+/// file as it was, and makes none where there was none. C opens the file
+/// emptying it, and makes one that is missing, before it reads
+/// (DIVERGENCE.md). An empty body empties it; an append opens it before
+/// the first read, as C does, as it empties nothing.
+#[test]
+fn an_upload_failing_before_its_first_byte_leaves_the_file() {
+    use crate::handler::{Handler, Read, ReadHandler};
+    use crate::options::UploadSource;
+    struct Failing(Read);
+    impl ReadHandler for Failing {
+        fn read(&self, _: &mut TransferCx<'_>, _: &mut [u8]) -> Read {
+            self.0
+        }
+    }
+    let failing = |read| UploadSource::Read {
+        handler: Handler::read(Failing(read)).unwrap(),
+        rewind: None,
+        size: None,
+    };
+    for (read, kind) in [
+        (Read::Fail, ErrorKind::ReadError),
+        (Read::Abort, ErrorKind::AbortedByCallback),
+    ] {
+        let w = world(&[("/home/u/f", "precious")]);
+        let (result, _, said, calls) = run_in(&w, "sftp://u@127.0.0.1:PORT/~/f", |o| {
+            o.method = crate::options::Method::Upload;
+            o.upload = failing(read);
+        });
+        assert_eq!(result, Err(kind), "{read:?}: {said}");
+        assert_eq!(w.lock().unwrap().files[0].1, b"precious", "{read:?}");
+        assert!(!calls.iter().any(|c| c.starts_with("open")), "{calls:?}");
+    }
+    let w = world(&[]);
+    let (result, _, said, _) = run_in(&w, "sftp://u@127.0.0.1:PORT/~/f", |o| {
+        o.method = crate::options::Method::Upload;
+        o.upload = failing(Read::Fail);
+    });
+    assert_eq!(result, Err(ErrorKind::ReadError), "{said}");
+    assert!(w.lock().unwrap().files.is_empty());
+    let w = world(&[("/home/u/f", "precious")]);
+    let (result, _, said, _) = run_in(&w, "sftp://u@127.0.0.1:PORT/~/f", |o| uploads(o, b""));
+    assert_eq!(result, Ok(()), "{said}");
+    assert_eq!(w.lock().unwrap().files[0].1, b"");
+    let w = world(&[("/home/u/f", "precious")]);
+    let (result, _, said, calls) = run_in(&w, "sftp://u@127.0.0.1:PORT/~/f", |o| {
+        o.method = crate::options::Method::Upload;
+        o.upload = failing(Read::Fail);
+        o.line.make_mut().unwrap().ftp.append = true;
+    });
+    assert_eq!(result, Err(ErrorKind::ReadError), "{said}");
+    assert!(calls.contains(&"open mode Append".to_owned()), "{calls:?}");
+    assert_eq!(w.lock().unwrap().files[0].1, b"precious");
+}
+
+/// A body of `up`, its reads counted.
+struct Once(Arc<Lock<usize>>);
+
+impl crate::handler::ReadHandler for Once {
+    fn read(&self, _: &mut TransferCx<'_>, buf: &mut [u8]) -> crate::handler::Read {
+        let mut n = self.0.lock().unwrap();
+        *n += 1;
+        if *n > 1 {
+            return crate::handler::Read::Eof;
+        }
+        buf[..2].copy_from_slice(b"up");
+        crate::handler::Read::Data(std::num::NonZeroUsize::new(2).unwrap())
+    }
+}
+
+/// `o` uploads `up` through [`Once`], counting its reads in `reads`.
+fn uploads_once(o: &mut Options, reads: &Arc<Lock<usize>>) {
+    o.method = crate::options::Method::Upload;
+    o.upload = crate::options::UploadSource::Read {
+        handler: crate::handler::Handler::read(Once(reads.clone())).unwrap(),
+        rewind: None,
+        size: None,
+    };
+}
+
+/// An upload whose file is opened again, once its directories are made,
+/// reads its first piece once, and sends it. One the server refuses has
+/// read it before the refusal; C refuses it before any read.
+#[test]
+fn an_upload_s_first_piece_is_read_once_across_its_opens() {
+    let w = world_with(&[], |w| w.refused_opens = 1);
+    let reads = Arc::new(Lock::new(0));
+    let (result, _, said, calls) = run_in(&w, "sftp://u@127.0.0.1:PORT/~/a/f", |o| {
+        uploads_once(o, &reads);
+        o.line.make_mut().unwrap().ftp.create_dirs = CreateDirs::Create;
+    });
+    assert_eq!(result, Ok(()), "{said}");
+    let opens = calls.iter().filter(|c| c.starts_with("open /")).count();
+    assert_eq!(opens, 2, "{calls:?}");
+    assert_eq!(*reads.lock().unwrap(), 2);
+    assert_eq!(
+        w.lock().unwrap().files,
+        [(b"/home/u/a/f".to_vec(), b"up".to_vec())]
+    );
+    let w = world_with(&[], |w| w.open_code = Some(3));
+    let reads = Arc::new(Lock::new(0));
+    let (result, _, said, _) = run_in(&w, "sftp://u@127.0.0.1:PORT/~/f", |o| {
+        uploads_once(o, &reads);
+    });
+    assert_eq!(result, Err(ErrorKind::RemoteAccessDenied), "{said}");
+    assert_eq!(*reads.lock().unwrap(), 1);
+}
+
 /// `o` uploads `bytes`.
 fn uploads(o: &mut Options, bytes: &[u8]) {
     o.method = crate::options::Method::Upload;

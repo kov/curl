@@ -2120,6 +2120,9 @@ impl Request {
         };
         let perms = u32::from(options.new_file_mode.bits());
         let create_dirs = options.line.ftp.create_dirs != CreateDirs::No;
+        if mode == OpenMode::Truncate {
+            self.prime(cx)?;
+        }
         let path = self.path.take().unwrap_or_default();
         let opened = sc.session().sftp_open(&path, mode, perms);
         self.path = Some(path);
@@ -2163,22 +2166,26 @@ impl Request {
                 format_args!("Upload failed: {why} ({}/{})", fx.0, rc.0),
             )));
         }
-        let mut upload = Upload::open(cx)?;
-        self.infilesize = upload.size();
-        if from > 0 && !append {
-            upload.resume_from(cx, from)?;
-            if let Some(size) = self.infilesize.filter(|&s| s > 0) {
-                // Neither is past what an `i64` holds.
-                let left = size as i64 - from as i64;
-                self.infilesize = u64::try_from(left).ok();
+        if let Some(primed) = self.primed.take() {
+            self.sending = Some(primed);
+        } else {
+            let mut upload = Upload::open(cx)?;
+            self.infilesize = upload.size();
+            if from > 0 && !append {
+                upload.resume_from(cx, from)?;
+                if let Some(size) = self.infilesize.filter(|&s| s > 0) {
+                    // Neither is past what an `i64` holds.
+                    let left = size as i64 - from as i64;
+                    self.infilesize = u64::try_from(left).ok();
+                    crate::upload::announce_size(cx, self.infilesize);
+                }
+                sc.session().sftp_seek(from);
+            }
+            if self.infilesize.is_some_and(|s| s > 0) {
                 crate::upload::announce_size(cx, self.infilesize);
             }
-            sc.session().sftp_seek(from);
+            self.start_sending(cx, upload)?;
         }
-        if self.infilesize.is_some_and(|s| s > 0) {
-            crate::upload::announce_size(cx, self.infilesize);
-        }
-        self.start_sending(cx, upload)?;
         self.xfer_setup(
             cx,
             Directions {

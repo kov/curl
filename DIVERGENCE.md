@@ -23,6 +23,23 @@ so: weaknesses kept because C has them.
   exist is still made, empty, on both. Pinned by
   `an_upload_failing_before_its_first_byte_leaves_the_file`
   (`crates/curl-core/src/proto/file/tests.rs`).
+  To an `sftp://` URL, an upload that would empty its file (neither appended nor resumed)
+  reads the body's first piece before it opens the file: one that fails or aborts there leaves
+  the file as it was, and makes none that is missing. C opens the file emptying it, or makes
+  it, before the first read, on both SSH backends. Measured against OpenSSH's server: on
+  `-T dir` the C build with libssh2 empties an existing file and exits 0, and the one with
+  libssh empties it, or makes a missing one, and exits 55; libssh2's empties it on `-T -`
+  with a directory as standard input too, and with a read callback that aborts it empties the
+  file, or makes a missing one, and fails with 42. The rewrite's tool exits 26 and leaves the
+  file whole, or makes none. The first read is so made before the open, also where the server
+  then refuses the file, which C refuses before any read. An empty body empties the file on
+  both. A first read that pauses, or that the send limit holds back, reads nothing, and the
+  file is then opened, emptied, as in C (read from the code). An append or a resume opens the
+  file before the first read, as C does. SCP is unchanged: the server's `scp -t` writes the
+  file, and a read callback that aborts leaves it whole on the C build. Pinned by
+  `an_upload_failing_before_its_first_byte_leaves_the_file` and
+  `an_upload_s_first_piece_is_read_once_across_its_opens`, each in
+  `crates/curl-core/src/proto/ssh/tests.rs` and `crates/curl-core/src/proto/ssh/libssh2/tests.rs`.
 
 - **A file of lines that cannot be read fails the command line.** A file read a line at a
   time, `-K file`, `--url @file`, `-H @file`, `--proxy-header @file` or `-F

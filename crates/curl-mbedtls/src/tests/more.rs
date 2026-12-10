@@ -124,7 +124,7 @@ fn a_write_moves_on_past_tickets_and_waits() {
         lib.w().scripts = scripts.into_iter().map(|a| ("write", a)).collect();
         let mut kept = Kept::new();
         let r = with_io(s, &id, &mut kept, &wire, |s, io| s.send(io, bytes));
-        (r.map_err(|e| e.kind()), kept.notes.0)
+        (r.map_err(|e| sent_failed(&e)), kept.notes.0)
     };
     let (r, _) = send(
         &mut s,

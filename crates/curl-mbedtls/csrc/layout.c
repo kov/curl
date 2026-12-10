@@ -57,6 +57,7 @@ _Static_assert(sizeof(mbedtls_ssl_protocol_version) == sizeof(int),
 const int64_t curl_mbedtls_values[] = {
   MBEDTLS_ERR_SSL_WANT_READ, MBEDTLS_ERR_SSL_WANT_WRITE,
   MBEDTLS_ERR_SSL_RECEIVED_NEW_SESSION_TICKET,
+  MBEDTLS_ERR_SSL_ASYNC_IN_PROGRESS, MBEDTLS_ERR_SSL_CRYPTO_IN_PROGRESS,
   MBEDTLS_ERR_SSL_PEER_CLOSE_NOTIFY, MBEDTLS_ERR_SSL_ALLOC_FAILED,
   MBEDTLS_ERR_X509_CERT_VERIFY_FAILED, MBEDTLS_ERR_PK_TYPE_MISMATCH,
   MBEDTLS_SSL_IS_CLIENT, MBEDTLS_SSL_TRANSPORT_STREAM,
@@ -87,6 +88,6 @@ const int64_t curl_mbedtls_layout[] = {
 };
 
 _Static_assert(sizeof(curl_mbedtls_values) / sizeof(curl_mbedtls_values[0])
-               == 23, "src/sys.rs's VALUES_LEN");
+               == 25, "src/sys.rs's VALUES_LEN");
 _Static_assert(sizeof(curl_mbedtls_layout) / sizeof(curl_mbedtls_layout[0])
                == 23, "src/sys.rs's LAYOUT_LEN");

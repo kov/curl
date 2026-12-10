@@ -432,7 +432,7 @@ witness: curl-wolfssl tests::nothing_is_asked_of_wolfssl_after_its_fatal_answer
 --- old
         if let Some(fatal) = self.dead {
             self.fail_dead(io, fatal, ErrorKind::RecvError, "read");
-            return Err(said());
+            return Err(self.recv_failed());
         }
 --- new
 

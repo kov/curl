@@ -1196,6 +1196,23 @@ fn connected(world: World) -> (Session<Fake>, &'static Fake, TryArc<TlsIdentity>
     (s, lib, id)
 }
 
+/// Whether a failed read leaves the session to be read from again.
+fn recv_failed(e: &curl_core::tls::RecvFailed) -> &'static str {
+    match e {
+        curl_core::tls::RecvFailed::Retryable(_) => "retryable",
+        curl_core::tls::RecvFailed::Fatal(_) => "fatal",
+    }
+}
+
+/// Whether a failed send leaves the session to be written to again.
+fn sent_failed(e: &curl_core::tls::SendFailed) -> &'static str {
+    match e {
+        curl_core::tls::SendFailed::Refused(_) => "refused",
+        curl_core::tls::SendFailed::Retryable(_) => "retryable",
+        curl_core::tls::SendFailed::Fatal(_) => "fatal",
+    }
+}
+
 #[test]
 fn a_send_takes_what_the_library_took_until_it_would_wait() {
     let (mut s, lib, id) = connected(World::default());
@@ -1204,7 +1221,7 @@ fn a_send_takes_what_the_library_took_until_it_would_wait() {
         lib.w().scripts = scripts.into_iter().map(|a| ("send", a)).collect();
         let mut kept = Kept::new();
         let r = with_io(s, &id, &mut kept, &wire, |s, io| s.send(io, bytes));
-        (r.map_err(|e| e.kind()), kept.notes.0)
+        (r.map_err(|e| sent_failed(&e)), kept.notes.0)
     };
     let (r, notes) = send(&mut s, vec![], b"0123456789");
     assert!(matches!(r, Ok(Sent::Bytes(n)) if n.get() == 10));
@@ -1230,7 +1247,7 @@ fn a_send_takes_what_the_library_took_until_it_would_wait() {
         "{notes:#?}"
     );
     let (r, notes) = send(&mut s, vec![vec![Act::Return(20)]], b"0123456789");
-    assert!(r.is_err());
+    assert_eq!(r, Err("fatal"));
     assert!(
         has(
             &notes,
@@ -1243,11 +1260,35 @@ fn a_send_takes_what_the_library_took_until_it_would_wait() {
         vec![vec![Act::Return(4)], vec![Act::Return(-9)]],
         b"0123456789",
     );
-    assert!(r.is_err(), "{r:?}");
+    assert_eq!(r, Err("fatal"));
     assert!(
         has(&notes, "trace: gtls_send(len=10) -> 55, 4"),
         "{notes:#?}"
     );
+}
+
+/// A send GnuTLS fails with a code it does not end the session for
+/// (`GNUTLS_E_INTERRUPTED`, which C fails the send with) may be made
+/// again, if none of its bytes went; after some went, or for a fatal
+/// code, it may not.
+#[test]
+fn a_send_failed_but_not_fatally_may_be_made_again() {
+    let (mut s, lib, id) = connected(World::default());
+    let wire = Wire::default();
+    let send = |s: &mut Session<Fake>, scripts: Vec<Vec<Act>>| {
+        lib.w().scripts = scripts.into_iter().map(|a| ("send", a)).collect();
+        let mut kept = Kept::new();
+        let r = with_io(s, &id, &mut kept, &wire, |s, io| s.send(io, b"0123456789"));
+        r.map_err(|e| sent_failed(&e))
+    };
+    let interrupted = sys::GNUTLS_E_INTERRUPTED as isize;
+    assert_eq!(
+        send(&mut s, vec![vec![Act::Return(interrupted)]]),
+        Err("retryable")
+    );
+    let some_went = vec![vec![Act::Return(4)], vec![Act::Return(interrupted)]];
+    assert_eq!(send(&mut s, some_went), Err("fatal"));
+    assert_eq!(send(&mut s, vec![vec![Act::Return(-9)]]), Err("fatal"));
 }
 
 #[test]
@@ -1259,7 +1300,7 @@ fn a_receive_hands_on_what_the_library_decrypted() {
         let mut kept = Kept::new();
         let mut buf = [0u8; 16];
         let r = with_io(s, &id, &mut kept, &wire, |s, io| s.recv(io, &mut buf));
-        (r.map_err(|e| e.kind()), buf, kept.notes.0)
+        (r.map_err(|e| recv_failed(&e)), buf, kept.notes.0)
     };
     let (r, buf, notes) = recv(&mut s, vec![Act::Deliver(b"abc")]);
     assert!(matches!(r, Ok(Recv::Data(n)) if n.get() == 3));
@@ -1277,7 +1318,7 @@ fn a_receive_hands_on_what_the_library_decrypted() {
         "{notes:#?}"
     );
     let (r, _, notes) = recv(&mut s, vec![Act::Return(-9)]);
-    assert!(r.is_err());
+    assert_eq!(r, Err("fatal"));
     assert!(
         has(&notes, "fail: RecvError: GnuTLS recv error (-9): an error"),
         "{notes:#?}"
@@ -1286,6 +1327,11 @@ fn a_receive_hands_on_what_the_library_decrypted() {
         has(&notes, "trace: gtls_recv(len=16) -> 56, -9"),
         "{notes:#?}"
     );
+    // A warning alert fails the read, as C's, but GnuTLS does not end
+    // the session for it (`gnutls_error_is_fatal`): it may be read again.
+    let warned = sys::GNUTLS_E_WARNING_ALERT_RECEIVED as isize;
+    let (r, _, notes) = recv(&mut s, vec![Act::Return(warned)]);
+    assert_eq!(r, Err("retryable"), "{notes:#?}");
     // A renegotiation's handshake is run, and the read waits.
     let (r, _, _) = recv(&mut s, vec![Act::Return(-37)]);
     assert!(matches!(r, Ok(Recv::WouldBlock)), "{r:?}");

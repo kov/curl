@@ -697,6 +697,23 @@ fn connected(world: World) -> (Session<Fake>, &'static Fake, TryArc<TlsIdentity>
     (s, lib, id)
 }
 
+/// Whether a failed read leaves the session to be read from again.
+fn recv_failed(e: &curl_core::tls::RecvFailed) -> &'static str {
+    match e {
+        curl_core::tls::RecvFailed::Retryable(_) => "retryable",
+        curl_core::tls::RecvFailed::Fatal(_) => "fatal",
+    }
+}
+
+/// Whether a failed send leaves the session to be written to again.
+fn sent_failed(e: &curl_core::tls::SendFailed) -> &'static str {
+    match e {
+        curl_core::tls::SendFailed::Refused(_) => "refused",
+        curl_core::tls::SendFailed::Retryable(_) => "retryable",
+        curl_core::tls::SendFailed::Fatal(_) => "fatal",
+    }
+}
+
 /// A write that would block is made again whole, as the library wants;
 /// a shorter one is refused, and one of other bytes.
 #[test]
@@ -707,7 +724,7 @@ fn a_blocked_write_is_made_again_whole() {
         lib.w().scripts = scripts.into_iter().map(|a| ("write", a)).collect();
         let mut kept = Kept::new();
         let r = with_io(s, &id, &mut kept, &wire, |s, io| s.send(io, bytes));
-        (r.map_err(|e| e.kind()), kept.notes.0)
+        (r.map_err(|e| sent_failed(&e)), kept.notes.0)
     };
     let (r, notes) = send(&mut s, vec![], b"0123456789");
     assert!(matches!(r, Ok(Sent::Bytes(n)) if n.get() == 10));
@@ -722,14 +739,14 @@ fn a_blocked_write_is_made_again_whole() {
     assert!(has(&notes, "trace: mbedtls_ssl_write(len=10) -> -0x6880"));
     assert!(has(&notes, "trace: mbedtls_ssl_write(len=10) -> 81, 0"));
     let (r, notes) = send(&mut s, vec![], b"0123");
-    assert!(r.is_err());
+    assert_eq!(r, Err("refused"));
     assert!(has(
         &notes,
         "fail: BadFunctionArgument: re-send data shorter than previously"
     ));
     // As many, but others: the library would send the blocked ones.
     let (r, notes) = send(&mut s, vec![], b"abcdefghij");
-    assert!(r.is_err());
+    assert_eq!(r, Err("refused"));
     assert!(has(
         &notes,
         "fail: BadFunctionArgument: re-send data differs from previously"
@@ -747,8 +764,31 @@ fn a_blocked_write_is_made_again_whole() {
     assert!(matches!(r, Ok(Sent::Bytes(n)) if n.get() == 13), "{r:?}");
     assert_eq!(lib.w().made("write(").last(), Some(&"write(13)"));
     let (r, notes) = send(&mut s, vec![vec![Act::Return(-0x7100)]], b"x");
-    assert_eq!(r.unwrap_err(), std::io::ErrorKind::Other);
+    assert_eq!(r, Err("fatal"));
     assert!(has(&notes, "trace: mbedtls_ssl_write(len=1) -> 55, 0"));
+}
+
+/// A write mbedTLS asks to be made again (`*_IN_PROGRESS`) fails, as C's
+/// `mbed_send` fails it, but leaves the session to be written to again,
+/// with the same bytes as a write that would block; a fatal code leaves
+/// it unusable.
+#[test]
+fn a_write_in_progress_may_be_made_again_with_the_same_bytes() {
+    let (mut s, lib, id) = connected(World::default());
+    let wire = Wire::default();
+    let send = |s: &mut Session<Fake>, scripts: Vec<Vec<Act>>, bytes: &[u8]| {
+        lib.w().scripts = scripts.into_iter().map(|a| ("write", a)).collect();
+        let mut kept = Kept::new();
+        let r = with_io(s, &id, &mut kept, &wire, |s, io| s.send(io, bytes));
+        r.map_err(|e| sent_failed(&e))
+    };
+    let busy = vec![vec![Act::Return(sys::MBEDTLS_ERR_SSL_CRYPTO_IN_PROGRESS)]];
+    assert_eq!(send(&mut s, busy, b"0123"), Err("retryable"));
+    assert_eq!(send(&mut s, vec![], b"01"), Err("refused"));
+    let r = send(&mut s, vec![], b"0123");
+    assert!(matches!(r, Ok(Sent::Bytes(n)) if n.get() == 4), "{r:?}");
+    let busy = vec![vec![Act::Return(sys::MBEDTLS_ERR_SSL_ASYNC_IN_PROGRESS)]];
+    assert_eq!(send(&mut s, busy, b"ab"), Err("retryable"));
 }
 
 /// A read answers data, a wait, the end at the peer's goodbye, or C's
@@ -762,7 +802,7 @@ fn a_read_answers_as_c_s() {
         let mut kept = Kept::new();
         let mut buf = [0u8; 8];
         let r = with_io(s, &id, &mut kept, &wire, |s, io| s.recv(io, &mut buf));
-        (r.map_err(|e| e.kind()), kept.notes.0)
+        (r.map_err(|e| recv_failed(&e)), kept.notes.0)
     };
     let (r, _) = read(&mut s, sys::MBEDTLS_ERR_SSL_WANT_READ);
     assert!(matches!(r, Ok(Recv::WouldBlock)));
@@ -770,11 +810,17 @@ fn a_read_answers_as_c_s() {
     let (r, _) = read(&mut s, sys::MBEDTLS_ERR_SSL_PEER_CLOSE_NOTIFY);
     assert!(matches!(r, Ok(Recv::Eof)));
     let (r, notes) = read(&mut s, 0);
-    assert!(r.is_err());
+    assert_eq!(r, Err("fatal"));
     assert!(has(
         &notes,
         "fail: RecvError: ssl_read returned: (-0x0000) an error"
     ));
+    // A read mbedTLS asks to be made again fails, as C's `mbed_recv`
+    // fails it, but leaves the session to be read from again.
+    let (r, _) = read(&mut s, sys::MBEDTLS_ERR_SSL_CRYPTO_IN_PROGRESS);
+    assert_eq!(r, Err("retryable"));
+    let (r, _) = read(&mut s, sys::MBEDTLS_ERR_SSL_ASYNC_IN_PROGRESS);
+    assert_eq!(r, Err("retryable"));
 }
 
 /// The goodbye is sent once, then the peer's read until it comes.

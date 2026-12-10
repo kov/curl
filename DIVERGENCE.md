@@ -594,21 +594,29 @@ so: weaknesses kept because C has them.
 
 ## Calls C makes of a TLS library after its fatal error
 
-- **No TLS session is said goodbye after a read or write of its records failed.** Once the
-  handshake is done, a read or write that fails, unless the session refused it as the caller's
-  error (`BadFunctionArgument`, a send retried with fewer or other bytes than the one that would
-  block), leaves the connection's TLS layer broken: its library is not read from, written to,
-  asked what it holds or said goodbye to again, whichever backend it is, and its connection is
-  not reused. C's `ssl_cf_shutdown` (`lib/vtls/vtls.c`) says goodbye to any session whose
-  handshake completed, and each backend's `shut_down` then calls into a library that has given
-  up on the session (mbedTLS's `mbedtls_ssl_close_notify` and up to ten reads, OpenSSL's probing
-  `SSL_read`), though mbedTLS and OpenSSL forbid further I/O after a fatal error, as wolfSSL does
-  (curl/curl#24307). Here such a goodbye is over unsaid, with no `cf_shutdown` trace. It is
-  reached by an idle HTTP/2 connection whose look at what the peer sent fails on a bad record
-  (`http2_connisalive`), which the pool then closes gracefully. Read from the code. Pinned by
-  `a_session_whose_read_or_write_failed_is_asked_nothing_more` and
+- **No TLS session is said goodbye after a read or write of its records failed fatally.** Once
+  the handshake is done, a read or write that fails with an error its library documents as
+  ending the session (OpenSSL's `SSL_ERROR_SSL` and `SSL_ERROR_SYSCALL`, a GnuTLS code
+  `gnutls_error_is_fatal` calls fatal, any mbedTLS code but `*_IN_PROGRESS`, one wolfSSL leaves
+  its session dead for, any of rustls's or Schannel's) leaves the connection's TLS layer broken:
+  its library is not read from, written to, asked what it holds or said goodbye to again, and
+  its connection is not reused. A send refused as the caller's error (a retry with fewer or
+  other bytes than the one that would block) and a failure the library documents as leaving
+  the session usable (a GnuTLS warning alert or `E_INTERRUPTED`, OpenSSL's
+  `SSL_ERROR_WANT_X509_LOOKUP`, mbedTLS's `*_IN_PROGRESS`, rustls taking no bytes) leave it
+  open, and the next call reaches the library, as C's does. Each backend's session says which
+  it was (`RecvFailed`, `SendFailed` in `crates/curl-core/src/tls.rs`). C's `ssl_cf_shutdown`
+  (`lib/vtls/vtls.c`) says goodbye to any session whose handshake completed, and each
+  backend's `shut_down` then calls into a library that has given up on the session (mbedTLS's
+  `mbedtls_ssl_close_notify` and up to ten reads, OpenSSL's probing `SSL_read`), though mbedTLS
+  and OpenSSL forbid further I/O after a fatal error, as wolfSSL does (curl/curl#24307). Here
+  such a goodbye is over unsaid, with no `cf_shutdown` trace. It is reached by an idle HTTP/2
+  connection whose look at what the peer sent fails on a bad record (`http2_connisalive`),
+  which the pool then closes gracefully. Read from the code. Pinned by
+  `a_session_whose_read_or_write_failed_is_asked_nothing_more`,
+  `a_session_whose_read_or_write_failed_but_usable_stays_open` and
   `a_send_refused_as_the_caller_s_error_leaves_the_session_open`
-  (`crates/curl-core/src/conn/tls.rs`).
+  (`crates/curl-core/src/conn/tls.rs`), and each backend's tests of the codes it answers.
 - **wolfSSL is asked nothing after a fatal answer.** A call that moves records
   (`wolfSSL_read`, `wolfSSL_write`, `wolfSSL_shutdown`, `wolfSSL_write_early_data`) that wolfSSL
   answers with anything but nothing, a wait or the peer's close_notify leaves the session dead, as

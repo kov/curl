@@ -1178,11 +1178,16 @@ impl crate::tls::TlsSession for SayingSession {
         Ok(crate::tls::Shaken::Done(crate::tls::Checked::testing(io)))
     }
 
-    fn recv(&mut self, io: &mut crate::tls::TlsIo<'_>, buf: &mut [u8]) -> io::Result<Recv> {
+    fn recv(
+        &mut self,
+        io: &mut crate::tls::TlsIo<'_>,
+        buf: &mut [u8],
+    ) -> Result<Recv, crate::tls::RecvFailed> {
+        let fatal = crate::tls::RecvFailed::Fatal;
         match io.recv(buf) {
             Ok(Recv::Data(n)) if &buf[..n.get()] == b"BAD" => {
                 io.fail(ErrorKind::RecvError, format_args!("the peer said BAD"));
-                Err(io::ErrorKind::InvalidData.into())
+                Err(fatal(io::ErrorKind::InvalidData.into()))
             }
             Ok(Recv::Data(n)) => {
                 if io.debugs() {
@@ -1190,16 +1195,21 @@ impl crate::tls::TlsSession for SayingSession {
                 }
                 Ok(Recv::Data(n))
             }
-            got => got,
+            got => got.map_err(fatal),
         }
     }
 
-    fn send(&mut self, io: &mut crate::tls::TlsIo<'_>, bytes: &[u8]) -> io::Result<Sent> {
-        io.send(bytes).inspect_err(|_| {
+    fn send(
+        &mut self,
+        io: &mut crate::tls::TlsIo<'_>,
+        bytes: &[u8],
+    ) -> Result<Sent, crate::tls::SendFailed> {
+        io.send(bytes).map_err(|e| {
             io.fail(
                 ErrorKind::SendError,
                 format_args!("the session could not send"),
             );
+            crate::tls::SendFailed::Fatal(e)
         })
     }
 

@@ -436,19 +436,21 @@ pub trait TlsSession: Send {
     fn handshake(&mut self, io: &mut TlsIo<'_>) -> Result<Shaken, ErrorKind>;
 
     /// Read into `buf`, which is not empty, at most its length of what
-    /// the peer sent. A read that fails leaves the session unusable: it
-    /// is not read from, written to nor said goodbye to again.
-    fn recv(&mut self, io: &mut TlsIo<'_>, buf: &mut [u8]) -> io::Result<Recv>;
+    /// the peer sent. A read that fails says whether the session may be
+    /// read from again (`RecvFailed`); one that is fatal leaves it
+    /// unusable: it is not read from, written to nor said goodbye to
+    /// again.
+    fn recv(&mut self, io: &mut TlsIo<'_>, buf: &mut [u8]) -> Result<Recv, RecvFailed>;
 
     /// Send from `bytes`, which is not empty: how many of them went,
     /// never more than their length (a larger count is refused as a
     /// failure). A library that took bytes on a send that would block
     /// counts them on the next, which the caller makes with the same
-    /// bytes first; given fewer, it refuses (`BadFunctionArgument`, said
-    /// through `io`), never counting them as sent from a buffer that does
-    /// not hold them, and the caller may send again. A send that fails
-    /// otherwise leaves the session unusable, as a read does.
-    fn send(&mut self, io: &mut TlsIo<'_>, bytes: &[u8]) -> io::Result<Sent>;
+    /// bytes first; given fewer, it refuses (`SendFailed::Refused`),
+    /// never counting them as sent from a buffer that does not hold them,
+    /// and the caller may send again. A send that fails otherwise says
+    /// whether the session may be written to again, as a read does.
+    fn send(&mut self, io: &mut TlsIo<'_>, bytes: &[u8]) -> Result<Sent, SendFailed>;
 
     /// Move the goodbye on: the peer's close_notify read for, and ours
     /// sent unless `goodbye` says only the peer's.
@@ -496,6 +498,39 @@ pub trait TlsSession: Send {
     /// certificate, or none where the peer showed no certificate or its
     /// signature names no digest. What it has to say goes to `notes`.
     fn channel_binding(&self, notes: &mut dyn BindingNotes) -> Result<Option<Vec<u8>>, ErrorKind>;
+}
+
+/// Why a session's read failed, and what it leaves of the session, as its
+/// library documents the code it answered. The error is the one the
+/// caller is handed either way.
+#[derive(Debug)]
+pub enum RecvFailed {
+    /// The library may be called again on the session: the call failed,
+    /// but the library keeps no error state for it (GnuTLS's non-fatal
+    /// codes, OpenSSL's `SSL_ERROR_WANT_X509_LOOKUP` and other asks to
+    /// call again, mbedTLS's `*_IN_PROGRESS`), or the binding failed
+    /// before it reached the library.
+    Retryable(io::Error),
+    /// The library gave up on the session, or the binding can no longer
+    /// keep its state in step with the caller's: nothing more is asked of
+    /// it. Any code a library does not document as leaving the session
+    /// usable is this.
+    Fatal(io::Error),
+}
+
+/// Why a session's send failed, and what it leaves of the session.
+#[derive(Debug)]
+pub enum SendFailed {
+    /// Refused as the caller's error before the library was asked
+    /// anything: a retry with fewer or other bytes than a send that would
+    /// block. The session is as it was, its blocked write kept for the
+    /// retry made right.
+    Refused(io::Error),
+    /// As [`RecvFailed::Retryable`]: no byte of the send is counted as
+    /// sent, so the caller may send them again.
+    Retryable(io::Error),
+    /// As [`RecvFailed::Fatal`].
+    Fatal(io::Error),
 }
 
 /// One QUIC connection's TLS (C's `curl_tls_ctx` under its QUIC filter):
@@ -1086,9 +1121,6 @@ pub struct TlsCx<'a> {
     /// What the connection keeps of its sessions apart from the cache,
     /// for a session over a stream.
     own: Option<&'a mut OwnSessions>,
-    /// The session refused the call, as a caller's error
-    /// (`BadFunctionArgument`): it asked nothing of its library.
-    refused: bool,
 }
 
 /// What a connection's TLS keeps of its sessions apart from the cache
@@ -1169,14 +1201,7 @@ impl TlsCx<'_> {
     /// The transfer fails with `kind`, for the reason `why` (`failf`):
     /// kept if it is the first, and traced; `kind` back.
     pub fn fail(&mut self, kind: ErrorKind, why: fmt::Arguments<'_>) -> ErrorKind {
-        self.refused |= kind == ErrorKind::BadFunctionArgument;
         self.cx.fails(kind, why)
-    }
-
-    /// The session refused this call as the caller's error, failing it
-    /// with `BadFunctionArgument`.
-    pub(crate) fn refused(&self) -> bool {
-        self.refused
     }
 
     /// The bytes of a TLS record that went `way`, for the transfer's
@@ -1842,7 +1867,6 @@ impl<'a> TlsCx<'a> {
             component,
             peer,
             own: None,
-            refused: false,
         }
     }
 }

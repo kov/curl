@@ -14,8 +14,8 @@ use curl_core::options::{EchMode, TlsMaxVersion, TlsMinVersion};
 use curl_core::report::CertInfo;
 use curl_core::tls::pin::{self, Pin};
 use curl_core::tls::{
-    Alpn, BindingNotes, Chosen, Goodbye, Handshake, SharedKeyLog, Text, TlsIdentity, TlsIo,
-    TlsNative, TlsPeer, TlsSession, TlsWait,
+    Alpn, BindingNotes, Chosen, Goodbye, Handshake, RecvFailed, SendFailed, SharedKeyLog, Text,
+    TlsIdentity, TlsIo, TlsNative, TlsPeer, TlsSession, TlsWait,
 };
 use curl_core::tls::{Checked, Residuals, Shaken, TlsCx};
 
@@ -107,6 +107,28 @@ fn kind_of(code: Code) -> ErrorKind {
 /// A result's number, as C's traces show it: 0, or the error's.
 fn number<T>(r: &Result<T, ErrorKind>) -> u16 {
     r.as_ref().err().map_or(0, |kind| kind.number())
+}
+
+/// Why a send of the application's bytes failed, `kind` its error, and
+/// what it leaves of the connection.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SendErr {
+    /// Refused as the caller's error, before rustls was asked anything.
+    Refused(ErrorKind),
+    /// rustls took none of the bytes and is as it was: they may be given
+    /// again.
+    Retryable(ErrorKind),
+    /// rustls failed, or took bytes the caller is not told of, or the
+    /// connection below failed while bytes rustls took were written.
+    Fatal(ErrorKind),
+}
+
+impl SendErr {
+    fn kind(self) -> ErrorKind {
+        match self {
+            SendErr::Refused(k) | SendErr::Retryable(k) | SendErr::Fatal(k) => k,
+        }
+    }
 }
 
 impl<G: Rustls> Session<G> {
@@ -644,7 +666,7 @@ impl<G: Rustls> Session<G> {
         &mut self,
         io: &mut TlsIo<'_>,
         plain: &[u8],
-    ) -> Result<(Flushed, usize), ErrorKind> {
+    ) -> Result<(Flushed, usize), SendErr> {
         let len = plain.len();
         io.trace(format_args!("cf_send(len={len})"));
         let mut written = 0;
@@ -654,13 +676,13 @@ impl<G: Rustls> Session<G> {
             // The library took these bytes already; a retry with fewer
             // cannot have them counted as sent.
             if len < buffered {
-                return Err(io.fail(
+                return Err(SendErr::Refused(io.fail(
                     ErrorKind::BadFunctionArgument,
                     format_args!(
                         "rustls: send retried with less data ({len}) than the \
                          {buffered} bytes already buffered"
                     ),
-                ));
+                )));
             }
             let r = self.flush_out(io);
             let code = match &r {
@@ -670,7 +692,7 @@ impl<G: Rustls> Session<G> {
             io.trace(format_args!(
                 "cf_send: flushing {buffered} previously added bytes -> {code}"
             ));
-            if r? == Flushed::Again {
+            if r.map_err(SendErr::Fatal)? == Flushed::Again {
                 return Ok((Flushed::Again, 0));
             }
             buf = &buf[buffered..];
@@ -681,18 +703,22 @@ impl<G: Rustls> Session<G> {
         let (code, n) = match &r {
             Ok((Flushed::Again, n)) => (crate::library::AGAIN, *n),
             Ok((Flushed::Done, n)) => (0, *n),
-            Err(kind) => (kind.number(), written),
+            Err(e) => (e.kind().number(), written),
         };
         io.trace(format_args!("rustls_send(len={len}) -> {code}, {n}"));
         r
     }
 
+    /// Hand `buf` to the library and write out its records, `written`
+    /// bytes of the send counted already: a library that takes none of
+    /// them, its buffer full, fails the send as C's does, but leaves the
+    /// bytes to be given again, unless some of the send went before.
     fn add_and_flush(
         &mut self,
         io: &mut TlsIo<'_>,
         buf: &[u8],
         mut written: usize,
-    ) -> Result<(Flushed, usize), ErrorKind> {
+    ) -> Result<(Flushed, usize), SendErr> {
         let mut plainwritten = 0;
         if !buf.is_empty() {
             io.trace(format_args!(
@@ -701,21 +727,25 @@ impl<G: Rustls> Session<G> {
             ));
             match self.conn().write(buf) {
                 Err(code) => {
-                    return Err(io.fail(
+                    return Err(SendErr::Fatal(io.fail(
                         ErrorKind::WriteError,
                         format_args!("rustls_connection_write: {}", code.words()),
-                    ));
+                    )));
                 }
                 Ok(0) => {
-                    return Err(io.fail(
+                    let kind = io.fail(
                         ErrorKind::WriteError,
                         format_args!("rustls_connection_write: EOF"),
-                    ));
+                    );
+                    return Err(match written {
+                        0 => SendErr::Retryable(kind),
+                        _ => SendErr::Fatal(kind),
+                    });
                 }
                 Ok(n) => plainwritten = n,
             }
         }
-        match self.flush_out(io)? {
+        match self.flush_out(io).map_err(SendErr::Fatal)? {
             // The records may be partly written, but the whole send waits,
             // remembering what the library took.
             Flushed::Again => {
@@ -943,18 +973,24 @@ impl<G: Rustls> TlsSession for Session<G> {
         self.connect(io)
     }
 
-    fn recv(&mut self, io: &mut TlsIo<'_>, buf: &mut [u8]) -> io::Result<Recv> {
+    /// Every read that fails is fatal: a socket's failure, which rustls
+    /// is not told of again, or rustls's own, which it keeps and answers
+    /// with again (`rustls_connection_process_new_packets`), or the peer's
+    /// end without its close_notify.
+    fn recv(&mut self, io: &mut TlsIo<'_>, buf: &mut [u8]) -> Result<Recv, RecvFailed> {
         match self.recv_plain(io, buf) {
             Ok(Got::Again) => Ok(Recv::WouldBlock),
             Ok(Got::Bytes(n)) => Ok(NonZeroUsize::new(n).map_or(Recv::Eof, Recv::Data)),
-            Err(_) => Err(said()),
+            Err(_) => Err(RecvFailed::Fatal(said())),
         }
     }
 
-    fn send(&mut self, io: &mut TlsIo<'_>, bytes: &[u8]) -> io::Result<Sent> {
+    fn send(&mut self, io: &mut TlsIo<'_>, bytes: &[u8]) -> Result<Sent, SendFailed> {
         match self.send_plain(io, bytes) {
             Ok((_, n)) => Ok(NonZeroUsize::new(n).map_or(Sent::WouldBlock, Sent::Bytes)),
-            Err(_) => Err(said()),
+            Err(SendErr::Refused(_)) => Err(SendFailed::Refused(said())),
+            Err(SendErr::Retryable(_)) => Err(SendFailed::Retryable(said())),
+            Err(SendErr::Fatal(_)) => Err(SendFailed::Fatal(said())),
         }
     }
 

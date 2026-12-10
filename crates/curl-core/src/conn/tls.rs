@@ -17,7 +17,8 @@ use crate::components::Component;
 use crate::conn::layer::LayerCalls as _;
 use crate::error::ErrorKind;
 use crate::tls::{
-    Checked, OwnSessions, SessionPeer, Shaken, TlsIo, TlsSession, TlsTicket, TlsWait,
+    Checked, OwnSessions, RecvFailed, SendFailed, SessionPeer, Shaken, TlsIo, TlsSession,
+    TlsTicket, TlsWait,
 };
 
 pub(crate) struct TlsLayer {
@@ -206,10 +207,11 @@ impl TlsLayer {
 }
 
 impl TlsLayer {
-    /// An open session whose read or write just failed, unless it refused
-    /// the call as the caller's error, is broken.
-    fn broken_by(&mut self, failed: bool) {
-        if failed && let PeerState::Open { .. } = self.peer_state {
+    /// An open session whose read or write just failed fatally is broken;
+    /// one refused, or failed but usable as its library documents the
+    /// code, is not, and stays open for the caller to call again.
+    fn broken(&mut self) {
+        if let PeerState::Open { .. } = self.peer_state {
             self.peer_state = PeerState::Broken;
         }
     }
@@ -376,10 +378,14 @@ impl Layer for TlsLayer {
             return Ok(Recv::WouldBlock);
         }
         let (session, mut io) = self.parts(cx, below);
-        let r = session.recv(&mut io, buf);
-        let failed = r.is_err() && !io.refused();
-        self.broken_by(failed);
-        r
+        match session.recv(&mut io, buf) {
+            Ok(got) => Ok(got),
+            Err(RecvFailed::Retryable(e)) => Err(e),
+            Err(RecvFailed::Fatal(e)) => {
+                self.broken();
+                Err(e)
+            }
+        }
     }
 
     /// A handshake put off goes on with the first bytes sent as early
@@ -432,9 +438,14 @@ impl Layer for TlsLayer {
         }
         let (session, mut io) = self.parts(cx, below);
         let given = &bytes[skipped..];
-        let sent = session.send(&mut io, given);
-        let failed = sent.is_err() && !io.refused();
-        self.broken_by(failed);
+        let sent = match session.send(&mut io, given) {
+            Ok(sent) => Ok(sent),
+            Err(SendFailed::Refused(e) | SendFailed::Retryable(e)) => Err(e),
+            Err(SendFailed::Fatal(e)) => {
+                self.broken();
+                Err(e)
+            }
+        };
         match (sent, skip) {
             // A count past what it was given is the library's, or its
             // binding's, broken word: a caller advancing by it would read
@@ -502,10 +513,10 @@ mod tests {
                 false => Shaken::Waiting,
             })
         }
-        fn recv(&mut self, _: &mut TlsIo<'_>, _: &mut [u8]) -> io::Result<Recv> {
+        fn recv(&mut self, _: &mut TlsIo<'_>, _: &mut [u8]) -> Result<Recv, RecvFailed> {
             Ok(Recv::WouldBlock)
         }
-        fn send(&mut self, _: &mut TlsIo<'_>, _: &[u8]) -> io::Result<Sent> {
+        fn send(&mut self, _: &mut TlsIo<'_>, _: &[u8]) -> Result<Sent, SendFailed> {
             Ok(Sent::WouldBlock)
         }
         fn shutdown(
@@ -639,10 +650,10 @@ mod tests {
         fn early_accepted(&self) -> bool {
             self.takes
         }
-        fn recv(&mut self, _: &mut TlsIo<'_>, _: &mut [u8]) -> io::Result<Recv> {
+        fn recv(&mut self, _: &mut TlsIo<'_>, _: &mut [u8]) -> Result<Recv, RecvFailed> {
             Ok(Recv::WouldBlock)
         }
-        fn send(&mut self, _: &mut TlsIo<'_>, bytes: &[u8]) -> io::Result<Sent> {
+        fn send(&mut self, _: &mut TlsIo<'_>, bytes: &[u8]) -> Result<Sent, SendFailed> {
             assert!(!self.quiet, "{bytes:?} sent again after it went early");
             self.sent.extend_from_slice(bytes);
             Ok(Sent::Bytes(NonZeroUsize::new(bytes.len()).unwrap()))
@@ -783,6 +794,9 @@ mod tests {
         Fine,
         /// It fails, as a fatal error of the library's does.
         Fails,
+        /// It fails once, as an error the library documents as leaving
+        /// the session usable does.
+        FailsOnce,
         /// It is refused as the caller's error, once.
         Refused,
     }
@@ -805,30 +819,42 @@ mod tests {
         fn handshake(&mut self, io: &mut TlsIo<'_>) -> Result<Shaken, ErrorKind> {
             Ok(Shaken::Done(Checked::testing(io)))
         }
-        fn recv(&mut self, io: &mut TlsIo<'_>, _: &mut [u8]) -> io::Result<Recv> {
+        fn recv(&mut self, io: &mut TlsIo<'_>, buf: &mut [u8]) -> Result<Recv, RecvFailed> {
             self.reach("recv");
-            match self.recv {
-                Ends::Fine => Ok(Recv::WouldBlock),
+            match std::mem::replace(&mut self.recv, Ends::Fine) {
+                Ends::Fine => {
+                    buf[0] = b'x';
+                    Ok(Recv::Data(NonZeroUsize::MIN))
+                }
                 Ends::Fails => {
+                    self.recv = Ends::Fails;
                     io.fail(ErrorKind::RecvError, format_args!("bad record mac"));
-                    Err(io::ErrorKind::Other.into())
+                    Err(RecvFailed::Fatal(io::ErrorKind::Other.into()))
+                }
+                Ends::FailsOnce => {
+                    io.fail(ErrorKind::RecvError, format_args!("warning alert"));
+                    Err(RecvFailed::Retryable(io::ErrorKind::Other.into()))
                 }
                 Ends::Refused => unreachable!("a read is not refused"),
             }
         }
-        fn send(&mut self, io: &mut TlsIo<'_>, bytes: &[u8]) -> io::Result<Sent> {
+        fn send(&mut self, io: &mut TlsIo<'_>, bytes: &[u8]) -> Result<Sent, SendFailed> {
             self.reach("send");
             match std::mem::replace(&mut self.send, Ends::Fine) {
                 Ends::Fine => Ok(Sent::Bytes(NonZeroUsize::new(bytes.len()).unwrap())),
                 Ends::Fails => {
                     self.send = Ends::Fails;
                     io.fail(ErrorKind::SendError, format_args!("bad record mac"));
-                    Err(io::ErrorKind::Other.into())
+                    Err(SendFailed::Fatal(io::ErrorKind::Other.into()))
+                }
+                Ends::FailsOnce => {
+                    io.fail(ErrorKind::SendError, format_args!("interrupted"));
+                    Err(SendFailed::Retryable(io::ErrorKind::Other.into()))
                 }
                 Ends::Refused => {
                     let why = format_args!("re-send data shorter than previously");
                     io.fail(ErrorKind::BadFunctionArgument, why);
-                    Err(io::ErrorKind::Other.into())
+                    Err(SendFailed::Refused(io::ErrorKind::Other.into()))
                 }
             }
         }
@@ -906,10 +932,10 @@ mod tests {
         assert_eq!(layer.query(LayerQuery::Failure), None);
     }
 
-    /// An open session whose read or write failed is asked nothing more:
-    /// no read, write or question of what it holds, and no goodbye, which
-    /// mbedTLS, OpenSSL and wolfSSL forbid after a fatal error and C's
-    /// `ssl_cf_shutdown` still says (curl/curl#24307).
+    /// An open session whose read or write failed fatally is asked
+    /// nothing more: no read, write or question of what it holds, and no
+    /// goodbye, which mbedTLS, OpenSSL and wolfSSL forbid after a fatal
+    /// error and C's `ssl_cf_shutdown` still says (curl/curl#24307).
     #[test]
     fn a_session_whose_read_or_write_failed_is_asked_nothing_more() {
         let reached = answering(Ends::Fails, Ends::Fine, |layer, mut below, cx| {
@@ -923,6 +949,31 @@ mod tests {
             use_after(layer, below, cx);
         });
         assert_eq!(reached, ["send"]);
+    }
+
+    /// A read or write that fails with an error the library documents as
+    /// leaving the session usable leaves it open: the next read or write
+    /// reaches it, as C's next call reaches its library, and it is said
+    /// goodbye to.
+    #[test]
+    fn a_session_whose_read_or_write_failed_but_usable_stays_open() {
+        let reached = answering(Ends::FailsOnce, Ends::Fine, |layer, mut below, cx| {
+            let mut out = [0u8; 4];
+            assert!(layer.recv(cx, below.reborrow(), &mut out).is_err());
+            let got = layer.recv(cx, below.reborrow(), &mut out).unwrap();
+            assert_eq!(got, Recv::Data(NonZeroUsize::MIN));
+            assert_eq!(layer.query(LayerQuery::Spent), None);
+            assert_eq!(layer.shutdown(cx, below), Ok(Handshake::Done));
+        });
+        assert_eq!(reached, ["recv", "recv", "shutdown"]);
+        let reached = answering(Ends::Fine, Ends::FailsOnce, |layer, mut below, cx| {
+            assert!(layer.send(cx, below.reborrow(), b"ab").is_err());
+            let sent = layer.send(cx, below.reborrow(), b"ab").unwrap();
+            assert_eq!(sent, Sent::Bytes(NonZeroUsize::new(2).unwrap()));
+            assert_eq!(layer.query(LayerQuery::Spent), None);
+            assert_eq!(layer.shutdown(cx, below), Ok(Handshake::Done));
+        });
+        assert_eq!(reached, ["send", "send", "shutdown"]);
     }
 
     /// A send the session refuses as the caller's error leaves it open:
@@ -1129,11 +1180,11 @@ mod tests {
                 None => Shaken::Waiting,
             })
         }
-        fn recv(&mut self, _: &mut TlsIo<'_>, buf: &mut [u8]) -> io::Result<Recv> {
+        fn recv(&mut self, _: &mut TlsIo<'_>, buf: &mut [u8]) -> Result<Recv, RecvFailed> {
             buf[0] = b'x';
             Ok(Recv::Data(NonZeroUsize::MIN))
         }
-        fn send(&mut self, _: &mut TlsIo<'_>, _: &[u8]) -> io::Result<Sent> {
+        fn send(&mut self, _: &mut TlsIo<'_>, _: &[u8]) -> Result<Sent, SendFailed> {
             Ok(Sent::Bytes(NonZeroUsize::MIN))
         }
         fn shutdown(

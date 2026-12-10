@@ -50,6 +50,8 @@ pub(crate) type f_entropy_t =
 pub(crate) const MBEDTLS_ERR_SSL_WANT_READ: c_int = -0x6900;
 pub(crate) const MBEDTLS_ERR_SSL_WANT_WRITE: c_int = -0x6880;
 pub(crate) const MBEDTLS_ERR_SSL_RECEIVED_NEW_SESSION_TICKET: c_int = -0x7B00;
+pub(crate) const MBEDTLS_ERR_SSL_ASYNC_IN_PROGRESS: c_int = -0x6500;
+pub(crate) const MBEDTLS_ERR_SSL_CRYPTO_IN_PROGRESS: c_int = -0x7000;
 pub(crate) const MBEDTLS_ERR_SSL_PEER_CLOSE_NOTIFY: c_int = -0x7880;
 pub(crate) const MBEDTLS_ERR_SSL_ALLOC_FAILED: c_int = -0x7F00;
 pub(crate) const MBEDTLS_ERR_X509_CERT_VERIFY_FAILED: c_int = -0x2700;
@@ -294,7 +296,7 @@ unsafe extern "C" {
 }
 
 /// How many values `csrc/layout.c` gives.
-pub(crate) const VALUES_LEN: usize = 23;
+pub(crate) const VALUES_LEN: usize = 25;
 /// How many sizes and offsets it gives.
 const LAYOUT_LEN: usize = 23;
 
@@ -367,6 +369,8 @@ mod tests {
             MBEDTLS_ERR_SSL_WANT_READ.into(),
             MBEDTLS_ERR_SSL_WANT_WRITE.into(),
             MBEDTLS_ERR_SSL_RECEIVED_NEW_SESSION_TICKET.into(),
+            MBEDTLS_ERR_SSL_ASYNC_IN_PROGRESS.into(),
+            MBEDTLS_ERR_SSL_CRYPTO_IN_PROGRESS.into(),
             MBEDTLS_ERR_SSL_PEER_CLOSE_NOTIFY.into(),
             MBEDTLS_ERR_SSL_ALLOC_FAILED.into(),
             MBEDTLS_ERR_X509_CERT_VERIFY_FAILED.into(),

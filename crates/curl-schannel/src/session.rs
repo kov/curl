@@ -19,8 +19,8 @@ use curl_core::options::{SslOptions, TlsMaxVersion, TlsMinVersion};
 use curl_core::time::Instant;
 use curl_core::tls::pin::{self, Pin};
 use curl_core::tls::{
-    Alpn, BindingNotes, Chosen, Goodbye, Handshake, TlsCx, TlsIdentity, TlsIo, TlsNative, TlsPeer,
-    TlsPeerKind, TlsSession, TlsShared, TlsWait,
+    Alpn, BindingNotes, Chosen, Goodbye, Handshake, RecvFailed, SendFailed, TlsCx, TlsIdentity,
+    TlsIo, TlsNative, TlsPeer, TlsPeerKind, TlsSession, TlsShared, TlsWait,
 };
 use curl_core::tls::{Checked, Residuals, Shaken};
 use curl_os::error::ErrorText;
@@ -1180,14 +1180,18 @@ impl TlsSession for Session {
         }
     }
 
-    fn recv(&mut self, io: &mut TlsIo<'_>, buf: &mut [u8]) -> io::Result<Recv> {
+    /// Every read that fails is fatal: C's Schannel keeps its error and
+    /// answers every read after with it (`recv_unrecoverable_err`), and a
+    /// failed renegotiation leaves the context unusable.
+    fn recv(&mut self, io: &mut TlsIo<'_>, buf: &mut [u8]) -> Result<Recv, RecvFailed> {
+        let fatal = || RecvFailed::Fatal(io::ErrorKind::Other.into());
         if self.renegotiating {
             match self.renegotiate(io) {
                 Ok(true) => {}
                 Ok(false) => {
                     return Ok(self.give(buf).map_or(Recv::WouldBlock, Recv::Data));
                 }
-                Err(_) => return Err(io::ErrorKind::Other.into()),
+                Err(_) => return Err(fatal()),
             }
         }
         let result = self.read(io, buf);
@@ -1198,17 +1202,21 @@ impl TlsSession for Session {
             Res::Ok if !self.closed => Ok(Recv::WouldBlock),
             Res::Ok => Ok(Recv::Eof),
             Res::Again => Ok(Recv::WouldBlock),
-            Res::Err(_) => Err(io::ErrorKind::Other.into()),
+            Res::Err(_) => Err(fatal()),
         }
     }
 
-    fn send(&mut self, io: &mut TlsIo<'_>, bytes: &[u8]) -> io::Result<Sent> {
+    /// A send fails fatally once its record was made: SSPI numbered it,
+    /// so a record not sent whole, or not sent, leaves the stream out of
+    /// step. Refused, it was the caller's error; out of memory before the
+    /// record is made, nothing was asked of SSPI and it may be made again.
+    fn send(&mut self, io: &mut TlsIo<'_>, bytes: &[u8]) -> Result<Sent, SendFailed> {
         self.need = Need::None;
         if self.renegotiating {
             match self.renegotiate(io) {
                 Ok(true) => {}
                 Ok(false) => return Ok(Sent::WouldBlock),
-                Err(_) => return Err(io::ErrorKind::Other.into()),
+                Err(_) => return Err(SendFailed::Fatal(io::ErrorKind::Other.into())),
             }
         }
         if let Some((_, _, plain)) = self.sending {
@@ -1225,9 +1233,9 @@ impl TlsSession for Session {
                          already encrypted"
                     ),
                 );
-                return Err(io::ErrorKind::InvalidInput.into());
+                return Err(SendFailed::Refused(io::ErrorKind::InvalidInput.into()));
             }
-            if !self.flush_record(io)? {
+            if !self.flush_record(io).map_err(SendFailed::Fatal)? {
                 return Ok(Sent::WouldBlock);
             }
             self.sending = None;
@@ -1241,18 +1249,18 @@ impl TlsSession for Session {
         let trailer = usize::try_from(self.sizes.trailer).expect("a u32 fits");
         let total = header + len + trailer;
         if total > self.send_buf.len() {
-            self.send_buf
-                .try_resize(total, 0)
-                .map_err(|OutOfMemory| io::Error::from(io::ErrorKind::OutOfMemory))?;
+            self.send_buf.try_resize(total, 0).map_err(|OutOfMemory| {
+                SendFailed::Retryable(io::Error::from(io::ErrorKind::OutOfMemory))
+            })?;
         }
         self.send_buf[header..header + len].copy_from_slice(&bytes[..len]);
         let ctx = self.ctx.as_mut().expect("made at the first step");
         let (record, plain) = match ctx.encrypt(&self.sizes, &mut self.send_buf, len) {
             Ok(r) => r,
-            Err(_) => return Err(io::ErrorKind::Other.into()),
+            Err(_) => return Err(SendFailed::Fatal(io::ErrorKind::Other.into())),
         };
         self.sending = Some((record, 0, plain));
-        if !self.flush_record(io)? {
+        if !self.flush_record(io).map_err(SendFailed::Fatal)? {
             return Ok(Sent::WouldBlock);
         }
         self.sending = None;

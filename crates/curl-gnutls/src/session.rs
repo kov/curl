@@ -18,8 +18,9 @@ use curl_core::error::ErrorKind;
 use curl_core::options::TlsMaxVersion;
 use curl_core::time::Instant;
 use curl_core::tls::{
-    Alpn, BindingNotes, Chosen, Deferred, Goodbye, Handshake, Shaken, SharedKeyLog, TlsCx,
-    TlsIdentity, TlsIo, TlsNative, TlsPeer, TlsSession, TlsShared, TlsTicket, TlsWait,
+    Alpn, BindingNotes, Chosen, Deferred, Goodbye, Handshake, RecvFailed, SendFailed, Shaken,
+    SharedKeyLog, TlsCx, TlsIdentity, TlsIo, TlsNative, TlsPeer, TlsSession, TlsShared, TlsTicket,
+    TlsWait,
 };
 
 use crate::library::{
@@ -913,7 +914,10 @@ where
         done
     }
 
-    fn recv(&mut self, io: &mut TlsIo<'_>, buf: &mut [u8]) -> io::Result<Recv> {
+    /// A read that fails says whether GnuTLS ends the session for the
+    /// code it answered (`gnutls_error_is_fatal`): a warning alert, for
+    /// one, leaves it to be read from again.
+    fn recv(&mut self, io: &mut TlsIo<'_>, buf: &mut [u8]) -> Result<Recv, RecvFailed> {
         let lib = self.lib;
         let len = buf.len();
         let (nread, result) = self.call(io, |gs, call| gs.recv(call, buf));
@@ -930,7 +934,7 @@ where
             // A renegotiation before TLS 1.3, or TLS 1.3's key update.
             match self.handshake_step(io) {
                 Ok(_) => (Ok(Recv::WouldBlock), AGAIN),
-                Err(kind) => (Err(said()), kind.number()),
+                Err(kind) => (Err(RecvFailed::Fatal(said())), kind.number()),
             }
         } else {
             let rc = Rc::try_from(nread).unwrap_or(Rc::MIN);
@@ -939,18 +943,28 @@ where
                 format_args!("GnuTLS recv error ({rc}): {}", strerror(lib, rc)),
             );
             let kind = result.failure().unwrap_or(ErrorKind::RecvError);
-            (Err(said()), kind.number())
+            let failed = match lib.is_fatal(rc) {
+                true => RecvFailed::Fatal(said()),
+                false => RecvFailed::Retryable(said()),
+            };
+            (Err(failed), kind.number())
         };
         io.trace(format_args!("gtls_recv(len={len}) -> {code}, {nread}"));
         got
     }
 
-    fn send(&mut self, io: &mut TlsIo<'_>, bytes: &[u8]) -> io::Result<Sent> {
-        /// How the loop of sends ended.
+    /// A send that fails says whether the session may be written to
+    /// again: only if GnuTLS does not end it for the code it answered
+    /// (`E_INTERRUPTED`, for one) and none of the bytes went before it,
+    /// for the caller to give them again; a count past what it was given
+    /// leaves the binding out of step with the library, fatally.
+    fn send(&mut self, io: &mut TlsIo<'_>, bytes: &[u8]) -> Result<Sent, SendFailed> {
+        /// How the loop of sends ended: failed, if it did, with whether
+        /// the session may be written to again.
         enum Ended {
             Sent,
             Again,
-            Failed(ErrorKind),
+            Failed(ErrorKind, bool),
         }
         let mut written = 0usize;
         let mut ended = Ended::Sent;
@@ -964,7 +978,7 @@ where
                         ErrorKind::SendError,
                         format_args!("gnutls_record_send(len={}) returned {n}", rest.len()),
                     );
-                    ended = Ended::Failed(ErrorKind::SendError);
+                    ended = Ended::Failed(ErrorKind::SendError, false);
                     break;
                 }
                 written += n;
@@ -975,14 +989,17 @@ where
                 }
                 break;
             } else {
-                ended = Ended::Failed(result.failure().unwrap_or(ErrorKind::SendError));
+                let rc = Rc::try_from(n).unwrap_or(Rc::MIN);
+                let usable = written == 0 && !self.lib.is_fatal(rc);
+                let kind = result.failure().unwrap_or(ErrorKind::SendError);
+                ended = Ended::Failed(kind, usable);
                 break;
             }
         }
         let code = match ended {
             Ended::Sent => 0,
             Ended::Again => AGAIN,
-            Ended::Failed(kind) => kind.number(),
+            Ended::Failed(kind, _) => kind.number(),
         };
         io.trace(format_args!(
             "gtls_send(len={}) -> {code}, {written}",
@@ -994,7 +1011,8 @@ where
                 None => Sent::WouldBlock,
             }),
             Ended::Again => Ok(Sent::WouldBlock),
-            Ended::Failed(_) => Err(said()),
+            Ended::Failed(_, true) => Err(SendFailed::Retryable(said())),
+            Ended::Failed(_, false) => Err(SendFailed::Fatal(said())),
         }
     }
 

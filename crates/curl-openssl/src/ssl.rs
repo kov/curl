@@ -18,9 +18,9 @@ use curl_core::error::ErrorKind;
 use curl_core::options::{SslOptions, TlsMaxVersion, TlsMinVersion};
 use curl_core::tls::{
     Alpn, BlockedWrite, CaDefaults, Checked, Chosen, Deferred, DriveCall, FreshQuicTls, Goodbye,
-    Handshake, Hashes, KeyLog, QuicContextSetup, QuicTls, QuicheTls, RecordWait, Retry, Shaken,
-    SharedKeyLog, SystemStore, TlsBackend, TlsCx, TlsIdentity, TlsIo, TlsKind, TlsNative, TlsPeer,
-    TlsPeerKind, TlsSession, TlsShared, TlsSupport, TlsTicket, TlsWait,
+    Handshake, Hashes, KeyLog, QuicContextSetup, QuicTls, QuicheTls, RecordWait, RecvFailed, Retry,
+    SendFailed, Shaken, SharedKeyLog, SystemStore, TlsBackend, TlsCx, TlsIdentity, TlsIo, TlsKind,
+    TlsNative, TlsPeer, TlsPeerKind, TlsSession, TlsShared, TlsSupport, TlsTicket, TlsWait,
 };
 use curl_os::error::ErrorText;
 use openssl_sys::{SSL, SSL_CTX, SSL_SESSION};
@@ -485,6 +485,19 @@ fn said(errno: i32) -> io::Error {
     } else {
         io::ErrorKind::Other.into()
     }
+}
+
+/// A failed `SSL_read` or `SSL_write` that `SSL_get_error` answered
+/// `err` leaves the session unusable: after `SSL_ERROR_SYSCALL` or
+/// `SSL_ERROR_SSL` no further I/O may be made on it, nor `SSL_shutdown`
+/// called (`SSL_get_error(3)`); its other answers, such as
+/// `SSL_ERROR_WANT_X509_LOOKUP` or `SSL_ERROR_WANT_CONNECT`, ask for the
+/// call to be made again.
+fn ends_session(err: c_int) -> bool {
+    matches!(
+        err,
+        openssl_sys::SSL_ERROR_SYSCALL | openssl_sys::SSL_ERROR_SSL
+    )
 }
 
 /// The verify callback with SecTrust to ask after: every certificate
@@ -1728,7 +1741,7 @@ impl TlsSession for Session {
         Ok(Shaken::Done(checked))
     }
 
-    fn recv(&mut self, io: &mut TlsIo<'_>, buf: &mut [u8]) -> io::Result<Recv> {
+    fn recv(&mut self, io: &mut TlsIo<'_>, buf: &mut [u8]) -> Result<Recv, RecvFailed> {
         // SAFETY: the thread's error queue.
         unsafe { openssl_sys::ERR_clear_error() };
         self.waits = TlsWait::Nothing;
@@ -1758,7 +1771,7 @@ impl TlsSession for Session {
         got
     }
 
-    fn send(&mut self, io: &mut TlsIo<'_>, bytes: &[u8]) -> io::Result<Sent> {
+    fn send(&mut self, io: &mut TlsIo<'_>, bytes: &[u8]) -> Result<Sent, SendFailed> {
         // SAFETY: the thread's error queue.
         unsafe { openssl_sys::ERR_clear_error() };
         self.waits = TlsWait::Nothing;
@@ -1770,14 +1783,14 @@ impl TlsSession for Session {
                     ErrorKind::BadFunctionArgument,
                     format_args!("re-send data shorter than previously"),
                 );
-                return Err(said(0));
+                return Err(SendFailed::Refused(said(0)));
             }
             Err(Retry::Other) => {
                 io.fail(
                     ErrorKind::BadFunctionArgument,
                     format_args!("re-send data differs from previously"),
                 );
-                return Err(said(0));
+                return Err(SendFailed::Refused(said(0)));
             }
         };
         self.blocked_write = None;
@@ -1793,7 +1806,7 @@ impl TlsSession for Session {
                     ErrorKind::SendError,
                     format_args!("SSL_write(len={len}) returned {n}"),
                 );
-                return Err(said(0));
+                return Err(SendFailed::Fatal(said(0)));
             }
             let n = usize::try_from(n).expect("positive");
             return Ok(Sent::Bytes(NonZeroUsize::new(n).expect("positive")));
@@ -1801,6 +1814,10 @@ impl TlsSession for Session {
         // SAFETY: the SSL and what its call returned.
         let err = unsafe { openssl_sys::SSL_get_error(self.ssl().as_ptr(), n) };
         let errno = errno_of(below);
+        let failed = |e| match ends_session(err) {
+            true => SendFailed::Fatal(e),
+            false => SendFailed::Retryable(e),
+        };
         match err {
             openssl_sys::SSL_ERROR_WANT_READ => {
                 self.waits = TlsWait::Recv;
@@ -1842,12 +1859,12 @@ impl TlsSession for Session {
                         ),
                     );
                 }
-                Err(said(errno))
+                Err(failed(said(errno)))
             }
             openssl_sys::SSL_ERROR_SSL => {
                 let e = ErrText::last();
                 io.fail(ErrorKind::SendError, format_args!("SSL_write() error: {e}"));
-                Err(said(errno))
+                Err(failed(said(errno)))
             }
             _ => {
                 io.fail(
@@ -1857,7 +1874,7 @@ impl TlsSession for Session {
                         text::ssl_error(err)
                     ),
                 );
-                Err(said(errno))
+                Err(failed(said(errno)))
             }
         }
     }
@@ -2305,13 +2322,22 @@ impl Session {
     }
 
     /// What `SSL_read` returning `nread` comes to (`ossl_recv`).
-    fn read_result(&mut self, io: &mut TlsIo<'_>, nread: c_int, below: Below) -> io::Result<Recv> {
+    fn read_result(
+        &mut self,
+        io: &mut TlsIo<'_>,
+        nread: c_int,
+        below: Below,
+    ) -> Result<Recv, RecvFailed> {
         if let Some(n) = usize::try_from(nread).ok().and_then(NonZeroUsize::new) {
             return Ok(Recv::Data(n));
         }
         // SAFETY: the SSL and what its call returned.
         let err = unsafe { openssl_sys::SSL_get_error(self.ssl().as_ptr(), nread) };
         let errno = errno_of(below);
+        let failed = |e| match ends_session(err) {
+            true => RecvFailed::Fatal(e),
+            false => RecvFailed::Retryable(e),
+        };
         match err {
             openssl_sys::SSL_ERROR_NONE => Ok(Recv::Eof),
             openssl_sys::SSL_ERROR_ZERO_RETURN => {
@@ -2342,7 +2368,7 @@ impl Session {
                         ErrorKind::RecvError,
                         format_args!("Unexpected TLS EOF (missing close_notify)"),
                     );
-                    return Err(said(errno));
+                    return Err(failed(said(errno)));
                 }
                 if nread < 0 || e != 0 {
                     if e != 0 {
@@ -2369,15 +2395,15 @@ impl Session {
                             ),
                         );
                     }
-                    return Err(said(errno));
+                    return Err(failed(said(errno)));
                 }
                 if err == openssl_sys::SSL_ERROR_SYSCALL {
                     match below {
                         // Said below already.
-                        Below::Failed(n) => return Err(said(n)),
+                        Below::Failed(n) => return Err(failed(said(n))),
                         // The store failed at a read after the handshake,
                         // which set it up: said as it failed.
-                        Below::Store(_) => return Err(said(0)),
+                        Below::Store(_) => return Err(failed(said(0))),
                         Below::Ok | Below::Again => {}
                     }
                     if self.flags.peer_closed {
@@ -2393,7 +2419,7 @@ impl Session {
                             ),
                         );
                     }
-                    return Err(said(errno));
+                    return Err(failed(said(errno)));
                 }
                 Ok(Recv::Eof)
             }
@@ -2409,6 +2435,17 @@ mod tests {
     use curl_core::tls::Notes;
 
     use super::*;
+
+    /// Only OpenSSL's answers after which it forbids further I/O are
+    /// fatal: a read or write it asks to be made again leaves the
+    /// session open (`SSL_get_error(3)`).
+    #[test]
+    fn only_a_syscall_or_ssl_error_is_fatal() {
+        assert!(ends_session(openssl_sys::SSL_ERROR_SYSCALL));
+        assert!(ends_session(openssl_sys::SSL_ERROR_SSL));
+        assert!(!ends_session(openssl_sys::SSL_ERROR_WANT_X509_LOOKUP));
+        assert!(!ends_session(openssl_sys::SSL_ERROR_WANT_CONNECT));
+    }
 
     fn identity(change: impl FnOnce(&mut TlsIdentity)) -> TryArc<TlsIdentity> {
         let mut id = TlsIdentity::for_tests(

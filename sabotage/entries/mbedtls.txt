@@ -76,7 +76,7 @@ witness: curl-mbedtls tests::sessions_are_kept_and_resumed
 --- old
                     // Not a wait: read on, until a real answer comes.
                     if self.new_session(io).is_err() {
-                        return Err(said());
+                        return Err(RecvFailed::Retryable(said()));
                     }
 --- new
                     // Not a wait: read on, until a real answer comes.

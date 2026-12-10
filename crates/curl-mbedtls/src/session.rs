@@ -14,8 +14,9 @@ use curl_core::error::ErrorKind;
 use curl_core::options::{TlsMaxVersion, TlsMinVersion};
 use curl_core::tls::pin::{self, Pin};
 use curl_core::tls::{
-    Alpn, BindingNotes, BlockedWrite, Chosen, Goodbye, Handshake, Retry, Text, TlsCx, TlsIdentity,
-    TlsIo, TlsNative, TlsPeer, TlsPeerKind, TlsSession, TlsTicket, TlsWait,
+    Alpn, BindingNotes, BlockedWrite, Chosen, Goodbye, Handshake, RecvFailed, Retry, SendFailed,
+    Text, TlsCx, TlsIdentity, TlsIo, TlsNative, TlsPeer, TlsPeerKind, TlsSession, TlsTicket,
+    TlsWait,
 };
 use curl_core::tls::{Checked, Residuals, Shaken};
 
@@ -693,6 +694,18 @@ fn said() -> io::Error {
     io::ErrorKind::Other.into()
 }
 
+/// A read or write mbedTLS answered `rc`, neither data nor a wait, leaves
+/// its context usable only if `rc` asks for the call to be made again
+/// (`*_IN_PROGRESS`); after any other, mbedTLS says the context must not
+/// be used again for reading or writing (`mbedtls_ssl_read`'s and
+/// `mbedtls_ssl_write`'s documentation).
+fn fatal(rc: Rc) -> bool {
+    !matches!(
+        rc,
+        sys::MBEDTLS_ERR_SSL_ASYNC_IN_PROGRESS | sys::MBEDTLS_ERR_SSL_CRYPTO_IN_PROGRESS
+    )
+}
+
 impl<G: Mbedtls> TlsSession for Session<G>
 where
     G::Conn: Send,
@@ -705,7 +718,10 @@ where
         self.connect(io)
     }
 
-    fn recv(&mut self, io: &mut TlsIo<'_>, buf: &mut [u8]) -> io::Result<Recv> {
+    /// A read that fails leaves the context usable only for a code
+    /// mbedTLS asks to be called again for, or for a session ticket it
+    /// gave that could not be kept, which asked nothing of it after.
+    fn recv(&mut self, io: &mut TlsIo<'_>, buf: &mut [u8]) -> Result<Recv, RecvFailed> {
         loop {
             self.waits = TlsWait::Nothing;
             let len = buf.len();
@@ -719,7 +735,7 @@ where
                 sys::MBEDTLS_ERR_SSL_RECEIVED_NEW_SESSION_TICKET => {
                     // Not a wait: read on, until a real answer comes.
                     if self.new_session(io).is_err() {
-                        return Err(said());
+                        return Err(RecvFailed::Retryable(said()));
                     }
                 }
                 sys::MBEDTLS_ERR_SSL_WANT_READ => {
@@ -736,13 +752,20 @@ where
                         ErrorKind::RecvError,
                         format_args!("ssl_read returned: ({}) {}", Hex(rc), self.words(rc)),
                     );
-                    return Err(said());
+                    return Err(match fatal(rc) {
+                        true => RecvFailed::Fatal(said()),
+                        false => RecvFailed::Retryable(said()),
+                    });
                 }
             }
         }
     }
 
-    fn send(&mut self, io: &mut TlsIo<'_>, bytes: &[u8]) -> io::Result<Sent> {
+    /// A send refused for bytes other than the blocked one's is the
+    /// caller's error; one that fails is retryable as a read is, the
+    /// bytes it was given then kept as a blocked write's, for mbedTLS
+    /// wants the call made again with them.
+    fn send(&mut self, io: &mut TlsIo<'_>, bytes: &[u8]) -> Result<Sent, SendFailed> {
         loop {
             self.waits = TlsWait::Nothing;
             let mut len = bytes.len();
@@ -760,7 +783,7 @@ where
                         "mbedtls_ssl_write(len={len}) -> {}, 0",
                         ErrorKind::BadFunctionArgument.number()
                     ));
-                    return Err(said());
+                    return Err(SendFailed::Refused(said()));
                 }
                 io.trace(format_args!(
                     "mbedtls_ssl_write(len={len}) -> previously blocked on {} bytes",
@@ -789,7 +812,7 @@ where
                                     "mbedtls_ssl_write(len={len}) -> {}, 0",
                                     kind.number()
                                 ));
-                                return Err(said());
+                                return Err(SendFailed::Retryable(said()));
                             }
                         }
                     }
@@ -805,7 +828,21 @@ where
                         }
                         (Ok(Sent::WouldBlock), AGAIN, 0)
                     }
-                    None => (Err(said()), ErrorKind::SendError.number(), 0),
+                    None if fatal(n) => (
+                        Err(SendFailed::Fatal(said())),
+                        ErrorKind::SendError.number(),
+                        0,
+                    ),
+                    None => {
+                        if self.send_blocked.is_none() {
+                            self.send_blocked = Some(BlockedWrite::of(&bytes[..len]));
+                        }
+                        (
+                            Err(SendFailed::Retryable(said())),
+                            ErrorKind::SendError.number(),
+                            0,
+                        )
+                    }
                 }
             };
             io.trace(format_args!(

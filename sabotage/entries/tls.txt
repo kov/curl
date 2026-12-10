@@ -69,10 +69,10 @@ witness: curl-core proto::http::tests::tls::a_handshake_waits_to_write_while_it_
 file: crates/curl-core/src/conn/tls.rs
 witness: curl-core proto::http::tests::tls::a_read_asks_the_session_for_the_transfer_s_length
 --- old
-        let r = session.recv(&mut io, buf);
+        match session.recv(&mut io, buf) {
 --- new
         let n = buf.len().min(4096);
-        let r = session.recv(&mut io, &mut buf[..n]);
+        match session.recv(&mut io, &mut buf[..n]) {
 
 === a TLS layer's shutdown says no goodbye
 file: crates/curl-core/src/conn/tls.rs
@@ -847,29 +847,155 @@ features: test-util debug-hooks
             None
         }
 
-=== a TLS session whose read failed is read from and said goodbye to again
+=== a TLS session whose read failed fatally is read from and said goodbye to again
 file: crates/curl-core/src/conn/tls.rs
 witness: curl-core conn::tls::tests::a_session_whose_read_or_write_failed_is_asked_nothing_more
 --- old
-        let failed = r.is_err() && !io.refused();
+            Err(RecvFailed::Fatal(e)) => {
+                self.broken();
+                Err(e)
+            }
+        }
 --- new
-        let failed = false && !io.refused();
+            Err(RecvFailed::Fatal(e)) => Err(e),
+        }
 
-=== a TLS session whose write failed is written to and said goodbye to again
+=== a TLS session whose write failed fatally is written to and said goodbye to again
 file: crates/curl-core/src/conn/tls.rs
 witness: curl-core conn::tls::tests::a_session_whose_read_or_write_failed_is_asked_nothing_more
 --- old
-        let failed = sent.is_err() && !io.refused();
+            Err(SendFailed::Fatal(e)) => {
+                self.broken();
+                Err(e)
+            }
+        };
 --- new
-        let failed = false && !io.refused();
+            Err(SendFailed::Fatal(e)) => Err(e),
+        };
 
 === a TLS send refused as the caller's error breaks the session
 file: crates/curl-core/src/conn/tls.rs
 witness: curl-core conn::tls::tests::a_send_refused_as_the_caller_s_error_leaves_the_session_open
 --- old
-        let failed = sent.is_err() && !io.refused();
+            Err(SendFailed::Refused(e) | SendFailed::Retryable(e)) => Err(e),
 --- new
-        let failed = sent.is_err();
+            Err(SendFailed::Retryable(e)) => Err(e),
+            Err(SendFailed::Refused(e)) => {
+                self.broken();
+                Err(e)
+            }
+
+=== a TLS send that failed but left the session usable breaks it
+file: crates/curl-core/src/conn/tls.rs
+witness: curl-core conn::tls::tests::a_session_whose_read_or_write_failed_but_usable_stays_open
+--- old
+            Err(SendFailed::Refused(e) | SendFailed::Retryable(e)) => Err(e),
+--- new
+            Err(SendFailed::Refused(e)) => Err(e),
+            Err(SendFailed::Retryable(e)) => {
+                self.broken();
+                Err(e)
+            }
+
+=== a TLS read that failed but left the session usable breaks it
+file: crates/curl-core/src/conn/tls.rs
+witness: curl-core conn::tls::tests::a_session_whose_read_or_write_failed_but_usable_stays_open
+--- old
+            Err(RecvFailed::Retryable(e)) => Err(e),
+--- new
+            Err(RecvFailed::Retryable(e)) => {
+                self.broken();
+                Err(e)
+            }
+
+=== OpenSSL's ask to call SSL_read or SSL_write again is taken as fatal
+file: crates/curl-openssl/src/ssl.rs
+witness: curl-openssl ssl::tests::only_a_syscall_or_ssl_error_is_fatal
+--- old
+    matches!(
+        err,
+        openssl_sys::SSL_ERROR_SYSCALL | openssl_sys::SSL_ERROR_SSL
+    )
+--- new
+    err != 0
+
+=== a GnuTLS warning alert ends the session's reads
+file: crates/curl-gnutls/src/session.rs
+witness: curl-gnutls tests::a_receive_hands_on_what_the_library_decrypted
+--- old
+            let failed = match lib.is_fatal(rc) {
+--- new
+            let failed = match true || lib.is_fatal(rc) {
+
+=== a GnuTLS send interrupted ends the session's writes
+file: crates/curl-gnutls/src/session.rs
+witness: curl-gnutls tests::a_send_failed_but_not_fatally_may_be_made_again
+--- old
+                let usable = written == 0 && !self.lib.is_fatal(rc);
+--- new
+                let usable = written == 0;
+
+=== a GnuTLS send failed after some of its bytes went may be made again
+file: crates/curl-gnutls/src/session.rs
+witness: curl-gnutls tests::a_send_failed_but_not_fatally_may_be_made_again
+--- old
+                let usable = written == 0 && !self.lib.is_fatal(rc);
+--- new
+                let usable = !self.lib.is_fatal(rc);
+
+=== mbedTLS's ask to call again ends the session's reads and writes
+file: crates/curl-mbedtls/src/session.rs
+witness: curl-mbedtls tests::a_read_answers_as_c_s
+--- old
+    !matches!(
+        rc,
+        sys::MBEDTLS_ERR_SSL_ASYNC_IN_PROGRESS | sys::MBEDTLS_ERR_SSL_CRYPTO_IN_PROGRESS
+    )
+--- new
+    rc != 0 || rc == 0
+
+=== an mbedTLS write in progress may be made again with other bytes
+file: crates/curl-mbedtls/src/session.rs
+witness: curl-mbedtls tests::a_write_in_progress_may_be_made_again_with_the_same_bytes
+--- old
+                    None => {
+                        if self.send_blocked.is_none() {
+                            self.send_blocked = Some(BlockedWrite::of(&bytes[..len]));
+                        }
+--- new
+                    None => {
+
+=== a wolfSSL read the library answered fatally may be made again
+file: crates/curl-wolfssl/src/session.rs
+witness: curl-wolfssl tests::a_read_answers_as_c_s
+--- old
+            Some(_) => RecvFailed::Fatal(said()),
+--- new
+            Some(_) => RecvFailed::Retryable(said()),
+
+=== a wolfSSL write the library answered fatally may be made again
+file: crates/curl-wolfssl/src/session.rs
+witness: curl-wolfssl tests::more::a_write_of_nothing_fails
+--- old
+            Some(_) => SendFailed::Fatal(said()),
+--- new
+            Some(_) => SendFailed::Retryable(said()),
+
+=== a rustls write that took nothing ends the session's writes
+file: crates/curl-rustls/src/session.rs
+witness: curl-rustls tests::sends_are_c_s
+--- old
+                        0 => SendErr::Retryable(kind),
+--- new
+                        0 => SendErr::Fatal(kind),
+
+=== a rustls send refused as the caller's error ends the session's writes
+file: crates/curl-rustls/src/session.rs
+witness: curl-rustls tests::a_shorter_send_after_a_block_is_refused
+--- old
+            Err(SendErr::Refused(_)) => Err(SendFailed::Refused(said())),
+--- new
+            Err(SendErr::Refused(_)) => Err(SendFailed::Fatal(said())),
 
 === a broken TLS session is asked what it holds
 file: crates/curl-core/src/conn/tls.rs

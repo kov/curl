@@ -204,7 +204,7 @@ fn a_write_of_nothing_fails() {
     let mut kept = Kept::new();
     let wire = Wire::default();
     let r = with_io(&mut s, &id, &mut kept, &wire, |s, io| s.send(io, b"x"));
-    assert!(r.is_err());
+    assert_eq!(r.map_err(|e| sent_failed(&e)), Err("fatal"));
     assert!(has(&kept.notes.0, "trace: wssl_send(len=1) -> 55, 0"));
 }
 

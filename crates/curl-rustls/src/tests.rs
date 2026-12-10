@@ -995,17 +995,26 @@ fn sends_are_c_s() {
     let sent = with_io(&mut s, &id, &mut kept, &wire, |s, io| s.send(io, b"12345"));
     assert_eq!(sent.unwrap(), Sent::Bytes(2.try_into().unwrap()));
     // Its failures.
+    // A library that takes nothing, its buffer full, fails the send as
+    // C's does, but is as it was: the bytes may be given again.
     lib.w().write_room = Some(0);
     let sent = with_io(&mut s, &id, &mut kept, &wire, |s, io| s.send(io, b"345"));
-    assert!(sent.is_err());
+    assert!(
+        matches!(sent, Err(curl_core::tls::SendFailed::Retryable(_))),
+        "{sent:?}"
+    );
     assert!(has(
         &kept.notes.0,
         "fail: WriteError: rustls_connection_write: EOF"
     ));
     assert!(has(&kept.notes.0, "trace: rustls_send(len=3) -> 23, 0"));
+    // Its own failure is fatal.
     lib.w().answers.push(("write", Code::Io));
     let sent = with_io(&mut s, &id, &mut kept, &wire, |s, io| s.send(io, b"345"));
-    assert!(sent.is_err());
+    assert!(
+        matches!(sent, Err(curl_core::tls::SendFailed::Fatal(_))),
+        "{sent:?}"
+    );
     assert!(has(
         &kept.notes.0,
         "fail: WriteError: rustls_connection_write: I/O error"
@@ -1035,7 +1044,10 @@ fn a_shorter_send_after_a_block_is_refused() {
     assert_eq!(sent.unwrap(), Sent::WouldBlock);
     let wire = Wire::default();
     let sent = with_io(&mut s, &id, &mut kept, &wire, |s, io| s.send(io, b"abc"));
-    assert!(sent.is_err(), "{sent:?}");
+    assert!(
+        matches!(sent, Err(curl_core::tls::SendFailed::Refused(_))),
+        "{sent:?}"
+    );
     assert!(has(
         &kept.notes.0,
         "fail: BadFunctionArgument: rustls: send retried with less data (3) than the 6 bytes \

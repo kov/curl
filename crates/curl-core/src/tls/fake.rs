@@ -34,8 +34,8 @@ use curl_alloc::{OutOfMemory, TryArc, TryVec as _, try_box};
 
 use super::{
     Alpn, CaDefaults, Checked, Chosen, DriveCall, Goodbye, Handshake, QuicContextSetup, QuicTls,
-    Shaken, SystemStore, TLS1_3, TlsBackend, TlsCx, TlsIdentity, TlsIo, TlsNative, TlsPeer,
-    TlsPeerKind, TlsSession, TlsShared, TlsTicket, TlsWait,
+    RecvFailed, SendFailed, Shaken, SystemStore, TLS1_3, TlsBackend, TlsCx, TlsIdentity, TlsIo,
+    TlsNative, TlsPeer, TlsPeerKind, TlsSession, TlsShared, TlsTicket, TlsWait,
 };
 use crate::conn::io::{Recv, Sent};
 use crate::error::ErrorKind;
@@ -848,18 +848,20 @@ impl TlsSession for FakeSession {
         self.accepted
     }
 
-    fn recv(&mut self, io: &mut TlsIo<'_>, buf: &mut [u8]) -> io::Result<Recv> {
+    /// A ticket it could not keep fails the read before any record is
+    /// read, leaving the session as it was; any other failure is fatal.
+    fn recv(&mut self, io: &mut TlsIo<'_>, buf: &mut [u8]) -> Result<Recv, RecvFailed> {
         if std::mem::take(&mut self.ticket_due) && io.caches_sessions() {
             self.give_ticket(io)
-                .map_err(|OutOfMemory| io::ErrorKind::OutOfMemory)?;
+                .map_err(|OutOfMemory| RecvFailed::Retryable(io::ErrorKind::OutOfMemory.into()))?;
         }
         let got = self.recv_open(io, buf);
         self.fed = matches!(got, Ok(Recv::Data(_)));
-        got
+        got.map_err(RecvFailed::Fatal)
     }
 
-    fn send(&mut self, io: &mut TlsIo<'_>, bytes: &[u8]) -> io::Result<Sent> {
-        self.send_open(io, bytes)
+    fn send(&mut self, io: &mut TlsIo<'_>, bytes: &[u8]) -> Result<Sent, SendFailed> {
+        self.send_open(io, bytes).map_err(SendFailed::Fatal)
     }
 
     fn shutdown(&mut self, io: &mut TlsIo<'_>, goodbye: Goodbye) -> Result<Handshake, ErrorKind> {

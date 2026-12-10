@@ -17,9 +17,9 @@ use curl_core::error::ErrorKind;
 use curl_core::options::{EchMode, TlsMaxVersion, TlsMinVersion};
 use curl_core::tls::pin::{self, Pin, Pinned};
 use curl_core::tls::{
-    Alpn, BindingNotes, Chosen, Deferred, Goodbye, Handshake, QuicContextSetup, SharedKeyLog, Text,
-    TlsCx, TlsIdentity, TlsIo, TlsNative, TlsPeer, TlsPeerKind, TlsSession, TlsShared, TlsTicket,
-    TlsWait,
+    Alpn, BindingNotes, Chosen, Deferred, Goodbye, Handshake, QuicContextSetup, RecvFailed,
+    SendFailed, SharedKeyLog, Text, TlsCx, TlsIdentity, TlsIo, TlsNative, TlsPeer, TlsPeerKind,
+    TlsSession, TlsShared, TlsTicket, TlsWait,
 };
 use curl_core::tls::{Checked, Residuals, Shaken};
 
@@ -1304,6 +1304,26 @@ fn said() -> io::Error {
     io::ErrorKind::Other.into()
 }
 
+impl<W: Wolfssl> Session<W> {
+    /// A read that failed: fatal if the library's answer left the session
+    /// dead, the one decision `records` makes, so that the layer above
+    /// and the session's own state cannot disagree.
+    fn recv_failed(&self) -> RecvFailed {
+        match self.dead {
+            Some(_) => RecvFailed::Fatal(said()),
+            None => RecvFailed::Retryable(said()),
+        }
+    }
+
+    /// A send that failed, as a read does.
+    fn send_failed(&self) -> SendFailed {
+        match self.dead {
+            Some(_) => SendFailed::Fatal(said()),
+            None => SendFailed::Retryable(said()),
+        }
+    }
+}
+
 /// The thread's last system error, as C's `SOCKERRNO` reads it.
 fn errno() -> i32 {
     io::Error::last_os_error().raw_os_error().unwrap_or(0)
@@ -1333,12 +1353,12 @@ impl<W: Wolfssl> TlsSession for Session<W> {
         done
     }
 
-    fn recv(&mut self, io: &mut TlsIo<'_>, buf: &mut [u8]) -> io::Result<Recv> {
+    fn recv(&mut self, io: &mut TlsIo<'_>, buf: &mut [u8]) -> Result<Recv, RecvFailed> {
         let len = buf.len();
         let room = len.min(i32::MAX as usize);
         if let Some(fatal) = self.dead {
             self.fail_dead(io, fatal, ErrorKind::RecvError, "read");
-            return Err(said());
+            return Err(self.recv_failed());
         }
         let (nread, err) = self.records(io, ErrorKind::RecvError, |ssl, call| {
             ssl.read(call, &mut buf[..room])
@@ -1379,17 +1399,17 @@ impl<W: Wolfssl> TlsSession for Session<W> {
                 format_args!("SSL read: {words}, errno {errno}"),
             );
         }
-        Err(said())
+        Err(self.recv_failed())
     }
 
-    fn send(&mut self, io: &mut TlsIo<'_>, bytes: &[u8]) -> io::Result<Sent> {
+    fn send(&mut self, io: &mut TlsIo<'_>, bytes: &[u8]) -> Result<Sent, SendFailed> {
         let len = bytes.len();
         let memlen = len.min(i32::MAX as usize);
         if let Some(fatal) = self.dead {
             self.fail_dead(io, fatal, ErrorKind::SendError, "write");
             let code = ErrorKind::SendError.number();
             io.trace(format_args!("wssl_send(len={len}) -> {code}, 0"));
-            return Err(said());
+            return Err(self.send_failed());
         }
         let (n, err) = self.records(io, ErrorKind::SendError, |ssl, call| {
             ssl.write(call, &bytes[..memlen])
@@ -1414,7 +1434,7 @@ impl<W: Wolfssl> TlsSession for Session<W> {
                 ErrorKind::SendError,
                 format_args!("SSL write: {words}, errno {errno}"),
             );
-            (Err(said()), ErrorKind::SendError.number(), 0)
+            (Err(self.send_failed()), ErrorKind::SendError.number(), 0)
         };
         io.trace(format_args!("wssl_send(len={len}) -> {code}, {written}"));
         got

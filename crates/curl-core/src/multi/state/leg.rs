@@ -450,7 +450,8 @@ pub(super) fn retry_leg<H: Host>(
     };
     if !proto.follows() {
         mstate::enter(cx, MState::Setup);
-        return start_leg(run, cx, url, true);
+        let received = super::Received::of(cx.easy().report());
+        return start_leg(run, cx, url, true, received);
     }
     let shown = match url.get(Part::Url, GetOptions::NONE) {
         Ok(shown) => shown,
@@ -485,13 +486,20 @@ fn referer_of(url: &[u8]) -> Result<Vec<u8>, ErrorKind> {
 fn next_leg<H: Host>(run: &mut Run, cx: &mut StepCx<'_, H>, url: Url) -> TransferState {
     cx.report_mut().headers_mut().next_request();
     cx.mark(Timer::Redirect);
-    // The request's count starts over (`Curl_req_soft_reset`). The sizes
-    // known are the last request's until CONNECT starts the next from
-    // nothing, as a timeout as it starts says them (`req.size`, reset in
-    // `Curl_req_hard_reset`).
-    cx.report_mut().sizes_mut().download = 0;
+    // The request's count starts over (`Curl_req_soft_reset`), and the
+    // sizes to come are the new request's (`Curl_pgrsResetTransferSizes`).
+    // The request keeps the last one's size until CONNECT starts it from
+    // nothing (`req.size`, reset in `Curl_req_hard_reset`), which a
+    // timeout as CONNECT starts says.
+    let sizes = cx.report_mut().sizes_mut();
+    let received = super::Received {
+        got: 0,
+        size: sizes.download_expected(),
+    };
+    sizes.download_expected = None;
+    sizes.upload_expected = None;
     mstate::enter(cx, MState::Setup);
-    start_leg(run, cx, url, false)
+    start_leg(run, cx, url, false, received)
 }
 
 /// An `http` URL to a host the HSTS cache says to reach only over HTTPS
@@ -581,6 +589,7 @@ pub(super) fn start_leg<H: Host>(
     cx: &mut StepCx<'_, H>,
     mut url: Url,
     rewinding: bool,
+    received: super::Received,
 ) -> TransferState {
     // Cookies are counted from nothing for each request
     // (`Curl_req_hard_reset`).
@@ -600,7 +609,7 @@ pub(super) fn start_leg<H: Host>(
     mstate::enter(cx, MState::Connect);
     // Out of time as CONNECT's pass starts, as a leg after a request that
     // took it is (`multi_handle_timeout`).
-    if let Some(kind) = super::connect_out_of_time(cx) {
+    if let Some(kind) = super::connect_out_of_time(cx, received) {
         return TransferState::Init.fail(kind);
     }
     // The request starts from nothing (`Curl_req_hard_reset`).

@@ -1982,7 +1982,8 @@ fn step_state<H: Host>(
                 Ok(url) => {
                     mstate::enter(cx, MState::Setup);
                     cx.mark(Timer::StartOp);
-                    start_leg(run, cx, url, false)
+                    let received = Received::of(cx.easy().report());
+                    start_leg(run, cx, url, false, received)
                 }
                 Err(kind) => TransferState::Init.fail(kind),
             };
@@ -2572,7 +2573,8 @@ fn out_of_time<H: Host>(
         PassCheck::Connect => {
             // Let out of PENDING into CONNECT (`move_pending_to_connect`).
             mstate::enter(cx, MState::Connect);
-            match connect_out_of_time(cx) {
+            let received = Received::of(cx.easy().report());
+            match connect_out_of_time(cx, received) {
                 Some(kind) => {
                     let failed = state.fail(kind);
                     let now = cx.rest.now;
@@ -2607,11 +2609,14 @@ fn out_of_time<H: Host>(
 
 /// CONNECT's check of the time left, its connect limit's too, a leg's
 /// start counted from now (`multi_handle_timeout`): out of it, the
-/// failure, and another transfer may be let out of waiting.
-fn connect_out_of_time<H: Host>(cx: &mut StepCx<'_, H>) -> Option<ErrorKind> {
-    match cx.time_left_in(cx.rest.now, Phase::Connecting) {
+/// failure, said with what the request `received` as C's request holds
+/// it, and another transfer may be let out of waiting.
+fn connect_out_of_time<H: Host>(cx: &mut StepCx<'_, H>, received: Received) -> Option<ErrorKind> {
+    let now = cx.rest.now;
+    match cx.time_left_in(now, Phase::Connecting) {
         TimeLeft::Expired(_) => {
-            let kind = timed_out(cx, Phase::Connecting, true);
+            let ms = cx.easy().report().timings().since_single_ms(now);
+            let kind = connecting::timed_out_after(cx, ms, received);
             // Its failure may make room for another (`multi_runsingle`).
             schedule_pending(&mut cx.rest);
             Some(kind)

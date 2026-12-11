@@ -2922,11 +2922,42 @@ pub(super) fn timed_out_at<H: Host>(
         Phase::Connecting => timings.since_single_ms(now),
         Phase::Transferring | Phase::SecondConnecting(_) => timings.since_op_ms(now),
     };
-    let report = cx.easy().report();
-    let sizes = report.sizes();
-    let got = sizes.download();
+    let mut received = Received::of(cx.easy().report());
+    if !sized {
+        received.size = None;
+    }
+    timed_out_after(cx, ms, received)
+}
+
+/// What a timeout says of the request's body: the bytes received and,
+/// where known, how many there are (`req.bytecount`, `req.size`).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Received {
+    pub(crate) got: u64,
+    pub(crate) size: Option<u64>,
+}
+
+impl Received {
+    /// As the report has them.
+    pub(crate) fn of(report: &crate::report::TransferReport) -> Received {
+        let sizes = report.sizes();
+        Received {
+            got: sizes.download(),
+            size: sizes.download_expected(),
+        }
+    }
+}
+
+/// The request ran out of time `ms` after its start, with what it
+/// `received` (`multi_handle_timeout`).
+pub(super) fn timed_out_after<H: Host>(
+    cx: &mut StepCx<'_, H>,
+    ms: u64,
+    received: Received,
+) -> ErrorKind {
+    let Received { got, size } = received;
     let kind = ErrorKind::OperationTimedout;
-    match sizes.download_expected().filter(|_| sized) {
+    match size {
         Some(size) => trace::fail(
             cx,
             kind,

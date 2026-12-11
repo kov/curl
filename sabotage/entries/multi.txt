@@ -1271,7 +1271,7 @@ file: crates/curl-core/src/multi/state/leg.rs
 witness: curl-core proto::http::tests::a_redirect_followed_out_of_time_fails_as_its_connect_starts
 features: test-util
 --- old
-    if let Some(kind) = super::connect_out_of_time(cx) {
+    if let Some(kind) = super::connect_out_of_time(cx, received) {
 --- new
     if let Some(kind) = None::<ErrorKind> {
 
@@ -1280,7 +1280,8 @@ file: crates/curl-core/src/multi/state/leg.rs
 witness: curl-core proto::http::tests::a_redirect_followed_out_of_time_fails_as_its_connect_starts
 features: test-util
 --- old
-    cx.report_mut().sizes_mut().download = 0;
-    mstate::enter(cx, MState::Setup);
+        got: 0,
+        size: sizes.download_expected(),
 --- new
-    mstate::enter(cx, MState::Setup);
+        got: 5,
+        size: sizes.download_expected(),

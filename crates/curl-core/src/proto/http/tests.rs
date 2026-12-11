@@ -2712,6 +2712,10 @@ fn a_redirect_followed_out_of_time_fails_as_its_connect_starts() {
         ],
         "{text:?}"
     );
+    // The report has the redirect's bytes, its size reset as C resets it
+    // (`Curl_pgrsResetTransferSizes`): the message's are the request's.
+    let sizes = ran.easy.report().sizes();
+    assert_eq!((sizes.download(), sizes.download_expected()), (5, None));
 }
 
 /// A response whose first line the application named as a 200's is read

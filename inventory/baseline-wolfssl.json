@@ -1,5 +1,5 @@
 {
- "c-commit": "fcb23515c867bd221263d46f6d42130e79a7a054",
+ "c-commit": "8af0ebad75cf8c80e93460b0a43782c94e7d13de",
  "data": {
   "cmake-args": {
    "BUILD_TESTING": "ON",
@@ -32,8 +32,8 @@
   "compiler": "/usr/bin/cc",
   "counts": {
    "considered": 2227,
-   "failed": 2,
-   "ok": 2173,
+   "failed": 1,
+   "ok": 2174,
    "ran": 2175,
    "skipped": 52
   },
@@ -217,8 +217,8 @@
    ]
   },
   "measured": {
-   "finished": "2026-12-08T15:19:30Z",
-   "started": "2026-12-08T15:16:49Z"
+   "finished": "2026-12-11T15:57:00Z",
+   "started": "2026-12-11T15:54:45Z"
   },
   "protocols": [
    "dict",
@@ -8609,10 +8609,7 @@
     "result": "ok"
    },
    "3238": {
-    "failed-parts": [
-     "stdout"
-    ],
-    "result": "failed"
+    "result": "ok"
    },
    "3239": {
     "result": "ok"

@@ -1,5 +1,5 @@
 {
- "c-commit": "fcb23515c867bd221263d46f6d42130e79a7a054",
+ "c-commit": "8af0ebad75cf8c80e93460b0a43782c94e7d13de",
  "data": {
   "cmake-args": {
    "BUILD_TESTING": "ON",
@@ -32,8 +32,8 @@
   "compiler": "/usr/bin/cc",
   "counts": {
    "considered": 2227,
-   "failed": 3,
-   "ok": 2032,
+   "failed": 2,
+   "ok": 2033,
    "ran": 2035,
    "skipped": 192
   },
@@ -215,8 +215,8 @@
    ]
   },
   "measured": {
-   "finished": "2026-12-08T16:05:16Z",
-   "started": "2026-12-08T16:03:03Z"
+   "finished": "2026-12-11T16:31:50Z",
+   "started": "2026-12-11T16:29:35Z"
   },
   "protocols": [
    "dict",
@@ -2860,8 +2860,8 @@
      "outcome": "passed"
     },
     "test_19_shutdown::test_19_01_check_tcp_rst[http/1.1]": {
-     "message": null,
-     "outcome": "passed"
+     "message": "AssertionError: Expected TCP RSTs packets: ['dropped privs to tcpdump\\n', 'tcpdump: verbose output suppressed, use -v[v]... for full protocol decode\\n', 'listening on lo, link-type EN10MB (Ethernet), snapshot length 262144 bytes\\n', '35 packets captured\\n', '72 packets received by filter\\n', '0 pack",
+     "outcome": "failed"
     },
     "test_19_shutdown::test_19_02_check_shutdown[h2]": {
      "message": null,
@@ -3921,8 +3921,8 @@
     }
    },
    "counts": {
-    "failed": 2,
-    "passed": 720,
+    "failed": 3,
+    "passed": 719,
     "skipped": 194
    },
    "exit-status": 1,
@@ -8270,10 +8270,7 @@
     "result": "ok"
    },
    "3238": {
-    "failed-parts": [
-     "stdout"
-    ],
-    "result": "failed"
+    "result": "ok"
    },
    "3239": {
     "result": "ok"

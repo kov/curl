@@ -1,5 +1,5 @@
 {
- "c-commit": "fcb23515c867bd221263d46f6d42130e79a7a054",
+ "c-commit": "8af0ebad75cf8c80e93460b0a43782c94e7d13de",
  "data": {
   "cmake-args": {
    "BUILD_TESTING": "ON",
@@ -29,8 +29,8 @@
   "compiler": "/usr/bin/cc",
   "counts": {
    "considered": 2227,
-   "failed": 1,
-   "ok": 2179,
+   "failed": 0,
+   "ok": 2180,
    "ran": 2180,
    "skipped": 47
   },
@@ -214,8 +214,8 @@
    ]
   },
   "measured": {
-   "finished": "2026-12-08T15:22:34Z",
-   "started": "2026-12-08T15:19:43Z"
+   "finished": "2026-12-11T15:59:44Z",
+   "started": "2026-12-11T15:57:13Z"
   },
   "protocols": [
    "dict",
@@ -8593,10 +8593,7 @@
     "result": "ok"
    },
    "3238": {
-    "failed-parts": [
-     "stdout"
-    ],
-    "result": "failed"
+    "result": "ok"
    },
    "3239": {
     "result": "ok"
@@ -11219,7 +11216,7 @@
    "-n",
    "-j8"
   ],
-  "runtests-exit-status": 1,
+  "runtests-exit-status": 0,
   "system": [
    "* curl 8.24.0-DEV (Linux) ",
    "* libcurl/8.24.0-DEV OpenSSL/3.5.9 zlib/1.3.1.zlib-ng brotli/1.2.0 zstd/1.5.7 c-ares/1.34.8 libidn2/2.3.8 libpsl/0.21.5 libssh2/1.11.1 nghttp2/1.68.0 ngtcp2/1.26.0 nghttp3/1.18.0 libgss/1.0.4 OpenLDAP/2.6.15",

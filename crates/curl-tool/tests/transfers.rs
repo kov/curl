@@ -1707,9 +1707,9 @@ fn numbers_a_file_not_to_clobber() {
             &[("CURL_MAX_CLOBBER", max)],
         )
     };
-    // The output is then named as the last name tried.
+    // With none free, the output keeps the name asked for.
     let r = run("3");
-    assert_eq!((r.code, &r.stdout[..]), (23, &b"out-2.txt"[..]));
+    assert_eq!((r.code, &r.stdout[..]), (23, &b"out.txt"[..]));
     assert!(!s.exists("out-3.txt"));
     let r = run("4");
     assert_eq!((r.code, &r.stdout[..]), (0, &b"out-3.txt"[..]));

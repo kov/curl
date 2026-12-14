@@ -213,7 +213,10 @@ cold code: our hot code per request is larger than C's, and on a core with a lar
   duration (the stepping transfer's state, the multi's receive buffer lent to a read, a multiplexed
   connection the stepping transfer has out of its pool place), so a callback's
   context can reach every other transfer without aliasing. An option is never one of them: a
-  callback may read and set the options, and must find them where they are.
+  callback may read and set the options, and must find them where they are. **A value out of
+  its home is a type, never a stand-in**: its home is a `Lent<T>`, which reads as absent while
+  the value is out and is taken only by a use that puts it back on every path, so what
+  reaches the home meanwhile finds nothing, not a valid-looking empty value it would act on.
 - **Reads are capped at the response's remaining size** on connections that are not
   multiplexed, as C caps them, keeping traces and reuse decisions identical; the cap goes only
   if both legs agree without it.

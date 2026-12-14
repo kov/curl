@@ -218,8 +218,9 @@ pub(crate) trait Take: Said {
     fn paused(&self) -> bool;
 }
 
-/// Frames read from a server (`ws_decoder`).
-#[derive(Clone, Debug, Default)]
+/// Frames read from a server (`ws_decoder`). No `Default`: one at its
+/// start is made by name, never left as a stand-in for one under way.
+#[derive(Clone, Debug)]
 pub(crate) struct Decoder {
     pub(crate) state: DecState,
     /// The head read so far, of `head_total` bytes once its length is
@@ -241,18 +242,33 @@ pub(crate) struct Decoder {
 }
 
 impl Decoder {
+    /// Before its first frame (`ws_dec_init`).
+    pub(crate) fn new() -> Decoder {
+        Decoder {
+            state: DecState::Init,
+            head: [0; 10],
+            head_len: 0,
+            head_total: 0,
+            frame: None,
+            offset: 0,
+            len: 0,
+            ongoing: None,
+            seen_close: false,
+        }
+    }
+
     /// Ready for the next frame, the message under way kept
     /// (`ws_dec_next_frame`).
     fn next_frame(&mut self) {
         *self = Decoder {
             ongoing: self.ongoing,
-            ..Decoder::default()
+            ..Decoder::new()
         };
     }
 
     /// As new (`ws_dec_reset`).
     pub(crate) fn reset(&mut self) {
-        *self = Decoder::default();
+        *self = Decoder::new();
     }
 
     /// The frame being read, and where: its type, offset and length.

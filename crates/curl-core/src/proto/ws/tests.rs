@@ -164,7 +164,7 @@ fn decode(input: &[u8]) -> Decoded {
 
 /// Decode `pieces`, each added to the buffer as it comes.
 fn decode_pieces(pieces: &[&[u8]]) -> Decoded {
-    let mut dec = Decoder::default();
+    let mut dec = Decoder::new();
     let mut q = ChunkQueue::new(CHUNK_SIZE, 1);
     let mut frames = Frames::default();
     for piece in pieces {
@@ -300,7 +300,7 @@ fn a_ping_too_long_for_a_pong_is_refused_where_it_is_kept() {
 /// decoder stays where it was.
 #[test]
 fn a_length_past_63_bits_is_refused_again() {
-    let mut dec = Decoder::default();
+    let mut dec = Decoder::new();
     let mut q = ChunkQueue::new(CHUNK_SIZE, 1);
     q.write(b"\x82\x7f\xff\x00\x00\x00\x00\x00\x00\x01x")
         .unwrap();
@@ -622,7 +622,7 @@ proptest! {
         input in untrusted::input(WORDS, SAMPLES, 24),
     ) {
         let whole = decode(&input);
-        let mut dec = Decoder::default();
+        let mut dec = Decoder::new();
         let mut q = ChunkQueue::new(CHUNK_SIZE, 1);
         let mut frames = Frames { most: Some(1), ..Frames::default() };
         q.write(&input).unwrap();
@@ -715,7 +715,7 @@ fn a_debug_chunk_limit_cuts_each_flush() {
 /// last frame of a message, as C's does.
 #[test]
 fn a_fragment_is_traced_as_non_final() {
-    let mut dec = Decoder::default();
+    let mut dec = Decoder::new();
     let mut q = ChunkQueue::new(CHUNK_SIZE, 1);
     let mut frames = Frames::default();
     q.write(b"\x01\x01a\x80\x01b").unwrap();
@@ -972,7 +972,7 @@ fn a_head_read_in_pieces_is_traced_as_it_comes() {
 /// from its first byte (`ws_dec_reset`).
 #[test]
 fn a_refused_frame_leaves_the_decoder_as_new() {
-    let mut dec = Decoder::default();
+    let mut dec = Decoder::new();
     let mut q = ChunkQueue::new(CHUNK_SIZE, 1);
     let mut frames = Frames::default();
     q.write(b"\x89\x7e\x00\x7e").unwrap();
@@ -1333,6 +1333,37 @@ fn a_receive_fills_its_buffer_from_more_than_one_chunk() {
     let frame = ws.recv(&mut rec, &mut buf, true).unwrap();
     assert_eq!(&buf[..frame.len], b"def");
     assert_eq!((frame.offset, frame.bytes_left), (3, 0));
+}
+
+/// A receive while the transfer's writer has the decoder out finds no
+/// decoder, as it would find no WebSocket, rather than a fresh one to
+/// read the bytes it waits for as a new frame's head; it reads them only
+/// once, and the decoder, back, takes them up where it was.
+#[test]
+fn a_receive_while_the_decoder_is_out_has_none_to_decode_with() {
+    let mut rec = Rec::default();
+    let mut ws = WsConn::new(&mut rec).unwrap();
+    rec.incoming = b"\x81\x0ahello".to_vec();
+    let mut buf = [0u8; 16];
+    let frame = ws.recv(&mut rec, &mut buf, true).unwrap();
+    assert_eq!((&buf[..frame.len], frame.bytes_left), (&b"hello"[..], 5));
+    rec.incoming = b"world".to_vec();
+    let inside = Lent::with(
+        &mut *ws,
+        |ws| &mut ws.dec,
+        |ws, _| ws.recv(&mut rec, &mut buf, true).map(|f| f.len),
+    );
+    assert_eq!(
+        inside,
+        Some(Err(Stop::Failed(ErrorKind::BadFunctionArgument)))
+    );
+    assert_eq!(
+        rec.failed.last().map(String::as_str),
+        Some("[WS] connection is not setup for websocket")
+    );
+    let frame = ws.recv(&mut rec, &mut buf, true).unwrap();
+    assert_eq!(&buf[..frame.len], b"world");
+    assert_eq!((frame.offset, frame.bytes_left), (5, 0));
 }
 
 /// A ping that comes a byte at a time is never handed on, and is

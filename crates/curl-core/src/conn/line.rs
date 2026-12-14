@@ -41,7 +41,8 @@ pub(crate) enum LineConn {
     Ws(Box<crate::proto::ws::WsConn>),
     /// RTSP's: an RTP message read in part between responses. It says no
     /// goodbye (C's RTSP has no `disconnect`).
-    Rtsp(crate::proto::http::rtsp::RtspConn),
+    /// Out while a response is read, its handlers called.
+    Rtsp(crate::lent::Lent<crate::proto::http::rtsp::RtspConn>),
     /// `tcp:`'s, which says a goodbye of its own.
     #[cfg(any(test, feature = "test-util"))]
     Test(Farewell),

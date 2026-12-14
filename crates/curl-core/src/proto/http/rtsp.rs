@@ -27,6 +27,7 @@ use crate::date::{HttpDate, OutOfRange};
 use crate::deliver::{Directions, Expect, Pipeline};
 use crate::easy::RtspSession;
 use crate::error::ErrorKind;
+use crate::lent::Lent;
 use crate::multi::Host;
 use crate::multi::state::StepCx;
 use crate::options::{AuthMethods, Follow, Method, RtspRequest, UploadSource};
@@ -121,8 +122,10 @@ impl Parse {
 }
 
 /// What an RTSP connection keeps between responses (`struct rtsp_conn`):
-/// an RTP message read in part, and whether a head is being read.
-#[derive(Debug, Default)]
+/// an RTP message read in part, and whether a head is being read. No
+/// `Default`: an empty one is made by name, never left as a stand-in for
+/// one in use.
+#[derive(Debug)]
 pub(crate) struct RtspConn {
     /// The message so far, its four bytes of header in.
     buf: Vec<u8>,
@@ -150,6 +153,17 @@ pub(crate) trait RtpOut {
 }
 
 impl RtspConn {
+    /// A connection's, before its first response (`rtsp_setup_connection`).
+    pub(crate) fn new() -> RtspConn {
+        RtspConn {
+            buf: Vec::new(),
+            channel: None,
+            len: 0,
+            state: Parse::Skip,
+            in_header: false,
+        }
+    }
+
     /// Take the RTP messages out of `buf`, the body and junk between them
     /// to `out` too: how much of `buf` was taken, which is all of it
     /// unless the next response's head starts (`rtsp_filter_rtp`). The
@@ -503,7 +517,7 @@ impl Request {
             state.next_server_cseq = 1;
         }
         if !lease.get().keeps_line() {
-            let line = curl_alloc::try_box(LineConn::Rtsp(RtspConn::default()))
+            let line = curl_alloc::try_box(LineConn::Rtsp(Lent::new(RtspConn::new())))
                 .map_err(|_| ErrorKind::OutOfMemory)?;
             lease.get().put_line(line);
         }
@@ -987,10 +1001,13 @@ impl Request {
         lease: &mut ConnLease,
         input: &[u8],
     ) -> Result<(), ErrorKind> {
-        let mut rtp = std::mem::take(lease.get().rtsp_mut().expect("an RTSP connection"));
-        let result = self.rtsp_write_resp(cx, lease, &mut rtp, input);
-        *lease.get().rtsp_mut().expect("an RTSP connection") = rtp;
-        result
+        // Out of the connection while the handlers are called.
+        Lent::with(
+            lease,
+            |lease| lease.get().rtsp_mut().expect("an RTSP connection"),
+            |lease, rtp| self.rtsp_write_resp(cx, lease, rtp, input),
+        )
+        .expect("an RTSP connection reads one response at a time")
     }
 
     fn rtsp_write_resp<H: Host>(
@@ -1153,6 +1170,7 @@ impl Request {
             && lease
                 .get()
                 .rtsp_mut()
+                .and_then(|home| home.get())
                 .is_some_and(|conn| conn.channel.is_none())
         {
             trace::info(

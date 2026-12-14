@@ -229,10 +229,14 @@ impl<H: Host> crate::conn::layer::TlsSessions for StepCx<'_, H> {
             }
             return;
         }
-        let none = crate::tls::SessionCache::new(0);
-        let mut own = std::mem::replace(&mut self.rest.caches.sessions, none);
-        f(&mut own, self);
-        self.rest.caches.sessions = own;
+        // Out of the multi while `f` runs, the context tracing through
+        // beside it; already out, it is in use further up, and a use
+        // inside that one has no cache, as one whose share's is gone.
+        crate::lent::Lent::with(
+            self,
+            |cx| &mut cx.rest.caches.sessions,
+            |cx, own| f(own, cx),
+        );
     }
 }
 

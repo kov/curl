@@ -19,6 +19,7 @@ use curl_alloc::OutOfMemory;
 
 use crate::bufq::ChunkQueue;
 use crate::error::ErrorKind;
+use crate::lent::Lent;
 use crate::ws::{
     Asked, AskedFrame, Frame, FrameKind, FrameLen, FrameType, SendFlags, Sent, Started,
 };
@@ -161,7 +162,9 @@ fn curl_number(text: &[u8], max: usize) -> Option<usize> {
 /// A WebSocket on its connection (`struct websocket`).
 #[derive(Debug)]
 pub(crate) struct WsConn {
-    pub(crate) dec: Decoder,
+    /// Out while the transfer's writer decodes with it, its handler
+    /// called meanwhile.
+    pub(crate) dec: Lent<Decoder>,
     pub(crate) enc: Encoder,
     /// What came from the server and is not decoded yet, for the
     /// application's receives (`recvbuf`).
@@ -198,7 +201,7 @@ impl WsConn {
         let chunk = debugging.chunk;
         said.ws(format_args!("WS, using chunk size {chunk}"));
         curl_alloc::try_box(WsConn {
-            dec: Decoder::default(),
+            dec: Lent::new(Decoder::new()),
             enc: Encoder::default(),
             recvbuf: ChunkQueue::new(chunk, CHUNK_COUNT),
             sendbuf: SendBuf::new(chunk, CHUNK_COUNT),
@@ -218,7 +221,9 @@ impl WsConn {
     /// either way, a pong or the encoder's own: what the transfer
     /// receives is over (`ws_cw_write`'s "stop receiving").
     pub(crate) fn closed_quiet(&self) -> bool {
-        self.dec.seen_close && self.pending.is_none() && self.sendbuf.is_empty()
+        self.dec.get().is_some_and(|dec| dec.seen_close)
+            && self.pending.is_none()
+            && self.sendbuf.is_empty()
     }
 
     /// The frame the bytes last received are of, if any came.
@@ -713,6 +718,14 @@ impl WsConn {
                     "curl_ws_recv, added {held} bytes from network"
                 ));
             }
+            // Out, it is the transfer's writer's, which is decoding: none
+            // to receive with, as no WebSocket is.
+            let Some(dec) = dec.get_mut() else {
+                let why = format_args!("[WS] connection is not setup for websocket");
+                return Err(Stop::Failed(
+                    collect.said.fail(ErrorKind::BadFunctionArgument, why),
+                ));
+            };
             match dec.pass(recvbuf, &mut collect) {
                 Ok(Passed::Again) | Err(Stop::Again) if !collect.written => {
                     dec.info(collect.said, "need more input");

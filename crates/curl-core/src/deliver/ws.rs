@@ -11,6 +11,7 @@ use crate::bufq::ChunkQueue;
 use crate::coding::Decoder;
 use crate::components::Component;
 use crate::error::ErrorKind;
+use crate::lent::Lent;
 use crate::multi::Host;
 use crate::multi::state::StepCx;
 use crate::proto::http::ws::{lent, ws_of};
@@ -175,17 +176,22 @@ impl WsStage {
         while !buf.is_empty() && !handler_paused(cx) {
             // Out of the connection while it decodes, for the handler to
             // reach the rest of it.
-            let mut dec = std::mem::take(&mut ws_of(cx).dec);
             let auto_pong = cx.easy().options().ws.auto_pong();
-            let passed = dec.pass(
-                buf,
-                &mut Pass {
-                    cx,
-                    after,
-                    auto_pong,
+            let passed = Lent::with(
+                cx,
+                |cx| &mut ws_of(cx).dec,
+                |cx, dec| {
+                    dec.pass(
+                        buf,
+                        &mut Pass {
+                            cx,
+                            after,
+                            auto_pong,
+                        },
+                    )
                 },
-            );
-            ws_of(cx).dec = dec;
+            )
+            .expect("the decoder decodes one pass at a time");
             match passed {
                 Ok(Passed::Frame) => {}
                 // More is needed, kept for later.
@@ -205,7 +211,10 @@ impl WsStage {
 
 /// Whether a frame is under way, read in part.
 fn decoding<H: Host>(cx: &mut StepCx<'_, H>) -> bool {
-    ws_of(cx).dec.state != crate::proto::ws::frame::DecState::Init
+    ws_of(cx)
+        .dec
+        .get()
+        .is_some_and(|dec| dec.state != crate::proto::ws::frame::DecState::Init)
 }
 
 /// Send what waits to go, a pong among it, as the connection takes it

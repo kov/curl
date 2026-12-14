@@ -16,6 +16,7 @@ use crate::coding::{Decoder, Sink};
 use crate::components::Component;
 use crate::error::ErrorKind;
 use crate::handler::{DebugKind, HeaderOrigin, Write};
+use crate::lent::Lent;
 use crate::multi::state::StepCx;
 use crate::multi::{Host, TransferCx};
 use crate::progress::rate::Way;
@@ -131,11 +132,12 @@ impl ContentRoom<'_> {
 }
 
 /// A response's codings to undo, in the order of the chain.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 struct Codings {
     /// The transfer codings to undo after chunked, before the body is
-    /// counted (`CURL_CW_TRANSFER_DECODE`).
-    transfer: Vec<Box<dyn Decoder>>,
+    /// counted (`CURL_CW_TRANSFER_DECODE`); out while they run, the
+    /// handlers called meanwhile.
+    transfer: Lent<Vec<Box<dyn Decoder>>>,
     /// What holds output in front of the content decoders while a
     /// handler pauses, once a decoder that blows up is added
     /// (`cw-pause`, `cwriter_ensure_pause_writer`).
@@ -146,6 +148,17 @@ struct Codings {
     /// A WebSocket's frames to decode, before the content codings
     /// (`ws_cw_decode`).
     ws: Option<ws::WsStage>,
+}
+
+impl Codings {
+    fn new() -> Codings {
+        Codings {
+            transfer: Lent::new(Vec::new()),
+            gate: None,
+            content: ContentStack::default(),
+            ws: None,
+        }
+    }
 }
 
 impl Pipeline {
@@ -176,7 +189,7 @@ impl Pipeline {
         self.made = true;
         let oom = |_| ErrorKind::OutOfMemory;
         if self.codings.is_none() {
-            self.codings = Some(curl_alloc::try_box(Codings::default()).map_err(oom)?);
+            self.codings = Some(curl_alloc::try_box(Codings::new()).map_err(oom)?);
         }
         let codings = self.codings.as_mut().expect("made above");
         if decoder.blows_up() && codings.gate.is_none() {
@@ -192,6 +205,8 @@ impl Pipeline {
     ) -> Result<(), ErrorKind> {
         self.codings_for(&*decoder)?
             .transfer
+            .get_mut()
+            .expect("no transfer coding is added while they run")
             .try_push(decoder)
             .map_err(|_| ErrorKind::OutOfMemory)
     }
@@ -202,7 +217,7 @@ impl Pipeline {
     pub(crate) fn decode_websocket(&mut self, raw: bool) -> Result<(), ErrorKind> {
         self.made = true;
         if self.codings.is_none() {
-            let codings = curl_alloc::try_box(Codings::default());
+            let codings = curl_alloc::try_box(Codings::new());
             self.codings = Some(codings.map_err(|_| ErrorKind::OutOfMemory)?);
         }
         self.codings.as_mut().expect("made above").ws = Some(ws::WsStage::new(raw));
@@ -423,7 +438,9 @@ impl Pipeline {
         cx: &mut StepCx<'_, H>,
         bytes: &[u8],
     ) -> Result<(), ErrorKind> {
-        if self.codings.as_ref().is_none_or(|c| c.transfer.is_empty()) {
+        // Out, they are running: still some to undo.
+        let none = |c: &Codings| c.transfer.get().is_some_and(Vec::is_empty);
+        if self.codings.as_deref().is_none_or(none) {
             return self.counted(cx, bytes);
         }
         self.transfer_decoded(cx, bytes)
@@ -436,12 +453,17 @@ impl Pipeline {
         cx: &mut StepCx<'_, H>,
         bytes: &[u8],
     ) -> Result<(), ErrorKind> {
-        let codings = self.codings.as_mut().expect("transfer codings to undo");
         // Out for the run, so that what they make reaches the rest.
-        let mut transfer = std::mem::take(&mut codings.transfer);
-        let result = decode::run(&mut transfer, bytes, &mut Counted { cx, pipeline: self });
-        self.codings.as_mut().expect("taken from it").transfer = transfer;
-        result
+        Lent::with(self, Pipeline::transfer_codings, |pipeline, transfer| {
+            decode::run(transfer, bytes, &mut Counted { cx, pipeline })
+        })
+        .expect("the transfer codings run one pass at a time")
+    }
+
+    /// Where the transfer codings are, once there are any.
+    fn transfer_codings(&mut self) -> &mut Lent<Vec<Box<dyn Decoder>>> {
+        let codings = self.codings.as_mut();
+        &mut codings.expect("transfer codings to undo").transfer
     }
 
     /// Deliver body bytes as the transfer decoders made them

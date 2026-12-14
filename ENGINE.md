@@ -222,6 +222,7 @@ curl-core/src/
                              peer's challenges (Auth, PeerAuth, Challenges, AuthAct), sans-IO,
                              which HTTP/1's head parser reads into
   save.rs                    a file written whole under a name of its own, then renamed
+  lent.rs                    Lent: a value out of its home while a call-out runs (§3.6)
   multi/
     mod.rs                   Multi<H>, Host, Slot, ConnLimits, the public API
     state.rs                 Run, TransferState and its variant structs, the steps (`step_lent`);
@@ -1570,6 +1571,16 @@ The rules that keep this sound:
   stepping transfer's `Run` and, while delivering received bytes, the `RecvBuf` they were read
   in, the multi's lent to the read (§4.1) or the connection's own (taken with `mem::take`,
   which allocates nothing, and put back after delivery).
+  Any other value a call-out could reach the home of is lent as a `Lent<T>` (`lent.rs`): at
+  home or out, taken only by `Lent::with`, which runs a closure with the value and its owner
+  beside it and puts the value back on every path, an unwinding panic included. Its home
+  reads `None` while it is out, never a stand-in that passes for the value, and `Lent` has no
+  `Default`, so a home is not emptied with `mem::take`. So lent while handlers run: the
+  WebSocket decoder (the writer's pass), the RTSP connection's state (a response read), the
+  transfer codings (their run), the multi's TLS session cache (a use of it). A call that
+  reaches one out answers as if the value were absent, at the boundary with C's error for that
+  call: a handler's `curl_ws_recv` on a transfer that does not only connect is refused before
+  it reads (`CONNECT_ONLY is required`), as C's is, and a decoder found out is no WebSocket.
   The pool, the other slots and every table stay in `EngineRest`. No iterator over engine state
   is live across a call-out. An option is never moved out: a callback reaches the options and
   may set them (`TransferCx::options_mut`), so a trace line that names one is formatted while

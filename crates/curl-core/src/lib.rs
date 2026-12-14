@@ -31,6 +31,7 @@ pub mod http3;
 pub mod id;
 pub mod idn;
 pub mod ldap;
+mod lent;
 pub mod libraries;
 pub mod mime;
 pub mod multi;

@@ -62,7 +62,7 @@ fn channels(of: &[u8]) -> RtspState {
 /// `pieces` through one connection's filter in turn, `due` body bytes
 /// expected: what came out, and how much of the input was left for a head.
 fn filter(pieces: &[&[u8]], due: u64, on: &RtspState, receive: bool) -> (Got, usize) {
-    let mut conn = RtspConn::default();
+    let mut conn = RtspConn::new();
     let mut sink = Sink {
         due,
         got: Got::default(),
@@ -150,7 +150,7 @@ fn a_response_s_head_stops_the_filter() {
 #[test]
 fn a_failed_write_drops_the_message() {
     let on = channels(&[0]);
-    let mut conn = RtspConn::default();
+    let mut conn = RtspConn::new();
     let mut sink = Sink {
         due: 0,
         got: Got::default(),

@@ -377,8 +377,8 @@ impl<H: Host> Multi<H> {
     ) -> Option<Result<(), ErrorKind>> {
         let now = self.clock.unix_time();
         let easy = &self.slots.app(id)?.easy;
-        let own = &mut self.caches.sessions;
-        Some(import(easy, Some(own), now, who, packed, notes))
+        let own = self.caches.sessions.get_mut();
+        Some(import(easy, own, now, who, packed, notes))
     }
 
     /// As `Easy::ssls_export`, for the transfer `id` of the multi. `None`
@@ -394,7 +394,7 @@ impl<H: Host> Multi<H> {
             }
         }
         let own = match &self.caches.sessions_out {
-            Some(out) => Some((&mut self.caches.sessions, out)),
+            Some(out) => self.caches.sessions.get_mut().map(|own| (own, out)),
             None => None,
         };
         Some(Exporting::begin(easy, own, now))

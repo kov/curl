@@ -677,6 +677,112 @@ fn a_session_a_transfer_receives_is_good_from_now() {
     server.join().unwrap();
 }
 
+/// What a debug function asking its handle on the session cache's lines
+/// was answered.
+#[derive(Default)]
+struct AskedInCache {
+    lines: usize,
+    codes: Vec<CURLcode>,
+}
+
+/// On each line the session cache traces while a use of it has it out of
+/// the multi, call what C guards against the cache being in use
+/// (`no_scache_lock`): the WebSocket calls, an export of the sessions
+/// and a raw send.
+unsafe extern "C" fn debug_asks_in_cache(
+    c: *mut CURL,
+    kind: ffi::curl_infotype,
+    data: *mut c_char,
+    size: usize,
+    user: *mut c_void,
+) -> c_int {
+    // SAFETY: the bytes it was given.
+    let line = unsafe { core::slice::from_raw_parts(data.cast::<u8>(), size) };
+    if kind != ffi::CURLINFO_TEXT || !line.starts_with(b"[SSLS]") {
+        return 0;
+    }
+    // SAFETY: the test's own, for the length of the call.
+    let asked = unsafe { &mut *user.cast::<AskedInCache>() };
+    asked.lines += 1;
+    let (mut n, mut meta) = (0usize, ptr::null());
+    let mut buf = [0u8; 8];
+    let mut until: Vec<ffi::curl_off_t> = Vec::new();
+    // SAFETY: a live handle, the bytes, the buffer and where the results
+    // go, each alive through its call.
+    let codes = unsafe {
+        [
+            crate::ws::curl_ws_send(c, b"x".as_ptr().cast(), 1, &raw mut n, 0, 1),
+            crate::ws::curl_ws_recv(
+                c,
+                buf.as_mut_ptr().cast(),
+                buf.len(),
+                &raw mut n,
+                &raw mut meta,
+            ),
+            crate::ws::curl_ws_start_frame(c, 1, 1),
+            crate::ssls::curl_easy_ssls_export(c, Some(session_until), (&raw mut until).cast()),
+            crate::easy::curl_easy_send(c, b"x".as_ptr().cast(), 1, &raw mut n),
+        ]
+    };
+    asked.codes.extend_from_slice(&codes);
+    0
+}
+
+/// The application reaches no session cache out of its multi: on the
+/// lines a use of the multi's own cache traces, which a debug function
+/// is given while that use has the cache out, every call that would reach
+/// it is refused as C refuses it inside a debug function
+/// (`CURLE_RECURSIVE_API_CALL`), which C's own build answers the same.
+#[test]
+fn the_session_cache_out_for_a_use_is_out_of_the_application_s_reach() {
+    let (port, server) = serve();
+    let c = curl_easy_init();
+    let url = std::ffi::CString::new(format!("https://localhost:{port}/")).unwrap();
+    let components = curl_core::components::Components::new().unwrap();
+    components.configure(b"ssls");
+    // SAFETY: a live handle.
+    let easy = unsafe { crate::easy::handle(c) }.unwrap();
+    let set = easy.with_home(|e| match e {
+        crate::easy::HomeRef::Detached(e) => e.set_components(Some(components)),
+        _ => unreachable!("in no multi"),
+    });
+    assert!(set.is_ok());
+    let mut asked = AskedInCache::default();
+    let debug = debug_asks_in_cache
+        as unsafe extern "C" fn(
+            *mut CURL,
+            ffi::curl_infotype,
+            *mut c_char,
+            usize,
+            *mut c_void,
+        ) -> c_int;
+    let w = discard as unsafe extern "C" fn(*mut c_char, usize, usize, *mut c_void) -> usize;
+    // SAFETY: a live handle, options of their types, and a value that
+    // outlives the transfer.
+    unsafe {
+        curl_easy_setopt(c, ffi::CURLOPT_URL, url.as_ptr());
+        curl_easy_setopt(c, ffi::CURLOPT_SSL_VERIFYPEER, 0 as c_long);
+        curl_easy_setopt(c, ffi::CURLOPT_SSL_VERIFYHOST, 0 as c_long);
+        curl_easy_setopt(c, ffi::CURLOPT_WRITEFUNCTION, w);
+        curl_easy_setopt(c, ffi::CURLOPT_VERBOSE, 1 as c_long);
+        curl_easy_setopt(c, ffi::CURLOPT_DEBUGFUNCTION, debug);
+        curl_easy_setopt(c, ffi::CURLOPT_DEBUGDATA, (&raw mut asked).cast::<c_void>());
+        assert_eq!(crate::easy::curl_easy_perform(c), CURLE_OK);
+        curl_easy_cleanup(c);
+    }
+    server.join().unwrap();
+    assert!(asked.lines > 0, "the cache traced nothing");
+    assert_eq!(asked.codes.len(), 5 * asked.lines);
+    assert!(
+        asked
+            .codes
+            .iter()
+            .all(|&code| code == ffi::CURLE_RECURSIVE_API_CALL),
+        "{:?}",
+        asked.codes
+    );
+}
+
 /// A write function that takes everything and keeps none of it.
 unsafe extern "C" fn discard(_: *mut c_char, size: usize, n: usize, _: *mut c_void) -> usize {
     size * n

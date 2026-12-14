@@ -1,0 +1,52 @@
+=== a value lent is not put back when its use ends
+file: crates/curl-core/src/lent.rs
+witness: curl-core lent::tests::a_value_out_reads_as_absent_and_comes_back
+--- old
+        if slot.is_out() {
+            *slot = Lent::Home(value);
+        } else if !std::thread::panicking() {
+--- new
+        if slot.is_out() {
+            drop(value);
+        } else if !std::thread::panicking() {
+
+=== a value lent is not put back when its use unwinds
+file: crates/curl-core/src/lent.rs
+witness: curl-core lent::tests::a_value_out_goes_back_when_its_use_unwinds
+--- old
+        if slot.is_out() {
+            *slot = Lent::Home(value);
+--- new
+        if slot.is_out() && !std::thread::panicking() {
+            *slot = Lent::Home(value);
+
+=== a value lent is put back over what its use left in its home
+file: crates/curl-core/src/lent.rs
+witness: curl-core lent::tests::a_value_put_back_over_another_is_refused
+--- old
+        if slot.is_out() {
+            *slot = Lent::Home(value);
+        } else if !std::thread::panicking() {
+            panic!("a value lent is put back where it was taken out");
+        }
+--- new
+        *slot = Lent::Home(value);
+
+=== a use inside its own use aborts rather than finding nothing
+file: crates/curl-core/src/lent.rs
+witness: curl-core lent::tests::a_use_inside_its_own_use_finds_nothing_to_take
+--- old
+            Lent::Out => return None,
+        };
+--- new
+            Lent::Out => panic!("out"),
+        };
+
+=== a receive while the decoder is out decodes with a fresh one
+file: crates/curl-core/src/proto/ws.rs
+witness: curl-core proto::ws::tests::a_receive_while_the_decoder_is_out_has_none_to_decode_with
+--- old
+            let Some(dec) = dec.get_mut() else {
+--- new
+            let mut fresh = Decoder::new();
+            let Some(dec) = dec.get_mut().or(Some(&mut fresh)) else {

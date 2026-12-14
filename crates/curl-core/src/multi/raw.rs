@@ -462,7 +462,7 @@ impl<H: Host> Multi<H> {
     ) -> Option<Result<RawIo, ErrorKind>> {
         let around = Around {
             pool: Some(&mut self.caches.pool),
-            sessions: Some(&mut self.caches.sessions),
+            sessions: self.caches.sessions.get_mut(),
             when: When::of(&self.clock),
         };
         let easy = self.slots.app_easy_mut(id)?;
@@ -895,7 +895,7 @@ impl<H: Host> Multi<H> {
     ) -> Option<Result<crate::ws::Answer, ErrorKind>> {
         let around = Around {
             pool: Some(&mut self.caches.pool),
-            sessions: Some(&mut self.caches.sessions),
+            sessions: self.caches.sessions.get_mut(),
             when: When::of(&self.clock),
         };
         let easy = self.slots.app_easy_mut(id)?;

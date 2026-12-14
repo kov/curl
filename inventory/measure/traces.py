@@ -365,13 +365,16 @@ def run_pytest(tree, env, cases, dest, venv):
     # As suite.run: the harness leaves its vsftpd daemons running.
     subprocess.run(["pkill", "-f", f"^\\S*vsftpd {ROOT}/tests/http/gen/"],
                    check=False, capture_output=True)
-    ran = {}
-    if (dest / "pytest.xml").exists():
-        ran = suite.parse_pytest(dest / "pytest.xml",
-                                 (dest / "pytest.log").read_text(),
-                                 json.loads((common.INVENTORY / "tests.json")
-                                            .read_text())["data"]["pytest"]
-                                 ["files"])[0]
+    # Traced, the report holds hundreds of megabytes of the cases'
+    # output: only their outcomes are kept.
+    report = dest / "pytest.xml"
+    check(report.exists() and report.stat().st_size > 0,
+          f"pytest wrote no report; see {dest / 'pytest.log'}")
+    ran = suite.parse_pytest(report, (dest / "pytest.log").read_text(),
+                             json.loads((common.INVENTORY / "tests.json")
+                                        .read_text())["data"]["pytest"]
+                             ["files"])[0]
+    report.unlink()
     kept = {(p / "case").read_text().strip() for p in keep.iterdir()}
     return {"started": len(ran),
             "not-started": sorted(set(cases) - set(ran)),
@@ -779,8 +782,9 @@ def main():
                 runs[leg]["pytest"] = run_pytest(tree, env, cases, dest, venv)
             runs[leg]["seconds"] = round(time.monotonic() - t0)
             print(f"{leg}: {json.dumps(runs[leg])[:400]}", flush=True)
-        (args.out / "runs.json").write_text(json.dumps(runs, indent=1)
-                                            + "\n")
+            # Kept leg by leg, so that a leg that fails loses only itself.
+            (args.out / "runs.json").write_text(json.dumps(runs, indent=1)
+                                                + "\n")
     cases, examples = compare(entries, args.out, only=args.cases,
                               against=args.against)
     scratch = args.out / "control"

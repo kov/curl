@@ -85,7 +85,15 @@ impl<H: Host> Wire for StepWire<'_, '_, H> {
         }
     }
 
+    /// A receive from a handler reads the connection as
+    /// `curl_easy_recv` would (`nw_in_recv`): only a handle that only
+    /// connects may, so a transfer's own handler never reads its frames
+    /// from under its decoder.
     fn recv(&mut self, buf: &mut [u8]) -> Result<Option<usize>, ErrorKind> {
+        if !self.cx.easy().options().connect_only.reserves() {
+            let why = format_args!("CONNECT_ONLY is required");
+            return Err(trace::fail(self.cx, ErrorKind::UnsupportedProtocol, why));
+        }
         match self.carrier.recv_into(self.cx, buf) {
             Ok(got) => Ok(got),
             Err(crate::conn::RecvFailed::OutOfMemory) => Err(ErrorKind::OutOfMemory),

@@ -394,3 +394,11 @@ witness: curl-core proto::ws::tests::a_failed_pong_fails_only_a_receive_of_nothi
         }
 --- new
         let _ = flushed;
+
+=== a handler's receive reads its transfer's frames from under the decoder
+file: crates/curl-core/src/proto/http/ws.rs
+witness: curl-sys-abi handle_tests::a_ws_receive_from_its_own_write_function_is_refused_and_reads_nothing
+--- old
+        if !self.cx.easy().options().connect_only.reserves() {
+--- new
+        if false {

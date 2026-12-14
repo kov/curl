@@ -9858,6 +9858,124 @@ fn a_websocket_only_connected_talks_through_the_c_calls() {
     unsafe { curl_easy_cleanup(c) };
 }
 
+/// What a write function receiving on its own WebSocket got.
+struct RecvInWrite {
+    c: *mut CURL,
+    body: Vec<u8>,
+    /// The receive's code, its count and whether it gave no frame.
+    nested: Option<(CURLcode, usize, bool)>,
+}
+
+/// Take the body, and receive once, from inside the first write, on the
+/// transfer's WebSocket while its decoder is mid-frame, once the rest of
+/// the frame has had time to arrive.
+unsafe extern "C" fn write_recvs(
+    data: *mut c_char,
+    size: usize,
+    n: usize,
+    user: *mut c_void,
+) -> usize {
+    // SAFETY: the test's own, for the length of the call.
+    let w = unsafe { &mut *user.cast::<RecvInWrite>() };
+    // SAFETY: the bytes it was given.
+    w.body
+        .extend_from_slice(unsafe { core::slice::from_raw_parts(data.cast::<u8>(), size * n) });
+    if w.nested.is_none() {
+        std::thread::sleep(Duration::from_millis(200));
+        let mut buf = [0u8; 16];
+        let (mut got, mut meta) = (0usize, ptr::null());
+        // SAFETY: a live handle, a buffer of its length, and where the
+        // count and the frame go.
+        let code = unsafe {
+            crate::ws::curl_ws_recv(
+                w.c,
+                buf.as_mut_ptr().cast(),
+                buf.len(),
+                &raw mut got,
+                &raw mut meta,
+            )
+        };
+        w.nested = Some((code, got, meta.is_null()));
+    }
+    size * n
+}
+
+/// A receive from inside the write function of a WebSocket transfer that
+/// does not only connect is refused as C's is, for the handle does not
+/// only connect, before it reads a byte: the frame the decoder is in the
+/// middle of, and the one after, reach the write function whole.
+#[test]
+fn a_ws_receive_from_its_own_write_function_is_refused_and_reads_nothing() {
+    use std::io::Write as _;
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let (end, ended) = std::sync::mpsc::channel::<()>();
+    let server = std::thread::spawn(move || {
+        let (mut peer, _) = curl_core::test_server::accept(&listener);
+        peer.set_read_timeout(Some(Duration::from_secs(10)))
+            .unwrap();
+        peer.set_nodelay(true).unwrap();
+        let _request = read_request(&mut peer);
+        // A text frame of ten bytes, five of them now.
+        peer.write_all(
+            b"HTTP/1.1 101 Switching\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n\
+\x81\x0ahello",
+        )
+        .unwrap();
+        std::thread::sleep(Duration::from_millis(50));
+        peer.write_all(b"world\x81\x02XY").unwrap();
+        std::thread::sleep(Duration::from_millis(300));
+        peer.write_all(b"\x88\x00").unwrap();
+        ended.recv().unwrap();
+    });
+    let c = curl_easy_init();
+    let url = std::ffi::CString::new(format!("ws://127.0.0.1:{port}/")).unwrap();
+    assert_eq!(
+        pointer(c, ffi::CURLOPT_URL, url.as_ptr().cast_mut()),
+        CURLE_OK
+    );
+    let mut w = RecvInWrite {
+        c,
+        body: Vec::new(),
+        nested: None,
+    };
+    let mut seen = Seen::default();
+    pointer(c, ffi::CURLOPT_WRITEDATA, &raw mut w);
+    function(
+        c,
+        ffi::CURLOPT_WRITEFUNCTION,
+        write_recvs as WriteFn as *const (),
+    );
+    // A decoder misled ends the transfer here, not never.
+    long(c, ffi::CURLOPT_TIMEOUT_MS, 5000);
+    long(c, ffi::CURLOPT_VERBOSE, 1);
+    pointer(c, ffi::CURLOPT_DEBUGDATA, &raw mut seen);
+    function(
+        c,
+        ffi::CURLOPT_DEBUGFUNCTION,
+        debug_count as DebugFn as *const (),
+    );
+    // SAFETY: a live handle.
+    let done = unsafe { curl_easy_perform(c) };
+    end.send(()).unwrap();
+    assert_eq!(
+        w.nested,
+        Some((ffi::CURLE_UNSUPPORTED_PROTOCOL, 0, true)),
+        "{:?}",
+        seen.texts
+    );
+    assert!(
+        seen.texts.iter().any(|t| t == "CONNECT_ONLY is required\n"),
+        "{:?}",
+        seen.texts
+    );
+    assert_eq!(done, CURLE_OK);
+    assert_eq!(w.body, b"helloworldXY");
+    server.join().unwrap();
+    // SAFETY: a handle no call uses any more.
+    unsafe { curl_easy_cleanup(c) };
+}
+
 /// What the debug function that calls back into its handle saw.
 #[derive(Default)]
 struct AsksBack {

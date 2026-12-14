@@ -38,7 +38,7 @@
    "category": "debug-build",
    "side": "both",
    "match": [
-    "^\\* \\[x-[\\dx]+\\] "
+    "^(\\* )?\\[x-[\\dx]+\\] "
    ],
    "owner-pending": "whether debug-build lines are contract: the lines of a handle with no transfer id, which under CURL_DEBUG are the multi's internal handle's"
   }

@@ -44,7 +44,8 @@ above, and must report it.
 
 Results go to build/traces/report.json and report.txt (`--out` names
 another directory); beside each kept file that differs, its masked lines
-(`.m`, the volatile shapes in `.v`) and a unified diff (`.diff`).
+(`.m`, the volatile shapes in `.v`, the data it dumps in `.d`) and a
+unified diff of the lines (`.diff`).
 """
 
 from __future__ import annotations
@@ -141,6 +142,7 @@ SUBS = [
     (re.compile(r"\b\d+(\.\d+)? ?(us|µs|ms)\b"), r"N\2"),
     (re.compile(r"\btinternal=\d+"), "tinternal=N"),
     (re.compile(r"\b0x[0-9a-f]{6,}\b"), "0xP"),
+    (re.compile(r"\(0x[0-9a-f]+\)"), "(0xN)"),
     (re.compile(r"\b(date|last-modified|etag|expires|age): .*$", re.IGNORECASE),
      r"\1: X"),
 ]
@@ -162,7 +164,10 @@ VOLATILE = [
     "] cf_body_send(", "] ingress:", "] egress", "] vquic_", "] [DATA]",
     "FRAME[DATA", "FRAME[WINDOW_UPDATE", " bytes data]",
 ]
-# The header of the data a `--trace-ascii` file dumps, and its lines.
+# The header of the data a `--trace-ascii` file dumps, and its lines. The
+# lines break where a read or write ended, so the data of each direction
+# is joined and compared whole, in order (`@` in a difference); the TLS
+# records' (`SSL data`) is left out, as it differs on every run.
 DATA = re.compile(r"^(<=|=>) (Recv|Send) (SSL )?data, ")
 DUMP = re.compile(r"^[0-9a-f]{4}: ")
 # A line of a component's trace: what makes a file a trace.
@@ -381,7 +386,7 @@ def kept_files(leg_dir):
         for d in rt.iterdir():
             out[("runtests", d.name)] = {
                 re.sub(r"\d+$", "", f.name): f for f in d.iterdir()
-                if not f.name.endswith((".m", ".diff"))}
+                if re.fullmatch(r"(trace|stderr)\d+", f.name)}
     py = leg_dir / "pytest"
     if py.is_dir():
         for d in py.iterdir():
@@ -424,7 +429,8 @@ def write_masked(blines, dst, leg, case, entries, hits):
     whose shapes go to `dst`.v; return whether it holds a component's trace
     line, and how many lines it wrote.
     """
-    traced, n, data, volatile = False, 0, False, set()
+    traced, n, volatile = False, 0, set()
+    streams, dump, stream = {}, False, None
     with dst.open("w") as out:
         def seen():
             nonlocal traced
@@ -433,17 +439,36 @@ def write_masked(blines, dst, leg, case, entries, hits):
                 yield line
         for line in masked(seen(), leg, case, entries, hits):
             n += 1
-            data = bool(DATA.match(line)) or (data and bool(DUMP.match(line)))
-            if data or any(v in line for v in VOLATILE):
+            if DATA.match(line):
+                dump = True
+                stream = (None if "SSL data" in line else streams.setdefault(
+                    line.split(",", 1)[0], []))
+                volatile.add(shape(line))
+            elif dump and DUMP.match(line):
+                if stream is not None:
+                    stream.append(line[6:])
+            elif any(v in line for v in VOLATILE):
+                dump = False
                 volatile.add(shape(line))
             else:
+                dump = False
                 out.write(line + "\n")
     vol(dst).write_text("".join(f"{v}\n" for v in sorted(volatile)))
+    with data(dst).open("w") as out:
+        for direction, parts in sorted(streams.items()):
+            joined = "".join(parts)
+            out.write(f"{direction}\n")
+            out.writelines(f"{joined[i:i + 64]}\n"
+                           for i in range(0, len(joined), 64))
     return traced, n
 
 
 def vol(path):
     return path.with_name(path.name[:-2] + ".v")
+
+
+def data(path):
+    return path.with_name(path.name[:-2] + ".d")
 
 
 def same(a, b):
@@ -470,21 +495,26 @@ def differences(c, again, rust):
     """
     Return the differences between the masked C file and the masked Rust
     file (at most DIFF_LINES of them), and whether the C runs agreed on it.
-    If they did, the lines are compared in order; else by shape, against
-    either C run's. The volatile lines are compared by shape either way.
+    Its lines, and the data it dumps, are compared in order where the C
+    runs agreed on them, else by shape, against either C run's; its
+    volatile lines by shape either way.
     """
     again = again or c
-    volatile = by_shape(vol(c), vol(again), vol(rust), "~")
-    if same(c, again):
-        if same(c, rust):
-            return volatile[:DIFF_LINES], True
-        out = subprocess.run(["diff", "-U0", "--speed-large-files", str(c),
-                              str(rust)], check=False, capture_output=True,
-                             text=True, errors="replace").stdout
-        return ([d for d in out.splitlines()
-                 if d[:1] in "+-" and d[:3] not in ("---", "+++")]
-                + volatile)[:DIFF_LINES], True
-    return (by_shape(c, again, rust) + volatile)[:DIFF_LINES], False
+    found, stable = [], True
+    for kind, mark in ((pathlib.Path, ""), (data, "@")):
+        a, b, r = kind(c), kind(again), kind(rust)
+        if not same(a, b):
+            stable = False
+            found += by_shape(a, b, r, mark)
+        elif not same(a, r):
+            out = subprocess.run(["diff", "-U0", "--speed-large-files",
+                                  str(a), str(r)], check=False,
+                                 capture_output=True, text=True,
+                                 errors="replace").stdout
+            found += [f"{d[0]}{mark}{d[1:]}" for d in out.splitlines()
+                      if d[:1] in "+-" and d[:3] not in ("---", "+++")]
+    found += by_shape(vol(c), vol(again), vol(rust), "~")
+    return found[:DIFF_LINES], stable
 
 
 def compare_case(job):
@@ -534,6 +564,7 @@ def compare_case(job):
             for path in m.values():
                 path.unlink()
                 vol(path).unlink()
+                data(path).unlink()
     return f"{suite_}:{case}", report, hits, equal
 
 

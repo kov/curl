@@ -434,10 +434,16 @@ fn no_easy<H: Host>(cx: &mut StepCx<'_, H>, stream: StreamId) {
 /// Run `f` with the connection's session taken off it, the lease free
 /// beside it, and put back after.
 fn with_session<R>(lease: &mut ConnLease, f: impl FnOnce(&mut H2Conn, &mut ConnLease) -> R) -> R {
-    let mut h2 = lease.get().take_h2().expect("an HTTP/2 connection");
-    let r = f(&mut h2, lease);
-    lease.get().give_back_h2(h2);
-    r
+    let speaks = "an HTTP/2 connection";
+    crate::lent::Lent::with(
+        lease,
+        |l| l.get().session_home().expect(speaks),
+        |lease, session| match session {
+            crate::conn::mux::Session::H2(h2) => f(h2, lease),
+            crate::conn::mux::Session::H3(_) => panic!("an HTTP/2 connection"),
+        },
+    )
+    .expect("its session is driven by one step at a time")
 }
 
 /// A field of a stream's head or trailers, as it came (`on_header`).

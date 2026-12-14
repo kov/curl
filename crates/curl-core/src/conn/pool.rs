@@ -339,23 +339,22 @@ impl ConnSlot {
                 session,
                 ..
             }) if !wanted.is_empty() => {
-                let wanted = match session {
-                    super::mux::Speaks::Made(super::mux::Session::H2(h2conn)) => {
-                        h2conn.adjust_pollset(wanted, h2)
-                    }
-                    super::mux::Speaks::Made(super::mux::Session::H3(h3conn)) => {
-                        h3conn.adjust_pollset(wanted, h3)
-                    }
-                    _ => wanted,
+                let wanted = match session.session() {
+                    Some(super::mux::Session::H2(h2conn)) => h2conn.adjust_pollset(wanted, h2),
+                    Some(super::mux::Session::H3(h3conn)) => h3conn.adjust_pollset(wanted, h3),
+                    None => wanted,
                 };
                 stream.adjust_pollset(wanted)
             }
             // Nothing lies between the socket and its QUIC connection.
             ConnSlot::Open(Conn {
                 transport: Transport::Datagram(_),
-                session: super::mux::Speaks::Made(super::mux::Session::H3(h3conn)),
+                session,
                 ..
-            }) if !wanted.is_empty() => h3conn.adjust_pollset(wanted, h3),
+            }) if !wanted.is_empty() => match session.session() {
+                Some(super::mux::Session::H3(h3conn)) => h3conn.adjust_pollset(wanted, h3),
+                _ => wanted,
+            },
             ConnSlot::Open(_) | ConnSlot::Connecting(_) | ConnSlot::Failed(_) => wanted,
         }
     }

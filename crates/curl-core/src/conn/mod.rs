@@ -1968,48 +1968,14 @@ impl Conn {
         }
     }
 
-    /// Its HTTP/2 session, taken out for a step to drive beside the
-    /// connection, which gives it back after (`give_back_h2`).
-    pub(crate) fn take_h2(&mut self) -> Option<Box<crate::proto::http2::H2Conn>> {
-        let mux::Speaks::Made(mux::Session::H2(_)) = &self.session else {
-            return None;
-        };
-        let out = mux::Speaks::Out(mux::SessionVersion::H2);
-        match std::mem::replace(&mut self.session, out) {
-            mux::Speaks::Made(mux::Session::H2(h2)) => Some(h2),
-            _ => unreachable!("an HTTP/2 session, matched above"),
+    /// Where the session it multiplexes over is, for a step to take it
+    /// out and drive it beside the connection (`Lent::with`); none if it
+    /// has none.
+    pub(crate) fn session_home(&mut self) -> Option<&mut crate::lent::Lent<mux::Session>> {
+        match &mut self.session {
+            mux::Speaks::Made(session) => Some(session),
+            mux::Speaks::Unmade | mux::Speaks::Http1 | mux::Speaks::Line(_) => None,
         }
-    }
-
-    /// Its HTTP/3 session, taken out for a step to drive beside the
-    /// connection, which gives it back after (`give_back_h3`).
-    pub(crate) fn take_h3(&mut self) -> Option<Box<crate::proto::http3::H3Conn>> {
-        let mux::Speaks::Made(mux::Session::H3(_)) = &self.session else {
-            return None;
-        };
-        let out = mux::Speaks::Out(mux::SessionVersion::H3);
-        match std::mem::replace(&mut self.session, out) {
-            mux::Speaks::Made(mux::Session::H3(h3)) => Some(h3),
-            _ => unreachable!("an HTTP/3 session, matched above"),
-        }
-    }
-
-    /// Its HTTP/2 session, taken out for a step, given back.
-    pub(crate) fn give_back_h2(&mut self, h2: Box<crate::proto::http2::H2Conn>) {
-        assert!(
-            matches!(self.session, mux::Speaks::Out(mux::SessionVersion::H2)),
-            "an HTTP/2 session is given back where it was taken out"
-        );
-        self.session = mux::Speaks::Made(mux::Session::H2(h2));
-    }
-
-    /// Its HTTP/3 session, taken out for a step, given back.
-    pub(crate) fn give_back_h3(&mut self, h3: Box<crate::proto::http3::H3Conn>) {
-        assert!(
-            matches!(self.session, mux::Speaks::Out(mux::SessionVersion::H3)),
-            "an HTTP/3 session is given back where it was taken out"
-        );
-        self.session = mux::Speaks::Made(mux::Session::H3(h3));
     }
 
     /// Its setup found it speaks HTTP/1: no session
@@ -2054,7 +2020,7 @@ impl Conn {
             matches!(self.session, mux::Speaks::Unmade),
             "one session per connection"
         );
-        self.session = mux::Speaks::Made(mux::Session::H3(h3));
+        self.session = mux::Speaks::Made(crate::lent::Lent::new(mux::Session::H3(h3)));
     }
 
     /// Put a new HTTP/2 session on it: as its first request finds it
@@ -2064,7 +2030,7 @@ impl Conn {
             matches!(self.session, mux::Speaks::Unmade | mux::Speaks::Http1),
             "one session per connection"
         );
-        self.session = mux::Speaks::Made(mux::Session::H2(h2));
+        self.session = mux::Speaks::Made(crate::lent::Lent::new(mux::Session::H2(h2)));
     }
 
     /// Its layers' upkeep while its transfer moves nothing

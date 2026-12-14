@@ -1577,10 +1577,16 @@ The rules that keep this sound:
   reads `None` while it is out, never a stand-in that passes for the value, and `Lent` has no
   `Default`, so a home is not emptied with `mem::take`. So lent while handlers run: the
   WebSocket decoder (the writer's pass), the RTSP connection's state (a response read), the
-  transfer codings (their run), the multi's TLS session cache (a use of it). A call that
+  transfer codings (their run), the multi's TLS session cache (a use of it), a connection's
+  HTTP/2 or HTTP/3 session (a step driving it), the WebSocket connection lent to a step (each
+  of its handlers' WebSocket calls), and the multi's receive buffer and room (a read). A call that
   reaches one out answers as if the value were absent, at the boundary with C's error for that
   call: a handler's `curl_ws_recv` on a transfer that does not only connect is refused before
   it reads (`CONNECT_ONLY is required`), as C's is, and a decoder found out is no WebSocket.
+  The stepping transfer's `Run` is not a `Lent` but a `Seat` (§2.7), which reads as absent
+  the same way: a run leaves its seat for good on some paths (abandoned, its slot removed),
+  is taken and put back by different functions around a step, and is half out while its
+  request alone is lent to a sibling (`lend_http`), none of which one closure's scope holds.
   The pool, the other slots and every table stay in `EngineRest`. No iterator over engine state
   is live across a call-out. An option is never moved out: a callback reaches the options and
   may set them (`TransferCx::options_mut`), so a trace line that names one is formatted while
@@ -1704,8 +1710,8 @@ pub(crate) struct Conn {
                                        // said so, or the peer closed (EOF read)
     settings: ConnSettings,            // what it keeps of the creating transfer's settings
     negotiate: Option<Box<Negotiate>>, // its Negotiate with its proxy (C's proxyneg)
-    session: mux::Speaks,              // Unmade | Http1 | Made(Session) | Line(Box<LineConn>)
-                                       // | Out(SessionVersion)
+    session: mux::Speaks,              // Unmade | Http1 | Made(Lent<Session>)
+                                       // | Line(Box<LineConn>)
 }
 pub(crate) struct Stream {             // conn/stream.rs
     socket: Sock,                      // the socket and the closer it was opened with (§4.6)
@@ -1721,9 +1727,9 @@ reports more than the room it had is an error from the socket, `InvalidData`, no
 `send` writes through them; `Conn::recv` adds that bytes received and not used, which only a
 handshake's read past its answer leaves (D11), are given first without asking the socket.
 
-A transfer's read is in the multi's buffer (`XferBuf`, C's `xfer_buf`), one per multi, made at
-the first read, grown fallibly to the most any read in it asked for, and lent to one read at a
-time by `buf::lending`: it swaps the buffer into the connection's `rx` for a closure that reads
+A transfer's read is in the multi's buffer (`XferBuf`, a `Lent<RecvBuf>`, §3.6, C's
+`xfer_buf`), one per multi, made at the first read, grown fallibly to the most any read in it
+asked for, and lent to one read at a time by `buf::lending`: it swaps the buffer into the connection's `rx` for a closure that reads
 once and uses what came, and when the closure returns, moves what it left into the
 connection's own `rx` and gives the buffer back to the multi empty. The closure cannot keep the
 buffer, and what one connection received is never read as another's. Bytes waiting in the
@@ -2530,7 +2536,7 @@ and where the datagrams go through `QuicIo`, asked for at each call: the socket 
 connection while the library's events reach the transfers.
 
 The room a connection on a socket receives in is the multi's (`RecvRoom`, C's `xfer_sockbuf`,
-kept beside its byte buffer in `Rooms`, §4.1), one per multi, made at the first receive and lent to one receive at a time. It is
+kept beside its byte buffer in `Rooms`, §4.1; a `Lent` of the room, none until made), one per multi, made at the first receive and lent to one receive at a time. It is
 a `curl_os::net::DatagramRoom`, a batch of slots whose bytes are unwritten until a receive writes them, as the
 buffer C `malloc`s is: the room remembers how far each slot was written and gives a datagram's bytes only that
 far, so no byte is read that nothing wrote, and a receiver that writes into bytes (Windows' `recvfrom`, a test's
@@ -2566,7 +2572,7 @@ each egress starts (`flush_below`), as C flushes its filters before it drives th
 
 **A request's stream.** `proto/http/h3.rs` is C's `h3_stream_ctx` and `cf_ngtcp2_send` and
 `_recv`, in their order: each call reads what came first, sends after, and sets the timer, the
-trace C's. For the call the session is taken off the connection (`Conn::take_h3`) and the
+trace C's. For the call the session is lent out of the connection (`Conn::session_home`, §3.6) and the
 request's step is the libraries' context, `H3Step`: what the library tells of a stream goes to
 the stream's transfer as it is read, the stepping one's own or a sibling's through
 `lend_sibling`, routed by `conn::mux::Routes`, which HTTP/2 shares; a stream no transfer has is

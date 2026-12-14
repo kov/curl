@@ -308,8 +308,9 @@ pub(crate) struct StepCx<'a, H: Host> {
     /// output is delivered and its upload read: its handlers send frames
     /// on it, and its frames' state is read and kept there. The one
     /// exception to decision 9 (ENGINE.md): what reaches it is only
-    /// `TransferCx`'s WebSocket calls.
-    ws: Option<crate::conn::WsLend<'a>>,
+    /// `TransferCx`'s WebSocket calls, each of which has it out for the
+    /// call (`with_ws_conn`).
+    ws: Option<crate::lent::Lent<crate::conn::WsLend<'a>>>,
     /// The transfer's `verbose` option as last read, and the count of
     /// changes to the multi's handles (`held::Edits`) it was read at:
     /// read again once that count moved, as a handler or the engine may
@@ -430,7 +431,7 @@ impl<H: Host> StepCx<'_, H> {
             server_response_at: self.server_response_at,
             side_due: self.side_due,
             rank: self.rank,
-            ws: Some(conn),
+            ws: Some(crate::lent::Lent::new(conn)),
             verbose: self.verbose.clone(),
         };
         let r = f(&mut cx);
@@ -443,20 +444,18 @@ impl<H: Host> StepCx<'_, H> {
 
     /// The WebSocket of the connection lent to the step, if one is.
     pub(crate) fn lent_ws(&mut self) -> Option<&mut crate::proto::ws::WsConn> {
-        self.ws.as_mut().map(|l| l.parts().0)
+        self.ws.as_mut()?.get_mut().map(|l| l.parts().0)
     }
 
     /// Run `f` with the WebSocket's connection lent to the step, taken
     /// out of it meanwhile, so that `f` has the step too; none if no
-    /// connection is lent.
+    /// connection is lent, or a call has it out already.
     pub(crate) fn with_ws_conn<R>(
         &mut self,
         f: impl FnOnce(&mut StepCx<'_, H>, &mut crate::conn::WsLend<'_>) -> R,
     ) -> Option<R> {
-        let mut conn = self.ws.take()?;
-        let r = f(self, &mut conn);
-        self.ws = Some(conn);
-        Some(r)
+        self.ws.as_ref()?;
+        crate::lent::Lent::with(self, |cx| cx.ws.as_mut().expect("a connection lent"), f)
     }
 
     /// Whether the application takes the responses servers push
@@ -1007,7 +1006,7 @@ impl<H: Host> TransferCalls for StepCx<'_, H> {
         if self.easy().options().ws.raw {
             return None;
         }
-        Some(self.ws.as_ref()?.ws().meta())
+        Some(self.ws.as_ref()?.get()?.ws().meta())
     }
 
     fn tls_native(&self, id: TransferId) -> Option<TlsNative<'_>> {

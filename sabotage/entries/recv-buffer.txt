@@ -4,7 +4,7 @@
 file: crates/curl-core/src/conn/buf.rs
 witness: curl-core conn::buf::tests::a_read_is_in_the_multis_buffer_and_what_it_left_in_the_connections
 --- old
-    if !own.filled().is_empty() {
+    if waiting {
 --- new
     if false {
 
@@ -12,7 +12,7 @@ witness: curl-core conn::buf::tests::a_read_is_in_the_multis_buffer_and_what_it_
 file: crates/curl-core/src/conn/buf.rs
 witness: curl-core conn::buf::tests::a_read_is_in_the_multis_buffer_and_what_it_left_in_the_connections
 --- old
-    let kept = own.hold(lent.filled());
+        let kept = own.hold(used.filled());
 --- new
     let kept: Result<(), OutOfMemory> = Ok(());
 
@@ -20,25 +20,25 @@ witness: curl-core conn::buf::tests::a_read_is_in_the_multis_buffer_and_what_it_
 file: crates/curl-core/src/conn/buf.rs
 witness: curl-core conn::buf::tests::one_connections_bytes_are_never_anothers
 --- old
-    lent.filled = 0;
+        used.filled = 0;
 --- new
-    lent.filled = lent.filled;
+        used.filled = used.filled;
 
 === a read inside a read borrows the multi's buffer again
 file: crates/curl-core/src/conn/buf.rs
 witness: curl-core conn::buf::tests::a_receive_inside_a_receive_is_refused
 --- old
-            XferBuf::Lent => panic!("the multi's receive buffer is lent to one receive at a time"),
+    if cx.recv_buf().is_none() {
 --- new
-            XferBuf::Lent => RecvBuf::default(),
+    if cx.recv_buf().is_none_or(|home| home.is_out()) {
 
 === a read with a multi is in the connection's own buffer
 file: crates/curl-core/src/conn/buf.rs
 witness: curl-core conn::buf::tests::a_read_is_in_the_multis_buffer_and_what_it_left_in_the_connections
 --- old
-    let Some(lender) = cx.recv_buf() else {
+    if cx.recv_buf().is_none() {
 --- new
-    let Some(lender) = None::<&mut XferBuf> else {
+    if true {
 
 === an HTTP/1 response is read in the connection's own buffer
 file: crates/curl-core/src/proto/http.rs

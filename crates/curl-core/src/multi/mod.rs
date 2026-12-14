@@ -751,7 +751,7 @@ impl<H: Host> Multi<H> {
             delivering: false,
             caches,
             tls: None,
-            rooms: crate::conn::buf::Rooms::default(),
+            rooms: crate::conn::buf::Rooms::new(),
             shutdowns: ShutdownSet::new(clock.clone()),
             limits,
             pending: PendingQueue::default(),
@@ -846,13 +846,9 @@ impl<H: Host> Multi<H> {
     /// any read lent it asked for, none if no read was.
     #[cfg(test)]
     pub(crate) fn recv_buf_room(&self) -> usize {
-        match &self.rooms.bytes {
-            crate::conn::buf::XferBuf::Kept(buf) => {
-                assert_eq!(buf.filled(), b"", "given back empty");
-                buf.room()
-            }
-            crate::conn::buf::XferBuf::Lent => panic!("the buffer is still lent"),
-        }
+        let buf = self.rooms.bytes.get().expect("the buffer is back");
+        assert_eq!(buf.filled(), b"", "given back empty");
+        buf.room()
     }
 
     /// The multi's limits on its connections.

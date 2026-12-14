@@ -1694,13 +1694,9 @@ fn input_an_http2_session_holds_is_pending_on_its_connection() {
         panic!("not up");
     };
     assert!(!conn.data_pending(), "nothing is held yet");
-    let mut h2 = conn.take_h2().expect("it speaks HTTP/2");
-    h2.hold(b"S\n").unwrap();
-    conn.give_back_h2(h2);
+    with_h2(conn, |_, h2| h2.hold(b"S\n").unwrap());
     assert!(conn.data_pending());
-    let mut h2 = conn.take_h2().expect("it speaks HTTP/2");
-    assert_eq!(h2.take_held(), b"S\n");
-    conn.give_back_h2(h2);
+    with_h2(conn, |_, h2| assert_eq!(h2.take_held(), b"S\n"));
     assert!(!conn.data_pending(), "what was held is taken");
     pool.release(
         &Home::Multi,
@@ -1713,9 +1709,27 @@ fn input_an_http2_session_holds_is_pending_on_its_connection() {
     pool.close_idle(&mut net, now);
 }
 
+/// Run `f` with the connection's HTTP/2 session out of it, as a step
+/// drives it.
+fn with_h2<R>(
+    conn: &mut Conn,
+    f: impl FnOnce(&mut Conn, &mut crate::proto::http2::H2Conn) -> R,
+) -> R {
+    let speaks = "it speaks HTTP/2";
+    crate::lent::Lent::with(
+        conn,
+        |c| c.session_home().expect(speaks),
+        |conn, session| match session {
+            super::super::mux::Session::H2(h2) => f(conn, h2),
+            super::super::mux::Session::H3(_) => panic!("it speaks HTTP/2"),
+        },
+    )
+    .expect("its session is home")
+}
+
 /// A connection's session taken out for a step reads as none until it
-/// is given back, which only the version taken out may be; a new one
-/// goes only where none was found, and none is found where one is.
+/// is given back, and cannot be taken again meanwhile; a new one goes
+/// only where none was found, and none is found where one is.
 #[test]
 fn a_session_out_for_a_step_reads_as_none_and_comes_back_alone() {
     let (mut net, clock) = net();
@@ -1728,20 +1742,22 @@ fn a_session_out_for_a_step_reads_as_none_and_comes_back_alone() {
         panic!("not up");
     };
     assert!(conn.multiplexes());
-    let h2 = conn.take_h2().expect("it speaks HTTP/2");
-    assert!(!conn.multiplexes() && conn.session().is_none());
-    assert!(conn.take_h2().is_none() && conn.take_h3().is_none());
-    let (other, _) =
-        crate::proto::http2::H2Conn::open(&crate::http2::fake::FakeH2, &[], None).unwrap();
-    let other = Box::new(other);
-    let new = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| conn.put_h2(other)));
-    assert!(
-        new.is_err(),
-        "a new session goes on no connection with one out"
-    );
-    let found = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| conn.speaks_http1()));
-    assert!(found.is_err(), "one with a session out speaks it");
-    conn.give_back_h2(h2);
+    with_h2(conn, |conn, _| {
+        assert!(!conn.multiplexes() && conn.session().is_none());
+        assert!(conn.h2().is_none() && conn.h3().is_none());
+        let again = crate::lent::Lent::with(conn, |c| c.session_home().unwrap(), |_, _| ());
+        assert!(again.is_none(), "taken once at a time");
+        let (other, _) =
+            crate::proto::http2::H2Conn::open(&crate::http2::fake::FakeH2, &[], None).unwrap();
+        let other = Box::new(other);
+        let new = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| conn.put_h2(other)));
+        assert!(
+            new.is_err(),
+            "a new session goes on no connection with one out"
+        );
+        let found = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| conn.speaks_http1()));
+        assert!(found.is_err(), "one with a session out speaks it");
+    });
     assert!(conn.multiplexes() && conn.h2().is_some());
     let found = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| conn.speaks_http1()));
     assert!(found.is_err(), "one with a session speaks it");
@@ -2319,7 +2335,7 @@ fn h2_shutting_as(
         let sink = crate::handler::Handler::text(written).unwrap();
         set.trace_internally(crate::trace::Internal::to(components, sink));
     }
-    let mut room = crate::conn::buf::Rooms::default();
+    let mut room = crate::conn::buf::Rooms::new();
     let shutting = crate::conn::shutdown::Shutting::start(conn, now);
     set.add(shutting, 8, &mut net, &mut room);
     assert!(how.unrun || set.take_dirty(), "a new one runs at once");

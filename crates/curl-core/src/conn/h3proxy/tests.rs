@@ -261,7 +261,7 @@ impl Asked {
             calls: Vec::new(),
             yes,
             report: crate::report::TransferReport::default(),
-            room: crate::conn::quic::RecvRoom::Unmade,
+            room: crate::lent::Lent::new(None),
         }
     }
 }
@@ -413,7 +413,7 @@ fn a_call_into_the_proxy_s_connection_is_the_transfer_s() {
             calls: Vec::new(),
             yes,
             report: crate::report::TransferReport::default(),
-            room: crate::conn::quic::RecvRoom::Unmade,
+            room: crate::lent::Lent::new(None),
         };
         let report: *const crate::report::TransferReport = &asked.report;
         let mut tunnel = tunnel_on(0);
@@ -816,7 +816,7 @@ fn a_quic_call_over_another_context_lends_its_capabilities() {
         calls: Vec::new(),
         yes: true,
         report: crate::report::TransferReport::default(),
-        room: crate::conn::quic::RecvRoom::Unmade,
+        room: crate::lent::Lent::new(None),
     };
     let each = |cx: &mut dyn LayerCx| {
         cx.info(format_args!("said"));

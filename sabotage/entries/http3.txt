@@ -1041,21 +1041,13 @@ witness: curl-core conn::quic::tests::a_tunnel_receives_in_its_own_room_and_a_so
 --- new
         let want = TUNNEL_ROOM;
 
-=== the multi's receive room is lent twice at once
-file: crates/curl-core/src/conn/quic.rs
-witness: curl-core conn::quic::tests::the_multis_room_is_lent_once
---- old
-            RecvRoom::Lent => panic!("the multi's receive room is lent to one receive at a time"),
---- new
-            RecvRoom::Lent => socket_room(),
-
 === a paused transfer waits to write for its QUIC connection's unsent packets
 file: crates/curl-core/src/conn/pool.rs
 witness: curl-core proto::http::tests::h3_trace::a_paused_transfer_waits_as_its_connection_is_kept_up
 --- old
-            }) if !wanted.is_empty() => h3conn.adjust_pollset(wanted, h3),
+            }) if !wanted.is_empty() => match session.session() {
 --- new
-            }) if true => h3conn.adjust_pollset(wanted, h3),
+            }) if true => match session.session() {
 
 === the connect through an HTTP/3 proxy is not timed
 file: crates/curl-core/src/multi/state/connecting.rs
@@ -1222,10 +1214,8 @@ file: crates/curl-core/src/conn/pool.rs
 witness: curl-core proto::http::tests::h3_trace::a_tunnelled_body_in_flight_waits_for_its_acknowledgement
 features: test-util,debug-hooks
 --- old
-                    super::mux::Speaks::Made(super::mux::Session::H3(h3conn)) => {
-                        h3conn.adjust_pollset(wanted, h3)
-                    }
-                    _ => wanted,
+                    Some(super::mux::Session::H3(h3conn)) => h3conn.adjust_pollset(wanted, h3),
+                    None => wanted,
 --- new
                     _ => wanted,
 

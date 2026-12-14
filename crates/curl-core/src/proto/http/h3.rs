@@ -362,16 +362,37 @@ impl Request {
         lease: &mut ConnLease,
         f: impl FnOnce(&mut H3Step<'_, '_, H>, &mut Quic) -> R,
     ) -> R {
-        let mut h3 = lease.get().take_h3().expect("an HTTP/3 connection");
+        let speaks = "an HTTP/3 connection";
+        crate::lent::Lent::with(
+            lease,
+            |l| l.get().session_home().expect(speaks),
+            |lease, session| {
+                let crate::conn::mux::Session::H3(h3) = session else {
+                    panic!("an HTTP/3 connection");
+                };
+                self.with_h3_out(cx, lease, h3, f)
+            },
+        )
+        .expect("its session is driven by one step at a time")
+    }
+
+    /// `with_h3`, its session out of the connection.
+    fn with_h3_out<H: Host, R>(
+        &mut self,
+        cx: &mut StepCx<'_, H>,
+        lease: &mut ConnLease,
+        h3: &mut H3Conn,
+        f: impl FnOnce(&mut H3Step<'_, '_, H>, &mut Quic) -> R,
+    ) -> R {
         let H3Conn {
             quic,
             routes,
             extends,
-        } = &mut *h3;
+        } = h3;
         let mut step = H3Step {
             cx,
             req: self,
-            lease: &mut *lease,
+            lease,
             routes,
             extends,
             oom: false,
@@ -390,7 +411,6 @@ impl Request {
         }
         // What a failed call opened is not opened later, by another step.
         step.extends.clear();
-        lease.get().give_back_h3(h3);
         r
     }
 

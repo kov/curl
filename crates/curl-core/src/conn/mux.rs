@@ -9,6 +9,7 @@ use super::layer::{Alive, Handshake, LayerAnswer, LayerCx, LayerQuery, Lower, Pa
 use super::{Datagrams, RecvBuf, RecvFailed, Stream};
 use crate::components::Component;
 use crate::error::ErrorKind;
+use crate::lent::Lent;
 use crate::proto::http2::H2Conn;
 use crate::proto::http3::H3Conn;
 use crate::report::ResponseVersion;
@@ -45,37 +46,28 @@ pub(crate) enum Speaks {
     /// No session: HTTP/1, as its setup found, or a connection
     /// that moves no bytes over a network.
     Http1,
-    /// The session it multiplexes over, HTTP/2's or HTTP/3's.
-    Made(Session),
+    /// The session it multiplexes over, HTTP/2's or HTTP/3's: out while
+    /// a step drives it beside the connection, and read as no session
+    /// meanwhile, as the step holds it.
+    Made(Lent<Session>),
     /// No session, but a protocol's own state: what FTP and the like
     /// keep of the connection, and their goodbye.
     Line(Box<super::line::LineConn>),
-    /// Its session, of `version`, taken out for a step to drive beside
-    /// the connection, and given back after. Read as no session, as the
-    /// step holds it.
-    Out(SessionVersion),
-}
-
-/// The version of a session taken out of its connection.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum SessionVersion {
-    H2,
-    H3,
 }
 
 impl Speaks {
     /// The session, if it has one on it now.
     pub(crate) fn session(&self) -> Option<&Session> {
         match self {
-            Speaks::Made(session) => Some(session),
-            Speaks::Unmade | Speaks::Http1 | Speaks::Line(_) | Speaks::Out(_) => None,
+            Speaks::Made(session) => session.get(),
+            Speaks::Unmade | Speaks::Http1 | Speaks::Line(_) => None,
         }
     }
 
     pub(crate) fn session_mut(&mut self) -> Option<&mut Session> {
         match self {
-            Speaks::Made(session) => Some(session),
-            Speaks::Unmade | Speaks::Http1 | Speaks::Line(_) | Speaks::Out(_) => None,
+            Speaks::Made(session) => session.get_mut(),
+            Speaks::Unmade | Speaks::Http1 | Speaks::Line(_) => None,
         }
     }
 }

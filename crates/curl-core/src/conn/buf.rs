@@ -8,6 +8,7 @@ use super::RecvFailed;
 use super::io::Recv;
 use super::layer::LayerCx;
 use super::quic::RecvRoom;
+use crate::lent::Lent;
 
 /// Received bytes no request has used yet.
 #[derive(Debug, Default)]
@@ -97,53 +98,27 @@ impl RecvBuf {
 /// `xfer_buf`): made at the first receive, grown to the most any read in
 /// it has asked for, and lent to one receive at a time, its room warm
 /// for each where a buffer of each connection's own would be cold
-/// whenever many take turns. Nothing waits in it between loans.
-#[derive(Debug)]
-pub(crate) enum XferBuf {
-    Kept(RecvBuf),
-    /// A receive has it.
-    Lent,
-}
-
-impl Default for XferBuf {
-    fn default() -> XferBuf {
-        XferBuf::Kept(RecvBuf::default())
-    }
-}
-
-impl XferBuf {
-    /// The buffer, lent until [`XferBuf::give`]. Lending it twice is a
-    /// receive inside a receive, which nothing does: C refuses it
-    /// (`attempt to borrow xfer_buf when already borrowed`), and no input
-    /// can make one.
-    fn lend(&mut self) -> RecvBuf {
-        match std::mem::replace(self, XferBuf::Lent) {
-            XferBuf::Kept(buf) => buf,
-            XferBuf::Lent => panic!("the multi's receive buffer is lent to one receive at a time"),
-        }
-    }
-
-    /// The buffer lent, given back empty: what one connection received
-    /// is never read as another's.
-    fn give(&mut self, buf: RecvBuf) {
-        assert!(
-            matches!(self, XferBuf::Lent),
-            "only a buffer lent is given back"
-        );
-        assert!(
-            buf.filled().is_empty(),
-            "the multi's receive buffer goes back empty"
-        );
-        *self = XferBuf::Kept(buf);
-    }
-}
+/// whenever many take turns. Nothing waits in it between loans: it goes
+/// back empty, so what one connection received is never read as
+/// another's. Out while a receive has it.
+pub(crate) type XferBuf = Lent<RecvBuf>;
 
 /// What the multi lends a receive: the room QUIC's datagrams are read
 /// into, and the buffer a stream's bytes are.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub(crate) struct Rooms {
     pub(crate) datagrams: RecvRoom,
     pub(crate) bytes: XferBuf,
+}
+
+impl Rooms {
+    /// Neither made yet.
+    pub(crate) fn new() -> Rooms {
+        Rooms {
+            datagrams: Lent::new(None),
+            bytes: Lent::new(RecvBuf::default()),
+        }
+    }
 }
 
 /// What holds a connection's received bytes, for the multi's buffer to
@@ -181,30 +156,34 @@ where
     C: LayerCx + ?Sized,
     T: HoldsRx + ?Sized,
 {
-    let Some(lender) = cx.recv_buf() else {
-        return Ok(read(cx, conn));
-    };
-    let lent = lender.lend();
-    let own = conn.swap_rx(lent);
-    if !own.filled().is_empty() {
-        let lent = conn.swap_rx(own);
-        give_back(cx, lent);
+    if cx.recv_buf().is_none() {
         return Ok(read(cx, conn));
     }
-    let mut own = own;
-    let r = read(cx, conn);
-    let mut lent = conn.swap_rx(RecvBuf::default());
-    let kept = own.hold(lent.filled());
-    lent.filled = 0;
+    let own = conn.swap_rx(RecvBuf::default());
+    let waiting = !own.filled().is_empty();
     conn.swap_rx(own);
-    give_back(cx, lent);
-    kept.map(|()| r)
-}
-
-fn give_back<C: LayerCx + ?Sized>(cx: &mut C, buf: RecvBuf) {
-    cx.recv_buf()
-        .expect("the context that lent the buffer takes it back")
-        .give(buf);
+    if waiting {
+        return Ok(read(cx, conn));
+    }
+    // A receive inside a receive, which nothing does, finds it out: C
+    // refuses it (`attempt to borrow xfer_buf when already borrowed`),
+    // and no input can make one.
+    let lends = "the context lends a buffer";
+    Lent::with(
+        cx,
+        |cx| cx.recv_buf().expect(lends),
+        |cx, lent| {
+            let mut own = conn.swap_rx(std::mem::take(lent));
+            let r = read(cx, conn);
+            let mut used = conn.swap_rx(RecvBuf::default());
+            let kept = own.hold(used.filled());
+            used.filled = 0;
+            conn.swap_rx(own);
+            *lent = used;
+            kept.map(|()| r)
+        },
+    )
+    .expect("the multi's receive buffer is lent to one receive at a time")
 }
 
 /// Bytes received and held until the layer above takes them, what it took
@@ -345,10 +324,7 @@ mod tests {
     }
 
     fn kept(rooms: &Rooms) -> &RecvBuf {
-        match &rooms.bytes {
-            XferBuf::Kept(buf) => buf,
-            XferBuf::Lent => panic!("the buffer is still lent"),
-        }
+        rooms.bytes.get().expect("the buffer is back")
     }
 
     /// A read is in the multi's buffer, which goes back to the multi
@@ -356,7 +332,7 @@ mod tests {
     /// given first by its next read, which borrows nothing for it.
     #[test]
     fn a_read_is_in_the_multis_buffer_and_what_it_left_in_the_connections() {
-        let mut rooms = Rooms::default();
+        let mut rooms = Rooms::new();
         let mut conn = Held::default();
         let at = lending(&mut work(Some(&mut rooms)), &mut conn, |_, conn| {
             let at = arrive(conn, b"abcdef");
@@ -370,7 +346,7 @@ mod tests {
         assert_ne!(conn.0.filled().as_ptr(), at, "in the connection's own");
         lending(&mut work(Some(&mut rooms)), &mut conn, |cx, conn| {
             assert!(
-                matches!(cx.recv_buf(), Some(XferBuf::Kept(_))),
+                cx.recv_buf().is_some_and(|home| !home.is_out()),
                 "nothing is lent for what waits"
             );
             assert_eq!(conn.0.filled(), b"ef");
@@ -391,7 +367,7 @@ mod tests {
     /// read as the next connection's.
     #[test]
     fn one_connections_bytes_are_never_anothers() {
-        let mut rooms = Rooms::default();
+        let mut rooms = Rooms::new();
         let (mut a, mut b) = (Held::default(), Held::default());
         lending(&mut work(Some(&mut rooms)), &mut a, |_, a| {
             arrive(a, b"abc");
@@ -428,7 +404,7 @@ mod tests {
     #[test]
     #[should_panic(expected = "lent to one receive at a time")]
     fn a_receive_inside_a_receive_is_refused() {
-        let mut rooms = Rooms::default();
+        let mut rooms = Rooms::new();
         let (mut a, mut b) = (Held::default(), Held::default());
         lending(&mut work(Some(&mut rooms)), &mut a, |cx, _| {
             lending(cx, &mut b, |_, _| ()).unwrap();

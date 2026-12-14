@@ -128,6 +128,7 @@ use crate::http3::{
     CloseKind, ConnEvent, Connection, Event, Expiry, Flavour, H3Error, Heard, Layer, QuicError,
     StreamEvent, StreamId, SubmitFailed,
 };
+use crate::lent::Lent;
 use crate::time::{Instant, SharedClock};
 use crate::tls::{Published, SessionPeer, TlsCx, Watch};
 use crate::trace::{Code, Ip};
@@ -159,39 +160,9 @@ fn new_room(len: usize) -> Result<Vec<u8>, ErrorKind> {
 /// at a time and given back. One per multi, whatever its connections:
 /// the origin's, a proxy's, or a proxy's under a tunnelled origin's,
 /// which receives while the origin's own receive runs, into a room of
-/// its own (`Quic::ingress`).
-#[derive(Debug, Default)]
-pub(crate) enum RecvRoom {
-    /// No receive has asked yet.
-    #[default]
-    Unmade,
-    Kept(DatagramRoom),
-    /// A receive has it.
-    Lent,
-}
-
-impl RecvRoom {
-    /// The room, lent until [`RecvRoom::give`]. Lending it twice is a
-    /// receive inside a receive on the same room, which nothing does: C
-    /// refuses it (`attempt to borrow xfer_sockbuf when already
-    /// borrowed`), and no input can make one.
-    fn take(&mut self) -> Result<DatagramRoom, ErrorKind> {
-        match std::mem::replace(self, RecvRoom::Lent) {
-            RecvRoom::Kept(room) => Ok(room),
-            RecvRoom::Unmade => socket_room().inspect_err(|_| *self = RecvRoom::Unmade),
-            RecvRoom::Lent => panic!("the multi's receive room is lent to one receive at a time"),
-        }
-    }
-
-    /// The room lent, given back.
-    fn give(&mut self, room: DatagramRoom) {
-        assert!(
-            matches!(self, RecvRoom::Lent),
-            "only a room lent is given back"
-        );
-        *self = RecvRoom::Kept(room);
-    }
-}
+/// its own (`Quic::ingress`). None until a receive asks; out while one
+/// has it.
+pub(crate) type RecvRoom = Lent<Option<DatagramRoom>>;
 
 /// A request stream's first receive window, which its request opens
 /// further (`H3_STREAM_WINDOW_SIZE_INITIAL`).
@@ -1796,22 +1767,25 @@ impl Quic {
         // The multi's room if the call has one to lend, else one made for
         // the call, as C's `Curl_multi_xfer_sockbuf_borrow` mallocs one
         // for a call with no multi.
-        let lent = match cx.recv_room() {
-            Some(lender) => Some(lender.take()?),
-            None => None,
-        };
-        let borrowed = lent.is_some();
-        let mut room = match lent {
-            Some(room) => room,
-            None => socket_room()?,
-        };
-        let r = self.recv_packets(cx, &mut room);
-        if borrowed {
-            cx.recv_room()
-                .expect("the context that lent the room takes it back")
-                .give(room);
+        if cx.recv_room().is_none() {
+            let mut room = socket_room()?;
+            return self.recv_packets(cx, &mut room);
         }
-        r
+        // A receive inside a receive on the same room, which nothing
+        // does, finds it out: C refuses it (`attempt to borrow
+        // xfer_sockbuf when already borrowed`), and no input can make one.
+        let lends = "the context lends a room";
+        Lent::with(
+            cx,
+            |cx| cx.recv_room().expect(lends),
+            |cx, room| {
+                if room.is_none() {
+                    *room = Some(socket_room()?);
+                }
+                self.recv_packets(cx, room.as_mut().expect("made above"))
+            },
+        )
+        .expect("the multi's receive room is lent to one receive at a time")
     }
 
     /// What the layers below have, a datagram at a time, at most
@@ -2453,7 +2427,7 @@ pub(crate) mod tests {
             due_no_later: Vec::new(),
             socket: Scripted::default(),
             below: layered.then(Layers::default),
-            room: RecvRoom::Unmade,
+            room: Lent::new(None),
         };
         let shared = SharedClock::new(Box::new(clock)).unwrap();
         (
@@ -3441,28 +3415,17 @@ pub(crate) mod tests {
         let (mut q, mut cx) = quic_over(&script, true);
         cx.below = Some(Layers::default());
         // The proxy's connection has the multi's room.
-        cx.room = RecvRoom::Lent;
+        cx.room = Lent::Out;
         q.ingress(&mut cx).unwrap();
         script.lock().unwrap().path_max_payload = 70_000;
         q.ingress(&mut cx).unwrap();
         assert_eq!(cx.below.as_ref().unwrap().rooms, [64 * 1024, 70_000]);
-        assert!(matches!(cx.room, RecvRoom::Lent));
+        assert!(cx.room.is_out());
 
         let script = Script::new();
         let (mut q, mut cx) = quic(&script);
         q.ingress(&mut cx).unwrap();
-        assert!(matches!(&cx.room, RecvRoom::Kept(room) if room.slots() == BATCH));
-    }
-
-    /// The multi's room goes to one receive at a time: a second is a
-    /// receive inside a receive on it, which nothing makes.
-    #[test]
-    #[should_panic(expected = "lent to one receive at a time")]
-    fn the_multis_room_is_lent_once() {
-        let mut room = RecvRoom::Unmade;
-        let first = room.take().unwrap();
-        drop(room.take());
-        drop(first);
+        assert!(matches!(cx.room.get(), Some(Some(room)) if room.slots() == BATCH));
     }
 
     /// The layer under a connection over a tunnel: nothing to read or

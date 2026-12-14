@@ -2941,6 +2941,89 @@ fn a_session_file_s_failures_end_as_c_s_do() {
     assert_eq!(std::fs::read(s.0.join("new")).unwrap(), b"");
 }
 
+/// The session file is written through a stream's buffer and its close
+/// is not looked at, as C's is not (`tool_ssls_save`): what fits in the
+/// buffer fails, if at all, only as the file closes, unsaid, and the run
+/// succeeds; past the buffer, a write that fails fails the save, warned
+/// of for the session it was writing. Here a file size limit fails the
+/// writes past its first block.
+#[cfg(unix)]
+#[test]
+fn a_session_file_fails_only_as_the_buffer_is_written() {
+    fn base64(bytes: &[u8]) -> String {
+        const A: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+        let mut out = String::new();
+        for c in bytes.chunks(3) {
+            let n = c
+                .iter()
+                .enumerate()
+                .fold(0u32, |n, (i, &b)| n | u32::from(b) << (16 - 8 * i));
+            for i in 0..4 {
+                let six = (n >> (18 - 6 * i)) & 63;
+                out.push(if i <= c.len() {
+                    char::from(A[six as usize])
+                } else {
+                    '='
+                });
+            }
+        }
+        out
+    }
+    let s = Scratch::new("ssl-sessions-buffer");
+    s.write("src", b"x");
+    let src = s.url("src");
+    // Each a peer of its own, its ticket of 300 bytes: a line of 514.
+    let lines = |n: u8| -> String {
+        (0..n)
+            .map(|i| {
+                let salted = base64(&[[i].as_slice(), &[0; 63]].concat());
+                let mut packed = vec![1, 4, 1, 44];
+                packed.extend([b'T'; 300]);
+                packed.extend([2, 3, 4, 3, 0, 0, 0, 0, 0, 0, 0, 0]);
+                format!("{salted}:{}\n", base64(&packed))
+            })
+            .collect()
+    };
+    let limited = |args: &[&str]| -> Run {
+        let tool = std::env::var_os("CURL_TOOL_UNDER_TEST")
+            .map_or_else(|| PathBuf::from(env!("CARGO_BIN_EXE_curl")), PathBuf::from);
+        // `ulimit -f 1` is 512 or 1024 bytes, as the shell counts; past it
+        // a write fails, the signal ignored.
+        let out = Command::new("sh")
+            .arg("-c")
+            .arg("ulimit -f 1 && trap '' XFSZ && exec \"$0\" \"$@\"")
+            .arg(tool)
+            .arg("-q")
+            .args(args)
+            .current_dir(&s.0)
+            .output()
+            .unwrap();
+        Run {
+            code: out.status.code().unwrap(),
+            stdout: out.stdout,
+            stderr: messages(&out.stderr),
+            err: out.stderr,
+        }
+    };
+    // 1671 bytes with the head, held whole in a buffer of a block.
+    s.write("few", lines(3).as_bytes());
+    let r = limited(&["--no-progress-meter", "--ssl-sessions", "few", &src]);
+    assert_eq!((r.code, &r.stderr[..]), (0, ""));
+    let kept = s.read("few");
+    assert!((512..=1024).contains(&kept.len()), "{}", kept.len());
+    assert!(kept.starts_with(b"# Your SSL session cache."));
+    // 10409 bytes: the buffer is written as it fills, and fails.
+    s.write("many", lines(20).as_bytes());
+    let r = limited(&["--no-progress-meter", "--ssl-sessions", "many", &src]);
+    assert_eq!(r.code, 23, "{}", r.stderr);
+    assert!(
+        r.stderr
+            .contains("Warning: Warning: error saving SSL session for"),
+        "{}",
+        r.stderr
+    );
+}
+
 /// A close C does not look at (its `fclose` unchecked) fails unsaid, and
 /// the run's result stays what it was: `--libcurl`'s program,
 /// `--dump-header`'s file, the files `%output{}` names and the

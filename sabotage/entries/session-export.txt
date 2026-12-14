@@ -348,3 +348,22 @@ witness: curl-core tls::cache::tests::a_session_without_a_ticket_is_not_kept
 --- new
         if true {
             Ok(Kept(s))
+
+=== the session file's failed close fails the save, unlike C's
+file: crates/curl-tool/src/operate/ssl_sessions.rs
+witness: curl-tool closes_c_does_not_look_at_fail_unsaid
+features: debug-hooks
+--- old
+    Closed::ignored_as_c(stdio::close(file));
+    exported
+--- new
+    let closed = stdio::close(file).map_err(|stdio::Failed| ErrorKind::WriteError);
+    exported.and(closed.map(|_| ()))
+
+=== the session file is written a piece at a time, not through a buffer
+file: crates/curl-tool/src/operate/ssl_sessions.rs
+witness: curl-tool a_session_file_fails_only_as_the_buffer_is_written
+--- old
+        if file.fwrite(piece) == piece.len() {
+--- new
+        if file.fwrite(piece) == piece.len() && file.flush().is_ok() {

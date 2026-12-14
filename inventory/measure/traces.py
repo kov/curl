@@ -8,9 +8,10 @@ build/rust/score/score.json) with `CURL_DEBUG=all`, which a debug build of
 either library takes as `--trace-config all` for every handle it makes,
 the multi's internal handle among them. It keeps what each case traced:
 for runtests.pl the tool's `--trace-ascii` file and the case's standard
-error (a hook runtests.pl loads with `-L` copies them before the next case
-clears the runner's log directory); for pytest the standard error of every
-program a case runs (`traces_pytest.py`, a plugin loaded with `-p`).
+error (a hook runtests.pl loads with `-L` copies them as the runner
+answers, before its next case clears its log directory); for pytest the
+standard error of every program a case runs (`traces_pytest.py`, a plugin
+loaded with `-p`).
 
 Three legs run, one after the other, each in a tree of its own under
 build/traces (the C build is never run in place): `c`, `rust` (laid out
@@ -41,9 +42,9 @@ above, and must report it.
   traces.py --compare           compare the stored runs again
   traces.py --cases 1 1500 'test_01_basic::*'   a few cases only
 
-Results go to build/traces/report.json and report.txt; the masked files
-beside each kept one (`.m`), and a unified diff per differing file
-(`.diff`), for reading.
+Results go to build/traces/report.json and report.txt (`--out` names
+another directory); beside each kept file that differs, its masked lines
+(`.m`, the volatile shapes in `.v`) and a unified diff (`.diff`).
 """
 
 from __future__ import annotations
@@ -51,9 +52,9 @@ from __future__ import annotations
 import argparse
 import collections
 import dataclasses
-import difflib
 import fnmatch
 import json
+import multiprocessing
 import os
 import pathlib
 import re
@@ -75,27 +76,40 @@ OUT = ROOT / "build" / "traces"
 LEGS = ("c", "rust", "c-again")
 RUNTESTS_ARGS = ["-a", "-n", "-j8"]
 PYTEST_ARGS = ["-n", "auto", "-p", "no:cacheprovider", "-p", "traces_pytest"]
+# The differences kept of each file, and the processes comparing.
+DIFF_LINES = 400
+WORKERS = min(16, os.cpu_count() or 1)
+# The allowlist's entries, as the comparing processes inherit them.
+_ENTRIES = []
+_AGAINST = ["rust"]
 
 # Loaded by runtests.pl with -L: copies a case's trace and standard error
-# before the case is checked, as the runner clears its log directory at
-# the start of its next case.
+# each time its runner answers (`runnerar`), as every path a ran case takes
+# passes there, while the runner clears its log directory at the start of
+# its next case. The case is the one whose definition the directory holds.
 KEEP_PL = r"""
 use strict;
 use warnings;
 use File::Copy qw(copy);
 no warnings 'redefine';
-my $check = \&main::singletest_check;
-*main::singletest_check = sub {
-    my ($runnerid, $testnum) = @_;
-    my $logdir = main::getrunnerlogdir($runnerid);
-    my $dest = "$ENV{TRACES_KEEP}/$testnum";
-    mkdir $dest unless -d $dest;
-    for my $f ("trace$testnum", "stderr$testnum") {
-        if(-e "$logdir/$f") {
-            copy("$logdir/$f", "$dest/$f") or die "copy $logdir/$f: $!";
+my $answer = \&main::runnerar;
+*main::runnerar = sub {
+    my @got = $answer->(@_);
+    my $logdir = main::getrunnerlogdir($_[0]);
+    opendir(my $dh, $logdir) or return @got;
+    my @defs = grep { /^test\d+$/ } readdir($dh);
+    closedir($dh);
+    for my $def (@defs) {
+        my ($testnum) = $def =~ /(\d+)/;
+        my $dest = "$ENV{TRACES_KEEP}/$testnum";
+        mkdir $dest unless -d $dest;
+        for my $f ("trace$testnum", "stderr$testnum") {
+            if(-e "$logdir/$f") {
+                copy("$logdir/$f", "$dest/$f") or die "copy $logdir/$f: $!";
+            }
         }
     }
-    return $check->(@_);
+    return wantarray ? @got : $got[0];
 };
 1;
 """
@@ -106,7 +120,7 @@ STAMP = re.compile(r"^\d\d:\d\d:\d\d\.\d{6} ")
 IDS = r"\[[\dx]+-[\dx]+\] "
 # The progress meter, which C and the tool write to standard error between
 # trace lines, glued to the next one by its carriage returns.
-GLUED = re.compile(r"(?<=[\d ])(?=\* " + IDS + ")")
+GLUED = re.compile(r"(?<=\d)(?=\* " + IDS + ")")
 PROGRESS = re.compile(r"^\s*(% Total|Dload|#+\s+[\d.]+%|"
                       r"[\d.]+[kMGTP]?(\s+[-\d.:]+[kMGTP]?){5,}\s*$)")
 # What varies from run to run on either leg, replaced. The ports and
@@ -117,6 +131,9 @@ SUBS = [
     (re.compile(r"\b((?:\d{1,3}\.){3}\d{1,3}|localhost|\]|"
                 r"[a-z0-9-]+(?:\.[a-z0-9-]+)+):\d{2,5}\b", re.IGNORECASE), r"\1:PORT"),
     (re.compile(r"\bport \d+"), "port PORT"),
+    (re.compile(r"\(\|\|\|\d+\|\)"), "(|||PORT|)"),
+    (re.compile(r"\((\d+,){5}\d+\)"), "(ADDR,PORT)"),
+    (re.compile(r"\blog/\d+/"), "log/N/"),
     (re.compile(r"\b_\d+\._https\b"), "_PORT._https"),
     (re.compile(re.escape(str(ROOT)) + "/"), "ROOT/"),
     (re.compile(r"/gen/gw\d+/"), "/gen/gwN/"),
@@ -132,20 +149,37 @@ SUBS = [
 # pollsets and waits, the progress times, and the timers' expiries.
 DROPS = ["] pollset[", "] multi_wait(", "[PGRS-", "expires in",
          "gives multi timeout"]
+# Lines whose number, sizes and order follow when the bytes of a transfer
+# arrive or leave, which differs from run to run on either leg: the reads
+# and writes of each filter and of the client writers, the HTTP/2 and
+# HTTP/3 ingress and egress, and the data the trace dumps. They are
+# compared by shape only, as a set (`~` in a difference).
+VOLATILE = [
+    "] recv(len=", "] send(len=", "] ossl_bio_cf_in_read(",
+    "] ossl_bio_cf_out_write(", "] ossl_recv(", "] ossl_send(",
+    "] adjust_pollset", "] xfer_write_resp(", "] client_write(",
+    "] download_write ", "] [OUT] wrote ", "] cf_recv(", "] cf_send(",
+    "] cf_body_send(", "] ingress:", "] egress", "] vquic_", "] [DATA]",
+    "FRAME[DATA", "FRAME[WINDOW_UPDATE", " bytes data]",
+]
+# The header of the data a `--trace-ascii` file dumps, and its lines.
+DATA = re.compile(r"^(<=|=>) (Recv|Send) (SSL )?data, ")
+DUMP = re.compile(r"^[0-9a-f]{4}: ")
 # A line of a component's trace: what makes a file a trace.
 COMPONENT = re.compile(r"(^|\] )\[[A-Z][A-Z0-9/_-]+\] ")
 
 
-def normalize(raw):
-    """Return the lines of a kept file as written, the stamps removed."""
-    text = raw.decode("utf-8", "replace").replace("\r\n", "\n")
-    text = GLUED.sub("\n", text.replace("\r", "\n"))
-    out = []
-    for line in text.split("\n"):
-        line = STAMP.sub("", line).rstrip()
-        if line and not PROGRESS.match(line):
-            out.append(line)
-    return out
+def normalize(blines):
+    """
+    Yield the lines of a kept file, given as lines of bytes, as written:
+    the stamps removed, the progress meter left out.
+    """
+    for bline in blines:
+        text = bline.decode("utf-8", "replace").replace("\r", "\n")
+        for line in GLUED.sub("\n", text).split("\n"):
+            line = STAMP.sub("", line).rstrip()
+            if line and not PROGRESS.match(line):
+                yield line
 
 
 def mask(line):
@@ -359,10 +393,12 @@ def kept_files(leg_dir):
     return out
 
 
-def masked(raw, leg, case, entries):
-    """Return the masked lines of `raw`, less those the allowlist names."""
-    out = []
-    for line in normalize(raw):
+def masked(lines, leg, case, entries, hits):
+    """
+    Yield the masked lines, less those the allowlist names, counting in
+    `hits` each line an entry dropped or cut.
+    """
+    for line in lines:
         line = mask(line)
         if line is None:
             continue
@@ -371,103 +407,173 @@ def masked(raw, leg, case, entries):
             if not e.applies(leg, case):
                 continue
             if e.matches(line):
-                e.hits += 1
+                hits[e.id] += 1
                 dropped = True
                 break
             cut = e.stripped(line)
             if cut != line:
-                e.hits += 1
+                hits[e.id] += 1
                 line = cut
         if not dropped:
-            out.append(line)
-    return out
+            yield line
+
+
+def write_masked(blines, dst, leg, case, entries, hits):
+    """
+    Write the masked lines of a kept file to `dst`, but the volatile ones,
+    whose shapes go to `dst`.v; return whether it holds a component's trace
+    line, and how many lines it wrote.
+    """
+    traced, n, data, volatile = False, 0, False, set()
+    with dst.open("w") as out:
+        def seen():
+            nonlocal traced
+            for line in normalize(blines):
+                traced = traced or bool(COMPONENT.search(line))
+                yield line
+        for line in masked(seen(), leg, case, entries, hits):
+            n += 1
+            data = bool(DATA.match(line)) or (data and bool(DUMP.match(line)))
+            if data or any(v in line for v in VOLATILE):
+                volatile.add(shape(line))
+            else:
+                out.write(line + "\n")
+    vol(dst).write_text("".join(f"{v}\n" for v in sorted(volatile)))
+    return traced, n
+
+
+def vol(path):
+    return path.with_name(path.name[:-2] + ".v")
+
+
+def same(a, b):
+    return subprocess.run(["cmp", "-s", str(a), str(b)],
+                          check=False).returncode == 0
+
+
+def shapes(path):
+    with path.open() as f:
+        return {shape(line.rstrip("\n")) for line in f}
+
+
+def by_shape(c, again, rust, mark=""):
+    """
+    Return the shapes the C runs both have that the Rust one lacks, and
+    those the Rust one has that neither C run has.
+    """
+    c_s, again_s, rust_s = shapes(c), shapes(again), shapes(rust)
+    return ([f"-{mark}{s}" for s in sorted((c_s & again_s) - rust_s)]
+            + [f"+{mark}{s}" for s in sorted(rust_s - c_s - again_s)])
 
 
 def differences(c, again, rust):
     """
-    Return the differences between the C lines and the Rust lines of a
-    file, and whether the C runs agreed on it. If they did, the lines are
-    compared in order; else by shape, against either C run's.
+    Return the differences between the masked C file and the masked Rust
+    file (at most DIFF_LINES of them), and whether the C runs agreed on it.
+    If they did, the lines are compared in order; else by shape, against
+    either C run's. The volatile lines are compared by shape either way.
     """
-    if again is None or c == again:
-        if c == rust:
-            return [], True
-        return [d for d in difflib.unified_diff(c, rust, "c", "rust",
-                                                lineterm="", n=0)
-                if d[:1] in "+-" and d[:3] not in ("---", "+++")], True
-    cs = {shape(line) for line in c} | {shape(line) for line in again}
-    both = {shape(line) for line in c} & {shape(line) for line in again}
-    rs = {shape(line) for line in rust}
-    return ([f"-{s}" for s in sorted(both - rs)]
-            + [f"+{s}" for s in sorted(rs - cs)]), False
+    again = again or c
+    volatile = by_shape(vol(c), vol(again), vol(rust), "~")
+    if same(c, again):
+        if same(c, rust):
+            return volatile[:DIFF_LINES], True
+        out = subprocess.run(["diff", "-U0", "--speed-large-files", str(c),
+                              str(rust)], check=False, capture_output=True,
+                             text=True, errors="replace").stdout
+        return ([d for d in out.splitlines()
+                 if d[:1] in "+-" and d[:3] not in ("---", "+++")]
+                + volatile)[:DIFF_LINES], True
+    return (by_shape(c, again, rust) + volatile)[:DIFF_LINES], False
 
 
-def read(path):
-    return path.read_bytes() if path is not None else b""
-
-
-def compare(entries, out=OUT, only=None, against="rust"):
+def compare_case(job):
     """
-    Compare the stored legs; return the report. With `against` c-again,
-    the C runs are compared with each other, as if the second were Rust's.
+    Compare one case's kept files; return its report, the allowlist's hits
+    and the files that compared equal, for the positive control. The masked
+    files are left beside the kept ones only where they differ.
     """
-    if against == "rust":
-        legs = {leg: kept_files(out / leg) for leg in LEGS
-                if (out / leg).is_dir()}
-    else:
-        legs = {"c": kept_files(out / "c"), "rust": kept_files(out / against)}
+    (suite_, case), files = job
+    entries = _ENTRIES
+    names_as = {"rust": _AGAINST[0]}
+    hits = collections.Counter()
+    names = sorted(set(files["c"]) | set(files["rust"]))
+    report = {"files": {}, "traced": {"c": False, "rust": False},
+              "unstable": []}
+    equal = []
+    for name in names:
+        m = {}
+        for leg, kept in files.items():
+            if name in kept:
+                m[leg] = kept[name].with_name(kept[name].name + ".m")
+                with kept[name].open("rb") as f:
+                    traced, n = write_masked(f, m[leg], names_as.get(leg, leg),
+                                             case, entries, hits)
+                if leg in report["traced"]:
+                    report["traced"][leg] |= traced
+        diff_path = files[next(iter(m))][name]
+        diff_path.with_name(diff_path.name + ".diff").unlink(missing_ok=True)
+        if "c" not in m or "rust" not in m:
+            side = "c" if "c" in m else "rust"
+            report["files"][name] = {"only-on": side, "stable": True,
+                                     "diff": []}
+            continue
+        diff, stable = differences(m["c"], m.get("c-again"), m["rust"])
+        if not stable:
+            report["unstable"].append(name)
+        if diff:
+            report["files"][name] = {"stable": stable, "diff": diff}
+            with diff_path.with_name(diff_path.name + ".diff").open("w") as f:
+                subprocess.run(["diff", "-U3", "--speed-large-files",
+                                "--label", "c", "--label", "rust",
+                                str(m["c"]), str(m["rust"])], stdout=f,
+                               check=False)
+        else:
+            if n >= 10 and files["rust"][name].stat().st_size < 2 << 20:
+                equal.append((name, stable))
+            for path in m.values():
+                path.unlink()
+                vol(path).unlink()
+    return f"{suite_}:{case}", report, hits, equal
+
+
+def compare(entries, out, only=None, against="rust"):
+    """
+    Compare the stored legs; return the report and, for the positive
+    controls, a file compared in order and one by shape that agreed. With
+    `against` a C leg, the C runs are compared with each other, that one as
+    if it were Rust's: with c-third, as the Rust leg is, measuring what the
+    comparison reports where nothing differs but the run.
+    """
+    legs = {"c": kept_files(out / "c"), "rust": kept_files(out / against)}
+    if against != "c-again" and (out / "c-again").is_dir():
+        legs["c-again"] = kept_files(out / "c-again")
     check("c" in legs and "rust" in legs, f"no stored c and rust legs in "
           f"{out}")
     keys = sorted(set(legs["c"]) | set(legs["rust"]))
     if only:
         keys = [k for k in keys if wanted(k, only)]
-    cases = {}
-    stable_ex = unstable_ex = None
-    for key in keys:
-        suite_, case = key
-        files = {leg: legs[leg].get(key, {}) for leg in legs}
-        names = sorted(set(files["c"]) | set(files["rust"]))
-        report = {"files": {}, "traced": {}, "unstable": []}
-        for leg in ("c", "rust"):
-            report["traced"][leg] = any(
-                COMPONENT.search(line) for n in names
-                for line in normalize(read(files[leg].get(n))))
-        for name in names:
-            lines = {}
-            for leg in legs:
-                if leg == "c-again" and name not in files[leg]:
-                    lines[leg] = None
-                    continue
-                path = files[leg].get(name)
-                lines[leg] = masked(read(path), leg, case, entries)
-                if path is not None:
-                    path.with_name(path.name + ".m").write_text(
-                        "".join(f"{line}\n" for line in lines[leg]))
-            if name not in files["c"] or name not in files["rust"]:
-                side = "c" if name in files["c"] else "rust"
-                report["files"][name] = {"only-on": side, "stable": True,
-                                         "diff": []}
-                continue
-            diff, stable = differences(lines["c"], lines.get("c-again"),
-                                       lines["rust"])
-            if not stable:
-                report["unstable"].append(name)
-            if diff:
-                report["files"][name] = {"stable": stable, "diff": diff}
-                with files["rust"][name].with_name(
-                        files["rust"][name].name + ".diff").open("w") as f:
-                    f.writelines(difflib.unified_diff(
-                        [f"{line}\n" for line in lines["c"]],
-                        [f"{line}\n" for line in lines["rust"]],
-                        "c", "rust", n=3))
-            elif len(lines["c"]) >= 10:
-                ex = (key, name, files)
-                if stable and stable_ex is None:
-                    stable_ex = ex
-                if not stable and unstable_ex is None:
-                    unstable_ex = ex
-        cases[f"{suite_}:{case}"] = report
-    return cases, (stable_ex, unstable_ex)
+    jobs = [(key, {leg: legs[leg].get(key, {}) for leg in legs})
+            for key in keys]
+    # The largest first, so that no worker is left with one at the end.
+    jobs.sort(key=lambda j: -sum(p.stat().st_size for kept in j[1].values()
+                                 for p in kept.values()))
+    cases, examples = {}, {}
+    # The workers, forked, read the entries from here.
+    _ENTRIES[:] = entries
+    _AGAINST[:] = [against]
+    with multiprocessing.get_context("fork").Pool(WORKERS) as pool:
+        for case, report, hits, equal in pool.imap_unordered(compare_case,
+                                                             jobs):
+            cases[case] = report
+            for e in entries:
+                e.hits += hits[e.id]
+            for name, stable in equal:
+                examples.setdefault(stable, (case, name))
+    files = {case: {leg: legs[leg].get(key, {}) for leg in legs}
+             for key in keys for case in [f"{key[0]}:{key[1]}"]}
+    return dict(sorted(cases.items())), [
+        (case, name, files[case]) for case, name in examples.values()]
 
 
 def wanted(key, only):
@@ -475,27 +581,39 @@ def wanted(key, only):
     return any(case == o or fnmatch.fnmatchcase(case, o) for o in only)
 
 
-def control(example, entries):
+def control(example, entries, scratch):
     """
     Change one line of a Rust file that compared equal, before masking,
     and return what the comparison then reports of it.
     """
-    (suite_, case), name, files = example
-    raw = normalize(read(files["rust"][name]))
+    case, name, files = example
+    with files["rust"][name].open("rb") as f:
+        raw = list(normalize(f))
     at = next(i for i in range(len(raw) // 2, len(raw))
-              if COMPONENT.search(raw[i]) and mask(raw[i]) is not None)
-    planted = raw[:at] + [raw[at].replace("] [", "] [PLANTED", 1)] + raw[at + 1:]
-    lines = {leg: masked(read(files[leg].get(name)), leg, case, entries)
-             for leg in files if name in files[leg]}
-    lines["rust"] = masked("\n".join(planted).encode(), "rust", case, entries)
-    diff, stable = differences(lines["c"], lines.get("c-again"),
-                               lines["rust"])
-    return {"case": f"{suite_}:{case}", "file": name, "line": raw[at],
-            "stable": stable, "caught": any("PLANTED" in d for d in diff),
-            "diff": diff}
+              if COMPONENT.search(raw[i])
+              and list(masked([raw[i]], "rust", case.split(":", 1)[1],
+                              entries, collections.Counter()))
+              and not any(v in raw[i] for v in VOLATILE))
+    planted = [*raw[:at], raw[at].replace("] [", "] [PLANTED", 1),
+               *raw[at + 1:]]
+    hits = collections.Counter()
+    m = {}
+    for leg, kept in files.items():
+        if name in kept:
+            m[leg] = scratch / f"{leg}.m"
+            with kept[name].open("rb") as f:
+                lines = f.readlines()
+            if leg == "rust":
+                lines = [line.encode() + b"\n" for line in planted]
+            write_masked(lines, m[leg], _AGAINST[0] if leg == "rust" else leg,
+                         case.split(":", 1)[1], entries, hits)
+    diff, stable = differences(m["c"], m.get("c-again"), m["rust"])
+    return {"case": case, "file": name, "line": raw[at], "stable": stable,
+            "caught": any("PLANTED" in d for d in diff), "diff": diff}
 
 
-def summarize(cases, entries, categories, controls, runs, started, finished):
+def summarize(out, cases, entries, categories, controls, runs, started,
+              finished):
     """Write report.json and report.txt; return the number failing."""
     shapes = collections.defaultdict(lambda: {"cases": [], "example": None})
     differing = {}
@@ -531,8 +649,8 @@ def summarize(cases, entries, categories, controls, runs, started, finished):
                                       key=lambda kv: -len(kv[1]["cases"]))},
         "differences": differing,
     }
-    OUT.mkdir(parents=True, exist_ok=True)
-    (OUT / "report.json").write_text(json.dumps(report, indent=1) + "\n")
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "report.json").write_text(json.dumps(report, indent=1) + "\n")
     lines = [(f"{len(cases)} cases compared, {len(differing)} differ, "
               f"{len(shapes)} shapes; {len(untraced)} not traced on both "
               f"legs; {len(set(unstable))} with a file the C runs disagree "
@@ -549,7 +667,7 @@ def summarize(cases, entries, categories, controls, runs, started, finished):
     for s, v in report["shapes"].items():
         lines.extend((f"{v['count']:5d}  {s}",
                       f"       e.g. {v['cases'][0]}"))
-    (OUT / "report.txt").write_text("\n".join(lines) + "\n")
+    (out / "report.txt").write_text("\n".join(lines) + "\n")
     print("\n".join(lines[:8 + len(entries)]))
     print(f"shapes: {len(shapes)}, the first 30:")
     print("\n".join(lines[8 + len(entries):8 + len(entries) + 60]))
@@ -578,12 +696,16 @@ def main():
     ap.add_argument("--score", type=pathlib.Path,
                     default=score.RUST.results / "score.json",
                     help="the score whose passes are compared")
+    ap.add_argument("--out", type=pathlib.Path, default=OUT,
+                    help="where the runs are kept and compared")
     ap.add_argument("--compare", action="store_true",
                     help="compare the stored runs, running nothing")
-    ap.add_argument("--legs", nargs="+", choices=LEGS, default=list(LEGS))
+    ap.add_argument("--legs", nargs="+", choices=[*LEGS, "c-third"],
+                    default=list(LEGS))
     ap.add_argument("--suite", choices=["runtests", "pytest", "both"],
                     default="both")
-    ap.add_argument("--against", choices=["rust", "c-again"], default="rust",
+    ap.add_argument("--against", choices=["rust", "c-again", "c-third"],
+                    default="rust",
                     help="the leg the C one is compared with")
     ap.add_argument("--allow", action="append", default=[],
                     metavar="CATEGORY",
@@ -594,16 +716,18 @@ def main():
     entries, categories = load_allowlist(allow=args.allow)
     started = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
     runs = {}
+    if (args.out / "runs.json").exists():
+        runs = json.loads((args.out / "runs.json").read_text())
     if not args.compare:
         tests, cases, rust_commit = selection(args.score, args.cases)
         venv = args.c_build / "pytest-venv"
         check((venv / "bin/pytest").exists(), f"no pytest in {venv}")
         for leg in args.legs:
-            dest = OUT / leg
+            dest = args.out / leg
             if dest.exists():
                 shutil.rmtree(dest)
             dest.mkdir(parents=True)
-            tree = OUT / f"tree-{'rust' if leg == 'rust' else 'c'}"
+            tree = args.out / f"tree-{'rust' if leg == 'rust' else 'c'}"
             env = (rust_tree(args.c_build, tree) if leg == "rust"
                    else c_tree(args.c_build, tree))
             t0 = time.monotonic()
@@ -614,17 +738,21 @@ def main():
                 runs[leg]["pytest"] = run_pytest(tree, env, cases, dest, venv)
             runs[leg]["seconds"] = round(time.monotonic() - t0)
             print(f"{leg}: {json.dumps(runs[leg])[:400]}", flush=True)
-        (OUT / "runs.json").write_text(json.dumps(runs, indent=1) + "\n")
-    elif (OUT / "runs.json").exists():
-        runs = json.loads((OUT / "runs.json").read_text())
-    cases, examples = compare(entries, only=args.cases,
+        (args.out / "runs.json").write_text(json.dumps(runs, indent=1)
+                                            + "\n")
+    cases, examples = compare(entries, args.out, only=args.cases,
                               against=args.against)
-    controls = [control(ex, entries) for ex in examples if ex is not None]
+    scratch = args.out / "control"
+    if scratch.exists():
+        shutil.rmtree(scratch)
+    scratch.mkdir(parents=True)
+    _AGAINST[:] = [args.against]
+    controls = [control(ex, entries, scratch) for ex in examples]
     full = not args.cases and (args.compare or args.suite == "both")
     unused = [e.id for e in entries if e.hits == 0] if full else []
     finished = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
-    failing = summarize(cases, entries, categories, controls, runs, started,
-                        finished)
+    failing = summarize(args.out, cases, entries, categories, controls,
+                        runs, started, finished)
     check(controls and all(c["caught"] for c in controls),
           f"a positive control was not caught: {controls}")
     check(not unused, f"allowlist entries matched nothing: {unused}")

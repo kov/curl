@@ -136,6 +136,8 @@ SUBS = [
     (re.compile(r"\((\d+,){5}\d+\)"), "(ADDR,PORT)"),
     (re.compile(r"\blog/\d+/"), "log/N/"),
     (re.compile(r"\b_\d+\._https\b"), "_PORT._https"),
+    (re.compile(r"/build/traces/tree-[cr]/"), "/build/traces/tree-L/"),
+    (re.compile(r"(Using client id )'[^']*'"), r"\1'ID'"),
     (re.compile(re.escape(str(ROOT)) + "/"), "ROOT/"),
     (re.compile(r"/gen/gw\d+/"), "/gen/gwN/"),
     (re.compile(r"\b(fd|sockfd|socket)([= ])-?\d+"), r"\1\2N"),
@@ -143,6 +145,8 @@ SUBS = [
     (re.compile(r"\btinternal=\d+"), "tinternal=N"),
     (re.compile(r"\b0x[0-9a-f]{6,}\b"), "0xP"),
     (re.compile(r"\(0x[0-9a-f]+\)"), "(0xN)"),
+    # A header's size, which its port digits change; its bytes follow.
+    (re.compile(r"^((<=|=>) (Recv|Send) header), \d+ bytes"), r"\1, N bytes"),
     (re.compile(r"\b(date|last-modified|etag|expires|age): .*$", re.IGNORECASE),
      r"\1: X"),
 ]
@@ -223,9 +227,9 @@ class Entry:
         return any(p.search(line) for p in self.patterns)
 
     def stripped(self, line):
-        """Return the line with what the entry strips from it removed."""
-        for p in self.strips:
-            line = p.sub("", line)
+        """Return the line with what the entry replaces in it replaced."""
+        for p, repl in self.strips:
+            line = p.sub(repl, line)
         return line
 
 
@@ -283,7 +287,8 @@ def load_allowlist(path=ALLOW, allow=()):
         check(cat is None or cat in categories,
               f"allowlist entry {e['id']}: no category {cat}")
         pats = [re.compile(p) for p in e.get("match", [])]
-        strips = [re.compile(p) for p in e.get("strip", [])]
+        strips = ([(re.compile(p), "") for p in e.get("strip", [])]
+                  + [(re.compile(p), r) for p, r in e.get("replace", [])])
         if cat is not None and not categories[cat]["allowed"]:
             continue
         if e.get("generate") == "c-debugf":
@@ -430,7 +435,7 @@ def write_masked(blines, dst, leg, case, entries, hits):
     line, and how many lines it wrote.
     """
     traced, n, volatile = False, 0, set()
-    streams, dump, stream = {}, False, None
+    streams, dump, stream, first = {}, False, None, False
     with dst.open("w") as out:
         def seen():
             nonlocal traced
@@ -440,13 +445,17 @@ def write_masked(blines, dst, leg, case, entries, hits):
         for line in masked(seen(), leg, case, entries, hits):
             n += 1
             if DATA.match(line):
-                dump = True
+                dump, first = True, True
                 stream = (None if "SSL data" in line else streams.setdefault(
                     line.split(",", 1)[0], []))
                 volatile.add(shape(line))
             elif dump and DUMP.match(line):
                 if stream is not None:
-                    stream.append(line[6:])
+                    # With the ids on, C puts them before each piece.
+                    piece = line[6:]
+                    stream.append(re.sub("^" + IDS, "", piece) if first
+                                  else piece)
+                first = False
             elif any(v in line for v in VOLATILE):
                 dump = False
                 volatile.add(shape(line))
@@ -758,7 +767,8 @@ def main():
             if dest.exists():
                 shutil.rmtree(dest)
             dest.mkdir(parents=True)
-            tree = args.out / f"tree-{'rust' if leg == 'rust' else 'c'}"
+            # Of one length: a path traced may be cut at a fixed length.
+            tree = args.out / f"tree-{'r' if leg == 'rust' else 'c'}"
             env = (rust_tree(args.c_build, tree) if leg == "rust"
                    else c_tree(args.c_build, tree))
             t0 = time.monotonic()

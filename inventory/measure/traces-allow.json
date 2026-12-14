@@ -1,5 +1,5 @@
 {
- "about": "Differences traces.py lets pass. Each entry drops the lines matching any of its `match` patterns (after masking), and removes what its `strip` patterns match from the lines it keeps, on the side it names, for the cases it names (globs; all if none), and rests on a DIVERGENCE.md section (`divergence`, its heading) or is `owner-pending` with the reason. An entry of a category whose `allowed` is false is not applied.",
+ "about": "Differences traces.py lets pass. Each entry drops the lines matching any of its `match` patterns (after masking), and removes what its `strip` patterns match from the lines it keeps (or replaces it, `replace` giving pattern and replacement), on the side it names, for the cases it names (globs; all if none), and rests on a DIVERGENCE.md section (`divergence`, its heading) or is `owner-pending` with the reason. An entry of a category whose `allowed` is false is not applied.",
  "categories": {
   "debug-build": {
    "allowed": false,
@@ -41,6 +41,174 @@
     "^(\\* )?\\[x-[\\dx]+\\] "
    ],
    "owner-pending": "whether debug-build lines are contract: the lines of a handle with no transfer id, which under CURL_DEBUG are the multi's internal handle's"
+  },
+  {
+   "id": "https-record-through-proxy",
+   "side": "c",
+   "cases": [
+    "1470",
+    "1647",
+    "1849",
+    "2009",
+    "2010",
+    "2011",
+    "302",
+    "3106",
+    "3109",
+    "440",
+    "441",
+    "445",
+    "493",
+    "722",
+    "780",
+    "781",
+    "782",
+    "783",
+    "94",
+    "test_10_proxy::*",
+    "test_13_proxy_auth::*",
+    "test_60_h3_proxy::*"
+   ],
+   "match": [
+    "\\[DNS\\] \\[HTTPS\\] (?!created DNS filter|cf_dns_start)",
+    "\\[DNS\\] ares: servers=",
+    "\\[DNS\\] ares: query records for _PORT\\._https\\.",
+    "\\[DNS\\] \\[\\d+\\] (shutdown|destroy) async",
+    "queries=HTTPS",
+    "type=HTTPS",
+    "\\[TIMER\\] \\[ASYNC_NAME\\] set for "
+   ],
+   "divergence": "Names a proxy resolves"
+  },
+  {
+   "id": "https-record-through-proxy-passes",
+   "side": "both",
+   "cases": [
+    "1470",
+    "1647",
+    "1849",
+    "2009",
+    "2010",
+    "2011",
+    "302",
+    "3106",
+    "3109",
+    "440",
+    "441",
+    "445",
+    "493",
+    "722",
+    "780",
+    "781",
+    "782",
+    "783",
+    "94",
+    "test_10_proxy::*",
+    "test_13_proxy_auth::*",
+    "test_60_h3_proxy::*"
+   ],
+   "match": [
+    "\\[HTTPS-CONNECT\\] h\\d \\[CHAIN\\]",
+    "\\[HTTPS-CONNECT\\] HTTPS-RR not available"
+   ],
+   "divergence": "Names a proxy resolves"
+  },
+  {
+   "id": "blocking-connect",
+   "side": "c",
+   "match": [
+    "\\] Curl_conn_connect\\(block=1\\)"
+   ],
+   "divergence": "Waits C makes blocking"
+  },
+  {
+   "id": "ftp-user-traced",
+   "side": "rust",
+   "cases": [
+    "test_31_vsftpds::*"
+   ],
+   "match": [
+    "^(\\[[\\dx]+-[\\dx]+\\] )?> (\\[[\\dx]+-[\\dx]+\\] )?USER "
+   ],
+   "divergence": "Traces C cuts short"
+  },
+  {
+   "id": "ftp-user-cut",
+   "side": "c",
+   "cases": [
+    "test_31_vsftpds::*"
+   ],
+   "divergence": "Traces C cuts short",
+   "replace": [
+    [
+     "^(\\[[\\dx]+-[\\dx]+\\] )?> (\\[[\\dx]+-[\\dx]+\\] )(?=\\[[\\dx]+-[\\dx]+\\] \\[FTP\\])",
+     "\\1* "
+    ]
+   ]
+  },
+  {
+   "id": "mqtt-header-whole",
+   "side": "both",
+   "cases": [
+    "1132",
+    "1190",
+    "1191",
+    "1192",
+    "1193",
+    "1194",
+    "1195",
+    "1196",
+    "1198",
+    "1199",
+    "1640",
+    "2109",
+    "2200",
+    "2201",
+    "2202",
+    "2203",
+    "2204",
+    "2206",
+    "2207",
+    "2209",
+    "2210",
+    "2211",
+    "2212",
+    "3017",
+    "3018",
+    "3702"
+   ],
+   "match": [
+    "^[0-9a-f]{4}: "
+   ],
+   "divergence": "Traces C cuts short"
+  },
+  {
+   "id": "417-new-connection",
+   "side": "both",
+   "cases": [
+    "357"
+   ],
+   "strip": [
+    "(?<=^\\* )\\[\\d+-\\d+\\] ",
+    "(?<=^[0-9a-f]{4}: )\\[\\d+-\\d+\\] "
+   ],
+   "match": [
+    "\\[(DNS|SETUP|HAPPY-EYEBALLS|TCP)\\] ",
+    "  Trying ",
+    "Established connection",
+    "\\[CONNECTING\\] (connected|reduced to|multi changed)",
+    "\\[CPOOL\\] added connection",
+    "Curl_conn_setup",
+    "was found in DNS cache",
+    "multi_done, terminating conn",
+    "shutting down connection",
+    "left intact",
+    "Reusing existing http: connection",
+    "Ignoring the response-body",
+    "setting size while ignoring",
+    "\\[TIMER\\] \\[HAPPY_EYEBALLS\\]"
+   ],
+   "divergence": "Connections C keeps mid-exchange"
   }
  ]
 }

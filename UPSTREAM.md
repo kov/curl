@@ -148,11 +148,12 @@ security, then behaviour.
   is not. For a range of more than about a hundred such commits, add a reader per area,
   read-only, listing each upstream commit that is not ported, with the Rust `file:line` it
   would change; the audit finds what triage missed.
-- Then compare the two builds' traces, which finds what reading misses: a fixed set of shapes
-  (plain HTTP, HTTPS, HTTP/2, HTTP/3, through an HTTP and an HTTPS proxy, FTP), each run with
-  `--trace-ascii - --trace-config all` against the test servers on the C leg and on the Rust
-  leg, and diffed after the addresses, ports and times are masked. Each difference is a port
-  owed, a `DIVERGENCE.md` entry, or a test-environment artefact named as such.
+- Then compare the two builds' traces, which finds what reading misses:
+  `inventory/measure/traces.py` (see `inventory/README.md`), after the score, runs every case
+  that passes on both legs fully traced and diffs each case leg against leg. Each difference it
+  reports is a port owed, an allowlist entry naming its `DIVERGENCE.md` section, or a mask for
+  a test-environment artefact, named as such. Run it again after any port that touches a
+  connection filter.
 
 ## 7. Diverge
 

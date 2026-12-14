@@ -53,6 +53,23 @@ results stay in `build/rust/score`. `--lib c` and `--lib stub` arm it (see the s
 `--rustls` and `--quiche` score against the other oracles. Tests
 replaced by Rust tests (`REPLACED` in `suite.py`, see `SCOPE.md`) are counted apart. Both
 scripts run and parse the suites through `inventory/measure/suite.py`.
+
+`inventory/measure/traces.py` compares what the two builds trace. It runs every runtests and
+pytest case the score has passing on both (from `build/rust/score/score.json`) with
+`CURL_DEBUG=all`, on the C build, the Rust build and the C build again, each in a tree of its
+own under `build/traces`, keeps every trace a case writes, masks what varies (times, ports,
+descriptors, and the lines the Rust trace tests leave out) and compares the rest in order. The
+lines that follow when a transfer's bytes arrive (reads, writes, ingress and egress) are
+compared as a set of shapes, the data a trace dumps as one stream per direction, and a file
+the two C runs disagree on by shape only. A difference fails unless
+`inventory/measure/traces-allow.json` names it, resting on a `DIVERGENCE.md` section or marked
+owner-pending; its `debug-build` category, the lines only a debug build traces, is compared
+until the owner rules them out of contract (`--allow debug-build` shows a run without them).
+Each run plants a changed line as a positive control. `--compare` compares the stored runs
+again, `--cases` takes a few; a fourth leg, `--legs c rust c-again c-third` then
+`--against c-third`, measures what the method reports between C runs alone. On banana a run
+takes about 25 minutes; the results are in `build/traces/report.txt`.
+
 Lint generators with `scripts/pythonlint.sh inventory/gen/*.py`.
 
 ## Sections

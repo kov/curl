@@ -1008,25 +1008,27 @@ fn reads_the_configuration_beside_the_program() {
     assert_eq!(out.stdout, b"xbeside\n");
 }
 
-/// An upload of `name` to `file://` under `--max-time 1`, its input
-/// `abc` at once and `def` 1.5 s later from a writer that then holds it
-/// open for 6 s: how long the tool took, its exit code and what it
-/// wrote. `name` is `-` for standard input, or a FIFO the writer opens.
+/// An upload of `name` to `url` under `--max-time 1`, its input `abc` at
+/// once and `def` 1.5 s later from a writer that then holds it open for
+/// 6 s: how long the tool took, its exit code and what it wrote to
+/// standard error. `name` is `-` for standard input, `.` for it read
+/// without blocking, or a FIFO the writer opens.
 #[cfg(unix)]
-fn upload_held_open(s: &Scratch, name: &str) -> (Duration, Option<i32>, Vec<u8>) {
+fn upload_held_open(s: &Scratch, name: &str, url: &str) -> (Duration, Option<i32>, String) {
     use std::io::Write as _;
     let tool = std::env::var_os("CURL_TOOL_UNDER_TEST")
         .map_or_else(|| PathBuf::from(env!("CARGO_BIN_EXE_curl")), PathBuf::from);
-    let stdin = if name == "-" {
+    let stdin = if matches!(name, "-" | ".") {
         std::process::Stdio::piped()
     } else {
         std::process::Stdio::null()
     };
     let start = std::time::Instant::now();
     let mut child = Command::new(tool)
-        .args(["-q", "-sS", "-m", "1", "-T", name, &s.url("dst")])
+        .args(["-q", "-sS", "-m", "1", "-T", name, url])
         .current_dir(&s.0)
         .stdin(stdin)
+        .stderr(std::process::Stdio::piped())
         .spawn()
         .unwrap();
     let mut input: Box<dyn std::io::Write + Send> = match child.stdin.take() {
@@ -1047,30 +1049,87 @@ fn upload_held_open(s: &Scratch, name: &str) -> (Duration, Option<i32>, Vec<u8>)
             Err(e) => assert_eq!(e.kind(), std::io::ErrorKind::BrokenPipe),
         }
     });
-    let status = child.wait().unwrap();
+    let out = child.wait_with_output().unwrap();
     let took = start.elapsed();
     writer.join().unwrap();
-    (took, status.code(), s.read("dst"))
+    (took, out.status.code(), messages(&out.stderr))
 }
 
 /// Under `--max-time`, a read of the upload waits for input no longer
 /// than the time left, and once it is spent aborts the transfer, which
 /// fails as out of time (exit 28) with what was read before: the late
 /// part is never read (`tool_read_cb`, upstream afcfc693e7). Standard
-/// input and a named file alike; the tool is done as its time is, not
-/// when the late part comes or its writer lets go. Windows has no FIFO,
-/// and C's tool waits for no input there.
+/// input, read blocking or not, and a named file alike; the tool is done
+/// as its time is, not when the late part comes or its writer lets go.
+/// Windows has no FIFO, and C's tool waits for no input there.
 #[cfg(unix)]
 #[test]
 fn an_upload_ends_once_its_time_is_up() {
     let s = Scratch::new("upload-max-time");
     let made = Command::new("mkfifo").arg(s.path("fifo")).status().unwrap();
     assert!(made.success());
-    for name in ["-", "fifo"] {
-        let (took, code, wrote) = upload_held_open(&s, name);
-        assert_eq!(wrote, b"abc", "{name}");
+    for name in ["-", ".", "fifo"] {
+        let (took, code, err) = upload_held_open(&s, name, &s.url("dst"));
+        assert_eq!(s.read("dst"), b"abc", "{name}");
         assert_eq!(code, Some(28), "{name}");
+        // C's tool draws its meter for `.` under `-s` (DIVERGENCE.md).
+        assert!(
+            err.ends_with("curl: (28) Timeout was reached\n"),
+            "{name}: {err}"
+        );
         // Before the late part comes, 1.5 s in.
+        assert!(took < Duration::from_millis(1400), "{name}: {took:?}");
+    }
+}
+
+/// The same over HTTP, whose upload of unknown size is chunked: the
+/// transfer is abandoned with the chunk read before, and the last chunk,
+/// which would tell the server the body is whole, is never sent. Windows
+/// has no FIFO, and C's tool waits for no input there.
+#[cfg(unix)]
+#[test]
+fn an_upload_out_of_time_is_not_ended_as_whole() {
+    use std::io::Read as _;
+    let s = Scratch::new("upload-max-time-http");
+    let made = Command::new("mkfifo").arg(s.path("fifo")).status().unwrap();
+    assert!(made.success());
+    for name in ["-", ".", "fifo"] {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/dst", listener.local_addr().unwrap());
+        // What came on the one connection until the tool closed it, the
+        // body asked for once the request's head is in.
+        let server = std::thread::spawn(move || {
+            use std::io::Write as _;
+            let (mut peer, _) = listener.accept().unwrap();
+            peer.set_read_timeout(Some(Duration::from_secs(10)))
+                .unwrap();
+            let mut got = Vec::new();
+            let mut buf = [0u8; 4096];
+            while !got.windows(4).any(|w| w == b"\r\n\r\n") {
+                let n = peer.read(&mut buf).unwrap();
+                assert_ne!(n, 0, "{}", String::from_utf8_lossy(&got));
+                got.extend_from_slice(&buf[..n]);
+            }
+            peer.write_all(b"HTTP/1.1 100 Continue\r\n\r\n").unwrap();
+            // What came before a reset is kept.
+            if let Err(e) = peer.read_to_end(&mut got) {
+                assert_eq!(e.kind(), std::io::ErrorKind::ConnectionReset);
+            }
+            got
+        });
+        let (took, code, err) = upload_held_open(&s, name, &url);
+        let got = String::from_utf8(server.join().unwrap()).unwrap();
+        assert_eq!(code, Some(28), "{name}: {got}");
+        // C's tool draws its meter for `.` under `-s` (DIVERGENCE.md).
+        assert!(
+            err.ends_with("curl: (28) Timeout was reached\n"),
+            "{name}: {err}"
+        );
+        assert!(
+            got.contains("Transfer-Encoding: chunked\r\n"),
+            "{name}: {got}"
+        );
+        assert!(got.ends_with("\r\n\r\n3\r\nabc\r\n"), "{name}: {got}");
         assert!(took < Duration::from_millis(1400), "{name}: {took:?}");
     }
 }

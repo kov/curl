@@ -1458,6 +1458,38 @@ witness: curl-tool an_upload_ends_once_its_time_is_up
 --- new
         Ok(0) => Some(Waited::Ready),
 
+=== a read of `-T -` or a FIFO past `--max-time` ends the upload as whole
+file: crates/curl-tool/src/operate.rs
+witness: curl-tool an_upload_out_of_time_is_not_ended_as_whole
+--- old
+            && limit.wait(&self.file) != nonblocking::Waited::Ready
+        {
+            return Read::Abort;
+--- new
+            && limit.wait(&self.file) != nonblocking::Waited::Ready
+        {
+            return Read::Eof;
+
+=== a read of `-T .` past `--max-time` ends the upload as whole
+file: crates/curl-tool/src/operate/nonblocking.rs
+witness: curl-tool an_upload_out_of_time_is_not_ended_as_whole
+--- old
+            && limit.wait(&self.stdin.0.file) != Waited::Ready
+        {
+            return Read::Abort;
+--- new
+            && limit.wait(&self.stdin.0.file) != Waited::Ready
+        {
+            return Read::Eof;
+
+=== an upload's read out of time is told as aborted by a callback
+file: crates/curl-tool/src/operate.rs
+witness: curl-tool an_upload_ends_once_its_time_is_up
+--- old
+            (Err(ErrorKind::OperationTimedout), Told::Kind)
+--- new
+            (Err(ErrorKind::OperationTimedout), told)
+
 === a backslash escapes only a colon in `--cert`'s name
 file: crates/curl-tool/src/options/cert.rs
 witness: curl-tool options::cert::tests::tool1394_splits

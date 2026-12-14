@@ -68,7 +68,7 @@ until the owner rules them out of contract (`--allow debug-build` shows a run wi
 Each run plants a changed line as a positive control. `--compare` compares the stored runs
 again, `--cases` takes a few; a fourth leg, `--legs c rust c-again c-third` then
 `--against c-third`, measures what the method reports between C runs alone. On banana a run
-takes about 25 minutes; the results are in `build/traces/report.txt`.
+takes about 25 minutes and 6 GB of disk; the results are in `build/traces/report.txt`.
 
 Lint generators with `scripts/pythonlint.sh inventory/gen/*.py`.
 

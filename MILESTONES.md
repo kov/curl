@@ -746,8 +746,8 @@ Later, with the protocol that needs it: the scheme facts (family, PROTOPT flags,
 generated from `gen/schemes.py` rather than copied by hand; resting connect and DO states and
 connection-scoped protocol state, with the first stage-6 protocol or STARTTLS; FTP's data
 connection as a second chain beside the control connection's, and its FTP_ACCEPT and
-SERVER_RESPONSE timers traced; `curl_multi_assign` from a transfer's own handler, if the corpus shows
-it used.
+SERVER_RESPONSE timers traced; `curl_multi_assign` from a transfer's own handler, if a real user
+shows it used (none in the libcurl usage corpus, measured 2026-12-14).
 
 After the port, as an addition: a rustls backend behind the same `curl_core::tls` traits, to
 shrink the C the library depends on.

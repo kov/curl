@@ -10,6 +10,7 @@
 
 use curl_alloc::{TryArc, TryVec as _};
 
+use super::login::{LoginCx, Talk};
 use super::mail::{self, login_of, sasl_failed, sasl_step};
 use super::pingpong::drive::{self, Read};
 use super::pingpong::imap::{
@@ -473,7 +474,7 @@ impl Request {
     /// The connection's IMAP state, set up the first time
     /// (`imap_connect`): the login options its route holds read, the
     /// greeting awaited, tagged `*`.
-    fn conn_state<H: Host>(&mut self, cx: &mut StepCx<'_, H>, lease: &mut ConnLease) -> Step {
+    fn conn_state<H: Host>(&mut self, cx: &mut LoginCx<'_, '_, H>, lease: &mut ConnLease) -> Step {
         let cold = lease.conn().net_route().and_then(|r| r.cold.clone());
         let setup = RouteCold::of(&cold).login_setup();
         let mut pc = ImapConn {
@@ -554,33 +555,10 @@ impl Request {
         pc: &mut ImapConn,
         carrier: &mut Carrier<'_>,
     ) -> Step {
-        if matches!(pc.state, State::UpgradeTls(_)) {
-            // All bytes are TLS's until its handshake is done
-            // (`imap_perform_upgrade_tls`).
-            let Some(identity) = pc.upgrade.clone() else {
-                return Err(ErrorKind::NotBuiltIn);
-            };
-            let shaken = crate::multi::state::tls::upgrade(
-                carrier,
-                &identity,
-                self.base.peer(),
-                &self.in_place,
-                cx,
-            );
-            let (code, done) = match &shaken {
-                Ok(crate::tls::Handshake::Done) => (0, 1),
-                Ok(crate::tls::Handshake::Waiting) => (0, 0),
-                Err(kind) => (kind.number(), 0),
-            };
-            trace::debug_info(
-                cx,
-                format_args!("imap_perform_upgrade_tls, connect -> {code}, {done}"),
-            );
-            match shaken? {
-                crate::tls::Handshake::Waiting => return Ok(()),
-                // `CAPABILITY` again, under TLS.
-                crate::tls::Handshake::Done => capability(cx, pc, carrier)?,
-            }
+        if matches!(pc.state, State::UpgradeTls(_))
+            && !self.upgrade_tls(&mut cx.lent(), pc, carrier)?
+        {
+            return Ok(());
         }
         if pc.pp.needs_flush() {
             return drive::flush(cx, &mut pc.pp, carrier);
@@ -640,25 +618,16 @@ impl Request {
                 _ if code == ImapReply::ExtraLiteral => {
                     return Err(several_literals(cx));
                 }
-                State::ServerGreet => self.greeting(cx, pc, carrier, code)?,
-                State::Capability => self.capability_resp(cx, pc, carrier, code)?,
+                State::ServerGreet => self.greeting(&mut cx.lent(), pc, carrier, code)?,
+                State::Capability => self.capability_resp(&mut cx.lent(), pc, carrier, code)?,
                 State::StartTls => {
-                    self.starttls(cx, pc, carrier, code)?;
+                    self.starttls(&mut cx.lent(), pc, carrier, code)?;
                     if matches!(pc.state, State::UpgradeTls(_)) {
                         return self.machine(cx, pc, carrier);
                     }
                 }
-                State::Authenticate => self.auth(cx, pc, carrier, code)?,
-                State::Login => {
-                    if code != ImapReply::Ok {
-                        return Err(trace::fail(
-                            cx,
-                            ErrorKind::LoginDenied,
-                            format_args!("Access denied. {}", code_number(code)),
-                        ));
-                    }
-                    set_state(cx, pc, State::Stop);
-                }
+                State::Authenticate => self.auth(&mut cx.lent(), pc, carrier, code)?,
+                State::Login => self.login_resp(&mut cx.lent(), pc, code)?,
                 State::List | State::Search => self.listsearch(cx, pc, code)?,
                 State::Select => self.select_resp(cx, pc, carrier, code)?,
                 State::Fetch => self.fetch_resp(cx, pc, code)?,
@@ -683,24 +652,50 @@ impl Request {
         }
     }
 
+    /// Move STARTTLS's handshake on, all bytes TLS's until it is done
+    /// (`imap_perform_upgrade_tls`); once made, `CAPABILITY` again, under
+    /// TLS: whether it was made.
+    fn upgrade_tls<H: Host>(
+        &mut self,
+        cx: &mut LoginCx<'_, '_, H>,
+        pc: &mut ImapConn,
+        carrier: &mut Carrier<'_>,
+    ) -> Result<bool, ErrorKind> {
+        // All bytes are TLS's until its handshake is done
+        // (`imap_perform_upgrade_tls`).
+        let Some(identity) = pc.upgrade.clone() else {
+            return Err(ErrorKind::NotBuiltIn);
+        };
+        let shaken = cx.upgrade(carrier, &identity, self.base.peer(), &self.in_place);
+        let (code, done) = match &shaken {
+            Ok(crate::tls::Handshake::Done) => (0, 1),
+            Ok(crate::tls::Handshake::Waiting) => (0, 0),
+            Err(kind) => (kind.number(), 0),
+        };
+        cx.debug_info(format_args!(
+            "imap_perform_upgrade_tls, connect -> {code}, {done}"
+        ));
+        match shaken? {
+            crate::tls::Handshake::Waiting => Ok(false),
+            // `CAPABILITY` again, under TLS.
+            crate::tls::Handshake::Done => capability(cx, pc, carrier).map(|()| true),
+        }
+    }
+
     /// The greeting (`imap_state_servergreet_resp`): `PREAUTH` noted,
     /// then `CAPABILITY`.
     fn greeting<H: Host>(
         &mut self,
-        cx: &mut StepCx<'_, H>,
+        cx: &mut LoginCx<'_, '_, H>,
         pc: &mut ImapConn,
         carrier: &mut Carrier<'_>,
         code: ImapReply,
     ) -> Step {
         if code == ImapReply::Preauth {
             pc.preauth = true;
-            trace::info(
-                cx,
-                format_args!("PREAUTH connection, already authenticated"),
-            );
+            cx.info(format_args!("PREAUTH connection, already authenticated"));
         } else if code != ImapReply::Ok {
-            return Err(trace::fail(
-                cx,
+            return Err(cx.fail(
                 ErrorKind::WeirdServerReply,
                 format_args!("Got unexpected imap-server response"),
             ));
@@ -712,7 +707,7 @@ impl Request {
     /// (`imap_state_capability_resp`): on to `STARTTLS` or the login.
     fn capability_resp<H: Host>(
         &mut self,
-        cx: &mut StepCx<'_, H>,
+        cx: &mut LoginCx<'_, '_, H>,
         pc: &mut ImapConn,
         carrier: &mut Carrier<'_>,
         code: ImapReply,
@@ -758,12 +753,11 @@ impl Request {
             TlsGate::Proceed(gate) => self.authenticate(cx, pc, carrier, gate),
             TlsGate::Upgrade => {
                 let tag = pc.next_tag();
-                drive::send(cx, &mut pc.pp, carrier, Some(tag.bytes()), &[b"STARTTLS"])?;
+                cx.send(&mut pc.pp, carrier, Some(tag.bytes()), &[b"STARTTLS"])?;
                 set_state(cx, pc, State::StartTls);
                 Ok(())
             }
-            TlsGate::Refuse => Err(trace::fail(
-                cx,
+            TlsGate::Refuse => Err(cx.fail(
                 ErrorKind::UseSslFailed,
                 format_args!("STARTTLS not available."),
             )),
@@ -774,7 +768,7 @@ impl Request {
     /// it were not sent under TLS and are refused, before what it says.
     fn starttls<H: Host>(
         &mut self,
-        cx: &mut StepCx<'_, H>,
+        cx: &mut LoginCx<'_, '_, H>,
         pc: &mut ImapConn,
         carrier: &mut Carrier<'_>,
         code: ImapReply,
@@ -782,11 +776,7 @@ impl Request {
         let ready = pc.pp.begin_upgrade()?;
         if code != ImapReply::Ok {
             let Some(gate) = upgrade_refused(RouteCold::of(&pc.cold).use_ssl) else {
-                return Err(trace::fail(
-                    cx,
-                    ErrorKind::UseSslFailed,
-                    format_args!("STARTTLS denied"),
-                ));
+                return Err(cx.fail(ErrorKind::UseSslFailed, format_args!("STARTTLS denied")));
             };
             return self.authenticate(cx, pc, carrier, gate);
         }
@@ -799,7 +789,7 @@ impl Request {
     /// with (`imap_perform_authentication`).
     fn authenticate<H: Host>(
         &mut self,
-        cx: &mut StepCx<'_, H>,
+        cx: &mut LoginCx<'_, '_, H>,
         pc: &mut ImapConn,
         carrier: &mut Carrier<'_>,
         _gate: ClearOrTls,
@@ -838,7 +828,7 @@ impl Request {
     /// or nothing to log in with.
     fn login<H: Host>(
         &mut self,
-        cx: &mut StepCx<'_, H>,
+        cx: &mut LoginCx<'_, '_, H>,
         pc: &mut ImapConn,
         carrier: &mut Carrier<'_>,
     ) -> Step {
@@ -849,8 +839,7 @@ impl Request {
         let user = atom(credentials.user(), false)?;
         let password = atom(credentials.secret().password(), false)?;
         let tag = pc.next_tag();
-        drive::send(
-            cx,
+        cx.send(
             &mut pc.pp,
             carrier,
             Some(tag.bytes()),
@@ -865,7 +854,7 @@ impl Request {
     /// command tagged, its continuations not.
     fn sasl_send<H: Host>(
         &mut self,
-        cx: &mut StepCx<'_, H>,
+        cx: &mut LoginCx<'_, '_, H>,
         pc: &mut ImapConn,
         carrier: &mut Carrier<'_>,
         send: sasl::Send,
@@ -874,8 +863,7 @@ impl Request {
             sasl::Send::Auth { mech, initial } => {
                 let tag = pc.next_tag();
                 match initial {
-                    None => drive::send(
-                        cx,
+                    None => cx.send(
                         &mut pc.pp,
                         carrier,
                         Some(tag.bytes()),
@@ -883,8 +871,7 @@ impl Request {
                     ),
                     Some(ir) => {
                         let ir: &[u8] = if ir.is_empty() { b"=" } else { &ir };
-                        drive::send(
-                            cx,
+                        cx.send(
                             &mut pc.pp,
                             carrier,
                             Some(tag.bytes()),
@@ -893,8 +880,8 @@ impl Request {
                     }
                 }
             }
-            sasl::Send::Continue(resp) => drive::send(cx, &mut pc.pp, carrier, None, &[&resp]),
-            sasl::Send::Cancel => drive::send(cx, &mut pc.pp, carrier, None, &[b"*"]),
+            sasl::Send::Continue(resp) => cx.send(&mut pc.pp, carrier, None, &[&resp]),
+            sasl::Send::Cancel => cx.send(&mut pc.pp, carrier, None, &[b"*"]),
         };
         // The exchange moves on once its command is sent.
         sasl_step(cx, self.base.peer(), &pc.cold, &mut pc.sasl, |sasl, sx| {
@@ -906,7 +893,7 @@ impl Request {
     /// An answer in the SASL exchange (`imap_state_auth_resp`).
     fn auth<H: Host>(
         &mut self,
-        cx: &mut StepCx<'_, H>,
+        cx: &mut LoginCx<'_, '_, H>,
         pc: &mut ImapConn,
         carrier: &mut Carrier<'_>,
         code: ImapReply,
@@ -936,14 +923,30 @@ impl Request {
                 if !pc.login_disabled && pc.preferred.has(AuthTypes::CLEARTEXT) {
                     self.login(cx, pc, carrier)
                 } else {
-                    Err(trace::fail(
-                        cx,
+                    Err(cx.fail(
                         ErrorKind::LoginDenied,
                         format_args!("Authentication cancelled"),
                     ))
                 }
             }
         }
+    }
+
+    /// The answer to `LOGIN` (`imap_state_login_resp`).
+    fn login_resp<H: Host>(
+        &mut self,
+        cx: &mut LoginCx<'_, '_, H>,
+        pc: &mut ImapConn,
+        code: ImapReply,
+    ) -> Step {
+        if code != ImapReply::Ok {
+            return Err(cx.fail(
+                ErrorKind::LoginDenied,
+                format_args!("Access denied. {}", code_number(code)),
+            ));
+        }
+        set_state(cx, pc, State::Stop);
+        Ok(())
     }
 
     /// Read the URL's path and the application's command (`imap_do`'s
@@ -1322,14 +1325,14 @@ impl Request {
 /// `CAPABILITY`, what the server offered forgotten
 /// (`imap_perform_capability`).
 fn capability<H: Host>(
-    cx: &mut StepCx<'_, H>,
+    cx: &mut LoginCx<'_, '_, H>,
     pc: &mut ImapConn,
     carrier: &mut Carrier<'_>,
 ) -> Step {
     pc.sasl.forget_offers();
     pc.tls_offered = false;
     let tag = pc.next_tag();
-    drive::send(cx, &mut pc.pp, carrier, Some(tag.bytes()), &[b"CAPABILITY"])?;
+    cx.send(&mut pc.pp, carrier, Some(tag.bytes()), &[b"CAPABILITY"])?;
     set_state(cx, pc, State::Capability);
     Ok(())
 }
@@ -1606,17 +1609,14 @@ fn imap_of(lease: &mut ConnLease) -> (&mut ImapConn, Carrier<'_>) {
 }
 
 /// Move the state on, said as C's debug build says it (`imap_state`).
-fn set_state<H: Host>(cx: &mut StepCx<'_, H>, pc: &mut ImapConn, state: State) {
+fn set_state(cx: &mut impl Talk, pc: &mut ImapConn, state: State) {
     if pc.state != state {
-        trace::debug_info(
-            cx,
-            format_args!(
-                "IMAP {:p} state change from {} to {}",
-                pc as *const ImapConn,
-                pc.state.name(),
-                state.name()
-            ),
-        );
+        cx.debug_info(format_args!(
+            "IMAP {:p} state change from {} to {}",
+            pc as *const ImapConn,
+            pc.state.name(),
+            state.name()
+        ));
     }
     pc.state = state;
 }

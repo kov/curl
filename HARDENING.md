@@ -102,7 +102,8 @@ So:
 - set-up reads what it is set up with from the connection's route (`RouteCold`, `SshSetup`,
   `FtpSetup`, `LoginSetup`), taken once as the leg starts, never from the transfer's options:
   where C reads such a setting later in the set-up, the route still wins, and the difference
-  is recorded in `DIVERGENCE.md`;
+  is recorded in `DIVERGENCE.md`. A line protocol's login steps take a `LoginCx`, which lends
+  no options;
 - every comparison destructures its type by name, so a new field does not compile until it is
   compared or named with the reason it is not (`Route::reaches`, `RouteCold::suits`,
   `SshSetup::serves`);

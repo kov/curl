@@ -5,6 +5,7 @@
 
 use curl_alloc::{TryArc, TryVec as _};
 
+use super::login::{LoginCx, Talk};
 use super::mail::{self, login_of, sasl_failed, sasl_step};
 use super::pingpong::drive::{self, Read};
 use super::pingpong::pop3::{Pop3, Pop3Reply};
@@ -438,7 +439,7 @@ impl Request {
     /// The connection's POP3 state, set up the first time
     /// (`pop3_connect`): the login options its route holds read, the
     /// greeting awaited.
-    fn conn_state<H: Host>(&mut self, cx: &mut StepCx<'_, H>, lease: &mut ConnLease) -> Step {
+    fn conn_state<H: Host>(&mut self, cx: &mut LoginCx<'_, '_, H>, lease: &mut ConnLease) -> Step {
         let cold = lease.conn().net_route().and_then(|r| r.cold.clone());
         let setup = RouteCold::of(&cold).login_setup();
         let mut pc = Pop3Conn {
@@ -483,33 +484,10 @@ impl Request {
         pc: &mut Pop3Conn,
         carrier: &mut Carrier<'_>,
     ) -> Step {
-        if matches!(pc.state, State::UpgradeTls(_)) {
-            // All bytes are TLS's until its handshake is done
-            // (`pop3_perform_upgrade_tls`).
-            let Some(identity) = pc.upgrade.clone() else {
-                return Err(ErrorKind::NotBuiltIn);
-            };
-            let shaken = crate::multi::state::tls::upgrade(
-                carrier,
-                &identity,
-                self.base.peer(),
-                &self.in_place,
-                cx,
-            );
-            let (code, done) = match &shaken {
-                Ok(crate::tls::Handshake::Done) => (0, 1),
-                Ok(crate::tls::Handshake::Waiting) => (0, 0),
-                Err(kind) => (kind.number(), 0),
-            };
-            trace::debug_info(
-                cx,
-                format_args!("pop3_perform_upgrade_tls, connect -> {code}, {done}"),
-            );
-            match shaken? {
-                crate::tls::Handshake::Waiting => return Ok(()),
-                // `CAPA` again, under TLS.
-                crate::tls::Handshake::Done => capa(cx, pc, carrier)?,
-            }
+        if matches!(pc.state, State::UpgradeTls(_))
+            && !self.upgrade_tls(&mut cx.lent(), pc, carrier)?
+        {
+            return Ok(());
         }
         if pc.pp.needs_flush() {
             return drive::flush(cx, &mut pc.pp, carrier);
@@ -534,42 +512,17 @@ impl Request {
                 return Ok(());
             };
             match pc.state {
-                State::ServerGreet => self.greeting(cx, pc, carrier, code)?,
-                State::Capa => self.capa(cx, pc, carrier, code)?,
+                State::ServerGreet => self.greeting(&mut cx.lent(), pc, carrier, code)?,
+                State::Capa => self.capa(&mut cx.lent(), pc, carrier, code)?,
                 State::StartTls => {
-                    self.starttls(cx, pc, carrier, code)?;
+                    self.starttls(&mut cx.lent(), pc, carrier, code)?;
                     if matches!(pc.state, State::UpgradeTls(_)) {
                         return self.machine(cx, pc, carrier);
                     }
                 }
-                State::Auth => self.auth(cx, pc, carrier, code)?,
-                State::Apop => {
-                    if code != Pop3Reply::Ok {
-                        return Err(trace::fail(
-                            cx,
-                            ErrorKind::LoginDenied,
-                            format_args!("Authentication failed: {}", char_of(code)),
-                        ));
-                    }
-                    set_state(cx, pc, State::Stop);
-                }
-                State::User => {
-                    if code != Pop3Reply::Ok {
-                        return Err(access_denied(cx, code));
-                    }
-                    let password = login_of(&pc.cold).map_or(&[][..], |c| c.secret().password());
-                    let mut password_copy = Vec::new();
-                    password_copy
-                        .try_extend_from_slice(password)
-                        .map_err(|_| ErrorKind::OutOfMemory)?;
-                    drive::send(cx, &mut pc.pp, carrier, None, &[b"PASS ", &password_copy])?;
-                    set_state(cx, pc, State::Pass);
-                }
-                State::Pass => {
-                    if code != Pop3Reply::Ok {
-                        return Err(access_denied(cx, code));
-                    }
-                    set_state(cx, pc, State::Stop);
+                State::Auth => self.auth(&mut cx.lent(), pc, carrier, code)?,
+                State::Apop | State::User | State::Pass => {
+                    self.login_resp(&mut cx.lent(), pc, carrier, code)?;
                 }
                 State::Command => self.command_resp(cx, pc, code)?,
                 State::Stop | State::UpgradeTls(_) => set_state(cx, pc, State::Stop),
@@ -580,18 +533,45 @@ impl Request {
         }
     }
 
+    /// Move STLS's handshake on, all bytes TLS's until it is done
+    /// (`pop3_perform_upgrade_tls`); once made, `CAPA` again, under TLS:
+    /// whether it was made.
+    fn upgrade_tls<H: Host>(
+        &mut self,
+        cx: &mut LoginCx<'_, '_, H>,
+        pc: &mut Pop3Conn,
+        carrier: &mut Carrier<'_>,
+    ) -> Result<bool, ErrorKind> {
+        let Some(identity) = pc.upgrade.clone() else {
+            return Err(ErrorKind::NotBuiltIn);
+        };
+        let shaken = cx.upgrade(carrier, &identity, self.base.peer(), &self.in_place);
+        let (code, done) = match &shaken {
+            Ok(crate::tls::Handshake::Done) => (0, 1),
+            Ok(crate::tls::Handshake::Waiting) => (0, 0),
+            Err(kind) => (kind.number(), 0),
+        };
+        cx.debug_info(format_args!(
+            "pop3_perform_upgrade_tls, connect -> {code}, {done}"
+        ));
+        match shaken? {
+            crate::tls::Handshake::Waiting => Ok(false),
+            // `CAPA` again, under TLS.
+            crate::tls::Handshake::Done => capa(cx, pc, carrier).map(|()| true),
+        }
+    }
+
     /// The greeting (`pop3_state_servergreet_resp`): its APOP timestamp
     /// kept, then `CAPA`.
     fn greeting<H: Host>(
         &mut self,
-        cx: &mut StepCx<'_, H>,
+        cx: &mut LoginCx<'_, '_, H>,
         pc: &mut Pop3Conn,
         carrier: &mut Carrier<'_>,
         code: Pop3Reply,
     ) -> Step {
         if code != Pop3Reply::Ok {
-            return Err(trace::fail(
-                cx,
+            return Err(cx.fail(
                 ErrorKind::WeirdServerReply,
                 format_args!("Got unexpected pop3-server response"),
             ));
@@ -619,7 +599,7 @@ impl Request {
     /// on to `STLS` or the login.
     fn capa<H: Host>(
         &mut self,
-        cx: &mut StepCx<'_, H>,
+        cx: &mut LoginCx<'_, '_, H>,
         pc: &mut Pop3Conn,
         carrier: &mut Carrier<'_>,
         code: Pop3Reply,
@@ -663,15 +643,13 @@ impl Request {
         match tls_gate(use_ssl, carrier.over_tls(), offered) {
             TlsGate::Proceed(gate) => self.authenticate(cx, pc, carrier, gate),
             TlsGate::Upgrade => {
-                drive::send(cx, &mut pc.pp, carrier, None, &[b"STLS"])?;
+                cx.send(&mut pc.pp, carrier, None, &[b"STLS"])?;
                 set_state(cx, pc, State::StartTls);
                 Ok(())
             }
-            TlsGate::Refuse => Err(trace::fail(
-                cx,
-                ErrorKind::UseSslFailed,
-                format_args!("STLS not supported."),
-            )),
+            TlsGate::Refuse => {
+                Err(cx.fail(ErrorKind::UseSslFailed, format_args!("STLS not supported.")))
+            }
         }
     }
 
@@ -679,7 +657,7 @@ impl Request {
     /// were not sent under TLS and are refused, before what it says.
     fn starttls<H: Host>(
         &mut self,
-        cx: &mut StepCx<'_, H>,
+        cx: &mut LoginCx<'_, '_, H>,
         pc: &mut Pop3Conn,
         carrier: &mut Carrier<'_>,
         code: Pop3Reply,
@@ -687,11 +665,7 @@ impl Request {
         let ready = pc.pp.begin_upgrade()?;
         if code != Pop3Reply::Ok {
             let Some(gate) = upgrade_refused(RouteCold::of(&pc.cold).use_ssl) else {
-                return Err(trace::fail(
-                    cx,
-                    ErrorKind::UseSslFailed,
-                    format_args!("STARTTLS denied"),
-                ));
+                return Err(cx.fail(ErrorKind::UseSslFailed, format_args!("STARTTLS denied")));
             };
             return self.authenticate(cx, pc, carrier, gate);
         }
@@ -703,7 +677,7 @@ impl Request {
     /// (`pop3_perform_authentication`).
     fn authenticate<H: Host>(
         &mut self,
-        cx: &mut StepCx<'_, H>,
+        cx: &mut LoginCx<'_, '_, H>,
         pc: &mut Pop3Conn,
         carrier: &mut Carrier<'_>,
         _gate: ClearOrTls,
@@ -736,7 +710,7 @@ impl Request {
     /// leaves (`pop3_perform_authentication`, `pop3_state_auth_resp`).
     fn fallback<H: Host>(
         &mut self,
-        cx: &mut StepCx<'_, H>,
+        cx: &mut LoginCx<'_, '_, H>,
         pc: &mut Pop3Conn,
         carrier: &mut Carrier<'_>,
         cancelled: bool,
@@ -752,13 +726,12 @@ impl Request {
             let mut user = Vec::new();
             user.try_extend_from_slice(credentials.user())
                 .map_err(|_| ErrorKind::OutOfMemory)?;
-            drive::send(cx, &mut pc.pp, carrier, None, &[b"USER ", &user])?;
+            cx.send(&mut pc.pp, carrier, None, &[b"USER ", &user])?;
             set_state(cx, pc, State::User);
             return Ok(());
         }
         if cancelled {
-            return Err(trace::fail(
-                cx,
+            return Err(cx.fail(
                 ErrorKind::LoginDenied,
                 format_args!("Authentication cancelled"),
             ));
@@ -773,7 +746,7 @@ impl Request {
     /// (`pop3_perform_apop`).
     fn apop<H: Host>(
         &mut self,
-        cx: &mut StepCx<'_, H>,
+        cx: &mut LoginCx<'_, '_, H>,
         pc: &mut Pop3Conn,
         carrier: &mut Carrier<'_>,
     ) -> Step {
@@ -795,13 +768,7 @@ impl Request {
         let mut user = Vec::new();
         user.try_extend_from_slice(credentials.user())
             .map_err(|_| ErrorKind::OutOfMemory)?;
-        drive::send(
-            cx,
-            &mut pc.pp,
-            carrier,
-            None,
-            &[b"APOP ", &user, b" ", &secret],
-        )?;
+        cx.send(&mut pc.pp, carrier, None, &[b"APOP ", &user, b" ", &secret])?;
         set_state(cx, pc, State::Apop);
         Ok(())
     }
@@ -810,7 +777,7 @@ impl Request {
     /// `pop3_cancel_auth`).
     fn sasl_send<H: Host>(
         &mut self,
-        cx: &mut StepCx<'_, H>,
+        cx: &mut LoginCx<'_, '_, H>,
         pc: &mut Pop3Conn,
         carrier: &mut Carrier<'_>,
         send: sasl::Send,
@@ -819,22 +786,21 @@ impl Request {
             sasl::Send::Auth {
                 mech,
                 initial: None,
-            } => drive::send(cx, &mut pc.pp, carrier, None, &[b"AUTH ", mech.as_bytes()]),
+            } => cx.send(&mut pc.pp, carrier, None, &[b"AUTH ", mech.as_bytes()]),
             sasl::Send::Auth {
                 mech,
                 initial: Some(ir),
             } => {
                 let ir: &[u8] = if ir.is_empty() { b"=" } else { &ir };
-                drive::send(
-                    cx,
+                cx.send(
                     &mut pc.pp,
                     carrier,
                     None,
                     &[b"AUTH ", mech.as_bytes(), b" ", ir],
                 )
             }
-            sasl::Send::Continue(resp) => drive::send(cx, &mut pc.pp, carrier, None, &[&resp]),
-            sasl::Send::Cancel => drive::send(cx, &mut pc.pp, carrier, None, &[b"*"]),
+            sasl::Send::Continue(resp) => cx.send(&mut pc.pp, carrier, None, &[&resp]),
+            sasl::Send::Cancel => cx.send(&mut pc.pp, carrier, None, &[b"*"]),
         };
         // The exchange moves on once its command is sent.
         sasl_step(cx, self.base.peer(), &pc.cold, &mut pc.sasl, |sasl, sx| {
@@ -846,7 +812,7 @@ impl Request {
     /// An answer in the SASL exchange (`pop3_state_auth_resp`).
     fn auth<H: Host>(
         &mut self,
-        cx: &mut StepCx<'_, H>,
+        cx: &mut LoginCx<'_, '_, H>,
         pc: &mut Pop3Conn,
         carrier: &mut Carrier<'_>,
         code: Pop3Reply,
@@ -873,6 +839,48 @@ impl Request {
             // No mechanism left after a cancel.
             Progress::Idle => self.fallback(cx, pc, carrier, true),
         }
+    }
+
+    /// The answer to `APOP`, `USER` or `PASS` (`pop3_state_apop_resp`,
+    /// `pop3_state_user_resp`, `pop3_state_pass_resp`).
+    fn login_resp<H: Host>(
+        &mut self,
+        cx: &mut LoginCx<'_, '_, H>,
+        pc: &mut Pop3Conn,
+        carrier: &mut Carrier<'_>,
+        code: Pop3Reply,
+    ) -> Step {
+        match pc.state {
+            State::Apop => {
+                if code != Pop3Reply::Ok {
+                    return Err(cx.fail(
+                        ErrorKind::LoginDenied,
+                        format_args!("Authentication failed: {}", char_of(code)),
+                    ));
+                }
+                set_state(cx, pc, State::Stop);
+            }
+            State::User => {
+                if code != Pop3Reply::Ok {
+                    return Err(access_denied(cx, code));
+                }
+                let password = login_of(&pc.cold).map_or(&[][..], |c| c.secret().password());
+                let mut password_copy = Vec::new();
+                password_copy
+                    .try_extend_from_slice(password)
+                    .map_err(|_| ErrorKind::OutOfMemory)?;
+                cx.send(&mut pc.pp, carrier, None, &[b"PASS ", &password_copy])?;
+                set_state(cx, pc, State::Pass);
+            }
+            State::Pass => {
+                if code != Pop3Reply::Ok {
+                    return Err(access_denied(cx, code));
+                }
+                set_state(cx, pc, State::Stop);
+            }
+            state => unreachable!("{state:?} is not a clear login's"),
+        }
+        Ok(())
     }
 
     /// Read the URL's message id and the application's command, a
@@ -972,10 +980,14 @@ impl Request {
 }
 
 /// Say `CAPA`, the server's capabilities forgotten (`pop3_perform_capa`).
-fn capa<H: Host>(cx: &mut StepCx<'_, H>, pc: &mut Pop3Conn, carrier: &mut Carrier<'_>) -> Step {
+fn capa<H: Host>(
+    cx: &mut LoginCx<'_, '_, H>,
+    pc: &mut Pop3Conn,
+    carrier: &mut Carrier<'_>,
+) -> Step {
     pc.sasl.forget_offers();
     pc.tls_offered = false;
-    drive::send(cx, &mut pc.pp, carrier, None, &[b"CAPA"])?;
+    cx.send(&mut pc.pp, carrier, None, &[b"CAPA"])?;
     set_state(cx, pc, State::Capa);
     Ok(())
 }
@@ -989,17 +1001,14 @@ fn pop3_of(lease: &mut ConnLease) -> (&mut Pop3Conn, Carrier<'_>) {
 }
 
 /// Move the state on, said as C's debug build says it (`pop3_state`).
-fn set_state<H: Host>(cx: &mut StepCx<'_, H>, pc: &mut Pop3Conn, state: State) {
+fn set_state(cx: &mut impl Talk, pc: &mut Pop3Conn, state: State) {
     if pc.state != state {
-        trace::debug_info(
-            cx,
-            format_args!(
-                "POP3 {:p} state change from {} to {}",
-                pc as *const Pop3Conn,
-                pc.state.name(),
-                state.name()
-            ),
-        );
+        cx.debug_info(format_args!(
+            "POP3 {:p} state change from {} to {}",
+            pc as *const Pop3Conn,
+            pc.state.name(),
+            state.name()
+        ));
     }
     pc.state = state;
 }
@@ -1013,9 +1022,8 @@ fn char_of(code: Pop3Reply) -> char {
     }
 }
 
-fn access_denied<H: Host>(cx: &mut StepCx<'_, H>, code: Pop3Reply) -> ErrorKind {
-    trace::fail(
-        cx,
+fn access_denied<H: Host>(cx: &mut LoginCx<'_, '_, H>, code: Pop3Reply) -> ErrorKind {
+    cx.fail(
         ErrorKind::LoginDenied,
         format_args!("Access denied. {}", char_of(code)),
     )

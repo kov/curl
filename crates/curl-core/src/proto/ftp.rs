@@ -20,6 +20,7 @@ use curl_alloc::{TryArc, TryVec as _};
 
 use self::data::{DataConn, DataTls, Reached};
 use self::path::{Path, PathError, TypeCode};
+use super::login::{LoginCx, Talk};
 use super::pingpong::drive::{self, Read};
 use super::pingpong::ftp::Ftp as Ends;
 use super::pingpong::{ClearOrTls, Pingpong, TlsGate, UpgradeReady, tls_gate, upgrade_refused};
@@ -659,10 +660,10 @@ fn ftp_of(lease: &mut ConnLease) -> (&mut FtpConn, Carrier<'_>) {
 }
 
 /// Move the state on, said as C's `ftp_state` says it.
-fn set_state<H: Host>(cx: &mut StepCx<'_, H>, pc: &mut FtpConn, state: State) {
+fn set_state(cx: &mut impl Talk, pc: &mut FtpConn, state: State) {
     if pc.state != state {
         let (from, to) = (pc.state.name(), state.name());
-        trace::of(cx, Component::Ftp, format_args!("[{from}] -> [{to}]"));
+        cx.of(Component::Ftp, format_args!("[{from}] -> [{to}]"));
     }
     pc.state = state;
 }
@@ -683,19 +684,14 @@ fn has_ctrl(value: &[u8]) -> bool {
 }
 
 /// Send `parts` as one command.
-fn send<H: Host>(
-    cx: &mut StepCx<'_, H>,
-    pc: &mut FtpConn,
-    carrier: &mut Carrier<'_>,
-    parts: &[&[u8]],
-) -> Step {
-    drive::send(cx, &mut pc.pp, carrier, None, parts)
+fn send(cx: &mut impl Talk, pc: &mut FtpConn, carrier: &mut Carrier<'_>, parts: &[&[u8]]) -> Step {
+    cx.send(&mut pc.pp, carrier, None, parts)
 }
 
 impl Request {
     /// The connection's FTP state, set up the first time (`ftp_connect`,
     /// `ftp_setup_connection`'s connection half), the greeting awaited.
-    fn conn_state<H: Host>(&mut self, cx: &mut StepCx<'_, H>, lease: &mut ConnLease) -> Step {
+    fn conn_state<H: Host>(&mut self, cx: &mut LoginCx<'_, '_, H>, lease: &mut ConnLease) -> Step {
         let cold = lease.conn().net_route().and_then(|r| r.cold.clone());
         let setup = setup_of(&cold);
         let pc = FtpConn {
@@ -729,7 +725,7 @@ impl Request {
         lease: &mut ConnLease,
     ) -> Result<(), ErrorKind> {
         self.in_setup = true;
-        self.conn_state(cx, lease)
+        self.conn_state(&mut cx.lent(), lease)
     }
 
     /// Move the login on as FTP's filter connects (`cf_ftp_connect`):
@@ -818,14 +814,14 @@ impl Request {
         let ran = if self.clearing.is_some() {
             // As C blocks for it, the shutdown's own time limits it, not
             // the server's to answer.
-            self.clear_tls(cx, pc, &mut carrier)
+            self.clear_tls(&mut cx.lent(), pc, &mut carrier)
         } else if self.in_setup
             && let Some(ready) = self.upgrading
         {
             // The TLS `AUTH` put on is the chain's below FTP's filter: its
             // handshake moves on alone, the connect's time limiting it,
             // and FTP's machine runs once it is made (`cf_ftp_connect`).
-            self.upgrade_tls(cx, pc, &mut carrier, ready)
+            self.upgrade_tls(&mut cx.lent(), pc, &mut carrier, ready)
         } else {
             match drive::timed(cx, &pc.pp, limit) {
                 Ok(()) => self.machine(cx, pc, &mut carrier),
@@ -888,7 +884,7 @@ impl Request {
         carrier: &mut Carrier<'_>,
     ) -> Step {
         if let Some(ready) = self.upgrading {
-            return self.upgrade_tls(cx, pc, carrier, ready);
+            return self.upgrade_tls(&mut cx.lent(), pc, carrier, ready);
         }
         if pc.pp.needs_flush() {
             return drive::flush(cx, &mut pc.pp, carrier);
@@ -897,84 +893,17 @@ impl Request {
             return Ok(());
         };
         match pc.state {
-            State::Wait220 => self.wait_resp(cx, pc, carrier, code),
-            State::Auth => self.auth_resp(cx, pc, carrier, code),
-            State::User | State::Pass => self.user_resp(cx, pc, carrier, code),
-            State::Acct => {
-                if code != 230 {
-                    return Err(trace::fail(
-                        cx,
-                        ErrorKind::FtpWeirdPassReply,
-                        format_args!("ACCT rejected by server: {code:03}"),
-                    ));
-                }
-                self.logged_in(cx, pc, carrier)
-            }
-            State::Pbsz => {
-                let level: &[u8] = if self.use_ssl(pc) == UseSsl::Control {
-                    b"C"
-                } else {
-                    b"P"
-                };
-                send(cx, pc, carrier, &[b"PROT ", level])?;
-                set_state(cx, pc, State::Prot);
-                Ok(())
-            }
-            State::Prot => {
-                if code / 100 == 2 {
-                    // The data is protected too, unless only the commands
-                    // are to be.
-                    pc.data_tls = self.use_ssl(pc) != UseSsl::Control;
-                } else if self.use_ssl(pc) > UseSsl::Control {
-                    return Err(ErrorKind::UseSslFailed);
-                }
-                if setup_of(&pc.cold).ccc != Ccc::None {
-                    send(cx, pc, carrier, &[b"CCC"])?;
-                    set_state(cx, pc, State::Ccc);
-                    Ok(())
-                } else {
-                    pwd(cx, pc, carrier)
-                }
-            }
-            State::Ccc => {
-                if code < 500 {
-                    // The TLS goes, in the time a shutdown has: tested
-                    // with servers that say their close_notify and wait
-                    // for none, so the passive way sends none.
-                    trace::of(
-                        cx,
-                        Component::Ssl,
-                        format_args!("shutdown and remove SSL, start"),
-                    );
-                    let time = crate::conn::shutdown::ConnSettings::DEFAULT.shutdown_time();
-                    self.clearing = Some(cx.now().after(time));
-                    return self.clear_tls(cx, pc, carrier);
-                }
-                pwd(cx, pc, carrier)
-            }
-            State::Pwd => self.pwd_resp(cx, pc, carrier, code),
-            State::Syst => {
-                if code == 215 {
-                    let os = copied(reply::system(pc.pp.held()))?;
-                    if os.eq_ignore_ascii_case(b"OS/400") {
-                        // OS/400's name format 1, the path read again.
-                        send(cx, pc, carrier, &[b"SITE NAMEFMT 1"])?;
-                        pc.server_os = Some(os);
-                        set_state(cx, pc, State::Namefmt);
-                        return Ok(());
-                    }
-                    pc.server_os = Some(os);
-                }
-                connected(cx, pc);
-                Ok(())
-            }
-            State::Namefmt => {
-                if code == 250 {
-                    return pwd(cx, pc, carrier);
-                }
-                connected(cx, pc);
-                Ok(())
-            }
+            State::Wait220
+            | State::Auth
+            | State::User
+            | State::Pass
+            | State::Acct
+            | State::Pbsz
+            | State::Prot
+            | State::Ccc
+            | State::Pwd
+            | State::Syst
+            | State::Namefmt => self.login_reply(&mut cx.lent(), pc, carrier, code),
             State::Quote | State::RetrPrequote | State::StorPrequote | State::ListPrequote => {
                 if code >= 400 && !self.quote_may_fail {
                     return Err(trace::fail(
@@ -1046,6 +975,96 @@ impl Request {
         }
     }
 
+    /// A whole answer in the login, by the state it came in: the login's
+    /// states alone, lent no options of the transfer's.
+    fn login_reply<H: Host>(
+        &mut self,
+        cx: &mut LoginCx<'_, '_, H>,
+        pc: &mut FtpConn,
+        carrier: &mut Carrier<'_>,
+        code: u32,
+    ) -> Step {
+        match pc.state {
+            State::Wait220 => self.wait_resp(cx, pc, carrier, code),
+            State::Auth => self.auth_resp(cx, pc, carrier, code),
+            State::User | State::Pass => self.user_resp(cx, pc, carrier, code),
+            State::Acct => {
+                if code != 230 {
+                    return Err(cx.fail(
+                        ErrorKind::FtpWeirdPassReply,
+                        format_args!("ACCT rejected by server: {code:03}"),
+                    ));
+                }
+                self.logged_in(cx, pc, carrier)
+            }
+            State::Pbsz => {
+                let level: &[u8] = if self.use_ssl(pc) == UseSsl::Control {
+                    b"C"
+                } else {
+                    b"P"
+                };
+                send(cx, pc, carrier, &[b"PROT ", level])?;
+                set_state(cx, pc, State::Prot);
+                Ok(())
+            }
+            State::Prot => {
+                if code / 100 == 2 {
+                    // The data is protected too, unless only the commands
+                    // are to be.
+                    pc.data_tls = self.use_ssl(pc) != UseSsl::Control;
+                } else if self.use_ssl(pc) > UseSsl::Control {
+                    return Err(ErrorKind::UseSslFailed);
+                }
+                if setup_of(&pc.cold).ccc != Ccc::None {
+                    send(cx, pc, carrier, &[b"CCC"])?;
+                    set_state(cx, pc, State::Ccc);
+                    Ok(())
+                } else {
+                    pwd(cx, pc, carrier)
+                }
+            }
+            State::Ccc => {
+                if code < 500 {
+                    // The TLS goes, in the time a shutdown has: tested
+                    // with servers that say their close_notify and wait
+                    // for none, so the passive way sends none.
+                    cx.of(
+                        Component::Ssl,
+                        format_args!("shutdown and remove SSL, start"),
+                    );
+                    let time = crate::conn::shutdown::ConnSettings::DEFAULT.shutdown_time();
+                    self.clearing = Some(cx.now().after(time));
+                    return self.clear_tls(cx, pc, carrier);
+                }
+                pwd(cx, pc, carrier)
+            }
+            State::Pwd => self.pwd_resp(cx, pc, carrier, code),
+            State::Syst => {
+                if code == 215 {
+                    let os = copied(reply::system(pc.pp.held()))?;
+                    if os.eq_ignore_ascii_case(b"OS/400") {
+                        // OS/400's name format 1, the path read again.
+                        send(cx, pc, carrier, &[b"SITE NAMEFMT 1"])?;
+                        pc.server_os = Some(os);
+                        set_state(cx, pc, State::Namefmt);
+                        return Ok(());
+                    }
+                    pc.server_os = Some(os);
+                }
+                connected(cx, pc);
+                Ok(())
+            }
+            State::Namefmt => {
+                if code == 250 {
+                    return pwd(cx, pc, carrier);
+                }
+                connected(cx, pc);
+                Ok(())
+            }
+            state => unreachable!("{state:?} is a request's, not the login's"),
+        }
+    }
+
     /// How far the connection asks for TLS: an implicit TLS scheme asks
     /// for it on both connections (`ftp_use_ssl`).
     fn use_ssl(&self, pc: &FtpConn) -> UseSsl {
@@ -1060,7 +1079,7 @@ impl Request {
     /// asked for and not up, else `USER`.
     fn wait_resp<H: Host>(
         &mut self,
-        cx: &mut StepCx<'_, H>,
+        cx: &mut LoginCx<'_, '_, H>,
         pc: &mut FtpConn,
         carrier: &mut Carrier<'_>,
         code: u32,
@@ -1074,8 +1093,7 @@ impl Request {
                 return self.user_resp(cx, pc, carrier, code);
             }
         } else if code != 220 {
-            return Err(trace::fail(
-                cx,
+            return Err(cx.fail(
                 ErrorKind::WeirdServerReply,
                 format_args!("Got a {code:03} ftp-server response when 220 was expected"),
             ));
@@ -1101,7 +1119,7 @@ impl Request {
     /// TLS is required.
     fn auth_resp<H: Host>(
         &mut self,
-        cx: &mut StepCx<'_, H>,
+        cx: &mut LoginCx<'_, '_, H>,
         pc: &mut FtpConn,
         carrier: &mut Carrier<'_>,
         code: u32,
@@ -1131,7 +1149,7 @@ impl Request {
     /// taken with nothing after it; once made, the login.
     fn upgrade_tls<H: Host>(
         &mut self,
-        cx: &mut StepCx<'_, H>,
+        cx: &mut LoginCx<'_, '_, H>,
         pc: &mut FtpConn,
         carrier: &mut Carrier<'_>,
         _ready: UpgradeReady,
@@ -1139,13 +1157,7 @@ impl Request {
         let Some(identity) = pc.upgrade.clone() else {
             return Err(ErrorKind::UseSslFailed);
         };
-        let shaken = crate::multi::state::tls::upgrade(
-            carrier,
-            &identity,
-            self.base.peer(),
-            &self.in_place,
-            cx,
-        )?;
+        let shaken = cx.upgrade(carrier, &identity, self.base.peer(), &self.in_place)?;
         if shaken == crate::tls::Handshake::Waiting {
             return Ok(());
         }
@@ -1165,7 +1177,7 @@ impl Request {
     /// in clear (`Curl_ssl_cfilter_remove`, `vtls_shutdown_blocking`).
     fn clear_tls<H: Host>(
         &mut self,
-        cx: &mut StepCx<'_, H>,
+        cx: &mut LoginCx<'_, '_, H>,
         pc: &mut FtpConn,
         carrier: &mut Carrier<'_>,
     ) -> Step {
@@ -1184,8 +1196,7 @@ impl Request {
         // Out of time, the connection fails with its TLS on, and is closed
         // without the goodbye a failed connection never says.
         let cleared = if cx.now() >= deadline {
-            Err(trace::fail(
-                cx,
+            Err(cx.fail(
                 ErrorKind::OperationTimedout,
                 format_args!("SSL shutdown timeout"),
             ))
@@ -1208,8 +1219,7 @@ impl Request {
             Err(kind) => {
                 self.clearing = None;
                 self.due = None;
-                Err(trace::fail(
-                    cx,
+                Err(cx.fail(
                     kind,
                     format_args!("Failed to clear the command channel (CCC)"),
                 ))
@@ -1220,7 +1230,7 @@ impl Request {
     /// `USER` (`ftp_state_user`).
     fn user<H: Host>(
         &mut self,
-        cx: &mut StepCx<'_, H>,
+        cx: &mut LoginCx<'_, '_, H>,
         pc: &mut FtpConn,
         carrier: &mut Carrier<'_>,
         _gate: ClearOrTls,
@@ -1236,7 +1246,7 @@ impl Request {
     /// The answer to `USER` or `PASS` (`ftp_state_user_resp`).
     fn user_resp<H: Host>(
         &mut self,
-        cx: &mut StepCx<'_, H>,
+        cx: &mut LoginCx<'_, '_, H>,
         pc: &mut FtpConn,
         carrier: &mut Carrier<'_>,
         code: u32,
@@ -1252,15 +1262,13 @@ impl Request {
             self.logged_in(cx, pc, carrier)
         } else if code == 332 {
             let Some(account) = setup_of(&pc.cold).account.as_deref() else {
-                return Err(trace::fail(
-                    cx,
+                return Err(cx.fail(
                     ErrorKind::LoginDenied,
                     format_args!("ACCT requested but none available"),
                 ));
             };
             if has_ctrl(account) {
-                return Err(trace::fail(
-                    cx,
+                return Err(cx.fail(
                     ErrorKind::BadFunctionArgument,
                     format_args!("Control byte in FTP account"),
                 ));
@@ -1274,8 +1282,7 @@ impl Request {
             match alt {
                 Some(alt) if !self.trying_alternative => {
                     if has_ctrl(alt) {
-                        return Err(trace::fail(
-                            cx,
+                        return Err(cx.fail(
                             ErrorKind::BadFunctionArgument,
                             format_args!("Control byte in FTP alternative-to-user command"),
                         ));
@@ -1286,8 +1293,7 @@ impl Request {
                     set_state(cx, pc, State::User);
                     Ok(())
                 }
-                _ => Err(trace::fail(
-                    cx,
+                _ => Err(cx.fail(
                     ErrorKind::LoginDenied,
                     format_args!("Access denied: {code:03}"),
                 )),
@@ -1298,7 +1304,7 @@ impl Request {
     /// Logged in (`ftp_state_loggedin`): over TLS, `PBSZ 0` first.
     fn logged_in<H: Host>(
         &mut self,
-        cx: &mut StepCx<'_, H>,
+        cx: &mut LoginCx<'_, '_, H>,
         pc: &mut FtpConn,
         carrier: &mut Carrier<'_>,
     ) -> Step {
@@ -1316,7 +1322,7 @@ impl Request {
     /// OS/400.
     fn pwd_resp<H: Host>(
         &mut self,
-        cx: &mut StepCx<'_, H>,
+        cx: &mut LoginCx<'_, '_, H>,
         pc: &mut FtpConn,
         carrier: &mut Carrier<'_>,
         code: u32,
@@ -1330,7 +1336,7 @@ impl Request {
                     if odd {
                         send(cx, pc, carrier, &[b"SYST"])?;
                     }
-                    trace::info_with(cx, &[b"Entry path is '", &dir, b"'"]);
+                    cx.info_with(&[b"Entry path is '", &dir, b"'"]);
                     let recent = copied(&dir)?;
                     cx.report_mut()
                         .set_ftp_entry_path(recent)
@@ -1341,7 +1347,7 @@ impl Request {
                         return Ok(());
                     }
                 }
-                Ok(None) => trace::info(cx, format_args!("Failed to figure out path")),
+                Ok(None) => cx.info(format_args!("Failed to figure out path")),
             }
         }
         connected(cx, pc);
@@ -1352,13 +1358,9 @@ impl Request {
 /// `PWD` (`ftp_state_pwd`). The debug test build's first transfer sends
 /// nothing and stops here on request (`CURL_FTP_PWD_STOP`), its
 /// connection quiet.
-fn pwd<H: Host>(cx: &mut StepCx<'_, H>, pc: &mut FtpConn, carrier: &mut Carrier<'_>) -> Step {
+fn pwd<H: Host>(cx: &mut LoginCx<'_, '_, H>, pc: &mut FtpConn, carrier: &mut Carrier<'_>) -> Step {
     if cfg!(feature = "debug-hooks")
-        && cx
-            .easy()
-            .report()
-            .transfer_number()
-            .is_some_and(|n| n.get() == 0)
+        && cx.report().transfer_number().is_some_and(|n| n.get() == 0)
         && curl_os::env::is_set(b"CURL_FTP_PWD_STOP")
     {
         return Ok(());
@@ -1369,10 +1371,9 @@ fn pwd<H: Host>(cx: &mut StepCx<'_, H>, pc: &mut FtpConn, carrier: &mut Carrier<
 }
 
 /// The connect phase is over.
-fn connected<H: Host>(cx: &mut StepCx<'_, H>, pc: &mut FtpConn) {
+fn connected<H: Host>(cx: &mut LoginCx<'_, '_, H>, pc: &mut FtpConn) {
     set_state(cx, pc, State::Stop);
-    trace::of(
-        cx,
+    cx.of(
         Component::Ftp,
         format_args!("[STOP] protocol connect phase DONE"),
     );

@@ -4,13 +4,13 @@
 use curl_alloc::TryArc;
 
 use super::Connect;
+use super::login::{LoginCx, Talk};
 use crate::auth::creds::Credentials;
 use crate::auth::sasl::{self, Sasl, SaslError};
 use crate::conn::{ConnLease, Peer, RouteCold};
 use crate::error::ErrorKind;
 use crate::multi::Host;
 use crate::multi::state::StepCx;
-use crate::trace;
 
 /// The credentials the connection logs in with.
 pub(super) fn login_of(cold: &Option<TryArc<RouteCold>>) -> Option<&Credentials> {
@@ -19,7 +19,7 @@ pub(super) fn login_of(cold: &Option<TryArc<RouteCold>>) -> Option<&Credentials>
 
 /// The SASL context of a step over `cold`'s credentials, for `peer`.
 pub(super) fn sasl_step<H: Host, R>(
-    cx: &mut StepCx<'_, H>,
+    cx: &mut LoginCx<'_, '_, H>,
     peer: &Peer,
     cold: &Option<TryArc<RouteCold>>,
     state: &mut Sasl,
@@ -28,11 +28,11 @@ pub(super) fn sasl_step<H: Host, R>(
     let route = RouteCold::of(cold);
     let sasl_ir = route.login_setup().sasl_ir;
     let delegation = route.delegation;
-    let libraries = cx.easy().shared_libraries();
+    let libraries = cx.libraries();
     let mut random = |out: &mut [u8]| libraries.random(out).map_err(|_| ());
     let mut say = |to: sasl::Say, args: core::fmt::Arguments<'_>| match to {
-        sasl::Say::Debug => trace::debug_info(cx, args),
-        sasl::Say::Info => trace::info(cx, args),
+        sasl::Say::Debug => cx.debug_info(args),
+        sasl::Say::Info => cx.info(args),
     };
     let mut sx = sasl::Ctx {
         creds: login_of(cold).map(Credentials::secret),
@@ -48,15 +48,12 @@ pub(super) fn sasl_step<H: Host, R>(
 }
 
 /// What SASL's failure `e` fails the transfer with.
-pub(super) fn sasl_failed<H: Host>(cx: &mut StepCx<'_, H>, e: SaslError) -> ErrorKind {
+pub(super) fn sasl_failed<H: Host>(cx: &mut LoginCx<'_, '_, H>, e: SaslError) -> ErrorKind {
     match e {
         SaslError::Denied => ErrorKind::LoginDenied,
         SaslError::OutOfMemory => ErrorKind::OutOfMemory,
-        SaslError::Random => {
-            trace::fail(cx, ErrorKind::FailedInit, format_args!("no random bytes"))
-        }
-        SaslError::NoAuthInfo => trace::fail(
-            cx,
+        SaslError::Random => cx.fail(ErrorKind::FailedInit, format_args!("no random bytes")),
+        SaslError::NoAuthInfo => cx.fail(
             ErrorKind::AuthError,
             format_args!("SSPI: could not get auth info"),
         ),
@@ -71,11 +68,11 @@ pub(super) fn connect<'c, H: Host, R>(
     request: &mut R,
     cx: &mut StepCx<'c, H>,
     lease: &mut ConnLease,
-    conn_state: fn(&mut R, &mut StepCx<'c, H>, &mut ConnLease) -> Result<(), ErrorKind>,
+    conn_state: fn(&mut R, &mut LoginCx<'_, 'c, H>, &mut ConnLease) -> Result<(), ErrorKind>,
     run: fn(&mut R, &mut StepCx<'c, H>, &mut ConnLease) -> Result<bool, ErrorKind>,
 ) -> Result<Connect, ErrorKind> {
     if !lease.conn().keeps_line() {
-        conn_state(request, cx, lease)?;
+        conn_state(request, &mut cx.lent(), lease)?;
     }
     Ok(if run(request, cx, lease)? {
         Connect::Done

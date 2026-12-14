@@ -4626,6 +4626,16 @@ protocol's phases (the drive, below).
   as the connection is, or refuse is `pingpong::tls_gate`'s, and what a refused upgrade
   leaves is `upgrade_refused`'s, for IMAP, POP3, SMTP and FTP alike: each protocol's login
   takes the `ClearOrTls` only these make.
+- **The login sees the route, not the options.** Every step of FTP's, IMAP's, POP3's, SMTP's
+  and LDAP's set-up and login takes a `LoginCx` (`proto/login.rs`), the step lent without
+  its options: the clock, the trace, the report, the libraries, the commands sent, the TLS put
+  on, and the transfer's `CONNECT_ONLY` by name. What the connection logs in with is read from
+  its route (`RouteCold`: `use_ssl`, `delegation`, `FtpSetup`, `LoginSetup`), so a setting
+  the route does not hold cannot be read there. Each protocol's state machine reads the reply
+  with the step and hands a login state's reply to the login's own function; the helpers
+  both share (`set_state`, FTP's `send`) take a `Talk`, which either lends. What the login
+  still reads of the transfer is the server's time to answer, read live by `run` as C reads
+  it, and what the TLS layer below reads as it puts TLS on.
 
 ### 5.8 SCP and SFTP
 

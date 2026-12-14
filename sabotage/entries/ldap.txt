@@ -125,8 +125,7 @@ file: crates/curl-core/src/proto/ldap.rs
 witness: curl-core proto::ldap::tests::a_cancelled_sasl_bind_with_no_mechanism_left_fails_the_login
 features: test-util
 --- old
-            Progress::Idle => Err(trace::fail(
-                cx,
+            Progress::Idle => Err(cx.fail(
                 ErrorKind::LoginDenied,
                 format_args!("Authentication cancelled"),
             )),
@@ -165,9 +164,9 @@ witness: curl-ldap openldap::tests::notices_sent_unasked_are_let_go
 file: crates/curl-core/src/proto/ldap.rs
 witness: curl-core proto::ldap::tests::a_connection_only_made_over_tls_is_refused
 --- old
-        if done && cx.easy().options().connect_only != ConnectOnly::No {
+        if done && cx.connect_only() != ConnectOnly::No {
 --- new
-        if false && done && cx.easy().options().connect_only != ConnectOnly::No {
+        if false && done && cx.connect_only() != ConnectOnly::No {
 
 === a session under the connection's layers reads and writes the socket itself
 file: crates/curl-core/src/proto/ldap.rs

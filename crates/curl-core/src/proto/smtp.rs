@@ -9,6 +9,7 @@
 
 use curl_alloc::{TryArc, TryVec as _};
 
+use super::login::{LoginCx, Talk};
 use super::mail::{self, sasl_failed, sasl_step};
 use super::pingpong::drive::{self, Read};
 use super::pingpong::smtp::{Smtp, SmtpReply};
@@ -515,7 +516,7 @@ impl Request {
     /// The connection's SMTP state, set up the first time
     /// (`smtp_connect`): the login options its route holds read, then
     /// the domain from the URL's path, the greeting awaited.
-    fn conn_state<H: Host>(&mut self, cx: &mut StepCx<'_, H>, lease: &mut ConnLease) -> Step {
+    fn conn_state<H: Host>(&mut self, cx: &mut LoginCx<'_, '_, H>, lease: &mut ConnLease) -> Step {
         let cold = lease.conn().net_route().and_then(|r| r.cold.clone());
         let setup = RouteCold::of(&cold).login_setup();
         let mut sasl = Sasl::new(&SASL, setup.mechs);
@@ -595,33 +596,10 @@ impl Request {
         pc: &mut SmtpConn,
         carrier: &mut Carrier<'_>,
     ) -> Step {
-        if matches!(pc.state, State::UpgradeTls(_)) {
-            // All bytes are TLS's until its handshake is done
-            // (`smtp_perform_upgrade_tls`).
-            let Some(identity) = pc.upgrade.clone() else {
-                return Err(ErrorKind::NotBuiltIn);
-            };
-            let shaken = crate::multi::state::tls::upgrade(
-                carrier,
-                &identity,
-                self.base.peer(),
-                &self.in_place,
-                cx,
-            );
-            let (code, done) = match &shaken {
-                Ok(crate::tls::Handshake::Done) => (0, 1),
-                Ok(crate::tls::Handshake::Waiting) => (0, 0),
-                Err(kind) => (kind.number(), 0),
-            };
-            trace::debug_info(
-                cx,
-                format_args!("smtp_perform_upgrade_tls, connect -> {code}, {done}"),
-            );
-            match shaken? {
-                crate::tls::Handshake::Waiting => return Ok(()),
-                // `EHLO` again, under TLS.
-                crate::tls::Handshake::Done => ehlo(cx, pc, carrier)?,
-            }
+        if matches!(pc.state, State::UpgradeTls(_))
+            && !self.upgrade_tls(&mut cx.lent(), pc, carrier)?
+        {
+            return Ok(());
         }
         if pc.pp.needs_flush() {
             return drive::flush(cx, &mut pc.pp, carrier);
@@ -658,34 +636,12 @@ impl Request {
                 return Ok(());
             }
             match pc.state {
-                State::ServerGreet => {
-                    if code / 100 != 2 {
-                        return Err(trace::fail(
-                            cx,
-                            ErrorKind::WeirdServerReply,
-                            format_args!("Got unexpected smtp-server response: {code}"),
-                        ));
-                    }
-                    ehlo(cx, pc, carrier)?;
-                }
-                State::Ehlo => self.ehlo_resp(cx, pc, carrier, code)?,
-                State::Helo => {
-                    if code / 100 != 2 {
-                        return Err(trace::fail(
-                            cx,
-                            ErrorKind::RemoteAccessDenied,
-                            format_args!("Remote access denied: {code}"),
-                        ));
-                    }
-                    set_state(cx, pc, State::Stop);
-                }
-                State::StartTls => {
-                    self.starttls_resp(cx, pc, carrier, code)?;
+                State::ServerGreet | State::Ehlo | State::Helo | State::StartTls | State::Auth => {
+                    self.login_reply(&mut cx.lent(), pc, carrier, code)?;
                     if matches!(pc.state, State::UpgradeTls(_)) {
                         return self.machine(cx, pc, carrier);
                     }
                 }
-                State::Auth => self.auth_resp(cx, pc, carrier, code)?,
                 State::Command => self.command_resp(cx, pc, carrier, code)?,
                 State::Mail => {
                     if code / 100 != 2 {
@@ -715,13 +671,77 @@ impl Request {
         }
     }
 
+    /// Move STARTTLS's handshake on, all bytes TLS's until it is done
+    /// (`smtp_perform_upgrade_tls`); once made, `EHLO` again, under TLS:
+    /// whether it was made.
+    fn upgrade_tls<H: Host>(
+        &mut self,
+        cx: &mut LoginCx<'_, '_, H>,
+        pc: &mut SmtpConn,
+        carrier: &mut Carrier<'_>,
+    ) -> Result<bool, ErrorKind> {
+        let Some(identity) = pc.upgrade.clone() else {
+            return Err(ErrorKind::NotBuiltIn);
+        };
+        let shaken = cx.upgrade(carrier, &identity, self.base.peer(), &self.in_place);
+        let (code, done) = match &shaken {
+            Ok(crate::tls::Handshake::Done) => (0, 1),
+            Ok(crate::tls::Handshake::Waiting) => (0, 0),
+            Err(kind) => (kind.number(), 0),
+        };
+        cx.debug_info(format_args!(
+            "smtp_perform_upgrade_tls, connect -> {code}, {done}"
+        ));
+        match shaken? {
+            crate::tls::Handshake::Waiting => Ok(false),
+            // `EHLO` again, under TLS.
+            crate::tls::Handshake::Done => ehlo(cx, pc, carrier).map(|()| true),
+        }
+    }
+
+    /// A whole answer in the login, by the state it came in: the login's
+    /// states alone.
+    fn login_reply<H: Host>(
+        &mut self,
+        cx: &mut LoginCx<'_, '_, H>,
+        pc: &mut SmtpConn,
+        carrier: &mut Carrier<'_>,
+        code: u32,
+    ) -> Step {
+        match pc.state {
+            State::ServerGreet => {
+                if code / 100 != 2 {
+                    return Err(cx.fail(
+                        ErrorKind::WeirdServerReply,
+                        format_args!("Got unexpected smtp-server response: {code}"),
+                    ));
+                }
+                ehlo(cx, pc, carrier)?;
+            }
+            State::Ehlo => self.ehlo_resp(cx, pc, carrier, code)?,
+            State::Helo => {
+                if code / 100 != 2 {
+                    return Err(cx.fail(
+                        ErrorKind::RemoteAccessDenied,
+                        format_args!("Remote access denied: {code}"),
+                    ));
+                }
+                set_state(cx, pc, State::Stop);
+            }
+            State::StartTls => self.starttls_resp(cx, pc, carrier, code)?,
+            State::Auth => self.auth_resp(cx, pc, carrier, code)?,
+            state => unreachable!("{state:?} is a request's, not the login's"),
+        }
+        Ok(())
+    }
+
     /// A line of the answer to `EHLO`, or its end
     /// (`smtp_state_ehlo_resp`): what the server offers noted, then on to
     /// `STARTTLS` or the login; refused, `HELO` instead where TLS is not
     /// required or the connection is over it.
     fn ehlo_resp<H: Host>(
         &mut self,
-        cx: &mut StepCx<'_, H>,
+        cx: &mut LoginCx<'_, '_, H>,
         pc: &mut SmtpConn,
         carrier: &mut Carrier<'_>,
         code: u32,
@@ -731,8 +751,7 @@ impl Request {
             // Without EHLO, no upgrade is offered.
             return match tls_gate(use_ssl, carrier.over_tls(), false) {
                 TlsGate::Proceed(gate) => helo(cx, pc, carrier, gate),
-                TlsGate::Upgrade | TlsGate::Refuse => Err(trace::fail(
-                    cx,
+                TlsGate::Upgrade | TlsGate::Refuse => Err(cx.fail(
                     ErrorKind::RemoteAccessDenied,
                     format_args!("Remote access denied: {code}"),
                 )),
@@ -740,8 +759,7 @@ impl Request {
         }
         let line = pc.pp.reply_line().expect("a reply was given out");
         let Some(line) = line.get(4..) else {
-            return Err(trace::fail(
-                cx,
+            return Err(cx.fail(
                 ErrorKind::WeirdServerReply,
                 format_args!("Unexpectedly short EHLO response"),
             ));
@@ -784,12 +802,11 @@ impl Request {
         match tls_gate(use_ssl, carrier.over_tls(), pc.tls_offered) {
             TlsGate::Proceed(gate) => self.authenticate(cx, pc, carrier, gate),
             TlsGate::Upgrade => {
-                drive::send(cx, &mut pc.pp, carrier, None, &[b"STARTTLS"])?;
+                cx.send(&mut pc.pp, carrier, None, &[b"STARTTLS"])?;
                 set_state(cx, pc, State::StartTls);
                 Ok(())
             }
-            TlsGate::Refuse => Err(trace::fail(
-                cx,
+            TlsGate::Refuse => Err(cx.fail(
                 ErrorKind::UseSslFailed,
                 format_args!("STARTTLS not supported."),
             )),
@@ -800,7 +817,7 @@ impl Request {
     /// it were not sent under TLS and are refused, before what it says.
     fn starttls_resp<H: Host>(
         &mut self,
-        cx: &mut StepCx<'_, H>,
+        cx: &mut LoginCx<'_, '_, H>,
         pc: &mut SmtpConn,
         carrier: &mut Carrier<'_>,
         code: u32,
@@ -808,8 +825,7 @@ impl Request {
         let ready = pc.pp.begin_upgrade()?;
         if code != 220 {
             let Some(gate) = upgrade_refused(RouteCold::of(&pc.cold).use_ssl) else {
-                return Err(trace::fail(
-                    cx,
+                return Err(cx.fail(
                     ErrorKind::UseSslFailed,
                     format_args!("STARTTLS denied, code {code}"),
                 ));
@@ -825,7 +841,7 @@ impl Request {
     /// (`smtp_perform_authentication`).
     fn authenticate<H: Host>(
         &mut self,
-        cx: &mut StepCx<'_, H>,
+        cx: &mut LoginCx<'_, '_, H>,
         pc: &mut SmtpConn,
         carrier: &mut Carrier<'_>,
         _gate: ClearOrTls,
@@ -859,18 +875,17 @@ impl Request {
     /// `smtp_cancel_auth`).
     fn sasl_send<H: Host>(
         &mut self,
-        cx: &mut StepCx<'_, H>,
+        cx: &mut LoginCx<'_, '_, H>,
         pc: &mut SmtpConn,
         carrier: &mut Carrier<'_>,
         send: sasl::Send,
     ) -> Step {
         let sent = match send {
             sasl::Send::Auth { mech, initial } => match initial {
-                None => drive::send(cx, &mut pc.pp, carrier, None, &[b"AUTH ", mech.as_bytes()]),
+                None => cx.send(&mut pc.pp, carrier, None, &[b"AUTH ", mech.as_bytes()]),
                 Some(ir) => {
                     let ir: &[u8] = if ir.is_empty() { b"=" } else { &ir };
-                    drive::send(
-                        cx,
+                    cx.send(
                         &mut pc.pp,
                         carrier,
                         None,
@@ -878,8 +893,8 @@ impl Request {
                     )
                 }
             },
-            sasl::Send::Continue(resp) => drive::send(cx, &mut pc.pp, carrier, None, &[&resp]),
-            sasl::Send::Cancel => drive::send(cx, &mut pc.pp, carrier, None, &[b"*"]),
+            sasl::Send::Continue(resp) => cx.send(&mut pc.pp, carrier, None, &[&resp]),
+            sasl::Send::Cancel => cx.send(&mut pc.pp, carrier, None, &[b"*"]),
         };
         // The exchange moves on once its command is sent.
         sasl_step(cx, self.base.peer(), &pc.cold, &mut pc.sasl, |sasl, sx| {
@@ -891,7 +906,7 @@ impl Request {
     /// An answer in the SASL exchange (`smtp_state_auth_resp`).
     fn auth_resp<H: Host>(
         &mut self,
-        cx: &mut StepCx<'_, H>,
+        cx: &mut LoginCx<'_, '_, H>,
         pc: &mut SmtpConn,
         carrier: &mut Carrier<'_>,
         code: u32,
@@ -916,8 +931,7 @@ impl Request {
             }
             Progress::Sends(send) => self.sasl_send(cx, pc, carrier, send),
             // No mechanism left after a cancel.
-            Progress::Idle => Err(trace::fail(
-                cx,
+            Progress::Idle => Err(cx.fail(
                 ErrorKind::LoginDenied,
                 format_args!("Authentication cancelled"),
             )),
@@ -1248,13 +1262,17 @@ fn mails<H: Host>(cx: &StepCx<'_, H>, rcpts: &Lines) -> bool {
 
 /// `EHLO`, what the server offered and the login used forgotten
 /// (`smtp_perform_ehlo`).
-fn ehlo<H: Host>(cx: &mut StepCx<'_, H>, pc: &mut SmtpConn, carrier: &mut Carrier<'_>) -> Step {
+fn ehlo<H: Host>(
+    cx: &mut LoginCx<'_, '_, H>,
+    pc: &mut SmtpConn,
+    carrier: &mut Carrier<'_>,
+) -> Step {
     pc.sasl.forget_offers();
     pc.sasl.forget_used();
     pc.tls_offered = false;
     pc.auth_offered = false;
     let domain = core::mem::take(&mut pc.domain);
-    let sent = drive::send(cx, &mut pc.pp, carrier, None, &[b"EHLO ", &domain]);
+    let sent = cx.send(&mut pc.pp, carrier, None, &[b"EHLO ", &domain]);
     pc.domain = domain;
     sent?;
     set_state(cx, pc, State::Ehlo);
@@ -1263,14 +1281,14 @@ fn ehlo<H: Host>(cx: &mut StepCx<'_, H>, pc: &mut SmtpConn, carrier: &mut Carrie
 
 /// `HELO`, which logs in with no mechanism (`smtp_perform_helo`).
 fn helo<H: Host>(
-    cx: &mut StepCx<'_, H>,
+    cx: &mut LoginCx<'_, '_, H>,
     pc: &mut SmtpConn,
     carrier: &mut Carrier<'_>,
     _gate: ClearOrTls,
 ) -> Step {
     pc.sasl.forget_used();
     let domain = core::mem::take(&mut pc.domain);
-    let sent = drive::send(cx, &mut pc.pp, carrier, None, &[b"HELO ", &domain]);
+    let sent = cx.send(&mut pc.pp, carrier, None, &[b"HELO ", &domain]);
     pc.domain = domain;
     sent?;
     set_state(cx, pc, State::Helo);
@@ -1356,10 +1374,9 @@ fn smtp_of(lease: &mut ConnLease) -> (&mut SmtpConn, Carrier<'_>) {
 }
 
 /// Move the state on, said as C's SMTP trace says it (`smtp_state`).
-fn set_state<H: Host>(cx: &mut StepCx<'_, H>, pc: &mut SmtpConn, state: State) {
+fn set_state(cx: &mut impl Talk, pc: &mut SmtpConn, state: State) {
     if pc.state != state {
-        trace::of(
-            cx,
+        cx.of(
             Component::Smtp,
             format_args!("state change from {} to {}", pc.state.name(), state.name()),
         );

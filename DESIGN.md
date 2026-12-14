@@ -340,6 +340,10 @@ arguments read by a small C helper (`csrc/va_fetch.c`), unless the shim is built
   acceptance without a check (no SSH host check asked, as C) is a named variant, not a
   missing call. Weaker, a SASL exchange's success is reported only by the SASL module
   (`Progress::Done(Authenticated)`); the protocols' moves to logged in do not take it yet.
+- **What a connection is set up with is its route's.** A setting that shapes a pooled
+  connection is taken into its route as the leg starts and compared at reuse or named as not;
+  the line protocols' login steps are lent the step without the transfer's options
+  (`LoginCx`), so reading a live option there does not compile (ENGINE.md §5.7).
 - **Strings handed to C belong to the shim.** It keeps NUL-terminated copies with the lifetime
   the C API promises (`CURLINFO_EFFECTIVE_URL` lives until the next transfer or cleanup), so
   the core never stores C-shaped strings.

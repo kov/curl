@@ -11,6 +11,7 @@
 
 use curl_alloc::{TryArc, TryVec as _};
 
+use super::login::{LoginCx, Talk};
 use super::{Connect, DoPhase, DoStep, Finish, ProtoStep, Waiting};
 use crate::auth::creds::{Credentials, Takes};
 use crate::auth::sasl::{self, Mechs, Progress, Sasl, SaslError};
@@ -410,17 +411,14 @@ impl Request {
     }
 
     /// Move the state on, said as C's debug build says it (`oldap_state`).
-    fn to<H: Host>(cx: &mut StepCx<'_, H>, lc: &mut LdapConn, state: State) {
+    fn to<H: Host>(cx: &mut LoginCx<'_, '_, H>, lc: &mut LdapConn, state: State) {
         if lc.state != state {
-            trace::debug_info(
-                cx,
-                format_args!(
-                    "LDAP {:p} state change from {} to {}",
-                    lc as *const LdapConn,
-                    lc.state.name(),
-                    state.name()
-                ),
-            );
+            cx.debug_info(format_args!(
+                "LDAP {:p} state change from {} to {}",
+                lc as *const LdapConn,
+                lc.state.name(),
+                state.name()
+            ));
         }
         lc.state = state;
     }
@@ -431,7 +429,7 @@ impl Request {
     /// STARTTLS or the bind.
     fn connect_first<H: Host>(
         &mut self,
-        cx: &mut StepCx<'_, H>,
+        cx: &mut LoginCx<'_, '_, H>,
         lease: &mut ConnLease,
     ) -> Result<(), ErrorKind> {
         let library = self.library;
@@ -473,8 +471,7 @@ impl Request {
             Err(SessionFailed::NoCopy) => return Err(ErrorKind::CouldntConnect),
             Err(SessionFailed::NoWire) => return Err(ErrorKind::FailedInit),
             Err(SessionFailed::Library(code)) => {
-                return Err(trace::fail_with(
-                    cx,
+                return Err(cx.fail_with(
                     ErrorKind::CouldntConnect,
                     &[
                         b"LDAP local: Cannot connect to ",
@@ -519,7 +516,7 @@ impl Request {
     /// without version 3.
     fn login<H: Host>(
         &mut self,
-        cx: &mut StepCx<'_, H>,
+        cx: &mut LoginCx<'_, '_, H>,
         lease: &mut ConnLease,
     ) -> Result<(), ErrorKind> {
         let (lc, _) = ldap_of(lease);
@@ -533,7 +530,7 @@ impl Request {
     /// (`oldap_perform_mechs`).
     fn perform_mechs<H: Host>(
         &mut self,
-        cx: &mut StepCx<'_, H>,
+        cx: &mut LoginCx<'_, '_, H>,
         lease: &mut ConnLease,
     ) -> Result<(), ErrorKind> {
         let oom = |_| ErrorKind::OutOfMemory;
@@ -570,7 +567,7 @@ impl Request {
     /// connection's credentials and what its route says of its login.
     fn with_sasl<H: Host, R>(
         &self,
-        cx: &mut StepCx<'_, H>,
+        cx: &mut LoginCx<'_, '_, H>,
         lease: &mut ConnLease,
         f: impl FnOnce(&mut Sasl, &mut sasl::Ctx<'_>) -> R,
     ) -> R {
@@ -580,11 +577,11 @@ impl Request {
         let (lc, _) = ldap_of(lease);
         let sasl_ir = route.login_setup().sasl_ir;
         let delegation = route.delegation;
-        let libraries = cx.easy().shared_libraries();
+        let libraries = cx.libraries();
         let mut random = |out: &mut [u8]| libraries.random(out).map_err(|_| ());
         let mut say = |to: sasl::Say, args: core::fmt::Arguments<'_>| match to {
-            sasl::Say::Debug => trace::debug_info(cx, args),
-            sasl::Say::Info => trace::info(cx, args),
+            sasl::Say::Debug => cx.debug_info(args),
+            sasl::Say::Info => cx.info(args),
         };
         let mut sx = sasl::Ctx {
             creds: login.map(Credentials::secret),
@@ -603,7 +600,7 @@ impl Request {
     /// initial response always sent (`oldap_perform_sasl`).
     fn perform_sasl<H: Host>(
         &mut self,
-        cx: &mut StepCx<'_, H>,
+        cx: &mut LoginCx<'_, '_, H>,
         lease: &mut ConnLease,
     ) -> Result<(), ErrorKind> {
         let progress = self.with_sasl(cx, lease, |sasl, sx| sasl.start(sx, true));
@@ -631,7 +628,7 @@ impl Request {
     /// went.
     fn sasl_send<H: Host>(
         &mut self,
-        cx: &mut StepCx<'_, H>,
+        cx: &mut LoginCx<'_, '_, H>,
         lease: &mut ConnLease,
         send: sasl::Send,
     ) -> Result<(), ErrorKind> {
@@ -660,7 +657,7 @@ impl Request {
     /// and write through it (`oldap_ssl_connect`): whether it is done.
     fn ssl_connect<H: Host>(
         &mut self,
-        cx: &mut StepCx<'_, H>,
+        cx: &mut LoginCx<'_, '_, H>,
         lease: &mut ConnLease,
         state: State,
     ) -> Result<bool, ErrorKind> {
@@ -676,20 +673,14 @@ impl Request {
             let mut carrier = lease.get().carrier();
             // Timed, and said established, once done, as C's connect of the
             // chain does (`oldap_ssl_connect`, `Curl_conn_connect`).
-            let shaken = crate::multi::state::tls::upgrade(
-                &mut carrier,
-                &identity,
-                self.base.peer(),
-                &in_place,
-                cx,
-            )?;
+            let shaken = cx.upgrade(&mut carrier, &identity, self.base.peer(), &in_place)?;
             shaken == crate::tls::Handshake::Done
         };
         let (lc, _) = ldap_of(lease);
         Self::to(cx, lc, state);
         // A connection only made is for HTTP and WebSocket alone; over
         // TLS, C refuses it here (`oldap_ssl_connect`).
-        if done && cx.easy().options().connect_only != ConnectOnly::No {
+        if done && cx.connect_only() != ConnectOnly::No {
             return Err(ErrorKind::BadFunctionArgument);
         }
         // C puts its layer on each time; once is the same to the library.
@@ -702,7 +693,7 @@ impl Request {
     /// Send STARTTLS (`oldap_perform_starttls`).
     fn perform_starttls<H: Host>(
         &mut self,
-        cx: &mut StepCx<'_, H>,
+        cx: &mut LoginCx<'_, '_, H>,
         lease: &mut ConnLease,
     ) -> Result<(), ErrorKind> {
         let (lc, carrier) = ldap_of(lease);
@@ -723,7 +714,7 @@ impl Request {
     /// anonymously, and go to `state` (`oldap_perform_bind`).
     fn perform_bind<H: Host>(
         &mut self,
-        cx: &mut StepCx<'_, H>,
+        cx: &mut LoginCx<'_, '_, H>,
         lease: &mut ConnLease,
         state: State,
     ) -> Result<(), ErrorKind> {
@@ -763,7 +754,7 @@ impl Request {
     /// (`oldap_connecting`): whether it is done.
     fn connecting<H: Host>(
         &mut self,
-        cx: &mut StepCx<'_, H>,
+        cx: &mut LoginCx<'_, '_, H>,
         lease: &mut ConnLease,
     ) -> Result<bool, ErrorKind> {
         let result = self.connecting_step(cx, lease);
@@ -782,7 +773,7 @@ impl Request {
 
     fn connecting_step<H: Host>(
         &mut self,
-        cx: &mut StepCx<'_, H>,
+        cx: &mut LoginCx<'_, '_, H>,
         lease: &mut ConnLease,
     ) -> Result<bool, ErrorKind> {
         let library = self.library;
@@ -828,8 +819,7 @@ impl Request {
                 Some(Ok(read)) => read,
                 Some(Err(rc)) => {
                     lc.msgid = None;
-                    return Err(trace::fail_with(
-                        cx,
+                    return Err(cx.fail_with(
                         map_error(rc, ErrorKind::CouldntConnect),
                         &[b"LDAP local: connecting ldap_result ", library.describe(rc)],
                     ));
@@ -865,8 +855,7 @@ impl Request {
                 bound.filter(|_| code == Code::SUCCESS)
             };
             if let Some(Err(rc)) = bound {
-                return Err(trace::fail_with(
-                    cx,
+                return Err(cx.fail_with(
                     map_error(rc, ErrorKind::LdapCannotBind),
                     &[
                         b"LDAP local: bind ldap_parse_sasl_bind_result ",
@@ -915,7 +904,7 @@ impl Request {
     /// there is anything to log in with (`oldap_state_mechs_resp`).
     fn mechs_answer<H: Host>(
         &mut self,
-        cx: &mut StepCx<'_, H>,
+        cx: &mut LoginCx<'_, '_, H>,
         lease: &mut ConnLease,
         kind: Kind,
         code: Code,
@@ -936,7 +925,7 @@ impl Request {
             Kind::SearchResult => match code {
                 Code::SIZELIMIT_EXCEEDED | Code::SUCCESS | Code::NO_RESULTS_RETURNED => {
                     if code == Code::SIZELIMIT_EXCEEDED {
-                        trace::info(cx, format_args!("Too many authentication mechanisms"));
+                        cx.info(format_args!("Too many authentication mechanisms"));
                     }
                     if self.with_sasl(cx, lease, |sasl, sx| sasl.can_authenticate(sx)) {
                         self.perform_sasl(cx, lease)
@@ -954,7 +943,7 @@ impl Request {
     /// credentials (`oldap_state_sasl_resp`).
     fn sasl_answer<H: Host>(
         &mut self,
-        cx: &mut StepCx<'_, H>,
+        cx: &mut LoginCx<'_, '_, H>,
         lease: &mut ConnLease,
         code: Code,
         servercred: Result<Option<Vec<u8>>, Code>,
@@ -963,8 +952,7 @@ impl Request {
         let servercred = match servercred {
             Ok(cred) => cred,
             Err(rc) => {
-                return Err(trace::fail_with(
-                    cx,
+                return Err(cx.fail_with(
                     map_error(rc, ErrorKind::LoginDenied),
                     &[b"LDAP local: sasl ldap_parse_result ", library.describe(rc)],
                 ));
@@ -988,8 +976,7 @@ impl Request {
                 Self::to(cx, lc, State::Stop);
                 Ok(())
             }
-            Progress::Idle => Err(trace::fail(
-                cx,
+            Progress::Idle => Err(cx.fail(
                 ErrorKind::LoginDenied,
                 format_args!("Authentication cancelled"),
             )),
@@ -1002,7 +989,7 @@ impl Request {
     /// (`OLDAP_TLS`).
     fn tls<H: Host>(
         &mut self,
-        cx: &mut StepCx<'_, H>,
+        cx: &mut LoginCx<'_, '_, H>,
         lease: &mut ConnLease,
         code: Code,
     ) -> Result<(), ErrorKind> {
@@ -1271,15 +1258,12 @@ fn mechanisms(msg: &mut dyn Message) -> Result<Mechs, Code> {
 }
 
 /// What a failed SASL step comes to.
-fn sasl_failed<H: Host>(cx: &mut StepCx<'_, H>, e: SaslError) -> ErrorKind {
+fn sasl_failed<H: Host>(cx: &mut LoginCx<'_, '_, H>, e: SaslError) -> ErrorKind {
     match e {
         SaslError::Denied => ErrorKind::LoginDenied,
         SaslError::OutOfMemory => ErrorKind::OutOfMemory,
-        SaslError::Random => {
-            trace::fail(cx, ErrorKind::FailedInit, format_args!("no random bytes"))
-        }
-        SaslError::NoAuthInfo => trace::fail(
-            cx,
+        SaslError::Random => cx.fail(ErrorKind::FailedInit, format_args!("no random bytes")),
+        SaslError::NoAuthInfo => cx.fail(
             ErrorKind::AuthError,
             format_args!("SSPI: could not get auth info"),
         ),
@@ -1296,10 +1280,10 @@ impl super::Phases for Request {
         lease: &mut ConnLease,
     ) -> Result<Connect, ErrorKind> {
         if !lease.conn().keeps_line() {
-            self.connect_first(cx, lease)?;
+            self.connect_first(&mut cx.lent(), lease)?;
             return Ok(Connect::Waiting);
         }
-        Ok(if self.connecting(cx, lease)? {
+        Ok(if self.connecting(&mut cx.lent(), lease)? {
             Connect::Done
         } else {
             Connect::Waiting

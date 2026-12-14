@@ -182,21 +182,14 @@ file: crates/curl-core/src/proto/ftp.rs
 witness: curl-core proto::ftp::tests::a_handshake_after_auth_stalls_no_other_transfer
 features: test-util debug-hooks
 --- old
-        )?;
+        let shaken = cx.upgrade(carrier, &identity, self.base.peer(), &self.in_place)?;
         if shaken == crate::tls::Handshake::Waiting {
             return Ok(());
         }
 --- new
-        )?;
-        let mut shaken = shaken;
+        let mut shaken = cx.upgrade(carrier, &identity, self.base.peer(), &self.in_place)?;
         while shaken == crate::tls::Handshake::Waiting {
-            shaken = crate::multi::state::tls::upgrade(
-                carrier,
-                &identity,
-                self.base.peer(),
-                &self.in_place,
-                cx,
-            )?;
+            shaken = cx.upgrade(carrier, &identity, self.base.peer(), &self.in_place)?;
         }
 
 === the data connection's handshake blocks the multi

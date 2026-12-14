@@ -1,124 +1,141 @@
 # What an FTP, IMAP, POP3, SMTP or LDAP connection is set up and logs in
 # with: read from its route (`RouteCold`, `FtpSetup`, `LoginSetup`), taken
 # as the leg starts, never from the transfer's live options
-# (HARDENING.md, "A connection describes itself completely").
+# (HARDENING.md, "A connection describes itself completely"). The login's
+# own steps take a `LoginCx`, which lends no options, so a live read
+# there does not compile; the faults here are the ones that still do: a
+# state machine's dispatch, which holds the step, handing the login a
+# live option, and a read of the route that reads the wrong value.
 
-=== FTP's login reads whether to send CCC from the transfer's options
+=== FTP's state machine hands its login a live EPSV setting
+file: crates/curl-core/src/proto/ftp.rs
+witness: curl-core proto::ftp::tests::epsv_turned_off_once_routed_is_still_asked_on_this_connection
+--- old
+            | State::Namefmt => self.login_reply(&mut cx.lent(), pc, carrier, code),
+--- new
+            | State::Namefmt => {
+                pc.use_epsv = cx.easy().options().line.ftp.use_epsv;
+                self.login_reply(&mut cx.lent(), pc, carrier, code)
+            }
+
+=== IMAP's state machine makes its login's SASL from the live options
+file: crates/curl-core/src/proto/imap.rs
+witness: curl-core proto::imap::tests::over_the_wire::sasl_mechanisms_changed_once_routed_do_not_change_this_login
+--- old
+                State::ServerGreet => self.greeting(&mut cx.lent(), pc, carrier, code)?,
+--- new
+                State::ServerGreet => {
+                    pc.sasl = Sasl::new(&SASL, cx.easy().options().http.auth.0);
+                    self.greeting(&mut cx.lent(), pc, carrier, code)?
+                }
+
+=== POP3's state machine makes its login's SASL from the live options
+file: crates/curl-core/src/proto/pop3.rs
+witness: curl-core proto::pop3::tests::over_the_wire::sasl_mechanisms_changed_once_routed_do_not_change_this_login
+--- old
+                State::ServerGreet => self.greeting(&mut cx.lent(), pc, carrier, code)?,
+--- new
+                State::ServerGreet => {
+                    pc.sasl = Sasl::new(&SASL, cx.easy().options().http.auth.0);
+                    self.greeting(&mut cx.lent(), pc, carrier, code)?
+                }
+
+=== SMTP's state machine makes its login's SASL from the live options
+file: crates/curl-core/src/proto/smtp.rs
+witness: curl-core proto::smtp::tests::over_the_wire::sasl_mechanisms_changed_once_routed_do_not_change_this_login
+--- old
+                    self.login_reply(&mut cx.lent(), pc, carrier, code)?;
+--- new
+                    pc.sasl = Sasl::new(&SASL, cx.easy().options().http.auth.0);
+                    self.login_reply(&mut cx.lent(), pc, carrier, code)?;
+
+=== FTP's login sends CCC whatever its route says
 file: crates/curl-core/src/proto/ftp.rs
 witness: curl-core proto::ftp::tests::ccc_asked_for_during_the_login_is_not_sent
 --- old
                 if setup_of(&pc.cold).ccc != Ccc::None {
 --- new
-                if cx.easy().options().line.ftp.ssl_ccc != Ccc::None {
+                if setup_of(&pc.cold).ccc == Ccc::None {
 
-=== FTP's CCC reads how to take the TLS off from the transfer's options
+=== FTP's CCC takes the TLS off actively whatever its route says
 file: crates/curl-core/src/proto/ftp.rs
 witness: curl-core proto::ftp::tests::ccc_made_active_during_the_login_stays_passive
 --- old
         let goodbye = match setup_of(&pc.cold).ccc {
 --- new
-        let goodbye = match cx.easy().options().line.ftp.ssl_ccc {
+        let goodbye = match Ccc::Active {
 
-=== FTP's AUTH order is read from the transfer's options
+=== FTP's AUTH order is not its route's
 file: crates/curl-core/src/proto/ftp.rs
 witness: curl-core proto::ftp::tests::the_auth_order_changed_at_the_greeting_is_not_this_connection_s
 --- old
                 (self.auth_at, self.auth_next) = match setup_of(&pc.cold).ssl_auth {
 --- new
-                (self.auth_at, self.auth_next) = match cx.easy().options().line.ftp.ssl_auth {
+                (self.auth_at, self.auth_next) = match SslAuth::Tls {
 
-=== FTP's greeting reads whether to ask for TLS from the transfer's options
+=== FTP's greeting asks for TLS whatever its route says
 file: crates/curl-core/src/proto/ftp.rs
 witness: curl-core proto::ftp::tests::tls_tried_for_once_routed_is_not_asked_of_this_connection
 --- old
         match tls_gate(use_ssl_of(&pc.cold), carrier.over_tls(), true) {
 --- new
-        match tls_gate(cx.easy().options().line.use_ssl, carrier.over_tls(), true) {
+        match tls_gate(UseSsl::Try, carrier.over_tls(), true) {
 
-=== an FTP connection takes EPSV from the options as its login starts
-file: crates/curl-core/src/proto/ftp.rs
-witness: curl-core proto::ftp::tests::epsv_turned_off_once_routed_is_still_asked_on_this_connection
---- old
-            use_epsv: setup.use_epsv,
---- new
-            use_epsv: cx.easy().options().line.ftp.use_epsv,
-
-=== IMAP's login reads whether to ask for TLS from the transfer's options
+=== IMAP's login asks for TLS whatever its route says
 file: crates/curl-core/src/proto/imap.rs
 witness: curl-core proto::imap::tests::over_the_wire::tls_asked_for_at_the_greeting_does_not_upgrade_this_connection
 --- old
         let use_ssl = RouteCold::of(&pc.cold).use_ssl;
 --- new
-        let use_ssl = cx.easy().options().line.use_ssl;
+        let use_ssl = crate::options::UseSsl::All;
 
-=== POP3's login reads whether to ask for TLS from the transfer's options
+=== POP3's login asks for TLS whatever its route says
 file: crates/curl-core/src/proto/pop3.rs
 witness: curl-core proto::pop3::tests::over_the_wire::tls_asked_for_at_the_greeting_does_not_upgrade_this_connection
 --- old
         let use_ssl = RouteCold::of(&pc.cold).use_ssl;
 --- new
-        let use_ssl = cx.easy().options().line.use_ssl;
+        let use_ssl = crate::options::UseSsl::All;
 
-=== SMTP's login reads whether to ask for TLS from the transfer's options
+=== SMTP's login asks for TLS whatever its route says
 file: crates/curl-core/src/proto/smtp.rs
 witness: curl-core proto::smtp::tests::over_the_wire::tls_asked_for_at_the_greeting_does_not_upgrade_this_connection
 --- old
         let use_ssl = RouteCold::of(&pc.cold).use_ssl;
 --- new
-        let use_ssl = cx.easy().options().line.use_ssl;
+        let use_ssl = crate::options::UseSsl::All;
 
-=== LDAP's session start reads whether to ask for TLS from the transfer's options
+=== LDAP's session asks for TLS whatever its route says
 file: crates/curl-core/src/proto/ldap.rs
 witness: curl-core proto::ldap::tests::tls_asked_for_once_routed_does_not_start_on_this_connection
 --- old
         let use_ssl = RouteCold::of(&route).use_ssl;
 --- new
-        let use_ssl = cx.easy().options().line.use_ssl;
+        let use_ssl = crate::options::UseSsl::All;
 
-=== SASL's initial response is read from the transfer's options
+=== SASL's initial response is sent whatever the route says
 file: crates/curl-core/src/proto/mail.rs
 witness: curl-core proto::pop3::tests::over_the_wire::an_initial_response_asked_for_at_the_greeting_waits_on_this_connection
 --- old
     let sasl_ir = route.login_setup().sasl_ir;
 --- new
-    let sasl_ir = cx.easy().options().line.sasl_ir;
+    let sasl_ir = true;
 
-=== SASL's GSS-API delegation is read from the transfer's options
+=== SASL's GSS-API context delegates whatever the route says
 file: crates/curl-core/src/proto/mail.rs
 witness: curl-core proto::pop3::tests::over_the_wire::delegation_asked_for_at_the_greeting_is_not_this_login_s
 --- old
     let delegation = route.delegation;
 --- new
-    let delegation = cx.easy().options().login.delegation;
+    let delegation = crate::options::Delegation {
+        by_policy: false,
+        always: true,
+    };
 
-=== POP3's SASL mechanisms are read from the transfer's options
-file: crates/curl-core/src/proto/pop3.rs
-witness: curl-core proto::pop3::tests::over_the_wire::sasl_mechanisms_changed_once_routed_do_not_change_this_login
---- old
-            sasl: Sasl::new(&SASL, setup.mechs),
---- new
-            sasl: Sasl::new(&SASL, cx.easy().options().http.auth.0),
-
-=== IMAP's SASL mechanisms are read from the transfer's options
-file: crates/curl-core/src/proto/imap.rs
-witness: curl-core proto::imap::tests::over_the_wire::sasl_mechanisms_changed_once_routed_do_not_change_this_login
---- old
-            sasl: Sasl::new(&SASL, setup.mechs),
---- new
-            sasl: Sasl::new(&SASL, cx.easy().options().http.auth.0),
-
-=== SMTP's SASL mechanisms are read from the transfer's options
-file: crates/curl-core/src/proto/smtp.rs
-witness: curl-core proto::smtp::tests::over_the_wire::sasl_mechanisms_changed_once_routed_do_not_change_this_login
---- old
-        let mut sasl = Sasl::new(&SASL, setup.mechs);
---- new
-        let mut sasl = Sasl::new(&SASL, cx.easy().options().http.auth.0);
-
-=== POP3's login options are read from the transfer's options
+=== POP3's login options are not its route's
 file: crates/curl-core/src/proto/pop3.rs
 witness: curl-core proto::pop3::tests::over_the_wire::login_options_changed_once_routed_do_not_change_this_login
 --- old
         parse_options(&mut pc, setup.options.as_deref().unwrap_or_default())?;
 --- new
-        parse_options(&mut pc, cx.easy().options().line.login_options.as_deref().unwrap_or_default())?;
+        parse_options(&mut pc, b"AUTH=LOGIN")?;

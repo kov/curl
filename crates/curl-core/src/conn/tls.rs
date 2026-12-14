@@ -17,12 +17,17 @@ use crate::components::Component;
 use crate::conn::layer::LayerCalls as _;
 use crate::error::ErrorKind;
 use crate::tls::{
-    Checked, OwnSessions, RecvFailed, SendFailed, SessionPeer, Shaken, TlsIo, TlsSession,
-    TlsTicket, TlsWait,
+    Checked, OwnSessions, Published, RecvFailed, SendFailed, SessionPeer, Shaken, TlsIo,
+    TlsSession, TlsTicket, TlsWait, Watch,
 };
 
 pub(crate) struct TlsLayer {
-    session: Box<dyn TlsSession>,
+    /// The session, its library's objects published as it changes them,
+    /// and taken back before it goes.
+    session: Published<dyn TlsSession>,
+    /// A watch of them, for the origin's to answer `LayerQuery::TlsNative`
+    /// with.
+    natives: Watch,
     /// What the connection received before the layer was put on it,
     /// after a proxy's answer: the peer's first bytes, read before any
     /// from below.
@@ -113,7 +118,9 @@ impl TlsLayer {
             matches!(filter, Component::Ssl | Component::SslProxy),
             "a TLS filter"
         );
+        let session = Published::try_new(session)?;
         Ok(try_box(TlsLayer {
+            natives: session.watch(),
             session,
             early,
             peer,
@@ -123,12 +130,14 @@ impl TlsLayer {
         })?)
     }
 
-    /// The session, and what it reaches for one call.
-    fn parts<'a>(
-        &'a mut self,
-        cx: &'a mut dyn LayerCx,
-        below: Below<'a>,
-    ) -> (&'a mut dyn TlsSession, TlsIo<'a>) {
+    /// Call `f` with the session and what it reaches for one call; what
+    /// the session's objects are once it returns is published.
+    fn call<R>(
+        &mut self,
+        cx: &mut dyn LayerCx,
+        below: Below<'_>,
+        f: impl FnOnce(&mut dyn TlsSession, &mut TlsIo<'_>) -> R,
+    ) -> R {
         let TlsLayer {
             session,
             early,
@@ -137,8 +146,8 @@ impl TlsLayer {
             filter,
             ..
         } = self;
-        let io = TlsIo::new(below, cx, early, *filter, peer, own);
-        (&mut **session, io)
+        let mut io = TlsIo::new(below, cx, early, *filter, peer, own);
+        f(&mut *session.get_mut(), &mut io)
     }
 
     /// Move a handshake put off on, once it has its early data: whether
@@ -153,7 +162,9 @@ impl TlsLayer {
             own,
             filter,
             peer_state,
+            ..
         } = self;
+        let mut session = session.get_mut();
         let bytes = match peer_state {
             PeerState::Going { early } => early,
             PeerState::Open { .. } => return Ok(true),
@@ -242,13 +253,13 @@ impl Part<Below<'_>> for TlsLayer {
             }
             PeerState::Failed(kind) => return Err(kind),
         }
-        let (session, mut io) = self.parts(cx, below);
         // A handshake that fails is over: the layer stays failed and is
         // not started again. C's filter has no such state, and a
         // connection whose handshake failed is closed before anything
         // could connect it again; here a second connect cannot step a
         // session its library has given up on.
-        let shaken = session.handshake(&mut io).inspect_err(|&kind| {
+        let shaken = self.call(cx, below, |session, io| session.handshake(io));
+        let shaken = shaken.inspect_err(|&kind| {
             self.peer_state = PeerState::Failed(kind);
         })?;
         match shaken {
@@ -317,8 +328,9 @@ impl Part<Below<'_>> for TlsLayer {
         if !matches!(self.peer_state, PeerState::Open { .. }) {
             return Ok(Handshake::Done);
         }
-        let (session, mut io) = self.parts(cx, below);
-        let r = session.shutdown(&mut io, crate::tls::Goodbye::Mutual);
+        let r = self.call(cx, below, |session, io| {
+            session.shutdown(io, crate::tls::Goodbye::Mutual)
+        });
         let (code, done) = match &r {
             Ok(done) => (0, u8::from(*done == Handshake::Done)),
             Err(kind) => (kind.number(), 0),
@@ -330,10 +342,10 @@ impl Part<Below<'_>> for TlsLayer {
         r
     }
 
-    fn query(&self, q: LayerQuery) -> Option<LayerAnswer> {
+    fn query(&self, q: LayerQuery) -> Option<LayerAnswer<'_>> {
         let origin = self.filter == Component::Ssl;
         match q {
-            LayerQuery::TlsNative if origin => self.session.native().map(LayerAnswer::TlsNative),
+            LayerQuery::TlsNative if origin => Some(LayerAnswer::TlsNative(&self.natives)),
             LayerQuery::TlsNative => None,
             LayerQuery::Alpn => Some(LayerAnswer::Alpn(self.session.chosen(), self.filter)),
             LayerQuery::TlsWaits if origin => Some(LayerAnswer::TlsWaits(self.session.waits())),
@@ -377,8 +389,7 @@ impl Layer for TlsLayer {
         if !self.go_on(cx, below.reborrow())? {
             return Ok(Recv::WouldBlock);
         }
-        let (session, mut io) = self.parts(cx, below);
-        match session.recv(&mut io, buf) {
+        match self.call(cx, below, |session, io| session.recv(io, buf)) {
             Ok(got) => Ok(got),
             Err(RecvFailed::Retryable(e)) => Err(e),
             Err(RecvFailed::Fatal(e)) => {
@@ -436,9 +447,8 @@ impl Layer for TlsLayer {
         if skipped == bytes.len() {
             return Ok(Sent::Bytes(skip.expect("a send has bytes")));
         }
-        let (session, mut io) = self.parts(cx, below);
         let given = &bytes[skipped..];
-        let sent = match session.send(&mut io, given) {
+        let sent = match self.call(cx, below, |session, io| session.send(io, given)) {
             Ok(sent) => Ok(sent),
             Err(SendFailed::Refused(e) | SendFailed::Retryable(e)) => Err(e),
             Err(SendFailed::Fatal(e)) => {
@@ -491,8 +501,7 @@ impl Layer for TlsLayer {
         if let PeerState::Broken = self.peer_state {
             return Some(Ok(Handshake::Done));
         }
-        let (session, mut io) = self.parts(cx, below);
-        Some(session.shutdown(&mut io, goodbye))
+        Some(self.call(cx, below, |session, io| session.shutdown(io, goodbye)))
     }
 }
 
@@ -780,12 +789,13 @@ mod tests {
                 ..Deferring::default()
             };
             deferring_as(filter, session, |layer, _, _| {
-                answer = layer.query(LayerQuery::TlsDeferred);
+                answer =
+                    Some(layer.query(LayerQuery::TlsDeferred) == Some(LayerAnswer::TlsDeferred));
             });
-            answer
+            answer.expect("asked")
         };
-        assert_eq!(put_off(Component::Ssl), Some(LayerAnswer::TlsDeferred));
-        assert_eq!(put_off(Component::SslProxy), None);
+        assert!(put_off(Component::Ssl));
+        assert!(!put_off(Component::SslProxy));
     }
 
     /// How a read or write of an open session ends.

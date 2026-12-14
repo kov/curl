@@ -129,7 +129,7 @@ use crate::http3::{
     StreamEvent, StreamId, SubmitFailed,
 };
 use crate::time::{Instant, SharedClock};
-use crate::tls::{SessionPeer, TlsCx};
+use crate::tls::{Published, SessionPeer, TlsCx, Watch};
 use crate::trace::{Code, Ip};
 
 /// The room the packets to send are collected in (`NW_CHUNK_SIZE`, one
@@ -558,7 +558,12 @@ pub(crate) struct EarlyTicket {
 
 /// A QUIC connection over its UDP socket.
 pub(crate) struct Quic {
-    conn: Box<dyn Connection>,
+    /// The library's connection, its TLS session's objects published as
+    /// it changes, and taken back before it goes.
+    conn: Published<dyn Connection>,
+    /// A watch of them, for the connection's HTTP/3 session to answer
+    /// `LayerQuery::TlsNative` with.
+    natives: Watch,
     /// Which of C's filters it is spoken as, its library's.
     flavour: Flavour,
     /// Who its TLS sessions are kept for, the context of its TLS's.
@@ -605,7 +610,9 @@ impl Quic {
         bytes
             .try_reserve_exact(SEND_ROOM)
             .map_err(|_| curl_alloc::OutOfMemory)?;
+        let conn = Published::try_new(conn)?;
         Ok(Quic {
+            natives: conn.watch(),
             conn,
             flavour,
             peer,
@@ -730,7 +737,8 @@ impl Quic {
         let early = self.decide_early(cx, ticket)?;
         let component = self.state.component;
         let Quic { conn, peer, .. } = self;
-        conn.early_data_decided(&mut TlsCx::new(cx, component, peer), early)
+        conn.get_mut()
+            .early_data_decided(&mut TlsCx::new(cx, component, peer), early)
     }
 
     /// Whether early data goes under `ticket`: the connection set up for
@@ -760,7 +768,7 @@ impl Quic {
             );
             return Ok(false);
         }
-        if let Err(why) = self.conn.set_early_params(&ticket.params) {
+        if let Err(why) = self.conn.get_mut().set_early_params(&ticket.params) {
             cx.of(
                 h3,
                 format_args!("no early data, failed to set 0RTT transport parameters: {why}"),
@@ -771,7 +779,7 @@ impl Quic {
         cx.info(format_args!(
             "SSL session allows {most} bytes of early data, reusing ALPN 'h3'"
         ));
-        match self.conn.start_early() {
+        match self.conn.get_mut().start_early() {
             Ok(crate::http3::EarlyStart::Started) => {
                 self.state.early = Some(0);
                 Ok(true)
@@ -902,7 +910,8 @@ impl Quic {
                     conn, peer, state, ..
                 } = self;
                 let mut tcx = TlsCx::new(cx, state.component, peer);
-                conn.handle_expiry(&mut tcx, now, &mut |tcx, e| state.heard(tcx, flavour, e))
+                conn.get_mut()
+                    .handle_expiry(&mut tcx, now, &mut |tcx, e| state.heard(tcx, flavour, e))
             };
             if let Err(error) = ran {
                 let why = error.text;
@@ -939,9 +948,9 @@ impl Quic {
         Ok(())
     }
 
-    /// Its TLS session's library objects.
-    pub(crate) fn tls_native(&self) -> crate::tls::TlsNative {
-        self.conn.tls().native()
+    /// A watch of its TLS session's library objects.
+    pub(crate) fn natives(&self) -> &Watch {
+        &self.natives
     }
 
     /// Whether it may still be used, as far as it knows itself
@@ -1017,7 +1026,7 @@ impl Quic {
         body: bool,
         url: &[u8],
     ) -> Result<Option<StreamId>, ErrorKind> {
-        let submitted = self.conn.submit_request(fields, body);
+        let submitted = self.conn.get_mut().submit_request(fields, body);
         if self.flavour == Flavour::Quiche {
             let rv = match &submitted {
                 Ok(stream) => stream.0,
@@ -1090,7 +1099,7 @@ impl Quic {
             Flavour::Ngtcp2 => (H3Error::REQUEST_CANCELLED, "cancel stream"),
             Flavour::Quiche => (H3Error::NO_ERROR, "stream close, flush egress"),
         };
-        self.conn.cancel(stream, error);
+        self.conn.get_mut().cancel(stream, error);
         if let Err(kind) = self.egress(cx) {
             let (id, code) = (stream.0, kind.number());
             cx.of(
@@ -1102,7 +1111,7 @@ impl Quic {
 
     /// Open `stream`'s receive window by `n`.
     pub(crate) fn extend_stream_window(&mut self, stream: StreamId, n: u64) {
-        self.conn.extend_stream_window(stream, n);
+        self.conn.get_mut().extend_stream_window(stream, n);
     }
 
     /// The bytes of `stream`'s body handed to the library and not yet
@@ -1127,12 +1136,12 @@ impl Quic {
         bytes: &[u8],
         eos: bool,
     ) -> Result<crate::http3::Took, crate::http3::BodyRefused> {
-        self.conn.write_body(stream, bytes, eos)
+        self.conn.get_mut().write_body(stream, bytes, eos)
     }
 
     /// `stream` has more of its body to send (`nghttp3_conn_resume_stream`).
     pub(crate) fn resume(&mut self, stream: StreamId) {
-        self.conn.resume(stream);
+        self.conn.get_mut().resume(stream);
     }
 
     /// Keep the connection alive while `streams` are open, as often as
@@ -1146,11 +1155,11 @@ impl Quic {
         let h3 = self.state.component;
         match self.conn.peer_idle_timeout() {
             None => {
-                self.conn.set_keep_alive(None);
+                self.conn.get_mut().set_keep_alive(None);
                 cx.of(h3, format_args!("no peer idle timeout, unset keep-alive"));
             }
             Some(_) if streams == 0 => {
-                self.conn.set_keep_alive(None);
+                self.conn.get_mut().set_keep_alive(None);
                 cx.of(h3, format_args!("no active streams, unset keep-alive"));
             }
             Some(idle) => {
@@ -1159,7 +1168,7 @@ impl Quic {
                 } else {
                     Duration::from_nanos(1)
                 };
-                self.conn.set_keep_alive(Some(keep));
+                self.conn.get_mut().set_keep_alive(Some(keep));
                 let (idle, keep) = (idle.as_millis(), keep.as_millis());
                 cx.of(
                     h3,
@@ -1174,7 +1183,7 @@ impl Quic {
     /// (`Curl_cf_ngtcp2_cmn_err_set`).
     fn failed(&mut self, cx: &mut dyn QuicIo, error: QuicError) {
         self.state.failures = self.state.failures.wrapping_add(1);
-        if self.conn.failed(error) {
+        if self.conn.get_mut().failed(error) {
             self.close(cx);
         }
     }
@@ -1214,7 +1223,10 @@ impl Quic {
             self.state.shutdown_started = true;
             let mut packet = [0u8; CLOSE_ROOM];
             let closing = self.conn.close_error();
-            let written = self.conn.write_close(self.clock.now(), &mut packet);
+            let written = self
+                .conn
+                .get_mut()
+                .write_close(self.clock.now(), &mut packet);
             let (kind, code) = (closing.kind, closing.code);
             match written {
                 Ok(n) => cx.of(
@@ -1284,7 +1296,7 @@ impl Quic {
         let h3 = self.state.component;
         if !self.state.shutdown_started {
             self.state.shutdown_started = true;
-            if let Err(e) = self.conn.write_close(self.clock.now(), &mut []) {
+            if let Err(e) = self.conn.get_mut().write_close(self.clock.now(), &mut []) {
                 let rv = e.code;
                 cx.of(
                     h3,
@@ -1338,7 +1350,8 @@ impl Quic {
                 conn, peer, state, ..
             } = self;
             let mut tcx = TlsCx::new(cx, state.component, peer);
-            conn.egress_done(&mut tcx, now, &mut |tcx, e| state.heard(tcx, flavour, e))
+            conn.get_mut()
+                .egress_done(&mut tcx, now, &mut |tcx, e| state.heard(tcx, flavour, e))
         };
         done.map_err(|error| {
             self.failed(cx, error);
@@ -1411,7 +1424,7 @@ impl Quic {
                 }
                 Err(Stop::Failed(kind)) => return Err(kind),
             }
-            self.conn.sent_at(self.clock.now());
+            self.conn.get_mut().sent_at(self.clock.now());
         }
         Ok(())
     }
@@ -1473,9 +1486,10 @@ impl Quic {
                 return Err(ErrorKind::OutOfMemory);
             };
             let mut tcx = TlsCx::new(cx, state.component, peer);
-            conn.write_packet(&mut tcx, now, room, &mut |tcx, e| {
-                state.heard(tcx, flavour, e)
-            })
+            conn.get_mut()
+                .write_packet(&mut tcx, now, room, &mut |tcx, e| {
+                    state.heard(tcx, flavour, e)
+                })
         };
         match wrote {
             Ok(Some(n)) => {
@@ -1705,7 +1719,8 @@ impl Quic {
         {
             let component = self.state.component;
             let Quic { conn, peer, .. } = self;
-            conn.before_recv(&mut TlsCx::new(cx, component, peer))?;
+            conn.get_mut()
+                .before_recv(&mut TlsCx::new(cx, component, peer))?;
         }
         let mut read = match cx.via() {
             Via::Layers(below) => self.ingress_through(below),
@@ -1729,7 +1744,8 @@ impl Quic {
                 conn, peer, state, ..
             } = self;
             let mut tcx = TlsCx::new(cx, state.component, peer);
-            conn.ingress_done(&mut tcx, &mut |tcx, e| state.heard(tcx, flavour, e))
+            conn.get_mut()
+                .ingress_done(&mut tcx, &mut |tcx, e| state.heard(tcx, flavour, e))
         };
         done.map_err(|error| {
             self.failed(cx, error);
@@ -1961,9 +1977,10 @@ impl Quic {
             } = self;
             let mut tcx = TlsCx::new(cx, state.component, peer);
             let packets = bytes.chunks(size.get());
-            conn.read_packets(&mut tcx, now, from, d.ecn, packets, &mut |tcx, e| {
-                state.heard(tcx, flavour, e)
-            })
+            conn.get_mut()
+                .read_packets(&mut tcx, now, from, d.ecn, packets, &mut |tcx, e| {
+                    state.heard(tcx, flavour, e)
+                })
         };
         if let Err(error) = read {
             let (text, code) = (error.text, error.code);

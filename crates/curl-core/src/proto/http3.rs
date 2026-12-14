@@ -123,13 +123,13 @@ impl<'a> Part<Carrier<'a>> for H3Conn {
     /// objects are the connection's (`cf_ngtcp2_query`); ngtcp2's is kept
     /// up while its transfer moves nothing (`Curl_cft_http3`'s
     /// `CF_TYPE_MAINTENANCE`).
-    fn query(&self, q: LayerQuery) -> Option<LayerAnswer> {
+    fn query(&self, q: LayerQuery) -> Option<LayerAnswer<'_>> {
         match q {
             LayerQuery::Alpn => Some(LayerAnswer::Alpn(
                 Some(Chosen::H3),
                 crate::components::Component::Http3,
             )),
-            LayerQuery::TlsNative => Some(LayerAnswer::TlsNative(self.quic.tls_native())),
+            LayerQuery::TlsNative => Some(LayerAnswer::TlsNative(self.quic.natives())),
             LayerQuery::Maintained if self.quic.flavour() == crate::http3::Flavour::Ngtcp2 => {
                 Some(LayerAnswer::Maintained)
             }

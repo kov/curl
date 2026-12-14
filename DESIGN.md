@@ -14,7 +14,7 @@ decisions, not implementation details: those live beside the code.
 | `curl-backends` | The build's C libraries, chosen once by its features (one TLS library with the QUIC library and crypto that go with it, one SSH library, the resolver, IDN and GSS-API), and the core's `Libraries` made of them; the shim's and the tool's features pass through to its. | forbidden |
 | `curl-alloc` | Fallible allocation; the debug build's memory tracker. | in named modules |
 | `curl-os` | Operating-system interfaces: the command line, the environment, the terminal, error texts, the user database, random bytes, files, sockets, polling and the system's resolver. | in named modules |
-| `curl-tls-native` | `TlsNative` and `TlsKind`, re-exported by `curl_core::tls`: a TLS library's own objects, tagged with the library that made them. | in `TlsNative::new`'s declaration alone: claiming the objects are a named library's is unsafe, as a QUIC library casts them on its word |
+| `curl-tls-native` | `TlsNative<'a>` and `TlsKind`, re-exported by `curl_core::tls`: a TLS library's own objects, tagged with the library that made them and borrowed from what keeps them alive; and `Published`/`Watch`, the cell a session's owner publishes them in for readers that cannot borrow it, emptied before the session drops. | in the declarations alone: claiming the objects are a named library's is unsafe (`TlsNative::new`), as a QUIC library casts them on its word, and the cell's pointers are declared `Send`, as nothing in Rust looks through them |
 | `curl-psl` | libpsl's public suffix list, behind `curl_core::psl::SuffixLibrary`. | yes: it is a binding |
 | `curl-zlib` | zlib's inflate, behind `curl_core::coding::Decoder`. | yes: it is a binding |
 | `curl-brotli` | brotli's decoder, behind `curl_core::coding::Decoder`. | yes: it is a binding |
@@ -57,7 +57,8 @@ TLS is the pair `curl_core::tls::TlsBackend` (a client session from a configurat
 peer) and `TlsSession` (one connection's handshake, records and shutdown, over the layer
 below), which the core's own layer drives; the core names no TLS library's types, and the
 application's hands on the library (`CURLOPT_SSL_CTX_FUNCTION`, `CURLINFO_TLS_SSL_PTR`) reach it
-as an opaque `TlsNative`, the untyped context and session objects the backend hands out, which
+as an opaque `TlsNative<'a>`, borrowed from what reaches it, the untyped context and session
+objects the backend hands out, which
 the shim passes on as C's `SSL_CTX *` and `SSL *`, tagged with the kind of library that made
 them (`TlsKind`), which a QUIC library checks before its crypto reads them. Tagging them with a
 named library is unsafe (`TlsNative::new`), done in the backend's unsafe module that made them;

@@ -1309,7 +1309,7 @@ impl TlsSession for Session {
 
     /// The context's handle, as C hands it out for either info
     /// (`schannel_get_internals`).
-    fn native(&self) -> Option<TlsNative> {
+    fn native(&self) -> Option<TlsNative<'_>> {
         Some(self.ctx.as_ref()?.native())
     }
 

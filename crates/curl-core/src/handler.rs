@@ -411,8 +411,29 @@ pub trait SocketCloser: Send + Sync {
 /// handler serves only transfers whose handler sets contexts up the same
 /// way: handlers with the same key (`setup_key`), or, for one without, the
 /// same handler alone.
+///
+/// The context is lent for the call: a handler does not keep it.
+///
+/// ```compile_fail,E0521
+/// use std::cell::Cell;
+/// use curl_core::error::ErrorKind;
+/// use curl_core::handler::TlsContextHandler;
+/// use curl_core::multi::TransferCx;
+/// use curl_core::tls::TlsNative;
+///
+/// thread_local!(static KEPT: Cell<Option<TlsNative<'static>>> = const { Cell::new(None) });
+///
+/// struct Keeper;
+///
+/// impl TlsContextHandler for Keeper {
+///     fn configure(&self, _: &mut TransferCx<'_>, native: TlsNative<'_>) -> Result<(), ErrorKind> {
+///         KEPT.with(|kept| kept.set(Some(native)));
+///         Ok(())
+///     }
+/// }
+/// ```
 pub trait TlsContextHandler: Send + Sync {
-    fn configure(&self, cx: &mut TransferCx<'_>, native: TlsNative) -> Result<(), ErrorKind>;
+    fn configure(&self, cx: &mut TransferCx<'_>, native: TlsNative<'_>) -> Result<(), ErrorKind>;
 
     /// What this handler does to a context, as a key shared by every
     /// handler that does the same: none if no other does.

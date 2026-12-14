@@ -380,11 +380,13 @@ impl library::Ctx for Ctx {
         unsafe { sys::wolfSSL_CTX_set_cert_store(self.p(), store.0.as_ptr()) };
     }
 
-    fn native(&self, ssl: Option<&Ssl>) -> TlsNative {
+    fn native(&self, ssl: Option<&Ssl>) -> TlsNative<'_> {
         let ssl = ssl.map(|s| s.ssl.cast());
         // SAFETY: a `WOLFSSL_CTX` and a `WOLFSSL` wolfSSL made, the
         // library `WolfSsl` names, freed as they drop, which the
-        // backend's session holds while its connection lives.
+        // backend's session holds while its connection lives: as it is
+        // dropped, or by the failed call that made them (`step1`,
+        // `quic_init`), which calls nothing out after.
         unsafe { TlsNative::new(TlsKind::WolfSsl, self.ctx.cast(), ssl) }
     }
 

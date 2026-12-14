@@ -69,16 +69,18 @@ witness: curl-core proto::http::tests::tls::a_handshake_waits_to_write_while_it_
 file: crates/curl-core/src/conn/tls.rs
 witness: curl-core proto::http::tests::tls::a_read_asks_the_session_for_the_transfer_s_length
 --- old
-        match session.recv(&mut io, buf) {
+        match self.call(cx, below, |session, io| session.recv(io, buf)) {
 --- new
         let n = buf.len().min(4096);
-        match session.recv(&mut io, &mut buf[..n]) {
+        match self.call(cx, below, |session, io| session.recv(io, &mut buf[..n])) {
 
 === a TLS layer's shutdown says no goodbye
 file: crates/curl-core/src/conn/tls.rs
 witness: curl-core multi::shutdown_tests::a_tls_connection_says_goodbye_as_it_closes
 --- old
-        let r = session.shutdown(&mut io, crate::tls::Goodbye::Mutual);
+        let r = self.call(cx, below, |session, io| {
+            session.shutdown(io, crate::tls::Goodbye::Mutual)
+        });
 --- new
         let r: Result<Handshake, ErrorKind> = Ok(Handshake::Done);
 
@@ -146,25 +148,13 @@ witness: curl-core conn::tls::tests::the_layer_says_what_its_session_holds_and_w
 file: crates/curl-core/src/conn/tls.rs
 witness: curl-core an_https_get_stays_within_its_allocation_budget
 --- old
+        let session = Published::try_new(session)?;
         Ok(try_box(TlsLayer {
-            session,
-            early,
-            peer,
-            own,
-            filter,
-            peer_state: PeerState::Shaking,
-        })?)
 --- new
+        let session = Published::try_new(session)?;
         let spare = try_box(0u8)?;
         drop(spare);
         Ok(try_box(TlsLayer {
-            session,
-            early,
-            peer,
-            own,
-            filter,
-            peer_state: PeerState::Shaking,
-        })?)
 
 === a TLS identity compares the CA file as set, so naming the default differs from keeping it
 file: crates/curl-core/src/tls.rs
@@ -223,11 +213,11 @@ witness: curl-core proto::http::tests::tls_hands::a_handler_reaches_another_tran
 features: test-util
 --- old
         if id == self.me {
-            return self.lent;
+            return self.lent.as_ref()?.get();
         }
 --- new
         if id == self.me || id != self.me {
-            return self.lent;
+            return self.lent.as_ref()?.get();
         }
 
 === the stepping transfer's handlers reach no TLS objects of its connection
@@ -235,7 +225,7 @@ file: crates/curl-core/src/multi/state.rs
 witness: curl-core proto::http::tests::tls_hands::the_context_handler_and_the_handlers_reach_the_library_s_objects
 features: test-util
 --- old
-    cx.lent = run.state.tls_native(Some(&cx.rest.caches.pool));
+    cx.lent = run.state.tls_watch(Some(&cx.rest.caches.pool)).cloned();
     let wake = step_lent(run, cx);
 --- new
     cx.lent = None;
@@ -246,13 +236,9 @@ file: crates/curl-core/src/multi/state/cx.rs
 witness: curl-core proto::http::tests::tls_hands::the_context_handler_and_the_handlers_reach_the_library_s_objects
 features: test-util
 --- old
-        } else {
-            self.lent.replace(native)
-        };
+            TransferCx::configuring(self, native)
 --- new
-        } else {
-            self.lent
-        };
+            TransferCx::new(self)
 
 === a TLS layer's pause of the transfer's receiving is not kept
 file: crates/curl-core/src/deliver/pause.rs
@@ -1043,3 +1029,37 @@ witness: curl-openssl a_resumed_session_speaks_its_http2_as_early_data
             _ => self.agreed,
 --- new
             _ => None,
+
+=== a published owner's objects outlive it in the cell its watches read
+file: crates/curl-tls-native/src/lib.rs
+witness: curl-tls-native tests::a_watch_reads_none_once_its_owner_is_gone
+--- old
+    fn drop(&mut self) {
+        *self.cell.lock().expect("never held across a panic") = None;
+    }
+--- new
+    fn drop(&mut self) {}
+
+=== the TLS objects CCC took off stay the transfer's in the rest of the step
+file: crates/curl-tls-native/src/lib.rs
+witness: curl-core proto::ftp::tests::the_tls_objects_go_with_the_tls_ccc_took_off
+--- old
+    fn drop(&mut self) {
+        *self.cell.lock().expect("never held across a panic") = None;
+    }
+--- new
+    fn drop(&mut self) {}
+
+=== a session's objects are published only as it is made, not as it changes
+file: crates/curl-tls-native/src/lib.rs
+witness: curl-tls-native tests::a_guard_republishes_what_the_owner_made
+--- old
+impl<S: Natives + ?Sized> Drop for Republish<'_, S> {
+    fn drop(&mut self) {
+        self.0.publish();
+    }
+}
+--- new
+impl<S: Natives + ?Sized> Drop for Republish<'_, S> {
+    fn drop(&mut self) {}
+}

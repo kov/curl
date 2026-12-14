@@ -1506,7 +1506,7 @@ impl<W: Wolfssl> TlsSession for Session<W> {
     /// The context and the session's object, as C hands them out for
     /// `CURLINFO_TLS_SESSION` and `CURLINFO_TLS_SSL_PTR`
     /// (`wssl_get_internals`).
-    fn native(&self) -> Option<TlsNative> {
+    fn native(&self) -> Option<TlsNative<'_>> {
         Some(self.ctx.as_ref()?.native(self.ssl.as_ref()))
     }
 

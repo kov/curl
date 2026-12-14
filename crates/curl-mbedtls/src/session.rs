@@ -881,7 +881,7 @@ where
 
     /// The `mbedtls_ssl_context`, as C hands it out for both the session
     /// and the context (`mbedtls_get_internals`).
-    fn native(&self) -> Option<TlsNative> {
+    fn native(&self) -> Option<TlsNative<'_>> {
         Some(self.conn.as_ref()?.native())
     }
 

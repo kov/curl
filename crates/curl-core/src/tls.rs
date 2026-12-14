@@ -487,8 +487,9 @@ pub trait TlsSession: Send {
         false
     }
 
-    /// The library's own objects for the session, once it made them.
-    fn native(&self) -> Option<TlsNative> {
+    /// The library's own objects for the session, once it made them,
+    /// freed only as the session is dropped.
+    fn native(&self) -> Option<TlsNative<'_>> {
         None
     }
 
@@ -543,7 +544,7 @@ pub trait QuicTls: Send {
     /// The library's own objects, its session among them, as the
     /// application is told them and for their kind to be checked; a QUIC
     /// library writes through none of these.
-    fn native(&self) -> TlsNative;
+    fn native(&self) -> TlsNative<'_>;
 
     /// The same objects, the session's own, lent to the QUIC library to
     /// write its connection into as it makes it.
@@ -622,7 +623,7 @@ pub trait QuicheTls: QuicTls {
 /// A QUIC library cannot reach them otherwise:
 ///
 /// ```compile_fail
-/// fn objects(tls: &curl_core::tls::QuicSession) -> curl_core::tls::TlsNative {
+/// fn objects(tls: &curl_core::tls::QuicSession) -> curl_core::tls::TlsNative<'_> {
 ///     tls.native()
 /// }
 /// ```
@@ -630,7 +631,7 @@ pub trait QuicheTls: QuicTls {
 /// where what the session lends is reached:
 ///
 /// ```
-/// fn objects(tls: &mut curl_core::tls::QuicSession) -> curl_core::tls::TlsNative {
+/// fn objects(tls: &mut curl_core::tls::QuicSession) -> curl_core::tls::TlsNative<'_> {
 ///     tls.lend().native()
 /// }
 /// ```
@@ -649,7 +650,7 @@ impl QuicSession {
     }
 
     /// The library's own objects, as the application is told them.
-    pub(crate) fn native(&self) -> TlsNative {
+    pub(crate) fn native(&self) -> TlsNative<'_> {
         self.0.native()
     }
 
@@ -737,6 +738,19 @@ pub trait BindingNotes {
 }
 
 pub use curl_tls_native::{FreshQuicTls, LentQuicTls, TlsKind, TlsNative};
+pub(crate) use curl_tls_native::{Natives, Published, Watch};
+
+impl Natives for dyn TlsSession {
+    fn natives(&self) -> Option<TlsNative<'_>> {
+        self.native()
+    }
+}
+
+impl Natives for dyn crate::http3::Connection {
+    fn natives(&self) -> Option<TlsNative<'_>> {
+        Some(self.tls().native())
+    }
+}
 
 /// What the QUIC library does to a QUIC session's objects (C's
 /// `cb_setup`, `cf_ngtcp2_tls_ctx_setup`): handed the context once it is
@@ -1336,7 +1350,7 @@ impl TlsCx<'_> {
     /// connection's identity holds, the one it is pooled under
     /// (`CURLOPT_SSL_CTX_FUNCTION`). If it says no, the transfer fails
     /// with the kind it gave, said as C says it.
-    pub fn configure_context(&mut self, native: TlsNative) -> Result<(), ErrorKind> {
+    pub fn configure_context(&mut self, native: TlsNative<'_>) -> Result<(), ErrorKind> {
         let Some(setup) = self.peer.identity().context_setup() else {
             return Ok(());
         };
@@ -1663,7 +1677,7 @@ impl crate::conn::layer::ForTransfer for ContextHandler {
     fn hand_tls_context(
         &mut self,
         handler: &Handler<dyn TlsContextHandler>,
-        _: TlsNative,
+        _: TlsNative<'_>,
     ) -> Result<(), ErrorKind> {
         self.handed += 1;
         self.through = Some(handler.clone());
@@ -2106,7 +2120,7 @@ impl ContextSetup {
             fn configure(
                 &self,
                 _: &mut crate::multi::TransferCx<'_>,
-                _: TlsNative,
+                _: TlsNative<'_>,
             ) -> Result<(), ErrorKind> {
                 Ok(())
             }

@@ -61,7 +61,7 @@ const OTHER_LIBRARY: &str = "ngtcp2's crypto is not for the TLS library of the s
 
 /// `native`, if its library is the one the crypto is built for: the
 /// check every reading of a session's objects stands behind.
-fn of_crypto(native: TlsNative) -> Result<TlsNative, &'static str> {
+fn of_crypto(native: TlsNative<'_>) -> Result<TlsNative<'_>, &'static str> {
     match native.kind() == CRYPTO_KIND {
         true => Ok(native),
         false => Err(OTHER_LIBRARY),
@@ -2468,7 +2468,7 @@ mod tests {
 
     #[cfg(crypto = "ossl")]
     impl curl_core::tls::QuicTls for Watched {
-        fn native(&self) -> TlsNative {
+        fn native(&self) -> TlsNative<'_> {
             self.tls.native()
         }
 

@@ -1523,7 +1523,19 @@ impl<H: Host> Multi<H> {
     /// The TLS library's objects of the origin's connection a transfer
     /// holds, while it holds one, or of the one it only made once a call
     /// took that up (`CURLINFO_TLS_SSL_PTR`).
-    pub fn tls_native(&self, id: TransferId) -> Option<TlsNative> {
+    ///
+    /// They are borrowed from the multi: a call that may close the
+    /// connection ends the borrow first.
+    ///
+    /// ```compile_fail,E0502
+    /// use curl_core::multi::{Multi, NoEvents, TransferId};
+    /// fn keep(m: &mut Multi, id: TransferId) {
+    ///     let native = m.tls_native(id);
+    ///     m.perform(&mut NoEvents).unwrap();
+    ///     drop(native);
+    /// }
+    /// ```
+    pub fn tls_native(&self, id: TransferId) -> Option<TlsNative<'_>> {
         let slot = self.slots.app(id)?;
         tls_native_in(&self.slots, Some(&self.caches.pool), id)
             .or_else(|| raw::reserved_tls_native(Some(&self.caches.pool), &slot.easy))
@@ -2276,11 +2288,11 @@ fn pause_transfer<H: Host>(
 
 /// The TLS library's objects of the connection transfer `id`, whose run
 /// is in its slot, holds.
-fn tls_native_in<H: Host>(
-    slots: &Slots<H>,
-    pool: Option<&Pool>,
+fn tls_native_in<'a, H: Host>(
+    slots: &'a Slots<H>,
+    pool: Option<&'a Pool>,
     id: TransferId,
-) -> Option<TlsNative> {
+) -> Option<TlsNative<'a>> {
     slots.get(id)?.run.as_ref()?.state.tls_native(pool)
 }
 

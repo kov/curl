@@ -58,7 +58,7 @@ use crate::proto::{Before, Connect, DoPhase, DoStep, Ended, ProtoState, ProtoSte
 use crate::report::{Ends, Marked, Starts, Timer, TransferReport};
 use crate::text::Text;
 use crate::time::{Instant, TimeLimit};
-use crate::tls::{TlsNative, TlsWait};
+use crate::tls::{TlsNative, TlsWait, Watch};
 use crate::trace::{self, Ip};
 use crate::upload::{self, Readers};
 use crate::url::{self, GetOptions, ParseOptions, Part, SetOptions, Url};
@@ -464,7 +464,12 @@ impl TransferState {
     /// while another transfer's step has it out, it has none.
     /// A setup headed by the HTTPS connect filter has none until it is
     /// up, as C's filter has no chain below it until then.
-    pub(crate) fn tls_native(&self, pool: Option<&Pool>) -> Option<TlsNative> {
+    pub(crate) fn tls_native<'a>(&'a self, pool: Option<&'a Pool>) -> Option<TlsNative<'a>> {
+        self.tls_watch(pool)?.get()
+    }
+
+    /// The watch of those objects, as `tls_native` reaches them.
+    pub(crate) fn tls_watch<'a>(&'a self, pool: Option<&'a Pool>) -> Option<&'a Watch> {
         if let Some(c) = self.setup() {
             if c.https.is_some() {
                 return None;
@@ -818,7 +823,7 @@ impl TransferState {
     pub(crate) fn abandon<H: Host>(self, cx: &mut StepCx<'_, H>, http: &mut Inherited) {
         // Its connection's TLS objects are the handlers' to reach while it
         // goes, as C's transfer still holds its connection in `multi_done`.
-        cx.lent = self.tls_native(Some(&cx.rest.caches.pool));
+        cx.lent = self.tls_watch(Some(&cx.rest.caches.pool)).cloned();
         let done = match self {
             // It waits no longer (`curl_multi_remove_handle`, multi.c:860).
             TransferState::Pending => {
@@ -1831,7 +1836,7 @@ impl Attached {
 
 /// Replay a transfer's held output, from outside its step.
 pub(crate) fn flush<H: Host>(run: &mut Run, cx: &mut StepCx<'_, H>) -> Result<(), ErrorKind> {
-    cx.lent = run.state.tls_native(Some(&cx.rest.caches.pool));
+    cx.lent = run.state.tls_watch(Some(&cx.rest.caches.pool)).cloned();
     let flushed = run.state.flush_output(cx);
     cx.lent = None;
     flushed
@@ -1864,7 +1869,7 @@ pub(crate) fn step<H: Host>(run: &mut Run, cx: &mut StepCx<'_, H>) -> Wake {
     if let Some(lease) = run.state.lease_mut() {
         cx.rest.caches.pool.check_out(lease);
     }
-    cx.lent = run.state.tls_native(Some(&cx.rest.caches.pool));
+    cx.lent = run.state.tls_watch(Some(&cx.rest.caches.pool)).cloned();
     let wake = step_lent(run, cx);
     cx.lent = None;
     cx.setup_hides_tls = false;

@@ -2216,6 +2216,15 @@ fn cleared(
     ccc: Ccc,
     after_ccc: &[u8],
 ) -> (Result<(), ErrorKind>, Vec<u8>, String, std::time::Duration) {
+    cleared_with(ccc, after_ccc, |_| {})
+}
+
+/// The same, the transfer's options set as `set` says too.
+fn cleared_with(
+    ccc: Ccc,
+    after_ccc: &[u8],
+    set: impl FnOnce(&mut Options),
+) -> (Result<(), ErrorKind>, Vec<u8>, String, std::time::Duration) {
     use crate::tls::fake::{self, FakeTls, WELCOME};
     let tls = |plain: &[u8]| fake::records(plain).unwrap();
     let control = [
@@ -2250,6 +2259,7 @@ fn cleared(
     let url = "ftps://127.0.0.1:PORT/f";
     let (id, body, text) = added_with(&mut m, url, Some(libraries), |o| {
         o.line.make_mut().unwrap().ftp.ssl_ccc = ccc;
+        set(o);
     });
     let start = crate::time::Clock::now(&clock);
     let result = drive_to_completion(&mut m, id, &mut NoEvents).unwrap();
@@ -2389,6 +2399,127 @@ fn a_ccc_the_server_never_closes_fails_in_the_shutdown_s_time() {
     );
     // Nothing more was sent, in TLS or not.
     assert_eq!(after_ccc(&sent), "CCC\r\n", "{said}");
+}
+
+/// A debug handler noting, at each call, what it was given and the
+/// address of the context of the transfer's TLS objects it reached then,
+/// if it reached any (`CURLINFO_TLS_SESSION`).
+#[derive(Clone, Default)]
+struct ReachedTls(Arc<Lock<Vec<DebugCall>>>);
+
+/// A debug handler's call: what it was given, and the address of the
+/// context it reached.
+type DebugCall = (DebugKind, Vec<u8>, Option<usize>);
+
+impl DebugHandler for ReachedTls {
+    fn debug(&self, cx: &mut TransferCx<'_>, kind: DebugKind, data: &[u8]) {
+        let context = cx.tls_native(cx.me()).map(|n| n.context().addr().get());
+        self.0.lock().unwrap().push((kind, data.to_vec(), context));
+    }
+}
+
+impl ReachedTls {
+    fn installed(&self) -> impl FnOnce(&mut Options) + use<> {
+        let me = self.clone();
+        move |o| {
+            let debug = Handler::debug(me).unwrap();
+            o.callbacks.rare.set(|r| &mut r.debug, Some(debug)).unwrap();
+        }
+    }
+
+    /// The context reached as the command `command` was sent.
+    fn at_command(&self, command: &[u8]) -> Option<usize> {
+        let calls = self.0.lock().unwrap();
+        let (.., context) = calls
+            .iter()
+            .find(|(kind, data, _)| *kind == DebugKind::HeaderOut && data.starts_with(command))
+            .unwrap_or_else(|| panic!("{} sent", String::from_utf8_lossy(command)));
+        *context
+    }
+}
+
+/// Once `CCC` took the control connection's TLS off, its objects went
+/// with it: a handler reaches none as the login goes on in clear, as C's
+/// finds no TLS filter left (`Curl_ssl_cfilter_remove`), though it
+/// reached them while the TLS was on.
+#[test]
+fn the_tls_objects_go_with_the_tls_ccc_took_off() {
+    use crate::tls::fake::{self, CLOSE};
+    let mut ccc = fake::records(b"200 CCC\r\n").unwrap();
+    ccc.extend_from_slice(CLOSE);
+    let reached = ReachedTls::default();
+    let (result, _, _, _) = cleared_with(Ccc::Passive, &ccc, reached.installed());
+    assert_eq!(result, Ok(()));
+    assert!(reached.at_command(b"PBSZ").is_some(), "reached under TLS");
+    assert!(reached.at_command(b"CCC").is_some(), "reached under TLS");
+    assert_eq!(reached.at_command(b"PWD"), None, "gone with the TLS");
+    assert_eq!(reached.at_command(b"RETR"), None, "gone with the TLS");
+}
+
+/// A protected data connection's TLS objects are not the transfer's: its
+/// handlers reach the control connection's alone, as C's look at the
+/// connection's first chain (`conn->chain.cf`), the data connection's
+/// handshake made, failed and the connection closed in the step, which
+/// goes on to say so.
+#[test]
+fn a_data_connection_s_tls_objects_are_never_the_transfer_s() {
+    use crate::tls::fake::{self, FakeTls, WELCOME};
+    let tls = |plain: &[u8]| fake::records(plain).unwrap();
+    let control = [
+        WELCOME.to_vec(),
+        tls(b"220 hi\r\n"),
+        tls(b"331 password?\r\n"),
+        tls(b"230 in\r\n"),
+        tls(b"200 PBSZ\r\n"),
+        tls(b"200 PROT\r\n"),
+        tls(b"257 \"/\" is it\r\n"),
+        tls(b"229 Entering Extended Passive Mode (|||8022|)\r\n"),
+        tls(b"200 binary\r\n"),
+        tls(b"213 5\r\n"),
+        tls(b"150 here\r\n"),
+        tls(b"226 done\r\n"),
+        tls(b"221 bye\r\n"),
+    ];
+    let control: Vec<&[u8]> = control.iter().map(Vec::as_slice).collect();
+    let control = Conversation::replies(&control, false).per_send();
+    // The server's answer to the data connection's hello is not TLS.
+    let file = Conversation::replies(&[b"no TLS here\r\n\r\n"], true).per_send();
+    let (mut m, _, _) = clocked(&[&control], &[&file]);
+    let backend: &'static FakeTls = Box::leak(Box::new(FakeTls::ticketing().unwrap()));
+    let libraries = SharedLibraries::new(Libraries {
+        tls: Some(Library::Static(backend)),
+        ..Libraries::NONE
+    })
+    .unwrap();
+    let reached = ReachedTls::default();
+    let url = "ftps://127.0.0.1:PORT/f";
+    let (id, _, _) = added_with(&mut m, url, Some(libraries), reached.installed());
+    let result = drive_to_completion(&mut m, id, &mut NoEvents).unwrap();
+    let calls = reached.0.lock().unwrap().clone();
+    let said = || {
+        let lines = calls
+            .iter()
+            .map(|(_, data, _)| String::from_utf8_lossy(data));
+        lines.collect::<String>()
+    };
+    assert!(result.is_err(), "{}", said());
+    // The data connection's session was made, and failed reading its
+    // peer's answer: the connection is given up as EPSV's.
+    assert_eq!(backend.log().sessions, 2, "{}", said());
+    assert!(said().contains("Failed EPSV attempt"), "{}", said());
+    // Said in the step that closed the data connection, after it did.
+    let control_context = reached.at_command(b"PBSZ").expect("reached under TLS");
+    let given_up = calls
+        .iter()
+        .find(|(_, data, _)| data.starts_with(b"Failed EPSV attempt"))
+        .map(|(.., context)| *context);
+    assert_eq!(given_up, Some(Some(control_context)), "{}", said());
+    assert_eq!(
+        reached.at_command(b"PASV"),
+        Some(control_context),
+        "{}",
+        said()
+    );
 }
 
 /// A server that refuses `CCC` keeps the TLS: the login goes on in it.

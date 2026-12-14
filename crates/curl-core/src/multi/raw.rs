@@ -201,7 +201,7 @@ impl crate::conn::layer::ForTransfer for RawCx<'_> {
     fn hand_tls_context(
         &mut self,
         _: &crate::handler::Handler<dyn crate::handler::TlsContextHandler>,
-        _: crate::tls::TlsNative,
+        _: crate::tls::TlsNative<'_>,
     ) -> Result<(), ErrorKind> {
         Ok(())
     }
@@ -530,7 +530,7 @@ impl<H: Host> Multi<H> {
 
     /// As `tls_native`, for `easy`, not added, whose transfers this multi
     /// ran.
-    pub fn tls_native_for(&self, easy: &Easy) -> Option<crate::tls::TlsNative> {
+    pub fn tls_native_for<'a>(&'a self, easy: &'a Easy) -> Option<crate::tls::TlsNative<'a>> {
         reserved_tls_native(Some(&self.caches.pool), easy)
     }
 
@@ -544,14 +544,20 @@ impl<H: Host> Multi<H> {
 /// The TLS library's objects of the connection `easy` reserved, once a
 /// call took it up (C's `data->conn`, which that sets): none before, as
 /// the transfer that made it has let it go.
-pub(super) fn reserved_tls_native(
-    own: Option<&Pool>,
-    easy: &Easy,
-) -> Option<crate::tls::TlsNative> {
+pub(super) fn reserved_tls_native<'a>(
+    own: Option<&'a Pool>,
+    easy: &'a Easy,
+) -> Option<crate::tls::TlsNative<'a>> {
     let last = easy.last_conn.filter(|l| l.used)?;
     match easy.shared(Kind::Connections) {
-        Some(share) => share.pool().reserved_tls_native(last.id),
-        None => own?.reserved_tls_native(last.id),
+        // Out of the share's lock, read while the handle is borrowed: a
+        // reserved connection is closed only by a call on its handle.
+        Some(share) => share
+            .pool()
+            .reserved_natives(last.id)
+            .cloned()?
+            .get_while(easy),
+        None => own?.reserved_natives(last.id)?.get(),
     }
 }
 
@@ -588,7 +594,7 @@ impl Easy {
     /// The TLS library's objects of the connection the handle's last
     /// transfer only made, once a call took it up
     /// (`CURLINFO_TLS_SSL_PTR`).
-    pub fn tls_native(&self) -> Option<crate::tls::TlsNative> {
+    pub fn tls_native(&self) -> Option<crate::tls::TlsNative<'_>> {
         match &self.private {
             Some(private) => reserved_tls_native(Some(private.0.pool()), self),
             None => reserved_tls_native(None, self),

@@ -402,12 +402,12 @@ impl library::Conn for FakeConn {
         Ok(self.answer("alpn", format!("alpn({})", names.join(","))))
     }
 
-    fn configured(&self) -> curl_core::tls::TlsNative {
+    fn configured(&self) -> curl_core::tls::TlsNative<'_> {
         let ssl = NonNull::<u32>::dangling().cast();
         curl_core::tls::TlsNative::other(NonNull::<u64>::dangling().cast(), Some(ssl))
     }
 
-    fn native(&self) -> curl_core::tls::TlsNative {
+    fn native(&self) -> curl_core::tls::TlsNative<'_> {
         let ssl = NonNull::<u32>::dangling().cast();
         curl_core::tls::TlsNative::other(ssl, Some(ssl))
     }

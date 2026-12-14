@@ -14,7 +14,7 @@ use crate::tls::fake::{self, FakeTls, WELCOME};
 /// A library's objects as addresses, which a test can keep and compare.
 type Seen = (usize, Option<usize>);
 
-fn seen(native: TlsNative) -> Seen {
+fn seen(native: TlsNative<'_>) -> Seen {
     (
         native.context().addr().get(),
         native.session().map(|s| s.addr().get()),
@@ -29,7 +29,7 @@ type Note = (&'static str, Option<Seen>);
 struct Notes(Arc<Lock<Vec<Note>>>);
 
 impl Notes {
-    fn note(&self, at: &'static str, native: Option<TlsNative>) {
+    fn note(&self, at: &'static str, native: Option<TlsNative<'_>>) {
         self.0.lock().unwrap().push((at, native.map(seen)));
     }
 
@@ -43,7 +43,7 @@ impl Notes {
 struct Configure(Notes, Result<(), ErrorKind>);
 
 impl TlsContextHandler for Configure {
-    fn configure(&self, cx: &mut TransferCx<'_>, native: TlsNative) -> Result<(), ErrorKind> {
+    fn configure(&self, cx: &mut TransferCx<'_>, native: TlsNative<'_>) -> Result<(), ErrorKind> {
         self.0.note("given", Some(native));
         self.0.note("reached", cx.tls_native(cx.me()));
         self.1
@@ -187,7 +187,7 @@ fn a_handler_reaches_another_transfer_s_objects_by_its_id() {
     for _ in 0..20 {
         m.perform(&mut NoEvents).unwrap();
     }
-    let held = m.tls_native(one).expect("the first holds its connection");
+    let held = seen(m.tls_native(one).expect("the first holds its connection"));
     let notes = Notes::default();
     let other = Arc::new(Lock::new(Some(one)));
     let e = https(&libraries, |o| {
@@ -204,7 +204,7 @@ fn a_handler_reaches_another_transfer_s_objects_by_its_id() {
     let [("write", Some(own)), ("other", Some(theirs))] = notes[..] else {
         panic!("{notes:?}");
     };
-    assert_eq!(theirs, seen(held));
+    assert_eq!(theirs, held);
     assert_ne!(own.0, theirs.0, "another connection's context");
 }
 

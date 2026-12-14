@@ -119,20 +119,21 @@ impl<H: Host> crate::conn::layer::ForTransfer for StepCx<'_, H> {
     }
 
     /// The handler is given the context, which the transfer's handlers
-    /// reach meanwhile as its connection's (`CURLINFO_TLS_SESSION`).
+    /// reach meanwhile as its connection's (`CURLINFO_TLS_SESSION`): the
+    /// origin's on its first chain, as the step lends the session's
+    /// objects once made (`StepCx::lend`).
     fn hand_tls_context(
         &mut self,
         handler: &crate::handler::Handler<dyn crate::handler::TlsContextHandler>,
-        native: TlsNative,
+        native: TlsNative<'_>,
     ) -> Result<(), ErrorKind> {
-        let lent = if self.setup_hides_tls {
-            self.lent
+        let shown = !self.setup_hides_tls && self.rank == ConnRank::First;
+        let mut cx = if shown {
+            TransferCx::configuring(self, native)
         } else {
-            self.lent.replace(native)
+            TransferCx::new(self)
         };
-        let configured = handler.configure(&mut TransferCx::new(self), native);
-        self.lent = lent;
-        configured
+        handler.configure(&mut cx, native)
     }
 
     fn stop_recv(&mut self) {
@@ -272,10 +273,11 @@ impl crate::conn::layer::SessionSays for HeldSays {
 pub(crate) struct StepCx<'a, H: Host> {
     pub(crate) me: TransferId,
     pub(in crate::multi) rest: EngineRest<'a, H>,
-    /// The TLS library's objects of the connection the transfer holds,
-    /// lent for the step, whose run is out of reach of its handlers
-    /// (`TransferCx::tls_native`).
-    pub(super) lent: Option<TlsNative>,
+    /// A watch of the TLS library's objects of the connection the
+    /// transfer holds, lent for the step, whose run is out of reach of its
+    /// handlers (`TransferCx::tls_native`): it reads none once the session
+    /// that owns them is gone, whenever that is.
+    pub(super) lent: Option<Watch>,
     /// The setup the step moves on is headed by the HTTPS connect filter,
     /// whose chain below is no connection's until an attempt has made it
     /// (`cf_hc_connect` sets `cf->next` only then): its attempts' TLS
@@ -337,9 +339,14 @@ impl<H: Host> StepCx<'_, H> {
 
 impl<'a, H: Host> StepCx<'a, H> {
     /// The connection's TLS objects as the step changed them, lent for
-    /// the rest of it.
-    pub(in crate::multi) fn lend(&mut self, native: Option<TlsNative>) {
-        self.lent = native.filter(|_| !self.setup_hides_tls);
+    /// the rest of it: those of its first chain's origin, as C answers
+    /// from `conn->chain.cf` alone, and none while the HTTPS connect
+    /// filter hides its attempts'.
+    pub(in crate::multi) fn lend(&mut self, natives: Option<&Watch>) {
+        if self.rank != ConnRank::First {
+            return;
+        }
+        self.lent = natives.filter(|_| !self.setup_hides_tls).cloned();
     }
 
     pub(crate) fn new(me: TransferId, rest: EngineRest<'a, H>) -> StepCx<'a, H> {
@@ -394,7 +401,7 @@ impl<H: Host> StepCx<'_, H> {
         // read or written.
         let mut request = slot.run.lend_http()?;
         let mut cx = StepCx::new(id, self.rest.reborrow());
-        cx.lent = self.lent;
+        cx.lent.clone_from(&self.lent);
         cx.verbose.set(verbose);
         let r = f(&mut cx, &mut request);
         super::super::give_back_http(self.rest.tell.slots, self.rest.dirty, id, request);
@@ -412,7 +419,7 @@ impl<H: Host> StepCx<'_, H> {
         let mut cx = StepCx {
             me: self.me,
             rest: self.rest.reborrow(),
-            lent: self.lent,
+            lent: self.lent.clone(),
             setup_hides_tls: self.setup_hides_tls,
             quic_at: self.quic_at,
             quic_armed: self.quic_armed,
@@ -527,7 +534,7 @@ impl<H: Host> StepCx<'_, H> {
             .added(id, slot.owner.host().expect("the application's own"));
         let slot = rest.tell.slots.get_mut(id).expect("just added");
         let mut run = slot.run.take().expect("a new run in its slot");
-        let lent = self.lent;
+        let lent = self.lent.clone();
         let mut cx = StepCx::new(id, self.rest.reborrow());
         // On the stepping transfer's connection.
         cx.lent = lent;
@@ -999,10 +1006,10 @@ impl<H: Host> TransferCalls for StepCx<'_, H> {
         Some(self.ws.as_ref()?.ws().meta())
     }
 
-    fn tls_native(&self, id: TransferId) -> Option<TlsNative> {
+    fn tls_native(&self, id: TransferId) -> Option<TlsNative<'_>> {
         let slot = self.rest.tell.slots.app(id)?;
         if id == self.me {
-            return self.lent;
+            return self.lent.as_ref()?.get();
         }
         slot.run
             .as_ref()?
@@ -1011,11 +1018,11 @@ impl<H: Host> TransferCalls for StepCx<'_, H> {
     }
 }
 
-/// The TLS library's objects of the origin's connection, as its layers
-/// answered `LayerQuery::TlsNative`.
-pub(crate) fn native_of(answer: Option<LayerAnswer>) -> Option<TlsNative> {
+/// The watch of the TLS library's objects of the origin's connection, as
+/// its layers answered `LayerQuery::TlsNative`.
+pub(crate) fn native_of(answer: Option<LayerAnswer<'_>>) -> Option<&Watch> {
     match answer? {
-        LayerAnswer::TlsNative(native) => Some(native),
+        LayerAnswer::TlsNative(watch) => Some(watch),
         LayerAnswer::Alpn(..)
         | LayerAnswer::TlsWaits(_)
         | LayerAnswer::TlsDeferred
@@ -1036,7 +1043,7 @@ pub(crate) fn native_of(answer: Option<LayerAnswer>) -> Option<TlsNative> {
 /// connection was made for, if it is made over the network.
 pub(crate) fn query_alpn<H: Host>(
     cx: &mut StepCx<'_, H>,
-    answer: Option<LayerAnswer>,
+    answer: Option<LayerAnswer<'_>>,
     top: Component,
     route: Option<&crate::conn::NetRoute>,
 ) -> Option<crate::tls::Chosen> {

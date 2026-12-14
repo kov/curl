@@ -22,7 +22,7 @@ pub(crate) const TESTS: &[(&str, fn())] = &[
 /// The addresses of a library's objects, which a test can keep.
 type Objects = (usize, Option<usize>);
 
-fn objects(n: TlsNative) -> Objects {
+fn objects(n: TlsNative<'_>) -> Objects {
     (
         n.context().addr().get(),
         n.session().map(|s| s.addr().get()),
@@ -47,7 +47,7 @@ struct Noting {
 }
 
 impl TlsContextHandler for Noting {
-    fn configure(&self, _: &mut TransferCx<'_>, native: TlsNative) -> Result<(), ErrorKind> {
+    fn configure(&self, _: &mut TransferCx<'_>, native: TlsNative<'_>) -> Result<(), ErrorKind> {
         track::untracked(|| {
             let said = self.seen.lock().unwrap().lines.len();
             self.hands

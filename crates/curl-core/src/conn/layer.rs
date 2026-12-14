@@ -82,8 +82,9 @@ pub(crate) enum LayerQuery {
 
 /// What a layer answers a `LayerQuery`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum LayerAnswer {
-    TlsNative(crate::tls::TlsNative),
+pub(crate) enum LayerAnswer<'a> {
+    /// The origin's TLS session's objects, as it publishes them.
+    TlsNative(&'a crate::tls::Watch),
     /// What the peer chose, if it chose, and the TLS filter that says
     /// so: the origin's or an HTTPS proxy's.
     Alpn(Option<crate::tls::Chosen>, Component),
@@ -220,7 +221,7 @@ pub(crate) trait ForTransfer {
     fn hand_tls_context(
         &mut self,
         handler: &crate::handler::Handler<dyn crate::handler::TlsContextHandler>,
-        native: crate::tls::TlsNative,
+        native: crate::tls::TlsNative<'_>,
     ) -> Result<(), ErrorKind>;
 
     /// It stops receiving until the application unpauses it
@@ -935,7 +936,7 @@ impl LayerStack {
     }
 
     /// The answer of the topmost layer that answers `q`.
-    pub(crate) fn query(&self, q: LayerQuery) -> Option<LayerAnswer> {
+    pub(crate) fn query(&self, q: LayerQuery) -> Option<LayerAnswer<'_>> {
         self.layers
             .iter()
             .flat_map(|l| l.iter())
@@ -1234,7 +1235,7 @@ pub(crate) mod testing {
     pub(crate) struct Failed(pub(crate) ErrorKind);
 
     impl Part<Below<'_>> for Failed {
-        fn query(&self, q: LayerQuery) -> Option<LayerAnswer> {
+        fn query(&self, q: LayerQuery) -> Option<LayerAnswer<'_>> {
             match q {
                 LayerQuery::Failure => Some(LayerAnswer::Failure(self.0)),
                 LayerQuery::Spent => Some(LayerAnswer::Spent),

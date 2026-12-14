@@ -1064,7 +1064,7 @@ where
 
     /// The `gnutls_session_t`, as C hands it out for both the session
     /// and the context (`gtls_get_internals`).
-    fn native(&self) -> Option<TlsNative> {
+    fn native(&self) -> Option<TlsNative<'_>> {
         self.native_objects()
     }
 
@@ -1084,7 +1084,7 @@ impl<G: Gnutls> Session<G> {
 
     /// The `gnutls_session_t`, once made, as both the session and the
     /// context.
-    pub(crate) fn native_objects(&self) -> Option<TlsNative> {
+    pub(crate) fn native_objects(&self) -> Option<TlsNative<'_>> {
         Some(self.gs.as_ref()?.native())
     }
 

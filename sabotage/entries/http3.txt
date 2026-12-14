@@ -310,7 +310,7 @@ witness: curl-core proto::http::tests::h3_trace::a_body_in_flight_waits_for_its_
 file: crates/curl-core/src/proto/http3.rs
 witness: curl-core proto::http::tests::h3_trace::a_callback_reaches_the_quic_connection_s_tls_session
 --- old
-            LayerQuery::TlsNative => Some(LayerAnswer::TlsNative(self.quic.tls_native())),
+            LayerQuery::TlsNative => Some(LayerAnswer::TlsNative(self.quic.natives())),
 --- new
             LayerQuery::TlsNative => None,
 
@@ -508,9 +508,9 @@ witness: curl-core proto::http::tests::h3_trace::a_session_resumed_without_early
 file: crates/curl-core/src/conn/quic.rs
 witness: curl-core proto::http::tests::h3_trace::a_session_resumed_without_early_data_says_why
 --- old
-        if let Err(why) = self.conn.set_early_params(&ticket.params) {
+        if let Err(why) = self.conn.get_mut().set_early_params(&ticket.params) {
 --- new
-        if let Err(why) = self.conn.set_early_params(&ticket.params).and(Err("")).or(Ok::<(), &str>(())) {
+        if let Err(why) = self.conn.get_mut().set_early_params(&ticket.params).and(Err("")).or(Ok::<(), &str>(())) {
 
 === early data goes though the TLS library refused it
 file: crates/curl-core/src/conn/quic.rs
@@ -1402,7 +1402,8 @@ witness: curl-core proto::http::tests::h3_trace::a_session_resumed_without_early
 file: crates/curl-core/src/conn/quic.rs
 witness: curl-core proto::http::tests::h3_trace::a_request_goes_as_early_data_under_a_session_resumed
 --- old
-        conn.early_data_decided(&mut TlsCx::new(cx, component, peer), early)
+        conn.get_mut()
+            .early_data_decided(&mut TlsCx::new(cx, component, peer), early)
 --- new
         let _ = (conn, peer, component, early);
         Ok(())

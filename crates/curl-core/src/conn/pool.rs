@@ -233,7 +233,7 @@ impl ConnLease {
     }
 
     /// What the connection's layers answer `q` (`ConnSlot::query`).
-    pub(crate) fn query(&self, q: LayerQuery) -> Option<LayerAnswer> {
+    pub(crate) fn query(&self, q: LayerQuery) -> Option<LayerAnswer<'_>> {
         self.slot().query(q)
     }
 
@@ -249,7 +249,7 @@ impl ConnLease {
 impl Conn {
     /// What its layers answer `q`, the topmost that does: its session is
     /// on top, an HTTP/3 one the filter that answers for QUIC.
-    fn query(&self, q: LayerQuery) -> Option<LayerAnswer> {
+    fn query(&self, q: LayerQuery) -> Option<LayerAnswer<'_>> {
         let session = self
             .session()
             .and_then(|s| crate::conn::part::Part::query(s, q));
@@ -368,7 +368,7 @@ impl ConnSlot {
 
     /// What the connection's layers answer `q`, the topmost that does,
     /// while it is set up and once it is up.
-    pub(crate) fn query(&self, q: LayerQuery) -> Option<LayerAnswer> {
+    pub(crate) fn query(&self, q: LayerQuery) -> Option<LayerAnswer<'_>> {
         match self {
             ConnSlot::Connecting(m) => m.query(q),
             ConnSlot::Open(conn) => conn.query(q),
@@ -1556,9 +1556,9 @@ impl Pool {
         }
     }
 
-    /// The TLS library's objects of the connection `id`, reserved for its
-    /// handle, if the pool still has it there.
-    pub(crate) fn reserved_tls_native(&self, id: ConnId) -> Option<crate::tls::TlsNative> {
+    /// The watch of the TLS library's objects of the connection `id`,
+    /// reserved for its handle, if the pool still has it there.
+    pub(crate) fn reserved_natives(&self, id: ConnId) -> Option<&crate::tls::Watch> {
         match self.conns.get(id)? {
             Place::Reserved(slot) => crate::multi::state::native_of(
                 slot.as_slot()

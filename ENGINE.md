@@ -73,6 +73,10 @@ numbers are those of `SCOPE.md`.
    connection that speaks WebSocket, and it gives the WebSocket's state and its carrier and
    nothing else of the connection; the WebSocket stage of the pipeline and the upload's
    encoder find it there and assert it is, so a delivery that forgets the lend fails loudly.
+   The connection's TLS objects, which the handlers also reach, are no such exception: the
+   step holds a `Watch` of the cell the session's owner publishes them in (§4.9), an owned
+   handle that reads none once the session is gone, never a borrow of the connection or a
+   copy of its pointers.
 10. **Side effects are synchronous where C's are.** The timer callback fires inside `add`,
     `remove` and `pause`; the socket callback fires inside `remove` and `pause`; the pollset of
     each transfer is re-assessed right after it runs in `run_dirty`. Pause from a write
@@ -1127,8 +1131,8 @@ retry of a transfer fails it with SendError.
   holding a lease, from `Connecting` on, goes through `Done { result: Err(..), premature: true
   }`. `TransferState::fail(self, err)` picks the route from the variant, and a transfer already
   in `Done` or `Completed` keeps its result, as `multi_done` runs once. `abandon` is `remove`'s
-  premature end: past connecting, a last progress pass (`Curl_pgrsDone`) with the connection's
-  TLS objects lent, then the stream let go.
+  premature end: past connecting, a last progress pass (`Curl_pgrsDone`) with a watch of the
+  connection's TLS objects lent, then the stream let go.
 - **`enter_completed` is the one exit hook for the report**: the times a jump to the end skipped
   and the total (`mstate_enter_completed`, `Curl_pgrsCompleted`); the step that enters
   `Completed` clears the deadlines and queues the message and EASY_DONE.
@@ -2032,7 +2036,7 @@ pub(crate) trait Part<B: Lower> {                  // conn/part.rs; C's Curl_cft
     fn data_pending(&self, below: B) -> bool;                 // bytes a poll cannot see
     fn is_alive(&mut self, cx: &mut dyn LayerCx, below: B) -> Alive;
     fn shutdown(&mut self, cx: &mut dyn LayerCx, below: B) -> Result<Handshake, ErrorKind>;
-    fn query(&self, q: LayerQuery) -> Option<LayerAnswer>;    // TLS's objects, ALPN, waits
+    fn query(&self, q: LayerQuery) -> Option<LayerAnswer<'_>>; // TLS's objects, ALPN, waits
 }
 pub(crate) trait Layer: for<'a> Part<Below<'a>> + Send + Debug {   // conn/layer.rs
     fn recv(&mut self, cx: &mut dyn LayerCx, below: Below<'_>, buf: &mut [u8])
@@ -2150,7 +2154,8 @@ a handshake waiting for the application (`Curl_xfer_pause_recv`); the silent con
 section lends none of it, as C's internal handle has no debug function and no SSL_CTX
 callback. A connection's layers are
 asked from the top (`LayerStack::query`, the first that answers): `LayerQuery::TlsNative` is
-answered by the origin's TLS layer with its library's objects (§4.9), `LayerQuery::Alpn` with
+answered by the origin's TLS layer with a watch of its library's objects (§4.9, `LayerAnswer`
+borrows it from the layer), `LayerQuery::Alpn` with
 the protocol its peer chose of the offer, and `LayerQuery::TlsWaits` with what its session
 waits for, which the pollset's trace says. The key log is not on `LayerCx`: the shim's
 root and the tool own it and hand it to the backend.
@@ -2312,7 +2317,8 @@ set as a request opens its stream and let go as it is done); the session's event
 come with the transfer their stream is routed to, looked up as they come. What the session reads
 for a sibling's stream goes to it as it is read, in the order C delivers it, by lending that
 sibling's request to the step (`StepCx::lend_sibling`), its run read as out meanwhile as the
-unpause replay's is (§2.7, §5.3); the sibling is
+unpause replay's is (§2.7, §5.3), and a copy of the step's watch of the connection's TLS
+objects lent with it (§4.9), which reads none once the session is gone; the sibling is
 marked to run, not stepped in the same pass. A paused sibling's bytes wait in its pipeline's
 paused output, as C's client writer holds them. A sibling's body is read from its own buffer as
 the session frames it, and the streams the session closes as it sends are told once it is done.
@@ -3383,17 +3389,22 @@ pub trait TlsSession: Send {                       // one connection's TLS, neve
     fn shutdown(&mut self, io: &mut TlsIo<'_>) -> Result<Handshake, ErrorKind>;
     fn waits(&self) -> TlsWait;                    // Nothing, Recv or Send: C's io_need
     fn pending(&self) -> bool;                     // decrypted bytes not yet read
-    fn native(&self) -> Option<TlsNative>;         // the library's objects, once made
+    fn native(&self) -> Option<TlsNative<'_>>;     // the library's objects, once made
     fn chosen(&self) -> Option<Chosen>;           // what the peer chose by ALPN, once done
 }
-#[derive(Clone, Copy)] pub struct TlsNative {     // opaque to the core, which passes it on
+#[derive(Clone, Copy)] pub struct TlsNative<'a> { // opaque to the core, which passes it on
     kind: TlsKind,                                 // the library that made them
     context: NonNull<c_void>, session: Option<NonNull<c_void>>,  // SSL_CTX *, SSL *
+    objects: PhantomData<&'a ()>,                  // borrowed from what keeps them alive
 }                                                  // in curl-tls-native, re-exported
-impl TlsNative {
-    pub unsafe fn new(kind, context, session) -> TlsNative;  // live objects of kind's library
-    pub fn other(context, session) -> TlsNative;   // TlsKind::Other: of no library named
+impl<'a> TlsNative<'a> {
+    pub unsafe fn new(kind, context, session) -> TlsNative<'a>;  // live for 'a, kind's library
+    pub fn other(context, session) -> TlsNative<'a>; // TlsKind::Other: of no library named
 }
+pub struct Published<S: Natives + ?Sized>;         // an owner of the objects and their cell:
+                                                   // get_mut republishes, drop empties it
+#[derive(Clone)] pub struct Watch;                 // a reader's hold of the cell
+impl Watch { pub fn get(&self) -> Option<TlsNative<'_>>; }  // none once the owner is gone
 pub struct TlsIo<'a> { /* Below<'a>, &'a mut dyn LayerCx, the early bytes; private */ }
 impl TlsIo<'_> {                                   // what a library's BIO and callbacks reach
     pub fn recv(&mut self, buf: &mut [u8]) -> io::Result<Recv>;   // the early bytes first
@@ -3404,7 +3415,7 @@ impl TlsIo<'_> {                                   // what a library's BIO and c
     pub fn debugs(&self) -> bool;                  // a debug handler is set (fdebug)
     pub fn now(&self) -> Instant;                  // the pass's time (Curl_pgrs_now)
     pub fn configures_context(&self) -> bool;      // CURLOPT_SSL_CTX_FUNCTION is set
-    pub fn configure_context(&mut self, native: TlsNative) -> Result<(), ErrorKind>;
+    pub fn configure_context(&mut self, native: TlsNative<'_>) -> Result<(), ErrorKind>;
     pub fn pause_recv(&mut self);                  // Curl_xfer_pause_recv
     pub fn peer_alive(&mut self) -> bool;          // is_alive of the layers below
     pub fn unix_time(&self) -> i64;                // time(NULL), a ticket's lifetime's start
@@ -3881,9 +3892,24 @@ the transfer with its kind (`error signaled by SSL ctx callback`). A transfer's 
 objects of the origin's connection it holds (`TransferCx::tls_native`, `EventCx`, `NotifyCx` and
 `Multi::tls_native` alike, by id): through the run in its slot, its connection's layers asked
 (`LayerQuery::TlsNative`); for the stepping transfer, whose run is out of its slot, the step
-lends what its connection answers to its `StepCx` for the step, and the context handler's call
-lends the context it is given, as C's getinfo finds them on `data->conn`. None once the request
-is over (`Done`), as `multi_done` lets the connection go, nor without a connection. A session may
+lends its `StepCx` a watch of what its connection's first chain answers, and the context
+handler's call is given the context it configures, as C's getinfo finds them on `data->conn`'s
+first chain (`conn->chain.cf`): a data connection's are never the transfer's. None once the
+request is over (`Done`), as `multi_done` lets the connection go, nor without a connection.
+What is handed out is a `TlsNative<'a>`, borrowed from what reaches it: the handler's context,
+the multi, the handle; a value read in a handler is not kept past the call, nor one read from a
+multi across a call that may close the connection (`Multi::tls_native`'s doctest). The step
+cannot borrow the session while it calls a handler: the handler runs nested in `&mut` calls on
+the connection (a trace from the handshake, the context handler from inside the library's
+connect, a write from inside a receive). So the session's owner publishes its objects instead:
+the TLS layer, and QUIC's connection, hold their session as a `Published` (curl-tls-native),
+which keeps the objects the session last answered in a counted cell, republishes after each
+`&mut` call on the session (`Published::get_mut`'s guard), and empties the cell before the
+session drops. What the step lends is a `Watch` of that cell, never the pointers: a session
+gone, closed by `CCC`, by a failed data connection or by the connection's end, reads as none
+from then on, whatever still holds the watch, and what decides when the step lends one (the
+first chain alone, none while the HTTPS connect filter hides its attempts, none from
+`release` on) chooses between live objects and none, never a freed one. A session may
 stop the transfer's receiving (`TlsIo::pause_recv`, C's `Curl_xfer_pause_recv`): its handshake
 is not moved on and its pollset is empty (`paused 0/1 (r/w)`), its socket removed, until the
 application unpauses it. OpenSSL's objects are its `SSL_CTX` and `SSL`; its session calls the

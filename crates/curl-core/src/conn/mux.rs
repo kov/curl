@@ -142,7 +142,7 @@ impl<'a> Part<Carrier<'a>> for Session {
         }
     }
 
-    fn query(&self, q: LayerQuery) -> Option<LayerAnswer> {
+    fn query(&self, q: LayerQuery) -> Option<LayerAnswer<'_>> {
         match self {
             Session::H2(_) => None,
             Session::H3(h3) => h3.query(q),

@@ -272,7 +272,7 @@ impl Context {
     /// The handle, where it lives as long as the context, as both the
     /// session and the context: what C hands an application
     /// (`CURLINFO_TLS_SSL_PTR`, `CURLINFO_TLS_SESSION`).
-    pub(crate) fn native(&self) -> TlsNative {
+    pub(crate) fn native(&self) -> TlsNative<'_> {
         let h = NonNull::new(self.handle.as_ptr().cast_mut())
             .expect("a boxed handle")
             .cast();

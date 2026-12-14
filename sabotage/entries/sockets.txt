@@ -149,9 +149,9 @@ witness: curl-sys-abi tls_tests::a_reset_forgets_the_ssl_ctx_data
 file: crates/curl-sys-abi/src/tls.rs
 witness: curl-sys-abi tls_tests::the_ssl_ctx_function_and_getinfo_hand_out_the_connection_s_objects
 --- old
-            Some(n.context())
+        |n| Some(n.context())
 --- new
-            n.session()
+        |n| n.session()
 
 === a verify callback asking to be retried lets the handshake go on unpaused
 file: crates/curl-openssl/src/ssl.rs

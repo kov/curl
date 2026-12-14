@@ -876,7 +876,7 @@ impl library::Session for Session {
         Stapled::Status(status)
     }
 
-    fn native(&self) -> TlsNative {
+    fn native(&self) -> TlsNative<'_> {
         let s = self.0.cast();
         // SAFETY: a `gnutls_session_t` GnuTLS made, the library `GnuTls`
         // names, which the backend's session holds while its connection

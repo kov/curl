@@ -31,7 +31,7 @@ fn others() -> [TlsKind; 2] {
 /// Objects no library made, which nothing may read, claimed to be
 /// `kind`'s.
 #[allow(unsafe_code)]
-fn unreadable(kind: TlsKind) -> TlsNative {
+fn unreadable(kind: TlsKind) -> TlsNative<'static> {
     let (context, session) = (NonNull::dangling(), Some(NonNull::dangling()));
     if kind == TlsKind::Other {
         return TlsNative::other(context, session);
@@ -46,7 +46,7 @@ fn unreadable(kind: TlsKind) -> TlsNative {
 struct Claiming(TlsKind);
 
 impl QuicTls for Claiming {
-    fn native(&self) -> TlsNative {
+    fn native(&self) -> TlsNative<'_> {
         unreadable(self.0)
     }
 

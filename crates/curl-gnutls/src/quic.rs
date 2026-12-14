@@ -79,7 +79,7 @@ where
     G::Session: Send,
 {
     /// The `gnutls_session_t`, as both the session and the context.
-    fn native(&self) -> TlsNative {
+    fn native(&self) -> TlsNative<'_> {
         self.0.native_objects().expect("made as the session is")
     }
 

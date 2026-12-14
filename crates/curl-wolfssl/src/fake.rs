@@ -366,7 +366,7 @@ impl library::Ctx for FakeCtx {
         self.store = store.0;
     }
 
-    fn native(&self, ssl: Option<&FakeSsl>) -> curl_core::tls::TlsNative {
+    fn native(&self, ssl: Option<&FakeSsl>) -> curl_core::tls::TlsNative<'_> {
         let ssl = ssl.map(|_| NonNull::<u32>::dangling().cast());
         curl_core::tls::TlsNative::other(NonNull::<u64>::dangling().cast(), ssl)
     }

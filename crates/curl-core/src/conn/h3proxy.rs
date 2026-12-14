@@ -783,7 +783,7 @@ impl Part<Below<'_>> for H3Proxy {
         })
     }
 
-    fn query(&self, q: LayerQuery) -> Option<LayerAnswer> {
+    fn query(&self, q: LayerQuery) -> Option<LayerAnswer<'_>> {
         match q {
             LayerQuery::Failure => self.failure.map(LayerAnswer::Failure),
             LayerQuery::Tunnel => Some(LayerAnswer::Tunnel(H3P)),

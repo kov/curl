@@ -940,7 +940,7 @@ impl curl_core::handler::TlsContextHandler for Passing {
     fn configure(
         &self,
         _: &mut TransferCx<'_>,
-        _: curl_core::tls::TlsNative,
+        _: curl_core::tls::TlsNative<'_>,
     ) -> Result<(), ErrorKind> {
         Ok(())
     }
@@ -1172,8 +1172,9 @@ fn plain_get_allocations() -> u64 {
 
 /// What a TLS layer to a peer allocates beyond the same GET over plain
 /// HTTP, one by one: the route's `TlsIdentity` (its `TryArc`) and the CA file's
-/// copy in the options it holds; the `TlsLayer`'s box; the
-/// `LayerStack`'s box and its vector; the handshake's marker; the
+/// copy in the options it holds; the `TlsLayer`'s box; the cell the layer
+/// publishes the session's library objects in for the transfer's
+/// handlers (`Published`); the `LayerStack`'s box and its vector; the handshake's marker; the
 /// session's box and the copy of the host name it checks the
 /// certificate against; the host name ended
 /// by a zero byte for SNI, and the CA file's for OpenSSL, both freed as
@@ -1185,7 +1186,7 @@ fn plain_get_allocations() -> u64 {
 /// first, the slot's copy of the key and its list of sessions, and each
 /// ticket's DER. OpenSSL's own allocations are libc's, not counted, as
 /// C's memory tracker does not count them.
-const TLS_LAYER_EXTRA: u64 = 18;
+const TLS_LAYER_EXTRA: u64 = 19;
 
 /// What an HTTPS GET allocates beyond the same GET over plain HTTP: its
 /// TLS layer's (`TLS_LAYER_EXTRA`), and the handle's list of its resolves'
@@ -1247,7 +1248,7 @@ fn proxied_get(scheme: &str, proxy: SocketAddr, ca: &[u8]) -> (Got, u64) {
 
 /// What a GET through an HTTPS proxy allocates beyond the same GET
 /// through an HTTP proxy: what an HTTPS GET's TLS layer to its origin
-/// allocates (`TLS_LAYER_EXTRA`, 18), here to the proxy, and the proxy
+/// allocates (`TLS_LAYER_EXTRA`, 19), here to the proxy, and the proxy
 /// route's cold part holding the proxy's TLS identity.
 const HTTPS_PROXY_GET_EXTRA: u64 = TLS_LAYER_EXTRA + 1;
 
@@ -1289,7 +1290,8 @@ fn a_get_through_an_https_proxy_stays_within_its_allocation_budget() {
 /// two more are not yet itemised. Pinned at what the two make, the same
 /// on every leg: a count that may fall short leaves an extra allocation
 /// in the resumed GET unseen. Its TLS layer is the first's: the identity, the session's box and the
-/// host name's copy, the layer and the stack's box and list, the
+/// host name's copy, the layer, the cell its session's objects are
+/// published in, and the stack's box and list, the
 /// handshake's marker, the host name ended by a zero byte for SNI and the
 /// key its sessions are kept by.
 const RESUMED_GET_FEWER: u64 = 19;

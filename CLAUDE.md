@@ -48,7 +48,9 @@ Allowed to use unsafe, each opting in with `#![allow(unsafe_code)]`:
 - `crates/curl-tls-native/src/lib.rs`: the claims that two pointers are a named TLS library's
   objects (`TlsNative::new`), that they were just made for one QUIC session and nothing
   else uses them (`FreshQuicTls::new`), and that they are one QUIC session's own, lent by the
-  session that owns them (`LentQuicTls::new`): three unsafe declarations, no unsafe blocks.
+  session that owns them (`LentQuicTls::new`), and that the pointers a session's owner
+  publishes for its readers may move between threads with it (`Send` for the cell's `Kept`):
+  four unsafe declarations, no unsafe blocks.
 - `crates/curl-ngtcp2/tests/kind.rs` and `crates/curl-quiche/tests/kind.rs`: a false such claim
   on dangling pointers, which the QUIC library under test must refuse before reading them.
 - `crates/curl-psl/src/lib.rs`: libpsl, the public suffix list cookies are checked against.

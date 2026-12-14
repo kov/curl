@@ -68,7 +68,7 @@ fn check_peer<S: Ssl>(
 
 impl<W: Wolfssl> QuicTls for QuicSession<W> {
     /// The context and the session's object, as for a stream session.
-    fn native(&self) -> TlsNative {
+    fn native(&self) -> TlsNative<'_> {
         use curl_core::tls::TlsSession as _;
         self.0.native().expect("made as the session is")
     }

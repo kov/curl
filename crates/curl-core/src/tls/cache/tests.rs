@@ -992,7 +992,7 @@ fn a_session_made_under_a_context_handler_with_no_key_is_not_kept() {
         fn configure(
             &self,
             _: &mut crate::multi::TransferCx<'_>,
-            _: crate::tls::TlsNative,
+            _: crate::tls::TlsNative<'_>,
         ) -> Result<(), ErrorKind> {
             Ok(())
         }

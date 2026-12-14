@@ -279,12 +279,14 @@ impl Held {
 impl Ctx {
     /// The context, and `ssl` once made of it, as the application and
     /// the QUIC library are handed them.
-    fn native(&self, ssl: Option<&Held>) -> TlsNative {
+    fn native(&self, ssl: Option<&Held>) -> TlsNative<'_> {
         // SAFETY: an `SSL_CTX` and an `SSL` this crate's OpenSSL made,
         // the library `OpenSsl` names (its forks included, one linked by
-        // a build). The session holds both while its connection lives:
+        // a build), borrowed with the session's objects that hold them:
         // the context in `ctx`, the SSL in `ssl`, or the QUIC library
-        // does, whose connection is dropped before the session.
+        // does, whose connection is dropped before the session. Each is
+        // set once and freed only as the objects are dropped
+        // (`Drop for Objects`).
         unsafe { TlsNative::new(TlsKind::OpenSsl, self.0.cast(), ssl.map(|s| s.ptr().cast())) }
     }
 }
@@ -1941,7 +1943,7 @@ impl TlsSession for Session {
     }
 
     /// The `SSL_CTX`, and the `SSL` once made, as C hands them out.
-    fn native(&self) -> Option<TlsNative> {
+    fn native(&self) -> Option<TlsNative<'_>> {
         Some(self.objs.ctx.as_ref()?.native(self.objs.ssl.as_ref()))
     }
 
@@ -1964,7 +1966,7 @@ impl TlsSession for Session {
 struct QuicSession(Session);
 
 impl QuicTls for QuicSession {
-    fn native(&self) -> TlsNative {
+    fn native(&self) -> TlsNative<'_> {
         self.0.native().expect("made as the session is")
     }
 

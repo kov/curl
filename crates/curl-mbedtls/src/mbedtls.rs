@@ -805,7 +805,7 @@ impl library::Conn for Conn {
         })
     }
 
-    fn configured(&self) -> TlsNative {
+    fn configured(&self) -> TlsNative<'_> {
         let (config, ssl) = (self.o.config.ptr.cast(), self.o.ssl.ptr.cast());
         // SAFETY: an `mbedtls_ssl_config` and an `mbedtls_ssl_context`,
         // mbedTLS's, the library `MbedTls` names, initialised as the
@@ -814,7 +814,7 @@ impl library::Conn for Conn {
         unsafe { TlsNative::new(TlsKind::MbedTls, config, Some(ssl)) }
     }
 
-    fn native(&self) -> TlsNative {
+    fn native(&self) -> TlsNative<'_> {
         let ssl = self.o.ssl.ptr.cast();
         // SAFETY: the `mbedtls_ssl_context`, as above.
         unsafe { TlsNative::new(TlsKind::MbedTls, ssl, Some(ssl)) }

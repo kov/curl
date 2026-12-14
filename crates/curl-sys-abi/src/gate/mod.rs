@@ -17,6 +17,7 @@
 mod table;
 
 use core::cell::{Cell, OnceCell};
+use core::ffi::c_void;
 use core::ptr::NonNull;
 
 use curl_alloc::OutOfMemory;
@@ -372,28 +373,32 @@ impl Frame {
         }
     }
 
-    /// The TLS library's objects of the connection a transfer holds,
-    /// through the context lent.
+    /// The object `pick` chooses of the TLS library's objects of the
+    /// connection a transfer holds, through the context lent.
     ///
     /// # Safety
     ///
     /// As `options_mut`.
-    pub(crate) unsafe fn tls_native(self, id: TransferId) -> Option<TlsNative> {
+    pub(crate) unsafe fn tls_internals(
+        self,
+        id: TransferId,
+        pick: fn(TlsNative<'_>) -> Option<NonNull<c_void>>,
+    ) -> Option<NonNull<c_void>> {
         match self {
             Frame::Transfer(cx) => {
                 // SAFETY: as the caller guarantees, the adapter that lent
                 // the context does not use it until its callback returns.
-                unsafe { &*cx.as_ptr() }.tls_native(id)
+                unsafe { &*cx.as_ptr() }.tls_native(id).and_then(pick)
             }
             Frame::Event(cx) => {
                 // SAFETY: as the caller guarantees, the adapter that lent
                 // the context does not use it until its callback returns.
-                unsafe { &*cx.as_ptr() }.tls_native(id)
+                unsafe { &*cx.as_ptr() }.tls_native(id).and_then(pick)
             }
             Frame::Notify(cx) => {
                 // SAFETY: as the caller guarantees, the adapter that lent
                 // the context does not use it until its callback returns.
-                unsafe { &*cx.as_ptr() }.tls_native(id)
+                unsafe { &*cx.as_ptr() }.tls_native(id).and_then(pick)
             }
         }
     }

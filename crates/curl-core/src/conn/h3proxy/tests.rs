@@ -354,7 +354,7 @@ impl crate::conn::layer::ForTransfer for Asked {
     fn hand_tls_context(
         &mut self,
         _: &crate::handler::Handler<dyn crate::handler::TlsContextHandler>,
-        _: crate::tls::TlsNative,
+        _: crate::tls::TlsNative<'_>,
     ) -> Result<(), ErrorKind> {
         Err(ErrorKind::SslEngineInitfailed)
     }

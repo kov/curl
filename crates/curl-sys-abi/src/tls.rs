@@ -75,7 +75,7 @@ impl TlsContextHandler for Adapter {
     /// The function with the handle, the `SSL_CTX` and the data, as
     /// the application set them when the context is made
     /// (`ossl_init_ctx`'s call of `set.ssl_fsslctx`).
-    fn configure(&self, cx: &mut TransferCx<'_>, native: TlsNative) -> Result<(), ErrorKind> {
+    fn configure(&self, cx: &mut TransferCx<'_>, native: TlsNative<'_>) -> Result<(), ErrorKind> {
         let c = self.easy().tls();
         // Cleared since the transfer started: C calls none.
         let Some(f) = c.ctx else {
@@ -104,14 +104,12 @@ pub(crate) fn session_info(
     easy: &ShimEasy,
     info: CURLINFO,
 ) -> Result<*mut ffi::curl_tlssessioninfo, Recursive> {
-    let native = easy.tls_native()?;
-    let internals = native.and_then(|n| {
-        if info == ffi::CURLINFO_TLS_SSL_PTR {
-            n.session()
-        } else {
-            Some(n.context())
-        }
-    });
+    let pick: fn(TlsNative<'_>) -> _ = if info == ffi::CURLINFO_TLS_SSL_PTR {
+        |n| n.session()
+    } else {
+        |n| Some(n.context())
+    };
+    let internals = easy.tls_internals(pick)?;
     let tsi = easy.tsi.get();
     // SAFETY: the handle's own, which the application reads only once
     // getinfo returns, and no other call writes meanwhile.

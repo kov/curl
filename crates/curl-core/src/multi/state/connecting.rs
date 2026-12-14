@@ -502,7 +502,7 @@ impl Connecting {
 
     /// What the connection's layers answer `q`: the leading setup's, while
     /// it is set up.
-    pub(super) fn query(&self, q: LayerQuery) -> Option<LayerAnswer> {
+    pub(super) fn query(&self, q: LayerQuery) -> Option<LayerAnswer<'_>> {
         if self.second_leads() {
             return self.lead()?.query(q);
         }

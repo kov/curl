@@ -67,7 +67,7 @@ pub(crate) trait Part<B: Lower> {
 
     /// Answer a question asked of the connection, if it can; the pieces
     /// below are asked if it does not.
-    fn query(&self, _q: LayerQuery) -> Option<LayerAnswer> {
+    fn query(&self, _q: LayerQuery) -> Option<LayerAnswer<'_>> {
         None
     }
 

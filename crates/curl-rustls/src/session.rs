@@ -1024,7 +1024,7 @@ impl<G: Rustls> TlsSession for Session<G> {
 
     /// None: C hands out its `rustls_connection`, rustls-ffi's, which
     /// this build has none of (`DIVERGENCE.md`).
-    fn native(&self) -> Option<TlsNative> {
+    fn native(&self) -> Option<TlsNative<'_>> {
         None
     }
 

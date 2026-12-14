@@ -472,6 +472,9 @@ dependencies = [
 [[package]]
 name = "curl-tls-native"
 version = "0.1.0"
+dependencies = [
+ "curl-alloc",
+]
 
 [[package]]
 name = "curl-tool"

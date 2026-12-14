@@ -257,7 +257,7 @@ witness: curl-core proto::http::tests::tls::a_transfer_removed_mid_response_hear
 file: crates/curl-core/src/multi/state.rs
 witness: curl-core proto::http::tests::tls::a_transfer_removed_mid_response_hears_its_progress_once_more
 --- old
-        cx.lent = self.tls_native(Some(&cx.rest.caches.pool));
+        cx.lent = self.tls_watch(Some(&cx.rest.caches.pool)).cloned();
         let done = match self {
 --- new
         let done = match self {

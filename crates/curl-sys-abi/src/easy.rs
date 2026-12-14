@@ -564,18 +564,24 @@ impl ShimEasy {
         Ok(self.tls.get().expect("made above"))
     }
 
-    /// The TLS library's objects of the connection the handle's transfer
-    /// holds, wherever the transfer is, or of the one it only made.
-    pub(crate) fn tls_native(&self) -> Result<Option<TlsNative>, Recursive> {
+    /// The object `pick` chooses of the TLS library's objects of the
+    /// connection the handle's transfer holds, wherever the transfer is,
+    /// or of the one it only made: as the application is handed it, a
+    /// pointer whose lifetime the C API leaves to the application, read
+    /// while the borrow of the objects lasts.
+    pub(crate) fn tls_internals(
+        &self,
+        pick: fn(TlsNative<'_>) -> Option<NonNull<c_void>>,
+    ) -> Result<Option<NonNull<c_void>>, Recursive> {
         let Some((multi, id)) = self.added() else {
             let private = self.private_multi();
             let native = self.with_detached(|e| match private {
                 Some(m) => {
                     // SAFETY: the handle owns its private multi.
                     let m = unsafe { m.as_ref() };
-                    m.with_private_core(|core| core.tls_native_for(e))
+                    m.with_private_core(|core| core.tls_native_for(e).and_then(pick))
                 }
-                None => Ok(e.tls_native()),
+                None => Ok(e.tls_native().and_then(pick)),
             });
             return native.unwrap_or(Ok(None));
         };
@@ -585,10 +591,12 @@ impl ShimEasy {
         Ok(match on_multi.reach {
             // SAFETY: nothing runs on the multi, so its core is not
             // borrowed.
-            Reach::Direct(direct) => unsafe { multi.core_mut(direct) }.tls_native(id),
+            Reach::Direct(direct) => unsafe { multi.core_mut(direct) }
+                .tls_native(id)
+                .and_then(pick),
             // SAFETY: the frame is the innermost lent, and the borrow
             // ends with this call, inside its callback.
-            Reach::Frame(frame) => unsafe { frame.tls_native(id) },
+            Reach::Frame(frame) => unsafe { frame.tls_internals(id, pick) },
         })
     }
 

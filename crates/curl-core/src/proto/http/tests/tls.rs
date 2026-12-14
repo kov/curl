@@ -2945,7 +2945,7 @@ impl crate::handler::TlsContextHandler for Untouched {
     fn configure(
         &self,
         _: &mut crate::multi::TransferCx<'_>,
-        _: crate::tls::TlsNative,
+        _: crate::tls::TlsNative<'_>,
     ) -> Result<(), ErrorKind> {
         Ok(())
     }

@@ -182,7 +182,7 @@ pub(crate) trait Session: Send {
     fn stapled_status(&self, cert: &Self::Cert) -> Stapled;
     /// The session's own object, as both the session and the context,
     /// for the application (`CURLINFO_TLS_SSL_PTR`) and the QUIC library.
-    fn native(&self) -> curl_core::tls::TlsNative;
+    fn native(&self) -> curl_core::tls::TlsNative<'_>;
 
     /// The same, for the QUIC library to set up, while they are just made
     /// and not yet used: once, before any call talks through the session.

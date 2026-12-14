@@ -222,10 +222,10 @@ pub(crate) trait Conn: Send {
     fn alpn(&mut self, names: &[&[u8]]) -> Result<Rc, OutOfMemory>;
     /// The configuration and the context, for the application's turn
     /// at them (`CURLOPT_SSL_CTX_FUNCTION`).
-    fn configured(&self) -> curl_core::tls::TlsNative;
+    fn configured(&self) -> curl_core::tls::TlsNative<'_>;
     /// The context, as both the session and the context, for the
     /// application (`CURLINFO_TLS_SSL_PTR`).
-    fn native(&self) -> curl_core::tls::TlsNative;
+    fn native(&self) -> curl_core::tls::TlsNative<'_>;
 
     /// `mbedtls_ssl_handshake`.
     fn handshake(&mut self, call: &mut Call<'_, '_>) -> Rc;

@@ -960,7 +960,7 @@ impl Part<Below<'_>> for H2Proxy {
         }
     }
 
-    fn query(&self, q: LayerQuery) -> Option<LayerAnswer> {
+    fn query(&self, q: LayerQuery) -> Option<LayerAnswer<'_>> {
         match q {
             LayerQuery::Failure => self.failure.map(LayerAnswer::Failure),
             LayerQuery::Tunnel => Some(LayerAnswer::Tunnel(Component::H2Proxy)),

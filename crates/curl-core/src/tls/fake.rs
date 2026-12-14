@@ -896,7 +896,7 @@ impl TlsSession for FakeSession {
         !self.plain.is_empty() || (self.sticky && self.fed)
     }
 
-    fn native(&self) -> Option<TlsNative> {
+    fn native(&self) -> Option<TlsNative<'_>> {
         let session = self.made.then(|| NonNull::from(&self.body).cast());
         Some(TlsNative::other(NonNull::from(&self.out).cast(), session))
     }
@@ -1270,7 +1270,7 @@ impl FakeQuicSession {
 }
 
 impl QuicTls for FakeQuicSession {
-    fn native(&self) -> TlsNative {
+    fn native(&self) -> TlsNative<'_> {
         TlsNative::other(NonNull::dangling(), Some(NonNull::dangling()))
     }
 

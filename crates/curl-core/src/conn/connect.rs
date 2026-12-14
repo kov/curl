@@ -1407,7 +1407,7 @@ impl ConnectMachine {
     /// they handshake, wanting nothing else.
     /// What the layers of the connection to the first hop answer `q`,
     /// once it is dialed.
-    pub(crate) fn query(&self, q: LayerQuery) -> Option<LayerAnswer> {
+    pub(crate) fn query(&self, q: LayerQuery) -> Option<LayerAnswer<'_>> {
         match &self.stage {
             Stage::Dialed(d) => d.stream.query(q),
             Stage::Resolving(_) | Stage::Racing(_) => None,

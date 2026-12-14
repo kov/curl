@@ -366,7 +366,7 @@ impl Part<Below<'_>> for CapsuleLayer {
         }
     }
 
-    fn query(&self, q: LayerQuery) -> Option<LayerAnswer> {
+    fn query(&self, q: LayerQuery) -> Option<LayerAnswer<'_>> {
         match (q, self.failure) {
             (LayerQuery::Failure, Some(kind)) => Some(LayerAnswer::Failure(kind)),
             _ => None,

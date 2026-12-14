@@ -777,7 +777,7 @@ impl TlsContextHandler for Setup {
     fn configure(
         &self,
         _: &mut crate::multi::TransferCx<'_>,
-        _: TlsNative,
+        _: TlsNative<'_>,
     ) -> Result<(), ErrorKind> {
         Ok(())
     }
@@ -890,7 +890,7 @@ struct Forwarded {
 }
 
 impl QuicTls for Forwarded {
-    fn native(&self) -> TlsNative {
+    fn native(&self) -> TlsNative<'_> {
         TlsNative::other(NonNull::dangling(), Some(NonNull::dangling()))
     }
 

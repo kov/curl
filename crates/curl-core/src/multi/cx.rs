@@ -1031,11 +1031,28 @@ pub(super) fn tell<H: Host>(
 /// handlers live in an `Easy`, which has none.
 pub struct TransferCx<'a> {
     calls: &'a mut dyn TransferCalls,
+    /// The context a TLS context handler is given, which it reads as the
+    /// transfer's connection's while it is called.
+    configuring: Option<TlsNative<'a>>,
 }
 
 impl<'a> TransferCx<'a> {
     pub(crate) fn new(calls: &'a mut dyn TransferCalls) -> TransferCx<'a> {
-        TransferCx { calls }
+        TransferCx {
+            calls,
+            configuring: None,
+        }
+    }
+
+    /// The context of a TLS context handler, given `native`.
+    pub(crate) fn configuring(
+        calls: &'a mut dyn TransferCalls,
+        native: TlsNative<'a>,
+    ) -> TransferCx<'a> {
+        TransferCx {
+            calls,
+            configuring: Some(native),
+        }
     }
 
     /// The transfer whose handler this is.
@@ -1058,8 +1075,15 @@ impl<'a> TransferCx<'a> {
         self.calls.easy(id).map(Easy::report)
     }
 
-    /// As `Multi::tls_native`, this transfer's among them.
-    pub fn tls_native(&self, id: TransferId) -> Option<TlsNative> {
+    /// As `Multi::tls_native`, this transfer's among them: while a TLS
+    /// context handler is called, the context it is given, as the
+    /// transfer's connection's.
+    pub fn tls_native(&self, id: TransferId) -> Option<TlsNative<'_>> {
+        if id == self.me()
+            && let Some(native) = self.configuring
+        {
+            return Some(native);
+        }
         self.calls.tls_native(id)
     }
 
@@ -1237,7 +1261,7 @@ pub(crate) trait TransferCalls {
     fn easy_mut(&mut self, id: TransferId) -> Option<&mut Easy>;
     fn pause(&mut self, id: TransferId, req: PauseRequest) -> Result<(), ErrorKind>;
     fn fail(&mut self, why: &[u8]);
-    fn tls_native(&self, id: TransferId) -> Option<TlsNative>;
+    fn tls_native(&self, id: TransferId) -> Option<TlsNative<'_>>;
     /// The calls on the transfer's WebSocket, as `TransferCx`'s say.
     fn ws_send(
         &mut self,
@@ -1288,7 +1312,7 @@ impl<H: Host> TransferCalls for EventCalls<'_, '_, H> {
 
     fn fail(&mut self, _: &[u8]) {}
 
-    fn tls_native(&self, id: TransferId) -> Option<TlsNative> {
+    fn tls_native(&self, id: TransferId) -> Option<TlsNative<'_>> {
         self.cx.tls_native(id)
     }
 
@@ -1356,7 +1380,7 @@ impl TransferCalls for LoneCalls<'_> {
 
     fn fail(&mut self, _: &[u8]) {}
 
-    fn tls_native(&self, _: TransferId) -> Option<TlsNative> {
+    fn tls_native(&self, _: TransferId) -> Option<TlsNative<'_>> {
         None
     }
 
@@ -1440,7 +1464,7 @@ impl<H: Host> EventCx<'_, H> {
     }
 
     /// As `Multi::tls_native`.
-    pub fn tls_native(&self, id: TransferId) -> Option<TlsNative> {
+    pub fn tls_native(&self, id: TransferId) -> Option<TlsNative<'_>> {
         self.slots.app(id)?;
         super::tls_native_in(self.slots, self.pool, id)
     }
@@ -1649,7 +1673,7 @@ impl<H: Host> NotifyCx<'_, H> {
     }
 
     /// As `Multi::tls_native`.
-    pub fn tls_native(&self, id: TransferId) -> Option<TlsNative> {
+    pub fn tls_native(&self, id: TransferId) -> Option<TlsNative<'_>> {
         self.multi.tls_native(id)
     }
 

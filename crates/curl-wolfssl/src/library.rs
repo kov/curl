@@ -192,7 +192,7 @@ pub(crate) trait Ctx: Send {
     /// The context, and `ssl` once made of it, for the application
     /// (`CURLOPT_SSL_CTX_FUNCTION`, `CURLINFO_TLS_SESSION`,
     /// `CURLINFO_TLS_SSL_PTR`) and the QUIC library.
-    fn native(&self, ssl: Option<&Self::Ssl>) -> curl_core::tls::TlsNative;
+    fn native(&self, ssl: Option<&Self::Ssl>) -> curl_core::tls::TlsNative<'_>;
 
     /// The context, for the QUIC library to set up, while it is just made
     /// and not yet shared: once, before any session object is made of it.

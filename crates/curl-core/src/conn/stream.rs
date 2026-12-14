@@ -198,7 +198,7 @@ impl Stream {
     }
 
     /// What its layers answer `q`, the topmost that does.
-    pub(crate) fn query(&self, q: LayerQuery) -> Option<LayerAnswer> {
+    pub(crate) fn query(&self, q: LayerQuery) -> Option<LayerAnswer<'_>> {
         self.layers.query(q)
     }
 

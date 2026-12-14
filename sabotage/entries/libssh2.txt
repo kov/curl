@@ -190,49 +190,61 @@ witness: curl-core proto::ssh::libssh2::tests::a_done_that_never_ends_times_out_
 file: crates/curl-core/src/proto/ssh/libssh2.rs
 witness: curl-core proto::ssh::libssh2::tests::scp_s_channel_as_c_drives_it
 --- old
-                            failed = session_failure(rc);
-                            let kind = match failed {
+                    Err(failed) => failed,
 --- new
-                            let kind = match session_failure(rc) {
+                    Err(failed) => {
+                        let _ = failed;
+                        Ok(())
+                    }
 
 === an SCP channel that fails to be freed passes the upload
 file: crates/curl-core/src/proto/ssh/libssh2.rs
 witness: curl-core proto::ssh::libssh2::tests::scp_s_channel_as_c_drives_it
 --- old
-                            failed = session_failure(rc);
-                        }
+                        session_failure(rc)
+                    }
+                    Ok(closed) => {
 --- new
-                            let _ = session_failure(rc);
-                        }
+                        let _ = session_failure(rc);
+                        Ok(())
+                    }
+                    Ok(closed) => {
 
 === an SFTP file whose close fails is a transfer that succeeded
 file: crates/curl-core/src/proto/ssh/libssh2.rs
 witness: curl-core proto::ssh::libssh2::tests::an_sftp_file_whose_close_fails_fails_the_transfer
 --- old
-                if let Closed::Failed(rc) = closed {
-                    sc.next = None;
+                    Err(rc) => {
+                        sc.next = None;
+                        sc.to(cx, State::Stop);
+                        session_failure(rc)
+                    }
 --- new
-                if let Closed::Failed(rc) = closed
-                    && false
-                {
-                    sc.next = None;
+                    Err(rc) => {
+                        let _ = rc;
+                        let Ok(closed) = Closed::of::<core::convert::Infallible>(Ok(()));
+                        sc.sftp_closed(cx, closed);
+                        Ok(())
+                    }
 
 === a failed SFTP close still runs the commands after the transfer
 file: crates/curl-core/src/proto/ssh/libssh2.rs
 witness: curl-core proto::ssh::libssh2::tests::an_sftp_file_whose_close_fails_fails_the_transfer
 --- old
-                if let Closed::Failed(rc) = closed {
-                    sc.next = None;
-                    sc.to(cx, State::Stop);
-                    return session_failure(rc);
-                }
+                    Err(rc) => {
+                        sc.next = None;
+                        sc.to(cx, State::Stop);
+                        session_failure(rc)
+                    }
 --- new
-                if let Closed::Failed(rc) = closed
-                    && sc.next.is_none()
-                {
-                    sc.to(cx, State::Stop);
-                    return session_failure(rc);
-                }
+                    Err(rc) => {
+                        if let Some(next) = sc.next.filter(|&n| n != State::SftpClose) {
+                            sc.to(cx, next);
+                            return Ok(());
+                        }
+                        sc.to(cx, State::Stop);
+                        session_failure(rc)
+                    }
 
 === a directory to list refused for another reason than missing is made
 file: crates/curl-core/src/proto/ssh/libssh2.rs

@@ -13,6 +13,7 @@
 
 mod base;
 pub(crate) use base::GateKey;
+pub(crate) mod closed;
 pub(crate) mod dict;
 pub(crate) mod file;
 pub(crate) mod ftp;

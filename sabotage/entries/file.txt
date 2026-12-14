@@ -426,10 +426,21 @@ witness: curl-core proto::file::tests::a_file_cut_short_is_a_partial_file
 file: crates/curl-core/src/proto/file.rs
 witness: curl-core proto::file::tests::an_upload_s_failed_close_fails_it
 --- old
-        closed.map_err(|_| ErrorKind::WriteError)
+        Closed::of(closed).map_err(|_| ErrorKind::WriteError)
 --- new
         let _ = closed;
-        Ok(())
+        Closed::of(Ok::<(), ErrorKind>(()))
+
+=== an upload ends as done without its file's close
+file: crates/curl-core/src/proto/file.rs
+witness: curl-core proto::file::tests::an_upload_s_failed_close_fails_it
+--- old
+                    Some(written) => Ok(Written::uploaded(written.finish(cx)?)),
+--- new
+                    Some(written) => {
+                        let _ = written.finish(cx);
+                        Ok(DoStep::Did)
+                    }
 
 === an upload's file is closed only when its request is dropped
 file: crates/curl-core/src/proto/file.rs

@@ -24,6 +24,7 @@ use crate::multi::timers::TimeLeft;
 use crate::options::{Method, Ranged, Resume};
 use crate::progress;
 use crate::proto::DoStep;
+use crate::proto::closed::Closed;
 use crate::text::Text;
 use crate::trace;
 use crate::upload::chain::Body;
@@ -102,7 +103,7 @@ pub(crate) struct Written(std::fs::File);
 
 impl Written {
     /// Close it: the upload is done, or failed with a write error.
-    fn finish<H: Host>(self, cx: &StepCx<'_, H>) -> Result<(), ErrorKind> {
+    fn finish<H: Host>(self, cx: &StepCx<'_, H>) -> Result<Closed, ErrorKind> {
         let closed = fs::close(self.0);
         #[cfg(test)]
         let closed = if cx.easy().options().file_faults.close_fails {
@@ -112,7 +113,12 @@ impl Written {
         };
         #[cfg(not(test))]
         let _ = cx;
-        closed.map_err(|_| ErrorKind::WriteError)
+        Closed::of(closed).map_err(|_| ErrorKind::WriteError)
+    }
+
+    /// The upload ends as done only through its file's close.
+    fn uploaded(_: Closed) -> DoStep {
+        DoStep::Did
     }
 }
 
@@ -223,10 +229,10 @@ impl Request {
                 progress::update(cx, false)?;
                 // A close that fails fails the upload, unless it failed
                 // before (`file_upload`).
-                if let Some(written) = written {
-                    written.finish(cx)?;
+                match written {
+                    Some(written) => Ok(Written::uploaded(written.finish(cx)?)),
+                    None => Ok(DoStep::Did),
                 }
-                Ok(DoStep::Did)
             }
         }
     }

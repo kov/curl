@@ -169,7 +169,10 @@ through a count and a flag, the binding turns the pair into the `Result` at once
 Every output the tool writes ends through a close that returns `Result<Closed, _>`, `Closed`
 being `#[must_use]`: what may run only once the output is whole takes the `Closed`, and an
 output whose close C does not look at ends through `Closed::ignored_as_c`, which names the
-choice where it is made instead of leaving it to a dropped `Result`.
+choice where it is made instead of leaving it to a dropped `Result`. A protocol that wrote a
+file or a remote handle (`file:`'s upload, an SFTP file, libssh2's SCP channel) does the same
+with `proto::closed::Closed`: the step that ends the transfer as done takes it, and a broken
+transfer's close is let go of by name (`Closed::let_go`).
 
 ### One question, one answer
 

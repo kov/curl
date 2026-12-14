@@ -375,17 +375,17 @@ witness: curl-core proto::ssh::tests::a_download_from_the_end_starts_at_its_last
 file: crates/curl-core/src/proto/ssh/mod.rs
 witness: curl-core proto::ssh::tests::an_sftp_file_whose_close_fails_fails_the_transfer
 --- old
-                    if closed.is_err() {
+                    let closed = Closed::of(sc.session().close_file());
 --- new
-                    if closed.is_err() && false {
+                    let closed = Closed::of(sc.session().close_file().or(Ok(())));
 
 === a failed SFTP close with no failure before it fails as another than SSH's (libssh)
 file: crates/curl-core/src/proto/ssh/mod.rs
 witness: curl-core proto::ssh::tests::an_sftp_file_whose_close_fails_fails_the_transfer
 --- old
-                        let kind = sc.actual.err().unwrap_or(ErrorKind::Ssh);
+                            let kind = sc.actual.err().unwrap_or(ErrorKind::Ssh);
 --- new
-                        let kind = sc.actual.err().unwrap_or(ErrorKind::RecvError);
+                            let kind = sc.actual.err().unwrap_or(ErrorKind::RecvError);
 
 === an SCP send is not said as C's scp_send says it
 file: crates/curl-core/src/proto/ssh/mod.rs

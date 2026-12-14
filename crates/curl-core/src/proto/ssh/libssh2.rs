@@ -37,6 +37,7 @@ use crate::multi::Host;
 use crate::multi::state::{AfterRequest, StepCx};
 use crate::options::{CreateDirs, Resume, SshAuthTypes};
 use crate::progress::rate::Way;
+use crate::proto::closed::Closed;
 use crate::proto::{Connect, DoPhase, DoStep, Finish, ProtoStep};
 use crate::report::Timer;
 use crate::ssh::{KeyType, OpenMode, PollFlags};
@@ -295,20 +296,10 @@ impl From<ErrorKind> for Halt {
 /// How a state's work went.
 type Ran = Result<(), Halt>;
 
-/// How the file or directory open closed (`libssh2_sftp_close_handle`),
-/// a failure said already. One that failed fails the transfer, or is let
-/// go of by name where nothing more can fail.
-#[must_use = "a close that failed fails the transfer, or is let go of by name"]
-#[derive(Clone, Copy, Debug)]
-enum Closed {
-    Done,
-    Failed(Code),
-}
-
-impl Closed {
-    /// A broken transfer's close: whatever it came to, it was said, and
-    /// the transfer has failed already.
-    fn let_go(self) {}
+/// An SCP upload's channel step went: only its channel's close, or its
+/// free, ends it as done.
+fn scp_closed(_: Closed) -> Ran {
+    Ok(())
 }
 
 /// The most directory entries a listing's step reads before it gives the
@@ -590,7 +581,7 @@ impl Ssh2Conn {
     /// the SFTP session.
     fn sftp_shutdown(&mut self, says: &mut dyn Says) -> Ran {
         // A broken transfer's close failing is said, and goes on.
-        self.close_handle(says)?.let_go();
+        Closed::let_go(self.close_handle(says)?);
         let s = self.session();
         if s.has_sftp() {
             match s.sftp_shutdown(Let::Wait) {
@@ -604,26 +595,40 @@ impl Ssh2Conn {
         Ok(())
     }
 
-    /// The file or directory open closed, a failure said.
-    fn close_handle(&mut self, says: &mut dyn Says) -> Result<Closed, Halt> {
+    /// The file or directory open closed (`libssh2_sftp_close_handle`), a
+    /// failure said, with the code it failed with; one that failed fails
+    /// the transfer, or is let go of by name where nothing more can fail.
+    fn close_handle(&mut self, says: &mut dyn Says) -> Result<Result<Closed, Code>, Halt> {
         let s = self.session();
-        if s.has_handle() {
-            match s.sftp_close(Let::Wait) {
-                Err(rc) if rc.again() => return Err(Halt::Again),
-                Err(rc) => {
-                    let text = s.last_error().1;
-                    says.info_with(&[
-                        b"Failed to close libssh2 file: ",
-                        format_code(rc).as_bytes(),
-                        b" ",
-                        &text,
-                    ]);
-                    return Ok(Closed::Failed(rc));
-                }
-                Ok(()) => {}
-            }
+        if !s.has_handle() {
+            return Ok(Ok(Closed::nothing_open()));
         }
-        Ok(Closed::Done)
+        match Closed::of(s.sftp_close(Let::Wait)) {
+            Err(rc) if rc.again() => Err(Halt::Again),
+            Err(rc) => {
+                let text = s.last_error().1;
+                says.info_with(&[
+                    b"Failed to close libssh2 file: ",
+                    format_code(rc).as_bytes(),
+                    b" ",
+                    &text,
+                ]);
+                Ok(Err(rc))
+            }
+            Ok(closed) => Ok(Ok(closed)),
+        }
+    }
+
+    /// `SSH_SFTP_CLOSE`, the file closed: on to what was to follow it,
+    /// or the end; only a close that succeeded gets here.
+    fn sftp_closed(&mut self, says: &mut dyn Says, _: Closed) {
+        match self.next {
+            Some(next) if next != State::SftpClose => {
+                self.to(says, next);
+                self.next = Some(State::SftpClose);
+            }
+            _ => self.to(says, State::Stop),
+        }
     }
 
     /// `SSH_SESSION_DISCONNECT`: a channel still open freed first, then
@@ -1345,21 +1350,19 @@ impl Request {
                 let closed = sc.close_handle(cx)?;
                 self.path = None;
                 cx.ssh(format_args!("SFTP DONE done"));
-                // A close that fails fails the transfer, and nothing
-                // after it runs (`ssh_state_sftp_close`).
-                if let Closed::Failed(rc) = closed {
-                    sc.next = None;
-                    sc.to(cx, State::Stop);
-                    return session_failure(rc);
-                }
-                match sc.next {
-                    Some(next) if next != State::SftpClose => {
-                        sc.to(cx, next);
-                        sc.next = Some(State::SftpClose);
+                match closed {
+                    Ok(closed) => {
+                        sc.sftp_closed(cx, closed);
+                        Ok(())
                     }
-                    _ => sc.to(cx, State::Stop),
+                    // A close that fails fails the transfer, and nothing
+                    // after it runs (`ssh_state_sftp_close`).
+                    Err(rc) => {
+                        sc.next = None;
+                        sc.to(cx, State::Stop);
+                        session_failure(rc)
+                    }
                 }
-                Ok(())
             }
             State::SftpShutdown => sc.sftp_shutdown(cx),
             State::ScpTransInit => self.scp_trans_init2(cx, sc),
@@ -1398,63 +1401,71 @@ impl Request {
             // written is not known to have arrived (`ssh_state_scp_wait_close`).
             State::ScpWaitClose => {
                 let s = sc.session();
-                let mut failed = Ok(());
-                if s.has_channel() {
-                    match s.channel_wait_closed() {
-                        Err(rc) if rc.again() => return Err(Halt::Again),
-                        Err(rc) => {
-                            let text = s.last_error().1;
-                            failed = session_failure(rc);
-                            let kind = match failed {
-                                Err(Halt::Fail(kind)) => kind,
-                                _ => ErrorKind::Ssh,
-                            };
-                            trace::fail_with(
-                                cx,
-                                kind,
-                                &[
-                                    b"Channel failed to close: ",
-                                    format_code(rc).as_bytes(),
-                                    b" ",
-                                    &text,
-                                ],
-                            );
-                        }
-                        Ok(()) => {}
+                let closed = if s.has_channel() {
+                    Closed::of(s.channel_wait_closed())
+                } else {
+                    Ok(Closed::nothing_open())
+                };
+                let closed = match closed {
+                    Err(rc) if rc.again() => return Err(Halt::Again),
+                    Err(rc) => {
+                        let text = s.last_error().1;
+                        let failed = session_failure(rc);
+                        let kind = match failed {
+                            Err(Halt::Fail(kind)) => kind,
+                            _ => ErrorKind::Ssh,
+                        };
+                        trace::fail_with(
+                            cx,
+                            kind,
+                            &[
+                                b"Channel failed to close: ",
+                                format_code(rc).as_bytes(),
+                                b" ",
+                                &text,
+                            ],
+                        );
+                        Err(failed)
                     }
-                }
+                    Ok(closed) => Ok(closed),
+                };
                 sc.to(cx, State::ScpChannelFree);
-                failed
+                match closed {
+                    Ok(closed) => scp_closed(closed),
+                    Err(failed) => failed,
+                }
             }
             // A channel that fails to be freed fails the transfer too,
             // and its end is not said (`ssh_state_scp_channel_free`).
             State::ScpChannelFree => {
                 let s = sc.session();
-                let mut failed = Ok(());
-                if s.has_channel() {
-                    match s.channel_free(Let::Wait) {
-                        Err(rc) if rc.again() => return Err(Halt::Again),
-                        Err(rc) => {
-                            let text = s.last_error().1;
-                            trace::info_with(
-                                cx,
-                                &[
-                                    b"Failed to free libssh2 scp subsystem: ",
-                                    format_code(rc).as_bytes(),
-                                    b" ",
-                                    &text,
-                                ],
-                            );
-                            failed = session_failure(rc);
-                        }
-                        Ok(()) => {}
+                let freed = if s.has_channel() {
+                    Closed::of(s.channel_free(Let::Wait))
+                } else {
+                    Ok(Closed::nothing_open())
+                };
+                let ran = match freed {
+                    Err(rc) if rc.again() => return Err(Halt::Again),
+                    Err(rc) => {
+                        let text = s.last_error().1;
+                        trace::info_with(
+                            cx,
+                            &[
+                                b"Failed to free libssh2 scp subsystem: ",
+                                format_code(rc).as_bytes(),
+                                b" ",
+                                &text,
+                            ],
+                        );
+                        session_failure(rc)
                     }
-                }
-                if failed.is_ok() {
-                    cx.ssh(format_args!("SCP DONE phase complete"));
-                }
+                    Ok(closed) => {
+                        cx.ssh(format_args!("SCP DONE phase complete"));
+                        scp_closed(closed)
+                    }
+                };
                 sc.to(cx, State::Stop);
-                failed
+                ran
             }
             State::SessionDisconnect => sc.session_disconnect(cx),
             State::SessionFree => sc.session_free(cx),

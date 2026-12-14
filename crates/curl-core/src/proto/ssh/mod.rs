@@ -22,6 +22,7 @@ use std::fmt;
 use curl_alloc::{TryArc, TryVec as _};
 use curl_os::fs;
 
+use super::closed::Closed;
 use super::{Connect, DoPhase, DoStep, Finish, ProtoStep, Waiting};
 use crate::auth::creds::{Credentials, Takes};
 use crate::components::Component;
@@ -603,6 +604,19 @@ impl SshConn {
         }
     }
 
+    /// `SSH_SFTP_CLOSE`, the file closed: on to what was to follow it,
+    /// or the end; only a close that succeeded gets here.
+    fn sftp_closed(&mut self, says: &mut dyn Says, _: Closed) {
+        says.ssh(format_args!("SFTP DONE done"));
+        match self.next {
+            Some(next) if next != State::SftpClose => {
+                self.to(says, next);
+                self.next = Some(State::SftpClose);
+            }
+            _ => self.to(says, State::Stop),
+        }
+    }
+
     /// `SSH_SFTP_SHUTDOWN`: what a broken transfer left open closed, then
     /// the SFTP session.
     fn sftp_shutdown(&mut self, says: &mut dyn Says) {
@@ -610,7 +624,7 @@ impl SshConn {
         s.set_blocking(Blocking::No);
         s.free_aio();
         // A broken transfer's close is not looked at, as C's is not.
-        if let Err(Failed) = s.close_file() {}
+        Closed::let_go(Closed::of(s.close_file()));
         s.sftp_free();
         self.reading = None;
         self.writing = false;
@@ -624,7 +638,7 @@ impl SshConn {
         let s = self.session();
         s.scp_free();
         // Nor is the goodbye's.
-        if let Err(Failed) = s.close_file() {}
+        Closed::let_go(Closed::of(s.close_file()));
         s.sftp_free();
         s.disconnect();
         self.home = None;
@@ -1069,24 +1083,18 @@ impl Request {
                 State::SftpDownloadInit => self.sftp_download_init(cx, sc),
                 State::SftpDownloadStat => self.sftp_download_stat(cx, sc),
                 State::SftpClose => {
-                    let closed = sc.session().close_file();
+                    let closed = Closed::of(sc.session().close_file());
                     self.path = None;
-                    if closed.is_err() {
+                    match closed {
+                        Ok(closed) => sc.sftp_closed(cx, closed),
                         // A close that fails fails the transfer, as what
                         // failed before or as SSH's failure, and the
                         // session ends (`myssh_in_SFTP_CLOSE`).
-                        let text = sc.error_text();
-                        let kind = sc.actual.err().unwrap_or(ErrorKind::Ssh);
-                        trace::fail_with(cx, kind, &[b"Failed to close SFTP file: ", &text]);
-                        flow = sc.goto_error(cx, kind);
-                    } else {
-                        cx.ssh(format_args!("SFTP DONE done"));
-                        match sc.next {
-                            Some(next) if next != State::SftpClose => {
-                                sc.to(cx, next);
-                                sc.next = Some(State::SftpClose);
-                            }
-                            _ => sc.to(cx, State::Stop),
+                        Err(Failed) => {
+                            let text = sc.error_text();
+                            let kind = sc.actual.err().unwrap_or(ErrorKind::Ssh);
+                            trace::fail_with(cx, kind, &[b"Failed to close SFTP file: ", &text]);
+                            flow = sc.goto_error(cx, kind);
                         }
                     }
                 }

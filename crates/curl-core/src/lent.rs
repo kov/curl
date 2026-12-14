@@ -6,9 +6,12 @@
 /// `None`, and a caller at the library's boundary answers that with C's
 /// error for the call. It has no `Default`, so a home cannot be emptied
 /// with `mem::take`; it is taken only by [`Lent::with`], which puts it
-/// back.
+/// back; its state is private, so nothing else can take it out.
 #[derive(Debug)]
-pub(crate) enum Lent<T> {
+pub(crate) struct Lent<T>(State<T>);
+
+#[derive(Debug)]
+enum State<T> {
     Home(T),
     /// Lent to a [`Lent::with`] under way.
     Out,
@@ -16,28 +19,35 @@ pub(crate) enum Lent<T> {
 
 impl<T> Lent<T> {
     pub(crate) const fn new(value: T) -> Lent<T> {
-        Lent::Home(value)
+        Lent(State::Home(value))
+    }
+
+    /// A home whose value is out, as a test finds one while another use
+    /// has it.
+    #[cfg(test)]
+    pub(crate) const fn out() -> Lent<T> {
+        Lent(State::Out)
     }
 
     /// The value, if it is home.
     pub(crate) fn get(&self) -> Option<&T> {
-        match self {
-            Lent::Home(value) => Some(value),
-            Lent::Out => None,
+        match &self.0 {
+            State::Home(value) => Some(value),
+            State::Out => None,
         }
     }
 
     /// The value, if it is home.
     pub(crate) fn get_mut(&mut self) -> Option<&mut T> {
-        match self {
-            Lent::Home(value) => Some(value),
-            Lent::Out => None,
+        match &mut self.0 {
+            State::Home(value) => Some(value),
+            State::Out => None,
         }
     }
 
     /// Whether it is lent to a [`Lent::with`] under way.
     pub(crate) fn is_out(&self) -> bool {
-        matches!(self, Lent::Out)
+        matches!(self.0, State::Out)
     }
 
     /// Run `f` with the value `home` finds in `owner`, out of its home
@@ -50,9 +60,9 @@ impl<T> Lent<T> {
         home: impl Fn(&mut O) -> &mut Lent<T>,
         f: impl FnOnce(&mut O, &mut T) -> R,
     ) -> Option<R> {
-        let value = match std::mem::replace(home(owner), Lent::Out) {
-            Lent::Home(value) => value,
-            Lent::Out => return None,
+        let value = match std::mem::replace(&mut home(owner).0, State::Out) {
+            State::Home(value) => value,
+            State::Out => return None,
         };
         let mut out = Out {
             owner,
@@ -78,7 +88,7 @@ impl<O: ?Sized, T, P: Fn(&mut O) -> &mut Lent<T>> Drop for Out<'_, O, T, P> {
         let value = self.value.take().expect("put back once");
         let slot = (self.home)(self.owner);
         if slot.is_out() {
-            *slot = Lent::Home(value);
+            slot.0 = State::Home(value);
         } else if !std::thread::panicking() {
             panic!("a value lent is put back where it was taken out");
         }

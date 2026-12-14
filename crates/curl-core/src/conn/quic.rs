@@ -3415,7 +3415,7 @@ pub(crate) mod tests {
         let (mut q, mut cx) = quic_over(&script, true);
         cx.below = Some(Layers::default());
         // The proxy's connection has the multi's room.
-        cx.room = Lent::Out;
+        cx.room = Lent::out();
         q.ingress(&mut cx).unwrap();
         script.lock().unwrap().path_max_payload = 70_000;
         q.ingress(&mut cx).unwrap();
@@ -3426,6 +3426,19 @@ pub(crate) mod tests {
         let (mut q, mut cx) = quic(&script);
         q.ingress(&mut cx).unwrap();
         assert!(matches!(cx.room.get(), Some(Some(room)) if room.slots() == BATCH));
+    }
+
+    /// The multi's room goes to one receive at a time: a receive on a
+    /// socket that finds it out, a receive inside a receive on it, which
+    /// nothing makes, fails loudly rather than receive in a room of its
+    /// own.
+    #[test]
+    #[should_panic(expected = "lent to one receive at a time")]
+    fn a_receive_finding_the_multis_room_out_is_refused() {
+        let script = Script::new();
+        let (mut q, mut cx) = quic(&script);
+        cx.room = Lent::out();
+        q.ingress(&mut cx).unwrap();
     }
 
     /// The layer under a connection over a tunnel: nothing to read or

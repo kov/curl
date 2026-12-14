@@ -3,7 +3,7 @@ file: crates/curl-core/src/lent.rs
 witness: curl-core lent::tests::a_value_out_reads_as_absent_and_comes_back
 --- old
         if slot.is_out() {
-            *slot = Lent::Home(value);
+            slot.0 = State::Home(value);
         } else if !std::thread::panicking() {
 --- new
         if slot.is_out() {
@@ -15,31 +15,31 @@ file: crates/curl-core/src/lent.rs
 witness: curl-core lent::tests::a_value_out_goes_back_when_its_use_unwinds
 --- old
         if slot.is_out() {
-            *slot = Lent::Home(value);
+            slot.0 = State::Home(value);
 --- new
         if slot.is_out() && !std::thread::panicking() {
-            *slot = Lent::Home(value);
+            slot.0 = State::Home(value);
 
 === a value lent is put back over what its use left in its home
 file: crates/curl-core/src/lent.rs
 witness: curl-core lent::tests::a_value_put_back_over_another_is_refused
 --- old
         if slot.is_out() {
-            *slot = Lent::Home(value);
+            slot.0 = State::Home(value);
         } else if !std::thread::panicking() {
             panic!("a value lent is put back where it was taken out");
         }
 --- new
-        *slot = Lent::Home(value);
+        slot.0 = State::Home(value);
 
 === a use inside its own use aborts rather than finding nothing
 file: crates/curl-core/src/lent.rs
 witness: curl-core lent::tests::a_use_inside_its_own_use_finds_nothing_to_take
 --- old
-            Lent::Out => return None,
+            State::Out => return None,
         };
 --- new
-            Lent::Out => panic!("out"),
+            State::Out => panic!("out"),
         };
 
 === a receive while the decoder is out decodes with a fresh one

@@ -1953,3 +1953,11 @@ features: test-util,debug-hooks
                             Ok(_) if self.wire.h3().is_some_and(|s| !s.body_eos()) => {
 --- new
                             Ok(_) if false => {
+
+=== a receive inside a receive on the multi's room takes a room of its own
+file: crates/curl-core/src/conn/quic.rs
+witness: curl-core conn::quic::tests::a_receive_finding_the_multis_room_out_is_refused
+--- old
+        .expect("the multi's receive room is lent to one receive at a time")
+--- new
+        .unwrap_or_else(|| self.recv_packets(cx, &mut socket_room()?))

@@ -7,10 +7,9 @@ The tests/http harness writes each run's standard error over the last
 into `$TRACES_KEEP/<case>/<seq>.<phase>.<program>.err`. Only the `call`
 phase's runs are the case's own: a fixture of a wider scope runs in the
 setup of whichever case comes first on its worker, which differs from run
-to run. A client given an
-environment of its own (`run_env`) gets `CURL_DEBUG` added, as
-`LocalClient` already passes it on: otherwise its case would run untraced
-on both legs and compare equal.
+to run. A client given an environment of its own (`run_env`) gets
+`CURL_DEBUG` added, as `LocalClient` already passes it on: otherwise its
+case would run untraced on both legs and compare equal.
 
 Loaded with `-p traces_pytest`, this directory on PYTHONPATH; xdist loads it
 in every worker.

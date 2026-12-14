@@ -933,12 +933,13 @@ fn route_cold<H: Host>(
                 account,
                 alternative_to_user,
                 ssl_ccc,
+                ssl_auth,
+                use_epsv,
+                use_eprt,
                 // Each transfer's own: how it opens its data connection,
                 // what it sends to get or put its file, and the
                 // application's handlers for a wildcard download.
                 method: _,
-                use_epsv: _,
-                use_eprt: _,
                 use_pret: _,
                 skip_pasv_ip: _,
                 port: _,
@@ -950,10 +951,6 @@ fn route_cold<H: Host>(
                 chunk_begin: _,
                 chunk_end: _,
                 fnmatch: _,
-                // Read as TLS is asked for with `AUTH`, which the
-                // connection's TLS settings and `use_ssl` decide; C
-                // matches no connection by it either.
-                ssl_auth: _,
             } = &options.line.ftp;
             let given = |v: &Option<crate::options::ForOrigin<Vec<u8>>>| match (v, trusted) {
                 (Some(v), Some(trusted)) => copy_bytes(v.get(trusted)).map(Some),
@@ -963,6 +960,9 @@ fn route_cold<H: Host>(
                 account: given(account)?,
                 alternative_to_user: given(alternative_to_user)?,
                 ccc: *ssl_ccc,
+                ssl_auth: *ssl_auth,
+                use_epsv: *use_epsv,
+                use_eprt: *use_eprt,
             })
         }
         _ => None,
@@ -976,6 +976,7 @@ fn route_cold<H: Host>(
         use_ssl,
         ftp,
         ssh: proto.take_ssh_setup(),
+        login_setup: proto.take_login_setup(options)?,
         haproxy: haproxy(options)?,
         socks: socks5.then(|| {
             let auth = options.proxy.socks5_auth;

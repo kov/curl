@@ -168,16 +168,15 @@ pub(crate) struct FtpConn {
     /// The server's system, once asked (`server_os`).
     server_os: Option<Vec<u8>>,
     /// Passive data connections are asked for with `EPSV`
-    /// (`bits.ftp_use_epsv`).
+    /// (`bits.ftp_use_epsv`), as its route says until one is refused.
     use_epsv: bool,
-    /// Active ones are offered with `EPRT` (`bits.ftp_use_eprt`).
+    /// Active ones are offered with `EPRT` (`bits.ftp_use_eprt`),
+    /// likewise.
     use_eprt: bool,
     /// The data connection is protected by TLS (`bits.ftp_use_data_ssl`).
     data_tls: bool,
-    /// How far its first transfer asked for TLS (`use_ssl`).
-    use_ssl: UseSsl,
-    /// What of its route few routes have, the credentials it logs in
-    /// with among it: the route owns them.
+    /// What of its route few routes have, the credentials and the
+    /// settings it logs in with among it: the route owns them.
     cold: Option<TryArc<RouteCold>>,
     /// The TLS identity it is upgraded with, made for it as it was set
     /// up, if it may be (`NetRoute::upgrade`).
@@ -200,11 +199,20 @@ fn login_of(cold: &Option<TryArc<RouteCold>>) -> Option<&Credentials> {
     cold.as_deref().and_then(|c| c.login.as_ref())
 }
 
-/// What the connection logs in with beyond its credentials: the account
-/// and the alternative to `USER`, as the request's gate let them in
-/// (`route_cold`).
-fn setup_of(cold: &Option<TryArc<RouteCold>>) -> Option<&crate::conn::FtpSetup> {
-    cold.as_deref().and_then(|c| c.ftp.as_ref())
+/// What the connection is set up and logs in with beyond its
+/// credentials: the account and the alternative to `USER`, as the
+/// request's gate let them in, its `CCC`, its `AUTH` and its data
+/// connections' commands (`route_cold`), which every FTP route has.
+fn setup_of(cold: &Option<TryArc<RouteCold>>) -> &crate::conn::FtpSetup {
+    cold.as_deref()
+        .and_then(|c| c.ftp.as_ref())
+        .expect("an FTP connection's route has its setup")
+}
+
+/// How far the connection asks for TLS (`ftpc->use_ssl`), as its route
+/// says.
+fn use_ssl_of(cold: &Option<TryArc<RouteCold>>) -> UseSsl {
+    RouteCold::of(cold).use_ssl
 }
 
 /// What a transfer knows of its control connection, for the data
@@ -688,7 +696,8 @@ impl Request {
     /// The connection's FTP state, set up the first time (`ftp_connect`,
     /// `ftp_setup_connection`'s connection half), the greeting awaited.
     fn conn_state<H: Host>(&mut self, cx: &mut StepCx<'_, H>, lease: &mut ConnLease) -> Step {
-        let options = cx.easy().options();
+        let cold = lease.conn().net_route().and_then(|r| r.cold.clone());
+        let setup = setup_of(&cold);
         let pc = FtpConn {
             pp: Pingpong::new(cx.now()),
             state: State::Stop,
@@ -696,11 +705,10 @@ impl Request {
             entry_path: None,
             prev_path: None,
             server_os: None,
-            use_epsv: options.line.ftp.use_epsv,
-            use_eprt: options.line.ftp.use_eprt,
+            use_epsv: setup.use_epsv,
+            use_eprt: setup.use_eprt,
             data_tls: false,
-            use_ssl: options.line.use_ssl,
-            cold: lease.conn().net_route().and_then(|r| r.cold.clone()),
+            cold,
             upgrade: lease.conn().net_route().and_then(|r| r.upgrade().cloned()),
             proto_connecting: false,
         };
@@ -920,7 +928,7 @@ impl Request {
                 } else if self.use_ssl(pc) > UseSsl::Control {
                     return Err(ErrorKind::UseSslFailed);
                 }
-                if cx.easy().options().line.ftp.ssl_ccc != Ccc::None {
+                if setup_of(&pc.cold).ccc != Ccc::None {
                     send(cx, pc, carrier, &[b"CCC"])?;
                     set_state(cx, pc, State::Ccc);
                     Ok(())
@@ -1041,10 +1049,9 @@ impl Request {
     /// How far the connection asks for TLS: an implicit TLS scheme asks
     /// for it on both connections (`ftp_use_ssl`).
     fn use_ssl(&self, pc: &FtpConn) -> UseSsl {
-        if pc.use_ssl == UseSsl::None && self.base.peer().scheme().over_tls() {
-            UseSsl::All
-        } else {
-            pc.use_ssl
+        match use_ssl_of(&pc.cold) {
+            UseSsl::None if self.base.peer().scheme().over_tls() => UseSsl::All,
+            use_ssl => use_ssl,
         }
     }
 
@@ -1061,7 +1068,9 @@ impl Request {
         if code == 230 {
             // Logged in already: taken as the login, where it may be had
             // without TLS.
-            if let TlsGate::Proceed(_gate) = tls_gate(pc.use_ssl, carrier.over_tls(), false) {
+            if let TlsGate::Proceed(_gate) =
+                tls_gate(use_ssl_of(&pc.cold), carrier.over_tls(), false)
+            {
                 return self.user_resp(cx, pc, carrier, code);
             }
         } else if code != 220 {
@@ -1072,10 +1081,10 @@ impl Request {
             ));
         }
         // `AUTH` is always tried.
-        match tls_gate(pc.use_ssl, carrier.over_tls(), true) {
+        match tls_gate(use_ssl_of(&pc.cold), carrier.over_tls(), true) {
             TlsGate::Upgrade | TlsGate::Refuse => {
                 self.auth_tries = 0;
-                (self.auth_at, self.auth_next) = match cx.easy().options().line.ftp.ssl_auth {
+                (self.auth_at, self.auth_next) = match setup_of(&pc.cold).ssl_auth {
                     SslAuth::Default | SslAuth::Ssl => (0, true),
                     SslAuth::Tls => (1, false),
                 };
@@ -1110,7 +1119,7 @@ impl Request {
             self.auth_at = if self.auth_next { 1 } else { 0 };
             send(cx, pc, carrier, &[b"AUTH ", AUTHS[self.auth_at]])
         } else {
-            match upgrade_refused(pc.use_ssl) {
+            match upgrade_refused(use_ssl_of(&pc.cold)) {
                 Some(gate) => self.user(cx, pc, carrier, gate),
                 // Not asked of TLS at all, it would not have asked.
                 None => Err(ErrorKind::UseSslFailed),
@@ -1145,7 +1154,7 @@ impl Request {
             self.tls_made = Some(cx.now());
         }
         pc.data_tls = false;
-        match tls_gate(pc.use_ssl, carrier.over_tls(), false) {
+        match tls_gate(use_ssl_of(&pc.cold), carrier.over_tls(), false) {
             TlsGate::Proceed(gate) => self.user(cx, pc, carrier, gate),
             TlsGate::Upgrade | TlsGate::Refuse => Err(ErrorKind::UseSslFailed),
         }
@@ -1161,7 +1170,7 @@ impl Request {
         carrier: &mut Carrier<'_>,
     ) -> Step {
         let deadline = self.clearing.expect("clearing after CCC");
-        let goodbye = match cx.easy().options().line.ftp.ssl_ccc {
+        let goodbye = match setup_of(&pc.cold).ccc {
             Ccc::Active => crate::tls::Goodbye::Mutual,
             Ccc::Passive | Ccc::None => crate::tls::Goodbye::Heard,
         };
@@ -1242,7 +1251,7 @@ impl Request {
         } else if code / 100 == 2 {
             self.logged_in(cx, pc, carrier)
         } else if code == 332 {
-            let Some(account) = setup_of(&pc.cold).and_then(|f| f.account.as_deref()) else {
+            let Some(account) = setup_of(&pc.cold).account.as_deref() else {
                 return Err(trace::fail(
                     cx,
                     ErrorKind::LoginDenied,
@@ -1261,7 +1270,7 @@ impl Request {
             set_state(cx, pc, State::Acct);
             Ok(())
         } else {
-            let alt = setup_of(&pc.cold).and_then(|f| f.alternative_to_user.as_deref());
+            let alt = setup_of(&pc.cold).alternative_to_user.as_deref();
             match alt {
                 Some(alt) if !self.trying_alternative => {
                     if has_ctrl(alt) {

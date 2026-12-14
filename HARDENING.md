@@ -100,7 +100,9 @@ shape of the reuse advisories (CVE-2022-27782, CVE-2023-27535, CVE-2023-27536, C
 So:
 
 - set-up reads what it is set up with from the connection's route (`RouteCold`, `SshSetup`,
-  `FtpSetup`), never from the transfer's options;
+  `FtpSetup`, `LoginSetup`), taken once as the leg starts, never from the transfer's options:
+  where C reads such a setting later in the set-up, the route still wins, and the difference
+  is recorded in `DIVERGENCE.md`;
 - every comparison destructures its type by name, so a new field does not compile until it is
   compared or named with the reason it is not (`Route::reaches`, `RouteCold::suits`,
   `SshSetup::serves`);
@@ -120,7 +122,8 @@ list the callback may have emptied or replaced: an `expect` that aborts, or a co
 another command's arguments. Take the value where C reads it, shared rather than copied, and
 have every later step read what was taken: SMTP's recipients at DO, FTP's postquote list as DONE
 starts, an SFTP quote run's list as it starts (`QuoteRun`), the cookie string before the jar is
-traced. Where C reads live at each step, read live, and let a missing entry end the list.
+traced. Where C reads live at each step, read live, and let a missing entry end the list;
+except a setting that shapes a pooled connection, which its route holds (above).
 
 ### What the application hands over is copied as it is handed
 

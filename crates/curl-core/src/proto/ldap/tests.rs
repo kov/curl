@@ -1784,3 +1784,23 @@ fn a_tunnel_to_a_redirected_to_host_carries_no_first_host_lines() {
         Some(libraries),
     );
 }
+
+/// Whether the connection asks for TLS is its own, taken as the transfer
+/// is routed: TLS asked for by a socket callback, before the connection
+/// is made and its LDAP session starts, does not start TLS on it. C
+/// reads `CURLOPT_USE_SSL` as its session starts (`oldap_connect`) and
+/// again at each answer of the bind (`oldap_connecting`), and sends
+/// STARTTLS.
+#[test]
+fn tls_asked_for_once_routed_does_not_start_on_this_connection() {
+    let ran = run(URL, one_entry, |o| {
+        crate::proto::sets_midway::on_socket(o, |o| use_ssl(o, UseSsl::All));
+    });
+    assert_eq!(ran.result, Ok(()), "{:?}", ran.calls);
+    assert_eq!(ran.calls[4], "bind - simple ", "{:?}", ran.calls);
+    assert!(
+        !ran.calls.iter().any(|c| c == "starttls"),
+        "{:?}",
+        ran.calls
+    );
+}

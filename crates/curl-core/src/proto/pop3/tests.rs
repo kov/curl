@@ -2192,4 +2192,114 @@ mod over_the_wire {
         assert_eq!(open(&net), 0, "closed once answered");
         assert_eq!(talk.answered(), BEFORE_QUIT + 2);
     }
+
+    /// Whether the login asks for TLS is the connection's, taken as the
+    /// transfer is routed: TLS asked for by a header callback at the
+    /// greeting does not upgrade this connection, whose route asked for
+    /// none. C reads `CURLOPT_USE_SSL` as `CAPA` is answered
+    /// (`pop3_state_capa_resp`) and sends `STLS`.
+    #[test]
+    fn tls_asked_for_at_the_greeting_does_not_upgrade_this_connection() {
+        let (sent, ran) = against(&[GREETING, CAPA, OK, OK, MESSAGE], URL, |o| {
+            crate::proto::sets_midway::on_header(o, b"+OK ready", |o| {
+                o.line.make_mut().unwrap().use_ssl = UseSsl::All;
+            });
+        });
+        assert_eq!(ran.result, Ok(()), "{}", ran.text);
+        assert_eq!(sent, b"CAPA\r\nUSER u\r\nPASS p\r\nRETR 1\r\n");
+    }
+
+    /// Whether SASL's first response goes with its command is the
+    /// connection's, taken as the transfer is routed: asked for by a
+    /// header callback at the greeting, it waits for the server's prompt
+    /// on this connection. C reads `CURLOPT_SASL_IR` as the login starts
+    /// (`Curl_sasl_start`) and sends it with `AUTH`.
+    #[test]
+    fn an_initial_response_asked_for_at_the_greeting_waits_on_this_connection() {
+        let capa = b"+OK\r\nSASL PLAIN\r\n.\r\n";
+        let replies: [&[u8]; 5] = [GREETING, capa, b"+ \r\n", OK, MESSAGE];
+        let (sent, ran) = against(&replies, URL, |o| {
+            crate::proto::sets_midway::on_header(o, b"+OK ready", |o| {
+                o.line.make_mut().unwrap().sasl_ir = true;
+            });
+        });
+        assert_eq!(ran.result, Ok(()), "{}", ran.text);
+        assert_eq!(sent, b"CAPA\r\nAUTH PLAIN\r\nAHUAcA==\r\nRETR 1\r\n");
+    }
+
+    /// The login options are the connection's from its start, as C's
+    /// `conn->options` are from the connection's making
+    /// (`url_set_data_creds`): changed by a socket callback, before the
+    /// connection is made, they do not change how it logs in.
+    #[test]
+    fn login_options_changed_once_routed_do_not_change_this_login() {
+        let capa = b"+OK\r\nSASL PLAIN LOGIN\r\n.\r\n";
+        let replies: [&[u8]; 5] = [GREETING, capa, b"+ \r\n", OK, MESSAGE];
+        let (sent, ran) = against(&replies, URL, |o| {
+            crate::proto::sets_midway::on_socket(o, |o| {
+                o.line.make_mut().unwrap().login_options = Some(b"AUTH=LOGIN".to_vec());
+            });
+        });
+        assert_eq!(ran.result, Ok(()), "{}", ran.text);
+        assert_eq!(sent, b"CAPA\r\nAUTH PLAIN\r\nAHUAcA==\r\nRETR 1\r\n");
+    }
+
+    /// The SASL mechanisms allowed are the connection's, taken as the
+    /// transfer is routed: changed by a socket callback, before the
+    /// connection is made, they do not change how it logs in. C reads
+    /// `CURLOPT_HTTPAUTH` as its POP3 connect starts (`pop3_connect`,
+    /// `Curl_sasl_init`) and logs in with `PLAIN`.
+    #[test]
+    fn sasl_mechanisms_changed_once_routed_do_not_change_this_login() {
+        use crate::options::{AuthMethods, HttpAuth};
+        let capa = b"+OK\r\nSASL PLAIN DIGEST-MD5\r\n.\r\n";
+        let (sent, _) = against(&[GREETING, capa, b"-ERR\r\n"], URL, |o| {
+            crate::proto::sets_midway::on_socket(o, |o| {
+                o.http.auth = HttpAuth(AuthMethods::BASIC | AuthMethods::BEARER);
+            });
+        });
+        assert!(
+            sent.starts_with(b"CAPA\r\nAUTH DIGEST-MD5\r\n"),
+            "{:?}",
+            String::from_utf8_lossy(&sent)
+        );
+    }
+
+    /// GSS-API's delegation is the connection's, taken as the transfer
+    /// is routed: asked for by a header callback at the greeting, this
+    /// login's context does not delegate. C reads
+    /// `CURLOPT_GSSAPI_DELEGATION` as the context is made
+    /// (`Curl_gss_init_sec_context`) and delegates.
+    #[test]
+    fn delegation_asked_for_at_the_greeting_is_not_this_login_s() {
+        use crate::gss::testing::{Asked, Scripted};
+        let gss = Scripted::leaked();
+        gss.then_token(b"t");
+        let libraries = SharedLibraries::new(Libraries {
+            security: Some(crate::libraries::Security::Gss(gss)),
+            ..Libraries::NONE
+        })
+        .unwrap();
+        let capa = b"+OK\r\nSASL GSSAPI\r\n.\r\n";
+        let talk =
+            Conversation::replies(&[GREETING, capa, b"+ \r\n", b"-ERR\r\n"], false).greeting();
+        let mut m = serving(&[&talk]);
+        // Asked for alone, as with a password GSSAPI is passed over, by a
+        // user that names a realm.
+        let url = format!("pop3://u%40realm:p;AUTH=GSSAPI@127.0.0.1:{PORT}/1");
+        let ran = transfer(&mut m, &libraries, &url, |o| {
+            crate::proto::sets_midway::on_header(o, b"+OK ready", |o| {
+                o.login.make_mut().unwrap().delegation.always = true;
+            });
+        });
+        let flags = gss
+            .asked()
+            .into_iter()
+            .find_map(|a| match a {
+                Asked::Context { flags, .. } => Some(flags),
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("no context made: {}", ran.text));
+        assert!(!flags.delegate, "{flags:?}");
+    }
 }

@@ -7106,3 +7106,150 @@ fn a_connection_is_reused_only_with_the_same_account() {
     assert!(!run(b"mine"), "the same account takes the connection");
     assert!(run(b"another"), "another makes its own");
 }
+
+/// Whether `CCC` is sent is the connection's, taken as the transfer is
+/// routed: asked for by a header callback in the middle of the login, it
+/// is not sent on this connection, whose route says none. C reads
+/// `CURLOPT_FTP_SSL_CCC` as `PROT` is answered (`ftp_state_prot_resp`)
+/// and sends it.
+#[test]
+fn ccc_asked_for_during_the_login_is_not_sent() {
+    use crate::tls::fake::{self, FakeTls, WELCOME};
+    let tls = |plain: &[u8]| fake::records(plain).unwrap();
+    let control = [
+        WELCOME.to_vec(),
+        tls(b"220 hi\r\n"),
+        tls(b"331 password?\r\n"),
+        tls(b"230 in\r\n"),
+        tls(b"200 PBSZ\r\n"),
+        tls(b"200 PROT\r\n"),
+        tls(b"257 \"/\" is it\r\n"),
+        tls(b"229 Entering Extended Passive Mode (|||8022|)\r\n"),
+        tls(b"200 binary\r\n"),
+        tls(b"213 5\r\n"),
+        tls(b"150 here\r\n226 done\r\n"),
+    ];
+    let control: Vec<&[u8]> = control.iter().map(Vec::as_slice).collect();
+    let control = Conversation::replies(&control, false).per_send();
+    let file = [WELCOME.to_vec(), tls(b"hello")];
+    let file: Vec<&[u8]> = file.iter().map(Vec::as_slice).collect();
+    let file = Conversation::replies(&file, true).per_send();
+    let mut m = serving(&[&control], &[&file]);
+    let backend: &'static FakeTls = Box::leak(Box::new(FakeTls::ticketing().unwrap()));
+    let libraries = SharedLibraries::new(Libraries {
+        tls: Some(Library::Static(backend)),
+        ..Libraries::NONE
+    })
+    .unwrap();
+    let (id, body, text) = added_with(&mut m, "ftps://127.0.0.1:PORT/f", Some(libraries), |o| {
+        crate::proto::sets_midway::on_header(o, b"230 ", |o| {
+            o.line.make_mut().unwrap().ftp.ssl_ccc = Ccc::Passive;
+        });
+    });
+    let result = drive_to_completion(&mut m, id, &mut NoEvents).unwrap();
+    assert_eq!(result, Ok(()), "{}", text.text());
+    assert_eq!(*body.0.lock().unwrap(), b"hello");
+    drop(m);
+    let sent = fake::read_client(&control.received()).unwrap();
+    let sent = String::from_utf8_lossy(&sent);
+    assert!(
+        sent.contains(
+            "USER anonymous\r\nPASS ftp@example.com\r\nPBSZ 0\r\nPROT P\r\nPWD\r\nEPSV\r\n\
+             TYPE I\r\nSIZE f\r\nRETR f\r\n"
+        ),
+        "{sent}"
+    );
+}
+
+/// How `CCC` takes the TLS off is the connection's too: a passive one,
+/// made active by a header callback in the middle of the login, still
+/// sends no close_notify. C reads `CURLOPT_FTP_SSL_CCC` again as `CCC` is
+/// answered (`ftp_state_ccc_resp`) and sends one.
+#[test]
+fn ccc_made_active_during_the_login_stays_passive() {
+    use crate::tls::fake::{self, CLOSE};
+    let mut ccc = fake::records(b"200 CCC\r\n").unwrap();
+    ccc.extend_from_slice(CLOSE);
+    let (result, sent, said, _) = cleared_with(Ccc::Passive, &ccc, |o| {
+        crate::proto::sets_midway::on_header(o, b"230 ", |o| {
+            o.line.make_mut().unwrap().ftp.ssl_ccc = Ccc::Active;
+        });
+    });
+    assert_eq!(result, Ok(()), "{said}");
+    assert_eq!(
+        after_ccc(&sent),
+        "CCC\r\nPWD\r\nEPSV\r\nTYPE I\r\nSIZE f\r\nRETR f\r\n",
+        "{said}"
+    );
+}
+
+/// The order `AUTH` asks for TLS in is the connection's, taken as the
+/// transfer is routed: changed by a header callback at the greeting, it
+/// is not this connection's. C reads `CURLOPT_FTPSSLAUTH` as the greeting
+/// is answered (`ftp_state_user`, `ftp_state_auth`) and asks `TLS` first.
+#[test]
+fn the_auth_order_changed_at_the_greeting_is_not_this_connection_s() {
+    use crate::options::{SslAuth, UseSsl};
+    use crate::tls::fake::FakeTls;
+    let mut refused: Vec<&'static [u8]> = vec![b"220 hi\r\n", b"500 no\r\n", b"500 no\r\n"];
+    refused.extend_from_slice(&LOGIN_AND_SETUP[1..]);
+    refused.push(b"150 here\r\n226 done\r\n");
+    let control = Conversation::replies(&refused, false).greeting();
+    let file = data(b"hello");
+    let mut m = serving(&[&control], &[&file]);
+    let backend: &'static FakeTls = Box::leak(Box::new(FakeTls::ticketing().unwrap()));
+    let libraries = SharedLibraries::new(Libraries {
+        tls: Some(Library::Static(backend)),
+        ..Libraries::NONE
+    })
+    .unwrap();
+    let (id, _, text) = added_with(&mut m, URL, Some(libraries), |o| {
+        o.line.make_mut().unwrap().use_ssl = UseSsl::Try;
+        crate::proto::sets_midway::on_header(o, b"220 ", |o| {
+            o.line.make_mut().unwrap().ftp.ssl_auth = SslAuth::Tls;
+        });
+    });
+    let result = drive_to_completion(&mut m, id, &mut NoEvents).unwrap();
+    assert_eq!(result, Ok(()), "{}", text.text());
+    let sent = received(&control);
+    assert!(sent.starts_with("AUTH SSL\r\nAUTH TLS\r\nUSER"), "{sent}");
+}
+
+/// Whether the login asks for TLS is the connection's, taken as the
+/// transfer is routed: TLS tried for by a socket callback, before the
+/// connection is made, is not asked of this connection. C reads
+/// `CURLOPT_USE_SSL` as its FTP filter is made, after the socket
+/// callback (`cf_ftp_ctx_create`), and sends `AUTH`.
+#[test]
+fn tls_tried_for_once_routed_is_not_asked_of_this_connection() {
+    let talk = control(&[b"150 here\r\n226 done\r\n"]);
+    let file = data(b"hello");
+    let mut m = serving(&[&talk], &[&file]);
+    let (id, _, text) = added(&mut m, URL, |o| {
+        crate::proto::sets_midway::on_socket(o, |o| {
+            o.line.make_mut().unwrap().use_ssl = crate::options::UseSsl::Try;
+        });
+    });
+    let result = drive_to_completion(&mut m, id, &mut NoEvents).unwrap();
+    assert_eq!(result, Ok(()), "{}", text.text());
+    assert_eq!(received(&talk), COMMANDS);
+}
+
+/// Whether `EPSV` is asked first is the connection's from its start, as
+/// C's `conn->bits.ftp_use_epsv` is from the connection's making
+/// (`allocate_conn`): turned off by a socket callback, before the
+/// connection is made, it is still asked on this connection.
+#[test]
+fn epsv_turned_off_once_routed_is_still_asked_on_this_connection() {
+    let talk = control(&[b"150 here\r\n226 done\r\n"]);
+    let file = data(b"hello");
+    let mut m = serving(&[&talk], &[&file]);
+    let (id, _, text) = added(&mut m, URL, |o| {
+        crate::proto::sets_midway::on_socket(o, |o| {
+            o.line.make_mut().unwrap().ftp.use_epsv = false;
+        });
+    });
+    let result = drive_to_completion(&mut m, id, &mut NoEvents).unwrap();
+    assert_eq!(result, Ok(()), "{}", text.text());
+    assert_eq!(received(&talk), COMMANDS);
+}

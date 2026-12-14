@@ -9,7 +9,7 @@
 //! or not at all; over `ldap:` it may first be upgraded to TLS
 //! (STARTTLS).
 
-use curl_alloc::TryVec as _;
+use curl_alloc::{TryArc, TryVec as _};
 
 use super::{Connect, DoPhase, DoStep, Finish, ProtoStep, Waiting};
 use crate::auth::creds::{Credentials, Takes};
@@ -18,7 +18,7 @@ use crate::conn::io::{Events, Sent};
 use crate::conn::layer::LayerCx;
 use crate::conn::line::LineConn;
 use crate::conn::mux::Carrier;
-use crate::conn::{ConnLease, RecvFailed};
+use crate::conn::{ConnLease, RecvFailed, RouteCold};
 use crate::deliver::{self, Pause, Pipeline, Reach};
 use crate::error::{ErrorKind, UrlErrorKind, url_error};
 use crate::ldap::{
@@ -169,6 +169,12 @@ impl Wire for ConnWire<'_, '_> {
         use crate::conn::part::Lower as _;
         self.carrier.reborrow().data_pending()
     }
+}
+
+/// The rare part of the connection's route, which holds what it is set
+/// up and logs in with.
+fn route_of(lease: &ConnLease) -> Option<TryArc<RouteCold>> {
+    lease.conn().net_route().and_then(|r| r.cold.clone())
 }
 
 /// The connection's LDAP state, and the connection under it.
@@ -377,6 +383,11 @@ impl Request {
         })
     }
 
+    /// The URL's login options, which its route takes.
+    pub(crate) fn take_url_options(&mut self) -> Option<Vec<u8>> {
+        self.url_options.take()
+    }
+
     /// Its credentials, which its route takes: a connection binds with
     /// them once (`conn->creds`).
     pub(crate) fn take_login(&mut self) -> Option<Credentials> {
@@ -424,12 +435,10 @@ impl Request {
         lease: &mut ConnLease,
     ) -> Result<(), ErrorKind> {
         let library = self.library;
-        let mut sasl = Sasl::new(&SASL, cx.easy().options().http.auth.0);
-        let options = match cx.easy().options().line.login_options.as_deref() {
-            Some(given) => Some(given),
-            None => self.url_options.as_deref(),
-        };
-        parse_login_options(&mut sasl, options.unwrap_or_default())?;
+        let route = route_of(lease);
+        let setup = RouteCold::of(&route).login_setup();
+        let mut sasl = Sasl::new(&SASL, setup.mechs);
+        parse_login_options(&mut sasl, setup.options.as_deref().unwrap_or_default())?;
         let scheme = self.base.peer().scheme();
         let host = if self.base.peer().ipv6() {
             self.base.peer().shown()
@@ -495,7 +504,7 @@ impl Request {
         if over_tls {
             return self.ssl_connect(cx, lease, State::Ssl).map(|_| ());
         }
-        let use_ssl = cx.easy().options().line.use_ssl;
+        let use_ssl = RouteCold::of(&route).use_ssl;
         if use_ssl != UseSsl::None {
             let started = self.perform_starttls(cx, lease);
             if started.is_ok() || use_ssl != UseSsl::Try {
@@ -558,18 +567,19 @@ impl Request {
     }
 
     /// Run `f` on the connection's SASL with what its steps read: the
-    /// connection's credentials and the transfer's options.
+    /// connection's credentials and what its route says of its login.
     fn with_sasl<H: Host, R>(
         &self,
         cx: &mut StepCx<'_, H>,
         lease: &mut ConnLease,
         f: impl FnOnce(&mut Sasl, &mut sasl::Ctx<'_>) -> R,
     ) -> R {
-        let cold = lease.conn().net_route().and_then(|r| r.cold.clone());
-        let login = cold.as_deref().and_then(|c| c.login.as_ref());
+        let cold = route_of(lease);
+        let route = RouteCold::of(&cold);
+        let login = route.login.as_ref();
         let (lc, _) = ldap_of(lease);
-        let sasl_ir = cx.easy().options().line.sasl_ir;
-        let delegation = cx.easy().options().login.delegation;
+        let sasl_ir = route.login_setup().sasl_ir;
+        let delegation = route.delegation;
         let libraries = cx.easy().shared_libraries();
         let mut random = |out: &mut [u8]| libraries.random(out).map_err(|_| ());
         let mut say = |to: sasl::Say, args: core::fmt::Arguments<'_>| match to {
@@ -776,6 +786,7 @@ impl Request {
         lease: &mut ConnLease,
     ) -> Result<bool, ErrorKind> {
         let library = self.library;
+        let use_ssl = RouteCold::of(&route_of(lease)).use_ssl;
         let (lc, _) = ldap_of(lease);
         let state = lc.state;
         // The answer to the last message: its kind, its code, a bind's
@@ -837,7 +848,6 @@ impl Request {
                 }
             }
             // A server without version 3 is bound to in version 2.
-            let use_ssl = cx.easy().options().line.use_ssl;
             if code == Code::PROTOCOL_ERROR
                 && state != State::BindV2
                 && (tls_on || use_ssl <= UseSsl::Try)
@@ -872,7 +882,6 @@ impl Request {
                 }
             }
             State::StartTls => {
-                let use_ssl = cx.easy().options().line.use_ssl;
                 if code != Code::SUCCESS {
                     if use_ssl != UseSsl::Try {
                         return Err(map_error(code, ErrorKind::UseSslFailed));

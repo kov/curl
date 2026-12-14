@@ -329,6 +329,11 @@ impl Request {
         })
     }
 
+    /// The URL's login options, which its route takes.
+    pub(crate) fn take_url_options(&mut self) -> Option<Vec<u8>> {
+        self.url_options.take()
+    }
+
     /// Its credentials, which its route takes.
     pub(crate) fn take_login(&mut self) -> Option<Credentials> {
         self.base.credentials.take()
@@ -466,16 +471,15 @@ impl Request {
     }
 
     /// The connection's IMAP state, set up the first time
-    /// (`imap_connect`): the URL's or the application's login options
-    /// read, the greeting awaited, tagged `*`.
+    /// (`imap_connect`): the login options its route holds read, the
+    /// greeting awaited, tagged `*`.
     fn conn_state<H: Host>(&mut self, cx: &mut StepCx<'_, H>, lease: &mut ConnLease) -> Step {
-        let url_options = self.url_options.take();
-        let url_options = url_options.as_deref();
-        let http = cx.easy().options().http.auth.0;
+        let cold = lease.conn().net_route().and_then(|r| r.cold.clone());
+        let setup = RouteCold::of(&cold).login_setup();
         let mut pc = ImapConn {
             pp: Pingpong::new(cx.now()),
             state: State::Stop,
-            sasl: Sasl::new(&SASL, http),
+            sasl: Sasl::new(&SASL, setup.mechs),
             number: lease.conn().number(),
             tag: Tag::GREETING,
             cmdid: 0,
@@ -487,14 +491,10 @@ impl Request {
             login_disabled: false,
             ir_offered: false,
             no_socket: false,
-            cold: lease.conn().net_route().and_then(|r| r.cold.clone()),
+            cold: cold.clone(),
             upgrade: lease.conn().net_route().and_then(|r| r.upgrade().cloned()),
         };
-        let options = match cx.easy().options().line.login_options.as_deref() {
-            Some(given) => Some(given),
-            None => url_options,
-        };
-        parse_options(&mut pc, options.unwrap_or_default())?;
+        parse_options(&mut pc, setup.options.as_deref().unwrap_or_default())?;
         let line = curl_alloc::try_box(LineConn::Imap(pc)).map_err(|_| ErrorKind::OutOfMemory)?;
         lease.get().put_line(line);
         let (pc, _) = imap_of(lease);
@@ -751,7 +751,7 @@ impl Request {
             }
             return Ok(());
         }
-        let use_ssl = cx.easy().options().line.use_ssl;
+        let use_ssl = RouteCold::of(&pc.cold).use_ssl;
         // PREAUTH is not compatible with STARTTLS.
         let offered = code == ImapReply::Ok && pc.tls_offered && !pc.preauth;
         match tls_gate(use_ssl, carrier.over_tls(), offered) {
@@ -781,7 +781,7 @@ impl Request {
     ) -> Step {
         let ready = pc.pp.begin_upgrade()?;
         if code != ImapReply::Ok {
-            let Some(gate) = upgrade_refused(cx.easy().options().line.use_ssl) else {
+            let Some(gate) = upgrade_refused(RouteCold::of(&pc.cold).use_ssl) else {
                 return Err(trace::fail(
                     cx,
                     ErrorKind::UseSslFailed,

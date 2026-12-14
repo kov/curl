@@ -386,6 +386,11 @@ impl Request {
         })
     }
 
+    /// The URL's login options, which its route takes.
+    pub(crate) fn take_url_options(&mut self) -> Option<Vec<u8>> {
+        self.url_options.take()
+    }
+
     /// Its credentials, which its route takes.
     pub(crate) fn take_login(&mut self) -> Option<Credentials> {
         self.base.credentials.take()
@@ -508,18 +513,13 @@ impl Request {
     }
 
     /// The connection's SMTP state, set up the first time
-    /// (`smtp_connect`): the URL's or the application's login options
-    /// read, then the domain from the URL's path, the greeting awaited.
+    /// (`smtp_connect`): the login options its route holds read, then
+    /// the domain from the URL's path, the greeting awaited.
     fn conn_state<H: Host>(&mut self, cx: &mut StepCx<'_, H>, lease: &mut ConnLease) -> Step {
-        let url_options = self.url_options.take();
-        let url_options = url_options.as_deref();
-        let http = cx.easy().options().http.auth.0;
-        let mut sasl = Sasl::new(&SASL, http);
-        let options = match cx.easy().options().line.login_options.as_deref() {
-            Some(given) => Some(given),
-            None => url_options,
-        };
-        parse_options(&mut sasl, options.unwrap_or_default())?;
+        let cold = lease.conn().net_route().and_then(|r| r.cold.clone());
+        let setup = RouteCold::of(&cold).login_setup();
+        let mut sasl = Sasl::new(&SASL, setup.mechs);
+        parse_options(&mut sasl, setup.options.as_deref().unwrap_or_default())?;
         let domain = domain(&self.path)?;
         let pc = SmtpConn {
             pp: Pingpong::new(cx.now()),
@@ -531,7 +531,7 @@ impl Request {
             utf8_offered: false,
             auth_offered: false,
             no_socket: false,
-            cold: lease.conn().net_route().and_then(|r| r.cold.clone()),
+            cold: cold.clone(),
             upgrade: lease.conn().net_route().and_then(|r| r.upgrade().cloned()),
         };
         let line = curl_alloc::try_box(LineConn::Smtp(pc)).map_err(|_| ErrorKind::OutOfMemory)?;
@@ -726,7 +726,7 @@ impl Request {
         carrier: &mut Carrier<'_>,
         code: u32,
     ) -> Step {
-        let use_ssl = cx.easy().options().line.use_ssl;
+        let use_ssl = RouteCold::of(&pc.cold).use_ssl;
         if code / 100 != 2 && code != 1 {
             // Without EHLO, no upgrade is offered.
             return match tls_gate(use_ssl, carrier.over_tls(), false) {
@@ -807,7 +807,7 @@ impl Request {
     ) -> Step {
         let ready = pc.pp.begin_upgrade()?;
         if code != 220 {
-            let Some(gate) = upgrade_refused(cx.easy().options().line.use_ssl) else {
+            let Some(gate) = upgrade_refused(RouteCold::of(&pc.cold).use_ssl) else {
                 return Err(trace::fail(
                     cx,
                     ErrorKind::UseSslFailed,

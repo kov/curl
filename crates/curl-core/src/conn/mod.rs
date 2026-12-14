@@ -351,6 +351,10 @@ pub(crate) struct RouteCold {
     /// transfer asked, which a transfer reusing it must ask
     /// (`ssh_config_matches`); none for another scheme's.
     pub(crate) ssh: Option<crate::proto::ssh::SshSetup>,
+    /// How an IMAP, POP3, SMTP or LDAP connection logs in, as its first
+    /// transfer asked; none for another scheme's, or for one that asked
+    /// all as the defaults have it.
+    pub(crate) login_setup: Option<LoginSetup>,
     /// The PROXY protocol's line the connection sends its first hop, if
     /// it sends one; a transfer reusing it must ask for the same line.
     pub(crate) haproxy: Option<Haproxy>,
@@ -394,6 +398,68 @@ pub(crate) struct FtpSetup {
     /// Whether, and how, its commands went back to the clear
     /// (`CURLOPT_FTP_SSL_CCC`).
     pub(crate) ccc: crate::options::Ccc,
+    /// Which kind of TLS its `AUTH` asked for first
+    /// (`CURLOPT_FTPSSLAUTH`).
+    pub(crate) ssl_auth: crate::options::SslAuth,
+    /// Whether its passive data connections are asked for with `EPSV`
+    /// first, and its active ones offered with `EPRT`, until the server
+    /// refuses one (`CURLOPT_FTP_USE_EPSV`, `CURLOPT_FTP_USE_EPRT`, C's
+    /// `conn->bits`).
+    pub(crate) use_epsv: bool,
+    pub(crate) use_eprt: bool,
+}
+
+/// How a connection that logs in by SASL logs in, as its first transfer
+/// asked: its login reads it here, and nowhere else.
+#[derive(Debug)]
+pub(crate) struct LoginSetup {
+    /// The login options, the application's (`CURLOPT_LOGIN_OPTIONS`)
+    /// or else the URL's (`conn->options`).
+    pub(crate) options: Option<Vec<u8>>,
+    /// The SASL mechanisms the application allows (`CURLOPT_HTTPAUTH`,
+    /// read by `Curl_sasl_init`).
+    pub(crate) mechs: crate::options::AuthMethods,
+    /// SASL's first response goes with its command (`CURLOPT_SASL_IR`).
+    pub(crate) sasl_ir: bool,
+}
+
+impl LoginSetup {
+    /// What a route without one logs in with.
+    pub(crate) const DEFAULT: LoginSetup = LoginSetup {
+        options: None,
+        mechs: crate::options::HttpAuth::DEFAULT.0,
+        sasl_ir: false,
+    };
+
+    /// Whether it is what a route without one logs in with. Every field
+    /// by name, so that one added does not compile until it is asked.
+    fn is_default(&self) -> bool {
+        let LoginSetup {
+            options,
+            mechs,
+            sasl_ir,
+        } = self;
+        options.is_none() && *mechs == LoginSetup::DEFAULT.mechs && !*sasl_ir
+    }
+
+    /// It, or none where it is the default.
+    pub(crate) fn unless_default(self) -> Option<LoginSetup> {
+        (!self.is_default()).then_some(self)
+    }
+
+    /// A copy.
+    fn try_clone(&self) -> Result<LoginSetup, OutOfMemory> {
+        let LoginSetup {
+            options,
+            mechs,
+            sasl_ir,
+        } = self;
+        Ok(LoginSetup {
+            options: options.as_deref().map(crate::options::copy).transpose()?,
+            mechs: *mechs,
+            sasl_ir: *sasl_ir,
+        })
+    }
 }
 
 impl FtpSetup {
@@ -403,12 +469,18 @@ impl FtpSetup {
             account,
             alternative_to_user,
             ccc,
+            ssl_auth,
+            use_epsv,
+            use_eprt,
         } = self;
         let copy = |v: &Option<Vec<u8>>| v.as_deref().map(crate::options::copy).transpose();
         Ok(FtpSetup {
             account: copy(account)?,
             alternative_to_user: copy(alternative_to_user)?,
             ccc: *ccc,
+            ssl_auth: *ssl_auth,
+            use_epsv: *use_epsv,
+            use_eprt: *use_eprt,
         })
     }
 
@@ -432,6 +504,14 @@ impl FtpSetup {
             account,
             alternative_to_user,
             ccc,
+            // How it asked for its TLS: C keeps it on the connection and
+            // compares it nowhere (`Curl_ftp_conns_match`).
+            ssl_auth: _,
+            // How the connection asks for its data connections: its own
+            // from then on, a refused `EPSV` or `EPRT` not asked again,
+            // as C's `conn->bits` are (`url_match_*` reads neither).
+            use_epsv: _,
+            use_eprt: _,
         } = self;
         let same = |a: &Option<Vec<u8>>, b: &Option<Vec<u8>>| match (a, b) {
             (Some(a), Some(b)) => crate::auth::creds::same_secret(a, b),
@@ -465,9 +545,22 @@ impl RouteCold {
         use_ssl: crate::options::UseSsl::None,
         ftp: None,
         ssh: None,
+        login_setup: None,
         haproxy: None,
         socks: None,
     };
+
+    /// The rare part of a route, `cold`, or what a route without it has.
+    pub(crate) fn of(cold: &Option<TryArc<RouteCold>>) -> &RouteCold {
+        static NONE: RouteCold = RouteCold::NONE;
+        cold.as_deref().unwrap_or(&NONE)
+    }
+
+    /// How a connection over it logs in by SASL.
+    pub(crate) fn login_setup(&self) -> &LoginSetup {
+        static DEFAULT: LoginSetup = LoginSetup::DEFAULT;
+        self.login_setup.as_ref().unwrap_or(&DEFAULT)
+    }
 
     /// Whether it holds nothing a route without it does not. Every field
     /// by name, so that one added does not compile until it is asked.
@@ -481,6 +574,7 @@ impl RouteCold {
             use_ssl,
             ftp,
             ssh,
+            login_setup,
             haproxy,
             socks,
         } = self;
@@ -492,6 +586,7 @@ impl RouteCold {
             && *use_ssl == crate::options::UseSsl::None
             && ftp.is_none()
             && ssh.is_none()
+            && login_setup.is_none()
             && haproxy.is_none()
             && socks.is_none()
     }
@@ -518,6 +613,11 @@ impl RouteCold {
             use_ssl,
             ftp,
             ssh,
+            // How it logs in beyond its credentials: C keeps the login
+            // options on the connection and compares them nowhere, nor
+            // the SASL mechanisms or the initial response, and neither is
+            // compared here.
+            login_setup: _,
             haproxy,
             socks,
         } = self;
@@ -530,6 +630,7 @@ impl RouteCold {
             use_ssl: want_use_ssl,
             ftp: want_ftp,
             ssh: want_ssh,
+            login_setup: _,
             haproxy: want_haproxy,
             socks: want_socks,
         } = want;
@@ -611,6 +712,7 @@ impl RouteCold {
             use_ssl,
             ftp,
             ssh,
+            login_setup,
             haproxy,
             socks,
         } = self;
@@ -628,6 +730,10 @@ impl RouteCold {
             ssh: ssh
                 .as_ref()
                 .map(crate::proto::ssh::SshSetup::try_clone)
+                .transpose()?,
+            login_setup: login_setup
+                .as_ref()
+                .map(LoginSetup::try_clone)
                 .transpose()?,
             haproxy: haproxy
                 .as_ref()
@@ -2956,6 +3062,7 @@ mod tests {
                         use_ssl,
                         ftp,
                         ssh: None,
+                        login_setup: None,
                         haproxy: None,
                         socks: None,
                     })
@@ -2967,6 +3074,9 @@ mod tests {
             account: account.map(<[u8]>::to_vec),
             alternative_to_user: alternative.map(<[u8]>::to_vec),
             ccc,
+            ssl_auth: crate::options::SslAuth::Default,
+            use_epsv: true,
+            use_eprt: true,
         };
         let plain = || setup(None, None, Ccc::None);
         let ftp = |s: FtpSetup, use_ssl| route(Some(s), use_ssl, None);
@@ -3291,6 +3401,7 @@ mod tests {
                         use_ssl: crate::options::UseSsl::None,
                         ftp: None,
                         ssh: None,
+                        login_setup: None,
                         haproxy: None,
                         socks: None,
                     })

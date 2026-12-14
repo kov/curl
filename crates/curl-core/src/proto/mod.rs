@@ -1111,6 +1111,54 @@ impl ProtoState {
         })
     }
 
+    /// How a connection made for the request logs in by SASL, if its
+    /// scheme does: the application's login options or else the URL's,
+    /// which move from the request to the route, their one owner
+    /// (`conn->options`), the SASL mechanisms it allows and whether the
+    /// first response goes with its command. None where all of it is as
+    /// the defaults have it.
+    pub(crate) fn take_login_setup(
+        &mut self,
+        options: &crate::options::Options,
+    ) -> Result<Option<crate::conn::LoginSetup>, curl_alloc::OutOfMemory> {
+        let url_options = match self {
+            ProtoState::Pop3(r) => r.take_url_options(),
+            ProtoState::Imap(r) => r.take_url_options(),
+            ProtoState::Smtp(r) => r.take_url_options(),
+            ProtoState::Ldap(r) => r.take_url_options(),
+            // Each named, so that a protocol added says whether it logs
+            // in by SASL.
+            // Its own login, read from the route's other parts.
+            ProtoState::Ftp(_) | ProtoState::Ssh(_) => return Ok(None),
+            // A connection of its own, never kept: what it logs in with
+            // is the transfer's as it reads it (`lib/ldap.c`).
+            ProtoState::LdapLocal(_) => return Ok(None),
+            // No SASL login.
+            ProtoState::Http(_)
+            | ProtoState::Mqtt(_)
+            | ProtoState::Telnet(_)
+            | ProtoState::File(_)
+            | ProtoState::Dict(_)
+            | ProtoState::Gopher(_)
+            | ProtoState::Tftp(_) => return Ok(None),
+            #[cfg(any(test, feature = "test-util"))]
+            ProtoState::Null | ProtoState::Stall | ProtoState::Script(_) | ProtoState::Tcp(_) => {
+                return Ok(None);
+            }
+        };
+        let line = &options.line;
+        let login_options = match line.login_options.as_deref() {
+            Some(given) => Some(crate::options::copy(given)?),
+            None => url_options,
+        };
+        Ok(crate::conn::LoginSetup {
+            options: login_options,
+            mechs: options.http.auth.0,
+            sasl_ir: line.sasl_ir,
+        }
+        .unless_default())
+    }
+
     /// What an SSH connection made for the request is set up with,
     /// taken from it for the route.
     pub(crate) fn take_ssh_setup(&mut self) -> Option<ssh::SshSetup> {
@@ -1904,6 +1952,9 @@ impl ProtoState {
 
 #[cfg(test)]
 mod gate_tests;
+
+#[cfg(test)]
+pub(crate) mod sets_midway;
 
 #[cfg(test)]
 mod tests {

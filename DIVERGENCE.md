@@ -1377,6 +1377,38 @@ so: weaknesses kept because C has them.
   from a callback during the proxy's handshake gets the line; here the route was decided before,
   and it does not. Pinned by `the_proxy_protocol_is_decided_as_the_transfer_is_routed`
   (`crates/curl-core/src/multi/tests.rs`).
+- **What an FTP, IMAP, POP3, SMTP or LDAP connection is set up and logs in with is decided as
+  the transfer is routed.** The connection's route takes these from the transfer's options as
+  its leg starts, and its set-up reads them there alone: whether the login asks for TLS
+  (`CURLOPT_USE_SSL`), FTP's `CCC` and how it takes the TLS off (`CURLOPT_FTP_SSL_CCC`), the
+  order FTP's `AUTH` asks in (`CURLOPT_FTPSSLAUTH`), the SASL mechanisms allowed
+  (`CURLOPT_HTTPAUTH`), whether SASL's first response goes with its command
+  (`CURLOPT_SASL_IR`) and GSS-API's delegation (`CURLOPT_GSSAPI_DELEGATION`). An application
+  that changes one from a callback after that changes nothing of the connection being set up.
+  C reads each later: `USE_SSL` as FTP's filter is made once the socket is connected, as IMAP,
+  POP3 and SMTP read the server's capabilities, and as LDAP's session starts and its bind is
+  answered; `FTP_SSL_CCC` as `PROT` and then `CCC` are answered; `FTPSSLAUTH` after the
+  greeting; `HTTPAUTH` as POP3's, SMTP's and LDAP's connect starts (IMAP's as the connection is
+  made, as here); `SASL_IR` as SASL starts; the delegation as GSS-API's context is made. So a
+  header callback that asks for TLS at the greeting gets STARTTLS in C and a login in the clear
+  here, and one that asks for `CCC` mid-login gets it in C on a connection whose description
+  says none. Measured 2026-12-14 against C's debug build, each option set from a header or a
+  socket callback: the `AUTH` order, `CCC`, STARTTLS in IMAP, POP3 and SMTP, the initial
+  response, FTP's and SMTP's `USE_SSL` and POP3's mechanisms; LDAP's and the delegation's read
+  points are from C's source. Pinned by `ccc_asked_for_during_the_login_is_not_sent`,
+  `ccc_made_active_during_the_login_stays_passive`,
+  `the_auth_order_changed_at_the_greeting_is_not_this_connection_s` and
+  `tls_tried_for_once_routed_is_not_asked_of_this_connection`
+  (`crates/curl-core/src/proto/ftp/tests.rs`);
+  `tls_asked_for_at_the_greeting_does_not_upgrade_this_connection` in IMAP's, POP3's and SMTP's
+  tests; `an_initial_response_asked_for_at_the_greeting_waits_on_this_connection`,
+  `sasl_mechanisms_changed_once_routed_do_not_change_this_login` and
+  `delegation_asked_for_at_the_greeting_is_not_this_login_s`
+  (`crates/curl-core/src/proto/pop3/tests.rs`), and SMTP's
+  `sasl_mechanisms_changed_once_routed_do_not_change_this_login`
+  (`crates/curl-core/src/proto/smtp/tests/over_the_wire.rs`);
+  `tls_asked_for_once_routed_does_not_start_on_this_connection`
+  (`crates/curl-core/src/proto/ldap/tests.rs`).
 
 ## Key verdicts C's SSH backends read apart
 

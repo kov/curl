@@ -25,8 +25,9 @@ pub(super) fn sasl_step<H: Host, R>(
     state: &mut Sasl,
     f: impl FnOnce(&mut Sasl, &mut sasl::Ctx<'_>) -> R,
 ) -> R {
-    let sasl_ir = cx.easy().options().line.sasl_ir;
-    let delegation = cx.easy().options().login.delegation;
+    let route = RouteCold::of(cold);
+    let sasl_ir = route.login_setup().sasl_ir;
+    let delegation = route.delegation;
     let libraries = cx.easy().shared_libraries();
     let mut random = |out: &mut [u8]| libraries.random(out).map_err(|_| ());
     let mut say = |to: sasl::Say, args: core::fmt::Arguments<'_>| match to {

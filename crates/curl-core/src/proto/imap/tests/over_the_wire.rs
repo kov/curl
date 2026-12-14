@@ -2116,3 +2116,49 @@ fn logout_awaiting_its_answer_is_polled_for_it() {
     m.perform(&mut NoEvents).unwrap();
     assert_eq!(talk.answered(), 6);
 }
+
+/// Whether the login asks for TLS is the connection's, taken as the
+/// transfer is routed: TLS asked for by a header callback at the greeting
+/// does not upgrade this connection, whose route asked for none. C reads
+/// `CURLOPT_USE_SSL` as `CAPABILITY` is answered
+/// (`imap_state_capability_resp`) and sends `STARTTLS`.
+#[test]
+fn tls_asked_for_at_the_greeting_does_not_upgrade_this_connection() {
+    let talk = fetching(&[]);
+    let mut m = serving(&[&talk]);
+    let ran = transfer(&mut m, &plain(), FETCH_URL, |o| {
+        crate::proto::sets_midway::on_header(o, b"* OK ready", |o| {
+            o.line.make_mut().unwrap().use_ssl = UseSsl::All;
+        });
+    });
+    assert_eq!(ran.result, Ok(()), "{}", ran.text);
+    assert!(
+        talk.received()
+            .starts_with(b"A001 CAPABILITY\r\nA002 LOGIN u p\r\n"),
+        "{:?}",
+        String::from_utf8_lossy(&talk.received())
+    );
+}
+
+/// The SASL mechanisms allowed are the connection's from its start, as C
+/// reads them as the connection is set up (`imap_setup_connection`,
+/// `Curl_sasl_init`): changed by a socket callback, before the
+/// connection is made, they do not change how it logs in.
+#[test]
+fn sasl_mechanisms_changed_once_routed_do_not_change_this_login() {
+    use crate::options::{AuthMethods, HttpAuth};
+    let capability = b"* CAPABILITY IMAP4rev1 AUTH=PLAIN AUTH=DIGEST-MD5\r\nA001 OK\r\n";
+    let talk = Conversation::replies(&[GREETING, capability, b"A002 NO\r\n"], false).greeting();
+    let mut m = serving(&[&talk]);
+    transfer(&mut m, &plain(), FETCH_URL, |o| {
+        crate::proto::sets_midway::on_socket(o, |o| {
+            o.http.auth = HttpAuth(AuthMethods::BASIC | AuthMethods::BEARER);
+        });
+    });
+    assert!(
+        talk.received()
+            .starts_with(b"A001 CAPABILITY\r\nA002 AUTHENTICATE DIGEST-MD5\r\n"),
+        "{:?}",
+        String::from_utf8_lossy(&talk.received())
+    );
+}

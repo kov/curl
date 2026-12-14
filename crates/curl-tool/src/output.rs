@@ -18,7 +18,7 @@ use crate::msgs::Messages;
 use crate::options::Clobber;
 use crate::os_message;
 use crate::sanitize::{self, Allow};
-use crate::stdio::{self, Stdio};
+use crate::stdio::{self, Closed, Stdio};
 use crate::stdout::Stdout;
 
 /// What `fopen` creates a file with, before the umask.
@@ -203,12 +203,6 @@ enum EtagTarget {
     File(File),
 }
 
-/// A transfer's output closed and all it held written (`Stream::close`),
-/// which the ETag waits for (`EtagSave::commit`). Only this module makes
-/// one.
-#[derive(Debug)]
-pub(crate) struct Closed(());
-
 /// Writing the ETag failed: "Failed writing etag" and exit 23.
 #[derive(Debug)]
 pub(crate) struct EtagFailed;
@@ -340,6 +334,15 @@ impl DumpTarget {
             DumpTarget::Stdout(out) => out.flush(),
             DumpTarget::Stderr => Ok(()),
             DumpTarget::File(file) => file.flush(),
+        }
+    }
+
+    /// Close the file, if the dump has one of its own (`fclose` of
+    /// `heads`); standard output and error stay open.
+    fn finish(self) -> Result<Closed, stdio::Failed> {
+        match self {
+            DumpTarget::File(file) => stdio::close(file),
+            DumpTarget::Stdout(_) | DumpTarget::Stderr => Ok(Closed::nothing_opened()),
         }
     }
 }
@@ -964,10 +967,19 @@ impl Stream {
             run.release(taken);
         }
         match &mut self.target {
-            Target::File { file, .. } => file.take().map_or(Ok(()), stdio::close),
-            Target::Stdout(_) | Target::Null => Ok(()),
+            Target::File { file, .. } => file
+                .take()
+                .map_or(Ok(Closed::nothing_opened()), stdio::close),
+            Target::Stdout(_) | Target::Null => Ok(Closed::nothing_opened()),
         }
-        .map(|()| Closed(()))
+    }
+
+    /// Close `--dump-header`'s file, if one is open: every line was
+    /// flushed as it came, so only the close itself is left to fail.
+    pub(crate) fn close_dump(&mut self) -> Result<Closed, stdio::Failed> {
+        self.dump
+            .take()
+            .map_or(Ok(Closed::nothing_opened()), |dump| dump.target.finish())
     }
 
     /// `tool_write_cb`.
@@ -1978,7 +1990,7 @@ mod tests {
         let out = Output::file(path.as_os_str().as_encoded_bytes(), quiet()).unwrap();
         let mut s = out.stream();
         assert!(matches!(s.body(b"part"), Write::Accepted));
-        s.close().unwrap();
+        assert!(s.close().is_ok());
         assert!(s.removable());
         std::fs::write(dir.join("other"), b"x").unwrap();
         std::fs::rename(dir.join("other"), &path).unwrap();
@@ -2041,7 +2053,7 @@ mod tests {
             (b"\x0bz\x0c\n", b"\x0bz\n"),
         ] {
             assert!(save.save(value), "{}", value.escape_ascii());
-            save.commit(&Closed(())).unwrap();
+            save.commit(&Closed::nothing_opened()).unwrap();
             assert_eq!(
                 std::fs::read(&path).unwrap().escape_ascii().to_string(),
                 want.escape_ascii().to_string(),
@@ -2065,11 +2077,11 @@ mod tests {
         assert!(save.save(b" \"new\"\r\n"));
         assert_eq!(std::fs::read(&path).unwrap(), b"old\n");
         save.forget();
-        save.commit(&Closed(())).unwrap();
+        save.commit(&Closed::nothing_opened()).unwrap();
         assert_eq!(std::fs::read(&path).unwrap(), b"old\n");
         assert!(save.save(b" \"one\"\r\n"));
         assert!(save.save(b" \"two\"\r\n"));
-        save.commit(&Closed(())).unwrap();
+        save.commit(&Closed::nothing_opened()).unwrap();
         assert_eq!(std::fs::read(&path).unwrap(), b"\"two\"\n");
         std::fs::remove_file(&path).unwrap();
     }
@@ -2084,9 +2096,9 @@ mod tests {
             target: EtagTarget::File(File::open(&path).unwrap()),
             pending: None,
         };
-        save.commit(&Closed(())).unwrap();
+        save.commit(&Closed::nothing_opened()).unwrap();
         assert!(save.save(b" \"new\"\r\n"));
-        assert!(save.commit(&Closed(())).is_err());
+        assert!(save.commit(&Closed::nothing_opened()).is_err());
         std::fs::remove_file(&path).unwrap();
     }
 

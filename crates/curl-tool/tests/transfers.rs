@@ -2941,6 +2941,42 @@ fn a_session_file_s_failures_end_as_c_s_do() {
     assert_eq!(std::fs::read(s.0.join("new")).unwrap(), b"");
 }
 
+/// A close C does not look at (its `fclose` unchecked) fails unsaid, and
+/// the run's result stays what it was: `--libcurl`'s program,
+/// `--dump-header`'s file, the files `%output{}` names and the
+/// `--ssl-sessions` file, as the C build does with `close(2)` failing.
+/// The output file's close, which C checks, fails the transfer under the
+/// same fault.
+#[cfg(feature = "debug-hooks")]
+#[test]
+fn closes_c_does_not_look_at_fail_unsaid() {
+    let s = Scratch::new("close-unsaid");
+    s.write("src", b"x");
+    let src = s.url("src");
+    let fail = [("CURL_DBG_CLOSE_FAIL", "1")];
+    let r = curl_env(&s, &["-sS", "-o", "out", &src], &fail);
+    let said = "curl: curl: (23) Failed writing body\n";
+    assert_eq!((r.code, &r.stderr[..]), (23, said));
+    let cases: [(&[&str], &str); 5] = [
+        (&["--libcurl", "prog"], "prog"),
+        (&["-D", "heads"], "heads"),
+        (&["-w", "%output{wo}w"], "wo"),
+        (&["-w", "%output{wo}w%output{>>wo}o%{stdout}"], "wo"),
+        (&["--ssl-sessions", "sessions"], "sessions"),
+    ];
+    for (args, file) in cases {
+        let r = curl_env(&s, &[&["-sS"], args, &[&src]].concat(), &fail);
+        assert_eq!(
+            (r.code, &r.stderr[..], &r.stdout[..]),
+            (0, "", &b"x"[..]),
+            "{args:?}"
+        );
+        assert!(s.exists(file), "{args:?}");
+    }
+    assert!(s.read("prog").starts_with(b"/***"));
+    assert_eq!(s.read("wo"), b"wo");
+}
+
 /// `text` as the C library writes it to a stream or file in text mode: on
 /// Windows each line feed after a carriage return.
 fn as_text(text: &[u8]) -> Vec<u8> {

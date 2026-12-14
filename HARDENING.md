@@ -166,6 +166,11 @@ read ended its part where the body's size could not catch it. The read returns
 whose failure loses data returns its error to the save that depends on it. Where C reports
 through a count and a flag, the binding turns the pair into the `Result` at once.
 
+Every output the tool writes ends through a close that returns `Result<Closed, _>`, `Closed`
+being `#[must_use]`: what may run only once the output is whole takes the `Closed`, and an
+output whose close C does not look at ends through `Closed::ignored_as_c`, which names the
+choice where it is made instead of leaving it to a dropped `Result`.
+
 ### One question, one answer
 
 Two methods that answer halves of one question drift apart as layers override one and not the

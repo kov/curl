@@ -408,8 +408,9 @@ impl Source {
                 self.dump(&mut |bytes| {
                     file.fwrite(bytes);
                 });
-                // A failed write goes unsaid, as in C.
-                drop(crate::stdio::close(file));
+                // A failed write goes unsaid, as in C: its close is not
+                // looked at (`dumpeasysrc`).
+                crate::stdio::Closed::ignored_as_c(crate::stdio::close(file));
             }
             Err(_) => msgs.warn(&[b"Failed to open ", name, b" to write libcurl code"]),
         }

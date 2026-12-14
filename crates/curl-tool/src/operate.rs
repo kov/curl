@@ -3808,6 +3808,9 @@ fn finish(
         };
         write_out::write(format.bytes(), &facts, run.stdout);
     }
+    // The header dump's file closes after the write-out, its close not
+    // looked at, as C's is not (`post_per_transfer`).
+    crate::stdio::Closed::ignored_as_c(out.stream().close_dump());
     result
 }
 

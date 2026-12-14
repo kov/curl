@@ -74,3 +74,14 @@ witness: curl-tool form::tests::writes_the_tree_as_c_does
 --- new
         (b"curl_mime_name(part", p.name.as_deref()),
         (b"curl_mime_filename(part", filename),
+
+=== the --libcurl program's failed close fails the run, unlike C's
+file: crates/curl-tool/src/easysrc.rs
+witness: curl-tool closes_c_does_not_look_at_fail_unsaid
+features: debug-hooks
+--- old
+                crate::stdio::Closed::ignored_as_c(crate::stdio::close(file));
+--- new
+                if crate::stdio::close(file).is_err() {
+                    return Err(OutOfMemory);
+                }

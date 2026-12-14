@@ -811,10 +811,10 @@ witness: curl-tool removes_the_file_a_failed_transfer_wrote
 file: crates/curl-tool/src/stdio.rs
 witness: curl-tool stdio::tests::a_close_fails_with_the_sink_s
 --- old
-    let closed = sink.close().map_err(|_| Failed);
+    closed.map(|()| Closed(())).map_err(|_| Failed)
 --- new
-    drop(sink);
-    let closed: Result<(), Failed> = Ok(());
+    drop(closed);
+    Ok(Closed(()))
 
 === --get posts its data
 file: crates/curl-tool/src/operate.rs
@@ -2179,3 +2179,25 @@ witness: curl-tool sets_the_tls_options_as_c_does
             if max != 0 && max < tls.version {
 --- new
             if max < tls.version {
+
+=== the --dump-header file's failed close fails the transfer, unlike C's
+file: crates/curl-tool/src/operate.rs
+witness: curl-tool closes_c_does_not_look_at_fail_unsaid
+features: debug-hooks
+--- old
+    crate::stdio::Closed::ignored_as_c(out.stream().close_dump());
+--- new
+    if out.stream().close_dump().is_err() {
+        return Err(ErrorKind::WriteError);
+    }
+
+=== a %output{} file's failed close is said, unlike C's
+file: crates/curl-tool/src/write_out.rs
+witness: curl-tool closes_c_does_not_look_at_fail_unsaid
+features: debug-hooks
+--- old
+            Closed::ignored_as_c(stdio::close_sink(file));
+--- new
+            if stdio::close_sink(file).is_err() {
+                let _ = std::io::Write::write_all(&mut crate::stderr::Stderr, b"closing failed\n");
+            }

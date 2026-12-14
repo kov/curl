@@ -18,7 +18,7 @@ use curl_os::fs::{self, Keep};
 
 use crate::options::exit_code;
 use crate::slurp::{self, ReadFailed};
-use crate::stdio::TextFile;
+use crate::stdio::{self, Closed, TextFile};
 use crate::stdout::Stdout;
 
 /// C's limit on a variable's name, its terminating zero included: a longer
@@ -401,6 +401,16 @@ enum To {
     File(TextFile),
 }
 
+impl To {
+    /// Write to `next` from now on, a file written so far closed; its
+    /// close is not looked at, as C's is not (`ourWriteOut`).
+    fn set(&mut self, next: To) {
+        if let To::File(file) = std::mem::replace(self, next) {
+            Closed::ignored_as_c(stdio::close_sink(file));
+        }
+    }
+}
+
 fn write_to(format: &[u8], facts: &Facts<'_>, stdout: &mut dyn Write, stderr: &mut dyn Write) {
     let mut to = To::Stdout;
     pieces(format, |piece| {
@@ -419,8 +429,8 @@ fn write_to(format: &[u8], facts: &Facts<'_>, stdout: &mut dyn Write, stderr: &m
             Piece::Variable(v) => match v.var {
                 Var::OnError if facts.result.is_ok() => return false,
                 Var::OnError => {}
-                Var::Stdout => to = To::Stdout,
-                Var::Stderr => to = To::Stderr,
+                Var::Stdout => to.set(To::Stdout),
+                Var::Stderr => to.set(To::Stderr),
                 Var::HeaderJson => {
                     let _ = header_json(facts.report.headers(), out);
                 }
@@ -452,7 +462,7 @@ fn write_to(format: &[u8], facts: &Facts<'_>, stdout: &mut dyn Write, stderr: &m
                     if let Some(run) = facts.server_named {
                         run.take_back_file(&file);
                     }
-                    to = To::File(TextFile(file));
+                    to.set(To::File(TextFile(file)));
                 }
             }
             Piece::Header { name, all } => {
@@ -465,6 +475,8 @@ fn write_to(format: &[u8], facts: &Facts<'_>, stdout: &mut dyn Write, stderr: &m
         }
         true
     });
+    // The last file chosen closes as the format ends.
+    to.set(To::Stdout);
 }
 
 /// The time now, in seconds since the epoch and microseconds; in the

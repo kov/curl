@@ -359,13 +359,51 @@ impl<S: Sink> Drop for Stdio<S> {
     }
 }
 
+/// An output closed, all it held written: what a step that may run only
+/// once the output is whole takes (`EtagSave::commit`). Only a close that
+/// succeeded makes one, or a sink with nothing of its own to close; an
+/// output whose close C does not look at ends through
+/// [`Closed::ignored_as_c`], which says so where it is called.
+#[must_use = "an output is whole only once it closed: pass the `Closed` on, \
+              or end it through `Closed::ignored_as_c`"]
+#[derive(Debug)]
+pub(crate) struct Closed(());
+
+impl Closed {
+    /// Nothing was opened to close: standard output or error, written to
+    /// the end and never closed, or no output at all.
+    pub(crate) fn nothing_opened() -> Closed {
+        Closed(())
+    }
+
+    /// The close of an output whose close C does not look at (its
+    /// `fclose` unchecked): a failure goes unsaid and the run's result
+    /// stays what it was, as in C.
+    pub(crate) fn ignored_as_c(closed: Result<Closed, Failed>) {
+        match closed {
+            Ok(Closed(())) | Err(Failed) => {}
+        }
+    }
+}
+
 /// Close `stream` (`fclose`): what is held written, then the sink let
-/// go of, whichever fails; whether both went.
-pub(crate) fn close<S: Close>(mut stream: Stdio<S>) -> Result<(), Failed> {
+/// go of, whichever fails; both went, or not.
+pub(crate) fn close<S: Close>(mut stream: Stdio<S>) -> Result<Closed, Failed> {
     let flushed = stream.flush();
     let sink = stream.sink.take().expect("open until closed");
-    let closed = sink.close().map_err(|_| Failed);
-    flushed.and(closed)
+    flushed.and(close_sink(sink))
+}
+
+/// Close a sink written to without a buffer, nothing held (`fclose` of a
+/// stream whose writes all went out): whether it went.
+pub(crate) fn close_sink<S: Close>(sink: S) -> Result<Closed, Failed> {
+    let closed = sink.close();
+    // The debug test build fails every close on request, though it went,
+    // as a file system that reports a lost write only at the close does.
+    if cfg!(feature = "debug-hooks") && curl_os::env::is_set(b"CURL_DBG_CLOSE_FAIL") {
+        return Err(Failed);
+    }
+    closed.map(|()| Closed(())).map_err(|_| Failed)
 }
 
 #[cfg(test)]
@@ -443,14 +481,14 @@ mod tests {
     fn a_close_fails_with_the_sink_s() {
         let mut s = stream(4096, false, usize::MAX);
         s.fwrite(b"held");
-        assert_eq!(close(s), Ok(()));
+        assert!(close(s).is_ok());
         let mut s = stream(4096, false, usize::MAX);
         s.fwrite(b"held");
         s.get_mut().close_fails = true;
-        assert_eq!(close(s), Err(Failed));
+        assert!(matches!(close(s), Err(Failed)));
         let mut s = stream(4096, false, 2);
         s.fwrite(b"held");
-        assert_eq!(close(s), Err(Failed));
+        assert!(matches!(close(s), Err(Failed)));
     }
 
     /// The first write makes the buffer and writes the whole blocks past

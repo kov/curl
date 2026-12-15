@@ -44,7 +44,9 @@ use crate::multi::Host;
 use crate::multi::cx::DriveCx;
 use crate::multi::state::StepCx;
 use crate::multi::timers::TimeLeft;
-use crate::options::{Ccc, CreateDirs, FtpMethod, Lines, Method, SslAuth, UseSsl};
+use crate::options::{
+    Ccc, CreateDirs, FtpMethod, Lines, LiveCursor, Method, SslAuth, TakenCursor, UseSsl,
+};
 use crate::time::Instant;
 use crate::tls::TlsWait;
 use crate::trace;
@@ -240,9 +242,9 @@ struct Control {
 enum Ending {
     /// The answer to the transfer's command is read (`ftp_done_control_reply`).
     Reply,
-    /// The commands after the transfer are sent, the one at this index
-    /// awaiting its answer (`ftp_sendquote`).
-    Postquote(usize),
+    /// The commands after the transfer are sent, the one their walk is
+    /// at awaiting its answer (`ftp_sendquote`).
+    Postquote,
 }
 
 /// An FTP transfer (`struct FTP`, and what C's request and connection
@@ -352,12 +354,13 @@ pub(crate) struct Request {
     /// in `FTP_MKD`).
     mkd_may_fail: u8,
     /// The application's commands after the transfer, as DONE started
-    /// sending them (`ftp_sendquote`'s list): what a callback sets while
-    /// they go reaches the next request, not this one.
-    postquote: Lines,
-    /// The quote command sent, by its index (`count1` in the quote
+    /// sending them (`ftp_sendquote`'s list), and the one sent: what a
+    /// callback sets while they go reaches the next request, not this one.
+    postquote: TakenCursor,
+    /// Where the walk of the quote commands before the transfer or its
+    /// command is, the list read live at each (`count1` in the quote
     /// states).
-    quote_at: usize,
+    quote: LiveCursor,
     /// It may fail (`count2` in the quote states).
     quote_may_fail: bool,
     /// The `AUTH` asked, by its index in C's `ftpauth[]` (`count1` in
@@ -486,8 +489,8 @@ impl Request {
             cwd_count: 0,
             mkd_tried: false,
             mkd_may_fail: 0,
-            postquote: Lines::NONE,
-            quote_at: 0,
+            postquote: TakenCursor::start(&Lines::NONE),
+            quote: LiveCursor::start(),
             quote_may_fail: false,
             auth_at: 0,
             auth_next: true,
@@ -1465,18 +1468,18 @@ impl Request {
         instate: State,
     ) -> Step {
         if init {
-            self.quote_at = 0;
+            self.quote = LiveCursor::start();
         } else {
-            self.quote_at += 1;
+            self.quote.advance();
         }
         let line = &cx.easy().options().line;
         let list = match instate {
             State::RetrPrequote | State::StorPrequote | State::ListPrequote => &line.prequote,
             _ => &line.quote,
         };
-        let next = list
-            .iter()
-            .nth(self.quote_at)
+        let next = self
+            .quote
+            .current(list)
             .map(|cmd| match cmd.strip_prefix(b"*") {
                 Some(rest) => (copied(rest), true),
                 None => (copied(cmd), false),
@@ -2840,7 +2843,7 @@ impl Request {
                     // The end of a range is not checked.
                     self.dont_check = true;
                 }
-                let prequote = cx.easy().options().line.prequote.iter().next().is_some();
+                let prequote = !cx.easy().options().line.prequote.is_empty();
                 let file = self.path().file().is_some();
                 if (self.list_only || !file) && !prequote {
                     // A directory: listed, in ASCII.
@@ -3214,8 +3217,8 @@ impl Request {
                 self.ending = None;
                 Some(self.after_reply(cx, lease, result, exchanged))
             }
-            Ending::Postquote(at) => {
-                let cmd = self.postquote.iter().nth(at);
+            Ending::Postquote => {
+                let cmd = self.postquote.current();
                 let cmd = cmd.expect("the command answered is the request's list's");
                 let (cmd, may_fail) = match cmd.strip_prefix(b"*") {
                     Some(rest) => (rest, true),
@@ -3231,7 +3234,8 @@ impl Request {
                     self.ending = None;
                     return Some(self.finished(cx, lease, Err(kind)));
                 }
-                self.postquote(cx, lease, at + 1)
+                self.postquote.advance();
+                self.postquote(cx, lease)
             }
         }
     }
@@ -3249,25 +3253,22 @@ impl Request {
         let result = self.check_partial(cx, result);
         self.transfer = Transfer::Body;
         self.dont_check = false;
-        self.postquote = cx.easy().options().line.postquote.shared();
-        let postquote = self.postquote.iter().next().is_some();
+        self.postquote = TakenCursor::start(&cx.easy().options().line.postquote);
+        let postquote = self.postquote.current().is_some();
         if self.status.is_ok() && result.is_ok() && !self.premature && postquote {
-            return self
-                .postquote(cx, lease, 0)
-                .expect("the list has a command");
+            return self.postquote(cx, lease).expect("the list has a command");
         }
         self.finished(cx, lease, result)
     }
 
-    /// The command after the transfer at `at`, sent and its answer awaited;
-    /// none past the list's end (`ftp_sendquote`).
+    /// The command after the transfer the walk is at, sent and its answer
+    /// awaited; none past the list's end (`ftp_sendquote`).
     fn postquote<H: Host>(
         &mut self,
         cx: &mut StepCx<'_, H>,
         lease: &mut ConnLease,
-        at: usize,
     ) -> Option<Finish> {
-        let Some(cmd) = self.postquote.iter().nth(at) else {
+        let Some(cmd) = self.postquote.current() else {
             self.ending = None;
             return Some(self.finished(cx, lease, Ok(())));
         };
@@ -3282,7 +3283,7 @@ impl Request {
             self.ending = None;
             return Some(self.finished(cx, lease, Err(e)));
         }
-        self.ending = Some(Ending::Postquote(at));
+        self.ending = Some(Ending::Postquote);
         self.await_answer(cx);
         Some(self.finishing(cx, lease, true))
     }

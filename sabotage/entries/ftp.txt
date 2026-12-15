@@ -746,7 +746,7 @@ file: crates/curl-core/src/proto/ftp.rs
 witness: curl-core proto::ftp::tests::commands_after_the_transfer_set_during_it_are_sent
 features: test-util
 --- old
-        self.postquote = cx.easy().options().line.postquote.shared();
+        self.postquote = TakenCursor::start(&cx.easy().options().line.postquote);
 --- new
         self.postquote = self.postquote.shared();
 
@@ -755,9 +755,9 @@ file: crates/curl-core/src/proto/ftp.rs
 witness: curl-core proto::ftp::tests::commands_after_the_transfer_cleared_by_a_callback_are_still_sent
 features: test-util
 --- old
-                let cmd = self.postquote.iter().nth(at);
+                let cmd = self.postquote.current();
 --- new
-                let cmd = cx.easy().options().line.postquote.iter().nth(at);
+                let cmd = LiveCursor::start().current(&cx.easy().options().line.postquote);
 
 === a data connection's goodbye never answered is waited for without end
 file: crates/curl-core/src/proto/ftp/data.rs

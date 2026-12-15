@@ -328,7 +328,9 @@ arguments read by a small C helper (`csrc/va_fetch.c`), unless the shim is built
   each option where C does (handlers at each call, limits at the transfer's start). The shim
   copies every `curl_slist` option as it is set, as C's frozen lists are; a Rust application
   may instead give a list (all but the resolve list) as a `LineSource` handler, which the
-  core reads again where C walks its copy. A MIME
+  core reads again where C walks its copy. A list walked across a request's steps is walked
+  through a cursor, never by an index kept between steps: the list taken where C takes it
+  (`TakenCursor`), or read live at each step as C counts its place (`LiveCursor`). A MIME
   tree (`CURLOPT_MIMEPOST`) is the same: a `MimeSource` the core asks for the tree at each
   request; the C-shaped `curl_mime` stays in the shim (ENGINE.md §5.4.1).
 - **A security check ends in a value only the check makes.** Code past a check holds proof of

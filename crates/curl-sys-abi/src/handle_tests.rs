@@ -269,7 +269,7 @@ fn the_lists_upstream_freezes_are_copied_as_they_are_set() {
                 _ => &o.http.custom.aliases_200,
             };
             assert!(!lines.read_again(), "{option:?}: copied, not read again");
-            lines.iter().map(<[u8]>::to_vec).collect::<Vec<_>>()
+            lines.to_vecs()
         })
     };
     for option in lists {
@@ -1190,11 +1190,7 @@ fn http_options_reach_the_request() {
         // SAFETY: a list made here, and a C string.
         list = unsafe { crate::strings::curl_slist_append(list, line.as_ptr()) };
     }
-    let connect_to = |c| {
-        options(c, |o| {
-            o.connect_to.iter().map(<[u8]>::to_vec).collect::<Vec<_>>()
-        })
-    };
+    let connect_to = |c| options(c, |o| o.connect_to.to_vecs());
     assert_eq!(pointer(c, ffi::CURLOPT_CONNECT_TO, list), CURLE_OK);
     assert_eq!(connect_to(c), [b"::a:1".to_vec(), b"b:2:c:3".to_vec()]);
     assert_eq!(
@@ -2009,7 +2005,7 @@ fn request_strings_reach_the_transfer() {
             (
                 o.http.custom.method.clone(),
                 k.send.clone(),
-                k.files.iter().map(<[u8]>::to_vec).collect::<Vec<_>>(),
+                k.files.to_vecs(),
                 k.save_to().map(<[u8]>::to_vec),
             )
         })
@@ -9541,7 +9537,7 @@ fn the_mail_options_reach_the_handle() {
     let mail = |c| {
         options(c, |o| {
             let l = &o.line;
-            let rcpt: Vec<_> = l.mail_rcpt.iter().map(<[u8]>::to_vec).collect();
+            let rcpt = l.mail_rcpt.to_vecs();
             (
                 l.mail_from.clone(),
                 rcpt,
@@ -11057,15 +11053,7 @@ fn telnet_and_tftp_options_reach_the_transfer() {
         list = unsafe { crate::strings::curl_slist_append(list, line.as_ptr()) };
     }
     assert_eq!(pointer(c, ffi::CURLOPT_TELNETOPTIONS, list), CURLE_OK);
-    let lines = options(c, |o| {
-        o.small
-            .made_mut()
-            .unwrap()
-            .telnet
-            .iter()
-            .map(<[u8]>::to_vec)
-            .collect::<Vec<_>>()
-    });
+    let lines = options(c, |o| o.small.made_mut().unwrap().telnet.to_vecs());
     assert_eq!(lines, [b"TTYPE=vt100".to_vec(), b"WS=80x24".to_vec()]);
     assert_eq!(
         pointer(c, ffi::CURLOPT_TELNETOPTIONS, ptr::null_mut::<c_char>()),

@@ -1474,7 +1474,7 @@ impl Easy {
     /// that cannot be opened, then what each file's lines say, in turn.
     pub fn reload_cookies(&mut self, mut notes: impl FnMut(&[u8])) -> Result<(), LoadError> {
         let cookies = &self.options.http.cookies;
-        if cookies.files.iter().next().is_none() {
+        if cookies.files.is_empty() {
             return Ok(());
         }
         let files = cookies.files.shared();
@@ -1484,7 +1484,7 @@ impl Easy {
         let mut set = self.set_cookies;
         let loaded = self
             .with_jar(true, |jar| {
-                for name in files.iter() {
+                files.try_for_each(|name| -> Result<(), LoadError> {
                     // An empty name reads nothing; each other one that
                     // is not there is warned of. Either starts the jar.
                     let text = match name.is_empty() {
@@ -1499,13 +1499,13 @@ impl Easy {
                     };
                     let Some(text) = text else {
                         jar.start();
-                        continue;
+                        return Ok(());
                     };
                     jar.load(&text, new_session, true, list, now, &mut set, |said| {
                         said.lines(|parts| notes(trace::line_with(parts).ended().bytes()));
                     })?;
-                }
-                Ok(())
+                    Ok(())
+                })
             })?
             .expect("made if missing");
         self.set_cookies = set;
@@ -2354,7 +2354,7 @@ mod tests {
             .unwrap();
         e.forget_cookies();
         assert!(e.cookie_list().unwrap().is_empty());
-        assert!(e.options().http.cookies.files.iter().next().is_none());
+        assert!(e.options().http.cookies.files.is_empty());
     }
 
     /// The jar is listed bucket by bucket (`CURLINFO_COOKIELIST`), a domain

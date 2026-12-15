@@ -32,6 +32,7 @@ use crate::handler::Read;
 use crate::multi::state::StepCx;
 use crate::multi::timers::TimeLeft;
 use crate::multi::{Host, TransferCx};
+use crate::options::Lines;
 use crate::progress;
 use crate::time::Instant;
 use crate::trace;
@@ -266,7 +267,7 @@ impl Settings {
     /// reads them; the option a refusal is of.
     pub(crate) fn read<'o>(
         user: Option<&[u8]>,
-        options: impl IntoIterator<Item = &'o [u8]>,
+        options: &'o Lines,
     ) -> Result<Settings, (Refused, Option<&'o [u8]>)> {
         let oom = |_| (Refused::OutOfMemory, None);
         let mut s = Settings::default();
@@ -283,13 +284,13 @@ impl Settings {
             s.vars.try_push(var).map_err(oom)?;
             s.us.try_push(TELOPT_NEW_ENVIRON).map_err(oom)?;
         }
-        for option in options {
+        options.try_for_each(|option| {
             let Some(eq) = option.iter().position(|&b| b == b'=') else {
                 return Err((Refused::Syntax, Some(option)));
             };
             let (name, arg) = (&option[..eq], &option[eq + 1..]);
             if non_ascii(arg) {
-                continue;
+                return Ok(());
             }
             let is = |want: &[u8]| name.eq_ignore_ascii_case(want);
             let copy = |b: &[u8]| {
@@ -330,7 +331,8 @@ impl Settings {
                 5 | 8 | 7 | 2 | 6 => return Err((Refused::Unknown { said: false }, Some(option))),
                 _ => return Err((Refused::Unknown { said: true }, Some(option))),
             }
-        }
+            Ok(())
+        })?;
         Ok(s)
     }
 }
@@ -919,7 +921,7 @@ impl Request {
             small.telnet.refill().map_err(|_| ErrorKind::OutOfMemory)?;
         }
         let user = self.base.credentials.as_ref().map(Credentials::user);
-        let options = cx.easy().options().small.telnet.iter();
+        let options = &cx.easy().options().small.telnet;
         // The refusal's reason is made while the options are borrowed,
         // and given once they are not.
         let read = Settings::read(user, options).map_err(|(refused, option)| {

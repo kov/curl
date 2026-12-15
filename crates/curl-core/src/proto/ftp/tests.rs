@@ -831,6 +831,64 @@ fn commands_after_the_transfer_cleared_by_a_callback_are_still_sent() {
     );
 }
 
+/// Sets the transfer's quote commands to `to` as the answer to the first
+/// comes (`200 q1`), as an application's header callback may.
+struct SetsQuote(&'static [&'static [u8]]);
+
+impl crate::handler::HeaderHandler for SetsQuote {
+    fn header(
+        &self,
+        cx: &mut crate::handler::WriteCx<'_>,
+        line: &[u8],
+        _: crate::handler::HeaderOrigin,
+    ) -> Write {
+        if line == b"200 q1\r\n" {
+            let me = cx.me();
+            let o = cx.options_mut(me).unwrap();
+            let quote = &mut o.line.make_mut().unwrap().quote;
+            quote.set(self.0.iter().copied()).unwrap();
+        }
+        Write::Took(line.len())
+    }
+}
+
+/// The quote commands are read from the list the options hold at each
+/// command, by the walk's place in it, as C reads them (`ftp_state_quote`
+/// counting `count1` into the live `data->set.a.quote`, measured on the
+/// C build): a list a callback replaced mid-walk is read on from that
+/// place, and a shorter or empty one ends the commands.
+#[test]
+fn quote_commands_set_by_a_callback_mid_walk_are_read_from_the_walk_s_place() {
+    let quoting = |to: &'static [&'static [u8]], answers: &[&'static [u8]]| {
+        let mut then = answers.to_vec();
+        then.extend_from_slice(&LOGIN_AND_SETUP[4..]);
+        then.push(b"150 here\r\n226 done\r\n");
+        let talk = logged_in(&then);
+        let file = data(b"hello");
+        let mut m = serving(&[&talk], &[&file]);
+        let (id, _, text) = added(&mut m, URL, |o| {
+            let quote = &mut o.line.make_mut().unwrap().quote;
+            quote
+                .set([&b"NOOP q1"[..], b"NOOP q2", b"NOOP q3"])
+                .unwrap();
+            o.callbacks.header = Some(Handler::header(SetsQuote(to)).unwrap());
+        });
+        let result = drive_to_completion(&mut m, id, &mut NoEvents).unwrap();
+        assert_eq!(result, Ok(()), "{}", text.text());
+        let sent = received(&talk);
+        let start = sent.find("PWD\r\n").unwrap() + 5;
+        let end = sent.find("EPSV").unwrap();
+        sent[start..end].to_owned()
+    };
+    let answers: &[&[u8]] = &[b"200 q1\r\n", b"200 n2\r\n", b"200 n3\r\n"];
+    assert_eq!(
+        quoting(&[b"NOOP n1", b"NOOP n2", b"NOOP n3"], answers),
+        "NOOP q1\r\nNOOP n2\r\nNOOP n3\r\n"
+    );
+    assert_eq!(quoting(&[b"NOOP s1"], &answers[..1]), "NOOP q1\r\n");
+    assert_eq!(quoting(&[], &answers[..1]), "NOOP q1\r\n");
+}
+
 /// Sets the transfer's commands after it as the transfer's command is
 /// answered, as an application's header callback may.
 struct SetsPostquote;

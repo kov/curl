@@ -1471,7 +1471,7 @@ fn connect_to<H: Host>(
 ) -> Result<Option<TryArc<Peer>>, ErrorKind> {
     // The reason formatted while the entries are borrowed, and given once
     // they are not: the debug handler may set them.
-    let (kind, reason) = match crate::conn::via(origin, cx.easy().options().connect_to.iter()) {
+    let (kind, reason) = match crate::conn::via(origin, &cx.easy().options().connect_to) {
         Ok(None) => return Ok(None),
         Ok(Some(via)) => {
             // A name in Unicode is looked up by its ASCII form, as the

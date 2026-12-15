@@ -47,8 +47,15 @@ impl Wire for Rec {
     }
 }
 
+/// `given` as the option's list.
+fn lines<'a>(given: impl IntoIterator<Item = &'a [u8]>) -> Lines {
+    let mut lines = Lines::NONE;
+    lines.set(given).unwrap();
+    lines
+}
+
 fn settings(user: Option<&[u8]>, options: &[&[u8]]) -> Settings {
-    Settings::read(user, options.iter().copied()).unwrap()
+    Settings::read(user, &lines(options.iter().copied())).unwrap()
 }
 
 fn fresh(options: &[&[u8]]) -> Telnet {
@@ -89,22 +96,27 @@ fn known_options_are_read() {
 #[test]
 fn bad_options_are_refused() {
     for bad in [&b"TTYPE"[..], b"WS=80", b"WS=80x", b"WS=65536x1", b"WS=x24"] {
-        let refused = Settings::read(None, [bad]).unwrap_err();
+        let given = lines([bad]);
+        let refused = Settings::read(None, &given).unwrap_err();
         assert_eq!(refused, (Refused::Syntax, Some(bad)), "{bad:?}");
     }
     // A name of a known one's length, but not its name.
     for unknown in [&b"TTYPF=a"[..], b"XDISPLOX=a", b"NEW_ENX=a", b"WZ=1x2"] {
-        let refused = Settings::read(None, [unknown]).unwrap_err();
+        let given = lines([unknown]);
+        let refused = Settings::read(None, &given).unwrap_err();
         assert_eq!(refused.0, Refused::Unknown { said: false }, "{unknown:?}");
     }
-    let refused = Settings::read(None, [&b"COLOR=red"[..]]).unwrap_err();
+    let given = lines([&b"COLOR=red"[..]]);
+    let refused = Settings::read(None, &given).unwrap_err();
     assert_eq!(refused.0, Refused::Unknown { said: false });
-    let refused = Settings::read(None, [&b"NOSUCH=1"[..]]).unwrap_err();
+    let given = lines([&b"NOSUCH=1"[..]]);
+    let refused = Settings::read(None, &given).unwrap_err();
     assert_eq!(refused.0, Refused::Unknown { said: false });
-    let refused = Settings::read(None, [&b"FAVOURITE=1"[..]]).unwrap_err();
+    let given = lines([&b"FAVOURITE=1"[..]]);
+    let refused = Settings::read(None, &given).unwrap_err();
     assert_eq!(refused.0, Refused::Unknown { said: true });
     assert_eq!(
-        Settings::read(Some(b"m\xe9"), []).unwrap_err().0,
+        Settings::read(Some(b"m\xe9"), &Lines::NONE).unwrap_err().0,
         Refused::NonAsciiUser
     );
     // An argument past ASCII is passed over, not refused.
@@ -777,7 +789,7 @@ proptest::proptest! {
         options in proptest::collection::vec(proptest::collection::vec(0u8.., 0..24), 0..4),
         user in proptest::option::of(proptest::collection::vec(0u8.., 0..300)),
     ) {
-        let _ = Settings::read(user.as_deref(), options.iter().map(Vec::as_slice));
+        let _ = Settings::read(user.as_deref(), &lines(options.iter().map(Vec::as_slice)));
     }
 }
 

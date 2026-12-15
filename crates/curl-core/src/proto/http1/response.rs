@@ -291,11 +291,11 @@ impl HeadParser {
         aliases: &crate::options::Lines,
     ) -> Result<HeadParser, OutOfMemory> {
         let mut parser = HeadParser::new(exchange);
-        for alias in aliases.iter() {
+        aliases.try_for_each(|alias| {
             let mut owned = Vec::new();
             owned.try_extend_from_slice(alias)?;
-            parser.aliases.try_push(owned)?;
-        }
+            parser.aliases.try_push(owned)
+        })?;
         Ok(parser)
     }
 

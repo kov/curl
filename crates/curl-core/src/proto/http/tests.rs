@@ -3723,7 +3723,7 @@ fn a_custom_method_set_while_a_redirect_is_traced_stands() {
 /// entries are traced: what the debug handler sets them to then stands.
 #[test]
 fn lists_set_while_their_entries_are_traced_stand() {
-    let lines = |l: &crate::options::Lines| l.iter().map(<[u8]>::to_vec).collect::<Vec<_>>();
+    let lines = |l: &crate::options::Lines| l.to_vecs();
     let entry = format!("127.0.0.1:{PORT}:127.0.0.1");
     let ran = run("/", OK, false, |o| {
         o.resolve.set([entry.as_bytes()]).unwrap();
@@ -4767,7 +4767,7 @@ fn a_cookie_file_named_while_one_is_warned_of_is_read() {
     assert_eq!(ran.result, Ok(()));
     let request = String::from_utf8_lossy(&ran.request).into_owned();
     assert!(request.contains("\r\nCookie: a=1\r\n"), "{request}");
-    let files: Vec<_> = ran.easy.options().http.cookies.files.iter().collect();
+    let files = ran.easy.options().http.cookies.files.to_vecs();
     assert_eq!(files.len(), 2, "the file named stays named");
 }
 
@@ -5441,7 +5441,7 @@ fn a_connect_to_source_is_read_again_as_the_transfer_starts() {
     let ran = get(&mut m, "/", talk, |o| {
         o.set_url(Some(b"http://origin.example/a")).unwrap();
         o.connect_to.set_source(source).unwrap();
-        assert_eq!(o.connect_to.iter().count(), 0, "none as it is set");
+        assert!(o.connect_to.is_empty(), "none as it is set");
         on.store(true, std::sync::atomic::Ordering::Relaxed);
     });
     assert_eq!(ran.result, Ok(()), "{:?}", ran.seen.text());

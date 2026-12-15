@@ -6,6 +6,7 @@ use curl_alloc::{OutOfMemory, TryVec as _};
 
 use super::{Peer, looks_like_ipv6};
 use crate::error::ErrorKind;
+use crate::options::Lines;
 
 /// An entry that matched but does not name a peer.
 #[derive(Debug, PartialEq, Eq)]
@@ -30,19 +31,13 @@ impl From<OutOfMemory> for BadVia<'_> {
 /// an empty `HOST` or `PORT` matches any, an empty `CONNECT-TO-HOST` or
 /// `CONNECT-TO-PORT` keeps the origin's, and an entry naming nothing is
 /// passed over.
-pub(crate) fn via<'a>(
-    origin: &Peer,
-    entries: impl Iterator<Item = &'a [u8]>,
-) -> Result<Option<Peer>, BadVia<'a>> {
-    for entry in entries {
-        let Some(to) = matching(origin, entry) else {
-            continue;
-        };
-        let peer = connect_to(origin, to)?;
+pub(crate) fn via<'a>(origin: &Peer, entries: &'a Lines) -> Result<Option<Peer>, BadVia<'a>> {
+    let found = entries.find_map(|entry| matching(origin, entry).map(|to| connect_to(origin, to)));
+    match found {
+        None => Ok(None),
         // The origin's own peer is no detour (`Curl_peer_equal`).
-        return Ok(Some(peer).filter(|p| p != origin));
+        Some(peer) => Ok(Some(peer?).filter(|p| p != origin)),
     }
-    Ok(None)
 }
 
 /// What `entry` connects `origin` to, if it matches it and names
@@ -154,11 +149,10 @@ mod tests {
     }
 
     fn via_of(origin: &Peer, entries: &[&str]) -> Result<Option<(String, u16)>, BadVia<'static>> {
-        let entries: Vec<&'static [u8]> = entries
-            .iter()
-            .map(|e| &*Box::leak(e.as_bytes().to_vec().into_boxed_slice()))
-            .collect();
-        via(origin, entries.into_iter())
+        let mut lines = Lines::NONE;
+        lines.set(entries.iter().map(|e| e.as_bytes())).unwrap();
+        let lines: &'static Lines = Box::leak(Box::new(lines));
+        via(origin, lines)
             .map(|p| p.map(|p| (String::from_utf8(p.shown().to_vec()).unwrap(), p.port())))
     }
 
@@ -266,7 +260,9 @@ mod tests {
     #[test]
     fn zones_are_kept() {
         let zone_of = |origin: &Peer, entry: &'static str| {
-            via(origin, [entry.as_bytes()].into_iter())
+            let mut lines = Lines::NONE;
+            lines.set([entry.as_bytes()]).unwrap();
+            via(origin, &lines)
                 .unwrap()
                 .unwrap()
                 .zone()
@@ -280,9 +276,9 @@ mod tests {
         // A scope the application set, in place of a zone, is kept too.
         let five = std::num::NonZeroU32::new(5).unwrap();
         let scoped = Peer::scoped(HTTP, b"[fe80::1]".to_vec(), 1, five);
-        let kept = via(&scoped, [b":1::7".as_slice()].into_iter())
-            .unwrap()
-            .unwrap();
+        let mut lines = Lines::NONE;
+        lines.set([b":1::7".as_slice()]).unwrap();
+        let kept = via(&scoped, &lines).unwrap().unwrap();
         assert_eq!((kept.scope(), kept.port()), (Some(five), 7));
     }
 
@@ -330,7 +326,9 @@ mod tests {
             port in proptest::prelude::any::<u16>(),
         ) {
             let origin = peer(host, port);
-            if let Ok(Some(to)) = via(&origin, entries.iter().map(|e| &e[..])) {
+            let mut lines = Lines::NONE;
+            lines.set(entries.iter().map(|e| &e[..])).unwrap();
+            if let Ok(Some(to)) = via(&origin, &lines) {
                 proptest::prop_assert!(to != origin);
             }
         }

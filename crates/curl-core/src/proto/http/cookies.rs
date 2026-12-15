@@ -17,6 +17,7 @@ use crate::error::ErrorKind;
 use crate::handler::Handler;
 use crate::multi::Host;
 use crate::multi::state::StepCx;
+use crate::options::LiveCursor;
 use crate::proto::http1::request::UserHeaders;
 use crate::share::{Access, Kind, ShareLock, watched};
 use crate::trace;
@@ -93,9 +94,9 @@ pub(crate) fn load<H: Host>(cx: &mut StepCx<'_, H>) -> Result<(), ErrorKind> {
     // Files named are read as one use of the share's cookies, told
     // around the whole walk, warnings and all, as C locks them once
     // around it.
-    let told = match easy.options().http.cookies.files.iter().next() {
-        Some(_) => tell_jar_used(easy),
-        None => None,
+    let told = match easy.options().http.cookies.files.is_empty() {
+        false => tell_jar_used(easy),
+        true => None,
     };
     let read = read_files(cx);
     if let Some(watch) = told {
@@ -114,19 +115,19 @@ pub(crate) fn load<H: Host>(cx: &mut StepCx<'_, H>) -> Result<(), ErrorKind> {
 
 /// Read the cookie files the options name into the jar, each as it is
 /// reached and what its lines say traced before the next is opened;
-/// those that cannot be opened are warned of. They are taken by their
-/// place in the list, which stays in the options while a file is traced:
-/// the debug handler may add one, and C, walking the list it appends to,
-/// reads that one too. One that cannot be read stops the walk.
+/// those that cannot be opened are warned of. They are walked live, the
+/// list staying in the options while a file is traced: the debug handler
+/// may add one, and C, walking the list it appends to, reads that one
+/// too. One that cannot be read stops the walk.
 fn read_files<H: Host>(cx: &mut StepCx<'_, H>) -> Result<(), ErrorKind> {
-    let mut at = 0;
+    let mut walk = LiveCursor::start();
     loop {
         let opened = {
             let files = &cx.easy().options().http.cookies.files;
-            let Some(name) = files.iter().nth(at) else {
+            let Some(name) = walk.current(files) else {
                 return Ok(());
             };
-            at += 1;
+            walk.advance();
             // An empty name reads nothing, and turns the jar on all the
             // same.
             if name.is_empty() {

@@ -1906,8 +1906,42 @@ pub struct Lines(Listed<Vec<u8>>);
 impl Lines {
     pub const NONE: Lines = Lines(Listed::NONE);
 
-    pub fn iter(&self) -> impl Iterator<Item = &[u8]> {
+    /// The lines in order: for this module alone, so that a line is read
+    /// by its place in a list only by a cursor ([`TakenCursor`],
+    /// [`LiveCursor`]); everyone else reads the list whole, in one call.
+    fn iter(&self) -> impl Iterator<Item = &[u8]> {
         self.0.items().iter().map(|e| &e[..])
+    }
+
+    /// The lines, copied: for tests to compare, which may abort on a
+    /// failed allocation.
+    #[cfg(any(test, feature = "test-util"))]
+    #[allow(clippy::disallowed_methods)]
+    pub fn to_vecs(&self) -> Vec<Vec<u8>> {
+        self.iter().map(<[u8]>::to_vec).collect()
+    }
+
+    /// Whether it has no line.
+    pub fn is_empty(&self) -> bool {
+        self.0.items().is_empty()
+    }
+
+    /// Whether `f` holds of a line, read in order.
+    pub fn any(&self, f: impl FnMut(&[u8]) -> bool) -> bool {
+        self.iter().any(f)
+    }
+
+    /// The first answer `f` gives, the lines read in order.
+    pub fn find_map<'a, T>(&'a self, f: impl FnMut(&'a [u8]) -> Option<T>) -> Option<T> {
+        self.iter().find_map(f)
+    }
+
+    /// `f` of each line in order, up to the first that fails.
+    pub fn try_for_each<'a, E>(
+        &'a self,
+        f: impl FnMut(&'a [u8]) -> Result<(), E>,
+    ) -> Result<(), E> {
+        self.iter().try_for_each(f)
     }
 
     /// The lines given, in place of those before.
@@ -1946,6 +1980,88 @@ impl Lines {
     /// handle, and for each handle given a list made once.
     pub fn shared(&self) -> Lines {
         Lines(self.0.shared())
+    }
+
+    /// The line at `at`: for the cursors alone, whose place no one else
+    /// reads.
+    fn at(&self, at: usize) -> Option<&[u8]> {
+        self.0.items().get(at).map(|e| &e[..])
+    }
+}
+
+/// A walk of a list of lines across the steps of a request, as C walks an
+/// `slist` (the next quote command or recipient), a line at a time from
+/// the first. Only the two cursors read a line by its place, so no place
+/// in a list outlives the walk that found it: a walk is one of the two, as
+/// C's read point is, [`TakenCursor`] or [`LiveCursor`].
+///
+/// The list as it was where C takes it as a walk starts, shared, and the
+/// line the walk is at. What the application sets meanwhile reaches the
+/// next walk, not this one.
+#[derive(Debug)]
+pub(crate) struct TakenCursor {
+    list: Lines,
+    at: usize,
+}
+
+impl TakenCursor {
+    /// `list` as it is now, the walk at its first line.
+    pub(crate) fn start(list: &Lines) -> TakenCursor {
+        TakenCursor {
+            list: list.shared(),
+            at: 0,
+        }
+    }
+
+    /// The line the walk is at; none past the list's end.
+    pub(crate) fn current(&self) -> Option<&[u8]> {
+        self.list.at(self.at)
+    }
+
+    /// On to the next line.
+    pub(crate) fn advance(&mut self) {
+        self.at += 1;
+    }
+
+    /// The list taken, whole.
+    pub(crate) fn list(&self) -> &Lines {
+        &self.list
+    }
+
+    /// The same walk at the same line, its list shared: what a step holds
+    /// while it changes what holds the walk.
+    pub(crate) fn shared(&self) -> TakenCursor {
+        TakenCursor {
+            list: self.list.shared(),
+            at: self.at,
+        }
+    }
+}
+
+/// A walk of the list the options hold, read again at each line, as C
+/// counts its place from the head of the live option at each step: a list
+/// the application changed under the walk is read from there on, and one
+/// it shortened or emptied ends the walk.
+#[derive(Debug, Default)]
+pub(crate) struct LiveCursor {
+    at: usize,
+}
+
+impl LiveCursor {
+    /// A walk at the first line.
+    pub(crate) fn start() -> LiveCursor {
+        LiveCursor { at: 0 }
+    }
+
+    /// The line the walk is at in `list`, the list as the options hold it
+    /// now; none past its end.
+    pub(crate) fn current<'a>(&self, list: &'a Lines) -> Option<&'a [u8]> {
+        list.at(self.at)
+    }
+
+    /// On to the next line.
+    pub(crate) fn advance(&mut self) {
+        self.at += 1;
     }
 }
 
@@ -2458,7 +2574,7 @@ pub struct Cookies {
 impl Cookies {
     /// Whether the options turn the jar on.
     pub(crate) fn wanted(&self) -> bool {
-        self.files.iter().next().is_some() || self.jar_asked
+        !self.files.is_empty() || self.jar_asked
     }
 
     /// Where `Easy::save_cookies` writes the jar.

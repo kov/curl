@@ -28,7 +28,7 @@ use crate::error::{ErrorKind, url_error};
 use crate::idn::Idn;
 use crate::multi::Host;
 use crate::multi::state::StepCx;
-use crate::options::{ConnectOnly, Lines, Method, UploadSource};
+use crate::options::{ConnectOnly, Lines, Method, TakenCursor, UploadSource};
 use crate::time::Instant;
 use crate::trace;
 use crate::upload::chain::Body;
@@ -290,11 +290,9 @@ pub(crate) struct Request {
     /// The application's command, decoded in DO (`custom`).
     custom: Option<Vec<u8>>,
     /// The application's recipients as the request started (`smtp->rcpt`
-    /// at DO): what a callback sets later reaches no request under way.
-    rcpts: Lines,
-    /// The recipient the command or `RCPT TO` is for, by its place in
-    /// `rcpts` (`rcpt`).
-    rcpt: usize,
+    /// at DO), and the one the command or `RCPT TO` is for: what a
+    /// callback sets later reaches no request under way.
+    rcpts: TakenCursor,
     /// The last code a `RCPT TO` was refused with (`rcpt_last_error`).
     rcpt_last_error: u32,
     /// A `RCPT TO` was taken (`rcpt_had_ok`).
@@ -373,8 +371,7 @@ impl Request {
             path,
             url_options,
             custom: None,
-            rcpts: Lines::NONE,
-            rcpt: 0,
+            rcpts: TakenCursor::start(&Lines::NONE),
             rcpt_last_error: 0,
             rcpt_had_ok: false,
             upload_size: None,
@@ -964,12 +961,11 @@ impl Request {
     /// `MAIL FROM`, or a command.
     fn perform<H: Host>(&mut self, cx: &mut StepCx<'_, H>, lease: &mut ConnLease) -> Step {
         trace::of(cx, Component::Smtp, format_args!("smtp_perform(), start"));
-        self.rcpts = cx.easy().options().line.mail_rcpt.shared();
-        self.rcpt = 0;
+        self.rcpts = TakenCursor::start(&cx.easy().options().line.mail_rcpt);
         self.rcpt_had_ok = false;
         self.rcpt_last_error = 0;
         let (pc, mut carrier) = smtp_of(lease);
-        if mails(cx, &self.rcpts) {
+        if mails(cx, self.rcpts.list()) {
             self.mail(cx, pc, &mut carrier)
         } else {
             self.command(cx, pc, &mut carrier)
@@ -978,7 +974,7 @@ impl Request {
 
     /// The recipient the request is at, copied; none past the last.
     fn recipient(&self) -> Result<Option<Vec<u8>>, ErrorKind> {
-        let Some(rcpt) = self.rcpts.iter().nth(self.rcpt) else {
+        let Some(rcpt) = self.rcpts.current() else {
             return Ok(None);
         };
         let mut copy = Vec::new();
@@ -1039,7 +1035,7 @@ impl Request {
         carrier: &mut Carrier<'_>,
         code: u32,
     ) -> Step {
-        let has_rcpt = self.rcpt < self.rcpts.iter().count();
+        let has_rcpt = self.rcpts.current().is_some();
         let refused = code / 100 != 2 && code != 1 && !(has_rcpt && code == 553);
         if refused {
             return Err(trace::fail(
@@ -1056,7 +1052,7 @@ impl Request {
             return Ok(());
         }
         if has_rcpt {
-            self.rcpt += 1;
+            self.rcpts.advance();
             if self.recipient()?.is_some() {
                 return self.command(cx, pc, carrier);
             }
@@ -1135,7 +1131,7 @@ impl Request {
             None => None,
         };
         if pc.utf8_offered && !utf8 {
-            utf8 = self.rcpts.iter().any(|rcpt| !rcpt.is_ascii());
+            utf8 = self.rcpts.list().any(|rcpt| !rcpt.is_ascii());
         }
         body.end_as_mail(size).map_err(|_| ErrorKind::OutOfMemory)?;
         *cx.readers_mut() = body.upload().pausing().map(|client| Readers {
@@ -1206,7 +1202,7 @@ impl Request {
         } else {
             self.rcpt_had_ok = true;
         }
-        self.rcpt += 1;
+        self.rcpts.advance();
         if self.recipient()?.is_some() {
             return self.rcpt_to(cx, pc, carrier);
         }
@@ -1266,7 +1262,7 @@ fn mails<H: Host>(cx: &StepCx<'_, H>, rcpts: &Lines) -> bool {
     let options = cx.easy().options();
     let uploads = options.method == Method::Upload
         || (options.method == Method::Post && matches!(options.upload, UploadSource::Mime(_)));
-    uploads && rcpts.iter().next().is_some()
+    uploads && !rcpts.is_empty()
 }
 
 /// `EHLO`, what the server offered and the login used forgotten

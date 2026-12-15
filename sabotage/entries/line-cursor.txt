@@ -1,0 +1,57 @@
+# A list is walked across a request's steps only through a cursor
+# (crates/curl-core/src/options/mod.rs): a `TakenCursor` holds the list as
+# it was where C takes it, a `LiveCursor` reads the list the options hold
+# at each step, as C counts its place into the live option.
+
+=== a live walk passes over the line after the one it was at
+file: crates/curl-core/src/options/mod.rs
+witness: curl-core proto::ftp::tests::quote_commands_set_by_a_callback_mid_walk_are_read_from_the_walk_s_place
+features: test-util
+--- old
+        list.at(self.at)
+    }
+
+    /// On to the next line.
+    pub(crate) fn advance(&mut self) {
+        self.at += 1;
+    }
+--- new
+        list.at(self.at)
+    }
+
+    /// On to the next line.
+    pub(crate) fn advance(&mut self) {
+        self.at += 2;
+    }
+
+=== the cookie files are walked as the walk started, missing one named mid-walk
+file: crates/curl-core/src/proto/http/cookies.rs
+witness: curl-core proto::http::tests::a_cookie_file_named_while_one_is_warned_of_is_read
+features: test-util
+--- old
+    let mut walk = LiveCursor::start();
+    loop {
+        let opened = {
+            let files = &cx.easy().options().http.cookies.files;
+--- new
+    let mut walk = LiveCursor::start();
+    let taken = cx.easy().options().http.cookies.files.shared();
+    loop {
+        let opened = {
+            let files = &taken;
+
+=== an SFTP quote run ends at its next command, as if a callback had emptied its list
+file: crates/curl-core/src/proto/ssh/mod.rs
+witness: curl-core proto::ssh::tests::commands_after_the_transfer_cleared_by_a_callback_are_still_run
+features: test-util
+--- old
+    fn advance(&mut self) -> bool {
+        self.0.advance();
+        self.0.current().is_some()
+    }
+--- new
+    fn advance(&mut self) -> bool {
+        self.0.advance();
+        self.0 = TakenCursor::start(&crate::options::Lines::NONE);
+        self.0.current().is_some()
+    }

@@ -5474,7 +5474,7 @@ mod tests {
             ..Operation::default()
         };
         let to = op.connect_to_list().unwrap();
-        assert!(to.iter().eq([&b"a:1:b:2"[..]]));
+        assert_eq!(to.to_vecs(), [b"a:1:b:2"]);
         assert!(std::ptr::eq(op.connect_to_list().unwrap(), to), "made once");
         let headers = op.proxy_header_list().unwrap();
         assert!(headers.lines().eq([&b"X-P: 1"[..]]));

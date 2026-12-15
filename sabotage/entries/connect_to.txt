@@ -4,9 +4,9 @@
 file: crates/curl-core/src/conn/connect_to.rs
 witness: curl-core conn::connect_to::tests::entries_match_as_c_matches_them
 --- old
-        return Ok(Some(peer).filter(|p| p != origin));
+        Some(peer) => Ok(Some(peer?).filter(|p| p != origin)),
 --- new
-        return Ok(Some(peer));
+        Some(peer) => Ok(Some(peer?)),
 
 === an IPv6 origin matches only without brackets
 file: crates/curl-core/src/conn/connect_to.rs

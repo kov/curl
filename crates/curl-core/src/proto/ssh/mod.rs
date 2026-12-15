@@ -35,7 +35,7 @@ use crate::error::{ErrorKind, url_error};
 use crate::handler::{DebugKind, KeyMatch, KeyVerdict};
 use crate::multi::Host;
 use crate::multi::state::{AfterRequest, StepCx};
-use crate::options::{CreateDirs, Lines, Resume, SshAuthTypes};
+use crate::options::{CreateDirs, Resume, SshAuthTypes, TakenCursor};
 use crate::progress::rate::Way;
 use crate::report::Timer;
 use crate::ssh::{
@@ -1398,8 +1398,8 @@ impl Request {
     /// `SSH_SFTP_QUOTE`: the next quote command read, and the state that
     /// runs it chosen (`myssh_in_SFTP_QUOTE`).
     fn sftp_quote<H: Host>(&mut self, cx: &mut StepCx<'_, H>, sc: &mut SshConn) {
-        let (list, at) = sc.quote.as_ref().expect("a quote command to run").command();
-        let given = quote_command(&list, at);
+        let at = sc.quote.as_ref().expect("a quote command to run").command();
+        let given = quote_command(&at);
         let cmd = match copy(c_string(given)) {
             Ok(cmd) => cmd,
             Err(e) => return quote_failed(cx, sc, e),
@@ -2262,7 +2262,7 @@ impl Request {
                 // After the file is closed, as a command may need it so.
                 if !premature
                     && *next != AfterRequest::Retry
-                    && cx.easy().options().line.postquote.iter().next().is_some()
+                    && !cx.easy().options().line.postquote.is_empty()
                 {
                     sc.next = Some(State::SftpPostquoteInit);
                 }
@@ -2534,40 +2534,35 @@ pub(super) fn scp_offered<H: Host>(
 /// when the run started, shared, and where in it. A callback setting the
 /// option meanwhile reaches the next transfer's run, not this one.
 #[derive(Debug)]
-struct QuoteRun {
-    list: Lines,
-    at: usize,
-}
+struct QuoteRun(TakenCursor);
 
 impl QuoteRun {
     /// The transfer's list `which`, if it has a command.
     fn start<H: Host>(cx: &StepCx<'_, H>, which: Quotes) -> Option<QuoteRun> {
         let line = &cx.easy().options().line;
-        let list = match which {
-            Quotes::Before => line.quote.shared(),
-            Quotes::After => line.postquote.shared(),
-        };
-        let some = list.iter().next().is_some();
-        some.then_some(QuoteRun { list, at: 0 })
+        let run = TakenCursor::start(match which {
+            Quotes::Before => &line.quote,
+            Quotes::After => &line.postquote,
+        });
+        run.current().is_some().then_some(QuoteRun(run))
     }
 
-    /// The command it is at, and the list it is of, shared: none is past
-    /// the list's end, which nothing changes.
-    fn command(&self) -> (Lines, usize) {
-        (self.list.shared(), self.at)
+    /// The walk at the command it is at, its list shared: never past the
+    /// list's end, which nothing changes.
+    fn command(&self) -> TakenCursor {
+        self.0.shared()
     }
 
     /// On to the next command: whether there is one.
     fn advance(&mut self) -> bool {
-        self.at += 1;
-        self.list.iter().nth(self.at).is_some()
+        self.0.advance();
+        self.0.current().is_some()
     }
 }
 
-/// The command `at` of `list`, which a run holds.
-fn quote_command(list: &Lines, at: usize) -> &[u8] {
-    list.iter()
-        .nth(at)
+/// The command a run's walk `at` is at.
+fn quote_command(at: &TakenCursor) -> &[u8] {
+    at.current()
         .expect("a run's command is in the list it holds")
 }
 

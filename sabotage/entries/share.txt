@@ -4,9 +4,9 @@
 file: crates/curl-core/src/options/mod.rs
 witness: curl-sys-abi handle_tests::a_jar_gone_is_not_brought_back_by_its_name
 --- old
-        self.files.iter().next().is_some() || self.jar_asked
+        !self.files.is_empty() || self.jar_asked
 --- new
-        self.files.iter().next().is_some() || self.save_to.is_some()
+        !self.files.is_empty() || self.save_to.is_some()
 
 === a jar once made is asked for again at each transfer
 file: crates/curl-core/src/options/mod.rs
@@ -115,9 +115,9 @@ features: test-util debug-hooks
 file: crates/curl-core/src/proto/http/cookies.rs
 witness: curl-core proto::http::tests::a_share_s_uses_are_told_where_c_locks_them
 --- old
-    let told = match easy.options().http.cookies.files.iter().next() {
+    let told = match easy.options().http.cookies.files.is_empty() {
 --- new
-    let told = match easy.options().http.cookies.files.iter().nth(1) {
+    let told = match !easy.options().http.cookies.files.any(|f| !f.is_empty()) {
 
 === a held share takes options
 file: crates/curl-sys-abi/src/share.rs

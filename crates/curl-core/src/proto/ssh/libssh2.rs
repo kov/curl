@@ -1905,8 +1905,8 @@ impl Request {
     /// `SSH_SFTP_QUOTE`: the next quote command read, and the state that
     /// runs it chosen (`sftp_quote`).
     fn sftp_quote2<H: Host>(&mut self, cx: &mut StepCx<'_, H>, sc: &mut Ssh2Conn) -> Ran {
-        let (list, at) = sc.quote.as_ref().expect("a quote command to run").command();
-        let given = quote_command(&list, at);
+        let at = sc.quote.as_ref().expect("a quote command to run").command();
+        let given = quote_command(&at);
         let cmd = copy(c_string(given))?;
         sc.accept_fail = false;
         // A command starting with `*` may fail, as if it did not.
@@ -2720,7 +2720,7 @@ impl Request {
                 // After the file is closed, as a command may need it so.
                 if !premature
                     && *next != AfterRequest::Retry
-                    && cx.easy().options().line.postquote.iter().next().is_some()
+                    && !cx.easy().options().line.postquote.is_empty()
                 {
                     sc.next = Some(State::SftpPostquoteInit);
                 }
@@ -3194,8 +3194,8 @@ fn quote_done2<H: Host>(
 /// sets its permissions, and the command's change to them made, to be
 /// sent (`sftp_quote_stat`).
 fn quote_stat<H: Host>(cx: &mut StepCx<'_, H>, sc: &mut Ssh2Conn) -> Ran {
-    let (list, at) = sc.quote.as_ref().expect("a quote command to run").command();
-    let given = quote_command(&list, at);
+    let at = sc.quote.as_ref().expect("a quote command to run").command();
+    let given = quote_command(&at);
     let given = c_string(given);
     sc.accept_fail = false;
     let given = match given.strip_prefix(b"*") {

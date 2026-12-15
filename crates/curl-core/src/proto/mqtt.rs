@@ -7,6 +7,7 @@
 use curl_alloc::TryVec as _;
 
 use super::raw::{Got, xfer_recv, xfer_send};
+use super::ready::ConnReady;
 use super::{Connect, DoPhase, DoStep, ProtoStep, Waiting};
 use crate::auth::creds::Takes;
 use crate::conn::ConnLease;
@@ -879,7 +880,7 @@ impl super::Phases for Request {
         _: &mut StepCx<'_, H>,
         _: &mut ConnLease,
     ) -> Result<Connect, ErrorKind> {
-        Ok(Connect::Done)
+        Ok(Connect::Done(ConnReady::no_login()))
     }
 
     /// Say CONNECT in DO, and the rest of the exchange in DOING

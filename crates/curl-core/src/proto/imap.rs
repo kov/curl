@@ -17,6 +17,7 @@ use super::pingpong::imap::{
     Continuations, Imap, ImapReply, Literals, Tag, Untagged, find_literal, literal,
 };
 use super::pingpong::{ClearOrTls, Pingpong, TlsGate, UpgradeReady, tls_gate, upgrade_refused};
+use super::ready::{ConnReady, Skipped};
 use super::xfer::Receive;
 use super::{Connect, DoPhase, DoStep, Finish, ProtoStep, Waiting};
 use crate::auth::creds::{Credentials, Takes};
@@ -137,6 +138,9 @@ pub(crate) struct ImapConn {
     /// The TLS identity it is upgraded with, made for it as it was set
     /// up, if it may be (`NetRoute::upgrade`).
     upgrade: Option<TryArc<crate::tls::TlsIdentity>>,
+    /// The proof of its login, from the login's end until the connect
+    /// takes it.
+    ready: Option<ConnReady>,
 }
 
 impl ImapConn {
@@ -494,6 +498,7 @@ impl Request {
             no_socket: false,
             cold: cold.clone(),
             upgrade: lease.conn().net_route().and_then(|r| r.upgrade().cloned()),
+            ready: None,
         };
         parse_options(&mut pc, setup.options.as_deref().unwrap_or_default())?;
         let line = curl_alloc::try_box(LineConn::Imap(pc)).map_err(|_| ErrorKind::OutOfMemory)?;
@@ -797,8 +802,12 @@ impl Request {
         let can = sasl_step(cx, self.base.peer(), &pc.cold, &mut pc.sasl, |sasl, sx| {
             sasl.can_authenticate(sx)
         });
-        if pc.preauth || !can {
-            set_state(cx, pc, State::Stop);
+        if pc.preauth {
+            logged_in(cx, pc, ConnReady::without_login(Skipped::Preauthenticated));
+            return Ok(());
+        }
+        if !can {
+            logged_in(cx, pc, ConnReady::without_login(Skipped::NoCredentials));
             return Ok(());
         }
         let ir = pc.ir_offered;
@@ -833,7 +842,7 @@ impl Request {
         carrier: &mut Carrier<'_>,
     ) -> Step {
         let Some(credentials) = login_of(&pc.cold) else {
-            set_state(cx, pc, State::Stop);
+            logged_in(cx, pc, ConnReady::without_login(Skipped::NoCredentials));
             return Ok(());
         };
         let user = atom(credentials.user(), false)?;
@@ -913,8 +922,8 @@ impl Request {
             sasl.step(sx, code, &copied)
         });
         match progress.map_err(|e| sasl_failed(cx, e))? {
-            Progress::Done(_authenticated) => {
-                set_state(cx, pc, State::Stop);
+            Progress::Done(authenticated) => {
+                logged_in(cx, pc, ConnReady::authenticated(authenticated));
                 Ok(())
             }
             Progress::Sends(send) => self.sasl_send(cx, pc, carrier, send),
@@ -945,7 +954,7 @@ impl Request {
                 format_args!("Access denied. {}", code_number(code)),
             ));
         }
-        set_state(cx, pc, State::Stop);
+        logged_in(cx, pc, ConnReady::accepted());
         Ok(())
     }
 
@@ -1608,6 +1617,12 @@ fn imap_of(lease: &mut ConnLease) -> (&mut ImapConn, Carrier<'_>) {
     }
 }
 
+/// The login over, as `ready` proves: the connect done.
+fn logged_in(cx: &mut impl Talk, pc: &mut ImapConn, ready: ConnReady) {
+    pc.ready = Some(ready);
+    set_state(cx, pc, State::Stop);
+}
+
 /// Move the state on, said as C's debug build says it (`imap_state`).
 fn set_state(cx: &mut impl Talk, pc: &mut ImapConn, state: State) {
     if pc.state != state {
@@ -1706,7 +1721,10 @@ impl super::Phases for Request {
         cx: &mut StepCx<'_, H>,
         lease: &mut ConnLease,
     ) -> Result<Connect, ErrorKind> {
-        mail::connect(self, cx, lease, Self::conn_state, Self::run)
+        let (conn_state, run) = (Self::conn_state, Self::run);
+        mail::connect(self, cx, lease, conn_state, run, |lease| {
+            &mut imap_of(lease).0.ready
+        })
     }
 
     fn make<H: Host>(

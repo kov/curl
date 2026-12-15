@@ -14,6 +14,7 @@ use super::mail::{self, sasl_failed, sasl_step};
 use super::pingpong::drive::{self, Read};
 use super::pingpong::smtp::{Smtp, SmtpReply};
 use super::pingpong::{ClearOrTls, Pingpong, TlsGate, UpgradeReady, tls_gate, upgrade_refused};
+use super::ready::{ConnReady, Skipped};
 use super::{Connect, DoPhase, DoStep, Finish, ProtoStep, Waiting};
 use crate::auth::creds::{Credentials, Takes};
 use crate::auth::sasl::{self, Code, Mechs, Progress, Sasl};
@@ -110,6 +111,9 @@ pub(crate) struct SmtpConn {
     /// The TLS identity it is upgraded with, made for it as it was set
     /// up, if it may be (`NetRoute::upgrade`).
     upgrade: Option<TryArc<crate::tls::TlsIdentity>>,
+    /// The proof of its login, from the login's end until the connect
+    /// takes it.
+    ready: Option<ConnReady>,
 }
 
 impl SmtpConn {
@@ -534,6 +538,7 @@ impl Request {
             no_socket: false,
             cold: cold.clone(),
             upgrade: lease.conn().net_route().and_then(|r| r.upgrade().cloned()),
+            ready: None,
         };
         let line = curl_alloc::try_box(LineConn::Smtp(pc)).map_err(|_| ErrorKind::OutOfMemory)?;
         lease.get().put_line(line);
@@ -726,7 +731,7 @@ impl Request {
                         format_args!("Remote access denied: {code}"),
                     ));
                 }
-                set_state(cx, pc, State::Stop);
+                logged_in(cx, pc, ConnReady::without_login(Skipped::NotOffered));
             }
             State::StartTls => self.starttls_resp(cx, pc, carrier, code)?,
             State::Auth => self.auth_resp(cx, pc, carrier, code)?,
@@ -849,8 +854,12 @@ impl Request {
         let can = sasl_step(cx, self.base.peer(), &pc.cold, &mut pc.sasl, |sasl, sx| {
             sasl.can_authenticate(sx)
         });
-        if !pc.auth_offered || !can {
-            set_state(cx, pc, State::Stop);
+        if !pc.auth_offered {
+            logged_in(cx, pc, ConnReady::without_login(Skipped::NotOffered));
+            return Ok(());
+        }
+        if !can {
+            logged_in(cx, pc, ConnReady::without_login(Skipped::NoCredentials));
             return Ok(());
         }
         let progress = sasl_step(cx, self.base.peer(), &pc.cold, &mut pc.sasl, |sasl, sx| {
@@ -925,8 +934,8 @@ impl Request {
             sasl.step(sx, step, &copied)
         });
         match progress.map_err(|e| sasl_failed(cx, e))? {
-            Progress::Done(_authenticated) => {
-                set_state(cx, pc, State::Stop);
+            Progress::Done(authenticated) => {
+                logged_in(cx, pc, ConnReady::authenticated(authenticated));
                 Ok(())
             }
             Progress::Sends(send) => self.sasl_send(cx, pc, carrier, send),
@@ -1373,6 +1382,12 @@ fn smtp_of(lease: &mut ConnLease) -> (&mut SmtpConn, Carrier<'_>) {
     }
 }
 
+/// The login over, as `ready` proves: the connect done.
+fn logged_in(cx: &mut impl Talk, pc: &mut SmtpConn, ready: ConnReady) {
+    pc.ready = Some(ready);
+    set_state(cx, pc, State::Stop);
+}
+
 /// Move the state on, said as C's SMTP trace says it (`smtp_state`).
 fn set_state(cx: &mut impl Talk, pc: &mut SmtpConn, state: State) {
     if pc.state != state {
@@ -1422,7 +1437,10 @@ impl super::Phases for Request {
         cx: &mut StepCx<'_, H>,
         lease: &mut ConnLease,
     ) -> Result<Connect, ErrorKind> {
-        mail::connect(self, cx, lease, Self::conn_state, Self::run)
+        let (conn_state, run) = (Self::conn_state, Self::run);
+        mail::connect(self, cx, lease, conn_state, run, |lease| {
+            &mut smtp_of(lease).0.ready
+        })
     }
 
     fn make<H: Host>(

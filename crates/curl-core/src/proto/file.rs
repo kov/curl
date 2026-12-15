@@ -131,7 +131,7 @@ impl super::Phases for Request {
         _: &mut StepCx<'_, H>,
         _: &mut crate::conn::ConnLease,
     ) -> Result<super::Connect, ErrorKind> {
-        Ok(super::Connect::Done)
+        Ok(super::Connect::Done(super::ready::ConnReady::no_login()))
     }
 
     fn make<H: Host>(

@@ -10,6 +10,7 @@ use super::mail::{self, login_of, sasl_failed, sasl_step};
 use super::pingpong::drive::{self, Read};
 use super::pingpong::pop3::{Pop3, Pop3Reply};
 use super::pingpong::{ClearOrTls, Pingpong, TlsGate, UpgradeReady, tls_gate, upgrade_refused};
+use super::ready::{ConnReady, Skipped};
 use super::xfer::{Receive, Sink};
 use super::{Connect, DoPhase, DoStep, ProtoStep, Waiting};
 use crate::auth::creds::{Credentials, Takes};
@@ -105,6 +106,9 @@ pub(crate) struct Pop3Conn {
     /// The TLS identity it is upgraded with, made for it as it was set
     /// up, if it may be (`NetRoute::upgrade`).
     upgrade: Option<TryArc<crate::tls::TlsIdentity>>,
+    /// The proof of its login, from the login's end until the connect
+    /// takes it.
+    ready: Option<ConnReady>,
 }
 
 /// Where a retrieval's bytes go: through the end-of-body scan. The
@@ -452,6 +456,7 @@ impl Request {
             tls_offered: false,
             cold: cold.clone(),
             upgrade: lease.conn().net_route().and_then(|r| r.upgrade().cloned()),
+            ready: None,
         };
         parse_options(&mut pc, setup.options.as_deref().unwrap_or_default())?;
         let line = curl_alloc::try_box(LineConn::Pop3(pc)).map_err(|_| ErrorKind::OutOfMemory)?;
@@ -686,7 +691,7 @@ impl Request {
             sasl.can_authenticate(sx)
         });
         if !can {
-            set_state(cx, pc, State::Stop);
+            logged_in(cx, pc, ConnReady::without_login(Skipped::NoCredentials));
             return Ok(());
         }
         if pc.offered.both(pc.preferred, AuthTypes::SASL) {
@@ -720,7 +725,7 @@ impl Request {
         }
         if pc.offered.both(pc.preferred, AuthTypes::CLEARTEXT) {
             let Some(credentials) = login_of(&pc.cold) else {
-                set_state(cx, pc, State::Stop);
+                logged_in(cx, pc, ConnReady::without_login(Skipped::NoCredentials));
                 return Ok(());
             };
             let mut user = Vec::new();
@@ -751,7 +756,7 @@ impl Request {
         carrier: &mut Carrier<'_>,
     ) -> Step {
         let Some(credentials) = login_of(&pc.cold) else {
-            set_state(cx, pc, State::Stop);
+            logged_in(cx, pc, ConnReady::without_login(Skipped::NoCredentials));
             return Ok(());
         };
         let mut h = Md5::default();
@@ -831,8 +836,8 @@ impl Request {
             sasl.step(sx, code, &copied)
         });
         match progress.map_err(|e| sasl_failed(cx, e))? {
-            Progress::Done(_authenticated) => {
-                set_state(cx, pc, State::Stop);
+            Progress::Done(authenticated) => {
+                logged_in(cx, pc, ConnReady::authenticated(authenticated));
                 Ok(())
             }
             Progress::Sends(send) => self.sasl_send(cx, pc, carrier, send),
@@ -858,7 +863,7 @@ impl Request {
                         format_args!("Authentication failed: {}", char_of(code)),
                     ));
                 }
-                set_state(cx, pc, State::Stop);
+                logged_in(cx, pc, ConnReady::accepted());
             }
             State::User => {
                 if code != Pop3Reply::Ok {
@@ -876,7 +881,7 @@ impl Request {
                 if code != Pop3Reply::Ok {
                     return Err(access_denied(cx, code));
                 }
-                set_state(cx, pc, State::Stop);
+                logged_in(cx, pc, ConnReady::accepted());
             }
             state => unreachable!("{state:?} is not a clear login's"),
         }
@@ -998,6 +1003,12 @@ fn pop3_of(lease: &mut ConnLease) -> (&mut Pop3Conn, Carrier<'_>) {
         Some((LineConn::Pop3(pc), carrier)) => (pc, carrier),
         _ => unreachable!("a POP3 transfer's connection keeps POP3's state"),
     }
+}
+
+/// The login over, as `ready` proves: the connect done.
+fn logged_in(cx: &mut impl Talk, pc: &mut Pop3Conn, ready: ConnReady) {
+    pc.ready = Some(ready);
+    set_state(cx, pc, State::Stop);
 }
 
 /// Move the state on, said as C's debug build says it (`pop3_state`).
@@ -1147,7 +1158,10 @@ impl super::Phases for Request {
         cx: &mut StepCx<'_, H>,
         lease: &mut ConnLease,
     ) -> Result<Connect, ErrorKind> {
-        mail::connect(self, cx, lease, Self::conn_state, Self::run)
+        let (conn_state, run) = (Self::conn_state, Self::run);
+        mail::connect(self, cx, lease, conn_state, run, |lease| {
+            &mut pop3_of(lease).0.ready
+        })
     }
 
     fn make<H: Host>(

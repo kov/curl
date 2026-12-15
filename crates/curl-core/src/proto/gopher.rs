@@ -5,6 +5,7 @@
 use curl_alloc::TryVec as _;
 
 use super::raw::Outgoing;
+use super::ready::ConnReady;
 use super::xfer::Receive;
 use super::{Connect, DoPhase, DoStep, ProtoStep, Waiting};
 use crate::conn::ConnLease;
@@ -157,7 +158,7 @@ impl super::Phases for Request {
         _: &mut StepCx<'_, H>,
         _: &mut ConnLease,
     ) -> Result<Connect, ErrorKind> {
-        Ok(Connect::Done)
+        Ok(Connect::Done(ConnReady::no_login()))
     }
 
     /// Make the selector and send it, in DO, and what of it the

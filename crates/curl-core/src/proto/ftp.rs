@@ -24,6 +24,7 @@ use super::login::{LoginCx, Talk};
 use super::pingpong::drive::{self, Read};
 use super::pingpong::ftp::Ftp as Ends;
 use super::pingpong::{ClearOrTls, Pingpong, TlsGate, UpgradeReady, tls_gate, upgrade_refused};
+use super::ready::ConnReady;
 use super::xfer::{ReadFailed, Receive, Sink, Source, write_end};
 use super::{Connect, DoPhase, DoStep, Finish, ProtoStep, Waiting};
 use crate::auth::creds::{Credentials, Takes};
@@ -185,6 +186,9 @@ pub(crate) struct FtpConn {
     /// The protocol's connect was called on it, its connecting is next
     /// (`bits.protoconnstart`).
     proto_connecting: bool,
+    /// The proof of its login, from the server's taking it until the
+    /// connect, done, takes it.
+    ready: Option<ConnReady>,
 }
 
 impl FtpConn {
@@ -707,6 +711,7 @@ impl Request {
             cold,
             upgrade: lease.conn().net_route().and_then(|r| r.upgrade().cloned()),
             proto_connecting: false,
+            ready: None,
         };
         let line = curl_alloc::try_box(LineConn::Ftp(pc)).map_err(|_| ErrorKind::OutOfMemory)?;
         lease.get().put_line(line);
@@ -995,7 +1000,7 @@ impl Request {
                         format_args!("ACCT rejected by server: {code:03}"),
                     ));
                 }
-                self.logged_in(cx, pc, carrier)
+                self.logged_in(cx, pc, carrier, ConnReady::accepted())
             }
             State::Pbsz => {
                 let level: &[u8] = if self.use_ssl(pc) == UseSsl::Control {
@@ -1259,7 +1264,7 @@ impl Request {
             set_state(cx, pc, State::Pass);
             Ok(())
         } else if code / 100 == 2 {
-            self.logged_in(cx, pc, carrier)
+            self.logged_in(cx, pc, carrier, ConnReady::accepted())
         } else if code == 332 {
             let Some(account) = setup_of(&pc.cold).account.as_deref() else {
                 return Err(cx.fail(
@@ -1301,13 +1306,16 @@ impl Request {
         }
     }
 
-    /// Logged in (`ftp_state_loggedin`): over TLS, `PBSZ 0` first.
+    /// Logged in, as `ready` proves (`ftp_state_loggedin`): over TLS,
+    /// `PBSZ 0` first.
     fn logged_in<H: Host>(
         &mut self,
         cx: &mut LoginCx<'_, '_, H>,
         pc: &mut FtpConn,
         carrier: &mut Carrier<'_>,
+        ready: ConnReady,
     ) -> Step {
+        pc.ready = Some(ready);
         if carrier.over_tls() {
             send(cx, pc, carrier, &[b"PBSZ 0"])?;
             set_state(cx, pc, State::Pbsz);
@@ -3422,11 +3430,8 @@ impl super::Phases for Request {
             pc.proto_connecting = true;
             return Ok(Connect::Waiting);
         }
-        Ok(if self.run(cx, lease)? {
-            Connect::Done
-        } else {
-            Connect::Waiting
-        })
+        let stopped = self.run(cx, lease)?;
+        Ok(Connect::once_logged_in(stopped, &mut ftp_of(lease).0.ready))
     }
 
     fn make<H: Host>(

@@ -23,6 +23,7 @@ use crate::ldap::{
 use crate::multi::Host;
 use crate::multi::state::StepCx;
 use crate::options::UseSsl;
+use crate::proto::ready::ConnReady;
 use crate::proto::{Connect, DoPhase, DoStep, Waiting};
 use crate::trace;
 use crate::url::{GetOptions, Part, Url};
@@ -437,7 +438,7 @@ impl crate::proto::Phases for Request {
         _: &mut StepCx<'_, H>,
         _: &mut ConnLease,
     ) -> Result<Connect, ErrorKind> {
-        Ok(Connect::Done)
+        Ok(Connect::Done(ConnReady::no_login()))
     }
 
     fn make<H: Host>(

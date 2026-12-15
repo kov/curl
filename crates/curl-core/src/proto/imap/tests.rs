@@ -98,6 +98,7 @@ fn options(given: &[u8]) -> Result<(AuthTypes, Mechs), ErrorKind> {
         no_socket: false,
         cold: None,
         upgrade: None,
+        ready: None,
     };
     parse_options(&mut pc, given).map(|()| (pc.preferred, pc.sasl.preferred()))
 }

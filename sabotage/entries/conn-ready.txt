@@ -1,0 +1,47 @@
+# A protocol's connect ends in a `ConnReady` (crates/curl-core/src/proto/ready.rs):
+# made by a login's end, or the named absence of one, and taken only as the
+# login's machine stops.
+
+=== a login's connect is done with its proof before its machine stops
+file: crates/curl-core/src/proto/mod.rs
+witness: curl-core proto::ready::tests::the_connect_is_done_only_once_the_login_stopped_with_its_proof
+--- old
+        if !stopped {
+            return Connect::Waiting;
+        }
+--- new
+        if !stopped && ready.is_none() {
+            return Connect::Waiting;
+        }
+
+=== an SFTP connect is done at the user's login, before the SFTP session is up
+file: crates/curl-core/src/proto/mod.rs
+witness: curl-core proto::ssh::libssh2::tests::every_call_that_waits_is_made_again
+--- old
+        if !stopped {
+            return Connect::Waiting;
+        }
+--- new
+        if !stopped && ready.is_none() {
+            return Connect::Waiting;
+        }
+
+=== a password the SSH server refused leaves the proof of a login
+file: crates/curl-core/src/proto/ssh/mod.rs
+witness: curl-core proto::ssh::tests::the_password_logs_in_when_the_key_may_not
+--- old
+            trace::info(cx, format_args!("Completed password authentication"));
+            sc.to(cx, State::AuthDone(hv));
+            Flow::On
+        }
+        _ => sc.goto_error(cx, ErrorKind::LoginDenied),
+--- new
+            trace::info(cx, format_args!("Completed password authentication"));
+            sc.to(cx, State::AuthDone(hv));
+            Flow::On
+        }
+        _ => {
+            sc.ready = Some(ConnReady::accepted());
+            sc.to(cx, State::AuthDone(hv));
+            Flow::On
+        }

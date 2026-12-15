@@ -30,6 +30,7 @@ pub(crate) mod mqtt;
 pub(crate) mod pingpong;
 pub(crate) mod pop3;
 pub(crate) mod raw;
+pub(crate) mod ready;
 #[cfg(any(test, feature = "test-util"))]
 mod script;
 pub(crate) mod smtp;
@@ -56,6 +57,7 @@ use crate::netrc::{self, NetrcError};
 use crate::options::NetrcMode;
 use crate::options::{Method, Options};
 use crate::proto::http1::follow::Inherited;
+use crate::proto::ready::ConnReady;
 use crate::trace;
 use crate::url::{GetOptions, Part, Url};
 use curl_alloc::TryArc;
@@ -302,7 +304,7 @@ fn tcp_connect<H: Host>(
     use crate::options::script::Piece;
     use curl_alloc::TryVec as _;
     let Some(script) = cx.easy().options().script.as_ref() else {
-        return Ok(Connect::Done);
+        return Ok(Connect::Done(ConnReady::no_login()));
     };
     let mut pieces = (0..).map_while(|i| script.get(i));
     let goodbye = pieces.clone().find_map(|p| match p {
@@ -324,7 +326,7 @@ fn tcp_connect<H: Host>(
     Ok(if pieces.any(|p| matches!(p, Piece::ProtoConnecting)) {
         Connect::Waiting
     } else {
-        Connect::Done
+        Connect::Done(ConnReady::no_login())
     })
 }
 
@@ -347,12 +349,24 @@ fn tcp_make<H: Host>(cx: &StepCx<'_, H>) -> DoStep {
 
 /// Where a protocol's connect over its connection stands (C's
 /// `connect_it` and `connecting`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Connect {
-    /// Connected: on to DO.
-    Done,
+    /// Connected, logged in or named as going without a login: on to DO.
+    Done(ConnReady),
     /// Not yet: waiting in PROTOCONNECTING for what its pollset says.
     Waiting,
+}
+
+impl Connect {
+    /// Done once the back and forth of a login `stopped`, with the proof
+    /// its login left in `ready`, which this takes; else waiting. A
+    /// login's machine that stops leaves its proof first.
+    pub(crate) fn once_logged_in(stopped: bool, ready: &mut Option<ConnReady>) -> Connect {
+        if !stopped {
+            return Connect::Waiting;
+        }
+        Connect::Done(ready.take().expect("a login that stopped left its proof"))
+    }
 }
 
 /// The phase a protocol is asked to make its request in.
@@ -1250,7 +1264,7 @@ impl ProtoState {
             #[cfg(any(test, feature = "test-util"))]
             ProtoState::Script(ref mut p) => p.connect(cx, lease),
             #[cfg(any(test, feature = "test-util"))]
-            ProtoState::Null | ProtoState::Stall => Ok(Connect::Done),
+            ProtoState::Null | ProtoState::Stall => Ok(Connect::Done(ConnReady::no_login())),
             #[cfg(any(test, feature = "test-util"))]
             ProtoState::Tcp(_) => tcp_connect(cx, lease),
         }

@@ -1147,7 +1147,14 @@ retry of a transfer fails it with SendError.
 
 Before its request is made, a protocol answers `proto::Phases` (`proto/mod.rs`), one trait
 with no defaults that each protocol's state implements and `ProtoState` dispatches over:
-`connect` (C's `connect_it`, then `connecting`) answers `Connect { Done, Waiting }`, `make` is
+`connect` (C's `connect_it`, then `connecting`) answers `Connect { Done(ConnReady), Waiting }`,
+where `ConnReady` (`proto/ready.rs`, a leaf module so no protocol can make one but through its
+constructors) is the proof the connection is logged in, or named as going without a login:
+from SASL's `Authenticated`, from a clear login the server took (`accepted`), or
+`no_login()` for a protocol that logs in at no connect of its own and `without_login(Skipped)`
+for one that goes without as C lets it (nothing to log in with, no login offered, IMAP's
+`PREAUTH`). A login's machine keeps its proof on the connection's state from the login's end
+until `Connect::once_logged_in` takes it as the machine stops. `make` is
 asked in a `DoPhase { Do, Doing, More }` and answers the phase it goes on in
 (`DoStep { Did, Doing, More, Piece }`), and `waits(Waiting, line)` is the pollset of each waiting
 phase, `Waiting::c_default` C's (IN while connecting, OUT while making the request, nothing in
@@ -1235,7 +1242,7 @@ before DID and none from Done on (§3.6).
 | Pending | Setup | `schedule_pending` (one per call, the pending queue's next, marked dirty): after a connection is given back, after a setup finds or makes one, when a transfer is removed, when a woken one fails, when a connection of the multi's changed (§3.5), as a new connection that multiplexes is made, and in DID over one; or its own step finding its time up ("PENDING handle timeout", after the timeout's failure is traced once) |
 | Setup | Connecting / Pending / Completed | the search again, as from setup; past its time (connect limit too), fails with the timeout traced a second time |
 | Connecting | ProtoConnect | the slot became `Open`; not advanced while `recv != Running` |
-| ProtoConnect | Do / ProtoConnecting / Done | over a reused connection, Do at once; else `ProtoState::connect` (`Connect::Done` or `Waiting`); a failure is premature |
+| ProtoConnect | Do / ProtoConnecting / Done | over a reused connection, Do at once; else `ProtoState::connect` (`Connect::Done(ConnReady)` or `Waiting`); a failure is premature |
 | ProtoConnecting | Do / ProtoConnecting / Done | `connect` again, a pass each while `Waiting`; the connect limit judged after the step (§3.4), from STARTSINGLE (C's `Curl_is_connecting`), "Operation timed out …", the connection left as it is |
 | Do | DoResumed / Doing / DoingMore / Did / Done | prereq callback, then `ProtoState::make(DoPhase::Do)`: `DoStep::Did` made the request, `Doing` or `More` go on in that phase in the same pass, `Piece` (`file:`'s each piece read or written, C's one call: the step goes to DoResumed, which makes the next piece with no progress pass, no time check and no prereq, so the drive's clock read times each piece); DID entry marks PRETRANSFER (+POSTTRANSFER if nothing to send); a failure is Done, not premature |
 | Doing / DoingMore | Did / Doing / DoingMore / Done | `make(DoPhase::Doing / More)`, a pass each while it stays; DOING_MORE's `Doing` is DOMORE_GOBACK; a failure is Done, not premature; past the transfer's time, cut short with the connection closed (C's `mstate > MSTATE_DO`) |
@@ -4636,6 +4643,11 @@ protocol's phases (the drive, below).
   both share (`set_state`, FTP's `send`) take a `Talk`, which either lends. What the login
   still reads of the transfer is the server's time to answer, read live by `run` as C reads
   it, and what the TLS layer below reads as it puts TLS on.
+- **The connect is done only with the login's proof.** Each way a login of FTP, IMAP, POP3,
+  SMTP or LDAP ends leaves a `ConnReady` on the connection's state as it stops: SASL's
+  success, the server's acceptance of `LOGIN`, `APOP`, `PASS`, a 2xx to `USER` or `PASS`
+  (230 at the greeting) or `ACCT`'s 230, or a simple bind, or the named way it went without
+  one. `connect` reports `Done` only with it.
 
 ### 5.8 SCP and SFTP
 
@@ -4664,7 +4676,8 @@ range and resume point, and the body read or sent.
   one (deliberate differences, DIVERGENCE.md). Every login state holds a `HostVerified`,
   which only `proto::ssh::hostkey` makes, each from one check's evidence: a fingerprint that
   matched, the handler's or the file's acceptance, or none of the three asked for, where any
-  key is taken as C takes it.
+  key is taken as C takes it. A user authentication the server took leaves the `ConnReady`
+  the connect ends with (C's `authed`), and `SSH_AUTH_DONE` without one fails the login.
 - **DO** runs SFTP's quote commands, then the transfer's setup: a listing (each entry's line
   written as it is read), a download (its size, range and resume point), or an upload (the
   directories made once if missing and asked for; one that empties its file has the body's

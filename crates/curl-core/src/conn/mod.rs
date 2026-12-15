@@ -66,6 +66,7 @@ pub(crate) use self::buf::RecvBuf;
 pub use self::layer::Linger;
 pub use self::socks::ProxyError;
 pub(crate) use self::stream::{Datagrams, Stream};
+pub use crate::proto::ready::ConnReady;
 
 /// What transfers keep for those after them: the connections, the names
 /// resolved and the TLS sessions to resume. A multi holds its own; a

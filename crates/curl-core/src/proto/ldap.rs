@@ -12,6 +12,7 @@
 use curl_alloc::{TryArc, TryVec as _};
 
 use super::login::{LoginCx, Talk};
+use super::ready::{ConnReady, Skipped};
 use super::{Connect, DoPhase, DoStep, Finish, ProtoStep, Waiting};
 use crate::auth::creds::{Credentials, Takes};
 use crate::auth::sasl::{self, Mechs, Progress, Sasl, SaslError};
@@ -127,6 +128,9 @@ pub(crate) struct LdapConn {
     /// The message set-up awaits the answer to (`li->msgid`).
     msgid: Option<MsgId>,
     sasl: Sasl,
+    /// The proof of its bind, from the bind's end until the connect takes
+    /// it.
+    ready: Option<ConnReady>,
 }
 
 impl LdapConn {
@@ -410,6 +414,12 @@ impl Request {
         }
     }
 
+    /// The set-up over, as `ready` proves.
+    fn bound<H: Host>(cx: &mut LoginCx<'_, '_, H>, lc: &mut LdapConn, ready: ConnReady) {
+        lc.ready = Some(ready);
+        Self::to(cx, lc, State::Stop);
+    }
+
     /// Move the state on, said as C's debug build says it (`oldap_state`).
     fn to<H: Host>(cx: &mut LoginCx<'_, '_, H>, lc: &mut LdapConn, state: State) {
         if lc.state != state {
@@ -494,6 +504,7 @@ impl Request {
             state: State::Stop,
             msgid: None,
             sasl,
+            ready: None,
         };
         let line = curl_alloc::try_box(LineConn::Ldap(lc)).map_err(|_| ErrorKind::OutOfMemory)?;
         lease.get().put_line(line);
@@ -886,7 +897,7 @@ impl Request {
                     return Err(map_error(code, ErrorKind::LdapCannotBind));
                 }
                 let (lc, _) = ldap_of(lease);
-                Self::to(cx, lc, State::Stop);
+                Self::bound(cx, lc, ConnReady::accepted());
             }
             State::Mechs => self.mechs_answer(cx, lease, kind, code, offered)?,
             State::Sasl => {
@@ -971,9 +982,9 @@ impl Request {
         let message = servercred.unwrap_or_default();
         let progress = self.with_sasl(cx, lease, |sasl, sx| sasl.step(sx, said, &message));
         match progress.map_err(|e| sasl_failed(cx, e))? {
-            Progress::Done(_authenticated) => {
+            Progress::Done(authenticated) => {
                 let (lc, _) = ldap_of(lease);
-                Self::to(cx, lc, State::Stop);
+                Self::bound(cx, lc, ConnReady::authenticated(authenticated));
                 Ok(())
             }
             Progress::Idle => Err(cx.fail(
@@ -1012,7 +1023,7 @@ impl Request {
             return self.perform_bind(cx, lease, State::Bind);
         }
         let (lc, _) = ldap_of(lease);
-        Self::to(cx, lc, State::Stop);
+        Self::bound(cx, lc, ConnReady::without_login(Skipped::NoCredentials));
         Ok(())
     }
 
@@ -1283,11 +1294,11 @@ impl super::Phases for Request {
             self.connect_first(&mut cx.login_cx(), lease)?;
             return Ok(Connect::Waiting);
         }
-        Ok(if self.connecting(&mut cx.login_cx(), lease)? {
-            Connect::Done
-        } else {
-            Connect::Waiting
-        })
+        let stopped = self.connecting(&mut cx.login_cx(), lease)?;
+        Ok(Connect::once_logged_in(
+            stopped,
+            &mut ldap_of(lease).0.ready,
+        ))
     }
 
     fn make<H: Host>(

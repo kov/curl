@@ -38,6 +38,7 @@ use crate::multi::state::{AfterRequest, StepCx};
 use crate::options::{CreateDirs, Resume, SshAuthTypes};
 use crate::progress::rate::Way;
 use crate::proto::closed::Closed;
+use crate::proto::ready::ConnReady;
 use crate::proto::{Connect, DoPhase, DoStep, Finish, ProtoStep};
 use crate::report::Timer;
 use crate::ssh::{KeyType, OpenMode, PollFlags};
@@ -200,7 +201,9 @@ pub(crate) struct Ssh2Conn {
     /// The ways the server lets the user log in, as it listed them
     /// (`authlist`).
     authlist: Vec<u8>,
-    authed: bool,
+    /// The proof of the user's login, from the server's taking it until
+    /// the connect takes it (`authed`).
+    ready: Option<ConnReady>,
     /// The SFTP session's home directory (`homedir`).
     home: Option<Vec<u8>>,
     /// What of its route few routes have: the credentials and key files
@@ -677,7 +680,7 @@ impl Ssh2Conn {
         self.next = None;
         self.waitfor = PollFlags::default();
         self.authlist.clear();
-        self.authed = false;
+        self.ready = None;
         self.quote = None;
         self.accept_fail = false;
         self.second_create_dirs = false;
@@ -1002,7 +1005,7 @@ impl Request {
             next: None,
             waitfor: PollFlags::default(),
             authlist: Vec::new(),
-            authed: false,
+            ready: None,
             home: None,
             cold,
             quote: None,
@@ -2755,11 +2758,11 @@ impl Request {
         if !lease.conn().keeps_line() {
             self.conn_state2(cx, lease, library)?;
         }
-        Ok(if self.run2(cx, lease)? {
-            Connect::Done
-        } else {
-            Connect::Waiting
-        })
+        let stopped = self.run2(cx, lease)?;
+        Ok(Connect::once_logged_in(
+            stopped,
+            &mut ssh2_of(lease).0.ready,
+        ))
     }
 
     /// The DO over libssh2 (`ssh_do`, `scp_perform`, `sftp_perform`, and
@@ -2838,7 +2841,7 @@ fn authlist<H: Host>(cx: &mut StepCx<'_, H>, sc: &mut Ssh2Conn, hv: HostVerified
         .map_err(|_| ErrorKind::OutOfMemory)?;
     let Some(list) = list else {
         if sc.session().authenticated() {
-            sc.authed = true;
+            sc.ready = Some(ConnReady::accepted());
             trace::info(
                 cx,
                 format_args!("SSH: user accepted with no authentication"),
@@ -2862,7 +2865,7 @@ fn authlist<H: Host>(cx: &mut StepCx<'_, H>, sc: &mut Ssh2Conn, hv: HostVerified
 /// `SSH_AUTH_PKEY_INIT`: the key files tried first, if the user may and
 /// the server offers it.
 fn pkey_init<H: Host>(cx: &mut StepCx<'_, H>, sc: &mut Ssh2Conn, hv: HostVerified) {
-    sc.authed = false;
+    sc.ready = None;
     if allows(sc, SshAuthTypes::PUBLICKEY) && offers(&sc.authlist, b"publickey") {
         let keys = sc.keys();
         let public = keys.and_then(|k| k.public.as_deref()).map(c_string);
@@ -2893,7 +2896,7 @@ fn auth_pkey<H: Host>(cx: &mut StepCx<'_, H>, sc: &mut Ssh2Conn, hv: HostVerifie
     match rc {
         Err(rc) if rc.again() => Err(Halt::Again),
         Ok(()) => {
-            sc.authed = true;
+            sc.ready = Some(ConnReady::accepted());
             trace::info(cx, format_args!("SSH: authenticated via publickey"));
             sc.to(cx, State::AuthDone(hv));
             Ok(())
@@ -2918,7 +2921,7 @@ fn auth_pass<H: Host>(cx: &mut StepCx<'_, H>, sc: &mut Ssh2Conn, hv: HostVerifie
     match s.auth_password(login.user, login.password) {
         Err(rc) if rc.again() => Err(Halt::Again),
         Ok(()) => {
-            sc.authed = true;
+            sc.ready = Some(ConnReady::accepted());
             trace::info(cx, format_args!("SSH: initialized password authentication"));
             sc.to(cx, State::AuthDone(hv));
             Ok(())
@@ -3024,7 +3027,7 @@ fn agent<H: Host>(cx: &mut StepCx<'_, H>, sc: &mut Ssh2Conn, hv: HostVerified) -
                 b"'",
             ],
         );
-        sc.authed = true;
+        sc.ready = Some(ConnReady::accepted());
         sc.to(cx, State::AuthDone(hv));
     } else {
         sc.to(cx, State::AuthKeyInit(hv));
@@ -3039,7 +3042,7 @@ fn auth_key<H: Host>(cx: &mut StepCx<'_, H>, sc: &mut Ssh2Conn, hv: HostVerified
     match s.auth_keyboard_interactive(login.user, login.password) {
         Err(rc) if rc.again() => Err(Halt::Again),
         Ok(()) => {
-            sc.authed = true;
+            sc.ready = Some(ConnReady::accepted());
             trace::info(
                 cx,
                 format_args!("SSH: initialized keyboard interactive authentication"),
@@ -3054,7 +3057,7 @@ fn auth_key<H: Host>(cx: &mut StepCx<'_, H>, sc: &mut Ssh2Conn, hv: HostVerified
 /// `SSH_AUTH_DONE`: logged in, the application connected; on to SFTP's
 /// session, or SCP's connect done.
 fn auth_done<H: Host>(cx: &mut StepCx<'_, H>, sc: &mut Ssh2Conn) -> Ran {
-    if !sc.authed {
+    if sc.ready.is_none() {
         let kind = trace::fail(
             cx,
             ErrorKind::LoginDenied,

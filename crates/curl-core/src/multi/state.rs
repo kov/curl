@@ -2029,7 +2029,7 @@ fn step_state<H: Host>(
                 .connect(cx, &mut x.lease)
                 .map_err(|e| layer_failed(&x.lease, e))
             {
-                Ok(Connect::Done) => enter_do(x),
+                Ok(Connect::Done(_ready)) => enter_do(x),
                 Ok(Connect::Waiting) => (TransferState::ProtoConnecting(x), Wake::Again),
                 // Cut short (`multistate_protoconnect`).
                 Err(e) => (
@@ -2044,7 +2044,7 @@ fn step_state<H: Host>(
                 .connect(cx, &mut x.lease)
                 .map_err(|e| layer_failed(&x.lease, e))
             {
-                Ok(Connect::Done) => enter_do(x),
+                Ok(Connect::Done(_ready)) => enter_do(x),
                 Ok(Connect::Waiting) => (TransferState::ProtoConnecting(x), Wake::Idle),
                 // Cut short (`multistate_protoconnecting`).
                 Err(e) => (

@@ -5,6 +5,7 @@ use curl_alloc::TryArc;
 
 use super::Connect;
 use super::login::{LoginCx, Talk};
+use super::ready::ConnReady;
 use crate::auth::creds::Credentials;
 use crate::auth::sasl::{self, Sasl, SaslError};
 use crate::conn::{ConnLease, Peer, RouteCold};
@@ -63,20 +64,19 @@ pub(super) fn sasl_failed<H: Host>(cx: &mut LoginCx<'_, '_, H>, e: SaslError) ->
 
 /// The connect phase of `request`: the connection's state set up the first
 /// time (`conn_state`), then the back and forth as far as it goes now
-/// (`run`).
+/// (`run`), done once it stopped with the proof of its login that the
+/// connection's state holds (`ready`).
 pub(super) fn connect<'c, H: Host, R>(
     request: &mut R,
     cx: &mut StepCx<'c, H>,
     lease: &mut ConnLease,
     conn_state: fn(&mut R, &mut LoginCx<'_, 'c, H>, &mut ConnLease) -> Result<(), ErrorKind>,
     run: fn(&mut R, &mut StepCx<'c, H>, &mut ConnLease) -> Result<bool, ErrorKind>,
+    ready: fn(&mut ConnLease) -> &mut Option<ConnReady>,
 ) -> Result<Connect, ErrorKind> {
     if !lease.conn().keeps_line() {
         conn_state(request, &mut cx.login_cx(), lease)?;
     }
-    Ok(if run(request, cx, lease)? {
-        Connect::Done
-    } else {
-        Connect::Waiting
-    })
+    let stopped = run(request, cx, lease)?;
+    Ok(Connect::once_logged_in(stopped, ready(lease)))
 }

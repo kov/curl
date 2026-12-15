@@ -81,7 +81,7 @@ impl super::Phases for Player {
         _: &mut crate::conn::ConnLease,
     ) -> Result<super::Connect, ErrorKind> {
         if !matches!(self.at(cx), Some(Piece::ProtoConnecting)) {
-            return Ok(super::Connect::Done);
+            return Ok(super::Connect::Done(super::ready::ConnReady::no_login()));
         }
         self.next += 1;
         Ok(super::Connect::Waiting)

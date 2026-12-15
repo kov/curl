@@ -23,6 +23,7 @@ use curl_alloc::{TryArc, TryVec as _};
 use curl_os::fs;
 
 use super::closed::Closed;
+use super::ready::ConnReady;
 use super::{Connect, DoPhase, DoStep, Finish, ProtoStep, Waiting};
 use crate::auth::creds::{Credentials, Takes};
 use crate::components::Component;
@@ -442,7 +443,9 @@ pub(crate) struct SshConn {
     waitfor: PollFlags,
     /// How the server lets the user log in (`auth_methods`).
     methods: Methods,
-    authed: bool,
+    /// The proof of the user's login, from the server's taking it until
+    /// the connect takes it (`authed`).
+    ready: Option<ConnReady>,
     /// How far the keyboard-interactive login is.
     kbd: Kbd,
     /// The SFTP session's home directory (`homedir`).
@@ -2459,7 +2462,7 @@ impl Request {
             actual: Ok(()),
             waitfor: PollFlags::default(),
             methods: Methods::default(),
-            authed: false,
+            ready: None,
             kbd: Kbd::Asking,
             home: None,
             cold,
@@ -2778,11 +2781,11 @@ fn to_gssapi<H: Host>(cx: &mut StepCx<'_, H>, sc: &mut SshConn, hv: HostVerified
 /// `SSH_AUTHLIST`: no login tried first, then the ways the server offers
 /// read, and the first the transfer may use chosen.
 fn authlist<H: Host>(cx: &mut StepCx<'_, H>, sc: &mut SshConn, hv: HostVerified) -> Flow {
-    sc.authed = false;
+    sc.ready = None;
     match sc.session().auth_none() {
         Auth::Again => return Flow::Again,
         Auth::Success => {
-            sc.authed = true;
+            sc.ready = Some(ConnReady::accepted());
             trace::info(cx, format_args!("Authenticated with none"));
             sc.to(cx, State::AuthDone(hv));
             return Flow::On;
@@ -2915,7 +2918,7 @@ fn auth_pkey_auto<H: Host>(cx: &mut StepCx<'_, H>, sc: &mut SshConn, hv: HostVer
     match sc.session().auth_publickey_auto(passphrase.as_deref()) {
         Auth::Again => Flow::Again,
         Auth::Success => {
-            sc.authed = true;
+            sc.ready = Some(ConnReady::accepted());
             trace::info(cx, format_args!("Completed public key authentication"));
             sc.to(cx, State::AuthDone(hv));
             Flow::On
@@ -2929,7 +2932,7 @@ fn auth_pkey<H: Host>(cx: &mut StepCx<'_, H>, sc: &mut SshConn, hv: HostVerified
     match sc.session().auth_publickey() {
         Auth::Again => Flow::Again,
         Auth::Success => {
-            sc.authed = true;
+            sc.ready = Some(ConnReady::accepted());
             trace::info(cx, format_args!("Completed public key authentication"));
             sc.to(cx, State::AuthDone(hv));
             Flow::On
@@ -2953,7 +2956,7 @@ fn auth_gssapi<H: Host>(cx: &mut StepCx<'_, H>, sc: &mut SshConn, hv: HostVerifi
     match sc.session().auth_gssapi() {
         Auth::Again => Flow::Again,
         Auth::Success => {
-            sc.authed = true;
+            sc.ready = Some(ConnReady::accepted());
             trace::info(cx, format_args!("Completed gssapi authentication"));
             sc.to(cx, State::AuthDone(hv));
             Flow::On
@@ -2967,7 +2970,7 @@ fn auth_key<H: Host>(cx: &mut StepCx<'_, H>, sc: &mut SshConn, hv: HostVerified)
     match interactive(sc) {
         Rc::Again => Flow::Again,
         Rc::Ok => {
-            sc.authed = true;
+            sc.ready = Some(ConnReady::accepted());
             trace::info(
                 cx,
                 format_args!("completed keyboard interactive authentication"),
@@ -3037,7 +3040,7 @@ fn auth_pass<H: Host>(cx: &mut StepCx<'_, H>, sc: &mut SshConn, hv: HostVerified
     match sc.session().auth_password(&password) {
         Auth::Again => Flow::Again,
         Auth::Success => {
-            sc.authed = true;
+            sc.ready = Some(ConnReady::accepted());
             trace::info(cx, format_args!("Completed password authentication"));
             sc.to(cx, State::AuthDone(hv));
             Flow::On
@@ -3049,7 +3052,7 @@ fn auth_pass<H: Host>(cx: &mut StepCx<'_, H>, sc: &mut SshConn, hv: HostVerified
 /// `SSH_AUTH_DONE`: logged in, the application connected; on to SFTP's
 /// session, or SCP's connect done.
 fn auth_done<H: Host>(cx: &mut StepCx<'_, H>, sc: &mut SshConn) {
-    if !sc.authed {
+    if sc.ready.is_none() {
         let kind = trace::fail(
             cx,
             ErrorKind::LoginDenied,
@@ -3283,11 +3286,8 @@ impl super::Phases for Request {
         if !lease.conn().keeps_line() {
             self.conn_state(cx, lease)?;
         }
-        Ok(if self.run(cx, lease)? {
-            Connect::Done
-        } else {
-            Connect::Waiting
-        })
+        let stopped = self.run(cx, lease)?;
+        Ok(Connect::once_logged_in(stopped, &mut ssh_of(lease).ready))
     }
 
     fn make<H: Host>(

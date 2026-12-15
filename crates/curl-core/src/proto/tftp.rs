@@ -13,6 +13,7 @@ use std::time::Duration;
 use curl_alloc::TryVec as _;
 use curl_os::error::ErrorText;
 
+use super::ready::ConnReady;
 use super::{Connect, DoPhase, DoStep, ProtoStep, Waiting};
 use crate::conn::ConnLease;
 use crate::conn::io::{Events, Remote};
@@ -1052,7 +1053,7 @@ impl super::Phases for Request {
         self.requested_blksize = blksize;
         self.set_timeouts(cx)?;
         self.bind(cx, lease)?;
-        Ok(Connect::Done)
+        Ok(Connect::Done(ConnReady::no_login()))
     }
 
     /// Send the request in DO, and read and answer in DOING

@@ -521,7 +521,9 @@ impl Request {
                 .map_err(|_| ErrorKind::OutOfMemory)?;
             lease.get().put_line(line);
         }
-        Ok(super::super::Connect::Done)
+        Ok(super::super::Connect::Done(
+            super::super::ready::ConnReady::no_login(),
+        ))
     }
 
     /// Make the request (`rtsp_do`).

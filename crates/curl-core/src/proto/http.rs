@@ -664,7 +664,7 @@ impl super::Phases for Request {
         if self.rtsp.is_some() {
             return self.rtsp_connect(cx, lease);
         }
-        Ok(super::Connect::Done)
+        Ok(super::Connect::Done(super::ready::ConnReady::no_login()))
     }
 
     fn make<H: Host>(

@@ -336,10 +336,11 @@ arguments read by a small C helper (`csrc/va_fetch.c`), unless the shim is built
   session's `Checked`, made of the peer's pin and name tokens (ENGINE.md); an SSH login state
   holds the `HostVerified` its host-key check made; an upgrade to TLS holds the
   `UpgradeReady` that nothing followed the server's go-ahead, and a mail or FTP login the
-  `ClearOrTls` that `use_ssl` lets it go on. Each is made in one module, and a deliberate
+  `ClearOrTls` that `use_ssl` lets it go on; a protocol's connect is done only with a
+  `ConnReady`, made from the SASL module's `Authenticated`, from a clear login the server took,
+  or by naming why there is no login. Each is made in one module, and a deliberate
   acceptance without a check (no SSH host check asked, as C) is a named variant, not a
-  missing call. Weaker, a SASL exchange's success is reported only by the SASL module
-  (`Progress::Done(Authenticated)`); the protocols' moves to logged in do not take it yet.
+  missing call.
 - **What a connection is set up with is its route's.** A setting that shapes a pooled
   connection is taken into its route as the leg starts and compared at reuse or named as not;
   the line protocols' login steps are lent the step without the transfer's options

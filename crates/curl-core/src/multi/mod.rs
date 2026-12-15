@@ -910,6 +910,10 @@ impl<H: Host> Multi<H> {
             Owner::App(owner),
         )
         .map_err(|(refused, _)| refused)?;
+        // The host knows where the handle is before anything is traced of
+        // it: a debug function asks it for the handle's numbers.
+        let owner = &self.slots.get(id).expect("just added").owner;
+        ev.added(id, owner.host().expect("the application's own"));
         let easy = &self.slots.get(id).expect("just added").easy;
         // A connection the handle used itself, its last transfer having
         // only connected, is closed as the handle joins any multi
@@ -932,8 +936,6 @@ impl<H: Host> Multi<H> {
         }
         number(&mut self.slots, &mut self.caches.pool, id);
         self.dirty.insert(id.index());
-        let owner = &self.slots.get(id).expect("just added").owner;
-        ev.added(id, owner.host().expect("the application's own"));
         // The debug build says what it is, once for the multi, as the
         // first transfer comes (`multi_warn_debug`).
         #[cfg(feature = "debug-hooks")]

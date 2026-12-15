@@ -3870,6 +3870,76 @@ fn text_reaches_the_debug_function_ended_by_a_zero_byte() {
     assert!(seen.iter().all(|(_, ended)| *ended), "{seen:?}");
 }
 
+/// Each text line the debug function saw, with the transfer number the
+/// handle answered for as it was said, if it answered.
+unsafe extern "C" fn debug_numbered(
+    h: *mut CURL,
+    kind: ffi::curl_infotype,
+    ptr: *mut c_char,
+    n: usize,
+    data: *mut c_void,
+) -> c_int {
+    if kind == ffi::CURLINFO_TEXT {
+        // SAFETY: the test passes the lines, the shim `n` bytes.
+        let (seen, line) = unsafe {
+            (
+                &mut *data.cast::<Vec<(String, Option<curl_off_t>)>>(),
+                core::slice::from_raw_parts(ptr.cast::<u8>(), n),
+            )
+        };
+        let mut id: curl_off_t = -1;
+        // SAFETY: the handle the function was called with, still live.
+        let code = unsafe { curl_easy_getinfo(h, ffi::CURLINFO_XFER_ID, &raw mut id) };
+        let id = (code == ffi::CURLE_OK).then_some(id);
+        seen.push((String::from_utf8(line.to_vec()).unwrap(), id));
+    }
+    0
+}
+
+/// A handle performed again joins its multi from INIT, said under the
+/// number it had, which its debug function can ask for as C's testtrace
+/// does (`cli_debug_cb`): the multi tells where the handle is before it
+/// traces anything of it (`curl_multi_add_handle`'s `multistate`).
+#[test]
+fn a_handle_s_return_to_init_is_traced_where_it_can_be_asked() {
+    let mut seen: Vec<(String, Option<curl_off_t>)> = Vec::new();
+    let c = curl_easy_init();
+    let components = curl_core::components::Components::new().unwrap();
+    components.configure(b"multi");
+    // SAFETY: a live handle.
+    let easy = unsafe { easy::handle(c) }.unwrap();
+    let set = easy.with_home(|e| match e {
+        crate::easy::HomeRef::Detached(e) => e.set_components(Some(components)),
+        _ => unreachable!("in no multi"),
+    });
+    assert!(set.is_ok());
+    long(c, ffi::CURLOPT_VERBOSE, 1);
+    function(
+        c,
+        ffi::CURLOPT_DEBUGFUNCTION,
+        debug_numbered as DebugFn as *const (),
+    );
+    pointer(c, ffi::CURLOPT_DEBUGDATA, &raw mut seen);
+    let url = c"nosuch://x/";
+    pointer(c, ffi::CURLOPT_URL, url.as_ptr().cast_mut());
+    for _ in 0..2 {
+        // SAFETY: a live handle.
+        let performed = unsafe { curl_easy_perform(c) };
+        assert_eq!(performed, ffi::CURLE_UNSUPPORTED_PROTOCOL);
+    }
+    // SAFETY: a live handle, not used again.
+    unsafe { curl_easy_cleanup(c) };
+    let back: Vec<_> = seen
+        .iter()
+        .filter(|(line, _)| line.ends_with("-> [INIT]\n"))
+        .collect();
+    assert_eq!(
+        back,
+        [&("[MULTI] [COMPLETED] -> [INIT]\n".to_string(), Some(0))],
+        "{seen:?}"
+    );
+}
+
 /// What a debug function's calls into its handle were answered.
 #[derive(Default)]
 struct Asked {

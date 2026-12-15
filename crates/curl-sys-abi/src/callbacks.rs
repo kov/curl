@@ -1612,10 +1612,9 @@ mod tests {
             let mut got = None;
             debugged(DebugKind::Text, &text, |p, n| {
                 // SAFETY: `debugged` hands `n` bytes and the zero byte
-                // after them.
-                let (bytes, end) =
-                    unsafe { (core::slice::from_raw_parts(p.cast::<u8>(), n), *p.add(n)) };
-                got = Some((bytes == text, end));
+                // after them, all of them its buffer's for the call.
+                let all = unsafe { core::slice::from_raw_parts(p.cast::<u8>(), n + 1) };
+                got = Some((all[..n] == text[..], all[n]));
             });
             assert_eq!(got, Some((true, 0)), "{len}");
         }

@@ -725,7 +725,7 @@ impl Request {
         lease: &mut ConnLease,
     ) -> Result<(), ErrorKind> {
         self.in_setup = true;
-        self.conn_state(&mut cx.lent(), lease)
+        self.conn_state(&mut cx.login_cx(), lease)
     }
 
     /// Move the login on as FTP's filter connects (`cf_ftp_connect`):
@@ -814,14 +814,14 @@ impl Request {
         let ran = if self.clearing.is_some() {
             // As C blocks for it, the shutdown's own time limits it, not
             // the server's to answer.
-            self.clear_tls(&mut cx.lent(), pc, &mut carrier)
+            self.clear_tls(&mut cx.login_cx(), pc, &mut carrier)
         } else if self.in_setup
             && let Some(ready) = self.upgrading
         {
             // The TLS `AUTH` put on is the chain's below FTP's filter: its
             // handshake moves on alone, the connect's time limiting it,
             // and FTP's machine runs once it is made (`cf_ftp_connect`).
-            self.upgrade_tls(&mut cx.lent(), pc, &mut carrier, ready)
+            self.upgrade_tls(&mut cx.login_cx(), pc, &mut carrier, ready)
         } else {
             match drive::timed(cx, &pc.pp, limit) {
                 Ok(()) => self.machine(cx, pc, &mut carrier),
@@ -884,7 +884,7 @@ impl Request {
         carrier: &mut Carrier<'_>,
     ) -> Step {
         if let Some(ready) = self.upgrading {
-            return self.upgrade_tls(&mut cx.lent(), pc, carrier, ready);
+            return self.upgrade_tls(&mut cx.login_cx(), pc, carrier, ready);
         }
         if pc.pp.needs_flush() {
             return drive::flush(cx, &mut pc.pp, carrier);
@@ -903,7 +903,7 @@ impl Request {
             | State::Ccc
             | State::Pwd
             | State::Syst
-            | State::Namefmt => self.login_reply(&mut cx.lent(), pc, carrier, code),
+            | State::Namefmt => self.login_reply(&mut cx.login_cx(), pc, carrier, code),
             State::Quote | State::RetrPrequote | State::StorPrequote | State::ListPrequote => {
                 if code >= 400 && !self.quote_may_fail {
                     return Err(trace::fail(

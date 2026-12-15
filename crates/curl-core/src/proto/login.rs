@@ -37,7 +37,7 @@ pub(crate) struct LoginCx<'s, 'a, H: Host> {
 
 impl<'a, H: Host> StepCx<'a, H> {
     /// The step, as a line protocol's set-up and login are lent it.
-    pub(crate) fn lent(&mut self) -> LoginCx<'_, 'a, H> {
+    pub(crate) fn login_cx(&mut self) -> LoginCx<'_, 'a, H> {
         LoginCx { cx: self }
     }
 }

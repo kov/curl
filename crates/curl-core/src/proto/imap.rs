@@ -556,7 +556,7 @@ impl Request {
         carrier: &mut Carrier<'_>,
     ) -> Step {
         if matches!(pc.state, State::UpgradeTls(_))
-            && !self.upgrade_tls(&mut cx.lent(), pc, carrier)?
+            && !self.upgrade_tls(&mut cx.login_cx(), pc, carrier)?
         {
             return Ok(());
         }
@@ -618,16 +618,16 @@ impl Request {
                 _ if code == ImapReply::ExtraLiteral => {
                     return Err(several_literals(cx));
                 }
-                State::ServerGreet => self.greeting(&mut cx.lent(), pc, carrier, code)?,
-                State::Capability => self.capability_resp(&mut cx.lent(), pc, carrier, code)?,
+                State::ServerGreet => self.greeting(&mut cx.login_cx(), pc, carrier, code)?,
+                State::Capability => self.capability_resp(&mut cx.login_cx(), pc, carrier, code)?,
                 State::StartTls => {
-                    self.starttls(&mut cx.lent(), pc, carrier, code)?;
+                    self.starttls(&mut cx.login_cx(), pc, carrier, code)?;
                     if matches!(pc.state, State::UpgradeTls(_)) {
                         return self.machine(cx, pc, carrier);
                     }
                 }
-                State::Authenticate => self.auth(&mut cx.lent(), pc, carrier, code)?,
-                State::Login => self.login_resp(&mut cx.lent(), pc, code)?,
+                State::Authenticate => self.auth(&mut cx.login_cx(), pc, carrier, code)?,
+                State::Login => self.login_resp(&mut cx.login_cx(), pc, code)?,
                 State::List | State::Search => self.listsearch(cx, pc, code)?,
                 State::Select => self.select_resp(cx, pc, carrier, code)?,
                 State::Fetch => self.fetch_resp(cx, pc, code)?,

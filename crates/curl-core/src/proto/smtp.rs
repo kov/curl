@@ -597,7 +597,7 @@ impl Request {
         carrier: &mut Carrier<'_>,
     ) -> Step {
         if matches!(pc.state, State::UpgradeTls(_))
-            && !self.upgrade_tls(&mut cx.lent(), pc, carrier)?
+            && !self.upgrade_tls(&mut cx.login_cx(), pc, carrier)?
         {
             return Ok(());
         }
@@ -637,7 +637,7 @@ impl Request {
             }
             match pc.state {
                 State::ServerGreet | State::Ehlo | State::Helo | State::StartTls | State::Auth => {
-                    self.login_reply(&mut cx.lent(), pc, carrier, code)?;
+                    self.login_reply(&mut cx.login_cx(), pc, carrier, code)?;
                     if matches!(pc.state, State::UpgradeTls(_)) {
                         return self.machine(cx, pc, carrier);
                     }

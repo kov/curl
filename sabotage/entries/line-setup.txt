@@ -11,43 +11,43 @@
 file: crates/curl-core/src/proto/ftp.rs
 witness: curl-core proto::ftp::tests::epsv_turned_off_once_routed_is_still_asked_on_this_connection
 --- old
-            | State::Namefmt => self.login_reply(&mut cx.lent(), pc, carrier, code),
+            | State::Namefmt => self.login_reply(&mut cx.login_cx(), pc, carrier, code),
 --- new
             | State::Namefmt => {
                 pc.use_epsv = cx.easy().options().line.ftp.use_epsv;
-                self.login_reply(&mut cx.lent(), pc, carrier, code)
+                self.login_reply(&mut cx.login_cx(), pc, carrier, code)
             }
 
 === IMAP's state machine makes its login's SASL from the live options
 file: crates/curl-core/src/proto/imap.rs
 witness: curl-core proto::imap::tests::over_the_wire::sasl_mechanisms_changed_once_routed_do_not_change_this_login
 --- old
-                State::ServerGreet => self.greeting(&mut cx.lent(), pc, carrier, code)?,
+                State::ServerGreet => self.greeting(&mut cx.login_cx(), pc, carrier, code)?,
 --- new
                 State::ServerGreet => {
                     pc.sasl = Sasl::new(&SASL, cx.easy().options().http.auth.0);
-                    self.greeting(&mut cx.lent(), pc, carrier, code)?
+                    self.greeting(&mut cx.login_cx(), pc, carrier, code)?
                 }
 
 === POP3's state machine makes its login's SASL from the live options
 file: crates/curl-core/src/proto/pop3.rs
 witness: curl-core proto::pop3::tests::over_the_wire::sasl_mechanisms_changed_once_routed_do_not_change_this_login
 --- old
-                State::ServerGreet => self.greeting(&mut cx.lent(), pc, carrier, code)?,
+                State::ServerGreet => self.greeting(&mut cx.login_cx(), pc, carrier, code)?,
 --- new
                 State::ServerGreet => {
                     pc.sasl = Sasl::new(&SASL, cx.easy().options().http.auth.0);
-                    self.greeting(&mut cx.lent(), pc, carrier, code)?
+                    self.greeting(&mut cx.login_cx(), pc, carrier, code)?
                 }
 
 === SMTP's state machine makes its login's SASL from the live options
 file: crates/curl-core/src/proto/smtp.rs
 witness: curl-core proto::smtp::tests::over_the_wire::sasl_mechanisms_changed_once_routed_do_not_change_this_login
 --- old
-                    self.login_reply(&mut cx.lent(), pc, carrier, code)?;
+                    self.login_reply(&mut cx.login_cx(), pc, carrier, code)?;
 --- new
                     pc.sasl = Sasl::new(&SASL, cx.easy().options().http.auth.0);
-                    self.login_reply(&mut cx.lent(), pc, carrier, code)?;
+                    self.login_reply(&mut cx.login_cx(), pc, carrier, code)?;
 
 === FTP's login sends CCC whatever its route says
 file: crates/curl-core/src/proto/ftp.rs

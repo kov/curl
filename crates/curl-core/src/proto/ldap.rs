@@ -1280,10 +1280,10 @@ impl super::Phases for Request {
         lease: &mut ConnLease,
     ) -> Result<Connect, ErrorKind> {
         if !lease.conn().keeps_line() {
-            self.connect_first(&mut cx.lent(), lease)?;
+            self.connect_first(&mut cx.login_cx(), lease)?;
             return Ok(Connect::Waiting);
         }
-        Ok(if self.connecting(&mut cx.lent(), lease)? {
+        Ok(if self.connecting(&mut cx.login_cx(), lease)? {
             Connect::Done
         } else {
             Connect::Waiting

@@ -485,7 +485,7 @@ impl Request {
         carrier: &mut Carrier<'_>,
     ) -> Step {
         if matches!(pc.state, State::UpgradeTls(_))
-            && !self.upgrade_tls(&mut cx.lent(), pc, carrier)?
+            && !self.upgrade_tls(&mut cx.login_cx(), pc, carrier)?
         {
             return Ok(());
         }
@@ -512,17 +512,17 @@ impl Request {
                 return Ok(());
             };
             match pc.state {
-                State::ServerGreet => self.greeting(&mut cx.lent(), pc, carrier, code)?,
-                State::Capa => self.capa(&mut cx.lent(), pc, carrier, code)?,
+                State::ServerGreet => self.greeting(&mut cx.login_cx(), pc, carrier, code)?,
+                State::Capa => self.capa(&mut cx.login_cx(), pc, carrier, code)?,
                 State::StartTls => {
-                    self.starttls(&mut cx.lent(), pc, carrier, code)?;
+                    self.starttls(&mut cx.login_cx(), pc, carrier, code)?;
                     if matches!(pc.state, State::UpgradeTls(_)) {
                         return self.machine(cx, pc, carrier);
                     }
                 }
-                State::Auth => self.auth(&mut cx.lent(), pc, carrier, code)?,
+                State::Auth => self.auth(&mut cx.login_cx(), pc, carrier, code)?,
                 State::Apop | State::User | State::Pass => {
-                    self.login_resp(&mut cx.lent(), pc, carrier, code)?;
+                    self.login_resp(&mut cx.login_cx(), pc, carrier, code)?;
                 }
                 State::Command => self.command_resp(cx, pc, code)?,
                 State::Stop | State::UpgradeTls(_) => set_state(cx, pc, State::Stop),

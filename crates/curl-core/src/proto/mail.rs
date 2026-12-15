@@ -72,7 +72,7 @@ pub(super) fn connect<'c, H: Host, R>(
     run: fn(&mut R, &mut StepCx<'c, H>, &mut ConnLease) -> Result<bool, ErrorKind>,
 ) -> Result<Connect, ErrorKind> {
     if !lease.conn().keeps_line() {
-        conn_state(request, &mut cx.lent(), lease)?;
+        conn_state(request, &mut cx.login_cx(), lease)?;
     }
     Ok(if run(request, cx, lease)? {
         Connect::Done

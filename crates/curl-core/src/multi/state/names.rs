@@ -8,7 +8,7 @@ use super::{ConnRank, StepCx};
 use crate::components::Component;
 use crate::conn::asyncs::Holder;
 use crate::conn::asyncs::ResolveNumber;
-use crate::conn::{NetRoute, Peer};
+use crate::conn::{Dial, NetRoute, Peer};
 use crate::multi::Host;
 use crate::options::IpVersion;
 use crate::text::Text;
@@ -48,21 +48,21 @@ fn created<H: Host>(cx: &mut StepCx<'_, H>, queries: &str, peer: &Peer, transpor
 /// asking for the origin's HTTPS record first, if one is asked for
 /// (`Curl_conn_dns_add_https_resolve`), then the one for the addresses
 /// of the peer connected to, put after it. The transport is what the
-/// connection wants (`transport_wanted`): a Unix socket's, QUIC's where
-/// an alternative service switched the origin to HTTP/3, else TCP's.
+/// connection wants (`transport_wanted`), as it is to be `dialed`: a
+/// Unix socket's, QUIC's where an alternative service switched the origin
+/// to HTTP/3, UDP's for TFTP's datagrams, else TCP's.
 pub(super) fn chain_set_up<H: Host>(
     cx: &mut StepCx<'_, H>,
     route: &NetRoute,
     record: bool,
-    wants_quic: bool,
+    dialed: Dial,
 ) {
     let first = route.destination();
-    let transport = if first.is_unix() {
-        6
-    } else if wants_quic {
-        5
-    } else {
-        3
+    let transport = match dialed {
+        _ if first.is_unix() => 6,
+        Dial::Quic => 5,
+        Dial::Udp => 4,
+        Dial::Stream => 3,
     };
     if record {
         created(cx, "HTTPS", route.target(), transport);

@@ -1712,9 +1712,12 @@ impl ConnectMachine {
             return Err(ConnectError::Failed(error, kind));
         }
         // The race's first run sets it up (`cf_ip_happy_init`).
+        // Numbered as C's `TRNSPRT_*`: TFTP's datagrams are UDP's, QUIC's
+        // its own.
         if !std::mem::replace(&mut r.ran, true) {
             let transport = match component {
                 Component::Unix => 6,
+                Component::Udp if self.dial == super::Dial::Udp => 4,
                 Component::Udp => 5,
                 _ => 3,
             };

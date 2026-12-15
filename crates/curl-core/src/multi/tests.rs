@@ -3267,6 +3267,29 @@ fn tracing(mut e: Easy, components: &[u8]) -> Easy {
 /// the filter going once the chain is connected. The C build traces the
 /// same lines connecting to a silent IPv6 address and a listening IPv4
 /// one.
+/// TFTP's datagrams are looked up for and race as UDP's, numbered as C
+/// numbers it (`TRNSPRT_UDP`), not as TCP or QUIC.
+#[test]
+fn a_tftp_race_is_traced_as_udp_s() {
+    let (mut m, _clock) = networked();
+    let (e, lines) = traced("tftp://127.0.0.1:4/f");
+    let e = tracing(e, b"happy-eyeballs,dns");
+    m.add(Box::new(e), (), &mut NoEvents).unwrap();
+    m.perform(&mut NoEvents).unwrap();
+    let raced = trace_of(&lines);
+    let first = |of: &str| raced.iter().find(|l| l.starts_with(of)).map(String::as_str);
+    assert_eq!(
+        first("[DNS] [A+AAAA] created"),
+        Some("[DNS] [A+AAAA] created DNS filter for 127.0.0.1:4, transport=4\n"),
+        "{raced:#?}"
+    );
+    assert_eq!(
+        first("[HAPPY-EYEBALLS]"),
+        Some("[HAPPY-EYEBALLS] init ip ballers for transport 4\n"),
+        "{raced:#?}"
+    );
+}
+
 #[test]
 fn the_race_is_traced_as_c_s_happy_eyeballs() {
     let (mut m, clock) = networked();

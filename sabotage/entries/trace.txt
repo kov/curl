@@ -901,3 +901,20 @@ witness: curl-core proto::http::tests::a_handle_added_again_is_traced_back_to_in
         self.dirty.insert(id.index());
 --- new
         self.dirty.insert(id.index());
+
+=== TFTP's race is traced as QUIC's
+file: crates/curl-core/src/conn/connect.rs
+witness: curl-core multi::tests::a_tftp_race_is_traced_as_udp_s
+--- old
+                Component::Udp if self.dial == super::Dial::Udp => 4,
+--- new
+
+=== TFTP's name is looked up for TCP
+file: crates/curl-core/src/multi/state/leg.rs
+witness: curl-core multi::tests::a_tftp_race_is_traced_as_udp_s
+--- old
+        } else if proto.sends_datagrams() {
+            Dial::Udp
+--- new
+        } else if false {
+            Dial::Udp

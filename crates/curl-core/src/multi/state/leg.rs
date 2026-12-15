@@ -1392,8 +1392,14 @@ pub(super) fn setup<H: Host>(cx: &mut StepCx<'_, H>, plan: Plan) -> TransferStat
         https = https::HttpsConnect::heading(&route, cx.easy().options().tls.options.alpn);
         // It asks for the origin's record (`cf_hc_add`).
         record_ask = https.and_then(|_| https::RecordAsk::heading(&route));
-        let wants_quic = proto.negotiation().is_some_and(|n| n.wants_quic());
-        names::chain_set_up(cx, &route, record_ask.is_some(), wants_quic);
+        let dialed = if proto.negotiation().is_some_and(|n| n.wants_quic()) {
+            Dial::Quic
+        } else if proto.sends_datagrams() {
+            Dial::Udp
+        } else {
+            Dial::Stream
+        };
+        names::chain_set_up(cx, &route, record_ask.is_some(), dialed);
         mstate::trace(cx, format_args!("Curl_conn_setup() -> 0"));
     }
     TransferState::Connecting(Connecting {

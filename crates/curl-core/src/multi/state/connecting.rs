@@ -1152,12 +1152,16 @@ fn baller_called<H: Host>(cx: &mut StepCx<'_, H>, name: &str, chain: &Chain) {
 /// SETUP's connect entered over `chain`: its line, then, while the
 /// tunnel through a proxy is to be made, the HTTP-PROXY filter's under it
 /// (`cf_setup_connect`, `http_proxy_cf_connect`'s `CONNECT`, `CONNECT-UDP`
-/// for a tunnel of datagrams).
+/// for a tunnel of datagrams), and the HTTP/1 tunnel's under that, once
+/// it is put in (`cf_h1_proxy_connect`).
 fn setup_entered<H: Host>(cx: &mut StepCx<'_, H>, chain: Chain, udp: bool) {
     side::setup_connect(cx, &chain);
     if chain.connects(Component::HttpProxy) {
         let what = if udp { "CONNECT-UDP" } else { "CONNECT" };
         trace::of(cx, Component::HttpProxy, format_args!("{what}"));
+        if chain.connects(Component::H1Proxy) {
+            trace::of(cx, Component::H1Proxy, format_args!("connect"));
+        }
     }
 }
 

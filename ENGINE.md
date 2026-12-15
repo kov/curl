@@ -627,10 +627,14 @@ the tunnel's protocol (`http_proxy_cf_connect`). `SOCKS` traces C's filter's lin
 sans-IO handshake, which keeps C's state (`conn::socks::State`, numbered as `socks_state_t`):
 each change of state, as only C's debug build does (the `debug-hooks` feature, without its
 source line), the destination it connects to and how it is resolved, the grant, and, in place
-of the socket's pollset line, `adjust pollset in|out (N)` while it runs. Not traced:
-H1-PROXY's `connect`, `CONNECT send`/`receive`/`response`, `new tunnel state` and its header
-lines, `CONNECT response chunked` and `close-delimited` among them, which follow C's
-byte-at-a-time read of the answer.
+of the socket's pollset line, `adjust pollset in|out (N)` while it runs. `H1-PROXY` says
+`connect` under `HTTP-PROXY`'s `CONNECT` each call once it is put in, and C's lines of its
+state (`multi::state::tunnel::State`, `h1_tunnel_state`): `CONNECT start`, `send`, `receive`
+and `response` as each call meets them, each `new tunnel state`, `failed` too as the tunnel up
+lets its state go (`cf_tunnel_free`), and what it heeds of the answer, which the parser says
+(`proto::http1::tunnel::Traced`): the status, a close, a forwarded challenge, how the body is
+framed. The socket's sends and reads under it are traced as the socket's; C reads the answer a
+byte at a time, the tunnel a buffer at a time, so their lengths and number differ.
 
 `TIMER` names each of a transfer's timers by C's `expire_id` (`TimerKind::name`) where C arms or
 clears it: the leg's limits as it starts, the low-speed check, the rate limits, the next connect

@@ -984,10 +984,10 @@ file: crates/curl-core/src/proto/http1/tunnel.rs
 witness: curl-core proto::http1::tunnel::tests::an_encoding_frames_the_body_alone
 features: test-util,debug-hooks
 --- old
-        if self.framing == (Framing::Encoded { chunked: false }) {
-            self.close = true;
-        }
+                end.framed = Some(Traced::CloseDelimited);
+                self.close = true;
 --- new
+                end.framed = Some(Traced::CloseDelimited);
 
 === a CONNECT answer is read without end in one pass
 file: crates/curl-core/src/multi/state/tunnel.rs
@@ -1209,3 +1209,37 @@ features: test-util debug-hooks
             || (self.tunnel.state == TunnelState::Established && self.origin_data_held())
 --- new
             || self.origin_data_held()
+
+=== the HTTP/1 tunnel's filter does not say it is connected again each call
+file: crates/curl-core/src/multi/state/connecting.rs
+witness: curl-core proto::http::tests::setup_trace::a_tunnel_s_filter_traces_its_states_as_c
+--- old
+        if chain.connects(Component::H1Proxy) {
+            trace::of(cx, Component::H1Proxy, format_args!("connect"));
+--- new
+        if false {
+            trace::of(cx, Component::H1Proxy, format_args!("connect"));
+
+=== the HTTP/1 tunnel up keeps its state, unsaid as let go
+file: crates/curl-core/src/multi/state/tunnel.rs
+witness: curl-core proto::http::tests::setup_trace::a_tunnel_s_filter_traces_its_states_as_c
+--- old
+        // (`cf_tunnel_free`).
+        traced(cx, format_args!("new tunnel state 'failed'"));
+--- new
+        // (`cf_tunnel_free`).
+
+=== a CONNECT's answer that fails as it is read does not say so
+file: crates/curl-core/src/multi/state/tunnel.rs
+witness: curl-core proto::http::tests::setup_trace::a_tunnel_s_filter_traces_its_failures_as_c
+--- old
+                if t.state == State::Receive {
+--- new
+                if t.state == State::Connect {
+
+=== a CONNECT's answer's close is not traced
+file: crates/curl-core/src/proto/http1/tunnel.rs
+witness: curl-core proto::http1::tunnel::tests::the_filter_s_lines_are_said
+--- old
+            return Ok(Applied::Traced(Traced::ConnectionClose));
+--- new

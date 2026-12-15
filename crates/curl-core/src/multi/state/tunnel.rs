@@ -26,7 +26,9 @@ use crate::proto::http1::fields::{self, MAX_HEADERS};
 use crate::proto::http1::framing::Note as HeadNote;
 use crate::proto::http1::request::ProxyAuthorization;
 use crate::proto::http1::request::decimal;
-use crate::proto::http1::tunnel::{Answer, AnswerError, Applied, ConnectRequest, Read, UdpTarget};
+use crate::proto::http1::tunnel::{
+    Answer, AnswerError, Applied, ConnectRequest, Read, Traced, UdpTarget,
+};
 use crate::text::Text;
 use crate::tls::Chosen;
 use crate::trace;
@@ -59,6 +61,47 @@ pub(crate) struct Tunnel {
     /// Bytes at the front of the connection's input that progress was
     /// taken for already: the byte a line's end was checked against.
     counted: usize,
+    /// Where it is, as the tunnel's filter traces it.
+    state: State,
+}
+
+/// Where a `CONNECT` is (`h1_tunnel_state`), each change traced by the
+/// tunnel's filter (`h1_tunnel_go_state`). Made, it is sent; sent, its
+/// answer is read; read, it is the answer; failed, it is over, as it is,
+/// traced so, once the tunnel is up and its state let go.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum State {
+    Connect,
+    Receive,
+    Response,
+    Failed,
+}
+
+impl State {
+    fn name(self) -> &'static str {
+        match self {
+            State::Connect => "connect",
+            State::Receive => "receive",
+            State::Response => "response",
+            State::Failed => "failed",
+        }
+    }
+}
+
+/// A line of the tunnel's filter (`CURL_TRC_CF`).
+fn traced<H: Host>(cx: &mut StepCx<'_, H>, args: std::fmt::Arguments<'_>) {
+    trace::of(cx, Component::H1Proxy, args);
+}
+
+impl Tunnel {
+    /// It moves to `to`, traced if it was elsewhere.
+    fn go<H: Host>(&mut self, cx: &mut StepCx<'_, H>, to: State) {
+        if self.state != to {
+            self.state = to;
+            let name = to.name();
+            traced(cx, format_args!("new tunnel state '{name}'"));
+        }
+    }
 }
 
 /// The tunnel under way in a handshake.
@@ -150,7 +193,9 @@ pub(super) fn dialed<H: Host>(
     let started = if h2 {
         super::h2tunnel::start(s, lent, cx)
     } else {
-        start(lent, cx, s.machine.dialing().asks_udp())
+        // The filter put in is connected, its first time (`cf_h1_proxy_connect`).
+        traced(cx, format_args!("connect"));
+        begin(lent, cx, s.machine.dialing().asks_udp())
     };
     match started {
         Ok(tunnel) => {
@@ -218,6 +263,26 @@ pub(super) fn proxy(route: &NetRoute) -> (&Peer, Option<Secret<'_>>, bool) {
     (&proxy.peer, secret, proxy.kind == ProxyType::Http10)
 }
 
+/// A `CONNECT` begun (`H1_CONNECT`'s `H1_TUNNEL_INIT`): made, to be sent
+/// as the tunnel runs next, or failed.
+fn begin<H: Host>(
+    lent: &mut Lent<'_>,
+    cx: &mut StepCx<'_, H>,
+    udp: bool,
+) -> Result<Box<Handshake>, ErrorKind> {
+    traced(cx, format_args!("CONNECT start"));
+    match start(lent, cx, udp) {
+        Ok(handshake) => {
+            traced(cx, format_args!("new tunnel state 'connect'"));
+            Ok(handshake)
+        }
+        Err(e) => {
+            traced(cx, format_args!("new tunnel state 'failed'"));
+            Err(e)
+        }
+    }
+}
+
 /// A `CONNECT` made (`start_CONNECT`), with the proxy's credentials as
 /// far as they go.
 fn start<H: Host>(
@@ -239,6 +304,7 @@ fn start<H: Host>(
         closed: false,
         head_bytes: 0,
         counted: 0,
+        state: State::Connect,
     };
     try_box(Handshake::Connect(tunnel)).map_err(oom)
 }
@@ -429,7 +495,20 @@ pub(super) fn step<H: Host>(
             s.handshake = None;
             Ok(Wake::Again)
         }
-        Err(kind) => Err(Failure::of(kind)),
+        Err(kind) => {
+            // A failure as the answer is read says so; any fails the
+            // tunnel, unless it said it failed already (`H1_CONNECT`).
+            if let Some(Handshake::Connect(t)) = s.handshake.as_deref_mut()
+                && t.state != State::Failed
+            {
+                if t.state == State::Receive {
+                    let code = trace::Code(Err(kind));
+                    traced(cx, format_args!("error receiving CONNECT response: {code}"));
+                }
+                t.go(cx, State::Failed);
+            }
+            Err(Failure::of(kind))
+        }
     }
 }
 
@@ -447,12 +526,15 @@ fn run<H: Host>(
     lent: &mut Lent<'_>,
     cx: &mut StepCx<'_, H>,
 ) -> Result<Ran, ErrorKind> {
-    // Through an HTTPS proxy's TLS, the socket's sends and receives are
-    // the TLS session's records, traced as C's socket filter traces them.
-    let traced = lent
-        .route
-        .proxy_tls()
-        .map(|_| s.machine.dialing().socket_component());
+    // The socket's sends and receives are traced as C's socket filter
+    // traces them: through an HTTPS proxy's TLS, the TLS session's
+    // records.
+    let socket = Some(s.machine.dialing().socket_component());
+    let t = tunnel(&mut s.handshake);
+    match t.state {
+        State::Connect => traced(cx, format_args!("CONNECT send")),
+        _ => traced(cx, format_args!("CONNECT receive")),
+    }
     let mut taken = 0;
     loop {
         let t = tunnel(&mut s.handshake);
@@ -461,7 +543,7 @@ fn run<H: Host>(
                 .machine
                 .dialed()
                 .stream()
-                .send(cx, &t.request[t.sent..], traced);
+                .send(cx, &t.request[t.sent..], socket);
             let n = match sent {
                 Ok(Sent::Bytes(n)) => n.get(),
                 Ok(Sent::WouldBlock) => return Ok(Ran::Idle),
@@ -477,6 +559,10 @@ fn run<H: Host>(
             let from = t.sent;
             t.sent += n;
             trace::bytes(cx, DebugKind::HeaderOut, &t.request[from..from + n]);
+            if t.sent == t.request.len() {
+                t.go(cx, State::Receive);
+                traced(cx, format_args!("CONNECT receive"));
+            }
             continue;
         }
         if t.answer.done() {
@@ -509,7 +595,7 @@ fn run<H: Host>(
         };
         let dialed = s.machine.dialed().stream();
         if dialed.received().is_empty() {
-            match dialed.recv(cx, size, traced) {
+            match dialed.recv(cx, size, socket) {
                 Ok(Recv::Data(_)) => {}
                 Ok(Recv::WouldBlock) => {
                     progress::update(cx, false)?;
@@ -614,11 +700,29 @@ fn line<H: Host>(
     };
     if first && let Some(code) = t.answer.code() {
         cx.report_mut().set_connect_code(code);
+        let what = method_name(s.machine.dialing().asks_udp());
+        traced(cx, format_args!("{what} HTTP status {code}"));
     }
     match applied {
         Applied::Nothing => {}
         Applied::Note(note) => trace::info(cx, format_args!("{note}")),
+        Applied::Traced(said) => {
+            let what = method_name(s.machine.dialing().asks_udp());
+            traced(cx, format_args!("{}", said.line(what)));
+        }
         Applied::Challenge => {
+            let what = method_name(s.machine.dialing().asks_udp());
+            let t = tunnel(&mut s.handshake);
+            trace::of_with(
+                cx,
+                Component::H1Proxy,
+                &[
+                    what.as_bytes(),
+                    b": fwd auth header '",
+                    t.answer.line(),
+                    b"'",
+                ],
+            );
             let asked = proxy_asked(lent, cx);
             let t = tunnel(&mut s.handshake);
             let value = fields::header_value(t.answer.line()).unwrap_or(&[]);
@@ -635,8 +739,15 @@ fn line<H: Host>(
         }
         Applied::End => {
             let problem = cx.easy().auth.problem() || t.challenges.refused();
-            if let Some(note) = t.answer.end_head(problem) {
+            let end = t.answer.end_head(problem);
+            if let Some(framed) = end.framed {
+                traced(cx, format_args!("{}", framed.line("CONNECT")));
+            }
+            if let Some(note) = end.note {
                 trace::info(cx, format_args!("{note}"));
+            }
+            if end.unframed {
+                traced(cx, format_args!("{}", Traced::Unframed.line("CONNECT")));
             }
         }
     }
@@ -742,11 +853,14 @@ fn finish<H: Host>(
     if t.answer.chunks_read() {
         trace::info(cx, format_args!("chunk reading DONE"));
     }
+    t.go(cx, State::Response);
+    traced(cx, format_args!("CONNECT response"));
     let code = t.answer.code().unwrap_or(0);
     // A CONNECT-UDP is answered by switching protocols (RFC 9298).
     let udp = s.machine.dialing().asks_udp();
     let what = method_name(s.machine.dialing().asks_udp());
     if code / 100 == 2 || (udp && code == 101) {
+        traced(cx, format_args!("new tunnel state 'established'"));
         trace::info(cx, format_args!("{what} phase completed for HTTP proxy"));
         cx.easy_mut().auth.side(Side::Proxy).finish();
         trace::info(
@@ -756,6 +870,9 @@ fn finish<H: Host>(
         // The request follows the `CONNECT`: what reads it starts over
         // (`cf_h1_proxy_connect`'s `Curl_client_reset`).
         crate::upload::trace_reset(cx, false);
+        // Its state let go, the tunnel's filter says it failed
+        // (`cf_tunnel_free`).
+        traced(cx, format_args!("new tunnel state 'failed'"));
         s.machine.proxied(Handshook::Tunnel(Tunneled::H1));
         return Ok(Ran::Through);
     }
@@ -800,6 +917,7 @@ fn finish<H: Host>(
         .apply(&act, offered, &route.origin, proxy, sspi)
         .map_err(oom)?;
     if !act.again() {
+        tunnel(&mut s.handshake).go(cx, State::Failed);
         return Err(trace::fail(
             cx,
             ErrorKind::CouldntConnect,
@@ -807,6 +925,7 @@ fn finish<H: Host>(
         ));
     }
     if closes {
+        traced(cx, format_args!("CONNECT need to close+open"));
         trace::info(cx, format_args!("Connect me again please"));
         s.handshake = None;
         let redialed = s.machine.redial(&mut DriveCx::new(cx, None));
@@ -815,8 +934,10 @@ fn finish<H: Host>(
         }
         return Ok(Ran::Again);
     }
-    // Over the same connection.
-    let tunnel = start(lent, cx, s.machine.dialing().asks_udp())?;
+    // Over the same connection, this one's state let go.
+    traced(cx, format_args!("new tunnel state 'init'"));
+    s.handshake = None;
+    let tunnel = begin(lent, cx, s.machine.dialing().asks_udp())?;
     s.handshake = Some(tunnel);
     Ok(Ran::Again)
 }

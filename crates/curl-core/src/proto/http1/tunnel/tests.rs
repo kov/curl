@@ -19,7 +19,7 @@ fn lines(
                 got.push(answer.line().to_vec());
                 let a = answer.apply().unwrap();
                 if a == Applied::End {
-                    answer.end_head(auth_problem);
+                    let _ended = answer.end_head(auth_problem);
                 }
                 applied.push(a);
             }
@@ -211,7 +211,7 @@ fn decodes_chunks_over_a_length() {
             Ok((used, Read::Line)) => {
                 at += used;
                 if a.apply().unwrap() == Applied::End {
-                    notes.push(a.end_head(false));
+                    notes.push(a.end_head(false).note);
                 }
             }
             Ok((_, read)) => panic!("read {read:?} past bad chunks"),
@@ -235,7 +235,7 @@ fn head(input: &[u8]) -> (Option<Note>, bool) {
         at += used;
         assert!(matches!(read, Read::Line), "{read:?}");
         if a.apply().unwrap() == Applied::End {
-            let note = a.end_head(false);
+            let note = a.end_head(false).note;
             return (note, a.closes());
         }
     }
@@ -301,7 +301,7 @@ fn refuses_what_c_refuses() {
             }
             match a.apply() {
                 Ok(Applied::End) => {
-                    a.end_head(false);
+                    let _ended = a.end_head(false);
                 }
                 Ok(_) => {}
                 Err(e) => return Some(e),
@@ -446,7 +446,7 @@ fn a_3xx_s_length_and_coding_are_read() {
             at += used;
             assert_eq!(read, Read::Line);
             if a.apply().unwrap() == Applied::End {
-                return a.end_head(false);
+                return a.end_head(false).note;
             }
         }
     };
@@ -506,8 +506,8 @@ fn drive(pieces: &[&[u8]], asked: &PeerAsked) -> Answered {
                 let value = fields::header_value(answer.line()).unwrap_or(&[]);
                 challenges.read(value, asked).expect("no allocation fails");
             }
-            Applied::End => got.notes.extend(answer.end_head(challenges.refused())),
-            Applied::Nothing | Applied::Note(_) => {}
+            Applied::End => got.notes.extend(answer.end_head(challenges.refused()).note),
+            Applied::Nothing | Applied::Note(_) | Applied::Traced(_) => {}
         }
         got.lines.push((answer.line().to_vec(), applied));
         Ok(())
@@ -642,4 +642,64 @@ proptest::proptest! {
         let pieces = crate::untrusted::pieces(&answer, &cuts);
         proptest::prop_assert_eq!(drive(&pieces, &asked), whole);
     }
+}
+
+/// What C's filter traces of an answer (`on_resp_header`, `single_header`):
+/// a close said either way, and how a head's body is framed as it ends.
+#[test]
+fn the_filter_s_lines_are_said() {
+    use super::{HeadEnd, Traced};
+    let mut a = Answer::new();
+    let input = b"HTTP/1.1 407 Who\r\nConnection: close\r\nProxy-Connection: close\r\n\r\n";
+    let (_, applied, _) = lines(&mut a, input, false);
+    assert_eq!(
+        applied[1..3],
+        [
+            Applied::Traced(Traced::ConnectionClose),
+            Applied::Traced(Traced::ProxyConnectionClose)
+        ]
+    );
+    let ended = |code: u16, head: &str| {
+        let mut a = Answer::new();
+        let input = format!("HTTP/1.1 {code} X\r\n{head}\r\n");
+        let mut at = 0;
+        loop {
+            let (used, _) = a.read(&input.as_bytes()[at..]).unwrap();
+            at += used;
+            if a.apply().unwrap() == Applied::End {
+                return a.end_head(false);
+            }
+        }
+    };
+    let end = |framed, note, unframed| HeadEnd {
+        framed,
+        note,
+        unframed,
+    };
+    let chunked = "Transfer-Encoding: chunked\r\n";
+    let gzip = "Transfer-Encoding: gzip\r\n";
+    assert_eq!(ended(407, ""), end(None, None, true));
+    assert_eq!(ended(407, "Content-Length: 0\r\n"), end(None, None, true));
+    assert_eq!(
+        ended(407, chunked),
+        end(Some(Traced::Chunked), Some(Note::IgnoreChunked), false)
+    );
+    assert_eq!(
+        ended(407, gzip),
+        end(Some(Traced::CloseDelimited), None, true)
+    );
+    assert_eq!(
+        ended(500, gzip),
+        end(Some(Traced::CloseDelimited), None, false)
+    );
+    assert_eq!(ended(500, ""), end(None, None, false));
+    let said = |t: Traced| t.line("CONNECT-UDP").to_string();
+    assert_eq!(
+        said(Traced::ConnectionClose),
+        "CONNECT-UDP Connection: close"
+    );
+    assert_eq!(
+        said(Traced::Unframed),
+        "CONNECT: no content-length or chunked"
+    );
 }

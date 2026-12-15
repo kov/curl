@@ -149,6 +149,137 @@ fn a_tunnel_s_setup_is_traced_as_c() {
     assert_eq!(setup_lines(&ran), want);
 }
 
+/// The HTTP/1 tunnel's filter's lines, with the request's and the
+/// socket's sends and reads under it and what the tunnel says, up to the
+/// connection reduced to its chain.
+fn h1_proxy_lines(ran: &Ran) -> Vec<String> {
+    ran.seen
+        .text()
+        .into_iter()
+        .map(|l| l.trim_end().to_owned())
+        .take_while(|l| !l.contains("reduced to "))
+        .filter(|l| {
+            l.starts_with("[H1-PROXY] ")
+                || l.starts_with("[TCP] send(")
+                || l.starts_with("[TCP] recv(")
+                || l.starts_with("Establishing HTTP proxy tunnel")
+                || l.starts_with("CONNECT phase")
+                || l.starts_with("CONNECT tunnel")
+                || l.starts_with("Proxy auth using")
+        })
+        .collect()
+}
+
+/// The HTTP/1 tunnel's filter traces each call, each state it moves to,
+/// and what of the proxy's answer it heeds, as C's does
+/// (`cf_h1_proxy_connect`, `h1_tunnel_go_state`, `on_resp_header`): a
+/// 407 answered over the same connection, then the tunnel up, its state
+/// let go as it is (runtests 1060's sequence, its 407's lines).
+#[test]
+fn a_tunnel_s_filter_traces_its_states_as_c() {
+    let talk = Conversation::replies(&[PROXY_CHALLENGE, TUNNEL_UP, OK], false).late_replies();
+    let mut m = serving(Peer::Accepts, &[&talk]);
+    let ran = get_with(&mut m, tracing_setup(), "/", talk, |o| {
+        tunneled(o);
+        let p = o.proxy.make_mut().unwrap();
+        p.user = Some(b"u".to_vec());
+        p.password = Some(b"p".to_vec());
+        p.auth = crate::options::HttpAuth(AuthMethods::ANY);
+    });
+    assert_eq!(ran.result, Ok(()));
+    // C reads the answer a byte at a time; the reads are the build's own.
+    let mut want = expect(
+        "[H1-PROXY] connect
+        [H1-PROXY] CONNECT start
+        Establishing HTTP proxy tunnel to origin.example:80
+        [H1-PROXY] new tunnel state 'connect'
+        [H1-PROXY] CONNECT send
+        [TCP] send(len=116) -> 0, 116
+        [H1-PROXY] new tunnel state 'receive'
+        [H1-PROXY] CONNECT receive
+        [TCP] recv(len=16384) -> 81, 0
+        [H1-PROXY] connect
+        [H1-PROXY] CONNECT receive
+        [TCP] recv(len=16384) -> 0, 76
+        [H1-PROXY] CONNECT HTTP status 407",
+    );
+    // The header is quoted with its line's end, as C's trace has it.
+    want.push(
+        "[H1-PROXY] CONNECT: fwd auth header 'Proxy-Authenticate: Basic realm=\"p\"\r\n'".into(),
+    );
+    want.extend(expect(
+        "[H1-PROXY] CONNECT: no content-length or chunked
+        [H1-PROXY] new tunnel state 'response'
+        [H1-PROXY] CONNECT response
+        [H1-PROXY] new tunnel state 'init'
+        [H1-PROXY] CONNECT start
+        Proxy auth using Basic with user 'u'
+        Establishing HTTP proxy tunnel to origin.example:80
+        [H1-PROXY] new tunnel state 'connect'
+        [H1-PROXY] CONNECT send
+        [TCP] send(len=149) -> 0, 149
+        [H1-PROXY] new tunnel state 'receive'
+        [H1-PROXY] CONNECT receive
+        [TCP] recv(len=16384) -> 81, 0
+        [H1-PROXY] connect
+        [H1-PROXY] CONNECT receive
+        [TCP] recv(len=16384) -> 0, 21
+        [H1-PROXY] CONNECT HTTP status 200
+        [H1-PROXY] new tunnel state 'response'
+        [H1-PROXY] CONNECT response
+        [H1-PROXY] new tunnel state 'established'
+        CONNECT phase completed for HTTP proxy
+        CONNECT tunnel established, response 200
+        [H1-PROXY] new tunnel state 'failed'",
+    ));
+    assert_eq!(h1_proxy_lines(&ran), want);
+}
+
+/// A tunnel the proxy refuses fails after its answer, and one whose proxy
+/// closes mid-answer as the answer is read, each saying so before why
+/// (runtests 1059; `H1_CONNECT`'s `out`).
+#[test]
+fn a_tunnel_s_filter_traces_its_failures_as_c() {
+    let refused: &[u8] = b"HTTP/1.1 501 No\r\nConnection: close\r\nContent-Length: 0\r\n\r\n";
+    let cut: &[u8] = b"HTTP/1.1 200 Fi";
+    for (reply, tail) in [
+        (
+            refused,
+            "[H1-PROXY] CONNECT HTTP status 501
+            [H1-PROXY] CONNECT Connection: close
+            [H1-PROXY] new tunnel state 'response'
+            [H1-PROXY] CONNECT response
+            [H1-PROXY] new tunnel state 'failed'
+            CONNECT tunnel failed, response 501",
+        ),
+        (
+            cut,
+            "Proxy CONNECT aborted
+            [H1-PROXY] error receiving CONNECT response: 56
+            [H1-PROXY] new tunnel state 'failed'",
+        ),
+    ] {
+        let talk = Conversation::replies(&[reply], true);
+        let mut m = serving(Peer::Accepts, &[&talk]);
+        let ran = get_with(&mut m, tracing_setup(), "/", talk, tunneled);
+        assert!(ran.result.is_err());
+        let lines: Vec<String> = ran
+            .seen
+            .text()
+            .into_iter()
+            .map(|l| l.trim_end().to_owned())
+            .filter(|l| {
+                (l.starts_with("[H1-PROXY] ") && !l.ends_with("connect") && !l.ends_with("receive"))
+                    || l.starts_with("CONNECT tunnel")
+                    || l.starts_with("Proxy CONNECT")
+            })
+            .skip_while(|l| !l.starts_with("[H1-PROXY] new tunnel state 'receive'"))
+            .skip(1)
+            .collect();
+        assert_eq!(lines, expect(tail));
+    }
+}
+
 /// The PROXY line after a tunnel: the tunnel's filters connected while the
 /// PROXY protocol's is added (`-p -x … --haproxy-protocol`).
 #[test]

@@ -198,8 +198,61 @@ pub(crate) enum Applied {
     Challenge,
     /// Something to say (`infof`).
     Note(Note),
+    /// Something the tunnel's filter traces (`CURL_TRC_CF`).
+    Traced(Traced),
     /// The head ended: `end_head` decides what of the body is read.
     End,
+}
+
+/// What the tunnel's filter traces of the answer (`CURL_TRC_CF` in
+/// `on_resp_header` and `single_header`), each line after `CONNECT` or
+/// `CONNECT-UDP`, the request's name, where it starts with it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Traced {
+    /// The proxy closes the connection: `Connection: close`.
+    ConnectionClose,
+    /// The same, said by `Proxy-Connection: close`.
+    ProxyConnectionClose,
+    /// The body is chunked.
+    Chunked,
+    /// The body ends as the connection closes, encoded but not chunked.
+    CloseDelimited,
+    /// A 407's body has no length, so it is not read.
+    Unframed,
+}
+
+impl Traced {
+    /// The line, after `what`, the request's name.
+    pub(crate) fn line(self, what: &str) -> TracedLine<'_> {
+        TracedLine(self, what)
+    }
+}
+
+/// A [`Traced`] line, as C writes it.
+pub(crate) struct TracedLine<'a>(Traced, &'a str);
+
+impl fmt::Display for TracedLine<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let what = self.1;
+        match self.0 {
+            Traced::ConnectionClose => write!(f, "{what} Connection: close"),
+            Traced::ProxyConnectionClose => write!(f, "{what} Proxy-Connection: close"),
+            // C names it `CONNECT` whatever was asked.
+            Traced::Chunked => f.write_str("CONNECT response chunked"),
+            Traced::CloseDelimited => f.write_str("CONNECT response close-delimited"),
+            Traced::Unframed => f.write_str("CONNECT: no content-length or chunked"),
+        }
+    }
+}
+
+/// What the end of the head comes to (`single_header`): how its body is
+/// framed, traced first, then what is said of a 407's body, read and
+/// dropped or, with no length, left to the connection's end.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) struct HeadEnd {
+    pub(crate) framed: Option<Traced>,
+    pub(crate) note: Option<Note>,
+    pub(crate) unframed: bool,
 }
 
 /// What reading an answer says.
@@ -497,6 +550,7 @@ impl Answer {
             }
         } else if fields::header_says(line, b"Connection:", b"close") {
             self.close = true;
+            return Ok(Applied::Traced(Traced::ConnectionClose));
         } else if value_of(line, b"Transfer-Encoding:").is_some() {
             if code < 300 {
                 if code < 200 {
@@ -509,6 +563,7 @@ impl Answer {
             };
         } else if fields::header_says(line, b"Proxy-Connection:", b"close") {
             self.close = true;
+            return Ok(Applied::Traced(Traced::ProxyConnectionClose));
         }
         Ok(Applied::Nothing)
     }
@@ -518,26 +573,33 @@ impl Answer {
     /// leaves the connection to end it, and is not read. A body encoded
     /// but not chunked ends as the connection closes, so the connection
     /// is not asked again over, whatever the code (`single_header`).
-    pub(crate) fn end_head(&mut self, auth_problem: bool) -> Option<Note> {
+    pub(crate) fn end_head(&mut self, auth_problem: bool) -> HeadEnd {
         assert!(matches!(self.body, Body::HeadEnded), "the head ended");
         self.body = Body::Done;
-        if self.framing == (Framing::Encoded { chunked: false }) {
-            self.close = true;
+        let mut end = HeadEnd::default();
+        match self.framing {
+            Framing::Encoded { chunked: true } => end.framed = Some(Traced::Chunked),
+            Framing::Encoded { chunked: false } => {
+                end.framed = Some(Traced::CloseDelimited);
+                self.close = true;
+            }
+            Framing::Length(_) => {}
         }
         if self.code != Some(407) || auth_problem {
-            return None;
+            return end;
         }
         match self.framing {
             Framing::Encoded { chunked: true } => {
                 self.body = Body::Chunked(ChunkDecoder::new(true, 0, 0));
-                Some(Note::IgnoreChunked)
+                end.note = Some(Note::IgnoreChunked);
             }
             Framing::Length(length) if length > 0 => {
                 self.body = Body::Ignore(length);
-                Some(Note::IgnoreBytes(length))
+                end.note = Some(Note::IgnoreBytes(length));
             }
-            Framing::Length(_) | Framing::Encoded { chunked: false } => None,
+            Framing::Length(_) | Framing::Encoded { chunked: false } => end.unframed = true,
         }
+        end
     }
 
     /// Whether the head ended and nothing of a body is left to read.

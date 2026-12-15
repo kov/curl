@@ -846,3 +846,58 @@ witness: curl-sys-abi handle_tests::text_reaches_the_debug_function_ended_by_a_z
 --- new
     if true {
         return call(bytes.as_ptr().cast_mut().cast(), bytes.len());
+
+=== a transfer whose connection closed still names it
+file: crates/curl-core/src/multi/state/leg.rs
+witness: curl-core proto::http::tests::a_closed_connection_is_named_no_longer
+--- old
+        PoolNote::LastGone => {
+            cx.easy_mut().last_conn = None;
+            cx.report_mut().set_conn(None);
+--- new
+        PoolNote::LastGone => {
+            cx.easy_mut().last_conn = None;
+
+=== the pool does not say a transfer's last connection is gone
+file: crates/curl-core/src/conn/pool.rs
+witness: curl-core proto::http::tests::a_closed_connection_is_named_no_longer
+--- old
+            notes.try_push(PoolNote::LastGone)?;
+--- new
+
+=== a connection closed is news to the multi only as the next is made
+file: crates/curl-core/src/multi/state/leg.rs
+witness: curl-core proto::http::tests::a_closed_connection_is_named_no_longer
+--- old
+    // request before closed.
+    super::connections_changed(run, cx);
+--- new
+    // request before closed.
+
+=== a handle added again is not traced back to INIT
+file: crates/curl-core/src/multi/mod.rs
+witness: curl-core proto::http::tests::a_handle_added_again_is_traced_back_to_init
+--- old
+            .left_multi = true;
+--- new
+            .left_multi = false;
+
+=== a handle added again keeps naming its last connection
+file: crates/curl-core/src/multi/mod.rs
+witness: curl-core proto::http::tests::a_handle_added_again_is_traced_back_to_init
+--- old
+    easy.last_conn = None;
+    easy.report_mut().set_conn(None);
+}
+--- new
+    easy.last_conn = None;
+}
+
+=== a handle added again is not numbered anew
+file: crates/curl-core/src/multi/mod.rs
+witness: curl-core proto::http::tests::a_handle_added_again_is_traced_back_to_init
+--- old
+        number(&mut self.slots, &mut self.caches.pool, id);
+        self.dirty.insert(id.index());
+--- new
+        self.dirty.insert(id.index());

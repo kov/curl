@@ -9498,6 +9498,88 @@ fn traced_bytes_with_the_ids_keep_a_zero_byte() {
     assert_eq!(ran.seen.of("data").concat(), b"[0-0] ab\0cd");
 }
 
+/// A handle tracing the multi's lines and the ids.
+fn tracing_ids() -> Easy {
+    let mut e = Easy::new();
+    let c = crate::components::Components::new().unwrap();
+    c.configure(b"multi,lib-ids");
+    e.set_components(Some(c));
+    e
+}
+
+/// A transfer's connection closed, its next request names none until it
+/// has another: the pool's search forgets it (`Curl_cpool_find`'s
+/// `last_conn_id = -1`). The close is news to the multi as the request
+/// goes back to SETUP, where C's loop passes again and asks
+/// (`multi_ischanged`), not as the connection is next being made.
+#[test]
+fn a_closed_connection_is_named_no_longer() {
+    let first = Conversation::new(&moved("/b", true), true);
+    let second = Conversation::new(OK, false);
+    let mut m = serving(Peer::Accepts, &[&first, &second]);
+    let ran = get_with(&mut m, tracing_ids(), "/a", first, |o| {
+        o.http.follow = Follow::All;
+    });
+    assert_eq!(ran.result, Ok(()));
+    let text: Vec<String> = ran
+        .seen
+        .text()
+        .into_iter()
+        .map(|l| l.trim_end().to_owned())
+        .collect();
+    let at = |line: &str| {
+        text.iter()
+            .position(|l| l == line)
+            .unwrap_or_else(|| panic!("{line}: {text:#?}"))
+    };
+    let setup = at("[0-0] [MULTI] [PERFORMING] -> [SETUP]");
+    assert_eq!(
+        text[setup + 1],
+        "[0-0] [MULTI] [SETUP] multi changed, check CONNECT_PEND queue"
+    );
+    assert_eq!(
+        text.iter()
+            .filter(|l| l.contains("check CONNECT_PEND"))
+            .count(),
+        1
+    );
+    let added =
+        at("[0-x] [MULTI] [CONNECT] [CPOOL] added connection 1. The cache now contains 1 members");
+    assert!(setup < added);
+    assert!(text[added + 1].starts_with("[0-1] "), "{text:#?}");
+}
+
+/// A handle a multi let go of joins one again from INIT, said under the
+/// numbers it had, then numbered anew with no connection yet
+/// (`curl_multi_add_handle`'s `multistate`, then `Curl_cpool_xfer_init`).
+#[test]
+fn a_handle_added_again_is_traced_back_to_init() {
+    let (mut m, talk, _) = server(&[OK, OK], false);
+    let first = get_with(&mut m, tracing_ids(), "/a", talk.clone(), |_| {});
+    assert_eq!(first.result, Ok(()));
+    let text = first.seen.text();
+    assert!(
+        text[0].starts_with("[0-x] [MULTI] [INIT] added to multi"),
+        "{text:#?}"
+    );
+    assert!(!text.iter().any(|l| l.contains("-> [INIT]")), "{text:#?}");
+    let again = get_with(&mut m, first.easy, "/b", talk, |_| {});
+    assert_eq!(again.result, Ok(()));
+    let text = again.seen.text();
+    assert_eq!(
+        text[0], "[0-0] [MULTI] [COMPLETED] -> [INIT]\n",
+        "{text:#?}"
+    );
+    assert!(
+        text[1].starts_with("[1-x] [MULTI] [INIT] added to multi"),
+        "{text:#?}"
+    );
+    assert!(
+        text.iter().any(|l| l.starts_with("[1-0] ")),
+        "the connection reused"
+    );
+}
+
 /// A clock that moves a millisecond each time it is read.
 struct Ticking(curl_alloc::Lock<crate::time::Instant>);
 

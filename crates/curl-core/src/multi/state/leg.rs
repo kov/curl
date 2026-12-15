@@ -450,6 +450,8 @@ pub(super) fn retry_leg<H: Host>(
     };
     if !proto.follows() {
         mstate::enter(cx, MState::Setup);
+        // C's loop passes again into SETUP.
+        super::connections_changed(run, cx);
         let received = super::Received::of(cx.easy().report());
         return start_leg(run, cx, url, true, received);
     }
@@ -499,6 +501,9 @@ fn next_leg<H: Host>(run: &mut Run, cx: &mut StepCx<'_, H>, url: Url) -> Transfe
     sizes.download_expected = None;
     sizes.upload_expected = None;
     mstate::enter(cx, MState::Setup);
+    // C's loop passes again into SETUP, which sees a connection the
+    // request before closed.
+    super::connections_changed(run, cx);
     start_leg(run, cx, url, false, received)
 }
 
@@ -1681,8 +1686,15 @@ fn acquire<H: Host>(
         pool::Found::Nothing
     };
     // Said as the search passes them over, before a connection is made or
-    // attached, as C's debug build says it in `url_match_http_version`.
+    // attached, as C's debug build says it in `url_match_http_version`;
+    // before them, the last connection gone is forgotten as the search
+    // starts, and the lines after it name none.
     notes.retain(|note| match *note {
+        PoolNote::LastGone => {
+            cx.easy_mut().last_conn = None;
+            cx.report_mut().set_conn(None);
+            false
+        }
         PoolNote::Unwanted { number, version } => {
             unwanted(cx, number, version);
             false
@@ -1711,7 +1723,9 @@ fn acquire<H: Host>(
                 format_args!("connection has no transfer but input, not healthy"),
             ),
             PoolNote::Closed(n) => trace::info(cx, format_args!("shutting down connection {n}")),
-            PoolNote::Unwanted { .. } => unreachable!("said as the search returns"),
+            PoolNote::Unwanted { .. } | PoolNote::LastGone => {
+                unreachable!("taken as the search returns")
+            }
             // The server's limit is said with no space before "reached",
             // as C says it.
             PoolNote::Full {

@@ -1845,6 +1845,17 @@ fn starts<H: Host>(cx: &StepCx<'_, H>) -> Starts {
         .expect("a running transfer has started")
 }
 
+/// A connection of the multi's changed since a pass of the transfer's
+/// last looked: said, and one waiting looks again (`multi_runsingle`'s
+/// `multi_ischanged`, asked as each pass of its loop starts). Asked as a
+/// step starts, and within it where C's loop passes again.
+pub(super) fn connections_changed<H: Host>(run: &mut Run, cx: &mut StepCx<'_, H>) {
+    if cx.rest.shutdowns.take_changed() {
+        mstate::trace(cx, format_args!("multi changed, check CONNECT_PEND queue"));
+        schedule_pending_from(run, cx);
+    }
+}
+
 /// Run one step of `run`, the connection it holds out of its place for
 /// the step if it multiplexes, and its TLS objects lent to its handlers
 /// meanwhile. A connection found to speak HTTP/2 in the step, the
@@ -1856,9 +1867,8 @@ pub(crate) fn step<H: Host>(run: &mut Run, cx: &mut StepCx<'_, H>) -> Wake {
     // A completed transfer's run is over: C's loop has ended
     // (`handle_completed`). A request ending otherwise than whole ends in
     // the step that ended it, as C's does (`is_finished`).
-    if !run.state.is_completed() && !run.state.ends_unshown() && cx.rest.shutdowns.take_changed() {
-        mstate::trace(cx, format_args!("multi changed, check CONNECT_PEND queue"));
-        schedule_pending_from(run, cx);
+    if !run.state.is_completed() && !run.state.ends_unshown() {
+        connections_changed(run, cx);
     }
     if let Some(lease) = run.state.lease_mut() {
         cx.rest.caches.pool.check_out(lease);

@@ -72,6 +72,10 @@ pub struct Easy {
     /// changes to or from a share that keeps connections; a connection
     /// gone since fails its lookup.
     pub(crate) last_conn: Option<LastConn>,
+    /// It was taken out of a multi, which leaves a handle's state completed
+    /// whatever it was (`curl_multi_remove_handle`'s `MSTATE_COMPLETED`):
+    /// joining a multi again, it is traced going back to INIT.
+    pub(crate) left_multi: bool,
     /// The HSTS and alt-svc caches, made the first time the application
     /// turns either on: few handles do.
     caches: Option<Box<HostCaches>>,
@@ -814,6 +818,7 @@ impl Easy {
             set_cookies: 0,
             shown_credentials: None,
             last_conn: None,
+            left_multi: false,
             caches: None,
             hsts: HstsUse::Off,
             share: None,

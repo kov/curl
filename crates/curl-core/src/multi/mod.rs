@@ -896,7 +896,8 @@ impl<H: Host> Multi<H> {
         {
             self.trace_internally(components.clone());
         }
-        let id = insert(
+        // Numbered once its old numbers have traced its return to INIT.
+        let id = seated(
             Rows {
                 slots: &mut self.slots,
                 timers: &mut self.timers,
@@ -905,7 +906,6 @@ impl<H: Host> Multi<H> {
                 notify: &mut self.notify,
             },
             &mut self.counts,
-            &mut self.caches.pool,
             easy,
             Owner::App(owner),
         )
@@ -921,9 +921,16 @@ impl<H: Host> Multi<H> {
         if let Some(last) = easy.last_conn.filter(|l| l.used && reachable) {
             self.close_reserved(id, last.id, ev);
         }
-        // Its last connection is forgotten as it joins (`last_cpid`).
+        // A handle a multi let go of goes back to INIT, traced under the
+        // numbers it had (`multistate`, before `Curl_cpool_xfer_init`).
         let easy = self.slots.easy_mut(id).expect("just added");
-        easy.last_conn = None;
+        if std::mem::take(&mut easy.left_multi) {
+            self.slots.get_mut(id).expect("just added").mstate = mstate::MState::Completed;
+            let now = self.clock.now();
+            let mut cx = StepCx::new(id, self.rest(now, ev));
+            mstate::enter(&mut cx, mstate::MState::Init);
+        }
+        number(&mut self.slots, &mut self.caches.pool, id);
         self.dirty.insert(id.index());
         let owner = &self.slots.get(id).expect("just added").owner;
         ev.added(id, owner.host().expect("the application's own"));
@@ -1046,9 +1053,15 @@ impl<H: Host> Multi<H> {
         {
             self.close_reserved(id, last.id, ev);
         }
-        // Whatever its state, it is traced as completed.
+        // Whatever its state, it is traced as completed, and is so as it
+        // joins a multi again.
         let slot = self.slots.get_mut(id).expect("still in the multi");
         slot.mstate = mstate::MState::Completed;
+        self.slots
+            .easy_mut(id)
+            .expect("still in the multi")
+            .left_multi = true;
+        let slot = self.slots.get_mut(id).expect("still in the multi");
         // Waiting on nothing now, which event handling assesses
         // (`Curl_multi_ev_xfer_done`); C does not mind the callback's
         // answer.
@@ -2117,11 +2130,39 @@ struct Rows<'a, H: Host> {
 
 /// Give `easy` a slot, owned by `owner`, with a run of its own to come,
 /// and number it as its pool does: the part of an add a step can make
-/// too, for a transfer the server pushes. Refused, both come back.
+/// too, for a transfer the server pushes or a lookup over HTTPS. Refused,
+/// both come back.
 fn insert<H: Host>(
     rows: Rows<'_, H>,
     counts: &mut Tally,
     pool: &mut Pool,
+    easy: Box<Easy>,
+    owner: Owner<H>,
+) -> Result<TransferId, (AddError, Owner<H>)> {
+    let Rows {
+        slots,
+        timers,
+        dirty,
+        pending,
+        notify,
+    } = rows;
+    let rows = Rows {
+        slots: &mut *slots,
+        timers,
+        dirty,
+        pending,
+        notify,
+    };
+    let id = seated(rows, counts, easy, owner)?;
+    number(slots, pool, id);
+    Ok(id)
+}
+
+/// Give `easy` a slot, owned by `owner`, with a run of its own to come;
+/// not yet numbered. Refused, both come back.
+fn seated<H: Host>(
+    rows: Rows<'_, H>,
+    counts: &mut Tally,
     easy: Box<Easy>,
     owner: Owner<H>,
 ) -> Result<TransferId, (AddError, Owner<H>)> {
@@ -2161,7 +2202,6 @@ fn insert<H: Host>(
     };
     let id = vacancy.fill(slot);
     counts.added();
-    number(rows.slots, pool, id);
     Ok(id)
 }
 
@@ -2178,8 +2218,12 @@ fn number<H: Host>(slots: &mut Slots<H>, pool: &mut Pool, id: TransferId) {
         }
         None => pool.join(),
     };
-    let easy = &mut slots.get_mut(id).expect("just added").easy;
+    let easy = slots.easy_mut(id).expect("just added");
     easy.report_mut().set_transfer(number);
+    // It has no connection yet, and forgets the one it had: its next
+    // search tries none first (`last_conn_id`, `last_cpid`).
+    easy.last_conn = None;
+    easy.report_mut().set_conn(None);
 }
 
 /// When an unpause replays the output a transfer holds.

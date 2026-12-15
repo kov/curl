@@ -493,8 +493,10 @@ file: crates/curl-core/src/conn/pool.rs
 witness: curl-core conn::pool::tests::a_search_tries_the_transfer_s_last_connection_first
 --- old
         if let Some(last) = wanted.last
+            && let Some(took) =
 --- new
         if let Some(last) = None::<ConnId>
+            && let Some(took) =
 
 === a transfer does not tell the search which connection it had last
 file: crates/curl-core/src/multi/state/leg.rs

@@ -423,8 +423,11 @@ is a share over it (`Share::new`'s is the system's).
 connection" (`ACTIVESOCKET`, `curl_easy_send`/`recv`) is an ordinary lookup that fails on its
 own when the connection is gone. What `CURLINFO_CONN_ID` reports is only the connection's
 number, kept in the transfer's report as it attaches and dropped when the pool closes the
-connection as it comes back; `CURLINFO_XFER_ID` is a number the pool (the share's if it keeps
-connections) hands each transfer that joins it, kept in the report across its restarts.
+connection as it comes back, when the next search finds it gone (`PoolNote::LastGone`), or as
+the handle joins a multi; `CURLINFO_XFER_ID` is a number the pool (the share's if it keeps
+connections) hands each transfer that joins it, kept in the report across its restarts. A
+handle a multi took out keeps C's COMPLETED state (`Easy::left_multi`): joining one again, it
+traces `-> [INIT]` under its old numbers before it is numbered anew.
 
 ### 2.4 Time
 
@@ -1529,6 +1532,8 @@ multi. Each
 step of a transfer that is neither completed nor ending a request that failed (which C ends in
 the call that failed it) first takes the note: it traces "multi changed, check CONNECT_PEND
 queue" in its state and lets one waiting transfer look again, itself if it is the next waiting.
+A request made again or redirected takes it too as it enters SETUP within the step, where C's
+loop passes again (`connections_changed`).
 The end of `perform` and `socket_action` takes it untraced. Apart from the note, a new
 connection that multiplexes lets one waiting look as it is made, before PROTOCONNECT
 (`multi_connecting`), and DID over one lets another (`multistate_did`).

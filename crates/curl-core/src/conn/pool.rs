@@ -595,6 +595,10 @@ pub(crate) enum PoolNote {
     },
     /// A connection closed, gracefully.
     Closed(ConnNumber),
+    /// The transfer's last connection is in the pool no longer: the
+    /// transfer forgets it, its id traced as none (`Curl_cpool_find`'s
+    /// `last_conn_id = -1`).
+    LastGone,
 }
 
 /// What a step of a connection's setup came to.
@@ -1129,6 +1133,11 @@ impl Pool {
         }
         // The transfer's last connection first, then the others in the
         // table's order (`Curl_cpool_find`).
+        if let Some(last) = wanted.last
+            && self.conns.get(last).is_none()
+        {
+            notes.try_push(PoolNote::LastGone)?;
+        }
         let mut seen = Seen::default();
         let found = |took| match took {
             Took::Lease(lease) => Found::Lease(lease),

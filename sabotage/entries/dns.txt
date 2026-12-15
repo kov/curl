@@ -562,20 +562,18 @@ file: crates/curl-core/src/multi/state/names.rs
 witness: curl-core proto::http::tests::h3_trace::an_alternative_elsewhere_in_http3_is_dialed_over_quic
 features: test-util
 --- old
-    } else if wants_quic {
-        5
+        Dial::Quic => 5,
 --- new
-    } else if wants_quic {
-        3
+        Dial::Quic => 3,
 
 === a DNS filter of a connection asked for HTTP/3 says it wants QUIC
 file: crates/curl-core/src/multi/state/leg.rs
 witness: curl-core proto::http::tests::h3_trace::a_quic_attempt_is_won_by_its_handshake
 features: test-util
 --- old
-        let wants_quic = proto.negotiation().is_some_and(|n| n.wants_quic());
+        let dialed = if proto.negotiation().is_some_and(|n| n.wants_quic()) {
 --- new
-        let wants_quic = proto.negotiation().is_some_and(|n| n.wanted.h3);
+        let dialed = if proto.negotiation().is_some_and(|n| n.wanted.h3) {
 
 === the DNS filter of the HTTPS record is not told the chain below connected
 file: crates/curl-core/src/multi/state/connecting.rs

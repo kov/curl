@@ -9557,23 +9557,27 @@ fn a_handle_added_again_is_traced_back_to_init() {
     let (mut m, talk, _) = server(&[OK, OK], false);
     let first = get_with(&mut m, tracing_ids(), "/a", talk.clone(), |_| {});
     assert_eq!(first.result, Ok(()));
+    // The debug build's warning comes first in a multi's first add.
+    let added = |text: &[String]| {
+        let at = text
+            .iter()
+            .position(|l| l.contains("[MULTI] [INIT] added to multi"));
+        at.unwrap_or_else(|| panic!("{text:#?}"))
+    };
     let text = first.seen.text();
-    assert!(
-        text[0].starts_with("[0-x] [MULTI] [INIT] added to multi"),
-        "{text:#?}"
-    );
+    assert!(text[added(&text)].starts_with("[0-x] "), "{text:#?}");
     assert!(!text.iter().any(|l| l.contains("-> [INIT]")), "{text:#?}");
     let again = get_with(&mut m, first.easy, "/b", talk, |_| {});
     assert_eq!(again.result, Ok(()));
     let text = again.seen.text();
+    let at = added(&text);
+    assert!(at > 0, "{text:#?}");
     assert_eq!(
-        text[0], "[0-0] [MULTI] [COMPLETED] -> [INIT]\n",
+        text[at - 1],
+        "[0-0] [MULTI] [COMPLETED] -> [INIT]\n",
         "{text:#?}"
     );
-    assert!(
-        text[1].starts_with("[1-x] [MULTI] [INIT] added to multi"),
-        "{text:#?}"
-    );
+    assert!(text[at].starts_with("[1-x] "), "{text:#?}");
     assert!(
         text.iter().any(|l| l.starts_with("[1-0] ")),
         "the connection reused"

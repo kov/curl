@@ -121,10 +121,10 @@ the middle of a protocol's exchange. A step that finds a value by its place in t
 after a callback ran (the next recipient, the next quote command, the cookie string) reads a
 list the callback may have emptied or replaced: an `expect` that aborts, or a command applied to
 another command's arguments. Take the value where C reads it, shared rather than copied, and
-have every later step read what was taken: SMTP's recipients at DO, FTP's postquote list as
-DONE starts, an SFTP quote run's list as it starts (`QuoteRun`), the cookie string before the jar
-is traced. Where C reads live at each step, read live, and let a missing entry end the list:
-FTP's quote and prequote commands, the place in the list counted from its head at each step as C
+have every later step read what was taken: FTP's postquote list as DONE starts, an SFTP quote
+run's list as it starts (`QuoteRun`), the cookie string before the jar is traced. Where C reads
+live at each step, read live, and let a missing entry end the list: SMTP's recipients and FTP's
+quote and prequote commands, the place in the list counted from its head at each step as C
 counts it; except a setting that shapes a pooled connection, which its route holds (above). A
 list is walked across steps only through a cursor, `TakenCursor` for the first kind and
 `LiveCursor` for the second (`options/mod.rs`): `Lines` gives no line by its place to anyone

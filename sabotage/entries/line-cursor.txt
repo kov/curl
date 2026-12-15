@@ -24,6 +24,19 @@ features: test-util
         self.at += 2;
     }
 
+=== a live walk of recipients past the end of a list a callback shortened reads its first again
+file: crates/curl-core/src/options/mod.rs
+witness: curl-core proto::smtp::tests::over_the_wire::recipients_set_by_a_callback_mid_command_are_read_from_the_walk_s_place
+features: test-util
+--- old
+    pub(crate) fn current<'a>(&self, list: &'a Lines) -> Option<&'a [u8]> {
+        list.at(self.at)
+    }
+--- new
+    pub(crate) fn current<'a>(&self, list: &'a Lines) -> Option<&'a [u8]> {
+        list.at(self.at).or_else(|| list.at(0))
+    }
+
 === the cookie files are walked as the walk started, missing one named mid-walk
 file: crates/curl-core/src/proto/http/cookies.rs
 witness: curl-core proto::http::tests::a_cookie_file_named_while_one_is_warned_of_is_read

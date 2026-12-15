@@ -4617,7 +4617,9 @@ protocol's phases (the drive, below).
   again where TLS is asked for, then SASL where the server offers AUTH. An upload or a MIME
   post with recipients is a mail: `MAIL FROM` (the submitter's `AUTH=` once SASL logged in,
   `SIZE=` where offered and known, `SMTPUTF8` where offered and a mailbox needs it), a `RCPT
-  TO` for each recipient, `DATA`, then the body through the `MailEnd` stage, sent as IMAP's
+  TO` for each recipient, read from the live option at the walk's place as C reads it, so
+  a list a callback emptied before the first fails the transfer (`FailedInit`), `DATA`, then
+  the body through the `MailEnd` stage, sent as IMAP's
   APPEND is; the answer to it is read in DONE as IMAP's is, anything but 250 failing the
   transfer with the connection kept. Anything else is a command: `VRFY` of each recipient,
   the application's command of each, or it or `HELP` alone, each line of its answer the body.

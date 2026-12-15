@@ -28,7 +28,7 @@ use crate::error::{ErrorKind, url_error};
 use crate::idn::Idn;
 use crate::multi::Host;
 use crate::multi::state::StepCx;
-use crate::options::{ConnectOnly, Lines, Method, TakenCursor, UploadSource};
+use crate::options::{ConnectOnly, Lines, LiveCursor, Method, UploadSource};
 use crate::time::Instant;
 use crate::trace;
 use crate::upload::chain::Body;
@@ -289,10 +289,11 @@ pub(crate) struct Request {
     url_options: Option<Vec<u8>>,
     /// The application's command, decoded in DO (`custom`).
     custom: Option<Vec<u8>>,
-    /// The application's recipients as the request started (`smtp->rcpt`
-    /// at DO), and the one the command or `RCPT TO` is for: what a
-    /// callback sets later reaches no request under way.
-    rcpts: TakenCursor,
+    /// Where the walk of the application's recipients is: the recipient
+    /// the command or `RCPT TO` is for, read from the list the options
+    /// hold at each step (`rcpt_idx`), so a list a callback changes is
+    /// read on from there, as C reads it.
+    rcpts: LiveCursor,
     /// The last code a `RCPT TO` was refused with (`rcpt_last_error`).
     rcpt_last_error: u32,
     /// A `RCPT TO` was taken (`rcpt_had_ok`).
@@ -371,7 +372,7 @@ impl Request {
             path,
             url_options,
             custom: None,
-            rcpts: TakenCursor::start(&Lines::NONE),
+            rcpts: LiveCursor::start(),
             rcpt_last_error: 0,
             rcpt_had_ok: false,
             upload_size: None,
@@ -961,11 +962,11 @@ impl Request {
     /// `MAIL FROM`, or a command.
     fn perform<H: Host>(&mut self, cx: &mut StepCx<'_, H>, lease: &mut ConnLease) -> Step {
         trace::of(cx, Component::Smtp, format_args!("smtp_perform(), start"));
-        self.rcpts = TakenCursor::start(&cx.easy().options().line.mail_rcpt);
+        self.rcpts = LiveCursor::start();
         self.rcpt_had_ok = false;
         self.rcpt_last_error = 0;
         let (pc, mut carrier) = smtp_of(lease);
-        if mails(cx, self.rcpts.list()) {
+        if mails(cx, &cx.easy().options().line.mail_rcpt) {
             self.mail(cx, pc, &mut carrier)
         } else {
             self.command(cx, pc, &mut carrier)
@@ -973,8 +974,8 @@ impl Request {
     }
 
     /// The recipient the request is at, copied; none past the last.
-    fn recipient(&self) -> Result<Option<Vec<u8>>, ErrorKind> {
-        let Some(rcpt) = self.rcpts.current() else {
+    fn recipient<H: Host>(&self, cx: &StepCx<'_, H>) -> Result<Option<Vec<u8>>, ErrorKind> {
+        let Some(rcpt) = self.rcpts.current(&cx.easy().options().line.mail_rcpt) else {
             return Ok(None);
         };
         let mut copy = Vec::new();
@@ -993,7 +994,7 @@ impl Request {
         carrier: &mut Carrier<'_>,
     ) -> Step {
         let custom = self.custom.as_deref().filter(|c| !c.is_empty());
-        match (self.recipient()?, custom) {
+        match (self.recipient(cx)?, custom) {
             (Some(rcpt), None) => {
                 let idn = cx.easy().libraries().idn;
                 let mailbox = parse_address(cx, &rcpt, idn)?;
@@ -1035,7 +1036,10 @@ impl Request {
         carrier: &mut Carrier<'_>,
         code: u32,
     ) -> Step {
-        let has_rcpt = self.rcpts.current().is_some();
+        let has_rcpt = self
+            .rcpts
+            .current(&cx.easy().options().line.mail_rcpt)
+            .is_some();
         let refused = code / 100 != 2 && code != 1 && !(has_rcpt && code == 553);
         if refused {
             return Err(trace::fail(
@@ -1053,7 +1057,7 @@ impl Request {
         }
         if has_rcpt {
             self.rcpts.advance();
-            if self.recipient()?.is_some() {
+            if self.recipient(cx)?.is_some() {
                 return self.command(cx, pc, carrier);
             }
         }
@@ -1131,7 +1135,12 @@ impl Request {
             None => None,
         };
         if pc.utf8_offered && !utf8 {
-            utf8 = self.rcpts.list().any(|rcpt| !rcpt.is_ascii());
+            utf8 = cx
+                .easy()
+                .options()
+                .line
+                .mail_rcpt
+                .any(|rcpt| !rcpt.is_ascii());
         }
         body.end_as_mail(size).map_err(|_| ErrorKind::OutOfMemory)?;
         *cx.readers_mut() = body.upload().pausing().map(|client| Readers {
@@ -1171,7 +1180,10 @@ impl Request {
         pc: &mut SmtpConn,
         carrier: &mut Carrier<'_>,
     ) -> Step {
-        let rcpt = self.recipient()?.expect("a mail has a recipient at hand");
+        // A list a callback emptied since leaves none (`CURLE_FAILED_INIT`).
+        let Some(rcpt) = self.recipient(cx)? else {
+            return Err(ErrorKind::FailedInit);
+        };
         let idn = cx.easy().libraries().idn;
         let mailbox = parse_address(cx, &rcpt, idn)?.bracketed()?;
         drive::send(cx, &mut pc.pp, carrier, None, &[b"RCPT TO:", &mailbox])?;
@@ -1203,7 +1215,7 @@ impl Request {
             self.rcpt_had_ok = true;
         }
         self.rcpts.advance();
-        if self.recipient()?.is_some() {
+        if self.recipient(cx)?.is_some() {
             return self.rcpt_to(cx, pc, carrier);
         }
         if !self.rcpt_had_ok {

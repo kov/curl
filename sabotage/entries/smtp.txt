@@ -102,9 +102,9 @@ file: crates/curl-core/src/proto/smtp.rs
 witness: curl-core proto::smtp::tests::over_the_wire::smtputf8_is_said_for_a_mailbox_in_utf8
 features: test-util
 --- old
-            utf8 = self.rcpts.list().any(|rcpt| !rcpt.is_ascii());
+                .any(|rcpt| !rcpt.is_ascii());
 --- new
-            utf8 = self.rcpts.list().any(|rcpt| rcpt.is_empty());
+                .any(|rcpt| rcpt.is_empty());
 
 === the submitter goes with MAIL FROM though nobody logged in
 file: crates/curl-core/src/proto/smtp.rs
@@ -431,12 +431,15 @@ features: test-util
 --- new
         body.end_as_mail(None).map_err(|_| ErrorKind::OutOfMemory)?;
 
-=== a recipient is looked up in the live options as the previous one's answer comes
+=== a mail whose recipients a callback emptied before its RCPT TO goes on
 file: crates/curl-core/src/proto/smtp.rs
-witness: curl-core proto::smtp::tests::over_the_wire::recipients_cleared_by_a_callback_mid_mail_are_still_mailed
+witness: curl-core proto::smtp::tests::over_the_wire::recipients_set_by_a_callback_mid_mail_are_read_from_the_walk_s_place
 features: test-util
 --- old
-        let rcpt = self.recipient()?.expect("a mail has a recipient at hand");
+        let Some(rcpt) = self.recipient(cx)? else {
+            return Err(ErrorKind::FailedInit);
+        };
 --- new
-        self.rcpts = TakenCursor::start(&cx.easy().options().line.mail_rcpt);
-        let rcpt = self.recipient()?.expect("a mail has a recipient at hand");
+        let Some(rcpt) = self.recipient(cx)? else {
+            return Ok(());
+        };

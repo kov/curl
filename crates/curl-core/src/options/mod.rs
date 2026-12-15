@@ -2023,11 +2023,6 @@ impl TakenCursor {
         self.at += 1;
     }
 
-    /// The list taken, whole.
-    pub(crate) fn list(&self) -> &Lines {
-        &self.list
-    }
-
     /// The same walk at the same line, its list shared: what a step holds
     /// while it changes what holds the walk.
     pub(crate) fn shared(&self) -> TakenCursor {

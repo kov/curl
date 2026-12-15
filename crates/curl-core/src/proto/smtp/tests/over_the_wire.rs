@@ -276,50 +276,123 @@ fn each_recipient_has_its_rcpt_to() {
     );
 }
 
-/// Clears the transfer's recipients as the answer to `MAIL FROM` comes,
-/// as an application's header callback setting `CURLOPT_MAIL_RCPT` may.
-struct ClearsRecipients;
+/// Sets the transfer's recipients to `to` as the `nth` answer `250 ok`
+/// comes, as an application's header callback setting `CURLOPT_MAIL_RCPT`
+/// may.
+struct SetsRecipients {
+    nth: usize,
+    to: &'static [&'static [u8]],
+    seen: std::sync::atomic::AtomicUsize,
+}
 
-impl crate::handler::HeaderHandler for ClearsRecipients {
+impl SetsRecipients {
+    fn on(
+        nth: usize,
+        to: &'static [&'static [u8]],
+    ) -> Option<Handler<dyn crate::handler::HeaderHandler>> {
+        let seen = std::sync::atomic::AtomicUsize::new(0);
+        Some(Handler::header(SetsRecipients { nth, to, seen }).unwrap())
+    }
+}
+
+impl crate::handler::HeaderHandler for SetsRecipients {
     fn header(
         &self,
         cx: &mut crate::handler::WriteCx<'_>,
         line: &[u8],
         _: crate::handler::HeaderOrigin,
     ) -> Write {
-        if line == OK {
+        let ordinal = std::sync::atomic::Ordering::SeqCst;
+        if line == OK && self.seen.fetch_add(1, ordinal) + 1 == self.nth {
             let me = cx.me();
             let o = cx.options_mut(me).unwrap();
-            o.line.make_mut().unwrap().mail_rcpt.set([]).unwrap();
+            let rcpt = &mut o.line.make_mut().unwrap().mail_rcpt;
+            rcpt.set(self.to.iter().copied()).unwrap();
         }
         Write::Took(line.len())
     }
 }
 
-/// The recipients are the application's as the request started: a
-/// callback changing them mid-mail reaches the next request, not this
-/// one, which still mails each it began with (`smtp->rcpt`).
-#[test]
-fn recipients_cleared_by_a_callback_mid_mail_are_still_mailed() {
-    let replies = [GREETING, EHLO, OK, OK, OK, GO, OK];
-    let talk = Conversation::replies(&replies, false).greeting();
+/// A mail to `r@b`, `s@c` and `t@d` whose recipients the header callback
+/// sets to `to` on the `nth` `250 ok`, against a server answering
+/// `replies` after the greeting and EHLO: the result and what was sent.
+fn recipients_set_mid_mail(
+    nth: usize,
+    to: &'static [&'static [u8]],
+    replies: &[&[u8]],
+) -> (Result<(), ErrorKind>, String) {
+    let mut all = vec![GREETING, EHLO];
+    all.extend_from_slice(replies);
+    let talk = Conversation::replies(&all, false).greeting();
     let mut m = serving(&[&talk]);
     let ran = transfer(&mut m, URL, |o| {
         mail(b"x")(o);
-        o.line
-            .make_mut()
-            .unwrap()
-            .mail_rcpt
-            .set([&b"r@b"[..], b"s@c"])
-            .unwrap();
-        o.callbacks.header = Some(Handler::header(ClearsRecipients).unwrap());
+        let rcpt = &mut o.line.make_mut().unwrap().mail_rcpt;
+        rcpt.set([&b"r@b"[..], b"s@c", b"t@d"]).unwrap();
+        o.callbacks.header = SetsRecipients::on(nth, to);
     });
-    assert_eq!(ran.result, Ok(()), "{}", ran.text);
+    (ran.result, received(&talk))
+}
+
+/// The recipients are read from the list the options hold at each
+/// `RCPT TO`, by the walk's place in it, as C reads them (`rcpt_idx`
+/// over `data->set.a.mail_rcpt`, measured on the C build): a list a
+/// callback replaced mid-mail is read on from that place, one it
+/// shortened ends the walk, and one it emptied before the first
+/// `RCPT TO` fails the transfer (`CURLE_FAILED_INIT`), sending nothing
+/// more.
+#[test]
+fn recipients_set_by_a_callback_mid_mail_are_read_from_the_walk_s_place() {
+    const NEW: &[&[u8]] = &[b"n@b", b"o@c", b"p@d"];
+    let replies = [OK, OK, OK, OK, GO, OK];
+    let (result, sent) = recipients_set_mid_mail(2, NEW, &replies);
+    assert_eq!(result, Ok(()));
     assert_eq!(
-        received(&talk),
+        sent,
         "EHLO 900\r\nMAIL FROM:<f@a> SIZE=1\r\nRCPT TO:<r@b>\r\n\
-         RCPT TO:<s@c>\r\nDATA\r\nx\r\n.\r\n"
+         RCPT TO:<o@c>\r\nRCPT TO:<p@d>\r\nDATA\r\nx\r\n.\r\n"
     );
+    let (result, sent) = recipients_set_mid_mail(2, &[b"n@b"], &[OK, OK, GO, OK]);
+    assert_eq!(result, Ok(()));
+    assert_eq!(
+        sent,
+        "EHLO 900\r\nMAIL FROM:<f@a> SIZE=1\r\nRCPT TO:<r@b>\r\nDATA\r\nx\r\n.\r\n"
+    );
+    // Before any `RCPT TO`, a new list is walked from its first.
+    let (result, sent) = recipients_set_mid_mail(1, NEW, &replies);
+    assert_eq!(result, Ok(()));
+    assert_eq!(
+        sent,
+        "EHLO 900\r\nMAIL FROM:<f@a> SIZE=1\r\nRCPT TO:<n@b>\r\n\
+         RCPT TO:<o@c>\r\nRCPT TO:<p@d>\r\nDATA\r\nx\r\n.\r\n"
+    );
+    let (result, sent) = recipients_set_mid_mail(1, &[], &[OK]);
+    assert_eq!(result, Err(ErrorKind::FailedInit));
+    assert_eq!(sent, "EHLO 900\r\nMAIL FROM:<f@a> SIZE=1\r\n");
+}
+
+/// Without an upload, each `VRFY` is of the recipient at the walk's place
+/// in the list the options hold, as C's command walk reads it: a list a
+/// callback replaced is read on from there, a shorter or empty one ends
+/// the commands.
+#[test]
+fn recipients_set_by_a_callback_mid_command_are_read_from_the_walk_s_place() {
+    let vrfy = |to: &'static [&'static [u8]]| {
+        let talk = Conversation::replies(&[GREETING, EHLO, OK, OK, OK], false).greeting();
+        let ran = transfer(&mut serving(&[&talk]), URL, |o| {
+            let rcpt = &mut o.line.make_mut().unwrap().mail_rcpt;
+            rcpt.set([&b"r@b"[..], b"s@c", b"t@d"]).unwrap();
+            o.callbacks.header = SetsRecipients::on(1, to);
+        });
+        assert_eq!(ran.result, Ok(()), "{}", ran.text);
+        received(&talk)
+    };
+    assert_eq!(
+        vrfy(&[b"n@b", b"o@c", b"p@d"]),
+        "EHLO 900\r\nVRFY r@b\r\nVRFY o@c\r\nVRFY p@d\r\n"
+    );
+    assert_eq!(vrfy(&[b"n@b"]), "EHLO 900\r\nVRFY r@b\r\n");
+    assert_eq!(vrfy(&[]), "EHLO 900\r\nVRFY r@b\r\n");
 }
 
 /// A recipient refused fails the mail, unless refused ones are let pass,

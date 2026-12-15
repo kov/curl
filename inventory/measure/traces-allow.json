@@ -1,9 +1,9 @@
 {
- "about": "Differences traces.py lets pass. Each entry drops the lines matching any of its `match` patterns (after masking), and removes what its `strip` patterns match from the lines it keeps (or replaces it, `replace` giving pattern and replacement), on the side it names, for the cases it names (globs; all if none), and rests on a DIVERGENCE.md section (`divergence`, its heading) or is `owner-pending` with the reason. An entry of a category whose `allowed` is false is not applied.",
+ "about": "Differences traces.py lets pass. Each entry drops the lines matching any of its `match` patterns (after masking), and removes what its `strip` patterns match from the lines it keeps (or replaces it, `replace` giving pattern and replacement), on the side it names, for the cases it names (globs; all if none), and rests on a DIVERGENCE.md section (`divergence`, its heading), on its category's `why`, or is `owner-pending` with the reason. An entry of a category whose `allowed` is false is not applied.",
  "categories": {
   "debug-build": {
-   "allowed": false,
-   "why": "lines only a debug build traces; whether they are contract is the owner's to rule, and until then they are compared"
+   "allowed": true,
+   "why": "lines only a debug build traces, which are not contract (owner's ruling)"
   }
  },
  "entries": [
@@ -15,7 +15,7 @@
     "!!! WARNING !!!$",
     "This is a debug build of libcurl, do not use in production\\.$"
    ],
-   "owner-pending": "whether debug-build lines are contract"
+   "about": "the warning a debug build traces on its first transfer"
   },
   {
    "id": "state-change-line",
@@ -24,14 +24,14 @@
    "strip": [
     "(?<=\\]) \\(line \\d+\\)$"
    ],
-   "owner-pending": "whether debug-build lines are contract: the C source line a debug build adds to each change of a transfer's state (lib/multi.c, mstate)"
+   "about": "the C source line a debug build adds to each change of a transfer's state (lib/multi.c, mstate)"
   },
   {
    "id": "debugf",
    "category": "debug-build",
    "side": "both",
    "generate": "c-debugf",
-   "owner-pending": "whether debug-build lines are contract: each line a DEBUGF(infof(...)) in lib/ traces, its pattern made from the format string"
+   "about": "each line a DEBUGF(infof(...)) in lib/ traces, its pattern made from the format string"
   },
   {
    "id": "no-transfer-id",
@@ -40,7 +40,7 @@
    "match": [
     "^(\\* )?\\[x-[\\dx]+\\] "
    ],
-   "owner-pending": "whether debug-build lines are contract: the lines of a handle with no transfer id, which under CURL_DEBUG are the multi's internal handle's"
+   "about": "the lines of a handle with no transfer id, which under CURL_DEBUG are the multi's internal handle's"
   },
   {
    "id": "https-record-through-proxy",

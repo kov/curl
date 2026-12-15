@@ -62,9 +62,9 @@ descriptors, and the lines the Rust trace tests leave out) and compares the rest
 lines that follow when a transfer's bytes arrive (reads, writes, ingress and egress) are
 compared as a set of shapes, the data a trace dumps as one stream per direction, and a file
 the two C runs disagree on by shape only. A difference fails unless
-`inventory/measure/traces-allow.json` names it, resting on a `DIVERGENCE.md` section or marked
-owner-pending; its `debug-build` category, the lines only a debug build traces, is compared
-until the owner rules them out of contract (`--allow debug-build` shows a run without them).
+`inventory/measure/traces-allow.json` names it, resting on a `DIVERGENCE.md` section, on a
+category's ruling, or marked owner-pending; its `debug-build` category lets pass the lines only
+a debug build traces, which are not contract.
 Each run plants a changed line as a positive control. `--compare` compares the stored runs
 again, `--cases` takes a few; a fourth leg, `--legs c rust c-again c-third` then
 `--against c-third`, measures what the method reports between C runs alone. On banana a run

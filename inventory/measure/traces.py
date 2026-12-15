@@ -27,12 +27,11 @@ filtered by the allowlist, and compared:
 
 A difference fails unless an entry of the tracked allowlist,
 traces-allow.json beside this script, names it. Each entry names the
-DIVERGENCE.md section it rests on, or is `owner-pending` with its reason;
-an entry whose section is gone, or which matched nothing in a full run,
-fails too. An entry of a category the allowlist switches off is not
-applied: `debug-build`, the lines only a debug build traces, is off until
-the owner rules that those lines are not contract, and its lines are
-compared meanwhile.
+DIVERGENCE.md section it rests on, the category whose ruling it applies,
+or is `owner-pending` with its reason; an entry whose section is gone, or
+which matched nothing in a full run, fails too. An entry of a category the
+allowlist switches off is not applied. The `debug-build` category, the
+lines only a debug build traces, is on: they are not contract.
 
 As a positive control every comparison is run again with one line of a
 Rust trace changed before masking, once through each of the two paths
@@ -277,13 +276,14 @@ def load_allowlist(path=ALLOW, allow=()):
         check(e["side"] in ("c", "rust", "both"),
               f"allowlist entry {e['id']}: side {e['side']}")
         div, pending = e.get("divergence"), e.get("owner-pending")
-        check((div is None) != (pending is None),
-              f"allowlist entry {e['id']} names neither a DIVERGENCE.md "
-              "section nor owner-pending, or both")
+        cat = e.get("category")
+        check((div is not None) + (pending is not None) + (cat is not None)
+              == 1,
+              f"allowlist entry {e['id']} names not exactly one of a "
+              "DIVERGENCE.md section, owner-pending and a category")
         check(div is None or div in sections,
               f"allowlist entry {e['id']}: DIVERGENCE.md has no section "
               f"'{div}'")
-        cat = e.get("category")
         check(cat is None or cat in categories,
               f"allowlist entry {e['id']}: no category {cat}")
         pats = [re.compile(p) for p in e.get("match", [])]
@@ -296,7 +296,8 @@ def load_allowlist(path=ALLOW, allow=()):
         check(pats or strips, f"allowlist entry {e['id']} matches nothing")
         entries.append(Entry(e["id"], e["side"], pats, strips,
                              e.get("cases", []),
-                             div or f"owner-pending: {pending}", cat))
+                             div or (pending and f"owner-pending: {pending}")
+                             or categories[cat]["why"], cat))
     return entries, categories
 
 

@@ -348,6 +348,9 @@ pub(crate) struct Meta {
     length_void: bool,
     /// The connection closes after the response.
     close: bool,
+    /// The response came on a stream of a connection that multiplexes,
+    /// HTTP/2's or HTTP/3's, which no stream's end closes.
+    multiplexed: bool,
     /// Where the response points (`req.location`).
     location: Option<Vec<u8>>,
     /// The location came with a redirect and is to be followed
@@ -428,6 +431,14 @@ pub(crate) struct ConnNegotiate {
 }
 
 impl Meta {
+    /// The stream is not to be trusted again (`streamclose`): the
+    /// connection closes after the response, unless it multiplexes.
+    fn stream_close(&mut self) {
+        if !self.multiplexed {
+            self.close = true;
+        }
+    }
+
     /// The response asks for another request (`http_perhapsrewind`), by
     /// a location to follow or at its end for credentials: a body the
     /// application gives is to be read again, and the connection closes
@@ -461,7 +472,7 @@ impl Meta {
                 Ongoing::None
             };
             note.push(Note::CloseInstead(sending.left, ongoing));
-            self.close = true;
+            self.stream_close();
         }
     }
 
@@ -479,6 +490,7 @@ impl Meta {
 
     /// A status line was read.
     pub(crate) fn on_status(&mut self, status: Status) -> Option<Note> {
+        self.multiplexed = status.version.major() > 1;
         self.bodyless = (100..200).contains(&status.code);
         if matches!(status.code, 204 | 304) {
             self.size = Some(0);
@@ -685,7 +697,7 @@ impl Meta {
                 if asked.max_filesize.is_some() {
                     return Err(FramingError::FileTooLarge);
                 }
-                self.close = true;
+                self.stream_close();
                 return Ok(Some(Note::LengthOverflow));
             };
             let n = n as u64;

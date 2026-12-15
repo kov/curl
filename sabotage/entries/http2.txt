@@ -220,6 +220,49 @@ witness: curl-core proto::http::tests::h2::a_connection_shutting_down_says_goawa
 --- new
         let session = Ok::<_, crate::error::ErrorKind>(Handshake::Done);
 
+=== a stream that is not to be trusted closes its multiplexed connection
+file: crates/curl-core/src/conn/mod.rs
+witness: curl-core proto::http::tests::h2::a_transfer_s_failure_keeps_the_multiplexed_connection
+--- old
+        if !matches!(self.session, mux::Speaks::Made(_)) {
+            self.close = true;
+        }
+--- new
+        self.close = true;
+
+=== a failed HTTP/2 transfer closes its connection
+file: crates/curl-core/src/multi/state.rs
+witness: curl-core proto::http::tests::h2::a_transfer_s_failure_keeps_the_multiplexed_connection
+--- old
+        Ending::Ahead => {
+            mstate::trace(
+--- new
+        Ending::Ahead => {
+            if d.result.is_err_and(|e| e != ErrorKind::Http2Stream) && d.lease.multiplexes() {
+                d.lease.get().mark_close();
+            }
+            mstate::trace(
+
+=== an upload cut short by a redirect closes its multiplexed connection
+file: crates/curl-core/src/proto/http1/framing.rs
+witness: curl-core proto::http::tests::h2::a_transfer_s_failure_keeps_the_multiplexed_connection
+--- old
+            note.push(Note::CloseInstead(sending.left, ongoing));
+            self.stream_close();
+--- new
+            note.push(Note::CloseInstead(sending.left, ongoing));
+            self.close = true;
+
+=== an upload stopped by an error closes its multiplexed connection
+file: crates/curl-core/src/proto/http.rs
+witness: curl-core proto::http::tests::h2::a_transfer_s_failure_keeps_the_multiplexed_connection
+--- old
+        if self.closes() || !self.framed_whole() {
+            lease.get().stream_close();
+--- new
+        if self.closes() || !self.framed_whole() {
+            lease.get().mark_close();
+
 === a request told HTTP/1.1 is required asks for HTTP/2 again
 file: crates/curl-core/src/multi/state.rs
 witness: curl-core proto::http::tests::h2::http_1_1_required_downgrades_the_request

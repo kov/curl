@@ -203,6 +203,14 @@ witness: curl-core conn::quic::tests::idle_past_the_peer_s_timeout_or_shut_down_
 --- new
                 true
 
+=== an HTTP/3 connection a failed read ended is kept for the next transfer
+file: crates/curl-core/src/conn/quic.rs
+witness: curl-core proto::http::tests::h3_trace::a_connection_closed_mid_body_fails_the_transfer
+--- old
+        if self.state.shutdown_started || self.conn.ended() {
+--- new
+        if self.state.shutdown_started {
+
 === a QUIC connection shutting down is used
 file: crates/curl-core/src/conn/quic.rs
 witness: curl-core conn::quic::tests::idle_past_the_peer_s_timeout_or_shut_down_is_unusable

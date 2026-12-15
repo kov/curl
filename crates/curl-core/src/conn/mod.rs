@@ -2625,6 +2625,16 @@ impl Conn {
         self.close = true;
     }
 
+    /// The request's stream is not to be trusted again: the connection
+    /// is kept for no other request unless it multiplexes, its other
+    /// streams untouched by this one's end (`streamclose`). A session
+    /// lent out for a step still multiplexes.
+    pub(crate) fn stream_close(&mut self) {
+        if !matches!(self.session, mux::Speaks::Made(_)) {
+            self.close = true;
+        }
+    }
+
     /// Received bytes no request has used yet.
     pub(crate) fn rx_mut(&mut self) -> &mut RecvBuf {
         self.stream().rx_mut()

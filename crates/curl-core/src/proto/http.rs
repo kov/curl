@@ -3341,8 +3341,13 @@ impl Request {
         if let Some(seen) = head.last_version() {
             lease.get().saw_version(seen);
         }
-        if self.closes() || !self.framed_whole() {
+        // Asked by the response, the connection closes, whatever it
+        // multiplexes; any other reason is the stream's (`streamclose`).
+        if self.head().meta().close() {
             lease.get().mark_close();
+        }
+        if self.closes() || !self.framed_whole() {
+            lease.get().stream_close();
         }
         result?;
         if !premature
@@ -3350,7 +3355,7 @@ impl Request {
             && !cx.easy().options().connect_only.reserves()
             && head.got_nothing(self.base.pipeline.bytecount())
         {
-            lease.get().mark_close();
+            lease.get().stream_close();
             return Err(trace::fail(
                 cx,
                 ErrorKind::GotNothing,

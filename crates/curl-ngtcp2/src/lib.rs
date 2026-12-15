@@ -1361,6 +1361,12 @@ impl curl_core::http3::Connection for Connection {
             .is_ok_and(|conn| unsafe { sys::ngtcp2_conn_in_draining_period(conn) } != 0)
     }
 
+    fn ended(&self) -> bool {
+        // SAFETY: the state, between calls.
+        let contract = unsafe { (*self.inner.ptr()).contract };
+        matches!(contract, Contract::Ending(_))
+    }
+
     fn peer_idle_timeout(&self) -> Option<Duration> {
         let conn = self.asked(Ask::Sound).ok()?;
         // SAFETY: the connection; its peer's parameters, or none yet.

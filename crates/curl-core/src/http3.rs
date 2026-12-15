@@ -586,6 +586,11 @@ pub trait Connection: fmt::Debug + Send {
     /// It is draining: the peer closed it (`ngtcp2_conn_in_draining_period`).
     fn draining(&self) -> bool;
 
+    /// Only why it ended may be asked of it: a call failed it, or its
+    /// closing packet was written (`!Curl_ngtcp2_valid`). It takes no
+    /// stream again.
+    fn ended(&self) -> bool;
+
     /// The peer's idle timeout, if it set one.
     fn peer_idle_timeout(&self) -> Option<Duration>;
 

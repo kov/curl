@@ -650,11 +650,11 @@ impl Quic {
     /// (`cf_ngtcp2_query`'s `CF_QUERY_MAX_CONCURRENT`): QUIC counts the
     /// streams opened over the connection's life, so those open and the
     /// streams the peer still allows; before its limit arrives, the
-    /// multi's own, `default`; none once it is shutting down. At most
-    /// C's `INT_MAX`.
+    /// multi's own, `default`; none once it is shutting down or ended.
+    /// At most C's `INT_MAX`.
     pub(crate) fn max_concurrent(&self, attached: u32, default: u32) -> u32 {
         const MOST: u64 = i32::MAX as u64;
-        if self.state.shutdown_started {
+        if self.state.shutdown_started || self.conn.ended() {
             return 0;
         }
         let max = match self.state.max_bidi {

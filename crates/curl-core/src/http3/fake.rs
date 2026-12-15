@@ -111,6 +111,9 @@ pub struct Script {
     pub expiry_fails: Option<i32>,
     pub handshake_done: bool,
     pub draining: bool,
+    /// A read or its timer failed, which ends the connection as ngtcp2's
+    /// contract does (`ntp2_check_terminal_int`).
+    pub ended: bool,
     pub max_payload: usize,
     pub path_max_payload: usize,
     pub send_quantum: usize,
@@ -523,6 +526,7 @@ impl Connection for FakeConnection {
                 own(|| s.read.push((packet.to_vec(), ecn)));
                 s.packet_at(now, false);
                 if let Some(code) = s.read_fails {
+                    s.ended = true;
                     return Err(quic_error("ngtcp2_conn_read_pkt", code));
                 }
                 s.on_read.pop_front().unwrap_or_default()
@@ -538,9 +542,19 @@ impl Connection for FakeConnection {
             };
             match self.tell(cx, told, &mut *events) {
                 Heard::Fine => {}
-                Heard::Failed => return Err(quic_error("ngtcp2_conn_read_pkt", -502)),
+                Heard::Failed => {
+                    self.script
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .ended = true;
+                    return Err(quic_error("ngtcp2_conn_read_pkt", -502));
+                }
             }
             if let Some(code) = fails {
+                self.script
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .ended = true;
                 return Err(quic_error("ngtcp2_conn_read_pkt", code));
             }
         }
@@ -669,6 +683,7 @@ impl Connection for FakeConnection {
         let mut s = self.script.lock().unwrap_or_else(PoisonError::into_inner);
         s.at(now);
         if let Some(code) = s.expiry_fails {
+            s.ended = true;
             return Err(quic_error("ngtcp2_conn_handle_expiry", code));
         }
         s.expired += 1;
@@ -710,6 +725,13 @@ impl Connection for FakeConnection {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .draining
+    }
+
+    fn ended(&self) -> bool {
+        self.script
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .ended
     }
 
     fn peer_idle_timeout(&self) -> Option<Duration> {

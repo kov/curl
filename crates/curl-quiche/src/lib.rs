@@ -896,6 +896,12 @@ impl curl_core::http3::Connection for Connection {
         self.quic.is_draining()
     }
 
+    /// quiche's filter asks only for the streams its peer still allows
+    /// (`cf_quiche_query`).
+    fn ended(&self) -> bool {
+        false
+    }
+
     /// None the filter weighs: quiche closes an idle connection itself.
     fn peer_idle_timeout(&self) -> Option<Duration> {
         None

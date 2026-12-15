@@ -1190,7 +1190,8 @@ and `HeadSent` (`EXP100_SENDING_REQUEST`, before and after the head has gone),
 never read behind the head, so it cannot be held and read at once; a 100 or an error response
 that lets the body go on turns either holding state into a `Reading`. Nothing in it is
 HTTP/1's framing: HTTP/2 keeps one per stream. Whether the connection is used again is not
-part of it: the request's own decision (`streamclose`, `closing`), what the response's head
+part of it: the request's own decision (`streamclose`, `closing`; on a multiplexed connection
+the stream's alone), what the response's head
 says (`Connection: close`, a body read until the connection closes) and what its body showed
 (more than expected, or any where none was) stay separate sources, read together at the
 request's end, with, on HTTP/1, whether `Sending` reached `Done`: one `Aborted` or short of it
@@ -2298,8 +2299,12 @@ once, is never read again, and closes its connection; every other transfer on it
 `CURLE_HTTP2` as it next reads (`[0] ingress: session is closed`), its stream not reset
 (`DIVERGENCE.md`). A GOAWAY read wakes every other transfer on
 it, as do the connection's end, its failure and the session's; after it the session takes no more transfers than
-it has, so no search joins it, and the transfer that gives it back last closes it. A failure other than a
-stream's own closes the connection after the request (`streamclose`).
+it has, so no search joins it, and the transfer that gives it back last closes it. A transfer's
+failure, or its request's decision not to trust its stream again (`streamclose`:
+`Conn::stream_close`, `Meta`'s own), closes no connection that multiplexes; only the
+connection's own end does (`connclose`: a GOAWAY, a refused stream, a session failed). An
+HTTP/3 connection a call ended takes no stream again (`Connection::ended`,
+`!Curl_ngtcp2_valid`), so the request's end closes it as one the server shut down.
 
 **Ownership.** A connection that multiplexes lives in its pool place, `Attached { slot, users }`;
 an attached lease is a key, the `ConnId` and the stream, and `Use::Leased(n)` counts the

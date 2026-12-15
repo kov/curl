@@ -1528,7 +1528,7 @@ fn a_connection_is_reused_only_by_a_transfer_that_speaks_its_version() {
 }
 
 /// A stream's failure leaves its HTTP/2 connection to the next
-/// transfer, as any other failure does not.
+/// transfer.
 #[test]
 fn a_stream_s_failure_keeps_the_connection() {
     let second: &[u8] = b"H 3 0\n:status: 200\n\nD 3 2 1\nok";
@@ -1550,6 +1550,69 @@ fn a_stream_s_failure_keeps_the_connection() {
             );
         }
     }
+}
+
+/// A transfer's failure that is not the connection's leaves its HTTP/2
+/// connection open: an error status failed on, the next transfer reusing
+/// the connection, and a refusal that stops the upload
+/// (`streamclose`, which closes no connection that multiplexes; pytest
+/// `test_02_15`, `test_07_43`).
+#[test]
+fn a_transfer_s_failure_keeps_the_multiplexed_connection() {
+    let failed: &[u8] = b"S\nH 1 1\n:status: 404\n\n";
+    let second: &[u8] = b"H 3 0\n:status: 200\n\nD 3 2 1\nok";
+    let talk = Conversation::replies(&[failed, second], false).per_send();
+    let mut m = serving(Peer::Accepts, &[&talk]);
+    for (path, result) in [("/1", Err(ErrorKind::HttpReturnedError)), ("/2", Ok(()))] {
+        let mut e = Easy::new();
+        e.set_libraries(with_h2());
+        let ran = get_with(&mut m, e, path, talk.clone(), |o| {
+            o.http.version = HttpVersion::Http2Prior;
+            o.http.fail_on_error = true;
+        });
+        assert_eq!(ran.result, result, "{:?}", ran.seen.text());
+        let kept = format!("Connection #0 to host 127.0.0.1:{PORT} left intact\n");
+        assert_eq!(ran.seen.text().last(), Some(&kept));
+    }
+    // The upload stopped, its stream reset (`a_refusal_mid_upload_is_the_response`).
+    let reply: &[u8] = b"S\nH 1 1\n:status: 413\n\n";
+    let (ran, _) = h2_get(&[reply], "/up", |o| {
+        o.upload = crate::options::UploadSource::Bytes(
+            curl_alloc::TryArc::try_new(vec![b'x'; 200_000]).unwrap(),
+        );
+        o.method = Method::Post;
+    });
+    let text = ran.seen.text();
+    assert!(
+        text.iter()
+            .any(|l| l == "HTTP error before end of send, stop sending\n"),
+        "{text:?}"
+    );
+    let kept = format!("Connection #0 to host 127.0.0.1:{PORT} left intact\n");
+    assert_eq!(text.last(), Some(&kept));
+    // A redirect heard with much of the body still to go: the rest is
+    // not sent, but the stream's end is no connection's, and the body of
+    // the redirect is ignored (`http_perhapsrewind`, test `07_44`).
+    let reply: &[u8] = b"S\nH 1 1\n:status: 307\nlocation: /b\n\n";
+    let (ran, _) = h2_get(&[reply], "/up", |o| {
+        o.upload = crate::options::UploadSource::Bytes(
+            curl_alloc::TryArc::try_new(vec![b'x'; 200_000]).unwrap(),
+        );
+        o.method = Method::Upload;
+        o.http.follow = crate::options::Follow::All;
+        o.http.max_redirects = crate::options::MaxRedirects::clamped(0);
+    });
+    assert_eq!(ran.result, Err(ErrorKind::TooManyRedirects));
+    let text = ran.seen.text();
+    let at = |line: &str| text.iter().position(|l| l == line);
+    assert!(
+        at("Ignoring the response-body\n").is_some()
+            && text
+                .iter()
+                .any(|l| l.starts_with("close instead of sending")),
+        "{text:?}"
+    );
+    assert!(at(&kept).is_some(), "{text:?}");
 }
 
 /// A refusal that ends the stream while the body still goes is the

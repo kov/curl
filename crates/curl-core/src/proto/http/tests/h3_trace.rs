@@ -944,12 +944,24 @@ fn a_stream_closed_cleanly_mid_body_is_a_partial_file() {
 
 /// The connection lost mid-body, the peer closing it, fails the transfer
 /// as a receive (`cf_ngtcp2_recv`'s failed ingress), not as a response
-/// that ended.
+/// that ended; ended, the connection takes no stream again, and is
+/// closed, not kept (`Curl_ngtcp2_valid`, `multi_done_locked`).
 #[test]
 fn a_connection_closed_mid_body_fails_the_transfer() {
     // NGTCP2_ERR_DRAINING: the peer's CONNECTION_CLOSE was read.
     let ran = closed_early(short_body(vec![Told::ReadFails(-224)]));
     assert_eq!(ran.result, Err(ErrorKind::RecvError));
+    assert_eq!(
+        lines(
+            &ran,
+            &["[HTTP/3] query conn", "[MULTI] [PERFORMING] multi_done, conn", "closing connection", "Connection #"]
+        ),
+        expect(&format!(
+            "[HTTP/3] query conn[0]: MAX_CONCURRENT -> 0 (0 in use)
+            [MULTI] [PERFORMING] multi_done, conn #0 to localhost:{PORT} was shutdown by server, not reusing
+            closing connection #0"
+        ))
+    );
     assert_eq!(ran.seen.body(), b"1234");
     assert_eq!(
         lines(

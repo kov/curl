@@ -917,12 +917,6 @@ fn multi_done<H: Host>(
     let exchanged = d.reached == Reached::Exchanged;
     match d.ending {
         Ending::Ahead => {
-            // A failure other than its stream's closes an HTTP/2
-            // connection, which outlives a request otherwise
-            // (`multistate_performing`'s `streamclose`).
-            if d.result.is_err_and(|e| e != ErrorKind::Http2Stream) && d.lease.multiplexes() {
-                d.lease.get().mark_close();
-            }
             mstate::trace(
                 cx,
                 format_args!(
@@ -2218,7 +2212,7 @@ fn step_state<H: Host>(
                 {
                     trace::info(cx, format_args!("Downgrades to HTTP/1.1"));
                     x.proto.downgrade();
-                    x.lease.get().mark_close();
+                    x.lease.get().stream_close();
                     trace::reset_fail(cx);
                     (
                         TransferState::Done(x.retried(Ok(()), Reached::Made)),

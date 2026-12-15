@@ -679,8 +679,9 @@ SOCKS target resolved here's before its SOCKS filter is added; each `cf_dns_star
 first connect reaches it (a Unix socket's with `resolved unix://P`); one `connected filter
 chain below` each as the chain is up. The queries are named from the IP version alone; the
 transport is the connection's wanted one, 6 for a Unix socket, 5 only where an alternative
-service switched the origin to HTTP/3 (`AltSvcSaid::SwitchedToH3`), else 3, HTTP/3 asked for
-otherwise being the HTTPS connect filter's choice over a TCP connection. A STARTTLS upgrade
+service switched the origin to HTTP/3 (`AltSvcSaid::SwitchedToH3`), 4 for TFTP's datagrams,
+else 3, HTTP/3 asked for otherwise being the HTTPS connect filter's choice over a TCP
+connection. The race's `init ip ballers for transport T` numbers its sockets the same way. A STARTTLS upgrade
 (IMAP, POP3, SMTP) says its connect as C's `Curl_conn_connect` does, under `SSL`:
 `Curl_conn_connect(block=0) -> R, done=D`, and once
 done the `APPCONNECT` time, `Established connection` and the chain `connected`/`reduced to`; a

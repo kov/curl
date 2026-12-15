@@ -1382,18 +1382,36 @@ impl DebugHandler for Adapter {
         let handle = self.handle();
         // The function's answer is ignored, as C ignores it.
         self.call_as(cx, Callback::Debug, || {
-            // SAFETY: the application's debug function takes the bytes,
-            // which it may not change, as C's does.
-            unsafe {
-                f(
-                    handle,
-                    infotype(kind),
-                    data.as_ptr().cast_mut().cast(),
-                    data.len(),
-                    ccb.debug_data,
-                )
-            }
+            debugged(kind, data, |bytes, len| {
+                // SAFETY: the application's debug function takes the
+                // bytes, which it may not change, as C's does.
+                unsafe { f(handle, infotype(kind), bytes, len, ccb.debug_data) };
+            });
         });
+    }
+}
+
+/// C's longest trace line, its zero byte included (`TRC_LINE_MAX`).
+const LINE_MAX: usize = 2048;
+
+/// Hand `call` a trace entry of `kind` as the debug function takes it,
+/// its bytes and their length: text with a zero byte after it, as every
+/// line C traces has (`trc_end_buf`), for a function that prints it as a
+/// C string; the other kinds as they are. Text there is no memory to end
+/// is not said.
+fn debugged(kind: DebugKind, bytes: &[u8], call: impl FnOnce(*mut c_char, usize)) {
+    if kind != DebugKind::Text {
+        return call(bytes.as_ptr().cast_mut().cast(), bytes.len());
+    }
+    let mut line = [0u8; LINE_MAX];
+    if let Some(room) = line.get_mut(..=bytes.len()) {
+        let (text, end) = room.split_at_mut(bytes.len());
+        text.copy_from_slice(bytes);
+        end[0] = 0;
+        return call(line.as_mut_ptr().cast(), bytes.len());
+    }
+    if let Ok(mut ended) = c_text(bytes) {
+        call(ended.as_mut_ptr().cast(), bytes.len());
     }
 }
 
@@ -1425,18 +1443,20 @@ fn trace_as(easy: &ShimEasy, kind: DebugKind, bytes: &[u8]) {
     match ccb.debug {
         Some(f) => {
             let call = || {
-                // SAFETY: the application's debug function takes the
-                // bytes, which it may not change, as C's does; its answer
-                // is ignored, as C ignores it.
-                unsafe {
-                    f(
-                        ptr::from_ref(easy).cast_mut().cast(),
-                        infotype(kind),
-                        bytes.as_ptr().cast_mut().cast(),
-                        bytes.len(),
-                        ccb.debug_data,
-                    );
-                }
+                debugged(kind, bytes, |data, len| {
+                    // SAFETY: the application's debug function takes the
+                    // bytes, which it may not change, as C's does; its
+                    // answer is ignored, as C ignores it.
+                    unsafe {
+                        f(
+                            ptr::from_ref(easy).cast_mut().cast(),
+                            infotype(kind),
+                            data,
+                            len,
+                            ccb.debug_data,
+                        );
+                    }
+                });
             };
             // In a multi, it lets in only the calls that read the handle.
             match easy.multi() {
@@ -1581,6 +1601,28 @@ mod tests {
         assert_eq!(said, want);
         // The first that fit are on the stack, those after kept apart.
         assert_eq!((held.count, held.more.len()), (Held::LINES, 4));
+    }
+
+    /// Text goes to the debug function with a zero byte after it, at any
+    /// length, short of no memory; the other kinds as they are.
+    #[test]
+    fn debugged_text_ends_in_a_zero_byte() {
+        for len in [0, 1, LINE_MAX - 1, LINE_MAX, 3 * LINE_MAX] {
+            let text = vec![b'x'; len];
+            let mut got = None;
+            debugged(DebugKind::Text, &text, |p, n| {
+                // SAFETY: `debugged` hands `n` bytes and the zero byte
+                // after them.
+                let (bytes, end) =
+                    unsafe { (core::slice::from_raw_parts(p.cast::<u8>(), n), *p.add(n)) };
+                got = Some((bytes == text, end));
+            });
+            assert_eq!(got, Some((true, 0)), "{len}");
+        }
+        let data = b"data";
+        debugged(DebugKind::DataIn, data, |p, n| {
+            assert_eq!((p.cast_const().cast::<u8>(), n), (data.as_ptr(), 4));
+        });
     }
 
     /// A piece as long as the room left is held there; one longer, apart.

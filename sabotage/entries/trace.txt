@@ -836,3 +836,13 @@ features: test-util,debug-hooks
         None if n == 0 && len > 0 => crate::error::AGAIN_NUMBER,
 --- new
         None if n == 0 && len > 0 => 0,
+
+=== text reaches the debug function with no zero byte after it
+file: crates/curl-sys-abi/src/callbacks.rs
+witness: curl-sys-abi handle_tests::text_reaches_the_debug_function_ended_by_a_zero_byte
+--- old
+    if kind != DebugKind::Text {
+        return call(bytes.as_ptr().cast_mut().cast(), bytes.len());
+--- new
+    if true {
+        return call(bytes.as_ptr().cast_mut().cast(), bytes.len());

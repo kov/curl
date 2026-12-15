@@ -3809,6 +3809,67 @@ unsafe extern "C" fn debug_count(
     0
 }
 
+/// Each text line the debug function saw, and whether a zero byte came
+/// after it, as after each of C's.
+unsafe extern "C" fn debug_ended(
+    _: *mut CURL,
+    kind: ffi::curl_infotype,
+    ptr: *mut c_char,
+    n: usize,
+    data: *mut c_void,
+) -> c_int {
+    if kind == ffi::CURLINFO_TEXT {
+        // SAFETY: the test passes the lines, the shim `n` bytes and, as
+        // C's text has, one more: the zero byte this looks for.
+        let (seen, line, after) = unsafe {
+            (
+                &mut *data.cast::<Vec<(String, bool)>>(),
+                core::slice::from_raw_parts(ptr.cast::<u8>(), n),
+                *ptr.add(n),
+            )
+        };
+        seen.push((String::from_utf8(line.to_vec()).unwrap(), after == 0));
+    }
+    0
+}
+
+/// Text reaches the debug function ended by a zero byte, as C's does
+/// (`trc_end_buf`), for a function that prints it as a C string: lines a
+/// call outside a transfer held back to back, as a WebSocket call's are
+/// (runtests 2700), and a transfer's own.
+#[test]
+fn text_reaches_the_debug_function_ended_by_a_zero_byte() {
+    use crate::callbacks::Held;
+    use curl_core::handler::DebugKind;
+    let mut seen: Vec<(String, bool)> = Vec::new();
+    let c = curl_easy_init();
+    long(c, ffi::CURLOPT_VERBOSE, 1);
+    function(
+        c,
+        ffi::CURLOPT_DEBUGFUNCTION,
+        debug_ended as DebugFn as *const (),
+    );
+    pointer(c, ffi::CURLOPT_DEBUGDATA, &raw mut seen);
+    let mut held = Held::default();
+    held.note(DebugKind::Text, b"[WS] one\n");
+    held.note(DebugKind::Text, b"[WS] two\n");
+    // SAFETY: a live handle.
+    held.say(unsafe { easy::handle(c) }.expect("a live handle"));
+    let url = c"nosuch://x/";
+    pointer(c, ffi::CURLOPT_URL, url.as_ptr().cast_mut());
+    // SAFETY: a live handle.
+    let performed = unsafe { curl_easy_perform(c) };
+    assert_eq!(performed, ffi::CURLE_UNSUPPORTED_PROTOCOL);
+    // SAFETY: a live handle, not used again.
+    unsafe { curl_easy_cleanup(c) };
+    assert_eq!(
+        seen[..2],
+        [("[WS] one\n".into(), true), ("[WS] two\n".into(), true)]
+    );
+    assert!(seen.len() > 2, "the transfer traced: {seen:?}");
+    assert!(seen.iter().all(|(_, ended)| *ended), "{seen:?}");
+}
+
 /// What a debug function's calls into its handle were answered.
 #[derive(Default)]
 struct Asked {

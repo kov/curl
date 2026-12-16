@@ -191,6 +191,7 @@ impl Picked {
 }
 
 use keyed::ForPeer;
+pub(crate) use keyed::Restarted;
 
 /// What is kept for one peer, reached only by naming it.
 mod keyed {
@@ -199,16 +200,27 @@ mod keyed {
     use crate::auth::creds::{Answered, Secret};
     use crate::conn::Peer;
 
-    /// A value kept for the peer that gave it and the credentials it was
-    /// last answered with (`digest_flush_stale`): asked of for any other
-    /// peer it is not there, and other credentials start it over. Its
-    /// fields are this module's, so no reader reaches the value without
-    /// naming its peer.
+    /// Why what was kept started over as it was asked for
+    /// (`digest_flush_stale`'s two lines).
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub(crate) enum Restarted {
+        /// Kept for no peer, or for another than the one asked for.
+        Peer,
+        /// Last answered with other credentials.
+        Credentials,
+    }
+
+    /// The peer a value is kept for, and the credentials it was last
+    /// answered with (`digest_flush_stale`): asked of for any other peer
+    /// it starts over, and other credentials start it over. The peer is
+    /// kept from the first ask, a value or not, as C links its `origin`.
+    /// Its fields are this module's, so no reader reaches the value
+    /// without naming its peer.
     #[derive(Debug)]
     pub(super) struct ForPeer<T> {
         peer: Peer,
         answered: Option<Answered>,
-        value: T,
+        value: Option<T>,
     }
 
     impl<T> ForPeer<T> {
@@ -217,33 +229,47 @@ mod keyed {
             try_box(ForPeer {
                 peer: peer.try_clone()?,
                 answered: None,
-                value,
+                value: Some(value),
             })
         }
 
         /// The value in `slot`, to answer `peer` with `credentials`, which
-        /// it is then answered with: if it was kept for `peer` and not
-        /// answered with others; else it is forgotten.
+        /// it is then answered with, and why it started over: kept for
+        /// no peer or another, `slot` is then kept for `peer` with nothing
+        /// in it; answered with other credentials, what it held is gone.
         pub(super) fn for_peer<'s>(
             slot: &'s mut Option<Box<ForPeer<T>>>,
             peer: &Peer,
             credentials: Secret<'_>,
-        ) -> Result<Option<&'s mut T>, OutOfMemory> {
-            let stale = slot.as_ref().is_some_and(|kept| {
-                kept.peer != *peer
-                    || kept
+        ) -> Result<(Option<&'s mut T>, Option<Restarted>), OutOfMemory> {
+            let restarted = match slot.as_deref() {
+                Some(kept) if kept.peer != *peer => Some(Restarted::Peer),
+                None => Some(Restarted::Peer),
+                Some(kept)
+                    if kept
                         .answered
                         .as_ref()
-                        .is_some_and(|a| !credentials.answers_as(a))
-            });
-            if stale {
-                *slot = None;
-            }
-            let Some(kept) = slot.as_mut() else {
-                return Ok(None);
+                        .is_some_and(|a| !credentials.answers_as(a)) =>
+                {
+                    Some(Restarted::Credentials)
+                }
+                Some(_) => None,
             };
-            kept.answered = Some(credentials.answered()?);
-            Ok(Some(&mut kept.value))
+            let answered = credentials.answered()?;
+            let kept = match (restarted, slot) {
+                (Some(Restarted::Peer), slot) => slot.insert(try_box(ForPeer {
+                    peer: peer.try_clone()?,
+                    answered: None,
+                    value: None,
+                })?),
+                (_, Some(kept)) => kept,
+                (_, None) => unreachable!("a slot of no peer starts over"),
+            };
+            if restarted == Some(Restarted::Credentials) {
+                kept.value = None;
+            }
+            kept.answered = Some(answered);
+            Ok((kept.value.as_mut(), restarted))
         }
 
         /// The value in `slot`, if it was kept for `peer`.
@@ -253,7 +279,7 @@ mod keyed {
         ) -> Option<&'s T> {
             slot.as_ref()
                 .filter(|kept| kept.peer == *peer)
-                .map(|kept| &kept.value)
+                .and_then(|kept| kept.value.as_ref())
         }
     }
 }
@@ -331,20 +357,29 @@ impl From<Refused> for OutputError {
     }
 }
 
-/// What SSPI's Digest said while a request's authentication was made,
-/// to be traced as C traces it, in order.
+/// What Digest said while a request's authentication was made, to be
+/// traced as C traces it, in order: why what it kept started over, then
+/// what SSPI's said.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) struct DigestSaid([Option<SspiDigestNote>; 2]);
+pub(crate) struct DigestSaid {
+    restarted: Option<Restarted>,
+    notes: [Option<SspiDigestNote>; 2],
+}
 
 impl DigestSaid {
     fn push(&mut self, note: SspiDigestNote) {
-        if let Some(free) = self.0.iter_mut().find(|n| n.is_none()) {
+        if let Some(free) = self.notes.iter_mut().find(|n| n.is_none()) {
             *free = Some(note);
         }
     }
 
+    /// Why Digest's state started over as it was asked for, if it did.
+    pub(crate) fn restarted(&self) -> Option<Restarted> {
+        self.restarted
+    }
+
     pub(crate) fn notes(self) -> impl Iterator<Item = SspiDigestNote> {
-        self.0.into_iter().flatten()
+        self.notes.into_iter().flatten()
     }
 }
 
@@ -504,7 +539,9 @@ impl PeerAuth {
         random: impl FnOnce(&mut [u8; 12]) -> Result<(), ()>,
         said: &mut DigestSaid,
     ) -> Result<Option<Vec<u8>>, OutputError> {
-        let Some(kept) = ForPeer::for_peer(&mut self.digest, request.origin, credentials)? else {
+        let (kept, restarted) = ForPeer::for_peer(&mut self.digest, request.origin, credentials)?;
+        said.restarted = restarted;
+        let Some(kept) = kept else {
             return Ok(None);
         };
         if !kept.answerable() {
@@ -1755,6 +1792,51 @@ mod tests {
             auth.asked(None, &a, false, Hashes::NONE).avail,
             AuthMethods::NONE
         );
+    }
+
+    /// Digest's state says why it starts over as a request asks for it
+    /// (`digest_flush_stale`): kept for no peer yet, a challenge or not,
+    /// or for another; answered with other credentials. A challenge read
+    /// keeps its peer and forgets the credentials, as C's
+    /// `Curl_input_digest` does.
+    #[test]
+    fn digest_says_why_it_starts_over() {
+        let peer = |host: &[u8]| Peer::new(HTTP, host.to_vec(), 80, None);
+        let creds = |password: &[u8]| Credentials::of_options(b"u", password, b"");
+        let (a, b) = (peer(b"a"), peer(b"b"));
+        let restarted = |auth: &mut PeerAuth, at: &Peer, c: &Credentials| {
+            let request = AuthRequest {
+                side: Side::Host,
+                origin: at,
+                method: b"GET",
+                uri: b"/",
+                get_or_head: true,
+                trusted: Some(OriginTrusted::testing()),
+            };
+            let mut said = DigestSaid::default();
+            auth.output(Some(c.secret()), false, &request, |_| Ok(()), &mut said)
+                .unwrap();
+            said.restarted()
+        };
+        let mut auth = PeerAuth::default();
+        auth.start(AuthMethods::DIGEST);
+        let (p, q) = (creds(b"p"), creds(b"q"));
+        assert_eq!(restarted(&mut auth, &a, &p), Some(Restarted::Peer), "first");
+        assert_eq!(restarted(&mut auth, &a, &p), None, "no challenge yet");
+        let digest = Digest::decode(b"realm=\"r\", nonce=\"n\"", Hashes::NONE).unwrap();
+        let challenges = Challenges {
+            open: Some(AuthMethods::DIGEST),
+            offered: AuthMethods::DIGEST,
+            refused: false,
+            digest: Some(DigestRead::Own(digest)),
+            ..Challenges::default()
+        };
+        auth.apply(None, false, challenges, &a, None).unwrap();
+        assert_eq!(restarted(&mut auth, &a, &q), None, "read, then answered");
+        assert_eq!(restarted(&mut auth, &a, &p), Some(Restarted::Credentials));
+        assert_eq!(restarted(&mut auth, &a, &p), None);
+        assert_eq!(restarted(&mut auth, &b, &p), Some(Restarted::Peer));
+        assert_eq!(restarted(&mut auth, &a, &p), Some(Restarted::Peer));
     }
 
     /// The handle's state as transfers read it: a problem acted on, until

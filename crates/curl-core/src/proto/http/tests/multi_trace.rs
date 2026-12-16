@@ -180,6 +180,34 @@ fn a_redirect_starts_over_from_setup() {
     );
 }
 
+/// Digest wanted starts its state over for the origin as the first
+/// request is made, before any challenge, and not again for the request
+/// answering it (`digest_flush_stale`): the C build's test 64.
+#[test]
+fn digest_starts_over_for_its_first_origin_only() {
+    let (mut m, talk, _) = server(&[DIGEST_CHALLENGE, OK], false);
+    let ran = get_with(&mut m, tracing_multi(), "/", talk, |o| {
+        *o.login.make_mut().unwrap() = crate::options::Login::from_pair(b"u:p").unwrap();
+        o.http.auth = crate::options::HttpAuth(AuthMethods::DIGEST);
+    });
+    assert_eq!(ran.result, Ok(()));
+    let lines = multi_lines(&ran);
+    let digest: Vec<_> = lines
+        .iter()
+        .enumerate()
+        .filter(|(_, l)| l.contains("http_digest"))
+        .collect();
+    let first_do = lines.iter().position(|l| l.ends_with("-> [DO]")).unwrap();
+    assert_eq!(
+        digest,
+        [(
+            first_do + 1,
+            &format!("[MULTI] [DO] http_digest, reset on peer change to 127.0.0.1:{PORT}")
+        )],
+        "{lines:#?}"
+    );
+}
+
 /// A refused connect is done with in CONNECTING, its connection
 /// terminated, and none of the request's times taken as it completes:
 /// it never got to make its request (test 1698).

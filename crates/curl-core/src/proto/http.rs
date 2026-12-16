@@ -43,7 +43,9 @@ use super::{Before, Ended, ProtoStep};
 use crate::auth::creds::{Credentials, Secret, Takes};
 use crate::auth::digest_sspi::SspiDigestNote;
 use crate::auth::gate::{Leave, OriginTrusted};
-use crate::auth::http::{AuthAct, AuthRequest, DigestSaid, Offered, Output, OutputError, Side};
+use crate::auth::http::{
+    AuthAct, AuthRequest, DigestSaid, Offered, Output, OutputError, Restarted, Side,
+};
 use crate::options::AuthMethods;
 use std::num::NonZeroUsize;
 
@@ -219,7 +221,35 @@ pub(crate) fn output_error(e: OutputError) -> ErrorKind {
 
 /// What SSPI's Digest said making a request's authentication, traced as
 /// C traces it (`lib/vauth/digest_sspi.c`'s `failf` and `infof`).
-pub(crate) fn digest_said<H: Host>(cx: &mut StepCx<'_, H>, said: DigestSaid) {
+pub(crate) fn digest_said<H: Host>(
+    cx: &mut StepCx<'_, H>,
+    said: DigestSaid,
+    peer: &Peer,
+    credentials: Option<Secret<'_>>,
+) {
+    // Why the state kept started over (`digest_flush_stale`).
+    match said.restarted() {
+        Some(Restarted::Peer) => {
+            let mut port = [0; 20];
+            crate::multi::mstate::trace_with(
+                cx,
+                &[
+                    b"http_digest, reset on peer change to ",
+                    peer.name(),
+                    b":",
+                    request::decimal(u64::from(peer.port()), &mut port),
+                ],
+            );
+        }
+        Some(Restarted::Credentials) => crate::multi::mstate::trace_with(
+            cx,
+            &[
+                b"http_digest, reset on creds change to ",
+                credentials.map_or(&b"-"[..], |c| c.user()),
+            ],
+        ),
+        None => {}
+    }
     for note in said.notes() {
         match note {
             SspiDigestNote::NoAuthInfo => {
@@ -1456,7 +1486,7 @@ impl Request {
             if forwarded {
                 let mut said = DigestSaid::default();
                 let output = side.output(proxy_secret, proxy_custom, &request, random, &mut said);
-                digest_said(cx, said);
+                digest_said(cx, said, proxy_peer, proxy_secret);
                 made(output)?
             } else {
                 side.finish();
@@ -1494,7 +1524,7 @@ impl Request {
             auth_state
                 .side(Side::Host)
                 .output(credentials, custom, &request, random, &mut said);
-        digest_said(cx, said);
+        digest_said(cx, said, self.base.peer(), credentials);
         let auth = made(auth)?;
         // The origin's likewise, after the proxy's line is made and said,
         // as C makes the proxy's first.

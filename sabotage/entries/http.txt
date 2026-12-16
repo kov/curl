@@ -1112,17 +1112,17 @@ witness: curl-core proto::http::tests::a_probe_let_through_is_made_again_with_it
 file: crates/curl-core/src/auth/http.rs
 witness: curl-core auth::http::tests::keeps_digest_for_its_origin_and_credentials
 --- old
-                kept.peer != *peer
+                Some(kept) if kept.peer != *peer => Some(Restarted::Peer),
 --- new
-                false
+                Some(_) if false => Some(Restarted::Peer),
 
 === a Digest challenge answers with any credentials
 file: crates/curl-core/src/auth/http.rs
 witness: curl-core auth::http::tests::keeps_digest_for_its_origin_and_credentials
 --- old
-                    .is_some_and(|a| !credentials.answers_as(a))
+                        .is_some_and(|a| !credentials.answers_as(a)) =>
 --- new
-                    .is_some_and(|_| false)
+                        .is_some_and(|_| false) =>
 
 === a Digest challenge left open is read again
 file: crates/curl-core/src/auth/http.rs
@@ -1823,3 +1823,31 @@ witness: curl-core proto::http::tests::hsts::a_head_below_100_sets_nothing
 --- new
                 if let Some(fin) = final_head.or(FinalHead::of(200))
                     && letter == Some(b'c')
+
+=== Digest's state starting over for another peer is not said
+file: crates/curl-core/src/auth/http.rs
+witness: curl-core proto::http::tests::multi_trace::digest_starts_over_for_its_first_origin_only
+--- old
+        said.restarted = restarted;
+--- new
+        said.restarted = restarted.filter(|r| *r != Restarted::Peer);
+
+=== Digest's state for a peer with no challenge yet starts over at each ask
+file: crates/curl-core/src/auth/http.rs
+witness: curl-core auth::http::tests::digest_says_why_it_starts_over
+--- old
+                Some(_) => None,
+            };
+            let answered = credentials.answered()?;
+--- new
+                Some(_) => Some(Restarted::Peer),
+            };
+            let answered = credentials.answered()?;
+
+=== Digest's state starting over for other credentials is not said
+file: crates/curl-core/src/auth/http.rs
+witness: curl-core auth::http::tests::digest_says_why_it_starts_over
+--- old
+        said.restarted = restarted;
+--- new
+        said.restarted = restarted.filter(|r| *r != Restarted::Credentials);

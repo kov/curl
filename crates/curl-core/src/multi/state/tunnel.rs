@@ -364,7 +364,7 @@ pub(super) fn connect_head<H: Host>(
         .auth
         .side(Side::Proxy)
         .output(secret, custom, &request, random, &mut said);
-    crate::proto::http::digest_said(cx, said);
+    crate::proto::http::digest_said(cx, said, peer, secret);
     let output = output.map_err(crate::proto::http::output_error)?;
     // Negotiate's token is the context's to make, the connection's to
     // be (`Curl_output_negotiate`).

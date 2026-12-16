@@ -598,7 +598,7 @@ impl Request {
             auth_state
                 .side(Side::Host)
                 .output(credentials, custom, &request, random, &mut said);
-        super::digest_said(cx, said);
+        super::digest_said(cx, said, self.base.peer(), credentials);
         let auth = made(auth)?;
         let auth = if auth.negotiate {
             self.negotiate(cx, lease, Side::Host, true)?

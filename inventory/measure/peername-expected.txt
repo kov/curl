@@ -1,0 +1,830 @@
+# The peer-name case table: what each TLS backend decides of the peer's name, the
+# same on the C and the Rust leg. Written by `peername.py --record`, checked by
+# `peername.py` (see that script and inventory/README.md). A cell is each
+# transfer's result code, an option refused (`setopt:pin=4`) and `+reused` where
+# a session was resumed; `C|Rust` where the legs differ, which an `allow` line of
+# kind `rc` must name; `-` where the backend does not run the case.
+# allow<TAB>rc or msg<TAB>backend glob<TAB>case glob<TAB>DIVERGENCE.md: <its heading> | owner-pending: <what>
+# case	openssl	awslc	quiche	gnutls	mbedtls	wolfssl	rustls
+cnzero cnplain a.pn.test vp=0 vh=2	60	60	60	0	0	0	0
+cnzero cnplain a.pn.test vp=1 vh=2	60	60	60	0	0	0	60
+cnzero cnzero a.pn.test vp=0 vh=2	60	60	60	60	60	60	0
+cnzero cnzero a.pn.test vp=1 vh=2	60	60	60	60	60	60	60
+cnzero cnzerotail a.pn.test vp=0 vh=2	60	60	60	60	60	60	0
+cnzero cnzerotail a.pn.test vp=1 vh=2	60	60	60	60	60	60	60
+direct cn2first a.pn.test vp=0 vh=0	0	0	0	0	0	0	0
+direct cn2first a.pn.test vp=0 vh=2	60	60	60	60	0	60	0
+direct cn2first a.pn.test vp=1 vh=0	0	0	0	0	0	0	60
+direct cn2first a.pn.test vp=1 vh=2	60	60	60	60	0	60	60
+direct cn2last a.pn.test vp=0 vh=0	0	0	0	0	0	0	0
+direct cn2last a.pn.test vp=0 vh=2	60	60	60	60	0	0	0
+direct cn2last a.pn.test vp=1 vh=0	0	0	0	0	0	0	60
+direct cn2last a.pn.test vp=1 vh=2	60	60	60	60	0	0	60
+direct cnip a.pn.test vp=0 vh=0	0	0	0	0	0	0	0
+direct cnip a.pn.test vp=0 vh=2	60	60	60	60	60	60	0
+direct cnip a.pn.test vp=1 vh=0	0	0	0	0	0	0	60
+direct cnip a.pn.test vp=1 vh=2	60	60	60	60	60	60	60
+direct cnmail a.pn.test vp=0 vh=0	0	0	0	0	0	0	0
+direct cnmail a.pn.test vp=0 vh=2	60	60	60	0	60	0	0
+direct cnmail a.pn.test vp=1 vh=0	0	0	0	0	0	0	60
+direct cnmail a.pn.test vp=1 vh=2	60	60	60	0	60	0	60
+direct cnonly a.pn.test vp=0 vh=0	0	0	0	0	0	0	0
+direct cnonly a.pn.test vp=0 vh=2	60	60	60	0	0	0	0
+direct cnonly a.pn.test vp=1 vh=0	0	0	0	0	0	0	60
+direct cnonly a.pn.test vp=1 vh=2	60	60	60	0	0	0	60
+direct cnsan a.pn.test vp=0 vh=0	0	0	0	0	0	0	0
+direct cnsan a.pn.test vp=0 vh=2	60	60	60	60	60	60	0
+direct cnsan a.pn.test vp=1 vh=0	0	0	0	0	0	0	60
+direct cnsan a.pn.test vp=1 vh=2	60	60	60	60	60	60	60
+direct cnwild a.pn.test vp=0 vh=0	0	0	0	0	0	0	0
+direct cnwild a.pn.test vp=0 vh=2	60	60	60	0	0	0	0
+direct cnwild a.pn.test vp=1 vh=0	0	0	0	0	0	0	60
+direct cnwild a.pn.test vp=1 vh=2	60	60	60	0	0	0	60
+direct dotsan a.pn.test vp=0 vh=0	0	0	0	0	0	0	0
+direct dotsan a.pn.test vp=0 vh=2	60	60	60	60	60	0	0
+direct dotsan a.pn.test vp=1 vh=0	0	0	0	0	0	0	60
+direct dotsan a.pn.test vp=1 vh=2	60	60	60	60	60	0	60
+direct dotsan a.pn.test. vp=0 vh=0	0	0	0	0	0	0	0
+direct dotsan a.pn.test. vp=0 vh=2	60	60	60	60	60	0	0
+direct dotsan a.pn.test. vp=1 vh=0	0	0	0	0	0	0	60
+direct dotsan a.pn.test. vp=1 vh=2	60	60	60	60	60	0	60
+direct good A.PN.TEST vp=0 vh=0	0	0	0	0	0	0	0
+direct good A.PN.TEST vp=0 vh=2	0	0	0	0	0	0	0
+direct good A.PN.TEST vp=1 vh=0	0	0	0	0	0	0	0
+direct good A.PN.TEST vp=1 vh=2	0	0	0	0	0	0	0
+direct good a.pn.test vp=0 vh=0	0	0	0	0	0	0	0
+direct good a.pn.test vp=0 vh=2	0	0	0	0	0	0	0
+direct good a.pn.test vp=1 vh=0	0	0	0	0	0	0	0
+direct good a.pn.test vp=1 vh=2	0	0	0	0	0	0	0
+direct good a.pn.test. vp=0 vh=0	0	0	0	0	0	0	0
+direct good a.pn.test. vp=0 vh=2	0	0	0	0	0	0	0
+direct good a.pn.test. vp=1 vh=0	0	0	0	0	0	0	0
+direct good a.pn.test. vp=1 vh=2	0	0	0	0	0	0	0
+direct good b.pn.test vp=0 vh=0	0	0	0	0	0	0	0
+direct good b.pn.test vp=0 vh=2	60	60	60	60	60	60	0
+direct good b.pn.test vp=1 vh=0	0	0	0	0	0	0	60
+direct good b.pn.test vp=1 vh=2	60	60	60	60	60	60	60
+direct idn bücher.pn.test vp=0 vh=0	0	0	0	0	0	0	0
+direct idn bücher.pn.test vp=0 vh=2	0	0	0	0	0	0	0
+direct idn bücher.pn.test vp=1 vh=0	0	0	0	0	0	0	0
+direct idn bücher.pn.test vp=1 vh=2	0	0	0	0	0	0	0
+direct idn xn--bcher-kva.pn.test vp=0 vh=0	0	0	0	0	0	0	0
+direct idn xn--bcher-kva.pn.test vp=0 vh=2	0	0	0	0	0	0	0
+direct idn xn--bcher-kva.pn.test vp=1 vh=0	0	0	0	0	0	0	0
+direct idn xn--bcher-kva.pn.test vp=1 vh=2	0	0	0	0	0	0	0
+direct idnu8 bücher.pn.test vp=0 vh=0	0	0	0	0	0	0	0
+direct idnu8 bücher.pn.test vp=0 vh=2	60	60	60	60	60	60	0
+direct idnu8 bücher.pn.test vp=1 vh=0	0	0	0	0	0	0	60
+direct idnu8 bücher.pn.test vp=1 vh=2	60	60	60	60	60	60	60
+direct ip 127.0.0.1 vp=0 vh=0	0	0	0	0	0	0	0
+direct ip 127.0.0.1 vp=0 vh=2	0	0	0	0	0	0	0
+direct ip 127.0.0.1 vp=1 vh=0	0	0	0	0	0	0	0
+direct ip 127.0.0.1 vp=1 vh=2	0	0	0	0	0	0	0
+direct ip a.pn.test vp=0 vh=0	0	0	0	0	0	0	0
+direct ip a.pn.test vp=0 vh=2	60	60	60	60	60	60	0
+direct ip a.pn.test vp=1 vh=0	0	0	0	0	0	0	60
+direct ip a.pn.test vp=1 vh=2	60	60	60	60	60	60	60
+direct ip6 [::1] vp=0 vh=0	0	0	0	0	0	0	0
+direct ip6 [::1] vp=0 vh=2	0	0	0	0	0	0	0
+direct ip6 [::1] vp=1 vh=0	0	0	0	0	0	0	0
+direct ip6 [::1] vp=1 vh=2	0	0	0	0	0	0	0
+direct ipcn 127.0.0.1 vp=0 vh=0	0	0	0	0	0	0	0
+direct ipcn 127.0.0.1 vp=0 vh=2	60	60	60	60	0	60	0
+direct ipcn 127.0.0.1 vp=1 vh=0	0	0	0	0	0	0	60
+direct ipcn 127.0.0.1 vp=1 vh=2	60	60	60	60	0	60	60
+direct ipdns 127.0.0.1 vp=0 vh=0	0	0	0	0	0	0	0
+direct ipdns 127.0.0.1 vp=0 vh=2	60	60	60	60	0	60	0
+direct ipdns 127.0.0.1 vp=1 vh=0	0	0	0	0	0	0	60
+direct ipdns 127.0.0.1 vp=1 vh=2	60	60	60	60	0	60	60
+direct ipwild 127.0.0.1 vp=0 vh=0	0	0	0	0	0	0	0
+direct ipwild 127.0.0.1 vp=0 vh=2	60	60	60	60	0	60	0
+direct ipwild 127.0.0.1 vp=1 vh=0	0	0	0	0	0	0	60
+direct ipwild 127.0.0.1 vp=1 vh=2	60	60	60	60	0	60	60
+direct ipwrong 127.0.0.1 vp=0 vh=0	0	0	0	0	0	0	0
+direct ipwrong 127.0.0.1 vp=0 vh=2	60	60	60	60	60	60	0
+direct ipwrong 127.0.0.1 vp=1 vh=0	0	0	0	0	0	0	60
+direct ipwrong 127.0.0.1 vp=1 vh=2	60	60	60	60	60	60	60
+direct upper a.pn.test vp=0 vh=0	0	0	0	0	0	0	0
+direct upper a.pn.test vp=0 vh=2	0	0	0	0	0	0	0
+direct upper a.pn.test vp=1 vh=0	0	0	0	0	0	0	0
+direct upper a.pn.test vp=1 vh=2	0	0	0	0	0	0	0
+direct wild a.pn.test vp=0 vh=0	0	0	0	0	0	0	0
+direct wild a.pn.test vp=0 vh=2	0	0	0	0	0	0	0
+direct wild a.pn.test vp=1 vh=0	0	0	0	0	0	0	0
+direct wild a.pn.test vp=1 vh=2	0	0	0	0	0	0	0
+direct wild bücher.pn.test vp=0 vh=0	0	0	0	0	0	0	0
+direct wild bücher.pn.test vp=0 vh=2	0	0	0	0	0	60	0
+direct wild bücher.pn.test vp=1 vh=0	0	0	0	0	0	0	0
+direct wild bücher.pn.test vp=1 vh=2	0	0	0	0	0	60	0
+direct wild pn.test vp=0 vh=0	0	0	0	0	0	0	0
+direct wild pn.test vp=0 vh=2	60	60	60	60	60	60	0
+direct wild pn.test vp=1 vh=0	0	0	0	0	0	0	60
+direct wild pn.test vp=1 vh=2	60	60	60	60	60	60	60
+direct wild x.a.pn.test vp=0 vh=0	0	0	0	0	0	0	0
+direct wild x.a.pn.test vp=0 vh=2	60	60	60	60	60	60	0
+direct wild x.a.pn.test vp=1 vh=0	0	0	0	0	0	0	60
+direct wild x.a.pn.test vp=1 vh=2	60	60	60	60	60	60	60
+direct wildmid a.pn.test vp=0 vh=0	0	0	0	0	0	0	0
+direct wildmid a.pn.test vp=0 vh=2	60	60	60	60	60	60	0
+direct wildmid a.pn.test vp=1 vh=0	0	0	0	0	0	0	60
+direct wildmid a.pn.test vp=1 vh=2	60	60	60	60	60	60	60
+direct wildpart a.pn.test vp=0 vh=0	0	0	0	0	0	0	0
+direct wildpart a.pn.test vp=0 vh=2	60	60	60	60	60	0	0
+direct wildpart a.pn.test vp=1 vh=0	0	0	0	0	0	0	60
+direct wildpart a.pn.test vp=1 vh=2	60	60	60	60	60	0	60
+direct wildpart ab.pn.test vp=0 vh=0	0	0	0	0	0	0	0
+direct wildpart ab.pn.test vp=0 vh=2	60	60	60	60	60	0	0
+direct wildpart ab.pn.test vp=1 vh=0	0	0	0	0	0	0	60
+direct wildpart ab.pn.test vp=1 vh=2	60	60	60	60	60	0	60
+direct wildtld a.pn.test vp=0 vh=0	0	0	0	0	0	0	0
+direct wildtld a.pn.test vp=0 vh=2	60	60	60	60	60	60	0
+direct wildtld a.pn.test vp=1 vh=0	0	0	0	0	0	0	60
+direct wildtld a.pn.test vp=1 vh=2	60	60	60	60	60	60	60
+direct wildtld pn.test vp=0 vh=0	0	0	0	0	0	0	0
+direct wildtld pn.test vp=0 vh=2	60	60	60	60	0	60	0
+direct wildtld pn.test vp=1 vh=0	0	0	0	0	0	0	60
+direct wildtld pn.test vp=1 vh=2	60	60	60	60	0	60	60
+direct wrong a.pn.test vp=0 vh=0	0	0	0	0	0	0	0
+direct wrong a.pn.test vp=0 vh=2	60	60	60	60	60	60	0
+direct wrong a.pn.test vp=1 vh=0	0	0	0	0	0	0	60
+direct wrong a.pn.test vp=1 vh=2	60	60	60	60	60	60	60
+direct zero a.pn.test vp=0 vh=0	0	0	0	0	0	0	0
+direct zero a.pn.test vp=0 vh=2	60	60	60	60	60	60	0
+direct zero a.pn.test vp=1 vh=0	0	0	0	0	0	0	60
+direct zero a.pn.test vp=1 vh=2	60	60	60	60	60	60	60
+direct zerotail a.pn.test vp=0 vh=0	0	0	0	0	0	0	0
+direct zerotail a.pn.test vp=0 vh=2	60	60	60	60	60	60	0
+direct zerotail a.pn.test vp=1 vh=0	0	0	0	0	0	0	60
+direct zerotail a.pn.test vp=1 vh=2	60	60	60	60	60	60	60
+direct+cablob good a.pn.test vp=0 vh=0	0	0	0	0	0	0	0
+direct+cablob good a.pn.test vp=0 vh=2	0	0	0	0	0	0	0
+direct+cablob good a.pn.test vp=1 vh=0	0	0	0	0	0	0	4|0
+direct+cablob good a.pn.test vp=1 vh=2	0	0	0	0	0	0	4|0
+direct+cablob ip 127.0.0.1 vp=0 vh=0	0	0	0	0	0	0	0
+direct+cablob ip 127.0.0.1 vp=0 vh=2	0	0	0	0	0	0	0
+direct+cablob ip 127.0.0.1 vp=1 vh=0	0	0	0	0	0	0	4|0
+direct+cablob ip 127.0.0.1 vp=1 vh=2	0	0	0	0	0	0	4|0
+direct+cablob ipwrong 127.0.0.1 vp=0 vh=0	0	0	0	0	0	0	0
+direct+cablob ipwrong 127.0.0.1 vp=0 vh=2	60	60	60	60	60	60	0
+direct+cablob ipwrong 127.0.0.1 vp=1 vh=0	0	0	0	0	0	0	4|60
+direct+cablob ipwrong 127.0.0.1 vp=1 vh=2	60	60	60	60	60	60	4|60
+direct+cablob wrong a.pn.test vp=0 vh=0	0	0	0	0	0	0	0
+direct+cablob wrong a.pn.test vp=0 vh=2	60	60	60	60	60	60	0
+direct+cablob wrong a.pn.test vp=1 vh=0	0	0	0	0	0	0	4|60
+direct+cablob wrong a.pn.test vp=1 vh=2	60	60	60	60	60	60	4|60
+direct+early-after-loose good a.pn.test vp=0 vh=0	0,0+reused	0,0+reused	0,0+reused	0,0+reused	0,0+reused	0,0+reused	0,0
+direct+early-after-loose good a.pn.test vp=0 vh=2	0,0	0,0	0,0	0,0	0,0	0,0	0,0
+direct+early-after-loose good a.pn.test vp=1 vh=0	0,0	0,0	0,0	0,0	0,0	0,0	0,0
+direct+early-after-loose good a.pn.test vp=1 vh=2	0,0	0,0	0,0	0,0	0,0	0,0	0,0
+direct+early-after-loose ip 127.0.0.1 vp=0 vh=0	0,0+reused	0,0+reused	0,0+reused	0,0+reused	0,0+reused	0,0+reused	0,0
+direct+early-after-loose ip 127.0.0.1 vp=0 vh=2	0,0	0,0	0,0	0,0	0,0	0,0	0,0
+direct+early-after-loose ip 127.0.0.1 vp=1 vh=0	0,0	0,0	0,0	0,0	0,0	0,0	0,0
+direct+early-after-loose ip 127.0.0.1 vp=1 vh=2	0,0	0,0	0,0	0,0	0,0	0,0	0,0
+direct+early-after-loose ipwrong 127.0.0.1 vp=0 vh=0	0,0+reused	0,0+reused	0,0+reused	0,0+reused	0,0+reused	0,0+reused	0,0
+direct+early-after-loose ipwrong 127.0.0.1 vp=0 vh=2	0,60	0,60	0,60	0,60	0,60	0,60	0,0
+direct+early-after-loose ipwrong 127.0.0.1 vp=1 vh=0	0,0	0,0	0,0	0,0	0,0	0,0	0,60
+direct+early-after-loose ipwrong 127.0.0.1 vp=1 vh=2	0,60	0,60	0,60	0,60	0,60	0,60	0,60
+direct+early-after-loose wrong a.pn.test vp=0 vh=0	0,0+reused	0,0+reused	0,0+reused	0,0+reused	0,0+reused	0,0+reused	0,0
+direct+early-after-loose wrong a.pn.test vp=0 vh=2	0,60	0,60	0,60	0,60	0,60	0,60	0,0
+direct+early-after-loose wrong a.pn.test vp=1 vh=0	0,0	0,0	0,0	0,0	0,0	0,0	0,60
+direct+early-after-loose wrong a.pn.test vp=1 vh=2	0,60	0,60	0,60	0,60	0,60	0,60	0,60
+direct+otherpin good a.pn.test vp=0 vh=0	90	90	90	90	90	90	setopt:pin=4 0
+direct+otherpin good a.pn.test vp=0 vh=2	90	90	90	90	90	90	setopt:pin=4 0
+direct+otherpin good a.pn.test vp=1 vh=0	90	90	90	90	90	90	setopt:pin=4 0
+direct+otherpin good a.pn.test vp=1 vh=2	90	90	90	90	90	90	setopt:pin=4 0
+direct+otherpin ip 127.0.0.1 vp=0 vh=0	90	90	90	90	90	90	setopt:pin=4 0
+direct+otherpin ip 127.0.0.1 vp=0 vh=2	90	90	90	90	90	90	setopt:pin=4 0
+direct+otherpin ip 127.0.0.1 vp=1 vh=0	90	90	90	90	90	90	setopt:pin=4 0
+direct+otherpin ip 127.0.0.1 vp=1 vh=2	90	90	90	90	90	90	setopt:pin=4 0
+direct+otherpin ipwrong 127.0.0.1 vp=0 vh=0	90	90	90	90	90	90	setopt:pin=4 0
+direct+otherpin ipwrong 127.0.0.1 vp=0 vh=2	60	60	60	60	60	60	setopt:pin=4 0
+direct+otherpin ipwrong 127.0.0.1 vp=1 vh=0	90	90	90	90	90	90	setopt:pin=4 60
+direct+otherpin ipwrong 127.0.0.1 vp=1 vh=2	60	60	60	60	60	60	setopt:pin=4 60
+direct+otherpin wrong a.pn.test vp=0 vh=0	90	90	90	90	90	90	setopt:pin=4 0
+direct+otherpin wrong a.pn.test vp=0 vh=2	60	60	60	60	60	60	setopt:pin=4 0
+direct+otherpin wrong a.pn.test vp=1 vh=0	90	90	90	90	90	90	setopt:pin=4 60
+direct+otherpin wrong a.pn.test vp=1 vh=2	60	60	60	60	60	60	setopt:pin=4 60
+direct+pin good a.pn.test vp=0 vh=0	0	0	0	0	0	0	setopt:pin=4 0
+direct+pin good a.pn.test vp=0 vh=2	0	0	0	0	0	0	setopt:pin=4 0
+direct+pin good a.pn.test vp=1 vh=0	0	0	0	0	0	0	setopt:pin=4 0
+direct+pin good a.pn.test vp=1 vh=2	0	0	0	0	0	0	setopt:pin=4 0
+direct+pin ip 127.0.0.1 vp=0 vh=0	0	0	0	0	0	0	setopt:pin=4 0
+direct+pin ip 127.0.0.1 vp=0 vh=2	0	0	0	0	0	0	setopt:pin=4 0
+direct+pin ip 127.0.0.1 vp=1 vh=0	0	0	0	0	0	0	setopt:pin=4 0
+direct+pin ip 127.0.0.1 vp=1 vh=2	0	0	0	0	0	0	setopt:pin=4 0
+direct+pin ipwrong 127.0.0.1 vp=0 vh=0	0	0	0	0	0	0	setopt:pin=4 0
+direct+pin ipwrong 127.0.0.1 vp=0 vh=2	60	60	60	60	60	60	setopt:pin=4 0
+direct+pin ipwrong 127.0.0.1 vp=1 vh=0	0	0	0	0	0	0	setopt:pin=4 60
+direct+pin ipwrong 127.0.0.1 vp=1 vh=2	60	60	60	60	60	60	setopt:pin=4 60
+direct+pin wrong a.pn.test vp=0 vh=0	0	0	0	0	0	0	setopt:pin=4 0
+direct+pin wrong a.pn.test vp=0 vh=2	60	60	60	60	60	60	setopt:pin=4 0
+direct+pin wrong a.pn.test vp=1 vh=0	0	0	0	0	0	0	setopt:pin=4 60
+direct+pin wrong a.pn.test vp=1 vh=2	60	60	60	60	60	60	setopt:pin=4 60
+direct+pin+untrustedca good a.pn.test vp=0 vh=0	0	0	0	0	0	0	setopt:pin=4 0
+direct+pin+untrustedca good a.pn.test vp=0 vh=2	0	0	0	0	0	0	setopt:pin=4 0
+direct+pin+untrustedca good a.pn.test vp=1 vh=0	60	60	60	60	60	77	setopt:pin=4 60
+direct+pin+untrustedca good a.pn.test vp=1 vh=2	60	60	60	60	60	77	setopt:pin=4 60
+direct+pin+untrustedca ip 127.0.0.1 vp=0 vh=0	0	0	0	0	0	0	setopt:pin=4 0
+direct+pin+untrustedca ip 127.0.0.1 vp=0 vh=2	0	0	0	0	0	0	setopt:pin=4 0
+direct+pin+untrustedca ip 127.0.0.1 vp=1 vh=0	60	60	60	60	60	77	setopt:pin=4 60
+direct+pin+untrustedca ip 127.0.0.1 vp=1 vh=2	60	60	60	60	60	77	setopt:pin=4 60
+direct+pin+untrustedca ipwrong 127.0.0.1 vp=0 vh=0	0	0	0	0	0	0	setopt:pin=4 0
+direct+pin+untrustedca ipwrong 127.0.0.1 vp=0 vh=2	60	60	60	60	60	60	setopt:pin=4 0
+direct+pin+untrustedca ipwrong 127.0.0.1 vp=1 vh=0	60	60	60	60	60	77	setopt:pin=4 60
+direct+pin+untrustedca ipwrong 127.0.0.1 vp=1 vh=2	60	60	60	60	60	77	setopt:pin=4 60
+direct+pin+untrustedca wrong a.pn.test vp=0 vh=0	0	0	0	0	0	0	setopt:pin=4 0
+direct+pin+untrustedca wrong a.pn.test vp=0 vh=2	60	60	60	60	60	60	setopt:pin=4 0
+direct+pin+untrustedca wrong a.pn.test vp=1 vh=0	60	60	60	60	60	77	setopt:pin=4 60
+direct+pin+untrustedca wrong a.pn.test vp=1 vh=2	60	60	60	60	60	77	setopt:pin=4 60
+direct+resume-after-loose good a.pn.test vp=0 vh=0	0,0+reused	0,0+reused	0,0+reused	0,0+reused	0,0+reused	0,0+reused	0,0
+direct+resume-after-loose good a.pn.test vp=0 vh=2	0,0	0,0	0,0	0,0	0,0	0,0	0,0
+direct+resume-after-loose good a.pn.test vp=1 vh=0	0,0	0,0	0,0	0,0	0,0	0,0	0,0
+direct+resume-after-loose good a.pn.test vp=1 vh=2	0,0	0,0	0,0	0,0	0,0	0,0	0,0
+direct+resume-after-loose ip 127.0.0.1 vp=0 vh=0	0,0+reused	0,0+reused	0,0+reused	0,0+reused	0,0+reused	0,0+reused	0,0
+direct+resume-after-loose ip 127.0.0.1 vp=0 vh=2	0,0	0,0	0,0	0,0	0,0	0,0	0,0
+direct+resume-after-loose ip 127.0.0.1 vp=1 vh=0	0,0	0,0	0,0	0,0	0,0	0,0	0,0
+direct+resume-after-loose ip 127.0.0.1 vp=1 vh=2	0,0	0,0	0,0	0,0	0,0	0,0	0,0
+direct+resume-after-loose ipwrong 127.0.0.1 vp=0 vh=0	0,0+reused	0,0+reused	0,0+reused	0,0+reused	0,0+reused	0,0+reused	0,0
+direct+resume-after-loose ipwrong 127.0.0.1 vp=0 vh=2	0,60	0,60	0,60	0,60	0,60	0,60	0,0
+direct+resume-after-loose ipwrong 127.0.0.1 vp=1 vh=0	0,0	0,0	0,0	0,0	0,0	0,0	0,60
+direct+resume-after-loose ipwrong 127.0.0.1 vp=1 vh=2	0,60	0,60	0,60	0,60	0,60	0,60	0,60
+direct+resume-after-loose wrong a.pn.test vp=0 vh=0	0,0+reused	0,0+reused	0,0+reused	0,0+reused	0,0+reused	0,0+reused	0,0
+direct+resume-after-loose wrong a.pn.test vp=0 vh=2	0,60	0,60	0,60	0,60	0,60	0,60	0,0
+direct+resume-after-loose wrong a.pn.test vp=1 vh=0	0,0	0,0	0,0	0,0	0,0	0,0	0,60
+direct+resume-after-loose wrong a.pn.test vp=1 vh=2	0,60	0,60	0,60	0,60	0,60	0,60	0,60
+direct+resume-after-nohost good a.pn.test vp=0 vh=0	0,0	0,0	0,0	0,0	0,0	0,0	0,0
+direct+resume-after-nohost good a.pn.test vp=0 vh=2	0,0	0,0	0,0	0,0	0,0	0,0	0,0
+direct+resume-after-nohost good a.pn.test vp=1 vh=0	0,0+reused	0,0+reused	0,0+reused	0,0+reused	0,0+reused	0,0+reused	0,0
+direct+resume-after-nohost good a.pn.test vp=1 vh=2	0,0	0,0	0,0	0,0	0,0	0,0	0,0
+direct+resume-after-nohost ip 127.0.0.1 vp=0 vh=0	0,0	0,0	0,0	0,0	0,0	0,0	0,0
+direct+resume-after-nohost ip 127.0.0.1 vp=0 vh=2	0,0	0,0	0,0	0,0	0,0	0,0	0,0
+direct+resume-after-nohost ip 127.0.0.1 vp=1 vh=0	0,0+reused	0,0+reused	0,0+reused	0,0+reused	0,0+reused	0,0+reused	0,0
+direct+resume-after-nohost ip 127.0.0.1 vp=1 vh=2	0,0	0,0	0,0	0,0	0,0	0,0	0,0
+direct+resume-after-nohost ipwrong 127.0.0.1 vp=0 vh=0	0,0	0,0	0,0	0,0	0,0	0,0	60,0
+direct+resume-after-nohost ipwrong 127.0.0.1 vp=0 vh=2	0,60	0,60	0,60	0,60	0,60	0,60	60,0
+direct+resume-after-nohost ipwrong 127.0.0.1 vp=1 vh=0	0,0+reused	0,0+reused	0,0+reused	0,0+reused	0,0+reused	0,0+reused	60,60
+direct+resume-after-nohost ipwrong 127.0.0.1 vp=1 vh=2	0,60	0,60	0,60	0,60	0,60	0,60	60,60
+direct+resume-after-nohost wrong a.pn.test vp=0 vh=0	0,0	0,0	0,0	0,0	0,0	0,0	60,0
+direct+resume-after-nohost wrong a.pn.test vp=0 vh=2	0,60	0,60	0,60	0,60	0,60	0,60	60,0
+direct+resume-after-nohost wrong a.pn.test vp=1 vh=0	0,0+reused	0,0+reused	0,0+reused	0,0+reused	0,0+reused	0,0+reused	60,60
+direct+resume-after-nohost wrong a.pn.test vp=1 vh=2	0,60	0,60	0,60	0,60	0,60	0,60	60,60
+direct+twice good a.pn.test vp=0 vh=0	0,0+reused	0,0+reused	0,0+reused	0,0+reused	0,0+reused	0,0+reused	0,0
+direct+twice good a.pn.test vp=0 vh=2	0,0+reused	0,0+reused	0,0+reused	0,0+reused	0,0+reused	0,0+reused	0,0
+direct+twice good a.pn.test vp=1 vh=0	0,0+reused	0,0+reused	0,0+reused	0,0+reused	0,0+reused	0,0+reused	0,0
+direct+twice good a.pn.test vp=1 vh=2	0,0+reused	0,0+reused	0,0+reused	0,0+reused	0,0+reused	0,0+reused	0,0
+direct+twice ip 127.0.0.1 vp=0 vh=0	0,0+reused	0,0+reused	0,0+reused	0,0+reused	0,0+reused	0,0+reused	0,0
+direct+twice ip 127.0.0.1 vp=0 vh=2	0,0+reused	0,0+reused	0,0+reused	0,0+reused	0,0+reused	0,0+reused	0,0
+direct+twice ip 127.0.0.1 vp=1 vh=0	0,0+reused	0,0+reused	0,0+reused	0,0+reused	0,0+reused	0,0+reused	0,0
+direct+twice ip 127.0.0.1 vp=1 vh=2	0,0+reused	0,0+reused	0,0+reused	0,0+reused	0,0+reused	0,0+reused	0,0
+direct+twice ipwrong 127.0.0.1 vp=0 vh=0	0,0+reused	0,0+reused	0,0+reused	0,0+reused	0,0+reused	0,0+reused	0,0
+direct+twice ipwrong 127.0.0.1 vp=0 vh=2	60,60	60,60	60,60	60,60	60,60	60,60	0,0
+direct+twice ipwrong 127.0.0.1 vp=1 vh=0	0,0+reused	0,0+reused	0,0+reused	0,0+reused	0,0+reused	0,0+reused	60,60
+direct+twice ipwrong 127.0.0.1 vp=1 vh=2	60,60	60,60	60,60	60,60	60,60	60,60	60,60
+direct+twice wrong a.pn.test vp=0 vh=0	0,0+reused	0,0+reused	0,0+reused	0,0+reused	0,0+reused	0,0+reused	0,0
+direct+twice wrong a.pn.test vp=0 vh=2	60,60	60,60	60,60	60,60	60,60	60,60	0,0
+direct+twice wrong a.pn.test vp=1 vh=0	0,0+reused	0,0+reused	0,0+reused	0,0+reused	0,0+reused	0,0+reused	60,60
+direct+twice wrong a.pn.test vp=1 vh=2	60,60	60,60	60,60	60,60	60,60	60,60	60,60
+direct+twice-early good a.pn.test vp=0 vh=0	0,0+reused	0,0+reused	0,0+reused	0,0+reused	0,0+reused	0,0+reused	0,0
+direct+twice-early good a.pn.test vp=0 vh=2	0,0+reused	0,0+reused	0,0+reused	0,0+reused	0,0+reused	0,0+reused	0,0
+direct+twice-early good a.pn.test vp=1 vh=0	0,0+reused	0,0+reused	0,0+reused	0,0+reused	0,0+reused	0,0+reused	0,0
+direct+twice-early good a.pn.test vp=1 vh=2	0,0+reused	0,0+reused	0,0+reused	0,0+reused	0,0+reused	0,0+reused	0,0
+direct+twice-early ip 127.0.0.1 vp=0 vh=0	0,0+reused	0,0+reused	0,0+reused	0,0+reused	0,0+reused	0,0+reused	0,0
+direct+twice-early ip 127.0.0.1 vp=0 vh=2	0,0+reused	0,0+reused	0,0+reused	0,0+reused	0,0+reused	0,0+reused	0,0
+direct+twice-early ip 127.0.0.1 vp=1 vh=0	0,0+reused	0,0+reused	0,0+reused	0,0+reused	0,0+reused	0,0+reused	0,0
+direct+twice-early ip 127.0.0.1 vp=1 vh=2	0,0+reused	0,0+reused	0,0+reused	0,0+reused	0,0+reused	0,0+reused	0,0
+direct+twice-early ipwrong 127.0.0.1 vp=0 vh=0	0,0+reused	0,0+reused	0,0+reused	0,0+reused	0,0+reused	0,0+reused	0,0
+direct+twice-early ipwrong 127.0.0.1 vp=0 vh=2	60,60	60,60	60,60	60,60	60,60	60,60	0,0
+direct+twice-early ipwrong 127.0.0.1 vp=1 vh=0	0,0+reused	0,0+reused	0,0+reused	0,0+reused	0,0+reused	0,0+reused	60,60
+direct+twice-early ipwrong 127.0.0.1 vp=1 vh=2	60,60	60,60	60,60	60,60	60,60	60,60	60,60
+direct+twice-early wrong a.pn.test vp=0 vh=0	0,0+reused	0,0+reused	0,0+reused	0,0+reused	0,0+reused	0,0+reused	0,0
+direct+twice-early wrong a.pn.test vp=0 vh=2	60,60	60,60	60,60	60,60	60,60	60,60	0,0
+direct+twice-early wrong a.pn.test vp=1 vh=0	0,0+reused	0,0+reused	0,0+reused	0,0+reused	0,0+reused	0,0+reused	60,60
+direct+twice-early wrong a.pn.test vp=1 vh=2	60,60	60,60	60,60	60,60	60,60	60,60	60,60
+direct+untrustedca good a.pn.test vp=0 vh=0	0	0	0	0	0	0	0
+direct+untrustedca good a.pn.test vp=0 vh=2	0	0	0	0	0	0	0
+direct+untrustedca good a.pn.test vp=1 vh=0	60	60	60	60	60	77	60
+direct+untrustedca good a.pn.test vp=1 vh=2	60	60	60	60	60	77	60
+direct+untrustedca ip 127.0.0.1 vp=0 vh=0	0	0	0	0	0	0	0
+direct+untrustedca ip 127.0.0.1 vp=0 vh=2	0	0	0	0	0	0	0
+direct+untrustedca ip 127.0.0.1 vp=1 vh=0	60	60	60	60	60	77	60
+direct+untrustedca ip 127.0.0.1 vp=1 vh=2	60	60	60	60	60	77	60
+direct+untrustedca ipwrong 127.0.0.1 vp=0 vh=0	0	0	0	0	0	0	0
+direct+untrustedca ipwrong 127.0.0.1 vp=0 vh=2	60	60	60	60	60	60	0
+direct+untrustedca ipwrong 127.0.0.1 vp=1 vh=0	60	60	60	60	60	77	60
+direct+untrustedca ipwrong 127.0.0.1 vp=1 vh=2	60	60	60	60	60	77	60
+direct+untrustedca wrong a.pn.test vp=0 vh=0	0	0	0	0	0	0	0
+direct+untrustedca wrong a.pn.test vp=0 vh=2	60	60	60	60	60	60	0
+direct+untrustedca wrong a.pn.test vp=1 vh=0	60	60	60	60	60	77	60
+direct+untrustedca wrong a.pn.test vp=1 vh=2	60	60	60	60	60	77	60
+h3 cn2first a.pn.test vp=0 vh=0	0	0	0	0	-	0	-
+h3 cn2first a.pn.test vp=0 vh=2	60	60	60	60	-	60	-
+h3 cn2first a.pn.test vp=1 vh=0	0	0	0	0	-	0	-
+h3 cn2first a.pn.test vp=1 vh=2	60	60	60	60	-	60	-
+h3 cn2last a.pn.test vp=0 vh=0	0	0	0	0	-	0	-
+h3 cn2last a.pn.test vp=0 vh=2	60	60	60	60	-	0	-
+h3 cn2last a.pn.test vp=1 vh=0	0	0	0	0	-	0	-
+h3 cn2last a.pn.test vp=1 vh=2	60	60	60	60	-	0	-
+h3 cnip a.pn.test vp=0 vh=0	0	0	0	0	-	0	-
+h3 cnip a.pn.test vp=0 vh=2	60	60	60	60	-	60	-
+h3 cnip a.pn.test vp=1 vh=0	0	0	0	0	-	0	-
+h3 cnip a.pn.test vp=1 vh=2	60	60	60	60	-	60	-
+h3 cnmail a.pn.test vp=0 vh=0	0	0	0	0	-	0	-
+h3 cnmail a.pn.test vp=0 vh=2	60	60	60	0	-	0	-
+h3 cnmail a.pn.test vp=1 vh=0	0	0	0	0	-	0	-
+h3 cnmail a.pn.test vp=1 vh=2	60	60	60	0	-	0	-
+h3 cnonly a.pn.test vp=0 vh=0	0	0	0	0	-	0	-
+h3 cnonly a.pn.test vp=0 vh=2	60	60	60	0	-	0	-
+h3 cnonly a.pn.test vp=1 vh=0	0	0	0	0	-	0	-
+h3 cnonly a.pn.test vp=1 vh=2	60	60	60	0	-	0	-
+h3 cnsan a.pn.test vp=0 vh=0	0	0	0	0	-	0	-
+h3 cnsan a.pn.test vp=0 vh=2	60	60	60	60	-	60	-
+h3 cnsan a.pn.test vp=1 vh=0	0	0	0	0	-	0	-
+h3 cnsan a.pn.test vp=1 vh=2	60	60	60	60	-	60	-
+h3 cnwild a.pn.test vp=0 vh=0	0	0	0	0	-	0	-
+h3 cnwild a.pn.test vp=0 vh=2	60	60	60	0	-	0	-
+h3 cnwild a.pn.test vp=1 vh=0	0	0	0	0	-	0	-
+h3 cnwild a.pn.test vp=1 vh=2	60	60	60	0	-	0	-
+h3 dotsan a.pn.test vp=0 vh=0	0	0	0	0	-	0	-
+h3 dotsan a.pn.test vp=0 vh=2	60	60	60	60	-	0	-
+h3 dotsan a.pn.test vp=1 vh=0	0	0	0	0	-	0	-
+h3 dotsan a.pn.test vp=1 vh=2	60	60	60	60	-	0	-
+h3 dotsan a.pn.test. vp=0 vh=0	0	0	0	0	-	0	-
+h3 dotsan a.pn.test. vp=0 vh=2	60	60	60	60	-	0	-
+h3 dotsan a.pn.test. vp=1 vh=0	0	0	0	0	-	0	-
+h3 dotsan a.pn.test. vp=1 vh=2	60	60	60	60	-	0	-
+h3 good A.PN.TEST vp=0 vh=0	0	0	0	0	-	0	-
+h3 good A.PN.TEST vp=0 vh=2	0	0	0	0	-	0	-
+h3 good A.PN.TEST vp=1 vh=0	0	0	0	0	-	0	-
+h3 good A.PN.TEST vp=1 vh=2	0	0	0	0	-	0	-
+h3 good a.pn.test vp=0 vh=0	0	0	0	0	-	0	-
+h3 good a.pn.test vp=0 vh=2	0	0	0	0	-	0	-
+h3 good a.pn.test vp=1 vh=0	0	0	0	0	-	0	-
+h3 good a.pn.test vp=1 vh=2	0	0	0	0	-	0	-
+h3 good a.pn.test. vp=0 vh=0	0	0	0	0	-	0	-
+h3 good a.pn.test. vp=0 vh=2	0	0	0	0	-	0	-
+h3 good a.pn.test. vp=1 vh=0	0	0	0	0	-	0	-
+h3 good a.pn.test. vp=1 vh=2	0	0	0	0	-	0	-
+h3 good b.pn.test vp=0 vh=0	0	0	0	0	-	0	-
+h3 good b.pn.test vp=0 vh=2	60	60	60	60	-	60	-
+h3 good b.pn.test vp=1 vh=0	0	0	0	0	-	0	-
+h3 good b.pn.test vp=1 vh=2	60	60	60	60	-	60	-
+h3 idn bücher.pn.test vp=0 vh=0	0	0	0	0	-	0	-
+h3 idn bücher.pn.test vp=0 vh=2	0	0	0	0	-	0	-
+h3 idn bücher.pn.test vp=1 vh=0	0	0	0	0	-	0	-
+h3 idn bücher.pn.test vp=1 vh=2	0	0	0	0	-	0	-
+h3 idn xn--bcher-kva.pn.test vp=0 vh=0	0	0	0	0	-	0	-
+h3 idn xn--bcher-kva.pn.test vp=0 vh=2	0	0	0	0	-	0	-
+h3 idn xn--bcher-kva.pn.test vp=1 vh=0	0	0	0	0	-	0	-
+h3 idn xn--bcher-kva.pn.test vp=1 vh=2	0	0	0	0	-	0	-
+h3 idnu8 bücher.pn.test vp=0 vh=0	0	0	0	0	-	0	-
+h3 idnu8 bücher.pn.test vp=0 vh=2	60	60	60	60	-	60	-
+h3 idnu8 bücher.pn.test vp=1 vh=0	0	0	0	0	-	0	-
+h3 idnu8 bücher.pn.test vp=1 vh=2	60	60	60	60	-	60	-
+h3 ip 127.0.0.1 vp=0 vh=0	0	0	0	0	-	0	-
+h3 ip 127.0.0.1 vp=0 vh=2	0	0	0	0	-	0	-
+h3 ip 127.0.0.1 vp=1 vh=0	0	0	0	0	-	0	-
+h3 ip 127.0.0.1 vp=1 vh=2	0	0	0	0	-	0	-
+h3 ip a.pn.test vp=0 vh=0	0	0	0	0	-	0	-
+h3 ip a.pn.test vp=0 vh=2	60	60	60	60	-	60	-
+h3 ip a.pn.test vp=1 vh=0	0	0	0	0	-	0	-
+h3 ip a.pn.test vp=1 vh=2	60	60	60	60	-	60	-
+h3 ipcn 127.0.0.1 vp=0 vh=0	0	0	0	0	-	0	-
+h3 ipcn 127.0.0.1 vp=0 vh=2	60	60	60	60	-	60	-
+h3 ipcn 127.0.0.1 vp=1 vh=0	0	0	0	0	-	0	-
+h3 ipcn 127.0.0.1 vp=1 vh=2	60	60	60	60	-	60	-
+h3 ipdns 127.0.0.1 vp=0 vh=0	0	0	0	0	-	0	-
+h3 ipdns 127.0.0.1 vp=0 vh=2	60	60	60	60	-	60	-
+h3 ipdns 127.0.0.1 vp=1 vh=0	0	0	0	0	-	0	-
+h3 ipdns 127.0.0.1 vp=1 vh=2	60	60	60	60	-	60	-
+h3 ipwild 127.0.0.1 vp=0 vh=0	0	0	0	0	-	0	-
+h3 ipwild 127.0.0.1 vp=0 vh=2	60	60	60	60	-	60	-
+h3 ipwild 127.0.0.1 vp=1 vh=0	0	0	0	0	-	0	-
+h3 ipwild 127.0.0.1 vp=1 vh=2	60	60	60	60	-	60	-
+h3 ipwrong 127.0.0.1 vp=0 vh=0	0	0	0	0	-	0	-
+h3 ipwrong 127.0.0.1 vp=0 vh=2	60	60	60	60	-	60	-
+h3 ipwrong 127.0.0.1 vp=1 vh=0	0	0	0	0	-	0	-
+h3 ipwrong 127.0.0.1 vp=1 vh=2	60	60	60	60	-	60	-
+h3 upper a.pn.test vp=0 vh=0	0	0	0	0	-	0	-
+h3 upper a.pn.test vp=0 vh=2	0	0	0	0	-	0	-
+h3 upper a.pn.test vp=1 vh=0	0	0	0	0	-	0	-
+h3 upper a.pn.test vp=1 vh=2	0	0	0	0	-	0	-
+h3 wild a.pn.test vp=0 vh=0	0	0	0	0	-	0	-
+h3 wild a.pn.test vp=0 vh=2	0	0	0	0	-	0	-
+h3 wild a.pn.test vp=1 vh=0	0	0	0	0	-	0	-
+h3 wild a.pn.test vp=1 vh=2	0	0	0	0	-	0	-
+h3 wild bücher.pn.test vp=0 vh=0	0	0	0	0	-	0	-
+h3 wild bücher.pn.test vp=0 vh=2	0	0	0	0	-	60	-
+h3 wild bücher.pn.test vp=1 vh=0	0	0	0	0	-	0	-
+h3 wild bücher.pn.test vp=1 vh=2	0	0	0	0	-	60	-
+h3 wild pn.test vp=0 vh=0	0	0	0	0	-	0	-
+h3 wild pn.test vp=0 vh=2	60	60	60	60	-	60	-
+h3 wild pn.test vp=1 vh=0	0	0	0	0	-	0	-
+h3 wild pn.test vp=1 vh=2	60	60	60	60	-	60	-
+h3 wild x.a.pn.test vp=0 vh=0	0	0	0	0	-	0	-
+h3 wild x.a.pn.test vp=0 vh=2	60	60	60	60	-	60	-
+h3 wild x.a.pn.test vp=1 vh=0	0	0	0	0	-	0	-
+h3 wild x.a.pn.test vp=1 vh=2	60	60	60	60	-	60	-
+h3 wildmid a.pn.test vp=0 vh=0	0	0	0	0	-	0	-
+h3 wildmid a.pn.test vp=0 vh=2	60	60	60	60	-	60	-
+h3 wildmid a.pn.test vp=1 vh=0	0	0	0	0	-	0	-
+h3 wildmid a.pn.test vp=1 vh=2	60	60	60	60	-	60	-
+h3 wildpart a.pn.test vp=0 vh=0	0	0	0	0	-	0	-
+h3 wildpart a.pn.test vp=0 vh=2	60	60	60	60	-	0	-
+h3 wildpart a.pn.test vp=1 vh=0	0	0	0	0	-	0	-
+h3 wildpart a.pn.test vp=1 vh=2	60	60	60	60	-	0	-
+h3 wildpart ab.pn.test vp=0 vh=0	0	0	0	0	-	0	-
+h3 wildpart ab.pn.test vp=0 vh=2	60	60	60	60	-	0	-
+h3 wildpart ab.pn.test vp=1 vh=0	0	0	0	0	-	0	-
+h3 wildpart ab.pn.test vp=1 vh=2	60	60	60	60	-	0	-
+h3 wildtld a.pn.test vp=0 vh=0	0	0	0	0	-	0	-
+h3 wildtld a.pn.test vp=0 vh=2	60	60	60	60	-	60	-
+h3 wildtld a.pn.test vp=1 vh=0	0	0	0	0	-	0	-
+h3 wildtld a.pn.test vp=1 vh=2	60	60	60	60	-	60	-
+h3 wildtld pn.test vp=0 vh=0	0	0	0	0	-	0	-
+h3 wildtld pn.test vp=0 vh=2	60	60	60	60	-	60	-
+h3 wildtld pn.test vp=1 vh=0	0	0	0	0	-	0	-
+h3 wildtld pn.test vp=1 vh=2	60	60	60	60	-	60	-
+h3 wrong a.pn.test vp=0 vh=0	0	0	0	0	-	0	-
+h3 wrong a.pn.test vp=0 vh=2	60	60	60	60	-	60	-
+h3 wrong a.pn.test vp=1 vh=0	0	0	0	0	-	0	-
+h3 wrong a.pn.test vp=1 vh=2	60	60	60	60	-	60	-
+h3 zero a.pn.test vp=0 vh=0	0	0	0	0	-	0	-
+h3 zero a.pn.test vp=0 vh=2	60	60	60	60	-	60	-
+h3 zero a.pn.test vp=1 vh=0	0	0	0	0	-	0	-
+h3 zero a.pn.test vp=1 vh=2	60	60	60	60	-	60	-
+h3 zerotail a.pn.test vp=0 vh=0	0	0	0	0	-	0	-
+h3 zerotail a.pn.test vp=0 vh=2	60	60	60	60	-	60	-
+h3 zerotail a.pn.test vp=1 vh=0	0	0	0	0	-	0	-
+h3 zerotail a.pn.test vp=1 vh=2	60	60	60	60	-	60	-
+h3+early-after-loose good a.pn.test vp=0 vh=0	0,0+reused	0,0+reused	0,0	0,0+reused	-	0,0+reused	-
+h3+early-after-loose good a.pn.test vp=0 vh=2	0,0	0,0	0,0	0,0	-	0,0	-
+h3+early-after-loose good a.pn.test vp=1 vh=0	0,0	0,0	0,0	0,0	-	0,0	-
+h3+early-after-loose good a.pn.test vp=1 vh=2	0,0	0,0	0,0	0,0	-	0,0	-
+h3+early-after-loose ip 127.0.0.1 vp=0 vh=0	0,0+reused	0,0+reused	0,0	0,0+reused	-	0,0+reused	-
+h3+early-after-loose ip 127.0.0.1 vp=0 vh=2	0,0	0,0	0,0	0,0	-	0,0	-
+h3+early-after-loose ip 127.0.0.1 vp=1 vh=0	0,0	0,0	0,0	0,0	-	0,0	-
+h3+early-after-loose ip 127.0.0.1 vp=1 vh=2	0,0	0,0	0,0	0,0	-	0,0	-
+h3+early-after-loose ipwrong 127.0.0.1 vp=0 vh=0	0,0+reused	0,0+reused	0,0	0,0+reused	-	0,0+reused	-
+h3+early-after-loose ipwrong 127.0.0.1 vp=0 vh=2	0,60	0,60	0,60	0,60	-	0,60	-
+h3+early-after-loose ipwrong 127.0.0.1 vp=1 vh=0	0,0	0,0	0,0	0,0	-	0,0	-
+h3+early-after-loose ipwrong 127.0.0.1 vp=1 vh=2	0,60	0,60	0,60	0,60	-	0,60	-
+h3+early-after-loose wrong a.pn.test vp=0 vh=0	0,0+reused	0,0+reused	0,0	0,0+reused	-	0,0+reused	-
+h3+early-after-loose wrong a.pn.test vp=0 vh=2	0,60	0,60	0,60	0,60	-	0,60	-
+h3+early-after-loose wrong a.pn.test vp=1 vh=0	0,0	0,0	0,0	0,0	-	0,0	-
+h3+early-after-loose wrong a.pn.test vp=1 vh=2	0,60	0,60	0,60	0,60	-	0,60	-
+h3+pin good a.pn.test vp=0 vh=0	0	0	0	0	-	0	-
+h3+pin good a.pn.test vp=0 vh=2	0	0	0	0	-	0	-
+h3+pin good a.pn.test vp=1 vh=0	0	0	0	0	-	0	-
+h3+pin good a.pn.test vp=1 vh=2	0	0	0	0	-	0	-
+h3+pin ip 127.0.0.1 vp=0 vh=0	0	0	0	0	-	0	-
+h3+pin ip 127.0.0.1 vp=0 vh=2	0	0	0	0	-	0	-
+h3+pin ip 127.0.0.1 vp=1 vh=0	0	0	0	0	-	0	-
+h3+pin ip 127.0.0.1 vp=1 vh=2	0	0	0	0	-	0	-
+h3+pin ipwrong 127.0.0.1 vp=0 vh=0	0	0	0	0	-	0	-
+h3+pin ipwrong 127.0.0.1 vp=0 vh=2	60	60	60	60	-	60	-
+h3+pin ipwrong 127.0.0.1 vp=1 vh=0	0	0	0	0	-	0	-
+h3+pin ipwrong 127.0.0.1 vp=1 vh=2	60	60	60	60	-	60	-
+h3+pin wrong a.pn.test vp=0 vh=0	0	0	0	0	-	0	-
+h3+pin wrong a.pn.test vp=0 vh=2	60	60	60	60	-	60	-
+h3+pin wrong a.pn.test vp=1 vh=0	0	0	0	0	-	0	-
+h3+pin wrong a.pn.test vp=1 vh=2	60	60	60	60	-	60	-
+h3+resume-after-loose good a.pn.test vp=0 vh=0	0,0+reused	0,0+reused	0,0	0,0+reused	-	0,0+reused	-
+h3+resume-after-loose good a.pn.test vp=0 vh=2	0,0	0,0	0,0	0,0	-	0,0	-
+h3+resume-after-loose good a.pn.test vp=1 vh=0	0,0	0,0	0,0	0,0	-	0,0	-
+h3+resume-after-loose good a.pn.test vp=1 vh=2	0,0	0,0	0,0	0,0	-	0,0	-
+h3+resume-after-loose ip 127.0.0.1 vp=0 vh=0	0,0+reused	0,0+reused	0,0	0,0+reused	-	0,0+reused	-
+h3+resume-after-loose ip 127.0.0.1 vp=0 vh=2	0,0	0,0	0,0	0,0	-	0,0	-
+h3+resume-after-loose ip 127.0.0.1 vp=1 vh=0	0,0	0,0	0,0	0,0	-	0,0	-
+h3+resume-after-loose ip 127.0.0.1 vp=1 vh=2	0,0	0,0	0,0	0,0	-	0,0	-
+h3+resume-after-loose ipwrong 127.0.0.1 vp=0 vh=0	0,0+reused	0,0+reused	0,0	0,0+reused	-	0,0+reused	-
+h3+resume-after-loose ipwrong 127.0.0.1 vp=0 vh=2	0,60	0,60	0,60	0,60	-	0,60	-
+h3+resume-after-loose ipwrong 127.0.0.1 vp=1 vh=0	0,0	0,0	0,0	0,0	-	0,0	-
+h3+resume-after-loose ipwrong 127.0.0.1 vp=1 vh=2	0,60	0,60	0,60	0,60	-	0,60	-
+h3+resume-after-loose wrong a.pn.test vp=0 vh=0	0,0+reused	0,0+reused	0,0	0,0+reused	-	0,0+reused	-
+h3+resume-after-loose wrong a.pn.test vp=0 vh=2	0,60	0,60	0,60	0,60	-	0,60	-
+h3+resume-after-loose wrong a.pn.test vp=1 vh=0	0,0	0,0	0,0	0,0	-	0,0	-
+h3+resume-after-loose wrong a.pn.test vp=1 vh=2	0,60	0,60	0,60	0,60	-	0,60	-
+h3+twice good a.pn.test vp=0 vh=0	0,0+reused	0,0+reused	0,0	0,0+reused	-	0,0+reused	-
+h3+twice good a.pn.test vp=0 vh=2	0,0+reused	0,0+reused	0,0	0,0+reused	-	0,0+reused	-
+h3+twice good a.pn.test vp=1 vh=0	0,0+reused	0,0+reused	0,0	0,0+reused	-	0,0+reused	-
+h3+twice good a.pn.test vp=1 vh=2	0,0+reused	0,0+reused	0,0	0,0+reused	-	0,0+reused	-
+h3+twice ip 127.0.0.1 vp=0 vh=0	0,0+reused	0,0+reused	0,0	0,0+reused	-	0,0+reused	-
+h3+twice ip 127.0.0.1 vp=0 vh=2	0,0+reused	0,0+reused	0,0	0,0+reused	-	0,0+reused	-
+h3+twice ip 127.0.0.1 vp=1 vh=0	0,0+reused	0,0+reused	0,0	0,0+reused	-	0,0+reused	-
+h3+twice ip 127.0.0.1 vp=1 vh=2	0,0+reused	0,0+reused	0,0	0,0+reused	-	0,0+reused	-
+h3+twice ipwrong 127.0.0.1 vp=0 vh=0	0,0+reused	0,0+reused	0,0	0,0+reused	-	0,0+reused	-
+h3+twice ipwrong 127.0.0.1 vp=0 vh=2	60,60	60,60	60,60	60,60	-	60,60	-
+h3+twice ipwrong 127.0.0.1 vp=1 vh=0	0,0+reused	0,0+reused	0,0	0,0+reused	-	0,0+reused	-
+h3+twice ipwrong 127.0.0.1 vp=1 vh=2	60,60	60,60	60,60	60,60	-	60,60	-
+h3+twice wrong a.pn.test vp=0 vh=0	0,0+reused	0,0+reused	0,0	0,0+reused	-	0,0+reused	-
+h3+twice wrong a.pn.test vp=0 vh=2	60,60	60,60	60,60	60,60	-	60,60	-
+h3+twice wrong a.pn.test vp=1 vh=0	0,0+reused	0,0+reused	0,0	0,0+reused	-	0,0+reused	-
+h3+twice wrong a.pn.test vp=1 vh=2	60,60	60,60	60,60	60,60	-	60,60	-
+h3+untrustedca good a.pn.test vp=0 vh=0	0	0	0	0	-	0	-
+h3+untrustedca good a.pn.test vp=0 vh=2	0	0	0	0	-	0	-
+h3+untrustedca good a.pn.test vp=1 vh=0	60	60	60	60	-	60	-
+h3+untrustedca good a.pn.test vp=1 vh=2	60	60	60	60	-	60	-
+h3+untrustedca ip 127.0.0.1 vp=0 vh=0	0	0	0	0	-	0	-
+h3+untrustedca ip 127.0.0.1 vp=0 vh=2	0	0	0	0	-	0	-
+h3+untrustedca ip 127.0.0.1 vp=1 vh=0	60	60	60	60	-	60	-
+h3+untrustedca ip 127.0.0.1 vp=1 vh=2	60	60	60	60	-	60	-
+h3+untrustedca ipwrong 127.0.0.1 vp=0 vh=0	0	0	0	0	-	0	-
+h3+untrustedca ipwrong 127.0.0.1 vp=0 vh=2	60	60	60	60	-	60	-
+h3+untrustedca ipwrong 127.0.0.1 vp=1 vh=0	60	60	60	60	-	60	-
+h3+untrustedca ipwrong 127.0.0.1 vp=1 vh=2	60	60	60	60	-	60	-
+h3+untrustedca wrong a.pn.test vp=0 vh=0	0	0	0	0	-	0	-
+h3+untrustedca wrong a.pn.test vp=0 vh=2	60	60	60	60	-	60	-
+h3+untrustedca wrong a.pn.test vp=1 vh=0	60	60	60	60	-	60	-
+h3+untrustedca wrong a.pn.test vp=1 vh=2	60	60	60	60	-	60	-
+nested both-right a.pn.test>b.pn.test pvp=0 pvh=0 vp=0 vh=0	0	0	0	0	0	0	0
+nested both-right a.pn.test>b.pn.test pvp=0 pvh=0 vp=0 vh=2	0	0	0	0	0	0	0
+nested both-right a.pn.test>b.pn.test pvp=0 pvh=0 vp=1 vh=0	0	0	0	0	0	0	0
+nested both-right a.pn.test>b.pn.test pvp=0 pvh=0 vp=1 vh=2	0	0	0	0	0	0	0
+nested both-right a.pn.test>b.pn.test pvp=0 pvh=2 vp=0 vh=0	0	0	0	0	0	0	0
+nested both-right a.pn.test>b.pn.test pvp=0 pvh=2 vp=0 vh=2	0	0	0	0	0	0	0
+nested both-right a.pn.test>b.pn.test pvp=0 pvh=2 vp=1 vh=0	0	0	0	0	0	0	0
+nested both-right a.pn.test>b.pn.test pvp=0 pvh=2 vp=1 vh=2	0	0	0	0	0	0	0
+nested both-right a.pn.test>b.pn.test pvp=1 pvh=0 vp=0 vh=0	0	0	0	0	0	0	0
+nested both-right a.pn.test>b.pn.test pvp=1 pvh=0 vp=0 vh=2	0	0	0	0	0	0	0
+nested both-right a.pn.test>b.pn.test pvp=1 pvh=0 vp=1 vh=0	0	0	0	0	0	0	0
+nested both-right a.pn.test>b.pn.test pvp=1 pvh=0 vp=1 vh=2	0	0	0	0	0	0	0
+nested both-right a.pn.test>b.pn.test pvp=1 pvh=2 vp=0 vh=0	0	0	0	0	0	0	0
+nested both-right a.pn.test>b.pn.test pvp=1 pvh=2 vp=0 vh=2	0	0	0	0	0	0	0
+nested both-right a.pn.test>b.pn.test pvp=1 pvh=2 vp=1 vh=0	0	0	0	0	0	0	0
+nested both-right a.pn.test>b.pn.test pvp=1 pvh=2 vp=1 vh=2	0	0	0	0	0	0	0
+nested origin-shows-proxy-cert a.pn.test>b.pn.test pvp=0 pvh=0 vp=0 vh=0	0	0	0	0	0	0	0
+nested origin-shows-proxy-cert a.pn.test>b.pn.test pvp=0 pvh=0 vp=0 vh=2	60	60	60	60	60	60	0
+nested origin-shows-proxy-cert a.pn.test>b.pn.test pvp=0 pvh=0 vp=1 vh=0	0	0	0	0	0	0	60
+nested origin-shows-proxy-cert a.pn.test>b.pn.test pvp=0 pvh=0 vp=1 vh=2	60	60	60	60	60	60	60
+nested origin-shows-proxy-cert a.pn.test>b.pn.test pvp=0 pvh=2 vp=0 vh=0	0	0	0	0	0	0	0
+nested origin-shows-proxy-cert a.pn.test>b.pn.test pvp=0 pvh=2 vp=0 vh=2	60	60	60	60	60	60	0
+nested origin-shows-proxy-cert a.pn.test>b.pn.test pvp=0 pvh=2 vp=1 vh=0	0	0	0	0	0	0	60
+nested origin-shows-proxy-cert a.pn.test>b.pn.test pvp=0 pvh=2 vp=1 vh=2	60	60	60	60	60	60	60
+nested origin-shows-proxy-cert a.pn.test>b.pn.test pvp=1 pvh=0 vp=0 vh=0	0	0	0	0	0	0	0
+nested origin-shows-proxy-cert a.pn.test>b.pn.test pvp=1 pvh=0 vp=0 vh=2	60	60	60	60	60	60	0
+nested origin-shows-proxy-cert a.pn.test>b.pn.test pvp=1 pvh=0 vp=1 vh=0	0	0	0	0	0	0	60
+nested origin-shows-proxy-cert a.pn.test>b.pn.test pvp=1 pvh=0 vp=1 vh=2	60	60	60	60	60	60	60
+nested origin-shows-proxy-cert a.pn.test>b.pn.test pvp=1 pvh=2 vp=0 vh=0	0	0	0	0	0	0	0
+nested origin-shows-proxy-cert a.pn.test>b.pn.test pvp=1 pvh=2 vp=0 vh=2	60	60	60	60	60	60	0
+nested origin-shows-proxy-cert a.pn.test>b.pn.test pvp=1 pvh=2 vp=1 vh=0	0	0	0	0	0	0	60
+nested origin-shows-proxy-cert a.pn.test>b.pn.test pvp=1 pvh=2 vp=1 vh=2	60	60	60	60	60	60	60
+nested origin-wrong-name a.pn.test>c.pn.test pvp=0 pvh=0 vp=0 vh=0	0	0	0	0	0	0	0
+nested origin-wrong-name a.pn.test>c.pn.test pvp=0 pvh=0 vp=0 vh=2	60	60	60	60	60	60	0
+nested origin-wrong-name a.pn.test>c.pn.test pvp=0 pvh=0 vp=1 vh=0	0	0	0	0	0	0	60
+nested origin-wrong-name a.pn.test>c.pn.test pvp=0 pvh=0 vp=1 vh=2	60	60	60	60	60	60	60
+nested origin-wrong-name a.pn.test>c.pn.test pvp=0 pvh=2 vp=0 vh=0	0	0	0	0	0	0	0
+nested origin-wrong-name a.pn.test>c.pn.test pvp=0 pvh=2 vp=0 vh=2	60	60	60	60	60	60	0
+nested origin-wrong-name a.pn.test>c.pn.test pvp=0 pvh=2 vp=1 vh=0	0	0	0	0	0	0	60
+nested origin-wrong-name a.pn.test>c.pn.test pvp=0 pvh=2 vp=1 vh=2	60	60	60	60	60	60	60
+nested origin-wrong-name a.pn.test>c.pn.test pvp=1 pvh=0 vp=0 vh=0	0	0	0	0	0	0	0
+nested origin-wrong-name a.pn.test>c.pn.test pvp=1 pvh=0 vp=0 vh=2	60	60	60	60	60	60	0
+nested origin-wrong-name a.pn.test>c.pn.test pvp=1 pvh=0 vp=1 vh=0	0	0	0	0	0	0	60
+nested origin-wrong-name a.pn.test>c.pn.test pvp=1 pvh=0 vp=1 vh=2	60	60	60	60	60	60	60
+nested origin-wrong-name a.pn.test>c.pn.test pvp=1 pvh=2 vp=0 vh=0	0	0	0	0	0	0	0
+nested origin-wrong-name a.pn.test>c.pn.test pvp=1 pvh=2 vp=0 vh=2	60	60	60	60	60	60	0
+nested origin-wrong-name a.pn.test>c.pn.test pvp=1 pvh=2 vp=1 vh=0	0	0	0	0	0	0	60
+nested origin-wrong-name a.pn.test>c.pn.test pvp=1 pvh=2 vp=1 vh=2	60	60	60	60	60	60	60
+nested proxy-shows-origin-cert a.pn.test>b.pn.test pvp=0 pvh=0 vp=0 vh=0	0	0	0	0	0	0	0
+nested proxy-shows-origin-cert a.pn.test>b.pn.test pvp=0 pvh=0 vp=0 vh=2	0	0	0	0	0	0	0
+nested proxy-shows-origin-cert a.pn.test>b.pn.test pvp=0 pvh=0 vp=1 vh=0	0	0	0	0	0	0	0
+nested proxy-shows-origin-cert a.pn.test>b.pn.test pvp=0 pvh=0 vp=1 vh=2	0	0	0	0	0	0	0
+nested proxy-shows-origin-cert a.pn.test>b.pn.test pvp=0 pvh=2 vp=0 vh=0	60	60	60	60	60	60	0
+nested proxy-shows-origin-cert a.pn.test>b.pn.test pvp=0 pvh=2 vp=0 vh=2	60	60	60	60	60	60	0
+nested proxy-shows-origin-cert a.pn.test>b.pn.test pvp=0 pvh=2 vp=1 vh=0	60	60	60	60	60	60	0
+nested proxy-shows-origin-cert a.pn.test>b.pn.test pvp=0 pvh=2 vp=1 vh=2	60	60	60	60	60	60	0
+nested proxy-shows-origin-cert a.pn.test>b.pn.test pvp=1 pvh=0 vp=0 vh=0	0	0	0	0	0	0	60
+nested proxy-shows-origin-cert a.pn.test>b.pn.test pvp=1 pvh=0 vp=0 vh=2	0	0	0	0	0	0	60
+nested proxy-shows-origin-cert a.pn.test>b.pn.test pvp=1 pvh=0 vp=1 vh=0	0	0	0	0	0	0	60
+nested proxy-shows-origin-cert a.pn.test>b.pn.test pvp=1 pvh=0 vp=1 vh=2	0	0	0	0	0	0	60
+nested proxy-shows-origin-cert a.pn.test>b.pn.test pvp=1 pvh=2 vp=0 vh=0	60	60	60	60	60	60	60
+nested proxy-shows-origin-cert a.pn.test>b.pn.test pvp=1 pvh=2 vp=0 vh=2	60	60	60	60	60	60	60
+nested proxy-shows-origin-cert a.pn.test>b.pn.test pvp=1 pvh=2 vp=1 vh=0	60	60	60	60	60	60	60
+nested proxy-shows-origin-cert a.pn.test>b.pn.test pvp=1 pvh=2 vp=1 vh=2	60	60	60	60	60	60	60
+nested proxy-wrong-name c.pn.test>b.pn.test pvp=0 pvh=0 vp=0 vh=0	0	0	0	0	0	0	0
+nested proxy-wrong-name c.pn.test>b.pn.test pvp=0 pvh=0 vp=0 vh=2	0	0	0	0	0	0	0
+nested proxy-wrong-name c.pn.test>b.pn.test pvp=0 pvh=0 vp=1 vh=0	0	0	0	0	0	0	0
+nested proxy-wrong-name c.pn.test>b.pn.test pvp=0 pvh=0 vp=1 vh=2	0	0	0	0	0	0	0
+nested proxy-wrong-name c.pn.test>b.pn.test pvp=0 pvh=2 vp=0 vh=0	60	60	60	60	60	60	0
+nested proxy-wrong-name c.pn.test>b.pn.test pvp=0 pvh=2 vp=0 vh=2	60	60	60	60	60	60	0
+nested proxy-wrong-name c.pn.test>b.pn.test pvp=0 pvh=2 vp=1 vh=0	60	60	60	60	60	60	0
+nested proxy-wrong-name c.pn.test>b.pn.test pvp=0 pvh=2 vp=1 vh=2	60	60	60	60	60	60	0
+nested proxy-wrong-name c.pn.test>b.pn.test pvp=1 pvh=0 vp=0 vh=0	0	0	0	0	0	0	60
+nested proxy-wrong-name c.pn.test>b.pn.test pvp=1 pvh=0 vp=0 vh=2	0	0	0	0	0	0	60
+nested proxy-wrong-name c.pn.test>b.pn.test pvp=1 pvh=0 vp=1 vh=0	0	0	0	0	0	0	60
+nested proxy-wrong-name c.pn.test>b.pn.test pvp=1 pvh=0 vp=1 vh=2	0	0	0	0	0	0	60
+nested proxy-wrong-name c.pn.test>b.pn.test pvp=1 pvh=2 vp=0 vh=0	60	60	60	60	60	60	60
+nested proxy-wrong-name c.pn.test>b.pn.test pvp=1 pvh=2 vp=0 vh=2	60	60	60	60	60	60	60
+nested proxy-wrong-name c.pn.test>b.pn.test pvp=1 pvh=2 vp=1 vh=0	60	60	60	60	60	60	60
+nested proxy-wrong-name c.pn.test>b.pn.test pvp=1 pvh=2 vp=1 vh=2	60	60	60	60	60	60	60
+proxy cn2first a.pn.test vp=0 vh=0	0	0	0	0	0	0	0
+proxy cn2first a.pn.test vp=0 vh=2	60	60	60	60	0	60	0
+proxy cn2first a.pn.test vp=1 vh=0	0	0	0	0	0	0	60
+proxy cn2first a.pn.test vp=1 vh=2	60	60	60	60	0	60	60
+proxy cn2last a.pn.test vp=0 vh=0	0	0	0	0	0	0	0
+proxy cn2last a.pn.test vp=0 vh=2	60	60	60	60	0	0	0
+proxy cn2last a.pn.test vp=1 vh=0	0	0	0	0	0	0	60
+proxy cn2last a.pn.test vp=1 vh=2	60	60	60	60	0	0	60
+proxy cnip a.pn.test vp=0 vh=0	0	0	0	0	0	0	0
+proxy cnip a.pn.test vp=0 vh=2	60	60	60	60	60	60	0
+proxy cnip a.pn.test vp=1 vh=0	0	0	0	0	0	0	60
+proxy cnip a.pn.test vp=1 vh=2	60	60	60	60	60	60	60
+proxy cnmail a.pn.test vp=0 vh=0	0	0	0	0	0	0	0
+proxy cnmail a.pn.test vp=0 vh=2	60	60	60	0	60	0	0
+proxy cnmail a.pn.test vp=1 vh=0	0	0	0	0	0	0	60
+proxy cnmail a.pn.test vp=1 vh=2	60	60	60	0	60	0	60
+proxy cnonly a.pn.test vp=0 vh=0	0	0	0	0	0	0	0
+proxy cnonly a.pn.test vp=0 vh=2	60	60	60	0	0	0	0
+proxy cnonly a.pn.test vp=1 vh=0	0	0	0	0	0	0	60
+proxy cnonly a.pn.test vp=1 vh=2	60	60	60	0	0	0	60
+proxy cnsan a.pn.test vp=0 vh=0	0	0	0	0	0	0	0
+proxy cnsan a.pn.test vp=0 vh=2	60	60	60	60	60	60	0
+proxy cnsan a.pn.test vp=1 vh=0	0	0	0	0	0	0	60
+proxy cnsan a.pn.test vp=1 vh=2	60	60	60	60	60	60	60
+proxy cnwild a.pn.test vp=0 vh=0	0	0	0	0	0	0	0
+proxy cnwild a.pn.test vp=0 vh=2	60	60	60	0	0	0	0
+proxy cnwild a.pn.test vp=1 vh=0	0	0	0	0	0	0	60
+proxy cnwild a.pn.test vp=1 vh=2	60	60	60	0	0	0	60
+proxy dotsan a.pn.test vp=0 vh=0	0	0	0	0	0	0	0
+proxy dotsan a.pn.test vp=0 vh=2	60	60	60	60	60	0	0
+proxy dotsan a.pn.test vp=1 vh=0	0	0	0	0	0	0	60
+proxy dotsan a.pn.test vp=1 vh=2	60	60	60	60	60	0	60
+proxy dotsan a.pn.test. vp=0 vh=0	0	0	0	0	0	0	0
+proxy dotsan a.pn.test. vp=0 vh=2	60	60	60	60	60	0	0
+proxy dotsan a.pn.test. vp=1 vh=0	0	0	0	0	0	0	60
+proxy dotsan a.pn.test. vp=1 vh=2	60	60	60	60	60	0	60
+proxy good A.PN.TEST vp=0 vh=0	0	0	0	0	0	0	0
+proxy good A.PN.TEST vp=0 vh=2	0	0	0	0	0	0	0
+proxy good A.PN.TEST vp=1 vh=0	0	0	0	0	0	0	0
+proxy good A.PN.TEST vp=1 vh=2	0	0	0	0	0	0	0
+proxy good a.pn.test vp=0 vh=0	0	0	0	0	0	0	0
+proxy good a.pn.test vp=0 vh=2	0	0	0	0	0	0	0
+proxy good a.pn.test vp=1 vh=0	0	0	0	0	0	0	0
+proxy good a.pn.test vp=1 vh=2	0	0	0	0	0	0	0
+proxy good a.pn.test. vp=0 vh=0	0	0	0	0	0	0	0
+proxy good a.pn.test. vp=0 vh=2	0	0	0	0	0	0	0
+proxy good a.pn.test. vp=1 vh=0	0	0	0	0	0	0	0
+proxy good a.pn.test. vp=1 vh=2	0	0	0	0	0	0	0
+proxy good b.pn.test vp=0 vh=0	0	0	0	0	0	0	0
+proxy good b.pn.test vp=0 vh=2	60	60	60	60	60	60	0
+proxy good b.pn.test vp=1 vh=0	0	0	0	0	0	0	60
+proxy good b.pn.test vp=1 vh=2	60	60	60	60	60	60	60
+proxy idn bücher.pn.test vp=0 vh=0	0	0	0	0	0	0	0
+proxy idn bücher.pn.test vp=0 vh=2	0	0	0	0	0	0	0
+proxy idn bücher.pn.test vp=1 vh=0	0	0	0	0	0	0	0
+proxy idn bücher.pn.test vp=1 vh=2	0	0	0	0	0	0	0
+proxy idn xn--bcher-kva.pn.test vp=0 vh=0	0	0	0	0	0	0	0
+proxy idn xn--bcher-kva.pn.test vp=0 vh=2	0	0	0	0	0	0	0
+proxy idn xn--bcher-kva.pn.test vp=1 vh=0	0	0	0	0	0	0	0
+proxy idn xn--bcher-kva.pn.test vp=1 vh=2	0	0	0	0	0	0	0
+proxy idnu8 bücher.pn.test vp=0 vh=0	0	0	0	0	0	0	0
+proxy idnu8 bücher.pn.test vp=0 vh=2	60	60	60	60	60	60	0
+proxy idnu8 bücher.pn.test vp=1 vh=0	0	0	0	0	0	0	60
+proxy idnu8 bücher.pn.test vp=1 vh=2	60	60	60	60	60	60	60
+proxy ip 127.0.0.1 vp=0 vh=0	0	0	0	0	0	0	0
+proxy ip 127.0.0.1 vp=0 vh=2	0	0	0	0	0	0	0
+proxy ip 127.0.0.1 vp=1 vh=0	0	0	0	0	0	0	0
+proxy ip 127.0.0.1 vp=1 vh=2	0	0	0	0	0	0	0
+proxy ip a.pn.test vp=0 vh=0	0	0	0	0	0	0	0
+proxy ip a.pn.test vp=0 vh=2	60	60	60	60	60	60	0
+proxy ip a.pn.test vp=1 vh=0	0	0	0	0	0	0	60
+proxy ip a.pn.test vp=1 vh=2	60	60	60	60	60	60	60
+proxy ip6 [::1] vp=0 vh=0	0	0	0	0	0	0	0
+proxy ip6 [::1] vp=0 vh=2	0	0	0	0	0	0	0
+proxy ip6 [::1] vp=1 vh=0	0	0	0	0	0	0	0
+proxy ip6 [::1] vp=1 vh=2	0	0	0	0	0	0	0
+proxy ipcn 127.0.0.1 vp=0 vh=0	0	0	0	0	0	0	0
+proxy ipcn 127.0.0.1 vp=0 vh=2	60	60	60	60	0	60	0
+proxy ipcn 127.0.0.1 vp=1 vh=0	0	0	0	0	0	0	60
+proxy ipcn 127.0.0.1 vp=1 vh=2	60	60	60	60	0	60	60
+proxy ipdns 127.0.0.1 vp=0 vh=0	0	0	0	0	0	0	0
+proxy ipdns 127.0.0.1 vp=0 vh=2	60	60	60	60	0	60	0
+proxy ipdns 127.0.0.1 vp=1 vh=0	0	0	0	0	0	0	60
+proxy ipdns 127.0.0.1 vp=1 vh=2	60	60	60	60	0	60	60
+proxy ipwild 127.0.0.1 vp=0 vh=0	0	0	0	0	0	0	0
+proxy ipwild 127.0.0.1 vp=0 vh=2	60	60	60	60	0	60	0
+proxy ipwild 127.0.0.1 vp=1 vh=0	0	0	0	0	0	0	60
+proxy ipwild 127.0.0.1 vp=1 vh=2	60	60	60	60	0	60	60
+proxy ipwrong 127.0.0.1 vp=0 vh=0	0	0	0	0	0	0	0
+proxy ipwrong 127.0.0.1 vp=0 vh=2	60	60	60	60	60	60	0
+proxy ipwrong 127.0.0.1 vp=1 vh=0	0	0	0	0	0	0	60
+proxy ipwrong 127.0.0.1 vp=1 vh=2	60	60	60	60	60	60	60
+proxy upper a.pn.test vp=0 vh=0	0	0	0	0	0	0	0
+proxy upper a.pn.test vp=0 vh=2	0	0	0	0	0	0	0
+proxy upper a.pn.test vp=1 vh=0	0	0	0	0	0	0	0
+proxy upper a.pn.test vp=1 vh=2	0	0	0	0	0	0	0
+proxy wild a.pn.test vp=0 vh=0	0	0	0	0	0	0	0
+proxy wild a.pn.test vp=0 vh=2	0	0	0	0	0	0	0
+proxy wild a.pn.test vp=1 vh=0	0	0	0	0	0	0	0
+proxy wild a.pn.test vp=1 vh=2	0	0	0	0	0	0	0
+proxy wild bücher.pn.test vp=0 vh=0	0	0	0	0	0	0	0
+proxy wild bücher.pn.test vp=0 vh=2	0	0	0	0	0	60	0
+proxy wild bücher.pn.test vp=1 vh=0	0	0	0	0	0	0	0
+proxy wild bücher.pn.test vp=1 vh=2	0	0	0	0	0	60	0
+proxy wild pn.test vp=0 vh=0	0	0	0	0	0	0	0
+proxy wild pn.test vp=0 vh=2	60	60	60	60	60	60	0
+proxy wild pn.test vp=1 vh=0	0	0	0	0	0	0	60
+proxy wild pn.test vp=1 vh=2	60	60	60	60	60	60	60
+proxy wild x.a.pn.test vp=0 vh=0	0	0	0	0	0	0	0
+proxy wild x.a.pn.test vp=0 vh=2	60	60	60	60	60	60	0
+proxy wild x.a.pn.test vp=1 vh=0	0	0	0	0	0	0	60
+proxy wild x.a.pn.test vp=1 vh=2	60	60	60	60	60	60	60
+proxy wildmid a.pn.test vp=0 vh=0	0	0	0	0	0	0	0
+proxy wildmid a.pn.test vp=0 vh=2	60	60	60	60	60	60	0
+proxy wildmid a.pn.test vp=1 vh=0	0	0	0	0	0	0	60
+proxy wildmid a.pn.test vp=1 vh=2	60	60	60	60	60	60	60
+proxy wildpart a.pn.test vp=0 vh=0	0	0	0	0	0	0	0
+proxy wildpart a.pn.test vp=0 vh=2	60	60	60	60	60	0	0
+proxy wildpart a.pn.test vp=1 vh=0	0	0	0	0	0	0	60
+proxy wildpart a.pn.test vp=1 vh=2	60	60	60	60	60	0	60
+proxy wildpart ab.pn.test vp=0 vh=0	0	0	0	0	0	0	0
+proxy wildpart ab.pn.test vp=0 vh=2	60	60	60	60	60	0	0
+proxy wildpart ab.pn.test vp=1 vh=0	0	0	0	0	0	0	60
+proxy wildpart ab.pn.test vp=1 vh=2	60	60	60	60	60	0	60
+proxy wildtld a.pn.test vp=0 vh=0	0	0	0	0	0	0	0
+proxy wildtld a.pn.test vp=0 vh=2	60	60	60	60	60	60	0
+proxy wildtld a.pn.test vp=1 vh=0	0	0	0	0	0	0	60
+proxy wildtld a.pn.test vp=1 vh=2	60	60	60	60	60	60	60
+proxy wildtld pn.test vp=0 vh=0	0	0	0	0	0	0	0
+proxy wildtld pn.test vp=0 vh=2	60	60	60	60	0	60	0
+proxy wildtld pn.test vp=1 vh=0	0	0	0	0	0	0	60
+proxy wildtld pn.test vp=1 vh=2	60	60	60	60	0	60	60
+proxy wrong a.pn.test vp=0 vh=0	0	0	0	0	0	0	0
+proxy wrong a.pn.test vp=0 vh=2	60	60	60	60	60	60	0
+proxy wrong a.pn.test vp=1 vh=0	0	0	0	0	0	0	60
+proxy wrong a.pn.test vp=1 vh=2	60	60	60	60	60	60	60
+proxy zero a.pn.test vp=0 vh=0	0	0	0	0	0	0	0
+proxy zero a.pn.test vp=0 vh=2	60	60	60	60	60	60	0
+proxy zero a.pn.test vp=1 vh=0	0	0	0	0	0	0	60
+proxy zero a.pn.test vp=1 vh=2	60	60	60	60	60	60	60
+proxy zerotail a.pn.test vp=0 vh=0	0	0	0	0	0	0	0
+proxy zerotail a.pn.test vp=0 vh=2	60	60	60	60	60	60	0
+proxy zerotail a.pn.test vp=1 vh=0	0	0	0	0	0	0	60
+proxy zerotail a.pn.test vp=1 vh=2	60	60	60	60	60	60	60
+proxy+cablob good a.pn.test vp=0 vh=0	0	0	0	0	0	0	0
+proxy+cablob good a.pn.test vp=0 vh=2	0	0	0	0	0	0	0
+proxy+cablob good a.pn.test vp=1 vh=0	0	0	0	0	0	0	4|0
+proxy+cablob good a.pn.test vp=1 vh=2	0	0	0	0	0	0	4|0
+proxy+cablob ip 127.0.0.1 vp=0 vh=0	0	0	0	0	0	0	0
+proxy+cablob ip 127.0.0.1 vp=0 vh=2	0	0	0	0	0	0	0
+proxy+cablob ip 127.0.0.1 vp=1 vh=0	0	0	0	0	0	0	4|0
+proxy+cablob ip 127.0.0.1 vp=1 vh=2	0	0	0	0	0	0	4|0
+proxy+cablob ipwrong 127.0.0.1 vp=0 vh=0	0	0	0	0	0	0	0
+proxy+cablob ipwrong 127.0.0.1 vp=0 vh=2	60	60	60	60	60	60	0
+proxy+cablob ipwrong 127.0.0.1 vp=1 vh=0	0	0	0	0	0	0	4|60
+proxy+cablob ipwrong 127.0.0.1 vp=1 vh=2	60	60	60	60	60	60	4|60
+proxy+cablob wrong a.pn.test vp=0 vh=0	0	0	0	0	0	0	0
+proxy+cablob wrong a.pn.test vp=0 vh=2	60	60	60	60	60	60	0
+proxy+cablob wrong a.pn.test vp=1 vh=0	0	0	0	0	0	0	4|60
+proxy+cablob wrong a.pn.test vp=1 vh=2	60	60	60	60	60	60	4|60
+proxy+origin-insecure good a.pn.test vp=0 vh=0	0	0	0	0	0	0	0
+proxy+origin-insecure good a.pn.test vp=0 vh=2	0	0	0	0	0	0	0
+proxy+origin-insecure good a.pn.test vp=1 vh=0	0	0	0	0	0	0	0
+proxy+origin-insecure good a.pn.test vp=1 vh=2	0	0	0	0	0	0	0
+proxy+origin-insecure ip 127.0.0.1 vp=0 vh=0	0	0	0	0	0	0	0
+proxy+origin-insecure ip 127.0.0.1 vp=0 vh=2	0	0	0	0	0	0	0
+proxy+origin-insecure ip 127.0.0.1 vp=1 vh=0	0	0	0	0	0	0	0
+proxy+origin-insecure ip 127.0.0.1 vp=1 vh=2	0	0	0	0	0	0	0
+proxy+origin-insecure ipwrong 127.0.0.1 vp=0 vh=0	0	0	0	0	0	0	0
+proxy+origin-insecure ipwrong 127.0.0.1 vp=0 vh=2	60	60	60	60	60	60	0
+proxy+origin-insecure ipwrong 127.0.0.1 vp=1 vh=0	0	0	0	0	0	0	60
+proxy+origin-insecure ipwrong 127.0.0.1 vp=1 vh=2	60	60	60	60	60	60	60
+proxy+origin-insecure wrong a.pn.test vp=0 vh=0	0	0	0	0	0	0	0
+proxy+origin-insecure wrong a.pn.test vp=0 vh=2	60	60	60	60	60	60	0
+proxy+origin-insecure wrong a.pn.test vp=1 vh=0	0	0	0	0	0	0	60
+proxy+origin-insecure wrong a.pn.test vp=1 vh=2	60	60	60	60	60	60	60
+proxy+pin good a.pn.test vp=0 vh=0	0	0	0	0	0	0	setopt:ppin=4 0
+proxy+pin good a.pn.test vp=0 vh=2	0	0	0	0	0	0	setopt:ppin=4 0
+proxy+pin good a.pn.test vp=1 vh=0	0	0	0	0	0	0	setopt:ppin=4 0
+proxy+pin good a.pn.test vp=1 vh=2	0	0	0	0	0	0	setopt:ppin=4 0
+proxy+pin ip 127.0.0.1 vp=0 vh=0	0	0	0	0	0	0	setopt:ppin=4 0
+proxy+pin ip 127.0.0.1 vp=0 vh=2	0	0	0	0	0	0	setopt:ppin=4 0
+proxy+pin ip 127.0.0.1 vp=1 vh=0	0	0	0	0	0	0	setopt:ppin=4 0
+proxy+pin ip 127.0.0.1 vp=1 vh=2	0	0	0	0	0	0	setopt:ppin=4 0
+proxy+pin ipwrong 127.0.0.1 vp=0 vh=0	0	0	0	0	0	0	setopt:ppin=4 0
+proxy+pin ipwrong 127.0.0.1 vp=0 vh=2	60	60	60	60	60	60	setopt:ppin=4 0
+proxy+pin ipwrong 127.0.0.1 vp=1 vh=0	0	0	0	0	0	0	setopt:ppin=4 60
+proxy+pin ipwrong 127.0.0.1 vp=1 vh=2	60	60	60	60	60	60	setopt:ppin=4 60
+proxy+pin wrong a.pn.test vp=0 vh=0	0	0	0	0	0	0	setopt:ppin=4 0
+proxy+pin wrong a.pn.test vp=0 vh=2	60	60	60	60	60	60	setopt:ppin=4 0
+proxy+pin wrong a.pn.test vp=1 vh=0	0	0	0	0	0	0	setopt:ppin=4 60
+proxy+pin wrong a.pn.test vp=1 vh=2	60	60	60	60	60	60	setopt:ppin=4 60
+proxy+untrustedca good a.pn.test vp=0 vh=0	0	0	0	0	0	0	0
+proxy+untrustedca good a.pn.test vp=0 vh=2	0	0	0	0	0	0	0
+proxy+untrustedca good a.pn.test vp=1 vh=0	60	60	60	60	60	77	60
+proxy+untrustedca good a.pn.test vp=1 vh=2	60	60	60	60	60	77	60
+proxy+untrustedca ip 127.0.0.1 vp=0 vh=0	0	0	0	0	0	0	0
+proxy+untrustedca ip 127.0.0.1 vp=0 vh=2	0	0	0	0	0	0	0
+proxy+untrustedca ip 127.0.0.1 vp=1 vh=0	60	60	60	60	60	77	60
+proxy+untrustedca ip 127.0.0.1 vp=1 vh=2	60	60	60	60	60	77	60
+proxy+untrustedca ipwrong 127.0.0.1 vp=0 vh=0	0	0	0	0	0	0	0
+proxy+untrustedca ipwrong 127.0.0.1 vp=0 vh=2	60	60	60	60	60	60	0
+proxy+untrustedca ipwrong 127.0.0.1 vp=1 vh=0	60	60	60	60	60	77	60
+proxy+untrustedca ipwrong 127.0.0.1 vp=1 vh=2	60	60	60	60	60	77	60
+proxy+untrustedca wrong a.pn.test vp=0 vh=0	0	0	0	0	0	0	0
+proxy+untrustedca wrong a.pn.test vp=0 vh=2	60	60	60	60	60	60	0
+proxy+untrustedca wrong a.pn.test vp=1 vh=0	60	60	60	60	60	77	60
+proxy+untrustedca wrong a.pn.test vp=1 vh=2	60	60	60	60	60	77	60
+
+allow	rc	rustls	*+cablob * * vp=1 vh=*	DIVERGENCE.md: Every build has MD5 and SHA-256
+allow	msg	rustls	*+cablob * * vp=1 vh=*	DIVERGENCE.md: Every build has MD5 and SHA-256
+allow	msg	*	* idnu8 bücher.pn.test vp=* vh=2	owner-pending: the message of a name that does not match gives the host's A-label, where C gives the URL's U-label

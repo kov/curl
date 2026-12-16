@@ -70,6 +70,21 @@ again, `--cases` takes a few; a fourth leg, `--legs c rust c-again c-third` then
 `--against c-third`, measures what the method reports between C runs alone. On banana a run
 takes about 25 minutes and 6 GB of disk; the results are in `build/traces/report.txt`.
 
+`inventory/measure/peername.py` checks what each TLS backend decides of the peer's name. It
+makes a CA and a table of leaf certificates (alternative names, common names, wildcards,
+addresses, IDN and zero bytes), serves each with `openssl s_server`, `nghttpx` over QUIC and an
+HTTPS CONNECT proxy, and runs one probe over libcurl (`peername.c`) against the C build and the
+Rust build of OpenSSL, AWS-LC, quiche, GnuTLS, mbedTLS, wolfSSL and Rustls: every certificate
+and host under the four settings of `VERIFYPEER` and `VERIFYHOST`, directly, as an HTTPS proxy
+and over HTTP/3, with an untrusted CA, pins, a CA blob, an origin inside a proxy, and a strict
+transfer after a loose one. A cell (a case on a backend) is its result codes; it fails when the
+two legs differ, or differ from `inventory/measure/peername-expected.txt`, unless an `allow`
+line of that file names the cell with a `DIVERGENCE.md` section or as owner-pending. The
+OpenSSL leg's right and wrong name are its positive control. It reads the libraries score.py
+lays out (`build/rust*`), or builds each Rust leg from the tree first (`--cargo DIR`); a run
+takes about two minutes, results in `build/peername/report.txt`. `--record` rewrites the
+expected table from the stored run, for a change that means to change a cell.
+
 Lint generators with `scripts/pythonlint.sh inventory/gen/*.py`.
 
 ## Sections

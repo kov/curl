@@ -156,6 +156,10 @@ security, then behaviour.
   reports is a port owed, an allowlist entry naming its `DIVERGENCE.md` section, or a mask for
   a test-environment artefact, named as such. Run it again after any port that touches a
   connection filter.
+- Then check the peer's name on every TLS backend: `inventory/measure/peername.py` (see
+  `inventory/README.md`), after the score, runs the peer-name case table on each backend's C
+  and Rust builds. A cell that changed is a port owed or a regression; a new C behaviour the
+  rewrite follows is recorded with `--record`, in the commit that follows it.
 
 ## 7. Diverge
 

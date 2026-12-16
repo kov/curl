@@ -280,11 +280,13 @@ A password and everything that stands for it (a key, a Digest HA1, an HMAC resul
 `Secret`, which zeroes its bytes as it goes, lends them and never moves them out. Each is built
 at its full length first, so no reallocation leaves a copy behind in freed memory: the options'
 password and bearer token (`ForOrigin::secret`), the proxy's password, a `.netrc` file and the
-password it gives, and the URL's password and each copy `Url::get` decodes or encodes. Not yet
-so: user names; the TLS key's password and the FTP account; a URL or proxy option as the
-application gave it, credentials and all; the headers and messages a password is sent in (the
-Basic and Bearer header values, the SOCKS authentication request); the buffer a set password is
-encoded into as it grows; and the copies the tool and the C shim hand out.
+password it gives, and the URL's password and the copy `Url::get` decodes. Not yet so: user
+names; the TLS key's password and the FTP account; a URL or proxy option as the application gave
+it, credentials and all; the headers and messages a password is sent in (the Basic and Bearer
+header values, the SOCKS authentication request); the buffers a password is percent-encoded
+into, by `Url::set` and `Url::get`, which grow before they are made secrets; on Windows, the
+text reader's chunk a `.netrc` file passes through; and the copies the tool and the C shim hand
+out.
 
 ### Nothing is destroyed before what replaces it is in hand
 

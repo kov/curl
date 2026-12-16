@@ -532,6 +532,16 @@ fn an_ended_exchange_moves_nothing_more() {
             ]
         };
         assert_eq!(said, want, "{}", ran.text);
+        // An abort ends the request early only as DONE counts it: the
+        // request's own word is said (the C build's test 1695).
+        if result.is_err() {
+            assert!(
+                ran.text.contains("multi_done: status: 42 prem: 0 done: 0"),
+                "{}",
+                ran.text
+            );
+            assert!(ran.text.contains("premature=1"), "{}", ran.text);
+        }
     }
 }
 

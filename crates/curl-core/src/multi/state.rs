@@ -926,10 +926,12 @@ fn multi_done<H: Host>(
         Ending::Ahead => {
             mstate::trace(
                 cx,
+                // As the request asked, before its result makes it
+                // premature.
                 format_args!(
                     "multi_done: status: {} prem: {} done: 0",
                     trace::Code(d.result),
-                    u8::from(premature)
+                    u8::from(d.premature)
                 ),
             );
             // Any resolve still going on is not wanted

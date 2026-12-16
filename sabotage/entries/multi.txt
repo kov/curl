@@ -1245,3 +1245,13 @@ witness: curl-core proto::http::tests::multi_trace::a_connection_closed_at_once_
 --- old
             crate::proto::set_out_again(cx);
 --- new
+
+=== multi_done says the request premature for its result
+file: crates/curl-core/src/multi/state.rs
+witness: curl-core proto::telnet::tests::an_ended_exchange_moves_nothing_more
+--- old
+                    u8::from(d.premature)
+                ),
+--- new
+                    u8::from(premature)
+                ),

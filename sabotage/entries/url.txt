@@ -353,7 +353,7 @@ file: crates/curl-core/src/url/mod.rs
 witness: curl-core url::tests::a_transfer_s_path_reads_encoded
 --- old
                 encode::reencode(&mut enc, text, query)?;
-                changed = Some(enc);
+                changed = Some(Secret::new(enc));
 --- new
                 encode::reencode(&mut enc, text, query)?;
 
@@ -564,3 +564,11 @@ witness: curl-core url::tests::lib1560_set_parts
             out.put(self.path.as_deref().unwrap_or(b"/"))?;
 --- new
             out.put(self.path.as_deref().unwrap_or(b""))?;
+
+=== a secret shows its bytes where a URL is shown
+file: crates/curl-core/src/hash.rs
+witness: curl-core url::tests::a_password_is_held_as_a_secret
+--- old
+        write!(f, "Secret({} bytes)", self.0.as_ref().len())
+--- new
+        write!(f, "Secret({:?})", self.0.as_ref())

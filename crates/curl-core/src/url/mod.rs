@@ -35,6 +35,7 @@ use curl_alloc::Lock;
 use curl_alloc::{OutOfMemory, TryArc, TryVec as _};
 
 use crate::error::UrlErrorKind;
+use crate::hash::Secret;
 use crate::idn::{Idn, IdnFailure, NameRefused};
 use encode::{Query, bad_octets, copy, push};
 
@@ -358,7 +359,8 @@ enum Tail {
 pub struct Url {
     scheme: Option<Scheme>,
     user: Option<Bytes>,
-    password: Option<Bytes>,
+    /// Zeroed as it goes, whatever replaces or clears it.
+    password: Option<Secret<Bytes>>,
     options: Option<Bytes>,
     host: Option<Bytes>,
     zone_id: Option<Bytes>,
@@ -366,13 +368,6 @@ pub struct Url {
     path: Option<Bytes>,
     query: Option<Tail>,
     fragment: Option<Tail>,
-}
-
-impl Drop for Url {
-    fn drop(&mut self) {
-        // As C clears a password before freeing it.
-        self.forget_credentials();
-    }
 }
 
 /// The scheme of `url`, lowercase, if it starts with one: a letter, up to
@@ -713,8 +708,9 @@ impl Url {
         }
         let user = copy(&login[..user_end])?;
         let password = colon
-            .map(|c| copy(&login[c + 1..end_after(c, semi)]))
-            .transpose()?;
+            .map(|c| Secret::joined(&[&login[c + 1..end_after(c, semi)]]))
+            .transpose()
+            .map_err(|OutOfMemory| UrlErrorKind::OutOfMemory)?;
         let options = semi
             .map(|s| &login[s + 1..end_after(s, colon)])
             .filter(|o| !o.is_empty())
@@ -725,7 +721,7 @@ impl Url {
         }
         if password
             .as_ref()
-            .is_some_and(|p| bad_octets(p, opts.allow_space))
+            .is_some_and(|p| bad_octets(p.bytes(), opts.allow_space))
         {
             return Err(UrlErrorKind::BadPassword);
         }
@@ -763,7 +759,12 @@ impl Url {
         Ok(Url {
             scheme,
             user: dup(&self.user)?,
-            password: dup(&self.password)?,
+            password: self
+                .password
+                .as_ref()
+                .map(Secret::try_clone)
+                .transpose()
+                .map_err(|OutOfMemory| UrlErrorKind::OutOfMemory)?,
             options: dup(&self.options)?,
             host: dup(&self.host)?,
             zone_id: dup(&self.zone_id)?,
@@ -844,10 +845,7 @@ impl Url {
                 };
                 self.host = host;
             }
-            Part::Password => {
-                self.forget_password();
-                self.password = text;
-            }
+            Part::Password => self.password = text.map(Secret::new),
             Part::User => self.user = text,
             Part::Options => self.options = text,
             Part::ZoneId => self.zone_id = text,
@@ -863,10 +861,7 @@ impl Url {
             Part::Url => *self = Url::default(),
             Part::Scheme => self.scheme = None,
             Part::User => self.user = None,
-            Part::Password => {
-                self.forget_password();
-                self.password = None;
-            }
+            Part::Password => self.password = None,
             Part::Options => self.options = None,
             Part::Host => self.host = None,
             Part::ZoneId => self.zone_id = None,
@@ -1011,25 +1006,10 @@ impl Url {
         }
     }
 
-    /// Zero the password before it goes, as C does.
-    fn forget_password(&mut self) {
-        if let Some(p) = &mut self.password {
-            p.fill(0);
-            std::hint::black_box(p);
-        }
-    }
-
     /// Whether it has a user or a password, even an empty one
     /// (`http://@h/`): what `get` would find either part.
     pub(crate) fn has_login(&self) -> bool {
         self.user.is_some() || self.password.is_some()
-    }
-
-    /// Take out the user and the password, the password cleared first.
-    pub(crate) fn forget_credentials(&mut self) {
-        self.forget_password();
-        self.user = None;
-        self.password = None;
     }
 
     /// The host as held: an IPv6 address without its brackets or zone.
@@ -1090,7 +1070,10 @@ impl Url {
                 )
             }
             Part::User => (self.user.as_deref(), UrlErrorKind::NoUser),
-            Part::Password => (self.password.as_deref(), UrlErrorKind::NoPassword),
+            Part::Password => (
+                self.password.as_ref().map(Secret::bytes),
+                UrlErrorKind::NoPassword,
+            ),
             Part::Options => (self.options.as_deref(), UrlErrorKind::NoOptions),
             Part::Host => (self.host.as_deref(), UrlErrorKind::NoHost),
             Part::ZoneId => (self.zone_id.as_deref(), UrlErrorKind::NoZoneid),
@@ -1122,8 +1105,9 @@ impl Url {
             ),
         };
         let part = part.ok_or(missing)?;
-        // `urlget_format`; a copy only of what it changes.
-        let mut changed: Option<Bytes> = None;
+        // `urlget_format`; a copy only of what it changes, zeroed as it
+        // goes, as it may be the password.
+        let mut changed: Option<Secret<Bytes>> = None;
         if opts.url_decode {
             let spaced = if what == Part::Query && part.contains(&b'+') {
                 let mut spaced = copy(part)?;
@@ -1135,10 +1119,10 @@ impl Url {
                 None
             };
             let decoded = encode::decode(spaced.as_deref().unwrap_or(part))?;
-            changed = Some(decoded.ok_or(UrlErrorKind::Urldecode)?);
+            changed = Some(Secret::new(decoded.ok_or(UrlErrorKind::Urldecode)?));
         }
         if opts.url_encode {
-            let text = changed.as_deref().unwrap_or(part);
+            let text = changed.as_ref().map_or(part, Secret::bytes);
             // Most parts need nothing done.
             if !encode::reencodes_to_itself(text) {
                 let mut enc = Bytes::new();
@@ -1148,14 +1132,15 @@ impl Url {
                     Query::No
                 };
                 encode::reencode(&mut enc, text, query)?;
-                changed = Some(enc);
+                changed = Some(Secret::new(enc));
             }
         } else if what == Part::Host
-            && let Some(converted) = opts.idn(part, changed.as_deref().unwrap_or(part), idn)?
+            && let Some(converted) =
+                opts.idn(part, changed.as_ref().map_or(part, Secret::bytes), idn)?
         {
-            changed = Some(converted);
+            changed = Some(Secret::new(converted));
         }
-        let text = changed.as_deref().unwrap_or(part);
+        let text = changed.as_ref().map_or(part, Secret::bytes);
         sink.reserve(text.len()).map_err(sink_out_of_memory)?;
         sink.write(text).map_err(sink_out_of_memory)
     }
@@ -1241,7 +1226,10 @@ impl Url {
         sink: &mut dyn UrlSink,
     ) -> Result<(), UrlErrorKind> {
         let (user, password) = if credentials {
-            (self.user.as_deref(), self.password.as_deref())
+            (
+                self.user.as_deref(),
+                self.password.as_ref().map(Secret::bytes),
+            )
         } else {
             (None, None)
         };
@@ -1608,6 +1596,27 @@ impl SharedUrl {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The password is held as a secret, however it came: parsed, set,
+    /// copied. What shows a URL shows its length, never its bytes, and
+    /// the parts that show it still give it.
+    #[test]
+    fn a_password_is_held_as_a_secret() {
+        let p = ParseOptions::NONE;
+        let parsed = Url::parse(b"http://u:hunter2@h/", p).unwrap();
+        let mut set = Url::parse(b"http://h/", p).unwrap();
+        set.set(Part::Password, Some(b"hunter2"), SetOptions::default())
+            .unwrap();
+        for url in [&parsed, &set, &parsed.try_clone().unwrap()] {
+            let shown = format!("{url:?}");
+            assert!(!shown.contains("hunter2"), "{shown}");
+            assert!(!shown.contains("104, 117"), "{shown}");
+            assert!(shown.contains("Secret(7 bytes)"), "{shown}");
+            let got = url.get(Part::Password, GetOptions::NONE).unwrap();
+            assert_eq!(got, b"hunter2");
+        }
+        assert_eq!(parsed.try_clone().unwrap(), parsed);
+    }
 
     /// Eight bytes at a time finds the first of a byte as one at a time
     /// does: at every position of haystacks up to three words long, with
@@ -2294,7 +2303,11 @@ mod tests {
                 url.parse_login(&auth, ParseOptions::NONE),
                 Ok(login.str().len() + 1)
             );
-            let got = [&url.user, &url.password, &url.options].map(|p| p.as_deref());
+            let got = [
+                url.user.as_deref(),
+                url.password.as_ref().map(Secret::bytes),
+                url.options.as_deref(),
+            ];
             let want = [user.bytes(), password.bytes(), options.bytes()];
             assert_eq!(got, want, "{}", show(login.str()));
         }
@@ -2373,14 +2386,16 @@ mod tests {
             let [code, input, scheme, flags, user, password, options, offset] = row.group() else {
                 panic!("{row:?}")
             };
-            let mut url = Url::default();
-            url.scheme = scheme.bytes().map(|name| Scheme {
-                name: name.to_vec(),
-                guessed: false,
-            });
-            url.user = held(b"u");
-            url.password = held(b"p");
-            url.options = held(b"o");
+            let mut url = Url {
+                scheme: scheme.bytes().map(|name| Scheme {
+                    name: name.to_vec(),
+                    guessed: false,
+                }),
+                user: held(b"u"),
+                password: Some(Secret::joined(&[b"p"]).unwrap()),
+                options: held(b"o"),
+                ..Url::default()
+            };
             let opts = ParseOptions {
                 disallow_user: match flags.word() {
                     "0" => false,
@@ -2396,7 +2411,11 @@ mod tests {
             };
             let name = show(input.str());
             assert_eq!(url.parse_login(input.str(), opts), want, "{name}");
-            let got = [&url.user, &url.password, &url.options].map(|p| p.as_deref());
+            let got = [
+                url.user.as_deref(),
+                url.password.as_ref().map(Secret::bytes),
+                url.options.as_deref(),
+            ];
             let want = [user.bytes(), password.bytes(), options.bytes()];
             assert_eq!(got, want, "{name}");
         }
@@ -2587,7 +2606,7 @@ mod tests {
         );
         // Parts C lets an application set one at a time.
         let mut u = Url::parse(b"http://h/", p).unwrap();
-        u.password = Some(copy(b"pw").unwrap());
+        u.password = Some(Secret::joined(&[b"pw"]).unwrap());
         assert_eq!(show(&u.get(Part::Url, g).unwrap()), "http://:pw@h/");
         let mut u = Url::parse(b"imap://h/", p).unwrap();
         u.options = Some(copy(b"opt").unwrap());

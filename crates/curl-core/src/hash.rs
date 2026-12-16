@@ -351,15 +351,14 @@ impl<B: AsMut<[u8]>> Drop for Secret<B> {
     }
 }
 
-/// Tests compare what they gave with what was kept.
-#[cfg(any(test, feature = "test-util"))]
+/// Compared as secrets are, every byte whatever the first difference
+/// (`Curl_timestrcmp`): what a URL holds is compared whole.
 impl PartialEq for Secret<Vec<u8>> {
     fn eq(&self, other: &Self) -> bool {
-        self.0 == other.0
+        crate::auth::creds::same_secret(&self.0, &other.0)
     }
 }
 
-#[cfg(any(test, feature = "test-util"))]
 impl Eq for Secret<Vec<u8>> {}
 
 /// Its length alone: the bytes are a secret.

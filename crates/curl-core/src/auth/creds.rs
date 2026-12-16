@@ -220,7 +220,7 @@ impl Credentials {
         }
         if let Some((url_user, url_password)) = Self::of_url(url, takes)? {
             user = url_user.or(user);
-            password = url_password.map(Password::new).or(password);
+            password = url_password.or(password);
         } else if user.is_none() && password.is_none() && app.is_none() {
             return Ok(None);
         }
@@ -304,13 +304,14 @@ impl Credentials {
     fn of_url(
         url: &Url,
         takes: Takes,
-    ) -> Result<Option<(Option<Vec<u8>>, Option<Vec<u8>>)>, CredentialsError> {
+    ) -> Result<Option<(Option<Vec<u8>>, Option<Password>)>, CredentialsError> {
         let decode = match takes {
             Takes::ControlBytes => decode_but_zero,
             Takes::NoControlBytes => decode_but_control,
         };
-        let part = |what, missing| match url.get(what, GetOptions::NONE) {
-            Ok(raw) => match decode(&raw) {
+        // The part as held, zeroed as it goes, as it may be the password.
+        let part = |what, missing| match url.get(what, GetOptions::NONE).map(Password::new) {
+            Ok(raw) => match decode(raw.bytes()) {
                 Ok(Some(decoded)) => Ok(Some(decoded)),
                 Ok(None) => Err(CredentialsError::Malformed),
                 Err(_) => Err(CredentialsError::OutOfMemory),
@@ -320,7 +321,8 @@ impl Credentials {
             Err(_) => Err(CredentialsError::Malformed),
         };
         let user = part(Part::User, UrlErrorKind::NoUser)?;
-        let password = part(Part::Password, UrlErrorKind::NoPassword)?;
+        // Decoded into a buffer of its own, which the secret takes.
+        let password = part(Part::Password, UrlErrorKind::NoPassword)?.map(Password::new);
         if user.is_none() && password.is_none() {
             return Ok(None);
         }

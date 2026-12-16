@@ -135,6 +135,8 @@ security, then behaviour.
 
 - **C's behaviour first**, as its own commit, citing the upstream commit; a restructure that
   makes the class impossible follows as another.
+- Each port runs its crates' whole suites, not only the tests it touched: a test left pinning
+  the old C shows only there.
 - Each port carries the test that reaches it most directly (upstream's runtests case, or a Rust
   test), armed by planting the fault, and a sabotage entry where it guards an invariant.
 - A test whose expectation upstream changed is updated with the port, after running the new C
@@ -182,6 +184,9 @@ Run the two reviews of `HARDENING.md` once the ports land:
 - **What would have prevented it**, over the affected rows: the root cause, the language feature
   or design that would have made it impossible here, and the class, searched for across the
   tree.
+- **The critique of the last round**: one read-only pass over the fixes the previous catch-up
+  and this one's ports landed (`HARDENING.md`, the review method), each finding re-read at
+  its lines.
 - **The idiom audit**: the `hardening-review` workflow (`.claude/workflows/hardening-review.js`),
   a reader per area, a skeptic per area that re-reads every finding at its lines, and a
   synthesis ranking the classes and the structural changes. Over the whole tree it is some two
@@ -210,6 +215,7 @@ push does not waive them: say which has not run, and ask again.
   port list.
 - The backend oracles rebuilt on the new pins, and their legs scored.
 - `MILESTONES.md`, `SCOPE.md` and `README.md` brought true for what moved.
+- Before a push that touches `cfg`-gated code: Windows clippy over the workspace.
 - Before a push: grep the unpushed messages and the `DIVERGENCE.md` diff for each open register
   entry's identifiers, with a positive control; the reports sent.
 - What is left undone listed for the next catch-up; the rest of the `build/` notes deleted,

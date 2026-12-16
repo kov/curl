@@ -267,7 +267,10 @@ one will find it and the next regeneration eats it. Fix the generator or its inp
 - **Every behaviour fix carries a test that would have caught it**, in the suite that reaches it
   most directly: a `tests/data/testNNNN` case, a unit test, or a Rust test beside the code.
 - **The C leg is the oracle.** When the rewrite and the C disagree on a test, run the C build on
-  the same case before deciding which side is wrong.
+  the same case before deciding which side is wrong. A fix designed from a review finding has
+  no test yet to disagree on: one that changes when a connection is closed, kept or reused, or
+  when an option is read, names in its commit message the C-build run that shows C's behaviour
+  there, or says "not run on C" in those words.
 - **A documented C limitation is a hypothesis until a test reproduces it.** The C tree carries
   workarounds whose comments assert things that are no longer true; porting one faithfully
   carries the folklore forward and hides that the real bug was fixed elsewhere. Reproduce it

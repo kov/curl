@@ -358,8 +358,9 @@ Sweep the tree for the patterns above, without waiting for a report:
 - a call that may block after taking input, and what it asks of the caller's retry;
 - comments that claim a property a test does not check.
 
-Include a critique of what the last round landed: each fix is a new design, and its gaps are the
-next round's findings.
+Every review includes a critique of what the last round landed, as a step, not an option: one
+read-only pass over the round's fixes, since each fix is a new design and its gaps are the next
+round's findings.
 
 ### Every finding
 

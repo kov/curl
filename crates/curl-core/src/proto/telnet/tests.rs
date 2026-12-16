@@ -491,6 +491,50 @@ fn a_session_runs_to_the_close() {
     assert_eq!(ran.counted, counted);
 }
 
+/// The exchange over, at the close or failed, sets the transfer up to
+/// move nothing more, once, before it goes to DID or fails, as C's
+/// `telnet_do` does after its loop (the C build's tests 1326 and 1695):
+/// an input aborted at once fails in DO, as C's.
+#[test]
+fn an_ended_exchange_moves_nothing_more() {
+    for (input, result) in [
+        (&b"me\r\n"[..], Ok(())),
+        (b"ABORT", Err(ErrorKind::AbortedByCallback)),
+    ] {
+        let talk = Conversation::replies(&[b"login: ", b"bye\r\n"], true).greeting();
+        let input = Input(Lock::new(vec![input.to_vec()]));
+        let input = Handler::read(input).unwrap();
+        let ran = crate::proto::raw::wire::against_tracing_with(
+            talk,
+            "telnet://127.0.0.1:PORT",
+            b"multi",
+            |o| o.small.make_mut().unwrap().input = Some(input),
+        );
+        assert_eq!(ran.result, Some(result), "{}", ran.text);
+        let said: Vec<&str> = ran
+            .text
+            .lines()
+            .filter(|l| {
+                l.contains("xfer_setup") || l.contains("-> [DID]") || l.contains("multi_done:")
+            })
+            .map(|l| l.split(" multi_done:").next().unwrap())
+            .collect();
+        let want: &[&str] = if result.is_ok() {
+            &[
+                "[MULTI] [DOING] xfer_setup: want_recv=0, want_send=0",
+                "[MULTI] [DOING] -> [DID]",
+                "[MULTI] [DONE]",
+            ]
+        } else {
+            &[
+                "[MULTI] [DO] xfer_setup: want_recv=0, want_send=0",
+                "[MULTI] [DO]",
+            ]
+        };
+        assert_eq!(said, want, "{}", ran.text);
+    }
+}
+
 /// A redirect from HTTP to another host takes the application's user
 /// there only if it lets it go anywhere (`Curl_auth_allowed_to_host`):
 /// the user is what makes TELNET agree to send its environment.

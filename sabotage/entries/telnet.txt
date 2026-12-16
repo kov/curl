@@ -66,14 +66,12 @@ witness: curl-core proto::telnet::tests::a_session_runs_to_the_close
 file: crates/curl-core/src/proto/telnet.rs
 witness: curl-core proto::telnet::tests::an_exchange_stalls_no_other_transfer
 --- old
-        Ok(if self.pass(cx, lease)? {
-            DoStep::Did
-        } else {
-            DoStep::Doing
-        })
+        let passed = self.pass(cx, lease);
 --- new
-        while !self.pass(cx, lease)? {}
-        Ok(DoStep::Did)
+        let mut passed = self.pass(cx, lease);
+        while matches!(passed, Ok(false)) {
+            passed = self.pass(cx, lease);
+        }
 
 === a redirect's other host is given the application's TELNET user
 file: crates/curl-core/src/proto/mod.rs
@@ -101,3 +99,11 @@ witness: curl-core proto::telnet::tests::an_aborted_or_failed_input_fails_it
 --- new
             Read::Abort => Ok(Some(true)),
             Read::Fail => {
+
+=== an ended TELNET exchange does not say it moves nothing more
+file: crates/curl-core/src/proto/telnet.rs
+witness: curl-core proto::telnet::tests::an_ended_exchange_moves_nothing_more
+--- old
+        if !matches!(passed, Ok(false)) {
+--- new
+        if false && !matches!(passed, Ok(false)) {

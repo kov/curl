@@ -209,6 +209,30 @@
     "\\[TIMER\\] \\[HAPPY_EYEBALLS\\]"
    ],
    "divergence": "Connections C keeps mid-exchange"
+  },
+  {
+   "id": "telnet-in-doing",
+   "side": "rust",
+   "cases": [
+    "1326",
+    "1327",
+    "1452",
+    "1548",
+    "1695",
+    "1714",
+    "3555",
+    "3690"
+   ],
+   "match": [
+    "\\[MULTI\\] \\[DO\\] -> \\[DOING\\]$"
+   ],
+   "replace": [
+    [
+     "\\[MULTI\\] \\[DOING\\] ",
+     "[MULTI] [DO] "
+    ]
+   ],
+   "divergence": "Waits C makes blocking"
   }
  ]
 }

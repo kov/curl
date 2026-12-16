@@ -152,8 +152,18 @@ pub(crate) fn against(
 
 /// `against`, with `components` traced.
 pub(crate) fn against_tracing(talk: Conversation, url: &str, components: &[u8]) -> Ran {
+    against_tracing_with(talk, url, components, |_| {})
+}
+
+/// `against_tracing`, the options as `set` says.
+pub(crate) fn against_tracing_with(
+    talk: Conversation,
+    url: &str,
+    components: &[u8],
+    set: impl FnOnce(&mut Options),
+) -> Ran {
     let mut m = serving(&[&talk]);
-    transfer_tracing(&mut m, url, components, |_| {})
+    transfer_tracing(&mut m, url, components, set)
 }
 
 /// An answer read to the close ends through the writers, as C's

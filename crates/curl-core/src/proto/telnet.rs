@@ -1163,11 +1163,13 @@ impl super::Phases for Request {
         if asked == DoPhase::Do {
             self.start(cx)?;
         }
-        Ok(if self.pass(cx, lease)? {
-            DoStep::Did
-        } else {
-            DoStep::Doing
-        })
+        let passed = self.pass(cx, lease);
+        // C's loop over, at the close or failed: nothing more to move
+        // (`telnet_do`'s `Curl_xfer_setup_nop`).
+        if !matches!(passed, Ok(false)) {
+            crate::multi::mstate::xfer_setup(cx, crate::deliver::Directions::default());
+        }
+        Ok(if passed? { DoStep::Did } else { DoStep::Doing })
     }
 
     /// While the exchange goes on, the server's bytes, or room to send

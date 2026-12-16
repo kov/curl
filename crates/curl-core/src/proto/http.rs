@@ -794,7 +794,7 @@ impl Request {
     ) -> Result<Box<Request>, ErrorKind> {
         let scheme = to.peer.scheme();
         let target = url.request_target().map_err(url_error)?;
-        let base = RequestBase::new(to, Pipeline::collecting());
+        let base = RequestBase::new(to, Pipeline::for_http(scheme));
         Request::credentialed(url, scheme, base, target, before, cx)
     }
 
@@ -846,7 +846,8 @@ impl Request {
         before: Before<'_>,
     ) -> Result<Request, ErrorKind> {
         let target = url.request_target().map_err(url_error)?;
-        let base = RequestBase::new(to, Pipeline::collecting());
+        let pipeline = Pipeline::for_http(to.peer.scheme());
+        let base = RequestBase::new(to, pipeline);
         Ok(Request::fresh(base, target, before))
     }
 

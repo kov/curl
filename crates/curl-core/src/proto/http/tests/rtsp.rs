@@ -119,6 +119,27 @@ fn an_options_request_is_sent_as_c_sends_it() {
     assert_eq!(ran.easy.rtsp().cseq_recv(), 1);
 }
 
+/// RTSP's header lines are delivered but not kept for the headers API,
+/// and its chain of writers is made only by its first output: C
+/// installs its header collector for HTTP's family alone
+/// (`Curl_headers_init`), so a failed connect says no `[OUT] done`
+/// (the C build's test 3690).
+#[test]
+fn rtsp_headers_are_not_collected() {
+    use crate::report::{Origins, Request};
+    let ok: &[u8] = b"RTSP/1.0 200 OK\r\nCSeq: 1\r\nX-Mine: yes\r\n\r\n";
+    let (ran, _) = rtsp(&[ok], |_| {});
+    assert_eq!(ran.result, Ok(()));
+    let kept = ran.easy.report().headers().get(
+        b"X-Mine",
+        0,
+        Origins::from(HeaderOrigin::Header),
+        Request::Last,
+    );
+    assert!(kept.is_err());
+    assert!(ran.seen.of("header").contains(&b"X-Mine: yes\r\n".to_vec()));
+}
+
 /// RTSP is spoken over HTTP/1.x alone: asked for in a version that
 /// leaves HTTP/1.x out, it is refused before anything is sent
 /// (`rtsp_setup_connection`, test 3708); asked for in one that has it,

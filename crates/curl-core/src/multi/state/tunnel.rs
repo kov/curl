@@ -674,10 +674,8 @@ fn line<H: Host>(
     let pipeline = lent.request.pipeline();
     if first {
         pipeline.connect_status(cx, line)?;
-    } else if lent.route.target().scheme().http_family() {
-        pipeline.header(cx, line, HeaderOrigin::Connect)?;
     } else {
-        pipeline.header_uncollected(cx, line, HeaderOrigin::Connect)?;
+        pipeline.header(cx, line, HeaderOrigin::Connect)?;
     }
     let len = line.len();
     cx.report_mut().sizes_mut().header += len as u64;

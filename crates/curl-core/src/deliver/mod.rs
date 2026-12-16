@@ -85,6 +85,9 @@ pub(crate) struct Pipeline {
     /// C's chain of writers is made (`req.writer.stack`): by the first
     /// output, or at once for HTTP. The request's end is said of it only.
     made: bool,
+    /// Header lines are kept for the headers API: C's collector is in
+    /// the chain for HTTP's family alone (`Curl_headers_init`).
+    collects: bool,
     /// Header lines go to the write handler too, whatever the
     /// application set: while FTP writes one of its own
     /// (`client_write_header`).
@@ -178,17 +181,40 @@ impl Pipeline {
             out: ClientOut::default(),
             reach,
             made: false,
+            collects: false,
             include_all: false,
         }
     }
 
-    /// One whose chain is made at once, as HTTP's is: C installs its
-    /// header collector as the connection is set up and as the request
-    /// is made (`Curl_headers_init`).
+    /// One whose chain is made at once, its header lines kept, as
+    /// HTTP's is: C installs its header collector as the connection is
+    /// set up and as the request is made (`Curl_headers_init`).
     pub(crate) fn collecting() -> Pipeline {
         Pipeline {
             made: true,
+            collects: true,
             ..Pipeline::new(Reach::Network)
+        }
+    }
+
+    /// The same pipeline, its header lines kept, its chain made as any
+    /// protocol's: the test protocol's, standing for HTTP's.
+    #[cfg(any(test, feature = "test-util"))]
+    pub(crate) fn keeping_headers(self) -> Pipeline {
+        Pipeline {
+            collects: true,
+            ..self
+        }
+    }
+
+    /// A pipeline for a request of `scheme` spoken as HTTP: collecting
+    /// for HTTP's family, and for RTSP one like any other protocol's,
+    /// as C's collector is installed for the family alone.
+    pub(crate) fn for_http(scheme: crate::conn::Scheme) -> Pipeline {
+        if scheme.http_family() {
+            Pipeline::collecting()
+        } else {
+            Pipeline::new(Reach::Network)
         }
     }
 
@@ -614,15 +640,15 @@ impl Pipeline {
     }
 
     /// Deliver one header line, whole: into the report's header store
-    /// from a network, then to the write handler if the headers are
-    /// included in the output, then to the header handler.
+    /// if the pipeline collects, then to the write handler if the
+    /// headers are included in the output, then to the header handler.
     pub(crate) fn header<H: Host>(
         &mut self,
         cx: &mut StepCx<'_, H>,
         line: &[u8],
         origin: HeaderOrigin,
     ) -> Result<(), ErrorKind> {
-        if self.reach == Reach::Network {
+        if self.collects {
             let pushed = cx.report_mut().headers_mut().push(line, origin);
             let stored = match origin {
                 HeaderOrigin::Header => 1,
@@ -640,13 +666,11 @@ impl Pipeline {
             );
             pushed?;
         }
-        self.header_uncollected(cx, line, origin)
+        self.deliver_header(cx, line, origin)
     }
 
-    /// The same, the line not kept for the headers API: a proxy's answer
-    /// to `CONNECT` for a transfer outside HTTP's family, as C collects
-    /// headers for HTTP's transfers only (`Curl_headers_init`).
-    pub(crate) fn header_uncollected<H: Host>(
+    /// The header line delivered, after any collecting.
+    fn deliver_header<H: Host>(
         &mut self,
         cx: &mut StepCx<'_, H>,
         line: &[u8],

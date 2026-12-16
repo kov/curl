@@ -549,8 +549,9 @@ destroy`, as the share has no internal trace.
 `WRITE` follows a response through C's writer chain, which the pipeline (`deliver/`) stands
 for: each write at the chain's start (`client_write`, `xfer_write_resp`), the transfer and
 content decoders stacked as their header is read, the chunked decoder's chunks and trailers, the
-header store (`header_collect`, a proxy's answer to `CONNECT` kept only for HTTP's
-transfers, as C's collector is installed for them alone), the download writer (`download_write`), the gate in front of
+header store (`header_collect`, the pipeline's for HTTP's family alone, as C's collector is
+installed for it alone: RTSP's header lines and a proxy's answer to `CONNECT` for another
+protocol are not kept), the download writer (`download_write`), the gate in front of
 the content decoders (`[PAUSE]`) and the handlers (`[OUT]`), with C's numeric write types and
 results. A `Transfer-Encoding` list is read by the head parser, which has no context to trace
 in; the line it hands out carries a `CodingTale` the protocol retells, before the line, as C

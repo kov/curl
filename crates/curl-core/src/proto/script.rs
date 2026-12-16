@@ -35,7 +35,7 @@ impl Default for Player {
     fn default() -> Player {
         Player {
             next: 0,
-            pipeline: Pipeline::new(Reach::Network),
+            pipeline: Pipeline::new(Reach::Network).keeping_headers(),
             upload: None,
             send_buffer: Vec::new(),
             uploaded: false,

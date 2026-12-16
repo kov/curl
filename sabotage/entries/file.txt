@@ -30,7 +30,7 @@ witness: curl-core proto::file::tests::a_file_is_its_headers_then_its_body
 file: crates/curl-core/src/deliver/mod.rs
 witness: curl-core proto::file::tests::a_file_is_its_headers_then_its_body
 --- old
-        if self.reach == Reach::Network {
+        if self.collects {
             let pushed = cx.report_mut().headers_mut().push(line, origin);
 --- new
         if true {

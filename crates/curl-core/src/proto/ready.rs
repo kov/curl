@@ -14,15 +14,10 @@ use crate::auth::sasl::Authenticated;
 /// [`ConnReady::no_login`] or [`ConnReady::without_login`] where there is
 /// none.
 ///
-/// No one else can make one, whatever it says of the login:
-///
-/// ```compile_fail,E0423
-/// fn ready() -> curl_core::conn::ConnReady {
-///     curl_core::conn::ConnReady(todo!())
-/// }
-/// ```
+/// No other module can make one, whatever it says of the login: its one
+/// field is private to this module, which has no child but its tests.
 #[derive(Debug, PartialEq, Eq)]
-pub struct ConnReady(How);
+pub(crate) struct ConnReady(How);
 
 /// How the connection came to be ready.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -102,6 +97,26 @@ mod tests {
         assert_eq!(ready, None);
         let mut none = None;
         assert_eq!(Connect::once_logged_in(false, &mut none), Connect::Waiting);
+    }
+
+    /// Only this module makes one: the compiler refuses the private
+    /// field to any module but this one and its children, so this holds
+    /// the two facts that rests on, that the field stays private and that
+    /// the module has no child but these tests.
+    #[test]
+    fn only_this_module_makes_one() {
+        let source = include_str!("ready.rs");
+        let (code, _) = source
+            .split_once("#[cfg(test)]")
+            .expect("the tests follow the code");
+        assert!(code.contains("\npub(crate) struct ConnReady(How);\n"));
+        let child = code.lines().any(|l| {
+            let l = l.trim_start();
+            l.starts_with("mod ")
+                || l.starts_with("pub mod ")
+                || (l.starts_with("pub(") && l.contains(" mod "))
+        });
+        assert!(!child, "a module of its own");
     }
 
     /// A machine that stops without the proof of a login is a protocol's

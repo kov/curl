@@ -45,3 +45,31 @@ witness: curl-core proto::ssh::tests::the_password_logs_in_when_the_key_may_not
             sc.to(cx, State::AuthDone(hv));
             Flow::On
         }
+
+=== another module may make the proof of a login through its field
+file: crates/curl-core/src/proto/ready.rs
+witness: curl-core proto::ready::tests::only_this_module_makes_one
+--- old
+/// field is private to this module, which has no child but its tests.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct ConnReady(How);
+--- new
+/// field is private to this module, which has no child but its tests.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct ConnReady(pub(crate) How);
+
+=== a child module may make the proof of a login
+file: crates/curl-core/src/proto/ready.rs
+witness: curl-core proto::ready::tests::only_this_module_makes_one
+--- old
+impl ConnReady {
+    /// Logged in by a SASL exchange, as its success shows.
+--- new
+mod made {
+    pub(crate) fn ready() -> super::ConnReady {
+        super::ConnReady(super::How::Accepted)
+    }
+}
+
+impl ConnReady {
+    /// Logged in by a SASL exchange, as its success shows.

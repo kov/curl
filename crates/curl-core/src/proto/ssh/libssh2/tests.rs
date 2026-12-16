@@ -4391,6 +4391,24 @@ impl crate::handler::ProgressHandler for StopOnWait {
     }
 }
 
+/// A file that cannot be opened stops the state machine where it would
+/// let the file or the channel go, with none open: nothing is owed, and
+/// the connection is kept, as C keeps it (the C build's tests 620 and
+/// 621 over libssh2).
+#[test]
+fn a_file_not_opened_leaves_the_connection_kept() {
+    for url in [
+        "sftp://u@127.0.0.1:PORT/~/missing",
+        "scp://u@127.0.0.1:PORT/~/missing",
+    ] {
+        let w = world_with(&[("/home/u/f", "hello\n")], |w| w.trace_multi = true);
+        let (result, _, said, _) = run_in(&w, url, |_| {});
+        assert!(result.is_err(), "{said}");
+        assert!(said.contains("left intact"), "{url}: {said}");
+        assert!(!said.contains("terminating conn"), "{url}: {said}");
+    }
+}
+
 /// A progress handler that stops the transfer while DONE waits for the
 /// file to close leaves the connection mid-exchange: it is closed, not
 /// kept for another transfer, as C keeps it (`ssh_block_statemach` stops

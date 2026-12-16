@@ -281,3 +281,19 @@ witness: curl-core proto::ssh::libssh2::tests::an_upload_s_first_piece_is_read_o
             return Ok(());
         }
 --- new
+
+=== an SFTP file never opened leaves its connection owing its close
+file: crates/curl-core/src/proto/ssh/libssh2.rs
+witness: curl-core proto::ssh::libssh2::tests::a_file_not_opened_leaves_the_connection_kept
+--- old
+            State::SftpClose if session.is_some_and(|s| !s.has_handle()) => Rest::AtRest,
+--- new
+            State::SftpClose if session.is_some_and(|s| s.has_handle()) => Rest::AtRest,
+
+=== an SCP channel never opened leaves its connection owing its free
+file: crates/curl-core/src/proto/ssh/libssh2.rs
+witness: curl-core proto::ssh::libssh2::tests::a_file_not_opened_leaves_the_connection_kept
+--- old
+            State::ScpChannelFree if session.is_some_and(|s| !s.has_channel()) => Rest::AtRest,
+--- new
+            State::ScpChannelFree if session.is_some_and(|s| s.has_channel()) => Rest::AtRest,

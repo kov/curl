@@ -532,10 +532,6 @@ impl Request {
         cx: &mut StepCx<'_, H>,
         lease: &mut ConnLease,
     ) -> Result<(), ErrorKind> {
-        let options = cx.easy_mut().options_mut();
-        options
-            .reread_headers()
-            .map_err(|_| ErrorKind::OutOfMemory)?;
         let next_cseq = cx.easy().rtsp().next_client_cseq;
         let rtsp = self.rtsp.as_mut().expect("an RTSP request");
         rtsp.cseq_sent = next_cseq;

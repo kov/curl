@@ -1383,14 +1383,9 @@ impl Request {
         if self.rtsp.is_some() {
             return self.rtsp_do(cx, lease);
         }
-        // The application's header lists as they are now (a source read
-        // again), as C walks its copies while it builds the request; the
-        // cookies' host is the one its
-        // `Host:` names then (`http_set_aptr_host`).
-        let options = cx.easy_mut().options_mut();
-        options
-            .reread_headers()
-            .map_err(|_| ErrorKind::OutOfMemory)?;
+        // The cookies' host is the one the application's `Host:` names
+        // as the request is built (`http_set_aptr_host`).
+        let options = cx.easy().options();
         self.cookie_host =
             cookies::custom_host(&options.http.headers, self.base.gate().same_origin())
                 .map_err(|_| ErrorKind::OutOfMemory)?;

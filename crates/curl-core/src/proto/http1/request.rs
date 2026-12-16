@@ -7,7 +7,6 @@ use crate::auth::gate::{CredentialGate, Leave, OriginTrusted, SameOrigin};
 use crate::coding::{Coding, Decoders};
 use crate::date::HttpDate;
 use crate::error::ErrorKind;
-use crate::handler::{Handler, LineSource};
 use crate::options::{Item, Listed, ProxyHeaders, Ranged, Resume};
 use crate::text::Text;
 use std::fmt::Write as _;
@@ -202,7 +201,7 @@ impl UserHeader {
 }
 
 /// The headers the application adds (`CURLOPT_HTTPHEADER`), in the order
-/// given: fixed, or read from a source again as each request starts.
+/// given.
 #[derive(Debug, Default)]
 pub struct UserHeaders {
     lines: Listed<UserHeader>,
@@ -221,26 +220,14 @@ impl UserHeaders {
         })
     }
 
-    /// The headers `source` gives, read now and as each request starts.
-    pub fn from_source(source: Handler<dyn LineSource>) -> Result<UserHeaders, OutOfMemory> {
-        Ok(UserHeaders {
-            lines: Listed::from_source(source)?,
-        })
-    }
-
-    /// The source's lines read again, in place of those read before.
-    pub(crate) fn refill(&mut self) -> Result<(), OutOfMemory> {
-        self.lines.refill()
-    }
-
     /// The lines, as the application gave them.
     pub fn lines(&self) -> impl Iterator<Item = &[u8]> {
         self.lines.items().iter().map(|h| &h.line[..])
     }
 
-    /// The headers as they are, shared, not copied, reading the same
-    /// source: for a copy of the handle (`curl_easy_duphandle`), and for
-    /// each handle given a list made once.
+    /// The headers as they are, shared, not copied: for a copy of the
+    /// handle (`curl_easy_duphandle`), and for each handle given a list
+    /// made once.
     pub fn shared(&self) -> UserHeaders {
         UserHeaders {
             lines: self.lines.shared(),
@@ -1277,40 +1264,6 @@ mod tests {
              X-A:\r\n\
              \r\n"
         );
-    }
-
-    /// Headers read again from a source that gives the same lines are
-    /// kept as they were read, not made anew; lines that differ are read.
-    #[test]
-    fn headers_read_again_the_same_are_kept() {
-        struct Given(crate::test_cell::Cell<&'static [u8]>);
-        impl LineSource for Given {
-            fn lines(&self, line: &mut dyn FnMut(&[u8]) -> std::ops::ControlFlow<()>) {
-                for l in [&b"X-A: 1"[..], self.0.get()] {
-                    if line(l).is_break() {
-                        return;
-                    }
-                }
-            }
-        }
-        let given = std::sync::Arc::new(Given(crate::test_cell::Cell::new(b"Host: h")));
-        struct Shared(std::sync::Arc<Given>);
-        impl LineSource for Shared {
-            fn lines(&self, line: &mut dyn FnMut(&[u8]) -> std::ops::ControlFlow<()>) {
-                self.0.lines(line)
-            }
-        }
-        let source = Handler::lines(Shared(given.clone())).unwrap();
-        let mut headers = UserHeaders::from_source(source).unwrap();
-        let first = |h: &UserHeaders| h.lines().next().unwrap().as_ptr();
-        let read = first(&headers);
-        headers.refill().unwrap();
-        assert_eq!(first(&headers), read, "kept as read");
-        assert!(headers.lines().eq([&b"X-A: 1"[..], b"Host: h"]));
-        given.0.set(b"Host: other");
-        headers.refill().unwrap();
-        assert!(headers.lines().eq([&b"X-A: 1"[..], b"Host: other"]));
-        assert!(headers.replaces(b"Host"));
     }
 
     /// The lines come back as given, and a copy has them all.

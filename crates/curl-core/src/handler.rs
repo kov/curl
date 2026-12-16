@@ -7,7 +7,7 @@
 use std::fmt;
 use std::io;
 use std::num::NonZeroUsize;
-use std::ops::{ControlFlow, Deref};
+use std::ops::Deref;
 use std::sync::atomic::AtomicUsize;
 
 use curl_alloc::{OutOfMemory, SharedBlock, TryArc, TryVec as _};
@@ -148,33 +148,6 @@ pub trait LentBytes: Send + Sync {
     /// Copy into `buf` those from `at`, which is below `size`, as many as
     /// fit; how many.
     fn copy_at(&self, at: u64, buf: &mut [u8]) -> usize;
-}
-
-/// A list of lines a Rust application keeps, and may change after giving
-/// it: read again each time a transfer would read the option it is given
-/// for, so that a line added since is seen. The C ABI gives none: it
-/// copies each `curl_slist` option as it is set, as C does.
-pub trait LineSource: Send + Sync {
-    /// Give each line, in order, to `line`, until it says to stop. The
-    /// line it is given may reach the application (a trace, the debug
-    /// handler) before it asks for the next, as C's walk does.
-    fn lines(&self, line: &mut dyn FnMut(&[u8]) -> ControlFlow<()>);
-}
-
-impl dyn LineSource + '_ {
-    /// Give each line, in order, to `line`, stopping at its first error,
-    /// which is returned.
-    pub fn try_lines<E>(&self, mut line: impl FnMut(&[u8]) -> Result<(), E>) -> Result<(), E> {
-        let mut result = Ok(());
-        self.lines(&mut |l| match line(l) {
-            Ok(()) => ControlFlow::Continue(()),
-            Err(e) => {
-                result = Err(e);
-                ControlFlow::Break(())
-            }
-        });
-        result
-    }
 }
 
 /// What a trace entry is (`curl_infotype`).
@@ -698,12 +671,6 @@ impl Handler<dyn DebugHandler> {
 
 impl Handler<dyn crate::mime::MimeSource> {
     pub fn mime(source: impl crate::mime::MimeSource + 'static) -> Result<Self, OutOfMemory> {
-        Self::new(source, |b| b)
-    }
-}
-
-impl Handler<dyn LineSource> {
-    pub fn lines(source: impl LineSource + 'static) -> Result<Self, OutOfMemory> {
         Self::new(source, |b| b)
     }
 }

@@ -1105,11 +1105,10 @@ back is traced there, before the timer is armed, among its `[RLIMIT]` lines.
 
 **A transfer runs as legs.** Init runs C's pretransfer once (the report restarted, `Starts::op`,
 the option's URL parsed) and `start_leg` for the first request: `Starts::single`, the limits
-armed, a CONNECT_TO list a Rust application gives as a source read again from it (the shim's,
-like every `curl_slist` option, is copied as it is set, as C's is; header lists a source gives
-are read again as each request and each `CONNECT` is built; a list's lines are shared, never changed in place, by a handle's copies and the handles
-given one list, and a source giving the same lines again leaves them as they were), the URL read back into `Run::url`, the protocol with its credentials, POSTQUEUE, and a
-connection.
+armed (every list option, as the shim copies each `curl_slist` option as it is set, as C's is,
+is held by value; a list's lines are shared, never changed in place, by a handle's copies and
+the handles given one list), the URL read back into `Run::url`, the protocol with its
+credentials, POSTQUEUE, and a connection.
 `Curl_retry_request` is the engine's: a request that got nothing back over a reused connection
 (`ProtoState::retryable`: HTTP with no head line and no body byte; a line protocol with no reply
 byte read for the request, C's `headerbytecount`, and no body byte, that wants a body and has not
@@ -3727,12 +3726,11 @@ Rustls, SSPI, wolfSSL for a name with the chain verified), and which the peer-na
 (`inventory/measure/peername.py`) is the control of; or by `PeerName::not_asked`.
 `Checked::new` fails closed (`internal: the peer's name was not checked`) on a name not asked
 for where the host is to be checked, unless the residuals say the backend checks the name only
-with the chain. A token made for another session's identity fails closed too. What the check
-leaves weaker is said in `Residuals`: `host_check_follows_chain` where the library matches the
-name only with the chain and the chain is not verified (Rustls; wolfSSL where a handshake that
-found no signer for the chain is let off, the peer not verified, as C lets it off),
-`AppHadContext` where the
-application's context handler could change the library's checks.
+with the chain. A token made for another session's identity fails closed too. A backend says
+its check is weaker in the `Residuals` it gives `Checked::new`, which keeps none:
+`host_check_follows_chain` where the library matches the name only with the chain and the
+chain is not verified (Rustls; wolfSSL where a handshake that found no signer for the chain is
+let off, the peer not verified, as C lets it off).
 The handshake hands the `Checked` over as it ends (`Shaken::Done`), and over QUIC as the
 library says it is done (`DriveCall::handshake_done`). The TLS layer's state
 (`conn::tls::PeerState`: `Shaking`, `Awaiting` and `Going` for a handshake put off, `Open`,
@@ -4466,9 +4464,8 @@ pub(crate) struct MimeReader { mime: TryArc<Mime>, cursor: Cursor /* a tree besi
   file is opened again at its next read. A part of nothing is the exception to C, which fails it
   (DIVERGENCE.md).
 - **One tree, the application's.** The application gives `UploadSource::Mime(Handler<dyn
-  MimeSource>)`; the core asks it for the tree each time it builds a request with a body, as it
-  reads a header list a source gives again (`LineSource`, DESIGN.md), so a tree changed between performs
-  (653) or given subparts after setopt (695) is sent as it is then, and one that is gone (`None`)
+  MimeSource>)`; the core asks it for the tree each time it builds a request with a body, so a
+  tree changed between performs (653) or given subparts after setopt (695) is sent as it is then, and one that is gone (`None`)
   is an empty POST, `Content-Length: 0`, as C's unbound part is (584, 654). The tree a request
   gets is shared (`TryArc`), not copied, and is dropped with the request.
 - **Its C shape stays in the shim.** `curl_mime` and `curl_mimepart` are the shim's
@@ -4786,8 +4783,7 @@ the most the transfer may deliver.
 ### 5.11 TELNET
 
 `proto/telnet.rs` is `lib/telnet.c`. Its connection is never reused. DO reads the
-application's options (`Small::telnet`, copied as the option is set, as C's are, or read again
-from a source a Rust application gives), adds the user as the `USER` variable, and runs the first round of C's loop; the
+application's options (`Small::telnet`, copied as the option is set, as C's are), adds the user as the `USER` variable, and runs the first round of C's loop; the
 rest are DOING, a round each pass: one read of the server's bytes, taken through `telrcv`'s
 states (commands out, an IAC doubled in, a NUL after a CR dropped, suboptions gathered in
 C's 512 bytes and answered), C's own negotiation once after the server has started one

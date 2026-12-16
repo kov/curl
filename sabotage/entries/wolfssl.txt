@@ -357,14 +357,6 @@ witness: curl-wolfssl trust::tests::a_store_a_context_handler_may_change_is_not_
 --- new
         && true
 
-=== a check whose name was checked after the handshake keeps it as unchecked
-file: crates/curl-wolfssl/src/session.rs
-witness: curl-wolfssl tests::the_name_is_checked_whether_or_not_the_chain_is
---- old
-            Named::Found(name) => (name, Residuals::NONE),
---- new
-            Named::Found(name) => (name, Residuals::NONE.host_check_follows_chain(io)),
-
 === a handshake let off at a missing signer is not said to leave the name unchecked
 file: crates/curl-wolfssl/src/session.rs
 witness: curl-wolfssl tests::the_handshake_waits_and_fails_as_c_s

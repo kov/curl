@@ -11,8 +11,8 @@ use curl_core::options::{
     CaCache, CaSetting, ColdGroup as _, SslOptions, TlsMaxVersion, TlsMinVersion, TlsOptions,
 };
 use curl_core::tls::{
-    Alpn, CaDefaults, Goodbye, Handshake, Kept, Residual, Residuals, Shaken, SharedKeyLog,
-    TlsIdentity, TlsIo, TlsPeer, TlsPeerKind, TlsSession as _, TlsShared, TlsTicket, TlsWait,
+    Alpn, CaDefaults, Goodbye, Handshake, Kept, NamedBy, Shaken, SharedKeyLog, TlsIdentity, TlsIo,
+    TlsPeer, TlsPeerKind, TlsSession as _, TlsShared, TlsTicket, TlsWait,
 };
 
 use crate::fake::{Act, Fake, SOCKET_ERROR_E, Wire, World};
@@ -108,8 +108,8 @@ fn shake(
     (r, kept.notes.0, calls)
 }
 
-/// The weaknesses the check of a handshake over `world` keeps.
-fn residuals_of(world: World, id: &TryArc<TlsIdentity>) -> Residuals {
+/// Who the check of a handshake over `world` says named the peer.
+fn named_by(world: World, id: &TryArc<TlsIdentity>) -> NamedBy {
     let lib = Fake::new(world);
     let shared = TlsShared::testing();
     let mut s = session(lib, id, Alpn::H2Http11, &shared);
@@ -117,7 +117,7 @@ fn residuals_of(world: World, id: &TryArc<TlsIdentity>) -> Residuals {
     let wire = Wire::default();
     let r = with_io(&mut s, id, &mut kept, &wire, |s, io| s.handshake(io));
     match r {
-        Ok(Shaken::Done(checked)) => checked.residuals(),
+        Ok(Shaken::Done(checked)) => checked.named(),
         _ => panic!("the handshake is done"),
     }
 }
@@ -578,9 +578,14 @@ fn the_name_is_checked_whether_or_not_the_chain_is() {
         let case = (verify_peer, verify_host);
         let (r, notes, calls) = shake(World::default(), &id);
         assert_eq!(r, Ok(Handshake::Done), "{case:?}: {notes:#?}");
-        // The name checked either way, the check keeps no weakness.
-        let kept = residuals_of(World::default(), &id);
-        assert!(!kept.has(Residual::HostCheckFollowsChain), "{case:?}");
+        // The name checked either way: by the handshake with the chain,
+        // by the library's answer after it without.
+        let by = match case {
+            (_, false) => NamedBy::NotAsked,
+            (true, true) => NamedBy::Handshake,
+            (false, true) => NamedBy::Library,
+        };
+        assert_eq!(named_by(World::default(), &id), by, "{case:?}");
         assert_eq!(
             calls.iter().any(|c| c == "check_domain(example.com)"),
             verify_host,
@@ -700,12 +705,13 @@ fn the_handshake_waits_and_fails_as_c_s() {
         &notes,
         "info: CA signer not available for verification, continuing anyway"
     ));
-    // The name left unchecked so, the check keeps it.
+    // The name left unchecked so, the check lets it through as the
+    // backend's residual says.
     let world = World {
         scripts: vec![("connect", vec![Act::Return(-1, sys::ASN_NO_SIGNER_E)])],
         ..World::default()
     };
-    assert!(residuals_of(world, &lax).has(Residual::HostCheckFollowsChain));
+    assert_eq!(named_by(world, &lax), NamedBy::NotAsked);
     // Failed once, it fails the same again.
     let world = World {
         scripts: vec![("connect", vec![Act::Return(-1, sys::ASN_AFTER_DATE_E)])],

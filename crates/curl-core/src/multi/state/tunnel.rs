@@ -321,12 +321,6 @@ pub(super) fn connect_head<H: Host>(
     version: &[u8],
     udp: bool,
 ) -> Result<ConnectHead, ErrorKind> {
-    // Each `CONNECT` reads the application's header lists as they are
-    // now.
-    let options = cx.easy_mut().options_mut();
-    options
-        .reread_headers()
-        .map_err(|OutOfMemory| ErrorKind::OutOfMemory)?;
     let target = lent.route.target();
     let mut digits = [0; 20];
     let port = decimal(u64::from(target.port()), &mut digits);

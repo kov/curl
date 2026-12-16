@@ -10,14 +10,12 @@ use curl_alloc::{OutOfMemory, TryArc, TryVec, try_box};
 
 use std::fmt;
 use std::num::{NonZeroU16, NonZeroU32, NonZeroU64};
-#[cfg(test)]
-use std::ops::ControlFlow;
 use std::time::Duration;
 
 use crate::handler::{
-    DebugHandler, Handler, HeaderHandler, LentBytes, LineSource, PrereqHandler, ProgressHandler,
-    ReadHandler, ResolveStartHandler, Rewind, SocketCloser, SocketConfigurer, SocketOpener,
-    TextSink, TlsContextHandler, TrailerHandler, WriteHandler,
+    DebugHandler, Handler, HeaderHandler, LentBytes, PrereqHandler, ProgressHandler, ReadHandler,
+    ResolveStartHandler, Rewind, SocketCloser, SocketConfigurer, SocketOpener, TextSink,
+    TlsContextHandler, TrailerHandler, WriteHandler,
 };
 use crate::mime::MimeSource;
 use crate::mime::read::Escape;
@@ -814,20 +812,6 @@ impl Login {
 }
 
 impl Options {
-    /// The header lists a Rust application gives as sources read again,
-    /// each time a request or a `CONNECT` is built, where C walks its
-    /// copies; a list given as it is stays as it is.
-    pub(crate) fn reread_headers(&mut self) -> Result<(), OutOfMemory> {
-        self.http.headers.refill()?;
-        if let Some(custom) = self.http.custom.made_mut() {
-            custom.aliases_200.refill()?;
-        }
-        match self.proxy.made_mut() {
-            Some(proxy) => proxy.headers.refill(),
-            None => Ok(()),
-        }
-    }
-
     /// What an upload's line ends become: `CURLOPT_CRLF`, or a text
     /// transfer (`CURLOPT_TRANSFERTEXT`), as `LineEnds::of` says.
     pub(crate) fn line_ends(&self) -> crate::upload::chain::LineEnds {
@@ -1794,21 +1778,12 @@ impl Item for Vec<u8> {
     }
 }
 
-/// The items of a list the application gives: kept as given, or as last
-/// read from its source. Shared, never changed in place: a copy of the
-/// list, and the list a transfer is given from one made once, cost no
-/// copy of them. One pointer, so a handle pays for a source only when it
-/// has one, and an empty list given costs nothing.
+/// The items of a list the application gives, as given. Shared, never
+/// changed in place: a copy of the list, and the list a transfer is given
+/// from one made once, cost no copy of them. One pointer, so an empty
+/// list given costs nothing.
 #[derive(Debug)]
-pub(crate) struct Listed<T>(Option<TryArc<Items<T>>>);
-
-#[derive(Debug)]
-pub(crate) struct Items<T> {
-    items: Vec<T>,
-    /// Where they are read from again each time they are used, if they
-    /// are not as given.
-    source: Option<Handler<dyn LineSource>>,
-}
+pub(crate) struct Listed<T>(Option<TryArc<Vec<T>>>);
 
 impl<T> Default for Listed<T> {
     fn default() -> Self {
@@ -1829,81 +1804,29 @@ impl<T: Item> Listed<T> {
         for line in lines {
             items.try_push(T::make(line)?)?;
         }
-        Listed::of(items, None)
+        Listed::of(items)
     }
 
-    fn of(
-        items: Vec<T>,
-        source: Option<Handler<dyn LineSource>>,
-    ) -> Result<Listed<T>, OutOfMemory> {
-        if items.is_empty() && source.is_none() {
+    fn of(items: Vec<T>) -> Result<Listed<T>, OutOfMemory> {
+        if items.is_empty() {
             return Ok(Listed::NONE);
         }
-        Ok(Listed(Some(TryArc::try_new(Items { items, source })?)))
+        Ok(Listed(Some(TryArc::try_new(items)?)))
     }
 
     pub(crate) fn items(&self) -> &[T] {
-        self.0.as_ref().map_or(&[], |i| &i.items)
+        self.0.as_deref().map_or(&[], Vec::as_slice)
     }
 
-    pub(crate) fn source(&self) -> Option<&Handler<dyn LineSource>> {
-        self.0.as_ref()?.source.as_ref()
-    }
-
-    /// What `source` gives, read now and again each time it is used.
-    pub(crate) fn from_source(source: Handler<dyn LineSource>) -> Result<Listed<T>, OutOfMemory> {
-        let mut items = Vec::new();
-        source.try_lines(|line| items.try_push(T::make(line)?))?;
-        Listed::of(items, Some(source))
-    }
-
-    /// The source's lines read again, in place of those read before; a
-    /// list kept as given stays as it is, and so do the items when the
-    /// source gives the same lines.
-    pub(crate) fn refill(&mut self) -> Result<(), OutOfMemory> {
-        let Some(Items {
-            items: kept,
-            source: Some(source),
-        }) = self.0.as_deref()
-        else {
-            return Ok(());
-        };
-        // Read once, as C walks its list once: the lines are matched
-        // against those kept until one differs, and from there made anew.
-        let mut matched = 0;
-        let mut read: Option<Vec<T>> = None;
-        source.try_lines(|line| {
-            if let Some(read) = &mut read {
-                return read.try_push(T::make(line)?);
-            }
-            if kept.get(matched).is_some_and(|k| k.line() == line) {
-                matched += 1;
-                return Ok(());
-            }
-            let mut anew = remade(&kept[..matched])?;
-            anew.try_push(T::make(line)?)?;
-            read = Some(anew);
-            Ok(())
-        })?;
-        let items = match read {
-            Some(read) => read,
-            // Fewer lines than before, the same as far as they go.
-            None if matched < kept.len() => remade(&kept[..matched])?,
-            None => return Ok(()),
-        };
-        *self = Listed::of(items, Some(source.clone()))?;
-        Ok(())
-    }
-
-    /// `item` after those there, from the same source.
+    /// `item` after those there.
     pub(crate) fn push(&mut self, item: T) -> Result<(), OutOfMemory> {
         let mut items = remade(self.items())?;
         items.try_push(item)?;
-        *self = Listed::of(items, self.source().cloned())?;
+        *self = Listed::of(items)?;
         Ok(())
     }
 
-    /// The list as it is, its items shared, reading the same source.
+    /// The list as it is, its items shared.
     pub(crate) fn shared(&self) -> Listed<T> {
         Listed(self.0.clone())
     }
@@ -1919,8 +1842,7 @@ fn remade<T: Item>(items: &[T]) -> Result<Vec<T>, OutOfMemory> {
     Ok(made)
 }
 
-/// A list of lines, each as the application gave it: fixed, or read
-/// from a source again each time it is used.
+/// A list of lines, each as the application gave it.
 #[derive(Debug, Default)]
 pub struct Lines(Listed<Vec<u8>>);
 
@@ -1972,24 +1894,6 @@ impl Lines {
     ) -> Result<(), OutOfMemory> {
         self.0 = Listed::given(lines)?;
         Ok(())
-    }
-
-    /// The lines `source` gives, in place of those before: read now, and
-    /// again each time they are used.
-    pub fn set_source(&mut self, source: Handler<dyn LineSource>) -> Result<(), OutOfMemory> {
-        self.0 = Listed::from_source(source)?;
-        Ok(())
-    }
-
-    /// The source's lines read again, in place of those read before.
-    pub(crate) fn refill(&mut self) -> Result<(), OutOfMemory> {
-        self.0.refill()
-    }
-
-    /// Whether the lines are read from a source again each time they are
-    /// used, rather than kept as given.
-    pub fn read_again(&self) -> bool {
-        self.0.0.as_deref().is_some_and(|i| i.source.is_some())
     }
 
     /// `line` after those given before.
@@ -4008,8 +3912,7 @@ mod tests {
         assert_eq!((p.user, p.password), (None, None));
     }
 
-    /// A list that may have a source costs a handle one pointer, its
-    /// source nothing until it has one: test 751 counts the bytes of a
+    /// A list costs a handle one pointer: test 751 counts the bytes of a
     /// thousand handles.
     #[test]
     fn a_listed_option_is_as_large_as_its_lines() {
@@ -4057,45 +3960,6 @@ mod tests {
         assert_eq!(sharing(&given), None, "an empty list costs nothing");
     }
 
-    /// A source giving the lines it is set to give, shared with the test.
-    struct Settable(std::sync::Arc<crate::test_cell::Cell<&'static [&'static [u8]]>>);
-
-    impl LineSource for Settable {
-        fn lines(&self, line: &mut dyn FnMut(&[u8]) -> ControlFlow<()>) {
-            for l in self.0.get() {
-                if line(l).is_break() {
-                    return;
-                }
-            }
-        }
-    }
-
-    /// A source giving the same lines as before leaves a list's lines as
-    /// they are, shared still; giving others, or fewer or more, it has
-    /// them read anew, from the same source.
-    #[test]
-    fn a_list_keeps_what_its_source_gives_again() {
-        const FIRST: &[&[u8]] = &[b"a", b"b"];
-        let given = std::sync::Arc::new(crate::test_cell::Cell::new(FIRST));
-        let mut lines = Lines::NONE;
-        lines
-            .set_source(Handler::lines(Settable(given.clone())).unwrap())
-            .unwrap();
-        let held = lines.shared();
-        lines.refill().unwrap();
-        assert_eq!(sharing(&lines), Some(2), "kept as it was");
-        const OTHER: &[&[u8]] = &[b"a", b"c"];
-        const FEWER: &[&[u8]] = &[b"a"];
-        const MORE: &[&[u8]] = &[b"a", b"b", b"c"];
-        for now in [OTHER, FEWER, MORE, &[]] {
-            given.set(now);
-            lines.refill().unwrap();
-            assert!(lines.iter().eq(now.iter().copied()), "{now:?}");
-            assert!(lines.0.source().is_some(), "{now:?}");
-        }
-        assert!(held.iter().eq([&b"a"[..], b"b"]));
-    }
-
     /// Methods combine as sets; a set of one method is that method, of
     /// more, or with `ONLY` or `OTHER`, none.
     #[test]
@@ -4134,36 +3998,9 @@ mod tests {
         assert_eq!(A::NEGOTIATE.name(), "Negotiate");
     }
 
-    /// A source giving one line, numbered by how often it was read.
-    struct Numbered(crate::test_cell::Cell<u32>);
-
-    impl LineSource for Numbered {
-        fn lines(&self, line: &mut dyn FnMut(&[u8]) -> ControlFlow<()>) {
-            self.0.set(self.0.get() + 1);
-            // One line: there is no next to stop before.
-            let _: ControlFlow<()> = line(format!("line {}", self.0.get()).as_bytes());
-        }
-    }
-
-    fn numbered() -> Handler<dyn LineSource> {
-        Handler::lines(Numbered(crate::test_cell::Cell::new(0))).unwrap()
-    }
-
-    /// A list given by a source is read as it is set, and again as it is
-    /// refilled; setting the resolve list is a new setting each time.
+    /// Setting the resolve list is a new setting each time.
     #[test]
-    fn a_source_s_lines_are_read_again_as_refilled() {
-        let mut lines = Lines::NONE;
-        lines.set_source(numbered()).unwrap();
-        assert!(lines.iter().eq([&b"line 1"[..]]));
-        lines.refill().unwrap();
-        assert!(lines.iter().eq([&b"line 2"[..]]));
-        let copy = lines.shared();
-        assert!(copy.iter().eq([&b"line 2"[..]]));
-        let mut copy = copy;
-        copy.refill().unwrap();
-        assert!(copy.iter().eq([&b"line 3"[..]]), "the same source");
-
+    fn each_setting_of_the_resolve_list_is_new() {
         let mut list = ResolveList::default();
         assert_eq!(list.stamp(), 0);
         assert!(!list.is_set());

@@ -664,56 +664,16 @@ witness: curl-core upload::tests::a_pause_blocks_an_upload_only_every_way_it_mov
 --- new
             if !slot.pause.blocks(crate::deliver::Directions::default()) {
 
-=== the application's lists are read only when they are set
-file: crates/curl-core/src/proto/http.rs
-witness: curl-core proto::http::tests::header_sources_are_read_again_for_each_connect_and_request
---- old
-            .reread_headers()
-            .map_err(|_| ErrorKind::OutOfMemory)?;
---- new
-            .try_clone()
-            .map_err(|_| ErrorKind::OutOfMemory)?;
-
-=== the application's lists are read only for a transfer's first request
-file: crates/curl-core/src/proto/http.rs
-witness: curl-core proto::http::tests::header_sources_are_read_again_for_each_connect_and_request
---- old
-        let options = cx.easy_mut().options_mut();
-        options
-            .reread_headers()
---- new
-        let first = cx.report_mut().redirects() == 0;
-        let options = cx.easy_mut().options_mut();
-        (if first { options.reread_headers() } else { Ok(()) })
-
-=== a CONNECT sent again for credentials reads the lists as the first did
-file: crates/curl-core/src/multi/state/tunnel.rs
-witness: curl-core proto::http::tests::header_sources_are_read_again_for_each_connect_and_request
---- old
-    options
-        .reread_headers()
-        .map_err(|OutOfMemory| ErrorKind::OutOfMemory)?;
---- new
-    let _ = options;
-
-=== a copy of the handle reads the lines it was copied with, not the list
-file: crates/curl-core/src/options/mod.rs
-witness: curl-core options::tests::a_source_s_lines_are_read_again_as_refilled
---- old
-        Listed(self.0.clone())
---- new
-        Listed::given(self.items().iter().map(T::line)).expect("room for the copy")
-
 === a list option grows every handle beyond its one pointer
 file: crates/curl-core/src/options/mod.rs
 witness: curl-core options::tests::a_listed_option_is_as_large_as_its_lines
 --- old
 #[derive(Debug)]
-pub(crate) struct Listed<T>(Option<TryArc<Items<T>>>);
+pub(crate) struct Listed<T>(Option<TryArc<Vec<T>>>);
 --- new
 #[derive(Debug)]
 #[repr(align(16))]
-pub(crate) struct Listed<T>(Option<TryArc<Items<T>>>);
+pub(crate) struct Listed<T>(Option<TryArc<Vec<T>>>);
 
 === a list's copy copies its lines rather than sharing them
 file: crates/curl-core/src/options/mod.rs
@@ -725,27 +685,10 @@ features: test-util
 --- new
     pub(crate) fn shared(&self) -> Listed<T> {
         if let Some(items) = &self.0 {
-            let items = remade(&items.items).expect("room for the copy");
-            return Listed::of(items, self.source().cloned()).expect("room for the copy");
+            let items = remade(items).expect("room for the copy");
+            return Listed::of(items).expect("room for the copy");
         }
         Listed(self.0.clone())
-
-=== a list read from its source again makes anew the lines it gives as before
-file: crates/curl-core/src/options/mod.rs
-witness: curl-core options::tests::a_list_keeps_what_its_source_gives_again
-features: test-util
---- old
-            None if matched < kept.len() => remade(&kept[..matched])?,
---- new
-            None if matched <= kept.len() => remade(&kept[..matched])?,
-
-=== the connect-to list is read only when it is set
-file: crates/curl-core/src/multi/state/leg.rs
-witness: curl-core proto::http::tests::a_connect_to_source_is_read_again_as_the_transfer_starts
---- old
-    if let Err(OutOfMemory) = cx.easy_mut().options_mut().connect_to.refill() {
---- new
-    if let Err(OutOfMemory) = Ok::<(), OutOfMemory>(()) {
 
 === a transfer is numbered by its multi's pool though its share keeps connections
 file: crates/curl-core/src/multi/mod.rs

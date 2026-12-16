@@ -1,7 +1,8 @@
 //! What a session proves of its peer as its handshake ends (`Checked`):
-//! the checks curl-core makes itself, how the peer's name was found to be
-//! the host's (`PeerName`), each bound to the session's identity, and the
-//! weaknesses its backend reports it kept (`Residuals`). The checks a
+//! the checks curl-core makes itself and how the peer's name was found to
+//! be the host's (`PeerName`), each bound to the session's identity; a
+//! name left unchecked is let through only where the backend says its
+//! check follows the chain (`Residuals`). The checks a
 //! library makes (the chain, the status, the issuer, the name where the
 //! library matches it) are not proved here: their tests, sabotage entries
 //! and the peer-name case table (`inventory/measure/peername.py`) guard
@@ -16,31 +17,25 @@ use super::pin::Pinned;
 use super::{SessionPeer, TlsCx, TlsIdentity};
 use crate::error::ErrorKind;
 
-/// A weakness a session's check of its peer keeps, named by what it does.
+/// A weakness a backend's check of its peer has, named by what it does:
+/// what [`Checked::new`] lets through.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Residual {
     /// The peer's name is checked only with its chain: with the host to
     /// be checked and the peer not to be verified, neither is.
     HostCheckFollowsChain,
-    /// The application set the library's context up itself
-    /// (`CURLOPT_SSL_CTX_FUNCTION`), and may have changed what the
-    /// library verifies: what it says of the chain is the application's.
-    AppHadContext,
-    /// Made by a test, of no check.
-    Testing,
 }
 
 impl Residual {
     fn bit(self) -> u8 {
         match self {
             Residual::HostCheckFollowsChain => 1,
-            Residual::AppHadContext => 2,
-            Residual::Testing => 4,
         }
     }
 }
 
-/// The residuals of one check.
+/// The residuals of one check, as its backend gives them to
+/// [`Checked::new`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Residuals(u8);
 
@@ -190,7 +185,6 @@ impl LibraryAnswer {
 ///     identity: unimplemented!(),
 ///     pinned: true,
 ///     named: curl_core::tls::NamedBy::Core,
-///     residuals: curl_core::tls::Residuals::NONE,
 /// };
 /// ```
 /// ```compile_fail
@@ -213,12 +207,11 @@ pub struct Checked {
     identity: TryArc<TlsIdentity>,
     pinned: bool,
     named: NamedBy,
-    residuals: Residuals,
 }
 
 impl Checked {
     /// The check of a session: its pin `pin`, its peer's name `name`,
-    /// keeping `residuals`. Fails closed if a token is not this
+    /// with the backend's `residuals`. Fails closed if a token is not this
     /// session's, or if the identity asks for the name to be checked and
     /// `name` says it was not, unless the residuals say the backend's
     /// check follows the chain.
@@ -247,22 +240,11 @@ impl Checked {
                 format_args!("internal: {why}"),
             ));
         }
-        let residuals = if io.configures_context() {
-            residuals.with(Residual::AppHadContext)
-        } else {
-            residuals
-        };
         Ok(Checked {
             pinned: pin.matched(),
             identity,
             named: name.by,
-            residuals,
         })
-    }
-
-    /// The weaknesses the check kept.
-    pub fn residuals(&self) -> Residuals {
-        self.residuals
     }
 
     /// The pinned key was compared and matched; else none was pinned.
@@ -286,15 +268,14 @@ impl Checked {
         TryArc::ptr_eq(&self.identity, io.identity())
     }
 
-    /// One for the session `io` works for, of no check, its residuals
-    /// saying so: for the tests of what takes one.
+    /// One for the session `io` works for, of no check: for the tests of
+    /// what takes one.
     #[cfg(any(test, feature = "test-util"))]
     pub fn testing(io: &TlsCx<'_>) -> Checked {
         Checked {
             identity: io.identity().clone(),
             pinned: false,
             named: NamedBy::NotAsked,
-            residuals: Residuals::NONE.with(Residual::Testing),
         }
     }
 
@@ -306,7 +287,6 @@ impl Checked {
             identity: peer.identity().clone(),
             pinned: false,
             named: NamedBy::NotAsked,
-            residuals: Residuals::NONE.with(Residual::Testing),
         }
     }
 }
@@ -318,7 +298,6 @@ impl PartialEq for Checked {
         TryArc::ptr_eq(&self.identity, &other.identity)
             && self.pinned == other.pinned
             && self.named == other.named
-            && self.residuals == other.residuals
     }
 }
 
@@ -329,7 +308,6 @@ impl fmt::Debug for Checked {
         f.debug_struct("Checked")
             .field("pinned", &self.pinned)
             .field("named", &self.named)
-            .field("residuals", &self.residuals)
             .finish_non_exhaustive()
     }
 }

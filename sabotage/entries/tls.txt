@@ -682,14 +682,6 @@ witness: curl-core tls::checked::tests::residuals_are_kept_where_they_weaken_the
 --- new
         if identity.verify_host && identity.verify_peer {
 
-=== the application's context handler leaves no residual
-file: crates/curl-core/src/tls/checked.rs
-witness: curl-core tls::checked::tests::residuals_are_kept_where_they_weaken_the_check
---- old
-        let residuals = if io.configures_context() {
---- new
-        let residuals = if io.configures_context() && residuals.has(Residual::Testing) {
-
 === a DNS name matches a peer that is an address
 file: crates/curl-core/src/tls/hostcheck.rs
 witness: curl-core tls::checked::tests::the_name_matched_is_the_session_s_peer_s

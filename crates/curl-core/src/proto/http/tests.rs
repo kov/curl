@@ -2132,47 +2132,18 @@ fn a_body_of_unknown_size_goes_chunked() {
     assert_eq!(ran.easy.report().sizes().upload(), 23, "framing counts");
 }
 
-/// The application's lines, which it may add to at any time.
-#[derive(Clone, Default)]
-struct Appendable(Arc<Lock<Vec<Vec<u8>>>>);
-
-impl crate::handler::LineSource for Appendable {
-    fn lines(&self, line: &mut dyn FnMut(&[u8]) -> std::ops::ControlFlow<()>) {
-        for l in self.0.lock().unwrap().iter() {
-            if line(l).is_break() {
-                return;
-            }
-        }
-    }
-}
-
-/// Adds a line to the application's list as the connection is first
-/// tried: after the transfer and its request started, before the request
-/// is built.
-struct AppendsOnTrying(Appendable, &'static [u8]);
-
-impl DebugHandler for AppendsOnTrying {
-    fn debug(&self, _: &mut TransferCx<'_>, kind: DebugKind, data: &[u8]) {
-        if kind == DebugKind::Text && data.starts_with(b"  Trying") {
-            self.0.0.lock().unwrap().push(self.1.to_vec());
-        }
-    }
-}
-
-/// A POST read from a handler, asked chunked by a header line a Rust
-/// application's source gives after the transfer started, goes chunked
-/// and is read to its end whatever size it was given; an upload keeps its
-/// size. C decides as it builds the request (`set_reader`,
-/// `http_req_set_TE`), and sends all 20 bytes when the list it copied
-/// asks for chunks.
+/// A POST read from a handler, asked chunked by a header list the
+/// application sets after the transfer started (from its socket
+/// callback, before the connection is made), goes chunked and is read to
+/// its end whatever size it was given; an upload keeps its size. C
+/// decides as it builds the request (`set_reader`, `http_req_set_TE`),
+/// and sends all 20 bytes when the list it copied asks for chunks.
 #[test]
 fn a_post_asked_chunked_as_its_request_is_built_reads_to_the_end() {
     for (method, sent) in [
         (Method::Post, "14\r\n0123456789abcdefghij\r\n0\r\n\r\n"),
         (Method::Upload, "5\r\n01234\r\n0\r\n\r\n"),
     ] {
-        let list = Appendable::default();
-        list.0.lock().unwrap().push(b"Expect:".to_vec());
         let stream = Stream::new(b"0123456789abcdefghij");
         let ran = with_body(method, b"", |o| {
             o.upload = match stream.source(false) {
@@ -2185,13 +2156,11 @@ fn a_post_asked_chunked_as_its_request_is_built_reads_to_the_end() {
                 },
                 _ => unreachable!(),
             };
-            o.http.headers =
-                UserHeaders::from_source(Handler::lines(list.clone()).unwrap()).unwrap();
-            let appends = AppendsOnTrying(list.clone(), b"Transfer-Encoding: chunked");
-            o.callbacks
-                .rare
-                .set(|r| &mut r.debug, Some(Handler::debug(appends).unwrap()))
-                .unwrap();
+            o.http.headers = UserHeaders::new([&b"Expect:"[..]]).unwrap();
+            crate::proto::sets_midway::on_socket(o, |o| {
+                let lines = [&b"Expect:"[..], b"Transfer-Encoding: chunked"];
+                o.http.headers = UserHeaders::new(lines).unwrap();
+            });
         });
         assert_eq!(ran.result, Ok(()));
         let request = String::from_utf8(ran.request).unwrap();
@@ -5419,77 +5388,42 @@ fn a_connect_to_entry_tunnels_through_a_proxy() {
     assert!(sent.contains("\r\n\r\nGET /a HTTP/1.1\r\n"), "{sent}");
 }
 
-/// Gives its line once `on` is set, none before.
-struct LateLine(Arc<std::sync::atomic::AtomicBool>, String);
+/// Sets the proxy's header list again, a line longer, as the proxy asks
+/// for credentials, and the origin's as a redirect comes.
+struct SetsOnAsk;
 
-impl crate::handler::LineSource for LateLine {
-    fn lines(&self, line: &mut dyn FnMut(&[u8]) -> std::ops::ControlFlow<()>) {
-        if self.0.load(std::sync::atomic::Ordering::Relaxed) {
-            let _ = line(self.1.as_bytes());
-        }
-    }
-}
-
-/// A connect-to list a source gives is read again as the transfer
-/// starts: an entry the source gives only after it was set is used.
-#[test]
-fn a_connect_to_source_is_read_again_as_the_transfer_starts() {
-    let (mut m, talk, _) = server(&[OK], false);
-    let on = Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let entry = format!("origin.example:80:127.0.0.1:{PORT}");
-    let source = Handler::lines(LateLine(on.clone(), entry)).unwrap();
-    let ran = get(&mut m, "/", talk, |o| {
-        o.set_url(Some(b"http://origin.example/a")).unwrap();
-        o.connect_to.set_source(source).unwrap();
-        assert!(o.connect_to.is_empty(), "none as it is set");
-        on.store(true, std::sync::atomic::Ordering::Relaxed);
-    });
-    assert_eq!(ran.result, Ok(()), "{:?}", ran.seen.text());
-}
-
-/// Adds a line to the proxy's list as the proxy asks for credentials, and
-/// one to the origin's as a redirect comes.
-struct AppendsOnAsk {
-    origin: Appendable,
-    proxy: Appendable,
-}
-
-impl HeaderHandler for AppendsOnAsk {
-    fn header(&self, _: &mut crate::handler::WriteCx<'_>, line: &[u8], _: HeaderOrigin) -> Write {
+impl HeaderHandler for SetsOnAsk {
+    fn header(&self, cx: &mut crate::handler::WriteCx<'_>, line: &[u8], _: HeaderOrigin) -> Write {
+        let me = cx.me();
+        let o = cx.options_mut(me).expect("the transfer's own options");
         if line.starts_with(b"HTTP/1.1 407") {
-            self.proxy.0.lock().unwrap().push(b"X-Late: p".to_vec());
+            let lines = [&b"X-P: 1"[..], b"X-Late: p"];
+            o.proxy.make_mut().unwrap().headers = UserHeaders::new(lines).unwrap();
         }
         if line.starts_with(b"HTTP/1.1 302") {
-            self.origin.0.lock().unwrap().push(b"X-Late: o".to_vec());
+            o.http.headers = UserHeaders::new([&b"X-O: 1"[..], b"X-Late: o"]).unwrap();
         }
         Write::Accepted
     }
 }
 
-/// Header lists a source gives are read again as each `CONNECT` and each
-/// request is built: a line the proxy's list gives after its 407 goes
-/// with the `CONNECT` that answers it, and one the origin's gives after a
+/// Header lists are read from the options as each `CONNECT` and each
+/// request is built: a list the proxy's is set to after its 407 goes with
+/// the `CONNECT` that answers it, and one the origin's is set to after a
 /// redirect with the request the redirect makes.
 #[test]
-fn header_sources_are_read_again_for_each_connect_and_request() {
+fn header_lists_set_midway_are_read_for_each_connect_and_request() {
     let moved: &[u8] = b"HTTP/1.1 302 Found\r\nLocation: /b\r\nContent-Length: 0\r\n\r\n";
     let (mut m, talk, _) = server(&[PROXY_CHALLENGE, TUNNEL_UP, moved, OK], false);
-    let asks = AppendsOnAsk {
-        origin: Appendable::default(),
-        proxy: Appendable::default(),
-    };
-    asks.origin.0.lock().unwrap().push(b"X-O: 1".to_vec());
-    asks.proxy.0.lock().unwrap().push(b"X-P: 1".to_vec());
-    let (origin, proxy) = (asks.origin.clone(), asks.proxy.clone());
     let ran = get(&mut m, "/", talk, |o| {
         o.set_url(Some(b"http://origin.example/a")).unwrap();
         o.http.follow = Follow::All;
-        o.http.headers = UserHeaders::from_source(Handler::lines(origin).unwrap()).unwrap();
-        o.callbacks.header = Some(Handler::header(asks).unwrap());
+        o.http.headers = UserHeaders::new([&b"X-O: 1"[..]]).unwrap();
+        o.callbacks.header = Some(Handler::header(SetsOnAsk).unwrap());
         let p = o.proxy.make_mut().unwrap();
         p.tunnel = true;
         p.unified_headers = false;
-        p.headers = UserHeaders::from_source(Handler::lines(proxy).unwrap()).unwrap();
+        p.headers = UserHeaders::new([&b"X-P: 1"[..]]).unwrap();
         p.user = Some(b"u".to_vec());
         p.password = Some(b"p".to_vec());
         p.auth = crate::options::HttpAuth(AuthMethods::ANY);

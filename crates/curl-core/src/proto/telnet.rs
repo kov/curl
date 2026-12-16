@@ -915,11 +915,6 @@ impl Request {
     /// Read the application's options and set up the exchange
     /// (`init_telnet`, `check_telnet_options`).
     fn start<H: Host>(&mut self, cx: &mut StepCx<'_, H>) -> Result<(), ErrorKind> {
-        // A list the application's source gives is read again now, as C
-        // walks it as DO starts.
-        if let Some(small) = cx.easy_mut().options_mut().small.made_mut() {
-            small.telnet.refill().map_err(|_| ErrorKind::OutOfMemory)?;
-        }
         let user = self.base.credentials.as_ref().map(Credentials::user);
         let options = &cx.easy().options().small.telnet;
         // The refusal's reason is made while the options are borrowed,

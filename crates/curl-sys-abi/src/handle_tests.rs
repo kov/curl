@@ -268,7 +268,6 @@ fn the_lists_upstream_freezes_are_copied_as_they_are_set() {
                 ffi::CURLOPT_TELNETOPTIONS => &o.small.telnet,
                 _ => &o.http.custom.aliases_200,
             };
-            assert!(!lines.read_again(), "{option:?}: copied, not read again");
             lines.to_vecs()
         })
     };

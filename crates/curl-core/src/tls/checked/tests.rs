@@ -2,7 +2,7 @@ use super::*;
 use crate::options::{ColdGroup as _, TlsOptions};
 use crate::tls::hostcheck::{self, CertName};
 use crate::tls::pin::{self, Pin};
-use crate::tls::{CaDefaults, ContextHandler, Kept, Notes, TlsOrigin};
+use crate::tls::{CaDefaults, Notes, TlsOrigin};
 
 fn identity(verify_peer: bool, verify_host: bool, pinned: Option<&[u8]>) -> TryArc<TlsIdentity> {
     let mut options = TlsOptions::NONE;
@@ -222,8 +222,7 @@ fn the_name_matched_is_the_session_s_peer_s() {
 }
 
 /// A name checked only with the chain is a residual where the name is
-/// to be checked and the peer is not; the application's context handler
-/// one whenever it is set.
+/// to be checked and the peer is not, and nowhere else.
 #[test]
 fn residuals_are_kept_where_they_weaken_the_check() {
     for (verify_peer, verify_host) in [(true, true), (false, true), (true, false), (false, false)] {
@@ -234,35 +233,8 @@ fn residuals_are_kept_where_they_weaken_the_check() {
                 r.has(Residual::HostCheckFollowsChain),
                 verify_host && !verify_peer
             );
-            let pin = not_asked(cx);
-            let name = PeerName::by_handshake(cx);
-            let c = Checked::new(cx, pin, name, r).unwrap();
-            assert!(!c.residuals().has(Residual::AppHadContext));
-            assert!(!c.residuals().has(Residual::Testing));
         });
     }
-    // The connection is made under a context handler, which the transfer
-    // sets it up for; a transfer alone has no say.
-    let plain = || {
-        TlsIdentity::for_tests(
-            true,
-            true,
-            TlsOptions::NONE,
-            CaDefaults::NONE,
-            TlsOrigin::First,
-        )
-    };
-    let under = plain().with_context_for_tests(crate::handler::SetupKey::new(1));
-    let id = TryArc::try_new(under).unwrap();
-    let mut kept = Kept::new();
-    kept.context = Some(ContextHandler::default());
-    TlsCx::testing_kept(&id, b"example.com", &mut kept, |_, cx| {
-        let pin = not_asked(cx);
-        let name = PeerName::by_handshake(cx);
-        let c = Checked::new(cx, pin, name, Residuals::NONE).unwrap();
-        assert!(c.residuals().has(Residual::AppHadContext));
-        assert!(Checked::testing(cx).residuals().has(Residual::Testing));
-    });
 }
 
 /// A check is for the connection whose identity made it, not another
@@ -329,26 +301,22 @@ fn test_util_is_enabled_only_for_tests() {
 #[test]
 fn checks_are_equal_only_where_all_they_say_is() {
     let id = identity(true, true, None);
-    let check = |id: &TryArc<TlsIdentity>, pinned, named, residuals| Checked {
+    let check = |id: &TryArc<TlsIdentity>, pinned, named| Checked {
         identity: id.clone(),
         pinned,
         named,
-        residuals,
     };
-    let none = Residuals::NONE;
-    let base = check(&id, false, NamedBy::Library, none);
-    assert_eq!(base, check(&id, false, NamedBy::Library, none));
+    let base = check(&id, false, NamedBy::Library);
+    assert_eq!(base, check(&id, false, NamedBy::Library));
     let copy = identity(true, true, None);
-    assert_ne!(base, check(&copy, false, NamedBy::Library, none));
-    assert_ne!(base, check(&id, true, NamedBy::Library, none));
+    assert_ne!(base, check(&copy, false, NamedBy::Library));
+    assert_ne!(base, check(&id, true, NamedBy::Library));
     for other in [NamedBy::Core, NamedBy::Handshake, NamedBy::NotAsked] {
-        assert_ne!(base, check(&id, false, other, none));
+        assert_ne!(base, check(&id, false, other));
     }
-    let weak = none.with(Residual::AppHadContext);
-    assert_ne!(base, check(&id, false, NamedBy::Library, weak));
     assert_eq!(
-        format!("{:?}", check(&id, true, NamedBy::Core, weak)),
-        "Checked { pinned: true, named: Core, residuals: Residuals(2), .. }"
+        format!("{:?}", check(&id, true, NamedBy::Core)),
+        "Checked { pinned: true, named: Core, .. }"
     );
 }
 
@@ -359,5 +327,5 @@ fn a_residual_kept_twice_is_kept() {
         .with(Residual::HostCheckFollowsChain)
         .with(Residual::HostCheckFollowsChain);
     assert!(r.has(Residual::HostCheckFollowsChain));
-    assert!(!r.has(Residual::AppHadContext));
+    assert!(!Residuals::NONE.has(Residual::HostCheckFollowsChain));
 }

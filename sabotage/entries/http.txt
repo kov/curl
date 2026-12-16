@@ -1851,3 +1851,11 @@ witness: curl-core auth::http::tests::digest_says_why_it_starts_over
         said.restarted = restarted;
 --- new
         said.restarted = restarted.filter(|r| *r != Restarted::Credentials);
+
+=== a proxy's answer to CONNECT is collected for any transfer
+file: crates/curl-core/src/multi/state/tunnel.rs
+witness: curl-core proto::pop3::tests::over_the_wire::a_tunnel_s_answer_is_not_collected
+--- old
+    } else if lent.route.target().scheme().http_family() {
+--- new
+    } else if true || lent.route.target().scheme().http_family() {

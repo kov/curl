@@ -1412,6 +1412,32 @@ mod over_the_wire {
         assert!(sent.ends_with(commands), "{sent:?}");
     }
 
+    /// The proxy's answer to `CONNECT` for a POP3 transfer is delivered
+    /// but not kept for the headers API, as C collects headers for
+    /// HTTP's transfers only (`Curl_headers_init`; the C build's tests
+    /// 1320 and 3555 trace no `header_collect`).
+    #[test]
+    fn a_tunnel_s_answer_is_not_collected() {
+        let mut tunnel = b"HTTP/1.1 200 Connection established\r\nVia: tunnel\r\n\r\n".to_vec();
+        tunnel.extend_from_slice(GREETING);
+        let replies: [&[u8]; 5] = [&tunnel, CAPA_USER, OK, OK, MESSAGE];
+        let talk = Conversation::replies(&replies, false).per_send();
+        let mut m = serving(&[&talk]);
+        let url = format!("pop3://u:p@pop.example:{PORT}/1");
+        let ran = tracing(&mut m, &plain(), &url, b"write", |o| {
+            o.set_proxy_url(Some(format!("127.0.0.1:{PORT}").into_bytes()))
+                .unwrap();
+        });
+        assert_eq!(ran.result, Ok(()), "{}", ran.text);
+        assert!(!ran.text.contains("header_collect"), "{}", ran.text);
+        // Delivered all the same, as a CONNECT header (type 0x14).
+        assert!(
+            ran.text.contains("client_write(type=14, len=13) -> 0"),
+            "{}",
+            ran.text
+        );
+    }
+
     /// Each line the server says is written to the application as
     /// information, not a header (`CLIENTWRITE_INFO`, type 2), as the C
     /// build's write trace has it.

@@ -622,7 +622,6 @@ impl Pipeline {
         line: &[u8],
         origin: HeaderOrigin,
     ) -> Result<(), ErrorKind> {
-        self.made = true;
         if self.reach == Reach::Network {
             let pushed = cx.report_mut().headers_mut().push(line, origin);
             let stored = match origin {
@@ -641,6 +640,19 @@ impl Pipeline {
             );
             pushed?;
         }
+        self.header_uncollected(cx, line, origin)
+    }
+
+    /// The same, the line not kept for the headers API: a proxy's answer
+    /// to `CONNECT` for a transfer outside HTTP's family, as C collects
+    /// headers for HTTP's transfers only (`Curl_headers_init`).
+    pub(crate) fn header_uncollected<H: Host>(
+        &mut self,
+        cx: &mut StepCx<'_, H>,
+        line: &[u8],
+        origin: HeaderOrigin,
+    ) -> Result<(), ErrorKind> {
+        self.made = true;
         let kind = OutKind::Header(origin);
         let result = self.head_line(cx, line, kind);
         // A trailer comes from the chunked decoder, past the chain's

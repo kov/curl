@@ -45,9 +45,9 @@ witness: curl-sys-abi handle_tests::infos_answer_from_the_report
 file: crates/curl-sys-abi/src/setopt/mod.rs
 witness: curl-sys-abi handle_tests::http_options_reach_the_request
 --- old
-    for line in unsafe { list_lines(p) } {
+    UserHeaders::new(unsafe { list_lines(p) })
 --- new
-    for line in unsafe { list_lines(p) }.take(1) {
+    UserHeaders::new(unsafe { list_lines(p) }.take(1))
 
 === HTTP/2 is taken as if it were built in
 file: crates/curl-sys-abi/src/setopt/mod.rs

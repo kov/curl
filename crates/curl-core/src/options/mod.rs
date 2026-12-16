@@ -1682,17 +1682,21 @@ impl ResolveList {
     }
 
     /// The list as the application sets it again, replacing what it was:
-    /// read again by the next transfer, even if it is the same.
+    /// read again by the next transfer, even if it is the same. The
+    /// entries before go first, so a copy that fails leaves none, and
+    /// is a setting the next transfer reads, as C frees the list and
+    /// clears `resolve_loaded` before it copies (`setopt_slist`).
     pub fn set<'a>(
         &mut self,
         entries: impl IntoIterator<Item = &'a [u8]>,
     ) -> Result<(), OutOfMemory> {
+        self.entries = None;
+        self.stamp += 1;
         let mut packed = Packed::default();
         for entry in entries {
             packed.push(entry)?;
         }
         self.entries = packed.shared()?;
-        self.stamp += 1;
         Ok(())
     }
 
@@ -1887,13 +1891,21 @@ impl Lines {
         self.iter().try_for_each(f)
     }
 
-    /// The lines given, in place of those before.
+    /// The lines given, in place of those before, which go first: a
+    /// copy that fails leaves none, as C frees a list before it copies
+    /// the next (`setopt_slist`).
     pub fn set<'a>(
         &mut self,
         lines: impl IntoIterator<Item = &'a [u8]>,
     ) -> Result<(), OutOfMemory> {
+        self.clear();
         self.0 = Listed::given(lines)?;
         Ok(())
+    }
+
+    /// No lines, those before gone.
+    pub fn clear(&mut self) {
+        self.0 = Listed::NONE;
     }
 
     /// `line` after those given before.

@@ -1208,8 +1208,8 @@ impl Easy {
     }
 
     /// How many HSTS files are read as each transfer starts.
-    #[cfg(test)]
-    pub(crate) fn hsts_files_named(&self) -> usize {
+    #[cfg(any(test, feature = "test-util"))]
+    pub fn hsts_files_named(&self) -> usize {
         self.caches.as_deref().map_or(0, |c| c.hsts_files.len())
     }
 
@@ -1271,11 +1271,24 @@ impl Easy {
         };
         let mut copy = Vec::new();
         copy.try_extend_from_slice(file)?;
+        self.options.http.hsts.make_mut()?.file = Some(copy);
+        // The files named before go if this one cannot join them, as C
+        // frees its list when the copy with the new name fails
+        // (`Curl_frzn_strs_add`).
+        let named = self.name_hsts_file(file);
+        if named.is_err()
+            && let Some(caches) = self.caches.as_deref_mut()
+        {
+            caches.hsts_files = Vec::new();
+        }
+        named
+    }
+
+    /// `file` after the HSTS files named before.
+    fn name_hsts_file(&mut self, file: &[u8]) -> Result<(), OutOfMemory> {
         let mut named = Vec::new();
         named.try_extend_from_slice(file)?;
-        self.caches_made()?.hsts_files.try_push(named)?;
-        self.options.http.hsts.make_mut()?.file = Some(copy);
-        Ok(())
+        self.caches_made()?.hsts_files.try_push(named)
     }
 
     /// Whether the HSTS cache is on.

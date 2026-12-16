@@ -7407,6 +7407,124 @@ fn a_header_list_not_copied_leaves_none() {
     }
 }
 
+/// Setting any other list that cannot be copied for want of memory fails
+/// with CURLE_OUT_OF_MEMORY and leaves the option with no lines at all,
+/// at whichever allocation the copy fails, as C frees the lines before it
+/// copies (`setopt_slist`); with the memory, the new lines are kept.
+#[cfg(feature = "debug-hooks")]
+#[test]
+fn a_list_not_copied_leaves_none() {
+    use curl_alloc::track::fail_once_after_here;
+    let c = curl_easy_init();
+    let old = append(ptr::null_mut(), &[c"old:1:127.0.0.1"]);
+    let new = append(ptr::null_mut(), &[c"new:1:127.0.0.1", c"new:2:127.0.0.2"]);
+    let lines = |c, option| {
+        options(c, |o| {
+            let list = match option {
+                ffi::CURLOPT_QUOTE => &o.line.quote,
+                ffi::CURLOPT_POSTQUOTE => &o.line.postquote,
+                ffi::CURLOPT_PREQUOTE => &o.line.prequote,
+                ffi::CURLOPT_MAIL_RCPT => &o.line.mail_rcpt,
+                ffi::CURLOPT_TELNETOPTIONS => &o.small.telnet,
+                ffi::CURLOPT_HTTP200ALIASES => &o.http.custom.aliases_200,
+                ffi::CURLOPT_CONNECT_TO => &o.connect_to,
+                _ => {
+                    let mut entries = Vec::new();
+                    let read = o.resolve.try_each(|e| {
+                        entries.push(e.to_vec());
+                        Ok::<(), ()>(())
+                    });
+                    assert_eq!(read, Ok(()));
+                    return entries;
+                }
+            };
+            list.to_vecs()
+        })
+    };
+    let old_lines = [b"old:1:127.0.0.1".to_vec()];
+    let new_lines = [b"new:1:127.0.0.1".to_vec(), b"new:2:127.0.0.2".to_vec()];
+    for option in [
+        ffi::CURLOPT_QUOTE,
+        ffi::CURLOPT_POSTQUOTE,
+        ffi::CURLOPT_PREQUOTE,
+        ffi::CURLOPT_MAIL_RCPT,
+        ffi::CURLOPT_TELNETOPTIONS,
+        ffi::CURLOPT_HTTP200ALIASES,
+        ffi::CURLOPT_CONNECT_TO,
+        ffi::CURLOPT_RESOLVE,
+    ] {
+        let mut refusals = 0;
+        for limit in 0.. {
+            assert_eq!(pointer(c, option, old), CURLE_OK);
+            assert_eq!(lines(c, option), old_lines, "{option:?}");
+            let (code, refused) = fail_once_after_here(limit, || pointer(c, option, new));
+            let now = lines(c, option);
+            if !refused {
+                assert_eq!(code, CURLE_OK);
+                assert_eq!(now, new_lines, "{option:?}");
+                break;
+            }
+            assert_eq!(code, ffi::CURLE_OUT_OF_MEMORY, "{option:?} {limit}");
+            assert!(now.is_empty(), "{option:?} {limit}: {now:?}");
+            refusals += 1;
+        }
+        assert!(refusals > 0, "{option:?}: a copy is refused");
+    }
+    // SAFETY: a live handle, not used again; then the lists.
+    unsafe {
+        curl_easy_cleanup(c);
+        crate::strings::curl_slist_free_all(old);
+        crate::strings::curl_slist_free_all(new);
+    }
+}
+
+/// An HSTS file that cannot join those named before for want of memory
+/// leaves none named, as C frees its list when the copy with the new
+/// name fails (`Curl_frzn_strs_add`); one refused before it is named
+/// leaves them as they were, and with the memory it joins them.
+#[cfg(feature = "debug-hooks")]
+#[test]
+fn an_hsts_file_not_named_leaves_none() {
+    use curl_alloc::track::fail_once_after_here;
+    let named = |c| {
+        // SAFETY: a live handle.
+        let easy = unsafe { crate::easy::handle(c) }.unwrap();
+        easy.with_home(|e| match e {
+            crate::easy::HomeRef::Detached(e) => e.hsts_files_named(),
+            _ => unreachable!("in no multi"),
+        })
+        .unwrap()
+    };
+    // Files of the test's own, which the handle's cleanup writes.
+    let dir = std::env::temp_dir().join(format!("curl-hsts-named-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = |name: &str| std::ffi::CString::new(dir.join(name).to_str().unwrap()).unwrap();
+    let (first, second) = (path("first"), path("second"));
+    let mut emptied = 0;
+    for limit in 0.. {
+        let c = curl_easy_init();
+        assert_eq!(
+            pointer(c, ffi::CURLOPT_HSTS, first.as_ptr().cast_mut()),
+            CURLE_OK
+        );
+        assert_eq!(named(c), 1);
+        let second = second.as_ptr().cast_mut();
+        let (code, refused) = fail_once_after_here(limit, || pointer(c, ffi::CURLOPT_HSTS, second));
+        let now = named(c);
+        // SAFETY: a live handle, not used again.
+        unsafe { curl_easy_cleanup(c) };
+        if !refused {
+            assert_eq!((code, now), (CURLE_OK, 2));
+            break;
+        }
+        assert_eq!(code, ffi::CURLE_OUT_OF_MEMORY, "{limit}");
+        assert!(now <= 1, "{limit}: {now}");
+        emptied += usize::from(now == 0);
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert!(emptied > 0, "a name refused leaves none");
+}
+
 /// The trailer function's lines end a chunked body, and its abort ends
 /// the transfer as `add_last_chunk` ends it.
 #[test]

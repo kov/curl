@@ -177,3 +177,14 @@ features: test-util
             result = crate::save::replace(&file, &text);
 --- new
             result = crate::save::replace(&file, &text).or(Ok(()));
+
+=== an HSTS file that cannot join the files named leaves them named
+file: crates/curl-core/src/easy.rs
+witness: curl-sys-abi handle_tests::an_hsts_file_not_named_leaves_none
+features: debug-hooks
+--- old
+        if named.is_err()
+            && let Some(caches) = self.caches.as_deref_mut()
+--- new
+        if false
+            && let Some(caches) = self.caches.as_deref_mut()

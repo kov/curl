@@ -68,3 +68,25 @@ witness: curl-core options::tests::the_rare_handlers_are_a_group_made_when_one_i
                     debug: r.debug.clone(),
 --- new
                     debug: None,
+
+=== a list option whose copy fails keeps the lines it had
+file: crates/curl-core/src/options/mod.rs
+witness: curl-sys-abi handle_tests::a_list_not_copied_leaves_none
+features: debug-hooks
+--- old
+        self.clear();
+        self.0 = Listed::given(lines)?;
+--- new
+        self.0 = Listed::given(lines)?;
+
+=== a resolve list whose copy fails keeps the entries it had
+file: crates/curl-core/src/options/mod.rs
+witness: curl-sys-abi handle_tests::a_list_not_copied_leaves_none
+features: debug-hooks
+--- old
+        self.entries = None;
+        self.stamp += 1;
+        let mut packed = Packed::default();
+--- new
+        self.stamp += 1;
+        let mut packed = Packed::default();

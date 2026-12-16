@@ -25,10 +25,10 @@ use curl_core::easy::{CacheFile, JarCommand, JarError};
 use curl_core::error::ErrorKind;
 use curl_core::hsts::LoadError as CacheLoadError;
 use curl_core::options::{
-    BufferSize, ColdGroup, ConnectOnly, ContinueWait, EyeballsDelay, FileMode, Follow, HttpVersion,
-    IpVersion, Lines, LowSpeed, MaxRedirects, Method, Options, PostRedir, Protocols, ProxyType,
-    Resume, ReuseLimits, Schemes, Sockets, TimeCondition, UpkeepInterval, UploadBufferSize,
-    UploadFlags, UseSsl, UserHeaders,
+    BufferSize, Cold, ColdGroup, ConnectOnly, ContinueWait, EyeballsDelay, FileMode, Follow,
+    HttpVersion, IpVersion, Lines, LowSpeed, MaxRedirects, Method, Options, PostRedir, Protocols,
+    ProxyType, Resume, ReuseLimits, Schemes, Sockets, TimeCondition, UpkeepInterval,
+    UploadBufferSize, UploadFlags, UseSsl, UserHeaders,
 };
 use curl_core::options::{
     Ccc, CreateDirs, ForOrigin, FtpMethod, RtspRequest, SslAuth, TftpBlockSize,
@@ -218,33 +218,40 @@ unsafe fn list_lines<'a>(p: *mut c_void) -> impl Iterator<Item = &'a [u8]> {
     })
 }
 
-/// The lines of the application's list at `p`, copied now: what the
-/// handle keeps of it, no longer the application's after the call
-/// returns, which may free it at once (`Curl_frzn_strs_from_slist`);
-/// none for NULL.
-fn slist_copied(p: *mut c_void) -> Result<Option<Vec<Vec<u8>>>, OutOfMemory> {
+/// Set the list `field` of `group` to the lines of the application's list
+/// at `p`, copied now (`Curl_frzn_strs_from_slist`), none for NULL. The
+/// lines held before go first, so a copy that fails leaves none, as C
+/// frees them before it copies (`setopt_slist`); none to clear in a group
+/// never made, which is made only to hold lines.
+///
+/// # Safety
+///
+/// `p` is NULL or a `curl_slist` whose nodes and strings live, unchanged,
+/// through the call.
+unsafe fn set_list<T: ColdGroup>(
+    group: &mut Cold<T>,
+    field: impl Fn(&mut T) -> &mut Lines,
+    p: *mut c_void,
+) -> Result<(), OutOfMemory> {
     if p.is_null() {
-        return Ok(None);
+        if let Some(g) = group.made_mut() {
+            field(g).clear();
+        }
+        return Ok(());
     }
-    let mut lines = Vec::new();
-    // SAFETY: the application gives a live list, left as it is through
-    // the setopt call that copies it here (`curl_easy_setopt`).
-    for line in unsafe { list_lines(p) } {
-        let mut copy = Vec::new();
-        copy.try_extend_from_slice(line)?;
-        lines.try_push(copy)?;
-    }
-    Ok(Some(lines))
+    // SAFETY: as the caller guarantees.
+    field(group.make_mut()?).set(unsafe { list_lines(p) })
 }
 
-/// The header lines of the application's list at `p`, copied now; none
-/// for NULL. A copy that fails leaves the option with none, as C frees
-/// the lines it had before it copies (`setopt_slist`).
+/// The header lines of the application's list at `p`, copied now: what
+/// the handle keeps of it, no longer the application's after the call
+/// returns, which may free it at once (`Curl_frzn_strs_from_slist`);
+/// none for NULL. A copy that fails leaves the option with none, as C
+/// frees the lines it had before it copies (`setopt_slist`).
 fn header_list(p: *mut c_void) -> Result<UserHeaders, OutOfMemory> {
-    match slist_copied(p)? {
-        Some(lines) => UserHeaders::new(lines.iter().map(|l| &l[..])),
-        None => Ok(UserHeaders::NONE),
-    }
+    // SAFETY: the application gives a live list or NULL, left as it is
+    // through the setopt call that copies it here (`curl_easy_setopt`).
+    UserHeaders::new(unsafe { list_lines(p) })
 }
 
 /// The HTTP version a request asks for (`setopt_HTTP_VERSION`).
@@ -1186,17 +1193,10 @@ fn apply(
             options.line.set(|g| &mut g.mail_auth, value)?;
         }
         // Copied as it is set, as upstream's frozen list is (3984ccd82d).
-        (ffi::CURLOPT_MAIL_RCPT, Ptr(p)) => match slist_copied(p)? {
-            Some(lines) => {
-                let line = options.line.make_mut()?;
-                line.mail_rcpt.set(lines.iter().map(|l| &l[..]))?;
-            }
-            None => {
-                if let Some(line) = options.line.made_mut() {
-                    line.mail_rcpt.set([])?;
-                }
-            }
-        },
+        (ffi::CURLOPT_MAIL_RCPT, Ptr(p)) => {
+            // SAFETY: as above.
+            unsafe { set_list(&mut options.line, |g| &mut g.mail_rcpt, p) }?;
+        }
         // Brought within TFTP's bounds, 0 among them (`value_range`).
         (ffi::CURLOPT_TFTP_BLKSIZE, Long(n)) => {
             let n = u64::try_from(n).map_err(|_| Refused::Bad)?;
@@ -1251,17 +1251,10 @@ fn apply(
             room.set(c);
         }
         // Copied as it is set, as upstream's frozen list is (3984ccd82d).
-        (ffi::CURLOPT_TELNETOPTIONS, Ptr(p)) => match slist_copied(p)? {
-            Some(lines) => {
-                let small = options.small.make_mut()?;
-                small.telnet.set(lines.iter().map(|l| &l[..]))?;
-            }
-            None => {
-                if let Some(small) = options.small.made_mut() {
-                    small.telnet.set([])?;
-                }
-            }
-        },
+        (ffi::CURLOPT_TELNETOPTIONS, Ptr(p)) => {
+            // SAFETY: as above.
+            unsafe { set_list(&mut options.small, |g| &mut g.telnet, p) }?;
+        }
         (ffi::CURLOPT_MAIL_RCPT_ALLOWFAILS, Long(n)) => {
             options
                 .line
@@ -1351,15 +1344,8 @@ fn apply(
         // Copied as they are set, as upstream's frozen lists are
         // (3984ccd82d).
         (ffi::CURLOPT_QUOTE | ffi::CURLOPT_POSTQUOTE | ffi::CURLOPT_PREQUOTE, Ptr(p)) => {
-            match slist_copied(p)? {
-                Some(lines) => quote_list(options.line.make_mut()?, option)
-                    .set(lines.iter().map(|l| &l[..]))?,
-                None => {
-                    if let Some(line) = options.line.made_mut() {
-                        quote_list(line, option).set([])?;
-                    }
-                }
-            }
+            // SAFETY: as above.
+            unsafe { set_list(&mut options.line, |g| quote_list(g, option), p) }?;
         }
         (ffi::CURLOPT_UPLOAD_FLAGS, Long(n)) => {
             options
@@ -1501,26 +1487,20 @@ fn apply(
                 n & ffi::CURLHEADER_SEPARATE == 0,
             )?;
         }
-        // Copied as it is set, as C's frozen list is.
-        (ffi::CURLOPT_CONNECT_TO, Ptr(p)) => match slist_copied(p)? {
-            Some(lines) => options.connect_to.set(lines.iter().map(|l| &l[..]))?,
-            None => options.connect_to.set([])?,
-        },
-        (ffi::CURLOPT_HTTP200ALIASES, Ptr(p)) => match slist_copied(p)? {
-            Some(lines) => {
-                let custom = options.http.custom.make_mut()?;
-                custom.aliases_200.set(lines.iter().map(|l| &l[..]))?;
-            }
-            None => {
-                if let Some(custom) = options.http.custom.made_mut() {
-                    custom.aliases_200.set([])?;
-                }
-            }
-        },
-        (ffi::CURLOPT_RESOLVE, Ptr(p)) => match slist_copied(p)? {
-            Some(lines) => options.resolve.set(lines.iter().map(|l| &l[..]))?,
-            None => options.resolve.set([])?,
-        },
+        // Copied as it is set, as C's frozen list is: a copy that fails
+        // leaves none (`setopt_slist`).
+        (ffi::CURLOPT_CONNECT_TO, Ptr(p)) => {
+            // SAFETY: as above.
+            options.connect_to.set(unsafe { list_lines(p) })?;
+        }
+        (ffi::CURLOPT_HTTP200ALIASES, Ptr(p)) => {
+            // SAFETY: as above.
+            unsafe { set_list(&mut options.http.custom, |g| &mut g.aliases_200, p) }?;
+        }
+        (ffi::CURLOPT_RESOLVE, Ptr(p)) => {
+            // SAFETY: as above.
+            options.resolve.set(unsafe { list_lines(p) })?;
+        }
         (ffi::CURLOPT_DEFAULT_PROTOCOL, Ptr(p)) => {
             // SAFETY: as above.
             options.set_default_protocol(unsafe { string(p) }?)?;
@@ -2454,10 +2434,10 @@ fn proxies_over_h3() -> bool {
 mod tests {
     use super::*;
 
-    /// The application's list is copied line by line, a node without a
-    /// string passed over, and the copy outlives the list; NULL is no
-    /// list. The nodes are made here, not by `curl_slist_append`, whose
-    /// `strdup` Miri cannot run.
+    /// The application's list is read line by line, a node without a
+    /// string passed over, and a copy of it outlives the list; NULL is
+    /// no list. The nodes are made here, not by `curl_slist_append`,
+    /// whose `strdup` Miri cannot run.
     #[test]
     fn an_application_s_list_is_copied_line_by_line() {
         let node = |line: Option<&CStr>| {
@@ -2471,7 +2451,9 @@ mod tests {
         unsafe { (*a).next = b };
         // SAFETY: as above.
         unsafe { (*b).next = c };
-        let copied = slist_copied(a.cast()).unwrap().unwrap();
+        let mut copied = Lines::NONE;
+        // SAFETY: the list made above, live until freed below.
+        copied.set(unsafe { list_lines(a.cast()) }).unwrap();
         let mut at = a;
         while !at.is_null() {
             // SAFETY: each node made above, freed once, no longer read.
@@ -2482,8 +2464,9 @@ mod tests {
             }
             at = here.next;
         }
-        assert_eq!(copied, [&b"a"[..], b"c"]);
-        assert_eq!(slist_copied(core::ptr::null_mut()).unwrap(), None);
+        assert_eq!(copied.to_vecs(), [&b"a"[..], b"c"]);
+        // SAFETY: NULL, no list.
+        assert_eq!(unsafe { list_lines(core::ptr::null_mut()) }.count(), 0);
     }
 
     /// One capability of a library's, to change.

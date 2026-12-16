@@ -968,10 +968,14 @@ impl Request {
         lease: &mut ConnLease,
     ) -> Result<bool, ErrorKind> {
         let now = cx.now();
-        let Some(over) = self.exchange(cx, lease, now)? else {
+        let over = match self.exchange(cx, lease, now) {
             // C's poll still waits.
-            return Ok(false);
+            Ok(None) => return Ok(false),
+            Ok(Some(over)) => Ok(over),
+            Err(e) => Err(e),
         };
+        // The time is looked at after the round however it ended, a
+        // round that failed too, whose failure the time's replaces.
         if let TimeLeft::Expired(_) = cx.time_left() {
             return Err(trace::fail(
                 cx,
@@ -979,6 +983,7 @@ impl Request {
                 format_args!("Time-out"),
             ));
         }
+        let over = over?;
         if !WINSOCK {
             progress::update(cx, false)?;
         }

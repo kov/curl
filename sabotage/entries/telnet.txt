@@ -107,3 +107,13 @@ witness: curl-core proto::telnet::tests::an_ended_exchange_moves_nothing_more
         if !matches!(passed, Ok(false)) {
 --- new
         if false && !matches!(passed, Ok(false)) {
+
+=== a TELNET round that fails is not looked at for the time
+file: crates/curl-core/src/proto/telnet.rs
+witness: curl-core proto::telnet::tests::a_round_failing_out_of_time_fails_for_the_time
+--- old
+            Ok(Some(over)) => Ok(over),
+            Err(e) => Err(e),
+--- new
+            Ok(Some(over)) => Ok(over),
+            Err(e) => return Err(e),

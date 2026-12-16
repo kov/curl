@@ -706,6 +706,72 @@ fn a_session_times_out_as_c_s_does() {
     assert!(!ran.text.contains("Operation timed out"), "{}", ran.text);
 }
 
+/// An input that answers nothing until its `abort_at`th read, which it
+/// aborts; it counts its reads.
+struct AbortAt {
+    abort_at: usize,
+    reads: std::sync::Arc<Lock<usize>>,
+}
+
+impl ReadHandler for AbortAt {
+    fn read(&self, _: &mut TransferCx<'_>, _: &mut [u8]) -> Read {
+        let mut reads = self.reads.lock().unwrap();
+        *reads += 1;
+        if *reads == self.abort_at {
+            return Read::Abort;
+        }
+        Read::Eof
+    }
+}
+
+/// A round that fails once the time is out fails the transfer for the
+/// time, as C's loop looks at it after the round however it ended (the
+/// C build's test 1548: "operation aborted by callback", then
+/// "Time-out", 28). A round before that fails for itself.
+#[test]
+fn a_round_failing_out_of_time_fails_for_the_time() {
+    let run = |abort_at| {
+        let reads = std::sync::Arc::new(Lock::new(0));
+        let input = AbortAt {
+            abort_at,
+            reads: reads.clone(),
+        };
+        let input = Handler::read(input).unwrap();
+        let talk = Conversation::replies(&[b"hi"], false).greeting();
+        let (_, ran) = against(talk, "telnet://127.0.0.1:PORT", |o| {
+            o.small.make_mut().unwrap().input = Some(input);
+            o.limits.total = crate::time::TimeLimit::from_millis(1000);
+        });
+        let reads = *reads.lock().unwrap();
+        (ran, reads)
+    };
+    // The read of the round that runs out of time is the last one.
+    let (ran, last) = run(0);
+    assert_eq!(ran.result, Some(Err(ErrorKind::OperationTimedout)));
+    assert!(last > 1, "{last}");
+    let (ran, _) = run(last);
+    assert_eq!(
+        ran.result,
+        Some(Err(ErrorKind::OperationTimedout)),
+        "{}",
+        ran.text
+    );
+    assert!(
+        ran.text
+            .contains("operation aborted by callback\nTime-out\n"),
+        "{}",
+        ran.text
+    );
+    let (ran, _) = run(last - 1);
+    assert_eq!(
+        ran.result,
+        Some(Err(ErrorKind::AbortedByCallback)),
+        "{}",
+        ran.text
+    );
+    assert!(!ran.text.contains("Time-out"), "{}", ran.text);
+}
+
 /// Options it does not know fail the transfer as it starts, said as C
 /// says it.
 #[test]

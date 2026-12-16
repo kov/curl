@@ -23,6 +23,7 @@ use crate::time::TimeLimit;
 use crate::url::SharedUrl;
 
 pub use crate::auth::gate::ForOrigin;
+pub use crate::hash::Secret;
 pub use crate::proto::http1::request::{UserHeaders, Version as HttpVersion};
 
 /// Every option of a transfer. The default sets nothing and allocates
@@ -132,9 +133,10 @@ pub struct Options {
 #[derive(Debug)]
 pub struct Login {
     pub user: Option<ForOrigin<Vec<u8>>>,
-    pub password: Option<ForOrigin<Vec<u8>>>,
+    /// Zeroed as it goes, as the token is.
+    pub password: Option<ForOrigin<Secret<Vec<u8>>>>,
     /// An OAuth 2.0 token, for Bearer (`CURLOPT_XOAUTH2_BEARER`).
-    pub bearer: Option<ForOrigin<Vec<u8>>>,
+    pub bearer: Option<ForOrigin<Secret<Vec<u8>>>>,
     /// The service the origin is authenticated as, in place of the
     /// protocol's (`CURLOPT_SERVICE_NAME`): Negotiate's `HTTP` in
     /// `HTTP@host`.
@@ -775,7 +777,10 @@ impl Login {
         let (user, password) = split_pair(pair);
         Ok(Login {
             user: Some(ForOrigin::new(copy(user)?)),
-            password: password.map(copy).transpose()?.map(ForOrigin::new),
+            password: password
+                .map(|p| Secret::joined(&[p]))
+                .transpose()?
+                .map(ForOrigin::new),
             ..Login::NONE
         })
     }
@@ -792,18 +797,21 @@ impl Login {
             delegation: _,
             authzid,
         } = self;
-        [user, password, bearer, service, authzid]
-            .iter()
-            .all(|given| given.is_none())
+        [user, service, authzid].iter().all(|given| given.is_none())
+            && password.is_none()
+            && bearer.is_none()
     }
 
     fn try_clone(&self) -> Result<Login, OutOfMemory> {
         let copied =
             |v: &Option<ForOrigin<Vec<u8>>>| v.as_ref().map(ForOrigin::try_clone).transpose();
+        let secret = |v: &Option<ForOrigin<Secret<Vec<u8>>>>| {
+            v.as_ref().map(ForOrigin::try_clone_secret).transpose()
+        };
         Ok(Login {
             user: copied(&self.user)?,
-            password: copied(&self.password)?,
-            bearer: copied(&self.bearer)?,
+            password: secret(&self.password)?,
+            bearer: secret(&self.bearer)?,
             service: copied(&self.service)?,
             delegation: self.delegation,
             authzid: copied(&self.authzid)?,
@@ -3893,14 +3901,19 @@ mod tests {
             .unwrap();
         o.proxy.make_mut().unwrap().user = Some(b"pu".to_vec());
         o.login.make_mut().unwrap().user = Some(crate::options::ForOrigin::new(b"lu".to_vec()));
-        o.login.make_mut().unwrap().bearer = Some(crate::options::ForOrigin::new(b"t".to_vec()));
+        o.login.make_mut().unwrap().bearer = Some(crate::options::ForOrigin::new(
+            Secret::joined(&[b"t"]).unwrap(),
+        ));
         o.http.cookies.make_mut().unwrap().send = Some(b"a=1".to_vec());
         o.http.cookies.make_mut().unwrap().new_session = true;
         let copy = o.try_clone().unwrap();
         assert_eq!(copy.proxy.url(), Some(&b"http://proxy.example:3128"[..]));
         assert_eq!(copy.proxy.user.as_deref(), Some(&b"pu"[..]));
         assert_eq!(copy.login.user, Some(ForOrigin::new(b"lu".to_vec())));
-        assert_eq!(copy.login.bearer, Some(ForOrigin::new(b"t".to_vec())));
+        assert_eq!(
+            copy.login.bearer.as_ref().map(ForOrigin::given),
+            Some(&b"t"[..])
+        );
         assert_eq!(copy.http.cookies.send.as_deref(), Some(&b"a=1"[..]));
         assert!(copy.http.cookies.new_session);
     }

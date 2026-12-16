@@ -196,7 +196,8 @@ fn a_401_offering_negotiate_has_it_picked() {
     let ran = get_with(&mut m, e, "/", talk, |o| {
         o.http.auth = HttpAuth(AuthMethods::ANY);
         o.login.make_mut().unwrap().user = Some(crate::options::ForOrigin::new(Vec::new()));
-        o.login.make_mut().unwrap().password = Some(crate::options::ForOrigin::new(Vec::new()));
+        o.login.make_mut().unwrap().password =
+            Some(crate::options::ForOrigin::secret(b"").unwrap());
     });
     assert_eq!(ran.result, Ok(()));
     assert_eq!(

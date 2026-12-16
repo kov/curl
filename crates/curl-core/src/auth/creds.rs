@@ -12,7 +12,8 @@ use crate::netrc::Found;
 use crate::options::{ForOrigin, Login, NetrcMode};
 use crate::url::{GetOptions, Part, Url, decode_but_control, decode_but_zero};
 
-/// A password, zeroed as it is let go of (`crate::hash::Secret`).
+/// A password, or a token, zeroed as it is let go of
+/// (`crate::hash::Secret`).
 type Password = crate::hash::Secret<Vec<u8>>;
 
 /// Credentials kept to tell when a later request's are others
@@ -22,7 +23,7 @@ type Password = crate::hash::Secret<Vec<u8>>;
 pub(crate) struct Answered {
     user: Vec<u8>,
     password: Password,
-    bearer: Vec<u8>,
+    bearer: Password,
     service: Vec<u8>,
     authzid: Vec<u8>,
 }
@@ -67,7 +68,7 @@ impl Proof {
 #[derive(Debug)]
 pub(crate) struct AppSecrets {
     /// Empty for none.
-    bearer: Vec<u8>,
+    bearer: Password,
     /// Empty for the protocol's (`sasl_service`).
     service: Vec<u8>,
     /// Empty for the user's own (`sasl_authzid`).
@@ -80,18 +81,23 @@ impl AppSecrets {
     fn of(login: &Login, trusted: OriginTrusted) -> Result<Option<AppSecrets>, OutOfMemory> {
         let given =
             |v: &Option<ForOrigin<Vec<u8>>>| v.as_ref().map(|v| copy(v.get(trusted))).transpose();
+        let bearer = match &login.bearer {
+            Some(v) => v.get(trusted).try_clone()?,
+            None => Password::joined(&[])?,
+        };
         let app = AppSecrets {
-            bearer: given(&login.bearer)?.unwrap_or_default(),
+            bearer,
             service: given(&login.service)?.unwrap_or_default(),
             authzid: given(&login.authzid)?.unwrap_or_default(),
         };
-        let none = app.bearer.is_empty() && app.service.is_empty() && app.authzid.is_empty();
+        let none =
+            app.bearer.bytes().is_empty() && app.service.is_empty() && app.authzid.is_empty();
         Ok((!none).then_some(app))
     }
 
     fn try_clone(&self) -> Result<AppSecrets, OutOfMemory> {
         Ok(AppSecrets {
-            bearer: copy(&self.bearer)?,
+            bearer: self.bearer.try_clone()?,
             service: copy(&self.service)?,
             authzid: copy(&self.authzid)?,
         })
@@ -192,7 +198,11 @@ impl Credentials {
                 v.as_ref().map(|v| copy(v.get(trusted))).transpose()
             };
             user = given(&login.user)?;
-            password = given(&login.password)?.map(Password::new);
+            password = login
+                .password
+                .as_ref()
+                .map(|p| p.get(trusted).try_clone())
+                .transpose()?;
             app = AppSecrets::of(login, trusted)?;
             // `Curl_creds_create`'s check of what the application gave.
             let given = [user.as_deref(), password.as_ref().map(Password::bytes)];
@@ -230,7 +240,7 @@ impl Credentials {
     #[cfg(test)]
     pub(crate) fn of_options(user: &[u8], password: &[u8], bearer: &[u8]) -> Credentials {
         let app = (!bearer.is_empty()).then(|| AppSecrets {
-            bearer: bearer.to_vec(),
+            bearer: Password::joined(&[bearer]).unwrap(),
             service: Vec::new(),
             authzid: Vec::new(),
         });
@@ -355,7 +365,7 @@ impl Credentials {
         Secret {
             user: &self.user,
             password: self.password.bytes(),
-            bearer: app(|a| &a.bearer),
+            bearer: app(|a| a.bearer.bytes()),
             service: app(|a| &a.service),
             authzid: app(|a| &a.authzid),
         }
@@ -500,7 +510,7 @@ impl<'a> Secret<'a> {
         Ok(Answered {
             user: copy(self.user)?,
             password: Password::joined(&[self.password])?,
-            bearer: copy(self.bearer)?,
+            bearer: Password::joined(&[self.bearer])?,
             service: copy(self.service)?,
             authzid: copy(self.authzid)?,
         })
@@ -519,7 +529,7 @@ impl<'a> Secret<'a> {
         self.same(&Secret {
             user,
             password: password.bytes(),
-            bearer,
+            bearer: bearer.bytes(),
             service,
             authzid,
         })
@@ -663,7 +673,7 @@ mod tests {
     #[test]
     fn a_netrc_entry_does_not_trust_a_bearer() {
         let login = Login {
-            bearer: Some(crate::options::ForOrigin::new(b"t0ken".to_vec())),
+            bearer: Some(crate::options::ForOrigin::secret(b"t0ken").unwrap()),
             service: Some(crate::options::ForOrigin::new(b"svc".to_vec())),
             authzid: Some(crate::options::ForOrigin::new(b"ursel".to_vec())),
             ..Login::default()
@@ -720,7 +730,7 @@ mod tests {
     fn composes_the_login_and_the_url_s_as_c() {
         let login = |u: Option<&[u8]>, p: Option<&[u8]>| Login {
             user: u.map(<[u8]>::to_vec).map(crate::options::ForOrigin::new),
-            password: p.map(<[u8]>::to_vec).map(crate::options::ForOrigin::new),
+            password: p.map(|p| crate::options::ForOrigin::secret(p).unwrap()),
             ..Login::default()
         };
         let got = |u: &[u8], p: &[u8], s| Ok(Some((u.to_vec(), p.to_vec(), s)));
@@ -749,7 +759,7 @@ mod tests {
             (pair.user, pair.password),
             (
                 Some(ForOrigin::new(b"a".to_vec())),
-                Some(ForOrigin::new(b"b:c".to_vec()))
+                Some(ForOrigin::secret(b"b:c").unwrap())
             )
         );
         let pair = Login::from_pair(b"a").unwrap();
@@ -779,11 +789,11 @@ mod tests {
                 ..Login::default()
             },
             Login {
-                password: empty().map(crate::options::ForOrigin::new),
+                password: Some(crate::options::ForOrigin::secret(b"").unwrap()),
                 ..Login::default()
             },
             Login {
-                bearer: empty().map(crate::options::ForOrigin::new),
+                bearer: Some(crate::options::ForOrigin::secret(b"").unwrap()),
                 ..Login::default()
             },
             Login {
@@ -852,7 +862,7 @@ mod tests {
     #[test]
     fn composes_a_token_with_the_rest() {
         let token = Login {
-            bearer: Some(crate::options::ForOrigin::new(b"t".to_vec())),
+            bearer: Some(crate::options::ForOrigin::secret(b"t").unwrap()),
             ..Login::default()
         };
         let bearer = |trusted: bool, url: &str| {
@@ -886,8 +896,8 @@ mod tests {
         };
         let base = || Login {
             user: Some(crate::options::ForOrigin::new(b"u".to_vec())),
-            password: Some(crate::options::ForOrigin::new(b"Secret".to_vec())),
-            bearer: Some(crate::options::ForOrigin::new(b"t".to_vec())),
+            password: Some(crate::options::ForOrigin::secret(b"Secret").unwrap()),
+            bearer: Some(crate::options::ForOrigin::secret(b"t").unwrap()),
             service: Some(crate::options::ForOrigin::new(b"s".to_vec())),
             authzid: Some(crate::options::ForOrigin::new(b"z".to_vec())),
             ..Login::default()
@@ -900,7 +910,7 @@ mod tests {
             (
                 "password",
                 Login {
-                    password: Some(crate::options::ForOrigin::new(b"secret".to_vec())),
+                    password: Some(crate::options::ForOrigin::secret(b"secret").unwrap()),
                     ..base()
                 },
             ),
@@ -914,7 +924,7 @@ mod tests {
             (
                 "bearer",
                 Login {
-                    bearer: Some(crate::options::ForOrigin::new(b"T".to_vec())),
+                    bearer: Some(crate::options::ForOrigin::secret(b"T").unwrap()),
                     ..base()
                 },
             ),

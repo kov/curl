@@ -2939,8 +2939,7 @@ fn credentials_and_headers(
 ) -> Result<(), ErrorKind> {
     s.str("CURLOPT_XOAUTH2_BEARER", op.bearer, |o| {
         if let Some(token) = op.bearer {
-            o.login.make_mut().map_err(oom)?.bearer =
-                Some(ForOrigin::new(copy(token).map_err(oom)?));
+            o.login.make_mut().map_err(oom)?.bearer = Some(ForOrigin::secret(token).map_err(oom)?);
         }
         Ok(())
     })?;

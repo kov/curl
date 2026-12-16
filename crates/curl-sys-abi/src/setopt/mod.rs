@@ -31,7 +31,7 @@ use curl_core::options::{
     UploadBufferSize, UploadFlags, UseSsl, UserHeaders,
 };
 use curl_core::options::{
-    Ccc, CreateDirs, ForOrigin, FtpMethod, RtspRequest, SslAuth, TftpBlockSize,
+    Ccc, CreateDirs, ForOrigin, FtpMethod, RtspRequest, Secret, SslAuth, TftpBlockSize,
 };
 use curl_core::time::TimeLimit;
 use curl_core::tls::TlsSupport;
@@ -359,6 +359,20 @@ unsafe fn owned(p: *mut c_void) -> Result<Option<Vec<u8>>, Refused> {
     let mut copy = Vec::new();
     copy.try_extend_from_slice(s)?;
     Ok(Some(copy))
+}
+
+/// A password or a token the application gave for its first origin, made
+/// a secret from its own bytes, with no other copy of them; NULL gives
+/// none.
+///
+/// # Safety
+/// As [`string`]'s.
+unsafe fn secret(p: *mut c_void) -> Result<Option<ForOrigin<Secret<Vec<u8>>>>, Refused> {
+    // SAFETY: as the caller guarantees.
+    let Some(s) = (unsafe { string(p) })? else {
+        return Ok(None);
+    };
+    Ok(Some(ForOrigin::secret(s)?))
 }
 
 /// A CA file, directory or blob as the application set it: NULL sets none,
@@ -1015,10 +1029,8 @@ fn apply(
         }
         (ffi::CURLOPT_PASSWORD, Ptr(p)) => {
             // SAFETY: as above.
-            let value = unsafe { owned(p) }?;
-            options
-                .login
-                .set(|g| &mut g.password, value.map(ForOrigin::new))?;
+            let value = unsafe { secret(p) }?;
+            options.login.set(|g| &mut g.password, value)?;
         }
         (ffi::CURLOPT_NETRC, Long(n)) => {
             let mode = match n {
@@ -1155,10 +1167,8 @@ fn apply(
         }
         (ffi::CURLOPT_XOAUTH2_BEARER, Ptr(p)) => {
             // SAFETY: as above.
-            let value = unsafe { owned(p) }?;
-            options
-                .login
-                .set(|g| &mut g.bearer, value.map(ForOrigin::new))?;
+            let value = unsafe { secret(p) }?;
+            options.login.set(|g| &mut g.bearer, value)?;
         }
         (ffi::CURLOPT_SASL_AUTHZID, Ptr(p)) => {
             // SAFETY: as above.

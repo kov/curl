@@ -144,7 +144,7 @@ fn credentials_and_delegation_are_the_identity_s_and_the_flags() {
             o.login.make_mut().unwrap().user =
                 Some(crate::options::ForOrigin::new(b"dom\\user".to_vec()));
             o.login.make_mut().unwrap().password =
-                Some(crate::options::ForOrigin::new(b"pw".to_vec()));
+                Some(crate::options::ForOrigin::secret(b"pw").unwrap());
             o.login.make_mut().unwrap().delegation = delegation;
         });
         assert_eq!(ran.result, Ok(()));

@@ -185,6 +185,27 @@ impl ForOrigin<Vec<u8>> {
     }
 }
 
+impl ForOrigin<crate::hash::Secret<Vec<u8>>> {
+    /// A secret for the first origin, made from the application's
+    /// `bytes`: a password or a token.
+    pub fn secret(bytes: &[u8]) -> Result<Self, curl_alloc::OutOfMemory> {
+        Ok(ForOrigin(crate::hash::Secret::joined(&[bytes])?))
+    }
+
+    /// A copy, allocated fallibly, zeroed as it goes too.
+    pub(crate) fn try_clone_secret(
+        &self,
+    ) -> Result<ForOrigin<crate::hash::Secret<Vec<u8>>>, curl_alloc::OutOfMemory> {
+        Ok(ForOrigin(self.0.try_clone()?))
+    }
+
+    /// The bytes, for a test to compare with what it gave.
+    #[cfg(any(test, feature = "test-util"))]
+    pub fn given(&self) -> &[u8] {
+        self.0.bytes()
+    }
+}
+
 /// Said without the value, which is the first origin's alone.
 impl<T> core::fmt::Debug for ForOrigin<T> {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {

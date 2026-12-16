@@ -854,7 +854,7 @@ fn a_redirect_from_http_sends_no_bearer() {
             o.schemes.make_mut().unwrap().redirect = Protocols::of(&["imap"]).unwrap();
             o.resolve.set([entry.as_bytes()]).unwrap();
             o.login.make_mut().unwrap().bearer =
-                Some(crate::options::ForOrigin::new(b"t0ken".to_vec()));
+                Some(crate::options::ForOrigin::secret(b"t0ken").unwrap());
         });
         assert_eq!(ran.result, Ok(()), "{}", ran.text);
         let said = String::from_utf8_lossy(&imap.received()).into_owned();

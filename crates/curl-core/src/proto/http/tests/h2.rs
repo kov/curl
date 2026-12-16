@@ -1905,7 +1905,7 @@ fn a_challenge_on_a_connection_bound_to_others_is_refused() {
             } else {
                 b"two".to_vec()
             }));
-            login.password = Some(crate::options::ForOrigin::new(b"p".to_vec()));
+            login.password = Some(crate::options::ForOrigin::secret(b"p").unwrap());
         },
         |e| e.set_libraries(libraries.clone()),
     );

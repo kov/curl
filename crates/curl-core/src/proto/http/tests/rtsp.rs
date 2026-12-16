@@ -850,7 +850,7 @@ fn logins_and_the_application_s_headers_are_sent_as_c_sends_them() {
     fn login(o: &mut Options) {
         let login = o.login.make_mut().unwrap();
         login.user = Some(crate::options::ForOrigin::new(b"u".to_vec()));
-        login.password = Some(crate::options::ForOrigin::new(b"p".to_vec()));
+        login.password = Some(crate::options::ForOrigin::secret(b"p").unwrap());
     }
     let ok = ok_for(1);
     assert_eq!(

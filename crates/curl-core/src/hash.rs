@@ -258,8 +258,9 @@ impl Hash for Sha256 {
 /// stands for the password (Digest's HA1). Built in place, a growable
 /// buffer at its whole length first, so that no copy is left behind as it
 /// grows; its bytes are lent, never moved out, and it is neither copied
-/// nor printed.
-pub(crate) struct Secret<B: AsMut<[u8]>>(B);
+/// nor printed. The options' passwords and tokens are given in one
+/// ([`Secret::joined`]), made from the application's bytes.
+pub struct Secret<B: AsMut<[u8]>>(B);
 
 impl<B: AsMut<[u8]>> Secret<B> {
     /// Hold `bytes`, already at their whole length: an array, or a buffer
@@ -276,7 +277,7 @@ impl<B: AsMut<[u8]>> Secret<B> {
 
 impl<B: AsMut<[u8]> + AsRef<[u8]>> Secret<B> {
     /// The bytes, lent.
-    pub(crate) fn bytes(&self) -> &[u8] {
+    pub fn bytes(&self) -> &[u8] {
         self.0.as_ref()
     }
 }
@@ -290,7 +291,7 @@ impl<const N: usize> Secret<[u8; N]> {
 
 impl Secret<Vec<u8>> {
     /// `parts` one after the other, room for all of them taken first.
-    pub(crate) fn joined(parts: &[&[u8]]) -> Result<Secret<Vec<u8>>, OutOfMemory> {
+    pub fn joined(parts: &[&[u8]]) -> Result<Secret<Vec<u8>>, OutOfMemory> {
         let mut out = Secret(Vec::new());
         out.0
             .try_reserve_exact(parts.iter().map(|p| p.len()).sum())
@@ -321,7 +322,7 @@ impl Secret<Vec<u8>> {
     }
 
     /// A copy of the secret, made at its whole length.
-    pub(crate) fn try_clone(&self) -> Result<Secret<Vec<u8>>, OutOfMemory> {
+    pub fn try_clone(&self) -> Result<Secret<Vec<u8>>, OutOfMemory> {
         Secret::joined(&[&self.0])
     }
 }
@@ -333,6 +334,17 @@ impl<B: AsMut<[u8]>> Drop for Secret<B> {
         std::hint::black_box(bytes);
     }
 }
+
+/// Tests compare what they gave with what was kept.
+#[cfg(any(test, feature = "test-util"))]
+impl PartialEq for Secret<Vec<u8>> {
+    fn eq(&self, other: &Self) -> bool {
+        self.0 == other.0
+    }
+}
+
+#[cfg(any(test, feature = "test-util"))]
+impl Eq for Secret<Vec<u8>> {}
 
 /// Its length alone: the bytes are a secret.
 impl<B: AsMut<[u8]> + AsRef<[u8]>> std::fmt::Debug for Secret<B> {

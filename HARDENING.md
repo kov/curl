@@ -107,9 +107,11 @@ So:
 - every comparison destructures its type by name, so a new field does not compile until it is
   compared or named with the reason it is not (`Route::reaches`, `RouteCold::suits`,
   `SshSetup::serves`), or compares the type whole by its `Eq`, where every field is compared
-  alike (`LoginSetup`);
-- a requirement the connection did not meet (a host key check, a login method) gets a new
-  connection, even where C reuses.
+  alike (`LoginSetup`); what a reusing transfer need not ask alike is kept apart from such a
+  type and named in the comparison with its reason (the login options, `RouteCold::login_options`,
+  a login property upstream documents as not affecting reuse);
+- a requirement the connection did not meet (a host key check, the SASL mechanisms allowed)
+  gets a new connection, even where C reuses; the login options are not such a requirement.
 
 The same holds for every cache shared between transfers: whatever shaped a cached CA store,
 TLS session or pooled connection is part of what the cache is keyed and compared by, or the

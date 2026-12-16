@@ -966,6 +966,7 @@ fn route_cold<H: Host>(
         }
         _ => None,
     };
+    let (login_options, login_setup) = proto.take_login_setup(options)?;
     let cold = crate::conn::RouteCold {
         ip: options.ip_version,
         delegation: options.login.delegation,
@@ -975,7 +976,8 @@ fn route_cold<H: Host>(
         use_ssl,
         ftp,
         ssh: proto.take_ssh_setup(),
-        login_setup: proto.take_login_setup(options)?,
+        login_setup,
+        login_options,
         haproxy: haproxy(options)?,
         socks: socks5.then(|| {
             let auth = options.proxy.socks5_auth;

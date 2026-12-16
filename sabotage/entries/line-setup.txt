@@ -136,6 +136,6 @@ witness: curl-core proto::pop3::tests::over_the_wire::delegation_asked_for_at_th
 file: crates/curl-core/src/proto/pop3.rs
 witness: curl-core proto::pop3::tests::over_the_wire::login_options_changed_once_routed_do_not_change_this_login
 --- old
-        parse_options(&mut pc, setup.options.as_deref().unwrap_or_default())?;
+        parse_options(&mut pc, RouteCold::of(&cold).login_options())?;
 --- new
         parse_options(&mut pc, b"AUTH=LOGIN")?;

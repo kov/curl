@@ -446,7 +446,7 @@ impl Request {
         let route = route_of(lease);
         let setup = RouteCold::of(&route).login_setup();
         let mut sasl = Sasl::new(&SASL, setup.mechs);
-        parse_login_options(&mut sasl, setup.options.as_deref().unwrap_or_default())?;
+        parse_login_options(&mut sasl, RouteCold::of(&route).login_options())?;
         let scheme = self.base.peer().scheme();
         let host = if self.base.peer().ipv6() {
             self.base.peer().shown()

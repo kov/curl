@@ -1126,15 +1126,15 @@ impl ProtoState {
     }
 
     /// How a connection made for the request logs in by SASL, if its
-    /// scheme does: the application's login options or else the URL's,
-    /// which move from the request to the route, their one owner
-    /// (`conn->options`), the SASL mechanisms it allows and whether the
-    /// first response goes with its command. None where all of it is as
-    /// the defaults have it.
+    /// scheme does: its login options, the application's or else the
+    /// URL's, which move from the request to the route, their one owner
+    /// (`conn->options`), none where none are given; and the SASL
+    /// mechanisms it allows and whether the first response goes with its
+    /// command, none where both are as the defaults have them.
     pub(crate) fn take_login_setup(
         &mut self,
         options: &crate::options::Options,
-    ) -> Result<Option<crate::conn::LoginSetup>, curl_alloc::OutOfMemory> {
+    ) -> Result<(Option<Vec<u8>>, Option<crate::conn::LoginSetup>), curl_alloc::OutOfMemory> {
         let url_options = match self {
             ProtoState::Pop3(r) => r.take_url_options(),
             ProtoState::Imap(r) => r.take_url_options(),
@@ -1143,10 +1143,10 @@ impl ProtoState {
             // Each named, so that a protocol added says whether it logs
             // in by SASL.
             // Its own login, read from the route's other parts.
-            ProtoState::Ftp(_) | ProtoState::Ssh(_) => return Ok(None),
+            ProtoState::Ftp(_) | ProtoState::Ssh(_) => return Ok((None, None)),
             // A connection of its own, never kept: what it logs in with
             // is the transfer's as it reads it (`lib/ldap.c`).
-            ProtoState::LdapLocal(_) => return Ok(None),
+            ProtoState::LdapLocal(_) => return Ok((None, None)),
             // No SASL login.
             ProtoState::Http(_)
             | ProtoState::Mqtt(_)
@@ -1154,10 +1154,10 @@ impl ProtoState {
             | ProtoState::File(_)
             | ProtoState::Dict(_)
             | ProtoState::Gopher(_)
-            | ProtoState::Tftp(_) => return Ok(None),
+            | ProtoState::Tftp(_) => return Ok((None, None)),
             #[cfg(any(test, feature = "test-util"))]
             ProtoState::Null | ProtoState::Stall | ProtoState::Script(_) | ProtoState::Tcp(_) => {
-                return Ok(None);
+                return Ok((None, None));
             }
         };
         let line = &options.line;
@@ -1165,12 +1165,11 @@ impl ProtoState {
             Some(given) => Some(crate::options::copy(given)?),
             None => url_options,
         };
-        Ok(crate::conn::LoginSetup {
-            options: login_options,
+        let setup = crate::conn::LoginSetup {
             mechs: options.http.auth.0,
             sasl_ir: line.sasl_ir,
-        }
-        .unless_default())
+        };
+        Ok((login_options, setup.unless_default()))
     }
 
     /// What an SSH connection made for the request is set up with,

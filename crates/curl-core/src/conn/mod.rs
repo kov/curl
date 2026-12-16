@@ -358,6 +358,15 @@ pub(crate) struct RouteCold {
     /// for another scheme's, or for one that asked all as the defaults
     /// have it.
     pub(crate) login_setup: Option<LoginSetup>,
+    /// The login options an IMAP, POP3, SMTP or LDAP connection logs in
+    /// with, the application's (`CURLOPT_LOGIN_OPTIONS`) or else the
+    /// URL's (`conn->options`), as its first transfer gave them; none
+    /// for another scheme's, or where none were given. A login property,
+    /// not part of what a reusing transfer must ask alike: upstream
+    /// documents that they do not change the security context and do not
+    /// affect which connections are reused (`CURLOPT_LOGIN_OPTIONS.md`),
+    /// so a transfer giving others reuses the connection as it logged in.
+    pub(crate) login_options: Option<Vec<u8>>,
     /// The PROXY protocol's line the connection sends its first hop, if
     /// it sends one; a transfer reusing it must ask for the same line.
     pub(crate) haproxy: Option<Haproxy>,
@@ -414,14 +423,13 @@ pub(crate) struct FtpSetup {
 }
 
 /// How a connection that logs in by SASL logs in, as its first transfer
-/// asked: its login reads it here, and nowhere else, and a transfer
-/// reusing it must ask all of it alike (`RouteCold::suits` compares it
-/// whole, so that a field added is compared with the rest).
-#[derive(Debug, PartialEq, Eq)]
+/// asked, beyond its login options (`RouteCold::login_options`): its login
+/// reads it here, and nowhere else, and a transfer reusing it must ask all
+/// of it alike (`RouteCold::suits` compares it whole, so that a field
+/// added is compared with the rest; one a reusing transfer need not ask
+/// alike belongs beside it in `RouteCold`, named there and in `suits`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct LoginSetup {
-    /// The login options, the application's (`CURLOPT_LOGIN_OPTIONS`)
-    /// or else the URL's (`conn->options`).
-    pub(crate) options: Option<Vec<u8>>,
     /// The SASL mechanisms the application allows (`CURLOPT_HTTPAUTH`,
     /// read by `Curl_sasl_init`).
     pub(crate) mechs: crate::options::AuthMethods,
@@ -432,7 +440,6 @@ pub(crate) struct LoginSetup {
 impl LoginSetup {
     /// What a route without one logs in with.
     pub(crate) const DEFAULT: LoginSetup = LoginSetup {
-        options: None,
         mechs: crate::options::HttpAuth::DEFAULT.0,
         sasl_ir: false,
     };
@@ -440,31 +447,13 @@ impl LoginSetup {
     /// Whether it is what a route without one logs in with. Every field
     /// by name, so that one added does not compile until it is asked.
     fn is_default(&self) -> bool {
-        let LoginSetup {
-            options,
-            mechs,
-            sasl_ir,
-        } = self;
-        options.is_none() && *mechs == LoginSetup::DEFAULT.mechs && !*sasl_ir
+        let LoginSetup { mechs, sasl_ir } = self;
+        *mechs == LoginSetup::DEFAULT.mechs && !*sasl_ir
     }
 
     /// It, or none where it is the default.
     pub(crate) fn unless_default(self) -> Option<LoginSetup> {
         (!self.is_default()).then_some(self)
-    }
-
-    /// A copy.
-    fn try_clone(&self) -> Result<LoginSetup, OutOfMemory> {
-        let LoginSetup {
-            options,
-            mechs,
-            sasl_ir,
-        } = self;
-        Ok(LoginSetup {
-            options: options.as_deref().map(crate::options::copy).transpose()?,
-            mechs: *mechs,
-            sasl_ir: *sasl_ir,
-        })
     }
 }
 
@@ -556,6 +545,7 @@ impl RouteCold {
         ftp: None,
         ssh: None,
         login_setup: None,
+        login_options: None,
         haproxy: None,
         socks: None,
     };
@@ -572,6 +562,12 @@ impl RouteCold {
         self.login_setup.as_ref().unwrap_or(&DEFAULT)
     }
 
+    /// The login options a connection over it logs in with, empty where
+    /// none were given.
+    pub(crate) fn login_options(&self) -> &[u8] {
+        self.login_options.as_deref().unwrap_or_default()
+    }
+
     /// Whether it holds nothing a route without it does not. Every field
     /// by name, so that one added does not compile until it is asked.
     pub(crate) fn is_empty(&self) -> bool {
@@ -585,6 +581,7 @@ impl RouteCold {
             ftp,
             ssh,
             login_setup,
+            login_options,
             haproxy,
             socks,
         } = self;
@@ -597,6 +594,7 @@ impl RouteCold {
             && ftp.is_none()
             && ssh.is_none()
             && login_setup.is_none()
+            && login_options.is_none()
             && haproxy.is_none()
             && socks.is_none()
     }
@@ -625,6 +623,12 @@ impl RouteCold {
             ssh,
             // `self.login_setup()`, compared whole below.
             login_setup: _,
+            // A login property, which upstream documents as not changing
+            // the security context nor which connections are reused
+            // (`CURLOPT_LOGIN_OPTIONS.md`): the connection serves a
+            // transfer giving others, logged in as its first transfer
+            // asked, as C's does.
+            login_options: _,
             haproxy,
             socks,
         } = self;
@@ -638,6 +642,7 @@ impl RouteCold {
             ftp: want_ftp,
             ssh: want_ssh,
             login_setup: _,
+            login_options: _,
             haproxy: want_haproxy,
             socks: want_socks,
         } = want;
@@ -670,10 +675,10 @@ impl RouteCold {
         // for one that tries.
         let tried_alike =
             !(scheme.reuses_tls() && tls.is_none() && want_use_ssl.may() && !use_ssl.may());
-        // How a SASL connection logged in beyond its credentials, the
+        // How a SASL connection logged in beyond its credentials and its
         // login options, the mechanisms allowed and the initial response,
-        // compared whole, the defaults where a route holds none. C keeps
-        // the login options on the connection and compares none of them.
+        // compared whole, the defaults where a route holds none. C
+        // compares neither.
         let login_setup_same = self.login_setup() == want.login_setup();
         // An FTP connection serves only a transfer that would set it up the
         // same way (`Curl_ftp_conns_match`).
@@ -734,6 +739,7 @@ impl RouteCold {
             ftp,
             ssh,
             login_setup,
+            login_options,
             haproxy,
             socks,
         } = self;
@@ -752,9 +758,10 @@ impl RouteCold {
                 .as_ref()
                 .map(crate::proto::ssh::SshSetup::try_clone)
                 .transpose()?,
-            login_setup: login_setup
-                .as_ref()
-                .map(LoginSetup::try_clone)
+            login_setup: *login_setup,
+            login_options: login_options
+                .as_deref()
+                .map(crate::options::copy)
                 .transpose()?,
             haproxy: haproxy
                 .as_ref()
@@ -3120,6 +3127,7 @@ mod tests {
                         ftp,
                         ssh: None,
                         login_setup: None,
+                        login_options: None,
                         haproxy: None,
                         socks: None,
                     })
@@ -3199,16 +3207,21 @@ mod tests {
     }
 
     /// A connection of a line protocol that logs in by SASL serves only a
-    /// transfer that would log in alike: the same login options, SASL
-    /// mechanisms and initial response, none of which C compares; a route
-    /// holding none is the defaults. One in the clear that did not ask
-    /// for TLS serves no transfer that would try it, which C reuses; one
-    /// that tried, and stayed in the clear, serves it, and every one
+    /// transfer that would log in alike: the same SASL mechanisms and
+    /// initial response, neither of which C compares; a route holding
+    /// none is the defaults. Its login options are a login property, not
+    /// compared, as upstream documents and C does: a transfer giving
+    /// others, or none, is served by it. One in the clear that did not
+    /// ask for TLS serves no transfer that would try it, which C reuses;
+    /// one that tried, and stayed in the clear, serves it, and every one
     /// serves a transfer that asks for none.
     #[test]
     fn sasl_connections_serve_transfers_logging_in_alike() {
         use crate::options::{AuthMethods, HttpAuth, UseSsl};
-        let route = |scheme: &str, login_setup: Option<LoginSetup>, use_ssl| {
+        let route = |scheme: &str,
+                     login_setup: Option<LoginSetup>,
+                     login_options: Option<&[u8]>,
+                     use_ssl| {
             Route::Net(NetRoute {
                 origin: TryArc::try_new(Peer::new(
                     Scheme::of(scheme),
@@ -3224,6 +3237,7 @@ mod tests {
                     TryArc::try_new(RouteCold {
                         use_ssl,
                         login_setup,
+                        login_options: login_options.map(<[u8]>::to_vec),
                         ..RouteCold::NONE
                     })
                     .unwrap(),
@@ -3231,22 +3245,17 @@ mod tests {
             })
         };
         let default = || LoginSetup {
-            options: None,
             mechs: HttpAuth::DEFAULT.0,
             sasl_ir: false,
         };
         for scheme in ["pop3", "imap", "smtp", "ldap"] {
-            let pop = |setup: Option<LoginSetup>| route(scheme, setup, UseSsl::None);
+            let pop = |setup: Option<LoginSetup>| route(scheme, setup, None, UseSsl::None);
             let have = pop(None);
             assert!(have.serves(&pop(None), None), "{scheme}");
             // The defaults held or not are the same login.
             assert!(have.serves(&pop(Some(default())), None), "{scheme}");
             assert!(pop(Some(default())).serves(&have, None), "{scheme}");
             let differing = [
-                LoginSetup {
-                    options: Some(b"AUTH=PLAIN".to_vec()),
-                    ..default()
-                },
                 LoginSetup {
                     mechs: AuthMethods::DIGEST,
                     ..default()
@@ -3261,22 +3270,32 @@ mod tests {
                 assert!(!have.serves(&theirs, None), "{scheme}");
                 assert!(!theirs.serves(&have, None), "{scheme}");
                 assert!(theirs.serves(&theirs, None), "{scheme}");
+                // Login options alike do not make them alike.
+                let with = |setup| route(scheme, setup, Some(b"AUTH=PLAIN"), UseSsl::None);
+                assert!(!with(None).serves(&with(Some(other)), None), "{scheme}");
+                assert!(!with(Some(other)).serves(&with(None), None), "{scheme}");
             }
-            let options = |o: &[u8]| {
-                pop(Some(LoginSetup {
-                    options: Some(o.to_vec()),
-                    ..default()
-                }))
-            };
-            assert!(!options(b"AUTH=PLAIN").serves(&options(b"AUTH=LOGIN"), None));
+            // Login options alone, given or not, do not split connections.
+            let options = |o: Option<&[u8]>| route(scheme, None, o, UseSsl::None);
+            let plain = options(Some(b"AUTH=PLAIN"));
+            assert!(
+                plain.serves(&options(Some(b"AUTH=LOGIN")), None),
+                "{scheme}"
+            );
+            assert!(
+                options(Some(b"AUTH=LOGIN")).serves(&plain, None),
+                "{scheme}"
+            );
+            assert!(have.serves(&plain, None), "{scheme}");
+            assert!(plain.serves(&have, None), "{scheme}");
             // TLS tried only over a connection that tried it.
-            let tried = route(scheme, None, UseSsl::Try);
+            let tried = route(scheme, None, None, UseSsl::Try);
             assert!(!have.serves(&tried, None), "{scheme}");
             assert!(tried.serves(&tried, None), "{scheme}");
             assert!(tried.serves(&have, None), "{scheme}");
         }
         // A scheme that never upgrades does not ask how TLS was asked for.
-        let http = |use_ssl| route("http", None, use_ssl);
+        let http = |use_ssl| route("http", None, None, use_ssl);
         assert!(http(UseSsl::None).serves(&http(UseSsl::Try), None));
     }
 
@@ -3569,6 +3588,7 @@ mod tests {
                         ftp: None,
                         ssh: None,
                         login_setup: None,
+                        login_options: None,
                         haproxy: None,
                         socks: None,
                     })

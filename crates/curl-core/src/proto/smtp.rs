@@ -522,7 +522,7 @@ impl Request {
         let cold = lease.conn().net_route().and_then(|r| r.cold.clone());
         let setup = RouteCold::of(&cold).login_setup();
         let mut sasl = Sasl::new(&SASL, setup.mechs);
-        parse_options(&mut sasl, setup.options.as_deref().unwrap_or_default())?;
+        parse_options(&mut sasl, RouteCold::of(&cold).login_options())?;
         let domain = domain(&self.path)?;
         let pc = SmtpConn {
             pp: Pingpong::new(cx.now()),

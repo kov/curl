@@ -2658,14 +2658,14 @@ Built so far: `enum Route { Local, Net(NetRoute) }`, with `NetRoute { origin, vi
 cold }`; `tls` is the origin's TLS, from the start (`OriginTls::Start`, a scheme
 with `PROTOPT_SSL`) or the STARTTLS upgrade's (`OriginTls::Upgrade`), each a `RouteTls`:
 `Wanted` on a transfer's route, `Made` on a connection's (§4.9); `cold` is `RouteCold { ip,
-delegation, proxy_delegation, local, login, use_ssl, ftp, ssh, login_setup, haproxy, socks }` behind one shared pointer, none when a route
+delegation, proxy_delegation, local, login, use_ssl, ftp, ssh, login_setup, login_options, haproxy, socks }` behind one shared pointer, none when a route
 has none of it, as few do (it keeps every connection's slot at C's size): the `IpVersion`
 other than any (`NetRoute::ip`; a waiting transfer that reads another as it looks again
 changes a copy, `NetRoute::set_ip`), the GSS-API delegation to the origin and to the proxy, the local end, the credentials a connection logs in with for a scheme without
 `PROTOPT_CREDSPERREQUEST` (moved there from the request, which then holds none), the
 `CURLOPT_USE_SSL` level, what FTP and SSH set up with (FTP's account, `CCC`, `AUTH` order
-and `EPSV`/`EPRT`), how a SASL connection logs in (`LoginSetup`: the login options, the
-mechanisms allowed, the initial response), the PROXY line and the SOCKS5 logins. Each is taken
+and `EPSV`/`EPRT`), how a SASL connection logs in (`LoginSetup`: the mechanisms allowed, the
+initial response; and apart from it the login options), the PROXY line and the SOCKS5 logins. Each is taken
 as the leg starts, and a connection's set-up reads it there, never from the transfer's options,
 where C reads some later (DIVERGENCE.md). `Peer` is C's
 `struct Curl_peer`: the `Scheme` (its row in the scheme table, below), the host as the URL names it, the port, the IPv6 zone and its scope (a
@@ -2703,8 +2703,11 @@ is under the origin's TLS from its layers, as STARTTLS adds one, and refuses one
 clear to a transfer that requires TLS (`url_match_ssl_use`'s `require_tls`). Beyond C, it is
 reused only by a transfer that would log in alike: the same `LoginSetup`, compared whole by its
 `Eq` (a route without one holding the defaults), so that a field added is compared with the
-rest; in the clear, having not asked for TLS, by no transfer that would try it; and for FTP, by
-the same `AUTH` order where TLS is asked for (DIVERGENCE.md). Plain HTTP never takes an HTTPS
+rest. The login options are not compared, as in C: upstream documents them as a login property
+that does not affect which connections are reused (`CURLOPT_LOGIN_OPTIONS.md`), so they are kept
+apart from `LoginSetup` and named in `suits` with that reason. Beyond C too, one in the clear
+that did not ask for TLS serves no transfer that would try it, and an FTP one only a transfer
+asking for TLS with the same `AUTH` order (DIVERGENCE.md). Plain HTTP never takes an HTTPS
 connection that reaches it: its TLS settings are none, the connection's are not, as C's
 `url_match_ssl_use` refuses it for lack of `PROTOPT_SSL_REUSE`. `Peer`'s `Eq` is
 `Curl_peer_equal`, the scheme and the destination, which the credential gate, Digest and
@@ -4676,7 +4679,7 @@ protocol's phases (the drive, below).
   and LDAP's set-up and login takes a `LoginCx` (`proto/login.rs`), the step lent without
   its options: the clock, the trace, the report, the libraries, the commands sent, the TLS put
   on, and the transfer's `CONNECT_ONLY` by name. What the connection logs in with is read from
-  its route (`RouteCold`: `use_ssl`, `delegation`, `FtpSetup`, `LoginSetup`), so a setting
+  its route (`RouteCold`: `use_ssl`, `delegation`, `FtpSetup`, `LoginSetup`, `login_options`), so a setting
   the route does not hold cannot be read there. Each protocol's state machine reads the reply
   with the step and hands a login state's reply to the login's own function; the helpers
   both share (`set_state`, FTP's `send`) take a `Talk`, which either lends. What the login

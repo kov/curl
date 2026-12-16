@@ -500,7 +500,7 @@ impl Request {
             upgrade: lease.conn().net_route().and_then(|r| r.upgrade().cloned()),
             ready: None,
         };
-        parse_options(&mut pc, setup.options.as_deref().unwrap_or_default())?;
+        parse_options(&mut pc, RouteCold::of(&cold).login_options())?;
         let line = curl_alloc::try_box(LineConn::Imap(pc)).map_err(|_| ErrorKind::OutOfMemory)?;
         lease.get().put_line(line);
         let (pc, _) = imap_of(lease);

@@ -536,26 +536,27 @@ mod over_the_wire {
     }
 
     /// A connection serves only a transfer that would log in alike: one
-    /// asking for the initial response, for login options, for other
-    /// SASL mechanisms, or to try TLS where the connection did not, has
-    /// one of its own, each logging in as it asks; one asking alike is
-    /// served by it, the application's login options as the URL's. C
-    /// reuses the first connection for each, logged in as the first
-    /// transfer asked.
+    /// asking for the initial response, for other SASL mechanisms, or to
+    /// try TLS where the connection did not, has one of its own, each
+    /// logging in as it asks, where C reuses the first connection, logged
+    /// in as the first transfer asked. Login options, the URL's or the
+    /// application's, are a login property, as upstream documents: a
+    /// transfer giving them reuses the connection as it logged in, as C's
+    /// does.
     #[test]
     fn a_connection_serves_only_a_transfer_logging_in_alike() {
         use crate::options::{AuthMethods, HttpAuth};
-        let first = Conversation::replies(&[GREETING, CAPA, OK, OK, MESSAGE], false).greeting();
+        let first =
+            Conversation::replies(&[GREETING, CAPA, OK, OK, MESSAGE, MESSAGE, MESSAGE], false)
+                .greeting();
         let ir = in_the_clear();
-        let url_options =
-            Conversation::replies(&[GREETING, CAPA, OK, OK, MESSAGE, MESSAGE], false).greeting();
         // Mechanisms other than the defaults log in by SASL's PLAIN.
         let sasl = b"+OK\r\nSASL PLAIN\r\n.\r\n";
         let mechs =
             Conversation::replies(&[GREETING, sasl, b"+ \r\n", OK, MESSAGE], false).greeting();
         let tried = Conversation::replies(&[GREETING, CAPA_USER, OK, OK, MESSAGE, MESSAGE], false)
             .greeting();
-        let mut m = serving(&[&first, &ir, &url_options, &mechs, &tried]);
+        let mut m = serving(&[&first, &ir, &mechs, &tried]);
         let libraries = with_tls();
         // What a connection was sent, up to its `QUIT` if the pool has
         // closed it since.
@@ -569,14 +570,23 @@ mod over_the_wire {
         let login = b"CAPA\r\nUSER u\r\nPASS p\r\nRETR 1\r\n";
         assert_eq!(retrieve(&mut m, &libraries, |_| {}).0, Ok(()));
         assert_eq!(sent(&first), login);
-        let asks: [&dyn Fn(&mut Options); 2] =
-            [&|o| o.line.make_mut().unwrap().sasl_ir = true, &|o| {
-                let url = format!("pop3://u:p;AUTH=*@127.0.0.1:{PORT}/1");
+        let ask_ir = |o: &mut Options| o.line.make_mut().unwrap().sasl_ir = true;
+        assert_eq!(retrieve(&mut m, &libraries, ask_ir).0, Ok(()));
+        assert_eq!(sent(&ir), login, "a connection of its own");
+        // The URL's login options, then the application's: the first
+        // connection, logged in as it was.
+        let asks: [&dyn Fn(&mut Options); 2] = [
+            &|o| {
+                let url = format!("pop3://u:p;AUTH=PLAIN@127.0.0.1:{PORT}/1");
                 o.set_url(Some(url.as_bytes())).unwrap();
-            }];
-        for (i, (ask, conn)) in asks.into_iter().zip([&ir, &url_options]).enumerate() {
+            },
+            &|o| o.line.make_mut().unwrap().login_options = Some(b"AUTH=LOGIN".to_vec()),
+        ];
+        let mut reused = login.to_vec();
+        for (i, ask) in asks.into_iter().enumerate() {
             assert_eq!(retrieve(&mut m, &libraries, ask).0, Ok(()), "{i}");
-            assert_eq!(sent(conn), login, "{i}: a connection of its own");
+            reused.extend_from_slice(b"RETR 1\r\n");
+            assert_eq!(sent(&first), reused, "{i}: the first connection");
         }
         let (result, _) = retrieve(&mut m, &libraries, |o| {
             o.http.auth = HttpAuth(AuthMethods::BASIC | AuthMethods::DIGEST);
@@ -585,15 +595,6 @@ mod over_the_wire {
         assert_eq!(
             sent(&mechs),
             b"CAPA\r\nAUTH PLAIN\r\nAHUAcA==\r\nRETR 1\r\n"
-        );
-        // The application's login options, the URL's: the same login.
-        let (result, _) = retrieve(&mut m, &libraries, |o| {
-            o.line.make_mut().unwrap().login_options = Some(b"AUTH=*".to_vec());
-        });
-        assert_eq!(result, Ok(()));
-        assert_eq!(
-            sent(&url_options),
-            b"CAPA\r\nUSER u\r\nPASS p\r\nRETR 1\r\nRETR 1\r\n"
         );
         // TLS tried, not offered: in the clear, where the first did not
         // try; a second transfer trying it is served by that connection.
@@ -605,7 +606,8 @@ mod over_the_wire {
             sent(&tried),
             b"CAPA\r\nUSER u\r\nPASS p\r\nRETR 1\r\nRETR 1\r\n"
         );
-        assert_eq!(sent(&first), login, "none reused the first");
+        assert_eq!(sent(&ir), login, "none reused the initial response's");
+        assert_eq!(sent(&first), reused, "none reused the first since");
     }
 
     /// The capabilities of a server that takes a user and password.

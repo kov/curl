@@ -943,13 +943,23 @@ witness: curl-core proto::pop3::tests::over_the_wire::a_connection_serves_only_a
 --- new
         let login_setup_same = true;
 
-=== a SASL connection's login options alone are compared, not its mechanisms or initial response
+=== a SASL connection serves only a transfer giving the same login options
+file: crates/curl-core/src/conn/mod.rs
+witness: curl-core conn::tests::sasl_connections_serve_transfers_logging_in_alike
+witness: curl-core proto::pop3::tests::over_the_wire::a_connection_serves_only_a_transfer_logging_in_alike
+--- old
+        let login_setup_same = self.login_setup() == want.login_setup();
+--- new
+        let login_setup_same =
+            self.login_setup() == want.login_setup() && self.login_options == want.login_options;
+
+=== a SASL connection's mechanisms are not compared
 file: crates/curl-core/src/conn/mod.rs
 witness: curl-core conn::tests::sasl_connections_serve_transfers_logging_in_alike
 --- old
         let login_setup_same = self.login_setup() == want.login_setup();
 --- new
-        let login_setup_same = self.login_setup().options == want.login_setup().options;
+        let login_setup_same = self.login_setup().sasl_ir == want.login_setup().sasl_ir;
 
 === a route holding the default login apart from one holding none
 file: crates/curl-core/src/conn/mod.rs

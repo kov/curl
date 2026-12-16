@@ -3,7 +3,9 @@
 Lay the hot functions of a release libcurl and curl out first in `.text`.
 
 `.cargo/link/cc` hands a link here when its arguments carry
-`--curl-hot-order=<list>`, which the build scripts of curl-sys-abi and
+`--curl-hot-order=<list>`, or a response file (`@file`) that may (where
+`--curl-soname=` is handled as the wrapper handles it, `own_soname`),
+which the build scripts of curl-sys-abi and
 curl-tool add to the release links of the library and the tool (and which
 cargo hands the tool's unit tests too: those link unordered). The
 list names functions by their demangled paths without crate hashes, which
@@ -31,6 +33,8 @@ import subprocess
 import sys
 
 MARKER = "--curl-hot-order="
+# curl-sys-abi's soname, the one the library has (`.cargo/link/cc`).
+SONAME = "--curl-soname="
 # Below this share of the list resolving, the list is stale: regenerate it
 # with inventory/measure/order.py.
 MIN_RESOLVED = 0.8
@@ -124,6 +128,34 @@ def expand(argv):
     return out
 
 
+def own_soname(args):
+    """
+    Drop the soname marker and, where it names one, every other soname:
+    a dependency's build script that names its own library (quiche's)
+    reaches the link after curl-sys-abi's, and the linker takes the
+    last.
+    """
+    names = {f"-Wl,-soname,{a[len(SONAME):]}" for a in args
+             if a.startswith(SONAME)}
+    return [a for a in args if not a.startswith(SONAME) and
+            (not names or not a.startswith("-Wl,-soname,") or a in names)]
+
+
+def respond(argv, args):
+    """
+    `args`, in a response file of their own where `argv` had one, as rustc
+    writes one for a command line too long to run.
+    """
+    if not any(a.startswith("@") for a in argv):
+        return args
+    output = args[args.index("-o") + 1]
+    path = pathlib.Path(f"{output}.args")
+    path.write_text("".join(
+        '"' + a.replace("\\", "\\\\").replace('"', '\\"') + '"\n'
+        for a in args))
+    return [f"@{path}"]
+
+
 def test_harness():
     """
     Whether rustc, which runs the linker, is building a test harness: cargo
@@ -134,11 +166,14 @@ def test_harness():
 
 
 def link(argv):
-    args = expand(argv)
+    expanded = expand(argv)
+    args = own_soname(expanded)
     lists = [a[len(MARKER):] for a in args if a.startswith(MARKER)]
     args = [a for a in args if not a.startswith(MARKER)]
+    if not lists and args == expanded:
+        os.execvp("cc", ["cc", *argv])
     if not lists or test_harness():
-        os.execvp("cc", ["cc", *argv] if not lists else ["cc", *args])
+        os.execvp("cc", ["cc", *respond(argv, args)])
     assert len(lists) == 1, f"several lists: {lists}"
     output = args[args.index("-o") + 1]
     missing = [t for t in ("objdump", "c++filt") if not shutil.which(t)]

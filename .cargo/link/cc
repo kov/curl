@@ -2,28 +2,40 @@
 # The linker cargo runs on Linux (.cargo/config.toml): the system's `cc`,
 # unchanged, unless curl-sys-abi's or curl-tool's build script marked the
 # link with `--curl-hot-order=<list>` (release builds of libcurl and the
-# tool alone), when hot_order.py lays the listed functions out first.
+# tool alone), when hot_order.py lays the listed functions out first, or
+# curl-sys-abi's with `--curl-soname=<name>`, when the library's soname is
+# that one alone: a dependency's build script that names its own library
+# (quiche's) reaches this link too, after it, and the linker takes the
+# last. Arguments in a response file (`@file`) are read by hot_order.py.
 #
 # Named `cc` because rustc infers the linker's kind from the name: under
 # another, rustc on x86_64 Linux drops its own LLD (`-fuse-ld=lld`) and
 # links with the system's linker instead.
 here=$(dirname "$0")
+soname=
+python=
 for a in "$@"; do
     case $a in
-    --curl-hot-order=* | @*)
-        if command -v python3 > /dev/null 2>&1; then
-            exec python3 "$here/hot_order.py" link "$@"
+    --curl-hot-order=* | @*) python=1 ;;
+    --curl-soname=*) soname=${a#--curl-soname=} ;;
+    esac
+done
+if [ -n "$python" ]; then
+    if command -v python3 > /dev/null 2>&1; then
+        exec python3 "$here/hot_order.py" link "$@"
+    fi
+    echo "curl hot-function order: no python3, linked unordered" >&2
+fi
+for b in "$@"; do
+    shift
+    case $b in
+    --curl-hot-order=* | --curl-soname=*) ;;
+    -Wl,-soname,*)
+        if [ -z "$soname" ] || [ "$b" = "-Wl,-soname,$soname" ]; then
+            set -- "$@" "$b"
         fi
-        echo "curl hot-function order: no python3, linked unordered" >&2
-        for b in "$@"; do
-            shift
-            case $b in
-            --curl-hot-order=*) ;;
-            *) set -- "$@" "$b" ;;
-            esac
-        done
-        exec cc "$@"
         ;;
+    *) set -- "$@" "$b" ;;
     esac
 done
 exec cc "$@"

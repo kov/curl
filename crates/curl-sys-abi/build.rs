@@ -45,6 +45,18 @@ fn main() {
             "libcurl.so.4"
         };
         println!("cargo::rustc-cdylib-link-arg=-Wl,-soname,{soname}");
+        // A dependency's build script may name its own library too, and
+        // cargo passes it to this link after ours, where the linker takes
+        // the last: quiche's `ffi` feature names `libquiche.so.0`
+        // (`cdylib-link-lines`). The wrapper keeps ours alone.
+        if wrapper_links() {
+            println!("cargo::rustc-cdylib-link-arg=--curl-soname={soname}");
+        } else if std::env::var_os("CARGO_FEATURE_QUICHE").is_some() {
+            println!(
+                "cargo::warning=the link is not .cargo/link/cc's: the library may have \
+                 quiche's soname, not {soname}"
+            );
+        }
     }
     // The library and the tool are both `curl`, and on Windows each would
     // write its debug information to `curl.pdb` beside the other: the

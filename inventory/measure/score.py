@@ -365,7 +365,8 @@ def resolved_libcurl(binary, env):
 
 def check_loading(leg, tool):
     """
-    Fail unless the test programs and tool load the library in the leg.
+    Fail unless the library in the leg has libcurl's soname, and the test
+    programs and tool load it.
 
     The C test programs carry a RUNPATH to the C build's lib, which the
     leg's copies have pointed at the leg's own: pytest runs a client with
@@ -374,6 +375,14 @@ def check_loading(leg, tool):
     libtests without it must find the C library.
     """
     ours = (leg.build / "lib" / SONAME).resolve()
+    # The library names itself as the programs ask for it: a soname a
+    # dependency's build gave it (quiche's `libquiche.so.0`) would have a
+    # program linked against it ask for that library instead.
+    named = subprocess.run(["readelf", "-d", str(ours)], check=True,
+                           capture_output=True, text=True).stdout
+    m = re.search(r"Library soname: \[(.*?)\]", named)
+    check(m is not None and m.group(1) == SONAME,
+          f"{ours} has the soname {m and m.group(1)}, not {SONAME}")
     libtests = leg.build / "tests/libtest/libtests"
     bare = {k: v for k, v in os.environ.items() if k != "LD_LIBRARY_PATH"}
     for env in (environment(leg), bare):

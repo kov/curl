@@ -93,6 +93,16 @@ so: weaknesses kept because C has them.
   `a_resumed_body_asks_the_seek_function` (`crates/curl-sys-abi/src/handle_tests.rs`), its run
   without a seek function.
 
+- **wolfSSL over QUIC passes a peer's name only on the library's match.** After an HTTP/3
+  handshake, C's `Curl_vquic_tls_verify_peer` (`lib/vquic/vquic-tls.c`) fails the name check
+  only when `wolfSSL_X509_check_host` returns `WOLFSSL_FAILURE`; its other failure,
+  `WOLFSSL_FATAL_ERROR`, which a `WOLFSSL_SMALL_STACK` build returns when decoding the
+  certificate fails to allocate, counts there as a match. The rewrite takes only
+  `WOLFSSL_SUCCESS` as a match, as C's TCP path does, and fails the connection with 60 on any
+  other answer. Read from wolfSSL 5.9.4's source; not reproduced, the builds here not being
+  small-stack. Pinned by `a_peer_passes_its_check_only_where_the_library_says_it_matches`
+  (`crates/curl-wolfssl/src/tests/quic.rs`).
+
 ## Loops C never leaves
 
 - **A form part's read function answering -2 fails the transfer.** -2 is

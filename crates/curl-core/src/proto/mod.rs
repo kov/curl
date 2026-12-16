@@ -523,9 +523,8 @@ pub(crate) fn with_netrc<H: Host>(
         Some(mut path) => {
             path.try_push(0).map_err(|_| ErrorKind::OutOfMemory)?;
             Ok(match CStr::from_bytes_with_nul(&path) {
-                Ok(path) => {
-                    netrc::load(path).and_then(|text| netrc::scan(&text, host, user.as_deref()))
-                }
+                Ok(path) => netrc::load(path)
+                    .and_then(|text| netrc::scan(text.bytes(), host, user.as_deref())),
                 Err(_) => Err(NetrcError::FileMissing),
             })
         }
@@ -543,7 +542,7 @@ pub(crate) fn with_netrc<H: Host>(
     #[cfg(unix)]
     let _unused = named;
     match found {
-        Ok(found) if !takes.allows(&found.user) || !takes.allows(&found.password) => {
+        Ok(found) if !takes.allows(&found.user) || !takes.allows(found.password.bytes()) => {
             Err(trace::fail(
                 cx,
                 ErrorKind::ReadError,

@@ -1,0 +1,17 @@
+
+
+=== a netrc token is read into a buffer that moves as it grows
+file: crates/curl-core/src/netrc.rs
+witness: curl-core netrc::tests::a_password_is_read_where_its_room_was_taken
+--- old
+            literal: Secret::with_capacity(MAX_TOKEN)?,
+--- new
+            literal: Secret::with_capacity(16)?,
+
+=== a netrc file is read into a buffer that moves as it grows
+file: crates/curl-core/src/netrc.rs
+witness: curl-core netrc::tests::a_password_is_read_where_its_room_was_taken
+--- old
+            text: Secret::with_capacity(MAX_FILE)?,
+--- new
+            text: Secret::with_capacity(64)?,

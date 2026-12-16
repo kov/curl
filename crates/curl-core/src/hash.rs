@@ -326,6 +326,17 @@ impl Secret<Vec<u8>> {
             .expect("it fits the room taken");
     }
 
+    /// Its bytes zeroed and let go of, the room taken kept.
+    pub(crate) fn clear(&mut self) {
+        self.0.fill(0);
+        self.0.clear();
+    }
+
+    /// Its length, without lending the bytes.
+    pub(crate) fn len(&self) -> usize {
+        self.0.len()
+    }
+
     /// A copy of the secret, made at its whole length.
     pub fn try_clone(&self) -> Result<Secret<Vec<u8>>, OutOfMemory> {
         Secret::joined(&[&self.0])

@@ -286,7 +286,7 @@ impl Credentials {
     pub(crate) fn with_netrc(credentials: Option<Credentials>, found: Found) -> Credentials {
         Credentials {
             user: found.user,
-            password: Password::new(found.password),
+            password: found.password,
             proof: Proof::Netrc(OwnLeave::given()),
             // What the application gave the origin goes with the entry
             // for its host.
@@ -685,7 +685,7 @@ mod tests {
                     .unwrap();
             let found = Found {
                 user: b"n".to_vec(),
-                password: b"p".to_vec(),
+                password: Password::joined(&[b"p"]).unwrap(),
             };
             let c = Credentials::with_netrc(given, found);
             let secret = c.secret();
@@ -1014,7 +1014,7 @@ mod tests {
         assert!(c.secret().answers_as(&c.secret().answered().unwrap()));
         let found = Found {
             user: b"n".to_vec(),
-            password: b"p".to_vec(),
+            password: Password::joined(&[b"p"]).unwrap(),
         };
         let merged = Credentials::with_netrc(Some(c), found);
         assert_eq!(merged.secret().service(), Some(&b"web"[..]));

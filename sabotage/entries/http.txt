@@ -1034,9 +1034,9 @@ witness: curl-core proto::http::tests::a_netrc_file_gives_the_host_s_credentials
 file: crates/curl-core/src/netrc.rs
 witness: curl-core netrc::tests::finds_a_host_in_any_case_and_no_user_for_an_empty_one
 --- old
-                Token::Literal => entry.matches_host = lexer.literal.eq_ignore_ascii_case(host),
+                    entry.matches_host = lexer.literal.bytes().eq_ignore_ascii_case(host);
 --- new
-                Token::Literal => entry.matches_host = lexer.literal == host,
+                    entry.matches_host = lexer.literal.bytes() == host;
 
 === a netrc entry for a named user needs no password
 file: crates/curl-core/src/netrc.rs

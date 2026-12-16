@@ -3,11 +3,15 @@
 //!
 //! The file is the user's, and read as untrusted input: bounded in size,
 //! its tokens bounded in length, and anything it does not understand
-//! passed over, as C passes it over.
+//! passed over, as C passes it over. It holds passwords: what is read of
+//! it, and each password taken from it, is a `Secret`, its room taken
+//! whole first, so nothing of it is left in memory let go of.
 
 use std::ffi::CStr;
 
 use curl_alloc::{OutOfMemory, TryVec as _};
+
+use crate::hash::Secret;
 
 /// The longest line read, its newline included, as C's line buffer.
 const MAX_LINE: usize = 16384 - 1;
@@ -48,10 +52,11 @@ impl From<OutOfMemory> for NetrcError {
 }
 
 /// The credentials an entry gives.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug)]
+#[cfg_attr(test, derive(PartialEq, Eq))]
 pub(crate) struct Found {
     pub(crate) user: Vec<u8>,
-    pub(crate) password: Vec<u8>,
+    pub(crate) password: Secret<Vec<u8>>,
 }
 
 /// What C puts between the home directory and the file's name
@@ -129,7 +134,7 @@ fn in_home(
 }
 
 /// The file at `path`, its comment lines left out (`file2memory`).
-pub(crate) fn load(path: &CStr) -> Result<Vec<u8>, NetrcError> {
+pub(crate) fn load(path: &CStr) -> Result<Secret<Vec<u8>>, NetrcError> {
     let Ok(file) = curl_os::fs::open_read(path) else {
         return Err(NetrcError::FileMissing);
     };
@@ -145,13 +150,13 @@ pub(crate) fn load(path: &CStr) -> Result<Vec<u8>, NetrcError> {
 
 /// What `input` holds, its comment lines left out; a read interrupted is
 /// tried again, one failing is malformed, as C's `Curl_get_line` says.
-fn read_kept(input: &mut impl std::io::Read) -> Result<Vec<u8>, NetrcError> {
-    let mut kept = Kept::default();
-    let mut chunk = [0u8; 4096];
+fn read_kept(input: &mut impl std::io::Read) -> Result<Secret<Vec<u8>>, NetrcError> {
+    let mut kept = Kept::new()?;
+    let mut chunk = Secret::new([0u8; 4096]);
     loop {
-        match input.read(&mut chunk) {
+        match input.read(chunk.bytes_mut()) {
             Ok(0) => return kept.finish(),
-            Ok(n) => kept.feed(&chunk[..n])?,
+            Ok(n) => kept.feed(&chunk.bytes()[..n])?,
             Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
             Err(_) => return Err(NetrcError::Syntax),
         }
@@ -159,15 +164,22 @@ fn read_kept(input: &mut impl std::io::Read) -> Result<Vec<u8>, NetrcError> {
 }
 
 /// A file's lines as they are read, but those whose first non-blank byte
-/// is `#`, each ended by a newline.
-#[derive(Default)]
+/// is `#`, each ended by a newline: room for the most of each taken
+/// first.
 struct Kept {
-    text: Vec<u8>,
+    text: Secret<Vec<u8>>,
     /// The line being read.
-    line: Vec<u8>,
+    line: Secret<Vec<u8>>,
 }
 
 impl Kept {
+    fn new() -> Result<Kept, OutOfMemory> {
+        Ok(Kept {
+            text: Secret::with_capacity(MAX_FILE)?,
+            line: Secret::with_capacity(MAX_LINE)?,
+        })
+    }
+
     fn feed(&mut self, mut bytes: &[u8]) -> Result<(), NetrcError> {
         while !bytes.is_empty() {
             let end = bytes.iter().position(|&b| b == b'\n');
@@ -175,7 +187,7 @@ impl Kept {
             if self.line.len() + take > MAX_LINE {
                 return Err(NetrcError::Syntax);
             }
-            self.line.try_extend_from_slice(&bytes[..take])?;
+            self.line.extend(&bytes[..take]);
             bytes = &bytes[take..];
             if end.is_some() {
                 self.keep_line()?;
@@ -185,21 +197,21 @@ impl Kept {
     }
 
     fn keep_line(&mut self) -> Result<(), NetrcError> {
-        let blanks = self.line.iter().take_while(|&&b| blank(b)).count();
-        let line = &self.line[blanks..];
+        let blanks = self.line.bytes().iter().take_while(|&&b| blank(b)).count();
+        let line = &self.line.bytes()[blanks..];
         if line.first() != Some(&b'#') {
             if self.text.len() + line.len() > MAX_FILE {
                 return Err(NetrcError::Syntax);
             }
-            self.text.try_extend_from_slice(line)?;
+            self.text.extend(line);
         }
         self.line.clear();
         Ok(())
     }
 
     /// The text kept, the last line given its newline.
-    fn finish(mut self) -> Result<Vec<u8>, NetrcError> {
-        if !self.line.is_empty() {
+    fn finish(mut self) -> Result<Secret<Vec<u8>>, NetrcError> {
+        if self.line.len() > 0 {
             self.feed(b"\n")?;
         }
         Ok(self.text)
@@ -208,9 +220,9 @@ impl Kept {
 
 #[cfg(test)]
 fn without_comments(raw: &[u8]) -> Result<Vec<u8>, NetrcError> {
-    let mut kept = Kept::default();
+    let mut kept = Kept::new()?;
     kept.feed(raw)?;
-    kept.finish()
+    Ok(kept.finish()?.bytes().to_vec())
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -231,7 +243,8 @@ enum Token {
 struct Lexer<'a> {
     text: &'a [u8],
     at: usize,
-    literal: Vec<u8>,
+    /// Room for the longest taken first.
+    literal: Secret<Vec<u8>>,
     pushed: Option<Token>,
 }
 
@@ -244,15 +257,15 @@ fn newline(b: u8) -> bool {
 }
 
 impl<'a> Lexer<'a> {
-    fn new(text: &'a [u8]) -> Lexer<'a> {
+    fn new(text: &'a [u8]) -> Result<Lexer<'a>, OutOfMemory> {
         // C reads the text as a string: a zero byte ends it.
         let end = text.iter().position(|&b| b == 0).unwrap_or(text.len());
-        Lexer {
+        Ok(Lexer {
             text: &text[..end],
             at: 0,
-            literal: Vec::new(),
+            literal: Secret::with_capacity(MAX_TOKEN)?,
             pushed: None,
-        }
+        })
     }
 
     fn peek(&self) -> Option<u8> {
@@ -296,7 +309,7 @@ impl<'a> Lexer<'a> {
         if self.literal.len() + bytes.len() > MAX_TOKEN {
             return Err(NetrcError::Syntax);
         }
-        self.literal.try_extend_from_slice(bytes)?;
+        self.literal.extend(bytes);
         Ok(())
     }
 
@@ -381,7 +394,7 @@ impl<'a> Lexer<'a> {
 struct Entry {
     matches_host: bool,
     login: Option<Vec<u8>>,
-    password: Option<Vec<u8>>,
+    password: Option<Secret<Vec<u8>>>,
 }
 
 /// The credentials `text` gives for `host`, and for `user` if one is
@@ -389,7 +402,7 @@ struct Entry {
 /// user's, with a password) or a password alone (`netrc_scan`).
 pub(crate) fn scan(text: &[u8], host: &[u8], user: Option<&[u8]>) -> Result<Found, NetrcError> {
     let user = user.filter(|u| !u.is_empty());
-    let mut lexer = Lexer::new(text);
+    let mut lexer = Lexer::new(text)?;
     let mut entry = Entry::default();
     loop {
         let token = lexer.next(false)?;
@@ -405,7 +418,9 @@ pub(crate) fn scan(text: &[u8], host: &[u8], user: Option<&[u8]>) -> Result<Foun
         match token {
             Token::Eof => return Err(NetrcError::NoMatch),
             Token::Machine => match lexer.next(true)? {
-                Token::Literal => entry.matches_host = lexer.literal.eq_ignore_ascii_case(host),
+                Token::Literal => {
+                    entry.matches_host = lexer.literal.bytes().eq_ignore_ascii_case(host);
+                }
                 other => lexer.pushed = Some(other),
             },
             Token::Default => entry.matches_host = true,
@@ -413,13 +428,15 @@ pub(crate) fn scan(text: &[u8], host: &[u8], user: Option<&[u8]>) -> Result<Foun
                 literal(&mut lexer, false)?;
             }
             Token::Login => {
-                if let Some(login) = literal(&mut lexer, entry.matches_host)? {
+                if literal(&mut lexer, entry.matches_host)? {
+                    let mut login = Vec::new();
+                    login.try_extend_from_slice(lexer.literal.bytes())?;
                     entry.login = Some(login);
                 }
             }
             Token::Password => {
-                if let Some(password) = literal(&mut lexer, entry.matches_host)? {
-                    entry.password = Some(password);
+                if literal(&mut lexer, entry.matches_host)? {
+                    entry.password = Some(lexer.literal.try_clone()?);
                 }
             }
             Token::Macdef => lexer.skip_to_empty_line(),
@@ -428,19 +445,14 @@ pub(crate) fn scan(text: &[u8], host: &[u8], user: Option<&[u8]>) -> Result<Foun
     }
 }
 
-/// The literal after a keyword, copied if it is to be `kept`; anything
-/// else is put back.
-fn literal(lexer: &mut Lexer<'_>, kept: bool) -> Result<Option<Vec<u8>>, NetrcError> {
+/// Whether a literal follows a keyword, in the lexer's `literal`, and is
+/// to be `kept`; anything else is put back.
+fn literal(lexer: &mut Lexer<'_>, kept: bool) -> Result<bool, NetrcError> {
     match lexer.next(true)? {
-        Token::Literal if kept => {
-            let mut copy = Vec::new();
-            copy.try_extend_from_slice(&lexer.literal)?;
-            Ok(Some(copy))
-        }
-        Token::Literal => Ok(None),
+        Token::Literal => Ok(kept),
         other => {
             lexer.pushed = Some(other);
-            Ok(None)
+            Ok(false)
         }
     }
 }
@@ -471,7 +483,7 @@ fn end_entry(entry: &mut Entry, user: Option<&[u8]>) -> Result<Option<Found>, Ne
     };
     Ok(Some(Found {
         user,
-        password: entry.password.take().unwrap_or_default(),
+        password: entry.password.take().unwrap_or_else(Secret::empty),
     }))
 }
 
@@ -485,8 +497,25 @@ mod tests {
     fn found(user: &str, password: &str) -> Result<Found, NetrcError> {
         Ok(Found {
             user: user.as_bytes().to_vec(),
-            password: password.as_bytes().to_vec(),
+            password: Secret::joined(&[password.as_bytes()]).unwrap(),
         })
+    }
+
+    /// The file and its tokens are read where their room was taken whole
+    /// first: a password read in is never moved as it grows, leaving a
+    /// copy of it in memory let go of.
+    #[test]
+    fn a_password_is_read_where_its_room_was_taken() {
+        let password = "p".repeat(MAX_TOKEN);
+        let file = format!("machine h login u password \"{password}\"\n");
+        let text = read_kept(&mut file.as_bytes()).unwrap();
+        let mut lexer = Lexer::new(text.bytes()).unwrap();
+        let at = lexer.literal.bytes().as_ptr();
+        while lexer.next(true).unwrap() != Token::Eof {
+            assert_eq!(lexer.literal.bytes().as_ptr(), at, "moved as it grew");
+        }
+        let found = scan(text.bytes(), b"h", None).unwrap();
+        assert_eq!(found.password.bytes(), password.as_bytes());
     }
 
     /// The netrc file of test 1304, which runs unit1304.
@@ -593,7 +622,7 @@ mod tests {
                 "NETRC_OK" => {
                     let want = Found {
                         user: login.str().to_vec(),
-                        password: passwd.str().to_vec(),
+                        password: Secret::joined(&[passwd.str()]).unwrap(),
                     };
                     assert_eq!(got, Ok(want), "{show}");
                 }
@@ -739,11 +768,14 @@ mod tests {
             Ok(b""),
         ]);
         assert_eq!(
-            read_kept(&mut interrupted),
+            read_kept(&mut interrupted).map(|t| t.bytes().to_vec()),
             Ok(b"machine h\nlogin u\n".to_vec())
         );
         let mut failing = Reads(vec![Ok(b"machine h\n"), Err(ErrorKind::Other)]);
-        assert_eq!(read_kept(&mut failing), Err(NetrcError::Syntax));
+        assert_eq!(
+            read_kept(&mut failing).map(|t| t.bytes().to_vec()),
+            Err(NetrcError::Syntax)
+        );
     }
 
     /// `$NETRC`, else `.netrc` in `$HOME`, else in the user's home
@@ -892,7 +924,8 @@ mod tests {
         ) {
             let whole = without_comments(&raw);
             let pieces = crate::untrusted::pieces(&raw, &cuts);
-            proptest::prop_assert_eq!(read_kept(&mut Pieces(pieces.into_iter())), whole.clone());
+            let read = read_kept(&mut Pieces(pieces.into_iter())).map(|t| t.bytes().to_vec());
+            proptest::prop_assert_eq!(read, whole.clone());
             if let Ok(text) = whole
                 && let Ok(found) = scan(&text, host, user)
             {

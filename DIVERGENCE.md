@@ -1057,8 +1057,12 @@ so: weaknesses kept because C has them.
   run keeps those opened under a name a server gave. A transfer that opens one of them under
   a name the user gave, as its output (`-o`, `-O`), its header dump (`-D`), its ETag file
   (`--etag-save`) or a write-out file (`%output{}`), takes it back: the server-named
-  transfer's next write fails, 23,
-  and its failure removes nothing under `--remove-on-error`. C's tool checks a server's name
+  transfer's next write fails, 23, and its failure removes nothing under
+  `--remove-on-error`. That transfer warns, once, at the write that first fails or else at
+  its close, so also when it writes nothing more: `Warning: "<name>" is also an output file
+  named on the command line, which takes precedence; not writing the server-named file`,
+  `<name>` the server's name as the transfer opened it, in the output directory; muted by
+  `--silent` as every warning is. C's tool checks a server's name
   only by creating it with `O_EXCL`, so in a parallel run a server that names the file another
   transfer is yet to open writes its own body over that transfer's, or removes it, both
   transfers exiting 0. Two transfers writing names the user gave share a file as on both.

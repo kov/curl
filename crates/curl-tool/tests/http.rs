@@ -813,26 +813,49 @@ fn scratch(name: &str) -> PathBuf {
 /// transfer of the run writes under the name the user gave loses it:
 /// once that transfer opens the file, the server's writes to it fail
 /// (23), what it held unwritten included, and with `--remove-on-error`
-/// its failure removes nothing. C's
+/// its failure removes nothing. The server's transfer warns, once, that
+/// the user's name wins, also when it writes nothing after (unless
+/// `--silent`). C's
 /// tool writes the server's body over the other transfer's file, or
 /// removes it. A deliberate difference from C (DIVERGENCE.md), so this
 /// test fails on its tool.
 #[test]
 fn a_server_named_file_is_given_up_to_the_transfer_the_user_named_it_for() {
     // What the server sends with its head, what after the other file is
-    // written (none: it drops the connection), and the exit code.
-    type Order = (&'static str, &'static [u8], Option<&'static [u8]>, i32);
-    let orders: [Order; 3] = [
-        ("taken", b"", Some(b"MALICIOUS CONTENT, quite long\n"), 23),
+    // written (none: it drops the connection), the exit code, and whether
+    // the run is `--silent`.
+    type Order = (
+        &'static str,
+        &'static [u8],
+        Option<&'static [u8]>,
+        i32,
+        bool,
+    );
+    let orders: [Order; 4] = [
+        (
+            "taken",
+            b"",
+            Some(b"MALICIOUS CONTENT, quite long\n"),
+            23,
+            false,
+        ),
         (
             "taken-early",
             b"MALICIOUS ",
             Some(b"CONTENT, quite long\n"),
             23,
+            false,
         ),
-        ("taken-rm", b"", None, 18),
+        ("taken-rm", b"", None, 18, false),
+        (
+            "taken-silent",
+            b"",
+            Some(b"MALICIOUS CONTENT, quite long\n"),
+            23,
+            true,
+        ),
     ];
-    for (name, early, rest, code) in orders {
+    for (name, early, rest, code, silent) in orders {
         let drop_body = rest.is_none();
         let dir = scratch(name);
         let honest = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -884,24 +907,42 @@ fn a_server_named_file_is_given_up_to_the_transfer_the_user_named_it_for() {
                 }
             })
         };
-        let mut args = vec!["-s", "--parallel", "--remote-name-all", "-J"];
+        let quiet = if silent { "-s" } else { "--no-progress-meter" };
+        let mut args = vec![quiet, "--parallel", "--remote-name-all", "-J"];
         if drop_body {
             args.push("--remove-on-error");
         }
         args.extend(["--output-dir", dir.to_str().unwrap(), &urls[0], &urls[1]]);
-        let run = curl(&args);
+        let run = curl_columns(&args, Some("10000"));
         honest.join().unwrap();
         other.join().unwrap();
         assert_eq!(run.code, code, "{name}: {}", run.stderr);
         assert_eq!(std::fs::read(&file).unwrap(), b"honest\n", "{name}");
+        let said = run
+            .stderr
+            .matches(&taken_back(dir.to_str().unwrap()))
+            .count();
+        assert_eq!(said, usize::from(!silent), "{name}: {}", run.stderr);
         std::fs::remove_dir_all(&dir).unwrap();
     }
+}
+
+/// What a transfer writing `report.txt` in `dir` under the name a server
+/// gave warns when another transfer of the run takes the file back: the
+/// name it opened, the output directory joined with `/` as the tool joins
+/// it.
+fn taken_back(dir: &str) -> String {
+    format!(
+        "Warning: \"{dir}/report.txt\" is also an output file named on the command \
+         line, which takes precedence; not writing the server-named file\n"
+    )
 }
 
 /// A file `-w '%output{}'` opens under the name the user gave is taken
 /// back from a transfer of the same parallel run writing it under the
 /// name a server gave (`-J`), as an output file is: the server's writes
-/// to it fail (23), and the file holds what the write-out wrote.
+/// to it fail (23), it warns once, and the file holds what the write-out
+/// wrote.
 #[test]
 fn a_server_named_file_is_given_up_to_a_write_out_file() {
     let dir = scratch("taken-output");
@@ -951,25 +992,30 @@ fn a_server_named_file_is_given_up_to_a_write_out_file() {
     };
     let out_dir = dir.to_str().unwrap();
     let write_out = format!("%output{{{}}}honest\n", file.to_str().unwrap());
-    let run = curl(&[
-        "-s",
-        "--parallel",
-        "-o",
-        NULL,
-        "-w",
-        &write_out,
-        &urls[0],
-        "--next",
-        "-O",
-        "-J",
-        "--output-dir",
-        out_dir,
-        &urls[1],
-    ]);
+    let run = curl_columns(
+        &[
+            "--no-progress-meter",
+            "--parallel",
+            "-o",
+            NULL,
+            "-w",
+            &write_out,
+            &urls[0],
+            "--next",
+            "-O",
+            "-J",
+            "--output-dir",
+            out_dir,
+            &urls[1],
+        ],
+        Some("10000"),
+    );
     honest.join().unwrap();
     other.join().unwrap();
     assert_eq!(run.code, 23, "{}", run.stderr);
     assert_eq!(std::fs::read(&file).unwrap(), b"honest\n");
+    let said = run.stderr.matches(&taken_back(out_dir)).count();
+    assert_eq!(said, 1, "{}", run.stderr);
     std::fs::remove_dir_all(&dir).unwrap();
 }
 

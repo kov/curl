@@ -89,8 +89,16 @@ pub(crate) struct Stream {
     /// The flag its file's sink holds, under a name a server gave: set
     /// once a transfer writing under a name the user gave has opened it.
     /// Kept past the close, for `--remove-on-error` to ask.
-    taken: Option<TryArc<AtomicBool>>,
+    taken: Option<Taken>,
     msgs: Messages,
+}
+
+/// A server-named file's flag, as its transfer holds it, and whether the
+/// transfer has said it was taken back: said once, when a write first
+/// fails for it or else at the close.
+struct Taken {
+    flag: TryArc<AtomicBool>,
+    said: bool,
 }
 
 /// The files a run's transfers have open under a name a server gave
@@ -753,9 +761,14 @@ impl Stream {
     /// name a server gave, held for the run, or else taken back from any
     /// transfer that holds it so. False if it could not be held.
     fn opened_now(&mut self) -> bool {
-        if let (Some(run), Some(taken)) = (&self.server_named, self.taken.take()) {
-            run.release(&taken);
+        if let Some(run) = &self.server_named
+            && let Some(taken) = &self.taken
+        {
+            run.release(&taken.flag);
         }
+        // The file it replaces may have been taken back unsaid.
+        self.say_taken_back();
+        self.taken = None;
         let Target::File {
             name,
             file: Some(file),
@@ -774,9 +787,9 @@ impl Stream {
             return true;
         }
         match run.hold(id) {
-            Ok(taken) => {
-                sink.taken = Some(taken.clone());
-                self.taken = Some(taken);
+            Ok(flag) => {
+                sink.taken = Some(flag.clone());
+                self.taken = Some(Taken { flag, said: false });
                 true
             }
             Err(OutOfMemory) => false,
@@ -788,7 +801,30 @@ impl Stream {
     fn taken_back(&self) -> bool {
         self.taken
             .as_ref()
-            .is_some_and(|t| t.load(Ordering::Relaxed))
+            .is_some_and(|t| t.flag.load(Ordering::Relaxed))
+    }
+
+    /// Say, once, that the file was taken back, by the name this transfer
+    /// opened it under: the user's name for it wins, and this transfer
+    /// writes it no more.
+    fn say_taken_back(&mut self) {
+        let Some(taken) = self.taken.as_mut() else {
+            return;
+        };
+        if taken.said || !taken.flag.load(Ordering::Relaxed) {
+            return;
+        }
+        taken.said = true;
+        let Target::File { name, .. } = &self.target else {
+            unreachable!("only a file is taken back");
+        };
+        let name = name.bytes();
+        self.msgs.warn(&[
+            b"\"",
+            &name[..name.len() - 1],
+            b"\" is also an output file named on the command line, which takes \
+              precedence; not writing the server-named file",
+        ]);
     }
 
     /// Whether `--remove-on-error` may remove the output file: it is the
@@ -908,7 +944,11 @@ impl Stream {
             Target::Stdout(out) => out.fwrite(bytes),
             Target::Null => bytes.len(),
             Target::File { file, .. } => {
-                file.as_mut().expect("created before writing").fwrite(bytes)
+                let took = file.as_mut().expect("created before writing").fwrite(bytes);
+                if took != bytes.len() {
+                    self.say_taken_back();
+                }
+                took
             }
         }
     }
@@ -927,7 +967,13 @@ impl Stream {
             Target::Stdout(out) => out.flush(),
             Target::File {
                 file: Some(file), ..
-            } => file.flush(),
+            } => {
+                let flushed = file.flush();
+                if flushed.is_err() {
+                    self.say_taken_back();
+                }
+                flushed
+            }
             Target::Null | Target::File { file: None, .. } => Ok(()),
         }
     }
@@ -964,8 +1010,11 @@ impl Stream {
     /// may now be written (`EtagSave::commit`).
     pub(crate) fn close(&mut self) -> Result<Closed, stdio::Failed> {
         if let (Some(run), Some(taken)) = (&self.server_named, &self.taken) {
-            run.release(taken);
+            run.release(&taken.flag);
         }
+        // Released, it is taken back no more: said now if it was, also
+        // when nothing was written after.
+        self.say_taken_back();
         match &mut self.target {
             Target::File { file, .. } => file
                 .take()
@@ -2162,20 +2211,47 @@ mod tests {
 
     /// A header dump opened under the name the user gave takes its file
     /// back from a transfer of the run writing it under a server's name,
-    /// as an output file does.
+    /// as an output file does, and that transfer says so once: at the
+    /// write that first fails for it, not again at its close.
     #[test]
     fn a_dump_file_is_taken_back_from_a_server_named_one() {
         let path = scratch("dump-taken");
-        let file = File::create(&path).unwrap();
-        let run = ServerNamed::new().unwrap();
-        let id = fs::status_of(&file).unwrap().id().unwrap();
-        let taken = run.hold(id).unwrap();
-        let out = Output::null(quiet()).unwrap();
-        let stdout = Stdout::new().unwrap();
+        let _ = std::fs::remove_file(&path);
         let name = path.as_os_str().as_encoded_bytes();
-        assert!(out.dump_to(name, true, &stdout, &run).is_ok());
-        assert!(taken.load(Ordering::Relaxed));
-        drop(file);
+        let run = ServerNamed::new().unwrap();
+        let said = crate::msgs::captured(|msgs| {
+            let served = Output::file(name, msgs).unwrap();
+            {
+                let mut s = served.stream();
+                let Target::File { name: n, .. } = &mut s.target else {
+                    unreachable!("made a file");
+                };
+                *n = FileName::FromServer(std::mem::take(n.bytes_mut()));
+                s.server_named = Some(run.clone());
+                assert_eq!(s.body(b"server's"), Write::Accepted);
+                assert!(s.flush().is_ok());
+                assert!(!s.taken_back());
+            }
+            let out = Output::null(msgs).unwrap();
+            let stdout = Stdout::new().unwrap();
+            assert!(out.dump_to(name, true, &stdout, &run).is_ok());
+            let mut s = served.stream();
+            assert!(s.taken_back());
+            assert_eq!(s.body(b" more"), Write::Accepted);
+            assert!(s.flush().is_err());
+            assert!(s.close().is_ok());
+            assert!(out.stream().close_dump().is_ok());
+        });
+        // Its lines joined, as wrapped at 79 columns.
+        let said = said.replace("\nWarning: ", "");
+        assert_eq!(
+            said,
+            format!(
+                "Warning: \"{}\" is also an output file named on the command line, which \
+                 takes precedence; not writing the server-named file\n",
+                path.display()
+            )
+        );
         std::fs::remove_file(&path).unwrap();
     }
 

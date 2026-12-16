@@ -2146,6 +2146,22 @@ features: debug-hooks
 --- new
         let _ = file;
 
+=== a server-named transfer taken back says so again at each failed write and at its close
+file: crates/curl-tool/src/output.rs
+witness: curl-tool output::tests::a_dump_file_is_taken_back_from_a_server_named_one
+--- old
+        taken.said = true;
+--- new
+
+=== a server-named transfer taken back that writes nothing more never says why
+file: crates/curl-tool/src/output.rs
+witness: curl-tool a_server_named_file_is_given_up_to_the_transfer_the_user_named_it_for
+--- old
+        // Released, it is taken back no more: said now if it was, also
+        // when nothing was written after.
+        self.say_taken_back();
+--- new
+
 === a failed write of the ETag is taken for done
 file: crates/curl-tool/src/operate.rs
 witness: curl-tool saves_the_etag_to_standard_output_only_of_a_transfer_that_succeeded

@@ -594,15 +594,7 @@ fn set_out_with<H: Host>(
     // Taken out, as these replace it.
     let before = cx.easy_mut().shown_credentials.take();
     if says {
-        const MSG: &[u8] = b"transfer credentials: ";
-        match &before {
-            None => crate::multi::mstate::trace_with(cx, &[MSG, b"-"]),
-            Some(shown) => {
-                let mut line = [MSG; 11];
-                line[1..].copy_from_slice(&shown.parts());
-                crate::multi::mstate::trace_with(cx, &line);
-            }
-        }
+        say_credentials(cx, before.as_ref());
     }
     let shown = credentials
         .as_ref()
@@ -611,6 +603,33 @@ fn set_out_with<H: Host>(
         .map_err(|_| ErrorKind::OutOfMemory)?;
     cx.easy_mut().shown_credentials = shown;
     Ok(credentials)
+}
+
+/// `transfer credentials: ` and what C's trace says of `shown`.
+fn say_credentials<H: Host>(cx: &mut StepCx<'_, H>, shown: Option<&crate::auth::creds::Shown>) {
+    const MSG: &[u8] = b"transfer credentials: ";
+    match shown {
+        None => crate::multi::mstate::trace_with(cx, &[MSG, b"-"]),
+        Some(shown) => {
+            let mut line = [MSG; 11];
+            line[1..].copy_from_slice(&shown.parts());
+            crate::multi::mstate::trace_with(cx, &line);
+        }
+    }
+}
+
+/// A request let out of PENDING says again the credentials it set out
+/// with, as C's `Curl_connect` says them as it looks for a connection
+/// anew (`url_set_data_creds_netrc`), where no `.netrc` is asked for:
+/// with one, C reads the file again and says what it found, which is not
+/// done here.
+pub(crate) fn set_out_again<H: Host>(cx: &mut StepCx<'_, H>) {
+    if cx.easy().options().netrc.mode != NetrcMode::Ignored {
+        return;
+    }
+    let shown = cx.easy_mut().shown_credentials.take();
+    say_credentials(cx, shown.as_ref());
+    cx.easy_mut().shown_credentials = shown;
 }
 
 /// C's `.netrc` step for a request that keeps no credentials: one whose

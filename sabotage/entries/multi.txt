@@ -296,10 +296,10 @@ witness: curl-core multi::props::random_calls_keep_the_multi_consistent
 --- old
         self.timers.remove(id);
         self.dirty.remove(id.index());
-        // One waiting may run now (multi.c:867).
+        let status
 --- new
         self.timers.remove(id);
-        // One waiting may run now (multi.c:867).
+        let status
 
 === an expired timer is not queued again
 file: crates/curl-core/src/multi/mod.rs
@@ -1228,3 +1228,20 @@ features: test-util
 --- new
         got: 5,
         size: sizes.download_expected(),
+
+=== a transfer leaving is said to leave before the one waiting is let out
+file: crates/curl-core/src/multi/mod.rs
+witness: curl-core multi::tests::a_transfer_leaving_lets_the_one_waiting_out_first
+--- old
+        self.wake_pending(now, ev);
+        self.trace_membership(id, "removed from", ev);
+--- new
+        self.trace_membership(id, "removed from", ev);
+        self.wake_pending(now, ev);
+
+=== a transfer let out of PENDING does not say its credentials again
+file: crates/curl-core/src/multi/state.rs
+witness: curl-core proto::http::tests::multi_trace::a_connection_closed_at_once_is_said_by_the_next_step
+--- old
+            crate::proto::set_out_again(cx);
+--- new

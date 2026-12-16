@@ -737,8 +737,10 @@ witness: curl-core proto::http::tests::multi_trace::a_request_says_the_credentia
 features: test-util
 --- old
     cx.easy_mut().shown_credentials = shown;
+    Ok(credentials)
 --- new
     drop(shown);
+    Ok(credentials)
 
 === credentials a .netrc file would not change are said
 file: crates/curl-core/src/proto/mod.rs

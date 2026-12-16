@@ -2026,6 +2026,10 @@ fn step_state<H: Host>(
             // resolve's record: it waits before any lookup, and its leg
             // let go of those of the request before as it started.
             upload::trace_reset(cx, false);
+            // Its credentials said again, and out of the queue again
+            // (`url_set_data_origin_and_creds`, `TIMER_POSTQUEUE`).
+            crate::proto::set_out_again(cx);
+            cx.mark_now(Timer::PostQueue);
             // The rest of the plan is kept, but C makes its connection
             // anew as a waiting transfer looks again, reading the IP
             // version then (`allocate_conn`, `url_match_conn`).

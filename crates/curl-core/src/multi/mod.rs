@@ -1073,13 +1073,14 @@ impl<H: Host> Multi<H> {
             self.trace_pollset(id, now, gone, ev);
         }
         let _ = self.tell_wants(id, Wants::NONE, ev);
+        // One waiting may run now, let out before the handle is said to
+        // leave (`multi_schedule_pending` in `curl_multi_remove_handle`).
+        let now = self.clock.now();
+        self.wake_pending(now, ev);
         self.trace_membership(id, "removed from", ev);
         let slot = self.slots.remove(id).expect("still in the multi");
         self.timers.remove(id);
         self.dirty.remove(id.index());
-        // One waiting may run now (multi.c:867).
-        let now = self.clock.now();
-        self.wake_pending(now, ev);
         let status = self.update_timer(ev);
         Some((slot.easy.into_inner(), slot.owner, status))
     }

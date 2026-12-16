@@ -5563,6 +5563,54 @@ fn a_transfer_let_out_of_pending_is_in_connect_at_once() {
     );
 }
 
+/// A transfer leaving the multi lets the one waiting out before it is
+/// said to leave, as `curl_multi_remove_handle` schedules the pending
+/// ones before it traces `removed from multi` (the C build's test 3231).
+#[test]
+fn a_transfer_leaving_lets_the_one_waiting_out_first() {
+    let (mut m, _clock) = networked();
+    m.conn_limits_mut().max_host = NonZeroU32::new(1);
+    let (a, lines) = traced("tcp://127.0.0.1:3/");
+    let multi_traced = |mut e: Easy| {
+        let components = crate::components::Components::new().unwrap();
+        components.configure(b"multi");
+        e.set_components(Some(components));
+        e
+    };
+    let a = m.add(Box::new(multi_traced(a)), (), &mut NoEvents).unwrap();
+    // Two wait: the first is let out as the connection goes, the second
+    // as the transfer leaves the multi.
+    for _ in 0..2 {
+        let (mut e, _) = traced("tcp://127.0.0.1:3/");
+        e.options_mut()
+            .callbacks
+            .rare
+            .set(
+                |r| &mut r.debug,
+                Some(crate::handler::Handler::debug(lines.clone()).unwrap()),
+            )
+            .unwrap();
+        m.add(Box::new(multi_traced(e)), (), &mut NoEvents).unwrap();
+    }
+    m.perform(&mut NoEvents).unwrap();
+    assert_eq!(m.census().pending, 2);
+    let before = trace_of(&lines).len();
+    m.remove(a, &mut NoEvents).unwrap();
+    let said: Vec<String> = trace_of(&lines)[before..]
+        .iter()
+        .filter(|l| l.contains("-> [CONNECT]") || l.contains("removed from multi"))
+        .map(|l| l.split(", mid=").next().unwrap().to_owned())
+        .collect();
+    assert_eq!(
+        said,
+        [
+            "[MULTI] [PENDING] -> [CONNECT]\n",
+            "[MULTI] [PENDING] -> [CONNECT]\n",
+            "[MULTI] [COMPLETED] removed from multi",
+        ]
+    );
+}
+
 #[test]
 fn a_transfer_waits_for_room_under_the_host_limit() {
     let (mut m, clock) = networked();

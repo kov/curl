@@ -594,7 +594,9 @@ lines (`ev new entry`, `ev entry … added transfer`, `ev update`, `ev update ca
 gone`), which count the readers, writers and owners of C's socket hash entries, a bookkeeping the
 engine's `SocketTable` does not keep in that form. A transfer let out of PENDING enters CONNECT
 as it is let, traced on it then (`move_pending_to_connect`), so a wait before it runs collects its
-empty pollset. A pollset holds eight sockets in place and more on the heap, as C's
+empty pollset; one let out as a transfer is removed is let before the removal is said
+(`curl_multi_remove_handle`). As it runs it says its credentials again and marks POSTQUEUE
+again, as C's `Curl_connect` does when it looks for a connection anew. A pollset holds eight sockets in place and more on the heap, as C's
 `easy_pollset` grows past its own: a setup racing HTTP/3 against TCP waits on up to twice an
 address race's six attempts. One that cannot grow fails the wait, `fdset` or `waitfds` for
 memory, as C's.

@@ -477,8 +477,10 @@ fn a_netrc_login_is_the_url_s_for_a_redirect() {
 /// A connection closed at once as its transfer ends is news to the
 /// multi, as one closed by its set is (`Curl_cshutdn_terminate`): the
 /// transfer waiting for room, let out as that one is done, says so as its
-/// next step starts, in CONNECT. The C build says the same lines in the
-/// same order (`-Z --parallel-max-host 1` of two URLs, HTTP/1.0).
+/// next step starts, in CONNECT, and says its credentials again as it
+/// looks for a connection anew (`Curl_connect`). The C build says the same
+/// lines in the same order (`-Z --parallel-max-host 1` of two URLs,
+/// HTTP/1.0; the credentials as its test 3231 says them).
 #[test]
 fn a_connection_closed_at_once_is_said_by_the_next_step() {
     let reply: &[u8] = b"HTTP/1.0 200 OK\r\nContent-Length: 2\r\n\r\nok";
@@ -510,7 +512,10 @@ fn a_connection_closed_at_once_is_said_by_the_next_step() {
         .into_iter()
         .map(|l| l.trim_end().to_owned())
         .filter(|l| {
-            l.contains("] -> [") || l.contains("multi changed") || l.starts_with("shutting down")
+            l.contains("] -> [")
+                || l.contains("multi changed")
+                || l.contains("transfer credentials")
+                || l.starts_with("shutting down")
         })
         .collect();
     assert_eq!(
@@ -518,9 +523,11 @@ fn a_connection_closed_at_once_is_said_by_the_next_step() {
         expect(
             "[MULTI] [INIT] -> [SETUP]
             [MULTI] [SETUP] -> [CONNECT]
+            [MULTI] [CONNECT] transfer credentials: -
             [MULTI] [CONNECT] -> [CONNECTING]
             [MULTI] [INIT] -> [SETUP]
             [MULTI] [SETUP] -> [CONNECT]
+            [MULTI] [CONNECT] transfer credentials: -
             [MULTI] [CONNECT] -> [PENDING]
             [MULTI] [CONNECTING] -> [PROTOCONNECT]
             [MULTI] [PROTOCONNECT] -> [DO]
@@ -532,6 +539,7 @@ fn a_connection_closed_at_once_is_said_by_the_next_step() {
             [MULTI] [DONE] -> [COMPLETED]
             [MULTI] [COMPLETED] -> [MSGSENT]
             [MULTI] [CONNECT] multi changed, check CONNECT_PEND queue
+            [MULTI] [CONNECT] transfer credentials: -
             [MULTI] [CONNECT] -> [CONNECTING]
             [MULTI] [CONNECTING] -> [PROTOCONNECT]
             [MULTI] [PROTOCONNECT] -> [DO]

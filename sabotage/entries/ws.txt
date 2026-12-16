@@ -418,3 +418,12 @@ witness: curl-core proto::http::tests::ws::the_websocket_s_flush_is_said_where_c
                 if p.codings.as_ref().is_some_and(|c| c.ws.is_some()) {
 --- new
                 if false {
+
+=== a frame started while the environment says to leave it unmasked is masked
+file: crates/curl-core/src/proto/ws.rs
+witness: curl-sys-abi handle_tests::a_ws_frame_is_masked_as_the_environment_says_as_it_starts
+features: debug-hooks
+--- old
+        cfg!(feature = "debug-hooks") && curl_os::env::is_set(b"CURL_WS_FORCE_ZERO_MASK")
+--- new
+        false

@@ -84,34 +84,49 @@ struct Pong {
 }
 
 /// What the debug test build changes of a WebSocket, from its
-/// environment as the connection switches: the size of its buffers'
-/// chunks (`CURL_WS_CHUNK_SIZE`) and the frames left unmasked
-/// (`CURL_WS_FORCE_ZERO_MASK`). A send that blocks after so many bytes
-/// (`CURL_WS_CHUNK_EAGAIN`) is read at each flush, as C reads it.
+/// environment: the size of its buffers' chunks (`CURL_WS_CHUNK_SIZE`),
+/// read as the connection switches; a send that blocks after so many
+/// bytes (`CURL_WS_CHUNK_EAGAIN`), read at each flush, and the frames
+/// left unmasked (`CURL_WS_FORCE_ZERO_MASK`), read as each frame starts,
+/// as C reads them.
 #[derive(Clone, Copy, Debug)]
 struct Debugging {
     chunk: usize,
-    zero_mask: bool,
     /// A send's limit a unit test sets in place of the environment's.
     #[cfg(test)]
     chunk_eagain: Option<usize>,
+    /// Frames left unmasked, as a unit test says in place of the
+    /// environment.
+    #[cfg(test)]
+    zero_mask: Option<bool>,
 }
 
 impl Debugging {
     fn from_env() -> Debugging {
         let mut d = Debugging {
             chunk: CHUNK_SIZE,
-            zero_mask: false,
             #[cfg(test)]
             chunk_eagain: None,
+            #[cfg(test)]
+            zero_mask: None,
         };
-        if cfg!(feature = "debug-hooks") {
-            if let Some(n) = debug_number(b"CURL_WS_CHUNK_SIZE") {
-                d.chunk = n;
-            }
-            d.zero_mask = curl_os::env::is_set(b"CURL_WS_FORCE_ZERO_MASK");
+        if cfg!(feature = "debug-hooks")
+            && let Some(n) = debug_number(b"CURL_WS_CHUNK_SIZE")
+        {
+            d.chunk = n;
         }
         d
+    }
+
+    /// Whether the debug test build leaves the frame starting now
+    /// unmasked, as the environment says now (`CURL_WS_FORCE_ZERO_MASK`,
+    /// read by each `ws_enc_add_frame`).
+    fn zero_mask(&self) -> bool {
+        #[cfg(test)]
+        if let Some(zero) = self.zero_mask {
+            return zero;
+        }
+        cfg!(feature = "debug-hooks") && curl_os::env::is_set(b"CURL_WS_FORCE_ZERO_MASK")
     }
 
     /// How many bytes the debug test build lets a send take before it
@@ -341,7 +356,7 @@ impl WsConn {
         flags: SendFlags,
         len: u64,
     ) -> Result<(), ErrorKind> {
-        let zero_mask = self.debugging.zero_mask;
+        let zero_mask = self.debugging.zero_mask();
         self.enc
             .add_frame(wire, flags, len, &mut self.sendbuf, zero_mask)
     }

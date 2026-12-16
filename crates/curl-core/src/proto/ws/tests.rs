@@ -818,7 +818,7 @@ fn an_echo_traces_as_c_s_lib2700() {
         ..Rec::default()
     };
     let mut ws = WsConn::new(&mut rec).unwrap();
-    ws.debugging.zero_mask = true;
+    ws.debugging.zero_mask = Some(true);
     rec.lines.clear();
     loop {
         let Ok(crate::ws::Received::Frame(head)) =
@@ -887,7 +887,7 @@ fn a_ping_before_a_close_traces_as_c_s_2708() {
         ..Rec::default()
     };
     let mut ws = WsConn::new(&mut rec).unwrap();
-    ws.debugging.zero_mask = true;
+    ws.debugging.zero_mask = Some(true);
     rec.lines.clear();
     let Ok(crate::ws::Received::Frame(close)) =
         api_recv(&mut ws, &mut rec, &mut [], false, true, false)
@@ -1719,7 +1719,7 @@ fn a_lone_ping_is_answered_before_a_receive_would_block() {
     for len in [0usize, 125] {
         let mut rec = Rec::default();
         let mut ws = WsConn::new(&mut rec).unwrap();
-        ws.debugging.zero_mask = true;
+        ws.debugging.zero_mask = Some(true);
         rec.incoming = vec![0x89, len as u8];
         rec.incoming.extend(std::iter::repeat_n(b'p', len));
         let got = api_recv(&mut ws, &mut rec, &mut [0u8; 16], false, true, false);

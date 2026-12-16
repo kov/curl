@@ -10531,6 +10531,111 @@ fn a_ws_send_of_no_frame_says_c_s_lines() {
     unsafe { curl_easy_cleanup(c) };
 }
 
+/// The debug build leaves a WebSocket frame unmasked as the environment
+/// says when the frame starts (`CURL_WS_FORCE_ZERO_MASK`), as C's
+/// `ws_enc_add_frame` reads it for each, not as it said when the
+/// connection switched. Checked in a process of its own, the variable
+/// set and unset there between frames.
+#[cfg(feature = "debug-hooks")]
+#[test]
+fn a_ws_frame_is_masked_as_the_environment_says_as_it_starts() {
+    let out = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "handle_tests::ws_frames_masked_as_the_environment_changes",
+            "--ignored",
+        ])
+        .env_remove("CURL_WS_FORCE_ZERO_MASK")
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "{stdout}{stderr}");
+    assert!(stdout.contains("1 passed"), "the test ran: {stdout}");
+}
+
+#[cfg(feature = "debug-hooks")]
+#[test]
+#[ignore = "run by a_ws_frame_is_masked_as_the_environment_says_as_it_starts, in a process of its own"]
+fn ws_frames_masked_as_the_environment_changes() {
+    use crate::ffi::CURLWS_TEXT;
+    use crate::ws::curl_ws_send;
+    use std::io::{Read as _, Write as _};
+    const ZERO: &str = "CURL_WS_FORCE_ZERO_MASK";
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let server = std::thread::spawn(move || {
+        let (mut peer, _) = curl_core::test_server::accept(&listener);
+        peer.set_read_timeout(Some(Duration::from_secs(10)))
+            .unwrap();
+        let _request = read_request(&mut peer);
+        peer.write_all(
+            b"HTTP/1.1 101 Switching\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n",
+        )
+        .unwrap();
+        // Three text frames of one byte: two bytes of head, four of mask.
+        let mut got = [[0u8; 7]; 3];
+        for frame in &mut got {
+            peer.read_exact(frame).unwrap();
+        }
+        got
+    });
+    let c = curl_easy_init();
+    let url = std::ffi::CString::new(format!("ws://127.0.0.1:{port}/")).unwrap();
+    assert_eq!(
+        pointer(c, ffi::CURLOPT_URL, url.as_ptr().cast_mut()),
+        CURLE_OK
+    );
+    assert_eq!(long(c, ffi::CURLOPT_CONNECT_ONLY, 2), CURLE_OK);
+    let components = curl_core::components::Components::new().unwrap();
+    components.configure(b"ws");
+    // SAFETY: a live handle.
+    let easy = unsafe { crate::easy::handle(c) }.unwrap();
+    let set = easy.with_home(|e| match e {
+        crate::easy::HomeRef::Detached(e) => e.set_components(Some(components)),
+        _ => unreachable!("in no multi"),
+    });
+    assert!(set.is_ok());
+    // SAFETY: a live handle.
+    assert_eq!(unsafe { curl_easy_perform(c) }, CURLE_OK);
+    let send = |byte: &[u8; 1]| {
+        let mut n = 0;
+        // SAFETY: a live handle, the byte and where its count goes.
+        let sent = unsafe {
+            curl_ws_send(
+                c,
+                byte.as_ptr().cast(),
+                1,
+                &raw mut n,
+                0,
+                CURLWS_TEXT as c_uint,
+            )
+        };
+        assert_eq!((sent, n), (CURLE_OK, 1));
+    };
+    send(b"a");
+    // SAFETY: this process runs this test alone, and nothing else in it
+    // reads or writes the environment meanwhile: the server's thread
+    // does not, and the handle is driven from this one.
+    unsafe { std::env::set_var(ZERO, "1") };
+    send(b"b");
+    // SAFETY: as above.
+    unsafe { std::env::remove_var(ZERO) };
+    send(b"c");
+    let got = server.join().unwrap();
+    let mask = |frame: &[u8; 7]| <[u8; 4]>::try_from(&frame[2..6]).unwrap();
+    assert_eq!(
+        got.map(|f| f[..2].to_vec()),
+        [[0x81, 0x81]; 3].map(|h| h.to_vec())
+    );
+    assert_ne!(mask(&got[0]), [0; 4], "masked before the variable is set");
+    assert_eq!(mask(&got[1]), [0; 4], "unmasked while it is set");
+    assert_eq!(got[1][6], b'b');
+    assert_ne!(mask(&got[2]), [0; 4], "masked once it is unset again");
+    // SAFETY: a live handle, not used again.
+    unsafe { curl_easy_cleanup(c) };
+}
+
 /// A connection that dies as a send of no frame sends the pong waiting
 /// fails with the write, not the flags, and says C's line on leaving.
 #[test]

@@ -44,9 +44,7 @@ use crate::multi::Host;
 use crate::multi::cx::DriveCx;
 use crate::multi::state::StepCx;
 use crate::multi::timers::TimeLeft;
-use crate::options::{
-    Ccc, CreateDirs, FtpMethod, Lines, LiveCursor, Method, SslAuth, TakenCursor, UseSsl,
-};
+use crate::options::{Ccc, CreateDirs, FtpMethod, Lines, LiveCursor, Method, TakenCursor, UseSsl};
 use crate::time::Instant;
 use crate::tls::TlsWait;
 use crate::trace;
@@ -1110,9 +1108,10 @@ impl Request {
         match tls_gate(use_ssl_of(&pc.cold), carrier.over_tls(), true) {
             TlsGate::Upgrade | TlsGate::Refuse => {
                 self.auth_tries = 0;
-                (self.auth_at, self.auth_next) = match setup_of(&pc.cold).ssl_auth {
-                    SslAuth::Default | SslAuth::Ssl => (0, true),
-                    SslAuth::Tls => (1, false),
+                (self.auth_at, self.auth_next) = if setup_of(&pc.cold).ssl_auth.tls_first() {
+                    (1, false)
+                } else {
+                    (0, true)
                 };
                 send(cx, pc, carrier, &[b"AUTH ", AUTHS[self.auth_at]])?;
                 set_state(cx, pc, State::Auth);

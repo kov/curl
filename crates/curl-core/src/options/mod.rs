@@ -294,6 +294,17 @@ pub enum SslAuth {
     Tls,
 }
 
+impl SslAuth {
+    /// Whether `AUTH TLS` is asked for first, else `AUTH SSL`: the order
+    /// a login sends them in, which `Default` and `Ssl` share.
+    pub(crate) fn tls_first(self) -> bool {
+        match self {
+            SslAuth::Default | SslAuth::Ssl => false,
+            SslAuth::Tls => true,
+        }
+    }
+}
+
 impl Ftp {
     const NONE: Ftp = Ftp {
         method: FtpMethod::MultiCwd,

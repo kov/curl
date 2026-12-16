@@ -69,9 +69,9 @@ witness: curl-core proto::ftp::tests::ccc_made_active_during_the_login_stays_pas
 file: crates/curl-core/src/proto/ftp.rs
 witness: curl-core proto::ftp::tests::the_auth_order_changed_at_the_greeting_is_not_this_connection_s
 --- old
-                (self.auth_at, self.auth_next) = match setup_of(&pc.cold).ssl_auth {
+                (self.auth_at, self.auth_next) = if setup_of(&pc.cold).ssl_auth.tls_first() {
 --- new
-                (self.auth_at, self.auth_next) = match SslAuth::Tls {
+                (self.auth_at, self.auth_next) = if crate::options::SslAuth::Tls.tls_first() {
 
 === FTP's greeting asks for TLS whatever its route says
 file: crates/curl-core/src/proto/ftp.rs

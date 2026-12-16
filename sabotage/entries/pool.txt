@@ -971,6 +971,14 @@ witness: curl-core conn::tests::sasl_connections_serve_transfers_logging_in_alik
 file: crates/curl-core/src/conn/mod.rs
 witness: curl-core conn::tests::ftp_connections_serve_transfers_set_up_alike
 --- old
-            && (*ssl_auth == want.ssl_auth || !want_ssl.may())
+            && (ssl_auth.tls_first() == want.ssl_auth.tls_first() || !want_ssl.may())
 --- new
-            && (*ssl_auth == want.ssl_auth || want_ssl.may())
+            && (ssl_auth.tls_first() == want.ssl_auth.tls_first() || want_ssl.may())
+
+=== an FTP connection asking for TLS by `CURLFTPAUTH_SSL` is told apart from the default's same order
+file: crates/curl-core/src/conn/mod.rs
+witness: curl-core conn::tests::ftp_connections_serve_transfers_set_up_alike
+--- old
+            && (ssl_auth.tls_first() == want.ssl_auth.tls_first() || !want_ssl.may())
+--- new
+            && (*ssl_auth == want.ssl_auth || !want_ssl.may())

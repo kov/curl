@@ -1417,7 +1417,8 @@ so: weaknesses kept because C has them.
   alike.** The pool compares what the route's login set-up holds: a transfer with other login
   options (`CURLOPT_LOGIN_OPTIONS`, or the URL's), other SASL mechanisms (`CURLOPT_HTTPAUTH`) or
   another choice of initial response (`CURLOPT_SASL_IR`) gets a connection of its own, as does
-  an FTP transfer asking for TLS with another `AUTH` order (`CURLOPT_FTPSSLAUTH`), and a
+  an FTP transfer asking for TLS with `AUTH` in another order (`CURLOPT_FTPSSLAUTH`'s
+  `CURLFTPAUTH_TLS` against `CURLFTPAUTH_SSL` or the default, which send the same), and a
   transfer that tries TLS (`CURLOPT_USE_SSL` at `CURLUSESSL_TRY`) a connection in the clear
   that never asked for it; one that tried and was refused serves it. C compares none of these
   (`url_match_conn`; `Curl_ftp_conn_matches` compares FTP's account, alternative to `USER`,

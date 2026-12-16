@@ -341,7 +341,9 @@ pub(crate) struct RouteCold {
     /// a transfer reusing it must have the same (`url_match_auth`).
     pub(crate) login: Option<crate::auth::creds::Credentials>,
     /// How far the transfer asks for TLS (`CURLOPT_USE_SSL`): a transfer
-    /// that requires it never reuses a connection not over it.
+    /// that requires it never reuses a connection not over it, and one
+    /// that tries it no line protocol's connection in the clear that did
+    /// not.
     pub(crate) use_ssl: crate::options::UseSsl,
     /// What an FTP connection logged in and set up with, which a
     /// transfer reusing it must share (`Curl_ftp_conns_match`); none for
@@ -352,8 +354,9 @@ pub(crate) struct RouteCold {
     /// (`ssh_config_matches`); none for another scheme's.
     pub(crate) ssh: Option<crate::proto::ssh::SshSetup>,
     /// How an IMAP, POP3, SMTP or LDAP connection logs in, as its first
-    /// transfer asked; none for another scheme's, or for one that asked
-    /// all as the defaults have it.
+    /// transfer asked, which a transfer reusing it must ask alike; none
+    /// for another scheme's, or for one that asked all as the defaults
+    /// have it.
     pub(crate) login_setup: Option<LoginSetup>,
     /// The PROXY protocol's line the connection sends its first hop, if
     /// it sends one; a transfer reusing it must ask for the same line.
@@ -399,7 +402,8 @@ pub(crate) struct FtpSetup {
     /// (`CURLOPT_FTP_SSL_CCC`).
     pub(crate) ccc: crate::options::Ccc,
     /// Which kind of TLS its `AUTH` asked for first
-    /// (`CURLOPT_FTPSSLAUTH`).
+    /// (`CURLOPT_FTPSSLAUTH`): a transfer reusing it that asks for TLS
+    /// must ask in the same order.
     pub(crate) ssl_auth: crate::options::SslAuth,
     /// Whether its passive data connections are asked for with `EPSV`
     /// first, and its active ones offered with `EPRT`, until the server
@@ -493,7 +497,7 @@ impl FtpSetup {
     /// its bytes (`Curl_timestrcmp`), and the same CCC; a transfer that
     /// only tries TLS takes one that asked for any, else the asking must
     /// be the same; and, where the transfer asks for TLS, the same order
-    /// of `AUTH`, which C does not compare.
+    /// of `AUTH` sent, which C does not compare.
     pub(crate) fn serves(
         &self,
         want: &FtpSetup,
@@ -508,9 +512,9 @@ impl FtpSetup {
             alternative_to_user,
             ccc,
             // How it asked for its TLS: C keeps it on the connection and
-            // compares it nowhere (`Curl_ftp_conns_match`); here it is
-            // part of how the connection logged in. Where the transfer
-            // asks for no TLS, neither side sent an `AUTH`.
+            // compares it nowhere (`Curl_ftp_conns_match`); here the order
+            // it sent `AUTH` in is part of how the connection logged in.
+            // Where the transfer asks for no TLS, neither side sent one.
             ssl_auth,
             // How the connection asks for its data connections: its own
             // from then on, a refused `EPSV` or `EPRT` not asked again,
@@ -526,7 +530,7 @@ impl FtpSetup {
         (same(account, &want.account)
             & same(alternative_to_user, &want.alternative_to_user)
             & (*ccc == want.ccc))
-            && (*ssl_auth == want.ssl_auth || !want_ssl.may())
+            && (ssl_auth.tls_first() == want.ssl_auth.tls_first() || !want_ssl.may())
             && match want_ssl {
                 UseSsl::Try => have_ssl != UseSsl::None,
                 _ => want_ssl == have_ssl,
@@ -3153,6 +3157,17 @@ mod tests {
         assert!(!ordered(UseSsl::Try).serves(&ftp(plain(), UseSsl::Try), None));
         assert!(!ftp(plain(), UseSsl::All).serves(&ordered(UseSsl::All), None));
         assert!(ordered(UseSsl::All).serves(&ordered(UseSsl::Try), None));
+        // `SSL` asks in the default's order.
+        let ssl_first = route(
+            Some(FtpSetup {
+                ssl_auth: crate::options::SslAuth::Ssl,
+                ..plain()
+            }),
+            UseSsl::Try,
+            None,
+        );
+        assert!(ssl_first.serves(&ftp(plain(), UseSsl::Try), None));
+        assert!(ftp(plain(), UseSsl::Try).serves(&ssl_first, None));
         assert!(ordered(UseSsl::None).serves(&have, None));
         assert!(have.serves(&ordered(UseSsl::None), None));
     }

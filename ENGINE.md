@@ -4243,7 +4243,8 @@ pub(crate) struct HeldOutput { bytes: Vec<u8>, entries: Vec<Entry>, first: usize
   where the handle undoes gzip), are stacked the same way when the body starts, and undone
   before the body is counted, so the size downloaded is the decoded one, as in C. A decoder writes to a `coding::Sink`, which also answers whether the
   transfer's time is up and says a failure as the transfer's error. At the request's end
-  (`Pipeline::done`, C's `Curl_cw_out_done`) each decoder is told the body ended
+  (`Pipeline::done`, C's `Curl_cw_out_done`) a WebSocket's writer says its flush, as
+  `ws_cw_flush` does, and each decoder is told the body ended
   (`Decoder::end`), the last stacked first, unless the gate still holds body it was not given: a
   stream begun and not finished fails the transfer with BadContentEncoding, unless it failed
   already.
@@ -4281,7 +4282,9 @@ pub enum SendPause { Running, Paused }
 1. no lease held → BadFunctionArgument;
 2. apply per direction; an unpause of held output from outside the multi's callbacks flushes
    when the `Run` is in its slot, and a failed flush is `pause`'s error, leaving the output
-   `Failed` for the next step to report; one from inside them leaves the flush to the step;
+   `Failed` for the next step to report; one from inside them leaves the flush to the step.
+   That flush is C's `Curl_cwriter_unpause`, which a WebSocket's writer says (`[ws] flush`);
+   the replay at each step's start and end (`FlushBy::Pass`) is the rewrite's, and says none;
 3. unless blocked in every wanted direction, mark the transfer dirty;
 4. if anything changed: `timer_update`, then `assess(id)`; an `Abort` from either is
    AbortedByCallback.

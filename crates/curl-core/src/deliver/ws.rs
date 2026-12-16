@@ -154,8 +154,13 @@ impl WsStage {
         &mut self,
         cx: &mut StepCx<'_, H>,
         after: &mut After<'_, H>,
+        by: super::FlushBy,
     ) -> Result<(), ErrorKind> {
-        write_trace(cx, format_args!("[ws] flush"));
+        // Said where C flushes its writers, not at the rewrite's own
+        // replay as a pass starts or ends.
+        if by == super::FlushBy::Unpause {
+            write_trace(cx, format_args!("[ws] flush"));
+        }
         if !self.raw {
             self.held(cx, "flush")?;
             after.out.flush(cx, after.pausable)?;

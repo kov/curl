@@ -131,6 +131,15 @@ impl ContentRoom<'_> {
     }
 }
 
+/// Who has held output go on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum FlushBy {
+    /// An unpause (`Curl_cwriter_unpause`).
+    Unpause,
+    /// A pass of the transfer's, as it starts or ends.
+    Pass,
+}
+
 /// A response's codings to undo, in the order of the chain.
 #[derive(Debug)]
 struct Codings {
@@ -254,7 +263,19 @@ impl Pipeline {
 
     /// Replay held output, unless a handler holds it still: the gate's,
     /// then the handlers', as C flushes its writers in the chain's order.
+    /// The rewrite's own replay, as a pass of the transfer's starts or
+    /// ends, which C makes within its writers' next write, says nothing.
     pub(crate) fn flush<H: Host>(&mut self, cx: &mut StepCx<'_, H>) -> Result<(), ErrorKind> {
+        self.flush_by(cx, FlushBy::Pass)
+    }
+
+    /// `flush`, for `by`: an unpause's is C flushing its chain of writers
+    /// (`Curl_cwriter_unpause`), each saying so as C's does.
+    pub(crate) fn flush_by<H: Host>(
+        &mut self,
+        cx: &mut StepCx<'_, H>,
+        by: FlushBy,
+    ) -> Result<(), ErrorKind> {
         let pausable = self.pausable();
         if let Some(Codings {
             gate: Some(gate),
@@ -278,7 +299,11 @@ impl Pipeline {
             ..
         }) = self.codings.as_deref_mut()
         {
-            return ws.flush(cx, &mut ws::After::new(content, &mut self.out, pausable));
+            return ws.flush(
+                cx,
+                &mut ws::After::new(content, &mut self.out, pausable),
+                by,
+            );
         }
         self.out.flush(cx, pausable)
     }
@@ -313,6 +338,11 @@ impl Pipeline {
         write_trace(cx, format_args!("[OUT] done"));
         let result = match pipeline {
             Some(p) => {
+                // The chain flushed with the end, the WebSocket's writer
+                // first (`Curl_client_flush`'s `ws_cw_flush`).
+                if p.codings.as_ref().is_some_and(|c| c.ws.is_some()) {
+                    write_trace(cx, format_args!("[ws] flush"));
+                }
                 let pausable = p.pausable();
                 match p.codings.as_deref_mut() {
                     Some(c) if !c.gate.as_ref().is_some_and(Gate::holds_output) => {

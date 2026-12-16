@@ -241,6 +241,75 @@ fn frames_held_by_a_pause_are_delivered_with_their_meta() {
     );
 }
 
+/// The WebSocket's writer says its flush where C flushes its chain of
+/// writers: as an unpause replays what a pause held, before the output's
+/// own flush, and as the request ends, between the output's end and the
+/// chain's (`ws_cw_flush`, from `Curl_cwriter_unpause` and
+/// `Curl_cw_out_done`). The passes of the transfer say none. The C build
+/// traces it so in pytest `test_20_12_pause_frames_small`, and at the end
+/// alone in runtests 2700.
+#[test]
+fn the_websocket_s_flush_is_said_where_c_flushes_its_writers() {
+    let mut reply = SWITCH.to_vec();
+    reply.extend_from_slice(b"\x81\x02ab\x81\x00\x82\x02cd");
+    let (mut m, _talk, _) = server(&[&reply], true);
+    let mut e = Easy::new();
+    let c = crate::components::Components::new().unwrap();
+    c.configure(b"write");
+    e.set_components(Some(c));
+    let seen = Seen::default();
+    let o = e.options_mut();
+    o.set_url(Some(format!("ws://127.0.0.1:{PORT}/").as_bytes()))
+        .unwrap();
+    o.output.verbose = true;
+    o.limits.total = crate::time::TimeLimit::from_millis(10_000);
+    o.callbacks.write = Some(Handler::write(MetaWrites::default()).unwrap());
+    o.callbacks
+        .rare
+        .set(
+            |r| &mut r.debug,
+            Some(Handler::debug(seen.clone()).unwrap()),
+        )
+        .unwrap();
+    let id = m.add(Box::new(e), (), &mut NoEvents).unwrap();
+    for _ in 0..10 {
+        m.perform(&mut NoEvents).unwrap();
+    }
+    let mut result = None;
+    for _ in 0..100 {
+        m.pause(id, PauseRequest::CONT, &mut NoEvents).unwrap();
+        m.perform(&mut NoEvents).unwrap();
+        if let Some(msg) = m.info_read() {
+            result = Some(msg.result);
+            break;
+        }
+    }
+    assert_eq!(result, Some(Ok(())));
+    let all = seen.text();
+    let flushes: Vec<usize> = (0..all.len())
+        .filter(|&i| all[i].trim_end() == "[WRITE] [ws] flush")
+        .collect();
+    // Once as the unpause replays, once at the end.
+    assert_eq!(flushes.len(), 2, "{all:#?}");
+    assert_eq!(
+        all[flushes[0] + 1].trim_end(),
+        "[WRITE] [OUT] flush",
+        "{all:#?}"
+    );
+    assert_eq!(
+        all[flushes[1] - 1..=flushes[1] + 1]
+            .iter()
+            .map(|l| l.trim_end())
+            .collect::<Vec<_>>(),
+        [
+            "[WRITE] [OUT] done",
+            "[WRITE] [ws] flush",
+            "[WRITE] client_flush(eos=1) -> 0"
+        ],
+        "{all:#?}"
+    );
+}
+
 /// Each write it is given, after pausing at the calls `at` names (from
 /// 0).
 #[derive(Clone)]

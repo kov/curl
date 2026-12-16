@@ -23,7 +23,7 @@ use crate::conn::{
     ListEntry, Made, NetRoute, Peer, Pool, PoolNote, PreProxy, Progress, ProxyCreds, ProxyRoute,
     Released, ReuseRules, Route, Unresolved, WaitReason, parse_entry, queries,
 };
-use crate::deliver::{Directions, Pause, PauseRequest, Pipeline, RecvPause};
+use crate::deliver::{Directions, FlushBy, Pause, PauseRequest, Pipeline, RecvPause};
 use crate::easy::Easy;
 use crate::error::{ErrorKind, UrlErrorKind, url_error};
 use crate::options::{Flow, Method, Options, ProxyType, ResolveList};
@@ -638,19 +638,21 @@ impl TransferState {
     }
 
     /// Replay the output its request holds, unless a handler holds it
-    /// still: HTTP's with a WebSocket's connection lent for its frames.
+    /// still, for `by`: HTTP's with a WebSocket's connection lent for its
+    /// frames.
     pub(crate) fn flush_output<H: Host>(
         &mut self,
         cx: &mut StepCx<'_, H>,
+        by: FlushBy,
     ) -> Result<(), ErrorKind> {
         match self.attached_mut() {
             Some(Attached {
                 proto: ProtoState::Http(req),
                 lease,
                 ..
-            }) => req.flush_output(cx, lease),
+            }) => req.flush_output(cx, lease, by),
             Some(x) => match x.proto.pipeline_mut() {
-                Some(p) => p.flush(cx),
+                Some(p) => p.flush_by(cx, by),
                 None => Ok(()),
             },
             None => Ok(()),
@@ -1828,10 +1830,11 @@ impl Attached {
     }
 }
 
-/// Replay a transfer's held output, from outside its step.
+/// Replay a transfer's held output as it is unpaused, from outside its
+/// step (`Curl_xfer_pause_recv`'s `Curl_cwriter_unpause`).
 pub(crate) fn flush<H: Host>(run: &mut Run, cx: &mut StepCx<'_, H>) -> Result<(), ErrorKind> {
     cx.lent = run.state.tls_watch(Some(&cx.rest.caches.pool)).cloned();
-    let flushed = run.state.flush_output(cx);
+    let flushed = run.state.flush_output(cx, FlushBy::Unpause);
     cx.lent = None;
     flushed
 }
@@ -2761,7 +2764,8 @@ fn progress_after_step<H: Host>(
         | TransferState::Did(_)
         | TransferState::Exchanging(_)
         | TransferState::RateLimiting(_)) => {
-            let passed = progress::update(cx, false).and_then(|()| s.flush_output(cx));
+            let passed =
+                progress::update(cx, false).and_then(|()| s.flush_output(cx, FlushBy::Pass));
             match passed {
                 Ok(()) => (s, wake),
                 Err(e) => (s.fail(e), Wake::Again),

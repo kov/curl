@@ -2823,11 +2823,7 @@ impl Request {
             if self.upload {
                 // Where it resumes, -1 for the server's file's end
                 // (`state.resume_from`).
-                self.resume_from = match cx.easy().options().resume {
-                    None => 0,
-                    Some(crate::options::Resume::At(n)) => n.signed(),
-                    Some(crate::options::Resume::AtEnd) => -1,
-                };
+                self.resume_from = cx.easy().options().resume.map_or(0, |r| r.signed());
                 self.nb_type(cx, pc, &mut carrier, self.prefer_ascii, State::StorType)?;
             } else {
                 // A download: its size unknown as yet.

@@ -292,6 +292,15 @@ fn draw<H: Host>(cx: &mut StepCx<'_, H>, elapsed_us: u64) {
     };
     let sink = easy.options().callbacks.stderr.as_ref();
     if first {
+        // The titles say first where a resumed transfer starts, as the
+        // transfer holds it when the meter first draws (C's
+        // `state.resume_from`, the option's value until the protocol's
+        // request reads it).
+        if let Some(from) = easy.options().resume {
+            let mut text = Text::<64>::new();
+            meter::resuming(from.signed(), &mut text).expect("the resume line fits its buffer");
+            to_stderr(sink, text.bytes());
+        }
         to_stderr(sink, meter::HEADER.as_bytes());
     }
     let mut text = Text::<256>::new();

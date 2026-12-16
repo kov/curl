@@ -748,10 +748,7 @@ impl Request {
         // which C writes -1 for the end.
         let resume = options.resume;
         let range = if let Some(at) = resume {
-            let at = match at {
-                Resume::At(n) => n.signed(),
-                Resume::AtEnd => -1,
-            };
+            let at = at.signed();
             let mut r = Vec::new();
             let text = curl_alloc::try_format(format_args!("{at}-"))
                 .map_err(|_| ErrorKind::OutOfMemory)?;

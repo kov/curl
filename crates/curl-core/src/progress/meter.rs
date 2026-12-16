@@ -27,6 +27,12 @@ pub(crate) const HEADER: &str = "  % Total    % Received % Xferd  Average Speed 
      Time    Time    Time   Current\n                                 Dload  Upload  \
      Total   Spent   Left   Speed\n";
 
+/// The line before the titles of a resumed transfer, `from` as C's
+/// `state.resume_from` holds it.
+pub(crate) fn resuming(from: i64, out: &mut impl fmt::Write) -> fmt::Result {
+    writeln!(out, "** Resuming transfer from byte position {from}")
+}
+
 /// One line of the meter, starting with a carriage return.
 pub(crate) fn line(r: &Reading, out: &mut impl fmt::Write) -> fmt::Result {
     let cur_secs = to_i64(r.spent_us / 1_000_000);

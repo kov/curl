@@ -12,7 +12,7 @@ use crate::handler::{
 use crate::id::ArenaPolicy;
 use crate::multi::{Env, Multi, NoEvents, PauseRequest, TransferCx, TransferId};
 use crate::options::script::{Piece, Script};
-use crate::options::{LowSpeed, Progress};
+use crate::options::{LowSpeed, Progress, Resume, ResumeOffset};
 use crate::report::Speeds;
 use crate::time::{Instant, ManualClock};
 
@@ -521,6 +521,41 @@ fn the_meter_draws_once_a_second_and_ends_its_line() {
     m.add(e, (), &mut NoEvents).unwrap();
     m.perform(&mut NoEvents).unwrap();
     assert_eq!(text(&sink).matches(meter::HEADER).count(), 1);
+}
+
+/// A resumed transfer's meter says where it starts before its titles, the
+/// end as -1, once per handle as the titles are (`progress_meter`).
+#[test]
+fn the_meter_says_where_a_resumed_transfer_starts() {
+    for (resume, said) in [
+        (Resume::At(ResumeOffset::new(87).unwrap()), "87"),
+        (Resume::AtEnd, "-1"),
+    ] {
+        let (mut m, _clock) = multi();
+        let mut e = script(vec![body(10)]);
+        e.options_mut().resume = Some(resume);
+        let sink = metered(&mut e);
+        let id = m.add(Box::new(e), (), &mut NoEvents).unwrap();
+        m.perform(&mut NoEvents).unwrap();
+        let line = format!("** Resuming transfer from byte position {said}\n");
+        let all = text(&sink);
+        assert!(
+            all.starts_with(&format!("{line}{}", meter::HEADER)),
+            "{all:?}"
+        );
+        let mut e = m.remove(id, &mut NoEvents).unwrap().easy;
+        e.options_mut().script = Some(Script::new(vec![body(1)]).unwrap());
+        m.add(e, (), &mut NoEvents).unwrap();
+        m.perform(&mut NoEvents).unwrap();
+        assert_eq!(text(&sink).matches(&line).count(), 1);
+    }
+    // Not resumed, no such line.
+    let (mut m, _clock) = multi();
+    let mut e = script(vec![body(10)]);
+    let sink = metered(&mut e);
+    m.add(Box::new(e), (), &mut NoEvents).unwrap();
+    m.perform(&mut NoEvents).unwrap();
+    assert!(text(&sink).starts_with(meter::HEADER));
 }
 
 /// A handler asking for the meter gets it, but the line is not ended: the

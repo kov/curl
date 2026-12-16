@@ -315,3 +315,19 @@ witness: curl-tool operate::parallel::tests::a_count_that_goes_down_draws_no_spe
             (stamp, dlnow.saturating_sub(dl), ulnow.saturating_sub(ul))
 --- new
             (stamp, dlnow - dl, ulnow - ul)
+
+=== a resumed transfer's meter does not say where it starts
+file: crates/curl-core/src/progress/mod.rs
+witness: curl-core progress::tests::the_meter_says_where_a_resumed_transfer_starts
+--- old
+        if let Some(from) = easy.options().resume {
+--- new
+        if let Some(from) = None::<crate::options::Resume> {
+
+=== the end of a resource is said as a position of its own
+file: crates/curl-core/src/options/mod.rs
+witness: curl-core progress::tests::the_meter_says_where_a_resumed_transfer_starts
+--- old
+            Resume::AtEnd => -1,
+--- new
+            Resume::AtEnd => 0,

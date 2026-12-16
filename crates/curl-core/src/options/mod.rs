@@ -1590,6 +1590,16 @@ pub enum Resume {
     AtEnd,
 }
 
+impl Resume {
+    /// As C's `state.resume_from` holds it: -1 for the end.
+    pub(crate) const fn signed(self) -> i64 {
+        match self {
+            Resume::At(n) => n.signed(),
+            Resume::AtEnd => -1,
+        }
+    }
+}
+
 /// How far into a resource a transfer starts: more than nothing, and no
 /// more than C's `curl_off_t` can say, which is past the end of any file.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

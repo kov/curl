@@ -549,7 +549,8 @@ destroy`, as the share has no internal trace.
 `WRITE` follows a response through C's writer chain, which the pipeline (`deliver/`) stands
 for: each write at the chain's start (`client_write`, `xfer_write_resp`), the transfer and
 content decoders stacked as their header is read, the chunked decoder's chunks and trailers, the
-header store (`header_collect`), the download writer (`download_write`), the gate in front of
+header store (`header_collect`, a proxy's answer to `CONNECT` kept only for HTTP's
+transfers, as C's collector is installed for them alone), the download writer (`download_write`), the gate in front of
 the content decoders (`[PAUSE]`) and the handlers (`[OUT]`), with C's numeric write types and
 results. A `Transfer-Encoding` list is read by the head parser, which has no context to trace
 in; the line it hands out carries a `CodingTale` the protocol retells, before the line, as C
@@ -2850,7 +2851,8 @@ pub(crate) enum Closer { System, Hook(Handler<dyn SocketCloser>) }
 - `release` decides the connection's fate as `multi_done_locked` does, from what the pool knows
   (other leases, the route's reuse rules, a close mark, a layer spent, and where its
   protocol's exchange stands: `LineConn::rest`, `Rest::Owes(Owed)` for a ping-pong command
-  part sent or a reply owed, or an SSH state machine short of its stop) and what the transfer reports in `Finish` (premature, reuse forbidden by
+  part sent or a reply owed, or an SSH state machine short of its stop, unless a libssh2 one a
+failure stopped where it would let go a file or channel never opened) and what the transfer reports in `Finish` (premature, reuse forbidden by
   `CURLOPT_FORBID_REUSE`). A connection mid-exchange closes whichever exit left it so, where C
   keeps it unless that exit marked it (DIVERGENCE.md):
   `Released::{Idle, Evicted, Closed, Terminated}` so far,
@@ -4803,7 +4805,9 @@ then one call of the input handler (`Small::input`, C's read function whatever t
 method), its bytes sent with each IAC doubled. C blocks in DO with a poll of 100 ms between
 rounds; here a round runs when the socket is readable or 100 ms after the last (`due`).
 What the connection does not take waits and goes before the next read. Each round ends
-with C's own time check, "Time-out", and a progress update; the engine's timeout check
+with C's own time check, "Time-out", which replaces a failure of the round's own, and a
+progress update; the last round, at the server's close or a failure, says the transfer set up
+to move nothing (`xfer_setup: want_recv=0, want_send=0`); the engine's timeout check
 leaves TELNET's DOING to it (`times_itself`), as C's multi never sees that time pass. The
 bytes read count as downloaded twice, once read and once delivered, as C counts them. The
 server closing ends the transfer; an input that aborts fails it as aborted, "operation

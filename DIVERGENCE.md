@@ -259,7 +259,8 @@ so: weaknesses kept because C has them.
   other transfer of the multi waits for it. Here each pass of that loop is a step of the
   transfer's DO, the others going on meanwhile. Measured 2026-11-01 with `curl -Z` and a
   TELNET server that closes after a second, beside an HTTP server that answers in 0.3 s: the
-  HTTP transfer took 1.304 s on C's build, 0.301 s here. Pinned by
+  HTTP transfer took 1.304 s on C's build, 0.301 s here. The trace says the rounds after the
+  first in DOING, where C's say them all in DO. Pinned by
   `an_exchange_stalls_no_other_transfer` (`crates/curl-core/src/proto/telnet/tests.rs`).
 
 - **Schannel's sends and renegotiations wait without stalling the multi.** C's

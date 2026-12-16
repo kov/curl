@@ -526,10 +526,19 @@ fn an_ended_exchange_moves_nothing_more() {
                 "[MULTI] [DONE]",
             ]
         } else {
-            &[
-                "[MULTI] [DO] xfer_setup: want_recv=0, want_send=0",
-                "[MULTI] [DO]",
-            ]
+            // C's Windows loop reads the input only after a quiet
+            // interval, past DO.
+            if WINSOCK {
+                &[
+                    "[MULTI] [DOING] xfer_setup: want_recv=0, want_send=0",
+                    "[MULTI] [DOING]",
+                ]
+            } else {
+                &[
+                    "[MULTI] [DO] xfer_setup: want_recv=0, want_send=0",
+                    "[MULTI] [DO]",
+                ]
+            }
         };
         assert_eq!(said, want, "{}", ran.text);
         // An abort ends the request early only as DONE counts it: the

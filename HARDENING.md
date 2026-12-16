@@ -284,9 +284,9 @@ tokens.
 
 A target is emptied, cut or replaced only once the first read of what goes in its place has
 succeeded, or the new content is written beside it and renamed over it (`save::replace`). A
-`file://` upload opens its target whole and empties it after the body's first read; an SFTP
-upload reads its first piece before it opens the remote file to cut it (`Sending::read_first`).
-A source that fails at once leaves the target as it was.
+`file://` upload opens its target whole, and only the body's first read gives it out, emptied
+(`Unemptied::first_read`); an SFTP upload reads its first piece before it opens the remote file
+to cut it (`Sending::read_first`). A source that fails at once leaves the target as it was.
 
 ### A record is checked, not trusted
 

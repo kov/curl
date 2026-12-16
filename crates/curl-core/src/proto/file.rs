@@ -28,7 +28,7 @@ use crate::proto::closed::Closed;
 use crate::text::Text;
 use crate::trace;
 use crate::upload::chain::Body;
-use crate::upload::{self, Upload};
+use crate::upload::{self, Readout, Upload};
 use crate::url::{self, GetOptions, Part, Url};
 
 /// The failures a test has a transfer meet, where the file system will
@@ -51,7 +51,7 @@ pub(crate) struct Request {
     /// The path, decoded, with a zero byte after it.
     path: Vec<u8>,
     /// Open to read, for anything but an upload; for an upload, open to
-    /// write once DO starts. On Windows a directory is not open, as it
+    /// write once the body's first read has gone well. On Windows a directory is not open, as it
     /// does not open there.
     file: Option<File>,
     /// What a piece is read into, once DO starts.
@@ -220,7 +220,7 @@ impl Request {
             Doing::Writing { upload, skip } => {
                 progress::check(cx, false)?;
                 timed_out(cx)?;
-                self.write_piece(cx, upload, skip, false)
+                self.next_piece(cx, upload, skip)
             }
             Doing::Ending { check, written } => {
                 if check {
@@ -520,10 +520,8 @@ impl Request {
             None => Keep::Nothing,
         };
         let mode = options.new_file_mode.bits().into();
-        // Opened keeping what it holds, and emptied only once the body's
-        // first read has gone well: an upload that fails before it has
-        // anything to write leaves the file as it was. C opens it emptied
-        // (DIVERGENCE.md).
+        // Opened keeping what it holds; emptied, if it is, only by the
+        // body's first read (`Unemptied`).
         let Ok(target) = fs::open_write(self.c_path(), Keep::Everything, mode) else {
             let detail: [&[u8]; 3] = [b"cannot open ", path, b" for writing"];
             return Err(trace::fail_with(cx, ErrorKind::WriteError, &detail));
@@ -551,44 +549,35 @@ impl Request {
         super::http::zeros(&mut buf, room).map_err(|_| ErrorKind::OutOfMemory)?;
         // The reader is set as the body is first read (`Curl_client_read`).
         upload.trace_set(cx);
-        let upload = Body::sent(upload, cx.easy().options().line_ends())
+        let mut upload = Body::sent(upload, cx.easy().options().line_ends())
             .map_err(|_| ErrorKind::OutOfMemory)?;
-        self.file = Some(target);
         self.buf = buf;
-        self.write_piece(cx, upload, skip, keep == Keep::Nothing)
+        let target = Unemptied::new(target, keep);
+        let (target, got) = target.first_read(cx, &mut upload, &mut self.buf, path)?;
+        self.file = Some(target);
+        self.write_piece(cx, upload, skip, got)
     }
 
-    /// Read a piece of the body and write it; at its end, on to the last
-    /// progress pass. The file is emptied first if `empty`, once the read
-    /// has gone well.
-    fn write_piece<H: Host>(
+    /// Read the body's next piece and write it.
+    fn next_piece<H: Host>(
         &mut self,
         cx: &mut StepCx<'_, H>,
         mut upload: Body,
-        mut skip: u64,
-        empty: bool,
+        skip: u64,
     ) -> Result<DoStep, ErrorKind> {
-        // Not pausable: a pause is a read error. Never chunked: no
-        // trailers are asked for.
-        let got = upload.read(cx, &mut self.buf, false, |_| Ok(Vec::new()));
-        upload::client_read(cx, self.buf.len(), &got);
-        let got = got?;
-        if empty {
-            let target = self.file.as_ref().expect("opened to write");
-            // Only a file with something in it is cut, as `O_TRUNC` cuts
-            // only those: a device or a pipe (`/dev/null`) cannot be, and
-            // nor, on Windows, one the open made read-only by
-            // `new_file_mode`.
-            let held = target
-                .metadata()
-                .map_or(true, |m| m.is_file() && m.len() > 0);
-            if held && fs::truncate(target, 0).is_err() {
-                // What C's open fails with when it cannot empty the file.
-                let path = &self.path[..self.path.len() - 1];
-                let detail: [&[u8]; 3] = [b"cannot open ", path, b" for writing"];
-                return Err(trace::fail_with(cx, ErrorKind::WriteError, &detail));
-            }
-        }
+        let got = read_upload(cx, &mut upload, &mut self.buf)?;
+        self.write_piece(cx, upload, skip, got)
+    }
+
+    /// Write the piece of the body `got` read; at its end, on to the last
+    /// progress pass.
+    fn write_piece<H: Host>(
+        &mut self,
+        cx: &mut StepCx<'_, H>,
+        upload: Body,
+        mut skip: u64,
+        got: Readout,
+    ) -> Result<DoStep, ErrorKind> {
         if got.n == 0 {
             self.doing = Doing::Ending {
                 check: false,
@@ -614,6 +603,80 @@ impl Request {
         Ok(DoStep::Piece)
     }
 }
+
+/// Read a piece of the body into `buf`. Not pausable: a pause is a read
+/// error. Never chunked: no trailers are asked for.
+fn read_upload<H: Host>(
+    cx: &mut StepCx<'_, H>,
+    upload: &mut Body,
+    buf: &mut [u8],
+) -> Result<Readout, ErrorKind> {
+    let got = upload.read(cx, buf, false, |_| Ok(Vec::new()));
+    upload::client_read(cx, buf.len(), &got);
+    got
+}
+
+mod target {
+    use std::fs::File;
+
+    use curl_os::fs::{self, Keep};
+
+    use super::read_upload;
+    use crate::error::ErrorKind;
+    use crate::multi::Host;
+    use crate::multi::state::StepCx;
+    use crate::trace;
+    use crate::upload::Readout;
+    use crate::upload::chain::Body;
+
+    /// The file an upload writes to, opened keeping what it holds, and
+    /// not written yet. Only [`first_read`](Unemptied::first_read) gives
+    /// the file out, and it empties it, unless it is kept, only once the
+    /// body's first read has gone well: an upload that fails before it
+    /// has anything to write leaves the file as it was. C opens it
+    /// emptied (DIVERGENCE.md).
+    #[derive(Debug)]
+    pub(super) struct Unemptied {
+        file: File,
+        keep: Keep,
+    }
+
+    impl Unemptied {
+        pub(super) fn new(file: File, keep: Keep) -> Unemptied {
+            Unemptied { file, keep }
+        }
+
+        /// Read the body's first piece into `buf`, then empty the file
+        /// unless it is kept: the file to write the piece to, and what
+        /// was read. `path` names it in the error.
+        pub(super) fn first_read<H: Host>(
+            self,
+            cx: &mut StepCx<'_, H>,
+            upload: &mut Body,
+            buf: &mut [u8],
+            path: &[u8],
+        ) -> Result<(File, Readout), ErrorKind> {
+            let got = read_upload(cx, upload, buf)?;
+            let Unemptied { file, keep } = self;
+            if keep == Keep::Nothing {
+                // Only a file with something in it is cut, as `O_TRUNC`
+                // cuts only those: a device or a pipe (`/dev/null`) cannot
+                // be, and nor, on Windows, one the open made read-only by
+                // `new_file_mode`.
+                let held = file.metadata().map_or(true, |m| m.is_file() && m.len() > 0);
+                if held && fs::truncate(&file, 0).is_err() {
+                    // What C's open fails with when it cannot empty the
+                    // file.
+                    let detail: [&[u8]; 3] = [b"cannot open ", path, b" for writing"];
+                    return Err(trace::fail_with(cx, ErrorKind::WriteError, &detail));
+                }
+            }
+            Ok((file, got))
+        }
+    }
+}
+
+use target::Unemptied;
 
 /// Where a download starts and how much of it is asked for, in C's
 /// signed offsets: a start below zero counts back from the end.

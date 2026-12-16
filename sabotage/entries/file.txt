@@ -187,31 +187,40 @@ witness: curl-core proto::file::tests::an_upload_failing_before_its_first_byte_l
 file: crates/curl-core/src/proto/file.rs
 witness: curl-core proto::file::tests::an_upload_failing_before_its_first_byte_leaves_the_file
 --- old
-        let got = got?;
-        if empty {
+            let got = read_upload(cx, upload, buf)?;
+            let Unemptied { file, keep } = self;
 --- new
-        if empty {
-            fs::truncate(self.file.as_ref().expect("opened to write"), 0)
-                .map_err(|_| ErrorKind::WriteError)?;
-        }
-        let got = got?;
-        if empty {
+            let Unemptied { file, keep } = self;
+            if keep == Keep::Nothing {
+                fs::truncate(&file, 0).map_err(|_| ErrorKind::WriteError)?;
+            }
+            let got = read_upload(cx, upload, buf)?;
 
 === an upload cuts what is not a file
 file: crates/curl-core/src/proto/file.rs
 witness: curl-core proto::file::tests::an_upload_failing_before_its_first_byte_leaves_the_file
 --- old
-                .map_or(true, |m| m.is_file() && m.len() > 0);
+                let held = file.metadata().map_or(true, |m| m.is_file() && m.len() > 0);
 --- new
-                .map_or(true, |_| true);
+                let held = file.metadata().map_or(true, |_| true);
 
 === an upload writes after what its file held
 file: crates/curl-core/src/proto/file.rs
 witness: curl-core proto::file::tests::an_upload_writes_the_file
 --- old
-        self.write_piece(cx, upload, skip, keep == Keep::Nothing)
+            if keep == Keep::Nothing {
 --- new
-        self.write_piece(cx, upload, skip, false)
+            if keep == Keep::Everything {
+
+=== an upload empties its file again before a later piece
+file: crates/curl-core/src/proto/file.rs
+witness: curl-core proto::file::tests::an_upload_writes_the_file
+--- old
+        let got = read_upload(cx, &mut upload, &mut self.buf)?;
+--- new
+        let got = read_upload(cx, &mut upload, &mut self.buf)?;
+        fs::truncate(self.file.as_ref().expect("opened to write"), 0)
+            .map_err(|_| ErrorKind::WriteError)?;
 
 === a request skips the protocol-connect step
 file: crates/curl-core/src/multi/state/leg.rs
@@ -354,10 +363,10 @@ witness: curl-core proto::file::tests::an_upload_past_its_time_limit_is_written_
 --- old
                 progress::check(cx, false)?;
                 timed_out(cx)?;
-                self.write_piece(cx, upload, skip, false)
+                self.next_piece(cx, upload, skip)
 --- new
                 progress::check(cx, false)?;
-                self.write_piece(cx, upload, skip, false)
+                self.next_piece(cx, upload, skip)
 
 === the end of an upload's body is in the step of its last read
 file: crates/curl-core/src/proto/file.rs
@@ -385,26 +394,21 @@ witness: curl-core proto::file::tests::a_download_past_its_time_limit_names_no_s
 file: crates/curl-core/src/proto/file.rs
 witness: curl-core proto::file::tests::a_send_limit_does_not_cut_an_upload_short
 --- old
-        // Not pausable: a pause is a read error. Never chunked: no
-        // trailers are asked for.
-        let got = upload.read(cx, &mut self.buf, false, |_| Ok(Vec::new()));
+    let got = upload.read(cx, buf, false, |_| Ok(Vec::new()));
 --- new
-        // Not pausable: a pause is a read error. Never chunked: no
-        // trailers are asked for.
-        if matches!(cx.rate_allowance(crate::progress::rate::Way::Send), Some(..=0)) {
-            self.doing = Doing::Ending { check: false };
-            return Ok(DoStep::Piece);
-        }
-        cx.rate_drain(crate::progress::rate::Way::Send, self.buf.len());
-        let got = upload.read(cx, &mut self.buf, false, |_| Ok(Vec::new()));
+    if matches!(cx.rate_allowance(crate::progress::rate::Way::Send), Some(..=0)) {
+        return Ok(Readout { n: 0, eos: false });
+    }
+    cx.rate_drain(crate::progress::rate::Way::Send, buf.len());
+    let got = upload.read(cx, buf, false, |_| Ok(Vec::new()));
 
 === an upload to a file is written without its line ends converted
 file: crates/curl-core/src/proto/file.rs
 witness: curl-core proto::file::tests::an_upload_s_line_ends_are_converted
 --- old
-        let upload = Body::sent(upload, cx.easy().options().line_ends())
+        let mut upload = Body::sent(upload, cx.easy().options().line_ends())
 --- new
-        let upload = Body::sent(upload, crate::upload::chain::LineEnds::Kept)
+        let mut upload = Body::sent(upload, crate::upload::chain::LineEnds::Kept)
 
 === a file's last bytes may be one more than it has
 file: crates/curl-core/src/proto/file.rs

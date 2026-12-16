@@ -1193,7 +1193,7 @@ fn release<H: Host>(
     }
     match released {
         // Gone as it came back: not the transfer's any more.
-        Released::Evicted(_) => cx.report_mut().set_conn(None),
+        Released::Evicted(_) => cx.report_mut().forget_conn(),
         Released::Idle { number: n, .. } => {
             let origin = origin.expect("a connection kept has a host");
             // Made only to be traced (`infof`'s check first).

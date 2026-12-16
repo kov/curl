@@ -1651,7 +1651,7 @@ fn acquire<H: Host>(
         Some(kept) => Home::Share(kept.share),
         None => Home::Multi,
     };
-    let last = cx.easy().last_conn.map(|l| l.id);
+    let last = cx.easy().report().last_conn().map(|l| l.id);
     // What it allows, not only what it wants: a connection in HTTP/3 serves
     // one that asked for no version (`url_match_http_version`).
     let versions = proto.allowed_versions();
@@ -1697,8 +1697,7 @@ fn acquire<H: Host>(
     // starts, and the lines after it name none.
     notes.retain(|note| match *note {
         PoolNote::LastGone => {
-            cx.easy_mut().last_conn = None;
-            cx.report_mut().set_conn(None);
+            cx.report_mut().forget_conn();
             false
         }
         PoolNote::Unwanted { number, version } => {
@@ -1798,11 +1797,7 @@ fn acquire<H: Host>(
     };
     // The transfer's connection from now on (`Curl_attach_connection`).
     if let Acquired::Reused(lease) | Acquired::New(lease) = &acquired {
-        cx.report_mut().set_conn(Some(lease.number()));
-        cx.easy_mut().last_conn = Some(crate::easy::LastConn {
-            id: lease.id(),
-            used: false,
-        });
+        cx.report_mut().attach_conn(lease.id(), lease.number());
     }
     Ok(acquired)
 }

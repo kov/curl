@@ -767,7 +767,7 @@ witness: curl-core multi::tests::the_next_transfer_reuses_the_connection_left
 file: crates/curl-core/src/multi/state.rs
 witness: curl-core multi::tests::a_connection_closed_as_it_comes_back_is_no_one_s
 --- old
-        Released::Evicted(_) => cx.report_mut().set_conn(None),
+        Released::Evicted(_) => cx.report_mut().forget_conn(),
 --- new
         Released::Evicted(_) => {}
 

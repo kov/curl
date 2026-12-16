@@ -187,9 +187,9 @@ witness: curl-sys-abi handle_tests::a_share_is_refused_while_the_handle_holds_a_
 file: crates/curl-core/src/easy.rs
 witness: curl-sys-abi handle_tests::a_share_is_refused_while_the_handle_holds_a_connection
 --- old
-        self.last_conn.is_some_and(|l| l.used)
+        self.report.last_conn().is_some_and(|l| l.used)
 --- new
-        self.last_conn.is_some()
+        self.report.last_conn().is_some()
 
 === a share is refused for a transfer still waiting for a connection
 file: crates/curl-core/src/multi/mod.rs

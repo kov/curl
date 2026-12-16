@@ -73,10 +73,10 @@ file: crates/curl-core/src/report.rs
 witness: curl-core proto::http::tests::os_errno::a_failed_send_keeps_its_number_until_the_next_transfer
 features: test-util
 --- old
-            ftp_entry_path: self.ftp_entry_path.clone(),
+            last_conn: self.last_conn,
             ..TransferReport::default()
 --- new
-            ftp_entry_path: self.ftp_entry_path.clone(),
+            last_conn: self.last_conn,
             os_errno: self.os_errno,
             ..TransferReport::default()
 
@@ -108,6 +108,9 @@ witness: curl-sys-abi handle_tests::the_os_errno_is_the_last_socket_failure_s
             reasons: self.reasons,
             reasons_cleared: self.reasons_cleared,
             told: self.told,
+            // Neither the socket said nor a raw send reaches it
+            // (`last_conn_id = -1`).
+            last_conn: None,
             ..self.cleared()
         }
 --- new
@@ -118,6 +121,9 @@ witness: curl-sys-abi handle_tests::the_os_errno_is_the_last_socket_failure_s
             reasons: self.reasons,
             reasons_cleared: self.reasons_cleared,
             told: self.told,
+            // Neither the socket said nor a raw send reaches it
+            // (`last_conn_id = -1`).
+            last_conn: None,
             ..self.cleared()
         }
 

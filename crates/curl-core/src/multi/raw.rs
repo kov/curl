@@ -327,7 +327,9 @@ fn on_reserved<R>(
     // Put back where it was found, whatever the share keeps by then.
     let share = easy.shared(Kind::Connections).cloned();
     let lent = in_pool_of(share.clone(), own.as_deref_mut(), easy, |pool, easy| {
-        easy.last_conn.and_then(|l| pool?.lend_reserved(l.id))
+        easy.report()
+            .last_conn()
+            .and_then(|l| pool?.lend_reserved(l.id))
     });
     let Some(mut lent) = lent else {
         return io(easy, None);
@@ -382,8 +384,7 @@ fn raw_on_conn(
 ) -> Result<RawIo, ErrorKind> {
     let Some(conn) = conn else {
         // Forgotten as it is looked for, so C names it as none.
-        easy.last_conn = None;
-        easy.report_mut().set_conn(None);
+        easy.report_mut().forget_conn();
         let why = format_args!("Failed to get last socket used for connection #-1");
         return Err(fail(
             easy,
@@ -392,9 +393,7 @@ fn raw_on_conn(
             notes,
         ));
     };
-    if let Some(l) = easy.last_conn.as_mut() {
-        l.used = true;
-    }
+    easy.report_mut().conn_used();
     let mut cx = RawCx {
         now: when.now,
         unix_time: when.unix_time,
@@ -548,7 +547,7 @@ pub(super) fn reserved_tls_native<'a>(
     own: Option<&'a Pool>,
     easy: &'a Easy,
 ) -> Option<crate::tls::TlsNative<'a>> {
-    let last = easy.last_conn.filter(|l| l.used)?;
+    let last = easy.report().last_conn().filter(|l| l.used)?;
     match easy.shared(Kind::Connections) {
         // Out of the share's lock, read while the handle is borrowed: a
         // reserved connection is closed only by a call on its handle.
@@ -564,11 +563,10 @@ pub(super) fn reserved_tls_native<'a>(
 /// The socket of `easy`'s last connection in `pool`, if it holds it; a
 /// connection gone is forgotten (`Curl_cpool_get_last_conn`).
 fn pool_socket(pool: Option<&mut Pool>, easy: &mut Easy) -> Option<SocketKey> {
-    let last = easy.last_conn?;
+    let last = easy.report().last_conn()?;
     let socket = pool.and_then(|p| p.socket(last.id));
     if socket.is_none() {
-        easy.last_conn = None;
-        easy.report_mut().set_conn(None);
+        easy.report_mut().forget_conn();
     }
     socket
 }
@@ -795,7 +793,7 @@ fn ws(
             ),
         };
     }
-    let last = easy.last_conn;
+    let last = easy.report().last_conn();
     // A frame is started on the connection a receive or a send took up
     // again: it looks for none itself (`data->conn`).
     if matches!(call, WsCall::StartFrame(_)) && !last.is_some_and(|l| l.used) {
@@ -823,8 +821,7 @@ fn ws_on_conn(
         Err(fail(easy, kind, crate::trace::reason(why), notes))
     };
     let Some(conn) = conn else {
-        easy.last_conn = None;
-        easy.report_mut().set_conn(None);
+        easy.report_mut().forget_conn();
         return match call {
             WsCall::Recv(_) => refuse(
                 easy,
@@ -840,9 +837,7 @@ fn ws_on_conn(
             ),
         };
     };
-    if let Some(l) = easy.last_conn.as_mut() {
-        l.used = true;
-    }
+    easy.report_mut().conn_used();
     let Some((ws, carrier)) = conn.ws_mut() else {
         return match call {
             WsCall::Recv(_) => refuse(

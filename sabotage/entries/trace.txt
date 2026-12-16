@@ -852,11 +852,9 @@ file: crates/curl-core/src/multi/state/leg.rs
 witness: curl-core proto::http::tests::a_closed_connection_is_named_no_longer
 --- old
         PoolNote::LastGone => {
-            cx.easy_mut().last_conn = None;
-            cx.report_mut().set_conn(None);
+            cx.report_mut().forget_conn();
 --- new
         PoolNote::LastGone => {
-            cx.easy_mut().last_conn = None;
 
 === the pool does not say a transfer's last connection is gone
 file: crates/curl-core/src/conn/pool.rs
@@ -886,11 +884,9 @@ witness: curl-core proto::http::tests::a_handle_added_again_is_traced_back_to_in
 file: crates/curl-core/src/multi/mod.rs
 witness: curl-core proto::http::tests::a_handle_added_again_is_traced_back_to_init
 --- old
-    easy.last_conn = None;
-    easy.report_mut().set_conn(None);
+    easy.report_mut().forget_conn();
 }
 --- new
-    easy.last_conn = None;
 }
 
 === a handle added again is not numbered anew
@@ -933,7 +929,7 @@ witness: curl-sys-abi handle_tests::a_handle_s_return_to_init_is_traced_where_it
         // one is another goes with that multi, dropped as the handle
         // joins this one.
         let reachable = self.handle_own || easy.shared(Kind::Connections).is_some();
-        if let Some(last) = easy.last_conn.filter(|l| l.used && reachable) {
+        if let Some(last) = easy.report().last_conn().filter(|l| l.used && reachable) {
             self.close_reserved(id, last.id, ev);
         }
         // A handle a multi let go of goes back to INIT, traced under the
@@ -956,7 +952,7 @@ witness: curl-sys-abi handle_tests::a_handle_s_return_to_init_is_traced_where_it
         // one is another goes with that multi, dropped as the handle
         // joins this one.
         let reachable = self.handle_own || easy.shared(Kind::Connections).is_some();
-        if let Some(last) = easy.last_conn.filter(|l| l.used && reachable) {
+        if let Some(last) = easy.report().last_conn().filter(|l| l.used && reachable) {
             self.close_reserved(id, last.id, ev);
         }
         // A handle a multi let go of goes back to INIT, traced under the

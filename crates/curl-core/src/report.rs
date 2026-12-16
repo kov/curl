@@ -16,7 +16,7 @@ use curl_alloc::TryVec;
 use crate::time::Instant;
 use curl_alloc::OutOfMemory;
 
-use crate::conn::{ConnNumber, ProxyError, TransferNumber};
+use crate::conn::{ConnId, ConnNumber, ProxyError, TransferNumber};
 use crate::error::{ErrorKind, UrlErrorKind};
 use crate::options::{AuthMethods, Method};
 use crate::url::Url;
@@ -102,6 +102,24 @@ fn getinfo_parse(path_as_is: bool) -> crate::url::ParseOptions {
     }
 }
 
+/// The connection a handle's transfer had last, in the pool of its multi
+/// or its share (C's `state.last_conn_id` and `state.last_cpid`, which C
+/// sets and clears together): the one its next search tries first, and
+/// the one a transfer that only connected sends and receives on.
+/// Forgotten as the handle joins a multi or changes to or from a share
+/// that keeps connections; a connection gone since fails its lookup.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct LastConn {
+    pub(crate) id: ConnId,
+    /// The `N` of its "Connection #N", which the trace's ids say.
+    pub(crate) number: ConnNumber,
+    /// The handle has sent or received on it itself, which a transfer
+    /// that only connected leaves it to (C's `data->conn`, attached again
+    /// by `curl_easy_send` and `curl_easy_recv`): the handle's next
+    /// perform closes it.
+    pub(crate) used: bool,
+}
+
 /// One transfer's report. The default is that of a transfer never run.
 #[derive(Debug, Default)]
 pub struct TransferReport {
@@ -136,9 +154,9 @@ pub struct TransferReport {
     content_type: Option<Vec<u8>>,
     /// The ends of the connection last used (`info.primary`).
     primary: Option<Ends>,
-    /// The connection the transfer last used, unless the pool closed it
-    /// as it came back (`state.last_conn_id`).
-    conn: Option<ConnNumber>,
+    /// The connection the handle's transfer had last, unless the pool
+    /// closed it as it came back: kept as transfers start over.
+    last_conn: Option<LastConn>,
     /// The number the pool of the multi the handle was last added to
     /// gave it (`data->id`): kept as transfers start over.
     transfer: Option<TransferNumber>,
@@ -213,6 +231,7 @@ impl TransferReport {
             earlydata_sent: self.earlydata_sent,
             transfer: self.transfer,
             ftp_entry_path: self.ftp_entry_path.clone(),
+            last_conn: self.last_conn,
             ..TransferReport::default()
         }
     }
@@ -230,6 +249,9 @@ impl TransferReport {
             reasons: self.reasons,
             reasons_cleared: self.reasons_cleared,
             told: self.told,
+            // Neither the socket said nor a raw send reaches it
+            // (`last_conn_id = -1`).
+            last_conn: None,
             ..self.cleared()
         }
     }
@@ -391,11 +413,36 @@ impl TransferReport {
     /// its "Connection #N", unless the pool closed it as it came back
     /// (`CURLINFO_CONN_ID`).
     pub fn conn_number(&self) -> Option<ConnNumber> {
-        self.conn
+        self.last_conn.map(|l| l.number)
     }
 
-    pub(crate) fn set_conn(&mut self, conn: Option<ConnNumber>) {
-        self.conn = conn;
+    /// The connection the handle's transfer had last, if it still has
+    /// one (`state.last_cpid`).
+    pub(crate) fn last_conn(&self) -> Option<LastConn> {
+        self.last_conn
+    }
+
+    /// The transfer takes the connection `number`, at `id` in its pool
+    /// (`Curl_attach_connection`).
+    pub(crate) fn attach_conn(&mut self, id: ConnId, number: ConnNumber) {
+        self.last_conn = Some(LastConn {
+            id,
+            number,
+            used: false,
+        });
+    }
+
+    /// The handle has sent or received on its last connection itself.
+    pub(crate) fn conn_used(&mut self) {
+        if let Some(l) = &mut self.last_conn {
+            l.used = true;
+        }
+    }
+
+    /// Forget the last connection: its number and where it was go as one
+    /// (`last_conn_id = -1` with `last_cpid = UINT32_MAX`).
+    pub(crate) fn forget_conn(&mut self) {
+        self.last_conn = None;
     }
 
     /// The number the pool of the multi the handle was last added to
@@ -1142,6 +1189,30 @@ mod tests {
         }
         assert_eq!(debug_info::time(), Some(123));
         assert_eq!(debug_info::size(), Some(42));
+    }
+
+    /// The handle's last connection is one value, its number and its
+    /// place in the pool: kept whole as a transfer starts over, and
+    /// forgotten whole, by a reset of the handle too (`last_conn_id` and
+    /// `last_cpid`, which C clears together).
+    #[test]
+    fn the_last_connection_is_kept_and_forgotten_whole() {
+        let policy = crate::id::ArenaPolicy::new(1, 0).unwrap();
+        let mut conns = crate::id::Arena::<u8, crate::conn::ConnSlot>::new(policy).unwrap();
+        let id = conns.reserve().unwrap().fill(0);
+        let number = ConnNumber::for_tests(7);
+        let mut r = TransferReport::default();
+        r.attach_conn(id, number);
+        r.conn_used();
+        r.restart(Instant::EPOCH);
+        let kept = r.last_conn().unwrap();
+        assert_eq!((kept.id, kept.number, kept.used), (id, number, true));
+        assert_eq!(r.conn_number(), Some(number));
+        r.forget_conn();
+        assert!(r.last_conn().is_none() && r.conn_number().is_none());
+        r.attach_conn(id, number);
+        let r = r.reset();
+        assert!(r.last_conn().is_none() && r.conn_number().is_none());
     }
 
     /// The first reason given is kept; a new transfer starts without one.

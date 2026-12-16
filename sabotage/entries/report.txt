@@ -330,3 +330,19 @@ witness: curl-core report::tests::early_data_counts_any_size_a_ticket_allows
         self.earlydata_sent = sent;
 --- new
         self.earlydata_sent = i64::from(i32::try_from(sent).expect("at most what a session allows"));
+
+=== the handle's last connection goes as a transfer starts over
+file: crates/curl-core/src/report.rs
+witness: curl-core report::tests::the_last_connection_is_kept_and_forgotten_whole
+--- old
+            last_conn: self.last_conn,
+--- new
+
+=== a reset of the handle keeps its last connection
+file: crates/curl-core/src/report.rs
+witness: curl-core report::tests::the_last_connection_is_kept_and_forgotten_whole
+--- old
+            last_conn: None,
+            ..self.cleared()
+--- new
+            ..self.cleared()

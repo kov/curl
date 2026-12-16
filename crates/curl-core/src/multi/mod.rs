@@ -922,7 +922,7 @@ impl<H: Host> Multi<H> {
         // one is another goes with that multi, dropped as the handle
         // joins this one.
         let reachable = self.handle_own || easy.shared(Kind::Connections).is_some();
-        if let Some(last) = easy.last_conn.filter(|l| l.used && reachable) {
+        if let Some(last) = easy.report().last_conn().filter(|l| l.used && reachable) {
             self.close_reserved(id, last.id, ev);
         }
         // A handle a multi let go of goes back to INIT, traced under the
@@ -1051,7 +1051,7 @@ impl<H: Host> Multi<H> {
         let easy = &self.slots.get(id).expect("still in the multi").easy;
         if !self.handle_own
             && easy.options().connect_only.reserves()
-            && let Some(last) = easy.last_conn
+            && let Some(last) = easy.report().last_conn()
         {
             self.close_reserved(id, last.id, ev);
         }
@@ -2224,8 +2224,7 @@ fn number<H: Host>(slots: &mut Slots<H>, pool: &mut Pool, id: TransferId) {
     easy.report_mut().set_transfer(number);
     // It has no connection yet, and forgets the one it had: its next
     // search tries none first (`last_conn_id`, `last_cpid`).
-    easy.last_conn = None;
-    easy.report_mut().set_conn(None);
+    easy.report_mut().forget_conn();
 }
 
 /// When an unpause replays the output a transfer holds.

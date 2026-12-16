@@ -10,7 +10,6 @@ use crate::altsvc::{AltSvc, AltSvcCtrl};
 use crate::auth::http::Auth;
 use crate::coding::Decoders;
 use crate::components::Components;
-use crate::conn::ConnId;
 use crate::conn::pool::Pool;
 use crate::cookie::{Jar, LoadError, NeverAsked, SuffixCheck};
 use crate::error::{Error, ErrorKind, MultiErrorKind};
@@ -65,13 +64,6 @@ pub struct Easy {
     /// next request's trace says them before it takes its own (C's
     /// `state.creds`, kept until the handle is closed, through `reset`).
     pub(crate) shown_credentials: Option<crate::auth::creds::Shown>,
-    /// The connection the handle's transfer had last, in the pool of its
-    /// multi or its share: the one its next search tries first, and the
-    /// one a transfer that only connected sends and receives on
-    /// (`state.last_cpid`). Forgotten as the handle joins a multi or
-    /// changes to or from a share that keeps connections; a connection
-    /// gone since fails its lookup.
-    pub(crate) last_conn: Option<LastConn>,
     /// It was taken out of a multi, which leaves a handle's state completed
     /// whatever it was (`curl_multi_remove_handle`'s `MSTATE_COMPLETED`):
     /// joining a multi again, it is traced going back to INIT.
@@ -441,17 +433,6 @@ impl RtspState {
     }
 }
 
-/// The connection a handle's transfer had last (`state.last_cpid`).
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct LastConn {
-    pub(crate) id: ConnId,
-    /// The handle has sent or received on it itself, which a transfer
-    /// that only connected leaves it to (C's `data->conn`, attached again
-    /// by `curl_easy_send` and `curl_easy_recv`): the handle's next
-    /// perform closes it.
-    pub(crate) used: bool,
-}
-
 /// The cookie jar a handle uses, and whether it is on (C's `cookies`,
 /// the handle's own or its share's, with `cookie_engine`).
 #[derive(Debug, Default)]
@@ -817,7 +798,6 @@ impl Easy {
             },
             set_cookies: 0,
             shown_credentials: None,
-            last_conn: None,
             left_multi: false,
             caches: None,
             hsts: HstsUse::Off,
@@ -892,9 +872,7 @@ impl Easy {
         // `Curl_req_hard_reset`, before `Curl_freeset`).
         self.asyncs_let_go(me);
         self.options = Options::default();
-        // The connection's record goes with the report's: neither the
-        // socket said nor a raw send reaches it (`last_conn_id = -1`).
-        self.last_conn = None;
+        // The connection's record goes with the report's.
         self.report = self.report.reset();
         self.meter_titled = false;
         self.resolve_read = 0;
@@ -990,7 +968,7 @@ impl Easy {
     /// its own, by sending or receiving on it (C's `data->conn`, outside a
     /// transfer).
     pub fn holds_connection(&self) -> bool {
-        self.last_conn.is_some_and(|l| l.used)
+        self.report.last_conn().is_some_and(|l| l.used)
     }
 
     /// Use `share` for the transfers from now on, or none; refused while
@@ -1067,8 +1045,7 @@ impl Easy {
     fn forget_pool(&mut self, next: Option<&Share>) {
         let kept = self.shared(Kind::Connections).is_some();
         if kept || next.is_some_and(|s| s.keeps(Kind::Connections)) {
-            self.last_conn = None;
-            self.report.set_conn(None);
+            self.report.forget_conn();
         }
     }
 
@@ -1912,9 +1889,11 @@ mod tests {
         let policy = crate::id::ArenaPolicy::new(1, 0).unwrap();
         let mut conns = crate::id::Arena::<u8, crate::conn::ConnSlot>::new(policy).unwrap();
         let id = conns.reserve().unwrap().fill(0);
-        e.last_conn = Some(LastConn { id, used: false });
+        let number = crate::conn::ConnNumber::for_tests(0);
+        e.report.attach_conn(id, number);
         e.set_share(None).unwrap();
-        e.last_conn = Some(LastConn { id, used: true });
+        e.report.attach_conn(id, number);
+        e.report.conn_used();
         assert_eq!(e.set_share(Some(share.clone())), Err(ShareInUse));
         assert!(e.share().is_none());
         let told = crate::share::Told::new(&share);

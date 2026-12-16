@@ -314,7 +314,7 @@ fn proxy_urls_read_as_c() {
     )
     .unwrap();
     assert_eq!(p.user.as_deref(), Some(&b"us:er"[..]));
-    assert_eq!(p.password.as_deref(), Some(&b"p@ss"[..]));
+    assert_eq!(p.password.as_ref().map(Secret::bytes), Some(&b"p@ss"[..]));
     let p = parse(b"example.com", ProxyType::Http, None, true).unwrap();
     assert_eq!((p.user, p.password), (None, None));
 }

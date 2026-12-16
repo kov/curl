@@ -1204,14 +1204,14 @@ struct ProxyCold {
 #[cfg_attr(any(test, feature = "test-util"), derive(PartialEq, Eq))]
 pub(crate) struct ProxyCreds {
     pub(crate) user: Vec<u8>,
-    pub(crate) password: Vec<u8>,
+    pub(crate) password: crate::hash::Secret<Vec<u8>>,
     pub(crate) service: Vec<u8>,
 }
 
 impl ProxyCreds {
     /// What the proxy is authenticated with.
     pub(crate) fn secret(&self) -> crate::auth::creds::Secret<'_> {
-        crate::auth::creds::Secret::new(&self.user, &self.password, &self.service)
+        crate::auth::creds::Secret::new(&self.user, self.password.bytes(), &self.service)
     }
 }
 
@@ -3515,7 +3515,7 @@ mod tests {
         let creds = user.map(|u| {
             TryArc::try_new(ProxyCreds {
                 user: u.to_vec(),
-                password: Vec::new(),
+                password: crate::hash::Secret::empty(),
                 service: Vec::new(),
             })
             .unwrap()
@@ -3623,7 +3623,7 @@ mod tests {
                 p.creds = Some(
                     TryArc::try_new(ProxyCreds {
                         user: b"u".to_vec(),
-                        password: Vec::new(),
+                        password: crate::hash::Secret::empty(),
                         service: service.to_vec(),
                     })
                     .unwrap(),
@@ -3659,7 +3659,7 @@ mod tests {
             Route::Net(mut tcp) => {
                 let creds = ProxyCreds {
                     user: user.to_vec(),
-                    password: b"secret".to_vec(),
+                    password: crate::hash::Secret::joined(&[b"secret"]).unwrap(),
                     service: Vec::new(),
                 };
                 let pre = PreProxy {

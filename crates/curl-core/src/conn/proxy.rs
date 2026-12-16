@@ -9,6 +9,7 @@ use curl_alloc::OutOfMemory;
 
 use super::{Peer, Scheme};
 use crate::error::UrlErrorKind;
+use crate::hash::Secret;
 use crate::options::ProxyType;
 use crate::url::{GetOptions, ParseOptions, Part, Url, pton4, pton6};
 
@@ -259,9 +260,10 @@ fn lower_then_upper(
 pub(crate) struct Parsed {
     pub(crate) kind: ProxyType,
     pub(crate) peer: Peer,
-    /// The user and password in the URL, decoded.
+    /// The user and password in the URL, decoded, the password into a
+    /// buffer of its own that the secret takes.
     pub(crate) user: Option<Vec<u8>>,
-    pub(crate) password: Option<Vec<u8>>,
+    pub(crate) password: Option<Secret<Vec<u8>>>,
 }
 
 /// Why a proxy's URL names no proxy this build can use.
@@ -362,7 +364,7 @@ pub(crate) fn parse(
         Err(e) => Err(Refused::Credentials(e)),
     };
     let user = part(Part::User, UrlErrorKind::NoUser)?;
-    let password = part(Part::Password, UrlErrorKind::NoPassword)?;
+    let password = part(Part::Password, UrlErrorKind::NoPassword)?.map(Secret::new);
     // A SOCKS proxy at `localhost` with a path is at the Unix socket of
     // that path (`Curl_peer_from_proxy_url`).
     let socks = matches!(

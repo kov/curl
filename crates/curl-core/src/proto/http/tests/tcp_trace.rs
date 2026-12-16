@@ -274,7 +274,7 @@ fn a_redial_closes_the_socket_as_c() {
     let ran = get_with(&mut m, tracing_tcp(), "/", second, |o| {
         tunneled(o);
         o.proxy.make_mut().unwrap().user = Some(b"u".to_vec());
-        o.proxy.make_mut().unwrap().password = Some(b"p".to_vec());
+        o.proxy.make_mut().unwrap().password = Some(crate::hash::Secret::joined(&[b"p"]).unwrap());
         o.proxy.make_mut().unwrap().auth = crate::options::HttpAuth(AuthMethods::ANY);
     });
     assert_eq!(ran.result, Ok(()));

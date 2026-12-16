@@ -102,7 +102,7 @@ fn start<H: Host>(
     let target = leg.to;
     let creds = leg.creds.map(|c| Creds {
         user: &c.user,
-        password: &c.password,
+        password: c.password.bytes(),
         service: &c.service,
     });
     let dest = Dest {

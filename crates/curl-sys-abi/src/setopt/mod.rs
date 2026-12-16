@@ -1071,7 +1071,10 @@ fn apply(
         }
         (ffi::CURLOPT_PROXYPASSWORD, Ptr(p)) => {
             // SAFETY: as above.
-            let value = unsafe { owned(p) }?;
+            let value = match unsafe { string(p) }? {
+                Some(s) => Some(Secret::joined(&[s])?),
+                None => None,
+            };
             options.proxy.set(|g| &mut g.password, value)?;
         }
         (ffi::CURLOPT_PROXYAUTH, Long(n)) => {

@@ -1172,7 +1172,7 @@ fn a_late_resolve_lives_on_through_a_redial_for_the_proxy_s_407() {
     let proxy = o.proxy.make_mut().unwrap();
     proxy.tunnel = true;
     proxy.user = Some(b"u".to_vec());
-    proxy.password = Some(b"p".to_vec());
+    proxy.password = Some(crate::hash::Secret::joined(&[b"p"]).unwrap());
     proxy.auth = crate::options::HttpAuth(crate::options::AuthMethods::ANY);
     o.output.verbose = true;
     o.callbacks

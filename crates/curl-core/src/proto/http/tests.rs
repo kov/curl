@@ -5330,7 +5330,7 @@ fn a_tunnelled_request_carries_no_proxy_authorization() {
             let proxy = o.proxy.make_mut().unwrap();
             proxy.tunnel = tunnel;
             proxy.user = Some(b"u".to_vec());
-            proxy.password = Some(b"p".to_vec());
+            proxy.password = Some(crate::hash::Secret::joined(&[b"p"]).unwrap());
             proxy.auth = crate::options::HttpAuth(AuthMethods::BASIC);
         });
         assert_eq!(ran.result, Ok(()), "{:?}", ran.seen.text());
@@ -5425,7 +5425,7 @@ fn header_lists_set_midway_are_read_for_each_connect_and_request() {
         p.unified_headers = false;
         p.headers = UserHeaders::new([&b"X-P: 1"[..]]).unwrap();
         p.user = Some(b"u".to_vec());
-        p.password = Some(b"p".to_vec());
+        p.password = Some(crate::hash::Secret::joined(&[b"p"]).unwrap());
         p.auth = crate::options::HttpAuth(AuthMethods::ANY);
         o.set_proxy_url(Some(format!("127.0.0.1:{PORT}").into_bytes()))
             .unwrap();
@@ -5462,7 +5462,7 @@ fn a_proxy_is_answered_with_its_own_credentials() {
         o.set_proxy_url(Some(format!("127.0.0.1:{PORT}").into_bytes()))
             .unwrap();
         o.proxy.make_mut().unwrap().user = Some(b"u".to_vec());
-        o.proxy.make_mut().unwrap().password = Some(b"p".to_vec());
+        o.proxy.make_mut().unwrap().password = Some(crate::hash::Secret::joined(&[b"p"]).unwrap());
         o.proxy.make_mut().unwrap().auth = crate::options::HttpAuth(AuthMethods::ANY);
         *o.login.make_mut().unwrap() = crate::options::Login::from_pair(b"u2:p2").unwrap();
     });
@@ -5509,7 +5509,7 @@ fn a_proxy_url_s_user_alone_is_its_login() {
             .unwrap();
         let proxy = o.proxy.make_mut().unwrap();
         proxy.user = Some(b"u".to_vec());
-        proxy.password = Some(b"p".to_vec());
+        proxy.password = Some(crate::hash::Secret::joined(&[b"p"]).unwrap());
         proxy.auth = crate::options::HttpAuth(AuthMethods::BASIC);
     });
     assert_eq!(ran.result, Ok(()));
@@ -5531,7 +5531,7 @@ fn a_custom_proxy_authorization_goes_beside_the_proxy_s() {
         o.set_proxy_url(Some(format!("127.0.0.1:{PORT}").into_bytes()))
             .unwrap();
         o.proxy.make_mut().unwrap().user = Some(b"u".to_vec());
-        o.proxy.make_mut().unwrap().password = Some(b"p".to_vec());
+        o.proxy.make_mut().unwrap().password = Some(crate::hash::Secret::joined(&[b"p"]).unwrap());
         o.proxy.make_mut().unwrap().auth = crate::options::HttpAuth(AuthMethods::BASIC);
         o.http.headers = UserHeaders::new([&b"Proxy-Authorization: Mine"[..]]).unwrap();
     });
@@ -5557,7 +5557,8 @@ fn the_proxy_s_own_proxy_authorization_replaces_the_library_s() {
             o.set_proxy_url(Some(format!("127.0.0.1:{PORT}").into_bytes()))
                 .unwrap();
             o.proxy.make_mut().unwrap().user = Some(b"u".to_vec());
-            o.proxy.make_mut().unwrap().password = Some(b"p".to_vec());
+            o.proxy.make_mut().unwrap().password =
+                Some(crate::hash::Secret::joined(&[b"p"]).unwrap());
             o.proxy.make_mut().unwrap().auth = crate::options::HttpAuth(AuthMethods::BASIC);
             let mine = UserHeaders::new([&b"Proxy-Authorization: Mine"[..]]).unwrap();
             if unified {
@@ -5584,7 +5585,8 @@ fn a_407_not_from_a_forwarding_proxy_is_not_the_proxy_s() {
         Proxy-Authenticate: Digest realm=\"attacker\", nonce=\"1\"\r\nContent-Length: 0\r\n\r\n";
     let creds = |o: &mut Options| {
         o.proxy.make_mut().unwrap().user = Some(b"silly".to_vec());
-        o.proxy.make_mut().unwrap().password = Some(b"person".to_vec());
+        o.proxy.make_mut().unwrap().password =
+            Some(crate::hash::Secret::joined(&[b"person"]).unwrap());
         o.proxy.make_mut().unwrap().auth = crate::options::HttpAuth(AuthMethods::DIGEST);
     };
     let (mut m, talk, _) = server(&[attacker], false);
@@ -5624,7 +5626,7 @@ fn a_socks5_proxy_logs_the_user_in_and_connects() {
     let ran = get(&mut m, "/", talk.clone(), |o| {
         through_socks(o, "socks5h", b"http://origin.example/a");
         o.proxy.make_mut().unwrap().user = Some(b"u".to_vec());
-        o.proxy.make_mut().unwrap().password = Some(b"p".to_vec());
+        o.proxy.make_mut().unwrap().password = Some(crate::hash::Secret::joined(&[b"p"]).unwrap());
     });
     assert_eq!(ran.result, Ok(()));
     let mut want =
@@ -5872,7 +5874,7 @@ fn a_redial_for_a_407_makes_the_socks5_retry_anew() {
         proxy.pre_proxy = Some(format!("socks5://127.0.0.1:{PORT}").into_bytes());
         proxy.tunnel = true;
         proxy.user = Some(b"u".to_vec());
-        proxy.password = Some(b"p".to_vec());
+        proxy.password = Some(crate::hash::Secret::joined(&[b"p"]).unwrap());
         proxy.auth = crate::options::HttpAuth(AuthMethods::ANY);
     });
     let said = ran.seen.text();
@@ -5965,7 +5967,7 @@ fn an_unauthenticated_socks5_connection_serves_no_transfer_insisting() {
     let creds = |o: &mut Options| {
         through_socks(o, "socks5h", b"http://origin.example/a");
         o.proxy.make_mut().unwrap().user = Some(b"u".to_vec());
-        o.proxy.make_mut().unwrap().password = Some(b"p".to_vec());
+        o.proxy.make_mut().unwrap().password = Some(crate::hash::Secret::joined(&[b"p"]).unwrap());
     };
     let ran = get(&mut m, "/", first.clone(), creds);
     assert_eq!(ran.result, Ok(()));
@@ -6236,7 +6238,7 @@ fn a_pre_proxy_reaches_the_http_proxy_that_forwards() {
         o.proxy.make_mut().unwrap().pre_proxy =
             Some(format!("socks5h://127.0.0.1:{PORT}").into_bytes());
         o.proxy.make_mut().unwrap().user = Some(b"u".to_vec());
-        o.proxy.make_mut().unwrap().password = Some(b"p".to_vec());
+        o.proxy.make_mut().unwrap().password = Some(crate::hash::Secret::joined(&[b"p"]).unwrap());
     });
     assert_eq!(ran.result, Ok(()));
     let text = String::from_utf8_lossy(&ran.request).into_owned();
@@ -6375,7 +6377,7 @@ fn a_tunnel_answers_a_407_over_the_same_connection() {
             .unwrap();
         o.proxy.make_mut().unwrap().tunnel = true;
         o.proxy.make_mut().unwrap().user = Some(b"u".to_vec());
-        o.proxy.make_mut().unwrap().password = Some(b"p".to_vec());
+        o.proxy.make_mut().unwrap().password = Some(crate::hash::Secret::joined(&[b"p"]).unwrap());
         o.proxy.make_mut().unwrap().auth = crate::options::HttpAuth(AuthMethods::ANY);
     });
     assert_eq!(ran.result, Ok(()));
@@ -6438,7 +6440,7 @@ fn a_tunnel_redials_when_the_proxy_closes_on_its_407() {
             .unwrap();
         o.proxy.make_mut().unwrap().tunnel = true;
         o.proxy.make_mut().unwrap().user = Some(b"u".to_vec());
-        o.proxy.make_mut().unwrap().password = Some(b"p".to_vec());
+        o.proxy.make_mut().unwrap().password = Some(crate::hash::Secret::joined(&[b"p"]).unwrap());
         o.proxy.make_mut().unwrap().auth = crate::options::HttpAuth(AuthMethods::ANY);
     });
     assert_eq!(ran.result, Ok(()));
@@ -6482,7 +6484,7 @@ fn a_redial_through_a_socks_proxy_keeps_its_target_s_addresses() {
             Some(format!("socks5://127.0.0.1:{PORT}").into_bytes());
         o.proxy.make_mut().unwrap().tunnel = true;
         o.proxy.make_mut().unwrap().user = Some(b"u".to_vec());
-        o.proxy.make_mut().unwrap().password = Some(b"p".to_vec());
+        o.proxy.make_mut().unwrap().password = Some(crate::hash::Secret::joined(&[b"p"]).unwrap());
         o.proxy.make_mut().unwrap().auth = crate::options::HttpAuth(AuthMethods::ANY);
     });
     let said = ran.seen.text();
@@ -6735,7 +6737,7 @@ const DIGEST_STALE_CUT: &[u8] = b"HTTP/1.1 407 Who\r\n\
 fn tunneled_digest(o: &mut Options) {
     tunneled(o);
     o.proxy.make_mut().unwrap().user = Some(b"u".to_vec());
-    o.proxy.make_mut().unwrap().password = Some(b"p".to_vec());
+    o.proxy.make_mut().unwrap().password = Some(crate::hash::Secret::joined(&[b"p"]).unwrap());
     o.proxy.make_mut().unwrap().auth = crate::options::HttpAuth(AuthMethods::DIGEST);
 }
 
@@ -6859,7 +6861,7 @@ fn a_new_proxy_is_not_sent_the_basic_picked_for_the_old() {
                 .unwrap();
             let proxy = o.proxy.make_mut().unwrap();
             proxy.user = Some(b"u".to_vec());
-            proxy.password = Some(b"p".to_vec());
+            proxy.password = Some(crate::hash::Secret::joined(&[b"p"]).unwrap());
             proxy.auth = crate::options::HttpAuth(AuthMethods::BASIC | AuthMethods::DIGEST);
         }
     };
@@ -7073,7 +7075,8 @@ fn a_407_refusing_the_credentials_sent_ends_the_tunnel() {
         let ran = get(&mut m, "/", talk, |o| {
             tunneled(o);
             o.proxy.make_mut().unwrap().user = Some(b"u".to_vec());
-            o.proxy.make_mut().unwrap().password = Some(b"p".to_vec());
+            o.proxy.make_mut().unwrap().password =
+                Some(crate::hash::Secret::joined(&[b"p"]).unwrap());
             o.proxy.make_mut().unwrap().auth = crate::options::HttpAuth(AuthMethods::BASIC);
         });
         assert_eq!(ran.result, Err(ErrorKind::CouldntConnect));
@@ -7296,7 +7299,7 @@ fn a_challenge_with_nothing_to_pick_keeps_the_method_used() {
         o.set_proxy_url(Some(format!("127.0.0.1:{PORT}").into_bytes()))
             .unwrap();
         o.proxy.make_mut().unwrap().user = Some(b"u".to_vec());
-        o.proxy.make_mut().unwrap().password = Some(b"p".to_vec());
+        o.proxy.make_mut().unwrap().password = Some(crate::hash::Secret::joined(&[b"p"]).unwrap());
     });
     assert_eq!(ran.result, Ok(()));
     assert_eq!(ran.easy.report().proxy_auth_used(), AuthMethods::BASIC);
@@ -7786,7 +7789,8 @@ fn proxy_from_the_environment() {
         let ran = get(&mut m, "/", talk, |o| {
             o.set_url(Some(b"http://origin.example/a")).unwrap();
             o.proxy.make_mut().unwrap().user = Some(b"u".to_vec());
-            o.proxy.make_mut().unwrap().password = Some(b"p".to_vec());
+            o.proxy.make_mut().unwrap().password =
+                Some(crate::hash::Secret::joined(&[b"p"]).unwrap());
         });
         assert_eq!(ran.result, Ok(()));
         let text = String::from_utf8_lossy(&ran.request).into_owned();
@@ -9291,7 +9295,7 @@ fn a_proxy_asked_for_a_signature_picks_from_the_rest() {
         o.set_proxy_url(Some(format!("127.0.0.1:{PORT}").into_bytes()))
             .unwrap();
         o.proxy.make_mut().unwrap().user = Some(b"u".to_vec());
-        o.proxy.make_mut().unwrap().password = Some(b"p".to_vec());
+        o.proxy.make_mut().unwrap().password = Some(crate::hash::Secret::joined(&[b"p"]).unwrap());
         o.proxy.make_mut().unwrap().auth =
             crate::options::HttpAuth(AuthMethods::BASIC | AuthMethods::AWS_SIGV4);
     });

@@ -534,8 +534,9 @@ pub struct Proxy {
     /// The user an HTTP proxy is given where its URL names none
     /// (`CURLOPT_PROXYUSERNAME`).
     pub user: Option<Vec<u8>>,
-    /// Its password, likewise (`CURLOPT_PROXYPASSWORD`).
-    pub password: Option<Vec<u8>>,
+    /// Its password, likewise (`CURLOPT_PROXYPASSWORD`), zeroed as it
+    /// goes.
+    pub password: Option<Secret<Vec<u8>>>,
     /// The methods it may be authenticated with (`CURLOPT_PROXYAUTH`).
     pub auth: HttpAuth,
     /// The answer to `CONNECT` is not delivered, though its headers are
@@ -661,7 +662,7 @@ impl Proxy {
             no_proxy: self.no_proxy.as_deref().map(copy).transpose()?,
             tunnel: self.tunnel,
             user: self.user.as_deref().map(copy).transpose()?,
-            password: self.password.as_deref().map(copy).transpose()?,
+            password: self.password.as_ref().map(Secret::try_clone).transpose()?,
             auth: self.auth,
             suppress_connect_headers: self.suppress_connect_headers,
             transfer_mode: self.transfer_mode,
@@ -712,7 +713,8 @@ impl Proxy {
             }
         };
         self.user = user;
-        self.password = password;
+        // Decoded into a buffer of its own, which the secret takes.
+        self.password = password.map(Secret::new);
         Ok(())
     }
 }
@@ -3926,7 +3928,7 @@ mod tests {
         let mut p = Proxy::default();
         p.set_user_password(Some(b"us%3Aer:pa:ss")).unwrap();
         assert_eq!(
-            (p.user.as_deref(), p.password.as_deref()),
+            (p.user.as_deref(), p.password.as_ref().map(Secret::bytes)),
             (Some(&b"us:er"[..]), Some(&b"pa:ss"[..]))
         );
         assert_eq!(

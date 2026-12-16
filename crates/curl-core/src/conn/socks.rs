@@ -238,7 +238,7 @@ pub(crate) struct Creds<'a> {
 #[derive(Debug)]
 struct Kept {
     user: Vec<u8>,
-    password: Vec<u8>,
+    password: crate::hash::Secret<Vec<u8>>,
     service: Vec<u8>,
 }
 
@@ -711,11 +711,10 @@ impl Handshake {
             Some(c) => {
                 let mut kept = Kept {
                     user: Vec::new(),
-                    password: Vec::new(),
+                    password: crate::hash::Secret::joined(&[c.password])?,
                     service: Vec::new(),
                 };
                 kept.user.try_extend_from_slice(c.user)?;
-                kept.password.try_extend_from_slice(c.password)?;
                 kept.service.try_extend_from_slice(c.service)?;
                 Some(kept)
             }
@@ -1094,7 +1093,7 @@ impl Handshake {
     /// (`socks5_auth_init`).
     fn login(&mut self, say: &mut dyn FnMut(SocksLine<'_>)) -> Result<(), SocksError> {
         let (user, password) = match &self.creds {
-            Some(c) => (&c.user[..], &c.password[..]),
+            Some(c) => (&c.user[..], c.password.bytes()),
             None => (&[][..], &[][..]),
         };
         if user.len() > MAX_FIELD {

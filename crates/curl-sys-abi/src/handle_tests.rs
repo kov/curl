@@ -6271,7 +6271,7 @@ fn proxy_options_are_checked_as_in_c() {
         options(c, |o| {
             (
                 o.proxy.pre_proxy.clone(),
-                o.proxy.password.clone(),
+                o.proxy.password.as_ref().map(|p| p.bytes().to_vec()),
                 o.proxy
                     .headers
                     .lines()
@@ -6437,12 +6437,24 @@ fn proxy_credentials_are_decoded_as_in_c() {
     assert_eq!(set(c"a%3Ab:c:d%20"), CURLE_OK);
     options(c, |o| {
         assert_eq!(o.proxy.user.as_deref(), Some(&b"a:b"[..]));
-        assert_eq!(o.proxy.password.as_deref(), Some(&b"c:d "[..]));
+        assert_eq!(
+            o.proxy
+                .password
+                .as_ref()
+                .map(curl_core::options::Secret::bytes),
+            Some(&b"c:d "[..])
+        );
     });
     assert_eq!(set(c"user"), CURLE_OK);
     options(c, |o| {
         assert_eq!(
-            (o.proxy.user.as_deref(), o.proxy.password.as_deref()),
+            (
+                o.proxy.user.as_deref(),
+                o.proxy
+                    .password
+                    .as_ref()
+                    .map(curl_core::options::Secret::bytes)
+            ),
             (Some(&b"user"[..]), None)
         )
     });
@@ -6453,7 +6465,13 @@ fn proxy_credentials_are_decoded_as_in_c() {
     );
     options(c, |o| {
         assert_eq!(
-            (o.proxy.user.as_deref(), o.proxy.password.as_deref()),
+            (
+                o.proxy.user.as_deref(),
+                o.proxy
+                    .password
+                    .as_ref()
+                    .map(curl_core::options::Secret::bytes)
+            ),
             (None, None)
         )
     });

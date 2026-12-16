@@ -183,7 +183,7 @@ fn a_tunnel_s_filter_traces_its_states_as_c() {
         tunneled(o);
         let p = o.proxy.make_mut().unwrap();
         p.user = Some(b"u".to_vec());
-        p.password = Some(b"p".to_vec());
+        p.password = Some(crate::hash::Secret::joined(&[b"p"]).unwrap());
         p.auth = crate::options::HttpAuth(AuthMethods::ANY);
     });
     assert_eq!(ran.result, Ok(()));
@@ -323,7 +323,7 @@ fn a_redial_starts_the_chain_over() {
     let ran = get_with(&mut m, tracing_setup(), "/", second, |o| {
         tunneled(o);
         o.proxy.make_mut().unwrap().user = Some(b"u".to_vec());
-        o.proxy.make_mut().unwrap().password = Some(b"p".to_vec());
+        o.proxy.make_mut().unwrap().password = Some(crate::hash::Secret::joined(&[b"p"]).unwrap());
         o.proxy.make_mut().unwrap().auth = crate::options::HttpAuth(AuthMethods::ANY);
     });
     assert_eq!(ran.result, Ok(()));
@@ -417,7 +417,7 @@ fn a_socks5_handshake_s_states_and_reads_are_traced_as_c() {
     let ran = get_with(&mut m, tracing_setup(), "/", talk, |o| {
         through_socks(o, "socks5h", b"http://origin.example/a");
         o.proxy.make_mut().unwrap().user = Some(b"u".to_vec());
-        o.proxy.make_mut().unwrap().password = Some(b"p".to_vec());
+        o.proxy.make_mut().unwrap().password = Some(crate::hash::Secret::joined(&[b"p"]).unwrap());
     });
     assert_eq!(ran.result, Ok(()));
     let want = socks_expected(

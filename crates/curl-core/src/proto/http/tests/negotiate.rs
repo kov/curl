@@ -929,7 +929,7 @@ fn via_proxy(o: &mut Options, tunnel: bool) {
 fn empty_proxy_user(o: &mut Options) {
     let proxy = o.proxy.make_mut().unwrap();
     proxy.user = Some(Vec::new());
-    proxy.password = Some(Vec::new());
+    proxy.password = Some(crate::hash::Secret::empty());
 }
 
 /// A GET of `http://origin.example/x` a proxy forwards, with
@@ -1890,7 +1890,7 @@ fn the_proxy_s_other_method_is_said_before_the_origin_s_negotiate() {
         let proxy = o.proxy.make_mut().unwrap();
         proxy.auth = HttpAuth(AuthMethods::BASIC);
         proxy.user = Some(b"pu".to_vec());
-        proxy.password = Some(b"pp".to_vec());
+        proxy.password = Some(crate::hash::Secret::joined(&[b"pp"]).unwrap());
     });
     assert_eq!(ran.result, Ok(()));
     let text = ran.seen.text();

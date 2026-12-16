@@ -1243,7 +1243,11 @@ fn parse_proxy<H: Host>(
     } else {
         (
             options.user.as_deref().map(copied).transpose()?,
-            options.password.as_deref().map(copied).transpose()?,
+            options
+                .password
+                .as_ref()
+                .map(|p| p.try_clone().map_err(|OutOfMemory| ErrorKind::OutOfMemory))
+                .transpose()?,
         )
     };
     let service = match options.service.as_deref() {
@@ -1255,7 +1259,7 @@ fn parse_proxy<H: Host>(
         (user, password) => Some(
             TryArc::try_new(ProxyCreds {
                 user: user.unwrap_or_default(),
-                password: password.unwrap_or_default(),
+                password: password.unwrap_or_else(crate::hash::Secret::empty),
                 service,
             })
             .map_err(|OutOfMemory| ErrorKind::OutOfMemory)?,

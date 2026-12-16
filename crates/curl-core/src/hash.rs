@@ -302,6 +302,11 @@ impl Secret<Vec<u8>> {
         Ok(out)
     }
 
+    /// None: no bytes, and no room taken.
+    pub(crate) fn empty() -> Secret<Vec<u8>> {
+        Secret(Vec::new())
+    }
+
     /// Room for `len` bytes, taken now, and none written yet.
     pub(crate) fn with_capacity(len: usize) -> Result<Secret<Vec<u8>>, OutOfMemory> {
         let mut out = Secret(Vec::new());

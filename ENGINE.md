@@ -47,8 +47,10 @@ numbers are those of `SCOPE.md`.
    before. Operations that need a handshaken connection exist only on `Open`. Bytes move
    through one `Stream` (the socket, its layers and its receive buffer), owned first by
    `Dialed` and then by the `Conn`. The layers are a pull chain, as C's filters are (§4.3).
-   Where a connection is, is its place in its pool: `Leased` by one transfer, `Idle`, or
-   `Reserved` for the handle whose transfer only connected, and later `Attached`; one shutting down is in no pool but in its multi's
+   Where a connection is, is its place in its pool: `Leased` by one transfer, `Idle`,
+   `Reserved` for the handle whose transfer only connected (`WithHandle` while that handle
+   sends or receives on it), or `Attached`, leased by the transfers multiplexing on it; one
+   shutting down is in no pool but in its multi's
    `ShutdownSet` (§4.6). A lease names its home pool and is given
    back only to it; every socket carries the closer it was opened with.
 7. **Generational ids everywhere**: `TransferId`, `ConnId` (whose generation is the
@@ -2318,9 +2320,9 @@ connection's own end does (`connclose`: a GOAWAY, a refused stream, a session fa
 HTTP/3 connection a call ended takes no stream again (`Connection::ended`,
 `!Curl_ngtcp2_valid`), so the request's end closes it as one the server shut down.
 
-**Ownership.** A connection that multiplexes lives in its pool place, `Attached { slot, users }`;
-an attached lease is a key, the `ConnId` and the stream, and `Use::Leased(n)` counts the
-transfers on it. A step moves the `Conn` out of the place for its duration and back after, a
+**Ownership.** A connection that multiplexes lives in its pool place, `Attached(Shared)`, which
+holds its slot and route; an attached lease is a key, the `ConnId` and the stream, and
+`Use::Leased(n)` counts the transfers on it. A step moves the `Conn` out of the place for its duration and back after, a
 third owned value decision 9 allows; the place says it is out meanwhile, and a lookup that finds
 it out is a bug. Each step checks the connection out of its place and back in after
 (`Pool::check_out`, `check_in`), and a lease given back outside a step checks it out to be given
@@ -2810,10 +2812,11 @@ impl Pool {
     pub fn close_idle(&mut self, net: &mut dyn Net);                            // multi drop
 }
 enum Place {                               // where a connection in the table is
-    Idle(ConnSlot),                        // kept for another transfer; always open
+    Idle(OpenSlot),                        // kept for another transfer; always open
     Leased(Leased),                        // its one lease has it
-    Reserved(ConnSlot),                    // CONNECT_ONLY, kept for its handle; always open
-    Attached { users: .. },                // multiplexed, leased by several (before stage 5)
+    Reserved(OpenSlot),                    // CONNECT_ONLY, kept for its handle; always open
+    WithHandle(Route),                     // reserved, out with its handle for a send or receive
+    Attached(Shared),                      // multiplexed, leased by its transfers, each a key
 }
 pub(crate) struct Sock { socket: Box<dyn Socket>, closer: Closer }   // closed only by Net::close
 pub(crate) enum Closer { System, Hook(Handler<dyn SocketCloser>) }
@@ -2868,7 +2871,8 @@ pub(crate) enum Closer { System, Hook(Handler<dyn SocketCloser>) }
   to, shares compared by pointer. Ids alone cannot tell: a share's arena and a multi's hand out
   equal ids. `Home` allocates nothing; an identity by counter would be global mutable state, and
   by address would move with the multi.
-- **Places.** Built: `Leased`, `Idle` and `Reserved`. A transfer that only connects
+- **Places.** `Leased`, `Idle`, `Reserved` and `WithHandle`, and `Attached` for a connection
+  that multiplexes (§4.4, "Ownership"). A transfer that only connects
   (`Options::connect_only`, `CURLOPT_CONNECT_ONLY` 1) never searches, is done once connected
   without a request (`multistate_do`), and gives its connection back as `Finish::reserve`: the
   pool keeps it `Reserved`, whatever its protocol, unless it must close, as C keeps one with
@@ -2899,10 +2903,11 @@ pub(crate) enum Closer { System, Hook(Handler<dyn SocketCloser>) }
   reads C's flags and lengths into `ws::Asked` (`Call::SendAsked`, `Call::StartAsked`): the
   arguments as given, which the trace names, and what they come to, a frame or a refusal in C's
   words. The core keeps C's order: it says the call, looks for the connection, sends what waits,
-  and takes up a refusal only if a frame would start now. `Attached { users }` comes before stage 5, for a connection several transfers lease
-  at once (a pool place, not the transfer state of §3.1 that holds a lease). Until then every
-  lease count is asserted to be 1. A connection shutting down is in no pool: its multi's
-  `ShutdownSet` owns it (below).
+  and takes up a refusal only if a frame would start now. `Attached(Shared)` is a connection
+  several transfers lease at once (a pool place, not the transfer state of §3.1 that holds a
+  lease): its slot, `None` while one of their steps has it out, and its route; its count of
+  leases is the connection's `Use::Leased`. A connection in any other place has one lease at
+  most. A connection shutting down is in no pool: its multi's `ShutdownSet` owns it (below).
 - **Shutting down** (built, `conn/shutdown.rs`). Every path on which a connection
   leaves a pool (given back to close, evicted, found dead or too old, pruned, closed for room,
   a cleanup) goes through one discard, shaped as `cpool_discard_conn` (conncache.c:187–247): an
@@ -5425,8 +5430,9 @@ and gets a test that a copy calls through itself once the original is freed.
 ### 7.4 `curl_easy_perform`, `curl_easy_perform_ev`, cleanup
 
 - `perform`: reject if `Added`; close a leftover CONNECT_ONLY connection; take or create the
-  private `ShimMulti` (policy 16/1, as every `ShimMulti`, so ids equal C's); copy MAXCONNECTS
-  and QUICK_EXIT; move the `Easy` in
+  private `ShimMulti` (`MultiKind::HandleOwn`: a transfer table of 16 rows, as C's
+  `multi_easy`; `Ids::AsC`, row 0 C's admin handle's, as every `ShimMulti`'s, so ids equal
+  C's); copy MAXCONNECTS and QUICK_EXIT; move the `Easy` in
   (`home = Added { private, id }`); `drive_to_completion` (the same core function `Easy::perform`
   uses, plus frames); remove; move the `Easy` back. An internal multi error maps to OutOfMemory
   or BadFunctionArgument.

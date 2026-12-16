@@ -1378,6 +1378,13 @@ fn a_get_through_a_socks5_proxy_over_a_unix_socket_with_the_record_late_races() 
         [HTTPS-CONNECT] destroy",
     );
     assert_eq!(got, want, "{:#?}", ran.seen.text());
+    // The connection is said to the host the proxy's URL names, the
+    // socket's path where it went (`CURL_CONN_HOST_DISPNAME`; test 1467).
+    let got = lines(&ran, &["Established"]);
+    let want = expect(&format!(
+        "Established connection to localhost ({path} port 0) from  port 0"
+    ));
+    assert_eq!(got, want, "{:#?}", ran.seen.text());
 }
 
 /// A resolve as c-ares's of `localhost`: its addresses at once, its

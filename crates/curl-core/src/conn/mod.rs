@@ -1439,6 +1439,9 @@ impl PartialEq for Destination<'_> {
             // Compared as its name, below.
             host: _,
             ascii: _,
+            // The name the URL gives a socket is not where it is
+            // (`peer_same_hostname` compares the path).
+            named: _,
             port,
             zone,
             scope,
@@ -1637,6 +1640,10 @@ pub(crate) struct Peer {
     /// What the host names: a host on the network, or the path of a Unix
     /// socket (`unix_socket`, `abstract_uds`).
     at: PeerAt,
+    /// The host the URL names, where the path of a Unix socket takes its
+    /// place: a SOCKS proxy's `localhost` (C's `user_hostname`, the path
+    /// its `hostname`).
+    named: Option<Vec<u8>>,
 }
 
 /// What a peer's host names.
@@ -1674,6 +1681,7 @@ impl Peer {
             zone,
             scope,
             at: PeerAt::Network,
+            named: None,
         }
     }
 
@@ -1750,7 +1758,19 @@ impl Peer {
             } else {
                 PeerAt::Unix
             },
+            named: None,
         }
+    }
+
+    /// The same Unix socket, `host` the name the URL gives it, which says
+    /// the connection (`CURL_CONN_HOST_DISPNAME`) where the path finds it.
+    pub(crate) fn named(mut self, host: Vec<u8>) -> Peer {
+        assert!(
+            self.is_unix(),
+            "only a Unix socket's path stands for a name"
+        );
+        self.named = Some(host);
+        self
     }
 
     /// What the host names.
@@ -1784,6 +1804,7 @@ impl Peer {
             zone: None,
             scope: scope.get(),
             at: PeerAt::Network,
+            named: None,
         }
     }
 
@@ -1805,6 +1826,7 @@ impl Peer {
             zone: self.zone.as_deref().map(copy).transpose()?,
             scope: self.scope,
             at: self.at,
+            named: self.named.as_deref().map(copy).transpose()?,
         })
     }
 
@@ -1820,9 +1842,10 @@ impl Peer {
         self.scheme
     }
 
-    /// The host as the URL names it, an IPv6 address in brackets.
+    /// The host as the URL names it, an IPv6 address in brackets
+    /// (`user_hostname`).
     pub(crate) fn shown(&self) -> &[u8] {
-        &self.host
+        self.named.as_deref().unwrap_or(&self.host)
     }
 
     /// The host without an IPv6 address's brackets, and a name the URL
@@ -1911,6 +1934,9 @@ impl Peer {
             // Compared as its name, below.
             host: _,
             ascii: _,
+            // The name the URL gives a socket is not where it is
+            // (`peer_same_hostname` compares the path).
+            named: _,
             port,
             zone,
             scope,

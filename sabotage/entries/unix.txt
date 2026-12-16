@@ -99,3 +99,19 @@ witness: curl-sys-abi sockets::tests::a_unix_address_is_handed_over_as_c_hands_i
         let len = core::mem::offset_of!(sys::sockaddr_un, sun_path) + path.len() + 1;
 --- new
         let len = core::mem::offset_of!(sys::sockaddr_un, sun_path) + path.len();
+
+=== a SOCKS proxy over a Unix socket is said by its path
+file: crates/curl-core/src/conn/mod.rs
+witness: curl-core proto::http::tests::https_trace::a_get_through_a_socks5_proxy_over_a_unix_socket_with_the_record_late_races
+--- old
+        self.named.as_deref().unwrap_or(&self.host)
+--- new
+        &self.host
+
+=== a SOCKS proxy over a Unix socket forgets the name its URL gives
+file: crates/curl-core/src/conn/proxy.rs
+witness: curl-core proto::http::tests::https_trace::a_get_through_a_socks5_proxy_over_a_unix_socket_with_the_record_late_races
+--- old
+            Peer::unix(scheme, path, port, false).named(host)
+--- new
+            Peer::unix(scheme, path, port, false)

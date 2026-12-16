@@ -370,8 +370,9 @@ pub(crate) fn parse(
         ProxyType::Socks4 | ProxyType::Socks4a | ProxyType::Socks5 | ProxyType::Socks5Hostname
     );
     let peer = match url.get(Part::Path, decoded) {
+        // Named `localhost` all the same where the connection is said.
         Ok(path) if socks && host.eq_ignore_ascii_case(b"localhost") && path != b"/" => {
-            Peer::unix(scheme, path, port, false)
+            Peer::unix(scheme, path, port, false).named(host)
         }
         Err(UrlErrorKind::OutOfMemory) => return Err(Refused::OutOfMemory),
         _ => Peer::new(scheme, host, port, zone),

@@ -419,12 +419,15 @@ waker })` is an `Application` multi in all else, `make_handle_own` makes it one 
 `Multi::with_net(kind, ids, net)` is `new` over the test's network, and `Share::with_net(net)`
 is a share over it (`Share::new`'s is the system's).
 
-`ConnId` folds C's `(last_cpid, last_conn_id)` pair into one value. CONNECT_ONLY's "last
-connection" (`ACTIVESOCKET`, `curl_easy_send`/`recv`) is an ordinary lookup that fails on its
-own when the connection is gone. What `CURLINFO_CONN_ID` reports is only the connection's
-number, kept in the transfer's report as it attaches and dropped when the pool closes the
-connection as it comes back, when the next search finds it gone (`PoolNote::LastGone`), or as
-the handle joins a multi; `CURLINFO_XFER_ID` is a number the pool (the share's if it keeps
+The handle's last connection is one value in its report, `LastConn`: C's `last_cpid` and
+`last_conn_id`, which C sets and clears together, as the connection's `ConnId` and its number,
+with whether the handle used it itself. CONNECT_ONLY's "last connection" (`ACTIVESOCKET`,
+`curl_easy_send`/`recv`) is an ordinary lookup by the `ConnId` that fails on its own when the
+connection is gone; `CURLINFO_CONN_ID` and the trace's ids report the number. It is set as the
+transfer attaches (`attach_conn`), kept as a transfer starts over, and forgotten whole
+(`forget_conn`) when the pool closes the connection as it comes back, when the next search
+finds it gone (`PoolNote::LastGone`), as the handle joins a multi or changes to or from a share
+keeping connections, and as the handle is reset; `CURLINFO_XFER_ID` is a number the pool (the share's if it keeps
 connections) hands each transfer that joins it, kept in the report across its restarts. A
 handle a multi took out keeps C's COMPLETED state (`Easy::left_multi`): joining one again, it
 traces `-> [INIT]` under its old numbers before it is numbered anew.
@@ -930,7 +933,6 @@ pub(crate) struct Run {              // created at add, dropped at removal
     allow_port: bool,                // CURLOPT_PORT still applies (state.allow_port)
     http: follow::Inherited,         // what HTTP's next request takes, HTTP's alone: HTTP/1.0
                                      // seen, Expect refused, the custom method dropped
-    last_conn: Option<ConnId>,       // the connection it had last, tried first (§4.6)
 }
 ```
 
@@ -1524,7 +1526,8 @@ marked dirty by a callback at a higher index is visited in the same pass (C's `b
 **A connection changed.** The multi keeps one note that a connection of its changed (C's
 `recheckstate`, set by `Curl_multi_connchanged`), held by its `ShutdownSet`, where every
 connection it closes passes: set as a connection closes, from the set or at once
-(`Curl_cshutdn_terminate`), and by a transfer's step as a connection is first found to
+(`Curl_cshutdn_terminate`), one closed while it is set up or after its setup failed among them
+(`terminate_unmade`), and by a transfer's step as a connection is first found to
 multiplex (`Conn::tell_multiplex`, once per connection, as `bits.multiplex`), as an HTTP/2
 server's stream limit changes or its GOAWAY comes, or as the final response or 101 to an upgrade
 asked for is read (`http_on_response`). The pool sets it too as the health check of an idle
@@ -2872,7 +2875,7 @@ pub(crate) enum Closer { System, Hook(Handler<dyn SocketCloser>) }
   pool keeps it `Reserved`, whatever its protocol, unless it must close, as C keeps one with
   `bits.connect_only`. A reserved connection is never found, pruned, closed to make room or by
   the idle limit, but counts toward the limits (3231, 3232). The handle names it by its last
-  connection (`Easy::last_conn`, C's `last_cpid`): set as a transfer acquires one, forgotten as
+  connection (the report's `LastConn`, C's `last_cpid`): set as a transfer acquires one, forgotten as
   the handle joins a multi or changes to or from a share that keeps connections (3234), and by
   a lookup that finds it gone. `multi::raw` sends and receives on it for the handle
   (`Multi::send_raw`/`recv_raw` for one added, `send_raw_for`/`recv_raw_for` for one a

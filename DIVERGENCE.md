@@ -569,6 +569,17 @@ so: weaknesses kept because C has them.
   `a_free_function_freeing_its_tree_again_is_refused`
   (`crates/curl-sys-abi/src/mime.rs`), under Miri as well.
 
+- **A part's free function that sets the part's content again runs once.** Each setter of a
+  part's content (`curl_mime_data`, `curl_mime_data_cb`, `curl_mime_filedata`,
+  `curl_mime_subparts`) first lets go of the content it replaces, calling its free function.
+  Here the content is taken from the part before that call, so a setter the free function calls
+  on the same part finds nothing to free, and the setter outside then sets its own content.
+  C's `cleanup_part_content` (`lib/mime.c`) calls the free function while it is still set on
+  the part, so the setter inside calls it again, and so on: measured 2026-12-16 against C's
+  debug build, a free function calling `curl_mime_data` on its part ran some 70000 times
+  nested before the process died of `SIGSEGV`, the stack spent. Pinned by
+  `a_free_function_setting_its_part_again_runs_once` (`crates/curl-sys-abi/src/mime.rs`).
+
 - **A form chain's file node without a file has no content.** `curl_formadd` refuses such a
   node, as C does, but an application can build a `curl_httppost` chain by hand with one:
   sending the form, or `curl_formget`, then gives that part no content, where C compares the

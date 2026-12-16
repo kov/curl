@@ -1737,6 +1737,46 @@ mod tests {
         }
     }
 
+    /// A free function that sets its own part's content again, as the
+    /// content it frees is being replaced, runs once: the content is taken
+    /// from the part before its free function is called, and the setter
+    /// outside has the last word. C calls the free function again from
+    /// inside, still set on the part, until the stack runs out.
+    #[test]
+    fn a_free_function_setting_its_part_again_runs_once() {
+        thread_local! {
+            static PART: Cell<*mut curl_mimepart> = const { Cell::new(ptr::null_mut()) };
+            static FREED: Cell<u32> = const { Cell::new(0) };
+        }
+        unsafe extern "C" fn read(_: *mut c_char, _: usize, _: usize, _: *mut c_void) -> usize {
+            0
+        }
+        unsafe extern "C" fn again(_: *mut c_void) {
+            FREED.with(|f| f.set(f.get() + 1));
+            // SAFETY: the part is live, its content being replaced.
+            let set = unsafe { curl_mime_data(PART.with(Cell::get), c"inner".as_ptr(), 5) };
+            assert_eq!(set, CURLE_OK);
+        }
+        // SAFETY: live trees and parts throughout.
+        unsafe {
+            let m = curl_mime_init(ptr::null_mut());
+            let p = curl_mime_addpart(m);
+            PART.with(|c| c.set(p));
+            assert_eq!(
+                curl_mime_data_cb(p, 0, Some(read), None, Some(again), ptr::null_mut()),
+                CURLE_OK
+            );
+            assert_eq!(curl_mime_data(p, c"outer".as_ptr(), 5), CURLE_OK);
+            assert_eq!(FREED.with(Cell::get), 1);
+            match &part_at(p).unwrap().content {
+                PartContent::Data(d) => assert_eq!(&d[..], b"outer"),
+                _ => panic!("not the outer setter's data"),
+            }
+            curl_mime_free(m);
+        }
+        assert_eq!(FREED.with(Cell::get), 1, "run again as the tree is freed");
+    }
+
     /// A part a request reached is started over before the
     /// tree is posted again, and a tree that cannot be is refused
     /// (`mime_subparts_seek`).

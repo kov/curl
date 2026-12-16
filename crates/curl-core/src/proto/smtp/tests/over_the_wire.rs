@@ -1291,6 +1291,41 @@ fn an_answer_awaited_in_done_times_out_as_the_server_s() {
     assert!((2500..2600).contains(&total), "{total} ms");
 }
 
+/// The answer to a mail's body awaited in DONE says the server's time to
+/// answer set as its blocking drive's round starts, as C's
+/// `Curl_pp_statemach` does each round before it polls: the C build's
+/// test 1320 traces it once after `STOP to POSTDATA`.
+#[test]
+fn an_answer_awaited_in_done_says_the_server_s_time_each_round() {
+    let talk = mailing(&[]);
+    let ran = tracing(
+        &mut serving(&[&talk]),
+        &plain(),
+        URL,
+        b"multi,timer,smtp",
+        mail(b"x"),
+    );
+    assert_eq!(ran.result, Ok(()), "{}", ran.text);
+    let done: Vec<&str> = ran
+        .text
+        .lines()
+        .skip_while(|l| !l.contains("multi_done: status"))
+        .take_while(|l| !l.contains("-> [COMPLETED]"))
+        .filter(|l| l.contains("SERVER_RESPONSE") || l.contains("state change"))
+        .map(|l| l.split(" set for ").next().unwrap())
+        .collect();
+    assert_eq!(
+        done,
+        [
+            "[SMTP] state change from STOP to POSTDATA",
+            "[TIMER] [SERVER_RESPONSE]",
+            "[SMTP] state change from POSTDATA to STOP",
+        ],
+        "{}",
+        ran.text
+    );
+}
+
 /// Under a send limit, the body is read and sent a second's worth at a
 /// time, the transfer waiting between.
 #[test]

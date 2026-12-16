@@ -279,3 +279,12 @@ features: test-util,debug-hooks
             // short goes unmarked with its failed setup.
 --- new
             carrier.mark_close();
+
+=== a blocking drive's round in DONE does not say the server's time set
+file: crates/curl-core/src/proto/pingpong/drive.rs
+witness: curl-core proto::smtp::tests::over_the_wire::an_answer_awaited_in_done_says_the_server_s_time_each_round
+features: test-util
+--- old
+    if expires && !pp.unscanned() {
+--- new
+    if false && expires && !pp.unscanned() {

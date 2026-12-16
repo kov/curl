@@ -173,8 +173,16 @@ impl<H: Host> StepCx<'_, H> {
             .now()
             .after(Duration::from_millis(u64::try_from(ms).unwrap_or(u64::MAX)));
         self.server_response_at = Some(at);
+        self.server_response_said(left);
+    }
+
+    /// The `SERVER_RESPONSE` timer said to be set for `left`, in whole
+    /// milliseconds, and not armed: C's blocking drive sets it each round
+    /// though nothing hears of it while C blocks (`Curl_pp_statemach`
+    /// with `block`).
+    pub(crate) fn server_response_said(&mut self, left: Duration) {
         if trace::traces(self, Component::Timer) {
-            let us = ms.saturating_mul(1000);
+            let us = left.as_millis().saturating_mul(1000);
             trace_timer(
                 self,
                 TimerKind::ServerResponse,

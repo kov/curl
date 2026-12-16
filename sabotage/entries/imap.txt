@@ -145,9 +145,17 @@ file: crates/curl-core/src/proto/pingpong/drive.rs
 witness: curl-core proto::imap::tests::over_the_wire::an_answer_awaited_in_done_times_out_as_the_server_s
 features: test-util
 --- old
-    if pp.time_left(now, limit, left) == ResponseTime::Out {
+        ResponseTime::Out => {
+            return Err(trace::fail(
+                cx,
+                ErrorKind::OperationTimedout,
+                format_args!("{said}"),
+            ));
+        }
+    };
 --- new
-    if false && pp.time_left(now, limit, left) == ResponseTime::Out {
+        ResponseTime::Out => BLOCKING_POLL,
+    };
 
 === a transfer removed as its answer is awaited keeps its connection
 file: crates/curl-core/src/multi/state.rs

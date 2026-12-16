@@ -373,8 +373,11 @@ pub(crate) struct Blocking {
 /// that time; then the progress is checked (`Curl_pgrsCheck`, `exchanged`
 /// being its `req.done`), and the step runs if the poll found it ready.
 /// The poll is the transfer's wait: called again before it ends, nothing
-/// happens. No timer is armed for C to hear of; the instant given is when
-/// the poll ends, for the transfer to look again then.
+/// happens. Each round says the `SERVER_RESPONSE` timer set for what is
+/// left, unless bytes are held unread, as C's `Curl_expire` does before it
+/// polls, though nothing hears of it while C blocks; no timer is armed.
+/// The instant given is when the poll ends, for the transfer to look again
+/// then.
 pub(crate) fn runs_done<H: Host>(
     cx: &mut StepCx<'_, H>,
     pp: &Pingpong,
@@ -384,14 +387,15 @@ pub(crate) fn runs_done<H: Host>(
     round: &mut Blocking,
 ) -> Result<(bool, Instant), ErrorKind> {
     let said = "server response timeout";
-    runs_done_said(cx, pp, carrier, limit, exchanged, round, said, false)
+    runs_done_said(cx, pp, carrier, limit, exchanged, round, said, false, true)
 }
 
 /// `runs_done`, the server's time to answer running out said as `said`,
 /// and running at once if `read_first`: FTP's own blocking read says it its
 /// way and does not wait while its buffer holds anything, the line that
 /// ended the last reply among it (`getftpresponse`), so it reads the socket
-/// once, whatever that finds, before it first waits.
+/// once, whatever that finds, before it first waits. The timer is said
+/// each round only if `expires`: FTP's read sets none.
 #[expect(
     clippy::too_many_arguments,
     reason = "the blocking drive's own, with what FTP's differs in"
@@ -405,6 +409,7 @@ pub(crate) fn runs_done_said<H: Host>(
     round: &mut Blocking,
     said: &str,
     read_first: bool,
+    expires: bool,
 ) -> Result<(bool, Instant), ErrorKind> {
     let now = cx.now();
     if let Some(since) = round.polling {
@@ -419,13 +424,19 @@ pub(crate) fn runs_done_said<H: Host>(
             return Ok((true, now));
         }
     }
-    let left = cx.time_left();
-    if pp.time_left(now, limit, left) == ResponseTime::Out {
-        return Err(trace::fail(
-            cx,
-            ErrorKind::OperationTimedout,
-            format_args!("{said}"),
-        ));
+    let left = match pp.time_left(now, limit, cx.time_left()) {
+        ResponseTime::Left(left) => left,
+        ResponseTime::Out => {
+            return Err(trace::fail(
+                cx,
+                ErrorKind::OperationTimedout,
+                format_args!("{said}"),
+            ));
+        }
+    };
+    // Said before the poll, unless bytes are held (`pp->overflow`).
+    if expires && !pp.unscanned() {
+        cx.server_response_said(left);
     }
     if read_first || holds(pp, carrier) || carrier.ready_now(waits(pp)) {
         crate::progress::check(cx, exchanged)?;

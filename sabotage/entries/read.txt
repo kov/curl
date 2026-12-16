@@ -200,3 +200,23 @@ features: test-util
 --- old
             self.lines.then_some("cr-lineconv"),
 --- new
+
+=== a request's end lets its readers go only if the request succeeded
+file: crates/curl-core/src/multi/state.rs
+witness: curl-core proto::mqtt::tests::a_failed_transfer_s_end_lets_its_readers_go
+--- old
+    if done.is_ok() {
+        upload::trace_reset(cx, d.rewinding());
+--- new
+    if d.result.is_ok() {
+        upload::trace_reset(cx, d.rewinding());
+
+=== MQTT's DONE says the request's failure as its own
+file: crates/curl-core/src/proto/mod.rs
+witness: curl-core proto::mqtt::tests::a_failed_transfer_s_end_lets_its_readers_go
+--- old
+            ProtoState::File(_) | ProtoState::Mqtt(_) | ProtoState::Telnet(_) => {
+                Finish::Done(Ok(()))
+--- new
+            ProtoState::File(_) | ProtoState::Mqtt(_) | ProtoState::Telnet(_) => {
+                Finish::Done(result)

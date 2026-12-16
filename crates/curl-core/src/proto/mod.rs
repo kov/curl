@@ -1930,15 +1930,17 @@ impl ProtoState {
             ProtoState::Smtp(ref mut r) => r.done(cx, lease, result, premature, exchanged),
             ProtoState::Ssh(ref mut r) => r.done(cx, lease, result, premature, next, exchanged),
             ProtoState::Ldap(ref mut r) => r.done(cx, lease, result),
-            ProtoState::File(_)
-            | ProtoState::LdapLocal(_)
-            | ProtoState::Dict(_)
-            | ProtoState::Gopher(_)
-            | ProtoState::Mqtt(_)
-            | ProtoState::Telnet(_) => Finish::Done(result),
-            // Its exchange's error, if it ended badly and nothing failed
-            // before (`tftp_done`).
-            ProtoState::Tftp(ref r) => Finish::Done(result.and(r.failed())),
+            // No DONE of their own: the request's result is theirs.
+            ProtoState::LdapLocal(_) | ProtoState::Dict(_) | ProtoState::Gopher(_) => {
+                Finish::Done(result)
+            }
+            // A DONE that ends well whatever the request's result
+            // (`file_done`, `mqtt_done`, `telnet_done`).
+            ProtoState::File(_) | ProtoState::Mqtt(_) | ProtoState::Telnet(_) => {
+                Finish::Done(Ok(()))
+            }
+            // Its exchange's error, whatever the request's (`tftp_done`).
+            ProtoState::Tftp(ref r) => Finish::Done(r.failed()),
             #[cfg(any(test, feature = "test-util"))]
             ProtoState::Null | ProtoState::Stall | ProtoState::Script(_) | ProtoState::Tcp(_) => {
                 Finish::Done(result)

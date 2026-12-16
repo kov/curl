@@ -917,6 +917,11 @@ fn multi_done<H: Host>(
     // by the protocol's last word, which comes first.
     let mut premature = d.premature || is_premature(d.result);
     let exchanged = d.reached == Reached::Exchanged;
+    // What C's `multi_done` comes to itself (its `result`): the
+    // protocol's DONE's, else the request's own; then the progress's and
+    // the output's. The request's end is said only if it is a success,
+    // whatever the request's own.
+    let mut done = d.result;
     match d.ending {
         Ending::Ahead => {
             mstate::trace(
@@ -942,7 +947,10 @@ fn multi_done<H: Host>(
                 ) {
                     // The transfer's own failure stands over DONE's
                     // (`multi_done`'s callers: `if(!result) result = rc`).
-                    crate::proto::Finish::Done(result) => d.result = d.done_with(result),
+                    crate::proto::Finish::Done(result) => {
+                        done = result;
+                        d.result = d.done_with(result);
+                    }
                     crate::proto::Finish::Waiting => {
                         d.ending = Ending::Waiting;
                         return Err(d);
@@ -953,7 +961,10 @@ fn multi_done<H: Host>(
         Ending::Waiting => {
             let proto = d.proto.as_mut().expect("only a protocol waits as it ends");
             match proto.finishing(cx, &mut d.lease, exchanged) {
-                crate::proto::Finish::Done(result) => d.result = d.done_with(result),
+                crate::proto::Finish::Done(result) => {
+                    done = result;
+                    d.result = d.done_with(result);
+                }
                 crate::proto::Finish::Waiting => return Err(d),
             }
         }
@@ -965,16 +976,19 @@ fn multi_done<H: Host>(
     if d.proto.is_some()
         && d.result != Err(ErrorKind::AbortedByCallback)
         && let Err(e) = progress::finish(cx, d.reached == Reached::Exchanged)
-        && d.result.is_ok()
     {
-        d.result = Err(e);
-        premature |= is_premature(d.result);
+        done = done.and(Err(e));
+        if d.result.is_ok() {
+            d.result = Err(e);
+            premature |= is_premature(d.result);
+        }
     }
     if d.chain_made() {
         let pipeline = d.proto.as_mut().and_then(ProtoState::pipeline_mut);
         let ended = crate::deliver::Pipeline::done(pipeline, cx);
         // The transfer's own failure stands over the output's
         // (`Curl_1st_fatal`).
+        done = done.and(ended);
         if d.result.is_ok() {
             d.result = ended;
         }
@@ -984,8 +998,8 @@ fn multi_done<H: Host>(
     let (_, mut names) = cx.rest.net_names(cx.me, kept.as_ref());
     names.section(|dns| dns.prune(max_age));
     let stream_closed = d.premature && d.reached != Reached::Unmade;
-    // The request is over (`Curl_req_done`), unless it failed.
-    if d.result.is_ok() {
+    // The request is over (`Curl_req_done`), unless its end failed.
+    if done.is_ok() {
         upload::trace_reset(cx, d.rewinding());
     }
     if let Some(proto) = d.proto.as_mut() {

@@ -1,6 +1,6 @@
 use super::*;
 use crate::conn::io::Conversation;
-use crate::proto::raw::wire::{Ran, against};
+use crate::proto::raw::wire::{Ran, against, against_tracing};
 
 /// Lengths encode in seven bits a byte, low first, at most four bytes.
 #[test]
@@ -288,6 +288,33 @@ fn a_bad_connack_fails() {
         assert_eq!(ran.result, Some(Err(ErrorKind::WeirdServerReply)));
         assert!(ran.text.contains(says), "{}", ran.text);
     }
+}
+
+/// A failed transfer's DONE ends well, MQTT's saying nothing of it
+/// (`mqtt_done`), so the request's end lets its readers go between
+/// `multi_done:` and `multi_done_locked`, as the C build's test 2200
+/// traces it.
+#[test]
+fn a_failed_transfer_s_end_lets_its_readers_go() {
+    let talk = Conversation::replies(&[b"\x20\x02\x00\x05"], true).per_send();
+    let ran = against_tracing(talk, "mqtt://127.0.0.1:PORT/topic", b"multi,read");
+    assert_eq!(ran.result, Some(Err(ErrorKind::WeirdServerReply)));
+    let lines: Vec<&str> = ran
+        .text
+        .lines()
+        .skip_while(|l| !l.contains("multi_done: status: 8"))
+        .take(3)
+        .collect();
+    assert_eq!(
+        lines,
+        [
+            "[MULTI] [DOING] multi_done: status: 8 prem: 0 done: 0",
+            "[READ] client_reset, clear readers",
+            "[MULTI] [DOING] multi_done_locked, in use=0",
+        ],
+        "{}",
+        ran.text
+    );
 }
 
 /// The server's `packets`, each read on its own, to a subscription.

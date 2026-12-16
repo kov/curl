@@ -427,7 +427,7 @@ fn via_proxy(o: &mut Options, tunnel: bool) {
     proxy.tunnel = tunnel;
     proxy.auth = HttpAuth(AuthMethods::ANY);
     proxy.user = Some(Vec::new());
-    proxy.password = Some(Vec::new());
+    proxy.password = Some(curl_core::options::Secret::joined(&[]).unwrap());
 }
 
 const PROXY_407: &[u8] =

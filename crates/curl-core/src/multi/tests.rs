@@ -6024,6 +6024,52 @@ fn a_connection_serves_only_the_peer_it_goes_through() {
     assert_eq!(bad, ["No valid port number in 'localhost:x'\n"]);
 }
 
+/// A connect-to entry that matches is said as C parses it
+/// (`Curl_peer_from_connect_to`): the peer made, then the entry and what
+/// came of it, whether or not it names the origin itself; one that fails
+/// says only how, after its error.
+#[test]
+fn a_matching_connect_to_entry_is_said_as_it_is_parsed() {
+    let (mut m, _clock) = networked();
+    let mut run = |to: &[&[u8]]| {
+        let (mut e, lines) = traced("tcp://foo.test:9/");
+        let components = crate::components::Components::new().unwrap();
+        components.configure(b"multi");
+        e.set_components(Some(components));
+        e.options_mut().connect_to.set(to.iter().copied()).unwrap();
+        let id = m.add(Box::new(e), (), &mut NoEvents).unwrap();
+        perform_and_connect(&mut m);
+        m.remove(id, &mut NoEvents).unwrap();
+        trace_of(&lines)
+            .into_iter()
+            .filter(|l| l.contains("connect-to") || l.contains("connect_to") || l.contains(" in '"))
+            .collect::<Vec<_>>()
+    };
+    let made = "[MULTI] [CONNECT] connect-to peer_create2 -> 0\n";
+    assert_eq!(
+        run(&[b"other:9:x:1", b"::127.0.0.1:1"]),
+        [
+            made,
+            "[MULTI] [CONNECT] parse connect_to peer: 127.0.0.1:1 -> 0\n"
+        ]
+    );
+    assert_eq!(
+        run(&[b"foo.test:9:foo.test:9"]),
+        [
+            made,
+            "[MULTI] [CONNECT] parse connect_to peer: foo.test:9 -> 0\n"
+        ]
+    );
+    assert_eq!(run(&[b"other:9:x:1"]), Vec::<String>::new());
+    assert_eq!(
+        run(&[b"::localhost:x"]),
+        [
+            "No valid port number in 'localhost:x'\n",
+            "[MULTI] [CONNECT] parse connect_to peer: localhost:x -> 49\n",
+        ]
+    );
+}
+
 /// `IpVersion` limits the addresses tried, not those reported, and a
 /// connection kept for any family serves only a transfer that takes any.
 #[test]

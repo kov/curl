@@ -105,12 +105,14 @@ witness: curl-core proto::http::tests::lists_set_while_their_entries_are_traced_
 file: crates/curl-core/src/multi/state/leg.rs
 witness: curl-core proto::http::tests::lists_set_while_their_entries_are_traced_stand
 --- old
-    Err(trace::fail_for(cx, kind, reason))
+        Err((kind, reason)) => Err(trace::fail_for(cx, kind, reason)),
 --- new
-    let entries = std::mem::take(&mut cx.easy_mut().options_mut().connect_to);
-    let failed = trace::fail_for(cx, kind, reason);
-    cx.easy_mut().options_mut().connect_to = entries;
-    Err(failed)
+        Err((kind, reason)) => {
+            let entries = std::mem::take(&mut cx.easy_mut().options_mut().connect_to);
+            let failed = trace::fail_for(cx, kind, reason);
+            cx.easy_mut().options_mut().connect_to = entries;
+            Err(failed)
+        }
 
 === a connect failure is traced through std's display, which allocates
 file: crates/curl-core/src/conn/connect.rs

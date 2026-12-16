@@ -4,9 +4,9 @@
 file: crates/curl-core/src/conn/connect_to.rs
 witness: curl-core conn::connect_to::tests::entries_match_as_c_matches_them
 --- old
-        Some(peer) => Ok(Some(peer?).filter(|p| p != origin)),
+        .map(|peer| Some(peer).filter(|p| p != origin));
 --- new
-        Some(peer) => Ok(Some(peer?)),
+        .map(Some);
 
 === an IPv6 origin matches only without brackets
 file: crates/curl-core/src/conn/connect_to.rs
@@ -63,3 +63,19 @@ witness: curl-core conn::connect_to::tests::bad_entries_are_refused_as_c_refuses
         if n > 0xffff {
 --- new
         if false {
+
+=== a connect-to entry's peer is made unsaid
+file: crates/curl-core/src/multi/state/leg.rs
+witness: curl-core multi::tests::a_matching_connect_to_entry_is_said_as_it_is_parsed
+--- old
+            mstate::trace(cx, format_args!("connect-to peer_create2 -> 0"));
+--- new
+            mstate::trace(cx, format_args!(""));
+
+=== a connect-to entry that fails is said to succeed
+file: crates/curl-core/src/multi/state/leg.rs
+witness: curl-core multi::tests::a_matching_connect_to_entry_is_said_as_it_is_parsed
+--- old
+        Err(kind) => kind.number(),
+--- new
+        Err(_) => 0,

@@ -1480,26 +1480,57 @@ fn connect_to<H: Host>(
     cx: &mut StepCx<'_, H>,
     origin: &Peer,
 ) -> Result<Option<TryArc<Peer>>, ErrorKind> {
-    // The reason formatted while the entries are borrowed, and given once
-    // they are not: the debug handler may set them.
-    let (kind, reason) = match crate::conn::via(origin, &cx.easy().options().connect_to) {
-        Ok(None) => return Ok(None),
-        Ok(Some(via)) => {
-            // A name in Unicode is looked up by its ASCII form, as the
-            // origin's (`Curl_peer_from_connect_to`).
-            let via = via.idn(cx.easy().libraries().idn);
-            let via = via.map_err(|e| e.fail(cx))?;
-            return TryArc::try_new(via)
-                .map(Some)
-                .map_err(|OutOfMemory| ErrorKind::OutOfMemory);
-        }
-        Err(BadVia::OutOfMemory) => return Err(ErrorKind::OutOfMemory),
-        Err(BadVia::Syntax { kind, why, text }) => {
-            let why = why.as_bytes();
-            (kind, trace::reason_with(&[why, b" in '", text, b"'"]))
-        }
+    // The entry and the reason copied while the entries are borrowed, and
+    // said once they are not: the debug handler may set them.
+    let (to, via) = {
+        let Some(matched) = crate::conn::via(origin, &cx.easy().options().connect_to) else {
+            return Ok(None);
+        };
+        let mut to = Vec::new();
+        to.try_extend_from_slice(matched.to)
+            .map_err(|OutOfMemory| ErrorKind::OutOfMemory)?;
+        let via = match matched.via {
+            Ok(via) => Ok(via),
+            Err(BadVia::OutOfMemory) => return Err(ErrorKind::OutOfMemory),
+            Err(BadVia::Syntax { kind, why, text }) => {
+                let why = why.as_bytes();
+                Err((kind, trace::reason_with(&[why, b" in '", text, b"'"])))
+            }
+        };
+        (to, via)
     };
-    Err(trace::fail_for(cx, kind, reason))
+    // A name in Unicode is looked up by its ASCII form, as the origin's,
+    // before the peer is made (`Curl_peer_from_connect_to`).
+    let via = match via {
+        Ok(Some(via)) => match via.idn(cx.easy().libraries().idn) {
+            Ok(via) => Ok(Some(via)),
+            Err(e) => Err(e.fail(cx)),
+        },
+        Ok(None) => Ok(None),
+        Err((kind, reason)) => Err(trace::fail_for(cx, kind, reason)),
+    };
+    // C makes the peer for an origin's own as for any other, and says so.
+    let code = match &via {
+        Ok(_) => {
+            mstate::trace(cx, format_args!("connect-to peer_create2 -> 0"));
+            0
+        }
+        Err(kind) => kind.number(),
+    };
+    use std::io::Write as _;
+    let mut digits = [0u8; 12];
+    let len = {
+        let mut out = &mut digits[..];
+        write!(out, "{code}").expect("a code's digits fit");
+        12 - out.len()
+    };
+    mstate::trace_with(
+        cx,
+        &[b"parse connect_to peer: ", &to, b" -> ", &digits[..len]],
+    );
+    via?.map(TryArc::try_new)
+        .transpose()
+        .map_err(|OutOfMemory| ErrorKind::OutOfMemory)
 }
 
 /// What an alternative service for the origin says.

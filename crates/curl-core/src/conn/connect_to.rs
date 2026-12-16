@@ -26,18 +26,26 @@ impl From<OutOfMemory> for BadVia<'_> {
     }
 }
 
-/// The peer the first entry matching `origin` names, if it names one
-/// other than `origin`. An entry is `HOST:PORT:CONNECT-TO-HOST:CONNECT-TO-PORT`;
-/// an empty `HOST` or `PORT` matches any, an empty `CONNECT-TO-HOST` or
-/// `CONNECT-TO-PORT` keeps the origin's, and an entry naming nothing is
-/// passed over.
-pub(crate) fn via<'a>(origin: &Peer, entries: &'a Lines) -> Result<Option<Peer>, BadVia<'a>> {
-    let found = entries.find_map(|entry| matching(origin, entry).map(|to| connect_to(origin, to)));
-    match found {
-        None => Ok(None),
+/// The first entry matching an origin: what it connects to, as the entry
+/// writes it, and the peer that names.
+#[derive(Debug)]
+pub(crate) struct Matched<'a> {
+    /// `CONNECT-TO-HOST:CONNECT-TO-PORT`, never empty.
+    pub(crate) to: &'a [u8],
+    /// The peer `to` names, if one other than the origin.
+    pub(crate) via: Result<Option<Peer>, BadVia<'a>>,
+}
+
+/// The first entry matching `origin`, if one does. An entry is
+/// `HOST:PORT:CONNECT-TO-HOST:CONNECT-TO-PORT`; an empty `HOST` or `PORT`
+/// matches any, an empty `CONNECT-TO-HOST` or `CONNECT-TO-PORT` keeps the
+/// origin's, and an entry naming nothing is passed over.
+pub(crate) fn via<'a>(origin: &Peer, entries: &'a Lines) -> Option<Matched<'a>> {
+    let to = entries.find_map(|entry| matching(origin, entry))?;
+    let via = connect_to(origin, to)
         // The origin's own peer is no detour (`Curl_peer_equal`).
-        Some(peer) => Ok(Some(peer?).filter(|p| p != origin)),
-    }
+        .map(|peer| Some(peer).filter(|p| p != origin));
+    Some(Matched { to, via })
 }
 
 /// What `entry` connects `origin` to, if it matches it and names
@@ -153,6 +161,7 @@ mod tests {
         lines.set(entries.iter().map(|e| e.as_bytes())).unwrap();
         let lines: &'static Lines = Box::leak(Box::new(lines));
         via(origin, lines)
+            .map_or(Ok(None), |m| m.via)
             .map(|p| p.map(|p| (String::from_utf8(p.shown().to_vec()).unwrap(), p.port())))
     }
 
@@ -264,6 +273,8 @@ mod tests {
             lines.set([entry.as_bytes()]).unwrap();
             via(origin, &lines)
                 .unwrap()
+                .via
+                .unwrap()
                 .unwrap()
                 .zone()
                 .map(<[u8]>::to_vec)
@@ -278,7 +289,7 @@ mod tests {
         let scoped = Peer::scoped(HTTP, b"[fe80::1]".to_vec(), 1, five);
         let mut lines = Lines::NONE;
         lines.set([b":1::7".as_slice()]).unwrap();
-        let kept = via(&scoped, &lines).unwrap().unwrap();
+        let kept = via(&scoped, &lines).unwrap().via.unwrap().unwrap();
         assert_eq!((kept.scope(), kept.port()), (Some(five), 7));
     }
 
@@ -328,7 +339,7 @@ mod tests {
             let origin = peer(host, port);
             let mut lines = Lines::NONE;
             lines.set(entries.iter().map(|e| &e[..])).unwrap();
-            if let Ok(Some(to)) = via(&origin, &lines) {
+            if let Some(Ok(Some(to))) = via(&origin, &lines).map(|m| m.via) {
                 proptest::prop_assert!(to != origin);
             }
         }

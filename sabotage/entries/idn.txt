@@ -39,9 +39,9 @@ witness: curl-core proto::http::tests::idn::a_proxy_and_a_connect_to_host_are_lo
 file: crates/curl-core/src/multi/state/leg.rs
 witness: curl-core proto::http::tests::idn::a_proxy_and_a_connect_to_host_are_looked_up_in_ascii
 --- old
-            let via = via.idn(cx.easy().libraries().idn);
+        Ok(Some(via)) => match via.idn(cx.easy().libraries().idn) {
 --- new
-            let via = via.idn(None);
+        Ok(Some(via)) => match via.idn(None) {
 
 === a CONNECT names a host in Unicode as the URL has it
 file: crates/curl-core/src/multi/state/tunnel.rs

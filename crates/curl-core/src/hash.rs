@@ -314,6 +314,23 @@ impl Secret<Vec<u8>> {
         Ok(out)
     }
 
+    /// Room for `capacity` bytes in all: the bytes held are copied into a
+    /// new buffer and the old one is zeroed as it is let go of, where a
+    /// `Vec` grown in place would leave its old bytes behind.
+    pub(crate) fn grow_to(&mut self, capacity: usize) -> Result<(), OutOfMemory> {
+        if capacity > self.0.capacity() {
+            let mut bigger = Secret::with_capacity(capacity)?;
+            bigger.extend(&self.0);
+            *self = bigger;
+        }
+        Ok(())
+    }
+
+    /// The room taken.
+    pub(crate) fn capacity(&self) -> usize {
+        self.0.capacity()
+    }
+
     /// Add `bytes` in the room taken: they must fit, as a buffer that grew
     /// would leave a copy of what it held behind.
     pub(crate) fn extend(&mut self, bytes: &[u8]) {

@@ -138,20 +138,24 @@ pub(crate) fn load(path: &CStr) -> Result<Secret<Vec<u8>>, NetrcError> {
     let Ok(file) = curl_os::fs::open_read(path) else {
         return Err(NetrcError::FileMissing);
     };
-    if file.metadata().is_ok_and(|m| m.is_dir()) {
-        return Err(NetrcError::FileMissing);
-    }
+    let size = match file.metadata() {
+        Ok(m) if m.is_dir() => return Err(NetrcError::FileMissing),
+        Ok(m) => usize::try_from(m.len()).unwrap_or(usize::MAX),
+        Err(_) => 0,
+    };
     // Read as text (`FOPEN_READTEXT`).
-    read_kept(&mut curl_os::text::Reader::new(
-        file,
-        curl_os::text::Mode::TEXT,
-    ))
+    read_kept(
+        &mut curl_os::text::Reader::new(file, curl_os::text::Mode::TEXT),
+        size,
+    )
 }
 
 /// What `input` holds, its comment lines left out; a read interrupted is
 /// tried again, one failing is malformed, as C's `Curl_get_line` says.
-fn read_kept(input: &mut impl std::io::Read) -> Result<Secret<Vec<u8>>, NetrcError> {
-    let mut kept = Kept::new()?;
+/// `size` is what the file is expected to hold: room for that is taken
+/// first, and more as more is read.
+fn read_kept(input: &mut impl std::io::Read, size: usize) -> Result<Secret<Vec<u8>>, NetrcError> {
+    let mut kept = Kept::new(size)?;
     let mut chunk = Secret::new([0u8; 4096]);
     loop {
         match input.read(chunk.bytes_mut()) {
@@ -164,19 +168,32 @@ fn read_kept(input: &mut impl std::io::Read) -> Result<Secret<Vec<u8>>, NetrcErr
 }
 
 /// A file's lines as they are read, but those whose first non-blank byte
-/// is `#`, each ended by a newline: room for the most of each taken
-/// first.
+/// is `#`, each ended by a newline: room for a file of the size expected
+/// taken first, the newline a last line may lack included, and never more
+/// than the most of each.
 struct Kept {
     text: Secret<Vec<u8>>,
     /// The line being read.
     line: Secret<Vec<u8>>,
 }
 
+/// Room in `buf` for `more` bytes past those it holds, `most` in all at
+/// most: a buffer outgrown at least doubles, as C's `dynbuf` does.
+fn room(buf: &mut Secret<Vec<u8>>, more: usize, most: usize) -> Result<(), OutOfMemory> {
+    let need = buf.len() + more;
+    debug_assert!(need <= most, "checked against the most first");
+    if need > buf.capacity() {
+        buf.grow_to(need.max(buf.capacity().saturating_mul(2)).min(most))?;
+    }
+    Ok(())
+}
+
 impl Kept {
-    fn new() -> Result<Kept, OutOfMemory> {
+    fn new(size: usize) -> Result<Kept, OutOfMemory> {
+        let size = size.saturating_add(1);
         Ok(Kept {
-            text: Secret::with_capacity(MAX_FILE)?,
-            line: Secret::with_capacity(MAX_LINE)?,
+            text: Secret::with_capacity(size.min(MAX_FILE))?,
+            line: Secret::with_capacity(size.min(MAX_LINE))?,
         })
     }
 
@@ -187,6 +204,7 @@ impl Kept {
             if self.line.len() + take > MAX_LINE {
                 return Err(NetrcError::Syntax);
             }
+            room(&mut self.line, take, MAX_LINE)?;
             self.line.extend(&bytes[..take]);
             bytes = &bytes[take..];
             if end.is_some() {
@@ -203,6 +221,7 @@ impl Kept {
             if self.text.len() + line.len() > MAX_FILE {
                 return Err(NetrcError::Syntax);
             }
+            room(&mut self.text, line.len(), MAX_FILE)?;
             self.text.extend(line);
         }
         self.line.clear();
@@ -220,7 +239,7 @@ impl Kept {
 
 #[cfg(test)]
 fn without_comments(raw: &[u8]) -> Result<Vec<u8>, NetrcError> {
-    let mut kept = Kept::new()?;
+    let mut kept = Kept::new(raw.len())?;
     kept.feed(raw)?;
     Ok(kept.finish()?.bytes().to_vec())
 }
@@ -508,7 +527,7 @@ mod tests {
     fn a_password_is_read_where_its_room_was_taken() {
         let password = "p".repeat(MAX_TOKEN);
         let file = format!("machine h login u password \"{password}\"\n");
-        let text = read_kept(&mut file.as_bytes()).unwrap();
+        let text = read_kept(&mut file.as_bytes(), file.len()).unwrap();
         let mut lexer = Lexer::new(text.bytes()).unwrap();
         let at = lexer.literal.bytes().as_ptr();
         while lexer.next(true).unwrap() != Token::Eof {
@@ -743,6 +762,25 @@ mod tests {
         );
     }
 
+    /// Room for the file's own size is taken first, never more than the
+    /// most C reads; a file longer than its size said is read whole all
+    /// the same.
+    #[test]
+    fn takes_room_for_the_size_of_the_file() {
+        let small = Kept::new(10).unwrap();
+        assert_eq!((small.text.capacity(), small.line.capacity()), (11, 11));
+        let big = Kept::new(usize::MAX).unwrap();
+        assert_eq!(
+            (big.text.capacity(), big.line.capacity()),
+            (MAX_FILE, MAX_LINE)
+        );
+        let file = b"machine h login u password p\n".repeat(50);
+        let text = read_kept(&mut &file[..], 3).unwrap();
+        assert_eq!(text.bytes(), &file[..]);
+        let exact = read_kept(&mut &file[..], file.len()).unwrap();
+        assert_eq!(exact.capacity(), file.len() + 1, "grew though it fit");
+    }
+
     /// A read interrupted is made again; one failing is a syntax error,
     /// as C's `Curl_get_line` failing is.
     #[test]
@@ -768,12 +806,12 @@ mod tests {
             Ok(b""),
         ]);
         assert_eq!(
-            read_kept(&mut interrupted).map(|t| t.bytes().to_vec()),
+            read_kept(&mut interrupted, 0).map(|t| t.bytes().to_vec()),
             Ok(b"machine h\nlogin u\n".to_vec())
         );
         let mut failing = Reads(vec![Ok(b"machine h\n"), Err(ErrorKind::Other)]);
         assert_eq!(
-            read_kept(&mut failing).map(|t| t.bytes().to_vec()),
+            read_kept(&mut failing, 0).map(|t| t.bytes().to_vec()),
             Err(NetrcError::Syntax)
         );
     }
@@ -924,7 +962,8 @@ mod tests {
         ) {
             let whole = without_comments(&raw);
             let pieces = crate::untrusted::pieces(&raw, &cuts);
-            let read = read_kept(&mut Pieces(pieces.into_iter())).map(|t| t.bytes().to_vec());
+            // Room for none of it first: the room taken grows as it is read.
+            let read = read_kept(&mut Pieces(pieces.into_iter()), 0).map(|t| t.bytes().to_vec());
             proptest::prop_assert_eq!(read, whole.clone());
             if let Ok(text) = whole
                 && let Ok(found) = scan(&text, host, user)

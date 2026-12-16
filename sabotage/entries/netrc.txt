@@ -8,10 +8,18 @@ witness: curl-core netrc::tests::a_password_is_read_where_its_room_was_taken
 --- new
             literal: Secret::with_capacity(16)?,
 
-=== a netrc file is read into a buffer that moves as it grows
+=== a netrc file takes C's most room whatever its size
 file: crates/curl-core/src/netrc.rs
-witness: curl-core netrc::tests::a_password_is_read_where_its_room_was_taken
+witness: curl-core netrc::tests::takes_room_for_the_size_of_the_file
 --- old
-            text: Secret::with_capacity(MAX_FILE)?,
+            text: Secret::with_capacity(size.min(MAX_FILE))?,
 --- new
-            text: Secret::with_capacity(64)?,
+            text: Secret::with_capacity(MAX_FILE)?,
+
+=== a netrc file longer than its size said is not given more room
+file: crates/curl-core/src/netrc.rs
+witness: curl-core netrc::tests::takes_room_for_the_size_of_the_file
+--- old
+    if need > buf.capacity() {
+--- new
+    if false {

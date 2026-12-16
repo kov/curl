@@ -190,7 +190,7 @@ mod over_the_wire {
     use crate::conn::io::Conversation;
     use crate::error::ErrorKind;
     use crate::options::{Method, Options, TftpBlockSize, UploadSource};
-    use crate::proto::raw::wire::{PORT, Ran, against};
+    use crate::proto::raw::wire::{PORT, Ran, against, against_tracing};
 
     /// A bind's `EINVAL`, on Windows in Winsock's words from C's table.
     #[cfg(unix)]
@@ -311,6 +311,36 @@ mod over_the_wire {
         let (_, ran) = fetch(&[b"\0\x05\0\x03full"], |_| {});
         assert_eq!(ran.result, Some(Err(ErrorKind::RemoteDiskFull)));
         assert!(!ran.text.contains("TFTP error"), "{}", ran.text);
+    }
+
+    /// An exchange the machine ends, by an error or by the last block,
+    /// sets the transfer up to move nothing as the request is done, as
+    /// `tftp_multi_statemach` does (`Curl_xfer_setup_nop`).
+    #[test]
+    fn an_ended_exchange_moves_nothing_more() {
+        let refused: &[u8] = b"\0\x05\0\x02Access violation\0";
+        for reply in [refused, &data(1, b"end")] {
+            let talk = Conversation::replies(&[reply], false).per_send();
+            let ran = against_tracing(talk, "tftp://127.0.0.1:PORT/f", b"multi");
+            let lines: Vec<&str> = ran.text.lines().collect();
+            let setup = lines
+                .iter()
+                .enumerate()
+                .filter(|(_, l)| l.ends_with("] xfer_setup: want_recv=0, want_send=0"))
+                .map(|(at, _)| at)
+                .collect::<Vec<_>>();
+            assert_eq!(setup.len(), 1, "{}", ran.text);
+            // The request is done next: DID, or failed in DO.
+            let next = lines[setup[0] + 1..]
+                .iter()
+                .find(|l| l.starts_with("[MULTI]"))
+                .unwrap();
+            assert!(
+                next.ends_with("-> [DID]") || next.contains("multi_done: status: 69"),
+                "{}",
+                ran.text
+            );
+        }
     }
 
     /// Once the server answered, a datagram from another port is answered

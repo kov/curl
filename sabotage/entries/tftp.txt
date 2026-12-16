@@ -142,3 +142,13 @@ witness: curl-core proto::tftp::tests::an_oack_is_read
             if tsize == 0 {
                 return Err(OackRefused::Malformed);
             }
+
+=== an ended TFTP exchange is not set up to move nothing
+file: crates/curl-core/src/proto/tftp.rs
+witness: curl-core proto::tftp::tests::over_the_wire::an_ended_exchange_moves_nothing_more
+--- old
+        if done {
+            // Nothing more to move (`Curl_xfer_setup_nop`).
+--- new
+        if done && false {
+            // Nothing more to move (`Curl_xfer_setup_nop`).

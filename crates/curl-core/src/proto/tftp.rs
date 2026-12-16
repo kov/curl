@@ -996,7 +996,12 @@ impl Request {
         } else {
             return Ok(false);
         }
-        Ok(self.state == State::Fin)
+        let done = self.state == State::Fin;
+        if done {
+            // Nothing more to move (`Curl_xfer_setup_nop`).
+            crate::multi::mstate::xfer_setup(cx, crate::deliver::Directions::default());
+        }
+        Ok(done)
     }
 
     /// Bind the socket to any address of the peer's family, unless the

@@ -150,6 +150,12 @@ pub(crate) fn against(
     (talk.received(), ran)
 }
 
+/// `against`, with `components` traced.
+pub(crate) fn against_tracing(talk: Conversation, url: &str, components: &[u8]) -> Ran {
+    let mut m = serving(&[&talk]);
+    transfer_tracing(&mut m, url, components, |_| {})
+}
+
 /// An answer read to the close ends through the writers, as C's
 /// `Curl_xfer_write_resp` writes the end (`CLIENTWRITE_EOS`): the lines
 /// C's build traces for `url` over `talk`, in its order.

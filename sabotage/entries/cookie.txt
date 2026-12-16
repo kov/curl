@@ -159,12 +159,12 @@ witness: curl-core cookie::tests::matches_hosts_paths_and_security_as_c
     host[at..].eq_ignore_ascii_case(domain)
 
 === a path matches one it is only the start of
-file: crates/curl-core/src/cookie.rs
+file: crates/curl-core/src/cookie/text.rs
 witness: curl-core cookie::tests::matches_hosts_paths_and_security_as_c
 --- old
-        && (path.len() == cookie_path.len() || path[cookie_path.len()] == b'/')
+            && (path.len() == cookie_path.len() || path[cookie_path.len()] == b'/')
 --- new
-        && (path.len() >= cookie_path.len())
+            && (path.len() >= cookie_path.len())
 
 === a handle uses its own jar beside its share's
 file: crates/curl-core/src/easy.rs
@@ -380,13 +380,13 @@ file: crates/curl-core/src/cookie.rs
 witness: curl-core cookie::tests::a_jar_written_is_read_back_whole
 --- old
         let mut line = until_zero(line);
-        let mut co = Cookie::empty();
+        let mut co = Attrs::new();
 --- new
         let mut line = until_zero(line);
         if line.len() > 1024 {
             return Ok(Parsed::Dropped(None));
         }
-        let mut co = Cookie::empty();
+        let mut co = Attrs::new();
 
 === localhost counts as secure for cookies through a proxy
 file: crates/curl-core/src/proto/http/cookies.rs
@@ -407,12 +407,25 @@ features: test-util,debug-hooks
             let site = cookie_site(cookie_host, target, peer, false);
 
 === a cookie with no path and no request to take one from has none
-file: crates/curl-core/src/cookie.rs
+file: crates/curl-core/src/cookie/text.rs
 witness: curl-core cookie::tests::a_file_s_set_cookie_line_without_a_path_has_the_root
 --- old
-    co.set_text(name, val, sanitized_path(path), domain)?;
+        let mut path = unquoted_path(path);
 --- new
-    co.set_text(name, val, if path.is_empty() { b"" } else { sanitized_path(path) }, domain)?;
+        if path.is_empty() {
+            return CookiePath(path);
+        }
+        let mut path = unquoted_path(path);
+
+=== a cookie path that does not start with a slash is stored as it is
+file: crates/curl-core/src/cookie/text.rs
+witness: curl-core cookie::text::tests::a_cookie_path_starts_with_a_slash_whatever_it_was_read_as
+--- old
+        if path.first() != Some(&b'/') {
+            return CookiePath::ROOT;
+--- new
+        if path.is_empty() {
+            return CookiePath::ROOT;
 
 === an application's cookie before a transfer is taken for one read from a file
 file: crates/curl-core/src/cookie.rs
@@ -423,18 +436,18 @@ witness: curl-core cookie::tests::an_application_cookie_is_kept_over_a_file_s
         co.live = self.running;
 
 === a cookie grows past C's size for it
-file: crates/curl-core/src/cookie.rs
+file: crates/curl-core/src/cookie/text.rs
 witness: curl-core cookie::tests::a_cookie_is_small_and_its_strings_one_block
 --- old
-#[derive(Debug, Default)]
-struct Text {
+#[derive(Debug)]
+pub(super) struct Text {
 --- new
-#[derive(Debug, Default)]
+#[derive(Debug)]
 #[repr(align(32))]
-struct Text {
+pub(super) struct Text {
 
 === a cookie's strings are laid out in another order than read
-file: crates/curl-core/src/cookie.rs
+file: crates/curl-core/src/cookie/text.rs
 witness: curl-core cookie::tests::a_cookie_is_small_and_its_strings_one_block
 --- old
         for part in [name, value, path, rest] {

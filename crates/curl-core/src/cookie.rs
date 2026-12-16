@@ -42,6 +42,9 @@ impl From<crate::hsts::LoadError> for LoadError {
 
 #[cfg(test)]
 mod tests;
+mod text;
+
+use text::{CookiePath, Text, unquoted_path};
 
 /// How many buckets the jar hashes cookies into (`COOKIE_HASH_SIZE`).
 const BUCKETS: usize = 63;
@@ -183,74 +186,54 @@ impl Prefix {
     }
 }
 
-/// A cookie's strings, in one block, one after another, as C keeps them
-/// after its cookie (`cookiedup`): one allocation a cookie.
-#[derive(Debug, Default)]
-struct Text {
-    /// Boxed, to keep a cookie small: a bucket of them holds C's list of
-    /// cookies in one block.
-    bytes: Box<[u8]>,
-    /// Where the name ends and the value starts.
-    name: usize,
-    /// Where the value ends and the path starts.
-    value: usize,
-    /// Where the path ends and the domain, if the cookie has one
-    /// (`Cookie::has_domain`), starts.
-    path: usize,
-}
-
-impl Text {
-    fn new(name: &[u8], value: &[u8], path: &[u8], domain: &[u8]) -> Result<Text, OutOfMemory> {
-        let rest = domain;
-        let mut bytes = Vec::new();
-        bytes.try_reserve_exact(name.len() + value.len() + path.len() + rest.len())?;
-        for part in [name, value, path, rest] {
-            bytes.try_extend_from_slice(part)?;
-        }
-        // Room was made for the length exactly: it does not shrink.
-        #[allow(clippy::disallowed_methods)]
-        let bytes = bytes.into_boxed_slice();
-        Ok(Text {
-            bytes,
-            name: name.len(),
-            value: name.len() + value.len(),
-            path: name.len() + value.len() + path.len(),
+impl Cookie {
+    /// A cookie of `attrs` and these strings, neither stored nor live
+    /// yet.
+    fn made(
+        attrs: Attrs,
+        name: &[u8],
+        value: &[u8],
+        path: CookiePath<'_>,
+        domain: Option<&[u8]>,
+    ) -> Result<Cookie, OutOfMemory> {
+        let Attrs {
+            expires,
+            tailmatch,
+            secure,
+            http_only,
+            prefix,
+        } = attrs;
+        Ok(Cookie {
+            text: Text::new(name, value, path, domain.unwrap_or_default())?,
+            has_domain: domain.is_some(),
+            expires,
+            created: 0,
+            tailmatch,
+            secure,
+            live: false,
+            http_only,
+            prefix,
         })
     }
-}
 
-impl Cookie {
     pub(crate) fn name(&self) -> &[u8] {
-        &self.text.bytes[..self.text.name]
+        self.text.name()
     }
 
     pub(crate) fn value(&self) -> &[u8] {
-        &self.text.bytes[self.text.name..self.text.value]
+        self.text.value()
     }
 
     /// The paths it is sent for, without a trailing slash: `/` where
     /// nothing gives one, as for a `Set-Cookie:` line read from a file.
-    fn path(&self) -> &[u8] {
-        &self.text.bytes[self.text.value..self.text.path]
+    fn path(&self) -> CookiePath<'_> {
+        self.text.path()
     }
 
     /// The host it was set for, or the domain it names; none where it was
     /// read from a `Set-Cookie:` line in a file that names none.
     fn domain(&self) -> Option<&[u8]> {
-        self.has_domain.then(|| &self.text.bytes[self.text.path..])
-    }
-
-    /// Its strings, and whether it has a domain.
-    fn set_text(
-        &mut self,
-        name: &[u8],
-        value: &[u8],
-        path: &[u8],
-        domain: Option<&[u8]>,
-    ) -> Result<(), OutOfMemory> {
-        self.text = Text::new(name, value, path, domain.unwrap_or_default())?;
-        self.has_domain = domain.is_some();
-        Ok(())
+        self.has_domain.then(|| self.text.rest())
     }
 
     /// The cookie as a line of a Netscape file, without its end
@@ -268,7 +251,7 @@ impl Cookie {
         for (i, field) in [
             self.domain().unwrap_or(b"unknown"),
             truth(self.tailmatch),
-            self.path(),
+            self.path().bytes(),
             truth(self.secure),
             signed(self.expires.secs(), &mut digits),
             self.name(),
@@ -435,7 +418,7 @@ impl Said<'_> {
                 b"\" for domain ",
                 cookie.domain().unwrap_or(NIL),
                 b", path ",
-                cookie.path(),
+                cookie.path().bytes(),
                 b", expire ",
                 signed(cookie.expires.secs(), &mut a),
             ]),
@@ -626,7 +609,9 @@ impl Jar {
                 problem,
             }));
         }
-        if co.prefix == Prefix::Host && !(co.secure && co.path() == b"/" && !co.tailmatch) {
+        if co.prefix == Prefix::Host
+            && !(co.secure && co.path() == CookiePath::ROOT && !co.tailmatch)
+        {
             return Ok(None);
         }
         if !self.running && self.new_session && co.expires.at().is_none() {
@@ -684,7 +669,7 @@ impl Jar {
             // overlay a secure one: for an existing cookie with path
             // `/login/en`, no new one whose path starts `/login`.
             if overlapping && old.secure && !co.secure && !secure {
-                let (old_path, path) = (old.path(), co.path());
+                let (old_path, path) = (old.path().bytes(), co.path().bytes());
                 let first = old_path
                     .iter()
                     .skip(1)
@@ -753,7 +738,7 @@ impl Jar {
                 Some(d) if co.tailmatch && !is_ip => tailmatch(d, host),
                 Some(d) => host.eq_ignore_ascii_case(d),
             };
-            if !domain_matches || !path_matches(co.path(), path) {
+            if !domain_matches || !co.path().matches(path) {
                 continue;
             }
             cookies.try_push(co)?;
@@ -816,11 +801,11 @@ impl Jar {
     /// passed over without a word.
     fn netscape_cookie(&self, line: &[u8], secure: bool) -> Result<Parsed<'static>, OutOfMemory> {
         let mut line = until_zero(line);
-        let mut co = Cookie::empty();
+        let mut co = Attrs::new();
         // Set as the line's third field is read; a line without one is
         // no cookie.
-        let (mut name, mut value, mut path, mut domain): (&[u8], &[u8], &[u8], &[u8]) =
-            (b"", b"", b"", b"");
+        let (mut name, mut value, mut domain): (&[u8], &[u8], &[u8]) = (b"", b"", b"");
+        let mut path = CookiePath::ROOT;
         // Firefox writes cookies scripts may not read after `#HttpOnly_`.
         if let Some(rest) = line.strip_prefix(b"#HttpOnly_") {
             line = rest;
@@ -848,11 +833,11 @@ impl Jar {
                     if !matches!(unquoted_path(field).first(), None | Some(b'/')) {
                         return Ok(Parsed::Dropped(None));
                     }
-                    path = sanitized_path(field);
+                    path = CookiePath::sanitized(field);
                     fields += 1;
                     continue;
                 }
-                path = b"/";
+                path = CookiePath::ROOT;
                 fields += 1;
             }
             match fields {
@@ -897,7 +882,7 @@ impl Jar {
         if fields != 7 || invalid_octets(name) || invalid_octets(value) {
             return Ok(Parsed::Dropped(None));
         }
-        co.set_text(name, value, path, Some(domain))?;
+        let co = Cookie::made(co, name, value, path, Some(domain))?;
         Ok(Parsed::Cookie(co))
     }
 }
@@ -925,16 +910,22 @@ enum Replace {
     },
 }
 
-impl Cookie {
-    fn empty() -> Cookie {
-        Cookie {
-            text: Text::default(),
-            has_domain: false,
+/// What a line says of a cookie but its strings, as it is read.
+#[derive(Clone, Copy, Debug)]
+struct Attrs {
+    expires: Expiry,
+    tailmatch: bool,
+    secure: bool,
+    http_only: bool,
+    prefix: Prefix,
+}
+
+impl Attrs {
+    fn new() -> Attrs {
+        Attrs {
             expires: Expiry::SESSION,
-            created: 0,
             tailmatch: false,
             secure: false,
-            live: false,
             http_only: false,
             prefix: Prefix::None,
         }
@@ -956,7 +947,7 @@ fn header_cookie<'a>(
         Source::Server { host, path, .. } => (Some(host), Some(path)),
         Source::File { .. } | Source::Application => (None, None),
     };
-    let mut co = Cookie::empty();
+    let mut co = Attrs::new();
     let mut name_value: Option<(&[u8], &[u8])> = None;
     let mut path: &[u8] = b"";
     let mut domain: &[u8] = b"";
@@ -1078,7 +1069,7 @@ fn header_cookie<'a>(
     } else {
         host
     };
-    co.set_text(name, val, sanitized_path(path), domain)?;
+    let co = Cookie::made(co, name, val, CookiePath::sanitized(path), domain)?;
     Ok(Parsed::Cookie(co))
 }
 
@@ -1290,29 +1281,6 @@ fn number(s: &[u8]) -> Number {
     if any { Number::Ok(n) } else { Number::None }
 }
 
-/// A cookie path as stored (`sanitize_cookie_path`): out of the quotes
-/// some sites put it in, `/` for one that does not start with a slash,
-/// and without a trailing slash.
-fn sanitized_path(path: &[u8]) -> &[u8] {
-    let mut path = unquoted_path(path);
-    if path.first() != Some(&b'/') {
-        return b"/";
-    }
-    if path.len() > 1 {
-        path = path.strip_suffix(b"/").unwrap_or(path);
-    }
-    path
-}
-
-/// A cookie path out of the quotes some sites put it in: the first byte
-/// if it is one, then the last if it is one too.
-fn unquoted_path(path: &[u8]) -> &[u8] {
-    match path.strip_prefix(b"\"") {
-        Some(rest) => rest.strip_suffix(b"\"").unwrap_or(rest),
-        None => path,
-    }
-}
-
 /// Whether a cookie for domain `a` and one for `b` are for the same hosts
 /// in part, one domain the tail of the other, or both without one.
 fn domains_overlap(a: Option<&[u8]>, b: Option<&[u8]>) -> bool {
@@ -1330,21 +1298,6 @@ fn tailmatch(domain: &[u8], host: &[u8]) -> bool {
         return false;
     };
     host[at..].eq_ignore_ascii_case(domain) && (at == 0 || host[at - 1] == b'.')
-}
-
-/// Whether a cookie for `cookie_path` goes to a request for `path`
-/// (`pathmatch`, RFC 6265 5.1.4): the same, or below it.
-fn path_matches(cookie_path: &[u8], path: &[u8]) -> bool {
-    if cookie_path.len() == 1 {
-        return true;
-    }
-    let path = if path.first() == Some(&b'/') {
-        path
-    } else {
-        b"/"
-    };
-    path.starts_with(cookie_path)
-        && (path.len() == cookie_path.len() || path[cookie_path.len()] == b'/')
 }
 
 /// The order a request sends its cookies in (`cookie_sort`): longest

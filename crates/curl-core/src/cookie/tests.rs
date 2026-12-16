@@ -813,9 +813,9 @@ fn a_cookie_is_small_and_its_strings_one_block() {
     )
     .unwrap();
     let co = jar.listed().next().expect("stored");
-    assert_eq!(&co.text.bytes[..], b"namevalue/pexample.com");
+    assert_eq!(co.text.bytes(), b"namevalue/pexample.com");
     assert_eq!(
-        (co.name(), co.value(), co.path(), co.domain()),
+        (co.name(), co.value(), co.path().bytes(), co.domain()),
         (
             &b"name"[..],
             &b"value"[..],

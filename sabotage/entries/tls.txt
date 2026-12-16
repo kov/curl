@@ -651,17 +651,28 @@ witness: curl-core tls::checked::tests::a_token_of_another_session_fails_closed
 file: crates/curl-core/src/tls/checked.rs
 witness: curl-core tls::checked::tests::a_token_of_another_session_fails_closed
 --- old
-        } else if name.as_ref().is_some_and(|n| !n.is_for(&identity)) {
+        } else if !name.is_for(&identity) {
 --- new
-        } else if name.as_ref().is_some_and(|n| !n.is_for(&identity) && in_core && !in_core) {
+        } else if !name.is_for(&identity) && name.by == NamedBy::Core {
 
-=== a check whose name curl-core matches is made without the name
+=== a check is made with the name not checked where the host is to be, the peer not verified
 file: crates/curl-core/src/tls/checked.rs
-witness: curl-core tls::checked::tests::a_name_checked_in_core_cannot_be_left_out
+witness: curl-core tls::checked::tests::a_name_not_checked_fails_closed_where_it_is_asked
 --- old
-        } else if in_core && identity.verify_host && name.is_none() {
+        } else if name.by == NamedBy::NotAsked
+            && identity.verify_host
 --- new
-        } else if in_core && identity.verify_host && identity.verify_peer && name.is_none() {
+        } else if name.by == NamedBy::NotAsked
+            && identity.verify_host
+            && identity.verify_peer
+
+=== a library's answer other than its answer for a match is taken for one
+file: crates/curl-core/src/tls/checked.rs
+witness: curl-core tls::checked::tests::a_library_s_answer_matches_only_as_its_one_answer_for_a_match
+--- old
+        if answer == yes {
+--- new
+        if answer == yes || answer != yes {
 
 === a name checked only with the chain is no residual where the peer is not verified
 file: crates/curl-core/src/tls/checked.rs

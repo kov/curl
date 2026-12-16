@@ -34,7 +34,7 @@ pub use crate::conn::layer::Handshake;
 pub(crate) use cache::SessionCache;
 pub(crate) use cache::unpack as unpack_session;
 pub use cache::{SessionExport, SessionFor, SessionPeer, TLS1_3, TlsTicket};
-pub use checked::{Checked, Residual, Residuals};
+pub use checked::{Checked, LibraryAnswer, NamedBy, PeerName, Residual, Residuals};
 pub use keylog::{KeyLog, SharedKeyLog};
 pub use store::StoreCache;
 

@@ -21,7 +21,7 @@ use crate::ffi;
 use crate::sys::PACKAGE;
 use curl_core::tls::hostcheck::{self, CertName, NameMatch};
 use curl_core::tls::pin::{self, Pin};
-use curl_core::tls::{Checked, Residuals};
+use curl_core::tls::{Checked, PeerName, Residuals};
 
 /// A certificate this crate holds a reference to, freed as it goes.
 pub(crate) struct Cert(NonNull<X509>);
@@ -845,7 +845,8 @@ pub(crate) fn check_peer(
         if !(identity.verify_peer || identity.verify_host)
             && let Pin::NotAsked(pin) = pin::of(io)
         {
-            return Ok((Checked::named(io, pin, None, Residuals::NONE)?, false));
+            let name = PeerName::not_asked(io);
+            return Ok((Checked::new(io, pin, name, Residuals::NONE)?, false));
         }
         return Err(io.fail(
             ErrorKind::PeerFailedVerification,
@@ -854,10 +855,11 @@ pub(crate) fn check_peer(
     };
     info_cert(&cert, io)?;
     info_chain(ssl, io);
-    let mut name = None;
-    if identity.verify_host {
-        name = Some(verify_host(&cert, host, kind, io)?);
-    }
+    let name = if identity.verify_host {
+        PeerName::from(verify_host(&cert, host, kind, io)?)
+    } else {
+        PeerName::not_asked(io)
+    };
     // SAFETY: the session's SSL.
     let verified = unsafe { openssl_sys::SSL_get_verify_result(ssl.as_ptr()) };
     io.verified(verified);
@@ -920,7 +922,7 @@ pub(crate) fn check_peer(
             }
         }
     };
-    let checked = Checked::named(io, pin, name, Residuals::NONE)?;
+    let checked = Checked::new(io, pin, name, Residuals::NONE)?;
     Ok((checked, by_sectrust))
 }
 

@@ -523,9 +523,10 @@ witness: curl-openssl a_transfer_checking_the_status_resumes_no_session
 file: crates/curl-openssl/src/x509.rs
 witness: curl-openssl a_verified_get_reads_the_body
 --- old
-        name = Some(verify_host(&cert, host, kind, io)?);
+        PeerName::from(verify_host(&cert, host, kind, io)?)
 --- new
         verify_host(&cert, host, kind, io)?;
+        PeerName::not_asked(io)
 
 === a handshake put off says the selected protocol, none yet, not the one it resumed
 file: crates/curl-openssl/src/ssl.rs

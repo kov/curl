@@ -22,7 +22,7 @@ use curl_core::tls::{
     Alpn, BindingNotes, Chosen, Goodbye, Handshake, RecvFailed, SendFailed, TlsCx, TlsIdentity,
     TlsIo, TlsNative, TlsPeer, TlsPeerKind, TlsSession, TlsShared, TlsWait,
 };
-use curl_core::tls::{Checked, Residuals, Shaken};
+use curl_core::tls::{Checked, PeerName, Residuals, Shaken};
 use curl_os::error::ErrorText;
 
 use crate::client;
@@ -775,13 +775,16 @@ impl Session {
             }
         };
         let ctx = self.ctx.as_ref().expect("checked above");
-        if self.identity.verify_peer && self.manual {
-            verify::certificate(io, ctx, &self.identity, &self.shared, &self.host, true)?;
+        let name = if self.identity.verify_peer && self.manual {
+            verify::certificate(io, ctx, &self.identity, &self.shared, &self.host, true)?
         } else if !self.identity.verify_peer && self.identity.verify_host {
-            verify::host(io, ctx, &self.host)?;
-        }
-        // SSPI's own check matched the name, or the manual one did.
-        let checked = Checked::new(io, pin, Residuals::NONE)?;
+            verify::host(io, ctx, &self.host)?
+        } else {
+            // SSPI's own check matched the name in the handshake, where
+            // the host is checked.
+            PeerName::by_handshake(io)
+        };
+        let checked = Checked::new(io, pin, name, Residuals::NONE)?;
         if complete {
             self.step = Step::Three(checked);
         }

@@ -17,7 +17,7 @@ use curl_core::tls::{
     Alpn, BindingNotes, Chosen, Goodbye, Handshake, RecvFailed, SendFailed, SharedKeyLog, Text,
     TlsIdentity, TlsIo, TlsNative, TlsPeer, TlsSession, TlsWait,
 };
-use curl_core::tls::{Checked, Residuals, Shaken, TlsCx};
+use curl_core::tls::{Checked, PeerName, Residual, Residuals, Shaken, TlsCx};
 
 use crate::files::{self, Read};
 use crate::library::{Call, Conn as _, Errno, Plain, Rustls, TLS1_2, TLS1_3};
@@ -960,7 +960,15 @@ fn checked(io: &mut TlsCx<'_>) -> Result<Checked, ErrorKind> {
         ));
     };
     let residuals = Residuals::NONE.host_check_follows_chain(io);
-    Checked::new(io, pin, residuals)
+    // The verifier, set with the server's name where the peer is
+    // verified, matched it in the handshake; where the peer is not, there
+    // is none.
+    let name = if residuals.has(Residual::HostCheckFollowsChain) {
+        PeerName::not_asked(io)
+    } else {
+        PeerName::by_handshake(io)
+    };
+    Checked::new(io, pin, name, residuals)
 }
 
 impl<G: Rustls> TlsSession for Session<G> {

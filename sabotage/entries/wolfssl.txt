@@ -66,7 +66,7 @@ witness: curl-wolfssl tests::a_session_allowing_early_data_puts_the_handshake_of
 file: crates/curl-wolfssl/src/session.rs
 witness: curl-wolfssl tests::an_address_gets_no_sni_and_is_checked_after_the_handshake
 --- old
-                detail = sys::DOMAIN_NAME_MISMATCH;
+                        detail = sys::DOMAIN_NAME_MISMATCH;
 --- new
 
 === a missing signer fails a peer that is not verified
@@ -180,27 +180,25 @@ witness: curl-wolfssl tests::quic::a_quic_ticket_is_kept_for_h3_with_its_transpo
 --- new
                     io.return_session(Some(ticket));
 
-=== a QUIC peer fails its check on any answer but a match
-file: crates/curl-wolfssl/src/quic.rs
-witness: curl-wolfssl tests::quic::a_peer_fails_its_check_only_where_the_library_says_it_does_not_match
+=== the library's answers to the name's check are a match unless they say failure
+file: crates/curl-wolfssl/src/session.rs
+witness: curl-wolfssl tests::quic::a_peer_passes_its_check_only_where_the_library_says_it_matches
 --- old
-            Some(sys::WOLFSSL_FAILURE) => return Err(ErrorKind::PeerFailedVerification),
+    LibraryAnswer::of(io, rc, sys::WOLFSSL_SUCCESS)
 --- new
-            Some(rc) if rc != sys::WOLFSSL_SUCCESS => {
-                return Err(ErrorKind::PeerFailedVerification);
-            }
+    LibraryAnswer::of(io, rc != sys::WOLFSSL_FAILURE, true)
 
 === a QUIC peer without a certificate passes its check
 file: crates/curl-wolfssl/src/quic.rs
-witness: curl-wolfssl tests::quic::a_peer_fails_its_check_only_where_the_library_says_it_does_not_match
+witness: curl-wolfssl tests::quic::a_peer_passes_its_check_only_where_the_library_says_it_matches
 --- old
-            None => return Err(ErrorKind::OutOfMemory),
+        let rc = rc.ok_or(ErrorKind::OutOfMemory)?;
 --- new
-            None => {}
+        let rc = rc.unwrap_or(crate::sys::WOLFSSL_SUCCESS);
 
 === a QUIC peer that fails its check keeps its sessions
 file: crates/curl-wolfssl/src/quic.rs
-witness: curl-wolfssl tests::quic::a_peer_fails_its_check_only_where_the_library_says_it_does_not_match
+witness: curl-wolfssl tests::quic::a_peer_passes_its_check_only_where_the_library_says_it_matches
 --- old
                 cx.forget_sessions();
 --- new
@@ -363,9 +361,17 @@ witness: curl-wolfssl trust::tests::a_store_a_context_handler_may_change_is_not_
 file: crates/curl-wolfssl/src/session.rs
 witness: curl-wolfssl tests::the_name_is_checked_whether_or_not_the_chain_is
 --- old
-        Checked::new(io, pin, Residuals::NONE)
+            Named::Found(name) => (name, Residuals::NONE),
 --- new
-        Checked::new(io, pin, Residuals::NONE.host_check_follows_chain(io))
+            Named::Found(name) => (name, Residuals::NONE.host_check_follows_chain(io)),
+
+=== a handshake let off at a missing signer is not said to leave the name unchecked
+file: crates/curl-wolfssl/src/session.rs
+witness: curl-wolfssl tests::the_handshake_waits_and_fails_as_c_s
+--- old
+                Residuals::NONE.host_check_follows_chain(io),
+--- new
+                Residuals::NONE,
 
 === a trust store set up is set up again at the next read
 file: crates/curl-wolfssl/src/trust.rs

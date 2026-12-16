@@ -1,9 +1,11 @@
 //! What a session proves of its peer as its handshake ends (`Checked`):
-//! the checks curl-core makes itself, bound to the session's identity,
-//! and the weaknesses its backend reports it kept (`Residuals`). The
-//! checks a library makes (the chain, the status, the issuer, the name
-//! where the library matches it) are not proved here: their tests and
-//! sabotage entries guard them.
+//! the checks curl-core makes itself, how the peer's name was found to be
+//! the host's (`PeerName`), each bound to the session's identity, and the
+//! weaknesses its backend reports it kept (`Residuals`). The checks a
+//! library makes (the chain, the status, the issuer, the name where the
+//! library matches it) are not proved here: their tests, sabotage entries
+//! and the peer-name case table (`inventory/measure/peername.py`) guard
+//! them.
 
 use std::fmt;
 
@@ -68,13 +70,117 @@ impl Residuals {
     }
 }
 
+/// Who found the peer's name to be the host's, or that no one was asked.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NamedBy {
+    /// curl-core's matcher, over the names the library read from the
+    /// certificate (`hostcheck::check`).
+    Core,
+    /// The library, asked once the handshake was done, and answering the
+    /// one value it gives for a match ([`LibraryAnswer::of`]).
+    Library,
+    /// The handshake, the library set to fail it on a name that does not
+    /// match, succeeded ([`PeerName::by_handshake`]). That is all it
+    /// says: the match happened inside the library, which gives no answer
+    /// of its own to take (mbedTLS, Rustls, SSPI, wolfSSL for a name with
+    /// the chain verified); the peer-name case table is its control.
+    Handshake,
+    /// No one: the identity does not ask for the name to be checked, or
+    /// the backend checks it only with the chain and the chain is not
+    /// verified (`Residual::HostCheckFollowsChain`).
+    NotAsked,
+}
+
+/// How the peer's name was found to be the host's, for one session's
+/// identity: what [`Checked::new`] takes of the name. Made by
+/// `hostcheck::check` (curl-core's match), by a [`LibraryAnswer`] that
+/// matched, by [`PeerName::by_handshake`] or by [`PeerName::not_asked`];
+/// a mismatch makes none.
+#[derive(Debug)]
+pub struct PeerName {
+    identity: TryArc<TlsIdentity>,
+    by: NamedBy,
+}
+
+impl PeerName {
+    fn made(io: &TlsCx<'_>, by: NamedBy) -> PeerName {
+        PeerName {
+            identity: io.identity().clone(),
+            by,
+        }
+    }
+
+    /// The handshake succeeded, its library set to fail it where the
+    /// peer's name does not match and the identity asks for the name to
+    /// be checked: [`NamedBy::Handshake`] where it asks,
+    /// [`NamedBy::NotAsked`] where it does not.
+    pub fn by_handshake(io: &TlsCx<'_>) -> PeerName {
+        let by = if io.identity().verify_host {
+            NamedBy::Handshake
+        } else {
+            NamedBy::NotAsked
+        };
+        PeerName::made(io, by)
+    }
+
+    /// The name was not checked. [`Checked::new`] takes it only where the
+    /// identity does not ask for the name, or the check kept
+    /// `Residual::HostCheckFollowsChain`.
+    pub fn not_asked(io: &TlsCx<'_>) -> PeerName {
+        PeerName::made(io, NamedBy::NotAsked)
+    }
+
+    /// Who named the peer.
+    pub fn by(&self) -> NamedBy {
+        self.by
+    }
+
+    /// Made for `identity`.
+    fn is_for(&self, identity: &TryArc<TlsIdentity>) -> bool {
+        TryArc::ptr_eq(&self.identity, identity)
+    }
+}
+
+/// curl-core's match.
+impl From<NameMatch> for PeerName {
+    fn from(name: NameMatch) -> PeerName {
+        PeerName {
+            identity: name.into_identity(),
+            by: NamedBy::Core,
+        }
+    }
+}
+
+/// A TLS library's answer to whether the peer's certificate names the
+/// host, asked once the handshake is done: only a match carries the
+/// token a check is made of.
+#[derive(Debug)]
+pub enum LibraryAnswer {
+    Matched(PeerName),
+    Mismatch,
+}
+
+impl LibraryAnswer {
+    /// The library answered `answer`, and gives `yes` for a match and for
+    /// nothing else: a match only if the two are equal. Any other answer
+    /// is a mismatch, a refusal and an error alike, so no answer the
+    /// binding did not foresee can be taken for a match.
+    pub fn of<T: PartialEq>(io: &TlsCx<'_>, answer: T, yes: T) -> LibraryAnswer {
+        if answer == yes {
+            LibraryAnswer::Matched(PeerName::made(io, NamedBy::Library))
+        } else {
+            LibraryAnswer::Mismatch
+        }
+    }
+}
+
 /// The session's peer was checked, as far as curl-core proves it: the
-/// pinned key compared where the identity pins one, and, where the
-/// backend's name check is curl-core's, the name matched where the
-/// identity asks for it; each for this session's identity. Made only by
-/// [`Checked::new`] and [`Checked::named`], from data curl-core reads
-/// itself. A connection's TLS layer, and its QUIC connection, take a
-/// session as open only with one for their own identity.
+/// pinned key compared where the identity pins one, and the name found
+/// to be the host's where the identity asks for it, by curl-core, by the
+/// library's answer or by its handshake (`PeerName`); each for this
+/// session's identity. Made only by [`Checked::new`], from tokens only
+/// curl-core makes. A connection's TLS layer, and its QUIC connection,
+/// take a session as open only with one for their own identity.
 ///
 /// Neither it nor the tokens it is made of can be made outside their
 /// modules, as a backend crate sees them:
@@ -83,7 +189,7 @@ impl Residuals {
 /// let c = curl_core::tls::Checked {
 ///     identity: unimplemented!(),
 ///     pinned: true,
-///     named_in_core: true,
+///     named: curl_core::tls::NamedBy::Core,
 ///     residuals: curl_core::tls::Residuals::NONE,
 /// };
 /// ```
@@ -96,54 +202,41 @@ impl Residuals {
 /// ```compile_fail
 /// let n = curl_core::tls::hostcheck::NameMatch { identity: unimplemented!() };
 /// ```
+/// ```compile_fail
+/// let n = curl_core::tls::PeerName {
+///     identity: unimplemented!(),
+///     by: curl_core::tls::NamedBy::Library,
+/// };
+/// ```
 #[derive(Clone)]
 pub struct Checked {
     identity: TryArc<TlsIdentity>,
     pinned: bool,
-    /// The name was matched by curl-core (or not asked for), not by the
-    /// library.
-    named_in_core: bool,
+    named: NamedBy,
     residuals: Residuals,
 }
 
 impl Checked {
-    /// The check of a session whose library matches the peer's name, its
-    /// pin `pin`, keeping `residuals`. Fails closed if `pin` is not this
-    /// session's.
+    /// The check of a session: its pin `pin`, its peer's name `name`,
+    /// keeping `residuals`. Fails closed if a token is not this
+    /// session's, or if the identity asks for the name to be checked and
+    /// `name` says it was not, unless the residuals say the backend's
+    /// check follows the chain.
     pub fn new(
         io: &mut TlsCx<'_>,
         pin: Pinned,
-        residuals: Residuals,
-    ) -> Result<Checked, ErrorKind> {
-        Checked::made(io, pin, None, false, residuals)
-    }
-
-    /// The check of a session whose peer's name curl-core matches
-    /// (`hostcheck::check`): `name`, which the identity asking for the
-    /// name to be checked must have. Fails closed without it, or if a
-    /// token is not this session's.
-    pub fn named(
-        io: &mut TlsCx<'_>,
-        pin: Pinned,
-        name: Option<NameMatch>,
-        residuals: Residuals,
-    ) -> Result<Checked, ErrorKind> {
-        Checked::made(io, pin, name, true, residuals)
-    }
-
-    fn made(
-        io: &mut TlsCx<'_>,
-        pin: Pinned,
-        name: Option<NameMatch>,
-        in_core: bool,
+        name: PeerName,
         residuals: Residuals,
     ) -> Result<Checked, ErrorKind> {
         let identity = io.identity().clone();
         let why = if !pin.is_for(&identity) {
             Some("a pin checked for another session")
-        } else if name.as_ref().is_some_and(|n| !n.is_for(&identity)) {
+        } else if !name.is_for(&identity) {
             Some("a name matched for another session")
-        } else if in_core && identity.verify_host && name.is_none() {
+        } else if name.by == NamedBy::NotAsked
+            && identity.verify_host
+            && !residuals.has(Residual::HostCheckFollowsChain)
+        {
             Some("the peer's name was not checked")
         } else {
             None
@@ -162,7 +255,7 @@ impl Checked {
         Ok(Checked {
             pinned: pin.matched(),
             identity,
-            named_in_core: in_core,
+            named: name.by,
             residuals,
         })
     }
@@ -175,6 +268,11 @@ impl Checked {
     /// The pinned key was compared and matched; else none was pinned.
     pub fn pinned(&self) -> bool {
         self.pinned
+    }
+
+    /// Who found the peer's name to be the host's.
+    pub fn named(&self) -> NamedBy {
+        self.named
     }
 
     /// It was made for the connection whose sessions `peer` names: the
@@ -195,7 +293,7 @@ impl Checked {
         Checked {
             identity: io.identity().clone(),
             pinned: false,
-            named_in_core: false,
+            named: NamedBy::NotAsked,
             residuals: Residuals::NONE.with(Residual::Testing),
         }
     }
@@ -207,7 +305,7 @@ impl Checked {
         Checked {
             identity: peer.identity().clone(),
             pinned: false,
-            named_in_core: false,
+            named: NamedBy::NotAsked,
             residuals: Residuals::NONE.with(Residual::Testing),
         }
     }
@@ -219,7 +317,7 @@ impl PartialEq for Checked {
     fn eq(&self, other: &Checked) -> bool {
         TryArc::ptr_eq(&self.identity, &other.identity)
             && self.pinned == other.pinned
-            && self.named_in_core == other.named_in_core
+            && self.named == other.named
             && self.residuals == other.residuals
     }
 }
@@ -230,7 +328,7 @@ impl fmt::Debug for Checked {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Checked")
             .field("pinned", &self.pinned)
-            .field("named_in_core", &self.named_in_core)
+            .field("named", &self.named)
             .field("residuals", &self.residuals)
             .finish_non_exhaustive()
     }

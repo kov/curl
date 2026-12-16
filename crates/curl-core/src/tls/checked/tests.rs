@@ -38,7 +38,8 @@ fn the_pin_is_read_from_the_session_s_identity() {
     with(&id, b"example.com", |cx| {
         let p = not_asked(cx);
         assert!(!p.matched());
-        let c = Checked::new(cx, p, Residuals::NONE).unwrap();
+        let name = PeerName::by_handshake(cx);
+        let c = Checked::new(cx, p, name, Residuals::NONE).unwrap();
         assert!(!c.pinned());
     });
     // The SHA-256 of `spki`, in base64.
@@ -53,7 +54,8 @@ fn the_pin_is_read_from_the_session_s_identity() {
             panic!("a key pinned")
         };
         let p = ask.check(cx, spki).unwrap();
-        let c = Checked::new(cx, p, Residuals::NONE).unwrap();
+        let name = PeerName::not_asked(cx);
+        let c = Checked::new(cx, p, name, Residuals::NONE).unwrap();
         assert!(c.pinned());
         let Pin::Asked(ask) = pin::of(cx) else {
             panic!("a key pinned")
@@ -74,18 +76,28 @@ fn a_token_of_another_session_fails_closed() {
         (
             not_asked(cx),
             hostcheck::check(cx, CertName::Dns(b"example.com")).unwrap(),
+            LibraryAnswer::of(cx, 1, 1),
         )
     });
     let ours = identity(true, true, None);
     let mut notes = Notes::default();
     TlsCx::testing(&ours, b"example.com", &mut notes, |_, cx| {
+        let name = PeerName::by_handshake(cx);
         assert_eq!(
-            Checked::new(cx, theirs.0, Residuals::NONE).unwrap_err(),
+            Checked::new(cx, theirs.0, name, Residuals::NONE).unwrap_err(),
             ErrorKind::PeerFailedVerification
         );
         let pin = not_asked(cx);
         assert_eq!(
-            Checked::named(cx, pin, Some(theirs.1), Residuals::NONE).unwrap_err(),
+            Checked::new(cx, pin, theirs.1.into(), Residuals::NONE).unwrap_err(),
+            ErrorKind::PeerFailedVerification
+        );
+        let LibraryAnswer::Matched(name) = theirs.2 else {
+            panic!("1 is the answer for a match")
+        };
+        let pin = not_asked(cx);
+        assert_eq!(
+            Checked::new(cx, pin, name, Residuals::NONE).unwrap_err(),
             ErrorKind::PeerFailedVerification
         );
     });
@@ -107,24 +119,76 @@ fn a_token_of_another_session_fails_closed() {
     );
 }
 
-/// Where curl-core matches the name, a check without a match fails
-/// closed if the name is to be checked, whether the peer is or not; not
-/// otherwise.
+/// A check whose name was not checked fails closed if the name is to be
+/// checked, whether the peer is or not, unless the backend's check
+/// follows the chain and the chain is not verified; not otherwise. A
+/// name curl-core matched, a library's match or a handshake's makes one.
 #[test]
-fn a_name_checked_in_core_cannot_be_left_out() {
+fn a_name_not_checked_fails_closed_where_it_is_asked() {
     for (verify_peer, verify_host) in [(true, true), (false, true), (true, false), (false, false)] {
         let id = identity(verify_peer, verify_host, None);
         with(&id, b"example.com", |cx| {
+            let case = (verify_peer, verify_host);
             let pin = not_asked(cx);
-            let r = Checked::named(cx, pin, None, Residuals::NONE);
-            assert_eq!(r.is_ok(), !verify_host, "{verify_peer} {verify_host}");
+            let name = PeerName::not_asked(cx);
+            let r = Checked::new(cx, pin, name, Residuals::NONE);
+            assert_eq!(r.is_ok(), !verify_host, "{case:?}");
+            let follows = Residuals::NONE.host_check_follows_chain(cx);
             let pin = not_asked(cx);
-            let name = hostcheck::check(cx, CertName::Dns(b"*.com"));
-            assert!(name.is_none(), "a wildcard covers no whole domain");
-            let name = hostcheck::check(cx, CertName::Dns(b"EXAMPLE.com"));
-            assert!(Checked::named(cx, pin, name, Residuals::NONE).is_ok());
+            let name = PeerName::not_asked(cx);
+            let r = Checked::new(cx, pin, name, follows);
+            assert_eq!(r.is_ok(), !verify_host || !verify_peer, "{case:?}");
+            assert!(
+                hostcheck::check(cx, CertName::Dns(b"*.com")).is_none(),
+                "a wildcard covers no whole domain"
+            );
+            let pin = not_asked(cx);
+            let name = hostcheck::check(cx, CertName::Dns(b"EXAMPLE.com")).unwrap();
+            let c = Checked::new(cx, pin, name.into(), Residuals::NONE).unwrap();
+            assert_eq!(c.named(), NamedBy::Core);
+            let LibraryAnswer::Matched(name) = LibraryAnswer::of(cx, true, true) else {
+                panic!("the answer for a match")
+            };
+            let pin = not_asked(cx);
+            let c = Checked::new(cx, pin, name, Residuals::NONE).unwrap();
+            assert_eq!(c.named(), NamedBy::Library);
+            let pin = not_asked(cx);
+            let name = PeerName::by_handshake(cx);
+            let c = Checked::new(cx, pin, name, Residuals::NONE).unwrap();
+            // A handshake matched the name only where it was asked to.
+            let by = if verify_host {
+                NamedBy::Handshake
+            } else {
+                NamedBy::NotAsked
+            };
+            assert_eq!(c.named(), by, "{case:?}");
         });
     }
+}
+
+/// A library's answer is a match only where it is the library's one
+/// answer for a match: a refusal, an error or a value no one foresaw is
+/// a mismatch, which makes no name to check a session with.
+#[test]
+fn a_library_s_answer_matches_only_as_its_one_answer_for_a_match() {
+    let id = identity(true, true, None);
+    with(&id, b"example.com", |cx| {
+        let matched = |answer: LibraryAnswer| match answer {
+            LibraryAnswer::Matched(name) => {
+                assert_eq!(name.by(), NamedBy::Library);
+                true
+            }
+            LibraryAnswer::Mismatch => false,
+        };
+        // A library that answers 1 for a match, 0 for none and below 0
+        // for an error.
+        assert!(matched(LibraryAnswer::of(cx, 1, 1)));
+        for answer in [0, -1, -2, 2, i32::MIN, i32::MAX] {
+            assert!(!matched(LibraryAnswer::of(cx, answer, 1)), "{answer}");
+        }
+        assert!(matched(LibraryAnswer::of(cx, true, true)));
+        assert!(!matched(LibraryAnswer::of(cx, false, true)));
+    });
 }
 
 /// The name matched is the session's peer's: a DNS name or a common name
@@ -171,7 +235,8 @@ fn residuals_are_kept_where_they_weaken_the_check() {
                 verify_host && !verify_peer
             );
             let pin = not_asked(cx);
-            let c = Checked::new(cx, pin, r).unwrap();
+            let name = PeerName::by_handshake(cx);
+            let c = Checked::new(cx, pin, name, r).unwrap();
             assert!(!c.residuals().has(Residual::AppHadContext));
             assert!(!c.residuals().has(Residual::Testing));
         });
@@ -193,7 +258,8 @@ fn residuals_are_kept_where_they_weaken_the_check() {
     kept.context = Some(ContextHandler::default());
     TlsCx::testing_kept(&id, b"example.com", &mut kept, |_, cx| {
         let pin = not_asked(cx);
-        let c = Checked::new(cx, pin, Residuals::NONE).unwrap();
+        let name = PeerName::by_handshake(cx);
+        let c = Checked::new(cx, pin, name, Residuals::NONE).unwrap();
         assert!(c.residuals().has(Residual::AppHadContext));
         assert!(Checked::testing(cx).residuals().has(Residual::Testing));
     });
@@ -216,7 +282,8 @@ fn a_check_is_for_its_own_identity() {
         SessionPeer::new(&equal, &origin, None, &"test", crate::conn::Dial::Stream).unwrap();
     let c = with(&id, b"example.com", |cx| {
         let pin = not_asked(cx);
-        Checked::new(cx, pin, Residuals::NONE).unwrap()
+        let name = PeerName::by_handshake(cx);
+        Checked::new(cx, pin, name, Residuals::NONE).unwrap()
     });
     assert!(c.is_for(&mine));
     assert!(!c.is_for(&theirs));
@@ -262,24 +329,26 @@ fn test_util_is_enabled_only_for_tests() {
 #[test]
 fn checks_are_equal_only_where_all_they_say_is() {
     let id = identity(true, true, None);
-    let check = |id: &TryArc<TlsIdentity>, pinned, named_in_core, residuals| Checked {
+    let check = |id: &TryArc<TlsIdentity>, pinned, named, residuals| Checked {
         identity: id.clone(),
         pinned,
-        named_in_core,
+        named,
         residuals,
     };
     let none = Residuals::NONE;
-    let base = check(&id, false, false, none);
-    assert_eq!(base, check(&id, false, false, none));
+    let base = check(&id, false, NamedBy::Library, none);
+    assert_eq!(base, check(&id, false, NamedBy::Library, none));
     let copy = identity(true, true, None);
-    assert_ne!(base, check(&copy, false, false, none));
-    assert_ne!(base, check(&id, true, false, none));
-    assert_ne!(base, check(&id, false, true, none));
+    assert_ne!(base, check(&copy, false, NamedBy::Library, none));
+    assert_ne!(base, check(&id, true, NamedBy::Library, none));
+    for other in [NamedBy::Core, NamedBy::Handshake, NamedBy::NotAsked] {
+        assert_ne!(base, check(&id, false, other, none));
+    }
     let weak = none.with(Residual::AppHadContext);
-    assert_ne!(base, check(&id, false, false, weak));
+    assert_ne!(base, check(&id, false, NamedBy::Library, weak));
     assert_eq!(
-        format!("{:?}", check(&id, true, false, weak)),
-        "Checked { pinned: true, named_in_core: false, residuals: Residuals(2), .. }"
+        format!("{:?}", check(&id, true, NamedBy::Core, weak)),
+        "Checked { pinned: true, named: Core, residuals: Residuals(2), .. }"
     );
 }
 

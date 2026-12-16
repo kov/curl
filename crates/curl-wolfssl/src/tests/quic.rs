@@ -277,13 +277,16 @@ fn the_peer_is_reported_and_checked_as_the_quic_library_says_the_handshake_is_do
 }
 
 #[test]
-fn a_peer_fails_its_check_only_where_the_library_says_it_does_not_match() {
+fn a_peer_passes_its_check_only_where_the_library_says_it_matches() {
     let id = plain();
-    // The library's failure, alone of its answers, fails the check, with
-    // no words, and the peer's sessions are forgotten.
+    // The library's success, alone of its answers, passes the check; any
+    // other fails it, with no words, and the peer's sessions are
+    // forgotten.
     for (answer, want) in [
+        (Some(1), Some(Ok(()))),
         (Some(0), Some(Err(ErrorKind::PeerFailedVerification))),
-        (Some(-1), Some(Ok(()))),
+        (Some(-1), Some(Err(ErrorKind::PeerFailedVerification))),
+        (Some(2), Some(Err(ErrorKind::PeerFailedVerification))),
         (None, Some(Err(ErrorKind::OutOfMemory))),
     ] {
         let lib = Fake::new(World {

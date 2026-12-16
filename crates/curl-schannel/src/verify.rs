@@ -16,8 +16,9 @@ use curl_core::error::ErrorKind;
 use curl_core::options::{CaCache, SslOptions};
 use curl_core::report::CertInfo;
 use curl_core::time::Instant;
+use curl_core::tls::hostcheck::{self, CertName};
 use curl_core::tls::pin::{PinAsk, Pinned};
-use curl_core::tls::{TlsCx, TlsIdentity, TlsShared, hostcheck, x509};
+use curl_core::tls::{PeerName, TlsCx, TlsIdentity, TlsShared, x509};
 use curl_os::error::ErrorText;
 
 use crate::crypt::{self, AltNames, CertStore, ChainEngine, NameList, PemStage, trust};
@@ -158,12 +159,14 @@ fn address(host: &[u8]) -> Option<Vec<u8>> {
     Some(bytes)
 }
 
-/// The peer's certificate names `host` (`Curl_verify_host`).
-pub(crate) fn host(io: &mut TlsCx<'_>, ctx: &Context, host: &[u8]) -> Result<(), ErrorKind> {
+/// The peer's certificate names `host`, the session's peer
+/// (`Curl_verify_host`): the names CryptoAPI reads from it, matched by
+/// curl-core.
+pub(crate) fn host(io: &mut TlsCx<'_>, ctx: &Context, host: &[u8]) -> Result<PeerName, ErrorKind> {
     let fail = ErrorKind::PeerFailedVerification;
     let cert = peer_cert(io, ctx)?;
     let shown = Text(host);
-    if let Some(ip) = address(host) {
+    if address(host).is_some() {
         let addrs = match cert.ip_addresses() {
             Ok(a) => a,
             Err(AltNames::OutOfMemory) => return Err(ErrorKind::OutOfMemory),
@@ -178,11 +181,15 @@ pub(crate) fn host(io: &mut TlsCx<'_>, ctx: &Context, host: &[u8]) -> Result<(),
                 return Err(io.fail(fail, format_args!("{text}")));
             }
         };
-        if addrs.contains(&ip) {
+        // The address is the session's peer's, as curl-core reads it.
+        if let Some(matched) = addrs
+            .iter()
+            .find_map(|a| hostcheck::check(io, CertName::Ip(a)))
+        {
             io.info(format_args!(
                 "schannel: connection hostname ({shown}) matched cert's IP address!"
             ));
-            return Ok(());
+            return Ok(matched.into());
         }
         // C says nothing more of an address no name matched.
         return Err(fail);
@@ -220,12 +227,12 @@ pub(crate) fn host(io: &mut TlsCx<'_>, ctx: &Context, host: &[u8]) -> Result<(),
         ));
     }
     for name in &names {
-        if hostcheck::names(name, host) {
+        if let Some(matched) = hostcheck::check(io, CertName::Dns(name)) {
             io.info(format_args!(
                 "schannel: connection hostname ({shown}) validated against certificate name ({})",
                 Text(name)
             ));
-            return Ok(());
+            return Ok(matched.into());
         }
         io.info(format_args!(
             "schannel: connection hostname ({shown}) did not match against certificate name ({})",
@@ -402,7 +409,8 @@ fn trust_store(
 }
 
 /// The peer's chain and name checked (`Curl_verify_certificate`): against
-/// the CA file or blob if `manual`.
+/// the CA file or blob if `manual`; the name where the host is to be
+/// checked.
 pub(crate) fn certificate(
     io: &mut TlsCx<'_>,
     ctx: &Context,
@@ -410,7 +418,7 @@ pub(crate) fn certificate(
     shared: &TlsShared,
     host_name: &[u8],
     manual: bool,
-) -> Result<(), ErrorKind> {
+) -> Result<PeerName, ErrorKind> {
     let fail = ErrorKind::PeerFailedVerification;
     let cert = peer_cert(io, ctx)?;
     let o = &identity.options;
@@ -466,7 +474,7 @@ pub(crate) fn certificate(
     if identity.verify_host {
         return host(io, ctx, host_name);
     }
-    Ok(())
+    Ok(PeerName::not_asked(io))
 }
 
 /// The peer's chain, reported (`schannel_connect_step3`'s certinfo):

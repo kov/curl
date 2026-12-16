@@ -700,6 +700,12 @@ fn the_handshake_waits_and_fails_as_c_s() {
         &notes,
         "info: CA signer not available for verification, continuing anyway"
     ));
+    // The name left unchecked so, the check keeps it.
+    let world = World {
+        scripts: vec![("connect", vec![Act::Return(-1, sys::ASN_NO_SIGNER_E)])],
+        ..World::default()
+    };
+    assert!(residuals_of(world, &lax).has(Residual::HostCheckFollowsChain));
     // Failed once, it fails the same again.
     let world = World {
         scripts: vec![("connect", vec![Act::Return(-1, sys::ASN_AFTER_DATE_E)])],

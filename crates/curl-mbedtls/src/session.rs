@@ -18,7 +18,7 @@ use curl_core::tls::{
     Text, TlsCx, TlsIdentity, TlsIo, TlsNative, TlsPeer, TlsPeerKind, TlsSession, TlsTicket,
     TlsWait,
 };
-use curl_core::tls::{Checked, Residuals, Shaken};
+use curl_core::tls::{Checked, PeerName, Residuals, Shaken};
 
 use crate::library::{
     AGAIN, Call, Conn as _, Hex, LowHex, Mbedtls, Rc, Resume, Saved, as_c, c_string,
@@ -547,8 +547,10 @@ impl<G: Mbedtls> Session<G> {
                 crate::verify::pinned_key(self.lib, io, conn.peer_cert(), ask)?
             }
         };
-        // The library matched the name, as its verify callback says.
-        let checked = Checked::new(io, pin, Residuals::NONE)?;
+        // The library matched the name in the handshake, its verify
+        // callback keeping the name's failure where the host is checked.
+        let name = PeerName::by_handshake(io);
+        let checked = Checked::new(io, pin, name, Residuals::NONE)?;
         if self.alpn != Alpn::None {
             let conn = self.conn.as_ref().expect("made at the first step");
             let chosen = conn.alpn_selected().unwrap_or_default();

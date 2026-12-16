@@ -21,7 +21,7 @@ use curl_core::tls::{
     SendFailed, SharedKeyLog, Text, TlsCx, TlsIdentity, TlsIo, TlsNative, TlsPeer, TlsPeerKind,
     TlsSession, TlsShared, TlsTicket, TlsWait,
 };
-use curl_core::tls::{Checked, Residuals, Shaken};
+use curl_core::tls::{Checked, LibraryAnswer, PeerName, Residuals, Shaken};
 
 use crate::library::{
     AGAIN, AlpnGot, Call, Ctx as _, FileType, IoResult, IoState, NoCtx, PeerKey, Rc, Reach, Resume,
@@ -97,6 +97,20 @@ fn fatal(detail: i32, waited: bool) -> bool {
         )
 }
 
+/// How a handshake left the peer's name.
+enum Named {
+    /// Not found: the peer's check takes it as not checked, which fails
+    /// where the host is to be checked.
+    Unknown,
+    /// Found by the handshake, or by the library's answer after it.
+    Found(PeerName),
+    /// The handshake stopped at a chain it found no signer for and was
+    /// let off, the peer not to be verified, as C lets it off
+    /// (`wssl_handshake`): the name is not checked, a weakness the check
+    /// keeps.
+    LetOff,
+}
+
 /// The session's object of a library's context.
 pub(crate) type SslOf<W> = <<W as Wolfssl>::Ctx as crate::library::Ctx>::Ssl;
 
@@ -135,6 +149,9 @@ pub(crate) struct Session<W: Wolfssl> {
     early: Early,
     /// What ALPN agreed (`connssl->negotiated.alpn`).
     negotiated: Option<Chosen>,
+    /// How the handshake left the peer's name, from its end to the peer's
+    /// check.
+    named: Named,
     /// A QUIC connection's: the QUIC library carries its records
     /// (`TRNSPRT_QUIC`).
     quic: bool,
@@ -200,6 +217,7 @@ impl<W: Wolfssl> Session<W> {
             deferred: None,
             early: Early::None,
             negotiated: None,
+            named: Named::Unknown,
             quic: false,
             quic_early: None,
             quic_decided: false,
@@ -927,6 +945,11 @@ impl<W: Wolfssl> Session<W> {
                 format_args!("unable to get peer certificate"),
             ));
         }
+        if ret == sys::WOLFSSL_SUCCESS {
+            // The library's name check in the handshake, set where the
+            // host is checked (`wolfSSL_check_domain_name`).
+            self.named = Named::Found(PeerName::by_handshake(io));
+        }
         if ret == sys::WOLFSSL_SUCCESS && self.identity.verify_host {
             // What the library's name check left unchecked: an address,
             // which it cannot check, and a name where the chain is not
@@ -955,8 +978,12 @@ impl<W: Wolfssl> Session<W> {
                     ));
                 };
                 ret = rc;
-                if rc != sys::WOLFSSL_SUCCESS {
-                    detail = sys::DOMAIN_NAME_MISMATCH;
+                match name_answer(io, rc) {
+                    LibraryAnswer::Matched(name) => self.named = Named::Found(name),
+                    LibraryAnswer::Mismatch => {
+                        self.named = Named::Unknown;
+                        detail = sys::DOMAIN_NAME_MISMATCH;
+                    }
                 }
             }
         }
@@ -993,6 +1020,7 @@ impl<W: Wolfssl> Session<W> {
                 io.info(format_args!(
                     "CA signer not available for verification, continuing anyway"
                 ));
+                self.named = Named::LetOff;
                 Ok(Handshake::Done)
             }
             sys::ASN_AFTER_DATE_E => Err(io.fail(
@@ -1061,11 +1089,20 @@ impl<W: Wolfssl> Session<W> {
     /// pinned one, if one is (`Curl_wssl_verify_pinned`); the library
     /// matched its name, and the handshake checked it again on the peer's
     /// certificate where the chain is not verified, as it checked an
-    /// address: no weakness kept.
+    /// address: no weakness kept, but where a handshake was let off at a
+    /// missing signer with its name unchecked.
     fn check_peer(&mut self, io: &mut TlsCx<'_>) -> Result<Checked, ErrorKind> {
         let ssl = self.ssl.as_ref().expect("made at the first step");
         let pin = verify_pinned(ssl, io)?;
-        Checked::new(io, pin, Residuals::NONE)
+        let (name, residuals) = match std::mem::replace(&mut self.named, Named::Unknown) {
+            Named::Found(name) => (name, Residuals::NONE),
+            Named::LetOff => (
+                PeerName::not_asked(io),
+                Residuals::NONE.host_check_follows_chain(io),
+            ),
+            Named::Unknown => (PeerName::not_asked(io), Residuals::NONE),
+        };
+        Checked::new(io, pin, name, residuals)
     }
 
     /// What the peer chose of the ALPN offer, if one was made
@@ -1231,6 +1268,13 @@ impl<W: Wolfssl> Session<W> {
             }
         }
     }
+}
+
+/// The library's answer to whether the peer's certificate names the host
+/// or the address (`wolfSSL_X509_check_host`, `wolfSSL_X509_check_ip_asc`):
+/// a match only where it is `WOLFSSL_SUCCESS`.
+pub(crate) fn name_answer(io: &TlsCx<'_>, rc: Rc) -> LibraryAnswer {
+    LibraryAnswer::of(io, rc, sys::WOLFSSL_SUCCESS)
 }
 
 /// The peer's public key is the pinned one, if the session's identity

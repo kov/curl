@@ -20,16 +20,17 @@ pub enum CertName<'a> {
 
 /// The certificate names the peer a session works for: made by
 /// [`check`] alone, which reads the peer's name from the session's own
-/// context, for that session's identity. `Checked` takes it.
+/// context, for that session's identity. `Checked` takes it as a
+/// `PeerName` (`NamedBy::Core`).
 #[derive(Debug)]
 pub struct NameMatch {
     identity: TryArc<TlsIdentity>,
 }
 
 impl NameMatch {
-    /// Made for `identity`.
-    pub(crate) fn is_for(&self, identity: &TryArc<TlsIdentity>) -> bool {
-        TryArc::ptr_eq(&self.identity, identity)
+    /// The identity it was made for.
+    pub(crate) fn into_identity(self) -> TryArc<TlsIdentity> {
+        self.identity
     }
 }
 

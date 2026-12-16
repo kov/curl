@@ -8,7 +8,7 @@
 //! is done (`Curl_vquic_report_handshake`, `Curl_vquic_tls_verify_peer`).
 
 use curl_core::error::ErrorKind;
-use curl_core::tls::{Checked, Residuals};
+use curl_core::tls::{Checked, LibraryAnswer, PeerName, Residuals};
 use curl_core::tls::{
     Chosen, DriveCall, QuicContextSetup, QuicTls, TlsCx, TlsIdentity, TlsNative, TlsPeerKind,
     TlsTicket,
@@ -16,7 +16,6 @@ use curl_core::tls::{
 
 use crate::library::{Call, Reach, Ssl, Wolfssl, as_c, c_string};
 use crate::session::{self, Session};
-use crate::sys;
 
 /// One QUIC connection's session, through the library `W`.
 pub(crate) struct QuicSession<W: Wolfssl>(Session<W>);
@@ -38,8 +37,8 @@ impl<W: Wolfssl> QuicSession<W> {
 /// The peer checked as C checks a QUIC session's
 /// (`Curl_vquic_tls_verify_peer`): its name, or its address where it has
 /// no name sent by SNI, in the certificate where the host is verified,
-/// failing only where the library says it does not match; then the
-/// pinned key. No words are said of a failed match.
+/// matching only where the library says it does; then the pinned key. No
+/// words are said of a failed match.
 fn check_peer<S: Ssl>(
     ssl: &S,
     identity: &TlsIdentity,
@@ -47,7 +46,7 @@ fn check_peer<S: Ssl>(
     kind: TlsPeerKind,
     cx: &mut TlsCx<'_>,
 ) -> Result<Checked, ErrorKind> {
-    if identity.verify_host {
+    let name = if identity.verify_host {
         let rc = match curl_core::tls::sni_unlowered(host, kind) {
             Some(name) => ssl.check_host(name),
             None => {
@@ -55,15 +54,17 @@ fn check_peer<S: Ssl>(
                 ssl.check_ip(as_c(&ip))
             }
         };
-        match rc {
-            // No certificate of the peer's, which C reads as no memory.
-            None => return Err(ErrorKind::OutOfMemory),
-            Some(sys::WOLFSSL_FAILURE) => return Err(ErrorKind::PeerFailedVerification),
-            Some(_) => {}
+        // No certificate of the peer's, which C reads as no memory.
+        let rc = rc.ok_or(ErrorKind::OutOfMemory)?;
+        match session::name_answer(cx, rc) {
+            LibraryAnswer::Matched(name) => name,
+            LibraryAnswer::Mismatch => return Err(ErrorKind::PeerFailedVerification),
         }
-    }
+    } else {
+        PeerName::not_asked(cx)
+    };
     let pin = session::verify_pinned(ssl, cx)?;
-    Checked::new(cx, pin, Residuals::NONE)
+    Checked::new(cx, pin, name, Residuals::NONE)
 }
 
 impl<W: Wolfssl> QuicTls for QuicSession<W> {

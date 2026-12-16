@@ -335,7 +335,8 @@ arguments read by a small C helper (`csrc/va_fetch.c`), unless the shim is built
   request; the C-shaped `curl_mime` stays in the shim (ENGINE.md §5.4.1).
 - **A security check ends in a value only the check makes.** Code past a check holds proof of
   it, so a path that skips the check does not compile: a TLS layer opens only on its own
-  session's `Checked`, made of the peer's pin and name tokens (ENGINE.md); an SSH login state
+  session's `Checked`, made of the peer's pin and name tokens, the name's from the core's match
+  or the library's own answer, never a flag (ENGINE.md); an SSH login state
   holds the `HostVerified` its host-key check made; an upgrade to TLS holds the
   `UpgradeReady` that nothing followed the server's go-ahead, and a mail or FTP login the
   `ClearOrTls` that `use_ssl` lets it go on; a protocol's connect is done only with a

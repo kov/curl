@@ -11,7 +11,7 @@ use curl_core::date::HttpDate;
 use curl_core::error::ErrorKind;
 use curl_core::report::CertInfo;
 use curl_core::tls::pin::{self, Pin, PinAsk, Pinned};
-use curl_core::tls::{Checked, Residuals, TlsCx, TlsIdentity, x509};
+use curl_core::tls::{Checked, LibraryAnswer, PeerName, Residuals, TlsCx, TlsIdentity, x509};
 
 use crate::library::{Cert as _, Format, Gnutls, Session as _, Stapled, as_c, c_string, strerror};
 use crate::sys;
@@ -117,11 +117,17 @@ pub(crate) fn verify_server<G: Gnutls>(
             as_c(&made)
         }
     };
-    let matched = cert.matches_host(name);
+    // GnuTLS answers whether the names match as a truth value.
+    let answer = LibraryAnswer::of(io, cert.matches_host(name), true);
+    let matched = matches!(answer, LibraryAnswer::Matched(_));
     verify_result(&cert, peer, matched, identity.verify_host, lib, io);
-    if !matched && identity.verify_host {
-        return Err(ErrorKind::PeerFailedVerification);
-    }
+    let name = match answer {
+        LibraryAnswer::Matched(name) => name,
+        LibraryAnswer::Mismatch if identity.verify_host => {
+            return Err(ErrorKind::PeerFailedVerification);
+        }
+        LibraryAnswer::Mismatch => PeerName::not_asked(io),
+    };
     let pin = match pin::of(io) {
         Pin::NotAsked(pin) => pin,
         Pin::Asked(ask) => match pin(&cert, ask, io) {
@@ -134,7 +140,7 @@ pub(crate) fn verify_server<G: Gnutls>(
             }
         },
     };
-    let checked = Checked::new(io, pin, Residuals::NONE)?;
+    let checked = Checked::new(io, pin, name, Residuals::NONE)?;
     describe(lib, &cert, io);
     Ok(checked)
 }

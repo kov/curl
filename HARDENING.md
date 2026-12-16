@@ -198,7 +198,9 @@ the fact, and every layer contributes to that place rather than overriding a sec
 into a value that means something else: quiche's "stream stopped" became "nothing taken", and an
 upload was offered again for ever. A binding returns the library's answer as an enum the caller
 must match (`BodyRefused`; a TLS session's `RecvFailed` and `SendFailed`, each failure refused,
-retryable or fatal, with no conversion that picks one for it). A check that validates a value
+retryable or fatal, with no conversion that picks one for it). A library's answer to a check
+passes only as the one value it gives for a pass: `LibraryAnswer::of` takes the answer and that
+value, and every other answer is a mismatch. A check that validates a value
 returns the validated value, so a caller has nothing to use after an `Err`: `alpn_negotiated`
 returns the protocol to speak, and no backend sets one itself.
 

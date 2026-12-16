@@ -3636,8 +3636,8 @@ does not, the offer is whole. Tickets are
 kept for `h3` with the transport parameters. The trust loads before the peer's first packet is
 read; the handshake's end reports the session, then checks the peer as
 `Curl_vquic_tls_verify_peer`: where the host is verified, the name (`wolfSSL_X509_check_host`)
-or the address, failing only on `WOLFSSL_FAILURE` and with no words, no certificate read as no
-memory; then the pinned key. An untrusted chain fails inside the library, as ngtcp2's crypto.
+or the address, passing only on `WOLFSSL_SUCCESS` (`LibraryAnswer::of`) and failing with no
+words, no certificate read as no memory; then the pinned key. An untrusted chain fails inside the library, as ngtcp2's crypto.
 
 **Rustls** (curl-rustls, `lib/vtls/rustls.c`) is the backend the `rustls` feature takes in
 OpenSSL's place, with neither HTTP/3 nor message signatures, as C's Rustls build. C drives
@@ -3712,14 +3712,24 @@ hash:` said) or as a file of it in DER or PEM.
 **What a check of the peer gives** (`tls::checked`). Every backend ends its check in a
 `Checked`, which only the core can make, from tokens only the core can make: a `Pinned`, from
 `tls::pin::of(io)` (the session's own identity pins nothing) or a `PinAsk` compared against the
-peer's key; and, where the core matches the name (OpenSSL), a `NameMatch` from
-`hostcheck::check`, against the name and kind the connection's `SessionPeer` keeps.
-`Checked::named` takes the match and fails closed (`internal: the peer's name was not checked`)
-where the host is to be checked and none is given; `Checked::new` is for a library that matches
-the name itself. A token made for another session's identity fails closed too. What the check
+peer's key; and a `PeerName`, saying who found the peer's name to be the host's (`NamedBy`).
+The core makes it four ways: from a `NameMatch` of `hostcheck::check`, against the name and
+kind the connection's `SessionPeer` keeps (OpenSSL; Schannel, over the names CryptoAPI reads,
+where SSPI does not check the name); from a `LibraryAnswer` that matched, made by
+`LibraryAnswer::of` from the library's own answer after the handshake and the one value it
+gives for a match, any other answer a `Mismatch` that makes no token (GnuTLS's
+`gnutls_x509_crt_check_hostname`, wolfSSL's `wolfSSL_X509_check_host` and `check_ip_asc`); by `PeerName::by_handshake`, which says only that the
+handshake succeeded with the library set to fail it on a name that does not match (mbedTLS,
+Rustls, SSPI, wolfSSL for a name with the chain verified), and which the peer-name case table
+(`inventory/measure/peername.py`) is the control of; or by `PeerName::not_asked`.
+`Checked::new` fails closed (`internal: the peer's name was not checked`) on a name not asked
+for where the host is to be checked, unless the residuals say the backend checks the name only
+with the chain. A token made for another session's identity fails closed too. What the check
 leaves weaker is said in `Residuals`: `host_check_follows_chain` where the library matches the
-name only with the chain and the chain is not verified (rustls; wolfSSL over TCP for a name),
-`AppHadContext` where the application's context handler could change the library's checks.
+name only with the chain and the chain is not verified (Rustls; wolfSSL where a handshake that
+found no signer for the chain is let off, the peer not verified, as C lets it off),
+`AppHadContext` where the
+application's context handler could change the library's checks.
 The handshake hands the `Checked` over as it ends (`Shaken::Done`), and over QUIC as the
 library says it is done (`DriveCall::handshake_done`). The TLS layer's state
 (`conn::tls::PeerState`: `Shaking`, `Awaiting` and `Going` for a handshake put off, `Open`,

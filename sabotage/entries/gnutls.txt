@@ -162,13 +162,13 @@ witness: curl-gnutls tests::the_issuer_must_have_issued_the_certificate
 --- new
         let _ = issuer;
 
-=== the peer's name is checked only where its chain is
+=== GnuTLS's answer that the names do not match is taken for a match
 file: crates/curl-gnutls/src/verify.rs
 witness: curl-gnutls tests::the_name_is_checked_whether_or_not_the_chain_is
 --- old
-    if !matched && identity.verify_host {
+    let answer = LibraryAnswer::of(io, cert.matches_host(name), true);
 --- new
-    if !matched && identity.verify_host && identity.verify_peer {
+    let answer = LibraryAnswer::of(io, cert.matches_host(name) || true, true);
 
 === a QUIC peer that is not verified is not checked at all, its pinned key neither
 file: crates/curl-gnutls/src/quic.rs

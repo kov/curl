@@ -135,7 +135,9 @@ SUBS = [
     (re.compile(r"\((\d+,){5}\d+\)"), "(ADDR,PORT)"),
     (re.compile(r"\blog/\d+/"), "log/N/"),
     (re.compile(r"\b_\d+\._https\b"), "_PORT._https"),
-    (re.compile(r"/build/traces/tree-[cr]/"), "/build/traces/tree-L/"),
+    # The leg's own tree, wherever --out puts it: runtests 1467 names a
+    # socket's path under it.
+    (re.compile(r"/tree-[cr]/"), "/tree-L/"),
     (re.compile(r"(Using client id )'[^']*'"), r"\1'ID'"),
     (re.compile(re.escape(str(ROOT)) + "/"), "ROOT/"),
     (re.compile(r"/gen/gw\d+/"), "/gen/gwN/"),

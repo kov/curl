@@ -705,3 +705,12 @@ witness: curl-core conn::pool::tests::an_h2_shutdown_reads_what_came_behind_the_
         }
 --- new
         let _ = goaway;
+
+=== a connection closed while it is set up changes nothing in the multi
+file: crates/curl-core/src/conn/shutdown.rs
+witness: curl-core multi::tests::a_failed_setup_s_close_is_said_by_the_next_transfer_s_pass
+--- old
+            .say(format_args!("[SHUTDOWN] trigger multi connchanged"));
+        l.set.conn_changed();
+--- new
+            .say(format_args!("[SHUTDOWN] trigger multi connchanged"));

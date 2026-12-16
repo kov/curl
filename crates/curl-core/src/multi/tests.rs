@@ -5734,6 +5734,44 @@ fn a_transfer_finding_room_lets_the_next_look() {
     }
 }
 
+/// A connection whose setup failed is closed as C closes any: the multi
+/// notes the change (`Curl_cshutdn_terminate`'s `Curl_multi_connchanged`),
+/// and another transfer still connecting says it as its next pass starts
+/// (`multi_runsingle`'s `multi_ischanged`), as C's tool traces each of
+/// many parallel transfers failing to resolve (pytest `test_21_03`).
+#[test]
+fn a_failed_setup_s_close_is_said_by_the_next_transfer_s_pass() {
+    let (mut m, _clock) = networked();
+    let traced_multi = |url| {
+        let (mut e, lines) = traced(url);
+        let components = crate::components::Components::new().unwrap();
+        components.configure(b"multi");
+        e.set_components(Some(components));
+        (e, lines)
+    };
+    let (refused, _) = traced_multi("tcp://127.0.0.1:2/");
+    let (silent, lines) = traced_multi("tcp://127.0.0.1:3/");
+    let a = m.add(Box::new(refused), (), &mut NoEvents).unwrap();
+    let b = m.add(Box::new(silent), (), &mut NoEvents).unwrap();
+    m.perform(&mut NoEvents).unwrap();
+    let changed = "[MULTI] [CONNECTING] multi changed, check CONNECT_PEND queue\n";
+    assert!(!trace_of(&lines).iter().any(|l| l == changed));
+    m.perform(&mut NoEvents).unwrap();
+    assert_eq!(
+        messages(&mut m),
+        [(a.index(), Err(ErrorKind::CouldntConnect), 0)]
+    );
+    let said = trace_of(&lines);
+    assert_eq!(
+        said.iter().filter(|l| *l == changed).count(),
+        1,
+        "{said:#?}"
+    );
+    for id in [a, b] {
+        m.remove(id, &mut NoEvents).unwrap();
+    }
+}
+
 /// A look for a waiting transfer that finds none starts the next look
 /// from the first row, as `multi_schedule_pending` clears
 /// `last_pending_mid` before it looks from the start: of those waiting

@@ -41,9 +41,9 @@ witness: curl-core conn::pool::tests::a_tcp_connection_is_set_up_in_its_slot
 file: crates/curl-core/src/conn/pool.rs
 witness: curl-core conn::pool::tests::refused_and_silent_attempts
 --- old
-                m.close(exits.parts().0);
+                terminate_unmade(number, exits, |net| m.close(net));
 --- new
-                drop(m);
+                terminate_unmade(number, exits, |_| drop(m));
 
 === a failed attempt keeps its socket open
 file: crates/curl-core/src/conn/connect.rs

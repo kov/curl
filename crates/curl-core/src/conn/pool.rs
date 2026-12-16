@@ -14,7 +14,7 @@ use super::connect::{ConnCx, ConnectError, ConnectMachine, DriveOptions, Drove, 
 use super::io::{Closer, Events, Socket, SocketKey};
 use super::layer::{Alive, LayerAnswer, LayerQuery, Silent};
 use super::mux::Mux as _;
-use super::shutdown::{ConnSettings, Exits, discard};
+use super::shutdown::{ConnSettings, Exits, discard, terminate_unmade};
 use super::{
     Conn, ConnId, ConnNumber, ConnSlot, Dial, Peer, Route, TlsWants, TransferNumber, Transport, Use,
 };
@@ -1721,7 +1721,7 @@ impl Pool {
         let number = match *slot {
             ConnSlot::Connecting(m) => {
                 let number = m.number();
-                m.close(exits.parts().0);
+                terminate_unmade(number, exits, |net| m.close(net));
                 number
             }
             ConnSlot::Open(conn) => {
@@ -1732,7 +1732,10 @@ impl Pool {
                 discard(conn, finish.premature, true, left, exits, now);
                 number
             }
-            ConnSlot::Failed(number) => number,
+            ConnSlot::Failed(number) => {
+                terminate_unmade(number, exits, |_| {});
+                number
+            }
         };
         if shut_down {
             Released::ShutDown {

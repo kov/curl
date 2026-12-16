@@ -21,7 +21,7 @@ use curl_alloc::{OutOfMemory, TryVec as _};
 use super::io::{Events, Net, Socket, SocketKey, SocketPoll};
 use super::layer::Handshake;
 use super::line::Goodbye;
-use super::{Conn, Peer, Route, TlsWants, Transport};
+use super::{Conn, ConnNumber, Peer, Route, TlsWants, Transport};
 use crate::components::Component;
 use crate::conn::buf::Rooms;
 use crate::proto::pingpong::drive::BLOCKING_POLL;
@@ -1136,6 +1136,30 @@ pub(crate) fn discard(
     // Closed at once, which a multi notes as its set does
     // (`Curl_cshutdn_terminate`).
     if let Some(l) = linger {
+        l.set.conn_changed();
+    }
+}
+
+/// Close connection `number`, never made or whose making failed, by
+/// `close`, as C terminates any connection (`Curl_cshutdn_terminate`):
+/// in a multi, said forced on its internal trace and noted as a change,
+/// which a transfer's next pass says and which lets one waiting for room
+/// look (`Curl_multi_connchanged`).
+pub(crate) fn terminate_unmade(
+    number: ConnNumber,
+    exits: &mut dyn Exits,
+    close: impl FnOnce(&mut dyn Net),
+) {
+    let (net, linger) = exits.parts();
+    let n = number.get();
+    if let Some(l) = &linger {
+        l.set
+            .say(format_args!("[SHUTDOWN] force closing connection #{n}"));
+    }
+    close(net);
+    if let Some(l) = linger {
+        l.set
+            .say(format_args!("[SHUTDOWN] trigger multi connchanged"));
         l.set.conn_changed();
     }
 }

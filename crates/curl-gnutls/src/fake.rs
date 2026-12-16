@@ -302,8 +302,11 @@ impl FakeSession {
                         lock(&world).answer("credentials", "credentials (pull)".into(), 0)
                     };
                     match call.pull(&mut room, &mut set) {
-                        Moved::Bytes(0) => return -110,
-                        Moved::Bytes(k) => self.w().pulled.extend_from_slice(&room[..k]),
+                        Moved::Bytes(k) if k.is_empty() => return -110,
+                        Moved::Bytes(k) => {
+                            let k = k.len();
+                            self.w().pulled.extend_from_slice(&room[..k]);
+                        }
                         Moved::Again => return sys::GNUTLS_E_AGAIN as isize,
                         Moved::Failed => return -54,
                     }

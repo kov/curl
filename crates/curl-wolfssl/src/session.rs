@@ -12,14 +12,14 @@ use std::io;
 use std::num::NonZeroUsize;
 
 use curl_alloc::{OutOfMemory, TryArc, TryVec as _};
-use curl_core::conn::io::{Recv, Sent};
+use curl_core::conn::io::Recv;
 use curl_core::error::ErrorKind;
 use curl_core::options::{EchMode, TlsMaxVersion, TlsMinVersion};
 use curl_core::tls::pin::{self, Pin, Pinned};
 use curl_core::tls::{
     Alpn, BindingNotes, Chosen, Deferred, Goodbye, Handshake, QuicContextSetup, RecvFailed,
     SendFailed, SharedKeyLog, Text, TlsCx, TlsIdentity, TlsIo, TlsNative, TlsPeer, TlsPeerKind,
-    TlsSession, TlsShared, TlsTicket, TlsWait,
+    TlsSent, TlsSession, TlsShared, TlsTicket, TlsWait,
 };
 use curl_core::tls::{Checked, LibraryAnswer, PeerName, Residuals, Shaken};
 
@@ -1443,31 +1443,25 @@ impl<W: Wolfssl> TlsSession for Session<W> {
         Err(self.recv_failed())
     }
 
-    fn send(&mut self, io: &mut TlsIo<'_>, bytes: &[u8]) -> Result<Sent, SendFailed> {
+    fn send<'b>(&mut self, io: &mut TlsIo<'_>, bytes: &'b [u8]) -> Result<TlsSent<'b>, SendFailed> {
         let len = bytes.len();
-        let memlen = len.min(i32::MAX as usize);
+        let given = &bytes[..len.min(i32::MAX as usize)];
         if let Some(fatal) = self.dead {
             self.fail_dead(io, fatal, ErrorKind::SendError, "write");
             let code = ErrorKind::SendError.number();
             io.trace(format_args!("wssl_send(len={len}) -> {code}, 0"));
             return Err(self.send_failed());
         }
-        let (n, err) = self.records(io, ErrorKind::SendError, |ssl, call| {
-            ssl.write(call, &bytes[..memlen])
-        });
+        let (n, err) = self.records(io, ErrorKind::SendError, |ssl, call| ssl.write(call, given));
         let (got, code, written) = if n > 0 {
             let n = usize::try_from(n).expect("positive");
-            (
-                Ok(Sent::Bytes(NonZeroUsize::new(n).expect("positive"))),
-                0,
-                n,
-            )
+            (TlsSent::of(given, n), 0, n)
         } else if matches!(
             err,
             sys::WOLFSSL_ERROR_WANT_READ | sys::WOLFSSL_ERROR_WANT_WRITE
         ) || self.state.result == IoResult::Again
         {
-            (Ok(Sent::WouldBlock), AGAIN, 0)
+            (Ok(TlsSent::WouldBlock), AGAIN, 0)
         } else {
             let words = self.lib.strerror(err.cast_unsigned());
             let errno = errno();

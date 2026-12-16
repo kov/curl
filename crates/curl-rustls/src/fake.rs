@@ -305,11 +305,12 @@ impl library::Conn for FakeConn {
         let mut buf = vec![0u8; room];
         // The world is not held while the I/O reaches the session.
         match call.recv(&mut buf) {
-            Moved::Bytes(0) => {
+            Moved::Bytes(n) if n.is_empty() => {
                 self.w().eof = true;
                 Ok(0)
             }
             Moved::Bytes(n) => {
+                let n = n.len();
                 self.w().pulled.extend_from_slice(&buf[..n]);
                 Ok(n)
             }
@@ -333,6 +334,7 @@ impl library::Conn for FakeConn {
         let record = record.unwrap_or_default();
         match call.send(&record) {
             Moved::Bytes(n) => {
+                let n = n.len();
                 let mut w = self.w();
                 if n == record.len() {
                     w.out.pop_front();

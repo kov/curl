@@ -5,6 +5,7 @@
 //! real library.
 
 use super::*;
+use curl_core::tls::TlsSent;
 
 /// The client's certificate blob and a key blob that cannot sign fail as
 /// C's do.
@@ -120,7 +121,7 @@ fn the_goodbye_reads_past_what_still_comes() {
 fn a_write_moves_on_past_tickets_and_waits() {
     let (mut s, lib, id) = connected(World::default());
     let wire = Wire::default();
-    let send = |s: &mut Session<Fake>, scripts: Vec<Vec<Act>>, bytes: &[u8]| {
+    let send = |s: &mut Session<Fake>, scripts: Vec<Vec<Act>>, bytes: &'static [u8]| {
         lib.w().scripts = scripts.into_iter().map(|a| ("write", a)).collect();
         let mut kept = Kept::new();
         let r = with_io(s, &id, &mut kept, &wire, |s, io| s.send(io, bytes));
@@ -131,10 +132,10 @@ fn a_write_moves_on_past_tickets_and_waits() {
         vec![vec![Act::Return(sys::MBEDTLS_ERR_SSL_WANT_READ)]],
         b"0123",
     );
-    assert!(matches!(r, Ok(Sent::WouldBlock)));
+    assert!(matches!(r, Ok(TlsSent::WouldBlock)));
     assert_eq!(s.waits(), TlsWait::Recv);
     let (r, notes) = send(&mut s, vec![], b"0123");
-    assert!(matches!(r, Ok(Sent::Bytes(n)) if n.get() == 4), "{r:?}");
+    assert!(matches!(r, Ok(s) if s.count() == 4), "{r:?}");
     assert!(has(
         &notes,
         "trace: mbedtls_ssl_write(len=4) -> previously blocked on 4 bytes"
@@ -146,7 +147,7 @@ fn a_write_moves_on_past_tickets_and_waits() {
         )]],
         b"abc",
     );
-    assert!(matches!(r, Ok(Sent::Bytes(n)) if n.get() == 3), "{r:?}");
+    assert!(matches!(r, Ok(s) if s.count() == 3), "{r:?}");
     assert_eq!(lib.w().made("saved").len(), 1);
     assert_eq!(lib.w().made("write(").len(), 4);
 }
@@ -293,7 +294,9 @@ fn a_chain_past_a_hundred_is_not_reported() {
 #[test]
 fn a_callback_answers_as_c_s_bio() {
     use crate::library::Moved;
-    assert_eq!(Moved::Bytes(5).rc(-7), 5);
+    let given = b"abcde";
+    let five = curl_core::tls::Took::of(given, 5).unwrap();
+    assert_eq!(Moved::Bytes(five).rc(-7), 5);
     assert_eq!(Moved::Again.rc(-7), -7);
     assert_eq!(Moved::Failed.rc(-7), -1);
 }

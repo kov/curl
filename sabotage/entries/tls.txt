@@ -763,13 +763,21 @@ witness: curl-core conn::tls::tests::other_bytes_than_went_early_are_refused
 --- new
             if false {
 
-=== a TLS library's count of bytes sent past what it was given is believed
-file: crates/curl-core/src/conn/tls.rs
+=== a TLS library's count of bytes sent past what it was given is clamped to them
+file: crates/curl-core/src/tls/took.rs
 witness: curl-core proto::http::tests::tls::a_send_said_to_take_more_than_it_was_given_fails
 --- old
-            (Ok(Sent::Bytes(n)), _) if n.get() > given.len() => Err(io::Error::other(
+        given.get(..n).map(Took)
 --- new
-            (Ok(Sent::Bytes(n)), _) if n.get() > given.len() + 1 => Err(io::Error::other(
+        Some(Took(&given[..n.min(given.len())]))
+
+=== a count of moved bytes may be one past the buffer it was made from
+file: crates/curl-core/src/tls/took.rs
+witness: curl-core tls::took::tests::a_count_is_never_more_than_was_given
+--- old
+        given.get(..n).map(Took)
+--- new
+        (n <= given.len() + 1).then(|| Took(&given[..n.min(given.len())]))
 
 === a connection made under one context handler serves a transfer with another
 file: crates/curl-core/src/tls.rs

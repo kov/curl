@@ -249,8 +249,11 @@ impl FakeConn {
                     let mut room = vec![0u8; n];
                     match call.recv(&mut room) {
                         // `MBEDTLS_ERR_SSL_CONN_EOF`.
-                        Moved::Bytes(0) => return -0x7280,
-                        Moved::Bytes(k) => self.w().pulled.extend_from_slice(&room[..k]),
+                        Moved::Bytes(k) if k.is_empty() => return -0x7280,
+                        Moved::Bytes(k) => {
+                            let k = k.len();
+                            self.w().pulled.extend_from_slice(&room[..k]);
+                        }
                         Moved::Again => return sys::MBEDTLS_ERR_SSL_WANT_READ,
                         Moved::Failed => return -1,
                     }

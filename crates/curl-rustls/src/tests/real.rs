@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use curl_alloc::TryArc;
-use curl_core::conn::io::{Recv, Sent};
+use curl_core::conn::io::Recv;
 use curl_core::error::ErrorKind;
 use curl_core::options::CaSetting;
 use curl_core::tls::{
@@ -217,7 +217,7 @@ fn a_session_talks_to_a_rustls_server() {
     let sent = TlsIo::testing(&id, b"localhost", &mut kept, &wire, |io| {
         s.send(io, b"GET / HTTP/1.1\r\n\r\n")
     });
-    assert_eq!(sent.unwrap(), Sent::Bytes(18.try_into().unwrap()));
+    assert_eq!(sent.unwrap().count(), 18);
     carry(&wire, &mut server);
     let mut got = [0u8; 64];
     let n = server.reader().read(&mut got).unwrap();

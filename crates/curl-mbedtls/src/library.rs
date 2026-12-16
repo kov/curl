@@ -15,7 +15,7 @@ use core::fmt;
 use curl_alloc::{OutOfMemory, TryArc};
 use curl_core::conn::io::{Recv, Sent};
 use curl_core::error::ErrorKind;
-use curl_core::tls::{Text, TlsIo};
+use curl_core::tls::{Text, TlsIo, Took};
 
 use crate::sys;
 
@@ -264,20 +264,21 @@ pub(crate) trait Chain {
 
 /// What a send or receive answers the library.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Moved {
-    /// This many bytes; 0 for a receive, the connection's end.
-    Bytes(usize),
+pub(crate) enum Moved<'b> {
+    /// These of the bytes it gave, or the room it gave, never more; none
+    /// for a receive, the connection's end.
+    Bytes(Took<'b>),
     /// None, as it would have blocked (`MBEDTLS_ERR_SSL_WANT_*`).
     Again,
     /// None, as it failed (-1).
     Failed,
 }
 
-impl Moved {
+impl Moved<'_> {
     /// The number C's BIO answers: a count, `want` or -1.
     pub(crate) fn rc(self, want: Rc) -> Rc {
         match self {
-            Moved::Bytes(n) => Rc::try_from(n).expect("no more than the library asked"),
+            Moved::Bytes(n) => Rc::try_from(n.len()).expect("no more than the library asked"),
             Moved::Again => want,
             Moved::Failed => -1,
         }
@@ -296,16 +297,21 @@ pub(crate) struct Call<'s, 'a> {
 
 impl Call<'_, '_> {
     /// The library writes `bytes` (`mbedtls_bio_cf_write`).
-    pub(crate) fn send(&mut self, bytes: &[u8]) -> Moved {
+    pub(crate) fn send<'b>(&mut self, bytes: &'b [u8]) -> Moved<'b> {
         let got = if bytes.is_empty() {
             Ok(Sent::WouldBlock)
         } else {
             self.io.send(bytes)
         };
+        // A count past the bytes given is the layer below's broken word:
+        // failed, never passed on.
+        let failed = (Moved::Failed, ErrorKind::SendError.number(), 0);
         let (moved, code, n) = match got {
-            Ok(Sent::Bytes(n)) => (Moved::Bytes(n.get()), 0, n.get()),
+            Ok(Sent::Bytes(n)) => {
+                Took::of(bytes, n.get()).map_or(failed, |t| (Moved::Bytes(t), 0, t.len()))
+            }
             Ok(Sent::WouldBlock) => (Moved::Again, AGAIN, 0),
-            Err(_) => (Moved::Failed, ErrorKind::SendError.number(), 0),
+            Err(_) => failed,
         };
         let len = bytes.len();
         self.io.trace(format_args!(
@@ -315,17 +321,23 @@ impl Call<'_, '_> {
     }
 
     /// The library reads into `buf` (`mbedtls_bio_cf_read`).
-    pub(crate) fn recv(&mut self, buf: &mut [u8]) -> Moved {
+    pub(crate) fn recv<'b>(&mut self, buf: &'b mut [u8]) -> Moved<'b> {
         let got = if buf.is_empty() {
             Ok(Recv::WouldBlock)
         } else {
             self.io.recv(buf)
         };
+        let buf: &'b [u8] = buf;
+        // A count past the room given is the layer below's broken word:
+        // failed, never passed on.
+        let failed = (Moved::Failed, ErrorKind::RecvError.number(), 0);
         let (moved, code, n) = match got {
-            Ok(Recv::Data(n)) => (Moved::Bytes(n.get()), 0, n.get()),
-            Ok(Recv::Eof) => (Moved::Bytes(0), 0, 0),
+            Ok(Recv::Data(n)) => {
+                Took::of(buf, n.get()).map_or(failed, |t| (Moved::Bytes(t), 0, t.len()))
+            }
+            Ok(Recv::Eof) => (Moved::Bytes(Took::NONE), 0, 0),
             Ok(Recv::WouldBlock) => (Moved::Again, AGAIN, 0),
-            Err(_) => (Moved::Failed, ErrorKind::RecvError.number(), 0),
+            Err(_) => failed,
         };
         let len = buf.len();
         self.io.trace(format_args!(

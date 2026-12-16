@@ -1199,18 +1199,23 @@ impl crate::tls::TlsSession for SayingSession {
         }
     }
 
-    fn send(
+    fn send<'b>(
         &mut self,
         io: &mut crate::tls::TlsIo<'_>,
-        bytes: &[u8],
-    ) -> Result<Sent, crate::tls::SendFailed> {
-        io.send(bytes).map_err(|e| {
+        bytes: &'b [u8],
+    ) -> Result<crate::tls::TlsSent<'b>, crate::tls::SendFailed> {
+        let sent = io.send(bytes).map_err(|e| {
             io.fail(
                 ErrorKind::SendError,
                 format_args!("the session could not send"),
             );
             crate::tls::SendFailed::Fatal(e)
-        })
+        })?;
+        let n = match sent {
+            Sent::Bytes(n) => n.get(),
+            Sent::WouldBlock => 0,
+        };
+        crate::tls::TlsSent::of(bytes, n)
     }
 
     fn shutdown(

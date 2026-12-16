@@ -8,14 +8,14 @@ use std::io;
 use std::num::NonZeroUsize;
 
 use curl_alloc::{OutOfMemory, TryArc, TryVec as _};
-use curl_core::conn::io::{Recv, Sent};
+use curl_core::conn::io::Recv;
 use curl_core::error::ErrorKind;
 use curl_core::options::{EchMode, TlsMaxVersion, TlsMinVersion};
 use curl_core::report::CertInfo;
 use curl_core::tls::pin::{self, Pin};
 use curl_core::tls::{
     Alpn, BindingNotes, Chosen, Goodbye, Handshake, RecvFailed, SendFailed, SharedKeyLog, Text,
-    TlsIdentity, TlsIo, TlsNative, TlsPeer, TlsSession, TlsWait,
+    TlsIdentity, TlsIo, TlsNative, TlsPeer, TlsSent, TlsSession, TlsWait,
 };
 use curl_core::tls::{Checked, PeerName, Residual, Residuals, Shaken, TlsCx};
 
@@ -993,9 +993,9 @@ impl<G: Rustls> TlsSession for Session<G> {
         }
     }
 
-    fn send(&mut self, io: &mut TlsIo<'_>, bytes: &[u8]) -> Result<Sent, SendFailed> {
+    fn send<'b>(&mut self, io: &mut TlsIo<'_>, bytes: &'b [u8]) -> Result<TlsSent<'b>, SendFailed> {
         match self.send_plain(io, bytes) {
-            Ok((_, n)) => Ok(NonZeroUsize::new(n).map_or(Sent::WouldBlock, Sent::Bytes)),
+            Ok((_, n)) => TlsSent::of(bytes, n),
             Err(SendErr::Refused(_)) => Err(SendFailed::Refused(said())),
             Err(SendErr::Retryable(_)) => Err(SendFailed::Retryable(said())),
             Err(SendErr::Fatal(_)) => Err(SendFailed::Fatal(said())),

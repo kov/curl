@@ -3,11 +3,12 @@
 //! in C's words.
 
 use curl_alloc::TryArc;
-use curl_core::conn::io::{Recv, Sent};
+use curl_core::conn::io::Recv;
 use curl_core::error::ErrorKind;
 use curl_core::options::{
     CaSetting, ColdGroup as _, SslOptions, TlsMaxVersion, TlsMinVersion, TlsOptions,
 };
+use curl_core::tls::TlsSent;
 use curl_core::tls::{
     Alpn, CaDefaults, Chosen, Goodbye, Handshake, Kept, SharedKeyLog, TlsIdentity, TlsIo, TlsPeer,
     TlsPeerKind, TlsSession as _, TlsWait,
@@ -965,7 +966,7 @@ fn sends_are_c_s() {
     .unwrap();
     let wire = Wire::default();
     let sent = with_io(&mut s, &id, &mut kept, &wire, |s, io| s.send(io, b"GET /"));
-    assert_eq!(sent.unwrap(), Sent::Bytes(5.try_into().unwrap()));
+    assert_eq!(sent.unwrap().count(), 5);
     assert_eq!(wire.sent(), b"E:GET /");
     assert!(has(
         &kept.notes.0,
@@ -980,13 +981,13 @@ fn sends_are_c_s() {
     let sent = with_io(&mut s, &id, &mut kept, &blocked, |s, io| {
         s.send(io, b"body!")
     });
-    assert_eq!(sent.unwrap(), Sent::WouldBlock);
+    assert_eq!(sent.unwrap(), TlsSent::WouldBlock);
     assert!(has(&kept.notes.0, "trace: rustls_send(len=5) -> 81, 0"));
     // The same send again writes what is left and counts the bytes taken,
     // handing the library none of them twice.
     let wire = Wire::default();
     let sent = with_io(&mut s, &id, &mut kept, &wire, |s, io| s.send(io, b"body!"));
-    assert_eq!(sent.unwrap(), Sent::Bytes(5.try_into().unwrap()));
+    assert_eq!(sent.unwrap().count(), 5);
     assert_eq!(wire.sent(), b"E:body!");
     assert!(has(
         &kept.notes.0,
@@ -999,16 +1000,16 @@ fn sends_are_c_s() {
         ..Wire::default()
     };
     let sent = with_io(&mut s, &id, &mut kept, &blocked, |s, io| s.send(io, b"abc"));
-    assert_eq!(sent.unwrap(), Sent::WouldBlock);
+    assert_eq!(sent.unwrap(), TlsSent::WouldBlock);
     let wire = Wire::default();
     let sent = with_io(&mut s, &id, &mut kept, &wire, |s, io| s.send(io, b"abcdef"));
-    assert_eq!(sent.unwrap(), Sent::Bytes(6.try_into().unwrap()));
+    assert_eq!(sent.unwrap().count(), 6);
     assert_eq!(wire.sent(), b"E:abcE:def");
     // Still blocked, the counted bytes wait too.
     let sent = with_io(&mut s, &id, &mut kept, &blocked, |s, io| s.send(io, b"xyz"));
-    assert_eq!(sent.unwrap(), Sent::WouldBlock);
+    assert_eq!(sent.unwrap(), TlsSent::WouldBlock);
     let sent = with_io(&mut s, &id, &mut kept, &blocked, |s, io| s.send(io, b"xyz"));
-    assert_eq!(sent.unwrap(), Sent::WouldBlock);
+    assert_eq!(sent.unwrap(), TlsSent::WouldBlock);
     assert!(has(
         &kept.notes.0,
         "trace: cf_send: flushing 3 previously added bytes -> 81"
@@ -1019,7 +1020,7 @@ fn sends_are_c_s() {
     with_io(&mut s, &id, &mut kept, &wire, |s, io| s.send(io, b"xyz")).unwrap();
     lib.w().write_room = Some(2);
     let sent = with_io(&mut s, &id, &mut kept, &wire, |s, io| s.send(io, b"12345"));
-    assert_eq!(sent.unwrap(), Sent::Bytes(2.try_into().unwrap()));
+    assert_eq!(sent.unwrap().count(), 2);
     // Its failures.
     // A library that takes nothing, its buffer full, fails the send as
     // C's does, but is as it was: the bytes may be given again.
@@ -1067,7 +1068,7 @@ fn a_shorter_send_after_a_block_is_refused() {
     let sent = with_io(&mut s, &id, &mut kept, &blocked, |s, io| {
         s.send(io, b"abcdef")
     });
-    assert_eq!(sent.unwrap(), Sent::WouldBlock);
+    assert_eq!(sent.unwrap(), TlsSent::WouldBlock);
     let wire = Wire::default();
     let sent = with_io(&mut s, &id, &mut kept, &wire, |s, io| s.send(io, b"abc"));
     assert!(
@@ -1082,7 +1083,7 @@ fn a_shorter_send_after_a_block_is_refused() {
     assert_eq!(lib.w().made("write(").len(), 1);
     // The same bytes again are sent.
     let sent = with_io(&mut s, &id, &mut kept, &wire, |s, io| s.send(io, b"abcdef"));
-    assert_eq!(sent.unwrap(), Sent::Bytes(6.try_into().unwrap()));
+    assert_eq!(sent.unwrap().count(), 6);
 }
 
 /// The goodbye's flush is no retry of a send that blocked: it writes the
@@ -1107,7 +1108,7 @@ fn a_goodbye_after_a_blocked_send_flushes_alone() {
     let sent = with_io(&mut s, &id, &mut kept, &blocked, |s, io| {
         s.send(io, b"abcdef")
     });
-    assert_eq!(sent.unwrap(), Sent::WouldBlock);
+    assert_eq!(sent.unwrap(), TlsSent::WouldBlock);
     // The goodbye's flush blocks too, and forgets nothing.
     let r = with_io(&mut s, &id, &mut kept, &blocked, |s, io| {
         s.shutdown(io, Goodbye::Mutual)
@@ -1122,7 +1123,7 @@ fn a_goodbye_after_a_blocked_send_flushes_alone() {
     assert!(!has(&kept.notes.0, "fail: BadFunctionArgument"));
     // The send's retry counts what the library took, and adds none.
     let sent = with_io(&mut s, &id, &mut kept, &wire, |s, io| s.send(io, b"abcdef"));
-    assert_eq!(sent.unwrap(), Sent::Bytes(6.try_into().unwrap()));
+    assert_eq!(sent.unwrap().count(), 6);
     assert_eq!(lib.w().made("write(").len(), 1);
 }
 
@@ -1494,7 +1495,7 @@ fn a_send_blocked_part_way_counts_what_went() {
         w.write_tls_fails.extend([None, Some(Errno::Again)]);
     }
     let sent = with_io(&mut s, &id, &mut kept, &wire, |s, io| s.send(io, b"abc"));
-    assert_eq!(sent.unwrap(), Sent::WouldBlock);
+    assert_eq!(sent.unwrap(), TlsSent::WouldBlock);
     assert!(
         has(&kept.notes.0, "trace: cf_send: EAGAIN after 5 bytes"),
         "{:#?}",
@@ -1504,7 +1505,7 @@ fn a_send_blocked_part_way_counts_what_went() {
     // earlier are counted.
     lib.w().write_tls_fails.extend([None, Some(Errno::Again)]);
     let sent = with_io(&mut s, &id, &mut kept, &wire, |s, io| s.send(io, b"abcdef"));
-    assert_eq!(sent.unwrap(), Sent::Bytes(3.try_into().unwrap()));
+    assert_eq!(sent.unwrap().count(), 3);
     // Counted, the send is said to have succeeded.
     assert!(
         has(&kept.notes.0, "trace: rustls_send(len=6) -> 0, 3"),
@@ -1512,7 +1513,7 @@ fn a_send_blocked_part_way_counts_what_went() {
         kept.notes.0
     );
     let sent = with_io(&mut s, &id, &mut kept, &wire, |s, io| s.send(io, b"def"));
-    assert_eq!(sent.unwrap(), Sent::Bytes(3.try_into().unwrap()));
+    assert_eq!(sent.unwrap().count(), 3);
     assert_eq!(wire.sent(), b"hellofinishedfirstE:abcE:def");
     assert_eq!(lib.w().made("write("), ["write(3)", "write(3)"]);
 }

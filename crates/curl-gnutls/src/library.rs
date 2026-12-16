@@ -15,10 +15,11 @@
 
 use std::ffi::CStr;
 use std::fmt;
+use std::io;
 
 use curl_core::conn::io::{Recv, Sent};
 use curl_core::error::ErrorKind;
-use curl_core::tls::{Checked, Chosen, DriveCall, KeyLog, TlsCx, TlsIo, TlsTicket};
+use curl_core::tls::{Checked, Chosen, DriveCall, KeyLog, TlsCx, TlsIo, TlsTicket, Took};
 
 use curl_core::tls::Text;
 
@@ -276,9 +277,10 @@ impl IoResult {
 
 /// What a push or pull answers the library.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Moved {
-    /// This many bytes; 0 for a pull, the connection's end.
-    Bytes(usize),
+pub(crate) enum Moved<'b> {
+    /// These of the bytes it gave, or the room it gave, never more; none
+    /// for a pull, the connection's end.
+    Bytes(Took<'b>),
     /// None, as it would have blocked (`EAGAIN`).
     Again,
     /// None, as it failed (`EINVAL`).
@@ -346,18 +348,26 @@ pub(crate) struct Call<'s, 'a, C> {
 
 impl<C> Call<'_, '_, C> {
     /// The library writes `bytes` (`gtls_push`).
-    pub(crate) fn push(&mut self, bytes: &[u8]) -> Moved {
+    pub(crate) fn push<'b>(&mut self, bytes: &'b [u8]) -> Moved<'b> {
         let got = if bytes.is_empty() {
             Ok(Sent::WouldBlock)
         } else {
             self.io.below().send(bytes)
         };
+        // A count past the bytes given is the layer below's broken word:
+        // failed, never passed on.
+        let got = got.and_then(|sent| match sent {
+            Sent::Bytes(n) => Took::of(bytes, n.get())
+                .map(Some)
+                .ok_or_else(|| io::Error::other("sent more than given")),
+            Sent::WouldBlock => Ok(None),
+        });
         let (moved, n) = match got {
-            Ok(Sent::Bytes(n)) => {
+            Ok(Some(took)) => {
                 self.io_result = IoResult::Ok;
-                (Moved::Bytes(n.get()), n.get())
+                (Moved::Bytes(took), took.len())
             }
-            Ok(Sent::WouldBlock) => {
+            Ok(None) => {
                 self.io_result = IoResult::Again;
                 (Moved::Again, 0)
             }
@@ -376,7 +386,7 @@ impl<C> Call<'_, '_, C> {
     /// The library reads into `buf` (`gtls_pull`): the trust anchors set
     /// up first, unless they are, `set` pointing the session at other
     /// credentials.
-    pub(crate) fn pull(&mut self, buf: &mut [u8], set: SetCreds<'_, C>) -> Moved {
+    pub(crate) fn pull<'b>(&mut self, buf: &'b mut [u8], set: SetCreds<'_, C>) -> Moved<'b> {
         if !self.trust_ready
             && let Some(setup) = self.trust.as_mut()
         {
@@ -393,16 +403,22 @@ impl<C> Call<'_, '_, C> {
         } else {
             self.io.below().recv(buf)
         };
+        let buf: &'b [u8] = buf;
+        // A count past the room given is the layer below's broken word:
+        // failed, never passed on.
+        let got = got.and_then(|got| match got {
+            Recv::Data(n) => Took::of(buf, n.get())
+                .map(Some)
+                .ok_or_else(|| io::Error::other("read more than room")),
+            Recv::Eof => Ok(Some(Took::NONE)),
+            Recv::WouldBlock => Ok(None),
+        });
         let (moved, n) = match got {
-            Ok(Recv::Data(n)) => {
+            Ok(Some(took)) => {
                 self.io_result = IoResult::Ok;
-                (Moved::Bytes(n.get()), n.get())
+                (Moved::Bytes(took), took.len())
             }
-            Ok(Recv::Eof) => {
-                self.io_result = IoResult::Ok;
-                (Moved::Bytes(0), 0)
-            }
-            Ok(Recv::WouldBlock) => {
+            Ok(None) => {
                 self.io_result = IoResult::Again;
                 (Moved::Again, 0)
             }

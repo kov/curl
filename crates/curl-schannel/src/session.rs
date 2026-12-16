@@ -20,7 +20,7 @@ use curl_core::time::Instant;
 use curl_core::tls::pin::{self, Pin};
 use curl_core::tls::{
     Alpn, BindingNotes, Chosen, Goodbye, Handshake, RecvFailed, SendFailed, TlsCx, TlsIdentity,
-    TlsIo, TlsNative, TlsPeer, TlsPeerKind, TlsSession, TlsShared, TlsWait,
+    TlsIo, TlsNative, TlsPeer, TlsPeerKind, TlsSent, TlsSession, TlsShared, TlsWait,
 };
 use curl_core::tls::{Checked, PeerName, Residuals, Shaken};
 use curl_os::error::ErrorText;
@@ -1210,12 +1210,12 @@ impl TlsSession for Session {
     /// so a record not sent whole, or not sent, leaves the stream out of
     /// step. Refused, it was the caller's error; out of memory before the
     /// record is made, nothing was asked of SSPI and it may be made again.
-    fn send(&mut self, io: &mut TlsIo<'_>, bytes: &[u8]) -> Result<Sent, SendFailed> {
+    fn send<'b>(&mut self, io: &mut TlsIo<'_>, bytes: &'b [u8]) -> Result<TlsSent<'b>, SendFailed> {
         self.need = Need::None;
         if self.renegotiating {
             match self.renegotiate(io) {
                 Ok(true) => {}
-                Ok(false) => return Ok(Sent::WouldBlock),
+                Ok(false) => return Ok(TlsSent::WouldBlock),
                 Err(_) => return Err(SendFailed::Fatal(io::ErrorKind::Other.into())),
             }
         }
@@ -1236,12 +1236,10 @@ impl TlsSession for Session {
                 return Err(SendFailed::Refused(io::ErrorKind::InvalidInput.into()));
             }
             if !self.flush_record(io).map_err(SendFailed::Fatal)? {
-                return Ok(Sent::WouldBlock);
+                return Ok(TlsSent::WouldBlock);
             }
             self.sending = None;
-            return Ok(Sent::Bytes(
-                NonZeroUsize::new(plain).expect("a record holds bytes"),
-            ));
+            return TlsSent::of(bytes, plain);
         }
         let most = usize::try_from(self.sizes.most).expect("a u32 fits");
         let len = bytes.len().min(most);
@@ -1261,13 +1259,10 @@ impl TlsSession for Session {
         };
         self.sending = Some((record, 0, plain));
         if !self.flush_record(io).map_err(SendFailed::Fatal)? {
-            return Ok(Sent::WouldBlock);
+            return Ok(TlsSent::WouldBlock);
         }
         self.sending = None;
-        match NonZeroUsize::new(plain) {
-            Some(n) => Ok(Sent::Bytes(n)),
-            None => Ok(Sent::WouldBlock),
-        }
+        TlsSent::of(bytes, plain)
     }
 
     fn shutdown(&mut self, io: &mut TlsIo<'_>, goodbye: Goodbye) -> Result<Handshake, ErrorKind> {

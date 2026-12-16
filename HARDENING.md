@@ -217,7 +217,9 @@ an `unsafe fn` or a type, not a sentence in a `SAFETY:` comment no test checks.
 A size kept beside the bytes it measures drifts from them: a converted upload announced with its
 source's size, a control message's length tested in one place and its data read in another.
 The length that goes on the wire is read from the built body only (`WireSize`), and a check and
-the read it guards are one function.
+the read it guards are one function. A count of bytes a TLS library sent or read is made from
+the bytes it was given (`tls::Took`, `TlsSent::of`), so no library's answer reaches a caller as
+more than them.
 
 ### Assert only what this module established
 

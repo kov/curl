@@ -13,14 +13,15 @@ use std::io;
 use std::num::NonZeroUsize;
 
 use curl_alloc::{OutOfMemory, TryArc, TryVec as _, try_box};
-use curl_core::conn::io::{Recv, Sent};
+use curl_core::conn::io::Recv;
 use curl_core::error::ErrorKind;
 use curl_core::options::{SslOptions, TlsMaxVersion, TlsMinVersion};
 use curl_core::tls::{
     Alpn, BlockedWrite, CaDefaults, Checked, Chosen, Deferred, DriveCall, FreshQuicTls, Goodbye,
     Handshake, Hashes, KeyLog, QuicContextSetup, QuicTls, QuicheTls, RecordWait, RecvFailed, Retry,
     SendFailed, Shaken, SharedKeyLog, SystemStore, TlsBackend, TlsCx, TlsIdentity, TlsIo, TlsKind,
-    TlsNative, TlsPeer, TlsPeerKind, TlsSession, TlsShared, TlsSupport, TlsTicket, TlsWait,
+    TlsNative, TlsPeer, TlsPeerKind, TlsSent, TlsSession, TlsShared, TlsSupport, TlsTicket,
+    TlsWait,
 };
 use curl_os::error::ErrorText;
 use openssl_sys::{SSL, SSL_CTX, SSL_SESSION};
@@ -1779,7 +1780,7 @@ impl TlsSession for Session {
         got
     }
 
-    fn send(&mut self, io: &mut TlsIo<'_>, bytes: &[u8]) -> Result<Sent, SendFailed> {
+    fn send<'b>(&mut self, io: &mut TlsIo<'_>, bytes: &'b [u8]) -> Result<TlsSent<'b>, SendFailed> {
         // SAFETY: the thread's error queue.
         unsafe { openssl_sys::ERR_clear_error() };
         self.waits = TlsWait::Nothing;
@@ -1809,15 +1810,17 @@ impl TlsSession for Session {
             openssl_sys::SSL_write(ssl, from.cast(), len)
         });
         if n > 0 {
-            if n > len {
-                io.fail(
-                    ErrorKind::SendError,
-                    format_args!("SSL_write(len={len}) returned {n}"),
-                );
-                return Err(SendFailed::Fatal(said(0)));
-            }
-            let n = usize::try_from(n).expect("positive");
-            return Ok(Sent::Bytes(NonZeroUsize::new(n).expect("positive")));
+            let count = usize::try_from(n).expect("positive");
+            return match TlsSent::of(mine, count) {
+                Err(_) => {
+                    io.fail(
+                        ErrorKind::SendError,
+                        format_args!("SSL_write(len={len}) returned {n}"),
+                    );
+                    Err(SendFailed::Fatal(said(0)))
+                }
+                sent => sent,
+            };
         }
         // SAFETY: the SSL and what its call returned.
         let err = unsafe { openssl_sys::SSL_get_error(self.ssl().as_ptr(), n) };
@@ -1830,16 +1833,16 @@ impl TlsSession for Session {
             openssl_sys::SSL_ERROR_WANT_READ => {
                 self.waits = TlsWait::Recv;
                 self.blocked_write = Some(BlockedWrite::of(mine));
-                Ok(Sent::WouldBlock)
+                Ok(TlsSent::WouldBlock)
             }
             openssl_sys::SSL_ERROR_WANT_WRITE => {
                 self.blocked_write = Some(BlockedWrite::of(mine));
-                Ok(Sent::WouldBlock)
+                Ok(TlsSent::WouldBlock)
             }
             openssl_sys::SSL_ERROR_SYSCALL => {
                 if below == Below::Again {
                     self.blocked_write = Some(BlockedWrite::of(mine));
-                    return Ok(Sent::WouldBlock);
+                    return Ok(TlsSent::WouldBlock);
                 }
                 // SAFETY: the thread's error queue, its earliest taken.
                 let e = unsafe { openssl_sys::ERR_get_error() };

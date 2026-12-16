@@ -341,7 +341,7 @@ unsafe fn slot_of<'r>(p: *mut c_void) -> Option<&'r mut Slot<'r, 'r, 'r>> {
 /// transport's error number set.
 fn answer(session: sys::gnutls_session_t, moved: Moved) -> isize {
     let errno = match moved {
-        Moved::Bytes(n) => return isize::try_from(n).expect("no more than asked"),
+        Moved::Bytes(n) => return isize::try_from(n.len()).expect("no more than asked"),
         Moved::Again => libc::EAGAIN,
         Moved::Failed => libc::EINVAL,
     };

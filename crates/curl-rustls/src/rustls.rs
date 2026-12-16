@@ -465,7 +465,7 @@ struct Reader<'c, 's, 'a>(&'c mut Call<'s, 'a>);
 impl io::Read for Reader<'_, '_, '_> {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
         match loud(|| self.0.recv(buf)) {
-            Moved::Bytes(n) => Ok(n),
+            Moved::Bytes(n) => Ok(n.len()),
             Moved::Again => Err(io::Error::from_raw_os_error(libc::EAGAIN)),
             Moved::Failed => Err(io::Error::from_raw_os_error(libc::EINVAL)),
         }
@@ -479,7 +479,7 @@ struct Writer<'c, 's, 'a>(&'c mut Call<'s, 'a>);
 impl io::Write for Writer<'_, '_, '_> {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
         match loud(|| self.0.send(buf)) {
-            Moved::Bytes(n) => Ok(n),
+            Moved::Bytes(n) => Ok(n.len()),
             Moved::Again => Err(io::Error::from_raw_os_error(libc::EAGAIN)),
             Moved::Failed => Err(io::Error::from_raw_os_error(libc::EINVAL)),
         }

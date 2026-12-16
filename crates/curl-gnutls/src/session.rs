@@ -13,14 +13,14 @@ use std::io;
 use std::num::NonZeroUsize;
 
 use curl_alloc::{OutOfMemory, TryArc, TryVec as _};
-use curl_core::conn::io::{Recv, Sent};
+use curl_core::conn::io::Recv;
 use curl_core::error::ErrorKind;
 use curl_core::options::TlsMaxVersion;
 use curl_core::time::Instant;
 use curl_core::tls::{
     Alpn, BindingNotes, Chosen, Deferred, Goodbye, Handshake, RecvFailed, SendFailed, Shaken,
-    SharedKeyLog, TlsCx, TlsIdentity, TlsIo, TlsNative, TlsPeer, TlsSession, TlsShared, TlsTicket,
-    TlsWait,
+    SharedKeyLog, TlsCx, TlsIdentity, TlsIo, TlsNative, TlsPeer, TlsSent, TlsSession, TlsShared,
+    TlsTicket, TlsWait, Took,
 };
 
 use crate::library::{
@@ -955,7 +955,7 @@ where
     /// (`E_INTERRUPTED`, for one) and none of the bytes went before it,
     /// for the caller to give them again; a count past what it was given
     /// leaves the binding out of step with the library, fatally.
-    fn send(&mut self, io: &mut TlsIo<'_>, bytes: &[u8]) -> Result<Sent, SendFailed> {
+    fn send<'b>(&mut self, io: &mut TlsIo<'_>, bytes: &'b [u8]) -> Result<TlsSent<'b>, SendFailed> {
         /// How the loop of sends ended: failed, if it did, with whether
         /// the session may be written to again.
         enum Ended {
@@ -970,15 +970,15 @@ where
             let (n, result) = self.call(io, |gs, call| gs.send(call, rest));
             if n >= 0 {
                 let n = usize::try_from(n).expect("not negative");
-                if n > rest.len() {
+                let Some(took) = Took::of(rest, n) else {
                     io.fail(
                         ErrorKind::SendError,
                         format_args!("gnutls_record_send(len={}) returned {n}", rest.len()),
                     );
                     ended = Ended::Failed(ErrorKind::SendError, false);
                     break;
-                }
-                written += n;
+                };
+                written += took.len();
             } else if n == sys::GNUTLS_E_AGAIN as isize {
                 // What was sent is sent; else the send waits.
                 if written == 0 {
@@ -1003,11 +1003,8 @@ where
             bytes.len()
         ));
         match ended {
-            Ended::Sent => Ok(match NonZeroUsize::new(written) {
-                Some(n) => Sent::Bytes(n),
-                None => Sent::WouldBlock,
-            }),
-            Ended::Again => Ok(Sent::WouldBlock),
+            Ended::Sent => TlsSent::of(bytes, written),
+            Ended::Again => Ok(TlsSent::WouldBlock),
             Ended::Failed(_, true) => Err(SendFailed::Retryable(said())),
             Ended::Failed(_, false) => Err(SendFailed::Fatal(said())),
         }

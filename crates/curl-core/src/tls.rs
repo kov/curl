@@ -46,9 +46,11 @@ mod keylog;
 pub mod pin;
 mod store;
 pub mod suites;
+mod took;
 pub mod x509;
 
 pub use blocked::{BlockedWrite, Retry};
+pub use took::{SentBytes, TlsSent, Took};
 
 /// A test double: a TLS library of text lines and scrambled records.
 #[cfg(any(test, feature = "test-util"))]
@@ -443,14 +445,14 @@ pub trait TlsSession: Send {
     fn recv(&mut self, io: &mut TlsIo<'_>, buf: &mut [u8]) -> Result<Recv, RecvFailed>;
 
     /// Send from `bytes`, which is not empty: how many of them went,
-    /// never more than their length (a larger count is refused as a
-    /// failure). A library that took bytes on a send that would block
+    /// made from them ([`TlsSent::of`]), so never more than their length.
+    /// A library that took bytes on a send that would block
     /// counts them on the next, which the caller makes with the same
     /// bytes first; given fewer, it refuses (`SendFailed::Refused`),
     /// never counting them as sent from a buffer that does not hold them,
     /// and the caller may send again. A send that fails otherwise says
     /// whether the session may be written to again, as a read does.
-    fn send(&mut self, io: &mut TlsIo<'_>, bytes: &[u8]) -> Result<Sent, SendFailed>;
+    fn send<'b>(&mut self, io: &mut TlsIo<'_>, bytes: &'b [u8]) -> Result<TlsSent<'b>, SendFailed>;
 
     /// Move the goodbye on: the peer's close_notify read for, and ours
     /// sent unless `goodbye` says only the peer's.

@@ -9,14 +9,14 @@ use std::io;
 use std::num::NonZeroUsize;
 
 use curl_alloc::{OutOfMemory, TryArc, TryVec as _};
-use curl_core::conn::io::{Recv, Sent};
+use curl_core::conn::io::Recv;
 use curl_core::error::ErrorKind;
 use curl_core::options::{TlsMaxVersion, TlsMinVersion};
 use curl_core::tls::pin::{self, Pin};
 use curl_core::tls::{
     Alpn, BindingNotes, BlockedWrite, Chosen, Goodbye, Handshake, RecvFailed, Retry, SendFailed,
-    Text, TlsCx, TlsIdentity, TlsIo, TlsNative, TlsPeer, TlsPeerKind, TlsSession, TlsTicket,
-    TlsWait,
+    Text, TlsCx, TlsIdentity, TlsIo, TlsNative, TlsPeer, TlsPeerKind, TlsSent, TlsSession,
+    TlsTicket, TlsWait,
 };
 use curl_core::tls::{Checked, PeerName, Residuals, Shaken};
 
@@ -764,7 +764,7 @@ where
     /// caller's error; one that fails is retryable as a read is, the
     /// bytes it was given then kept as a blocked write's, for mbedTLS
     /// wants the call made again with them.
-    fn send(&mut self, io: &mut TlsIo<'_>, bytes: &[u8]) -> Result<Sent, SendFailed> {
+    fn send<'b>(&mut self, io: &mut TlsIo<'_>, bytes: &'b [u8]) -> Result<TlsSent<'b>, SendFailed> {
         loop {
             self.waits = TlsWait::Nothing;
             let mut len = bytes.len();
@@ -794,11 +794,7 @@ where
             let (got, code, written) = if n >= 0 {
                 self.send_blocked = None;
                 let n = usize::try_from(n).expect("not negative");
-                let got = match NonZeroUsize::new(n) {
-                    Some(n) => Sent::Bytes(n),
-                    None => Sent::WouldBlock,
-                };
-                (Ok(got), 0, n)
+                (TlsSent::of(&bytes[..len], n), 0, n)
             } else {
                 io.trace(format_args!("mbedtls_ssl_write(len={len}) -> {}", Hex(n)));
                 let wait = match n {
@@ -825,7 +821,7 @@ where
                         if self.send_blocked.is_none() {
                             self.send_blocked = Some(BlockedWrite::of(&bytes[..len]));
                         }
-                        (Ok(Sent::WouldBlock), AGAIN, 0)
+                        (Ok(TlsSent::WouldBlock), AGAIN, 0)
                     }
                     None if fatal(n) => (
                         Err(SendFailed::Fatal(said())),

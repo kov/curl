@@ -452,8 +452,13 @@ impl FakeSsl {
                     Act::Pull(n) => {
                         let mut room = vec![0u8; n];
                         match call.recv(&mut room) {
-                            Moved::Bytes(0) => break 'run (-1, SOCKET_PEER_CLOSED_E),
-                            Moved::Bytes(k) => self.w().pulled.extend_from_slice(&room[..k]),
+                            Moved::Bytes(k) if k.is_empty() => {
+                                break 'run (-1, SOCKET_PEER_CLOSED_E);
+                            }
+                            Moved::Bytes(k) => {
+                                let k = k.len();
+                                self.w().pulled.extend_from_slice(&room[..k]);
+                            }
                             Moved::Again => break 'run (-1, sys::WOLFSSL_ERROR_WANT_READ),
                             Moved::Failed | Moved::Refused => break 'run (-1, SOCKET_ERROR_E),
                         }

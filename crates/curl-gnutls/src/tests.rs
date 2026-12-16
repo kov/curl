@@ -5,11 +5,12 @@
 use std::time::Duration;
 
 use curl_alloc::TryArc;
-use curl_core::conn::io::{Recv, Sent};
+use curl_core::conn::io::Recv;
 use curl_core::error::ErrorKind;
 use curl_core::options::{
     CaCache, CaSetting, ColdGroup as _, TlsMaxVersion, TlsMinVersion, TlsOptions,
 };
+use curl_core::tls::TlsSent;
 use curl_core::tls::{
     Alpn, CaDefaults, Chosen, DriveCall, Goodbye, Handshake, Kept, QuicContextSetup, QuicTls as _,
     SharedKeyLog, TlsCx, TlsIdentity, TlsIo, TlsPeer, TlsPeerKind, TlsSession as _, TlsShared,
@@ -1269,14 +1270,14 @@ fn sent_failed(e: &curl_core::tls::SendFailed) -> &'static str {
 fn a_send_takes_what_the_library_took_until_it_would_wait() {
     let (mut s, lib, id) = connected(World::default());
     let wire = Wire::default();
-    let send = |s: &mut Session<Fake>, scripts: Vec<Vec<Act>>, bytes: &[u8]| {
+    let send = |s: &mut Session<Fake>, scripts: Vec<Vec<Act>>, bytes: &'static [u8]| {
         lib.w().scripts = scripts.into_iter().map(|a| ("send", a)).collect();
         let mut kept = Kept::new();
         let r = with_io(s, &id, &mut kept, &wire, |s, io| s.send(io, bytes));
         (r.map_err(|e| sent_failed(&e)), kept.notes.0)
     };
     let (r, notes) = send(&mut s, vec![], b"0123456789");
-    assert!(matches!(r, Ok(Sent::Bytes(n)) if n.get() == 10));
+    assert!(matches!(r, Ok(s) if s.count() == 10));
     assert!(
         has(&notes, "trace: gtls_send(len=10) -> 0, 10"),
         "{notes:#?}"
@@ -1286,14 +1287,14 @@ fn a_send_takes_what_the_library_took_until_it_would_wait() {
         vec![vec![Act::Return(3)], vec![Act::Return(-28)]],
         b"0123456789",
     );
-    assert!(matches!(r, Ok(Sent::Bytes(n)) if n.get() == 3), "{r:?}");
+    assert!(matches!(r, Ok(s) if s.count() == 3), "{r:?}");
     assert!(
         has(&notes, "trace: gtls_send(len=10) -> 0, 3"),
         "{notes:#?}"
     );
     assert_eq!(lib.w().made("send(").last(), Some(&"send(7)"));
     let (r, notes) = send(&mut s, vec![vec![Act::Return(-28)]], b"0123456789");
-    assert!(matches!(r, Ok(Sent::WouldBlock)));
+    assert!(matches!(r, Ok(TlsSent::WouldBlock)));
     assert!(
         has(&notes, "trace: gtls_send(len=10) -> 81, 0"),
         "{notes:#?}"

@@ -13,7 +13,7 @@ use core::fmt;
 use curl_alloc::OutOfMemory;
 use curl_core::conn::io::{Recv, Sent};
 use curl_core::error::ErrorKind;
-use curl_core::tls::{SharedKeyLog, TlsIo};
+use curl_core::tls::{SharedKeyLog, TlsIo, Took};
 
 use crate::result::Code;
 
@@ -198,9 +198,10 @@ pub(crate) trait Conn: Send {
 
 /// What a read or write of the connection answers the library.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Moved {
-    /// This many bytes; 0 for a read, the connection's end.
-    Bytes(usize),
+pub(crate) enum Moved<'b> {
+    /// These of the bytes it gave, or the room it gave, never more; none
+    /// for a read, the connection's end.
+    Bytes(Took<'b>),
     /// None, as it would have blocked (`EAGAIN`).
     Again,
     /// None, as it failed (`EINVAL`).
@@ -215,17 +216,23 @@ pub(crate) struct Call<'s, 'a> {
 
 impl Call<'_, '_> {
     /// The library reads into `buf` (`read_cb`).
-    pub(crate) fn recv(&mut self, buf: &mut [u8]) -> Moved {
+    pub(crate) fn recv<'b>(&mut self, buf: &'b mut [u8]) -> Moved<'b> {
         let got = if buf.is_empty() {
             Ok(Recv::WouldBlock)
         } else {
             self.io.recv(buf)
         };
+        let buf: &'b [u8] = buf;
+        // A count past the room given is the layer below's broken word:
+        // failed, never passed on.
+        let failed = (Moved::Failed, ErrorKind::RecvError.number(), 0);
         let (moved, code, n) = match got {
-            Ok(Recv::Data(n)) => (Moved::Bytes(n.get()), 0, n.get()),
-            Ok(Recv::Eof) => (Moved::Bytes(0), 0, 0),
+            Ok(Recv::Data(n)) => {
+                Took::of(buf, n.get()).map_or(failed, |t| (Moved::Bytes(t), 0, t.len()))
+            }
+            Ok(Recv::Eof) => (Moved::Bytes(Took::NONE), 0, 0),
             Ok(Recv::WouldBlock) => (Moved::Again, AGAIN, 0),
-            Err(_) => (Moved::Failed, ErrorKind::RecvError.number(), 0),
+            Err(_) => failed,
         };
         let len = buf.len();
         self.io
@@ -234,16 +241,21 @@ impl Call<'_, '_> {
     }
 
     /// The library writes `bytes` (`write_cb`).
-    pub(crate) fn send(&mut self, bytes: &[u8]) -> Moved {
+    pub(crate) fn send<'b>(&mut self, bytes: &'b [u8]) -> Moved<'b> {
         let got = if bytes.is_empty() {
             Ok(Sent::WouldBlock)
         } else {
             self.io.send(bytes)
         };
+        // A count past the bytes given is the layer below's broken word:
+        // failed, never passed on.
+        let failed = (Moved::Failed, ErrorKind::SendError.number(), 0);
         let (moved, code, n) = match got {
-            Ok(Sent::Bytes(n)) => (Moved::Bytes(n.get()), 0, n.get()),
+            Ok(Sent::Bytes(n)) => {
+                Took::of(bytes, n.get()).map_or(failed, |t| (Moved::Bytes(t), 0, t.len()))
+            }
             Ok(Sent::WouldBlock) => (Moved::Again, AGAIN, 0),
-            Err(_) => (Moved::Failed, ErrorKind::SendError.number(), 0),
+            Err(_) => failed,
         };
         let len = bytes.len();
         self.io

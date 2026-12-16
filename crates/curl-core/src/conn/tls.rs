@@ -17,7 +17,7 @@ use crate::components::Component;
 use crate::conn::layer::LayerCalls as _;
 use crate::error::ErrorKind;
 use crate::tls::{
-    Checked, OwnSessions, Published, RecvFailed, SendFailed, SessionPeer, Shaken, TlsIo,
+    Checked, OwnSessions, Published, RecvFailed, SendFailed, SessionPeer, Shaken, TlsIo, TlsSent,
     TlsSession, TlsTicket, TlsWait, Watch,
 };
 
@@ -456,16 +456,13 @@ impl Layer for TlsLayer {
                 Err(e)
             }
         };
+        // The count is of `given`, so no more than it holds: past it, the
+        // session refused it as it was made (`TlsSent::of`).
         match (sent, skip) {
-            // A count past what it was given is the library's, or its
-            // binding's, broken word: a caller advancing by it would read
-            // past its buffer. Refused, never clamped.
-            (Ok(Sent::Bytes(n)), _) if n.get() > given.len() => Err(io::Error::other(
-                "the TLS library said it sent more than it was given",
-            )),
-            (Ok(Sent::Bytes(n)), _) => Ok(Sent::Bytes(n.saturating_add(skipped))),
-            (Ok(Sent::WouldBlock), Some(skip)) => Ok(Sent::Bytes(skip)),
-            (sent, _) => sent,
+            (Ok(TlsSent::Bytes(n)), _) => Ok(Sent::Bytes(n.get().saturating_add(skipped))),
+            (Ok(TlsSent::WouldBlock), Some(skip)) => Ok(Sent::Bytes(skip)),
+            (Ok(TlsSent::WouldBlock), None) => Ok(Sent::WouldBlock),
+            (Err(e), _) => Err(e),
         }
     }
 
@@ -525,8 +522,8 @@ mod tests {
         fn recv(&mut self, _: &mut TlsIo<'_>, _: &mut [u8]) -> Result<Recv, RecvFailed> {
             Ok(Recv::WouldBlock)
         }
-        fn send(&mut self, _: &mut TlsIo<'_>, _: &[u8]) -> Result<Sent, SendFailed> {
-            Ok(Sent::WouldBlock)
+        fn send<'b>(&mut self, _: &mut TlsIo<'_>, _: &'b [u8]) -> Result<TlsSent<'b>, SendFailed> {
+            Ok(TlsSent::WouldBlock)
         }
         fn shutdown(
             &mut self,
@@ -662,10 +659,14 @@ mod tests {
         fn recv(&mut self, _: &mut TlsIo<'_>, _: &mut [u8]) -> Result<Recv, RecvFailed> {
             Ok(Recv::WouldBlock)
         }
-        fn send(&mut self, _: &mut TlsIo<'_>, bytes: &[u8]) -> Result<Sent, SendFailed> {
+        fn send<'b>(
+            &mut self,
+            _: &mut TlsIo<'_>,
+            bytes: &'b [u8],
+        ) -> Result<TlsSent<'b>, SendFailed> {
             assert!(!self.quiet, "{bytes:?} sent again after it went early");
             self.sent.extend_from_slice(bytes);
-            Ok(Sent::Bytes(NonZeroUsize::new(bytes.len()).unwrap()))
+            Ok(TlsSent::all(bytes))
         }
         fn shutdown(
             &mut self,
@@ -848,10 +849,14 @@ mod tests {
                 Ends::Refused => unreachable!("a read is not refused"),
             }
         }
-        fn send(&mut self, io: &mut TlsIo<'_>, bytes: &[u8]) -> Result<Sent, SendFailed> {
+        fn send<'b>(
+            &mut self,
+            io: &mut TlsIo<'_>,
+            bytes: &'b [u8],
+        ) -> Result<TlsSent<'b>, SendFailed> {
             self.reach("send");
             match std::mem::replace(&mut self.send, Ends::Fine) {
-                Ends::Fine => Ok(Sent::Bytes(NonZeroUsize::new(bytes.len()).unwrap())),
+                Ends::Fine => Ok(TlsSent::all(bytes)),
                 Ends::Fails => {
                     self.send = Ends::Fails;
                     io.fail(ErrorKind::SendError, format_args!("bad record mac"));
@@ -1194,8 +1199,12 @@ mod tests {
             buf[0] = b'x';
             Ok(Recv::Data(NonZeroUsize::MIN))
         }
-        fn send(&mut self, _: &mut TlsIo<'_>, _: &[u8]) -> Result<Sent, SendFailed> {
-            Ok(Sent::Bytes(NonZeroUsize::MIN))
+        fn send<'b>(
+            &mut self,
+            _: &mut TlsIo<'_>,
+            bytes: &'b [u8],
+        ) -> Result<TlsSent<'b>, SendFailed> {
+            TlsSent::of(bytes, 1)
         }
         fn shutdown(
             &mut self,

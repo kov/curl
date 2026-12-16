@@ -3,9 +3,10 @@
 //! in C's words.
 
 use curl_alloc::TryArc;
-use curl_core::conn::io::{Recv, Sent};
+use curl_core::conn::io::Recv;
 use curl_core::error::ErrorKind;
 use curl_core::options::{CaSetting, ColdGroup as _, TlsMaxVersion, TlsMinVersion, TlsOptions};
+use curl_core::tls::TlsSent;
 use curl_core::tls::{
     Alpn, CaDefaults, Chosen, Goodbye, Handshake, Kept, TlsIdentity, TlsIo, TlsPeer, TlsPeerKind,
     TlsSession as _, TlsWait,
@@ -743,21 +744,21 @@ fn sent_failed(e: &curl_core::tls::SendFailed) -> &'static str {
 fn a_blocked_write_is_made_again_whole() {
     let (mut s, lib, id) = connected(World::default());
     let wire = Wire::default();
-    let send = |s: &mut Session<Fake>, scripts: Vec<Vec<Act>>, bytes: &[u8]| {
+    let send = |s: &mut Session<Fake>, scripts: Vec<Vec<Act>>, bytes: &'static [u8]| {
         lib.w().scripts = scripts.into_iter().map(|a| ("write", a)).collect();
         let mut kept = Kept::new();
         let r = with_io(s, &id, &mut kept, &wire, |s, io| s.send(io, bytes));
         (r.map_err(|e| sent_failed(&e)), kept.notes.0)
     };
     let (r, notes) = send(&mut s, vec![], b"0123456789");
-    assert!(matches!(r, Ok(Sent::Bytes(n)) if n.get() == 10));
+    assert!(matches!(r, Ok(s) if s.count() == 10));
     assert!(has(&notes, "trace: mbedtls_ssl_write(len=10) -> 0, 10"));
     let (r, notes) = send(
         &mut s,
         vec![vec![Act::Return(sys::MBEDTLS_ERR_SSL_WANT_WRITE)]],
         b"0123456789",
     );
-    assert!(matches!(r, Ok(Sent::WouldBlock)));
+    assert!(matches!(r, Ok(TlsSent::WouldBlock)));
     assert_eq!(s.waits(), TlsWait::Send);
     assert!(has(&notes, "trace: mbedtls_ssl_write(len=10) -> -0x6880"));
     assert!(has(&notes, "trace: mbedtls_ssl_write(len=10) -> 81, 0"));
@@ -776,7 +777,7 @@ fn a_blocked_write_is_made_again_whole() {
     ));
     assert!(has(&notes, "trace: mbedtls_ssl_write(len=10) -> 43, 0"));
     let (r, notes) = send(&mut s, vec![], b"0123456789abc");
-    assert!(matches!(r, Ok(Sent::Bytes(n)) if n.get() == 10), "{r:?}");
+    assert!(matches!(r, Ok(s) if s.count() == 10), "{r:?}");
     assert!(has(
         &notes,
         "trace: mbedtls_ssl_write(len=13) -> previously blocked on 10 bytes"
@@ -784,7 +785,7 @@ fn a_blocked_write_is_made_again_whole() {
     assert_eq!(lib.w().made("write(").last(), Some(&"write(10)"));
     // Unblocked, the next write is as long as asked.
     let (r, _) = send(&mut s, vec![], b"0123456789abc");
-    assert!(matches!(r, Ok(Sent::Bytes(n)) if n.get() == 13), "{r:?}");
+    assert!(matches!(r, Ok(s) if s.count() == 13), "{r:?}");
     assert_eq!(lib.w().made("write(").last(), Some(&"write(13)"));
     let (r, notes) = send(&mut s, vec![vec![Act::Return(-0x7100)]], b"x");
     assert_eq!(r, Err("fatal"));
@@ -799,7 +800,7 @@ fn a_blocked_write_is_made_again_whole() {
 fn a_write_in_progress_may_be_made_again_with_the_same_bytes() {
     let (mut s, lib, id) = connected(World::default());
     let wire = Wire::default();
-    let send = |s: &mut Session<Fake>, scripts: Vec<Vec<Act>>, bytes: &[u8]| {
+    let send = |s: &mut Session<Fake>, scripts: Vec<Vec<Act>>, bytes: &'static [u8]| {
         lib.w().scripts = scripts.into_iter().map(|a| ("write", a)).collect();
         let mut kept = Kept::new();
         let r = with_io(s, &id, &mut kept, &wire, |s, io| s.send(io, bytes));
@@ -809,7 +810,7 @@ fn a_write_in_progress_may_be_made_again_with_the_same_bytes() {
     assert_eq!(send(&mut s, busy, b"0123"), Err("retryable"));
     assert_eq!(send(&mut s, vec![], b"01"), Err("refused"));
     let r = send(&mut s, vec![], b"0123");
-    assert!(matches!(r, Ok(Sent::Bytes(n)) if n.get() == 4), "{r:?}");
+    assert!(matches!(r, Ok(s) if s.count() == 4), "{r:?}");
     let busy = vec![vec![Act::Return(sys::MBEDTLS_ERR_SSL_ASYNC_IN_PROGRESS)]];
     assert_eq!(send(&mut s, busy, b"ab"), Err("retryable"));
 }

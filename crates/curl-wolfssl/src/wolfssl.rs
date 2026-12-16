@@ -601,7 +601,7 @@ unsafe extern "C" fn bio_write(
     // SAFETY: the library's BIO.
     unsafe { sys::wolfSSL_BIO_clear_retry_flags(bio) };
     match moved {
-        Moved::Bytes(n) => c_int::try_from(n).expect("no more than the library wrote"),
+        Moved::Bytes(n) => c_int::try_from(n.len()).expect("no more than the library wrote"),
         Moved::Again => {
             // SAFETY: the library's BIO.
             unsafe {
@@ -640,7 +640,7 @@ unsafe extern "C" fn bio_read(bio: *mut sys::WOLFSSL_BIO, buf: *mut c_char, len:
     // SAFETY: the library's BIO.
     unsafe { sys::wolfSSL_BIO_clear_retry_flags(bio) };
     match moved {
-        Moved::Bytes(n) => c_int::try_from(n).expect("no more than the library asked"),
+        Moved::Bytes(n) => c_int::try_from(n.len()).expect("no more than the library asked"),
         Moved::Again => {
             // SAFETY: the library's BIO.
             unsafe {

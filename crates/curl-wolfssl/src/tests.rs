@@ -5,11 +5,12 @@
 use std::time::Duration;
 
 use curl_alloc::TryArc;
-use curl_core::conn::io::{Recv, Sent};
+use curl_core::conn::io::Recv;
 use curl_core::error::ErrorKind;
 use curl_core::options::{
     CaCache, CaSetting, ColdGroup as _, SslOptions, TlsMaxVersion, TlsMinVersion, TlsOptions,
 };
+use curl_core::tls::TlsSent;
 use curl_core::tls::{
     Alpn, CaDefaults, Goodbye, Handshake, Kept, NamedBy, Shaken, SharedKeyLog, TlsIdentity, TlsIo,
     TlsPeer, TlsPeerKind, TlsSession as _, TlsShared, TlsTicket, TlsWait,
@@ -1687,14 +1688,14 @@ fn a_write_answers_as_c_s() {
     };
     let wire = Wire::default();
     let (r, notes) = send(&mut s, None, &wire);
-    assert!(matches!(r, Ok(Sent::Bytes(n)) if n.get() == 10));
+    assert!(matches!(r, Ok(s) if s.count() == 10));
     assert!(has(&notes, "trace: wssl_send(len=10) -> 0, 10"));
     let (r, notes) = send(
         &mut s,
         Some(vec![Act::Return(-1, sys::WOLFSSL_ERROR_WANT_WRITE)]),
         &wire,
     );
-    assert!(matches!(r, Ok(Sent::WouldBlock)));
+    assert!(matches!(r, Ok(TlsSent::WouldBlock)));
     assert!(has(&notes, "trace: wssl_send(len=10) -> 81, 0"));
     // A wait below the library's own error.
     let full = Wire {
@@ -1706,7 +1707,7 @@ fn a_write_answers_as_c_s() {
         Some(vec![Act::Push(b"record"), Act::Return(-1, SOCKET_ERROR_E)]),
         &full,
     );
-    assert!(matches!(r, Ok(Sent::WouldBlock)), "{r:?}");
+    assert!(matches!(r, Ok(TlsSent::WouldBlock)), "{r:?}");
     // What the I/O below last came to stands until it moves again, as
     // C's `io_result`: a record written first, the failure is the
     // library's.
@@ -1937,9 +1938,9 @@ fn nothing_is_asked_of_wolfssl_after_its_fatal_answer() {
         matches!(
             r,
             (
-                Ok(Sent::WouldBlock),
-                Ok(Sent::WouldBlock),
-                Ok(Sent::Bytes(_))
+                Ok(TlsSent::WouldBlock),
+                Ok(TlsSent::WouldBlock),
+                Ok(TlsSent::Bytes(_))
             )
         ),
         "{r:?}"

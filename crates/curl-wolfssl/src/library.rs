@@ -21,7 +21,7 @@ use core::fmt;
 use curl_alloc::{OutOfMemory, TryArc};
 use curl_core::conn::io::{Recv, Sent};
 use curl_core::error::ErrorKind;
-use curl_core::tls::{Checked, Chosen, DriveCall, Text, TlsCx, TlsIo, TlsTicket};
+use curl_core::tls::{Checked, Chosen, DriveCall, Text, TlsCx, TlsIo, TlsTicket, Took};
 
 /// `CURLE_AGAIN`, as the trace numbers a call that would block.
 pub(crate) const AGAIN: u16 = 81;
@@ -457,24 +457,30 @@ impl Call<'_, '_> {
     /// The library writes `bytes` (`wssl_bio_cf_out_write`): what went,
     /// or none, which the library reads as a failure or, with the retry
     /// flag set (`wolfSSL_BIO_set_retry_write`), a wait.
-    pub(crate) fn send(&mut self, bytes: &[u8]) -> Moved {
+    pub(crate) fn send<'b>(&mut self, bytes: &'b [u8]) -> Moved<'b> {
         let len = bytes.len();
-        let (result, n) = if len == 0 {
-            (IoResult::Ok, 0)
+        let failed = (IoResult::Failed(ErrorKind::SendError), Took::NONE);
+        let (result, took) = if len == 0 {
+            (IoResult::Ok, Took::NONE)
         } else {
             match self.io.below().send(bytes) {
-                Ok(Sent::Bytes(n)) => (IoResult::Ok, n.get()),
-                Ok(Sent::WouldBlock) => (IoResult::Again, 0),
-                Err(_) => (IoResult::Failed(ErrorKind::SendError), 0),
+                // A count past the bytes given is the layer below's broken
+                // word: failed, never passed on.
+                Ok(Sent::Bytes(n)) => {
+                    Took::of(bytes, n.get()).map_or(failed, |t| (IoResult::Ok, t))
+                }
+                Ok(Sent::WouldBlock) => (IoResult::Again, Took::NONE),
+                Err(_) => failed,
             }
         };
+        let n = took.len();
         self.state.result = result;
         self.io.cx().trace(format_args!(
             "bio_write(len={len}) -> {}, {n}",
             result.number()
         ));
         match result {
-            IoResult::Ok => Moved::Bytes(n),
+            IoResult::Ok => Moved::Bytes(took),
             IoResult::Again => Moved::Again,
             IoResult::Failed(_) => Moved::Failed,
         }
@@ -482,9 +488,9 @@ impl Call<'_, '_> {
 
     /// The library reads into `buf` (`wssl_bio_cf_in_read`), the trust
     /// store set up first in the handshake, if it is not.
-    pub(crate) fn recv(&mut self, buf: &mut [u8]) -> Moved {
+    pub(crate) fn recv<'b>(&mut self, buf: &'b mut [u8]) -> Moved<'b> {
         if buf.is_empty() {
-            return Moved::Bytes(0);
+            return Moved::Bytes(Took::NONE);
         }
         if self.state.handshaking {
             // Set up before the server's answer is read, so the
@@ -501,12 +507,18 @@ impl Call<'_, '_> {
             }
         }
         let len = buf.len();
-        let (result, n) = match self.io.below().recv(buf) {
-            Ok(Recv::Data(n)) => (IoResult::Ok, n.get()),
-            Ok(Recv::Eof) => (IoResult::Ok, 0),
-            Ok(Recv::WouldBlock) => (IoResult::Again, 0),
-            Err(_) => (IoResult::Failed(ErrorKind::RecvError), 0),
+        let got = self.io.below().recv(buf);
+        let buf: &'b [u8] = buf;
+        let failed = (IoResult::Failed(ErrorKind::RecvError), Took::NONE);
+        let (result, took) = match got {
+            // A count past the room given is the layer below's broken
+            // word: failed, never passed on.
+            Ok(Recv::Data(n)) => Took::of(buf, n.get()).map_or(failed, |t| (IoResult::Ok, t)),
+            Ok(Recv::Eof) => (IoResult::Ok, Took::NONE),
+            Ok(Recv::WouldBlock) => (IoResult::Again, Took::NONE),
+            Err(_) => failed,
         };
+        let n = took.len();
         self.state.result = result;
         self.io.cx().trace(format_args!(
             "bio_read(len={len}) -> {}, {n}",
@@ -514,10 +526,10 @@ impl Call<'_, '_> {
         ));
         match result {
             IoResult::Ok => {
-                if n == 0 {
+                if took.is_empty() {
                     self.state.peer_closed = true;
                 }
-                Moved::Bytes(n)
+                Moved::Bytes(took)
             }
             IoResult::Again => Moved::Again,
             IoResult::Failed(_) => Moved::Failed,
@@ -526,7 +538,7 @@ impl Call<'_, '_> {
 
     /// The library read with a length below 0 (`wssl_bio_cf_in_read`):
     /// refused, the session's I/O failed.
-    pub(crate) fn recv_refused(&mut self) -> Moved {
+    pub(crate) fn recv_refused(&mut self) -> Moved<'static> {
         self.state.result = IoResult::Failed(ErrorKind::FailedInit);
         Moved::Refused
     }
@@ -589,9 +601,10 @@ impl fmt::Debug for Call<'_, '_> {
 
 /// What a write or read below answers the library.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Moved {
-    /// This many bytes; 0 for a read, the connection's end.
-    Bytes(usize),
+pub(crate) enum Moved<'b> {
+    /// These of the bytes it gave, or the room it gave, never more; none
+    /// for a read, the connection's end.
+    Bytes(Took<'b>),
     /// None, as it would have blocked: the BIO's retry flag set.
     Again,
     /// None, as it failed (-1).

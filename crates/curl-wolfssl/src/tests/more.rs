@@ -5,6 +5,7 @@
 
 use super::*;
 use crate::session::CipherList;
+use curl_core::tls::TlsSent;
 use curl_core::tls::{Chosen, ContextHandler};
 
 /// The application's context callback gets the context with its trust
@@ -209,7 +210,7 @@ fn a_write_the_library_left_alive_may_be_made_again() {
     let r = with_io(&mut s, &id, &mut kept, &wire, |s, io| s.send(io, b"x"));
     assert_eq!(r.map_err(|e| sent_failed(&e)), Err("retryable"));
     let r = with_io(&mut s, &id, &mut kept, &wire, |s, io| s.send(io, b"x"));
-    assert!(matches!(r, Ok(Sent::Bytes(_))), "{r:?}");
+    assert!(matches!(r, Ok(TlsSent::Bytes(_))), "{r:?}");
     assert_eq!(lib.w().made("write("), ["write(1)"; 2]);
 }
 
@@ -327,7 +328,10 @@ fn the_io_below_keeps_what_the_goodbye_and_the_bio_ask() {
         };
         assert!(!call.at_eof());
         let mut buf = [0u8; 4];
-        assert_eq!(call.recv(&mut buf), Moved::Bytes(0));
+        assert_eq!(
+            call.recv(&mut buf),
+            Moved::Bytes(curl_core::tls::Took::NONE)
+        );
         assert!(call.at_eof());
     });
 }

@@ -35,7 +35,7 @@ use curl_alloc::{OutOfMemory, TryArc, TryVec as _, try_box};
 use super::{
     Alpn, CaDefaults, Checked, Chosen, DriveCall, Goodbye, Handshake, QuicContextSetup, QuicTls,
     RecvFailed, SendFailed, Shaken, SystemStore, TLS1_3, TlsBackend, TlsCx, TlsIdentity, TlsIo,
-    TlsNative, TlsPeer, TlsPeerKind, TlsSession, TlsShared, TlsTicket, TlsWait,
+    TlsNative, TlsPeer, TlsPeerKind, TlsSent, TlsSession, TlsShared, TlsTicket, TlsWait,
 };
 use crate::conn::io::{Recv, Sent};
 use crate::error::ErrorKind;
@@ -860,8 +860,9 @@ impl TlsSession for FakeSession {
         got.map_err(RecvFailed::Fatal)
     }
 
-    fn send(&mut self, io: &mut TlsIo<'_>, bytes: &[u8]) -> Result<Sent, SendFailed> {
-        self.send_open(io, bytes).map_err(SendFailed::Fatal)
+    fn send<'b>(&mut self, io: &mut TlsIo<'_>, bytes: &'b [u8]) -> Result<TlsSent<'b>, SendFailed> {
+        let n = self.send_open(io, bytes).map_err(SendFailed::Fatal)?;
+        TlsSent::of(bytes, n)
     }
 
     fn shutdown(&mut self, io: &mut TlsIo<'_>, goodbye: Goodbye) -> Result<Handshake, ErrorKind> {
@@ -1063,23 +1064,25 @@ impl FakeSession {
         }
     }
 
-    fn send_open(&mut self, io: &mut TlsIo<'_>, bytes: &[u8]) -> io::Result<Sent> {
+    /// Send from `bytes`: how many went, none if it would have blocked.
+    fn send_open(&mut self, io: &mut TlsIo<'_>, bytes: &[u8]) -> io::Result<usize> {
         assert_eq!(self.stage, Stage::Open, "sent once the handshake is done");
         if let Flushed::Blocked = self.flush(io)? {
             self.waits = TlsWait::Send;
-            return Ok(Sent::WouldBlock);
+            return Ok(0);
         }
-        let n = NonZeroUsize::new(bytes.len().min(RECORD)).expect("a send needs bytes");
-        self.put_record(&bytes[..n.get()]);
+        let n = bytes.len().min(RECORD);
+        assert!(n > 0, "a send needs bytes");
+        self.put_record(&bytes[..n]);
         // Taken whole: what the wire does not take now goes first next.
         self.waits = match self.flush(io)? {
             Flushed::Done => TlsWait::Nothing,
             Flushed::Blocked => TlsWait::Send,
         };
         if self.oversends {
-            return Ok(Sent::Bytes(n.saturating_add(1)));
+            return Ok(n + 1);
         }
-        Ok(Sent::Bytes(n))
+        Ok(n)
     }
 
     fn goodbye(&mut self, io: &mut TlsIo<'_>, goodbye: Goodbye) -> Result<Handshake, ErrorKind> {

@@ -1815,9 +1815,7 @@ impl TlsCx<'_> {
         notes: &mut dyn LayerCx,
         f: impl FnOnce(&TlsShared, &mut TlsCx<'_>) -> R,
     ) -> R {
-        let mut name = Vec::new();
-        name.try_extend_from_slice(host).expect("memory for a test");
-        let origin = Peer::new(crate::proto::http::HTTPS, name, 443, None);
+        let origin = testing_origin(host);
         let peer = SessionPeer::new(identity, &origin, None, &"test", crate::conn::Dial::Quic)
             .expect("memory for a test");
         let shared = TlsShared::new().expect("memory for a test");
@@ -1853,9 +1851,7 @@ impl TlsIo<'_> {
         given: Option<TlsTicket>,
         f: impl FnOnce(&mut TlsIo<'_>) -> R,
     ) -> R {
-        let mut name = Vec::new();
-        name.try_extend_from_slice(host).expect("memory for a test");
-        let origin = Peer::new(crate::proto::http::HTTPS, name, 443, None);
+        let origin = testing_origin(host);
         let peer = SessionPeer::new(identity, &origin, None, &"test", crate::conn::Dial::Stream)
             .expect("memory for a test");
         let mut early = Vec::new();
@@ -1864,6 +1860,17 @@ impl TlsIo<'_> {
         let mut io = TlsIo::new(below, kept, &mut early, Component::Ssl, &peer, &mut own);
         f(&mut io)
     }
+}
+
+/// The origin `https://host/` names, a name in Unicode looked up by the
+/// ASCII form the test library gives it (`FakeIdn`), as a transfer's is.
+#[cfg(any(test, feature = "test-util"))]
+fn testing_origin(host: &[u8]) -> Peer {
+    let mut name = Vec::new();
+    name.try_extend_from_slice(host).expect("memory for a test");
+    Peer::new(crate::proto::http::HTTPS, name, 443, None)
+        .idn(Some(&crate::idn::FakeIdn))
+        .expect("a name the test library converts")
 }
 
 #[cfg(any(test, feature = "test-util"))]
@@ -1887,6 +1894,26 @@ impl<'a> TlsCx<'a> {
             peer,
             own: None,
         }
+    }
+
+    /// The peer's host as the application named it, for a line that
+    /// names it (`user_hostname`): borrowed from the connection, not from
+    /// this context, so the line can be said through it.
+    pub fn shown_host(&self) -> ShownHost<'a> {
+        ShownHost(self.peer.shown())
+    }
+}
+
+/// The peer's host as the application named it (C's `user_hostname`): a
+/// name the URL gives in Unicode as given, not its ASCII form, and an
+/// IPv6 address in brackets. Only shown: a session matches and sends the
+/// name it checks (`hostname`), which this does not give.
+#[derive(Clone, Copy, Debug)]
+pub struct ShownHost<'a>(&'a [u8]);
+
+impl fmt::Display for ShownHost<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        Text(self.0).fmt(f)
     }
 }
 

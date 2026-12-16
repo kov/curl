@@ -827,4 +827,3 @@ proxy+untrustedca wrong a.pn.test vp=1 vh=2	60	60	60	60	60	77	60
 
 allow	rc	rustls	*+cablob * * vp=1 vh=*	DIVERGENCE.md: Every build has MD5 and SHA-256
 allow	msg	rustls	*+cablob * * vp=1 vh=*	DIVERGENCE.md: Every build has MD5 and SHA-256
-allow	msg	*	* idnu8 bücher.pn.test vp=* vh=2	owner-pending: the message of a name that does not match gives the host's A-label, where C gives the URL's U-label

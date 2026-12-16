@@ -283,10 +283,12 @@ impl fmt::Display for Alpn<'_> {
 /// found must also match.
 pub struct SessionPeer {
     /// The key, written once, then the origin's name, as `kind` says it
-    /// is, in one allocation.
+    /// is, then the host as the application named it, in one allocation.
     key: Vec<u8>,
     /// Where the key ends: the length the one pass wrote.
     key_len: usize,
+    /// Where the origin's name ends.
+    name_end: usize,
     identity: TryArc<TlsIdentity>,
     /// The connection's TLS keeps the sessions the peer gives; not over a
     /// QUIC library that takes none (`Flavour::keeps_sessions`), which
@@ -312,10 +314,19 @@ impl SessionPeer {
         dial: Dial,
     ) -> Result<SessionPeer, OutOfMemory> {
         let peer = super::TlsPeer::of(origin, false, None);
-        let (key, key_len) = peer_key(identity, origin, via, tls_id, dial, peer.name)?;
+        let (key, key_len) = peer_key(
+            identity,
+            origin,
+            via,
+            tls_id,
+            dial,
+            peer.name,
+            origin.shown(),
+        )?;
         Ok(SessionPeer {
             key,
             key_len,
+            name_end: key_len + peer.name.len(),
             identity: identity.clone(),
             keeps: true,
             kind: peer.kind,
@@ -354,7 +365,14 @@ impl SessionPeer {
 
     /// The origin's name and what it is (`TlsPeer`'s).
     pub(crate) fn name(&self) -> (&[u8], super::TlsPeerKind) {
-        (&self.key[self.key_len..], self.kind)
+        (&self.key[self.key_len..self.name_end], self.kind)
+    }
+
+    /// The origin's host as the application named it (`user_hostname`):
+    /// a name the URL gives in Unicode as given, an IPv6 address in
+    /// brackets. Only for the lines that name the host.
+    pub(crate) fn shown(&self) -> &[u8] {
+        &self.key[self.name_end..]
     }
 
     /// The connection's sessions are kept (`CURLOPT_SSL_SESSIONID_CACHE`),
@@ -1160,13 +1178,14 @@ fn peer_key(
     tls_id: &dyn fmt::Display,
     dial: Dial,
     name: &[u8],
+    shown: &[u8],
 ) -> Result<(Vec<u8>, usize), OutOfMemory> {
     // One pass, as C's dynbuf: the paths in it are resolved once, so the
     // key is what they were then, whatever the directory does after. Room
-    // for a key of the usual size and the name is taken at once, so the
+    // for a key of the usual size and the names is taken at once, so the
     // buffer grows only for a longer one.
     let mut key = Vec::new();
-    key.try_reserve(KEY_ROOM + name.len())?;
+    key.try_reserve(KEY_ROOM + name.len() + shown.len())?;
     let mut fill = Fill {
         key,
         out_of_memory: false,
@@ -1177,6 +1196,7 @@ fn peer_key(
     }
     let key_len = fill.key.len();
     fill.key.try_extend_from_slice(name)?;
+    fill.key.try_extend_from_slice(shown)?;
     Ok((fill.key, key_len))
 }
 

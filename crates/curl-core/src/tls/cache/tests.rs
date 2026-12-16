@@ -103,6 +103,25 @@ fn a_quic_session_s_key_names_its_transport() {
     );
 }
 
+/// A host the URL names in Unicode keys its sessions by its ASCII form,
+/// as the same host named in ASCII does: the host as shown, which the
+/// peer keeps beside them, is in neither the key nor the name checked.
+#[test]
+fn a_host_named_in_unicode_keys_its_sessions_as_its_ascii_form() {
+    let id = identity(|_| {});
+    let unicode = origin("åäö.test", 443)
+        .idn(Some(&crate::idn::FakeIdn))
+        .unwrap();
+    let ascii = origin("xn--4cab6c.test", 443);
+    let u = SessionPeer::new(&id, &unicode, None, &"OpenSSL/3.5.9", Dial::Stream).unwrap();
+    let a = SessionPeer::new(&id, &ascii, None, &"OpenSSL/3.5.9", Dial::Stream).unwrap();
+    assert_eq!(key(&u), key(&a));
+    assert_eq!(u.name(), a.name());
+    assert_eq!(u.name().0, b"xn--4cab6c.test");
+    assert_eq!(u.shown(), "åäö.test".as_bytes());
+    assert_eq!(a.shown(), b"xn--4cab6c.test");
+}
+
 /// Every setting C's key holds is in it, each text after its length, a
 /// blob by its SHA-256, the formats in upper case.
 #[test]

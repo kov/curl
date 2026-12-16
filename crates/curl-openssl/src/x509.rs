@@ -92,20 +92,6 @@ impl Drop for MemBio {
 
 pub(crate) use curl_core::tls::Text;
 
-/// The host as the URL names it, which C's messages about the
-/// certificate's names say (`user_hostname`): an IPv6 address in
-/// brackets.
-struct Shown<'a>(&'a [u8], TlsPeerKind);
-
-impl fmt::Display for Shown<'_> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self.1 {
-            TlsPeerKind::Ipv6 => write!(f, "[{}]", Text(self.0)),
-            TlsPeerKind::Name | TlsPeerKind::Ipv4 => Text(self.0).fmt(f),
-        }
-    }
-}
-
 /// `bytes`, ended by a zero byte, for a call that takes a C string: cut
 /// at a zero byte inside, where C would see its end.
 pub(crate) fn c_string(bytes: &[u8]) -> Result<Vec<u8>, ErrorKind> {
@@ -699,6 +685,9 @@ fn verify_host(
         TlsPeerKind::Name => GEN_DNS,
     };
     let mut matched = None;
+    // The host as the application named it, as C names it in the lines
+    // (`user_hostname`): a name in Unicode is matched in ASCII.
+    let shown = io.shown_host();
     // SAFETY: the certificate; the names it gives, freed below.
     let names = unsafe {
         openssl_sys::X509_get_ext_d2i(
@@ -732,8 +721,7 @@ fn verify_host(
                     }
                     if matched.is_some() {
                         io.info(format_args!(
-                            "  subjectAltName: \"{}\" matches cert's \"{}\"",
-                            Shown(host, kind),
+                            "  subjectAltName: \"{shown}\" matches cert's \"{}\"",
                             Text(alt)
                         ));
                     }
@@ -742,8 +730,7 @@ fn verify_host(
                     matched = hostcheck::check(io, CertName::Ip(alt));
                     if matched.is_some() {
                         io.info(format_args!(
-                            "  subjectAltName: \"{}\" matches cert's IP address!",
-                            Shown(host, kind)
+                            "  subjectAltName: \"{shown}\" matches cert's IP address!"
                         ));
                     }
                 }
@@ -762,7 +749,6 @@ fn verify_host(
         TlsPeerKind::Ipv4 => "IPv4 address",
         TlsPeerKind::Ipv6 => "IPv6 address",
     };
-    let shown = Shown(host, kind);
     io.info(format_args!(
         " subjectAltName does not match {what} {shown}"
     ));

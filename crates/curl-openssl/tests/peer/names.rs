@@ -25,7 +25,19 @@ pub(crate) const TESTS: &[(&str, fn())] = &[
         "the_name_is_checked_whether_or_not_the_chain_is",
         the_name_is_checked_whether_or_not_the_chain_is,
     ),
+    (
+        "the_host_is_named_as_given_in_unicode",
+        the_host_is_named_as_given_in_unicode,
+    ),
 ];
+
+/// The libraries of the tests, with the test library that converts a few
+/// names in Unicode to their ASCII form.
+static IDN_LIBRARIES: Libraries = Libraries {
+    tls: Some(Library::Static(&curl_openssl::OPENSSL)),
+    idn: Some(&curl_core::idn::FakeIdn),
+    ..Libraries::NONE
+};
 
 /// A certificate the CA of `certs` issued for `subject`, with the
 /// alternative names `san` adds, if any; the server shows it.
@@ -282,4 +294,66 @@ fn the_name_is_checked_whether_or_not_the_chain_is() {
             }
         }
     }
+}
+
+/// The lines about the host's name name it as the application did, a name
+/// in Unicode as given, while the certificate's names are matched against
+/// its ASCII form (`user_hostname`, `hostname`), as C's do.
+fn the_host_is_named_as_given_in_unicode() {
+    let ca = certs("idn", "unused", &[]);
+    let get = |certs: &Certs| {
+        let (at, server) = serve(certs);
+        let mut m = multi(try_box(SystemClock::new()).unwrap());
+        let resolve = format!("xn--4cab6c.test:{}:127.0.0.1", at.port());
+        let got = get_using(
+            &mut m,
+            &IDN_LIBRARIES,
+            "https",
+            "åäö.test",
+            at,
+            |o| {
+                trusting(certs)(o);
+                o.resolve.set([resolve.as_bytes()]).unwrap();
+            },
+            false,
+        );
+        server.join().unwrap();
+        got
+    };
+    let named = issued(
+        &ca,
+        &name("xn--4cab6c.test"),
+        Some(&|s: &mut SubjectAlternativeName| {
+            s.dns("xn--4cab6c.test");
+        }),
+    );
+    let got = get(&named);
+    assert_eq!(got.result, Ok(()), "{:#?}", got.seen.lines);
+    assert!(
+        said(
+            &got,
+            "  subjectAltName: \"åäö.test\" matches cert's \"xn--4cab6c.test\""
+        ),
+        "{:#?}",
+        got.seen.lines
+    );
+    let other = issued(
+        &ca,
+        &name("localhost"),
+        Some(&|s: &mut SubjectAlternativeName| {
+            s.dns("localhost");
+        }),
+    );
+    let got = get(&other);
+    assert_eq!(got.result, Err(ErrorKind::PeerFailedVerification));
+    assert!(
+        said(&got, " subjectAltName does not match hostname åäö.test"),
+        "{:#?}",
+        got.seen.lines
+    );
+    assert_eq!(
+        got.failure,
+        "SSL: no alternative certificate subject name matches target hostname 'åäö.test'"
+            .as_bytes()
+    );
 }

@@ -869,6 +869,58 @@ fn the_stapled_status_is_asked_for_and_checked_under_verifystatus() {
     ));
 }
 
+/// The lines about the host's name name it as the application did, a
+/// name in Unicode as given, not the ASCII form the session sends and
+/// checks (`user_hostname`), as C's do.
+#[test]
+fn the_host_is_named_as_given_in_unicode() {
+    let world = || World {
+        leaf: crate::fake::Leaf {
+            host_ok: false,
+            ..World::default().leaf
+        },
+        ..World::default()
+    };
+    let run = |id: &TryArc<TlsIdentity>| {
+        let lib = Fake::new(world());
+        let shared = TlsShared::testing();
+        let ascii = b"xn--4cab6c.test";
+        let mut s = Session::new(
+            lib,
+            id,
+            &peer(ascii, TlsPeerKind::Name, false),
+            Alpn::H2Http11,
+            &shared,
+            None,
+        )
+        .unwrap();
+        let mut kept = Kept::new();
+        let wire = Wire::default();
+        let r = TlsIo::testing(id, "åäö.test".as_bytes(), &mut kept, &wire, |io| {
+            s.handshake(io).map(|shaken| shaken.as_handshake())
+        });
+        (r, kept.notes.0)
+    };
+    let (r, notes) = run(&plain());
+    assert_eq!(r, Err(ErrorKind::PeerFailedVerification));
+    assert!(
+        has(
+            &notes,
+            "fail: PeerFailedVerification: SSL: certificate subject name (example.com) does not match target hostname 'åäö.test'"
+        ),
+        "{notes:#?}"
+    );
+    let (r, notes) = run(&identity(|i| i.verify_host = false));
+    assert_eq!(r, Ok(Handshake::Done));
+    assert!(
+        has(
+            &notes,
+            "info:   common name: example.com (does not match 'åäö.test')"
+        ),
+        "{notes:#?}"
+    );
+}
+
 #[test]
 fn the_host_must_match_where_it_is_checked() {
     let world = || World {

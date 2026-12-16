@@ -120,7 +120,7 @@ pub(crate) fn verify_server<G: Gnutls>(
     // GnuTLS answers whether the names match as a truth value.
     let answer = LibraryAnswer::of(io, cert.matches_host(name), true);
     let matched = matches!(answer, LibraryAnswer::Matched(_));
-    verify_result(&cert, peer, matched, identity.verify_host, lib, io);
+    verify_result(&cert, matched, identity.verify_host, lib, io);
     let name = match answer {
         LibraryAnswer::Matched(name) => name,
         LibraryAnswer::Mismatch if identity.verify_host => {
@@ -355,7 +355,6 @@ fn load_file(name: &[u8]) -> Result<Vec<u8>, ErrorKind> {
 /// failing a transfer that needs it to.
 fn verify_result<G: Gnutls>(
     cert: &G::Cert,
-    peer: &Peer<'_>,
     matched: bool,
     needed: bool,
     lib: &G,
@@ -372,7 +371,9 @@ fn verify_result<G: Gnutls>(
             &[]
         }
     };
-    let host = Text(peer.name);
+    // The host as the application named it, as C names it here
+    // (`user_hostname`): a name in Unicode is matched in ASCII.
+    let host = io.shown_host();
     if !matched {
         if needed {
             io.fail(

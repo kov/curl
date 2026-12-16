@@ -1066,3 +1066,27 @@ impl<S: Natives + ?Sized> Drop for Republish<'_, S> {
 impl<S: Natives + ?Sized> Drop for Republish<'_, S> {
     fn drop(&mut self) {}
 }
+
+=== a session shows the name it checks, not the host as named
+file: crates/curl-core/src/tls.rs
+witness: curl-core tls::tests::a_session_shows_its_host_as_named_and_checks_its_ascii_form
+--- old
+        ShownHost(self.peer.shown())
+--- new
+        ShownHost(self.peer.name().0)
+
+=== OpenSSL's lines name the host by the name it checks
+file: crates/curl-openssl/src/x509.rs
+witness: curl-openssl the_host_is_named_as_given_in_unicode
+--- old
+    let shown = io.shown_host();
+--- new
+    let shown = Text(host);
+
+=== GnuTLS's lines name the certificate's name as the host
+file: crates/curl-gnutls/src/verify.rs
+witness: curl-gnutls tests::the_host_is_named_as_given_in_unicode
+--- old
+    let host = io.shown_host();
+--- new
+    let host = Text(cn);

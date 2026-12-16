@@ -847,6 +847,34 @@ fn a_context_handler_s_setup_tells_identities_apart() {
     assert_ne!(*proxy(&handles[0]), *proxy(&none));
 }
 
+/// A session's lines name its peer's host as the application named it
+/// (`user_hostname`), while it checks the name it sends: a name in
+/// Unicode is shown so and checked in ASCII, an IPv6 address shown in
+/// brackets and checked without them.
+#[test]
+fn a_session_shows_its_host_as_named_and_checks_its_ascii_form() {
+    let id = TryArc::try_new(TlsIdentity::for_tests(
+        true,
+        true,
+        TlsOptions::NONE,
+        CaDefaults::NONE,
+        TlsOrigin::First,
+    ))
+    .unwrap();
+    for (host, checked, shown) in [
+        ("åäö.test", "xn--4cab6c.test", "åäö.test"),
+        ("[::1]", "::1", "[::1]"),
+        ("127.0.0.1", "127.0.0.1", "127.0.0.1"),
+        ("example.com", "example.com", "example.com"),
+    ] {
+        let mut kept = Kept::new();
+        TlsCx::testing_kept(&id, host.as_bytes(), &mut kept, |_, cx| {
+            assert_eq!(cx.peer_name().0, checked.as_bytes(), "{host}");
+            assert_eq!(cx.shown_host().to_string(), shown, "{host}");
+        });
+    }
+}
+
 /// A connection's context is handed to the context handler its identity
 /// holds, the one it is pooled under, whatever else the transfer has; a
 /// connection made under none hands it to none.

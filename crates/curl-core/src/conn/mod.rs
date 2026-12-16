@@ -411,8 +411,10 @@ pub(crate) struct FtpSetup {
 }
 
 /// How a connection that logs in by SASL logs in, as its first transfer
-/// asked: its login reads it here, and nowhere else.
-#[derive(Debug)]
+/// asked: its login reads it here, and nowhere else, and a transfer
+/// reusing it must ask all of it alike (`RouteCold::suits` compares it
+/// whole, so that a field added is compared with the rest).
+#[derive(Debug, PartialEq, Eq)]
 pub(crate) struct LoginSetup {
     /// The login options, the application's (`CURLOPT_LOGIN_OPTIONS`)
     /// or else the URL's (`conn->options`).
@@ -491,7 +493,8 @@ impl FtpSetup {
     /// account and alternative, each compared in the same time whatever
     /// its bytes (`Curl_timestrcmp`), and the same CCC; a transfer that
     /// only tries TLS takes one that asked for any, else the asking must
-    /// be the same.
+    /// be the same; and, where the transfer asks for TLS, the same order
+    /// of `AUTH`, which C does not compare.
     pub(crate) fn serves(
         &self,
         want: &FtpSetup,
@@ -506,8 +509,10 @@ impl FtpSetup {
             alternative_to_user,
             ccc,
             // How it asked for its TLS: C keeps it on the connection and
-            // compares it nowhere (`Curl_ftp_conns_match`).
-            ssl_auth: _,
+            // compares it nowhere (`Curl_ftp_conns_match`); here it is
+            // part of how the connection logged in. Where the transfer
+            // asks for no TLS, neither side sent an `AUTH`.
+            ssl_auth,
             // How the connection asks for its data connections: its own
             // from then on, a refused `EPSV` or `EPRT` not asked again,
             // as C's `conn->bits` are (`url_match_*` reads neither).
@@ -522,6 +527,7 @@ impl FtpSetup {
         (same(account, &want.account)
             & same(alternative_to_user, &want.alternative_to_user)
             & (*ccc == want.ccc))
+            && (*ssl_auth == want.ssl_auth || !want_ssl.may())
             && match want_ssl {
                 UseSsl::Try => have_ssl != UseSsl::None,
                 _ => want_ssl == have_ssl,
@@ -614,10 +620,7 @@ impl RouteCold {
             use_ssl,
             ftp,
             ssh,
-            // How it logs in beyond its credentials: C keeps the login
-            // options on the connection and compares them nowhere, nor
-            // the SASL mechanisms or the initial response, and neither is
-            // compared here.
+            // `self.login_setup()`, compared whole below.
             login_setup: _,
             haproxy,
             socks,
@@ -657,6 +660,18 @@ impl RouteCold {
                 (Some(have), Some(want)) => have.same(want),
                 (have, want) => have.is_none() && want.is_none(),
             };
+        // A line protocol's connection in the clear that never asked for
+        // TLS serves no transfer that would have tried it: it did not
+        // try. C refuses only a transfer that requires TLS
+        // (`url_match_ssl_use`, here `Conn::tls_serves`), and reuses it
+        // for one that tries.
+        let tried_alike =
+            !(scheme.reuses_tls() && tls.is_none() && want_use_ssl.may() && !use_ssl.may());
+        // How a SASL connection logged in beyond its credentials, the
+        // login options, the mechanisms allowed and the initial response,
+        // compared whole, the defaults where a route holds none. C keeps
+        // the login options on the connection and compares none of them.
+        let login_setup_same = self.login_setup() == want.login_setup();
         // An FTP connection serves only a transfer that would set it up the
         // same way (`Curl_ftp_conns_match`).
         let ftp_same = match (ftp, want_ftp) {
@@ -677,6 +692,8 @@ impl RouteCold {
             && (same_tls(tls, want_tls) || tls_reused)
             && upgrade_same
             && login_same
+            && tried_alike
+            && login_setup_same
             // Compared for any protocol, as C compares it (`url_match_auth`).
             && delegation == want_delegation
             && proxy_delegation == want_proxy_delegation
@@ -3122,6 +3139,105 @@ mod tests {
         // asks for no TLS.
         let upgrading = route(Some(plain()), UseSsl::None, Some(&Tls::default()));
         assert!(upgrading.serves(&have, None));
+        // The order of `AUTH` where TLS is asked for, which C does not
+        // compare; where it is not, no `AUTH` went.
+        let ordered = |use_ssl| {
+            route(
+                Some(FtpSetup {
+                    ssl_auth: crate::options::SslAuth::Tls,
+                    ..plain()
+                }),
+                use_ssl,
+                None,
+            )
+        };
+        assert!(!ordered(UseSsl::Try).serves(&ftp(plain(), UseSsl::Try), None));
+        assert!(!ftp(plain(), UseSsl::All).serves(&ordered(UseSsl::All), None));
+        assert!(ordered(UseSsl::All).serves(&ordered(UseSsl::Try), None));
+        assert!(ordered(UseSsl::None).serves(&have, None));
+        assert!(have.serves(&ordered(UseSsl::None), None));
+    }
+
+    /// A connection of a line protocol that logs in by SASL serves only a
+    /// transfer that would log in alike: the same login options, SASL
+    /// mechanisms and initial response, none of which C compares; a route
+    /// holding none is the defaults. One in the clear that did not ask
+    /// for TLS serves no transfer that would try it, which C reuses; one
+    /// that tried, and stayed in the clear, serves it, and every one
+    /// serves a transfer that asks for none.
+    #[test]
+    fn sasl_connections_serve_transfers_logging_in_alike() {
+        use crate::options::{AuthMethods, HttpAuth, UseSsl};
+        let route = |scheme: &str, login_setup: Option<LoginSetup>, use_ssl| {
+            Route::Net(NetRoute {
+                origin: TryArc::try_new(Peer::new(
+                    Scheme::of(scheme),
+                    b"m.example".to_vec(),
+                    110,
+                    None,
+                ))
+                .unwrap(),
+                via: None,
+                proxy: None,
+                tls: None,
+                cold: Some(
+                    TryArc::try_new(RouteCold {
+                        use_ssl,
+                        login_setup,
+                        ..RouteCold::NONE
+                    })
+                    .unwrap(),
+                ),
+            })
+        };
+        let default = || LoginSetup {
+            options: None,
+            mechs: HttpAuth::DEFAULT.0,
+            sasl_ir: false,
+        };
+        for scheme in ["pop3", "imap", "smtp", "ldap"] {
+            let pop = |setup: Option<LoginSetup>| route(scheme, setup, UseSsl::None);
+            let have = pop(None);
+            assert!(have.serves(&pop(None), None), "{scheme}");
+            // The defaults held or not are the same login.
+            assert!(have.serves(&pop(Some(default())), None), "{scheme}");
+            assert!(pop(Some(default())).serves(&have, None), "{scheme}");
+            let differing = [
+                LoginSetup {
+                    options: Some(b"AUTH=PLAIN".to_vec()),
+                    ..default()
+                },
+                LoginSetup {
+                    mechs: AuthMethods::DIGEST,
+                    ..default()
+                },
+                LoginSetup {
+                    sasl_ir: true,
+                    ..default()
+                },
+            ];
+            for other in differing {
+                let theirs = pop(Some(other));
+                assert!(!have.serves(&theirs, None), "{scheme}");
+                assert!(!theirs.serves(&have, None), "{scheme}");
+                assert!(theirs.serves(&theirs, None), "{scheme}");
+            }
+            let options = |o: &[u8]| {
+                pop(Some(LoginSetup {
+                    options: Some(o.to_vec()),
+                    ..default()
+                }))
+            };
+            assert!(!options(b"AUTH=PLAIN").serves(&options(b"AUTH=LOGIN"), None));
+            // TLS tried only over a connection that tried it.
+            let tried = route(scheme, None, UseSsl::Try);
+            assert!(!have.serves(&tried, None), "{scheme}");
+            assert!(tried.serves(&tried, None), "{scheme}");
+            assert!(tried.serves(&have, None), "{scheme}");
+        }
+        // A scheme that never upgrades does not ask how TLS was asked for.
+        let http = |use_ssl| route("http", None, use_ssl);
+        assert!(http(UseSsl::None).serves(&http(UseSsl::Try), None));
     }
 
     #[test]

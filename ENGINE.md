@@ -2696,7 +2696,11 @@ ports when the transfer names an interface or a port. A line protocol's connecti
 (`url_match_auth`, `Curl_creds_same`), and by the same upgrade settings when either side may
 upgrade or the scheme has `PROTOPT_SSL_REUSE`; `Conn::serves` reads whether the connection
 is under the origin's TLS from its layers, as STARTTLS adds one, and refuses one in the
-clear to a transfer that requires TLS (`url_match_ssl_use`'s `require_tls`). Plain HTTP never takes an HTTPS
+clear to a transfer that requires TLS (`url_match_ssl_use`'s `require_tls`). Beyond C, it is
+reused only by a transfer that would log in alike: the same `LoginSetup`, compared whole by its
+`Eq` (a route without one holding the defaults), so that a field added is compared with the
+rest; in the clear, having not asked for TLS, by no transfer that would try it; and for FTP, by
+the same `AUTH` order where TLS is asked for (DIVERGENCE.md). Plain HTTP never takes an HTTPS
 connection that reaches it: its TLS settings are none, the connection's are not, as C's
 `url_match_ssl_use` refuses it for lack of `PROTOPT_SSL_REUSE`. `Peer`'s `Eq` is
 `Curl_peer_equal`, the scheme and the destination, which the credential gate, Digest and

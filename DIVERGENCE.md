@@ -1413,6 +1413,29 @@ so: weaknesses kept because C has them.
   (`crates/curl-core/src/proto/smtp/tests/over_the_wire.rs`);
   `tls_asked_for_once_routed_does_not_start_on_this_connection`
   (`crates/curl-core/src/proto/ldap/tests.rs`).
+- **An FTP, IMAP, POP3, SMTP or LDAP connection serves only a transfer that would log in
+  alike.** The pool compares what the route's login set-up holds: a transfer with other login
+  options (`CURLOPT_LOGIN_OPTIONS`, or the URL's), other SASL mechanisms (`CURLOPT_HTTPAUTH`) or
+  another choice of initial response (`CURLOPT_SASL_IR`) gets a connection of its own, as does
+  an FTP transfer asking for TLS with another `AUTH` order (`CURLOPT_FTPSSLAUTH`), and a
+  transfer that tries TLS (`CURLOPT_USE_SSL` at `CURLUSESSL_TRY`) a connection in the clear
+  that never asked for it; one that tried and was refused serves it. C compares none of these
+  (`url_match_conn`; `Curl_ftp_conn_matches` compares FTP's account, alternative to `USER`,
+  `CCC` and `USE_SSL`, and `url_match_ssl_use` refuses a connection in the clear to a transfer
+  that requires TLS, both kept here) and reuses the connection, logged in as its first
+  transfer asked. Measured 2026-12-16 against C's build, with the tool's `--next` against a
+  POP3 server offering `STLS` and SASL `PLAIN` and `LOGIN`: `--login-options AUTH=LOGIN` then
+  `AUTH=PLAIN`, nothing then `--ssl`, nothing then `--sasl-ir`, and nothing then `--digest`
+  each make one connection, the second transfer sending no login, no `STLS` and no `AUTH`,
+  where each option alone logs in otherwise (`--ssl` sends `STLS`, `--sasl-ir` the initial
+  response, `--digest` fails with 67); and a libcurl program performing one handle twice
+  against an FTP server refusing `AUTH`, trying TLS with `CURLFTPAUTH_TLS` and then
+  `CURLFTPAUTH_SSL`, makes one connection, whose `AUTH TLS`, `AUTH SSL` order is the first's.
+  A different `CURLOPT_SASL_AUTHZID` makes a new connection in both, as part of the
+  credentials. Pinned by `sasl_connections_serve_transfers_logging_in_alike` and
+  `ftp_connections_serve_transfers_set_up_alike` (`crates/curl-core/src/conn/mod.rs`) and
+  `a_connection_serves_only_a_transfer_logging_in_alike`
+  (`crates/curl-core/src/proto/pop3/tests.rs`).
 
 ## Key verdicts C's SSH backends read apart
 

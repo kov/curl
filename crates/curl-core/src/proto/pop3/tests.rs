@@ -535,6 +535,79 @@ mod over_the_wire {
         );
     }
 
+    /// A connection serves only a transfer that would log in alike: one
+    /// asking for the initial response, for login options, for other
+    /// SASL mechanisms, or to try TLS where the connection did not, has
+    /// one of its own, each logging in as it asks; one asking alike is
+    /// served by it, the application's login options as the URL's. C
+    /// reuses the first connection for each, logged in as the first
+    /// transfer asked.
+    #[test]
+    fn a_connection_serves_only_a_transfer_logging_in_alike() {
+        use crate::options::{AuthMethods, HttpAuth};
+        let first = Conversation::replies(&[GREETING, CAPA, OK, OK, MESSAGE], false).greeting();
+        let ir = in_the_clear();
+        let url_options =
+            Conversation::replies(&[GREETING, CAPA, OK, OK, MESSAGE, MESSAGE], false).greeting();
+        // Mechanisms other than the defaults log in by SASL's PLAIN.
+        let sasl = b"+OK\r\nSASL PLAIN\r\n.\r\n";
+        let mechs =
+            Conversation::replies(&[GREETING, sasl, b"+ \r\n", OK, MESSAGE], false).greeting();
+        let tried = Conversation::replies(&[GREETING, CAPA_USER, OK, OK, MESSAGE, MESSAGE], false)
+            .greeting();
+        let mut m = serving(&[&first, &ir, &url_options, &mechs, &tried]);
+        let libraries = with_tls();
+        // What a connection was sent, up to its `QUIT` if the pool has
+        // closed it since.
+        let sent = |c: &Conversation| {
+            let mut sent = c.received();
+            if sent.ends_with(b"QUIT\r\n") {
+                sent.truncate(sent.len() - 6);
+            }
+            sent
+        };
+        let login = b"CAPA\r\nUSER u\r\nPASS p\r\nRETR 1\r\n";
+        assert_eq!(retrieve(&mut m, &libraries, |_| {}).0, Ok(()));
+        assert_eq!(sent(&first), login);
+        let asks: [&dyn Fn(&mut Options); 2] =
+            [&|o| o.line.make_mut().unwrap().sasl_ir = true, &|o| {
+                let url = format!("pop3://u:p;AUTH=*@127.0.0.1:{PORT}/1");
+                o.set_url(Some(url.as_bytes())).unwrap();
+            }];
+        for (i, (ask, conn)) in asks.into_iter().zip([&ir, &url_options]).enumerate() {
+            assert_eq!(retrieve(&mut m, &libraries, ask).0, Ok(()), "{i}");
+            assert_eq!(sent(conn), login, "{i}: a connection of its own");
+        }
+        let (result, _) = retrieve(&mut m, &libraries, |o| {
+            o.http.auth = HttpAuth(AuthMethods::BASIC | AuthMethods::DIGEST);
+        });
+        assert_eq!(result, Ok(()));
+        assert_eq!(
+            sent(&mechs),
+            b"CAPA\r\nAUTH PLAIN\r\nAHUAcA==\r\nRETR 1\r\n"
+        );
+        // The application's login options, the URL's: the same login.
+        let (result, _) = retrieve(&mut m, &libraries, |o| {
+            o.line.make_mut().unwrap().login_options = Some(b"AUTH=*".to_vec());
+        });
+        assert_eq!(result, Ok(()));
+        assert_eq!(
+            sent(&url_options),
+            b"CAPA\r\nUSER u\r\nPASS p\r\nRETR 1\r\nRETR 1\r\n"
+        );
+        // TLS tried, not offered: in the clear, where the first did not
+        // try; a second transfer trying it is served by that connection.
+        let try_tls = |o: &mut Options| o.line.make_mut().unwrap().use_ssl = UseSsl::Try;
+        assert_eq!(retrieve(&mut m, &libraries, try_tls).0, Ok(()));
+        assert_eq!(sent(&tried), login);
+        assert_eq!(retrieve(&mut m, &libraries, try_tls).0, Ok(()));
+        assert_eq!(
+            sent(&tried),
+            b"CAPA\r\nUSER u\r\nPASS p\r\nRETR 1\r\nRETR 1\r\n"
+        );
+        assert_eq!(sent(&first), login, "none reused the first");
+    }
+
     /// The capabilities of a server that takes a user and password.
     const CAPA_USER: &[u8] = b"+OK\r\nUSER\r\n.\r\n";
     /// RFC 1939's APOP example: its greeting, and mrose's digest of it.

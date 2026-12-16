@@ -106,7 +106,8 @@ So:
   no options;
 - every comparison destructures its type by name, so a new field does not compile until it is
   compared or named with the reason it is not (`Route::reaches`, `RouteCold::suits`,
-  `SshSetup::serves`);
+  `SshSetup::serves`), or compares the type whole by its `Eq`, where every field is compared
+  alike (`LoginSetup`);
 - a requirement the connection did not meet (a host key check, a login method) gets a new
   connection, even where C reuses.
 

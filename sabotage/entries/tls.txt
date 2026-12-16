@@ -1090,3 +1090,11 @@ witness: curl-gnutls tests::the_host_is_named_as_given_in_unicode
     let host = io.shown_host();
 --- new
     let host = Text(cn);
+
+=== a session checks its name with the host as shown after it
+file: crates/curl-core/src/tls/cache.rs
+witness: curl-core tls::cache::tests::a_host_named_in_unicode_keys_its_sessions_as_its_ascii_form
+--- old
+        (&self.key[self.key_len..self.name_end], self.kind)
+--- new
+        (&self.key[self.key_len..], self.kind)

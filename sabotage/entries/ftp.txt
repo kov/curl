@@ -1204,3 +1204,11 @@ witness: curl-core proto::ftp::tests::an_upload_s_end_after_its_bytes_is_read_in
             if read || cx.pause().send_paused() {
 --- new
             if cx.pause().send_paused() {
+
+=== an upload of unknown size that sent nothing says it sent the request
+file: crates/curl-core/src/upload/sending.rs
+witness: curl-core proto::ftp::tests::an_upload_that_sent_nothing_says_so_by_its_size
+--- old
+                    let said = if self.body.size() == Some(WireSize::EMPTY) {
+--- new
+                    let said = if true {

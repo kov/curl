@@ -1881,6 +1881,49 @@ fn an_upload_s_end_after_its_bytes_is_read_in_the_next_pass() {
     assert_eq!(file.received(), b"up", "{said}");
 }
 
+/// An upload that sent no bytes says so as C's `req_set_upload_done`
+/// does: "Request completely sent off" for a body known to be empty,
+/// "We are completely uploaded and fine" for one whose size was not
+/// known (`Curl_creader_total_length` of -1). The C build says the
+/// latter in runtests 541's second upload, from a read callback that
+/// ends at once, and pytest's test_31_10 and test_32_10 uploading an
+/// empty standard input; the former in test_30_05's empty file.
+#[test]
+fn an_upload_that_sent_nothing_says_so_by_its_size() {
+    for (size, said) in [
+        (Some(0), "Request completely sent off\n"),
+        (None, "We are completely uploaded and fine\n"),
+    ] {
+        let control = logged_in(&[
+            b"229 Entering Extended Passive Mode (|||8022|)\r\n",
+            b"200 binary\r\n",
+            b"150 go on\r\n226 stored\r\n",
+        ]);
+        let file = Conversation::replies(&[], false).greeting();
+        let mut m = serving(&[&control], &[&file]);
+        let (id, _, text) = added_tracing(&mut m, URL, Easy::new(), b"all", |o| {
+            o.method = crate::options::Method::Upload;
+            o.upload = crate::options::UploadSource::Read {
+                handler: Handler::read(Empty).unwrap(),
+                rewind: None,
+                size,
+            };
+        });
+        let result = drive_to_completion(&mut m, id, &mut NoEvents).unwrap();
+        let text = text.text();
+        assert_eq!(result, Ok(()), "{text}");
+        let other = [
+            "Request completely sent off\n",
+            "We are completely uploaded and fine\n",
+        ]
+        .into_iter()
+        .find(|l| *l != said)
+        .unwrap();
+        assert!(text.contains(said), "{size:?}: {text}");
+        assert!(!text.contains(other), "{size:?}: {text}");
+    }
+}
+
 /// A data connection's send that would block, or fails, goes back
 /// through FTP's filter untraced: C's `cf_ftp_send` returns its next
 /// filter's error before its trace, and only a send that went is said.

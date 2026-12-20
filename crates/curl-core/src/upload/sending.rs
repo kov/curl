@@ -4,7 +4,7 @@
 //! `Curl_req_flush`), what the connection does not take kept for the
 //! next send.
 
-use super::chain::Body;
+use super::chain::{Body, WireSize};
 use super::{Readout, client_read, sent};
 use crate::conn::ConnLease;
 use crate::conn::io::Sent;
@@ -149,7 +149,14 @@ impl Sending {
                 if n > 0 {
                     trace::info(cx, format_args!("upload completely sent off: {n} bytes"));
                 } else {
-                    trace::info(cx, format_args!("Request completely sent off"));
+                    // A body of unknown size counts as one with bytes, as
+                    // C's `Curl_creader_total_length` of -1 does.
+                    let said = if self.body.size() == Some(WireSize::EMPTY) {
+                        "Request completely sent off"
+                    } else {
+                        "We are completely uploaded and fine"
+                    };
+                    trace::info(cx, format_args!("{said}"));
                 }
                 return Ok(ProtoStep::Done);
             }

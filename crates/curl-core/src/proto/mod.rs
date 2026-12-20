@@ -629,25 +629,27 @@ pub(crate) fn set_out_again<H: Host>(cx: &mut StepCx<'_, H>) {
     cx.easy_mut().shown_credentials = shown;
 }
 
-/// C's `.netrc` step for a request that keeps no credentials: one whose
-/// protocol sends none, one not made because its protocol is not built
-/// or not allowed, or one let out of PENDING, which keeps those it set out
-/// with. C reads the file before it checks the protocol
-/// (`parseurlandfillconn`, before `url_set_conn_scheme`), so a required
-/// file that is missing or malformed fails the transfer whatever its
-/// scheme. A request that keeps them reads it as it is made. One let out
-/// of PENDING scans the file as the handle kept it from its first pass.
+/// C's `.netrc` step outside the making of a request: for one whose
+/// protocol sends no credentials, one not made because its protocol is
+/// not built or not allowed, or one let out of PENDING, which takes what
+/// this finds in place of what it set out with. C reads the file before
+/// it checks the protocol (`parseurlandfillconn`, before
+/// `url_set_conn_scheme`), so a required file that is missing or
+/// malformed fails the transfer whatever its scheme. A request that keeps
+/// credentials reads it as it is made. One let out of PENDING scans the
+/// file as the handle kept it from its first pass, or reads it if that
+/// pass could not.
 ///
 /// The host is the origin's name, as a request that keeps them looks it
 /// up (`state.origin->hostname`), and what is wrong with the origin fails
 /// first; a scheme with no network, and a test's own, have none to check.
 /// The application's login counts only where `origins` let it go, as for
-/// any request.
+/// any request. The credentials found are returned.
 pub(crate) fn netrc_unkept<H: Host>(
     url: &Url,
     first: &mut FirstOrigin,
     cx: &mut StepCx<'_, H>,
-) -> Result<(), ErrorKind> {
+) -> Result<Option<Credentials>, ErrorKind> {
     let name = url.get(Part::Scheme, GetOptions::NONE).map_err(url_error)?;
     let scheme = Scheme::named(&name);
     let takes = Takes::of(scheme);
@@ -655,7 +657,7 @@ pub(crate) fn netrc_unkept<H: Host>(
         let to = addressed(url, scheme.name().as_bytes(), first, cx)?;
         let gate = base::gate_at(to.origins, &to.peer);
         let credentials = request_credentials(cx, &gate, url, takes)?;
-        return with_netrc(credentials, to.peer.name(), takes, cx).map(drop);
+        return with_netrc(credentials, to.peer.name(), takes, cx);
     }
     let credentials = request_credentials(cx, &base::gate_locally(), url, takes)?;
     let host = match url.get(Part::Host, GetOptions::NONE) {
@@ -663,7 +665,7 @@ pub(crate) fn netrc_unkept<H: Host>(
         Err(UrlErrorKind::NoHost) => Vec::new(),
         Err(e) => return Err(url_error(e)),
     };
-    with_netrc(credentials, &host, takes, cx).map(drop)
+    with_netrc(credentials, &host, takes, cx)
 }
 
 /// What a request to `url` authenticates with, as the application and
@@ -1609,6 +1611,15 @@ impl ProtoState {
             #[cfg(any(test, feature = "test-util"))]
             ProtoState::Null | ProtoState::Stall | ProtoState::Tcp(_) => None,
             base => base.base_mut().map(|b| &mut b.pipeline),
+        }
+    }
+
+    /// The request authenticates with `credentials` from here, as one let
+    /// out of PENDING takes what it found then; one with none to send
+    /// drops them.
+    pub(crate) fn set_credentials(&mut self, credentials: Option<Credentials>) {
+        if let Some(base) = self.base_mut() {
+            base.credentials = credentials;
         }
     }
 

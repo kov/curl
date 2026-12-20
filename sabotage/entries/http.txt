@@ -1416,7 +1416,7 @@ witness: curl-core proto::http::tests::the_wait_for_a_100_starts_once_a_pause_en
 file: crates/curl-core/src/multi/state/leg.rs
 witness: curl-core proto::http::tests::a_netrc_file_is_read_before_the_protocol_is_checked
 --- old
-        Ok(None) => crate::proto::netrc_unkept(&url, &mut run.first, cx).map(|()| None),
+        Ok(None) => crate::proto::netrc_unkept(&url, &mut run.first, cx).map(|_| None),
 --- new
         Ok(None) => Ok(None),
 
@@ -1571,9 +1571,9 @@ witness: curl-core proto::http::tests::netrc_reads::each_scheme_reads_a_netrc_on
 file: crates/curl-core/src/proto/mod.rs
 witness: curl-core proto::http::tests::netrc_reads::a_netrc_is_read_for_the_origin_s_name
 --- old
-        return with_netrc(credentials, to.peer.name(), takes, cx).map(drop);
+        return with_netrc(credentials, to.peer.name(), takes, cx);
 --- new
-        return with_netrc(credentials, to.peer.shown(), takes, cx).map(drop);
+        return with_netrc(credentials, to.peer.shown(), takes, cx);
 
 === a host too long is told only after the netrc is read
 file: crates/curl-core/src/multi/state/leg.rs

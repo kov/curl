@@ -693,6 +693,52 @@ fn the_replies_and_the_file_are_read_in_the_multis_buffer() {
     assert_eq!(m.recv_buf_room(), 16384, "the file read in it");
 }
 
+/// A transfer let out of PENDING logs in with what its `.netrc` gives
+/// then: an optional file absent on its first pass and there by its
+/// second gives the login its connection is made with, so it does not
+/// take the anonymous one the transfer before it left. Not run on C for
+/// FTP; the C build takes the file's login over HTTP in the same case
+/// (`-Z --parallel-max-host 1 --netrc-optional`).
+#[test]
+fn a_transfer_let_out_of_pending_logs_in_as_its_netrc_says_then() {
+    let path = std::env::temp_dir().join(format!(
+        "curl-core-ftp-pending-netrc-{}",
+        std::process::id()
+    ));
+    if path.exists() {
+        std::fs::remove_file(&path).unwrap();
+    }
+    let talks = [0, 1].map(|_| control(&[b"150 here\r\n226 done\r\n"]));
+    let files = [0, 1].map(|_| data(b"hello"));
+    let mut m = serving(&[&talks[0], &talks[1]], &[&files[0], &files[1]]);
+    m.conn_limits_mut().max_host = std::num::NonZeroU32::new(1);
+    let (first, _, _) = added(&mut m, URL, |_| {});
+    let (second, body, text) = added(&mut m, URL, |o| {
+        let netrc = o.netrc.make_mut().unwrap();
+        netrc.mode = crate::options::NetrcMode::Optional;
+        netrc.file = Some(path.as_os_str().as_encoded_bytes().to_vec());
+    });
+    m.perform(&mut NoEvents).unwrap();
+    assert_eq!(m.census().pending, 1);
+    std::fs::write(&path, b"machine 127.0.0.1 login n password q\n").unwrap();
+    let results = [first, second].map(|id| drive_to_completion(&mut m, id, &mut NoEvents).unwrap());
+    std::fs::remove_file(&path).unwrap();
+    assert_eq!(results, [Ok(()), Ok(())], "{}", text.text());
+    assert_eq!(*body.0.lock().unwrap(), b"hello");
+    assert!(received(&talks[0]).starts_with("USER anonymous\r\n"));
+    assert!(
+        received(&talks[1]).starts_with("USER n\r\nPASS q\r\n"),
+        "{}",
+        received(&talks[1])
+    );
+    assert!(
+        text.text()
+            .contains("netrc: using credentials for 127.0.0.1 as n"),
+        "{}",
+        text.text()
+    );
+}
+
 /// The data connection is the transfer's: a multi that goes with a
 /// download under way ends the transfer, whose DONE closes it, and then
 /// the control connection; a socket dropped unclosed fails the test.

@@ -5115,7 +5115,9 @@ is. As in C, an entry found is written, URL-encoded, into the URL a redirect is 
 Each request reads the file once, by the origin's name. The handle keeps the text it read
 (`netrc::Store` on the `Easy`, C's `state.netrc`) by the name it read it by, until the request
 ends (`multi_done`): a request let out of PENDING scans that text again, as C's `Curl_connect`
-does, whatever the file holds by then. A request that keeps credentials reads
+does, whatever the file holds by then, or reads the file if its first pass could not, and what
+that finds is its credentials from there (`Plan::renew_credentials`: the request's, moved on to
+its route for a scheme that logs in per connection). A request that keeps credentials reads
 it as it is made; one whose protocol sends none, and a URL no request is made for (a protocol
 not built, or one `CURLOPT_PROTOCOLS_STR` refuses), read it through `proto::netrc_unkept`, as C
 reads it before it checks the protocol: what is wrong with the origin fails first, a required

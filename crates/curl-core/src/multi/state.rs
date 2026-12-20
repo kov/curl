@@ -318,6 +318,21 @@ pub(crate) struct Plan {
     dial: Dial,
 }
 
+impl Plan {
+    /// The request authenticates with `credentials` from here, as one let
+    /// out of PENDING found them: those of a scheme that logs in per
+    /// connection move on to its route, their one owner, as they did when
+    /// it was planned (`route_cold`).
+    fn renew_credentials(
+        &mut self,
+        credentials: Option<crate::auth::creds::Credentials>,
+    ) -> Result<(), OutOfMemory> {
+        self.proto.set_credentials(credentials);
+        let login = self.proto.take_login()?;
+        self.route.set_login(login)
+    }
+}
+
 /// Who the request is for (C's `conn->origin`), shared with the
 /// connection's route.
 pub(crate) type Origin = TryArc<Peer>;
@@ -2055,14 +2070,14 @@ fn step_state<H: Host>(
             // resolve's record: it waits before any lookup, and its leg
             // let go of those of the request before as it started.
             upload::trace_reset(cx, false);
-            // Its credentials found again, its `.netrc` scanned again, and out
-            // of the queue again (`url_set_data_origin_and_creds`,
-            // `TIMER_POSTQUEUE`). The rest of the plan is kept, but C
-            // makes its connection anew as a waiting transfer looks again,
-            // reading the IP version then (`allocate_conn`,
-            // `url_match_conn`).
+            // Its credentials found again, its `.netrc` scanned again and
+            // what it gives taken, and out of the queue again
+            // (`url_set_data_origin_and_creds`, `TIMER_POSTQUEUE`). The
+            // rest of the plan is kept, but C makes its connection anew as
+            // a waiting transfer looks again, reading the IP version then
+            // (`allocate_conn`, `url_match_conn`).
             let now = cx.rest.now;
-            let next = match set_out_again(run, cx) {
+            let next = match set_out_again(run, cx, &mut plan) {
                 Err(kind) => TransferState::Init.fail(kind),
                 Ok(()) => {
                     cx.mark_now(Timer::PostQueue);

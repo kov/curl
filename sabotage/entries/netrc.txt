@@ -57,3 +57,24 @@ witness: curl-core proto::http::tests::multi_trace::a_handle_s_next_request_read
 --- old
     cx.easy_mut().netrc.clear();
 --- new
+
+=== a transfer let out of PENDING sends the credentials it set out with, not those its .netrc gives then
+file: crates/curl-core/src/multi/state/leg.rs
+witness: curl-core proto::http::tests::multi_trace::a_transfer_let_out_of_pending_sends_the_netrc_that_came
+features: test-util debug-hooks
+--- old
+    plan.renew_credentials(found)
+        .map_err(|OutOfMemory| ErrorKind::OutOfMemory)
+--- new
+    drop(found);
+    Ok(())
+
+=== credentials found again after PENDING stay off the route of a scheme that logs in per connection
+file: crates/curl-core/src/multi/state.rs
+witness: curl-core proto::ftp::tests::a_transfer_let_out_of_pending_logs_in_as_its_netrc_says_then
+features: test-util debug-hooks
+--- old
+        self.route.set_login(login)
+--- new
+        drop(login);
+        Ok(())

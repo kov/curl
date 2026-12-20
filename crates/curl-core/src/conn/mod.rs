@@ -995,6 +995,30 @@ impl NetRoute {
         Ok(())
     }
 
+    /// The credentials a connection over it logs in with once made
+    /// `login`, as a waiting transfer finds them again
+    /// (`url_set_data_creds_netrc`); its rare part copied, as another may
+    /// share it.
+    pub(crate) fn set_login(
+        &mut self,
+        login: Option<crate::auth::creds::Credentials>,
+    ) -> Result<(), OutOfMemory> {
+        if login.is_none() && self.cold.is_none() {
+            return Ok(());
+        }
+        let mut cold = match self.cold.as_deref() {
+            Some(cold) => cold.try_clone()?,
+            None => RouteCold::NONE,
+        };
+        cold.login = login;
+        self.cold = if cold.is_empty() {
+            None
+        } else {
+            Some(TryArc::try_new(cold)?)
+        };
+        Ok(())
+    }
+
     /// The TLS identity a connection over it is upgraded with, if it may
     /// be: a connection's, made.
     pub(crate) fn upgrade(&self) -> Option<&TryArc<TlsIdentity>> {

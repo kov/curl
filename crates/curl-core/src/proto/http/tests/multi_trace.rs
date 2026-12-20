@@ -625,6 +625,75 @@ fn a_transfer_let_out_of_pending_scans_the_netrc_it_read() {
     }
 }
 
+/// A transfer let out of PENDING sends what its `.netrc` gives then: an
+/// optional file absent on its first pass and there by its second is read
+/// then, and its login is the request's, as C's `Curl_connect` takes what
+/// it finds. The C build does the same (`-Z --parallel-max-host 1
+/// --netrc-optional`, `$HOME/.netrc` written as the server answers the
+/// first transfer): `as n` in the second pass, `n:q` sent for `/b`.
+#[test]
+fn a_transfer_let_out_of_pending_sends_the_netrc_that_came() {
+    let path = std::env::temp_dir().join(format!(
+        "curl-core-pending-new-netrc-{}",
+        std::process::id()
+    ));
+    if path.exists() {
+        std::fs::remove_file(&path).unwrap();
+    }
+    let reply: &[u8] = b"HTTP/1.0 200 OK\r\nContent-Length: 2\r\n\r\nok";
+    let talks = [0, 1].map(|_| Conversation::replies(&[reply], true));
+    // The first connects late, so the second waits for it.
+    let late = Peer::AcceptsAfter(Duration::from_millis(5));
+    let mut m = serving(late, &[&talks[0], &talks[1]]);
+    m.conn_limits_mut().max_host = std::num::NonZeroU32::new(1);
+    let seen = [0, 1].map(|_| Seen::default());
+    let ids = seen.clone().map(|seen| {
+        let mut e = tracing_multi();
+        let o = e.options_mut();
+        let url = format!("http://127.0.0.1:{PORT}/");
+        o.set_url(Some(url.as_bytes())).unwrap();
+        o.output.verbose = true;
+        o.callbacks
+            .rare
+            .set(|r| &mut r.debug, Some(Handler::debug(seen).unwrap()))
+            .unwrap();
+        let netrc = o.netrc.make_mut().unwrap();
+        netrc.mode = crate::options::NetrcMode::Optional;
+        netrc.file = Some(path.as_os_str().as_encoded_bytes().to_vec());
+        m.add(Box::new(e), (), &mut NoEvents).unwrap()
+    });
+    m.perform(&mut NoEvents).unwrap();
+    assert_eq!(m.census().pending, 1);
+    std::fs::write(&path, b"machine 127.0.0.1 login n password q\n").unwrap();
+    let results = ids.map(|id| drive_to_completion(&mut m, id, &mut NoEvents).unwrap());
+    std::fs::remove_file(&path).unwrap();
+    assert_eq!(results, [Ok(()), Ok(())]);
+    let said: Vec<String> = seen[1]
+        .text()
+        .into_iter()
+        .map(|l| l.trim_end().to_owned())
+        .filter(|l| l.contains("netrc"))
+        .collect();
+    let scan = format!(
+        "[MULTI] [CONNECT] [NETRC] scanning '{}' for host '127.0.0.1' user ''",
+        path.display()
+    );
+    let missing = format!(
+        "Could not find host 127.0.0.1 in the {} file; using defaults",
+        path.display()
+    );
+    let found = "[MULTI] [CONNECT] netrc: using credentials for 127.0.0.1 as n";
+    assert_eq!(said, [&scan, &missing, &scan, found]);
+    let first = String::from_utf8(talks[0].received()).unwrap();
+    assert!(!first.contains("Authorization"), "{first}");
+    // `n:q`.
+    let second = String::from_utf8(talks[1].received()).unwrap();
+    assert!(
+        second.contains("\r\nAuthorization: Basic bjpx\r\n"),
+        "{second}"
+    );
+}
+
 /// The `.netrc` a request read is let go of as it ends (`multi_done`'s
 /// `Curl_netrc_cleanup`): the handle's next request reads the file again,
 /// and finds what it holds now.

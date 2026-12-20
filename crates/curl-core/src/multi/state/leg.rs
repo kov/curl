@@ -95,11 +95,13 @@ pub(super) fn pretransfer<H: Host>(
 /// its credentials said again where no `.netrc` is asked for; with one,
 /// the file the handle kept from the first pass scanned again for its URL
 /// and what it gives said, a failure the transfer's; a file the first
-/// pass could not read is read now. The request goes on with the
-/// credentials it set out with, which chose its route.
+/// pass could not read is read now. What that finds is the request's
+/// credentials from here, and its route's for a scheme that logs in per
+/// connection, as C's connection is made anew with them.
 pub(super) fn set_out_again<H: Host>(
     run: &mut Run,
     cx: &mut StepCx<'_, H>,
+    plan: &mut Plan,
 ) -> Result<(), ErrorKind> {
     if cx.easy().options().netrc.mode == crate::options::NetrcMode::Ignored {
         crate::proto::set_out_again(cx);
@@ -112,7 +114,9 @@ pub(super) fn set_out_again<H: Host>(
         Err(UrlRefused::Rejected(e)) => return Err(url_error(e)),
         Err(UrlRefused::Failed(kind)) => return Err(kind),
     };
-    crate::proto::netrc_unkept(&url, &mut run.first, cx)
+    let found = crate::proto::netrc_unkept(&url, &mut run.first, cx)?;
+    plan.renew_credentials(found)
+        .map_err(|OutOfMemory| ErrorKind::OutOfMemory)
 }
 
 /// The first leg of a transfer whose URL the parser refused: C's SETUP
@@ -736,7 +740,7 @@ pub(super) fn start_leg<H: Host>(
     // read it all the same, before it checks the protocol is built and
     // allowed.
     let started = match started {
-        Ok(None) => crate::proto::netrc_unkept(&url, &mut run.first, cx).map(|()| None),
+        Ok(None) => crate::proto::netrc_unkept(&url, &mut run.first, cx).map(|_| None),
         started => started,
     };
     // Out of the queue once the request knows its origin and its

@@ -417,6 +417,38 @@ fn a_file_sized_past_what_it_reads_is_done() {
     assert_eq!(seen.body(), content);
 }
 
+/// Progress handled by counting the calls, aborting at the first that
+/// sees the body.
+#[derive(Clone, Default)]
+struct AbortsOnBody(Arc<Lock<Vec<u64>>>);
+
+impl ProgressHandler for AbortsOnBody {
+    fn progress(&self, _: &mut TransferCx<'_>, now: ProgressNow) -> ProgressVerdict {
+        self.0.lock().unwrap().push(now.downloaded);
+        if now.downloaded > 0 {
+            ProgressVerdict::Abort
+        } else {
+            ProgressVerdict::Continue
+        }
+    }
+}
+
+/// A transfer the progress handler aborts still has its last progress
+/// pass as it is done, the file's DONE ending well whatever the result
+/// (`file_done`, `multi_done`'s `Curl_pgrsDone`): the C build calls the
+/// handler once more with what the aborting call saw.
+#[test]
+fn an_aborted_read_has_its_last_progress_pass() {
+    let s = Scratch::new("aborted");
+    s.file("f", &[b'x'; 300], Y2K_NOON);
+    let (mut e, _) = easy(&s.url("f"));
+    let counted = AbortsOnBody::default();
+    e.options_mut().progress = Progress::Handler(Handler::progress(counted.clone()).unwrap());
+    assert_eq!(run(e).0, Err(ErrorKind::AbortedByCallback));
+    let seen = counted.0.lock().unwrap().clone();
+    assert_eq!(seen[seen.len() - 2..], [300, 300], "{seen:?}");
+}
+
 /// An empty file has its headers and nothing more: progress at the end of
 /// the read, not after a write.
 #[test]

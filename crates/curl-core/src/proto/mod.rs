@@ -1946,7 +1946,7 @@ impl ProtoState {
             ProtoState::Imap(ref mut r) => r.done(cx, lease, result, premature, exchanged),
             ProtoState::Smtp(ref mut r) => r.done(cx, lease, result, premature, exchanged),
             ProtoState::Ssh(ref mut r) => r.done(cx, lease, result, premature, next, exchanged),
-            ProtoState::Ldap(ref mut r) => r.done(cx, lease, result),
+            ProtoState::Ldap(ref mut r) => r.done(cx, lease),
             // No DONE of their own: the request's result is theirs.
             ProtoState::LdapLocal(_) | ProtoState::Dict(_) | ProtoState::Gopher(_) => {
                 Finish::Done(result)

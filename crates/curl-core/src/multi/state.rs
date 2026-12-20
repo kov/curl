@@ -983,10 +983,12 @@ fn multi_done<H: Host>(
         Ending::Cut => {}
     }
     // A last progress pass, unless the transfer never connected (C's
-    // `mstate > MSTATE_CONNECTING`) or a callback aborted already: a
-    // failed connect draws no meter and calls no handler.
+    // `mstate > MSTATE_CONNECTING`) or what `multi_done` came to so far
+    // is a callback's abort: a failed connect draws no meter and calls
+    // no handler. A protocol whose DONE ends well whatever the request's
+    // result has the pass made after an abort, as C makes it.
     if d.proto.is_some()
-        && d.result != Err(ErrorKind::AbortedByCallback)
+        && done != Err(ErrorKind::AbortedByCallback)
         && let Err(e) = progress::finish(cx, d.reached == Reached::Exchanged)
     {
         done = done.and(Err(e));

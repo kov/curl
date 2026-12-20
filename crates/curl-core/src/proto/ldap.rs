@@ -1197,12 +1197,13 @@ impl Request {
     }
 
     /// The request is over (`oldap_done`): a search still under way is
-    /// given up.
+    /// given up. It ends well whatever the request's result, which stands
+    /// as the transfer's, so the request's end is said and the last
+    /// progress pass made, as C's are.
     pub(crate) fn done<H: Host>(
         &mut self,
         cx: &mut StepCx<'_, H>,
         lease: &mut ConnLease,
-        result: Result<(), ErrorKind>,
     ) -> Finish {
         self.receiving = false;
         if let Some(id) = self.msgid.take()
@@ -1215,7 +1216,7 @@ impl Request {
             };
             lc.session.abandon(&mut wire, id);
         }
-        Finish::Done(result)
+        Finish::Done(Ok(()))
     }
 }
 

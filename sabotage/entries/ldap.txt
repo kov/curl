@@ -70,12 +70,12 @@ witness: curl-core proto::ldap::tests::a_search_cut_short_is_abandoned
             };
             lc.session.abandon(&mut wire, id);
         }
-        Finish::Done(result)
+        Finish::Done(Ok(()))
 --- new
                 carrier,
             };
         }
-        Finish::Done(result)
+        Finish::Done(Ok(()))
 
 === ldaps is built without a TLS library
 file: crates/curl-core/src/proto/mod.rs
@@ -217,3 +217,12 @@ witness: curl-ldap openldap::tests::a_session_that_forgets_its_socket_closes_it_
         (rc == 1 && fd >= 0).then_some(fd)
 --- new
         (rc == 1 && fd < 0).then_some(fd)
+
+=== LDAP's DONE passes on a failure, so the request's end goes unsaid
+file: crates/curl-core/src/proto/ldap.rs
+witness: curl-core proto::ldap::tests::a_failed_search_still_says_the_request_s_end
+features: test-util
+--- old
+        Finish::Done(Ok(()))
+--- new
+        Finish::Done(Err(ErrorKind::WriteError))

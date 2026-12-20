@@ -889,7 +889,7 @@ fn run_driven(
     let mut e = Easy::new();
     if trace_write {
         let c = crate::components::Components::new().unwrap();
-        c.configure(b"write");
+        c.configure(b"write,read");
         e.set_components(Some(c));
     }
     e.set_libraries(
@@ -1298,6 +1298,36 @@ fn a_search_cut_short_is_abandoned() {
             .any(|c| c.starts_with("abandon")),
         "{:?}",
         ran.calls
+    );
+}
+
+/// A transfer failed as its search is answered has the request's end said
+/// all the same, LDAP's DONE ending well whatever the result
+/// (`oldap_done`, `Curl_req_done`): the C build traces `client_reset,
+/// clear readers` after the output is done for a search whose entry the
+/// output refused.
+#[test]
+fn a_failed_search_still_says_the_request_s_end() {
+    let ran = run(
+        URL,
+        |w| {
+            one_entry(w);
+            w.trace_write = true;
+        },
+        |o| {
+            o.callbacks.write = Some(crate::handler::Handler::write(Refuses).unwrap());
+        },
+    );
+    assert_eq!(ran.result, Err(ErrorKind::WriteError));
+    let lines: Vec<&str> = ran.said.lines().collect();
+    let done = lines
+        .iter()
+        .position(|l| *l == "[WRITE] [OUT] done")
+        .unwrap_or_else(|| panic!("{}", ran.said));
+    assert!(
+        lines[done..].contains(&"[READ] client_reset, clear readers"),
+        "{}",
+        ran.said
     );
 }
 

@@ -105,7 +105,7 @@ witness: curl-core progress::tests::an_abort_fails_the_transfer_with_no_last_cal
 file: crates/curl-core/src/multi/state.rs
 witness: curl-core progress::tests::an_abort_fails_the_transfer_with_no_last_call
 --- old
-        && d.result != Err(ErrorKind::AbortedByCallback)
+        && done != Err(ErrorKind::AbortedByCallback)
         && let Err(e) = progress::finish(cx, d.reached == Reached::Exchanged)
 --- new
         && let Err(e) = progress::finish(cx, d.reached == Reached::Exchanged)
@@ -239,20 +239,20 @@ witness: curl-core multi::tests::a_transfer_that_never_connects_shows_no_progres
 features: test-util
 --- old
     if d.proto.is_some()
-        && d.result != Err(ErrorKind::AbortedByCallback)
+        && done != Err(ErrorKind::AbortedByCallback)
 --- new
-    if d.result != Err(ErrorKind::AbortedByCallback)
+    if done != Err(ErrorKind::AbortedByCallback)
 
 === a transfer removed mid-response hears nothing of its progress
 file: crates/curl-core/src/multi/state.rs
 witness: curl-core proto::http::tests::tls::a_transfer_removed_mid_response_hears_its_progress_once_more
 --- old
     if d.proto.is_some()
-        && d.result != Err(ErrorKind::AbortedByCallback)
+        && done != Err(ErrorKind::AbortedByCallback)
 --- new
     if d.proto.is_some()
         && !d.premature
-        && d.result != Err(ErrorKind::AbortedByCallback)
+        && done != Err(ErrorKind::AbortedByCallback)
 
 === a transfer removed hears its progress with its TLS objects out of reach
 file: crates/curl-core/src/multi/state.rs
@@ -332,3 +332,12 @@ witness: curl-core progress::tests::the_meter_says_where_a_resumed_transfer_star
             Resume::AtEnd => -1,
 --- new
             Resume::AtEnd => 0,
+
+=== the last progress pass is skipped for the request's abort where DONE ended well
+file: crates/curl-core/src/multi/state.rs
+witness: curl-core proto::file::tests::an_aborted_read_has_its_last_progress_pass
+features: test-util
+--- old
+        && done != Err(ErrorKind::AbortedByCallback)
+--- new
+        && d.result != Err(ErrorKind::AbortedByCallback)

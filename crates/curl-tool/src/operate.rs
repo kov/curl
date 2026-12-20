@@ -21,7 +21,7 @@ use curl_alloc::{OutOfMemory, TryArc, TryVec as _, try_box, try_format};
 use curl_core::easy::Easy;
 use curl_core::error::{ErrorKind, UrlErrorKind};
 use curl_core::handler::{
-    Handler, HeaderOrigin, Read, ReadHandler, Rewind, RewindFailed, SeekFailed, TextSink,
+    Handler, HeaderOrigin, Read, ReadHandler, Rewind, RewindFailed, Rewound, SeekFailed, TextSink,
 };
 use curl_core::libraries::{Library, SharedLibraries};
 use curl_core::multi::TransferCx;
@@ -4415,19 +4415,20 @@ impl UploadFile {
 
 impl Rewind for UploadFile {
     fn rewind(&self, cx: &mut TransferCx<'_>) -> Result<(), RewindFailed> {
-        match self
-            .file
-            .lock()
-            .expect("no panic holds it")
-            .seek(SeekFrom::Start(0))
-        {
-            Ok(_) => Ok(()),
-            Err(_) => {
-                // C's seek callback answers `CURL_SEEKFUNC_CANTSEEK`, and
-                // its library says so.
-                cx.fail(b"seek callback returned error 2");
-                Err(RewindFailed)
-            }
+        if self.start_over(cx).is_done() {
+            Ok(())
+        } else {
+            Err(RewindFailed)
+        }
+    }
+
+    /// A seek to the start, as C's tool sets its seek callback: one that
+    /// fails answers `CURL_SEEKFUNC_CANTSEEK`, which the library says.
+    fn start_over(&self, _: &mut TransferCx<'_>) -> Rewound {
+        let mut file = self.file.lock().expect("no panic holds it");
+        match file.seek(SeekFrom::Start(0)) {
+            Ok(_) => Rewound::Seek(0),
+            Err(_) => Rewound::Seek(2),
         }
     }
 

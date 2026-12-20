@@ -3160,6 +3160,12 @@ fn a_rewind_asks_the_application() {
         failed,
         (fail, 1, "seek callback returned error 1".to_owned())
     );
+    // An answer of the application's own is said as it gave it.
+    let failed = run(How::Seek(-1));
+    assert_eq!(
+        failed,
+        (fail, 1, "seek callback returned error -1".to_owned())
+    );
     assert_eq!(
         run(How::Ioctl(ffi::CURLIOE_OK.0 as c_int)),
         (CURLE_OK, 1, String::new())

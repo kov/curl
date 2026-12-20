@@ -11,7 +11,9 @@ use curl_alloc::{TryArc, try_box};
 
 use crate::components::Component;
 use crate::error::ErrorKind;
-use crate::handler::{DebugKind, Handler, LentBytes, Read, ReadHandler, Rewind, SeekFailed};
+use crate::handler::{
+    DebugKind, Handler, LentBytes, Read, ReadHandler, Rewind, Rewound, SeekFailed,
+};
 use crate::mime::read::{Escape, MakeError, MimeReader};
 use crate::mime::{Mime, MimeError};
 use crate::multi::state::StepCx;
@@ -493,10 +495,24 @@ impl Upload {
             }
             let reasons = cx.easy().report().reasons();
             let rewound = match rewind.clone() {
-                Some(rewind) => rewind.rewind(&mut TransferCx::new(cx)).is_ok(),
-                None => false,
+                Some(rewind) => rewind.start_over(&mut TransferCx::new(cx)),
+                None => Rewound::Own(false),
             };
-            if !rewound {
+            // Each way said with its answer, a failure with it too.
+            let said = match rewound {
+                Rewound::Seek(answer) => Some(("seek", answer)),
+                Rewound::Restart(answer) => Some(("ioctl", answer)),
+                Rewound::Own(_) => None,
+            };
+            if let Some((way, answer)) = said {
+                let line = format_args!("cr_in, rewind via set.{way}_func -> {answer}");
+                trace::of(cx, Component::Read, line);
+                if answer != 0 {
+                    let why = format_args!("{way} callback returned error {answer}");
+                    trace::fail(cx, ErrorKind::SendFailRewind, why);
+                }
+            }
+            if !rewound.is_done() {
                 if cx.easy().report().reasons() == reasons {
                     let why = format_args!("necessary data rewind was not possible");
                     trace::fail(cx, ErrorKind::SendFailRewind, why);

@@ -12,13 +12,13 @@ use core::ffi::{CStr, c_char, c_int, c_long, c_void};
 use core::num::NonZeroUsize;
 use core::ptr::{self, NonNull};
 
-use curl_alloc::{OutOfMemory, TryArc, TryVec as _, try_format};
+use curl_alloc::{OutOfMemory, TryArc, TryVec as _};
 use curl_core::handler::{
     ChunkBegin, ChunkBeginHandler, ChunkEndHandler, DebugHandler, DebugKind, FileInfo, FileType,
     FnMatchHandler, Handler, HeaderHandler, HeaderOrigin, HostKey, KeyEncoding, KeyMatch,
     KeyVerdict, LentBytes, Matched, ProgressHandler, ProgressNow, ProgressVerdict, Read,
-    ReadHandler, Rewind, RewindFailed, SeekFailed, SshKeyHandler, TextSink, TrailerHandler,
-    TrailerLines, Trailers, Write, WriteHandler,
+    ReadHandler, Rewind, RewindFailed, Rewound, SeekFailed, SshKeyHandler, TextSink,
+    TrailerHandler, TrailerLines, Trailers, Write, WriteHandler,
 };
 use curl_core::multi::TransferCx;
 use curl_core::options::{Cold, Method, Options, Progress, RareCallbacks, UploadSource};
@@ -26,10 +26,9 @@ use curl_core::options::{Cold, Method, Options, Progress, RareCallbacks, UploadS
 use crate::easy::ShimEasy;
 use crate::ffi::{
     self, CURL_PROGRESSFUNC_CONTINUE, CURL_READFUNC_ABORT, CURL_READFUNC_PAUSE, CURL_SEEKFUNC_OK,
-    CURL_WRITEFUNC_ERROR, CURL_WRITEFUNC_PAUSE, CURLIOCMD_RESTARTREAD, CURLIOE_OK,
-    curl_debug_callback, curl_infotype, curl_ioctl_callback, curl_progress_callback,
-    curl_read_callback, curl_seek_callback, curl_trailer_callback, curl_write_callback,
-    curl_xferinfo_callback,
+    CURL_WRITEFUNC_ERROR, CURL_WRITEFUNC_PAUSE, CURLIOCMD_RESTARTREAD, curl_debug_callback,
+    curl_infotype, curl_ioctl_callback, curl_progress_callback, curl_read_callback,
+    curl_seek_callback, curl_trailer_callback, curl_write_callback, curl_xferinfo_callback,
 };
 use crate::gate::{Callback, Frame};
 
@@ -1270,45 +1269,37 @@ impl FnMatchHandler for Adapter {
 }
 
 impl Rewind for Adapter {
-    /// The seek function, else the ioctl function, else `fseek` on the
-    /// default read function's stream (`cr_in_rewind`).
     fn rewind(&self, cx: &mut TransferCx<'_>) -> Result<(), RewindFailed> {
+        if self.start_over(cx).is_done() {
+            Ok(())
+        } else {
+            Err(RewindFailed)
+        }
+    }
+
+    /// The seek function, else the ioctl function, else `fseek` on the
+    /// default read function's stream, as set when it is called
+    /// (`cr_in_rewind`): the function's answer, which the library says.
+    fn start_over(&self, cx: &mut TransferCx<'_>) -> Rewound {
         let ccb = self.easy().ccb.get();
         if let Some(seek) = ccb.seek {
             // SAFETY: the application's seek function takes its data.
             let err = self.call(cx, || unsafe { seek(ccb.seek_data, 0, libc::SEEK_SET) });
-            if err != CURL_SEEKFUNC_OK {
-                let why = try_format(format_args!("seek callback returned error {err}"));
-                cx.fail(
-                    why.as_ref()
-                        .map_or(&b"seek callback returned error"[..], |w| w.as_bytes()),
-                );
-                return Err(RewindFailed);
-            }
-            return Ok(());
+            return Rewound::Seek(err);
         }
         if let Some(ioctl) = ccb.ioctl {
             let handle = self.handle();
             let cmd = CURLIOCMD_RESTARTREAD.0;
             // SAFETY: the application's ioctl function takes its data.
             let err = self.call(cx, || unsafe { ioctl(handle, cmd, ccb.ioctl_data) });
-            if err != CURLIOE_OK {
-                let why = try_format(format_args!("ioctl callback returned error {}", err.0));
-                cx.fail(
-                    why.as_ref()
-                        .map_or(&b"ioctl callback returned error"[..], |w| w.as_bytes()),
-                );
-                return Err(RewindFailed);
-            }
-            return Ok(());
+            return Rewound::Restart(err.0);
         }
         if ccb.read.is_none() && !ccb.read_data.is_null() {
             // SAFETY: the default read function's data is a `FILE *`.
-            if unsafe { libc::fseek(ccb.read_data.cast(), 0, libc::SEEK_SET) } != -1 {
-                return Ok(());
-            }
+            let at = unsafe { libc::fseek(ccb.read_data.cast(), 0, libc::SEEK_SET) };
+            return Rewound::Own(at != -1);
         }
-        Err(RewindFailed)
+        Rewound::Own(false)
     }
 
     /// The seek function, to `offset` from the start: `CURL_SEEKFUNC_OK`

@@ -895,6 +895,17 @@ so: weaknesses kept because C has them.
   change is seen at the end of the call, so the master traces no `CONNECT_PEND` line. Measured
   against the C build. Pinned by `a_probe_removed_as_its_master_connects_ends_after_the_step`
   (`crates/curl-core/src/multi/doh_tests.rs`).
+- **DoH probes still running as their master is done go when the step ends.** When a transfer
+  resolving over DoH is done with its probes running (its resolve out of time, runtests 2101),
+  C's `multi_done` removes them there (`Curl_resolv_shutdown_all`, `doh_close`): each probe's
+  `multi_done … premature=1`, `[TIMEOUT] all cleared` and `removed from multi` lines come
+  between the master's `shutdown async` and its `[DoH] probe done`, and each `removed from
+  multi` counts the master as still running. Here the master says `[DoH] probe done` right
+  after `shutdown async`, and the probes are taken out when the step ends, in C's order (A's
+  probe, then AAAA's), after the master's own end and its `-> [MSGSENT]`, which they no longer
+  count. Measured against the C build (runtests 2101, both C runs). Pinned by
+  `probes_still_running_go_in_c_s_order_as_their_master_is_done`
+  (`crates/curl-core/src/multi/doh_tests.rs`).
 
 ## Sessions C reads again
 

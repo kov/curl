@@ -1380,6 +1380,11 @@ impl ConnectMachine {
         matches!(self.stage, Stage::Resolving(_))
     }
 
+    /// Whether it resolves its first hop over DoH, the probes running.
+    pub(crate) fn resolving_over_doh(&self) -> bool {
+        matches!(&self.stage, Stage::Resolving(Some(p)) if p.over_doh())
+    }
+
     /// Whether it races, its first hop not yet dialed.
     #[cfg(test)]
     pub(crate) fn races(&self) -> bool {
@@ -3886,6 +3891,11 @@ impl Late {
     /// Whether a resolve is still going on.
     pub(crate) fn going(&self) -> bool {
         self.pending().is_some()
+    }
+
+    /// Whether a resolve over DoH is still going on, its probes running.
+    pub(crate) fn going_over_doh(&self) -> bool {
+        self.pending().is_some_and(Pending::over_doh)
     }
 
     /// What has come of it, if it began.

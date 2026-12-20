@@ -46,7 +46,7 @@ witness: curl-core multi::tests::driving_a_transfer_to_completion_leaves_others_
 file: crates/curl-core/src/multi/mod.rs
 witness: curl-core multi::tests::removing_a_running_transfer_gives_its_connection_back
 --- old
-        self.abandon(id, run, ev);
+        self.abandon(id, run, ev, Removal::Taken);
 --- new
         std::mem::forget(run);
 

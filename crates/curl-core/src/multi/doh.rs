@@ -159,6 +159,17 @@ impl Probe {
     pub(super) fn orphaned(&self) -> bool {
         lock(&self.shared).gone
     }
+
+    /// Its place among its lookup's probes as C's `doh_close` walks them
+    /// to remove them: A's, AAAA's, then the HTTPS record's
+    /// (`DOH_SLOT_IPV4`, `DOH_SLOT_IPV6`, `DOH_SLOT_HTTPS_RR`).
+    pub(super) fn slot(&self) -> u8 {
+        match self.what {
+            QueryType::A => 0,
+            QueryType::Aaaa => 1,
+            QueryType::Https => 2,
+        }
+    }
 }
 
 impl Probe {

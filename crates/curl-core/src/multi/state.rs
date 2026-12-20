@@ -935,8 +935,18 @@ fn multi_done<H: Host>(
                 ),
             );
             // Any resolve still going on is not wanted
-            // (`Curl_resolv_shutdown_all`).
+            // (`Curl_resolv_shutdown_all`). One over DoH says its probes
+            // are done with (`doh_close`): they go as the step ends, not
+            // here (DIVERGENCE.md, "Probes C removes inside their
+            // master's step").
             names::asyncs_done(cx);
+            let setup_over_doh = d
+                .lease
+                .setup()
+                .is_some_and(crate::conn::ConnectMachine::resolving_over_doh);
+            if d.name.going_over_doh() || setup_over_doh {
+                trace::of(cx, Component::Dns, format_args!("[DoH] probe done"));
+            }
             if let Some(proto) = d.proto.as_mut() {
                 match proto.done(
                     cx,

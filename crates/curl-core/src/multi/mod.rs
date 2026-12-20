@@ -112,6 +112,15 @@ pub type TransferId = Key<Transfer>;
 /// timer call came to.
 type TakenOut<H> = (Box<Easy>, Owner<H>, Result<(), MultiErrorKind>);
 
+/// How a transfer leaves the multi before it completed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Removal {
+    /// Taken out of it (`curl_multi_remove_handle`).
+    Taken,
+    /// With the multi itself (`curl_multi_cleanup`).
+    Cleanup,
+}
+
 /// Who a transfer is for: the application, which gave a value of its own
 /// with it, or another transfer it does work for, which the application
 /// never added nor removes (`state.internal`, `master_mid`). A host that
@@ -1009,16 +1018,37 @@ impl<H: Host> Multi<H> {
         {
             self.reaping.looked += 1;
         }
+        // Each master's probes go in the order C's `doh_close` removes
+        // them, by their place in the lookup, not by the order they were
+        // added in.
+        let mut orphans = Vec::new();
         let mut cursor = None;
         while let Some(id) = self.slots.next_after(cursor) {
             cursor = Some(id);
-            if doh::orphan(&self.slots, id)
-                && let Some((easy, owner, _)) = self.take_out(id, ev)
-            {
-                self.counts.internal_removed();
-                if let Owner::Internal { host: Some(h), .. } = owner {
-                    ev.internal_gone(easy, h);
-                }
+            if !doh::orphan(&self.slots, id) {
+                continue;
+            }
+            let key = match self.slots.get(id).map(|s| &s.owner) {
+                Some(Owner::Internal { master, probe, .. }) => (master.index(), probe.slot()),
+                _ => continue,
+            };
+            if curl_alloc::TryVec::try_push(&mut orphans, (key, id)).is_err() {
+                // Without room to order it, it goes as it is met.
+                self.reap_one(id, ev);
+            }
+        }
+        orphans.sort_unstable_by_key(|&(key, _)| key);
+        for (_, id) in orphans {
+            self.reap_one(id, ev);
+        }
+    }
+
+    /// Take out the orphaned probe `id`.
+    fn reap_one(&mut self, id: TransferId, ev: &mut dyn MultiEvents<H>) {
+        if let Some((easy, owner, _)) = self.take_out(id, ev) {
+            self.counts.internal_removed();
+            if let Owner::Internal { host: Some(h), .. } = owner {
+                ev.internal_gone(easy, h);
             }
         }
     }
@@ -1044,7 +1074,7 @@ impl<H: Host> Multi<H> {
             };
             tell.went(ev);
         }
-        self.abandon(id, run, ev);
+        self.abandon(id, run, ev, Removal::Taken);
         // A connection the handle only connected is closed as it leaves a
         // multi of the application's: no other can reach it (`multi_done`
         // of `curl_multi_remove_handle`).
@@ -1705,12 +1735,21 @@ impl<H: Host> Multi<H> {
 
     /// Give back the connection of transfer `id`, whose `Run` is out of
     /// its slot, as a premature end: traced to the transfer, as C's
-    /// `multi_done` runs with it still attached.
-    fn abandon(&mut self, id: TransferId, run: Run, ev: &mut dyn MultiEvents<H>) {
+    /// `multi_done` runs with it still attached. One taken out of the
+    /// multi then has its timers cleared, said if one was armed
+    /// (`curl_multi_remove_handle`'s `Curl_expire_clear_all`); the
+    /// protocol's waits are derived from a state, not timers C keeps.
+    fn abandon(&mut self, id: TransferId, mut run: Run, ev: &mut dyn MultiEvents<H>, how: Removal) {
         let now = self.clock.now();
         let mut cx = StepCx::new(id, self.rest(now, ev));
+        run.deadlines.clear(TimerKind::Proto);
+        run.deadlines.clear(TimerKind::FtpAccept);
+        let armed = run.deadlines.any();
         run.abandon(&mut cx);
         cx.libraries_closed();
+        if armed && how == Removal::Taken {
+            mstate::trace(&mut cx, format_args!("[TIMEOUT] all cleared"));
+        }
     }
 
     /// Step one transfer until it waits (`multi_runsingle`).
@@ -2695,7 +2734,7 @@ impl<H: Host> Drop for Multi<H> {
             cursor = Some(id);
             let slot = self.slots.get_mut(id).expect("just found");
             if let Some(run) = slot.run.take() {
-                self.abandon(id, run, &mut NoEvents);
+                self.abandon(id, run, &mut NoEvents, Removal::Cleanup);
             }
         }
         self.close_connections(&mut NoEvents);

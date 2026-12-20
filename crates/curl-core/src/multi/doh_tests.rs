@@ -1074,6 +1074,110 @@ fn a_record_still_asked_for_goes_as_the_chain_connects() {
     );
 }
 
+/// A master whose resolve runs out of time with both its probes running
+/// lets go of them as C's `multi_done` does: its record's `shutdown
+/// async`, then `[DoH] probe done`; each probe ends as it is taken out,
+/// its timers said cleared, A's before AAAA's, in the order C's
+/// `doh_close` walks its slots (runtests 2101, both C runs). They go
+/// after the master's step, not inside it (DIVERGENCE.md, "Probes C
+/// removes inside their master's step").
+#[test]
+fn probes_still_running_go_in_c_s_order_as_their_master_is_done() {
+    let clock = ManualClock::new().unwrap();
+    let net = FakeNet::new(clock.clone())
+        .with_peer(SERVER.into(), Peer::Accepts)
+        .with_conversation(SERVER.into(), Conversation::replies(&[], false))
+        .with_conversation(SERVER.into(), Conversation::replies(&[], false));
+    let mut m = multi_over(net, &clock);
+    let mut easy = asking("http://foo.test/x");
+    let lines = Lines::default();
+    let o = easy.options_mut();
+    o.limits.connect = crate::time::TimeLimit::from_millis(1000);
+    o.output.verbose = true;
+    o.callbacks
+        .rare
+        .set(
+            |r| &mut r.debug,
+            Some(crate::handler::Handler::debug(lines.clone()).unwrap()),
+        )
+        .unwrap();
+    let c = crate::components::Components::new().unwrap();
+    c.configure(b"all");
+    easy.set_components(Some(c));
+    m.add(easy, (), &mut NoEvents).unwrap();
+    let mut result = None;
+    for _ in 0..40 {
+        m.perform(&mut NoEvents).unwrap();
+        result = message(&mut m);
+        if result.is_some() {
+            break;
+        }
+        clock.advance(Duration::from_millis(100));
+    }
+    assert_eq!(result, Some(Err(ErrorKind::OperationTimedout)));
+    assert_eq!(m.census().counts.current, 1, "the probes went");
+    let said = lines.0.lock().unwrap().clone();
+    let at = |want: &str| {
+        said.iter()
+            .position(|l| l.trim_end().ends_with(want))
+            .unwrap_or_else(|| panic!("{want}: {said:#?}"))
+    };
+    let shutdown = at("[0-0] [DNS] [1] shutdown async");
+    assert_eq!(
+        said[shutdown + 1].trim_end(),
+        "[0-0] [DNS] [DoH] probe done",
+        "{said:#?}"
+    );
+    let gone = |mid: u32| {
+        said.iter()
+            .position(|l| l.contains(&format!("removed from multi, mid={mid},")))
+            .unwrap_or_else(|| panic!("mid={mid}: {said:#?}"))
+    };
+    // AAAA's probe was added first, A's second.
+    let (aaaa, a) = (gone(2), gone(3));
+    assert!(a < aaaa, "A's goes first: {said:#?}");
+    let cleared = |id: &str| at(&format!("{id} [MULTI] [PERFORMING] [TIMEOUT] all cleared"));
+    assert!(cleared("[2-2]") < a && a < cleared("[1-1]"), "{said:#?}");
+    assert!(cleared("[1-1]") < aaaa, "{said:#?}");
+}
+
+/// A master taken out of the multi as its name is first looked up, its
+/// probes running, says them done with after its record's `shutdown
+/// async`, as C's `multi_done` does (`doh_close`).
+#[test]
+fn a_master_removed_while_it_resolves_says_its_probes_done() {
+    let clock = ManualClock::new().unwrap();
+    let net = FakeNet::new(clock.clone()).with_peer(SERVER.into(), Peer::Silent);
+    let mut m = multi_over(net, &clock);
+    let mut easy = asking("http://foo.test/x");
+    let lines = Lines::default();
+    let o = easy.options_mut();
+    o.output.verbose = true;
+    o.callbacks
+        .rare
+        .set(
+            |r| &mut r.debug,
+            Some(crate::handler::Handler::debug(lines.clone()).unwrap()),
+        )
+        .unwrap();
+    let c = crate::components::Components::new().unwrap();
+    c.configure(b"dns");
+    easy.set_components(Some(c));
+    let id = m.add(easy, (), &mut NoEvents).unwrap();
+    m.perform(&mut NoEvents).unwrap();
+    assert!(m.remove(id, &mut NoEvents).is_some());
+    let said = lines.0.lock().unwrap().clone();
+    let shutdown = said
+        .iter()
+        .position(|l| l.trim_end() == "[DNS] [1] shutdown async")
+        .unwrap_or_else(|| panic!("{said:#?}"));
+    assert_eq!(
+        said[shutdown + 1].trim_end(),
+        "[DNS] [DoH] probe done",
+        "{said:#?}"
+    );
+}
+
 /// The probe so removed is taken out of the multi after the step it went
 /// in, not inside it as C's is: its own lines of its end come after
 /// `[DoH] probe done`, not before, and the master's next step does not

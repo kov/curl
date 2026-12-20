@@ -4367,7 +4367,9 @@ part of it the body's last bytes do not already give. FTP's ASCII uploads (`--cr
   has room and the body has not ended, and then sends what waits (`Curl_req_send_more`); the
   buffer starts over only once all of it went. A send that takes less than it was given ends
   the pass's sending, the rest waiting (`req_send_buffer_flush`): over HTTP/3, the first takes
-  only the head, so the body goes once the request is under way, as C's does.
+  only the head, so the body goes once the request is under way, as C's does. The bodies FTP,
+  IMAP, SMTP, SFTP and SCP send after their commands (`upload::sending`) are read at most once a
+  pass too: an end read after the last bytes went is read, and sent with no bytes, in the next.
 - A read handler is given room for `min(free space, what is left of a known size, rate
   tokens)`. The read that completes a known size ends the body; a size of 0 never calls the
   handler. It is latched at EOF and on error (Abort is AbortedByCallback; more than the room is

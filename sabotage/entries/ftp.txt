@@ -1196,3 +1196,11 @@ witness: curl-core proto::ftp::tests::an_upload_s_end_shuts_its_data_connection_
             }
 --- new
             let _ = &mut carrier;
+
+=== an upload's body is read more than once a pass
+file: crates/curl-core/src/upload/sending.rs
+witness: curl-core proto::ftp::tests::an_upload_s_end_after_its_bytes_is_read_in_the_next_pass
+--- old
+            if read || cx.pause().send_paused() {
+--- new
+            if cx.pause().send_paused() {

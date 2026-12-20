@@ -73,12 +73,16 @@ impl Sending {
 
     /// Send the body on to `out`, as [`send`](Self::send) sends it over
     /// the transfer's connection: FTP's goes over its data connection,
-    /// which the send of its end shuts down.
+    /// which the send of its end shuts down. The body is read at most
+    /// once a pass, as C's `Curl_req_send_more` reads once before it
+    /// flushes: what is read after a send, its end among them, waits for
+    /// the next pass.
     pub(crate) fn send_to<H: Host>(
         &mut self,
         cx: &mut StepCx<'_, H>,
         out: &mut dyn Outlet<H>,
     ) -> Result<ProtoStep, ErrorKind> {
+        let mut read = false;
         loop {
             if self.at < self.len || (self.eos && !self.eos_sent) {
                 // The read took no more than the send limit allows: a send
@@ -149,9 +153,10 @@ impl Sending {
                 }
                 return Ok(ProtoStep::Done);
             }
-            if cx.pause().send_paused() {
+            if read || cx.pause().send_paused() {
                 return Ok(ProtoStep::Blocked);
             }
+            read = true;
             if !self.fill(cx)? {
                 return Ok(ProtoStep::Blocked);
             }

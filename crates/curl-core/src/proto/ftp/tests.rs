@@ -1827,6 +1827,60 @@ fn an_upload_s_end_shuts_its_data_connection_down_and_closes_it() {
     );
 }
 
+/// An upload's body is read at most once a pass, as C's
+/// `Curl_req_send_more` reads once before it flushes: the end a read
+/// gives after the last bytes went is read in the next pass, which sends
+/// it. The C build traces runtests 541's upload so: the 49 bytes sent,
+/// the multi's wait, then "client_read(len=65536) -> 0, nread=0, eos=1"
+/// and the data connection's send of none.
+#[test]
+fn an_upload_s_end_after_its_bytes_is_read_in_the_next_pass() {
+    use crate::handler::{Read, ReadHandler};
+    /// Gives `up`, then the end in a read of its own.
+    struct Up(crate::test_cell::Cell<bool>);
+    impl ReadHandler for Up {
+        fn read(&self, _: &mut TransferCx<'_>, buf: &mut [u8]) -> Read {
+            if self.0.get() {
+                return Read::Eof;
+            }
+            self.0.set(true);
+            buf[..2].copy_from_slice(b"up");
+            Read::Data(std::num::NonZeroUsize::new(2).unwrap())
+        }
+    }
+    let control = logged_in(&[
+        b"229 Entering Extended Passive Mode (|||8022|)\r\n",
+        b"200 binary\r\n",
+        b"150 go on\r\n226 stored\r\n",
+    ]);
+    let file = Conversation::replies(&[], false).greeting();
+    let mut m = serving(&[&control], &[&file]);
+    let (_, _, text) = added_tracing(&mut m, URL, Easy::new(), b"all", |o| {
+        o.method = crate::options::Method::Upload;
+        o.upload = crate::options::UploadSource::Read {
+            handler: Handler::read(Up(crate::test_cell::Cell::new(false))).unwrap(),
+            rewind: None,
+            size: None,
+        };
+    });
+    let (mut sent_in, mut end_in) = (None, None);
+    for pass in 0..100 {
+        m.perform(&mut NoEvents).unwrap();
+        let said = text.text();
+        if sent_in.is_none() && said.contains("[FTP] send(len=2, eos=0) -> 0, 2\n") {
+            sent_in = Some(pass);
+        }
+        if said.contains("client_read(len=65536) -> 0, nread=0, eos=1\n") {
+            end_in = Some(pass);
+            break;
+        }
+    }
+    let said = text.text();
+    assert!(sent_in.is_some(), "{said}");
+    assert_eq!(end_in, sent_in.map(|p| p + 1), "{said}");
+    assert_eq!(file.received(), b"up", "{said}");
+}
+
 /// A data connection's send that would block, or fails, goes back
 /// through FTP's filter untraced: C's `cf_ftp_send` returns its next
 /// filter's error before its trace, and only a send that went is said.

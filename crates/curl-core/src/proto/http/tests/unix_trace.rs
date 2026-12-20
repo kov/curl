@@ -146,6 +146,54 @@ fn a_unix_socket_is_connected_in_place_of_the_host() {
     assert_eq!((&ends.remote, ends.local), (&at, None));
 }
 
+/// A connect done as it is asked for, as a listening Unix socket's is,
+/// decides the attempt without entering it again: no `attempt` line comes
+/// between its socket's local address and `connected on fd`, where one
+/// under way is entered again as it is checked (`cf_tcp_connect`; runtests
+/// 1467, both C runs).
+#[test]
+fn a_connect_done_at_once_is_not_entered_again() {
+    let entered_again = |peer: Peer| {
+        let at = unix_at("/tmp/t.sock", false);
+        let clock = ManualClock::new().unwrap();
+        let talk = Conversation::replies(&[OK], false);
+        let net = FakeNet::new(clock.clone())
+            .with_peer_at(at.clone(), peer)
+            .with_conversation_at(at.clone(), talk.clone());
+        let env = Env {
+            clock: Box::new(clock),
+            net: Box::new(net),
+            arena: ArenaPolicy::new(16, 0).unwrap(),
+            waker: None,
+        };
+        let mut m = Multi::with_env(env).unwrap();
+        let mut e = Easy::new();
+        let components = Components::new().unwrap();
+        components.configure(b"multi,unix,happy-eyeballs");
+        e.set_components(Some(components));
+        let unix = UnixSocket {
+            path: b"/tmp/t.sock".to_vec(),
+            abstract_name: false,
+        };
+        let ran = get_with(&mut m, e, "/", talk, |o| {
+            o.sockets.make_mut().unwrap().unix = Some(unix);
+        });
+        assert_eq!(ran.result, Ok(()));
+        let text: Vec<String> = ran.seen.text();
+        let at = |want: &str| {
+            text.iter()
+                .position(|l| l.contains(want))
+                .unwrap_or_else(|| panic!("{want}: {text:#?}"))
+        };
+        let (from, to) = (at("[UNIX] local address"), at("[UNIX] connected on fd"));
+        text[from..to]
+            .iter()
+            .any(|l| l.contains("[HAPPY-EYEBALLS] attempt "))
+    };
+    assert!(!entered_again(Peer::AcceptsAtOnce));
+    assert!(entered_again(Peer::Accepts));
+}
+
 /// A Unix socket's path longer than the longest IP address's text shows
 /// cut to that length wherever its address shows, as C prints it into a
 /// buffer of that size (`sockaddr2string`, `MAX_IPADR_LEN`): in the

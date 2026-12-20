@@ -1111,6 +1111,9 @@ pub(crate) fn poll_together(
 pub enum Peer {
     /// It accepts once the socket is polled.
     Accepts,
+    /// It accepts as the socket connects, as a Unix socket's listening
+    /// peer does (`connect` answering 0).
+    AcceptsAtOnce,
     /// It accepts once this much time has passed.
     AcceptsAfter(Duration),
     /// It refuses once the socket is polled (`ECONNREFUSED`).
@@ -2449,7 +2452,7 @@ impl Socket for FakeSocket {
                     later: None,
                 };
             }
-            (Peer::Accepts | Peer::Refuses, _) => Events::OUT,
+            (Peer::Accepts | Peer::AcceptsAtOnce | Peer::Refuses, _) => Events::OUT,
             (Peer::AcceptsAfter(_) | Peer::RefusesAfter(_), Some(at))
                 if crate::time::Clock::now(&self.clock) >= at =>
             {
@@ -2479,7 +2482,11 @@ impl Socket for FakeSocket {
             Peer::Refuses | Peer::RefusesAfter(_) => {
                 Some(io::Error::from_raw_os_error(libc_errno::ECONNREFUSED))
             }
-            Peer::Accepts | Peer::AcceptsAfter(_) | Peer::Silent | Peer::HangsUp => None,
+            Peer::Accepts
+            | Peer::AcceptsAtOnce
+            | Peer::AcceptsAfter(_)
+            | Peer::Silent
+            | Peer::HangsUp => None,
         })
     }
 
@@ -2619,6 +2626,9 @@ impl Socket for FakeSocket {
         }
         self.connected
             .store(true, std::sync::atomic::Ordering::Relaxed);
+        if self.peer() == Peer::AcceptsAtOnce {
+            return Ok(Connect::Done);
+        }
         Ok(Connect::InProgress)
     }
 

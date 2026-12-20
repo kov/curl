@@ -942,6 +942,10 @@ struct Attempt {
 enum Link {
     /// Its connect alone: TCP's, or a Unix socket's.
     Connect,
+    /// Its connect alone, done as it was asked for: decided as the race
+    /// looks, as C's `cf_tcp_connect` decides it in the call that asked,
+    /// without saying the attempt again.
+    Connected,
     /// A QUIC connection, decided by its handshake.
     Quic(Box<Quic>),
     /// The origin's QUIC connection before it is made, waiting for the
@@ -958,7 +962,7 @@ impl Link {
     /// The QUIC connection it holds, if it is over QUIC and made.
     fn quic(&self) -> Option<&Quic> {
         match self {
-            Link::Connect | Link::Record(_) => None,
+            Link::Connect | Link::Connected | Link::Record(_) => None,
             Link::Quic(q) => Some(q),
             Link::Tunnel(t) => Some(t.quic()),
         }
@@ -970,7 +974,7 @@ impl Link {
     /// the connection's yet (`adjust_pollset, sub-chain, POLLIN`).
     fn wants(&self) -> Events {
         match self {
-            Link::Connect => Events::OUT,
+            Link::Connect | Link::Connected => Events::OUT,
             Link::Quic(q) => q.wants(),
             Link::Tunnel(t) => t.quic().wants(),
             Link::Record(_) => Events::IN,
@@ -2020,18 +2024,22 @@ impl ConnectMachine {
         let socket = Sock::new(socket, self.closer.clone());
         match connect {
             Ok(connect) => {
+                let at_once = connect == Connect::Done;
                 r.attempts
                     .try_push(Attempt {
                         remote: remote.clone(),
                         socket,
                         knobs,
                         local,
-                        link: Link::Connect,
+                        link: if at_once {
+                            Link::Connected
+                        } else {
+                            Link::Connect
+                        },
                     })
                     .expect("reserved");
                 // Checked with those before it, the new attempt among
                 // them (`goto evaluate`), unless it connected at once.
-                let at_once = connect == Connect::Done;
                 let until = if at_once {
                     None
                 } else {
@@ -2447,7 +2455,7 @@ impl ConnectMachine {
         // A tunnel through an HTTP/3 proxy is the first hop's, the
         // handshakes over it still to be made.
         let (quic, tunnel) = match won.link {
-            Link::Connect => (None, None),
+            Link::Connect | Link::Connected => (None, None),
             Link::Record(_) => unreachable!("an attempt waiting for the record has not connected"),
             Link::Quic(quic) => (Some(quic), None),
             Link::Tunnel(tunnel) => (None, Some(tunnel)),
@@ -2575,7 +2583,7 @@ impl ConnectMachine {
             .enumerate()
             .filter_map(|(i, a)| match &mut a.link {
                 Link::Tunnel(t) => Some((i, &mut **t, a.socket.socket())),
-                Link::Connect | Link::Quic(_) | Link::Record(_) => None,
+                Link::Connect | Link::Connected | Link::Quic(_) | Link::Record(_) => None,
             })
     }
 
@@ -2824,8 +2832,9 @@ impl Racing {
         let route = dialing.route;
         for (i, a) in self.attempts.iter_mut().enumerate() {
             let socket = a.socket.socket();
-            // A tunnel's is said as the transfer drives it.
-            if !matches!(a.link, Link::Tunnel(_)) {
+            // A tunnel's is said as the transfer drives it; one that
+            // connected as it was asked to is not entered again.
+            if !matches!(a.link, Link::Tunnel(_) | Link::Connected) {
                 let (filters, n) = attempt_filters(dialing, true);
                 attempt_said(cx, &filters[..n], Some(socket.key()));
             }
@@ -2833,7 +2842,7 @@ impl Racing {
             // connected from the start; a tunnel's, as the transfer
             // drives it.
             match &mut a.link {
-                Link::Connect => {}
+                Link::Connect | Link::Connected => {}
                 // Its connect is put off again while the record is still
                 // to come; once it is known, the connection is made with
                 // its ECH configurations and its first flight sent
@@ -3021,7 +3030,7 @@ impl Attempt {
     /// (`cf_ip_attempt_free`).
     fn discard(self, cx: &mut dyn ConnCx, component: Component) {
         match &self.link {
-            Link::Connect => {}
+            Link::Connect | Link::Connected => {}
             Link::Quic(quic) => cx.of(quic.component(), format_args!("destroy")),
             // C's filter, its connection not made, says it goes too
             // (`cf_ngtcp2_destroy`).

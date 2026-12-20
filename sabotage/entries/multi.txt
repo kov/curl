@@ -1255,3 +1255,20 @@ witness: curl-core proto::telnet::tests::an_ended_exchange_moves_nothing_more
 --- new
                     u8::from(premature)
                 ),
+
+=== a refused URL is refused before CONNECT begins, its leg not opened
+file: crates/curl-core/src/multi/state/leg.rs
+witness: curl-core multi::tests::a_refused_url_is_refused_as_connect_begins
+features: test-util,debug-hooks
+--- old
+    refused: UrlErrorKind,
+    received: super::Received,
+) -> TransferState {
+    if let Err(kind) = open_leg(run, cx, false, received) {
+        return TransferState::Init.fail(kind);
+    }
+--- new
+    refused: UrlErrorKind,
+    received: super::Received,
+) -> TransferState {
+    let _ = (run, received);

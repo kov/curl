@@ -6,11 +6,13 @@ use crate::auth::gate::CredentialGate;
 use crate::conn::{OriginTls, RouteTls};
 
 /// C's pretransfer, once per transfer: the option's URL parsed for the
-/// first request.
+/// first request. One the parser refuses is the first leg's to refuse,
+/// as C parses it as its CONNECT begins
+/// (`url_set_data_origin_and_creds`): it goes no further than that.
 pub(super) fn pretransfer<H: Host>(
     run: &mut Run,
     cx: &mut StepCx<'_, H>,
-) -> Result<Url, ErrorKind> {
+) -> Result<Result<Url, UrlErrorKind>, ErrorKind> {
     tls_supported(cx)?;
     // The application's own URL goes first, as it is now: the host's,
     // then the options'; one that cannot be read back is none
@@ -78,31 +80,77 @@ pub(super) fn pretransfer<H: Host>(
     crate::upload::trace_reset(cx, false);
     // Taken as it is parsed, its text not read again.
     if let Some(copy) = shared {
-        return copy.map_err(url_error);
+        return copy.map(Ok).map_err(url_error);
     }
     let options = cx.easy().options();
     match parse_url(options.url().expect("checked above"), options, false) {
-        Ok(url) => Ok(url),
-        Err(UrlRefused::Rejected(e)) => {
-            // Reported as C's `state.url` holds it, the text given.
-            let (given, path_as_is) = (
-                options.url().expect("checked above"),
-                options.url_rules.path_as_is,
-            );
-            let mut kept = Vec::new();
-            kept.try_extend_from_slice(given)
-                .map_err(|_| ErrorKind::OutOfMemory)?;
-            cx.report_mut()
-                .set_url_given(&kept, path_as_is)
-                .map_err(|_| ErrorKind::OutOfMemory)?;
-            Err(trace::fail(
-                cx,
-                url_error(e),
-                format_args!("URL rejected: {e}"),
-            ))
-        }
+        Ok(url) => Ok(Ok(url)),
+        Err(UrlRefused::Rejected(e)) => Ok(Err(e)),
         Err(UrlRefused::Failed(kind)) => Err(kind),
     }
+}
+
+/// The first leg of a transfer whose URL the parser refused: C's SETUP
+/// and CONNECT, as far as its connect parsing the URL, which refuses it
+/// (`url_set_data_origin_and_creds`).
+pub(super) fn refuse_leg<H: Host>(
+    run: &mut Run,
+    cx: &mut StepCx<'_, H>,
+    refused: UrlErrorKind,
+    received: super::Received,
+) -> TransferState {
+    if let Err(kind) = open_leg(run, cx, false, received) {
+        return TransferState::Init.fail(kind);
+    }
+    // Reported as C's `state.url` holds it, the text given.
+    let options = cx.easy().options();
+    let (given, path_as_is) = (
+        options.url().expect("pretransfer found one"),
+        options.url_rules.path_as_is,
+    );
+    let mut kept = Vec::new();
+    if kept.try_extend_from_slice(given).is_err()
+        || cx.report_mut().set_url_given(&kept, path_as_is).is_err()
+    {
+        return TransferState::Init.fail(ErrorKind::OutOfMemory);
+    }
+    let why = format_args!("URL rejected: {refused}");
+    TransferState::Init.fail(trace::fail(cx, url_error(refused), why))
+}
+
+/// What C's SETUP and CONNECT do for each request before its URL is
+/// read: the leg's timers, then in CONNECT the request started over
+/// from nothing (`multistate_setup`, `Curl_req_hard_reset`). A leg
+/// already out of time fails.
+fn open_leg<H: Host>(
+    run: &mut Run,
+    cx: &mut StepCx<'_, H>,
+    rewinding: bool,
+    received: super::Received,
+) -> Result<(), ErrorKind> {
+    // Cookies are counted from nothing for each request
+    // (`Curl_req_hard_reset`).
+    cx.easy_mut().set_cookies = 0;
+    cx.report_mut().set_method(run.method);
+    cx.mark(Timer::StartSingle);
+    let armed = run.deadlines.start_leg(cx.rest.now, cx.time_limits());
+    for (kind, at) in armed.into_iter().flatten() {
+        trace_set(cx, kind, at);
+    }
+    mstate::enter(cx, MState::Connect);
+    // Out of time as CONNECT's pass starts, as a leg after a request that
+    // took it is (`multi_handle_timeout`).
+    if let Some(kind) = super::connect_out_of_time(cx, received) {
+        return Err(kind);
+    }
+    // The request starts from nothing (`Curl_req_hard_reset`).
+    upload::trace_reset(cx, rewinding);
+    super::names::asyncs_let_go(cx);
+    // Counted from nothing for each request (`Curl_init_do`).
+    let (speedometer, report) = cx.progress_parts();
+    report.sizes_mut().new_request();
+    speedometer.start_over();
+    Ok(())
 }
 
 /// The transfer asks nothing of TLS its library cannot do, or none
@@ -596,28 +644,9 @@ pub(super) fn start_leg<H: Host>(
     rewinding: bool,
     received: super::Received,
 ) -> TransferState {
-    // Cookies are counted from nothing for each request
-    // (`Curl_req_hard_reset`).
-    cx.easy_mut().set_cookies = 0;
-    cx.report_mut().set_method(run.method);
-    cx.mark(Timer::StartSingle);
-    let armed = run.deadlines.start_leg(cx.rest.now, cx.time_limits());
-    for (kind, at) in armed.into_iter().flatten() {
-        trace_set(cx, kind, at);
-    }
-    mstate::enter(cx, MState::Connect);
-    // Out of time as CONNECT's pass starts, as a leg after a request that
-    // took it is (`multi_handle_timeout`).
-    if let Some(kind) = super::connect_out_of_time(cx, received) {
+    if let Err(kind) = open_leg(run, cx, rewinding, received) {
         return TransferState::Init.fail(kind);
     }
-    // The request starts from nothing (`Curl_req_hard_reset`).
-    upload::trace_reset(cx, rewinding);
-    super::names::asyncs_let_go(cx);
-    // Counted from nothing for each request (`Curl_init_do`).
-    let (speedometer, report) = cx.progress_parts();
-    report.sizes_mut().new_request();
-    speedometer.start_over();
     // Read back once parsed, credentials and all, as C reads it back
     // (`url.c`, `CURLUPART_URL` into `state.url`): one that cannot be,
     // grown past the limit, fails the transfer without a word. It is read

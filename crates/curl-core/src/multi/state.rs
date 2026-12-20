@@ -2011,7 +2011,10 @@ fn step_state<H: Host>(
                     mstate::enter(cx, MState::Setup);
                     cx.mark(Timer::StartOp);
                     let received = Received::of(cx.easy().report());
-                    start_leg(run, cx, url, false, received)
+                    match url {
+                        Ok(url) => start_leg(run, cx, url, false, received),
+                        Err(refused) => refuse_leg(run, cx, refused, received),
+                    }
                 }
                 Err(kind) => TransferState::Init.fail(kind),
             };

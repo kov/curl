@@ -6669,6 +6669,45 @@ fn a_change_of_state_is_said_before_the_progress_pass() {
     }
 }
 
+/// A URL the parser refuses is refused where C's connect parses it, in
+/// CONNECT: the transfer goes through SETUP, its connect timer armed, and
+/// its request starts over before the refusal, then it is COMPLETED, as
+/// the C build traces it (runtests 1145, 1260, 1281).
+#[test]
+fn a_refused_url_is_refused_as_connect_begins() {
+    let (mut m, _clock) = multi();
+    let (e, lines) = traced("http://127.0.0.1:80x/");
+    let e = tracing(e, b"multi,timer,read");
+    m.add(Box::new(e), (), &mut NoEvents).unwrap();
+    m.perform(&mut NoEvents).unwrap();
+    let done = messages(&mut m);
+    assert_eq!(done.len(), 1, "{done:?}");
+    assert_eq!(done[0].1, Err(ErrorKind::UrlMalformat));
+    let mut trace = trace_of(&lines);
+    // The progress's times, which only the debug build says.
+    trace.retain(|l| !l.contains("[PGRS-"));
+    let from = trace
+        .iter()
+        .position(|l| l.contains("[INIT] -> "))
+        .unwrap_or_else(|| panic!("{trace:#?}"));
+    let to = trace
+        .iter()
+        .position(|l| l.contains("[TIMEOUT] all cleared"))
+        .unwrap_or_else(|| panic!("{trace:#?}"));
+    assert_eq!(
+        trace[from..=to],
+        [
+            "[MULTI] [INIT] -> [SETUP]\n",
+            "[TIMER] [CONNECTTIMEOUT] set for 300000000us\n",
+            "[MULTI] [SETUP] -> [CONNECT]\n",
+            "[READ] client_reset, clear readers\n",
+            "URL rejected: Port number was not a decimal number between 0 and 65535\n",
+            "[MULTI] [CONNECT] -> [COMPLETED]\n",
+            "[MULTI] [COMPLETED] [TIMEOUT] all cleared\n",
+        ]
+    );
+}
+
 /// A reused connection's protocol connected as the connection was
 /// made: a transfer over it goes straight to DO, where one over a fresh
 /// connection waits in PROTOCONNECTING (`multistate_protoconnect`'s

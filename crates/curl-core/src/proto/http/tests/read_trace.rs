@@ -97,6 +97,38 @@ fn a_handler_s_pieces_are_read_into_chunks() {
     );
 }
 
+/// HTTP/1.0 refuses a body of unknown size as its head is made, after the
+/// request has said how it authenticates and set its reader: the C build
+/// traces the same for test 1072 (`-T - -u testuser:testpass --anyauth`
+/// to an HTTP/1.0 server, its second request) and 1073.
+#[test]
+fn http_1_0_says_its_auth_and_reader_before_it_refuses_chunks() {
+    let (mut m, talk, _) = server(&[OK], false);
+    let ran = get_with(&mut m, tracing_read(), "/p", talk, |o| {
+        let url = format!("http://u:secret@127.0.0.1:{PORT}/p");
+        o.set_url(Some(url.as_bytes())).unwrap();
+        o.method = Method::Upload;
+        o.upload = pieces(&[b"abc"]);
+        o.http.version = crate::options::HttpVersion::Http10;
+    });
+    assert_eq!(ran.result, Err(ErrorKind::UploadFailed));
+    let said: Vec<String> = ran
+        .seen
+        .text()
+        .into_iter()
+        .map(|l| l.trim_end().to_owned())
+        .filter(|l| l.starts_with("[READ] add") || l.contains("auth using") || l.contains("Chunky"))
+        .collect();
+    assert_eq!(
+        said,
+        [
+            "Server auth using Basic with user 'u'",
+            "[READ] add fread reader, len=-1 -> 0",
+            "Chunky upload is not supported by HTTP 1.0",
+        ]
+    );
+}
+
 /// A body redirected with a 307 is to be sent again: said as the head
 /// asks for it, kept as the request ends, and rewound before the next is
 /// issued.

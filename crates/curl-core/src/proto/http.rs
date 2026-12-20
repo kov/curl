@@ -169,6 +169,25 @@ fn random(bytes: &mut [u8; 12]) -> Result<(), ()> {
     curl_os::random::fill(bytes).map_err(|_| ())
 }
 
+/// What C says of a request's authentication once its lines are made
+/// (`Curl_http_output_auth`): the proxy's, if not said already, the
+/// signing's `notes`, then the origin's, if it uses a method.
+fn say_auth<H: Host>(
+    cx: &mut StepCx<'_, H>,
+    proxy: Option<(AuthMethods, Option<Secret<'_>>)>,
+    notes: &[Vec<u8>],
+    used: AuthMethods,
+    secret: Option<Secret<'_>>,
+) {
+    if let Some((proxy_used, proxy_secret)) = proxy {
+        auth_trace(cx, "Proxy", proxy_used, proxy_secret);
+    }
+    for note in notes {
+        trace::info_with(cx, &[note]);
+    }
+    auth_trace(cx, "Server", used, secret);
+}
+
 /// That `side` authenticates with `used`, as the user of `secret`, if
 /// it uses a method (`output_auth_headers`).
 fn auth_trace<H: Host>(
@@ -1676,6 +1695,15 @@ impl Request {
         };
         let size_unknown = sent.is_some() && size.is_none();
         if asked.is_none() && size_unknown && self.version == SentIn::Http10 {
+            // C has said how the request authenticates and set its reader
+            // before the head it makes refuses it (`Curl_http_output_auth`,
+            // `set_reader`, then `http_req_set_TE`).
+            let notes = signed.as_ref().map_or(&[][..], |(notes, _)| &notes[..]);
+            let proxy = (!proxy_traced).then_some((proxy_auth.used, proxy_secret));
+            say_auth(cx, proxy, notes, auth.used, credentials);
+            if let Some(sent) = &sent {
+                sent.upload().trace_set(cx);
+            }
             return Err(trace::fail(
                 cx,
                 ErrorKind::UploadFailed,
@@ -1787,7 +1815,6 @@ impl Request {
             .header
             .as_ref()
             .map(|(method, value)| ProxyAuthorization::new(method.name(), value));
-        let authenticated = (!auth.used.is_empty()).then_some(auth.used);
         // A WebSocket's key: 16 random bytes in base64, drawn as its
         // header is made (`Curl_ws_request`).
         let ws_key = match self.upgrade {
@@ -1887,24 +1914,9 @@ impl Request {
         };
         // Named once in use, though Digest sends nothing before its
         // first challenge (`output_auth_headers`).
-        if !proxy_traced {
-            auth_trace(cx, "Proxy", proxy_auth.used, proxy_secret);
-        }
-        for note in signed.iter().flat_map(|(notes, _)| notes) {
-            trace::info_with(cx, &[note]);
-        }
-        if let Some(method) = authenticated {
-            let user = self
-                .base
-                .credentials
-                .as_ref()
-                .map_or(&b""[..], |c| c.user());
-            let name = method.name().as_bytes();
-            trace::info_with(
-                cx,
-                &[b"Server auth using ", name, b" with user '", user, b"'"],
-            );
-        }
+        let notes = signed.as_ref().map_or(&[][..], |(notes, _)| &notes[..]);
+        let proxy = (!proxy_traced).then_some((proxy_auth.used, proxy_secret));
+        say_auth(cx, proxy, notes, auth.used, credentials);
         if suppressed {
             trace::info(
                 cx,

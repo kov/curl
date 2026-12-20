@@ -1,6 +1,40 @@
 use super::*;
 use std::mem::{offset_of, size_of};
 
+/// A known-hosts entry's key, checked in base64 as the collection gave
+/// it, matches its own entry whatever bytes follow it where it is kept:
+/// the library compares a base64 key as a C string, so it is passed with
+/// its NUL (`libssh2_knownhost_checkp`). Without it, the host with a
+/// hashed entry is never found, and no key type is asked of the server.
+#[test]
+fn a_base64_key_checked_matches_whatever_follows_it() {
+    let dir = std::env::temp_dir().join(format!("curl-libssh2-kh-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("known_hosts");
+    let key = "AAAAC3NzaC1lZDI1NTE5AAAAIGLBTp4Fy7M6YNcJmZyGk5+FEU2qhpd17ay9Znd1Cfmn";
+    std::fs::write(&file, format!("[h.test]:2222 ssh-ed25519 {key}\n")).unwrap();
+    let mut s = LIBSSH2.session().unwrap();
+    s.knownhost_init().unwrap();
+    s.knownhost_readfile(file.as_os_str().as_encoded_bytes())
+        .unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+    let entries = s.knownhost_entries().unwrap();
+    assert_eq!(entries.len(), 1);
+    let kind = entries[0].kind;
+    // The key's bytes kept with more after them, as in a larger buffer.
+    let kept = format!("{key}more");
+    let (check, _) = s
+        .knownhost_check(
+            b"h.test",
+            Some(2222),
+            &kept.as_bytes()[..key.len()],
+            KeyForm::Base64,
+            kind,
+        )
+        .unwrap();
+    assert_eq!(check, Check::Match);
+}
+
 /// The values and layouts `sys.rs` declares are the headers', in
 /// `csrc/layout.c`'s order: a value or field out of step reads or writes
 /// the wrong bytes, which no other test would see.

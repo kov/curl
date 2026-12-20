@@ -587,14 +587,26 @@ impl Session2 for Libsession {
         kind: KnownKeyType,
     ) -> Result<(Check, Option<Vec<u8>>), OutOfMemory> {
         let host = terminated(host).map_err(|_| OutOfMemory)?;
-        let enc = match form {
-            KeyForm::Raw => sys::LIBSSH2_KNOWNHOST_KEYENC_RAW,
-            KeyForm::Base64 => sys::LIBSSH2_KNOWNHOST_KEYENC_BASE64,
+        // A key in base64 is compared as a C string, its length unread
+        // (`knownhost_check`'s `strcmp`): it goes with a NUL after it. A
+        // raw one is read for its length.
+        let (enc, base64);
+        let key = match form {
+            KeyForm::Raw => {
+                enc = sys::LIBSSH2_KNOWNHOST_KEYENC_RAW;
+                key
+            }
+            KeyForm::Base64 => {
+                enc = sys::LIBSSH2_KNOWNHOST_KEYENC_BASE64;
+                base64 = terminated(key).map_err(|_| OutOfMemory)?;
+                &base64[..base64.len() - 1]
+            }
         };
         let typemask = sys::LIBSSH2_KNOWNHOST_TYPE_PLAIN | enc | known_bits(kind);
         let mut found = ptr::null_mut();
         // SAFETY: the collection, the host's C string and the key's bytes
-        // for the call, and an out-pointer it sets to an entry of its own.
+        // for the call, a NUL after them in base64, and an out-pointer it
+        // sets to an entry of its own.
         let n = unsafe {
             sys::libssh2_knownhost_checkp(
                 self.kh(),

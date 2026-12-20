@@ -297,3 +297,11 @@ witness: curl-core proto::ssh::libssh2::tests::a_file_not_opened_leaves_the_conn
             State::ScpChannelFree if session.is_some_and(|s| !s.has_channel()) => Rest::AtRest,
 --- new
             State::ScpChannelFree if session.is_some_and(|s| s.has_channel()) => Rest::AtRest,
+
+=== a base64 key checked against the known hosts goes without its NUL
+file: crates/curl-libssh2/src/lib.rs
+witness: curl-libssh2 tests::a_base64_key_checked_matches_whatever_follows_it
+--- old
+                &base64[..base64.len() - 1]
+--- new
+                key

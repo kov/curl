@@ -1186,3 +1186,13 @@ witness: curl-core proto::ftp::tests::a_data_connection_s_tls_objects_are_never_
         self.lent = natives.filter(|_| !self.setup_hides_tls).cloned();
 --- new
         self.lent = natives.filter(|_| !self.setup_hides_tls).cloned();
+
+=== an FTP upload's end of no bytes does not reach the data connection's socket
+file: crates/curl-core/src/proto/ftp.rs
+witness: curl-core proto::ftp::tests::an_upload_s_end_shuts_its_data_connection_down_and_closes_it
+--- old
+            if !cx.as_second(|cx| carrier.send_end(cx))? {
+                return Ok(false);
+            }
+--- new
+            let _ = &mut carrier;

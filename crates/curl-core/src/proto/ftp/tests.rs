@@ -1768,8 +1768,11 @@ fn a_protected_control_connection_says_its_goodbye_as_the_multi_closes() {
 /// An upload's end, sent through FTP's filter, shuts the data connection
 /// down and closes it in the send that carried it, the bytes said sent
 /// only then (`cf_ftp_send`); an empty upload's end goes through the
-/// filter all the same (`xfer_send` of no bytes). DONE finds no data
-/// connection left to close either way, as C's build traces it.
+/// filter all the same (`xfer_send` of no bytes), and on to the data
+/// connection's socket as a send of none before the shutdown. DONE finds
+/// no data connection left to close either way, as C's build traces it:
+/// pytest's test_30_05 with an empty file says "[TCP-1] send(len=0) ->
+/// 0, 0", then "shutdown start on secondary connection".
 #[test]
 fn an_upload_s_end_shuts_its_data_connection_down_and_closes_it() {
     let run = |body: &'static [u8]| {
@@ -1813,6 +1816,7 @@ fn an_upload_s_end_shuts_its_data_connection_down_and_closes_it() {
         &said,
         &[
             "[MULTI] [DID] -> [PERFORMING]\n",
+            "[TCP-1] send(len=0) -> 0, 0\n",
             "shutdown start on secondary connection\n",
             "[TCP-1] shut down successfully\n",
             "[TCP-1] destroy\n",

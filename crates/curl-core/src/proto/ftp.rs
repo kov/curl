@@ -2508,10 +2508,25 @@ impl<H: Host> crate::upload::sending::Outlet<H> for DataOutlet<'_> {
         Ok(sent)
     }
 
-    /// Its end goes through FTP's filter even with nothing in it, which
-    /// shuts the data connection down (`xfer_send` of no bytes): it went
-    /// once the shutdown is done, AGAIN until then.
+    /// Its end goes through FTP's filter even with nothing in it
+    /// (`xfer_send` of no bytes): down the data connection's layers first,
+    /// once, where the socket says its send of none and a TLS session
+    /// leaves it, then the data connection is shut down (`cf_ftp_send`,
+    /// which sends on only until `data_shutdown`). It went once the
+    /// shutdown is done, AGAIN until then. The layers' AGAIN or failure
+    /// goes back untraced, as C's filter returns its next filter's error
+    /// at once.
     fn put_end(&mut self, cx: &mut StepCx<'_, H>) -> std::io::Result<bool> {
+        if !self.0.shutting() {
+            let mut close = false;
+            let mut carrier = self
+                .0
+                .carrier(&mut close)
+                .expect("an upload goes over a connected data connection");
+            if !cx.as_second(|cx| carrier.send_end(cx))? {
+                return Ok(false);
+            }
+        }
         let (_, done) = self.shut_down(cx, 0);
         let code = if done { 0 } else { crate::error::AGAIN_NUMBER };
         trace::of(

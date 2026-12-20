@@ -1166,9 +1166,14 @@ so: weaknesses kept because C has them.
   command partly sent or its reply owed, or an SSH state machine short of its stop, closes, whichever exit left it so; a libssh2 machine a failure stopped where it would let go a file or a channel that was never opened owes nothing, and is kept. C keeps such a connection unless that
   exit called `connclose`, so a later transfer takes it on with the old exchange's bytes still
   to come. One such exit is a progress handler's abort while SSH's DONE waits:
-  `ssh_block_statemach` returns on `Curl_pgrsCheck`'s failure without `connclose`. Pinned by
+  `ssh_block_statemach` returns on `Curl_pgrsCheck`'s failure without `connclose`. A libssh2
+  connection whose host key was refused is another: its machine stops at `SSH_SESSION_FREE`
+  with the session live, and C, leaving it unmarked, terminates it only for the request being
+  premature, so of its `multi_done` line only `close=` differs (pytest
+  `test_50_02_unknown_hosts` over libssh2). Pinned by
   `a_done_stopped_by_the_progress_handler_closes` (`crates/curl-core/src/proto/ssh/tests.rs`
-  and `crates/curl-core/src/proto/ssh/libssh2/tests.rs`) and
+  and `crates/curl-core/src/proto/ssh/libssh2/tests.rs`),
+  `a_host_key_refused_closes_the_connection` (the latter) and
   `the_back_and_forth_rests_only_between_a_reply_and_a_command`
   (`crates/curl-core/src/proto/pingpong/tests.rs`).
 

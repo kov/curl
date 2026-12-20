@@ -211,6 +211,21 @@
    "divergence": "Connections C keeps mid-exchange"
   },
   {
+   "id": "ssh-host-key-refused",
+   "side": "rust",
+   "cases": [
+    "test_50_scp::test_50_02_unknown_hosts"
+   ],
+   "replace": [
+    [
+     "(\\[PROTOCONNECTING\\] multi_done, terminating conn #\\d+ to \\S+, forbid=0, )close=1(?=, premature=1, conn_multiplex=0$)",
+     "\\1close=0"
+    ]
+   ],
+   "divergence": "Connections C keeps mid-exchange",
+   "about": "the mark a connection whose host key was refused is closed by, which C over libssh2 leaves unset: the rewrite over libssh2 sets it, its machine stopped short of its stop; over libssh, on the default leg, whose C build is over libssh2, it sets it where C's libssh backend does (`myssh_in_SESSION_FREE`)"
+  },
+  {
    "id": "telnet-in-doing",
    "side": "rust",
    "cases": [

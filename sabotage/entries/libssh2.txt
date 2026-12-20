@@ -305,3 +305,11 @@ witness: curl-libssh2 tests::a_base64_key_checked_matches_whatever_follows_it
                 &base64[..base64.len() - 1]
 --- new
                 key
+
+=== a connection whose host key libssh2 refused is kept for reuse
+file: crates/curl-core/src/proto/ssh/libssh2.rs
+witness: curl-core proto::ssh::libssh2::tests::a_host_key_refused_closes_the_connection
+--- old
+            State::Stop => Rest::AtRest,
+--- new
+            State::Stop | State::SessionFree => Rest::AtRest,

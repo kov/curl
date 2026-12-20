@@ -1076,6 +1076,26 @@ fn a_host_the_known_hosts_file_lacks_is_refused() {
     );
 }
 
+/// A connection whose host key was refused is closed, its machine stopped
+/// at `SSH_SESSION_FREE` short of its stop with the session still live.
+/// C leaves it unmarked (`close=0`) and terminates it only for the
+/// request being premature (pytest `test_50_02_unknown_hosts` over
+/// libssh2; DIVERGENCE.md).
+#[test]
+fn a_host_key_refused_closes_the_connection() {
+    let w = world_with(&[("/home/u/f", "x")], |w| w.trace_multi = true);
+    let (result, _, said, _) = run_in(&w, "sftp://u@127.0.0.1:PORT/~/f", |o| {
+        o.ssh.make_mut().unwrap().known_hosts = Some(b"/known".to_vec());
+    });
+    assert_eq!(result, Err(ErrorKind::PeerFailedVerification), "{said}");
+    let at = said.find("SSH: knownhost check failed\n").expect(&said);
+    assert!(
+        said[at..].contains("forbid=0, close=1, premature=1"),
+        "{said}"
+    );
+    assert!(!said.contains("left intact"), "{said}");
+}
+
 /// The keys a host key handler was asked of, and their types.
 type Asked = Arc<Lock<Vec<(KeyType, Vec<u8>)>>>;
 

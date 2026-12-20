@@ -64,6 +64,10 @@ pub struct Easy {
     /// next request's trace says them before it takes its own (C's
     /// `state.creds`, kept until the handle is closed, through `reset`).
     pub(crate) shown_credentials: Option<crate::auth::creds::Shown>,
+    /// The `.netrc` its request read, scanned again by the same request
+    /// and let go of as the request ends (C's `state.netrc`): kept through
+    /// `reset`, not copied with the handle.
+    pub(crate) netrc: crate::netrc::Store,
     /// It was taken out of a multi, which leaves a handle's state completed
     /// whatever it was (`curl_multi_remove_handle`'s `MSTATE_COMPLETED`):
     /// joining a multi again, it is traced going back to INIT.
@@ -798,6 +802,7 @@ impl Easy {
             },
             set_cookies: 0,
             shown_credentials: None,
+            netrc: crate::netrc::Store::default(),
             left_multi: false,
             caches: None,
             hsts: HstsUse::Off,

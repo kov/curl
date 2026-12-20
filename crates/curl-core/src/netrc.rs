@@ -9,7 +9,7 @@
 
 use std::ffi::CStr;
 
-use curl_alloc::{OutOfMemory, TryVec as _};
+use curl_alloc::{OutOfMemory, TryVec as _, try_box};
 
 use crate::hash::Secret;
 
@@ -133,8 +133,57 @@ fn in_home(
     Ok(Some(path))
 }
 
+/// The `.netrc` a handle's request read, kept until the request ends
+/// (`store_netrc`): a request that scans again, as one let out of PENDING
+/// does, scans what it read then, whatever the file holds now or whether
+/// it is still there. The request's end lets it go (`multi_done`'s
+/// `Curl_netrc_cleanup`).
+#[derive(Debug, Default)]
+pub(crate) struct Store {
+    /// Made when a file is first read, a pointer on every handle until
+    /// then: most never read one.
+    kept: Option<Box<KeptFile>>,
+}
+
+/// A file read whole, and the name it was read by.
+#[derive(Debug)]
+struct KeptFile {
+    path: Vec<u8>,
+    text: Secret<Vec<u8>>,
+}
+
+impl Store {
+    /// The credentials the file at `path` gives for `host`, and for
+    /// `user` if one is named: from the text kept if it was read by that
+    /// name, else from the file read now and kept. A file that cannot be
+    /// read leaves nothing kept (`netrc_scan_file`).
+    pub(crate) fn scan(
+        &mut self,
+        path: &CStr,
+        host: &[u8],
+        user: Option<&[u8]>,
+    ) -> Result<Found, NetrcError> {
+        let kept = match self.kept.take() {
+            Some(kept) if kept.path == path.to_bytes() => kept,
+            _ => {
+                let text = load(path)?;
+                let mut name = Vec::new();
+                name.try_extend_from_slice(path.to_bytes())?;
+                try_box(KeptFile { path: name, text })?
+            }
+        };
+        let kept = self.kept.insert(kept);
+        scan(kept.text.bytes(), host, user)
+    }
+
+    /// The text kept let go of, as the request ends.
+    pub(crate) fn clear(&mut self) {
+        self.kept = None;
+    }
+}
+
 /// The file at `path`, its comment lines left out (`file2memory`).
-pub(crate) fn load(path: &CStr) -> Result<Secret<Vec<u8>>, NetrcError> {
+fn load(path: &CStr) -> Result<Secret<Vec<u8>>, NetrcError> {
     let Ok(file) = curl_os::fs::open_read(path) else {
         return Err(NetrcError::FileMissing);
     };
@@ -779,6 +828,41 @@ mod tests {
         assert_eq!(text.bytes(), &file[..]);
         let exact = read_kept(&mut &file[..], file.len()).unwrap();
         assert_eq!(exact.capacity(), file.len() + 1, "grew though it fit");
+    }
+
+    /// A store scans the text it kept for as long as it keeps it, the
+    /// file changed or gone, as C's `netrc_scan_file` scans its loaded
+    /// copy: a file named otherwise is read anew, one that cannot be read
+    /// leaves nothing kept, and one let go of is read again.
+    #[test]
+    fn a_store_scans_what_it_kept_until_let_go() {
+        let base =
+            std::env::temp_dir().join(format!("curl-core-netrc-store-{}", std::process::id()));
+        let at = |n: &str| {
+            let p = base.with_extension(n);
+            let mut c = p.as_os_str().as_encoded_bytes().to_vec();
+            c.push(0);
+            (p, std::ffi::CString::from_vec_with_nul(c).unwrap())
+        };
+        let ((a, a_name), (b, b_name)) = (at("a"), at("b"));
+        let mut store = Store::default();
+        let scan = |store: &mut Store, name: &CStr| store.scan(name, b"h", None);
+        std::fs::write(&a, b"machine h login u password p\n").unwrap();
+        assert_eq!(scan(&mut store, &a_name), found("u", "p"));
+        std::fs::write(&a, b"machine h login n password q\n").unwrap();
+        assert_eq!(scan(&mut store, &a_name), found("u", "p"));
+        std::fs::remove_file(&a).unwrap();
+        assert_eq!(scan(&mut store, &a_name), found("u", "p"));
+        std::fs::write(&b, b"machine h login b password c\n").unwrap();
+        assert_eq!(scan(&mut store, &b_name), found("b", "c"));
+        std::fs::remove_file(&b).unwrap();
+        assert_eq!(scan(&mut store, &a_name), Err(NetrcError::FileMissing));
+        std::fs::write(&a, b"machine h login n password q\n").unwrap();
+        assert_eq!(scan(&mut store, &a_name), found("n", "q"));
+        std::fs::write(&a, b"machine h login m password r\n").unwrap();
+        store.clear();
+        assert_eq!(scan(&mut store, &a_name), found("m", "r"));
+        std::fs::remove_file(&a).unwrap();
     }
 
     /// A read interrupted is made again; one failing is a syntax error,

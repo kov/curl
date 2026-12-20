@@ -1050,6 +1050,9 @@ fn multi_done<H: Host>(
     );
     // A resolve the setup still had went with it.
     cx.libraries_closed();
+    // The `.netrc` the request read is let go of: the next reads the
+    // file again (`Curl_netrc_cleanup`).
+    cx.easy_mut().netrc.clear();
     Ok(RequestEnd {
         proto: d.proto,
         result: d.result,
@@ -2041,17 +2044,22 @@ fn step_state<H: Host>(
             // resolve's record: it waits before any lookup, and its leg
             // let go of those of the request before as it started.
             upload::trace_reset(cx, false);
-            // Its credentials said again, and out of the queue again
-            // (`url_set_data_origin_and_creds`, `TIMER_POSTQUEUE`).
-            crate::proto::set_out_again(cx);
-            cx.mark_now(Timer::PostQueue);
-            // The rest of the plan is kept, but C makes its connection
-            // anew as a waiting transfer looks again, reading the IP
-            // version then (`allocate_conn`, `url_match_conn`).
+            // Its credentials found again, its `.netrc` scanned again, and out
+            // of the queue again (`url_set_data_origin_and_creds`,
+            // `TIMER_POSTQUEUE`). The rest of the plan is kept, but C
+            // makes its connection anew as a waiting transfer looks again,
+            // reading the IP version then (`allocate_conn`,
+            // `url_match_conn`).
             let now = cx.rest.now;
-            let next = match plan.route.set_ip(cx.easy().options().ip_version) {
-                Err(OutOfMemory) => TransferState::Init.fail(ErrorKind::OutOfMemory),
-                Ok(()) => setup(cx, plan),
+            let next = match set_out_again(run, cx) {
+                Err(kind) => TransferState::Init.fail(kind),
+                Ok(()) => {
+                    cx.mark_now(Timer::PostQueue);
+                    match plan.route.set_ip(cx.easy().options().ip_version) {
+                        Err(OutOfMemory) => TransferState::Init.fail(ErrorKind::OutOfMemory),
+                        Ok(()) => setup(cx, plan),
+                    }
+                }
             };
             if next.is_completed() {
                 complete(cx, now);

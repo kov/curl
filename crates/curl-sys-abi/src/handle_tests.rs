@@ -8288,11 +8288,13 @@ fn a_handle_costs_no_more_than_cs() {
     // key function and its data on the shim, made when first set, as C has
     // them only in that build. A handler is two words, its count in the
     // block with it; the trace's and the trailers', which few transfers
-    // set, are a group made when one is (`RareCallbacks`).
+    // set, are a group made when one is (`RareCallbacks`). The `.netrc`
+    // a request read, kept for its scan after PENDING, is a pointer until
+    // a file is read (C's `state.netrc` is inline).
     let tripwire = if cfg!(feature = "libssh2") {
-        2_160
+        2_168
     } else {
-        2_152
+        2_160
     };
     assert!(
         made_bytes <= tripwire,

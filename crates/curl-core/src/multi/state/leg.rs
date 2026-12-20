@@ -90,6 +90,31 @@ pub(super) fn pretransfer<H: Host>(
     }
 }
 
+/// A request let out of PENDING sets out again as C's `Curl_connect`
+/// does as it looks for a connection anew (`url_set_data_creds_netrc`):
+/// its credentials said again where no `.netrc` is asked for; with one,
+/// the file the handle kept from the first pass scanned again for its URL
+/// and what it gives said, a failure the transfer's; a file the first
+/// pass could not read is read now. The request goes on with the
+/// credentials it set out with, which chose its route.
+pub(super) fn set_out_again<H: Host>(
+    run: &mut Run,
+    cx: &mut StepCx<'_, H>,
+) -> Result<(), ErrorKind> {
+    if cx.easy().options().netrc.mode == crate::options::NetrcMode::Ignored {
+        crate::proto::set_out_again(cx);
+        return Ok(());
+    }
+    // Parsed again from what it asked for, as C parses `state.url` again.
+    let asked = parse_url(&run.url, cx.easy().options(), true);
+    let url = match asked {
+        Ok(url) => url,
+        Err(UrlRefused::Rejected(e)) => return Err(url_error(e)),
+        Err(UrlRefused::Failed(kind)) => return Err(kind),
+    };
+    crate::proto::netrc_unkept(&url, &mut run.first, cx)
+}
+
 /// The first leg of a transfer whose URL the parser refused: C's SETUP
 /// and CONNECT, as far as its connect parsing the URL, which refuses it
 /// (`url_set_data_origin_and_creds`).

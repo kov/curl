@@ -5611,6 +5611,55 @@ fn a_transfer_leaving_lets_the_one_waiting_out_first() {
     );
 }
 
+/// A transfer let out of PENDING scans its `.netrc` again as its CONNECT
+/// pass looks for a connection anew, as C's `Curl_connect` does
+/// (`url_set_data_creds_netrc`): the C build scans the file a second time
+/// for a transfer `--parallel-max-host 1` held back, and says what it
+/// found again.
+#[test]
+fn a_transfer_let_out_of_pending_scans_its_netrc_again() {
+    use crate::options::NetrcMode;
+    let name = format!("curl-core-pending-netrc-{}", std::process::id());
+    let path = std::env::temp_dir().join(name);
+    std::fs::write(&path, b"machine 127.0.0.1 login u password p\n").unwrap();
+    let (mut m, _clock) = networked();
+    m.conn_limits_mut().max_host = NonZeroU32::new(1);
+    // The first never connects, holding the host's one connection.
+    let (a, _) = traced("http://127.0.0.1:3/");
+    let a = m.add(Box::new(a), (), &mut NoEvents).unwrap();
+    let (mut e, lines) = traced("http://127.0.0.1:3/");
+    let o = e.options_mut();
+    o.netrc.make_mut().unwrap().mode = NetrcMode::Optional;
+    o.netrc.make_mut().unwrap().file = Some(path.as_os_str().as_encoded_bytes().to_vec());
+    m.add(Box::new(tracing(e, b"multi")), (), &mut NoEvents)
+        .unwrap();
+    m.perform(&mut NoEvents).unwrap();
+    assert_eq!(m.census().pending, 1);
+    m.remove(a, &mut NoEvents).unwrap();
+    m.perform(&mut NoEvents).unwrap();
+    std::fs::remove_file(&path).unwrap();
+    let said: Vec<String> = trace_of(&lines)
+        .into_iter()
+        .filter(|l| l.contains("NETRC") || l.contains("netrc:") || l.contains("-> [CONNECT]"))
+        .collect();
+    let scan = format!(
+        "[MULTI] [CONNECT] [NETRC] scanning '{}' for host '127.0.0.1' user ''\n",
+        path.display()
+    );
+    let found = "[MULTI] [CONNECT] netrc: using credentials for 127.0.0.1 as u\n";
+    assert_eq!(
+        said,
+        [
+            "[MULTI] [SETUP] -> [CONNECT]\n",
+            &scan,
+            found,
+            "[MULTI] [PENDING] -> [CONNECT]\n",
+            &scan,
+            found,
+        ]
+    );
+}
+
 #[test]
 fn a_transfer_waits_for_room_under_the_host_limit() {
     let (mut m, clock) = networked();

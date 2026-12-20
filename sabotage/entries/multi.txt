@@ -1240,11 +1240,13 @@ witness: curl-core multi::tests::a_transfer_leaving_lets_the_one_waiting_out_fir
         self.wake_pending(now, ev);
 
 === a transfer let out of PENDING does not say its credentials again
-file: crates/curl-core/src/multi/state.rs
+file: crates/curl-core/src/multi/state/leg.rs
 witness: curl-core proto::http::tests::multi_trace::a_connection_closed_at_once_is_said_by_the_next_step
 --- old
-            crate::proto::set_out_again(cx);
+        crate::proto::set_out_again(cx);
+        return Ok(());
 --- new
+        return Ok(());
 
 === multi_done says the request premature for its result
 file: crates/curl-core/src/multi/state.rs

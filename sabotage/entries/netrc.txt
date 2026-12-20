@@ -23,3 +23,37 @@ witness: curl-core netrc::tests::takes_room_for_the_size_of_the_file
     if need > buf.capacity() {
 --- new
     if false {
+
+=== a transfer let out of PENDING does not scan its .netrc again
+file: crates/curl-core/src/multi/state/leg.rs
+witness: curl-core multi::tests::a_transfer_let_out_of_pending_scans_its_netrc_again
+features: test-util
+--- old
+    if cx.easy().options().netrc.mode == crate::options::NetrcMode::Ignored {
+        crate::proto::set_out_again(cx);
+--- new
+    if true {
+        crate::proto::set_out_again(cx);
+
+=== a transfer let out of PENDING reads its .netrc from the disk again
+file: crates/curl-core/src/netrc.rs
+witness: curl-core proto::http::tests::multi_trace::a_transfer_let_out_of_pending_scans_the_netrc_it_read
+--- old
+            Some(kept) if kept.path == path.to_bytes() => kept,
+--- new
+            Some(kept) if false => kept,
+
+=== a kept .netrc is scanned for a file of another name
+file: crates/curl-core/src/netrc.rs
+witness: curl-core netrc::tests::a_store_scans_what_it_kept_until_let_go
+--- old
+            Some(kept) if kept.path == path.to_bytes() => kept,
+--- new
+            Some(kept) => kept,
+
+=== the .netrc a request read outlives the request
+file: crates/curl-core/src/multi/state.rs
+witness: curl-core proto::http::tests::multi_trace::a_handle_s_next_request_reads_its_netrc_again
+--- old
+    cx.easy_mut().netrc.clear();
+--- new

@@ -554,6 +554,117 @@ fn a_connection_closed_at_once_is_said_by_the_next_step() {
     );
 }
 
+/// A transfer let out of PENDING scans the `.netrc` its handle read on
+/// its first pass, as C scans again the copy it keeps in the handle
+/// (`store_netrc`, let go of only by `multi_done`): the file rewritten
+/// while it waits, it says the login it read then; the file gone, it goes
+/// on. The C build does the same (`-Z --parallel-max-host 1
+/// --netrc-file`, the server rewriting or removing the file as it
+/// answers the first transfer): `as u` for both, `u:p` sent, exit 0.
+#[test]
+fn a_transfer_let_out_of_pending_scans_the_netrc_it_read() {
+    for rewrite in [true, false] {
+        let path = std::env::temp_dir().join(format!(
+            "curl-core-pending-kept-netrc-{rewrite}-{}",
+            std::process::id()
+        ));
+        std::fs::write(&path, b"machine 127.0.0.1 login u password p\n").unwrap();
+        let reply: &[u8] = b"HTTP/1.0 200 OK\r\nContent-Length: 2\r\n\r\nok";
+        let talks = [0, 1].map(|_| Conversation::replies(&[reply], true));
+        // The first connects late, so the second waits for it.
+        let late = Peer::AcceptsAfter(Duration::from_millis(5));
+        let mut m = serving(late, &[&talks[0], &talks[1]]);
+        m.conn_limits_mut().max_host = std::num::NonZeroU32::new(1);
+        let seen = [0, 1].map(|_| Seen::default());
+        let ids = seen.clone().map(|seen| {
+            let mut e = tracing_multi();
+            let o = e.options_mut();
+            let url = format!("http://127.0.0.1:{PORT}/");
+            o.set_url(Some(url.as_bytes())).unwrap();
+            o.output.verbose = true;
+            o.callbacks
+                .rare
+                .set(|r| &mut r.debug, Some(Handler::debug(seen).unwrap()))
+                .unwrap();
+            let netrc = o.netrc.make_mut().unwrap();
+            netrc.mode = crate::options::NetrcMode::Required;
+            netrc.file = Some(path.as_os_str().as_encoded_bytes().to_vec());
+            m.add(Box::new(e), (), &mut NoEvents).unwrap()
+        });
+        m.perform(&mut NoEvents).unwrap();
+        assert_eq!(m.census().pending, 1, "rewrite {rewrite}");
+        match rewrite {
+            true => std::fs::write(&path, b"machine 127.0.0.1 login n password q\n").unwrap(),
+            false => std::fs::remove_file(&path).unwrap(),
+        }
+        let results = ids.map(|id| drive_to_completion(&mut m, id, &mut NoEvents).unwrap());
+        if rewrite {
+            std::fs::remove_file(&path).unwrap();
+        }
+        let said: Vec<String> = seen[1]
+            .text()
+            .into_iter()
+            .map(|l| l.trim_end().to_owned())
+            .filter(|l| l.contains("netrc"))
+            .collect();
+        let scan = format!(
+            "[MULTI] [CONNECT] [NETRC] scanning '{}' for host '127.0.0.1' user ''",
+            path.display()
+        );
+        let found = "[MULTI] [CONNECT] netrc: using credentials for 127.0.0.1 as u";
+        assert_eq!(said, [&scan, found, &scan, found], "rewrite {rewrite}");
+        assert_eq!(results, [Ok(()), Ok(())], "rewrite {rewrite}");
+        // `u:p`, for both.
+        for talk in &talks {
+            let sent = String::from_utf8(talk.received()).unwrap();
+            assert!(
+                sent.contains("\r\nAuthorization: Basic dTpw\r\n"),
+                "rewrite {rewrite}: {sent}"
+            );
+        }
+    }
+}
+
+/// The `.netrc` a request read is let go of as it ends (`multi_done`'s
+/// `Curl_netrc_cleanup`): the handle's next request reads the file again,
+/// and finds what it holds now.
+#[test]
+fn a_handle_s_next_request_reads_its_netrc_again() {
+    let path = std::env::temp_dir().join(format!("curl-core-next-netrc-{}", std::process::id()));
+    let file = path.as_os_str().as_encoded_bytes().to_vec();
+    let netrc = |o: &mut Options| {
+        let netrc = o.netrc.make_mut().unwrap();
+        netrc.mode = crate::options::NetrcMode::Required;
+        netrc.file = Some(file.clone());
+    };
+    let found = |ran: &Ran| -> Vec<String> {
+        multi_lines(ran)
+            .into_iter()
+            .filter(|l| l.contains("netrc: using"))
+            .collect()
+    };
+    std::fs::write(&path, b"machine 127.0.0.1 login u password p\n").unwrap();
+    let (mut m, talk, _) = server(&[OK], false);
+    let ran = get_with(&mut m, tracing_multi(), "/", talk, netrc);
+    assert_eq!(ran.result, Ok(()));
+    assert_eq!(
+        found(&ran),
+        ["[MULTI] [CONNECT] netrc: using credentials for 127.0.0.1 as u"]
+    );
+    std::fs::write(&path, b"machine 127.0.0.1 login n password q\n").unwrap();
+    let (mut m, talk, _) = server(&[OK], false);
+    let ran = get_with(&mut m, ran.easy, "/", talk, netrc);
+    std::fs::remove_file(&path).unwrap();
+    assert_eq!(ran.result, Ok(()));
+    assert_eq!(
+        found(&ran),
+        ["[MULTI] [CONNECT] netrc: using credentials for 127.0.0.1 as n"]
+    );
+    // `n:q`.
+    let sent = String::from_utf8(ran.request).unwrap();
+    assert!(sent.contains("\r\nAuthorization: Basic bjpx\r\n"), "{sent}");
+}
+
 /// A body whose read callback aborts at once.
 struct AbortsRead;
 

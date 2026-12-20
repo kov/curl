@@ -518,13 +518,13 @@ pub(crate) fn with_netrc<H: Host>(
         Some(file) => Some(copy(file)?),
         None => netrc::default_path().map_err(|_| ErrorKind::OutOfMemory)?,
     };
-    let scan_at = |path: Option<Vec<u8>>| match path {
+    // Scanned as the handle keeps it, read now if not kept by that name.
+    let mut scan_at = |path: Option<Vec<u8>>| match path {
         None => Ok(Err(NetrcError::FileMissing)),
         Some(mut path) => {
             path.try_push(0).map_err(|_| ErrorKind::OutOfMemory)?;
             Ok(match CStr::from_bytes_with_nul(&path) {
-                Ok(path) => netrc::load(path)
-                    .and_then(|text| netrc::scan(text.bytes(), host, user.as_deref())),
+                Ok(path) => cx.easy_mut().netrc.scan(path, host, user.as_deref()),
                 Err(_) => Err(NetrcError::FileMissing),
             })
         }
@@ -621,23 +621,22 @@ fn say_credentials<H: Host>(cx: &mut StepCx<'_, H>, shown: Option<&crate::auth::
 /// A request let out of PENDING says again the credentials it set out
 /// with, as C's `Curl_connect` says them as it looks for a connection
 /// anew (`url_set_data_creds_netrc`), where no `.netrc` is asked for:
-/// with one, C reads the file again and says what it found, which is not
-/// done here.
+/// with one, the file kept since the first pass is scanned again
+/// (`netrc_unkept`), which says what it found.
 pub(crate) fn set_out_again<H: Host>(cx: &mut StepCx<'_, H>) {
-    if cx.easy().options().netrc.mode != NetrcMode::Ignored {
-        return;
-    }
     let shown = cx.easy_mut().shown_credentials.take();
     say_credentials(cx, shown.as_ref());
     cx.easy_mut().shown_credentials = shown;
 }
 
 /// C's `.netrc` step for a request that keeps no credentials: one whose
-/// protocol sends none, or one not made because its protocol is not built
-/// or not allowed. C reads the file before it checks the protocol
+/// protocol sends none, one not made because its protocol is not built
+/// or not allowed, or one let out of PENDING, which keeps those it set out
+/// with. C reads the file before it checks the protocol
 /// (`parseurlandfillconn`, before `url_set_conn_scheme`), so a required
 /// file that is missing or malformed fails the transfer whatever its
-/// scheme. A request that keeps them reads it as it is made.
+/// scheme. A request that keeps them reads it as it is made. One let out
+/// of PENDING scans the file as the handle kept it from its first pass.
 ///
 /// The host is the origin's name, as a request that keeps them looks it
 /// up (`state.origin->hostname`), and what is wrong with the origin fails

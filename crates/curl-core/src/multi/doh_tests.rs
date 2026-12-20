@@ -545,6 +545,66 @@ fn a_probe_s_failed_transfer_says_its_error() {
     );
 }
 
+/// A probe that completes is told to its master before its message is
+/// sent: the multi says so, then the probe says what came of it, then it
+/// goes to MSGSENT (`handle_completed`, `sub_xfer_done`). The C build traces
+/// the same for pytest's `test_21_09_dnsd_a_delay[DoH]`, its master being
+/// mid 1, the multi's own handle 0.
+#[test]
+fn a_probe_tells_its_master_before_its_message_is_sent() {
+    let clock = ManualClock::new().unwrap();
+    let aaaa = Conversation::new(&http(&no_records()), false);
+    let a = Conversation::new(&http(&a_answer()), false);
+    let target = Conversation::new(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok", false);
+    let net = FakeNet::new(clock.clone())
+        .with_peer(SERVER.into(), Peer::Accepts)
+        .with_peer(at(80), Peer::Accepts)
+        .with_conversation(SERVER.into(), aaaa)
+        .with_conversation(SERVER.into(), a)
+        .with_conversation(at(80), target);
+    let mut m = multi_over(net, &clock);
+    let mut easy = asking("http://foo.test/x");
+    let lines = Lines::default();
+    let o = easy.options_mut();
+    o.output.verbose = true;
+    o.callbacks
+        .rare
+        .set(
+            |r| &mut r.debug,
+            Some(crate::handler::Handler::debug(lines.clone()).unwrap()),
+        )
+        .unwrap();
+    let components = crate::components::Components::new().unwrap();
+    components.configure(b"doh,multi");
+    easy.set_components(Some(components));
+    m.add(easy, (), &mut NoEvents).unwrap();
+    run(&mut m, &clock);
+    assert_eq!(message(&mut m), Some(Ok(())));
+    let lines = lines.0.lock().unwrap().clone();
+    let said: Vec<&str> = lines
+        .iter()
+        .map(|l| l.trim_end())
+        .filter(|l| {
+            l.contains("sub xfer done")
+                || l.contains("DoH request complete")
+                || l.contains("MSGSENT")
+        })
+        .collect();
+    assert_eq!(
+        said,
+        [
+            "[MULTI] [COMPLETED] sub xfer done for master 1",
+            "[DoH] DoH request complete, 1 to go",
+            "[MULTI] [COMPLETED] -> [MSGSENT]",
+            "[MULTI] [COMPLETED] sub xfer done for master 1",
+            "[DoH] DoH request complete, 0 to go",
+            "[MULTI] [COMPLETED] -> [MSGSENT]",
+            // The master's own.
+            "[MULTI] [COMPLETED] -> [MSGSENT]",
+        ]
+    );
+}
+
 /// A probe's lines are said only with DoH's trace on, and each begins with
 /// `[DoH]`, its own trace and C's double one included; the failure is said
 /// once for the resolve, as C's one `failf` says it, then for the name.

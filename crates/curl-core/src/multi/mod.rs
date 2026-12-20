@@ -1864,11 +1864,24 @@ impl<H: Host> Multi<H> {
             Owner::Internal { master, probe, .. } => Some((*master, probe.clone())),
         };
         match internal {
-            // Told to its master, not to the application (`handle_completed`).
+            // Told to its master, not to the application, if the master
+            // still wants it; then its message is sent (`handle_completed`).
             Some((master, probe)) if completed => {
                 let result = self.read_internal(id);
+                let master_mid = c_mid(&self.slots, master);
+                let master_here = self.slots.get(master).is_some();
                 let mut cx = StepCx::new(id, self.rest(now, ev));
-                doh::probe_done(&mut cx, &probe, master, result);
+                if !probe.orphaned() {
+                    let said = format_args!("sub xfer done for master {master_mid}");
+                    crate::multi::mstate::trace(&mut cx, said);
+                    if master_here {
+                        doh::probe_done(&mut cx, &probe, master, result);
+                    } else {
+                        let said = format_args!("master easy {master_mid} already gone.");
+                        crate::multi::mstate::trace(&mut cx, said);
+                    }
+                }
+                crate::multi::mstate::enter(&mut cx, crate::multi::mstate::MState::MsgSent);
             }
             Some(_) => {}
             None if completed => {
@@ -2144,6 +2157,13 @@ fn run_in<H: Host>(slots: &Slots<H>, id: TransferId) -> &Run {
         .expect("no transfer is out while the multi is called")
 }
 
+/// The number C gives transfer `id` (its `mid`). C's internal handle
+/// holds mid 0. A table that keeps its first row for it (the C ABI's)
+/// numbers its rows as C does; one that does not starts a row lower.
+fn c_mid<H: Host>(slots: &Slots<H>, id: TransferId) -> u32 {
+    id.index() + u32::from(slots.reserved() == 0)
+}
+
 /// That the transfer `cx` is for came or goes, as C numbers its
 /// transfers: its internal handle first, and counted.
 fn trace_membership<H: Host>(cx: &mut StepCx<'_, H>, what: &str) {
@@ -2151,10 +2171,7 @@ fn trace_membership<H: Host>(cx: &mut StepCx<'_, H>, what: &str) {
         running, current, ..
     } = cx.rest.tell.counts.get();
     let total = current + 1;
-    // C's internal handle holds mid 0. A table that keeps its first row for
-    // it (the C ABI's) numbers its rows as C does; one that does not starts
-    // a row lower.
-    let mid = cx.me.index() + u32::from(cx.rest.tell.slots.reserved() == 0);
+    let mid = c_mid(cx.rest.tell.slots, cx.me);
     mstate::trace(
         cx,
         format_args!("{what} multi, mid={mid}, running={running}, total={total}"),

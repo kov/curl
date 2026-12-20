@@ -1991,11 +1991,20 @@ fn step_lent<H: Host>(run: &mut Run, cx: &mut StepCx<'_, H>) -> Wake {
         progress_after_step(next, wake, cx)
     };
     if next.is_completed() {
-        // Its message is ready at once (`handle_completed`).
+        // Its message is ready at once (`handle_completed`). One of the
+        // multi's own tells its master first, as the step is over.
         if cx.mstate() != MState::MsgSent {
             mstate::enter(cx, MState::Completed);
             timers_cleared(run, cx);
-            mstate::enter(cx, MState::MsgSent);
+            let internal = cx
+                .rest
+                .tell
+                .slots
+                .get(cx.me)
+                .is_some_and(|slot| slot.owner.is_internal());
+            if !internal {
+                mstate::enter(cx, MState::MsgSent);
+            }
         }
         // Done: no longer alive (`multi_done`'s MSGSENT).
         if std::mem::replace(&mut run.alive, false) {

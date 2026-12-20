@@ -801,9 +801,9 @@ witness: curl-core multi::tests::a_transfer_let_out_of_pending_is_in_connect_at_
 file: crates/curl-core/src/multi/mod.rs
 witness: curl-core multi::tests::transfers_are_numbered_as_c_numbers_them
 --- old
-    let mid = cx.me.index() + u32::from(cx.rest.tell.slots.reserved() == 0);
+    id.index() + u32::from(slots.reserved() == 0)
 --- new
-    let mid = cx.me.index() + 1;
+    id.index() + 1
 
 === socket_action runs no transfer whose resolve was answered
 file: crates/curl-core/src/multi/mod.rs

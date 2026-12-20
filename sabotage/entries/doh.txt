@@ -410,3 +410,33 @@ features: test-util
         if armed && how == Removal::Taken {
 --- new
         if armed && how == Removal::Cleanup {
+
+=== a probe goes to MSGSENT before it is told to its master
+file: crates/curl-core/src/multi/state.rs
+witness: curl-core multi::doh_tests::a_probe_tells_its_master_before_its_message_is_sent
+features: test-util debug-hooks
+--- old
+            if !internal {
+                mstate::enter(cx, MState::MsgSent);
+            }
+--- new
+            let _ = internal;
+            mstate::enter(cx, MState::MsgSent);
+
+=== a completed probe is told to its master unsaid
+file: crates/curl-core/src/multi/mod.rs
+witness: curl-core multi::doh_tests::a_probe_tells_its_master_before_its_message_is_sent
+features: test-util debug-hooks
+--- old
+                    let said = format_args!("sub xfer done for master {master_mid}");
+                    crate::multi::mstate::trace(&mut cx, said);
+--- new
+
+=== a probe names its master by its row, not by C's number
+file: crates/curl-core/src/multi/mod.rs
+witness: curl-core multi::doh_tests::a_probe_tells_its_master_before_its_message_is_sent
+features: test-util debug-hooks
+--- old
+                let master_mid = c_mid(&self.slots, master);
+--- new
+                let master_mid = master.index();

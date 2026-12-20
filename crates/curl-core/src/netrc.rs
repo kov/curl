@@ -153,16 +153,10 @@ struct KeptFile {
 }
 
 impl Store {
-    /// The credentials the file at `path` gives for `host`, and for
-    /// `user` if one is named: from the text kept if it was read by that
-    /// name, else from the file read now and kept. A file that cannot be
-    /// read leaves nothing kept (`netrc_scan_file`).
-    pub(crate) fn scan(
-        &mut self,
-        path: &CStr,
-        host: &[u8],
-        user: Option<&[u8]>,
-    ) -> Result<Found, NetrcError> {
+    /// The text of the file at `path`, to be scanned: the text kept if
+    /// it was read by that name, else the file read now and kept. A file
+    /// that cannot be read leaves nothing kept (`netrc_scan_file`).
+    pub(crate) fn text(&mut self, path: &CStr) -> Result<&[u8], NetrcError> {
         let kept = match self.kept.take() {
             Some(kept) if kept.path == path.to_bytes() => kept,
             _ => {
@@ -172,8 +166,7 @@ impl Store {
                 try_box(KeptFile { path: name, text })?
             }
         };
-        let kept = self.kept.insert(kept);
-        scan(kept.text.bytes(), host, user)
+        Ok(self.kept.insert(kept).text.bytes())
     }
 
     /// The text kept let go of, as the request ends.
@@ -846,7 +839,9 @@ mod tests {
         };
         let ((a, a_name), (b, b_name)) = (at("a"), at("b"));
         let mut store = Store::default();
-        let scan = |store: &mut Store, name: &CStr| store.scan(name, b"h", None);
+        let scan = |store: &mut Store, name: &CStr| {
+            store.text(name).and_then(|text| scan(text, b"h", None))
+        };
         std::fs::write(&a, b"machine h login u password p\n").unwrap();
         assert_eq!(scan(&mut store, &a_name), found("u", "p"));
         std::fs::write(&a, b"machine h login n password q\n").unwrap();

@@ -78,3 +78,12 @@ features: test-util debug-hooks
 --- new
         drop(login);
         Ok(())
+
+=== a .netrc that cannot be read is said only as one that gives nothing
+file: crates/curl-core/src/proto/mod.rs
+witness: curl-core proto::http::tests::multi_trace::a_transfer_let_out_of_pending_sends_the_netrc_that_came
+features: test-util debug-hooks
+--- old
+                            &[b"[NETRC] could not load '", path.to_bytes(), b"'"],
+--- new
+                            &[b"[NETRC] could not load '", path.to_bytes(), b"'"][..0],

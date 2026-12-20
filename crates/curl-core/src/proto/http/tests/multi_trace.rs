@@ -678,12 +678,18 @@ fn a_transfer_let_out_of_pending_sends_the_netrc_that_came() {
         "[MULTI] [CONNECT] [NETRC] scanning '{}' for host '127.0.0.1' user ''",
         path.display()
     );
+    // The file not there yet is said as one that could not be read, then
+    // as one that gives nothing (`netrc_scan_file`, `url_set_data_creds_netrc`).
+    let unread = format!(
+        "[MULTI] [CONNECT] [NETRC] could not load '{}'",
+        path.display()
+    );
     let missing = format!(
         "Could not find host 127.0.0.1 in the {} file; using defaults",
         path.display()
     );
     let found = "[MULTI] [CONNECT] netrc: using credentials for 127.0.0.1 as n";
-    assert_eq!(said, [&scan, &missing, &scan, found]);
+    assert_eq!(said, [&scan, &unread, &missing, &scan, found]);
     let first = String::from_utf8(talks[0].received()).unwrap();
     assert!(!first.contains("Authorization"), "{first}");
     // `n:q`.

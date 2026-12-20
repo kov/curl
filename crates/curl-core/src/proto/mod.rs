@@ -524,7 +524,18 @@ pub(crate) fn with_netrc<H: Host>(
         Some(mut path) => {
             path.try_push(0).map_err(|_| ErrorKind::OutOfMemory)?;
             Ok(match CStr::from_bytes_with_nul(&path) {
-                Ok(path) => cx.easy_mut().netrc.scan(path, host, user.as_deref()),
+                Ok(path) => match cx.easy_mut().netrc.text(path) {
+                    Ok(text) => netrc::scan(text, host, user.as_deref()),
+                    // A file that cannot be read is said apart from one
+                    // that gives nothing (`netrc_scan_file`).
+                    Err(e) => {
+                        crate::multi::mstate::trace_with(
+                            cx,
+                            &[b"[NETRC] could not load '", path.to_bytes(), b"'"],
+                        );
+                        Err(e)
+                    }
+                },
                 Err(_) => Err(NetrcError::FileMissing),
             })
         }

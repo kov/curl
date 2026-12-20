@@ -1376,7 +1376,7 @@ file: crates/curl-core/src/proto/http/h2.rs
 witness: curl-core proto::http::tests::h2_trace::a_stream_s_windows_are_asked_only_to_trace_them
 --- old
         if !trace::traces(cx, H2) {
-            return sent.map(|_| n);
+            return (sent.map(drop), n);
         }
 --- new
 
@@ -1621,3 +1621,12 @@ witness: curl-core conn::h2proxy::tests::a_tunnel_holding_the_origin_s_data_has_
                 "[0] conn alive -> {}, input_pending={}",
 --- new
                 "[0] conn alive -> {}, pending={}",
+
+=== a long head's first piece opens its HTTP/2 stream
+file: crates/curl-core/src/proto/http/h2.rs
+witness: curl-core proto::http::tests::h2_trace::a_head_longer_than_the_buffer_opens_its_stream_with_its_last_piece
+features: test-util,debug-hooks
+--- old
+        if self.stream().id.is_none() && end < start + head {
+--- new
+        if false && end < start + head {

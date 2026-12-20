@@ -262,7 +262,7 @@ witness: curl-core proto::http::tests::h3_trace::a_connection_idle_past_the_peer
 file: crates/curl-core/src/proto/http/h3.rs
 witness: curl-core proto::http::tests::h3_trace::an_empty_body_is_none
 --- old
-    let body = size != Some(crate::upload::chain::WireSize::EMPTY) && !(eos && rest.is_empty());
+    let body = !(eos && rest.is_empty());
 --- new
     let body = step.req.body.is_some();
 
@@ -295,8 +295,10 @@ file: crates/curl-core/src/proto/http.rs
 witness: curl-core proto::http::tests::h3_trace::a_body_of_unknown_size_ends_once_it_is_sent
 features: test-util,debug-hooks
 --- old
+                    if h2 || h3 {
                         trace::debug_info(cx, format_args!("sending last upload chunk of 0 bytes"));
 --- new
+                    if h2 || h3 {
 
 === an HTTP/3 body is written past what it may have in flight
 file: crates/curl-core/src/proto/http/h3.rs
@@ -1921,9 +1923,9 @@ witness: curl-core proto::http::tests::h3_trace::a_body_of_known_size_ends_with_
 file: crates/curl-core/src/proto/http/h3.rs
 witness: curl-core proto::http::tests::h3_trace::an_empty_body_of_unknown_size_ends_with_the_head
 --- old
-    let body = size != Some(crate::upload::chain::WireSize::EMPTY) && !(eos && rest.is_empty());
+    let body = !(eos && rest.is_empty());
 --- new
-    let body = size != Some(crate::upload::chain::WireSize::EMPTY);
+    let body = true;
 
 === a body's end quiche held back is taken for sent
 file: crates/curl-core/src/proto/http/h3.rs
@@ -1969,3 +1971,30 @@ witness: curl-core conn::quic::tests::a_receive_finding_the_multis_room_out_is_r
         .expect("the multi's receive room is lent to one receive at a time")
 --- new
         .unwrap_or_else(|| self.recv_packets(cx, &mut socket_room()?))
+
+=== a long head's first piece opens its HTTP/3 stream
+file: crates/curl-core/src/proto/http/h3.rs
+witness: curl-core proto::http::tests::h3_trace::a_head_longer_than_the_buffer_opens_its_stream_with_its_last_piece
+features: test-util,debug-hooks
+--- old
+    if range.end < start + head {
+--- new
+    if false {
+
+=== an HTTP/3 stream is set up again for each piece of a long head
+file: crates/curl-core/src/proto/http/h3.rs
+witness: curl-core proto::http::tests::h3_trace::a_head_longer_than_the_buffer_opens_its_stream_with_its_last_piece
+features: test-util,debug-hooks
+--- old
+    if !step.stream().set_up {
+--- new
+    if true {
+
+=== an HTTP/3 request with no body behind a long head ends its stream with the head
+file: crates/curl-core/src/proto/http/h3.rs
+witness: curl-core proto::http::tests::h3_trace::a_head_longer_than_the_buffer_opens_its_stream_with_its_last_piece
+features: test-util,debug-hooks
+--- old
+    let body = !(eos && rest.is_empty());
+--- new
+    let body = step.req.body.is_some() && !(eos && rest.is_empty());

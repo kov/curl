@@ -719,14 +719,14 @@ impl Request {
     /// Send what of the request is in `out[sent..end]`, the last of it if
     /// `eos` (`cf_h2_send`): the head opens the stream with its fields,
     /// the body goes into the stream's buffer as far as there is room.
-    /// How much was taken.
+    /// Whether it failed, and how much was taken, failing or not.
     pub(super) fn h2_send<H: Host>(
         &mut self,
         cx: &mut StepCx<'_, H>,
         lease: &mut ConnLease,
         end: usize,
         eos: bool,
-    ) -> Result<usize, ErrorKind> {
+    ) -> (Result<(), ErrorKind>, usize) {
         let len = end - self.sent;
         let mut n = 0;
         let sent = self.h2_send_on(cx, lease, end, eos, &mut n);
@@ -734,7 +734,7 @@ impl Request {
         // (`cf_h2_send`'s last line), asked of the session only when it
         // is traced, as C's `CURL_TRC_CF` asks.
         if !trace::traces(cx, H2) {
-            return sent.map(|_| n);
+            return (sent.map(drop), n);
         }
         let stream = self.stream();
         let id = stream.id.map_or(-1, |s| s.0);
@@ -757,7 +757,7 @@ impl Request {
                  (stream-conn), buffers {held}-{out} (stream-conn)"
             ),
         );
-        sent.map(|_| n)
+        (sent.map(drop), n)
     }
 
     /// `h2_send`, short of its last line: `n` is what was taken, and
@@ -776,11 +776,20 @@ impl Request {
         };
         let start = self.sent;
         let mut full = Body::Taken;
-        if self.stream().id.is_none() {
-            // The head goes whole, before any of the body (`h2_submit`).
+        if self.stream().id.is_none() && end < start + head {
+            // A piece of a head longer than the buffer is taken as it
+            // comes, and the stream opens once all of it has
+            // (`Curl_h1_req_parse_read`'s need for more).
+            *n = end - start;
+            let taken = *n;
+            trace::of(cx, H2, format_args!("[-1] submit -> 0, {taken}"));
+        } else if self.stream().id.is_none() {
+            // The head goes whole, before any of the body (`h2_submit`),
+            // its pieces before this one among it: the buffer holds the
+            // head from its start until all of it went.
             let custom = self.custom_method(cx);
             let scheme = self.base.peer().scheme().name().as_bytes();
-            let fields = fields_of(&self.out[start..start + head], custom.as_deref(), scheme)?;
+            let fields = fields_of(&self.out[..start + head], custom.as_deref(), scheme)?;
             let pairs = fields.pairs().map_err(|_| ErrorKind::OutOfMemory)?;
             let body = self.body.is_some();
             let weight = cx

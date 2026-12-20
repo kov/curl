@@ -427,3 +427,12 @@ features: debug-hooks
         cfg!(feature = "debug-hooks") && curl_os::env::is_set(b"CURL_WS_FORCE_ZERO_MASK")
 --- new
         false
+
+=== a WebSocket upload sends its end alone after its frames
+file: crates/curl-core/src/proto/http/ws.rs
+witness: curl-core proto::http::tests::ws::an_upload_s_end_after_its_frames_sends_nothing
+features: test-util,debug-hooks
+--- old
+            eos_sent: true,
+--- new
+            eos_sent: false,

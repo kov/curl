@@ -401,9 +401,10 @@ witness: curl-core proto::http::tests::a_post_sends_its_body_after_its_head
 file: crates/curl-core/src/proto/http.rs
 witness: curl-core proto::http::tests::a_body_larger_than_the_buffer_goes_in_buffers
 --- old
-                if let Sending::Body(Reading { eos_read: true, .. }) = self.outgoing {
+                    eos_read: true,
+                    eos_sent,
 --- new
-                if let Sending::Body(Reading { eos_read: true, .. }) | Sending::Body(_) = self.outgoing {
+                    eos_sent,
 
 === a form is typed whatever the application says
 file: crates/curl-core/src/proto/http1/request.rs
@@ -1478,11 +1479,12 @@ witness: curl-core proto::http::tests::a_netrc_file_is_read_before_the_protocol_
 
 === a request's sending goes on past a short send
 file: crates/curl-core/src/proto/http.rs
-witness: curl-core proto::http::tests::h3_trace::a_body_of_known_size_ends_with_its_last_bytes
+witness: curl-core proto::http::tests::debug_lines::a_bodyless_request_sent_short_at_once_is_sent_on_once
+features: test-util,debug-hooks
 --- old
-            if n < len || (self.sent == end && end < self.filled) {
+            if n < len || end < piece {
 --- new
-            if self.sent == end && end < self.filled {
+            if end < piece {
 
 === a body is read only once what waits of it is sent
 file: crates/curl-core/src/proto/http.rs
@@ -1895,3 +1897,74 @@ features: test-util debug-hooks
             return Err(trace::fail(
 --- new
             return Err(trace::fail(
+
+=== a head longer than the buffer goes in one send
+file: crates/curl-core/src/proto/http.rs
+witness: curl-core proto::http::tests::debug_lines::a_head_longer_than_the_buffer_goes_in_pieces
+features: test-util,debug-hooks
+--- old
+            let piece = self.filled.min((self.sent / self.chunk + 1) * self.chunk);
+--- new
+            let piece = self.filled;
+
+=== a long head's end of no body is not sent to the socket
+file: crates/curl-core/src/proto/http.rs
+witness: curl-core proto::http::tests::debug_lines::a_head_longer_than_the_buffer_goes_in_pieces
+features: test-util,debug-hooks
+--- old
+                        lease.get().send_end(cx);
+--- new
+
+=== a head goes in pieces of the default buffer whatever the one asked for
+file: crates/curl-core/src/proto/http.rs
+witness: curl-core proto::http::tests::debug_lines::a_head_goes_in_pieces_the_size_of_the_buffer_asked_for
+features: test-util,debug-hooks
+--- old
+        self.chunk = upload_buffer;
+--- new
+        self.chunk = 65536;
+
+=== the end of no body is read behind a head longer than the buffer
+file: crates/curl-core/src/proto/http.rs
+witness: curl-core proto::http::tests::debug_lines::a_head_longer_than_the_buffer_goes_in_pieces
+features: test-util,debug-hooks
+--- old
+                eos_read: sent.is_none() && head_len <= upload_buffer,
+--- new
+                eos_read: sent.is_none(),
+
+=== a piece of a long head waits for the next pass
+file: crates/curl-core/src/proto/http.rs
+witness: curl-core proto::http::tests::debug_lines::a_head_longer_than_the_buffer_goes_in_pieces
+features: test-util,debug-hooks
+--- old
+            if n < len || end < piece {
+--- new
+            if n < len || (self.sent == end && end < self.filled) {
+
+=== a stream that fails says it took nothing
+file: crates/curl-core/src/proto/http.rs
+witness: curl-core proto::http::tests::h2_trace::a_long_head_s_stream_failing_as_it_opens_says_what_it_took
+features: test-util,debug-hooks
+--- old
+                (n, streamed.err())
+--- new
+                (if streamed.is_ok() { n } else { 0 }, streamed.err())
+
+=== a response before the end of no body behind a long head finds it read
+file: crates/curl-core/src/proto/http.rs
+witness: curl-core proto::http::tests::debug_lines::a_response_before_the_end_of_a_long_head_aborts_its_sending
+features: test-util,debug-hooks
+--- old
+                eos_read: sent.is_none() && head_len <= upload_buffer,
+--- new
+                eos_read: sent.is_none(),
+
+=== a body behind a long head goes with the head's last piece
+file: crates/curl-core/src/proto/http.rs
+witness: curl-core proto::http::tests::debug_lines::a_body_behind_a_long_head_is_read_once_the_head_went
+features: test-util,debug-hooks
+--- old
+            let piece = self.filled.min((self.sent / self.chunk + 1) * self.chunk);
+--- new
+            let piece = self.filled;

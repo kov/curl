@@ -1194,10 +1194,11 @@ is the send buffer with what of it has gone, and beside it one enum for where se
 enum Sending { Idle /* before DO */, Head { left: NonZeroUsize, then: AfterHead },
                HeadSent, AwaitingContinue(Instant), Body(Reading), Done, Aborted }
 enum AfterHead { Continue /* held for a 100 */, Body(Reading) }
-struct Reading { eos_read: bool, announced: bool /* the head said Expect: 100-continue */ }
+struct Reading { eos_read: bool, announced: bool /* the head said Expect: 100-continue */,
+                 eos_sent: bool }
 ```
 
-C's `sendbuf_hds_len` is `Head`'s `left`, `eos_read` is `Reading`'s, `upload_done` is `Done` or
+C's `sendbuf_hds_len` is `Head`'s `left`, `eos_read` and `eos_sent` are `Reading`'s, `upload_done` is `Done` or
 `Aborted`, `upload_aborted` is `Aborted`, and `cr_exp100`'s states are `AfterHead::Continue`
 and `HeadSent` (`EXP100_SENDING_REQUEST`, before and after the head has gone),
 `AwaitingContinue` and a `Reading` that is `announced` (`EXP100_SEND_DATA`;
@@ -2638,8 +2639,9 @@ says when the body ends (its `ended`, all it holds handed). The body ends only b
 reader says the body is done after its bytes went (`req_flush`'s send of none), and a body taken
 whole with it ends. An upload cut short never says so, and its stream is closed without an end
 of stream. The body's bytes that came with the head go into the stream as it opens
-(`h3_stream_open`; for quiche once it is said opened, `h3_open_stream`). A body of no bytes is
-none: the head ends the stream. A send with as much in flight as the stream's ideal, or
+(`h3_stream_open`; for quiche once it is said opened, `h3_open_stream`). The head ends the
+stream when the send that opens it carries the end and no body bytes; otherwise the stream has a
+body, of no bytes if none comes, ended by a send of none. A send with as much in flight as the stream's ideal, or
 that the binding has no room for, is AGAIN and sends nothing; the transfer's pollset, made from
 the connection as it is asked (`H3Conn::adjust_pollset`), then waits on what the peer says rather
 than on the socket's room (`cf_ngtcp2_adjust_pollset`).
@@ -4351,6 +4353,11 @@ part of it the body's last bytes do not already give. FTP's ASCII uploads (`--cr
 - The request head is rendered into the request's own send buffer, as C's `req.sendbuf` is per
   request, measured first so that it takes one allocation; body bytes are pulled from the `Body`
   into the remaining space (the first read is reduced by the head length, as C's shared chunk).
+  A head longer than one chunk of the buffer (the upload buffer's size, C's `sendbuf` chunk) has
+  nothing read behind it and goes a chunk at a time, none of the sends the request's last; the
+  end of no body is read in the next pass and sent with no bytes, which the socket says it sent
+  and a TLS layer drops (`Layer::send_end`). HTTP/2 and HTTP/3 take the pieces as the head is
+  parsed, the stream not open (id -1), and open it with the last.
   HEADER_OUT and DATA_OUT are traced for the bytes `Net::send` accepted, split at the head
   length; SIZE_UPLOAD counts accepted body bytes only (`upload::sent`), as sent: a chunked
   body's framing included.

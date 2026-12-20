@@ -774,13 +774,17 @@ impl Request {
                 .map_err(|_| ErrorKind::OutOfMemory)?;
             super::zeros(&mut out, room).map_err(|_| ErrorKind::OutOfMemory)?;
         }
+        // A head longer than the buffer leaves nothing read behind it, as
+        // HTTP's (`Curl_req_send`).
         let then = AfterHead::Body(Reading {
-            eos_read: sent.is_none(),
+            eos_read: sent.is_none() && head_len <= upload_buffer,
             announced: false,
+            eos_sent: false,
         });
         self.out = out;
         self.filled = head_len;
         self.sent = 0;
+        self.chunk = upload_buffer;
         self.body = match sent {
             Some(body) => {
                 body.upload().trace_set(cx);

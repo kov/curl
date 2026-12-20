@@ -144,3 +144,12 @@ features: test-util
                 },
                 bytes,
             ),
+
+=== the socket's send of none is not said
+file: crates/curl-core/src/conn/layer.rs
+witness: curl-core proto::http::tests::debug_lines::a_head_longer_than_the_buffer_goes_in_pieces
+features: test-util,debug-hooks
+--- old
+                    cx.of(component, format_args!("send(len=0) -> 0, 0"));
+--- new
+                    let _ = component;

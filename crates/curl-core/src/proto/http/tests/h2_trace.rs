@@ -108,6 +108,127 @@ fn a_get_traces_the_filter_s_lines_in_c_s_order() {
     );
 }
 
+/// A head longer than the buffer goes in pieces: the first taken as the
+/// head is parsed, no stream opened, its id -1; the stream opens with
+/// the last, none of them the request's end, which goes on its own in
+/// the next pass. The C build traces the same pieces for pytest's
+/// `test_02_36_looong_urls[65536-h2]`: `[-1] submit -> 0, 65536`, the
+/// send's line at -1, then `[1] submit` with the rest, `eos=0`.
+// It reads lines only C's debug build traces.
+#[cfg(feature = "debug-hooks")]
+#[test]
+fn a_head_longer_than_the_buffer_opens_its_stream_with_its_last_piece() {
+    let reply: &[u8] = b"S 100\nH 1 0\n:status: 200\ncontent-length: 5\n\nD 1 5 1\nhello";
+    let talk = Conversation::replies(&[reply], false)
+        .per_send()
+        .late_replies();
+    let mut m = serving(Peer::Accepts, &[&talk]);
+    let path = format!("/x?{}", "x".repeat(40000));
+    let ran = get_with(&mut m, tracing(), &path, talk.clone(), |o| {
+        o.http.version = HttpVersion::Http2Prior;
+        o.limits.upload_buffer = crate::options::UploadBufferSize::clamped(16_384);
+    });
+    assert_eq!(ran.result, Ok(()), "{:?}", ran.seen.text());
+    let lines = h2_lines(&ran.seen);
+    let from = lines
+        .iter()
+        .position(|l| l.contains("submit ->"))
+        .expect("submitted");
+    assert_eq!(
+        lines[from..from + 7],
+        expect(
+            "[HTTP/2] [-1] submit -> 0, 16384
+             [HTTP/2] [-1] cf_send(len=16384) -> 0, 16384, eos=0, h2 windows -1-2147483647 \
+                 (stream-conn), buffers 0-0 (stream-conn)
+             [HTTP/2] [-1] submit -> 0, 16384
+             [HTTP/2] [-1] cf_send(len=16384) -> 0, 16384, eos=0, h2 windows -1-2147483647 \
+                 (stream-conn), buffers 0-0 (stream-conn)
+             [HTTP/2] [1] submit -> 0, 7308
+             [HTTP/2] [1] -> FRAME[HEADERS, len=40100, hend=1, eos=1]
+             [HTTP/2] [1] cf_send(len=7308) -> 0, 7308, eos=0, h2 windows 2147483647-2147483647 \
+                 (stream-conn), buffers 0-0 (stream-conn)"
+        )
+    );
+    // The stream opened once, with the whole head's fields: the server
+    // was sent the query whole, in one header block.
+    let field = format!("\n:path: {path}\n");
+    let sent = String::from_utf8_lossy(&ran.request);
+    assert_eq!(sent.matches(&field).count(), 1);
+    assert_eq!(sent.matches("H 1 ").count(), 1);
+    // The end of no body goes in the next pass, a send of none.
+    let all: Vec<String> = ran
+        .seen
+        .of("text")
+        .into_iter()
+        .map(|l| String::from_utf8(l).unwrap().trim_end().to_owned())
+        .collect();
+    let at = all
+        .iter()
+        .position(|l| l == "sending last upload chunk of 0 bytes")
+        .unwrap_or_else(|| panic!("{all:#?}"));
+    assert_eq!(
+        all[at..at + 4],
+        expect(
+            "sending last upload chunk of 0 bytes
+             [HTTP/2] [1] cf_body_send(len=0) -> 0, 0, eos=1
+             [HTTP/2] [1] cf_send(len=0) -> 0, 0, eos=1, h2 windows 2147483647-2147483647 \
+                 (stream-conn), buffers 0-0 (stream-conn)
+             Curl_xfer_send(len=0, eos=1) -> 0, 0"
+        ),
+        "{all:#?}"
+    );
+}
+
+/// A stream that fails as the last piece of a long head opens it says
+/// the piece taken all the same: the C build traces `cf_send(len=98) ->
+/// 55, 98` and `Curl_xfer_send(len=98, eos=0) -> 55, 98` for pytest's
+/// `test_02_36_looong_urls[65536-h2]`, the stream refused as it opened.
+// It reads lines only C's debug build traces.
+#[cfg(feature = "debug-hooks")]
+#[test]
+fn a_long_head_s_stream_failing_as_it_opens_says_what_it_took() {
+    let talk = Conversation::replies(&[b"S 100\n"], false).per_send();
+    let mut m = serving(Peer::Accepts, &[&talk]);
+    let path = format!("/x?{}", "x".repeat(65536));
+    let ran = get_with(&mut m, tracing(), &path, talk.clone(), |o| {
+        o.http.version = HttpVersion::Http2Prior;
+    });
+    assert_eq!(ran.result, Err(ErrorKind::SendError));
+    let lines: Vec<String> = ran
+        .seen
+        .of("text")
+        .into_iter()
+        .map(|l| String::from_utf8(l).unwrap().trim_end().to_owned())
+        .filter(|l| {
+            ![
+                "OPENED",
+                "] [:",
+                "] [user-agent:",
+                "] [accept:",
+                "[HTTP/2] [0]",
+            ]
+            .iter()
+            .any(|s| l.contains(s))
+        })
+        .collect();
+    let from = lines
+        .iter()
+        .position(|l| l.contains("[1] submit"))
+        .unwrap_or_else(|| panic!("{lines:#?}"));
+    assert_eq!(
+        lines[from..from + 5],
+        expect(
+            "[HTTP/2] [1] submit -> 0, 76
+             [HTTP/2] [1] RESET: REFUSED_STREAM (err 7)
+             stream 1 closed
+             [HTTP/2] [1] cf_send(len=76) -> 55, 76, eos=0, h2 windows -1-2147483647 \
+                 (stream-conn), buffers 0-0 (stream-conn)
+             Curl_xfer_send(len=76, eos=0) -> 55, 76"
+        ),
+        "{lines:#?}"
+    );
+}
+
 /// A POST: the body read for the session as it frames it, its last DATA
 /// ending the stream, before the send's line.
 #[test]

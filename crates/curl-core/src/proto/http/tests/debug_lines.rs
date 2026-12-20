@@ -57,6 +57,166 @@ fn a_get_is_said_as_its_last_send() {
     );
 }
 
+/// A handle tracing the socket and the reads of the request's body.
+fn tracing_tcp_read() -> Easy {
+    let mut e = Easy::new();
+    let c = Components::new().unwrap();
+    c.configure(b"tcp,read");
+    e.set_components(Some(c));
+    e
+}
+
+/// `lines`, with the body's reads and what is said of the request's end.
+fn send_lines(ran: &Ran) -> Vec<String> {
+    ran.seen
+        .of("text")
+        .into_iter()
+        .filter(|l| {
+            crate::trace::debug_only(l)
+                || l.starts_with(b"[TCP] send(")
+                || l.starts_with(b"[TCP] recv(")
+                || l.starts_with(b"[READ] client_read(")
+                || l.starts_with(b"Request completely")
+                || l.starts_with(b"we are done reading")
+                || l.starts_with(b"abort upload")
+        })
+        .map(|l| String::from_utf8(l).unwrap().trim_end().to_owned())
+        .collect()
+}
+
+/// The lengths of the head's pieces handed to the debug callback.
+fn head_pieces(ran: &Ran) -> Vec<usize> {
+    ran.seen.of("out").iter().map(Vec::len).collect()
+}
+
+/// A head longer than the buffer goes in pieces the buffer's size, none
+/// of them the request's last; the end of no body is read only in the
+/// pass after, which sends it with none of the request's bytes
+/// (`Curl_req_send`'s buffered send, `req_send_buffer_flush` a chunk at a
+/// time, `Curl_req_send_more`, `req_flush`). The C build traces the same
+/// for a GET of a 65536-byte query to a server that answers late: two
+/// sends of the head, `eos=0`, the read of its null reader, the send of
+/// none and "Request completely sent off".
+#[test]
+fn a_head_longer_than_the_buffer_goes_in_pieces() {
+    let (mut m, talk, _) = server(&[OK], false);
+    let talk = talk.late_replies();
+    let path = format!("/data.json?{}", "x".repeat(65536));
+    let ran = get_with(&mut m, tracing_tcp_read(), &path, talk, |_| {});
+    assert_eq!(ran.result, Ok(()));
+    let rest = ran.request.len() - 65536;
+    assert_eq!(head_pieces(&ran), [65536, rest]);
+    assert_eq!(
+        send_lines(&ran)[..10],
+        [
+            "[TCP] send(len=65536) -> 0, 65536".to_owned(),
+            "Curl_xfer_send(len=65536, eos=0) -> 0, 65536".to_owned(),
+            format!("[TCP] send(len={rest}) -> 0, {rest}"),
+            format!("Curl_xfer_send(len={rest}, eos=0) -> 0, {rest}"),
+            "[TCP] recv(len=16384) -> 81, 0".to_owned(),
+            "[READ] client_read(len=65536) -> 0, nread=0, eos=1".to_owned(),
+            "sending last upload chunk of 0 bytes".to_owned(),
+            "[TCP] send(len=0) -> 0, 0".to_owned(),
+            "Curl_xfer_send(len=0, eos=1) -> 0, 0".to_owned(),
+            "Request completely sent off".to_owned(),
+        ]
+    );
+}
+
+/// The pieces are the buffer's size as the application set it
+/// (`sendbuf.chunk_size`, `CURLOPT_UPLOAD_BUFFERSIZE`).
+#[test]
+fn a_head_goes_in_pieces_the_size_of_the_buffer_asked_for() {
+    let (mut m, talk, _) = server(&[OK], false);
+    let talk = talk.late_replies();
+    let path = format!("/data.json?{}", "x".repeat(40000));
+    let ran = get_with(&mut m, tracing_tcp_read(), &path, talk, |o| {
+        o.limits.upload_buffer = crate::options::UploadBufferSize::clamped(16_384);
+    });
+    assert_eq!(ran.result, Ok(()));
+    let rest = ran.request.len() - 2 * 16384;
+    assert_eq!(head_pieces(&ran), [16384, 16384, rest]);
+    let lines = send_lines(&ran);
+    let want = [
+        "Curl_xfer_send(len=16384, eos=0) -> 0, 16384".to_owned(),
+        "Curl_xfer_send(len=16384, eos=0) -> 0, 16384".to_owned(),
+        format!("Curl_xfer_send(len={rest}, eos=0) -> 0, {rest}"),
+        "[READ] client_read(len=16384) -> 0, nread=0, eos=1".to_owned(),
+        "Curl_xfer_send(len=0, eos=1) -> 0, 0".to_owned(),
+    ];
+    let want: Vec<_> = want.iter().map(String::as_str).collect();
+    assert!(in_order(&lines, &want), "{lines:?}");
+}
+
+/// A body behind a head longer than the buffer is read only once the
+/// head has gone, in the next pass, and goes as the request's last send.
+/// The C build traces the same for a POST of `abc` with a 65536-byte
+/// query to a server that answers late: the head in two sends, `eos=0`,
+/// then `client_read(len=65536) -> 0, nread=3, eos=1` and the body's
+/// three bytes with `eos=1`.
+#[test]
+fn a_body_behind_a_long_head_is_read_once_the_head_went() {
+    let (mut m, talk, _) = server(&[OK], false);
+    let talk = talk.late_replies();
+    let path = format!("/data.json?{}", "x".repeat(65536));
+    let ran = get_with(&mut m, tracing_tcp_read(), &path, talk, |o| {
+        o.method = Method::Post;
+        o.upload = UploadSource::Bytes(curl_alloc::TryArc::try_new(b"abc".to_vec()).unwrap());
+    });
+    assert_eq!(ran.result, Ok(()));
+    let rest = ran.request.len() - 65536 - 3;
+    let lines = send_lines(&ran);
+    let from = lines
+        .iter()
+        .position(|l| l.starts_with("[TCP] send("))
+        .unwrap();
+    let want: Vec<String> = [
+        "[TCP] send(len=65536) -> 0, 65536".to_owned(),
+        "Curl_xfer_send(len=65536, eos=0) -> 0, 65536".to_owned(),
+        format!("[TCP] send(len={rest}) -> 0, {rest}"),
+        format!("Curl_xfer_send(len={rest}, eos=0) -> 0, {rest}"),
+        "[TCP] recv(len=16384) -> 81, 0".to_owned(),
+        "[READ] client_read(len=65536) -> 0, nread=3, eos=1".to_owned(),
+        "sending last upload chunk of 3 bytes".to_owned(),
+        "[TCP] send(len=3) -> 0, 3".to_owned(),
+        "Curl_xfer_send(len=3, eos=1) -> 0, 3".to_owned(),
+    ]
+    .into();
+    assert_eq!(lines[from..from + want.len()], want, "{lines:#?}");
+}
+
+/// A response that comes before the end of no body was read, on a
+/// connection that closes, stops the request's sending there: C's build
+/// traces this for pytest's `test_02_36_looong_urls[65536-http/1.1]`,
+/// its server answering 414 at once.
+#[test]
+fn a_response_before_the_end_of_a_long_head_aborts_its_sending() {
+    let reply: &[u8] = b"HTTP/1.1 414 Request-URI Too Long\r\nContent-Length: 0\r\n\
+                         Connection: close\r\n\r\n";
+    let (mut m, talk, _) = server(&[reply], true);
+    let path = format!("/data.json?{}", "x".repeat(65536));
+    let ran = get_with(&mut m, tracing_tcp_read(), &path, talk, |_| {});
+    assert_eq!(ran.result, Ok(()));
+    let lines = send_lines(&ran);
+    assert!(
+        in_order(
+            &lines,
+            &[
+                "Curl_xfer_send(len=65536, eos=0) -> 0, 65536",
+                "we are done reading and this is set to close, stop send",
+                "abort upload",
+            ]
+        ),
+        "{lines:?}"
+    );
+    assert!(
+        !lines
+            .iter()
+            .any(|l| l.starts_with("sending last upload chunk")),
+        "{lines:?}"
+    );
+}
+
 /// A body announced with `Expect: 100-continue` is asked for behind the
 /// head, again as the wait starts, and passed through once the 100 has
 /// come; its last send is the body's (`cr_exp100_read`).

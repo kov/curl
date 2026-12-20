@@ -2734,6 +2734,13 @@ impl Conn {
         self.carrier().send(cx, bytes)
     }
 
+    /// The end of what goes, with no bytes, as C's `xfer_send` of none
+    /// sends it with its `eos`: through the layers, to the socket, whose
+    /// send of none moves nothing.
+    pub(crate) fn send_end(&mut self, cx: &mut dyn LayerCx) {
+        self.carrier().send_end(cx);
+    }
+
     /// Whether bytes wait where a poll of its socket cannot see them, so
     /// a read that would block is to be tried again at once: asked of its
     /// session first, then what it works over, as C asks its filters from

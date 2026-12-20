@@ -580,6 +580,102 @@ fn a_quic_connection_asks_for_c_s_windows() {
     assert_eq!(windows, [(1000 * 1024 * 1024, 32 * 1024)]);
 }
 
+/// A head longer than the buffer goes in pieces: the first taken as the
+/// head is parsed, no stream opened, the send's room cut back at id -1;
+/// the stream opens with the last, the room cut back again, and the end
+/// of no body goes after, a send of none. The C build traces the same
+/// pieces for pytest's `test_02_36_looong_urls[81920-h3]`: `[-1]
+/// cf_send(65536), added 65536, inflight=0, reduce tx_win=30720`, then
+/// the stream's `reduce tx_win=28672` and `sending last upload chunk of 0
+/// bytes`.
+// It reads lines only C's debug build traces.
+#[cfg(feature = "debug-hooks")]
+#[test]
+fn a_head_longer_than_the_buffer_opens_its_stream_with_its_last_piece() {
+    let script = get_script(b"123456789");
+    // The first piece sends nothing the server answers: the request's
+    // packet goes after the second, and the server answers it with an
+    // acknowledgement alone; its response comes once the end of no body
+    // has gone, in a packet of its own.
+    {
+        let mut s = script.lock().unwrap();
+        s.out.insert(4, vec![]);
+        s.out.extend([vec![], vec![4; 20], vec![]]);
+        s.on_read.insert(1, vec![]);
+    }
+    let mut m = quic_server(&[b"server flight", b"ack", b"response"]);
+    let e = tracing(FakeTls::new().unwrap(), &script);
+    let url = format!("https://localhost:{PORT}/?{}", "x".repeat(65536));
+    let ran = get_with(&mut m, e, "/", Conversation::replies(&[], false), |o| {
+        o.set_url(Some(url.as_bytes())).unwrap();
+        o.http.version = crate::options::HttpVersion::Http3Only;
+        o.ip_version = IpVersion::Any;
+    });
+    assert_eq!(ran.result, Ok(()));
+    let got = lines(
+        &ran,
+        &[
+            "[HTTP/3] [",
+            "[HTTP/3] peer idle",
+            "[HTTP/3] egress, send",
+            "Curl_xfer_send",
+        ],
+    );
+    let got: Vec<String> = got
+        .into_iter()
+        .filter(|l| {
+            !["OPENED", "] [:", "] [user-agent:", "] [accept:"]
+                .iter()
+                .any(|s| l.contains(s))
+        })
+        .collect();
+    // The stream opens with a body, of no bytes so far, which the library
+    // asks for at once.
+    assert_eq!(
+        got[..10],
+        expect(
+            "[HTTP/3] egress, send collected 2 packets in 2400 bytes
+             [HTTP/3] peer idle timeout is 30000ms, set keep-alive to 15000 ms.
+             [HTTP/3] [-1] cf_send(65536), added 65536, inflight=0, reduce tx_win=30720
+             [HTTP/3] [-1] cf_send(len=65536, eos=0) -> 0, 65536
+             Curl_xfer_send(len=65536, eos=0) -> 0, 65536
+             [HTTP/3] [0] rx window, extend by 10452992 bytes
+             [HTTP/3] [0] read req body -> AGAIN
+             [HTTP/3] egress, send collected 1 packets in 75 bytes
+             [HTTP/3] [0] cf_send(75), added 75, inflight=0, reduce tx_win=28672
+             [HTTP/3] [0] cf_send(len=75, eos=0) -> 0, 75"
+        )
+    );
+    assert_eq!(got[10], "Curl_xfer_send(len=75, eos=0) -> 0, 75");
+    // The end of no body goes in the next pass, a send of none the stream
+    // takes as its body's end, which the library reads.
+    let all = lines(&ran, &[""]);
+    let at = all
+        .iter()
+        .position(|l| l == "sending last upload chunk of 0 bytes")
+        .unwrap_or_else(|| panic!("{all:#?}"));
+    assert_eq!(
+        all[at..at + 6],
+        expect(
+            "sending last upload chunk of 0 bytes
+             [HTTP/3] progress_ingress(socket)
+             [HTTP/3] ingress, recvmmsg -> EAGAIN
+             [HTTP/3] [0] cf_send, add to sendbuf(len=0, eos=1) -> 0, 0
+             [HTTP/3] egress, collect and send packets, quantum=12000
+             [HTTP/3] [0] read req body -> 0 vecs EOF with 0 (buffered=0, buf-eos1)"
+        ),
+        "{all:#?}"
+    );
+    let want: Vec<String> = [
+        "[HTTP/3] [0] cf_send(len=0, eos=1) -> 0, 0",
+        "Curl_xfer_send(len=0, eos=1) -> 0, 0",
+        "Request completely sent off",
+    ]
+    .map(str::to_owned)
+    .into();
+    assert!(in_order(&all[at..], &want), "{all:#?}");
+}
+
 #[test]
 fn a_get_over_http3_is_answered() {
     let script = get_script(b"123456789");

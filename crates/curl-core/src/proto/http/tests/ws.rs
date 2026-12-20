@@ -657,6 +657,36 @@ fn a_started_frame_takes_the_reads_after_it() {
     );
 }
 
+/// The upload's end, read after its last frame went, sends nothing of
+/// its own: the upgrade request's end went already. The C build traces
+/// `cr_ws_read(...) -> 0, nread=0, eos=1` and no send after it, for
+/// pytest's `test_20_04_data_small[multi_perform]`.
+#[test]
+fn an_upload_s_end_after_its_frames_sends_nothing() {
+    let (ran, reads) = upload(vec![(Some(5), b"hello")]);
+    assert_eq!(ran.result, Ok(()), "{:#?}", ran.seen.text());
+    assert!(
+        reads.last().unwrap().ends_with("nread=0, eos=1"),
+        "{reads:#?}"
+    );
+    let all: Vec<String> = ran
+        .seen
+        .of("text")
+        .into_iter()
+        .map(|l| String::from_utf8(l).unwrap().trim_end().to_owned())
+        .collect();
+    let end = all
+        .iter()
+        .rposition(|l| l.starts_with("[READ] cr_ws_read(") && l.ends_with("eos=1"))
+        .unwrap();
+    assert!(
+        !all[end..]
+            .iter()
+            .any(|l| l.starts_with("sending last upload chunk") || l.starts_with("Curl_xfer_send(")),
+        "{all:#?}"
+    );
+}
+
 /// A handler that starts a frame and says its end in the same call is
 /// asked again: the end is the frame's payload's to come
 /// (`Curl_creader_clear_eos`).

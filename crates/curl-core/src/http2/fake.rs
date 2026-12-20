@@ -27,6 +27,9 @@
 //! - `PP <id> <promised>\n` then `name: value\n` per field and `\n`: a
 //!   PUSH_PROMISE on stream `<id>`, which the client cannot have closed.
 //!
+//! A client's header block longer than 64 KiB is not sent, its stream
+//! closed refused, as nghttp2 refuses one over its limit.
+//!
 //! A server's lines that are no frames:
 //!
 //! - `XW <id>\n`: the next setting of stream `<id>`'s receive window
@@ -51,6 +54,11 @@ use super::{
     BodyRead, DataWindow, Event, Frame, FrameError, FrameKind, H2Error, Heard, Http2, Session,
     Setting, StreamId, Took, Wants,
 };
+
+/// The longest header block nghttp2 sends by default
+/// (`NGHTTP2_DEFAULT_MAX_SEND_HEADER_BLOCK_LENGTH`), here the frame's
+/// lines.
+const MAX_SEND_HEADER_BLOCK: usize = 65536;
 
 /// Run `f`, the fake's own bookkeeping, untracked: a library's memory is
 /// its own, not the core's to account for, and the torture tests refuse
@@ -759,6 +767,22 @@ impl Session for FakeSession {
         }
         while let Some(frame) = self.queued.pop_front() {
             if self.stale_update(&frame) {
+                continue;
+            }
+            // A header block longer than nghttp2 sends is not sent: its
+            // stream closes refused (`max_send_header_block_length`,
+            // `on_frame_not_send`).
+            if frame.starts_with(b"H ") && frame.len() > MAX_SEND_HEADER_BLOCK {
+                let id = std::str::from_utf8(&frame[2..])
+                    .ok()
+                    .and_then(|f| f.split(' ').next())
+                    .and_then(|id| id.parse::<i32>().ok())
+                    .expect("the fake queued the frame");
+                self.stream(id).unwrap().closed = true;
+                events(Event::Closed {
+                    stream: StreamId(id),
+                    error: H2Error::REFUSED_STREAM,
+                });
                 continue;
             }
             if !self.offer(frame, 0, None, out, events)? {

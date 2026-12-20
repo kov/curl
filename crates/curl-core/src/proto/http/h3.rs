@@ -444,14 +444,15 @@ impl Request {
 
     /// Send what of the request is in `out[sent..end]`, the last of it if
     /// `eos` (`cf_ngtcp2_send`): what came is read first; the head opens
-    /// the stream with its fields. How much was taken.
+    /// the stream with its fields. Whether it failed, and how much was
+    /// taken, failing or not.
     pub(super) fn h3_send<H: Host>(
         &mut self,
         cx: &mut StepCx<'_, H>,
         lease: &mut ConnLease,
         end: usize,
         eos: bool,
-    ) -> Result<usize, ErrorKind> {
+    ) -> (Result<(), ErrorKind>, usize) {
         let start = self.sent;
         let len = end - start;
         let (r, n) = self.with_h3(cx, lease, |step, quic| {
@@ -560,7 +561,7 @@ impl Request {
             send_said(step, len, eos, code(r), n);
             (r, n)
         });
-        r.map(|_| n)
+        (r.map(drop), n)
     }
 
     /// `read_some` over HTTP/3: one look at the connection, which hands
@@ -1178,33 +1179,36 @@ fn open<H: Host>(
         _ => 0,
     };
     let start = range.start;
-    // Set up on the connection (`Curl_cf_ngtcp2_h3_stream_setup`): the
-    // first of its streams has it kept alive.
-    step.stream().set_up = true;
-    if step.routes.len() == 0 {
-        quic.keep_alive(&mut *step.cx, 1);
+    // Set up on the connection once, by the first piece of a head that
+    // goes in more (`Curl_cf_ngtcp2_h3_stream_setup`): the first of its
+    // streams has it kept alive.
+    if !step.stream().set_up {
+        step.stream().set_up = true;
+        if step.routes.len() == 0 {
+            quic.keep_alive(&mut *step.cx, 1);
+        }
+    }
+    // A piece of a head longer than the buffer is taken as it comes, and
+    // the stream opens once all of it has (`Curl_h1_req_parse_read`'s need
+    // for more): its fields are read from the head's start, which the
+    // buffer holds until all of it went.
+    if range.end < start + head {
+        return Ok(Some(range.len()));
     }
     let custom = step.req.custom_method(step.cx);
     let scheme = step.req.base.peer().scheme().name().as_bytes();
-    let fields = fields_of(
-        &step.req.out[start..start + head],
-        custom.as_deref(),
-        scheme,
-    )?;
+    let fields = fields_of(&step.req.out[..start + head], custom.as_deref(), scheme)?;
     let pairs = fields.pairs().map_err(|_| ErrorKind::OutOfMemory)?;
-    // A body of no bytes is none: the head ends the stream.
-    let size = match &step.req.body {
-        None => Some(crate::upload::chain::WireSize::EMPTY),
-        Some(body) => {
-            assert!(!body.is_chunked(), "HTTP/3 frames the body itself");
-            body.size()
-        }
-    };
+    if let Some(body) = &step.req.body {
+        assert!(!body.is_chunked(), "HTTP/3 frames the body itself");
+    }
     // The body's bytes that came with the head; with the send's `eos`
     // and none, the head ends the stream (`h3_stream_open`'s
-    // `sendbuf_eos`).
+    // `sendbuf_eos`, `h3_open_stream`'s `send_closed`). Without it the
+    // stream has a body, of no bytes if none comes: the end of a request
+    // with none, behind a head that went in pieces, goes on its own.
     let rest = start + head..range.end;
-    let body = size != Some(crate::upload::chain::WireSize::EMPTY) && !(eos && rest.is_empty());
+    let body = !(eos && rest.is_empty());
     let url = step.cx.easy().report().url().map(copied).transpose()?;
     let url = url.as_deref().unwrap_or_default();
     let Some(stream) = quic.submit(step, &pairs, body, url)? else {
@@ -1363,12 +1367,14 @@ fn add_body<H: Host>(
 /// The library keeps more or less of the body in flight than it is given
 /// room for: the room follows it (`cf_ngtcp2_send`'s `tx_in_flight_ideal`).
 fn adjust_ideal<H: Host>(step: &mut H3Step<'_, '_, H>, quic: &Quic, len: usize, added: usize) {
-    let Some(stream) = step.stream().id else {
-        return;
-    };
-    let in_flight = quic.body_in_flight(stream);
+    // A stream not open yet, a head's first pieces taken, has nothing in
+    // flight.
+    let in_flight = step
+        .stream()
+        .id
+        .map_or(0, |stream| quic.body_in_flight(stream));
     let s = step.stream();
-    let (id, ideal) = (stream.0, s.send_ideal);
+    let (id, ideal) = (s.shown_id(), s.send_ideal);
     let said = if in_flight > ideal + SEND_IDEAL_STEP {
         s.send_ideal += SEND_IDEAL_STEP;
         "increase"

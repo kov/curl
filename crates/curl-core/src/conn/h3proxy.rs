@@ -836,6 +836,10 @@ impl Layer for H3Proxy {
         r.map_err(|kind| self.failed(kind))
     }
 
+    /// The end of what goes, with no bytes, adds nothing to the tunnel's
+    /// stream, and reaches no layer below, which carries the connection.
+    fn send_end(&mut self, _: &mut dyn LayerCx, _: Below<'_>) {}
+
     /// The layer above's bytes held for the stream's DATA, as much as is
     /// room for, and as much of them sent as the connection takes
     /// (`cf_h3_proxy_send`).

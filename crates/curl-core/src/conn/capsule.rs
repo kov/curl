@@ -310,6 +310,10 @@ impl Layer for CapsuleLayer {
         }
     }
 
+    /// The end of what goes, with no bytes, makes no capsule, and reaches
+    /// no layer below.
+    fn send_end(&mut self, _: &mut dyn LayerCx, _: Below<'_>) {}
+
     /// `bytes`, one datagram, taken whole as a capsule and sent as far as
     /// the layers below take it; when it already holds all it may, what
     /// it holds goes first (`cf_capsule_send`).

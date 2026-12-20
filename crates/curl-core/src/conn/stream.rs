@@ -181,6 +181,15 @@ impl Stream {
             .send(cx, bytes)
     }
 
+    /// The end of what goes, with no bytes, through the layers
+    /// (`Below::send_end`); the socket's send of none said as `traced`,
+    /// if given.
+    pub(crate) fn send_end(&mut self, cx: &mut dyn LayerCx, traced: Option<Component>) {
+        self.layers
+            .over(self.socket.socket(), traced, Some(&self.kept))
+            .send_end(cx);
+    }
+
     /// Whether bytes wait where a poll of the socket cannot see them: in
     /// a layer, or received and not used (`Curl_conn_data_pending`).
     pub(crate) fn data_pending(&mut self) -> bool {

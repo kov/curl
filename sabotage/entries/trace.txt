@@ -719,9 +719,9 @@ file: crates/curl-core/src/proto/http.rs
 witness: curl-core proto::http::tests::debug_lines::a_send_limit_cuts_the_body_behind_the_head_alone
 features: debug-hooks
 --- old
-            let body = self.filled - self.sent - head;
+            let body = piece - self.sent - head;
 --- new
-            let body = self.filled - head;
+            let body = piece - head;
 
 === a failed send says a reason of its own
 file: crates/curl-core/src/proto/http.rs

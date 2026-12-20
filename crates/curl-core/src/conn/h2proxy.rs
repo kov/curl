@@ -984,6 +984,10 @@ impl Layer for H2Proxy {
         got
     }
 
+    /// The end of what goes, with no bytes, adds nothing to the tunnel's
+    /// stream, and reaches no layer below, which carries the session.
+    fn send_end(&mut self, _: &mut dyn LayerCx, _: Below<'_>) {}
+
     /// The layer above's bytes held for the stream's DATA, as much as is
     /// room for, and as much of them sent as the session and the layers
     /// below take (`cf_h2_proxy_send`), traced with the windows and the

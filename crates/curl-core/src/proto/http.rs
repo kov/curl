@@ -392,6 +392,10 @@ pub(crate) struct Request {
     out: Vec<u8>,
     filled: usize,
     sent: usize,
+    /// The size of each of the buffer's chunks, `CURLOPT_UPLOAD_BUFFERSIZE`
+    /// as the request was made (`sendbuf.chunk_size`): a send takes no
+    /// more than what is left of one, so a longer head goes in pieces.
+    chunk: usize,
     /// The body, read at DO and as what is read goes, through its
     /// stages: chunked, framed as it is read.
     body: Option<chain::Body>,
@@ -619,6 +623,8 @@ struct Reading {
     /// ran out or an error response let the body go on
     /// (`http_exp100_is_selected`).
     announced: bool,
+    /// A send carried the body's end, all of it taken (`eos_sent`).
+    eos_sent: bool,
 }
 
 impl Sending {
@@ -904,6 +910,8 @@ impl Request {
             out: Vec::new(),
             filled: 0,
             sent: 0,
+            // Set as the request is made, before anything is sent.
+            chunk: 0,
             body: None,
             body_sent: 0,
             read_started: false,
@@ -1945,10 +1953,14 @@ impl Request {
         // Without a body to read, all of it is in the buffer, whatever
         // was announced; with one announced, none of it is read until a
         // 100 comes or the wait runs out.
+        // A head longer than the buffer goes into it in pieces, which
+        // leave it full: nothing is read behind them, not even the end of
+        // no body, until they went (`Curl_req_send`, `Curl_req_send_more`).
         let then = if sent.is_none() || !announced {
             AfterHead::Body(Reading {
-                eos_read: sent.is_none(),
+                eos_read: sent.is_none() && head_len <= upload_buffer,
                 announced,
+                eos_sent: false,
             })
         } else {
             AfterHead::Continue
@@ -1956,6 +1968,7 @@ impl Request {
         self.out = out;
         self.filled = head_len;
         self.sent = 0;
+        self.chunk = upload_buffer;
         self.body = match sent {
             Some(mut body) => {
                 // The request's reader (`http_req_set_reader`).
@@ -2028,7 +2041,7 @@ impl Request {
         self.start_reading(cx);
         let pausable = self.base.pipeline.pausable();
         let announced = self.outgoing.announced();
-        let body = self.body.as_mut().expect("a body to read");
+        let body = self.body.as_mut();
         let dest = &mut self.out[self.filled..];
         // Under a send limit, no more than it allows, and nothing once it
         // is spent (`Curl_client_read`).
@@ -2052,15 +2065,19 @@ impl Request {
             trace::debug_info(cx, format_args!("cr_exp100_read, pass through"));
         }
         // A WebSocket's is read with its connection lent: its frames are
-        // encoded there, and the read handler may start one.
-        let got = if self.websocket.is_some() {
-            let conn = lease
-                .get()
-                .ws_lend()
-                .expect("a WebSocket's connection speaks it");
-            cx.lending_ws(conn, |cx| body.read(cx, dest, pausable, trailer_block))
-        } else {
-            body.read(cx, dest, pausable, trailer_block)
+        // encoded there, and the read handler may start one. A request
+        // without a body reads C's null reader, which ends at once
+        // (`Curl_creader_set_null`).
+        let got = match body {
+            None => Ok(upload::Readout { n: 0, eos: true }),
+            Some(body) if self.websocket.is_some() => {
+                let conn = lease
+                    .get()
+                    .ws_lend()
+                    .expect("a WebSocket's connection speaks it");
+                cx.lending_ws(conn, |cx| body.read(cx, dest, pausable, trailer_block))
+            }
+            Some(body) => body.read(cx, dest, pausable, trailer_block),
         };
         upload::client_read(cx, len, &got);
         let got = got?;
@@ -2149,14 +2166,27 @@ impl Request {
                 self.fill(cx, lease)?;
             }
             if self.sent == self.filled {
-                if let Sending::Body(Reading { eos_read: true, .. }) = self.outgoing {
+                if let Sending::Body(Reading {
+                    eos_read: true,
+                    eos_sent,
+                    ..
+                }) = self.outgoing
+                {
                     // The stream hears the body's end, which no bytes
-                    // carried (`req_flush`'s `xfer_send` of none).
+                    // carried (`req_flush`'s `xfer_send` of none); so do
+                    // the connection's layers, the socket's taking a send
+                    // of none, a TLS session's leaving it.
+                    let h1 = matches!(self.wire, Wire::H1) && !eos_sent;
                     let h2 = self.wire.h2().is_some_and(|s| !s.body_eos());
                     let h3 = self.wire.h3().is_some_and(|s| !s.body_eos());
+                    if h1 {
+                        trace::debug_info(cx, format_args!("sending last upload chunk of 0 bytes"));
+                        lease.get().send_end(cx);
+                        trace::xfer_sent(cx, 0, true, 0, None);
+                    }
                     if h2 || h3 {
                         trace::debug_info(cx, format_args!("sending last upload chunk of 0 bytes"));
-                        let sent = if h2 {
+                        let (sent, _) = if h2 {
                             self.h2_send(cx, lease, self.sent, true)
                         } else {
                             self.h3_send(cx, lease, self.sent, true)
@@ -2185,8 +2215,11 @@ impl Request {
                     }
                     break;
                 }
+                // The buffer is empty: what is read next goes into one
+                // chunk of it, however long the head before it was.
                 self.sent = 0;
                 self.filled = 0;
+                self.out.truncate(self.chunk);
                 // A body announced with `Expect: 100-continue` waits for
                 // the 100, or until the wait runs out (`cr_exp100_read`).
                 match self.outgoing {
@@ -2226,20 +2259,24 @@ impl Request {
                 read = false;
                 continue;
             }
-            // No more of the body in one send than a second's worth of the
-            // send limit, the head not counted (`xfer_send`). Cut short,
-            // it ends the pass's sending as a short send does.
+            // What is left of one chunk of the buffer at a time
+            // (`req_send_buffer_flush` peeks each): a head longer than one
+            // goes in pieces. No more of the body in one send than a
+            // second's worth of the send limit, the head not counted
+            // (`xfer_send`). Cut short by it, it ends the pass's sending
+            // as a short send does.
+            let piece = self.filled.min((self.sent / self.chunk + 1) * self.chunk);
             let head = match self.outgoing {
-                Sending::Head { left, .. } => left.get(),
+                Sending::Head { left, .. } => left.get().min(piece - self.sent),
                 _ => 0,
             };
-            let body = self.filled - self.sent - head;
+            let body = piece - self.sent - head;
             let end = match cx.easy().options().flow.max_send_speed {
                 Some(max) => {
                     let most = usize::try_from(max.get()).unwrap_or(usize::MAX);
                     self.sent + head + body.min(most)
                 }
-                None => self.filled,
+                None => piece,
             };
             // All that is left of the request, read to its end
             // (`xfer_send`'s `eos`).
@@ -2273,11 +2310,10 @@ impl Request {
                 Wire::H2(_) => Some(self.h2_send(cx, lease, end, eos)),
                 Wire::H3(_) => Some(self.h3_send(cx, lease, end, eos)),
             };
-            let (taken, failed) = if let Some(streamed) = streamed {
-                match streamed {
-                    Ok(n) => (n, None),
-                    Err(kind) => (0, Some(kind)),
-                }
+            // A stream that fails says what it took all the same, as C's
+            // `Curl_xfer_send` says its count with its error.
+            let (taken, failed) = if let Some((streamed, n)) = streamed {
+                (n, streamed.err())
             } else {
                 let sent = lease.get().send(cx, &self.out[self.sent..end]);
                 match sent {
@@ -2321,6 +2357,12 @@ impl Request {
                 return Ok(false);
             }
             self.sent += n;
+            if eos
+                && n == len
+                && let Some(reading) = self.outgoing.reading_mut()
+            {
+                reading.eos_sent = true;
+            }
             if let Sending::Head { left, then, .. } = self.outgoing {
                 self.outgoing = match (NonZeroUsize::new(left.get() - head), then) {
                     (Some(left), then) => Sending::Head {
@@ -2335,6 +2377,7 @@ impl Request {
                     (None, AfterHead::Continue) => {
                         self.sent = 0;
                         self.filled = 0;
+                        self.out.truncate(self.chunk);
                         self.outgoing = Sending::HeadSent;
                         return Ok(false);
                     }
@@ -2344,7 +2387,9 @@ impl Request {
             if direct && n != len {
                 continue;
             }
-            if n < len || (self.sent == end && end < self.filled) {
+            // A piece of a head longer than the buffer that went whole is
+            // followed by the next at once, as C flushes chunk after chunk.
+            if n < len || end < piece {
                 // A short send, or one cut short by the send limit: the
                 // rest waits (`req_send_buffer_flush`, `req_flush`).
                 let left = self.filled - self.sent;
@@ -3042,6 +3087,7 @@ impl Request {
         let open = Reading {
             eos_read: false,
             announced: true,
+            eos_sent: false,
         };
         match &mut self.outgoing {
             Sending::Head { then, .. } if *then == AfterHead::Continue => {

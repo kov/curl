@@ -247,10 +247,15 @@ impl Request {
         super::zeros(&mut self.out, room).map_err(|_| ErrorKind::OutOfMemory)?;
         self.filled = 0;
         self.sent = 0;
+        self.chunk = room;
         self.body_sent = 0;
+        // Sending starts over, but the upgrade request's end went with
+        // it and stays said: the frames' end sends nothing of its own
+        // (`ws_handle_upgrade` resets `eos_read`, not `eos_sent`).
         self.outgoing = Sending::Body(Reading {
             eos_read: false,
             announced: false,
+            eos_sent: true,
         });
         Ok(())
     }

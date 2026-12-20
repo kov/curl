@@ -984,19 +984,39 @@ impl Layer for H2Proxy {
         got
     }
 
-    /// The end of what goes, with no bytes, adds nothing to the tunnel's
-    /// stream, and reaches no layer below, which carries the session.
-    fn send_end(&mut self, _: &mut dyn LayerCx, _: Below<'_>) {}
+    /// The end of what goes, with no bytes, sent as any send is, none of
+    /// it held for the stream: what the session holds goes on, and it is
+    /// traced as a send of none (`cf_h2_proxy_send`, which ignores
+    /// `eos`: the tunnel's stream does not end with it). It reaches no
+    /// layer below, which carries the session.
+    fn send_end(&mut self, cx: &mut dyn LayerCx, below: Below<'_>) -> io::Result<bool> {
+        self.send_traced(cx, below, &[]).map(|_| true)
+    }
 
     /// The layer above's bytes held for the stream's DATA, as much as is
     /// room for, and as much of them sent as the session and the layers
     /// below take (`cf_h2_proxy_send`), traced with the windows and the
     /// buffers it left.
     fn send(&mut self, cx: &mut dyn LayerCx, below: Below<'_>, bytes: &[u8]) -> io::Result<Sent> {
+        let n = self.send_traced(cx, below, bytes)?;
+        Ok(NonZeroUsize::new(n).map_or(Sent::WouldBlock, Sent::Bytes))
+    }
+}
+
+impl H2Proxy {
+    /// `bytes`, which may be none, held for the stream's DATA and sent on
+    /// (`send_on`), traced with the windows and the buffers it left: how
+    /// many it took. None taken of some is C's AGAIN.
+    fn send_traced(
+        &mut self,
+        cx: &mut dyn LayerCx,
+        below: Below<'_>,
+        bytes: &[u8],
+    ) -> io::Result<usize> {
         let sent = self.send_on(cx, below, bytes);
         let (code, n) = match &sent {
-            Ok(Sent::Bytes(n)) => (0, n.get()),
-            Ok(Sent::WouldBlock) => (AGAIN_NUMBER, 0),
+            Ok(0) if !bytes.is_empty() => (AGAIN_NUMBER, 0),
+            Ok(n) => (0, *n),
             Err(_) => (self.failure.unwrap_or(ErrorKind::SendError).number(), 0),
         };
         let (len, id) = (bytes.len(), self.tunnel.stream.map_or(0, |s| s.0));
@@ -1014,9 +1034,7 @@ impl Layer for H2Proxy {
         );
         sent
     }
-}
 
-impl H2Proxy {
     /// The tunnel's own answer, the session known not ended
     /// (`proxy_h2_connisalive`).
     fn connisalive(&mut self, cx: &mut dyn LayerCx, mut below: Below<'_>) -> Alive {
@@ -1137,13 +1155,13 @@ impl H2Proxy {
         got
     }
 
-    /// `send`, short of its last line.
+    /// `send`, short of its last line: how many of `bytes` it took.
     fn send_on(
         &mut self,
         cx: &mut dyn LayerCx,
         mut below: Below<'_>,
         bytes: &[u8],
-    ) -> io::Result<Sent> {
+    ) -> io::Result<usize> {
         if self.tunnel.state != TunnelState::Established || self.tunnel.closed {
             return Err(self.failed(ErrorKind::SendError));
         }
@@ -1187,7 +1205,7 @@ impl H2Proxy {
             );
             return Err(self.failed(ErrorKind::Http2));
         }
-        Ok(NonZeroUsize::new(n).map_or(Sent::WouldBlock, Sent::Bytes))
+        Ok(n)
     }
 }
 

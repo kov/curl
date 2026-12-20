@@ -1244,3 +1244,82 @@ witness: curl-core proto::http1::tunnel::tests::the_filter_s_lines_are_said
 --- old
             return Ok(Applied::Traced(Traced::ConnectionClose));
 --- new
+
+=== an HTTP/2 proxy's tunnel drops the end of what goes
+file: crates/curl-core/src/conn/h2proxy.rs
+witness: curl-core conn::h2proxy::tests::the_end_of_what_goes_is_a_send_of_none_into_the_tunnel
+--- old
+    fn send_end(&mut self, cx: &mut dyn LayerCx, below: Below<'_>) -> io::Result<bool> {
+        self.send_traced(cx, below, &[]).map(|_| true)
+    }
+--- new
+    fn send_end(&mut self, _: &mut dyn LayerCx, _: Below<'_>) -> io::Result<bool> {
+        Ok(true)
+    }
+
+=== a request's end of no body does not reach an HTTP/2 proxy's tunnel
+file: crates/curl-core/src/conn/h2proxy.rs
+witness: curl-core proto::http::tests::tls::a_request_s_end_of_no_body_is_a_send_of_none_into_an_http_2_tunnel
+features: test-util,debug-hooks
+--- old
+    fn send_end(&mut self, cx: &mut dyn LayerCx, below: Below<'_>) -> io::Result<bool> {
+        self.send_traced(cx, below, &[]).map(|_| true)
+    }
+--- new
+    fn send_end(&mut self, _: &mut dyn LayerCx, _: Below<'_>) -> io::Result<bool> {
+        Ok(true)
+    }
+
+=== an HTTP/2 proxy's tunnel says a send of none waits
+file: crates/curl-core/src/conn/h2proxy.rs
+witness: curl-core conn::h2proxy::tests::the_end_of_what_goes_is_a_send_of_none_into_the_tunnel
+--- old
+            Ok(0) if !bytes.is_empty() => (AGAIN_NUMBER, 0),
+--- new
+            Ok(0) => (AGAIN_NUMBER, 0),
+
+=== an HTTP/3 proxy's tunnel drops the end of what goes
+file: crates/curl-core/src/conn/h3proxy.rs
+witness: curl-core conn::h3proxy::tests::the_end_of_what_goes_is_a_send_of_none_into_the_tunnel
+--- old
+    fn send_end(&mut self, cx: &mut dyn LayerCx, below: Below<'_>) -> io::Result<bool> {
+        self.send_traced(cx, below, &[]).map(|_| true)
+    }
+--- new
+    fn send_end(&mut self, _: &mut dyn LayerCx, _: Below<'_>) -> io::Result<bool> {
+        Ok(true)
+    }
+
+=== an HTTP/3 proxy's tunnel says a send of none waits
+file: crates/curl-core/src/conn/h3proxy.rs
+witness: curl-core conn::h3proxy::tests::the_end_of_what_goes_is_a_send_of_none_into_the_tunnel
+--- old
+            Ok(()) if n == 0 && len > 0 => AGAIN_NUMBER,
+--- new
+            Ok(()) if n == 0 => AGAIN_NUMBER,
+
+=== an HTTP/3 proxy's tunnel writes a send of none to the library
+file: crates/curl-core/src/conn/h3proxy.rs
+witness: curl-core conn::h3proxy::tests::the_end_of_what_goes_is_a_send_of_none_into_the_tunnel
+--- old
+        let took = if bytes.is_empty() {
+--- new
+        let took = if false {
+
+=== the capsule layer drops the end of what goes
+file: crates/curl-core/src/conn/capsule.rs
+witness: curl-core conn::capsule::tests::the_end_of_what_goes_is_a_capsule_of_no_datagram
+--- old
+        self.send_capsule(cx, below, &[])
+--- new
+        let _ = (cx, below);
+        Ok(true)
+
+=== the capsule layer takes the end of what goes while full
+file: crates/curl-core/src/conn/capsule.rs
+witness: curl-core conn::capsule::tests::the_end_of_what_goes_is_a_capsule_of_no_datagram
+--- old
+        if self.unsent() >= HOLD && !self.send_held(cx, below.reborrow())? {
+            return Ok(false);
+        }
+--- new

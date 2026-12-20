@@ -662,9 +662,16 @@ impl H3Proxy {
         let Some(stream) = self.tunnel.open() else {
             return (Err(ErrorKind::SendError), 0);
         };
-        let took = match self.quic.write_body(stream, bytes, false) {
-            Ok(took) => took.bytes,
-            Err(refused) => return (self.send_ended(cx, socket, Err(refused.kind())), 0),
+        // None is held as C's buffer takes none (`Curl_bufq_write` of no
+        // bytes); quiche would take a write of none for its flow control
+        // holding the stream back.
+        let took = if bytes.is_empty() {
+            0
+        } else {
+            match self.quic.write_body(stream, bytes, false) {
+                Ok(took) => took.bytes,
+                Err(refused) => return (self.send_ended(cx, socket, Err(refused.kind())), 0),
+            }
         };
         let (id, len) = (stream.0, bytes.len());
         let code = if took == 0 && len > 0 {
@@ -836,14 +843,34 @@ impl Layer for H3Proxy {
         r.map_err(|kind| self.failed(kind))
     }
 
-    /// The end of what goes, with no bytes, adds nothing to the tunnel's
-    /// stream, and reaches no layer below, which carries the connection.
-    fn send_end(&mut self, _: &mut dyn LayerCx, _: Below<'_>) {}
+    /// The end of what goes, with no bytes, sent as any send is, none of
+    /// it held for the stream: the connection read and what it holds sent
+    /// on, and it is traced as a send of none (`cf_h3_proxy_send`, which
+    /// ignores `eos`: the tunnel's stream does not end with it). It
+    /// reaches no layer below, which carries the connection.
+    fn send_end(&mut self, cx: &mut dyn LayerCx, below: Below<'_>) -> io::Result<bool> {
+        self.send_traced(cx, below, &[]).map(|_| true)
+    }
 
     /// The layer above's bytes held for the stream's DATA, as much as is
     /// room for, and as much of them sent as the connection takes
     /// (`cf_h3_proxy_send`).
     fn send(&mut self, cx: &mut dyn LayerCx, below: Below<'_>, bytes: &[u8]) -> io::Result<Sent> {
+        let n = self.send_traced(cx, below, bytes)?;
+        Ok(NonZeroUsize::new(n).map_or(Sent::WouldBlock, Sent::Bytes))
+    }
+}
+
+impl H3Proxy {
+    /// `bytes`, which may be none, held for the stream's DATA and sent on
+    /// (`send_inner`), traced: how many it took. None taken of some is
+    /// C's AGAIN.
+    fn send_traced(
+        &mut self,
+        cx: &mut dyn LayerCx,
+        below: Below<'_>,
+        bytes: &[u8],
+    ) -> io::Result<usize> {
         if let Err(kind) = self.quic.verified() {
             return Err(self.failed(kind));
         }
@@ -851,7 +878,7 @@ impl Layer for H3Proxy {
         let (r, n) = self.send_inner(cx, socket, bytes);
         let (id, len) = (self.tunnel.id(), bytes.len());
         let code = match r {
-            Ok(()) if n == 0 => AGAIN_NUMBER,
+            Ok(()) if n == 0 && len > 0 => AGAIN_NUMBER,
             Ok(()) => 0,
             Err(kind) => kind.number(),
         };
@@ -859,10 +886,7 @@ impl Layer for H3Proxy {
             H3P,
             format_args!("[{id}] cf_send(len={len}) -> {code}, {n}"),
         );
-        match r {
-            Ok(()) => Ok(NonZeroUsize::new(n).map_or(Sent::WouldBlock, Sent::Bytes)),
-            Err(kind) => Err(self.failed(kind)),
-        }
+        r.map(|()| n).map_err(|kind| self.failed(kind))
     }
 }
 

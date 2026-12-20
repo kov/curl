@@ -235,6 +235,27 @@ impl CapsuleLayer {
         Ok(true)
     }
 
+    /// `bytes`, which may be none, taken whole as a capsule and sent as
+    /// far as the layers below take it (`cf_capsule_send`): whether it was
+    /// taken. Holding all it may, it takes nothing until what it holds
+    /// went.
+    fn send_capsule(
+        &mut self,
+        cx: &mut dyn LayerCx,
+        mut below: Below<'_>,
+        bytes: &[u8],
+    ) -> io::Result<bool> {
+        if self.unsent() >= HOLD && !self.send_held(cx, below.reborrow())? {
+            return Ok(false);
+        }
+        if let Err(kind) = self.take(bytes) {
+            return Err(self.failed(kind));
+        }
+        // What the layers below do not take now waits here.
+        self.send_held(cx, below)?;
+        Ok(true)
+    }
+
     /// `bytes` taken as a capsule (`Curl_capsule_encap_udp_datagram`).
     fn take(&mut self, bytes: &[u8]) -> Result<(), ErrorKind> {
         // What was sent goes first, so the buffer holds what waits.
@@ -310,30 +331,22 @@ impl Layer for CapsuleLayer {
         }
     }
 
-    /// The end of what goes, with no bytes, makes no capsule, and reaches
-    /// no layer below.
-    fn send_end(&mut self, _: &mut dyn LayerCx, _: Below<'_>) {}
+    /// The end of what goes, with no bytes, sent as any send is: a
+    /// capsule of an empty datagram, as C's `cf_capsule_send` makes one of
+    /// whatever it is given.
+    fn send_end(&mut self, cx: &mut dyn LayerCx, below: Below<'_>) -> io::Result<bool> {
+        self.send_capsule(cx, below, &[])
+    }
 
     /// `bytes`, one datagram, taken whole as a capsule and sent as far as
     /// the layers below take it; when it already holds all it may, what
     /// it holds goes first (`cf_capsule_send`).
-    fn send(
-        &mut self,
-        cx: &mut dyn LayerCx,
-        mut below: Below<'_>,
-        bytes: &[u8],
-    ) -> io::Result<Sent> {
-        if self.unsent() >= HOLD && !self.send_held(cx, below.reborrow())? {
-            return Ok(Sent::WouldBlock);
-        }
-        if let Err(kind) = self.take(bytes) {
-            return Err(self.failed(kind));
-        }
-        // What the layers below do not take now waits here.
-        self.send_held(cx, below)?;
-        Ok(Sent::Bytes(
-            NonZeroUsize::new(bytes.len()).expect("a send is not empty"),
-        ))
+    fn send(&mut self, cx: &mut dyn LayerCx, below: Below<'_>, bytes: &[u8]) -> io::Result<Sent> {
+        Ok(if self.send_capsule(cx, below, bytes)? {
+            Sent::Bytes(NonZeroUsize::new(bytes.len()).expect("a send is not empty"))
+        } else {
+            Sent::WouldBlock
+        })
     }
 
     fn flush(&mut self, cx: &mut dyn LayerCx, mut below: Below<'_>) -> io::Result<bool> {
@@ -707,6 +720,34 @@ mod tests {
             });
             script.lock().unwrap().stuck = false;
             call(&mut |c, below, cx| assert!(c.flush(cx, below).unwrap()));
+        });
+    }
+
+    /// The end of what goes, with no bytes, is a capsule of an empty
+    /// datagram, as C's `cf_capsule_send` makes one of a send of none;
+    /// while all it may hold waits, it does not go, and is to be sent
+    /// again.
+    #[test]
+    fn the_end_of_what_goes_is_a_capsule_of_no_datagram() {
+        let script = Arc::new(Lock::new(Script::default()));
+        over(&script, |call| {
+            call(&mut |c, below, cx| assert!(c.send_end(cx, below).unwrap()));
+        });
+        assert_eq!(script.lock().unwrap().sent, capsule(b""));
+        assert_eq!(capsule(b""), [0, 1, 0]);
+
+        let script = Arc::new(Lock::new(Script::default()));
+        script.lock().unwrap().takes.extend([0; HOLD / 1200 + 2]);
+        over(&script, |call| {
+            call(&mut |c, mut below, cx| {
+                let big = vec![1; 1200];
+                while c.unsent() < HOLD {
+                    c.send(cx, below.reborrow(), &big).unwrap();
+                }
+                let held = c.unsent();
+                assert!(!c.send_end(cx, below).unwrap());
+                assert_eq!(c.unsent(), held, "nothing taken");
+            });
         });
     }
 

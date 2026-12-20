@@ -2736,9 +2736,9 @@ impl Conn {
 
     /// The end of what goes, with no bytes, as C's `xfer_send` of none
     /// sends it with its `eos`: through the layers, to the socket, whose
-    /// send of none moves nothing.
-    pub(crate) fn send_end(&mut self, cx: &mut dyn LayerCx) {
-        self.carrier().send_end(cx);
+    /// send of none moves nothing. Whether it went (`Layer::send_end`).
+    pub(crate) fn send_end(&mut self, cx: &mut dyn LayerCx) -> std::io::Result<bool> {
+        self.carrier().send_end(cx)
     }
 
     /// Whether bytes wait where a poll of its socket cannot see them, so

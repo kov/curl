@@ -401,7 +401,9 @@ impl Layer for TlsLayer {
 
     /// A TLS session makes no empty write: the end of what goes, with no
     /// bytes, stops here (`ssl_cf_send`).
-    fn send_end(&mut self, _: &mut dyn LayerCx, _: Below<'_>) {}
+    fn send_end(&mut self, _: &mut dyn LayerCx, _: Below<'_>) -> io::Result<bool> {
+        Ok(true)
+    }
 
     /// A handshake put off goes on with the first bytes sent as early
     /// data, as many as it allows (`ssl_cf_set_earlydata`); the sends

@@ -512,10 +512,13 @@ pub(crate) trait Layer: for<'a> Part<Below<'a>> + Send + fmt::Debug {
     fn send(&mut self, cx: &mut dyn LayerCx, below: Below<'_>, bytes: &[u8]) -> io::Result<Sent>;
 
     /// The end of what goes, sent with no bytes (C's `xfer_send` of none
-    /// with its `eos`): passed on below, where the socket takes a send of
-    /// none. A layer that makes no empty write of its own leaves it there.
-    fn send_end(&mut self, cx: &mut dyn LayerCx, below: Below<'_>) {
-        below.send_end(cx);
+    /// with its `eos`): whether it went, or is to be sent again, as a
+    /// send that took none of some is (C's AGAIN). Passed on below, where
+    /// the socket takes a send of none. A layer that makes no empty write
+    /// of its own leaves it there; one that sends what it holds sends it
+    /// on as any send of its would.
+    fn send_end(&mut self, cx: &mut dyn LayerCx, below: Below<'_>) -> io::Result<bool> {
+        below.send_end(cx)
     }
 
     /// Send what it holds that was taken to send, and what the layers
@@ -791,13 +794,14 @@ impl Below<'_> {
     /// The end of what goes, with no bytes, through the layers: the
     /// socket's send of none moves nothing, and is said as C's says it
     /// (`cf_socket_send`).
-    pub(crate) fn send_end(self, cx: &mut dyn LayerCx) {
+    pub(crate) fn send_end(self, cx: &mut dyn LayerCx) -> io::Result<bool> {
         match self.layers.split_last_mut() {
             Some((top, layers)) => top.send_end(cx, Below { layers, ..self }),
             None => {
                 if let Some(component) = self.traced {
                     cx.of(component, format_args!("send(len=0) -> 0, 0"));
                 }
+                Ok(true)
             }
         }
     }

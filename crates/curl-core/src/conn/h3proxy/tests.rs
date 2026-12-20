@@ -799,6 +799,42 @@ fn a_send_into_the_tunnel_is_the_stream_s_body() {
     assert!(p.egress(&mut notes, &socket).is_err());
 }
 
+/// The end of what goes, with no bytes, is a send of none into the
+/// tunnel: none added to the stream's body, which does not end, and what
+/// the connection holds sent on, traced as C's `cf_h3_proxy_send` traces
+/// a send of `len` 0 (it ignores `eos`). The C build, a GET of a
+/// 65536-byte query through h2o's HTTP/3 proxy to a server that answers
+/// late, traces "[0] cf_send, add to sendbuf(len=0) -> 0, 0" and
+/// "[0] cf_send(len=0) -> 0, 0" after "sending last upload chunk of 0
+/// bytes". None is written to the library, as C's buffer takes it: a
+/// library that would refuse a write, as quiche refuses one of none, has
+/// no say.
+#[test]
+fn the_end_of_what_goes_is_a_send_of_none_into_the_tunnel() {
+    let script = Script::new();
+    let (mut p, _) = proxy(&script);
+    p.tunnel.life = open(0, false);
+    script.lock().unwrap().body.refused = Some(crate::http3::BodyRefused::StreamState);
+    let socket = Scripted::default();
+    let mut layers: [Box<dyn Layer>; 0] = [];
+    let mut notes = Notes::default();
+    assert!(
+        p.send_end(&mut notes, Below::new(&mut layers, &socket))
+            .unwrap()
+    );
+    let sends: Vec<&String> = notes.0.iter().filter(|l| l.contains("cf_send")).collect();
+    assert_eq!(
+        sends,
+        [
+            "trace: [0] cf_send, add to sendbuf(len=0) -> 0, 0",
+            "trace: [0] cf_send(len=0) -> 0, 0",
+        ]
+    );
+    let s = script.lock().unwrap();
+    assert!(s.body.bytes.is_empty(), "none is held");
+    assert!(!s.body.ended, "the tunnel's stream goes on");
+}
+
 /// A QUIC call over another context lends that one's capabilities: an
 /// attempt's all of them; a pooled connection's check or goodbye all but
 /// the timer, which no one sets, and the streams, none of them a

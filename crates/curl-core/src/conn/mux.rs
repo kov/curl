@@ -334,9 +334,9 @@ impl Carrier<'_> {
     }
 
     /// The end of what goes, with no bytes (`Stream::send_end`).
-    pub(crate) fn send_end(&mut self, cx: &mut dyn LayerCx) {
+    pub(crate) fn send_end(&mut self, cx: &mut dyn LayerCx) -> std::io::Result<bool> {
         let socket = self.socket;
-        self.stream().send_end(cx, Some(socket));
+        self.stream().send_end(cx, Some(socket))
     }
 
     /// The bytes received and not used yet.

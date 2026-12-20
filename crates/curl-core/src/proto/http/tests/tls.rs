@@ -2260,6 +2260,59 @@ fn an_http_2_proxy_s_session_sends_below_a_chunk_at_a_time() {
     assert!(tunneled.ends_with(&body), "{}", tunneled.len());
 }
 
+/// The end of a request with no body, sent with no bytes after a head
+/// longer than the upload buffer, goes into an HTTP/2 proxy's tunnel as
+/// a send of none, traced as C's `cf_h2_proxy_send` traces one. The C
+/// build, a GET of a 65536-byte query through h2o's HTTP/2 proxy to a
+/// server that answers late, traces "sending last upload chunk of 0
+/// bytes", "[H2-PROXY] cf_send(), bufq_write 0, 0", the session read,
+/// "[H2-PROXY] [1] cf_send(len=0) -> 0, 0, h2 windows ..." and
+/// "Curl_xfer_send(len=0, eos=1) -> 0, 0".
+#[cfg(feature = "debug-hooks")]
+#[test]
+fn a_request_s_end_of_no_body_is_a_send_of_none_into_an_http_2_tunnel() {
+    let response = b"HTTP/1.1 200 OK\r\nContent-Length: 3\r\n\r\nok\n";
+    let data = [format!("D 1 {} 0\n", response.len()).as_bytes(), response].concat();
+    let (_, libraries, replies) = h2_proxy(b"S\nH 1 0\n:status: 200\n\n", &data);
+    let mut e = Easy::new();
+    let c = crate::components::Components::new().unwrap();
+    c.configure(b"h2-proxy");
+    e.set_components(Some(c));
+    let url = [b"http://origin.example/p?".as_slice(), &[b'x'; 65536]].concat();
+    let (ran, _) = through_h2_proxy_by(e, libraries, &replies, &url);
+    assert_eq!(ran.result, Ok(()), "{:?}", ran.seen.text());
+    // With the lines only a debug build says.
+    let text: Vec<String> = ran
+        .seen
+        .of("text")
+        .into_iter()
+        .map(|l| String::from_utf8(l).unwrap())
+        .collect();
+    let end = text
+        .iter()
+        .position(|l| l.ends_with("sending last upload chunk of 0 bytes\n"))
+        .unwrap_or_else(|| panic!("{text:#?}"));
+    let sends: Vec<&str> = text[end..]
+        .iter()
+        .filter(|l| l.contains("cf_send") || l.contains("Curl_xfer_send"))
+        .map(|l| l.trim_end())
+        .take(3)
+        .collect();
+    assert_eq!(sends.len(), 3, "{text:#?}");
+    assert!(
+        sends[0].ends_with("[H2-PROXY] cf_send(), bufq_write 0, 0"),
+        "{sends:?}"
+    );
+    assert!(
+        sends[1].contains("[H2-PROXY] [1] cf_send(len=0) -> 0, 0, h2 windows "),
+        "{sends:?}"
+    );
+    assert!(
+        sends[2].ends_with("Curl_xfer_send(len=0, eos=1) -> 0, 0"),
+        "{sends:?}"
+    );
+}
+
 /// The tunnel's bytes wait in 128 KiB of chunks while the proxy's window
 /// is shut, and a send they have no room for takes none, which C says is
 /// `CURLE_AGAIN` (`cf_h2_proxy_send`'s `Curl_bufq_write` into a full

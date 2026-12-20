@@ -4356,7 +4356,9 @@ part of it the body's last bytes do not already give. FTP's ASCII uploads (`--cr
   A head longer than one chunk of the buffer (the upload buffer's size, C's `sendbuf` chunk) has
   nothing read behind it and goes a chunk at a time, none of the sends the request's last; the
   end of no body is read in the next pass and sent with no bytes, which the socket says it sent
-  and a TLS layer drops (`Layer::send_end`). HTTP/2 and HTTP/3 take the pieces as the head is
+  and a TLS layer drops (`Layer::send_end`); an HTTP/2 or HTTP/3 proxy's tunnel takes it as a send
+  of none, holding nothing for its stream, which goes on, and the capsule layer as a capsule of no
+  datagram. A layer that does not take it has it sent again in the next pass. HTTP/2 and HTTP/3 take the pieces as the head is
   parsed, the stream not open (id -1), and open it with the last.
   HEADER_OUT and DATA_OUT are traced for the bytes `Net::send` accepted, split at the head
   length; SIZE_UPLOAD counts accepted body bytes only (`upload::sent`), as sent: a chunked

@@ -2175,14 +2175,30 @@ impl Request {
                     // The stream hears the body's end, which no bytes
                     // carried (`req_flush`'s `xfer_send` of none); so do
                     // the connection's layers, the socket's taking a send
-                    // of none, a TLS session's leaving it.
+                    // of none, a TLS session's leaving it, a tunnel's
+                    // sending on what it holds. One that did not take it
+                    // is sent it again, as C's `req_flush` waits until
+                    // `eos_sent`.
                     let h1 = matches!(self.wire, Wire::H1) && !eos_sent;
                     let h2 = self.wire.h2().is_some_and(|s| !s.body_eos());
                     let h3 = self.wire.h3().is_some_and(|s| !s.body_eos());
                     if h1 {
                         trace::debug_info(cx, format_args!("sending last upload chunk of 0 bytes"));
-                        lease.get().send_end(cx);
-                        trace::xfer_sent(cx, 0, true, 0, None);
+                        let went = lease.get().send_end(cx);
+                        let code = match &went {
+                            Ok(true) => 0,
+                            Ok(false) => crate::error::AGAIN_NUMBER,
+                            Err(_) => ErrorKind::SendError.number(),
+                        };
+                        trace::debug_info(
+                            cx,
+                            format_args!("Curl_xfer_send(len=0, eos=1) -> {code}, 0"),
+                        );
+                        match went {
+                            Ok(true) => {}
+                            Ok(false) => return Ok(false),
+                            Err(_) => return Err(ErrorKind::SendError),
+                        }
                     }
                     if h2 || h3 {
                         trace::debug_info(cx, format_args!("sending last upload chunk of 0 bytes"));

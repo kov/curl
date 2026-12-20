@@ -105,6 +105,48 @@ impl Layer for Under {
     }
 }
 
+/// The end of what goes, with no bytes, is a send of none into the
+/// tunnel, as C's `cf_h2_proxy_send` makes one of `len` 0, ignoring its
+/// `eos`: none held for the stream, the session read and what it holds
+/// sent on, and traced with the windows and buffers; a tunnel closed
+/// fails it. The C build, a GET of a 65536-byte query through h2o's
+/// HTTP/2 proxy to a server that answers late, traces "cf_send(),
+/// bufq_write 0, 0" and "[1] cf_send(len=0) -> 0, 0, h2 windows ..."
+/// after "sending last upload chunk of 0 bytes".
+#[test]
+fn the_end_of_what_goes_is_a_send_of_none_into_the_tunnel() {
+    use crate::conn::quic::tests::Scripted;
+    use crate::tls::Notes;
+    for closed in [false, true] {
+        let mut p = H2Proxy::open(&crate::http2::fake::FakeH2, 100).unwrap();
+        p.tunnel.state = TunnelState::Established;
+        p.tunnel.stream = Some(StreamId(1));
+        p.tunnel.closed = closed;
+        let socket = Scripted::default();
+        let mut layers: [Box<dyn Layer>; 1] = [Box::new(Under)];
+        let mut notes = Notes::default();
+        let went = p.send_end(&mut notes, Below::new(&mut layers, &socket));
+        assert_eq!(went.is_ok(), !closed, "closed {closed}");
+        if !closed {
+            assert!(went.unwrap());
+        }
+        assert!(p.tunnel.send.is_empty(), "none is held");
+        let sends: Vec<&String> = notes.0.iter().filter(|l| l.contains("cf_send")).collect();
+        let want = if closed {
+            vec!["trace: [1] cf_send(len=0) -> 55, 0, h2 windows "]
+        } else {
+            vec![
+                "trace: cf_send(), bufq_write 0, 0",
+                "trace: [1] cf_send(len=0) -> 0, 0, h2 windows ",
+            ]
+        };
+        assert_eq!(sends.len(), want.len(), "closed {closed}: {sends:?}");
+        for (said, want) in sends.iter().zip(want) {
+            assert!(said.starts_with(want), "closed {closed}: {sends:?}");
+        }
+    }
+}
+
 /// A layer under the tunnel whose connection never runs dry: each read
 /// is `size` bytes, or as much as is asked if less, one PING frame of
 /// the fake library's, until `most` have been read.

@@ -90,6 +90,7 @@ fn options(given: &[u8]) -> Result<(AuthTypes, Mechs), ErrorKind> {
         offered: AuthTypes::NONE,
         preferred: AuthTypes::ANY,
         tls_offered: false,
+        no_socket: true,
         cold: None,
         upgrade: None,
         ready: None,
@@ -399,6 +400,38 @@ mod over_the_wire {
             .filter_map(|l| l.find("xfer_setup").map(|at| &l[at..]))
             .collect();
         assert_eq!(setups, ["xfer_setup: want_recv=1, want_send=0"]);
+    }
+
+    /// A message's `LIST` reads no body and sets nothing up: on a fresh
+    /// connection, made wanting nothing, it goes from DID to DONE; after
+    /// a retrieval over the same connection, whose socket is still
+    /// wanted for reading (`want_recv`, which nothing turns off), to
+    /// PERFORMING (`multistate_did`).
+    #[test]
+    fn a_listing_without_a_body_goes_to_done_on_a_fresh_connection() {
+        let listed: &[u8] = b"+OK 1 9\r\n";
+        let replies = [GREETING, CAPA, OK, OK, listed, MESSAGE, listed];
+        let talk = Conversation::replies(&replies, false).greeting();
+        let mut m = serving(&[&talk]);
+        let url = format!("pop3://u:p@127.0.0.1:{PORT}/1");
+        let list = |o: &mut Options| o.line.make_mut().unwrap().list_only = true;
+        let did = |ran: &Ran| -> Vec<String> {
+            let at = |l: &str| l.find("[DID] -> ").map(|at| l[at..].to_owned());
+            ran.text.lines().filter_map(at).collect()
+        };
+        let ran = tracing(&mut m, &plain(), &url, b"multi", list);
+        assert_eq!(ran.result, Ok(()), "{}", ran.text);
+        assert_eq!(did(&ran), ["[DID] -> [DONE]"], "{}", ran.text);
+        let ran = tracing(&mut m, &plain(), &url, b"multi", |_| {});
+        assert_eq!(ran.result, Ok(()), "{}", ran.text);
+        assert_eq!(did(&ran), ["[DID] -> [PERFORMING]"], "{}", ran.text);
+        let ran = tracing(&mut m, &plain(), &url, b"multi", list);
+        assert_eq!(ran.result, Ok(()), "{}", ran.text);
+        assert_eq!(did(&ran), ["[DID] -> [PERFORMING]"], "{}", ran.text);
+        assert_eq!(
+            talk.received(),
+            b"CAPA\r\nUSER u\r\nPASS p\r\nLIST 1\r\nRETR 1\r\nLIST 1\r\n"
+        );
     }
 
     #[test]
@@ -1463,10 +1496,11 @@ mod over_the_wire {
     /// The server's lines start no response's time: a command answered
     /// with no body marks none, where a body marks it as it comes, as the
     /// C build's `-w %{time_starttransfer}` has it (`cw_download_write`,
-    /// with `upload_done` never set).
+    /// with `upload_done` never set). The command without a body goes from
+    /// DID to DONE over its fresh connection.
     #[test]
     fn only_a_body_starts_the_response_s_time() {
-        let marked = |custom: &[u8], last: &[u8]| {
+        let marked = |custom: &[u8], last: &[u8], next: &str| {
             let talk =
                 Conversation::replies(&[GREETING, CAPA_USER, OK, OK, last], false).greeting();
             let mut m = serving(&[&talk]);
@@ -1475,15 +1509,12 @@ mod over_the_wire {
                 o.http.custom.make_mut().unwrap().method = Some(custom.to_vec());
             });
             assert_eq!(ran.result, Ok(()), "{}", ran.text);
-            assert!(
-                ran.text.contains("[MULTI] [DID] -> [PERFORMING]"),
-                "{}",
-                ran.text
-            );
+            let did = format!("[MULTI] [DID] -> [{next}]");
+            assert!(ran.text.contains(&did), "{}", ran.text);
             ran.text.contains("[PGRS-STARTTRANSFER]")
         };
-        assert!(!marked(b"DELE", OK));
-        assert!(marked(b"RETR", MESSAGE));
+        assert!(!marked(b"DELE", OK, "DONE"));
+        assert!(marked(b"RETR", MESSAGE, "PERFORMING"));
     }
 
     /// The back and forth reads on every pass without polling first: a

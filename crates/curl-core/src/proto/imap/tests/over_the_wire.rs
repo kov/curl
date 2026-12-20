@@ -960,8 +960,9 @@ fn the_request_says_what_it_is_set_up_to_move() {
 /// way to exchange on, as C's `want_recv` says: a FETCH whose literal
 /// came whole sets up nothing and goes to DONE, which reads the answer
 /// after it once `multi_done` has begun, as C's `imap_done` does; one
-/// after it that sets up nothing goes to DONE too, one on a fresh
-/// connection does not (`multistate_did`).
+/// after it that sets up nothing goes to DONE too, and so does one on a
+/// fresh connection,
+/// which is made wanting nothing (`multistate_did`).
 #[test]
 fn a_transfer_after_one_that_set_up_nothing_goes_to_done() {
     let fetched = b"* 1 FETCH (BODY[] {2}\r\nhi)\r\nA004 OK\r\n";
@@ -996,7 +997,8 @@ fn a_transfer_after_one_that_set_up_nothing_goes_to_done() {
     let mut m = serving(&[&talk]);
     let ran = tracing(&mut m, &plain(), list, b"multi", |_| {});
     assert_eq!(ran.result, Ok(()));
-    assert!(ran.text.contains("[DID] -> [PERFORMING]"), "{}", ran.text);
+    assert!(ran.text.contains("[DID] -> [DONE]"), "{}", ran.text);
+    assert!(!ran.text.contains("[PERFORMING]"), "{}", ran.text);
 }
 
 /// `imaps` speaks TLS from the start, asks no STARTTLS of a server that
@@ -2052,16 +2054,16 @@ fn meter(talk: &Conversation, url: &str) -> Vec<String> {
 }
 
 /// The meter starts over as the request is made (`imap_regular_transfer`'s
-/// `Curl_pgrsReset`), drawn again at once: a `LIST` draws C's five lines
-/// of nothing (`curl -o /dev/null imap://...` against the C build), a
-/// `FETCH` whose literal came whole, which goes from DID to DONE without
-/// its request done, C's two.
+/// `Curl_pgrsReset`), drawn again at once: a `LIST` on a fresh connection
+/// and a `FETCH` whose literal came whole, each going from DID to DONE,
+/// draw C's two lines of nothing (`curl -o /dev/null imap://...` against
+/// the C build, its server answering at once or 0.4 s late).
 #[test]
 fn the_meter_starts_over_as_the_request_is_made() {
     let zeros = "  0      0   0      0   0      0      0      0                              0";
     let talk =
         Conversation::replies(&[GREETING, CAPABILITY, LOGGED_IN, b"A003 OK\r\n"], false).greeting();
-    assert_eq!(meter(&talk, "imap://u:p@127.0.0.1:PORT/"), [zeros; 5]);
+    assert_eq!(meter(&talk, "imap://u:p@127.0.0.1:PORT/"), [zeros; 2]);
     assert_eq!(meter(&fetching(&[]), FETCH_URL), [zeros; 2]);
 }
 

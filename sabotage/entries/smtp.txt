@@ -443,3 +443,14 @@ features: test-util
         let Some(rcpt) = self.recipient(cx)? else {
             return Ok(());
         };
+
+=== a fresh SMTP connection is taken to want its socket, a command going to PERFORMING
+file: crates/curl-core/src/proto/smtp.rs
+witness: curl-core proto::smtp::tests::over_the_wire::what_the_last_transfer_set_up_stays_with_the_connection
+features: test-util
+--- old
+            auth_offered: false,
+            no_socket: true,
+--- new
+            auth_offered: false,
+            no_socket: false,

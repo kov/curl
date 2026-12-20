@@ -1361,10 +1361,9 @@ impl ProtoState {
     pub(crate) fn exchanges(&self) -> bool {
         match *self {
             ProtoState::File(_) => false,
-            // POP3 never says its transfer has no socket, so the
-            // connection's stays its to receive on (`want_recv`), body or
-            // not.
-            ProtoState::Http(_) | ProtoState::Pop3(_) => true,
+            ProtoState::Http(_) => true,
+            // A body to read, or a connection a body was read from.
+            ProtoState::Pop3(ref r) => r.exchanges(),
             // A literal to read, a body to send, or the answer after
             // either (`imap_done`'s FETCH_FINAL and APPEND_FINAL).
             ProtoState::Imap(ref r) => r.exchanges(),

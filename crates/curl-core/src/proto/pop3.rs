@@ -99,6 +99,11 @@ pub(crate) struct Pop3Conn {
     preferred: AuthTypes,
     /// The server offers `STLS` (`tls_supported`).
     tls_offered: bool,
+    /// Nothing is set up to exchange after a request on it (`want_recv`
+    /// and `want_send` both off): so a connection is made, until a
+    /// transfer on it reads a body (`Curl_xfer_setup_recv`). A transfer
+    /// that reads none goes from DID to DONE while it is.
+    no_socket: bool,
     /// What of its route few routes have, the credentials it logs in
     /// with among it, its first transfer's (`conn->creds`): the route
     /// owns them.
@@ -318,6 +323,9 @@ pub(crate) struct Request {
     in_place: crate::multi::state::tls::InPlace,
     /// The answers' bytes (`req.headerbytecount`).
     header_bytes: u64,
+    /// The request, made, has nothing to exchange after it: the
+    /// connection's say once the command is answered.
+    nothing_after: bool,
 }
 
 /// The ways a step of the back and forth can fail.
@@ -366,6 +374,7 @@ impl Request {
             eob: Eob::default(),
             in_place: Default::default(),
             header_bytes: 0,
+            nothing_after: false,
         })
     }
 
@@ -385,6 +394,13 @@ impl Request {
     /// scheme outside HTTP's, `req.bytecount + req.headerbytecount`).
     pub(crate) fn received_nothing(&self) -> bool {
         self.header_bytes == 0 && self.base.pipeline.bytecount() == 0 && !self.no_body
+    }
+
+    /// Whether the request, once made, has anything more to do over the
+    /// connection before DONE: a body to read, or the socket a body was
+    /// read from last on it (`want_recv`, which nothing turns off).
+    pub(crate) fn exchanges(&self) -> bool {
+        !self.nothing_after
     }
 
     /// What the body waits for on the connection's socket.
@@ -454,6 +470,7 @@ impl Request {
             offered: AuthTypes::NONE,
             preferred: AuthTypes::ANY,
             tls_offered: false,
+            no_socket: true,
             cold: cold.clone(),
             upgrade: lease.conn().net_route().and_then(|r| r.upgrade().cloned()),
             ready: None,
@@ -965,6 +982,7 @@ impl Request {
         if self.body {
             // Read, for as long as the body is (`Curl_xfer_setup_recv`).
             self.receive.start_to_end(cx);
+            pc.no_socket = false;
             let after = pc.pp.after_reply().unwrap_or_default();
             let n = after.len();
             if n > 0 {
@@ -979,6 +997,7 @@ impl Request {
             let n = after.len();
             pc.pp.consume_after_reply(n);
         }
+        self.nothing_after = pc.no_socket;
         set_state(cx, pc, State::Stop);
         Ok(())
     }

@@ -264,14 +264,13 @@ features: test-util
                 // (`upload_done` stays unset).
                 true,
 
-=== a POP3 command without a body skips the perform state
+=== a POP3 retrieval skips the perform state
 file: crates/curl-core/src/proto/mod.rs
 witness: curl-core proto::pop3::tests::over_the_wire::only_a_body_starts_the_response_s_time
 features: test-util
 --- old
-            ProtoState::Http(_) | ProtoState::Pop3(_) => true,
+            ProtoState::Pop3(ref r) => r.exchanges(),
 --- new
-            ProtoState::Http(_) => true,
             ProtoState::Pop3(_) => false,
 
 === the POP3 state machine reads on past the reply that stopped it
@@ -457,3 +456,24 @@ features: test-util
 --- new
         crate::deliver::write_resp(cx, 0, true, Err(cut));
         Ok(())
+
+=== a fresh POP3 connection is taken to want its socket, a LIST without a body going to PERFORMING
+file: crates/curl-core/src/proto/pop3.rs
+witness: curl-core proto::pop3::tests::over_the_wire::a_listing_without_a_body_goes_to_done_on_a_fresh_connection
+features: test-util
+--- old
+            tls_offered: false,
+            no_socket: true,
+--- new
+            tls_offered: false,
+            no_socket: false,
+
+=== a POP3 retrieval leaves its connection wanting nothing, the LIST after it going to DONE
+file: crates/curl-core/src/proto/pop3.rs
+witness: curl-core proto::pop3::tests::over_the_wire::a_listing_without_a_body_goes_to_done_on_a_fresh_connection
+features: test-util
+--- old
+            self.receive.start_to_end(cx);
+            pc.no_socket = false;
+--- new
+            self.receive.start_to_end(cx);

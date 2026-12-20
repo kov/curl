@@ -318,3 +318,14 @@ witness: curl-core proto::pingpong::imap::tests::a_literal_ends_its_line_outside
             b'"' => quoted = !quoted,
 --- new
             b'"' => {}
+
+=== a fresh IMAP connection is taken to want its socket, a LIST going to PERFORMING
+file: crates/curl-core/src/proto/imap.rs
+witness: curl-core proto::imap::tests::over_the_wire::a_transfer_after_one_that_set_up_nothing_goes_to_done
+features: test-util
+--- old
+            ir_offered: false,
+            no_socket: true,
+--- new
+            ir_offered: false,
+            no_socket: false,

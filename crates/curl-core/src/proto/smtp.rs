@@ -100,10 +100,10 @@ pub(crate) struct SmtpConn {
     utf8_offered: bool,
     /// The server offers `AUTH` (`auth_supported`).
     auth_offered: bool,
-    /// The last transfer on it set up nothing to exchange after its
-    /// request (`want_recv` and `want_send` both off, which
-    /// `Curl_xfer_setup_nop` leaves on the connection): the next one that
-    /// sets up nothing either goes from DID to DONE.
+    /// Nothing is set up to exchange after a request on it (`want_recv`
+    /// and `want_send` both off): so a connection is made, and so
+    /// `Curl_xfer_setup_nop` leaves it. A transfer that sets up nothing
+    /// itself goes from DID to DONE.
     no_socket: bool,
     /// What of its route few routes have, the credentials it logs in
     /// with among it (`conn->creds`): the route owns them.
@@ -533,7 +533,7 @@ impl Request {
             size_offered: false,
             utf8_offered: false,
             auth_offered: false,
-            no_socket: false,
+            no_socket: true,
             cold: cold.clone(),
             upgrade: lease.conn().net_route().and_then(|r| r.upgrade().cloned()),
             ready: None,

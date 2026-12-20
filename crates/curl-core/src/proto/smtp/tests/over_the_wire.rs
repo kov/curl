@@ -1093,10 +1093,10 @@ fn what_the_last_transfer_set_up_stays_with_the_connection() {
     let ran = tracing(&mut m, &plain(), URL, b"multi", |_| {});
     assert_eq!(ran.result, Ok(()), "{}", ran.text);
     assert_eq!(from(&ran.text, "[DID] -> "), ["[DID] -> [PERFORMING]"]);
-    // A fresh connection has set up nothing yet.
+    // A fresh connection has set up nothing yet, and wants nothing.
     let talk = Conversation::replies(&[GREETING, EHLO, help], false).greeting();
     let ran = tracing(&mut serving(&[&talk]), &plain(), URL, b"multi,smtp", |_| {});
-    assert_eq!(from(&ran.text, "[DID] -> "), ["[DID] -> [PERFORMING]"]);
+    assert_eq!(from(&ran.text, "[DID] -> "), ["[DID] -> [DONE]"]);
     assert!(!ran.text.contains("smtp_disconnect"), "{}", ran.text);
 }
 

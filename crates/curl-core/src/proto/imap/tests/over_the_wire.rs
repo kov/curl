@@ -297,6 +297,29 @@ fn a_url_without_a_mailbox_lists() {
     assert!(talk.received().ends_with(b"A003 LIST \"\" *\r\n"));
 }
 
+/// A message named without a mailbox is listed, not fetched, and the
+/// transfer ends with the LIST's answer: no FETCH was sent, so none is
+/// waited for. C's `imap_done` waits for a FETCH's answer whenever the
+/// URL names a UID or an index, gets none, and fails with 28 once the
+/// server's time to answer runs out (DIVERGENCE.md).
+#[test]
+fn a_message_without_a_mailbox_is_listed_and_not_waited_for() {
+    for url in [
+        "imap://u:p@127.0.0.1:PORT/;UID=1",
+        "imap://u:p@127.0.0.1:PORT/;MAILINDEX=1",
+    ] {
+        let listed = b"* LIST () \"/\" INBOX\r\nA003 OK\r\n";
+        let talk =
+            Conversation::replies(&[GREETING, CAPABILITY, LOGGED_IN, listed], false).greeting();
+        let mut m = serving(&[&talk]);
+        let ran = transfer(&mut m, &plain(), url, |_| {});
+        assert_eq!(ran.result, Ok(()), "{url}: {}", ran.text);
+        assert_eq!(ran.body, b"* LIST () \"/\" INBOX\r\n", "{url}");
+        assert!(talk.received().ends_with(b"A003 LIST \"\" *\r\n"), "{url}");
+        assert!(!ran.text.contains("FETCH_FINAL"), "{url}: {}", ran.text);
+    }
+}
+
 /// A query searches the mailbox; a custom command is sent as given,
 /// and a refusal of either is a quote error.
 #[test]

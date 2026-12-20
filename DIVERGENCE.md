@@ -286,6 +286,21 @@ so: weaknesses kept because C has them.
   same commands and exiting 13. Pinned by `a_ccc_s_shutdown_stalls_no_other_transfer`
   (`crates/curl-core/src/proto/ftp/tests.rs`).
 
+## Replies C waits for without asking
+
+- **A message named without a mailbox is listed, and the list ends the transfer.**
+  `imap://host/;UID=1`, or `;MAILINDEX=1`, names no mailbox to select, so `LIST "" *` is sent,
+  as C sends it, and its answer ends the transfer. C's `imap_done` then waits for a FETCH's
+  answer (`IMAP_FETCH_FINAL`) whenever the URL names a UID or an index, whatever was sent: no
+  FETCH went, so none comes, and C fails the transfer with 28 once the server's time to answer
+  runs out (`PINGPONG_TIMEOUT_MS`, 60 s unless set), or at the transfer's own limit if sooner.
+  Measured 2026-12-20 against the C build and a server answering the greeting, `CAPABILITY`
+  and `LIST` and then keeping the connection open: for both URLs C entered `FETCH_FINAL` after
+  the `LIST` and had not returned when a 10 s `timeout` killed it; left alone, it failed with
+  28 after 60.0 s. The rewrite's tool ended at once with the list, exit 0. Pinned by
+  `a_message_without_a_mailbox_is_listed_and_not_waited_for`
+  (`crates/curl-core/src/proto/imap/tests/over_the_wire.rs`).
+
 ## Bodies C cannot send again
 
 - **A form part of nothing is sent again.** A part given a name but no content

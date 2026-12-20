@@ -329,3 +329,11 @@ features: test-util
 --- new
             ir_offered: false,
             no_socket: false,
+
+=== DONE waits for a FETCH's answer where the URL names a message and no FETCH was sent
+file: crates/curl-core/src/proto/imap.rs
+witness: curl-core proto::imap::tests::over_the_wire::a_message_without_a_mailbox_is_listed_and_not_waited_for
+--- old
+            Final::None => return Finish::Done(Ok(())),
+--- new
+            Final::None if self.asked.custom.is_some() || (self.asked.uid.is_none() && self.asked.mindex.is_none()) => return Finish::Done(Ok(())), Final::None => set_state(cx, pc, State::FetchFinal),

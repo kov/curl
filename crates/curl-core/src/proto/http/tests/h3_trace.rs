@@ -1038,6 +1038,30 @@ fn a_stream_closed_cleanly_mid_body_is_a_partial_file() {
     );
 }
 
+/// A stream whose connection a failed read ended is cancelled with
+/// nothing sent: C's stream close skips its egress on a connection out
+/// of its normal state (`Curl_ngtcp2_restricted`). The C build traces
+/// pytest's test_02_36 over HTTP/3 with 81920 bytes of URL so, the
+/// server's close read ("read_pkt -> ERR_DRAINING") and then "easy
+/// handle is done" with no egress and no "cancel stream" line.
+#[test]
+fn a_stream_of_an_ended_connection_is_cancelled_sending_nothing() {
+    // NGTCP2_ERR_DRAINING: the peer's CONNECTION_CLOSE was read.
+    let ran = closed_early(short_body(vec![Told::ReadFails(-224)]));
+    assert_eq!(ran.result, Err(ErrorKind::RecvError));
+    let said = lines(&ran, &["[HTTP/3]"]);
+    let done = said
+        .iter()
+        .position(|l| l == "[HTTP/3] [0] easy handle is done")
+        .unwrap_or_else(|| panic!("{said:#?}"));
+    assert!(
+        !said[done..]
+            .iter()
+            .any(|l| l.starts_with("[HTTP/3] egress") || l.contains("cancel stream")),
+        "{said:#?}"
+    );
+}
+
 /// The connection lost mid-body, the peer closing it, fails the transfer
 /// as a receive (`cf_ngtcp2_recv`'s failed ingress), not as a response
 /// that ended; ended, the connection takes no stream again, and is

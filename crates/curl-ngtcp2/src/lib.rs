@@ -1367,6 +1367,12 @@ impl curl_core::http3::Connection for Connection {
         matches!(contract, Contract::Ending(_))
     }
 
+    fn restricted(&self) -> bool {
+        // SAFETY: the state, between calls.
+        let contract = unsafe { (*self.inner.ptr()).contract };
+        contract != Contract::Sound
+    }
+
     fn peer_idle_timeout(&self) -> Option<Duration> {
         let conn = self.asked(Ask::Sound).ok()?;
         // SAFETY: the connection; its peer's parameters, or none yet.

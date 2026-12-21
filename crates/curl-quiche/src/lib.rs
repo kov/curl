@@ -902,6 +902,12 @@ impl curl_core::http3::Connection for Connection {
         false
     }
 
+    /// quiche's filter flushes as it closes a stream whatever the
+    /// connection's state (`cf_quiche_stream_close`).
+    fn restricted(&self) -> bool {
+        false
+    }
+
     /// None the filter weighs: quiche closes an idle connection itself.
     fn peer_idle_timeout(&self) -> Option<Duration> {
         None

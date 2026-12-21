@@ -734,6 +734,10 @@ impl Connection for FakeConnection {
             .ended
     }
 
+    fn restricted(&self) -> bool {
+        self.ended()
+    }
+
     fn peer_idle_timeout(&self) -> Option<Duration> {
         self.script
             .lock()

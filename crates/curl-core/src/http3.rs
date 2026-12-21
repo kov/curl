@@ -591,6 +591,10 @@ pub trait Connection: fmt::Debug + Send {
     /// stream again.
     fn ended(&self) -> bool;
 
+    /// Out of its normal state: ended, or a packet left part filled
+    /// (`Curl_ngtcp2_restricted`). A stream closed then sends nothing.
+    fn restricted(&self) -> bool;
+
     /// The peer's idle timeout, if it set one.
     fn peer_idle_timeout(&self) -> Option<Duration>;
 

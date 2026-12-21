@@ -1994,3 +1994,14 @@ features: test-util,debug-hooks
     let body = !(eos && rest.is_empty());
 --- new
     let body = step.req.body.is_some() && !(eos && rest.is_empty());
+
+=== a stream of an ngtcp2 connection out of its normal state is cancelled with an egress
+file: crates/curl-core/src/conn/quic.rs
+witness: curl-core proto::http::tests::h3_trace::a_stream_of_an_ended_connection_is_cancelled_sending_nothing
+--- old
+        if self.conn.restricted() {
+            return;
+        }
+        if let Err(kind) = self.egress(cx) {
+--- new
+        if let Err(kind) = self.egress(cx) {

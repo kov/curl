@@ -1062,7 +1062,9 @@ impl Quic {
     }
 
     /// Stop `stream` both ways as cancelled, nothing more heard of it,
-    /// and send what that says (`Curl_cf_ngtcp2_h3_stream_close`).
+    /// and send what that says (`Curl_cf_ngtcp2_h3_stream_close`): ngtcp2's
+    /// connection out of its normal state, ended by a failed read say,
+    /// sends nothing.
     pub(crate) fn cancel(&mut self, cx: &mut dyn QuicIo, stream: StreamId) {
         // quiche's filter shuts a stream with no error
         // (`cf_quiche_stream_close`).
@@ -1071,6 +1073,9 @@ impl Quic {
             Flavour::Quiche => (H3Error::NO_ERROR, "stream close, flush egress"),
         };
         self.conn.get_mut().cancel(stream, error);
+        if self.conn.restricted() {
+            return;
+        }
         if let Err(kind) = self.egress(cx) {
             let (id, code) = (stream.0, kind.number());
             cx.of(

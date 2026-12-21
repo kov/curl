@@ -301,6 +301,61 @@ fn says_which_tls_option_overrides_which() {
     );
 }
 
+/// An active download whose server never answers RETR, nor connects to
+/// the port it was given, ends once the connect limit is spent, counted
+/// for that data connection, not at `--max-time`.
+#[test]
+fn an_active_data_connection_never_made_ends_at_the_connect_limit() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let server = std::thread::spawn(move || {
+        let (tcp, _) = curl_core::test_server::accept(&listener);
+        tcp.set_read_timeout(Some(std::time::Duration::from_secs(30)))
+            .unwrap();
+        let mut out = tcp.try_clone().unwrap();
+        let mut read = BufReader::new(tcp);
+        out.write_all(b"220 hi\r\n").unwrap();
+        loop {
+            let mut line = String::new();
+            if read.read_line(&mut line).unwrap_or(0) == 0 {
+                break;
+            }
+            let answer: &str = match line.split([' ', '\r']).next().unwrap_or("") {
+                "USER" => "331 password?\r\n",
+                "PASS" => "230 in\r\n",
+                "PWD" => "257 \"/\" is it\r\n",
+                "EPRT" | "PORT" | "TYPE" => "200 fine\r\n",
+                "SIZE" => "213 3\r\n",
+                // Held until the client goes.
+                _ => continue,
+            };
+            out.write_all(answer.as_bytes()).unwrap();
+        }
+    });
+    let url = format!("ftp://127.0.0.1:{port}/f");
+    let start = std::time::Instant::now();
+    let r = curl(&[
+        "-sS",
+        "-P",
+        "127.0.0.1",
+        "--connect-timeout",
+        "1",
+        "-m",
+        "20",
+        "-o",
+        NULL,
+        &url,
+    ]);
+    let took = start.elapsed();
+    server.join().unwrap();
+    assert_ne!(r.code, 0, "{}", r.stderr);
+    assert!(
+        took < std::time::Duration::from_secs(10),
+        "{took:?}: {}",
+        r.stderr
+    );
+}
+
 /// The command that stored an upload, and the bytes stored.
 type Stored = Option<(String, Vec<u8>)>;
 

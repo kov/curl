@@ -1274,3 +1274,20 @@ features: test-util,debug-hooks
     received: super::Received,
 ) -> TransferState {
     let _ = (run, received);
+
+=== a data connection still to be made in DO is never judged against the connect limit after the step
+file: crates/curl-core/src/multi/state.rs
+witness: curl-tool an_active_data_connection_never_made_ends_at_the_connect_limit
+features: debug-hooks
+--- old
+            if !x.proto.times_itself() =>
+--- new
+            if false =>
+
+=== a request out of time in DONE takes its exchange as cut short
+file: crates/curl-core/src/multi/state.rs
+witness: curl-core proto::ftp::tests::a_download_done_out_of_time_draws_the_meter_s_last_line
+--- old
+                    if d.reached == Reached::Unmade {
+--- new
+                    if d.reached != Reached::Unmade {

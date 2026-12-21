@@ -757,6 +757,76 @@ fn the_data_connection_closes_with_its_transfer() {
     drop(m);
 }
 
+/// What the meter wrote.
+#[derive(Clone, Default)]
+struct Meter(Arc<Lock<Vec<u8>>>);
+
+impl crate::handler::TextSink for Meter {
+    fn write(&self, text: &[u8]) {
+        self.0.lock().unwrap().extend_from_slice(text);
+    }
+}
+
+/// Takes the body as the clock moves on by `took`.
+struct SlowWriter {
+    clock: ManualClock,
+    took: std::time::Duration,
+}
+
+impl WriteHandler for SlowWriter {
+    fn write(&self, _: &mut crate::handler::WriteCx<'_>, body: &[u8]) -> Write {
+        self.clock.advance(self.took);
+        Write::Took(body.len())
+    }
+}
+
+/// A download whose body, read within its time limit, took it past the
+/// limit reaches DONE out of time, and fails there. Its exchange went to
+/// its end, so the meter's last pass draws a line though the meter took
+/// stock less than a second before (C's `req.done`, which
+/// `multi_handle_timeout` leaves set).
+#[test]
+fn a_download_done_out_of_time_draws_the_meter_s_last_line() {
+    let talk = control(&[b"150 here\r\n226 done\r\n"]);
+    let file = data(b"hello").held();
+    let (mut m, _, clock) = clocked(&[&talk], &[&file]);
+    let meter = Meter::default();
+    let (id, _, text) = added(&mut m, URL, |o| {
+        o.limits.total = crate::time::TimeLimit::from_millis(2000);
+        o.progress = crate::options::Progress::Meter;
+        o.callbacks.stderr = Some(Handler::text(meter.clone()).unwrap());
+        let slow = SlowWriter {
+            clock: clock.clone(),
+            took: std::time::Duration::from_millis(600),
+        };
+        o.callbacks.write = Some(Handler::write(slow).unwrap());
+    });
+    for _ in 0..40 {
+        m.perform(&mut NoEvents).unwrap();
+    }
+    clock.advance(std::time::Duration::from_millis(1500));
+    file.allow(1);
+    for _ in 0..40 {
+        m.perform(&mut NoEvents).unwrap();
+    }
+    let ended = m.info_read().expect("ended");
+    let said = text.text();
+    assert_eq!(
+        (ended.id, ended.result),
+        (id, Err(ErrorKind::OperationTimedout)),
+        "{said}"
+    );
+    assert!(said.contains("[PERFORMING] -> [DONE]"), "{said}");
+    let drawn = String::from_utf8(meter.0.lock().unwrap().clone()).unwrap();
+    let lines: Vec<&str> = drawn
+        .split(['\r', '\n'])
+        .filter(|l| !l.is_empty())
+        .collect();
+    // Time Spent, the tenth column, as the time ran out: 2.1 s.
+    let spent = lines.last().and_then(|l| l.split_whitespace().nth(9));
+    assert_eq!(spent, Some("00:02"), "{lines:#?}");
+}
+
 /// Each answer DONE awaits, the server's verdict on the data and the
 /// answer to each command after the transfer, is said as C's blocking
 /// read of it says it (`getftpresponse`): its start, then what was read

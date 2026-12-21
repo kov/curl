@@ -182,6 +182,10 @@ fn main() {
             "a_resumed_get_stays_within_its_allocation_budget",
             a_resumed_get_stays_within_its_allocation_budget,
         ),
+        (
+            "a_doh_probe_s_records_are_said_without_its_mark",
+            a_doh_probe_s_records_are_said_without_its_mark,
+        ),
     ]
     .into_iter()
     .chain(binding::TESTS.iter().copied())
@@ -527,7 +531,15 @@ fn get_in(
     set: impl FnOnce(&mut Options),
     ssl: bool,
 ) -> Got {
-    get_using(m, &LIBRARIES, scheme, host, at, set, ssl)
+    get_using(
+        m,
+        &LIBRARIES,
+        scheme,
+        host,
+        at,
+        set,
+        ssl.then_some(&b"ssl"[..]),
+    )
 }
 
 /// As `get_in`, with `libraries`.
@@ -538,15 +550,15 @@ fn get_using(
     host: &str,
     at: SocketAddr,
     set: impl FnOnce(&mut Options),
-    ssl: bool,
+    traced: Option<&[u8]>,
 ) -> Got {
     let seen = track::untracked(|| Arc::new(Lock::new(Seen::default())));
     let (result, failure, chain, verify, early) = {
         let mut easy = Easy::new();
         easy.set_libraries(SharedLibraries::of_static(libraries));
-        if ssl {
+        if let Some(traced) = traced {
             let components = Components::new().unwrap();
-            components.configure(b"ssl");
+            components.configure(traced);
             easy.set_components(Some(components));
         }
         let o = easy.options_mut();
@@ -672,6 +684,53 @@ fn a_verified_get_reads_the_body() {
 
 /// The certificate must name the host among its alternative names
 /// (`ossl_verifyhost`): a common name naming it, without any, does not.
+/// A DoH probe's TLS records are said straight to the debug handler
+/// (`ossl_trace`'s `Curl_debug`), not as lines of its verbose output: they
+/// lack the `[DoH]` its own lines start with (runtests 2100).
+fn a_doh_probe_s_records_are_said_without_its_mark() {
+    let certs = certs("doh", "localhost", &["localhost"]);
+    let (at, server) = serve(&certs);
+    let doh = track::untracked(|| format!("https://127.0.0.1:{}/", at.port()).into_bytes());
+    // Over IPv4 and plain HTTP, one probe, for A, the server's one
+    // connection: its answer no DNS message, the name is not resolved.
+    // The probe is verbose as DoH is traced (`Curl_trc_ft_is_verbose`).
+    let mut m = multi(try_box(SystemClock::new()).unwrap());
+    let got = get_using(
+        &mut m,
+        &LIBRARIES,
+        "http",
+        "doh.example",
+        at,
+        |o| {
+            let doh_options = o.doh.make_mut().unwrap();
+            doh_options.url = Some(doh);
+            doh_options.verify_peer = false;
+            doh_options.verify_host = false;
+        },
+        Some(b"doh"),
+    );
+    server.join().unwrap();
+    let lines = &got.seen.lines;
+    assert_eq!(got.result, Err(ErrorKind::CouldntResolveHost), "{lines:#?}");
+    // The probe's own lines say whose they are; its records' do not.
+    assert!(
+        lines
+            .iter()
+            .any(|l| l.starts_with("[DoH] SSL connection using ")),
+        "{lines:#?}"
+    );
+    assert!(
+        lines
+            .iter()
+            .any(|l| l.starts_with("TLSv") && l.ends_with(", TLS handshake, Client hello (1):")),
+        "{lines:#?}"
+    );
+    assert!(
+        !lines.iter().any(|l| l.contains("[DoH] TLSv")),
+        "{lines:#?}"
+    );
+}
+
 fn a_name_the_certificate_lacks_fails_the_host_check() {
     let certs = certs("wrongname", "localhost", &["elsewhere.example"]);
     let (at, server) = serve(&certs);

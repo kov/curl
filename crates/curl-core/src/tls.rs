@@ -1235,6 +1235,16 @@ impl TlsCx<'_> {
         self.cx.bytes(kind, bytes);
     }
 
+    /// A line of text for the transfer's debug handler, its end included,
+    /// handed over as it is (`Curl_debug` with `CURLINFO_TEXT`): not a
+    /// line of its verbose output, so without what `info` puts before
+    /// one, the work of the multi's the transfer does (a DoH probe's
+    /// `[DoH]`). Cut, as C's buffer cuts it, at 1023 bytes.
+    pub fn text(&mut self, line: fmt::Arguments<'_>) {
+        let line = crate::text::Text::<1023>::clipped(line).0;
+        self.cx.bytes(DebugKind::Text, line.bytes());
+    }
+
     /// The transfer traces to a debug handler (C's `data->set.fdebug`
     /// and `verbose`), which a library's trace of its records is for.
     pub fn debugs(&mut self) -> bool {

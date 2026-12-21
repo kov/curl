@@ -650,3 +650,15 @@ witness: curl-openssl a_common_name_alone_names_no_host
     }) {
         return Ok(matched);
     }
+
+=== a TLS record's line is said as verbose output, a DoH probe's with its `[DoH]`
+file: crates/curl-openssl/src/bio.rs
+witness: curl-openssl a_doh_probe_s_records_are_said_without_its_mark
+--- old
+        slot.io.cx().text(format_args!(
+            "{version} ({dir}), {record}, {name} ({msg_type}):\n"
+        ));
+--- new
+        slot.io.cx().info(format_args!(
+            "{version} ({dir}), {record}, {name} ({msg_type}):"
+        ));

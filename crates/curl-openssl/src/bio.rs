@@ -590,8 +590,10 @@ pub(crate) unsafe extern "C" fn trace(
         };
         let dir = if direction == 1 { "OUT" } else { "IN" };
         let version = text::Version(version);
-        slot.io.cx().info(format_args!(
-            "{version} ({dir}), {record}, {name} ({msg_type}):"
+        // Straight to the debug handler, not as a line of the transfer's
+        // verbose output: a DoH probe's says no `[DoH]` (`Curl_debug`).
+        slot.io.cx().text(format_args!(
+            "{version} ({dir}), {record}, {name} ({msg_type}):\n"
         ));
     }
     slot.io.cx().record(way, bytes);

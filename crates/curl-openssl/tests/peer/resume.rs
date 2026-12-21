@@ -323,8 +323,8 @@ fn early_pair(
         o.tls.options.make_mut().unwrap().ssl_options = SslOptions::EARLYDATA;
     };
     let libraries = speech.libraries;
-    let one = get_using(&mut m, libraries, "https", "localhost", at, set, false);
-    let two = get_using(&mut m, libraries, "https", "localhost", at, set, false);
+    let one = get_using(&mut m, libraries, "https", "localhost", at, set, None);
+    let two = get_using(&mut m, libraries, "https", "localhost", at, set, None);
     let seen = server.join().unwrap();
     assert_eq!(one.result, Ok(()), "{:#?}", one.seen.lines);
     assert_eq!(two.result, Ok(()), "{:#?}", two.seen.lines);

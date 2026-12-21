@@ -315,7 +315,7 @@ fn the_host_is_named_as_given_in_unicode() {
                 trusting(certs)(o);
                 o.resolve.set([resolve.as_bytes()]).unwrap();
             },
-            false,
+            None,
         );
         server.join().unwrap();
         got

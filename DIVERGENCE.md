@@ -294,7 +294,9 @@ so: weaknesses kept because C has them.
   returned after 40 s, with a 5 s one it returned after 5.4 s. Here the removal's DONE makes
   one pass that does not wait (`[SSH_SFTP_CLOSE] statemachine() -> 0, block=1`, or
   `[SSH_SCP_SEND_EOF]`), gives the rest up, and closes the connection, whose goodbye waits a
-  second at most and then frees what is left. Pinned by
+  second at most and then frees what is left: an SFTP file whose close is still unanswered
+  then never gets as far as the session's disconnect. Against a server that answers, both
+  builds say the whole goodbye. Pinned by
   `a_transfer_removed_midway_gives_its_close_up`, with the goodbye's bound by
   `the_goodbye_waits_a_second_at_most` and `the_goodbye_frees_all_past_its_deadline`
   (`crates/curl-core/src/proto/ssh/libssh2/tests.rs`).
@@ -313,6 +315,19 @@ so: weaknesses kept because C has them.
   28 after 60.0 s. The rewrite's tool ended at once with the list, exit 0. Pinned by
   `a_message_without_a_mailbox_is_listed_and_not_waited_for`
   (`crates/curl-core/src/proto/imap/tests/over_the_wire.rs`).
+
+- **A mail taken out of the multi with its body unsent is not waited for.** C's
+  `curl_multi_remove_handle` runs `smtp_done`, which waits blocking for the answer to the end
+  of the mail (`SMTP_POSTDATA`) though the end-of-data dot was never sent: no server can
+  answer, and the removal returns only when the server's time to answer runs out
+  (`PINGPONG_TIMEOUT_MS`, 60 s unless set) or the transfer's own, failing with 28
+  (`smtp_done(status=0, premature=1) -> 28`). Measured 2026-12-21 against the C build and a
+  local server, the mail removed half a second into its body: C's removal took 59.5 s, 4.5 s
+  with a 5 s server timeout, 2.5 s with a 3 s transfer timeout; the rewrite's took 0.1 ms in
+  each. Neither build sends the dot or `QUIT` (the connection is within the body, where either
+  would be read as more of it), and both close the connection, as the server's log shows.
+  Pinned by `a_mail_removed_with_its_body_unsent_closes_its_connection`
+  (`crates/curl-core/src/proto/smtp/tests/over_the_wire.rs`).
 
 ## Bodies C cannot send again
 

@@ -573,6 +573,24 @@ impl Request {
         Events::NONE
     }
 
+    /// What the control connection waits for while the data moves, the
+    /// transfer wanting `transfer` of its connections: FTP's filter, at
+    /// the head of the control connection's layers, gives the transfer's
+    /// wants to the data connection and leaves the control connection
+    /// waiting for input, and for output too while a command is part
+    /// sent (`cf_ftp_adjust_pollset`). A transfer that wants nothing
+    /// has no filter asked (`Curl_cfchain_adjust_pollset`).
+    pub(crate) fn control_interest(&self, transfer: Events, line: Option<&LineConn>) -> Events {
+        if transfer.is_empty() {
+            return Events::NONE;
+        }
+        match line {
+            Some(LineConn::Ftp(pc)) => drive::waits(&pc.pp) | Events::IN,
+            Some(_) => unreachable!("an FTP transfer's connection keeps FTP's state"),
+            None => Events::IN,
+        }
+    }
+
     /// What the transfer wants of the data connection: its bytes as the
     /// exchange moves them, unless paused; nothing while the request is
     /// made, its setup waiting for what it needs.

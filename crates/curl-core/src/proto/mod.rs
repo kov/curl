@@ -1778,6 +1778,23 @@ impl ProtoState {
         }
     }
 
+    /// What the made request's connection waits for once the protocol's
+    /// own filter, at the head of its layers, adjusts `asked`, the
+    /// request wanting `transfer` of all its connections: FTP's waits
+    /// for the control connection's input (`cf_ftp_adjust_pollset`); the
+    /// others have none and leave `asked` as it is.
+    pub(crate) fn filter_interest(
+        &self,
+        asked: Events,
+        transfer: Events,
+        line: Option<&crate::conn::line::LineConn>,
+    ) -> Events {
+        match *self {
+            ProtoState::Ftp(ref r) => r.control_interest(transfer, line),
+            _ => asked,
+        }
+    }
+
     /// What the made request waits for on a second connection beside its
     /// own: FTP's data.
     pub(crate) fn side_interest(&self, pause: Pause) -> Events {

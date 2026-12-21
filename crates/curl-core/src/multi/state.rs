@@ -1393,16 +1393,17 @@ impl TransferState {
                         (false, false) => Events::NONE,
                     };
                     let side_interest = x.proto.side_interest(pause);
-                    let events = slot.adjust_pollset(interest, x.proto.stream_sending());
+                    let transfer = interest | side_interest;
+                    // The protocol's own filter heads the connection's
+                    // layers: FTP's waits on the control connection.
+                    let filtered = x.proto.filter_interest(interest, transfer, slot.line());
+                    let events = slot.adjust_pollset(filtered, x.proto.stream_sending());
                     for s in slot.sockets() {
                         set.add(s, events)?;
                     }
                     // The data a second connection moves (`Curl_xfer_setup_recv`
                     // of `SECONDARYSOCKET`).
-                    if let Some(side) = x
-                        .proto
-                        .side_pollset(side_interest, interest | side_interest)
-                    {
+                    if let Some(side) = x.proto.side_pollset(side_interest, transfer) {
                         for (s, events) in side {
                             set.add(s, events)?;
                         }

@@ -1222,3 +1222,30 @@ witness: curl-core conn::tests::ftp_connections_serve_transfers_set_up_alike
 --- new
             (Some(have), Some(want)) => have.serves(want, *use_ssl, *want_use_ssl),
             _ => true,
+
+=== an FTP transfer's control connection is not polled while its data moves
+file: crates/curl-core/src/proto/ftp.rs
+witness: curl-core proto::ftp::tests::an_upload_s_control_connection_waits_for_input_beside_its_data
+--- old
+            Some(LineConn::Ftp(pc)) => drive::waits(&pc.pp) | Events::IN,
+--- new
+            Some(LineConn::Ftp(_)) => Events::NONE,
+
+=== an FTP transfer's control connection waits for what the transfer wants of its data
+file: crates/curl-core/src/multi/state.rs
+witness: curl-core proto::ftp::tests::an_upload_s_control_connection_waits_for_input_beside_its_data
+--- old
+                    let filtered = x.proto.filter_interest(interest, transfer, slot.line());
+--- new
+                    let filtered = transfer;
+
+=== a paused FTP transfer still polls its control connection
+file: crates/curl-core/src/proto/ftp.rs
+witness: curl-core proto::ftp::tests::a_paused_upload_polls_neither_of_its_connections
+--- old
+        if transfer.is_empty() {
+            return Events::NONE;
+        }
+        match line {
+--- new
+        match line {

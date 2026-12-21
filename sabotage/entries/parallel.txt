@@ -67,3 +67,12 @@ witness: curl-tool parallel_transfers_report_in_c_s_id_order
     let mut multi = Multi::new(MultiKind::Application, Ids::AsC)?;
 --- new
     let mut multi = Multi::new(MultiKind::Application, Ids::FromZero)?;
+
+=== a parallel transfer tried again goes at once, its `--retry-delay` not waited
+file: crates/curl-tool/src/operate/parallel.rs
+witness: curl-tool a_parallel_retry_waits_its_delay
+features: debug-hooks
+--- old
+                    entry.retry = (!wait.is_zero()).then(|| (Instant::now(), wait));
+--- new
+                    entry.retry = wait.is_zero().then(|| (Instant::now(), wait));

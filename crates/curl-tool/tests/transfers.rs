@@ -306,6 +306,59 @@ fn retries_for_as_long_as_allowed() {
     assert!((1..20).contains(&retries), "{retries}");
 }
 
+/// `--variable` takes a range of standard input's bytes, the next range
+/// counted from where the last stopped (test 786).
+#[test]
+fn a_variable_takes_ranges_of_standard_input() {
+    use std::io::Write as _;
+    let dir = Scratch::new("var-stdin");
+    dir.write("empty", b"");
+    let tool = std::env::var_os("CURL_TOOL_UNDER_TEST")
+        .map_or_else(|| PathBuf::from(env!("CARGO_BIN_EXE_curl")), PathBuf::from);
+    let mut child = Command::new(tool)
+        .args(["-q", "-s", "--variable", "name[5-15]@-"])
+        .args(["--variable", "next[0-2]@-"])
+        .args(["--expand-write-out", "{{name}}|{{next}}", &dir.url("empty")])
+        .current_dir(&dir.0)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut input = child.stdin.take().unwrap();
+    input
+        .write_all(b"On the first Monday of the month of April\n")
+        .unwrap();
+    drop(input);
+    let out = child.wait_with_output().unwrap();
+    assert_eq!(out.status.code(), Some(0));
+    assert_eq!(out.stdout, b"e first Mon|day");
+}
+
+/// A parallel transfer tried again waits its `--retry-delay` first, as a
+/// serial one does.
+#[test]
+fn a_parallel_retry_waits_its_delay() {
+    let dir = Scratch::new("retry-parallel");
+    let args = [
+        "-s",
+        "--parallel",
+        "--retry",
+        "1",
+        "--retry-all-errors",
+        "--retry-delay",
+        "1",
+        "-w",
+        "%{num_retries}",
+    ];
+    let missing = dir.url("missing");
+    let start = std::time::Instant::now();
+    let run = curl(&dir, &[&args[..], &[&missing]].concat());
+    let took = start.elapsed();
+    assert_eq!(run.code, 37);
+    assert_eq!(run.stdout, b"1");
+    assert!(took >= std::time::Duration::from_millis(900), "{took:?}");
+}
+
 /// `--url @file` reads URLs from a file, one a line, comments and blank
 /// lines left out; each is saved as `-O` names it, and never globbed.
 #[test]

@@ -1021,6 +1021,16 @@ mod tests {
         assert!(none.is_empty());
     }
 
+    /// `%{url.path}` keeps the dots of the URL's path with `--path-as-is`,
+    /// as the transfer sends it (`CURLU_PATH_AS_IS`), and squashes them
+    /// without.
+    #[test]
+    fn a_url_s_path_is_read_as_is_when_the_transfer_takes_it_so() {
+        let url = b"http://example.com/a/../b";
+        assert_eq!(url_part(url, Part::Path, true).unwrap(), b"/a/../b");
+        assert_eq!(url_part(url, Part::Path, false).unwrap(), b"/b");
+    }
+
     /// The pieces of `format`, as text, the way C writes them for a
     /// transfer that succeeded.
     fn render(format: &[u8]) -> Vec<u8> {

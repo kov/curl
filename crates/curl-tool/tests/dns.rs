@@ -186,6 +186,37 @@ fn the_servers_named_find_the_address() {
     assert!(asked.contains(&(28, "name.test".to_owned())), "{asked:?}");
 }
 
+/// A resolve by c-ares says the servers it asks and each query as it
+/// sends it, AAAA's first, as C's tool over c-ares traces them
+/// (`async_ares_init_lazy`, `Curl_async_getaddrinfo`).
+#[test]
+fn a_resolve_says_its_servers_and_queries() {
+    let (dns, _heard) = dns_server();
+    let http = http_server();
+    let servers = format!("127.0.0.1:{dns}");
+    let url = format!("http://name.test:{http}/");
+    let run = curl(&[
+        "-v",
+        "--trace-config",
+        "dns",
+        "--dns-servers",
+        &servers,
+        &url,
+    ]);
+    let said = String::from_utf8_lossy(&run.stderr);
+    assert_eq!(run.stdout, b"ok", "{said}");
+    let wanted = [
+        format!("* [DNS] ares: servers={servers}"),
+        "* [DNS] [AAAA] ares: query records for name.test".to_owned(),
+        "* [DNS] [A] ares: query records for name.test".to_owned(),
+    ];
+    let lines: Vec<&str> = said
+        .lines()
+        .filter(|l| wanted.contains(&l.to_string()))
+        .collect();
+    assert_eq!(lines, wanted, "{said}");
+}
+
 #[test]
 fn a_name_that_does_not_exist_is_said_as_c_ares_says_it() {
     let (dns, _heard) = dns_server();

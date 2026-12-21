@@ -482,6 +482,33 @@ mod tests {
         assert_eq!(read_stream_range(&mut s, 0, None).unwrap(), b"");
     }
 
+    /// A read a signal interrupted is made again; any other failed read
+    /// fails the range, though more would have come after it.
+    #[test]
+    fn a_range_reads_again_only_after_an_interrupted_read() {
+        /// A stream whose first read fails with `kind`, then gives `ab`.
+        struct FailsFirst(Option<std::io::ErrorKind>, &'static [u8]);
+        impl std::io::Read for FailsFirst {
+            fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+                if let Some(kind) = self.0.take() {
+                    return Err(kind.into());
+                }
+                let n = buf.len().min(self.1.len());
+                buf[..n].copy_from_slice(&self.1[..n]);
+                self.1 = &self.1[n..];
+                Ok(n)
+            }
+        }
+        let interrupted = std::io::ErrorKind::Interrupted;
+        let mut s = FailsFirst(Some(interrupted), b"ab");
+        assert_eq!(read_stream_range(&mut s, 0, None).unwrap(), b"ab");
+        let mut s = FailsFirst(Some(std::io::ErrorKind::Other), b"ab");
+        assert!(matches!(
+            read_stream_range(&mut s, 0, None),
+            Err(ParamError::ReadError)
+        ));
+    }
+
     fn quiet() -> Messages {
         let mut msgs = Messages::new();
         msgs.silent = true;

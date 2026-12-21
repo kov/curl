@@ -1254,6 +1254,8 @@ fn a_file_is_read_to_its_end() {
     assert_eq!(end, Some(Got::Error));
     assert_eq!(p.len(), 1, "one fill");
     assert!(p[0].ends_with(b"\r\n\r\nabc"), "{p:?}");
+    // The reader holds the file open, which on Windows keeps it.
+    drop(r);
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
@@ -1278,6 +1280,8 @@ fn unit3227_a_shrunk_file_fails_the_read() {
         r.next_for_test(&mut buf, &mut Script::default()),
         Got::Error
     );
+    // The reader holds the file open, which on Windows keeps it.
+    drop(r);
     std::fs::remove_dir_all(&dir).unwrap();
 }
 

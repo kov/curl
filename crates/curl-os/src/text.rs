@@ -102,7 +102,10 @@ impl<W: io::Write> io::Write for Writer<W> {
 /// feed as the line feed alone and ends at the first Ctrl-Z, as the
 /// UCRT's `_read` reads a file in text mode: a carriage return before
 /// anything else, or at the end, is kept, and nothing is read past the
-/// Ctrl-Z, then or later.
+/// Ctrl-Z, then or later. A read takes no more of the stream than it was
+/// asked for, but for the byte after a carriage return that ends it, so
+/// that the next reader of the stream, standard input's, starts where this
+/// one stopped, as the next reader of C's `stdin` does.
 #[derive(Debug)]
 pub struct Reader<R> {
     inner: R,
@@ -134,7 +137,8 @@ impl<R> Reader<R> {
 
 impl<R: io::Read> io::Read for Reader<R> {
     /// What is there to give, translated, reading `inner` only when
-    /// nothing is held and once more for a carriage return held last.
+    /// nothing is held and once more for a carriage return held last,
+    /// each time no more than `out` has room left for.
     fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
         if self.mode == Mode::Binary {
             return self.inner.read(out);
@@ -145,7 +149,8 @@ impl<R: io::Read> io::Read for Reader<R> {
                 if n > 0 {
                     break;
                 }
-                self.end = self.inner.read(&mut self.buf)?;
+                let room = out.len().min(CHUNK);
+                self.end = self.inner.read(&mut self.buf[..room])?;
                 self.at = 0;
                 if self.end == 0 {
                     break;
@@ -161,7 +166,8 @@ impl<R: io::Read> io::Read for Reader<R> {
                 // kept for it, at the start, whatever the read does to
                 // the room after it. A read that fails leaves it held,
                 // and gives what was translated before it.
-                let read = self.inner.read(&mut self.buf[1..]);
+                let room = (out.len() - n).min(CHUNK - 1);
+                let read = self.inner.read(&mut self.buf[1..=room]);
                 self.buf[0] = b'\r';
                 self.at = 0;
                 match read {
@@ -273,6 +279,25 @@ mod tests {
                 assert_eq!(read(Mode::Text, b"\r\r", each, out), b"\r\r");
             }
         }
+    }
+
+    /// A read takes from the stream no more than it has room for, and
+    /// one byte more after a carriage return it ends on: a second reader
+    /// of the stream reads on from there.
+    #[test]
+    fn reads_no_further_than_asked() {
+        let mut file = &b"0123\r\n45\r6789"[..];
+        let mut buf = [0; 4];
+        let mut read = |room: usize, left: &[u8]| {
+            let n = Reader::new(&mut file, Mode::Text)
+                .read(&mut buf[..room])
+                .unwrap();
+            assert_eq!(file, left);
+            buf[..n].to_vec()
+        };
+        assert_eq!(read(3, b"3\r\n45\r6789"), b"012");
+        assert_eq!(read(2, b"45\r6789"), b"3\n");
+        assert_eq!(read(4, b"789"), b"45\r6");
     }
 
     /// Nothing is read past a Ctrl-Z, however often it is asked.

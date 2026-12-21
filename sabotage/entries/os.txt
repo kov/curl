@@ -424,7 +424,7 @@ witness: curl-os text::tests::a_ctrl_z_ends_the_file_for_good
 file: crates/curl-os/src/text.rs
 witness: curl-os text::tests::reads_a_line_end_as_its_line_feed_up_to_a_ctrl_z
 --- old
-                let read = self.inner.read(&mut self.buf[1..]);
+                let read = self.inner.read(&mut self.buf[1..=room]);
                 self.buf[0] = b'\r';
                 self.at = 0;
                 match read {
@@ -532,3 +532,19 @@ witness: curl-os env::tests::reads_set_unset_empty_and_non_utf8_values
             (n, v.len() > buf.len())
 --- new
             (n, false)
+
+=== a text reader fills its whole chunk from the stream, and the next reader of standard input misses what it held
+file: crates/curl-os/src/text.rs
+witness: curl-os text::tests::reads_no_further_than_asked
+--- old
+                let room = out.len().min(CHUNK);
+--- new
+                let room = CHUNK;
+
+=== a text reader looks past a carriage return for all the room it has, not only what was asked
+file: crates/curl-os/src/text.rs
+witness: curl-os text::tests::reads_no_further_than_asked
+--- old
+                let room = (out.len() - n).min(CHUNK - 1);
+--- new
+                let room = CHUNK - 1;

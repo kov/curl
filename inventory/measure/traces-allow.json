@@ -183,6 +183,19 @@
    "divergence": "Traces C cuts short"
   },
   {
+   "id": "doh-body-whole",
+   "side": "both",
+   "cases": [
+    "2100",
+    "2101"
+   ],
+   "match": [
+    "^[0-9a-f]{4}: "
+   ],
+   "about": "the DoH probes' binary request bodies, which C's debug handler gets cut at their first zero byte, leaving the ids alone",
+   "divergence": "Traces C cuts short"
+  },
+  {
    "id": "417-new-connection",
    "side": "both",
    "cases": [

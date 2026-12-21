@@ -4320,8 +4320,12 @@ fn open_upload(
         // The debug test build takes the size from `CURL_UPLOAD_SIZE`,
         // as if the file had grown since (`pre_transfer`).
         #[cfg(feature = "debug-hooks")]
-        if let Some(n) =
-            curl_os::env::var_into(b"CURL_UPLOAD_SIZE", &mut [0u8; 32]).and_then(crate::memlimit)
+        // C reads the number the whole value starts with; the one its
+        // first 32 bytes start with differs only where zeros lead it past
+        // them.
+        if let curl_os::env::Var::Value(given) | curl_os::env::Var::TooLong { cut: given } =
+            curl_os::env::var_into(b"CURL_UPLOAD_SIZE", &mut [0u8; 32])
+            && let Some(n) = crate::memlimit(given)
         {
             size = Some(n);
         }

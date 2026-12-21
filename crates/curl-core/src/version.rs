@@ -269,7 +269,9 @@ impl fmt::Display for Components<'_> {
         // The debug test build says what `CURL_DEBUG_VERSION` says, as
         // much of it as C's buffer of 300 holds.
         #[cfg(feature = "debug-hooks")]
-        if let Some(given) = curl_os::env::var_into(b"CURL_DEBUG_VERSION", &mut [0u8; 299]) {
+        if let curl_os::env::Var::Value(given) | curl_os::env::Var::TooLong { cut: given } =
+            curl_os::env::var_into(b"CURL_DEBUG_VERSION", &mut [0u8; 299])
+        {
             return curl_alloc::Lossy(given).fmt(f);
         }
         write!(f, "libcurl/{}", self.0.version)?;

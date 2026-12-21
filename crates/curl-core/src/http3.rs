@@ -351,7 +351,13 @@ impl QlogDir {
     /// enough.
     pub fn from_env(mode: crate::options::FileMode) -> Option<QlogDir> {
         let mut buf = [0u8; QLOG_NAME_MAX];
-        QlogDir::from_value(curl_os::env::var_into(b"QLOGDIR", &mut buf), mode)
+        let value = match curl_os::env::var_into(b"QLOGDIR", &mut buf) {
+            curl_os::env::Var::Unset => None,
+            curl_os::env::Var::Value(dir) => Some(dir),
+            // No file in it has a name short enough.
+            curl_os::env::Var::TooLong { .. } => return None,
+        };
+        QlogDir::from_value(value, mode)
     }
 
     /// The directory `QLOGDIR`'s value `value` names, as `from_env`.

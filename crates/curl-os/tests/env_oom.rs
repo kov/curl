@@ -50,8 +50,9 @@ fn in_child() {
     assert!(!refused);
 
     let mut buf = [0u8; 8];
-    let (read, refused) = track::fail_after(0, || {
-        env::var_into(SET.as_bytes(), &mut buf).map(<[u8]>::len)
+    let (read, refused) = track::fail_after(0, || match env::var_into(SET.as_bytes(), &mut buf) {
+        env::Var::Value(v) => Some(v.len()),
+        env::Var::Unset | env::Var::TooLong { .. } => None,
     });
     assert_eq!(read, Some(5));
     assert!(!refused);

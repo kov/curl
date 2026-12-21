@@ -1081,11 +1081,16 @@ pub mod debug_info {
     /// The variable `name`'s leading digits, if it is set: 0 if it has
     /// none or they overflow (`curlx_str_number`).
     fn number(name: &str) -> Option<u64> {
-        // Read without allocating, as C's `getenv`, cut at 32 bytes: a
-        // number of more than 19 digits overflows anyway, so only one led
-        // by zeros whose digits run past the cut reads otherwise than in C.
+        // Read without allocating, as C's `getenv`, into 32 bytes.
         let mut buf = [0u8; 32];
-        let value = curl_os::env::var_into(name.as_bytes(), &mut buf)?;
+        let value = match curl_os::env::var_into(name.as_bytes(), &mut buf) {
+            curl_os::env::Var::Unset => return None,
+            curl_os::env::Var::Value(value) => value,
+            // A number of more than 19 digits overflows anyway, so only
+            // one led by zeros whose digits run past the cut reads
+            // otherwise than in C, which reads the whole value.
+            curl_os::env::Var::TooLong { cut } => cut,
+        };
         Some(leading_number(value))
     }
 

@@ -3982,7 +3982,12 @@ fn aaaa_await() -> Duration {
     #[cfg(feature = "debug-hooks")]
     {
         let mut buf = [0u8; 16];
-        if let Some(ms) = curl_os::env::var_into(b"CURL_DBG_HE_AAAA_AWAIT_MS", &mut buf)
+        // C reads the number the whole value starts with
+        // (`curlx_str_number`); this reads its first 16 bytes, whole, as
+        // a number, so a value with more after its digits (`30x`), led
+        // by `+`, or led by zeros past the cut reads otherwise than in C.
+        if let curl_os::env::Var::Value(ms) | curl_os::env::Var::TooLong { cut: ms } =
+            curl_os::env::var_into(b"CURL_DBG_HE_AAAA_AWAIT_MS", &mut buf)
             && let Some(ms) = core::str::from_utf8(ms)
                 .ok()
                 .and_then(|m| m.parse::<u32>().ok())

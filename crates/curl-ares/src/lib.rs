@@ -426,8 +426,13 @@ impl Resolving {
         #[cfg(feature = "debug-hooks")]
         let mut debug = [0u8; 256];
         #[cfg(feature = "debug-hooks")]
-        let servers = curl_os::env::var_into(b"CURL_DNS_SERVER", &mut debug)
-            .or(ask.options.servers.as_deref());
+        let servers = match curl_os::env::var_into(b"CURL_DNS_SERVER", &mut debug) {
+            curl_os::env::Var::Unset => ask.options.servers.as_deref(),
+            curl_os::env::Var::Value(servers) => Some(servers),
+            // C hands c-ares the whole list; this hands it the list's
+            // first 256 bytes.
+            curl_os::env::Var::TooLong { cut } => Some(cut),
+        };
         #[cfg(not(feature = "debug-hooks"))]
         let servers = ask.options.servers.as_deref();
         if let Some(servers) = servers {

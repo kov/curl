@@ -84,15 +84,24 @@ impl DebugVars {
     pub fn from_env() -> DebugVars {
         #[cfg(feature = "debug-hooks")]
         {
-            use curl_os::env::{is_set, var_into};
+            use curl_os::env::{Var, is_set};
+            /// The variable `name`'s value in `buf`. C reads the number
+            /// the whole value starts with; the one its first 32 bytes
+            /// start with differs only where zeros lead it past them.
+            fn given<'b>(name: &[u8], buf: &'b mut [u8]) -> Option<&'b [u8]> {
+                match curl_os::env::var_into(name, buf) {
+                    Var::Unset => None,
+                    Var::Value(v) | Var::TooLong { cut: v } => Some(v),
+                }
+            }
             let mut bufs = [[0u8; 32]; 4];
             let [delay, fail_delay, max_threads, fail_starts] = &mut bufs;
             DebugVars::from_given(GivenVars {
-                delay: var_into(b"CURL_DBG_RESOLV_DELAY", delay),
-                fail_delay: var_into(b"CURL_DBG_RESOLV_FAIL_DELAY", fail_delay),
+                delay: given(b"CURL_DBG_RESOLV_DELAY", delay),
+                fail_delay: given(b"CURL_DBG_RESOLV_FAIL_DELAY", fail_delay),
                 fail_negative: is_set(b"CURL_DBG_RESOLV_FAIL_NEGATIVE"),
-                max_threads: var_into(b"CURL_DBG_RESOLV_MAX_THREADS", max_threads),
-                fail_starts: var_into(b"CURL_DBG_THRDPOOL_FAIL_STARTS", fail_starts),
+                max_threads: given(b"CURL_DBG_RESOLV_MAX_THREADS", max_threads),
+                fail_starts: given(b"CURL_DBG_THRDPOOL_FAIL_STARTS", fail_starts),
             })
         }
         #[cfg(not(feature = "debug-hooks"))]

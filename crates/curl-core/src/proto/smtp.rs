@@ -1333,7 +1333,11 @@ fn domain(path: &[u8]) -> Result<Vec<u8>, ErrorKind> {
 fn host_name(buf: &mut [u8; HOSTNAME_MAX + 1]) -> Option<&[u8]> {
     #[cfg(feature = "debug-hooks")]
     if curl_os::env::is_set(b"CURL_GETHOSTNAME") {
-        let name = fits(curl_os::env::var_into(b"CURL_GETHOSTNAME", buf)?)?;
+        let name = match curl_os::env::var_into(b"CURL_GETHOSTNAME", buf) {
+            curl_os::env::Var::Value(name) => fits(name)?,
+            // Too long for C's copy of it as well.
+            curl_os::env::Var::Unset | curl_os::env::Var::TooLong { .. } => return None,
+        };
         return Some(machine(name));
     }
     Some(machine(curl_os::net::host_name(buf)?))

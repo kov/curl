@@ -524,3 +524,11 @@ witness: curl-os text::tests::a_failed_read_after_a_held_carriage_return_loses_n
                         return if n > 0 { Ok(n) } else { Err(e) };
 --- new
                         return Err(e);
+
+=== a value longer than the buffer reads as the whole value, cut
+file: crates/curl-os/src/env.rs
+witness: curl-os env::tests::reads_set_unset_empty_and_non_utf8_values
+--- old
+            (n, v.len() > buf.len())
+--- new
+            (n, false)

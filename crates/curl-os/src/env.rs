@@ -46,19 +46,40 @@ pub fn is_set(name: &[u8]) -> bool {
     with_value(name, |value| value.is_some()).unwrap_or(false)
 }
 
-/// The variable `name`'s value copied into `buf`, as much of it as
-/// fits: `None` when it is unset. Allocates nothing.
-pub fn var_into<'b>(name: &[u8], buf: &'b mut [u8]) -> Option<&'b [u8]> {
-    with_value(name, |value| {
+/// What [`var_into`] found of a variable.
+#[must_use]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Var<'b> {
+    /// It is not set.
+    Unset,
+    /// Its whole value, which fit the buffer: as long as the buffer at
+    /// most.
+    Value(&'b [u8]),
+    /// Its value is longer than the buffer. `cut` is as much of it as
+    /// the buffer holds, its first bytes: not the value, but what a
+    /// reader that cuts at the same length (C's fixed buffers) reads.
+    TooLong { cut: &'b [u8] },
+}
+
+/// The variable `name`'s value copied into `buf`, if it fits; a value
+/// longer than `buf` is told apart from one that fills it. Allocates
+/// nothing.
+pub fn var_into<'b>(name: &[u8], buf: &'b mut [u8]) -> Var<'b> {
+    let found = with_value(name, |value| {
         value.map(|v| {
             let n = v.len().min(buf.len());
             buf[..n].copy_from_slice(&v[..n]);
-            n
+            (n, v.len() > buf.len())
         })
-    })
-    .ok()
-    .flatten()
-    .map(|n| &buf[..n])
+    });
+    match found {
+        // Memory for a name too long for the stack, or on Windows for a
+        // value too long for it, that could not be had: as `is_set`,
+        // read as unset.
+        Err(OutOfMemory) | Ok(None) => Var::Unset,
+        Ok(Some((n, false))) => Var::Value(&buf[..n]),
+        Ok(Some((n, true))) => Var::TooLong { cut: &buf[..n] },
+    }
 }
 
 /// The longest name read without allocating for its terminating NUL.
@@ -235,12 +256,20 @@ mod tests {
         assert!(is_set(EMPTY));
         assert!(!is_set(UNSET));
 
-        let mut buf = [0u8; 3];
-        assert_eq!(var_into(SET, &mut buf), Some(&b"val"[..]));
+        // Into a buffer: the value with room to spare, the value that
+        // fills the buffer exactly, and one byte too long for it.
         let mut buf = [0u8; 16];
-        assert_eq!(var_into(SET, &mut buf), Some(&b"value"[..]));
-        assert_eq!(var_into(BYTES, &mut buf), Some(NOT_UTF8));
-        assert_eq!(var_into(UNSET, &mut buf), None);
+        assert_eq!(var_into(SET, &mut buf), Var::Value(b"value"));
+        assert_eq!(var_into(BYTES, &mut buf), Var::Value(NOT_UTF8));
+        assert_eq!(var_into(EMPTY, &mut buf), Var::Value(b""));
+        assert_eq!(var_into(UNSET, &mut buf), Var::Unset);
+        let mut buf = [0u8; 5];
+        assert_eq!(var_into(SET, &mut buf), Var::Value(b"value"));
+        let mut buf = [0u8; 4];
+        assert_eq!(var_into(SET, &mut buf), Var::TooLong { cut: b"valu" });
+        assert_eq!(var_into(UNSET, &mut buf), Var::Unset);
+        assert_eq!(var_into(EMPTY, &mut []), Var::Value(b""));
+        assert_eq!(var_into(SET, &mut []), Var::TooLong { cut: b"" });
 
         // Names that can never be set.
         assert_eq!(var(b""), Ok(None));

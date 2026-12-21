@@ -736,7 +736,11 @@ impl<H: Host> Multi<H> {
         #[cfg(feature = "debug-hooks")]
         {
             let mut buf = [0u8; 24];
-            if let Some(given) = curl_os::env::var_into(b"CURL_DBG_MAX_TOTAL_CONNECTIONS", &mut buf)
+            // C reads the number the whole value starts with; the one its
+            // first 24 bytes start with differs only where zeros lead it
+            // past them.
+            if let curl_os::env::Var::Value(given) | curl_os::env::Var::TooLong { cut: given } =
+                curl_os::env::var_into(b"CURL_DBG_MAX_TOTAL_CONNECTIONS", &mut buf)
                 && let Some(max) = debug_max_total(given)
             {
                 limits.max_total = NonZeroU32::new(max);
@@ -2692,7 +2696,11 @@ fn graceful_shutdown() -> Duration {
     #[cfg(feature = "debug-hooks")]
     {
         let mut buf = [0u8; 32];
-        if let Some(given) = curl_os::env::var_into(b"CURL_GRACEFUL_SHUTDOWN", &mut buf)
+        // C reads the number the whole value starts with; the one its
+        // first 32 bytes start with differs only where zeros lead it past
+        // them.
+        if let curl_os::env::Var::Value(given) | curl_os::env::Var::TooLong { cut: given } =
+            curl_os::env::var_into(b"CURL_GRACEFUL_SHUTDOWN", &mut buf)
             && let Some(ms) = leading_ms(given)
         {
             return Duration::from_millis(u64::from(ms));

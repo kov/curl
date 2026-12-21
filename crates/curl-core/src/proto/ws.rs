@@ -149,7 +149,14 @@ impl Debugging {
 /// if it gives one.
 fn debug_number(name: &[u8]) -> Option<usize> {
     let mut buf = [0u8; 32];
-    let given = curl_os::env::var_into(name, &mut buf)?;
+    let given = match curl_os::env::var_into(name, &mut buf) {
+        curl_os::env::Var::Unset => return None,
+        curl_os::env::Var::Value(given) => given,
+        // C reads the number the whole value starts with; the one its
+        // first 32 bytes start with differs only where zeros lead it
+        // past them.
+        curl_os::env::Var::TooLong { cut } => cut,
+    };
     curl_number(given, DEBUG_MAX)
 }
 

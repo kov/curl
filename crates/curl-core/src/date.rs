@@ -17,7 +17,12 @@ pub(crate) fn cache_now(clock: i64) -> i64 {
     #[cfg(feature = "debug-hooks")]
     {
         let mut buf = [0u8; 24];
-        if let Some(given) = curl_os::env::var_into(b"CURL_TIME", &mut buf) {
+        // C reads the number the whole value starts with; the one its
+        // first 24 bytes start with differs only where zeros lead it
+        // past them.
+        if let curl_os::env::Var::Value(given) | curl_os::env::Var::TooLong { cut: given } =
+            curl_os::env::var_into(b"CURL_TIME", &mut buf)
+        {
             return given_time(given);
         }
     }

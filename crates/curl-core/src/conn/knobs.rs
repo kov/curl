@@ -94,15 +94,24 @@ impl SocketKnobs {
     pub fn from_env() -> SocketKnobs {
         #[cfg(feature = "debug-hooks")]
         {
-            use curl_os::env::{is_set, var_into};
+            use curl_os::env::{Var, is_set};
+            /// The variable `name`'s value in `buf`. C reads the number
+            /// the whole value starts with; the one its first 32 bytes
+            /// start with differs only where zeros lead it past them.
+            fn given<'b>(name: &[u8], buf: &'b mut [u8]) -> Option<&'b [u8]> {
+                match curl_os::env::var_into(name, buf) {
+                    Var::Unset => None,
+                    Var::Value(v) | Var::TooLong { cut: v } => Some(v),
+                }
+            }
             let mut bufs = [[0u8; 32]; 5];
             let [wblock, wpartial, rblock, rmax, wait] = &mut bufs;
             SocketKnobs::from_given(GivenKnobs {
-                wblock: var_into(b"CURL_DBG_SOCK_WBLOCK", wblock),
-                wpartial: var_into(b"CURL_DBG_SOCK_WPARTIAL", wpartial),
-                rblock: var_into(b"CURL_DBG_SOCK_RBLOCK", rblock),
-                rmax: var_into(b"CURL_DBG_SOCK_RMAX", rmax),
-                connect_wait_ms: var_into(b"CURL_DBG_SOCK_CONNECT_WAIT_MS", wait),
+                wblock: given(b"CURL_DBG_SOCK_WBLOCK", wblock),
+                wpartial: given(b"CURL_DBG_SOCK_WPARTIAL", wpartial),
+                rblock: given(b"CURL_DBG_SOCK_RBLOCK", rblock),
+                rmax: given(b"CURL_DBG_SOCK_RMAX", rmax),
+                connect_wait_ms: given(b"CURL_DBG_SOCK_CONNECT_WAIT_MS", wait),
                 fail_ipv6: is_set(b"CURL_DBG_SOCK_FAIL_IPV6"),
             })
         }

@@ -56,10 +56,11 @@ impl KeyLog {
     /// name, leaves it closed.
     pub fn open(&self) {
         let mut name = [0u8; NAME_MAX];
-        // A name too long to keep whole is cut to `NAME_MAX`, which no
-        // file has: it opens none.
-        if let Some(given) = curl_os::env::var_into(b"SSLKEYLOGFILE", &mut name) {
-            self.open_named(given);
+        match curl_os::env::var_into(b"SSLKEYLOGFILE", &mut name) {
+            curl_os::env::Var::Value(given) => self.open_named(given),
+            // No file has a name of `NAME_MAX` bytes or more: it opens
+            // none, as C's `fopen` of it fails.
+            curl_os::env::Var::Unset | curl_os::env::Var::TooLong { .. } => {}
         }
     }
 

@@ -9,6 +9,7 @@
 //! on it.
 
 use curl_alloc::{OutOfMemory, try_box};
+use curl_os::env::Var;
 
 use crate::sys::{self, Name};
 #[cfg(gss_set_neg_mechs)]
@@ -40,7 +41,7 @@ fn failure(minor: u32) -> sys::Status {
 }
 
 /// The credentials the variable names, if it is set, in `buf`.
-fn creds(buf: &mut [u8; CREDS]) -> Option<&[u8]> {
+fn creds(buf: &mut [u8; CREDS]) -> Var<'_> {
     curl_os::env::var_into(VARIABLE, buf)
 }
 
@@ -75,7 +76,13 @@ impl Cred {
 #[cfg(gss_set_neg_mechs)]
 pub(crate) fn mechanisms() -> Result<([&'static [u8]; 2], usize), sys::Status> {
     let mut buf = [0; CREDS];
-    let creds = creds(&mut buf).ok_or(failure(INVALID_CREDS))?;
+    let creds = match creds(&mut buf) {
+        Var::Unset => return Err(failure(INVALID_CREDS)),
+        Var::Value(creds) => creds,
+        // C looks for `NTLM` in the whole value; this looks in its
+        // first `CREDS` bytes only.
+        Var::TooLong { cut } => cut,
+    };
     if contains(creds, b"NTLM") {
         Ok(([KRB5_OID, NTLMSSP_OID], 2))
     } else {
@@ -140,9 +147,10 @@ pub(crate) fn init(
     input: Option<&[u8]>,
 ) -> Result<Init, sys::Status> {
     let mut buf = [0; CREDS];
+    // No room for their NUL in C's copy: refused, as is a value longer.
     let creds = match creds(&mut buf) {
-        Some(creds) if creds.len() < CREDS => creds,
-        _ => return Err(failure(INVALID_CREDS)),
+        Var::Value(creds) if creds.len() < CREDS => creds,
+        Var::Unset | Var::Value(_) | Var::TooLong { .. } => return Err(failure(INVALID_CREDS)),
     };
     if ctx.as_ref().is_some_and(|c| c.creds() != creds) {
         return Err(failure(INVALID_CREDS));

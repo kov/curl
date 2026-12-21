@@ -651,8 +651,7 @@ fn first_choosing<H: Host>(c: &Connecting, cx: &StepCx<'_, H>) -> Choosing {
 fn awaits_record() -> bool {
     #[cfg(feature = "debug-hooks")]
     {
-        let mut buf = [0u8; 4];
-        curl_os::env::var_into(b"CURL_DBG_AWAIT_HTTPSRR", &mut buf).is_some()
+        curl_os::env::is_set(b"CURL_DBG_AWAIT_HTTPSRR")
     }
     #[cfg(not(feature = "debug-hooks"))]
     {

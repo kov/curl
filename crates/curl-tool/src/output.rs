@@ -594,9 +594,11 @@ fn open_unclobbered(name: &mut Vec<u8>) -> std::io::Result<File> {
     let mut max = MAX_CLOBBER;
     // The debug test build takes the limit from `CURL_MAX_CLOBBER`.
     #[cfg(feature = "debug-hooks")]
-    if let Some(n) = curl_os::env::var_into(b"CURL_MAX_CLOBBER", &mut [0u8; 32])
-        .and_then(crate::memlimit)
-        .filter(|&n| n <= 100_000)
+    // C reads the number the whole value starts with; the one its first
+    // 32 bytes start with differs only where zeros lead it past them.
+    if let curl_os::env::Var::Value(given) | curl_os::env::Var::TooLong { cut: given } =
+        curl_os::env::var_into(b"CURL_MAX_CLOBBER", &mut [0u8; 32])
+        && let Some(n) = crate::memlimit(given).filter(|&n| n <= 100_000)
     {
         max = n as u32;
     }
@@ -1194,7 +1196,14 @@ impl Stream {
                 }
                 if names_location(name) {
                     let mut buf = [0u8; 64];
-                    let vte = curl_os::env::var_into(b"VTE_VERSION", &mut buf);
+                    let vte = match curl_os::env::var_into(b"VTE_VERSION", &mut buf) {
+                        curl_os::env::Var::Unset => None,
+                        curl_os::env::Var::Value(v) => Some(v),
+                        // C reads the version the whole value starts
+                        // with; the one its first 64 bytes start with
+                        // differs only where zeros lead it past them.
+                        curl_os::env::Var::TooLong { cut } => Some(cut),
+                    };
                     self.linked_location(value, url, vte);
                 } else {
                     self.fwrite(value);

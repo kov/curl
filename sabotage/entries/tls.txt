@@ -1106,3 +1106,11 @@ witness: curl-core tls::cache::tests::a_host_named_in_unicode_keys_its_sessions_
         (&self.key[self.key_len..self.name_end], self.kind)
 --- new
         (&self.key[self.key_len..], self.kind)
+
+=== a broken TLS session's layer hides what the layers below it hold
+file: crates/curl-core/src/conn/tls.rs
+witness: curl-core conn::tls::tests::a_broken_session_says_what_is_pending_below_it
+--- old
+            return !self.early.is_empty() || below.data_pending();
+--- new
+            return !self.early.is_empty();

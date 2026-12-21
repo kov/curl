@@ -909,6 +909,16 @@ mod tests {
         send: Ends,
         f: impl FnOnce(&mut dyn Layer, Below<'_>, &mut Noting),
     ) -> Vec<&'static str> {
+        answering_over(None, recv, send, f)
+    }
+
+    /// `answering`, the layer over `under` if there is one.
+    fn answering_over(
+        under: Option<Box<dyn Layer>>,
+        recv: Ends,
+        send: Ends,
+        f: impl FnOnce(&mut dyn Layer, Below<'_>, &mut Noting),
+    ) -> Vec<&'static str> {
         let clock = ManualClock::new().unwrap();
         let at = std::net::SocketAddr::from(([127, 0, 0, 1], 1));
         let mut net = FakeNet::new(clock)
@@ -921,14 +931,17 @@ mod tests {
             send,
             reached: std::sync::Arc::clone(&reached),
         };
-        let mut layers = [TlsLayer::boxed(
-            try_box(session).unwrap(),
-            Vec::new(),
-            SessionPeer::testing(),
-            OwnSessions::default(),
-            Component::Ssl,
-        )
-        .unwrap()];
+        let mut layers: Vec<Box<dyn Layer>> = under.into_iter().collect();
+        layers.push(
+            TlsLayer::boxed(
+                try_box(session).unwrap(),
+                Vec::new(),
+                SessionPeer::testing(),
+                OwnSessions::default(),
+                Component::Ssl,
+            )
+            .unwrap(),
+        );
         let (top, rest) = layers.split_last_mut().unwrap();
         let mut cx = Noting(None);
         let shaken = top.connect(&mut cx, Below::new(rest, &*socket));
@@ -970,6 +983,25 @@ mod tests {
             use_after(layer, below, cx);
         });
         assert_eq!(reached, ["send"]);
+    }
+
+    /// A broken session's layer still says what the layers below it hold,
+    /// as C's `ssl_cf_data_pending` asks the next filter whatever its own
+    /// library says: only the library is not asked.
+    #[test]
+    fn a_broken_session_says_what_is_pending_below_it() {
+        let held = crate::conn::layer::testing::holding(b"held");
+        let reached = answering_over(
+            Some(held),
+            Ends::Fails,
+            Ends::Fine,
+            |layer, mut below, cx| {
+                let mut out = [0u8; 4];
+                assert!(layer.recv(cx, below.reborrow(), &mut out).is_err());
+                assert!(layer.data_pending(below));
+            },
+        );
+        assert_eq!(reached, ["recv"]);
     }
 
     /// A read or write that fails with an error the library documents as

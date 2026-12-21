@@ -956,6 +956,12 @@ fn taken_back(dir: &str) -> String {
 /// wrote.
 #[test]
 fn a_server_named_file_is_given_up_to_a_write_out_file() {
+    // `%output{}` opens its file as text, as C's does.
+    const HONEST: &[u8] = if cfg!(windows) {
+        b"honest\r\n"
+    } else {
+        b"honest\n"
+    };
     let dir = scratch("taken-output");
     let honest = TcpListener::bind("127.0.0.1:0").unwrap();
     let other = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -995,7 +1001,7 @@ fn a_server_named_file_is_given_up_to_a_write_out_file() {
             )
             .unwrap();
             honest_done.recv().unwrap();
-            while std::fs::read(&file).unwrap() != b"honest\n" {
+            while std::fs::read(&file).unwrap() != HONEST {
                 std::thread::sleep(std::time::Duration::from_millis(5));
             }
             let _ = peer.write_all(b"MALICIOUS CONTENT, quite long\n");
@@ -1024,7 +1030,7 @@ fn a_server_named_file_is_given_up_to_a_write_out_file() {
     honest.join().unwrap();
     other.join().unwrap();
     assert_eq!(run.code, 23, "{}", run.stderr);
-    assert_eq!(std::fs::read(&file).unwrap(), b"honest\n");
+    assert_eq!(std::fs::read(&file).unwrap(), HONEST);
     let said = run.stderr.matches(&taken_back(out_dir)).count();
     assert_eq!(said, 1, "{}", run.stderr);
     std::fs::remove_dir_all(&dir).unwrap();
@@ -3403,6 +3409,19 @@ fn the_library_reads_its_files_as_text() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// The last line the meter drew in `shown`, a `--stderr` file. The file
+/// is text, as C's is: on Windows each line feed has a carriage return
+/// before it.
+fn last_meter_line(shown: &str) -> &str {
+    let drawn = shown.strip_suffix('\n').unwrap_or(shown);
+    let drawn = if cfg!(windows) {
+        drawn.strip_suffix('\r').unwrap_or(drawn)
+    } else {
+        drawn
+    };
+    drawn.rsplit('\r').next().unwrap()
+}
+
 /// A parallel transfer tried again counts once in the meter: after two
 /// attempts cut short, the last line is the last attempt's 10 bytes down
 /// and 6 up, each 100% of one transfer's sizes (test 3039).
@@ -3437,7 +3456,7 @@ fn a_parallel_transfer_tried_again_is_metered_once() {
     assert_eq!(run.code, 0, "{}", run.stderr);
     assert_eq!(std::fs::read(&out).unwrap(), b"complete!\n");
     let shown = String::from_utf8(std::fs::read(&meter).unwrap()).unwrap();
-    let last = shown.rsplit('\r').next().unwrap();
+    let last = last_meter_line(&shown);
     let fields: Vec<&str> = last.split_whitespace().take(4).collect();
     assert_eq!(fields, ["100", "100", "10", "6"], "{shown:?}");
     s.request();
@@ -3479,7 +3498,7 @@ fn a_parallel_transfer_resumed_is_metered_with_what_it_kept() {
     assert_eq!(run.code, 0, "{}", run.stderr);
     assert_eq!(std::fs::read(&out).unwrap(), b"abcdefghijklmnopqrstuvwxyz");
     let shown = String::from_utf8(std::fs::read(&meter).unwrap()).unwrap();
-    let last = shown.rsplit('\r').next().unwrap();
+    let last = last_meter_line(&shown);
     let fields: Vec<&str> = last.split_whitespace().take(4).collect();
     assert_eq!(fields, ["100", "--", "26", "0"], "{shown:?}");
     s.request();

@@ -1357,6 +1357,14 @@ pub(crate) struct Starts { op: Instant, single: Instant }  // in Timings: TIMER_
   as well as the total. The wait for that connection after the server said it moves the data,
   where C blocks (`ftp_initiate_transfer`), is FTP's own: it is left out of the multi's check
   (`times_itself`), wakes at the limit through its `due`, and fails "connect timeout".
+  The wait for the server to connect to a port offered is the accept's (`cf_tcp_accept_timeleft`):
+  it ends with 12 at the accept timeout, or at the connect limit counted from the listen whenever
+  that has less left than the whole accept timeout, as the step looks at it, ahead of the multi's
+  check after it. The server's answers read meanwhile, and in DONE, count the connect limit from
+  the data connection's start too (`drive::ResponseLimit`, C's `Curl_pp_state_timeleft_ms`), so
+  the `ServerResponse` timer wakes the wait at that limit. That start outlives a data connection
+  given up unmade, for the rest of the request (`FtpRequest::second_connecting`); C keeps it on
+  the connection (DIVERGENCE.md).
 - `MultiPending` is not a kind: C declares EXPIRE_MULTI_PENDING (urldata.h:498) and never arms
   it.
 - `Proto` is HTTP's wait for a 100 (EXPIRE_100_TIMEOUT): never stored apart from the
@@ -1371,7 +1379,7 @@ pub(crate) struct Starts { op: Instant, single: Instant }  // in Timings: TIMER_
 - `FtpAccept` (EXPIRE_FTP_ACCEPT) is FTP's wait for the server to connect to the port it was
   offered (`CURLOPT_ACCEPTTIMEOUT_MS`, 60 s by default): derived from the protocol's state as
   `Proto` is (`ProtoState::due_timer`), apart from `ServerResponse`, which each step arms
-  again.
+  again. It fires once, as C's does: a wait that goes on past it is dropped from the state.
 - `AlpnEyeballs` (EXPIRE_ALPN_EYEBALLS, half the happy eyeballs delay, 100 ms by default) is
   armed as the HTTPS connect filter's attempt starts while its ballers are not complete: with a
   second baller (the race of HTTP/3 against TCP, §2.5), or with the origin's HTTPS-RR answer still

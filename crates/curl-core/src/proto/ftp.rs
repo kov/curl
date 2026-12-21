@@ -407,6 +407,9 @@ pub(crate) struct Request {
     /// When the wait for the data connection after the transfer started
     /// runs out of time, as it waits (`initiating`).
     data_due: Option<Instant>,
+    /// When a data connection closed before it was made began, until
+    /// another is made (`second_connecting`).
+    unmade_since: Option<Instant>,
     /// What DONE was given, for its trace and the checks after the
     /// answer.
     status: Result<(), ErrorKind>,
@@ -510,6 +513,7 @@ impl Request {
             round: drive::Blocking::default(),
             due: None,
             data_due: None,
+            unmade_since: None,
             status: Ok(()),
             premature: false,
             wildcard: None,
@@ -554,9 +558,14 @@ impl Request {
     }
 
     /// Since when its data connection is being made, if it is not made
-    /// yet.
+    /// yet; or, none open, since when one closed before it was made
+    /// began, until another is made (C's `connect_start_ms`, which only a
+    /// connect that completes clears): the connect limit counts from then.
     pub(crate) fn second_connecting(&self) -> Option<Instant> {
-        self.data.open().and_then(DataConn::connecting_since)
+        match self.data.open() {
+            Some(data) => data.connecting_since(),
+            None => self.unmade_since,
+        }
     }
 
     /// It waits for its data connection to be made after the transfer
@@ -827,7 +836,10 @@ impl Request {
         cx: &mut StepCx<'_, H>,
         lease: &mut ConnLease,
     ) -> Result<bool, ErrorKind> {
-        let limit = cx.easy().options().line.server_response;
+        let limit = drive::ResponseLimit {
+            server: cx.easy().options().line.server_response,
+            connecting: self.second_connecting(),
+        };
         let in_place = crate::multi::state::tls::InPlace::of(lease.conn());
         self.in_place = if self.in_setup {
             in_place.in_setup()
@@ -847,7 +859,7 @@ impl Request {
             // and FTP's machine runs once it is made (`cf_ftp_connect`).
             self.upgrade_tls(&mut cx.login_cx(), pc, &mut carrier, ready)
         } else {
-            match drive::timed(cx, &pc.pp, limit) {
+            match drive::timed_with(cx, &pc.pp, limit) {
                 Ok(()) => self.machine(cx, pc, &mut carrier),
                 Err(e) => Err(e),
             }
@@ -1991,7 +2003,19 @@ impl Request {
         let lent = &mut Lent {
             base: &mut self.base,
         };
-        Some(data.connect(cx, host, lent))
+        let reached = data.connect(cx, host, lent);
+        if let Ok(Reached::Up) = reached {
+            self.unmade_since = None;
+        }
+        // The accept's timer fires once, as C's does
+        // (`EXPIRE_FTP_ACCEPT`): a wait for the server that goes on past
+        // it, under a connect limit with less left than the whole accept
+        // timeout, is woken by the transfer's own timers.
+        let listens = self.data.open().is_some_and(DataConn::listens);
+        if listens && self.due.is_some_and(|at| at <= cx.now()) {
+            self.due = None;
+        }
+        Some(reached)
     }
 
     /// The answer to `EPSV` or `PASV` (`ftp_state_pasv_resp`): the data
@@ -2137,6 +2161,9 @@ impl Request {
             format_args!("[{state}] closing DATA connection"),
         );
         if let Some(data) = self.data.take_open() {
+            if let Some(since) = data.connecting_since() {
+                self.unmade_since.get_or_insert(since);
+            }
             data.discard(cx);
         }
     }
@@ -2795,8 +2822,12 @@ impl Request {
                 match connected {
                     Err(ErrorKind::OutOfMemory) => return Err(ErrorKind::OutOfMemory),
                     Err(e) => {
-                        // Its failure left nothing of it open.
-                        self.data = Data::NotOpen;
+                        // Its failure left nothing of it open, but for a
+                        // socket that waited for the server too long:
+                        // DONE closes that one.
+                        if self.data.open().is_none_or(DataConn::closed) {
+                            self.data = Data::NotOpen;
+                        }
                         if !listens && self.passive == Passive::Epsv {
                             // An `EPSV` port that cannot be reached: `PASV`.
                             self.epsv_disable(cx, pc, &mut carrier)?;
@@ -3126,7 +3157,10 @@ impl Request {
         lease: &mut ConnLease,
         exchanged: bool,
     ) -> Finish {
-        let limit = cx.easy().options().line.server_response;
+        let limit = drive::ResponseLimit {
+            server: cx.easy().options().line.server_response,
+            connecting: self.second_connecting(),
+        };
         loop {
             let read = {
                 let (pc, mut carrier) = ftp_of(lease);

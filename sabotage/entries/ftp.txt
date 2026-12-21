@@ -21,6 +21,9 @@ witness: curl-core proto::ftp::tests::the_data_connection_closes_with_its_transf
 features: test-util debug-hooks
 --- old
         if let Some(data) = self.data.take_open() {
+            if let Some(since) = data.connecting_since() {
+                self.unmade_since.get_or_insert(since);
+            }
             data.discard(cx);
         }
     }
@@ -707,7 +710,7 @@ witness: curl-core proto::ftp::tests::a_wildcard_download_fails_on_a_listing_of_
 
 === a connect past DO does not count the connect limit as the multi looks
 file: crates/curl-core/src/multi/state.rs
-witness: curl-core proto::ftp::tests::the_connect_limit_counts_while_the_data_connection_is_unmade
+witness: curl-core proto::ftp::tests::a_connect_limit_spent_within_the_step_ends_the_wait_as_the_multi_looks
 features: test-util,debug-hooks
 --- old
         .map_or(Phase::Transferring, Phase::SecondConnecting)
@@ -1249,3 +1252,81 @@ witness: curl-core proto::ftp::tests::a_paused_upload_polls_neither_of_its_conne
         match line {
 --- new
         match line {
+
+=== the wait for the server to connect ignores the connect limit
+file: crates/curl-core/src/proto/ftp/data.rs
+witness: curl-core proto::ftp::tests::the_wait_for_the_server_to_connect_ends_as_c_s_does
+features: test-util debug-hooks
+--- old
+                    let left = cx.time_left_connecting_at(self.started, now);
+--- new
+                    let left = crate::multi::timers::TimeLeft::Unlimited;
+
+=== the wait for the server to connect ends at the sooner of its own end and the connect limit's
+file: crates/curl-core/src/proto/ftp/data.rs
+witness: curl-core proto::ftp::tests::the_wait_for_the_server_to_connect_ends_as_c_s_does
+features: test-util debug-hooks
+--- old
+        TimeLeft::Remaining(left) if crate::time::millis(left) < wait => false,
+--- new
+        TimeLeft::Remaining(left) if crate::time::millis(left) < wait && spent < wait => false,
+
+=== the wait for the server to connect that ran out of time names no failed chain
+file: crates/curl-core/src/proto/ftp/data.rs
+witness: curl-core proto::ftp::tests::an_accept_out_of_time_is_closed_at_the_transfer_s_end
+features: test-util debug-hooks
+--- old
+                        *chain = Some(failed.on(cx.rank()));
+--- new
+                        let _ = failed;
+
+=== the wait for the server to connect that ran out of time closes its socket at once
+file: crates/curl-core/src/proto/ftp/data.rs
+witness: curl-core proto::ftp::tests::an_accept_out_of_time_is_closed_at_the_transfer_s_end
+features: test-util debug-hooks
+--- old
+                        *chain = Some(failed.on(cx.rank()));
+                        self.phase = Some(Phase::Listening { sock, since, wait });
+--- new
+                        *chain = Some(failed.on(cx.rank()));
+                        close_in(cx, sock);
+
+=== the wait for the server to connect that ran out of time leaves its socket to no one
+file: crates/curl-core/src/proto/ftp.rs
+witness: curl-core proto::ftp::tests::an_accept_out_of_time_is_closed_at_the_transfer_s_end
+features: test-util debug-hooks
+--- old
+                        if self.data.open().is_none_or(DataConn::closed) {
+--- new
+                        if true {
+
+=== the server to connect's answer to RETR is awaited without the connect limit of the data connection given up
+file: crates/curl-core/src/proto/ftp.rs
+witness: curl-core proto::ftp::tests::the_wait_for_the_server_to_connect_ends_as_c_s_does
+features: test-util debug-hooks
+--- old
+            self.unmade_since.get_or_insert(since);
+--- new
+            let _ = since;
+
+=== the server to connect, listening late, is not woken at the connect limit counted from its listen
+file: crates/curl-core/src/proto/ftp.rs
+witness: curl-core proto::ftp::tests::a_late_listen_is_woken_at_its_own_connect_limit
+features: test-util debug-hooks
+--- old
+            connecting: self.second_connecting(),
+        };
+        let in_place = crate::multi::state::tls::InPlace::of(lease.conn());
+--- new
+            connecting: None,
+        };
+        let in_place = crate::multi::state::tls::InPlace::of(lease.conn());
+
+=== the server to connect's answer to RETR is awaited for the server's minute once its data connection is given up
+file: crates/curl-core/src/proto/ftp.rs
+witness: curl-core proto::ftp::tests::the_wait_for_the_server_to_connect_ends_as_c_s_does
+features: test-util debug-hooks
+--- old
+            None => self.unmade_since,
+--- new
+            None => None,

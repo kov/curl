@@ -441,6 +441,18 @@ so: weaknesses kept because C has them.
   one handle. Pinned by `a_session_an_interim_head_names_is_not_kept`
   (`crates/curl-core/src/proto/http/tests/rtsp.rs`).
 
+- **A connection kept after an FTP data connection was given up serves the next transfer.**
+  The connect limit of a data connection counts from its start, and a transfer's reads of the
+  server's answers count it while one is not made, as in C; that start is the transfer's own,
+  and goes with it. C keeps it on the connection (`connect_start_ms`, cleared only by a connect
+  that completes, `lib/connect.c`): after an active download whose server never connects back
+  fails with 12, the connection is kept, and the next transfer on it finds the connect limit
+  spent before it starts and fails at once with 28, `server response timeout`, after its
+  `EPRT`. `curl -P 127.0.0.1 --connect-timeout 2 ftp://h/skip ftp://h/ok`, against a server
+  that connects back only for `ok`, shows it. Measured against the C build. Pinned by
+  `a_connection_kept_after_an_accept_out_of_time_serves_the_next_transfer`
+  (`crates/curl-core/src/proto/ftp/tests.rs`).
+
 ## Reads C makes smaller
 
 - **A proxy's answer to `CONNECT` is read in bulk.** The tunnel reads what the socket holds, up

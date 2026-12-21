@@ -798,8 +798,19 @@ impl<H: Host> StepCx<'_, H> {
     /// of its request's going on since `since`: its connect limit counts
     /// from there (`Curl_timeleft_now_ms` with `connect_start_ms`).
     pub(crate) fn time_left_connecting_since(&self, since: Instant) -> TimeLeft {
+        self.time_left_connecting_at(since, self.now())
+    }
+
+    /// The same at `now`.
+    pub(crate) fn time_left_connecting_at(&self, since: Instant, now: Instant) -> TimeLeft {
         self.time_limits()
-            .time_left(starts(self), self.now(), Phase::SecondConnecting(since))
+            .time_left(starts(self), now, Phase::SecondConnecting(since))
+    }
+
+    /// The clock's time now, not the pass's: what a check C makes on
+    /// `Curl_pgrs_now`, which reads the clock, is judged at.
+    pub(crate) fn clock_now(&self) -> Instant {
+        self.rest.clock.now()
     }
 
     /// The calendar time, read now (`time(NULL)`).

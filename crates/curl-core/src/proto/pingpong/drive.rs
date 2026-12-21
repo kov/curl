@@ -343,9 +343,18 @@ pub(crate) fn timed<H: Host>(
     pp: &Pingpong,
     limit: Option<TimeLimit>,
 ) -> Result<(), ErrorKind> {
-    let left = cx.time_left();
+    timed_with(cx, pp, ResponseLimit::server(limit))
+}
+
+/// `timed`, held to `limit`.
+pub(crate) fn timed_with<H: Host>(
+    cx: &mut StepCx<'_, H>,
+    pp: &Pingpong,
+    limit: ResponseLimit,
+) -> Result<(), ErrorKind> {
+    let left = limit.transfer_left(cx);
     let now = cx.now();
-    match pp.time_left(now, limit, left) {
+    match pp.time_left(now, limit.server, left) {
         ResponseTime::Left(left) => cx.server_response_in(left),
         ResponseTime::Out => {
             return Err(trace::fail(
@@ -387,7 +396,39 @@ pub(crate) fn runs_done<H: Host>(
     round: &mut Blocking,
 ) -> Result<(bool, Instant), ErrorKind> {
     let said = "server response timeout";
+    let limit = ResponseLimit::server(limit);
     runs_done_said(cx, pp, carrier, limit, exchanged, round, said, false, true)
+}
+
+/// What the wait for an answer is held to: the server's
+/// time to answer, `server` or a minute, and the transfer's time, its
+/// connect limit counted from `connecting` if a connect of the request's
+/// began then and was never made (`Curl_pp_state_timeleft_ms`, through
+/// `Curl_timeleft_now_ms` and `connect_start_ms`, which only a connect
+/// that completes clears).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct ResponseLimit {
+    pub(crate) server: Option<TimeLimit>,
+    pub(crate) connecting: Option<Instant>,
+}
+
+impl ResponseLimit {
+    /// The server's time to answer, `limit` or a minute, and the
+    /// transfer's, with no connect of the request's going on.
+    pub(crate) fn server(limit: Option<TimeLimit>) -> ResponseLimit {
+        ResponseLimit {
+            server: limit,
+            connecting: None,
+        }
+    }
+
+    /// What is left of the transfer's time, as the read counts it.
+    fn transfer_left<H: Host>(self, cx: &StepCx<'_, H>) -> crate::multi::timers::TimeLeft {
+        match self.connecting {
+            Some(since) => cx.time_left_connecting_since(since),
+            None => cx.time_left(),
+        }
+    }
 }
 
 /// `runs_done`, the server's time to answer running out said as `said`,
@@ -404,7 +445,7 @@ pub(crate) fn runs_done_said<H: Host>(
     cx: &mut StepCx<'_, H>,
     pp: &Pingpong,
     carrier: &mut Carrier<'_>,
-    limit: Option<TimeLimit>,
+    limit: ResponseLimit,
     exchanged: bool,
     round: &mut Blocking,
     said: &str,
@@ -424,7 +465,7 @@ pub(crate) fn runs_done_said<H: Host>(
             return Ok((true, now));
         }
     }
-    let left = match pp.time_left(now, limit, cx.time_left()) {
+    let left = match pp.time_left(now, limit.server, limit.transfer_left(cx)) {
         ResponseTime::Left(left) => left,
         ResponseTime::Out => {
             return Err(trace::fail(
@@ -452,11 +493,10 @@ pub(crate) fn runs_done_said<H: Host>(
 fn poll_ends<H: Host>(
     cx: &StepCx<'_, H>,
     pp: &Pingpong,
-    limit: Option<TimeLimit>,
+    limit: ResponseLimit,
     since: Instant,
 ) -> Instant {
-    let left = cx.time_left();
-    match pp.time_left(since, limit, left) {
+    match pp.time_left(since, limit.server, limit.transfer_left(cx)) {
         ResponseTime::Left(left) => since.after(left.min(BLOCKING_POLL)),
         ResponseTime::Out => since,
     }

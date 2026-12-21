@@ -1522,11 +1522,11 @@ fn a_login_answered_late_wakes_and_fails_as_the_server_s_time_runs_out() {
 
 /// The connect limit counts from the data connection's start while the
 /// transfer waits for the server to say it moves the data, its data
-/// connection's TLS not made: the step that comes back past it reads the
-/// server's word first, the connect limit judged only after, and the wait
-/// C blocks in for the data connection finds it run out
-/// (`Curl_conn_connect` with `connect_start_ms`), within a total limit
-/// not run out.
+/// connection's TLS not made: the step that comes back past it finds the
+/// server's time to answer, that limit in it, run out before it reads the
+/// server's word (`Curl_pp_state_timeleft_ms` with `connect_start_ms`),
+/// within a total limit not run out. The C build says "server response
+/// timeout" so for test 1792 with its 150 delayed past the limit.
 #[test]
 fn the_connect_limit_counts_while_the_data_connection_is_unmade() {
     use crate::tls::fake::{self, WELCOME};
@@ -1574,11 +1574,11 @@ fn the_connect_limit_counts_while_the_data_connection_is_unmade() {
         "{}",
         text.text()
     );
-    // After the 150 is read: at the connect limit, the total's still to
-    // run.
+    // Before the 150 is read: at the connect limit, the total's still
+    // to run.
     let said = text.text();
-    assert!(said.contains("Getting file with size: 5"), "{said}");
-    assert!(said.contains("connect timeout"), "{said}");
+    assert!(said.contains("server response timeout"), "{said}");
+    assert!(!said.contains("Getting file with size: 5"), "{said}");
     assert!(!said.contains("Operation timed out"), "{said}");
 }
 
@@ -3805,6 +3805,24 @@ fn serving_active_with(
         waker: None,
     };
     (Multi::with_env(env).unwrap(), counted)
+}
+
+/// A multi whose server at `PORT` takes `control` and never connects to
+/// a socket a transfer listens on, and the clock it runs on.
+fn never_connecting(control: &Conversation) -> (Multi, Counted, ManualClock) {
+    let clock = ManualClock::new().unwrap();
+    let at = SocketAddr::from(([127, 0, 0, 1], PORT));
+    let net = FakeNet::new(clock.clone())
+        .with_peer(at, Net::Accepts)
+        .with_conversation(at, control.clone());
+    let counted = Counted(Arc::new(Lock::new(net)));
+    let env = Env {
+        clock: Box::new(clock.clone()),
+        net: Box::new(counted.clone()),
+        arena: ArenaPolicy::new(16, 0).unwrap(),
+        waker: None,
+    };
+    (Multi::with_env(env).unwrap(), counted, clock)
 }
 
 /// The answers to the login and an active download's setup: the
@@ -6966,6 +6984,290 @@ fn an_answer_instead_of_the_server_s_connection_fails_the_accept() {
         );
         assert!(said.contains(code), "{said}");
     }
+}
+
+/// While the server is to connect back, the wait ends as C's accept
+/// filter ends it (`cf_tcp_accept_timeleft`), with 12: at the accept
+/// timeout (60 s unless set), or at the connect limit, counted from the
+/// data connection's start, whenever that limit has less left than the
+/// whole accept timeout, however much of the wait is spent, so that a
+/// wait of 3 s under a connect limit of 4 s ends at 4 s. The overall
+/// limit ends it first, with 28, as the multi's check before the step
+/// finds it. A server that has not answered RETR has its answer awaited
+/// after, the connect limit counted from the data connection's start
+/// still, as C's `connect_start_ms` stays set: under none, for the
+/// server's minute. Each transfer is woken only by its timers; the times
+/// are the C build's, measured against such servers.
+#[test]
+fn the_wait_for_the_server_to_connect_ends_as_c_s_does() {
+    use crate::time::TimeLimit;
+    let ms = std::time::Duration::from_millis;
+    let accept = ErrorKind::FtpAcceptTimeout;
+    let timedout = ErrorKind::OperationTimedout;
+    // The accept timeout, connect limit and overall limit; when the
+    // transfer ends with RETR answered and with it not, and how.
+    let cases = [
+        ((Some(1000), None, None), (1000, 61_000), accept),
+        ((Some(1000), Some(3000), None), (1000, 3000), accept),
+        ((None, Some(2000), None), (2000, 2000), accept),
+        ((Some(3000), Some(2000), None), (2000, 2000), accept),
+        ((Some(3000), Some(4000), None), (4000, 4000), accept),
+        ((Some(3000), None, Some(2000)), (2000, 2000), timedout),
+        ((Some(3000), Some(5000), Some(4000)), (4000, 4000), timedout),
+    ];
+    for answered in [true, false] {
+        for ((wait, connect, total), (ends_answered, ends_held), failed) in cases {
+            let ends = if answered { ends_answered } else { ends_held };
+            let mut replies = ACTIVE_LOGIN_AND_SETUP.to_vec();
+            if answered {
+                replies.push(b"150 here\r\n");
+            }
+            let control = Conversation::replies(&replies, false).greeting();
+            let (mut m, _, clock) = never_connecting(&control);
+            let start = crate::time::Clock::now(&clock);
+            let (id, _, text) = added(&mut m, URL, |o| {
+                let line = o.line.make_mut().unwrap();
+                line.ftp.port = Some(b"-".to_vec());
+                line.ftp.accept_timeout = wait.and_then(TimeLimit::from_millis);
+                o.limits.connect = connect.and_then(TimeLimit::from_millis);
+                o.limits.total = total.and_then(TimeLimit::from_millis);
+            });
+            let case = format!("{wait:?} {connect:?} {total:?}, answered {answered}");
+            let mut ended = None;
+            while crate::time::Clock::now(&clock).since(start) <= ms(120_000) {
+                for _ in 0..40 {
+                    m.perform(&mut NoEvents).unwrap();
+                }
+                ended = m.info_read().map(|e| (e.id, e.result));
+                if ended.is_some() {
+                    break;
+                }
+                // Each wake has something to look at: no timer fires
+                // again and again at an instant gone.
+                let next = m.timeout().unwrap_or_else(|| panic!("{case}: no wake"));
+                assert!(next > ms(0), "{case}: woken at once: {}", text.text());
+                clock.advance(next);
+            }
+            let said = text.text();
+            let ended = ended.unwrap_or_else(|| panic!("{case}: never ended: {said}"));
+            assert_eq!(ended, (id, Err(failed)), "{case}: {said}");
+            let took = crate::time::Clock::now(&clock).since(start);
+            assert_eq!(took, ms(ends), "{case}: {said}");
+            if failed == accept {
+                assert!(
+                    said.contains("Accept timeout occurred while waiting server connect\n"),
+                    "{case}: {said}"
+                );
+                assert!(!said.contains("Operation timed out"), "{case}: {said}");
+            } else {
+                let line = format!("Operation timed out after {ends} milliseconds with 0");
+                assert!(said.contains(&line), "{case}: {said}");
+            }
+        }
+    }
+}
+
+/// A socket that began to listen half a second into the transfer is
+/// woken as the connect limit runs out, counted from then: the server's
+/// time to answer, which the command's back and forth arms, is the
+/// transfer's time left with that limit in it, as C's is
+/// (`Curl_pp_state_timeleft_ms`). The C build ends such a download at the
+/// limit counted from the listen, with 12, not at the next poll.
+#[test]
+fn a_late_listen_is_woken_at_its_own_connect_limit() {
+    let mut replies = ACTIVE_LOGIN_AND_SETUP.to_vec();
+    replies.push(b"150 here\r\n");
+    // Held before the answer to PWD, so that the transfer listens half a
+    // second after it started.
+    let control = Conversation::replies(&replies, false).greeting().held();
+    control.allow(3);
+    let (mut m, _, clock) = never_connecting(&control);
+    let start = crate::time::Clock::now(&clock);
+    let (id, _, text) = added(&mut m, URL, |o| {
+        o.line.make_mut().unwrap().ftp.port = Some(b"-".to_vec());
+        o.limits.connect = crate::time::TimeLimit::from_millis(2000);
+    });
+    for _ in 0..40 {
+        m.perform(&mut NoEvents).unwrap();
+    }
+    clock.advance(std::time::Duration::from_millis(500));
+    control.allow(replies.len());
+    let mut ended = None;
+    for _ in 0..10 {
+        for _ in 0..40 {
+            m.perform(&mut NoEvents).unwrap();
+        }
+        ended = m.info_read().map(|e| (e.id, e.result));
+        if ended.is_some() {
+            break;
+        }
+        clock.advance(m.timeout().expect("a wake"));
+    }
+    let said = text.text();
+    assert_eq!(
+        ended,
+        Some((id, Err(ErrorKind::FtpAcceptTimeout))),
+        "{said}"
+    );
+    let took = crate::time::Clock::now(&clock).since(start);
+    assert_eq!(took, std::time::Duration::from_millis(2500), "{said}");
+}
+
+/// A trace that moves the clock on by a millisecond, once armed, as the
+/// accept filter says the server has not connected yet: the time passes
+/// within the step, between the accept's look at it and the multi's after
+/// the step.
+#[derive(Clone)]
+struct Lagging {
+    text: Text,
+    clock: ManualClock,
+    armed: Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl DebugHandler for Lagging {
+    fn debug(&self, cx: &mut TransferCx<'_>, kind: DebugKind, data: &[u8]) {
+        let needle = b"nothing heard from the server yet";
+        if kind == DebugKind::Text
+            && data.windows(needle.len()).any(|w| w == needle)
+            && self.armed.swap(false, std::sync::atomic::Ordering::Relaxed)
+        {
+            self.clock.advance(std::time::Duration::from_millis(1));
+        }
+        self.text.debug(cx, kind, data);
+    }
+}
+
+/// A wait for the server to connect whose connect limit runs out within
+/// the step that found a millisecond of it left ends as the multi looks
+/// after the step, with 28, the time counted from the listen: the check
+/// C makes after its state machine (`multi_handle_timeout` with
+/// `connect_start_ms`). The C build ends so, now and then, when its wake
+/// comes as the limit runs out: "Operation timed out after 2001
+/// milliseconds with 0 out of 10 bytes received".
+#[test]
+fn a_connect_limit_spent_within_the_step_ends_the_wait_as_the_multi_looks() {
+    let mut replies = ACTIVE_LOGIN_AND_SETUP.to_vec();
+    replies.push(b"150 here\r\n");
+    let control = Conversation::replies(&replies, false).greeting();
+    let (mut m, _, clock) = never_connecting(&control);
+    let lagging = Lagging {
+        text: Text::default(),
+        clock: clock.clone(),
+        armed: Arc::default(),
+    };
+    let debug = Handler::debug(lagging.clone()).unwrap();
+    let (id, _, _) = added_tracing(&mut m, URL, Easy::new(), b"all", |o| {
+        o.line.make_mut().unwrap().ftp.port = Some(b"-".to_vec());
+        o.limits.connect = crate::time::TimeLimit::from_millis(2000);
+        o.callbacks.rare.set(|r| &mut r.debug, Some(debug)).unwrap();
+    });
+    for _ in 0..40 {
+        m.perform(&mut NoEvents).unwrap();
+    }
+    clock.advance(std::time::Duration::from_millis(1999));
+    lagging
+        .armed
+        .store(true, std::sync::atomic::Ordering::Relaxed);
+    m.perform(&mut NoEvents).unwrap();
+    let said = lagging.text.text();
+    let ended = m.info_read().unwrap_or_else(|| panic!("{said}"));
+    assert_eq!(
+        (ended.id, ended.result),
+        (id, Err(ErrorKind::OperationTimedout)),
+        "{said}"
+    );
+    assert!(
+        said.contains("Operation timed out after 2000 milliseconds with 0 out of 5 bytes received"),
+        "{said}"
+    );
+    assert!(!said.contains("Accept timeout"), "{said}");
+}
+
+/// A wait for the server to connect that runs out of time fails the
+/// accept as C's filter does: its connect call says so and names the
+/// chain that failed, which stays in place until the transfer's end
+/// closes it, as a failure of the transfer alone the control connection
+/// kept (the C build's trace of the same download).
+#[test]
+fn an_accept_out_of_time_is_closed_at_the_transfer_s_end() {
+    let mut replies = ACTIVE_LOGIN_AND_SETUP.to_vec();
+    replies.push(b"150 here\r\n");
+    let control = Conversation::replies(&replies, false).greeting();
+    let (mut m, counted, clock) = never_connecting(&control);
+    let (id, _, text) = added_tracing(&mut m, URL, Easy::new(), b"all", |o| {
+        o.line.make_mut().unwrap().ftp.port = Some(b"-".to_vec());
+        o.limits.connect = crate::time::TimeLimit::from_millis(2000);
+    });
+    for _ in 0..40 {
+        m.perform(&mut NoEvents).unwrap();
+    }
+    assert!(m.info_read().is_none(), "the server is waited for");
+    clock.advance(std::time::Duration::from_millis(2000));
+    m.perform(&mut NoEvents).unwrap();
+    let ended = m.info_read().expect("out of time");
+    let said = text.text();
+    assert_eq!(
+        (ended.id, ended.result),
+        (id, Err(ErrorKind::FtpAcceptTimeout)),
+        "{said}"
+    );
+    let intact = format!("Connection #0 to host 127.0.0.1:{PORT} left intact\n");
+    said_in_order(
+        &said,
+        &[
+            "Accept timeout occurred while waiting server connect\n",
+            "[TCP-ACCEPT-1] Curl_conn_connect(block=0) -> 12, done=0\n",
+            "[TCP-ACCEPT-1] Curl_conn_connect(), filter returned 12\n",
+            "[DOING_MORE] failed to connect [CHAIN-1][!TCP-ACCEPT]<fd=1001>\n",
+            "[DOING_MORE] multi_done: status: 12 prem: 0 done: 0\n",
+            "[FTP] [STOP] closing DATA connection\n",
+            "[TCP-ACCEPT-1] destroy\n",
+            "[TCP-ACCEPT-1] cf_socket_close, fd=1001\n",
+            "Received only partial file: 0 bytes\n",
+            &intact,
+        ],
+    );
+    assert_eq!(counted.open(), 1, "only the control connection is left");
+}
+
+/// The connection kept after a wait for the server to connect ran out
+/// of time serves the next transfer, whose data connection has the
+/// connect limit to itself: the start of the one given up is the
+/// request's, gone with it. C keeps that start on the connection
+/// (`connect_start_ms`, cleared only by a connect that completes), so the
+/// next transfer on it finds its time spent and fails at once with 28,
+/// "server response timeout" (the C build, two URLs on one command line).
+#[test]
+fn a_connection_kept_after_an_accept_out_of_time_serves_the_next_transfer() {
+    let mut replies = ACTIVE_LOGIN_AND_SETUP.to_vec();
+    replies.extend_from_slice(&[
+        b"150 here\r\n",
+        b"200 EPRT ok\r\n",
+        b"213 5\r\n",
+        b"150 here\r\n226 done\r\n",
+    ]);
+    let control = Conversation::replies(&replies, false).greeting();
+    let never = Conversation::replies(&[], true).greeting();
+    let file = Conversation::replies(&[b"hello"], true).greeting();
+    let hour = std::time::Duration::from_secs(3600);
+    let (mut m, _) = serving_active_with(&[&control], &[], ACCEPT_AFTER, |net| {
+        let ip = std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST);
+        net.with_incoming(ip, ACTIVE_FROM, &never, hour)
+            .with_incoming(ip, ACTIVE_FROM, &file, ACCEPT_AFTER)
+    });
+    let set = |o: &mut Options| {
+        o.line.make_mut().unwrap().ftp.port = Some(b"-".to_vec());
+        o.limits.connect = crate::time::TimeLimit::from_millis(2000);
+    };
+    let (id, _, text) = added(&mut m, URL, set);
+    let result = drive_to_completion(&mut m, id, &mut NoEvents).unwrap();
+    assert_eq!(result, Err(ErrorKind::FtpAcceptTimeout), "{}", text.text());
+    let (id, body, text) = added(&mut m, URL, set);
+    let result = drive_to_completion(&mut m, id, &mut NoEvents).unwrap();
+    let said = text.text();
+    assert_eq!(result, Ok(()), "{said}");
+    assert!(said.contains("Reusing existing ftp: connection"), "{said}");
+    assert_eq!(*body.0.lock().unwrap(), b"hello");
 }
 
 /// A range whose data connection closes before its end fails, saying

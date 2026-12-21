@@ -411,6 +411,20 @@ impl Chain {
         chain
     }
 
+    /// What a second connection still listening on `sock` for the server
+    /// to connect is: its one filter not connected yet, under its TLS if
+    /// the data is `protected` (`Curl_conn_tcp_listen_set`, then
+    /// `Curl_ssl_cfilter_add`).
+    pub(crate) fn listening(sock: SocketKey, protected: bool) -> Chain {
+        let mut chain = Chain::new();
+        chain.push(Component::TcpAccept, false);
+        chain.sock = Some(sock);
+        if protected {
+            chain = chain.with_tls(false);
+        }
+        chain
+    }
+
     /// This connected chain with a second connection's TLS below its setup
     /// filter: `made`, all of it connected; or being made, it and what is
     /// above it not yet (`cf_setup_connect`'s `CF_SETUP_CNNCT_SSL`).

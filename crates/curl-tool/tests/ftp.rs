@@ -301,9 +301,16 @@ fn says_which_tls_option_overrides_which() {
     );
 }
 
-/// An active download whose server never answers RETR, nor connects to
-/// the port it was given, ends once the connect limit is spent, counted
-/// for that data connection, not at `--max-time`.
+/// An active download whose server answers RETR but never connects to
+/// the port it was given ends once the connect limit is spent, counted
+/// for that data connection, not at `--max-time`: the accept fails, as
+/// the C build's does, with 12. (With RETR unanswered too, the wait for
+/// its answer runs out on the same limit, and which of the two is looked
+/// at first decides between 12 and 28, on the C build as here.) The
+/// server is slow to answer PWD, so that the transfer listens well after
+/// it started: the end comes at the limit counted from the listen, which
+/// the transfer's own connect limit timer, armed at its start, does not
+/// wake (the C build's ends at 1.3 s).
 #[test]
 fn an_active_data_connection_never_made_ends_at_the_connect_limit() {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -320,12 +327,17 @@ fn an_active_data_connection_never_made_ends_at_the_connect_limit() {
             if read.read_line(&mut line).unwrap_or(0) == 0 {
                 break;
             }
-            let answer: &str = match line.split([' ', '\r']).next().unwrap_or("") {
+            let command = line.split([' ', '\r']).next().unwrap_or("");
+            if command == "PWD" {
+                std::thread::sleep(std::time::Duration::from_millis(300));
+            }
+            let answer: &str = match command {
                 "USER" => "331 password?\r\n",
                 "PASS" => "230 in\r\n",
                 "PWD" => "257 \"/\" is it\r\n",
                 "EPRT" | "PORT" | "TYPE" => "200 fine\r\n",
                 "SIZE" => "213 3\r\n",
+                "RETR" => "150 here it comes\r\n",
                 // Held until the client goes.
                 _ => continue,
             };
@@ -348,9 +360,15 @@ fn an_active_data_connection_never_made_ends_at_the_connect_limit() {
     ]);
     let took = start.elapsed();
     server.join().unwrap();
-    assert_ne!(r.code, 0, "{}", r.stderr);
+    assert_eq!(r.code, 12, "{}", r.stderr);
     assert!(
-        took < std::time::Duration::from_secs(10),
+        r.stderr
+            .contains("curl: (12) Accept timeout occurred while waiting server connect"),
+        "{}",
+        r.stderr
+    );
+    assert!(
+        took >= std::time::Duration::from_millis(1300) && took < std::time::Duration::from_secs(10),
         "{took:?}: {}",
         r.stderr
     );

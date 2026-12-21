@@ -199,7 +199,8 @@ impl DataConn {
     /// among it, its proxies' for `request` and its TLS
     /// (`Curl_conn_connect` of the second socket), said as the control
     /// connection's `host` names it: how far it came. A failure leaves
-    /// nothing open.
+    /// nothing open, but for a wait for the server to connect that ran
+    /// out of time: its socket listens until the transfer's end closes it.
     pub(crate) fn connect<H: Host>(
         &mut self,
         cx: &mut StepCx<'_, H>,
@@ -326,10 +327,18 @@ impl DataConn {
                     }
                 }
                 Phase::Listening { sock, since, wait } => {
-                    // Its timer wakes it when the wait is over; counted in
-                    // milliseconds, as C counts them (`cf_tcp_accept_timeleft`).
-                    if cx.now().ms_since(since) >= crate::time::millis(wait) {
-                        close_in(cx, sock);
+                    // Its timer, or the transfer's connect limit or
+                    // overall time, wakes it when the wait is over, judged
+                    // on the clock read now, as C's `Curl_pgrs_now` reads it.
+                    let now = cx.clock_now();
+                    let left = cx.time_left_connecting_at(self.started, now);
+                    if accept_over(left, now.ms_since(since), wait) {
+                        // The chain that failed is named, and its socket
+                        // left for the transfer's end to close, as C's
+                        // filter stays in place (`cf_tcp_accept_connect`).
+                        let failed = Chain::listening(sock.key(), self.tls.is_some());
+                        *chain = Some(failed.on(cx.rank()));
+                        self.phase = Some(Phase::Listening { sock, since, wait });
                         return Err(trace::fail(
                             cx,
                             ErrorKind::FtpAcceptTimeout,
@@ -752,6 +761,25 @@ impl DataConn {
 }
 
 /// Give up `setup` for the transfer, its sockets' closes said.
+/// Whether the wait for the server to connect is over, `spent`
+/// milliseconds of its `wait` gone and `left` of the transfer's time
+/// (`cf_tcp_accept_timeleft`). As C has it, the transfer's time counts
+/// whenever it is less than the whole wait, however much of the wait is
+/// spent, so a wait of 3 s under a connect limit of 4 s ends at 4 s.
+fn accept_over(
+    left: crate::multi::timers::TimeLeft,
+    spent: i64,
+    wait: std::time::Duration,
+) -> bool {
+    use crate::multi::timers::TimeLeft;
+    let wait = crate::time::millis(wait);
+    match left {
+        TimeLeft::Expired(_) => true,
+        TimeLeft::Remaining(left) if crate::time::millis(left) < wait => false,
+        TimeLeft::Remaining(_) | TimeLeft::Unlimited => spent >= wait,
+    }
+}
+
 fn discard_in<H: Host>(cx: &mut StepCx<'_, H>, setup: ConnectMachine) {
     setup.discard(&mut DriveCx::new(cx, None));
 }

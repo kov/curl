@@ -681,10 +681,10 @@ impl RouteCold {
         // compares neither.
         let login_setup_same = self.login_setup() == want.login_setup();
         // An FTP connection serves only a transfer that would set it up the
-        // same way (`Curl_ftp_conns_match`).
+        // same way (`Curl_ftp_conns_match`), both being FTP's.
         let ftp_same = match (ftp, want_ftp) {
             (Some(have), Some(want)) => have.serves(want, *use_ssl, *want_use_ssl),
-            _ => true,
+            (have, want) => have.is_none() && want.is_none(),
         };
         // An SSH connection serves only a transfer that would set it up
         // the same way, both being SSH's (`ssh_config_matches`).
@@ -3178,6 +3178,10 @@ mod tests {
         let ftp = |s: FtpSetup, use_ssl| route(Some(s), use_ssl, None);
         let have = ftp(plain(), UseSsl::None);
         assert!(have.serves(&ftp(plain(), UseSsl::None), None));
+        // A route without an FTP setup is not one FTP's connection serves,
+        // nor the other way round.
+        assert!(!have.serves(&route(None, UseSsl::None, None), None));
+        assert!(!route(None, UseSsl::None, None).serves(&have, None));
         assert!(!have.serves(&ftp(setup(Some(b"a"), None, Ccc::None), UseSsl::None), None));
         assert!(!have.serves(
             &ftp(setup(None, Some(b"alt"), Ccc::None), UseSsl::None),
@@ -3200,9 +3204,8 @@ mod tests {
         assert!(!all.serves(&ftp(plain(), UseSsl::Control), None));
         assert!(!have.serves(&ftp(plain(), UseSsl::Try), None));
         assert!(!ftp(plain(), UseSsl::Try).serves(&all, None));
-        // Without an FTP setup on either side, none is compared.
-        assert!(route(None, UseSsl::None, None).serves(&have, None));
-        assert!(have.serves(&route(None, UseSsl::None, None), None));
+        // Without an FTP setup on both sides, none is compared.
+        assert!(route(None, UseSsl::None, None).serves(&route(None, UseSsl::None, None), None));
         // A connection that would have upgraded serves a transfer that
         // asks for no TLS.
         let upgrading = route(Some(plain()), UseSsl::None, Some(&Tls::default()));

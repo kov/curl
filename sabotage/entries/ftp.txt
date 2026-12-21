@@ -1212,3 +1212,13 @@ witness: curl-core proto::ftp::tests::an_upload_that_sent_nothing_says_so_by_its
                     let said = if self.body.size() == Some(WireSize::EMPTY) {
 --- new
                     let said = if true {
+
+=== an FTP connection serves a route without an FTP setup
+file: crates/curl-core/src/conn/mod.rs
+witness: curl-core conn::tests::ftp_connections_serve_transfers_set_up_alike
+--- old
+            (Some(have), Some(want)) => have.serves(want, *use_ssl, *want_use_ssl),
+            (have, want) => have.is_none() && want.is_none(),
+--- new
+            (Some(have), Some(want)) => have.serves(want, *use_ssl, *want_use_ssl),
+            _ => true,

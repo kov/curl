@@ -4906,7 +4906,9 @@ fn a_listing_s_answers_are_read_as_c_reads_them() {
 
 /// An upload refused fails with the server's code; one appended to an
 /// empty body, or a body converted for ASCII or CRLF, is sent as such
-/// (`ftp_state_stor_resp`, `ftp_state_ul_setup`).
+/// (`ftp_state_stor_resp`, `ftp_state_ul_setup`). On Windows ASCII leaves
+/// the body as it is, text's line end being CRLF there
+/// (`CURL_PREFER_LF_LINEENDS`).
 #[test]
 fn an_upload_is_sent_as_its_options_say() {
     let run = |url: &str, body: &[u8], answer: &'static [u8], set: &dyn Fn(&mut Options)| {
@@ -4943,7 +4945,8 @@ fn an_upload_is_sent_as_its_options_say() {
     assert_eq!((result, got), (Ok(()), b"a\r\nb".to_vec()), "{said}");
     let ascii = "ftp://127.0.0.1:PORT/f;type=a";
     let (result, sent, got, said) = run(ascii, b"a\nb", stored, &none);
-    assert_eq!((result, got), (Ok(()), b"a\r\nb".to_vec()), "{said}");
+    let text: &[u8] = if cfg!(windows) { b"a\nb" } else { b"a\r\nb" };
+    assert_eq!((result, got), (Ok(()), text.to_vec()), "{said}");
     assert!(sent.ends_with("TYPE A\r\nSTOR f\r\n"), "{sent}");
     let six = crate::options::Resume::At(crate::options::ResumeOffset::new(6).unwrap());
     let at_end = |o: &mut Options| o.resume = Some(six);

@@ -1537,6 +1537,7 @@ impl Request {
         let me = cx.me;
         let own = self.stream().id;
         let mut limit_changed = false;
+        let mut settings = false;
         let fed = with_session(lease, |h2, lease| {
             let read = h2.recv(bytes, &mut |event, routed, said, line| {
                 // A frame is traced by the transfer reading, whichever
@@ -1548,6 +1549,7 @@ impl Request {
                 } = event
                 {
                     limit_changed |= trace_settings(&mut *cx, said, max_concurrent, enable_push);
+                    settings = true;
                 }
                 let stream = crate::proto::http2::stream_of(&event);
                 let to = stream.and_then(|s| {
@@ -1677,6 +1679,13 @@ impl Request {
         // its GOAWAY (`Curl_multi_connchanged`).
         if limit_changed || goaway.is_some() {
             cx.conn_changed();
+        }
+        // The peer's settings may grow the window of a stream held for
+        // want of it with no WINDOW_UPDATE: the transfer reading them, if
+        // it sends, runs again in the next pass (`on_frame_recv`'s
+        // SETTINGS).
+        if settings && self.sending() && !cx.pause().send_paused() {
+            cx.mark_dirty();
         }
         if goaway.is_some() {
             // Each stream on it learns so; no new request goes on it, as

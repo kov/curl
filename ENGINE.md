@@ -1228,7 +1228,8 @@ the progress handler and the other transfers get their turn as in C. Work below 
 cuts its own loop short marks its transfer the same way: `StepCx::mark_dirty`, or
 `ForTransfer::mark_dirty` from a layer, as libssh2's SFTP listing does every 1000 entries and the
 HTTP/2 proxy's read once it has taken in 16 KiB before its tunnel is established, the tunnel's
-window after. C's other exits from that
+window after. An HTTP/2 transfer that reads the server's SETTINGS while it sends marks itself so
+too, as they may open its stream's window with no WINDOW_UPDATE (`on_frame_recv`). C's other exits from that
 loop: a receive limit spent ends the step without a dirty mark, the engine then waiting for
 the limit's timer (§5.3), and bytes held where a poll cannot see them, which run the transfer
 again (`data_pending`, §4.3: what a layer holds, as TLS holds decrypted bytes or says, as

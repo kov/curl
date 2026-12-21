@@ -910,6 +910,78 @@ fn an_idle_connection_is_pinged_once_its_upkeep_interval_passed() {
     }
 }
 
+/// The server's SETTINGS, read while the transfer sends, runs it again
+/// in the next pass, as they may open a stream held for want of window
+/// with no WINDOW_UPDATE (`on_frame_recv`'s SETTINGS marks the reading
+/// transfer dirty while it wants to send). The C build waits so in
+/// pytest's test_07_15 over HTTP/2: the SETTINGS read in the pass that
+/// sends the first 64 KiB, "multi_wait(fds=2, timeout=0) tinternal=0"
+/// follows, and the next pass reads more of the body.
+#[test]
+fn settings_read_while_sending_run_the_transfer_again() {
+    use crate::handler::{Read, ReadHandler};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    /// Paused while its count is `usize::MAX`; then that many bytes, as
+    /// much as each read takes, then the end.
+    struct Body(Arc<AtomicUsize>);
+    impl ReadHandler for Body {
+        fn read(&self, _: &mut TransferCx<'_>, buf: &mut [u8]) -> Read {
+            let left = self.0.load(Ordering::Relaxed);
+            if left == usize::MAX {
+                return Read::Pause;
+            }
+            let Some(n) = std::num::NonZeroUsize::new(left.min(buf.len())) else {
+                return Read::Eof;
+            };
+            buf[..n.get()].fill(b'x');
+            self.0.store(left - n.get(), Ordering::Relaxed);
+            Read::Data(n)
+        }
+    }
+    // The stream's window holds 4 bytes of the body, so more than the
+    // stream takes stays the request's to send; the second SETTINGS
+    // comes only once let.
+    let talk = Conversation::replies(&[b"S 100 4\n", b"S 100 4\n"], false)
+        .greeting()
+        .volunteering(1)
+        .held();
+    talk.allow(1);
+    let (mut m, _clock) = clocked(&[&talk]);
+    let mut e = Easy::new();
+    e.set_libraries(with_h2());
+    let left = Arc::new(AtomicUsize::new(usize::MAX));
+    let o = e.options_mut();
+    let url = format!("http://127.0.0.1:{PORT}/up");
+    o.set_url(Some(url.as_bytes())).unwrap();
+    o.http.version = HttpVersion::Http2Prior;
+    o.method = Method::Upload;
+    o.upload = crate::options::UploadSource::Read {
+        handler: Handler::read(Body(left.clone())).unwrap(),
+        rewind: None,
+        size: None,
+    };
+    let id = m.add(Box::new(e), (), &mut NoEvents).unwrap();
+    for _ in 0..5 {
+        m.perform(&mut NoEvents).unwrap();
+    }
+    // The first SETTINGS read while the body is paused, it comes.
+    left.store(200_000, Ordering::Relaxed);
+    m.pause(id, PauseRequest::CONT, &mut NoEvents).unwrap();
+    for _ in 0..5 {
+        m.perform(&mut NoEvents).unwrap();
+    }
+    let sent = String::from_utf8(talk.received()).unwrap();
+    assert!(sent.ends_with("D 1 4 0\nxxxx"), "{sent}");
+    assert_ne!(
+        m.timeout(),
+        Some(Duration::ZERO),
+        "held, the transfer waits"
+    );
+    talk.allow(2);
+    m.perform(&mut NoEvents).unwrap();
+    assert_eq!(m.timeout(), Some(Duration::ZERO), "{sent}");
+}
+
 /// A handle that performed on its own keeps its connections alive through
 /// the multi it performed in (`curl_easy_upkeep` after
 /// `curl_easy_perform`): the idle HTTP/2 connection is sent its PING.

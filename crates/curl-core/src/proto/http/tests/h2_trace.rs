@@ -714,9 +714,10 @@ fn shut_sends(seen: &Seen) -> usize {
 /// out of its pollset while the window is nothing (`cf_h2_adjust_pollset`'s
 /// `s_exhaust`), so a full body buffer is not offered more again and
 /// again, each time taking none. The C build against `nghttpd -w 0` sends
-/// once a second, its wait timing out each time; a transfer that waits to
-/// write spins, and the fake clock never moves. The update opens the
-/// window, and the body goes whole.
+/// once a second, its wait timing out each time, after one round at once
+/// as it reads the server's SETTINGS ("multi_wait(fds=2, timeout=0)"); a
+/// transfer that waits to write spins, and the fake clock never moves.
+/// The update opens the window, and the body goes whole.
 #[test]
 fn a_shut_send_window_waits_for_the_update_not_the_socket() {
     let body = vec![b'.'; 300_000];
@@ -735,8 +736,9 @@ fn a_shut_send_window_waits_for_the_update_not_the_socket() {
         round(&mut m);
         rounds += 1;
     }
-    // A round a second, its wait timing out, and a send in each.
-    assert!(rounds <= 7, "{rounds} rounds in 5 s of a shut window");
+    // A round a second, its wait timing out, and a send in each, and the
+    // round at once after the SETTINGS.
+    assert!(rounds <= 8, "{rounds} rounds in 5 s of a shut window");
     let sends = shut_sends(&seen);
     assert!(
         (1..=8).contains(&sends),

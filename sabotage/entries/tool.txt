@@ -2217,3 +2217,13 @@ features: debug-hooks
             if stdio::close_sink(file).is_err() {
                 let _ = std::io::Write::write_all(&mut crate::stderr::Stderr, b"closing failed\n");
             }
+
+=== an ETag file opened over a server-named one leaves it written by the server's transfer
+file: crates/curl-tool/src/output.rs
+witness: curl-tool output::tests::an_etag_file_is_taken_back_from_a_server_named_one
+features: debug-hooks
+--- old
+                    run.take_back_file(&file);
+                    EtagTarget::File(file)
+--- new
+                    EtagTarget::File(file)

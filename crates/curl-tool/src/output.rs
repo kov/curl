@@ -218,15 +218,24 @@ pub(crate) struct EtagFailed;
 impl EtagSave {
     /// The file `name`, `-` for standard output, opened as `etag_store`
     /// opens it, or `None` once said (`Failed creating file for saving
-    /// etags`).
-    pub(crate) fn open(name: &[u8], stdout: &Stdout, msgs: &Messages) -> Option<EtagSave> {
+    /// etags`). A file opened is taken back from a transfer of the run
+    /// writing it under a server's name, as an output file is.
+    pub(crate) fn open(
+        name: &[u8],
+        stdout: &Stdout,
+        run: &ServerNamed,
+        msgs: &Messages,
+    ) -> Option<EtagSave> {
         let target = if name == b"-" {
             // Always binary, as C makes it for header output.
             fs::set_binary(fs::Std::Out);
             EtagTarget::Stdout(stdout.clone())
         } else {
             match fs::with_c_name(name, |c| fs::open_write(c, Keep::Everything, NEW_FILE_MODE)) {
-                Ok(file) => EtagTarget::File(file),
+                Ok(file) => {
+                    run.take_back_file(&file);
+                    EtagTarget::File(file)
+                }
                 Err(_) => {
                     msgs.warn(&[
                         b"Failed creating file for saving etags: \"",
@@ -241,14 +250,6 @@ impl EtagSave {
             target,
             pending: None,
         })
-    }
-
-    /// The file it writes to, if not standard output.
-    pub(crate) fn file(&self) -> Option<&File> {
-        match &self.target {
-            EtagTarget::File(file) => Some(file),
-            EtagTarget::Stdout(_) => None,
-        }
     }
 
     /// Keep the ETag in `value`, what follows `ETag:` in a whole header
@@ -2250,6 +2251,49 @@ mod tests {
             assert!(s.flush().is_err());
             assert!(s.close().is_ok());
             assert!(out.stream().close_dump().is_ok());
+        });
+        let said = said.replace("\nWarning: ", "");
+        assert_eq!(
+            said,
+            format!(
+                "Warning: \"{}\" is also an output file named on the command line, which \
+                 takes precedence; not writing the server-named file\n",
+                path.display()
+            )
+        );
+        std::fs::remove_file(&path).unwrap();
+    }
+
+    /// An ETag file is taken back from a server-named one as a header
+    /// dump is; standard output is no file to take back.
+    #[test]
+    fn an_etag_file_is_taken_back_from_a_server_named_one() {
+        let path = scratch("etag-taken");
+        let _ = std::fs::remove_file(&path);
+        let name = path.as_os_str().as_encoded_bytes();
+        let run = ServerNamed::new().unwrap();
+        let said = crate::msgs::captured(|msgs| {
+            let served = Output::file(name, msgs).unwrap();
+            {
+                let mut s = served.stream();
+                let Target::File { name: n, .. } = &mut s.target else {
+                    unreachable!("made a file");
+                };
+                *n = FileName::FromServer(std::mem::take(n.bytes_mut()));
+                s.server_named = Some(run.clone());
+                assert_eq!(s.body(b"server's"), Write::Accepted);
+                assert!(s.flush().is_ok());
+                assert!(!s.taken_back());
+            }
+            let stdout = Stdout::new().unwrap();
+            assert!(EtagSave::open(b"-", &stdout, &run, &msgs).is_some());
+            assert!(!served.stream().taken_back());
+            assert!(EtagSave::open(name, &stdout, &run, &msgs).is_some());
+            let mut s = served.stream();
+            assert!(s.taken_back());
+            assert_eq!(s.body(b" more"), Write::Accepted);
+            assert!(s.flush().is_err());
+            assert!(s.close().is_ok());
         });
         // Its lines joined, as wrapped at 79 columns.
         let said = said.replace("\nWarning: ", "");

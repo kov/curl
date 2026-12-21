@@ -1068,15 +1068,11 @@ fn create<'a, 'l>(run: &Shared<'_, '_>, item: Item<'a, '_, 'l>) -> Made<'a, 'l> 
             {
                 return Made::Failed(e);
             }
-            match output::EtagSave::open(name, run.stdout, &msgs) {
-                Some(save) => {
-                    if let Some(file) = save.file() {
-                        run.server_named.take_back_file(file);
-                    }
-                    Some(save)
-                }
-                None => return Made::Abandoned,
-            }
+            let Some(save) = output::EtagSave::open(name, run.stdout, &run.server_named, &msgs)
+            else {
+                return Made::Abandoned;
+            };
+            Some(save)
         }
         None => None,
     };

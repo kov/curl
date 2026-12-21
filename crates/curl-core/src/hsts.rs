@@ -1335,4 +1335,44 @@ expire.example [expire.example]: 1548369268
             ]
         );
     }
+
+    /// Of the entries including a host's subdomains, the one with the
+    /// longest name is found, whichever was kept first (`hsts_check`'s
+    /// "the tail match with the longest tail").
+    #[test]
+    fn the_longest_entry_including_a_host_is_found() {
+        let mut h = Hsts::default();
+        h.parse(b"example.com", b"max-age=10; includeSubDomains", NOW)
+            .unwrap();
+        h.parse(b"b.example.com", b"max-age=10; includeSubDomains", NOW)
+            .unwrap();
+        h.parse(b"c.b.example.com", b"max-age=10", NOW).unwrap();
+        let found = |h: &mut Hsts, host: &[u8]| {
+            let at = h.check(host, true, NOW).unwrap();
+            String::from_utf8_lossy(h.entries.get(at).host()).into_owned()
+        };
+        assert_eq!(found(&mut h, b"a.b.example.com"), "b.example.com");
+        assert_eq!(found(&mut h, b"a.c.b.example.com"), "b.example.com");
+        assert_eq!(found(&mut h, b"a.example.com"), "example.com");
+    }
+
+    /// A copy keeps the entries alive at its time: one expiring that very
+    /// second is left out, as `Curl_hsts_copy` keeps only those with
+    /// `expires > now`. The cache says whether it keeps any.
+    #[test]
+    fn a_copy_leaves_out_an_entry_expiring_as_it_is_made() {
+        let mut h = Hsts::default();
+        assert!(h.is_empty());
+        // The later one first: an entry the copy keeps is not dropped
+        // again by a lookup of the next one it is given.
+        h.parse(b"later.example", b"max-age=20", NOW).unwrap();
+        h.parse(b"now.example", b"max-age=10", NOW).unwrap();
+        assert!(!h.is_empty());
+        let copy = h.alive_copy(NOW + 10).unwrap();
+        assert_eq!(
+            names(&copy),
+            [("later.example".to_string(), false, NOW + 20)]
+        );
+        assert!(h.alive_copy(NOW + 20).unwrap().is_empty());
+    }
 }

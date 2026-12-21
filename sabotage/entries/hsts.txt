@@ -188,3 +188,19 @@ features: debug-hooks
 --- new
         if false
             && let Some(caches) = self.caches.as_deref_mut()
+
+=== a copy for a duplicated handle keeps an entry expiring as it is made
+file: crates/curl-core/src/hsts.rs
+witness: curl-core hsts::tests::a_copy_leaves_out_an_entry_expiring_as_it_is_made
+--- old
+        for e in self.entries.iter().filter(|e| e.expires > now) {
+--- new
+        for e in self.entries.iter().filter(|e| e.expires >= now) {
+
+=== the first entry including a host's subdomains is found, not the longest
+file: crates/curl-core/src/hsts.rs
+witness: curl-core hsts::tests::the_longest_entry_including_a_host_is_found
+--- old
+                        && best.is_none_or(|(_, len)| tail > len)
+--- new
+                        && best.is_none()

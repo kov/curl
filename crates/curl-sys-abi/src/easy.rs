@@ -136,25 +136,69 @@ pub(crate) struct StringInfos {
 /// room of C's `MAX_IPADR_LEN` (urldata.h's `remote_ip`, `local_ip`):
 /// written in place, so a pointer to it stays readable however the text
 /// changes, and clipped to the room as C's `curl_msnprintf` clips a Unix
-/// socket's path.
-pub(crate) struct IpText([u8; IpText::ROOM]);
+/// socket's path. The room is a cell written through a shared borrow:
+/// a write through a `&mut` made later would end, under Rust's aliasing
+/// rules, the pointers handed out before it, which the application may
+/// still read.
+pub(crate) struct IpText(core::cell::UnsafeCell<[u8; IpText::ROOM]>);
 
 impl IpText {
     /// `sizeof("ffff:ffff:ffff:ffff:ffff:ffff:255.255.255.255")`.
     pub(crate) const ROOM: usize = 46;
 
     /// Hold `text`, clipped, with a zero byte after it; where it is.
-    pub(crate) fn set(&mut self, text: &[u8]) -> *const core::ffi::c_char {
+    pub(crate) fn set(&self, text: &[u8]) -> *const core::ffi::c_char {
         let n = text.len().min(Self::ROOM - 1);
-        self.0[..n].copy_from_slice(&text[..n]);
-        self.0[n] = 0;
-        self.0.as_ptr().cast()
+        let room = self.0.get().cast::<u8>();
+        // SAFETY: `n` bytes fit the room, which `text`, a borrow of other
+        // memory, does not overlap; the cell is not `Sync`, and no
+        // reference to its bytes is ever made, so nothing else reads or
+        // writes them during the call.
+        unsafe { core::ptr::copy_nonoverlapping(text.as_ptr(), room, n) };
+        // SAFETY: `n` is below the room's length, so the end is in it.
+        let end = unsafe { room.add(n) };
+        // SAFETY: the room's byte after the text, written as above.
+        unsafe { end.write(0) };
+        room.cast_const().cast()
     }
 }
 
 impl Default for IpText {
     fn default() -> Self {
-        IpText([0; Self::ROOM])
+        IpText(core::cell::UnsafeCell::new([0; Self::ROOM]))
+    }
+}
+
+#[cfg(test)]
+mod ip_text_tests {
+    use super::{IpText, StringInfos};
+    use core::cell::RefCell;
+
+    /// The text a pointer the application kept reads, as C's `strlen`
+    /// and its copy would.
+    fn read(at: *const core::ffi::c_char) -> Vec<u8> {
+        // SAFETY: a pointer `IpText::set` gave, into infos still alive,
+        // its text ended by the zero byte `set` writes.
+        unsafe { core::ffi::CStr::from_ptr(at) }.to_bytes().to_vec()
+    }
+
+    /// A pointer handed out reads the text written after it, however the
+    /// infos around it were borrowed meanwhile: run under Miri, a write
+    /// that ended the pointer's permission to read fails here.
+    #[test]
+    fn a_kept_pointer_reads_the_text_written_after_it() {
+        let infos = RefCell::new(StringInfos::default());
+        let ip = |which: fn(&StringInfos) -> &IpText, text: &[u8]| which(&infos.borrow()).set(text);
+        let primary = ip(|i| &i.primary_ip, b"127.0.0.1");
+        let local = ip(|i| &i.local_ip, b"10.0.0.1");
+        assert_eq!(read(primary), b"127.0.0.1");
+        infos.borrow_mut().method = b"GET\0".to_vec();
+        assert_eq!(ip(|i| &i.primary_ip, b"::1"), primary);
+        assert_eq!(read(primary), b"::1");
+        assert_eq!(read(local), b"10.0.0.1");
+        let long = [b'x'; 2 * IpText::ROOM];
+        ip(|i| &i.primary_ip, &long);
+        assert_eq!(read(primary), &long[..IpText::ROOM - 1]);
     }
 }
 

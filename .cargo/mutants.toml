@@ -1465,4 +1465,39 @@ exclude_re = [
     # the answer `unwrap_or(0)`: the default giving `Some(0)` is no
     # literal, as `None` is.
     'curl-core/src/proto/pingpong\.rs:.*: replace Ends::literal -> Option<u64> with Some\(0\)$',
+    # A path of a lone quote is none either way: unquoted it is nothing,
+    # kept it is the quote, and neither starts with `/`.
+    'curl-core/src/cookie\.rs:.*: replace match guard !rest\.is_empty\(\) with true in header_cookie$',
+    # Two entries whose names both end a host with the same length are
+    # one name, which is kept once: the longest is found with `>=` too.
+    # (By column: the `>` of `tail > len`.)
+    'curl-core/src/hsts\.rs:\d+:60: replace > with >= in store::Entries::check$',
+    # The fake is asked for a stream's window only to change it:
+    # `window_to` returns early for the window it set last, which starts
+    # as the fake's own, so the growth is never 0.
+    'curl-core/src/http2/fake\.rs:.*: replace > with >= in <impl Session for FakeSession>::set_stream_window$',
+    # A request that fails to send on a fresh connection is made again
+    # only if its stream was refused, which only a read says (a reset
+    # stream ends with `RecvError`): `retry_request` finds it neither
+    # reused nor refused and it fails with the same `SendError`.
+    'curl-core/src/multi/state\.rs:.*: replace match guard x\.lease\.conn\(\)\.reused\(\) with true in make_request$',
+    # Of the protocols that time themselves, TELNET's loop is past any
+    # connect, which the multi does not judge; and FTP's wait for its
+    # data connection after the transfer started checks the same connect
+    # limit, from the same start, in its own step, which runs before the
+    # multi looks after it: the multi's judgement then finds the transfer
+    # already failed.
+    'curl-core/src/multi/state\.rs:.*: replace match guard !x\.proto\.times_itself\(\) with true in connect_limit_after_step$',
+    # A range no larger than what is left gives what is left either way.
+    # (By column: the `<` of `max < expected`.)
+    'curl-core/src/proto/file\.rs:\d+:35: replace < with <= in Request::download$',
+    # The wait before standard input is read again (a poll, Windows'
+    # sleep) only paces a paused upload, which is let go on and reads
+    # what is there either way.
+    'curl-tool/src/operate/nonblocking\.rs:.*: replace Stdin::wait with \(\)$',
+    # `curl_os::poll::poll` takes an interrupted poll for one that found
+    # nothing, so no error it returns is `Interrupted`: the guard is false
+    # whatever it is, and `true` or `!=` differ only for a poll that fails
+    # otherwise, which no test can make.
+    'curl-tool/src/operate/nonblocking\.rs:.*: replace (match guard e\.kind\(\) == std::io::ErrorKind::Interrupted with (true|false)|== with !=) in wait_once$',
 ]

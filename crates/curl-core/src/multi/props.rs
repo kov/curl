@@ -98,6 +98,10 @@ impl MultiEvents<NoHost> for Events {
         true
     }
 
+    fn wants_notify(&self) -> bool {
+        true
+    }
+
     fn notify(&mut self, cx: &mut NotifyCx<'_, NoHost>, n: Notification) {
         if let Notification::EasyDone(id) = n {
             assert!(

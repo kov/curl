@@ -312,6 +312,10 @@ impl MultiEvents<CHost> for ShimEvents<'_> {
         }
     }
 
+    fn wants_notify(&self) -> bool {
+        self.multi.cb.get().notify.is_some()
+    }
+
     fn notify(&mut self, cx: &mut NotifyCx<'_, CHost>, n: Notification) {
         let cb = self.multi.cb.get();
         let Some(f) = cb.notify else { return };

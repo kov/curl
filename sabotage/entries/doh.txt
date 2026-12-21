@@ -157,11 +157,11 @@ features: debug-hooks
 file: crates/curl-core/src/multi/mod.rs
 witness: curl-core multi::doh_tests::a_master_timing_out_takes_its_probes
 --- old
-                    self.notify.push(Notification::InfoRead);
+                    self.say(format_args!("[NTFY] add {kind} for xfer 0"));
                 }
                 self.reap(ev, false);
 --- new
-                    self.notify.push(Notification::InfoRead);
+                    self.say(format_args!("[NTFY] add {kind} for xfer 0"));
                 }
 
 === AAAA is not waited for before connecting to what came

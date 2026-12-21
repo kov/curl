@@ -3452,6 +3452,45 @@ fn a_wildcard_download_gets_each_file_the_listing_matches() {
     }
 }
 
+/// Counts the notifications it is told of, and takes them.
+#[derive(Default)]
+struct Notified(Vec<crate::multi::Notification>);
+
+impl crate::multi::MultiEvents<crate::multi::NoHost> for Notified {
+    fn wants_notify(&self) -> bool {
+        true
+    }
+
+    fn notify(
+        &mut self,
+        _: &mut crate::multi::NotifyCx<'_, crate::multi::NoHost>,
+        n: crate::multi::Notification,
+    ) {
+        self.0.push(n);
+    }
+}
+
+/// A wildcard download says it is done as it enters DONE, for its
+/// listing and each file it gets, and once more as its last request
+/// finds nothing left (`mstate_enter_done`, `mstate_enter_completed`):
+/// the C build tells EASY_DONE seven times for a directory of five
+/// matching files.
+#[test]
+fn a_wildcard_download_is_done_for_each_file() {
+    use crate::multi::{Notification, NotifyKind};
+    let talk = listing_server(2);
+    let (list, a, c) = (data(LISTING), data(b"aaaaa"), data(b"ccc"));
+    let mut m = serving(&[&talk], &[&list, &a, &c]);
+    m.set_notify(NotifyKind::EasyDone, true);
+    let mut ev = Notified::default();
+    let (id, _body, text) = added(&mut m, WILDCARD, |o| {
+        o.line.make_mut().unwrap().ftp.wildcard = true;
+    });
+    let result = drive_to_completion(&mut m, id, &mut ev).unwrap();
+    assert_eq!(result, Ok(()), "{}", text.text());
+    assert_eq!(ev.0, [Notification::EasyDone(id); 4]);
+}
+
 /// A listing that starts with its total, as `ls -l` writes it and Unix
 /// servers send it, is read past it, its lines ending in CRLF or a bare
 /// line feed: the files it names are got, as C's parser reads it.

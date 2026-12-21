@@ -256,6 +256,10 @@ impl MultiEvents<NoHost> for Events {
         true
     }
 
+    fn wants_notify(&self) -> bool {
+        true
+    }
+
     fn notify(&mut self, _: &mut NotifyCx<'_, NoHost>, _: Notification) {
         self.notified += 1;
     }

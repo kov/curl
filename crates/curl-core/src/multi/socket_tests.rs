@@ -83,6 +83,10 @@ impl MultiEvents<Tagged> for Sockets {
         true
     }
 
+    fn wants_notify(&self) -> bool {
+        true
+    }
+
     fn notify(&mut self, cx: &mut NotifyCx<'_, Tagged>, _: Notification) {
         self.assigned_in_notify
             .push(cx.assign(SocketKey::new(7), Some(0)));
@@ -591,6 +595,10 @@ fn the_resolver_s_settings_reach_its_pool() {
             }
             Ok(())
         }
+        fn wants_notify(&self) -> bool {
+            true
+        }
+
         fn notify(&mut self, cx: &mut NotifyCx<'_, Tagged>, _: Notification) {
             cx.set_resolve_threads_max(NonZeroU32::new(5).unwrap());
             cx.set_quick_exit(true);

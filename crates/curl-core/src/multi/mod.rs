@@ -170,6 +170,12 @@ pub trait MultiEvents<H: Host> {
         let _ = (cx, n);
     }
 
+    /// Whether `notify` is wanted. Without it the multi queues no
+    /// notification and delivers none, as C without a notify callback.
+    fn wants_notify(&self) -> bool {
+        false
+    }
+
     /// Transfer `id`, owned by `owner`, was just added, before the timer
     /// hears of it: from here the host may name it, as a timer callback
     /// inside the add may. Only of the application's: one of the multi's
@@ -1143,12 +1149,14 @@ impl<H: Host> Multi<H> {
             self.run_single(id, now, ev);
         }
         self.schedule_if_changed(now, ev);
-        self.dispatch(ev);
+        let delivered = self.dispatch(ev);
         // Timers due by the pass's start have been dealt with.
         while let Some(id) = self.timers.pop_due(now) {
             self.requeue_after_expiry(id, now);
         }
         self.shutdowns.expire(now);
+        // A delivery that failed is the call's error, the timer not told.
+        delivered?;
         self.update_timer(ev)?;
         Ok(self.counts.get().running)
     }
@@ -1250,7 +1258,7 @@ impl<H: Host> Multi<H> {
             self.run_dirty(now, ev)?;
         }
         self.schedule_if_changed(now, ev);
-        self.dispatch(ev);
+        self.dispatch(ev)?;
         self.update_timer(ev)?;
         Ok(self.counts.get().running)
     }
@@ -1889,12 +1897,12 @@ impl<H: Host> Multi<H> {
             }
             Some(_) => {}
             None if completed => {
-                // `Done` never outlasts a step, so this run went through it:
-                // done, then its message posted (`mstate_enter_done`,
-                // `multi_addmsg`).
-                self.notify.push(Notification::EasyDone(id));
-                if first_unread {
-                    self.notify.push(Notification::InfoRead);
+                // Done, told as it entered DONE or COMPLETED, then its
+                // message posted (`multi_addmsg`), told on the internal
+                // handle.
+                if first_unread && self.notify.push(Notification::InfoRead, ev.wants_notify()) {
+                    let kind = NotifyKind::InfoRead.number();
+                    self.say(format_args!("[NTFY] add {kind} for xfer 0"));
                 }
                 self.reap(ev, false);
             }
@@ -1939,25 +1947,41 @@ impl<H: Host> Multi<H> {
         c.outcome
     }
 
-    /// Deliver the pass's notifications (`Curl_mntfy_dispatch_all`). A
-    /// handler may add, remove and read, but runs no transfer, so it queues
-    /// nothing. One whose kind was turned off, or whose transfer is gone,
-    /// is dropped.
-    fn dispatch(&mut self, ev: &mut dyn MultiEvents<H>) {
+    /// Deliver the pass's notifications (`Curl_mntfy_dispatch_all`), each
+    /// told on the internal handle. A handler may add, remove and read,
+    /// but runs no transfer, so it queues nothing. One whose kind was
+    /// turned off, or whose transfer is gone, is dropped, and all that are
+    /// left once the host takes none. One that found no room fails the
+    /// delivery, which delivers none, those queued kept for the next
+    /// (`Curl_mntfy_dispatch_all`'s `failure`).
+    fn dispatch(&mut self, ev: &mut dyn MultiEvents<H>) -> Result<(), MultiErrorKind> {
+        if self.notify.take_failure() {
+            return Err(MultiErrorKind::OutOfMemory);
+        }
         self.delivering = true;
         let mut i = 0;
         while let Some(n) = self.notify.get(i) {
             i += 1;
-            let live = match n {
-                Notification::InfoRead => true,
-                Notification::EasyDone(id) => self.slots.get(id).is_some(),
+            if !ev.wants_notify() {
+                continue;
+            }
+            let mid = match n {
+                Notification::InfoRead => Some(0),
+                Notification::EasyDone(id) => {
+                    self.slots.get(id).is_some().then(|| c_mid(&self.slots, id))
+                }
             };
-            if live && self.notify.is_enabled(n.kind()) {
+            if let Some(mid) = mid
+                && self.notify.is_enabled(n.kind())
+            {
+                let kind = n.kind().number();
+                self.say(format_args!("[NTFY] dispatch {kind} to xfer {mid}"));
                 ev.notify(&mut NotifyCx { multi: self }, n);
             }
         }
         self.notify.clear();
         self.delivering = false;
+        Ok(())
     }
 
     /// Check every invariant in the debug build (`check.rs`).

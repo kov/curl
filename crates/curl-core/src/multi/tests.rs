@@ -551,6 +551,10 @@ impl MultiEvents<NoHost> for NotifyEvents {
         true
     }
 
+    fn wants_notify(&self) -> bool {
+        true
+    }
+
     fn notify(&mut self, cx: &mut NotifyCx<'_, NoHost>, n: Notification) {
         self.log.push(n);
         if self.trigger.is_none_or(|t| n != Notification::EasyDone(t)) {
@@ -582,6 +586,10 @@ impl MultiEvents<NoHost> for TellsFailure {
     }
 
     fn wants_timer(&self) -> bool {
+        true
+    }
+
+    fn wants_notify(&self) -> bool {
         true
     }
 
@@ -644,6 +652,118 @@ fn notifications_come_in_the_order_things_happened() {
         ]
     );
     assert_eq!(m.notify.len(), 0, "delivered and gone");
+}
+
+/// Room for notifications past what was reserved is had as needed; one
+/// that finds none fails the pass's delivery, which delivers none and
+/// says the multi ran out of memory. Nothing more is queued until then,
+/// and what was queued is delivered at the next (`Curl_mntfy_add`'s and
+/// `Curl_mntfy_dispatch_all`'s `failure`).
+#[test]
+fn a_notification_without_room_fails_the_delivery() {
+    let (mut m, _clock) = multi();
+    notifying(&mut m);
+    let mut ev = NotifyEvents::default();
+    let a = m.add(Box::new(easy("stall://a")), (), &mut ev).unwrap();
+    // Far more than the room reserved at add.
+    for _ in 0..1000 {
+        assert!(m.notify.push(Notification::EasyDone(a), true));
+    }
+    m.perform(&mut ev).unwrap();
+    assert_eq!(ev.log, [Notification::EasyDone(a); 1000]);
+    ev.log.clear();
+    assert!(m.notify.push(Notification::EasyDone(a), true));
+    m.notify.fail();
+    assert!(
+        !m.notify.push(Notification::EasyDone(a), true),
+        "nothing queued after"
+    );
+    assert_eq!(m.perform(&mut ev), Err(MultiErrorKind::OutOfMemory));
+    assert_eq!(ev.log, []);
+    m.perform(&mut ev).unwrap();
+    assert_eq!(ev.log, [Notification::EasyDone(a)]);
+}
+
+/// The internal trace's text, as it was written.
+#[derive(Clone, Default)]
+struct InternalText(std::sync::Arc<curl_alloc::Lock<Vec<u8>>>);
+
+impl crate::handler::TextSink for InternalText {
+    fn write(&self, text: &[u8]) {
+        self.0.lock().unwrap().extend_from_slice(text);
+    }
+}
+
+/// Notifications traced as C's debug build traces them (`[NTFY]`): a
+/// transfer's EASY_DONE is added on the transfer as it enters DONE, or
+/// COMPLETED when it skipped DONE; INFO_READ is added, and each delivery
+/// told, on the internal handle; nothing is added or told when the host
+/// takes no notifications, as C without a notify callback. The C build's
+/// lines for a `file://` transfer that fails and one that succeeds, the
+/// notifications enabled and its internal handle verbose:
+/// `[COMPLETED] [NTFY] add 1 for xfer 1`, `[NTFY] add 0 for xfer 0`,
+/// `[DONE] [NTFY] add 1 for xfer 2`, then `[NTFY] dispatch 1 to xfer 1`,
+/// `[NTFY] dispatch 0 to xfer 0`, `[NTFY] dispatch 1 to xfer 2`.
+#[test]
+fn notifications_are_traced_as_they_are_added_and_delivered() {
+    for wanted in [true, false] {
+        let (mut m, _clock) = multi();
+        notifying(&mut m);
+        let internal = InternalText::default();
+        let components = crate::components::Components::new().unwrap();
+        components.configure(b"multi");
+        m.trace_internally_to(
+            components,
+            crate::handler::Handler::text(internal.clone()).unwrap(),
+        );
+        let (fails, failing) = traced("nope://b");
+        let (works, working) = traced("null://a");
+        let mut ev = NotifyEvents::default();
+        let mut ignoring = NoEvents;
+        let ev: &mut dyn MultiEvents<NoHost> = if wanted { &mut ev } else { &mut ignoring };
+        let b = m.add(Box::new(tracing(fails, b"multi")), (), ev).unwrap();
+        let a = m.add(Box::new(tracing(works, b"multi")), (), ev).unwrap();
+        m.perform(ev).unwrap();
+        assert_eq!(messages(&mut m).len(), 2);
+        let (b, a) = (super::c_mid(&m.slots, b), super::c_mid(&m.slots, a));
+        let failing = trace_of(&failing);
+        let working = trace_of(&working);
+        let inner = String::from_utf8(internal.0.lock().unwrap().clone()).unwrap();
+        let inner: Vec<&str> = inner.lines().filter(|l| l.contains("[NTFY]")).collect();
+        if !wanted {
+            let all = failing.iter().chain(&working);
+            assert!(
+                !all.clone().any(|l| l.contains("[NTFY]")),
+                "{failing:#?} {working:#?}"
+            );
+            assert!(inner.is_empty(), "{inner:#?}");
+            continue;
+        }
+        let after = |trace: &[String], line: &str| {
+            let at = trace
+                .iter()
+                .position(|l| l == line)
+                .unwrap_or_else(|| panic!("{line} in {trace:#?}"));
+            trace[at + 1].clone()
+        };
+        assert_eq!(
+            after(&failing, "[MULTI] [CONNECT] -> [COMPLETED]\n"),
+            format!("[MULTI] [COMPLETED] [NTFY] add 1 for xfer {b}\n"),
+        );
+        assert_eq!(
+            after(&working, "[MULTI] [PERFORMING] -> [DONE]\n"),
+            format!("[MULTI] [DONE] [NTFY] add 1 for xfer {a}\n"),
+        );
+        assert_eq!(
+            inner,
+            [
+                "* [MULTI] [NTFY] add 0 for xfer 0".to_owned(),
+                format!("* [MULTI] [NTFY] dispatch 1 to xfer {b}"),
+                "* [MULTI] [NTFY] dispatch 0 to xfer 0".to_owned(),
+                format!("* [MULTI] [NTFY] dispatch 1 to xfer {a}"),
+            ]
+        );
+    }
 }
 
 #[test]
@@ -796,6 +916,10 @@ impl MultiEvents<NoHost> for Probe {
         true
     }
 
+    fn wants_notify(&self) -> bool {
+        true
+    }
+
     fn notify(&mut self, cx: &mut NotifyCx<'_, NoHost>, n: Notification) {
         let Notification::EasyDone(id) = n else {
             return;
@@ -907,6 +1031,10 @@ impl MultiEvents<NoHost> for ShowsUrl {
     }
 
     fn wants_timer(&self) -> bool {
+        true
+    }
+
+    fn wants_notify(&self) -> bool {
         true
     }
 
@@ -1220,6 +1348,10 @@ struct RemoveWhenDone {
 }
 
 impl MultiEvents<NoHost> for RemoveWhenDone {
+    fn wants_notify(&self) -> bool {
+        true
+    }
+
     fn notify(&mut self, cx: &mut NotifyCx<'_, NoHost>, n: Notification) {
         if n == Notification::EasyDone(self.victim) {
             self.removed = cx.remove(self.victim, &mut NoEvents).is_some();
@@ -1456,6 +1588,10 @@ impl MultiEvents<NoHost> for Inspect {
     }
 
     fn wants_timer(&self) -> bool {
+        true
+    }
+
+    fn wants_notify(&self) -> bool {
         true
     }
 

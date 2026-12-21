@@ -174,19 +174,96 @@ witness: curl-core multi::tests::timers_wake_transfers_through_socket_action
         let mut now = self.clock.now();
         // A socket callback's abort
 
-=== a transfer's message is announced before the transfer is done
-file: crates/curl-core/src/multi/mod.rs
+=== a transfer that ends in DONE is never said done
+file: crates/curl-core/src/multi/mstate.rs
 witness: curl-core multi::tests::notifications_come_in_the_order_things_happened
 --- old
-                self.notify.push(Notification::EasyDone(id));
-                if first_unread {
-                    self.notify.push(Notification::InfoRead);
-                }
+    if next == MState::Done {
+        easy_done(cx);
+    }
 --- new
-                if first_unread {
-                    self.notify.push(Notification::InfoRead);
-                }
-                self.notify.push(Notification::EasyDone(id));
+
+=== a transfer that skips DONE is never said done
+file: crates/curl-core/src/multi/mstate.rs
+witness: curl-core multi::tests::notifications_come_in_the_order_things_happened
+--- old
+    if from < MState::Done {
+        easy_done(cx);
+    }
+--- new
+
+=== notifications past the room reserved at add are refused
+file: crates/curl-core/src/multi/notify.rs
+witness: curl-core multi::tests::a_notification_without_room_fails_the_delivery
+--- old
+        if self.entries.try_push(n).is_err() {
+            self.failed = true;
+        }
+--- new
+        assert!(self.entries.len() < self.entries.capacity(), "reserved");
+        self.entries.try_push(n).expect("reserved");
+
+=== a notification is queued after one found no room
+file: crates/curl-core/src/multi/notify.rs
+witness: curl-core multi::tests::a_notification_without_room_fails_the_delivery
+--- old
+        if !wanted || self.failed || !self.is_enabled(n.kind()) {
+--- new
+        if !wanted || !self.is_enabled(n.kind()) {
+
+=== a notification that found no room fails no delivery
+file: crates/curl-core/src/multi/notify.rs
+witness: curl-core multi::tests::a_notification_without_room_fails_the_delivery
+--- old
+        self.held |= failed;
+        failed
+--- new
+        self.held |= failed;
+        false
+
+=== a failed delivery drops what was queued
+file: crates/curl-core/src/multi/notify.rs
+witness: curl-core multi::tests::a_notification_without_room_fails_the_delivery
+--- old
+        let failed = std::mem::take(&mut self.failed);
+--- new
+        let failed = std::mem::take(&mut self.failed);
+        if failed {
+            self.entries.clear();
+        }
+
+=== a host that takes no notifications has them queued
+file: crates/curl-core/src/multi/notify.rs
+witness: curl-core multi::tests::notifications_are_traced_as_they_are_added_and_delivered
+--- old
+        if !wanted || self.failed || !self.is_enabled(n.kind()) {
+--- new
+        if self.failed || !self.is_enabled(n.kind()) {
+
+=== a transfer said done is not traced
+file: crates/curl-core/src/multi/mstate.rs
+witness: curl-core multi::tests::notifications_are_traced_as_they_are_added_and_delivered
+--- old
+        trace(cx, format_args!("[NTFY] add {kind} for xfer {mid}"));
+--- new
+
+=== a notification delivered is not traced
+file: crates/curl-core/src/multi/mod.rs
+witness: curl-core multi::tests::notifications_are_traced_as_they_are_added_and_delivered
+--- old
+                self.say(format_args!("[NTFY] dispatch {kind} to xfer {mid}"));
+--- new
+
+=== a transfer that skips DONE is said done before COMPLETED's times
+file: crates/curl-core/src/multi/state.rs
+witness: curl-core proto::http::tests::multi_trace::a_request_failing_in_do_gets_the_times_it_skipped
+--- old
+        mstate::marked(cx, timer, marked);
+    }
+    mstate::completed_from(cx, from);
+--- new
+        mstate::marked(cx, timer, marked);
+    }
 
 === info_read is notified for every message, not once per batch
 file: crates/curl-core/src/multi/mod.rs
@@ -208,17 +285,19 @@ witness: curl-core multi::tests::notifications_are_off_until_enabled
 file: crates/curl-core/src/multi/mod.rs
 witness: curl-core multi::tests::a_kind_turned_off_before_delivery_is_dropped
 --- old
-            if live && self.notify.is_enabled(n.kind()) {
+            if let Some(mid) = mid
+                && self.notify.is_enabled(n.kind())
+            {
 --- new
-            if live {
+            if let Some(mid) = mid {
 
 === a removed transfer's queued notification is delivered anyway
 file: crates/curl-core/src/multi/mod.rs
 witness: curl-core multi::tests::a_removed_transfer_s_notification_reaches_no_one
 --- old
-                Notification::EasyDone(id) => self.slots.get(id).is_some(),
+                    self.slots.get(id).is_some().then(|| c_mid(&self.slots, id))
 --- new
-                Notification::EasyDone(_) => true,
+                    Some(c_mid(&self.slots, id))
 
 === delivered notifications stay queued for the next pass
 file: crates/curl-core/src/multi/mod.rs
@@ -234,7 +313,7 @@ witness: curl-core multi::tests::socket_action_delivers_notifications
             self.run_dirty(now, ev)?;
         }
         self.schedule_if_changed(now, ev);
-        self.dispatch(ev);
+        self.dispatch(ev)?;
 --- new
             self.run_dirty(now, ev)?;
         }
@@ -247,11 +326,12 @@ witness: curl-core multi::tests::notifications_come_in_the_order_things_happened
             self.run_single(id, now, ev);
         }
         self.schedule_if_changed(now, ev);
-        self.dispatch(ev);
+        let delivered = self.dispatch(ev);
 --- new
             self.run_single(id, now, ev);
         }
         self.schedule_if_changed(now, ev);
+        let delivered = Ok::<(), MultiErrorKind>(());
 
 === the timer callback's context reads no messages
 file: crates/curl-core/src/multi/cx.rs

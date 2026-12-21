@@ -179,7 +179,7 @@ impl<H: Host> Multi<H> {
         assert_eq!(unread, self.counts.unread(), "the unread messages' count");
         if at == At::Rest {
             assert!(
-                self.notify.get(0).is_none(),
+                self.notify.get(0).is_none() || self.notify.held(),
                 "notifications left undelivered"
             );
         }

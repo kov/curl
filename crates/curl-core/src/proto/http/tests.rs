@@ -183,11 +183,24 @@ fn get_with(
 /// test then.
 fn get_within(
     m: &mut Multi,
+    e: Easy,
+    path: &str,
+    talk: Conversation,
+    set: impl FnOnce(&mut Options),
+    rounds: Option<usize>,
+) -> Ran {
+    get_told(m, e, path, talk, set, rounds, &mut NoEvents)
+}
+
+/// As `get_within`, the multi's events told to `ev`.
+fn get_told(
+    m: &mut Multi,
     mut e: Easy,
     path: &str,
     talk: Conversation,
     set: impl FnOnce(&mut Options),
     rounds: Option<usize>,
+    ev: &mut dyn crate::multi::MultiEvents<crate::multi::NoHost>,
 ) -> Ran {
     let url = format!("http://127.0.0.1:{PORT}{path}");
     let seen = Seen::default();
@@ -207,13 +220,13 @@ fn get_within(
         )
         .unwrap();
     set(o);
-    let id = m.add(Box::new(e), (), &mut NoEvents).unwrap();
+    let id = m.add(Box::new(e), (), &mut *ev).unwrap();
     let result = match rounds {
-        Some(rounds) => crate::multi::drive_within(m, id, rounds, &mut NoEvents),
-        None => drive_to_completion(m, id, &mut NoEvents),
+        Some(rounds) => crate::multi::drive_within(m, id, rounds, &mut *ev),
+        None => drive_to_completion(m, id, &mut *ev),
     }
     .unwrap();
-    let easy = m.remove(id, &mut NoEvents).unwrap().easy;
+    let easy = m.remove(id, ev).unwrap().easy;
     Ran {
         result,
         request: talk.received(),

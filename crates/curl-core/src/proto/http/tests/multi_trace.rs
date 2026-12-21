@@ -749,34 +749,46 @@ impl crate::handler::ReadHandler for AbortsRead {
     }
 }
 
+/// A host that takes notifications, and does nothing with them.
+struct TakesNotifications;
+
+impl crate::multi::MultiEvents<crate::multi::NoHost> for TakesNotifications {
+    fn wants_notify(&self) -> bool {
+        true
+    }
+}
+
 /// A request that fails as it is made, in DO, gets the times a jump to
-/// the end skipped, traced in COMPLETED (`mstate_enter_completed`).
+/// the end skipped, traced in COMPLETED (`mstate_enter_completed`); with
+/// EASY_DONE asked for, it is said done after them.
 #[test]
 fn a_request_failing_in_do_gets_the_times_it_skipped() {
-    let mut m = serving(Peer::Accepts, &[]);
-    let ran = get_with(
-        &mut m,
-        tracing_multi(),
-        "/",
-        Conversation::replies(&[], false),
-        |o| {
-            o.method = Method::Post;
-            o.upload = crate::options::UploadSource::Read {
-                handler: Handler::read(AbortsRead).unwrap(),
-                rewind: None,
-                size: Some(3),
-            };
-        },
-    );
-    assert_eq!(ran.result, Err(ErrorKind::AbortedByCallback));
-    let lines = multi_lines(&ran);
-    let from = lines
-        .iter()
-        .position(|l| l == "[MULTI] [DO] -> [COMPLETED]")
-        .expect("failed in DO");
-    assert_eq!(
-        lines[from..],
-        [
+    for notified in [false, true] {
+        let mut m = serving(Peer::Accepts, &[]);
+        m.set_notify(crate::multi::NotifyKind::EasyDone, notified);
+        let ran = get_told(
+            &mut m,
+            tracing_multi(),
+            "/",
+            Conversation::replies(&[], false),
+            |o| {
+                o.method = Method::Post;
+                o.upload = crate::options::UploadSource::Read {
+                    handler: Handler::read(AbortsRead).unwrap(),
+                    rewind: None,
+                    size: Some(3),
+                };
+            },
+            None,
+            &mut TakesNotifications,
+        );
+        assert_eq!(ran.result, Err(ErrorKind::AbortedByCallback));
+        let lines = multi_lines(&ran);
+        let from = lines
+            .iter()
+            .position(|l| l == "[MULTI] [DO] -> [COMPLETED]")
+            .expect("failed in DO");
+        let mut expected = vec![
             "[MULTI] [DO] -> [COMPLETED]",
             "[MULTI] [COMPLETED] [PGRS-PRETRANSFER] added Nus",
             "[MULTI] [COMPLETED] [PGRS-POSTRANSFER] added Nus",
@@ -784,6 +796,10 @@ fn a_request_failing_in_do_gets_the_times_it_skipped() {
             "[MULTI] [COMPLETED] [TIMEOUT] all cleared",
             "[MULTI] [COMPLETED] -> [MSGSENT]",
             "[MULTI] [COMPLETED] removed from multi, mid=1, running=0, total=1",
-        ]
-    );
+        ];
+        if notified {
+            expected.insert(4, "[MULTI] [COMPLETED] [NTFY] add 1 for xfer 1");
+        }
+        assert_eq!(lines[from..], expected);
+    }
 }

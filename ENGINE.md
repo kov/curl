@@ -990,6 +990,7 @@ pub trait MultiEvents<H: Host> {
     fn notify(&mut self, cx: &mut NotifyCx<'_, H>, n: Notification);
     fn wants_sockets(&self) -> bool;     // C keeps socket bookkeeping only with socket_cb set
     fn wants_timer(&self) -> bool;
+    fn wants_notify(&self) -> bool;      // C queues notifications only with notify_cb set
 }
 ```
 
@@ -1681,12 +1682,17 @@ The rules that keep this sound:
   `EventCx` cannot pause.
 - **Notifications** are dispatched at the end of `perform`/`socket_action` with no borrow live;
   `NotifyCx` borrows the whole multi minus the call-out entry points. A stale id resolves to
-  nothing and is dropped; internal transfers are never passed (3107). A transfer that completes
-  queues `EasyDone`, then `InfoRead` if no other message was unread (`mstate_enter_done`,
-  `multi_addmsg`); removing one queues nothing. A kind is queued only while enabled and
-  delivered only if still enabled. Room for two entries per row is reserved at `add` and the
-  queue is empty between passes, so queueing never allocates and C's deferred
-  `CURLM_OUT_OF_MEMORY` has no counterpart.
+  nothing and is dropped; internal transfers are never passed (3107). A transfer queues `EasyDone`
+  as it enters DONE, or COMPLETED from short of DONE after COMPLETED's times (`mstate_enter_done`,
+  `mstate_enter_completed`), then at its step's end `InfoRead` if no other message was unread
+  (`multi_addmsg`); removing one queues nothing. A kind is queued only while enabled and the host
+  `wants_notify`, and delivered only if both still hold. Each one queued is traced as C's
+  `[NTFY] add` (`EasyDone` on the transfer, `InfoRead` on the internal trace), and each delivered
+  as `[NTFY] dispatch` on the internal trace. Room for two entries per row is reserved at `add` and
+  the queue is empty between passes, so a pass queues without allocating unless a transfer enters
+  DONE more than once in it (a wildcard download's files); room then refused fails the pass's
+  delivery with `OutOfMemory`, nothing more queued until it and what was queued kept for the next,
+  as C's `ntfy.failure`.
 
 **Handlers are read at each call.** Before a call-out the engine clones the shared handle from
 `easy.options.callbacks` (no allocation), builds the context and calls it, leaving the options

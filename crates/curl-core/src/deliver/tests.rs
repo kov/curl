@@ -1438,6 +1438,10 @@ struct UnpausesOnDone {
 }
 
 impl crate::multi::MultiEvents<crate::multi::NoHost> for UnpausesOnDone {
+    fn wants_notify(&self) -> bool {
+        true
+    }
+
     fn notify(
         &mut self,
         cx: &mut crate::multi::NotifyCx<'_, crate::multi::NoHost>,

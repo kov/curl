@@ -2016,7 +2016,9 @@ fn step_lent<H: Host>(run: &mut Run, cx: &mut StepCx<'_, H>) -> Wake {
         // Its message is ready at once (`handle_completed`). One of the
         // multi's own tells its master first, as the step is over.
         if cx.mstate() != MState::MsgSent {
+            let from = cx.mstate();
             mstate::enter(cx, MState::Completed);
+            mstate::completed_from(cx, from);
             timers_cleared(run, cx);
             let internal = cx
                 .rest
@@ -2927,6 +2929,7 @@ fn complete<H: Host>(cx: &mut StepCx<'_, H>, now: Instant) {
     {
         mstate::marked(cx, timer, marked);
     }
+    mstate::completed_from(cx, from);
 }
 
 /// A transfer that never ran, ended by its multi: its report starts and

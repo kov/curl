@@ -15,9 +15,9 @@ use std::sync::OnceLock;
 
 use curl_alloc::{OutOfMemory, TryVec as _};
 use curl_core::ssh2::{
-    AttrFlags, Attrs, Blocking, Check, Code, Crypto, DirEntry, Failed, Fx, Gave, HostKeyType,
-    Identity, KeyForm, KnownEntry, KnownKeyType, Let, OpenMode, Pipes, PollFlags, Session2, Ssh2,
-    Statvfs, Took,
+    AttrFlags, Attrs, Blocking, Check, Code, Crypto, DirEntry, Failed, FreeFailed, Fx, Gave,
+    HostKeyType, Identity, KeyForm, KnownEntry, KnownKeyType, Let, OpenMode, Pipes, PollFlags,
+    Session2, Ssh2, Statvfs, Took,
 };
 use curl_os::socket::BorrowedSocket;
 
@@ -385,6 +385,11 @@ impl Libsession {
         unsafe { &mut *self.shared }
     }
 
+    fn session(&self) -> *mut sys::LIBSSH2_SESSION {
+        assert!(!self.session.is_null(), "a session call on a live session");
+        self.session
+    }
+
     fn sftp(&self) -> *mut sys::LIBSSH2_SFTP {
         assert!(!self.sftp.is_null(), "an SFTP call within its session");
         self.sftp
@@ -412,7 +417,7 @@ impl Libsession {
 
     fn errno(&self) -> Code {
         // SAFETY: the session libssh2 made.
-        Code(unsafe { sys::libssh2_session_last_errno(self.session) })
+        Code(unsafe { sys::libssh2_session_last_errno(self.session()) })
     }
 
     /// What a call that made a handle, or NULL, came to.
@@ -474,19 +479,19 @@ impl Libsession {
 impl Session2 for Libsession {
     fn set_read_timeout(&mut self, secs: i64) {
         // SAFETY: the session libssh2 made.
-        unsafe { sys::libssh2_session_set_read_timeout(self.session, secs as c_long) };
+        unsafe { sys::libssh2_session_set_read_timeout(self.session(), secs as c_long) };
     }
 
     fn enable_compression(&mut self) -> Result<(), Code> {
         // SAFETY: the session libssh2 made, and a flag of its.
-        let n = unsafe { sys::libssh2_session_flag(self.session, sys::LIBSSH2_FLAG_COMPRESS, 1) };
+        let n = unsafe { sys::libssh2_session_flag(self.session(), sys::LIBSSH2_FLAG_COMPRESS, 1) };
         if n < 0 { Err(Code(n)) } else { Ok(()) }
     }
 
     fn set_blocking(&mut self, blocking: Blocking) {
         let b = c_int::from(blocking == Blocking::Yes);
         // SAFETY: the session libssh2 made.
-        unsafe { sys::libssh2_session_set_blocking(self.session, b) };
+        unsafe { sys::libssh2_session_set_blocking(self.session(), b) };
     }
 
     fn set_hostkey_methods(&mut self, prefs: &[u8]) -> Result<(), Code> {
@@ -494,7 +499,7 @@ impl Session2 for Libsession {
         // SAFETY: the session libssh2 made, and a C string it copies.
         rc(unsafe {
             sys::libssh2_session_method_pref(
-                self.session,
+                self.session(),
                 sys::LIBSSH2_METHOD_HOSTKEY,
                 z.as_ptr().cast(),
             )
@@ -506,7 +511,7 @@ impl Session2 for Libsession {
         // SAFETY: the session libssh2 made, and an out-pointer it sets to
         // a message of its own, alive until its next call.
         let n = unsafe {
-            sys::libssh2_session_last_error(self.session, &raw mut msg, ptr::null_mut(), 0)
+            sys::libssh2_session_last_error(self.session(), &raw mut msg, ptr::null_mut(), 0)
         };
         // SAFETY: NULL or the session's message, alive for this call.
         let text = unsafe { c_bytes(msg) }.unwrap_or_default();
@@ -519,7 +524,7 @@ impl Session2 for Libsession {
 
     fn block_directions(&self) -> PollFlags {
         // SAFETY: the session libssh2 made.
-        let dir = unsafe { sys::libssh2_session_block_directions(self.session) };
+        let dir = unsafe { sys::libssh2_session_block_directions(self.session()) };
         PollFlags {
             read: dir & sys::LIBSSH2_SESSION_BLOCK_INBOUND != 0,
             write: dir & sys::LIBSSH2_SESSION_BLOCK_OUTBOUND != 0,
@@ -529,7 +534,7 @@ impl Session2 for Libsession {
     fn knownhost_init(&mut self) -> Result<(), Failed> {
         assert!(self.kh.is_null(), "one known-hosts collection a session");
         // SAFETY: the session libssh2 made.
-        self.kh = unsafe { sys::libssh2_knownhost_init(self.session) };
+        self.kh = unsafe { sys::libssh2_knownhost_init(self.session()) };
         if self.kh.is_null() {
             Err(Failed)
         } else {
@@ -699,7 +704,7 @@ impl Session2 for Libsession {
         // SAFETY: the session libssh2 made, and the connection's open
         // socket, which outlives the session, as the connection frees its
         // SSH state before it closes its socket.
-        rc(unsafe { sys::libssh2_session_handshake(self.session, raw) })
+        rc(unsafe { sys::libssh2_session_handshake(self.session(), raw) })
     }
 
     fn use_pipes(&mut self) {
@@ -715,11 +720,19 @@ impl Session2 for Libsession {
         // SAFETY: the session libssh2 made, and a callback that reads the
         // pipes of the `Shared` its abstract pointer names.
         let _before = unsafe {
-            sys::libssh2_session_callback_set2(self.session, sys::LIBSSH2_CALLBACK_RECV, Some(recv))
+            sys::libssh2_session_callback_set2(
+                self.session(),
+                sys::LIBSSH2_CALLBACK_RECV,
+                Some(recv),
+            )
         };
         // SAFETY: as above.
         let _before = unsafe {
-            sys::libssh2_session_callback_set2(self.session, sys::LIBSSH2_CALLBACK_SEND, Some(send))
+            sys::libssh2_session_callback_set2(
+                self.session(),
+                sys::LIBSSH2_CALLBACK_SEND,
+                Some(send),
+            )
         };
     }
 
@@ -732,7 +745,7 @@ impl Session2 for Libsession {
         let mut kind = 0;
         // SAFETY: the session libssh2 made, and out-pointers it sets.
         let key =
-            unsafe { sys::libssh2_session_hostkey(self.session, &raw mut len, &raw mut kind) };
+            unsafe { sys::libssh2_session_hostkey(self.session(), &raw mut len, &raw mut kind) };
         if key.is_null() {
             return None;
         }
@@ -753,7 +766,7 @@ impl Session2 for Libsession {
     fn host_key_sha256(&self) -> Option<[u8; 32]> {
         // SAFETY: the session libssh2 made.
         let h =
-            unsafe { sys::libssh2_hostkey_hash(self.session, sys::LIBSSH2_HOSTKEY_HASH_SHA256) };
+            unsafe { sys::libssh2_hostkey_hash(self.session(), sys::LIBSSH2_HOSTKEY_HASH_SHA256) };
         if h.is_null() {
             return None;
         }
@@ -765,7 +778,7 @@ impl Session2 for Libsession {
 
     fn host_key_md5(&self) -> Option<[u8; 16]> {
         // SAFETY: the session libssh2 made.
-        let h = unsafe { sys::libssh2_hostkey_hash(self.session, sys::LIBSSH2_HOSTKEY_HASH_MD5) };
+        let h = unsafe { sys::libssh2_hostkey_hash(self.session(), sys::LIBSSH2_HOSTKEY_HASH_MD5) };
         if h.is_null() {
             return None;
         }
@@ -779,7 +792,7 @@ impl Session2 for Libsession {
         // SAFETY: the session libssh2 made, and the user's bytes for the
         // call; a list the session keeps, or NULL.
         let list = unsafe {
-            sys::libssh2_userauth_list(self.session, user.as_ptr().cast(), uint_len(user))
+            sys::libssh2_userauth_list(self.session(), user.as_ptr().cast(), uint_len(user))
         };
         // SAFETY: NULL or the session's C string, alive for this call.
         unsafe { c_bytes(list) }.map(copy).transpose()
@@ -787,7 +800,7 @@ impl Session2 for Libsession {
 
     fn authenticated(&self) -> bool {
         // SAFETY: the session libssh2 made.
-        unsafe { sys::libssh2_userauth_authenticated(self.session) != 0 }
+        unsafe { sys::libssh2_userauth_authenticated(self.session()) != 0 }
     }
 
     fn auth_publickey_fromfile(
@@ -807,7 +820,7 @@ impl Session2 for Libsession {
         // (the public key's or NULL) for the call.
         rc(unsafe {
             sys::libssh2_userauth_publickey_fromfile_ex(
-                self.session,
+                self.session(),
                 user.as_ptr().cast(),
                 uint_len(user),
                 public.cast(),
@@ -822,7 +835,7 @@ impl Session2 for Libsession {
         // for the call, and no callback for an expired password.
         rc(unsafe {
             sys::libssh2_userauth_password_ex(
-                self.session,
+                self.session(),
                 user.as_ptr().cast(),
                 uint_len(user),
                 password.as_ptr().cast(),
@@ -842,7 +855,7 @@ impl Session2 for Libsession {
         // pointer names.
         let n = unsafe {
             sys::libssh2_userauth_keyboard_interactive_ex(
-                self.session,
+                self.session(),
                 user.as_ptr().cast(),
                 uint_len(user),
                 Some(kbd_callback),
@@ -853,7 +866,7 @@ impl Session2 for Libsession {
 
     fn agent_init(&mut self) -> Result<(), Failed> {
         // SAFETY: the session libssh2 made.
-        self.agent = unsafe { sys::libssh2_agent_init(self.session) };
+        self.agent = unsafe { sys::libssh2_agent_init(self.session()) };
         if self.agent.is_null() {
             Err(Failed)
         } else {
@@ -941,7 +954,7 @@ impl Session2 for Libsession {
 
     fn sftp_init(&mut self) -> Result<(), Code> {
         // SAFETY: the session libssh2 made.
-        let s = unsafe { sys::libssh2_sftp_init(self.session) };
+        let s = unsafe { sys::libssh2_sftp_init(self.session()) };
         self.sftp = self.made(s)?;
         Ok(())
     }
@@ -1178,7 +1191,8 @@ impl Session2 for Libsession {
         let mut sb: sys::libssh2_struct_stat = unsafe { core::mem::zeroed() };
         // SAFETY: the session libssh2 made, the path's C string for the
         // call, and the status it fills.
-        let ch = unsafe { sys::libssh2_scp_recv2(self.session, path.as_ptr().cast(), &raw mut sb) };
+        let ch =
+            unsafe { sys::libssh2_scp_recv2(self.session(), path.as_ptr().cast(), &raw mut sb) };
         self.channel = self.made(ch)?;
         Ok(sb.st_size)
     }
@@ -1190,7 +1204,7 @@ impl Session2 for Libsession {
         // call; no times.
         let ch = unsafe {
             sys::libssh2_scp_send64(
-                self.session,
+                self.session(),
                 path.as_ptr().cast(),
                 mode as c_int,
                 size,
@@ -1247,7 +1261,7 @@ impl Session2 for Libsession {
         // SAFETY: the session libssh2 made, and C strings of its own.
         rc(unsafe {
             sys::libssh2_session_disconnect_ex(
-                self.session,
+                self.session(),
                 sys::SSH_DISCONNECT_BY_APPLICATION,
                 c"Shutdown".as_ptr(),
                 c"".as_ptr(),
@@ -1259,13 +1273,24 @@ impl Session2 for Libsession {
         !self.session.is_null()
     }
 
-    fn session_free(&mut self, let_go: Let) -> Result<(), Code> {
+    fn session_free(&mut self, let_go: Let) -> Result<(), FreeFailed> {
         assert!(!self.session.is_null(), "a session freed once");
-        // SAFETY: the session, freed by the call unless it would wait.
+        // SAFETY: the session, freed by the call unless it fails.
         let n = unsafe { sys::libssh2_session_free(self.session) };
-        let freed = self.freed(n, let_go)?;
-        self.session = ptr::null_mut();
-        if freed { Ok(()) } else { Err(Code(n)) }
+        if n >= 0 {
+            self.session = ptr::null_mut();
+            return Ok(());
+        }
+        // A call that failed freed nothing: its words are read from the
+        // session still there, as C reads them (`sshc_cleanup`).
+        let failed = FreeFailed {
+            code: Code(n),
+            words: self.last_error().1,
+        };
+        if !(n == sys::LIBSSH2_ERROR_EAGAIN && let_go == Let::Wait) {
+            self.session = ptr::null_mut();
+        }
+        Err(failed)
     }
 }
 

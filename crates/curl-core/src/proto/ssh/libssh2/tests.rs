@@ -16,7 +16,7 @@ use crate::libraries::{Libraries, SharedLibraries};
 use crate::multi::{Env, Multi, NoEvents, TransferCx, drive_to_completion};
 use crate::options::Options;
 use crate::ssh::SshLibrary;
-use crate::ssh2::{DirEntry, Failed, Gave, KnownEntry, Pipes, Ssh2, Statvfs, Took};
+use crate::ssh2::{DirEntry, Failed, FreeFailed, Gave, KnownEntry, Pipes, Ssh2, Statvfs, Took};
 use crate::time::ManualClock;
 use curl_alloc::OutOfMemory;
 use curl_os::socket::BorrowedSocket;
@@ -343,13 +343,16 @@ impl Session2 for FakeSession {
         self.settled("set_hostkey_methods", &[prefs])
     }
     fn last_error(&self) -> (Code, Vec<u8>) {
+        assert!(self.session, "the last error of a live session");
         let w = self.w();
         (w.last, w.error.clone())
     }
     fn last_errno(&self) -> Code {
+        assert!(self.session, "the last error of a live session");
         self.w().last
     }
     fn block_directions(&self) -> PollFlags {
+        assert!(self.session, "the wait of a live session");
         self.w().dirs
     }
     fn knownhost_init(&mut self) -> Result<(), Failed> {
@@ -758,8 +761,12 @@ impl Session2 for FakeSession {
     fn has_session(&self) -> bool {
         self.session
     }
-    fn session_free(&mut self, let_go: Let) -> Result<(), Code> {
+    fn session_free(&mut self, let_go: Let) -> Result<(), FreeFailed> {
         let (rc, freed) = self.freeing("session_free", let_go);
+        let rc = rc.map_err(|code| FreeFailed {
+            code,
+            words: self.last_error().1,
+        });
         if freed {
             self.session = false;
         }

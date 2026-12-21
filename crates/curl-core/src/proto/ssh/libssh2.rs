@@ -571,10 +571,18 @@ impl Ssh2Conn {
                 return Err(Halt::Again);
             }
         }
+        // The session let go of, its failure is said in the words it
+        // left: none is asked of it after.
         if s.has_session()
-            && let Err(rc) = s.session_free(let_go)
+            && let Err(failed) = s.session_free(let_go)
         {
-            said(says, s, "Failed to free libssh2 session: ", rc);
+            let rc = failed.code;
+            says.info_with(&[
+                b"Failed to free libssh2 session: ",
+                format_code(rc).as_bytes(),
+                b" ",
+                &failed.words,
+            ]);
             if !block && rc.again() {
                 return Err(Halt::Again);
             }

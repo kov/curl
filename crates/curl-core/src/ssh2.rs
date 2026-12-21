@@ -385,6 +385,15 @@ pub enum Let {
     Go,
 }
 
+/// The session's freeing failed: its number, and the library's words for
+/// it, read from the session before it is let go of, as nothing may be
+/// asked of it after.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FreeFailed {
+    pub code: Code,
+    pub words: Vec<u8>,
+}
+
 /// A libssh2 session and what it has open, each one at a time, as C's
 /// `ssh_conn` holds them. A call on one not open is a bug of its caller's,
 /// and panics. Dropping it frees all of them, as C's connection does
@@ -535,5 +544,7 @@ pub trait Session2: fmt::Debug + Send {
     /// description `Shutdown`).
     fn disconnect(&mut self) -> Result<(), Code>;
     fn has_session(&self) -> bool;
-    fn session_free(&mut self, let_go: Let) -> Result<(), Code>;
+    /// Free the session, kept if the call would wait and `let_go` says
+    /// to.
+    fn session_free(&mut self, let_go: Let) -> Result<(), FreeFailed>;
 }

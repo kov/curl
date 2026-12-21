@@ -3248,7 +3248,9 @@ const H2_RESET_TO_H1: &[u8] = b"\0\0\0\x04\0\0\0\0\0\
 /// sent again whole, and standard input, which cannot be rewound, fails
 /// with 65. C sends a body it cannot rewind as what is left of it, an
 /// empty one here, and exits 0, and fails a file with 26 (upstream
-/// #24330; DIVERGENCE.md); this test fails on its tool.
+/// #24330; DIVERGENCE.md); this test fails on its tool. On Windows a
+/// seek of a pipe succeeds without moving, for C's tool as for this
+/// one: standard input is sent again as what is left of it, as C's is.
 #[test]
 fn an_upload_downgraded_to_http_1_1_is_sent_again_from_its_start() {
     let dir = scratch("h2-downgrade-upload");
@@ -3272,14 +3274,26 @@ fn an_upload_downgraded_to_http_1_1_is_sent_again_from_its_start() {
         again.ends_with("Content-Length: 6\r\n\r\nhello\n"),
         "{again}"
     );
-    let s = Server::script(vec![vec![H2_RESET_TO_H1.to_vec()]]);
+    let ok = b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n".to_vec();
+    let s = if cfg!(windows) {
+        Server::script(vec![vec![H2_RESET_TO_H1.to_vec()], vec![ok]])
+    } else {
+        Server::script(vec![vec![H2_RESET_TO_H1.to_vec()]])
+    };
     let url = s.url();
     let run = curl_input(
         &["-s", "--http2-prior-knowledge", "-T", "-", &url],
         b"hello\n",
     );
-    assert_eq!(run.code, 65, "{}", run.stderr);
-    drop(s.request());
+    if cfg!(windows) {
+        assert_eq!(run.code, 0, "{}", run.stderr);
+        let sent = s.request();
+        let again = &sent[sent.find("PUT / HTTP/1.1").expect("sent again")..];
+        assert!(again.ends_with("\r\n\r\n0\r\n\r\n"), "{again}");
+    } else {
+        assert_eq!(run.code, 65, "{}", run.stderr);
+        drop(s.request());
+    }
     std::fs::remove_dir_all(&dir).unwrap();
 }
 

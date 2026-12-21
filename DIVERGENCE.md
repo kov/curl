@@ -345,8 +345,10 @@ so: weaknesses kept because C has them.
   back and sent whole, and a body that cannot be rewound, such as standard input, fails with
   `CURLE_SEND_FAIL_REWIND` (65). C sets that request up without a rewind: a body from the read
   callback goes as what is left of it, so `echo hello | curl --http2-prior-knowledge -T -`
-  sends an empty body and exits 0, and a file fails with `CURLE_READ_ERROR` (26). Measured
-  2026-12-09 with the reporter's server on both legs. Upstream: #24330. Pinned by
+  sends an empty body and exits 0, and a file fails with `CURLE_READ_ERROR` (26). On Windows a
+  seek of a pipe succeeds without moving, for both: piped standard input is "rewound" and
+  sent as the same empty body, and exits 0. Measured 2026-12-09 with the reporter's server on
+  both legs, and on Windows 2026-12-21. Upstream: #24330. Pinned by
   `an_upload_downgraded_to_http_1_1_is_sent_again_from_its_start`
   (`crates/curl-tool/tests/http.rs`).
 - **A body sent after an early redirect is rewound for the next request.** With

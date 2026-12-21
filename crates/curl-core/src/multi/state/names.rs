@@ -256,11 +256,19 @@ pub(crate) fn async_gone<H: Host>(cx: &mut StepCx<'_, H>, holder: Holder) {
 
 /// The transfer is done: each record still kept told so, the newest
 /// first, and kept until the handle lets go of them (`multi_done`'s
-/// `Curl_resolv_shutdown_all`).
-pub(crate) fn asyncs_done<H: Host>(cx: &mut StepCx<'_, H>) {
+/// `Curl_resolv_shutdown_all`). One whose resolve still goes over DoH,
+/// as `over_doh` says of its holder, says its probes done with right
+/// after (`Curl_async_shutdown`'s `Curl_doh_cleanup`).
+pub(crate) fn asyncs_done<H: Host>(
+    cx: &mut StepCx<'_, H>,
+    mut over_doh: impl FnMut(Holder) -> bool,
+) {
     let mut n = 0;
-    while let Some(id) = cx.easy().asyncs.nth_newest(n) {
+    while let Some((id, holder)) = cx.easy().asyncs.nth_newest_kept(n) {
         said(cx, id, "shutdown");
+        if over_doh(holder) {
+            trace::of(cx, Component::Dns, format_args!("[DoH] probe done"));
+        }
         n += 1;
     }
 }

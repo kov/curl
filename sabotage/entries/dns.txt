@@ -828,11 +828,14 @@ witness: curl-core proto::http::tests::https_trace::resolves_are_let_go_of_where
         (n < len).then(|| kept.get(n))
 
 === a transfer done says nothing of the resolves it still keeps
-file: crates/curl-core/src/multi/state.rs
+file: crates/curl-core/src/multi/state/names.rs
 witness: curl-core proto::http::tests::https_trace::resolves_are_let_go_of_where_c_lets_them_go
 --- old
-            names::asyncs_done(cx);
+        said(cx, id, "shutdown");
+        if over_doh(holder) {
 --- new
+        let _ = id;
+        if over_doh(holder) {
 
 === a request starting keeps the last one's records
 file: crates/curl-core/src/multi/state/leg.rs

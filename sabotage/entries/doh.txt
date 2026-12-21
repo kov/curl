@@ -389,18 +389,18 @@ file: crates/curl-core/src/multi/state.rs
 witness: curl-core multi::doh_tests::a_master_removed_while_it_resolves_says_its_probes_done
 features: test-util
 --- old
-            if d.name.going_over_doh() || setup_over_doh {
+            let mut name_over_doh = d.name.going_over_doh() || setup_over_doh;
 --- new
-            if d.name.going_over_doh() {
+            let mut name_over_doh = d.name.going_over_doh();
 
 === a master done with its DoH resolve still going beside its race says nothing of its probes
 file: crates/curl-core/src/multi/state.rs
 witness: curl-core multi::doh_tests::probes_still_running_go_in_c_s_order_as_their_master_is_done
 features: test-util
 --- old
-            if d.name.going_over_doh() || setup_over_doh {
+            let mut name_over_doh = d.name.going_over_doh() || setup_over_doh;
 --- new
-            if setup_over_doh {
+            let mut name_over_doh = setup_over_doh;
 
 === a transfer taken out with timers armed does not say them cleared
 file: crates/curl-core/src/multi/mod.rs
@@ -440,3 +440,34 @@ features: test-util debug-hooks
                 let master_mid = c_mid(&self.slots, master);
 --- new
                 let master_mid = master.index();
+
+=== a setup failing with its record's DoH resolve going does not say its probes done
+file: crates/curl-core/src/multi/state.rs
+witness: curl-core multi::doh_tests::a_record_still_asked_for_says_its_probes_done_as_the_transfer_ends
+features: test-util
+--- old
+                TransferState::Done(Done::unmade(c, Err(err)))
+--- new
+                let mut c = c;
+                c.record_lookup = None;
+                TransferState::Done(Done::unmade(c, Err(err)))
+
+=== a master taken out as it connects, its record's DoH resolve going, does not say its probes done
+file: crates/curl-core/src/multi/state.rs
+witness: curl-core multi::doh_tests::a_record_still_asked_for_says_its_probes_done_as_the_transfer_ends
+features: test-util
+--- old
+                Done::unmade(c, Ok(()))
+--- new
+                let mut c = c;
+                c.record_lookup = None;
+                Done::unmade(c, Ok(()))
+
+=== a record's probes are said done after the newest record's line, not after its own
+file: crates/curl-core/src/multi/state/names.rs
+witness: curl-core multi::doh_tests::a_record_still_asked_for_says_its_probes_done_as_the_transfer_ends
+features: test-util
+--- old
+        if over_doh(holder) {
+--- new
+        if over_doh(holder) || n == 0 {

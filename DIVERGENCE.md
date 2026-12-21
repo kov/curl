@@ -911,7 +911,8 @@ so: weaknesses kept because C has them.
   against the C build. Pinned by `a_probe_removed_as_its_master_connects_ends_after_the_step`
   (`crates/curl-core/src/multi/doh_tests.rs`).
 - **DoH probes still running as their master is done go when the step ends.** When a transfer
-  resolving over DoH is done with its probes running (its resolve out of time, runtests 2101),
+  resolving over DoH is done with its probes running (its resolve out of time, runtests 2101;
+  its setup failed or given up with its HTTPS record's probe unanswered, pytest test_22_07),
   C's `multi_done` removes them there (`Curl_resolv_shutdown_all`, `doh_close`): each probe's
   `multi_done … premature=1`, `[TIMEOUT] all cleared` and `removed from multi` lines come
   between the master's `shutdown async` and its `[DoH] probe done`, and each `removed from

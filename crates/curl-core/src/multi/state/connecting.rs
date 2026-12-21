@@ -172,6 +172,15 @@ impl Failure {
 }
 
 impl Connecting {
+    /// Its HTTPS record's resolve, if it still goes over DoH, for the
+    /// request's end to let go of; a resolver library's goes now.
+    pub(super) fn record_over_doh(&mut self) -> Option<crate::multi::doh::Lookup> {
+        match self.record_lookup.take().map(|l| *l) {
+            Some(RecordLookup::Doh(lookup)) => Some(lookup),
+            Some(RecordLookup::Library(_)) | None => None,
+        }
+    }
+
     /// Attempt `a`'s setup and what the transfer lends it, borrowed
     /// apart.
     fn shaking(&mut self, a: Attempt) -> (SetupMut<'_>, Lent<'_>) {

@@ -196,6 +196,11 @@ impl Asyncs {
         self.newest_nth(n).map(|k| k.id)
     }
 
+    /// The `n`th, counting from the newest at 0, and whose it is.
+    pub(crate) fn nth_newest_kept(&self, n: usize) -> Option<(ResolveNumber, Holder)> {
+        self.newest_nth(n).map(|k| (k.id, k.holder))
+    }
+
     /// The list let go of once nothing is in it.
     fn forget_empty(&mut self) {
         if self.0.as_ref().is_some_and(|kept| kept.len() == 0) {

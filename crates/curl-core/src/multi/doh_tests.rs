@@ -1134,6 +1134,85 @@ fn a_record_still_asked_for_goes_as_the_chain_connects() {
     );
 }
 
+/// The DNS lines of an `https` transfer whose setup ends with its name
+/// answered and its record's probe unanswered: failed as the origin
+/// refuses its connection if `refused`, else taken out of the multi as
+/// it connects.
+fn record_unanswered_as_it_ends(refused: bool) -> Vec<String> {
+    let clock = ManualClock::new().unwrap();
+    let origin = if refused { Peer::Refuses } else { Peer::Silent };
+    let net = FakeNet::new(clock.clone())
+        .with_peer(SERVER.into(), Peer::Accepts)
+        .with_peer(at(443), origin)
+        .with_conversation(SERVER.into(), Conversation::replies(&[], false))
+        .with_conversation(
+            SERVER.into(),
+            Conversation::new(&http(&no_records()), false),
+        )
+        .with_conversation(SERVER.into(), Conversation::new(&http(&a_answer()), false));
+    let mut m = multi_over(net, &clock);
+    let mut easy = asking("https://foo.test/x");
+    let tls = Box::leak(Box::new(crate::tls::fake::FakeTls::new().unwrap()));
+    easy.set_libraries(
+        crate::libraries::SharedLibraries::new(crate::libraries::Libraries {
+            tls: Some(crate::libraries::Library::Static(tls)),
+            ..crate::libraries::Libraries::NONE
+        })
+        .unwrap(),
+    );
+    let lines = Lines::default();
+    let o = easy.options_mut();
+    // HTTP/1.1 alone, its one attempt is all there is to wait for: what
+    // the record says changes nothing (pytest test_22_07's `--http1.1`).
+    o.http.version = crate::options::HttpVersion::Http11;
+    o.output.verbose = true;
+    o.callbacks
+        .rare
+        .set(
+            |r| &mut r.debug,
+            Some(crate::handler::Handler::debug(lines.clone()).unwrap()),
+        )
+        .unwrap();
+    let c = crate::components::Components::new().unwrap();
+    c.configure(b"dns");
+    easy.set_components(Some(c));
+    let id = m.add(easy, (), &mut NoEvents).unwrap();
+    run(&mut m, &clock);
+    if refused {
+        assert_eq!(message(&mut m), Some(Err(ErrorKind::CouldntConnect)));
+    } else {
+        assert_eq!(message(&mut m), None);
+        assert!(m.remove(id, &mut NoEvents).is_some());
+    }
+    lines.0.lock().unwrap().clone()
+}
+
+/// A setup that ends with its record's probe still running, failed or
+/// given up, says the probes done with right after its record's
+/// `shutdown async`, and its name's record, answered, says nothing after
+/// its own, as C's `Curl_async_shutdown` does each record's
+/// (`Curl_doh_cleanup`; pytest test_22_07 with DoH, both C runs).
+#[test]
+fn a_record_still_asked_for_says_its_probes_done_as_the_transfer_ends() {
+    for refused in [true, false] {
+        let said = record_unanswered_as_it_ends(refused);
+        let at = said
+            .iter()
+            .position(|l| l.trim_end() == "[DNS] [1] shutdown async")
+            .unwrap_or_else(|| panic!("refused={refused}: {said:#?}"));
+        let near: Vec<&str> = said[at - 1..at + 2].iter().map(|l| l.trim_end()).collect();
+        assert_eq!(
+            near,
+            [
+                "[DNS] [2] shutdown async",
+                "[DNS] [1] shutdown async",
+                "[DNS] [DoH] probe done",
+            ],
+            "refused={refused}: {said:#?}"
+        );
+    }
+}
+
 /// A master whose resolve runs out of time with both its probes running
 /// lets go of them as C's `multi_done` does: its record's `shutdown
 /// async`, then `[DoH] probe done`; each probe ends as it is taken out,

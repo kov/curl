@@ -51,6 +51,7 @@ mod socks;
 pub(crate) mod tls;
 mod tunnel;
 use crate::components::Component;
+use crate::conn::asyncs::Holder;
 use crate::proto::http::negotiate::Wants as AuthWants;
 use crate::proto::http1::follow;
 use crate::proto::http1::follow::Inherited;
@@ -370,6 +371,11 @@ pub(crate) struct Done {
     /// The resolve of the name its setup went on beside, if it failed
     /// with one going on: let go of with the setup's attempts.
     name: crate::conn::Late,
+    /// The resolve of the origin's HTTPS record over DoH, if its setup
+    /// failed with one going on: its probes said done with as its record
+    /// is told the transfer is done (`Curl_async_shutdown`'s
+    /// `Curl_doh_cleanup`), and let go of then.
+    record_over_doh: Option<super::doh::Lookup>,
     /// How far its end is.
     ending: Ending,
 }
@@ -390,6 +396,26 @@ enum Ending {
 }
 
 impl Done {
+    /// The end of a request whose connection was never made, its setup
+    /// `c` failed with `result` or given up: what is left of the setup
+    /// goes with the request's end.
+    fn unmade(mut c: Connecting, result: Result<(), ErrorKind>) -> Done {
+        Done {
+            unconnected_chain: c.proto.pipeline_mut().is_some_and(|p| p.made()),
+            record_over_doh: c.record_over_doh(),
+            lease: c.lease,
+            proto: None,
+            result,
+            premature: true,
+            reached: Reached::Unmade,
+            origin: Some(c.route.origin),
+            next: AfterRequest::Complete,
+            race: c.race,
+            name: c.name,
+            ending: Ending::Ahead,
+        }
+    }
+
     /// Whether the request's chain of writers was made, which its end is
     /// said of (`Curl_cw_out_done`).
     fn chain_made(&mut self) -> bool {
@@ -759,21 +785,8 @@ impl TransferState {
             TransferState::Init | TransferState::Pending | TransferState::Setup(_) => {
                 TransferState::Completed(Completed { outcome: Err(err) })
             }
-            TransferState::Connecting(mut c)
-            | TransferState::LoggingIn(LoggingIn { setup: mut c, .. }) => {
-                TransferState::Done(Done {
-                    unconnected_chain: c.proto.pipeline_mut().is_some_and(|p| p.made()),
-                    lease: c.lease,
-                    proto: None,
-                    result: Err(err),
-                    premature: true,
-                    reached: Reached::Unmade,
-                    origin: Some(c.route.origin),
-                    next: AfterRequest::Complete,
-                    race: c.race,
-                    name: c.name,
-                    ending: Ending::Ahead,
-                })
+            TransferState::Connecting(c) | TransferState::LoggingIn(LoggingIn { setup: c, .. }) => {
+                TransferState::Done(Done::unmade(c, Err(err)))
             }
             TransferState::ProtoConnect(x)
             | TransferState::ProtoConnecting(x)
@@ -851,20 +864,9 @@ impl TransferState {
                 return;
             }
             TransferState::Init | TransferState::Setup(_) | TransferState::Completed(_) => return,
-            TransferState::Connecting(mut c)
-            | TransferState::LoggingIn(LoggingIn { setup: mut c, .. }) => Done {
-                unconnected_chain: c.proto.pipeline_mut().is_some_and(|p| p.made()),
-                lease: c.lease,
-                proto: None,
-                result: Ok(()),
-                premature: true,
-                reached: Reached::Unmade,
-                origin: Some(c.route.origin),
-                next: AfterRequest::Complete,
-                race: c.race,
-                name: c.name,
-                ending: Ending::Ahead,
-            },
+            TransferState::Connecting(c) | TransferState::LoggingIn(LoggingIn { setup: c, .. }) => {
+                Done::unmade(c, Ok(()))
+            }
             TransferState::ProtoConnect(x)
             | TransferState::ProtoConnecting(x)
             | TransferState::Do(x)
@@ -951,17 +953,20 @@ fn multi_done<H: Host>(
             );
             // Any resolve still going on is not wanted
             // (`Curl_resolv_shutdown_all`). One over DoH says its probes
-            // are done with (`doh_close`): they go as the step ends, not
-            // here (DIVERGENCE.md, "Probes C removes inside their
-            // master's step").
-            names::asyncs_done(cx);
+            // are done with after its record's line (`doh_close`): they
+            // go as the step ends, not here (DIVERGENCE.md, "Probes C
+            // removes inside their master's step").
             let setup_over_doh = d
                 .lease
                 .setup()
                 .is_some_and(crate::conn::ConnectMachine::resolving_over_doh);
-            if d.name.going_over_doh() || setup_over_doh {
-                trace::of(cx, Component::Dns, format_args!("[DoH] probe done"));
-            }
+            let mut name_over_doh = d.name.going_over_doh() || setup_over_doh;
+            let mut record_over_doh = d.record_over_doh.take();
+            names::asyncs_done(cx, |holder| match holder {
+                Holder::Addresses(ConnRank::First) => std::mem::take(&mut name_over_doh),
+                Holder::Record => record_over_doh.take().is_some(),
+                _ => false,
+            });
             if let Some(proto) = d.proto.as_mut() {
                 match proto.done(
                     cx,
@@ -1855,6 +1860,7 @@ impl Attached {
             next: AfterRequest::Complete,
             race: None,
             name: crate::conn::Late::default(),
+            record_over_doh: None,
             ending: Ending::Ahead,
         }
     }

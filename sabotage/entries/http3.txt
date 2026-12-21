@@ -423,7 +423,7 @@ witness: curl-core proto::http::tests::h3_trace::a_silent_quic_peer_gives_way_to
 
 === a race given up drops its attempt out of the lease unclosed
 file: crates/curl-core/src/multi/state.rs
-witness: curl-core proto::http::tests::h3_trace::a_race_timed_out_closes_both_attempts
+witness: curl-core proto::http::tests::h3_trace::a_race_removed_as_it_runs_closes_both_attempts
 --- old
             next: AfterRequest::Complete,
             race: c.race,
@@ -920,7 +920,7 @@ witness: curl-core proto::http::tests::h3_trace::a_quic_connection_closes_withou
 
 === a race given up says its attempts' sockets close on the transfer
 file: crates/curl-core/src/multi/state.rs
-witness: curl-core proto::http::tests::h3_trace::a_race_timed_out_closes_both_attempts
+witness: curl-core proto::http::tests::h3_trace::a_race_removed_as_it_runs_closes_both_attempts
 --- old
         let mut close = |m: ConnectMachine| m.close(&mut cx.rest.announcing(me));
 --- new
@@ -931,7 +931,7 @@ witness: curl-core proto::http::tests::h3_trace::a_race_timed_out_closes_both_at
 
 === a race given up closes its second attempt before its first
 file: crates/curl-core/src/multi/state.rs
-witness: curl-core proto::http::tests::h3_trace::a_race_timed_out_closes_both_attempts
+witness: curl-core proto::http::tests::h3_trace::a_race_removed_as_it_runs_closes_both_attempts
 --- old
         for m in [
             failed.or_else(|| d.lease.fail_setup()),

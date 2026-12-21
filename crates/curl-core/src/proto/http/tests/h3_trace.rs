@@ -3448,6 +3448,126 @@ fn a_race_timed_out_closes_both_attempts() {
         "{text:#?}"
     );
 }
+
+/// A transfer taken out of the multi as its race runs, both attempts
+/// dialed and waiting, closes both with its request, the QUIC one first,
+/// as C's connect filter destroys its attempts in their order
+/// (`cf_hc_ctx_destroy`) as the removal terminates the connection; the
+/// socket callback hears each go on the transfer, and the transfer's
+/// trace says nothing of them. C's library, given up 300 ms into a GET in
+/// HTTP/3 of a server that accepts and says nothing over TCP and UDP,
+/// both attempts dialed, traces the removal as here.
+#[test]
+fn a_race_removed_as_it_runs_closes_both_attempts() {
+    let quic_talk = Conversation::replies(&[], false).per_send();
+    let tcp_talk = Conversation::replies(&[], false).per_send();
+    let clock = ManualClock::new().unwrap();
+    let at = SocketAddr::from(([127, 0, 0, 1], PORT));
+    let net = FakeNet::new(clock.clone())
+        .with_peer(at, Peer::Silent)
+        .with_datagram_peer(at, Peer::Silent)
+        .with_conversation(at, quic_talk.clone())
+        .with_conversation(at, tcp_talk.clone());
+    let closed = Arc::new(Lock::new(Vec::new()));
+    let env = Env {
+        clock: Box::new(clock),
+        net: Box::new(Closes(net, closed.clone())),
+        arena: ArenaPolicy::new(16, 0).unwrap(),
+        waker: None,
+    };
+    let mut m: Multi = Multi::with_env(env).unwrap();
+    let seen = Seen::default();
+    let mut e = tracing(FakeTls::agreeing().unwrap(), &first_flight_only());
+    let o = e.options_mut();
+    let url = format!("https://127.0.0.1:{PORT}/");
+    o.set_url(Some(url.as_bytes())).unwrap();
+    o.http.version = crate::options::HttpVersion::Http3;
+    o.output.verbose = true;
+    o.callbacks
+        .rare
+        .set(
+            |r| &mut r.debug,
+            Some(Handler::debug(seen.clone()).unwrap()),
+        )
+        .unwrap();
+    let mut told = Removes(Vec::new());
+    let id = m.add(Box::new(e), (), &mut told).unwrap();
+    let started = |s: &Seen| s.text().iter().any(|l| l.contains("starting h1"));
+    for _ in 0..100 {
+        if started(&seen) {
+            break;
+        }
+        m.socket_action(crate::multi::SocketEvent::Timeout, &mut told)
+            .unwrap();
+        m.wait(
+            &mut [],
+            Duration::from_millis(10),
+            crate::multi::WaitMode::Wait,
+            &mut told,
+        )
+        .unwrap();
+    }
+    assert!(started(&seen), "the second runs: {:#?}", seen.text());
+    assert_eq!(*closed.lock().unwrap(), [], "both run");
+    assert_eq!(told.0, [], "both run");
+    m.remove(id, &mut told).unwrap();
+    assert_eq!(*closed.lock().unwrap(), [1000, 1001], "{:#?}", seen.text());
+    let on = crate::multi::SocketFor::Transfer(id);
+    assert_eq!(told.0, [(on, 1000), (on, 1001)]);
+    let text = seen.text();
+    let from = text
+        .iter()
+        .position(|l| l.contains("multi_done: status"))
+        .unwrap_or_else(|| panic!("the request ends: {text:#?}"));
+    // Less the pollset said as the socket callback is told.
+    let after: Vec<&str> = text[from..]
+        .iter()
+        .map(|l| l.trim_end())
+        .filter(|l| !l.contains("pollset["))
+        .collect();
+    assert_eq!(
+        after,
+        [
+            "[0-0] [MULTI] [CONNECTING] multi_done: status: 0 prem: 1 done: 0".to_string(),
+            "[0-0] [WRITE] [OUT] done".to_string(),
+            "[0-0] [WRITE] client_flush(eos=1) -> 0".to_string(),
+            "[0-0] [READ] client_reset, clear readers".to_string(),
+            "[0-0] [MULTI] [CONNECTING] multi_done_locked, in use=0".to_string(),
+            format!(
+                "[0-0] [MULTI] [CONNECTING] multi_done, terminating conn #0 to \
+                 127.0.0.1:{PORT}, forbid=0, close=0, premature=1, conn_multiplex=0"
+            ),
+            "[0-0] closing connection #0".to_string(),
+            "[0-0] [MULTI] [CONNECTING] [TIMEOUT] all cleared".to_string(),
+            "[0-0] [MULTI] [COMPLETED] removed from multi, mid=1, running=0, total=1".to_string(),
+        ],
+        "{text:#?}"
+    );
+}
+
+/// The socket callback's removals: for whom, and which socket.
+struct Removes(Vec<(crate::multi::SocketFor, crate::conn::io::RawSocket)>);
+
+impl crate::multi::MultiEvents<crate::multi::NoHost> for Removes {
+    fn socket(
+        &mut self,
+        _: &mut crate::multi::EventCx<'_, crate::multi::NoHost>,
+        who: crate::multi::SocketFor,
+        s: crate::conn::io::SocketKey,
+        what: crate::multi::SocketWhat,
+        _: Option<()>,
+    ) -> Result<(), crate::multi::Abort> {
+        if what == crate::multi::SocketWhat::Remove {
+            self.0.push((who, s.get()));
+        }
+        Ok(())
+    }
+
+    fn wants_sockets(&self) -> bool {
+        true
+    }
+}
+
 /// A network that keeps the descriptor of each socket it closes, in
 /// order.
 struct Closes(FakeNet, Arc<Lock<Vec<crate::conn::io::RawSocket>>>);

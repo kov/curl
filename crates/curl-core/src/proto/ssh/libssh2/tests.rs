@@ -840,6 +840,31 @@ fn run_over(
     tls: Option<crate::libraries::Library<dyn crate::tls::TlsBackend>>,
     set: impl FnOnce(&mut Options),
 ) -> (Result<(), ErrorKind>, Vec<u8>, Text) {
+    let (mut m, id, body, text) = start_over(w, url, port, talk, tls, set);
+    let result = drive_to_completion(&mut m, id, &mut NoEvents).unwrap();
+    let removed = m.remove(id, &mut NoEvents).unwrap();
+    let report = removed.easy.report();
+    w.lock().unwrap().filetime = report.filetime();
+    w.lock().unwrap().sizes = (
+        report.sizes().download_expected(),
+        report.sizes().upload_expected(),
+    );
+    drop(m);
+    let body = body.0.lock().unwrap().clone();
+    (result, body, text)
+}
+
+/// `url` added to a multi over `w`'s library, the peer at `port` saying
+/// `talk`, with `tls` as the TLS library if any: the multi, the
+/// transfer, and where its body and trace are collected.
+fn start_over(
+    w: &Arc<Lock<World>>,
+    url: &str,
+    port: u16,
+    talk: &Conversation,
+    tls: Option<crate::libraries::Library<dyn crate::tls::TlsBackend>>,
+    set: impl FnOnce(&mut Options),
+) -> (Multi, crate::multi::TransferId, Body, Text) {
     let clock = ManualClock::new().unwrap();
     w.lock().unwrap().clock = Some(clock.clone());
     let at = SocketAddr::from(([127, 0, 0, 1], port));
@@ -900,17 +925,7 @@ fn run_over(
     ssh.public_key = Some(b"/keys/id.pub".to_vec());
     set(o);
     let id = m.add(Box::new(e), (), &mut NoEvents).unwrap();
-    let result = drive_to_completion(&mut m, id, &mut NoEvents).unwrap();
-    let removed = m.remove(id, &mut NoEvents).unwrap();
-    let report = removed.easy.report();
-    w.lock().unwrap().filetime = report.filetime();
-    w.lock().unwrap().sizes = (
-        report.sizes().download_expected(),
-        report.sizes().upload_expected(),
-    );
-    drop(m);
-    let body = body.0.lock().unwrap().clone();
-    (result, body, text)
+    (m, id, body, text)
 }
 
 /// Collects the multi's internal trace.
@@ -4453,4 +4468,104 @@ fn a_done_stopped_by_the_progress_handler_closes() {
     assert_eq!(result, Err(ErrorKind::AbortedByCallback), "{said}");
     let at = said.find("Callback aborted").expect(&said);
     assert!(said[at..].contains("close=1, premature=0"), "{said}");
+}
+
+/// A body of `up`, then a pause no one ends: an upload under way.
+struct UpThenPause(Arc<Lock<usize>>);
+
+impl crate::handler::ReadHandler for UpThenPause {
+    fn read(&self, _: &mut TransferCx<'_>, buf: &mut [u8]) -> crate::handler::Read {
+        let mut n = self.0.lock().unwrap();
+        *n += 1;
+        if *n > 1 {
+            return crate::handler::Read::Pause;
+        }
+        buf[..2].copy_from_slice(b"up");
+        crate::handler::Read::Data(std::num::NonZeroUsize::new(2).unwrap())
+    }
+}
+
+/// An upload taken out of the multi midway, the server never answering
+/// the file's close (SFTP) or the channel's end (SCP), has its DONE make
+/// one pass that waits and give the rest up: the removal returns, the
+/// connection closes, and its goodbye frees what is left within its
+/// second. C's `sftp_done` and `scp_done` block in `ssh_block_statemach`
+/// until the server answers or the transfer's time runs out, with no
+/// bound when none is set (DIVERGENCE.md).
+#[test]
+fn a_transfer_removed_midway_gives_its_close_up() {
+    for (url, stuck, opened, close, after, timed_out) in [
+        (
+            URL,
+            "sftp_close",
+            "sftp_open /home/u/f",
+            "[SSH] [SSH_SFTP_CLOSE] statemachine() -> 0, block=1\n",
+            // The goodbye's waits, past its second the file let go of.
+            &[
+                "waits sftp_close",
+                "waits sftp_close",
+                "waits sftp_close",
+                "waits sftp_close",
+                "waits sftp_close",
+                "waits sftp_close",
+                "sftp_shutdown",
+                "session_free",
+            ][..],
+            true,
+        ),
+        (
+            "scp://u@127.0.0.1:PORT/home/u/f",
+            "channel_send_eof",
+            "scp_send /home/u/f 644 4",
+            "[SSH] [SSH_SCP_SEND_EOF] statemachine() -> 0, block=1\n",
+            &["channel_free", "disconnect", "session_free"][..],
+            false,
+        ),
+    ] {
+        let w = world_with(&[("/home/u/f", "old")], |w| {
+            w.stuck = vec![stuck];
+            w.trace_ssh = true;
+            w.trace_multi = true;
+        });
+        let reads = Arc::new(Lock::new(0));
+        let silent = Conversation::replies(&[], false);
+        let (mut m, id, _, text) = start_over(&w, url, PORT, &silent, None, |o| {
+            o.method = crate::options::Method::Upload;
+            o.upload = crate::options::UploadSource::Read {
+                handler: crate::handler::Handler::read(UpThenPause(reads.clone())).unwrap(),
+                rewind: None,
+                size: Some(4),
+            };
+        });
+        for _ in 0..20 {
+            m.perform(&mut NoEvents).unwrap();
+        }
+        // Under way: its first piece sent, its second paused.
+        assert_eq!(*reads.lock().unwrap(), 2, "{url}");
+        let at = {
+            let calls = &w.lock().unwrap().calls;
+            assert_eq!(calls.last().map(String::as_str), Some(opened), "{calls:?}");
+            calls.len()
+        };
+        m.remove(id, &mut NoEvents).unwrap();
+        let said = String::from_utf8_lossy(&text.0.lock().unwrap()).into_owned();
+        let calls = w.lock().unwrap().calls.clone();
+        // DONE's call waited once, then the goodbye's ran.
+        let waited = format!("waits {stuck}");
+        assert_eq!(calls[at], waited, "{url}: {calls:?}");
+        assert_eq!(calls[at + 1..], *after, "{url}: {calls:?}");
+        assert_eq!(said.matches(close).count(), 1, "{url}: {said}");
+        let closing = said.find("closing connection #0\n").expect(&said);
+        assert!(said[..closing].contains(close), "{url}: {said}");
+        assert!(
+            said[..closing].contains("close=1, premature=1"),
+            "{url}: {said}"
+        );
+        let internal = w.lock().unwrap().internal.said();
+        assert_eq!(
+            internal.contains("* Disconnect timed out\n"),
+            timed_out,
+            "{url}: {internal}"
+        );
+    }
 }

@@ -286,6 +286,19 @@ so: weaknesses kept because C has them.
   same commands and exiting 13. Pinned by `a_ccc_s_shutdown_stalls_no_other_transfer`
   (`crates/curl-core/src/proto/ftp/tests.rs`).
 
+- **An SFTP or SCP transfer over libssh2 taken out of the multi midway does not wait for the
+  server.** C's `curl_multi_remove_handle` runs `sftp_done` or `scp_done`, which close the file
+  or end the channel blocking (`ssh_block_statemach`) until the server answers or the
+  transfer's time runs out, with no bound when none is set. Measured 2026-12-21 against the C
+  build, uploads to an sshd stopped midway and removed: with no timeout the removal had not
+  returned after 40 s, with a 5 s one it returned after 5.4 s. Here the removal's DONE makes
+  one pass that does not wait (`[SSH_SFTP_CLOSE] statemachine() -> 0, block=1`, or
+  `[SSH_SCP_SEND_EOF]`), gives the rest up, and closes the connection, whose goodbye waits a
+  second at most and then frees what is left. Pinned by
+  `a_transfer_removed_midway_gives_its_close_up`, with the goodbye's bound by
+  `the_goodbye_waits_a_second_at_most` and `the_goodbye_frees_all_past_its_deadline`
+  (`crates/curl-core/src/proto/ssh/libssh2/tests.rs`).
+
 ## Replies C waits for without asking
 
 - **A message named without a mailbox is listed, and the list ends the transfer.**

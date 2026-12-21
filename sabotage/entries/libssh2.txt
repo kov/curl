@@ -326,3 +326,16 @@ witness: curl-core proto::ssh::libssh2::tests::the_goodbye_is_said_for_no_transf
             ]);
 --- new
             said(says, s, "Failed to free libssh2 session: ", rc);
+
+=== a transfer removed midway waits on its DONE's call until it answers
+file: crates/curl-core/src/multi/state.rs
+witness: curl-core proto::ssh::libssh2::tests::a_transfer_removed_midway_gives_its_close_up
+--- old
+                waiting.ending = Ending::Cut;
+                multi_done(cx, http, waiting)
+--- new
+                let mut left = multi_done(cx, http, waiting);
+                while let Err(w) = left {
+                    left = multi_done(cx, http, w);
+                }
+                left

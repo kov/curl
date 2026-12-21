@@ -53,6 +53,17 @@ impl Server {
                     all.extend_from_slice(&got);
                     let _ = peer.write_all(&reply);
                 }
+                // Closed as a server lingers: the end sent, then what the
+                // client still sends read until it closes, beside the next
+                // connection's script. Dropped with bytes unread, the
+                // socket would answer them with a reset, which the client
+                // may read before the replies it was sent.
+                let _ = peer.shutdown(std::net::Shutdown::Write);
+                let _ = peer.set_read_timeout(Some(std::time::Duration::from_secs(10)));
+                std::thread::spawn(move || {
+                    let mut buf = [0; 4096];
+                    while matches!(peer.read(&mut buf), Ok(n) if n > 0) {}
+                });
             }
             String::from_utf8_lossy(&all)
                 .replace(&port.to_string(), "PORT")

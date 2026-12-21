@@ -572,3 +572,19 @@ witness: curl-core url::tests::a_password_is_held_as_a_secret
         write!(f, "Secret({} bytes)", self.0.as_ref().len())
 --- new
         write!(f, "Secret({:?})", self.0.as_ref())
+
+=== a login separator written encoded is left out of the room a sink is asked for
+file: crates/curl-core/src/url/mod.rs
+witness: curl-core url::tests::a_sink_is_asked_for_what_encoding_adds
+--- old
+            Some(part.iter().filter(|&&b| b == sep).count() * 2)
+--- new
+            Some(0)
+
+=== a host shown encoded is left out of the room a sink is asked for
+file: crates/curl-core/src/url/mod.rs
+witness: curl-core url::tests::a_sink_is_asked_for_what_encoding_adds
+--- old
+        sink.reserve(room(shown_host.as_ref().map_or(0, Vec::len) + encoded))
+--- new
+        sink.reserve(room(encoded))

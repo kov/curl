@@ -1708,6 +1708,37 @@ mod tests {
         assert!(sink.asked[0] >= sink.written, "{sink:?}");
     }
 
+    /// The room asked for counts what showing the URL adds to its parts,
+    /// past what the separators' allowance covers: each login separator
+    /// written as `%XX`, and a host written encoded.
+    #[test]
+    fn a_sink_is_asked_for_what_encoding_adds() {
+        let measure = |u: &Url, opts| {
+            let mut sink = Measuring::default();
+            u.write_part(Part::Url, opts, None, &mut sink).unwrap();
+            sink
+        };
+        // A user of nothing but `;`, which IMAP reads its options after.
+        let mut u = Url::parse(b"imap://example.com/", ParseOptions::NONE).unwrap();
+        let user = [b';'; 40];
+        u.set(Part::User, Some(&user[..]), SetOptions::NONE)
+            .unwrap();
+        let sink = measure(&u, GetOptions::NONE);
+        let shown = "imap://".len() + user.len() * 3 + "@example.com/".len();
+        assert_eq!(sink.written, shown);
+        assert!(sink.asked[0] >= sink.written, "{sink:?}");
+        // Each byte of the host three as it is encoded.
+        let host = "\u{e4}".repeat(20);
+        let u = Url::parse(format!("http://{host}/").as_bytes(), ParseOptions::NONE).unwrap();
+        let encoded = GetOptions {
+            url_encode: true,
+            ..GetOptions::NONE
+        };
+        let sink = measure(&u, encoded);
+        assert_eq!(sink.written, "http://".len() + host.len() * 3 + 1);
+        assert!(sink.asked[0] >= sink.written, "{sink:?}");
+    }
+
     /// A request's target is the path read back encoded, then `?` and the
     /// query read back as given, kept when empty; made at once where the
     /// path needs no encoding. The port is the URL's or its scheme's.

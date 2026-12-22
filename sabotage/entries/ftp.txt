@@ -979,8 +979,10 @@ file: crates/curl-core/src/proto/ftp.rs
 witness: curl-core proto::ftp::tests::the_answers_done_awaits_are_said_as_c_s_blocking_read_says_them
 features: test-util debug-hooks
 --- old
+        self.round = drive::Blocking::default();
         trace::of(cx, Component::Ftp, format_args!("getftpresponse start"));
 --- new
+        self.round = drive::Blocking::default();
         trace::of(cx, Component::Ftp, format_args!("getftpresponse begun"));
 
 === an answer read in DONE does not say its end
@@ -988,7 +990,7 @@ file: crates/curl-core/src/proto/ftp.rs
 witness: curl-core proto::ftp::tests::the_answers_done_awaits_are_said_as_c_s_blocking_read_says_them
 features: test-util debug-hooks
 --- old
-                    self.answer_ended(cx, Ok(code));
+                    response_read(cx, Ok(code), self.ending_read);
 --- new
                     let _ = code;
 
@@ -1447,3 +1449,19 @@ witness: curl-core proto::ftp::tests::an_active_offer_falls_back_from_eprt_to_po
         if let Some(old) = self.data.take_open() {
             old.discard(cx);
         }
+
+=== the start of an answer in pieces is taken for a refusal held from before
+file: crates/curl-core/src/proto/ftp.rs
+witness: curl-core proto::ftp::tests::an_answer_in_pieces_ends_the_wait_once_whole
+--- old
+            && self.heeding.is_none()
+--- new
+            && true
+
+=== a 421 C reads blocking is said with no code
+file: crates/curl-core/src/proto/ftp.rs
+witness: curl-core proto::ftp::tests::a_421_done_awaits_is_said_with_its_code
+--- old
+        Err(e @ ErrorKind::OperationTimedout) => (e.number(), 421),
+--- new
+        Err(e @ ErrorKind::OperationTimedout) => (e.number(), 0),

@@ -245,6 +245,37 @@ enum Ending {
     Postquote,
 }
 
+/// What an answer read while the server is to connect was taken for as its
+/// read began (`ftp_check_ctrl_on_data_wait`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Heeding {
+    /// A refusal, held before the wait began: it fails whatever it says.
+    Refusal,
+    /// An answer, whose code says what it means.
+    Answer,
+}
+
+/// An answer C reads blocking is read, `read` bytes of it, or its read
+/// failed, said as C's read says it ends (`getftpresponse`): its code,
+/// which a 421 has though it fails the read, 0 for another failure.
+fn response_read<H: Host>(
+    cx: &mut StepCx<'_, H>,
+    result: Result<u32, ErrorKind>,
+    read: u64,
+) -> u32 {
+    let (result, code) = match result {
+        Ok(code) => (0, code),
+        Err(e @ ErrorKind::OperationTimedout) => (e.number(), 421),
+        Err(e) => (e.number(), 0),
+    };
+    trace::of(
+        cx,
+        Component::Ftp,
+        format_args!("getftpresponse -> result={result}, nread={read}, ftpcode={code}"),
+    );
+    code
+}
+
 /// An FTP transfer (`struct FTP`, and what C's request and connection
 /// keep of it while it runs).
 /// A transfer's data connection, as far as it came (C's `chain_data`,
@@ -402,6 +433,9 @@ pub(crate) struct Request {
     /// The bytes of the whole answers DONE has read (`nread`): a line
     /// of one not yet ended counts for nothing.
     ending_read: u64,
+    /// The answer that ends the wait for the server to connect is being
+    /// read.
+    heeding: Option<Heeding>,
     round: drive::Blocking,
     due: Option<Instant>,
     /// When the wait for the data connection after the transfer started
@@ -511,6 +545,7 @@ impl Request {
             header_bytes: 0,
             ending: None,
             ending_read: 0,
+            heeding: None,
             round: drive::Blocking::default(),
             due: None,
             data_due: None,
@@ -3130,22 +3165,6 @@ impl Request {
         trace::of(cx, Component::Ftp, format_args!("getftpresponse start"));
     }
 
-    /// The answer awaited in DONE is read, or its read failed with
-    /// `result`, said as C's blocking read says it ends (`getftpresponse`):
-    /// what was read of it, and its code, none on a failure.
-    fn answer_ended<H: Host>(&self, cx: &mut StepCx<'_, H>, result: Result<u32, ErrorKind>) {
-        let (result, code) = match result {
-            Ok(code) => (0, code),
-            Err(e) => (e.number(), 0),
-        };
-        let read = self.ending_read;
-        trace::of(
-            cx,
-            Component::Ftp,
-            format_args!("getftpresponse -> result={result}, nread={read}, ftpcode={code}"),
-        );
-    }
-
     /// Read on what DONE awaits, as far as the connection lets it now:
     /// C reads it blocking (`getftpresponse`, `ftp_sendquote`).
     pub(crate) fn finishing<H: Host>(
@@ -3187,7 +3206,14 @@ impl Request {
                             code
                         })
                     }
-                    Err(e) => Err(e),
+                    Err(e) => {
+                        self.due = None;
+                        // Out of time, C's read returns unsaid.
+                        if e != ErrorKind::OperationTimedout {
+                            response_read(cx, Err(e), self.ending_read);
+                        }
+                        return self.ending_failed(cx, lease, e, exchanged);
+                    }
                 }
             };
             match read {
@@ -3195,17 +3221,14 @@ impl Request {
                 Ok(Some(code)) => {
                     self.due = None;
                     self.round = drive::Blocking::default();
-                    self.answer_ended(cx, Ok(code));
+                    response_read(cx, Ok(code), self.ending_read);
                     if let Some(finish) = self.answered(cx, lease, code, exchanged) {
                         return finish;
                     }
                 }
                 Err(e) => {
                     self.due = None;
-                    // Out of time, C's read returns unsaid.
-                    if e != ErrorKind::OperationTimedout {
-                        self.answer_ended(cx, Err(e));
-                    }
+                    response_read(cx, Err(e), self.ending_read);
                     return self.ending_failed(cx, lease, e, exchanged);
                 }
             }
@@ -3879,16 +3902,16 @@ impl Request {
         // will not connect.
         if let Some(&first) = pc.pp.held().first()
             && (!first.is_ascii_digit() || first > b'3')
+            && self.heeding.is_none()
         {
             trace::info(
                 cx,
                 format_args!("There is negative response in cache while serv connect"),
             );
-            // C reads the answer, whatever it is, and fails all the same.
-            match self.read_reply(cx, pc, carrier) {
-                Err(ErrorKind::OutOfMemory) => return Err(ErrorKind::OutOfMemory),
-                _ => return Err(ErrorKind::FtpAcceptFailed),
-            }
+            return self.heed(cx, pc, carrier, Heeding::Refusal);
+        }
+        if let Some(heeding) = self.heeding {
+            return self.heed(cx, pc, carrier, heeding);
         }
         let response = pc.pp.unscanned() || carrier.ready_now(Events::IN);
         if !response {
@@ -3908,15 +3931,37 @@ impl Request {
             trace::info(cx, format_args!("Got 226 before data activity"));
             return Ok(());
         }
-        let code = match self.read_reply(cx, pc, carrier) {
-            Ok(Some(code)) => code,
-            // C waits for the rest of it.
-            Ok(None) => return Ok(()),
+        self.heed(cx, pc, carrier, Heeding::Answer)
+    }
+
+    /// The answer that ends the wait for the server to connect read, said
+    /// as C's blocking read says it (`getftpresponse`), then what it
+    /// means: fine while the rest of it is still to come, which C waits
+    /// for.
+    fn heed<H: Host>(
+        &mut self,
+        cx: &mut StepCx<'_, H>,
+        pc: &mut FtpConn,
+        carrier: &mut Carrier<'_>,
+        heeding: Heeding,
+    ) -> Step {
+        if self.heeding.replace(heeding).is_none() {
+            trace::of(cx, Component::Ftp, format_args!("getftpresponse start"));
+        }
+        let code = match self.read_whole(cx, pc, carrier) {
+            Ok((None, _)) => return Ok(()),
+            Ok((Some(code), size)) => {
+                response_read(cx, Ok(code), size as u64);
+                code
+            }
             Err(ErrorKind::OutOfMemory) => return Err(ErrorKind::OutOfMemory),
-            // A 421 says its timeout, its code read all the same.
-            Err(ErrorKind::OperationTimedout) => 421,
-            Err(_) => 0,
+            Err(e) => response_read(cx, Err(e), 0),
         };
+        self.heeding = None;
+        if heeding == Heeding::Refusal {
+            // Whatever it is.
+            return Err(ErrorKind::FtpAcceptFailed);
+        }
         trace::info(cx, format_args!("FTP code: {code:03}"));
         if code / 100 > 3 {
             return Err(ErrorKind::FtpAcceptFailed);

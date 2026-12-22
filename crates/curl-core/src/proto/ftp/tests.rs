@@ -864,6 +864,29 @@ fn the_answers_done_awaits_are_said_as_c_s_blocking_read_says_them() {
     );
 }
 
+/// A 421 for the transfer's verdict fails the read of it, its code told
+/// all the same, and no time ran out on it (`getftpresponse`,
+/// `ftp_readresp`).
+#[test]
+fn a_421_done_awaits_is_said_with_its_code() {
+    let talk = control(&[b"150 here\r\n421 bye\r\n"]);
+    let file = data(b"hello");
+    let mut m = serving(&[&talk], &[&file]);
+    let (id, _, text) = added_tracing(&mut m, URL, Easy::new(), b"all", |_| {});
+    let result = drive_to_completion(&mut m, id, &mut NoEvents).unwrap();
+    let said = text.text();
+    assert_eq!(result, Err(ErrorKind::OperationTimedout), "{said}");
+    said_in_order(
+        &said,
+        &[
+            "[FTP] getftpresponse start\n",
+            "We got a 421 - timeout\n",
+            "[FTP] getftpresponse -> result=28, nread=0, ftpcode=421\n",
+            "control connection looks dead\n",
+        ],
+    );
+}
+
 /// The answer to a command sent after the transfer (`-Q -NOOP`) is
 /// awaited in DONE without stalling the multi's other transfers. C reads
 /// it blocking in `ftp_done` (`ftp_sendquote`), so a transfer beside it
@@ -7191,16 +7214,26 @@ fn a_control_connection_closes_saying_nothing() {
 /// (`ftp_check_ctrl_on_data_wait`).
 #[test]
 fn an_answer_instead_of_the_server_s_connection_fails_the_accept() {
-    for (ahead, code, failed) in [
+    // Read as C reads it blocking, which says so; a 421 fails the read,
+    // its code told all the same.
+    for (ahead, read, code, failed) in [
         (
             &b"150 here\r\n425 no\r\n"[..],
-            "FTP code: 425",
+            "[FTP] getftpresponse -> result=0, nread=0, ftpcode=425\n",
+            "FTP code: 425\n",
             ErrorKind::FtpAcceptFailed,
         ),
         (
             b"150 here\r\n350 hm\r\n",
-            "FTP code: 350",
+            "[FTP] getftpresponse -> result=0, nread=0, ftpcode=350\n",
+            "FTP code: 350\n",
             ErrorKind::WeirdServerReply,
+        ),
+        (
+            b"150 here\r\n421 bye\r\n",
+            "[FTP] getftpresponse -> result=28, nread=0, ftpcode=421\n",
+            "FTP code: 421\n",
+            ErrorKind::FtpAcceptFailed,
         ),
     ] {
         let ahead: &'static [u8] = Box::leak(ahead.to_vec().into_boxed_slice());
@@ -7209,18 +7242,63 @@ fn an_answer_instead_of_the_server_s_connection_fails_the_accept() {
         let control = Conversation::replies(&replies, false).greeting();
         let data = Conversation::replies(&[b"hello"], true).greeting();
         let (mut m, _) = serving_active(&[&control], &[&data]);
-        let (id, _, text) = added(&mut m, URL, |o| {
+        let (id, _, text) = added_tracing(&mut m, URL, Easy::new(), b"all", |o| {
             o.line.make_mut().unwrap().ftp.port = Some(b"-".to_vec());
         });
         let result = drive_to_completion(&mut m, id, &mut NoEvents).unwrap();
         let said = text.text();
         assert_eq!(result, Err(failed), "{said}");
-        assert!(
-            said.contains("Ctrl conn has data while waiting for data conn"),
-            "{said}"
+        said_in_order(
+            &said,
+            &[
+                "Ctrl conn has data while waiting for data conn\n",
+                "[FTP] getftpresponse start\n",
+                read,
+                code,
+            ],
         );
-        assert!(said.contains(code), "{said}");
     }
+}
+
+/// The answer that ends the wait for the server to connect, come in
+/// pieces: the rest of it is waited for, and it is read as one answer, not
+/// its start taken for a refusal held from before (`getftpresponse`'s
+/// loop). The lines are the C build's against such a server.
+#[test]
+fn an_answer_in_pieces_ends_the_wait_once_whole() {
+    let mut replies = ACTIVE_LOGIN_AND_SETUP.to_vec();
+    replies.push(b"150 here\r\n42");
+    replies.push(b"5 no\r\n");
+    // The last comes unasked, once the test lets it.
+    let control = Conversation::replies(&replies, false)
+        .greeting()
+        .volunteering(1)
+        .held();
+    control.allow(replies.len() - 1);
+    let (mut m, _) = serving_active(&[&control], &[]);
+    let (id, _, text) = added_tracing(&mut m, URL, Easy::new(), b"all", |o| {
+        o.line.make_mut().unwrap().ftp.port = Some(b"-".to_vec());
+    });
+    for _ in 0..60 {
+        m.perform(&mut NoEvents).unwrap();
+    }
+    let said = text.text();
+    assert!(m.info_read().is_none(), "the rest is waited for: {said}");
+    control.allow(replies.len());
+    let result = drive_to_completion(&mut m, id, &mut NoEvents).unwrap();
+    let said = text.text();
+    assert_eq!(result, Err(ErrorKind::FtpAcceptFailed), "{said}");
+    said_in_order(
+        &said,
+        &[
+            "Ctrl conn has data while waiting for data conn\n",
+            "[FTP] getftpresponse start\n",
+            "[FTP] getftpresponse -> result=0, nread=6, ftpcode=425\n",
+            "FTP code: 425\n",
+        ],
+    );
+    assert_eq!(said.matches("getftpresponse start").count(), 1, "{said}");
+    assert!(!said.contains("negative response in cache"), "{said}");
 }
 
 /// While the server is to connect back, the wait ends as C's accept

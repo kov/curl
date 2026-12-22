@@ -1500,4 +1500,16 @@ exclude_re = [
     # whatever it is, and `true` or `!=` differ only for a poll that fails
     # otherwise, which no test can make.
     'curl-tool/src/operate/nonblocking\.rs:.*: replace (match guard e\.kind\(\) == std::io::ErrorKind::Interrupted with (true|false)|== with !=) in wait_once$',
+    # The two sides of the most the tool URL-encodes, 2 GiB less one byte:
+    # `>=` and `==` differ from `>` only for content that long, which no
+    # test holds.
+    'curl-tool/src/vars\.rs:\d+:24: replace > with (==|>=) in functions_on$',
+    'curl-tool/src/options/apply\.rs:.*: replace > with (==|>=) in url_encoded$',
+    # How much Windows' standard input thread reads at a time: the relay
+    # carries the same bytes whatever it is.
+    'curl-tool/src/operate/nonblocking\.rs:.*: replace \* with \+$',
+    # The state's lines are only C's debug build's: with `debug-hooks`,
+    # which the runs here are made with, the arm and the one after it say
+    # the same; the tests without it expect none (`socks_expected`).
+    'curl-core/src/multi/state/socks\.rs:.*: delete match arm SocksLine::State\(\.\.\) in say$',
 ]

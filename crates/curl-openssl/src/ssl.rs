@@ -2458,6 +2458,16 @@ mod tests {
         assert!(!ends_session(openssl_sys::SSL_ERROR_WANT_CONNECT));
     }
 
+    /// The build says it has SHA-512/256, for Digest to use, where the
+    /// library does.
+    #[test]
+    #[cfg(ossl3)]
+    fn has_the_hashes_of_the_library() {
+        let there = openssl::hash::MessageDigest::from_name("SHA512-256").is_some();
+        assert!(there, "OpenSSL 3 has it");
+        assert_eq!(OPENSSL.hashes().sha512_256, there);
+    }
+
     fn identity(change: impl FnOnce(&mut TlsIdentity)) -> TryArc<TlsIdentity> {
         let mut id = TlsIdentity::for_tests(
             true,

@@ -1357,6 +1357,14 @@ features: test-util debug-hooks
 --- new
                             let origin = &route.origin;
 
+=== a data connection's SOCKS destination, once looked up, is not asked for again
+file: crates/curl-core/src/multi/state/socks.rs
+witness: curl-core proto::ftp::tests::a_data_connection_s_socks_destination_is_awaited
+--- old
+        Asked::NotYet if s.machine.target_pending() => look(s, lent, cx)?,
+--- new
+        Asked::NotYet if false => look(s, lent, cx)?,
+
 === the socket that listens for the server is polled unsaid
 file: crates/curl-core/src/proto/ftp/data.rs
 witness: curl-core proto::ftp::tests::an_active_download_accepts_the_server_s_connection
@@ -1364,3 +1372,24 @@ witness: curl-core proto::ftp::tests::an_active_download_accepts_the_server_s_co
             Phase::Listening { sock, .. } => return Some(SideSays::Listening(sock.key())),
 --- new
             Phase::Listening { .. } => return None,
+
+=== an accepted data connection's TLS is said to go over setup filters
+file: crates/curl-core/src/multi/state/side.rs
+witness: curl-core proto::ftp::tests::an_active_protected_data_connection_waits_for_its_tls
+--- old
+pub(crate) fn entered_tls<H: Host>(cx: &mut StepCx<'_, H>, chain: Chain) {
+    if chain.dns_filters() > 0 {
+--- new
+pub(crate) fn entered_tls<H: Host>(cx: &mut StepCx<'_, H>, chain: Chain) {
+    if true {
+
+=== an upload's send that took nothing says a flush of its own
+file: crates/curl-core/src/upload/sending.rs
+witness: curl-core proto::ftp::tests::an_exchange_waits_on_what_it_moves
+features: test-util debug-hooks
+--- old
+                    if n > 0 {
+                        let left = len - n;
+--- new
+                    if true {
+                        let left = len - n;

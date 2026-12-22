@@ -3942,7 +3942,7 @@ fn an_active_protected_data_connection_waits_for_its_tls() {
         e.set_libraries(with_tls());
         e
     };
-    let (id, body, text) = added_tracing(&mut m, url, e, b"multi,ftp", |o| {
+    let (id, body, text) = added_tracing(&mut m, url, e, b"multi,ftp,setup", |o| {
         o.line.make_mut().unwrap().ftp.port = Some(b"-".to_vec());
     });
     for _ in 0..40 {
@@ -6005,6 +6005,15 @@ fn an_exchange_waits_on_what_it_moves() {
         "{}",
         text.text()
     );
+    // A send that took nothing says no flush of its own (`req_flush`).
+    #[cfg(feature = "debug-hooks")]
+    assert!(
+        text.text()
+            .contains("Curl_xfer_send(len=6, eos=1) -> 81, 0"),
+        "{}",
+        text.text()
+    );
+    assert!(!text.text().contains("Curl_req_flush("), "{}", text.text());
     m.pause(
         id,
         PauseRequest {
@@ -6830,6 +6839,63 @@ fn the_connect_limit_counts_from_the_connection_epsv_named() {
             "answered {answered}, {took:?}: {said}"
         );
     }
+}
+
+/// The data connection's own lookup of the destination, for a SOCKS
+/// proxy that takes only addresses, still going on: each call asks for
+/// it, and the connection goes on once it answers (`cf_dns_connect`).
+#[test]
+fn a_data_connection_s_socks_destination_is_awaited() {
+    let talk = through(&[&[5, 0]], &granted(PORT)).held();
+    let data = [&granted(DATA_PORT)[..], b"hello"].concat();
+    let file = Conversation::replies(&[&[5, 0], &data], true).per_send();
+    let clock = ManualClock::new().unwrap();
+    let at = SocketAddr::from(([127, 0, 0, 1], PROXY_PORT));
+    // Kept by its port, the name is looked up for each connection.
+    let late = crate::conn::io::Late::new();
+    let net = FakeNet::new(clock.clone())
+        .with_late_name("late.test", &[[127, 0, 0, 1].into()], &late)
+        .with_peer(at, Net::Accepts)
+        .with_conversation(at, talk.clone())
+        .with_conversation(at, file.clone());
+    let env = Env {
+        clock: Box::new(clock.clone()),
+        net: Box::new(Counted(Arc::new(Lock::new(net)))),
+        arena: ArenaPolicy::new(16, 0).unwrap(),
+        waker: None,
+    };
+    let mut m = Multi::with_env(env).unwrap();
+    let url = "ftp://late.test:PORT/f";
+    let (id, body, text) = added_tracing(&mut m, url, Easy::new(), b"all", |o| {
+        o.set_proxy_url(Some(
+            format!("socks5://127.0.0.1:{PROXY_PORT}").into_bytes(),
+        ))
+        .unwrap();
+    });
+    let run = |m: &mut Multi| {
+        for _ in 0..40 {
+            m.perform(&mut NoEvents).unwrap();
+            clock.advance(std::time::Duration::from_millis(1));
+        }
+    };
+    // The control connection's answers; the server's to EPSV is held
+    // back until the name is held again.
+    late.release();
+    talk.allow(5);
+    run(&mut m);
+    late.hold();
+    talk.allow(usize::MAX);
+    run(&mut m);
+    let said = text.text();
+    let asked = "[DNS-1] [A+AAAA] cf_dns_start host late.test:8022\n";
+    assert!(said.contains(asked), "{said}");
+    assert!(m.info_read().is_none(), "the lookup goes on: {said}");
+    assert_eq!(*body.0.lock().unwrap(), b"");
+    late.release();
+    let result = drive_to_completion(&mut m, id, &mut NoEvents).unwrap();
+    let said = text.text();
+    assert_eq!(result, Ok(()), "{said}");
+    assert_eq!(*body.0.lock().unwrap(), b"hello");
 }
 
 /// The size the answer to `RETR` gives, with no `SIZE` known, is the

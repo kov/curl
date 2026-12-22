@@ -2005,6 +2005,7 @@ fn a_connection_whose_layer_failed_is_not_kept() {
             fail_a_layer(&mut lease);
         }
         assert_eq!(lease.closes(), failed);
+        assert_eq!(lease.marked_to_close(), failed);
         let released = pool.release(
             &Home::Multi,
             lease,

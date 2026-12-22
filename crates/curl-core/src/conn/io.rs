@@ -1729,6 +1729,11 @@ impl Late {
         self.0.store(true, std::sync::atomic::Ordering::Relaxed);
     }
 
+    /// The resolves that start from now on wait again.
+    pub fn hold(&self) {
+        self.0.store(false, std::sync::atomic::Ordering::Relaxed);
+    }
+
     fn released(&self) -> bool {
         self.0.load(std::sync::atomic::Ordering::Relaxed)
     }

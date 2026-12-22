@@ -29,11 +29,9 @@ const DEFAULT_CONNECT: Duration = Duration::from_secs(301);
 file: crates/curl-core/src/multi/timers.rs
 witness: curl-core multi::timers::tests::limits_are_armed_per_leg_and_judged_from_their_anchors
 --- old
-                self.connect.map_or(DEFAULT_CONNECT, TimeLimit::duration),
-                starts.single,
+            Phase::Connecting => left(self.connect_or_default(), starts.single),
 --- new
-                self.connect.map_or(DEFAULT_CONNECT, TimeLimit::duration),
-                starts.op,
+            Phase::Connecting => left(self.connect_or_default(), starts.op),
 
 === the time left under two limits is the larger, not the smaller
 file: crates/curl-core/src/multi/timers.rs

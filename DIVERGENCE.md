@@ -181,6 +181,20 @@ so: weaknesses kept because C has them.
   source. Pinned by `an_http3_proxy_s_connect_sets_the_quic_timer`
   (`crates/curl-core/src/proto/http/tests/h3_trace.rs`).
 
+- **An FTP data connection's connect limit wakes the transfer.** The limit of
+  `--connect-timeout` (300 s without one) counts from the data connection's start, but the
+  timer that wakes the transfer for it, `CONNECTTIMEOUT`, is armed only as the transfer starts
+  (`multistate_setup` in `lib/multi.c`), so it fires before the limit is up. Where no other
+  timer is due then, as when the data address of an `EPSV` or `PASV` answer is silent, C ends
+  the transfer at its next wake, whatever brings it: the tool polls at least once a second, an
+  application driving the multi by its sockets and timer may wait much longer. Here the timer,
+  fired while the data connection is still being made, is armed again for what is left, traced
+  `[TIMER] [CONNECTTIMEOUT] set for N us`; a transfer whose data connection is made before the
+  timer fires traces as C's. With `--connect-timeout 2` and a silent data address, 5 of 48 runs
+  of the C debug build took 3 s. Pinned by
+  `a_silent_data_address_is_woken_at_its_own_connect_limit`
+  (`crates/curl-core/src/proto/ftp/tests.rs`).
+
 ## Waits C makes blocking
 
 - **SOCKS5's GSS-API messages are sent and read as the socket lets them.** C makes the socket

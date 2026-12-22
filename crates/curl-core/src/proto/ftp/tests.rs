@@ -1382,6 +1382,70 @@ fn a_silent_data_address_runs_out_of_the_connect_limit_from_its_start() {
     assert_eq!(ended.result, Err(ErrorKind::OperationTimedout), "{said}");
 }
 
+/// A passive data connection to a silent address, begun half a second
+/// into the transfer, ends as its connect limit runs out though nothing
+/// but the timers wakes the transfer: the limit's timer, armed from the
+/// transfer's start, fires before then, and is armed again for what is
+/// left. In C it is not, and the transfer waits for its next wake
+/// (DIVERGENCE.md, "Waits C puts off"). Woken by the application at no
+/// other time, it is run no more often than its timers ask.
+#[test]
+fn a_silent_data_address_is_woken_at_its_own_connect_limit() {
+    let mut replies = LOGIN_AND_SETUP.to_vec();
+    replies.push(b"150 here\r\n");
+    // Held before the answer to EPSV, so that the data connection starts
+    // half a second after the transfer.
+    let control = Conversation::replies(&replies, false).greeting().held();
+    control.allow(4);
+    let clock = ManualClock::new().unwrap();
+    let net = FakeNet::new(clock.clone())
+        .with_peer(SocketAddr::from(([127, 0, 0, 1], PORT)), Net::Accepts)
+        .with_peer(SocketAddr::from(([127, 0, 0, 1], DATA_PORT)), Net::Silent)
+        .with_conversation(SocketAddr::from(([127, 0, 0, 1], PORT)), control.clone());
+    let env = Env {
+        clock: Box::new(clock.clone()),
+        net: Box::new(Counted(Arc::new(Lock::new(net)))),
+        arena: ArenaPolicy::new(16, 0).unwrap(),
+        waker: None,
+    };
+    let mut m = Multi::with_env(env).unwrap();
+    let start = crate::time::Clock::now(&clock);
+    let (id, _, text) = added_tracing(&mut m, URL, Easy::new(), b"all", |o| {
+        o.limits.connect = crate::time::TimeLimit::from_millis(2000);
+    });
+    for _ in 0..40 {
+        m.perform(&mut NoEvents).unwrap();
+    }
+    clock.advance(std::time::Duration::from_millis(500));
+    control.allow(LOGIN_AND_SETUP.len());
+    for _ in 0..40 {
+        m.perform(&mut NoEvents).unwrap();
+    }
+    // One pass at each wake, as an application makes.
+    let mut wakes = 0;
+    let ended = loop {
+        if let Some(e) = m.info_read() {
+            break e;
+        }
+        wakes += 1;
+        assert!(wakes < 10, "woken again and again: {}", text.text());
+        clock.advance(m.timeout().expect("a wake"));
+        m.perform(&mut NoEvents).unwrap();
+    };
+    let said = text.text();
+    assert_eq!(ended.id, id);
+    assert_eq!(ended.result, Err(ErrorKind::OperationTimedout), "{said}");
+    let took = crate::time::Clock::now(&clock).since(start);
+    assert_eq!(took, std::time::Duration::from_millis(2500), "{said}");
+    // Armed as the transfer started, and once more as that fired.
+    assert_eq!(
+        said.matches("[CONNECTTIMEOUT] set for").count(),
+        2,
+        "{said}"
+    );
+    at_in(&said, "[TIMER] [CONNECTTIMEOUT] set for 500000us\n");
+}
+
 /// A passive data connection whose TLS is never made after the server
 /// said it would move the data runs out of the connect limit, counted
 /// from the data connection's start, as C's blocking connect does: a

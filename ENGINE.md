@@ -1364,7 +1364,10 @@ pub(crate) struct Starts { op: Instant, single: Instant }  // in Timings: TIMER_
   the data connection's start too (`drive::ResponseLimit`, C's `Curl_pp_state_timeleft_ms`), so
   the `ServerResponse` timer wakes the wait at that limit. That start outlives a data connection
   given up unmade, for the rest of the request (`FtpRequest::second_connecting`); C keeps it on
-  the connection (DIVERGENCE.md).
+  the connection (DIVERGENCE.md). The `Connect` timer, armed at the leg's start, fires before
+  that limit: fired with the data connection still being made, it is armed again for the rest
+  as the step ends (`rearm_connect_limit`), which C does not (`DIVERGENCE.md`, "Waits C puts
+  off").
 - `MultiPending` is not a kind: C declares EXPIRE_MULTI_PENDING (urldata.h:498) and never arms
   it.
 - `Proto` is HTTP's wait for a 100 (EXPIRE_100_TIMEOUT): never stored apart from the

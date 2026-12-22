@@ -1465,3 +1465,40 @@ witness: curl-core proto::ftp::tests::a_421_done_awaits_is_said_with_its_code
         Err(e @ ErrorKind::OperationTimedout) => (e.number(), 421),
 --- new
         Err(e @ ErrorKind::OperationTimedout) => (e.number(), 0),
+
+=== a data connection's connect limit has no timer once the transfer's fired
+file: crates/curl-core/src/multi/mod.rs
+witness: curl-core proto::ftp::tests::a_silent_data_address_is_woken_at_its_own_connect_limit
+features: test-util
+--- old
+        state::rearm_connect_limit(&mut run, &mut cx);
+--- new
+
+=== a data connection's connect timer is armed again for the whole limit
+file: crates/curl-core/src/multi/timers.rs
+witness: curl-core proto::ftp::tests::a_silent_data_address_is_woken_at_its_own_connect_limit
+features: test-util
+--- old
+        let at = since.after(limit.min(MAX_WAIT));
+--- new
+        let at = now.after(limit.min(MAX_WAIT));
+
+=== a connect limit already past is armed again
+file: crates/curl-core/src/multi/timers.rs
+witness: curl-core multi::timers::tests::a_connect_s_limit_already_past_is_not_armed
+--- old
+        if at <= now {
+            return None;
+        }
+        self.at[TimerKind::Connect.ordinal()] = Some(at);
+--- new
+        self.at[TimerKind::Connect.ordinal()] = Some(at);
+
+=== a connect timer due as the pass began is taken for one still to fire
+file: crates/curl-core/src/multi/state.rs
+witness: curl-core proto::ftp::tests::a_silent_data_address_is_woken_at_its_own_connect_limit
+features: test-util
+--- old
+    if armed.is_some_and(|at| at > cx.now()) {
+--- new
+    if armed.is_some() {

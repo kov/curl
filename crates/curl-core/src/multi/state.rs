@@ -2524,6 +2524,41 @@ fn past_do(proto: &ProtoState) -> Phase {
         .map_or(Phase::Transferring, Phase::SecondConnecting)
 }
 
+/// The step over, a transfer still waiting for a connect of its
+/// request's own (an FTP data connection), whose `CONNECTTIMEOUT` timer
+/// has fired, has it armed again for that connect's limit: the timer was
+/// armed at the leg's start, the limit counts from the connect's, later,
+/// and nothing else need wake the transfer then. C arms it once
+/// (DIVERGENCE.md, "Waits C puts off"). A limit already past as the step
+/// began is the step's to have judged, and is not armed: a start that
+/// outlives its connect would wake the transfer again and again.
+pub(crate) fn rearm_connect_limit<H: Host>(run: &mut Run, cx: &mut StepCx<'_, H>) {
+    let (TransferState::Do(x)
+    | TransferState::DoResumed(x)
+    | TransferState::Doing(x)
+    | TransferState::DoingMore(x)
+    | TransferState::Did(x)) = &run.state
+    else {
+        return;
+    };
+    if x.proto.times_itself() {
+        return;
+    }
+    // One due by now has fired, though a pass over every transfer takes
+    // it off only once their steps are over (`perform`).
+    let armed = run.deadlines.armed(TimerKind::Connect);
+    if armed.is_some_and(|at| at > cx.now()) {
+        return;
+    }
+    let Some(since) = x.proto.second_connecting() else {
+        return;
+    };
+    let limits = cx.time_limits();
+    if let Some(at) = run.deadlines.arm_connect_since(since, cx.now(), limits) {
+        trace_set(cx, TimerKind::Connect, at);
+    }
+}
+
 /// The step over and the transfer waiting, the connect limit of one
 /// still connecting is judged, on the clock read now: its own connection
 /// before DO, a request still connecting after it (a WebSocket's switch

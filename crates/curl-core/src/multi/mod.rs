@@ -1825,6 +1825,7 @@ impl<H: Host> Multi<H> {
         cx.libraries_closed();
         // A second connection's setup, as the step left it.
         state::side_timers(&mut run, &mut cx);
+        state::rearm_connect_limit(&mut run, &mut cx);
         let now = cx.rest.now;
         // HTTP's wait for a 100 is derived from its state, never stored
         // apart from it; the server's time to answer stays armed until it

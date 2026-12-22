@@ -190,6 +190,23 @@ impl Deadlines {
         [total, Some((TimerKind::Connect, at))]
     }
 
+    /// Arm the connect limit of a connect that began at `since`, unless it
+    /// has passed by `now`. Returns when it fires, if armed.
+    pub(crate) fn arm_connect_since(
+        &mut self,
+        since: Instant,
+        now: Instant,
+        limits: TimeLimits,
+    ) -> Option<Instant> {
+        let limit = limits.connect_or_default();
+        let at = since.after(limit.min(MAX_WAIT));
+        if at <= now {
+            return None;
+        }
+        self.at[TimerKind::Connect.ordinal()] = Some(at);
+        Some(at)
+    }
+
     /// Arm `kind` to fire `wait` after `now`, replacing its last arming.
     /// Returns when it fires.
     pub(crate) fn arm_in(&mut self, kind: TimerKind, now: Instant, wait: Duration) -> Instant {
@@ -274,6 +291,11 @@ impl Deadlines {
 }
 
 impl TimeLimits {
+    /// How long a connect may take, the default where no limit is set.
+    fn connect_or_default(self) -> Duration {
+        self.connect.map_or(DEFAULT_CONNECT, TimeLimit::duration)
+    }
+
     /// What is left at `now` of the time of a transfer that started at
     /// `starts` (`timeleft_now_ms`).
     pub(crate) fn time_left(self, starts: Starts, now: Instant, phase: Phase) -> TimeLeft {
@@ -287,14 +309,8 @@ impl TimeLimits {
             }
         };
         let connect = match phase {
-            Phase::Connecting => left(
-                self.connect.map_or(DEFAULT_CONNECT, TimeLimit::duration),
-                starts.single,
-            ),
-            Phase::SecondConnecting(since) => left(
-                self.connect.map_or(DEFAULT_CONNECT, TimeLimit::duration),
-                since,
-            ),
+            Phase::Connecting => left(self.connect_or_default(), starts.single),
+            Phase::SecondConnecting(since) => left(self.connect_or_default(), since),
             Phase::Transferring => 0,
         };
         let total = self.total.map_or(0, |t| left(t.duration(), starts.op));
@@ -737,6 +753,24 @@ mod tests {
         );
         assert_eq!(d.first(), Some(TimerKind::FtpAccept));
         assert_eq!(d.wake_at(), Some(at_ms(2000)));
+    }
+
+    /// A connect past DO has its limit's timer from its own start; one
+    /// whose limit has passed has none, which would fire at each pass.
+    #[test]
+    fn a_connect_s_limit_already_past_is_not_armed() {
+        let limits = TimeLimits {
+            total: None,
+            connect: TimeLimit::from_millis(2000),
+        };
+        let mut d = Deadlines::new();
+        let since = at_ms(500);
+        let at = d.arm_connect_since(since, at_ms(2499), limits);
+        assert_eq!(at, Some(at_ms(2500)));
+        assert_eq!(d.armed(TimerKind::Connect), at);
+        d.expire(at_ms(2500));
+        assert_eq!(d.arm_connect_since(since, at_ms(2500), limits), None);
+        assert_eq!(d.wake_at(), None);
     }
 
     #[test]

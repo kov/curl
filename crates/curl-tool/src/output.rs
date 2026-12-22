@@ -1127,13 +1127,14 @@ impl Stream {
 
     /// The output side of `tool_header_cb`: shown header lines, their
     /// names in bold on a terminal, of a response to the transfer's URL
-    /// `url`.
+    /// `url`, or of what `origin` says.
     fn header(
         &mut self,
         line: &[u8],
         protocol: Option<Protocol>,
         code: Option<u16>,
         url: Option<&[u8]>,
+        origin: HeaderOrigin,
     ) -> Write {
         if self.after_blank {
             self.num_headers = 0;
@@ -1147,7 +1148,10 @@ impl Stream {
             return dumped;
         }
         // An ETag is saved, and a name taken, from a 2xx or 3xx response
-        // only; an ETag saved is not looked at for a name.
+        // only; an ETag saved is not looked at for a name. The code is
+        // the last response's as a proxy answers a CONNECT, a redirect's
+        // after one: the proxy's ETag is not the resource's, and is not
+        // saved, where C saves it (DIVERGENCE.md).
         let http = is_http(protocol);
         let answered = code.is_some_and(|c| matches!(c / 100, 2 | 3));
         let mut named = false;
@@ -1157,7 +1161,7 @@ impl Stream {
             && etag
             && let Some(save) = &mut self.etag_save
         {
-            if !save.save(&line[5..]) {
+            if origin != HeaderOrigin::Connect && !save.save(&line[5..]) {
                 return Write::Fail;
             }
         } else if http && self.name_from_header.is_some() && answered {
@@ -1498,13 +1502,13 @@ impl HeaderHandler for Headers {
         &self,
         cx: &mut curl_core::handler::WriteCx<'_>,
         line: &[u8],
-        _: HeaderOrigin,
+        origin: HeaderOrigin,
     ) -> Write {
         let report = cx.info(cx.me());
         let protocol = report.and_then(|r| r.protocol());
         let code = report.and_then(|r| r.response_code());
         let url = report.and_then(|r| r.url());
-        self.0.stream().header(line, protocol, code, url)
+        self.0.stream().header(line, protocol, code, url, origin)
     }
 }
 
@@ -1776,7 +1780,13 @@ mod tests {
         ];
         for line in lines {
             assert_eq!(
-                s.header(line, Some(Protocol::Http), Some(200), None),
+                s.header(
+                    line,
+                    Some(Protocol::Http),
+                    Some(200),
+                    None,
+                    HeaderOrigin::Header
+                ),
                 Write::Accepted
             );
         }
@@ -1853,12 +1863,14 @@ mod tests {
         ];
         for (line, code) in lines {
             assert_eq!(
-                out.stream().header(line, http, Some(code), None),
+                out.stream()
+                    .header(line, http, Some(code), None, HeaderOrigin::Header),
                 Write::Accepted
             );
         }
         assert_eq!(
-            out.stream().header(b"\r\n", http, Some(200), None),
+            out.stream()
+                .header(b"\r\n", http, Some(200), None, HeaderOrigin::Header),
             Write::Accepted
         );
         assert_eq!(out.stream().body(b"body"), Write::Accepted);
@@ -1882,7 +1894,8 @@ mod tests {
             Some(FromHeader::new(Some(dir.as_os_str().as_encoded_bytes())).unwrap());
         let line = b"Content-Disposition: inline; filename=final\r\n";
         assert_eq!(
-            out.stream().header(line, http, Some(200), None),
+            out.stream()
+                .header(line, http, Some(200), None, HeaderOrigin::Header),
             Write::Fail
         );
         assert_eq!(std::fs::read(&final_path).unwrap(), written);
@@ -1917,14 +1930,16 @@ mod tests {
             b"Content-Disposition: inline\r\n",
         ] {
             assert_eq!(
-                out.stream().header(line, http, Some(200), None),
+                out.stream()
+                    .header(line, http, Some(200), None, HeaderOrigin::Header),
                 Write::Accepted
             );
         }
         assert_eq!(std::fs::read(&path).unwrap(), b"precious");
         let line = b"Content-Disposition: attachment; filename=other\r\n";
         assert_eq!(
-            out.stream().header(line, http, Some(200), None),
+            out.stream()
+                .header(line, http, Some(200), None, HeaderOrigin::Header),
             Write::Accepted
         );
         assert_eq!(out.stream().body(b"body"), Write::Accepted);
@@ -1944,7 +1959,8 @@ mod tests {
             b"\r\n",
         ] {
             assert_eq!(
-                out.stream().header(line, http, Some(200), None),
+                out.stream()
+                    .header(line, http, Some(200), None, HeaderOrigin::Header),
                 Write::Accepted
             );
         }
@@ -2177,7 +2193,10 @@ mod tests {
             s.show_headers = true;
             s.styled = styled;
             for line in lines {
-                assert_eq!(s.header(line, protocol, None, None), Write::Accepted);
+                assert_eq!(
+                    s.header(line, protocol, None, None, HeaderOrigin::Header),
+                    Write::Accepted
+                );
             }
             assert!(s.create());
         }
@@ -2202,7 +2221,11 @@ mod tests {
                 out.dump_to(name, fresh, &stdout, &ServerNamed::new().unwrap())
                     .is_ok()
             );
-            assert_eq!(out.stream().header(line, None, None, None), Write::Accepted);
+            assert_eq!(
+                out.stream()
+                    .header(line, None, None, None, HeaderOrigin::Header),
+                Write::Accepted
+            );
         }
         assert_eq!(std::fs::read(&path).unwrap(), b"A: 1\r\nB: 2\r\n");
         std::fs::remove_file(&path).unwrap();
@@ -2322,9 +2345,14 @@ mod tests {
         );
         let mut long = vec![b'x'; 16384];
         long.extend_from_slice(b": y\r\n");
-        assert_eq!(out.stream().header(&long, None, None, None), Write::Took(0));
         assert_eq!(
-            out.stream().header(b"A: 1\r\n", None, None, None),
+            out.stream()
+                .header(&long, None, None, None, HeaderOrigin::Header),
+            Write::Took(0)
+        );
+        assert_eq!(
+            out.stream()
+                .header(b"A: 1\r\n", None, None, None, HeaderOrigin::Header),
             Write::Fail
         );
     }
@@ -2483,7 +2511,7 @@ mod tests {
             s.name_from_header = Some(FromHeader::new(Some(b"dir")).unwrap());
             s.show_headers = show;
             for line in &lines {
-                s.header(line, Some(Protocol::Http), Some(code), None);
+                s.header(line, Some(Protocol::Http), Some(code), None, HeaderOrigin::Header);
             }
         }
     }

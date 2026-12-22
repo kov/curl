@@ -2227,3 +2227,11 @@ features: debug-hooks
                     EtagTarget::File(file)
 --- new
                     EtagTarget::File(file)
+
+=== a proxy's answer to CONNECT names the ETag saved
+file: crates/curl-tool/src/output.rs
+witness: curl-tool a_proxy_s_connect_answer_names_no_etag_to_save
+--- old
+            if origin != HeaderOrigin::Connect && !save.save(&line[5..]) {
+--- new
+            if !save.save(&line[5..]) {

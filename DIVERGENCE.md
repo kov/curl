@@ -1203,6 +1203,20 @@ so: weaknesses kept because C has them.
   `a_redirect_s_ftp_server_is_sent_no_account_or_alternative`
   (`crates/curl-core/src/proto/ftp/tests.rs`).
 
+## Proxy headers C takes for the server's
+
+- **`--etag-save` saves no ETag from a proxy's answer to `CONNECT`.** C's tool saves the ETag of
+  any header line that comes while the transfer's response code is 2xx or 3xx
+  (`tool_header_cb`). The lines of a proxy's answer to `CONNECT` come to it too, the code still
+  the last response's: 0 on a transfer's first request, but 302 after a redirect. There the
+  proxy's ETag is saved for the resource's, unless the server sends one after it. Here a
+  `CONNECT` answer's ETag is never saved, and the file keeps what it held. Measured 2026-12-22
+  on both builds, an HTTPS origin through an HTTP proxy: after a redirect the C build's file
+  held the proxy's ETag; with no redirect it held none, on either. The name `-J` takes is as in
+  C: it turns `--suppress-connect-headers` on, and only where the user turns that off again can
+  a proxy name the file after a redirect. Pinned by
+  `a_proxy_s_connect_answer_names_no_etag_to_save` (`crates/curl-tool/tests/http.rs`).
+
 ## Output held by a pause
 
 - **Output an unpause from a callback lets go does not wait for more input.** An unpause from

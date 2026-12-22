@@ -1108,6 +1108,49 @@ fn saves_the_etag_only_of_a_transfer_that_succeeded() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// `--etag-save` saves the server's ETag, never the one a proxy's answer
+/// to `CONNECT` names. After a redirect C's tool takes the proxy's, the
+/// redirect's 302 still the response's code as the answer comes
+/// (DIVERGENCE.md).
+#[test]
+fn a_proxy_s_connect_answer_names_no_etag_to_save() {
+    let dir = scratch("etag-connect");
+    let etag = dir.join("etag");
+    let out = dir.join("out");
+    for (own, want) in [("", "\"old\"\n"), ("ETag: \"own\"\r\n", "\"own\"\n")] {
+        std::fs::write(&etag, b"\"old\"\n").unwrap();
+        let connect = b"HTTP/1.1 200 OK\r\nETag: \"proxy\"\r\n\r\n".to_vec();
+        let proxy = Server::script(vec![
+            vec![
+                connect.clone(),
+                b"HTTP/1.1 302 Found\r\nLocation: http://b.test/\r\nContent-Length: 0\r\n\r\n"
+                    .to_vec(),
+            ],
+            vec![
+                connect,
+                format!("HTTP/1.1 200 OK\r\n{own}Content-Length: 3\r\n\r\nok\n").into_bytes(),
+            ],
+        ]);
+        let run = curl(&[
+            "-sSL",
+            "-p",
+            "-x",
+            &proxy.url(),
+            "--etag-save",
+            etag.to_str().unwrap(),
+            "-o",
+            out.to_str().unwrap(),
+            "http://a.test/",
+        ]);
+        assert_eq!(run.code, 0, "{}", run.stderr);
+        assert_eq!(std::fs::read(&out).unwrap(), b"ok\n");
+        let asked = proxy.request();
+        assert!(asked.contains("CONNECT b.test:80 "), "{asked}");
+        assert_eq!(std::fs::read_to_string(&etag).unwrap(), want);
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 /// `--etag-save -` writes the ETag to standard output as a file is
 /// written, once the transfer has succeeded; a write that fails, here
 /// to a device that is always full, fails the transfer with 23

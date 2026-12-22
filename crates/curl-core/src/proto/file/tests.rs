@@ -1048,6 +1048,61 @@ fn a_download_past_its_time_limit_names_no_size() {
     );
 }
 
+/// A download whose time runs out after its last piece, as the
+/// application is told of its end, fails as the multi looks at it, which
+/// says what was received and not of how much: the size is only the
+/// progress's (`multi_handle_timeout`, `req.size` never set).
+#[test]
+fn a_download_out_of_time_at_its_end_names_no_size() {
+    /// Takes three seconds of the clock's time in its `slow`th call.
+    struct SlowProgress {
+        clock: ManualClock,
+        slow: usize,
+        calls: Arc<crate::test_cell::Cell<usize>>,
+    }
+    impl ProgressHandler for SlowProgress {
+        fn progress(&self, _: &mut TransferCx<'_>, _: ProgressNow) -> ProgressVerdict {
+            self.calls.set(self.calls.get() + 1);
+            if self.calls.get() == self.slow {
+                self.clock.advance(Duration::from_secs(3));
+            }
+            ProgressVerdict::Continue
+        }
+    }
+    let s = Scratch::new("endlimit");
+    s.file("f", b"hello", Y2K_NOON);
+    let mut said = Vec::new();
+    for slow in 1.. {
+        let clock = ManualClock::new().unwrap();
+        let calls = Arc::new(crate::test_cell::Cell::new(0));
+        let (mut e, _) = easy(&s.url("f"));
+        let handler = SlowProgress {
+            clock: clock.clone(),
+            slow,
+            calls: calls.clone(),
+        };
+        e.options_mut().progress = Progress::Handler(Handler::progress(handler).unwrap());
+        e.options_mut().limits.total = crate::time::TimeLimit::from_millis(2000);
+        let lines = traced(&mut e, b"");
+        let (_, e) = run_on(e, clock);
+        if calls.get() < slow {
+            break;
+        }
+        if e.report().sizes().download_expected() == Some(5) {
+            let lines = lines.0.lock().unwrap();
+            said.extend(
+                lines
+                    .iter()
+                    .filter(|l| l.contains("timed out after"))
+                    .cloned(),
+            );
+        }
+    }
+    assert!(!said.is_empty(), "no call was the last");
+    let want = "Operation timed out after 3000 milliseconds with 5 bytes received";
+    assert!(said.iter().all(|l| l == want), "{said:?}");
+}
+
 /// An upload's times and speed are the time its pieces took, its request
 /// made when the body ended; its meter is drawn again as each second
 /// passes.

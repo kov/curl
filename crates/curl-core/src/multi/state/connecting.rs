@@ -2913,21 +2913,34 @@ pub(super) fn report_resolved<H: Host>(cx: &mut StepCx<'_, H>, answer: &Answer, 
     );
 }
 
-/// The request ran out of time, with what it received of how much if
-/// its protocol `sized` it, and the time since its own start while it was
+/// The size a timeout's message gives the request's body (`req.size`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum RequestSize {
+    /// The one reported, which the progress shows too.
+    Reported,
+    /// The protocol's own word for it, none if it has said none.
+    Own(Option<u64>),
+}
+
+/// The request ran out of time, with what it received of its `size`, and
+/// the time since its own start while it was
 /// `Connecting`, since the transfer's first request's after
 /// (`multi_handle_timeout`: from `TIMER_STARTSINGLE` while
 /// `Curl_is_connecting`, else `TIMER_STARTOP`; `req.size`).
-pub(super) fn timed_out<H: Host>(cx: &mut StepCx<'_, H>, phase: Phase, sized: bool) -> ErrorKind {
+pub(super) fn timed_out<H: Host>(
+    cx: &mut StepCx<'_, H>,
+    phase: Phase,
+    size: RequestSize,
+) -> ErrorKind {
     let now = cx.rest.now;
-    timed_out_at(cx, phase, sized, now)
+    timed_out_at(cx, phase, size, now)
 }
 
 /// The same, found at `now`.
 pub(super) fn timed_out_at<H: Host>(
     cx: &mut StepCx<'_, H>,
     phase: Phase,
-    sized: bool,
+    size: RequestSize,
     now: Instant,
 ) -> ErrorKind {
     let timings = cx.easy().report().timings();
@@ -2936,8 +2949,8 @@ pub(super) fn timed_out_at<H: Host>(
         Phase::Transferring | Phase::SecondConnecting(_) => timings.since_op_ms(now),
     };
     let mut received = Received::of(cx.easy().report());
-    if !sized {
-        received.size = None;
+    if let RequestSize::Own(size) = size {
+        received.size = size;
     }
     timed_out_after(cx, ms, received)
 }

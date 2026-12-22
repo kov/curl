@@ -7060,7 +7060,12 @@ fn the_wait_for_the_server_to_connect_ends_as_c_s_does() {
                 );
                 assert!(!said.contains("Operation timed out"), "{case}: {said}");
             } else {
-                let line = format!("Operation timed out after {ends} milliseconds with 0");
+                // The size `SIZE` said is the request's only once `RETR`
+                // is answered.
+                let of = if answered { " out of 5" } else { "" };
+                let line = format!(
+                    "Operation timed out after {ends} milliseconds with 0{of} bytes received\n"
+                );
                 assert!(said.contains(&line), "{case}: {said}");
             }
         }

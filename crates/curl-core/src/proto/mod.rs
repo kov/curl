@@ -52,7 +52,7 @@ use crate::error::{UrlErrorKind, url_error};
 use crate::idn::{Idn, NameRefused};
 use crate::ldap::LdapLibrary;
 use crate::multi::Host;
-use crate::multi::state::{AfterRequest, SetupLend, StepCx};
+use crate::multi::state::{AfterRequest, RequestSize, SetupLend, StepCx};
 use crate::netrc::{self, NetrcError};
 use crate::options::NetrcMode;
 use crate::options::{Method, Options};
@@ -1361,11 +1361,16 @@ impl ProtoState {
         }
     }
 
-    /// Whether the size of the body to come, once known, is the request's
-    /// (C's `req.size`), which a timeout's message names: `file:` gives
-    /// only the progress its size (`Curl_pgrsSetDownloadSize`).
-    pub(crate) fn sizes_request(&self) -> bool {
-        !matches!(self, ProtoState::File(_))
+    /// The size of the body to come that a timeout's message names (C's
+    /// `req.size`). `file:` gives only the progress its size
+    /// (`Curl_pgrsSetDownloadSize`), and FTP gives the progress the one
+    /// `SIZE` says before the answer to `RETR` settles the request's.
+    pub(crate) fn request_size(&self) -> RequestSize {
+        match self {
+            ProtoState::File(_) => RequestSize::Own(None),
+            ProtoState::Ftp(r) => RequestSize::Own(r.request_size()),
+            _ => RequestSize::Reported,
+        }
     }
 
     /// Whether the request, once made, exchanges anything more: C's

@@ -392,11 +392,11 @@ witness: curl-core proto::file::tests::an_upload_is_timed_piece_by_piece
 
 === a file transfer's timeout names the size only its progress has
 file: crates/curl-core/src/proto/mod.rs
-witness: curl-core proto::file::tests::a_download_past_its_time_limit_names_no_size
+witness: curl-core proto::file::tests::a_download_out_of_time_at_its_end_names_no_size
 --- old
-        !matches!(self, ProtoState::File(_))
+            ProtoState::File(_) => RequestSize::Own(None),
 --- new
-        true
+            ProtoState::File(_) => RequestSize::Reported,
 
 === a send limit cuts an upload to a file short, as C's does
 file: crates/curl-core/src/proto/file.rs

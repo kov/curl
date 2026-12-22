@@ -538,6 +538,12 @@ impl Request {
         !self.no_body && self.header_bytes == 0 && self.base.pipeline.bytecount() == 0
     }
 
+    /// The size of the body to receive, once the answer to `RETR` or the
+    /// listing's command settled it (`req.size`).
+    pub(crate) fn request_size(&self) -> Option<u64> {
+        self.receive.size()
+    }
+
     /// Whether the request, once made, moves anything over the data
     /// connection.
     pub(crate) fn exchanges(&self) -> bool {

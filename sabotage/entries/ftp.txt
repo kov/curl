@@ -1330,3 +1330,11 @@ features: test-util debug-hooks
             None => self.unmade_since,
 --- new
             None => None,
+
+=== a timeout before the answer to RETR names the size SIZE said
+file: crates/curl-core/src/proto/mod.rs
+witness: curl-core proto::ftp::tests::the_wait_for_the_server_to_connect_ends_as_c_s_does
+--- old
+            ProtoState::Ftp(r) => RequestSize::Own(r.request_size()),
+--- new
+            ProtoState::Ftp(_) => RequestSize::Reported,

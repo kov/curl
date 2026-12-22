@@ -2533,10 +2533,12 @@ fn connect_limit_after_step<H: Host>(
     if wake == Wake::Again || cx.rest.shutdowns.changed() {
         return (next, wake);
     }
-    let (phase, sized) = match &next {
-        TransferState::Connecting(_) | TransferState::LoggingIn(_) => (Phase::Connecting, true),
+    let (phase, size) = match &next {
+        TransferState::Connecting(_) | TransferState::LoggingIn(_) => {
+            (Phase::Connecting, RequestSize::Reported)
+        }
         TransferState::ProtoConnecting(x) | TransferState::ProtoConnect(x) => {
-            (Phase::Connecting, x.proto.sizes_request())
+            (Phase::Connecting, x.proto.request_size())
         }
         TransferState::Do(x)
         | TransferState::DoResumed(x)
@@ -2545,9 +2547,11 @@ fn connect_limit_after_step<H: Host>(
         | TransferState::Did(x)
             if !x.proto.times_itself() =>
         {
-            (past_do(&x.proto), x.proto.sizes_request())
+            (past_do(&x.proto), x.proto.request_size())
         }
-        TransferState::Exchanging(x) | TransferState::RateLimiting(x) => (past_do(&x.proto), true),
+        TransferState::Exchanging(x) | TransferState::RateLimiting(x) => {
+            (past_do(&x.proto), RequestSize::Reported)
+        }
         _ => return (next, wake),
     };
     if phase == Phase::Transferring {
@@ -2562,7 +2566,7 @@ fn connect_limit_after_step<H: Host>(
             connecting::setup_out_of_time(setup, cx, now)
         }
         next => {
-            let kind = connecting::timed_out_at(cx, phase, sized, now);
+            let kind = connecting::timed_out_at(cx, phase, size, now);
             next.fail(kind)
         }
     };
@@ -2589,8 +2593,8 @@ enum PassCheck {
     /// says it, in CONNECTING.
     Setup,
     /// The overall limit, the time said from the start `phase` counts
-    /// from, and with the request's size if it is `sized`.
-    Total { phase: Phase, sized: bool },
+    /// from, and with the request's `size`.
+    Total { phase: Phase, size: RequestSize },
 }
 
 impl PassCheck {
@@ -2607,7 +2611,7 @@ impl PassCheck {
             TransferState::ProtoConnect(x) | TransferState::ProtoConnecting(x) => {
                 PassCheck::Total {
                     phase: Phase::Connecting,
-                    sized: x.proto.sizes_request(),
+                    size: x.proto.request_size(),
                 }
             }
             // DO's pieces are one call of C's.
@@ -2622,11 +2626,11 @@ impl PassCheck {
             | TransferState::DoingMore(x)
             | TransferState::Did(x) => PassCheck::Total {
                 phase: past_do(&x.proto),
-                sized: x.proto.sizes_request(),
+                size: x.proto.request_size(),
             },
             TransferState::Exchanging(x) | TransferState::RateLimiting(x) => PassCheck::Total {
                 phase: past_do(&x.proto),
-                sized: true,
+                size: RequestSize::Reported,
             },
             // C's DONE, from a request that went well. One that failed
             // ends in the pass that failed it, a followed or retried one
@@ -2639,7 +2643,10 @@ impl PassCheck {
             {
                 PassCheck::Total {
                     phase: d.proto.as_ref().map_or(Phase::Transferring, past_do),
-                    sized: d.proto.as_ref().is_none_or(ProtoState::sizes_request),
+                    size: d
+                        .proto
+                        .as_ref()
+                        .map_or(RequestSize::Reported, ProtoState::request_size),
                 }
             }
             TransferState::Done(_) => PassCheck::Skipped,
@@ -2676,8 +2683,8 @@ fn out_of_time<H: Host>(
             let now = cx.rest.now;
             ControlFlow::Break(connecting::setup_out_of_time(state, cx, now))
         }
-        PassCheck::Total { phase, sized } if expired(cx) => {
-            let kind = timed_out(cx, phase, sized);
+        PassCheck::Total { phase, size } if expired(cx) => {
+            let kind = timed_out(cx, phase, size);
             ControlFlow::Break(match state {
                 // Past DO: its connection closes (`streamclose`).
                 TransferState::Done(mut d) => {
@@ -2883,7 +2890,7 @@ fn pending<H: Host>(cx: &mut StepCx<'_, H>) -> (TransferState, Wake) {
                 .pending
                 .take(cx.me)
                 .expect("a waiting transfer's plan is queued");
-            timed_out(cx, Phase::Connecting, true);
+            timed_out(cx, Phase::Connecting, RequestSize::Reported);
             trace::info(cx, format_args!("PENDING handle timeout"));
             (TransferState::Setup(plan), Wake::Again)
         }

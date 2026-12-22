@@ -347,7 +347,7 @@ witness: curl-core multi::tests::a_transfer_waits_for_room_under_the_host_limit
 file: crates/curl-core/src/multi/state.rs
 witness: curl-core multi::tests::a_waiting_transfer_runs_out_of_time
 --- old
-            timed_out(cx, Phase::Connecting, true);
+            timed_out(cx, Phase::Connecting, RequestSize::Reported);
             trace::info(cx, format_args!("PENDING handle timeout"));
             (TransferState::Setup(plan), Wake::Again)
 --- new

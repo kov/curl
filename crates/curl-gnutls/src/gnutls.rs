@@ -49,18 +49,47 @@ pub(crate) fn version() -> &'static [u8] {
     unsafe { c_text(v) }.unwrap_or_default()
 }
 
-/// Initialise the library, as C's global init does (`gtls_init`):
-/// whether it could.
-pub(crate) fn init() -> bool {
-    // SAFETY: no requirement; thread-safe since 3.3.0, and counted, so
-    // each call is matched by `deinit`'s.
-    unsafe { sys::gnutls_global_init() == 0 }
+/// The library initialised, for as long as this lives. The library counts
+/// its inits, so it is let go with the last of these: each object of its
+/// that this crate keeps holds one.
+#[derive(Debug)]
+pub(crate) struct Started(());
+
+impl Started {
+    /// The library initialised (`gnutls_global_init`), or why not.
+    pub(crate) fn new() -> Result<Started, Rc> {
+        // SAFETY: no requirement; thread-safe since 3.3.0; balanced by
+        // the drop of what is made.
+        let rc = unsafe { sys::gnutls_global_init() };
+        if rc != 0 {
+            return Err(rc);
+        }
+        #[cfg(test)]
+        HELD.set(HELD.get() + 1);
+        Ok(Started(()))
+    }
 }
 
-/// Let the library go, as C's global cleanup does (`gtls_cleanup`).
-pub(crate) fn deinit() {
-    // SAFETY: matches an `init` that succeeded, as the caller ensures.
-    unsafe { sys::gnutls_global_deinit() };
+impl Drop for Started {
+    fn drop(&mut self) {
+        #[cfg(test)]
+        HELD.set(HELD.get() - 1);
+        // SAFETY: balances the one `gnutls_global_init` that made this;
+        // the library's objects alive each hold another.
+        unsafe { sys::gnutls_global_deinit() };
+    }
+}
+
+#[cfg(test)]
+std::thread_local! {
+    /// The guards this thread's test holds.
+    static HELD: Cell<usize> = const { Cell::new(0) };
+}
+
+/// How many guards this thread's test holds.
+#[cfg(test)]
+pub(crate) fn held() -> usize {
+    HELD.get()
 }
 
 impl library::Gnutls for Real {
@@ -69,31 +98,34 @@ impl library::Gnutls for Real {
     type Cert = Cert;
 
     fn creds(&self) -> Result<Creds, Rc> {
+        let started = Started::new()?;
         let mut c = ptr::null_mut();
         // SAFETY: a pointer to fill in.
         let rc = unsafe { sys::gnutls_certificate_allocate_credentials(&mut c) };
         match NonNull::new(c) {
-            Some(c) if rc == 0 => Ok(Creds(c)),
+            Some(c) if rc == 0 => Ok(Creds(c, started)),
             _ => Err(rc),
         }
     }
 
     fn session(&self, flags: u32) -> Result<Session, Rc> {
+        let started = Started::new()?;
         let mut s = ptr::null_mut();
         // SAFETY: a pointer to fill in, and the flags.
         let rc = unsafe { sys::gnutls_init(&mut s, flags) };
         match NonNull::new(s) {
-            Some(s) if rc == 0 => Ok(Session(s, Cell::new(false))),
+            Some(s) if rc == 0 => Ok(Session(s, Cell::new(false), started)),
             _ => Err(rc),
         }
     }
 
     fn cert(&self) -> Result<Cert, Rc> {
+        let started = Started::new()?;
         let mut c = ptr::null_mut();
         // SAFETY: a pointer to fill in.
         let rc = unsafe { sys::gnutls_x509_crt_init(&mut c) };
         match NonNull::new(c) {
-            Some(c) if rc == 0 => Ok(Cert(c)),
+            Some(c) if rc == 0 => Ok(Cert(c, started)),
             _ => Err(rc),
         }
     }
@@ -112,7 +144,11 @@ impl library::Gnutls for Real {
 }
 
 /// Certificate credentials the library made, freed as they go.
-pub(crate) struct Creds(NonNull<sys::gnutls_certificate_credentials_st>);
+pub(crate) struct Creds(
+    NonNull<sys::gnutls_certificate_credentials_st>,
+    /// Held for its drop, after the credentials'.
+    Started,
+);
 
 // SAFETY: the credentials are the library's, changed only while one
 // session holds them (`trust::populate` asserts it), and only read by the
@@ -244,7 +280,12 @@ impl library::Creds for Creds {
 /// A session the library made, deinitialised as it goes; and whether it
 /// has been used, by a call that talks through it or by a QUIC library
 /// set up on it, after which it is not fresh (`fresh_quic`).
-pub(crate) struct Session(NonNull<sys::gnutls_session_int>, Cell<bool>);
+pub(crate) struct Session(
+    NonNull<sys::gnutls_session_int>,
+    Cell<bool>,
+    /// Held for its drop, after the session's.
+    Started,
+);
 
 // SAFETY: a session is used from one thread at a time, which `&mut self`
 // ensures, and GnuTLS lets it move between threads.
@@ -915,7 +956,11 @@ impl Drop for Ocsp {
 }
 
 /// A certificate the library made, deinitialised as it goes.
-pub(crate) struct Cert(NonNull<sys::gnutls_x509_crt_int>);
+pub(crate) struct Cert(
+    NonNull<sys::gnutls_x509_crt_int>,
+    /// Held for its drop, after the certificate's.
+    Started,
+);
 
 impl Drop for Cert {
     fn drop(&mut self) {

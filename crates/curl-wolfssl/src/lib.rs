@@ -86,15 +86,16 @@ impl WolfSsl {
     }
 
     /// Initialise the library, as C's global init does (`wssl_init`): the
-    /// library, then the BIO method. Whether it could. Each successful
-    /// call is matched by `cleanup`'s.
+    /// library, then the BIO method. Whether it could. The library stays
+    /// initialised until `cleanup`, and past it for as long as a session
+    /// lives; an `init` again takes the place of the last.
     pub fn init(&self) -> bool {
-        if !wolfssl::init() {
+        let Some(started) = wolfssl::Started::new() else {
             return false;
-        }
+        };
         // The method is the library's, a static C's memory debugging
         // never sees: the debug build's tracker does not count it either.
-        let make = || TryArc::try_new(wolfssl::Method::new()?).ok();
+        let make = || TryArc::try_new(wolfssl::Method::new(started)?).ok();
         #[cfg(feature = "debug-hooks")]
         let made = curl_alloc::track::untracked(make);
         #[cfg(not(feature = "debug-hooks"))]
@@ -107,11 +108,11 @@ impl WolfSsl {
     }
 
     /// Let the library go, as C's global cleanup does (`wssl_cleanup`):
-    /// the method, then the library. A session still alive keeps the
-    /// method it reads and writes through.
+    /// the method, then the library, once no session alive holds the
+    /// method it reads and writes through. Nothing if it is not
+    /// initialised.
     pub fn cleanup(&self) {
         drop(self.method.lock().expect("panics abort").take());
-        wolfssl::cleanup();
     }
 }
 

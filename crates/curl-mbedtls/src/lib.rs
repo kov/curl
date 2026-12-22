@@ -60,11 +60,10 @@ impl MbedTls {
     /// Initialise the library, as C's global init does (`mbedtls_init`):
     /// its PSA crypto, and the random number generator, seeded from the
     /// system's entropy with prediction resistance on. Whether it could.
-    /// Each successful call is matched by `cleanup`'s.
+    /// The library stays initialised until `cleanup`, and past it for as
+    /// long as a session lives; an `init` again takes the place of the
+    /// last.
     pub fn init(&self) -> bool {
-        if !mbedtls::init() {
-            return false;
-        }
         // The generator is the library's, a static C's memory debugging
         // never sees: the debug build's tracker does not count it either.
         let make = || {
@@ -83,11 +82,10 @@ impl MbedTls {
     }
 
     /// Let the library go, as C's global cleanup does
-    /// (`mbedtls_cleanup`). A session still alive keeps the generator it
-    /// draws on.
+    /// (`mbedtls_cleanup`), once no session alive holds the generator it
+    /// draws on. Nothing if it is not initialised.
     pub fn cleanup(&self) {
         drop(self.rng.lock().expect("panics abort").take());
-        mbedtls::deinit();
     }
 }
 

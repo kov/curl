@@ -84,6 +84,8 @@ pub(crate) const PUB_DER_MAX_BYTES: usize = {
 unsafe extern "C" {
     pub(crate) fn psa_crypto_init() -> i32;
     pub(crate) fn mbedtls_psa_crypto_free();
+    #[cfg(test)]
+    pub(crate) fn psa_generate_random(output: *mut u8, size: usize) -> i32;
     pub(crate) fn mbedtls_version_get_number() -> c_uint;
     pub(crate) fn mbedtls_strerror(errnum: c_int, buffer: *mut c_char, buflen: usize);
 

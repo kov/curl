@@ -1917,8 +1917,35 @@ fn the_library_is_named_and_initialised_as_c_names_and_initialises_it() {
     let named = crate::version().to_string();
     assert!(named.starts_with("GnuTLS/3."), "{named}");
     assert_eq!(crate::GNUTLS.id().to_string(), named);
-    assert!(crate::init());
-    crate::cleanup();
+}
+
+/// The library is let go with the last that uses it: credentials, a
+/// session or a certificate alive past the global cleanup keep it, and a
+/// cleanup with no init to match, or an init again, leaves the count
+/// right.
+#[test]
+// Calls into C, which Miri cannot run.
+#[cfg_attr(miri, ignore)]
+fn the_library_goes_with_the_last_that_uses_it() {
+    use crate::gnutls::{GNUTLS, held};
+    use crate::library::Gnutls as _;
+    let tls = crate::GnuTls::new();
+    tls.cleanup();
+    assert_eq!(held(), 0);
+    assert!(tls.init());
+    assert!(tls.init());
+    assert_eq!(held(), 1);
+    let creds = GNUTLS.creds().expect("credentials");
+    let session = GNUTLS.session(sys::GNUTLS_CLIENT).expect("a session");
+    let cert = GNUTLS.cert().expect("a certificate");
+    tls.cleanup();
+    tls.cleanup();
+    assert_eq!(held(), 3, "one each");
+    drop(session);
+    drop(creds);
+    assert_eq!(held(), 1, "the certificate's");
+    drop(cert);
+    assert_eq!(held(), 0);
 }
 
 #[test]

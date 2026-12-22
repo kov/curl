@@ -121,3 +121,11 @@ witness: curl-mbedtls tests::a_blocked_write_is_made_again_whole
                 if bytes.len() < blocked.len()
                     && let Err(why) = blocked.again(bytes)
                 {
+
+=== mbedTLS's PSA crypto is let go while a connection uses it
+file: crates/curl-mbedtls/src/mbedtls.rs
+witness: curl-mbedtls mbedtls::tests::the_library_goes_with_the_last_that_uses_it
+--- old
+        if *users == 0 {
+--- new
+        if *users < usize::MAX {

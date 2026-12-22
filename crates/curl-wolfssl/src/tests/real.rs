@@ -5,15 +5,15 @@ use curl_alloc::TryArc;
 
 use crate::library::{Ctx as _, Ssl as _, Store as _, Wolfssl as _};
 use crate::sys;
-use crate::wolfssl::{self, Method, WOLFSSL};
+use crate::wolfssl::{self, Method, Started, WOLFSSL};
 
 #[test]
 // Calls into C, which Miri cannot run.
 #[cfg_attr(miri, ignore)]
 fn the_library_makes_and_frees_what_the_binding_asks() {
-    assert!(wolfssl::init());
+    let started = Started::new().expect("the library");
     assert!(crate::version().to_string().starts_with("wolfSSL/5."));
-    let method = TryArc::try_new(Method::new().expect("a method")).unwrap();
+    let method = TryArc::try_new(Method::new(started).expect("a method")).unwrap();
     let mut ctx = WOLFSSL.ctx(&method).expect("a context");
     assert!(ctx.min_version(0x0303));
     assert!(ctx.max_version(0x0304));
@@ -61,7 +61,7 @@ fn the_library_makes_and_frees_what_the_binding_asks() {
         .to_string();
     assert!(!words.is_empty());
     drop(method);
-    wolfssl::cleanup();
+    assert_eq!(wolfssl::held(), 0);
 }
 
 /// The library takes an ECHConfigList in base64 or as bytes, gives back
@@ -72,9 +72,9 @@ fn the_library_makes_and_frees_what_the_binding_asks() {
 #[cfg_attr(miri, ignore)]
 fn the_library_takes_ech_configurations() {
     const B64: &[u8] = b"AEv+DQBHdAAgACCCU49qdxKOUXJPs3wlsM06v/t42sMH5xQOL37MAd3HaAAEAAEAAQAYb3RoZXJwdWJsaWMudGVzdC5kZWZvLmllAAA=";
-    assert!(wolfssl::init());
+    let started = Started::new().expect("the library");
     let list = curl_core::tls::base64_decode(B64).unwrap().unwrap();
-    let method = TryArc::try_new(Method::new().expect("a method")).unwrap();
+    let method = TryArc::try_new(Method::new(started).expect("a method")).unwrap();
     let mut ctx = WOLFSSL.ctx(&method).expect("a context");
     let mut ssl = ctx.ssl().expect("a session object");
     assert!(!ssl.ech_configs_base64(b"not base64"));
@@ -88,7 +88,6 @@ fn the_library_takes_ech_configurations() {
     assert!(other.min_version(0x0304));
     assert!(!other.min_version(0x0399));
     drop((ssl, other, ctx, method));
-    wolfssl::cleanup();
 }
 
 #[test]
@@ -137,4 +136,33 @@ fn the_backend_makes_sessions_while_initialised() {
     assert!(lib.id().to_string().starts_with("wolfSSL/5."));
     lib.cleanup();
     assert_eq!(made(&lib), Some(ErrorKind::FailedInit));
+}
+
+/// The library is let go with the last that uses it: a store or a
+/// session's context alive past the global cleanup keeps it, and a
+/// cleanup with no init to match, or an init again, leaves the count
+/// right.
+#[test]
+// Calls into C, which Miri cannot run.
+#[cfg_attr(miri, ignore)]
+fn the_library_goes_with_the_last_that_uses_it() {
+    let lib = crate::WolfSsl::new();
+    lib.cleanup();
+    assert_eq!(wolfssl::held(), 0);
+    assert!(lib.init());
+    assert!(lib.init());
+    assert_eq!(wolfssl::held(), 1);
+    let method = lib.method.lock().unwrap().clone().unwrap();
+    let mut ctx = WOLFSSL.ctx(&method).expect("a context");
+    drop(method);
+    lib.cleanup();
+    lib.cleanup();
+    assert_eq!(wolfssl::held(), 1, "the context's");
+    let ssl = ctx.ssl().expect("a session object");
+    let store = ctx.store().expect("its store");
+    drop(ctx);
+    drop(ssl);
+    assert_eq!(wolfssl::held(), 1, "the store's");
+    drop(store);
+    assert_eq!(wolfssl::held(), 0);
 }

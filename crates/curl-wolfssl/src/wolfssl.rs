@@ -46,23 +46,58 @@ pub(crate) fn version() -> &'static [u8] {
     unsafe { c_text(v) }.unwrap_or_default()
 }
 
-/// Initialise the library (`wolfSSL_Init`): whether it could.
-pub(crate) fn init() -> bool {
-    // SAFETY: no requirement; balanced by `cleanup`.
-    unsafe { sys::wolfSSL_Init() == sys::WOLFSSL_SUCCESS }
+/// The library initialised, for as long as this lives. The library counts
+/// its inits, so it is let go with the last of these: each object of its
+/// that can outlast the global cleanup holds one, itself or through the
+/// `Method`.
+#[derive(Debug)]
+pub(crate) struct Started(());
+
+impl Started {
+    /// The library initialised (`wolfSSL_Init`), if it could be.
+    pub(crate) fn new() -> Option<Started> {
+        // SAFETY: no requirement; balanced by the drop of what is made.
+        if unsafe { sys::wolfSSL_Init() } != sys::WOLFSSL_SUCCESS {
+            return None;
+        }
+        #[cfg(test)]
+        HELD.set(HELD.get() + 1);
+        Some(Started(()))
+    }
 }
 
-/// Let the library go (`wolfSSL_Cleanup`).
-pub(crate) fn cleanup() {
-    // SAFETY: after `init`; the library frees what it made itself, and
-    // a session alive keeps nothing of it that this frees.
-    unsafe { sys::wolfSSL_Cleanup() };
+impl Drop for Started {
+    fn drop(&mut self) {
+        #[cfg(test)]
+        HELD.set(HELD.get() - 1);
+        // SAFETY: balances the one `wolfSSL_Init` that made this; what
+        // the library frees at its last is used only by objects that
+        // hold a `Started`, freed before it.
+        unsafe { sys::wolfSSL_Cleanup() };
+    }
+}
+
+#[cfg(test)]
+std::thread_local! {
+    /// The guards this thread's test holds.
+    static HELD: Cell<usize> = const { Cell::new(0) };
+}
+
+/// How many guards this thread's test holds.
+#[cfg(test)]
+pub(crate) fn held() -> usize {
+    HELD.get()
 }
 
 /// The BIO method of the sessions' connections (`wssl_bio_cf_init_methods`):
-/// writes, reads and controls through the call under way.
+/// writes, reads and controls through the call under way. Each context
+/// and session object holds it, and with it the library.
 #[derive(Debug)]
-pub(crate) struct Method(NonNull<sys::WOLFSSL_BIO_METHOD>);
+pub(crate) struct Method(
+    NonNull<sys::WOLFSSL_BIO_METHOD>,
+    /// Held for its drop, after the method's.
+    Started,
+);
 
 // SAFETY: the method is a table the library only reads once it is made,
 // from any thread.
@@ -71,13 +106,14 @@ unsafe impl Send for Method {}
 unsafe impl Sync for Method {}
 
 impl Method {
-    /// The method made, its callbacks set; none out of memory.
-    pub(crate) fn new() -> Option<Method> {
+    /// The method made, its callbacks set, of the library `started`; none
+    /// out of memory.
+    pub(crate) fn new(started: Started) -> Option<Method> {
         // SAFETY: a static name, which the method points at.
         let m = unsafe {
             sys::wolfSSL_BIO_meth_new(sys::WOLFSSL_BIO_MEMORY, c"wolfSSL CF BIO".as_ptr())
         };
-        let m = Method(NonNull::new(m)?);
+        let m = Method(NonNull::new(m)?, started);
         // SAFETY: the method just made, and callbacks of its types.
         unsafe { sys::wolfSSL_BIO_meth_set_write(m.0.as_ptr(), Some(bio_write)) };
         // SAFETY: as above.
@@ -98,35 +134,49 @@ impl Drop for Method {
     }
 }
 
-/// A counted reference to a store of certificates.
+/// A counted reference to a store of certificates, given back as it goes.
 #[derive(Debug)]
-pub(crate) struct Store(NonNull<sys::WOLFSSL_X509_STORE>);
+struct StoreRef(NonNull<sys::WOLFSSL_X509_STORE>);
 
 // SAFETY: the library counts a store's references atomically and locks
 // it as it is used; this crate changes a store only as a context it was
 // given to loads it, before the multi shares it.
-unsafe impl Send for Store {}
+unsafe impl Send for StoreRef {}
 
-impl Drop for Store {
+impl Drop for StoreRef {
     fn drop(&mut self) {
         // SAFETY: a reference this crate holds, given back once.
         unsafe { sys::wolfSSL_X509_STORE_free(self.0.as_ptr()) };
     }
 }
 
+/// A store of certificates this crate holds a reference to, and the
+/// library with it. The two are apart so that a context can take the
+/// reference and the library's guard still drop.
+#[derive(Debug)]
+pub(crate) struct Store {
+    store: StoreRef,
+    /// Held for its drop, after the reference's.
+    _started: Started,
+}
+
 impl Store {
     /// Another reference to `store`, if the library could count it.
     fn up(store: NonNull<sys::WOLFSSL_X509_STORE>) -> Option<Store> {
+        let started = Started::new()?;
         // SAFETY: a store alive while this runs: a context's, or one this
         // crate holds a reference to.
         (unsafe { sys::wolfSSL_X509_STORE_up_ref(store.as_ptr()) } == sys::WOLFSSL_SUCCESS)
-            .then_some(Store(store))
+            .then_some(Store {
+                store: StoreRef(store),
+                _started: started,
+            })
     }
 }
 
 impl library::Store for Store {
     fn another(&self) -> Option<Store> {
-        Store::up(self.0)
+        Store::up(self.store.0)
     }
 }
 
@@ -152,8 +202,13 @@ impl library::Wolfssl for Real {
     }
 
     fn new_store(&self) -> Option<Store> {
+        let started = Started::new()?;
         // SAFETY: no requirement.
-        NonNull::new(unsafe { sys::wolfSSL_X509_STORE_new() }).map(Store)
+        let store = NonNull::new(unsafe { sys::wolfSSL_X509_STORE_new() })?;
+        Some(Store {
+            store: StoreRef(store),
+            _started: started,
+        })
     }
 
     fn strerror(&self, error: u32) -> Words {
@@ -364,7 +419,7 @@ impl library::Ctx for Ctx {
 
     fn uses_store(&self, store: &Store) -> bool {
         // SAFETY: the context.
-        unsafe { sys::wolfSSL_CTX_get_cert_store(self.p()) == store.0.as_ptr() }
+        unsafe { sys::wolfSSL_CTX_get_cert_store(self.p()) == store.store.0.as_ptr() }
     }
 
     fn store(&self) -> Option<Store> {
@@ -374,7 +429,7 @@ impl library::Ctx for Ctx {
     }
 
     fn set_store(&mut self, store: Store) {
-        let store = core::mem::ManuallyDrop::new(store);
+        let store = core::mem::ManuallyDrop::new(store.store);
         // SAFETY: the context, and a reference this crate holds, which
         // the context now owns.
         unsafe { sys::wolfSSL_CTX_set_cert_store(self.p(), store.0.as_ptr()) };
@@ -1102,8 +1157,8 @@ mod tests {
     /// used it is the context's own state, whatever its caller does.
     #[test]
     fn a_context_is_fresh_for_quic_once_and_before_its_session() {
-        assert!(init());
-        let method = TryArc::try_new(Method::new().unwrap()).unwrap();
+        let started = Started::new().unwrap();
+        let method = TryArc::try_new(Method::new(started).unwrap()).unwrap();
         let ctx = Real.ctx(&method).unwrap();
         assert!(ctx.fresh_quic().is_some());
         assert!(ctx.fresh_quic().is_none(), "once");

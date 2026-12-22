@@ -450,3 +450,12 @@ witness: curl-wolfssl tests::nothing_is_asked_of_wolfssl_after_its_fatal_answer
         if fatal(detail, self.state.result == IoResult::Again) {
 --- new
         if fatal(detail, false) {
+
+=== a store given to a context keeps wolfSSL from being let go
+file: crates/curl-wolfssl/src/wolfssl.rs
+witness: curl-wolfssl tests::real::the_library_makes_and_frees_what_the_binding_asks
+--- old
+        let store = core::mem::ManuallyDrop::new(store.store);
+--- new
+        let store = core::mem::ManuallyDrop::new(store);
+        let store = &store.store;

@@ -22,6 +22,7 @@ use core::cell::Cell;
 use core::ffi::{CStr, c_char, c_int, c_void};
 use core::ptr::{self, NonNull};
 
+use curl_alloc::Lock;
 use curl_alloc::{OutOfMemory, TryArc, TryVec as _, try_box, try_zeroed};
 use curl_core::tls::{TlsKind, TlsNative};
 
@@ -51,19 +52,59 @@ pub(crate) fn version() -> u32 {
     unsafe { sys::mbedtls_version_get_number() }
 }
 
-/// Its PSA crypto initialised, as C's global init does first
-/// (`mbedtls_init`): whether it could.
-pub(crate) fn init() -> bool {
-    // SAFETY: no requirement; a second call does nothing.
-    unsafe { sys::psa_crypto_init() == sys::PSA_SUCCESS }
+/// The library's PSA crypto initialised, for as long as this lives. The
+/// library keeps one for the process and does not count its inits: its
+/// free wipes every key slot, in use or not. So they are counted here
+/// (`USERS`), and it is let go with the last of these.
+#[derive(Debug)]
+pub(crate) struct Started(());
+
+/// How many `Started` there are, held as the library's PSA crypto is
+/// initialised or freed, which the library does not lock for. Of the
+/// process, as what it counts is.
+static USERS: Lock<usize> = Lock::new(0);
+
+impl Started {
+    /// The PSA crypto initialised, as C's global init does first
+    /// (`mbedtls_init`), if it could be.
+    fn new() -> Option<Started> {
+        let mut users = USERS.lock().expect("panics abort");
+        // SAFETY: no requirement; a call once initialised does nothing.
+        // `users` keeps another thread's free away.
+        if unsafe { sys::psa_crypto_init() } != sys::PSA_SUCCESS {
+            return None;
+        }
+        *users += 1;
+        #[cfg(test)]
+        HELD.set(HELD.get() + 1);
+        Some(Started(()))
+    }
 }
 
-/// Its PSA crypto let go, as C's global cleanup does
-/// (`mbedtls_cleanup`).
-pub(crate) fn deinit() {
-    // SAFETY: no requirement; the library makes nothing new of PSA's
-    // until it is initialised again.
-    unsafe { sys::mbedtls_psa_crypto_free() };
+impl Drop for Started {
+    fn drop(&mut self) {
+        #[cfg(test)]
+        HELD.set(HELD.get() - 1);
+        let mut users = USERS.lock().expect("panics abort");
+        *users -= 1;
+        if *users == 0 {
+            // SAFETY: the last: every object that uses a key slot holds a
+            // `Started`, and none is made while `users` is locked.
+            unsafe { sys::mbedtls_psa_crypto_free() };
+        }
+    }
+}
+
+#[cfg(test)]
+std::thread_local! {
+    /// The guards this thread's test holds.
+    static HELD: Cell<usize> = const { Cell::new(0) };
+}
+
+/// How many guards this thread's test holds.
+#[cfg(test)]
+pub(crate) fn held() -> usize {
+    HELD.get()
 }
 
 /// Sixteen bytes at the most alignment an object of the library's needs.
@@ -154,10 +195,13 @@ unsafe fn raw<'a>(crt: *const Opaque) -> &'a [u8] {
 }
 
 /// The library's random numbers (C's `rng_context_t`): entropy and the
-/// CTR-DRBG seeded from it.
+/// CTR-DRBG seeded from it. Each connection's objects hold it, and with
+/// it the library's PSA crypto.
 pub(crate) struct Rng {
     entropy: Room,
     drbg: Room,
+    /// Held for its drop, after the generator's.
+    _started: Started,
 }
 
 // SAFETY: the generator is called from any thread, which the library
@@ -217,13 +261,19 @@ impl library::Mbedtls for Real {
     type Conn = Conn;
 
     fn rng(&self) -> Result<Rng, Rc> {
+        // C's init says no more of a PSA that fails than that it did.
+        let started = Started::new().ok_or(sys::MBEDTLS_ERR_SSL_ALLOC_FAILED)?;
         let room = |o| Room::new(o).map_err(|OutOfMemory| sys::MBEDTLS_ERR_SSL_ALLOC_FAILED);
         let (entropy, drbg) = (room(Object::Entropy)?, room(Object::CtrDrbg)?);
         // SAFETY: room for each, of the library's size.
         unsafe { sys::mbedtls_ctr_drbg_init(drbg.p()) };
         // SAFETY: as above.
         unsafe { sys::mbedtls_entropy_init(entropy.p()) };
-        let rng = Rng { entropy, drbg };
+        let rng = Rng {
+            entropy,
+            drbg,
+            _started: started,
+        };
         // SAFETY: the generator, and the entropy its source reads, both
         // initialised and living as long as it; no personalisation.
         let rc = unsafe {
@@ -944,6 +994,48 @@ mod tests {
     use super::*;
     use crate::library::{Explain as _, Mbedtls as _};
 
+    /// Held by each test of the real library, whose PSA crypto is the
+    /// process's.
+    static ALONE: Lock<()> = Lock::new(());
+
+    /// Whether the library's PSA crypto is initialised: it gives random
+    /// bytes.
+    fn psa_up() -> bool {
+        let mut b = [0u8; 1];
+        // SAFETY: a buffer of its length.
+        unsafe { sys::psa_generate_random(b.as_mut_ptr(), b.len()) == sys::PSA_SUCCESS }
+    }
+
+    /// The PSA crypto is let go with the last that uses it: a connection
+    /// alive past the global cleanup, or another `MbedTls`, keeps it, and
+    /// a cleanup with no init to match, or an init again, leaves the
+    /// count right.
+    #[test]
+    // Calls into C, which Miri cannot run.
+    #[cfg_attr(miri, ignore)]
+    fn the_library_goes_with_the_last_that_uses_it() {
+        let _alone = ALONE.lock().unwrap();
+        let (tls, other) = (crate::MbedTls::new(), crate::MbedTls::new());
+        tls.cleanup();
+        assert!(!psa_up());
+        assert!(tls.init());
+        assert!(tls.init());
+        assert_eq!(held(), 1);
+        assert!(other.init());
+        other.cleanup();
+        assert!(psa_up(), "the first's");
+        let rng = tls.rng.lock().unwrap().clone().unwrap();
+        let conn = MBEDTLS.conn(&rng).expect("room");
+        drop(rng);
+        tls.cleanup();
+        tls.cleanup();
+        assert_eq!(held(), 1);
+        assert!(psa_up(), "the connection's");
+        drop(conn);
+        assert_eq!(held(), 0);
+        assert!(!psa_up());
+    }
+
     /// The real library: initialised, it seeds a generator, makes and
     /// frees a connection's objects, names its suites (TLS 1.3's among
     /// them) and says its numbers and flags in its words.
@@ -951,7 +1043,7 @@ mod tests {
     // Calls into C, which Miri cannot run.
     #[cfg_attr(miri, ignore)]
     fn the_library_makes_and_says_what_c_s_build_asks_of_it() {
-        assert!(init());
+        let _alone = ALONE.lock().unwrap();
         let rng = TryArc::try_new(MBEDTLS.rng().expect("seeded")).unwrap();
         let conn = MBEDTLS.conn(&rng).expect("room");
         drop(conn);

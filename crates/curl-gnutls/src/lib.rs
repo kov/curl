@@ -29,6 +29,7 @@ mod tests;
 
 use core::fmt;
 
+use curl_alloc::Lock;
 use curl_alloc::{OutOfMemory, TryArc, try_box};
 use curl_core::error::ErrorKind;
 use curl_core::tls::{
@@ -49,6 +50,8 @@ mod ca {
 #[derive(Debug)]
 pub struct GnuTls {
     keylog: Option<SharedKeyLog>,
+    /// The library, from `init` to `cleanup`.
+    started: Lock<Option<gnutls::Started>>,
 }
 
 /// GnuTLS, logging no secrets.
@@ -63,7 +66,10 @@ impl Default for GnuTls {
 impl GnuTls {
     /// GnuTLS logging no secrets.
     pub const fn new() -> GnuTls {
-        GnuTls { keylog: None }
+        GnuTls {
+            keylog: None,
+            started: Lock::new(None),
+        }
     }
 
     /// GnuTLS logging the secrets of its connections to `keylog`
@@ -71,7 +77,26 @@ impl GnuTls {
     pub const fn logging_keys_to(keylog: SharedKeyLog) -> GnuTls {
         GnuTls {
             keylog: Some(keylog),
+            started: Lock::new(None),
         }
+    }
+
+    /// Initialise the library, as C's global init does (`gtls_init`):
+    /// whether it could. The library stays initialised until `cleanup`,
+    /// and past it for as long as a session lives; an `init` again takes
+    /// the place of the last.
+    pub fn init(&self) -> bool {
+        let Ok(started) = gnutls::Started::new() else {
+            return false;
+        };
+        *self.started.lock().expect("panics abort") = Some(started);
+        true
+    }
+
+    /// Let the library go, as C's global cleanup does (`gtls_cleanup`),
+    /// once no session is alive. Nothing if it is not initialised.
+    pub fn cleanup(&self) {
+        drop(self.started.lock().expect("panics abort").take());
     }
 }
 
@@ -198,15 +223,4 @@ pub fn version() -> impl fmt::Display {
         }
     }
     Version
-}
-
-/// Initialise the library, as C's global init does (`gtls_init`):
-/// whether it could. Each successful call is matched by `cleanup`'s.
-pub fn init() -> bool {
-    gnutls::init()
-}
-
-/// Let the library go, as C's global cleanup does (`gtls_cleanup`).
-pub fn cleanup() {
-    gnutls::deinit();
 }

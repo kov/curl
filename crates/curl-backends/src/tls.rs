@@ -139,13 +139,13 @@ mod library {
     }
 
     /// The library initialised (`gtls_init`).
-    pub fn init(_: &Tls) -> bool {
-        curl_gnutls::init()
+    pub fn init(tls: &Tls) -> bool {
+        tls.init()
     }
 
     /// The library let go (`gtls_cleanup`).
-    pub fn cleanup(_: &Tls) {
-        curl_gnutls::cleanup();
+    pub fn cleanup(tls: &Tls) {
+        tls.cleanup();
     }
 
     pub fn owned(

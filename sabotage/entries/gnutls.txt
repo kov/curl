@@ -219,3 +219,14 @@ witness: curl-gnutls gnutls::tests::a_session_is_fresh_for_quic_once
         if self.1.get() {
             return None;
         }
+
+=== a GnuTLS certificate never lets the library go
+file: crates/curl-gnutls/src/gnutls.rs
+witness: curl-gnutls tests::the_library_goes_with_the_last_that_uses_it
+--- old
+    fn cert(&self) -> Result<Cert, Rc> {
+        let started = Started::new()?;
+--- new
+    fn cert(&self) -> Result<Cert, Rc> {
+        core::mem::forget(Started::new()?);
+        let started = Started::new()?;

@@ -24,6 +24,8 @@ const NULL: &str = if cfg!(windows) { "NUL" } else { "/dev/null" };
 struct Server {
     port: u16,
     request: JoinHandle<Vec<u8>>,
+    /// Told of each connection as it is taken.
+    connected: std::sync::mpsc::Receiver<()>,
 }
 
 impl Server {
@@ -37,10 +39,13 @@ impl Server {
     fn script(conns: Script) -> Server {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
+        let (taken, connected) = std::sync::mpsc::channel();
         let request = std::thread::spawn(move || {
             let mut all = Vec::new();
             for replies in conns {
                 let (mut peer, _) = curl_core::test_server::accept(&listener);
+                // A test that does not ask has dropped the other end.
+                let _ = taken.send(());
                 for reply in replies {
                     let mut got = Vec::new();
                     let mut buf = [0; 4096];
@@ -69,7 +74,11 @@ impl Server {
                 .replace(&port.to_string(), "PORT")
                 .into_bytes()
         });
-        Server { port, request }
+        Server {
+            port,
+            request,
+            connected,
+        }
     }
 
     fn url(&self) -> String {
@@ -3178,7 +3187,8 @@ fn runs_each_transfer_on_a_copy_of_its_handle() {
     );
 }
 
-/// `-T .` with the input coming in `parts`, `pause` apart, and `args`:
+/// `-T .` with the input coming in `parts`, `pause` apart, counted once
+/// the tool has connected, however long it took to start, and `args`:
 /// what the tool said, once it is done, and the request. A tool that
 /// takes ten seconds is killed: an upload left paused for good.
 fn upload_dot(parts: &[&'static [u8]], pause: u64, args: &[&str]) -> (Run, String) {
@@ -3200,6 +3210,10 @@ fn upload_dot(parts: &[&'static [u8]], pause: u64, args: &[&str]) -> (Run, Strin
     let (done, ended) = std::sync::mpsc::channel();
     std::thread::spawn(move || done.send(child.wait_with_output().unwrap()));
     for (i, part) in parts.iter().enumerate() {
+        if i == 1 {
+            // One that never connects fails below.
+            let _ = s.connected.recv_timeout(std::time::Duration::from_secs(5));
+        }
         if i > 0 {
             std::thread::sleep(std::time::Duration::from_millis(pause));
         }

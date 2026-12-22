@@ -2406,8 +2406,10 @@ fn an_upload_s_goodbye_never_answered_ends_once_its_time_is_out() {
         &[
             "shutdown start on secondary connection\n",
             "[SSL-1] shut down not done yet\n",
-            "[TIMER] [SHUTDOWN] set for 2000000us\n",
             "[FTP] send(len=2, eos=1) -> 81, 0\n",
+            "[TIMER] [SHUTDOWN] set for 2000000us\n",
+            // What its goodbye waits for, as the multi waits on it.
+            "[SSL-1] adjust_pollset, POLLIN fd=1001\n",
             // A second's poll later, set again for what is left.
             "[TIMER] [SHUTDOWN] set for 1000000us\n",
             "shutdown timeout\n",
@@ -4151,6 +4153,76 @@ fn an_active_protected_data_connection_waits_for_its_tls() {
             "reduced to [CHAIN-1][SSL][TCP-ACCEPT]<fd=1002>\n",
         ],
     );
+}
+
+/// While a protected data connection is awaited, its wait is named after
+/// the TLS over the listening socket, which heads its chain
+/// (`Curl_ssl_cfilter_add` after `Curl_conn_tcp_listen_set`), and as its
+/// bytes are, what its TLS waits for is said (`Curl_ssl_adjust_pollset`):
+/// the C build traces `[SSL-1] Curl_conn_connect(block=0) -> 0, done=0`
+/// and `[SSL-1] adjust_pollset, POLLIN` so in pytest's test_31_08.
+#[test]
+fn a_protected_data_connection_s_tls_says_its_waits() {
+    use crate::tls::fake::{self, WELCOME};
+    let tls = |plain: &[u8]| fake::records(plain).unwrap();
+    let replies = [
+        WELCOME.to_vec(),
+        tls(b"220 hi\r\n"),
+        tls(b"331 password?\r\n"),
+        tls(b"230 in\r\n"),
+        tls(b"200 PBSZ\r\n"),
+        tls(b"200 PROT\r\n"),
+        tls(b"257 \"/\" is it\r\n"),
+        tls(b"200 EPRT ok\r\n"),
+        tls(b"200 binary\r\n"),
+        tls(b"213 5\r\n"),
+        tls(b"150 here\r\n226 done\r\n"),
+    ];
+    let replies: Vec<&[u8]> = replies.iter().map(Vec::as_slice).collect();
+    let control = Conversation::replies(&replies, false).per_send();
+    let file = [WELCOME.to_vec(), tls(b"hello")];
+    let file: Vec<&[u8]> = file.iter().map(Vec::as_slice).collect();
+    let file = Conversation::replies(&file, true).per_send().held();
+    let (mut m, _) = serving_active(&[&control], &[&file]);
+    let url = "ftps://127.0.0.1:PORT/f";
+    let mut e = Easy::new();
+    e.set_libraries(with_tls());
+    let (id, body, text) = added_tracing(&mut m, url, e, b"all", |o| {
+        o.line.make_mut().unwrap().ftp.port = Some(b"-".to_vec());
+    });
+    // Its handshake is let through, its bytes are not yet.
+    file.allow(1);
+    let mut passes = 0;
+    while !text.text().contains("[MULTI] [DID] -> [PERFORMING]\n") {
+        passes += 1;
+        assert!(passes < 1000, "never moves data: {}", text.text());
+        m.perform(&mut NoEvents).unwrap();
+        m.wait(
+            &mut [],
+            std::time::Duration::from_secs(1),
+            crate::multi::WaitMode::Poll,
+            &mut NoEvents,
+        )
+        .unwrap();
+    }
+    m.perform(&mut NoEvents).unwrap();
+    assert!(m.info_read().is_none(), "its bytes are awaited");
+    file.allow(2);
+    let result = drive_to_completion(&mut m, id, &mut NoEvents).unwrap();
+    let said = text.text();
+    assert_eq!(result, Ok(()), "{said}");
+    assert_eq!(*body.0.lock().unwrap(), b"hello");
+    said_in_order(
+        &said,
+        &[
+            "[TCP-ACCEPT-1] nothing heard from the server yet\n",
+            "[SSL-1] Curl_conn_connect(block=0) -> 0, done=0\n",
+            "Connection accepted from server\n",
+            "[MULTI] [DID] -> [PERFORMING]\n",
+            "[SSL-1] adjust_pollset, POLLIN fd=1002\n",
+        ],
+    );
+    assert!(!said.contains("[TCP-ACCEPT-1] Curl_conn_connect"), "{said}");
 }
 
 /// The address `PORT` offers is resolved as C's blocking resolve does it

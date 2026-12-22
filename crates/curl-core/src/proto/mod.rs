@@ -1825,8 +1825,7 @@ impl ProtoState {
         }
     }
 
-    /// What the second connection, FTP's data, says in the pollset while
-    /// it is made.
+    /// What the second connection, FTP's data, says in the pollset.
     pub(crate) fn side_says(
         &self,
     ) -> Option<

@@ -672,7 +672,7 @@ impl Request {
             .flat_map(move |d| d.pollset(wanted, transfer))
     }
 
-    /// What the data connection says in the pollset while it is made.
+    /// What the data connection says in the pollset.
     pub(crate) fn data_says(
         &self,
     ) -> Option<

@@ -1458,7 +1458,7 @@ pub(crate) struct PollsetTrace<T> {
     proto: Option<Events>,
     /// While the setup runs, what its sockets' filters say.
     setup: Option<SetupTrace>,
-    /// What a second connection, FTP's data, says while it is made: said
+    /// What a second connection, FTP's data, says: said
     /// by its chain's filters as FTP's adjusts the pollset
     /// (`cf_ftp_adjust_pollset`).
     side: Option<side::SideSays<Vec<SocketKey>>>,
@@ -1555,7 +1555,12 @@ impl Run {
             _ => None,
         };
         let side = match &self.state {
-            TransferState::Doing(x) | TransferState::DoingMore(x) => match x.proto.side_says() {
+            // One that waits for nothing has no filter asked
+            // (`Curl_cfchain_adjust_pollset`).
+            TransferState::Exchanging(_) if wants.as_slice().is_empty() => None,
+            TransferState::Doing(x)
+            | TransferState::DoingMore(x)
+            | TransferState::Exchanging(x) => match x.proto.side_says() {
                 Some(side::SideSays::Racing(keys, component)) => {
                     let mut all = Vec::new();
                     for key in keys {
@@ -1563,8 +1568,8 @@ impl Run {
                     }
                     Some(side::SideSays::Racing(all, component))
                 }
-                Some(side::SideSays::Shaking(key, waits)) => {
-                    Some(side::SideSays::Shaking(key, waits))
+                Some(side::SideSays::TlsWaits(key, waits)) => {
+                    Some(side::SideSays::TlsWaits(key, waits))
                 }
                 Some(side::SideSays::Listening(key)) => Some(side::SideSays::Listening(key)),
                 None => None,
@@ -1687,7 +1692,7 @@ impl<T: Iterator<Item = (Instant, TimerKind)> + Clone> PollsetTrace<T> {
         // The second chain's TLS filter, made over its socket, says what
         // its session waits for, as FTP's filter above the control
         // connection's adjusts the pollset (`cf_ftp_adjust_pollset`).
-        if let Some(side::SideSays::Shaking(key, waits)) = &self.side {
+        if let Some(side::SideSays::TlsWaits(key, waits)) = &self.side {
             let fd = key.get();
             cx.as_second(|cx| {
                 let line = match waits {

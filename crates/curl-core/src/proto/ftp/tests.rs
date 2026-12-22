@@ -1337,13 +1337,12 @@ fn a_silent_data_address_runs_out_of_the_connect_limit_from_its_start() {
     let failed = at_in(&said, " after 3000 ms: Timeout was reached\n");
     assert!(timeout < failed, "{said}");
     // A data connection that failed after EPSV has PASV tried, as any
-    // does (`ftp_do_more`), which this server does not answer.
-    assert!(
-        failed < at_in(&said, "Failed EPSV attempt. Disabling EPSV"),
-        "{said}"
-    );
+    // does (`ftp_do_more`), and no time is left for its answer.
+    let disabled = at_in(&said, "Failed EPSV attempt. Disabling EPSV");
+    assert!(failed < disabled, "{said}");
+    assert!(disabled < at_in(&said, "server response timeout"), "{said}");
     assert_eq!(ended.id, id);
-    assert_eq!(ended.result, Err(ErrorKind::FtpWeirdPasvReply), "{said}");
+    assert_eq!(ended.result, Err(ErrorKind::OperationTimedout), "{said}");
 }
 
 /// A passive data connection whose TLS is never made after the server
@@ -6768,6 +6767,65 @@ fn an_epsv_port_unreached_falls_back_to_pasv() {
     ]);
     assert_eq!(result, Err(ErrorKind::CouldntConnect), "{said}");
     assert!(sent.ends_with("PWD\r\nEPSV\r\nPASV\r\n"), "{sent}");
+}
+
+/// The connect limit goes on from the start of the connection `EPSV`
+/// named once that one failed: `PASV`'s answer is awaited, and the
+/// connection it names made, in what is left of it (`connect_start_ms`,
+/// which `ftp_epsv_disable` leaves). The C build ends both three seconds
+/// after the first connection's start under `--connect-timeout 3`.
+#[test]
+fn the_connect_limit_counts_from_the_connection_epsv_named() {
+    let ms = std::time::Duration::from_millis;
+    for answered in [true, false] {
+        let mut replies: Vec<&'static [u8]> =
+            vec![b"229 Entering Extended Passive Mode (|||9000|)\r\n"];
+        if answered {
+            replies.push(b"227 Entering Passive Mode (127,0,0,1,35,41)\r\n");
+        }
+        let control = logged_in(&replies);
+        let clock = ManualClock::new().unwrap();
+        let on = |port| SocketAddr::from(([127, 0, 0, 1], port));
+        let net = FakeNet::new(clock.clone())
+            .with_peer(on(PORT), Net::Accepts)
+            .with_peer(on(9000), Net::RefusesAfter(ms(1000)))
+            .with_peer(on(9001), Net::Silent)
+            .with_conversation(on(PORT), control.clone());
+        let env = Env {
+            clock: Box::new(clock.clone()),
+            net: Box::new(net),
+            arena: ArenaPolicy::new(16, 0).unwrap(),
+            waker: None,
+        };
+        let mut m = Multi::with_env(env).unwrap();
+        let start = crate::time::Clock::now(&clock);
+        let (id, _, text) = added(&mut m, URL, |o| {
+            o.limits.connect = crate::time::TimeLimit::from_millis(3000);
+        });
+        let mut ended = None;
+        while ended.is_none() && crate::time::Clock::now(&clock).since(start) < ms(20_000) {
+            for _ in 0..40 {
+                m.perform(&mut NoEvents).unwrap();
+            }
+            ended = m.info_read().map(|e| (e.id, e.result));
+            if ended.is_none() {
+                clock.advance(m.timeout().unwrap_or(ms(100)).max(ms(1)));
+            }
+        }
+        let said = text.text();
+        assert_eq!(
+            ended,
+            Some((id, Err(ErrorKind::OperationTimedout))),
+            "answered {answered}: {said}"
+        );
+        assert!(received(&control).ends_with("EPSV\r\nPASV\r\n"), "{said}");
+        let took = crate::time::Clock::now(&clock).since(start);
+        // C's limit has none left a millisecond late.
+        assert!(
+            (ms(3000)..=ms(3001)).contains(&took),
+            "answered {answered}, {took:?}: {said}"
+        );
+    }
 }
 
 /// The size the answer to `RETR` gives, with no `SIZE` known, is the

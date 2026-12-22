@@ -21,9 +21,6 @@ witness: curl-core proto::ftp::tests::the_data_connection_closes_with_its_transf
 features: test-util debug-hooks
 --- old
         if let Some(data) = self.data.take_open() {
-            if let Some(since) = data.connecting_since() {
-                self.unmade_since.get_or_insert(since);
-            }
             data.discard(cx);
         }
     }
@@ -1258,7 +1255,7 @@ file: crates/curl-core/src/proto/ftp/data.rs
 witness: curl-core proto::ftp::tests::the_wait_for_the_server_to_connect_ends_as_c_s_does
 features: test-util debug-hooks
 --- old
-                    let left = cx.time_left_connecting_at(self.started, now);
+                    let left = cx.time_left_connecting_at(limited, now);
 --- new
                     let left = crate::multi::timers::TimeLeft::Unlimited;
 
@@ -1300,14 +1297,26 @@ features: test-util debug-hooks
 --- new
                         if true {
 
-=== the server to connect's answer to RETR is awaited without the connect limit of the data connection given up
+=== a data connection that fails takes the start of its connect limit along
 file: crates/curl-core/src/proto/ftp.rs
-witness: curl-core proto::ftp::tests::the_wait_for_the_server_to_connect_ends_as_c_s_does
+witness: curl-core proto::ftp::tests::the_connect_limit_counts_from_the_connection_epsv_named
 features: test-util debug-hooks
 --- old
-            self.unmade_since.get_or_insert(since);
+        if reached == Ok(Reached::Up) {
 --- new
-            let _ = since;
+        if reached != Ok(Reached::Connecting) {
+
+=== the connection PASV named has a connect limit of its own
+file: crates/curl-core/src/proto/ftp.rs
+witness: curl-core proto::ftp::tests::the_connect_limit_counts_from_the_connection_epsv_named
+features: test-util debug-hooks
+--- old
+        self.close_data(cx, pc);
+        // The next failure's reason is the one kept (`state.errorbuf`).
+--- new
+        self.close_data(cx, pc);
+        self.connect_start = None;
+        // The next failure's reason is the one kept (`state.errorbuf`).
 
 === the server to connect, listening late, is not woken at the connect limit counted from its listen
 file: crates/curl-core/src/proto/ftp.rs
@@ -1327,9 +1336,11 @@ file: crates/curl-core/src/proto/ftp.rs
 witness: curl-core proto::ftp::tests::the_wait_for_the_server_to_connect_ends_as_c_s_does
 features: test-util debug-hooks
 --- old
-            None => self.unmade_since,
+        self.connect_start
+    }
 --- new
-            None => None,
+        self.data.open().and(self.connect_start)
+    }
 
 === a timeout before the answer to RETR names the size SIZE said
 file: crates/curl-core/src/proto/mod.rs

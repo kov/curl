@@ -407,9 +407,10 @@ pub(crate) struct Request {
     /// When the wait for the data connection after the transfer started
     /// runs out of time, as it waits (`initiating`).
     data_due: Option<Instant>,
-    /// When a data connection closed before it was made began, until
-    /// another is made (`second_connecting`).
-    unmade_since: Option<Instant>,
+    /// Since when a data connection is being made: the first to begin,
+    /// though it was given up for another, until one is made
+    /// (`second_connecting`).
+    connect_start: Option<Instant>,
     /// What DONE was given, for its trace and the checks after the
     /// answer.
     status: Result<(), ErrorKind>,
@@ -513,7 +514,7 @@ impl Request {
             round: drive::Blocking::default(),
             due: None,
             data_due: None,
-            unmade_since: None,
+            connect_start: None,
             status: Ok(()),
             premature: false,
             wildcard: None,
@@ -563,15 +564,12 @@ impl Request {
         }
     }
 
-    /// Since when its data connection is being made, if it is not made
-    /// yet; or, none open, since when one closed before it was made
-    /// began, until another is made (C's `connect_start_ms`, which only a
-    /// connect that completes clears): the connect limit counts from then.
+    /// Since when its data connection is being made, one given up on the
+    /// way among it, until one is made (C's `connect_start_ms`, which only
+    /// a connect that completes clears): the connect limit counts from
+    /// then.
     pub(crate) fn second_connecting(&self) -> Option<Instant> {
-        match self.data.open() {
-            Some(data) => data.connecting_since(),
-            None => self.unmade_since,
-        }
+        self.connect_start
     }
 
     /// It waits for its data connection to be made after the transfer
@@ -2009,9 +2007,10 @@ impl Request {
         let lent = &mut Lent {
             base: &mut self.base,
         };
-        let reached = data.connect(cx, host, lent);
-        if let Ok(Reached::Up) = reached {
-            self.unmade_since = None;
+        let limited = *self.connect_start.get_or_insert(cx.now());
+        let reached = data.connect(cx, host, lent, limited);
+        if reached == Ok(Reached::Up) {
+            self.connect_start = None;
         }
         // The accept's timer fires once, as C's does
         // (`EXPIRE_FTP_ACCEPT`): a wait for the server that goes on past
@@ -2167,9 +2166,6 @@ impl Request {
             format_args!("[{state}] closing DATA connection"),
         );
         if let Some(data) = self.data.take_open() {
-            if let Some(since) = data.connecting_since() {
-                self.unmade_since.get_or_insert(since);
-            }
             data.discard(cx);
         }
     }
@@ -3604,6 +3600,7 @@ impl Request {
             crate::time::TimeLimit::duration,
         );
         let since = cx.now();
+        self.connect_start.get_or_insert(since);
         let listening = sock.take().expect("a socket listens");
         let data = DataConn::listening(cx, listening, tls, since, timeout);
         if let Some(old) = self.data.take_open() {

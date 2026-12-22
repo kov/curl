@@ -64,9 +64,6 @@ pub(crate) struct DataConn {
     socket: Component,
     /// How far its shutdown got, once it started.
     shut: Option<Shut>,
-    /// When it began to be made, its connect limit counted from then
-    /// (C's `connect_start_ms`, set by the first connect call).
-    started: crate::time::Instant,
 }
 
 #[derive(Debug)]
@@ -155,7 +152,6 @@ impl DataConn {
             tls,
             socket,
             shut: None,
-            started: now,
         })
     }
 
@@ -185,7 +181,6 @@ impl DataConn {
             tls,
             socket: Component::TcpAccept,
             shut: None,
-            started: since,
         }
     }
 
@@ -198,7 +193,8 @@ impl DataConn {
     /// Move the connect on as far as it goes now, the handshakes over it
     /// among it, its proxies' for `request` and its TLS
     /// (`Curl_conn_connect` of the second socket), said as the control
-    /// connection's `host` names it: how far it came. A failure leaves
+    /// connection's `host` names it, its connect limit counted from
+    /// `limited`: how far it came. A failure leaves
     /// nothing open, but for a wait for the server to connect that ran
     /// out of time: its socket listens until the transfer's end closes it.
     pub(crate) fn connect<H: Host>(
@@ -206,6 +202,7 @@ impl DataConn {
         cx: &mut StepCx<'_, H>,
         host: &[u8],
         request: &mut dyn SetupLend,
+        limited: crate::time::Instant,
     ) -> Result<Reached, ErrorKind> {
         cx.as_second(|cx| {
             if let Some(Phase::Connecting(machine, _)) = self.phase.as_ref() {
@@ -213,7 +210,7 @@ impl DataConn {
             }
             let mut entered = false;
             let mut chain = None;
-            let made = self.connect_call(cx, host, request, &mut entered, &mut chain);
+            let made = self.connect_call(cx, host, request, limited, &mut entered, &mut chain);
             // The name's filter goes with the chain that failed.
             if made.is_err() {
                 self.name.late.end();
@@ -232,6 +229,7 @@ impl DataConn {
         cx: &mut StepCx<'_, H>,
         host: &[u8],
         request: &mut dyn SetupLend,
+        limited: crate::time::Instant,
         entered: &mut bool,
         chain: &mut Option<Chain>,
     ) -> Result<Reached, ErrorKind> {
@@ -271,16 +269,13 @@ impl DataConn {
                         }
                     }
                     let route = machine.route().clone();
-                    match crate::multi::state::side_drive(
-                        cx,
-                        machine,
-                        &mut self.name.late,
-                        self.started,
-                    ) {
+                    match crate::multi::state::side_drive(cx, machine, &mut self.name.late, limited)
+                    {
                         // Its race found the time up: the request fails,
                         // and the attempts go, as with a failed handshake.
                         Ok(Drove::Connecting(m, Progress::TimedOut)) => {
-                            let kind = crate::multi::state::race_timed_out(cx, &route);
+                            let kind =
+                                crate::multi::state::race_timed_out(cx, &route);
                             discard_in(cx, m);
                             return Err(kind);
                         }
@@ -331,7 +326,7 @@ impl DataConn {
                     // overall time, wakes it when the wait is over, judged
                     // on the clock read now, as C's `Curl_pgrs_now` reads it.
                     let now = cx.clock_now();
-                    let left = cx.time_left_connecting_at(self.started, now);
+                    let left = cx.time_left_connecting_at(limited, now);
                     if accept_over(left, now.ms_since(since), wait) {
                         // The chain that failed is named, and its socket
                         // left for the transfer's end to close, as C's
@@ -575,11 +570,6 @@ impl DataConn {
     }
 
     /// How far it has come, without moving it on.
-    /// Since when it is being made, if it is not made yet.
-    pub(crate) fn connecting_since(&self) -> Option<crate::time::Instant> {
-        (self.reached() != Reached::Up).then_some(self.started)
-    }
-
     pub(crate) fn reached(&self) -> Reached {
         match self.phase.as_ref() {
             Some(Phase::Connecting(..) | Phase::Listening { .. }) | None => Reached::Connecting,
@@ -906,7 +896,6 @@ mod tests {
                     layers: 0,
                     since: crate::time::Clock::now(&clock),
                 }),
-                started: crate::time::Clock::now(&clock),
             };
             // The transfer's own wants, before any chain adds to them.
             let transfer = if xfer_io { Events::IN } else { Events::NONE };

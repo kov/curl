@@ -6755,6 +6755,7 @@ fn an_epsv_port_unreached_falls_back_to_pasv() {
     said_in_order(
         &said,
         &[
+            "Failed to connect to 127.0.0.1:8021 via 127.0.0.1:9000 after 0 ms: Could not",
             "[DNS-1] Curl_conn_connect(block=0) -> 7, done=0\n",
             "[DNS-1] Curl_conn_connect(), filter returned 7\n",
             "[MULTI] [DOING_MORE] failed to connect [CHAIN-1][!DNS][!SETUP][!HAPPY-EYEBALLS]\n",

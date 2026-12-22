@@ -411,15 +411,13 @@ features: test-util debug-hooks
             ..self.done(Ok(()), false, Reached::Unmade)
 
 === each pass waiting on the data connection copies the control connection's host
-file: crates/curl-core/src/proto/ftp.rs
+file: crates/curl-core/src/proto/ftp/data.rs
 witness: curl-core an_ftp_data_tunnel_s_wait_allocates_nothing_per_pass
 --- old
-        let host = control.route.destination().shown();
-        let lent = &mut Lent {
+        let host = control.destination().shown();
 --- new
-        let host = copied(control.route.destination().shown()).ok()?;
+        let host = super::copied(control.destination().shown())?;
         let host = &host[..];
-        let lent = &mut Lent {
 
 === each pass dialing the data connection boxes its setup anew
 file: crates/curl-core/src/proto/ftp/data.rs
@@ -611,11 +609,11 @@ witness: curl-core multi::late_tests::ftp_s_data_connection_fails_with_its_late_
 features: test-util
 --- old
             Ok(LateLook::Failed(e)) => {
-                let kind = crate::multi::state::connect_failed(cx, route, e);
+                let kind = crate::multi::state::connect_failed(cx, route, &control.origin, e);
 --- new
             Ok(LateLook::Failed(_)) if true => {}
             Ok(LateLook::Failed(e)) => {
-                let kind = crate::multi::state::connect_failed(cx, route, e);
+                let kind = crate::multi::state::connect_failed(cx, route, &control.origin, e);
 
 === bytes a layer holds as DOING_MORE waits for an answer leave the transfer waiting on its socket
 file: crates/curl-core/src/multi/state.rs
@@ -1349,3 +1347,12 @@ witness: curl-core proto::ftp::tests::the_wait_for_the_server_to_connect_ends_as
             ProtoState::Ftp(r) => RequestSize::Own(r.request_size()),
 --- new
             ProtoState::Ftp(_) => RequestSize::Reported,
+
+=== a data connection that fails is said to be to its own peer
+file: crates/curl-core/src/proto/ftp/data.rs
+witness: curl-core proto::ftp::tests::an_epsv_port_unreached_falls_back_to_pasv
+features: test-util debug-hooks
+--- old
+                            let origin = &control.origin;
+--- new
+                            let origin = &route.origin;

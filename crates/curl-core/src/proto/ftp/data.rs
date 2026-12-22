@@ -193,14 +193,14 @@ impl DataConn {
     /// Move the connect on as far as it goes now, the handshakes over it
     /// among it, its proxies' for `request` and its TLS
     /// (`Curl_conn_connect` of the second socket), said as the control
-    /// connection's `host` names it, its connect limit counted from
+    /// connection's route, `control`, names its host, its connect limit counted from
     /// `limited`: how far it came. A failure leaves
     /// nothing open, but for a wait for the server to connect that ran
     /// out of time: its socket listens until the transfer's end closes it.
     pub(crate) fn connect<H: Host>(
         &mut self,
         cx: &mut StepCx<'_, H>,
-        host: &[u8],
+        control: &NetRoute,
         request: &mut dyn SetupLend,
         limited: crate::time::Instant,
     ) -> Result<Reached, ErrorKind> {
@@ -210,7 +210,7 @@ impl DataConn {
             }
             let mut entered = false;
             let mut chain = None;
-            let made = self.connect_call(cx, host, request, limited, &mut entered, &mut chain);
+            let made = self.connect_call(cx, control, request, limited, &mut entered, &mut chain);
             // The name's filter goes with the chain that failed.
             if made.is_err() {
                 self.name.late.end();
@@ -227,7 +227,7 @@ impl DataConn {
     fn connect_call<H: Host>(
         &mut self,
         cx: &mut StepCx<'_, H>,
-        host: &[u8],
+        control: &NetRoute,
         request: &mut dyn SetupLend,
         limited: crate::time::Instant,
         entered: &mut bool,
@@ -236,7 +236,8 @@ impl DataConn {
         // The name's filter heads the chain: what more came of the resolve
         // still going on is taken first, once in each call, until the
         // chain below connects (`cf_dns_connect`).
-        self.look_at_name(cx)?;
+        self.look_at_name(cx, control)?;
+        let host = control.destination().shown();
         loop {
             match self
                 .phase
@@ -275,7 +276,7 @@ impl DataConn {
                         // and the attempts go, as with a failed handshake.
                         Ok(Drove::Connecting(m, Progress::TimedOut)) => {
                             let kind =
-                                crate::multi::state::race_timed_out(cx, &route);
+                                crate::multi::state::race_timed_out(cx, &route, &control.origin);
                             discard_in(cx, m);
                             return Err(kind);
                         }
@@ -318,7 +319,10 @@ impl DataConn {
                             *chain = None;
                             self.up(cx, host, conn)?;
                         }
-                        Err(e) => return Err(crate::multi::state::connect_failed(cx, &route, e)),
+                        Err(e) => {
+                            let origin = &control.origin;
+                            return Err(crate::multi::state::connect_failed(cx, &route, origin, e));
+                        }
                     }
                 }
                 Phase::Listening { sock, since, wait } => {
@@ -530,7 +534,11 @@ impl DataConn {
     /// resolve a library answered whose record is still kept, as C's DNS
     /// filter does in each pollset (`Curl_resolv_pollset`). Its failure
     /// fails the connection at once (`cf_dns_connect`).
-    fn look_at_name<H: Host>(&mut self, cx: &mut StepCx<'_, H>) -> Result<(), ErrorKind> {
+    fn look_at_name<H: Host>(
+        &mut self,
+        cx: &mut StepCx<'_, H>,
+        control: &NetRoute,
+    ) -> Result<(), ErrorKind> {
         let setup = match self.phase.as_ref() {
             Some(Phase::Connecting(machine, _)) => Some(machine),
             Some(Phase::Up { shaken: false, .. }) => None,
@@ -551,7 +559,7 @@ impl DataConn {
                 crate::multi::state::side_resolved_at(cx, route, answer, found);
             }
             Ok(LateLook::Failed(e)) => {
-                let kind = crate::multi::state::connect_failed(cx, route, e);
+                let kind = crate::multi::state::connect_failed(cx, route, &control.origin, e);
                 match self.phase.take() {
                     Some(Phase::Connecting(machine, _)) => discard_in(cx, machine),
                     Some(Phase::Up { stream, .. }) => close_in(cx, stream.into_socket()),

@@ -1336,7 +1336,7 @@ file: crates/curl-core/src/multi/state/connecting.rs
 witness: curl-core multi::late_tests::a_resolve_failing_beside_a_dialed_connection_fails_it_at_once
 features: test-util
 --- old
-        Ok(LateLook::Failed(e)) => Err(connect_failed(cx, &c.route, e)),
+        Ok(LateLook::Failed(e)) => Err(connect_failed(cx, &c.route, &c.route.origin, e)),
 --- new
         Ok(LateLook::Failed(_)) => Ok(()),
 

@@ -2003,12 +2003,11 @@ impl Request {
             .control
             .as_ref()
             .expect("DO knows its control connection");
-        let host = control.route.destination().shown();
         let lent = &mut Lent {
             base: &mut self.base,
         };
         let limited = *self.connect_start.get_or_insert(cx.now());
-        let reached = data.connect(cx, host, lent, limited);
+        let reached = data.connect(cx, &control.route, lent, limited);
         if reached == Ok(Reached::Up) {
             self.connect_start = None;
         }

@@ -1106,7 +1106,7 @@ fn look_at_name<H: Host>(
             resolved(c, run, cx, answer, found);
             Ok(())
         }
-        Ok(LateLook::Failed(e)) => Err(connect_failed(cx, &c.route, e)),
+        Ok(LateLook::Failed(e)) => Err(connect_failed(cx, &c.route, &c.route.origin, e)),
         Err(curl_alloc::OutOfMemory) => Err(ErrorKind::OutOfMemory),
     }
 }
@@ -1426,7 +1426,7 @@ fn connect_once<H: Host>(
         // Out of time as the race looked, none of its attempts connected:
         // the attempt fails, its machine let go as any failed attempt's.
         Ok(Connected::Connecting(Progress::TimedOut)) => {
-            let kind = race_timed_out(cx, &c.route);
+            let kind = race_timed_out(cx, &c.route, &c.route.origin);
             attempt_failed(c, cx, a, kind)
         }
         Ok(Connected::Connecting(Progress::Trying { at_once, until, .. })) => {
@@ -1479,7 +1479,7 @@ fn connect_once<H: Host>(
             (c.attached(), Wake::Again)
         }
         Err(e) => {
-            let kind = connect_failed(cx, &c.route, e);
+            let kind = connect_failed(cx, &c.route, &c.route.origin, e);
             if a != c.leader() {
                 // The drive let the attempt go.
                 https::other_failed(&mut c, kind);
@@ -2593,11 +2593,13 @@ pub(crate) fn say_established<H: Host>(
     trace::info_with(cx, &[line.bytes()]);
 }
 
-/// Why the setup failed, as C traces it (`cf_tcp_connect`,
-/// `is_connected`).
+/// Why the setup over `route` failed, as C traces it (`cf_tcp_connect`,
+/// `is_connected`), of the connection to `origin`: the route's own, or
+/// for an FTP data connection the control connection's.
 pub(crate) fn connect_failed<H: Host>(
     cx: &mut StepCx<'_, H>,
     route: &NetRoute,
+    origin: &Peer,
     e: ConnectError,
 ) -> ErrorKind {
     let failure = match e {
@@ -2628,27 +2630,32 @@ pub(crate) fn connect_failed<H: Host>(
             kind
         }
     };
-    failed_to_connect(cx, route, failure)
+    failed_to_connect(cx, route, origin, failure)
 }
 
 /// The race found the transfer's time up with none of its attempts
 /// connected: the setup fails, said as C's race says it, then as its
 /// filter says any failed connect (`cf_ip_ballers_run`, `is_connected`).
-pub(crate) fn race_timed_out<H: Host>(cx: &mut StepCx<'_, H>, route: &NetRoute) -> ErrorKind {
+pub(crate) fn race_timed_out<H: Host>(
+    cx: &mut StepCx<'_, H>,
+    route: &NetRoute,
+    origin: &Peer,
+) -> ErrorKind {
     // Read from the clock now, as `Curl_pgrs_now` reads it.
     let at = cx.rest.clock.now();
     let ms = cx.easy().report().timings().since_single_ms(at);
     let kind = ErrorKind::OperationTimedout;
     trace::fail(cx, kind, format_args!("Connection timeout after {ms} ms"));
-    failed_to_connect(cx, route, kind)
+    failed_to_connect(cx, route, origin, kind)
 }
 
 /// The setup over `route` failed with `failure`: said as the race's
-/// filter says it, naming the origin, the peer dialed instead and the
-/// proxy (`is_connected`).
+/// filter says it, naming the connection's `origin`, the peer dialed
+/// instead and the proxy (`is_connected`).
 fn failed_to_connect<H: Host>(
     cx: &mut StepCx<'_, H>,
     route: &NetRoute,
+    origin: &Peer,
     failure: ErrorKind,
 ) -> ErrorKind {
     // The peer connected to: the first proxy, else what a connect-to
@@ -2658,7 +2665,6 @@ fn failed_to_connect<H: Host>(
     // The proxy named in a failure: the SOCKS one when there are two
     // (`socks_proxy` before `http_proxy`), which is the first.
     let proxy = route.proxy.as_ref().map(ProxyRoute::first_peer);
-    let origin = &*route.origin;
     let mut line = trace::Line::new();
     line.raw(b"Failed to connect to ").raw(origin.name());
     line.text(format_args!(":{}", origin.port()));

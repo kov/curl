@@ -630,16 +630,19 @@ def wanted(key, only):
 def control(example, entries, scratch):
     """
     Change one line of a Rust file that compared equal, before masking,
-    and return what the comparison then reports of it.
+    and return what the comparison then reports of it. None if its second
+    half has no line to change.
     """
     case, name, files = example
     with files["rust"][name].open("rb") as f:
         raw = list(normalize(f))
-    at = next(i for i in range(len(raw) // 2, len(raw))
-              if COMPONENT.search(raw[i])
-              and list(masked([raw[i]], "rust", case.split(":", 1)[1],
-                              entries, collections.Counter()))
-              and not any(v in raw[i] for v in VOLATILE))
+    at = next((i for i in range(len(raw) // 2, len(raw))
+               if COMPONENT.search(raw[i])
+               and list(masked([raw[i]], "rust", case.split(":", 1)[1],
+                               entries, collections.Counter()))
+               and not any(v in raw[i] for v in VOLATILE)), None)
+    if at is None:
+        return None
     planted = [*raw[:at], raw[at].replace("] [", "] [PLANTED", 1),
                *raw[at + 1:]]
     hits = collections.Counter()
@@ -795,7 +798,9 @@ def main():
         shutil.rmtree(scratch)
     scratch.mkdir(parents=True)
     _AGAINST[:] = [args.against]
-    controls = [control(ex, entries, scratch) for ex in examples]
+    # Those with a line to change; `check` below wants one at least.
+    controls = [c for ex in examples
+                if (c := control(ex, entries, scratch)) is not None]
     full = not args.cases and (args.compare or args.suite == "both")
     unused = [e.id for e in entries if e.hits == 0] if full else []
     finished = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())

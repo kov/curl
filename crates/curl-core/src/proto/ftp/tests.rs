@@ -3096,7 +3096,11 @@ const PROXY_PORT: u16 = 8080;
 /// A multi whose proxy at `PROXY_PORT` takes the control connection's
 /// talk and then the data connection's.
 fn proxied(control: &Conversation, data: &Conversation) -> Multi {
-    let clock = ManualClock::new().unwrap();
+    proxied_at(ManualClock::new().unwrap(), control, data)
+}
+
+/// The same, on `clock`.
+fn proxied_at(clock: ManualClock, control: &Conversation, data: &Conversation) -> Multi {
     let at = SocketAddr::from(([127, 0, 0, 1], PROXY_PORT));
     let net = FakeNet::new(clock.clone())
         .with_peer(at, Net::Accepts)
@@ -3152,6 +3156,53 @@ fn a_data_connection_s_tunnel_waits_on_its_socket() {
     let result = drive_to_completion(&mut m, id, &mut NoEvents).unwrap();
     assert_eq!(result, Ok(()), "{}", text.text());
     assert_eq!(*body.0.lock().unwrap(), b"hello");
+}
+
+/// A proxy that never answers the data connection's `CONNECT` runs the
+/// tunnel out of the connect limit, which it looks at on each of its laps
+/// (`H1_CONNECT`), counted from the data connection's start: it says so,
+/// and its filters go as the data connection is closed.
+#[test]
+fn a_data_connection_s_stalled_tunnel_runs_out_of_the_connect_limit() {
+    let ms = std::time::Duration::from_millis;
+    let talk = through(&[], TUNNELED);
+    let file = Conversation::replies(&[TUNNELED], true).per_send().held();
+    let clock = ManualClock::new().unwrap();
+    let mut m = proxied_at(clock.clone(), &talk, &file);
+    let (_, _, text) = added_tracing(&mut m, URL, Easy::new(), b"all", |o| {
+        o.set_proxy_url(Some(format!("http://127.0.0.1:{PROXY_PORT}").into_bytes()))
+            .unwrap();
+        o.proxy.make_mut().unwrap().tunnel = true;
+        o.limits.connect = crate::time::TimeLimit::from_millis(2000);
+    });
+    for _ in 0..40 {
+        m.perform(&mut NoEvents).unwrap();
+    }
+    assert!(file.received().starts_with(b"CONNECT "), "{}", text.text());
+    clock.advance(ms(1999));
+    m.perform(&mut NoEvents).unwrap();
+    assert!(m.info_read().is_none(), "within the limit: {}", text.text());
+    clock.advance(ms(1));
+    m.perform(&mut NoEvents).unwrap();
+    let ended = m.info_read().expect("out of time");
+    let said = text.text();
+    assert_eq!(ended.result, Err(ErrorKind::OperationTimedout), "{said}");
+    assert!(!said.contains("Operation timed out"), "{said}");
+    said_in_order(
+        &said,
+        &[
+            "Proxy CONNECT aborted due to timeout\n",
+            "[DNS-1] Curl_conn_connect(block=0) -> 28, done=0\n",
+            "closing DATA connection\n",
+            "[DNS-1] destroy\n",
+            "[SETUP-1] destroy\n",
+            "[HTTP-PROXY-1] destroy\n",
+            "[H1-PROXY-1] destroy\n",
+            "[HAPPY-EYEBALLS-1] destroy\n",
+            "[TCP-1] destroy\n",
+            "[TCP-1] cf_socket_close, fd=1001\n",
+        ],
+    );
 }
 
 /// The data connection goes through the HTTP proxy's tunnel as the

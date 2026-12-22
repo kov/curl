@@ -1426,6 +1426,14 @@ witness: curl-core proto::ftp::tests::an_accepted_data_connection_may_be_refused
 --- new
                             let _ = refused;
 
+=== a data connection's tunnel ignores the connect limit
+file: crates/curl-core/src/multi/state/side.rs
+witness: curl-core proto::ftp::tests::a_data_connection_s_stalled_tunnel_runs_out_of_the_connect_limit
+--- old
+                return Err(super::tunnel_timed_out(cx));
+--- new
+                let _ = limited;
+
 === the filter of an active offer refused goes after the next one's is set
 file: crates/curl-core/src/proto/ftp.rs
 witness: curl-core proto::ftp::tests::an_active_offer_falls_back_from_eprt_to_port

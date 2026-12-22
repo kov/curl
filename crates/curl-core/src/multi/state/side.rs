@@ -13,7 +13,9 @@ use crate::conn::{ConnectMachine, Late};
 use crate::error::ErrorKind;
 use crate::multi::Host;
 use crate::multi::cx::DriveCx;
+use crate::multi::timers::TimeLeft;
 use crate::proto::http::negotiate::Negotiate;
+use crate::time::Instant;
 
 use super::{
     Chain, ConnRank, Failure, Head, Lent, SetupLend, SetupMut, StepCx, Wake, connect_ended_at,
@@ -193,12 +195,14 @@ impl SideSetup {
     }
 
     /// Move the handshakes over `machine`, dialed, on as far as they go
-    /// now, in cf-setup.c's order, for `request`. A failure is the
-    /// transfer's: the setup is not raced.
+    /// now, in cf-setup.c's order, for `request`, the connect limit
+    /// counted from `limited`. A failure is the transfer's: the setup is
+    /// not raced.
     pub(crate) fn shake<H: Host>(
         &mut self,
         machine: &mut ConnectMachine,
         request: &mut dyn SetupLend,
+        limited: Instant,
         cx: &mut StepCx<'_, H>,
     ) -> Result<Shaken, ErrorKind> {
         let route = machine.route().clone();
@@ -216,6 +220,15 @@ impl SideSetup {
                 // for no record.
                 record: super::https::RecordNow::Known(None),
             };
+            // The tunnel looks at the time left on each lap (`H1_CONNECT`,
+            // `cf_h2_proxy_connect`), on the clock read now: judged on the
+            // pass's time, the check after the pass could find it out first.
+            if let Some(super::Handshake::Connect(_) | super::Handshake::H2Connect(_)) =
+                s.handshake.as_deref()
+                && let TimeLeft::Expired(_) = cx.time_left_connecting_at(limited, cx.clock_now())
+            {
+                return Err(super::tunnel_timed_out(cx));
+            }
             let shook = if s.handshake.is_some() {
                 step_handshake(&mut s, &mut t, cx)
             } else {

@@ -248,7 +248,7 @@ impl DataConn {
                 Phase::Connecting(mut machine, mut setup) => {
                     *chain = Some(setup.enter(&machine, cx, entered));
                     if let SetupPoint::Dialed(..) = machine.reached() {
-                        match setup.shake(&mut machine, request, cx) {
+                        match setup.shake(&mut machine, request, limited, cx) {
                             Ok(Shaken::Waiting) => {
                                 self.phase = Some(Phase::Connecting(machine, setup));
                                 side::call_waits(cx, Component::DnsFilter);

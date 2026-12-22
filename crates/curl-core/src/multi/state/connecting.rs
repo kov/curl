@@ -782,6 +782,15 @@ pub(super) fn setup_out_of_time<H: Host>(
     }
 }
 
+/// The time ran out as a proxy was asked for its tunnel (`H1_CONNECT`).
+pub(super) fn tunnel_timed_out<H: Host>(cx: &mut StepCx<'_, H>) -> ErrorKind {
+    trace::fail(
+        cx,
+        ErrorKind::OperationTimedout,
+        format_args!("Proxy CONNECT aborted due to timeout"),
+    )
+}
+
 /// The connect deadline passed at `now` with the setup under way: the
 /// failure, as the handshake it is in says it (`multi_handle_timeout`).
 fn setup_timed_out<H: Host>(c: &mut Connecting, cx: &mut StepCx<'_, H>, now: Instant) -> ErrorKind {
@@ -796,11 +805,7 @@ fn setup_timed_out<H: Host>(c: &mut Connecting, cx: &mut StepCx<'_, H>, now: Ins
     };
     match c.lead_handshake() {
         _ if let Some(failed) = gss_read => failed,
-        Some(Handshake::Connect(_) | Handshake::H2Connect(_)) => trace::fail(
-            cx,
-            kind,
-            format_args!("Proxy CONNECT aborted due to timeout"),
-        ),
+        Some(Handshake::Connect(_) | Handshake::H2Connect(_)) => tunnel_timed_out(cx),
         Some(
             Handshake::Socks(_)
             | Handshake::Haproxy(_)

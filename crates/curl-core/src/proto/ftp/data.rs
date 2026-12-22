@@ -635,7 +635,9 @@ impl DataConn {
     /// not connected (`cf_socket_adjust_pollset`), none once a proxy's
     /// handshake runs over the hop; while its TLS is made, once it is up,
     /// what the session waits for, which its TLS filter says
-    /// (`Curl_ssl_adjust_pollset`). Nothing once that is made too.
+    /// (`Curl_ssl_adjust_pollset`); while it listens for the server to
+    /// connect, its socket (`cf_socket_adjust_pollset`). Nothing once it
+    /// is made.
     pub(crate) fn says(&self) -> Option<SideSays<impl Iterator<Item = SocketKey> + '_>> {
         let (query, socket) = match self.phase.as_ref()? {
             // Its setup makes no TLS of the origin's (`data_setup`): its route
@@ -650,7 +652,8 @@ impl DataConn {
                 shaken: false,
                 ..
             } => (stream.query(LayerQuery::TlsWaits), stream.socket()),
-            Phase::Listening { .. } | Phase::Up { shaken: true, .. } => return None,
+            Phase::Listening { sock, .. } => return Some(SideSays::Listening(sock.key())),
+            Phase::Up { shaken: true, .. } => return None,
         };
         match query? {
             LayerAnswer::TlsWaits(TlsWait::Nothing) => None,

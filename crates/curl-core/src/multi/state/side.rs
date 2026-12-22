@@ -33,6 +33,8 @@ pub(crate) enum SideSays<K> {
     Racing(K, Component),
     /// Its TLS is being made over the socket: what the session waits for.
     Shaking(crate::conn::io::SocketKey, crate::tls::TlsWait),
+    /// It listens on the socket for the server to connect.
+    Listening(crate::conn::io::SocketKey),
 }
 
 /// What a side connection's setup keeps beside its machine: the Negotiate

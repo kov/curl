@@ -3901,6 +3901,9 @@ fn an_active_download_accepts_the_server_s_connection() {
             .all(|l| l.contains("pollset[fd=1000 IN, fd=1001 IN]")),
         "{pollsets:#?}"
     );
+    // Its filter says the listening socket ahead of each.
+    let listens = "[TCP-ACCEPT-1] adjust_pollset, listening, POLLIN fd=1001\n";
+    assert_eq!(waits.matches(listens).count(), pollsets.len(), "{waits}");
     assert_eq!(counted.open(), 1, "only the control connection is left");
 }
 

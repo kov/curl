@@ -1566,6 +1566,7 @@ impl Run {
                 Some(side::SideSays::Shaking(key, waits)) => {
                     Some(side::SideSays::Shaking(key, waits))
                 }
+                Some(side::SideSays::Listening(key)) => Some(side::SideSays::Listening(key)),
                 None => None,
             },
             _ => None,
@@ -1696,6 +1697,14 @@ impl<T: Iterator<Item = (Instant, TimerKind)> + Clone> PollsetTrace<T> {
                     }
                 };
                 trace::of(cx, Component::Ssl, line);
+            });
+        }
+        // The one that listens says its socket (`cf_socket_adjust_pollset`).
+        if let Some(side::SideSays::Listening(key)) = &self.side {
+            let fd = key.get();
+            cx.as_second(|cx| {
+                let line = format_args!("adjust_pollset, listening, POLLIN fd={fd}");
+                trace::of(cx, Component::TcpAccept, line);
             });
         }
         // The TLS filter puts its socket in for what its session waits

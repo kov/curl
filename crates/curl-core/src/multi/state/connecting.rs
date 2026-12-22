@@ -1074,7 +1074,6 @@ fn resolved<H: Host>(
     // A Unix socket's address is made, not looked up (`resolv_unix`).
     if !c.route.destination().is_unix() {
         let of = Lookup::first(&c.route);
-        trace_lookup(cx, of, Some(found));
         if let Found::Stale(asked) | Found::Resolved(asked) = found {
             trace_resolved(cx, of, Some(asked), answer.as_deref());
         }
@@ -1820,7 +1819,6 @@ pub(super) fn step_handshake<H: Host>(
 /// The name `route` connects to first, missing from the cache, is not
 /// resolved for IPv6 alone without IPv6 (`can_resolve_dns_queries`).
 fn no_ipv6<H: Host>(cx: &mut StepCx<'_, H>, of: Lookup<'_>) -> ErrorKind {
-    trace_lookup(cx, of, Some(Found::Resolved(Asked::Resolver(None))));
     let peer = of.peer;
     let (host, at) = (peer.name(), port_text(peer.port()));
     let queries = queries(peer, of.ip, cx.rest.ipv6_works);
@@ -1871,25 +1869,6 @@ fn debug_failed_ipv6<H: Host>(cx: &mut StepCx<'_, H>, of: Lookup<'_>) -> ErrorKi
     let kind = trace::fail_with(cx, kind, &[b"Could not resolve ", what, b": ", host]);
     let kind = trace::fail_with(cx, kind, &[b"Could not resolve: ", host, at.bytes()]);
     trace::fail_with(cx, kind, &[b"Could not resolve: ", host])
-}
-
-/// The name `route` connects to first was looked up in the cache, whose
-/// lines the lookup said as it looked (`hostip_resolv`,
-/// `Curl_dnscache_get`): what is left is the queries of a resolve that
-/// queued its own and said none as it went.
-fn trace_lookup<H: Host>(cx: &mut StepCx<'_, H>, of: Lookup<'_>, found: Option<Found>) {
-    if let Some(
-        Found::Stale(Asked::Resolver(Some(q))) | Found::Resolved(Asked::Resolver(Some(q))),
-    ) = found
-    {
-        let peer = of.peer;
-        let (name, at) = (peer.name(), port_text(peer.port()));
-        let xfer = cx.easy().report().transfer_number().map_or(0, |n| n.get());
-        let dns = Component::Dns;
-        crate::conn::say_queued(xfer, q, name, at.bytes(), &mut |parts| {
-            trace::of_with(cx, dns, parts);
-        });
-    }
 }
 
 /// A second connection's `setup`, started at `since`, moves on by one
@@ -2040,7 +2019,6 @@ pub(crate) fn side_resolved_at<H: Host>(
         return;
     }
     let of = Lookup::first(route);
-    trace_lookup(cx, of, Some(found));
     if let Found::Stale(asked) | Found::Resolved(asked) = found {
         trace_resolved(cx, of, Some(asked), answer);
     }
@@ -2750,8 +2728,8 @@ pub(super) fn unresolved<H: Host>(
             trace::info_with(cx, &[b"Could not resolve: ", onion]);
             return kind;
         }
-        Unresolved::Negative => trace_lookup(cx, of, None),
-        Unresolved::NegativeMeanwhile
+        Unresolved::Negative
+        | Unresolved::NegativeMeanwhile
         | Unresolved::Resolver {
             says_its_own: true, ..
         } => {}
@@ -2759,11 +2737,9 @@ pub(super) fn unresolved<H: Host>(
             // A setup's resolve that queued its queries said its
             // own lines as they were answered (`says_its_own`).
             assert!(queued.is_none(), "a queued resolve says its own lines");
-            trace_lookup(cx, of, Some(Found::Resolved(Asked::Resolver(None))));
             trace_resolved(cx, of, None, None);
         }
         Unresolved::NoAddress(found) => {
-            trace_lookup(cx, of, Some(found));
             if let Found::Stale(asked) | Found::Resolved(asked) = found {
                 trace_resolved(cx, of, Some(asked), None);
             }

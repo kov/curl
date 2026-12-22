@@ -415,3 +415,12 @@ witness: curl-sys-abi mime::tests::a_free_function_freeing_its_tree_again_is_ref
         while let Some(parts) = unsafe { taken_parts(m) } {
 --- new
         for parts in unsafe { taken_parts(m) } {
+
+=== a part's file read a signal interrupts is made again
+file: crates/curl-core/src/mime/read.rs
+witness: curl-core mime::read::tests::a_read_a_signal_interrupts_fails_the_part
+--- old
+            Err(_) => return Err(ReadFailed),
+--- new
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(_) => return Err(ReadFailed),

@@ -3,7 +3,7 @@
 //! in the same pieces.
 
 use std::fs::File;
-use std::io::{Read as _, Seek as _, SeekFrom};
+use std::io::{Seek as _, SeekFrom};
 
 use curl_alloc::{OutOfMemory, TryArc, TryVec as _};
 
@@ -645,14 +645,15 @@ fn readback_bytes(offset: &mut u64, buf: &mut [u8], bytes: &[u8], trail: &[u8]) 
 struct ReadFailed;
 
 /// Read as much of a file as fits, as `fread` does: all of the room
-/// unless the file ends first, or nothing if it fails.
-fn fread(file: &mut File, buf: &mut [u8]) -> Result<usize, ReadFailed> {
+/// unless the file ends first, or nothing if it fails. A read a signal
+/// interrupts fails, as C's does: it is how an application whose handler
+/// asks for no restart (`SA_RESTART`) ends a transfer waiting on a FIFO.
+fn fread(file: &mut impl std::io::Read, buf: &mut [u8]) -> Result<usize, ReadFailed> {
     let mut n = 0;
     while n < buf.len() {
         match file.read(&mut buf[n..]) {
             Ok(0) => break,
             Ok(k) => n += k,
-            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
             Err(_) => return Err(ReadFailed),
         }
     }
@@ -1720,5 +1721,41 @@ pub(crate) mod testing {
             )
             .unwrap()
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Each read's result in turn, then the end.
+    struct Reads(std::vec::IntoIter<std::io::Result<&'static [u8]>>);
+
+    impl std::io::Read for Reads {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            let b = self.0.next().unwrap_or(Ok(b""))?;
+            buf[..b.len()].copy_from_slice(b);
+            Ok(b.len())
+        }
+    }
+
+    /// A part's file is read until the room is full or the file ends. A
+    /// read a signal interrupts fails it, whatever came before, and is
+    /// not made again: C's transfer ends with `CURLE_READ_ERROR` as its
+    /// application's handler for SIGINT, SIGTERM, SIGHUP, SIGUSR1 or
+    /// SIGUSR2, set without `SA_RESTART`, returns to a read of a FIFO.
+    #[test]
+    fn a_read_a_signal_interrupts_fails_the_part() {
+        let interrupted = || Err(std::io::ErrorKind::Interrupted.into());
+        let mut buf = [0; 4];
+        let mut read = |reads: Vec<std::io::Result<&'static [u8]>>| {
+            let mut reads = Reads(reads.into_iter());
+            let got = fread(&mut reads, &mut buf).ok();
+            (got, reads.0.len())
+        };
+        assert_eq!(read(vec![Ok(b"ab"), Ok(b"c")]), (Some(3), 0));
+        assert_eq!(read(vec![Ok(b"ab"), Ok(b"cd"), Ok(b"e")]), (Some(4), 1));
+        assert_eq!(read(vec![interrupted(), Ok(b"ab")]), (None, 1));
+        assert_eq!(read(vec![Ok(b"ab"), interrupted(), Ok(b"c")]), (None, 1));
     }
 }

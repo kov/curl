@@ -97,8 +97,9 @@ Allowed to use unsafe, each opting in with `#![allow(unsafe_code)]`:
 - `crates/curl-openssl/src/apple.rs`: Apple's SecTrust verifying the peer's chain OpenSSL did
   not, through Security.framework and CoreFoundation.
 - `crates/curl-schannel/src/sspi.rs`: Schannel's credentials and security contexts through
-  SSPI: the handshake's tokens, the records both ways, and what a context is asked of; the
-  handles and buffers themselves are `curl-sspi`'s.
+  SSPI: the handshake's tokens, the records both ways, and what a context is asked of; and the
+  version of Windows, or of Wine (`wine_get_version`); the handles and buffers themselves are
+  `curl-sspi`'s.
 - `crates/curl-schannel/src/crypt.rs`: CryptoAPI's certificate stores and contexts: a CA
   file's certificates, a client's from a PKCS #12 file or a system store, the peer's chain
   built and checked by a chain engine, and its names.

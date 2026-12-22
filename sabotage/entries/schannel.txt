@@ -49,3 +49,11 @@ witness: curl-schannel named::tests::the_blob_is_named_before_the_file
     match (blob, name) {
 --- new
     match (blob.filter(|_| name.is_none()), name) {
+
+=== ALPN is offered under a Wine whose Schannel has none
+file: crates/curl-schannel/src/versions.rs
+witness: curl-schannel versions::tests::wine_offers_alpn_from_its_version_6
+--- old
+        .is_some_and(|major| (6..=20).contains(&major))
+--- new
+        .is_some_and(|major| (1..=20).contains(&major))

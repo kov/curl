@@ -1,8 +1,8 @@
 //! The protocols a credential enables for a range of TLS versions
 //! (`schannel_set_ssl_version_min_max`). Schannel reads an empty set as
 //! "the system's default", so a range enabling none is refused here and
-//! never reaches it. Nothing of Windows is in it, so it is tested
-//! everywhere.
+//! never reaches it. Which Wine's Schannel has ALPN is said here too.
+//! Nothing of Windows is in it, so it is tested everywhere.
 
 use std::num::NonZeroU32;
 
@@ -53,9 +53,43 @@ pub(crate) fn enabled(min: u8, max: u8, tls13: bool) -> Result<Protocols, Refuse
         .ok_or(Refused::NoneInRange)
 }
 
+/// Whether Schannel offers ALPN under the Wine that says it is
+/// `version`, `6.0.2`: from 6 on (`schannel_init`). A text C reads no
+/// number from, or one past 20, the most it takes, is none.
+pub(crate) fn wine_has_alpn(version: &[u8]) -> bool {
+    let digits = version.iter().take_while(|b| b.is_ascii_digit()).count();
+    core::str::from_utf8(&version[..digits])
+        .ok()
+        .and_then(|d| d.parse::<u64>().ok())
+        .is_some_and(|major| (6..=20).contains(&major))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Wine offers ALPN from 6.0, as C reads its version; one that says
+    /// nothing C can read offers none.
+    #[test]
+    fn wine_offers_alpn_from_its_version_6() {
+        for v in ["6.0", "6.0.2", "6.0-rc1", "6", "06.1", "10.0", "20.3"] {
+            assert!(wine_has_alpn(v.as_bytes()), "{v}");
+        }
+        for v in [
+            "5.22",
+            "5.0.1",
+            "1.9",
+            "0",
+            "21.0",
+            "",
+            "wine-9.0",
+            " 9.0",
+            "-9",
+            "99999999999999999999999",
+        ] {
+            assert!(!wine_has_alpn(v.as_bytes()), "{v}");
+        }
+    }
 
     /// A range enables each version in it, and only those.
     #[test]

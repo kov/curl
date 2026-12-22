@@ -2,12 +2,13 @@
 //! a credential for the client's side, a security context made with it
 //! and moved through the handshake by `InitializeSecurityContext`, the
 //! records it decrypts and encrypts in place, the goodbye it makes, and
-//! what it says of itself. The system's version, which says what Schannel
-//! speaks, is read here too. The buffers and handles are SSPI's own,
+//! what it says of itself. The system's version, or Wine's, which says what
+//! Schannel speaks, is read here too. The buffers and handles are SSPI's own,
 //! shared with authentication (`curl_sspi::handle`).
 
 #![allow(unsafe_code)]
 
+use core::ffi::{CStr, c_char};
 use core::ptr::{self, NonNull};
 
 use curl_alloc::OutOfMemory;
@@ -568,4 +569,29 @@ pub(crate) fn windows_version() -> (u32, u32, u32) {
     // SAFETY: room for the version, its size given.
     unsafe { windows_sys::Wdk::System::SystemServices::RtlGetVersion(&mut v) };
     (v.dwMajorVersion, v.dwMinorVersion, v.dwBuildNumber)
+}
+
+/// Wine's version, as its `ntdll` says it (`wine_get_version`), `6.0.2`,
+/// empty if it says none; `None` on Windows, whose `ntdll` has no such
+/// function.
+pub(crate) fn wine_version() -> Option<&'static [u8]> {
+    use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleA, GetProcAddress};
+    /// `const char *wine_get_version(void)`.
+    type GetVersion = unsafe extern "C" fn() -> *const c_char;
+    // SAFETY: a C string.
+    let ntdll = unsafe { GetModuleHandleA(c"ntdll".as_ptr().cast()) };
+    // SAFETY: a library every process has loaded for its life, and a C
+    // string.
+    let get = unsafe { GetProcAddress(ntdll, c"wine_get_version".as_ptr().cast()) }?;
+    // SAFETY: the function of that name, which only Wine has, is of this
+    // type.
+    let get =
+        unsafe { core::mem::transmute::<unsafe extern "system" fn() -> isize, GetVersion>(get) };
+    // SAFETY: no requirement; the answer is Wine's static text, or null.
+    let version = unsafe { get() };
+    if version.is_null() {
+        return Some(b"");
+    }
+    // SAFETY: as above, a C string never freed.
+    Some(unsafe { CStr::from_ptr(version) }.to_bytes())
 }

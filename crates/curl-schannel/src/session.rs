@@ -465,7 +465,8 @@ impl Session {
             io,
             format_args!("schannel: SSL/TLS connection with {host} port {port} (step 1/3)"),
         );
-        self.use_alpn = !self.alpn.wire().is_empty();
+        self.use_alpn = !self.alpn.wire().is_empty()
+            && sspi::wine_version().is_none_or(versions::wine_has_alpn);
         self.manual = self.identity.ca_file().is_some() || self.identity.ca_blob().is_some();
         self.cred = None;
         if io.caches_sessions()

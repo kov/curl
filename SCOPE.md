@@ -37,6 +37,10 @@ Linux is the first target. Windows (SSPI, Schannel, WinIDN) and macOS (Apple Sec
 AppleIDN) come later. Design so they slot in without restructuring: platform-specific code
 sits behind the same seams as backends, never as conditionals spread through shared code.
 
+Wine is supported as far as C's curl supports it: where the C looks for Wine and does otherwise
+than on Windows, so does the rewrite (Schannel offers no ALPN before Wine 6.0). No leg runs
+under Wine.
+
 ## Backends
 
 Bind the same C libraries the C build uses, so that options handing the application a

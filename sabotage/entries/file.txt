@@ -196,13 +196,21 @@ witness: curl-core proto::file::tests::an_upload_failing_before_its_first_byte_l
             }
             let got = read_upload(cx, upload, buf)?;
 
-=== an upload cuts what is not a file
+=== an upload fails on what holds nothing and cannot be cut
 file: crates/curl-core/src/proto/file.rs
 witness: curl-core proto::file::tests::an_upload_failing_before_its_first_byte_leaves_the_file
 --- old
-                let held = file.metadata().map_or(true, |m| m.is_file() && m.len() > 0);
+                if fs::truncate(&file, 0).is_err() && !empty {
 --- new
-                let held = file.metadata().map_or(true, |_| true);
+                if fs::truncate(&file, 0).is_err() {
+
+=== an empty upload leaves an empty file's time
+file: crates/curl-core/src/proto/file.rs
+witness: curl-core proto::file::tests::an_upload_failing_before_its_first_byte_leaves_the_file
+--- old
+                if fs::truncate(&file, 0).is_err() && !empty {
+--- new
+                if !empty && fs::truncate(&file, 0).is_err() {
 
 === an upload writes after what its file held
 file: crates/curl-core/src/proto/file.rs

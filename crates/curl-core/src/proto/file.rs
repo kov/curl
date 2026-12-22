@@ -659,12 +659,13 @@ mod target {
             let got = read_upload(cx, upload, buf)?;
             let Unemptied { file, keep } = self;
             if keep == Keep::Nothing {
-                // Only a file with something in it is cut, as `O_TRUNC`
-                // cuts only those: a device or a pipe (`/dev/null`) cannot
-                // be, and nor, on Windows, one the open made read-only by
+                // One already empty is cut too, which sets its time, as
+                // `O_TRUNC` sets it. What cannot be cut and holds nothing
+                // is as good as cut: a device or a pipe (`/dev/null`),
+                // and on Windows a file the open made read-only by
                 // `new_file_mode`.
-                let held = file.metadata().map_or(true, |m| m.is_file() && m.len() > 0);
-                if held && fs::truncate(&file, 0).is_err() {
+                let empty = file.metadata().is_ok_and(|m| m.len() == 0);
+                if fs::truncate(&file, 0).is_err() && !empty {
                     // What C's open fails with when it cannot empty the
                     // file.
                     let detail: [&[u8]; 3] = [b"cannot open ", path, b" for writing"];

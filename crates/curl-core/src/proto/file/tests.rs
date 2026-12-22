@@ -1180,7 +1180,20 @@ fn an_upload_failing_before_its_first_byte_leaves_the_file() {
     let (e, _) = upload(&s.url("f"), bytes(b""));
     assert_eq!(run(e).0, Ok(()));
     assert_eq!(s.read("f"), b"");
-    // What is not a file is not cut, as `O_TRUNC` does not cut it.
+    // So it does one empty already, whose time that sets, as `O_TRUNC`
+    // sets it.
+    s.file("f", b"", Y2K_NOON);
+    let modified = |name| {
+        std::fs::metadata(s.0.join(name))
+            .unwrap()
+            .modified()
+            .unwrap()
+    };
+    let old = modified("f");
+    let (e, _) = upload(&s.url("f"), bytes(b""));
+    assert_eq!(run(e).0, Ok(()));
+    assert!(modified("f") > old);
+    // A device, which cannot be cut, is written as it is.
     #[cfg(unix)]
     {
         let (e, _) = upload(b"file:///dev/null", bytes(b"x"));

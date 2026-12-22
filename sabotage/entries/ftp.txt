@@ -1502,3 +1502,12 @@ features: test-util
     if armed.is_some_and(|at| at > cx.now()) {
 --- new
     if armed.is_some() {
+
+=== a reused connection's TLS its scheme does not ask for goes unsaid
+file: crates/curl-core/src/multi/state/leg.rs
+witness: curl-core proto::ftp::tests::an_auth_taken_puts_tls_on_the_control_connection
+features: test-util
+--- old
+            let upgraded: &[u8] = if tls && !route.origin.scheme().over_tls() {
+--- new
+            let upgraded: &[u8] = if false && tls {

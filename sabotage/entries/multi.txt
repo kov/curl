@@ -554,7 +554,7 @@ witness: curl-core multi::tests::an_ipv6_host_is_named_as_c_names_it
 file: crates/curl-core/src/multi/state/leg.rs
 witness: curl-core multi::tests::an_ipv6_host_is_named_as_c_names_it
 --- old
-                None => (b": connection with host ", route.origin.name()),
+                None => (b" with host ", route.origin.name()),
 --- new
                 None => (b": connection with host ", route.origin.shown()),
 

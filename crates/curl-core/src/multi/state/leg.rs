@@ -1383,14 +1383,33 @@ pub(super) fn setup<H: Host>(cx: &mut StepCx<'_, H>, plan: Plan) -> TransferStat
             let route = &plan.route;
             let name = route.origin.scheme().name();
             let (to, host): (&[u8], _) = match &route.proxy {
-                Some(proxy) => (b": connection with proxy ", proxy.peer.shown()),
-                None => (b": connection with host ", route.origin.name()),
+                Some(proxy) => (b" with proxy ", proxy.peer.shown()),
+                None => (b" with host ", route.origin.name()),
             };
             // Attached as it is found, its TLS objects the handlers' from
             // the line that says so (`url_find_or_create_conn`).
             let slot = cx.rest.caches.pool.slot_of(&lease);
             cx.lent = native_of(slot.and_then(|s| s.query(LayerQuery::TlsNative))).cloned();
-            trace::info_with(cx, &[b"Reusing existing ", name.as_bytes(), to, host]);
+            // Its TLS one the scheme does not ask for, taken on over
+            // `STARTTLS` or `AUTH` (`tls_upgraded`).
+            let slot = cx.rest.caches.pool.slot_of(&lease);
+            let tls = slot.and_then(ConnSlot::open).is_some_and(Conn::origin_tls);
+            let upgraded: &[u8] = if tls && !route.origin.scheme().over_tls() {
+                b" (upgraded to SSL)"
+            } else {
+                b""
+            };
+            trace::info_with(
+                cx,
+                &[
+                    b"Reusing existing ",
+                    name.as_bytes(),
+                    b": connection",
+                    upgraded,
+                    to,
+                    host,
+                ],
+            );
             plan.proto.reused(cx);
             lease
         }

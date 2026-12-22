@@ -5642,7 +5642,10 @@ fn a_reused_connection_that_died_is_retried_on_a_fresh_one() {
     let said = text.text();
     assert_eq!(result, Ok(()), "{said}");
     assert_eq!(*body.0.lock().unwrap(), b"hello");
-    assert!(said.contains("Reusing existing ftp: connection"), "{said}");
+    assert!(
+        said.contains("Reusing existing ftp: connection with host 127.0.0.1\n"),
+        "{said}"
+    );
     assert!(
         said.contains("Connection died, retrying a fresh connect (retry count: 1)"),
         "{said}"
@@ -5883,18 +5886,22 @@ fn an_auth_taken_puts_tls_on_the_control_connection() {
             tls(b"200 binary\r\n"),
             tls(b"213 5\r\n"),
             tls(b"150 here\r\n226 done\r\n"),
+            // The next transfer's on the connection.
+            tls(b"229 Entering Extended Passive Mode (|||8022|)\r\n"),
+            tls(b"213 5\r\n"),
+            tls(b"150 here\r\n226 done\r\n"),
         ];
         let control: Vec<&[u8]> = control.iter().map(Vec::as_slice).collect();
         let control = Conversation::replies(&control, false).per_send().greeting();
-        let file = data(b"hello");
-        let mut m = serving(&[&control], &[&file]);
+        let (file, again) = (data(b"hello"), data(b"again"));
+        let mut m = serving(&[&control], &[&file, &again]);
         let backend: &'static FakeTls = Box::leak(Box::new(FakeTls::ticketing().unwrap()));
         let libraries = SharedLibraries::new(Libraries {
             tls: Some(Library::Static(backend)),
             ..Libraries::NONE
         })
         .unwrap();
-        let (id, body, text) = added_with(&mut m, URL, Some(libraries), |o| {
+        let (id, body, text) = added_with(&mut m, URL, Some(libraries.clone()), |o| {
             o.line.make_mut().unwrap().use_ssl = UseSsl::Try;
         });
         let result = drive_to_completion(&mut m, id, &mut NoEvents).unwrap();
@@ -5903,6 +5910,17 @@ fn an_auth_taken_puts_tls_on_the_control_connection() {
         assert_eq!(*body.0.lock().unwrap(), b"hello", "{said}");
         assert!(control.received().starts_with(b"AUTH SSL\r\n"), "{said}");
         assert_eq!(backend.log().handshakes, 1, "{said}");
+        // Reused, it is said to have TLS its scheme does not ask for.
+        m.remove(id, &mut NoEvents).unwrap();
+        let (id, body, text) = added_with(&mut m, URL, Some(libraries), |o| {
+            o.line.make_mut().unwrap().use_ssl = UseSsl::Try;
+        });
+        let result = drive_to_completion(&mut m, id, &mut NoEvents).unwrap();
+        let said = text.text();
+        assert_eq!(result, Ok(()), "{said}");
+        assert_eq!(*body.0.lock().unwrap(), b"again", "{said}");
+        let line = "Reusing existing ftp: connection (upgraded to SSL) with host 127.0.0.1\n";
+        assert!(said.contains(line), "{said}");
     }
 }
 

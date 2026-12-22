@@ -2013,12 +2013,13 @@ mod tests {
     /// is refused by `curl_easy_duphandle`, the tree looked at no deeper
     /// than the limit, and the tree is freed, neither recursing through
     /// it (`mime_is_too_deep`, the CVE-2026-92391 class): on a stack a
-    /// walk per level would overflow.
+    /// walk per level would overflow, at 20 bytes a level. The libraries'
+    /// thread-local data comes out of it too, 1.4 MB of it wolfSSL's.
     #[test]
     #[cfg_attr(miri, ignore = "a hundred thousand trees")]
     fn a_tree_too_deep_to_walk_is_not_copied_and_is_freed() {
         std::thread::Builder::new()
-            .stack_size(512 * 1024)
+            .stack_size(2 * 1024 * 1024)
             .spawn(|| {
                 let c = curl_easy_init();
                 let deep = nested(100_000);

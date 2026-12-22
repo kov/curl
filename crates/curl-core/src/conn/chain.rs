@@ -501,6 +501,18 @@ impl Chain {
     }
 }
 
+impl Chain {
+    /// The filters above its sockets' that say they go when it is closed
+    /// before it is connected, top first: its setup's, and an HTTP/1
+    /// tunnel's. A TLS or SOCKS filter goes unsaid.
+    pub(crate) fn discarded(&self) -> impl Iterator<Item = Component> + '_ {
+        self.filters[..self.len]
+            .iter()
+            .map(|&(filter, _)| filter)
+            .filter(|&f| is_setup(f) || f == Component::H1Proxy)
+    }
+}
+
 /// The handshakes whose filters a chain holds.
 #[derive(Clone, Copy)]
 struct Handshakes {

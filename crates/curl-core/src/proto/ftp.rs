@@ -2823,12 +2823,8 @@ impl Request {
                 match connected {
                     Err(ErrorKind::OutOfMemory) => return Err(ErrorKind::OutOfMemory),
                     Err(e) => {
-                        // Its failure left nothing of it open, but for a
-                        // socket that waited for the server too long:
-                        // DONE closes that one.
-                        if self.data.open().is_none_or(DataConn::closed) {
-                            self.data = Data::NotOpen;
-                        }
+                        // Left as it failed: DONE closes it, or `PASV`'s
+                        // taking its place.
                         if !listens && self.passive == Passive::Epsv {
                             // An `EPSV` port that cannot be reached: `PASV`.
                             self.epsv_disable(cx, pc, &mut carrier)?;
@@ -3601,10 +3597,11 @@ impl Request {
         let since = cx.now();
         self.connect_start.get_or_insert(since);
         let listening = sock.take().expect("a socket listens");
-        let data = DataConn::listening(cx, listening, tls, since, timeout);
+        // One before it goes first (`Curl_cfchain_reset`).
         if let Some(old) = self.data.take_open() {
             old.discard(cx);
         }
+        let data = DataConn::listening(cx, listening, tls, since, timeout);
         match curl_alloc::try_box_or_back(data) {
             Ok(data) => self.data = Data::Open(data),
             Err(data) => {

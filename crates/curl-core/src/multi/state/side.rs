@@ -155,7 +155,22 @@ pub(crate) fn setup_filters_go<H: Host>(cx: &mut StepCx<'_, H>, connected: Chain
     mstate::trace(cx, format_args!("reduced to {reduced}"));
 }
 
+/// `chain`, set up or on its way, is closed for the transfer: its filters
+/// above its sockets' go, top first, each that says so said, a DNS filter
+/// letting go of the entry it holds (`Curl_conn_cf_discard_all`).
+pub(crate) fn filters_discarded<H: Host>(cx: &mut StepCx<'_, H>, chain: &Chain) {
+    let dns = names::filters(ConnRank::Second, chain.dns_filters() > 1, false, false);
+    names::filters_discarded(cx, chain, ConnRank::Second, dns);
+}
+
 impl SideSetup {
+    /// The chain `machine`'s setup has come to.
+    pub(crate) fn chain(&self, machine: &ConnectMachine) -> Chain {
+        let under_way = machine.handshake.as_deref().map(super::Handshake::filter);
+        let reached = machine.reached();
+        Chain::of(machine.dialing(), Head::default(), reached, under_way, true).on(ConnRank::Second)
+    }
+
     /// SETUP's connect is entered (`cf_setup_connect`): the chain as it
     /// goes on to, said as the transfer's own is.
     pub(crate) fn enter<H: Host>(

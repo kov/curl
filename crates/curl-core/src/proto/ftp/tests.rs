@@ -1311,7 +1311,7 @@ fn a_silent_data_address_runs_out_of_the_connect_limit_from_its_start() {
         waker: None,
     };
     let mut m = Multi::with_env(env).unwrap();
-    let (id, _, text) = added_easy(&mut m, URL, Easy::new(), |o| {
+    let (id, _, text) = added_tracing(&mut m, URL, Easy::new(), b"all", |o| {
         o.limits.connect = crate::time::TimeLimit::from_millis(2000);
     });
     for _ in 0..40 {
@@ -1341,6 +1341,20 @@ fn a_silent_data_address_runs_out_of_the_connect_limit_from_its_start() {
     let disabled = at_in(&said, "Failed EPSV attempt. Disabling EPSV");
     assert!(failed < disabled, "{said}");
     assert!(disabled < at_in(&said, "server response timeout"), "{said}");
+    // What failed is closed then, its attempt still open among it.
+    said_in_order(
+        &said,
+        &[
+            "failed to connect [CHAIN-1][!DNS][!SETUP][!HAPPY-EYEBALLS]\n",
+            "Failed EPSV attempt. Disabling EPSV\n",
+            "[FTP] [STOP] closing DATA connection\n",
+            "[DNS-1] destroy\n",
+            "[SETUP-1] destroy\n",
+            "[HAPPY-EYEBALLS-1] destroy\n",
+            "[TCP-1] destroy\n",
+            "[TCP-1] cf_socket_close, fd=1001\n",
+        ],
+    );
     assert_eq!(ended.id, id);
     assert_eq!(ended.result, Err(ErrorKind::OperationTimedout), "{said}");
 }
@@ -1377,7 +1391,9 @@ fn a_data_connection_s_stalled_handshake_runs_out_of_the_connect_limit() {
     let file = Conversation::replies(&file, true).per_send().held();
     let (mut m, _, clock) = clocked(&[&control], &[&file]);
     let url = "ftps://127.0.0.1:PORT/f";
-    let (id, _, text) = added_with(&mut m, url, Some(with_tls()), |o| {
+    let mut e = Easy::new();
+    e.set_libraries(with_tls());
+    let (id, _, text) = added_tracing(&mut m, url, e, b"all", |o| {
         o.limits.connect = crate::time::TimeLimit::from_millis(2000);
         o.limits.total = crate::time::TimeLimit::from_millis(5000);
     });
@@ -1408,8 +1424,21 @@ fn a_data_connection_s_stalled_handshake_runs_out_of_the_connect_limit() {
     );
     // Said as the wait C blocks in says it, not as the multi does.
     let said = text.text();
-    assert!(said.contains("connect timeout"), "{said}");
     assert!(!said.contains("Operation timed out"), "{said}");
+    // Its setup's filters, there until all of it is connected, go as it is
+    // closed (`close_secondarysocket`).
+    said_in_order(
+        &said,
+        &[
+            "connect timeout\n",
+            "[FTP] [RETR] closing DATA connection\n",
+            "[DNS-1] destroy\n",
+            "[SETUP-1] destroy\n",
+            "[HAPPY-EYEBALLS-1] destroy\n",
+            "[TCP-1] destroy\n",
+            "[TCP-1] cf_socket_close, fd=1001\n",
+        ],
+    );
 }
 
 /// A server that never finishes the login runs the setup out of its
@@ -5759,7 +5788,7 @@ fn an_active_offer_falls_back_from_eprt_to_port() {
             &[&data]
         };
         let (mut m, _) = serving_active(&[&control], first);
-        let (id, body, text) = added(&mut m, URL, |o| {
+        let (id, body, text) = added_tracing(&mut m, URL, Easy::new(), b"all", |o| {
             let ftp = &mut o.line.make_mut().unwrap().ftp;
             ftp.port = Some(port.to_vec());
             ftp.use_eprt = eprt;
@@ -5774,7 +5803,17 @@ fn an_active_offer_falls_back_from_eprt_to_port() {
     let no: &[u8] = b"500 no\r\n";
     let (result, got, sent, said) = run(&[no, ok], true, b"-");
     assert_eq!((result, got), (Ok(()), b"hello".to_vec()), "{said}");
-    assert!(said.contains("disabling EPRT usage"), "{said}");
+    // The filter of the socket offered first goes before the next one's is
+    // set (`Curl_conn_tcp_listen_set`).
+    said_in_order(
+        &said,
+        &[
+            "disabling EPRT usage\n",
+            "[TCP-ACCEPT-1] destroy\n",
+            "[TCP-ACCEPT-1] cf_socket_close, fd=1001\n",
+            "[TCP-ACCEPT-1] set filter for listen socket fd=1003 ",
+        ],
+    );
     assert!(
         sent.starts_with("EPRT |1|127.0.0.1|40001|\r\nPORT 127,0,0,1,156,67\r\nTYPE I\r\n"),
         "{sent}"
@@ -6774,6 +6813,12 @@ fn an_epsv_port_unreached_falls_back_to_pasv() {
             "Failed EPSV attempt. Disabling EPSV",
         ],
     );
+    // Closed then: its filters go at once, not only as the next one's do.
+    let closed = "closing DATA connection\n\
+                  [0-0] [DNS-1] destroy\n\
+                  [0-0] [SETUP-1] destroy\n\
+                  [0-0] [HAPPY-EYEBALLS-1] destroy\n";
+    assert!(said.contains(closed), "{said}");
     let (result, sent, _, said) = run(&[
         b"500 no EPSV\r\n",
         b"227 Entering Passive Mode (127,0,0,1,35,40)\r\n",
@@ -6950,7 +6995,7 @@ fn an_accepted_data_connection_may_be_refused() {
         let control = Conversation::replies(&replies, false).greeting();
         let data = Conversation::replies(&[b"hello"], true).greeting();
         let (mut m, _) = serving_active(&[&control], &[&data]);
-        let (id, body, text) = added(&mut m, URL, |o| {
+        let (id, body, text) = added_tracing(&mut m, URL, Easy::new(), b"all", |o| {
             o.line.make_mut().unwrap().ftp.port = Some(b"-".to_vec());
             o.sockets.make_mut().unwrap().configure =
                 Some(Handler::socket_configurer(Refusing(answer)).unwrap());
@@ -6962,6 +7007,19 @@ fn an_accepted_data_connection_may_be_refused() {
     use crate::handler::Configured;
     let (result, _, said) = run(Configured::Abort);
     assert_eq!(result, Err(ErrorKind::AbortedByCallback), "{said}");
+    // Its filter stays, connected, until the transfer closes it.
+    said_in_order(
+        &said,
+        &[
+            "[TCP-ACCEPT-1] accepted_set(sock=1002, ",
+            "[TCP-ACCEPT-1] Curl_conn_connect(block=0) -> 42, done=0\n",
+            "[TCP-ACCEPT-1] Curl_conn_connect(), filter returned 42\n",
+            "failed to connect [CHAIN-1][TCP-ACCEPT]<fd=1002>\n",
+            "closing DATA connection\n",
+            "[TCP-ACCEPT-1] destroy\n",
+            "[TCP-ACCEPT-1] cf_socket_close, fd=1002\n",
+        ],
+    );
     for answer in [Configured::Ok, Configured::AlreadyConnected] {
         let (result, got, said) = run(answer);
         assert_eq!((result, got), (Ok(()), b"hello".to_vec()), "{said}");

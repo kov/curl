@@ -2773,10 +2773,17 @@ impl ConnectMachine {
     /// End the setup, its sockets told as they close, and a resolve it
     /// goes on beside let go of in the resolver (`Curl_resolv_destroy`).
     pub(crate) fn discard(self, cx: &mut dyn ConnCx) {
+        if let Stage::Racing(_) = &self.stage {
+            cx.of(Component::HappyEyeballs, format_args!("destroy"));
+        }
+        self.discard_sockets(cx);
+    }
+
+    /// `discard`, its filters above its sockets' said by the caller.
+    pub(crate) fn discard_sockets(self, cx: &mut dyn ConnCx) {
         let component = self.dialing().socket_component();
         match self.stage {
             Stage::Racing(mut r) => {
-                cx.of(Component::HappyEyeballs, format_args!("destroy"));
                 for a in r.attempts.drain(..) {
                     a.discard(cx, component);
                 }

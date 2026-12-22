@@ -91,6 +91,11 @@ enum Phase {
         /// The chain it was connected with, its TLS to go in it.
         chain: Chain,
     },
+    /// Accepted from the server, and refused by the application.
+    Refused(Sock),
+    /// Its setup failed, nothing of it open any more: the filters left,
+    /// until the transfer's end takes them down.
+    Failed(Chain),
 }
 
 /// The name's DNS filter, which heads a data connection's chain set up
@@ -194,9 +199,9 @@ impl DataConn {
     /// among it, its proxies' for `request` and its TLS
     /// (`Curl_conn_connect` of the second socket), said as the control
     /// connection's route, `control`, names its host, its connect limit counted from
-    /// `limited`: how far it came. A failure leaves
-    /// nothing open, but for a wait for the server to connect that ran
-    /// out of time: its socket listens until the transfer's end closes it.
+    /// `limited`: how far it came. One that
+    /// fails stays as it is, its filters and what it has open, until the
+    /// transfer closes it (`close_secondarysocket`).
     pub(crate) fn connect<H: Host>(
         &mut self,
         cx: &mut StepCx<'_, H>,
@@ -211,10 +216,6 @@ impl DataConn {
             let mut entered = false;
             let mut chain = None;
             let made = self.connect_call(cx, control, request, limited, &mut entered, &mut chain);
-            // The name's filter goes with the chain that failed.
-            if made.is_err() {
-                self.name.late.end();
-            }
             // A setup's failure ends the chain's call; a later stage's is
             // its layer's own.
             if let (Err(kind), Some(chain)) = (&made, chain) {
@@ -264,7 +265,7 @@ impl DataConn {
                                 continue;
                             }
                             Err(kind) => {
-                                discard_in(cx, machine);
+                                self.phase = Some(Phase::Connecting(machine, setup));
                                 return Err(kind);
                             }
                         }
@@ -273,11 +274,11 @@ impl DataConn {
                     match crate::multi::state::side_drive(cx, machine, &mut self.name.late, limited)
                     {
                         // Its race found the time up: the request fails,
-                        // and the attempts go, as with a failed handshake.
+                        // its attempts left for the close.
                         Ok(Drove::Connecting(m, Progress::TimedOut)) => {
                             let kind =
                                 crate::multi::state::race_timed_out(cx, &route, &control.origin);
-                            discard_in(cx, m);
+                            self.phase = Some(Phase::Connecting(m, setup));
                             return Err(kind);
                         }
                         Ok(Drove::Connecting(mut m, progress)) => {
@@ -320,6 +321,8 @@ impl DataConn {
                             self.up(cx, host, conn)?;
                         }
                         Err(e) => {
+                            let left = chain.expect("the setup's call was entered");
+                            self.phase = Some(Phase::Failed(left));
                             let origin = &control.origin;
                             return Err(crate::multi::state::connect_failed(cx, &route, origin, e));
                         }
@@ -365,11 +368,13 @@ impl DataConn {
                         }
                         Ok(Some(accepted)) => accepted,
                         Err(e) if e.kind() == std::io::ErrorKind::OutOfMemory => {
-                            close_in(cx, sock);
+                            self.phase = Some(Phase::Listening { sock, since, wait });
                             return Err(ErrorKind::OutOfMemory);
                         }
                         Err(e) => {
-                            close_in(cx, sock);
+                            let failed = Chain::listening(sock.key(), self.tls.is_some());
+                            *chain = Some(failed.on(cx.rank()));
+                            self.phase = Some(Phase::Listening { sock, since, wait });
                             let why = curl_os::error::ErrorText::of(&e);
                             return Err(trace::fail_with(
                                 cx,
@@ -397,18 +402,24 @@ impl DataConn {
                         line.text(format_args!(" port={})", remote.port()));
                         trace::of_with(cx, accept, &[line.bytes()]);
                     }
-                    // The application is told of it, and may refuse it.
+                    let accepted = Chain::accepted(sock.key());
+                    // The application is told of it, and may refuse it: its
+                    // filter is connected all the same, under TLS not made.
                     if let Some(c) = cx.easy().options().sockets.configure.clone() {
                         let set = SocketToSet(sock.socket(), SocketPurpose::Accept);
                         if c.configure(&mut TransferCx::new(&mut *cx), set) == Configured::Abort {
-                            close_in(cx, sock);
+                            let refused = match self.tls {
+                                Some(_) => accepted.with_tls(false),
+                                None => accepted,
+                            };
+                            *chain = Some(refused.on(cx.rank()));
+                            self.phase = Some(Phase::Refused(sock));
                             return Err(ErrorKind::AbortedByCallback);
                         }
                     }
                     let knobs = DriveCx::new(cx, None).socket_knobs();
                     let stream = Stream::new(sock, accept, knobs);
-                    let chain = Chain::accepted(stream.socket().key());
-                    self.up_with(cx, host, stream, peer, chain)?;
+                    self.up_with(cx, host, stream, peer, accepted)?;
                 }
                 up @ Phase::Up { shaken: true, .. } => {
                     self.phase = Some(up);
@@ -463,10 +474,18 @@ impl DataConn {
                             return Ok(Reached::Ip);
                         }
                         Err(kind) => {
-                            close_in(cx, stream.into_socket());
+                            self.phase = Some(Phase::Up {
+                                stream,
+                                shaken: false,
+                                peer,
+                                chain: connected,
+                            });
                             return Err(kind);
                         }
                     }
+                }
+                Phase::Refused(_) | Phase::Failed(_) => {
+                    unreachable!("a data connection that failed is closed, not driven")
                 }
             }
         }
@@ -559,13 +578,12 @@ impl DataConn {
                 crate::multi::state::side_resolved_at(cx, route, answer, found);
             }
             Ok(LateLook::Failed(e)) => {
-                let kind = crate::multi::state::connect_failed(cx, route, &control.origin, e);
-                match self.phase.take() {
-                    Some(Phase::Connecting(machine, _)) => discard_in(cx, machine),
-                    Some(Phase::Up { stream, .. }) => close_in(cx, stream.into_socket()),
-                    _ => unreachable!("matched"),
-                }
-                return Err(kind);
+                return Err(crate::multi::state::connect_failed(
+                    cx,
+                    route,
+                    &control.origin,
+                    e,
+                ));
             }
             Err(curl_alloc::OutOfMemory) => return Err(ErrorKind::OutOfMemory),
         }
@@ -580,7 +598,13 @@ impl DataConn {
     /// How far it has come, without moving it on.
     pub(crate) fn reached(&self) -> Reached {
         match self.phase.as_ref() {
-            Some(Phase::Connecting(..) | Phase::Listening { .. }) | None => Reached::Connecting,
+            Some(
+                Phase::Connecting(..)
+                | Phase::Listening { .. }
+                | Phase::Refused(_)
+                | Phase::Failed(_),
+            )
+            | None => Reached::Connecting,
             Some(Phase::Up { shaken: false, .. }) => Reached::Ip,
             Some(Phase::Up { shaken: true, .. }) => Reached::Up,
         }
@@ -620,7 +644,7 @@ impl DataConn {
                 };
                 (None, Some((stream.socket(), events)))
             }
-            None => (None, None),
+            Some(Phase::Refused(_) | Phase::Failed(_)) | None => (None, None),
         };
         // The resolve's sockets first, as its filter heads the chain.
         self.name
@@ -653,7 +677,7 @@ impl DataConn {
                 ..
             } => (stream.query(LayerQuery::TlsWaits), stream.socket()),
             Phase::Listening { sock, .. } => return Some(SideSays::Listening(sock.key())),
-            Phase::Up { shaken: true, .. } => return None,
+            Phase::Up { shaken: true, .. } | Phase::Refused(_) | Phase::Failed(_) => return None,
         };
         match query? {
             LayerAnswer::TlsWaits(TlsWait::Nothing) => None,
@@ -735,17 +759,41 @@ impl DataConn {
 
     fn discard_now<H: Host>(&mut self, cx: &mut StepCx<'_, H>) {
         cx.as_second(|cx| {
-            let open = match self.phase.as_ref() {
-                Some(Phase::Up { stream, .. }) => Some(stream.socket().key().get()),
-                Some(Phase::Listening { sock, .. }) => Some(sock.key().get()),
-                Some(Phase::Connecting(..)) | None => None,
+            // A chain not connected all the way has its setup's filters
+            // still, which go first.
+            let (left, open) = match self.phase.as_ref() {
+                Some(Phase::Up {
+                    stream,
+                    shaken,
+                    chain,
+                    ..
+                }) => {
+                    let left = (!shaken).then_some(*chain);
+                    (left, Some(stream.socket().key().get()))
+                }
+                Some(Phase::Listening { sock, .. } | Phase::Refused(sock)) => {
+                    (None, Some(sock.key().get()))
+                }
+                Some(Phase::Connecting(machine, setup)) => (Some(setup.chain(machine)), None),
+                Some(Phase::Failed(chain)) => (Some(*chain), None),
+                None => (None, None),
             };
+            if let Some(left) = left {
+                side::filters_discarded(cx, &left);
+            }
+            self.name.late.end();
             if let Some(fd) = open {
                 trace::of(cx, self.socket, format_args!("destroy"));
                 trace::of(cx, self.socket, format_args!("cf_socket_close, fd={fd}"));
             }
             let mut dcx = DriveCx::new(cx, None);
-            self.close_now(&mut dcx);
+            match self.phase.take() {
+                Some(Phase::Connecting(machine, _)) => machine.discard_sockets(&mut dcx),
+                phase => {
+                    self.phase = phase;
+                    self.close_now(&mut dcx);
+                }
+            }
         });
     }
 
@@ -754,9 +802,9 @@ impl DataConn {
         self.name.late.end();
         match self.phase.take() {
             Some(Phase::Connecting(machine, _)) => machine.close(net),
-            Some(Phase::Listening { sock, .. }) => net.close(sock),
+            Some(Phase::Listening { sock, .. } | Phase::Refused(sock)) => net.close(sock),
             Some(Phase::Up { stream, .. }) => net.close(stream.into_socket()),
-            None => {}
+            Some(Phase::Failed(_)) | None => {}
         }
     }
 }
@@ -779,10 +827,6 @@ fn accept_over(
         TimeLeft::Remaining(left) if crate::time::millis(left) < wait => false,
         TimeLeft::Remaining(_) | TimeLeft::Unlimited => spent >= wait,
     }
-}
-
-fn discard_in<H: Host>(cx: &mut StepCx<'_, H>, setup: ConnectMachine) {
-    setup.discard(&mut DriveCx::new(cx, None));
 }
 
 /// Close `socket` for the transfer, said as it goes.

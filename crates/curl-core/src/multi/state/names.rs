@@ -201,6 +201,25 @@ pub(super) fn setup_filters_go<H: Host>(
     }
 }
 
+/// The filters of `chain`, set up for `rank` and closed before it was
+/// connected, go, top first, down to its sockets' (`Curl_cfchain_reset`):
+/// those that say so said, and each DNS filter, `dns` naming them top
+/// first, letting go of the entry it holds.
+pub(super) fn filters_discarded<H: Host>(
+    cx: &mut StepCx<'_, H>,
+    chain: &super::Chain,
+    rank: ConnRank,
+    mut dns: impl Iterator<Item = Holder>,
+) {
+    for filter in chain.discarded() {
+        trace::of(cx, filter, format_args!("destroy"));
+        if filter == Component::DnsFilter {
+            let holder = dns.next().expect("a holder for each DNS filter");
+            filter_gone(cx, holder, rank);
+        }
+    }
+}
+
 /// `holder`'s DNS filter on `rank`'s chain goes, letting go of the entry
 /// it holds, if it holds one (`Curl_dns_entry_unlink`). The record's holds
 /// none.

@@ -433,9 +433,9 @@ file: crates/curl-core/src/proto/ftp/data.rs
 witness: curl-core proto::ftp::tests::a_data_connection_its_socks_proxy_refuses_is_closed
 features: test-util
 --- old
-    setup.discard(&mut DriveCx::new(cx, None));
+                Some(Phase::Connecting(machine, _)) => machine.discard_sockets(&mut dcx),
 --- new
-    let _ = (cx, setup);
+                Some(Phase::Connecting(machine, _)) => drop(machine),
 
 === the control connection's CONNECT drops the application's Authorization for the proxy
 file: crates/curl-core/src/proto/ftp.rs
@@ -609,11 +609,9 @@ witness: curl-core multi::late_tests::ftp_s_data_connection_fails_with_its_late_
 features: test-util
 --- old
             Ok(LateLook::Failed(e)) => {
-                let kind = crate::multi::state::connect_failed(cx, route, &control.origin, e);
 --- new
             Ok(LateLook::Failed(_)) if true => {}
             Ok(LateLook::Failed(e)) => {
-                let kind = crate::multi::state::connect_failed(cx, route, &control.origin, e);
 
 === bytes a layer holds as DOING_MORE waits for an answer leave the transfer waiting on its socket
 file: crates/curl-core/src/multi/state.rs
@@ -1084,7 +1082,6 @@ witness: curl-core proto::ftp::tests::a_login_never_answered_runs_out_of_the_con
             TimeLeft::Expired(_)
         ) => {
 
-
 === a data read that would block leaves bytes the data chain holds unread
 file: crates/curl-core/src/proto/ftp.rs
 witness: curl-core proto::ftp::tests::file_bytes_a_data_layer_holds_are_read_without_waiting
@@ -1272,8 +1269,10 @@ witness: curl-core proto::ftp::tests::an_accept_out_of_time_is_closed_at_the_tra
 features: test-util debug-hooks
 --- old
                         *chain = Some(failed.on(cx.rank()));
+                        self.phase = Some(Phase::Listening { sock, since, wait });
 --- new
                         let _ = failed;
+                        self.phase = Some(Phase::Listening { sock, since, wait });
 
 === the wait for the server to connect that ran out of time closes its socket at once
 file: crates/curl-core/src/proto/ftp/data.rs
@@ -1286,14 +1285,15 @@ features: test-util debug-hooks
                         *chain = Some(failed.on(cx.rank()));
                         close_in(cx, sock);
 
-=== the wait for the server to connect that ran out of time leaves its socket to no one
+=== a data connection that failed is dropped with its socket unsaid
 file: crates/curl-core/src/proto/ftp.rs
 witness: curl-core proto::ftp::tests::an_accept_out_of_time_is_closed_at_the_transfer_s_end
 features: test-util debug-hooks
 --- old
-                        if self.data.open().is_none_or(DataConn::closed) {
+                        // Left as it failed: DONE closes it, or `PASV`'s
 --- new
-                        if true {
+                        self.data = Data::NotOpen;
+                        // Left as it failed: DONE closes it, or `PASV`'s
 
 === a data connection that fails takes the start of its connect limit along
 file: crates/curl-core/src/proto/ftp.rs
@@ -1393,3 +1393,49 @@ features: test-util debug-hooks
 --- new
                     if true {
                         let left = len - n;
+
+=== a data connection whose handshake failed leaves its setup's filters unsaid
+file: crates/curl-core/src/proto/ftp/data.rs
+witness: curl-core proto::ftp::tests::a_data_connection_s_stalled_handshake_runs_out_of_the_connect_limit
+--- old
+                    let left = (!shaken).then_some(*chain);
+--- new
+                    let left = shaken.then_some(*chain);
+
+=== a data connection whose address failed leaves its filters unsaid
+file: crates/curl-core/src/proto/ftp/data.rs
+witness: curl-core proto::ftp::tests::an_epsv_port_unreached_falls_back_to_pasv
+--- old
+                Some(Phase::Failed(chain)) => (Some(*chain), None),
+--- new
+                Some(Phase::Failed(_)) => (None, None),
+
+=== a data connection closed as its attempts run leaves its filters unsaid
+file: crates/curl-core/src/proto/ftp/data.rs
+witness: curl-core proto::ftp::tests::a_silent_data_address_runs_out_of_the_connect_limit_from_its_start
+--- old
+                Some(Phase::Connecting(machine, setup)) => (Some(setup.chain(machine)), None),
+--- new
+                Some(Phase::Connecting(..)) => (None, None),
+
+=== an accepted data connection refused is not said to have failed
+file: crates/curl-core/src/proto/ftp/data.rs
+witness: curl-core proto::ftp::tests::an_accepted_data_connection_may_be_refused
+--- old
+                            *chain = Some(refused.on(cx.rank()));
+--- new
+                            let _ = refused;
+
+=== the filter of an active offer refused goes after the next one's is set
+file: crates/curl-core/src/proto/ftp.rs
+witness: curl-core proto::ftp::tests::an_active_offer_falls_back_from_eprt_to_port
+--- old
+        if let Some(old) = self.data.take_open() {
+            old.discard(cx);
+        }
+        let data = DataConn::listening(cx, listening, tls, since, timeout);
+--- new
+        let data = DataConn::listening(cx, listening, tls, since, timeout);
+        if let Some(old) = self.data.take_open() {
+            old.discard(cx);
+        }

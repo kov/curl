@@ -1315,3 +1315,29 @@ witness: curl-core conn::capsule::tests::the_end_of_what_goes_is_a_capsule_of_no
             return Ok(false);
         }
 --- new
+
+=== an HTTP/3 proxy's CONNECT, as it goes, leaves the QUIC timer as C does
+file: crates/curl-core/src/conn/h3proxy.rs
+witness: curl-core proto::http::tests::h3_trace::an_http3_proxy_s_connect_sets_the_quic_timer
+--- old
+            let r = quic.egress(over);
+            first_fatal(r, quic.set_expiry(over))
+        })
+    }
+
+    /// What a read that found nothing held gets
+--- new
+            quic.egress(over)
+        })
+    }
+
+    /// What a read that found nothing held gets
+
+=== an HTTP/3 proxy's tunnel, waiting for the CONNECT's answer, leaves the QUIC timer as C does
+file: crates/curl-core/src/conn/h3proxy.rs
+witness: curl-core proto::http::tests::h3_trace::an_http3_proxy_s_connect_sets_the_quic_timer
+--- old
+            let r = quic.ingress(over).and_then(|()| quic.egress(over));
+            first_fatal(r, quic.set_expiry(over))
+--- new
+            quic.ingress(over).and_then(|()| quic.egress(over))

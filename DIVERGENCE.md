@@ -168,6 +168,19 @@ so: weaknesses kept because C has them.
   `each_dns_filter_arms_the_name_timer_for_each_resolve_kept`
   (`crates/curl-core/src/multi/late_tests.rs`).
 
+- **An HTTP/3 proxy's `CONNECT` sets the QUIC timer.** Over ngtcp2, C sets a transfer's QUIC
+  timer after each round of reads and sends, but not in the steps that send the tunnel's
+  `CONNECT` and wait for its answer (`cf_h3_proxy_tunnel` in `lib/vquic/cf-ngtcp2-proxy.c`), nor
+  as its connect ends with the handshake (`Curl_cf_ngtcp2_cmn_connect`): the timer the handshake
+  set stands. Once that has fired, nothing wakes the transfer at the time ngtcp2 would send a
+  lost `CONNECT` again, so it waits for other activity or the connect timeout. Here both steps
+  set the timer as the library asks, so a lost `CONNECT` is sent again in time, and the trace
+  has `[TIMER] [QUIC] set for` lines between `CONNECT start` and the tunnel's being up where C's
+  has none. Through h2o the C build traced none there in 2 runs, and waited 3 ms where the
+  rewrite waited 1 ms, then 29 ms; a lost packet was not run on C, its wait is read from the
+  source. Pinned by `an_http3_proxy_s_connect_sets_the_quic_timer`
+  (`crates/curl-core/src/proto/http/tests/h3_trace.rs`).
+
 ## Waits C makes blocking
 
 - **SOCKS5's GSS-API messages are sent and read as the socket lets them.** C makes the socket

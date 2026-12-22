@@ -4265,6 +4265,46 @@ fn a_tunnel_through_an_http3_proxy_is_a_stream_of_its_connection() {
     );
 }
 
+/// The tunnel's `CONNECT`, as it goes and again as its answer is waited
+/// for, sets the QUIC timer as the library asks, so a lost packet is sent
+/// again in time: C leaves the handshake's timer standing
+/// (`cf_h3_proxy_tunnel`; `DIVERGENCE.md`). The library's timer here comes
+/// due only once a stream is open.
+#[test]
+fn an_http3_proxy_s_connect_sets_the_quic_timer() {
+    let response = b"HTTP/1.1 200 OK\r\nContent-Length: 3\r\n\r\nok\n".to_vec();
+    let script = tunnel_script(b"200", vec![Told::Data(0, response)]);
+    script.lock().unwrap().timer = Some(Duration::from_millis(25));
+    let mut m = quic_server(&[b"server flight", b"connect answer", b"response"]);
+    let e = tracing(FakeTls::new().unwrap(), &script);
+    let ran = through_h3_proxy(&mut m, e);
+    assert_eq!(ran.result, Ok(()), "{:#?}", ran.seen.text());
+    let got = lines(
+        &ran,
+        &[
+            "[TIMER] [QUIC]",
+            "[H3-PROXY] [0] CONNECT start",
+            "[H3-PROXY] [0] -> [connect]",
+            "[H3-PROXY] [0] end_headers",
+            "[H3-PROXY] [0] -> [established]",
+        ],
+    );
+    // The first as the `CONNECT` goes, the second in the pass that reads
+    // its answer.
+    assert_eq!(
+        got[..6],
+        [
+            "[H3-PROXY] [0] CONNECT start for origin.example:80",
+            "[H3-PROXY] [0] -> [connect]",
+            "[TIMER] [QUIC] set for 25000us",
+            "[H3-PROXY] [0] end_headers, status=200",
+            "[TIMER] [QUIC] set for 25000us",
+            "[H3-PROXY] [0] -> [established]",
+        ],
+        "{got:#?}"
+    );
+}
+
 /// The origin's answer taken in by the HTTP/3 proxy's connection as the
 /// request's body is sent through its tunnel, in a step whose read found
 /// nothing, is held, and the transfer runs again to read it without a

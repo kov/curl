@@ -537,8 +537,10 @@ impl H3Proxy {
         matches!(self.tunnel.life, Life::Closed { .. })
     }
 
-    /// Read what came, then send what waits, the timer set as the
-    /// library asks (`cf_h3_proxy_tunnel`'s `H3_TUNNEL_CONNECT`).
+    /// Read what came, then send what waits (`cf_h3_proxy_tunnel`'s
+    /// `H3_TUNNEL_CONNECT`), the timer set as the library asks, where C
+    /// leaves the handshake's: a lost `CONNECT` is sent again in time
+    /// (`DIVERGENCE.md`).
     pub(crate) fn progress(
         &mut self,
         cx: &mut dyn LayerCx,
@@ -550,7 +552,8 @@ impl H3Proxy {
         })
     }
 
-    /// Send what waits, the timer set as the library asks.
+    /// Send what waits, the `CONNECT` just submitted (`H3_TUNNEL_INIT`),
+    /// the timer set as `progress` sets it.
     pub(crate) fn egress(
         &mut self,
         cx: &mut dyn LayerCx,

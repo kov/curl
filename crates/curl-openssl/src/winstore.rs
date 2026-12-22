@@ -299,3 +299,102 @@ impl fmt::Display for Checking {
         write!(f, "SSL: Checking cert \"{}\"", Text(&name[..end]))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::disallowed_methods, clippy::disallowed_macros)]
+
+    use curl_alloc::TryArc;
+    use curl_core::options::{ColdGroup as _, TlsOptions};
+    use curl_core::tls::{CaDefaults, Notes, TlsIdentity, TlsOrigin};
+    use openssl::nid::Nid;
+    use openssl::x509::X509;
+
+    use super::*;
+
+    /// `load_store` of the store `name`: what it answered, how many
+    /// certificates the trust store then holds, and what was said.
+    fn loaded(name: &CStr) -> (Result<bool, ErrorKind>, usize, Vec<String>) {
+        let id = TlsIdentity::for_tests(
+            true,
+            true,
+            TlsOptions::NONE,
+            CaDefaults::NONE,
+            TlsOrigin::First,
+        );
+        let id = TryArc::try_new(id).unwrap();
+        // SAFETY: takes nothing; the store is this function's to free.
+        let store = NonNull::new(unsafe { openssl_sys::X509_STORE_new() }).unwrap();
+        let mut notes = Notes::default();
+        let answer = TlsCx::testing(&id, b"localhost", &mut notes, |_, cx| {
+            load_store(store, name, cx)
+        });
+        // SAFETY: the store, whose objects are counted while it is alive.
+        let objects = unsafe { openssl_sys::X509_STORE_get0_objects(store.as_ptr()) };
+        // SAFETY: the store's stack of objects.
+        let held = unsafe { openssl_sys::OPENSSL_sk_num(objects.cast()) };
+        // SAFETY: the reference made above, given back once.
+        unsafe { openssl_sys::X509_STORE_free(store.as_ptr()) };
+        (answer, usize::try_from(held).unwrap(), notes.0)
+    }
+
+    /// The system's trusted roots are added to the store, as many as is
+    /// said; a store the system does not have adds none and is not made.
+    #[test]
+    fn the_system_s_roots_are_added() {
+        let (answer, held, said) = loaded(c"ROOT");
+        assert_eq!(answer, Ok(true), "{said:?}");
+        assert!(held > 0, "{said:?}");
+        let count = format!(" imported: {held} certs in ROOT.");
+        assert!(said.iter().any(|l| l.ends_with(&count)), "{said:?}");
+        let (answer, held, said) = loaded(c"curl has no such store");
+        assert_eq!((answer, held), (Ok(false), 0), "{said:?}");
+    }
+
+    /// A certificate's common name, which the choice of the certificates
+    /// refused goes by, is the one OpenSSL reads of the same certificate;
+    /// one without has none.
+    #[test]
+    fn a_common_name_is_the_certificate_s() {
+        // SAFETY: as `load_store` opens it.
+        let opened = Store(unsafe {
+            CertOpenStore(
+                CERT_STORE_PROV_SYSTEM_A,
+                0,
+                0,
+                CERT_SYSTEM_STORE_CURRENT_USER | CERT_STORE_READONLY_FLAG,
+                c"ROOT".as_ptr().cast(),
+            )
+        });
+        assert!(!opened.0.is_null());
+        let mut context: *const CERT_CONTEXT = ptr::null();
+        let mut named = 0;
+        loop {
+            // SAFETY: the store, and the certificate before.
+            context = unsafe { CertEnumCertificatesInStore(opened.0, context) };
+            if context.is_null() {
+                break;
+            }
+            // SAFETY: a certificate of the store, alive until the next call.
+            let cert = unsafe { &*context };
+            // SAFETY: its encoding, of the length it gives.
+            let der =
+                unsafe { slice::from_raw_parts(cert.pbCertEncoded, cert.cbCertEncoded as usize) };
+            let read = X509::from_der(der).unwrap();
+            let names: Vec<Vec<u8>> = read
+                .subject_name()
+                .entries_by_nid(Nid::COMMONNAME)
+                .map(|e| e.data().to_string().unwrap().into_bytes())
+                .collect();
+            // Another code page's letters are not compared.
+            if names.len() > 1 || names.iter().any(|n| !n.is_ascii()) {
+                continue;
+            }
+            let mut buf = [0u8; 256];
+            let want = names.first().map(Vec::as_slice);
+            assert_eq!(common_name(cert, &mut buf), want);
+            named += usize::from(want.is_some());
+        }
+        assert!(named > 0, "no root has a common name");
+    }
+}

@@ -7156,6 +7156,8 @@ fn header_lines_appended_during_a_redirect_do_not_go_with_the_next_request() {
 /// methods `CURLINFO_HTTPAUTH_AVAIL` gave as it was delivered.
 struct AuthAvail {
     c: *mut CURL,
+    /// What it asks for: `CURLINFO_HTTPAUTH_AVAIL` or the proxy's.
+    which: ffi::CURLINFO,
     lines: Vec<(String, c_long)>,
 }
 
@@ -7172,7 +7174,7 @@ unsafe extern "C" fn auth_avail(
             core::slice::from_raw_parts(ptr.cast::<u8>(), size * n),
         )
     };
-    let avail: c_long = info(a.c, ffi::CURLINFO_HTTPAUTH_AVAIL);
+    let avail: c_long = info(a.c, a.which);
     a.lines
         .push((String::from_utf8(b.to_vec()).unwrap(), avail));
     size * n
@@ -7193,6 +7195,7 @@ fn a_challenge_is_available_to_the_header_function_as_its_line_arrives() {
     long(c, ffi::CURLOPT_TIMEOUT, 10);
     let mut heard = AuthAvail {
         c,
+        which: ffi::CURLINFO_HTTPAUTH_AVAIL,
         lines: Vec::new(),
     };
     function(
@@ -7207,6 +7210,47 @@ fn a_challenge_is_available_to_the_header_function_as_its_line_arrives() {
     let basic = c_long::try_from(ffi::CURLAUTH_BASIC).unwrap();
     let avail: Vec<_> = heard.lines.iter().map(|(_, a)| *a).collect();
     assert_eq!(avail, [0, basic, basic, basic, basic], "{:?}", heard.lines);
+    // SAFETY: a live handle, not used again.
+    unsafe { curl_easy_cleanup(c) };
+}
+
+/// The same of a proxy's refusal of a tunnel, from the line after the one
+/// that offers them, and once the transfer is over though the proxy closed
+/// within the answer's body, as on the C build.
+#[test]
+fn a_tunnel_s_challenge_is_available_from_the_line_after_it() {
+    let (port, server) = serve(vec![
+        b"HTTP/1.1 407 No\r\nProxy-Authenticate: Basic realm=\"p\"\r\n\
+          Content-Length: 9\r\n\r\nabc",
+    ]);
+    let c = curl_easy_init();
+    let proxy = std::ffi::CString::new(format!("http://127.0.0.1:{port}/")).unwrap();
+    pointer(
+        c,
+        ffi::CURLOPT_URL,
+        c"https://origin.example/".as_ptr().cast_mut(),
+    );
+    pointer(c, ffi::CURLOPT_PROXY, proxy.as_ptr().cast_mut());
+    long(c, ffi::CURLOPT_TIMEOUT, 10);
+    let mut heard = AuthAvail {
+        c,
+        which: ffi::CURLINFO_PROXYAUTH_AVAIL,
+        lines: Vec::new(),
+    };
+    function(
+        c,
+        ffi::CURLOPT_HEADERFUNCTION,
+        auth_avail as WriteFn as *const (),
+    );
+    pointer(c, ffi::CURLOPT_HEADERDATA, &raw mut heard);
+    // SAFETY: a live handle, whose header data lives through the transfer.
+    assert_eq!(unsafe { curl_easy_perform(c) }, ffi::CURLE_RECV_ERROR);
+    server.join().unwrap();
+    let basic = c_long::try_from(ffi::CURLAUTH_BASIC).unwrap();
+    let avail: Vec<_> = heard.lines.iter().map(|(_, a)| *a).collect();
+    assert_eq!(avail, [0, 0, basic, basic], "{:?}", heard.lines);
+    let after: c_long = info(c, ffi::CURLINFO_PROXYAUTH_AVAIL);
+    assert_eq!(after, basic);
     // SAFETY: a live handle, not used again.
     unsafe { curl_easy_cleanup(c) };
 }

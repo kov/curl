@@ -404,6 +404,13 @@ witness: curl-sys-abi handle_tests::a_challenge_is_available_to_the_header_funct
 --- new
         let (host, proxy) = <(AuthMethods, AuthMethods)>::default();
 
+=== a tunnel's challenge reaches the report only as it ends
+file: crates/curl-core/src/multi/state/tunnel.rs
+witness: curl-sys-abi handle_tests::a_tunnel_s_challenge_is_available_from_the_line_after_it
+--- old
+            cx.report_mut().add_proxy_auth_offered(t.challenges.offered);
+--- new
+
 === the head parser's line grows line by line
 file: crates/curl-core/src/proto/http1/response.rs
 witness: curl-core a_get_stays_within_its_allocation_budget

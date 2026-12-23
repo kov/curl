@@ -724,6 +724,9 @@ fn line<H: Host>(
             let t = tunnel(&mut s.handshake);
             let value = fields::header_value(t.answer.line()).unwrap_or(&[]);
             let heard = t.challenges.read(value, &asked).map_err(oom)?;
+            // The report's as the line is read, for the handler of the next
+            // (`Curl_http_input_auth`).
+            cx.report_mut().add_proxy_auth_offered(t.challenges.offered);
             for note in heard.notes() {
                 let note = match note {
                     HeardNote::Problem(method) => HeadNote::AuthProblem(method),
@@ -930,7 +933,6 @@ fn finish<H: Host>(
     };
     let act = AuthAct::of(code, &offered, &asked);
     let report = cx.report_mut();
-    report.add_proxy_auth_offered(offered.proxy.offered);
     if let Some(picked) = act.proxy_picked.filter(|p| !p.is_empty()) {
         report.set_proxy_auth_used(picked);
     }

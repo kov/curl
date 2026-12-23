@@ -452,3 +452,11 @@ witness: curl-core proto::http::tests::ws::a_server_closing_leaves_the_connectio
                         && !websocket
 --- new
                         && (!websocket || true)
+
+=== a payload's next piece is masked from the mask's start
+file: crates/curl-core/src/proto/ws/frame.rs
+witness: curl-core proto::ws::tests::a_payload_in_pieces_is_masked_by_each_byte_s_place
+--- old
+            self.xori = (self.xori + piece.len()) & 3;
+--- new
+            self.xori = 0;

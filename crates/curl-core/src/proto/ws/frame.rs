@@ -642,11 +642,23 @@ impl Encoder {
     fn mask_into(&mut self, buf: &[u8], out: &mut SendBuf) -> Result<(), Stop> {
         let mut tmp = [0u8; 1024];
         for piece in buf.chunks(tmp.len()) {
-            for (t, &b) in tmp.iter_mut().zip(piece) {
-                *t = b ^ self.mask[self.xori];
-                self.xori = (self.xori + 1) & 3;
+            // Eight bytes at a time, the mask turned to where it is.
+            let mut mask = [0u8; 8];
+            for (i, m) in mask.iter_mut().enumerate() {
+                *m = self.mask[(self.xori + i) & 3];
             }
-            out.write(&tmp[..piece.len()])
+            let word = u64::from_ne_bytes(mask);
+            let tmp = &mut tmp[..piece.len()];
+            let (words, rest) = piece.as_chunks::<8>();
+            let (out_words, out_rest) = tmp.as_chunks_mut::<8>();
+            for (t, b) in out_words.iter_mut().zip(words) {
+                *t = (u64::from_ne_bytes(*b) ^ word).to_ne_bytes();
+            }
+            for ((t, b), m) in out_rest.iter_mut().zip(rest).zip(mask) {
+                *t = b ^ m;
+            }
+            self.xori = (self.xori + piece.len()) & 3;
+            out.write(tmp)
                 .map_err(|_| Stop::Failed(ErrorKind::OutOfMemory))?;
             self.remain -= piece.len() as u64;
         }

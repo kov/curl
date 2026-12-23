@@ -434,6 +434,40 @@ fn a_frame_is_masked_and_sized() {
     }
 }
 
+/// However a payload's pieces fall, each byte is masked by the mask's
+/// byte for its place in the frame: pieces shorter than a word, not a
+/// multiple of one, and longer than the encoder's buffer.
+#[test]
+fn a_payload_in_pieces_is_masked_by_each_byte_s_place() {
+    let payload: Vec<u8> = (0..5000u32).map(|i| (i * 7 % 251) as u8).collect();
+    let mut rec = Rec::default();
+    let mut enc = Encoder::default();
+    let mut out = SendBuf::new(CHUNK_SIZE, 2);
+    let len = payload.len() as u64;
+    enc.add_frame(&mut rec, text(), len, &mut out, false)
+        .unwrap();
+    let mut at = 0;
+    for n in [1, 2, 3, 5, 8, 9, 15, 1023, 1030, 1024, 7, usize::MAX] {
+        let end = at + n.min(payload.len() - at);
+        let piece = &payload[at..end];
+        assert_eq!(
+            enc.write_payload(&mut rec, piece, &mut out),
+            Ok(piece.len())
+        );
+        at = end;
+    }
+    let mut got = vec![0u8; out.len()];
+    out.read(&mut got);
+    let mask = [1u8, 2, 3, 4];
+    assert_eq!(got[4..8], mask);
+    let want: Vec<u8> = payload
+        .iter()
+        .zip(mask.iter().cycle())
+        .map(|(b, m)| b ^ m)
+        .collect();
+    assert_eq!(got[8..], want);
+}
+
 /// The masks are taken in turn from 256 random bytes drawn at once, the
 /// next 256 drawn once fewer than a mask's are left (`maskpool`, upstream
 /// de3969f8fe): the debug build's `CURL_ENTROPY` numbers spent as C's.

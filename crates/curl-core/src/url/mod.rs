@@ -119,6 +119,17 @@ pub(crate) fn find_any<const N: usize>(hay: &[u8], needles: [u8; N]) -> Option<u
         .map(|i| at + i)
 }
 
+/// Whether `s` holds a byte up to `last`, the last control byte or the
+/// space after it, or DEL, looked for eight bytes at a time.
+pub(crate) fn has_control(s: &[u8], last: u8) -> bool {
+    let (words, tail) = s.as_chunks::<8>();
+    words.iter().any(|&w| {
+        let word = u64::from_ne_bytes(w);
+        // DEL is a zero byte once xor'ed with itself.
+        has_below(word, last + 1) || has_below(word ^ (ONES * 0x7f), 1)
+    }) || tail.iter().any(|&b| b <= last || b == 0x7f)
+}
+
 /// The longest URL C accepts (`CURL_MAX_INPUT_LENGTH`); its buffers also
 /// stop just short of it.
 pub const MAX_INPUT: usize = 8_000_000;

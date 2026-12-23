@@ -1314,6 +1314,64 @@ fn only_a_suffix_s_own_cookie_is_for_it_alone() {
     );
 }
 
+/// A list that says how often it was asked whether a name is a suffix.
+#[derive(Default)]
+struct Counted(std::sync::atomic::AtomicU32);
+
+impl PublicSuffixes for Counted {
+    fn is_public_suffix(&self, _: &[u8]) -> bool {
+        self.0.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        false
+    }
+
+    fn accepts(&self, _: &[u8], _: &[u8]) -> bool {
+        true
+    }
+}
+
+/// Only a cookie that would go below its own host's name has the list
+/// asked again: each question searches the whole of it.
+#[test]
+fn a_cookie_for_its_host_alone_asks_the_list_once() {
+    let mut n = 0;
+    for (value, asked) in [
+        (&b"a=1"[..], 0),
+        (b"b=1; domain=example.com", 1),
+        (b"c=1; domain=example.com; path=/", 1),
+    ] {
+        let list = Counted::default();
+        let mut jar = running();
+        jar.set_by(
+            value,
+            server(b"example.com", b"/"),
+            Some(&list),
+            NOW,
+            &mut n,
+        )
+        .unwrap();
+        assert_eq!(jar.len(), 1);
+        assert_eq!(list.0.into_inner(), asked, "{value:?}");
+    }
+}
+
+/// A control byte or DEL is found wherever it is in a name or value, in
+/// the words looked through at once and in what is left after them.
+#[test]
+fn a_control_byte_is_found_anywhere() {
+    for len in 1..20 {
+        let clean = vec![b' '; len];
+        assert!(!invalid_octets(&clean));
+        assert!(!invalid_octets(&vec![0xff; len]));
+        for at in 0..len {
+            for bad in [0u8, 1, 0x1f, 0x7f] {
+                let mut s = clean.clone();
+                s[at] = bad;
+                assert!(invalid_octets(&s), "{bad:#x} at {at} of {len}");
+            }
+        }
+    }
+}
+
 #[test]
 fn expiry_is_capped_without_overflowing() {
     const MAX: i64 = i64::MAX;

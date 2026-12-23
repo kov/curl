@@ -474,20 +474,20 @@ witness: curl-core url::tests::finds_a_byte_as_one_at_a_time
             .iter()
 
 === DEL is a bad octet in a word
-file: crates/curl-core/src/url/encode.rs
+file: crates/curl-core/src/url/mod.rs
 witness: curl-core url::encode::tests::bad_octets_are_found_in_words_as_byte_by_byte
 --- old
-        has_below(word, control + 1) || has_below(word ^ (ONES * 0x7f), 1)
+        has_below(word, last + 1) || has_below(word ^ (ONES * 0x7f), 1)
 --- new
-        has_below(word, control + 1)
+        has_below(word, last + 1)
 
 === the control limit holds in a word as in the tail
-file: crates/curl-core/src/url/encode.rs
+file: crates/curl-core/src/url/mod.rs
 witness: curl-core url::encode::tests::bad_octets_are_found_in_words_as_byte_by_byte
 --- old
-        has_below(word, control + 1) || has_below(word ^ (ONES * 0x7f), 1)
+        has_below(word, last + 1) || has_below(word ^ (ONES * 0x7f), 1)
 --- new
-        has_below(word, control) || has_below(word ^ (ONES * 0x7f), 1)
+        has_below(word, last) || has_below(word ^ (ONES * 0x7f), 1)
 
 === a kept segment ends at the next slash, not past it
 file: crates/curl-core/src/url/path.rs

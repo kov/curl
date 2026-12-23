@@ -28,15 +28,8 @@ pub(super) fn copy(s: &[u8]) -> Result<Bytes, UrlErrorKind> {
 /// Whether `s` holds a control byte, DEL, or a space unless allowed
 /// (`badoctets`).
 pub(super) fn bad_octets(s: &[u8], allow_space: bool) -> bool {
-    use super::{ONES, has_below};
     let control = if allow_space { 0x1f } else { 0x20 };
-    // Eight bytes at a time: one below the control limit, or DEL, which
-    // xor'ed with DEL is zero.
-    let (words, tail) = s.as_chunks::<8>();
-    words.iter().any(|&w| {
-        let word = u64::from_ne_bytes(w);
-        has_below(word, control + 1) || has_below(word ^ (ONES * 0x7f), 1)
-    }) || tail.iter().any(|&b| b <= control || b == 0x7f)
+    super::has_control(s, control)
 }
 
 /// Whether a re-encoded part may turn `?` into the start of a query.

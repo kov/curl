@@ -11,7 +11,7 @@ use std::cmp::Ordering;
 
 use curl_alloc::{OutOfMemory, TryArc, TryVec as _};
 
-use crate::url::is_ip_address;
+use crate::url::{find_any, find_byte, has_control, is_ip_address};
 use expiry::Expiry;
 
 /// Why the cookie files could not be read into the jar.
@@ -954,10 +954,7 @@ fn header_cookie<'a>(
     let mut used_max_age = false;
     let mut rest = value;
     loop {
-        let end = rest
-            .iter()
-            .position(|b| matches!(b, b';' | b'\r' | b'\n' | b'='))
-            .unwrap_or(rest.len());
+        let end = find_any(rest, *b";\r\n=").unwrap_or(rest.len());
         let name = trim(&rest[..end]);
         rest = &rest[end..];
         if invalid_octets(name) {
@@ -967,10 +964,7 @@ fn header_cookie<'a>(
         let mut val: &[u8] = b"";
         if sep {
             rest = &rest[1..];
-            let end = rest
-                .iter()
-                .position(|b| matches!(b, b';' | b'\r' | b'\n'))
-                .unwrap_or(rest.len());
+            let end = find_any(rest, *b";\r\n").unwrap_or(rest.len());
             val = trim(&rest[..end]);
             rest = &rest[end..];
             if invalid_octets(val) {
@@ -1144,9 +1138,14 @@ fn on_public_suffix(
             match host {
                 Some(host) => {
                     acceptable = list.accepts(&host_low[..hlen], cookie_low);
-                    // Allowed on a public suffix, it is for that host alone;
-                    // one not allowed is dropped, whatever it goes to.
-                    if domain.eq_ignore_ascii_case(host) && list.is_public_suffix(cookie_low) {
+                    // Allowed on a public suffix, it is for that host alone.
+                    // The list is asked only where the answer changes
+                    // something, as C does: each question is a search of it.
+                    if acceptable
+                        && tailmatch
+                        && domain.eq_ignore_ascii_case(host)
+                        && list.is_public_suffix(cookie_low)
+                    {
                         tailmatch = false;
                     }
                 }
@@ -1353,7 +1352,7 @@ fn domain_hash(top: &[u8], char_signed: bool) -> usize {
 /// Whether `s` holds a control byte, which some servers refuse a request
 /// over (`invalid_octets`).
 fn invalid_octets(s: &[u8]) -> bool {
-    s.iter().any(|&b| b < 0x20 || b == 0x7f)
+    has_control(s, 0x1f)
 }
 
 /// Whether `field` is how `word` starts, as C's `strncmp` with the
@@ -1373,7 +1372,7 @@ fn strip_prefix_ignore_case<'a>(line: &'a [u8], prefix: &[u8]) -> Option<&'a [u8
 
 /// `s` up to a zero byte, as C reads a string.
 fn until_zero(s: &[u8]) -> &[u8] {
-    s.split(|&b| b == 0).next().unwrap_or_default()
+    find_byte(s, 0).map_or(s, |end| &s[..end])
 }
 
 fn is_blank(b: u8) -> bool {

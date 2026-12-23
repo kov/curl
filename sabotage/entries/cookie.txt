@@ -599,3 +599,12 @@ witness: curl-core cookie::tests::a_line_s_path_without_a_slash_drops_it
                     if !matches!(unquoted_path(field).first(), None | Some(b'/')) {
 --- new
                     if unquoted_path(field).first().is_some_and(|_| false) {
+
+=== the list is asked of a cookie for its host alone
+file: crates/curl-core/src/cookie.rs
+witness: curl-core cookie::tests::a_cookie_for_its_host_alone_asks_the_list_once
+--- old
+                    if acceptable
+                        && tailmatch
+--- new
+                    if acceptable

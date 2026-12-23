@@ -7009,6 +7009,29 @@ fn a_request_waiting_to_be_made_times_out_closing_its_connection() {
     }
 }
 
+/// A connection closed as its transfer ends is named by its host as the
+/// URL has it, an IPv6 address in its brackets (`user_hostname`): the C
+/// build's tests 1046 and 1056.
+#[test]
+fn a_connection_terminated_to_an_ipv6_address_is_named_in_brackets() {
+    use crate::options::script::{Piece, Script};
+    let (mut m, clock) = networked();
+    let (mut e, lines) = traced("tcp://[::1]:1/");
+    e.options_mut().limits.total = TimeLimit::from_millis(1000);
+    e.options_mut().script = Some(Script::new(vec![Piece::Doing]).unwrap());
+    let components = crate::components::Components::new().unwrap();
+    components.configure(b"multi");
+    e.set_components(Some(components));
+    m.add(Box::new(e), (), &mut NoEvents).unwrap();
+    perform_and_connect(&mut m);
+    clock.advance(Duration::from_millis(1000));
+    m.socket_action(SocketEvent::Timeout, &mut NoEvents)
+        .unwrap();
+    let trace = trace_of(&lines);
+    let done = "multi_done, terminating conn #0 to [::1]:1, forbid=0, close=1, premature=1";
+    assert!(trace.iter().any(|l| l.contains(done)), "{trace:?}");
+}
+
 /// A connection is its own allocation, as C's `connectdata` is, held no
 /// larger than C's (656 bytes); a transfer's lease holds a pointer to it.
 /// A transfer's slot is held by every handle added to a multi, which

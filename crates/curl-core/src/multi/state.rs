@@ -1221,8 +1221,9 @@ fn release<H: Host>(
         mstate::trace_with(cx, &[conn.bytes(), host, rest.bytes()]);
     }
     if let Released::Closed(n) | Released::Terminated(n) = &released {
-        // A connection to no host, a file's, has an empty name.
-        let (host, port) = origin.map_or((&b""[..], 0), |o| (o.name(), o.port()));
+        // A connection to no host, a file's, has an empty name; an IPv6
+        // address keeps its brackets (`user_hostname`).
+        let (host, port) = origin.map_or((&b""[..], 0), |o| (o.shown(), o.port()));
         let conn = Text::<64>::clipped(format_args!("multi_done, terminating conn {n} to ")).0;
         let rest = Text::<96>::clipped(format_args!(
             ":{port}, forbid={}, close={}, premature={}, conn_multiplex={multiplex}",

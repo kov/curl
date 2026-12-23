@@ -972,3 +972,12 @@ witness: curl-sys-abi handle_tests::a_handle_s_return_to_init_is_traced_where_it
         self.dirty.insert(id.index());
         let owner = &self.slots.get(id).expect("just added").owner;
         ev.added(id, owner.host().expect("the application's own"));
+
+=== a terminated connection's IPv6 host loses its brackets
+file: crates/curl-core/src/multi/state.rs
+witness: curl-core multi::tests::a_connection_terminated_to_an_ipv6_address_is_named_in_brackets
+features: test-util
+--- old
+origin.map_or((&b""[..], 0), |o| (o.shown(), o.port()));
+--- new
+origin.map_or((&b""[..], 0), |o| (o.name(), o.port()));

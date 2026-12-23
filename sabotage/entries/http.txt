@@ -1879,11 +1879,10 @@ file: crates/curl-core/src/proto/http.rs
 witness: curl-core proto::http::tests::read_trace::http_1_0_says_its_auth_and_reader_before_it_refuses_chunks
 features: test-util debug-hooks
 --- old
-            let proxy = (!proxy_traced).then_some((proxy_auth.used, proxy_secret));
-            say_auth(cx, proxy, notes, auth.used, credentials);
+            say_auth(cx, notes, auth.used, credentials);
             if let Some(sent) = &sent {
 --- new
-            let _ = (notes, proxy_traced, proxy_secret, credentials);
+            let _ = (notes, credentials);
             if let Some(sent) = &sent {
 
 === an HTTP/1.0 request refusing a body of unknown size fails before it says its reader

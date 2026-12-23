@@ -454,12 +454,11 @@ witness: curl-core proto::http::tests::a_proxy_s_digest_is_traced_before_its_fir
 file: crates/curl-core/src/proto/http.rs
 witness: curl-core proto::http::tests::a_proxy_s_digest_is_traced_before_its_first_challenge
 --- old
-        let proxy = (!proxy_traced).then_some((proxy_auth.used, proxy_secret));
-        say_auth(cx, proxy, notes, auth.used, credentials);
+        auth_trace(cx, "Proxy", proxy_auth.used, proxy_secret);
 --- new
-        let proxy = (!proxy_traced && proxy_auth.header.is_some())
-            .then_some((proxy_auth.used, proxy_secret));
-        say_auth(cx, proxy, notes, auth.used, credentials);
+        if proxy_auth.header.is_some() {
+            auth_trace(cx, "Proxy", proxy_auth.used, proxy_secret);
+        }
 
 === a redial looks the proxy's name up again
 file: crates/curl-core/src/conn/connect.rs
@@ -1341,3 +1340,45 @@ witness: curl-core proto::http::tests::h3_trace::an_http3_proxy_s_connect_sets_t
             first_fatal(r, quic.set_expiry(over))
 --- new
             quic.ingress(over).and_then(|()| quic.egress(over))
+=== a forwarding proxy's authentication is said after the origin's is made
+file: crates/curl-core/src/proto/http.rs
+witness: curl-core proto::http::tests::multi_trace::a_proxy_s_authentication_is_said_before_the_origin_s_is_made
+features: test-util
+--- old
+        auth_trace(cx, "Proxy", proxy_auth.used, proxy_secret);
+        let (auth_state, options) = cx.easy_mut().auth_with_options();
+        let http = &options.http;
+        let request = AuthRequest {
+            side: Side::Host,
+            origin: self.base.peer(),
+            method: self.method_line(http),
+            uri: &self.target,
+            get_or_head,
+            trusted: self.base.gate().trusted(),
+        };
+        let custom = http.headers.replaces(b"Authorization");
+        let mut said = DigestSaid::default();
+        let auth =
+            auth_state
+                .side(Side::Host)
+                .output(credentials, custom, &request, random, &mut said);
+        digest_said(cx, said, self.base.peer(), credentials);
+--- new
+        let (auth_state, options) = cx.easy_mut().auth_with_options();
+        let http = &options.http;
+        let request = AuthRequest {
+            side: Side::Host,
+            origin: self.base.peer(),
+            method: self.method_line(http),
+            uri: &self.target,
+            get_or_head,
+            trusted: self.base.gate().trusted(),
+        };
+        let custom = http.headers.replaces(b"Authorization");
+        let mut said = DigestSaid::default();
+        let auth =
+            auth_state
+                .side(Side::Host)
+                .output(credentials, custom, &request, random, &mut said);
+        digest_said(cx, said, self.base.peer(), credentials);
+        auth_trace(cx, "Proxy", proxy_auth.used, proxy_secret);

@@ -57,9 +57,9 @@ file: crates/curl-core/src/proto/http.rs
 witness: curl-core proto::http::tests::negotiate::a_forwarding_proxy_gets_the_first_token_at_once
 features: test-util
 --- old
-            let output = self.negotiate(cx, lease, Side::Proxy, get_or_head)?;
+            self.negotiate(cx, lease, Side::Proxy, get_or_head)?
 --- new
-            let output = self.negotiate(cx, lease, Side::Host, get_or_head)?;
+            self.negotiate(cx, lease, Side::Host, get_or_head)?
 
 === a proxy is negotiated with only where the origin would be trusted
 file: crates/curl-core/src/auth/http.rs

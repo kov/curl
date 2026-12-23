@@ -169,19 +169,15 @@ fn random(bytes: &mut [u8; 12]) -> Result<(), ()> {
     curl_os::random::fill(bytes).map_err(|_| ())
 }
 
-/// What C says of a request's authentication once its lines are made
-/// (`Curl_http_output_auth`): the proxy's, if not said already, the
-/// signing's `notes`, then the origin's, if it uses a method.
+/// What C says of a request's authentication with its origin once its
+/// lines are made (`Curl_http_output_auth`): the signing's `notes`, then
+/// the method, if it uses one.
 fn say_auth<H: Host>(
     cx: &mut StepCx<'_, H>,
-    proxy: Option<(AuthMethods, Option<Secret<'_>>)>,
     notes: &[Vec<u8>],
     used: AuthMethods,
     secret: Option<Secret<'_>>,
 ) {
-    if let Some((proxy_used, proxy_secret)) = proxy {
-        auth_trace(cx, "Proxy", proxy_used, proxy_secret);
-    }
     for note in notes {
         trace::info_with(cx, &[note]);
     }
@@ -1527,15 +1523,16 @@ impl Request {
             }
         };
         // Negotiate's token for the proxy is the connection's context's to
-        // make, and is said at once, before the origin's is made.
-        let proxy_traced = proxy_auth.negotiate;
+        // make.
         let proxy_auth = if proxy_auth.negotiate {
-            let output = self.negotiate(cx, lease, Side::Proxy, get_or_head)?;
-            auth_trace(cx, "Proxy", output.used, proxy_secret);
-            output
+            self.negotiate(cx, lease, Side::Proxy, get_or_head)?
         } else {
             proxy_auth
         };
+        // Said before the origin's is made, as C makes the proxy's first.
+        // Named once in use, though Digest sends nothing before its first
+        // challenge (`output_auth_headers`).
+        auth_trace(cx, "Proxy", proxy_auth.used, proxy_secret);
         let (auth_state, options) = cx.easy_mut().auth_with_options();
         let http = &options.http;
         let request = AuthRequest {
@@ -1554,14 +1551,7 @@ impl Request {
                 .output(credentials, custom, &request, random, &mut said);
         digest_said(cx, said, self.base.peer(), credentials);
         let auth = made(auth)?;
-        // The origin's likewise, after the proxy's line is made and said,
-        // as C makes the proxy's first.
-        let proxy_traced = if auth.negotiate && !proxy_traced {
-            auth_trace(cx, "Proxy", proxy_auth.used, proxy_secret);
-            true
-        } else {
-            proxy_traced
-        };
+        // Negotiate's likewise.
         let auth = if auth.negotiate {
             self.negotiate(cx, lease, Side::Host, get_or_head)?
         } else {
@@ -1591,7 +1581,6 @@ impl Request {
                 Ok(lines) => Some((signing.notes, lines.unwrap_or_default())),
                 Err(e) => {
                     // What C traces before it fails, as for SigV4.
-                    auth_trace(cx, "Proxy", proxy_auth.used, proxy_secret);
                     for note in &signing.notes {
                         trace::info_with(cx, &[note]);
                     }
@@ -1604,9 +1593,7 @@ impl Request {
                 Some(sigv4::Signing { notes, result }) => match result {
                     Ok(lines) => Some((notes, lines)),
                     Err(e) => {
-                        // What C traces before it fails: the proxy's
-                        // authenticating, and the signing's notes.
-                        auth_trace(cx, "Proxy", proxy_auth.used, proxy_secret);
+                        // What C traces before it fails.
                         for note in &notes {
                             trace::info_with(cx, &[note]);
                         }
@@ -1707,8 +1694,7 @@ impl Request {
             // before the head it makes refuses it (`Curl_http_output_auth`,
             // `set_reader`, then `http_req_set_TE`).
             let notes = signed.as_ref().map_or(&[][..], |(notes, _)| &notes[..]);
-            let proxy = (!proxy_traced).then_some((proxy_auth.used, proxy_secret));
-            say_auth(cx, proxy, notes, auth.used, credentials);
+            say_auth(cx, notes, auth.used, credentials);
             if let Some(sent) = &sent {
                 sent.upload().trace_set(cx);
             }
@@ -1920,11 +1906,8 @@ impl Request {
                 rtsp: false,
             },
         };
-        // Named once in use, though Digest sends nothing before its
-        // first challenge (`output_auth_headers`).
         let notes = signed.as_ref().map_or(&[][..], |(notes, _)| &notes[..]);
-        let proxy = (!proxy_traced).then_some((proxy_auth.used, proxy_secret));
-        say_auth(cx, proxy, notes, auth.used, credentials);
+        say_auth(cx, notes, auth.used, credentials);
         if suppressed {
             trace::info(
                 cx,

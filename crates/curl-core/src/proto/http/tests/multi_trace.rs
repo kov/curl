@@ -208,6 +208,36 @@ fn digest_starts_over_for_its_first_origin_only() {
     );
 }
 
+/// A forwarding proxy's authentication is made and said before the
+/// origin's is made (`Curl_http_output_auth`): the C build's tests 168
+/// and 335.
+#[test]
+fn a_proxy_s_authentication_is_said_before_the_origin_s_is_made() {
+    let (mut m, talk, _) = server(&[OK], false);
+    let ran = get_with(&mut m, tracing_multi(), "/", talk, |o| {
+        tunneled_digest(o);
+        o.proxy.make_mut().unwrap().tunnel = false;
+        o.set_url(Some(b"http://u:p@origin.example/")).unwrap();
+        o.http.auth = crate::options::HttpAuth(AuthMethods::DIGEST);
+    });
+    assert_eq!(ran.result, Ok(()));
+    let said: Vec<_> = ran
+        .seen
+        .text()
+        .into_iter()
+        .filter(|l| l.contains("http_digest") || l.contains("auth using"))
+        .collect();
+    assert_eq!(
+        said,
+        [
+            format!("[MULTI] [DO] http_digest, reset on peer change to 127.0.0.1:{PORT}\n"),
+            "Proxy auth using Digest with user 'u'\n".to_owned(),
+            "[MULTI] [DO] http_digest, reset on peer change to origin.example:80\n".to_owned(),
+            "Server auth using Digest with user 'u'\n".to_owned(),
+        ]
+    );
+}
+
 /// A refused connect is done with in CONNECTING, its connection
 /// terminated, and none of the request's times taken as it completes:
 /// it never got to make its request (test 1698).

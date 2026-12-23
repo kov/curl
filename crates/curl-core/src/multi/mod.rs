@@ -1829,11 +1829,12 @@ impl<H: Host> Multi<H> {
         let now = cx.rest.now;
         // HTTP's wait for a 100 is derived from its state, never stored
         // apart from it; the server's time to answer stays armed until it
-        // fires or the transfer completes, as C never clears it.
+        // fires or the transfer completes, as C never clears it. Armed for
+        // the instant itself, at each step anew: what is left of the wait,
+        // cut to whole milliseconds, would fire before the state's wait is
+        // over and be spent.
         match run.state.due() {
-            Some((kind, at)) => {
-                run.deadlines.arm_in(kind, now, at.since(now));
-            }
+            Some((kind, at)) => run.deadlines.arm_at(kind, now, at),
             None => {
                 run.deadlines.clear(TimerKind::Proto);
                 run.deadlines.clear(TimerKind::FtpAccept);

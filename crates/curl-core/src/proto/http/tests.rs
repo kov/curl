@@ -8011,6 +8011,35 @@ fn a_body_stopped_while_awaiting_a_100_stops_its_timer() {
     assert_eq!(m.timeout(), Some(Duration::from_secs(300)), "not the 100's");
 }
 
+/// A transfer run less than a millisecond before its wait for a 100 is
+/// over, as a poll that returns early runs it, still wakes for the wait's
+/// end: its timer keeps its instant.
+#[test]
+fn a_step_just_before_a_100_s_wait_ends_does_not_spend_its_timer() {
+    let (mut m, talk, clock) = server(&[OK_EMPTY], false);
+    let mut e = Easy::new();
+    let o = e.options_mut();
+    o.set_url(Some(format!("http://127.0.0.1:{PORT}/p").as_bytes()))
+        .unwrap();
+    o.method = Method::Post;
+    o.upload = UploadSource::Bytes(curl_alloc::TryArc::try_new(b"a=b".to_vec()).unwrap());
+    o.http.headers = UserHeaders::new([&b"Expect: 100-continue"[..]]).unwrap();
+    m.add(Box::new(e), (), &mut NoEvents).unwrap();
+    for _ in 0..5 {
+        m.perform(&mut NoEvents).unwrap();
+    }
+    assert_eq!(m.timeout(), Some(Duration::from_secs(1)));
+    clock.advance(Duration::from_micros(999_500));
+    for _ in 0..3 {
+        m.perform(&mut NoEvents).unwrap();
+        assert_eq!(m.timeout(), Some(Duration::from_millis(1)));
+    }
+    assert!(talk.received().ends_with(b"\r\n\r\n"), "the body waits");
+    clock.advance(Duration::from_millis(1));
+    m.perform(&mut NoEvents).unwrap();
+    assert!(talk.received().ends_with(b"\r\n\r\na=b"));
+}
+
 /// A head that fills the request's buffer leaves its body to the passes
 /// after it, read into the buffer as the head goes.
 #[test]

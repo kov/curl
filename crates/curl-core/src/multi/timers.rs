@@ -218,6 +218,12 @@ impl Deadlines {
         at
     }
 
+    /// Arm `kind` to fire at `at`, an instant already set, however little
+    /// of the wait until it is left at `now`.
+    pub(crate) fn arm_at(&mut self, kind: TimerKind, now: Instant, at: Instant) {
+        self.at[kind.ordinal()] = Some(at.min(now.after(MAX_WAIT)));
+    }
+
     /// `arm_in`, unless `kind` is armed to fire sooner, still to come, by
     /// a whole millisecond (`Curl_expire_latest`); one already due is
     /// armed again. When it fires, if it was armed.

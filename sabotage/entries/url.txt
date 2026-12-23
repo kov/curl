@@ -459,19 +459,35 @@ witness: curl-core url::encode::tests::decodes_as_c_byte_by_byte
 file: crates/curl-core/src/url/mod.rs
 witness: curl-core url::tests::finds_a_byte_as_one_at_a_time
 --- old
-            .any(|&n| has_below(word ^ (ONES * u64::from(n)), 1))
+            let zeroed = word ^ (ONES * u64::from(n));
+            marks | (zeroed
 --- new
-            .any(|&n| has_below(word ^ (ONES * u64::from(n)) << 8, 1))
+            let zeroed = word ^ ((ONES * u64::from(n)) << 8);
+            marks | (zeroed
 
 === the second of two needles is looked for in words too
 file: crates/curl-core/src/url/mod.rs
 witness: curl-core url::tests::finds_a_byte_as_one_at_a_time
 --- old
-        if needles
-            .iter()
+        let marks = needles.iter().fold(0, |marks, &n| {
 --- new
-        if needles[..1]
-            .iter()
+        let marks = needles[..1].iter().fold(0, |marks, &n| {
+
+=== the first of two needles in a word is the one found
+file: crates/curl-core/src/url/mod.rs
+witness: curl-core url::tests::finds_a_byte_as_one_at_a_time
+--- old
+        (marks != 0).then(|| marks.trailing_zeros() as usize / 8)
+--- new
+        (marks != 0).then(|| 7 - marks.leading_zeros() as usize / 8)
+
+=== the bytes past the last whole word are looked at from their start
+file: crates/curl-core/src/url/mod.rs
+witness: curl-core url::tests::finds_a_byte_as_one_at_a_time
+--- old
+        Some(last) => first(last).map(|at| hay.len() - 8 + at),
+--- new
+        Some(last) => first(last).map(|at| words.len() * 8 + at),
 
 === DEL is a bad octet in a word
 file: crates/curl-core/src/url/mod.rs

@@ -2823,11 +2823,13 @@ impl Request {
             }
             Some(HeadEvent::Line(line)) => line,
         };
-        for note in line.notes.iter() {
-            if note == framing::Note::NeedRewind {
-                needs_rewind(cx);
+        if !line.notes.is_empty() {
+            for note in line.notes.iter() {
+                if note == framing::Note::NeedRewind {
+                    needs_rewind(cx);
+                }
+                trace::info(cx, format_args!("{note}"));
             }
-            trace::info(cx, format_args!("{note}"));
         }
         // A header's first letter, in lower case: the names below are
         // looked for only on a line that starts as they do, as C's

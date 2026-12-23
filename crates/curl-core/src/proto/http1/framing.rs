@@ -133,6 +133,12 @@ impl Notes {
         self.0.iter().flatten().count()
     }
 
+    /// Whether there are none, as for most lines: the slots fill from
+    /// the first.
+    pub(crate) fn is_empty(&self) -> bool {
+        self.0[0].is_none()
+    }
+
     /// The notes, a challenge line's one by one.
     pub(crate) fn iter(&self) -> impl Iterator<Item = Note> + '_ {
         self.0.iter().flatten().flat_map(|&note| {

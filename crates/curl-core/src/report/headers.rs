@@ -166,7 +166,7 @@ impl HeaderStore {
             return Err(ErrorKind::TooLarge);
         }
         // The name runs to the colon; C's ends at a NUL too.
-        let Some(colon) = header.iter().position(|&b| b == b':' || b == 0) else {
+        let Some(colon) = crate::url::find_any(header, *b":\0") else {
             return Err(ErrorKind::BadFunctionArgument);
         };
         if header[colon] == 0 {

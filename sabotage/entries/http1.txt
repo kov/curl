@@ -90,17 +90,17 @@ witness: curl-core proto::http1::fields::tests::unit1626_values_are_read
 file: crates/curl-core/src/proto/http1/fields.rs
 witness: curl-core proto::http1::fields::tests::lines_are_verified_as_c_verifies_them
 --- old
-    let cr = find_byte(&line[..line.len().saturating_sub(2)], b'\r');
+        if at + 2 < line.len() {
 --- new
-    let cr = find_byte(&line[..line.len().saturating_sub(1)], b'\r');
+        if at + 1 < line.len() {
 
-=== a stray CR after a zero byte is the fault said
+=== a zero byte after the CR of the line's end is missed
 file: crates/curl-core/src/proto/http1/fields.rs
 witness: curl-core proto::http1::fields::tests::lines_are_verified_as_c_verifies_them
 --- old
-        (Some(n), Some(c)) if c < n => return Err(BadLine::StrayCr),
+        if line[at..].contains(&0) {
 --- new
-        (Some(n), Some(c)) if c > n => return Err(BadLine::StrayCr),
+        if line[at] == 0 {
 
 === the second line may continue the status line
 file: crates/curl-core/src/proto/http1/fields.rs
@@ -497,3 +497,11 @@ witness: curl-core proto::http1::response::tests::a_416_s_size_must_be_where_the
                 if !matches!(resume, Resume::At(from) if from.get() == size) {
 --- new
                 if !matches!(resume, Resume::AtEnd) && !matches!(resume, Resume::At(from) if from.get() == size) {
+
+=== a line's only note is not said
+file: crates/curl-core/src/proto/http1/framing.rs
+witness: curl-core proto::http::tests::a_token_goes_as_bearer
+--- old
+        self.0[0].is_none()
+--- new
+        self.0[1].is_none()

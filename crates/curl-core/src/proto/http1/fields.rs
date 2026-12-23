@@ -134,17 +134,20 @@ impl fmt::Display for BadLine {
 /// no NUL, a CR only before the line end, and a colon in a header unless
 /// it continues the one before.
 pub(crate) fn verify_line(line: &[u8], number: u32) -> Result<(), BadLine> {
-    // Each byte looked for a word at a time, as C's `memchr` does: the
-    // first of a zero byte and a carriage return before the line's last
-    // two bytes is the line's fault.
-    use crate::url::find_byte;
-    let nul = find_byte(line, 0);
-    let cr = find_byte(&line[..line.len().saturating_sub(2)], b'\r');
-    match (nul, cr) {
-        (Some(n), Some(c)) if c < n => return Err(BadLine::StrayCr),
-        (Some(_), _) => return Err(BadLine::Nul),
-        (None, Some(_)) => return Err(BadLine::StrayCr),
-        (None, None) => {}
+    // The first of a zero byte and a carriage return before the line's
+    // last two bytes is the line's fault, both looked for in one pass.
+    use crate::url::{find_any, find_byte};
+    if let Some(at) = find_any(line, *b"\0\r") {
+        if line[at] == 0 {
+            return Err(BadLine::Nul);
+        }
+        if at + 2 < line.len() {
+            return Err(BadLine::StrayCr);
+        }
+        // In the line's end, which may still hold a zero byte.
+        if line[at..].contains(&0) {
+            return Err(BadLine::Nul);
+        }
     }
     if number < 2
         || find_byte(line, b':').is_some()
@@ -264,6 +267,7 @@ mod tests {
         assert_eq!(verify_line(b"A: b\r\r\n", 3), Err(BadLine::StrayCr));
         assert_eq!(verify_line(b"A: b\r\r", 3), Ok(()), "a CR two from the end");
         // The first fault is the one said.
+        assert_eq!(verify_line(b"A: b\r\0", 3), Err(BadLine::Nul));
         assert_eq!(verify_line(b"A: \rb\0c\r\n", 2), Err(BadLine::StrayCr));
         assert_eq!(verify_line(b"A: \0b\rc\r\n", 2), Err(BadLine::Nul));
         assert_eq!(verify_line(b"no colon\r\n", 2), Err(BadLine::NoColon));

@@ -100,23 +100,31 @@ pub(crate) fn find_byte(hay: &[u8], needle: u8) -> Option<usize> {
 /// Where the first of `needles` is in `hay`, looked for eight bytes at a
 /// time as C's `strcspn` and `memchr` do, not one by one.
 pub(crate) fn find_any<const N: usize>(hay: &[u8], needles: [u8; N]) -> Option<usize> {
-    let (words, _) = hay.as_chunks::<8>();
-    let mut at = 0;
-    for &chunk in words {
-        let word = u64::from_ne_bytes(chunk);
-        // A byte equal to a needle is a zero byte once xor'ed with it.
-        if needles
-            .iter()
-            .any(|&n| has_below(word ^ (ONES * u64::from(n)), 1))
-        {
-            break;
+    // The first needle in a word, its lowest byte the first in memory: a
+    // byte equal to a needle is a zero byte once xor'ed with it, and what
+    // the subtraction borrows marks wrongly only bytes past a real one.
+    let first = |chunk: &[u8; 8]| {
+        let word = u64::from_le_bytes(*chunk);
+        let marks = needles.iter().fold(0, |marks, &n| {
+            let zeroed = word ^ (ONES * u64::from(n));
+            marks | (zeroed.wrapping_sub(ONES) & !zeroed & HIGHS)
+        });
+        (marks != 0).then(|| marks.trailing_zeros() as usize / 8)
+    };
+    let (words, tail) = hay.as_chunks::<8>();
+    for (i, chunk) in words.iter().enumerate() {
+        if let Some(at) = first(chunk) {
+            return Some(i * 8 + at);
         }
-        at += 8;
     }
-    hay[at..]
-        .iter()
-        .position(|b| needles.contains(b))
-        .map(|i| at + i)
+    if tail.is_empty() {
+        return None;
+    }
+    match hay.last_chunk::<8>() {
+        // The last eight bytes, the first of them looked at already.
+        Some(last) => first(last).map(|at| hay.len() - 8 + at),
+        None => hay.iter().position(|b| needles.contains(b)),
+    }
 }
 
 /// Whether `s` holds a byte up to `last`, the last control byte or the

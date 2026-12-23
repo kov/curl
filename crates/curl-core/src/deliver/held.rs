@@ -23,6 +23,9 @@ pub(crate) enum OutKind {
     Header(HeaderOrigin),
     /// The header handler, a status line (`CLIENTWRITE_STATUS`).
     Status(HeaderOrigin),
+    /// The header handler, a trailer of a proxy's answer to `CONNECT`,
+    /// told as a line of its head.
+    ConnectTrailer,
     /// The header handler, a line of a line protocol's answer, which is
     /// of no head (`CLIENTWRITE_INFO`).
     Info,
@@ -34,6 +37,7 @@ impl OutKind {
         match self {
             OutKind::Body | OutKind::EmptyBody | OutKind::Info => None,
             OutKind::Header(origin) | OutKind::Status(origin) => Some(origin),
+            OutKind::ConnectTrailer => Some(HeaderOrigin::Connect),
         }
     }
 }

@@ -55,7 +55,7 @@ witness: curl-core deliver::tests::a_header_line_goes_out_whole
                 Took::Part(0)
             })
         }
-        OutKind::Header(_) | OutKind::Status(_) | OutKind::Info => {
+        OutKind::Header(_) | OutKind::Status(_) | OutKind::ConnectTrailer | OutKind::Info => {
 --- new
                 Took::Part(0)
             })
@@ -64,7 +64,7 @@ witness: curl-core deliver::tests::a_header_line_goes_out_whole
             deliver(cx, kind, &bytes[..MAX_WRITE], pausable, None)?;
             deliver(cx, kind, &bytes[MAX_WRITE..], pausable, None)
         }
-        OutKind::Header(_) | OutKind::Status(_) | OutKind::Info => {
+        OutKind::Header(_) | OutKind::Status(_) | OutKind::ConnectTrailer | OutKind::Info => {
 
 === an included header line reaches the header handler first
 file: crates/curl-core/src/deliver/mod.rs

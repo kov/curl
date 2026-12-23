@@ -1979,7 +1979,8 @@ the step's end for a setup waiting past the race (§3.4).
   of the transfer (`progress::update`) as C's byte-at-a-time read does: once for each byte of the
   answer, the byte after a header line counted before the line is taken in, once for the
   connection's end, and once each time it returns for more or has the answer. A 407 is answered
-  with another `CONNECT` on the same connection, its body dropped; a 2xx records the tunnel made.
+  with another `CONNECT` on the same connection, its body dropped, but for a chunked one's
+  trailers, delivered and counted as lines of the answer's head; a 2xx records the tunnel made.
   A proxy that closes the connection on its 407 starts the setup over from its addresses
   (`ConnectMachine::redial`, cf-setup.c's "AGAIN"), at most 5 times; each connection to the proxy
   counts toward `CURLINFO_NUM_CONNECTS` as it is made.

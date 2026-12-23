@@ -1039,7 +1039,7 @@ witness: curl-core proto::http::tests::write_trace::a_header_not_kept_says_why
 file: crates/curl-core/src/deliver/mod.rs
 witness: curl-core proto::http::tests::write_trace::a_header_not_kept_says_why
 --- old
-                return header_written(cx, line, origin, pushed);
+                return header_written(cx, line, kind, pushed);
 --- new
                 return pushed;
 

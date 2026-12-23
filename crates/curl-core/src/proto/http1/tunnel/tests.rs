@@ -19,10 +19,11 @@ fn lines(
                 got.push(answer.line().to_vec());
                 let a = answer.apply().unwrap();
                 if a == Applied::End {
-                    let _ended = answer.end_head(auth_problem);
+                    let _ended = answer.end_head(auth_problem, false);
                 }
                 applied.push(a);
             }
+            Read::ChunkStart(_) | Read::Dropped(_) | Read::Trailer => {}
             Read::More | Read::Done => return (got, applied, at),
         }
     }
@@ -211,7 +212,7 @@ fn decodes_chunks_over_a_length() {
             Ok((used, Read::Line)) => {
                 at += used;
                 if a.apply().unwrap() == Applied::End {
-                    notes.push(a.end_head(false).note);
+                    notes.push(a.end_head(false, false).note);
                 }
             }
             Ok((_, read)) => panic!("read {read:?} past bad chunks"),
@@ -225,6 +226,48 @@ fn decodes_chunks_over_a_length() {
     );
 }
 
+/// A dropped chunked body's starts, bytes and trailers are given out as
+/// they are read, a byte at a time, but raw no trailers; an LF that ends
+/// a trailer alone is looked at, then read next.
+#[test]
+fn a_dropped_body_s_chunks_and_trailers_are_given_out() {
+    let read = |raw: bool| {
+        let input = b"HTTP/1.1 407 Who\r\nTransfer-Encoding: chunked\r\n\r\n\
+                      2;x\r\nok\r\n0\r\nA: b\r\nC: d\n\r\nafter";
+        let mut a = Answer::new();
+        let (mut at, mut got) = (0, Vec::new());
+        loop {
+            let (used, read) = a.read(&input[at..]).unwrap();
+            at += used;
+            match read {
+                Read::Line => {
+                    if a.apply().unwrap() == Applied::End {
+                        let _ended = a.end_head(false, raw);
+                    }
+                }
+                Read::Trailer => {
+                    got.push(format!("{:?}", String::from_utf8_lossy(a.trailer())));
+                    got.push(format!("{:?} {}", char::from(input[at]), a.looked_ahead()));
+                }
+                Read::Done => break,
+                read => got.push(format!("{read:?}")),
+            }
+        }
+        assert!(a.chunks_read() && a.done());
+        assert_eq!(&input[at..], b"after");
+        got
+    };
+    let chunks = ["ChunkStart(2)", "Dropped(1)", "Dropped(0)"];
+    assert_eq!(read(true), chunks);
+    let trailers = [
+        r#""A: b\r\n""#,
+        r"'\n' false",
+        r#""C: d\r\n""#,
+        r"'\n' true",
+    ];
+    assert_eq!(read(false), [&chunks[..], &trailers[..]].concat());
+}
+
 /// The head of `input`, applied: the notes at its end, and whether the
 /// connection then closes.
 fn head(input: &[u8]) -> (Option<Note>, bool) {
@@ -235,7 +278,7 @@ fn head(input: &[u8]) -> (Option<Note>, bool) {
         at += used;
         assert!(matches!(read, Read::Line), "{read:?}");
         if a.apply().unwrap() == Applied::End {
-            let note = a.end_head(false).note;
+            let note = a.end_head(false, false).note;
             return (note, a.closes());
         }
     }
@@ -301,7 +344,7 @@ fn refuses_what_c_refuses() {
             }
             match a.apply() {
                 Ok(Applied::End) => {
-                    let _ended = a.end_head(false);
+                    let _ended = a.end_head(false, false);
                 }
                 Ok(_) => {}
                 Err(e) => return Some(e),
@@ -406,7 +449,7 @@ fn a_line_is_held_to_c_s_buffer() {
             match read {
                 Read::Line if a.apply()? == Applied::End => return Ok(a.line().len()),
                 Read::Line => {}
-                Read::More | Read::Done => unreachable!("the head ends"),
+                _ => unreachable!("the head ends"),
             }
         }
     };
@@ -446,7 +489,7 @@ fn a_3xx_s_length_and_coding_are_read() {
             at += used;
             assert_eq!(read, Read::Line);
             if a.apply().unwrap() == Applied::End {
-                return a.end_head(false).note;
+                return a.end_head(false, false).note;
             }
         }
     };
@@ -469,6 +512,8 @@ fn a_3xx_s_length_and_coding_are_read() {
 struct Answered {
     lines: Vec<(Vec<u8>, Applied)>,
     notes: Vec<Note>,
+    /// Each start of a dropped chunk, byte of one, and trailer.
+    dropped: Vec<(Read, Vec<u8>)>,
     code: Option<u16>,
     closes: bool,
     done: bool,
@@ -486,6 +531,7 @@ fn drive(pieces: &[&[u8]], asked: &PeerAsked) -> Answered {
     let mut got = Answered {
         lines: Vec::new(),
         notes: Vec::new(),
+        dropped: Vec::new(),
         code: None,
         closes: false,
         done: false,
@@ -506,7 +552,9 @@ fn drive(pieces: &[&[u8]], asked: &PeerAsked) -> Answered {
                 let value = fields::header_value(answer.line()).unwrap_or(&[]);
                 challenges.read(value, asked).expect("no allocation fails");
             }
-            Applied::End => got.notes.extend(answer.end_head(challenges.refused()).note),
+            Applied::End => got
+                .notes
+                .extend(answer.end_head(challenges.refused(), false).note),
             Applied::Nothing | Applied::Note(_) | Applied::Traced(_) => {}
         }
         got.lines.push((answer.line().to_vec(), applied));
@@ -533,6 +581,8 @@ fn drive(pieces: &[&[u8]], asked: &PeerAsked) -> Answered {
                         break 'pieces;
                     }
                 }
+                Read::ChunkStart(_) | Read::Dropped(_) => got.dropped.push((read, Vec::new())),
+                Read::Trailer => got.dropped.push((read, answer.trailer().to_vec())),
                 Read::More => {
                     assert!(piece.is_empty() || used > 0, "no progress");
                     if piece.is_empty() {
@@ -609,7 +659,12 @@ const HEADER_LINES: &[&[u8]] = &[
     b"Proxy-authenticate: Basic\r\n",
     b"Folded: a\r\n b\r\n",
 ];
-const BODIES: &[&[u8]] = &[b"", b"abc", b"5\r\nhello\r\n0\r\n\r\n"];
+const BODIES: &[&[u8]] = &[
+    b"",
+    b"abc",
+    b"5\r\nhello\r\n0\r\n\r\n",
+    b"1\nx\n0\nA: b\nC: d\r\n\n",
+];
 
 /// An answer of whole lines, each one that says something of what
 /// follows, and a body: what reaches the end of the head most often.
@@ -667,7 +722,7 @@ fn the_filter_s_lines_are_said() {
             let (used, _) = a.read(&input.as_bytes()[at..]).unwrap();
             at += used;
             if a.apply().unwrap() == Applied::End {
-                return a.end_head(false);
+                return a.end_head(false, false);
             }
         }
     };

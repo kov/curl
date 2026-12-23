@@ -22,10 +22,12 @@ use crate::multi::cx::DriveCx;
 use crate::options::ProxyType;
 use crate::progress;
 use crate::proto::http::negotiate;
-use crate::proto::http1::fields::{self, MAX_HEADERS};
+use crate::proto::http1::chunked::ChunkError;
+use crate::proto::http1::fields;
 use crate::proto::http1::framing::Note as HeadNote;
 use crate::proto::http1::request::ProxyAuthorization;
 use crate::proto::http1::request::decimal;
+use crate::proto::http1::response;
 use crate::proto::http1::tunnel::{
     Answer, AnswerError, Applied, ConnectRequest, Read, Traced, UdpTarget,
 };
@@ -57,7 +59,7 @@ pub(crate) struct Tunnel {
     /// (`close_connection`).
     closed: bool,
     /// The answer's head bytes, against C's limit (`allheadercount`).
-    head_bytes: usize,
+    head_bytes: u64,
     /// Bytes at the front of the connection's input that progress was
     /// taken for already: the byte a line's end was checked against.
     counted: usize,
@@ -620,6 +622,17 @@ fn run<H: Host>(
         }
         match read {
             Read::Line => line(s, lent, cx)?,
+            Read::ChunkStart(size) => trace::of(
+                cx,
+                Component::Write,
+                format_args!("http_chunked, chunk start of {size} bytes"),
+            ),
+            Read::Dropped(left) => trace::of(
+                cx,
+                Component::Write,
+                format_args!("http_chunked, write 1 body bytes, {left} bytes in chunk remain"),
+            ),
+            Read::Trailer => trailer(s, lent, cx)?,
             Read::More => {}
             Read::Done => {
                 progress::update(cx, false)?;
@@ -677,17 +690,7 @@ fn line<H: Host>(
     } else {
         pipeline.header(cx, line, HeaderOrigin::Connect)?;
     }
-    let len = line.len();
-    cx.report_mut().sizes_mut().header += len as u64;
-    t.head_bytes += len;
-    if t.head_bytes > MAX_HEADERS {
-        let (bytes, max) = (t.head_bytes, MAX_HEADERS);
-        return Err(trace::fail(
-            cx,
-            ErrorKind::RecvError,
-            format_args!("Too large response headers: {bytes} > {max}"),
-        ));
-    }
+    count(&mut t.head_bytes, line.len(), cx)?;
     let applied = match t.answer.apply() {
         Ok(applied) => applied,
         Err(e) => return Err(refused(cx, e)),
@@ -733,7 +736,7 @@ fn line<H: Host>(
         }
         Applied::End => {
             let problem = cx.easy().auth.problem() || t.challenges.refused();
-            let end = t.answer.end_head(problem);
+            let end = t.answer.end_head(problem, cx.easy().options().http.raw);
             if let Some(framed) = end.framed {
                 traced(cx, format_args!("{}", framed.line("CONNECT")));
             }
@@ -746,6 +749,33 @@ fn line<H: Host>(
         }
     }
     Ok(())
+}
+
+/// A trailer of the answer's dropped body is delivered as a line of its
+/// head, though not traced as one (`httpchunk_readwrite`, `in_connect`).
+fn trailer<H: Host>(
+    s: &mut SetupMut<'_>,
+    lent: &mut Lent<'_>,
+    cx: &mut StepCx<'_, H>,
+) -> Result<(), ErrorKind> {
+    let t = tunnel(&mut s.handshake);
+    let line = t.answer.trailer();
+    let written = lent.request.pipeline().connect_trailer(cx, line);
+    trace::of_with(cx, Component::Write, &[b"wrote trailer '", line, b"'"]);
+    written?;
+    count(&mut t.head_bytes, line.len(), cx)
+}
+
+/// Count `len` bytes of the answer just delivered against the limits on a
+/// response's head (`Curl_bump_headersize`).
+fn count<H: Host>(
+    head_bytes: &mut u64,
+    len: usize,
+    cx: &mut StepCx<'_, H>,
+) -> Result<(), ErrorKind> {
+    let transfer = &mut cx.report_mut().sizes_mut().header;
+    response::count_head(len as u64, head_bytes, transfer)
+        .map_err(|e| trace::fail(cx, e.kind(), format_args!("{e}")))
 }
 
 /// The `Proxy-Authenticate` line just read, Negotiate in use with the
@@ -845,6 +875,11 @@ fn finish<H: Host>(
 ) -> Result<Ran, ErrorKind> {
     let t = tunnel(&mut s.handshake);
     if t.answer.chunks_read() {
+        trace::of(
+            cx,
+            Component::Write,
+            format_args!("http_chunk, response complete"),
+        );
         trace::info(cx, format_args!("chunk reading DONE"));
     }
     t.go(cx, State::Response);
@@ -938,6 +973,13 @@ fn finish<H: Host>(
 
 /// An answer refused, said as C says it.
 fn refused<H: Host>(cx: &mut StepCx<'_, H>, e: AnswerError) -> ErrorKind {
+    if let AnswerError::BadChunks(ChunkError::BadEnd(b)) = e {
+        trace::of(
+            cx,
+            Component::Write,
+            format_args!("http_chunk error, expected 0x0a, seeing 0x{b}x"),
+        );
+    }
     let kind = match &e {
         AnswerError::OutOfMemory => return ErrorKind::OutOfMemory,
         AnswerError::TooLarge => ErrorKind::RecvError,

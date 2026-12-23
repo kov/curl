@@ -1393,3 +1393,54 @@ features: test-util
                 .output(credentials, custom, &request, random, &mut said);
         digest_said(cx, said, self.base.peer(), credentials);
         auth_trace(cx, "Proxy", proxy_auth.used, proxy_secret);
+
+=== a trailer of a proxy's answer to CONNECT is dropped
+file: crates/curl-core/src/proto/http1/tunnel.rs
+witness: curl-core proto::http::tests::write_trace::a_connect_answer_s_trailers_are_delivered_as_c
+--- old
+                self.body = Body::Chunked(ChunkDecoder::new(raw, 0));
+--- new
+                self.body = Body::Chunked(ChunkDecoder::new(raw || true, 0));
+
+=== a CONNECT answer's trailers are given out raw too
+file: crates/curl-core/src/proto/http1/tunnel.rs
+witness: curl-core proto::http::tests::write_trace::a_connect_answer_s_trailers_are_delivered_as_c
+--- old
+                self.body = Body::Chunked(ChunkDecoder::new(raw, 0));
+--- new
+                self.body = Body::Chunked(ChunkDecoder::new(raw && false, 0));
+
+=== a trailer of a proxy's answer to CONNECT is not counted
+file: crates/curl-core/src/multi/state/tunnel.rs
+witness: curl-core proto::http::tests::write_trace::a_connect_answer_s_bad_chunks_fail_the_tunnel_as_c
+--- old
+    written?;
+    count(&mut t.head_bytes, line.len(), cx)
+--- new
+    written
+
+=== a refused trailer of a proxy's answer to CONNECT is let by
+file: crates/curl-core/src/multi/state/tunnel.rs
+witness: curl-core proto::http::tests::write_trace::a_connect_answer_s_bad_chunks_fail_the_tunnel_as_c
+--- old
+    written?;
+    count(
+--- new
+    let _refused = written;
+    count(
+
+=== a CONNECT answer's trailer is told as a response's
+file: crates/curl-core/src/deliver/held.rs
+witness: curl-core proto::http::tests::write_trace::a_connect_answer_s_trailers_are_delivered_as_c
+--- old
+            OutKind::ConnectTrailer => Some(HeaderOrigin::Connect),
+--- new
+            OutKind::ConnectTrailer => Some(HeaderOrigin::Trailer),
+
+=== a byte looked at after a CONNECT answer's trailer counts twice
+file: crates/curl-core/src/proto/http1/tunnel.rs
+witness: curl-core proto::http1::tunnel::tests::a_dropped_body_s_chunks_and_trailers_are_given_out
+--- old
+                    self.looked_ahead = n == 0;
+--- new
+                    self.looked_ahead = false;

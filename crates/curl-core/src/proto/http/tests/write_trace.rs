@@ -205,6 +205,119 @@ fn a_trailer_refused_is_not_counted() {
     assert_eq!(ran.easy.report().sizes().header(), counted as u64);
 }
 
+/// A 407 to `CONNECT` whose body is `body`, chunked, answered with
+/// credentials: the transfer over the tunnel, and what it traced from the
+/// body's start to the answer's end.
+fn tunnel_dropping(body: &[u8], set: impl FnOnce(&mut Options)) -> (Ran, Vec<String>) {
+    let (mut m, talk, _) = server(&[&[DROPPED, body].concat(), TUNNEL_UP, OK], false);
+    let ran = get_with(&mut m, writing(), "/", talk, |o| {
+        tunneled(o);
+        let proxy = o.proxy.make_mut().unwrap();
+        proxy.user = Some(b"u".to_vec());
+        proxy.password = Some(crate::hash::Secret::joined(&[b"p"]).unwrap());
+        proxy.auth = crate::options::HttpAuth(AuthMethods::ANY);
+        set(o);
+    });
+    let lines = ran
+        .seen
+        .text()
+        .iter()
+        .skip_while(|l| *l != "Ignore chunked response-body\n")
+        .skip(1)
+        .take_while(|l| !l.starts_with("CONNECT") && !l.starts_with("Proxy auth using"))
+        .map(|l| l.replace("\r\n'", "\\r\\n'").trim_end().to_owned())
+        .collect();
+    (ran, lines)
+}
+
+const DROPPED: &[u8] = b"HTTP/1.1 407 Who\r\nProxy-Authenticate: Basic realm=\"p\"\r\n\
+    Transfer-Encoding: chunked\r\n\r\n";
+
+/// The chunked body of a 407 to `CONNECT` is dropped a byte at a time,
+/// each traced, but its trailers are delivered as lines of the answer's
+/// head and counted in the header size (`httpchunk_readwrite`,
+/// `in_connect`), unless the application takes chunks undecoded. The
+/// lines, and the header sizes less the response's, are the C build's.
+#[test]
+fn a_connect_answer_s_trailers_are_delivered_as_c() {
+    let body = b"2\r\nhi\r\n0\r\nX-Trail: one\r\nX-Two: two\r\n\r\n";
+    let count = |ran: &Ran| {
+        let rest = DROPPED.len() + TUNNEL_UP.len() + OK.len() - b"ok\n".len();
+        ran.easy.report().sizes().header() - rest as u64
+    };
+    let trailers = |ran: &Ran| {
+        let headers = ran.seen.of("header");
+        headers.iter().filter(|h| h.starts_with(b"X-T")).count()
+    };
+    let start = "[WRITE] http_chunked, chunk start of 2 bytes
+        [WRITE] http_chunked, write 1 body bytes, 1 bytes in chunk remain
+        [WRITE] http_chunked, write 1 body bytes, 0 bytes in chunk remain";
+    let end = "[WRITE] http_chunk, response complete
+        chunk reading DONE";
+    let (ran, lines) = tunnel_dropping(body, |_| {});
+    assert_eq!(ran.result, Ok(()));
+    let written = "[WRITE] header_collect pushed(type=4, len=14) -> 0
+        [WRITE] [OUT] wrote 14 header bytes, type=3 -> 14
+        [WRITE] download_write header(type=54, blen=14) -> 0
+        [WRITE] client_write(type=54, len=14) -> 0
+        [WRITE] wrote trailer 'X-Trail: one\\r\\n'
+        [WRITE] header_collect pushed(type=4, len=12) -> 0
+        [WRITE] [OUT] wrote 12 header bytes, type=3 -> 12
+        [WRITE] download_write header(type=54, blen=12) -> 0
+        [WRITE] client_write(type=54, len=12) -> 0
+        [WRITE] wrote trailer 'X-Two: two\\r\\n'";
+    assert_eq!(lines, expect(&[start, written, end].join("\n")));
+    assert_eq!((trailers(&ran), count(&ran)), (2, 26));
+    // A trailer is no header line received, to the debug handler.
+    assert!(!ran.seen.of("in").contains(&b"X-Two: two\r\n".to_vec()));
+
+    // Not handed on with the rest of the answer's head, but counted.
+    let (ran, _) = tunnel_dropping(body, |o| {
+        o.proxy.make_mut().unwrap().suppress_connect_headers = true;
+    });
+    assert_eq!((ran.result, trailers(&ran), count(&ran)), (Ok(()), 0, 26));
+
+    let (ran, lines) = tunnel_dropping(body, |o| o.http.raw = true);
+    assert_eq!((ran.result, trailers(&ran), count(&ran)), (Ok(()), 0, 0));
+    assert_eq!(lines, expect(&[start, end].join("\n")));
+}
+
+/// A dropped body's trailer that cannot be a header, or that takes the
+/// answer's head past C's limit, fails the tunnel, as does a body that
+/// does not end as it must: results, words and header sizes as the C
+/// build's.
+#[test]
+fn a_connect_answer_s_bad_chunks_fail_the_tunnel_as_c() {
+    let failed = |body: &[u8]| {
+        let (ran, lines) = tunnel_dropping(body, |_| {});
+        let size = ran.easy.report().sizes().header() - DROPPED.len() as u64;
+        (ran.result.unwrap_err(), size, lines)
+    };
+    let (kind, size, lines) = failed(b"0\r\nXTrail\r\n\r\n");
+    assert_eq!((kind, size), (ErrorKind::BadFunctionArgument, 0));
+    assert_eq!(
+        lines[..4],
+        expect(
+            "Invalid response header
+            [WRITE] header_collect pushed(type=4, len=8) -> 43
+            [WRITE] client_write(type=54, len=8) -> 43
+            [WRITE] wrote trailer 'XTrail\\r\\n'"
+        )
+    );
+    let line = format!("X: {}\r\n", "a".repeat(2995));
+    let (kind, size, lines) = failed(format!("0\r\n{}\r\n", line.repeat(110)).as_bytes());
+    assert_eq!((kind, size), (ErrorKind::RecvError, 103 * 3000));
+    let bytes = DROPPED.len() + 103 * 3000;
+    let large = format!("Too large response headers: {bytes} > 307200");
+    assert!(lines.contains(&large), "{:?}", lines.last());
+    let (kind, _, lines) = failed(b"0\r\n\rZ");
+    assert_eq!(kind, ErrorKind::RecvError);
+    assert_eq!(
+        lines[0],
+        "[WRITE] http_chunk error, expected 0x0a, seeing 0x90x"
+    );
+}
+
 /// Each byte, twice.
 #[derive(Debug)]
 struct Twice;

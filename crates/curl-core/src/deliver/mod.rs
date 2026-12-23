@@ -648,6 +648,27 @@ impl Pipeline {
         line: &[u8],
         origin: HeaderOrigin,
     ) -> Result<(), ErrorKind> {
+        self.collected(cx, line, OutKind::Header(origin), origin)
+    }
+
+    /// Deliver a trailer of a proxy's answer to `CONNECT`, as a header line
+    /// of that answer: kept and told as one, its type alone a trailer's.
+    pub(crate) fn connect_trailer<H: Host>(
+        &mut self,
+        cx: &mut StepCx<'_, H>,
+        line: &[u8],
+    ) -> Result<(), ErrorKind> {
+        self.collected(cx, line, OutKind::ConnectTrailer, HeaderOrigin::Connect)
+    }
+
+    /// Deliver a header line of `kind`, kept as one of `origin`'s.
+    fn collected<H: Host>(
+        &mut self,
+        cx: &mut StepCx<'_, H>,
+        line: &[u8],
+        kind: OutKind,
+        origin: HeaderOrigin,
+    ) -> Result<(), ErrorKind> {
         if self.collects {
             let pushed = cx.report_mut().headers_mut().push(line, origin);
             // Why it is not kept, where C says (`Curl_headers_push`).
@@ -678,10 +699,10 @@ impl Pipeline {
             );
             if pushed.is_err() {
                 self.made = true;
-                return header_written(cx, line, origin, pushed);
+                return header_written(cx, line, kind, pushed);
             }
         }
-        self.deliver_header(cx, line, origin)
+        self.deliver_header(cx, line, kind)
     }
 
     /// The header line delivered, after any collecting.
@@ -689,12 +710,11 @@ impl Pipeline {
         &mut self,
         cx: &mut StepCx<'_, H>,
         line: &[u8],
-        origin: HeaderOrigin,
+        kind: OutKind,
     ) -> Result<(), ErrorKind> {
         self.made = true;
-        let kind = OutKind::Header(origin);
         let result = self.head_line(cx, line, kind);
-        header_written(cx, line, origin, result)
+        header_written(cx, line, kind, result)
     }
 
     /// Deliver header bytes of a protocol outside HTTP's family, to the
@@ -834,16 +854,16 @@ fn write_trace<H: Host>(cx: &mut StepCx<'_, H>, args: std::fmt::Arguments<'_>) {
 }
 
 /// What the write of a header `line` came to, said unless it is a
-/// trailer, which comes from the chunked decoder, past the chain's start.
+/// response's trailer, which comes from the chunked decoder, past the
+/// chain's start.
 fn header_written<H: Host>(
     cx: &mut StepCx<'_, H>,
     line: &[u8],
-    origin: HeaderOrigin,
+    kind: OutKind,
     result: Result<(), ErrorKind>,
 ) -> Result<(), ErrorKind> {
-    if origin != HeaderOrigin::Trailer {
-        let kind = WriteType::of(OutKind::Header(origin));
-        client_write(cx, kind, line.len(), result);
+    if kind != OutKind::Header(HeaderOrigin::Trailer) {
+        client_write(cx, WriteType::of(kind), line.len(), result);
     }
     result
 }
@@ -941,6 +961,7 @@ impl WriteType {
             OutKind::Info => WriteType(Self::INFO),
             OutKind::Header(o) => WriteType(Self::HEADER | origin(o)),
             OutKind::Status(o) => WriteType(Self::HEADER | Self::STATUS | origin(o)),
+            OutKind::ConnectTrailer => WriteType(Self::HEADER | Self::CONNECT | Self::TRAILER),
         }
     }
 
@@ -1009,7 +1030,7 @@ impl<H: Host> Onward for Past<'_, '_, H> {
             OutKind::EmptyBody => unreachable!("only a WebSocket's frames are empty body"),
             // Never body, whatever is included (`cw_out_write`).
             OutKind::Info => out.header(cx, bytes, kind, pausable),
-            OutKind::Header(_) | OutKind::Status(_) => {
+            OutKind::Header(_) | OutKind::Status(_) | OutKind::ConnectTrailer => {
                 // An included line is body, to be held and replayed with it.
                 if self.include_all || cx.easy().options().output.include_header {
                     out.body(cx, bytes, pausable)?;
@@ -1312,7 +1333,7 @@ fn out_type(kind: OutKind) -> u8 {
     match kind {
         OutKind::Body => 1,
         OutKind::EmptyBody => 2,
-        OutKind::Header(_) | OutKind::Status(_) | OutKind::Info => 3,
+        OutKind::Header(_) | OutKind::Status(_) | OutKind::ConnectTrailer | OutKind::Info => 3,
     }
 }
 
@@ -1342,7 +1363,9 @@ fn wrote<H: Host>(cx: &mut StepCx<'_, H>, kind: OutKind, len: usize, w: Write) {
 fn wrote_traced<H: Host>(cx: &mut StepCx<'_, H>, kind: OutKind, len: usize, w: Write) {
     let what = match kind {
         OutKind::Body | OutKind::EmptyBody => "body",
-        OutKind::Header(_) | OutKind::Status(_) | OutKind::Info => "header",
+        OutKind::Header(_) | OutKind::Status(_) | OutKind::ConnectTrailer | OutKind::Info => {
+            "header"
+        }
     };
     let otype = out_type(kind);
     let took: u64 = match w {
@@ -1438,7 +1461,7 @@ fn deliver<H: Host>(
                 Took::Part(0)
             })
         }
-        OutKind::Header(_) | OutKind::Status(_) | OutKind::Info => {
+        OutKind::Header(_) | OutKind::Status(_) | OutKind::ConnectTrailer | OutKind::Info => {
             if app_paused(cx, pausable) {
                 return Ok(Took::Part(0));
             }

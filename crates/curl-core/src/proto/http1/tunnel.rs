@@ -10,7 +10,7 @@ use std::fmt;
 
 use curl_alloc::{OutOfMemory, TryVec as _};
 
-use super::chunked::{ChunkDecoder, ChunkError};
+use super::chunked::{ChunkDecoder, ChunkError, ChunkEvent};
 use super::fields::{self, BadLine};
 use super::framing::value_of;
 use super::request::ProxyAuthorization;
@@ -141,8 +141,8 @@ pub(crate) struct Answer {
     close: bool,
     /// A line ended; the next byte says whether it goes on (`maybe_folded`).
     folded: bool,
-    /// The line given out was found whole by the byte after it, which
-    /// was looked at and left for the next read.
+    /// The line or trailer given out was found whole by the byte after it,
+    /// which was looked at and left for the next read.
     looked_ahead: bool,
     /// The line goes on: the blanks leading its next part are skipped
     /// (`leading_unfold`).
@@ -174,7 +174,7 @@ enum Body {
     HeadEnded,
     /// A body of `0` more bytes is read and dropped.
     Ignore(u64),
-    /// A chunked body is read and dropped.
+    /// A chunked body is read and dropped, but for its trailers.
     Chunked(ChunkDecoder),
     Done,
 }
@@ -184,6 +184,12 @@ enum Body {
 pub(crate) enum Read {
     /// A line is whole, to be traced and delivered, then applied.
     Line,
+    /// A dropped chunk of this many bytes starts.
+    ChunkStart(u64),
+    /// A byte of a dropped chunk, which has this many left after it.
+    Dropped(u64),
+    /// A trailer of the dropped body is whole (`trailer`), to be delivered.
+    Trailer,
     /// The input is used up.
     More,
     /// The answer ended.
@@ -378,6 +384,14 @@ impl Answer {
         &self.line
     }
 
+    /// The trailer just read, until the next read.
+    pub(crate) fn trailer(&self) -> &[u8] {
+        let Body::Chunked(decoder) = &self.body else {
+            unreachable!("a trailer ends a chunked body");
+        };
+        decoder.trailer()
+    }
+
     /// Read from `input`: how much was used, and what that came to.
     pub(crate) fn read(&mut self, input: &[u8]) -> Result<(usize, Read), AnswerError> {
         assert!(!self.whole, "the line given out is applied first");
@@ -404,27 +418,26 @@ impl Answer {
                     continue;
                 }
                 Body::Chunked(decoder) => {
-                    // Read no further than the body's end.
-                    loop {
-                        let (n, event) = decoder
-                            .feed(&input[used..])
-                            .map_err(AnswerError::BadChunks)?;
-                        let event = event.is_some();
-                        used += n;
-                        if decoder.is_done() {
+                    // A byte at a time, as C reads the answer: each is taken
+                    // stock of before what it makes is said. An LF that ends
+                    // a trailer alone is looked at, and left for the next read.
+                    let (n, event) = decoder
+                        .feed(&input[used..used + 1])
+                        .map_err(AnswerError::BadChunks)?;
+                    used += n;
+                    self.looked_ahead = n == 0;
+                    let read = match event {
+                        None => continue,
+                        Some(ChunkEvent::Start(size)) => Read::ChunkStart(size),
+                        Some(ChunkEvent::Data { left, .. }) => Read::Dropped(left),
+                        Some(ChunkEvent::Trailer(_)) => Read::Trailer,
+                        Some(ChunkEvent::Done) => {
                             self.body = Body::Done;
                             self.chunks_read = true;
-                            return Ok((used, Read::Done));
+                            Read::Done
                         }
-                        // Each chunk's start and data are given out, and
-                        // go: the body is read only to find its end.
-                        if !event {
-                            break;
-                        }
-                    }
-                    // Short of its end the decoder takes all it is given;
-                    // what it might leave is offered again.
-                    break;
+                    };
+                    return Ok((used, read));
                 }
             }
             let byte = input[used];
@@ -571,8 +584,9 @@ impl Answer {
     /// connection, unless authenticating went wrong; one with no length
     /// leaves the connection to end it, and is not read. A body encoded
     /// but not chunked ends as the connection closes, so the connection
-    /// is not asked again over, whatever the code (`single_header`).
-    pub(crate) fn end_head(&mut self, auth_problem: bool) -> HeadEnd {
+    /// is not asked again over, whatever the code (`single_header`). A
+    /// chunked body's trailers are given out unless `raw`.
+    pub(crate) fn end_head(&mut self, auth_problem: bool, raw: bool) -> HeadEnd {
         assert!(matches!(self.body, Body::HeadEnded), "the head ended");
         self.body = Body::Done;
         let mut end = HeadEnd::default();
@@ -589,7 +603,7 @@ impl Answer {
         }
         match self.framing {
             Framing::Encoded { chunked: true } => {
-                self.body = Body::Chunked(ChunkDecoder::new(true, 0));
+                self.body = Body::Chunked(ChunkDecoder::new(raw, 0));
                 end.note = Some(Note::IgnoreChunked);
             }
             Framing::Length(length) if length > 0 => {

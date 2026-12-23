@@ -152,6 +152,10 @@ impl Gate {
 fn piece(kind: OutKind, len: usize) -> usize {
     match kind {
         OutKind::Body => len.min(GATE_PIECE),
-        OutKind::EmptyBody | OutKind::Header(_) | OutKind::Status(_) | OutKind::Info => len,
+        OutKind::EmptyBody
+        | OutKind::Header(_)
+        | OutKind::Status(_)
+        | OutKind::ConnectTrailer
+        | OutKind::Info => len,
     }
 }

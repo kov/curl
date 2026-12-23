@@ -194,6 +194,12 @@ impl ChunkDecoder {
         self.state == State::Done
     }
 
+    /// The trailer just given out, until the next feed.
+    pub(crate) fn trailer(&self) -> &[u8] {
+        assert!(self.given, "a trailer was given out");
+        &self.trailer
+    }
+
     /// The input ended: the body must have.
     pub(crate) fn finish(&self) -> Result<(), ChunkError> {
         if self.is_done() {

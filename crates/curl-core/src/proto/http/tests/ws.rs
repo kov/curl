@@ -500,7 +500,7 @@ fn wss_needs_a_tls_library() {
 fn the_server_s_close_ends_the_receiving() {
     let mut e = Easy::new();
     let components = crate::components::Components::new().unwrap();
-    components.configure(b"ws");
+    components.configure(b"ws,multi");
     e.set_components(Some(components));
     let mut reply = SWITCH.to_vec();
     reply.extend_from_slice(b"\x81\x01x\x88\x02\x03\xe8");
@@ -530,6 +530,41 @@ fn the_server_s_close_ends_the_receiving() {
     );
     let said = ws.iter().filter(|l| l.contains("seen CLOSE")).count();
     assert_eq!(said, 1, "{ws:#?}");
+    ended_unmarked(&ran);
+}
+
+/// The transfer's connection was not kept, for its scheme and not for a
+/// mark on it (`PROTOPT_CONN_REUSE`).
+fn ended_unmarked(ran: &Ran) {
+    let text = ran.seen.text();
+    let gone = format!(
+        "[MULTI] [DONE] multi_done, terminating conn #0 to 127.0.0.1:{PORT}, \
+         forbid=0, close=0, premature=0, conn_multiplex=0\n"
+    );
+    let at = text.iter().position(|l| *l == gone);
+    assert_eq!(
+        at.and_then(|at| text.get(at + 1)).map(String::as_str),
+        Some("shutting down connection #0\n"),
+        "{text:#?}"
+    );
+}
+
+/// The server closing the connection without a CLOSE ends the transfer,
+/// and the connection goes for its scheme alone, as the C build's test
+/// 2301 says.
+#[test]
+fn a_server_closing_leaves_the_connection_unmarked() {
+    let mut e = Easy::new();
+    let components = crate::components::Components::new().unwrap();
+    components.configure(b"multi");
+    e.set_components(Some(components));
+    let (mut m, talk, _) = server(&[&[SWITCH, b"\x89\x00"].concat()], true);
+    let ran = get_with(&mut m, e, "/", talk, |o| {
+        let url = format!("ws://127.0.0.1:{PORT}/");
+        o.set_url(Some(url.as_bytes())).unwrap();
+    });
+    assert_eq!(ran.result, Ok(()));
+    ended_unmarked(&ran);
 }
 
 /// In callback mode the WebSocket traces as it does connect-only, in

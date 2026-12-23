@@ -2589,8 +2589,13 @@ impl Request {
                     // made is kept for the application, which finds its
                     // end as it reads (test 2304). RTSP's response may
                     // end well with the connection, its head held: kept,
-                    // to be found dead when next looked for.
-                    if !cx.easy().options().connect_only.reserves() && self.rtsp.is_none() {
+                    // to be found dead when next looked for. A WebSocket's
+                    // needs no mark: its scheme's are never kept.
+                    let websocket = matches!(self.stage, Stage::Body(Body::WebSocket));
+                    if !cx.easy().options().connect_only.reserves()
+                        && self.rtsp.is_none()
+                        && !websocket
+                    {
                         lease.get().mark_close();
                     }
                     trace::debug_info(cx, format_args!("sendrecv_dl: we are done"));
@@ -2599,7 +2604,7 @@ impl Request {
                     if self.sending() {
                         self.upload_done(cx, true);
                     }
-                    let ended = if matches!(self.stage, Stage::Body(Body::WebSocket)) {
+                    let ended = if websocket {
                         let conn = lease
                             .get()
                             .ws_lend()

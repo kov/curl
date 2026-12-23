@@ -90,11 +90,10 @@ witness: curl-core proto::ws::tests::a_raw_send_with_a_size_is_refused
 file: crates/curl-core/src/proto/http.rs
 witness: curl-core proto::http::tests::connect_only::a_websocket_head_cut_short_leaves_the_connection_unswitched
 --- old
-                    if !cx.easy().options().connect_only.reserves() && self.rtsp.is_none() {
-                        lease.get().mark_close();
+                    if !cx.easy().options().connect_only.reserves()
+                        && self.rtsp.is_none()
 --- new
-                    if self.rtsp.is_none() {
-                        lease.get().mark_close();
+                    if self.rtsp.is_none()
 
 === a ping delivered in callback mode is not answered
 file: crates/curl-core/src/deliver/ws.rs
@@ -436,3 +435,20 @@ features: test-util,debug-hooks
             eos_sent: true,
 --- new
             eos_sent: false,
+
+=== a WebSocket's connection is marked to close
+file: crates/curl-core/src/proto/http/ws.rs
+witness: curl-core proto::http::tests::ws::the_server_s_close_ends_the_receiving
+--- old
+        self.stage = Stage::Body(Body::WebSocket);
+--- new
+        self.stage = Stage::Body(Body::WebSocket);
+        lease.get().mark_close();
+
+=== a WebSocket's connection its server closed is marked to close
+file: crates/curl-core/src/proto/http.rs
+witness: curl-core proto::http::tests::ws::a_server_closing_leaves_the_connection_unmarked
+--- old
+                        && !websocket
+--- new
+                        && (!websocket || true)

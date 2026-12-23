@@ -322,8 +322,6 @@ impl Request {
             return Ok(rest.len());
         }
         self.stage = Stage::Body(Body::WebSocket);
-        // Never reused: a WebSocket's connection ends with it.
-        lease.get().mark_close();
         if self.websocket.is_some_and(|w| w.uploads) {
             trace::of(
                 cx,

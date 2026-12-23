@@ -129,6 +129,72 @@ fn http_1_0_says_its_auth_and_reader_before_it_refuses_chunks() {
     );
 }
 
+/// An upload that cannot be resumed is refused once its request's
+/// authentication is said and its reader set (`http_resume`, after
+/// `Curl_http_output_auth` and `set_reader`), as the C build traces test
+/// 1041.
+#[test]
+fn a_resumed_upload_says_its_auth_and_reader_before_it_is_refused() {
+    let (mut m, talk, _) = server(&[OK], false);
+    let ran = get_with(&mut m, tracing_read(), "/p", talk, |o| {
+        let url = format!("http://u:secret@127.0.0.1:{PORT}/p");
+        o.set_url(Some(url.as_bytes())).unwrap();
+        o.method = Method::Upload;
+        o.upload = pieces(&[b"abc"]);
+        o.resume = Some(Resume::At(crate::options::ResumeOffset::new(2).unwrap()));
+    });
+    assert_eq!(ran.result, Err(ErrorKind::BadFunctionArgument));
+    let text = ran.seen.text();
+    let refused = text
+        .iter()
+        .position(|l| l == "HTTP upload cannot be resumed\n")
+        .unwrap();
+    assert_eq!(
+        text[refused - 2..refused],
+        [
+            "Server auth using Basic with user 'u'\n",
+            "[READ] add fread reader, len=-1 -> 0\n",
+        ]
+    );
+}
+
+/// A body known to be empty has no reader of its own and its source is
+/// never read, chunked or not (`set_reader`'s `Curl_creader_set_null`):
+/// the C build's tests 1411, 515 and 1333.
+#[test]
+fn an_empty_body_has_no_reader() {
+    for chunked in [false, true] {
+        let (mut m, talk, _) = server(&[OK], false);
+        let ran = get_with(&mut m, tracing_read(), "/p", talk, |o| {
+            o.method = Method::Post;
+            o.upload = UploadSource::Bytes(curl_alloc::TryArc::try_new(Vec::new()).unwrap());
+            if chunked {
+                o.http.headers = UserHeaders::new([&b"Transfer-Encoding: chunked"[..]]).unwrap();
+            }
+        });
+        assert_eq!(ran.result, Ok(()));
+        let lines = read_lines(&ran);
+        assert_eq!(
+            lines.iter().any(|l| l.contains("added last, empty chunk")),
+            chunked,
+            "{lines:?}"
+        );
+        assert!(
+            !lines
+                .iter()
+                .any(|l| l.contains("add buf reader") || l.contains("cr_buf_read")),
+            "{lines:?}"
+        );
+        let request = String::from_utf8_lossy(&ran.request).into_owned();
+        let end = if chunked {
+            "\r\n\r\n0\r\n\r\n"
+        } else {
+            "\r\nContent-Length: 0\r\n"
+        };
+        assert!(request.contains(end), "{request}");
+    }
+}
+
 /// A handle reset lets go of its last request's readers, said while it
 /// still traces (`Curl_req_hard_reset`), its last connection forgotten
 /// already: the C build's test 532.

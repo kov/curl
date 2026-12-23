@@ -526,7 +526,12 @@ impl Request {
                 if self.upload {
                     let reader = match self.reader.take() {
                         Some(reader) => reader,
-                        None => Upload::open(cx)?,
+                        None => {
+                            let mut reader = Upload::open(cx)?;
+                            // Set as it is first read (`Curl_client_read`).
+                            reader.trace_set_when_read();
+                            reader
+                        }
                     };
                     size = reader.size();
                     self.reader = Some(reader);

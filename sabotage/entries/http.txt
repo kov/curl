@@ -460,9 +460,9 @@ witness: curl-core proto::http1::chunked::tests::encodes_pieces_as_chunks
 file: crates/curl-core/src/proto/http.rs
 witness: curl-core proto::http::tests::http_1_0_refuses_a_body_of_unknown_size
 --- old
-        if asked.is_none() && size_unknown && self.version == SentIn::Http10 {
+        } else if asked.is_none() && size_unknown && self.version == SentIn::Http10 {
 --- new
-        if false && size_unknown && self.version == SentIn::Http10 {
+        } else if false && size_unknown && self.version == SentIn::Http10 {
 
 === the library says chunked beside the application
 file: crates/curl-core/src/proto/http.rs

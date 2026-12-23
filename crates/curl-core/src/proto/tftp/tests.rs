@@ -190,7 +190,7 @@ mod over_the_wire {
     use crate::conn::io::Conversation;
     use crate::error::ErrorKind;
     use crate::options::{Method, Options, TftpBlockSize, UploadSource};
-    use crate::proto::raw::wire::{PORT, Ran, against, against_tracing};
+    use crate::proto::raw::wire::{PORT, Ran, against, against_tracing, against_tracing_with};
 
     /// A bind's `EINVAL`, on Windows in Winsock's words from C's table.
     #[cfg(unix)]
@@ -219,6 +219,26 @@ mod over_the_wire {
             o.method = Method::Upload;
             o.upload = UploadSource::Bytes(curl_alloc::TryArc::try_new(body.to_vec()).unwrap());
         })
+    }
+
+    /// An upload's reader is set as it is first read, once the server has
+    /// answered (`Curl_client_read`): the C build's tests 285 and 1243.
+    #[test]
+    fn an_upload_s_reader_is_said_as_it_is_first_read() {
+        let talk = Conversation::replies(&[&ack(0), &ack(1)], false).per_send();
+        let ran = against_tracing_with(talk, "tftp://127.0.0.1:PORT/f", b"read", |o| {
+            o.method = Method::Upload;
+            o.upload = UploadSource::Bytes(curl_alloc::TryArc::try_new(b"abc".to_vec()).unwrap());
+        });
+        assert_eq!(ran.result, Some(Ok(())), "{}", ran.text);
+        let at = |line: &str| {
+            let at = ran.text.find(line);
+            at.unwrap_or_else(|| panic!("no {line}: {}", ran.text))
+        };
+        let set = at("[READ] add buf reader, len=3 -> 0\n");
+        assert!(at("Connected for transmit\n") < set, "{}", ran.text);
+        assert!(set < at("[READ] cr_buf_read("), "{}", ran.text);
+        assert_eq!(ran.text.matches("[READ] add ").count(), 1, "{}", ran.text);
     }
 
     /// A download asks for the file with C's options, and acknowledges

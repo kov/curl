@@ -694,6 +694,10 @@ impl Request {
                 // wrong. C refuses it only under `CURLOPT_CRLF`, and says
                 // the source's length of a text transfer (DIVERGENCE.md).
                 let Some(length) = sent.as_ref().and_then(chain::Body::size) else {
+                    // Its reader is set by then.
+                    if let Some(sent) = &sent {
+                        sent.upload().trace_set(cx);
+                    }
                     return Err(trace::fail(
                         cx,
                         ErrorKind::UploadFailed,
@@ -715,9 +719,14 @@ impl Request {
                 None
             }
         };
+        // An empty body's reader is set all the same, though nothing is
+        // read; and so is one of no bytes for a request nothing is posted
+        // with (`infilesize`, zero for a GET).
+        let mut unread = None;
         if size == Some(0) {
-            sent = None;
+            unread = sent.take();
         }
+        let sets_empty = carries && unread.is_none() && options.method == Method::Get;
         let http = &options.http;
         let accept_encoding = match &http.accept_encoding {
             _ if kind != RtspRequest::Describe || headers.replaces(b"Accept-Encoding") => None,
@@ -797,7 +806,14 @@ impl Request {
                 });
                 Some(body)
             }
-            None => None,
+            None => {
+                match unread {
+                    Some(body) => body.upload().trace_set(cx),
+                    None if sets_empty => upload::trace_set_empty(cx),
+                    None => {}
+                }
+                None
+            }
         };
         self.body_sent = 0;
         let nothing_to_read = self

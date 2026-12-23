@@ -71,6 +71,22 @@ pub(crate) struct Readout {
     pub(crate) eos: bool,
 }
 
+/// The application's read function set as the reader of `size` bytes, as
+/// C traces it (`Curl_creader_set_fread`).
+fn trace_fread_set<H: Host>(cx: &mut StepCx<'_, H>, size: Option<u64>) {
+    let len = Total(size);
+    trace::of(
+        cx,
+        Component::Read,
+        format_args!("add fread reader, len={len} -> 0"),
+    );
+}
+
+/// The read function set as the reader of no bytes, which is never read.
+pub(crate) fn trace_set_empty<H: Host>(cx: &mut StepCx<'_, H>) {
+    trace_fread_set(cx, Some(0));
+}
+
 impl Upload {
     /// The body `source` gives, from its start; a tree's headers made for
     /// a request whose own lines are `request`, its names quoted as
@@ -143,6 +159,12 @@ impl Upload {
         }
     }
 
+    /// Whether it is known to be empty, a tree's never being: C sets it no
+    /// reader (`set_reader`'s `Curl_creader_set_null`).
+    pub(crate) fn is_empty(&self) -> bool {
+        !matches!(self.source, Source::Mime(_)) && self.size() == Some(0)
+    }
+
     /// The reader set for a request, as C traces it
     /// (`Curl_creader_set_buf`, `Curl_creader_set_fread`): a tree's and
     /// nothing's are set untraced.
@@ -157,12 +179,7 @@ impl Upload {
                 );
             }
             Source::Read { size, .. } => {
-                let len = Total(*size);
-                trace::of(
-                    cx,
-                    Component::Read,
-                    format_args!("add fread reader, len={len} -> 0"),
-                );
+                trace_fread_set(cx, *size);
             }
             Source::None | Source::Mime(_) => {}
         }

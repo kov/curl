@@ -1651,13 +1651,6 @@ impl Request {
             Method::Post => Some(BodyKind::Form),
             Method::Upload => Some(BodyKind::Put),
         };
-        if body.is_some() && options.resume.is_some() {
-            return Err(trace::fail(
-                cx,
-                ErrorKind::BadFunctionArgument,
-                format_args!("HTTP upload cannot be resumed"),
-            ));
-        }
         // The application's Transfer-Encoding decides whether the body is
         // chunked; otherwise one of unknown size is, which HTTP/1.0 cannot
         // send (`http_req_set_TE`).
@@ -1666,23 +1659,27 @@ impl Request {
         // (`Curl_creader_set_null`). A POST asked chunked is read to its
         // end (`set_reader`).
         // The body as it goes, its line ends converted as the options say.
+        // Nor is one known to be empty read, whatever is asked: it has no
+        // reader either.
+        let mut empty = probe;
         let mut sent = match body.filter(|_| !probe) {
             None => None,
             Some(_) => {
                 let mut upload = Upload::new(&options.upload, &http.headers, options.mime_escape())
                     .map_err(MakeError::kind)?;
+                empty = upload.is_empty();
                 if asked == Some(true) && self.method == Method::Post {
                     upload.read_to_end();
                 }
                 let sent = chain::Body::sent(upload, options.line_ends())
                     .map_err(|_| ErrorKind::OutOfMemory)?;
-                Some(sent)
+                (!empty).then_some(sent)
             }
         };
         // The client's size, and the body's as sent: unknown if its line
         // ends are converted.
         let client_size = match &sent {
-            None if probe => Some(0),
+            None if empty => Some(0),
             None => None,
             Some(sent) => sent.upload().size(),
         };
@@ -1691,20 +1688,25 @@ impl Request {
             Some(sent) => sent.size(),
         };
         let size_unknown = sent.is_some() && size.is_none();
-        if asked.is_none() && size_unknown && self.version == SentIn::Http10 {
+        let refused = if body.is_some() && options.resume.is_some() {
+            let why = "HTTP upload cannot be resumed";
+            Some((ErrorKind::BadFunctionArgument, why))
+        } else if asked.is_none() && size_unknown && self.version == SentIn::Http10 {
+            let why = "Chunky upload is not supported by HTTP 1.0";
+            Some((ErrorKind::UploadFailed, why))
+        } else {
+            None
+        };
+        if let Some((kind, why)) = refused {
             // C has said how the request authenticates and set its reader
-            // before the head it makes refuses it (`Curl_http_output_auth`,
-            // `set_reader`, then `http_req_set_TE`).
+            // before it refuses it (`Curl_http_output_auth`, `set_reader`,
+            // then `http_resume` or `http_req_set_TE`).
             let notes = signed.as_ref().map_or(&[][..], |(notes, _)| &notes[..]);
             say_auth(cx, notes, auth.used, credentials);
             if let Some(sent) = &sent {
                 sent.upload().trace_set(cx);
             }
-            return Err(trace::fail(
-                cx,
-                ErrorKind::UploadFailed,
-                format_args!("Chunky upload is not supported by HTTP 1.0"),
-            ));
+            return Err(trace::fail(cx, kind, format_args!("{why}")));
         }
         // HTTP/2 and 3 frame the body themselves, said once the head is
         // made (`http_req_set_TE`).

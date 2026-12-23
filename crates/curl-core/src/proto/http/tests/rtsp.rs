@@ -743,6 +743,58 @@ fn requests_with_bodies_are_sent_as_c_sends_them() {
     }
 }
 
+/// A request that may carry a body has its reader set, though it is
+/// refused or empty (`rtsp_setup_body`); one that may not, none. As the C
+/// build traces tests 2622 and 572.
+#[test]
+fn a_body_s_reader_is_said_though_nothing_is_read() {
+    let ok = ok_for(1);
+    let set = |set: fn(&mut Options)| {
+        let mut e = Easy::new();
+        let components = crate::components::Components::new().unwrap();
+        components.configure(b"read");
+        e.set_components(Some(components));
+        let (ran, _) = rtsp_with(e, &[&ok], false, usize::MAX, set);
+        let text = ran.seen.text();
+        let added: Vec<_> = text
+            .into_iter()
+            .filter(|l| l.starts_with("[READ] add") || l.starts_with("Cannot do CRLF"))
+            .collect();
+        (ran.result, added)
+    };
+    let fread = |n: u32| format!("[READ] add fread reader, len={n} -> 0\n");
+    assert_eq!(
+        set(|o| {
+            kind(o, RtspRequest::Announce);
+            o.method = Method::Upload;
+            o.upload = read_sized(b"v=0\n");
+            o.crlf = true;
+        }),
+        (
+            Err(ErrorKind::UploadFailed),
+            vec![
+                fread(4),
+                "Cannot do CRLF conversions on upload\n".to_owned()
+            ]
+        )
+    );
+    assert_eq!(
+        set(|o| kind(o, RtspRequest::GetParameter)),
+        (Ok(()), vec![fread(0)])
+    );
+    assert_eq!(
+        set(|o| {
+            kind(o, RtspRequest::GetParameter);
+            o.upload = bytes(b"");
+        }),
+        (
+            Ok(()),
+            vec!["[READ] add buf reader, len=0 -> 0\n".to_owned()]
+        )
+    );
+    assert_eq!(set(|_| {}), (Ok(()), vec![]));
+}
+
 /// A body whose line ends are converted is longer than its source by
 /// what reading it shows, so no length can be said of it: it is refused,
 /// under `CURLOPT_CRLF` as C refuses it, and for a text transfer where C

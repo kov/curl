@@ -465,3 +465,63 @@ witness: curl-sys-abi handle_tests::a_rewind_asks_the_application
             return Rewound::Seek(err);
 --- new
             return Rewound::Seek(i32::from(err != 0));
+
+=== a TFTP upload's reader is set unsaid
+file: crates/curl-core/src/proto/tftp.rs
+witness: curl-core proto::tftp::tests::over_the_wire::an_upload_s_reader_is_said_as_it_is_first_read
+features: test-util
+--- old
+                            reader.trace_set_when_read();
+
+--- new
+
+=== an empty body is read
+file: crates/curl-core/src/proto/http.rs
+witness: curl-core proto::http::tests::read_trace::an_empty_body_has_no_reader
+features: test-util
+--- old
+                (!empty).then_some(sent)
+--- new
+                Some(sent)
+
+=== a resumed upload is refused before its reader is said
+file: crates/curl-core/src/proto/http.rs
+witness: curl-core proto::http::tests::read_trace::a_resumed_upload_says_its_auth_and_reader_before_it_is_refused
+features: test-util
+--- old
+        let refused = if body.is_some() && options.resume.is_some() {
+            let why = "HTTP upload cannot be resumed";
+            Some((ErrorKind::BadFunctionArgument, why))
+--- new
+        let refused = if body.is_some() && options.resume.is_some() {
+            let why = "HTTP upload cannot be resumed";
+            return Err(trace::fail(cx, ErrorKind::BadFunctionArgument, format_args!("{why}")));
+
+=== an RTSP body refused for its line ends sets no reader
+file: crates/curl-core/src/proto/http/rtsp.rs
+witness: curl-core proto::http::tests::rtsp::a_body_s_reader_is_said_though_nothing_is_read
+features: test-util
+--- old
+                    if let Some(sent) = &sent {
+                        sent.upload().trace_set(cx);
+--- new
+                    if let Some(sent) = sent.as_ref().filter(|_| false) {
+                        sent.upload().trace_set(cx);
+
+=== an RTSP request that posts nothing sets no reader
+file: crates/curl-core/src/proto/http/rtsp.rs
+witness: curl-core proto::http::tests::rtsp::a_body_s_reader_is_said_though_nothing_is_read
+features: test-util
+--- old
+                    None if sets_empty => upload::trace_set_empty(cx),
+--- new
+                    None if sets_empty && false => upload::trace_set_empty(cx),
+
+=== an RTSP request with no body sets a reader
+file: crates/curl-core/src/proto/http/rtsp.rs
+witness: curl-core proto::http::tests::rtsp::a_body_s_reader_is_said_though_nothing_is_read
+features: test-util
+--- old
+let sets_empty = carries && unread
+--- new
+let sets_empty = unread

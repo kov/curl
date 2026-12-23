@@ -749,9 +749,6 @@ pub(super) fn start_leg<H: Host>(
     if started.is_ok() {
         cx.mark_now(Timer::PostQueue);
     }
-    if let Ok(Some(proto)) = &started {
-        proto.set_up_said(cx);
-    }
     let mut proto = match started {
         Ok(Some(proto)) => proto,
         Ok(None) => {
@@ -890,6 +887,10 @@ pub(super) fn start_leg<H: Host>(
         }
         _ => origin,
     };
+    // Set up by the protocol the connection speaks, a proxy's if it takes
+    // the request as HTTP, once where it goes is known
+    // (`setup_connection_internals`).
+    proto.set_up_said(cx);
     // Its TLS, wanted: from the start for a secured scheme; else the TLS
     // a connection not over it is upgraded to, or may be, for a scheme
     // that may reuse TLS or where TLS is asked for. The settings it is

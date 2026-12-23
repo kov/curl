@@ -981,3 +981,19 @@ features: test-util
 origin.map_or((&b""[..], 0), |o| (o.shown(), o.port()));
 --- new
 origin.map_or((&b""[..], 0), |o| (o.name(), o.port()));
+
+=== a request is set up before its proxy is chosen
+file: crates/curl-core/src/multi/state/leg.rs
+witness: curl-core proto::http::tests::multi_trace::an_ftp_url_forwarded_is_set_up_as_http
+features: test-util
+--- old
+    if started.is_ok() {
+        cx.mark_now(Timer::PostQueue);
+    }
+--- new
+    if started.is_ok() {
+        cx.mark_now(Timer::PostQueue);
+    }
+    if let Ok(Some(proto)) = &started {
+        proto.set_up_said(cx);
+    }

@@ -1340,6 +1340,17 @@ witness: curl-core proto::http::tests::h3_trace::an_http3_proxy_s_connect_sets_t
             first_fatal(r, quic.set_expiry(over))
 --- new
             quic.ingress(over).and_then(|()| quic.egress(over))
+
+=== a forwarded FTP request loses its credentials
+file: crates/curl-core/src/proto/base.rs
+witness: curl-core proto::http::tests::a_forwarded_ftp_url_carries_its_credentials
+--- old
+            credentials: self.credentials,
+            gate: self.gate,
+--- new
+            credentials: None,
+            gate: self.gate,
+
 === a forwarding proxy's authentication is said after the origin's is made
 file: crates/curl-core/src/proto/http.rs
 witness: curl-core proto::http::tests::multi_trace::a_proxy_s_authentication_is_said_before_the_origin_s_is_made

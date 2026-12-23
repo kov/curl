@@ -65,13 +65,13 @@ impl RequestBase {
 
     /// The request a forwarding proxy is sent to `peer` in place of this
     /// one (FTP's, made as HTTP's): the gate moves with it, decided for
-    /// the URL's origin, which stays the transfer's; a pipeline of its own
-    /// and no credentials, which it reads again.
+    /// the URL's origin, which stays the transfer's, and the credentials
+    /// it let the request have; a pipeline of its own.
     pub(super) fn forwarded(self, peer: Origin, pipeline: Pipeline) -> RequestBase {
         RequestBase {
             peer,
             pipeline,
-            credentials: None,
+            credentials: self.credentials,
             gate: self.gate,
             first: self.first,
         }

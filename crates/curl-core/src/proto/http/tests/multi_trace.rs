@@ -238,6 +238,28 @@ fn a_proxy_s_authentication_is_said_before_the_origin_s_is_made() {
     );
 }
 
+/// An FTP URL handed to an HTTP proxy is set up as the HTTP request it
+/// goes as: FTP's own setup is not said, and its credentials are looked
+/// for once. The C build's tests 208 and 299.
+#[test]
+fn an_ftp_url_forwarded_is_set_up_as_http() {
+    let mut e = Easy::new();
+    let components = Components::new().unwrap();
+    components.configure(b"multi,ftp");
+    e.set_components(Some(components));
+    let (mut m, talk, _) = server(&[OK], false);
+    let ran = get_with(&mut m, e, "/", talk, |o| {
+        o.set_url(Some(b"ftp://u:p@origin.example/a")).unwrap();
+        o.set_proxy_url(Some(format!("127.0.0.1:{PORT}").into_bytes()))
+            .unwrap();
+    });
+    assert_eq!(ran.result, Ok(()));
+    let text = ran.seen.text();
+    let said = |what: &str| text.iter().filter(|l| l.contains(what)).count();
+    assert_eq!(said("[FTP]"), 0, "{text:#?}");
+    assert_eq!(said("transfer credentials"), 1, "{text:#?}");
+}
+
 /// A refused connect is done with in CONNECTING, its connection
 /// terminated, and none of the request's times taken as it completes:
 /// it never got to make its request (test 1698).

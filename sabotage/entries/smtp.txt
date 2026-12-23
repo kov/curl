@@ -294,9 +294,6 @@ features: test-util
     if started.is_ok() {
         cx.mark_now(Timer::PostQueue);
     }
-    if let Ok(Some(proto)) = &started {
-        proto.set_up_said(cx);
-    }
 --- new
     if let Ok(Some(proto)) = &started {
         proto.set_up_said(cx);

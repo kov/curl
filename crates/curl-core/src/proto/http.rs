@@ -823,7 +823,8 @@ impl Request {
     /// in place of the FTP request whose `base` it takes: its gate was
     /// decided for the URL's origin, which stays the transfer's origin
     /// (`Curl_auth_allowed_to_host`), not for the HTTP peer the request
-    /// is addressed as.
+    /// is addressed as, and its credentials are the ones that gate let it
+    /// have, looked for once (`url_set_data_creds`).
     pub(crate) fn forwarding<H: Host>(
         url: &Url,
         base: RequestBase,
@@ -833,7 +834,8 @@ impl Request {
         let (peer, target) = Request::addressed(url, HTTP, cx)?;
         let peer = curl_alloc::TryArc::try_new(peer).map_err(|_| ErrorKind::OutOfMemory)?;
         let base = base.forwarded(peer, Pipeline::collecting());
-        Request::credentialed(url, HTTP, base, target, before, cx)
+        curl_alloc::try_box(Request::fresh(base, target, before))
+            .map_err(|_| ErrorKind::OutOfMemory)
     }
 
     /// A request of `scheme` on `base` for `target`, with the credentials

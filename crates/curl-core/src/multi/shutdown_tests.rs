@@ -1905,6 +1905,45 @@ fn a_share_s_internal_trace_says_its_connections_close() {
     );
 }
 
+/// The filter of a proxy's tunnel, which only passes the bytes, is said
+/// to shut down and to go with the connection, as the C build's tool says
+/// it of a connection through one (pytest test_10_06's lines).
+#[test]
+fn a_tunnel_s_filter_is_said_to_shut_down_and_go() {
+    use crate::components::{Component, Components, Level};
+    let up = b"HTTP/1.1 200 Connection established\r\n\r\n";
+    let talk = Conversation::replies(&[up, OK], false);
+    let (mut m, _wire, _clock) = answering(&[(1, std::slice::from_ref(&talk))]);
+    let components = Components::new().unwrap();
+    components.set(Component::H1Proxy, Level::Info);
+    components.set(Component::Tcp, Level::Info);
+    let written = Written::default();
+    m.trace_internally_to(
+        components,
+        crate::handler::Handler::text(written.clone()).unwrap(),
+    );
+    let mut ev = Rec::default();
+    let mut e = closing(1);
+    let options = e.options_mut();
+    options
+        .set_proxy_url(Some(b"http://127.0.0.1:1".to_vec()))
+        .unwrap();
+    options.proxy.make_mut().unwrap().tunnel = true;
+    let id = m.add(e, (), &mut ev).unwrap();
+    by_perform(&mut m, id, &mut ev);
+    assert_eq!(
+        written.lines(),
+        [
+            "* [H1-PROXY] shut down successfully",
+            "* [TCP] cf_socket_shutdown, fd=1000",
+            "* [TCP] shut down successfully",
+            "* [H1-PROXY] destroy",
+            "* [TCP] destroy",
+            "* [TCP] cf_socket_close, fd=1000",
+        ]
+    );
+}
+
 /// Under the debug build's `CURL_DEBUG`, as the share is made, its
 /// internal trace is on once a transfer uses it, with that transfer's
 /// components, the process's: the share says on standard error what C's

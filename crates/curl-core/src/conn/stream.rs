@@ -255,16 +255,18 @@ impl Stream {
     /// Move its shutdown on: each layer from the top, past the `shut`
     /// done already, one at a time, then the socket's own, the 1 KB drain
     /// (`Curl_cshutdn_try_once_idx`). A layer that waits ends the try; one
-    /// that fails ends the shutdown.
+    /// that fails ends the shutdown. `chain` is its connection's.
     pub(crate) fn shutdown(
         &mut self,
         cx: &mut dyn LayerCx,
         traced: Component,
-        shut: &mut usize,
+        chain: Option<&super::chain::Chain>,
+        shut: &mut super::layer::ShutLayers,
     ) -> Result<Handshake, ErrorKind> {
+        let (socket, kept) = (self.socket.socket(), Some(&self.kept));
         if self
             .layers
-            .shutdown(self.socket.socket(), Some(&self.kept), traced, cx, shut)?
+            .shutdown(socket, kept, traced, cx, chain, shut)?
             == Handshake::Waiting
         {
             return Ok(Handshake::Waiting);

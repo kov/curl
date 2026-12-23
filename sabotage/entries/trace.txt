@@ -1059,6 +1059,34 @@ witness: curl-core proto::http::tests::write_trace::a_transfer_encoding_without_
 --- new
         walked.is_ok()
 
+=== a connection's passing filters shut down unsaid
+file: crates/curl-core/src/conn/shutdown.rs
+witness: curl-core multi::shutdown_tests::a_tunnel_s_filter_is_said_to_shut_down_and_go
+features: test-util
+--- old
+        let chain = self.conn.chain();
+        match &mut
+--- new
+        let chain = self.conn.chain().filter(|_| false);
+        match &mut
+
+=== a tunnel's filter goes unsaid with its connection
+file: crates/curl-core/src/conn/shutdown.rs
+witness: curl-core multi::shutdown_tests::a_tunnel_s_filter_is_said_to_shut_down_and_go
+features: test-util
+--- old
+    let chain = trace.and_then(|_| conn.chain());
+--- new
+    let chain = trace.and_then(|_| conn.chain()).filter(|_| false);
+
+=== a passing filter is said before the layers above it
+file: crates/curl-core/src/conn/chain.rs
+witness: curl-core conn::chain::tests::a_passing_filter_is_found_over_the_layers_below_it
+--- old
+.filter(|&&(f, _)| is_layer(f)).count();
+--- new
+.filter(|&&(f, _)| is_layer(f)).count() + 1;
+
 === a reset still names the last connection as it says the readers go
 file: crates/curl-core/src/easy.rs
 witness: curl-core proto::http::tests::read_trace::a_reset_says_the_readers_go

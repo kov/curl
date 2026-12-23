@@ -1030,20 +1030,31 @@ impl LayerStack {
     /// done already, counting each that finishes: a layer starts once the
     /// one above is done (`Curl_cshutdn_try_once_idx`). The socket's sends
     /// and receives are traced as `traced`, as those of a transfer are.
+    /// The filters of `chain` between them that only pass the bytes have
+    /// nothing to do, and are said to be done with the layer above.
     pub(crate) fn shutdown(
         &mut self,
         socket: &dyn Socket,
         kept: Option<&SocketKept>,
         traced: Component,
         cx: &mut dyn LayerCx,
-        shut: &mut usize,
+        chain: Option<&super::chain::Chain>,
+        shut: &mut ShutLayers,
     ) -> Result<Handshake, ErrorKind> {
         let layers = self
             .layers
             .as_deref_mut()
             .map_or(&mut [][..], Vec::as_mut_slice);
-        while *shut < layers.len() {
-            let (below, top) = layers.split_at_mut(layers.len() - 1 - *shut);
+        let passed = |cx: &mut dyn LayerCx, left: usize| {
+            for filter in chain.iter().flat_map(|c| c.passing_over(left)) {
+                cx.of(filter, format_args!("shut down successfully"));
+            }
+        };
+        if !std::mem::replace(&mut shut.begun, true) {
+            passed(cx, layers.len());
+        }
+        while shut.done < layers.len() {
+            let (below, top) = layers.split_at_mut(layers.len() - 1 - shut.done);
             let below = Below {
                 layers: below,
                 socket,
@@ -1069,7 +1080,8 @@ impl LayerStack {
                     return Err(kind);
                 }
             }
-            *shut += 1;
+            shut.done += 1;
+            passed(cx, layers.len() - shut.done);
         }
         Ok(Handshake::Done)
     }
@@ -1179,6 +1191,17 @@ impl Layer for Lingering {
         }
         below.send(cx, bytes)
     }
+}
+
+/// How far the shutdown of a stream's layers got.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct ShutLayers {
+    /// Its layers already shut down, counted from the top: the shutdown
+    /// goes down the stack, a layer's starting once the one above is done
+    /// (`Curl_cshutdn_try_once_idx`).
+    pub(crate) done: usize,
+    /// It was tried: what passes the bytes above all the layers is done.
+    begun: bool,
 }
 
 /// Layers for the tests of what the stack asks of its layers.

@@ -511,6 +511,21 @@ impl Chain {
             .map(|&(filter, _)| filter)
             .filter(|&f| is_setup(f) || f == Component::H1Proxy)
     }
+
+    /// The filters that hold no layer of the connection, only passing its
+    /// bytes once connected, with exactly `layers` of the chain's layers
+    /// below them, top first. A layer is counted from the socket, as one
+    /// put on in place is on top of those the chain has.
+    pub(crate) fn passing_over(&self, layers: usize) -> impl Iterator<Item = Component> + '_ {
+        let filters = &self.filters[..self.len];
+        filters
+            .iter()
+            .enumerate()
+            .filter_map(move |(at, &(filter, _))| {
+                let below = filters[at..].iter().filter(|&&(f, _)| is_layer(f)).count();
+                (passes(filter) && below == layers).then_some(filter)
+            })
+    }
 }
 
 /// The handshakes whose filters a chain holds.
@@ -523,6 +538,20 @@ struct Handshakes {
     tls: bool,
     /// The origin's QUIC filter, over a CONNECT-UDP tunnel.
     quic: bool,
+}
+
+/// A filter that did its work as it connected, and only passes the bytes
+/// from then on.
+fn passes(filter: Component) -> bool {
+    matches!(filter, Component::Socks | Component::H1Proxy)
+}
+
+/// A filter a layer of the connection's stream does the work of.
+fn is_layer(filter: Component) -> bool {
+    matches!(
+        filter,
+        Component::Ssl | Component::SslProxy | Component::H2Proxy | Component::Capsule
+    )
 }
 
 /// A filter that is only there while the chain connects (`CF_TYPE_SETUP`).
@@ -863,6 +892,27 @@ mod tests {
             ]
         );
         assert_eq!(up.reduced().to_string(), "[CHAIN][H3-PROXY][UDP]<fd=4>");
+    }
+
+    /// A filter that only passes the bytes is found by the layers below it,
+    /// whatever is put on top of the chain.
+    #[test]
+    fn a_passing_filter_is_found_over_the_layers_below_it() {
+        let filters = [
+            Component::Ssl,
+            Component::H1Proxy,
+            Component::SslProxy,
+            Component::Socks,
+            Component::Tcp,
+        ]
+        .map(|f| (f, true));
+        let chain = Chain::attempt(&filters, Some(FD));
+        for chain in [chain, chain.under(Component::Ssl, true)] {
+            let over = |layers| chain.passing_over(layers).collect::<Vec<_>>();
+            assert_eq!(over(2), []);
+            assert_eq!(over(1), [Component::H1Proxy]);
+            assert_eq!(over(0), [Component::Socks]);
+        }
     }
 
     /// Through an HTTP proxy's CONNECT-UDP, the race is the proxy's, in

@@ -90,19 +90,19 @@ fn layers_shut_down_from_the_top_one_at_a_time() {
             .unwrap();
     }
     let mut cx = crate::conn::layer::Silent(clock.now());
-    let mut shut = 0;
+    let mut shut = crate::conn::layer::ShutLayers::default();
     let mut tries = Vec::new();
     for _ in 0..3 {
         tries.push(
             stream
-                .shutdown(&mut cx, crate::components::Component::Tcp, &mut shut)
+                .shutdown(&mut cx, crate::components::Component::Tcp, None, &mut shut)
                 .unwrap(),
         );
     }
     use Handshake::{Done, Waiting};
     assert_eq!(tries, [Waiting, Waiting, Done]);
     assert_eq!(*log.lock().unwrap(), ["top", "top", "bottom", "bottom"]);
-    assert_eq!(shut, 2);
+    assert_eq!(shut.done, 2);
     assert_eq!(talk.reads(), (1, 1024), "drained once, last");
     net.close(stream.into_socket());
 }
@@ -172,8 +172,8 @@ fn a_shutdown_reads_through_the_socket_s_knobs() {
             .push(curl_alloc::try_box(Awaits).unwrap())
             .unwrap();
         let mut cx = crate::conn::layer::Silent(clock.now());
-        let mut shut = 0;
-        let r = stream.shutdown(&mut cx, crate::components::Component::Tcp, &mut shut);
+        let mut shut = crate::conn::layer::ShutLayers::default();
+        let r = stream.shutdown(&mut cx, crate::components::Component::Tcp, None, &mut shut);
         let reads = talk.reads().0;
         net.close(stream.into_socket());
         (r, reads)

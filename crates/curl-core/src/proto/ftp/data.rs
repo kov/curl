@@ -46,8 +46,8 @@ pub(crate) struct DataTls {
 /// How far the data connection's shutdown got.
 #[derive(Clone, Copy, Debug)]
 struct Shut {
-    /// Its layers shut down so far.
-    layers: usize,
+    /// How far its layers' got.
+    layers: crate::conn::layer::ShutLayers,
     /// When it started, its time counted from then (`shutdown_start_ms`).
     since: crate::time::Instant,
 }
@@ -638,7 +638,7 @@ impl DataConn {
             Some(Phase::Listening { sock, .. }) => (None, Some((sock.socket(), Events::IN))),
             Some(Phase::Up { stream, shaken, .. }) => {
                 let events = match self.shut {
-                    Some(shut) => stream.shutdown_pollset(shut.layers, Events::NONE),
+                    Some(shut) => stream.shutdown_pollset(shut.layers.done, Events::NONE),
                     // A handshake waits for what its layer says.
                     None if !*shaken => stream.adjust_pollset(Events::IN),
                     None if transfer.is_empty() => Events::NONE,
@@ -675,7 +675,7 @@ impl DataConn {
             }
             // Its TLS is the layer on top: shut down first, it says nothing
             // once it is.
-            Phase::Up { .. } if self.shut.is_some_and(|shut| shut.layers > 0) => return None,
+            Phase::Up { .. } if self.shut.is_some_and(|shut| shut.layers.done > 0) => return None,
             Phase::Up { stream, .. } => (stream.query(LayerQuery::TlsWaits), stream.socket()),
             Phase::Listening { sock, .. } => return Some(SideSays::Listening(sock.key())),
             Phase::Refused(_) | Phase::Failed(_) => return None,
@@ -693,7 +693,7 @@ impl DataConn {
     /// shutdown's: a try once it is out fails, and one not done arms the
     /// transfer's `SHUTDOWN` timer for what is left of it.
     pub(crate) fn shutdown<H: Host>(&mut self, cx: &mut StepCx<'_, H>) -> Result<bool, ErrorKind> {
-        let Some(Phase::Up { stream, .. }) = self.phase.as_mut() else {
+        let Some(Phase::Up { stream, chain, .. }) = self.phase.as_mut() else {
             return Ok(true);
         };
         let socket = self.socket;
@@ -701,7 +701,7 @@ impl DataConn {
         let limit = ConnSettings::DEFAULT.shutdown_time();
         let started = self.shut.is_some();
         let shut = self.shut.get_or_insert(Shut {
-            layers: 0,
+            layers: crate::conn::layer::ShutLayers::default(),
             since: now,
         });
         let spent =
@@ -721,7 +721,9 @@ impl DataConn {
                     format_args!("shutdown start on secondary connection"),
                 );
             }
-            Ok::<_, ErrorKind>(stream.shutdown(cx, socket, &mut shut.layers)? == Handshake::Done)
+            Ok::<_, ErrorKind>(
+                stream.shutdown(cx, socket, Some(chain), &mut shut.layers)? == Handshake::Done,
+            )
         })?;
         if !done {
             cx.side_shutdown_in(left);
@@ -761,7 +763,7 @@ impl DataConn {
     fn discard_now<H: Host>(&mut self, cx: &mut StepCx<'_, H>) {
         cx.as_second(|cx| {
             // A chain not connected all the way has its setup's filters
-            // still, which go first.
+            // still, which go first; one that is, a tunnel's alone.
             let (left, open) = match self.phase.as_ref() {
                 Some(Phase::Up {
                     stream,
@@ -769,8 +771,8 @@ impl DataConn {
                     chain,
                     ..
                 }) => {
-                    let left = (!shaken).then_some(*chain);
-                    (left, Some(stream.socket().key().get()))
+                    let left = if *shaken { chain.reduced() } else { *chain };
+                    (Some(left), Some(stream.socket().key().get()))
                 }
                 Some(Phase::Listening { sock, .. } | Phase::Refused(sock)) => {
                     (None, Some(sock.key().get()))
@@ -949,7 +951,7 @@ mod tests {
                 tls: None,
                 socket: Component::Tcp,
                 shut: shutdown.then(|| Shut {
-                    layers: 0,
+                    layers: crate::conn::layer::ShutLayers::default(),
                     since: crate::time::Clock::now(&clock),
                 }),
             };

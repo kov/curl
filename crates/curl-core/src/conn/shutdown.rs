@@ -68,10 +68,8 @@ impl ConnSettings {
 #[derive(Debug)]
 pub(crate) struct Shutting {
     conn: Conn,
-    /// Its layers already shut down, counted from the top: the shutdown
-    /// goes down the stack, a layer's starting once the one above is done
-    /// (`Curl_cshutdn_try_once_idx`).
-    shut: usize,
+    /// How far its layers' shutdown got.
+    shut: super::layer::ShutLayers,
     /// When the shutdown started, in milliseconds after the connection
     /// was created as C counts them (C's `shutdown.start_ms`).
     started_ms: i64,
@@ -117,7 +115,7 @@ impl Shutting {
         let started_ms = now.ms_since(conn.created);
         Shutting {
             conn,
-            shut: 0,
+            shut: super::layer::ShutLayers::default(),
             started_ms,
             tried: false,
             said: false,
@@ -314,12 +312,15 @@ impl Shutting {
             }
         }
         let socket = self.conn.socket_component();
+        let chain = self.conn.chain();
         match &mut self.conn.transport {
-            Transport::Stream(stream) => match stream.shutdown(&mut cx, socket, &mut self.shut) {
-                Ok(Handshake::Waiting) if self.once => Tried::Cut,
-                Ok(Handshake::Waiting) => Tried::Waiting,
-                Ok(Handshake::Done) | Err(_) => Tried::Done,
-            },
+            Transport::Stream(stream) => {
+                match stream.shutdown(&mut cx, socket, chain.as_ref(), &mut self.shut) {
+                    Ok(Handshake::Waiting) if self.once => Tried::Cut,
+                    Ok(Handshake::Waiting) => Tried::Waiting,
+                    Ok(Handshake::Done) | Err(_) => Tried::Done,
+                }
+            }
             // A datagram socket is not drained: C reads the dangling bytes
             // off a TCP socket alone (`cf_socket_shutdown`).
             Transport::Datagram(_) => Tried::Done,
@@ -383,7 +384,7 @@ impl Shutting {
             let line = self.conn.line().expect("a goodbye awaits on a line");
             return Some((stream.socket(), line.goodbye_wants()));
         }
-        let events = stream.shutdown_pollset(self.shut, self.conn.goodbye_wants());
+        let events = stream.shutdown_pollset(self.shut.done, self.conn.goodbye_wants());
         (!events.is_empty()).then(|| (stream.socket(), events))
     }
 
@@ -396,7 +397,7 @@ impl Shutting {
                 trace: Some(trace),
                 room: None,
             };
-            stream.say_shutdown_pollset(self.shut, &mut cx);
+            stream.say_shutdown_pollset(self.shut.done, &mut cx);
         }
     }
 
@@ -428,6 +429,7 @@ fn terminate(
         );
     }
     let component = conn.socket_component();
+    let chain = trace.and_then(|_| conn.chain());
     let socket = match conn.transport {
         Transport::Local => None,
         Transport::Stream(stream) => Some(stream.into_socket()),
@@ -436,6 +438,9 @@ fn terminate(
     if let Some(socket) = socket {
         if let Some(t) = trace {
             let fd = socket.key().get();
+            for filter in chain.iter().flat_map(|c| c.discarded()) {
+                t.of(filter, format_args!("destroy"));
+            }
             t.of(component, format_args!("destroy"));
             t.of(component, format_args!("cf_socket_close, fd={fd}"));
             // Said by a multi's (`Curl_multi_will_close`), not a share's.

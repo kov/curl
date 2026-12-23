@@ -3294,6 +3294,19 @@ fn a_data_connection_s_stalled_tunnel_runs_out_of_the_connect_limit() {
     );
 }
 
+/// What `said` says of the data connection's filters from its shutdown
+/// on.
+fn ends(said: &str) -> Vec<&str> {
+    let from = said
+        .find("shutdown start on secondary connection\n")
+        .unwrap_or_else(|| panic!("no shutdown: {said}"));
+    said[from..]
+        .lines()
+        .filter(|l| l.contains("-1] shut down") || l.contains("-1] destroy"))
+        .map(|l| l.strip_prefix("[0-0] ").unwrap_or(l))
+        .collect()
+}
+
 /// The data connection goes through the HTTP proxy's tunnel as the
 /// control connection does, with a `CONNECT` of its own to the port the
 /// server named, on the origin's name (`ftp_control_addr_dup`); its
@@ -3306,7 +3319,7 @@ fn the_data_connection_tunnels_through_the_proxy() {
     let talk = through(&[], TUNNELED);
     let file = Conversation::replies(&[&[TUNNELED, b"hello"].concat()], true).per_send();
     let mut m = proxied(&talk, &file);
-    let (id, body, text) = added(&mut m, URL, |o| {
+    let (id, body, text) = added_tracing(&mut m, URL, Easy::new(), b"all", |o| {
         o.set_proxy_url(Some(format!("http://127.0.0.1:{PROXY_PORT}").into_bytes()))
             .unwrap();
         let proxy = o.proxy.make_mut().unwrap();
@@ -3341,6 +3354,18 @@ fn the_data_connection_tunnels_through_the_proxy() {
     );
     let established = "CONNECT tunnel established, response 200";
     assert_eq!(said.matches(established).count(), 2, "{said}");
+    // Its tunnel's filter shuts down and goes with it, as the C build
+    // traces test 714.
+    assert_eq!(
+        ends(&said),
+        [
+            "[H1-PROXY-1] shut down successfully",
+            "[TCP-1] shut down successfully",
+            "[H1-PROXY-1] destroy",
+            "[TCP-1] destroy",
+        ],
+        "{said}"
+    );
     let removed = m.remove(id, &mut NoEvents).unwrap();
     assert_eq!(removed.easy.report().connects(), 2);
 }
@@ -3514,6 +3539,17 @@ fn the_data_connection_goes_through_the_socks_proxy() {
     );
     assert!(
         said.contains("Hostname 127.0.0.1 was found in DNS cache"),
+        "{said}"
+    );
+    // The SOCKS filter shuts down, and goes unsaid, as the C build traces
+    // test 706.
+    assert_eq!(
+        ends(&said),
+        [
+            "[SOCKS-1] shut down successfully",
+            "[TCP-1] shut down successfully",
+            "[TCP-1] destroy",
+        ],
         "{said}"
     );
 }

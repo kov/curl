@@ -1373,6 +1373,7 @@ fn a_get_through_a_socks5_proxy_over_a_unix_socket_with_the_record_late_races() 
         [HTTPS-CONNECT] adjust_pollset -> 0, 1 socks
         [DNS] [HTTPS] ares_take_result, result=6, ares_result=0, ares_status=1, dns=not found
         [HTTPS-CONNECT] HTTPS-RR not available
+        [HTTPS-CONNECT] connect -> 0, done=0
         [HTTPS-CONNECT] connect -> 0, done=1
         [HTTPS-CONNECT] removing connected setup filter
         [HTTPS-CONNECT] destroy",

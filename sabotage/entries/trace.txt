@@ -1087,6 +1087,14 @@ witness: curl-core conn::chain::tests::a_passing_filter_is_found_over_the_layers
 --- new
 .filter(|&&(f, _)| is_layer(f)).count() + 1;
 
+=== a SOCKS target's lookup starts within the HTTPS filter's call
+file: crates/curl-core/src/multi/state/socks.rs
+witness: curl-core proto::http::tests::setup_trace::a_socks_target_s_lookup_starts_as_the_https_filter_s_call_ends
+features: test-util
+--- old
+    super::https::call_ended(lent.https, cx, Ok(false));
+--- new
+
 === a reset still names the last connection as it says the readers go
 file: crates/curl-core/src/easy.rs
 witness: curl-core proto::http::tests::read_trace::a_reset_says_the_readers_go

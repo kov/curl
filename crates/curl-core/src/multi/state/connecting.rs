@@ -108,6 +108,9 @@ pub(super) struct Lent<'a> {
     /// What the setup knows of the origin's HTTPS record, which the
     /// origin's TLS takes its ECH configurations from.
     pub(super) record: https::RecordNow<'a>,
+    /// The HTTPS connect filter whose call the handshake runs in, if the
+    /// setup has one.
+    pub(super) https: Option<https::HttpsConnect>,
 }
 
 /// Which of a transfer's connections a setup makes: the one it is made
@@ -192,6 +195,7 @@ impl Connecting {
             negotiate,
             record_ask,
             record,
+            https,
             ..
         } = self;
         let record = https::RecordNow::of(record_ask.as_ref(), record.as_ref());
@@ -208,6 +212,7 @@ impl Connecting {
                 negotiate,
                 rank: ConnRank::First,
                 record,
+                https: *https,
             },
         )
     }

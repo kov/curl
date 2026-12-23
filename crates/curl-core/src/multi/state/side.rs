@@ -219,6 +219,7 @@ impl SideSetup {
                 // A second connection's protocol is not HTTP's, and asks
                 // for no record.
                 record: super::https::RecordNow::Known(None),
+                https: None,
             };
             // The tunnel looks at the time left on each lap (`H1_CONNECT`,
             // `cf_h2_proxy_connect`), on the clock read now: judged on the

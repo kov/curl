@@ -723,6 +723,34 @@ fn a_socks_wait_to_an_https_origin_says_the_socket_s_too() {
     }
 }
 
+/// Through a SOCKS proxy to an `https` origin, the destination's DNS
+/// filter is above the HTTPS connect filter: it starts once that filter's
+/// call ended, the proxy's handshake waiting. The C build's pytest
+/// test_40_02.
+#[test]
+fn a_socks_target_s_lookup_starts_as_the_https_filter_s_call_ends() {
+    let (_, libraries) = super::tls::tls();
+    let welcome = crate::tls::fake::WELCOME;
+    let response = crate::tls::fake::records(OK).unwrap();
+    let replies: [&[u8]; 4] = [b"\x05\x00", SOCKS5_GRANTED, welcome, &response];
+    let talk = Conversation::replies(&replies, false)
+        .per_send()
+        .late_replies();
+    let mut m = serving(Peer::Accepts, &[&talk]);
+    let mut e = Easy::new();
+    let components = Components::new().unwrap();
+    components.configure(b"dns,https-connect");
+    e.set_components(Some(components));
+    e.set_libraries(libraries.clone());
+    let ran = get_with(&mut m, e, "/", talk, |o| {
+        through_socks(o, "socks5", b"https://localhost:8990/a");
+    });
+    assert_eq!(ran.result, Ok(()));
+    let said = lines_of(&ran);
+    let starts = said_at(&said, "[DNS] [A+AAAA] cf_dns_start host localhost:8990");
+    assert_eq!(said[starts - 1], "[HTTPS-CONNECT] connect -> 0, done=0");
+}
+
 /// The lines of a run about the DNS filters' own life and the SOCKS
 /// filter's adding.
 fn name_lines(ran: &Ran) -> Vec<String> {

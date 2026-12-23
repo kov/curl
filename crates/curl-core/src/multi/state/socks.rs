@@ -294,8 +294,9 @@ fn run<H: Host>(
 }
 
 /// The handshake waits, on its socket or for the destination's address:
-/// as it first does, the destination's DNS filter, above it, starts, and
-/// the filters below it are connected again (`cf_dns_connect`).
+/// as it first does, the destination's DNS filter, above it, starts once
+/// the call of the filters below it ended, and those are connected again
+/// (`cf_dns_connect`).
 fn waits<H: Host>(
     s: &mut SetupMut<'_>,
     lent: &mut Lent<'_>,
@@ -305,6 +306,7 @@ fn waits<H: Host>(
         return Ok(Ran::Blocked);
     }
     let leg = lent.route.socks().expect("through a SOCKS proxy");
+    super::https::call_ended(lent.https, cx, Ok(false));
     super::names::target_started(cx, leg.to, leg.version.ip(lent.route.ip()));
     look(s, lent, cx)?;
     // Asked as it started, it is not again as the chain below it is.

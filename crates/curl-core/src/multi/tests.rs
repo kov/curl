@@ -5791,13 +5791,23 @@ fn a_transfer_let_out_of_pending_scans_its_netrc_again() {
     let o = e.options_mut();
     o.netrc.make_mut().unwrap().mode = NetrcMode::Optional;
     o.netrc.make_mut().unwrap().file = Some(path.as_os_str().as_encoded_bytes().to_vec());
-    m.add(Box::new(tracing(e, b"multi")), (), &mut NoEvents)
+    m.add(Box::new(tracing(e, b"multi,read")), (), &mut NoEvents)
         .unwrap();
     m.perform(&mut NoEvents).unwrap();
     assert_eq!(m.census().pending, 1);
     m.remove(a, &mut NoEvents).unwrap();
     m.perform(&mut NoEvents).unwrap();
     std::fs::remove_file(&path).unwrap();
+    let out = trace_of(&lines);
+    let out = out
+        .iter()
+        .skip_while(|l| *l != "[MULTI] [PENDING] -> [CONNECT]\n")
+        .filter(|l| !l.contains("multi changed"));
+    assert_eq!(
+        out.map(String::as_str).nth(1),
+        Some("[READ] client_reset, clear readers\n"),
+        "its request starts over (`Curl_req_hard_reset`)"
+    );
     let said: Vec<String> = trace_of(&lines)
         .into_iter()
         .filter(|l| l.contains("NETRC") || l.contains("netrc:") || l.contains("-> [CONNECT]"))

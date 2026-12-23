@@ -1803,9 +1803,8 @@ impl<H: Host> Multi<H> {
             let unstarted = matches!(run.state, TransferState::Init);
             // One waiting waits no longer (`mstate_enter_completed`).
             if matches!(run.state, TransferState::Pending) {
-                self.pending
-                    .take(id)
-                    .expect("a waiting transfer's plan is queued");
+                let waited = self.pending.take(id);
+                assert!(waited, "a waiting transfer is queued");
             }
             run.state = std::mem::replace(&mut run.state, TransferState::Init)
                 .fail(ErrorKind::AbortedByCallback);

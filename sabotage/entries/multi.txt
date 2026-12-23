@@ -1062,10 +1062,8 @@ file: crates/curl-core/src/multi/state.rs
 witness: curl-core multi::tests::a_removed_waiting_transfer_is_let_out_no_more
 --- old
             TransferState::Pending => {
-                cx.rest
-                    .pending
-                    .take(cx.me)
-                    .expect("a waiting transfer's plan is queued");
+                let waited = cx.rest.pending.take(cx.me);
+                assert!(waited, "a waiting transfer is queued");
                 return;
             }
 --- new
@@ -1076,9 +1074,8 @@ file: crates/curl-core/src/multi/mod.rs
 witness: curl-core multi::tests::a_dead_multi_fails_a_waiting_transfer_out_of_the_queue
 --- old
             if matches!(run.state, TransferState::Pending) {
-                self.pending
-                    .take(id)
-                    .expect("a waiting transfer's plan is queued");
+                let waited = self.pending.take(id);
+                assert!(waited, "a waiting transfer is queued");
             }
 --- new
 
@@ -1240,9 +1237,9 @@ file: crates/curl-core/src/multi/state.rs
 witness: curl-core proto::http::tests::a_transfer_out_of_time_as_its_protocol_connect_starts_fails_there
 features: test-util
 --- old
-            TransferState::Setup(_) => PassCheck::Connect,
+            TransferState::Setup => PassCheck::Connect,
 --- new
-            TransferState::Setup(_) => PassCheck::Connect,
+            TransferState::Setup => PassCheck::Connect,
             TransferState::ProtoConnect(_) => PassCheck::Skipped,
 
 === a transfer out of time as DO starts makes its request
@@ -1319,15 +1316,6 @@ witness: curl-core multi::tests::a_transfer_leaving_lets_the_one_waiting_out_fir
         self.trace_membership(id, "removed from", ev);
         self.wake_pending(now, ev);
 
-=== a transfer let out of PENDING does not say its credentials again
-file: crates/curl-core/src/multi/state/leg.rs
-witness: curl-core proto::http::tests::multi_trace::a_connection_closed_at_once_is_said_by_the_next_step
---- old
-        crate::proto::set_out_again(cx);
-        return Ok(());
---- new
-        return Ok(());
-
 === multi_done says the request premature for its result
 file: crates/curl-core/src/multi/state.rs
 witness: curl-core proto::telnet::tests::an_ended_exchange_moves_nothing_more
@@ -1371,3 +1359,23 @@ witness: curl-core proto::ftp::tests::a_download_done_out_of_time_draws_the_mete
                     if d.reached == Reached::Unmade {
 --- new
                     if d.reached != Reached::Unmade {
+
+=== a wildcard download that waits for a connection is forgotten
+file: crates/curl-core/src/multi/state/leg.rs
+witness: curl-core proto::ftp::tests::a_wildcard_download_that_waited_gets_its_files
+--- old
+            if let Some(wildcard) = plan.proto.take_wildcard() {
+                run.wildcard = Some(wildcard);
+            }
+--- new
+            drop(plan.proto.take_wildcard());
+
+=== a transfer let out of PENDING starts its request over unsaid
+file: crates/curl-core/src/multi/state/leg.rs
+witness: curl-core multi::tests::a_transfer_let_out_of_pending_scans_its_netrc_again
+features: test-util
+--- old
+    upload::trace_reset(cx, false);
+    match parse_url(&run.url
+--- new
+    match parse_url(&run.url

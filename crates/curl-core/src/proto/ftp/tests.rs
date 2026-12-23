@@ -3656,6 +3656,37 @@ fn a_wildcard_download_gets_each_file_the_listing_matches() {
     }
 }
 
+/// A wildcard download that waits for a connection is one still as it
+/// sets out again: it gets its files over the connection it waited for.
+#[test]
+fn a_wildcard_download_that_waited_gets_its_files() {
+    let talk = control(&[
+        b"150 here\r\n226 done\r\n",
+        b"250 at the top\r\n",
+        b"250 there\r\n",
+        b"229 Entering Extended Passive Mode (|||8022|)\r\n",
+        b"200 ascii\r\n",
+        b"150 here\r\n226 done\r\n",
+        b"229 Entering Extended Passive Mode (|||8022|)\r\n",
+        b"200 binary\r\n",
+        b"150 here\r\n226 done\r\n",
+    ]);
+    let line = b"-rw-r--r--    1 u g       5 Jan 17 11:01 a.txt\r\n";
+    let (file, list, a) = (data(b"hello"), data(line), data(b"aaaaa"));
+    let mut m = serving(&[&talk], &[&file, &list, &a]);
+    m.conn_limits_mut().max_host = std::num::NonZeroU32::new(1);
+    let (first, _, _) = added(&mut m, URL, |_| {});
+    let (second, body, text) = added(&mut m, WILDCARD, |o| {
+        o.line.make_mut().unwrap().ftp.wildcard = true;
+    });
+    m.perform(&mut NoEvents).unwrap();
+    assert_eq!(m.census().pending, 1);
+    let results = [first, second].map(|id| drive_to_completion(&mut m, id, &mut NoEvents).unwrap());
+    let said = text.text();
+    assert_eq!(results, [Ok(()), Ok(())], "{said}");
+    assert_eq!(*body.0.lock().unwrap(), b"aaaaa", "{said}");
+}
+
 /// Counts the notifications it is told of, and takes them.
 #[derive(Default)]
 struct Notified(Vec<crate::multi::Notification>);

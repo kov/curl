@@ -629,17 +629,6 @@ fn say_credentials<H: Host>(cx: &mut StepCx<'_, H>, shown: Option<&crate::auth::
     }
 }
 
-/// A request let out of PENDING says again the credentials it set out
-/// with, as C's `Curl_connect` says them as it looks for a connection
-/// anew (`url_set_data_creds_netrc`), where no `.netrc` is asked for:
-/// with one, the file kept since the first pass is scanned again
-/// (`netrc_unkept`), which says what it found.
-pub(crate) fn set_out_again<H: Host>(cx: &mut StepCx<'_, H>) {
-    let shown = cx.easy_mut().shown_credentials.take();
-    say_credentials(cx, shown.as_ref());
-    cx.easy_mut().shown_credentials = shown;
-}
-
 /// C's `.netrc` step outside the making of a request: for one whose
 /// protocol sends no credentials, one not made because its protocol is
 /// not built or not allowed, or one let out of PENDING, which takes what
@@ -1627,15 +1616,6 @@ impl ProtoState {
             #[cfg(any(test, feature = "test-util"))]
             ProtoState::Null | ProtoState::Stall | ProtoState::Tcp(_) => None,
             base => base.base_mut().map(|b| &mut b.pipeline),
-        }
-    }
-
-    /// The request authenticates with `credentials` from here, as one let
-    /// out of PENDING takes what it found then; one with none to send
-    /// drops them.
-    pub(crate) fn set_credentials(&mut self, credentials: Option<Credentials>) {
-        if let Some(base) = self.base_mut() {
-            base.credentials = credentials;
         }
     }
 

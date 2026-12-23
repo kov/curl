@@ -28,7 +28,7 @@ numbers are those of `SCOPE.md`.
    the variant (msgsent is `Completed`'s `Message`); the trace's `MState` agrees with it,
    PENDING exactly while the variant is `Pending`, which the debug build's check holds. The
    only stored set that is a separate fact is `dirty` (a work queue). The pending queue is not
-   one: it owns the `Plan` of each transfer in `Pending`, keyed by its id, and the debug
+   one: it holds the id of each transfer in `Pending`, and the debug
    build's check holds its entries to the `Pending` variants both ways. Counters are an
    index with one writer (the transition function) and a full recount in the debug build after
    every pass.
@@ -899,7 +899,7 @@ pub struct Multi<H: Host = NoHost> {
     tls: Option<TlsShared>,          // what the TLS library keeps across its connections
     shutdowns: ShutdownSet,          // the connections saying goodbye, whichever pool they left
     limits: ConnLimits,              // MAXCONNECTS, MAX_HOST_CONNECTIONS, MAX_TOTAL_CONNECTIONS
-    pending: PendingQueue,           // the transfers waiting for a connection, each one's Plan
+    pending: PendingQueue,           // the transfers waiting for a connection
     sockets: SocketTable<H::Socket>, // fd → users and what each waits for, told, assigned value
     clock: SharedClock,              // the system's; a test's own under test-util
     net: Box<dyn Net + Send>,
@@ -1030,7 +1030,7 @@ socket's assigned value) are offered without the `H` part or not at all.
 pub(crate) enum TransferState {
     Init,                              // added, not yet run
     Pending,                           // PENDING: no lease, runs only when its time is up
-    Setup(Plan),                       // CONNECT from PENDING: let look for a connection again
+    Setup,                             // CONNECT from PENDING: let look for a connection again
     Connecting(Connecting),            // holds a lease on a ConnSlot::Connecting
     LoggingIn(LoggingIn),              // CONNECTING too: FTP's filter logs in over the chain below it
     ProtoConnect(Attached),            // PROTOCONNECT: one step, never waited in
@@ -1069,7 +1069,7 @@ pub(crate) enum AfterRequest { Complete, Nothing, // Nothing: a wildcard downloa
 pub(crate) struct Completed { outcome: Result<(), ErrorKind> }  // its message: the Tally's
 ```
 
-The pending queue (`multi/pending.rs`, C's `multi->pending`) holds, by row, the `Plan` of each
+The pending queue (`multi/pending.rs`, C's `multi->pending`) holds, by row, the id of each
 transfer in `Pending`, with a bitset of its rows to walk them a word at a time and the row last
 let out (`last_pending_mid`). Room is reserved as a transfer is added, so starting to wait
 allocates nothing. An entry is reached only by the full `TransferId` it went in with. A
@@ -1079,10 +1079,12 @@ and as a dead multi fails it. Letting one out takes the first row after the one 
 or else the first row; a look that finds none after starts the next from the first row too
 (`multi_schedule_pending`). Insertion order does not matter: the order is C's, by row.
 
-A queued plan, and `Setup`'s, hold what the setup made before it looked for a connection, so that only
-the search is made again: the route, built once per leg, which `Connecting` keeps and reads its
-destination and target from. Its IP version alone is read again as a waiting transfer looks
-again, as C, which makes its connection anew then, reads `set.ipver`.
+A transfer let out keeps nothing of what it was to be: `leg::set_out_again` plans it anew from
+the URL it asked for and its options as they are then, through the code that planned it first
+(`leg::set_out`), as C runs `Curl_connect` again. What the application changed while it waited
+(a login, a proxy, an IP version, how far TLS is asked for) is what it goes by, and a new option
+needs nothing said here. The route is built once per look and kept by `Connecting`, which reads
+its destination and target from it.
 
 **The protocol decides what follows an exchange; the engine carries it out.** When an exchange
 is complete, the engine asks the protocol (`ProtoState::exchanged`), which answers with an
@@ -2699,8 +2701,7 @@ with `PROTOPT_SSL`) or the STARTTLS upgrade's (`OriginTls::Upgrade`), each a `Ro
 `Wanted` on a transfer's route, `Made` on a connection's (§4.9); `cold` is `RouteCold { ip,
 delegation, proxy_delegation, local, login, use_ssl, ftp, ssh, login_setup, login_options, haproxy, socks }` behind one shared pointer, none when a route
 has none of it, as few do (it keeps every connection's slot at C's size): the `IpVersion`
-other than any (`NetRoute::ip`; a waiting transfer that reads another as it looks again
-changes a copy, `NetRoute::set_ip`), the GSS-API delegation to the origin and to the proxy, the local end, the credentials a connection logs in with for a scheme without
+other than any (`NetRoute::ip`), the GSS-API delegation to the origin and to the proxy, the local end, the credentials a connection logs in with for a scheme without
 `PROTOPT_CREDSPERREQUEST` (moved there from the request, which then holds none), the
 `CURLOPT_USE_SSL` level, what FTP and SSH set up with (FTP's account, `CCC`, `AUTH` order
 and `EPSV`/`EPRT`), how a SASL connection logs in (`LoginSetup`: the mechanisms allowed, the

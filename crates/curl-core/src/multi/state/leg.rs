@@ -102,32 +102,22 @@ fn load<H: Host>(run: &mut Run, cx: &mut StepCx<'_, H>) -> Result<(), ErrorKind>
 }
 
 /// A request let out of PENDING sets out again as C's `Curl_connect`
-/// does as it looks for a connection anew (`url_set_data_creds_netrc`):
-/// its credentials said again where no `.netrc` is asked for; with one,
-/// the file the handle kept from the first pass scanned again for its URL
-/// and what it gives said, a failure the transfer's; a file the first
-/// pass could not read is read now. What that finds is the request's
-/// credentials from here, and its route's for a scheme that logs in per
-/// connection, as C's connection is made anew with them.
-pub(super) fn set_out_again<H: Host>(
-    run: &mut Run,
-    cx: &mut StepCx<'_, H>,
-    plan: &mut Plan,
-) -> Result<(), ErrorKind> {
-    if cx.easy().options().netrc.mode == crate::options::NetrcMode::Ignored {
-        crate::proto::set_out_again(cx);
-        return Ok(());
+/// does, from the URL it asked for and the options as they are then: what
+/// it was to be, whom for and by what way are all found anew, so what the
+/// application changed as it waited is what it goes by.
+pub(super) fn set_out_again<H: Host>(run: &mut Run, cx: &mut StepCx<'_, H>) -> TransferState {
+    // The request starts over (`Curl_req_hard_reset`). It keeps no
+    // resolve's record: it waits before any lookup, and its leg let go of
+    // those of the request before as it started.
+    upload::trace_reset(cx, false);
+    match parse_url(&run.url, cx.easy().options(), true) {
+        Ok(url) => set_out(run, cx, url),
+        Err(UrlRefused::Rejected(refused)) => {
+            let why = format_args!("URL rejected: {refused}");
+            TransferState::Init.fail(trace::fail(cx, url_error(refused), why))
+        }
+        Err(UrlRefused::Failed(kind)) => TransferState::Init.fail(kind),
     }
-    // Parsed again from what it asked for, as C parses `state.url` again.
-    let asked = parse_url(&run.url, cx.easy().options(), true);
-    let url = match asked {
-        Ok(url) => url,
-        Err(UrlRefused::Rejected(e)) => return Err(url_error(e)),
-        Err(UrlRefused::Failed(kind)) => return Err(kind),
-    };
-    let found = crate::proto::netrc_unkept(&url, &mut run.first, cx)?;
-    plan.renew_credentials(found)
-        .map_err(|OutOfMemory| ErrorKind::OutOfMemory)
 }
 
 /// The first leg of a transfer whose URL the parser refused: C's SETUP
@@ -680,13 +670,19 @@ pub(super) fn retry_request<H: Host>(
 pub(super) fn start_leg<H: Host>(
     run: &mut Run,
     cx: &mut StepCx<'_, H>,
-    mut url: Url,
+    url: Url,
     rewinding: bool,
     received: super::Received,
 ) -> TransferState {
     if let Err(kind) = open_leg(run, cx, rewinding, received) {
         return TransferState::Init.fail(kind);
     }
+    set_out(run, cx, url)
+}
+
+/// C's `Curl_connect`: what the request for `url` is, whom it is for and
+/// the way there, from the options as they are, then a connection for it.
+fn set_out<H: Host>(run: &mut Run, cx: &mut StepCx<'_, H>, mut url: Url) -> TransferState {
     // Read back once parsed, credentials and all, as C reads it back
     // (`url.c`, `CURLUPART_URL` into `state.url`): one that cannot be,
     // grown past the limit, fails the transfer without a word. It is read
@@ -973,7 +969,7 @@ pub(super) fn start_leg<H: Host>(
     if run.wildcard_match {
         proto.give_wildcard(&mut run.wildcard);
     }
-    setup(cx, Plan { proto, route, dial })
+    setup(run, cx, Plan { proto, route, dial })
 }
 
 /// What of the route for `proto` few routes have (`RouteCold`), or none
@@ -1376,7 +1372,7 @@ pub(super) fn copied(bytes: &[u8]) -> Result<Vec<u8>, ErrorKind> {
 /// A connection for the request (`Curl_connect`): one to set up, or an
 /// idle one to reuse, or none while the multi's limits allow none, the
 /// request waiting for one (`multistate_connect`).
-pub(super) fn setup<H: Host>(cx: &mut StepCx<'_, H>, plan: Plan) -> TransferState {
+fn setup<H: Host>(run: &mut Run, cx: &mut StepCx<'_, H>, mut plan: Plan) -> TransferState {
     let acquired = acquire(cx, &plan.proto, Route::Net(plan.route.clone()), plan.dial);
     if !matches!(acquired, Ok(Acquired::Wait(_))) {
         // One waiting may now find room too.
@@ -1440,7 +1436,12 @@ pub(super) fn setup<H: Host>(cx: &mut StepCx<'_, H>, plan: Plan) -> TransferStat
                 ),
             }
             mstate::enter(cx, MState::Pending);
-            cx.rest.pending.enter(cx.me, plan);
+            // It sets out from nothing as it looks again: the wildcard
+            // download it was one of is the transfer's meanwhile.
+            if let Some(wildcard) = plan.proto.take_wildcard() {
+                run.wildcard = Some(wildcard);
+            }
+            cx.rest.pending.enter(cx.me);
             return TransferState::Pending;
         }
         Err(OutOfMemory) => return TransferState::Init.fail(ErrorKind::OutOfMemory),
@@ -1524,8 +1525,8 @@ pub(in crate::multi) fn wake_pending<H: Host>(
     dirty: &mut RowSet,
     pending: &mut PendingQueue,
 ) -> Option<TransferId> {
-    let (id, plan) = pending.next()?;
-    let_out(slots, dirty, id, plan);
+    let id = pending.next()?;
+    let_out(slots, dirty, id);
     Some(id)
 }
 
@@ -1534,7 +1535,7 @@ pub(in crate::multi) fn wake_pending<H: Host>(
 /// connection changed meanwhile, as it is the first waiting
 /// (`multi_runsingle`'s `multi_schedule_pending` in PENDING).
 pub(crate) fn schedule_pending_from<H: Host>(run: &mut Run, cx: &mut StepCx<'_, H>) {
-    let Some((id, plan)) = cx.rest.pending.next() else {
+    let Some(id) = cx.rest.pending.next() else {
         return;
     };
     if id == cx.me {
@@ -1542,24 +1543,24 @@ pub(crate) fn schedule_pending_from<H: Host>(run: &mut Run, cx: &mut StepCx<'_, 
             matches!(run.state, TransferState::Pending),
             "{id:?}, let out of the queue, does not wait"
         );
-        run.state = TransferState::Setup(plan);
+        run.state = TransferState::Setup;
         mstate::enter(cx, MState::Connect);
     } else {
-        let_out(cx.rest.tell.slots, cx.rest.dirty, id, plan);
+        let_out(cx.rest.tell.slots, cx.rest.dirty, id);
         let mut other = StepCx::new(id, cx.rest.reborrow());
         mstate::enter(&mut other, MState::Connect);
     }
 }
 
-/// Transfer `id`, waiting, with its `plan`, taken out of the queue: it
+/// Transfer `id`, waiting, taken out of the queue: it
 /// looks for a connection again as it next runs.
-fn let_out<H: Host>(slots: &mut Slots<H>, dirty: &mut RowSet, id: TransferId, plan: Plan) {
+fn let_out<H: Host>(slots: &mut Slots<H>, dirty: &mut RowSet, id: TransferId) {
     let run = slots
         .get_mut(id)
         .and_then(|slot| slot.run.as_mut())
         .filter(|run| matches!(run.state, TransferState::Pending))
         .unwrap_or_else(|| panic!("{id:?}, let out of the queue, does not wait"));
-    run.state = TransferState::Setup(plan);
+    run.state = TransferState::Setup;
     dirty.insert(id.index());
 }
 

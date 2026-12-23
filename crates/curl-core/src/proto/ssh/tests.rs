@@ -3129,23 +3129,6 @@ fn a_download_reports_its_size_and_time() {
     assert_eq!(e.report().sizes().download_expected, Some(6));
 }
 
-/// A copy of the key files has each of them, the passphrase too.
-#[test]
-fn a_copy_of_the_keys_has_each_file() {
-    let keys = Keys {
-        private: Some(b"/k/id".to_vec()),
-        public: Some(b"/k/id.pub".to_vec()),
-        passphrase: Some(b"secret".to_vec()),
-        named: true,
-    };
-    let copy = keys.try_clone().unwrap();
-    assert_eq!(copy.private.as_deref(), Some(&b"/k/id"[..]));
-    assert_eq!(copy.public.as_deref(), Some(&b"/k/id.pub"[..]));
-    assert_eq!(copy.passphrase.as_deref(), Some(&b"secret"[..]));
-    assert!(copy.named);
-    assert!(copy.same(&keys));
-}
-
 /// After a redirect from HTTP to another host's SCP or SFTP, the tunnel's
 /// `CONNECT` carries none of the first host's `Authorization:` and
 /// `Cookie:` lines (`Curl_auth_allowed_to_host`), as the C tool sends it.

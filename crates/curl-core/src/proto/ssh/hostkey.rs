@@ -41,25 +41,6 @@ impl HostAsk {
         })
     }
 
-    /// A copy.
-    pub(super) fn try_clone(&self) -> Result<HostAsk, OutOfMemory> {
-        let HostAsk {
-            sha256,
-            md5,
-            known_hosts,
-            key_handler,
-            host_key_handler,
-        } = self;
-        let copy = |v: &Option<Vec<u8>>| v.as_deref().map(crate::options::copy).transpose();
-        Ok(HostAsk {
-            sha256: copy(sha256)?,
-            md5: copy(md5)?,
-            known_hosts: copy(known_hosts)?,
-            key_handler: key_handler.clone(),
-            host_key_handler: host_key_handler.clone(),
-        })
-    }
-
     /// Whether it asks for no check at all.
     fn nothing(&self) -> bool {
         *self == HostAsk::default()

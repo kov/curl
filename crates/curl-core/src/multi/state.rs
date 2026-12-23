@@ -271,7 +271,7 @@ pub(crate) enum TransferState {
     /// those waiting, which holds one for each transfer in this state.
     Pending,
     /// Let to look for a connection again (C's CONNECT, from PENDING).
-    Setup(Plan),
+    Setup,
     /// Holding a connection being set up (C's CONNECTING).
     Connecting(Connecting),
     /// Holding a connection set up as far as FTP's filter, which logs in
@@ -307,8 +307,7 @@ pub(crate) enum TransferState {
     Completed(Completed),
 }
 
-/// What a request needs to set up its connection, kept while it waits for
-/// one.
+/// What a request needs to set up its connection.
 #[derive(Debug)]
 pub(crate) struct Plan {
     proto: ProtoState,
@@ -317,21 +316,6 @@ pub(crate) struct Plan {
     route: NetRoute,
     /// How the first attempt dials it, which its setup takes over.
     dial: Dial,
-}
-
-impl Plan {
-    /// The request authenticates with `credentials` from here, as one let
-    /// out of PENDING found them: those of a scheme that logs in per
-    /// connection move on to its route, their one owner, as they did when
-    /// it was planned (`route_cold`).
-    fn renew_credentials(
-        &mut self,
-        credentials: Option<crate::auth::creds::Credentials>,
-    ) -> Result<(), OutOfMemory> {
-        self.proto.set_credentials(credentials);
-        let login = self.proto.take_login()?;
-        self.route.set_login(login)
-    }
 }
 
 /// Who the request is for (C's `conn->origin`), shared with the
@@ -802,7 +786,7 @@ impl TransferState {
     /// finishing keeps its result, as `multi_done` runs once.
     pub(crate) fn fail(self, err: ErrorKind) -> TransferState {
         match self {
-            TransferState::Init | TransferState::Pending | TransferState::Setup(_) => {
+            TransferState::Init | TransferState::Pending | TransferState::Setup => {
                 TransferState::Completed(Completed { outcome: Err(err) })
             }
             TransferState::Connecting(c) | TransferState::LoggingIn(LoggingIn { setup: c, .. }) => {
@@ -862,7 +846,7 @@ impl TransferState {
         Some(match self {
             TransferState::Init => return None,
             TransferState::Pending => MState::Pending,
-            TransferState::Setup(_) => MState::Connect,
+            TransferState::Setup => MState::Connect,
             TransferState::Connecting(_) | TransferState::LoggingIn(_) => MState::Connecting,
             TransferState::ProtoConnect(_) => MState::ProtoConnect,
             TransferState::ProtoConnecting(_) => MState::ProtoConnecting,
@@ -892,13 +876,11 @@ impl TransferState {
         let done = match self {
             // It waits no longer (`curl_multi_remove_handle`, multi.c:860).
             TransferState::Pending => {
-                cx.rest
-                    .pending
-                    .take(cx.me)
-                    .expect("a waiting transfer's plan is queued");
+                let waited = cx.rest.pending.take(cx.me);
+                assert!(waited, "a waiting transfer is queued");
                 return;
             }
-            TransferState::Init | TransferState::Setup(_) | TransferState::Completed(_) => return,
+            TransferState::Init | TransferState::Setup | TransferState::Completed(_) => return,
             TransferState::Connecting(c) | TransferState::LoggingIn(LoggingIn { setup: c, .. }) => {
                 Done::unmade(c, Ok(()))
             }
@@ -2121,30 +2103,11 @@ fn step_state<H: Host>(
             (next, Wake::Again)
         }
         TransferState::Pending => pending(cx),
-        TransferState::Setup(mut plan) => {
+        TransferState::Setup => {
             // Let out of PENDING by another transfer (`multi_schedule_pending`).
             mstate::enter(cx, MState::Connect);
-            // The request starts over (`Curl_req_hard_reset`). It keeps no
-            // resolve's record: it waits before any lookup, and its leg
-            // let go of those of the request before as it started.
-            upload::trace_reset(cx, false);
-            // Its credentials found again, its `.netrc` scanned again and
-            // what it gives taken, and out of the queue again
-            // (`url_set_data_origin_and_creds`, `TIMER_POSTQUEUE`). The
-            // rest of the plan is kept, but C makes its connection anew as
-            // a waiting transfer looks again, reading the IP version then
-            // (`allocate_conn`, `url_match_conn`).
             let now = cx.rest.now;
-            let next = match set_out_again(run, cx, &mut plan) {
-                Err(kind) => TransferState::Init.fail(kind),
-                Ok(()) => {
-                    cx.mark_now(Timer::PostQueue);
-                    match plan.route.set_ip(cx.easy().options().ip_version) {
-                        Err(OutOfMemory) => TransferState::Init.fail(ErrorKind::OutOfMemory),
-                        Ok(()) => setup(cx, plan),
-                    }
-                }
-            };
+            let next = leg::set_out_again(run, cx);
             if next.is_completed() {
                 complete(cx, now);
             }
@@ -2694,7 +2657,7 @@ impl PassCheck {
             TransferState::Init | TransferState::Pending | TransferState::Completed(_) => {
                 PassCheck::Skipped
             }
-            TransferState::Setup(_) => PassCheck::Connect,
+            TransferState::Setup => PassCheck::Connect,
             TransferState::Connecting(_) | TransferState::LoggingIn(_) => PassCheck::Setup,
             TransferState::ProtoConnect(x) | TransferState::ProtoConnecting(x) => {
                 PassCheck::Total {
@@ -2987,14 +2950,11 @@ fn pending<H: Host>(cx: &mut StepCx<'_, H>) -> (TransferState, Wake) {
             // Out of the queue as it looks again (`move_pending_to_connect`),
             // before its handlers hear of it: a transfer whose run is out
             // of its slot is never one to let out.
-            let plan = cx
-                .rest
-                .pending
-                .take(cx.me)
-                .expect("a waiting transfer's plan is queued");
+            let waited = cx.rest.pending.take(cx.me);
+            assert!(waited, "a waiting transfer is queued");
             timed_out(cx, Phase::Connecting, RequestSize::Reported);
             trace::info(cx, format_args!("PENDING handle timeout"));
-            (TransferState::Setup(plan), Wake::Again)
+            (TransferState::Setup, Wake::Again)
         }
         TimeLeft::Remaining(_) | TimeLeft::Unlimited => (TransferState::Pending, Wake::Idle),
     }

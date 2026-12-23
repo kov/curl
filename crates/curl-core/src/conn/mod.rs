@@ -458,27 +458,6 @@ impl LoginSetup {
 }
 
 impl FtpSetup {
-    /// A copy.
-    fn try_clone(&self) -> Result<FtpSetup, OutOfMemory> {
-        let FtpSetup {
-            account,
-            alternative_to_user,
-            ccc,
-            ssl_auth,
-            use_epsv,
-            use_eprt,
-        } = self;
-        let copy = |v: &Option<Vec<u8>>| v.as_deref().map(crate::options::copy).transpose();
-        Ok(FtpSetup {
-            account: copy(account)?,
-            alternative_to_user: copy(alternative_to_user)?,
-            ccc: *ccc,
-            ssl_auth: *ssl_auth,
-            use_epsv: *use_epsv,
-            use_eprt: *use_eprt,
-        })
-    }
-
     /// Whether a connection set up as `self` serves a transfer that
     /// would set one up as `want`, the first asking for TLS as `have_ssl`
     /// and the other as `want_ssl` (`Curl_ftp_conns_match`): the same
@@ -726,53 +705,6 @@ impl RouteCold {
             .unwrap()
         })
     }
-
-    /// A copy, made only as a waiting transfer's route changes.
-    fn try_clone(&self) -> Result<RouteCold, OutOfMemory> {
-        let RouteCold {
-            ip,
-            delegation,
-            proxy_delegation,
-            local,
-            login,
-            use_ssl,
-            ftp,
-            ssh,
-            login_setup,
-            login_options,
-            haproxy,
-            socks,
-        } = self;
-        Ok(RouteCold {
-            ip: *ip,
-            delegation: *delegation,
-            proxy_delegation: *proxy_delegation,
-            local: local.try_clone()?,
-            login: login
-                .as_ref()
-                .map(crate::auth::creds::Credentials::try_clone)
-                .transpose()?,
-            use_ssl: *use_ssl,
-            ftp: ftp.as_ref().map(FtpSetup::try_clone).transpose()?,
-            ssh: ssh
-                .as_ref()
-                .map(crate::proto::ssh::SshSetup::try_clone)
-                .transpose()?,
-            login_setup: *login_setup,
-            login_options: login_options
-                .as_deref()
-                .map(crate::options::copy)
-                .transpose()?,
-            haproxy: haproxy
-                .as_ref()
-                .map(|h| {
-                    let client = h.client.as_deref().map(crate::options::copy).transpose()?;
-                    Ok::<_, OutOfMemory>(Haproxy { client })
-                })
-                .transpose()?,
-            socks: *socks,
-        })
-    }
 }
 
 /// The TLS a route speaks to its origin or to an HTTPS proxy: wanted by
@@ -973,50 +905,6 @@ impl NetRoute {
             .map_or(crate::options::Delegation::default(), |c| {
                 c.proxy_delegation
             })
-    }
-
-    /// Which addresses of the name it may use made `ip`, as a waiting
-    /// transfer reads the option again (`allocate_conn`); its rare part
-    /// copied if it changes, as another may share it.
-    pub(crate) fn set_ip(&mut self, ip: IpVersion) -> Result<(), OutOfMemory> {
-        if self.ip() == ip {
-            return Ok(());
-        }
-        let mut cold = match self.cold.as_deref() {
-            Some(cold) => cold.try_clone()?,
-            None => RouteCold::NONE,
-        };
-        cold.ip = ip;
-        self.cold = if cold.is_empty() {
-            None
-        } else {
-            Some(TryArc::try_new(cold)?)
-        };
-        Ok(())
-    }
-
-    /// The credentials a connection over it logs in with once made
-    /// `login`, as a waiting transfer finds them again
-    /// (`url_set_data_creds_netrc`); its rare part copied, as another may
-    /// share it.
-    pub(crate) fn set_login(
-        &mut self,
-        login: Option<crate::auth::creds::Credentials>,
-    ) -> Result<(), OutOfMemory> {
-        if login.is_none() && self.cold.is_none() {
-            return Ok(());
-        }
-        let mut cold = match self.cold.as_deref() {
-            Some(cold) => cold.try_clone()?,
-            None => RouteCold::NONE,
-        };
-        cold.login = login;
-        self.cold = if cold.is_empty() {
-            None
-        } else {
-            Some(TryArc::try_new(cold)?)
-        };
-        Ok(())
     }
 
     /// The TLS identity a connection over it is upgraded with, if it may
@@ -2941,47 +2829,6 @@ mod tests {
             &peer(b"p.example", 80, None),
             &peer(b"p.example", 81, None)
         ));
-    }
-
-    /// A waiting transfer that reads another IP version as it looks again
-    /// changes its own route alone: the rare part it shares is copied with
-    /// the new version and the rest kept, and a route left with none of
-    /// it holds none.
-    #[test]
-    fn a_route_s_ip_version_changes_on_a_copy_of_what_it_shares() {
-        use crate::options::UseSsl;
-        let origin = TryArc::try_new(peer(b"o.example", 80, None)).unwrap();
-        let shared = TryArc::try_new(RouteCold {
-            use_ssl: UseSsl::Try,
-            ..RouteCold::NONE
-        })
-        .unwrap();
-        let mut route = NetRoute {
-            origin: origin.clone(),
-            via: None,
-            proxy: None,
-            tls: None,
-            cold: Some(shared.clone()),
-        };
-        route.set_ip(IpVersion::V6).unwrap();
-        assert_eq!(route.ip(), IpVersion::V6);
-        let cold = route.cold.as_deref().unwrap();
-        assert_eq!(cold.use_ssl, UseSsl::Try);
-        assert_eq!(
-            shared.ip,
-            IpVersion::Any,
-            "the shared one is left as it was"
-        );
-        let mut only_ip = NetRoute {
-            origin,
-            via: None,
-            proxy: None,
-            tls: None,
-            cold: RouteCold::of_ip(IpVersion::V4),
-        };
-        only_ip.set_ip(IpVersion::Any).unwrap();
-        assert_eq!(only_ip.ip(), IpVersion::Any);
-        assert!(only_ip.cold.is_none());
     }
 
     /// A connection serves only a transfer whose route agrees on each

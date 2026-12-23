@@ -854,6 +854,79 @@ fn a_transfer_let_out_of_pending_sends_the_netrc_that_came() {
     );
 }
 
+/// Drive two transfers a host limit of one connection sends one after the
+/// other, both set by `set`, the second changed by `change` as it waits:
+/// what each peer of `peers` was sent, one a connection.
+fn changed_while_waiting(
+    peers: &[&Conversation],
+    set: impl Fn(&mut Options),
+    change: impl Fn(&mut Options),
+) -> Vec<String> {
+    let mut m = serving(Peer::AcceptsAfter(Duration::from_millis(5)), peers);
+    m.conn_limits_mut().max_host = std::num::NonZeroU32::new(1);
+    let ids = [0, 1].map(|_| {
+        let mut e = tracing_multi();
+        let o = e.options_mut();
+        let url = format!("http://127.0.0.1:{PORT}/");
+        o.set_url(Some(url.as_bytes())).unwrap();
+        set(o);
+        m.add(Box::new(e), (), &mut NoEvents).unwrap()
+    });
+    m.perform(&mut NoEvents).unwrap();
+    assert_eq!(m.census().pending, 1);
+    change(m.easy_mut(ids[1]).unwrap().options_mut());
+    for id in ids {
+        assert_eq!(
+            drive_to_completion(&mut m, id, &mut NoEvents).unwrap(),
+            Ok(())
+        );
+    }
+    let sent = peers
+        .iter()
+        .map(|p| String::from_utf8(p.received()).unwrap());
+    sent.collect()
+}
+
+/// A transfer sends the login the application gave it as it waited for a
+/// connection, `.netrc` or not, as C's `Curl_connect` reads it again: the
+/// C build sends `u:new` for a `CURLOPT_USERPWD` changed under
+/// `CURLMOPT_MAX_HOST_CONNECTIONS` 1.
+#[test]
+fn a_waiting_transfer_sends_the_login_it_was_given_meanwhile() {
+    let reply: &[u8] = b"HTTP/1.0 200 OK\r\nContent-Length: 2\r\n\r\nok";
+    let talks = [0, 1].map(|_| Conversation::replies(&[reply], true));
+    let login = |pair: &'static [u8]| {
+        move |o: &mut Options| {
+            *o.login.make_mut().unwrap() = crate::options::Login::from_pair(pair).unwrap();
+        }
+    };
+    let sent = changed_while_waiting(&[&talks[0], &talks[1]], login(b"u:old"), login(b"u:new"));
+    // `u:old` and `u:new`.
+    for (sent, basic) in sent.iter().zip(["dTpvbGQ=", "dTpuZXc="]) {
+        let want = format!("\r\nAuthorization: Basic {basic}\r\n");
+        assert!(sent.contains(&want), "{sent}");
+    }
+}
+
+/// A transfer goes through the proxy the application gave it as it waited
+/// for a connection, as C's `url_create_needle` reads it again: the C
+/// build asks the second proxy, on a connection of its own.
+#[test]
+fn a_waiting_transfer_goes_through_the_proxy_it_was_given_meanwhile() {
+    let reply: &[u8] = b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok";
+    // The first answers twice, so that one asked again says so.
+    let talks = [0, 1].map(|_| Conversation::replies(&[reply, reply], false));
+    let proxy = format!("http://127.0.0.1:{PORT}");
+    let sent = changed_while_waiting(
+        &[&talks[0], &talks[1]],
+        |_| {},
+        |o| o.set_proxy_url(Some(proxy.clone().into_bytes())).unwrap(),
+    );
+    assert!(sent[0].starts_with("GET / HTTP/1.1\r\n"), "{sent:?}");
+    let whole = format!("GET http://127.0.0.1:{PORT}/ HTTP/1.1\r\n");
+    assert!(sent[1].starts_with(&whole), "{sent:?}");
+}
+
 /// The `.netrc` a request read is let go of as it ends (`multi_done`'s
 /// `Curl_netrc_cleanup`): the handle's next request reads the file again,
 /// and finds what it holds now.

@@ -349,9 +349,9 @@ witness: curl-core multi::tests::a_waiting_transfer_runs_out_of_time
 --- old
             timed_out(cx, Phase::Connecting, RequestSize::Reported);
             trace::info(cx, format_args!("PENDING handle timeout"));
-            (TransferState::Setup(plan), Wake::Again)
+            (TransferState::Setup, Wake::Again)
 --- new
-            cx.rest.pending.enter(cx.me, plan);
+            cx.rest.pending.enter(cx.me);
             (TransferState::Pending, Wake::Idle)
 
 === a connection forbidden reuse is kept
@@ -394,14 +394,6 @@ witness: curl-core conn::tests::routes_compare_every_field
             && origin.same_destination(want_origin)
 --- new
             && origin.same_destination(origin)
-
-=== a waiting transfer keeps the IP version it started with
-file: crates/curl-core/src/multi/state.rs
-witness: curl-core multi::tests::a_waiting_transfer_reads_its_ip_version_as_it_looks_again
---- old
-                    match plan.route.set_ip(cx.easy().options().ip_version) {
---- new
-                    match Ok::<(), OutOfMemory>(()) {
 
 === a socket that says it read more than its room is believed
 file: crates/curl-core/src/conn/buf.rs
@@ -868,14 +860,6 @@ witness: curl-core conn::pool::tests::unit1323_idle_across_a_second_counts_as_c_
 --- new
     i64::try_from(whole_ms(now.since(conn.created))).unwrap()
 
-=== a waiting transfer's copy of its route's rare part drops what the transfer asked
-file: crates/curl-core/src/conn/mod.rs
-witness: curl-core conn::tests::a_route_s_ip_version_changes_on_a_copy_of_what_it_shares
---- old
-            use_ssl: *use_ssl,
---- new
-            use_ssl: crate::options::UseSsl::None,
-
 === a route's IP version is lost when it has nothing else rare
 file: crates/curl-core/src/conn/mod.rs
 witness: curl-core multi::tests::a_waiting_transfer_reads_its_ip_version_as_it_looks_again
@@ -905,14 +889,6 @@ features: test-util,debug-hooks
             && *proxy_delegation == crate::options::Delegation::default()
 --- new
             && true
-
-=== a waiting transfer whose route's copy is refused goes on with the IP version it had
-file: crates/curl-core/src/multi/state.rs
-witness: curl-core a_waiting_transfer_s_new_ip_version_takes_no_refusal_for_success
---- old
-                Err(OutOfMemory) => TransferState::Init.fail(ErrorKind::OutOfMemory),
---- new
-                Err(OutOfMemory) => setup(cx, plan),
 
 === a clear connection serves an HTTP transfer that requires TLS
 file: crates/curl-core/src/conn/mod.rs

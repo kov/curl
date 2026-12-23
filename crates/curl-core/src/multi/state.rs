@@ -378,6 +378,10 @@ pub(crate) struct Done {
     record_over_doh: Option<super::doh::Lookup>,
     /// How far its end is.
     ending: Ending,
+    /// The application ended the transfer at a progress pass, which C
+    /// takes to DONE (`is_finished`), where any other failure ends in the
+    /// state it was found in.
+    aborted: bool,
 }
 
 /// How far a request's end (`multi_done`) is.
@@ -408,6 +412,7 @@ impl Done {
             result,
             premature: true,
             reached: Reached::Unmade,
+            aborted: false,
             origin: Some(c.route.origin),
             next: AfterRequest::Complete,
             race: c.race,
@@ -821,9 +826,24 @@ impl TransferState {
         matches!(self, TransferState::Done(_)) && self.c_state().is_none()
     }
 
+    /// End the transfer with `err`, the application's abort at a progress
+    /// pass: C marks its connection's stream closed and goes to DONE, its
+    /// request's end no premature one (`is_finished`).
+    fn abort(self, err: ErrorKind) -> TransferState {
+        match self.fail(err) {
+            TransferState::Done(mut d) => {
+                d.lease.get().stream_close();
+                d.premature = false;
+                d.aborted = true;
+                TransferState::Done(d)
+            }
+            s => s,
+        }
+    }
+
     /// Where the transfer is in C's states, when the engine's say: a
     /// request ended otherwise than whole stays where it ended, as it is
-    /// done with there.
+    /// done with there, unless a progress pass aborted it.
     fn c_state(&self) -> Option<MState> {
         Some(match self {
             TransferState::Init => return None,
@@ -839,7 +859,7 @@ impl TransferState {
             TransferState::Exchanging(_) => MState::Performing,
             TransferState::RateLimiting(_) => MState::RateLimiting,
             TransferState::Done(d)
-                if d.result.is_ok() && matches!(d.next, AfterRequest::Complete) =>
+                if d.aborted || d.result.is_ok() && matches!(d.next, AfterRequest::Complete) =>
             {
                 MState::Done
             }
@@ -1878,6 +1898,7 @@ impl Attached {
             name: crate::conn::Late::default(),
             record_over_doh: None,
             ending: Ending::Ahead,
+            aborted: false,
         }
     }
 
@@ -2897,28 +2918,33 @@ fn progress_after_step<H: Host>(
         | TransferState::Did(_)
         | TransferState::Exchanging(_)
         | TransferState::RateLimiting(_)) => {
-            let passed =
-                progress::update(cx, false).and_then(|()| s.flush_output(cx, FlushBy::Pass));
-            match passed {
+            if let Err(e) = progress::update(cx, false) {
+                return (s.abort(e), Wake::Again);
+            }
+            match s.flush_output(cx, FlushBy::Pass) {
                 Ok(()) => (s, wake),
                 Err(e) => (s.fail(e), Wake::Again),
             }
         }
         // Once begun, the end runs on as C's within `multi_done`, with no
         // pass of its loop's.
-        TransferState::Done(d)
+        TransferState::Done(mut d)
             if d.result.is_ok() && d.ending == Ending::Ahead && d.next != AfterRequest::Nothing =>
         {
             match progress::update(cx, d.reached == Reached::Exchanged) {
                 Ok(()) => (TransferState::Done(d), wake),
                 // An abort ends the request early, closing its connection.
-                Err(e) => (
-                    TransferState::Done(Done {
-                        result: Err(e),
-                        ..d
-                    }),
-                    Wake::Again,
-                ),
+                Err(e) => {
+                    d.lease.get().stream_close();
+                    d.aborted = d.next == AfterRequest::Complete;
+                    (
+                        TransferState::Done(Done {
+                            result: Err(e),
+                            ..d
+                        }),
+                        Wake::Again,
+                    )
+                }
             }
         }
         s => (s, wake),

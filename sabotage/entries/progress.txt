@@ -162,21 +162,20 @@ witness: curl-core progress::tests::progress_off_calls_nothing_but_takes_stock
 file: crates/curl-core/src/multi/state.rs
 witness: curl-core progress::tests::an_unpause_from_the_progress_handler_replays_at_once
 --- old
-            let passed =
-                progress::update(cx, false).and_then(|()| s.flush_output(cx, FlushBy::Pass));
+            match s.flush_output(cx, FlushBy::Pass) {
 --- new
-            let passed = progress::update(cx, false);
+            match Ok(()) {
 
 === an abort after the request is ignored
 file: crates/curl-core/src/multi/state.rs
 witness: curl-core progress::tests::an_abort_after_the_request_fails_the_transfer
 --- old
-                    TransferState::Done(Done {
-                        result: Err(e),
-                        ..d
-                    }),
+                        TransferState::Done(Done {
+                            result: Err(e),
+                            ..d
+                        }),
 --- new
-                    TransferState::Done(Done { ..d }),
+                        TransferState::Done(Done { ..d }),
 
 === an unpause keeps the speed records
 file: crates/curl-core/src/multi/mod.rs
@@ -341,3 +340,38 @@ features: test-util
         && done != Err(ErrorKind::AbortedByCallback)
 --- new
         && d.result != Err(ErrorKind::AbortedByCallback)
+
+=== a progress pass's abort ends as any failure does
+file: crates/curl-core/src/multi/state.rs
+witness: curl-core proto::http::tests::multi_trace::a_transfer_aborted_at_a_progress_pass_ends_in_done
+--- old
+                return (s.abort(e), Wake::Again);
+--- new
+                return (s.fail(e), Wake::Again);
+
+=== a transfer aborted at a pass leaves its connection unmarked
+file: crates/curl-core/src/multi/state.rs
+witness: curl-core proto::http::tests::multi_trace::a_transfer_aborted_at_a_progress_pass_ends_in_done
+--- old
+                d.lease.get().stream_close();
+                d.premature = false;
+--- new
+                d.premature = false;
+
+=== a transfer aborted at a pass ends as a premature one
+file: crates/curl-core/src/multi/state.rs
+witness: curl-core proto::http::tests::multi_trace::a_transfer_aborted_at_a_progress_pass_ends_in_done
+--- old
+                d.lease.get().stream_close();
+                d.premature = false;
+--- new
+                d.lease.get().stream_close();
+
+=== an abort after the request leaves its connection unmarked
+file: crates/curl-core/src/multi/state.rs
+witness: curl-core proto::http::tests::multi_trace::a_transfer_aborted_at_a_progress_pass_ends_in_done
+--- old
+                    d.lease.get().stream_close();
+                    d.aborted = d.next == AfterRequest::Complete;
+--- new
+                    d.aborted = d.next == AfterRequest::Complete;

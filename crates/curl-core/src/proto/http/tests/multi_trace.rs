@@ -59,6 +59,49 @@ const WHOLE_START: &str = "[MULTI] [INIT] added to multi, mid=1, running=1, tota
     [MULTI] [CONNECT] -> [CONNECTING]
     [MULTI] [CONNECTING] [PGRS-NAMELOOKUP] added Nus";
 
+/// A transfer the application's progress handler aborts, at a pass before
+/// its request, at one after and as its response ended, goes to DONE and
+/// ends there, its connection marked to close and its end not premature as
+/// asked (`is_finished`), as test 3287 on the C build says.
+#[test]
+fn a_transfer_aborted_at_a_progress_pass_ends_in_done() {
+    for (abort_at, state) in [(1, "PROTOCONNECT"), (3, "DID"), (6, "PERFORMING")] {
+        let (mut m, talk, _) = server(&[OK], false);
+        let aborts = AbortsAt {
+            abort_at,
+            ..AbortsAt::default()
+        };
+        let ran = get_with(&mut m, tracing_multi(), "/", talk, |o| {
+            o.progress =
+                crate::options::Progress::Handler(Handler::progress(aborts.clone()).unwrap());
+        });
+        assert_eq!(ran.result, Err(ErrorKind::AbortedByCallback));
+        let lines = multi_lines(&ran);
+        let left = format!("[MULTI] [{state}] -> [DONE]");
+        let at = lines
+            .iter()
+            .position(|l| *l == left)
+            .unwrap_or_else(|| panic!("{state}: {lines:#?}"));
+        let gone = format!(
+            "[MULTI] [DONE] multi_done, terminating conn #0 to 127.0.0.1:{PORT}, \
+             forbid=0, close=1, premature=1, conn_multiplex=0"
+        );
+        assert_eq!(
+            lines[at + 1..],
+            [
+                "[MULTI] [DONE] multi_done: status: 42 prem: 0 done: 0",
+                "[MULTI] [DONE] multi_done_locked, in use=0",
+                &gone,
+                "[MULTI] [DONE] -> [COMPLETED]",
+                "[MULTI] [COMPLETED] [TIMEOUT] all cleared",
+                "[MULTI] [COMPLETED] -> [MSGSENT]",
+                "[MULTI] [COMPLETED] removed from multi, mid=1, running=0, total=1",
+            ],
+            "{state}"
+        );
+    }
+}
+
 /// A request answered whole, from a new connection kept.
 #[test]
 fn a_request_is_traced_through_c_s_states() {

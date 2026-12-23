@@ -2944,7 +2944,7 @@ impl Request {
         // What reading its transfer codings did, traced before the line, as
         // C reads them as it handles it (`http_header_t`).
         if let Some(tale) = line.codings {
-            trace_codings(cx, tale);
+            trace_transfer_encoding(cx, tale);
         }
         trace::bytes(cx, DebugKind::HeaderIn, line.bytes);
         let origin = if *interim {
@@ -3651,6 +3651,16 @@ fn trace_codings<H: Host>(cx: &mut StepCx<'_, H>, tale: CodingTale<'_>) {
             ),
         ),
     });
+}
+
+/// What reading a `Transfer-Encoding` list did, and that only the close
+/// ends the body if none so far is `chunked` (`http_header_t`).
+fn trace_transfer_encoding<H: Host>(cx: &mut StepCx<'_, H>, tale: CodingTale<'_>) {
+    trace_codings(cx, tale);
+    if tale.leaves_unchunked() {
+        let line = format_args!("HTTP/1.1 transfer-encoding without chunks");
+        crate::multi::mstate::trace(cx, line);
+    }
 }
 
 /// The name of the decoder C stacks for a coding, chunked for none: its

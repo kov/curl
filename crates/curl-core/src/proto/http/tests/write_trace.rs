@@ -98,6 +98,39 @@ fn a_chunked_body_is_traced_through_its_writers_as_c() {
     assert_eq!(lines, want);
 }
 
+/// A `Transfer-Encoding` whose codings do not end in chunks leaves the
+/// close to end the body, said once each list is read and before its line
+/// is delivered (`http_header_t`): the C build's tests 1122 and 1494.
+#[test]
+fn a_transfer_encoding_without_chunks_is_said() {
+    let line = "[MULTI] [PERFORMING] HTTP/1.1 transfer-encoding without chunks\n";
+    for (codings, said) in [("identity", 1), ("chunked", 0)] {
+        let mut e = Easy::new();
+        let components = Components::new().unwrap();
+        components.configure(b"write,multi");
+        e.set_components(Some(components));
+        let reply = format!("HTTP/1.1 200 OK\r\nTransfer-Encoding: {codings}\r\n\r\n0\r\n\r\n");
+        let (mut m, talk, _) = server(&[reply.as_bytes()], true);
+        let ran = get_with(&mut m, e, "/", talk, |o| o.http.transfer_encoding = true);
+        assert_eq!(ran.result, Ok(()), "{codings}");
+        let seen = ran.seen.0.lock().unwrap();
+        let at: Vec<_> = (0..seen.len())
+            .filter(|&i| seen[i].0 == "text" && seen[i].1 == line.as_bytes())
+            .collect();
+        assert_eq!(at.len(), said, "{codings}: {seen:?}");
+        if let Some(&at) = at.first() {
+            assert_eq!(
+                (seen[at - 1].0, &seen[at - 1].1[..]),
+                (
+                    "text",
+                    &b"[WRITE] added transfer decoder identity -> 0\n"[..]
+                )
+            );
+            assert_eq!(seen[at + 1].0, "in");
+        }
+    }
+}
+
 /// A header the store refuses fails the write saying why, before the
 /// write itself is said (`Curl_headers_push`): what a server speaking no
 /// HTTP sent, and one header too many. The C build's tests 1172 and 1479.

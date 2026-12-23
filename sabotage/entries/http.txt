@@ -193,12 +193,12 @@ witness: curl-core proto::http::tests::a_head_s_end_fails_around_its_blank_line
         // What reading its transfer codings did, traced before the line, as
         // C reads them as it handles it (`http_header_t`).
         if let Some(tale) = line.codings {
-            trace_codings(cx, tale);
+            trace_transfer_encoding(cx, tale);
         }
         trace::bytes(cx, DebugKind::HeaderIn, line.bytes);
 --- new
         if let Some(tale) = line.codings {
-            trace_codings(cx, tale);
+            trace_transfer_encoding(cx, tale);
         }
         trace::bytes(cx, DebugKind::HeaderIn, line.bytes);
         let early = line.early.map_err(|e| head_failed(cx, &e));

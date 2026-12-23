@@ -40,7 +40,7 @@ witness: curl-core proto::http::tests::a_cookie_set_goes_with_the_next_request
         // What reading its transfer codings did, traced before the line, as
         // C reads them as it handles it (`http_header_t`).
         if let Some(tale) = line.codings {
-            trace_codings(cx, tale);
+            trace_transfer_encoding(cx, tale);
         }
         trace::bytes(cx, DebugKind::HeaderIn, line.bytes);
 --- new
@@ -70,7 +70,7 @@ witness: curl-core proto::http::tests::a_cookie_set_goes_with_the_next_request
         // What reading its transfer codings did, traced before the line, as
         // C reads them as it handles it (`http_header_t`).
         if let Some(tale) = line.codings {
-            trace_codings(cx, tale);
+            trace_transfer_encoding(cx, tale);
         }
         trace::bytes(cx, DebugKind::HeaderIn, line.bytes);
         if let Some(fin) = final_head

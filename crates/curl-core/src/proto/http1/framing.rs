@@ -1016,6 +1016,13 @@ impl<'a> CodingTale<'a> {
         // What it found wrong was raised when it was read.
         let _ = walk_codings(self.list, self.asked, &mut count, step);
     }
+
+    /// Whether the list was read whole and no list so far had `chunked`.
+    pub(crate) fn leaves_unchunked(&self) -> bool {
+        let mut stacked = self.before;
+        let walked = walk_codings(self.list, self.asked, &mut stacked, |_| {});
+        walked.is_ok() && !stacked.0
+    }
 }
 
 /// Read a `Transfer-Encoding` list after `count`'s codings, chunked

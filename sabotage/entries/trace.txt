@@ -155,13 +155,13 @@ file: crates/curl-core/src/proto/http.rs
 witness: curl-core proto::http::tests::write_trace::a_chunked_body_is_traced_through_its_writers_as_c
 --- old
         if let Some(tale) = line.codings {
-            trace_codings(cx, tale);
+            trace_transfer_encoding(cx, tale);
         }
         trace::bytes(cx, DebugKind::HeaderIn, line.bytes);
 --- new
         trace::bytes(cx, DebugKind::HeaderIn, line.bytes);
         if let Some(tale) = line.codings {
-            trace_codings(cx, tale);
+            trace_transfer_encoding(cx, tale);
         }
 
 === a transfer coding list refused is not traced
@@ -1042,6 +1042,22 @@ witness: curl-core proto::http::tests::write_trace::a_header_not_kept_says_why
                 return header_written(cx, line, origin, pushed);
 --- new
                 return pushed;
+
+=== a transfer encoding without chunks goes unsaid
+file: crates/curl-core/src/proto/http1/framing.rs
+witness: curl-core proto::http::tests::write_trace::a_transfer_encoding_without_chunks_is_said
+--- old
+        walked.is_ok() && !stacked.0
+--- new
+        walked.is_ok() && !stacked.0 && false
+
+=== a chunked transfer encoding is said to be without chunks
+file: crates/curl-core/src/proto/http1/framing.rs
+witness: curl-core proto::http::tests::write_trace::a_transfer_encoding_without_chunks_is_said
+--- old
+        walked.is_ok() && !stacked.0
+--- new
+        walked.is_ok()
 
 === a reset still names the last connection as it says the readers go
 file: crates/curl-core/src/easy.rs

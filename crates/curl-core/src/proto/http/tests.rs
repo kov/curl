@@ -542,6 +542,28 @@ fn a_held_line_is_delivered_at_the_end() {
     assert_eq!(ran.seen.of("header"), Vec::<Vec<u8>>::new());
 }
 
+/// A response the server cuts off within its head, by closing, succeeds as
+/// C's does, but its connection is shut down at once, where C keeps the
+/// dead connection for the next request to find (`DIVERGENCE.md`).
+#[test]
+fn a_connection_closed_within_a_head_is_not_kept() {
+    for reply in [
+        &b"HTTP/1.1 200 OK\r\n"[..],
+        b"HTTP/1.1 200 OK\r\nX: y\r\n",
+        b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nX: y\r\n",
+        b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nX: y",
+    ] {
+        let ran = run("/", reply, true, |_| {});
+        let text = ran.seen.text();
+        assert_eq!(ran.result, Ok(()), "{text:?}");
+        let ended: Vec<_> = text
+            .iter()
+            .filter(|l| l.contains("left intact") || l.starts_with("shutting down"))
+            .collect();
+        assert_eq!(ended, ["shutting down connection #0\n"]);
+    }
+}
+
 /// Chunks are decoded into the body and their trailers delivered as
 /// trailers (test 266); raw, they go as they came (test 326).
 #[test]

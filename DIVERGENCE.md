@@ -1276,6 +1276,18 @@ so: weaknesses kept because C has them.
   `the_back_and_forth_rests_only_between_a_reply_and_a_command`
   (`crates/curl-core/src/proto/pingpong/tests.rs`).
 
+- **An HTTP/1 connection the server closed within a response's head is closed, not kept.** A
+  final response cut off before the blank line that ends its head succeeds in both, if its
+  head announces no body: the end of the connection ends it. The rewrite marks the connection,
+  whose end it has read, and shuts it down (`shutting down connection #0`). C decides whether a
+  connection closes as the head ends (`http_on_response`), which it never does here, so the dead
+  connection goes back to its pool (`Connection #0 to host ... left intact`), and the next
+  request to the host finds it dead and makes another. Measured against the C build with two
+  URLs to a server sending `HTTP/1.1 200 OK`, a header or none, and closing: two connections
+  in both, the first ended by C only as the second request looks for one. Test 3034 traces it.
+  Pinned by `a_connection_closed_within_a_head_is_not_kept`
+  (`crates/curl-core/src/proto/http/tests.rs`).
+
 - **An HTTP/1 connection whose request body was cut short is closed, not kept.** As a request
   ends, HTTP/1 asks whether all of the body its head announced went, by `Content-Length` or
   chunked to its last chunk, and closes the connection if not. The case C gets wrong is a 417

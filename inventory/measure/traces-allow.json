@@ -226,6 +226,19 @@
    "divergence": "Connections C keeps mid-exchange"
   },
   {
+   "id": "closed-within-head",
+   "side": "both",
+   "cases": [
+    "3034"
+   ],
+   "match": [
+    "multi_done, terminating conn #0 ",
+    "shutting down connection #0$",
+    "Connection #0 to host \\S+ left intact$"
+   ],
+   "divergence": "Connections C keeps mid-exchange"
+  },
+  {
    "id": "ssh-host-key-refused",
    "side": "rust",
    "cases": [

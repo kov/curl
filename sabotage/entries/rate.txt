@@ -118,10 +118,10 @@ file: crates/curl-core/src/multi/state/leg.rs
 witness: curl-core proto::http::tests::timer_trace::a_limit_s_first_step_is_timed_from_before_the_connection
 features: test-util
 --- old
-    cx.rate_start(Way::Recv, None);
-    cx.rate_start(Way::Send, None);
+        cx.rate_start(Way::Recv, None);
+        cx.rate_start(Way::Send, None);
 --- new
-    // Started as they are first looked at.
+        // Started as they are first looked at.
 
 === a transfer's limits start with a burst's tokens
 file: crates/curl-core/src/progress/rate.rs

@@ -151,6 +151,24 @@ fn a_reset_says_the_readers_go() {
     assert_eq!(ran.seen.text().last(), Some(&line("[0-x]")));
 }
 
+/// A transfer whose HSTS file cannot be read lets go of the readers all
+/// the same as it fails (`Curl_pretransfer`), as the C build traces test
+/// 3241.
+#[test]
+fn a_transfer_failed_by_a_file_it_loads_lets_go_of_the_readers() {
+    let name = format!("curl-core-long-hsts-{}", std::process::id());
+    let path = std::env::temp_dir().join(name);
+    std::fs::write(&path, [b'x'; 5000]).unwrap();
+    let mut e = tracing_read();
+    e.add_hsts_file(Some(path.to_str().unwrap().as_bytes()))
+        .unwrap();
+    let (mut m, talk, _) = server(&[OK], false);
+    let ran = get_with(&mut m, e, "/p", talk, |_| {});
+    std::fs::remove_file(&path).unwrap();
+    assert_eq!(ran.result, Err(ErrorKind::TooLarge));
+    assert_eq!(read_lines(&ran), ["[READ] client_reset, clear readers"]);
+}
+
 /// A body redirected with a 307 is to be sent again: said as the head
 /// asks for it, kept as the request ends, and rewound before the next is
 /// issued.

@@ -1016,6 +1016,17 @@ witness: curl-sys-abi handle_tests::reset_tells_the_debug_function_the_readers_g
 --- new
     easy.release_resolves();
 
+=== a transfer failed by a file it loads keeps the readers
+file: crates/curl-core/src/multi/state/leg.rs
+witness: curl-core proto::http::tests::read_trace::a_transfer_failed_by_a_file_it_loads_lets_go_of_the_readers
+features: test-util
+--- old
+    crate::upload::trace_reset(cx, false);
+    loaded?;
+--- new
+    loaded?;
+    crate::upload::trace_reset(cx, false);
+
 === a reset still names the last connection as it says the readers go
 file: crates/curl-core/src/easy.rs
 witness: curl-core proto::http::tests::read_trace::a_reset_says_the_readers_go

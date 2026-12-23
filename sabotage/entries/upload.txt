@@ -424,9 +424,9 @@ witness: curl-core proto::http::tests::read_trace::bytes_are_read_through_the_bu
 features: test-util
 --- old
     crate::upload::trace_reset(cx, false);
-    // Taken as it is parsed, its text not read again.
+    loaded?;
 --- new
-    // Taken as it is parsed, its text not read again.
+    loaded?;
 
 === a read that failed is traced as a read
 file: crates/curl-core/src/upload/mod.rs

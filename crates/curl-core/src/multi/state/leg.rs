@@ -57,27 +57,21 @@ pub(super) fn pretransfer<H: Host>(
             .map_err(|_| ErrorKind::OutOfMemory)?;
         cx.report_mut().set_referer(referer);
     }
-    crate::proto::http::cookies::load(cx)?;
-    read_resolve(cx)?;
-    // The URL is a pattern if the options say so as each request starts;
-    // the debug test build says so on request too (`Curl_pretransfer`).
-    run.wildcard_match = cx.easy().options().line.ftp.wildcard
-        || (cfg!(feature = "debug-hooks") && curl_os::env::is_set(b"CURL_DBG_FTP_WILDCARD"));
-    if run.wildcard_match && run.wildcard.is_none() {
-        let made = curl_alloc::try_box(crate::proto::ftp::Wildcard::new());
-        run.wildcard = Some(made.map_err(|_| ErrorKind::OutOfMemory)?);
+    let loaded = load(run, cx);
+    if loaded.is_ok() {
+        // Both speed limits start afresh, a step's tokens in hand, before
+        // the connection is made: a limit's first wait is shortened by the
+        // time connecting takes. Its redirects and retries go on with the
+        // step, and the next transfer on the handle starts over
+        // (`Curl_pretransfer`).
+        cx.rate_start(Way::Recv, None);
+        cx.rate_start(Way::Send, None);
     }
-    crate::proto::http::hsts::load(cx)?;
-    // Both speed limits start afresh, a step's tokens in hand, before the
-    // connection is made: a limit's first wait is shortened by the time
-    // connecting takes. Its redirects and retries go on with the step,
-    // and the next transfer on the handle starts over
-    // (`Curl_pretransfer`).
-    cx.rate_start(Way::Recv, None);
-    cx.rate_start(Way::Send, None);
     // A new transfer lets go of the readers a last one may have kept to
-    // rewind (`Curl_pretransfer`'s `Curl_client_reset`).
+    // rewind, though a file it loads failed it (`Curl_pretransfer`'s
+    // `Curl_client_reset`).
     crate::upload::trace_reset(cx, false);
+    loaded?;
     // Taken as it is parsed, its text not read again.
     if let Some(copy) = shared {
         return copy.map(Ok).map_err(url_error);
@@ -88,6 +82,23 @@ pub(super) fn pretransfer<H: Host>(
         Err(UrlRefused::Rejected(e)) => Ok(Err(e)),
         Err(UrlRefused::Failed(kind)) => Err(kind),
     }
+}
+
+/// What a transfer reads before its first request: the cookie files, the
+/// hosts given with their addresses, whether its URL is a pattern, and
+/// the HSTS files (`Curl_pretransfer`).
+fn load<H: Host>(run: &mut Run, cx: &mut StepCx<'_, H>) -> Result<(), ErrorKind> {
+    crate::proto::http::cookies::load(cx)?;
+    read_resolve(cx)?;
+    // The URL is a pattern if the options say so as each request starts;
+    // the debug test build says so on request too (`Curl_pretransfer`).
+    run.wildcard_match = cx.easy().options().line.ftp.wildcard
+        || (cfg!(feature = "debug-hooks") && curl_os::env::is_set(b"CURL_DBG_FTP_WILDCARD"));
+    if run.wildcard_match && run.wildcard.is_none() {
+        let made = curl_alloc::try_box(crate::proto::ftp::Wildcard::new());
+        run.wildcard = Some(made.map_err(|_| ErrorKind::OutOfMemory)?);
+    }
+    crate::proto::http::hsts::load(cx)
 }
 
 /// A request let out of PENDING sets out again as C's `Curl_connect`

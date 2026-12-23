@@ -807,11 +807,11 @@ witness: curl-core proto::http::tests::a_followed_redirect_refers_to_where_it_ca
 --- old
         cx.report_mut().set_referer(referer);
     }
-    crate::proto::http::cookies::load(cx)?;
+    let loaded = load(run, cx);
 --- new
         let _ = referer;
     }
-    crate::proto::http::cookies::load(cx)?;
+    let loaded = load(run, cx);
 
 === a URL's own credentials pass the gate
 file: crates/curl-core/src/auth/creds.rs

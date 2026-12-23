@@ -238,6 +238,11 @@ def text_symbols(binary):
     return sorted(set(out))
 
 
+# What GNU ld names the few instructions it moves aside, wherever they were,
+# to keep them off the sequences two errata of the Cortex-A53 fail on.
+ERRATUM_STUB = re.compile(r"^e(843419|835769)@")
+
+
 def check(list_path, binary):
     """
     Fail unless `binary`'s `.text` starts with the functions `list_path`
@@ -247,7 +252,8 @@ def check(list_path, binary):
     """
     wanted = read_list(list_path)
     rank = {key: i for i, key in enumerate(wanted)}
-    symbols = text_symbols(binary)
+    symbols = [(at, n) for at, n in text_symbols(binary)
+               if not ERRATUM_STUB.match(n)]
     named = keys([n for _, n in symbols])
     present = {k for k in named if k in rank}
     assert len(present) >= MIN_RESOLVED * len(wanted), \

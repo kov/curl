@@ -263,9 +263,9 @@ witness: curl-core proto::http::tests::a_redirect_with_little_of_the_body_left_k
 file: crates/curl-core/src/proto/http.rs
 witness: curl-core proto::http::tests::a_redirect_with_little_of_the_body_left_keeps_the_connection
 --- old
-            if !interim && self.head().meta().rewinds() && self.sending() {
+        if self.head().meta().rewinds() && self.sending() {
 --- new
-            if false {
+        if false {
 
 === much of a body left keeps the connection
 file: crates/curl-core/src/proto/http1/framing.rs

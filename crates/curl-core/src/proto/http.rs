@@ -2948,7 +2948,6 @@ impl Request {
         if let Some(tale) = line.codings {
             trace_transfer_encoding(cx, tale);
         }
-        trace::bytes(cx, DebugKind::HeaderIn, line.bytes);
         let origin = if *interim {
             HeaderOrigin::Interim
         } else {
@@ -2956,6 +2955,11 @@ impl Request {
         };
         let kind = line.kind;
         let then = line.then;
+        // The line that ends a final head is acted on first.
+        let ends = kind == (LineKind::End { interim: false }) && early.is_ok() && then.is_ok();
+        if !ends {
+            trace::bytes(cx, DebugKind::HeaderIn, line.bytes);
+        }
         match kind {
             LineKind::Status(status) => {
                 *interim = (100..200).contains(&status.code);
@@ -2979,7 +2983,7 @@ impl Request {
                 }
                 pipeline.header(cx, line.bytes, origin)?;
             }
-            LineKind::End { interim: false } if early.is_ok() && then.is_ok() => {
+            LineKind::End { .. } if ends => {
                 // What the body comes to is known before the blank line is
                 // delivered (`http_size`, then the last header), so the
                 // header handler reads it there.
@@ -3004,11 +3008,13 @@ impl Request {
                     }
                     match self.upgrade {
                         Some(Upgrade::H2c(_)) => {
+                            trace::bytes(cx, DebugKind::HeaderIn, blank);
                             self.base.pipeline.header(cx, blank, origin)?;
                             self.upgraded(cx, lease)?;
                             return Ok(rest);
                         }
                         Some(Upgrade::WebSocket) => {
+                            trace::bytes(cx, DebugKind::HeaderIn, blank);
                             self.base.pipeline.header(cx, blank, origin)?;
                             self.unread = self.ws_upgraded(cx, lease, rest)?;
                             return Ok(&[]);
@@ -3016,8 +3022,14 @@ impl Request {
                         None => {}
                     }
                 }
-                self.body_start(cx)?;
-                self.base.pipeline.header(cx, blank, origin)?;
+                let begun = match self.answered(cx, lease) {
+                    Ok(()) => self.body_start(cx),
+                    failed => failed,
+                };
+                // Delivered whatever came of it.
+                trace::bytes(cx, DebugKind::HeaderIn, blank);
+                let written = self.base.pipeline.header(cx, blank, origin);
+                begun.and(written)?;
             }
             LineKind::End { .. } => pipeline.header(cx, line.bytes, origin)?,
         }
@@ -3028,41 +3040,15 @@ impl Request {
             head.meta_mut().negotiate_answered(side, any, last);
         }
         if let LineKind::End { interim } = kind {
-            let code = cx.report_mut().response_code().unwrap_or(0);
             // The upgrade was not taken: the connection speaks HTTP/1 on,
             // which is news to those waiting on it (`http_on_response`'s
             // `conn_changed`).
             if !interim && self.upgrade.take().is_some() {
                 cx.conn_changed();
             }
-            // A 101 that ended the head is final, but C leaves it before it
-            // looks at what the response says of authentication
-            // (`http_on_101_upgrade`).
-            if !interim && code != 101 {
-                // The token that went was taken (`http_check_auth_closure`).
-                negotiate::responded(lease.get(), code);
-            }
-            if interim && code == 100 {
+            if interim && cx.report_mut().response_code() == Some(100) {
                 // The server is ready for the body (`http_exp100_got100`).
                 self.release(cx);
-            } else if !interim && code >= 300 {
-                self.send_error(cx, code)?;
-            }
-            // A document the time condition ruled out ends the transfer
-            // as a 304 would have (`http_firstwrite`). A 304 itself says
-            // the condition was unmet by its code alone, as C's getinfo
-            // reads it (`TransferReport::condition_unmet`).
-            let unmet = !interim && self.head().meta().unmet();
-            if unmet {
-                cx.report_mut().set_condition_unmet();
-            }
-            if unmet && let Some(version) = cx.report_mut().response_version() {
-                cx.report_mut().set_response(304, version);
-            }
-            // What is left of a body read again for the next request
-            // goes, to be dropped (`http_on_response`).
-            if !interim && self.head().meta().rewinds() && self.sending() {
-                trace::info(cx, format_args!("Keep sending data to get tossed away"));
             }
         }
         if kind == (LineKind::End { interim: false }) {
@@ -3083,6 +3069,43 @@ impl Request {
             }
         }
         Ok(rest)
+    }
+
+    /// The final head ended: what it says of authentication, of the body
+    /// still being sent, and of the time condition is acted on, before its
+    /// blank line is delivered (`http_on_response`).
+    fn answered<H: Host>(
+        &mut self,
+        cx: &mut StepCx<'_, H>,
+        lease: &mut ConnLease,
+    ) -> Result<(), ErrorKind> {
+        let code = cx.report_mut().response_code().unwrap_or(0);
+        // A 101 that ended the head is final, but C leaves it before it
+        // looks at what the response says of authentication
+        // (`http_on_101_upgrade`).
+        if code != 101 {
+            // The token that went was taken (`http_check_auth_closure`).
+            negotiate::responded(lease.get(), code);
+        }
+        if code >= 300 {
+            self.send_error(cx, code)?;
+        }
+        // What is left of a body read again for the next request goes, to
+        // be dropped (`http_handle_send_error`).
+        if self.head().meta().rewinds() && self.sending() {
+            trace::info(cx, format_args!("Keep sending data to get tossed away"));
+        }
+        // A document the time condition ruled out ends the transfer as a
+        // 304 would have (`http_firstwrite`). A 304 itself says the
+        // condition was unmet by its code alone, as C's getinfo reads it
+        // (`TransferReport::condition_unmet`).
+        if self.head().meta().unmet() {
+            cx.report_mut().set_condition_unmet();
+            if let Some(version) = cx.report_mut().response_version() {
+                cx.report_mut().set_response(304, version);
+            }
+        }
+        Ok(())
     }
 
     /// A body held for a 100 goes now (`http_exp100_continue`).

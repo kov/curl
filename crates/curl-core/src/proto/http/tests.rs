@@ -1906,6 +1906,14 @@ fn an_error_response_stops_the_body() {
     ] {
         assert!(text.contains(&line.to_string()), "{text:?}");
     }
+    // Before the blank line that ends the head is taken in, as C's test
+    // 1129 (`http_on_response`).
+    {
+        let seen = ran.seen.0.lock().unwrap();
+        let at = |what, line: &[u8]| seen.iter().position(|(w, l)| *w == what && l == line);
+        let (stopped, ended) = (at("text", b"abort upload\n"), at("in", b"\r\n"));
+        assert!(stopped.is_some() && stopped < ended, "{seen:?}");
+    }
     assert!(
         text.iter()
             .any(|l| l.starts_with("shutting down connection")),

@@ -42,7 +42,18 @@ witness: curl-core proto::http::tests::a_cookie_set_goes_with_the_next_request
         if let Some(tale) = line.codings {
             trace_transfer_encoding(cx, tale);
         }
-        trace::bytes(cx, DebugKind::HeaderIn, line.bytes);
+        let origin = if *interim {
+            HeaderOrigin::Interim
+        } else {
+            HeaderOrigin::Header
+        };
+        let kind = line.kind;
+        let then = line.then;
+        // The line that ends a final head is acted on first.
+        let ends = kind == (LineKind::End { interim: false }) && early.is_ok() && then.is_ok();
+        if !ends {
+            trace::bytes(cx, DebugKind::HeaderIn, line.bytes);
+        }
 --- new
         // As is a host's HSTS, from a response over HTTPS (`http_header_s`).
         if let Some(fin) = final_head
@@ -72,7 +83,18 @@ witness: curl-core proto::http::tests::a_cookie_set_goes_with_the_next_request
         if let Some(tale) = line.codings {
             trace_transfer_encoding(cx, tale);
         }
-        trace::bytes(cx, DebugKind::HeaderIn, line.bytes);
+        let origin = if *interim {
+            HeaderOrigin::Interim
+        } else {
+            HeaderOrigin::Header
+        };
+        let kind = line.kind;
+        let then = line.then;
+        // The line that ends a final head is acted on first.
+        let ends = kind == (LineKind::End { interim: false }) && early.is_ok() && then.is_ok();
+        if !ends {
+            trace::bytes(cx, DebugKind::HeaderIn, line.bytes);
+        }
         if let Some(fin) = final_head
             && letter == Some(b's')
             && let Some(value) = strip_name(line.bytes, b"Set-Cookie:")

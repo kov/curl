@@ -195,13 +195,33 @@ witness: curl-core proto::http::tests::a_head_s_end_fails_around_its_blank_line
         if let Some(tale) = line.codings {
             trace_transfer_encoding(cx, tale);
         }
-        trace::bytes(cx, DebugKind::HeaderIn, line.bytes);
+        let origin = if *interim {
+            HeaderOrigin::Interim
+        } else {
+            HeaderOrigin::Header
+        };
+        let kind = line.kind;
+        let then = line.then;
+        // The line that ends a final head is acted on first.
+        let ends = kind == (LineKind::End { interim: false }) && early.is_ok() && then.is_ok();
+        if !ends {
+            trace::bytes(cx, DebugKind::HeaderIn, line.bytes);
+        }
 --- new
         if let Some(tale) = line.codings {
             trace_transfer_encoding(cx, tale);
         }
         trace::bytes(cx, DebugKind::HeaderIn, line.bytes);
         let early = line.early.map_err(|e| head_failed(cx, &e));
+        let origin = if *interim {
+            HeaderOrigin::Interim
+        } else {
+            HeaderOrigin::Header
+        };
+        let kind = line.kind;
+        let then = line.then;
+        // The line that ends a final head is acted on first.
+        let ends = kind == (LineKind::End { interim: false }) && early.is_ok() && then.is_ok();
 
 === failing on errors starts at 500
 file: crates/curl-core/src/proto/http1/framing.rs
@@ -296,11 +316,19 @@ witness: curl-core proto::http::tests::the_report_knows_the_response_as_its_line
 file: crates/curl-core/src/proto/http.rs
 witness: curl-core proto::http::tests::the_report_knows_the_response_as_its_lines_arrive
 --- old
-                self.body_start(cx)?;
-                self.base.pipeline.header(cx, blank, origin)?;
+                let begun = match self.answered(cx, lease) {
+                    Ok(()) => self.body_start(cx),
+                    failed => failed,
+                };
+                // Delivered whatever came of it.
+                trace::bytes(cx, DebugKind::HeaderIn, blank);
+                let written = self.base.pipeline.header(cx, blank, origin);
 --- new
-                self.base.pipeline.header(cx, blank, origin)?;
-                self.body_start(cx)?;
+                let begun = self.answered(cx, lease);
+                // Delivered whatever came of it.
+                trace::bytes(cx, DebugKind::HeaderIn, blank);
+                let written = self.base.pipeline.header(cx, blank, origin);
+                let begun = begun.and_then(|()| self.body_start(cx));
 
 === Retry-After has no ceiling
 file: crates/curl-core/src/proto/http1/framing.rs
@@ -532,17 +560,36 @@ witness: curl-core proto::http::tests::an_interim_response_does_not_end_the_wait
 file: crates/curl-core/src/proto/http.rs
 witness: curl-core proto::http::tests::a_body_waits_for_a_100
 --- old
-            if interim && code == 100 {
+            if interim && cx.report_mut().response_code() == Some(100) {
 --- new
-            if interim && code == 101 {
+            if interim && cx.report_mut().response_code() == Some(101) {
 
 === a 4xx before the body has gone is ignored
 file: crates/curl-core/src/proto/http.rs
 witness: curl-core proto::http::tests::an_error_response_stops_the_body
 --- old
-            } else if !interim && code >= 300 {
+        if code >= 300 {
+            self.send_error(cx, code)?;
 --- new
-            } else if !interim && code >= 500 {
+        if code >= 500 {
+            self.send_error(cx, code)?;
+
+=== an error is acted on once its head is delivered
+file: crates/curl-core/src/proto/http.rs
+witness: curl-core proto::http::tests::an_error_response_stops_the_body
+--- old
+                let begun = match self.answered(cx, lease) {
+                    Ok(()) => self.body_start(cx),
+                    failed => failed,
+                };
+                // Delivered whatever came of it.
+                trace::bytes(cx, DebugKind::HeaderIn, blank);
+--- new
+                trace::bytes(cx, DebugKind::HeaderIn, blank);
+                let begun = match self.answered(cx, lease) {
+                    Ok(()) => self.body_start(cx),
+                    failed => failed,
+                };
 
 === keep-sending-on-error is ignored
 file: crates/curl-core/src/proto/http.rs

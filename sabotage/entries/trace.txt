@@ -157,9 +157,31 @@ witness: curl-core proto::http::tests::write_trace::a_chunked_body_is_traced_thr
         if let Some(tale) = line.codings {
             trace_transfer_encoding(cx, tale);
         }
-        trace::bytes(cx, DebugKind::HeaderIn, line.bytes);
+        let origin = if *interim {
+            HeaderOrigin::Interim
+        } else {
+            HeaderOrigin::Header
+        };
+        let kind = line.kind;
+        let then = line.then;
+        // The line that ends a final head is acted on first.
+        let ends = kind == (LineKind::End { interim: false }) && early.is_ok() && then.is_ok();
+        if !ends {
+            trace::bytes(cx, DebugKind::HeaderIn, line.bytes);
+        }
 --- new
-        trace::bytes(cx, DebugKind::HeaderIn, line.bytes);
+        let origin = if *interim {
+            HeaderOrigin::Interim
+        } else {
+            HeaderOrigin::Header
+        };
+        let kind = line.kind;
+        let then = line.then;
+        // The line that ends a final head is acted on first.
+        let ends = kind == (LineKind::End { interim: false }) && early.is_ok() && then.is_ok();
+        if !ends {
+            trace::bytes(cx, DebugKind::HeaderIn, line.bytes);
+        }
         if let Some(tale) = line.codings {
             trace_transfer_encoding(cx, tale);
         }

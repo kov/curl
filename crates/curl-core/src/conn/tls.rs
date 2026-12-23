@@ -164,7 +164,6 @@ impl TlsLayer {
             peer_state,
             ..
         } = self;
-        let mut session = session.get_mut();
         let bytes = match peer_state {
             PeerState::Going { early } => early,
             PeerState::Open { .. } => return Ok(true),
@@ -173,6 +172,9 @@ impl TlsLayer {
             }
             PeerState::Awaiting { .. } => unreachable!("given its early data first"),
         };
+        // Lent for writing only here: each loan's end tells the readers of
+        // the session's objects.
+        let mut session = session.get_mut();
         let mut io = TlsIo::new(below, cx, early, *filter, peer, own);
         let shaken = session.handshake_early(&mut io, bytes);
         match shaken {

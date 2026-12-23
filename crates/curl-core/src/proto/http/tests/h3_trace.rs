@@ -4200,7 +4200,6 @@ fn a_tunnel_through_an_http3_proxy_is_a_stream_of_its_connection() {
     let want = expect(&format!(
         "[SETUP] happy eyeballing to HTTP/3 proxy localhost:{PORT}
         [DNS] get 0th result for localhost:{PORT}, family=10, dns=1
-        [H3-PROXY] created, udp_tunnel=0
         [H3-PROXY] fake QUIC session 1
         [HAPPY-EYEBALLS] checked connect attempts: 1 ongoing, 0 inconclusive
         [DNS] get 0th result for localhost:{PORT}, family=2, dns=1
@@ -5623,8 +5622,6 @@ fn http3_through_an_http3_proxy_is_quic_in_quic() {
     // (`H3_TUNNEL_ESTABLISHED`), and the race won then.
     let want = expect(
         "[SETUP] connect [CHAIN]...[!SETUP]
-        [SETUP] connect [CHAIN]...[!SETUP][!HAPPY-EYEBALLS]
-        [H3-PROXY] created, udp_tunnel=1
         [SETUP] connect [CHAIN]...[!SETUP][!HAPPY-EYEBALLS]
         Establishing HTTP/3 proxy UDP tunnel to origin.example:443
         [H3-PROXY] [0] -> [connect]

@@ -532,14 +532,6 @@ witness: curl-core proto::http::tests::h3_trace::a_session_resumed_without_early
                 Ok(true)
             }
 
-=== an HTTP/3 proxy's filter is not traced as the race's attempt makes it
-file: crates/curl-core/src/conn/connect.rs
-witness: curl-core proto::http::tests::h3_trace::a_tunnel_through_an_http3_proxy_is_a_stream_of_its_connection
---- old
-                format_args!("created, udp_tunnel={udp}"),
---- new
-                format_args!("created"),
-
 === the readers do not start over once an HTTP/3 proxy's tunnel is up
 file: crates/curl-core/src/multi/state/h3tunnel.rs
 witness: curl-core proto::http::tests::h3_trace::a_tunnel_through_an_http3_proxy_is_a_stream_of_its_connection
@@ -714,14 +706,6 @@ witness: curl-core proto::http::tests::h3_trace::http3_through_an_http3_proxy_is
         let quic = route.dial == crate::conn::Dial::Quic;
 --- new
         let quic = route.dial == crate::conn::Dial::Quic && !h3_proxy;
-
-=== an HTTP/3 proxy's filter is traced as made for no UDP tunnel
-file: crates/curl-core/src/conn/connect.rs
-witness: curl-core proto::http::tests::h3_trace::http3_through_an_http3_proxy_is_quic_in_quic
---- old
-            let udp = u8::from(dialing.asks_udp());
---- new
-            let udp = 0;
 
 === an HTTP/3 proxy's CONNECT-UDP is said to be a CONNECT as it completes
 file: crates/curl-core/src/conn/h3proxy.rs

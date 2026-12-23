@@ -1831,19 +1831,6 @@ impl ConnectMachine {
                 6
             },
         );
-        // An HTTP/3 proxy's filter is the attempt's, made as it starts
-        // (`Curl_cf_h3_proxy_create`).
-        if self.route.proxy_over_quic() {
-            let dialing = Dialing {
-                route: &self.route,
-                dial: self.dial,
-            };
-            let udp = u8::from(dialing.asks_udp());
-            cx.of(
-                Component::H3Proxy,
-                format_args!("created, udp_tunnel={udp}"),
-            );
-        }
         cx.of(
             Component::HappyEyeballs,
             format_args!("starting {which} attempt for ipv{v} -> 0"),

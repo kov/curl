@@ -1976,6 +1976,12 @@ impl WsLend<'_> {
         self.0.ws().expect("a lent connection speaks WebSocket")
     }
 
+    /// The WebSocket, to change it.
+    pub(crate) fn ws_mut(&mut self) -> &mut crate::proto::ws::WsConn {
+        let ws = self.0.ws_state_mut();
+        ws.expect("a lent connection speaks WebSocket")
+    }
+
     /// The WebSocket, and what it works over.
     pub(crate) fn parts(&mut self) -> (&mut crate::proto::ws::WsConn, mux::Carrier<'_>) {
         self.0.ws_mut().expect("a lent connection speaks WebSocket")
@@ -2283,6 +2289,18 @@ impl Conn {
     pub(crate) fn ws_mut(&mut self) -> Option<(&mut crate::proto::ws::WsConn, mux::Carrier<'_>)> {
         match self.line_mut() {
             Some((line::LineConn::Ws(ws), carrier)) => Some((&mut **ws, carrier)),
+            _ => None,
+        }
+    }
+
+    /// Its WebSocket alone, if it switched to one: what is asked of it
+    /// for each frame received needs nothing of what it works over.
+    pub(crate) fn ws_state_mut(&mut self) -> Option<&mut crate::proto::ws::WsConn> {
+        match &mut self.session {
+            mux::Speaks::Line(line) => match &mut **line {
+                line::LineConn::Ws(ws) => Some(ws),
+                _ => None,
+            },
             _ => None,
         }
     }

@@ -452,7 +452,7 @@ impl<H: Host> StepCx<'_, H> {
 
     /// The WebSocket of the connection lent to the step, if one is.
     pub(crate) fn lent_ws(&mut self) -> Option<&mut crate::proto::ws::WsConn> {
-        self.ws.as_mut()?.get_mut().map(|l| l.parts().0)
+        self.ws.as_mut()?.get_mut().map(crate::conn::WsLend::ws_mut)
     }
 
     /// Run `f` with the WebSocket's connection lent to the step, taken

@@ -25,6 +25,10 @@ use crate::ws::{Asked, AskedFrame, Received, Sent as WsSent, Started};
 pub(crate) struct StepSaid<'w, 'c, H: Host>(pub(crate) &'w mut StepCx<'c, H>);
 
 impl<H: Host> Said for StepSaid<'_, '_, H> {
+    fn says_ws(&self) -> bool {
+        trace::traces(self.0, Component::Ws)
+    }
+
     fn ws(&mut self, args: fmt::Arguments<'_>) {
         trace::of(self.0, Component::Ws, args);
     }
@@ -46,6 +50,10 @@ pub(crate) struct StepWire<'w, 'c, H: Host> {
 }
 
 impl<H: Host> Said for StepWire<'_, '_, H> {
+    fn says_ws(&self) -> bool {
+        trace::traces(self.cx, Component::Ws)
+    }
+
     fn ws(&mut self, args: fmt::Arguments<'_>) {
         trace::of(self.cx, Component::Ws, args);
     }

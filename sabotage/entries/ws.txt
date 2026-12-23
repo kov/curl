@@ -460,3 +460,11 @@ witness: curl-core proto::ws::tests::a_payload_in_pieces_is_masked_by_each_byte_
             self.xori = (self.xori + piece.len()) & 3;
 --- new
             self.xori = 0;
+
+=== a frame's trace is taken for one nothing reads
+file: crates/curl-core/src/deliver/ws.rs
+witness: curl-core proto::http::tests::ws::callback_mode_traces_its_frames_as_c_does
+--- old
+        trace::traces(self.cx, Component::Ws)
+--- new
+        !trace::traces(self.cx, Component::Ws)

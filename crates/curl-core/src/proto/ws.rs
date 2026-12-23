@@ -35,6 +35,11 @@ const CHUNK_COUNT: usize = 2;
 /// (`CURL_TRC_WS`), a verbose transfer's (`infof`), and why it failed
 /// (`failf`).
 pub(crate) trait Said {
+    /// Whether `ws` says anything, asked before a line that costs more
+    /// to put together than the asking.
+    fn says_ws(&self) -> bool {
+        true
+    }
     fn ws(&mut self, args: fmt::Arguments<'_>);
     fn info(&mut self, args: fmt::Arguments<'_>);
     /// `kind`, its reason kept and traced.
@@ -998,6 +1003,10 @@ struct Collect<'a> {
 }
 
 impl Said for Collect<'_> {
+    fn says_ws(&self) -> bool {
+        self.said.says_ws()
+    }
+
     fn ws(&mut self, args: fmt::Arguments<'_>) {
         self.said.ws(args);
     }

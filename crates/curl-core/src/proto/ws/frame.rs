@@ -278,6 +278,9 @@ impl Decoder {
 
     /// What it has read of the frame, as a trace says it (`ws_dec_info`).
     pub(crate) fn info(&self, said: &mut dyn Said, msg: &str) {
+        if !said.says_ws() {
+            return;
+        }
         let first = self.head[0];
         let (name, nf) = (op_name(first), non_final(first, " NON-FINAL"));
         match self.head_len {

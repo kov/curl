@@ -249,6 +249,10 @@ struct Pass<'p, 'c, 'a, H: Host> {
 }
 
 impl<H: Host> Said for Pass<'_, '_, '_, H> {
+    fn says_ws(&self) -> bool {
+        trace::traces(self.cx, Component::Ws)
+    }
+
     fn ws(&mut self, args: fmt::Arguments<'_>) {
         trace::of(self.cx, Component::Ws, args);
     }

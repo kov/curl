@@ -1183,6 +1183,16 @@ impl<'a> TransferCx<'a> {
         self.calls.pause(id, req)
     }
 
+    /// A line of the handler's in this transfer's trace, as one of
+    /// `component`'s: said if the application has that traced.
+    pub fn trace(
+        &mut self,
+        component: crate::components::Component,
+        line: std::fmt::Arguments<'_>,
+    ) {
+        self.calls.trace(component, line);
+    }
+
     /// Why this transfer fails, in the handler's words, before it answers
     /// that it failed: the transfer gives this reason instead of its own.
     /// As every reason, it is traced, and kept unless one came before.
@@ -1260,6 +1270,7 @@ pub(crate) trait TransferCalls {
     fn easy(&self, id: TransferId) -> Option<&Easy>;
     fn easy_mut(&mut self, id: TransferId) -> Option<&mut Easy>;
     fn pause(&mut self, id: TransferId, req: PauseRequest) -> Result<(), ErrorKind>;
+    fn trace(&mut self, component: crate::components::Component, line: std::fmt::Arguments<'_>);
     fn fail(&mut self, why: &[u8]);
     fn tls_native(&self, id: TransferId) -> Option<TlsNative<'_>>;
     /// The calls on the transfer's WebSocket, as `TransferCx`'s say.
@@ -1309,6 +1320,8 @@ impl<H: Host> TransferCalls for EventCalls<'_, '_, H> {
     fn pause(&mut self, _: TransferId, _: PauseRequest) -> Result<(), ErrorKind> {
         Err(ErrorKind::BadFunctionArgument)
     }
+
+    fn trace(&mut self, _: crate::components::Component, _: std::fmt::Arguments<'_>) {}
 
     fn fail(&mut self, _: &[u8]) {}
 
@@ -1377,6 +1390,8 @@ impl TransferCalls for LoneCalls<'_> {
     fn pause(&mut self, _: TransferId, _: PauseRequest) -> Result<(), ErrorKind> {
         Err(ErrorKind::BadFunctionArgument)
     }
+
+    fn trace(&mut self, _: crate::components::Component, _: std::fmt::Arguments<'_>) {}
 
     fn fail(&mut self, _: &[u8]) {}
 

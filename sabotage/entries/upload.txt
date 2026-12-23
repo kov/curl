@@ -138,9 +138,9 @@ witness: curl-core upload::tests::a_rewind_needs_the_handler_s_rewind_once_read
 file: crates/curl-core/src/upload/mod.rs
 witness: curl-core upload::tests::a_rewind_needs_the_handler_s_rewind_once_read
 --- old
-                None => Rewound::Own(false),
+                None => Err(RewindFailed),
 --- new
-                None => Rewound::Own(true),
+                None => Ok(()),
 
 === a request with a body is sent at DID
 file: crates/curl-core/src/multi/state.rs
@@ -437,34 +437,31 @@ witness: curl-core upload::tests::a_failed_read_is_not_traced_as_a_read
         let failed = matches!(answer, Read::Fail) && false;
 
 === a rewind by seek or restart goes untraced
-file: crates/curl-core/src/upload/mod.rs
-witness: curl-core upload::tests::a_rewind_is_traced_by_its_way
-features: test-util
---- old
-                let line = format_args!("cr_in, rewind via set.{way}_func -> {answer}");
-                trace::of(cx, Component::Read, line);
---- new
-                let line = format_args!("cr_in, rewind via set.{way}_func -> {answer}");
-                let _ = line;
-
-=== a rewind that failed is not said with the answer of what failed
-file: crates/curl-core/src/upload/mod.rs
-witness: curl-core upload::tests::a_rewind_is_traced_by_its_way
-features: test-util
---- old
-                if answer != 0 {
-                    let why = format_args!("{way} callback returned error {answer}");
---- new
-                if answer == i32::MIN {
-                    let why = format_args!("{way} callback returned error {answer}");
-
-=== the application's seek function's own answer is not passed on
 file: crates/curl-sys-abi/src/callbacks.rs
 witness: curl-sys-abi handle_tests::a_rewind_asks_the_application
 --- old
-            return Rewound::Seek(err);
+    cx.trace(Component::Read, line);
 --- new
-            return Rewound::Seek(i32::from(err != 0));
+    let _ = line;
+
+=== a rewind that failed is not said with the answer of what failed
+file: crates/curl-sys-abi/src/callbacks.rs
+witness: curl-sys-abi handle_tests::a_rewind_asks_the_application
+--- old
+    let why = try_format(format_args!("{way} callback returned error {answer}"));
+--- new
+    let why = try_format(format_args!("{way} callback returned error {ok}"));
+
+=== a handler's own trace of its rewind is dropped
+file: crates/curl-core/src/multi/state/cx.rs
+witness: curl-core upload::tests::a_rewind_handler_s_trace_is_the_transfer_s
+features: test-util
+--- old
+    fn trace(&mut self, component: Component, line: fmt::Arguments<'_>) {
+        trace::of(self, component, line);
+--- new
+    fn trace(&mut self, component: Component, line: fmt::Arguments<'_>) {
+        let _ = (component, line);
 
 === a TFTP upload's reader is set unsaid
 file: crates/curl-core/src/proto/tftp.rs

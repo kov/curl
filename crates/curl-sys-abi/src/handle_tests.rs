@@ -3065,7 +3065,8 @@ type IoctlFn = unsafe extern "C" fn(*mut CURL, c_int, *mut c_void) -> ffi::curli
 
 /// A body sent again is rewound by the seek function, else the ioctl
 /// function, else `fseek` on the default read function's stream
-/// (`cr_in_rewind`); each failure says why.
+/// (`cr_in_rewind`); a function's answer is traced, and each failure
+/// says why.
 #[test]
 fn a_rewind_asks_the_application() {
     enum How {
@@ -3091,6 +3092,19 @@ fn a_rewind_asks_the_application() {
         // A read taken for a pause would wait for ever: fail instead.
         long(c, ffi::CURLOPT_TIMEOUT, 5);
         pointer(c, ffi::CURLOPT_ERRORBUFFER, buf.as_mut_ptr());
+        let mut seen = Seen::default();
+        let components = curl_core::components::Components::new().unwrap();
+        components.configure(b"read");
+        // SAFETY: a live handle.
+        let easy = unsafe { crate::easy::handle(c) }.unwrap();
+        let set = easy.with_home(|e| match e {
+            crate::easy::HomeRef::Detached(e) => e.set_components(Some(components)),
+            _ => unreachable!("in no multi"),
+        });
+        assert!(set.is_ok());
+        long(c, ffi::CURLOPT_VERBOSE, 1);
+        function(c, ffi::CURLOPT_DEBUGFUNCTION, debug_count as *const ());
+        pointer(c, ffi::CURLOPT_DEBUGDATA, ptr::from_mut(&mut seen));
         options(c, |o| {
             o.script =
                 Some(Script::new(vec![Piece::Send(1), Piece::Rewind, Piece::SendAll]).unwrap());
@@ -3148,32 +3162,52 @@ fn a_rewind_asks_the_application() {
             .to_str()
             .unwrap()
             .to_owned();
-        (code, rewinds.calls, why)
+        let said = seen.texts.iter().filter_map(|t| {
+            let way = t.strip_prefix("[READ] cr_in, rewind via set.")?;
+            Some(way.trim_end().to_owned())
+        });
+        (code, rewinds.calls, why, said.collect::<Vec<_>>())
     };
     let fail = ffi::CURLE_SEND_FAIL_REWIND;
+    let via = |said: &str| vec![said.to_owned()];
     assert_eq!(
         run(How::Seek(ffi::CURL_SEEKFUNC_OK)),
-        (CURLE_OK, 1, String::new())
+        (CURLE_OK, 1, String::new(), via("seek_func -> 0"))
     );
     let failed = run(How::Seek(ffi::CURL_SEEKFUNC_FAIL));
     assert_eq!(
         failed,
-        (fail, 1, "seek callback returned error 1".to_owned())
+        (
+            fail,
+            1,
+            "seek callback returned error 1".to_owned(),
+            via("seek_func -> 1")
+        )
     );
     // An answer of the application's own is said as it gave it.
     let failed = run(How::Seek(-1));
     assert_eq!(
         failed,
-        (fail, 1, "seek callback returned error -1".to_owned())
+        (
+            fail,
+            1,
+            "seek callback returned error -1".to_owned(),
+            via("seek_func -> -1")
+        )
     );
     assert_eq!(
         run(How::Ioctl(ffi::CURLIOE_OK.0 as c_int)),
-        (CURLE_OK, 1, String::new())
+        (CURLE_OK, 1, String::new(), via("ioctl_func -> 0"))
     );
     let failed = run(How::Ioctl(ffi::CURLIOE_FAILRESTART.0 as c_int));
     assert_eq!(
         failed,
-        (fail, 1, "ioctl callback returned error 2".to_owned())
+        (
+            fail,
+            1,
+            "ioctl callback returned error 2".to_owned(),
+            via("ioctl_func -> 2")
+        )
     );
     // The default read function reads `stream`, which `fseek` rewinds.
     assert_eq!(run(How::Stream).0, CURLE_OK);
@@ -3181,16 +3215,26 @@ fn a_rewind_asks_the_application() {
     // The UCRT's `fseek` takes a pipe's stream back without complaint,
     // so the rewind goes, as C's `fseek` there goes.
     #[cfg(windows)]
-    assert_eq!(failed, (CURLE_OK, 0, String::new()));
+    assert_eq!(failed, (CURLE_OK, 0, String::new(), vec![]));
     #[cfg(unix)]
     assert_eq!(
         failed,
-        (fail, 0, "necessary data rewind was not possible".to_owned())
+        (
+            fail,
+            0,
+            "necessary data rewind was not possible".to_owned(),
+            vec![]
+        )
     );
     let failed = run(How::ReadFunction);
     assert_eq!(
         failed,
-        (fail, 0, "necessary data rewind was not possible".to_owned())
+        (
+            fail,
+            0,
+            "necessary data rewind was not possible".to_owned(),
+            vec![]
+        )
     );
 }
 

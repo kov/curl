@@ -112,45 +112,14 @@ pub enum SeekFailed {
     CantSeek,
 }
 
-/// What starting a body over for a request sent again came to, said by
-/// the way it was done, as C traces each (`cr_in_rewind`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Rewound {
-    /// By a seek to the start (`CURLOPT_SEEKFUNCTION`), which gave this
-    /// answer: 0 is done (`CURL_SEEKFUNC_OK`), any other failed.
-    Seek(i32),
-    /// By starting over (`CURLOPT_IOCTLFUNCTION`'s
-    /// `CURLIOCMD_RESTARTREAD`), which gave this answer: 0 is done
-    /// (`CURLIOE_OK`), any other failed.
-    Restart(i32),
-    /// By the handler's own means, as the library moves back the stream it
-    /// reads by default (`fseek`): whether it was. Untraced, as what C
-    /// traces of that is its C library's `errno`.
-    Own(bool),
-}
-
-impl Rewound {
-    /// Whether the body starts over.
-    pub fn is_done(self) -> bool {
-        match self {
-            Rewound::Seek(answer) | Rewound::Restart(answer) => answer == 0,
-            Rewound::Own(done) => done,
-        }
-    }
-}
-
 /// Starts what a read handler gives over from the beginning, for a request
 /// sent again (`CURLOPT_SEEKFUNCTION` to 0, `CURLOPT_IOCTLFUNCTION`), or
 /// from a point in it, for an upload resumed there.
 pub trait Rewind: Send + Sync {
+    /// Start over. The handler may trace how it did (`TransferCx::trace`)
+    /// and say why it failed (`TransferCx::fail`), which the transfer then
+    /// gives as its reason.
     fn rewind(&self, cx: &mut TransferCx<'_>) -> Result<(), RewindFailed>;
-
-    /// Start over for a request sent again, saying how: the library says
-    /// a seek's or a restart's answer and why it failed. By default,
-    /// `rewind`, by the handler's own means.
-    fn start_over(&self, cx: &mut TransferCx<'_>) -> Rewound {
-        Rewound::Own(self.rewind(cx).is_ok())
-    }
 
     /// Have the next read give the bytes from `offset` on, counted from
     /// the start (`CURLOPT_SEEKFUNCTION` with `SEEK_SET`). By default it

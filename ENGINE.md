@@ -814,8 +814,9 @@ rewound before that request is issued. A pause the read handler or a tree's part
 lifted, is told to each reader C would stack, by name from the network's side (`unpausing
 chunked/cr-exp100/cr-lineconv/cr-in|cr-mime -> 0`, `Curl_creader_unpause`): the slot keeps which
 those are, set as HTTP makes the body and let go with the readers, since the lift mostly comes
-from a handler while the run is out. Not traced: C's rewind mechanics by name (`cr_in, rewind
-via ...`).
+from a handler while the run is out. How a body starts over is the handler's to trace
+(`TransferCx::trace`), as only it knows which of the application's functions it asked: the shim
+and the tool say C's `cr_in, rewind via set.seek_func -> N` so.
 
 Outside a transfer the handle's `DebugHandler` is not reached: it takes a `TransferCx`, which a
 handle in no transfer has none of. What C traces there (`CURLOPT_COOKIELIST`'s commands, as

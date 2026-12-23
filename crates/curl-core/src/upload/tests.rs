@@ -11,7 +11,7 @@ use crate::easy::Easy;
 use crate::error::ErrorKind;
 use crate::handler::{
     DebugHandler, DebugKind, Handler, ProgressHandler, ProgressNow, ProgressVerdict, Read,
-    ReadHandler, Rewind, RewindFailed, Rewound, SeekFailed, Write, WriteHandler,
+    ReadHandler, Rewind, RewindFailed, SeekFailed, Write, WriteHandler,
 };
 use crate::id::ArenaPolicy;
 use crate::multi::{Env, Multi, NoEvents, PauseRequest, TransferCx};
@@ -526,26 +526,22 @@ fn a_rewind_handler_s_reason_is_the_transfer_s() {
     );
 }
 
-/// Says it started over as it is told to.
-struct Says(Rewound);
+/// Traces how it starts over, and answers as told.
+struct Says(Result<(), RewindFailed>);
 
 impl Rewind for Says {
-    fn rewind(&self, _: &mut TransferCx<'_>) -> Result<(), RewindFailed> {
-        unreachable!("asked to start over")
-    }
-
-    fn start_over(&self, _: &mut TransferCx<'_>) -> Rewound {
+    fn rewind(&self, cx: &mut TransferCx<'_>) -> Result<(), RewindFailed> {
+        let line = format_args!("started over: {}", self.0.is_ok());
+        cx.trace(crate::components::Component::Read, line);
         self.0
     }
 }
 
-/// A rewind is traced as C's `cr_in_rewind` traces the way it was done,
-/// with the answer of what did it: a seek's or a restart's, one that
-/// failed said with that answer; one by the handler's own means, as the
-/// library moves its default stream back, not at all.
+/// What a rewind handler traces is a line of the transfer's, as the
+/// component's it names, and only while that is traced.
 #[test]
-fn a_rewind_is_traced_by_its_way() {
-    let traced = |said: Rewound| {
+fn a_rewind_handler_s_trace_is_the_transfer_s() {
+    let traced = |said, names: &[u8]| {
         let mut e = script(vec![Piece::SendAll, Piece::Rewind, Piece::SendAll]);
         fed(&mut e, b"x", None, Some(true), plain);
         let UploadSource::Read { rewind, .. } = &mut e.options_mut().upload else {
@@ -563,54 +559,22 @@ fn a_rewind_is_traced_by_its_way() {
             )
             .unwrap();
         let components = crate::components::Components::new().unwrap();
-        components.configure(b"read");
+        components.configure(names);
         e.set_components(Some(components));
         let (result, _) = run(e);
         let lines = trace.0.lock().unwrap().clone();
         let lines: Vec<String> = lines
             .iter()
             .map(|l| String::from_utf8_lossy(l).into_owned())
-            .filter(|l| l.contains("rewind via") || l.contains("callback returned"))
+            .filter(|l| l.contains("started over"))
             .collect();
         (result, lines)
     };
     let fail = Err(ErrorKind::SendFailRewind);
-    let lines = |l: &[&str]| l.iter().map(|l| format!("{l}\n")).collect::<Vec<_>>();
-    assert_eq!(
-        traced(Rewound::Seek(0)),
-        (
-            Ok(()),
-            lines(&["[READ] cr_in, rewind via set.seek_func -> 0"])
-        )
-    );
-    assert_eq!(
-        traced(Rewound::Seek(-1)),
-        (
-            fail,
-            lines(&[
-                "[READ] cr_in, rewind via set.seek_func -> -1",
-                "seek callback returned error -1"
-            ])
-        )
-    );
-    assert_eq!(
-        traced(Rewound::Restart(0)),
-        (
-            Ok(()),
-            lines(&["[READ] cr_in, rewind via set.ioctl_func -> 0"])
-        )
-    );
-    assert_eq!(
-        traced(Rewound::Restart(2)),
-        (
-            fail,
-            lines(&[
-                "[READ] cr_in, rewind via set.ioctl_func -> 2",
-                "ioctl callback returned error 2"
-            ])
-        )
-    );
-    assert_eq!(traced(Rewound::Own(true)), (Ok(()), vec![]));
+    let line = |l: &str| vec![format!("[READ] started over: {l}\n")];
+    assert_eq!(traced(Ok(()), b"read"), (Ok(()), line("true")));
+    assert_eq!(traced(Err(RewindFailed), b"read"), (fail, line("false")));
+    assert_eq!(traced(Ok(()), b"dns"), (Ok(()), vec![]));
 }
 
 /// A body not yet read needs no rewind; one read from needs a rewind

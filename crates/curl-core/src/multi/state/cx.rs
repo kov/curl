@@ -997,6 +997,10 @@ impl<H: Host> TransferCalls for StepCx<'_, H> {
         super::super::pause_transfer(&mut self.rest, id, req, super::super::Replay::AtItsStep)
     }
 
+    fn trace(&mut self, component: Component, line: fmt::Arguments<'_>) {
+        trace::of(self, component, line);
+    }
+
     fn fail(&mut self, why: &[u8]) {
         // The kind is the verdict's to decide.
         trace::fail_with(self, ErrorKind::WriteError, &[why]);

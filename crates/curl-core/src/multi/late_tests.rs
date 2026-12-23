@@ -1359,6 +1359,77 @@ impl crate::multi::MultiEvents<crate::multi::NoHost> for Watching {
     }
 }
 
+/// An application that notes what its timer is told.
+#[derive(Default)]
+struct Timed(Vec<Option<Duration>>);
+
+impl crate::multi::MultiEvents<crate::multi::NoHost> for Timed {
+    fn wants_timer(&self) -> bool {
+        true
+    }
+
+    fn timer(
+        &mut self,
+        _: &mut crate::multi::EventCx<'_, crate::multi::NoHost>,
+        t: crate::multi::TimerChange,
+    ) -> Result<(), crate::multi::Abort> {
+        self.0.push(match t {
+            crate::multi::TimerChange::Set(d) => Some(d),
+            crate::multi::TimerChange::Clear => None,
+        });
+        Ok(())
+    }
+}
+
+/// An upload paused both ways as it waits for a 100 is woken once as the
+/// wait ends, and not again until it is unpaused: C arms the wait's timer
+/// once, and was told of no other in a second and a half after the pause,
+/// where the timer was set at once, and again, for as long as it lasted.
+#[test]
+fn a_paused_upload_s_wait_for_a_100_wakes_it_once() {
+    use crate::multi::{PauseRequest, SocketEvent};
+    let clock = ManualClock::new().unwrap();
+    let at = std::net::SocketAddr::from(([127, 0, 0, 1], 8990));
+    let talk = Conversation::replies(&[b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n"], false);
+    let net = FakeNet::new(clock.clone())
+        .with_peer(at, Peer::Accepts)
+        .with_conversation(at, talk.clone());
+    let mut m: Multi = Multi::with_env(Env {
+        clock: Box::new(clock.clone()),
+        net: Box::new(net),
+        arena: ArenaPolicy::new(16, 0).unwrap(),
+        waker: None,
+    })
+    .unwrap();
+    let mut e = Easy::new();
+    let o = e.options_mut();
+    o.set_url(Some(b"http://127.0.0.1:8990/p")).unwrap();
+    o.method = crate::options::Method::Post;
+    o.upload =
+        crate::options::UploadSource::Bytes(curl_alloc::TryArc::try_new(b"a=b".to_vec()).unwrap());
+    o.http.headers = crate::options::UserHeaders::new([&b"Expect: 100-continue"[..]]).unwrap();
+    let mut ev = Timed::default();
+    let id = m.add(Box::new(e), (), &mut ev).unwrap();
+    for _ in 0..8 {
+        m.perform(&mut ev).unwrap();
+    }
+    assert_eq!(m.timeout(), Some(Duration::from_secs(1)), "it waits");
+    m.pause(id, PauseRequest::ALL, &mut ev).unwrap();
+    clock.advance(Duration::from_secs(1));
+    m.socket_action(SocketEvent::Timeout, &mut ev).unwrap();
+    ev.0.clear();
+    for _ in 0..5 {
+        m.socket_action(SocketEvent::Timeout, &mut ev).unwrap();
+    }
+    assert!(!ev.0.contains(&Some(Duration::ZERO)), "{:?}", ev.0);
+    assert!(!talk.received().ends_with(b"a=b"), "it is paused");
+    m.pause(id, PauseRequest::CONT, &mut ev).unwrap();
+    for _ in 0..3 {
+        m.perform(&mut ev).unwrap();
+    }
+    assert!(talk.received().ends_with(b"a=b"), "its wait is over");
+}
+
 /// Once the TCP second races the QUIC first, the pollset trace names the
 /// first's socket as its UDP filter's and counts the resolve's socket the
 /// first holds among the first attempt's, then the second's own on top,

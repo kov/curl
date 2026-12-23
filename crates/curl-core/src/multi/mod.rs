@@ -1830,24 +1830,17 @@ impl<H: Host> Multi<H> {
         // HTTP's wait for a 100 is derived from its state, never stored
         // apart from it; the server's time to answer stays armed until it
         // fires or the transfer completes, as C never clears it. Armed for
-        // the instant itself, at each step anew: what is left of the wait,
-        // cut to whole milliseconds, would fire before the state's wait is
-        // over and be spent.
-        match run.state.due() {
-            Some((kind, at)) => run.deadlines.arm_at(kind, now, at),
-            None => {
-                run.deadlines.clear(TimerKind::Proto);
-                run.deadlines.clear(TimerKind::FtpAccept);
-            }
-        }
+        // the instant itself: what is left of the wait, cut to whole
+        // milliseconds, would fire before the state's wait is over and be
+        // spent.
+        run.deadlines.follow(now, run.state.due());
         // A line protocol's, as the step last drove its back and forth.
         if let Some(at) = cx.server_response_at.take() {
-            run.deadlines
-                .arm_in(TimerKind::ServerResponse, now, at.since(now));
+            run.deadlines.arm_at(TimerKind::ServerResponse, now, at);
         }
         // The QUIC library's, as the step's last call asked for it.
         if let Some(at) = cx.quic_at.take() {
-            run.deadlines.arm_in(TimerKind::Quic, now, at.since(now));
+            run.deadlines.arm_at(TimerKind::Quic, now, at);
         }
         let completed = run.state.is_completed();
         // The application's completion posts a message, the first unread

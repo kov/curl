@@ -1309,13 +1309,16 @@ that fails or times out with its first hop connected keeps what is known of it, 
 ```rust
 pub(crate) struct Deadlines {
     at: [Option<Instant>; TimerKind::COUNT],      // C's per-transfer expire list
+    derived: Option<Derived>,                     // the state's own wait, and whether it has fired
 }
 pub(crate) struct TimeLimits { total: Option<TimeLimit>, connect: Option<TimeLimit> }  // the options', as asked
-pub(crate) enum TimerKind { Total, Connect, Proto, AsyncName, HappyEyeballs, SpeedCheck,
+pub(crate) enum TimerKind { Total, Connect, Proto, AsyncName, Eyeballs, SpeedCheck,
                             TooFast, Quic, FtpAccept, AlpnEyeballs, Shutdown, ServerResponse }
 impl Deadlines {
     fn start_leg(&mut self, now: Instant, limits: TimeLimits);  // SETUP: arms Total and Connect
-    fn arm_in(&mut self, kind: TimerKind, now: Instant, wait: Duration);
+    fn arm_in(&mut self, kind: TimerKind, now: Instant, wait: Duration);  // a wait from now
+    fn arm_at(&mut self, kind: TimerKind, now: Instant, at: Instant);     // an instant already set
+    fn follow(&mut self, now: Instant, due: Option<(TimerKind, Instant)>);  // the state's wait
     fn clear(&mut self, kind: TimerKind); fn clear_all(&mut self);
     fn wake_at(&self) -> Option<Instant>;                  // earliest armed timer
     fn expire(&mut self, now: Instant);                    // an expiry pass consumed them
@@ -1327,6 +1330,10 @@ impl TimeLimits {
 pub(crate) struct Starts { op: Instant, single: Instant }  // in Timings: TIMER_STARTOP, _STARTSINGLE
 ```
 
+- **A wait a state gives fires once.** `TransferState::due` says when the wait of a protocol's
+  state is over, and `follow` arms its timer after each step: for that instant itself, as one cut
+  to whole milliseconds would fire before the state agrees and be spent, and not again once it
+  has fired, as a transfer that stays in the state, paused, would be woken without end.
 - **The C behaviour is ported**: `start_leg` arms `Total` and `Connect` from the leg's start
   (C arms EXPIRE_TIMEOUT and EXPIRE_CONNECTTIMEOUT at every SETUP, `multistate_setup`), and
   `time_left` judges the total limit from `Starts::op` and the connect limit (300 s when unset)

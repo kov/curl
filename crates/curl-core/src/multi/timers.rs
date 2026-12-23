@@ -157,6 +157,20 @@ pub(crate) struct Deadlines {
     /// When each armed timer fires. A timer stays armed until an expiry
     /// pass at or after its instant, even once it is in the past.
     at: [Option<Instant>; TimerKind::COUNT],
+    /// The wait the transfer's state gave last, and whether its timer has
+    /// fired (`follow`).
+    derived: Option<Derived>,
+}
+
+/// A wait a transfer's state gives, for as long as it is in that state.
+#[derive(Clone, Copy, Debug)]
+struct Derived {
+    kind: TimerKind,
+    /// When the state's wait is over.
+    at: Instant,
+    /// Its timer has fired: it does not again, as C's, armed once as the
+    /// wait starts, does not.
+    fired: bool,
 }
 
 impl Deadlines {
@@ -164,6 +178,7 @@ impl Deadlines {
     pub(crate) fn new() -> Self {
         Deadlines {
             at: [None; TimerKind::COUNT],
+            derived: None,
         }
     }
 
@@ -216,6 +231,29 @@ impl Deadlines {
         let at = now.after(ms);
         self.at[kind.ordinal()] = Some(at);
         at
+    }
+
+    /// Arm the timer of the wait the transfer's state gives after a step at
+    /// `now`, `due`, or clear it if the state gives none. Each wait fires
+    /// once: a transfer that stays in the state past its end, paused,
+    /// would otherwise be woken again at once, and again.
+    pub(crate) fn follow(&mut self, now: Instant, due: Option<(TimerKind, Instant)>) {
+        let Some((kind, at)) = due else {
+            self.derived = None;
+            self.clear(TimerKind::Proto);
+            self.clear(TimerKind::FtpAccept);
+            return;
+        };
+        let same = self.derived.filter(|d| (d.kind, d.at) == (kind, at));
+        if same.is_some_and(|d| d.fired) {
+            return;
+        }
+        self.derived = Some(Derived {
+            kind,
+            at,
+            fired: false,
+        });
+        self.arm_at(kind, now, at);
     }
 
     /// Arm `kind` to fire at `at`, an instant already set, however little
@@ -273,6 +311,7 @@ impl Deadlines {
 
     pub(crate) fn clear_all(&mut self) {
         self.at = [None; TimerKind::COUNT];
+        self.derived = None;
     }
 
     /// The earliest armed timer, past or not.
@@ -288,6 +327,9 @@ impl Deadlines {
     /// just gave out; a transfer run for another reason keeps its past
     /// timers, which still wake it.
     pub(crate) fn expire(&mut self, now: Instant) {
+        if let Some(d) = self.derived.as_mut().filter(|d| d.at <= now) {
+            d.fired = true;
+        }
         for k in TimerKind::ALL {
             if self.armed(k).is_some_and(|at| at <= now) {
                 self.clear(k);

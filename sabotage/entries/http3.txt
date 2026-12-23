@@ -149,7 +149,7 @@ witness: curl-core conn::quic::tests::http3_not_set_up_fails_the_connect_saying_
 file: crates/curl-core/src/multi/mod.rs
 witness: curl-core proto::http::tests::h3_trace::the_library_s_timer_runs_while_a_response_is_awaited
 --- old
-            run.deadlines.arm_in(TimerKind::Quic, now, at.since(now));
+            run.deadlines.arm_at(TimerKind::Quic, now, at);
 --- new
             let _ = at;
 

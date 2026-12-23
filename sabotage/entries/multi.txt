@@ -1379,3 +1379,24 @@ features: test-util
     match parse_url(&run.url
 --- new
     match parse_url(&run.url
+
+=== the name's timer counts its wait from the start of the step
+file: crates/curl-core/src/multi/state/connecting.rs
+witness: curl-core multi::late_tests::each_dns_filter_arms_the_name_timer_for_each_resolve_kept
+--- old
+    let at = deadlines.arm_in(kind, now, wait);
+    trace_set(cx, kind, at);
+}
+--- new
+    let at = deadlines.arm_in(kind, cx.now(), wait);
+    let _ = now;
+    trace_set(cx, kind, at);
+}
+
+=== a resolve before its race counts its wait from the start of the step
+file: crates/curl-core/src/conn/connect.rs
+witness: curl-core multi::late_tests::each_dns_filter_arms_the_name_timer_for_each_resolve_kept
+--- old
+        retry.or(self.due(now, left))
+--- new
+        retry.or(self.due(cx.now(), left))

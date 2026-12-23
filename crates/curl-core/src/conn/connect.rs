@@ -1262,10 +1262,14 @@ impl ConnectMachine {
     }
 
     /// When its name's resolve, going on before its race begins, wants to
-    /// be looked at again, read now, if it is going on: none over DoH.
-    pub(crate) fn resolving_due(&self, cx: &mut dyn ConnCx) -> Option<Option<Instant>> {
+    /// be looked at again, from `now`, if it is going on: none over DoH.
+    pub(crate) fn resolving_due(
+        &self,
+        now: Instant,
+        cx: &mut dyn ConnCx,
+    ) -> Option<Option<Instant>> {
         match &self.stage {
-            Stage::Resolving(Some(p)) => Some(p.wake_at(cx)),
+            Stage::Resolving(Some(p)) => Some(p.wake_at(now, cx)),
             Stage::Resolving(None) | Stage::Racing(_) | Stage::Dialed(_) => None,
         }
     }
@@ -1628,7 +1632,7 @@ impl ConnectMachine {
                             // Nothing until the resolver answers, when the
                             // multi runs the transfer again.
                             Looked::Pending(mut p) => {
-                                let retry = p.wake_at(cx);
+                                let retry = p.wake_at(cx.now(), cx);
                                 // AAAA is preferred, and waited for a while
                                 // before what came is connected to
                                 // (`cf_dns_ready_to_connect`).
@@ -4063,18 +4067,18 @@ impl Pending {
         !matches!(self.via, Via::Resolver(_))
     }
 
-    /// When it wants to be looked at again, read now, before its race
+    /// When it wants to be looked at again, from `now`, before its race
     /// begins: the network's resolver soon if a thread it needs could not
     /// be started (`Curl_async_pollset`'s 100 ms); otherwise as `due`
     /// says, within the time it has left to resolve.
-    fn wake_at(&self, cx: &mut dyn ConnCx) -> Option<Instant> {
+    fn wake_at(&self, now: Instant, cx: &mut dyn ConnCx) -> Option<Instant> {
         let mut retry = None;
         if !self.says_its_own() {
             cx.net().with_resolver(&mut |r| retry = r.retry());
         }
-        let retry = retry.map(|after| cx.now().after(after));
+        let retry = retry.map(|after| now.after(after));
         let left = cx.await_resolve_left(self.asked).unwrap_or_default();
-        retry.or(self.due(cx.now(), left))
+        retry.or(self.due(now, left))
     }
 
     /// When it wants to be looked at again, `left` the time it has

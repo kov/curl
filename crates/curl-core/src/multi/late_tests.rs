@@ -69,6 +69,9 @@ impl Gate {
 /// that never answers, as c-ares's retry of its query.
 const ADDRESSES_DUE: Duration = Duration::from_millis(30);
 
+/// How long a run of a resolve takes beside such a record.
+const RUN_TAKES: Duration = Duration::from_millis(5);
+
 /// A resolve of the library [`Library`] stands for: 127.0.0.1 at once,
 /// ::1 too once its gate opens (or, if it `fails`, the resolve failed),
 /// waiting on its socket meanwhile, closed as it goes, as c-ares's
@@ -84,6 +87,8 @@ struct LibraryResolve {
     aaaa: Arc<AtomicBool>,
     alive: Arc<AtomicBool>,
     runs: Arc<AtomicU32>,
+    /// Moved on by each run, which takes [`RUN_TAKES`].
+    clock: Option<ManualClock>,
     wants: Vec<(Box<dyn crate::conn::io::Socket>, Events)>,
     closed: crate::conn::io::SocketsClosed,
 }
@@ -117,6 +122,9 @@ impl crate::conn::io::DnsResolve for LibraryResolve {
     fn perform(&mut self) -> Result<(), curl_alloc::OutOfMemory> {
         if !self.record {
             self.runs.fetch_add(1, Ordering::Relaxed);
+        }
+        if let Some(clock) = &self.clock {
+            clock.advance(RUN_TAKES);
         }
         Ok(())
     }
@@ -179,6 +187,8 @@ struct Library {
     sockets: Lock<Vec<Box<dyn crate::conn::io::Socket>>>,
     record_socket: Lock<Option<Box<dyn crate::conn::io::Socket>>>,
     addresses_due: Option<Duration>,
+    /// Moved on by each run of a resolve.
+    clock: Option<ManualClock>,
 }
 
 impl crate::conn::io::DnsLibrary for Library {
@@ -209,6 +219,7 @@ impl crate::conn::io::DnsLibrary for Library {
             aaaa: self.aaaa.clone(),
             alive: self.alive.clone(),
             runs: self.runs.clone(),
+            clock: self.clock.clone(),
             wants,
             closed: ask.closed.clone(),
         }))
@@ -323,6 +334,7 @@ fn transfer_ending(
                 sockets: Lock::new(vec![socket]),
                 record_socket: Lock::new(record_socket),
                 addresses_due: record_fd.as_ref().map(|_| ADDRESSES_DUE),
+                clock: record_fd.as_ref().map(|_| clock.clone()),
             }));
             library = Some(lib as &'static dyn crate::conn::io::DnsLibrary);
         }
@@ -619,7 +631,9 @@ fn through_a_library_a_record_still_going_on_goes_as_the_chain_connects() {
 /// four lines in each pass: the addresses', the record's, then both again,
 /// the record's, the oldest, the one that expires, and AAAA's retry is
 /// lost. Here a fifth line arms the newer addresses' sooner wait again,
-/// and it is the one that expires (DIVERGENCE.md).
+/// and it is the one that expires (DIVERGENCE.md). Each wait counts from
+/// when it was asked for, not from the start of the step, whose time the
+/// library's runs took some of.
 #[test]
 fn each_dns_filter_arms_the_name_timer_for_each_resolve_kept() {
     let backend = Backend::Library {
@@ -938,6 +952,7 @@ fn ftp_over_a_library(
         sockets: Lock::new(sockets),
         record_socket: Lock::new(None),
         addresses_due: None,
+        clock: None,
     }));
     let mut m = Multi::with_env(Env {
         clock: Box::new(clock.clone()),
@@ -1283,6 +1298,7 @@ fn lost_to_the_second(config: &[u8], by_events: bool) -> (Vec<String>, u64) {
         sockets: Lock::new(vec![socket]),
         record_socket: Lock::new(None),
         addresses_due: None,
+        clock: None,
     }));
     let script = crate::http3::fake::Script::new();
     script
@@ -1569,6 +1585,7 @@ fn first_failed_once_dialed(answers: bool) -> (Vec<String>, bool) {
         sockets: Lock::new(vec![socket]),
         record_socket: Lock::new(None),
         addresses_due: None,
+        clock: None,
     }));
     let script = crate::http3::fake::Script::new();
     let h3: &'static crate::http3::fake::FakeHttp3 =

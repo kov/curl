@@ -708,7 +708,13 @@ fn after_step<H: Host>(
                     break;
                 };
                 if let Some(at) = async_due(c, holder, answered, (now, left), cx) {
-                    arm(&mut run.deadlines, cx, TimerKind::AsyncName, at.since(now));
+                    arm_from(
+                        &mut run.deadlines,
+                        cx,
+                        TimerKind::AsyncName,
+                        now,
+                        at.since(now),
+                    );
                     armed = Some((at, armed.map_or(at, |(_, soonest)| soonest.min(at))));
                 }
             }
@@ -716,10 +722,11 @@ fn after_step<H: Host>(
         if let Some((last, soonest)) = armed
             && soonest < last
         {
-            arm(
+            arm_from(
                 &mut run.deadlines,
                 cx,
                 TimerKind::AsyncName,
+                now,
                 soonest.since(now),
             );
         }
@@ -751,7 +758,7 @@ fn async_due<H: Host>(
         Holder::Addresses(ConnRank::First) if c.name.going() => Some(c.name.due(now, left)),
         Holder::Addresses(ConnRank::First) => c
             .lead()
-            .and_then(|m| m.resolving_due(&mut DriveCx::new(cx, None)))
+            .and_then(|m| m.resolving_due(now, &mut DriveCx::new(cx, None)))
             .map(|due| due.map(|at| at.min(now.after(left)))),
         // A SOCKS proxy's target's, beside either attempt's connection.
         Holder::Target => [Attempt::First, Attempt::Second]
@@ -2280,7 +2287,20 @@ pub(super) fn arm<H: Host>(
     kind: TimerKind,
     wait: Duration,
 ) {
-    let at = deadlines.arm_in(kind, cx.now(), wait);
+    let now = cx.now();
+    arm_from(deadlines, cx, kind, now, wait);
+}
+
+/// `arm`, `wait` counted from `now`, the reading of the clock it was
+/// found by.
+fn arm_from<H: Host>(
+    deadlines: &mut Deadlines,
+    cx: &mut StepCx<'_, H>,
+    kind: TimerKind,
+    now: Instant,
+    wait: Duration,
+) {
+    let at = deadlines.arm_in(kind, now, wait);
     trace_set(cx, kind, at);
 }
 

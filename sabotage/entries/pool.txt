@@ -968,3 +968,11 @@ witness: curl-core conn::tests::ftp_connections_serve_transfers_set_up_alike
             && (ssl_auth.tls_first() == want.ssl_auth.tls_first() || !want_ssl.may())
 --- new
             && (*ssl_auth == want.ssl_auth || !want_ssl.may())
+
+=== an idle connection closed for room goes unsaid
+file: crates/curl-core/src/conn/pool.rs
+witness: curl-core multi::shutdown_tests::an_idle_connection_closed_for_room_says_the_limit
+--- old
+        Evicted::Linger => close_internally(conns, id, exits, now),
+--- new
+        Evicted::Linger => close(conns, id, evicted, exits, now),

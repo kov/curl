@@ -573,6 +573,59 @@ fn an_evicted_connection_shuts_down_where_its_pool_lets_it() {
     }
 }
 
+/// An idle connection closed to make room is said on the multi's
+/// internal trace with the limit it goes for, then that it shuts down, as
+/// C's `cpool_check_limits` says both on its internal handle: the C build
+/// says the total's of `--parallel` transfers under `max_total_conns` 1
+/// (pytest test_02_34).
+#[test]
+fn an_idle_connection_closed_for_room_says_the_limit() {
+    use crate::components::{Component, Components, Level};
+    let said = |host: bool, urls: [&str; 2]| {
+        let (mut m, _wire, _clock) = lingering(Linger::UntilPeer);
+        let one = NonZeroU32::new(1);
+        match host {
+            true => m.conn_limits_mut().max_host = one,
+            false => m.conn_limits_mut().max_total = one,
+        }
+        let components = Components::new().unwrap();
+        components.set(Component::Multi, Level::Info);
+        let written = Written::default();
+        m.trace_internally_to(
+            components,
+            crate::handler::Handler::text(written.clone()).unwrap(),
+        );
+        let mut ev = Rec::default();
+        for (url, v4) in urls.into_iter().zip([true, false]) {
+            let mut e = closing(1);
+            let o = e.options_mut();
+            o.set_url(Some(url.as_bytes())).unwrap();
+            o.limits.reuse.forbid = false;
+            // The second takes no connection the first left.
+            o.limits.reuse.fresh = !v4;
+            let id = m.add(e, (), &mut ev).unwrap();
+            by_perform(&mut m, id, &mut ev);
+            m.remove(id, &mut ev).unwrap();
+        }
+        let lines = written.lines();
+        let i = lines.iter().position(|l| l.contains("Shutting down"));
+        let i = i.unwrap_or_else(|| panic!("{lines:#?}"));
+        lines[i..i + 3].to_vec()
+    };
+    let shut = [
+        "* shutting down connection #0",
+        "* [MULTI] shutdown start on connection",
+    ];
+    let two = ["http://127.0.0.1:1/", "http://127.0.0.1:2/"];
+    let total =
+        "* [MULTI] Shutting down idle connection #0 to '127.0.0.1:1' due to total limit of 1";
+    assert_eq!(said(false, two), [total, shut[0], shut[1]]);
+    let same = ["http://127.0.0.1:1/", "http://127.0.0.1:1/"];
+    let host =
+        "* [MULTI] Shutting down connection #0 to '127.0.0.1:1' due to destination limit of 1";
+    assert_eq!(said(true, same), [host, shut[0], shut[1]]);
+}
+
 /// Making room under a host's limit closes the oldest closing connection
 /// to that host, not an older one to another (`Curl_cshutdn_close_oldest`
 /// with the destination).

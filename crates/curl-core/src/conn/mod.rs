@@ -1878,6 +1878,31 @@ impl Peer {
             && self.name().eq_ignore_ascii_case(other.name())
             && self.scope == other.scope
     }
+
+    /// What `same_bundle` compares, as C writes it.
+    pub(crate) fn bundle(&self) -> impl std::fmt::Display + '_ {
+        std::fmt::from_fn(|f| {
+            use std::fmt::Write;
+            let name = |f: &mut std::fmt::Formatter<'_>| {
+                let mut chunks = self.name().utf8_chunks();
+                chunks.try_for_each(|c| {
+                    let mut chars = c.valid().chars();
+                    chars.try_for_each(|c| f.write_char(c.to_ascii_lowercase()))
+                })
+            };
+            if !self.ipv6() {
+                name(f)?;
+            } else {
+                f.write_char('[')?;
+                name(f)?;
+                if self.scope != 0 {
+                    write!(f, "%{}", self.scope)?;
+                }
+                f.write_char(']')?;
+            }
+            write!(f, ":{}", self.port)
+        })
+    }
 }
 
 /// What a connection's bytes travel over.
@@ -2829,6 +2854,21 @@ mod tests {
             &peer(b"p.example", 80, None),
             &peer(b"p.example", 81, None)
         ));
+    }
+
+    /// What a per-host limit counts by is written as C writes its
+    /// `destination`: in lowercase, an IPv6 address in brackets with its
+    /// scope, if it has one.
+    #[test]
+    fn a_bundle_is_written_as_c_s_destination() {
+        let written = |host: &[u8], scope: Option<u32>| {
+            let mut p = peer(host, 80, None);
+            p.scope = scope.unwrap_or(p.scope);
+            p.bundle().to_string()
+        };
+        assert_eq!(written(b"O.Example", None), "o.example:80");
+        assert_eq!(written(b"[FE80::1]", None), "[fe80::1]:80");
+        assert_eq!(written(b"[fe80::1]", Some(3)), "[fe80::1%3]:80");
     }
 
     /// A connection serves only a transfer whose route agrees on each

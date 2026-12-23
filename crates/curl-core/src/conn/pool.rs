@@ -2134,7 +2134,7 @@ fn over_limit(
     }
     let closed = oldest.map(|(id, _)| id);
     if let Some(id) = closed {
-        close(conns, id, evicted, exits, now);
+        evict(conns, id, evicted, exits, now);
     }
     Some((Full { conns: count, max }, closed))
 }
@@ -2143,8 +2143,8 @@ fn over_limit(
 /// (`cpool_check_limits`): past either limit, close the idle connections
 /// longest unused, first among those to the same destination, then the
 /// oldest shutting down in the multi's set, which count toward both; why
-/// there is none, if there is not. The closes trace nowhere, where C's
-/// internal handle says each (`cpool_evict_conn`).
+/// there is none, if there is not. Each idle one closed is said on the
+/// multi's internal trace, as C's internal handle says it, and why.
 fn make_room(
     conns: &mut Arena<Place, ConnSlot>,
     to: &Peer,
@@ -2162,7 +2162,9 @@ fn make_room(
                 let Some(id) = oldest_idle(conns, to_host, now) else {
                     break;
                 };
-                close(conns, id, evicted, exits, now);
+                let why = format_args!("destination limit of {max}");
+                say_evicted(conns, id, "connection", why, exits);
+                evict(conns, id, evicted, exits, now);
             }
             live = count(conns, to_host);
         }
@@ -2178,7 +2180,9 @@ fn make_room(
             let Some(id) = oldest_idle(conns, any, now) else {
                 break;
             };
-            close(conns, id, evicted, exits, now);
+            let why = format_args!("total limit of {max}");
+            say_evicted(conns, id, "idle connection", why, exits);
+            evict(conns, id, evicted, exits, now);
         }
         let live = count(conns, any);
         let shutdowns = shutdowns_over(exits, None, live, max.get());
@@ -2187,6 +2191,45 @@ fn make_room(
         }
     }
     None
+}
+
+/// The idle connection `id`, `what` as the line says it, is to make room
+/// for another under the limit `why` names (`cpool_check_limits`).
+fn say_evicted(
+    conns: &Arena<Place, ConnSlot>,
+    id: ConnId,
+    what: &str,
+    why: std::fmt::Arguments<'_>,
+    exits: &mut dyn Exits,
+) {
+    if let Some(trace) = internal(exits)
+        && let Some(place) = conns.get(id)
+        && let (Some(conn), Some(to)) = (place.idle(), place.destination())
+    {
+        trace.of(
+            crate::components::Component::Multi,
+            format_args!(
+                "Shutting down {what} {} to '{}' due to {why}",
+                conn.number,
+                to.bundle()
+            ),
+        );
+    }
+}
+
+/// Close the idle connection `id` to make room (`cpool_evict_conn`), a
+/// multi's said to shut down as any its internal handle closes.
+fn evict(
+    conns: &mut Arena<Place, ConnSlot>,
+    id: ConnId,
+    evicted: Evicted,
+    exits: &mut dyn Exits,
+    now: Instant,
+) {
+    match evicted {
+        Evicted::Linger => close_internally(conns, id, exits, now),
+        Evicted::Closed => close(conns, id, evicted, exits, now),
+    }
 }
 
 /// The connections shutting down in the multi's set (to `to`, if given)

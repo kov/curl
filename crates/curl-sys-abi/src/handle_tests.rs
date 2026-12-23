@@ -4139,6 +4139,12 @@ fn late_dns_server() -> &'static CStr {
 /// is then known at once.
 #[cfg(feature = "c-ares")]
 fn refused_tracing_dns(debug: DebugFn, seen: &mut Seen) -> *mut CURL {
+    refused_tracing(b"dns", debug, seen)
+}
+
+/// The same, tracing `component`.
+#[cfg(feature = "c-ares")]
+fn refused_tracing(component: &[u8], debug: DebugFn, seen: &mut Seen) -> *mut CURL {
     let c = curl_easy_init();
     pointer(
         c,
@@ -4153,7 +4159,7 @@ fn refused_tracing_dns(debug: DebugFn, seen: &mut Seen) -> *mut CURL {
     };
     assert_eq!(pointer(c, ffi::CURLOPT_DNS_SERVERS, servers), set);
     let components = curl_core::components::Components::new().unwrap();
-    components.configure(b"dns");
+    components.configure(component);
     // SAFETY: a live handle.
     let easy = unsafe { crate::easy::handle(c) }.unwrap();
     let set = easy.with_home(|e| match e {
@@ -4232,6 +4238,27 @@ fn cleanup_and_reset_tell_the_debug_function_of_the_resolves_let_go() {
         curl_easy_cleanup(c);
         assert_eq!(curl_multi_cleanup(multi), CURLM_OK);
     }
+}
+
+/// Reset lets go of the last request's readers, told to the debug
+/// function before it goes (`Curl_req_hard_reset`), as the C build traces
+/// test 1920.
+#[cfg(feature = "c-ares")]
+#[test]
+fn reset_tells_the_debug_function_the_readers_go() {
+    let mut seen = Seen::default();
+    let c = refused_tracing(b"read", debug_count, &mut seen);
+    // SAFETY: a live handle.
+    unsafe { crate::easy::curl_easy_reset(c) };
+    let said = |t: &&String| t.ends_with("[READ] client_reset, clear readers\n");
+    assert_eq!(
+        seen.texts.iter().filter(said).count(),
+        1,
+        "{:?}",
+        seen.texts
+    );
+    // SAFETY: a live handle, then not used again.
+    unsafe { curl_easy_cleanup(c) };
 }
 
 /// A debug function told of the records a handle on its own lets go of,

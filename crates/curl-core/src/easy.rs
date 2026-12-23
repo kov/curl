@@ -155,8 +155,12 @@ impl EasyView<'_> {
         self.easy.show_set_url();
     }
 
-    pub fn reset(&mut self) {
-        self.easy.reset_as(self.id);
+    pub fn renew(&mut self) {
+        self.easy.renew();
+    }
+
+    pub fn release_request(&mut self) {
+        self.easy.request_let_go(self.id);
     }
 
     pub fn release_resolves(&mut self) {
@@ -868,14 +872,31 @@ impl Easy {
     /// for its last socket error (`curl_easy_reset`). The private multi
     /// and the cookie jar stay.
     pub fn reset(&mut self) {
-        self.reset_as(TransferId::lone());
+        self.release_request();
+        self.renew();
     }
 
-    /// The same, its handlers told it is `me`.
-    fn reset_as(&mut self, me: TransferId) {
-        // Said while the handle's settings still trace (`curl_easy_reset`'s
-        // `Curl_req_hard_reset`, before `Curl_freeset`).
+    /// Let go of the last request, said while the handle's settings still
+    /// trace (`curl_easy_reset`'s `Curl_req_hard_reset`, before
+    /// `Curl_freeset`): the first half of `reset`, for one whose debug
+    /// handler reaches what holds the handle, called while that is whole.
+    pub fn release_request(&mut self) {
+        self.request_let_go(TransferId::lone());
+    }
+
+    /// The same, its handlers told it is `me`: the connection it was on is
+    /// forgotten, its readers go, then its resolves.
+    fn request_let_go(&mut self, me: TransferId) {
+        self.report.forget_conn();
+        let read = crate::components::Component::Read;
+        trace::of_lone(self, me, read, format_args!("client_reset, clear readers"));
         self.asyncs_let_go(me);
+    }
+
+    /// The options and the report back to their defaults, the last
+    /// request let go of: the second half of `reset`.
+    pub fn renew(&mut self) {
+        assert!(!self.holds_resolves(), "renewed with its last request kept");
         self.options = Options::default();
         // The connection's record goes with the report's.
         self.report = self.report.reset();
@@ -1991,7 +2012,8 @@ mod tests {
 
         v.forget_cookies();
         assert!(!v.jar.is_on());
-        v.reset();
+        v.release_request();
+        v.renew();
         assert!(!v.options().output.verbose);
     }
 

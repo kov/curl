@@ -1254,10 +1254,9 @@ pub unsafe extern "C" fn curl_easy_reset(curl: *mut CURL) {
     if easy.multi().is_some() {
         return;
     }
-    // What it keeps of its resolves goes first, said through the debug
-    // function it has until now (`Curl_req_hard_reset`, before
-    // `Curl_freeset`).
-    easy.release_resolves();
+    // Its last request goes first, said through the debug function it has
+    // until now (`Curl_req_hard_reset`, before `Curl_freeset`).
+    easy.release_request();
     let me = NonNull::from(easy);
     let (ccb, set) = (CCallbacks::new(), CSettings::new());
     easy.ccb.set(ccb);
@@ -1300,7 +1299,7 @@ pub unsafe extern "C" fn curl_easy_reset(curl: *mut CURL) {
     let reset = easy.with_easy(|e| match e {
         EasyRef::Easy(mut easy) => {
             let mut options = core::mem::take(easy.options_mut());
-            easy.reset();
+            easy.renew();
             fresh(&mut options);
             *easy.options_mut() = options;
         }
@@ -1498,17 +1497,29 @@ impl ShimEasy {
     }
 
     /// Let go of what the handle keeps of its resolves, each said through
-    /// its debug function (`Curl_resolv_destroy_all`). On its own, the
+    /// its debug function (`Curl_resolv_destroy_all`), as `released` says.
+    pub(crate) fn release_resolves(&self) {
+        self.released(Easy::release_resolves, |view| view.release_resolves());
+    }
+
+    /// Let go of the last request, its readers and its resolves, each
+    /// said the same way (`Curl_req_hard_reset`).
+    fn release_request(&self) {
+        self.released(Easy::release_request, |view| view.release_request());
+    }
+
+    /// Let go of something of the handle's, said through its debug
+    /// function: `alone` on its own, `added` in a multi. On its own, the
     /// `Easy` is out of the handle meanwhile (`Home::Alone`), so that the
     /// function may call the handle, which reaches it through what the
     /// function was lent, as C's reaches a handle whole; in a multi, the
     /// function is called as one of its transfer's.
-    pub(crate) fn release_resolves(&self) {
+    fn released(&self, alone: fn(&mut Easy), added: fn(&mut EasyView<'_>)) {
         if matches!(*self.home.borrow(), Home::Detached(_)) {
             let Home::Detached(mut easy) = self.home.replace(Home::Alone(None)) else {
                 unreachable!("matched above");
             };
-            easy.release_resolves();
+            alone(&mut easy);
             let was = self.home.replace(Home::Detached(easy));
             assert!(
                 matches!(was, Home::Alone(None)),
@@ -1517,7 +1528,7 @@ impl ShimEasy {
             return;
         }
         let released = self.with_easy(|e| match e {
-            EasyRef::Easy(mut easy) => easy.release_resolves(),
+            EasyRef::Easy(mut easy) => added(&mut easy),
             // Cleanup and reset may not recurse: the gate refuses them while
             // a callback runs on the handle's multi, the only time its
             // transfer is reached through a frame. The generated table says

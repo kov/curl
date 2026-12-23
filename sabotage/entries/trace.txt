@@ -997,3 +997,31 @@ features: test-util
     if let Ok(Some(proto)) = &started {
         proto.set_up_said(cx);
     }
+
+=== a reset does not say the readers go
+file: crates/curl-core/src/easy.rs
+witness: curl-core proto::http::tests::read_trace::a_reset_says_the_readers_go
+features: test-util
+--- old
+        trace::of_lone(self, me, read, format_args!("client_reset, clear readers"));
+--- new
+        let _ = read;
+
+=== the C handle's reset lets go of its resolves alone
+file: crates/curl-sys-abi/src/easy.rs
+witness: curl-sys-abi handle_tests::reset_tells_the_debug_function_the_readers_go
+--- old
+    easy.release_request();
+
+--- new
+    easy.release_resolves();
+
+=== a reset still names the last connection as it says the readers go
+file: crates/curl-core/src/easy.rs
+witness: curl-core proto::http::tests::read_trace::a_reset_says_the_readers_go
+features: test-util
+--- old
+        self.report.forget_conn();
+        let read =
+--- new
+        let read =

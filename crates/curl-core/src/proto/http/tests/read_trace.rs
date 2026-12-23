@@ -129,6 +129,28 @@ fn http_1_0_says_its_auth_and_reader_before_it_refuses_chunks() {
     );
 }
 
+/// A handle reset lets go of its last request's readers, said while it
+/// still traces (`Curl_req_hard_reset`), its last connection forgotten
+/// already: the C build's test 532.
+#[test]
+fn a_reset_says_the_readers_go() {
+    let (mut m, talk, _) = server(&[OK], false);
+    let e = tracing_read();
+    e.components().unwrap().configure(b"lib-ids");
+    let mut ran = get_with(&mut m, e, "/p", talk, |_| {});
+    let line = |ids: &str| format!("{ids} [READ] client_reset, clear readers\n");
+    assert_eq!(
+        ran.seen
+            .text()
+            .iter()
+            .filter(|l| **l == line("[0-0]"))
+            .count(),
+        1
+    );
+    ran.easy.reset();
+    assert_eq!(ran.seen.text().last(), Some(&line("[0-x]")));
+}
+
 /// A body redirected with a 307 is to be sent again: said as the head
 /// asks for it, kept as the request ends, and rewound before the next is
 /// issued.

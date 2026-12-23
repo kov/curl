@@ -883,10 +883,10 @@ features: threaded-resolver
 file: crates/curl-core/src/easy.rs
 witness: curl-core proto::http::tests::https_trace::resolves_are_let_go_of_where_c_lets_them_go
 --- old
-        self.asyncs_let_go(me);
-        self.options = Options::default();
+        self.release_request();
+        self.renew();
 --- new
-        self.options = Options::default();
+        self.renew();
 
 === the C handle's cleanup lets go of its resolves unsaid
 file: crates/curl-sys-abi/src/easy.rs
@@ -901,7 +901,7 @@ witness: curl-sys-abi handle_tests::cleanup_and_reset_tell_the_debug_function_of
 file: crates/curl-sys-abi/src/easy.rs
 witness: curl-sys-abi handle_tests::cleanup_and_reset_tell_the_debug_function_of_the_resolves_let_go
 --- old
-    easy.release_resolves();
+    easy.release_request();
     let me = NonNull::from(easy);
 --- new
     let me = NonNull::from(easy);

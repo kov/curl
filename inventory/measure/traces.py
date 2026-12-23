@@ -218,6 +218,12 @@ class Entry:
     cases: list
     why: str
     category: str | None
+    # Lines dropped only right after one this entry dropped.
+    follows: list = dataclasses.field(default_factory=list)
+    # Lines a transfer traces again and again, kept only as they change.
+    once: list = dataclasses.field(default_factory=list)
+    # C's dumps end at a piece's first zero byte (`cut_as`).
+    cut_dumps: bool = False
     hits: int = 0
 
     def applies(self, leg, case):
@@ -233,6 +239,70 @@ class Entry:
         for p, repl in self.strips:
             line = p.sub(repl, line)
         return line
+
+
+# The header of any piece a trace dumps, but the TLS records', whose bytes
+# are not compared.
+PIECE = re.compile(r"^((?:<=|=>) (?:Recv|Send) (?!SSL )[^,]+), \d+ bytes ")
+# A line of a `--trace` file's dump: its bytes in hex, then as text.
+HEX = re.compile(r"^[0-9a-f]{4}: (?=.{48})((?:[0-9a-f]{2} ){1,16}) *")
+
+
+def pieces(lines):
+    """
+    Return the pieces dumped in `lines`, each as where its dump starts and
+    ends, by what they are and the ids they start with, in order.
+    """
+    found, i = collections.defaultdict(list), 0
+    while i < len(lines):
+        m = PIECE.match(lines[i])
+        i += 1
+        if not m:
+            continue
+        start = i
+        while i < len(lines) and DUMP.match(lines[i]):
+            i += 1
+        # Without the space after them, which a piece cut there ends in.
+        ids = re.search(IDS[:-1], lines[start]) if i > start else None
+        found[m[1], ids and ids[0]].append((start, i))
+    return found
+
+
+def is_cut(cut, whole):
+    """
+    Whether the dump `cut` is `whole` up to a zero byte: the byte after it
+    is 00 in a hex dump, and in a text one, which has a dot for it, a dot.
+    """
+    if all(HEX.match(line) for line in cut + whole):
+        a, b = (bytes.fromhex("".join(HEX.match(line)[1] for line in d))
+                for d in (cut, whole))
+        return b.startswith(a) and b[len(a):len(a) + 1] == b"\0"
+    n = len(cut) - 1
+    if len(whole) <= n or cut[:n] != whole[:n]:
+        return False
+    if cut[n] == whole[n]:
+        return len(whole) > n + 1 and whole[n + 1][6:7] == "."
+    # A line's trailing spaces are not kept.
+    return (whole[n].startswith(cut[n])
+            and whole[n][len(cut[n]):].lstrip(" ").startswith("."))
+
+
+def cut_as(c, rust):
+    """
+    Return the lines `rust` with each dumped piece that C's piece in its
+    place is cut from, at a zero byte, cut as C's is, and how many were.
+    A piece that differs from C's in any other way is left as it is.
+    """
+    of_c, out, n = pieces(c), list(rust), 0
+    swaps = []
+    for key, spans in pieces(rust).items():
+        for (i, j), (a, b) in zip(spans, of_c.get(key, [])):
+            if b > a and rust[i:j] != c[a:b] and is_cut(c[a:b], rust[i:j]):
+                swaps.append((i, j, c[a:b]))
+    for i, j, cut in sorted(swaps, reverse=True):
+        out[i:j] = cut
+        n += 1
+    return out, n
 
 
 def divergence_sections():
@@ -301,11 +371,16 @@ def load_allowlist(path=ALLOW, allow=()):
             continue
         if e.get("generate") == "c-debugf":
             pats += debugf_patterns()
-        check(pats or strips, f"allowlist entry {e['id']} matches nothing")
+        follows = [re.compile(p) for p in e.get("follows", [])]
+        once = [re.compile(p) for p in e.get("once", [])]
+        cut = e.get("cut-dumps", False)
+        check(pats or strips or once or cut,
+              f"allowlist entry {e['id']} matches nothing")
         entries.append(Entry(e["id"], e["side"], pats, strips,
                              e.get("cases", []),
                              div or (pending and f"owner-pending: {pending}")
-                             or categories[cat]["why"], cat))
+                             or categories[cat]["why"], cat,
+                             follows, once, cut))
     return entries, categories
 
 
@@ -420,6 +495,7 @@ def masked(lines, leg, case, entries, hits):
     Yield the masked lines, less those the allowlist names, counting in
     `hits` each line an entry dropped or cut.
     """
+    last, said = None, {}
     for line in lines:
         line = mask(line)
         if line is None:
@@ -428,21 +504,47 @@ def masked(lines, leg, case, entries, hits):
         for e in entries:
             if not e.applies(leg, case):
                 continue
-            if e.matches(line):
+            again = False
+            if any(p.search(line) for p in e.once):
+                ids = re.search(IDS, line)
+                key = (e.id, ids and ids[0])
+                again = said.get(key) == line
+                said[key] = line
+            if (again or e.matches(line)
+                    or last is e and any(p.search(line) for p in e.follows)):
                 hits[e.id] += 1
-                dropped = True
+                dropped, last = True, e
                 break
             cut = e.stripped(line)
             if cut != line:
                 hits[e.id] += 1
                 line = cut
         if not dropped:
+            last = None
             yield line
 
 
-def write_masked(blines, dst, leg, case, entries, hits):
+def lines_of(kept, leg, case, entries, hits, planted=None):
     """
-    Write the masked lines of a kept file to `dst`, but the volatile ones,
+    Return the lines of the file `leg` kept, of `kept`'s; the Rust one's
+    (`planted`, if given), dumped pieces cut where an entry has C's cut.
+    """
+    def read(name):
+        with kept[name].open("rb") as f:
+            yield from normalize(f)
+
+    lines = planted if planted is not None else read(leg)
+    if leg == "rust" and "c" in kept:
+        for e in entries:
+            if e.cut_dumps and e.applies(_AGAINST[0], case):
+                lines, n = cut_as(list(read("c")), list(lines))
+                hits[e.id] += n
+    return lines
+
+
+def write_masked(lines, dst, leg, case, entries, hits):
+    """
+    Write the masked ones of a kept file's `lines` to `dst`, but the volatile ones,
     whose shapes go to `dst`.v; return whether it holds a component's trace
     line, and how many lines it wrote.
     """
@@ -451,7 +553,7 @@ def write_masked(blines, dst, leg, case, entries, hits):
     with dst.open("w") as out:
         def seen():
             nonlocal traced
-            for line in normalize(blines):
+            for line in lines:
                 traced = traced or bool(COMPONENT.search(line))
                 yield line
         for line in masked(seen(), leg, case, entries, hits):
@@ -557,9 +659,10 @@ def compare_case(job):
         for leg, kept in files.items():
             if name in kept:
                 m[leg] = kept[name].with_name(kept[name].name + ".m")
-                with kept[name].open("rb") as f:
-                    traced, n = write_masked(f, m[leg], names_as.get(leg, leg),
-                                             case, entries, hits)
+                named = {to: k[name] for to, k in files.items() if name in k}
+                traced, n = write_masked(
+                    lines_of(named, leg, case, entries, hits), m[leg],
+                    names_as.get(leg, leg), case, entries, hits)
                 if leg in report["traced"]:
                     report["traced"][leg] |= traced
         diff_path = files[next(iter(m))][name]
@@ -653,15 +756,14 @@ def control(example, entries, scratch):
                *raw[at + 1:]]
     hits = collections.Counter()
     m = {}
-    for leg, kept in files.items():
-        if name in kept:
-            m[leg] = scratch / f"{leg}.m"
-            with kept[name].open("rb") as f:
-                lines = f.readlines()
-            if leg == "rust":
-                lines = [line.encode() + b"\n" for line in planted]
-            write_masked(lines, m[leg], _AGAINST[0] if leg == "rust" else leg,
-                         case.split(":", 1)[1], entries, hits)
+    kept = {leg: k[name] for leg, k in files.items() if name in k}
+    named = case.split(":", 1)[1]
+    for leg in kept:
+        m[leg] = scratch / f"{leg}.m"
+        lines = lines_of(kept, leg, named, entries, hits,
+                         planted if leg == "rust" else None)
+        write_masked(lines, m[leg], _AGAINST[0] if leg == "rust" else leg,
+                     named, entries, hits)
     diff, stable = differences(m["c"], m.get("c-again"), m["rust"])
     return {"case": case, "file": name, "line": raw[at], "stable": stable,
             "caught": any("PLANTED" in d for d in diff), "diff": diff}

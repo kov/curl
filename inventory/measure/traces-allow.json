@@ -1,9 +1,13 @@
 {
- "about": "Differences traces.py lets pass. Each entry drops the lines matching any of its `match` patterns (after masking), and removes what its `strip` patterns match from the lines it keeps (or replaces it, `replace` giving pattern and replacement), on the side it names, for the cases it names (globs; all if none), and rests on a DIVERGENCE.md section (`divergence`, its heading), on its category's `why`, or is `owner-pending` with the reason. An entry of a category whose `allowed` is false is not applied.",
+ "about": "Differences traces.py lets pass. Each entry, on the side it names and for the cases it names (globs; all if none), drops the lines matching any of its `match` patterns (after masking); drops those matching `follows` only right after a line it dropped; keeps those matching `once` only where they differ from the transfer's last such line; removes what its `strip` patterns match from the lines it keeps (or replaces it, `replace` giving pattern and replacement); and with `cut-dumps` takes a dumped piece for C's where C's is the same bytes up to a zero byte. It rests on a DIVERGENCE.md section (`divergence`, its heading), on its category's `why`, or is `owner-pending` with the reason. An entry of a category whose `allowed` is false is not applied.",
  "categories": {
   "debug-build": {
    "allowed": true,
    "why": "lines only a debug build traces, which are not contract (owner's ruling)"
+  },
+  "random": {
+   "allowed": true,
+   "why": "bytes made anew on every run, on either side"
   }
  },
  "entries": [
@@ -40,7 +44,7 @@
    "match": [
     "^(\\* )?\\[x-[\\dx]+\\] "
    ],
-   "about": "the lines of a handle with no transfer id, which under CURL_DEBUG are the multi's internal handle's"
+   "about": "the lines of a handle with no transfer id: under CURL_DEBUG the multi's internal handle's, as it closes connections and is cleaned up. A handle of the application's has no id either until it first has a connection pool, and what it traced before then would be dropped too"
   },
   {
    "id": "https-record-through-proxy",
@@ -65,22 +69,47 @@
     "782",
     "783",
     "94",
-    "test_10_proxy::*",
-    "test_13_proxy_auth::*",
-    "test_60_h3_proxy::*"
+    "test_10_proxy::test_10_05*",
+    "test_10_proxy::test_10_06*",
+    "test_10_proxy::test_10_07*",
+    "test_10_proxy::test_10_08*",
+    "test_10_proxy::test_10_09*",
+    "test_10_proxy::test_10_10*",
+    "test_10_proxy::test_10_11*",
+    "test_10_proxy::test_10_13*",
+    "test_13_proxy_auth::test_13_07*",
+    "test_13_proxy_auth::test_13_08*",
+    "test_13_proxy_auth::test_13_09*",
+    "test_60_h3_proxy::test_60_01*",
+    "test_60_h3_proxy::test_60_02*",
+    "test_60_h3_proxy::test_60_03*",
+    "test_60_h3_proxy::test_60_05*",
+    "test_60_h3_proxy::test_60_06*",
+    "test_60_h3_proxy::test_60_07*",
+    "test_60_h3_proxy::test_60_08*",
+    "test_60_h3_proxy::test_60_09*",
+    "test_60_h3_proxy::test_60_10*",
+    "test_60_h3_proxy::test_60_11*",
+    "test_60_h3_proxy::test_60_12*",
+    "test_60_h3_proxy::test_60_13*",
+    "test_60_h3_proxy::test_60_14*",
+    "test_60_h3_proxy::test_60_16*",
+    "test_60_h3_proxy::test_60_18*"
    ],
    "match": [
     "\\[DNS\\] \\[HTTPS\\] (?!created DNS filter|cf_dns_start)",
     "\\[DNS\\] ares: servers=",
-    "\\[DNS\\] ares: query records for _PORT\\._https\\.",
     "\\[DNS\\] \\[\\d+\\] (shutdown|destroy) async",
     "queries=HTTPS",
     "type=HTTPS",
     "\\[TIMER\\] \\[ASYNC_NAME\\] set for ",
-    "\\[TIMER\\] \\[ALPN_EYEBALLS\\] set for ",
+    "\\[TIMER\\] \\[ALPN_EYEBALLS\\] set for "
+   ],
+   "divergence": "Names a proxy resolves",
+   "follows": [
     "\\[CONNECTING\\] Curl_multi_will_close fd="
    ],
-   "divergence": "Names a proxy resolves"
+   "about": "C's lookup of the origin's record: its lines, its timers, and the close of the resolver's socket, which follows them"
   },
   {
    "id": "https-record-through-proxy-passes",
@@ -105,15 +134,41 @@
     "782",
     "783",
     "94",
-    "test_10_proxy::*",
-    "test_13_proxy_auth::*",
-    "test_60_h3_proxy::*"
+    "test_10_proxy::test_10_05*",
+    "test_10_proxy::test_10_06*",
+    "test_10_proxy::test_10_07*",
+    "test_10_proxy::test_10_08*",
+    "test_10_proxy::test_10_09*",
+    "test_10_proxy::test_10_10*",
+    "test_10_proxy::test_10_11*",
+    "test_10_proxy::test_10_13*",
+    "test_13_proxy_auth::test_13_07*",
+    "test_13_proxy_auth::test_13_08*",
+    "test_13_proxy_auth::test_13_09*",
+    "test_60_h3_proxy::test_60_01*",
+    "test_60_h3_proxy::test_60_02*",
+    "test_60_h3_proxy::test_60_03*",
+    "test_60_h3_proxy::test_60_05*",
+    "test_60_h3_proxy::test_60_06*",
+    "test_60_h3_proxy::test_60_07*",
+    "test_60_h3_proxy::test_60_08*",
+    "test_60_h3_proxy::test_60_09*",
+    "test_60_h3_proxy::test_60_10*",
+    "test_60_h3_proxy::test_60_11*",
+    "test_60_h3_proxy::test_60_12*",
+    "test_60_h3_proxy::test_60_13*",
+    "test_60_h3_proxy::test_60_14*",
+    "test_60_h3_proxy::test_60_16*",
+    "test_60_h3_proxy::test_60_18*"
    ],
    "match": [
-    "\\[HTTPS-CONNECT\\] h\\d \\[CHAIN\\]",
     "\\[HTTPS-CONNECT\\] HTTPS-RR not available"
    ],
-   "divergence": "Names a proxy resolves"
+   "divergence": "Names a proxy resolves",
+   "once": [
+    "\\[HTTPS-CONNECT\\] h\\d \\[CHAIN\\]"
+   ],
+   "about": "how often the filter's attempts are looked at, which C's wait for the record adds to; each line is still compared where it differs from the attempt's last"
   },
   {
    "id": "blocking-connect",
@@ -149,7 +204,7 @@
    ]
   },
   {
-   "id": "mqtt-header-whole",
+   "id": "dump-cut-at-zero",
    "side": "both",
    "cases": [
     "1132",
@@ -177,25 +232,27 @@
     "2212",
     "3017",
     "3018",
-    "3702"
-   ],
-   "match": [
-    "^[0-9a-f]{4}: "
-   ],
-   "divergence": "Traces C cuts short"
-  },
-  {
-   "id": "doh-body-whole",
-   "side": "both",
-   "cases": [
+    "3702",
     "2100",
     "2101"
    ],
-   "match": [
-    "^[0-9a-f]{4}: "
+   "cut-dumps": true,
+   "divergence": "Traces C cuts short",
+   "about": "the pieces C's debug handler gets cut at their first zero byte: MQTT's packets and the DoH probes' binary bodies; a probe's answer that came in other pieces than C's (2100) is not matched, and shows"
+  },
+  {
+   "id": "mqtt-client-id-pieces",
+   "category": "random",
+   "side": "both",
+   "cases": [
+    "2209",
+    "2210"
    ],
-   "about": "the DoH probes' binary request bodies, which C's debug handler gets cut at their first zero byte, leaving the ids alone",
-   "divergence": "Traces C cuts short"
+   "match": [
+    "^0000: (5b|30|2d|5d|20| |3\\d)+0c 63 75 72 6c [0-9a-f]{2} +\\[\\d+-\\d+\\] \\.curl\\w$",
+    "^0000: 5b( [0-9a-f]{2})+ +\\[\\d+-\\d+\\] [A-Za-z0-9]{7}$"
+   ],
+   "about": "the random end of MQTT's client id, sent in pieces of its own by CURL_DBG_SOCK_WPARTIAL"
   },
   {
    "id": "417-new-connection",

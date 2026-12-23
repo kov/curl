@@ -1391,10 +1391,10 @@ witness: curl-core proto::ftp::tests::an_exchange_waits_on_what_it_moves
 features: test-util debug-hooks
 --- old
                     if n > 0 {
-                        let left = len - n;
+                        let left = rest - n;
 --- new
                     if true {
-                        let left = len - n;
+                        let left = rest - n;
 
 === a data connection whose handshake failed leaves its setup's filters unsaid
 file: crates/curl-core/src/proto/ftp/data.rs

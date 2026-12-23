@@ -7524,6 +7524,85 @@ fn the_network_s_socket_knobs_reach_a_transfer() {
     assert_eq!(talk.reads().1, 4, "each read had room for 4 bytes");
 }
 
+/// A POST of `datatopost=ohthatsfunyesyes` over sockets with `knobs`: the
+/// request the server got, and each send of it as the debug build says it.
+fn posted(knobs: crate::conn::knobs::GivenKnobs<'_>) -> (Vec<u8>, Vec<String>) {
+    use crate::conn::io::{Conversation, Peer};
+    let clock = ManualClock::new().unwrap();
+    let at = std::net::SocketAddr::from(([127, 0, 0, 1], 1));
+    let answer: &[u8] = b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n";
+    let talk = Conversation::new(answer, true);
+    let net = FakeNet::new(clock.clone())
+        .with_peer(at, Peer::Accepts)
+        .with_conversation(at, talk.clone())
+        .with_socket_knobs(crate::conn::knobs::SocketKnobs::from_given(knobs));
+    let env = Env {
+        clock: Box::new(clock.clone()),
+        net: Box::new(net),
+        arena: ArenaPolicy::new(16, 0).unwrap(),
+        waker: None,
+    };
+    let mut m: Multi = Multi::with_env(env).unwrap();
+    let (mut e, lines) = traced("http://127.0.0.1:1/");
+    let components = crate::components::Components::new().unwrap();
+    components.configure(b"tcp");
+    e.set_components(Some(components));
+    let o = e.options_mut();
+    o.method = crate::options::Method::Post;
+    o.upload = crate::options::UploadSource::Bytes(
+        curl_alloc::TryArc::try_new(b"datatopost=ohthatsfunyesyes".to_vec()).unwrap(),
+    );
+    let id = m.add(Box::new(e), (), &mut NoEvents).unwrap();
+    assert_eq!(drive_by_events(&mut m, id), Ok(Ok(())));
+    let sends = trace_of(&lines)
+        .into_iter()
+        .filter_map(|l| {
+            let at = l.find("[TCP] send(")?;
+            Some(l[at + "[TCP] ".len()..].trim_end().to_owned())
+        })
+        .collect();
+    (talk.received(), sends)
+}
+
+/// The debug build's `CURL_SMALLSENDS` holds each send a protocol makes
+/// to its size, the last to what is left, and `CURL_SMALLREQSEND` each
+/// send's share of a request's body, its head not counted, a rest that
+/// is less going whole; the request arrives whole either way
+/// (`Curl_conn_send`, `xfer_send`; tests 363 and 1295 on C).
+#[test]
+fn small_sends_cut_a_request_and_lose_none_of_it() {
+    use crate::conn::knobs::GivenKnobs;
+    let (whole, sends) = posted(GivenKnobs::default());
+    let (all, body) = (whole.len(), 27);
+    assert!(whole.ends_with(b"\r\n\r\ndatatopost=ohthatsfunyesyes"));
+    assert_eq!(sends, [format!("send(len={all}) -> 0, {all}")]);
+
+    let (got, sends) = posted(GivenKnobs {
+        small_sends: Some(b"8"),
+        ..GivenKnobs::default()
+    });
+    assert_eq!(got, whole);
+    let mut want = vec!["send(len=8) -> 0, 8".to_owned(); all / 8];
+    if all % 8 > 0 {
+        want.push(format!("send(len={0}) -> 0, {0}", all % 8));
+    }
+    assert_eq!(sends, want);
+
+    let (got, sends) = posted(GivenKnobs {
+        small_body: Some(b"20"),
+        ..GivenKnobs::default()
+    });
+    assert_eq!(got, whole);
+    let first = all - body + 20;
+    assert_eq!(
+        sends,
+        [
+            format!("send(len={first}) -> 0, {first}"),
+            "send(len=7) -> 0, 7".to_owned()
+        ]
+    );
+}
+
 /// A transfer of `url` over a network whose sockets get `knobs`, peers
 /// at 127.0.0.1 and ::1 port 1 answering; what it came to, and its
 /// trace with the socket's filter's lines.

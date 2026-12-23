@@ -87,9 +87,11 @@ impl Sending {
             if self.at < self.len || (self.eos && !self.eos_sent) {
                 // The read took no more than the send limit allows: a send
                 // of it is never cut by the limit (`xfer_send`).
-                let piece = &self.buf[self.at..self.len];
-                let len = piece.len();
-                let eos = self.eos;
+                // The debug build's knob may (`CURL_SMALLREQSEND`).
+                let rest = self.len - self.at;
+                let len = out.body_send(rest);
+                let piece = &self.buf[self.at..self.at + len];
+                let eos = self.eos && len == rest;
                 if eos {
                     trace::debug_info(cx, format_args!("sending last upload chunk of {len} bytes"));
                 }
@@ -129,11 +131,11 @@ impl Sending {
                 sent(cx, &piece[..n]);
                 self.at += n;
                 self.sent += n as u64;
-                if n < len {
+                if n < rest {
                     // Nothing sent is the send's AGAIN, returned unsaid; a
                     // short send leaves the rest said waiting (`req_flush`).
                     if n > 0 {
-                        let left = len - n;
+                        let left = rest - n;
                         trace::debug_info(cx, format_args!("Curl_req_flush(len={left}) -> EAGAIN"));
                     }
                     return Ok(ProtoStep::Blocked);
@@ -230,6 +232,12 @@ pub(crate) trait Outlet<H: Host> {
     fn put_end(&mut self, _: &mut StepCx<'_, H>) -> std::io::Result<bool> {
         Ok(true)
     }
+
+    /// How much of the `len` bytes of the body that wait one send has:
+    /// all, but where the debug build's knobs make it less.
+    fn body_send(&mut self, len: usize) -> usize {
+        len
+    }
 }
 
 /// The transfer's own connection, which a body is not shut down on.
@@ -238,5 +246,9 @@ struct Lease<'l>(&'l mut ConnLease);
 impl<H: Host> Outlet<H> for Lease<'_> {
     fn put(&mut self, cx: &mut StepCx<'_, H>, bytes: &[u8], _: bool) -> std::io::Result<Sent> {
         self.0.get().send(cx, bytes)
+    }
+
+    fn body_send(&mut self, len: usize) -> usize {
+        self.0.get().knobs().body(len)
     }
 }

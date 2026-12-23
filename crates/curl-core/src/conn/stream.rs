@@ -142,6 +142,11 @@ impl Stream {
         (self.layers.is_empty() && self.rx.filled().is_empty()).then(|| self.socket.socket())
     }
 
+    /// What the debug build's knobs, read as its socket was made, do.
+    pub(crate) fn knobs(&self) -> SocketKnobs {
+        self.kept.knobs
+    }
+
     /// Its socket has received a byte, as C's socket filter answers how
     /// long that took once it has (`CF_QUERY_CONNECT_REPLY_MS`).
     pub(crate) fn heard(&self) -> bool {

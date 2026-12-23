@@ -2274,12 +2274,15 @@ impl Request {
                 _ => 0,
             };
             let body = piece - self.sent - head;
+            // The debug build's knobs make it less (`CURL_SMALLREQSEND`).
+            let knobs = lease.get().knobs();
+            let body = knobs.body(body);
             let end = match cx.easy().options().flow.max_send_speed {
                 Some(max) => {
                     let most = usize::try_from(max.get()).unwrap_or(usize::MAX);
                     self.sent + head + body.min(most)
                 }
-                None => piece,
+                None => self.sent + head + body,
             };
             // All that is left of the request, read to its end
             // (`xfer_send`'s `eos`).
@@ -2308,10 +2311,14 @@ impl Request {
                 Sending::Head { left, .. } => left.get(),
                 _ => 0,
             };
+            // A stream's send is held to the knob as the connection's is
+            // (`Curl_conn_send`), and does not end the body then.
+            let most = knobs.sends(len);
+            let (to, last) = (start + most, eos && most == len);
             let streamed = match self.wire {
                 Wire::H1 => None,
-                Wire::H2(_) => Some(self.h2_send(cx, lease, end, eos)),
-                Wire::H3(_) => Some(self.h3_send(cx, lease, end, eos)),
+                Wire::H2(_) => Some(self.h2_send(cx, lease, to, last)),
+                Wire::H3(_) => Some(self.h3_send(cx, lease, to, last)),
             };
             // A stream that fails says what it took all the same, as C's
             // `Curl_xfer_send` says its count with its error.

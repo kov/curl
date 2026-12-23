@@ -2,7 +2,9 @@
 //! environment asks when the filter is made (`cf_socket_ctx_init`): sends
 //! and receives that answer they would block, sends that take part of
 //! what they are given, receives held to a size, a wait after each
-//! connect starts, and (`socket_open`) IPv6 sockets that fail to open.
+//! connect starts, and (`socket_open`) IPv6 sockets that fail to open;
+//! and how short it makes the sends a protocol asks for over it
+//! (`Curl_conn_send`, `xfer_send`).
 //! A build without the `debug-hooks` feature reads none of it.
 
 use std::num::NonZeroUsize;
@@ -54,6 +56,12 @@ pub struct SocketKnobs {
     /// Whether an IPv6 socket the library would open itself fails to
     /// open (`CURL_DBG_SOCK_FAIL_IPV6`).
     fail_ipv6: bool,
+    /// The most a protocol's send over the connection takes, when it has
+    /// as much, the layers under it left alone (`CURL_SMALLSENDS`).
+    small_sends: Option<NonZeroUsize>,
+    /// The most of a request's body one send of the request has, when it
+    /// has as much, its head not counted (`CURL_SMALLREQSEND`).
+    small_body: Option<NonZeroUsize>,
 }
 
 /// The knobs' variables as the environment sets them, each value as
@@ -66,6 +74,8 @@ pub struct GivenKnobs<'a> {
     pub rmax: Option<&'a [u8]>,
     pub connect_wait_ms: Option<&'a [u8]>,
     pub fail_ipv6: bool,
+    pub small_sends: Option<&'a [u8]>,
+    pub small_body: Option<&'a [u8]>,
 }
 
 /// What a knob makes of one send or receive.
@@ -88,6 +98,8 @@ impl SocketKnobs {
         rmax: None,
         connect_wait: None,
         fail_ipv6: false,
+        small_sends: None,
+        small_body: None,
     };
 
     /// As the environment sets them, in a debug build; none in another.
@@ -104,8 +116,8 @@ impl SocketKnobs {
                     Var::Value(v) | Var::TooLong { cut: v } => Some(v),
                 }
             }
-            let mut bufs = [[0u8; 32]; 5];
-            let [wblock, wpartial, rblock, rmax, wait] = &mut bufs;
+            let mut bufs = [[0u8; 32]; 7];
+            let [wblock, wpartial, rblock, rmax, wait, sends, body] = &mut bufs;
             SocketKnobs::from_given(GivenKnobs {
                 wblock: given(b"CURL_DBG_SOCK_WBLOCK", wblock),
                 wpartial: given(b"CURL_DBG_SOCK_WPARTIAL", wpartial),
@@ -113,6 +125,8 @@ impl SocketKnobs {
                 rmax: given(b"CURL_DBG_SOCK_RMAX", rmax),
                 connect_wait_ms: given(b"CURL_DBG_SOCK_CONNECT_WAIT_MS", wait),
                 fail_ipv6: is_set(b"CURL_DBG_SOCK_FAIL_IPV6"),
+                small_sends: given(b"CURL_SMALLSENDS", sends),
+                small_body: given(b"CURL_SMALLREQSEND", body),
             })
         }
         #[cfg(not(feature = "debug-hooks"))]
@@ -126,22 +140,37 @@ impl SocketKnobs {
     /// 0, is none.
     pub fn from_given(given: GivenKnobs<'_>) -> SocketKnobs {
         let percent = |v| Percent::of(number(v, 100));
+        let size = |v| {
+            number(v, i64::MAX as u64)
+                .and_then(|n| NonZeroUsize::new(usize::try_from(n).unwrap_or(usize::MAX)))
+        };
         SocketKnobs {
             wblock: percent(given.wblock),
             wpartial: percent(given.wpartial),
             rblock: percent(given.rblock),
-            rmax: number(given.rmax, i64::MAX as u64)
-                .and_then(|n| NonZeroUsize::new(usize::try_from(n).unwrap_or(usize::MAX))),
+            rmax: size(given.rmax),
             connect_wait: number(given.connect_wait_ms, i32::MAX as u64)
                 .filter(|&ms| ms > 0)
                 .map(Duration::from_millis),
             fail_ipv6: given.fail_ipv6,
+            small_sends: size(given.small_sends),
+            small_body: size(given.small_body),
         }
     }
 
     /// How long a connect waits once started, if it does.
     pub(crate) fn connect_wait(&self) -> Option<Duration> {
         self.connect_wait
+    }
+
+    /// How much of `len` bytes a protocol's send takes.
+    pub(crate) fn sends(&self, len: usize) -> usize {
+        self.small_sends.map_or(len, |most| len.min(most.get()))
+    }
+
+    /// How much of `len` bytes of a request's body one send of it has.
+    pub(crate) fn body(&self, len: usize) -> usize {
+        self.small_body.map_or(len, |most| len.min(most.get()))
     }
 
     /// Whether an IPv6 socket the library would open itself fails to.

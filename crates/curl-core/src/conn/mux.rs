@@ -323,14 +323,18 @@ impl Carrier<'_> {
         *self.close = true;
     }
 
-    /// Send from `bytes`, which is not empty, what the network takes now.
+    /// Send from `bytes`, which is not empty, what the network takes now,
+    /// no more than the debug build's knob allows a protocol's send
+    /// (`Curl_conn_send`).
     pub(crate) fn send(
         &mut self,
         cx: &mut dyn LayerCx,
         bytes: &[u8],
     ) -> std::io::Result<super::io::Sent> {
         let socket = self.socket;
-        self.stream().send(cx, bytes, Some(socket))
+        let stream = self.stream();
+        let most = stream.knobs().sends(bytes.len());
+        stream.send(cx, &bytes[..most], Some(socket))
     }
 
     /// The end of what goes, with no bytes (`Stream::send_end`).

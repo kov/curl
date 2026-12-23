@@ -2640,6 +2640,15 @@ impl Conn {
         self.carrier().recv(cx, max)
     }
 
+    /// What the debug build's knobs do to its stream's sends; nothing to
+    /// a QUIC connection of its own, whose sends are its streams'.
+    pub(crate) fn knobs(&self) -> knobs::SocketKnobs {
+        match &self.transport {
+            Transport::Stream(stream) => stream.knobs(),
+            Transport::Datagram(_) | Transport::Local => knobs::SocketKnobs::NONE,
+        }
+    }
+
     /// Send from `bytes`, which is not empty, what the network takes now:
     /// the socket's send traced, and its failure said, as it reaches the
     /// socket, below any layer (`cf_socket_send`).

@@ -574,7 +574,7 @@ pub(crate) trait Layer: for<'a> Part<Below<'a>> + Send + fmt::Debug {
 #[derive(Debug)]
 pub(crate) struct SocketKept {
     filter: Component,
-    knobs: SocketKnobs,
+    pub(crate) knobs: SocketKnobs,
     pub(crate) heard: Cell<bool>,
     #[cfg(windows)]
     send_buffer: Cell<(Option<Instant>, u32)>,

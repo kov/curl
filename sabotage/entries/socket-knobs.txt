@@ -126,3 +126,19 @@ witness: curl-core multi::tests::fail_ipv6_leaves_the_application_s_sockets_be
             && !cx.application_opens()
 --- new
             && matches!(remote, Remote::Inet(SocketAddr::V6(_)))
+
+=== a protocol's send is not held to the small sends' size
+file: crates/curl-core/src/conn/mux.rs
+witness: curl-core multi::tests::small_sends_cut_a_request_and_lose_none_of_it
+--- old
+        let most = stream.knobs().sends(bytes.len());
+--- new
+        let most = bytes.len();
+
+=== a request's send has all of its body whatever the knob
+file: crates/curl-core/src/proto/http.rs
+witness: curl-core multi::tests::small_sends_cut_a_request_and_lose_none_of_it
+--- old
+            let body = knobs.body(body);
+--- new
+            let _ = knobs.body(body);

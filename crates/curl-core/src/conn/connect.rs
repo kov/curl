@@ -1486,9 +1486,16 @@ impl ConnectMachine {
             format_args!("retrying connect, {n}. time"),
         );
         // The chain below the setup filter is discarded: of the setup
-        // filters in it, the tunnel's says so. The SOCKS filter among
-        // them is made anew.
+        // filters in it, the tunnel's says so, with the `CONNECT` under way
+        // failed (`cf_tunnel_free`), then the happy eyeballs filter, still
+        // there until the whole chain connects. The SOCKS filter among them
+        // is made anew.
         self.tunnel_goes(cx);
+        cx.of(
+            Component::H1Proxy,
+            format_args!("new tunnel state 'failed'"),
+        );
+        cx.of(Component::HappyEyeballs, format_args!("destroy"));
         self.race_again(cx, None);
         true
     }

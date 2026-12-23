@@ -1104,3 +1104,15 @@ features: test-util
         let read =
 --- new
         let read =
+
+=== a redial does not say the tunnel's CONNECT failed
+file: crates/curl-core/src/conn/connect.rs
+witness: curl-core proto::http::tests::tcp_trace::a_redial_discards_the_chain_as_c
+--- old
+        cx.of(
+            Component::H1Proxy,
+            format_args!("new tunnel state 'failed'"),
+        );
+        cx.of(Component::HappyEyeballs, format_args!("destroy"));
+--- new
+        cx.of(Component::HappyEyeballs, format_args!("destroy"));

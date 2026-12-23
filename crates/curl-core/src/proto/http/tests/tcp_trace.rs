@@ -308,6 +308,49 @@ fn a_redial_closes_the_socket_as_c() {
     assert_eq!(socket_lines(&ran), want);
 }
 
+/// The chain a redial discards says it goes a filter at a time: the
+/// tunnel's, with the `CONNECT` under way failed, the happy eyeballs one,
+/// still there, and the socket's (the C build's test 2824).
+#[test]
+fn a_redial_discards_the_chain_as_c() {
+    let challenge: &[u8] = b"HTTP/1.1 407 Who\r\n\
+        Proxy-Authenticate: Basic realm=\"p\"\r\nConnection: close\r\n\
+        Content-Length: 0\r\n\r\n";
+    let first = Conversation::replies(&[challenge], true).late_replies();
+    let second = Conversation::replies(&[TUNNEL_UP, OK], false).late_replies();
+    let mut m = serving(Peer::Accepts, &[&first, &second]);
+    let mut e = Easy::new();
+    let components = Components::new().unwrap();
+    components.configure(b"setup,http-proxy,h1-proxy,happy-eyeballs,tcp,multi");
+    e.set_components(Some(components));
+    let ran = get_with(&mut m, e, "/", second, |o| {
+        tunneled(o);
+        let proxy = o.proxy.make_mut().unwrap();
+        proxy.user = Some(b"u".to_vec());
+        proxy.password = Some(crate::hash::Secret::joined(&[b"p"]).unwrap());
+        proxy.auth = crate::options::HttpAuth(AuthMethods::ANY);
+    });
+    assert_eq!(ran.result, Ok(()));
+    let text = ran.seen.text();
+    let at = text
+        .iter()
+        .position(|l| l.starts_with("[SETUP] retrying connect"))
+        .unwrap();
+    let gone: Vec<_> = text[at + 1..at + 8].iter().map(|l| l.trim_end()).collect();
+    assert_eq!(
+        gone,
+        [
+            "[HTTP-PROXY] destroy",
+            "[H1-PROXY] destroy",
+            "[H1-PROXY] new tunnel state 'failed'",
+            "[HAPPY-EYEBALLS] destroy",
+            "[TCP] destroy",
+            "[TCP] cf_socket_close, fd=1000",
+            "[MULTI] [CONNECTING] Curl_multi_will_close fd=1000",
+        ]
+    );
+}
+
 /// A connect failing at once: the socket was opened and traced as it
 /// opened, never bound, then closed (C's capture `immediate6`, there
 /// unreachable, here refused: no peer is at the address).

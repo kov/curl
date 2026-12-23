@@ -812,7 +812,6 @@ impl DataConn {
     }
 }
 
-/// Give up `setup` for the transfer, its sockets' closes said.
 /// Whether the wait for the server to connect is over, `spent`
 /// milliseconds of its `wait` gone and `left` of the transfer's time
 /// (`cf_tcp_accept_timeleft`). As C has it, the transfer's time counts

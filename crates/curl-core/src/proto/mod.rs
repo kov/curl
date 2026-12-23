@@ -1093,9 +1093,6 @@ impl ProtoState {
         }
     }
 
-    /// The credentials a connection made for the request logs in with
-    /// once, taken from it for the route, if its scheme logs in per
-    /// connection (`url_set_conn_login`).
     /// The request is one of `wildcard`'s, if it is FTP's: the only
     /// protocol whose URL may be a pattern (C's `PROTOPT_WILDCARD`).
     /// Another is made as if the transfer were not a wildcard download,
@@ -1117,7 +1114,8 @@ impl ProtoState {
     }
 
     /// The credentials a connection made for the request logs in with
-    /// once and is matched by; RTSP's request authenticates with them
+    /// once and is matched by, taken for the route if its scheme logs in
+    /// per connection (`url_set_conn_login`); RTSP's request authenticates with them
     /// too, so they are copied.
     pub(crate) fn take_login(&mut self) -> Result<Option<Credentials>, curl_alloc::OutOfMemory> {
         Ok(match self {

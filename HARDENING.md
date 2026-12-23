@@ -139,7 +139,7 @@ changing the list from a callback mid-walk on the C build.
 What an option points at is copied when it is set, unless the API documents that the
 application keeps it alive while the handle has it. A list read in place at each transfer
 reads lines appended later, and reads freed memory once the application lets the list go after
-setting it. Every `curl_slist` option is copied at setopt (`slist_copied`), as C's frozen
+setting it. Every `curl_slist` option is copied at setopt (`set_list`, `header_list`), as C's frozen
 lists are; the shim keeps no pointer to the application's list.
 
 ### A callback reaches only what it was lent

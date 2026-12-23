@@ -1036,6 +1036,7 @@ pub(crate) enum TransferState {
     ProtoConnect(Attached),            // PROTOCONNECT: one step, never waited in
     ProtoConnecting(Attached),         // PROTOCONNECTING: the protocol's connect waits
     Do(Attached),                      // DO
+    DoResumed(Attached),               // DO still: `file:`'s next piece
     Doing(Attached),                   // DOING: the request's first half waits
     DoingMore(Attached),               // DOING_MORE: its second half waits
     Did(Attached),                     // DID: one step, to Exchanging or, with nothing to exchange, Done
@@ -1057,6 +1058,8 @@ pub(crate) struct Done { lease: ConnLease, proto: Option<ProtoState>,
                          result: Result<(), ErrorKind>, how: HowEnded, reached: Reached,
                          origin: Option<Origin>, next: AfterRequest,
                          race: Option<Box<Race>>,  // the race it failed in, its attempt out of the lease
+                         name: Late,               // the name's resolve its setup failed beside
+                         record_over_doh: Option<doh::Lookup>,  // the HTTPS record's, over DoH
                          ending: Ending }
 enum HowEnded { InCourse, CutShort, Aborted }  // as its ender says: `multi_done`'s premature is
                                       // `CutShort`; an abort at a progress pass goes to DONE
@@ -1155,8 +1158,15 @@ retry of a transfer fails it with SendError.
   (DIVERGENCE.md). Output still held at `Done` is that of a failed request and is dropped with the
   protocol; a request that succeeds reaches `Done` only with nothing held (§3.2).
 - **A failure without a connection** (Init's setup) goes straight to `Completed`. A failure
-  holding a lease, from `Connecting` on, goes through `Done { result: Err(..), how: CutShort }`. `TransferState::fail(self, err)` picks the route from the variant, and a transfer already
-  in `Done` or `Completed` keeps its result, as `multi_done` runs once. `abandon` is `remove`'s
+  holding a lease, from `Connecting` on, goes through `Done { result: Err(..), how }`: how is
+  what C passes `multi_done` as `premature`, `CutShort` for a failed setup or exchange and for
+  time run out, `InCourse` for a failure in DO or DOING and for a dead multi's
+  (`fail_with_multi`), `Aborted` at a progress pass. `TransferState::fail(self, err)` picks the
+  route from the variant, and a transfer already in `Done` or `Completed` keeps its result, as
+  `multi_done` runs once. That the connection is in no known state is the connection's own mark
+  (`Conn::stream_close`, nothing on one that multiplexes), made where C calls `streamclose`: an
+  exchange that fails (`fail`), time run out or a removal past DO (`close_past_do`), and an
+  abort at a progress pass. `abandon` is `remove`'s
   premature end: past connecting, a last progress pass (`Curl_pgrsDone`) with a watch of the
   connection's TLS objects lent, then the stream let go.
 - **`enter_completed` is the one exit hook for the report**: the times a jump to the end skipped
@@ -1294,8 +1304,7 @@ one call of C's.
 one step that produces `Connecting`, or `ProtoConnect` for a protocol without a network, or
 `Pending` when the connection limits leave no room ("No more connections allowed to host",
 "No connections available, total of N reached."). A `Pending` transfer is not run with the
-others: its step does nothing until its time is up. The row for Follow describes a later
-step of milestone 2.
+others: its step does nothing until its time is up.
 
 Setup parses the URL as `parseurlandfillconn` does: with the URL rules, guessing a scheme, and
 accepting one libcurl does not know (the protocol lookup refuses it next). A default protocol is
@@ -1327,6 +1336,7 @@ impl Deadlines {
     fn start_leg(&mut self, now: Instant, limits: TimeLimits);  // SETUP: arms Total and Connect
     fn arm_in(&mut self, kind: TimerKind, now: Instant, wait: Duration);  // a wait from now
     fn arm_at(&mut self, kind: TimerKind, now: Instant, at: Instant);     // an instant already set
+    fn arm_no_later(&mut self, kind: TimerKind, now: Instant, wait: Duration) -> Option<Instant>;  // unless sooner already
     fn follow(&mut self, now: Instant, due: Option<(TimerKind, Instant)>);  // the state's wait
     fn clear(&mut self, kind: TimerKind); fn clear_all(&mut self);
     fn wake_at(&self) -> Option<Instant>;                  // earliest armed timer
@@ -1339,6 +1349,9 @@ impl TimeLimits {
 pub(crate) struct Starts { op: Instant, single: Instant }  // in Timings: TIMER_STARTOP, _STARTSINGLE
 ```
 
+- **A wait counts from the clock reading it was found by**, not from another taken since or the
+  step's start (`Curl_expire_set`'s `pnow`): a timer armed from an earlier one fires before
+  whoever waits agrees that it is time.
 - **A wait a state gives fires once.** `TransferState::due` says when the wait of a protocol's
   state is over, and `follow` arms its timer after each step: for that instant itself, as one cut
   to whole milliseconds would fire before the state agrees and be spent, and not again once it
@@ -1579,9 +1592,10 @@ connection that multiplexes lets one waiting look as it is made, before PROTOCON
 
 **`run_single(id, now)`** moves the `Run` out of the slot, and loops
 while the step returns `Wake::Again`, or while the note is set and the transfer is not completed
-(`multi_runsingle`'s loop on `multi_ischanged`): deadline check for connected states, dispatch on the
-variant, the extra deadline check before DO, then `is_finished` (error → `fail`; else the
-progress callback once connected, `Abort` → `Done(Err)`). It puts the `Run` back before
+(`multi_runsingle`'s loop on `multi_ischanged`): the state's time check (`PassCheck`), dispatch on
+the variant, then `is_finished` (error → `fail`; else the progress callback once connected,
+`Abort` → `Done(Err)`), and the connect limit of one that waits still connecting
+(`connect_limit_after_step`). It puts the `Run` back before
 `assess` and before the next transfer runs. A dead multi completes the transfer with
 AbortedByCallback.
 
@@ -3370,7 +3384,7 @@ C's `doh_probe_run`). The message and its checks are `curl_core::doh`, free of t
 - **Going on before the name is known.** Once AAAA has answered or its wait is over the setup goes
   on to its race though no address has come (`cf_dns_ready_to_connect`), so the HTTPS filter's
   first connect and its choice of attempts do not wait for A. The wait for AAAA runs on
-  `TimerKind::HappyEyeballs`, the resolve's next try on `AsyncName`. The name's `Late` holds the
+  `TimerKind::Eyeballs`, the resolve's next try on `AsyncName`. The name's `Late` holds the
   resolve still going on, and a race waits on it when it has nothing to try; a transfer timing
   out while it goes on times out `Resolving`, as C's per-connection `dns_resolved` says. What
   more it found is taken once in each connect call, after the record's answer and before the

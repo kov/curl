@@ -432,14 +432,19 @@ impl Done {
 
     /// The request's result once its protocol's DONE came to `done`: the
     /// request's own failure stands over DONE's (`multi_done`'s callers:
-    /// `if(!result) result = rc`), and a request to be made again from
-    /// PERFORMING lets DONE's go (`(void)multi_done`), as only one from DO
-    /// was failing already.
+    /// `if(!result) result = rc`), and one that goes on lets DONE's go.
     fn done_with(&self, done: Result<(), ErrorKind>) -> Result<(), ErrorKind> {
-        if self.next == AfterRequest::Retry && self.result.is_ok() {
+        if self.goes_on() {
             return Ok(());
         }
         self.result.and(done)
+    }
+
+    /// Another request follows this one from PERFORMING, whatever its end
+    /// comes to (`(void)multi_done`): a retry from DO was failing already.
+    fn goes_on(&self) -> bool {
+        self.result.is_ok()
+            && matches!(self.next, AfterRequest::Retry | AfterRequest::Follow { .. })
     }
 
     /// The next request is to send the body again: a retry always rewinds
@@ -1032,7 +1037,7 @@ fn multi_done<H: Host>(
         && let Err(e) = progress::finish(cx, d.reached == Reached::Exchanged)
     {
         done = done.and(Err(e));
-        if d.result.is_ok() {
+        if d.result.is_ok() && !d.goes_on() {
             d.result = Err(e);
             premature |= is_premature(d.result);
         }
@@ -1043,9 +1048,7 @@ fn multi_done<H: Host>(
         // The transfer's own failure stands over the output's
         // (`Curl_1st_fatal`).
         done = done.and(ended);
-        if d.result.is_ok() {
-            d.result = ended;
-        }
+        d.result = d.done_with(ended);
     }
     let max_age = cx.easy().options().limits.reuse.dns_max_age;
     let kept = cx.rest.kept(cx.me, Kind::Names);
@@ -2926,17 +2929,26 @@ fn progress_after_step<H: Host>(
                 Err(e) => (s.fail(e), Wake::Again),
             }
         }
+        // A connection reused is up as its setup starts, and a new one not
+        // before PROTOCONNECT (`Curl_conn_is_connected`).
+        TransferState::Connecting(c) if c.up() => match progress::update(cx, false) {
+            Ok(()) => (TransferState::Connecting(c), wake),
+            Err(e) => (TransferState::Connecting(c).abort(e), Wake::Again),
+        },
         // Once begun, the end runs on as C's within `multi_done`, with no
-        // pass of its loop's.
+        // pass of its loop's; nor is there one before a request that
+        // another follows ends, which C ends within the same call.
         TransferState::Done(mut d)
-            if d.result.is_ok() && d.ending == Ending::Ahead && d.next != AfterRequest::Nothing =>
+            if d.result.is_ok()
+                && d.ending == Ending::Ahead
+                && d.next == AfterRequest::Complete =>
         {
             match progress::update(cx, d.reached == Reached::Exchanged) {
                 Ok(()) => (TransferState::Done(d), wake),
                 // An abort ends the request early, closing its connection.
                 Err(e) => {
                     d.lease.get().stream_close();
-                    d.aborted = d.next == AfterRequest::Complete;
+                    d.aborted = true;
                     (
                         TransferState::Done(Done {
                             result: Err(e),

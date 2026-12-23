@@ -102,6 +102,65 @@ fn a_transfer_aborted_at_a_progress_pass_ends_in_done() {
     }
 }
 
+/// The passes of a redirect followed over the same connection, by the
+/// change of state an abort at each ends in: none comes between the end of
+/// the first exchange and its request's, the abort at whose last pass is
+/// let go, and one comes as the connection reused is found, in
+/// CONNECTING. A program on the C build, aborting at each call in turn,
+/// says the same.
+#[test]
+fn an_abort_at_each_progress_pass_of_a_redirect_ends_it_where_c_does() {
+    const GO: &[u8] = b"HTTP/1.1 302 Go\r\nLocation: /b\r\nContent-Length: 0\r\n\r\n";
+    let mut ends: Vec<String> = Vec::new();
+    for abort_at in 1.. {
+        let (mut m, talk, _) = server(&[GO, OK], false);
+        let aborts = AbortsAt {
+            abort_at,
+            ..AbortsAt::default()
+        };
+        let ran = get_with(&mut m, tracing_multi(), "/", talk, |o| {
+            o.http.follow = Follow::All;
+            o.progress =
+                crate::options::Progress::Handler(Handler::progress(aborts.clone()).unwrap());
+        });
+        if aborts.calls.get() < abort_at {
+            assert_eq!(ran.result, Ok(()));
+            break;
+        }
+        let end = if ran.result.is_ok() {
+            "goes on".to_owned()
+        } else {
+            let lines = multi_lines(&ran);
+            let to = |state| lines.iter().find(|l| l.ends_with(state));
+            to("-> [DONE]")
+                .or_else(|| to("-> [COMPLETED]"))
+                .unwrap_or_else(|| panic!("{abort_at}: {lines:#?}"))
+                .replace("[MULTI] ", "")
+        };
+        if ends.last() != Some(&end) {
+            ends.push(end);
+        }
+    }
+    assert_eq!(
+        ends,
+        [
+            "[PROTOCONNECT] -> [DONE]",
+            "[DO] -> [DONE]",
+            "[DID] -> [DONE]",
+            "[PERFORMING] -> [DONE]",
+            "[PERFORMING] -> [COMPLETED]",
+            "goes on",
+            "[CONNECTING] -> [DONE]",
+            "[PROTOCONNECT] -> [DONE]",
+            "[DO] -> [DONE]",
+            "[DID] -> [DONE]",
+            "[PERFORMING] -> [DONE]",
+            "[PERFORMING] -> [COMPLETED]",
+            "[PERFORMING] -> [DONE]",
+        ]
+    );
+}
+
 /// A request answered whole, from a new connection kept.
 #[test]
 fn a_request_is_traced_through_c_s_states() {

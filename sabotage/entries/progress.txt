@@ -372,6 +372,24 @@ file: crates/curl-core/src/multi/state.rs
 witness: curl-core proto::http::tests::multi_trace::a_transfer_aborted_at_a_progress_pass_ends_in_done
 --- old
                     d.lease.get().stream_close();
-                    d.aborted = d.next == AfterRequest::Complete;
+                    d.aborted = true;
 --- new
-                    d.aborted = d.next == AfterRequest::Complete;
+                    d.aborted = true;
+
+=== a reused connection's setup has no progress pass
+file: crates/curl-core/src/multi/state.rs
+witness: curl-core proto::http::tests::multi_trace::an_abort_at_each_progress_pass_of_a_redirect_ends_it_where_c_does
+--- old
+        TransferState::Connecting(c) if c.up() => match progress::update(cx, false) {
+            Ok(()) => (TransferState::Connecting(c), wake),
+            Err(e) => (TransferState::Connecting(c).abort(e), Wake::Again),
+        },
+--- new
+
+=== an abort as a redirected request ends stops the transfer
+file: crates/curl-core/src/multi/state.rs
+witness: curl-core proto::http::tests::multi_trace::an_abort_at_each_progress_pass_of_a_redirect_ends_it_where_c_does
+--- old
+        if d.result.is_ok() && !d.goes_on() {
+--- new
+        if d.result.is_ok() {

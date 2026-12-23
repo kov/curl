@@ -230,10 +230,6 @@ pub(crate) fn end(chain: &mut [Box<dyn Decoder>], last: &mut dyn Sink) -> Result
 file: crates/curl-core/src/multi/state.rs
 witness: curl-core proto::http::tests::coding::a_coded_body_cut_short_fails_at_its_end
 --- old
-        if d.result.is_ok() {
-            d.result = ended;
-        }
+        d.result = d.done_with(ended);
 --- new
-        if d.result.is_ok() {
-            drop(ended);
-        }
+        drop(ended);

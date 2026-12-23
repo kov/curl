@@ -175,6 +175,12 @@ impl Failure {
 }
 
 impl Connecting {
+    /// Its connection is up already: one reused, as a new one is up only
+    /// once its setup is over.
+    pub(super) fn up(&self) -> bool {
+        self.lease.is_up()
+    }
+
     /// Its HTTPS record's resolve, if it still goes over DoH, for the
     /// request's end to let go of; a resolver library's goes now.
     pub(super) fn record_over_doh(&mut self) -> Option<crate::multi::doh::Lookup> {

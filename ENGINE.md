@@ -1085,9 +1085,11 @@ is complete, the engine asks the protocol (`ProtoState::exchanged`), which answe
 HTTP's answer holds everything HTTP-specific: a 417 or an answerable 401/407 made again as a
 `Follow` to the request's own URL, the challenges applied to `Easy::auth` and the report, a
 redirect followed (§6.4); every other protocol completes. It is asked at the exchange's end,
-before the progress pass that follows the step and before `multi_done`, as C's http.c sets
-`req.newurl` while it reads the head: the progress callback sees the report already updated, and a
-failure in deciding fails the request with it, premature. A retry is the engine's own
+before `multi_done`, as C's http.c sets `req.newurl` while it reads the head: the progress
+callback sees the report already updated, and a failure in deciding fails the request with it,
+premature. A request another follows has no progress pass between the step and its end, and what
+its end comes to, an abort at its last pass among them, is let go (`Done::goes_on`): the next is
+made all the same, as C's is (`(void)multi_done`). A retry is the engine's own
 (`retry_request`, before the protocol is asked), and the protocol's `done` is told the
 `AfterRequest` only to leave out "Empty reply" for a retry. The engine keeps the generic
 follow mechanics of C's multi.c: the redirect limit, counting and resolving the location, the

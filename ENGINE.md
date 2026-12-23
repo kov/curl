@@ -854,6 +854,7 @@ impl Easy {
     pub fn options_mut(&mut self) -> &mut Options;
     pub fn try_clone(&self) -> Result<Easy, OutOfMemory>;   // duphandle: options only
     pub fn reset(&mut self);                                 // keeps `private`, as C
+    pub fn reset_in(holder: &impl ResetHolder);              // the same, one kept with settings of the holder's
 }
 ```
 

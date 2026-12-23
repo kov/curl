@@ -109,6 +109,23 @@ impl Drop for Easy {
     }
 }
 
+/// What keeps a handle where the handle's own handlers may reach it, for
+/// `Easy::reset_in`, which decides what goes when.
+pub trait ResetHolder {
+    /// Call `f` once on the handle, or not at all if it has none to reset.
+    /// Its debug handler may be called meanwhile.
+    fn lend(&self, f: &mut dyn FnMut(&mut EasyView<'_>));
+
+    /// Let go of the settings the holder keeps for the handle, which is
+    /// lent to nothing meanwhile: the application's code may run and reach
+    /// it.
+    fn forget(&self);
+
+    /// Set `options`, those the handle had until now, to the holder's
+    /// defaults.
+    fn default_options(&self, options: &mut Options);
+}
+
 /// A handle in a multi, as `Multi::easy_mut` gives it out: everything of
 /// [`Easy`] that reads, and what may change whatever its transfer is doing.
 /// Its share is not among that: whether it may change turns on what the
@@ -153,14 +170,6 @@ impl EasyView<'_> {
 
     pub fn show_set_url(&mut self) {
         self.easy.show_set_url();
-    }
-
-    pub fn renew(&mut self) {
-        self.easy.renew();
-    }
-
-    pub fn release_request(&mut self) {
-        self.easy.request_let_go(self.id);
     }
 
     pub fn release_resolves(&mut self) {
@@ -872,20 +881,28 @@ impl Easy {
     /// for its last socket error (`curl_easy_reset`). The private multi
     /// and the cookie jar stay.
     pub fn reset(&mut self) {
-        self.release_request();
-        self.renew();
-    }
-
-    /// Let go of the last request, said while the handle's settings still
-    /// trace (`curl_easy_reset`'s `Curl_req_hard_reset`, before
-    /// `Curl_freeset`): the first half of `reset`, for one whose debug
-    /// handler reaches what holds the handle, called while that is whole.
-    pub fn release_request(&mut self) {
         self.request_let_go(TransferId::lone());
+        self.renew();
+        self.options = Options::default();
     }
 
-    /// The same, its handlers told it is `me`: the connection it was on is
-    /// forgotten, its readers go, then its resolves.
+    /// As `reset`, for a handle `holder` keeps where the handle's own
+    /// handlers may reach it, with settings of its own to let go of: the
+    /// last request goes, said while those still trace, then they, with
+    /// nothing of the handle lent, then the handle's (`curl_easy_reset`'s
+    /// `Curl_req_hard_reset`, `Curl_freeset` and `Curl_init_userdefined`).
+    pub fn reset_in(holder: &impl ResetHolder) {
+        holder.lend(&mut |e| e.easy.request_let_go(e.id));
+        holder.forget();
+        holder.lend(&mut |e| {
+            e.easy.renew();
+            holder.default_options(&mut e.easy.options);
+        });
+    }
+
+    /// Let go of the last request, its handlers told it is `me`, said while
+    /// the handle's settings still trace (`Curl_req_hard_reset`): the
+    /// connection it was on is forgotten, its readers go, then its resolves.
     fn request_let_go(&mut self, me: TransferId) {
         self.report.forget_conn();
         let read = crate::components::Component::Read;
@@ -893,11 +910,9 @@ impl Easy {
         self.asyncs_let_go(me);
     }
 
-    /// The options and the report back to their defaults, the last
-    /// request let go of: the second half of `reset`.
-    pub fn renew(&mut self) {
-        assert!(!self.holds_resolves(), "renewed with its last request kept");
-        self.options = Options::default();
+    /// All but the options back to its defaults, the last request let go
+    /// of.
+    fn renew(&mut self) {
         // The connection's record goes with the report's.
         self.report = self.report.reset();
         self.meter_titled = false;
@@ -2012,9 +2027,6 @@ mod tests {
 
         v.forget_cookies();
         assert!(!v.jar.is_on());
-        v.release_request();
-        v.renew();
-        assert!(!v.options().output.verbose);
     }
 
     /// A directory of its own for a test, removed after it.

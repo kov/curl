@@ -137,13 +137,13 @@ witness: curl-sys-abi tls_tests::a_copy_s_ssl_ctx_function_is_given_the_copy
 file: crates/curl-sys-abi/src/easy.rs
 witness: curl-sys-abi tls_tests::a_reset_forgets_the_ssl_ctx_data
 --- old
-    if let Some(tls) = easy.tls.get() {
-        tls.set(CTls::NONE);
-    }
+        if let Some(tls) = self.tls.get() {
+            tls.set(CTls::NONE);
+        }
 --- new
-    if let Some(tls) = easy.tls.get() {
-        tls.set(CTls { ctx: None, ..tls.get() });
-    }
+        if let Some(tls) = self.tls.get() {
+            tls.set(CTls { ctx: None, ..tls.get() });
+        }
 
 === CURLINFO_TLS_SESSION hands out the connection's SSL, not its SSL_CTX
 file: crates/curl-sys-abi/src/tls.rs
@@ -200,3 +200,13 @@ witness: curl-sys-abi sockets::tests::the_longest_abstract_name_fills_the_addres
         assert!(path.len() < un.sun_path.len(), "a Unix path fits");
 --- new
         assert!(at + path.len() < un.sun_path.len(), "a Unix path fits");
+
+=== a reset lends the handle out as its settings are let go of
+file: crates/curl-core/src/easy.rs
+witness: curl-sys-abi handle_tests::a_free_function_reaches_the_handle_being_reset
+--- old
+        holder.forget();
+        holder.lend(&mut |e| {
+--- new
+        holder.lend(&mut |e| {
+            holder.forget();

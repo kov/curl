@@ -883,7 +883,7 @@ features: threaded-resolver
 file: crates/curl-core/src/easy.rs
 witness: curl-core proto::http::tests::https_trace::resolves_are_let_go_of_where_c_lets_them_go
 --- old
-        self.release_request();
+        self.request_let_go(TransferId::lone());
         self.renew();
 --- new
         self.renew();
@@ -898,13 +898,14 @@ witness: curl-sys-abi handle_tests::cleanup_and_reset_tell_the_debug_function_of
     // No longer a handle the application may call: a call from the
 
 === the C handle's reset says its resolves after its debug function is gone
-file: crates/curl-sys-abi/src/easy.rs
+file: crates/curl-core/src/easy.rs
 witness: curl-sys-abi handle_tests::cleanup_and_reset_tell_the_debug_function_of_the_resolves_let_go
 --- old
-    easy.release_request();
-    let me = NonNull::from(easy);
+        holder.lend(&mut |e| e.easy.request_let_go(e.id));
+        holder.forget();
 --- new
-    let me = NonNull::from(easy);
+        holder.forget();
+        holder.lend(&mut |e| e.easy.request_let_go(e.id));
 
 === a handle's lines outside a step do not name it as its multi does
 file: crates/curl-core/src/multi/cx.rs

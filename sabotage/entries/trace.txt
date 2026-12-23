@@ -1031,13 +1031,12 @@ features: test-util
         let _ = read;
 
 === the C handle's reset lets go of its resolves alone
-file: crates/curl-sys-abi/src/easy.rs
+file: crates/curl-core/src/easy.rs
 witness: curl-sys-abi handle_tests::reset_tells_the_debug_function_the_readers_go
 --- old
-    easy.release_request();
-
+        holder.lend(&mut |e| e.easy.request_let_go(e.id));
 --- new
-    easy.release_resolves();
+        holder.lend(&mut |e| e.easy.asyncs_let_go(e.id));
 
 === a transfer failed by a file it loads keeps the readers
 file: crates/curl-core/src/multi/state/leg.rs

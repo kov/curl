@@ -14,7 +14,7 @@ use core::ptr::{self, NonNull};
 use core::slice;
 
 use curl_alloc::{OutOfMemory, try_box};
-use curl_core::easy::{Easy, EasyView};
+use curl_core::easy::{Easy, EasyView, ResetHolder};
 use curl_core::error::{ErrorKind, MultiErrorKind};
 use curl_core::handler::{Handler, WriteHandler};
 use curl_core::multi::raw::RawIo;
@@ -1254,69 +1254,58 @@ pub unsafe extern "C" fn curl_easy_reset(curl: *mut CURL) {
     if easy.multi().is_some() {
         return;
     }
-    // Its last request goes first, said through the debug function it has
-    // until now (`Curl_req_hard_reset`, before `Curl_freeset`).
-    easy.release_request();
-    let me = NonNull::from(easy);
-    let (ccb, set) = (CCallbacks::new(), CSettings::new());
-    easy.ccb.set(ccb);
-    easy.set.set(set);
-    *easy.post.borrow_mut() = callbacks::Post::new();
-    easy.post_body.set(PostBody::Own);
-    crate::mime::detach(easy);
-    if let Some(posted) = easy.posted() {
-        posted.chain.set(ptr::null_mut());
-    }
-    crate::mime::forget_post_state(easy);
-    easy.errbuf.set(ptr::null_mut());
-    if let Some(tls) = easy.tls.get() {
-        tls.set(CTls::NONE);
-    }
-    if let Some(sockets) = easy.sockets.get() {
-        sockets.set(CSockets::NONE);
-    }
-    if let Some(wildcard) = easy.wildcard.get() {
-        wildcard.set(callbacks::CWildcard::NONE);
-    }
-    if let Some(hsts) = easy.hsts.get() {
-        hsts.set(callbacks::CHsts::NONE);
-    }
-    if let Some(interleave) = easy.interleave.get() {
-        interleave.set(callbacks::CInterleave::NONE);
-    }
-    #[cfg(feature = "libssh2")]
-    if let Some(host_key) = easy.host_key.get() {
-        host_key.set(callbacks::CHostKey::NONE);
-    }
-    // The write adapter stays, reading the reset callbacks; the defaults
-    // need no other, so a reset allocates nothing, and cannot fail, as
-    // C's cannot.
-    let fresh = |options: &mut Options| {
-        let write = options.callbacks.write.take();
-        *options = Options::default();
-        ShimEasy::adapt(me, options, write).expect("the defaults allocate no adapter");
-    };
-    let reset = easy.with_easy(|e| match e {
-        EasyRef::Easy(mut easy) => {
-            let mut options = core::mem::take(easy.options_mut());
-            easy.renew();
-            fresh(&mut options);
-            *easy.options_mut() = options;
-        }
-        // Reset may not recurse: the gate refuses it while a callback
-        // runs on the handle, the only time it is reached through a frame.
-        // The generated table says so, or the build fails.
-        EasyRef::Frame(..) => {
-            const _: () = assert!(!EasyCall::Reset.rules().recurse);
-            unreachable!("refused by the gate inside a callback")
-        }
-    });
-    match reset {
-        // A handle being added has no transfer to reset.
-        Ok(()) | Err(Recursive) => {}
-    }
+    Easy::reset_in(easy);
 }
 const _: ffi::proto::curl_easy_reset = curl_easy_reset;
+
+impl ResetHolder for ShimEasy {
+    fn lend(&self, f: &mut dyn FnMut(&mut EasyView<'_>)) {
+        self.released(f);
+    }
+
+    fn forget(&self) {
+        let (ccb, set) = (CCallbacks::new(), CSettings::new());
+        self.ccb.set(ccb);
+        self.set.set(set);
+        *self.post.borrow_mut() = callbacks::Post::new();
+        self.post_body.set(PostBody::Own);
+        crate::mime::detach(self);
+        if let Some(posted) = self.posted() {
+            posted.chain.set(ptr::null_mut());
+        }
+        crate::mime::forget_post_state(self);
+        self.errbuf.set(ptr::null_mut());
+        if let Some(tls) = self.tls.get() {
+            tls.set(CTls::NONE);
+        }
+        if let Some(sockets) = self.sockets.get() {
+            sockets.set(CSockets::NONE);
+        }
+        if let Some(wildcard) = self.wildcard.get() {
+            wildcard.set(callbacks::CWildcard::NONE);
+        }
+        if let Some(hsts) = self.hsts.get() {
+            hsts.set(callbacks::CHsts::NONE);
+        }
+        if let Some(interleave) = self.interleave.get() {
+            interleave.set(callbacks::CInterleave::NONE);
+        }
+        #[cfg(feature = "libssh2")]
+        if let Some(host_key) = self.host_key.get() {
+            host_key.set(callbacks::CHostKey::NONE);
+        }
+    }
+
+    /// The write adapter stays, reading the reset callbacks; the defaults
+    /// need no other, so a reset allocates nothing, and cannot fail, as
+    /// C's cannot.
+    fn default_options(&self, options: &mut Options) {
+        let write = options.callbacks.write.take();
+        *options = Options::default();
+        ShimEasy::adapt(NonNull::from(self), options, write)
+            .expect("the defaults allocate no adapter");
+    }
+}
 
 /// # Safety
 ///
@@ -1499,27 +1488,21 @@ impl ShimEasy {
     /// Let go of what the handle keeps of its resolves, each said through
     /// its debug function (`Curl_resolv_destroy_all`), as `released` says.
     pub(crate) fn release_resolves(&self) {
-        self.released(Easy::release_resolves, |view| view.release_resolves());
-    }
-
-    /// Let go of the last request, its readers and its resolves, each
-    /// said the same way (`Curl_req_hard_reset`).
-    fn release_request(&self) {
-        self.released(Easy::release_request, |view| view.release_request());
+        self.released(&mut |easy| easy.release_resolves());
     }
 
     /// Let go of something of the handle's, said through its debug
-    /// function: `alone` on its own, `added` in a multi. On its own, the
-    /// `Easy` is out of the handle meanwhile (`Home::Alone`), so that the
-    /// function may call the handle, which reaches it through what the
-    /// function was lent, as C's reaches a handle whole; in a multi, the
-    /// function is called as one of its transfer's.
-    fn released(&self, alone: fn(&mut Easy), added: fn(&mut EasyView<'_>)) {
+    /// function: `f` is called on it. On its own, the `Easy` is out of
+    /// the handle meanwhile (`Home::Alone`), so that the function may call
+    /// the handle, which reaches it through what the function was lent, as
+    /// C's reaches a handle whole; in a multi, the function is called as
+    /// one of its transfer's.
+    fn released(&self, f: &mut dyn FnMut(&mut EasyView<'_>)) {
         if matches!(*self.home.borrow(), Home::Detached(_)) {
             let Home::Detached(mut easy) = self.home.replace(Home::Alone(None)) else {
                 unreachable!("matched above");
             };
-            alone(&mut easy);
+            f(&mut easy.view());
             let was = self.home.replace(Home::Detached(easy));
             assert!(
                 matches!(was, Home::Alone(None)),
@@ -1528,7 +1511,7 @@ impl ShimEasy {
             return;
         }
         let released = self.with_easy(|e| match e {
-            EasyRef::Easy(mut easy) => added(&mut easy),
+            EasyRef::Easy(mut easy) => f(&mut easy),
             // Cleanup and reset may not recurse: the gate refuses them while
             // a callback runs on the handle's multi, the only time its
             // transfer is reached through a frame. The generated table says

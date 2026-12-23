@@ -4261,6 +4261,62 @@ fn reset_tells_the_debug_function_the_readers_go() {
     unsafe { curl_easy_cleanup(c) };
 }
 
+/// What a part's free function is given: the handle being reset, taken as
+/// it is first called, and what that answered.
+struct Freeing {
+    c: Option<*mut CURL>,
+    answers: Vec<CURLcode>,
+}
+
+unsafe extern "C" fn sets_a_url_as_freed(data: *mut c_void) {
+    // SAFETY: the test passes `Freeing`, not borrowed as this runs.
+    let f = unsafe { &mut *data.cast::<Freeing>() };
+    if let Some(c) = f.c.take() {
+        let url = c"script://a".as_ptr().cast_mut();
+        f.answers.push(pointer(c, ffi::CURLOPT_URL, url));
+    }
+}
+
+/// The free function of a part a handle's own copy of a tree holds, run
+/// as the handle's reset lets go of the copy, reaches the handle, and what
+/// it sets there goes with the reset, as on the C build: the next transfer
+/// has no URL.
+#[test]
+fn a_free_function_reaches_the_handle_being_reset() {
+    use crate::mime::{curl_mime_addpart, curl_mime_data_cb, curl_mime_free, curl_mime_init};
+    let mut freeing = Freeing {
+        c: None,
+        answers: Vec::new(),
+    };
+    let f = &raw mut freeing;
+    let source = curl_easy_init();
+    // SAFETY: live handles, a live tree and part, and `freeing`, live
+    // until all are gone and borrowed by none as a function is called.
+    unsafe {
+        let tree = curl_mime_init(source);
+        let part = curl_mime_addpart(tree);
+        let set = curl_mime_data_cb(
+            part,
+            1,
+            Some(read),
+            None,
+            Some(sets_a_url_as_freed),
+            f.cast(),
+        );
+        assert_eq!(set, CURLE_OK);
+        assert_eq!(pointer(source, ffi::CURLOPT_MIMEPOST, tree), CURLE_OK);
+        let c = crate::easy::curl_easy_duphandle(source);
+        assert!(!c.is_null());
+        (*f).c = Some(c);
+        crate::easy::curl_easy_reset(c);
+        assert_eq!((*f).answers, [CURLE_OK]);
+        assert_eq!(curl_easy_perform(c), ffi::CURLE_URL_MALFORMAT);
+        curl_easy_cleanup(c);
+        curl_easy_cleanup(source);
+        curl_mime_free(tree);
+    }
+}
+
 /// A debug function told of the records a handle on its own lets go of,
 /// as it is cleaned up or reset outside any transfer, reaches the handle
 /// whole, as C's does: asked there for the last connect's error, it is

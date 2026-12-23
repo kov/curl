@@ -1019,19 +1019,20 @@ fn https_through_an_https_proxy_is_tls_in_tls() {
 /// A connection through an HTTPS proxy serves the next transfer only if
 /// its TLS with the proxy would be made the same (`url_match_proxy_use`
 /// comparing `proxy_ssl_config`): another proxy CA file makes another
-/// connection, the same one reuses it.
+/// connection, the same one reuses it, for the same host or another, where
+/// C makes one for each request (`DIVERGENCE.md`).
 #[test]
 fn an_https_proxy_s_connection_is_reused_only_with_the_same_proxy_tls() {
     use crate::options::CaSetting;
     let (backend, libraries) = tls();
     let [welcome, response] = served(OK);
-    let first = Conversation::replies(&[&welcome, &response, &response], false);
+    let first = Conversation::replies(&[&welcome, &response, &response, &response], false);
     let other = Conversation::replies(&[&welcome, &response], false);
     let mut m = serving(Peer::Accepts, &[&first, &other]);
-    let mut get = |path: &str, talk: &Conversation, ca: Option<&[u8]>| {
+    let mut get = |host: &str, path: &str, talk: &Conversation, ca: Option<&[u8]>| {
         let mut e = Easy::new();
         e.set_libraries(libraries.clone());
-        let url = format!("http://origin.example{path}");
+        let url = format!("http://{host}{path}");
         get_with(&mut m, e, path, talk.clone(), |o| {
             https_proxy(o, url.as_bytes());
             if let Some(ca) = ca {
@@ -1040,15 +1041,18 @@ fn an_https_proxy_s_connection_is_reused_only_with_the_same_proxy_tls() {
             }
         })
     };
-    assert_eq!(get("/a", &first, None).result, Ok(()));
-    assert_eq!(get("/b", &first, None).result, Ok(()));
-    assert_eq!(get("/c", &other, Some(b"/other/ca.crt")).result, Ok(()));
+    let origin = "origin.example";
+    assert_eq!(get(origin, "/a", &first, None).result, Ok(()));
+    assert_eq!(get(origin, "/b", &first, None).result, Ok(()));
+    assert_eq!(get("another.example", "/c", &first, None).result, Ok(()));
+    let ran = get(origin, "/d", &other, Some(b"/other/ca.crt"));
+    assert_eq!(ran.result, Ok(()));
     assert_eq!(backend.log().sessions, 2);
     let gets = |talk: &Conversation| {
         let text = String::from_utf8(sent(talk)).unwrap();
-        text.matches("GET http://origin.example/").count()
+        text.matches("GET http://").count()
     };
-    assert_eq!((gets(&first), gets(&other)), (2, 1));
+    assert_eq!((gets(&first), gets(&other)), (3, 1));
 }
 
 /// The PROXY protocol's line goes before the TLS handshake, in the

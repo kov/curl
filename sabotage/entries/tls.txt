@@ -1114,3 +1114,14 @@ witness: curl-core conn::tls::tests::a_broken_session_says_what_is_pending_below
             return !self.early.is_empty() || below.data_pending();
 --- new
             return !self.early.is_empty();
+
+=== a connection to an HTTPS proxy asked for whole URLs is never reused
+file: crates/curl-core/src/conn/mod.rs
+witness: curl-core proto::http::tests::tls::an_https_proxy_s_connection_is_reused_only_with_the_same_proxy_tls
+--- old
+            && same_tls(
+                proxy.as_ref().and_then(|p| p.tls_view(tls)),
+--- new
+            && !proxy.as_ref().is_some_and(|p| !p.tunnels() && p.tls_view(tls).is_some())
+            && same_tls(
+                proxy.as_ref().and_then(|p| p.tls_view(tls)),

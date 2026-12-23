@@ -1258,6 +1258,20 @@ so: weaknesses kept because C has them.
   `a_datagram_from_another_port_is_refused_and_ignored`
   (`crates/curl-core/src/proto/tftp/tests.rs`).
 
+## Connections C never reuses
+
+- **A connection to an HTTPS proxy is reused for `http://` URLs.** Such a request is sent to the
+  proxy whole, with no tunnel, over the connection's TLS with the proxy. The rewrite reuses the
+  connection for the next one, to any host, if the TLS would be made with the same settings. C
+  makes another connection, and another handshake, for each request: the transfer takes the
+  proxy's `https` scheme, for which `url_match_ssl_use` wants a connection that is TLS to its end,
+  and a proxy's TLS does not count as that (`cf_is_ssl`). Through an `http://` proxy C reuses the
+  connection as the rewrite does. Measured with two URLs through each kind of proxy, to one host
+  and to two: two connections through the HTTPS proxy on the C build and on curl 8.18.0, one in
+  the rewrite. Test 1586's trace shows it. Pinned by
+  `an_https_proxy_s_connection_is_reused_only_with_the_same_proxy_tls`
+  (`crates/curl-core/src/proto/http/tests/tls.rs`).
+
 ## Connections C keeps mid-exchange
 
 - **A connection whose protocol is mid-exchange is closed, not kept.** As a request ends, its

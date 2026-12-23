@@ -1638,3 +1638,21 @@ witness: curl-core proto::http::tests::h2::settings_read_while_sending_run_the_t
         if settings && self.sending() && !cx.pause().send_paused() {
 --- new
         if false && settings {
+
+=== a failed session's connection is marked to close besides
+file: crates/curl-core/src/proto/http/h2.rs
+witness: curl-core proto::http::tests::h2::a_failed_session_s_connection_is_not_kept_and_not_marked
+--- old
+            with_session(lease, |h2, _| h2.set_broken());
+--- new
+            with_session(lease, |h2, _| h2.set_broken());
+            lease.get().mark_close();
+
+=== a session that failed is not asked to send again
+file: crates/curl-core/src/proto/http2.rs
+witness: curl-core proto::http::tests::h2::a_failed_session_s_connection_is_not_kept_and_not_marked
+--- old
+            Some(e) => Err(EgressFailed::Session(e)),
+            None => Ok(blocked),
+--- new
+            _ => Ok(blocked),

@@ -4440,6 +4440,45 @@ fn a_connection_gone_away_is_not_kept() {
     );
 }
 
+/// A session that failed as it was read is asked to send once more, which
+/// fails with the same, and its connection is not kept for its taking no
+/// more transfers, unmarked: test 1717's lines on the C build.
+#[test]
+fn a_failed_session_s_connection_is_not_kept_and_not_marked() {
+    let failing = Conversation::replies(&[b"S\nX\n"], false).per_send();
+    let fresh = Conversation::replies(&[RESPONSE], false).per_send();
+    let mut m = serving(Peer::Accepts, &[&failing, &fresh]);
+    let mut get = |talk: &Conversation| {
+        let mut e = Easy::new();
+        e.set_libraries(with_h2());
+        let c = crate::components::Components::new().unwrap();
+        c.configure(b"http/2,multi");
+        e.set_components(Some(c));
+        get_with(&mut m, e, "/", talk.clone(), |o| {
+            o.http.version = HttpVersion::Http2Prior;
+        })
+    };
+    let ran = get(&failing);
+    assert_eq!(ran.result, Err(ErrorKind::RecvError));
+    let text = ran.seen.text();
+    let failed = text
+        .iter()
+        .position(|l| l.starts_with("nghttp2 recv error -505"))
+        .unwrap_or_else(|| panic!("{text:#?}"));
+    assert_eq!(
+        text[failed + 1],
+        "[HTTP/2] nghttp2_session_send error (Received bad client magic byte string)-505\n",
+        "{text:#?}"
+    );
+    let gone = format!(
+        "[MULTI] [PERFORMING] multi_done, conn #0 to 127.0.0.1:{PORT} was shutdown by server, \
+         not reusing\n"
+    );
+    assert!(text.contains(&gone), "{text:#?}");
+    // The next transfer makes its own.
+    assert_eq!(get(&fresh).result, Ok(()));
+}
+
 /// A connection whose server is going away takes no more transfers than
 /// it has (`cf_h2_query`): a second transfer looking for one while the
 /// first's stream is still open on it finds it full and makes its own.

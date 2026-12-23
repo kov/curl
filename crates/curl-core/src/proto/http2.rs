@@ -596,7 +596,12 @@ impl H2Conn {
                 (Ok(()), None) => {}
             }
         }
-        Ok(blocked)
+        // One that ended before, as a read failed it, fails every egress
+        // after (`Curl_ngh2_is_fatal`).
+        match self.session.ended() {
+            Some(e) => Err(EgressFailed::Session(e)),
+            None => Ok(blocked),
+        }
     }
 
     /// Have the session frame what it starts with, its SETTINGS, kept to

@@ -1014,11 +1014,7 @@ impl Request {
                     H2,
                     format_args!("nghttp2_session_send error ({text}){code}"),
                 );
-                Err(trace::fail(
-                    cx,
-                    ErrorKind::SendError,
-                    format_args!("nghttp2_session_send() failed: {text}({code})"),
-                ))
+                Err(ErrorKind::SendError)
             }
             Err(EgressFailed::Send) => Err(ErrorKind::SendError),
             Err(EgressFailed::OutOfMemory) => Err(ErrorKind::OutOfMemory),
@@ -1703,9 +1699,10 @@ impl Request {
             // The read failed for the session, not for this stream: what
             // it took of the bytes is gone with it, so the session is
             // read no more, and each other stream on it fails as its
-            // transfer runs, at once (`DIVERGENCE.md`).
+            // transfer runs, at once (`DIVERGENCE.md`). It takes no more
+            // transfers, for which its connection is not kept
+            // (`H2Conn::max_concurrent`): nothing else marks it.
             with_session(lease, |h2, _| h2.set_broken());
-            lease.get().mark_close();
             self.wake_others(cx, lease);
         }
         let fed = fed.map_err(|OutOfMemory| ErrorKind::OutOfMemory)?;

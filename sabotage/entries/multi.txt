@@ -1416,3 +1416,19 @@ witness: curl-core multi::tests::a_dead_multi_ends_a_request_in_its_course
         match self.end(ErrorKind::AbortedByCallback) {
 --- new
         match self.fail(ErrorKind::AbortedByCallback) {
+
+=== Gopher over TLS goes from PROTOCONNECT straight to DO
+file: crates/curl-core/src/proto/mod.rs
+witness: curl-core proto::gopher::tests::over_tls_the_connect_takes_a_step_more
+--- old
+        matches!(self, ProtoState::Gopher(_) | ProtoState::Mqtt(_))
+--- new
+        matches!(self, ProtoState::Mqtt(_))
+
+=== Gopher and MQTT in the clear wait in PROTOCONNECTING
+file: crates/curl-core/src/proto/mod.rs
+witness: curl-core proto::gopher::tests::over_tls_the_connect_takes_a_step_more
+--- old
+            && lease.conn().origin().is_some_and(|o| o.scheme().over_tls())
+--- new
+            && lease.conn().origin().is_some()

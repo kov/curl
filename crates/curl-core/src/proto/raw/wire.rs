@@ -99,11 +99,22 @@ fn transfer_tracing(
     components: &[u8],
     set: impl FnOnce(&mut Options),
 ) -> Ran {
+    transfer_with(m, url, components, Libraries::NONE, set)
+}
+
+/// The same, with `libraries`.
+fn transfer_with(
+    m: &mut Multi,
+    url: &str,
+    components: &[u8],
+    libraries: Libraries,
+    set: impl FnOnce(&mut Options),
+) -> Ran {
     let mut e = Easy::new();
     let traced = crate::components::Components::new().unwrap();
     traced.configure(components);
     e.set_components(Some(traced));
-    e.set_libraries(SharedLibraries::new(Libraries::NONE).unwrap());
+    e.set_libraries(SharedLibraries::new(libraries).unwrap());
     let seen = Seen::default();
     let o = e.options_mut();
     let url = url.replace("PORT", &PORT.to_string());
@@ -164,6 +175,31 @@ pub(crate) fn against_tracing_with(
 ) -> Ran {
     let mut m = serving(&[&talk]);
     transfer_tracing(&mut m, url, components, set)
+}
+
+/// The states a transfer of `url` goes through, traced, over a server
+/// that answers with `plain`, over the fake TLS library if `secured`.
+pub(crate) fn states(plain: &[u8], url: &str, secured: bool) -> Vec<String> {
+    use crate::tls::fake;
+    let (talk, tls) = if secured {
+        let answer = fake::records(plain).unwrap();
+        let backend: &'static fake::FakeTls = Box::leak(Box::new(fake::FakeTls::new().unwrap()));
+        (
+            Conversation::replies(&[fake::WELCOME, &answer], true),
+            Some(crate::libraries::Library::Static(backend as _)),
+        )
+    } else {
+        (Conversation::new(plain, true), None)
+    };
+    let libraries = Libraries {
+        tls,
+        ..Libraries::NONE
+    };
+    let mut m = serving(&[&talk.per_send()]);
+    let ran = transfer_with(&mut m, url, b"multi", libraries, |_| {});
+    let steps = ran.text.lines().filter_map(|l| l.split_once("[MULTI] "));
+    let steps = steps.map(|(_, step)| step).filter(|s| s.contains("] -> ["));
+    steps.map(str::to_owned).collect()
 }
 
 /// An answer read to the close ends through the writers, as C's

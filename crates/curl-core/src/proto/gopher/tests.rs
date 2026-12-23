@@ -104,6 +104,28 @@ proptest::proptest! {
     }
 }
 
+/// Over TLS, Gopher's handler and MQTT's have a `connecting` of their
+/// own, found done at once: C passes through PROTOCONNECTING (the C
+/// build's traces of tests 1272 and 1640). In the clear they have none.
+#[test]
+fn over_tls_the_connect_takes_a_step_more() {
+    let states = crate::proto::raw::wire::states;
+    let through = [
+        "[PROTOCONNECT] -> [PROTOCONNECTING]",
+        "[PROTOCONNECTING] -> [DO]",
+    ];
+    // A CONNACK, and the server's close.
+    let connack = b"\x20\x02\0\0";
+    for (answer, scheme) in [(MENU, "gopher"), (&connack[..], "mqtt")] {
+        let url = |s: &str| format!("{scheme}{s}://127.0.0.1:PORT/1/x");
+        let over = states(answer, &url("s"), true);
+        assert!(over.windows(2).any(|w| w == through), "{over:?}");
+        let clear = states(answer, &url(""), false);
+        let straight = clear.iter().any(|s| s == "[PROTOCONNECT] -> [DO]");
+        assert!(straight, "{clear:?}");
+    }
+}
+
 /// Without a TLS library, `gophers:` is a scheme the build leaves out,
 /// nothing sent.
 #[test]

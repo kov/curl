@@ -2165,6 +2165,10 @@ fn step_state<H: Host>(
                 .connect(cx, &mut x.lease)
                 .map_err(|e| layer_failed(&x.lease, e))
             {
+                // Nothing is left of it but a step of its own to find so.
+                Ok(Connect::Done(_ready)) if x.proto.connecting_is_a_step(&x.lease) => {
+                    (TransferState::ProtoConnecting(x), Wake::Again)
+                }
                 Ok(Connect::Done(_ready)) => enter_do(x),
                 Ok(Connect::Waiting) => (TransferState::ProtoConnecting(x), Wake::Again),
                 // Cut short (`multistate_protoconnect`).

@@ -1254,6 +1254,15 @@ impl ProtoState {
         }
     }
 
+    /// Whether a connect that had nothing to do still passes through
+    /// PROTOCONNECTING: Gopher's and MQTT's over TLS, whose handlers alone
+    /// have a `connecting` with no login behind it (`gopher_connecting`,
+    /// `mqtts_connecting`).
+    pub(crate) fn connecting_is_a_step(&self, lease: &ConnLease) -> bool {
+        matches!(self, ProtoState::Gopher(_) | ProtoState::Mqtt(_))
+            && lease.conn().origin().is_some_and(|o| o.scheme().over_tls())
+    }
+
     /// Connect over the connection `lease` holds, or move the connect on
     /// (C's `connect_it`, then `connecting`); the test protocols but
     /// `script:` connect at once.

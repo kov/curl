@@ -182,12 +182,35 @@ fn a_race_s_waits_are_traced_as_c() {
 struct Watching;
 
 impl crate::multi::MultiEvents<crate::multi::NoHost> for Watching {
-    fn wants_timer(&self) -> bool {
-        true
+    fn on_timer(&mut self) -> Option<&mut dyn crate::multi::OnTimer<crate::multi::NoHost>> {
+        Some(self)
     }
 
-    fn wants_sockets(&self) -> bool {
-        true
+    fn on_socket(&mut self) -> Option<&mut dyn crate::multi::OnSocket<crate::multi::NoHost>> {
+        Some(self)
+    }
+}
+
+impl crate::multi::OnTimer<crate::multi::NoHost> for Watching {
+    fn timer(
+        &mut self,
+        _: &mut crate::multi::EventCx<'_, crate::multi::NoHost>,
+        _: crate::multi::TimerChange,
+    ) -> Result<(), crate::multi::Abort> {
+        Ok(())
+    }
+}
+
+impl crate::multi::OnSocket<crate::multi::NoHost> for Watching {
+    fn socket(
+        &mut self,
+        _: &mut crate::multi::EventCx<'_, crate::multi::NoHost>,
+        _: crate::multi::SocketFor,
+        _: crate::conn::io::SocketKey,
+        _: crate::multi::SocketWhat,
+        _: Option<()>,
+    ) -> Result<(), crate::multi::Abort> {
+        Ok(())
     }
 }
 

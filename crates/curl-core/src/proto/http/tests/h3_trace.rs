@@ -3602,6 +3602,12 @@ fn a_race_removed_as_it_runs_closes_both_attempts() {
 struct Removes(Vec<(crate::multi::SocketFor, crate::conn::io::RawSocket)>);
 
 impl crate::multi::MultiEvents<crate::multi::NoHost> for Removes {
+    fn on_socket(&mut self) -> Option<&mut dyn crate::multi::OnSocket<crate::multi::NoHost>> {
+        Some(self)
+    }
+}
+
+impl crate::multi::OnSocket<crate::multi::NoHost> for Removes {
     fn socket(
         &mut self,
         _: &mut crate::multi::EventCx<'_, crate::multi::NoHost>,
@@ -3614,10 +3620,6 @@ impl crate::multi::MultiEvents<crate::multi::NoHost> for Removes {
             self.0.push((who, s.get()));
         }
         Ok(())
-    }
-
-    fn wants_sockets(&self) -> bool {
-        true
     }
 }
 

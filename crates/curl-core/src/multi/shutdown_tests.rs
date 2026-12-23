@@ -26,6 +26,16 @@ enum Call {
 struct Rec(Vec<Call>);
 
 impl MultiEvents<NoHost> for Rec {
+    fn on_socket(&mut self) -> Option<&mut dyn OnSocket<NoHost>> {
+        Some(self)
+    }
+
+    fn on_timer(&mut self) -> Option<&mut dyn OnTimer<NoHost>> {
+        Some(self)
+    }
+}
+
+impl OnSocket<NoHost> for Rec {
     fn socket(
         &mut self,
         _: &mut EventCx<'_, NoHost>,
@@ -41,18 +51,12 @@ impl MultiEvents<NoHost> for Rec {
         self.0.push(Call::Socket(who, s.get(), what));
         Ok(())
     }
+}
 
-    fn wants_sockets(&self) -> bool {
-        true
-    }
-
+impl OnTimer<NoHost> for Rec {
     fn timer(&mut self, _: &mut EventCx<'_, NoHost>, change: TimerChange) -> Result<(), Abort> {
         self.0.push(Call::Timer(change));
         Ok(())
-    }
-
-    fn wants_timer(&self) -> bool {
-        true
     }
 }
 
@@ -1208,6 +1212,12 @@ struct Refusing {
 }
 
 impl MultiEvents<NoHost> for Refusing {
+    fn on_socket(&mut self) -> Option<&mut dyn OnSocket<NoHost>> {
+        Some(self)
+    }
+}
+
+impl OnSocket<NoHost> for Refusing {
     fn socket(
         &mut self,
         cx: &mut EventCx<'_, NoHost>,
@@ -1222,10 +1232,6 @@ impl MultiEvents<NoHost> for Refusing {
             return Err(Abort);
         }
         Ok(())
-    }
-
-    fn wants_sockets(&self) -> bool {
-        true
     }
 }
 
@@ -1471,6 +1477,12 @@ fn the_graceful_time_is_read_as_c_reads_it() {
 struct NativeSeen(Vec<(SocketWhat, bool)>);
 
 impl MultiEvents<NoHost> for NativeSeen {
+    fn on_socket(&mut self) -> Option<&mut dyn OnSocket<NoHost>> {
+        Some(self)
+    }
+}
+
+impl OnSocket<NoHost> for NativeSeen {
     fn socket(
         &mut self,
         cx: &mut EventCx<'_, NoHost>,
@@ -1483,10 +1495,6 @@ impl MultiEvents<NoHost> for NativeSeen {
             self.0.push((what, cx.tls_native(id).is_some()));
         }
         Ok(())
-    }
-
-    fn wants_sockets(&self) -> bool {
-        true
     }
 }
 

@@ -87,10 +87,9 @@ witness: curl-core multi::sockets::tests::a_socket_is_waited_on_for_what_its_use
 file: crates/curl-sys-abi/src/multi.rs
 witness: curl-sys-abi handle_tests::cleanup_removes_the_sockets_the_socket_function_was_told
 --- old
-        self.0.socket(cx, who, s, what, assigned)
+        self.0.on_socket()
 --- new
-        let _ = (cx, who, s, what, assigned);
-        Ok(())
+        None
 
 === a socket added twice is waited on twice
 file: crates/curl-core/src/multi/sockets.rs

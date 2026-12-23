@@ -87,21 +87,25 @@ struct Events {
 }
 
 impl MultiEvents<NoHost> for Events {
+    fn on_timer(&mut self) -> Option<&mut dyn OnTimer<NoHost>> {
+        Some(self)
+    }
+
+    fn on_notify(&mut self) -> Option<&mut dyn OnNotify<NoHost>> {
+        Some(self)
+    }
+}
+
+impl OnTimer<NoHost> for Events {
     fn timer(&mut self, _cx: &mut EventCx<'_, NoHost>, _: TimerChange) -> Result<(), Abort> {
         if std::mem::take(&mut self.abort_next) {
             return Err(Abort);
         }
         Ok(())
     }
+}
 
-    fn wants_timer(&self) -> bool {
-        true
-    }
-
-    fn wants_notify(&self) -> bool {
-        true
-    }
-
+impl OnNotify<NoHost> for Events {
     fn notify(&mut self, cx: &mut NotifyCx<'_, NoHost>, n: Notification) {
         if let Notification::EasyDone(id) = n {
             assert!(

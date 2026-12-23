@@ -985,14 +985,16 @@ pub trait PrereqHandler { fn prereq(&self, cx: &mut TransferCx<'_>, ends: Option
 pub trait Rewind        { fn rewind(&self, cx: &mut TransferCx<'_>) -> Result<(), RewindFailed>;
                           fn seek(&self, cx: &mut TransferCx<'_>, offset: u64) -> Result<(), SeekFailed>; } // default CantSeek
 pub struct Handler<T: ?Sized>(TryArc<T>);   // Clone shares it; Handler::write(h) etc. make one block of count and handler
-pub trait MultiEvents<H: Host> {
-    fn socket(&mut self, cx: &mut EventCx<'_, H>, who: TransferId, s: SocketKey,
-              what: SocketWhat, assigned: Option<H::Socket>) -> Result<(), Abort>;
-    fn timer(&mut self, cx: &mut EventCx<'_, H>, t: TimerChange) -> Result<(), Abort>;
-    fn notify(&mut self, cx: &mut NotifyCx<'_, H>, n: Notification);
-    fn wants_sockets(&self) -> bool;     // C keeps socket bookkeeping only with socket_cb set
-    fn wants_timer(&self) -> bool;
-    fn wants_notify(&self) -> bool;      // C queues notifications only with notify_cb set
+pub trait OnSocket<H: Host> { fn socket(&mut self, cx: &mut EventCx<'_, H>, who: SocketFor, s: SocketKey,
+                                        what: SocketWhat, assigned: Option<H::Socket>) -> Result<(), Abort>; }
+pub trait OnTimer<H: Host>  { fn timer(&mut self, cx: &mut EventCx<'_, H>, t: TimerChange) -> Result<(), Abort>; }
+pub trait OnNotify<H: Host> { fn notify(&mut self, cx: &mut NotifyCx<'_, H>, n: Notification); }
+pub trait OnPush<H: Host>   { fn push(&mut self, cx: &mut EventCx<'_, H>, offer: &PushOffer<'_>, easy: Box<Easy>) -> Pushed<H>; }
+pub trait MultiEvents<H: Host> {         // each receiver asked for anew at each event; None by default
+    fn on_socket(&mut self) -> Option<&mut dyn OnSocket<H>>;   // C keeps socket bookkeeping only with socket_cb set
+    fn on_timer(&mut self) -> Option<&mut dyn OnTimer<H>>;
+    fn on_notify(&mut self) -> Option<&mut dyn OnNotify<H>>;   // C queues notifications only with notify_cb set
+    fn on_push(&mut self) -> Option<&mut dyn OnPush<H>>;
 }
 ```
 
@@ -1709,7 +1711,7 @@ The rules that keep this sound:
   as it enters DONE, or COMPLETED from short of DONE after COMPLETED's times (`mstate_enter_done`,
   `mstate_enter_completed`), then at its step's end `InfoRead` if no other message was unread
   (`multi_addmsg`); removing one queues nothing. A kind is queued only while enabled and the host
-  `wants_notify`, and delivered only if both still hold. Each one queued is traced as C's
+  gives an `on_notify`, and delivered only if both still hold. Each one queued is traced as C's
   `[NTFY] add` (`EasyDone` on the transfer, `InfoRead` on the internal trace), and each delivered
   as `[NTFY] dispatch` on the internal trace. Room for two entries per row is reserved at `add` and
   the queue is empty between passes, so a pass queues without allocating unless a transfer enters
@@ -2432,7 +2434,7 @@ set, where C sets it inside the write. A pause asked while another transfer's st
 connection out reaches the stream only: its next read sets the window, and nothing is said.
 
 **Server push.** The client says it takes pushes (`SETTINGS_ENABLE_PUSH`) when the application's
-events do (`MultiEvents::wants_push`). A promise heard by one of the multi's own transfers (a
+events do (`MultiEvents::on_push`). A promise heard by one of the multi's own transfers (a
 DoH probe's) is refused before the application is asked (`push_promise`'s `state.internal`). A
 pushed transfer's run inherits its parent request's first origin (`FirstOrigin::inherited`)
 and is never made again, by a retry or HTTP/1.1's (`AskedBy::Push`, C's `never_retry`). A

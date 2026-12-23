@@ -1438,10 +1438,12 @@ struct UnpausesOnDone {
 }
 
 impl crate::multi::MultiEvents<crate::multi::NoHost> for UnpausesOnDone {
-    fn wants_notify(&self) -> bool {
-        true
+    fn on_notify(&mut self) -> Option<&mut dyn crate::multi::OnNotify<crate::multi::NoHost>> {
+        Some(self)
     }
+}
 
+impl crate::multi::OnNotify<crate::multi::NoHost> for UnpausesOnDone {
     fn notify(
         &mut self,
         cx: &mut crate::multi::NotifyCx<'_, crate::multi::NoHost>,
@@ -1559,6 +1561,12 @@ fn a_failed_replay_fails_the_unpause_and_then_the_transfer() {
 struct Timers(u32);
 
 impl crate::multi::MultiEvents<crate::multi::NoHost> for Timers {
+    fn on_timer(&mut self) -> Option<&mut dyn crate::multi::OnTimer<crate::multi::NoHost>> {
+        Some(self)
+    }
+}
+
+impl crate::multi::OnTimer<crate::multi::NoHost> for Timers {
     fn timer(
         &mut self,
         _: &mut crate::multi::EventCx<'_, crate::multi::NoHost>,
@@ -1566,10 +1574,6 @@ impl crate::multi::MultiEvents<crate::multi::NoHost> for Timers {
     ) -> Result<(), crate::multi::Abort> {
         self.0 += 1;
         Ok(())
-    }
-
-    fn wants_timer(&self) -> bool {
-        true
     }
 }
 

@@ -23,8 +23,8 @@ use curl_core::easy::Easy;
 use curl_core::error::MultiErrorKind;
 use curl_core::multi::{
     Abort, ConnLimits, EventCx, EventTable, Host, Ids, Message, Multi, MultiEvents, MultiKind,
-    Notification, NotifyCx, NotifyKind, PushOffer, Pushed, SocketEvent, SocketFor, SocketWhat,
-    TimerChange, TransferId, UnknownSocket, WaitMode,
+    Notification, NotifyCx, NotifyKind, OnNotify, OnPush, OnSocket, OnTimer, PushOffer, Pushed,
+    SocketEvent, SocketFor, SocketWhat, TimerChange, TransferId, UnknownSocket, WaitMode,
 };
 
 use crate::easy::{self, ShimEasy};
@@ -288,50 +288,8 @@ impl MultiEvents<CHost> for ShimEvents<'_> {
         unsafe { owner.as_ref() }.attach(NonNull::from(self.multi), id);
     }
 
-    fn timer(&mut self, cx: &mut EventCx<'_, CHost>, change: TimerChange) -> Result<(), Abort> {
-        let cb = self.multi.cb.get();
-        let Some(f) = cb.timer else { return Ok(()) };
-        let ms = match change {
-            // C's timeout is an `int`.
-            TimerChange::Set(d) => {
-                c_int::try_from(d.as_millis()).map_or(c_long::from(c_int::MAX), c_long::from)
-            }
-            TimerChange::Clear => -1,
-        };
-        let frame = Frame::Event(NonNull::from(cx).cast());
-        let me = self.multi.as_c();
-        // `cx` is not used again until `lend` returns.
-        let rc = self.multi.stack.lend(frame, || {
-            // SAFETY: the application's timer function takes its data.
-            unsafe { f(me, ms, cb.timer_data) }
-        });
-        if crate::callbacks::aborts(rc) {
-            Err(Abort)
-        } else {
-            Ok(())
-        }
-    }
-
-    fn wants_notify(&self) -> bool {
-        self.multi.cb.get().notify.is_some()
-    }
-
-    fn notify(&mut self, cx: &mut NotifyCx<'_, CHost>, n: Notification) {
-        let cb = self.multi.cb.get();
-        let Some(f) = cb.notify else { return };
-        let (kind, easy) = match n {
-            Notification::InfoRead => (ffi::CURLMNOTIFY_INFO_READ, self.multi.admin.as_c()),
-            Notification::EasyDone(id) => (
-                ffi::CURLMNOTIFY_EASY_DONE,
-                cx.owner(id).map_or(ptr::null_mut(), |e| e.as_ptr().cast()),
-            ),
-        };
-        let frame = Frame::Notify(NonNull::from(cx).cast());
-        let me = self.multi.as_c();
-        self.multi.stack.lend(frame, || {
-            // SAFETY: the application's notify function takes its data.
-            unsafe { f(me, kind as c_uint, easy, cb.notify_data) }
-        });
+    fn on_notify(&mut self) -> Option<&mut dyn OnNotify<CHost>> {
+        self.multi.cb.get().notify.is_some().then_some(self as _)
     }
 
     /// A DoH probe has a handle of its own, as C's does: the application's
@@ -363,14 +321,79 @@ impl MultiEvents<CHost> for ShimEvents<'_> {
         unsafe { easy::curl_easy_cleanup(host.as_ptr().cast()) };
     }
 
-    fn wants_timer(&self) -> bool {
-        self.multi.cb.get().timer.is_some()
+    fn on_timer(&mut self) -> Option<&mut dyn OnTimer<CHost>> {
+        self.multi.cb.get().timer.is_some().then_some(self as _)
     }
 
-    fn wants_push(&self) -> bool {
-        self.multi.cb.get().push.is_some()
+    fn on_push(&mut self) -> Option<&mut dyn OnPush<CHost>> {
+        self.multi.cb.get().push.is_some().then_some(self as _)
     }
 
+    /// The handle the application's push function took is closed, as C's
+    /// `discard_newhandle` closes it: out of the multi by now if `added`
+    /// attached it, so it goes home and the cleanup removes it from
+    /// nothing.
+    fn unpushed(&mut self, easy: Box<Easy>, owner: NonNull<ShimEasy>) {
+        // SAFETY: made by `push` and live until this cleanup: the push
+        // function took it, but the library closes it, as C's does.
+        let child = unsafe { owner.as_ref() };
+        child.return_home(easy);
+        // SAFETY: as above, and not used again.
+        unsafe { easy::curl_easy_cleanup(owner.as_ptr().cast()) };
+    }
+
+    fn on_socket(&mut self) -> Option<&mut dyn OnSocket<CHost>> {
+        self.multi.cb.get().socket.is_some().then_some(self as _)
+    }
+}
+
+impl OnTimer<CHost> for ShimEvents<'_> {
+    fn timer(&mut self, cx: &mut EventCx<'_, CHost>, change: TimerChange) -> Result<(), Abort> {
+        let cb = self.multi.cb.get();
+        let Some(f) = cb.timer else { return Ok(()) };
+        let ms = match change {
+            // C's timeout is an `int`.
+            TimerChange::Set(d) => {
+                c_int::try_from(d.as_millis()).map_or(c_long::from(c_int::MAX), c_long::from)
+            }
+            TimerChange::Clear => -1,
+        };
+        let frame = Frame::Event(NonNull::from(cx).cast());
+        let me = self.multi.as_c();
+        // `cx` is not used again until `lend` returns.
+        let rc = self.multi.stack.lend(frame, || {
+            // SAFETY: the application's timer function takes its data.
+            unsafe { f(me, ms, cb.timer_data) }
+        });
+        if crate::callbacks::aborts(rc) {
+            Err(Abort)
+        } else {
+            Ok(())
+        }
+    }
+}
+
+impl OnNotify<CHost> for ShimEvents<'_> {
+    fn notify(&mut self, cx: &mut NotifyCx<'_, CHost>, n: Notification) {
+        let cb = self.multi.cb.get();
+        let Some(f) = cb.notify else { return };
+        let (kind, easy) = match n {
+            Notification::InfoRead => (ffi::CURLMNOTIFY_INFO_READ, self.multi.admin.as_c()),
+            Notification::EasyDone(id) => (
+                ffi::CURLMNOTIFY_EASY_DONE,
+                cx.owner(id).map_or(ptr::null_mut(), |e| e.as_ptr().cast()),
+            ),
+        };
+        let frame = Frame::Notify(NonNull::from(cx).cast());
+        let me = self.multi.as_c();
+        self.multi.stack.lend(frame, || {
+            // SAFETY: the application's notify function takes its data.
+            unsafe { f(me, kind as c_uint, easy, cb.notify_data) }
+        });
+    }
+}
+
+impl OnPush<CHost> for ShimEvents<'_> {
     /// The application's push function is handed a handle made for the
     /// push and the promise's fields (`push_promise`); its verdict decides
     /// the handle's fate, which the library cleans up unless it is taken.
@@ -427,20 +450,9 @@ impl MultiEvents<CHost> for ShimEvents<'_> {
             Pushed::Denied
         }
     }
+}
 
-    /// The handle the application's push function took is closed, as C's
-    /// `discard_newhandle` closes it: out of the multi by now if `added`
-    /// attached it, so it goes home and the cleanup removes it from
-    /// nothing.
-    fn unpushed(&mut self, easy: Box<Easy>, owner: NonNull<ShimEasy>) {
-        // SAFETY: made by `push` and live until this cleanup: the push
-        // function took it, but the library closes it, as C's does.
-        let child = unsafe { owner.as_ref() };
-        child.return_home(easy);
-        // SAFETY: as above, and not used again.
-        unsafe { easy::curl_easy_cleanup(owner.as_ptr().cast()) };
-    }
-
+impl OnSocket<CHost> for ShimEvents<'_> {
     fn socket(
         &mut self,
         cx: &mut EventCx<'_, CHost>,
@@ -474,10 +486,6 @@ impl MultiEvents<CHost> for ShimEvents<'_> {
             Ok(())
         }
     }
-
-    fn wants_sockets(&self) -> bool {
-        self.multi.cb.get().socket.is_some()
-    }
 }
 
 /// The application's callbacks as `curl_multi_cleanup` calls them: the
@@ -489,19 +497,8 @@ impl MultiEvents<CHost> for Cleanup<'_> {
         self.0.internal_gone(easy, host);
     }
 
-    fn socket(
-        &mut self,
-        cx: &mut EventCx<'_, CHost>,
-        who: SocketFor,
-        s: SocketKey,
-        what: SocketWhat,
-        assigned: Option<*mut c_void>,
-    ) -> Result<(), Abort> {
-        self.0.socket(cx, who, s, what, assigned)
-    }
-
-    fn wants_sockets(&self) -> bool {
-        self.0.wants_sockets()
+    fn on_socket(&mut self) -> Option<&mut dyn OnSocket<CHost>> {
+        self.0.on_socket()
     }
 }
 

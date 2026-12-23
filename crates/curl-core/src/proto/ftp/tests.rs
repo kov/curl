@@ -3661,10 +3661,12 @@ fn a_wildcard_download_gets_each_file_the_listing_matches() {
 struct Notified(Vec<crate::multi::Notification>);
 
 impl crate::multi::MultiEvents<crate::multi::NoHost> for Notified {
-    fn wants_notify(&self) -> bool {
-        true
+    fn on_notify(&mut self) -> Option<&mut dyn crate::multi::OnNotify<crate::multi::NoHost>> {
+        Some(self)
     }
+}
 
+impl crate::multi::OnNotify<crate::multi::NoHost> for Notified {
     fn notify(
         &mut self,
         _: &mut crate::multi::NotifyCx<'_, crate::multi::NoHost>,

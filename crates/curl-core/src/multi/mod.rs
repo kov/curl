@@ -154,26 +154,80 @@ impl<H: Host> Owner<H> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Abort;
 
-/// What the multi tells the application while it runs.
+/// The application's timer (`CURLMOPT_TIMERFUNCTION`).
+pub trait OnTimer<H: Host> {
+    /// The multi wants to be driven after this long, or no longer. Called
+    /// only on a change.
+    fn timer(&mut self, cx: &mut EventCx<'_, H>, change: TimerChange) -> Result<(), Abort>;
+}
+
+/// What hears of the application's notifications
+/// (`CURLMOPT_NOTIFYFUNCTION`).
+pub trait OnNotify<H: Host> {
+    /// Something enabled with `set_notify` happened. Called at the end of
+    /// `perform` and `socket_action`, in the order the notifications were
+    /// queued.
+    fn notify(&mut self, cx: &mut NotifyCx<'_, H>, n: Notification);
+}
+
+/// What takes the responses servers push (`CURLMOPT_PUSHFUNCTION`).
+pub trait OnPush<H: Host> {
+    /// A server offers to push a response beside one of a transfer's:
+    /// `easy` is made for it, its URL set, for the application to set more
+    /// of and take, or refuse. Called inside the parent's step, as the
+    /// offer is read; `cx` reaches the parent and the rest of the multi as
+    /// a socket callback's does.
+    fn push(
+        &mut self,
+        cx: &mut EventCx<'_, H>,
+        offer: &PushOffer<'_>,
+        easy: Box<Easy>,
+    ) -> Pushed<H>;
+}
+
+/// The application's watch of the sockets (`CURLMOPT_SOCKETFUNCTION`).
+pub trait OnSocket<H: Host> {
+    /// Watch socket `s` for `what` for `who`, or stop. Called on a change
+    /// only, after a transfer runs in `socket_action`, inside `remove` and
+    /// `pause`, as a connection starts shutting down, and before a socket
+    /// waited on closes. `assigned` is the application's value for the
+    /// socket.
+    fn socket(
+        &mut self,
+        cx: &mut EventCx<'_, H>,
+        who: SocketFor,
+        s: SocketKey,
+        what: SocketWhat,
+        assigned: Option<H::Socket>,
+    ) -> Result<(), Abort>;
+}
+
+/// What the multi tells the application while it runs: each receiver the
+/// host gives is told of its events, and is asked for anew each time, so
+/// that a host may give one or take it away between events. One it does not
+/// give is told of nothing, and the multi does none of the work it is for.
 pub trait MultiEvents<H: Host> {
-    /// The multi wants to be driven after this long, or no longer
-    /// (`CURLMOPT_TIMERFUNCTION`). Called only on a change.
-    fn timer(&mut self, cx: &mut EventCx<'_, H>, change: TimerChange) -> Result<(), Abort> {
-        let _ = (cx, change);
-        Ok(())
+    /// The timer. Without it the multi keeps no record of what it
+    /// announced, as C without a timer callback.
+    fn on_timer(&mut self) -> Option<&mut dyn OnTimer<H>> {
+        None
     }
 
-    /// Something enabled with `set_notify` happened
-    /// (`CURLMOPT_NOTIFYFUNCTION`). Called at the end of `perform` and
-    /// `socket_action`, in the order the notifications were queued.
-    fn notify(&mut self, cx: &mut NotifyCx<'_, H>, n: Notification) {
-        let _ = (cx, n);
+    /// Without it the multi queues no notification, as C without a notify
+    /// callback.
+    fn on_notify(&mut self) -> Option<&mut dyn OnNotify<H>> {
+        None
     }
 
-    /// Whether `notify` is wanted. Without it the multi queues no
-    /// notification and delivers none, as C without a notify callback.
-    fn wants_notify(&self) -> bool {
-        false
+    /// Without it, servers are told not to push (`SETTINGS_ENABLE_PUSH`).
+    fn on_push(&mut self) -> Option<&mut dyn OnPush<H>> {
+        None
+    }
+
+    /// Without it the multi keeps no record of the sockets, as C without a
+    /// socket callback.
+    fn on_socket(&mut self) -> Option<&mut dyn OnSocket<H>> {
+        None
     }
 
     /// Transfer `id`, owned by `owner`, was just added, before the timer
@@ -204,64 +258,14 @@ pub trait MultiEvents<H: Host> {
         let _ = (easy, host);
     }
 
-    /// Whether `timer` is wanted. Without it the multi keeps no record of
-    /// what it announced, as C without a timer callback.
-    fn wants_timer(&self) -> bool {
-        false
-    }
-
-    /// A server offers to push a response beside one of a transfer's
-    /// (`CURLMOPT_PUSHFUNCTION`): `easy` is made for it, its URL set, for
-    /// the application to set more of and take, or refuse. Called inside
-    /// the parent's step, as the offer is read; `cx` reaches the parent and
-    /// the rest of the multi as a socket callback's does.
-    fn push(
-        &mut self,
-        cx: &mut EventCx<'_, H>,
-        offer: &PushOffer<'_>,
-        easy: Box<Easy>,
-    ) -> Pushed<H> {
-        let _ = (cx, offer, easy);
-        Pushed::Denied
-    }
-
-    /// Whether `push` is wanted: without it, servers are told not to push
-    /// (`SETTINGS_ENABLE_PUSH`).
-    fn wants_push(&self) -> bool {
-        false
-    }
-
-    /// A push `push` took could not be added after all, or was added and
-    /// could not start, the multi short of memory: what was made for it
-    /// is the host's to dispose of, as C closes the handle
+    /// A push `OnPush::push` took could not be added after all, or was
+    /// added and could not start, the multi short of memory: what was made
+    /// for it is the host's to dispose of, as C closes the handle
     /// (`discard_newhandle`). One added, which `added` told of, is out of
     /// the multi by now, taken out as the step that added it ended, with
     /// no message.
     fn unpushed(&mut self, easy: Box<Easy>, owner: H::Transfer) {
         let _ = (easy, owner);
-    }
-
-    /// Watch socket `s` for `what` for `who`, or stop
-    /// (`CURLMOPT_SOCKETFUNCTION`). Called on a change only, after a
-    /// transfer runs in `socket_action`, inside `remove` and `pause`, as a
-    /// connection starts shutting down, and before a socket waited on
-    /// closes. `assigned` is the application's value for the socket.
-    fn socket(
-        &mut self,
-        cx: &mut EventCx<'_, H>,
-        who: SocketFor,
-        s: SocketKey,
-        what: SocketWhat,
-        assigned: Option<H::Socket>,
-    ) -> Result<(), Abort> {
-        let _ = (cx, who, s, what, assigned);
-        Ok(())
-    }
-
-    /// Whether `socket` is wanted. Without it the multi keeps no record of
-    /// the sockets, as C without a socket callback.
-    fn wants_sockets(&self) -> bool {
-        false
     }
 }
 
@@ -1107,7 +1111,7 @@ impl<H: Host> Multi<H> {
         // Waiting on nothing now, which event handling assesses
         // (`Curl_multi_ev_xfer_done`); C does not mind the callback's
         // answer.
-        if ev.wants_sockets() {
+        if ev.on_socket().is_some() {
             let gone = PollsetTrace::gone(slot.pause);
             let now = self.clock.now();
             self.trace_pollset(id, now, gone, ev);
@@ -1684,7 +1688,7 @@ impl<H: Host> Multi<H> {
         id: TransferId,
         ev: &mut dyn MultiEvents<H>,
     ) -> Result<(), MultiErrorKind> {
-        if !ev.wants_sockets() {
+        if ev.on_socket().is_none() {
             return Ok(());
         }
         if self.slots.get(id).is_some() {
@@ -1715,7 +1719,7 @@ impl<H: Host> Multi<H> {
         wants: Wants,
         ev: &mut dyn MultiEvents<H>,
     ) -> Result<(), MultiErrorKind> {
-        if !ev.wants_sockets() {
+        if ev.on_socket().is_none() {
             return Ok(());
         }
         let mut changes = Vec::new();
@@ -1895,7 +1899,11 @@ impl<H: Host> Multi<H> {
                 // Done, told as it entered DONE or COMPLETED, then its
                 // message posted (`multi_addmsg`), told on the internal
                 // handle.
-                if first_unread && self.notify.push(Notification::InfoRead, ev.wants_notify()) {
+                if first_unread
+                    && self
+                        .notify
+                        .push(Notification::InfoRead, ev.on_notify().is_some())
+                {
                     let kind = NotifyKind::InfoRead.number();
                     self.say(format_args!("[NTFY] add {kind} for xfer 0"));
                 }
@@ -1957,9 +1965,9 @@ impl<H: Host> Multi<H> {
         let mut i = 0;
         while let Some(n) = self.notify.get(i) {
             i += 1;
-            if !ev.wants_notify() {
+            let Some(on_notify) = ev.on_notify() else {
                 continue;
-            }
+            };
             let mid = match n {
                 Notification::InfoRead => Some(0),
                 Notification::EasyDone(id) => {
@@ -1971,7 +1979,7 @@ impl<H: Host> Multi<H> {
             {
                 let kind = n.kind().number();
                 self.say(format_args!("[NTFY] dispatch {kind} to xfer {mid}"));
-                ev.notify(&mut NotifyCx { multi: self }, n);
+                on_notify.notify(&mut NotifyCx { multi: self }, n);
             }
         }
         self.notify.clear();
@@ -2077,12 +2085,15 @@ impl<H: Host> Multi<H> {
     /// Tell the application's timer of a change (`Curl_update_timer`). An
     /// abort kills the multi.
     fn update_timer(&mut self, ev: &mut dyn MultiEvents<H>) -> Result<(), MultiErrorKind> {
-        if !ev.wants_timer() || self.life == Life::Dead {
+        if ev.on_timer().is_none() || self.life == Life::Dead {
             return Ok(());
         }
         let now = self.clock.now();
         self.multi_timeout(now, ev);
         let Some(change) = self.announce.update(now, self.due()) else {
+            return Ok(());
+        };
+        let Some(on_timer) = ev.on_timer() else {
             return Ok(());
         };
         let mut cx = EventCx {
@@ -2094,7 +2105,7 @@ impl<H: Host> Multi<H> {
             sockets: &mut self.sockets,
             pool: Some(&self.caches.pool),
         };
-        ev.timer(&mut cx, change).map_err(|Abort| {
+        on_timer.timer(&mut cx, change).map_err(|Abort| {
             self.life = Life::Dead;
             MultiErrorKind::AbortedByCallback
         })

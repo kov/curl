@@ -44,6 +44,20 @@ struct Sockets {
 }
 
 impl MultiEvents<Tagged> for Sockets {
+    fn on_socket(&mut self) -> Option<&mut dyn OnSocket<Tagged>> {
+        Some(self)
+    }
+
+    fn on_timer(&mut self) -> Option<&mut dyn OnTimer<Tagged>> {
+        Some(self)
+    }
+
+    fn on_notify(&mut self) -> Option<&mut dyn OnNotify<Tagged>> {
+        Some(self)
+    }
+}
+
+impl OnSocket<Tagged> for Sockets {
     fn socket(
         &mut self,
         cx: &mut EventCx<'_, Tagged>,
@@ -67,26 +81,18 @@ impl MultiEvents<Tagged> for Sockets {
         }
         Ok(())
     }
+}
 
-    fn wants_sockets(&self) -> bool {
-        true
-    }
-
+impl OnTimer<Tagged> for Sockets {
     fn timer(&mut self, _: &mut EventCx<'_, Tagged>, _: TimerChange) -> Result<(), Abort> {
         if self.abort_timer {
             return Err(Abort);
         }
         Ok(())
     }
+}
 
-    fn wants_timer(&self) -> bool {
-        true
-    }
-
-    fn wants_notify(&self) -> bool {
-        true
-    }
-
+impl OnNotify<Tagged> for Sockets {
     fn notify(&mut self, cx: &mut NotifyCx<'_, Tagged>, _: Notification) {
         self.assigned_in_notify
             .push(cx.assign(SocketKey::new(7), Some(0)));
@@ -336,6 +342,12 @@ fn the_socket_callback_sees_the_transfers() {
         type Socket = ();
     }
     impl MultiEvents<Host8> for Owners {
+        fn on_socket(&mut self) -> Option<&mut dyn OnSocket<Host8>> {
+            Some(self)
+        }
+    }
+
+    impl OnSocket<Host8> for Owners {
         fn socket(
             &mut self,
             cx: &mut EventCx<'_, Host8>,
@@ -350,9 +362,6 @@ fn the_socket_callback_sees_the_transfers() {
             };
             self.0.lock().unwrap().push(owner);
             Ok(())
-        }
-        fn wants_sockets(&self) -> bool {
-            true
         }
     }
     let clock = ManualClock::new().unwrap();
@@ -585,9 +594,16 @@ fn the_resolver_s_settings_reach_its_pool() {
     /// Sets from the first timer callback, and from each notification.
     struct Setting(bool);
     impl MultiEvents<Tagged> for Setting {
-        fn wants_timer(&self) -> bool {
-            true
+        fn on_timer(&mut self) -> Option<&mut dyn OnTimer<Tagged>> {
+            Some(self)
         }
+
+        fn on_notify(&mut self) -> Option<&mut dyn OnNotify<Tagged>> {
+            Some(self)
+        }
+    }
+
+    impl OnTimer<Tagged> for Setting {
         fn timer(&mut self, cx: &mut EventCx<'_, Tagged>, _: TimerChange) -> Result<(), Abort> {
             if !std::mem::replace(&mut self.0, true) {
                 cx.set_resolve_threads_max(NonZeroU32::new(7).unwrap());
@@ -595,10 +611,9 @@ fn the_resolver_s_settings_reach_its_pool() {
             }
             Ok(())
         }
-        fn wants_notify(&self) -> bool {
-            true
-        }
+    }
 
+    impl OnNotify<Tagged> for Setting {
         fn notify(&mut self, cx: &mut NotifyCx<'_, Tagged>, _: Notification) {
             cx.set_resolve_threads_max(NonZeroU32::new(5).unwrap());
             cx.set_quick_exit(true);

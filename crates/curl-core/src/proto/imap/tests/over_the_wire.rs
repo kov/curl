@@ -2009,6 +2009,12 @@ struct AbortsTimer {
 }
 
 impl crate::multi::MultiEvents<crate::multi::NoHost> for AbortsTimer {
+    fn on_timer(&mut self) -> Option<&mut dyn crate::multi::OnTimer<crate::multi::NoHost>> {
+        Some(self)
+    }
+}
+
+impl crate::multi::OnTimer<crate::multi::NoHost> for AbortsTimer {
     fn timer(
         &mut self,
         _: &mut crate::multi::EventCx<'_, crate::multi::NoHost>,
@@ -2018,10 +2024,6 @@ impl crate::multi::MultiEvents<crate::multi::NoHost> for AbortsTimer {
             return Err(crate::multi::Abort);
         }
         Ok(())
-    }
-
-    fn wants_timer(&self) -> bool {
-        true
     }
 }
 

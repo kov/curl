@@ -133,9 +133,9 @@ witness: curl-core multi::tests::the_timer_hears_of_add_and_remove
 file: crates/curl-core/src/multi/mod.rs
 witness: curl-core multi::tests::a_dead_multi_fails_its_transfers_and_takes_no_more
 --- old
-        if !ev.wants_timer() || self.life == Life::Dead {
+        if ev.on_timer().is_none() || self.life == Life::Dead {
 --- new
-        if !ev.wants_timer() {
+        if ev.on_timer().is_none() {
 
 === a scheme libcurl does not know fails as a malformed URL
 file: crates/curl-core/src/multi/state/leg.rs

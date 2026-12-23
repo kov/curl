@@ -10,8 +10,8 @@ use curl_alloc::{OutOfMemory, TryArc, TryVec};
 use super::state::StepCx;
 use super::state::TransferState;
 use super::{
-    Abort, EventCx, Host, Multi, MultiEvents, SocketEvent, SocketWhat, TimerChange, TransferId,
-    mstate, pollsets,
+    Abort, EventCx, Host, Multi, MultiEvents, OnSocket, OnTimer, SocketEvent, SocketWhat,
+    TimerChange, TransferId, mstate, pollsets,
 };
 use crate::conn::io::{Events, ON_STACK, PollFd, Socket, SocketKey, SocketPoll, Waker};
 use crate::error::{ErrorKind, MultiErrorKind};
@@ -389,6 +389,16 @@ pub struct EventTable {
 }
 
 impl<H: Host> MultiEvents<H> for EventTable {
+    fn on_timer(&mut self) -> Option<&mut dyn OnTimer<H>> {
+        Some(self)
+    }
+
+    fn on_socket(&mut self) -> Option<&mut dyn OnSocket<H>> {
+        Some(self)
+    }
+}
+
+impl<H: Host> OnTimer<H> for EventTable {
     fn timer(&mut self, _: &mut EventCx<'_, H>, change: TimerChange) -> Result<(), Abort> {
         self.wait = match change {
             TimerChange::Set(d) => Some(d),
@@ -397,11 +407,9 @@ impl<H: Host> MultiEvents<H> for EventTable {
         self.bumped = true;
         Ok(())
     }
+}
 
-    fn wants_timer(&self) -> bool {
-        true
-    }
-
+impl<H: Host> OnSocket<H> for EventTable {
     fn socket(
         &mut self,
         cx: &mut EventCx<'_, H>,
@@ -436,10 +444,6 @@ impl<H: Host> MultiEvents<H> for EventTable {
             }
         }
         Ok(())
-    }
-
-    fn wants_sockets(&self) -> bool {
-        true
     }
 }
 

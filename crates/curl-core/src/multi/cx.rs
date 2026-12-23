@@ -335,7 +335,7 @@ pub(super) fn announce_closing<H: Host>(
     now: Instant,
 ) {
     while let Some((id, wants)) = set.next_unannounced() {
-        if !events.wants_sockets() {
+        if events.on_socket().is_none() {
             continue;
         }
         set.say_pollset_of(id, now);
@@ -946,7 +946,7 @@ impl<H: Host> Telling<'_, H> {
         let Some(waker) = &self.alive.waker else {
             return Ok(());
         };
-        if !events.wants_sockets() {
+        if events.on_socket().is_none() {
             return Ok(());
         }
         let key = SocketKey::of(waker.fd());
@@ -1000,7 +1000,7 @@ pub(super) fn tell<H: Host>(
     events: &mut dyn MultiEvents<H>,
     t: &mut Telling<'_, H>,
 ) -> Result<(), Abort> {
-    if !events.wants_sockets() {
+    if events.on_socket().is_none() {
         return Ok(());
     }
     for change in changes {
@@ -1017,7 +1017,11 @@ pub(super) fn tell<H: Host>(
             sockets: &mut *t.sockets,
             pool: None,
         };
-        if let Err(Abort) = events.socket(&mut cx, who, change.key, change.what, assigned) {
+        // One taken away meanwhile, by a callback, misses the rest.
+        let told = events.on_socket().map_or(Ok(()), |on_socket| {
+            on_socket.socket(&mut cx, who, change.key, change.what, assigned)
+        });
+        if let Err(Abort) = told {
             *t.life = Life::Dead;
             return Err(Abort);
         }

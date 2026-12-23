@@ -907,8 +907,17 @@ impl crate::handler::ReadHandler for AbortsRead {
 struct TakesNotifications;
 
 impl crate::multi::MultiEvents<crate::multi::NoHost> for TakesNotifications {
-    fn wants_notify(&self) -> bool {
-        true
+    fn on_notify(&mut self) -> Option<&mut dyn crate::multi::OnNotify<crate::multi::NoHost>> {
+        Some(self)
+    }
+}
+
+impl crate::multi::OnNotify<crate::multi::NoHost> for TakesNotifications {
+    fn notify(
+        &mut self,
+        _: &mut crate::multi::NotifyCx<'_, crate::multi::NoHost>,
+        _: crate::multi::Notification,
+    ) {
     }
 }
 

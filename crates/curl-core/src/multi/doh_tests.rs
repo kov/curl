@@ -426,6 +426,7 @@ fn a_hosts_value_for_a_probe_comes_back() {
             self.made.set(self.made.get() + 1);
             Ok((easy, Some(100 + self.made.get())))
         }
+
         fn internal_gone(&mut self, _: Box<Easy>, host: u32) {
             assert!(host > 100);
             self.gone.set(self.gone.get() + 1);
@@ -1404,6 +1405,7 @@ fn no_call_reaches_a_probe() {
         fn added(&mut self, _: TransferId, owner: &u32) {
             self.added.push(*owner);
         }
+
         fn internal(
             &mut self,
             _: &mut EventCx<'_, Named>,
@@ -1412,9 +1414,13 @@ fn no_call_reaches_a_probe() {
         ) -> Result<(Box<Easy>, Option<u32>), OutOfMemory> {
             Ok((easy, Some(100)))
         }
-        fn wants_sockets(&self) -> bool {
-            true
+
+        fn on_socket(&mut self) -> Option<&mut dyn OnSocket<Named>> {
+            Some(self)
         }
+    }
+
+    impl OnSocket<Named> for Ev {
         fn socket(
             &mut self,
             cx: &mut EventCx<'_, Named>,

@@ -15,16 +15,18 @@ struct RecordingEvents {
 }
 
 impl MultiEvents<NoHost> for RecordingEvents {
+    fn on_timer(&mut self) -> Option<&mut dyn OnTimer<NoHost>> {
+        Some(self)
+    }
+}
+
+impl OnTimer<NoHost> for RecordingEvents {
     fn timer(&mut self, _cx: &mut EventCx<'_, NoHost>, change: TimerChange) -> Result<(), Abort> {
         self.timer.push(change);
         if Some(self.timer.len()) == self.abort_at {
             return Err(Abort);
         }
         Ok(())
-    }
-
-    fn wants_timer(&self) -> bool {
-        true
     }
 }
 
@@ -537,6 +539,16 @@ struct NotifyEvents {
 }
 
 impl MultiEvents<NoHost> for NotifyEvents {
+    fn on_timer(&mut self) -> Option<&mut dyn OnTimer<NoHost>> {
+        Some(self)
+    }
+
+    fn on_notify(&mut self) -> Option<&mut dyn OnNotify<NoHost>> {
+        Some(self)
+    }
+}
+
+impl OnTimer<NoHost> for NotifyEvents {
     fn timer(&mut self, cx: &mut EventCx<'_, NoHost>, change: TimerChange) -> Result<(), Abort> {
         self.timer.push(change);
         while self.read_in_timer
@@ -546,15 +558,9 @@ impl MultiEvents<NoHost> for NotifyEvents {
         }
         Ok(())
     }
+}
 
-    fn wants_timer(&self) -> bool {
-        true
-    }
-
-    fn wants_notify(&self) -> bool {
-        true
-    }
-
+impl OnNotify<NoHost> for NotifyEvents {
     fn notify(&mut self, cx: &mut NotifyCx<'_, NoHost>, n: Notification) {
         self.log.push(n);
         if self.trigger.is_none_or(|t| n != Notification::EasyDone(t)) {
@@ -578,21 +584,25 @@ impl MultiEvents<NoHost> for NotifyEvents {
 struct TellsFailure(Option<TransferId>);
 
 impl MultiEvents<NoHost> for TellsFailure {
+    fn on_timer(&mut self) -> Option<&mut dyn OnTimer<NoHost>> {
+        Some(self)
+    }
+
+    fn on_notify(&mut self) -> Option<&mut dyn OnNotify<NoHost>> {
+        Some(self)
+    }
+}
+
+impl OnTimer<NoHost> for TellsFailure {
     fn timer(&mut self, cx: &mut EventCx<'_, NoHost>, _: TimerChange) -> Result<(), Abort> {
         if let Some(id) = self.0.take() {
             cx.tell_failure(id, b"from a timer");
         }
         Ok(())
     }
+}
 
-    fn wants_timer(&self) -> bool {
-        true
-    }
-
-    fn wants_notify(&self) -> bool {
-        true
-    }
-
+impl OnNotify<NoHost> for TellsFailure {
     fn notify(&mut self, cx: &mut NotifyCx<'_, NoHost>, n: Notification) {
         if let Notification::EasyDone(id) = n {
             cx.tell_failure(id, b"from a notification");
@@ -884,6 +894,16 @@ fn probe_options(options: Option<&Options>) -> String {
 }
 
 impl MultiEvents<NoHost> for Probe {
+    fn on_timer(&mut self) -> Option<&mut dyn OnTimer<NoHost>> {
+        Some(self)
+    }
+
+    fn on_notify(&mut self) -> Option<&mut dyn OnNotify<NoHost>> {
+        Some(self)
+    }
+}
+
+impl OnTimer<NoHost> for Probe {
     fn timer(&mut self, cx: &mut EventCx<'_, NoHost>, _: TimerChange) -> Result<(), Abort> {
         let Some(id) = self.target else { return Ok(()) };
         let c = cx.counts();
@@ -911,15 +931,9 @@ impl MultiEvents<NoHost> for Probe {
         cx.conn_limits_mut().max_host = NonZeroU32::new(7);
         Ok(())
     }
+}
 
-    fn wants_timer(&self) -> bool {
-        true
-    }
-
-    fn wants_notify(&self) -> bool {
-        true
-    }
-
+impl OnNotify<NoHost> for Probe {
     fn notify(&mut self, cx: &mut NotifyCx<'_, NoHost>, n: Notification) {
         let Notification::EasyDone(id) = n else {
             return;
@@ -1014,6 +1028,16 @@ struct ShowsUrl {
 }
 
 impl MultiEvents<NoHost> for ShowsUrl {
+    fn on_timer(&mut self) -> Option<&mut dyn OnTimer<NoHost>> {
+        Some(self)
+    }
+
+    fn on_notify(&mut self) -> Option<&mut dyn OnNotify<NoHost>> {
+        Some(self)
+    }
+}
+
+impl OnTimer<NoHost> for ShowsUrl {
     fn timer(&mut self, cx: &mut EventCx<'_, NoHost>, _: TimerChange) -> Result<(), Abort> {
         let Some(id) = self.target else { return Ok(()) };
         self.owners.push(cx.owners().count());
@@ -1029,15 +1053,9 @@ impl MultiEvents<NoHost> for ShowsUrl {
         self.seen.push(("timer", shown, kept));
         Ok(())
     }
+}
 
-    fn wants_timer(&self) -> bool {
-        true
-    }
-
-    fn wants_notify(&self) -> bool {
-        true
-    }
-
+impl OnNotify<NoHost> for ShowsUrl {
     fn notify(&mut self, cx: &mut NotifyCx<'_, NoHost>, n: Notification) {
         let Notification::EasyDone(id) = n else {
             return;
@@ -1348,10 +1366,12 @@ struct RemoveWhenDone {
 }
 
 impl MultiEvents<NoHost> for RemoveWhenDone {
-    fn wants_notify(&self) -> bool {
-        true
+    fn on_notify(&mut self) -> Option<&mut dyn OnNotify<NoHost>> {
+        Some(self)
     }
+}
 
+impl OnNotify<NoHost> for RemoveWhenDone {
     fn notify(&mut self, cx: &mut NotifyCx<'_, NoHost>, n: Notification) {
         if n == Notification::EasyDone(self.victim) {
             self.removed = cx.remove(self.victim, &mut NoEvents).is_some();
@@ -1578,6 +1598,16 @@ struct Inspect {
 }
 
 impl MultiEvents<NoHost> for Inspect {
+    fn on_timer(&mut self) -> Option<&mut dyn OnTimer<NoHost>> {
+        Some(self)
+    }
+
+    fn on_notify(&mut self) -> Option<&mut dyn OnNotify<NoHost>> {
+        Some(self)
+    }
+}
+
+impl OnTimer<NoHost> for Inspect {
     fn timer(&mut self, cx: &mut EventCx<'_, NoHost>, _: TimerChange) -> Result<(), Abort> {
         if let Some(id) = self.target
             && let Some(why) = cx.info(id).and_then(|r| r.failure())
@@ -1586,15 +1616,9 @@ impl MultiEvents<NoHost> for Inspect {
         }
         Ok(())
     }
+}
 
-    fn wants_timer(&self) -> bool {
-        true
-    }
-
-    fn wants_notify(&self) -> bool {
-        true
-    }
-
+impl OnNotify<NoHost> for Inspect {
     fn notify(&mut self, cx: &mut NotifyCx<'_, NoHost>, n: Notification) {
         let Notification::EasyDone(id) = n else {
             return;

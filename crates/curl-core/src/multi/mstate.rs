@@ -118,7 +118,7 @@ fn easy_done<H: Host>(cx: &mut StepCx<'_, H>) {
     if slot.owner.is_internal() {
         return;
     }
-    let wanted = cx.rest.events.wants_notify();
+    let wanted = cx.rest.events.on_notify().is_some();
     let n = Notification::EasyDone(me);
     if cx.rest.tell.notify.push(n, wanted) {
         let (kind, mid) = (n.kind().number(), super::c_mid(cx.rest.tell.slots, me));

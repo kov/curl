@@ -27,7 +27,8 @@ use curl_core::libraries::{Libraries, Library, SharedLibraries};
 use curl_core::multi::Multi;
 use curl_core::multi::{
     Abort, AddError, Env, EventCx, MultiEvents, NoEvents, NoHost, Notification, NotifyCx,
-    NotifyKind, PauseRequest, SocketEvent, TimerChange, TransferCx, WaitMode,
+    NotifyKind, OnNotify, OnPush, OnTimer, PauseRequest, SocketEvent, TimerChange, TransferCx,
+    WaitMode,
 };
 use curl_core::options::script::{Piece, Script};
 use curl_core::options::{Options, Progress, UploadSource};
@@ -247,19 +248,23 @@ struct Events {
 }
 
 impl MultiEvents<NoHost> for Events {
+    fn on_timer(&mut self) -> Option<&mut dyn OnTimer<NoHost>> {
+        Some(self)
+    }
+
+    fn on_notify(&mut self) -> Option<&mut dyn OnNotify<NoHost>> {
+        Some(self)
+    }
+}
+
+impl OnTimer<NoHost> for Events {
     fn timer(&mut self, _: &mut EventCx<'_, NoHost>, _: TimerChange) -> Result<(), Abort> {
         self.timer_calls += 1;
         Ok(())
     }
+}
 
-    fn wants_timer(&self) -> bool {
-        true
-    }
-
-    fn wants_notify(&self) -> bool {
-        true
-    }
-
+impl OnNotify<NoHost> for Events {
     fn notify(&mut self, _: &mut NotifyCx<'_, NoHost>, _: Notification) {
         self.notified += 1;
     }
@@ -1673,10 +1678,18 @@ impl MultiEvents<NoHost> for Pushing {
         self.added += 1;
     }
 
-    fn wants_push(&self) -> bool {
-        true
+    fn on_push(&mut self) -> Option<&mut dyn OnPush<NoHost>> {
+        Some(self)
     }
 
+    fn unpushed(&mut self, easy: Box<Easy>, (): ()) {
+        self.unpushed += 1;
+        self.body_at_unpushed = Some(self.took.body.get());
+        drop(easy);
+    }
+}
+
+impl OnPush<NoHost> for Pushing {
     fn push(
         &mut self,
         _: &mut EventCx<'_, NoHost>,
@@ -1685,12 +1698,6 @@ impl MultiEvents<NoHost> for Pushing {
     ) -> curl_core::multi::Pushed<NoHost> {
         self.accepted += 1;
         curl_core::multi::Pushed::Accepted { easy, owner: () }
-    }
-
-    fn unpushed(&mut self, easy: Box<Easy>, (): ()) {
-        self.unpushed += 1;
-        self.body_at_unpushed = Some(self.took.body.get());
-        drop(easy);
     }
 }
 

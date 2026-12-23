@@ -4077,10 +4077,12 @@ impl Pushes {
 }
 
 impl crate::multi::MultiEvents<crate::multi::NoHost> for Pushes {
-    fn wants_push(&self) -> bool {
-        true
+    fn on_push(&mut self) -> Option<&mut dyn crate::multi::OnPush<crate::multi::NoHost>> {
+        Some(self)
     }
+}
 
+impl crate::multi::OnPush<crate::multi::NoHost> for Pushes {
     fn push(
         &mut self,
         cx: &mut crate::multi::EventCx<'_, crate::multi::NoHost>,

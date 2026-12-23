@@ -468,8 +468,8 @@ impl<H: Host> StepCx<'_, H> {
 
     /// Whether the application takes the responses servers push
     /// (`push_cb`).
-    pub(crate) fn wants_push(&self) -> bool {
-        self.rest.events.wants_push()
+    pub(crate) fn wants_push(&mut self) -> bool {
+        self.rest.events.on_push().is_some()
     }
 
     /// Whether the stepping transfer is the multi's own, not the
@@ -494,6 +494,9 @@ impl<H: Host> StepCx<'_, H> {
         if *self.rest.tell.life == Life::Dead {
             return Offered::Denied;
         }
+        let Some(on_push) = self.rest.events.on_push() else {
+            return Offered::Denied;
+        };
         let offer = PushOffer {
             parent: self.me,
             fields,
@@ -509,7 +512,7 @@ impl<H: Host> StepCx<'_, H> {
             // The pool is the step's, apart from the multi meanwhile.
             pool: None,
         };
-        let (easy, owner) = match self.rest.events.push(&mut ecx, &offer, easy) {
+        let (easy, owner) = match on_push.push(&mut ecx, &offer, easy) {
             Pushed::Accepted { easy, owner } => (easy, owner),
             Pushed::Denied => return Offered::Denied,
             Pushed::Failed => return Offered::Failed,

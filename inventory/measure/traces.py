@@ -247,17 +247,22 @@ def debugf_patterns():
     pats = []
     for path in sorted((ROOT / "lib").rglob("*.[ch]")):
         text = path.read_text(errors="replace")
-        for m in re.finditer(r"DEBUGF\(\s*infof\(\s*\w+\s*,\s*((?:\"(?:[^\"\\]|"
+        for m in re.finditer(r"DEBUGF\(\s*infof\(\s*[\w>-]+\s*,\s*((?:\"(?:[^\"\\]|"
                              r"\\.)*\"\s*(?:\w+\s*)?)+)", text):
             parts = re.findall(r"\"((?:[^\"\\]|\\.)*)\"|(\b[A-Z_]+\b)",
                                m.group(1))
-            fmt = "".join(lit or "%d" for lit, _ in parts)
+            # A macro is the conversion alone (`"%" FMT_OFF_T`) or whole.
+            fmt = ""
+            for lit, macro in parts:
+                fmt += lit if not macro else "d" if fmt.endswith("%") else "%d"
             fmt = bytes(fmt, "utf-8").decode("unicode_escape")
             pieces = re.split(r"%[-+ #0]*(?:\d+|\*)?(?:\.(?:\d+|\*))?"
                               r"(?:hh|h|ll|l|z|j|t|L)?[diouxXcspfg%]", fmt)
             body = ".*?".join(re.escape(p) for p in pieces)
             if len(body) > 8:
-                pats.append(re.compile(r"^(\* )?(" + IDS + r")?" + body))
+                # The tool's `--trace-ids` puts the ids before the `* ` too.
+                pats.append(re.compile(r"^(" + IDS + r")?(\* )?(" + IDS
+                                       + r")?" + body))
     check(len(pats) > 50, f"found {len(pats)} DEBUGF lines in lib/, expected"
           " more than 50")
     return pats

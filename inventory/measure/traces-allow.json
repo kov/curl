@@ -76,7 +76,8 @@
     "\\[DNS\\] \\[\\d+\\] (shutdown|destroy) async",
     "queries=HTTPS",
     "type=HTTPS",
-    "\\[TIMER\\] \\[ASYNC_NAME\\] set for "
+    "\\[TIMER\\] \\[ASYNC_NAME\\] set for ",
+    "\\[CONNECTING\\] Curl_multi_will_close fd="
    ],
    "divergence": "Names a proxy resolves"
   },

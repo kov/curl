@@ -5051,8 +5051,9 @@ fn decide_framing(meta: &ResponseMeta, method: &Method<'_>, opts: &FramingOption
   chunk size, 4 KiB per trailer line, 5 codings.
 - **`ChunkDecoder`** (`chunked.rs`) is C's HEX/LF/DATA/POSTLF/TRAILER/STOP/DONE machine as an
   enum, fed like the head parser and giving out data from the input, a trailer line (CRLF
-  ended, verified as a header with the final head's line count, counted against the head limit
-  in its `then`) or the end. The size state swallows everything up to its LF, extensions
+  ended, verified as a header with the final head's line count) or the end. A trailer, chunked or
+  a stream's, is counted against the head limit once delivered, all of them together with the head
+  (`HeadParser::count_delivered`). The size state swallows everything up to its LF, extensions
   included. Raw (`--raw`), the driver delivers each piece of input as it came and the decoder
   only reads the body to its end. Its errors say what C says: a reason where C gives one, then
   "… in chunked-encoding"; the input ending first is 18. A failure delivering data or a trailer

@@ -869,6 +869,35 @@ fn a_trailer_not_taken_is_said_over_quiche_alone() {
     }
 }
 
+/// Trailers count together against the limit on a response's head bytes
+/// (`Curl_bump_headersize`): two over HTTP/3, each within it alone, fail
+/// the stream past it.
+#[test]
+fn trailers_over_http3_count_together_against_the_head_limit() {
+    for (len, taken) in [(100_000, true), (200_000, false)] {
+        let script = get_script(b"12");
+        {
+            let mut s = script.lock().unwrap();
+            let reply = s.on_read.back_mut().unwrap();
+            let closed = reply
+                .iter()
+                .position(|t| matches!(t, Told::Closed(..)))
+                .unwrap();
+            let big = || Told::Header {
+                stream: 0,
+                name: b"x".to_vec(),
+                value: vec![b'a'; len],
+            };
+            reply.splice(closed..closed, [big(), big(), Told::HeadersDone(0)]);
+        }
+        let mut m = quic_server(&[b"server flight", b"response"]);
+        let e = tracing(FakeTls::new().unwrap(), &script);
+        let ran = h3_get(&mut m, e);
+        assert_eq!(ran.seen.of("trailer").len(), 2, "{len}");
+        assert_eq!(ran.result.is_ok(), taken, "{len}: {:?}", ran.result);
+    }
+}
+
 /// A status in a trailers' block, which quiche hands on as any other
 /// field, is the peer's malformed response: the stream fails, and no
 /// second status line reaches the response's head, which is over.

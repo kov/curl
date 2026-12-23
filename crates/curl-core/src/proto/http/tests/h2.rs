@@ -221,8 +221,11 @@ fn trailers_past_c_s_limits_fail_the_stream() {
         t.push(b'\n');
         t
     };
+    // Two trailers, each within the limit on a response's head alone.
+    let two = |n: usize| [wide(n), wide(n)].concat();
     let held = "Error receiving HTTP2 header: 27(Out of memory)\n";
     let large = "Too large response headers: 1048595 > 307200\n";
+    let both = "Too large response headers: 400025 > 307200\n";
     // A MiB less the name's one byte is a value that fills it.
     let fills = 1024 * 1024 - 1;
     for (trailers, said) in [
@@ -230,6 +233,8 @@ fn trailers_past_c_s_limits_fail_the_stream() {
         (many(5001), Some(held)),
         (wide(fills), Some(large)),
         (wide(fills + 1), Some(held)),
+        (two(100_000), None),
+        (two(200_000), Some(both)),
     ] {
         let (ran, _) = h2_get(&[&reply(&trailers)], "/", |_| {});
         let text = ran.seen.text();

@@ -359,8 +359,9 @@ impl HeadParser {
         if self.given { &[] } else { &self.line }
     }
 
-    /// Count `held`, delivered at the end, against the limits.
-    pub(crate) fn count_held(
+    /// Count `len` bytes just delivered as part of this response's head
+    /// against the limits: `held` at the end, or a trailer.
+    pub(crate) fn count_delivered(
         &mut self,
         len: u64,
         transfer_bytes: &mut u64,

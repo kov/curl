@@ -463,9 +463,6 @@ exclude_re = [
     'proto/http1/framing\.rs:.*: replace (> with >=|\+ with -) in says$',
     # Only a first line that cannot be a status line is told apart.
     'proto/http1/response\.rs:.*: replace >= with < in HeadParser::looks$',
-    # A line held at done is counted in the request's own counts, which
-    # nothing reads once it is done.
-    'proto/http1/response\.rs:.*: replace HeadParser::count_held -> Result<\(\), HeadError> with Ok\(\(\)\)$',
     # The version below none is matched before this arm can see it.
     'curl-sys-abi/src/setopt/mod\.rs:.*: replace < with <= in http_version$',
     # Joining disjoint `CURLAUTH_*` bits: `|` and `^` agree.

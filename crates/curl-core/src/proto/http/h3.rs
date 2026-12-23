@@ -1029,13 +1029,9 @@ impl Request {
         let mut handed = self.base.pipeline.header(cx, line, HeaderOrigin::Trailer);
         if handed.is_ok() {
             let head = self.head.as_mut().expect("made at DO");
-            let mut request_bytes = head.request_bytes();
-            handed = response::count_head(
-                line.len() as u64,
-                &mut request_bytes,
-                &mut cx.report_mut().sizes_mut().header,
-            )
-            .map_err(|e| head_failed(cx, &e));
+            handed = head
+                .count_delivered(line.len() as u64, &mut cx.report_mut().sizes_mut().header)
+                .map_err(|e| head_failed(cx, &e));
         }
         if let Err(kind) = handed {
             let quiche = flavour == Flavour::Quiche;

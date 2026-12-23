@@ -6,7 +6,7 @@ use std::fmt;
 use curl_alloc::{OutOfMemory, TryVec as _};
 
 use super::fields::{self, BadLine};
-use super::response::{self, HeadError};
+use super::response::HeadError;
 use crate::error::ErrorKind;
 
 /// The most hex digits a chunk's size may have (`CHUNK_MAXNUM_LEN`).
@@ -46,12 +46,9 @@ pub(crate) enum ChunkEvent<'a> {
     /// Body bytes, from the input, and what is left of their chunk after
     /// them. Raw, they are given too, though already passed on.
     Data { data: &'a [u8], left: u64 },
-    /// A trailer line, verified, to be delivered as a header, then `then`
-    /// raised.
-    Trailer {
-        line: &'a [u8],
-        then: Result<(), ChunkError>,
-    },
+    /// A trailer line, verified, to be delivered as a header, then counted
+    /// with the head's (`HeadParser::count_delivered`).
+    Trailer(&'a [u8]),
     /// The body ended; what is left of the input is no part of it.
     Done,
 }
@@ -177,12 +174,10 @@ pub(crate) struct ChunkDecoder {
     /// Lines in the final head, which decides whether a blank-led trailer
     /// continues one.
     head_lines: u32,
-    /// The request's head bytes so far, trailers counting.
-    request_bytes: u64,
 }
 
 impl ChunkDecoder {
-    pub(crate) fn new(raw: bool, head_lines: u32, request_bytes: u64) -> ChunkDecoder {
+    pub(crate) fn new(raw: bool, head_lines: u32) -> ChunkDecoder {
         ChunkDecoder {
             state: State::Hex,
             hex: [0; MAX_HEX],
@@ -192,7 +187,6 @@ impl ChunkDecoder {
             given: false,
             raw,
             head_lines,
-            request_bytes,
         }
     }
 
@@ -214,7 +208,6 @@ impl ChunkDecoder {
     pub(crate) fn feed<'i>(
         &'i mut self,
         input: &'i [u8],
-        transfer_bytes: &mut u64,
     ) -> Result<(usize, Option<ChunkEvent<'i>>), ChunkError> {
         if self.given {
             self.given = false;
@@ -300,17 +293,7 @@ impl ChunkDecoder {
                             continue;
                         }
                         self.given = true;
-                        let len = self.trailer.len() as u64;
-                        let then =
-                            response::count_head(len, &mut self.request_bytes, transfer_bytes)
-                                .map_err(ChunkError::TrailerLimit);
-                        return Ok((
-                            used,
-                            Some(ChunkEvent::Trailer {
-                                line: &self.trailer,
-                                then,
-                            }),
-                        ));
+                        return Ok((used, Some(ChunkEvent::Trailer(&self.trailer))));
                     }
                     if self.trailer.len() + 1 > MAX_TRAILER {
                         return Err(ChunkError::TrailerTooLong);
@@ -520,7 +503,7 @@ mod tests {
                     }
                     if head.is_done() {
                         assert_eq!(head.framing(), Some(Framing::Chunked));
-                        body = Some(ChunkDecoder::new(raw, head.lines(), head.request_bytes()));
+                        body = Some(ChunkDecoder::new(raw, head.lines()));
                     }
                     continue;
                 };
@@ -532,7 +515,7 @@ mod tests {
                 let mut piece = input;
                 input = &[];
                 while !piece.is_empty() && !decoder.is_done() {
-                    let (used, event) = match decoder.feed(piece, &mut transfer) {
+                    let (used, event) = match decoder.feed(piece) {
                         Ok(fed) => fed,
                         Err(e) => {
                             got.error = Some(e);
@@ -544,10 +527,7 @@ mod tests {
                             got.body.extend_from_slice(data);
                         }
                         Some(ChunkEvent::Data { .. } | ChunkEvent::Start(_)) => {}
-                        Some(ChunkEvent::Trailer { line, then }) => {
-                            got.trailers.push(line.to_vec());
-                            then.unwrap();
-                        }
+                        Some(ChunkEvent::Trailer(line)) => got.trailers.push(line.to_vec()),
                         Some(ChunkEvent::Done) => {
                             got.done = true;
                             got.leftover = piece.len() - used;
@@ -761,28 +741,6 @@ mod tests {
         );
     }
 
-    /// Trailers count against the request's head limit.
-    #[test]
-    fn trailers_count_against_the_head_limit() {
-        let mut d = ChunkDecoder::new(false, 2, 300 * 1024 - 5);
-        let mut transfer = 0;
-        let input = b"0\r\nA: bc\r\n\r\n";
-        let (_, event) = d.feed(input, &mut transfer).unwrap();
-        let Some(ChunkEvent::Trailer { line, then }) = event else {
-            panic!("{event:?}");
-        };
-        assert_eq!(line, b"A: bc\r\n");
-        let e = then.unwrap_err();
-        assert_eq!(
-            e.reason().unwrap().to_string(),
-            "Too large response headers: 307202 > 307200"
-        );
-        assert_eq!(
-            e.to_string(),
-            "trailers exceeded header limit in chunked-encoding"
-        );
-    }
-
     /// Raw, the bytes go on as they came, and the body still ends where
     /// the chunks do (test 326).
     #[test]
@@ -858,25 +816,25 @@ mod tests {
     #[derive(Debug, PartialEq, Eq)]
     struct Decoded {
         body: Vec<u8>,
-        trailers: Vec<(Vec<u8>, Result<(), ChunkError>)>,
+        trailers: Vec<Vec<u8>>,
         /// Input used before the body ended, if it did.
         ended_at: Option<usize>,
         error: Option<ChunkError>,
     }
 
-    fn decode(pieces: &[&[u8]], raw: bool, head_lines: u32, request_bytes: u64) -> Decoded {
-        let mut d = ChunkDecoder::new(raw, head_lines, request_bytes);
+    fn decode(pieces: &[&[u8]], raw: bool, head_lines: u32) -> Decoded {
+        let mut d = ChunkDecoder::new(raw, head_lines);
         let mut got = Decoded {
             body: Vec::new(),
             trailers: Vec::new(),
             ended_at: None,
             error: None,
         };
-        let (mut transfer, mut at) = (request_bytes, 0);
+        let mut at = 0;
         for piece in pieces {
             let mut piece = *piece;
             while !piece.is_empty() && !d.is_done() {
-                let (used, event) = match d.feed(piece, &mut transfer) {
+                let (used, event) = match d.feed(piece) {
                     Ok(fed) => fed,
                     Err(e) => {
                         got.error = Some(e);
@@ -887,9 +845,9 @@ mod tests {
                 match event {
                     Some(ChunkEvent::Data { data, .. }) if !raw => got.body.extend_from_slice(data),
                     Some(ChunkEvent::Data { .. } | ChunkEvent::Start(_)) => {}
-                    Some(ChunkEvent::Trailer { line, then }) => {
+                    Some(ChunkEvent::Trailer(line)) => {
                         assert!(line.len() <= MAX_TRAILER, "a trailer kept past C's buffer");
-                        got.trailers.push((line.to_vec(), then));
+                        got.trailers.push(line.to_vec());
                     }
                     Some(ChunkEvent::Done) => got.ended_at = Some(at + used),
                     None => assert!(used > 0, "no progress"),
@@ -942,11 +900,10 @@ mod tests {
             cuts in crate::untrusted::cuts(),
             raw in proptest::prelude::any::<bool>(),
             head_lines in 0..4u32,
-            request_bytes in proptest::prop_oneof![0..100u64, 300 * 1024 - 64..300 * 1024u64],
         ) {
-            let whole = decode(&[&body], raw, head_lines, request_bytes);
+            let whole = decode(&[&body], raw, head_lines);
             let pieces = crate::untrusted::pieces(&body, &cuts);
-            let split = decode(&pieces, raw, head_lines, request_bytes);
+            let split = decode(&pieces, raw, head_lines);
             proptest::prop_assert_eq!(split, whole);
         }
     }

@@ -405,10 +405,9 @@ impl Answer {
                 }
                 Body::Chunked(decoder) => {
                     // Read no further than the body's end.
-                    let mut counted = 0;
                     loop {
                         let (n, event) = decoder
-                            .feed(&input[used..], &mut counted)
+                            .feed(&input[used..])
                             .map_err(AnswerError::BadChunks)?;
                         let event = event.is_some();
                         used += n;
@@ -590,7 +589,7 @@ impl Answer {
         }
         match self.framing {
             Framing::Encoded { chunked: true } => {
-                self.body = Body::Chunked(ChunkDecoder::new(true, 0, 0));
+                self.body = Body::Chunked(ChunkDecoder::new(true, 0));
                 end.note = Some(Note::IgnoreChunked);
             }
             Framing::Length(length) if length > 0 => {

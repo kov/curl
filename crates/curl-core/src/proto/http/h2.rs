@@ -1504,17 +1504,15 @@ impl Request {
         for line in trailers.lines.split_inclusive(|&b| b == b'\n') {
             trace::bytes(cx, DebugKind::HeaderIn, line);
             handed = self.base.pipeline.header(cx, line, HeaderOrigin::Trailer);
+            if handed.is_ok() {
+                let head = self.head.as_mut().expect("made at DO");
+                handed = head
+                    .count_delivered(line.len() as u64, &mut cx.report_mut().sizes_mut().header)
+                    .map_err(|e| head_failed(cx, &e));
+            }
             if handed.is_err() {
                 break;
             }
-            let head = self.head.as_mut().expect("made at DO");
-            let mut request_bytes = head.request_bytes();
-            response::count_head(
-                line.len() as u64,
-                &mut request_bytes,
-                &mut cx.report_mut().sizes_mut().header,
-            )
-            .map_err(|e| head_failed(cx, &e))?;
         }
         let code = handed.as_ref().err().map_or(0, |e| e.number());
         trace::of(cx, H2, format_args!("handle_stream_close -> {code}, 0"));

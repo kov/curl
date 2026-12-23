@@ -3195,11 +3195,7 @@ impl Request {
             Framing::Length(_) => Stage::Body(Body::Length),
             Framing::Chunked => {
                 let raw = cx.easy().options().http.raw;
-                Stage::Body(Body::Chunked(ChunkDecoder::new(
-                    raw,
-                    head.lines(),
-                    head.request_bytes(),
-                )))
+                Stage::Body(Body::Chunked(ChunkDecoder::new(raw, head.lines())))
             }
             Framing::UntilClose => Stage::Body(Body::UntilClose),
         };
@@ -3231,6 +3227,7 @@ impl Request {
         let Request {
             base: super::base::RequestBase { pipeline, .. },
             stage,
+            head,
             ..
         } = self;
         let Stage::Body(Body::Chunked(decoder)) = stage else {
@@ -3245,8 +3242,7 @@ impl Request {
         }
         let mut piece = input;
         while !piece.is_empty() {
-            let header_size = &mut cx.report_mut().sizes_mut().header;
-            let (used, event) = match decoder.feed(piece, header_size) {
+            let (used, event) = match decoder.feed(piece) {
                 Ok(fed) => fed,
                 Err(e) => {
                     if let ChunkError::BadEnd(b) = e {
@@ -3275,7 +3271,7 @@ impl Request {
                         ),
                     );
                 }
-                Some(ChunkEvent::Trailer { line, then }) => {
+                Some(ChunkEvent::Trailer(line)) => {
                     let written = pipeline.header(cx, line, HeaderOrigin::Trailer);
                     if trace::traces(cx, Component::Write) {
                         write_trace_with(cx, &[b"wrote trailer '", line, b"'"]);
@@ -3287,7 +3283,12 @@ impl Request {
                             format_args!("Failed reading the chunked-encoded stream"),
                         ));
                     }
-                    then.map_err(|e| chunks_failed(cx, &e))?;
+                    let head = head.as_mut().expect("the body follows its head");
+                    head.count_delivered(
+                        line.len() as u64,
+                        &mut cx.report_mut().sizes_mut().header,
+                    )
+                    .map_err(|e| chunks_failed(cx, &ChunkError::TrailerLimit(e)))?;
                 }
                 Some(ChunkEvent::Done) => {
                     write_trace(cx, format_args!("http_chunk, response complete"));
@@ -3421,8 +3422,8 @@ impl Request {
             // C ignores what comes of it.
             if self.base.pipeline.header(cx, &line, origin).is_ok() {
                 let head = self.head.as_mut().expect("made at DO");
-                let _counted =
-                    head.count_held(line.len() as u64, &mut cx.report_mut().sizes_mut().header);
+                let _counted = head
+                    .count_delivered(line.len() as u64, &mut cx.report_mut().sizes_mut().header);
             }
         }
         let head = self.head.as_ref().expect("made at DO");

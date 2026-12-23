@@ -167,6 +167,44 @@ fn a_header_not_kept_says_why() {
     );
 }
 
+/// Trailers are held to C's limit on a response's head bytes, all of them
+/// together with the head: the one past it is delivered, then fails the
+/// response (`Curl_bump_headersize`), as the C tool's run of this reply.
+#[test]
+fn trailers_count_together_against_the_head_limit() {
+    let head = "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n";
+    let trailer = format!("X: {}\r\n", "a".repeat(2995));
+    assert_eq!(trailer.len(), 3000);
+    let reply = |trailers: usize| format!("{head}0\r\n{}\r\n", trailer.repeat(trailers));
+    let (ran, _) = written(Easy::new(), reply(102).as_bytes(), |_| {});
+    assert_eq!(ran.result, Ok(()));
+    let (ran, _) = written(Easy::new(), reply(110).as_bytes(), |_| {});
+    assert_eq!(ran.result, Err(ErrorKind::RecvError));
+    assert_eq!(ran.seen.of("trailer").len(), 103);
+    let bytes = head.len() + 103 * 3000;
+    let text = ran.seen.text();
+    let first = format!("Too large response headers: {bytes} > 307200\n");
+    let at = text.iter().position(|l| *l == first);
+    assert_eq!(
+        at.and_then(|at| text.get(at + 1)).map(String::as_str),
+        Some("trailers exceeded header limit in chunked-encoding\n"),
+        "{text:?}"
+    );
+    assert_eq!(ran.easy.report().sizes().header(), bytes as u64);
+}
+
+/// A trailer is counted in the header size once it is delivered, so one
+/// refused is not (`httpchunk_readwrite`).
+#[test]
+fn a_trailer_refused_is_not_counted() {
+    let head = "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n";
+    let reply = format!("{head}0\r\nA: b\r\nno-colon\r\n\r\n");
+    let (ran, _) = written(Easy::new(), reply.as_bytes(), |_| {});
+    assert!(ran.result.is_err(), "{:?}", ran.result);
+    let counted = head.len() + "A: b\r\n".len();
+    assert_eq!(ran.easy.report().sizes().header(), counted as u64);
+}
+
 /// Each byte, twice.
 #[derive(Debug)]
 struct Twice;

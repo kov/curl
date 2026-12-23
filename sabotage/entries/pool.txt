@@ -280,9 +280,9 @@ witness: curl-core conn::pool::tests::a_full_pool_closes_its_oldest_idle_connect
 file: crates/curl-core/src/conn/pool.rs
 witness: curl-core conn::pool::tests::a_full_pool_closes_its_oldest_idle_connection
 --- old
-                Some((full, closed)) if closed == Some(id) => Released::Evicted(full),
+                Some(full) if oldest == Some(id) => Released::Evicted(full),
 --- new
-                Some((full, closed)) if closed == Some(id) && false => Released::Evicted(full),
+                Some(full) if oldest == Some(id) && false => Released::Evicted(full),
 
 === the multi's limit is never read
 file: crates/curl-core/src/multi/state.rs
@@ -976,3 +976,19 @@ witness: curl-core multi::shutdown_tests::an_idle_connection_closed_for_room_say
         Evicted::Linger => close_internally(conns, id, exits, now),
 --- new
         Evicted::Linger => close(conns, id, evicted, exits, now),
+
+=== a full pool closes its oldest before the transfer says so
+file: crates/curl-core/src/multi/state.rs
+witness: curl-core multi::tests::a_full_pool_is_said_before_its_oldest_is_closed
+--- old
+            pool.give_back(here, lease, finish, limit, exits, now)
+--- new
+            (pool.release(here, lease, finish, limit, exits, now), None)
+
+=== the connection a full pool is over by is never closed
+file: crates/curl-core/src/multi/state.rs
+witness: curl-core multi::tests::a_full_pool_is_traced_by_the_transfer_filling_it
+--- old
+            pool.close_oldest(here, oldest, exits, now);
+--- new
+            let _ = (pool, exits, here, &oldest);

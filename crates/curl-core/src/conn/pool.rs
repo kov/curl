@@ -522,6 +522,12 @@ pub(crate) struct Full {
     pub(crate) max: u32,
 }
 
+/// The idle connection longest unused of a pool holding too many, still
+/// there: `Pool::close_oldest` closes it.
+#[derive(Debug)]
+#[must_use = "the pool is over its limit until it is closed"]
+pub(crate) struct Oldest(ConnId);
+
 /// The limits a new connection is added under
 /// (`CURLMOPT_MAX_HOST_CONNECTIONS`, `CURLMOPT_MAX_TOTAL_CONNECTIONS`);
 /// none for no limit.
@@ -1649,6 +1655,36 @@ impl Pool {
         exits: &mut dyn Exits,
         now: Instant,
     ) -> Released {
+        let (released, oldest) = self.give_back(here, lease, finish, limit, exits, now);
+        if let Some(oldest) = oldest {
+            self.close_oldest(here, oldest, exits, now);
+        }
+        released
+    }
+
+    /// Close what `give_back` found the pool to hold too many of.
+    pub(crate) fn close_oldest(
+        &mut self,
+        here: &Home,
+        oldest: Oldest,
+        exits: &mut dyn Exits,
+        now: Instant,
+    ) {
+        evict(&mut self.conns, oldest.0, Evicted::of(here), exits, now);
+    }
+
+    /// As `release`, the connection a full pool is to close left in it,
+    /// for the transfer to say so first, as C does
+    /// (`cpool_conn_now_idle`).
+    pub(crate) fn give_back(
+        &mut self,
+        here: &Home,
+        lease: ConnLease,
+        finish: Finish,
+        limit: Limit,
+        exits: &mut dyn Exits,
+        now: Instant,
+    ) -> (Released, Option<Oldest>) {
         let (id, slot, home) = lease.into_parts();
         assert!(
             home.is(here),
@@ -1674,7 +1710,7 @@ impl Pool {
                     let Use::Leased(in_use) = shared.conn().use_ else {
                         unreachable!("an attached connection is leased");
                     };
-                    return Released::InUse(in_use);
+                    return (Released::InUse(in_use), None);
                 }
             },
         };
@@ -1709,13 +1745,13 @@ impl Pool {
                 true => Place::Reserved(OpenSlot::of(slot)),
                 false => Place::Idle(OpenSlot::of(slot)),
             };
-            return match over_limit(&mut self.conns, limit, Evicted::of(here), exits, now) {
-                Some((full, closed)) if closed == Some(id) => Released::Evicted(full),
-                full => Released::Idle {
-                    number,
-                    full: full.map(|(full, _)| full),
-                },
+            let (full, oldest) = over_limit(&self.conns, limit, now).unzip();
+            let oldest = oldest.flatten();
+            let released = match full {
+                Some(full) if oldest == Some(id) => Released::Evicted(full),
+                full => Released::Idle { number, full },
             };
+            return (released, oldest.map(Oldest));
         }
         self.conns.remove(id);
         let number = match *slot {
@@ -1737,7 +1773,7 @@ impl Pool {
                 number
             }
         };
-        if shut_down {
+        let released = if shut_down {
             Released::ShutDown {
                 number,
                 premature: finish.premature,
@@ -1746,7 +1782,8 @@ impl Pool {
             Released::Terminated(number)
         } else {
             Released::Closed(number)
-        }
+        };
+        (released, None)
     }
 
     /// Make the connection `lease` holds, up and leased by it alone, one
@@ -2090,15 +2127,13 @@ pub(crate) struct Limit {
     pub(crate) attached: u32,
 }
 
-/// With more connections than `limit` keeps, close the idle one longest
-/// unused (`cpool_conn_now_idle`, `cpool_get_oldest_idle`). Without a
+/// With more connections than `limit` keeps, the idle one to close, the
+/// longest unused (`cpool_conn_now_idle`, `cpool_get_oldest_idle`). Without a
 /// limit set, the pool keeps twice the transfers, and closes only a
 /// connection idle for a second.
 fn over_limit(
-    conns: &mut Arena<Place, ConnSlot>,
+    conns: &Arena<Place, ConnSlot>,
     limit: Limit,
-    evicted: Evicted,
-    exits: &mut dyn Exits,
     now: Instant,
 ) -> Option<(Full, Option<ConnId>)> {
     let (max, min_idle_ms) = match limit.max {
@@ -2132,11 +2167,7 @@ fn over_limit(
     if count <= max {
         return None;
     }
-    let closed = oldest.map(|(id, _)| id);
-    if let Some(id) = closed {
-        evict(conns, id, evicted, exits, now);
-    }
-    Some((Full { conns: count, max }, closed))
+    Some((Full { conns: count, max }, oldest.map(|(id, _)| id)))
 }
 
 /// Make room for a connection to `to` within `limits`

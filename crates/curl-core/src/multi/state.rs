@@ -1210,7 +1210,7 @@ fn release<H: Host>(
         false => lease.marked_to_close(),
     };
     let multiplex = u8::from(lease.multiplexes());
-    let released = match home {
+    let (released, oldest) = match home {
         // A share's lease, lent to the multi: the last key gives it back to
         // the share's pool. Each is a use of the share's pool, as C
         // returns any under its lock (`Curl_cpool_return`).
@@ -1227,18 +1227,23 @@ fn release<H: Host>(
             }
             cx.rest.caches.pool.check_in(&mut lease);
             let back = cx.rest.caches.pool.release_lent(lease, now);
-            cx.rest
+            // One that a full pool closes goes in the same section, for the
+            // application to be told of one lock, as C takes one: the line
+            // saying so comes after what closing it said.
+            let released = cx
+                .rest
                 .pool_section(cx.me, &home, |pool, exits, here| match back {
                     pool::LentBack::InUse(n) => Released::InUse(n),
                     pool::LentBack::Last(lease) => {
                         pool.release(here, lease, finish, limit, exits, now)
                     }
-                })
+                });
+            (released, None)
         }
         Home::Multi => cx.rest.pool_section(cx.me, &home, |pool, exits, here| {
             let mut lease = lease;
             pool.check_in(&mut lease);
-            pool.release(here, lease, finish, limit, exits, now)
+            pool.give_back(here, lease, finish, limit, exits, now)
         }),
     };
     let in_use = match released {
@@ -1290,6 +1295,12 @@ fn release<H: Host>(
             cx,
             format_args!("Connection pool is full, closing the oldest of {conns}/{max}"),
         );
+    }
+    // Said first, then closed (`cpool_conn_now_idle`).
+    if let Some(oldest) = oldest {
+        cx.rest.pool_section(cx.me, &home, |pool, exits, here| {
+            pool.close_oldest(here, oldest, exits, now);
+        });
     }
     match released {
         // Gone as it came back: not the transfer's any more.

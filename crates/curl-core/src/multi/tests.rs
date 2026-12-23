@@ -1712,6 +1712,14 @@ impl crate::handler::DebugHandler for TextLines {
     }
 }
 
+/// The internal trace, its lines among a transfer's.
+impl crate::handler::TextSink for TextLines {
+    fn write(&self, text: &[u8]) {
+        let line = String::from_utf8(text.to_vec()).unwrap();
+        self.0.lock().unwrap().push(line);
+    }
+}
+
 /// Keeps the trace's text lines as their bytes, which need not be text.
 #[derive(Clone, Default)]
 struct RawLines(std::sync::Arc<curl_alloc::Lock<Vec<Vec<u8>>>>);
@@ -5614,6 +5622,40 @@ fn a_full_pool_is_traced_by_the_transfer_filling_it() {
         ]
     );
     assert_eq!(m.caches.pool.len(), 1);
+}
+
+/// The line is said before the connection is closed, so that what
+/// closing it says on the internal trace follows it
+/// (`cpool_conn_now_idle`).
+#[test]
+fn a_full_pool_is_said_before_its_oldest_is_closed() {
+    use crate::components::{Component, Components, Level};
+    let (mut m, _clock) = networked();
+    m.conn_limits_mut().max_connects = NonZeroU32::new(1);
+    m.add(Box::new(easy("tcp://127.0.0.1:1/")), (), &mut NoEvents)
+        .unwrap();
+    perform_and_connect(&mut m);
+    let (b, lines) = traced("tcp://localhost:1/");
+    let components = Components::new().unwrap();
+    components.set(Component::Multi, Level::Info);
+    m.trace_internally_to(
+        components,
+        crate::handler::Handler::text(lines.clone()).unwrap(),
+    );
+    m.add(Box::new(b), (), &mut NoEvents).unwrap();
+    perform_and_connect(&mut m);
+    let lines = trace_of(&lines);
+    let at = |what: &str| {
+        let found = lines.iter().position(|l| l.contains(what));
+        found.unwrap_or_else(|| panic!("no {what:?} in {lines:#?}"))
+    };
+    let order = [
+        at("Connection pool is full, closing the oldest of 2/1"),
+        at("shutting down connection #0"),
+        at("closing connection #0"),
+        at("Connection #1 to host localhost:1 left intact"),
+    ];
+    assert!(order.is_sorted(), "{lines:#?}");
 }
 
 /// A transfer whose connection the full pool closes as it comes back has

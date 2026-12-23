@@ -1050,10 +1050,12 @@ pub(crate) struct Connecting { lease: ConnLease, proto: ProtoState, route: NetRo
 pub(crate) struct Attached { lease: ConnLease, proto: ProtoState, origin: Option<Origin> }
 pub(crate) struct Done { lease: ConnLease, proto: Option<ProtoState>,
                          unconnected_chain: bool,  // C's `req.writer.stack`, read only without `proto`
-                         result: Result<(), ErrorKind>, premature: bool, reached: Reached,
+                         result: Result<(), ErrorKind>, how: HowEnded, reached: Reached,
                          origin: Option<Origin>, next: AfterRequest,
                          race: Option<Box<Race>>,  // the race it failed in, its attempt out of the lease
                          ending: Ending }
+enum HowEnded { InCourse, CutShort, Aborted }  // as its ender says: `multi_done`'s premature is
+                                      // `CutShort`; an abort at a progress pass goes to DONE
 enum Ending { Ahead, Waiting, Cut }   // multi_done not begun; its protocol's done awaits an answer;
                                       // that wait given up (failed or removed), the connection closing
 enum Reached { Unmade, Making, Made, Exchanged }  // past DO; DID's times taken; the exchange ran to its end
@@ -1147,8 +1149,7 @@ retry of a transfer fails it with SendError.
   (DIVERGENCE.md). Output still held at `Done` is that of a failed request and is dropped with the
   protocol; a request that succeeds reaches `Done` only with nothing held (§3.2).
 - **A failure without a connection** (Init's setup) goes straight to `Completed`. A failure
-  holding a lease, from `Connecting` on, goes through `Done { result: Err(..), premature: true
-  }`. `TransferState::fail(self, err)` picks the route from the variant, and a transfer already
+  holding a lease, from `Connecting` on, goes through `Done { result: Err(..), how: CutShort }`. `TransferState::fail(self, err)` picks the route from the variant, and a transfer already
   in `Done` or `Completed` keeps its result, as `multi_done` runs once. `abandon` is `remove`'s
   premature end: past connecting, a last progress pass (`Curl_pgrsDone`) with a watch of the
   connection's TLS objects lent, then the stream let go.

@@ -1003,9 +1003,9 @@ witness: curl-core multi::tests::a_request_waiting_to_be_made_times_out_closing_
 file: crates/curl-core/src/multi/state.rs
 witness: curl-core multi::tests::a_request_waiting_to_be_made_times_out_closing_its_connection
 --- old
-                TransferState::Done(x.done(Err(err), true, Reached::Making))
+                TransferState::Done(x.done(Err(err), HowEnded::CutShort, Reached::Making))
 --- new
-                TransferState::Done(x.done(Err(err), true, Reached::Unmade))
+                TransferState::Done(x.done(Err(err), HowEnded::CutShort, Reached::Unmade))
 
 === a pushed transfer that cannot start stays in the multi, counted running
 file: crates/curl-core/src/multi/mod.rs
@@ -1285,9 +1285,9 @@ file: crates/curl-core/src/multi/state.rs
 witness: curl-core proto::http::tests::a_transfer_out_of_time_as_done_starts_fails_with_the_whole_response
 features: test-util
 --- old
-                    d.premature = true;
+                    d.how = HowEnded::CutShort;
 --- new
-                    d.premature = false;
+                    d.how = HowEnded::Aborted;
 
 === a leg after a request that took the transfer's time is not checked as CONNECT starts
 file: crates/curl-core/src/multi/state/leg.rs
@@ -1332,7 +1332,7 @@ witness: curl-core proto::http::tests::multi_trace::a_connection_closed_at_once_
 file: crates/curl-core/src/multi/state.rs
 witness: curl-core proto::telnet::tests::an_ended_exchange_moves_nothing_more
 --- old
-                    u8::from(d.premature)
+                    u8::from(cut_short)
                 ),
 --- new
                     u8::from(premature)

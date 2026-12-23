@@ -77,20 +77,20 @@ features: test-util
 --- old
                 // Cut short (`multistate_protoconnecting`).
                 Err(e) => (
-                    TransferState::Done(x.done(Err(e), true, Reached::Unmade)),
+                    TransferState::Done(x.done(Err(e), HowEnded::CutShort, Reached::Unmade)),
 --- new
                 // Cut short (`multistate_protoconnecting`).
                 Err(e) => (
-                    TransferState::Done(x.done(Err(e), false, Reached::Unmade)),
+                    TransferState::Done(x.done(Err(e), HowEnded::InCourse, Reached::Unmade)),
 
 === a transfer out of time while its command waits says QUIT on its way out
 file: crates/curl-core/src/multi/state.rs
 witness: curl-core proto::pop3::tests::over_the_wire::a_transfer_out_of_time_says_no_quit
 features: test-util
 --- old
-                TransferState::Done(x.done(Err(err), true, Reached::Making))
+                TransferState::Done(x.done(Err(err), HowEnded::CutShort, Reached::Making))
 --- new
-                TransferState::Done(x.done(Err(err), false, Reached::Making))
+                TransferState::Done(x.done(Err(err), HowEnded::InCourse, Reached::Making))
 
 === a command the server did not answer in time leaves without QUIT
 file: crates/curl-core/src/multi/state.rs
@@ -99,11 +99,11 @@ features: test-util
 --- old
             // (`multistate_doing`).
             Err(e) => (
-                TransferState::Done(x.done(Err(e), false, Reached::Making)),
+                TransferState::Done(x.done(Err(e), HowEnded::InCourse, Reached::Making)),
 --- new
             // (`multistate_doing`).
             Err(e) => (
-                TransferState::Done(x.done(Err(e), true, Reached::Making)),
+                TransferState::Done(x.done(Err(e), HowEnded::CutShort, Reached::Making)),
 
 === a POP3 request whose answer was read is made again after a reset
 file: crates/curl-core/src/proto/pop3.rs

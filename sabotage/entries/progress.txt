@@ -354,16 +354,16 @@ file: crates/curl-core/src/multi/state.rs
 witness: curl-core proto::http::tests::multi_trace::a_transfer_aborted_at_a_progress_pass_ends_in_done
 --- old
                 d.lease.get().stream_close();
-                d.premature = false;
+                d.how = HowEnded::Aborted;
 --- new
-                d.premature = false;
+                d.how = HowEnded::Aborted;
 
 === a transfer aborted at a pass ends as a premature one
 file: crates/curl-core/src/multi/state.rs
 witness: curl-core proto::http::tests::multi_trace::a_transfer_aborted_at_a_progress_pass_ends_in_done
 --- old
                 d.lease.get().stream_close();
-                d.premature = false;
+                d.how = HowEnded::Aborted;
 --- new
                 d.lease.get().stream_close();
 
@@ -372,9 +372,9 @@ file: crates/curl-core/src/multi/state.rs
 witness: curl-core proto::http::tests::multi_trace::a_transfer_aborted_at_a_progress_pass_ends_in_done
 --- old
                     d.lease.get().stream_close();
-                    d.aborted = true;
+                    d.how = HowEnded::Aborted;
 --- new
-                    d.aborted = true;
+                    d.how = HowEnded::Aborted;
 
 === a reused connection's setup has no progress pass
 file: crates/curl-core/src/multi/state.rs

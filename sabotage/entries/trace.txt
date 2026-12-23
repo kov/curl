@@ -277,7 +277,8 @@ witness: curl-core proto::http::tests::multi_trace::a_request_is_traced_through_
 file: crates/curl-core/src/multi/state.rs
 witness: curl-core proto::http::tests::multi_trace::a_failed_response_closes_its_connection_in_performing
 --- old
-                if d.aborted || d.result.is_ok() && matches!(d.next, AfterRequest::Complete) =>
+                if d.how == HowEnded::Aborted
+                    || d.result.is_ok() && matches!(d.next, AfterRequest::Complete) =>
 --- new
                 if matches!(d.next, AfterRequest::Complete) =>
 
@@ -285,7 +286,7 @@ witness: curl-core proto::http::tests::multi_trace::a_failed_response_closes_its
 file: crates/curl-core/src/multi/state.rs
 witness: curl-core proto::http::tests::multi_trace::a_failed_response_closes_its_connection_in_performing
 --- old
-    let stream_closed = d.premature && d.reached != Reached::Unmade;
+    let stream_closed = cut_short && d.reached != Reached::Unmade;
 --- new
     let stream_closed = false;
 

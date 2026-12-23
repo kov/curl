@@ -345,7 +345,7 @@ features: test-util
 --- old
         let ended = match multi_done(cx, http, done) {
             Err(mut waiting) => {
-                waiting.premature = true;
+                waiting.how = HowEnded::CutShort;
                 waiting.ending = Ending::Cut;
                 multi_done(cx, http, waiting)
             }

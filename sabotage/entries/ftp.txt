@@ -405,10 +405,10 @@ features: test-util debug-hooks
 --- old
         Done {
             next: AfterRequest::Nothing,
-            ..self.done(Ok(()), false, Reached::Unmade)
+            ..self.done(Ok(()), HowEnded::InCourse, Reached::Unmade)
 --- new
         Done {
-            ..self.done(Ok(()), false, Reached::Unmade)
+            ..self.done(Ok(()), HowEnded::InCourse, Reached::Unmade)
 
 === each pass waiting on the data connection copies the control connection's host
 file: crates/curl-core/src/proto/ftp/data.rs

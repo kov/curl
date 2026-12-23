@@ -706,12 +706,12 @@ witness: curl-core proto::http::tests::tls::http3_through_an_http_2_proxy_asks_f
             .filter(|ua| !ua.is_empty() && !theirs(b"User-Agent"))
 
 === an HTTP/3 proxy's CONNECT-UDP answer is taken whatever capsule protocol it names
-file: crates/curl-core/src/multi/state/h3tunnel.rs
+file: crates/curl-core/src/multi/state/tunnel.rs
 witness: curl-core proto::http::tests::h3_trace::an_http3_proxy_s_other_capsule_protocol_fails_the_tunnel
 --- old
-        super::tunnel::udp_answer(cx, status, answer.field(b"capsule-protocol"))?;
+        udp_answer(cx, status, answer.field(b"capsule-protocol"))?;
 --- new
-        super::tunnel::udp_answer(cx, status, answer.field(b"capsule-protocol").and(Some(b"?1")))?;
+        udp_answer(cx, status, answer.field(b"capsule-protocol").and(Some(b"?1")))?;
 
 === an HTTP/3 proxy's CONNECT-UDP asks with a plain CONNECT's fields
 file: crates/curl-core/src/multi/state/h3tunnel.rs
@@ -1444,3 +1444,13 @@ witness: curl-core proto::http1::tunnel::tests::a_dropped_body_s_chunks_and_trai
                     self.looked_ahead = n == 0;
 --- new
                     self.looked_ahead = false;
+
+=== a UDP tunnel's challenge is said of a plain CONNECT
+file: crates/curl-core/src/multi/state/tunnel.rs
+witness: curl-core proto::http::tests::h3_trace::a_udp_tunnel_s_407_is_said_of_connect_udp
+--- old
+            b"[0] ",
+            method_name(udp).as_bytes(),
+--- new
+            b"[0] ",
+            method_name(udp && false).as_bytes(),

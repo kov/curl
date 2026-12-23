@@ -4,17 +4,16 @@
 //! proxy's answer read and traced, and the session, once the proxy
 //! agrees, the layer the tunnel's bytes pass through.
 
-use curl_alloc::{OutOfMemory, TryVec as _, try_box};
+use curl_alloc::{OutOfMemory, try_box};
 
+use super::tunnel::Inspected;
 use super::{Failure, Handshake, Lent, SetupMut, StepCx, Wake};
-use crate::auth::http::{self as auth, Challenges, HeardNote, Side};
+use crate::auth::http::Side;
 use crate::components::Component;
 use crate::conn::h2proxy::{H2Proxy, TunnelState};
 use crate::conn::{Handshook, Tunneled};
 use crate::error::ErrorKind;
 use crate::multi::Host;
-use crate::proto::http::negotiate;
-use crate::proto::http1::framing::Note as HeadNote;
 use crate::proto::http2::{connect_udp_fields, fields_of};
 use crate::text::Text;
 use crate::trace;
@@ -166,52 +165,15 @@ fn inspect<H: Host>(
     let p = proxy(&mut s.handshake);
     p.go_state(cx, TunnelState::Response, udp);
     let answer = p.answer().expect("the answer is whole");
-    let status = answer.status;
-    let what = super::tunnel::method_name(udp);
-    trace::info(cx, format_args!("{what} Response Status {status}"));
-    let total = answer.fields.len();
-    trace::info(cx, format_args!("Response Headers ({total} total):"));
-    for (name, value) in &answer.fields {
-        trace::info_with(cx, &[b"  ", name, b": ", value]);
-    }
-    let challenge = match status {
-        407 => answer
-            .fields
-            .iter()
-            .find(|(n, _)| n.eq_ignore_ascii_case(b"Proxy-Authenticate"))
-            .map(|(_, v)| {
-                let mut copied = Vec::new();
-                copied.try_extend_from_slice(v).map(|()| copied)
-            })
-            .transpose()
-            .map_err(oom)?,
-        _ => None,
-    };
-    if let Some(value) = challenge
-        && challenged(lent, cx, Component::H2Proxy, value)?
-    {
-        let mut p = take(s);
-        p.go_state(cx, TunnelState::Init, udp);
-        connect(&mut p, lent, cx, udp)?;
-        s.handshake = Some(try_box(Handshake::H2Connect(p)).map_err(oom)?);
-        return Ok(Ran::Again);
-    }
-    if s.machine.dialing().asks_udp() {
-        let p = proxy(&mut s.handshake);
-        let answer = p.answer().expect("the answer is whole");
-        let verdict = super::tunnel::udp_answer(cx, status, answer.field(b"capsule-protocol"));
-        if verdict.is_err() {
-            p.go_state(cx, TunnelState::Failed, udp);
+    match super::tunnel::inspect(answer, Component::H2Proxy, udp, lent, cx)? {
+        Inspected::Agreed => {}
+        Inspected::AskAgain => {
+            let mut p = take(s);
+            p.go_state(cx, TunnelState::Init, udp);
+            connect(&mut p, lent, cx, udp)?;
+            s.handshake = Some(try_box(Handshake::H2Connect(p)).map_err(oom)?);
+            return Ok(Ran::Again);
         }
-        verdict?;
-    } else if status / 100 != 2 {
-        proxy(&mut s.handshake).go_state(cx, TunnelState::Failed, udp);
-        return Err(ErrorKind::CouldntConnect);
-    } else {
-        trace::info(
-            cx,
-            format_args!("CONNECT tunnel established, response {status}"),
-        );
     }
     let mut p = take(s);
     p.go_state(cx, TunnelState::Established, udp);
@@ -237,60 +199,6 @@ fn take(s: &mut SetupMut<'_>) -> Box<H2Proxy> {
         Some(Handshake::H2Connect(p)) => p,
         _ => unreachable!("an HTTP/2 tunnel is set up"),
     }
-}
-
-/// A 407's `Proxy-Authenticate`, `value`, taken in
-/// (`Curl_http_input_auth`), traced as the tunnel's `filter`: whether a
-/// Negotiate challenge was taken, so that the `CONNECT` goes again with
-/// its answer. No other challenge makes it go again, as none sets C's
-/// `newurl`.
-pub(super) fn challenged<H: Host>(
-    lent: &mut Lent<'_>,
-    cx: &mut StepCx<'_, H>,
-    filter: Component,
-    value: Vec<u8>,
-) -> Result<bool, ErrorKind> {
-    trace::of_with(
-        cx,
-        filter,
-        &[b"[0] CONNECT: fwd auth header '", &value, b"'"],
-    );
-    let asked = super::tunnel::proxy_asked(lent, cx);
-    let mut challenges = Challenges::default();
-    let heard = challenges.read(&value, &asked).map_err(oom)?;
-    for note in heard.notes() {
-        let note = match note {
-            HeardNote::Problem(method) => HeadNote::AuthProblem(method),
-            HeardNote::DuplicateDigest => HeadNote::DuplicateDigest,
-            HeardNote::UnusableDigest => HeadNote::UnusableDigest,
-        };
-        trace::info(cx, format_args!("{note}"));
-    }
-    cx.report_mut().add_proxy_auth_offered(challenges.offered);
-    // Negotiate in use with the proxy takes each challenge into its
-    // context (`auth_spnego`).
-    let Some(security) = cx.easy().libraries().security else {
-        return Ok(false);
-    };
-    if !cx.easy().auth.proxy_picks_negotiate() {
-        return Ok(false);
-    }
-    let (peer, credentials, _) = super::tunnel::proxy(lent.route);
-    let request = negotiate::Request {
-        security,
-        side: Side::Proxy,
-        credentials,
-        peer,
-        // The origin's TLS has no peer yet while the tunnel is set up.
-        tls: None,
-    };
-    let mut taken = false;
-    for challenge in auth::negotiate_challenges(&value) {
-        let (took, closing) = negotiate::challenged(cx, lent.negotiate, &request, challenge);
-        closing.hold(lent.negotiate);
-        taken |= took;
-    }
-    Ok(taken)
 }
 
 fn oom(_: OutOfMemory) -> ErrorKind {

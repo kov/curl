@@ -7,6 +7,7 @@
 
 use curl_alloc::{OutOfMemory, TryVec as _};
 
+use super::tunnel::Inspected;
 use super::{Lent, StepCx};
 use crate::auth::http::Side;
 use crate::components::Component;
@@ -174,39 +175,13 @@ fn inspect<H: Host>(
     cx: &mut StepCx<'_, H>,
 ) -> Result<bool, ErrorKind> {
     let answer = p.answer().expect("the answer is whole");
-    let status = answer.status;
-    let what = super::tunnel::method_name(udp);
-    trace::info(cx, format_args!("{what} Response Status {status}"));
-    let total = answer.fields.len();
-    trace::info(cx, format_args!("Response Headers ({total} total):"));
-    for (name, value) in &answer.fields {
-        trace::info_with(cx, &[b"  ", name, b": ", value]);
-    }
-    if status == 407 {
-        let value = answer
-            .fields
-            .iter()
-            .find(|(n, _)| n.eq_ignore_ascii_case(b"Proxy-Authenticate"))
-            .map(|(_, v)| copied(v))
-            .transpose()?;
-        if let Some(value) = value
-            && super::h2tunnel::challenged(lent, cx, H3P, value)?
-        {
+    match super::tunnel::inspect(answer, H3P, udp, lent, cx)? {
+        Inspected::Agreed => {}
+        Inspected::AskAgain => {
             p.go_state(cx, TunnelState::Init);
             connect(p, socket, udp, lent, cx)?;
             return Ok(false);
         }
-    }
-    if udp {
-        let answer = p.answer().expect("the answer is whole");
-        super::tunnel::udp_answer(cx, status, answer.field(b"capsule-protocol"))?;
-    } else if status / 100 != 2 {
-        return Err(ErrorKind::CouldntConnect);
-    } else {
-        trace::info(
-            cx,
-            format_args!("CONNECT tunnel established, response {status}"),
-        );
     }
     p.go_state(cx, TunnelState::Established);
     cx.easy_mut().auth.side(Side::Proxy).finish();

@@ -12,6 +12,7 @@ use crate::auth::http::{
     self as auth, AuthAct, AuthRequest, Challenges, HeardNote, Offered, Output, PeerAsked, Side,
 };
 use crate::components::Component;
+use crate::conn::h2proxy::Answer as WholeAnswer;
 use crate::conn::io::{Events, Recv, Sent};
 use crate::conn::layer::LayerQuery;
 use crate::conn::{Handshook, NetRoute, Peer, RecvFailed, Tunneled};
@@ -214,12 +215,119 @@ pub(super) fn method_name(udp: bool) -> &'static str {
     if udp { "CONNECT-UDP" } else { "CONNECT" }
 }
 
+/// What a proxy's final answer to a tunnel's `CONNECT` in HTTP/2 or HTTP/3
+/// comes to, where it does not fail it (C's `proxy_inspect_result`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Inspected {
+    /// The tunnel is up.
+    Agreed,
+    /// The `CONNECT` goes again, for a Negotiate challenge taken.
+    AskAgain,
+}
+
+/// The proxy's final `answer`, traced and judged, for an HTTP/2 or HTTP/3
+/// tunnel's `filter` (`Curl_http_proxy_inspect_tunnel_response`).
+pub(super) fn inspect<H: Host>(
+    answer: &WholeAnswer,
+    filter: Component,
+    udp: bool,
+    lent: &mut Lent<'_>,
+    cx: &mut StepCx<'_, H>,
+) -> Result<Inspected, ErrorKind> {
+    let status = answer.status;
+    let what = method_name(udp);
+    trace::info(cx, format_args!("{what} Response Status {status}"));
+    let total = answer.fields.len();
+    trace::info(cx, format_args!("Response Headers ({total} total):"));
+    for (name, value) in &answer.fields {
+        trace::info_with(cx, &[b"  ", name, b": ", value]);
+    }
+    if status == 407
+        && let Some(value) = answer.field(b"proxy-authenticate")
+        && taken_in(lent, cx, filter, udp, value)?
+    {
+        return Ok(Inspected::AskAgain);
+    }
+    if udp {
+        udp_answer(cx, status, answer.field(b"capsule-protocol"))?;
+    } else if status / 100 != 2 {
+        return Err(ErrorKind::CouldntConnect);
+    } else {
+        trace::info(
+            cx,
+            format_args!("CONNECT tunnel established, response {status}"),
+        );
+    }
+    Ok(Inspected::Agreed)
+}
+
+/// A 407's `Proxy-Authenticate`, `value`, taken in
+/// (`Curl_http_input_auth`), traced as the tunnel's `filter`: whether a
+/// Negotiate challenge was taken, so that the `CONNECT` goes again with
+/// its answer. No other challenge makes it go again, as none sets C's
+/// `newurl`.
+fn taken_in<H: Host>(
+    lent: &mut Lent<'_>,
+    cx: &mut StepCx<'_, H>,
+    filter: Component,
+    udp: bool,
+    value: &[u8],
+) -> Result<bool, ErrorKind> {
+    trace::of_with(
+        cx,
+        filter,
+        &[
+            b"[0] ",
+            method_name(udp).as_bytes(),
+            b": fwd auth header '",
+            value,
+            b"'",
+        ],
+    );
+    let asked = proxy_asked(lent, cx);
+    let mut challenges = Challenges::default();
+    let heard = challenges.read(value, &asked).map_err(oom)?;
+    for note in heard.notes() {
+        let note = match note {
+            HeardNote::Problem(method) => HeadNote::AuthProblem(method),
+            HeardNote::DuplicateDigest => HeadNote::DuplicateDigest,
+            HeardNote::UnusableDigest => HeadNote::UnusableDigest,
+        };
+        trace::info(cx, format_args!("{note}"));
+    }
+    cx.report_mut().add_proxy_auth_offered(challenges.offered);
+    // Negotiate in use with the proxy takes each challenge into its
+    // context (`auth_spnego`).
+    let Some(security) = cx.easy().libraries().security else {
+        return Ok(false);
+    };
+    if !cx.easy().auth.proxy_picks_negotiate() {
+        return Ok(false);
+    }
+    let (peer, credentials, _) = proxy(lent.route);
+    let request = negotiate::Request {
+        security,
+        side: Side::Proxy,
+        credentials,
+        peer,
+        // The origin's TLS has no peer yet while the tunnel is set up.
+        tls: None,
+    };
+    let mut taken = false;
+    for challenge in auth::negotiate_challenges(value) {
+        let (took, closing) = negotiate::challenged(cx, lent.negotiate, &request, challenge);
+        closing.hold(lent.negotiate);
+        taken |= took;
+    }
+    Ok(taken)
+}
+
 /// A CONNECT-UDP's final answer, `status` with its `capsule-protocol`
 /// field's value if it has one, acted on
 /// (`Curl_http_proxy_inspect_tunnel_response`): the datagrams go as
 /// capsules (RFC 9297), which a proxy may leave unsaid but not ask for
 /// another protocol in place of. Traced; the tunnel fails but on a 2xx.
-pub(super) fn udp_answer<H: Host>(
+fn udp_answer<H: Host>(
     cx: &mut StepCx<'_, H>,
     status: u16,
     capsules: Option<&[u8]>,
@@ -853,7 +961,7 @@ fn negotiate<H: Host>(
 }
 
 /// What the proxy is asked, for its challenges.
-pub(super) fn proxy_asked<H: Host>(lent: &Lent<'_>, cx: &StepCx<'_, H>) -> PeerAsked {
+fn proxy_asked<H: Host>(lent: &Lent<'_>, cx: &StepCx<'_, H>) -> PeerAsked {
     let (peer, secret, _) = proxy(lent.route);
     let sspi = cx.easy().libraries().sspi().is_some();
     cx.easy()

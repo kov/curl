@@ -5810,6 +5810,33 @@ fn an_http3_proxy_s_other_capsule_protocol_fails_the_tunnel() {
     );
 }
 
+/// A 407 to a CONNECT-UDP has its challenge taken in as a plain CONNECT's,
+/// said of a `CONNECT-UDP` (`Curl_http_proxy_inspect_tunnel_response`).
+#[test]
+fn a_udp_tunnel_s_407_is_said_of_connect_udp() {
+    let challenge: &[(&[u8], &[u8])] = &[(b"proxy-authenticate", b"Basic realm=\"x\"")];
+    let h3 = FakeHttp3::new(tunnel_script_with(b"407", challenge, vec![]));
+    h3.then.lock().unwrap().push_back(Script::new());
+    let tls: &'static FakeTls = Box::leak(Box::new(FakeTls::new().unwrap()));
+    let mut m = quic_server(&[b"server flight", b"connect answer"]);
+    let ran = h3_through_h3_proxy_over(&mut m, tracing_with(tls, h3), IpVersion::V6);
+    assert_eq!(ran.result, Err(ErrorKind::CouldntConnect));
+    assert_eq!(
+        lines(
+            &ran,
+            &[
+                "[H3-PROXY] [0] CONNECT-UDP:",
+                "[H3-PROXY] [0] CONNECT:",
+                "Failed to establish"
+            ]
+        ),
+        [
+            "[H3-PROXY] [0] CONNECT-UDP: fwd auth header 'Basic realm=\"x\"'",
+            "Failed to establish CONNECT-UDP tunnel, response 407",
+        ]
+    );
+}
+
 /// The trace lines of `ran` that contain `needle`, as their bytes.
 fn raw_lines_with(ran: &Ran, needle: &[u8]) -> Vec<Vec<u8>> {
     ran.seen

@@ -149,9 +149,9 @@ witness: curl-core proto::http::tests::a_switch_nothing_asked_for_is_the_respons
 file: crates/curl-core/src/proto/http1/response.rs
 witness: curl-core proto::http1::response::tests::a_reply_without_a_status_line_is_http_0_9
 --- old
-        if self.version_seen || self.exchange.reused {
+        if self.heads.version_seen || self.heads.exchange.reused {
 --- new
-        if self.version_seen {
+        if self.heads.version_seen {
 
 === another major version is taken
 file: crates/curl-core/src/proto/http1/response.rs
@@ -423,7 +423,7 @@ witness: curl-core a_get_stays_within_its_allocation_budget
 file: crates/curl-core/src/proto/http1/response.rs
 witness: curl-core proto::http1::response::tests::a_blank_first_line_an_empty_alias_takes_fails_the_response
 --- old
-        let kind = if is_newline(self.line[0]) && self.status.is_none() {
+        let kind = if is_newline(line[0]) && self.status.is_none() {
 --- new
         let kind = if false {
 
@@ -431,19 +431,19 @@ witness: curl-core proto::http1::response::tests::a_blank_first_line_an_empty_al
 file: crates/curl-core/src/proto/http1/response.rs
 witness: curl-core proto::http::tests::a_resumed_get_takes_only_the_rest
 --- old
-        self.meta.close() || self.framing == Some(Framing::Abandoned)
+        self.heads.meta.close() || self.heads.framing == Some(Framing::Abandoned)
 --- new
-        self.meta.close()
+        self.heads.meta.close()
 
 === a line handed on after the final head is read into it
 file: crates/curl-core/src/proto/http1/response.rs
 witness: curl-core proto::http1::response::tests::a_line_after_the_final_head_is_refused
 --- old
-        if self.phase != Phase::Head {
+        if self.heads.phase != Phase::Head {
             return Err(HeadError::AfterHead);
         }
 --- new
-        if self.phase != Phase::Head && false {
+        if self.heads.phase != Phase::Head && false {
             return Err(HeadError::AfterHead);
         }
 
@@ -505,3 +505,47 @@ witness: curl-core proto::http::tests::a_token_goes_as_bearer
         self.0[0].is_none()
 --- new
         self.0[1].is_none()
+
+=== a header line read in place is given out before what continues it
+file: crates/curl-core/src/proto/http1/response.rs
+witness: curl-core proto::http1::response::tests::folded_lines_are_joined
+--- old
+                && (is_newline(line[0]) || after.first().is_some_and(|&b| !is_blank(b)))
+--- new
+                && (is_newline(line[0]) || !after.is_empty())
+
+=== a header line at the end of the input is read in place at once
+file: crates/curl-core/src/proto/http1/response.rs
+witness: curl-core proto::http1::response::tests::folded_lines_are_joined
+--- old
+                && (is_newline(line[0]) || after.first().is_some_and(|&b| !is_blank(b)))
+--- new
+                && (is_newline(line[0]) || after.first().is_none_or(|&b| !is_blank(b)))
+
+=== a header line read in place may be longer than C's buffer
+file: crates/curl-core/src/proto/http1/response.rs
+witness: curl-core proto::http1::response::tests::a_line_is_at_most_100_kib
+--- old
+                && line.len() <= MAX_LINE
+--- new
+                && line.len() <= MAX_LINE + 1
+
+=== the end of a line kept from the last read is taken for a whole line
+file: crates/curl-core/src/proto/http1/response.rs
+witness: curl-core proto::http1::response::tests::folded_lines_are_joined
+--- old
+                && self.line.is_empty()
+                && line.len() <= MAX_LINE
+--- new
+                && line.len() <= MAX_LINE
+
+=== a refused line read in place leaves no codings to trace
+file: crates/curl-core/src/proto/http1/response.rs
+witness: curl-core proto::http::tests::write_trace::each_coding_is_looked_for_and_its_decoder_named_as_c
+--- old
+            self.line.try_extend_from_slice(line)?;
+        }
+        read
+--- new
+        }
+        read

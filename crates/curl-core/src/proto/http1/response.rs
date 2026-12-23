@@ -223,9 +223,9 @@ enum Phase {
 /// A request's response heads, fed the bytes as they arrive.
 #[derive(Debug)]
 pub(crate) struct HeadParser {
-    exchange: Exchange,
-    phase: Phase,
-    /// The line being assembled, or the one last given out (`headerb`).
+    /// The line being assembled, or the one last given out from here, or
+    /// refused (`headerb`). A line that comes whole is given out of the
+    /// input, and never is here.
     line: Vec<u8>,
     /// `line` was given out, and goes at the next feed.
     given: bool,
@@ -234,6 +234,16 @@ pub(crate) struct HeadParser {
     maybe_folded: bool,
     /// The blanks a fold leaves are to be passed over, then one space put.
     unfolding: bool,
+    /// First lines taken as `HTTP/1.0 200`, beside `HTTP/`.
+    aliases: Vec<Vec<u8>>,
+    heads: Heads,
+}
+
+/// What a request's response heads said, read line by line.
+#[derive(Debug)]
+struct Heads {
+    exchange: Exchange,
+    phase: Phase,
     /// Lines of the current head given out (C's `headerline`): 1 is the
     /// status line.
     lines: u32,
@@ -257,30 +267,30 @@ pub(crate) struct HeadParser {
     framing: Option<Framing>,
     /// The last header line was refused for what it said.
     refused: bool,
-    /// First lines taken as `HTTP/1.0 200`, beside `HTTP/`.
-    aliases: Vec<Vec<u8>>,
 }
 
 impl HeadParser {
     pub(crate) fn new(exchange: Exchange) -> HeadParser {
         HeadParser {
-            exchange,
-            phase: Phase::Head,
             line: Vec::new(),
             given: false,
             maybe_folded: false,
             unfolding: false,
-            lines: 0,
-            status: None,
-            version_seen: false,
-            http10: false,
-            last_version: None,
-            request_bytes: 0,
-            interim_bytes: 0,
-            meta: Meta::default(),
-            framing: None,
-            refused: false,
             aliases: Vec::new(),
+            heads: Heads {
+                exchange,
+                phase: Phase::Head,
+                lines: 0,
+                status: None,
+                version_seen: false,
+                http10: false,
+                last_version: None,
+                request_bytes: 0,
+                interim_bytes: 0,
+                meta: Meta::default(),
+                framing: None,
+                refused: false,
+            },
         }
     }
 
@@ -301,56 +311,58 @@ impl HeadParser {
 
     /// What the heads said so far.
     pub(crate) fn meta(&self) -> &Meta {
-        &self.meta
+        &self.heads.meta
     }
 
     /// The connection is not used again for what this head says: it asks
     /// so (`Connection: close`, a body read until the connection closes),
     /// or its body is abandoned, left on the connection unread.
     pub(crate) fn closes(&self) -> bool {
-        self.meta.close() || self.framing == Some(Framing::Abandoned)
+        self.heads.meta.close() || self.heads.framing == Some(Framing::Abandoned)
     }
 
     pub(crate) fn meta_mut(&mut self) -> &mut Meta {
-        &mut self.meta
+        &mut self.heads.meta
     }
 
     /// The request went without its body, a probe for a challenge
     /// (`req.authneg`).
     pub(crate) fn probe(&self) -> bool {
-        self.exchange.asked.auth.probe()
+        self.heads.exchange.asked.auth.probe()
     }
 
     /// The final head's status, once it ended.
     pub(crate) fn status(&self) -> Option<Status> {
-        self.status.filter(|_| self.phase == Phase::Done)
+        self.heads
+            .status
+            .filter(|_| self.heads.phase == Phase::Done)
     }
 
     /// A response to the request said HTTP/1.0.
     pub(crate) fn saw_http10(&self) -> bool {
-        self.http10
+        self.heads.http10
     }
 
     /// The version the last response said, if one came.
     pub(crate) fn last_version(&self) -> Option<HttpVersion> {
-        self.last_version
+        self.heads.last_version
     }
 
     /// How the body is framed, once the final head ended.
     pub(crate) fn framing(&self) -> Option<Framing> {
-        self.framing
+        self.heads.framing
     }
 
     /// Whether the final head has ended: what follows is body.
     #[cfg_attr(not(test), expect(dead_code, reason = "the driver reads framing"))]
     pub(crate) fn is_done(&self) -> bool {
-        self.phase == Phase::Done
+        self.heads.phase == Phase::Done
     }
 
     /// Head bytes of this request's responses, each line counted once
     /// delivered.
     pub(crate) fn request_bytes(&self) -> u64 {
-        self.request_bytes
+        self.heads.request_bytes
     }
 
     /// Bytes read and not given out: a line not ended, or one held to see
@@ -366,14 +378,14 @@ impl HeadParser {
         len: u64,
         transfer_bytes: &mut u64,
     ) -> Result<(), HeadError> {
-        self.count(len, transfer_bytes)
+        self.heads.count(len, transfer_bytes)
     }
 
     /// Whether the server sent nothing that counts: no head but interim
     /// ones, and no `body` bytes (`Curl_http_done`'s "Empty reply from
     /// server").
     pub(crate) fn got_nothing(&self, body: u64) -> bool {
-        body + self.request_bytes - self.interim_bytes == 0
+        body + self.heads.request_bytes - self.heads.interim_bytes == 0
     }
 
     /// Read from `input`; `transfer_bytes` counts head bytes over every
@@ -383,7 +395,7 @@ impl HeadParser {
     /// Negotiate is.
     pub(crate) fn feed<'s>(
         &'s mut self,
-        mut input: &[u8],
+        mut input: &'s [u8],
         transfer_bytes: &mut u64,
         sending: Unsent,
         conn: ConnNegotiate,
@@ -392,7 +404,7 @@ impl HeadParser {
             self.given = false;
             self.line.clear();
         }
-        if self.phase == Phase::Done {
+        if self.heads.phase == Phase::Done {
             return Ok((0, None));
         }
         let mut used = 0;
@@ -421,15 +433,27 @@ impl HeadParser {
             let Some(newline) = crate::url::find_byte(input, b'\n') else {
                 self.push(input)?;
                 used += input.len();
-                if self.lines == 0 && self.looks(&self.line) == Looks::No {
+                if self.heads.lines == 0 && self.looks(&self.line) == Looks::No {
                     return self.not_http().map(|e| (used, Some(e)));
                 }
                 break;
             };
-            self.push(&input[..=newline])?;
-            input = &input[newline + 1..];
+            // A line after the first that comes whole, with the byte that
+            // says it is not continued, need not be kept.
+            let (line, after) = input.split_at(newline + 1);
+            if self.heads.lines > 0
+                && self.line.is_empty()
+                && line.len() <= MAX_LINE
+                && (is_newline(line[0]) || after.first().is_some_and(|&b| !is_blank(b)))
+            {
+                return self
+                    .whole_out(line, transfer_bytes, sending, conn)
+                    .map(|e| (used + line.len(), Some(e)));
+            }
+            self.push(line)?;
+            input = after;
             used += newline + 1;
-            if self.lines == 0 {
+            if self.heads.lines == 0 {
                 if self.looks(&self.line) == Looks::No {
                     return self.not_http().map(|e| (used, Some(e)));
                 }
@@ -460,35 +484,33 @@ impl HeadParser {
     /// line's length and no HTTP/0.9.
     pub(crate) fn line<'s>(
         &'s mut self,
-        line: &[u8],
+        line: &'s [u8],
         transfer_bytes: &mut u64,
         sending: Unsent,
         conn: ConnNegotiate,
     ) -> Result<HeadEvent<'s>, HeadError> {
         // The peer's framing decides when a line comes: one after the
         // final head is its error, not ours.
-        if self.phase != Phase::Head {
+        if self.heads.phase != Phase::Head {
             return Err(HeadError::AfterHead);
         }
         self.line.clear();
-        self.first_room(line.len())?;
-        self.line.try_extend_from_slice(line)?;
-        self.line_out(transfer_bytes, sending, conn)
+        self.whole_out(line, transfer_bytes, sending, conn)
     }
 
     /// Read a new head, in `sent`, as a request upgraded on a 101 is
     /// answered again (`Curl_http2_upgrade`'s `header` and `headerline`):
     /// what the 101's head said goes, what was counted stays.
     pub(crate) fn restart(&mut self, sent: HttpVersion) {
-        self.exchange.sent = sent;
-        self.phase = Phase::Head;
+        self.heads.exchange.sent = sent;
+        self.heads.phase = Phase::Head;
         self.line.clear();
         self.given = false;
-        self.lines = 0;
-        self.status = None;
-        self.meta = Meta::default();
-        self.framing = None;
-        self.refused = false;
+        self.heads.lines = 0;
+        self.heads.status = None;
+        self.heads.meta = Meta::default();
+        self.heads.framing = None;
+        self.heads.refused = false;
     }
 
     fn push(&mut self, bytes: &[u8]) -> Result<(), HeadError> {
@@ -532,7 +554,7 @@ impl HeadParser {
             let n = line.len().min(prefix.len());
             line[..n].eq_ignore_ascii_case(&prefix[..n])
         };
-        let looks = if self.exchange.rtsp {
+        let looks = if self.heads.exchange.rtsp {
             starts(b"RTSP/")
         } else {
             starts(b"HTTP/") || self.aliases.iter().any(|a| starts(a))
@@ -548,18 +570,18 @@ impl HeadParser {
 
     /// The first line is no HTTP: HTTP/0.9, where that can be.
     fn not_http(&mut self) -> Result<HeadEvent<'_>, HeadError> {
-        if self.version_seen || self.exchange.reused {
+        if self.heads.version_seen || self.heads.exchange.reused {
             return Err(HeadError::InvalidStatusLine);
         }
-        if !self.exchange.allow_09 {
+        if !self.heads.exchange.allow_09 {
             return Err(HeadError::Http09NotAllowed);
         }
-        self.phase = Phase::Done;
+        self.heads.phase = Phase::Done;
         self.given = true;
         Ok(HeadEvent::Http09(&self.line))
     }
 
-    /// Give out the complete line in `line` (`http_rw_hd`).
+    /// Give out the complete line in `line`.
     fn line_out(
         &mut self,
         transfer_bytes: &mut u64,
@@ -567,6 +589,52 @@ impl HeadParser {
         conn: ConnNegotiate,
     ) -> Result<HeadEvent<'_>, HeadError> {
         self.given = true;
+        self.heads.read(&self.line, transfer_bytes, sending, conn)
+    }
+
+    /// Give out `line`, complete, where it lies in the input. One refused
+    /// is kept, for `failed_codings`.
+    fn whole_out<'s>(
+        &'s mut self,
+        line: &'s [u8],
+        transfer_bytes: &mut u64,
+        sending: Unsent,
+        conn: ConnNegotiate,
+    ) -> Result<HeadEvent<'s>, HeadError> {
+        debug_assert!(self.line.is_empty(), "a line is given out in order");
+        let read = self.heads.read(line, transfer_bytes, sending, conn);
+        if read.is_err() {
+            self.given = true;
+            self.line.try_extend_from_slice(line)?;
+        }
+        read
+    }
+
+    /// The codings of the header line a feed refused, if it was a
+    /// `Transfer-Encoding` list that was read.
+    pub(crate) fn failed_codings(&self) -> Option<CodingTale<'_>> {
+        let tale = self
+            .heads
+            .meta
+            .coding_tale(&self.line, &self.heads.exchange.asked);
+        tale.filter(|_| self.heads.refused)
+    }
+
+    /// Lines of the final head given out, its status line among them.
+    pub(crate) fn lines(&self) -> u32 {
+        self.heads.lines
+    }
+}
+
+impl Heads {
+    /// Read `line`, complete (`http_rw_hd`).
+    fn read<'s>(
+        &'s mut self,
+        line: &'s [u8],
+        transfer_bytes: &mut u64,
+        sending: Unsent,
+        conn: ConnNegotiate,
+    ) -> Result<HeadEvent<'s>, HeadError> {
         let mut note = Notes::default();
         // An error said before the line is delivered, and raised after.
         let mut first = Ok(());
@@ -575,17 +643,17 @@ impl HeadParser {
         // A line starting with CR or LF ends the head only as exactly
         // CR LF or LF: anything after the CR is refused before the line
         // goes anywhere (`http_rw_hd`).
-        if is_newline(self.line[0]) && self.line != b"\n" && self.line != b"\r\n" {
+        if is_newline(line[0]) && line != b"\n" && line != b"\r\n" {
             return Err(HeadError::BadTerminator);
         }
-        let kind = if is_newline(self.line[0]) && self.status.is_none() {
+        let kind = if is_newline(line[0]) && self.status.is_none() {
             // A head ending before any status line, a blank first line
             // an alias that is empty took for one: its code is C's none,
             // 0, which no response has (`http_on_response`).
             self.phase = Phase::Done;
             bad_code = true;
             LineKind::End { interim: false }
-        } else if is_newline(self.line[0]) {
+        } else if is_newline(line[0]) {
             let status = self.status.expect("checked above");
             // Below 100 is no response C knows (`http_on_response`).
             bad_code = status.code < 100;
@@ -624,9 +692,9 @@ impl HeadParser {
             self.lines += 1;
             let kind = if self.lines == 1 {
                 let status = if self.exchange.rtsp {
-                    read_rtsp_status(&self.line)?
+                    read_rtsp_status(line)?
                 } else {
-                    read_status(&self.line)?
+                    read_status(line)?
                 };
                 if status.version.major() != self.exchange.sent.major() {
                     return Err(HeadError::VersionMismatch {
@@ -643,12 +711,12 @@ impl HeadParser {
             } else {
                 LineKind::Header
             };
-            fields::verify_line(&self.line, self.lines).map_err(HeadError::BadLine)?;
+            fields::verify_line(line, self.lines).map_err(HeadError::BadLine)?;
             if kind == LineKind::Header {
                 let status = self.status.expect("headers follow their status line");
                 let following = self.meta.follow().is_some();
                 let heard = self.meta.on_header(
-                    &self.line,
+                    line,
                     status,
                     FinalHead::of(status.code),
                     &self.exchange.asked,
@@ -666,7 +734,7 @@ impl HeadParser {
             }
             kind
         };
-        let counted = self.count(self.line.len() as u64, transfer_bytes);
+        let counted = self.count(line.len() as u64, transfer_bytes);
         // A 1xx's head, a 101's among them, is no answer of the request's
         // (`deductheadercount`).
         let switched = self.status.is_some_and(|s| s.code == 101);
@@ -684,7 +752,7 @@ impl HeadParser {
                     .ok_or(HeadError::SwitchedNotHttp11)
             });
         let codings = match kind {
-            LineKind::Header => self.meta.coding_tale(&self.line, &self.exchange.asked),
+            LineKind::Header => self.meta.coding_tale(line, &self.exchange.asked),
             _ => None,
         };
         // Made from the status its line read, as the framing's was.
@@ -693,7 +761,7 @@ impl HeadParser {
             LineKind::Status(_) | LineKind::End { .. } => None,
         };
         Ok(HeadEvent::Line(Line {
-            bytes: &self.line,
+            bytes: line,
             kind,
             notes: note,
             early: first,
@@ -706,18 +774,6 @@ impl HeadParser {
 
     fn count(&mut self, len: u64, transfer_bytes: &mut u64) -> Result<(), HeadError> {
         count_head(len, &mut self.request_bytes, transfer_bytes)
-    }
-
-    /// The codings of the header line a feed refused, if it was a
-    /// `Transfer-Encoding` list that was read.
-    pub(crate) fn failed_codings(&self) -> Option<CodingTale<'_>> {
-        let tale = self.meta.coding_tale(&self.line, &self.exchange.asked);
-        tale.filter(|_| self.refused)
-    }
-
-    /// Lines of the final head given out, its status line among them.
-    pub(crate) fn lines(&self) -> u32 {
-        self.lines
     }
 }
 

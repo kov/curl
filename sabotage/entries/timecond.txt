@@ -64,9 +64,9 @@ witness: curl-core proto::http::tests::time_condition::an_older_document_ends_as
 file: crates/curl-core/src/proto/http1/response.rs
 witness: curl-core proto::http::tests::time_condition::an_older_document_ends_as_a_304
 --- old
-        self.meta.close() || self.framing == Some(Framing::Abandoned)
+        self.heads.meta.close() || self.heads.framing == Some(Framing::Abandoned)
 --- new
-        self.meta.close()
+        self.heads.meta.close()
 
 === the second before 1970 is taken as a time
 file: crates/curl-tool/src/options/apply.rs

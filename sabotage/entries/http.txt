@@ -351,9 +351,9 @@ witness: curl-core proto::http::tests::the_report_s_url_has_no_credentials
 file: crates/curl-core/src/proto/http1/response.rs
 witness: curl-core proto::http::tests::a_line_ending_the_head_is_only_crlf_or_lf
 --- old
-        if is_newline(self.line[0]) && self.line != b"\n" && self.line != b"\r\n" {
+        if is_newline(line[0]) && line != b"\n" && line != b"\r\n" {
 --- new
-        if is_newline(self.line[0]) && self.line.len() < 2 && self.line != b"\n" {
+        if is_newline(line[0]) && line.len() < 2 && line != b"\n" {
 
 === a request completes with its last output held
 file: crates/curl-core/src/multi/state.rs
@@ -377,33 +377,33 @@ witness: curl-core proto::http::tests::bytes_after_the_chunks_are_left_over
 file: crates/curl-core/src/proto/http1/response.rs
 witness: curl-core proto::http::tests::the_header_size_counts_interim_heads_and_trailers
 --- old
-        self.count(len, transfer_bytes)
+        self.heads.count(len, transfer_bytes)
 --- new
-        self.count(len, &mut { *transfer_bytes })
+        self.heads.count(len, &mut { *transfer_bytes })
 
 === each chunked trailer counts alone against the head's limit
 file: crates/curl-core/src/proto/http1/response.rs
 witness: curl-core proto::http::tests::write_trace::trailers_count_together_against_the_head_limit
 --- old
-        self.count(len, transfer_bytes)
+        self.heads.count(len, transfer_bytes)
 --- new
-        count_head(len, &mut { self.request_bytes }, transfer_bytes)
+        count_head(len, &mut { self.heads.request_bytes }, transfer_bytes)
 
 === each HTTP/2 trailer counts alone against the head's limit
 file: crates/curl-core/src/proto/http1/response.rs
 witness: curl-core proto::http::tests::h2::trailers_past_c_s_limits_fail_the_stream
 --- old
-        self.count(len, transfer_bytes)
+        self.heads.count(len, transfer_bytes)
 --- new
-        count_head(len, &mut { self.request_bytes }, transfer_bytes)
+        count_head(len, &mut { self.heads.request_bytes }, transfer_bytes)
 
 === each HTTP/3 trailer counts alone against the head's limit
 file: crates/curl-core/src/proto/http1/response.rs
 witness: curl-core proto::http::tests::h3_trace::trailers_over_http3_count_together_against_the_head_limit
 --- old
-        self.count(len, transfer_bytes)
+        self.heads.count(len, transfer_bytes)
 --- new
-        count_head(len, &mut { self.request_bytes }, transfer_bytes)
+        count_head(len, &mut { self.heads.request_bytes }, transfer_bytes)
 
 === Retry-After reads a date as a number
 file: crates/curl-core/src/proto/http1/framing.rs

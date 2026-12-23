@@ -23,7 +23,8 @@ Two configurations, each a C leg and a Rust leg:
 Two kinds of measurement:
 
 - tests/perf: each program runs SAMPLES times with its default loop count;
-  the headline figure is its first `Time/...` line (ns per operation). A
+  the headline figure is its first `Time/...` line (ns per operation), or
+  each case's `ns/...` of one that times whole transfers in several. A
   program on the public API runs the C binary against each leg's library.
   One that times a C internal helper (inventory/tests.json's `rust_leg`
   `port`) has a Rust counterpart, an ignored test named in PORTS, run from
@@ -482,6 +483,15 @@ def parse_perf_output(text):
     for key, num, unit in re.findall(
             r"^([A-Za-z/ ]+):\s+([0-9.]+)\s*(\S*)\s*$", text, re.MULTILINE):
         values[key.strip()] = {"value": float(num), "unit": unit or None}
+    # The programs that run whole transfers print one line for each case,
+    # `50000 loops, 794550 usecs, 882.83 ns/cookie`, the case's name first
+    # where there are several.
+    for label, num, what in re.findall(
+            r"^(?:(.*?)[:,]? +)?\d+ (?:loops|frames), \d+ usecs, "
+            r"([0-9.]+) ns/(\w+)",
+            text, re.MULTILINE):
+        key = f"Time/{what}" + (f" ({label.strip()})" if label else "")
+        values[key] = {"value": float(num), "unit": "ns"}
     return values
 
 
@@ -637,6 +647,13 @@ def summarize_perf(out, programs):
             "values": {k: spread([r[k]["value"] for r in runs])
                        for k in keys}}
     return result
+
+
+def cases(program):
+    """The figures of a program to show: its headline, or each of its cases."""
+    headline = program["headline"]
+    return ([k for k in program["values"] if k.startswith("Time/")]
+            if headline.endswith(")") else [headline])
 
 
 def cell(got):
@@ -829,15 +846,16 @@ def main():
           common.md_table(
               ["program", "measure", "C", "C IQR", "Rust", "Rust IQR",
                "Rust/C"],
-              [(f"{n} (port)" if n in PORTS else n, p["headline"],
-                fmt(p["values"][p["headline"]]["median"], p["unit"]),
-                f"{p['values'][p['headline']]['iqr-pct']}%",
-                fmt(r["values"][r["headline"]]["median"], r["unit"]),
-                f"{r['values'][r['headline']]['iqr-pct']}%",
-                ratio(r["values"][r["headline"]]["median"],
-                      p["values"][p["headline"]]["median"]))
+              [(f"{n} (port)" if n in PORTS else n, key,
+                fmt(p["values"][key]["median"], p["unit"]),
+                f"{p['values'][key]['iqr-pct']}%",
+                fmt(r["values"][key]["median"], r["unit"]),
+                f"{r['values'][key]['iqr-pct']}%",
+                ratio(r["values"][key]["median"],
+                      p["values"][key]["median"]))
                for (n, p), r in zip(legs["c"]["perf"].items(),
-                                    legs["rust"]["perf"].values())]),
+                                    legs["rust"]["perf"].values())
+               for key in cases(p)]),
           "## scorecard\n",
           ("A run the scorecard reports errors for is left out of its "
            "cell's median and counted as failed in it. A requests run fails "

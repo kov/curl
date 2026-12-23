@@ -286,9 +286,10 @@ witness: curl-core proto::http::tests::multi_trace::a_failed_response_closes_its
 file: crates/curl-core/src/multi/state.rs
 witness: curl-core proto::http::tests::multi_trace::a_failed_response_closes_its_connection_in_performing
 --- old
-    let stream_closed = cut_short && d.reached != Reached::Unmade;
+        if let TransferState::Exchanging(x) | TransferState::RateLimiting(x) = &mut self {
+            x.lease.get().stream_close();
 --- new
-    let stream_closed = false;
+        if let TransferState::Exchanging(_x) | TransferState::RateLimiting(_x) = &mut self {
 
 === the times a failure skipped are taken before COMPLETED
 file: crates/curl-core/src/multi/state.rs

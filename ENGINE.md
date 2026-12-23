@@ -1062,7 +1062,7 @@ enum HowEnded { InCourse, CutShort, Aborted }  // as its ender says: `multi_done
                                       // `CutShort`; an abort at a progress pass goes to DONE
 enum Ending { Ahead, Waiting, Cut }   // multi_done not begun; its protocol's done awaits an answer;
                                       // that wait given up (failed or removed), the connection closing
-enum Reached { Unmade, Making, Made, Exchanged }  // past DO; DID's times taken; the exchange ran to its end
+enum Reached { Short, Exchanged }     // Exchanged: the exchange ran to its end
 pub(crate) enum AfterRequest { Complete, Nothing, // Nothing: a wildcard download with no more to get
                                Retry, Follow { location: Vec<u8>, code: u16, reload: bool } }
                                                   // the protocol's `exchanged` decides it

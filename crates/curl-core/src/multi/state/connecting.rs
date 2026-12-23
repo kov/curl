@@ -407,14 +407,9 @@ impl Handshake {
 /// How far a request got.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Reached {
-    /// It was not made: DID's times are not taken.
-    Unmade,
-    /// It was being made, past DO (DOING or DOING_MORE): DID's times are
-    /// not taken, but a connection it ends early on is in no known state
-    /// (`mstate > MSTATE_DO`).
-    Making,
-    /// It was made; any exchange after did not run to its end.
-    Made,
+    /// Short of the end of an exchange: not made, cut off, or with nothing
+    /// to exchange.
+    Short,
     /// Its exchange ran to its end (C's `req.done`): the last progress
     /// pass shows the meter however soon it comes.
     Exchanged,

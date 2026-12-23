@@ -406,7 +406,7 @@ impl Done {
             proto: None,
             result,
             how: HowEnded::CutShort,
-            reached: Reached::Unmade,
+            reached: Reached::Short,
             origin: Some(c.route.origin),
             next: AfterRequest::Complete,
             race: c.race,
@@ -784,7 +784,50 @@ impl TransferState {
     /// End the transfer with `err`: through `Done` if it holds a
     /// connection, straight to `Completed` if not. A transfer already
     /// finishing keeps its result, as `multi_done` runs once.
-    pub(crate) fn fail(self, err: ErrorKind) -> TransferState {
+    ///
+    /// One failed as it exchanges leaves its connection in no known state,
+    /// so that is marked to close (`multistate_performing`,
+    /// `multistate_ratelimiting`). C leaves the mark to FTP's own end,
+    /// which sets it for any premature one, and passes over an HTTP/2
+    /// stream's failure, whose connection multiplexes: neither shows.
+    pub(crate) fn fail(mut self, err: ErrorKind) -> TransferState {
+        if let TransferState::Exchanging(x) | TransferState::RateLimiting(x) = &mut self {
+            x.lease.get().stream_close();
+        }
+        self.end(err)
+    }
+
+    /// The transfer fails with its multi, which a callback aborted: its
+    /// request's end is no premature one as asked, and its connection
+    /// is not marked (`multi_runsingle` as `multi->dead`).
+    pub(in crate::multi) fn fail_with_multi(self) -> TransferState {
+        match self.end(ErrorKind::AbortedByCallback) {
+            TransferState::Done(mut d) => {
+                d.how = HowEnded::InCourse;
+                TransferState::Done(d)
+            }
+            s => s,
+        }
+    }
+
+    /// The transfer's connection, if it is past DO, is in no known state,
+    /// whatever its scheme: it closes, unless it multiplexes
+    /// (`multi_handle_timeout`, `curl_multi_remove_handle`).
+    fn close_past_do(&mut self) {
+        let lease = match self {
+            TransferState::Doing(x)
+            | TransferState::DoingMore(x)
+            | TransferState::Did(x)
+            | TransferState::Exchanging(x)
+            | TransferState::RateLimiting(x) => &mut x.lease,
+            TransferState::Done(d) => &mut d.lease,
+            _ => return,
+        };
+        lease.get().stream_close();
+    }
+
+    /// As `fail`, its connection left as it is marked.
+    fn end(self, err: ErrorKind) -> TransferState {
         match self {
             TransferState::Init | TransferState::Pending | TransferState::Setup => {
                 TransferState::Completed(Completed { outcome: Err(err) })
@@ -795,16 +838,13 @@ impl TransferState {
             TransferState::ProtoConnect(x)
             | TransferState::ProtoConnecting(x)
             | TransferState::Do(x)
-            | TransferState::DoResumed(x) => {
-                TransferState::Done(x.done(Err(err), HowEnded::CutShort, Reached::Unmade))
-            }
-            TransferState::Doing(x) | TransferState::DoingMore(x) => {
-                TransferState::Done(x.done(Err(err), HowEnded::CutShort, Reached::Making))
-            }
-            TransferState::Did(x)
+            | TransferState::DoResumed(x)
+            | TransferState::Doing(x)
+            | TransferState::DoingMore(x)
+            | TransferState::Did(x)
             | TransferState::Exchanging(x)
             | TransferState::RateLimiting(x) => {
-                TransferState::Done(x.done(Err(err), HowEnded::CutShort, Reached::Made))
+                TransferState::Done(x.done(Err(err), HowEnded::CutShort, Reached::Short))
             }
             // Its protocol's wait is given up, the first failure kept.
             TransferState::Done(mut d) if d.ending == Ending::Waiting => {
@@ -829,7 +869,7 @@ impl TransferState {
     /// pass: C marks its connection's stream closed and goes to DONE, its
     /// request's end no premature one (`is_finished`).
     fn abort(self, err: ErrorKind) -> TransferState {
-        match self.fail(err) {
+        match self.end(err) {
             TransferState::Done(mut d) => {
                 d.lease.get().stream_close();
                 d.how = HowEnded::Aborted;
@@ -869,10 +909,15 @@ impl TransferState {
     /// Take the transfer out of the multi before it completed: its
     /// request ends as a premature one, as `curl_multi_remove_handle`
     /// ends it, its status the transfer's, which no failure has set.
-    pub(crate) fn abandon<H: Host>(self, cx: &mut StepCx<'_, H>, http: &mut Inherited) {
+    pub(crate) fn abandon<H: Host>(mut self, cx: &mut StepCx<'_, H>, http: &mut Inherited) {
         // Its connection's TLS objects are the handlers' to reach while it
         // goes, as C's transfer still holds its connection in `multi_done`.
         cx.lent = self.tls_watch(Some(&cx.rest.caches.pool)).cloned();
+        // A key's connection is in its place outside a step.
+        if let Some(lease) = self.lease_mut() {
+            cx.rest.caches.pool.check_out(lease);
+        }
+        self.close_past_do();
         let done = match self {
             // It waits no longer (`curl_multi_remove_handle`, multi.c:860).
             TransferState::Pending => {
@@ -887,15 +932,12 @@ impl TransferState {
             TransferState::ProtoConnect(x)
             | TransferState::ProtoConnecting(x)
             | TransferState::Do(x)
-            | TransferState::DoResumed(x) => x.done(Ok(()), HowEnded::CutShort, Reached::Unmade),
-            TransferState::Doing(x) | TransferState::DoingMore(x) => {
-                x.done(Ok(()), HowEnded::CutShort, Reached::Making)
-            }
-            // Past its request, the connection is in no known state
-            // (`curl_multi_remove_handle`'s `streamclose`).
-            TransferState::Did(x)
+            | TransferState::DoResumed(x)
+            | TransferState::Doing(x)
+            | TransferState::DoingMore(x)
+            | TransferState::Did(x)
             | TransferState::Exchanging(x)
-            | TransferState::RateLimiting(x) => x.done(Ok(()), HowEnded::CutShort, Reached::Made),
+            | TransferState::RateLimiting(x) => x.done(Ok(()), HowEnded::CutShort, Reached::Short),
             // Taken out as its protocol awaits its last answer: the wait
             // is given up, the end premature, so the connection closes.
             TransferState::Done(mut d) => {
@@ -1047,7 +1089,6 @@ fn multi_done<H: Host>(
     let kept = cx.rest.kept(cx.me, Kind::Names);
     let (_, mut names) = cx.rest.net_names(cx.me, kept.as_ref());
     names.section(|dns| dns.prune(max_age));
-    let stream_closed = cut_short && d.reached != Reached::Unmade;
     // The request is over (`Curl_req_done`), unless its end failed.
     if done.is_ok() {
         upload::trace_reset(cx, d.rewinding());
@@ -1078,14 +1119,7 @@ fn multi_done<H: Host>(
         }
     }
     let judged = d.proto.is_some();
-    release(
-        cx,
-        d.lease,
-        premature,
-        stream_closed,
-        judged,
-        d.origin.as_ref(),
-    );
+    release(cx, d.lease, premature, judged, d.origin.as_ref());
     // A resolve the setup still had went with it.
     cx.libraries_closed();
     // The `.netrc` the request read is let go of: the next reads the
@@ -1127,17 +1161,13 @@ fn client_start<H: Host>(cx: &mut StepCx<'_, H>) {
 /// Give the transfer's connection back, and trace its fate
 /// (`Curl_cpool_return`, `cpool_conn_close`).
 ///
-/// `stream_closed` says the transfer marked the connection for closing
-/// as it failed past its request (`streamclose`), which only the trace
-/// tells: a premature end closes it anyway. `judged` says its protocol's
-/// DONE ran, which closes a connection its exchange left mid-way; one
-/// whose setup failed, FTP's login cut short among them, is closed
-/// unmarked (`cf_ftp_connect`).
+/// `judged` says its protocol's DONE ran, which closes a connection its
+/// exchange left mid-way; one whose setup failed, FTP's login cut short
+/// among them, is closed unmarked (`cf_ftp_connect`).
 fn release<H: Host>(
     cx: &mut StepCx<'_, H>,
     lease: ConnLease,
     premature: bool,
-    stream_closed: bool,
     judged: bool,
     origin: Option<&Origin>,
 ) {
@@ -1178,7 +1208,7 @@ fn release<H: Host>(
     let closes = match judged {
         true => lease.closes(),
         false => lease.marked_to_close(),
-    } || stream_closed;
+    };
     let multiplex = u8::from(lease.multiplexes());
     let released = match home {
         // A share's lease, lent to the multi: the last key gives it back to
@@ -1901,7 +1931,7 @@ impl Attached {
     fn nothing(self) -> Done {
         Done {
             next: AfterRequest::Nothing,
-            ..self.done(Ok(()), HowEnded::InCourse, Reached::Unmade)
+            ..self.done(Ok(()), HowEnded::InCourse, Reached::Short)
         }
     }
 
@@ -2128,7 +2158,7 @@ fn step_state<H: Host>(
                 Ok(Connect::Waiting) => (TransferState::ProtoConnecting(x), Wake::Again),
                 // Cut short (`multistate_protoconnect`).
                 Err(e) => (
-                    TransferState::Done(x.done(Err(e), HowEnded::CutShort, Reached::Unmade)),
+                    TransferState::Done(x.done(Err(e), HowEnded::CutShort, Reached::Short)),
                     Wake::Again,
                 ),
             }
@@ -2143,7 +2173,7 @@ fn step_state<H: Host>(
                 Ok(Connect::Waiting) => (TransferState::ProtoConnecting(x), Wake::Idle),
                 // Cut short (`multistate_protoconnecting`).
                 Err(e) => (
-                    TransferState::Done(x.done(Err(e), HowEnded::CutShort, Reached::Unmade)),
+                    TransferState::Done(x.done(Err(e), HowEnded::CutShort, Reached::Short)),
                     Wake::Again,
                 ),
             }
@@ -2153,11 +2183,11 @@ fn step_state<H: Host>(
         // (`multistate_do`).
         TransferState::Do(x) => match prereq(cx) {
             Err(kind) => (
-                TransferState::Done(x.done(Err(kind), HowEnded::InCourse, Reached::Unmade)),
+                TransferState::Done(x.done(Err(kind), HowEnded::InCourse, Reached::Short)),
                 Wake::Again,
             ),
             Ok(()) if !cx.easy().options().connect_only.requests() => (
-                TransferState::Done(x.done(Ok(()), HowEnded::InCourse, Reached::Unmade)),
+                TransferState::Done(x.done(Ok(()), HowEnded::InCourse, Reached::Short)),
                 Wake::Again,
             ),
             Ok(()) => make_request(run, x, cx),
@@ -2175,7 +2205,7 @@ fn step_state<H: Host>(
             // A failed request is done with, not cut short
             // (`multistate_doing`).
             Err(e) => (
-                TransferState::Done(x.done(Err(e), HowEnded::InCourse, Reached::Making)),
+                TransferState::Done(x.done(Err(e), HowEnded::InCourse, Reached::Short)),
                 Wake::Again,
             ),
         },
@@ -2192,7 +2222,7 @@ fn step_state<H: Host>(
             // A failed request is done with, not cut short
             // (`multistate_doing_more`).
             Err(e) => (
-                TransferState::Done(x.done(Err(e), HowEnded::InCourse, Reached::Making)),
+                TransferState::Done(x.done(Err(e), HowEnded::InCourse, Reached::Short)),
                 Wake::Again,
             ),
         },
@@ -2209,7 +2239,7 @@ fn step_state<H: Host>(
             // reported a success (an open question, MILESTONES step 70).
             if !x.proto.exchanges() && !x.proto.holds_output() {
                 (
-                    TransferState::Done(x.done(Ok(()), HowEnded::InCourse, Reached::Made)),
+                    TransferState::Done(x.done(Ok(()), HowEnded::InCourse, Reached::Short)),
                     Wake::Again,
                 )
             } else {
@@ -2274,7 +2304,7 @@ fn step_state<H: Host>(
                         && matches!(retry_request(run, &mut x, cx, false), Ok(true));
                     if retried {
                         (
-                            TransferState::Done(x.retried(Ok(()), Reached::Made)),
+                            TransferState::Done(x.retried(Ok(()), Reached::Short)),
                             Wake::Again,
                         )
                     } else {
@@ -2296,7 +2326,7 @@ fn step_state<H: Host>(
                 // closed as it was reused (`multistate_performing`).
                 Err(ErrorKind::RecvError) => match retry_request(run, &mut x, cx, false) {
                     Ok(true) => (
-                        TransferState::Done(x.retried(Ok(()), Reached::Made)),
+                        TransferState::Done(x.retried(Ok(()), Reached::Short)),
                         Wake::Again,
                     ),
                     // The receive's failure stands over the retry's.
@@ -2316,7 +2346,7 @@ fn step_state<H: Host>(
                     x.lease.get().stream_close();
                     trace::reset_fail(cx);
                     (
-                        TransferState::Done(x.retried(Ok(()), Reached::Made)),
+                        TransferState::Done(x.retried(Ok(()), Reached::Short)),
                         Wake::Again,
                     )
                 }
@@ -2348,7 +2378,7 @@ fn step_state<H: Host>(
                                 (TransferState::Exchanging(x).fail(e), Wake::Again)
                             } else if retry == Ok(true) {
                                 (
-                                    TransferState::Done(x.retried(Ok(()), Reached::Made)),
+                                    TransferState::Done(x.retried(Ok(()), Reached::Short)),
                                     Wake::Again,
                                 )
                             } else if done {
@@ -2470,19 +2500,19 @@ fn make_request<H: Host>(
         // trouble: it is made again on a fresh one (`multistate_do`).
         Err(ErrorKind::SendError) if x.lease.conn().reused() => {
             let next = match retry_request(run, &mut x, cx, false) {
-                Ok(true) => x.retried(Err(ErrorKind::SendError), Reached::Unmade),
+                Ok(true) => x.retried(Err(ErrorKind::SendError), Reached::Short),
                 Ok(false) => x.done(
                     Err(ErrorKind::SendError),
                     HowEnded::InCourse,
-                    Reached::Unmade,
+                    Reached::Short,
                 ),
-                Err(e) => x.done(Err(e), HowEnded::InCourse, Reached::Unmade),
+                Err(e) => x.done(Err(e), HowEnded::InCourse, Reached::Short),
             };
             (TransferState::Done(next), Wake::Again)
         }
         // A failed request is done with, not cut short (`multistate_do`).
         Err(e) => (
-            TransferState::Done(x.done(Err(e), HowEnded::InCourse, Reached::Unmade)),
+            TransferState::Done(x.done(Err(e), HowEnded::InCourse, Reached::Short)),
             Wake::Again,
         ),
     }
@@ -2736,17 +2766,15 @@ fn out_of_time<H: Host>(
         }
         PassCheck::Total { phase, size } if expired(cx) => {
             let kind = timed_out(cx, phase, size);
+            let mut state = state;
+            state.close_past_do();
             ControlFlow::Break(match state {
-                // Past DO: its connection closes (`streamclose`).
                 TransferState::Done(mut d) => {
                     d.result = Err(kind);
                     d.how = HowEnded::CutShort;
-                    if d.reached == Reached::Unmade {
-                        d.reached = Reached::Making;
-                    }
                     TransferState::Done(d)
                 }
-                state => state.fail(kind),
+                state => state.end(kind),
             })
         }
         PassCheck::Setup | PassCheck::Total { .. } => ControlFlow::Continue(state),

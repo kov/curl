@@ -1656,3 +1656,14 @@ witness: curl-core proto::http::tests::h2::a_failed_session_s_connection_is_not_
             None => Ok(blocked),
 --- new
             _ => Ok(blocked),
+
+=== a stream's end marks the connection it multiplexes on
+file: crates/curl-core/src/conn/mod.rs
+witness: curl-core proto::http::tests::h2::a_failed_stream_leaves_its_connection_unmarked
+features: test-util
+--- old
+        if !matches!(self.session, mux::Speaks::Made(_)) {
+            self.close = true;
+        }
+--- new
+        self.close = true;

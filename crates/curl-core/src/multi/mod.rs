@@ -1806,8 +1806,7 @@ impl<H: Host> Multi<H> {
                 let waited = self.pending.take(id);
                 assert!(waited, "a waiting transfer is queued");
             }
-            run.state = std::mem::replace(&mut run.state, TransferState::Init)
-                .fail(ErrorKind::AbortedByCallback);
+            run.state = std::mem::replace(&mut run.state, TransferState::Init).fail_with_multi();
             if unstarted {
                 state::complete_unstarted(slot.easy.easy_mut(edits), now);
             }

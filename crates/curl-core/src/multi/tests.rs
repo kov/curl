@@ -238,6 +238,35 @@ fn a_dead_multi_fails_its_transfers_and_takes_no_more() {
     assert_eq!(ev.timer.len(), 3);
 }
 
+/// A transfer its dead multi fails ends as no premature one, its
+/// connection unmarked, though its result makes it one
+/// (`multi_runsingle` as `multi->dead`): the C build says the same of a
+/// response under way as its timer callback fails.
+#[test]
+fn a_dead_multi_ends_a_request_in_its_course() {
+    let (mut m, _clock) = multi();
+    let mut ev = RecordingEvents {
+        abort_at: Some(2),
+        ..RecordingEvents::default()
+    };
+    let (e, lines) = traced("stall://a");
+    m.add(Box::new(tracing(e, b"multi")), (), &mut ev).unwrap();
+    assert_eq!(m.perform(&mut ev), Err(MultiErrorKind::AbortedByCallback));
+    assert_eq!(m.perform(&mut ev), Ok(0));
+    let lines = trace_of(&lines);
+    let said = |what: &str| {
+        let line = lines.iter().find(|l| l.contains(what));
+        line.unwrap_or_else(|| panic!("{what}: {lines:#?}")).clone()
+    };
+    let done = said("multi_done: ");
+    assert!(
+        done.contains("[PERFORMING] multi_done: status: 42 prem: 0"),
+        "{done}"
+    );
+    let closed = said("terminating conn");
+    assert!(closed.contains("close=0, premature=1"), "{closed}");
+}
+
 #[test]
 fn timers_wake_transfers_through_socket_action() {
     let (mut m, clock) = multi();

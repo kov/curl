@@ -133,6 +133,33 @@ fn a_get_goes_as_fields_and_its_response_comes_as_lines() {
     assert_eq!(report.sizes().download(), 5);
 }
 
+/// A stream that fails leaves its connection unmarked, as others may be
+/// on it (`streamclose`): closed for its reuse being forbidden, it is
+/// said so, `close=0`, as the C build says it.
+#[test]
+fn a_failed_stream_leaves_its_connection_unmarked() {
+    let talk =
+        Conversation::replies(&[b"S\nH 1 0\n:status: 404\n\nD 1 5 1\nhello"], false).per_send();
+    let mut m = serving(Peer::Accepts, &[&talk]);
+    let mut e = Easy::new();
+    e.set_libraries(with_h2());
+    let components = crate::components::Components::new().unwrap();
+    components.configure(b"multi");
+    e.set_components(Some(components));
+    let ran = get_with(&mut m, e, "/", talk.clone(), |o| {
+        o.http.version = HttpVersion::Http2Prior;
+        o.http.fail_on_error = true;
+        o.limits.reuse.forbid = true;
+    });
+    assert_eq!(ran.result, Err(ErrorKind::HttpReturnedError));
+    let text = ran.seen.text();
+    let closed = text.iter().find(|l| l.contains("terminating conn"));
+    assert!(
+        closed.is_some_and(|l| l.contains("forbid=1, close=0, premature=1, conn_multiplex=1")),
+        "{text:#?}"
+    );
+}
+
 /// A POST's body goes in the stream's DATA frames, the last ending it;
 /// no `Expect:` and no chunked framing, which HTTP/2 has no use for.
 #[test]

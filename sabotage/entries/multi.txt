@@ -570,16 +570,9 @@ witness: curl-core multi::tests::a_paused_transfer_does_not_connect
 file: crates/curl-core/src/multi/state.rs
 witness: curl-core multi::tests::removing_a_connecting_transfer_closes_its_socket
 --- old
-    release(
-        cx,
-        d.lease,
-        premature,
-        stream_closed,
-        judged,
-        d.origin.as_ref(),
-    );
+    release(cx, d.lease, premature, judged, d.origin.as_ref());
 --- new
-    let _ = (stream_closed, judged);
+    let _ = judged;
     let lease = d.lease;
     let home = lease.home().clone();
     let now = cx.rest.now;
@@ -999,13 +992,16 @@ witness: curl-core multi::tests::a_request_waiting_to_be_made_times_out_closing_
 --- new
             TransferState::Doing(x) | TransferState::DoingMore(x) if true || x.proto.times_itself() => {
 
-=== a request cut short in DOING keeps its connection
+=== a request cut short in DOING leaves its connection unmarked
 file: crates/curl-core/src/multi/state.rs
 witness: curl-core multi::tests::a_request_waiting_to_be_made_times_out_closing_its_connection
 --- old
-                TransferState::Done(x.done(Err(err), HowEnded::CutShort, Reached::Making))
+        let lease = match self {
+            TransferState::Doing(x)
+            | TransferState::DoingMore(x)
 --- new
-                TransferState::Done(x.done(Err(err), HowEnded::CutShort, Reached::Unmade))
+        let lease = match self {
+            TransferState::DoingMore(x)
 
 === a pushed transfer that cannot start stays in the multi, counted running
 file: crates/curl-core/src/multi/mod.rs
@@ -1356,9 +1352,12 @@ features: test-util,debug-hooks
 file: crates/curl-core/src/multi/state.rs
 witness: curl-core proto::ftp::tests::a_download_done_out_of_time_draws_the_meter_s_last_line
 --- old
-                    if d.reached == Reached::Unmade {
+                    d.result = Err(kind);
+                    d.how = HowEnded::CutShort;
 --- new
-                    if d.reached != Reached::Unmade {
+                    d.result = Err(kind);
+                    d.reached = Reached::Short;
+                    d.how = HowEnded::CutShort;
 
 === a wildcard download that waits for a connection is forgotten
 file: crates/curl-core/src/multi/state/leg.rs
@@ -1400,3 +1399,20 @@ witness: curl-core multi::late_tests::each_dns_filter_arms_the_name_timer_for_ea
         retry.or(self.due(now, left))
 --- new
         retry.or(self.due(cx.now(), left))
+
+=== a transfer its dead multi fails ends as one cut short
+file: crates/curl-core/src/multi/state.rs
+witness: curl-core multi::tests::a_dead_multi_ends_a_request_in_its_course
+--- old
+                d.how = HowEnded::InCourse;
+                TransferState::Done(d)
+--- new
+                TransferState::Done(d)
+
+=== a transfer its dead multi fails marks its connection
+file: crates/curl-core/src/multi/state.rs
+witness: curl-core multi::tests::a_dead_multi_ends_a_request_in_its_course
+--- old
+        match self.end(ErrorKind::AbortedByCallback) {
+--- new
+        match self.fail(ErrorKind::AbortedByCallback) {

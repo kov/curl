@@ -85,14 +85,14 @@ Built in release mode, the rewrite transfers data at about C's rate:
 |---|---|---|
 | Linux x86_64 | 0.86–1.14 | most cases 0.96–1.02 |
 | Linux aarch64 | 0.77–1.14 | most cases 0.92–1.04; lowest: 50 parallel HTTP/3 downloads (0.77 at 100 MB, 0.79 at 10 MB) |
-| macOS | 0.84–1.08 | measured in November 2026, before the merge of 8.24.0-DEV; Linux in December |
+| macOS | 0.94–1.11 | |
 
-- With verbose tracing on, as WebKit runs it, the rewrite makes 0.89 to 2.8 times C's request
+- With verbose tracing on, as WebKit runs it, the rewrite makes 0.89 to 3.0 times C's request
   rate; only requests made one at a time over HTTP/3, on aarch64, are below C's.
 - Lowest x86_64 cases: single 1 MB HTTP/1.1 uploads (0.86) and single 10 MB HTTP/2
   downloads (0.88).
-- Micro-benchmarks run 0.38 to 1.62 of C's time. The slowest against C are what a response costs
-  apart from its bytes: small WebSocket frames received (1.34–1.62), cookies (1.25–1.47) and
+- Micro-benchmarks run 0.39 to 1.77 of C's time. The slowest against C are what a response costs
+  apart from its bytes: small WebSocket frames received (1.34–1.77), cookies (1.22–1.47) and
   response headers (1.16–1.40).
 
 The scorecards are [`inventory/perf.md`](inventory/perf.md) (Linux aarch64),

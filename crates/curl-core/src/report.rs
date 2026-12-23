@@ -9,6 +9,7 @@ use std::net::SocketAddr;
 use std::time::Duration;
 
 pub use certinfo::{CertInfo, MAX_CERTS};
+pub(crate) use headers::MAX_HEADERS;
 pub use headers::{HeaderCursor, HeaderError, HeaderStore, HeaderView, Origins, Request};
 
 use curl_alloc::TryVec;

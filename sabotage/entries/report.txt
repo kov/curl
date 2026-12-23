@@ -173,7 +173,10 @@ witness: curl-core deliver::tests::a_transfer_s_headers_are_stored_for_its_handl
 file: crates/curl-core/src/deliver/mod.rs
 witness: curl-core deliver::tests::an_invalid_header_line_fails_the_transfer
 --- old
-            pushed?;
+            if pushed.is_err() {
+                self.made = true;
+                return header_written(cx, line, origin, pushed);
+            }
         }
         self.deliver_header(cx, line, origin)
 --- new

@@ -650,6 +650,18 @@ impl Pipeline {
     ) -> Result<(), ErrorKind> {
         if self.collects {
             let pushed = cx.report_mut().headers_mut().push(line, origin);
+            // Why it is not kept, where C says (`Curl_headers_push`).
+            match pushed {
+                Err(kind @ ErrorKind::TooLarge) => {
+                    let max = crate::report::MAX_HEADERS;
+                    let why = format_args!("Too many response headers, {max} is max");
+                    crate::trace::fail(cx, kind, why);
+                }
+                Err(kind @ ErrorKind::BadFunctionArgument) => {
+                    crate::trace::fail(cx, kind, format_args!("Invalid response header"));
+                }
+                _ => {}
+            }
             let stored = match origin {
                 HeaderOrigin::Header => 1,
                 HeaderOrigin::Trailer => 2,
@@ -664,7 +676,10 @@ impl Pipeline {
                     Code(pushed)
                 ),
             );
-            pushed?;
+            if pushed.is_err() {
+                self.made = true;
+                return header_written(cx, line, origin, pushed);
+            }
         }
         self.deliver_header(cx, line, origin)
     }
@@ -679,12 +694,7 @@ impl Pipeline {
         self.made = true;
         let kind = OutKind::Header(origin);
         let result = self.head_line(cx, line, kind);
-        // A trailer comes from the chunked decoder, past the chain's
-        // start.
-        if origin != HeaderOrigin::Trailer {
-            client_write(cx, WriteType::of(kind), line.len(), result);
-        }
-        result
+        header_written(cx, line, origin, result)
     }
 
     /// Deliver header bytes of a protocol outside HTTP's family, to the
@@ -821,6 +831,21 @@ impl Pipeline {
 #[inline]
 fn write_trace<H: Host>(cx: &mut StepCx<'_, H>, args: std::fmt::Arguments<'_>) {
     trace::of(cx, Component::Write, args);
+}
+
+/// What the write of a header `line` came to, said unless it is a
+/// trailer, which comes from the chunked decoder, past the chain's start.
+fn header_written<H: Host>(
+    cx: &mut StepCx<'_, H>,
+    line: &[u8],
+    origin: HeaderOrigin,
+    result: Result<(), ErrorKind>,
+) -> Result<(), ErrorKind> {
+    if origin != HeaderOrigin::Trailer {
+        let kind = WriteType::of(OutKind::Header(origin));
+        client_write(cx, kind, line.len(), result);
+    }
+    result
 }
 
 /// What a write at the chain's start came to (`Curl_client_write`).

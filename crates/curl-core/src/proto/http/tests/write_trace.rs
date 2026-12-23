@@ -98,6 +98,42 @@ fn a_chunked_body_is_traced_through_its_writers_as_c() {
     assert_eq!(lines, want);
 }
 
+/// A header the store refuses fails the write saying why, before the
+/// write itself is said (`Curl_headers_push`): what a server speaking no
+/// HTTP sent, and one header too many. The C build's tests 1172 and 1479.
+#[test]
+fn a_header_not_kept_says_why() {
+    let (ran, lines) = written(writing(), b"-foo- swsclose\n", |_| {});
+    assert_eq!(ran.result, Err(ErrorKind::UnsupportedProtocol));
+    let text = ran.seen.text();
+    let why = text.iter().position(|l| l == "Invalid response header\n");
+    assert_eq!(
+        why.and_then(|at| text.get(at + 1)).map(String::as_str),
+        Some("[WRITE] header_collect pushed(type=1, len=15) -> 43\n"),
+        "{text:?}"
+    );
+    assert!(
+        lines.contains(&"[WRITE] client_write(type=4, len=15) -> 43".to_owned()),
+        "{lines:?}"
+    );
+    let many = format!(
+        "HTTP/1.1 200 OK\r\n{}\r\n",
+        "a: b\r\n".repeat(crate::report::MAX_HEADERS + 1)
+    );
+    let (ran, lines) = written(writing(), many.as_bytes(), |_| {});
+    assert_eq!(ran.result, Err(ErrorKind::TooLarge));
+    assert!(
+        ran.seen
+            .text()
+            .contains(&"Too many response headers, 5000 is max\n".to_owned())
+    );
+    assert!(
+        lines.contains(&"[WRITE] client_write(type=4, len=6) -> 100".to_owned()),
+        "{:?}",
+        lines.last()
+    );
+}
+
 /// Each byte, twice.
 #[derive(Debug)]
 struct Twice;

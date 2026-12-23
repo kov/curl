@@ -1027,6 +1027,22 @@ features: test-util
     loaded?;
     crate::upload::trace_reset(cx, false);
 
+=== a header not kept goes without a reason
+file: crates/curl-core/src/deliver/mod.rs
+witness: curl-core proto::http::tests::write_trace::a_header_not_kept_says_why
+--- old
+                    crate::trace::fail(cx, kind, format_args!("Invalid response header"));
+--- new
+                    let _ = kind;
+
+=== a header not kept is not said to be written
+file: crates/curl-core/src/deliver/mod.rs
+witness: curl-core proto::http::tests::write_trace::a_header_not_kept_says_why
+--- old
+                return header_written(cx, line, origin, pushed);
+--- new
+                return pushed;
+
 === a reset still names the last connection as it says the readers go
 file: crates/curl-core/src/easy.rs
 witness: curl-core proto::http::tests::read_trace::a_reset_says_the_readers_go

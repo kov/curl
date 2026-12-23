@@ -163,7 +163,6 @@ impl HeaderStore {
             return Err(ErrorKind::WeirdServerReply);
         }
         if self.entries.len() >= MAX_HEADERS {
-            // "Too many response headers, 5000 is max"
             return Err(ErrorKind::TooLarge);
         }
         // The name runs to the colon; C's ends at a NUL too.
@@ -171,7 +170,6 @@ impl HeaderStore {
             return Err(ErrorKind::BadFunctionArgument);
         };
         if header[colon] == 0 {
-            // "Invalid response header"
             return Err(ErrorKind::BadFunctionArgument);
         }
         let rest = &header[colon + 1..];

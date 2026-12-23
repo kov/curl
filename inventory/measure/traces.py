@@ -119,8 +119,9 @@ STAMP = re.compile(r"^\d\d:\d\d:\d\d\.\d{6} ")
 # A trace line with its transfer and connection ids: `* [0-1] `.
 IDS = r"\[[\dx]+-[\dx]+\] "
 # The progress meter, which C and the tool write to standard error between
-# trace lines, glued to the next one by its carriage returns.
-GLUED = re.compile(r"(?<=\d)(?=\* " + IDS + ")")
+# trace lines, glued to the next one, or to a warning of the tool's, by its
+# carriage returns.
+GLUED = re.compile(r"(?<=\d)(?=\* " + IDS + "|Warning: )")
 PROGRESS = re.compile(r"^\s*(% Total|Dload|#+\s+[\d.]+%|"
                       r"[\d.]+[kMGTP]?(\s+[-\d.:]+[kMGTP]?){5,}\s*$)")
 # What varies from run to run on either leg, replaced. The ports and

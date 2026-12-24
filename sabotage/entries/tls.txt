@@ -1125,3 +1125,18 @@ witness: curl-core proto::http::tests::tls::an_https_proxy_s_connection_is_reuse
             && !proxy.as_ref().is_some_and(|p| !p.tunnels() && p.tls_view(tls).is_some())
             && same_tls(
                 proxy.as_ref().and_then(|p| p.tls_view(tls)),
+
+=== a handshake put off goes on without saying it connects
+file: crates/curl-core/src/conn/tls.rs
+witness: curl-core proto::http::tests::tls::a_request_goes_as_early_data_where_the_server_takes_it
+--- old
+        cx.of(*filter, format_args!("cf_connect()"));
+--- new
+
+=== a handshake put off is not said done as it ends
+file: crates/curl-core/src/conn/tls.rs
+witness: curl-core proto::http::tests::tls::a_request_goes_as_early_data_where_the_server_takes_it
+--- old
+        cx.of(*filter, format_args!("cf_connect() -> {code}, done={done}"));
+--- new
+        let _ = (code, done);

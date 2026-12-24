@@ -324,7 +324,8 @@ fn early_pair(
     };
     let libraries = speech.libraries;
     let one = get_using(&mut m, libraries, "https", "localhost", at, set, None);
-    let two = get_using(&mut m, libraries, "https", "localhost", at, set, None);
+    let traced = Some(&b"ssl"[..]);
+    let two = get_using(&mut m, libraries, "https", "localhost", at, set, traced);
     let seen = server.join().unwrap();
     assert_eq!(one.result, Ok(()), "{:#?}", one.seen.lines);
     assert_eq!(two.result, Ok(()), "{:#?}", two.seen.lines);
@@ -413,6 +414,33 @@ fn sent_early(seen: &EarlySeen, two: &Got, alpn: &str, start: &[u8]) {
             .lines
             .iter()
             .any(|l| l.starts_with("ALPN: curl offers"))
+    );
+    // Its step is said before the early data goes, and once
+    // (`ossl_connect`).
+    let steps: Vec<&str> = two
+        .seen
+        .lines
+        .iter()
+        .map(|l| l.trim_end())
+        .skip_while(|l| !l.contains("ssl_cf_set_earlydata"))
+        .skip(1)
+        .take_while(|l| !l.contains("SSL_connect()"))
+        .filter(|l| {
+            ["cf_connect()", "step", "early"]
+                .iter()
+                .any(|w| l.contains(w))
+        })
+        .collect();
+    assert_eq!(
+        steps,
+        [
+            "[SSL] cf_connect()",
+            "[SSL] ossl_connect, step2",
+            &format!("[SSL] SSL_write_early_data(len={n}) -> 1, {n}"),
+            &format!("SSL sending {n} bytes of early data"),
+        ],
+        "{:#?}",
+        two.seen.lines
     );
 }
 

@@ -1680,11 +1680,10 @@ fn set_bio(ssl: NonNull<SSL>, bio: NonNull<openssl_sys::BIO>) {
     }
 }
 
-impl TlsSession for Session {
-    fn handshake(&mut self, io: &mut TlsIo<'_>) -> Result<Shaken, ErrorKind> {
-        if let Step::Done(checked) = &self.step {
-            return Ok(Shaken::Done(checked.clone()));
-        }
+impl Session {
+    /// The handshake as far as it goes (`ossl_connect`), one put off for
+    /// early data waiting for `early`, which it then writes first.
+    fn connect(&mut self, io: &mut TlsIo<'_>, early: Option<&[u8]>) -> Result<Shaken, ErrorKind> {
         self.waits = TlsWait::Nothing;
         if self.step == Step::Init {
             io.trace(format_args!("ossl_connect, step1"));
@@ -1693,11 +1692,18 @@ impl TlsSession for Session {
         }
         if self.step == Step::Handshake {
             io.trace(format_args!("ossl_connect, step2"));
-            // Put off, it waits for its early data.
-            if let Some(deferred) = self.deferred
-                && self.early == Early::None
+            if let Some(deferred) = self.deferred {
+                match (self.early, early) {
+                    // Put off, it waits for its early data.
+                    (Early::None, None) => return Ok(Shaken::Deferred(deferred)),
+                    (Early::None, Some(_)) => self.early = Early::Sending(0),
+                    _ => {}
+                }
+            }
+            if let Early::Sending(sent) = self.early
+                && self.write_early(io, early.unwrap_or_default(), sent)? == Handshake::Waiting
             {
-                return Ok(Shaken::Deferred(deferred));
+                return Ok(Shaken::Waiting);
             }
             match self.step2(io)? {
                 Handshake::Waiting => return Ok(Shaken::Waiting),
@@ -1735,7 +1741,15 @@ impl TlsSession for Session {
         }
         self.step = Step::Done(checked.clone());
         io.trace(format_args!("ossl_connect, done"));
-        if let Some(log) = &self.keylog {
+        Ok(Shaken::Done(checked))
+    }
+
+    /// A connect done, or put off, says where the secrets are logged
+    /// (`ssl_cf_connect`).
+    fn say_keylog(&self, io: &mut TlsIo<'_>, done: &Result<Shaken, ErrorKind>) {
+        if matches!(done, Ok(Shaken::Done(_) | Shaken::Deferred(_)))
+            && let Some(log) = &self.keylog
+        {
             log.with_name(|name| {
                 io.info(format_args!(
                     "SSLKEYLOGFILE set, all TLS secrets are logged to '{}'",
@@ -1747,7 +1761,17 @@ impl TlsSession for Session {
                 ));
             });
         }
-        Ok(Shaken::Done(checked))
+    }
+}
+
+impl TlsSession for Session {
+    fn handshake(&mut self, io: &mut TlsIo<'_>) -> Result<Shaken, ErrorKind> {
+        if let Step::Done(checked) = &self.step {
+            return Ok(Shaken::Done(checked.clone()));
+        }
+        let done = self.connect(io, None);
+        self.say_keylog(io, &done);
+        done
     }
 
     fn recv(&mut self, io: &mut TlsIo<'_>, buf: &mut [u8]) -> Result<Recv, RecvFailed> {
@@ -1929,16 +1953,12 @@ impl TlsSession for Session {
 
     fn handshake_early(&mut self, io: &mut TlsIo<'_>, early: &[u8]) -> Result<Shaken, ErrorKind> {
         assert!(self.deferred.is_some(), "a handshake put off");
-        self.waits = TlsWait::Nothing;
-        if self.early == Early::None {
-            self.early = Early::Sending(0);
+        if let Step::Done(checked) = &self.step {
+            return Ok(Shaken::Done(checked.clone()));
         }
-        if let Early::Sending(sent) = self.early
-            && self.write_early(io, early, sent)? == Handshake::Waiting
-        {
-            return Ok(Shaken::Waiting);
-        }
-        self.handshake(io)
+        let done = self.connect(io, Some(early));
+        self.say_keylog(io, &done);
+        done
     }
 
     fn early_accepted(&self) -> bool {

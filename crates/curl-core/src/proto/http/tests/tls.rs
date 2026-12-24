@@ -1891,7 +1891,16 @@ fn early_pair(most: usize, second: &[&[u8]], asks: bool) -> (Ran, Conversation) 
         0,
         "the first resumes none"
     );
-    let got = get_tls(&mut m, &libraries, "/", second.clone(), set);
+    let mut e = Easy::new();
+    e.set_libraries(libraries.clone());
+    let components = crate::components::Components::new().unwrap();
+    components.configure(b"ssl");
+    e.set_components(Some(components));
+    let got = get_with(&mut m, e, "/", second.clone(), |o| {
+        let url = format!("https://127.0.0.1:{PORT}/");
+        o.set_url(Some(url.as_bytes())).unwrap();
+        set(o);
+    });
     assert_eq!(got.result, Ok(()));
     assert_eq!(backend.log().resumed, 1);
     (got, second)
@@ -1925,8 +1934,24 @@ fn a_request_goes_as_early_data_where_the_server_takes_it() {
     assert_eq!(got.easy.report().earlydata_sent(), n as i64);
     // Its TLS is timed as the put-off handshake ends.
     assert!(got.easy.report().timings().appconnect() > Duration::ZERO);
+    // The put-off handshake is a connect of the filter's, said as one:
+    // it begins once the early data is taken, and what the server made of
+    // it is said once it is over.
     let accepted = format!("Server accepted {n} bytes of TLS early data.");
-    assert!(said(&got, &accepted), "{:?}", got.seen.text());
+    let text = got.seen.text();
+    let said: Vec<&str> = text
+        .iter()
+        .map(|l| l.trim_end())
+        .skip_while(|l| !l.contains("ssl_cf_set_earlydata"))
+        .filter(|l| l.contains("cf_connect()") || l.contains("early"))
+        .collect();
+    let first = [
+        &format!("[SSL] ssl_cf_set_earlydata(len={n}) -> {n}"),
+        "[SSL] cf_connect()",
+    ];
+    assert_eq!(said[..2], first, "{text:?}");
+    let last = ["[SSL] cf_connect() -> 0, done=1", &accepted];
+    assert_eq!(said[said.len() - 2..], last, "{text:?}");
 }
 
 /// The transfer's verbose output has the line `line`.

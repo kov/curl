@@ -175,8 +175,16 @@ impl TlsLayer {
         // Lent for writing only here: each loan's end tells the readers of
         // the session's objects.
         let mut session = session.get_mut();
+        // Each go at it is a connect of the filter's (`ssl_cf_connect`).
+        cx.of(*filter, format_args!("cf_connect()"));
         let mut io = TlsIo::new(below, cx, early, *filter, peer, own);
         let shaken = session.handshake_early(&mut io, bytes);
+        let (code, done) = match &shaken {
+            Ok(Shaken::Waiting) => (0, 0),
+            Ok(Shaken::Done(_) | Shaken::Deferred(_)) => (0, 1),
+            Err(kind) => (kind.number(), 0),
+        };
+        cx.of(*filter, format_args!("cf_connect() -> {code}, done={done}"));
         match shaken {
             Ok(Shaken::Waiting) => Ok(false),
             Ok(Shaken::Done(checked)) => {

@@ -898,7 +898,7 @@ where
                 kind.number()
             )),
         }
-        if matches!(done, Ok(Shaken::Done(_)))
+        if matches!(done, Ok(Shaken::Done(_) | Shaken::Deferred(_)))
             && let Some(log) = &self.keylog
         {
             log.with_name(|name| {

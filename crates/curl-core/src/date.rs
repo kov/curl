@@ -51,23 +51,27 @@ pub struct BadDate;
 /// byte, as C reads a string. A date without a time zone is in UTC.
 pub fn parse(date: &[u8]) -> Result<i64, BadDate> {
     let mut w = When::default();
-    let mut at = 0;
+    // What is left to read, and the byte before it.
+    let (mut rest, mut before) = (date, 0);
     for _ in 0..MAX_PARTS {
-        at += date[at..]
-            .iter()
-            .take_while(|&&b| CLASS[usize::from(b)] == Class::Other)
-            .count();
         // A part runs over letters or digits alone, so no part reaches
         // past a NUL: the date ends at the first one met here.
-        let Some(&first) = date.get(at) else {
-            break;
+        let first = loop {
+            match rest.split_first() {
+                Some((&b, after)) => match CLASS[usize::from(b)] {
+                    Class::Other => (rest, before) = (after, b),
+                    class => break class,
+                },
+                None => break Class::End,
+            }
         };
-        at = match CLASS[usize::from(first)] {
-            Class::Letter => name(date, at, &mut w)?,
-            Class::Digit => number(date, at, &mut w)?,
-            Class::End => break,
-            Class::Other => unreachable!("the separators were skipped"),
+        rest = match first {
+            Class::Letter => name(rest, &mut w)?,
+            Class::Digit => number(rest, before, &mut w)?,
+            Class::End | Class::Other => break,
         };
+        // No part ends in a sign, all a number asks of the byte before it.
+        before = 0;
     }
     let (Some(mon), Some(mday), Some(year)) = (w.mon, w.mday, w.year) else {
         return Err(BadDate);
@@ -133,76 +137,83 @@ struct When {
     zone: Option<i32>,
 }
 
-/// Read the name at `at`: the first of a weekday, a month and a time zone
-/// not yet known that it is (`datestring`). Where it ends.
-fn name(date: &[u8], at: usize, w: &mut When) -> Result<usize, BadDate> {
-    let len = date[at..]
-        .iter()
-        .take(NAME_LEN)
-        .take_while(|&&b| CLASS[usize::from(b)] == Class::Letter)
-        .count();
-    if len == NAME_LEN {
+/// Read the name `rest` starts with: a weekday, a month or a time zone,
+/// whichever it is, not yet known (`datestring`). What follows it.
+///
+/// No word names two of them, so the order C asks in does not show.
+fn name<'a>(rest: &'a [u8], w: &mut When) -> Result<&'a [u8], BadDate> {
+    // The word's first four letters as one number, the last lowest.
+    let (mut word, mut len) = (0u32, 0);
+    for &b in rest {
+        if CLASS[usize::from(b)] != Class::Letter {
+            break;
+        }
+        if len == NAME_LEN - 1 {
+            return Err(BadDate);
+        }
+        if len < 4 {
+            word = word << 8 | u32::from(b);
+        }
+        len += 1;
+    }
+    let (letters, after) = rest.split_at(len);
+    let three = match len {
+        3 => word,
+        4.. => word >> 8,
+        _ => 0,
+    } | 0x20_2020;
+    if let Some(day) = weekday(three)
+        && w.wday.is_none()
+        && (len == 3 || letters[3..].eq_ignore_ascii_case(REST_OF_DAY[usize::from(day)]))
+    {
+        w.wday = Some(day);
+    } else if len == 3
+        && w.mon.is_none()
+        && let Some(mon) = month(three)
+    {
+        w.mon = Some(mon);
+    } else if len <= 4
+        && w.zone.is_none()
+        && let Some(minutes) = zone(word)
+    {
+        w.zone = Some(minutes * 60);
+    } else {
         return Err(BadDate);
     }
-    let word = &date[at..at + len];
-    let end = Ok(at + len);
-    if w.wday.is_none() {
-        w.wday = weekday(word);
-        if w.wday.is_some() {
-            return end;
-        }
-    }
-    if w.mon.is_none() {
-        w.mon = month(word);
-        if w.mon.is_some() {
-            return end;
-        }
-    }
-    if w.zone.is_none() {
-        w.zone = zone(word);
-        if w.zone.is_some() {
-            return end;
-        }
-    }
-    Err(BadDate)
+    Ok(after)
 }
 
-/// Read the digits at `at`: a time of day if none is known yet, else a
-/// zone offset after a sign, a compact `YYYYMMDD`, a day of the month or
-/// a year, the first that applies and is not known yet (`datenum`). Where
-/// it ends.
-fn number(date: &[u8], at: usize, w: &mut When) -> Result<usize, BadDate> {
+/// Read the digits `rest` starts with, `before` the byte before them: a
+/// time of day if none is known yet, else a zone offset after a sign, a
+/// compact `YYYYMMDD`, a day of the month or a year, the first that
+/// applies and is not known yet (`datenum`). What follows them.
+fn number<'a>(rest: &'a [u8], before: u8, w: &mut When) -> Result<&'a [u8], BadDate> {
     // At most eight digits, leading zeros counted: a ninth fails. The
     // digits are read once, for the number and for the hour a time of
     // day starts with: a number of more digits than an hour is none.
     let mut val: u32 = 0;
     let mut digits = 0;
-    for &d in &date[at..] {
-        if !d.is_ascii_digit() {
-            break;
-        }
+    let mut after = rest;
+    while let Some((d, more)) = digit(after) {
         if digits == 8 {
             return Err(BadDate);
         }
-        val = val * 10 + u32::from(d - b'0');
+        val = val * 10 + d;
         digits += 1;
+        after = more;
     }
-    if w.dsecs.is_none()
-        && digits <= 2
-        && let Some((dsecs, end)) = time_of_day(date, at + digits, val)
+    if digits <= 2
+        && w.dsecs.is_none()
+        && let Some((dsecs, after)) = time_of_day(after, val)
     {
         w.dsecs = Some(dsecs);
-        return Ok(end);
+        return Ok(after);
     }
-    let end = Ok(at + digits);
-    let sign = at.checked_sub(1).map(|i| date[i]);
-    if w.zone.is_none() && digits == 4 && val <= 1400 && matches!(sign, Some(b'+' | b'-')) {
+    if digits == 4 && matches!(before, b'+' | b'-') && val <= 1400 && w.zone.is_none() {
         // An offset: hours and minutes ahead of UTC (`+`), or behind.
         let offset = i32::try_from((val / 100 * 60 + val % 100) * 60).expect("at most 14:99");
-        w.zone = Some(if sign == Some(b'+') { -offset } else { offset });
-        return end;
-    }
-    if digits == 8 {
+        w.zone = Some(if before == b'+' { -offset } else { offset });
+    } else if digits == 8 {
         // YYYYMMDD, only before any of its parts is known. A month of 00
         // leaves the month unknown, as C's -1 does: a later name may
         // still give it.
@@ -218,257 +229,192 @@ fn number(date: &[u8], at: usize, w: &mut When) -> Result<usize, BadDate> {
             .checked_sub(1)
             .map(|m| u8::try_from(m).expect("below 12"));
         w.mday = Some(val % 100);
-        return end;
-    }
-    if w.mday.is_none() && (1..32).contains(&val) {
+    } else if w.mday.is_none() && (1..32).contains(&val) {
         w.mday = Some(val);
-        return end;
-    }
-    if w.year.is_none() {
+    } else if w.year.is_none() {
         w.year = Some(match val {
             70..100 => val + 1900,
             0..70 => val + 2000,
             _ => val,
         });
-        return end;
+    } else {
+        return Err(BadDate);
     }
-    Err(BadDate)
+    Ok(after)
 }
 
-/// The rest of a time of day whose hour `hh`, of one or two digits, ends
-/// at `p`: `:MM:SS` or `:MM`, each of one or two digits, and where it
-/// ends (`match_time`). A leap second is allowed; a second `:` with no
-/// digit after it makes no time of day.
-fn time_of_day(date: &[u8], mut p: usize, hh: u32) -> Option<(u32, usize)> {
-    if hh >= 24 || date.get(p) != Some(&b':') {
+/// The rest of a time of day after its hour `hh`, of one or two digits:
+/// `:MM:SS` or `:MM`, each of one or two digits, and what follows it
+/// (`match_time`). A leap second is allowed; a second `:` with no digit
+/// after it makes no time of day.
+fn time_of_day(rest: &[u8], hh: u32) -> Option<(u32, &[u8])> {
+    if hh >= 24 {
         return None;
     }
-    let (mm, n) = one_or_two_digits(&date[p + 1..])?;
-    p += 1 + n;
+    let (mm, rest) = one_or_two_digits(rest.strip_prefix(b":")?)?;
     if mm >= 60 {
         return None;
     }
-    let mut ss = 0;
-    if date.get(p) == Some(&b':') {
-        let (secs, n) = one_or_two_digits(&date[p + 1..])?;
-        if secs > 60 {
-            return None;
-        }
-        ss = secs;
-        p += 1 + n;
-    }
-    Some((hh * 3600 + mm * 60 + ss, p))
+    let (ss, rest) = match rest.strip_prefix(b":") {
+        Some(rest) => one_or_two_digits(rest)?,
+        None => (0, rest),
+    };
+    (ss <= 60).then_some((hh * 3600 + mm * 60 + ss, rest))
 }
 
-/// A number of one or two digits at the start of `s`, and its length.
-fn one_or_two_digits(s: &[u8]) -> Option<(u32, usize)> {
-    let digit = |i: usize| {
-        s.get(i)
-            .filter(|b| b.is_ascii_digit())
-            .map(|b| u32::from(b - b'0'))
-    };
-    let first = digit(0)?;
-    Some(match digit(1) {
-        Some(second) => (first * 10 + second, 2),
-        None => (first, 1),
+/// The digit `s` starts with, and what follows it.
+#[inline]
+fn digit(s: &[u8]) -> Option<(u32, &[u8])> {
+    let (&b, rest) = s.split_first()?;
+    let d = b.wrapping_sub(b'0');
+    (d < 10).then_some((u32::from(d), rest))
+}
+
+/// A number of one or two digits at the start of `s`, and what follows it.
+#[inline]
+fn one_or_two_digits(s: &[u8]) -> Option<(u32, &[u8])> {
+    let (first, rest) = digit(s)?;
+    Some(match digit(rest) {
+        Some((second, rest)) => (first * 10 + second, rest),
+        None => (first, rest),
     })
 }
 
-/// The day of the week `word` names, three letters or whole, in any case;
-/// 0 for Monday (`checkday`).
-fn weekday(word: &[u8]) -> Option<u8> {
-    const DAYS: [&[u8]; 7] = [
-        b"monday",
-        b"tuesday",
-        b"wednesday",
-        b"thursday",
-        b"friday",
-        b"saturday",
-        b"sunday",
-    ];
-    static FIRST: [u32; 7] = {
-        let mut first = [0; 7];
-        let mut d = 0;
-        while d < 7 {
-            first[d] = folded3(DAYS[d]);
-            d += 1;
-        }
-        first
-    };
-    if word.len() < 3 {
-        return None;
-    }
-    let three = folded3(word);
-    let day = FIRST.iter().position(|&d| d == three)?;
-    (word.len() == 3 || word.eq_ignore_ascii_case(DAYS[day])).then_some(day as u8)
-}
-
-/// The month `word` names in three letters, in any case; 0 for January
-/// (`checkmonth`).
-fn month(word: &[u8]) -> Option<u8> {
-    static MONTHS: [u32; 12] = [
-        folded3(b"jan"),
-        folded3(b"feb"),
-        folded3(b"mar"),
-        folded3(b"apr"),
-        folded3(b"may"),
-        folded3(b"jun"),
-        folded3(b"jul"),
-        folded3(b"aug"),
-        folded3(b"sep"),
-        folded3(b"oct"),
-        folded3(b"nov"),
-        folded3(b"dec"),
-    ];
-    if word.len() != 3 {
-        return None;
-    }
-    let three = folded3(word);
-    MONTHS.iter().position(|&m| m == three).map(|m| m as u8)
-}
-
-/// The first three bytes of `word`, at least that long, in lower case, as
-/// one number: names are compared a number at a time, not a byte.
-const fn folded3(word: &[u8]) -> u32 {
-    u32::from_be_bytes([
-        0,
-        word[0].to_ascii_lowercase(),
-        word[1].to_ascii_lowercase(),
-        word[2].to_ascii_lowercase(),
-    ])
-}
-
-/// `word`, of two to four bytes, as one number, its bytes from the top
-/// and zeros after: two words are equal when their numbers are, as no
-/// name holds a zero byte.
+/// A word of up to four letters as one number, the last one lowest: names
+/// are compared a number at a time, not a byte, and branched on.
 const fn packed(word: &[u8]) -> u32 {
-    let mut bytes = [0; 4];
+    let mut n = 0;
     let mut i = 0;
     while i < word.len() {
-        bytes[i] = word[i];
+        n = n << 8 | word[i] as u32;
         i += 1;
     }
-    u32::from_be_bytes(bytes)
+    n
 }
 
-/// The seconds to add to a local time in the zone `word` names, in
+/// `Some` of the value beside the name whose number `$word` is.
+macro_rules! named {
+    ($word:expr, { $($name:ident => $value:expr),+ $(,)? }) => {{
+        $(const $name: u32 = packed(stringify!($name).as_bytes());)+
+        match $word {
+            $($name => Some($value),)+
+            _ => None,
+        }
+    }};
+}
+
+/// What follows the first three letters of each day's name, from Monday.
+const REST_OF_DAY: [&[u8]; 7] = [
+    b"day", b"sday", b"nesday", b"rsday", b"day", b"urday", b"day",
+];
+
+/// The day of the week whose name starts with the letters `three`, packed
+/// and in lower case; 0 for Monday (`checkday`).
+#[allow(non_upper_case_globals)]
+fn weekday(three: u32) -> Option<u8> {
+    named!(three, { mon => 0, tue => 1, wed => 2, thu => 3, fri => 4, sat => 5, sun => 6 })
+}
+
+/// The month whose name in three letters is `three`, packed and in lower
+/// case; 0 for January (`checkmonth`).
+#[allow(non_upper_case_globals)]
+fn month(three: u32) -> Option<u8> {
+    named!(three, {
+        jan => 0, feb => 1, mar => 2, apr => 3, may => 4, jun => 5,
+        jul => 6, aug => 7, sep => 8, oct => 9, nov => 10, dec => 11,
+    })
+}
+
+/// The minutes to add to a local time in the zone `word` names, packed, in
 /// capitals, for UTC (`checktz`).
-fn zone(word: &[u8]) -> Option<i32> {
-    // Minutes behind UTC. Daylight time is an hour less.
+fn zone(word: u32) -> Option<i32> {
+    // Daylight time is an hour less.
     const DST: i32 = -60;
-    // Military zones: A to Z, J not one.
-    static LETTERS: [Option<i32>; 26] = [
-        Some(-60),
-        Some(-2 * 60),
-        Some(-3 * 60),
-        Some(-4 * 60),
-        Some(-5 * 60),
-        Some(-6 * 60),
-        Some(-7 * 60),
-        Some(-8 * 60),
-        Some(-9 * 60),
-        None,
-        Some(-10 * 60),
-        Some(-11 * 60),
-        Some(-12 * 60),
-        Some(60),
-        Some(2 * 60),
-        Some(3 * 60),
-        Some(4 * 60),
-        Some(5 * 60),
-        Some(6 * 60),
-        Some(7 * 60),
-        Some(8 * 60),
-        Some(9 * 60),
-        Some(10 * 60),
-        Some(11 * 60),
-        Some(12 * 60),
-        Some(0),
-    ];
-    static NAMES: [(&[u8], i32); 44] = [
-        (b"NT", 11 * 60),
-        (b"UT", 0),
-        (b"ADT", 240 + DST),
-        (b"AST", 240),
-        (b"BST", DST),
-        (b"CAT", 600),
-        (b"CCT", -480),
-        (b"CDT", 360 + DST),
-        (b"CET", -60),
-        (b"CST", 360),
-        (b"EDT", 300 + DST),
-        (b"EET", -120),
-        (b"EST", 300),
-        (b"FST", -60 + DST),
-        (b"FWT", -60),
-        (b"GMT", 0),
-        (b"GST", -600),
-        (b"HDT", 600 + DST),
-        (b"HST", 600),
-        (b"JST", -540),
-        (b"MDT", 420 + DST),
-        (b"MET", -60),
-        (b"MST", 420),
-        (b"NZT", -720),
-        (b"PDT", 480 + DST),
-        (b"PST", 480),
-        (b"UTC", 0),
-        (b"WAT", 60),
-        (b"WET", 0),
-        (b"YDT", 540 + DST),
-        (b"YST", 540),
-        (b"AHST", 600),
-        (b"CEST", -60 + DST),
-        (b"EADT", -600 + DST),
-        (b"EAST", -600),
-        (b"IDLE", -720),
-        (b"IDLW", 720),
-        (b"MEST", -60 + DST),
-        (b"MESZ", -60 + DST),
-        (b"MEWT", -60),
-        (b"NZDT", -720 + DST),
-        (b"NZST", -720),
-        (b"WADT", -420 + DST),
-        (b"WAST", -420),
-    ];
-    static PACKED: [u32; 44] = {
-        let mut names = [0; 44];
-        let mut n = 0;
-        while n < 44 {
-            names[n] = packed(NAMES[n].0);
-            n += 1;
-        }
-        names
-    };
-    let minutes = match word {
-        &[letter] => letter
-            .is_ascii_uppercase()
-            .then(|| LETTERS[usize::from(letter - b'A')])
-            .flatten(),
-        _ if (2..=4).contains(&word.len()) => {
-            let word = packed(word);
-            PACKED
-                .iter()
-                .position(|&name| name == word)
-                .map(|i| NAMES[i].1)
-        }
-        _ => None,
-    };
-    minutes.map(|m| m * 60)
+    named!(word, {
+        NT => 11 * 60,
+        UT => 0,
+        ADT => 240 + DST,
+        AST => 240,
+        BST => DST,
+        CAT => 600,
+        CCT => -480,
+        CDT => 360 + DST,
+        CET => -60,
+        CST => 360,
+        EDT => 300 + DST,
+        EET => -120,
+        EST => 300,
+        FST => -60 + DST,
+        FWT => -60,
+        GMT => 0,
+        GST => -600,
+        HDT => 600 + DST,
+        HST => 600,
+        JST => -540,
+        MDT => 420 + DST,
+        MET => -60,
+        MST => 420,
+        NZT => -720,
+        PDT => 480 + DST,
+        PST => 480,
+        UTC => 0,
+        WAT => 60,
+        WET => 0,
+        YDT => 540 + DST,
+        YST => 540,
+        AHST => 600,
+        CEST => -60 + DST,
+        EADT => -600 + DST,
+        EAST => -600,
+        IDLE => -720,
+        IDLW => 720,
+        MEST => -60 + DST,
+        MESZ => -60 + DST,
+        MEWT => -60,
+        NZDT => -720 + DST,
+        NZST => -720,
+        WADT => -420 + DST,
+        WAST => -420,
+        // Military zones: A to Z, J not one.
+        A => -60,
+        B => -2 * 60,
+        C => -3 * 60,
+        D => -4 * 60,
+        E => -5 * 60,
+        F => -6 * 60,
+        G => -7 * 60,
+        H => -8 * 60,
+        I => -9 * 60,
+        K => -10 * 60,
+        L => -11 * 60,
+        M => -12 * 60,
+        N => 60,
+        O => 2 * 60,
+        P => 3 * 60,
+        Q => 4 * 60,
+        R => 5 * 60,
+        S => 6 * 60,
+        T => 7 * 60,
+        U => 8 * 60,
+        V => 9 * 60,
+        W => 10 * 60,
+        X => 11 * 60,
+        Y => 12 * 60,
+        Z => 0,
+    })
 }
 
 /// The seconds from 1970 to the start of `mday` of `mon` in `year`, plus
 /// `dsecs` (`time2epoch`). Days past the month's end run into the next.
 fn to_epoch(year: u32, mon: u8, mday: u32, dsecs: u32) -> i64 {
-    const CUMULATIVE_DAYS: [i64; 12] = [0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334];
+    static CUMULATIVE_DAYS: [u32; 12] = [0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334];
     // Leap days are counted to the year before when the date is before
     // March.
-    let y = i64::from(year) - i64::from(mon <= 1);
-    let leap_days = y / 4 - y / 100 + y / 400 - (1969 / 4 - 1969 / 100 + 1969 / 400);
+    let y = year - u32::from(mon <= 1);
+    let leap_days = y / 4 - y / 100 + y / 400;
     let days = (i64::from(year) - 1970) * 365
-        + leap_days
-        + CUMULATIVE_DAYS[usize::from(mon)]
-        + i64::from(mday)
+        + i64::from(leap_days + CUMULATIVE_DAYS[usize::from(mon)] + mday)
+        - (1969 / 4 - 1969 / 100 + 1969 / 400)
         - 1;
     days * 86_400 + i64::from(dsecs)
 }
@@ -615,18 +561,36 @@ mod tests {
         }
     }
 
+    /// Four digits are an offset only right after a sign: one that a
+    /// letter comes between is none.
+    #[test]
+    fn a_sign_counts_right_before_its_number() {
+        assert_eq!(parse(b"6 Nov 1994 +0100"), Ok(784_076_400));
+        assert_eq!(parse(b"6 Nov 1994 -0100"), Ok(784_083_600));
+        assert_eq!(parse(b"6 Nov 1994 +GMT0100"), Err(BadDate));
+        assert_eq!(parse(b"6 Nov 1994 +CET-0100"), Err(BadDate));
+    }
+
     /// unit4781: the names of days, months and zones.
     #[test]
     fn unit4781_names() {
+        // A word the parser reads a part of alone is no name.
+        let read = |word: &str| {
+            let mut w = When::default();
+            match name(word.as_bytes(), &mut w) {
+                Ok([]) => w,
+                Ok(_) | Err(BadDate) => When::default(),
+            }
+        };
         let index = |n: Option<u8>| n.map_or(-1, i32::from);
-        for &(name, want) in c_tests::UNIT4781_DAYS {
-            assert_eq!(index(weekday(name.as_bytes())), want, "{name}");
+        for &(word, want) in c_tests::UNIT4781_DAYS {
+            assert_eq!(index(read(word).wday), want, "{word}");
         }
-        for &(name, want) in c_tests::UNIT4781_MONTHS {
-            assert_eq!(index(month(name.as_bytes())), want, "{name}");
+        for &(word, want) in c_tests::UNIT4781_MONTHS {
+            assert_eq!(index(read(word).mon), want, "{word}");
         }
-        for &(name, want) in c_tests::UNIT4781_ZONES {
-            assert_eq!(zone(name.as_bytes()).unwrap_or(-1), want, "{name}");
+        for &(word, want) in c_tests::UNIT4781_ZONES {
+            assert_eq!(read(word).zone.unwrap_or(-1), want, "{word}");
         }
     }
 

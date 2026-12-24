@@ -4,17 +4,17 @@
 file: crates/curl-core/src/date.rs
 witness: curl-core date::tests::lib517_dates
 --- old
-        if secs > 60 {
+    (ss <= 60).then_some(
 --- new
-        if secs >= 60 {
+    (ss < 60).then_some(
 
 === an offset's sign is taken as written
 file: crates/curl-core/src/date.rs
 witness: curl-core date::tests::lib517_dates
 --- old
-        w.zone = Some(if sign == Some(b'+') { -offset } else { offset });
+        w.zone = Some(if before == b'+' { -offset } else { offset });
 --- new
-        w.zone = Some(if sign == Some(b'+') { offset } else { -offset });
+        w.zone = Some(if before == b'+' { offset } else { -offset });
 
 === a two-digit year is always this century's
 file: crates/curl-core/src/date.rs
@@ -38,25 +38,25 @@ witness: curl-core date::tests::lib517_dates
 file: crates/curl-core/src/date.rs
 witness: curl-core date::tests::lib517_dates
 --- old
-    let y = i64::from(year) - i64::from(mon <= 1);
+    let y = year - u32::from(mon <= 1);
 --- new
-    let y = i64::from(year);
+    let y = year;
 
 === a long weekday name is taken by its first three letters
 file: crates/curl-core/src/date.rs
 witness: curl-core date::tests::unit4781_names
 --- old
-    (word.len() == 3 || word.eq_ignore_ascii_case(DAYS[day])).then_some(day as u8)
+        && (len == 3 || letters[3..].eq_ignore_ascii_case(REST_OF_DAY[usize::from(day)]))
 --- new
-    Some(day as u8)
+        && (len == 3 || letters[3..].len() < 9)
 
 === a zone name is read in any case
 file: crates/curl-core/src/date.rs
 witness: curl-core date::tests::unit4781_names
 --- old
-        bytes[i] = word[i];
+        && let Some(minutes) = zone(word)
 --- new
-        bytes[i] = word[i] | 0x20;
+        && let Some(minutes) = zone(word & 0xdfdf_dfdf)
 
 === a compact date's month 00 is an error
 file: crates/curl-core/src/date.rs
@@ -90,9 +90,9 @@ witness: curl-core date::tests::six_parts_are_read_and_the_rest_ignored
 file: crates/curl-core/src/date.rs
 witness: curl-core date::tests::lib517_dates
 --- old
-        && digits <= 2
+    if digits <= 2
 --- new
-        && digits <= 3
+    if digits <= 3
 
 === a ninth digit is read as part of the number
 file: crates/curl-core/src/date.rs
@@ -121,8 +121,13 @@ witness: curl-core date::tests::a_time_and_a_compact_date_are_read_as_c_reads_th
 file: crates/curl-core/src/date.rs
 witness: curl-core date::tests::a_time_and_a_compact_date_are_read_as_c_reads_them
 --- old
-        let (secs, n) = one_or_two_digits(&date[p + 1..])?;
+        Some(rest) => one_or_two_digits(rest)?,
 --- new
-        let Some((secs, n)) = one_or_two_digits(&date[p + 1..]) else {
-            return Some((hh * 3600 + mm * 60, p));
-        };
+        Some(rest) => one_or_two_digits(rest).unwrap_or((0, rest)),
+
+=== a sign before the part a number follows is taken as its own
+file: crates/curl-core/src/date.rs
+witness: curl-core date::tests::a_sign_counts_right_before_its_number
+--- old
+        before = 0;
+--- new

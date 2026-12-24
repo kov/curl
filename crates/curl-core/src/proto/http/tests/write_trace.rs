@@ -464,20 +464,22 @@ impl WriteHandler for PausesTwice {
     }
 }
 
-/// A body paused is buffered, flushed at the unpause and paused again,
-/// then written, each step traced as C traces it.
-#[test]
-fn a_paused_body_is_traced_as_it_is_held_and_flushed() {
-    let reply = b"HTTP/1.1 200 OK\r\nContent-Length: 3\r\n\r\nabc";
+/// `reply` read by `writer`, unpaused after each of its calls, counted in
+/// `calls`: what the transfer came to, and its lines, with `== unpause`
+/// where each was.
+fn unpausing(
+    reply: &'static [u8],
+    writer: impl WriteHandler + 'static,
+    calls: &Lock<u32>,
+) -> (Result<(), ErrorKind>, Vec<String>) {
     let (mut m, _talk, _clock) = server(&[reply], false);
     let mut e = writing();
     let seen = Seen::default();
-    let writer = PausesTwice::default();
     let o = e.options_mut();
     o.set_url(Some(format!("http://127.0.0.1:{PORT}/").as_bytes()))
         .unwrap();
     o.output.verbose = true;
-    o.callbacks.write = Some(Handler::write(writer.clone()).unwrap());
+    o.callbacks.write = Some(Handler::write(writer).unwrap());
     o.callbacks
         .rare
         .set(
@@ -495,21 +497,37 @@ fn a_paused_body_is_traced_as_it_is_held_and_flushed() {
         if let Some(done) = m.info_read() {
             break done.result;
         }
-        let calls = *writer.0.lock().unwrap();
-        if calls > unpaused {
-            unpaused = calls;
+        let made = *calls.lock().unwrap();
+        if made > unpaused {
+            unpaused = made;
             seen.0
                 .lock()
                 .unwrap()
-                .push(("text", format!("== unpause after {calls}").into()));
-            m.pause(id, PauseRequest::CONT, &mut NoEvents).unwrap();
+                .push(("text", format!("== unpause after {made}").into()));
+            if let Err(e) = m.pause(id, PauseRequest::CONT, &mut NoEvents) {
+                let failed = format!("== unpause failed: {}", e.number());
+                seen.0.lock().unwrap().push(("text", failed.into()));
+            }
         }
     };
-    assert_eq!(result, Ok(()));
-    let lines: Vec<String> = seen
+    let lines = seen
         .text()
         .into_iter()
         .map(|l| l.trim_end().to_owned())
+        .collect();
+    (result, lines)
+}
+
+/// A body paused is buffered, flushed at the unpause and paused again,
+/// then written, each step traced as C traces it.
+#[test]
+fn a_paused_body_is_traced_as_it_is_held_and_flushed() {
+    let reply = b"HTTP/1.1 200 OK\r\nContent-Length: 3\r\n\r\nabc";
+    let writer = PausesTwice::default();
+    let (result, lines) = unpausing(reply, writer.clone(), &writer.0);
+    assert_eq!(result, Ok(()));
+    let lines: Vec<String> = lines
+        .into_iter()
         .filter(|l| l.starts_with("[WRITE] [OUT]") || l.starts_with("=="))
         .collect();
     assert_eq!(
@@ -526,6 +544,46 @@ fn a_paused_body_is_traced_as_it_is_held_and_flushed() {
             [WRITE] [OUT] flush
             [WRITE] [OUT] wrote 3 body bytes, type=1 -> 3
             [WRITE] [OUT] done"
+        )
+    );
+}
+
+/// Pauses at the body, and refuses it as it comes again.
+#[derive(Clone, Default)]
+struct PausesThenRefuses(Arc<Lock<u32>>);
+
+impl WriteHandler for PausesThenRefuses {
+    fn write(&self, _: &mut crate::handler::WriteCx<'_>, _: &[u8]) -> Write {
+        let mut calls = self.0.lock().unwrap();
+        *calls += 1;
+        match *calls {
+            1 => Write::Pause,
+            _ => Write::Fail,
+        }
+    }
+}
+
+/// Held output refused at the unpause fails it there, and the transfer
+/// where C next writes or flushes: a response already whole has nothing
+/// more to write, so its request is done, and fails as it ends
+/// (`Curl_cw_out_done`). One with more to come fails at that.
+#[test]
+fn held_output_refused_fails_the_request_where_c_next_meets_it() {
+    let whole = b"HTTP/1.1 200 OK\r\nContent-Length: 3\r\n\r\nabc";
+    let writer = PausesThenRefuses::default();
+    let (result, lines) = unpausing(whole, writer.clone(), &writer.0);
+    assert_eq!(result, Err(ErrorKind::WriteError));
+    assert_eq!(*writer.0.lock().unwrap(), 2);
+    let after: Vec<String> = lines
+        .into_iter()
+        .skip_while(|l| !l.starts_with("== unpause failed"))
+        .collect();
+    assert_eq!(
+        after[..3],
+        expect(
+            "== unpause failed: 23
+            [WRITE] [OUT] done
+            [WRITE] client_flush(eos=1) -> 23"
         )
     );
 }

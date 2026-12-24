@@ -116,7 +116,7 @@ impl WsStage {
         }
         let mut result = after
             .out
-            .flush(cx, after.pausable)
+            .flush(cx, after.pausable, super::FlushBy::Unpause)
             .and_then(|()| self.decode(cx, after));
         if result.is_ok() {
             result = send_pending(cx);
@@ -163,10 +163,10 @@ impl WsStage {
         }
         if !self.raw {
             self.held(cx, "flush")?;
-            after.out.flush(cx, after.pausable)?;
+            after.out.flush(cx, after.pausable, by)?;
             self.decode(cx, after)?;
         }
-        after.out.flush(cx, after.pausable)
+        after.out.flush(cx, after.pausable, by)
     }
 
     /// Decode what is held, while the handler takes it (`ws_dec_pass`

@@ -85,9 +85,7 @@ witness: curl-core deliver::tests::included_header_lines_go_to_the_write_handler
 file: crates/curl-core/src/deliver/mod.rs
 witness: curl-core deliver::tests::failed_output_stays_failed
 --- old
-        if result.is_err() {
-            self.state = OutState::Failed;
-        }
+            self.state = OutState::Failed { held };
 --- new
 
 === a body over the size limit is delivered whole
@@ -510,3 +508,19 @@ witness: curl-core deliver::tests::an_unpause_from_the_notify_callback_replays_a
             .pause_replaying(id, req, super::Replay::AtItsStep, ev)
 --- new
             .pause_replaying(id, req, super::Replay::AtOnce, ev)
+
+=== a refused replay ends the request at once
+file: crates/curl-core/src/deliver/mod.rs
+witness: curl-core proto::http::tests::write_trace::held_output_refused_fails_the_request_where_c_next_meets_it
+--- old
+        if by == FlushBy::Pass && matches!(self.state, OutState::Failed { .. }) {
+--- new
+        if by == FlushBy::Unpause && matches!(self.state, OutState::Failed { .. }) {
+
+=== a request whose held output was refused ends well
+file: crates/curl-core/src/deliver/mod.rs
+witness: curl-core proto::http::tests::write_trace::held_output_refused_fails_the_request_where_c_next_meets_it
+--- old
+            OutState::Failed { held: true } => Err(ErrorKind::WriteError),
+--- new
+            OutState::Failed { held: true } => Ok(()),

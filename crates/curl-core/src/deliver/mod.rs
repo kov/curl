@@ -331,7 +331,7 @@ impl Pipeline {
                 by,
             );
         }
-        self.out.flush(cx, pausable)
+        self.out.flush(cx, pausable, by)
     }
 
     /// The body goes to `listing`, a wildcard download's, in place of
@@ -356,7 +356,8 @@ impl Pipeline {
     /// request, and the content decoders are told the body ended
     /// (`Curl_client_flush` with `eos`), unless the gate holds body they
     /// have not been given (`cw_pause_flush`'s `eos && !ctx->buf`). A
-    /// coded body cut short fails here.
+    /// coded body cut short fails here, and output whose replay failed
+    /// with nothing written since to say so (`cw_out_do_flush`).
     pub(crate) fn done<H: Host>(
         pipeline: Option<&mut Pipeline>,
         cx: &mut StepCx<'_, H>,
@@ -377,6 +378,7 @@ impl Pipeline {
                     }
                     _ => Ok(()),
                 }
+                .and_then(|()| p.out.ended())
             }
             None => Ok(()),
         };
@@ -1203,8 +1205,10 @@ enum OutState {
     /// Output a write handler paused on, held until it is replayed, with
     /// what came after it.
     Held(HeldOutput),
-    /// A write failed: no handler is called again (#13337).
-    Failed,
+    /// A write failed: no handler is called again (#13337). Whether it
+    /// had held output before it, which C's flushes say again
+    /// (`ctx->errored`).
+    Failed { held: bool },
 }
 
 impl ClientOut {
@@ -1245,7 +1249,18 @@ impl ClientOut {
 
     /// Replay held output until it is all delivered or a handler pauses
     /// again (`cw_out_flush_chain`).
-    fn flush<H: Host>(&mut self, cx: &mut StepCx<'_, H>, pausable: bool) -> Result<(), ErrorKind> {
+    /// Output that failed before is told to an unpause, whose flush in C
+    /// is this one, and not to a pass of the transfer's, which C does not
+    /// make: the next write says it, or the request's end.
+    fn flush<H: Host>(
+        &mut self,
+        cx: &mut StepCx<'_, H>,
+        pausable: bool,
+        by: FlushBy,
+    ) -> Result<(), ErrorKind> {
+        if by == FlushBy::Pass && matches!(self.state, OutState::Failed { .. }) {
+            return Ok(());
+        }
         if matches!(self.state, OutState::Held(_)) && !handler_paused(cx) {
             write_trace(cx, format_args!("[OUT] flush"));
         }
@@ -1268,7 +1283,7 @@ impl ClientOut {
             self.replay(cx, pausable)?;
         }
         match &mut self.state {
-            OutState::Failed => Err(ErrorKind::WriteError),
+            OutState::Failed { .. } => Err(ErrorKind::WriteError),
             OutState::Held(held) => {
                 buffering(cx, bytes.len(), held.held());
                 held.append(kind, bytes)?;
@@ -1290,7 +1305,7 @@ impl ClientOut {
 
     fn replay<H: Host>(&mut self, cx: &mut StepCx<'_, H>, pausable: bool) -> Result<(), ErrorKind> {
         let held = match &mut self.state {
-            OutState::Failed => return Err(ErrorKind::WriteError),
+            OutState::Failed { .. } => return Err(ErrorKind::WriteError),
             OutState::Direct => return Ok(()),
             OutState::Held(held) => held,
         };
@@ -1318,9 +1333,23 @@ impl ClientOut {
     /// Any error ends the output for good.
     fn fail_on(&mut self, result: Result<(), ErrorKind>) -> Result<(), ErrorKind> {
         if result.is_err() {
-            self.state = OutState::Failed;
+            let held = match self.state {
+                OutState::Failed { held } => held,
+                OutState::Held(_) => true,
+                OutState::Direct => false,
+            };
+            self.state = OutState::Failed { held };
         }
         result
+    }
+
+    /// The request's end flushes what is left: a failure of held output is
+    /// told then, if nothing has since.
+    fn ended(&self) -> Result<(), ErrorKind> {
+        match self.state {
+            OutState::Failed { held: true } => Err(ErrorKind::WriteError),
+            _ => Ok(()),
+        }
     }
 
     fn holds_output(&self) -> bool {

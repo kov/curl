@@ -365,12 +365,20 @@ witness: curl-core proto::ftp::tests::a_data_connection_whose_goodbye_waits_is_n
         if false {
 
 === FTP's DONE waits for its answer without reading first
-file: crates/curl-core/src/proto/ftp.rs
+file: crates/curl-core/src/proto/pingpong/drive.rs
 witness: curl-core proto::ftp::tests::done_reads_once_before_it_waits
 --- old
-                let read_first = pc.pp.holds_reply();
+    let read_first = reader == Reader::Ftp && !sends_only && pp.holds_reply();
 --- new
-                let read_first = false;
+    let read_first = false;
+
+=== FTP's DONE reads an answer before the command it awaits one to has gone
+file: crates/curl-core/src/proto/ftp.rs
+witness: curl-core proto::ftp::tests::a_reply_ahead_of_a_command_partly_sent_waits_for_it_to_go
+--- old
+                        if flushed.is_ok() && pc.pp.needs_flush() {
+--- new
+                        if false {
 
 === a read asks for more than is left of the size said
 file: crates/curl-core/src/proto/xfer.rs

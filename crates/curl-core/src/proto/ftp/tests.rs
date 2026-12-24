@@ -6838,6 +6838,40 @@ fn the_commands_after_a_transfer_go_as_c_sends_them() {
     assert_eq!(after, "");
 }
 
+/// A server that answers ahead of a command after the transfer, while
+/// that command is partly sent, is not read until it has gone: the
+/// commands go whole and in turn (`getftpresponse`, test 2016).
+#[test]
+fn a_reply_ahead_of_a_command_partly_sent_waits_for_it_to_go() {
+    use crate::conn::io::ScriptedSend::Takes;
+    let mut replies = LOGIN_AND_SETUP.to_vec();
+    replies.push(b"150 here\r\n226 done\r\n");
+    replies.push(b"200 first\r\n200 early one\r\n200 early two\r\n");
+    // The login's and the setup's commands and the first `NOOP` whole,
+    // then `SITE` cut short at each send but its last.
+    let mut script = [Takes(usize::MAX); 11];
+    script[8..].copy_from_slice(&[Takes(3), Takes(3), Takes(0)]);
+    let control = Conversation::replies(&replies, false)
+        .greeting()
+        .scripted_sends(&script);
+    let file = data(b"hello");
+    let mut m = serving(&[&control], &[&file]);
+    let (id, _, text) = added(&mut m, URL, |o| {
+        o.line
+            .make_mut()
+            .unwrap()
+            .postquote
+            .set([&b"NOOP"[..], b"SITE a longer one", b"NOOP"])
+            .unwrap();
+    });
+    let result = drive_to_completion(&mut m, id, &mut NoEvents).unwrap();
+    assert_eq!(result, Ok(()), "{}", text.text());
+    assert_eq!(control.script_left(), 0);
+    let sent = received(&control);
+    let after = sent.split_once("RETR f\r\n").unwrap().1;
+    assert_eq!(after, "NOOP\r\nSITE a longer one\r\nNOOP\r\n");
+}
+
 /// A range cut short is aborted with `ABOR`, and as whether that worked
 /// is not known the control connection is closed, whatever the verdict
 /// (`ftp_done`): the next transfer logs in again.

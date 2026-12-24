@@ -395,9 +395,8 @@ pub(crate) fn runs_done<H: Host>(
     exchanged: bool,
     round: &mut Blocking,
 ) -> Result<(bool, Instant), ErrorKind> {
-    let said = "server response timeout";
     let limit = ResponseLimit::server(limit);
-    runs_done_said(cx, pp, carrier, limit, exchanged, round, said, false, true)
+    runs_done_as(cx, pp, carrier, limit, exchanged, round, Reader::Machine)
 }
 
 /// What the wait for an answer is held to: the server's
@@ -431,31 +430,38 @@ impl ResponseLimit {
     }
 }
 
-/// `runs_done`, the server's time to answer running out said as `said`,
-/// and running at once if `read_first`: FTP's own blocking read says it its
-/// way and does not wait while its buffer holds anything, the line that
-/// ended the last reply among it (`getftpresponse`), so it reads the socket
-/// once, whatever that finds, before it first waits. The timer is said
-/// each round only if `expires`: FTP's read sets none.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the blocking drive's own, with what FTP's differs in"
-)]
-pub(crate) fn runs_done_said<H: Host>(
+/// Whose blocking drive runs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Reader {
+    /// `Curl_pp_statemach` with `block`: says the timer each round.
+    Machine,
+    /// FTP's own blocking read (`getftpresponse`), which says no timer and
+    /// does not wait while its buffer holds anything, the line that ended
+    /// the last reply among it: it reads the socket once, whatever that
+    /// finds, before it first waits. While a command is partly sent it
+    /// waits to send alone: a reply that came early is read once the
+    /// command has gone.
+    Ftp,
+}
+
+/// `runs_done` for `reader`, held to `limit`.
+pub(crate) fn runs_done_as<H: Host>(
     cx: &mut StepCx<'_, H>,
     pp: &Pingpong,
     carrier: &mut Carrier<'_>,
     limit: ResponseLimit,
     exchanged: bool,
     round: &mut Blocking,
-    said: &str,
-    read_first: bool,
-    expires: bool,
+    reader: Reader,
 ) -> Result<(bool, Instant), ErrorKind> {
     let now = cx.now();
+    let sends_only = reader == Reader::Ftp && pp.needs_flush();
+    let ready = |carrier: &mut Carrier<'_>| {
+        !sends_only && holds(pp, carrier) || carrier.ready_now(waits(pp))
+    };
     if let Some(since) = round.polling {
         let ends = poll_ends(cx, pp, limit, since);
-        let ready = holds(pp, carrier) || carrier.ready_now(waits(pp));
+        let ready = ready(carrier);
         if !ready && now < ends {
             return Ok((false, ends));
         }
@@ -471,15 +477,19 @@ pub(crate) fn runs_done_said<H: Host>(
             return Err(trace::fail(
                 cx,
                 ErrorKind::OperationTimedout,
-                format_args!("{said}"),
+                match reader {
+                    Reader::Machine => format_args!("server response timeout"),
+                    Reader::Ftp => format_args!("FTP response timeout"),
+                },
             ));
         }
     };
     // Said before the poll, unless bytes are held (`pp->overflow`).
-    if expires && !pp.unscanned() {
+    if reader == Reader::Machine && !pp.unscanned() {
         cx.server_response_said(left);
     }
-    if read_first || holds(pp, carrier) || carrier.ready_now(waits(pp)) {
+    let read_first = reader == Reader::Ftp && !sends_only && pp.holds_reply();
+    if read_first || ready(carrier) {
         crate::progress::check(cx, exchanged)?;
         return Ok((true, now));
     }

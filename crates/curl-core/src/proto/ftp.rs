@@ -21,7 +21,7 @@ use curl_alloc::{TryArc, TryVec as _};
 use self::data::{DataConn, DataTls, Reached};
 use self::path::{Path, PathError, TypeCode};
 use super::login::{LoginCx, Talk};
-use super::pingpong::drive::{self, Read};
+use super::pingpong::drive::{self, Read, Reader};
 use super::pingpong::ftp::Ftp as Ends;
 use super::pingpong::{ClearOrTls, Pingpong, TlsGate, UpgradeReady, tls_gate, upgrade_refused};
 use super::ready::ConnReady;
@@ -3211,17 +3211,14 @@ impl Request {
             let read = {
                 let (pc, mut carrier) = ftp_of(lease);
                 let round = &mut self.round;
-                let read_first = pc.pp.holds_reply();
-                let ran = drive::runs_done_said(
+                let ran = drive::runs_done_as(
                     cx,
                     &pc.pp,
                     &mut carrier,
                     limit,
                     exchanged,
                     round,
-                    "FTP response timeout",
-                    read_first,
-                    false,
+                    Reader::Ftp,
                 );
                 match ran {
                     Ok((false, due)) => {
@@ -3230,6 +3227,12 @@ impl Request {
                     }
                     Ok((true, _)) => {
                         let flushed = drive::flush(cx, &mut pc.pp, &mut carrier);
+                        // No answer is read before the command it is to
+                        // has gone: one that came early is not its answer,
+                        // and the next command could not be built.
+                        if flushed.is_ok() && pc.pp.needs_flush() {
+                            continue;
+                        }
                         let read = flushed.and_then(|()| self.read_whole(cx, pc, &mut carrier));
                         read.map(|(code, size)| {
                             self.ending_read += size as u64;
@@ -3279,6 +3282,10 @@ impl Request {
             && e == ErrorKind::OperationTimedout
         {
             trace::fail(cx, e, format_args!("control connection looks dead"));
+            lease.get().mark_close();
+        }
+        // A command after the transfer is left partly sent.
+        if self.ending == Some(Ending::Postquote) && ftp_of(lease).0.pp.needs_flush() {
             lease.get().mark_close();
         }
         self.ending = None;

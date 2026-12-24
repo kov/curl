@@ -370,7 +370,8 @@ so: weaknesses kept because C has them.
   an HTTP/2 stream with `HTTP_1_1_REQUIRED` on a fresh connection, the request is made again
   in HTTP/1.1 with its body from the start, as any request made again is: a file is sought
   back and sent whole, and a body that cannot be rewound, such as standard input, fails with
-  `CURLE_SEND_FAIL_REWIND` (65). C sets that request up without a rewind: a body from the read
+  `CURLE_SEND_FAIL_REWIND` (65). The request reset is over without a word, where C says
+  "Empty reply from server" of it as it makes it again. C sets that request up without a rewind: a body from the read
   callback goes as what is left of it, so `echo hello | curl --http2-prior-knowledge -T -`
   sends an empty body and exits 0, and a file fails with `CURLE_READ_ERROR` (26). On Windows a
   seek of a pipe succeeds without moving, for both: piped standard input is "rewound" and

@@ -2395,14 +2395,21 @@ fn step_state<H: Host>(
                 Err(ErrorKind::Http2Stream)
                     if x.proto.h1_required() && run.asked != AskedBy::Push =>
                 {
-                    trace::info(cx, format_args!("Downgrades to HTTP/1.1"));
-                    x.proto.downgrade();
-                    x.lease.get().stream_close();
-                    trace::reset_fail(cx);
-                    (
-                        TransferState::Done(x.retried(Ok(()), Reached::Short)),
-                        Wake::Again,
-                    )
+                    // Asked first whether it is to be made again anyway,
+                    // counted as such, as over a connection reused.
+                    match retry_request(run, &mut x, cx, false) {
+                        Ok(_) => {
+                            trace::info(cx, format_args!("Downgrades to HTTP/1.1"));
+                            x.proto.downgrade();
+                            x.lease.get().stream_close();
+                            trace::reset_fail(cx);
+                            (
+                                TransferState::Done(x.retried(Ok(()), Reached::Short)),
+                                Wake::Again,
+                            )
+                        }
+                        Err(e) => (TransferState::Exchanging(x).fail(e), Wake::Again),
+                    }
                 }
                 Err(e) => (TransferState::Exchanging(x).fail(e), Wake::Again),
                 // `Curl_sendrecv` looks at the time limit again, but the

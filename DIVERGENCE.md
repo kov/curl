@@ -1018,7 +1018,7 @@ so: weaknesses kept because C has them.
   16 within 0.1 s; the rewrite 56, 16, 16 at once). Pinned by
   `a_failed_read_fails_every_stream_on_the_connection`
   (`crates/curl-core/src/proto/http/tests/h2.rs`) and, for a pushed transfer refused memory,
-  `a_push_that_cannot_start_leaves_nothing_running` (`crates/curl-core/tests/torture.rs`).
+  `a_read_refused_memory_fails_a_push_it_started` (`crates/curl-core/tests/torture.rs`).
 
 - **A failure of an HTTP/3 connection runs every transfer on it at once.** When a read of a
   QUIC connection fails, or the library's call on it does (a stream's bytes the HTTP/3

@@ -1858,7 +1858,6 @@ fn push_scenario_of(replies: &[&'static [u8]]) -> Result<PushRun, OutOfMemory> {
 fn a_push_that_cannot_start_leaves_nothing_running() {
     let mut limit = 0;
     let mut discarded = 0;
-    let mut failed_by_read = 0;
     let mut unadded = 0;
     loop {
         let live = track::live_tracked();
@@ -1867,14 +1866,11 @@ fn a_push_that_cannot_start_leaves_nothing_running() {
             if run.running != 0 {
                 track::untracked(|| panic!("refusing {limit}, transfers still run: {run:?}"));
             }
-            // A refusal as a started push's own frame is read fails the
-            // parent's read, and with it the session's: the push fails as
-            // it next runs, not left to its timeout.
-            if run.added && run.unpushed == 0 && run.parent == Some(Err(ErrorKind::RecvError)) {
-                track::untracked(|| {
-                    assert_eq!(run.pushed_messages, 1, "refusing {limit}: {run:?}")
-                });
-                failed_by_read += 1;
+            // Once the push is started, its frames are read, and what they
+            // ask of the session is done, with no more memory: there is
+            // nothing left to refuse.
+            if run.added && run.unpushed == 0 {
+                track::untracked(|| assert!(!refused, "refusing {limit}: {run:?}"));
             }
         }
         assert_eq!(
@@ -1919,24 +1915,18 @@ fn a_push_that_cannot_start_leaves_nothing_running() {
     }
     assert!(discarded > 0, "no refusal fell in the push's start");
     assert!(unadded > 0, "no refusal fell in the push's adding");
-    assert!(
-        failed_by_read > 0,
-        "no refusal failed a read with the push running"
-    );
     track::untracked(|| {
-        eprintln!(
-            "torture: {limit} allocations, {discarded} in a push's start, \
-             {failed_by_read} failing a read with it running"
-        );
+        eprintln!("torture: {limit} allocations, {discarded} in a push's start");
     });
 }
 
-/// A read refused memory partway, as it routes a stream a push it took
-/// was promised on, fails the parent's read and with it the session's:
+/// A read refused memory partway, as it keeps the fields of a later
+/// promise, fails the parent's read and with it the session's, as any
+/// failure of what hears the session does:
 /// what the session took of the bytes is gone, so the pushes already
 /// started, their bodies still to come, fail as they next run rather than
 /// read the session again (`DIVERGENCE.md`). Four promises in one read,
-/// so that routing the last one's stream needs room the table lacks.
+/// so that a refusal finds one, two and three pushes started.
 fn a_read_refused_memory_fails_a_push_it_started() {
     const PROMISES: &[u8] = b"S\nH 1 0\n:status: 200\n\n\
         PP 1 2\n:method: GET\n:scheme: http\n:authority: 127.0.0.1\n:path: /a\n\n\
@@ -1952,10 +1942,17 @@ fn a_read_refused_memory_fails_a_push_it_started() {
         let (outcome, refused) =
             track::fail_once_after(limit, || push_scenario_of(&[PROMISES, BODIES, b""]));
         if let Ok(run) = &outcome
-            && run.parent == Some(Err(ErrorKind::OutOfMemory))
-            && run.pushes_failed > 0
+            && run.parent == Some(Err(ErrorKind::RecvError))
+            && run.accepted > 0
         {
-            failed += 1;
+            track::untracked(|| {
+                assert_eq!(
+                    (run.pushed_messages, run.pushes_failed, run.running),
+                    (run.accepted, run.accepted, 0),
+                    "refusing {limit}: {run:?}"
+                )
+            });
+            failed = failed.max(run.pushes_failed);
         }
         if !refused {
             let run = outcome.expect("nothing refused");
@@ -1965,9 +1962,9 @@ fn a_read_refused_memory_fails_a_push_it_started() {
         limit += 1;
         assert!(limit < 100_000, "the scenario never ran to the end");
     }
-    assert!(
-        failed > 0,
-        "no refusal in a read failed the pushes it started"
+    assert_eq!(
+        failed, 3,
+        "the most pushes a refusal in a read failed with it"
     );
 }
 

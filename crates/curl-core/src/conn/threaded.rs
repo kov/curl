@@ -988,8 +988,9 @@ mod tests {
     /// A query asked is not told answered before its answer comes.
     #[test]
     fn a_query_asked_is_not_answered_before_it_comes() {
+        const DELAY: Duration = Duration::from_secs(1);
         let held = DebugVars {
-            delay: Some(Duration::from_secs(1)),
+            delay: Some(DELAY),
             ..DebugVars::default()
         };
         let mut r = ThreadedResolver::with_debug(Threads::MULTI, held).unwrap();
@@ -998,8 +999,16 @@ mod tests {
             (Family::V6, false, true),
             (Family::Any, false, false),
         ] {
-            let mut resolve = start(&mut r, b"localhost", family);
-            let part = resolve.partial().unwrap().expect("it goes on until taken");
+            // Looked at within the delay: a busy machine may run this
+            // thread again only once the answers have come.
+            let part = loop {
+                let asked = std::time::Instant::now();
+                let mut resolve = start(&mut r, b"localhost", family);
+                let part = resolve.partial().unwrap().expect("it goes on until taken");
+                if asked.elapsed() < DELAY {
+                    break part;
+                }
+            };
             assert_eq!((part.v6_answered, part.v4_answered), (v6, v4), "{family:?}");
         }
     }

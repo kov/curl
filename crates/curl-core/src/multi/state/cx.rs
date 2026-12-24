@@ -908,6 +908,13 @@ impl<H: Host> StepCx<'_, H> {
         rate.allowance(way, limits, pause, now)
     }
 
+    /// How many bytes a step of its limit lets the transfer receive, if
+    /// it has one (`Curl_rlimit_per_step`).
+    pub(crate) fn recv_per_step(&mut self) -> Option<std::num::NonZeroU64> {
+        let (rate, limits, _, _) = self.rate_parts();
+        rate.per_step(Way::Recv, limits)
+    }
+
     /// `n` bytes moved `way`: the limit takes them (`Curl_rlimit_drain`).
     pub(crate) fn rate_drain(&mut self, way: Way, n: usize) {
         let (rate, limits, pause, now) = self.rate_parts();

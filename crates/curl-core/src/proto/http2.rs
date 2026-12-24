@@ -76,6 +76,10 @@ pub(crate) struct H2Conn {
     /// Each open stream's transfer, with the receive window last asked
     /// for it (`local_window_size`).
     routes: Routes<StreamId, i32>,
+    /// The receive window streams start with, as the settings the session
+    /// submitted say it; none for one made by an upgrade, whose settings
+    /// the request sent (`initial_win_size`).
+    first_window: Option<u32>,
     /// The peer's limit on streams open at once, as last traced: C's
     /// guess until the peer says, 100 (`max_concurrent_streams`).
     max_said: u32,
@@ -278,6 +282,10 @@ impl H2Conn {
                 broken: false,
                 sent_goaway: false,
                 routes: Routes::new(),
+                first_window: settings.iter().find_map(|s| match s {
+                    Setting::InitialWindowSize(n) => Some(*n),
+                    _ => None,
+                }),
                 max_said: MAX_SAID_FIRST,
                 held: Vec::new(),
                 line: Vec::new(),
@@ -289,6 +297,17 @@ impl H2Conn {
 
     pub(crate) fn session(&mut self) -> &mut dyn Session {
         &mut self.session
+    }
+
+    /// The next stream's receive window is to start at `window`: the peer
+    /// is told, unless it was last (`cf_h2_update_settings`).
+    pub(crate) fn start_streams_at(&mut self, window: u32) -> Result<(), FrameError> {
+        if self.first_window != Some(window) {
+            self.session
+                .submit_settings(&[Setting::InitialWindowSize(window)])?;
+            self.first_window = Some(window);
+        }
+        Ok(())
     }
 
     /// How many transfers it takes at once, with `attached` on it
@@ -1029,13 +1048,22 @@ impl H2Conn {
     }
 }
 
+/// The receive window a transfer's stream starts with, as the settings
+/// say it: what a step of its rate limit takes, if that is less than
+/// C's, and at least 8 KiB, as servers may be unhappy with less
+/// (`cf_h2_initial_win_size`).
+pub(crate) fn first_window(per_step: Option<std::num::NonZeroU64>) -> u32 {
+    let step = per_step.and_then(|n| u32::try_from(n.get()).ok());
+    step.map_or(STREAM_WINDOW, |n| n.clamp(8192, STREAM_WINDOW))
+}
+
 /// The settings a client sends (`populate_settings`), letting the server
 /// open `max_streams` at once, and push responses if the application
-/// takes them.
-pub(crate) fn settings(max_streams: u32, push: bool) -> [Setting; 3] {
+/// takes them, each stream's receive window `window` at first.
+pub(crate) fn settings(max_streams: u32, push: bool, window: u32) -> [Setting; 3] {
     [
         Setting::MaxConcurrentStreams(max_streams),
-        Setting::InitialWindowSize(STREAM_WINDOW),
+        Setting::InitialWindowSize(window),
         Setting::EnablePush(push),
     ]
 }

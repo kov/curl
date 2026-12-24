@@ -1891,6 +1891,67 @@ fn the_settings_say_the_multi_s_streams() {
     assert!(ran.request.starts_with(b"S MCS=7;IWS=65536;EP=0;\n"));
 }
 
+/// The settings give each stream the window a step of the transfer's
+/// rate limit takes, no less than 8 KiB (`cf_h2_initial_win_size`), and a
+/// later request whose window is another says so before it goes
+/// (`cf_h2_update_settings`). The C tool sends the same to nghttpd with
+/// `--http2-prior-knowledge` and `--limit-rate` changed by `--next`.
+#[test]
+fn a_rate_limit_sets_the_window_streams_start_with() {
+    let limits = |first: u64, second: u64| {
+        let ([(a, sa), (b, sb)], sent) = h2_pair_added(
+            &[&[b"S 100\nH 1 0\n:status: 200\n\n", WINDOW_SENT, SECOND]],
+            true,
+            |_| {},
+            |i, o| {
+                o.http.pipewait = true;
+                o.flow.make_mut().unwrap().max_recv_speed =
+                    std::num::NonZeroU64::new([first, second][i]);
+            },
+        );
+        assert_eq!((a, b), (Ok(()), Ok(())), "{:?} {:?}", sa.text(), sb.text());
+        assert_eq!(sent.len(), 1, "one connection: {sent:?}");
+        let settings: Vec<String> = sent[0]
+            .lines()
+            .filter(|l| l.starts_with("S "))
+            .map(str::to_owned)
+            .collect();
+        settings
+    };
+    assert_eq!(limits(0, 0), ["S MCS=100;IWS=65536;EP=0;"]);
+    assert_eq!(limits(20_000, 20_000), ["S MCS=100;IWS=20000;EP=0;"]);
+    assert_eq!(limits(100, 0), ["S MCS=100;IWS=8192;EP=0;", "S IWS=65536;"]);
+    assert_eq!(
+        limits(1 << 40, 9000),
+        ["S MCS=100;IWS=65536;EP=0;", "S IWS=9000;"]
+    );
+}
+
+/// A session made by an upgrade has told nothing of the window streams
+/// start with itself, so its next request says it, though the upgrade's
+/// settings did (`Curl_http2_upgrade`, `h2_submit`): the C tool's lines
+/// in runtests 1700.
+#[test]
+fn a_request_after_an_upgrade_says_the_window() {
+    let first: &[u8] = b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: h2c\r\n\r\n\
+                         S\nH 1 1\n:status: 200\n\n";
+    let talk = Conversation::replies(&[first, b"H 3 1\n:status: 200\n\n"], false).per_send();
+    let mut m = serving(Peer::Accepts, &[&talk]);
+    for path in ["/a", "/b"] {
+        let mut e = Easy::new();
+        e.set_libraries(with_h2());
+        let ran = get_with(&mut m, e, path, talk.clone(), |o| {
+            o.http.version = HttpVersion::Http2;
+        });
+        assert_eq!(ran.result, Ok(()), "{:?}", ran.seen.text());
+    }
+    let sent = String::from_utf8(talk.received()).unwrap();
+    let said = sent
+        .find("S IWS=65536;\n")
+        .unwrap_or_else(|| panic!("{sent}"));
+    assert!(said < sent.find("H 3 1\n").unwrap(), "{sent}");
+}
+
 /// The stream asks the weight the application set, as its priority
 /// (`h2_pri_spec`).
 #[test]

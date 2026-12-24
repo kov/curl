@@ -347,6 +347,15 @@ impl RateLimits {
         bucket.active().then(|| bucket.avail(now))
     }
 
+    /// How many bytes a step earns `way`, if it is limited
+    /// (`Curl_rlimit_per_step`), paused or not.
+    pub(crate) fn per_step(&mut self, way: Way, flow: &Flow) -> Option<NonZeroU64> {
+        let bucket = self.limited(way, flow)?;
+        u64::try_from(bucket.rate_per_step)
+            .ok()
+            .and_then(NonZeroU64::new)
+    }
+
     /// `n` bytes moved `way` (`Curl_rlimit_drain`).
     pub(crate) fn drain(&mut self, way: Way, flow: &Flow, pause: Pause, n: usize, now: Instant) {
         if !paused(way, pause)

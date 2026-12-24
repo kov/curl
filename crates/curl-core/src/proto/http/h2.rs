@@ -18,13 +18,15 @@ use crate::conn::layer::LayerCalls as _;
 use crate::conn::layer::LayerCx;
 use crate::deliver::RecvPause;
 use crate::error::AGAIN_NUMBER;
-use crate::http2::{BodyRead, DEFAULT_WEIGHT, Event, Frame, FrameKind, H2Error, Heard, StreamId};
+use crate::http2::{
+    BodyRead, DEFAULT_WEIGHT, Event, Frame, FrameKind, H2Error, Heard, Setting, StreamId,
+};
 use crate::multi::PushFields;
 use crate::multi::push::Full;
 use crate::multi::state::{Offered, Origin, start_pushed};
 use crate::proto::http2::{
-    CHUNK, EgressFailed, GoAway, H2Conn, STREAM_WINDOW_MAX, WindowFailed, fields_of, settings,
-    trace_frame, trace_settings,
+    CHUNK, EgressFailed, GoAway, H2Conn, STREAM_WINDOW_MAX, WindowFailed, fields_of, first_window,
+    settings, trace_frame, trace_settings,
 };
 use crate::text::Text;
 use crate::tls::Chosen;
@@ -478,6 +480,12 @@ fn field_line<H: Host>(
     trace::of_with(cx, H2, &parts);
 }
 
+/// The settings the transfer has its connection's session start with.
+fn wanted_settings<H: Host>(cx: &mut StepCx<'_, H>) -> [Setting; 3] {
+    let window = first_window(cx.recv_per_step());
+    settings(cx.max_streams(), cx.wants_push(), window)
+}
+
 /// The connection's HTTP/2 session made and its filter connected, the
 /// library there to make it (`http2_cfilter_insert_after`).
 pub(crate) fn open_session<H: Host>(
@@ -485,7 +493,7 @@ pub(crate) fn open_session<H: Host>(
     lease: &mut ConnLease,
 ) -> Result<(), ErrorKind> {
     let library = cx.easy().libraries().h2.expect("a library for HTTP/2");
-    let (conn, _) = H2Conn::open(library, &settings(cx.max_streams(), cx.wants_push()), None)?;
+    let (conn, _) = H2Conn::open(library, &wanted_settings(cx), None)?;
     lease
         .get()
         .put_h2(try_box(conn).map_err(|_| ErrorKind::OutOfMemory)?);
@@ -642,7 +650,7 @@ impl Request {
             return Ok(None);
         };
         let mut payload = [0u8; 80];
-        match library.settings_payload(&settings(cx.max_streams(), cx.wants_push()), &mut payload) {
+        match library.settings_payload(&wanted_settings(cx), &mut payload) {
             Ok(n) if n > 0 => copied(&payload[..n]).map(Some),
             _ => Err(trace::fail(
                 cx,
@@ -799,6 +807,14 @@ impl Request {
                 .stream_weight
                 .map_or(DEFAULT_WEIGHT, std::num::NonZeroU16::get);
             let me = cx.me;
+            let window = first_window(cx.recv_per_step());
+            if with_session(lease, |h2, _| h2.start_streams_at(window)).is_err() {
+                // The library's reason is traced nowhere (`h2_submit`).
+                let failed = ErrorKind::SendError;
+                let code = failed.number();
+                trace::of(cx, H2, format_args!("[-1] submit -> {code}, 0"));
+                return Err(failed);
+            }
             let id = with_session(lease, |h2, _| {
                 let id = h2.session().submit_request(&pairs, body, weight);
                 let id = match id {

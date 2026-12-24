@@ -144,6 +144,23 @@ fn run(path: &str, reply: &[u8], close: bool, set: impl FnOnce(&mut Options)) ->
     ran
 }
 
+/// The reason a request too large to send fails with (`Curl_http`), as
+/// the C build gives it in test 3229.
+#[test]
+fn a_request_too_large_says_so() {
+    let long = [&b"X-Large: "[..], &vec![b'x'; 1024 * 1024]].concat();
+    let ran = run("/", OK, false, |o| {
+        o.http.headers = UserHeaders::new([&long[..]]).unwrap();
+    });
+    assert_eq!(ran.result, Err(ErrorKind::TooLarge));
+    assert!(ran.request.is_empty());
+    let text = ran.seen.text();
+    assert!(
+        text.contains(&"HTTP request too large\n".to_owned()),
+        "{text:?}"
+    );
+}
+
 /// A multi whose network has a server at `PORT` replying `replies` in
 /// turn on one connection, closing after them if `close`.
 fn server(replies: &[&[u8]], close: bool) -> (Multi, Conversation, ManualClock) {

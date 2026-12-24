@@ -2066,3 +2066,12 @@ witness: curl-core proto::http::tests::a_connection_closed_within_a_head_is_not_
                         && !websocket
                         && self.head().framing().is_some()
                     {
+
+=== a request too large fails without its reason
+file: crates/curl-core/src/proto/http.rs
+witness: curl-core proto::http::tests::a_request_too_large_says_so
+features: test-util debug-hooks
+--- old
+            ErrorKind::TooLarge => trace::fail(cx, kind, format_args!("HTTP request too large")),
+--- new
+            ErrorKind::TooLarge => kind,

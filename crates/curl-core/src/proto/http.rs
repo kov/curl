@@ -1439,6 +1439,19 @@ impl Request {
         if self.rtsp.is_some() {
             return self.rtsp_do(cx, lease);
         }
+        self.send_request(cx, lease).map_err(|kind| match kind {
+            ErrorKind::TooLarge => trace::fail(cx, kind, format_args!("HTTP request too large")),
+            kind => kind,
+        })
+    }
+
+    /// `do_it` of a request over HTTP itself, whose failing for its size
+    /// is yet to be given its reason.
+    fn send_request<H: Host>(
+        &mut self,
+        cx: &mut StepCx<'_, H>,
+        lease: &mut ConnLease,
+    ) -> Result<(), ErrorKind> {
         // The cookies' host is the one the application's `Host:` names
         // as the request is built (`http_set_aptr_host`).
         let options = cx.easy().options();

@@ -608,3 +608,11 @@ witness: curl-core cookie::tests::a_cookie_for_its_host_alone_asks_the_list_once
                         && tailmatch
 --- new
                     if acceptable
+
+=== a cookie's refused domain is named with its last dot
+file: crates/curl-core/src/cookie.rs
+witness: curl-core cookie::tests::checks_public_suffixes
+--- old
+                        .map_or(NIL, |d| d.strip_suffix(b".").unwrap_or(d)),
+--- new
+                        .unwrap_or(NIL),

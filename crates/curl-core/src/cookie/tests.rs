@@ -887,6 +887,22 @@ fn checks_public_suffixes() {
         said.as_deref(),
         Some("cookie 'a' dropped, domain 'x.com' must not set cookies for 'com'")
     );
+    // The domain is named as it is checked, without its last dot, and the
+    // host as it is (test 977's line on the C build).
+    let said = jar
+        .set_by(
+            b"a=1; domain=.com.",
+            server(b"x.com.", b"/"),
+            Some(&Two),
+            NOW,
+            &mut n,
+        )
+        .unwrap()
+        .map(|s| said_text(&s));
+    assert_eq!(
+        said.as_deref(),
+        Some("cookie 'a' dropped, domain 'x.com.' must not set cookies for 'com'")
+    );
     // A suffix may set one for itself alone.
     jar.set_by(
         b"b=1; domain=co.uk",

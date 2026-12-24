@@ -398,7 +398,10 @@ impl Said<'_> {
                     b"' dropped, domain '",
                     host.unwrap_or(b"[file]"),
                     b"' must not set cookies for '",
-                    cookie.domain().unwrap_or(NIL),
+                    // Without its trailing dot, as it was checked.
+                    cookie
+                        .domain()
+                        .map_or(NIL, |d| d.strip_suffix(b".").unwrap_or(d)),
                     b"'",
                 ]);
             }

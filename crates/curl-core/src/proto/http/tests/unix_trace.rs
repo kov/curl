@@ -328,7 +328,8 @@ fn a_path_too_long_is_not_resolved() {
             format!("[DNS] [A+AAAA] created DNS filter for {long}:0, transport=6"),
             format!("[DNS] [A+AAAA] cf_dns_start unix-domain-socket {long}:0"),
             said,
-            format!("Could not resolve: {long}")
+            format!("Could not resolve: {long}"),
+            "[DNS] [A+AAAA] error resolving: 6".to_owned(),
         ]
     );
 }

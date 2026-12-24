@@ -2725,13 +2725,27 @@ impl<'a> Lookup<'a> {
     }
 }
 
-/// The lookup of `of` failed, `why`, as C's resolve and the name's
-/// filter say it (`Curl_async_failed`, `cf_dns_connect`).
+/// The lookup of `of` failed, `why`, as C's resolve says it and then,
+/// whatever the reason, the name's filter (`cf_dns_connect`).
 pub(super) fn unresolved<H: Host>(
     cx: &mut StepCx<'_, H>,
     of: Lookup<'_>,
     why: Unresolved,
 ) -> ErrorKind {
+    let kind = resolve_failed(cx, of, why);
+    let queries = queries(of.peer, of.ip, cx.rest.ipv6_works);
+    let code = trace::Code(Err(kind));
+    trace::of(
+        cx,
+        Component::Dns,
+        format_args!("[{queries}] error resolving: {code}"),
+    );
+    kind
+}
+
+/// The resolve of `of` failed, `why`, as it and its start say
+/// (`Curl_async_failed`, `cf_dns_start`).
+fn resolve_failed<H: Host>(cx: &mut StepCx<'_, H>, of: Lookup<'_>, why: Unresolved) -> ErrorKind {
     let first = of.peer;
     match why {
         Unresolved::GaveUp => unreachable!("said of a blocking resolve, to its caller"),
@@ -2859,40 +2873,16 @@ pub(super) fn unresolved<H: Host>(
     // Said once, by the resolve, and only that it failed
     // (`Curl_async_failed`).
     if why == Unresolved::NegativeMeanwhile {
-        let queries = queries(first, of.ip, cx.rest.ipv6_works);
-        let code = trace::Code(Err(kind));
-        trace::of(
-            cx,
-            Component::Dns,
-            format_args!("[{queries}] error resolving: {code}"),
-        );
         return kind;
     }
     let mut kind = trace::fail_with(cx, kind, &[b"Could not resolve: ", host, at]);
-    // The name's filter says so of any resolver's failure, over DoH too
-    // (`cf_dns_connect`).
-    if let Unresolved::Resolver { in_start, .. } = why {
-        // A start that failed says so itself (`cf_dns_start`).
-        if in_start.is_some() {
-            kind = trace::fail_with(cx, kind, &[b"Could not resolve: ", host]);
-        }
-        let queries = queries(first, of.ip, cx.rest.ipv6_works);
-        let code = trace::Code(Err(kind));
-        trace::of(
-            cx,
-            Component::Dns,
-            format_args!("[{queries}] error resolving: {code}"),
-        );
-    }
-    if why == Unresolved::Negative {
+    // A start that failed says so itself (`cf_dns_start`).
+    if let Unresolved::Negative
+    | Unresolved::Resolver {
+        in_start: Some(_), ..
+    } = why
+    {
         kind = trace::fail_with(cx, kind, &[b"Could not resolve: ", host]);
-        let queries = queries(first, of.ip, cx.rest.ipv6_works);
-        let code = trace::Code(Err(kind));
-        trace::of(
-            cx,
-            Component::Dns,
-            format_args!("[{queries}] error resolving: {code}"),
-        );
     }
     kind
 }

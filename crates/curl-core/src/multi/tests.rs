@@ -5082,6 +5082,7 @@ fn the_debug_build_fails_ipv6_resolves_when_asked() {
             "Could not resolve host: localhost\n",
             "Could not resolve: localhost:1\n",
             "Could not resolve: localhost\n",
+            "[DNS] [AAAA] error resolving: 6\n",
             "[DNS] Curl_conn_connect(block=0) -> 6, done=0\n",
             "[DNS] Curl_conn_connect(), filter returned 6\n",
             "closing connection #0\n",
@@ -5222,6 +5223,13 @@ fn an_onion_name_is_never_resolved() {
             ]
         );
     }
+    let (mut m, _clock) = networked();
+    let lines = dns_lines(&mut m, "tcp://red.onion:1/", |_| {});
+    assert_eq!(
+        lines.last().map(String::as_str),
+        Some("[DNS] [A+AAAA] error resolving: 6"),
+        "{lines:?}"
+    );
     let (_, lines) = run("tcp://.onion:1/");
     assert_eq!(
         lines[0],

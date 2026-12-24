@@ -477,11 +477,9 @@ file: crates/curl-core/src/multi/state/connecting.rs
 witness: curl-core multi::doh_tests::a_probes_lines_say_whose_they_are
 features: test-util debug-hooks
 --- old
-    if let Unresolved::Resolver { in_start, .. } = why {
+    let kind = resolve_failed(cx, of, why);
 --- new
-    if let Unresolved::Resolver {
-        over_doh: false,
-        in_start,
-        ..
-    } = why
-    {
+    let kind = resolve_failed(cx, of, why);
+    if let Unresolved::Resolver { over_doh: true, .. } = why {
+        return kind;
+    }

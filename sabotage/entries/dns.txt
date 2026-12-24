@@ -949,18 +949,18 @@ witness: curl-tool a_name_another_transfer_found_missing_meanwhile_fails_from_th
 --- new
                 let failed = ConnectError::Unresolved(Unresolved::Negative);
 
-=== a resolver's failure kept negative is said resolved
+=== a name's failure is said resolved by its filter
 file: crates/curl-core/src/multi/state/connecting.rs
 witness: curl-core multi::tests::the_dns_cache_traces_what_it_keeps_and_lets_go
 features: test-util
 --- old
-        kind = trace::fail_with(cx, kind, &[b"Could not resolve: ", host]);
-        let queries = queries(first, of.ip, cx.rest.ipv6_works);
-        let code = trace::Code(Err(kind));
+    let kind = resolve_failed(cx, of, why);
+    let queries = queries(of.peer, of.ip, cx.rest.ipv6_works);
+    let code = trace::Code(Err(kind));
 --- new
-        kind = trace::fail_with(cx, kind, &[b"Could not resolve: ", host]);
-        let queries = queries(first, of.ip, cx.rest.ipv6_works);
-        let code = trace::Code(Ok(()));
+    let kind = resolve_failed(cx, of, why);
+    let queries = queries(of.peer, of.ip, cx.rest.ipv6_works);
+    let code = trace::Code(Ok(()));
 
 === the threaded resolver says nothing as its resolve goes
 file: crates/curl-core/src/conn/connect.rs
@@ -1396,3 +1396,15 @@ features: test-util debug-hooks
 --- new
             trace::info_with(cx, &[b"Could not resolve: ", onion]);
             return kind;
+
+=== an onion name's failure is not said by its filter
+file: crates/curl-core/src/multi/state/connecting.rs
+witness: curl-core multi::tests::an_onion_name_is_never_resolved
+features: test-util debug-hooks
+--- old
+    let kind = resolve_failed(cx, of, why);
+--- new
+    let kind = resolve_failed(cx, of, why);
+    if why == Unresolved::Onion {
+        return kind;
+    }

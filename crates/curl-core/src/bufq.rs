@@ -115,7 +115,9 @@ impl ChunkQueue {
     }
 
     /// The first chunk, emptied, kept as a spare while the queue has no
-    /// more than its limit, let go otherwise.
+    /// more than its limit, let go otherwise. Apart from what takes a few
+    /// bytes at a time, most of which empty no chunk.
+    #[inline(never)]
     fn spare_first(&mut self) {
         let first = &mut self.chunks[0];
         first.bytes.clear();

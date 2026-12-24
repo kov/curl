@@ -277,10 +277,14 @@ impl Decoder {
     }
 
     /// What it has read of the frame, as a trace says it (`ws_dec_info`).
-    pub(crate) fn info(&self, said: &mut dyn Said, msg: &str) {
-        if !said.says_ws() {
-            return;
+    pub(crate) fn info(&self, said: &mut (impl Said + ?Sized), msg: &str) {
+        if said.says_ws() {
+            self.say(said, msg);
         }
+    }
+
+    #[cold]
+    fn say(&self, said: &mut (impl Said + ?Sized), msg: &str) {
         let first = self.head[0];
         let (name, nf) = (op_name(first), non_final(first, " NON-FINAL"));
         match self.head_len {
@@ -405,7 +409,7 @@ impl Decoder {
     fn pass_payload(
         &mut self,
         input: &mut ChunkQueue,
-        taker: &mut dyn Take,
+        taker: &mut impl Take,
     ) -> Result<Passed, Stop> {
         let frame = self.current();
         let mut remain = self.len - self.offset;
@@ -416,7 +420,9 @@ impl Decoder {
             input.skip(took);
             self.offset += took as u64;
             remain = self.len - self.offset;
-            taker.ws(format_args!("passed {took} bytes payload, {remain} remain"));
+            if taker.says_ws() {
+                taker.ws(format_args!("passed {took} bytes payload, {remain} remain"));
+            }
         }
         Ok(if remain > 0 {
             Passed::Again
@@ -431,7 +437,7 @@ impl Decoder {
     pub(crate) fn pass(
         &mut self,
         input: &mut ChunkQueue,
-        taker: &mut dyn Take,
+        taker: &mut impl Take,
     ) -> Result<Passed, Stop> {
         if input.is_empty() {
             return Ok(Passed::Again);

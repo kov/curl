@@ -832,10 +832,10 @@ file: crates/curl-core/src/multi/state/names.rs
 witness: curl-core proto::http::tests::https_trace::resolves_are_let_go_of_where_c_lets_them_go
 --- old
         said(cx, id, "shutdown");
-        if over_doh(holder) {
+        if let_go(holder) {
 --- new
         let _ = id;
-        if over_doh(holder) {
+        if let_go(holder) {
 
 === a request starting keeps the last one's records
 file: crates/curl-core/src/multi/state/leg.rs
@@ -1428,3 +1428,23 @@ features: test-util debug-hooks
 --- new
         let _ = literal;
         if answer.addrs.is_empty() || !answer.addrs.iter().any(has) {
+
+=== a resolve told the transfer is done keeps its library's sockets
+file: crates/curl-core/src/multi/state/names.rs
+witness: curl-core multi::late_tests::through_a_library_a_setup_failed_closes_each_resolve_as_it_is_shut_down
+--- old
+            trace::of(cx, Component::Dns, format_args!("[DoH] probe done"));
+        }
+        cx.libraries_closed();
+--- new
+            trace::of(cx, Component::Dns, format_args!("[DoH] probe done"));
+        }
+
+=== a setup failed keeps its name's resolve until its connection goes
+file: crates/curl-core/src/multi/state.rs
+witness: curl-core multi::late_tests::through_a_library_a_setup_failed_closes_each_resolve_as_it_is_shut_down
+--- old
+                    if !over_doh {
+                        name.end();
+                    }
+--- new

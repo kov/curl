@@ -389,18 +389,18 @@ file: crates/curl-core/src/multi/state.rs
 witness: curl-core multi::doh_tests::a_master_removed_while_it_resolves_says_its_probes_done
 features: test-util
 --- old
-            let mut name_over_doh = d.name.going_over_doh() || setup_over_doh;
+                        over_doh |= lease.setting_up().resolve_not_wanted();
 --- new
-            let mut name_over_doh = d.name.going_over_doh();
+                        lease.setting_up().resolve_not_wanted();
 
 === a master done with its DoH resolve still going beside its race says nothing of its probes
 file: crates/curl-core/src/multi/state.rs
 witness: curl-core multi::doh_tests::probes_still_running_go_in_c_s_order_as_their_master_is_done
 features: test-util
 --- old
-            let mut name_over_doh = d.name.going_over_doh() || setup_over_doh;
+                    let mut over_doh = name.going_over_doh();
 --- new
-            let mut name_over_doh = setup_over_doh;
+                    let mut over_doh = false;
 
 === a transfer taken out with timers armed does not say them cleared
 file: crates/curl-core/src/multi/mod.rs
@@ -468,9 +468,9 @@ file: crates/curl-core/src/multi/state/names.rs
 witness: curl-core multi::doh_tests::a_record_still_asked_for_says_its_probes_done_as_the_transfer_ends
 features: test-util
 --- old
-        if over_doh(holder) {
+        if let_go(holder) {
 --- new
-        if over_doh(holder) || n == 0 {
+        if let_go(holder) || n == 0 {
 
 === a name DoH did not resolve is not said failed by its filter
 file: crates/curl-core/src/multi/state/connecting.rs

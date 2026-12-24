@@ -802,6 +802,41 @@ fn a_handshake_timed_out_beside_the_resolve_times_out_as_resolving() {
     assert_eq!(said(true), "Connection timed out");
 }
 
+/// A setup that fails with resolves of a library's still going on lets go
+/// of each as its record is told the transfer is done, its socket said
+/// closed right after, before the output's end: `ares_destroy` in
+/// `Curl_async_ares_shutdown`. C's tool over c-ares says it so where the
+/// certificate is not the host's (pytest's test_05_05).
+#[test]
+fn through_a_library_a_setup_failed_closes_each_resolve_as_it_is_shut_down() {
+    let (fd, record_fd) = (Arc::new(AtomicU64::new(0)), Arc::new(AtomicU64::new(0)));
+    let backend = Backend::Library {
+        alive: Arc::default(),
+        runs: Arc::default(),
+        fd: fd.clone(),
+        record_fd: Some(record_fd.clone()),
+    };
+    let said = transfer_ending(&backend, false, Some(150), |_, _| {}, |_, _| {});
+    let ended = said
+        .iter()
+        .position(|l| l.contains("multi_done: status: 28"))
+        .unwrap_or_else(|| panic!("the transfer timed out: {said:#?}"));
+    let closed = |fd: &AtomicU64| {
+        let fd = fd.load(Ordering::Relaxed);
+        format!("[MULTI] [CONNECTING] Curl_multi_will_close fd={fd}")
+    };
+    assert_eq!(
+        said[ended + 1..ended + 5],
+        [
+            "[DNS] [2] shutdown async".to_owned(),
+            closed(&fd),
+            "[DNS] [1] shutdown async".to_owned(),
+            closed(&record_fd),
+        ],
+        "{said:#?}"
+    );
+}
+
 /// Whether the name's timer is armed as each of the transfer's pollsets
 /// is said in `state`, past line `from`: the timers armed are said right
 /// after it.

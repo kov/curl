@@ -1388,9 +1388,18 @@ impl ConnectMachine {
         matches!(self.stage, Stage::Resolving(_))
     }
 
-    /// Whether it resolves its first hop over DoH, the probes running.
-    pub(crate) fn resolving_over_doh(&self) -> bool {
-        matches!(&self.stage, Stage::Resolving(Some(p)) if p.over_doh())
+    /// The resolve of its first hop, if one goes on, is not wanted: let go
+    /// of now, but one over DoH, which goes with the setup. Whether it is
+    /// one, its probes running.
+    pub(crate) fn resolve_not_wanted(&mut self) -> bool {
+        let Stage::Resolving(resolve) = &mut self.stage else {
+            return false;
+        };
+        let over_doh = resolve.as_ref().is_some_and(Pending::over_doh);
+        if !over_doh {
+            *resolve = None;
+        }
+        over_doh
     }
 
     /// Whether it races, its first hop not yet dialed.

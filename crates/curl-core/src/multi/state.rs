@@ -355,11 +355,10 @@ pub(crate) struct Done {
     /// The resolve of the name its setup went on beside, if it failed
     /// with one going on: let go of with the setup's attempts.
     name: crate::conn::Late,
-    /// The resolve of the origin's HTTPS record over DoH, if its setup
-    /// failed with one going on: its probes said done with as its record
-    /// is told the transfer is done (`Curl_async_shutdown`'s
-    /// `Curl_doh_cleanup`), and let go of then.
-    record_over_doh: Option<super::doh::Lookup>,
+    /// The resolve of the origin's HTTPS record, if its setup failed with
+    /// one going on: let go of as its record is told the transfer is done
+    /// (`Curl_async_shutdown`).
+    record: Option<Box<connecting::RecordLookup>>,
     /// How far its end is.
     ending: Ending,
 }
@@ -401,7 +400,7 @@ impl Done {
     fn unmade(mut c: Connecting, result: Result<(), ErrorKind>) -> Done {
         Done {
             unconnected_chain: c.proto.pipeline_mut().is_some_and(|p| p.made()),
-            record_over_doh: c.record_over_doh(),
+            record: c.record_lookup.take(),
             lease: c.lease,
             proto: None,
             result,
@@ -1016,19 +1015,33 @@ fn multi_done<H: Host>(
                 ),
             );
             // Any resolve still going on is not wanted
-            // (`Curl_resolv_shutdown_all`). One over DoH says its probes
-            // are done with after its record's line (`doh_close`): they
-            // go as the step ends, not here (DIVERGENCE.md, "Probes C
-            // removes inside their master's step").
-            let setup_over_doh = d
-                .lease
-                .setup()
-                .is_some_and(crate::conn::ConnectMachine::resolving_over_doh);
-            let mut name_over_doh = d.name.going_over_doh() || setup_over_doh;
-            let mut record_over_doh = d.record_over_doh.take();
+            // (`Curl_resolv_shutdown_all`): a library's closes its
+            // sockets there (`Curl_async_ares_shutdown`). One over DoH
+            // says its probes are done with after its record's line
+            // (`doh_close`): they go as the step ends, not here
+            // (DIVERGENCE.md, "Probes C removes inside their master's
+            // step").
+            let Done {
+                lease,
+                name,
+                record,
+                ..
+            } = &mut d;
+            let mut asked = false;
             names::asyncs_done(cx, |holder| match holder {
-                Holder::Addresses(ConnRank::First) => std::mem::take(&mut name_over_doh),
-                Holder::Record => record_over_doh.take().is_some(),
+                Holder::Addresses(ConnRank::First) if !std::mem::replace(&mut asked, true) => {
+                    let mut over_doh = name.going_over_doh();
+                    if !over_doh {
+                        name.end();
+                    }
+                    if lease.setup().is_some() {
+                        over_doh |= lease.setting_up().resolve_not_wanted();
+                    }
+                    over_doh
+                }
+                Holder::Record => record
+                    .take()
+                    .is_some_and(|r| matches!(*r, connecting::RecordLookup::Doh(_))),
                 _ => false,
             });
             if let Some(proto) = d.proto.as_mut() {
@@ -1959,7 +1972,7 @@ impl Attached {
             next: AfterRequest::Complete,
             race: None,
             name: crate::conn::Late::default(),
-            record_over_doh: None,
+            record: None,
             ending: Ending::Ahead,
         }
     }

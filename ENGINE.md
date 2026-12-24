@@ -2366,8 +2366,10 @@ transfer's step it is in, is the session's, not the stream's: the session (`H2Co
 once, is never read again, and closes its connection; every other transfer on it fails with
 `CURLE_HTTP2` as it next reads (`[0] ingress: session is closed`), its stream not reset
 (`DIVERGENCE.md`). A GOAWAY read wakes every other transfer on
-it, as do the connection's end, its failure and the session's; after it the session takes no more transfers than
-it has, so no search joins it, and the transfer that gives it back last closes it. A transfer's
+it, as do the connection's end, its failure and the session's. After each read the session is
+asked whether it takes another request (`Session::takes_requests`), which a GOAWAY or its stream
+ids used up end: if not, the connection is marked to close (`h2_process_pending_input`), so no
+search joins it, and the transfer that gives it back last closes it. A transfer's
 failure, or its request's decision not to trust its stream again (`streamclose`:
 `Conn::stream_close`, `Meta`'s own), closes no connection that multiplexes; only the
 connection's own end does (`connclose`: a GOAWAY, a refused stream, a session failed). An
@@ -2405,7 +2407,7 @@ multiplexes (`CURLMOPT_PIPELINING`), the connection is not closing, and it has f
 it than the multi's `CURLMOPT_MAX_CONCURRENT_STREAMS` and then than its session takes
 (`Mux::max_concurrent`, C's `CF_QUERY_MAX_CONCURRENT`, asked only past the multi's limit), with
 C's lines for each (`url_match_multiplex_limits`): HTTP/2's the server's
-`SETTINGS_MAX_CONCURRENT_STREAMS`, or after a GOAWAY those it has; HTTP/3's those it has and the
+`SETTINGS_MAX_CONCURRENT_STREAMS`, or those it has once its peer is gone or its session failed; HTTP/3's those it has and the
 streams the peer still allows, QUIC counting those opened over the connection's life, the
 multi's limit before the peer says, none once it shuts down, its answer traced as C's QUIC filter
 traces it. The transfer giving a connection back asks it too, once none is on it and nothing else

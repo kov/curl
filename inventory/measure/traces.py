@@ -145,6 +145,8 @@ SUBS = [
     (re.compile(r"\b(fd|sockfd|socket)([= ])-?\d+"), r"\1\2N"),
     (re.compile(r"\b\d+(\.\d+)? ?(us|µs|ms)\b"), r"N\2"),
     (re.compile(r"\btinternal=\d+"), "tinternal=N"),
+    # The length of a path under the pytest worker's own directory.
+    (re.compile(r":CA-\d+:"), ":CA-N:"),
     (re.compile(r"\b0x[0-9a-f]{6,}\b"), "0xP"),
     (re.compile(r"\(0x[0-9a-f]+\)"), "(0xN)"),
     # A header's size, which its port digits change; its bytes follow.
@@ -176,6 +178,15 @@ VOLATILE = [
 # records' (`SSL data`) is left out, as it differs on every run.
 DATA = re.compile(r"^(<=|=>) (Recv|Send) (SSL )?data, ")
 DUMP = re.compile(r"^[0-9a-f]{4}: ")
+# What varies in that data, replaced once it is joined, as a line may break
+# within any of it: ports, the dates a server stamps, and the random
+# boundaries of a multipart body.
+DATA_SUBS = [
+    (re.compile(r"\b((?:\d{1,3}\.){3}\d{1,3}|localhost|\]):\d{2,5}\b"), r"\1:PORT"),
+    (re.compile(r"\b[A-Z][a-z]{2}, \d\d [A-Z][a-z]{2} \d{4} \d\d:\d\d:\d\d GMT"),
+     "DATE"),
+    (re.compile(r"(-{24})[A-Za-z0-9]{22}"), r"\1BOUNDARY"),
+]
 # A line of a component's trace: what makes a file a trace.
 COMPONENT = re.compile(r"(^|\] )\[[A-Z][A-Z0-9/_-]+\] ")
 
@@ -188,7 +199,10 @@ def normalize(blines):
     for bline in blines:
         text = bline.decode("utf-8", "replace").replace("\r", "\n")
         for line in GLUED.sub("\n", text).split("\n"):
-            line = STAMP.sub("", line).rstrip()
+            line = STAMP.sub("", line)
+            # A dump's line may break after a space, which is data.
+            if not DUMP.match(line):
+                line = line.rstrip()
             if line and not PROGRESS.match(line):
                 yield line
 
@@ -282,9 +296,8 @@ def is_cut(cut, whole):
         return False
     if cut[n] == whole[n]:
         return len(whole) > n + 1 and whole[n + 1][6:7] == "."
-    # A line's trailing spaces are not kept.
     return (whole[n].startswith(cut[n])
-            and whole[n][len(cut[n]):].lstrip(" ").startswith("."))
+            and whole[n][len(cut[n]):].startswith("."))
 
 
 def cut_as(c, rust):
@@ -495,9 +508,12 @@ def masked(lines, leg, case, entries, hits):
     Yield the masked lines, less those the allowlist names, counting in
     `hits` each line an entry dropped or cut.
     """
-    last, said = None, {}
+    last, said, in_data = None, {}, False
     for line in lines:
-        line = mask(line)
+        in_data = bool(DATA.match(line) or in_data and DUMP.match(line))
+        # Data is masked once it is joined (`DATA_SUBS`).
+        if not (in_data and DUMP.match(line)):
+            line = mask(line)
         if line is None:
             continue
         dropped = False
@@ -580,6 +596,8 @@ def write_masked(lines, dst, leg, case, entries, hits):
     with data(dst).open("w") as out:
         for direction, parts in sorted(streams.items()):
             joined = "".join(parts)
+            for pattern, repl in DATA_SUBS:
+                joined = pattern.sub(repl, joined)
             out.write(f"{direction}\n")
             out.writelines(f"{joined[i:i + 64]}\n"
                            for i in range(0, len(joined), 64))

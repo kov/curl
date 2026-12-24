@@ -152,3 +152,12 @@ witness: curl-core proto::tftp::tests::over_the_wire::an_ended_exchange_moves_no
 --- new
         if done && false {
             // Nothing more to move (`Curl_xfer_setup_nop`).
+
+=== TFTP's next look at the speed is not said
+file: crates/curl-core/src/proto/tftp.rs
+witness: curl-core proto::tftp::tests::over_the_wire::the_speed_is_looked_at_again_in_a_second
+features: test-util debug-hooks
+--- old
+            state::trace_set(cx, TimerKind::SpeedCheck, at);
+--- new
+            let _ = at;

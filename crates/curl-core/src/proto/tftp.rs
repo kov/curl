@@ -20,8 +20,8 @@ use crate::conn::io::{Events, Remote};
 use crate::deliver::{Pipeline, Reach};
 use crate::error::{ErrorKind, url_error};
 use crate::multi::Host;
-use crate::multi::state::StepCx;
-use crate::multi::timers::TimeLeft;
+use crate::multi::state::{self, StepCx};
+use crate::multi::timers::{TimeLeft, TimerKind};
 use crate::options::{Method, TftpBlockSize};
 use crate::progress;
 use crate::time::Instant;
@@ -1094,7 +1094,11 @@ impl super::Phases for Request {
             return Ok(DoStep::Did);
         }
         // The multi does not check the speed in DOING; TFTP does.
-        progress::check(cx, false)?;
+        // Its next look falls with the one for an overdue answer (`due`).
+        if let Some(wait) = progress::check(cx, false)? {
+            let at = cx.now().after(wait);
+            state::trace_set(cx, TimerKind::SpeedCheck, at);
+        }
         Ok(DoStep::Doing)
     }
 

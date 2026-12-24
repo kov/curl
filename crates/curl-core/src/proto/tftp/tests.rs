@@ -696,6 +696,25 @@ mod over_the_wire {
         assert_eq!(m.timeout(), Some(std::time::Duration::from_secs(1)));
     }
 
+    /// Under a low-speed limit, each look for an answer that fell short
+    /// sets the next look at the speed (`tftp_doing`'s `Curl_pgrsCheck`),
+    /// as the C build traces test 1238.
+    #[test]
+    fn the_speed_is_looked_at_again_in_a_second() {
+        let talk = Conversation::replies(&[], false).per_send();
+        let url = format!("tftp://127.0.0.1:{PORT}/f");
+        let ran = against_tracing_with(talk, &url, b"timer", |o| {
+            o.flow.make_mut().unwrap().low_speed = Some(crate::options::LowSpeed {
+                limit: std::num::NonZero::new(1000).unwrap(),
+                time: std::num::NonZero::new(2).unwrap(),
+            });
+        });
+        assert_eq!(ran.result, Some(Err(ErrorKind::OperationTimedout)));
+        assert!(ran.text.contains("Operation too slow. "), "{}", ran.text);
+        let looks = ran.text.matches("[TIMER] [SPEEDCHECK] set for ").count();
+        assert!(looks >= 2, "{}", ran.text);
+    }
+
     /// The retries are set from the time left: within an hour, a fifth
     /// of its seconds, each of what is left of them; an hour or more is
     /// taken as fifteen seconds.

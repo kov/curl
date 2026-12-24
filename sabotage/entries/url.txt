@@ -604,3 +604,27 @@ witness: curl-core url::tests::a_sink_is_asked_for_what_encoding_adds
         sink.reserve(room(shown_host.as_ref().map_or(0, Vec::len) + encoded))
 --- new
         sink.reserve(room(encoded))
+
+=== a default scheme applied is not said
+file: crates/curl-core/src/multi/state/leg.rs
+witness: curl-core proto::http::tests::a_default_scheme_applied_is_said
+features: test-util debug-hooks
+--- old
+    if defaulted {
+--- new
+    if false && defaulted {
+
+=== a URL with a scheme of its own is said to be given the default
+file: crates/curl-core/src/multi/state/leg.rs
+witness: curl-core proto::http::tests::a_default_scheme_applied_is_said
+features: test-util debug-hooks
+--- old
+        ParsedUrl {
+            url,
+            defaulted: false,
+        }
+--- new
+        ParsedUrl {
+            url,
+            defaulted: true,
+        }

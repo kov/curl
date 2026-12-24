@@ -161,6 +161,33 @@ fn a_request_too_large_says_so() {
     );
 }
 
+/// The default scheme given a URL without one is said once, before the
+/// request's connection is looked for, and not for a URL with its own,
+/// the one a redirect leads to among them (tests 2008 and 2045 on the C
+/// build).
+#[test]
+fn a_default_scheme_applied_is_said() {
+    let first = b"HTTP/1.1 302 Found\r\nLocation: /b\r\nContent-Length: 0\r\n\r\n";
+    let said = |url: &str| {
+        let (mut m, talk, _) = server(&[first, OK], false);
+        let ran = get_with(&mut m, Easy::new(), "/a", talk, |o| {
+            o.set_url(Some(url.as_bytes())).unwrap();
+            o.set_default_protocol(Some(b"http")).unwrap();
+            o.http.follow = Follow::All;
+        });
+        assert_eq!(ran.result, Ok(()));
+        let text = ran.seen.text();
+        assert!(text.iter().any(|l| l.contains("Issue another request")));
+        let line = "Applied default protocol 'http'\n";
+        let trying = text.iter().position(|l| l.contains("Trying")).unwrap();
+        let at: Vec<_> = (0..text.len()).filter(|&n| text[n] == line).collect();
+        assert!(at.iter().all(|&n| n < trying), "{text:?}");
+        at.len()
+    };
+    assert_eq!(said(&format!("127.0.0.1:{PORT}/a")), 1);
+    assert_eq!(said(&format!("http://127.0.0.1:{PORT}/a")), 0);
+}
+
 /// A multi whose network has a server at `PORT` replying `replies` in
 /// turn on one connection, closing after them if `close`.
 fn server(replies: &[&[u8]], close: bool) -> (Multi, Conversation, ManualClock) {

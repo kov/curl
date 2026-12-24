@@ -211,13 +211,13 @@ witness: curl-core multi::tests::a_url_too_long_to_read_back_fails_its_transfer
 --- old
         Err(e) => return TransferState::Init.fail(url_error(e)),
     }
-    // The transfer's URL from here on is the report's, whatever fails.
+    if defaulted {
 --- new
         Err(e) => {
             let _ = e;
         }
     }
-    // The transfer's URL from here on is the report's, whatever fails.
+    if defaulted {
 
 === the total can be less than a phase within it
 file: crates/curl-core/src/report.rs

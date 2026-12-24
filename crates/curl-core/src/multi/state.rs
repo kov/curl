@@ -3120,7 +3120,7 @@ mod tests {
             UrlRefused::Rejected(e) => url_error(e),
             UrlRefused::Failed(kind) => kind,
         })?;
-        Ok(url.get(Part::Url, GetOptions::NONE).unwrap())
+        Ok(url.url.get(Part::Url, GetOptions::NONE).unwrap())
     }
 
     /// A URL without a scheme gets the default one; `file`, under which a

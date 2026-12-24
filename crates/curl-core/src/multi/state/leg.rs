@@ -12,7 +12,7 @@ use crate::conn::{OriginTls, RouteTls};
 pub(super) fn pretransfer<H: Host>(
     run: &mut Run,
     cx: &mut StepCx<'_, H>,
-) -> Result<Result<Url, UrlErrorKind>, ErrorKind> {
+) -> Result<Result<ParsedUrl, UrlErrorKind>, ErrorKind> {
     tls_supported(cx)?;
     // The application's own URL goes first, as it is now: the host's,
     // then the options'; one that cannot be read back is none
@@ -74,7 +74,7 @@ pub(super) fn pretransfer<H: Host>(
     loaded?;
     // Taken as it is parsed, its text not read again.
     if let Some(copy) = shared {
-        return copy.map(Ok).map_err(url_error);
+        return copy.map(|url| Ok(ParsedUrl::own(url))).map_err(url_error);
     }
     let options = cx.easy().options();
     match parse_url(options.url().expect("checked above"), options, false) {
@@ -376,7 +376,7 @@ pub(super) fn exchanged<H: Host>(
 /// `state.uh`).
 fn request_url<H: Host>(run: &Run, cx: &StepCx<'_, H>) -> Result<Url, ErrorKind> {
     let mut url = match parse_url(&run.url, cx.easy().options(), true) {
-        Ok(url) => url,
+        Ok(parsed) => parsed.url,
         Err(UrlRefused::Rejected(e)) => return Err(url_error(e)),
         Err(UrlRefused::Failed(kind)) => return Err(kind),
     };
@@ -533,7 +533,7 @@ pub(super) fn retry_leg<H: Host>(
         let received = super::Received::of(cx.easy().report());
         return start_leg(run, cx, url, true, received);
     }
-    let shown = match url.get(Part::Url, GetOptions::NONE) {
+    let shown = match url.url.get(Part::Url, GetOptions::NONE) {
         Ok(shown) => shown,
         Err(e) => return TransferState::Init.fail(url_error(e)),
     };
@@ -563,7 +563,7 @@ fn referer_of(url: &[u8]) -> Result<Vec<u8>, ErrorKind> {
 
 /// The next request of a transfer, made again or redirected, for `url`:
 /// counted in the header store, timed, and its leg started.
-fn next_leg<H: Host>(run: &mut Run, cx: &mut StepCx<'_, H>, url: Url) -> TransferState {
+fn next_leg<H: Host>(run: &mut Run, cx: &mut StepCx<'_, H>, url: ParsedUrl) -> TransferState {
     cx.report_mut().headers_mut().next_request();
     cx.mark(Timer::Redirect);
     // The request's count starts over (`Curl_req_soft_reset`), and the
@@ -670,7 +670,7 @@ pub(super) fn retry_request<H: Host>(
 pub(super) fn start_leg<H: Host>(
     run: &mut Run,
     cx: &mut StepCx<'_, H>,
-    url: Url,
+    url: ParsedUrl,
     rewinding: bool,
     received: super::Received,
 ) -> TransferState {
@@ -682,7 +682,8 @@ pub(super) fn start_leg<H: Host>(
 
 /// C's `Curl_connect`: what the request for `url` is, whom it is for and
 /// the way there, from the options as they are, then a connection for it.
-fn set_out<H: Host>(run: &mut Run, cx: &mut StepCx<'_, H>, mut url: Url) -> TransferState {
+fn set_out<H: Host>(run: &mut Run, cx: &mut StepCx<'_, H>, url: ParsedUrl) -> TransferState {
+    let ParsedUrl { mut url, defaulted } = url;
     // Read back once parsed, credentials and all, as C reads it back
     // (`url.c`, `CURLUPART_URL` into `state.url`): one that cannot be,
     // grown past the limit, fails the transfer without a word. It is read
@@ -696,6 +697,11 @@ fn set_out<H: Host>(run: &mut Run, cx: &mut StepCx<'_, H>, mut url: Url) -> Tran
     match url.get(Part::Url, get) {
         Ok(whole) => run.url = whole,
         Err(e) => return TransferState::Init.fail(url_error(e)),
+    }
+    if defaulted {
+        let scheme = cx.easy().options().default_protocol().unwrap_or(b"");
+        let said = trace::line_with(&[b"Applied default protocol '", scheme, b"'"]);
+        trace::info_line(cx, &said);
     }
     // The transfer's URL from here on is the report's, whatever fails.
     if let Err(OutOfMemory) = cx.report_mut().set_url(&url) {
@@ -1923,6 +1929,25 @@ fn acquire<H: Host>(
     Ok(acquired)
 }
 
+/// A request's URL as it was parsed.
+#[derive(Debug)]
+pub(super) struct ParsedUrl {
+    pub(super) url: Url,
+    /// It had no scheme and was given the application's default one
+    /// (`CURLOPT_DEFAULT_PROTOCOL`), which its leg says.
+    defaulted: bool,
+}
+
+impl ParsedUrl {
+    /// One with a scheme of its own, given or guessed.
+    pub(super) fn own(url: Url) -> ParsedUrl {
+        ParsedUrl {
+            url,
+            defaulted: false,
+        }
+    }
+}
+
 /// Why a transfer's URL was not taken.
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum UrlRefused {
@@ -1939,7 +1964,7 @@ pub(super) enum UrlRefused {
 /// (`state.uh`, `follow_parse_url`'s `CURLU_ALLOW_SPACE`); a location
 /// followed is not its own, and C parses its text without
 /// (`url_set_data_origin_and_creds` with `this_is_a_follow`).
-pub(super) fn parse_url(url: &[u8], options: &Options, own: bool) -> Result<Url, UrlRefused> {
+pub(super) fn parse_url(url: &[u8], options: &Options, own: bool) -> Result<ParsedUrl, UrlRefused> {
     let parse = ParseOptions {
         guess_scheme: true,
         non_support_scheme: true,
@@ -1949,7 +1974,9 @@ pub(super) fn parse_url(url: &[u8], options: &Options, own: bool) -> Result<Url,
         ..ParseOptions::NONE
     };
     let Some(default) = options.default_protocol() else {
-        return Url::parse(url, parse).map_err(UrlRefused::Rejected);
+        return Url::parse(url, parse)
+            .map(ParsedUrl::own)
+            .map_err(UrlRefused::Rejected);
     };
     // A path is no URL without `file:`, so for `file` the scheme is looked
     // for before parsing.
@@ -1960,7 +1987,7 @@ pub(super) fn parse_url(url: &[u8], options: &Options, own: bool) -> Result<Url,
             ..GetOptions::NONE
         };
         match parsed.get(Part::Scheme, no_guess) {
-            Ok(_) => return Ok(parsed),
+            Ok(_) => return Ok(ParsedUrl::own(parsed)),
             Err(UrlErrorKind::NoScheme) => {}
             Err(e) => return Err(UrlRefused::Failed(url_error(e))),
         }
@@ -1971,5 +1998,9 @@ pub(super) fn parse_url(url: &[u8], options: &Options, own: bool) -> Result<Url,
             .try_extend_from_slice(part)
             .map_err(|_| UrlRefused::Failed(ErrorKind::OutOfMemory))?;
     }
-    Url::parse(&with_scheme, parse).map_err(UrlRefused::Rejected)
+    let url = Url::parse(&with_scheme, parse).map_err(UrlRefused::Rejected)?;
+    Ok(ParsedUrl {
+        url,
+        defaulted: true,
+    })
 }

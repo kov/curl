@@ -154,10 +154,7 @@ impl Session for Latched {
         let read = self.session.recv(bytes, &mut |streams, event| {
             events(&mut Latch { streams, ended }, event)
         });
-        self.call(|_| read).and_then(|n| match self.ended {
-            Some(e) => Err(e),
-            None => Ok(n),
-        })
+        self.call(|_| read)
     }
 
     fn send(

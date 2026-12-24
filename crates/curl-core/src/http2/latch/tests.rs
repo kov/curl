@@ -3,7 +3,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// A session each of whose calls is counted, and whose `ping` fails as
-/// it is told: no failure, or one that ends it or not.
+/// it is told: no failure, or one that ends it or not. What hears it
+/// read is told of one frame, and its call to take bytes fails as a
+/// `ping` does.
 #[derive(Debug)]
 struct Counted {
     calls: Arc<AtomicUsize>,
@@ -22,6 +24,9 @@ const ENDED: FrameError = FrameError {
     fatal: true,
 };
 
+/// The bytes a `consume` that fails as `ping` does is given.
+const FAILS: usize = 99;
+
 const DEFERRED: FrameError = FrameError {
     code: -508,
     text: "Data transfer deferred",
@@ -37,9 +42,12 @@ impl Streams for Counted {
         self.count();
         7
     }
-    fn consume(&mut self, _: StreamId, _: usize) -> Result<(), FrameError> {
+    fn consume(&mut self, _: StreamId, n: usize) -> Result<(), FrameError> {
         self.count();
-        Ok(())
+        match self.ping {
+            Some(e) if n == FAILS => Err(e),
+            _ => Ok(()),
+        }
     }
     fn resume(&mut self, _: StreamId) -> Result<(), FrameError> {
         self.count();
@@ -73,8 +81,14 @@ impl Session for Counted {
         self.count();
         Ok(StreamId(1))
     }
-    fn recv(&mut self, bytes: &[u8], _: &mut Hears<'_>) -> Result<usize, FrameError> {
+    fn recv(&mut self, bytes: &[u8], events: &mut Hears<'_>) -> Result<usize, FrameError> {
         self.count();
+        events(
+            self,
+            Event::DataEnd {
+                stream: StreamId(1),
+            },
+        );
         Ok(bytes.len())
     }
     fn send(
@@ -223,4 +237,21 @@ fn a_session_ended_by_a_fatal_failure_is_called_no_more() {
     // A ping too, which ended it.
     assert_eq!(s.ping(), Err(ENDED));
     assert_eq!(calls.load(Ordering::Relaxed), 1);
+}
+
+/// A call from inside a read that ends the session is the last to reach
+/// the library, and is what the read comes to, though the library says it
+/// took every byte.
+#[test]
+fn a_session_ended_from_inside_its_read_fails_the_read() {
+    let (mut s, calls) = latched(Some(ENDED));
+    let read = s.recv(b"ab", &mut |streams, _| {
+        assert_eq!(streams.consume(StreamId(1), FAILS), Err(ENDED));
+        assert_eq!(streams.reset(StreamId(1), H2Error::CANCEL), Err(ENDED));
+        assert_eq!(streams.stream_window(StreamId(1)), 0);
+        Heard::Fine
+    });
+    assert_eq!(read, Err(ENDED));
+    assert_eq!(s.ended(), Some(ENDED));
+    assert_eq!(calls.load(Ordering::Relaxed), 2, "the read and the consume");
 }

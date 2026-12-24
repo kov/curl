@@ -1131,11 +1131,15 @@ witness: curl-core proto::http::tests::h2::a_pause_from_outside_shuts_the_window
 file: crates/curl-core/src/proto/http/h2.rs
 witness: curl-core proto::http::tests::h2::an_unpause_sends_the_window_update_before_it_returns
 --- old
-            Ok(()) => {
-                let (id, un) = (stream.0, if paused { "" } else { "un" });
+                trace::of(cx, H2, format_args!("[{id}] stream now {un}paused"));
+            }
+            Err(e) => {
+                window_failed(cx, stream, wanted, e);
 --- new
-            Ok(()) if false => {
-                let (id, un) = (stream.0, if paused { "" } else { "un" });
+                let _ = (id, un);
+            }
+            Err(e) => {
+                window_failed(cx, stream, wanted, e);
 
 === an unpause that cannot reach the connection is not told the stream
 file: crates/curl-core/src/multi/state.rs
@@ -1463,13 +1467,13 @@ witness: curl-core http2::latch::tests::a_session_ended_by_a_fatal_failure_is_ca
         if false {
             none
 
-=== a session ended by what its read gathered lets the read succeed
+=== a session ended from inside its read lets the read succeed
 file: crates/curl-core/src/http2/latch.rs
-witness: curl-core proto::http::tests::h2::a_stream_whose_window_cannot_be_set_in_a_siblings_step_ends_the_session
+witness: curl-core http2::latch::tests::a_session_ended_from_inside_its_read_fails_the_read
 --- old
-        self.call(|_| read).and_then(|n| match self.ended {
+        self.call(|_| read)
 --- new
-        self.call(|_| read).and_then(|n| match self.ended.filter(|_| false) {
+        read
 
 === a stream on a session that ended is said to be reset
 file: crates/curl-core/src/proto/http/h2.rs

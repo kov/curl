@@ -182,6 +182,11 @@ impl ParseOptions {
         allow_space: false,
         url_encode: false,
     };
+
+    /// Whether a URL without a scheme is taken for one that has none.
+    fn guessing(self) -> bool {
+        self.guess_scheme || self.default_scheme
+    }
 }
 
 /// How `Url::set` takes a part: the `CURLU_*` flags of `curl_url_set`.
@@ -355,11 +360,71 @@ pub enum Part {
 
 #[derive(Debug, PartialEq, Eq)]
 struct Scheme {
-    /// Lowercase.
-    name: Bytes,
+    name: SchemeName,
     /// Guessed from the host name rather than given.
     guessed: bool,
 }
+
+/// A URL's scheme: one libcurl knows, which needs no copy of its name, or
+/// the name of another.
+#[derive(Debug)]
+enum SchemeName {
+    Known(&'static schemes::Known),
+    /// A name libcurl does not know, or one set alone not in lowercase,
+    /// kept as it was given.
+    Other(Bytes),
+}
+
+impl SchemeName {
+    /// `name` in lowercase, as a parsed URL's is kept; `known`, if libcurl
+    /// knows it.
+    fn lower(name: &[u8], known: Option<&'static schemes::Known>) -> Result<Self, UrlErrorKind> {
+        if let Some(known) = known {
+            return Ok(SchemeName::Known(known));
+        }
+        let mut name = copy(name)?;
+        name.make_ascii_lowercase();
+        Ok(SchemeName::Other(name))
+    }
+
+    /// `name` as it is.
+    fn exact(name: &[u8]) -> Result<Self, UrlErrorKind> {
+        Ok(match known(name) {
+            Some(known) if known.name.as_bytes() == name => SchemeName::Known(known),
+            _ => SchemeName::Other(copy(name)?),
+        })
+    }
+
+    fn text(&self) -> &[u8] {
+        match self {
+            SchemeName::Known(known) => known.name.as_bytes(),
+            SchemeName::Other(name) => name,
+        }
+    }
+
+    /// What libcurl knows of it, if anything.
+    fn known(&self) -> Option<&'static schemes::Known> {
+        match self {
+            SchemeName::Known(known) => Some(known),
+            SchemeName::Other(name) => known(name),
+        }
+    }
+
+    fn try_clone(&self) -> Result<Self, UrlErrorKind> {
+        Ok(match self {
+            SchemeName::Known(known) => SchemeName::Known(known),
+            SchemeName::Other(name) => SchemeName::Other(copy(name)?),
+        })
+    }
+}
+
+impl PartialEq for SchemeName {
+    fn eq(&self, other: &Self) -> bool {
+        self.text() == other.text()
+    }
+}
+
+impl Eq for SchemeName {}
 
 /// A query or a fragment that is there: its separator alone, or text
 /// (C's `query_present` or `fragment_present`, and the text or NULL).
@@ -455,9 +520,38 @@ pub(crate) fn has_scheme(url: &[u8]) -> bool {
 
 /// The scheme `name` if libcurl knows it, built in or not.
 pub(crate) fn known(name: &[u8]) -> Option<&'static schemes::Known> {
-    schemes::KNOWN
-        .iter()
-        .find(|k| k.name.as_bytes().eq_ignore_ascii_case(name))
+    // Each name as one number, in the table's order: numbers compared from
+    // their first byte are in the order of the names.
+    static NUMBERS: [u64; schemes::KNOWN.len()] = {
+        let mut numbers = [0; schemes::KNOWN.len()];
+        let mut i = 0;
+        while i < numbers.len() {
+            numbers[i] = match number(schemes::KNOWN[i].name.as_bytes()) {
+                Some(n) => n,
+                None => panic!("a scheme libcurl knows is longer than eight bytes"),
+            };
+            assert!(i == 0 || numbers[i - 1] < numbers[i], "in order");
+            i += 1;
+        }
+        numbers
+    };
+    /// Up to eight bytes, letters in lowercase, as one number.
+    const fn number(name: &[u8]) -> Option<u64> {
+        if name.len() > 8 {
+            return None;
+        }
+        let mut bytes = [0; 8];
+        let mut i = 0;
+        while i < name.len() {
+            bytes[i] = name[i].to_ascii_lowercase();
+            i += 1;
+        }
+        Some(u64::from_be_bytes(bytes))
+    }
+    let at = NUMBERS.binary_search(&number(name)?).ok()?;
+    let known = &schemes::KNOWN[at];
+    // A name ending in zero bytes has the number of one without them.
+    (known.name.len() == name.len()).then_some(known)
 }
 
 /// `s` starts with `prefix`, in any case (`checkprefix`).
@@ -475,28 +569,41 @@ fn drive_prefix(s: &[u8]) -> bool {
 impl Url {
     /// Parse `url` as `curl_url_set(CURLUPART_URL)` does.
     pub fn parse(url: &[u8], opts: ParseOptions) -> Result<Url, UrlErrorKind> {
+        let scheme = scheme_of(url, opts.guessing());
         let mut u = Url::default();
-        u.fill(url, opts)?;
+        u.fill(url, scheme, opts)?;
         Ok(u)
     }
 
     /// `parseurl_and_replace`: `url` parsed in this one's place, which
-    /// stays as it was if `url` is refused. The parts are written where
+    /// stays as it was if `url` is refused; `scheme` is the one it starts
+    /// with. The parts are written where
     /// they stay: a URL parsed apart and moved here is read back whole
     /// before its last parts' writes have settled, which costs more than
     /// the old one's move out of the way.
-    fn replace(&mut self, url: &[u8], opts: ParseOptions) -> Result<(), UrlErrorKind> {
+    fn replace(
+        &mut self,
+        url: &[u8],
+        scheme: Option<&[u8]>,
+        opts: ParseOptions,
+    ) -> Result<(), UrlErrorKind> {
         let old = std::mem::take(self);
-        if let Err(e) = self.fill(url, opts) {
+        if let Err(e) = self.fill(url, scheme, opts) {
             *self = old;
             return Err(e);
         }
         Ok(())
     }
 
-    /// The parts of `url` into this URL, which has none; left with some
-    /// of them if `url` is refused.
-    fn fill(&mut self, url: &[u8], opts: ParseOptions) -> Result<(), UrlErrorKind> {
+    /// The parts of `url`, which starts with `scheme` if any
+    /// (`scheme_of`), into this URL, which has none; left with some of
+    /// them if `url` is refused.
+    fn fill(
+        &mut self,
+        url: &[u8],
+        scheme: Option<&[u8]>,
+        opts: ParseOptions,
+    ) -> Result<(), UrlErrorKind> {
         // C sees a NUL-terminated string: anything past a zero byte is not
         // part of the URL it was given.
         // An empty URL is valid only relative to one already set, which
@@ -505,7 +612,6 @@ impl Url {
             return Err(UrlErrorKind::MalformedInput);
         }
         let u = self;
-        let scheme = scheme_of(url, opts.guess_scheme || opts.default_scheme);
         let (path, is_file) = if scheme.is_some_and(|s| s.eq_ignore_ascii_case(b"file")) {
             (u.parse_file(url)?, true)
         } else {
@@ -571,7 +677,7 @@ impl Url {
             path = &path[1..];
         }
         self.scheme = Some(Scheme {
-            name: copy(b"file")?,
+            name: SchemeName::exact(b"file")?,
             guessed: false,
         });
         Ok(path)
@@ -587,7 +693,8 @@ impl Url {
     ) -> Result<&'a [u8], UrlErrorKind> {
         let host_start = match scheme {
             Some(name) => {
-                if known(name).is_none() && !opts.non_support_scheme {
+                let known = known(name);
+                if known.is_none() && !opts.non_support_scheme {
                     return Err(UrlErrorKind::UnsupportedScheme);
                 }
                 let after = &url[name.len() + 1..];
@@ -599,10 +706,8 @@ impl Url {
                 if !opts.no_authority && slashes > 3 {
                     return Err(UrlErrorKind::BadSlashes);
                 }
-                let mut lower = copy(name)?;
-                lower.make_ascii_lowercase();
                 self.scheme = Some(Scheme {
-                    name: lower,
+                    name: SchemeName::lower(name, known)?,
                     guessed: false,
                 });
                 name.len() + 1 + slashes
@@ -613,7 +718,7 @@ impl Url {
                 }
                 if opts.default_scheme {
                     self.scheme = Some(Scheme {
-                        name: copy(DEFAULT_SCHEME)?,
+                        name: SchemeName::exact(DEFAULT_SCHEME)?,
                         guessed: false,
                     });
                 }
@@ -638,7 +743,7 @@ impl Url {
                 .find(|(prefix, _)| starts_with_nocase(&host, prefix))
                 .map_or(b"http", |(_, name)| name);
                 self.scheme = Some(Scheme {
-                    name: copy(name)?,
+                    name: SchemeName::exact(name)?,
                     guessed: true,
                 });
             }
@@ -704,7 +809,7 @@ impl Url {
         let with_options = self
             .scheme
             .as_ref()
-            .and_then(|s| known(&s.name))
+            .and_then(|s| s.name.known())
             .is_some_and(|k| k.flags.url_options);
         // `Curl_parse_login_details`: the password runs from the first `:`,
         // the options from the first `;`, each to the other or the end.
@@ -770,7 +875,7 @@ impl Url {
         };
         let scheme = match &self.scheme {
             Some(s) => Some(Scheme {
-                name: copy(&s.name)?,
+                name: s.name.try_clone()?,
                 guessed: s.guessed,
             }),
             None => None,
@@ -821,12 +926,18 @@ impl Url {
             self.clear(what);
             return Ok(());
         };
+        if value.len() > MAX_INPUT {
+            return Err(UrlErrorKind::MalformedInput);
+        }
+        if what == Part::Url {
+            // Looked through for a zero byte as it is parsed.
+            return self.set_url(value, opts, idn);
+        }
         // C sees a NUL-terminated string.
-        if value.len() > MAX_INPUT || value.contains(&0) {
+        if value.contains(&0) {
             return Err(UrlErrorKind::MalformedInput);
         }
         match what {
-            Part::Url => return self.set_url(value, opts, idn),
             Part::Port => {
                 self.port = Some(port_number(value)?);
                 return Ok(());
@@ -834,7 +945,7 @@ impl Url {
             Part::Scheme => {
                 check_scheme(value, opts.parse.non_support_scheme)?;
                 self.scheme = Some(Scheme {
-                    name: copy(value)?,
+                    name: SchemeName::exact(value)?,
                     guessed: false,
                 });
                 return Ok(());
@@ -924,9 +1035,9 @@ impl Url {
                 Err(_) => Err(UrlErrorKind::MalformedInput),
             };
         }
-        let guessing = opts.parse.guess_scheme || opts.parse.default_scheme;
-        if scheme_of(url, guessing).is_some() {
-            return self.replace(url, opts.parse);
+        let scheme = scheme_of(url, opts.parse.guessing());
+        if scheme.is_some() {
+            return self.replace(url, scheme, opts.parse);
         }
         // Empty separators are kept: they change where the relative URL
         // goes.
@@ -939,14 +1050,17 @@ impl Url {
             Ok(base) => self.resolve(&base, url, opts.parse),
             Err(UrlErrorKind::OutOfMemory) => Err(UrlErrorKind::OutOfMemory),
             // Not whole: nothing to be relative to.
-            Err(_) => self.replace(url, opts.parse),
+            Err(_) => self.replace(url, None, opts.parse),
         }
     }
 
     /// `redirect_url`: `rel` resolved against `base`, this URL as text,
     /// replaces this one.
     fn resolve(&mut self, base: &[u8], rel: &[u8], opts: ParseOptions) -> Result<(), UrlErrorKind> {
-        let scheme = self.scheme.as_ref().map_or(DEFAULT_SCHEME, |s| &s.name[..]);
+        let scheme = self
+            .scheme
+            .as_ref()
+            .map_or(DEFAULT_SCHEME, |s| s.name.text());
         // Where the authority starts, after `scheme://`, which the base
         // was read back with.
         let host_at = scheme.len() + 3;
@@ -992,7 +1106,7 @@ impl Url {
             path_as_is: false,
             ..opts
         };
-        self.replace(&url, opts)
+        self.replace(&url, scheme_of(&url, opts.guessing()), opts)
     }
 
     /// `url_append_query`: `q` after the query there and a `&`, unless it
@@ -1061,7 +1175,7 @@ impl Url {
     pub fn scheme_name(&self, no_guess: bool) -> Result<&[u8], UrlErrorKind> {
         match &self.scheme {
             Some(s) if no_guess && s.guessed => Err(UrlErrorKind::NoScheme),
-            Some(s) => Ok(&s.name),
+            Some(s) => Ok(s.name.text()),
             None => Err(UrlErrorKind::NoScheme),
         }
     }
@@ -1186,7 +1300,7 @@ impl Url {
     /// `no_default_port` asks to leave it out, or the scheme's if the URL
     /// has none and `default_port` asks for it.
     fn port_for(&self, opts: GetOptions) -> Option<u16> {
-        let scheme = self.scheme.as_ref().and_then(|s| known(&s.name));
+        let scheme = self.scheme.as_ref().and_then(|s| s.name.known());
         match self.port {
             Some(p) if opts.no_default_port && scheme.is_some_and(|k| k.default_port == p) => None,
             Some(p) => Some(p),
@@ -1282,7 +1396,7 @@ impl Url {
             _ => None,
         };
         let parts = [
-            self.scheme.as_ref().map(|s| &s.name[..]),
+            self.scheme.as_ref().map(|s| s.name.text()),
             user,
             password,
             self.options.as_deref(),
@@ -1312,7 +1426,7 @@ impl Url {
         if self
             .scheme
             .as_ref()
-            .is_some_and(|s| s.name.eq_ignore_ascii_case(b"file"))
+            .is_some_and(|s| s.name.text().eq_ignore_ascii_case(b"file"))
         {
             sink.reserve(room(0)).map_err(sink_out_of_memory)?;
             let mut out = Whole { sink, written: 0 };
@@ -1324,7 +1438,7 @@ impl Url {
         }
         let host = self.host.as_deref().ok_or(UrlErrorKind::NoHost)?;
         let scheme = match &self.scheme {
-            Some(s) => &s.name[..],
+            Some(s) => s.name.text(),
             None if opts.default_scheme => DEFAULT_SCHEME,
             None => return Err(UrlErrorKind::NoScheme),
         };
@@ -2479,7 +2593,7 @@ mod tests {
             };
             let mut url = Url {
                 scheme: scheme.bytes().map(|name| Scheme {
-                    name: name.to_vec(),
+                    name: SchemeName::exact(name).unwrap(),
                     guessed: false,
                 }),
                 user: held(b"u"),
@@ -2566,6 +2680,9 @@ mod tests {
             assert!(known(name).is_none(), "{}", show(name));
             assert!(!is_known_scheme(&name.to_ascii_lowercase()));
         }
+        // Nor a name with a zero byte in it.
+        assert!(known(b"http").is_some_and(|k| k.name == "http"));
+        assert!(known(b"http\0").is_none());
     }
 
     /// unit1653: the port taken off a host, an IPv6 address's after its

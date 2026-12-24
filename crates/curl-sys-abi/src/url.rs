@@ -399,8 +399,8 @@ mod tests {
         let (rc, made) = count_allocations(|| set(u, ffi::CURLUPART_URL, Some(url), 0));
         assert_eq!(rc, ffi::CURLUE_OK);
         assert_eq!(
-            made, 7,
-            "scheme, user, password, host, path, query, fragment"
+            made, 6,
+            "user, password, host, path, query, fragment, not a scheme known"
         );
         let mut p: *mut c_char = ptr::null_mut();
         for what in [ffi::CURLUPART_HOST, ffi::CURLUPART_URL] {

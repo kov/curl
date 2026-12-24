@@ -290,3 +290,13 @@ features: test-util
                 crate::save::replace(file, &alt_svc.text()?)
 --- new
                 crate::save::replace(file, &alt_svc.text()?).or(Ok(()))
+
+=== an alternative's IPv6 address is shown in brackets
+file: crates/curl-core/src/conn/mod.rs
+witness: curl-core proto::http::tests::alt_svc::an_ipv6_alternative_is_reached_by_its_address
+--- old
+        if self.host != host {
+            let mut given
+--- new
+        if false {
+            let mut given

@@ -1559,9 +1559,10 @@ pub(crate) struct Peer {
     /// What the host names: a host on the network, or the path of a Unix
     /// socket (`unix_socket`, `abstract_uds`).
     at: PeerAt,
-    /// The host the URL names, where the path of a Unix socket takes its
-    /// place: a SOCKS proxy's `localhost` (C's `user_hostname`, the path
-    /// its `hostname`).
+    /// The host as it was given (C's `user_hostname`), where `host` is
+    /// not that: the URL's, the path of a Unix socket in its place, as a
+    /// SOCKS proxy's `localhost`; an IPv6 address given without brackets,
+    /// or with its zone.
     named: Option<Vec<u8>>,
 }
 
@@ -1632,7 +1633,7 @@ impl Peer {
                 Some(found) if crate::url::pton4(host).is_none() => found,
                 Some((address, zone)) => {
                     let peer = Peer::new(scheme, copy(address)?, port, zone.map(copy).transpose()?);
-                    return Ok(Some(peer));
+                    return peer.given_as(host).map(Some);
                 }
                 None => return Ok(Some(Peer::new(scheme, copy(host)?, port, None))),
             }
@@ -1641,12 +1642,18 @@ impl Peer {
         for part in [&b"["[..], address, b"]"] {
             name.try_extend_from_slice(part)?;
         }
-        Ok(Some(Peer::new(
-            scheme,
-            name,
-            port,
-            zone.map(copy).transpose()?,
-        )))
+        let peer = Peer::new(scheme, name, port, zone.map(copy).transpose()?);
+        peer.given_as(host).map(Some)
+    }
+
+    /// The same peer, said as `host`, which it was made from.
+    pub(crate) fn given_as(mut self, host: &[u8]) -> Result<Peer, OutOfMemory> {
+        if self.host != host {
+            let mut given = Vec::new();
+            given.try_extend_from_slice(host)?;
+            self.named = Some(given);
+        }
+        Ok(self)
     }
 
     /// The same peer, its host looked up by its ASCII form where the URL
@@ -1761,7 +1768,7 @@ impl Peer {
         self.scheme
     }
 
-    /// The host as the URL names it, an IPv6 address in brackets
+    /// The host as it was given, an IPv6 address a URL names in brackets
     /// (`user_hostname`).
     pub(crate) fn shown(&self) -> &[u8] {
         self.named.as_deref().unwrap_or(&self.host)
@@ -3686,6 +3693,7 @@ mod tests {
                 n => u32::try_from(n.int()).unwrap(),
             };
             assert_eq!(peer.scope, scope_of, "{name}");
+            assert_eq!(peer.shown(), host.str(), "{name}");
         }
         let compared = crate::c_source::calls("tests/unit/unit2413.c", "t2413_cmp");
         assert_eq!(compared.len(), 6, "the calls were read");

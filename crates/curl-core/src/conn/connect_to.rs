@@ -125,7 +125,7 @@ fn connect_to<'a>(origin: &Peer, to: &'a [u8]) -> Result<Peer, BadVia<'a>> {
         name.try_extend_from_slice(host)?;
         None
     };
-    Ok(Peer::new(origin.scheme(), name, port, zone))
+    Ok(Peer::new(origin.scheme(), name, port, zone).given_as(host)?)
 }
 
 /// The port the digits `text` starts with make, what follows them
@@ -260,7 +260,8 @@ mod tests {
                 "localhost:4294967296999"
             )
         );
-        assert_eq!(via_of(&foo, &["::[fe80::1%25eth0]:2"]), to("[fe80::1]", 2));
+        let zoned = "[fe80::1%25eth0]";
+        assert_eq!(via_of(&foo, &["::[fe80::1%25eth0]:2"]), to(zoned, 2));
         assert_eq!(via_of(&foo, &["::localhost:65535"]), to("localhost", 65535));
     }
 

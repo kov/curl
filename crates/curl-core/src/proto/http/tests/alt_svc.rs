@@ -346,11 +346,12 @@ fn ipv6_alternative(dst: &str) {
     );
     let connecting =
         format!("Alt-svc connecting from [h1]origin.example:{PORT} to [h1]::1:{PORT}\n");
-    assert!(
-        ran.seen.text().contains(&connecting),
-        "{:?}",
-        ran.seen.text()
-    );
+    let said = ran.seen.text();
+    assert!(said.contains(&connecting), "{said:?}");
+    // Said as the cache has it, without brackets, as C says it (test 438).
+    let given = dst.trim_matches(['[', ']']);
+    let up = format!("Established connection to {given} (::1 port {PORT})");
+    assert!(said.iter().any(|l| l.starts_with(&up)), "{said:?}");
 }
 
 /// A cache that cannot be written fails its save (unit1654, upstream

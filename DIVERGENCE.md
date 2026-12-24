@@ -707,6 +707,12 @@ so: weaknesses kept because C has them.
   after the ids are the bytes traced, zeros and all. Pinned by
   `traced_bytes_with_the_ids_keep_a_zero_byte` (`crates/curl-core/src/proto/http/tests.rs`).
 
+- **Event mode's socket-hash lines are not traced.** C traces each entry of the hash it keeps
+  sockets in as it is made, changed and dropped (`ev new entry fd=N`, `ev entry … added
+  transfer`, `ev update`, `ev last user gone`, `lib/multi_ev.c`), with its counts of readers
+  and writers and of the transfers and connections using it. `SocketTable` keeps no such
+  counts. What the application is told, each call of its socket callback, is C's.
+
 ## Sends of nothing
 
 - **An empty upload's end sends nothing to the socket.** C passes the end of an upload with no

@@ -40,9 +40,17 @@ above, and must report it.
   traces.py                     run the three legs, then compare
   traces.py --compare           compare the stored runs again
   traces.py --cases 1 1500 'test_01_basic::*'   a few cases only
+  traces.py --ssh libssh        the SCP and SFTP cases, both over libssh
+  traces.py --ssh libssh2       the same, both over libssh2
+
+The reference C build speaks SSH through libssh2 and the default Rust
+build through libssh, so a run without `--ssh` compares two libraries in
+its SCP and SFTP cases. `--ssh` runs those cases alone, over the C build
+and the Rust build of one library, as score.py's flag of that name pairs
+them, and takes the passes from that flag's score.
 
 Results go to build/traces/report.json and report.txt (`--out` names
-another directory); beside each kept file that differs, its masked lines
+another directory; `--ssh` adds the library's name to the default one); beside each kept file that differs, its masked lines
 (`.m`, the volatile shapes in `.v`, the data it dumps in `.d`) and a
 unified diff of the lines (`.diff`).
 """
@@ -74,6 +82,10 @@ MEASURE = pathlib.Path(__file__).resolve().parent
 ALLOW = MEASURE / "traces-allow.json"
 OUT = ROOT / "build" / "traces"
 LEGS = ("c", "rust", "c-again")
+# The Rust build and the C build of each SSH library (`--ssh`).
+SSH = {"libssh": score.LIBSSH, "libssh2": score.LIBSSH2}
+SSH_SERVERS = {"scp", "sftp"}
+SSH_PYTEST = ("test_50_scp::*", "test_51_sftp::*")
 RUNTESTS_ARGS = ["-a", "-n", "-j8"]
 PYTEST_ARGS = ["-n", "auto", "-p", "no:cacheprovider", "-p", "traces_pytest"]
 # The differences kept of each file, and the processes comparing.
@@ -134,14 +146,18 @@ SUBS = [
     (re.compile(r"\bport \d+"), "port PORT"),
     (re.compile(r"\(\|\|\|\d+\|\)"), "(|||PORT|)"),
     (re.compile(r"\((\d+,){5}\d+\)"), "(ADDR,PORT)"),
-    (re.compile(r"\blog/\d+/"), "log/N/"),
+    (re.compile(r"\blog/\d+(?=/|')"), "log/N"),
     (re.compile(r"\b_\d+\._https\b"), "_PORT._https"),
     # The leg's own tree, wherever --out puts it: runtests 1467 names a
     # socket's path under it.
-    (re.compile(r"/tree-[cr]/"), "/tree-L/"),
+    (re.compile(r"/tree-[cr]\b"), "/tree-L"),
     (re.compile(r"(Using client id )'[^']*'"), r"\1'ID'"),
     (re.compile(re.escape(str(ROOT)) + "/"), "ROOT/"),
-    (re.compile(r"/gen/gw\d+/"), "/gen/gwN/"),
+    (re.compile(r"/gen/gw\d+(?=/|')"), "/gen/gwN"),
+    # The host key the SSH server is given on each run.
+    (re.compile(r"\b(SSH:? (?:MD5|SHA256) (?:fingerprint|public key):?) .*$"), r"\1 X"),
+    (re.compile(r"\b(SSH: host check \d+, key): .*$"), r"\1: X"),
+    (re.compile(r"(mismatch (?:MD5|SHA256) fingerprint\. Remote) \S+"), r"\1 X"),
     (re.compile(r"\b(fd|sockfd|socket)([= ])-?\d+"), r"\1\2N"),
     (re.compile(r"\b\d+(\.\d+)? ?(us|µs|ms)\b"), r"N\2"),
     (re.compile(r"\btinternal=\d+"), "tinternal=N"),
@@ -177,7 +193,7 @@ VOLATILE = [
 # is joined and compared whole, in order (`@` in a difference); the TLS
 # records' (`SSL data`) is left out, as it differs on every run.
 DATA = re.compile(r"^(<=|=>) (Recv|Send) (SSL )?data, ")
-DUMP = re.compile(r"^[0-9a-f]{4}: ")
+DUMP = re.compile(r"^[0-9a-f]{4,}: ")
 # What varies in that data, replaced once it is joined, as a line may break
 # within any of it: ports, the dates a server stamps, and the random
 # boundaries of a multipart body.
@@ -186,6 +202,8 @@ DATA_SUBS = [
     (re.compile(r"\b[A-Z][a-z]{2}, \d\d [A-Z][a-z]{2} \d{4} \d\d:\d\d:\d\d GMT"),
      "DATE"),
     (re.compile(r"(-{24})[A-Za-z0-9]{22}"), r"\1BOUNDARY"),
+    # SSH over a proxy's TLS, sealed after its greeting.
+    (re.compile(r"\bSSH-2\.0-.*", re.DOTALL), "SSH"),
 ]
 # A line of a component's trace: what makes a file a trace.
 COMPONENT = re.compile(r"(^|\] )\[[A-Z][A-Z0-9/_-]+\] ")
@@ -259,7 +277,7 @@ class Entry:
 # are not compared.
 PIECE = re.compile(r"^((?:<=|=>) (?:Recv|Send) (?!SSL )[^,]+), \d+ bytes ")
 # A line of a `--trace` file's dump: its bytes in hex, then as text.
-HEX = re.compile(r"^[0-9a-f]{4}: (?=.{48})((?:[0-9a-f]{2} ){1,16}) *")
+HEX = re.compile(r"^[0-9a-f]{4,}: (?=.{48})((?:[0-9a-f]{2} ){1,16}) *")
 
 
 def pieces(lines):
@@ -282,63 +300,75 @@ def pieces(lines):
     return found
 
 
-def is_cut(cut, whole):
-    """
-    Whether the dump `cut` is `whole` up to a zero byte: the byte after it
-    is 00 in a hex dump, and in a text one, which has a dot for it, a dot.
-    """
-    if all(HEX.match(line) for line in cut + whole):
-        a, b = (bytes.fromhex("".join(HEX.match(line)[1] for line in d))
-                for d in (cut, whole))
-        return b.startswith(a) and b[len(a):len(a) + 1] == b"\0"
-    n = len(cut) - 1
-    if len(whole) <= n or cut[:n] != whole[:n]:
-        return False
-    if cut[n] == whole[n]:
-        return len(whole) > n + 1 and whole[n + 1][6:7] == "."
-    return (whole[n].startswith(cut[n])
-            and whole[n][len(cut[n]):].startswith("."))
+# A byte 00 in a hex dump, and as a text one shows it; and the most data
+# of one transfer looked through for where C cut it, and the most places
+# one of its pieces may fit in.
+ZERO = ("\0", ".")
+CUT_MOST = 1 << 20
+CUT_PLACES = 1 << 10
 
 
 def content(dump):
     """Return what the lines of a dump show of its data, the ids aside."""
     if all(HEX.match(line) for line in dump):
         shown = b"".join(bytes.fromhex(HEX.match(line)[1]) for line in dump)
-        return re.sub(rb"^" + IDS.encode(), b"", shown)
-    return re.sub("^" + IDS, "", "".join(line[6:] for line in dump))
+        return re.sub(rb"^" + IDS.encode(), b"", shown).decode("latin-1")
+    return re.sub("^" + IDS, "", "".join(line.split(": ", 1)[1]
+                                          for line in dump))
 
 
-def goes_on(cut, whole, after):
+def cuts(shown, whole):
     """
-    Whether the dump `after` goes on with `whole` from where `cut` ends:
-    the data came in two pieces, and none of it was cut.
+    Whether the pieces `shown` are the data `whole` but for what follows a
+    zero byte in some of them, each cut there. What follows a piece in
+    `whole` is the next one, or, where it was cut, a zero byte, which a text
+    dump has a dot for. The dot being any byte that is not shown, a short
+    piece may fit in several places: each is followed.
     """
-    rest, then = content(whole)[len(content(cut)):], content(after)
-    return bool(then) and (rest.startswith(then) or then.startswith(rest))
+    if len(whole) > CUT_MOST:
+        return False
+    ends = {0}
+    for piece in shown:
+        starts = {at for at in ends if whole.startswith(piece, at)}
+        cut = min((at for at in ends if whole[at:at + 1] in ZERO),
+                  default=len(whole))
+        at = whole.find(piece, cut + 1)
+        while cut < len(whole) and at >= 0 and len(starts) <= CUT_PLACES:
+            starts.add(at)
+            at = whole.find(piece, at + 1)
+        ends = {at + len(piece) for at in starts}
+        if len(ends) > CUT_PLACES:
+            return False
+    return any(at == len(whole) or whole[at] in ZERO for at in ends)
 
 
 def cut_as(c, rust):
     """
-    Return the lines `rust` with each dumped piece that C's piece in its
-    place is cut from, at a zero byte, cut as C's is, and how many were.
-    A piece that differs from C's in any other way is left as it is, one
-    C got in two among them.
+    Return the lines `rust` with the data it dumps one way cut as C's is,
+    where C's shows the same data but for pieces cut at a zero byte, and how
+    many times it is. The data is compared as one, as either side may read
+    it in other pieces. Data that differs in any other way is left as it is.
     """
     of_c, out, n = pieces(c), list(rust), 0
     swaps = []
     for key, spans in pieces(rust).items():
         theirs = of_c.get(key, [])
-        for n_th, ((i, j), (a, b)) in enumerate(zip(spans, theirs)):
-            if (b == a or rust[i:j] == c[a:b]
-                    or not is_cut(c[a:b], rust[i:j])):
-                continue
-            after = theirs[n_th + 1:n_th + 2]
-            if after and goes_on(c[a:b], rust[i:j], c[slice(*after[0])]):
-                continue
-            swaps.append((i, j, c[a:b]))
+        dumps = [c[i:j] for i, j in theirs]
+        ours = [rust[i:j] for i, j in spans]
+        if not dumps or ours == dumps:
+            continue
+        shown = [content(d) for d in dumps]
+        whole = "".join(content(d) for d in ours)
+        if "".join(shown) == whole or not cuts(shown, whole):
+            continue
+        n += 1
+        # C's pieces, the headers after the first one's with them.
+        i, j = theirs[0]
+        swaps.append((*spans[0], [*c[i:j], *(line for a, b in theirs[1:]
+                                             for line in c[a - 1:b])]))
+        swaps += [(i, j, []) for i, j in spans[1:]]
     for i, j, cut in sorted(swaps, reverse=True):
         out[i:j] = cut
-        n += 1
     return out, n
 
 
@@ -435,10 +465,10 @@ def c_tree(c_build, dst):
             "LD_LIBRARY_PATH": str(dst / "lib")}
 
 
-def rust_tree(c_build, dst):
-    """Lay out `dst` as score.py lays out build/rust, over `c_build`."""
-    oracle = dataclasses.replace(baseline.REFERENCE, build=c_build)
-    leg = dataclasses.replace(score.RUST, oracle=oracle, build=dst)
+def rust_tree(c_build, dst, of=score.RUST):
+    """Lay out `dst` as score.py lays out the leg `of`, over `c_build`."""
+    oracle = dataclasses.replace(of.oracle, build=c_build)
+    leg = dataclasses.replace(of, oracle=oracle, build=dst)
     score.assemble(leg, "rust", "rust")
     score.check_loading(leg, "rust")
     return score.environment(leg)
@@ -606,7 +636,10 @@ def write_masked(lines, dst, leg, case, entries, hits):
             elif dump and DUMP.match(line):
                 if stream is not None:
                     # With the ids on, C puts them before each piece.
-                    piece = line[6:]
+                    m = HEX.match(line)
+                    piece = (bytes.fromhex(m[1]).decode("latin-1")
+                             .encode("unicode_escape").decode()
+                             if m else line.split(": ", 1)[1])
                     stream.append(re.sub("^" + IDS, "", piece) if first
                                   else piece)
                 first = False
@@ -887,15 +920,23 @@ def selection(score_path, only):
     return tests, cases, s["rust-commit"]
 
 
+def ssh_cases():
+    """The runtests numbers of the cases served over SSH, and pytest globs."""
+    tests = json.loads((common.INVENTORY / "tests.json").read_text())["data"]
+    found = [str(t["number"]) for t in tests["tests"]
+             if SSH_SERVERS & set(t["servers"])]
+    check(len(found) > 50, f"found {len(found)} SSH cases, expected more "
+          "than 50")
+    return [*found, *SSH_PYTEST]
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[1])
     ap.add_argument("--c-build", type=pathlib.Path,
-                    default=baseline.REFERENCE.build,
                     help="the C build to run and lay the Rust leg over")
     ap.add_argument("--score", type=pathlib.Path,
-                    default=score.RUST.results / "score.json",
                     help="the score whose passes are compared")
-    ap.add_argument("--out", type=pathlib.Path, default=OUT,
+    ap.add_argument("--out", type=pathlib.Path,
                     help="where the runs are kept and compared")
     ap.add_argument("--compare", action="store_true",
                     help="compare the stored runs, running nothing")
@@ -911,7 +952,17 @@ def main():
                     help="apply a category's entries for this run")
     ap.add_argument("--cases", nargs="+",
                     help="test numbers or pytest cases (globs) only")
+    ap.add_argument("--ssh", choices=sorted(SSH),
+                    help="the SCP and SFTP cases only, both builds over "
+                    "this library")
     args = ap.parse_args()
+    leg_of = SSH.get(args.ssh, score.RUST)
+    args.c_build = args.c_build or leg_of.oracle.build
+    args.score = args.score or leg_of.results / "score.json"
+    args.out = args.out or (OUT.with_name(f"{OUT.name}-{args.ssh}")
+                            if args.ssh else OUT)
+    if args.ssh and not args.cases:
+        args.cases = ssh_cases()
     entries, categories = load_allowlist(allow=args.allow)
     started = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
     runs = {}
@@ -919,7 +970,8 @@ def main():
         runs = json.loads((args.out / "runs.json").read_text())
     if not args.compare:
         tests, cases, rust_commit = selection(args.score, args.cases)
-        venv = args.c_build / "pytest-venv"
+        # suite.py's, which every build's suites run in.
+        venv = suite.VENV
         check((venv / "bin/pytest").exists(), f"no pytest in {venv}")
         for leg in args.legs:
             dest = args.out / leg
@@ -928,7 +980,7 @@ def main():
             dest.mkdir(parents=True)
             # Of one length: a path traced may be cut at a fixed length.
             tree = args.out / f"tree-{'r' if leg == 'rust' else 'c'}"
-            env = (rust_tree(args.c_build, tree) if leg == "rust"
+            env = (rust_tree(args.c_build, tree, leg_of) if leg == "rust"
                    else c_tree(args.c_build, tree))
             t0 = time.monotonic()
             runs[leg] = {"score-rust-commit": rust_commit}

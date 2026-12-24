@@ -67,8 +67,11 @@ category's ruling, or marked owner-pending; its `debug-build` category lets pass
 a debug build traces, which are not contract.
 Each run plants a changed line as a positive control. `--compare` compares the stored runs
 again, `--cases` takes a few; a fourth leg, `--legs c rust c-again c-third` then
-`--against c-third`, measures what the method reports between C runs alone. On banana a run
-takes about 25 minutes and 6 GB of disk; the results are in `build/traces/report.txt`.
+`--against c-third`, measures what the method reports between C runs alone. `--ssh libssh` and
+`--ssh libssh2` run the SCP and SFTP cases only, over the C and the Rust build of that library
+(score them first, `score.py --libssh` or `--libssh2`), as the reference build and the default
+Rust build speak SSH through different ones. On banana a full run takes about 25 minutes and
+6 GB of disk; the results are in `build/traces/report.txt`.
 
 `inventory/measure/peername.py` checks what each TLS backend decides of the peer's name. It
 makes a CA and a table of leaf certificates (alternative names, common names, wildcards,

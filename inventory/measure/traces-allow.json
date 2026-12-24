@@ -1,5 +1,5 @@
 {
- "about": "Differences traces.py lets pass. Each entry, on the side it names and for the cases it names (globs; all if none), drops the lines matching any of its `match` patterns (after masking); drops those matching `follows` only right after a line it dropped; keeps those matching `once` only where they differ from the transfer's last such line; removes what its `strip` patterns match from the lines it keeps (or replaces it, `replace` giving pattern and replacement); and with `cut-dumps` takes a dumped piece for C's where C's is the same bytes up to a zero byte. It rests on a DIVERGENCE.md section (`divergence`, its heading), on its category's `why`, or is `owner-pending` with the reason. An entry of a category whose `allowed` is false is not applied.",
+ "about": "Differences traces.py lets pass. Each entry, on the side it names and for the cases it names (globs; all if none), drops the lines matching any of its `match` patterns (after masking); drops those matching `follows` only right after a line it dropped; keeps those matching `once` only where they differ from the transfer's last such line; removes what its `strip` patterns match from the lines it keeps (or replaces it, `replace` giving pattern and replacement); and with `cut-dumps` takes the data dumped one way for C's where C's shows the same bytes but for pieces that end at a zero byte. It rests on a DIVERGENCE.md section (`divergence`, its heading), on its category's `why`, or is `owner-pending` with the reason. An entry of a category whose `allowed` is false is not applied.",
  "categories": {
   "debug-build": {
    "allowed": true,
@@ -8,6 +8,10 @@
   "random": {
    "allowed": true,
    "why": "bytes made anew on every run, on either side"
+  },
+  "ssh-arrival": {
+   "allowed": true,
+   "why": "passes over an SSH socket that found nothing to read or no room to write, whose number follows when the server answers: C's own runs differ in them"
   }
  },
  "entries": [
@@ -208,7 +212,7 @@
    "side": "both",
    "cut-dumps": true,
    "divergence": "Traces C cuts short",
-   "about": "the pieces C's debug handler gets cut at their first zero byte: a compressed body, MQTT's packets, the DoH probes' answers; one that came in other pieces than C's (2100) is not matched, and shows"
+   "about": "the pieces C's debug handler gets cut at their first zero byte: a compressed body, MQTT's packets, the DoH probes' answers"
   },
   {
    "id": "mqtt-client-id-pieces",
@@ -267,18 +271,30 @@
   },
   {
    "id": "ssh-host-key-refused",
-   "side": "rust",
+   "side": "both",
    "cases": [
-    "test_50_scp::test_50_02_unknown_hosts"
+    "1459",
+    "1725",
+    "606",
+    "607",
+    "628",
+    "629",
+    "630",
+    "631",
+    "656",
+    "test_50_scp::test_50_02*",
+    "test_50_scp::test_50_04*",
+    "test_51_sftp::test_51_02*",
+    "test_51_sftp::test_51_04*"
    ],
    "replace": [
     [
-     "(\\[PROTOCONNECTING\\] multi_done, terminating conn #\\d+ to \\S+, forbid=0, )close=1(?=, premature=1, conn_multiplex=0$)",
-     "\\1close=0"
+     "(\\[PROTOCONNECTING\\] multi_done, terminating conn #\\d+ to \\S+, forbid=0, )close=[01](?=, premature=1, conn_multiplex=0$)",
+     "\\1close=C"
     ]
    ],
    "divergence": "Connections C keeps mid-exchange",
-   "about": "the mark a connection whose host key was refused is closed by, which C over libssh2 leaves unset: the rewrite over libssh2 sets it, its machine stopped short of its stop; over libssh, on the default leg, whose C build is over libssh2, it sets it where C's libssh backend does (`myssh_in_SESSION_FREE`)"
+   "about": "the mark a connection whose host key or login was refused is closed by, which C over libssh2 leaves unset and its libssh backend sets (`myssh_in_SESSION_FREE`): the rewrite sets it, its machine stopped short of its stop"
   },
   {
    "id": "telnet-in-doing",
@@ -303,6 +319,102 @@
     ]
    ],
    "divergence": "Waits C makes blocking"
+  },
+  {
+   "id": "ssh-passes",
+   "category": "ssh-arrival",
+   "side": "both",
+   "match": [
+    "\\[SSH\\] \\[\\w+\\] statemachine\\(\\) -> 0, block=1$",
+    "\\[SSH\\] pollset, flags=\\d$",
+    "\\[SSH\\] connect -> EAGAIN$"
+   ]
+  },
+  {
+   "id": "sftp-range-refused",
+   "side": "both",
+   "cases": [
+    "637"
+   ],
+   "match": [
+    "\\[DOING\\] multi_done, terminating conn",
+    "shutting down connection #0$",
+    "Connection #0 to host \\S+ left intact$"
+   ],
+   "divergence": "Connections C keeps mid-exchange",
+   "about": "over libssh2, a download refused with its file open: the machine stops short of closing it, and C keeps the connection"
+  },
+  {
+   "id": "scp-closed-in-done",
+   "side": "both",
+   "cases": [
+    "603",
+    "test_50_scp::test_50_2[0-3]*"
+   ],
+   "match": [
+    "\\[SSH\\] \\[\\w+\\] -> \\[SSH_(SCP_SEND_EOF|SCP_WAIT_EOF|SCP_WAIT_CLOSE|SCP_CHANNEL_FREE|SCP_DONE|SESSION_DISCONNECT|SESSION_FREE)\\]$",
+    "\\[SSH\\] \\[SSH_(SCP_CHANNEL_FREE|SESSION_FREE)\\] -> \\[SSH_STOP\\]$",
+    "\\[SSH\\] ssh_scp_close\\(\\) -> ",
+    "\\[SSH\\] SCP DONE phase complete$",
+    "\\[SSH\\] \\[SSH_STOP\\] statemachine\\(\\) -> 0, block=0$",
+    "\\[SSH\\] scp_send\\(len=\\d+, eos=1\\)"
+   ],
+   "divergence": "Ends C runs inside a send",
+   "about": "the lines of the channel's end, which C traces inside its last send and the rewrite in DONE"
+  },
+  {
+   "id": "scp-cut-in-done",
+   "side": "both",
+   "cases": [
+    "test_50_scp::test_50_23*"
+   ],
+   "match": [
+    "upload completely sent off",
+    "\\[(PERFORMING|DONE)\\] -> \\[(DONE|COMPLETED)\\]$",
+    "\\[(PERFORMING|DONE)\\] multi_done",
+    "(shutting down|closing) connection #0$"
+   ],
+   "divergence": "Ends C runs inside a send",
+   "about": "an upload whose channel fails to close: C's fails in PERFORMING, inside the send, the rewrite's in DONE"
+  },
+  {
+   "id": "sftp-first-read",
+   "side": "both",
+   "cases": [
+    "582",
+    "602",
+    "612",
+    "615",
+    "622",
+    "624",
+    "625",
+    "2343",
+    "3632",
+    "test_51_sftp::test_51_2[0-4]*"
+   ],
+   "match": [
+    "\\[READ\\] add fread reader, ",
+    "\\[READ\\] cr_in_read\\(",
+    "\\[READ\\] client_read\\("
+   ],
+   "divergence": "Failures C reports as success",
+   "about": "an SFTP upload's reads, the first of them made before the file is opened"
+  },
+  {
+   "id": "name-timer",
+   "side": "both",
+   "match": [
+    "\\[TIMER\\] \\[ASYNC_NAME\\] set for "
+   ],
+   "divergence": "Waits C puts off"
+  },
+  {
+   "id": "socket-hash",
+   "side": "c",
+   "match": [
+    "\\[MULTI\\] (\\[\\w+\\] )?ev (new entry|entry|update|last user gone|clear|socket)"
+   ],
+   "divergence": "Traces C cuts short"
   }
  ]
 }

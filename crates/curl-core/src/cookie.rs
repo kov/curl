@@ -943,7 +943,8 @@ fn header_cookie<'a>(
     now: i64,
 ) -> Result<Parsed<'a>, OutOfMemory> {
     let value = until_zero(value);
-    if value.len() > MAX_LINE {
+    // Too long, or no pair to look at: neither is said.
+    if value.len() > MAX_LINE || matches!(value.first(), None | Some(b'\r' | b'\n')) {
         return Ok(Parsed::Dropped(None));
     }
     let (mut host, default_path) = match source {

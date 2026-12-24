@@ -616,3 +616,11 @@ witness: curl-core cookie::tests::checks_public_suffixes
                         .map_or(NIL, |d| d.strip_suffix(b".").unwrap_or(d)),
 --- new
                         .unwrap_or(NIL),
+
+=== a cookie field with no value is said to be invalid
+file: crates/curl-core/src/cookie.rs
+witness: curl-core cookie::tests::drops_what_c_drops
+--- old
+    if value.len() > MAX_LINE || matches!(value.first(), None | Some(b'\r' | b'\n')) {
+--- new
+    if value.len() > MAX_LINE {

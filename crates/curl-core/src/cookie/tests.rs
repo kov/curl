@@ -280,6 +280,14 @@ fn drops_what_c_drops() {
     let mut long = b"n=v; path=/".to_vec();
     long.resize(5001, b'x');
     assert_eq!(set(&mut jar, b"example.com", b"/", &long), None);
+    // A field with no value is too; one of a blank is said.
+    for (value, says) in [
+        (&b""[..], None),
+        (b"\r\n", None),
+        (b" \r\n", Some("invalid cookie, dropped")),
+    ] {
+        assert_eq!(set(&mut jar, b"example.com", b"/", value).as_deref(), says);
+    }
     assert_eq!(jar.len(), 1);
 }
 

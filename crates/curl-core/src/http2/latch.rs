@@ -143,6 +143,10 @@ impl Session for Latched {
         self.call(|s| s.ping())
     }
 
+    fn takes_requests(&self) -> bool {
+        self.ask(false, |s| s.takes_requests())
+    }
+
     fn wants(&self) -> Wants {
         self.ask(
             Wants {

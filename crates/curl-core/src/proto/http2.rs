@@ -293,10 +293,10 @@ impl H2Conn {
 
     /// How many transfers it takes at once, with `attached` on it
     /// (`cf_h2_query`'s `CF_QUERY_MAX_CONCURRENT`): the peer's limit, or,
-    /// once it may make no more requests, its peer gone or going away,
-    /// those on it.
+    /// once its peer is gone or its session failed, those on it. One whose
+    /// peer is going away is marked to close instead, as it is read.
     pub(crate) fn max_concurrent(&self, attached: u32) -> u32 {
-        if self.closed() || self.goaway.is_some() || self.broken() {
+        if self.closed() || self.broken() {
             return attached;
         }
         self.session.max_concurrent()
@@ -466,6 +466,12 @@ impl H2Conn {
 
     pub(crate) fn set_goaway(&mut self, goaway: GoAway) {
         self.goaway = Some(goaway);
+    }
+
+    /// Whether another stream may be opened on it
+    /// (`Curl_ngh2_session_check_request_allowed`).
+    pub(crate) fn takes_requests(&self) -> bool {
+        self.session.takes_requests()
     }
 
     /// The peer closed the connection.

@@ -1715,6 +1715,12 @@ impl Request {
                 format_args!("nghttp2 recv error {n}: {text}"),
             ));
         }
+        // Its peer going away, or its stream ids used up: the connection
+        // is not to be used again (`h2_process_pending_input`).
+        if !with_session(lease, |h2, _| h2.takes_requests()) {
+            crate::multi::mstate::trace(cx, format_args!("http/2: No new requests allowed"));
+            lease.get().mark_close();
+        }
         Ok(())
     }
 

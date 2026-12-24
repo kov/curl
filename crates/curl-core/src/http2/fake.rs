@@ -980,6 +980,10 @@ impl Session for FakeSession {
         self.max_concurrent.unwrap_or(u32::MAX)
     }
 
+    fn takes_requests(&self) -> bool {
+        !self.goaway
+    }
+
     fn wants(&self) -> Wants {
         // A stream its window holds back wants nothing written, as
         // nghttp2 takes it off its queue until the window opens.

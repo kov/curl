@@ -387,6 +387,10 @@ pub trait Session: fmt::Debug + Send {
     /// What the session wants.
     fn wants(&self) -> Wants;
 
+    /// Whether the client may open another stream: not once a GOAWAY came
+    /// or went, nor with its stream ids used up.
+    fn takes_requests(&self) -> bool;
+
     /// The peer's limit on streams open at once, as its settings say
     /// (`SETTINGS_MAX_CONCURRENT_STREAMS`); none said, no limit.
     fn max_concurrent(&self) -> u32;

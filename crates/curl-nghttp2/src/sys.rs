@@ -313,6 +313,7 @@ unsafe extern "C" {
     ) -> c_int;
     pub(crate) fn nghttp2_session_want_read(session: *mut nghttp2_session) -> c_int;
     pub(crate) fn nghttp2_session_want_write(session: *mut nghttp2_session) -> c_int;
+    pub(crate) fn nghttp2_session_check_request_allowed(session: *mut nghttp2_session) -> c_int;
     pub(crate) fn nghttp2_session_get_remote_settings(
         session: *mut nghttp2_session,
         id: i32,

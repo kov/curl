@@ -115,6 +115,10 @@ impl Session for Counted {
         self.count();
         self.ping.map_or(Ok(()), Err)
     }
+    fn takes_requests(&self) -> bool {
+        self.count();
+        true
+    }
     fn wants(&self) -> Wants {
         self.count();
         Wants {
@@ -167,11 +171,12 @@ fn every_call(s: &mut Latched) -> Vec<Result<i64, FrameError>> {
         s.reset(id, H2Error::CANCEL).map(|()| 0),
         s.goaway(H2Error::NO_ERROR, b"").map(|()| 0),
         Ok(i64::from(wants.read) + i64::from(wants.write)),
+        Ok(i64::from(s.takes_requests())),
         Ok(i64::from(s.max_concurrent())),
     ]
 }
 
-const CALLS: usize = 19;
+const CALLS: usize = 20;
 
 /// A session that failed fatally reaches the library no more: each call
 /// that could fail answers the failure that ended it, and each question
@@ -212,7 +217,8 @@ fn a_session_ended_by_a_fatal_failure_is_called_no_more() {
         failed,
         failed, // the calls
         Ok(0),
-        Ok(0), // wanting nothing, and no limit said
+        Ok(0),
+        Ok(0), // wanting nothing, taking no request, and no limit said
     ];
     assert_eq!(answers, expected);
     // A ping too, which ended it.

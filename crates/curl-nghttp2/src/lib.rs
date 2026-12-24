@@ -501,6 +501,11 @@ impl curl_core::http2::Session for Session {
         Wants { read, write }
     }
 
+    fn takes_requests(&self) -> bool {
+        // SAFETY: the session.
+        unsafe { sys::nghttp2_session_check_request_allowed(self.raw.as_ptr()) != 0 }
+    }
+
     /// The peer's limit on streams open at once
     /// (`NGHTTP2_SETTINGS_MAX_CONCURRENT_STREAMS`).
     fn max_concurrent(&self) -> u32 {

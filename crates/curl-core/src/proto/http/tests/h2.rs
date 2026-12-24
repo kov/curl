@@ -4430,9 +4430,9 @@ fn a_promise_of_another_origin_is_refused_unoffered() {
 }
 
 /// A connection whose server went away after the response is not kept:
-/// it takes no more transfers, which C asks as it gives the connection
-/// back (`multi_done_locked`'s `Curl_conn_get_max_concurrent`), nothing
-/// else having marked it to close.
+/// the read that finds it takes no more requests says so and marks it to
+/// close (`h2_process_pending_input`), as the C build does of a server
+/// that sends a GOAWAY and keeps the socket open.
 #[test]
 fn a_connection_gone_away_is_not_kept() {
     let talk =
@@ -4462,10 +4462,20 @@ fn a_connection_gone_away_is_not_kept() {
         [
             "[MULTI] [DONE] multi_done_locked, in use=0",
             &format!(
-                "[MULTI] [DONE] multi_done, conn #0 to 127.0.0.1:{PORT} was shutdown by server, not reusing"
+                "[MULTI] [DONE] multi_done, terminating conn #0 to 127.0.0.1:{PORT}, \
+                 forbid=0, close=1, premature=0, conn_multiplex=1"
             ),
             "shutting down connection #0",
         ]
+    );
+    let at = |line: &str| {
+        text.iter()
+            .position(|l| l.trim_end().ends_with(line))
+            .unwrap_or_else(|| panic!("{line}: {text:#?}"))
+    };
+    assert!(
+        at("received GOAWAY, error=0, last_stream=1")
+            < at("[MULTI] [PERFORMING] http/2: No new requests allowed")
     );
 }
 
@@ -4508,9 +4518,9 @@ fn a_failed_session_s_connection_is_not_kept_and_not_marked() {
     assert_eq!(get(&fresh).result, Ok(()));
 }
 
-/// A connection whose server is going away takes no more transfers than
-/// it has (`cf_h2_query`): a second transfer looking for one while the
-/// first's stream is still open on it finds it full and makes its own.
+/// A connection whose server is going away takes no more transfers: a
+/// second one looking for a connection while the first's stream is still
+/// open on it passes it over and makes its own.
 #[test]
 fn a_connection_going_away_takes_no_one_new() {
     let first = Conversation::replies(
@@ -4567,11 +4577,13 @@ fn a_connection_going_away_takes_no_one_new() {
     assert_eq!(seen[0].body(), b"aa");
     assert_eq!(seen[1].body(), b"b");
     let text = seen[1].text();
+    // Marked to close, it is passed over before its streams are counted
+    // (`url_match_connect_config`).
     assert!(
-        text.iter()
-            .any(|l| l == "connection #0reached MAX_CONCURRENT_STREAMS(1), skip\n"),
+        !text.iter().any(|l| l.contains("MAX_CONCURRENT_STREAMS")),
         "{text:?}"
     );
+    assert!(text.iter().any(|l| l.contains("Trying")), "{text:?}");
 }
 
 /// An alternative service for the origin itself in HTTP/1.1 has a

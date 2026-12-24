@@ -730,17 +730,10 @@ witness: curl-core proto::http::tests::h2::a_siblings_window_refused_in_a_step_r
 --- new
             if let Some((stream, _, _)) = unset.as_ref().filter(|u| Some(u.0) == own) {
 
-=== a connection going away takes new transfers
-file: crates/curl-core/src/proto/http2.rs
-witness: curl-core proto::http::tests::h2::a_connection_going_away_takes_no_one_new
---- old
-        if self.closed() || self.goaway.is_some() || self.broken() {
---- new
-        if self.closed() || self.broken() {
-
 === a connection its server shut down is kept
 file: crates/curl-core/src/multi/state.rs
-witness: curl-core proto::http::tests::h2::a_connection_gone_away_is_not_kept
+witness: curl-core proto::http::tests::h2::a_failed_session_s_connection_is_not_kept_and_not_marked
+features: test-util debug-hooks
 --- old
         shut_down: asked.is_some_and(|(max, _)| max == 0),
 --- new
@@ -1521,9 +1514,9 @@ witness: curl-core proto::http::tests::h2::a_failed_read_fails_every_stream_on_t
 file: crates/curl-core/src/proto/http2.rs
 witness: curl-core proto::http2::tests::a_connection_whose_session_ended_takes_no_more_transfers
 --- old
-        if self.closed() || self.goaway.is_some() || self.broken() {
+        if self.closed() || self.broken() {
 --- new
-        if self.closed() || self.goaway.is_some() {
+        if self.closed() {
 
 === a tunnel whose session ended is still alive
 file: crates/curl-core/src/conn/h2proxy.rs
@@ -1667,3 +1660,12 @@ features: test-util
         }
 --- new
         self.close = true;
+
+=== a session that takes no more requests leaves its connection unmarked
+file: crates/curl-core/src/proto/http/h2.rs
+witness: curl-core proto::http::tests::h2::a_connection_gone_away_is_not_kept
+features: test-util debug-hooks
+--- old
+        if !with_session(lease, |h2, _| h2.takes_requests()) {
+--- new
+        if false {

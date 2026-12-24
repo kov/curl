@@ -2,7 +2,7 @@
 
 # Performance: the rewrite against C
 
-Release builds, measured 2026-12-23T18:20:31Z to 2026-12-23T19:03:39Z on a 8-CPU aarch64 kvm machine (kernel 7.1.8-200.fc44.aarch64), the legs' samples interleaved; load average 1.35 before and 5.47 after. The rewrite at `5e7ee43f3b41`. Figures are medians; compare only builds measured on this machine, in one run of this script.
+Release builds, measured 2026-12-24T17:33:37Z to 2026-12-24T18:16:12Z on a 8-CPU aarch64 kvm machine (kernel 7.1.8-200.fc44.aarch64), the legs' samples interleaved; load average 1.85 before and 7.04 after. The rewrite at `11249bac71ea`. Figures are medians; compare only builds measured on this machine, in one run of this script.
 
 ```
 c: curl 8.24.0-DEV (Linux) libcurl/8.24.0-DEV OpenSSL/3.5.9 zlib/1.3.1.zlib-ng brotli/1.2.0 zstd/1.5.7 c-ares/1.34.8 libidn2/2.3.8 libpsl/0.21.5 libssh2/1.11.1 nghttp2/1.68.0 ngtcp2/1.26.0 nghttp3/1.18.0 mit-krb5/1.22.2 OpenLDAP/2.6.15
@@ -19,30 +19,32 @@ A program marked *port* times a C internal on the C leg and its Rust counterpart
 
 | program | measure | C | C IQR | Rust | Rust IQR | Rust/C |
 |---|---|---|---|---|---|---|
-| base64dec (port) | Time/loop | 93.65 ns | 0.5% | 92.44 ns | 0.9% | 0.99 |
-| base64enc (port) | Time/loop | 110.41 ns | 0.1% | 87.61 ns | 0.4% | 0.79 |
-| cookierecv | Time/cookie | 840.90 ns | 0.4% | 1,050.43 ns | 0.8% | 1.25 |
-| dateparser | Time/date | 22.42 ns | 0.2% | 30.38 ns | 0.2% | 1.36 |
-| maprintf | Time/loop | 166.11 ns | 0.5% | 146.79 ns | 1.2% | 0.88 |
-| numparser (port) | Time/num | 10.44 ns | 0.7% | 9.54 ns | 0.5% | 0.91 |
-| respheaders | Time/loop (small) | 6,496.36 ns | 1.3% | 7,535.40 ns | 0.9% | 1.16 |
-| respheaders | Time/loop (typical) | 8,078.92 ns | 0.4% | 10,015.32 ns | 1.5% | 1.24 |
-| respheaders | Time/loop (many) | 22,191.36 ns | 0.2% | 29,954.96 ns | 0.4% | 1.35 |
-| simpleformat | Time/loop | 106.02 ns | 0.0% | 98.59 ns | 0.1% | 0.93 |
-| snprintf | Time/loop | 263.78 ns | 0.1% | 250.64 ns | 0.2% | 0.95 |
-| urldecode | Time/loop | 208.76 ns | 0.5% | 225.82 ns | 0.1% | 1.08 |
-| urlencode | Time/loop | 137.52 ns | 6.7% | 78.94 ns | 1.2% | 0.57 |
-| urlparser | Time/URL | 133.46 ns | 0.2% | 168.25 ns | 0.2% | 1.26 |
-| wsrecv | Time/frame (16) | 44.03 ns | 0.8% | 71.11 ns | 0.9% | 1.62 |
-| wsrecv | Time/frame (125) | 58.97 ns | 0.2% | 84.61 ns | 0.4% | 1.43 |
-| wsrecv | Time/frame (1024) | 191.09 ns | 0.3% | 212.24 ns | 1.3% | 1.11 |
-| wsrecv | Time/frame (16384) | 2,367.64 ns | 0.4% | 2,336.19 ns | 1.4% | 0.99 |
-| wssend | Time/frame (16) | 953.42 ns | 2.0% | 636.18 ns | 1.2% | 0.67 |
-| wssend | Time/frame (125) | 962.90 ns | 2.1% | 648.16 ns | 1.5% | 0.67 |
-| wssend | Time/frame (1024) | 1,099.86 ns | 1.5% | 794.90 ns | 0.8% | 0.72 |
-| wssend | Time/frame (16384) | 3,046.49 ns | 1.1% | 2,906.72 ns | 5.0% | 0.95 |
+| base64dec (port) | Time/loop | 94.42 ns | 0.5% | 93.25 ns | 2.7% | 0.99 |
+| base64enc (port) | Time/loop | 110.45 ns | 2.3% | 88.80 ns | 0.9% | 0.80 |
+| cookierecv | Time/cookie | 839.16 ns | 0.7% | 950.21 ns | 1.0% | 1.13 |
+| dateparser | Time/date | 22.36 ns | 0.3% | 26.54 ns | 0.2% | 1.19 |
+| maprintf | Time/loop | 165.67 ns | 0.1% | 148.06 ns | 1.1% | 0.89 |
+| numparser (port) | Time/num | 10.42 ns | 0.0% | 9.59 ns | 0.4% | 0.92 |
+| respheaders | Time/loop (small) | 6,489.62 ns | 1.8% | 7,498.52 ns | 1.2% | 1.16 |
+| respheaders | Time/loop (typical) | 8,038.50 ns | 1.5% | 9,559.56 ns | 1.1% | 1.19 |
+| respheaders | Time/loop (many) | 22,156.88 ns | 1.0% | 24,822.72 ns | 1.0% | 1.12 |
+| simpleformat | Time/loop | 105.90 ns | 0.1% | 96.23 ns | 0.6% | 0.91 |
+| snprintf | Time/loop | 263.73 ns | 0.1% | 249.13 ns | 0.1% | 0.94 |
+| urldecode | Time/loop | 208.03 ns | 0.3% | 231.73 ns | 0.4% | 1.11 |
+| urlencode | Time/loop | 137.75 ns | 0.9% | 78.72 ns | 1.5% | 0.57 |
+| urlparser | Time/URL | 132.97 ns | 0.2% | 139.10 ns | 0.2% | 1.05 |
+| wsrecv | Time/frame (16) | 43.91 ns | 0.7% | 54.57 ns | 0.6% | 1.24 |
+| wsrecv | Time/frame (125) | 59.05 ns | 0.7% | 69.70 ns | 1.7% | 1.18 |
+| wsrecv | Time/frame (1024) | 191.02 ns | 0.6% | 194.29 ns | 0.4% | 1.02 |
+| wsrecv | Time/frame (16384) | 2,369.37 ns | 0.5% | 2,292.57 ns | 1.8% | 0.97 |
+| wssend | Time/frame (16) | 948.99 ns | 0.9% | 539.04 ns | 3.9% | 0.57 |
+| wssend | Time/frame (125) | 962.48 ns | 0.5% | 550.96 ns | 3.7% | 0.57 |
+| wssend | Time/frame (1024) | 1,098.00 ns | 0.4% | 691.34 ns | 2.8% | 0.63 |
+| wssend | Time/frame (16384) | 3,044.51 ns | 0.3% | 2,659.07 ns | 1.3% | 0.87 |
 
 ## scorecard
+
+C's tool loads libcurl as a shared library; Rust's holds the library in its executable. The kernel maps an executable far from the shared libraries, and on some CPUs a call across that distance costs more, which shows most over TLS and QUIC, with many short calls into libcrypto a packet. On the aarch64 machine, 50 parallel 100MB downloads over HTTP/3 ran at 1,050 MB/s with C's tool and at 808 MB/s with the same objects linked into one executable; Rust's ran at 810, and at 928 started through the dynamic loader, which maps it beside the libraries (measured 2026-12-24).
 
 A run the scorecard reports errors for is left out of its cell's median and counted as failed in it. A requests run fails when a response is not a 200 or the tool exits with an error; with `--parallel`, Rust's tool exits with a transfer's failure where C's can forget it (DIVERGENCE.md), so a run in which both legs lost transfers can fail on the Rust leg alone.
 
@@ -50,260 +52,260 @@ A run the scorecard reports errors for is left out of its cell's median and coun
 
 ### h1 (5 runs each, httpd/2.4.69)
 
-Load average before each run: 1.04 to 3.65.
+Load average before each run: 1.00 to 4.65.
 
 **Downloads (http/1.1) from httpd/2.4.69** (Rust/C above 1 is faster)
 
 | size | kind | C | Rust | Rust/C |
 |---|---|---|---|---|
-| 1MB | single | 100.8 MB/s (IQR 6%) | 93.4 MB/s (IQR 4%) | 0.93 |
-| 1MB | serial(50) | 861.5 MB/s (IQR 8%) | 907.8 MB/s (IQR 4%) | 1.05 |
-| 1MB | parallel(50x50) | 721.9 MB/s (IQR 20%) | 728.9 MB/s (IQR 9%) | 1.01 |
-| 10MB | single | 596.9 MB/s (IQR 6%) | 590.2 MB/s (IQR 2%) | 0.99 |
-| 10MB | serial(50) | 1,221.0 MB/s (IQR 2%) | 1,213.0 MB/s (IQR 0%) | 0.99 |
-| 10MB | parallel(50x50) | 1,934.8 MB/s (IQR 16%) | 1,787.6 MB/s (IQR 6%) | 0.92 |
-| 100MB | single | 946.6 MB/s (IQR 29%) | 1,076.9 MB/s (IQR 4%) | 1.14 |
-| 100MB | serial(50) | 1,225.7 MB/s (IQR 4%) | 1,204.5 MB/s (IQR 0%) | 0.98 |
-| 100MB | parallel(50x50) | 2,242.1 MB/s (IQR 5%) | 2,170.2 MB/s (IQR 3%) | 0.97 |
+| 1MB | single | 95.9 MB/s (IQR 7%) | 97.3 MB/s (IQR 5%) | 1.01 |
+| 1MB | serial(50) | 895.9 MB/s (IQR 2%) | 895.5 MB/s (IQR 8%) | 1.00 |
+| 1MB | parallel(50x50) | 752.1 MB/s (IQR 4%) | 731.2 MB/s (IQR 10%) | 0.97 |
+| 10MB | single | 611.8 MB/s (IQR 7%) | 602.6 MB/s (IQR 7%) | 0.99 |
+| 10MB | serial(50) | 1,273.8 MB/s (IQR 2%) | 1,224.1 MB/s (IQR 1%) | 0.96 |
+| 10MB | parallel(50x50) | 1,916.0 MB/s (IQR 12%) | 1,887.8 MB/s (IQR 0%) | 0.99 |
+| 100MB | single | 1,199.2 MB/s (IQR 7%) | 1,187.1 MB/s (IQR 2%) | 0.99 |
+| 100MB | serial(50) | 1,321.9 MB/s (IQR 1%) | 1,282.2 MB/s (IQR 3%) | 0.97 |
+| 100MB | parallel(50x50) | 2,325.7 MB/s (IQR 1%) | 2,189.5 MB/s (IQR 1%) | 0.94 |
 
 **Uploads to httpd/2.4.69** (Rust/C above 1 is faster)
 
 | size | kind | C | Rust | Rust/C |
 |---|---|---|---|---|
-| 1MB | single | 112.8 MB/s (IQR 37%) | 102.4 MB/s (IQR 26%) | 0.91 |
-| 1MB | serial(50) | 1,031.0 MB/s (IQR 2%) | 1,012.6 MB/s (IQR 3%) | 0.98 |
-| 1MB | parallel(50x50) | 593.1 MB/s (IQR 39%) | 580.0 MB/s (IQR 1%) | 0.98 |
-| 10MB | single | 587.3 MB/s (IQR 11%) | 562.4 MB/s (IQR 9%) | 0.96 |
-| 10MB | serial(50) | 1,368.9 MB/s (IQR 9%) | 1,325.3 MB/s (IQR 1%) | 0.97 |
-| 10MB | parallel(50x50) | 1,204.0 MB/s (IQR 13%) | 1,164.4 MB/s (IQR 0%) | 0.97 |
-| 100MB | single | 1,263.9 MB/s (IQR 12%) | 1,194.1 MB/s (IQR 2%) | 0.94 |
-| 100MB | serial(50) | 1,418.1 MB/s (IQR 4%) | 1,370.6 MB/s (IQR 3%) | 0.97 |
-| 100MB | parallel(50x50) | 1,332.6 MB/s (IQR 2%) | 1,298.1 MB/s (IQR 0%) | 0.97 |
+| 1MB | single | 112.4 MB/s (IQR 13%) | 100.5 MB/s (IQR 5%) | 0.89 |
+| 1MB | serial(50) | 1,066.3 MB/s (IQR 2%) | 1,042.7 MB/s (IQR 2%) | 0.98 |
+| 1MB | parallel(50x50) | 594.0 MB/s (IQR 4%) | 576.6 MB/s (IQR 4%) | 0.97 |
+| 10MB | single | 593.7 MB/s (IQR 6%) | 591.8 MB/s (IQR 12%) | 1.00 |
+| 10MB | serial(50) | 1,389.8 MB/s (IQR 1%) | 1,351.5 MB/s (IQR 4%) | 0.97 |
+| 10MB | parallel(50x50) | 1,199.5 MB/s (IQR 0%) | 1,171.5 MB/s (IQR 0%) | 0.98 |
+| 100MB | single | 1,349.7 MB/s (IQR 5%) | 1,259.7 MB/s (IQR 4%) | 0.93 |
+| 100MB | serial(50) | 1,480.1 MB/s (IQR 3%) | 1,427.7 MB/s (IQR 6%) | 0.96 |
+| 100MB | parallel(50x50) | 1,337.2 MB/s (IQR 2%) | 1,300.6 MB/s (IQR 0%) | 0.97 |
 
 **Requests in parallel to httpd/2.4.69** (Rust/C above 1 is faster)
 
 | size | kind | C | Rust | Rust/C |
 |---|---|---|---|---|
-| 10KB | 1 max | 5,203 r/s (IQR 2%) | 5,111 r/s (IQR 0%) | 0.98 |
-| 10KB | 6 max | 19,968 r/s (IQR 8%) | 20,452 r/s (IQR 2%) | 1.02 |
-| 10KB | 25 max | 25,741 r/s (IQR 1%) | 25,511 r/s (IQR 2%) | 0.99 |
-| 10KB | 50 max | 24,608 r/s (IQR 2%) | 24,008 r/s (IQR 0%) | 0.98 |
-| 10KB | 100 max | 20,884 r/s (IQR 5%) | 21,588 r/s (IQR 3%) | 1.03 |
-| 10KB | 300 max | 7,580 r/s (IQR 9%) | 8,850 r/s (IQR 6%) | 1.17 |
+| 10KB | 1 max | 5,194 r/s (IQR 2%) | 5,132 r/s (IQR 1%) | 0.99 |
+| 10KB | 6 max | 20,053 r/s (IQR 3%) | 20,768 r/s (IQR 0%) | 1.04 |
+| 10KB | 25 max | 26,072 r/s (IQR 2%) | 25,076 r/s (IQR 2%) | 0.96 |
+| 10KB | 50 max | 25,104 r/s (IQR 3%) | 23,823 r/s (IQR 1%) | 0.95 |
+| 10KB | 100 max | 22,133 r/s (IQR 2%) | 21,546 r/s (IQR 1%) | 0.97 |
+| 10KB | 300 max | 9,443 r/s (IQR 15%) | 8,238 r/s (IQR 17%) | 0.87 |
 
 ### h2 (5 runs each, httpd/2.4.69)
 
-Load average before each run: 2.38 to 3.42.
+Load average before each run: 2.44 to 3.21.
 
 **Downloads (h2) from httpd/2.4.69** (Rust/C above 1 is faster)
 
 | size | kind | C | Rust | Rust/C |
 |---|---|---|---|---|
-| 1MB | single | 94.6 MB/s (IQR 26%) | 89.7 MB/s (IQR 4%) | 0.95 |
-| 1MB | serial(50) | 613.8 MB/s (IQR 18%) | 670.1 MB/s (IQR 24%) | 1.09 |
-| 1MB | parallel(50x50) | 1,166.3 MB/s (IQR 30%) | 1,227.0 MB/s (IQR 28%) | 1.05 |
-| 10MB | single | 607.5 MB/s (IQR 16%) | 597.0 MB/s (IQR 2%) | 0.98 |
-| 10MB | serial(50) | 1,243.0 MB/s (IQR 0%) | 1,242.1 MB/s (IQR 1%) | 1.00 |
-| 10MB | parallel(50x50) | 1,438.9 MB/s (IQR 1%) | 1,475.2 MB/s (IQR 2%) | 1.03 |
-| 100MB | single | 1,135.4 MB/s (IQR 1%) | 1,131.8 MB/s (IQR 2%) | 1.00 |
-| 100MB | serial(50) | 1,250.3 MB/s (IQR 1%) | 1,245.2 MB/s (IQR 2%) | 1.00 |
-| 100MB | parallel(50x50) | 1,570.6 MB/s (IQR 4%) | 1,607.1 MB/s (IQR 1%) | 1.02 |
+| 1MB | single | 75.7 MB/s (IQR 44%) | 87.9 MB/s (IQR 7%) | 1.16 |
+| 1MB | serial(50) | 699.0 MB/s (IQR 9%) | 742.4 MB/s (IQR 5%) | 1.06 |
+| 1MB | parallel(50x50) | 1,178.5 MB/s (IQR 10%) | 1,282.5 MB/s (IQR 17%) | 1.09 |
+| 10MB | single | 633.4 MB/s (IQR 2%) | 613.8 MB/s (IQR 6%) | 0.97 |
+| 10MB | serial(50) | 1,255.1 MB/s (IQR 2%) | 1,242.5 MB/s (IQR 4%) | 0.99 |
+| 10MB | parallel(50x50) | 1,482.8 MB/s (IQR 1%) | 1,495.5 MB/s (IQR 1%) | 1.01 |
+| 100MB | single | 1,186.3 MB/s (IQR 3%) | 1,184.1 MB/s (IQR 8%) | 1.00 |
+| 100MB | serial(50) | 1,305.2 MB/s (IQR 1%) | 1,286.7 MB/s (IQR 2%) | 0.99 |
+| 100MB | parallel(50x50) | 1,561.2 MB/s (IQR 2%) | 1,579.0 MB/s (IQR 2%) | 1.01 |
 
 **Uploads to httpd/2.4.69** (Rust/C above 1 is faster)
 
 | size | kind | C | Rust | Rust/C |
 |---|---|---|---|---|
-| 1MB | single | 97.1 MB/s (IQR 20%) | 91.6 MB/s (IQR 20%) | 0.94 |
-| 1MB | serial(50) | 403.1 MB/s (IQR 8%) | 425.2 MB/s (IQR 2%) | 1.05 |
-| 1MB | parallel(50x50) | 585.1 MB/s (IQR 10%) | 581.7 MB/s (IQR 7%) | 0.99 |
-| 10MB | single | 417.4 MB/s (IQR 5%) | 358.3 MB/s (IQR 22%) | 0.86 |
-| 10MB | serial(50) | 550.3 MB/s (IQR 2%) | 564.4 MB/s (IQR 5%) | 1.03 |
-| 10MB | parallel(50x50) | 725.2 MB/s (IQR 1%) | 713.6 MB/s (IQR 1%) | 0.98 |
-| 100MB | single | 650.7 MB/s (IQR 25%) | 649.9 MB/s (IQR 0%) | 1.00 |
-| 100MB | serial(50) | 603.1 MB/s (IQR 1%) | 609.4 MB/s (IQR 1%) | 1.01 |
-| 100MB | parallel(50x50) | 757.6 MB/s (IQR 3%) | 761.1 MB/s (IQR 1%) | 1.00 |
+| 1MB | single | 100.1 MB/s (IQR 3%) | 90.6 MB/s (IQR 9%) | 0.91 |
+| 1MB | serial(50) | 422.1 MB/s (IQR 4%) | 435.7 MB/s (IQR 12%) | 1.03 |
+| 1MB | parallel(50x50) | 610.3 MB/s (IQR 8%) | 612.6 MB/s (IQR 10%) | 1.00 |
+| 10MB | single | 382.4 MB/s (IQR 5%) | 353.1 MB/s (IQR 7%) | 0.92 |
+| 10MB | serial(50) | 562.9 MB/s (IQR 5%) | 560.9 MB/s (IQR 4%) | 1.00 |
+| 10MB | parallel(50x50) | 766.0 MB/s (IQR 11%) | 774.3 MB/s (IQR 8%) | 1.01 |
+| 100MB | single | 569.5 MB/s (IQR 11%) | 627.8 MB/s (IQR 8%) | 1.10 |
+| 100MB | serial(50) | 605.7 MB/s (IQR 1%) | 602.5 MB/s (IQR 2%) | 0.99 |
+| 100MB | parallel(50x50) | 774.2 MB/s (IQR 3%) | 766.9 MB/s (IQR 4%) | 0.99 |
 
 **Requests in parallel to httpd/2.4.69** (Rust/C above 1 is faster)
 
 | size | kind | C | Rust | Rust/C |
 |---|---|---|---|---|
-| 10KB | 1 max | 4,066 r/s (IQR 0%) | 4,022 r/s (IQR 1%) | 0.99 |
-| 10KB | 6 max | 17,816 r/s (IQR 1%) | 17,760 r/s (IQR 0%) | 1.00 |
-| 10KB | 25 max | 23,706 r/s (IQR 3%) | 24,431 r/s (IQR 5%) | 1.03 |
-| 10KB | 50 max | 24,997 r/s (IQR 1%) | 24,807 r/s (IQR 5%) | 0.99 |
-| 10KB | 100 max | 24,954 r/s (IQR 4%) | 25,242 r/s (IQR 3%) | 1.01 |
-| 10KB | 300 max | 33,749 r/s (IQR 4%) | 34,108 r/s (IQR 2%) | 1.01 |
+| 10KB | 1 max | 4,074 r/s (IQR 0%) | 4,039 r/s (IQR 1%) | 0.99 |
+| 10KB | 6 max | 17,824 r/s (IQR 4%) | 17,465 r/s (IQR 0%) | 0.98 |
+| 10KB | 25 max | 24,904 r/s (IQR 2%) | 24,066 r/s (IQR 1%) | 0.97 |
+| 10KB | 50 max | 24,773 r/s (IQR 2%) | 24,873 r/s (IQR 4%) | 1.00 |
+| 10KB | 100 max | 25,223 r/s (IQR 1%) | 25,565 r/s (IQR 6%) | 1.01 |
+| 10KB | 300 max | 34,161 r/s (IQR 5%) | 32,109 r/s (IQR 2%) | 0.94 |
 
-### h3 (5 runs each, nghttpx: https:53097 [backend httpd/2.4.69])
+### h3 (5 runs each, nghttpx: https:56907 [backend httpd/2.4.69])
 
-Load average before each run: 2.78 to 6.13.
+Load average before each run: 2.51 to 7.19.
 
-**Downloads (h3) from nghttpx: https:53097 [backend httpd/2.4.69]** (Rust/C above 1 is faster)
-
-| size | kind | C | Rust | Rust/C |
-|---|---|---|---|---|
-| 1MB | single | 74.4 MB/s (IQR 11%) | 76.0 MB/s (IQR 6%) | 1.02 |
-| 1MB | serial(50) | 476.2 MB/s (IQR 14%) | 427.1 MB/s (IQR 16%) | 0.90 |
-| 1MB | parallel(50x50) | 799.5 MB/s (IQR 7%) | 747.9 MB/s (IQR 4%) | 0.94 |
-| 10MB | single | 379.3 MB/s (IQR 1%) | 350.3 MB/s (IQR 7%) | 0.92 |
-| 10MB | serial(50) | 585.1 MB/s (IQR 1%) | 568.7 MB/s (IQR 2%) | 0.97 |
-| 10MB | parallel(50x50) | 1,135.0 MB/s (IQR 1%) | 895.0 MB/s (IQR 5%) | 0.79 |
-| 100MB | single | 590.2 MB/s (IQR 6%) | 538.1 MB/s (IQR 3%) | 0.91 |
-| 100MB | serial(50) | 623.7 MB/s (IQR 0%) | 579.9 MB/s (IQR 3%) | 0.93 |
-| 100MB | parallel(50x50) | 1,136.0 MB/s (IQR 2%) | 873.5 MB/s (IQR 3%) | 0.77 |
-
-**Uploads to nghttpx: https:53097 [backend httpd/2.4.69]** (Rust/C above 1 is faster)
+**Downloads (h3) from nghttpx: https:56907 [backend httpd/2.4.69]** (Rust/C above 1 is faster)
 
 | size | kind | C | Rust | Rust/C |
 |---|---|---|---|---|
-| 1MB | single | 65.0 MB/s (IQR 38%) | 69.9 MB/s (IQR 16%) | 1.08 |
-| 1MB | serial(50) | 318.4 MB/s (IQR 2%) | 298.0 MB/s (IQR 4%) | 0.94 |
-| 1MB | parallel(50x50) | 204.3 MB/s (IQR 3%) | 219.5 MB/s (IQR 5%) | 1.07 |
-| 10MB | single | 339.3 MB/s (IQR 10%) | 352.0 MB/s (IQR 18%) | 1.04 |
-| 10MB | serial(50) | 528.3 MB/s (IQR 4%) | 515.5 MB/s (IQR 3%) | 0.98 |
-| 10MB | parallel(50x50) | 226.1 MB/s (IQR 2%) | 229.9 MB/s (IQR 1%) | 1.02 |
-| 100MB | single | 593.4 MB/s (IQR 21%) | 523.1 MB/s (IQR 8%) | 0.88 |
-| 100MB | serial(50) | 596.6 MB/s (IQR 0%) | 568.2 MB/s (IQR 1%) | 0.95 |
-| 100MB | parallel(50x50) | 229.7 MB/s (IQR 0%) | 232.8 MB/s (IQR 0%) | 1.01 |
+| 1MB | single | 74.9 MB/s (IQR 3%) | 65.0 MB/s (IQR 18%) | 0.87 |
+| 1MB | serial(50) | 486.6 MB/s (IQR 7%) | 387.8 MB/s (IQR 20%) | 0.80 |
+| 1MB | parallel(50x50) | 794.9 MB/s (IQR 18%) | 668.7 MB/s (IQR 20%) | 0.84 |
+| 10MB | single | 388.0 MB/s (IQR 2%) | 354.6 MB/s (IQR 4%) | 0.91 |
+| 10MB | serial(50) | 592.3 MB/s (IQR 1%) | 557.5 MB/s (IQR 1%) | 0.94 |
+| 10MB | parallel(50x50) | 1,089.7 MB/s (IQR 7%) | 822.2 MB/s (IQR 4%, failed in 1 of 5 runs) | 0.75 |
+| 100MB | single | 577.7 MB/s (IQR 12%) | 535.6 MB/s (IQR 2%) | 0.93 |
+| 100MB | serial(50) | 624.5 MB/s (IQR 1%) | 585.7 MB/s (IQR 2%) | 0.94 |
+| 100MB | parallel(50x50) | 1,112.4 MB/s (IQR 2%) | 824.3 MB/s (IQR 10%) | 0.74 |
 
-**Requests in parallel to nghttpx: https:53097 [backend httpd/2.4.69]** (Rust/C above 1 is faster)
+**Uploads to nghttpx: https:56907 [backend httpd/2.4.69]** (Rust/C above 1 is faster)
 
 | size | kind | C | Rust | Rust/C |
 |---|---|---|---|---|
-| 10KB | 1 max | 3,759 r/s (IQR 1%) | 3,669 r/s (IQR 2%) | 0.98 |
-| 10KB | 6 max | 15,442 r/s (IQR 1%) | 15,007 r/s (IQR 2%) | 0.97 |
-| 10KB | 25 max | 29,685 r/s (IQR 2%) | 28,786 r/s (IQR 6%) | 0.97 |
-| 10KB | 50 max | 35,159 r/s (IQR 3%) | 32,664 r/s (IQR 1%) | 0.93 |
-| 10KB | 100 max | 35,329 r/s (IQR 2%) | 33,840 r/s (IQR 4%) | 0.96 |
-| 10KB | 300 max | 33,271 r/s (IQR 4%, failed in 1 of 5 runs) | 30,499 r/s (IQR 0%, failed in 4 of 5 runs) | 0.92 |
+| 1MB | single | 60.8 MB/s (IQR 33%) | 63.9 MB/s (IQR 1%) | 1.05 |
+| 1MB | serial(50) | 315.3 MB/s (IQR 3%) | 304.4 MB/s (IQR 3%) | 0.97 |
+| 1MB | parallel(50x50) | 183.2 MB/s (IQR 1%) | 214.6 MB/s (IQR 4%) | 1.17 |
+| 10MB | single | 336.7 MB/s (IQR 16%) | 332.8 MB/s (IQR 10%) | 0.99 |
+| 10MB | serial(50) | 541.0 MB/s (IQR 5%) | 512.4 MB/s (IQR 2%) | 0.95 |
+| 10MB | parallel(50x50) | 228.2 MB/s (IQR 1%) | 226.9 MB/s (IQR 2%) | 0.99 |
+| 100MB | single | 570.3 MB/s (IQR 1%) | 559.9 MB/s (IQR 3%) | 0.98 |
+| 100MB | serial(50) | 601.0 MB/s (IQR 2%) | 576.3 MB/s (IQR 2%) | 0.96 |
+| 100MB | parallel(50x50) | 231.0 MB/s (IQR 1%) | 233.9 MB/s (IQR 1%) | 1.01 |
+
+**Requests in parallel to nghttpx: https:56907 [backend httpd/2.4.69]** (Rust/C above 1 is faster)
+
+| size | kind | C | Rust | Rust/C |
+|---|---|---|---|---|
+| 10KB | 1 max | 3,687 r/s (IQR 3%) | 3,612 r/s (IQR 2%) | 0.98 |
+| 10KB | 6 max | 15,305 r/s (IQR 2%) | 14,814 r/s (IQR 0%) | 0.97 |
+| 10KB | 25 max | 29,559 r/s (IQR 8%) | 27,576 r/s (IQR 3%) | 0.93 |
+| 10KB | 50 max | 35,255 r/s (IQR 2%) | 32,461 r/s (IQR 3%) | 0.92 |
+| 10KB | 100 max | 33,009 r/s (IQR 18%) | 32,646 r/s (IQR 3%) | 0.99 |
+| 10KB | 300 max | failed in all 5 runs | 31,911 r/s (IQR 2%, failed in 3 of 5 runs) | - |
 
 ## scorecard, threaded configuration, scorecard with `--curl-verbose`
 
 ### h1 (5 runs each, httpd/2.4.69)
 
-Load average before each run: 1.65 to 3.32.
+Load average before each run: 2.14 to 4.34.
 
 **Downloads (http/1.1) from httpd/2.4.69** (Rust/C above 1 is faster)
 
 | size | kind | C | Rust | Rust/C |
 |---|---|---|---|---|
-| 1MB | single | 103.8 MB/s (IQR 17%) | 95.9 MB/s (IQR 9%) | 0.92 |
-| 1MB | serial(50) | 887.3 MB/s (IQR 6%) | 939.5 MB/s (IQR 3%) | 1.06 |
-| 1MB | parallel(50x50) | 646.4 MB/s (IQR 1%) | 703.4 MB/s (IQR 4%) | 1.09 |
-| 10MB | single | 603.0 MB/s (IQR 1%) | 592.6 MB/s (IQR 2%) | 0.98 |
-| 10MB | serial(50) | 1,172.9 MB/s (IQR 3%) | 1,189.7 MB/s (IQR 1%) | 1.01 |
-| 10MB | parallel(50x50) | 1,754.8 MB/s (IQR 3%) | 1,756.9 MB/s (IQR 1%) | 1.00 |
-| 100MB | single | 1,121.8 MB/s (IQR 2%) | 1,111.9 MB/s (IQR 3%) | 0.99 |
-| 100MB | serial(50) | 1,201.1 MB/s (IQR 1%) | 1,190.8 MB/s (IQR 0%) | 0.99 |
-| 100MB | parallel(50x50) | 2,045.3 MB/s (IQR 3%) | 2,016.0 MB/s (IQR 2%) | 0.99 |
+| 1MB | single | 95.9 MB/s (IQR 8%) | 91.9 MB/s (IQR 7%) | 0.96 |
+| 1MB | serial(50) | 884.8 MB/s (IQR 9%) | 857.9 MB/s (IQR 4%) | 0.97 |
+| 1MB | parallel(50x50) | 626.6 MB/s (IQR 2%) | 664.5 MB/s (IQR 12%) | 1.06 |
+| 10MB | single | 597.7 MB/s (IQR 16%) | 604.0 MB/s (IQR 1%) | 1.01 |
+| 10MB | serial(50) | 1,227.9 MB/s (IQR 2%) | 1,204.5 MB/s (IQR 2%) | 0.98 |
+| 10MB | parallel(50x50) | 1,768.5 MB/s (IQR 1%) | 1,772.1 MB/s (IQR 1%) | 1.00 |
+| 100MB | single | 1,234.2 MB/s (IQR 1%) | 1,197.1 MB/s (IQR 1%) | 0.97 |
+| 100MB | serial(50) | 1,295.5 MB/s (IQR 2%) | 1,288.2 MB/s (IQR 3%) | 0.99 |
+| 100MB | parallel(50x50) | 2,072.0 MB/s (IQR 0%) | 2,057.2 MB/s (IQR 1%) | 0.99 |
 
 **Uploads to httpd/2.4.69** (Rust/C above 1 is faster)
 
 | size | kind | C | Rust | Rust/C |
 |---|---|---|---|---|
-| 1MB | single | 106.6 MB/s (IQR 12%) | 105.8 MB/s (IQR 13%) | 0.99 |
-| 1MB | serial(50) | 896.6 MB/s (IQR 2%) | 927.2 MB/s (IQR 0%) | 1.03 |
-| 1MB | parallel(50x50) | 509.9 MB/s (IQR 1%) | 552.3 MB/s (IQR 2%) | 1.08 |
-| 10MB | single | 561.4 MB/s (IQR 2%) | 535.5 MB/s (IQR 7%) | 0.95 |
-| 10MB | serial(50) | 1,234.3 MB/s (IQR 1%) | 1,210.9 MB/s (IQR 2%) | 0.98 |
-| 10MB | parallel(50x50) | 1,097.0 MB/s (IQR 1%) | 1,060.8 MB/s (IQR 4%) | 0.97 |
-| 100MB | single | 1,101.2 MB/s (IQR 8%) | 1,112.1 MB/s (IQR 4%) | 1.01 |
-| 100MB | serial(50) | 1,270.7 MB/s (IQR 1%) | 1,239.1 MB/s (IQR 3%) | 0.98 |
-| 100MB | parallel(50x50) | 1,242.4 MB/s (IQR 2%) | 1,224.4 MB/s (IQR 3%) | 0.99 |
+| 1MB | single | 116.0 MB/s (IQR 5%) | 105.0 MB/s (IQR 18%) | 0.90 |
+| 1MB | serial(50) | 907.0 MB/s (IQR 2%) | 959.8 MB/s (IQR 1%) | 1.06 |
+| 1MB | parallel(50x50) | 510.8 MB/s (IQR 0%) | 556.9 MB/s (IQR 2%) | 1.09 |
+| 10MB | single | 592.6 MB/s (IQR 13%) | 550.8 MB/s (IQR 4%) | 0.93 |
+| 10MB | serial(50) | 1,244.6 MB/s (IQR 2%) | 1,225.4 MB/s (IQR 2%) | 0.98 |
+| 10MB | parallel(50x50) | 1,099.7 MB/s (IQR 1%) | 1,103.0 MB/s (IQR 1%) | 1.00 |
+| 100MB | single | 1,147.8 MB/s (IQR 18%) | 1,139.5 MB/s (IQR 10%) | 0.99 |
+| 100MB | serial(50) | 1,369.1 MB/s (IQR 4%) | 1,293.7 MB/s (IQR 5%) | 0.94 |
+| 100MB | parallel(50x50) | 1,255.4 MB/s (IQR 0%) | 1,221.9 MB/s (IQR 3%) | 0.97 |
 
 **Requests in parallel to httpd/2.4.69** (Rust/C above 1 is faster)
 
 | size | kind | C | Rust | Rust/C |
 |---|---|---|---|---|
-| 10KB | 1 max | 3,708 r/s (IQR 2%) | 4,426 r/s (IQR 0%) | 1.19 |
-| 10KB | 6 max | 8,555 r/s (IQR 3%) | 14,999 r/s (IQR 2%) | 1.75 |
-| 10KB | 25 max | 8,345 r/s (IQR 4%) | 16,074 r/s (IQR 2%) | 1.93 |
-| 10KB | 50 max | 8,282 r/s (IQR 2%) | 14,601 r/s (IQR 5%) | 1.76 |
-| 10KB | 100 max | 7,722 r/s (IQR 1%) | 13,455 r/s (IQR 1%) | 1.74 |
-| 10KB | 300 max | 5,168 r/s (IQR 2%) | 7,448 r/s (IQR 5%) | 1.44 |
+| 10KB | 1 max | 3,687 r/s (IQR 0%) | 4,476 r/s (IQR 0%) | 1.21 |
+| 10KB | 6 max | 8,414 r/s (IQR 2%) | 15,258 r/s (IQR 2%) | 1.81 |
+| 10KB | 25 max | 8,409 r/s (IQR 1%) | 16,068 r/s (IQR 2%) | 1.91 |
+| 10KB | 50 max | 8,377 r/s (IQR 2%) | 15,199 r/s (IQR 3%) | 1.81 |
+| 10KB | 100 max | 7,668 r/s (IQR 2%) | 13,656 r/s (IQR 3%) | 1.78 |
+| 10KB | 300 max | 5,169 r/s (IQR 1%) | 7,637 r/s (IQR 2%) | 1.48 |
 
 ### h2 (5 runs each, httpd/2.4.69)
 
-Load average before each run: 2.34 to 3.16.
+Load average before each run: 2.32 to 3.18.
 
 **Downloads (h2) from httpd/2.4.69** (Rust/C above 1 is faster)
 
 | size | kind | C | Rust | Rust/C |
 |---|---|---|---|---|
-| 1MB | single | 82.8 MB/s (IQR 26%) | 94.6 MB/s (IQR 18%) | 1.14 |
-| 1MB | serial(50) | 754.0 MB/s (IQR 5%) | 659.8 MB/s (IQR 48%) | 0.88 |
-| 1MB | parallel(50x50) | 1,375.0 MB/s (IQR 2%) | 1,098.3 MB/s (IQR 5%) | 0.80 |
-| 10MB | single | 630.7 MB/s (IQR 4%) | 591.1 MB/s (IQR 5%) | 0.94 |
-| 10MB | serial(50) | 1,274.9 MB/s (IQR 1%) | 1,247.7 MB/s (IQR 1%) | 0.98 |
-| 10MB | parallel(50x50) | 1,454.4 MB/s (IQR 2%) | 1,526.7 MB/s (IQR 1%) | 1.05 |
-| 100MB | single | 1,170.0 MB/s (IQR 1%) | 1,185.3 MB/s (IQR 1%) | 1.01 |
-| 100MB | serial(50) | 1,282.6 MB/s (IQR 2%) | 1,285.5 MB/s (IQR 2%) | 1.00 |
-| 100MB | parallel(50x50) | 1,567.0 MB/s (IQR 0%) | 1,642.7 MB/s (IQR 3%) | 1.05 |
+| 1MB | single | 91.0 MB/s (IQR 8%) | 83.6 MB/s (IQR 23%) | 0.92 |
+| 1MB | serial(50) | 627.6 MB/s (IQR 8%) | 485.7 MB/s (IQR 50%) | 0.77 |
+| 1MB | parallel(50x50) | 1,297.5 MB/s (IQR 15%) | 1,457.0 MB/s (IQR 4%) | 1.12 |
+| 10MB | single | 637.0 MB/s (IQR 8%) | 593.9 MB/s (IQR 23%) | 0.93 |
+| 10MB | serial(50) | 1,327.2 MB/s (IQR 6%) | 1,313.3 MB/s (IQR 4%) | 0.99 |
+| 10MB | parallel(50x50) | 1,465.4 MB/s (IQR 8%) | 1,543.9 MB/s (IQR 2%) | 1.05 |
+| 100MB | single | 1,185.8 MB/s (IQR 5%) | 1,201.9 MB/s (IQR 1%) | 1.01 |
+| 100MB | serial(50) | 1,327.0 MB/s (IQR 1%) | 1,330.2 MB/s (IQR 2%) | 1.00 |
+| 100MB | parallel(50x50) | 1,574.0 MB/s (IQR 2%) | 1,613.9 MB/s (IQR 0%) | 1.03 |
 
 **Uploads to httpd/2.4.69** (Rust/C above 1 is faster)
 
 | size | kind | C | Rust | Rust/C |
 |---|---|---|---|---|
-| 1MB | single | 103.4 MB/s (IQR 3%) | 101.3 MB/s (IQR 9%) | 0.98 |
-| 1MB | serial(50) | 415.7 MB/s (IQR 3%) | 415.1 MB/s (IQR 5%) | 1.00 |
-| 1MB | parallel(50x50) | 587.7 MB/s (IQR 9%) | 616.3 MB/s (IQR 10%) | 1.05 |
-| 10MB | single | 382.8 MB/s (IQR 11%) | 367.0 MB/s (IQR 12%) | 0.96 |
-| 10MB | serial(50) | 547.9 MB/s (IQR 6%) | 576.6 MB/s (IQR 2%) | 1.05 |
-| 10MB | parallel(50x50) | 725.6 MB/s (IQR 3%) | 725.0 MB/s (IQR 7%) | 1.00 |
-| 100MB | single | 565.5 MB/s (IQR 5%) | 625.0 MB/s (IQR 10%) | 1.11 |
-| 100MB | serial(50) | 601.5 MB/s (IQR 1%) | 593.4 MB/s (IQR 2%) | 0.99 |
-| 100MB | parallel(50x50) | 784.1 MB/s (IQR 6%) | 763.2 MB/s (IQR 4%) | 0.97 |
+| 1MB | single | 99.8 MB/s (IQR 6%) | 92.1 MB/s (IQR 4%) | 0.92 |
+| 1MB | serial(50) | 400.8 MB/s (IQR 7%) | 393.9 MB/s (IQR 4%) | 0.98 |
+| 1MB | parallel(50x50) | 593.9 MB/s (IQR 6%) | 590.0 MB/s (IQR 2%) | 0.99 |
+| 10MB | single | 371.7 MB/s (IQR 7%) | 361.8 MB/s (IQR 7%) | 0.97 |
+| 10MB | serial(50) | 570.5 MB/s (IQR 2%) | 562.5 MB/s (IQR 2%) | 0.99 |
+| 10MB | parallel(50x50) | 743.8 MB/s (IQR 8%) | 718.0 MB/s (IQR 3%) | 0.97 |
+| 100MB | single | 623.9 MB/s (IQR 8%) | 615.8 MB/s (IQR 15%) | 0.99 |
+| 100MB | serial(50) | 604.3 MB/s (IQR 1%) | 593.3 MB/s (IQR 2%) | 0.98 |
+| 100MB | parallel(50x50) | 767.0 MB/s (IQR 2%) | 765.3 MB/s (IQR 2%) | 1.00 |
 
 **Requests in parallel to httpd/2.4.69** (Rust/C above 1 is faster)
 
 | size | kind | C | Rust | Rust/C |
 |---|---|---|---|---|
-| 10KB | 1 max | 2,902 r/s (IQR 2%) | 3,391 r/s (IQR 1%) | 1.17 |
-| 10KB | 6 max | 7,670 r/s (IQR 4%) | 13,737 r/s (IQR 2%) | 1.79 |
-| 10KB | 25 max | 7,893 r/s (IQR 1%) | 16,745 r/s (IQR 1%) | 2.12 |
-| 10KB | 50 max | 7,853 r/s (IQR 2%) | 17,405 r/s (IQR 1%) | 2.22 |
-| 10KB | 100 max | 7,890 r/s (IQR 3%) | 17,347 r/s (IQR 2%) | 2.20 |
-| 10KB | 300 max | 7,559 r/s (IQR 2%) | 16,483 r/s (IQR 2%) | 2.18 |
+| 10KB | 1 max | 2,948 r/s (IQR 1%) | 3,384 r/s (IQR 0%) | 1.15 |
+| 10KB | 6 max | 7,760 r/s (IQR 2%) | 13,491 r/s (IQR 1%) | 1.74 |
+| 10KB | 25 max | 7,836 r/s (IQR 2%) | 16,807 r/s (IQR 1%) | 2.14 |
+| 10KB | 50 max | 7,870 r/s (IQR 1%) | 17,144 r/s (IQR 2%) | 2.18 |
+| 10KB | 100 max | 7,878 r/s (IQR 1%) | 17,387 r/s (IQR 1%) | 2.21 |
+| 10KB | 300 max | 7,581 r/s (IQR 2%) | 16,267 r/s (IQR 3%) | 2.15 |
 
-### h3 (5 runs each, nghttpx: https:34147 [backend httpd/2.4.69])
+### h3 (5 runs each, nghttpx: https:37999 [backend httpd/2.4.69])
 
-Load average before each run: 5.12 to 6.50.
+Load average before each run: 5.10 to 6.67.
 
-**Downloads (h3) from nghttpx: https:34147 [backend httpd/2.4.69]** (Rust/C above 1 is faster)
-
-| size | kind | C | Rust | Rust/C |
-|---|---|---|---|---|
-| 1MB | single | 68.5 MB/s (IQR 2%) | 70.1 MB/s (IQR 14%) | 1.02 |
-| 1MB | serial(50) | 429.5 MB/s (IQR 3%) | 423.8 MB/s (IQR 10%) | 0.99 |
-| 1MB | parallel(50x50) | 597.6 MB/s (IQR 6%) | 636.0 MB/s (IQR 2%) | 1.06 |
-| 10MB | single | 340.2 MB/s (IQR 0%) | 325.4 MB/s (IQR 3%) | 0.96 |
-| 10MB | serial(50) | 536.7 MB/s (IQR 1%) | 527.4 MB/s (IQR 3%) | 0.98 |
-| 10MB | parallel(50x50) | 796.8 MB/s (IQR 6%) | 714.1 MB/s (IQR 3%, failed in 1 of 5 runs) | 0.90 |
-| 100MB | single | 527.0 MB/s (IQR 8%) | 498.3 MB/s (IQR 1%) | 0.95 |
-| 100MB | serial(50) | 560.3 MB/s (IQR 2%) | 546.2 MB/s (IQR 0%) | 0.97 |
-| 100MB | parallel(50x50) | 784.2 MB/s (IQR 2%) | 718.4 MB/s (IQR 5%) | 0.92 |
-
-**Uploads to nghttpx: https:34147 [backend httpd/2.4.69]** (Rust/C above 1 is faster)
+**Downloads (h3) from nghttpx: https:37999 [backend httpd/2.4.69]** (Rust/C above 1 is faster)
 
 | size | kind | C | Rust | Rust/C |
 |---|---|---|---|---|
-| 1MB | single | 65.4 MB/s (IQR 6%) | 63.1 MB/s (IQR 4%) | 0.97 |
-| 1MB | serial(50) | 298.9 MB/s (IQR 4%) | 297.0 MB/s (IQR 3%) | 0.99 |
-| 1MB | parallel(50x50) | 195.1 MB/s (IQR 3%) | 212.2 MB/s (IQR 1%) | 1.09 |
-| 10MB | single | 322.8 MB/s (IQR 2%) | 322.8 MB/s (IQR 7%) | 1.00 |
-| 10MB | serial(50) | 528.1 MB/s (IQR 4%) | 517.3 MB/s (IQR 4%) | 0.98 |
-| 10MB | parallel(50x50) | 226.2 MB/s (IQR 3%) | 226.9 MB/s (IQR 1%) | 1.00 |
-| 100MB | single | 568.6 MB/s (IQR 4%) | 553.6 MB/s (IQR 6%) | 0.97 |
-| 100MB | serial(50) | 591.2 MB/s (IQR 1%) | 566.2 MB/s (IQR 1%) | 0.96 |
-| 100MB | parallel(50x50) | 229.5 MB/s (IQR 0%) | 233.6 MB/s (IQR 0%) | 1.02 |
+| 1MB | single | 69.9 MB/s (IQR 3%) | 68.7 MB/s (IQR 1%) | 0.98 |
+| 1MB | serial(50) | 416.0 MB/s (IQR 14%) | 423.9 MB/s (IQR 3%) | 1.02 |
+| 1MB | parallel(50x50) | 637.1 MB/s (IQR 11%) | 560.0 MB/s (IQR 5%) | 0.88 |
+| 10MB | single | 335.4 MB/s (IQR 1%) | 314.4 MB/s (IQR 4%) | 0.94 |
+| 10MB | serial(50) | 535.6 MB/s (IQR 0%) | 504.1 MB/s (IQR 11%) | 0.94 |
+| 10MB | parallel(50x50) | 833.2 MB/s (IQR 6%) | 733.4 MB/s (IQR 8%, failed in 1 of 5 runs) | 0.88 |
+| 100MB | single | 524.8 MB/s (IQR 1%) | 508.2 MB/s (IQR 8%) | 0.97 |
+| 100MB | serial(50) | 562.1 MB/s (IQR 1%) | 540.9 MB/s (IQR 1%) | 0.96 |
+| 100MB | parallel(50x50) | 782.9 MB/s (IQR 2%) | 740.6 MB/s (IQR 5%) | 0.95 |
 
-**Requests in parallel to nghttpx: https:34147 [backend httpd/2.4.69]** (Rust/C above 1 is faster)
+**Uploads to nghttpx: https:37999 [backend httpd/2.4.69]** (Rust/C above 1 is faster)
 
 | size | kind | C | Rust | Rust/C |
 |---|---|---|---|---|
-| 10KB | 1 max | 2,576 r/s (IQR 4%) | 2,299 r/s (IQR 80%) | 0.89 |
-| 10KB | 6 max | 7,397 r/s (IQR 0%) | 11,979 r/s (IQR 4%) | 1.62 |
-| 10KB | 25 max | 7,658 r/s (IQR 0%) | 15,821 r/s (IQR 1%) | 2.07 |
-| 10KB | 50 max | 7,651 r/s (IQR 3%) | 15,959 r/s (IQR 2%) | 2.09 |
-| 10KB | 100 max | 7,679 r/s (IQR 2%) | 16,228 r/s (IQR 1%) | 2.11 |
-| 10KB | 300 max | 7,483 r/s (IQR 2%) | 15,347 r/s (IQR 0%) | 2.05 |
+| 1MB | single | 46.4 MB/s (IQR 58%) | 59.3 MB/s (IQR 14%) | 1.28 |
+| 1MB | serial(50) | 303.3 MB/s (IQR 3%) | 283.9 MB/s (IQR 9%) | 0.94 |
+| 1MB | parallel(50x50) | 177.3 MB/s (IQR 17%) | 213.5 MB/s (IQR 7%) | 1.20 |
+| 10MB | single | 326.9 MB/s (IQR 8%) | 311.1 MB/s (IQR 12%) | 0.95 |
+| 10MB | serial(50) | 536.3 MB/s (IQR 1%) | 506.7 MB/s (IQR 3%) | 0.94 |
+| 10MB | parallel(50x50) | 222.0 MB/s (IQR 2%) | 225.0 MB/s (IQR 2%) | 1.01 |
+| 100MB | single | 556.2 MB/s (IQR 4%) | 572.2 MB/s (IQR 5%) | 1.03 |
+| 100MB | serial(50) | 602.2 MB/s (IQR 2%) | 573.0 MB/s (IQR 3%) | 0.95 |
+| 100MB | parallel(50x50) | 232.3 MB/s (IQR 2%) | 233.0 MB/s (IQR 1%) | 1.00 |
+
+**Requests in parallel to nghttpx: https:37999 [backend httpd/2.4.69]** (Rust/C above 1 is faster)
+
+| size | kind | C | Rust | Rust/C |
+|---|---|---|---|---|
+| 10KB | 1 max | 2,598 r/s (IQR 2%) | 3,552 r/s (IQR 0%) | 1.37 |
+| 10KB | 6 max | 7,330 r/s (IQR 4%) | 12,185 r/s (IQR 1%) | 1.66 |
+| 10KB | 25 max | 7,795 r/s (IQR 2%) | 15,735 r/s (IQR 1%) | 2.02 |
+| 10KB | 50 max | 7,774 r/s (IQR 0%) | 15,977 r/s (IQR 3%) | 2.06 |
+| 10KB | 100 max | 7,622 r/s (IQR 3%) | 15,940 r/s (IQR 1%) | 2.09 |
+| 10KB | 300 max | 7,465 r/s (IQR 1%) | 15,276 r/s (IQR 1%) | 2.05 |

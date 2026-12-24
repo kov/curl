@@ -954,11 +954,11 @@ file: crates/curl-core/src/multi/state/connecting.rs
 witness: curl-core multi::tests::the_dns_cache_traces_what_it_keeps_and_lets_go
 features: test-util
 --- old
-        trace::info_with(cx, &[b"Could not resolve: ", host]);
+        kind = trace::fail_with(cx, kind, &[b"Could not resolve: ", host]);
         let queries = queries(first, of.ip, cx.rest.ipv6_works);
         let code = trace::Code(Err(kind));
 --- new
-        trace::info_with(cx, &[b"Could not resolve: ", host]);
+        kind = trace::fail_with(cx, kind, &[b"Could not resolve: ", host]);
         let queries = queries(first, of.ip, cx.rest.ipv6_works);
         let code = trace::Code(Ok(()));
 
@@ -1376,3 +1376,23 @@ features: test-util
             && soonest < last
 --- new
             && soonest < last && false
+
+=== why a resolver gave no address is said with the ids
+file: crates/curl-core/src/multi/state/connecting.rs
+witness: curl-core multi::tests::a_name_s_failure_goes_without_the_ids
+features: test-util debug-hooks
+--- old
+    let mut kind = trace::fail_with(cx, kind, &[b"Could not resolve: ", host, at]);
+--- new
+    let mut kind = kind;
+    trace::info_with(cx, &[b"Could not resolve: ", host, at]);
+
+=== why an onion name is not resolved is said with the ids
+file: crates/curl-core/src/multi/state/connecting.rs
+witness: curl-core multi::tests::a_name_s_failure_goes_without_the_ids
+features: test-util debug-hooks
+--- old
+            return trace::fail_with(cx, kind, &[b"Could not resolve: ", onion]);
+--- new
+            trace::info_with(cx, &[b"Could not resolve: ", onion]);
+            return kind;

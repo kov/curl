@@ -2743,8 +2743,7 @@ pub(super) fn unresolved<H: Host>(
             let path = first.name();
             let kind = ErrorKind::CouldntResolveHost;
             let kind = trace::fail_with(cx, kind, &[b"Unix socket path too long: '", path, b"'"]);
-            trace::info_with(cx, &[b"Could not resolve: ", path]);
-            return kind;
+            return trace::fail_with(cx, kind, &[b"Could not resolve: ", path]);
         }
         Unresolved::Onion => {
             let (onion, at) = (first.name(), port_text(first.port()));
@@ -2755,9 +2754,8 @@ pub(super) fn unresolved<H: Host>(
             };
             let why = format_args!("Not resolving .onion address (RFC 7686)");
             let kind = trace::fail(cx, kind, why);
-            trace::info_with(cx, &[b"Could not resolve: ", onion, at.bytes()]);
-            trace::info_with(cx, &[b"Could not resolve: ", onion]);
-            return kind;
+            let kind = trace::fail_with(cx, kind, &[b"Could not resolve: ", onion, at.bytes()]);
+            return trace::fail_with(cx, kind, &[b"Could not resolve: ", onion]);
         }
         Unresolved::Negative
         | Unresolved::NegativeMeanwhile
@@ -2870,18 +2868,13 @@ pub(super) fn unresolved<H: Host>(
         );
         return kind;
     }
-    trace::info_with(cx, &[b"Could not resolve: ", host, at]);
-    // The name's filter says so of any resolver's failure
+    let mut kind = trace::fail_with(cx, kind, &[b"Could not resolve: ", host, at]);
+    // The name's filter says so of any resolver's failure, over DoH too
     // (`cf_dns_connect`).
-    if let Unresolved::Resolver {
-        over_doh: false,
-        in_start,
-        ..
-    } = why
-    {
+    if let Unresolved::Resolver { in_start, .. } = why {
         // A start that failed says so itself (`cf_dns_start`).
         if in_start.is_some() {
-            trace::info_with(cx, &[b"Could not resolve: ", host]);
+            kind = trace::fail_with(cx, kind, &[b"Could not resolve: ", host]);
         }
         let queries = queries(first, of.ip, cx.rest.ipv6_works);
         let code = trace::Code(Err(kind));
@@ -2892,7 +2885,7 @@ pub(super) fn unresolved<H: Host>(
         );
     }
     if why == Unresolved::Negative {
-        trace::info_with(cx, &[b"Could not resolve: ", host]);
+        kind = trace::fail_with(cx, kind, &[b"Could not resolve: ", host]);
         let queries = queries(first, of.ip, cx.rest.ipv6_works);
         let code = trace::Code(Err(kind));
         trace::of(

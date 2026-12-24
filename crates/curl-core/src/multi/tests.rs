@@ -2286,6 +2286,37 @@ fn a_refused_connect_fails_as_c_says() {
     assert_eq!(t.connect(), Duration::ZERO);
 }
 
+/// Why a name did not resolve is a failure's reason, so it goes without
+/// the ids, however it is known: never to be asked for, from the
+/// resolver, or from the cache after (test 1592's line on the C build).
+#[test]
+fn a_name_s_failure_goes_without_the_ids() {
+    let (mut m, _clock) = networked();
+    for url in [
+        "tcp://red.onion:1/",
+        "tcp://nowhere.test:1/",
+        "tcp://nowhere.test:1/",
+    ] {
+        let (mut e, lines) = traced(url);
+        let components = crate::components::Components::new().unwrap();
+        components.configure(b"lib-ids");
+        e.set_components(Some(components));
+        let id = m.add(Box::new(e), (), &mut NoEvents).unwrap();
+        perform_and_connect(&mut m);
+        m.remove(id, &mut NoEvents).unwrap();
+        let lines = trace_of(&lines);
+        let why: Vec<_> = lines
+            .iter()
+            .filter(|l| l.contains("Could not resolve"))
+            .collect();
+        assert!(!why.is_empty(), "{lines:?}");
+        assert!(
+            why.iter().all(|l| l.starts_with("Could not resolve")),
+            "{lines:?}"
+        );
+    }
+}
+
 /// With the ids on, each line a transfer traces starts with its number
 /// and its connection's, `x` for one it has none of; a failure's reason
 /// does not (`trc_infof`, `Curl_failf`).

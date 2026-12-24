@@ -627,6 +627,9 @@ fn a_probes_lines_say_whose_they_are() {
     );
     assert_eq!(has("Could not resolve host: nx.test"), 1, "{lines:?}");
     assert_eq!(has("Could not resolve: nx.test:80"), 1, "{lines:?}");
+    let lines = traced("http://nx.test/", b"dns");
+    let has = |want: &str| lines.iter().filter(|l| l.trim_end() == want).count();
+    assert_eq!(has("[DNS] [A+AAAA] error resolving: 6"), 1, "{lines:?}");
     let too_long = format!("http://{}.test/", "a".repeat(64));
     let name = &too_long[7..too_long.len() - 1];
     let lines = traced(&too_long, b"doh");

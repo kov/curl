@@ -1,5 +1,5 @@
 {
- "c-commit": "8af0ebad75cf8c80e93460b0a43782c94e7d13de",
+ "c-commit": "f2aafd4ac54350613694446986c9ab3e599eaea4",
  "data": {
   "backends": {
    "all": [
@@ -67,7 +67,7 @@
      "category": "auth",
      "cmake-enclosing-conditions": [],
      "cmake-option": "CURL_USE_GSASL",
-     "cmake-option-line": "CMakeLists.txt:1368",
+     "cmake-option-line": "CMakeLists.txt:1402",
      "configure-switch": "--with-libgsasl",
      "files": [
       {
@@ -88,7 +88,7 @@
      "category": "auth",
      "cmake-enclosing-conditions": [],
      "cmake-option": "CURL_USE_GSSAPI",
-     "cmake-option-line": "CMakeLists.txt:1379",
+     "cmake-option-line": "CMakeLists.txt:1413",
      "configure-switch": "--with-gssapi",
      "files": [
       {
@@ -109,7 +109,7 @@
      "category": "auth",
      "cmake-enclosing-conditions": [],
      "cmake-option": "CURL_USE_GSSAPI",
-     "cmake-option-line": "CMakeLists.txt:1379",
+     "cmake-option-line": "CMakeLists.txt:1413",
      "configure-switch": "--with-gssapi",
      "files": [
       {
@@ -183,7 +183,7 @@
      "category": "auth",
      "cmake-enclosing-conditions": [],
      "cmake-option": "CURL_USE_GSSAPI",
-     "cmake-option-line": "CMakeLists.txt:1379",
+     "cmake-option-line": "CMakeLists.txt:1413",
      "configure-switch": "--with-gssapi",
      "files": [
       {
@@ -223,7 +223,7 @@
      "category": "auth",
      "cmake-enclosing-conditions": [],
      "cmake-option": "CURL_USE_GSSAPI",
-     "cmake-option-line": "CMakeLists.txt:1379",
+     "cmake-option-line": "CMakeLists.txt:1413",
      "configure-switch": "--with-gssapi",
      "files": [
       {
@@ -301,7 +301,7 @@
      "category": "compression",
      "cmake-enclosing-conditions": [],
      "cmake-option": "CURL_BROTLI",
-     "cmake-option-line": "CMakeLists.txt:1025",
+     "cmake-option-line": "CMakeLists.txt:1072",
      "configure-switch": "--with-brotli",
      "files": [
       {
@@ -324,7 +324,7 @@
      "category": "compression",
      "cmake-enclosing-conditions": [],
      "cmake-option": "CURL_ZLIB",
-     "cmake-option-line": "CMakeLists.txt:1016",
+     "cmake-option-line": "CMakeLists.txt:1063",
      "configure-switch": "--with-zlib",
      "files": [
       {
@@ -347,7 +347,7 @@
      "category": "compression",
      "cmake-enclosing-conditions": [],
      "cmake-option": "CURL_ZSTD",
-     "cmake-option-line": "CMakeLists.txt:1032",
+     "cmake-option-line": "CMakeLists.txt:1079",
      "configure-switch": "--with-zstd",
      "files": [
       {
@@ -462,7 +462,7 @@
      "category": "crypto",
      "cmake-enclosing-conditions": [],
      "cmake-option": "CURL_DISABLE_SHA512_256",
-     "cmake-option-line": "CMakeLists.txt:508",
+     "cmake-option-line": "CMakeLists.txt:506",
      "configure-switch": null,
      "files": [
       {
@@ -483,7 +483,7 @@
      "category": "http2",
      "cmake-enclosing-conditions": [],
      "cmake-option": "USE_NGHTTP2",
-     "cmake-option-line": "CMakeLists.txt:1161",
+     "cmake-option-line": "CMakeLists.txt:1211",
      "configure-switch": "--with-nghttp2",
      "files": [
       {
@@ -504,7 +504,7 @@
      "category": "http2",
      "cmake-enclosing-conditions": [],
      "cmake-option": "USE_NGHTTP2",
-     "cmake-option-line": "CMakeLists.txt:1161",
+     "cmake-option-line": "CMakeLists.txt:1211",
      "configure-switch": "--with-nghttp2",
      "files": [
       {
@@ -527,7 +527,7 @@
       "APPLE"
      ],
      "cmake-option": "USE_APPLE_IDN",
-     "cmake-option-line": "CMakeLists.txt:1308",
+     "cmake-option-line": "CMakeLists.txt:1342",
      "configure-switch": null,
      "files": [
       {
@@ -549,7 +549,7 @@
      "category": "idn",
      "cmake-enclosing-conditions": [],
      "cmake-option": "USE_LIBIDN2",
-     "cmake-option-line": "CMakeLists.txt:1325",
+     "cmake-option-line": "CMakeLists.txt:1359",
      "configure-switch": "--with-libidn2",
      "files": [
       {
@@ -573,7 +573,7 @@
       "WIN32"
      ],
      "cmake-option": "USE_WIN32_IDN",
-     "cmake-option-line": "CMakeLists.txt:1299",
+     "cmake-option-line": "CMakeLists.txt:1333",
      "configure-switch": null,
      "files": [
       {
@@ -599,7 +599,7 @@
       "else"
      ],
      "cmake-option": "CURL_DISABLE_LDAP",
-     "cmake-option-line": "CMakeLists.txt:1284",
+     "cmake-option-line": "CMakeLists.txt:1326",
      "configure-switch": "--enable-ldap",
      "files": [
       {
@@ -624,7 +624,7 @@
       "else"
      ],
      "cmake-option": "CURL_DISABLE_LDAP",
-     "cmake-option-line": "CMakeLists.txt:1284",
+     "cmake-option-line": "CMakeLists.txt:1326",
      "configure-switch": "--with-ldap",
      "files": [
       {
@@ -648,7 +648,7 @@
       "WIN32 AND NOT WINDOWS_STORE"
      ],
      "cmake-option": "USE_WIN32_LDAP",
-     "cmake-option-line": "CMakeLists.txt:1245",
+     "cmake-option-line": "CMakeLists.txt:1295",
      "configure-switch": null,
      "files": [
       {
@@ -724,7 +724,7 @@
      "category": "psl",
      "cmake-enclosing-conditions": [],
      "cmake-option": "CURL_USE_LIBPSL",
-     "cmake-option-line": "CMakeLists.txt:1338",
+     "cmake-option-line": "CMakeLists.txt:1372",
      "configure-switch": "--with-libpsl",
      "files": [
       {
@@ -768,7 +768,7 @@
      "category": "quic",
      "cmake-enclosing-conditions": [],
      "cmake-option": "USE_NGTCP2",
-     "cmake-option-line": "CMakeLists.txt:1171",
+     "cmake-option-line": "CMakeLists.txt:1221",
      "configure-switch": "--with-ngtcp2",
      "files": [
       {
@@ -810,7 +810,7 @@
      "category": "quic",
      "cmake-enclosing-conditions": [],
      "cmake-option": "USE_PROXY_HTTP3",
-     "cmake-option-line": "CMakeLists.txt:1159",
+     "cmake-option-line": "CMakeLists.txt:1209",
      "configure-switch": "--enable-proxy-http3",
      "files": [
       {
@@ -829,7 +829,7 @@
      "category": "quic",
      "cmake-enclosing-conditions": [],
      "cmake-option": "USE_QUICHE",
-     "cmake-option-line": "CMakeLists.txt:1208",
+     "cmake-option-line": "CMakeLists.txt:1258",
      "configure-switch": "--with-quiche",
      "files": [
       {
@@ -965,7 +965,7 @@
       {
        "external-includes": [],
        "first-guard": "defined(DEBUGBUILD)",
-       "first-guard-line": 73,
+       "first-guard-line": 76,
        "path": "lib/vdns/cf-dns.c"
       }
      ],
@@ -997,7 +997,7 @@
      "category": "resolver",
      "cmake-enclosing-conditions": [],
      "cmake-option": "USE_HTTPSRR",
-     "cmake-option-line": "CMakeLists.txt:1116",
+     "cmake-option-line": "CMakeLists.txt:1163",
      "configure-switch": "--enable-httpsrr",
      "files": [
       {
@@ -1037,7 +1037,7 @@
       "NOT HAVE_SOCKADDR_IN6_SIN6_ADDR"
      ],
      "cmake-option": "ENABLE_IPV6",
-     "cmake-option-line": "CMakeLists.txt:697",
+     "cmake-option-line": "CMakeLists.txt:695",
      "configure-switch": "--enable-ipv6",
      "files": [
       {
@@ -1085,7 +1085,7 @@
      "category": "ssh",
      "cmake-enclosing-conditions": [],
      "cmake-option": "CURL_USE_LIBSSH",
-     "cmake-option-line": "CMakeLists.txt:1360",
+     "cmake-option-line": "CMakeLists.txt:1394",
      "configure-switch": "--with-libssh",
      "files": [
       {
@@ -1104,7 +1104,7 @@
      "category": "ssh",
      "cmake-enclosing-conditions": [],
      "cmake-option": "CURL_USE_LIBSSH2",
-     "cmake-option-line": "CMakeLists.txt:1348",
+     "cmake-option-line": "CMakeLists.txt:1382",
      "configure-switch": "--with-libssh2",
      "files": [
       {
@@ -1140,7 +1140,7 @@
      "category": "tls",
      "cmake-enclosing-conditions": [],
      "cmake-option": "CURL_USE_GNUTLS",
-     "cmake-option-line": "CMakeLists.txt:732",
+     "cmake-option-line": "CMakeLists.txt:737",
      "configure-switch": "--with-gnutls",
      "files": [
       {
@@ -1167,7 +1167,7 @@
      "category": "tls",
      "cmake-enclosing-conditions": [],
      "cmake-option": "CURL_USE_MBEDTLS",
-     "cmake-option-line": "CMakeLists.txt:730",
+     "cmake-option-line": "CMakeLists.txt:735",
      "configure-switch": "--with-mbedtls",
      "files": [
       {
@@ -1197,7 +1197,7 @@
      "category": "tls",
      "cmake-enclosing-conditions": [],
      "cmake-option": "CURL_USE_OPENSSL",
-     "cmake-option-line": "CMakeLists.txt:745",
+     "cmake-option-line": "CMakeLists.txt:750",
      "configure-switch": "--with-openssl",
      "files": [
       {
@@ -1236,7 +1236,7 @@
      "category": "tls",
      "cmake-enclosing-conditions": [],
      "cmake-option": "CURL_USE_RUSTLS",
-     "cmake-option-line": "CMakeLists.txt:733",
+     "cmake-option-line": "CMakeLists.txt:738",
      "configure-switch": "--with-rustls",
      "files": [
       {
@@ -1284,7 +1284,7 @@
      "category": "tls",
      "cmake-enclosing-conditions": [],
      "cmake-option": "CURL_USE_WOLFSSL",
-     "cmake-option-line": "CMakeLists.txt:731",
+     "cmake-option-line": "CMakeLists.txt:736",
      "configure-switch": "--with-wolfssl",
      "files": [
       {
@@ -1310,7 +1310,7 @@
       "APPLE"
      ],
      "cmake-option": "USE_APPLE_SECTRUST",
-     "cmake-option-line": "CMakeLists.txt:779",
+     "cmake-option-line": "CMakeLists.txt:826",
      "configure-switch": "--with-apple-sectrust",
      "files": [
       {
@@ -1399,7 +1399,7 @@
      "category": "tls-support",
      "cmake-enclosing-conditions": [],
      "cmake-option": "USE_SSLS_EXPORT",
-     "cmake-option-line": "CMakeLists.txt:1150",
+     "cmake-option-line": "CMakeLists.txt:1200",
      "configure-switch": "--enable-ssls-export",
      "files": [
       {
@@ -1418,7 +1418,7 @@
      "category": "tls-support",
      "cmake-enclosing-conditions": [],
      "cmake-option": "USE_ECH",
-     "cmake-option-line": "CMakeLists.txt:1117",
+     "cmake-option-line": "CMakeLists.txt:1164",
      "configure-switch": "--enable-ech",
      "files": [
       {
@@ -1437,7 +1437,7 @@
      "category": "tls-support",
      "cmake-enclosing-conditions": [],
      "cmake-option": "CURL_ENABLE_SSL",
-     "cmake-option-line": "CMakeLists.txt:717",
+     "cmake-option-line": "CMakeLists.txt:715",
      "configure-switch": "--with-ssl",
      "files": [
       {
@@ -1479,7 +1479,7 @@
         "!defined(HEADER_CURL_SETUP_H)",
         "defined(USE_GNUTLS) || defined(USE_OPENSSL) || defined(USE_MBEDTLS) || defined(USE_WOLFSSL) || defined(USE_SCHANNEL) || defined(USE_RUSTLS)"
        ],
-       "line": 680
+       "line": 693
       }
      ],
      "macro": "USE_SSL"
@@ -1491,7 +1491,7 @@
         "!defined(HEADER_CURL_SETUP_H)",
         "defined(USE_LIBSSH2) || defined(USE_LIBSSH)"
        ],
-       "line": 707
+       "line": 720
       }
      ],
      "macro": "USE_SSH"
@@ -1503,7 +1503,7 @@
         "!defined(HEADER_CURL_SETUP_H)",
         "!defined(CURL_DISABLE_NEGOTIATE_AUTH) && (defined(HAVE_GSSAPI) || defined(USE_WINDOWS_SSPI))"
        ],
-       "line": 697
+       "line": 710
       }
      ],
      "macro": "USE_SPNEGO"
@@ -1515,7 +1515,7 @@
         "!defined(HEADER_CURL_SETUP_H)",
         "!defined(CURL_DISABLE_KERBEROS_AUTH) && (defined(HAVE_GSSAPI) || defined(USE_WINDOWS_SSPI))"
        ],
-       "line": 703
+       "line": 716
       }
      ],
      "macro": "USE_KERBEROS5"
@@ -1527,7 +1527,7 @@
         "!defined(HEADER_CURL_SETUP_H)",
         "defined(USE_NGHTTP2)"
        ],
-       "line": 1554
+       "line": 1567
       }
      ],
      "macro": "USE_HTTP2"
@@ -1539,7 +1539,7 @@
         "!defined(HEADER_CURL_SETUP_H)",
         "(defined(USE_NGTCP2) && defined(USE_NGHTTP3)) || defined(USE_QUICHE)"
        ],
-       "line": 1562
+       "line": 1575
       }
      ],
      "macro": "USE_HTTP3"
@@ -1551,7 +1551,7 @@
         "!defined(HEADER_CURL_SETUP_H)",
         "defined(USE_RESOLV_THREADED)"
        ],
-       "line": 635
+       "line": 639
       }
      ],
      "macro": "USE_THREADS"
@@ -1563,7 +1563,7 @@
         "!defined(HEADER_CURL_SETUP_H)",
         "defined(HAVE_THREADS_POSIX) || defined(_WIN32)"
        ],
-       "line": 630
+       "line": 634
       }
      ],
      "macro": "USE_MUTEX"
@@ -1575,7 +1575,7 @@
         "!defined(HEADER_CURL_SETUP_H)",
         "defined(HAVE_LIBIDN2) && defined(HAVE_IDN2_H) && !defined(USE_WIN32_IDN) && !defined(USE_APPLE_IDN)"
        ],
-       "line": 670
+       "line": 683
       }
      ],
      "macro": "USE_LIBIDN2"
@@ -1587,7 +1587,7 @@
         "!defined(HEADER_CURL_SETUP_H)",
         "defined(USE_IPV6) && defined(HAVE_GETADDRINFO)"
        ],
-       "line": 647
+       "line": 651
       }
      ],
      "macro": "CURLRES_IPV6"
@@ -1599,7 +1599,7 @@
         "!defined(HEADER_CURL_SETUP_H)",
         "!(defined(USE_IPV6) && defined(HAVE_GETADDRINFO)) && !(defined(USE_IPV6) && (defined(_WIN32) || defined(__CYGWIN__)))"
        ],
-       "line": 652
+       "line": 656
       }
      ],
      "macro": "CURLRES_IPV4"
@@ -1611,14 +1611,14 @@
         "!defined(HEADER_CURL_SETUP_H)",
         "defined(USE_RESOLV_THREADED)"
        ],
-       "line": 656
+       "line": 660
       },
       {
        "conditions": [
         "!defined(HEADER_CURL_SETUP_H)",
         "!(defined(USE_RESOLV_THREADED)) && (defined(USE_RESOLV_ARES))"
        ],
-       "line": 658
+       "line": 662
       }
      ],
      "macro": "CURLRES_ASYNCH"
@@ -1630,7 +1630,7 @@
         "!defined(HEADER_CURL_SETUP_H)",
         "!(defined(USE_RESOLV_THREADED)) && !(defined(USE_RESOLV_ARES))"
        ],
-       "line": 663
+       "line": 667
       }
      ],
      "macro": "CURLRES_SYNCH"
@@ -1644,7 +1644,7 @@
        "defined(USE_WOLFSSL)"
       ],
       "index": 0,
-      "line": 681,
+      "line": 677,
       "symbol": "wolfssl"
      },
      {
@@ -1653,7 +1653,7 @@
        "defined(USE_GNUTLS)"
       ],
       "index": 1,
-      "line": 684,
+      "line": 680,
       "symbol": "gnutls"
      },
      {
@@ -1662,7 +1662,7 @@
        "defined(USE_MBEDTLS)"
       ],
       "index": 2,
-      "line": 687,
+      "line": 683,
       "symbol": "mbedtls"
      },
      {
@@ -1671,7 +1671,7 @@
        "defined(USE_OPENSSL)"
       ],
       "index": 3,
-      "line": 690,
+      "line": 686,
       "symbol": "openssl"
      },
      {
@@ -1680,7 +1680,7 @@
        "defined(USE_SCHANNEL)"
       ],
       "index": 4,
-      "line": 693,
+      "line": 689,
       "symbol": "schannel"
      },
      {
@@ -1689,7 +1689,7 @@
        "defined(USE_RUSTLS)"
       ],
       "index": 5,
-      "line": 696,
+      "line": 692,
       "symbol": "rustls"
      }
     ],
@@ -1736,7 +1736,7 @@
       "enum": "GNUTLS",
       "file": "lib/vtls/gtls.c",
       "id": 2,
-      "line": 2259,
+      "line": 2274,
       "name": "gnutls",
       "symbol": "gnutls"
      },
@@ -1864,7 +1864,7 @@
       "enum": "OPENSSL",
       "file": "lib/vtls/openssl.c",
       "id": 1,
-      "line": 5533,
+      "line": 5571,
       "name": "openssl",
       "symbol": "openssl"
      },
@@ -1902,7 +1902,7 @@
       "enum": "RUSTLS",
       "file": "lib/vtls/rustls.c",
       "id": 14,
-      "line": 1495,
+      "line": 1585,
       "name": "rustls",
       "symbol": "rustls"
      },
@@ -1936,7 +1936,7 @@
       "enum": "SCHANNEL",
       "file": "lib/vtls/schannel.c",
       "id": 8,
-      "line": 2884,
+      "line": 2811,
       "name": "schannel",
       "symbol": "schannel"
      },
@@ -1957,6 +1957,12 @@
        {
         "conditions": [],
         "flag": "SSLSUPP_CA_PATH"
+       },
+       {
+        "conditions": [
+         "defined(HAVE_CRL)"
+        ],
+        "flag": "SSLSUPP_CRLFILE"
        },
        {
         "conditions": [],
@@ -1994,7 +2000,7 @@
       "enum": "WOLFSSL",
       "file": "lib/vtls/wolfssl.c",
       "id": 7,
-      "line": 2195,
+      "line": 2264,
       "name": "wolfssl",
       "symbol": "wolfssl"
      }
@@ -2002,32 +2008,37 @@
     "cmake-ssl-backend-list": [
      {
       "condition": "_ssl_enabled AND USE_SCHANNEL",
-      "line": 2106,
+      "line": 2141,
+      "name": "Schannel (Mockup)"
+     },
+     {
+      "condition": "_ssl_enabled AND USE_SCHANNEL",
+      "line": 2143,
       "name": "Schannel"
      },
      {
       "condition": "_ssl_enabled AND USE_OPENSSL",
-      "line": 2107,
+      "line": 2145,
       "name": "${_openssl}"
      },
      {
       "condition": "_ssl_enabled AND USE_MBEDTLS",
-      "line": 2108,
+      "line": 2146,
       "name": "mbedTLS"
      },
      {
       "condition": "_ssl_enabled AND USE_WOLFSSL",
-      "line": 2109,
+      "line": 2147,
       "name": "wolfSSL"
      },
      {
       "condition": "_ssl_enabled AND USE_GNUTLS",
-      "line": 2110,
+      "line": 2148,
       "name": "GnuTLS"
      },
      {
       "condition": "_ssl_enabled AND USE_RUSTLS",
-      "line": 2111,
+      "line": 2149,
       "name": "Rustls"
      }
     ],
@@ -2198,7 +2209,7 @@
      "enclosing-conditions": [],
      "file": "CMakeLists.txt",
      "kind": "option",
-     "line": 1998,
+     "line": 2034,
      "name": "BUILD_EXAMPLES"
     },
     {
@@ -2208,7 +2219,7 @@
      "enclosing-conditions": [],
      "file": "CMakeLists.txt",
      "kind": "option",
-     "line": 581,
+     "line": 579,
      "name": "BUILD_LIBCURL_DOCS"
     },
     {
@@ -2218,7 +2229,7 @@
      "enclosing-conditions": [],
      "file": "CMakeLists.txt",
      "kind": "option",
-     "line": 582,
+     "line": 580,
      "name": "BUILD_MISC_DOCS"
     },
     {
@@ -2258,7 +2269,7 @@
      "enclosing-conditions": [],
      "file": "CMakeLists.txt",
      "kind": "option",
-     "line": 1977,
+     "line": 2013,
      "name": "BUILD_TESTING"
     },
     {
@@ -2268,7 +2279,7 @@
      "enclosing-conditions": [],
      "file": "CMakeLists.txt",
      "kind": "curl_dependency_option",
-     "line": 1025,
+     "line": 1072,
      "name": "CURL_BROTLI"
     },
     {
@@ -2290,7 +2301,7 @@
      ],
      "file": "CMakeLists.txt",
      "kind": "set-cache",
-     "line": 1461,
+     "line": 1495,
      "name": "CURL_CA_BUNDLE"
     },
     {
@@ -2305,7 +2316,7 @@
      ],
      "file": "CMakeLists.txt",
      "kind": "set-cache",
-     "line": 1519,
+     "line": 1553,
      "name": "CURL_CA_BUNDLE"
     },
     {
@@ -2320,7 +2331,7 @@
      ],
      "file": "CMakeLists.txt",
      "kind": "set-cache",
-     "line": 1521,
+     "line": 1555,
      "name": "CURL_CA_BUNDLE_SET"
     },
     {
@@ -2332,7 +2343,7 @@
      ],
      "file": "CMakeLists.txt",
      "kind": "set-cache",
-     "line": 1467,
+     "line": 1501,
      "name": "CURL_CA_EMBED"
     },
     {
@@ -2345,7 +2356,7 @@
      ],
      "file": "CMakeLists.txt",
      "kind": "set-cache",
-     "line": 674,
+     "line": 672,
      "name": "CURL_CA_FALLBACK"
     },
     {
@@ -2357,7 +2368,7 @@
      ],
      "file": "CMakeLists.txt",
      "kind": "set-cache",
-     "line": 1463,
+     "line": 1497,
      "name": "CURL_CA_FALLBACK"
     },
     {
@@ -2367,7 +2378,7 @@
      "enclosing-conditions": [],
      "file": "CMakeLists.txt",
      "kind": "option",
-     "line": 1451,
+     "line": 1485,
      "name": "CURL_CA_NATIVE"
     },
     {
@@ -2379,7 +2390,7 @@
      ],
      "file": "CMakeLists.txt",
      "kind": "set-cache",
-     "line": 1465,
+     "line": 1499,
      "name": "CURL_CA_PATH"
     },
     {
@@ -2394,7 +2405,7 @@
      ],
      "file": "CMakeLists.txt",
      "kind": "set-cache",
-     "line": 1533,
+     "line": 1567,
      "name": "CURL_CA_PATH"
     },
     {
@@ -2409,7 +2420,7 @@
      ],
      "file": "CMakeLists.txt",
      "kind": "set-cache",
-     "line": 1535,
+     "line": 1569,
      "name": "CURL_CA_PATH_SET"
     },
     {
@@ -2421,7 +2432,7 @@
      ],
      "file": "CMakeLists.txt",
      "kind": "option",
-     "line": 1555,
+     "line": 1589,
      "name": "CURL_CA_SEARCH_SAFE"
     },
     {
@@ -2451,7 +2462,7 @@
      "enclosing-conditions": [],
      "file": "CMakeLists.txt",
      "kind": "option",
-     "line": 526,
+     "line": 524,
      "name": "CURL_DEBUG_GLOBAL_MEM"
     },
     {
@@ -2501,7 +2512,7 @@
      "enclosing-conditions": [],
      "file": "CMakeLists.txt",
      "kind": "option",
-     "line": 492,
+     "line": 490,
      "name": "CURL_DISABLE_BINDLOCAL"
     },
     {
@@ -2514,7 +2525,7 @@
      ],
      "file": "CMakeLists.txt",
      "kind": "option",
-     "line": 1553,
+     "line": 1587,
      "name": "CURL_DISABLE_CA_SEARCH"
     },
     {
@@ -2574,7 +2585,7 @@
      "enclosing-conditions": [],
      "file": "CMakeLists.txt",
      "kind": "cmake_dependent_option",
-     "line": 486,
+     "line": 484,
      "name": "CURL_DISABLE_FORM_API"
     },
     {
@@ -2684,7 +2695,7 @@
      "enclosing-conditions": [],
      "file": "CMakeLists.txt",
      "kind": "option",
-     "line": 504,
+     "line": 502,
      "name": "CURL_DISABLE_IPFS"
     },
     {
@@ -2718,31 +2729,8 @@
      ],
      "file": "CMakeLists.txt",
      "kind": "set-cache",
-     "line": 1284,
+     "line": 1326,
      "name": "CURL_DISABLE_LDAP"
-    },
-    {
-     "default": "${CURL_DISABLE_LDAP}",
-     "depends": null,
-     "description": "Disable LDAPS",
-     "enclosing-conditions": [],
-     "file": "CMakeLists.txt",
-     "kind": "option",
-     "line": 480,
-     "name": "CURL_DISABLE_LDAPS"
-    },
-    {
-     "default": "ON",
-     "depends": "BOOL",
-     "description": "",
-     "enclosing-conditions": [
-      "CURL_DISABLE_LDAP",
-      "NOT CURL_DISABLE_LDAPS"
-     ],
-     "file": "CMakeLists.txt",
-     "kind": "set-cache",
-     "line": 1294,
-     "name": "CURL_DISABLE_LDAPS"
     },
     {
      "default": "OFF",
@@ -2751,7 +2739,7 @@
      "enclosing-conditions": [],
      "file": "CMakeLists.txt",
      "kind": "option",
-     "line": 482,
+     "line": 480,
      "name": "CURL_DISABLE_LIBCURL_OPTION"
     },
     {
@@ -2761,7 +2749,7 @@
      "enclosing-conditions": [],
      "file": "CMakeLists.txt",
      "kind": "option",
-     "line": 484,
+     "line": 482,
      "name": "CURL_DISABLE_MIME"
     },
     {
@@ -2771,7 +2759,7 @@
      "enclosing-conditions": [],
      "file": "CMakeLists.txt",
      "kind": "option",
-     "line": 490,
+     "line": 488,
      "name": "CURL_DISABLE_MQTT"
     },
     {
@@ -2791,7 +2779,7 @@
      "enclosing-conditions": [],
      "file": "CMakeLists.txt",
      "kind": "option",
-     "line": 494,
+     "line": 492,
      "name": "CURL_DISABLE_NETRC"
     },
     {
@@ -2801,7 +2789,7 @@
      "enclosing-conditions": [],
      "file": "CMakeLists.txt",
      "kind": "option",
-     "line": 746,
+     "line": 751,
      "name": "CURL_DISABLE_OPENSSL_AUTO_LOAD_CONFIG"
     },
     {
@@ -2811,7 +2799,7 @@
      "enclosing-conditions": [],
      "file": "CMakeLists.txt",
      "kind": "option",
-     "line": 496,
+     "line": 494,
      "name": "CURL_DISABLE_PARSEDATE"
     },
     {
@@ -2821,7 +2809,7 @@
      "enclosing-conditions": [],
      "file": "CMakeLists.txt",
      "kind": "option",
-     "line": 498,
+     "line": 496,
      "name": "CURL_DISABLE_POP3"
     },
     {
@@ -2831,7 +2819,7 @@
      "enclosing-conditions": [],
      "file": "CMakeLists.txt",
      "kind": "option",
-     "line": 500,
+     "line": 498,
      "name": "CURL_DISABLE_PROGRESS_METER"
     },
     {
@@ -2841,7 +2829,7 @@
      "enclosing-conditions": [],
      "file": "CMakeLists.txt",
      "kind": "option",
-     "line": 502,
+     "line": 500,
      "name": "CURL_DISABLE_PROXY"
     },
     {
@@ -2851,7 +2839,7 @@
      "enclosing-conditions": [],
      "file": "CMakeLists.txt",
      "kind": "option",
-     "line": 506,
+     "line": 504,
      "name": "CURL_DISABLE_RTSP"
     },
     {
@@ -2861,7 +2849,7 @@
      "enclosing-conditions": [],
      "file": "CMakeLists.txt",
      "kind": "option",
-     "line": 508,
+     "line": 506,
      "name": "CURL_DISABLE_SHA512_256"
     },
     {
@@ -2871,7 +2859,7 @@
      "enclosing-conditions": [],
      "file": "CMakeLists.txt",
      "kind": "option",
-     "line": 510,
+     "line": 508,
      "name": "CURL_DISABLE_SHUFFLE_DNS"
     },
     {
@@ -2881,7 +2869,7 @@
      "enclosing-conditions": [],
      "file": "CMakeLists.txt",
      "kind": "option",
-     "line": 512,
+     "line": 510,
      "name": "CURL_DISABLE_SMTP"
     },
     {
@@ -2891,7 +2879,7 @@
      "enclosing-conditions": [],
      "file": "CMakeLists.txt",
      "kind": "option",
-     "line": 514,
+     "line": 512,
      "name": "CURL_DISABLE_SOCKETPAIR"
     },
     {
@@ -2901,7 +2889,7 @@
      "enclosing-conditions": [],
      "file": "CMakeLists.txt",
      "kind": "option",
-     "line": 518,
+     "line": 516,
      "name": "CURL_DISABLE_TELNET"
     },
     {
@@ -2911,7 +2899,7 @@
      "enclosing-conditions": [],
      "file": "CMakeLists.txt",
      "kind": "option",
-     "line": 520,
+     "line": 518,
      "name": "CURL_DISABLE_TFTP"
     },
     {
@@ -2921,7 +2909,7 @@
      "enclosing-conditions": [],
      "file": "CMakeLists.txt",
      "kind": "option",
-     "line": 522,
+     "line": 520,
      "name": "CURL_DISABLE_TYPECHECK"
     },
     {
@@ -2931,7 +2919,7 @@
      "enclosing-conditions": [],
      "file": "CMakeLists.txt",
      "kind": "option",
-     "line": 524,
+     "line": 522,
      "name": "CURL_DISABLE_VERBOSE_STRINGS"
     },
     {
@@ -2941,7 +2929,7 @@
      "enclosing-conditions": [],
      "file": "CMakeLists.txt",
      "kind": "option",
-     "line": 516,
+     "line": 514,
      "name": "CURL_DISABLE_WEBSOCKETS"
     },
     {
@@ -2963,7 +2951,7 @@
      ],
      "file": "CMakeLists.txt",
      "kind": "option",
-     "line": 800,
+     "line": 847,
      "name": "CURL_ENABLE_APPLE_FAST_UDP"
     },
     {
@@ -2983,7 +2971,7 @@
      "enclosing-conditions": [],
      "file": "CMakeLists.txt",
      "kind": "option",
-     "line": 717,
+     "line": 715,
      "name": "CURL_ENABLE_SSL"
     },
     {
@@ -3005,7 +2993,7 @@
      ],
      "file": "CMakeLists.txt",
      "kind": "set-cache",
-     "line": 1383,
+     "line": 1417,
      "name": "CURL_GSS_FLAVOR"
     },
     {
@@ -3025,7 +3013,7 @@
      "enclosing-conditions": [],
      "file": "CMakeLists.txt",
      "kind": "option",
-     "line": 550,
+     "line": 548,
      "name": "CURL_LINT"
     },
     {
@@ -3089,7 +3077,7 @@
      "enclosing-conditions": [],
      "file": "CMakeLists.txt",
      "kind": "cmake_dependent_option",
-     "line": 732,
+     "line": 737,
      "name": "CURL_USE_GNUTLS"
     },
     {
@@ -3099,7 +3087,7 @@
      "enclosing-conditions": [],
      "file": "CMakeLists.txt",
      "kind": "option",
-     "line": 1368,
+     "line": 1402,
      "name": "CURL_USE_GSASL"
     },
     {
@@ -3109,7 +3097,7 @@
      "enclosing-conditions": [],
      "file": "CMakeLists.txt",
      "kind": "option",
-     "line": 1379,
+     "line": 1413,
      "name": "CURL_USE_GSSAPI"
     },
     {
@@ -3119,7 +3107,7 @@
      "enclosing-conditions": [],
      "file": "CMakeLists.txt",
      "kind": "option",
-     "line": 1410,
+     "line": 1444,
      "name": "CURL_USE_LIBBACKTRACE"
     },
     {
@@ -3129,7 +3117,7 @@
      "enclosing-conditions": [],
      "file": "CMakeLists.txt",
      "kind": "option",
-     "line": 1338,
+     "line": 1372,
      "name": "CURL_USE_LIBPSL"
     },
     {
@@ -3139,7 +3127,7 @@
      "enclosing-conditions": [],
      "file": "CMakeLists.txt",
      "kind": "option",
-     "line": 1360,
+     "line": 1394,
      "name": "CURL_USE_LIBSSH"
     },
     {
@@ -3149,7 +3137,7 @@
      "enclosing-conditions": [],
      "file": "CMakeLists.txt",
      "kind": "option",
-     "line": 1348,
+     "line": 1382,
      "name": "CURL_USE_LIBSSH2"
     },
     {
@@ -3159,7 +3147,7 @@
      "enclosing-conditions": [],
      "file": "CMakeLists.txt",
      "kind": "option",
-     "line": 1424,
+     "line": 1458,
      "name": "CURL_USE_LIBUV"
     },
     {
@@ -3169,7 +3157,7 @@
      "enclosing-conditions": [],
      "file": "CMakeLists.txt",
      "kind": "cmake_dependent_option",
-     "line": 730,
+     "line": 735,
      "name": "CURL_USE_MBEDTLS"
     },
     {
@@ -3179,7 +3167,7 @@
      "enclosing-conditions": [],
      "file": "CMakeLists.txt",
      "kind": "cmake_dependent_option",
-     "line": 745,
+     "line": 750,
      "name": "CURL_USE_OPENSSL"
     },
     {
@@ -3209,7 +3197,7 @@
      "enclosing-conditions": [],
      "file": "CMakeLists.txt",
      "kind": "cmake_dependent_option",
-     "line": 733,
+     "line": 738,
      "name": "CURL_USE_RUSTLS"
     },
     {
@@ -3226,12 +3214,22 @@
     },
     {
      "default": "OFF",
+     "depends": "STRING",
+     "description": "Use Schannel mockup library (OFF, ON, or path to mockup)",
+     "enclosing-conditions": [],
+     "file": "CMakeLists.txt",
+     "kind": "set-cache",
+     "line": 721,
+     "name": "CURL_USE_SCHANNEL_MOCKUP"
+    },
+    {
+     "default": "OFF",
      "depends": "CURL_ENABLE_SSL OFF",
      "description": "Enable wolfSSL for SSL/TLS",
      "enclosing-conditions": [],
      "file": "CMakeLists.txt",
      "kind": "cmake_dependent_option",
-     "line": 731,
+     "line": 736,
      "name": "CURL_USE_WOLFSSL"
     },
     {
@@ -3263,7 +3261,7 @@
      "enclosing-conditions": [],
      "file": "CMakeLists.txt",
      "kind": "curl_dependency_option",
-     "line": 1016,
+     "line": 1063,
      "name": "CURL_ZLIB"
     },
     {
@@ -3273,7 +3271,7 @@
      "enclosing-conditions": [],
      "file": "CMakeLists.txt",
      "kind": "curl_dependency_option",
-     "line": 1032,
+     "line": 1079,
      "name": "CURL_ZSTD"
     },
     {
@@ -3293,7 +3291,7 @@
      "enclosing-conditions": [],
      "file": "CMakeLists.txt",
      "kind": "option",
-     "line": 583,
+     "line": 581,
      "name": "ENABLE_CURL_MANUAL"
     },
     {
@@ -3313,7 +3311,7 @@
      "enclosing-conditions": [],
      "file": "CMakeLists.txt",
      "kind": "option",
-     "line": 684,
+     "line": 682,
      "name": "ENABLE_IPV6"
     },
     {
@@ -3327,7 +3325,7 @@
      ],
      "file": "CMakeLists.txt",
      "kind": "set-cache",
-     "line": 697,
+     "line": 695,
      "name": "ENABLE_IPV6"
     },
     {
@@ -3361,7 +3359,7 @@
      "enclosing-conditions": [],
      "file": "CMakeLists.txt",
      "kind": "option",
-     "line": 1435,
+     "line": 1469,
      "name": "ENABLE_UNIX_SOCKETS"
     },
     {
@@ -3383,7 +3381,7 @@
      ],
      "file": "CMakeLists.txt",
      "kind": "option",
-     "line": 1308,
+     "line": 1342,
      "name": "USE_APPLE_IDN"
     },
     {
@@ -3395,7 +3393,7 @@
      ],
      "file": "CMakeLists.txt",
      "kind": "option",
-     "line": 779,
+     "line": 826,
      "name": "USE_APPLE_SECTRUST"
     },
     {
@@ -3405,7 +3403,7 @@
      "enclosing-conditions": [],
      "file": "CMakeLists.txt",
      "kind": "option",
-     "line": 1117,
+     "line": 1164,
      "name": "USE_ECH"
     },
     {
@@ -3415,7 +3413,7 @@
      "enclosing-conditions": [],
      "file": "CMakeLists.txt",
      "kind": "option",
-     "line": 1116,
+     "line": 1163,
      "name": "USE_HTTPSRR"
     },
     {
@@ -3425,7 +3423,7 @@
      "enclosing-conditions": [],
      "file": "CMakeLists.txt",
      "kind": "option",
-     "line": 1325,
+     "line": 1359,
      "name": "USE_LIBIDN2"
     },
     {
@@ -3435,7 +3433,7 @@
      "enclosing-conditions": [],
      "file": "CMakeLists.txt",
      "kind": "option",
-     "line": 1161,
+     "line": 1211,
      "name": "USE_NGHTTP2"
     },
     {
@@ -3445,7 +3443,7 @@
      "enclosing-conditions": [],
      "file": "CMakeLists.txt",
      "kind": "option",
-     "line": 1171,
+     "line": 1221,
      "name": "USE_NGTCP2"
     },
     {
@@ -3455,7 +3453,7 @@
      "enclosing-conditions": [],
      "file": "CMakeLists.txt",
      "kind": "option",
-     "line": 1159,
+     "line": 1209,
      "name": "USE_PROXY_HTTP3"
     },
     {
@@ -3465,7 +3463,7 @@
      "enclosing-conditions": [],
      "file": "CMakeLists.txt",
      "kind": "option",
-     "line": 1208,
+     "line": 1258,
      "name": "USE_QUICHE"
     },
     {
@@ -3475,7 +3473,7 @@
      "enclosing-conditions": [],
      "file": "CMakeLists.txt",
      "kind": "option",
-     "line": 1150,
+     "line": 1200,
      "name": "USE_SSLS_EXPORT"
     },
     {
@@ -3487,7 +3485,7 @@
      ],
      "file": "CMakeLists.txt",
      "kind": "option",
-     "line": 1299,
+     "line": 1333,
      "name": "USE_WIN32_IDN"
     },
     {
@@ -3500,7 +3498,7 @@
      ],
      "file": "CMakeLists.txt",
      "kind": "option",
-     "line": 1245,
+     "line": 1295,
      "name": "USE_WIN32_LDAP"
     },
     {
@@ -3510,7 +3508,7 @@
      "enclosing-conditions": [],
      "file": "CMakeLists.txt",
      "kind": "option",
-     "line": 612,
+     "line": 610,
      "name": "_CURL_PREFILL"
     }
    ],
@@ -3538,7 +3536,7 @@
     {
      "file": "configure.ac",
      "kind": "enable",
-     "line": 4905,
+     "line": 4894,
      "name": "alt-svc",
      "rejected-at-configure-time": false,
      "switches": [
@@ -3557,7 +3555,7 @@
     {
      "file": "configure.ac",
      "kind": "with",
-     "line": 239,
+     "line": 238,
      "name": "amissl",
      "rejected-at-configure-time": false,
      "switches": [
@@ -3571,7 +3569,7 @@
     {
      "file": "configure.ac",
      "kind": "enable",
-     "line": 2840,
+     "line": 2827,
      "name": "apple-fast-udp",
      "rejected-at-configure-time": false,
      "switches": [
@@ -3590,7 +3588,7 @@
     {
      "file": "configure.ac",
      "kind": "with",
-     "line": 2930,
+     "line": 2917,
      "name": "apple-idn",
      "rejected-at-configure-time": false,
      "switches": [
@@ -3609,7 +3607,7 @@
     {
      "file": "configure.ac",
      "kind": "with",
-     "line": 309,
+     "line": 340,
      "name": "apple-sectrust",
      "rejected-at-configure-time": false,
      "switches": [
@@ -3642,7 +3640,7 @@
     {
      "file": "configure.ac",
      "kind": "enable",
-     "line": 4560,
+     "line": 4549,
      "name": "aws",
      "rejected-at-configure-time": false,
      "switches": [
@@ -3661,7 +3659,7 @@
     {
      "file": "configure.ac",
      "kind": "with",
-     "line": 1219,
+     "line": 1217,
      "name": "backtrace",
      "rejected-at-configure-time": false,
      "switches": [
@@ -3675,7 +3673,7 @@
     {
      "file": "configure.ac",
      "kind": "enable",
-     "line": 4463,
+     "line": 4452,
      "name": "basic-auth",
      "rejected-at-configure-time": false,
      "switches": [
@@ -3694,7 +3692,7 @@
     {
      "file": "configure.ac",
      "kind": "enable",
-     "line": 4482,
+     "line": 4471,
      "name": "bearer-auth",
      "rejected-at-configure-time": false,
      "switches": [
@@ -3713,7 +3711,7 @@
     {
      "file": "configure.ac",
      "kind": "enable",
-     "line": 4744,
+     "line": 4733,
      "name": "bindlocal",
      "rejected-at-configure-time": false,
      "switches": [
@@ -3732,7 +3730,7 @@
     {
      "file": "configure.ac",
      "kind": "with",
-     "line": 1557,
+     "line": 1555,
      "name": "brotli",
      "rejected-at-configure-time": false,
      "switches": [
@@ -3751,7 +3749,7 @@
     {
      "file": "acinclude.m4",
      "kind": "with",
-     "line": 1026,
+     "line": 977,
      "name": "ca-bundle",
      "rejected-at-configure-time": false,
      "switches": [
@@ -3770,7 +3768,7 @@
     {
      "file": "acinclude.m4",
      "kind": "with",
-     "line": 1191,
+     "line": 1142,
      "name": "ca-embed",
      "rejected-at-configure-time": false,
      "switches": [
@@ -3789,7 +3787,7 @@
     {
      "file": "acinclude.m4",
      "kind": "with",
-     "line": 1164,
+     "line": 1115,
      "name": "ca-fallback",
      "rejected-at-configure-time": false,
      "switches": [
@@ -3808,7 +3806,7 @@
     {
      "file": "configure.ac",
      "kind": "enable",
-     "line": 2179,
+     "line": 2177,
      "name": "ca-native",
      "rejected-at-configure-time": false,
      "switches": [
@@ -3827,7 +3825,7 @@
     {
      "file": "acinclude.m4",
      "kind": "with",
-     "line": 1037,
+     "line": 988,
      "name": "ca-path",
      "rejected-at-configure-time": false,
      "switches": [
@@ -3846,7 +3844,7 @@
     {
      "file": "configure.ac",
      "kind": "enable",
-     "line": 2214,
+     "line": 2212,
      "name": "ca-search",
      "rejected-at-configure-time": false,
      "switches": [
@@ -3865,7 +3863,7 @@
     {
      "file": "configure.ac",
      "kind": "enable",
-     "line": 2252,
+     "line": 2250,
      "name": "ca-search-safe",
      "rejected-at-configure-time": false,
      "switches": [
@@ -3898,7 +3896,7 @@
     {
      "file": "configure.ac",
      "kind": "enable",
-     "line": 4649,
+     "line": 4638,
      "name": "cookies",
      "rejected-at-configure-time": false,
      "switches": [
@@ -3917,7 +3915,7 @@
     {
      "file": "configure.ac",
      "kind": "with",
-     "line": 537,
+     "line": 568,
      "name": "darwinssl",
      "rejected-at-configure-time": true,
      "switches": []
@@ -3925,7 +3923,7 @@
     {
      "file": "configure.ac",
      "kind": "enable",
-     "line": 4791,
+     "line": 4780,
      "name": "dateparse",
      "rejected-at-configure-time": false,
      "switches": [
@@ -3963,7 +3961,7 @@
     {
      "file": "configure.ac",
      "kind": "with",
-     "line": 2097,
+     "line": 2095,
      "name": "default-ssl-backend",
      "rejected-at-configure-time": false,
      "switches": [
@@ -3982,7 +3980,7 @@
     {
      "file": "configure.ac",
      "kind": "enable",
-     "line": 970,
+     "line": 968,
      "name": "dict",
      "rejected-at-configure-time": false,
      "switches": [
@@ -4001,7 +3999,7 @@
     {
      "file": "configure.ac",
      "kind": "enable",
-     "line": 4501,
+     "line": 4490,
      "name": "digest-auth",
      "rejected-at-configure-time": false,
      "switches": [
@@ -4020,7 +4018,7 @@
     {
      "file": "configure.ac",
      "kind": "enable",
-     "line": 4867,
+     "line": 4856,
      "name": "dnsshuffle",
      "rejected-at-configure-time": false,
      "switches": [
@@ -4039,7 +4037,7 @@
     {
      "file": "configure.ac",
      "kind": "enable",
-     "line": 1155,
+     "line": 1153,
      "name": "docs",
      "rejected-at-configure-time": false,
      "switches": [
@@ -4058,7 +4056,7 @@
     {
      "file": "configure.ac",
      "kind": "enable",
-     "line": 4706,
+     "line": 4695,
      "name": "doh",
      "rejected-at-configure-time": false,
      "switches": [
@@ -4096,7 +4094,7 @@
     {
      "file": "configure.ac",
      "kind": "enable",
-     "line": 830,
+     "line": 861,
      "name": "file",
      "rejected-at-configure-time": false,
      "switches": [
@@ -4115,7 +4113,7 @@
     {
      "file": "configure.ac",
      "kind": "with",
-     "line": 3972,
+     "line": 3959,
      "name": "fish-functions-dir",
      "rejected-at-configure-time": false,
      "switches": [
@@ -4134,7 +4132,7 @@
     {
      "file": "configure.ac",
      "kind": "enable",
-     "line": 4763,
+     "line": 4752,
      "name": "form-api",
      "rejected-at-configure-time": false,
      "switches": [
@@ -4153,7 +4151,7 @@
     {
      "file": "configure.ac",
      "kind": "enable",
-     "line": 814,
+     "line": 845,
      "name": "ftp",
      "rejected-at-configure-time": false,
      "switches": [
@@ -4172,7 +4170,7 @@
     {
      "file": "configure.ac",
      "kind": "enable",
-     "line": 4886,
+     "line": 4875,
      "name": "get-easy-options",
      "rejected-at-configure-time": false,
      "switches": [
@@ -4191,7 +4189,7 @@
     {
      "file": "configure.ac",
      "kind": "with",
-     "line": 272,
+     "line": 271,
      "name": "gnutls",
      "rejected-at-configure-time": false,
      "switches": [
@@ -4205,7 +4203,7 @@
     {
      "file": "configure.ac",
      "kind": "enable",
-     "line": 1077,
+     "line": 1075,
      "name": "gopher",
      "rejected-at-configure-time": false,
      "switches": [
@@ -4224,7 +4222,7 @@
     {
      "file": "configure.ac",
      "kind": "with",
-     "line": 1884,
+     "line": 1882,
      "name": "gssapi",
      "rejected-at-configure-time": false,
      "switches": [
@@ -4238,7 +4236,7 @@
     {
      "file": "configure.ac",
      "kind": "enable",
-     "line": 1900,
+     "line": 1898,
      "name": "gssapi-apple",
      "rejected-at-configure-time": false,
      "switches": [
@@ -4257,7 +4255,7 @@
     {
      "file": "configure.ac",
      "kind": "with",
-     "line": 1870,
+     "line": 1868,
      "name": "gssapi-includes",
      "rejected-at-configure-time": false,
      "switches": [
@@ -4271,7 +4269,7 @@
     {
      "file": "configure.ac",
      "kind": "with",
-     "line": 1877,
+     "line": 1875,
      "name": "gssapi-libs",
      "rejected-at-configure-time": false,
      "switches": [
@@ -4285,7 +4283,7 @@
     {
      "file": "configure.ac",
      "kind": "enable",
-     "line": 4926,
+     "line": 4915,
      "name": "headers-api",
      "rejected-at-configure-time": false,
      "switches": [
@@ -4304,7 +4302,7 @@
     {
      "file": "configure.ac",
      "kind": "enable",
-     "line": 4948,
+     "line": 4937,
      "name": "hsts",
      "rejected-at-configure-time": false,
      "switches": [
@@ -4323,7 +4321,7 @@
     {
      "file": "configure.ac",
      "kind": "enable",
-     "line": 784,
+     "line": 815,
      "name": "http",
      "rejected-at-configure-time": false,
      "switches": [
@@ -4342,7 +4340,7 @@
     {
      "file": "configure.ac",
      "kind": "enable",
-     "line": 4687,
+     "line": 4676,
      "name": "http-auth",
      "rejected-at-configure-time": false,
      "switches": [
@@ -4361,7 +4359,7 @@
     {
      "file": "configure.ac",
      "kind": "enable",
-     "line": 4579,
+     "line": 4568,
      "name": "httpsig",
      "rejected-at-configure-time": false,
      "switches": [
@@ -4399,7 +4397,7 @@
     {
      "file": "configure.ac",
      "kind": "enable",
-     "line": 1043,
+     "line": 1041,
      "name": "imap",
      "rejected-at-configure-time": false,
      "switches": [
@@ -4418,7 +4416,7 @@
     {
      "file": "configure.ac",
      "kind": "enable",
-     "line": 1111,
+     "line": 1109,
      "name": "init-mem-debug",
      "rejected-at-configure-time": false,
      "switches": [
@@ -4437,7 +4435,7 @@
     {
      "file": "configure.ac",
      "kind": "enable",
-     "line": 846,
+     "line": 877,
      "name": "ipfs",
      "rejected-at-configure-time": false,
      "switches": [
@@ -4456,7 +4454,7 @@
     {
      "file": "configure.ac",
      "kind": "enable",
-     "line": 1745,
+     "line": 1743,
      "name": "ipv6",
      "rejected-at-configure-time": false,
      "switches": [
@@ -4475,7 +4473,7 @@
     {
      "file": "configure.ac",
      "kind": "enable",
-     "line": 4520,
+     "line": 4509,
      "name": "kerberos-auth",
      "rejected-at-configure-time": false,
      "switches": [
@@ -4494,7 +4492,7 @@
     {
      "file": "configure.ac",
      "kind": "with",
-     "line": 2603,
+     "line": 2601,
      "name": "lber-lib",
      "rejected-at-configure-time": false,
      "switches": [
@@ -4508,7 +4506,7 @@
     {
      "file": "configure.ac",
      "kind": "enable",
-     "line": 872,
+     "line": 903,
      "name": "ldap",
      "rejected-at-configure-time": false,
      "switches": [
@@ -4527,7 +4525,7 @@
     {
      "file": "configure.ac",
      "kind": "with",
-     "line": 2612,
+     "line": 2610,
      "name": "ldap",
      "rejected-at-configure-time": false,
      "switches": [
@@ -4546,7 +4544,7 @@
     {
      "file": "configure.ac",
      "kind": "with",
-     "line": 2598,
+     "line": 2596,
      "name": "ldap-lib",
      "rejected-at-configure-time": false,
      "switches": [
@@ -4560,26 +4558,7 @@
     {
      "file": "configure.ac",
      "kind": "enable",
-     "line": 892,
-     "name": "ldaps",
-     "rejected-at-configure-time": false,
-     "switches": [
-      {
-       "description": "Enable LDAPS support",
-       "name": "--enable-ldaps",
-       "switch": "--enable-ldaps"
-      },
-      {
-       "description": "Disable LDAPS support",
-       "name": "--disable-ldaps",
-       "switch": "--disable-ldaps"
-      }
-     ]
-    },
-    {
-     "file": "configure.ac",
-     "kind": "enable",
-     "line": 1183,
+     "line": 1181,
      "name": "libcurl_option",
      "rejected-at-configure-time": false,
      "switches": [
@@ -4598,7 +4577,7 @@
     {
      "file": "configure.ac",
      "kind": "enable",
-     "line": 1204,
+     "line": 1202,
      "name": "libgcc",
      "rejected-at-configure-time": false,
      "switches": [
@@ -4612,7 +4591,7 @@
     {
      "file": "configure.ac",
      "kind": "with",
-     "line": 2347,
+     "line": 2345,
      "name": "libgsasl",
      "rejected-at-configure-time": false,
      "switches": [
@@ -4631,7 +4610,7 @@
     {
      "file": "configure.ac",
      "kind": "with",
-     "line": 2962,
+     "line": 2949,
      "name": "libidn2",
      "rejected-at-configure-time": false,
      "switches": [
@@ -4650,7 +4629,7 @@
     {
      "file": "configure.ac",
      "kind": "with",
-     "line": 2412,
+     "line": 2410,
      "name": "libmetalink",
      "rejected-at-configure-time": true,
      "switches": []
@@ -4658,7 +4637,7 @@
     {
      "file": "configure.ac",
      "kind": "with",
-     "line": 2274,
+     "line": 2272,
      "name": "libpsl",
      "rejected-at-configure-time": false,
      "switches": [
@@ -4677,7 +4656,7 @@
     {
      "file": "configure.ac",
      "kind": "with",
-     "line": 2428,
+     "line": 2426,
      "name": "libssh",
      "rejected-at-configure-time": false,
      "switches": [
@@ -4696,7 +4675,7 @@
     {
      "file": "configure.ac",
      "kind": "with",
-     "line": 2421,
+     "line": 2419,
      "name": "libssh2",
      "rejected-at-configure-time": false,
      "switches": [
@@ -4715,7 +4694,7 @@
     {
      "file": "configure.ac",
      "kind": "with",
-     "line": 3854,
+     "line": 3841,
      "name": "libuv",
      "rejected-at-configure-time": false,
      "switches": [
@@ -4734,7 +4713,7 @@
     {
      "file": "configure.ac",
      "kind": "enable",
-     "line": 1132,
+     "line": 1130,
      "name": "manual",
      "rejected-at-configure-time": false,
      "switches": [
@@ -4753,7 +4732,7 @@
     {
      "file": "configure.ac",
      "kind": "with",
-     "line": 281,
+     "line": 280,
      "name": "mbedtls",
      "rejected-at-configure-time": false,
      "switches": [
@@ -4767,7 +4746,7 @@
     {
      "file": "configure.ac",
      "kind": "enable",
-     "line": 4725,
+     "line": 4714,
      "name": "mime",
      "rejected-at-configure-time": false,
      "switches": [
@@ -4786,7 +4765,7 @@
     {
      "file": "configure.ac",
      "kind": "enable",
-     "line": 1094,
+     "line": 1092,
      "name": "mqtt",
      "rejected-at-configure-time": false,
      "switches": [
@@ -4805,7 +4784,7 @@
     {
      "file": "configure.ac",
      "kind": "enable",
-     "line": 4540,
+     "line": 4529,
      "name": "negotiate-auth",
      "rejected-at-configure-time": false,
      "switches": [
@@ -4824,7 +4803,7 @@
     {
      "file": "configure.ac",
      "kind": "enable",
-     "line": 4810,
+     "line": 4799,
      "name": "netrc",
      "rejected-at-configure-time": false,
      "switches": [
@@ -4843,7 +4822,7 @@
     {
      "file": "configure.ac",
      "kind": "with",
-     "line": 3104,
+     "line": 3091,
      "name": "nghttp2",
      "rejected-at-configure-time": false,
      "switches": [
@@ -4862,7 +4841,7 @@
     {
      "file": "configure.ac",
      "kind": "with",
-     "line": 3651,
+     "line": 3638,
      "name": "nghttp3",
      "rejected-at-configure-time": false,
      "switches": [
@@ -4881,7 +4860,7 @@
     {
      "file": "configure.ac",
      "kind": "with",
-     "line": 3202,
+     "line": 3189,
      "name": "ngtcp2",
      "rejected-at-configure-time": false,
      "switches": [
@@ -4900,7 +4879,7 @@
     {
      "file": "configure.ac",
      "kind": "with",
-     "line": 260,
+     "line": 259,
      "name": "openssl",
      "rejected-at-configure-time": false,
      "switches": [
@@ -4952,7 +4931,7 @@
     {
      "file": "configure.ac",
      "kind": "enable",
-     "line": 1026,
+     "line": 1024,
      "name": "pop3",
      "rejected-at-configure-time": false,
      "switches": [
@@ -4971,7 +4950,7 @@
     {
      "file": "configure.ac",
      "kind": "enable",
-     "line": 4829,
+     "line": 4818,
      "name": "progress-meter",
      "rejected-at-configure-time": false,
      "switches": [
@@ -4990,7 +4969,7 @@
     {
      "file": "configure.ac",
      "kind": "enable",
-     "line": 952,
+     "line": 950,
      "name": "proxy",
      "rejected-at-configure-time": false,
      "switches": [
@@ -5028,7 +5007,7 @@
     {
      "file": "configure.ac",
      "kind": "with",
-     "line": 3756,
+     "line": 3743,
      "name": "quiche",
      "rejected-at-configure-time": false,
      "switches": [
@@ -5061,7 +5040,7 @@
     {
      "file": "configure.ac",
      "kind": "enable",
-     "line": 925,
+     "line": 923,
      "name": "rtsp",
      "rejected-at-configure-time": false,
      "switches": [
@@ -5080,7 +5059,7 @@
     {
      "file": "configure.ac",
      "kind": "with",
-     "line": 299,
+     "line": 298,
      "name": "rustls",
      "rejected-at-configure-time": false,
      "switches": [
@@ -5094,7 +5073,7 @@
     {
      "file": "configure.ac",
      "kind": "with",
-     "line": 233,
+     "line": 232,
      "name": "schannel",
      "rejected-at-configure-time": false,
      "switches": [
@@ -5107,8 +5086,22 @@
     },
     {
      "file": "configure.ac",
+     "kind": "with",
+     "line": 307,
+     "name": "schannel-mockup",
+     "rejected-at-configure-time": false,
+     "switches": [
+      {
+       "description": "Use Schannel mockup library",
+       "name": "--with-schannel-mockup",
+       "switch": "--with-schannel-mockup=PATH"
+      }
+     ]
+    },
+    {
+     "file": "configure.ac",
      "kind": "enable",
-     "line": 4848,
+     "line": 4837,
      "name": "sha512-256",
      "rejected-at-configure-time": false,
      "switches": [
@@ -5127,7 +5120,7 @@
     {
      "file": "configure.ac",
      "kind": "enable",
-     "line": 1060,
+     "line": 1058,
      "name": "smtp",
      "rejected-at-configure-time": false,
      "switches": [
@@ -5146,7 +5139,7 @@
     {
      "file": "configure.ac",
      "kind": "enable",
-     "line": 4668,
+     "line": 4657,
      "name": "socketpair",
      "rejected-at-configure-time": false,
      "switches": [
@@ -5165,7 +5158,7 @@
     {
      "file": "configure.ac",
      "kind": "with",
-     "line": 248,
+     "line": 247,
      "name": "ssl",
      "rejected-at-configure-time": false,
      "switches": [
@@ -5203,7 +5196,7 @@
     {
      "file": "configure.ac",
      "kind": "enable",
-     "line": 4422,
+     "line": 4409,
      "name": "sspi",
      "rejected-at-configure-time": false,
      "switches": [
@@ -5241,7 +5234,7 @@
     {
      "file": "configure.ac",
      "kind": "enable",
-     "line": 987,
+     "line": 985,
      "name": "telnet",
      "rejected-at-configure-time": false,
      "switches": [
@@ -5260,7 +5253,7 @@
     {
      "file": "configure.ac",
      "kind": "with",
-     "line": 335,
+     "line": 366,
      "name": "test-caddy",
      "rejected-at-configure-time": false,
      "switches": [
@@ -5274,7 +5267,7 @@
     {
      "file": "configure.ac",
      "kind": "with",
-     "line": 429,
+     "line": 460,
      "name": "test-danted",
      "rejected-at-configure-time": false,
      "switches": [
@@ -5288,7 +5281,7 @@
     {
      "file": "configure.ac",
      "kind": "with",
-     "line": 351,
+     "line": 382,
      "name": "test-h2o",
      "rejected-at-configure-time": false,
      "switches": [
@@ -5302,7 +5295,7 @@
     {
      "file": "configure.ac",
      "kind": "with",
-     "line": 379,
+     "line": 410,
      "name": "test-httpd",
      "rejected-at-configure-time": false,
      "switches": [
@@ -5316,7 +5309,7 @@
     {
      "file": "configure.ac",
      "kind": "with",
-     "line": 319,
+     "line": 350,
      "name": "test-nghttpx",
      "rejected-at-configure-time": false,
      "switches": [
@@ -5330,7 +5323,7 @@
     {
      "file": "configure.ac",
      "kind": "with",
-     "line": 459,
+     "line": 490,
      "name": "test-sshd",
      "rejected-at-configure-time": false,
      "switches": [
@@ -5344,7 +5337,7 @@
     {
      "file": "configure.ac",
      "kind": "with",
-     "line": 367,
+     "line": 398,
      "name": "test-vsftpd",
      "rejected-at-configure-time": false,
      "switches": [
@@ -5358,7 +5351,7 @@
     {
      "file": "configure.ac",
      "kind": "enable",
-     "line": 1009,
+     "line": 1007,
      "name": "tftp",
      "rejected-at-configure-time": false,
      "switches": [
@@ -5396,7 +5389,7 @@
     {
      "file": "configure.ac",
      "kind": "enable",
-     "line": 4380,
+     "line": 4367,
      "name": "typecheck",
      "rejected-at-configure-time": false,
      "switches": [
@@ -5415,7 +5408,7 @@
     {
      "file": "configure.ac",
      "kind": "enable",
-     "line": 760,
+     "line": 791,
      "name": "unity",
      "rejected-at-configure-time": false,
      "switches": [
@@ -5434,7 +5427,7 @@
     {
      "file": "configure.ac",
      "kind": "enable",
-     "line": 4608,
+     "line": 4597,
      "name": "unix-sockets",
      "rejected-at-configure-time": false,
      "switches": [
@@ -5453,7 +5446,7 @@
     {
      "file": "configure.ac",
      "kind": "enable",
-     "line": 4401,
+     "line": 4388,
      "name": "verbose",
      "rejected-at-configure-time": false,
      "switches": [
@@ -5472,7 +5465,7 @@
     {
      "file": "configure.ac",
      "kind": "enable",
-     "line": 2786,
+     "line": 2773,
      "name": "versioned-symbols",
      "rejected-at-configure-time": false,
      "switches": [
@@ -5510,7 +5503,7 @@
     {
      "file": "configure.ac",
      "kind": "enable",
-     "line": 5048,
+     "line": 5040,
      "name": "websockets",
      "rejected-at-configure-time": false,
      "switches": [
@@ -5548,7 +5541,7 @@
     {
      "file": "configure.ac",
      "kind": "enable",
-     "line": 2866,
+     "line": 2853,
      "name": "windows-unicode",
      "rejected-at-configure-time": false,
      "switches": [
@@ -5567,7 +5560,7 @@
     {
      "file": "configure.ac",
      "kind": "with",
-     "line": 2897,
+     "line": 2884,
      "name": "winidn",
      "rejected-at-configure-time": false,
      "switches": [
@@ -5586,7 +5579,7 @@
     {
      "file": "configure.ac",
      "kind": "with",
-     "line": 290,
+     "line": 289,
      "name": "wolfssl",
      "rejected-at-configure-time": false,
      "switches": [
@@ -5600,7 +5593,7 @@
     {
      "file": "configure.ac",
      "kind": "with",
-     "line": 1435,
+     "line": 1433,
      "name": "zlib",
      "rejected-at-configure-time": false,
      "switches": [
@@ -5619,7 +5612,7 @@
     {
      "file": "configure.ac",
      "kind": "with",
-     "line": 3942,
+     "line": 3929,
      "name": "zsh-functions-dir",
      "rejected-at-configure-time": false,
      "switches": [
@@ -5638,7 +5631,7 @@
     {
      "file": "configure.ac",
      "kind": "with",
-     "line": 1655,
+     "line": 1653,
      "name": "zstd",
      "rejected-at-configure-time": false,
      "switches": [
@@ -5689,7 +5682,6 @@
      "CURL_DISABLE_HTTP_AUTH",
      "CURL_DISABLE_IMAP",
      "CURL_DISABLE_LDAP",
-     "CURL_DISABLE_LDAPS",
      "CURL_DISABLE_LIBCURL_OPTION",
      "CURL_DISABLE_MIME",
      "CURL_DISABLE_MQTT",
@@ -5827,7 +5819,7 @@
       "configure-define": true,
       "documented": true,
       "name": "CURL_DISABLE_DIGEST_AUTH",
-      "used-in-code-files": 24
+      "used-in-code-files": 23
      },
      {
       "cmake-option": true,
@@ -5920,7 +5912,7 @@
       "configure-define": true,
       "documented": true,
       "name": "CURL_DISABLE_HTTP",
-      "used-in-code-files": 72
+      "used-in-code-files": 73
      },
      {
       "cmake-option": true,
@@ -5989,18 +5981,7 @@
       "configure-define": true,
       "documented": true,
       "name": "CURL_DISABLE_LDAP",
-      "used-in-code-files": 8
-     },
-     {
-      "cmake-option": true,
-      "cmakedefine": true,
-      "code-files": [
-       "lib/version.c"
-      ],
-      "configure-define": true,
-      "documented": true,
-      "name": "CURL_DISABLE_LDAPS",
-      "used-in-code-files": 1
+      "used-in-code-files": 11
      },
      {
       "cmake-option": true,
@@ -6205,17 +6186,11 @@
      {
       "cmake-option": true,
       "cmakedefine": true,
-      "code-files": [
-       "lib/curl_setup.h",
-       "lib/curl_trc.c",
-       "lib/curl_trc.h",
-       "lib/easy.c",
-       "src/curlinfo.c"
-      ],
+      "code-files": "many",
       "configure-define": true,
       "documented": true,
       "name": "CURL_DISABLE_VERBOSE_STRINGS",
-      "used-in-code-files": 5
+      "used-in-code-files": 7
      },
      {
       "cmake-option": true,
@@ -6456,7 +6431,7 @@
      "explained-by": "public declaration of curl_getenv",
      "file": "include/curl/curl.h",
      "function": "curl_getenv",
-     "line": 2708
+     "line": 2726
     }
    ],
    "variables": [
@@ -6475,8 +6450,8 @@
      "all-sites-in-DEBUGBUILD-conditional": true,
      "documented-in": "env-dbg",
      "read-sites": [
-      "lib/http.c:3061",
-      "lib/url.c:1771"
+      "lib/http.c:3077",
+      "lib/url.c:1825"
      ],
      "scope": "lib",
      "sites-in-DEBUGBUILD-conditional": 2,
@@ -6496,7 +6471,7 @@
      "all-sites-in-DEBUGBUILD-conditional": true,
      "documented-in": "env-dbg",
      "read-sites": [
-      "lib/transfer.c:554"
+      "lib/transfer.c:548"
      ],
      "scope": "lib",
      "sites-in-DEBUGBUILD-conditional": 1,
@@ -6506,7 +6481,7 @@
      "all-sites-in-DEBUGBUILD-conditional": true,
      "documented-in": "env-dbg",
      "read-sites": [
-      "lib/vdns/cf-dns.c:75"
+      "lib/vdns/cf-dns.c:78"
      ],
      "scope": "lib",
      "sites-in-DEBUGBUILD-conditional": 1,
@@ -6516,7 +6491,7 @@
      "all-sites-in-DEBUGBUILD-conditional": true,
      "documented-in": "env-dbg",
      "read-sites": [
-      "lib/multi.c:289"
+      "lib/multi.c:266"
      ],
      "scope": "lib",
      "sites-in-DEBUGBUILD-conditional": 1,
@@ -6529,7 +6504,7 @@
      "scope": "lib",
      "sites-in-DEBUGBUILD-conditional": 0,
      "tool-read-sites": [
-      "src/config2setopts.c:1063"
+      "src/config2setopts.c:1060"
      ],
      "var": "CURL_DBG_NO_USE_SSL_ON_FIRST"
     },
@@ -6567,7 +6542,7 @@
      "all-sites-in-DEBUGBUILD-conditional": true,
      "documented-in": "env-dbg",
      "read-sites": [
-      "lib/vdns/hostip.c:732"
+      "lib/vdns/hostip.c:720"
      ],
      "scope": "lib",
      "sites-in-DEBUGBUILD-conditional": 1,
@@ -6597,7 +6572,7 @@
      "all-sites-in-DEBUGBUILD-conditional": true,
      "documented-in": "env-dbg",
      "read-sites": [
-      "lib/cf-socket.c:1087"
+      "lib/cf-socket.c:849"
      ],
      "scope": "lib",
      "sites-in-DEBUGBUILD-conditional": 1,
@@ -6607,7 +6582,7 @@
      "all-sites-in-DEBUGBUILD-conditional": true,
      "documented-in": "env-dbg",
      "read-sites": [
-      "lib/cf-socket.c:463"
+      "lib/cf-socket.c:493"
      ],
      "scope": "lib",
      "sites-in-DEBUGBUILD-conditional": 1,
@@ -6617,7 +6592,7 @@
      "all-sites-in-DEBUGBUILD-conditional": true,
      "documented-in": "env-dbg",
      "read-sites": [
-      "lib/cf-socket.c:1075"
+      "lib/cf-socket.c:837"
      ],
      "scope": "lib",
      "sites-in-DEBUGBUILD-conditional": 1,
@@ -6627,7 +6602,7 @@
      "all-sites-in-DEBUGBUILD-conditional": true,
      "documented-in": "env-dbg",
      "read-sites": [
-      "lib/cf-socket.c:1081"
+      "lib/cf-socket.c:843"
      ],
      "scope": "lib",
      "sites-in-DEBUGBUILD-conditional": 1,
@@ -6637,7 +6612,7 @@
      "all-sites-in-DEBUGBUILD-conditional": true,
      "documented-in": "env-dbg",
      "read-sites": [
-      "lib/cf-socket.c:1063"
+      "lib/cf-socket.c:825"
      ],
      "scope": "lib",
      "sites-in-DEBUGBUILD-conditional": 1,
@@ -6647,7 +6622,7 @@
      "all-sites-in-DEBUGBUILD-conditional": true,
      "documented-in": "env-dbg",
      "read-sites": [
-      "lib/cf-socket.c:1069"
+      "lib/cf-socket.c:831"
      ],
      "scope": "lib",
      "sites-in-DEBUGBUILD-conditional": 1,
@@ -6657,7 +6632,7 @@
      "all-sites-in-DEBUGBUILD-conditional": true,
      "documented-in": "env-dbg",
      "read-sites": [
-      "lib/sendf.c:188"
+      "lib/sendf.c:244"
      ],
      "scope": "lib",
      "sites-in-DEBUGBUILD-conditional": 1,
@@ -6678,8 +6653,8 @@
      "documented-in": "env-dbg",
      "read-sites": [
       "lib/curl_share.c:96",
-      "lib/curl_trc.c:682",
-      "lib/multi.c:287"
+      "lib/curl_trc.c:684",
+      "lib/multi.c:264"
      ],
      "scope": "lib",
      "sites-in-DEBUGBUILD-conditional": 3,
@@ -6689,7 +6664,7 @@
      "all-sites-in-DEBUGBUILD-conditional": true,
      "documented-in": "env-dbg",
      "read-sites": [
-      "lib/getinfo.c:250"
+      "lib/getinfo.c:273"
      ],
      "scope": "lib",
      "sites-in-DEBUGBUILD-conditional": 1,
@@ -6709,8 +6684,8 @@
      "all-sites-in-DEBUGBUILD-conditional": false,
      "documented-in": "env-dbg",
      "read-sites": [
-      "lib/curl_addrinfo.c:553",
-      "lib/curl_addrinfo.c:585",
+      "lib/curl_addrinfo.c:555",
+      "lib/curl_addrinfo.c:587",
       "lib/fake_addrinfo.c:168",
       "lib/vdns/asyn-ares.c:689",
       "lib/vdns/asyn-ares.c:690",
@@ -6739,8 +6714,8 @@
      "scope": "lib",
      "sites-in-DEBUGBUILD-conditional": 0,
      "tool-read-sites": [
-      "src/tool_operate.c:1687",
-      "src/tool_operate.c:2213"
+      "src/tool_operate.c:1783",
+      "src/tool_operate.c:2320"
      ],
      "var": "CURL_FORBID_REUSE"
     },
@@ -6748,8 +6723,8 @@
      "all-sites-in-DEBUGBUILD-conditional": true,
      "documented-in": "env-dbg",
      "read-sites": [
-      "lib/http_aws_sigv4.c:943",
-      "lib/http_httpsig.c:477"
+      "lib/http_aws_sigv4.c:940",
+      "lib/http_httpsig.c:485"
      ],
      "scope": "lib",
      "sites-in-DEBUGBUILD-conditional": 2,
@@ -6759,7 +6734,7 @@
      "all-sites-in-DEBUGBUILD-conditional": true,
      "documented-in": "env-dbg",
      "read-sites": [
-      "lib/ftp.c:764"
+      "lib/ftp.c:782"
      ],
      "scope": "lib",
      "sites-in-DEBUGBUILD-conditional": 1,
@@ -6779,7 +6754,7 @@
      "all-sites-in-DEBUGBUILD-conditional": true,
      "documented-in": "none",
      "read-sites": [
-      "lib/easy.c:211"
+      "lib/easy.c:212"
      ],
      "scope": "lib",
      "sites-in-DEBUGBUILD-conditional": 1,
@@ -6799,7 +6774,7 @@
      "all-sites-in-DEBUGBUILD-conditional": true,
      "documented-in": "env-dbg",
      "read-sites": [
-      "lib/http.c:3437"
+      "lib/http.c:3438"
      ],
      "scope": "lib",
      "sites-in-DEBUGBUILD-conditional": 1,
@@ -6809,7 +6784,7 @@
      "all-sites-in-DEBUGBUILD-conditional": true,
      "documented-in": "none",
      "read-sites": [
-      "lib/http_httpsig.c:479"
+      "lib/http_httpsig.c:487"
      ],
      "scope": "lib",
      "sites-in-DEBUGBUILD-conditional": 1,
@@ -6819,7 +6794,7 @@
      "all-sites-in-DEBUGBUILD-conditional": false,
      "documented-in": "env-dbg",
      "read-sites": [
-      "lib/openldap.c:715"
+      "lib/openldap.c:707"
      ],
      "scope": "lib",
      "sites-in-DEBUGBUILD-conditional": 0,
@@ -6832,8 +6807,8 @@
      "scope": "lib",
      "sites-in-DEBUGBUILD-conditional": 0,
      "tool-read-sites": [
-      "src/config2setopts.c:1218",
-      "src/tool_operate.c:2091"
+      "src/config2setopts.c:1215",
+      "src/tool_operate.c:2184"
      ],
      "var": "CURL_QUICK_EXIT"
     },
@@ -6852,7 +6827,7 @@
      "all-sites-in-DEBUGBUILD-conditional": true,
      "documented-in": "env-dbg",
      "read-sites": [
-      "lib/request.c:201"
+      "lib/request.c:203"
      ],
      "scope": "lib",
      "sites-in-DEBUGBUILD-conditional": 1,
@@ -6862,7 +6837,7 @@
      "all-sites-in-DEBUGBUILD-conditional": true,
      "documented-in": "env-dbg",
      "read-sites": [
-      "lib/cfilters.c:1050"
+      "lib/cfilters.c:1059"
      ],
      "scope": "lib",
      "sites-in-DEBUGBUILD-conditional": 1,
@@ -6872,7 +6847,7 @@
      "all-sites-in-DEBUGBUILD-conditional": false,
      "documented-in": "env",
      "read-sites": [
-      "lib/vtls/vtls.c:768"
+      "lib/vtls/vtls.c:764"
      ],
      "scope": "lib",
      "sites-in-DEBUGBUILD-conditional": 0,
@@ -6901,15 +6876,15 @@
      "documented-in": "env-dbg",
      "read-sites": [
       "lib/altsvc.c:56",
-      "lib/getinfo.c:240",
-      "lib/getinfo.c:436",
-      "lib/getinfo.c:537",
+      "lib/getinfo.c:263",
+      "lib/getinfo.c:459",
+      "lib/getinfo.c:560",
       "lib/hsts.c:54"
      ],
      "scope": "lib",
      "sites-in-DEBUGBUILD-conditional": 5,
      "tool-read-sites": [
-      "src/tool_writeout.c:550"
+      "src/tool_writeout.c:579"
      ],
      "var": "CURL_TIME"
     },
@@ -6917,7 +6892,7 @@
      "all-sites-in-DEBUGBUILD-conditional": false,
      "documented-in": "env-dbg",
      "read-sites": [
-      "lib/ldap.c:634"
+      "lib/ldap.c:1091"
      ],
      "scope": "lib",
      "sites-in-DEBUGBUILD-conditional": 0,
@@ -6927,7 +6902,7 @@
      "all-sites-in-DEBUGBUILD-conditional": true,
      "documented-in": "env-dbg",
      "read-sites": [
-      "lib/ws.c:1892"
+      "lib/ws.c:1911"
      ],
      "scope": "lib",
      "sites-in-DEBUGBUILD-conditional": 1,
@@ -6937,7 +6912,7 @@
      "all-sites-in-DEBUGBUILD-conditional": true,
      "documented-in": "env-dbg",
      "read-sites": [
-      "lib/ws.c:1563"
+      "lib/ws.c:1575"
      ],
      "scope": "lib",
      "sites-in-DEBUGBUILD-conditional": 1,
@@ -6947,7 +6922,7 @@
      "all-sites-in-DEBUGBUILD-conditional": true,
      "documented-in": "env-dbg",
      "read-sites": [
-      "lib/ws.c:1033"
+      "lib/ws.c:1045"
      ],
      "scope": "lib",
      "sites-in-DEBUGBUILD-conditional": 1,
@@ -6957,7 +6932,7 @@
      "all-sites-in-DEBUGBUILD-conditional": false,
      "documented-in": "env",
      "read-sites": [
-      "lib/netrc.c:600",
+      "lib/netrc.c:653",
       "lib/vssh/vssh.c:386"
      ],
      "scope": "lib",
@@ -6983,7 +6958,7 @@
      "all-sites-in-DEBUGBUILD-conditional": false,
      "documented-in": "env",
      "read-sites": [
-      "lib/netrc.c:598"
+      "lib/netrc.c:651"
      ],
      "scope": "lib",
      "sites-in-DEBUGBUILD-conditional": 0,
@@ -7024,7 +6999,7 @@
      "all-sites-in-DEBUGBUILD-conditional": false,
      "documented-in": "env",
      "read-sites": [
-      "lib/netrc.c:622"
+      "lib/netrc.c:675"
      ],
      "scope": "lib",
      "sites-in-DEBUGBUILD-conditional": 0,
@@ -7099,167 +7074,167 @@
    "cmake-feature-list": [
     {
      "condition": "NOT CURL_DISABLE_ALTSVC",
-     "line": 2073,
+     "line": 2107,
      "name": "alt-svc"
     },
     {
      "condition": "USE_APPLE_SECTRUST AND _ssl_enabled AND (USE_OPENSSL OR USE_GNUTLS)",
-     "line": 2095,
+     "line": 2129,
      "name": "AppleSecTrust"
     },
     {
      "condition": "USE_ARES AND USE_RESOLV_THREADED AND USE_HTTPSRR",
-     "line": 2066,
+     "line": 2100,
      "name": "asyn-rr"
     },
     {
      "condition": "USE_RESOLV_ARES OR USE_RESOLV_THREADED",
-     "line": 2065,
+     "line": 2099,
      "name": "AsynchDNS"
     },
     {
      "condition": "HAVE_BROTLI",
-     "line": 2062,
+     "line": 2096,
      "name": "brotli"
     },
     {
      "condition": "CURL_CA_EMBED_SET",
-     "line": 2093,
+     "line": 2127,
      "name": "CAcert"
     },
     {
      "condition": "ENABLE_DEBUG",
-     "line": 2089,
+     "line": 2123,
      "name": "Debug"
     },
     {
      "condition": "_ssl_enabled AND HAVE_ECH",
-     "line": 2090,
+     "line": 2124,
      "name": "ECH"
     },
     {
      "condition": "USE_GSASL",
-     "line": 2063,
+     "line": 2097,
      "name": "gsasl"
     },
     {
      "condition": "HAVE_GSSAPI",
-     "line": 2072,
+     "line": 2106,
      "name": "GSS-API"
     },
     {
      "condition": "NOT CURL_DISABLE_HSTS",
-     "line": 2074,
+     "line": 2108,
      "name": "HSTS"
     },
     {
      "condition": "USE_NGHTTP2",
-     "line": 2080,
+     "line": 2114,
      "name": "HTTP2"
     },
     {
      "condition": "USE_NGTCP2 OR USE_QUICHE",
-     "line": 2081,
+     "line": 2115,
      "name": "HTTP3"
     },
     {
      "condition": "NOT CURL_DISABLE_PROXY AND _ssl_enabled AND (USE_OPENSSL OR USE_GNUTLS OR USE_SCHANNEL OR USE_RUSTLS OR USE_MBEDTLS OR (USE_WOLFSSL AND HAVE_WOLFSSL_BIO_NEW))",
-     "line": 2084,
+     "line": 2118,
      "name": "HTTPS-proxy"
     },
     {
      "condition": "NOT CURL_DISABLE_HTTPSIG",
-     "line": 2075,
+     "line": 2109,
      "name": "HTTPSIG"
     },
     {
      "condition": "_ssl_enabled AND USE_HTTPSRR",
-     "line": 2091,
+     "line": 2125,
      "name": "HTTPSRR"
     },
     {
      "condition": "(HAVE_LIBIDN2 AND HAVE_IDN2_H) OR USE_WIN32_IDN OR USE_APPLE_IDN",
-     "line": 2067,
+     "line": 2101,
      "name": "IDN"
     },
     {
      "condition": "USE_IPV6",
-     "line": 2059,
+     "line": 2093,
      "name": "IPv6"
     },
     {
      "condition": "NOT CURL_DISABLE_KERBEROS_AUTH AND (HAVE_GSSAPI OR USE_WINDOWS_SSPI)",
-     "line": 2078,
+     "line": 2112,
      "name": "Kerberos"
     },
     {
      "condition": "(SIZEOF_CURL_OFF_T GREATER 4) AND ((SIZEOF_OFF_T GREATER 4) OR WIN32)",
-     "line": 2070,
+     "line": 2104,
      "name": "Largefile"
     },
     {
      "condition": "CURL_HAVE_ZLIB",
-     "line": 2061,
+     "line": 2095,
      "name": "libz"
     },
     {
      "condition": "CURL_WITH_MULTI_SSL",
-     "line": 2083,
+     "line": 2117,
      "name": "MultiSSL"
     },
     {
      "condition": "NOT USE_APPLE_SECTRUST AND _ssl_enabled AND CURL_CA_NATIVE",
-     "line": 2096,
+     "line": 2130,
      "name": "NativeCA"
     },
     {
      "condition": "USE_PROXY_HTTP3",
-     "line": 2082,
+     "line": 2116,
      "name": "proxy-HTTP3"
     },
     {
      "condition": "USE_LIBPSL",
-     "line": 2092,
+     "line": 2126,
      "name": "PSL"
     },
     {
      "condition": "NOT CURL_DISABLE_NEGOTIATE_AUTH AND (HAVE_GSSAPI OR USE_WINDOWS_SSPI)",
-     "line": 2076,
+     "line": 2110,
      "name": "SPNEGO"
     },
     {
      "condition": "_ssl_enabled",
-     "line": 2058,
+     "line": 2092,
      "name": "SSL"
     },
     {
      "condition": "_ssl_enabled AND USE_SSLS_EXPORT",
-     "line": 2094,
+     "line": 2128,
      "name": "SSLS-EXPORT"
     },
     {
      "condition": "USE_WINDOWS_SSPI",
-     "line": 2071,
+     "line": 2105,
      "name": "SSPI"
     },
     {
      "condition": "HAVE_ATOMIC OR HAVE_THREADS_POSIX OR WIN32",
-     "line": 2088,
+     "line": 2122,
      "name": "threadsafe"
     },
     {
      "condition": "ENABLE_UNICODE",
-     "line": 2087,
+     "line": 2121,
      "name": "Unicode"
     },
     {
      "condition": "USE_UNIX_SOCKETS",
-     "line": 2060,
+     "line": 2094,
      "name": "UnixSockets"
     },
     {
      "condition": "HAVE_ZSTD",
-     "line": 2064,
+     "line": 2098,
      "name": "zstd"
     }
    ],
@@ -7267,174 +7242,189 @@
    "curldebug-or-in-separately": true,
    "curlinfo-entries": [
     {
-     "line": 49,
+     "line": 52,
      "name": "bindlocal",
      "on-when": "!(defined(CURL_DISABLE_BINDLOCAL))"
     },
     {
-     "line": 57,
+     "line": 60,
      "name": "cookies",
      "on-when": "!(defined(CURL_DISABLE_COOKIES))"
     },
     {
-     "line": 65,
+     "line": 68,
      "name": "basic-auth",
      "on-when": "!(defined(CURL_DISABLE_BASIC_AUTH))"
     },
     {
-     "line": 72,
+     "line": 75,
      "name": "bearer-auth",
      "on-when": "!(defined(CURL_DISABLE_BEARER_AUTH))"
     },
     {
-     "line": 79,
+     "line": 82,
      "name": "digest",
      "on-when": "!(defined(CURL_DISABLE_DIGEST_AUTH))"
     },
     {
-     "line": 86,
+     "line": 89,
      "name": "negotiate-auth",
      "on-when": "!(defined(CURL_DISABLE_NEGOTIATE_AUTH))"
     },
     {
-     "line": 93,
+     "line": 96,
      "name": "aws",
      "on-when": "!(defined(CURL_DISABLE_AWS))"
     },
     {
-     "line": 100,
+     "line": 103,
      "name": "httpsig",
      "on-when": "!(defined(CURL_DISABLE_HTTPSIG))"
     },
     {
-     "line": 107,
+     "line": 110,
      "name": "DoH",
      "on-when": "!(defined(CURL_DISABLE_DOH))"
     },
     {
-     "line": 114,
+     "line": 117,
      "name": "HTTP-auth",
      "on-when": "!(defined(CURL_DISABLE_HTTP_AUTH))"
     },
     {
-     "line": 121,
+     "line": 124,
      "name": "Mime",
      "on-when": "!(defined(CURL_DISABLE_MIME))"
     },
     {
-     "line": 129,
+     "line": 132,
      "name": "netrc",
      "on-when": "!(defined(CURL_DISABLE_NETRC))"
     },
     {
-     "line": 136,
+     "line": 139,
      "name": "parsedate",
      "on-when": "!(defined(CURL_DISABLE_PARSEDATE))"
     },
     {
-     "line": 143,
+     "line": 146,
      "name": "proxy",
      "on-when": "!(defined(CURL_DISABLE_PROXY))"
     },
     {
-     "line": 150,
+     "line": 153,
      "name": "shuffle-dns",
      "on-when": "!(defined(CURL_DISABLE_SHUFFLE_DNS))"
     },
     {
-     "line": 157,
+     "line": 160,
      "name": "resolv-threaded",
      "on-when": "!(!defined(USE_RESOLV_THREADED))"
     },
     {
-     "line": 164,
+     "line": 167,
      "name": "typecheck",
      "on-when": "!(defined(CURL_DISABLE_TYPECHECK))"
     },
     {
-     "line": 171,
+     "line": 174,
      "name": "verbose-strings",
      "on-when": "!(defined(CURL_DISABLE_VERBOSE_STRINGS))"
     },
     {
-     "line": 178,
+     "line": 181,
      "name": "wakeup",
      "on-when": "!(!defined(ENABLE_WAKEUP))"
     },
     {
-     "line": 185,
+     "line": 188,
      "name": "headers-api",
      "on-when": "!(defined(CURL_DISABLE_HEADERS_API))"
     },
     {
-     "line": 192,
+     "line": 195,
      "name": "xattr",
      "on-when": "!(!defined(USE_XATTR))"
     },
     {
-     "line": 199,
+     "line": 202,
      "name": "form-api",
      "on-when": "!(defined(CURL_DISABLE_FORM_API))"
     },
     {
-     "line": 206,
+     "line": 209,
      "name": "large-time",
      "on-when": "!(SIZEOF_TIME_T < 5)"
     },
     {
-     "line": 213,
+     "line": 216,
      "name": "large-size",
      "on-when": "!(SIZEOF_SIZE_T < 5)"
     },
     {
-     "line": 220,
+     "line": 223,
      "name": "md5",
      "on-when": "!(!defined(CURL_HAVE_MD5))"
     },
     {
-     "line": 227,
+     "line": 230,
      "name": "sha256",
      "on-when": "!(!defined(CURL_HAVE_SHA256))"
     },
     {
-     "line": 234,
+     "line": 237,
      "name": "sha512-256",
      "on-when": "!(!defined(CURL_HAVE_SHA512_256))"
     },
     {
-     "line": 242,
+     "line": 245,
      "name": "win32-ca-searchpath",
      "on-when": "!(!defined(_WIN32) || (defined(CURL_WINDOWS_UWP) || defined(CURL_DISABLE_CA_SEARCH) || defined(CURL_CA_SEARCH_SAFE)))"
     },
     {
-     "line": 252,
+     "line": 255,
      "name": "win32-ca-search-safe",
      "on-when": "!(!defined(_WIN32) || !defined(CURL_CA_SEARCH_SAFE))"
     },
     {
-     "line": 260,
+     "line": 263,
      "name": "--libcurl",
      "on-when": "!(defined(CURL_DISABLE_LIBCURL_OPTION))"
     },
     {
-     "line": 267,
+     "line": 270,
      "name": "override-dns",
      "on-when": "defined(CURL_MEMDEBUG) && (defined(USE_RESOLV_ARES) || defined(USE_FAKE_GETADDRINFO))"
     },
     {
-     "line": 275,
+     "line": 278,
      "name": "ssl-sessions",
      "on-when": "defined(USE_SSLS_EXPORT)"
     },
     {
-     "line": 282,
+     "line": 285,
      "name": "cert-status",
      "on-when": "defined(USE_GNUTLS) || (defined(USE_OPENSSL) && !defined(OPENSSL_NO_OCSP))"
     },
     {
-     "line": 289,
+     "line": 292,
+     "name": "crlfile",
+     "on-when": "defined(USE_OPENSSL) || defined(USE_GNUTLS) || defined(USE_MBEDTLS) || defined(USE_RUSTLS) || (defined(USE_WOLFSSL) && defined(HAVE_CRL))"
+    },
+    {
+     "line": 300,
      "name": "getrlimit",
      "on-when": "defined(HAVE_GETRLIMIT)"
+    },
+    {
+     "line": 307,
+     "name": "openldap",
+     "on-when": "!defined(CURL_DISABLE_LDAP) && defined(USE_OPENLDAP)"
+    },
+    {
+     "line": 314,
+     "name": "winldap",
+     "on-when": "!defined(CURL_DISABLE_LDAP) && defined(USE_WIN32_LDAP)"
     }
    ],
    "docs-headings": [
@@ -7486,7 +7476,7 @@
      "conditions": [
       "!defined(CURL_DISABLE_ALTSVC)"
      ],
-     "line": 427,
+     "line": 428,
      "name": "alt-svc",
      "runtime-check": null,
      "source": "lib/version.c"
@@ -7498,7 +7488,7 @@
       "defined(USE_SSL)",
       "defined(USE_APPLE_SECTRUST)"
      ],
-     "line": 500,
+     "line": 501,
      "name": "AppleSecTrust",
      "runtime-check": null,
      "source": "lib/version.c"
@@ -7509,7 +7499,7 @@
      "conditions": [
       "defined(USE_ARES) && defined(USE_RESOLV_THREADED) && defined(USE_HTTPSRR)"
      ],
-     "line": 430,
+     "line": 431,
      "name": "asyn-rr",
      "runtime-check": null,
      "source": "lib/version.c"
@@ -7520,7 +7510,7 @@
      "conditions": [
       "defined(CURLRES_ASYNCH)"
      ],
-     "line": 433,
+     "line": 434,
      "name": "AsynchDNS",
      "runtime-check": null,
      "source": "lib/version.c"
@@ -7531,7 +7521,7 @@
      "conditions": [
       "defined(HAVE_BROTLI)"
      ],
-     "line": 436,
+     "line": 437,
      "name": "brotli",
      "runtime-check": null,
      "source": "lib/version.c"
@@ -7542,7 +7532,7 @@
      "conditions": [
       "defined(DEBUGBUILD)"
      ],
-     "line": 439,
+     "line": 440,
      "name": "Debug",
      "runtime-check": null,
      "source": "lib/version.c"
@@ -7553,7 +7543,7 @@
      "conditions": [
       "defined(USE_SSL) && defined(USE_ECH)"
      ],
-     "line": 442,
+     "line": 443,
      "name": "ECH",
      "runtime-check": "ech_present",
      "source": "lib/version.c"
@@ -7564,7 +7554,7 @@
      "conditions": [
       "defined(USE_GSASL)"
      ],
-     "line": 449,
+     "line": 450,
      "name": "gsasl",
      "runtime-check": null,
      "source": "lib/version.c"
@@ -7575,7 +7565,7 @@
      "conditions": [
       "defined(HAVE_GSSAPI)"
      ],
-     "line": 452,
+     "line": 453,
      "name": "GSS-API",
      "runtime-check": null,
      "source": "lib/version.c"
@@ -7586,7 +7576,7 @@
      "conditions": [
       "!defined(CURL_DISABLE_HSTS)"
      ],
-     "line": 455,
+     "line": 456,
      "name": "HSTS",
      "runtime-check": null,
      "source": "lib/version.c"
@@ -7597,7 +7587,7 @@
      "conditions": [
       "!defined(CURL_DISABLE_HTTP) && defined(USE_NGHTTP2)"
      ],
-     "line": 458,
+     "line": 459,
      "name": "HTTP2",
      "runtime-check": null,
      "source": "lib/version.c"
@@ -7608,7 +7598,7 @@
      "conditions": [
       "!defined(CURL_DISABLE_HTTP) && defined(USE_HTTP3)"
      ],
-     "line": 461,
+     "line": 462,
      "name": "HTTP3",
      "runtime-check": null,
      "source": "lib/version.c"
@@ -7619,7 +7609,7 @@
      "conditions": [
       "defined(USE_SSL) && !defined(CURL_DISABLE_PROXY) && !defined(CURL_DISABLE_HTTP)"
      ],
-     "line": 465,
+     "line": 466,
      "name": "HTTPS-proxy",
      "runtime-check": "https_proxy_present",
      "source": "lib/version.c"
@@ -7630,7 +7620,7 @@
      "conditions": [
       "!defined(CURL_DISABLE_HTTPSIG)"
      ],
-     "line": 468,
+     "line": 469,
      "name": "HTTPSIG",
      "runtime-check": null,
      "source": "lib/version.c"
@@ -7641,7 +7631,7 @@
      "conditions": [
       "defined(USE_HTTPSRR)"
      ],
-     "line": 471,
+     "line": 472,
      "name": "HTTPSRR",
      "runtime-check": null,
      "source": "lib/version.c"
@@ -7652,7 +7642,7 @@
      "conditions": [
       "defined(USE_LIBIDN2) || defined(USE_WIN32_IDN) || defined(USE_APPLE_IDN)"
      ],
-     "line": 474,
+     "line": 475,
      "name": "IDN",
      "runtime-check": "idn_present",
      "source": "lib/version.c"
@@ -7663,7 +7653,7 @@
      "conditions": [
       "defined(USE_IPV6)"
      ],
-     "line": 477,
+     "line": 478,
      "name": "IPv6",
      "runtime-check": null,
      "source": "lib/version.c"
@@ -7674,7 +7664,7 @@
      "conditions": [
       "defined(USE_KERBEROS5)"
      ],
-     "line": 480,
+     "line": 481,
      "name": "Kerberos",
      "runtime-check": null,
      "source": "lib/version.c"
@@ -7685,7 +7675,7 @@
      "conditions": [
       "(SIZEOF_CURL_OFF_T > 4) && ((SIZEOF_OFF_T > 4) || defined(_WIN32))"
      ],
-     "line": 483,
+     "line": 484,
      "name": "Largefile",
      "runtime-check": null,
      "source": "lib/version.c"
@@ -7696,7 +7686,7 @@
      "conditions": [
       "defined(CURL_HAVE_ZLIB)"
      ],
-     "line": 486,
+     "line": 487,
      "name": "libz",
      "runtime-check": null,
      "source": "lib/version.c"
@@ -7707,7 +7697,7 @@
      "conditions": [
       "defined(CURL_WITH_MULTI_SSL)"
      ],
-     "line": 489,
+     "line": 490,
      "name": "MultiSSL",
      "runtime-check": null,
      "source": "lib/version.c"
@@ -7719,7 +7709,7 @@
       "defined(USE_SSL)",
       "!(defined(USE_APPLE_SECTRUST)) && (defined(CURL_CA_NATIVE))"
      ],
-     "line": 502,
+     "line": 503,
      "name": "NativeCA",
      "runtime-check": null,
      "source": "lib/version.c"
@@ -7730,7 +7720,7 @@
      "conditions": [
       "defined(USE_PROXY_HTTP3)"
      ],
-     "line": 493,
+     "line": 494,
      "name": "proxy-HTTP3",
      "runtime-check": null,
      "source": "lib/version.c"
@@ -7741,7 +7731,7 @@
      "conditions": [
       "defined(USE_LIBPSL)"
      ],
-     "line": 496,
+     "line": 497,
      "name": "PSL",
      "runtime-check": null,
      "source": "lib/version.c"
@@ -7752,7 +7742,7 @@
      "conditions": [
       "defined(USE_SPNEGO)"
      ],
-     "line": 506,
+     "line": 507,
      "name": "SPNEGO",
      "runtime-check": null,
      "source": "lib/version.c"
@@ -7763,7 +7753,7 @@
      "conditions": [
       "defined(USE_SSL)"
      ],
-     "line": 509,
+     "line": 510,
      "name": "SSL",
      "runtime-check": null,
      "source": "lib/version.c"
@@ -7774,7 +7764,7 @@
      "conditions": [
       "defined(USE_SSLS_EXPORT)"
      ],
-     "line": 512,
+     "line": 513,
      "name": "SSLS-EXPORT",
      "runtime-check": null,
      "source": "lib/version.c"
@@ -7785,7 +7775,7 @@
      "conditions": [
       "defined(USE_WINDOWS_SSPI)"
      ],
-     "line": 515,
+     "line": 516,
      "name": "SSPI",
      "runtime-check": null,
      "source": "lib/version.c"
@@ -7796,7 +7786,7 @@
      "conditions": [
       "defined(GLOBAL_INIT_IS_THREADSAFE)"
      ],
-     "line": 518,
+     "line": 519,
      "name": "threadsafe",
      "runtime-check": null,
      "source": "lib/version.c"
@@ -7807,7 +7797,7 @@
      "conditions": [
       "defined(_WIN32) && defined(UNICODE) && defined(_UNICODE)"
      ],
-     "line": 521,
+     "line": 522,
      "name": "Unicode",
      "runtime-check": null,
      "source": "lib/version.c"
@@ -7818,7 +7808,7 @@
      "conditions": [
       "defined(USE_UNIX_SOCKETS)"
      ],
-     "line": 524,
+     "line": 525,
      "name": "UnixSockets",
      "runtime-check": null,
      "source": "lib/version.c"
@@ -7829,7 +7819,7 @@
      "conditions": [
       "defined(HAVE_ZSTD)"
      ],
-     "line": 527,
+     "line": 528,
      "name": "zstd",
      "runtime-check": null,
      "source": "lib/version.c"
@@ -7848,8 +7838,8 @@
     "badlibssh": 644,
     "blank-env": 568,
     "c-ares": 615,
-    "codeset-utf8": 820,
-    "crypto": 818,
+    "codeset-utf8": 822,
+    "crypto": 820,
     "cygwin": 563,
     "h2c": 620,
     "libidn2": 629,
@@ -7857,17 +7847,17 @@
     "libssh": 637,
     "libssh-aio": 638,
     "libssh2": 632,
-    "local-http": 819,
-    "manual": 803,
+    "local-http": 821,
+    "manual": 805,
     "mbedtls": 611,
-    "nghttpx": 814,
-    "nghttpx-h3": 815,
-    "python": 812,
+    "nghttpx": 816,
+    "nghttpx-h3": 817,
+    "python": 814,
     "rustls": 583,
     "sshkeyalgo": 633,
-    "threaded-resolver": 709,
-    "torture": 743,
-    "unittest": 813,
+    "threaded-resolver": 711,
+    "torture": 745,
+    "unittest": 815,
     "win32": 560,
     "wolfssl": 586,
     "wolfssl-5.9.2": 589
@@ -7885,27 +7875,27 @@
     },
     "ECH": {
      "ignore-case": false,
-     "line": 738,
+     "line": 740,
      "regex": "ECH"
     },
     "GSS-API": {
      "ignore-case": true,
-     "line": 694,
+     "line": 696,
      "regex": "GSS-API"
     },
     "HSTS": {
      "ignore-case": true,
-     "line": 704,
+     "line": 706,
      "regex": "HSTS"
     },
     "HTTPS-proxy": {
      "ignore-case": false,
-     "line": 727,
+     "line": 729,
      "regex": "HTTPS-proxy"
     },
     "HTTPSRR": {
      "ignore-case": false,
-     "line": 737,
+     "line": 739,
      "regex": "HTTPSRR"
     },
     "IDN": {
@@ -7920,7 +7910,7 @@
     },
     "Kerberos": {
      "ignore-case": true,
-     "line": 696,
+     "line": 698,
      "regex": "Kerberos"
     },
     "Largefile": {
@@ -7935,12 +7925,12 @@
     },
     "PSL": {
      "ignore-case": true,
-     "line": 700,
+     "line": 702,
      "regex": "PSL"
     },
     "SPNEGO": {
      "ignore-case": true,
-     "line": 698,
+     "line": 700,
      "regex": "SPNEGO"
     },
     "SSL": {
@@ -7950,7 +7940,7 @@
     },
     "SSLS-EXPORT": {
      "ignore-case": false,
-     "line": 732,
+     "line": 734,
      "regex": "SSLS-EXPORT"
     },
     "SSPI": {
@@ -7965,7 +7955,7 @@
     },
     "Unicode": {
      "ignore-case": true,
-     "line": 734,
+     "line": 736,
      "regex": "Unicode"
     },
     "UnixSockets": {
@@ -7975,12 +7965,12 @@
     },
     "alt-svc": {
      "ignore-case": true,
-     "line": 702,
+     "line": 704,
      "regex": "alt-svc"
     },
     "asyn-rr": {
      "ignore-case": false,
-     "line": 705,
+     "line": 707,
      "regex": "asyn-rr"
     },
     "brotli": {
@@ -7988,14 +7978,19 @@
      "line": 688,
      "regex": "brotli"
     },
+    "gsasl": {
+     "ignore-case": true,
+     "line": 694,
+     "regex": "gsasl"
+    },
     "http/2": {
      "ignore-case": false,
-     "line": 717,
+     "line": 719,
      "regex": "HTTP2"
     },
     "http/3": {
      "ignore-case": false,
-     "line": 722,
+     "line": 724,
      "regex": "HTTP3"
     },
     "libz": {
@@ -8005,7 +8000,7 @@
     },
     "threadsafe": {
      "ignore-case": true,
-     "line": 736,
+     "line": 738,
      "regex": "threadsafe"
     },
     "zstd": {
@@ -8016,7 +8011,7 @@
    },
    "runtests-regexes-matching-no-printed-feature": [],
    "table-missing-from-docs": [],
-   "test-feature-blocks": 1065,
+   "test-feature-blocks": 1144,
    "test-feature-vocabulary": [
     {
      "name": "--libcurl",
@@ -8044,7 +8039,7 @@
       ],
       "regex": "\\bDebug"
      },
-     "tests": 161
+     "tests": 171
     },
     {
      "name": "DoH",
@@ -8058,7 +8053,7 @@
      "origin": {
       "ignore-case": false,
       "kind": "features-line-regex",
-      "line": 738,
+      "line": 740,
       "matches-printed-features": [
        "ECH"
       ],
@@ -8071,7 +8066,7 @@
      "origin": {
       "ignore-case": true,
       "kind": "features-line-regex",
-      "line": 694,
+      "line": 696,
       "matches-printed-features": [
        "GSS-API"
       ],
@@ -8092,20 +8087,20 @@
      "origin": {
       "ignore-case": true,
       "kind": "features-line-regex",
-      "line": 704,
+      "line": 706,
       "matches-printed-features": [
        "HSTS"
       ],
       "regex": "HSTS"
      },
-     "tests": 23
+     "tests": 24
     },
     {
      "name": "HTTPS-proxy",
      "origin": {
       "ignore-case": false,
       "kind": "features-line-regex",
-      "line": 727,
+      "line": 729,
       "matches-printed-features": [
        "HTTPS-proxy"
       ],
@@ -8118,7 +8113,7 @@
      "origin": {
       "ignore-case": false,
       "kind": "features-line-regex",
-      "line": 737,
+      "line": 739,
       "matches-printed-features": [
        "HTTPSRR"
       ],
@@ -8150,14 +8145,14 @@
       ],
       "regex": "IPv6"
      },
-     "tests": 33
+     "tests": 38
     },
     {
      "name": "Kerberos",
      "origin": {
       "ignore-case": true,
       "kind": "features-line-regex",
-      "line": 696,
+      "line": 698,
       "matches-printed-features": [
        "Kerberos"
       ],
@@ -8183,7 +8178,7 @@
      "origin": {
       "kind": "src/curlinfo.c"
      },
-     "tests": 52
+     "tests": 56
     },
     {
      "name": "MultiSSL",
@@ -8219,7 +8214,7 @@
      "origin": {
       "ignore-case": true,
       "kind": "features-line-regex",
-      "line": 700,
+      "line": 702,
       "matches-printed-features": [
        "PSL"
       ],
@@ -8240,14 +8235,14 @@
       ],
       "regex": "SSL"
      },
-     "tests": 104
+     "tests": 106
     },
     {
      "name": "SSLS-EXPORT",
      "origin": {
       "ignore-case": false,
       "kind": "features-line-regex",
-      "line": 732,
+      "line": 734,
       "matches-printed-features": [
        "SSLS-EXPORT"
       ],
@@ -8274,7 +8269,7 @@
       ],
       "regex": "SSPI"
      },
-     "tests": 79
+     "tests": 81
     },
     {
      "name": "Schannel",
@@ -8282,7 +8277,7 @@
       "kind": "runtests.pl-assignment",
       "line": 571
      },
-     "tests": 19
+     "tests": 18
     },
     {
      "name": "TrackMemory",
@@ -8302,7 +8297,7 @@
      "origin": {
       "ignore-case": true,
       "kind": "features-line-regex",
-      "line": 734,
+      "line": 736,
       "matches-printed-features": [
        "Unicode"
       ],
@@ -8328,7 +8323,7 @@
      "origin": {
       "ignore-case": true,
       "kind": "features-line-regex",
-      "line": 702,
+      "line": 704,
       "matches-printed-features": [
        "alt-svc"
       ],
@@ -8341,7 +8336,7 @@
      "origin": {
       "ignore-case": false,
       "kind": "features-line-regex",
-      "line": 705,
+      "line": 707,
       "matches-printed-features": [
        "asyn-rr"
       ],
@@ -8354,13 +8349,20 @@
      "origin": {
       "kind": "src/curlinfo.c"
      },
-     "tests": 26
+     "tests": 27
     },
     {
      "name": "badlibssh",
      "origin": {
       "kind": "runtests.pl-assignment",
       "line": 644
+     },
+     "tests": 1
+    },
+    {
+     "name": "bindlocal",
+     "origin": {
+      "kind": "src/curlinfo.c"
      },
      "tests": 1
     },
@@ -8397,7 +8399,7 @@
      "name": "codeset-utf8",
      "origin": {
       "kind": "runtests.pl-assignment",
-      "line": 820
+      "line": 822
      },
      "tests": 21
     },
@@ -8406,15 +8408,22 @@
      "origin": {
       "kind": "src/curlinfo.c"
      },
-     "tests": 75
+     "tests": 82
+    },
+    {
+     "name": "crlfile",
+     "origin": {
+      "kind": "src/curlinfo.c"
+     },
+     "tests": 1
     },
     {
      "name": "crypto",
      "origin": {
       "kind": "runtests.pl-assignment",
-      "line": 818
+      "line": 820
      },
-     "tests": 107
+     "tests": 110
     },
     {
      "name": "cygwin",
@@ -8436,14 +8445,14 @@
      "origin": {
       "kind": "src/curlinfo.c"
      },
-     "tests": 83
+     "tests": 86
     },
     {
      "name": "file",
      "origin": {
       "kind": "protocol-as-feature"
      },
-     "tests": 20
+     "tests": 26
     },
     {
      "name": "form-api",
@@ -8474,12 +8483,25 @@
      "tests": 1
     },
     {
+     "name": "gsasl",
+     "origin": {
+      "ignore-case": true,
+      "kind": "features-line-regex",
+      "line": 694,
+      "matches-printed-features": [
+       "gsasl"
+      ],
+      "regex": "gsasl"
+     },
+     "tests": 2
+    },
+    {
      "name": "h2c",
      "origin": {
       "kind": "runtests.pl-assignment",
       "line": 620
      },
-     "tests": 8
+     "tests": 11
     },
     {
      "name": "headers-api",
@@ -8493,14 +8515,14 @@
      "origin": {
       "kind": "protocol-as-feature"
      },
-     "tests": 111
+     "tests": 118
     },
     {
      "name": "http/2",
      "origin": {
       "ignore-case": false,
       "kind": "features-line-regex",
-      "line": 717,
+      "line": 719,
       "matches-printed-features": [
        "HTTP2"
       ],
@@ -8513,7 +8535,7 @@
      "origin": {
       "ignore-case": false,
       "kind": "features-line-regex",
-      "line": 722,
+      "line": 724,
       "matches-printed-features": [
        "HTTP3",
        "proxy-HTTP3"
@@ -8534,7 +8556,7 @@
      "origin": {
       "kind": "src/curlinfo.c"
      },
-     "tests": 28
+     "tests": 30
     },
     {
      "name": "imap",
@@ -8566,6 +8588,13 @@
     },
     {
      "name": "ldap",
+     "origin": {
+      "kind": "protocol-as-feature"
+     },
+     "tests": 26
+    },
+    {
+     "name": "ldaps",
      "origin": {
       "kind": "protocol-as-feature"
      },
@@ -8601,7 +8630,7 @@
       "kind": "runtests.pl-assignment",
       "line": 632
      },
-     "tests": 4
+     "tests": 5
     },
     {
      "name": "libz",
@@ -8620,17 +8649,17 @@
      "name": "local-http",
      "origin": {
       "kind": "runtests.pl-assignment",
-      "line": 819
+      "line": 821
      },
-     "tests": 30
+     "tests": 31
     },
     {
      "name": "manual",
      "origin": {
       "kind": "runtests.pl-assignment",
-      "line": 803
+      "line": 805
      },
-     "tests": 8
+     "tests": 9
     },
     {
      "name": "mbedtls",
@@ -8645,7 +8674,7 @@
      "origin": {
       "kind": "src/curlinfo.c"
      },
-     "tests": 66
+     "tests": 68
     },
     {
      "name": "mqtt",
@@ -8666,13 +8695,13 @@
      "origin": {
       "kind": "src/curlinfo.c"
      },
-     "tests": 2
+     "tests": 4
     },
     {
      "name": "nghttpx",
      "origin": {
       "kind": "runtests.pl-assignment",
-      "line": 814
+      "line": 816
      },
      "tests": 14
     },
@@ -8680,9 +8709,16 @@
      "name": "nghttpx-h3",
      "origin": {
       "kind": "runtests.pl-assignment",
-      "line": 815
+      "line": 817
      },
      "tests": 4
+    },
+    {
+     "name": "openldap",
+     "origin": {
+      "kind": "src/curlinfo.c"
+     },
+     "tests": 1
     },
     {
      "name": "override-dns",
@@ -8703,18 +8739,17 @@
      "origin": {
       "kind": "src/curlinfo.c"
      },
-     "tests": 264
-    },
-    {
-     "name": "python",
-     "origin": {
-      "kind": "runtests.pl-assignment",
-      "line": 812
-     },
-     "tests": 3
+     "tests": 273
     },
     {
      "name": "rtsp",
+     "origin": {
+      "kind": "protocol-as-feature"
+     },
+     "tests": 2
+    },
+    {
+     "name": "rtsps",
      "origin": {
       "kind": "protocol-as-feature"
      },
@@ -8740,14 +8775,14 @@
      "origin": {
       "kind": "protocol-as-feature"
      },
-     "tests": 8
+     "tests": 9
     },
     {
      "name": "sha256",
      "origin": {
       "kind": "src/curlinfo.c"
      },
-     "tests": 63
+     "tests": 66
     },
     {
      "name": "sha512-256",
@@ -8795,7 +8830,7 @@
      "name": "threaded-resolver",
      "origin": {
       "kind": "runtests.pl-assignment",
-      "line": 709
+      "line": 711
      },
      "tests": 2
     },
@@ -8804,7 +8839,7 @@
      "origin": {
       "ignore-case": true,
       "kind": "features-line-regex",
-      "line": 736,
+      "line": 738,
       "matches-printed-features": [
        "threadsafe"
       ],
@@ -8816,24 +8851,24 @@
      "name": "torture",
      "origin": {
       "kind": "runtests.pl-assignment",
-      "line": 743
+      "line": 745
      },
-     "tests": 6
+     "tests": 9
     },
     {
      "name": "unittest",
      "origin": {
       "kind": "runtests.pl-assignment",
-      "line": 813
+      "line": 815
      },
-     "tests": 95
+     "tests": 99
     },
     {
      "name": "verbose-strings",
      "origin": {
       "kind": "src/curlinfo.c"
      },
-     "tests": 14
+     "tests": 15
     },
     {
      "name": "wakeup",
@@ -8848,7 +8883,14 @@
       "kind": "runtests.pl-assignment",
       "line": 560
      },
-     "tests": 33
+     "tests": 36
+    },
+    {
+     "name": "winldap",
+     "origin": {
+      "kind": "src/curlinfo.c"
+     },
+     "tests": 7
     },
     {
      "name": "wolfssl",
@@ -8856,7 +8898,7 @@
       "kind": "runtests.pl-assignment",
       "line": 586
      },
-     "tests": 3
+     "tests": 2
     },
     {
      "name": "wolfssl-5.9.2",
@@ -8894,7 +8936,7 @@
      "tests": 2
     }
    ],
-   "test-files-with-features": 1065,
+   "test-files-with-features": 1144,
    "tool-added-features": [
     {
      "bit": null,
@@ -8902,7 +8944,7 @@
      "conditions": [
       "defined(CURL_CA_EMBED)"
      ],
-     "line": 372,
+     "line": 392,
      "name": "CAcert",
      "runtime-check": null,
      "source": "src/tool_help.c"
@@ -8913,7 +8955,7 @@
      "conditions": [
       "defined(CURL_DEBUG_GLOBAL_MEM)"
      ],
-     "line": 375,
+     "line": 395,
      "name": "global-mem-debug",
      "runtime-check": null,
      "source": "src/tool_help.c"
@@ -10072,142 +10114,148 @@
    "cmake-protocol-list": [
     {
      "condition": "NOT CURL_DISABLE_HTTP",
-     "line": 2018,
+     "line": 2054,
      "name": "HTTP"
     },
     {
      "condition": "NOT CURL_DISABLE_HTTP AND _ssl_enabled",
-     "line": 2019,
+     "line": 2055,
      "name": "HTTPS"
     },
     {
      "condition": "NOT CURL_DISABLE_FTP",
-     "line": 2020,
+     "line": 2056,
      "name": "FTP"
     },
     {
      "condition": "NOT CURL_DISABLE_FTP AND _ssl_enabled",
-     "line": 2021,
+     "line": 2057,
      "name": "FTPS"
     },
     {
      "condition": "NOT CURL_DISABLE_FILE",
-     "line": 2022,
+     "line": 2058,
      "name": "FILE"
     },
     {
      "condition": "NOT CURL_DISABLE_TELNET",
-     "line": 2023,
+     "line": 2059,
      "name": "TELNET"
     },
     {
      "condition": "NOT CURL_DISABLE_LDAP",
-     "line": 2024,
+     "line": 2060,
      "name": "LDAP"
     },
     {
-     "condition": "NOT CURL_DISABLE_LDAPS AND ((USE_OPENLDAP AND _ssl_enabled) OR (NOT USE_OPENLDAP AND HAVE_LDAP_SSL))",
-     "line": 2026,
+     "condition": "NOT CURL_DISABLE_LDAP AND _ssl_enabled",
+     "line": 2061,
      "name": "LDAPS"
     },
     {
      "condition": "NOT CURL_DISABLE_DICT",
-     "line": 2029,
+     "line": 2062,
      "name": "DICT"
     },
     {
      "condition": "NOT CURL_DISABLE_TFTP",
-     "line": 2030,
+     "line": 2063,
      "name": "TFTP"
     },
     {
      "condition": "NOT CURL_DISABLE_GOPHER",
-     "line": 2031,
+     "line": 2064,
      "name": "GOPHER"
     },
     {
      "condition": "NOT CURL_DISABLE_GOPHER AND _ssl_enabled",
-     "line": 2032,
+     "line": 2065,
      "name": "GOPHERS"
     },
     {
      "condition": "NOT CURL_DISABLE_POP3",
-     "line": 2033,
+     "line": 2066,
      "name": "POP3"
     },
     {
      "condition": "NOT CURL_DISABLE_POP3 AND _ssl_enabled",
-     "line": 2034,
+     "line": 2067,
      "name": "POP3S"
     },
     {
      "condition": "NOT CURL_DISABLE_IMAP",
-     "line": 2035,
+     "line": 2068,
      "name": "IMAP"
     },
     {
      "condition": "NOT CURL_DISABLE_IMAP AND _ssl_enabled",
-     "line": 2036,
+     "line": 2069,
      "name": "IMAPS"
     },
     {
      "condition": "NOT CURL_DISABLE_SMTP",
-     "line": 2037,
+     "line": 2070,
      "name": "SMTP"
     },
     {
      "condition": "NOT CURL_DISABLE_SMTP AND _ssl_enabled",
-     "line": 2038,
+     "line": 2071,
      "name": "SMTPS"
     },
     {
      "condition": "USE_LIBSSH2 OR USE_LIBSSH",
-     "line": 2039,
+     "line": 2072,
      "name": "SCP"
     },
     {
      "condition": "USE_LIBSSH2 OR USE_LIBSSH",
-     "line": 2040,
+     "line": 2073,
      "name": "SFTP"
     },
     {
      "condition": "NOT CURL_DISABLE_IPFS",
-     "line": 2041,
+     "line": 2074,
      "name": "IPFS"
     },
     {
      "condition": "NOT CURL_DISABLE_IPFS",
-     "line": 2042,
+     "line": 2075,
      "name": "IPNS"
     },
     {
      "condition": "NOT CURL_DISABLE_RTSP",
-     "line": 2043,
+     "line": 2076,
      "name": "RTSP"
     },
     {
+     "condition": "NOT CURL_DISABLE_RTSP AND _ssl_enabled",
+     "line": 2077,
+     "name": "RTSPS"
+    },
+    {
      "condition": "NOT CURL_DISABLE_MQTT",
-     "line": 2044,
+     "line": 2078,
      "name": "MQTT"
     },
     {
      "condition": "NOT CURL_DISABLE_MQTT AND _ssl_enabled",
-     "line": 2045,
+     "line": 2079,
      "name": "MQTTS"
     },
     {
      "condition": "NOT CURL_DISABLE_WEBSOCKETS",
-     "line": 2046,
+     "line": 2080,
      "name": "WS"
     },
     {
      "condition": "NOT CURL_DISABLE_WEBSOCKETS AND _ssl_enabled",
-     "line": 2047,
+     "line": 2081,
      "name": "WSS"
     }
    ],
    "curlproto-internal-bits": {
     "MQTTS": 32,
+    "RTSPS": 34,
     "SOCKS": 33,
     "WS": 30,
     "WSS": 31
@@ -10256,11 +10304,11 @@
    ],
    "discrepancies": [
     {
-     "protocol.c": "defined(CURL_DISABLE_LDAP) || !defined(HAVE_LDAP_SSL)",
+     "protocol.c": "defined(CURL_DISABLE_LDAP) || !defined(USE_SSL)",
      "status": "hypothesis",
      "version.c": [
       "!defined(CURL_DISABLE_LDAP)",
-      "!defined(CURL_DISABLE_LDAPS) && ((defined(USE_OPENLDAP) && defined(USE_SSL)) || (!defined(USE_OPENLDAP) && defined(HAVE_LDAP_SSL)))"
+      "defined(USE_SSL)"
      ],
      "what": "ldaps availability condition differs between lib/protocol.c and lib/version.c"
     }
@@ -10281,7 +10329,7 @@
     "ftp": [
      {
       "file": "lib/ftp.c",
-      "line": 4749
+      "line": 4788
      }
     ],
     "gopher": [
@@ -10299,35 +10347,35 @@
     "http": [
      {
       "file": "lib/http.c",
-      "line": 4967
+      "line": 4962
      }
     ],
     "imap": [
      {
       "file": "lib/imap.c",
-      "line": 2310
+      "line": 2312
      }
     ],
     "ldap": [
      {
       "file": "lib/ldap.c",
-      "line": 981
+      "line": 1438
      },
      {
       "file": "lib/openldap.c",
-      "line": 1386
+      "line": 1384
      }
     ],
     "mqtt": [
      {
       "file": "lib/mqtt.c",
-      "line": 1066
+      "line": 1074
      }
     ],
     "mqtts": [
      {
       "file": "lib/mqtt.c",
-      "line": 1040
+      "line": 1048
      }
     ],
     "pop3": [
@@ -10349,7 +10397,7 @@
      },
      {
       "file": "lib/vssh/libssh2.c",
-      "line": 4019
+      "line": 4040
      }
     ],
     "sftp": [
@@ -10359,31 +10407,31 @@
      },
      {
       "file": "lib/vssh/libssh2.c",
-      "line": 4043
+      "line": 4064
      }
     ],
     "smtp": [
      {
       "file": "lib/smtp.c",
-      "line": 2001
+      "line": 2003
      }
     ],
     "telnet": [
      {
       "file": "lib/telnet.c",
-      "line": 1565
+      "line": 1559
      }
     ],
     "tftp": [
      {
       "file": "lib/tftp.c",
-      "line": 1355
+      "line": 1363
      }
     ],
     "ws": [
      {
       "file": "lib/ws.c",
-      "line": 2192
+      "line": 2211
      }
     ]
    },
@@ -10403,6 +10451,7 @@
     "POP3": 110,
     "POP3S": 995,
     "RTSP": 554,
+    "RTSPS": 322,
     "SMTP": 25,
     "SMTPS": 465,
     "SOCKS": 1080,
@@ -10760,7 +10809,7 @@
       "PROTOPT_SSL"
      ],
      "handler": "ldap",
-     "handler-absent-when": "defined(CURL_DISABLE_LDAP) || !defined(HAVE_LDAP_SSL)",
+     "handler-absent-when": "defined(CURL_DISABLE_LDAP) || !defined(USE_SSL)",
      "handler-files": [
       "lib/ldap.c",
       "lib/openldap.c"
@@ -10913,6 +10962,33 @@
      }
     },
     {
+     "bit-visibility": "internal",
+     "default-port": 322,
+     "default-port-macro": "PORT_RTSPS",
+     "disable-macros": [
+      "CURL_DISABLE_RTSP"
+     ],
+     "family-bit": "RTSP",
+     "family-bit-number": 18,
+     "flags": [
+      "PROTOPT_CONN_REUSE",
+      "PROTOPT_SSL"
+     ],
+     "handler": "rtsp",
+     "handler-absent-when": "defined(CURL_DISABLE_RTSP) || !defined(USE_SSL)",
+     "handler-files": [
+      "lib/rtsp.c"
+     ],
+     "lookup-function": "five_letter_scheme",
+     "name": "rtsps",
+     "protocol-bit": "RTSPS",
+     "protocol-bit-number": 34,
+     "scheme-def": {
+      "file": "lib/protocol.c",
+      "line": 282
+     }
+    },
+    {
      "bit-visibility": "public",
      "default-port": 22,
      "default-port-macro": "PORT_SSH",
@@ -10937,7 +11013,7 @@
      "protocol-bit-number": 4,
      "scheme-def": {
       "file": "lib/protocol.c",
-      "line": 296
+      "line": 309
      }
     },
     {
@@ -10965,7 +11041,7 @@
      "protocol-bit-number": 5,
      "scheme-def": {
       "file": "lib/protocol.c",
-      "line": 282
+      "line": 295
      }
     },
     {
@@ -10995,7 +11071,7 @@
      "protocol-bit-number": 16,
      "scheme-def": {
       "file": "lib/protocol.c",
-      "line": 310
+      "line": 323
      }
     },
     {
@@ -11025,7 +11101,7 @@
      "protocol-bit-number": 17,
      "scheme-def": {
       "file": "lib/protocol.c",
-      "line": 324
+      "line": 337
      }
     },
     {
@@ -11047,7 +11123,7 @@
      "protocol-bit-number": 33,
      "scheme-def": {
       "file": "lib/protocol.c",
-      "line": 338
+      "line": 351
      }
     },
     {
@@ -11069,7 +11145,7 @@
      "protocol-bit-number": 33,
      "scheme-def": {
       "file": "lib/protocol.c",
-      "line": 347
+      "line": 360
      }
     },
     {
@@ -11091,7 +11167,7 @@
      "protocol-bit-number": 33,
      "scheme-def": {
       "file": "lib/protocol.c",
-      "line": 356
+      "line": 369
      }
     },
     {
@@ -11113,7 +11189,7 @@
      "protocol-bit-number": 33,
      "scheme-def": {
       "file": "lib/protocol.c",
-      "line": 365
+      "line": 378
      }
     },
     {
@@ -11135,7 +11211,7 @@
      "protocol-bit-number": 33,
      "scheme-def": {
       "file": "lib/protocol.c",
-      "line": 374
+      "line": 387
      }
     },
     {
@@ -11162,7 +11238,7 @@
      "protocol-bit-number": 6,
      "scheme-def": {
       "file": "lib/protocol.c",
-      "line": 383
+      "line": 396
      }
     },
     {
@@ -11189,7 +11265,7 @@
      "protocol-bit-number": 11,
      "scheme-def": {
       "file": "lib/protocol.c",
-      "line": 396
+      "line": 409
      }
     },
     {
@@ -11218,7 +11294,7 @@
      "protocol-bit-number": 30,
      "scheme-def": {
       "file": "lib/protocol.c",
-      "line": 409
+      "line": 422
      }
     },
     {
@@ -11248,7 +11324,7 @@
      "protocol-bit-number": 31,
      "scheme-def": {
       "file": "lib/protocol.c",
-      "line": 423
+      "line": 436
      }
     }
    ],
@@ -11290,9 +11366,10 @@
     },
     {
      "conditions": [
-      "defined(USE_SSL) && !defined(CURL_DISABLE_FTP)"
+      "!defined(CURL_DISABLE_FTP)",
+      "defined(USE_SSL)"
      ],
-     "line": 302,
+     "line": 301,
      "name": "ftps"
     },
     {
@@ -11304,9 +11381,10 @@
     },
     {
      "conditions": [
-      "defined(USE_SSL) && !defined(CURL_DISABLE_GOPHER)"
+      "!defined(CURL_DISABLE_GOPHER)",
+      "defined(USE_SSL)"
      ],
-     "line": 308,
+     "line": 307,
      "name": "gophers"
     },
     {
@@ -11318,9 +11396,10 @@
     },
     {
      "conditions": [
-      "defined(USE_SSL) && !defined(CURL_DISABLE_HTTP)"
+      "!defined(CURL_DISABLE_HTTP)",
+      "defined(USE_SSL)"
      ],
-     "line": 314,
+     "line": 313,
      "name": "https"
     },
     {
@@ -11332,9 +11411,10 @@
     },
     {
      "conditions": [
-      "defined(USE_SSL) && !defined(CURL_DISABLE_IMAP)"
+      "!defined(CURL_DISABLE_IMAP)",
+      "defined(USE_SSL)"
      ],
-     "line": 320,
+     "line": 319,
      "name": "imaps"
     },
     {
@@ -11347,70 +11427,80 @@
     {
      "conditions": [
       "!defined(CURL_DISABLE_LDAP)",
-      "!defined(CURL_DISABLE_LDAPS) && ((defined(USE_OPENLDAP) && defined(USE_SSL)) || (!defined(USE_OPENLDAP) && defined(HAVE_LDAP_SSL)))"
+      "defined(USE_SSL)"
      ],
-     "line": 327,
+     "line": 325,
      "name": "ldaps"
     },
     {
      "conditions": [
       "!defined(CURL_DISABLE_MQTT)"
      ],
-     "line": 331,
+     "line": 329,
      "name": "mqtt"
     },
     {
      "conditions": [
-      "defined(USE_SSL) && !defined(CURL_DISABLE_MQTT)"
+      "!defined(CURL_DISABLE_MQTT)",
+      "defined(USE_SSL)"
      ],
-     "line": 334,
+     "line": 331,
      "name": "mqtts"
     },
     {
      "conditions": [
       "!defined(CURL_DISABLE_POP3)"
      ],
-     "line": 337,
+     "line": 335,
      "name": "pop3"
     },
     {
      "conditions": [
-      "defined(USE_SSL) && !defined(CURL_DISABLE_POP3)"
+      "!defined(CURL_DISABLE_POP3)",
+      "defined(USE_SSL)"
      ],
-     "line": 340,
+     "line": 337,
      "name": "pop3s"
     },
     {
      "conditions": [
       "!defined(CURL_DISABLE_RTSP)"
      ],
-     "line": 343,
+     "line": 341,
      "name": "rtsp"
     },
     {
      "conditions": [
-      "defined(USE_SSH)"
+      "defined(USE_SSL) && !defined(CURL_DISABLE_RTSP)"
      ],
-     "line": 346,
-     "name": "scp"
+     "line": 344,
+     "name": "rtsps"
     },
     {
      "conditions": [
       "defined(USE_SSH)"
      ],
      "line": 347,
+     "name": "scp"
+    },
+    {
+     "conditions": [
+      "defined(USE_SSH)"
+     ],
+     "line": 348,
      "name": "sftp"
     },
     {
      "conditions": [
       "!defined(CURL_DISABLE_SMTP)"
      ],
-     "line": 350,
+     "line": 351,
      "name": "smtp"
     },
     {
      "conditions": [
-      "defined(USE_SSL) && !defined(CURL_DISABLE_SMTP)"
+      "!defined(CURL_DISABLE_SMTP)",
+      "defined(USE_SSL)"
      ],
      "line": 353,
      "name": "smtps"
@@ -11419,14 +11509,14 @@
      "conditions": [
       "!defined(CURL_DISABLE_TELNET)"
      ],
-     "line": 356,
+     "line": 357,
      "name": "telnet"
     },
     {
      "conditions": [
       "!defined(CURL_DISABLE_TFTP)"
      ],
-     "line": 359,
+     "line": 360,
      "name": "tftp"
     },
     {
@@ -11434,13 +11524,14 @@
       "!defined(CURL_DISABLE_HTTP)",
       "!defined(CURL_DISABLE_WEBSOCKETS)"
      ],
-     "line": 364,
+     "line": 365,
      "name": "ws"
     },
     {
      "conditions": [
       "!defined(CURL_DISABLE_HTTP)",
-      "defined(USE_SSL) && !defined(CURL_DISABLE_WEBSOCKETS)"
+      "!defined(CURL_DISABLE_WEBSOCKETS)",
+      "defined(USE_SSL)"
      ],
      "line": 367,
      "name": "wss"

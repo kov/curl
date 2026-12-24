@@ -217,8 +217,8 @@ def parse_protocols():
     check(public_bits["HTTP"] == 0, "CURLPROTO_HTTP is bit 0 (value 1)")
     internal_bits = {m.group(1): int(m.group(2)) for m in re.finditer(
         r"#define CURLPROTO_(\w+)\s+\(+(?:\(curl_prot_t\))?1(?:L|LL)?\s*<<\s*(\d+)\)", ph)}
-    check(sorted(internal_bits) == ["MQTTS", "SOCKS", "WS", "WSS"],
-          "internal CURLPROTO_ bits are WS/WSS/MQTTS/SOCKS")
+    check(sorted(internal_bits) == ["MQTTS", "RTSPS", "SOCKS", "WS", "WSS"],
+          "internal CURLPROTO_ bits are WS/WSS/MQTTS/RTSPS/SOCKS")
     bit_of = dict(public_bits)
     bit_of.update(internal_bits)
 
@@ -226,8 +226,8 @@ def parse_protocols():
     blocks = list(re.finditer(
         r"const struct Curl_scheme Curl_scheme_(\w+) = \{(.*?)\n\};", pc, re.DOTALL))
     declared = re.findall(r"extern const struct Curl_scheme Curl_scheme_(\w+);", ph)
-    check(len(blocks) == len(declared) == 30,
-          f"30 Curl_scheme definitions == declarations ({len(blocks)}/{len(declared)})")
+    check(len(blocks) == len(declared) == 31,
+          f"31 Curl_scheme definitions == declarations ({len(blocks)}/{len(declared)})")
     check(sorted(b.group(1) for b in blocks) == sorted(declared),
           "scheme definitions match the extern declarations")
 
@@ -318,8 +318,8 @@ def parse_protocols():
     used_bits = {s["protocol-bit"] for s in schemes}
     unmapped = sorted((b for b in public_bits if b not in used_bits),
                       key=lambda b: public_bits[b])
-    check(len({s["protocol-bit"] for s in schemes}) == 26,
-          "26 distinct protocol bits across the 30 schemes (22 public + 4 internal)")
+    check(len({s["protocol-bit"] for s in schemes}) == 27,
+          "27 distinct protocol bits across the 31 schemes (22 public + 5 internal)")
 
     # version.c supported_protocols[].
     snaps = pp_snapshots(version_c)
@@ -336,7 +336,7 @@ def parse_protocols():
     names_listed = [p["name"] for p in listed]
     check(names_listed == sorted(names_listed), "supported_protocols is alphabetical")
     non_socks = sorted(s["name"] for s in schemes if not s["name"].startswith("socks"))
-    check(sorted(names_listed) == non_socks and len(non_socks) == 25,
+    check(sorted(names_listed) == non_socks and len(non_socks) == 26,
           "version.c protocol list == scheme table minus the 5 socks schemes")
 
     discrepancies = []
@@ -372,8 +372,8 @@ def parse_protocols():
     cm_protocols, cm_features, cm_ssl = groups
     check(len(cm_protocols) == len(re.findall(
         r'^curl_add_if\("(?:HTTP|HTTPS|FTP|FTPS|FILE|TELNET|LDAP|LDAPS|DICT|TFTP|GOPHER|GOPHERS|'
-        r'POP3|POP3S|IMAP|IMAPS|SMTP|SMTPS|SCP|SFTP|IPFS|IPNS|RTSP|MQTT|MQTTS|WS|WSS)"',
-        cm, re.MULTILINE)) == 27, "CMake protocol list has 27 curl_add_if entries")
+        r'POP3|POP3S|IMAP|IMAPS|SMTP|SMTPS|SCP|SFTP|IPFS|IPNS|RTSP|RTSPS|MQTT|MQTTS|WS|WSS)"',
+        cm, re.MULTILINE)) == 28, "CMake protocol list has 28 curl_add_if entries")
     cm_names = sorted(p["name"].lower() for p in cm_protocols)
     tool_only = ["ipfs", "ipns"]
     check(sorted(set(cm_names) - set(tool_only)) == sorted(names_listed),
@@ -841,7 +841,9 @@ def tls_backends(cm_ssl):
         for f in d["capabilities"]:
             check(f["flag"] in supp, f"{d['name']}: unknown {f['flag']}")
     check(any(d["name"] == "openssl" and d["id"] == 1 for d in defs), "openssl backend id 1")
-    cm_names = sorted(c["name"].lower() for c in cm_ssl if "$" not in c["name"])
+    # The mockup is the Schannel backend over a stand-in library.
+    cm_names = sorted(c["name"].lower() for c in cm_ssl
+                      if "$" not in c["name"] and "(mockup)" not in c["name"].lower())
     code_names = sorted(d["name"] for d in defs if d["name"] != "openssl")
     check(cm_names == code_names,
           f"CMake SSL backend list (minus openssl) == Curl_ssl names: {cm_names} / {code_names}")

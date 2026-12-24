@@ -1,5 +1,5 @@
 {
- "c-commit": "8af0ebad75cf8c80e93460b0a43782c94e7d13de",
+ "c-commit": "f2aafd4ac54350613694446986c9ab3e599eaea4",
  "data": {
   "discrepancies": [
    {
@@ -146,36 +146,6 @@
     "detail": "doc Category ['deprecated'] table []",
     "kind": "deprecated-differs",
     "long": "false-start"
-   },
-   {
-    "detail": "doc Category ['proxy', 'tls', 'auth'] table ['ARG_DEPR', 'ARG_TLS']",
-    "kind": "deprecated-differs",
-    "long": "proxy-tlsauthtype"
-   },
-   {
-    "detail": "doc Category ['proxy', 'tls', 'auth'] table ['ARG_CLEAR', 'ARG_DEPR', 'ARG_TLS']",
-    "kind": "deprecated-differs",
-    "long": "proxy-tlspassword"
-   },
-   {
-    "detail": "doc Category ['proxy', 'tls', 'auth'] table ['ARG_CLEAR', 'ARG_DEPR', 'ARG_TLS']",
-    "kind": "deprecated-differs",
-    "long": "proxy-tlsuser"
-   },
-   {
-    "detail": "doc Category ['tls', 'auth'] table ['ARG_DEPR', 'ARG_TLS']",
-    "kind": "deprecated-differs",
-    "long": "tlsauthtype"
-   },
-   {
-    "detail": "doc Category ['tls', 'auth'] table ['ARG_CLEAR', 'ARG_DEPR', 'ARG_TLS']",
-    "kind": "deprecated-differs",
-    "long": "tlspassword"
-   },
-   {
-    "detail": "doc Category ['tls', 'auth'] table ['ARG_CLEAR', 'ARG_DEPR', 'ARG_TLS']",
-    "kind": "deprecated-differs",
-    "long": "tlsuser"
    },
    {
     "detail": "C_HTTPSIG_ALGORITHM (derived would be C_HTTPSIG_ALGO)",
@@ -542,7 +512,7 @@
    "CURLcode-not-in-exit-code-docs": 2,
    "CURLcode-not-in-exit-code-docs-obsolete": 13,
    "boolean-differs": 13,
-   "deprecated-differs": 7,
+   "deprecated-differs": 1,
    "table-cmd-name-not-derived-from-long": 3,
    "table-only-debug-or-platform": 3,
    "table-option-not-in-docs": 6,
@@ -654,15 +624,15 @@
    "Added": 278,
    "Arg": 150,
    "Category": 278,
-   "Example": 278,
+   "Example": 277,
    "Experimental": 5,
    "Help": 278,
    "Long": 278,
    "Magic": 1,
    "Multi": 278,
    "Mutexed": 30,
-   "Protocols": 165,
-   "Requires": 20,
+   "Protocols": 164,
+   "Requires": 19,
    "SPDX-License-Identifier": 278,
    "Scope": 17,
    "See-also": 278,
@@ -3787,7 +3757,7 @@
      "proxy"
     ],
     "examples": [
-     "--haproxy-clientip $IP"
+     "--haproxy-clientip 192.0.2.1 $URL"
     ],
     "experimental": null,
     "file": "haproxy-clientip.md",
@@ -4489,8 +4459,8 @@
      "http"
     ],
     "examples": [
-     "--httpsig-key key.hex --httpsig-keyid \"my-key\" $URL",
-     "--httpsig-algo hmac-sha256 --httpsig-key secret.hex --httpsig-keyid \"shared\" $URL"
+     "--httpsig-key @key.hex --httpsig-keyid \"my-key\" $URL",
+     "--httpsig-algo hmac-sha256 --httpsig-key @secret.hex --httpsig-keyid \"shared\" $URL"
     ],
     "experimental": "yes",
     "file": "httpsig-algo.md",
@@ -4534,7 +4504,7 @@
      "http"
     ],
     "examples": [
-     "--httpsig-algo ed25519 --httpsig-key key.hex --httpsig-keyid \"my-key\" --httpsig-headers \"method authority content-type:\" $URL"
+     "--httpsig-algo ed25519 --httpsig-key @key.hex --httpsig-keyid \"my-key\" --httpsig-headers \"method authority content-type:\" $URL"
     ],
     "experimental": "yes",
     "file": "httpsig-headers.md",
@@ -4622,7 +4592,7 @@
      "http"
     ],
     "examples": [
-     "--httpsig-algo ed25519 --httpsig-key key.hex --httpsig-keyid \"my-key\" $URL"
+     "--httpsig-algo ed25519 --httpsig-key @key.hex --httpsig-keyid \"my-key\" $URL"
     ],
     "experimental": "yes",
     "file": "httpsig-keyid.md",
@@ -4829,7 +4799,7 @@
      "curl"
     ],
     "examples": [
-     "--ipfs-gateway $URL ipfs://"
+     "ipfs://QmbGtJg23skhvFmu9mJiePVByhfzu5rwo74MEkVDYAmF5T --ipfs-gateway $URL"
     ],
     "experimental": null,
     "file": "ipfs-gateway.md",
@@ -5265,22 +5235,17 @@
     "category": [
      "deprecated"
     ],
-    "examples": [
-     "--krb clear ftp://example.com/"
-    ],
+    "examples": [],
     "experimental": null,
     "file": "krb.md",
-    "help": "Enable Kerberos with security <level>",
+    "help": "Deprecated option; has no function",
     "keys_present": [
      "Added",
      "Arg",
      "Category",
-     "Example",
      "Help",
      "Long",
      "Multi",
-     "Protocols",
-     "Requires",
      "SPDX-License-Identifier",
      "See-also",
      "c"
@@ -5289,12 +5254,8 @@
     "magic": null,
     "multi": "single",
     "mutexed": [],
-    "protocols": [
-     "FTP"
-    ],
-    "requires": [
-     "Kerberos"
-    ],
+    "protocols": [],
+    "requires": [],
     "scope": null,
     "see_also": [
      "delegation",
@@ -8428,9 +8389,7 @@
     "added": "7.52.0",
     "arg": "<type>",
     "category": [
-     "proxy",
-     "tls",
-     "auth"
+     "deprecated"
     ],
     "examples": [
      "--proxy-tlsauthtype SRP -x https://proxy.example $URL"
@@ -8469,9 +8428,7 @@
     "added": "7.52.0",
     "arg": "<string>",
     "category": [
-     "proxy",
-     "tls",
-     "auth"
+     "deprecated"
     ],
     "examples": [
      "--proxy-tlspassword passwd -x https://proxy.example $URL"
@@ -8509,9 +8466,7 @@
     "added": "7.52.0",
     "arg": "<name>",
     "category": [
-     "proxy",
-     "tls",
-     "auth"
+     "deprecated"
     ],
     "examples": [
      "--proxy-tlsuser smith -x https://proxy.example $URL"
@@ -11150,8 +11105,7 @@
     "added": "7.21.4",
     "arg": "<type>",
     "category": [
-     "tls",
-     "auth"
+     "deprecated"
     ],
     "examples": [
      "--tlsauthtype SRP $URL"
@@ -11191,8 +11145,7 @@
     "added": "7.21.4",
     "arg": "<string>",
     "category": [
-     "tls",
-     "auth"
+     "deprecated"
     ],
     "examples": [
      "--tlspassword pwd --tlsuser user $URL"
@@ -11232,8 +11185,7 @@
     "added": "7.21.4",
     "arg": "<name>",
     "category": [
-     "tls",
-     "auth"
+     "deprecated"
     ],
     "examples": [
      "--tlspassword pwd --tlsuser user $URL"
@@ -11824,7 +11776,7 @@
      "upload"
     ],
     "examples": [
-     "--upload-flags Flagged,!Seen --upload-file local/dir/file $URL"
+     "--upload-flags flagged,-seen --upload-file local/dir/file $URL"
     ],
     "experimental": null,
     "file": "upload-flags.md",
@@ -13885,7 +13837,7 @@
      "heading": "CURL_CA_BUNDLE <file>",
      "name": "CURL_CA_BUNDLE",
      "read_in_tool": [
-      "src/tool_operate.c:2360"
+      "src/tool_operate.c:2467"
      ],
      "string_literal_in_lib": [],
      "where": "tool"
@@ -13902,7 +13854,7 @@
      "name": "CURL_SSL_BACKEND",
      "read_in_tool": [],
      "string_literal_in_lib": [
-      "lib/vtls/vtls.c:768"
+      "lib/vtls/vtls.c:764"
      ],
      "where": "lib"
     },
@@ -13914,9 +13866,9 @@
       "src/tool_ipfs.c:53"
      ],
      "string_literal_in_lib": [
-      "lib/netrc.c:600",
+      "lib/netrc.c:653",
       "lib/vssh/libssh.c:1432",
-      "lib/vssh/libssh2.c:1798",
+      "lib/vssh/libssh2.c:1812",
       "lib/vssh/vssh.c:386"
      ],
      "where": "tool"
@@ -13926,8 +13878,8 @@
      "name": "NETRC",
      "read_in_tool": [],
      "string_literal_in_lib": [
-      "lib/easyoptions.c:188",
-      "lib/netrc.c:598"
+      "lib/easyoptions.c:189",
+      "lib/netrc.c:651"
      ],
      "where": "lib"
     },
@@ -13953,7 +13905,7 @@
      "heading": "SSL_CERT_DIR <directory>",
      "name": "SSL_CERT_DIR",
      "read_in_tool": [
-      "src/tool_operate.c:2368"
+      "src/tool_operate.c:2475"
      ],
      "string_literal_in_lib": [],
      "where": "tool"
@@ -13962,7 +13914,7 @@
      "heading": "SSL_CERT_FILE <path>",
      "name": "SSL_CERT_FILE",
      "read_in_tool": [
-      "src/tool_operate.c:2376"
+      "src/tool_operate.c:2483"
      ],
      "string_literal_in_lib": [],
      "where": "tool"
@@ -13981,7 +13933,7 @@
      "name": "USERPROFILE",
      "read_in_tool": [],
      "string_literal_in_lib": [
-      "lib/netrc.c:622"
+      "lib/netrc.c:675"
      ],
      "where": "lib"
     },
@@ -14037,7 +13989,7 @@
      "expr": null,
      "file": "src/config2setopts.c",
      "helper": "getenv",
-     "line": 1063,
+     "line": 1060,
      "name": "CURL_DBG_NO_USE_SSL_ON_FIRST"
     },
     {
@@ -14045,7 +13997,7 @@
      "expr": null,
      "file": "src/config2setopts.c",
      "helper": "getenv",
-     "line": 1218,
+     "line": 1215,
      "name": "CURL_QUICK_EXIT"
     },
     {
@@ -14150,7 +14102,7 @@
      "expr": null,
      "file": "src/tool_operate.c",
      "helper": "getenv",
-     "line": 306,
+     "line": 347,
      "name": "CURL_UPLOAD_SIZE"
     },
     {
@@ -14158,7 +14110,7 @@
      "expr": null,
      "file": "src/tool_operate.c",
      "helper": "getenv",
-     "line": 589,
+     "line": 630,
      "name": "CURL_DBG_TRUNCATE_FAIL"
     },
     {
@@ -14166,7 +14118,7 @@
      "expr": null,
      "file": "src/tool_operate.c",
      "helper": "getenv",
-     "line": 1412,
+     "line": 1462,
      "name": "CURL_ISATTY"
     },
     {
@@ -14174,7 +14126,7 @@
      "expr": null,
      "file": "src/tool_operate.c",
      "helper": "getenv",
-     "line": 1687,
+     "line": 1783,
      "name": "CURL_FORBID_REUSE"
     },
     {
@@ -14182,7 +14134,7 @@
      "expr": null,
      "file": "src/tool_operate.c",
      "helper": "getenv",
-     "line": 2091,
+     "line": 2184,
      "name": "CURL_QUICK_EXIT"
     },
     {
@@ -14190,7 +14142,7 @@
      "expr": null,
      "file": "src/tool_operate.c",
      "helper": "getenv",
-     "line": 2213,
+     "line": 2320,
      "name": "CURL_FORBID_REUSE"
     },
     {
@@ -14198,7 +14150,7 @@
      "expr": null,
      "file": "src/tool_operate.c",
      "helper": "curl_getenv",
-     "line": 2360,
+     "line": 2467,
      "name": "CURL_CA_BUNDLE"
     },
     {
@@ -14206,7 +14158,7 @@
      "expr": null,
      "file": "src/tool_operate.c",
      "helper": "curl_getenv",
-     "line": 2368,
+     "line": 2475,
      "name": "SSL_CERT_DIR"
     },
     {
@@ -14214,7 +14166,7 @@
      "expr": null,
      "file": "src/tool_operate.c",
      "helper": "curl_getenv",
-     "line": 2376,
+     "line": 2483,
      "name": "SSL_CERT_FILE"
     },
     {
@@ -14230,7 +14182,7 @@
      "expr": null,
      "file": "src/tool_writeout.c",
      "helper": "getenv",
-     "line": 550,
+     "line": 579,
      "name": "CURL_TIME"
     },
     {
@@ -15317,7 +15269,7 @@
      "PARAM_MANUAL_REQUESTED",
      "PARAM_VERSION_INFO_REQUESTED"
     ],
-    "source": "src/tool_operate.c:2546",
+    "source": "src/tool_operate.c:2664",
     "specific": [
      {
       "param": "PARAM_LIBCURL_UNSUPPORTED_PROTOCOL",
@@ -19687,7 +19639,7 @@
     "categories": [
      "deprecated"
     ],
-    "desc": "Enable Kerberos with security <level>",
+    "desc": "Deprecated option; has no function",
     "guard": null,
     "line": 373,
     "opt": "    --krb <level>"
@@ -20443,9 +20395,7 @@
    },
    {
     "categories": [
-     "auth",
-     "proxy",
-     "tls"
+     "deprecated"
     ],
     "desc": "TLS authentication type for HTTPS proxy",
     "guard": null,
@@ -20454,9 +20404,7 @@
    },
    {
     "categories": [
-     "auth",
-     "proxy",
-     "tls"
+     "deprecated"
     ],
     "desc": "TLS password for HTTPS proxy",
     "guard": null,
@@ -20465,9 +20413,7 @@
    },
    {
     "categories": [
-     "auth",
-     "proxy",
-     "tls"
+     "deprecated"
     ],
     "desc": "TLS username for HTTPS proxy",
     "guard": null,
@@ -21098,8 +21044,7 @@
    },
    {
     "categories": [
-     "auth",
-     "tls"
+     "deprecated"
     ],
     "desc": "TLS authentication type",
     "guard": null,
@@ -21108,8 +21053,7 @@
    },
    {
     "categories": [
-     "auth",
-     "tls"
+     "deprecated"
     ],
     "desc": "TLS password",
     "guard": null,
@@ -21118,8 +21062,7 @@
    },
    {
     "categories": [
-     "auth",
-     "tls"
+     "deprecated"
     ],
     "desc": "TLS username",
     "guard": null,
@@ -21461,17 +21404,17 @@
     {
      "form": "%header{...}",
      "in_docs": true,
-     "line": 815
+     "line": 844
     },
     {
      "form": "%time{...}",
      "in_docs": true,
-     "line": 819
+     "line": 848
     },
     {
      "form": "%output{...}",
      "in_docs": true,
-     "line": 822
+     "line": 851
     }
    ],
    "time_format_specifiers": [
@@ -21525,7 +21468,7 @@
      "id": "VAR_CERT",
      "in_docs": true,
      "json_member": true,
-     "line": 429,
+     "line": 458,
      "name": "certs",
      "reads_source": "certinfo(per); if(per->certinfo) { int i; bool error = FALSE; for(i = 0; (i < per->certinfo->num_of_certs) && !error; i++) { struct curl_slist *slist; for(slist = per->certinfo->certinfo[i]; slist; slist = slist->next) { size_t len; if(curl_strnequal(slist->data, \"cert:\", 5)) { if(curlx_dyn_add(&buf, &slist->data[5])) { error = TRUE;",
      "type": "string",
@@ -21539,7 +21482,7 @@
      "id": "VAR_CONN_ID",
      "in_docs": true,
      "json_member": true,
-     "line": 430,
+     "line": 459,
      "name": "conn_id",
      "reads_source": null,
      "type": "curl_off_t",
@@ -21553,7 +21496,7 @@
      "id": "VAR_CONTENT_TYPE",
      "in_docs": true,
      "json_member": true,
-     "line": 431,
+     "line": 460,
      "name": "content_type",
      "reads_source": null,
      "type": "string",
@@ -21567,7 +21510,7 @@
      "id": "VAR_ERRORMSG",
      "in_docs": true,
      "json_member": true,
-     "line": 432,
+     "line": 461,
      "name": "errormsg",
      "reads_source": "if(per_result) { strinfo = per->errorbuffer[0] ? per->errorbuffer : curl_easy_strerror(per_result); valid = TRUE; }",
      "type": "string",
@@ -21581,7 +21524,7 @@
      "id": "VAR_EXITCODE",
      "in_docs": true,
      "json_member": true,
-     "line": 433,
+     "line": 462,
      "name": "exitcode",
      "reads_source": "longinfo = (long)per_result; valid = TRUE;",
      "type": "long",
@@ -21595,7 +21538,7 @@
      "id": "VAR_EFFECTIVE_FILENAME",
      "in_docs": true,
      "json_member": true,
-     "line": 434,
+     "line": 463,
      "name": "filename_effective",
      "reads_source": "if(per->outs.filename) { strinfo = per->outs.filename; valid = TRUE; }",
      "type": "string",
@@ -21609,7 +21552,7 @@
      "id": "VAR_FTP_ENTRY_PATH",
      "in_docs": true,
      "json_member": true,
-     "line": 435,
+     "line": 464,
      "name": "ftp_entry_path",
      "reads_source": null,
      "type": "string",
@@ -21623,7 +21566,7 @@
      "id": "VAR_HEADER_JSON",
      "in_docs": true,
      "json_member": false,
-     "line": 437,
+     "line": 466,
      "name": "header_json",
      "reads_source": "headerJSON(stream, per);",
      "type": "special",
@@ -21637,7 +21580,7 @@
      "id": "VAR_HTTP_CODE",
      "in_docs": true,
      "json_member": true,
-     "line": 438,
+     "line": 467,
      "name": "http_code",
      "reads_source": null,
      "type": "long",
@@ -21651,7 +21594,7 @@
      "id": "VAR_HTTP_CODE_PROXY",
      "in_docs": true,
      "json_member": true,
-     "line": 439,
+     "line": 468,
      "name": "http_connect",
      "reads_source": null,
      "type": "long",
@@ -21665,7 +21608,7 @@
      "id": "VAR_HTTP_VERSION",
      "in_docs": true,
      "json_member": true,
-     "line": 441,
+     "line": 470,
      "name": "http_version",
      "reads_source": null,
      "type": "string",
@@ -21679,7 +21622,7 @@
      "id": "VAR_JSON",
      "in_docs": true,
      "json_member": false,
-     "line": 442,
+     "line": 471,
      "name": "json",
      "reads_source": "ourWriteOutJSON(stream, variables, CURL_ARRAYSIZE(variables), per, per_result);",
      "type": "special",
@@ -21693,7 +21636,7 @@
      "id": "VAR_LOCAL_IP",
      "in_docs": true,
      "json_member": true,
-     "line": 443,
+     "line": 472,
      "name": "local_ip",
      "reads_source": null,
      "type": "string",
@@ -21707,7 +21650,7 @@
      "id": "VAR_LOCAL_PORT",
      "in_docs": true,
      "json_member": true,
-     "line": 444,
+     "line": 473,
      "name": "local_port",
      "reads_source": null,
      "type": "long",
@@ -21721,7 +21664,7 @@
      "id": "VAR_EFFECTIVE_METHOD",
      "in_docs": true,
      "json_member": true,
-     "line": 445,
+     "line": 474,
      "name": "method",
      "reads_source": null,
      "type": "string",
@@ -21735,7 +21678,7 @@
      "id": "VAR_NUM_CERTS",
      "in_docs": true,
      "json_member": true,
-     "line": 446,
+     "line": 475,
      "name": "num_certs",
      "reads_source": "certinfo(per); longinfo = per->certinfo ? per->certinfo->num_of_certs : 0; valid = TRUE;",
      "type": "long",
@@ -21749,7 +21692,7 @@
      "id": "VAR_NUM_CONNECTS",
      "in_docs": true,
      "json_member": true,
-     "line": 447,
+     "line": 476,
      "name": "num_connects",
      "reads_source": null,
      "type": "long",
@@ -21763,7 +21706,7 @@
      "id": "VAR_NUM_HEADERS",
      "in_docs": true,
      "json_member": true,
-     "line": 448,
+     "line": 477,
      "name": "num_headers",
      "reads_source": "longinfo = per->num_headers; valid = TRUE;",
      "type": "long",
@@ -21777,7 +21720,7 @@
      "id": "VAR_REDIRECT_COUNT",
      "in_docs": true,
      "json_member": true,
-     "line": 449,
+     "line": 478,
      "name": "num_redirects",
      "reads_source": null,
      "type": "long",
@@ -21791,7 +21734,7 @@
      "id": "VAR_NUM_RETRY",
      "in_docs": true,
      "json_member": true,
-     "line": 450,
+     "line": 479,
      "name": "num_retries",
      "reads_source": "longinfo = per->num_retries; valid = TRUE;",
      "type": "long",
@@ -21805,7 +21748,7 @@
      "id": "VAR_ONERROR",
      "in_docs": true,
      "json_member": false,
-     "line": 451,
+     "line": 480,
      "name": "onerror",
      "reads_source": "if(per_result == CURLE_OK) /* this is not error so skip the rest */ done = TRUE;",
      "type": "special",
@@ -21819,7 +21762,7 @@
      "id": "VAR_PROXY_SSL_VERIFY_RESULT",
      "in_docs": true,
      "json_member": true,
-     "line": 452,
+     "line": 481,
      "name": "proxy_ssl_verify_result",
      "reads_source": null,
      "type": "long",
@@ -21833,7 +21776,7 @@
      "id": "VAR_PROXY_USED",
      "in_docs": true,
      "json_member": true,
-     "line": 454,
+     "line": 483,
      "name": "proxy_used",
      "reads_source": null,
      "type": "long",
@@ -21847,7 +21790,7 @@
      "id": "VAR_REDIRECT_URL",
      "in_docs": true,
      "json_member": true,
-     "line": 455,
+     "line": 484,
      "name": "redirect_url",
      "reads_source": null,
      "type": "string",
@@ -21861,7 +21804,7 @@
      "id": "VAR_REFERER",
      "in_docs": true,
      "json_member": true,
-     "line": 456,
+     "line": 485,
      "name": "referer",
      "reads_source": null,
      "type": "string",
@@ -21875,7 +21818,7 @@
      "id": "VAR_PRIMARY_IP",
      "in_docs": true,
      "json_member": true,
-     "line": 457,
+     "line": 486,
      "name": "remote_ip",
      "reads_source": null,
      "type": "string",
@@ -21889,7 +21832,7 @@
      "id": "VAR_PRIMARY_PORT",
      "in_docs": true,
      "json_member": true,
-     "line": 458,
+     "line": 487,
      "name": "remote_port",
      "reads_source": null,
      "type": "long",
@@ -21903,7 +21846,7 @@
      "id": "VAR_HTTP_CODE",
      "in_docs": true,
      "json_member": true,
-     "line": 459,
+     "line": 488,
      "name": "response_code",
      "reads_source": null,
      "type": "long",
@@ -21917,7 +21860,7 @@
      "id": "VAR_SCHEME",
      "in_docs": true,
      "json_member": true,
-     "line": 460,
+     "line": 489,
      "name": "scheme",
      "reads_source": null,
      "type": "string",
@@ -21931,7 +21874,7 @@
      "id": "VAR_SIZE_DELIVERED",
      "in_docs": true,
      "json_member": true,
-     "line": 461,
+     "line": 490,
      "name": "size_delivered",
      "reads_source": null,
      "type": "curl_off_t",
@@ -21945,7 +21888,7 @@
      "id": "VAR_SIZE_DOWNLOAD",
      "in_docs": true,
      "json_member": true,
-     "line": 463,
+     "line": 492,
      "name": "size_download",
      "reads_source": null,
      "type": "curl_off_t",
@@ -21959,7 +21902,7 @@
      "id": "VAR_HEADER_SIZE",
      "in_docs": true,
      "json_member": true,
-     "line": 465,
+     "line": 494,
      "name": "size_header",
      "reads_source": null,
      "type": "long",
@@ -21973,7 +21916,7 @@
      "id": "VAR_REQUEST_SIZE",
      "in_docs": true,
      "json_member": true,
-     "line": 466,
+     "line": 495,
      "name": "size_request",
      "reads_source": null,
      "type": "long",
@@ -21987,7 +21930,7 @@
      "id": "VAR_SIZE_UPLOAD",
      "in_docs": true,
      "json_member": true,
-     "line": 467,
+     "line": 496,
      "name": "size_upload",
      "reads_source": null,
      "type": "curl_off_t",
@@ -22001,7 +21944,7 @@
      "id": "VAR_SPEED_DOWNLOAD",
      "in_docs": true,
      "json_member": true,
-     "line": 468,
+     "line": 497,
      "name": "speed_download",
      "reads_source": null,
      "type": "curl_off_t",
@@ -22015,7 +21958,7 @@
      "id": "VAR_SPEED_UPLOAD",
      "in_docs": true,
      "json_member": true,
-     "line": 470,
+     "line": 499,
      "name": "speed_upload",
      "reads_source": null,
      "type": "curl_off_t",
@@ -22029,7 +21972,7 @@
      "id": "VAR_SSL_VERIFY_RESULT",
      "in_docs": true,
      "json_member": true,
-     "line": 471,
+     "line": 500,
      "name": "ssl_verify_result",
      "reads_source": null,
      "type": "long",
@@ -22043,7 +21986,7 @@
      "id": "VAR_STDERR",
      "in_docs": true,
      "json_member": false,
-     "line": 473,
+     "line": 502,
      "name": "stderr",
      "reads_source": "if(fclose_stream) curlx_fclose(stream); fclose_stream = FALSE; stream = tool_stderr;",
      "type": "special",
@@ -22057,7 +22000,7 @@
      "id": "VAR_STDOUT",
      "in_docs": true,
      "json_member": false,
-     "line": 474,
+     "line": 503,
      "name": "stdout",
      "reads_source": "if(fclose_stream) curlx_fclose(stream); fclose_stream = FALSE; stream = stdout;",
      "type": "special",
@@ -22071,7 +22014,7 @@
      "id": "VAR_APPCONNECT_TIME",
      "in_docs": true,
      "json_member": true,
-     "line": 475,
+     "line": 504,
      "name": "time_appconnect",
      "reads_source": null,
      "type": "time-us",
@@ -22085,7 +22028,7 @@
      "id": "VAR_CONNECT_TIME",
      "in_docs": true,
      "json_member": true,
-     "line": 477,
+     "line": 506,
      "name": "time_connect",
      "reads_source": null,
      "type": "time-us",
@@ -22099,7 +22042,7 @@
      "id": "VAR_NAMELOOKUP_TIME",
      "in_docs": true,
      "json_member": true,
-     "line": 478,
+     "line": 507,
      "name": "time_namelookup",
      "reads_source": null,
      "type": "time-us",
@@ -22113,7 +22056,7 @@
      "id": "VAR_POSTTRANSFER_TIME",
      "in_docs": true,
      "json_member": true,
-     "line": 480,
+     "line": 509,
      "name": "time_posttransfer",
      "reads_source": null,
      "type": "time-us",
@@ -22127,7 +22070,7 @@
      "id": "VAR_PRETRANSFER_TIME",
      "in_docs": true,
      "json_member": true,
-     "line": 482,
+     "line": 511,
      "name": "time_pretransfer",
      "reads_source": null,
      "type": "time-us",
@@ -22141,7 +22084,7 @@
      "id": "VAR_QUEUE_TIME",
      "in_docs": true,
      "json_member": true,
-     "line": 484,
+     "line": 513,
      "name": "time_queue",
      "reads_source": null,
      "type": "time-us",
@@ -22155,7 +22098,7 @@
      "id": "VAR_REDIRECT_TIME",
      "in_docs": true,
      "json_member": true,
-     "line": 485,
+     "line": 514,
      "name": "time_redirect",
      "reads_source": null,
      "type": "time-us",
@@ -22169,7 +22112,7 @@
      "id": "VAR_STARTTRANSFER_TIME",
      "in_docs": true,
      "json_member": true,
-     "line": 486,
+     "line": 515,
      "name": "time_starttransfer",
      "reads_source": null,
      "type": "time-us",
@@ -22183,7 +22126,7 @@
      "id": "VAR_TOTAL_TIME",
      "in_docs": true,
      "json_member": true,
-     "line": 488,
+     "line": 517,
      "name": "time_total",
      "reads_source": null,
      "type": "time-us",
@@ -22197,7 +22140,7 @@
      "id": "VAR_TLS_EARLYDATA_SENT",
      "in_docs": true,
      "json_member": true,
-     "line": 489,
+     "line": 518,
      "name": "tls_earlydata",
      "reads_source": null,
      "type": "curl_off_t",
@@ -22211,7 +22154,7 @@
      "id": "VAR_INPUT_URL",
      "in_docs": true,
      "json_member": true,
-     "line": 491,
+     "line": 520,
      "name": "url",
      "reads_source": "if(per->url) { strinfo = per->url; valid = TRUE; }",
      "type": "string",
@@ -22225,7 +22168,7 @@
      "id": "VAR_INPUT_URLFRAGMENT",
      "in_docs": true,
      "json_member": true,
-     "line": 492,
+     "line": 521,
      "name": "url.fragment",
      "reads_source": "cpart = CURLUPART_FRAGMENT; ;; if(per->url && !urlpart(per, wovar->id, &strinfo)) { freestr = strinfo; valid = TRUE; }",
      "type": "string",
@@ -22239,7 +22182,7 @@
      "id": "VAR_INPUT_URLHOST",
      "in_docs": true,
      "json_member": true,
-     "line": 493,
+     "line": 522,
      "name": "url.host",
      "reads_source": "cpart = CURLUPART_HOST; ;; if(per->url && !urlpart(per, wovar->id, &strinfo)) { freestr = strinfo; valid = TRUE; }",
      "type": "string",
@@ -22253,7 +22196,7 @@
      "id": "VAR_INPUT_URLOPTIONS",
      "in_docs": true,
      "json_member": true,
-     "line": 494,
+     "line": 523,
      "name": "url.options",
      "reads_source": "cpart = CURLUPART_OPTIONS; ;; if(per->url && !urlpart(per, wovar->id, &strinfo)) { freestr = strinfo; valid = TRUE; }",
      "type": "string",
@@ -22267,7 +22210,7 @@
      "id": "VAR_INPUT_URLPASSWORD",
      "in_docs": true,
      "json_member": true,
-     "line": 495,
+     "line": 524,
      "name": "url.password",
      "reads_source": "cpart = CURLUPART_PASSWORD; ;; if(per->url && !urlpart(per, wovar->id, &strinfo)) { freestr = strinfo; valid = TRUE; }",
      "type": "string",
@@ -22281,7 +22224,7 @@
      "id": "VAR_INPUT_URLPATH",
      "in_docs": true,
      "json_member": true,
-     "line": 496,
+     "line": 525,
      "name": "url.path",
      "reads_source": "cpart = CURLUPART_PATH; ;; if(per->url && !urlpart(per, wovar->id, &strinfo)) { freestr = strinfo; valid = TRUE; }",
      "type": "string",
@@ -22295,7 +22238,7 @@
      "id": "VAR_INPUT_URLPORT",
      "in_docs": true,
      "json_member": true,
-     "line": 497,
+     "line": 526,
      "name": "url.port",
      "reads_source": "cpart = CURLUPART_PORT; ;; if(per->url && !urlpart(per, wovar->id, &strinfo)) { freestr = strinfo; valid = TRUE; }",
      "type": "string",
@@ -22309,7 +22252,7 @@
      "id": "VAR_INPUT_URLQUERY",
      "in_docs": true,
      "json_member": true,
-     "line": 498,
+     "line": 527,
      "name": "url.query",
      "reads_source": "cpart = CURLUPART_QUERY; ;; if(per->url && !urlpart(per, wovar->id, &strinfo)) { freestr = strinfo; valid = TRUE; }",
      "type": "string",
@@ -22323,7 +22266,7 @@
      "id": "VAR_INPUT_URLSCHEME",
      "in_docs": true,
      "json_member": true,
-     "line": 499,
+     "line": 528,
      "name": "url.scheme",
      "reads_source": "cpart = CURLUPART_SCHEME; ;; if(per->url && !urlpart(per, wovar->id, &strinfo)) { freestr = strinfo; valid = TRUE; }",
      "type": "string",
@@ -22337,7 +22280,7 @@
      "id": "VAR_INPUT_URLUSER",
      "in_docs": true,
      "json_member": true,
-     "line": 500,
+     "line": 529,
      "name": "url.user",
      "reads_source": "cpart = CURLUPART_USER; ;; if(per->url && !urlpart(per, wovar->id, &strinfo)) { freestr = strinfo; valid = TRUE; }",
      "type": "string",
@@ -22351,7 +22294,7 @@
      "id": "VAR_INPUT_URLZONEID",
      "in_docs": true,
      "json_member": true,
-     "line": 501,
+     "line": 530,
      "name": "url.zoneid",
      "reads_source": "cpart = CURLUPART_ZONEID; ;; if(per->url && !urlpart(per, wovar->id, &strinfo)) { freestr = strinfo; valid = TRUE; }",
      "type": "string",
@@ -22365,7 +22308,7 @@
      "id": "VAR_EFFECTIVE_URL",
      "in_docs": true,
      "json_member": true,
-     "line": 502,
+     "line": 531,
      "name": "url_effective",
      "reads_source": null,
      "type": "string",
@@ -22379,7 +22322,7 @@
      "id": "VAR_INPUT_URLEFRAGMENT",
      "in_docs": true,
      "json_member": true,
-     "line": 503,
+     "line": 532,
      "name": "urle.fragment",
      "reads_source": "cpart = CURLUPART_FRAGMENT; ;; if(per->url && !urlpart(per, wovar->id, &strinfo)) { freestr = strinfo; valid = TRUE; }",
      "type": "string",
@@ -22393,7 +22336,7 @@
      "id": "VAR_INPUT_URLEHOST",
      "in_docs": true,
      "json_member": true,
-     "line": 504,
+     "line": 533,
      "name": "urle.host",
      "reads_source": "cpart = CURLUPART_HOST; ;; if(per->url && !urlpart(per, wovar->id, &strinfo)) { freestr = strinfo; valid = TRUE; }",
      "type": "string",
@@ -22407,7 +22350,7 @@
      "id": "VAR_INPUT_URLEOPTIONS",
      "in_docs": true,
      "json_member": true,
-     "line": 505,
+     "line": 534,
      "name": "urle.options",
      "reads_source": "cpart = CURLUPART_OPTIONS; ;; if(per->url && !urlpart(per, wovar->id, &strinfo)) { freestr = strinfo; valid = TRUE; }",
      "type": "string",
@@ -22421,7 +22364,7 @@
      "id": "VAR_INPUT_URLEPASSWORD",
      "in_docs": true,
      "json_member": true,
-     "line": 506,
+     "line": 535,
      "name": "urle.password",
      "reads_source": "cpart = CURLUPART_PASSWORD; ;; if(per->url && !urlpart(per, wovar->id, &strinfo)) { freestr = strinfo; valid = TRUE; }",
      "type": "string",
@@ -22435,7 +22378,7 @@
      "id": "VAR_INPUT_URLEPATH",
      "in_docs": true,
      "json_member": true,
-     "line": 507,
+     "line": 536,
      "name": "urle.path",
      "reads_source": "cpart = CURLUPART_PATH; ;; if(per->url && !urlpart(per, wovar->id, &strinfo)) { freestr = strinfo; valid = TRUE; }",
      "type": "string",
@@ -22449,7 +22392,7 @@
      "id": "VAR_INPUT_URLEPORT",
      "in_docs": true,
      "json_member": true,
-     "line": 508,
+     "line": 537,
      "name": "urle.port",
      "reads_source": "cpart = CURLUPART_PORT; ;; if(per->url && !urlpart(per, wovar->id, &strinfo)) { freestr = strinfo; valid = TRUE; }",
      "type": "string",
@@ -22463,7 +22406,7 @@
      "id": "VAR_INPUT_URLEQUERY",
      "in_docs": true,
      "json_member": true,
-     "line": 509,
+     "line": 538,
      "name": "urle.query",
      "reads_source": "cpart = CURLUPART_QUERY; ;; if(per->url && !urlpart(per, wovar->id, &strinfo)) { freestr = strinfo; valid = TRUE; }",
      "type": "string",
@@ -22477,7 +22420,7 @@
      "id": "VAR_INPUT_URLESCHEME",
      "in_docs": true,
      "json_member": true,
-     "line": 510,
+     "line": 539,
      "name": "urle.scheme",
      "reads_source": "cpart = CURLUPART_SCHEME; ;; if(per->url && !urlpart(per, wovar->id, &strinfo)) { freestr = strinfo; valid = TRUE; }",
      "type": "string",
@@ -22491,7 +22434,7 @@
      "id": "VAR_INPUT_URLEUSER",
      "in_docs": true,
      "json_member": true,
-     "line": 511,
+     "line": 540,
      "name": "urle.user",
      "reads_source": "cpart = CURLUPART_USER; ;; if(per->url && !urlpart(per, wovar->id, &strinfo)) { freestr = strinfo; valid = TRUE; }",
      "type": "string",
@@ -22505,7 +22448,7 @@
      "id": "VAR_INPUT_URLEZONEID",
      "in_docs": true,
      "json_member": true,
-     "line": 512,
+     "line": 541,
      "name": "urle.zoneid",
      "reads_source": "cpart = CURLUPART_ZONEID; ;; if(per->url && !urlpart(per, wovar->id, &strinfo)) { freestr = strinfo; valid = TRUE; }",
      "type": "string",
@@ -22519,7 +22462,7 @@
      "id": "VAR_URLNUM",
      "in_docs": true,
      "json_member": true,
-     "line": 513,
+     "line": 542,
      "name": "urlnum",
      "reads_source": "if(per->urlnum <= INT_MAX) { offinfo = per->urlnum; valid = TRUE; }",
      "type": "curl_off_t",
@@ -22533,7 +22476,7 @@
      "id": "VAR_EASY_ID",
      "in_docs": true,
      "json_member": true,
-     "line": 514,
+     "line": 543,
      "name": "xfer_id",
      "reads_source": null,
      "type": "curl_off_t",

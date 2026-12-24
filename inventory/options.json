@@ -1,5 +1,5 @@
 {
- "c-commit": "8af0ebad75cf8c80e93460b0a43782c94e7d13de",
+ "c-commit": "f2aafd4ac54350613694446986c9ab3e599eaea4",
  "data": {
   "discrepancies": [
    {
@@ -95,7 +95,7 @@
      "easyoptions_alias_flag": true,
      "hidden_by_CURL_NO_OLDIES": true,
      "id": 48,
-     "line": 2308,
+     "line": 2311,
      "name": "CURLOPT_FTPLISTONLY",
      "target": "CURLOPT_DIRLISTONLY",
      "versions": {
@@ -109,7 +109,7 @@
      "easyoptions_alias_flag": true,
      "hidden_by_CURL_NO_OLDIES": true,
      "id": 50,
-     "line": 2307,
+     "line": 2310,
      "name": "CURLOPT_FTPAPPEND",
      "target": "CURLOPT_APPEND",
      "versions": {
@@ -123,7 +123,7 @@
      "easyoptions_alias_flag": true,
      "hidden_by_CURL_NO_OLDIES": true,
      "id": 112,
-     "line": 2316,
+     "line": 2319,
      "name": "CURLOPT_FTP_RESPONSE_TIMEOUT",
      "target": "CURLOPT_SERVER_RESPONSE_TIMEOUT",
      "versions": {
@@ -137,7 +137,7 @@
      "easyoptions_alias_flag": true,
      "hidden_by_CURL_NO_OLDIES": true,
      "id": 119,
-     "line": 2309,
+     "line": 2312,
      "name": "CURLOPT_FTP_SSL",
      "target": "CURLOPT_USE_SSL",
      "versions": {
@@ -151,7 +151,7 @@
      "easyoptions_alias_flag": true,
      "hidden_by_CURL_NO_OLDIES": true,
      "id": 161,
-     "line": 2301,
+     "line": 2304,
      "name": "CURLOPT_POST301",
      "target": "CURLOPT_POSTREDIR",
      "versions": {
@@ -165,7 +165,7 @@
      "easyoptions_alias_flag": true,
      "hidden_by_CURL_NO_OLDIES": true,
      "id": 290,
-     "line": 2319,
+     "line": 2322,
      "name": "CURLOPT_MAIL_RCPT_ALLLOWFAILS",
      "target": "CURLOPT_MAIL_RCPT_ALLOWFAILS",
      "versions": {
@@ -207,7 +207,7 @@
      "easyoptions_alias_flag": true,
      "hidden_by_CURL_NO_OLDIES": false,
      "id": 10023,
-     "line": 2335,
+     "line": 2338,
      "name": "CURLOPT_RTSPHEADER",
      "target": "CURLOPT_HTTPHEADER",
      "versions": {
@@ -221,7 +221,7 @@
      "easyoptions_alias_flag": true,
      "hidden_by_CURL_NO_OLDIES": true,
      "id": 10026,
-     "line": 2313,
+     "line": 2316,
      "name": "CURLOPT_SSLCERTPASSWD",
      "target": "CURLOPT_KEYPASSWD",
      "versions": {
@@ -235,7 +235,7 @@
      "easyoptions_alias_flag": true,
      "hidden_by_CURL_NO_OLDIES": true,
      "id": 10026,
-     "line": 2306,
+     "line": 2309,
      "name": "CURLOPT_SSLKEYPASSWD",
      "target": "CURLOPT_KEYPASSWD",
      "versions": {
@@ -291,7 +291,7 @@
      "easyoptions_alias_flag": true,
      "hidden_by_CURL_NO_OLDIES": true,
      "id": 10063,
-     "line": 2314,
+     "line": 2317,
      "name": "CURLOPT_KRB4LEVEL",
      "target": "CURLOPT_KRBLEVEL",
      "versions": {
@@ -332,9 +332,9 @@
    "easyoptions_c": {
     "generator": "lib/optiontable.pl",
     "generator_input": "include/curl/curl.h",
-    "lastnum": 332,
+    "lastnum": 333,
     "regenerates_identically": true,
-    "rows": 327
+    "rows": 328
    },
    "obsolete": [
     {
@@ -2571,7 +2571,7 @@
      "deprecated": null,
      "doc": {
       "added_in": "7.16.0",
-      "default": "1",
+      "default": "1 (enabled)",
       "path": "docs/libcurl/opts/CURLOPT_SSL_SESSIONID_CACHE.md",
       "protocols": [
        "TLS"
@@ -2580,7 +2580,8 @@
        "CURLOPT_DNS_CACHE_TIMEOUT (3)",
        "CURLOPT_MAXAGE_CONN (3)",
        "CURLOPT_MAXLIFETIME_CONN (3)",
-       "CURLOPT_SSLVERSION (3)"
+       "CURLOPT_SSLVERSION (3)",
+       "CURLOPT_SSL_VERIFYPEER (3)"
       ],
       "status": "hypothesis",
       "synopsis": "CURLcode curl_easy_setopt(CURL *handle, CURLOPT_SSL_SESSIONID_CACHE, long enabled);",
@@ -3909,7 +3910,8 @@
        "CURLMOPT_PIPELINING (3)",
        "CURLOPT_PIPEWAIT (3)",
        "CURLOPT_STREAM_DEPENDS (3)",
-       "CURLOPT_STREAM_DEPENDS_E (3)"
+       "CURLOPT_STREAM_DEPENDS_E (3)",
+       "CURLOPT_HTTP_PRIO (3)"
       ],
       "status": "hypothesis",
       "synopsis": "CURLcode curl_easy_setopt(CURL *handle, CURLOPT_STREAM_WEIGHT, long weight);",
@@ -5078,6 +5080,41 @@
      "versions": {
       "deprecated": null,
       "introduced": "8.22.0",
+      "last": null
+     }
+    },
+    {
+     "aliases": [],
+     "curlot": "CURLOT_LONG",
+     "curlot_value": 0,
+     "deprecated": null,
+     "doc": {
+      "added_in": "8.25.0",
+      "default": "CURL_HTTP_PRIO_NONE",
+      "path": "docs/libcurl/opts/CURLOPT_HTTP_PRIO.md",
+      "protocols": [
+       "HTTP"
+      ],
+      "see_also": [
+       "CURLOPT_HTTPHEADER (3)",
+       "CURLOPT_HTTP_VERSION (3)",
+       "CURLOPT_STREAM_WEIGHT (3)",
+       "RFC 9218"
+      ],
+      "status": "hypothesis",
+      "synopsis": "CURLcode curl_easy_setopt(CURL *handle, CURLOPT_HTTP_PRIO, long priority);",
+      "tls_backends": []
+     },
+     "id": 333,
+     "name": "CURLOPT_HTTP_PRIO",
+     "number": 333,
+     "type": "LONG",
+     "typecheck": [
+      "long"
+     ],
+     "versions": {
+      "deprecated": null,
+      "introduced": "8.25.0",
       "last": null
      }
     },
@@ -7126,7 +7163,8 @@
        "GnuTLS",
        "mbedTLS",
        "OpenSSL",
-       "Rustls"
+       "Rustls",
+       "wolfSSL"
       ]
      },
      "id": 10169,
@@ -8944,7 +8982,8 @@
       "tls_backends": [
        "GnuTLS",
        "mbedTLS",
-       "OpenSSL"
+       "OpenSSL",
+       "wolfSSL"
       ]
      },
      "id": 10260,
@@ -11597,7 +11636,7 @@
     133
    ],
    "sentinels": {
-    "CURLOPT_LASTENTRY": 10333
+    "CURLOPT_LASTENTRY": 334
    },
    "type_bases": {
     "CURLOPTTYPE_BLOB": 40000,
@@ -11618,7 +11657,7 @@
    "aliases": [
     {
      "id": 2097154,
-     "line": 3030,
+     "line": 3048,
      "name": "CURLINFO_HTTP_CODE",
      "target": "CURLINFO_RESPONSE_CODE",
      "versions": {
@@ -16261,6 +16300,7 @@
   "docs/libcurl/opts/CURLOPT_HTTPSIG_KEY.md",
   "docs/libcurl/opts/CURLOPT_HTTPSIG_KEYID.md",
   "docs/libcurl/opts/CURLOPT_HTTP_CONTENT_DECODING.md",
+  "docs/libcurl/opts/CURLOPT_HTTP_PRIO.md",
   "docs/libcurl/opts/CURLOPT_HTTP_TRANSFER_DECODING.md",
   "docs/libcurl/opts/CURLOPT_HTTP_VERSION.md",
   "docs/libcurl/opts/CURLOPT_IGNORE_CONTENT_LENGTH.md",

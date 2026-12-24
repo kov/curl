@@ -1147,9 +1147,8 @@ impl Request {
         lease: &mut ConnLease,
         max: usize,
     ) -> Result<bool, ErrorKind> {
-        // A session whose read failed has nothing more for any stream
-        // (`should_close_session`).
-        if lease.conn().h2().is_some_and(H2Conn::broken) {
+        // A session that is over has nothing more for any stream.
+        if lease.conn().h2().is_some_and(H2Conn::over) {
             trace::of(cx, H2, format_args!("[0] ingress: session is closed"));
             return Err(ErrorKind::Http2);
         }

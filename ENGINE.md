@@ -2365,7 +2365,8 @@ connection that shuts down has the session say GOAWAY first, with C's debug data
 transfer's step it is in, is the session's, not the stream's: the session (`H2Conn`) records it
 once, is never read again, and closes its connection; every other transfer on it fails with
 `CURLE_HTTP2` as it next reads (`[0] ingress: session is closed`), its stream not reset
-(`DIVERGENCE.md`). A GOAWAY read wakes every other transfer on
+(`DIVERGENCE.md`). So does one on a session that wants neither to read nor to write, as when it
+said GOAWAY of itself for a peer that broke the protocol (`H2Conn::over`, `should_close_session`). A GOAWAY read wakes every other transfer on
 it, as do the connection's end, its failure and the session's. After each read the session is
 asked whether it takes another request (`Session::takes_requests`), which a GOAWAY or its stream
 ids used up end: if not, the connection is marked to close (`h2_process_pending_input`), so no

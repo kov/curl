@@ -493,6 +493,14 @@ impl H2Conn {
         self.broken || self.session.ended().is_some()
     }
 
+    /// Nothing more comes of reading it (`should_close_session`): its
+    /// session failed, or wants neither to read nor to write, as once the
+    /// GOAWAY it sent of itself, for a peer breaking the protocol, is out.
+    pub(crate) fn over(&self) -> bool {
+        let wants = self.session.wants();
+        self.broken() || (!wants.read && !wants.write)
+    }
+
     pub(crate) fn set_broken(&mut self) {
         self.broken = true;
     }
@@ -866,7 +874,7 @@ impl H2Conn {
         cx: &mut dyn LayerCx,
         below: &mut Carrier<'_>,
     ) -> Result<(), ErrorKind> {
-        if self.broken() {
+        if self.over() {
             cx.of(
                 Component::Http2,
                 format_args!("[0] ingress: session is closed"),

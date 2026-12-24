@@ -1669,3 +1669,13 @@ features: test-util debug-hooks
         if !with_session(lease, |h2, _| h2.takes_requests()) {
 --- new
         if false {
+
+=== a session that ended itself is read on
+file: crates/curl-core/src/proto/http2.rs
+witness: curl-core proto::http::tests::h2::a_session_that_ended_itself_is_read_no_more
+features: test-util debug-hooks
+--- old
+        self.broken() || (!wants.read && !wants.write)
+--- new
+        let _ = wants;
+        self.broken()

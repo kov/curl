@@ -42,6 +42,9 @@
 //!   of a block split across reads (a HEADERS frame and its CONTINUATION,
 //!   or one frame cut by the transport). Until then a block is told only
 //!   once it is whole, its fields and its end in the same read.
+//! - `XE\n`: a frame that breaks the protocol, for which the session says
+//!   GOAWAY of itself and, once that went, wants nothing more, as
+//!   nghttp2's `nghttp2_session_terminate_session` has it.
 
 #![allow(clippy::disallowed_methods, clippy::disallowed_macros)]
 
@@ -232,6 +235,8 @@ pub struct FakeSession {
     /// Input not yet a whole frame.
     input: Vec<u8>,
     goaway: bool,
+    /// It ended itself, for a frame that broke the protocol (`XE`).
+    terminated: bool,
     /// Streams the client reset, told closed as their RST_STREAM goes.
     resets: Vec<(i32, H2Error)>,
     /// The server's limit on streams open at once, as its `S <n>` said.
@@ -485,6 +490,11 @@ impl FakeSession {
             }
             "P" => {
                 check(events(Event::Received(described(&input[..nl], &[]))))?;
+                Ok(Some(nl + 1))
+            }
+            "XE" => {
+                self.goaway(H2Error::PROTOCOL_ERROR, b"")?;
+                self.terminated = true;
                 Ok(Some(nl + 1))
             }
             "XF" => {
@@ -990,9 +1000,13 @@ impl Session for FakeSession {
         let body = self.streams.iter().any(|(_, s)| {
             s.body && !s.local_end && !s.deferred && !s.closed && self.send_room(s) > 0
         });
+        let write = !self.queued.is_empty() || body || self.unsent.is_some();
+        if self.terminated {
+            return Wants { read: write, write };
+        }
         Wants {
             read: !self.goaway || self.streams.iter().any(|(_, s)| !s.closed),
-            write: !self.queued.is_empty() || body || self.unsent.is_some(),
+            write,
         }
     }
 }

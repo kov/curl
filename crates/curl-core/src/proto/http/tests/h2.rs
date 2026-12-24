@@ -4518,6 +4518,41 @@ fn a_failed_session_s_connection_is_not_kept_and_not_marked() {
     assert_eq!(get(&fresh).result, Ok(()));
 }
 
+/// A session that ended itself, its server breaking the protocol, is
+/// read no more once its GOAWAY went, whatever its server sends after
+/// (`should_close_session`), as the C build does with a response whose
+/// headers are too large (test_01_13).
+#[test]
+fn a_session_that_ended_itself_is_read_no_more() {
+    let talk = Conversation::replies(&[b"S\nXE\n", b"H 1 0\n:status: 200\n\nD 1 2 1\nno"], false)
+        .per_send();
+    let mut m = serving(Peer::Accepts, &[&talk]);
+    let mut e = Easy::new();
+    e.set_libraries(with_h2());
+    let c = crate::components::Components::new().unwrap();
+    c.configure(b"http/2");
+    e.set_components(Some(c));
+    let ran = get_with(&mut m, e, "/", talk.clone(), |o| {
+        o.http.version = HttpVersion::Http2Prior;
+    });
+    assert_eq!(ran.result, Err(ErrorKind::Http2));
+    assert_eq!(ran.seen.body(), b"");
+    let text = ran.seen.text();
+    let after = text
+        .iter()
+        .position(|l| l.contains("-> FRAME[GOAWAY, error=1"))
+        .unwrap_or_else(|| panic!("its goodbye goes: {text:#?}"));
+    let read: Vec<_> = text[after..]
+        .iter()
+        .filter(|l| l.contains("] ingress: "))
+        .collect();
+    assert_eq!(read.len(), 1, "{text:#?}");
+    assert!(
+        read[0].ends_with("[0] ingress: session is closed\n"),
+        "{read:?}"
+    );
+}
+
 /// A connection whose server is going away takes no more transfers: a
 /// second one looking for a connection while the first's stream is still
 /// open on it passes it over and makes its own.

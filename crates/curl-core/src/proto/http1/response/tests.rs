@@ -391,6 +391,19 @@ fn a_line_is_at_most_100_kib() {
     let got = parse(&[&reply(fits + 1)], PLAIN, &mut 0);
     assert_eq!(got.error, Some(HeadError::LineTooLong));
     assert!(!HeadError::LineTooLong.says());
+    // None of it is left to give out as the request ends, though it came
+    // in pieces that fit (`curlx_dyn_addn` frees what overflows).
+    let mut p = HeadParser::new(PLAIN);
+    let long = reply(fits + 1);
+    let (status, rest) = long.split_at(b"HTTP/1.1 200 OK\r\n".len());
+    let mut feed = |input| {
+        let fed = p.feed(input, &mut 0, Unsent::default(), Default::default());
+        fed.map(|_| ())
+    };
+    feed(status).unwrap();
+    feed(&rest[..1000]).unwrap();
+    assert_eq!(feed(&rest[1000..]), Err(HeadError::LineTooLong));
+    assert_eq!(p.held(), b"");
 }
 
 /// A request's heads may total 300 KiB and a transfer's twenty times

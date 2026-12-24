@@ -515,6 +515,9 @@ impl HeadParser {
 
     fn push(&mut self, bytes: &[u8]) -> Result<(), HeadError> {
         if self.line.len() + bytes.len() > MAX_LINE {
+            // C's buffer is freed as it overflows (`curlx_dyn_addn`), so
+            // none of the line is given out as the request ends.
+            self.line = Vec::new();
             return Err(HeadError::LineTooLong);
         }
         self.first_room(bytes.len())?;

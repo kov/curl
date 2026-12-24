@@ -549,3 +549,12 @@ witness: curl-core proto::http::tests::write_trace::each_coding_is_looked_for_an
 --- new
         }
         read
+
+=== a header line too long is given out as the request ends
+file: crates/curl-core/src/proto/http1/response.rs
+witness: curl-core proto::http1::response::tests::a_line_is_at_most_100_kib
+--- old
+            self.line = Vec::new();
+            return Err(HeadError::LineTooLong);
+--- new
+            return Err(HeadError::LineTooLong);

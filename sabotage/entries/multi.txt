@@ -515,7 +515,7 @@ witness: curl-core multi::tests::the_overall_limit_fails_a_late_perform_before_i
 file: crates/curl-core/src/multi/state.rs
 witness: curl-core proto::http::tests::ws::a_websocket_awaiting_its_101_is_still_connecting
 --- old
-        let (next, wake) = connect_limit_after_step(next, wake, cx);
+        let wake = connect_limit_after_step(&mut run.state, wake, cx);
 --- new
 
 === a paused transfer connects
@@ -1254,12 +1254,12 @@ file: crates/curl-core/src/multi/state.rs
 witness: curl-core proto::http::tests::a_transfer_out_of_time_as_do_starts_makes_no_request
 features: test-util
 --- old
-    match PassCheck::of(&state) {
+    match PassCheck::of(state) {
 --- new
     if matches!(state, TransferState::Do(_)) {
         let _ = prereq(cx);
     }
-    match PassCheck::of(&state) {
+    match PassCheck::of(state) {
 
 === a transfer out of time as DONE starts completes
 file: crates/curl-core/src/multi/state.rs
@@ -1278,9 +1278,11 @@ file: crates/curl-core/src/multi/state.rs
 witness: curl-core proto::http::tests::a_transfer_out_of_time_as_done_starts_fails_with_the_whole_response
 features: test-util
 --- old
-                    d.how = HowEnded::CutShort;
+                d.result = Err(kind);
+                d.how = HowEnded::CutShort;
 --- new
-                    d.how = HowEnded::Aborted;
+                d.result = Err(kind);
+                d.how = HowEnded::Aborted;
 
 === a leg after a request that took the transfer's time is not checked as CONNECT starts
 file: crates/curl-core/src/multi/state/leg.rs
@@ -1352,12 +1354,12 @@ features: test-util,debug-hooks
 file: crates/curl-core/src/multi/state.rs
 witness: curl-core proto::ftp::tests::a_download_done_out_of_time_draws_the_meter_s_last_line
 --- old
-                    d.result = Err(kind);
-                    d.how = HowEnded::CutShort;
+                d.result = Err(kind);
+                d.how = HowEnded::CutShort;
 --- new
-                    d.result = Err(kind);
-                    d.reached = Reached::Short;
-                    d.how = HowEnded::CutShort;
+                d.result = Err(kind);
+                d.reached = Reached::Short;
+                d.how = HowEnded::CutShort;
 
 === a wildcard download that waits for a connection is forgotten
 file: crates/curl-core/src/multi/state/leg.rs

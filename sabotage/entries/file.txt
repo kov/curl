@@ -337,9 +337,9 @@ witness: curl-core proto::file::tests::a_directory_listing_is_cut_at_its_range
 file: crates/curl-core/src/multi/state.rs
 witness: curl-core proto::file::tests::a_large_file_is_read_in_pieces
 --- old
-    let (next, wake) = if within_do {
+    let wake = if within_do {
 --- new
-    let (next, wake) = if false {
+    let wake = if false {
 
 === the look at a piece's progress is taken after the next piece
 file: crates/curl-core/src/proto/file.rs

@@ -84,10 +84,10 @@ witness: curl-core progress::tests::the_end_keeps_the_speed_it_had
 file: crates/curl-core/src/multi/state.rs
 witness: curl-core progress::tests::the_handler_is_called_at_each_pass_and_at_the_end
 --- old
-        progress_after_step(next, wake, cx)
+        progress_after_step(&mut run.state, wake, cx)
     };
 --- new
-        (next, wake)
+        wake
     };
 
 === a handler's abort is ignored
@@ -114,9 +114,11 @@ witness: curl-core progress::tests::an_abort_fails_the_transfer_with_no_last_cal
 file: crates/curl-core/src/multi/state.rs
 witness: curl-core progress::tests::an_abort_after_the_request_fails_the_transfer
 --- old
-        d.result = Err(e);
+        if d.result.is_ok() && !d.goes_on() {
+            d.result = Err(e);
 --- new
-        drop(e);
+        if d.result.is_ok() && !d.goes_on() {
+            drop(e);
 
 === a transfer cut short draws its meter at the end
 file: crates/curl-core/src/multi/state.rs
@@ -162,7 +164,7 @@ witness: curl-core progress::tests::progress_off_calls_nothing_but_takes_stock
 file: crates/curl-core/src/multi/state.rs
 witness: curl-core progress::tests::an_unpause_from_the_progress_handler_replays_at_once
 --- old
-            match s.flush_output(cx, FlushBy::Pass) {
+            match state.flush_output(cx, FlushBy::Pass) {
 --- new
             match Ok(()) {
 
@@ -170,12 +172,11 @@ witness: curl-core progress::tests::an_unpause_from_the_progress_handler_replays
 file: crates/curl-core/src/multi/state.rs
 witness: curl-core progress::tests::an_abort_after_the_request_fails_the_transfer
 --- old
-                        TransferState::Done(Done {
-                            result: Err(e),
-                            ..d
-                        }),
+                    d.how = HowEnded::Aborted;
+                    d.result = Err(e);
 --- new
-                        TransferState::Done(Done { ..d }),
+                    d.how = HowEnded::Aborted;
+                    drop(e);
 
 === an unpause keeps the speed records
 file: crates/curl-core/src/multi/mod.rs
@@ -285,12 +286,12 @@ file: crates/curl-core/src/multi/state.rs
 witness: curl-core multi::tests::a_change_of_state_is_said_before_the_progress_pass
 features: test-util,debug-hooks
 --- old
-        if let Some(state) = next.c_state() {
+        if let Some(state) = run.state.c_state() {
             mstate::enter(cx, state);
         }
-        let (next, wake) = connect_limit_after_step(next, wake, cx);
+        let wake = connect_limit_after_step(&mut run.state, wake, cx);
 --- new
-        let (next, wake) = connect_limit_after_step(next, wake, cx);
+        let wake = connect_limit_after_step(&mut run.state, wake, cx);
 
 === a transfer failing before DO gets the request's times
 file: crates/curl-core/src/multi/state.rs
@@ -345,9 +346,11 @@ features: test-util
 file: crates/curl-core/src/multi/state.rs
 witness: curl-core proto::http::tests::multi_trace::a_transfer_aborted_at_a_progress_pass_ends_in_done
 --- old
-                return (s.abort(e), Wake::Again);
+                *state = state.take().abort(e);
+                return Wake::Again;
 --- new
-                return (s.fail(e), Wake::Again);
+                *state = state.take().fail(e);
+                return Wake::Again;
 
 === a transfer aborted at a pass leaves its connection unmarked
 file: crates/curl-core/src/multi/state.rs
@@ -381,8 +384,11 @@ file: crates/curl-core/src/multi/state.rs
 witness: curl-core proto::http::tests::multi_trace::an_abort_at_each_progress_pass_of_a_redirect_ends_it_where_c_does
 --- old
         TransferState::Connecting(c) if c.up() => match progress::update(cx, false) {
-            Ok(()) => (TransferState::Connecting(c), wake),
-            Err(e) => (TransferState::Connecting(c).abort(e), Wake::Again),
+            Ok(()) => wake,
+            Err(e) => {
+                *state = state.take().abort(e);
+                Wake::Again
+            }
         },
 --- new
 

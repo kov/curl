@@ -829,7 +829,8 @@ witness: curl-core proto::http::tests::h2::a_connection_not_open_enough_is_said_
 features: test-util
 --- old
     // The rest are said as the search found them too, before a connection
-    // is made or attached: of no connection yet (`url_match_conn`).
+    // is made or attached: of no connection yet (`url_match_conn`). One
+    // that closes does so once that is said, whatever came of the search.
     for note in notes {
 --- new
     // The rest are said as the search found them too, before a connection
@@ -1020,3 +1021,11 @@ features: test-util debug-hooks
 --- new
     schedule_pending(&mut cx.rest);
     connection(run, cx, plan)
+
+=== a dead connection found by a search is left open once it is said so
+file: crates/curl-core/src/multi/state/leg.rs
+witness: curl-core multi::shutdown_tests::a_dead_connection_closes_once_it_is_said_dead
+--- old
+        if let Some(left) = note.closes {
+--- new
+        if let Some(left) = note.closes.filter(|_| false) {

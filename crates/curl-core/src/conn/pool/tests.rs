@@ -1810,6 +1810,7 @@ fn a_share_s_connection_lent_to_a_multi_is_that_multi_s() {
             .pool()
             .find(&home, wanted, RULES, net, now, &mut notes)
             .unwrap();
+        let notes: Vec<PoolNote> = notes.iter().map(|n: &super::Note| n.said).collect();
         (found, notes)
     };
     let (found, notes) = search(&theirs, &mut net);

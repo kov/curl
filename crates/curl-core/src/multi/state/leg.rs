@@ -1820,15 +1820,15 @@ fn acquire<H: Host>(
         };
         cx.rest.pool_search(cx.me, &home, |pool, exits, here| {
             pool.find(here, wanted, rules, exits, now, &mut notes)
-        })?
+        })
     } else {
-        pool::Found::Nothing
+        Ok(pool::Found::Nothing)
     };
     // Said as the search passes them over, before a connection is made or
     // attached, as C's debug build says it in `url_match_http_version`;
     // before them, the last connection gone is forgotten as the search
     // starts, and the lines after it name none.
-    notes.retain(|note| match *note {
+    notes.retain(|note: &pool::Note| match note.said {
         PoolNote::LastGone => {
             cx.report_mut().forget_conn();
             false
@@ -1840,9 +1840,10 @@ fn acquire<H: Host>(
         _ => true,
     });
     // The rest are said as the search found them too, before a connection
-    // is made or attached: of no connection yet (`url_match_conn`).
+    // is made or attached: of no connection yet (`url_match_conn`). One
+    // that closes does so once that is said, whatever came of the search.
     for note in notes {
-        match note {
+        match note.said {
             PoolNote::IdleTooLong { idle_ms, max_ms } => trace::info(
                 cx,
                 format_args!(
@@ -1892,8 +1893,11 @@ fn acquire<H: Host>(
                 format_args!("Found pending candidate for reuse and CURLOPT_PIPEWAIT is set"),
             ),
         }
+        if let Some(left) = note.closes {
+            cx.rest.exits(cx.me, &home, |exits| left.close(exits, now));
+        }
     }
-    let acquired = match found {
+    let acquired = match found? {
         pool::Found::Lease(lease) => Acquired::Reused(lease),
         pool::Found::Lent(id) => {
             let Home::Share(share) = &home else {

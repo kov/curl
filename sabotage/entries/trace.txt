@@ -888,7 +888,7 @@ witness: curl-core proto::http::tests::a_closed_connection_is_named_no_longer
 file: crates/curl-core/src/conn/pool.rs
 witness: curl-core proto::http::tests::a_closed_connection_is_named_no_longer
 --- old
-            notes.try_push(PoolNote::LastGone)?;
+            notes.try_push(PoolNote::LastGone.into())?;
 --- new
 
 === a connection closed is news to the multi only as the next is made

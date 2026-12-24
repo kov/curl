@@ -585,7 +585,21 @@ pub(crate) enum Acquired {
     Wait(WaitReason),
 }
 
-/// Something the search for a connection did, for the transfer to trace.
+/// Something the search for a connection did, for the transfer to trace,
+/// and the connection that closes once it is said, as C says why it closes
+/// one before it does (`url_match_conn`).
+pub(crate) struct Note {
+    pub(crate) said: PoolNote,
+    pub(crate) closes: Option<Left>,
+}
+
+impl From<PoolNote> for Note {
+    fn from(said: PoolNote) -> Note {
+        Note { said, closes: None }
+    }
+}
+
+/// What a [`Note`] says.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum PoolNote {
     /// A match idle for too long (`cpool_conn_too_old`). One alive too
@@ -1032,26 +1046,29 @@ impl Pool {
         now: Instant,
         notes: &mut Vec<PoolNote>,
     ) -> Result<Acquired, OutOfMemory> {
-        if searches(&route, rules)
-            && let Some(lease) = self
-                .find(
-                    here,
-                    Wanted {
-                        route: &route,
-                        auth: Wants::NONE,
-                        last: None,
-                        versions: crate::proto::http::Versions::ALL,
-                        multiplex: None,
-                        pipewait: false,
-                        lending: Lending::NONE,
-                    },
-                    rules,
-                    exits,
-                    now,
-                    notes,
-                )?
+        let mut found = Vec::new();
+        let lease = if searches(&route, rules) {
+            let wanted = Wanted {
+                route: &route,
+                auth: Wants::NONE,
+                last: None,
+                versions: crate::proto::http::Versions::ALL,
+                multiplex: None,
+                pipewait: false,
+                lending: Lending::NONE,
+            };
+            self.find(here, wanted, rules, exits, now, &mut found)?
                 .lease()
-        {
+        } else {
+            None
+        };
+        for note in found {
+            notes.try_push(note.said)?;
+            if let Some(left) = note.closes {
+                left.close(exits, now);
+            }
+        }
+        if let Some(lease) = lease {
             return Ok(Acquired::Reused(lease));
         }
         let settings = ConnSettings::DEFAULT;
@@ -1146,7 +1163,7 @@ impl Pool {
     /// The search for an idle connection to reuse (`Curl_cpool_find`,
     /// `url_match_conn`): a prune of the dead ones at most once a second,
     /// then the first match in the table's order. A match too old or not
-    /// healthy is closed and the search goes on. The lease is from
+    /// healthy leaves the pool, its note to close it, and the search goes on. The lease is from
     /// `here`, the pool this is. A match serves the route `wanted`
     /// names, and what authenticated over it suits what the transfer
     /// wants.
@@ -1157,7 +1174,7 @@ impl Pool {
         rules: ReuseRules,
         exits: &mut dyn Exits,
         now: Instant,
-        notes: &mut Vec<PoolNote>,
+        notes: &mut Vec<Note>,
     ) -> Result<Found, OutOfMemory> {
         if self.last_prune.is_none_or(|at| now.ms_since(at) >= 1000) {
             self.last_prune = Some(now);
@@ -1168,7 +1185,7 @@ impl Pool {
         if let Some(last) = wanted.last
             && self.conns.get(last).is_none()
         {
-            notes.try_push(PoolNote::LastGone)?;
+            notes.try_push(PoolNote::LastGone.into())?;
         }
         let mut seen = Seen::default();
         let found = |took| match took {
@@ -1198,7 +1215,7 @@ impl Pool {
             return Ok(Found::Nothing);
         }
         if seen.pending && wanted.pipewait {
-            notes.try_push(PoolNote::PendingCandidate)?;
+            notes.try_push(PoolNote::PendingCandidate.into())?;
             return Ok(Found::Wait);
         }
         Ok(Found::Nothing)
@@ -1220,7 +1237,7 @@ impl Pool {
         rules: ReuseRules,
         exits: &mut dyn Exits,
         now: Instant,
-        notes: &mut Vec<PoolNote>,
+        notes: &mut Vec<Note>,
         seen: &mut Seen,
     ) -> Result<Option<Took>, OutOfMemory> {
         match self.conns.get(id) {
@@ -1269,7 +1286,7 @@ impl Pool {
                     match leased.verdict {
                         Verdict::Pending if wanted.multiplex.is_some() => {
                             seen.pending = true;
-                            notes.try_push(PoolNote::NotOpenEnough(leased.number))?;
+                            notes.try_push(PoolNote::NotOpenEnough(leased.number).into())?;
                         }
                         Verdict::Pending => {}
                         Verdict::Single => seen.single = true,
@@ -1296,10 +1313,13 @@ impl Pool {
             None => crate::report::ResponseVersion::Http11,
         };
         if !wanted.versions.allows(version) {
-            notes.try_push(PoolNote::Unwanted {
-                number: conn.number,
-                version,
-            })?;
+            notes.try_push(
+                PoolNote::Unwanted {
+                    number: conn.number,
+                    version,
+                }
+                .into(),
+            )?;
             return Ok(None);
         }
         let number = conn.number;
@@ -1338,12 +1358,24 @@ impl Pool {
             Err(sick) => {
                 if let Some(why) = sick {
                     if let Some(old) = why {
-                        notes.try_push(old)?;
+                        notes.try_push(old.into())?;
                     }
-                    notes.try_push(PoolNote::Dead(number))?;
+                    notes.try_push(PoolNote::Dead(number).into())?;
                 }
-                notes.try_push(PoolNote::Closed(number))?;
-                close(&mut self.conns, id, Evicted::Linger, exits, now);
+                // Out of the pool only once there is room to say so.
+                notes.try_reserve(1).map_err(|_| OutOfMemory)?;
+                let Some(Place::Idle(slot)) = self.conns.remove(id) else {
+                    unreachable!("just found idle");
+                };
+                let closed = Note {
+                    said: PoolNote::Closed(number),
+                    closes: Some(Left {
+                        slot: slot.into_slot(),
+                        premature: false,
+                        pool: self.conns.len(),
+                    }),
+                };
+                notes.try_push(closed).expect("room was made");
             }
         }
         Ok(None)
@@ -1358,7 +1390,7 @@ impl Pool {
         here: &Home,
         wanted: &Wanted<'_>,
         tls: Option<TlsWants<'_>>,
-        notes: &mut Vec<PoolNote>,
+        notes: &mut Vec<Note>,
         seen: &mut Seen,
     ) -> Result<Option<ConnLease>, OutOfMemory> {
         let Some(Place::Attached(shared)) = self.conns.get(id) else {
@@ -2089,7 +2121,7 @@ fn join_verdict(conn: &Conn, wanted: &Wanted<'_>, tls: Option<TlsWants<'_>>) -> 
 /// what the search saw of it in `seen` and its notes said.
 fn judged(
     verdict: JoinVerdict,
-    notes: &mut Vec<PoolNote>,
+    notes: &mut Vec<Note>,
     seen: &mut Seen,
 ) -> Result<bool, OutOfMemory> {
     match verdict {
@@ -2100,7 +2132,7 @@ fn judged(
         }
         JoinVerdict::Unwanted(note) => {
             seen.multiplex = true;
-            notes.try_push(note)?;
+            notes.try_push(note.into())?;
             Ok(false)
         }
         JoinVerdict::Full {
@@ -2111,21 +2143,24 @@ fn judged(
         } => {
             seen.multiplex = true;
             if let Some(asked) = asked {
-                notes.try_push(asked)?;
+                notes.try_push(asked.into())?;
             }
-            notes.try_push(PoolNote::Full {
-                number,
-                users,
-                peer,
-            })?;
+            notes.try_push(
+                PoolNote::Full {
+                    number,
+                    users,
+                    peer,
+                }
+                .into(),
+            )?;
             Ok(false)
         }
         JoinVerdict::Join { asked } => {
             seen.multiplex = true;
             if let Some(asked) = asked {
-                notes.try_push(asked)?;
+                notes.try_push(asked.into())?;
             }
-            notes.try_push(PoolNote::Multiplexed)?;
+            notes.try_push(PoolNote::Multiplexed.into())?;
             Ok(true)
         }
     }

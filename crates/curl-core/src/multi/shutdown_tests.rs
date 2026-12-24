@@ -824,6 +824,57 @@ fn the_internal_trace_says_a_shutdown_as_c_does() {
     );
 }
 
+/// An idle connection found dead by a transfer looking for one is said so,
+/// and said to shut down, before anything of its close is (`url_match_conn`
+/// before `Curl_conn_terminate`), as C's trace has it (pytest's
+/// test_17_02).
+#[test]
+fn a_dead_connection_closes_once_it_is_said_dead() {
+    use crate::components::{Component, Components, Level};
+    use crate::conn::io::{FakeNet, Peer, SocketKey};
+    let clock = ManualClock::new().unwrap();
+    let at = std::net::SocketAddr::from(([127, 0, 0, 1], 4));
+    let net = Arc::new(Lock::new(
+        FakeNet::new(clock.clone()).with_peer(at, Peer::Accepts),
+    ));
+    let env = Env {
+        clock: Box::new(clock.clone()),
+        net: Box::new(crate::conn::io::SharedNet(net.clone())),
+        arena: ArenaPolicy::new(16, 0).unwrap(),
+        waker: None,
+    };
+    let mut m: Multi = Multi::with_env(env).unwrap();
+    let components = Components::new().unwrap();
+    components.set(Component::Multi, Level::Info);
+    let written = Written::default();
+    m.trace_internally_to(
+        components,
+        crate::handler::Handler::text(written.clone()).unwrap(),
+    );
+    for _ in 0..2 {
+        let mut e = Easy::new();
+        let o = e.options_mut();
+        o.set_url(Some(b"tcp://127.0.0.1:4/")).unwrap();
+        o.output.verbose = true;
+        let debug = crate::handler::Handler::debug(written.clone()).unwrap();
+        o.callbacks.rare.set(|r| &mut r.debug, Some(debug)).unwrap();
+        m.add(Box::new(e), (), &mut NoEvents).unwrap();
+        m.perform(&mut NoEvents).unwrap();
+        m.perform(&mut NoEvents).unwrap();
+        assert_eq!(m.info_read().map(|msg| msg.result), Some(Ok(())));
+        net.lock().unwrap().hang_up(SocketKey::new(1000));
+    }
+    let lines = written.lines();
+    let at = |what: &str| {
+        let found = lines.iter().position(|l| l.contains(what));
+        found.unwrap_or_else(|| panic!("no {what}: {lines:#?}"))
+    };
+    let dead = at("Connection 0 seems to be dead, terminating");
+    assert_eq!(lines[dead + 1], "shutting down connection #0");
+    assert_eq!(at("shutdown start on connection"), dead + 2, "{lines:#?}");
+    assert!(at("Curl_multi_will_close fd=1000") > dead, "{lines:#?}");
+}
+
 /// A handle's own multi driven by events keeps its callbacks as it
 /// goes: a connection still closing then is closed in its cleanup, and
 /// the callback says its socket's REMOVE on the internal trace, as C's

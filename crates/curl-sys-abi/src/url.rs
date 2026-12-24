@@ -227,7 +227,9 @@ pub unsafe extern "C" fn curl_url_set(
             _ => ffi::CURLUE_UNKNOWN_PART,
         };
     };
-    match u.update(|u| u.set(what, value.map(CStr::to_bytes), set_options(flags))) {
+    let value = value.map(CStr::to_bytes);
+    let idn = Some(crate::easy::IDN);
+    match u.update(|u| u.set_with(what, value, set_options(flags), idn)) {
         Ok(()) => ffi::CURLUE_OK,
         Err(e) => url_code(e),
     }
@@ -517,6 +519,12 @@ mod tests {
             get(u, ffi::CURLUPART_URL, 0).as_deref(),
             Ok("http://user:pwd@[2a04:4e42:e00::347%25eth0]:80/x")
         );
+        // The library's IDN is there to read the URL it is relative to.
+        assert_eq!(
+            set(u, ffi::CURLUPART_URL, Some(c"y"), ffi::CURLU_PUNY2IDN),
+            ffi::CURLUE_OK
+        );
+        assert_eq!(get(u, ffi::CURLUPART_PATH, 0).as_deref(), Ok("/y"));
         assert_eq!(set(u, ffi::CURLUPART_URL, None, 0), ffi::CURLUE_OK);
         assert_eq!(get(u, ffi::CURLUPART_HOST, 0), Err(ffi::CURLUE_NO_HOST));
         assert_eq!(get(u, ffi::CURLUPART_PATH, 0).as_deref(), Ok("/"));

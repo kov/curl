@@ -628,3 +628,19 @@ features: test-util debug-hooks
             url,
             defaulted: true,
         }
+
+=== a relative URL is resolved with no IDN library
+file: crates/curl-core/src/url/mod.rs
+witness: curl-core url::tests::sets_parts_as_c_does
+--- old
+        match self.get_with(Part::Url, base_opts, idn) {
+--- new
+        match self.get_with(Part::Url, base_opts, None) {
+
+=== the C ABI sets a URL with no IDN library
+file: crates/curl-sys-abi/src/url.rs
+witness: curl-sys-abi url::tests::copies_and_reads_back
+--- old
+    match u.update(|u| u.set_with(what, value, set_options(flags), idn)) {
+--- new
+    match u.update(|u| u.set_with(what, value, set_options(flags), idn.filter(|_| false))) {

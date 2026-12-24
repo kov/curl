@@ -797,12 +797,25 @@ impl Url {
     /// Set part `what` to `value`, or clear it if `None`, as `curl_url_set`
     /// does. A whole URL replaces this one, or, if relative, is resolved
     /// against it. A part set alone is encoded or not, but not checked,
-    /// but for the scheme, the port and the host.
+    /// but for the scheme, the port and the host. In a build without an
+    /// IDN library.
     pub fn set(
         &mut self,
         what: Part,
         value: Option<&[u8]>,
         opts: SetOptions,
+    ) -> Result<(), UrlErrorKind> {
+        self.set_with(what, value, opts, None)
+    }
+
+    /// `set`, the host of a URL a relative one is resolved against
+    /// converted by `idn` where the options ask, as `get_with` returns it.
+    pub fn set_with(
+        &mut self,
+        what: Part,
+        value: Option<&[u8]>,
+        opts: SetOptions,
+        idn: Option<&dyn Idn>,
     ) -> Result<(), UrlErrorKind> {
         let Some(value) = value else {
             self.clear(what);
@@ -813,7 +826,7 @@ impl Url {
             return Err(UrlErrorKind::MalformedInput);
         }
         match what {
-            Part::Url => return self.set_url(value, opts),
+            Part::Url => return self.set_url(value, opts, idn),
             Part::Port => {
                 self.port = Some(port_number(value)?);
                 return Ok(());
@@ -893,11 +906,16 @@ impl Url {
 
     /// `set_url`: a URL replaces this one, or a relative one is resolved
     /// against it.
-    fn set_url(&mut self, url: &[u8], opts: SetOptions) -> Result<(), UrlErrorKind> {
+    fn set_url(
+        &mut self,
+        url: &[u8],
+        opts: SetOptions,
+        idn: Option<&dyn Idn>,
+    ) -> Result<(), UrlErrorKind> {
         if url.is_empty() {
             // The same URL without its fragment (RFC 3986 section
             // 5.2.2), if this one is whole.
-            return match self.get(Part::Url, opts.get) {
+            return match self.get_with(Part::Url, opts.get, idn) {
                 Ok(_) => {
                     self.fragment = None;
                     Ok(())
@@ -917,7 +935,7 @@ impl Url {
             no_guess_scheme: false,
             ..opts.get
         };
-        match self.get(Part::Url, base_opts) {
+        match self.get_with(Part::Url, base_opts, idn) {
             Ok(base) => self.resolve(&base, url, opts.parse),
             Err(UrlErrorKind::OutOfMemory) => Err(UrlErrorKind::OutOfMemory),
             // Not whole: nothing to be relative to.
@@ -2268,6 +2286,29 @@ mod tests {
         assert_eq!(u.get(Part::Host, idn), Err(UrlErrorKind::LacksIdn));
         let copy = u.try_clone().unwrap();
         assert_eq!(copy, u);
+
+        // A relative URL is resolved against this one as those options
+        // read it, its host converted (`set_url`).
+        let relative = |url: &[u8], get, idn| {
+            let mut u = Url::parse(url, ParseOptions::NONE).unwrap();
+            let opts = SetOptions { get, ..none };
+            u.set_with(Part::Url, Some(b"../q"), opts, idn)
+                .map(|()| show(&u.get(Part::Url, g).unwrap()))
+        };
+        let lib: Option<&dyn crate::idn::Idn> = Some(&crate::idn::FakeIdn);
+        assert_eq!(
+            relative("http://åäö.test/a/b".as_bytes(), puny, lib),
+            Ok("http://xn--4cab6c.test/q".into())
+        );
+        assert_eq!(
+            relative(b"http://xn--4cab6c.test/a/b", idn, lib),
+            Ok("http://åäö.test/q".into())
+        );
+        assert_eq!(
+            relative(b"http://h/a/b", idn, None),
+            Err(UrlErrorKind::BadScheme),
+            "not read back, so no URL to be relative to"
+        );
 
         // With one, the host converts either way, in the part and in the
         // whole URL; a name that does not convert is a bad host name

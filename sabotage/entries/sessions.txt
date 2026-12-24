@@ -147,7 +147,7 @@ file: crates/curl-core/src/multi/raw.rs
 witness: curl-sys-abi tls_tests::a_session_a_raw_call_receives_is_good_from_now
 --- old
     fn seconds_since_1970(&self) -> i64 {
-        self.unix_time
+        self.when.unix_time()
 --- new
     fn seconds_since_1970(&self) -> i64 {
         0

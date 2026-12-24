@@ -48,8 +48,7 @@ enum Way<'a> {
 /// a failure is kept in the handle's report and told to its error sink, as
 /// C's `failf` keeps it.
 struct RawCx<'a> {
-    now: Instant,
-    unix_time: i64,
+    when: When,
     easy: &'a mut Easy,
     /// The multi's TLS sessions, for a handle in one (C's `data->multi`,
     /// which a perform's own multi leaves as it ends).
@@ -59,7 +58,7 @@ struct RawCx<'a> {
 
 impl LayerCx for RawCx<'_> {
     fn now(&self) -> Instant {
-        self.now
+        self.when.now()
     }
 
     fn trace(&mut self) -> Option<&mut dyn crate::conn::layer::Trace> {
@@ -213,7 +212,7 @@ impl crate::conn::layer::ForTransfer for RawCx<'_> {
     fn mark_dirty(&mut self) {}
 
     fn seconds_since_1970(&self) -> i64 {
-        self.unix_time
+        self.when.unix_time()
     }
 }
 
@@ -251,27 +250,33 @@ fn fail(
 }
 
 /// The clock of a call on a connection: the multi's that made it, or a
-/// handle with no multi's own, whose layers keep no time but their own.
-#[derive(Clone, Copy)]
+/// handle with no multi's own, whose layers keep no time but their own. It
+/// is read when a layer first asks, and that is the time for the rest of
+/// the call: over a plain socket none asks, and reading it is a good part
+/// of a small send on macOS.
 struct When {
-    now: Instant,
-    unix_time: i64,
+    clock: crate::time::SharedClock,
+    now: std::cell::OnceCell<Instant>,
 }
 
 impl When {
     fn of(clock: &crate::time::SharedClock) -> When {
         When {
-            now: clock.now(),
-            unix_time: clock.unix_time(),
+            clock: clock.clone(),
+            now: std::cell::OnceCell::new(),
         }
     }
 
     fn on_no_clock() -> When {
-        let clock = crate::time::SystemClock::new();
-        When {
-            now: clock.now(),
-            unix_time: clock.unix_time(),
-        }
+        When::of(&crate::time::SharedClock::system())
+    }
+
+    fn now(&self) -> Instant {
+        *self.now.get_or_init(|| self.clock.now())
+    }
+
+    fn unix_time(&self) -> i64 {
+        self.clock.unix_time()
     }
 }
 
@@ -395,8 +400,7 @@ fn raw_on_conn(
     };
     easy.report_mut().conn_used();
     let mut cx = RawCx {
-        now: when.now,
-        unix_time: when.unix_time,
+        when,
         easy,
         sessions,
         notes,
@@ -856,8 +860,7 @@ fn ws_on_conn(
     };
     let mut wire = RawWire {
         cx: RawCx {
-            now: when.now,
-            unix_time: when.unix_time,
+            when,
             easy,
             sessions,
             notes,

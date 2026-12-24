@@ -150,6 +150,11 @@ pub(crate) enum SharedClock {
 
 #[cfg(any(test, feature = "test-util"))]
 impl SharedClock {
+    /// The system's clock.
+    pub(crate) fn system() -> Self {
+        SharedClock::System
+    }
+
     /// `clock`, held once; the system's needs no holding.
     pub(crate) fn new(clock: Box<dyn Clock>) -> Result<Self, curl_alloc::OutOfMemory> {
         if clock.identity() == ClockId::SYSTEM {

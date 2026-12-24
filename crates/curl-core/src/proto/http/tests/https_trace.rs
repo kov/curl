@@ -1324,7 +1324,7 @@ fn a_get_through_a_socks_proxy_over_a_unix_socket_races_the_socket() {
 /// socket for its addresses. C's tool over c-ares, its DNS server
 /// holding the origin's address back and answering the record with
 /// `alpn=http/1.1`, started its second attempt over the socket too
-/// (test3709).
+/// (test3711).
 #[test]
 fn a_get_through_a_socks5_proxy_over_a_unix_socket_with_the_record_late_races() {
     use crate::conn::io::{Remote, UnixPeer};

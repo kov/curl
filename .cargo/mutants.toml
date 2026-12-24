@@ -1238,7 +1238,7 @@ exclude_re = [
     # Under a proxy's TLS, the call made again at once after the pipes
     # moved bytes, rather than after the next poll: the same bytes, in the
     # same order, only sooner, and the step's count of reads unchanged by
-    # such a retry. Test 3992 drives this path end to end.
+    # such a retry. Test 3712 drives this path end to end.
     'curl-core/src/proto/ssh/libssh2\.rs:\d+:42: replace && with \|\| in Request::read_body2$',
     'curl-core/src/proto/ssh/libssh2\.rs:\d+:21: replace == with != in Request::read_body2$',
     'curl-core/src/proto/ssh/libssh2\.rs:\d+:23: replace -= with (\+=|/=) in Request::read_body2$',

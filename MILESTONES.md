@@ -1525,7 +1525,7 @@ it there, Windows.
      and 3991 with them, passes as on C, and what each traces of SSH matches C's (1725's
      `Applied default protocol` and 2004's progress meter after its TFTP transfer differ on the
      libssh leg too: the URL's and the tool's, not SSH's). SSH through an HTTPS proxy reads
-     and writes the proxy's TLS, as C's does through libssh2's callbacks: 3992 on both legs,
+     and writes the proxy's TLS, as C's does through libssh2's callbacks: 3712 on both legs,
      its disconnect sent through the TLS before the session is freed. Measured 2026-11-07 on
      x86_64 Linux: runtests.pl passes all 1988 tests the reference passes
      (`inventory/baseline.json`), and pytest all 917 cases that ran; the 25 HTTP/3 proxy cases

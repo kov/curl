@@ -1448,3 +1448,23 @@ witness: curl-core multi::late_tests::through_a_library_a_setup_failed_closes_ea
                         name.end();
                     }
 --- new
+
+=== a resolve failing beside the attempts fails them unsaid
+file: crates/curl-core/src/multi/state/connecting.rs
+witness: curl-core multi::late_tests::a_resolve_failing_beside_a_dialed_connection_fails_it_at_once
+--- old
+    if let Err(kind) = look_at_name(&mut c, run, cx) {
+        return filter_failed(c, cx, kind);
+--- new
+    if let Err(kind) = look_at_name(&mut c, run, cx) {
+        return (TransferState::Connecting(c).fail(kind), Wake::Again);
+
+=== a data connection's resolve failing beside its attempts fails them unsaid
+file: crates/curl-core/src/proto/ftp/data.rs
+witness: curl-core multi::late_tests::ftp_s_data_connection_fails_with_its_late_resolve
+--- old
+                Some(Phase::Connecting(machine, setup)) => Some(setup.chain(machine)),
+                // Up
+--- new
+                Some(Phase::Connecting(machine, setup)) => Some(setup.chain(machine)).filter(|_| false),
+                // Up

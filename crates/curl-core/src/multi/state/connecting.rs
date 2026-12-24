@@ -844,7 +844,7 @@ fn connecting_step<H: Host>(
     // One call of C's `Curl_conn_connect`: on until the setup waits, is
     // up or fails.
     if let Err(kind) = https::connect_call(&mut c, cx) {
-        return record_failed(c, cx, kind);
+        return filter_failed(c, cx, kind);
     }
     // The chain's first connect reaches the name's DNS filter, which
     // starts (`cf_dns_start`).
@@ -856,7 +856,7 @@ fn connecting_step<H: Host>(
     // beside is taken next, until the chain below connects, for whichever
     // attempts run.
     if let Err(kind) = look_at_name(&mut c, run, cx) {
-        return (TransferState::Connecting(c).fail(kind), Wake::Again);
+        return filter_failed(c, cx, kind);
     }
     // Then the HTTPS connect filter's own connect.
     https::second_chosen(&mut c, cx);
@@ -989,11 +989,11 @@ fn connecting_step<H: Host>(
     }
 }
 
-/// The record's filter, connected first, failed the call in `kind`
-/// before anything below it (`cf_dns_connect`): the call fails as any
+/// The record's filter or the name's, each connected before what is below
+/// it, failed the call in `kind` first (`cf_dns_connect`): the call fails as any
 /// does, the chain as far as the setup got named, then its socket's
 /// connect reported (`Curl_conn_connect`, `Curl_conn_report_failed`).
-fn record_failed<H: Host>(
+fn filter_failed<H: Host>(
     c: Connecting,
     cx: &mut StepCx<'_, H>,
     kind: ErrorKind,

@@ -235,7 +235,15 @@ impl DataConn {
         // The name's filter heads the chain: what more came of the resolve
         // still going on is taken first, once in each call, until the
         // chain below connects (`cf_dns_connect`).
-        self.look_at_name(cx, control)?;
+        if let Err(kind) = self.look_at_name(cx, control) {
+            *chain = match self.phase.as_ref() {
+                Some(Phase::Connecting(machine, setup)) => Some(setup.chain(machine)),
+                // Up but for its TLS, which the resolve is looked at in.
+                Some(Phase::Up { chain, .. }) => Some(chain.with_tls(false)),
+                _ => None,
+            };
+            return Err(kind);
+        }
         let host = control.destination().shown();
         loop {
             match self

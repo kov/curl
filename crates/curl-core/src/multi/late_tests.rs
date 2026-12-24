@@ -1742,6 +1742,10 @@ fn ftp_s_data_connection_fails_with_its_late_resolve() {
             ran.result,
             ran.said
         );
+        let at = |line: &str| ran.said.iter().position(|l| l.starts_with(line));
+        let call = at("[DNS-1] Curl_conn_connect(), filter returned 6");
+        let named = at("[MULTI] [DOING_MORE] failed to connect [CHAIN-1][!DNS][!SETUP]");
+        assert!(call.is_some() && call < named, "{:#?}", ran.said);
     }
 }
 
@@ -1855,6 +1859,9 @@ fn a_resolve_failing_beside_a_dialed_connection_fails_it_at_once() {
             Some(crate::handler::Handler::debug(lines.clone()).unwrap()),
         )
         .unwrap();
+    let c = crate::components::Components::new().unwrap();
+    c.configure(b"dns,multi");
+    easy.set_components(Some(c));
     m.add(Box::new(easy), (), &mut NoEvents).unwrap();
     let mut ended = None;
     for ms in 0..1500 {
@@ -1879,6 +1886,25 @@ fn a_resolve_failing_beside_a_dialed_connection_fails_it_at_once() {
         panic!("{ended:?} {said:#?}");
     };
     assert!(ms < 110, "failed {ms} ms in, as {kind:?}: {said:#?}");
+    // Said as any failed connect is (test 20).
+    let at = said
+        .iter()
+        .position(|l| l == "[DNS] Curl_conn_connect(), filter returned 6")
+        .unwrap_or_else(|| panic!("{said:#?}"));
+    assert_eq!(
+        said[at - 2..at + 2],
+        [
+            "[DNS] [A+AAAA] error resolving: 6",
+            "[DNS] Curl_conn_connect(block=0) -> 6, done=0",
+            "[DNS] Curl_conn_connect(), filter returned 6",
+            "[MULTI] [CONNECTING] failed to connect [CHAIN][!DNS][!DNS][!HTTPS-CONNECT]",
+        ]
+    );
+    assert!(
+        said.iter()
+            .any(|l| l == "[MULTI] [CONNECTING] connect failed -> 6"),
+        "{said:#?}"
+    );
 }
 
 /// A socket's number as the trace prints it: a `RawSocket` is an `i32` on

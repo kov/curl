@@ -422,6 +422,16 @@ impl<'a> Parser<'a> {
                     }
                     match step {
                         Ok((Flow::Grow, _)) => Ok(Flow::Grow),
+                        // Help is shown as it is asked for, and the parse
+                        // goes on (`tool_help` in `getparameter`); what else
+                        // a file asks to be shown is not. The argument of
+                        // neither is one too many.
+                        Ok((Flow::Request(request), _)) => {
+                            if let Request::Help(topic) = request {
+                                crate::help::show(topic, msgs.columns());
+                            }
+                            Ok(Flow::Continue)
+                        }
                         // An argument given that the option takes none.
                         Ok((_, false)) if argument.is_some_and(|a| !a.is_empty()) => {
                             Err(ParamError::GotExtraParameter)
@@ -445,8 +455,6 @@ impl<'a> Parser<'a> {
                                 Ok(Flow::Continue)
                             }
                         }
-                        // What a file asks to be shown is not.
-                        Ok((Flow::Request(_), _)) => Ok(Flow::Continue),
                         Ok((flow, _)) => Ok(flow),
                         Err(e) => Err(e),
                     }

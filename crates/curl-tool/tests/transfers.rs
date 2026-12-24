@@ -1539,6 +1539,33 @@ fn refuses_bad_config_files() {
     assert!(r.stderr.starts_with(&want), "{}", r.stderr);
 }
 
+/// Help asked for in a configuration file is shown, the topic after it
+/// included, and the command line goes on; what else a file asks to be
+/// shown is not, whatever follows it (test 748's `-h all`).
+#[test]
+fn shows_the_help_a_config_file_asks_for_and_goes_on() {
+    let s = Scratch::new("helpcfg");
+    s.write("f", b"x");
+    let url = s.url("f");
+    s.write("help", b"-h curl\n");
+    let shown = curl(&s, &["-h", "curl"]);
+    assert_eq!(shown.code, 0);
+    let r = curl(&s, &["-sS", "-K", "help", &url]);
+    assert_eq!((r.code, &r.stderr[..]), (0, ""));
+    assert_eq!(r.stdout, [&shown.stdout[..], b"x"].concat());
+    let r = curl(&s, &["-K", "help"]);
+    assert_eq!(r.code, 2);
+    assert_eq!(r.stdout, shown.stdout);
+    assert!(
+        r.stderr.starts_with("curl: (2) no URL specified\n"),
+        "{}",
+        r.stderr
+    );
+    s.write("others", b"-V x\n-M x\n");
+    let r = curl(&s, &["-K", "others", &url]);
+    assert_eq!((r.code, &r.stdout[..]), (0, &b"x"[..]), "{}", r.stderr);
+}
+
 /// The default configuration file read is noted when tracing.
 #[test]
 fn notes_the_default_config_file() {

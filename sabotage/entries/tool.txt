@@ -2235,3 +2235,11 @@ witness: curl-tool a_proxy_s_connect_answer_names_no_etag_to_save
             if origin != HeaderOrigin::Connect && !save.save(&line[5..]) {
 --- new
             if !save.save(&line[5..]) {
+
+=== help asked for in a configuration file is not shown
+file: crates/curl-tool/src/options/parse.rs
+witness: curl-tool shows_the_help_a_config_file_asks_for_and_goes_on
+--- old
+                                crate::help::show(topic, msgs.columns());
+--- new
+                                let _ = topic;

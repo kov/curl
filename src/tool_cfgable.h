@@ -62,7 +62,6 @@ struct OperationConfig {
   char *proto_redir_str;
   char *proto_default;
   curl_off_t resume_from;
-  char *postfields;
   char *referer;
   char *query;
   curl_off_t max_filesize;
@@ -130,7 +129,6 @@ struct OperationConfig {
   char *krblevel;
   char *request_target;
   char *writeout;           /* %-styled format string to output */
-  char *httpgetfields;
   struct curl_slist *quote;
   struct curl_slist *postquote;
   struct curl_slist *prequote;
@@ -252,7 +250,6 @@ struct OperationConfig {
                                for DoH */
   BIT(proxy_insecure_ok);   /* set TRUE to allow insecure SSL connects
                                for proxy */
-  BIT(terminal_binary_ok);
   BIT(verifystatus);
   BIT(doh_verifystatus);
   BIT(create_dirs);

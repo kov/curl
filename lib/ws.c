@@ -131,6 +131,8 @@ struct websocket {
   curl_off_t data_end;    /* sendbuf_out once the data frame bytes
                              queued so far have been taken out */
   curl_off_t control_end; /* end of last queued automatic control frame */
+  CURLcode recv_result;   /* sticky curl_ws_recv() decode error */
+  uint8_t ping_abuse_count; /* number of consecutive PING frames received */
   BIT(using_reader);      /* sending WS data is handled via a client reader */
   BIT(send_unreported);   /* curl_ws_send() started a frame and has not
                              returned CURLE_OK for it yet */
@@ -684,6 +686,15 @@ static CURLcode ws_auto_pong(struct Curl_easy *data, struct websocket *ws,
   if((payload_len > WS_MAX_CNTRL_LEN) ||
      (buflen > (size_t)(payload_len - payload_offset)))
     return CURLE_BAD_FUNCTION_ARGUMENT;
+  if(!remain) {
+    if((ws->ping_abuse_count + 1) >= 128) {
+      failf(data, "received %d PING frames in one chunk, aborting",
+            ws->ping_abuse_count + 1);
+      ws->recv_result = CURLE_WEIRD_SERVER_REPLY;
+      return ws->recv_result;
+    }
+    ++ws->ping_abuse_count;
+  }
   if(buflen)
     memcpy(ws->ping + (size_t)payload_offset, buf, buflen);
   if(remain)
@@ -781,6 +792,7 @@ static CURLcode ws_cw_write(struct Curl_easy *data,
   if(result)
     goto out;
 
+  ws->ping_abuse_count = 0;
   while(!Curl_bufq_is_empty(&ctx->buf) && !Curl_cwriter_is_paused(data)) {
     struct ws_cw_dec_ctx pass_ctx;
     pass_ctx.data = data;
@@ -1797,7 +1809,13 @@ CURLcode curl_ws_recv(CURL *curl, void *buffer,
       result = CURLE_BAD_FUNCTION_ARGUMENT;
       goto out;
     }
+    if(ws->recv_result) {
+      failf(data, "[WS] failing receive due to earlier error");
+      result = ws->recv_result;
+      goto out;
+    }
 
+    ws->ping_abuse_count = 0;
     memset(&ctx, 0, sizeof(ctx));
     ctx.data = data;
     ctx.ws = ws;
@@ -1833,6 +1851,7 @@ CURLcode curl_ws_recv(CURL *curl, void *buffer,
         break;
       }
       else if(result) {
+        ws->recv_result = result; /* remember error state */
         goto out;
       }
       else if(ctx.written) {

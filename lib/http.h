@@ -62,10 +62,6 @@ struct http_negotiation {
 
 void Curl_http_neg_init(struct Curl_easy *data, struct http_negotiation *neg);
 
-CURLcode Curl_bump_headersize(struct Curl_easy *data,
-                              size_t delta,
-                              bool connect_only);
-
 /* Header specific functions */
 bool Curl_compareheader(const char *headerline,  /* line to check */
                         const char *header,   /* header keyword _with_ colon */
@@ -162,6 +158,21 @@ CURLcode Curl_http_follow(struct Curl_easy *data, const char *newurl,
    libcurl allows for a single HTTP response, including CONNECT and
    redirects. */
 #define MAX_HTTP_RESP_HEADER_COUNT 5000
+
+
+/**
+ * HTTP/2 priority information for an easy handle.
+ */
+struct http_priority {
+#ifdef USE_HTTP2
+  uint16_t rfc7540; /* stream weight */
+#endif
+  uint8_t rfc9218; /* urgency value + incremental bit */
+};
+
+void Curl_http_prio_init(struct http_priority *prio);
+size_t Curl_http_prio_hd_val(struct http_priority *prio,
+                             char *buf, size_t buflen);
 
 #endif /* CURL_DISABLE_HTTP */
 

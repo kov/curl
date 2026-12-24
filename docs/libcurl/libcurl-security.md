@@ -114,7 +114,8 @@ Remedies:
 
 Use the CURLOPT_MAXLIFETIME_CONN(3) option to limit the amount of time that
 connections are used after they have been successfully validated. Further
-transfers require a new connection with validation performed again.
+transfers require a new connection with validation performed again. Take
+CURLOPT_SSL_SESSIONID_CACHE(3) into account as well.
 
 # Redirects
 
@@ -149,12 +150,11 @@ libcurl, including servers hidden behind a firewall from the attacker. E.g.
 **https://intranet.example/delete-stuff.cgi?delete=all** or
 **tftp://bootp-server.example/pc-config-data**
 
-Applications can mitigate against this by disabling
-CURLOPT_FOLLOWLOCATION(3) and handling redirects itself, sanitizing URLs
-as necessary. Alternately, an app could leave CURLOPT_FOLLOWLOCATION(3)
-enabled but set CURLOPT_REDIR_PROTOCOLS_STR(3) and install a
-CURLOPT_OPENSOCKETFUNCTION(3) or CURLOPT_PREREQFUNCTION(3) callback
-function in which addresses are sanitized before use.
+Applications can mitigate against this by disabling CURLOPT_FOLLOWLOCATION(3)
+and handling redirects itself, sanitizing URLs as necessary. Alternately, an
+app could leave CURLOPT_FOLLOWLOCATION(3) enabled but set
+CURLOPT_REDIR_PROTOCOLS_STR(3) and install a CURLOPT_OPENSOCKETFUNCTION(3)
+callback function in which addresses are sanitized before use.
 
 # CRLF in Headers
 

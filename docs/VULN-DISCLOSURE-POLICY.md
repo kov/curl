@@ -222,6 +222,11 @@ worse scenarios without having to trigger any special code paths. For example
 by stalling, being terribly slow, sending fake results or by delivering
 enormous amounts of data unexpectedly.
 
+## On broken proxies
+
+Issues that only present a security risk when a proxy violates the protocol
+specification or malfunctions generally do not qualify as vulnerabilities.
+
 ## We assume tests
 
 Issues that are *likely* to be detected by basic testing are not
@@ -402,6 +407,13 @@ to curl.
 For example, a user might pass in a username that looks like
 `Mr[CR][LF]Smith`. It may cause some minor havoc in the protocol handling,
 depending on what protocol is used.
+
+## Unprotected data connections
+
+Unencrypted connections and unauthenticated endpoints (lacking TLS or SSH) are
+inherently vulnerable to spoofing and man-in-the-middle (MITM) interception.
+Therefore, data leaks occurring over insecure transport are generally excluded
+from vulnerability classification.
 
 ## Non-released code
 

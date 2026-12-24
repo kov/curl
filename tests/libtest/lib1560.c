@@ -1819,6 +1819,32 @@ static const struct idncase set_idn_url[] = {
   /* Fullwidth Stop (looks like a period) */
   { "https://bad\xef\xbc\x8e" "host.example/",
     "https://bad.host.example/", CURLUE_OK},
+#ifdef USE_LIBIDN2
+  /* Sharp s is kept by IDNA 2008 */
+  { "https://stra\xc3\x9f" "e.example/",
+    "https://xn--strae-oqa.example/", CURLUE_OK},
+  /* Grinning face (not IDNA 2008) in one label must not make the sharp s
+     in another label become "ss" */
+  { "https://\xf0\x9f\x98\x80.stra\xc3\x9f" "e.example/",
+    NULL, CURLUE_BAD_HOSTNAME},
+  /* nor capital sharp s */
+  { "https://\xf0\x9f\x98\x80.stra\xe1\xba\x9e" "e.example/",
+    NULL, CURLUE_BAD_HOSTNAME},
+  /* nor let final sigma become a regular sigma */
+  { "https://\xf0\x9f\x98\x80.\xce\xb1\xcf\x82.example/",
+    NULL, CURLUE_BAD_HOSTNAME},
+  /* nor have a zero width non-joiner or joiner removed */
+  { "https://a\xe2\x80\x8c" "b.example/",
+    NULL, CURLUE_BAD_HOSTNAME},
+  { "https://a\xe2\x80\x8d" "b.example/",
+    NULL, CURLUE_BAD_HOSTNAME},
+  /* nor bypass IDNA 2008 bidi validation */
+  { "https://a\xd7\x90" "b.example/",
+    NULL, CURLUE_BAD_HOSTNAME},
+  /* while it alone still works */
+  { "https://\xf0\x9f\x98\x80.example/",
+    "https://xn--e28h.example/", CURLUE_OK},
+#endif
 };
 
 static int set_idn(void)
@@ -2270,6 +2296,36 @@ static int scopeid(void)
     error++;
   }
   else {
+    if(strcmp(url, "eth0")) {
+      curl_mfprintf(stderr, "%s:%d unexpected zone id %s\n",
+                    __FILE__, __LINE__, url);
+      error++;
+    }
+    curl_free(url);
+  }
+
+  /* a failed host set must leave the existing zone id intact */
+  rc = curl_url_set(u, CURLUPART_HOST, "bad host", 0);
+  if(rc != CURLUE_BAD_HOSTNAME) {
+    curl_mfprintf(stderr,
+                  "%s:%d curl_url_set CURLUPART_HOST returned %d (%s)\n",
+                  __FILE__, __LINE__, (int)rc, curl_url_strerror(rc));
+    error++;
+  }
+
+  rc = curl_url_get(u, CURLUPART_ZONEID, &url, 0);
+  if(rc != CURLUE_OK) {
+    curl_mfprintf(stderr,
+                  "%s:%d curl_url_get CURLUPART_ZONEID returned %d (%s)\n",
+                  __FILE__, __LINE__, (int)rc, curl_url_strerror(rc));
+    error++;
+  }
+  else {
+    if(strcmp(url, "eth0")) {
+      curl_mfprintf(stderr, "%s:%d zone id changed to %s after failed set\n",
+                    __FILE__, __LINE__, url);
+      error++;
+    }
     curl_free(url);
   }
 

@@ -45,21 +45,6 @@
 /* number of seconds in 400 days */
 #define COOKIES_MAXAGE (400 * 24 * 3600)
 
-/* struct to hold information about a single cookie while parsing */
-struct tempcookie {
-  struct Curl_str name;
-  struct Curl_str value;
-  struct Curl_str domain;
-  struct Curl_str path;
-  curl_off_t expires;
-  BIT(tailmatch);
-  BIT(secure);
-  BIT(httponly);
-  BIT(prefix_secure);
-  BIT(prefix_host);
-  BIT(maxage); /* a Max-Age attribute was used */
-};
-
 /* Make sure cookies never expire further away in time than 400 days into the
    future. (from RFC6265bis draft-19)
 
@@ -246,8 +231,8 @@ static void sanitize_cookie_path(struct Curl_str *dest,
     /* Let cookie-path be the default-path. */
     curlx_str_assign(dest, "/", 1);
   else {
-    /* remove trailing slash when path is non-empty */
-    if(len > 1 && cookie_path[len - 1] == '/')
+    /* remove all trailing slashes when path is non-empty */
+    while(len > 1 && cookie_path[len - 1] == '/')
       len--;
 
     curlx_str_assign(dest, cookie_path, len);
@@ -500,45 +485,45 @@ static bool parse_domain(struct Curl_easy *data, struct tempcookie *co,
 static void parse_maxage(struct tempcookie *co, struct Curl_str *val,
                          time_t *nowp)
 {
+  curl_off_t age;
   int rc;
-  const char *maxage = curlx_str(val);
-  const char *start;
+  const char *start = curlx_str(val);
+  const char *maxage = start;
   bool negative;
   bool quote = FALSE;
-  start = maxage;
   if(*maxage == '\"') {
     maxage++;
     quote = TRUE;
   }
   /* RFC 6265bis allows a negative value for unexplicable reasons */
   negative = !curlx_str_single(&maxage, '-');
-  rc = curlx_str_number(&maxage, &co->expires, CURL_OFF_T_MAX);
-  if(!*nowp)
-    *nowp = time(NULL);
-  switch(rc) {
-  case STRE_OVERFLOW:
-    /* overflow, used max value */
-    co->expires = CURL_OFF_T_MAX;
-    FALLTHROUGH();
-
-  case STRE_OK:
-    /* reject numbers with trailing junk */
-    if(quote)
-      curlx_str_single(&maxage, '\"');
-    if((size_t)(maxage - start) != curlx_strlen(val))
-      return;
-    if(negative || !co->expires)
-      co->expires = 1; /* expire now */
-    else if(CURL_OFF_T_MAX - *nowp < co->expires)
-      /* would overflow */
-      co->expires = CURL_OFF_T_MAX;
-    else
-      co->expires += *nowp;
-    break;
-  default:
-    /* negative or otherwise bad, ignore */
+  rc = curlx_str_number(&maxage, &age, CURL_OFF_T_MAX);
+  if(rc == STRE_OVERFLOW) {
+    /* On overflow the number parser leaves maxage at the first digit. */
+    while(ISDIGIT(*maxage))
+      maxage++;
+    age = CURL_OFF_T_MAX;
+  }
+  else if(rc)
+    return;
+  /* Reject malformed values before changing the cookie's expiry. */
+  if(quote && curlx_str_single(&maxage, '\"'))
+    return;
+  if((size_t)(maxage - start) != curlx_strlen(val))
+    return;
+  if(negative && (rc == STRE_OVERFLOW)) {
+    /* Keep the established Expires precedence for negative overflow. */
+    co->expires = 1;
     return;
   }
+  if(!*nowp)
+    *nowp = time(NULL);
+  if(negative || !age)
+    co->expires = 1; /* expire now */
+  else if(CURL_OFF_T_MAX - *nowp < age)
+    co->expires = CURL_OFF_T_MAX;
+  else
+    co->expires = age + *nowp;
   co->maxage = TRUE;
   cap_expires(*nowp, co);
 }
@@ -580,16 +565,26 @@ static bool starts_with_slash(struct Curl_str *val)
   return *p == '/';
 }
 
-/* this function returns errors on OOM etc, not for cookie format problems */
-static CURLcode
-parse_cookie_header(struct Curl_easy *data,
-                    struct tempcookie *co,
-                    bool *okay, /* if the cookie was fine */
-                    const char *ptr, /* the header */
-                    const char *domain, /* default domain */
-                    /* full path used when this cookie is set */
-                    const char *path,
-                    bool secure_origin)
+/*
+ * this function returns errors on OOM etc, not for cookie format problems
+ * @unittest 3308
+ */
+UNITTEST CURLcode parse_cookie_header(struct Curl_easy *data,
+                                      struct tempcookie *co,
+                                      bool *okay, /* if the cookie was fine */
+                                      const char *ptr, /* the header */
+                                      const char *domain, /* default domain */
+                                      /* full path used when cookie is set */
+                                      const char *path,
+                                      bool secure_origin);
+UNITTEST CURLcode parse_cookie_header(struct Curl_easy *data,
+                                      struct tempcookie *co,
+                                      bool *okay, /* if the cookie was fine */
+                                      const char *ptr, /* the header */
+                                      const char *domain, /* default domain */
+                                      /* full path used when cookie is set */
+                                      const char *path,
+                                      bool secure_origin)
 {
   /* This line was read off an HTTP-header */
   time_t now = 0;
@@ -1272,9 +1267,12 @@ struct CookieInfo *Curl_cookie_init(void)
  *
  * If 'flags' has the COOKIE_NOSESSION bit set, discard all "session cookies"
  * read from file.
+ *
+ * '*readp' is set TRUE if the file could be opened and was read. A missing
+ * file or a directory is not an error, but leaves it FALSE.
  */
 static CURLcode cookie_load(struct Curl_easy *data, const char *file,
-                            struct CookieInfo *ci, int flags)
+                            struct CookieInfo *ci, int flags, bool *readp)
 {
   FILE *handle = NULL;
   CURLcode result = CURLE_OK;
@@ -1284,6 +1282,7 @@ static CURLcode cookie_load(struct Curl_easy *data, const char *file,
   DEBUGASSERT(file);
 
   ci->running = FALSE; /* this is not running, this is init */
+  *readp = FALSE;
 
   if(file && *file) {
     if(!strcmp(file, "-"))
@@ -1345,6 +1344,7 @@ static CURLcode cookie_load(struct Curl_easy *data, const char *file,
 
     if(handle)
       curlx_fclose(handle);
+    *readp = TRUE;
   }
   data->state.cookie_engine = TRUE;
   ci->running = TRUE; /* now, we are running */
@@ -1352,11 +1352,35 @@ static CURLcode cookie_load(struct Curl_easy *data, const char *file,
   return result;
 }
 
+static bool cookie_file_in(const struct curl_slist *l, const char *file)
+{
+  for(; l; l = l->next)
+    if(!strcmp(l->data, file))
+      return TRUE;
+  return FALSE;
+}
+
+/* A file read with COOKIE_NOSESSION lacks its session cookies, so it only
+   counts as read for a load that drops them too */
+static bool cookie_file_loaded(const struct CookieInfo *ci, const char *file,
+                               int flags)
+{
+  if(cookie_file_in(ci->loaded, file))
+    return TRUE;
+  return (flags & COOKIE_NOSESSION) &&
+    cookie_file_in(ci->loaded_nosession, file);
+}
+
 /*
  * Load cookies from all given cookie files (CURLOPT_COOKIEFILE).
+ *
+ * This runs before every transfer. A file already read into the jar is
+ * skipped unless 'reload' is set, as reading it again is costly for a big jar
+ * and only adds back what the jar already holds. A file that could not be
+ * read is tried again next time.
  */
 CURLcode Curl_cookie_loadfiles(struct Curl_easy *data,
-                               int flags)
+                               int flags, bool reload)
 {
   CURLcode result = CURLE_OK;
   struct curl_slist *list = data->state.cookielist;
@@ -1369,7 +1393,16 @@ CURLcode Curl_cookie_loadfiles(struct Curl_easy *data,
     else {
       data->state.cookie_engine = TRUE;
       while(list) {
-        result = cookie_load(data, list->data, data->cookies, flags);
+        bool loaded = cookie_file_loaded(data->cookies, list->data, flags);
+        if(!loaded || reload) {
+          bool fileread;
+          result = cookie_load(data, list->data, data->cookies, flags,
+                               &fileread);
+          if(!result && fileread && !loaded)
+            result = Curl_slist_add((flags & COOKIE_NOSESSION) ?
+                                    &data->cookies->loaded_nosession :
+                                    &data->cookies->loaded, list->data);
+        }
         if(result)
           break;
         list = list->next;
@@ -1420,6 +1453,69 @@ static int cookie_sort(const void *p1, const void *p2)
 }
 
 /*
+ * cookie_sort_prio
+ *
+ * Helper function to sort cookies in the order they are picked when all
+ * matches do not fit within the limits for a request. The fewer origins that
+ * can set a cookie, the earlier it goes: a secure cookie can only be set over
+ * a secure connection, a cookie without tailmatch only by the host itself, and
+ * a longer domain by fewer hosts. Cookies that are equal in that respect are
+ * kept in cookie_sort order.
+ */
+static int cookie_sort_prio(const void *p1, const void *p2)
+{
+  const struct Cookie *c1 = *(const struct Cookie * const *)p1;
+  const struct Cookie *c2 = *(const struct Cookie * const *)p2;
+  size_t l1, l2;
+
+  if(c1->secure != c2->secure)
+    return c2->secure ? 1 : -1;
+
+  if(c1->tailmatch != c2->tailmatch)
+    return c1->tailmatch ? 1 : -1;
+
+  l1 = c1->domain ? strlen(c1->domain) : 0;
+  l2 = c2->domain ? strlen(c2->domain) : 0;
+  if(l1 != l2)
+    return (l2 > l1) ? 1 : -1;
+
+  return cookie_sort(p1, p2);
+}
+
+/*
+ * cookie_limit
+ *
+ * Returns how many of the 'num' first cookies in the array that fit within
+ * the limits for a single request, reserving 'extra_len' bytes for any
+ * caller-supplied cookie string appended to the header.
+ */
+static size_t cookie_limit(struct Curl_easy *data, struct Cookie **array,
+                           size_t num, size_t extra_len)
+{
+  size_t clen = (extra_len >= MAX_COOKIE_HEADER_LEN - 8) ?
+    MAX_COOKIE_HEADER_LEN : 8 + extra_len;
+  size_t i;
+  NOVERBOSE((void)data);
+
+  for(i = 0; i < num; i++) {
+    const struct Cookie *co = array[i];
+    size_t add = strlen(co->name) + strlen(co->value) + 1 + (i ? 2 : 0);
+    if(i >= MAX_COOKIE_SEND_AMOUNT) {
+      infof(data, "Included max number of cookies (%zu) in request!", i);
+      break;
+    }
+    if((clen >= MAX_COOKIE_HEADER_LEN) ||
+       (add >= MAX_COOKIE_HEADER_LEN - clen)) {
+      infof(data, "Restricted outgoing cookies due to header size, "
+            "'%s' not sent", co->name);
+      break;
+    }
+    clen += add;
+  }
+  return i;
+}
+
+/*
  * cookie_sort_ct
  *
  * Helper function to sort cookies according to creation time.
@@ -1452,16 +1548,21 @@ bool Curl_secure_context(struct Curl_easy *data, const char *host,
  * function. For example. this function must not expire old cookies, just
  * avoid them.
  *
- * It shall only return cookies that have not expired.
+ * It shall only return cookies that have not expired, and no more of them
+ * than what fit within the limits for a single request.
  *
  * 'okay' is TRUE when there is a list returned.
  */
 CURLcode Curl_cookie_getlist(struct Curl_easy *data,
                              bool *okay,
                              const char *hostp,
+                             size_t extra_len,
                              struct Curl_llist *list)
 {
   size_t matches = 0;
+  /* the most a Cookie: header with all matches can take */
+  size_t len = (extra_len >= MAX_COOKIE_HEADER_LEN - 8) ?
+    MAX_COOKIE_HEADER_LEN : 8 + extra_len;
   bool is_ip = FALSE;
   size_t myhash = 0;
   struct Curl_llist_node *n;
@@ -1518,17 +1619,18 @@ CURLcode Curl_cookie_getlist(struct Curl_easy *data,
            */
           Curl_llist_append(list, co, &co->getnode);
           matches++;
-          if(matches >= MAX_COOKIE_SEND_AMOUNT) {
-            infof(data, "Included max number of cookies (%zu) in request!",
-                  matches);
-            break;
-          }
+          len += strlen(co->name) + strlen(co->value) + 3;
         }
       }
     }
+    if((len >= (MAX_COOKIE_HEADER_LEN * 4)) ||
+       (matches >= MAX_COOKIE_SEND_AMOUNT * 4))
+      /* Cap the search at four times one of the limits, to avoid risking
+         overly large amounts */
+      break;
   }
 
-  if(matches > 1) {
+  if((matches > 1) || (matches && (len >= MAX_COOKIE_HEADER_LEN))) {
 #define NUM_ON_STACK 16
 
     /*
@@ -1551,13 +1653,29 @@ CURLcode Curl_cookie_getlist(struct Curl_easy *data,
     else
       array = arrbuf;
 
+    /* since there was at least one match, there must be a list and there must
+       be a list head */
     n = Curl_llist_head(list);
 
     for(i = 0; n; n = Curl_node_next(n))
       array[i++] = Curl_node_elem(n);
+    DEBUGASSERT(i == matches);
+    matches = i; /* to prevent clang-tidy complaints */
+
+    if((matches > MAX_COOKIE_SEND_AMOUNT) || (len >= MAX_COOKIE_HEADER_LEN)) {
+      /*
+       * All matches might not fit in the request. Let the cookies that
+       * another host or a cleartext response could have set be the first ones
+       * left out, so that they cannot be used to push out the others.
+       */
+      if(matches > 1)
+        qsort(array, matches, sizeof(struct Cookie *), cookie_sort_prio);
+      matches = cookie_limit(data, array, matches, extra_len);
+    }
 
     /* now sort the cookie pointers in path length order */
-    qsort(array, matches, sizeof(struct Cookie *), cookie_sort);
+    if(matches > 1)
+      qsort(array, matches, sizeof(struct Cookie *), cookie_sort);
 
     /* remake the linked list order according to the new order */
     Curl_llist_destroy(list, NULL);
@@ -1598,6 +1716,9 @@ void Curl_cookie_clearall(struct CookieInfo *ci)
       }
     }
     ci->numcookies = 0;
+    /* the files are read again by the next transfer */
+    Curl_slist_safefree(&ci->loaded);
+    Curl_slist_safefree(&ci->loaded_nosession);
   }
 }
 
@@ -1627,6 +1748,8 @@ void Curl_cookie_clearsess(struct CookieInfo *ci)
       }
     }
   }
+  /* the session cookies from files are read again by the next transfer */
+  Curl_slist_safefree(&ci->loaded);
 }
 
 /*
@@ -1803,7 +1926,6 @@ error:
 static struct curl_slist *cookie_list(const struct Curl_easy *data)
 {
   struct curl_slist *list = NULL;
-  struct curl_slist *beg;
   struct curl_slist **tail = &list;
   unsigned int i;
   struct Curl_llist_node *n;
@@ -1823,17 +1945,15 @@ static struct curl_slist *cookie_list(const struct Curl_easy *data)
         continue;
       line = get_netscape_format(c);
       if(!line) {
-        curl_slist_free_all(list);
+        Curl_slist_safefree(&list);
         return NULL;
       }
-      beg = Curl_slist_append_nodup(NULL, line);
-      if(!beg) {
+      if(Curl_slist_add_nodup(tail, line)) {
         curlx_free(line);
-        curl_slist_free_all(list);
+        Curl_slist_safefree(&list);
         return NULL;
       }
-      *tail = beg;
-      tail = &beg->next;
+      tail = &(*tail)->next;
     }
   }
 

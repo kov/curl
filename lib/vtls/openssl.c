@@ -43,6 +43,7 @@
 #include "vauth/vauth.h"
 #include "vtls/keylog.h"
 #include "vtls/hostcheck.h"
+#include "slist.h"
 #include "transfer.h"
 #include "multiif.h"
 #include "curlx/strerr.h"
@@ -1726,16 +1727,13 @@ static struct curl_slist *ossl_engines_list(struct Curl_easy *data)
 {
   struct curl_slist *list = NULL;
 #ifdef USE_OPENSSL_ENGINE
-  struct curl_slist *beg;
   ENGINE *e;
 
   for(e = ENGINE_get_first(); e; e = ENGINE_get_next(e)) {
-    beg = curl_slist_append(list, ENGINE_get_id(e));
-    if(!beg) {
-      curl_slist_free_all(list);
+    if(Curl_slist_add(&list, ENGINE_get_id(e))) {
+      Curl_slist_safefree(&list);
       return NULL;
     }
-    list = beg;
   }
 #endif
   (void)data;
@@ -3822,6 +3820,9 @@ CURLcode Curl_ossl_ctx_init(struct ossl_ctx *octx,
      SSL_OP_DONT_INSERT_EMPTY_FRAGMENTS bit must not be set. */
 
   ctx_options = SSL_OP_ALL | SSL_OP_NO_TICKET | SSL_OP_NO_COMPRESSION;
+#ifdef SSL_OP_NO_RENEGOTIATION
+  ctx_options |= SSL_OP_NO_RENEGOTIATION;
+#endif
 
   /* mitigate CVE-2010-4180 */
   ctx_options &= ~(ctx_option_t)SSL_OP_NETSCAPE_REUSE_CIPHER_CHANGE_BUG;
@@ -3878,8 +3879,10 @@ CURLcode Curl_ossl_ctx_init(struct ossl_ctx *octx,
   SSL_CTX_set_mode(octx->ssl_ctx, SSL_MODE_ACCEPT_MOVING_WRITE_BUFFER);
   /* Prevent OpenSSL from receiving more records from the BIO when
    * TLS Meta records (like Session Tickets) are encountered. A server
-   * can stall us with only sending tickets and no data, otherwise. */
-  SSL_CTX_clear_mode(octx->ssl_ctx, SSL_MODE_AUTO_RETRY);
+   * can stall us with only sending tickets and no data, otherwise.
+   * Not for QUIC, where all post-handshake messages need processing. */
+  if(peer->transport != TRNSPRT_QUIC)
+    SSL_CTX_clear_mode(octx->ssl_ctx, SSL_MODE_AUTO_RETRY);
 
   ciphers = conn_config->cipher_list;
   if(!ciphers && (peer->transport != TRNSPRT_QUIC))
@@ -4042,6 +4045,19 @@ void Curl_ossl_report_handshake(struct Curl_easy *data, struct ossl_ctx *octx)
     negotiated_group_name =
       OBJ_nid2sn(SSL_get_negotiated_group(octx->ssl) & 0x0000FFFF);
 #endif
+#elif defined(OPENSSL_IS_AWSLC)
+    SSL_get_peer_signature_type_nid(octx->ssl, &psigtype_nid);
+    negotiated_group_name =
+      SSL_get_group_name(SSL_get_group_id(octx->ssl));
+    {
+      uint16_t sigalg = SSL_get_peer_signature_algorithm(octx->ssl);
+      /* RSA-PSS: AWS-LC reports the key type, OpenSSL the signature type. */
+      if(sigalg && SSL_is_signature_algorithm_rsa_pss(sigalg))
+        psigtype_nid = EVP_PKEY_RSA_PSS;
+    }
+#elif defined(OPENSSL_IS_BORINGSSL)
+    negotiated_group_name =
+      SSL_get_group_name(SSL_get_group_id(octx->ssl));
 #endif
 
     /* Informational message */
@@ -4233,7 +4249,7 @@ static CURLcode ossl_connect_step2(struct Curl_cfilter *cf,
 #ifdef SSL_ERROR_WANT_RETRY_VERIFY
     if(detail == SSL_ERROR_WANT_RETRY_VERIFY) {
       CURL_TRC_CF(data, cf, "SSL_connect() -> want retry_verify");
-      Curl_xfer_pause_recv(data, TRUE, FALSE);
+      Curl_xfer_pause_recv(data, TRUE);
       return CURLE_AGAIN;
     }
 #endif
@@ -4504,7 +4520,7 @@ static void infof_certstack(struct Curl_easy *data, const SSL *ssl)
     EVP_PKEY *current_pkey;
     int key_bits;
     int key_sec_bits;
-    int get_group_name;
+    int get_group_name = 0;
     const char *type_name;
 
     current_cert = sk_X509_value(certstack, cert_level);
@@ -4529,12 +4545,12 @@ static void infof_certstack(struct Curl_easy *data, const SSL *ssl)
       char group_name[80] = "";
       get_group_name = EVP_PKEY_get_group_name(current_pkey, group_name,
                                                sizeof(group_name), NULL);
-      curl_msnprintf(group_name_final, sizeof(group_name_final), "/%s",
-                     group_name);
+      if(get_group_name)
+        curl_msnprintf(group_name_final, sizeof(group_name_final), "/%s",
+                       group_name);
     }
     type_name = EVP_PKEY_get0_type_name(current_pkey);
 #else
-    get_group_name = 0;
     type_name = NULL;
 #endif
 
@@ -4860,6 +4876,25 @@ CURLcode Curl_ossl_check_peer_cert(struct Curl_cfilter *cf,
       infof(data, "SSL certificate verified via Apple SecTrust.");
       ssl_config->certverifyresult = X509_V_OK;
       verified = TRUE;
+      /* If we have a TLSv1.2 or earlier session, it was delivered by
+       * OpenSSL before the SecTrust verification and carries the wrong
+       * verify properties.
+       * Add it again, replacing it with the correct values. */
+      if(!octx->reused_session && (SSL_version(octx->ssl) < TLS1_3_VERSION)) {
+        SSL_SESSION *session = SSL_get1_session(octx->ssl);
+        if(session) {
+          struct ssl_connect_data *connssl = cf->ctx;
+          struct Curl_ssl_session *our_session = NULL;
+          Curl_ossl_add_session(cf, data, octx, peer->scache_key,
+                                session, connssl->negotiated.alpn,
+                                NULL, 0, &our_session);
+          if(our_session) { /* remember current TLS session */
+            Curl_ssl_session_destroy(connssl->session);
+            connssl->session = our_session;
+          }
+          SSL_SESSION_free(session);
+        }
+      }
     }
   }
 #endif
@@ -5169,6 +5204,7 @@ static CURLcode ossl_send(struct Curl_cfilter *cf,
       failf(data, OSSL_PACKAGE " SSL_write: %s, errno %d",
             error_buffer, sockerr);
       result = CURLE_SEND_ERROR;
+      connclose(data->conn); /* mark it for closure */
       goto out;
     }
     case SSL_ERROR_SSL: {
@@ -5178,6 +5214,7 @@ static CURLcode ossl_send(struct Curl_cfilter *cf,
       failf(data, "SSL_write() error: %s",
             ossl_strerror(sslerror, error_buffer, sizeof(error_buffer)));
       result = CURLE_SEND_ERROR;
+      connclose(data->conn); /* mark it for closure */
       goto out;
     }
     default:
@@ -5185,6 +5222,7 @@ static CURLcode ossl_send(struct Curl_cfilter *cf,
       failf(data, OSSL_PACKAGE " SSL_write: %s, errno %d",
             SSL_ERROR_to_str(err), SOCKERRNO);
       result = CURLE_SEND_ERROR;
+      connclose(data->conn); /* mark it for closure */
       goto out;
     }
   }

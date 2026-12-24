@@ -398,9 +398,9 @@ UNITTEST ParameterError parse_cert_parameter(const char *cert_parameter,
   *certname = NULL;
   *passphrase = NULL;
 
-  /* most trivial assumption: cert_parameter is empty */
+  /* if cert_parameter is empty, nothing is set */
   if(param_length == 0)
-    return PARAM_BLANK_STRING;
+    return PARAM_OK;
 
   /* next less trivial: cert_parameter starts 'pkcs11:' and thus
    * looks like a RFC7512 PKCS#11 URI which can be used as-is.
@@ -565,7 +565,6 @@ UNITTEST ParameterError GetSizeParameter(const char *arg, curl_off_t *out)
 {
   const char *unit = arg;
   curl_off_t value;
-  curl_off_t prec = 0;
   size_t plen = 0;
   curl_off_t add = 0;
   curl_off_t mul = 1;
@@ -579,12 +578,15 @@ UNITTEST ParameterError GetSizeParameter(const char *arg, curl_off_t *out)
 
   if(!curlx_str_single(&unit, '.')) {
     const char *s = unit;
-    if(curlx_str_number(&unit, &prec, CURL_OFF_T_MAX))
+    while(ISDIGIT(*unit))
+      unit++;
+    if(unit == s)
       return PARAM_BAD_NUMERIC;
     plen = unit - s;
   }
 
-  if(strlen(unit) > 1)
+  if(unit[0] && unit[1])
+    /* not a single letter */
     return PARAM_BAD_USE;
   else if(!*unit || ((*unit | 0x20) == 'b')) {
     if(plen)
@@ -592,16 +594,15 @@ UNITTEST ParameterError GetSizeParameter(const char *arg, curl_off_t *out)
       return PARAM_BAD_USE;
   }
   else {
+    size_t i;
     mul = getunit(*unit);
     if(!mul)
       return PARAM_BAD_USE;
 
     /* Scale the fraction one digit at a time, from right to left.
        The intermediate sum stays below 10 * mul. */
-    while(plen--) {
-      add = ((prec % 10) * mul + add) / 10;
-      prec /= 10;
-    }
+    for(i = 0; i < plen; i++)
+      add = ((*--unit - '0') * mul + add) / 10;
   }
   if(value > ((CURL_OFF_T_MAX - add) / mul))
     return PARAM_NUMBER_TOO_LARGE;
@@ -999,7 +1000,6 @@ static ParameterError set_data(cmdline_t cmd,
 
   curlx_safefree(postdata);
 
-  config->postfields = curlx_dyn_ptr(&config->postdata);
   return err;
 }
 
@@ -1049,6 +1049,12 @@ static ParameterError set_rate(const char *nextarg)
       errorf("unsupported --rate unit");
       err = PARAM_BAD_USE;
       break;
+    }
+
+    if(!err && p[1]) {
+      /* the unit is a single letter, reject anything after it */
+      errorf("unsupported --rate unit");
+      err = PARAM_BAD_USE;
     }
 
     if((CURL_OFF_T_MAX / numerator) < numunits) {
@@ -3171,10 +3177,12 @@ ParameterError parse_args(int argc, argv_item_t argv[])
       }
     }
     else {
-      bool used;
-
-      /* add the URL please */
-      err = getparameter("--url", orig_opt, &used, config, 0);
+      /* add the URL please. Used as-is: the @file syntax is only supported
+         for the argument to --url */
+      if(has_leading_unicode((const unsigned char *)orig_opt))
+        warnf("The argument '%s' starts with a Unicode character. "
+              "Maybe ASCII was intended?", orig_opt);
+      err = add_url(config, orig_opt, FALSE);
     }
 
     if(!err) {

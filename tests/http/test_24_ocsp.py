@@ -28,7 +28,6 @@ import shutil
 import socket
 import subprocess
 import time
-from typing import Dict
 
 import pytest
 from testenv import CurlClient, Env
@@ -141,7 +140,7 @@ class OsslServer:
         elif self.ocsp_case:
             assert False, f'unknown ocsp case: {self.ocsp_case}'
 
-        def startup(ports: Dict[str, int]) -> bool:
+        def startup(ports: dict[str, int]) -> bool:
             self.port = ports[self.name]
             sargs = [
                 self.env.CONFIG.openssl, 's_server', '-www',

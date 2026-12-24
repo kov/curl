@@ -2291,9 +2291,7 @@ fn setopts(
         "CURLOPT_DEFAULT_PROTOCOL",
         default.map(|d| d.given),
         |o| match default {
-            Some(d) => o
-                .set_default_protocol(Some(d.protocol.name().as_bytes()))
-                .map_err(oom),
+            Some(d) => o.set_default_protocol(Some(d.given)).map_err(oom),
             None => Ok(()),
         },
     )?;
@@ -5332,6 +5330,16 @@ mod tests {
         assert_eq!(off_text, text);
         let (_, on) = set_up(&["--no-sessionid", "--sessionid"]).unwrap();
         assert!(on.contains("session_cache: true"), "{on}");
+    }
+
+    /// `--proto-default` is handed on in the case it was given, which the
+    /// library says as it applies it (runtests 1725).
+    #[test]
+    fn hands_the_default_protocol_on_as_given() {
+        let (text, options) = set_up(&["--proto-default", "SCP"]).unwrap();
+        let bytes = format!("default_protocol: Some({:?})", b"SCP");
+        assert!(options.contains(&bytes), "{options}");
+        assert!(text.contains("\"SCP\""), "{text}");
     }
 
     /// Each option that changes what a transfer is set up with changes

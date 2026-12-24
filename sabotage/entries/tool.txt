@@ -2243,3 +2243,13 @@ witness: curl-tool shows_the_help_a_config_file_asks_for_and_goes_on
                                 crate::help::show(topic, msgs.columns());
 --- new
                                 let _ = topic;
+
+=== --proto-default is handed on by the library's name for it
+file: crates/curl-tool/src/operate.rs
+witness: curl-tool operate::tests::hands_the_default_protocol_on_as_given
+--- old
+            Some(d) => o.set_default_protocol(Some(d.given)).map_err(oom),
+--- new
+            Some(d) => o
+                .set_default_protocol(Some(d.protocol.name().as_bytes()))
+                .map_err(oom),

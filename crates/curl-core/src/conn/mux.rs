@@ -444,6 +444,13 @@ impl<S: Copy + Eq + std::fmt::Debug, X> Routes<S, X> {
         curl_alloc::TryVec::try_push(&mut self.routes, Route { stream, to, kept })
     }
 
+    /// Make room to route one more, which then cannot fail.
+    pub(crate) fn reserve(&mut self) -> Result<(), curl_alloc::OutOfMemory> {
+        self.routes
+            .try_reserve(1)
+            .map_err(|_| curl_alloc::OutOfMemory)
+    }
+
     /// Stream `stream` is no transfer's any more: its request is over.
     pub(crate) fn unroute(&mut self, stream: S) {
         self.routes.retain(|r| r.stream != stream);

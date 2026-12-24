@@ -19,7 +19,7 @@ use crate::error::ErrorKind;
 use crate::error::UrlErrorKind;
 use crate::http2::{
     BodyRead, Event, Frame, FrameError, FrameKind, H2Error, Heard, Http2, Latched, Session,
-    Setting, StreamId, Took,
+    Setting, StreamId, Streams, Took,
 };
 use crate::multi::TransferId;
 use crate::url::{GetOptions, ParseOptions, Part, Url};
@@ -94,10 +94,85 @@ pub(crate) struct H2Conn {
 }
 
 /// What hears each event a read of the session gives (`H2Conn::recv`):
-/// the event, the transfer its stream is routed to, the peer's limit on
-/// streams as last traced, and the connection's room for a field's line.
+/// the connection reading, the event, and the transfer its stream is
+/// routed to.
 pub(crate) type Hearer<'a> =
-    dyn FnMut(Event<'_>, Option<TransferId>, &mut u32, &mut Vec<u8>) -> Heard + 'a;
+    dyn FnMut(&mut InRead<'_>, Event<'_>, Option<TransferId>) -> Heard + 'a;
+
+/// An HTTP/2 connection whose session reads, as what hears the read
+/// reaches it: C's callbacks call into the session reading.
+pub(crate) struct InRead<'a> {
+    pub(crate) streams: &'a mut dyn Streams,
+    routes: &'a mut Routes<StreamId, i32>,
+    /// The peer said GOAWAY, in this read or before.
+    pub(crate) goaway: &'a mut Option<GoAway>,
+    /// The peer's limit on streams as last traced, which its settings are
+    /// traced against.
+    pub(crate) max_said: &'a mut u32,
+    /// Room for a field's line.
+    pub(crate) line: &'a mut Vec<u8>,
+}
+
+impl InRead<'_> {
+    /// As `H2Conn::window_to`.
+    pub(crate) fn window_to(
+        &mut self,
+        cx: &mut dyn LayerCx,
+        stream: StreamId,
+        wanted: i32,
+    ) -> Result<(), WindowFailed> {
+        window_to(self.streams, self.routes, cx, stream, wanted)
+    }
+
+    /// Make room for `route`, which then cannot fail.
+    pub(crate) fn reserve_route(&mut self) -> Result<(), OutOfMemory> {
+        self.routes.reserve()
+    }
+
+    /// As `H2Conn::route`.
+    pub(crate) fn route(&mut self, stream: StreamId, to: TransferId) -> Result<(), OutOfMemory> {
+        self.routes.route(stream, to, STREAM_WINDOW as i32)
+    }
+}
+
+/// `H2Conn::window_to`, of a session and its routes.
+fn window_to(
+    streams: &mut dyn Streams,
+    routes: &mut Routes<StreamId, i32>,
+    cx: &mut dyn LayerCx,
+    stream: StreamId,
+    wanted: i32,
+) -> Result<(), WindowFailed> {
+    let Some(window) = routes.kept_mut(stream) else {
+        return Ok(());
+    };
+    if *window == wanted {
+        return Ok(());
+    }
+    let now = streams.stream_window(stream);
+    let grows = wanted > now;
+    streams
+        .set_stream_window(stream, wanted)
+        .map_err(|e| WindowFailed::Set { grows, e })?;
+    if grows {
+        streams.consume(stream, 0).map_err(WindowFailed::Consume)?;
+    }
+    *window = wanted;
+    let id = stream.0;
+    if grows {
+        let by = wanted - now;
+        cx.of(
+            Component::Http2,
+            format_args!("[{id}] local window update by {by}"),
+        );
+    } else {
+        cx.of(
+            Component::Http2,
+            format_args!("[{id}] local window size now {wanted}"),
+        );
+    }
+    Ok(())
+}
 
 /// What C takes the peer's limit on streams open at once to be until its
 /// settings say (`DEFAULT_MAX_CONCURRENT_STREAMS`).
@@ -345,10 +420,8 @@ impl H2Conn {
         self.routes.others(but)
     }
 
-    /// Feed the session what the connection read, `events` hearing
-    /// each event with the transfer its stream is routed to, if any, the
-    /// peer's limit on streams as last traced, which its settings are
-    /// traced against, and the connection's room for a field's line.
+    /// Feed the session what the connection read, `events` hearing each
+    /// event with the transfer its stream is routed to, if any.
     pub(crate) fn recv(
         &mut self,
         bytes: &[u8],
@@ -358,13 +431,21 @@ impl H2Conn {
         let H2Conn {
             session,
             routes,
+            goaway,
             max_said,
             line,
             ..
         } = self;
-        session.recv(bytes, &mut |event| {
+        session.recv(bytes, &mut |streams, event| {
             let to = stream_of(&event).and_then(|s| routes.route_of(s));
-            events(event, to, max_said, line)
+            let mut reading = InRead {
+                streams,
+                routes,
+                goaway,
+                max_said,
+                line,
+            };
+            events(&mut reading, event, to)
         })
     }
 
@@ -446,45 +527,11 @@ impl H2Conn {
         stream: StreamId,
         wanted: i32,
     ) -> Result<(), WindowFailed> {
-        let Some(window) = self.routes.kept_mut(stream) else {
-            return Ok(());
-        };
-        if *window == wanted {
-            return Ok(());
-        }
-        let now = self.session.stream_window(stream);
-        let grows = wanted > now;
-        self.session
-            .set_stream_window(stream, wanted)
-            .map_err(|e| WindowFailed::Set { grows, e })?;
-        if grows {
-            self.session
-                .consume(stream, 0)
-                .map_err(WindowFailed::Consume)?;
-        }
-        *window = wanted;
-        let id = stream.0;
-        if grows {
-            let by = wanted - now;
-            cx.of(
-                Component::Http2,
-                format_args!("[{id}] local window update by {by}"),
-            );
-        } else {
-            cx.of(
-                Component::Http2,
-                format_args!("[{id}] local window size now {wanted}"),
-            );
-        }
-        Ok(())
+        window_to(&mut self.session, &mut self.routes, cx, stream, wanted)
     }
 
     pub(crate) fn goaway(&self) -> Option<GoAway> {
         self.goaway
-    }
-
-    pub(crate) fn set_goaway(&mut self, goaway: GoAway) {
-        self.goaway = Some(goaway);
     }
 
     /// Whether another stream may be opened on it
@@ -502,12 +549,8 @@ impl H2Conn {
         self.closed = true;
     }
 
-    /// A read of the session failed: it is read no more.
-    /// The fatal failure that ended the session, if one has.
-    pub(crate) fn ended(&self) -> Option<FrameError> {
-        self.session.ended()
-    }
-
+    /// A read of the session failed, or a call into it ended it: it is
+    /// read no more.
     pub(crate) fn broken(&self) -> bool {
         self.broken || self.session.ended().is_some()
     }
@@ -723,7 +766,7 @@ impl H2Conn {
                 let mut goaway = false;
                 let said = &mut self.max_said;
                 let mut limit_changed = false;
-                let read = self.session.recv(rx.filled(), &mut |event| {
+                let read = self.session.recv(rx.filled(), &mut |_, event| {
                     trace_frame(&mut *cx, &event);
                     match event {
                         Event::GoAway { .. } => goaway = true,
@@ -983,7 +1026,7 @@ impl H2Conn {
         use crate::http2::{Event, Heard};
         let said = &mut self.max_said;
         let mut goaway = None;
-        let read = self.session.recv(bytes, &mut |event| {
+        let read = self.session.recv(bytes, &mut |_, event| {
             trace_frame(&mut *cx, &event);
             match event {
                 Event::GoAway { last_stream, error } => {

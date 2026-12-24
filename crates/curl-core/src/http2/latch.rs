@@ -3,7 +3,10 @@
 //! failed fatally, so the first fatal failure is kept, and every later
 //! call answers it without reaching the library.
 
-use super::{BodyRead, Event, FrameError, H2Error, Heard, Session, Setting, StreamId, Took, Wants};
+use super::{
+    BodyRead, Event, FrameError, H2Error, Heard, Hears, Session, Setting, StreamId, Streams, Took,
+    Wants,
+};
 
 /// A library's session, and the fatal failure that ended it, once one
 /// has. The only way the layers reach a session.
@@ -34,16 +37,7 @@ impl Latched {
         &mut self,
         f: impl FnOnce(&mut dyn Session) -> Result<T, FrameError>,
     ) -> Result<T, FrameError> {
-        if let Some(e) = self.ended {
-            return Err(e);
-        }
-        let r = f(&mut *self.session);
-        if let Err(e) = r
-            && e.fatal
-        {
-            self.ended = Some(e);
-        }
-        r
+        checked(&mut self.ended, || f(&mut *self.session))
     }
 
     /// What `f` asks of the session, or `none` once it has ended.
@@ -53,6 +47,78 @@ impl Latched {
         } else {
             f(&*self.session)
         }
+    }
+}
+
+/// `f` called, unless the session `ended`; a fatal failure of `f`'s ends
+/// it.
+fn checked<T>(
+    ended: &mut Option<FrameError>,
+    f: impl FnOnce() -> Result<T, FrameError>,
+) -> Result<T, FrameError> {
+    if let Some(e) = *ended {
+        return Err(e);
+    }
+    let r = f();
+    if let Err(e) = r
+        && e.fatal
+    {
+        *ended = Some(e);
+    }
+    r
+}
+
+/// The streams of a session reading, called no more once one of the calls
+/// failed fatally: the latch, held for what hears the read.
+struct Latch<'a> {
+    streams: &'a mut dyn Streams,
+    ended: &'a mut Option<FrameError>,
+}
+
+impl Streams for Latch<'_> {
+    fn set_stream_window(&mut self, stream: StreamId, size: i32) -> Result<(), FrameError> {
+        checked(self.ended, || self.streams.set_stream_window(stream, size))
+    }
+
+    fn stream_window(&self, stream: StreamId) -> i32 {
+        match self.ended {
+            Some(_) => 0,
+            None => self.streams.stream_window(stream),
+        }
+    }
+
+    fn consume(&mut self, stream: StreamId, n: usize) -> Result<(), FrameError> {
+        checked(self.ended, || self.streams.consume(stream, n))
+    }
+
+    fn resume(&mut self, stream: StreamId) -> Result<(), FrameError> {
+        checked(self.ended, || self.streams.resume(stream))
+    }
+
+    fn reset(&mut self, stream: StreamId, error: H2Error) -> Result<(), FrameError> {
+        checked(self.ended, || self.streams.reset(stream, error))
+    }
+}
+
+impl Streams for Latched {
+    fn set_stream_window(&mut self, stream: StreamId, size: i32) -> Result<(), FrameError> {
+        self.call(|s| s.set_stream_window(stream, size))
+    }
+
+    fn stream_window(&self, stream: StreamId) -> i32 {
+        self.ask(0, |s| s.stream_window(stream))
+    }
+
+    fn consume(&mut self, stream: StreamId, n: usize) -> Result<(), FrameError> {
+        self.call(|s| s.consume(stream, n))
+    }
+
+    fn resume(&mut self, stream: StreamId) -> Result<(), FrameError> {
+        self.call(|s| s.resume(stream))
+    }
+
+    fn reset(&mut self, stream: StreamId, error: H2Error) -> Result<(), FrameError> {
+        self.call(|s| s.reset(stream, error))
     }
 }
 
@@ -78,12 +144,20 @@ impl Session for Latched {
         self.call(|s| s.upgrade(settings, head))
     }
 
-    fn recv(
-        &mut self,
-        bytes: &[u8],
-        events: &mut dyn FnMut(Event<'_>) -> Heard,
-    ) -> Result<usize, FrameError> {
-        self.call(|s| s.recv(bytes, events))
+    /// What heard the read may have ended the session, which is then what
+    /// the read came to (`Curl_ngh2_session_mem_recv`).
+    fn recv(&mut self, bytes: &[u8], events: &mut Hears<'_>) -> Result<usize, FrameError> {
+        if let Some(e) = self.ended {
+            return Err(e);
+        }
+        let ended = &mut self.ended;
+        let read = self.session.recv(bytes, &mut |streams, event| {
+            events(&mut Latch { streams, ended }, event)
+        });
+        self.call(|_| read).and_then(|n| match self.ended {
+            Some(e) => Err(e),
+            None => Ok(n),
+        })
     }
 
     fn send(
@@ -93,14 +167,6 @@ impl Session for Latched {
         events: &mut dyn FnMut(Event<'_>) -> Heard,
     ) -> Result<(), FrameError> {
         self.call(|s| s.send(out, body, events))
-    }
-
-    fn set_stream_window(&mut self, stream: StreamId, size: i32) -> Result<(), FrameError> {
-        self.call(|s| s.set_stream_window(stream, size))
-    }
-
-    fn stream_window(&self, stream: StreamId) -> i32 {
-        self.ask(0, |s| s.stream_window(stream))
     }
 
     fn stream_recv_length(&self, stream: StreamId) -> i32 {
@@ -121,18 +187,6 @@ impl Session for Latched {
 
     fn stream_remote_window(&self, stream: StreamId) -> i32 {
         self.ask(0, |s| s.stream_remote_window(stream))
-    }
-
-    fn consume(&mut self, stream: StreamId, n: usize) -> Result<(), FrameError> {
-        self.call(|s| s.consume(stream, n))
-    }
-
-    fn resume(&mut self, stream: StreamId) -> Result<(), FrameError> {
-        self.call(|s| s.resume(stream))
-    }
-
-    fn reset(&mut self, stream: StreamId, error: H2Error) -> Result<(), FrameError> {
-        self.call(|s| s.reset(stream, error))
     }
 
     fn goaway(&mut self, error: H2Error, debug: &[u8]) -> Result<(), FrameError> {

@@ -891,21 +891,6 @@ so: weaknesses kept because C has them.
   `a_stream_unpaused_in_a_siblings_step_opens_its_window_in_its_own`
   (`crates/curl-core/src/proto/http/tests/h2.rs`).
 
-- **An HTTP/2 stream closed by the read that has it reset is not reset.** The client resets a
-  stream whose error response ends while the request's body still goes (`EOS frame with
-  unfinished upload`), one a push it refuses was promised on, and one pushed or upgraded whose
-  response is an error. C asks nghttp2 for the RST_STREAM from inside its callback for the frame
-  (`on_stream_frame`, `push_promise`), and it goes even if what follows in the same read closes
-  the stream: the server's own reset, or the end of a response whose request was whole. Here
-  resets are asked for once the read is done, and nghttp2 drops one for a stream closed by then.
-  The server gets one frame less, for a stream it is done with; the transfers end the same. A
-  stream still open after the read is reset as in C. Pinned by
-  `a_stream_the_server_reset_with_its_error_is_not_reset_again`,
-  `a_pushed_error_ending_its_stream_is_not_reset`, `a_refused_push_cancels_its_stream` and
-  `an_upgraded_stream_ended_by_an_error_is_reset` (`crates/curl-core/src/proto/http/tests/h2.rs`),
-  and, for the library's part, `a_reset_of_a_stream_already_closed_is_not_sent` and
-  `a_promised_stream_already_whole_is_not_reset` (`crates/curl-nghttp2/src/tests.rs`).
-
 ## Replies C is documented not to send
 
 - **A passive `CCC` never answers the server's close_notify.** `CURLFTPSSL_CCC_PASSIVE` is

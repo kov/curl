@@ -264,7 +264,7 @@ fn a_connection_whose_session_ended_takes_no_more_transfers() {
     // failure does.
     let read = h2
         .session()
-        .recv(b"S 7\n", &mut |_| crate::http2::Heard::Failed);
+        .recv(b"S 7\n", &mut |_, _| crate::http2::Heard::Failed);
     assert!(read.is_err_and(|e| e.fatal), "{read:?}");
     assert!(h2.broken());
     assert_eq!(h2.max_concurrent(3), 3);

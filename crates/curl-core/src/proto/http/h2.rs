@@ -25,8 +25,8 @@ use crate::multi::PushFields;
 use crate::multi::push::Full;
 use crate::multi::state::{Offered, Origin, start_pushed};
 use crate::proto::http2::{
-    CHUNK, EgressFailed, GoAway, H2Conn, STREAM_WINDOW_MAX, WindowFailed, fields_of, first_window,
-    settings, trace_frame, trace_settings,
+    CHUNK, EgressFailed, GoAway, H2Conn, InRead, STREAM_WINDOW_MAX, WindowFailed, fields_of,
+    first_window, settings, trace_frame, trace_settings,
 };
 use crate::text::Text;
 use crate::tls::Chosen;
@@ -95,9 +95,6 @@ pub(super) struct H2Stream {
     body_started: bool,
     /// The trailers, as lines (`resp_trailers`).
     trailers: Trailers,
-    /// What reading for the request leaves the session to do, kept
-    /// between reads for its room: emptied after each.
-    after: After,
     /// Writing the response failed (`xfer_result`): nothing more is
     /// written.
     failed: Option<ErrorKind>,
@@ -123,7 +120,6 @@ impl Default for H2Stream {
             status: None,
             body_started: false,
             trailers: Trailers::default(),
-            after: After::default(),
             failed: None,
             out_pending: false,
             promise: PushFields::default(),
@@ -257,38 +253,6 @@ impl StreamEnd {
     }
 }
 
-/// What the session's reading left to do on it, once it is free to:
-/// C calls into the session from its callbacks.
-#[derive(Debug, Default)]
-struct After {
-    /// Body bytes of each stream used: their windows open.
-    consumed: Vec<(StreamId, usize)>,
-    /// Streams to reset, with their codes.
-    resets: Vec<(StreamId, H2Error)>,
-    /// Streams whose bodies have more to give.
-    resumes: Vec<StreamId>,
-    /// Streams promised and taken, each a new transfer's from here.
-    routed: Vec<(StreamId, crate::multi::TransferId)>,
-    /// The receive window each stream's transfer asks for, as it took
-    /// what came; and, where taking it paused or unpaused the transfer,
-    /// which, said once the window is set (`http2_data_pause`).
-    windows: Vec<(StreamId, i32, Option<bool>)>,
-    /// The peer said GOAWAY.
-    goaway: Option<GoAway>,
-}
-
-impl After {
-    /// Empty, its room kept for the next read.
-    fn clear(&mut self) {
-        self.consumed.clear();
-        self.resets.clear();
-        self.resumes.clear();
-        self.routed.clear();
-        self.windows.clear();
-        self.goaway = None;
-    }
-}
-
 /// The receive window a transfer's stream asks for: none while its
 /// output is failed or paused, what a rate limit allows under one, the
 /// most otherwise (`cf_h2_get_desired_local_win`, `cf_h2_update_local_win`).
@@ -413,14 +377,19 @@ fn trace_closed<H: Host>(cx: &mut StepCx<'_, H>, stream: StreamId, error: H2Erro
     }
 }
 
-/// A stream's transfer paused or unpaused, said once its window is set
-/// as it asks (`http2_data_pause`'s last line).
-fn said_pause<H: Host>(cx: &mut StepCx<'_, H>, stream: StreamId, paused: Option<bool>) {
-    if let Some(paused) = paused {
-        let id = stream.0;
-        let un = if paused { "" } else { "un" };
-        trace::of(cx, H2, format_args!("[{id}] stream now {un}paused"));
-    }
+/// Reset `stream` with `error` from what hears its session's read, which
+/// goes with what the session sends next.
+fn reset(reading: &mut InRead<'_>, stream: StreamId, error: H2Error) {
+    // Only a fatal failure matters, which is the read's.
+    let _reset = reading.streams.reset(stream, error);
+}
+
+/// `len` bytes came for a stream nobody reads: consumed as they come
+/// (`on_data_chunk_recv`).
+fn unread<H: Host>(cx: &mut StepCx<'_, H>, reading: &mut InRead<'_>, stream: StreamId, len: usize) {
+    let id = stream.0;
+    trace::of(cx, H2, format_args!("[{id}] Data for unknown"));
+    let _consumed = reading.streams.consume(stream, len);
 }
 
 /// A stream closed that is no transfer's (`on_stream_close`).
@@ -1374,26 +1343,51 @@ impl Request {
     /// paused or unpaused it (the write handler's pause, or the handler
     /// pausing its own transfer) tells the stream, as C's write tells the
     /// connection inside it (`Curl_xfer_pause_recv`, `http2_data_pause`).
-    /// The window that asks for is set, and the change said, once the
-    /// session's read returns: C sets it inside the write.
+    /// The window that asks for is set, and the change said, once the write
+    /// returns: C sets it inside the write.
     fn paused_by_write<H: Host>(
         &mut self,
         cx: &mut StepCx<'_, H>,
         stream: StreamId,
         was: Pause,
-        after: &mut After,
-    ) -> Heard {
+        reading: &mut InRead<'_>,
+    ) {
         let now = cx.pause();
         let held = now.recv == RecvPause::Held && was.recv != RecvPause::Held;
         if now.recv_paused() == was.recv_paused() && !held {
-            return Heard::Fine;
+            return;
         }
         let paused = now.recv_paused();
         self.stream().write_paused = paused;
         let wanted = self.wanted_window(cx);
-        match after.windows.try_push((stream, wanted, Some(paused))) {
-            Ok(()) => Heard::Fine,
-            Err(_) => Heard::Failed,
+        // A failure is said, and drops only the line after it: the pause
+        // does not fail for it (`Curl_xfer_pause_recv`).
+        match reading.window_to(cx, stream, wanted) {
+            Ok(()) => {
+                let (id, un) = (stream.0, if paused { "" } else { "un" });
+                trace::of(cx, H2, format_args!("[{id}] stream now {un}paused"));
+            }
+            Err(e) => {
+                window_failed(cx, stream, wanted, e);
+            }
+        }
+    }
+
+    /// The stream's receive window set as its transfer asks, once what
+    /// came is written: a failure is the stream's, found as it is next
+    /// read (`cf_h2_update_local_win`, `xfer_result`).
+    fn window_updated<H: Host>(
+        &mut self,
+        cx: &mut StepCx<'_, H>,
+        stream: StreamId,
+        reading: &mut InRead<'_>,
+    ) {
+        if self.stream().failed.is_some() {
+            return;
+        }
+        let wanted = self.wanted_window(cx);
+        if let Err(e) = reading.window_to(cx, stream, wanted) {
+            self.stream().failed = Some(window_failed(cx, stream, wanted, e));
         }
     }
 
@@ -1426,7 +1420,8 @@ impl Request {
         let Some(id) = self.wire.h2().and_then(|s| s.id) else {
             return;
         };
-        if lease.conn().h2().is_none() {
+        // A session that ended has no windows to set (`Curl_ngh2_valid`).
+        if lease.conn().h2().is_none_or(H2Conn::broken) {
             return;
         }
         let wanted = self.wanted_window(cx);
@@ -1530,25 +1525,21 @@ impl Request {
         handed
     }
 
-    /// Feed the session what the connection read; what it reads for the
-    /// stream is handed on as it reads it, and what that leaves to do on
-    /// the session done after.
+    /// Feed the session what the connection read; what it reads for a
+    /// stream is handed on to its transfer as it reads it.
     fn h2_feed<H: Host>(
         &mut self,
         cx: &mut StepCx<'_, H>,
         lease: &mut ConnLease,
         bytes: &[u8],
     ) -> Result<(), ErrorKind> {
-        // Taken out while the read runs, which allocates nothing, and put
-        // back emptied after, its room kept.
-        let mut after = std::mem::take(&mut self.stream().after);
-        let prior = lease.conn().h2().and_then(H2Conn::goaway);
         let me = cx.me;
         let own = self.stream().id;
         let mut limit_changed = false;
         let mut settings = false;
+        let mut goaway = false;
         let fed = with_session(lease, |h2, lease| {
-            let read = h2.recv(bytes, &mut |event, routed, said, line| {
+            h2.recv(bytes, &mut |reading, event, to| {
                 // A frame is traced by the transfer reading, whichever
                 // stream it is on (`on_frame_recv`).
                 trace_frame(&mut *cx, &event);
@@ -1557,13 +1548,12 @@ impl Request {
                     enable_push,
                 } = event
                 {
+                    let said = &mut *reading.max_said;
                     limit_changed |= trace_settings(&mut *cx, said, max_concurrent, enable_push);
                     settings = true;
                 }
+                goaway |= matches!(event, Event::GoAway { .. });
                 let stream = crate::proto::http2::stream_of(&event);
-                let to = stream.and_then(|s| {
-                    routed.or_else(|| after.routed.iter().find(|r| r.0 == s).map(|&(_, to)| to))
-                });
                 if let Event::Received(f) = event
                     && let Some(s) = stream
                     && Some(s) != own
@@ -1574,8 +1564,7 @@ impl Request {
                     return Heard::Fine;
                 }
                 // What is read for a sibling's stream is handed to it at
-                // once, as C's callbacks write to that stream's transfer;
-                // a stream promised in this read is routed by `after`.
+                // once, as C's callbacks write to that stream's transfer.
                 if let Some(s) = stream
                     && Some(s) != own
                     && let Some(to) = to
@@ -1585,10 +1574,9 @@ impl Request {
                         Event::Data { stream, bytes } => Some((stream, bytes.len())),
                         _ => None,
                     };
-                    let after = &mut after;
                     let lent = cx.lend_sibling(to, |bcx, req| {
                         let woken = req.h2_woken_by(&event);
-                        (req.h2_event(bcx, lease, event, prior, after, line), woken)
+                        (req.h2_event(bcx, lease, event, reading), woken)
                     });
                     return match lent {
                         Some((heard, woken)) => {
@@ -1597,96 +1585,20 @@ impl Request {
                             }
                             heard
                         }
-                        None => match consumed {
-                            Some(c) => {
-                                let id = c.0.0;
-                                trace::of(cx, H2, format_args!("[{id}] Data for unknown"));
-                                match after.consumed.try_push(c) {
-                                    Ok(()) => Heard::Fine,
-                                    Err(_) => Heard::Failed,
-                                }
+                        None => {
+                            if let Some((stream, len)) = consumed {
+                                unread(cx, reading, stream, len);
                             }
-                            None => Heard::Fine,
-                        },
+                            Heard::Fine
+                        }
                     };
                 }
-                self.h2_event(cx, lease, event, prior, &mut after, line)
-            });
-            // The streams promised and taken are their transfers' from
-            // here, as C sets their user data in `push_promise`. Unlike
-            // nghttp2's, the table can be refused memory.
-            for &(stream, to) in &after.routed {
-                h2.route(stream, to)?;
-            }
-            Ok(read)
+                self.h2_event(cx, lease, event, reading)
+            })
         });
-        let goaway = after.goaway;
-        let unset = with_session(lease, |h2, _| {
-            if let Some(goaway) = goaway {
-                h2.set_goaway(goaway);
-            }
-            // Each window as its transfer asks, before what it took is
-            // consumed, as C's write does before `on_data_chunk_recv`
-            // consumes; traced by that transfer, as C's write traces it
-            // on the stream's own handle (`cf_h2_update_local_win`).
-            let mut unset = None;
-            for &(stream, wanted, paused) in &after.windows {
-                let to = h2.route_of(stream).filter(|&to| to != me);
-                // Not marked to run: C's `cf_h2_update_local_win` marks
-                // none.
-                // A sibling's failure is its stream's, said on its
-                // transfer, which finds it when it next reads (C's
-                // `xfer_result`).
-                let lent = to.and_then(|to| {
-                    cx.lend_sibling(to, |bcx, req| {
-                        let set = h2.window_to(bcx, stream, wanted);
-                        said_pause(bcx, stream, paused.filter(|_| set.is_ok()));
-                        if let Err(e) = set {
-                            let kind = window_failed(bcx, stream, wanted, e);
-                            req.stream().failed = Some(kind);
-                        }
-                        set
-                    })
-                });
-                let set = match lent {
-                    Some(set) => set,
-                    None => {
-                        let set = h2.window_to(&mut *cx, stream, wanted);
-                        said_pause(cx, stream, paused.filter(|_| set.is_ok()));
-                        set
-                    }
-                };
-                if let Err(e) = set {
-                    unset = Some((stream, wanted, e));
-                    break;
-                }
-            }
-            for &(stream, n) in &after.consumed {
-                // Only a fatal failure matters, and consuming has none.
-                let _consumed = h2.session().consume(stream, n);
-            }
-            for &(stream, code) in &after.resets {
-                let _reset = h2.session().reset(stream, code);
-            }
-            for &stream in &after.resumes {
-                let _resumed = h2.session().resume(stream);
-            }
-            // A sibling's window the session could not set ends its stream,
-            // which its transfer finds failed when it next reads.
-            if let Some((stream, _, _)) = unset.as_ref().filter(|u| Some(u.0) != own) {
-                let _reset = h2.session().reset(*stream, H2Error::C_CALLBACK_FAILURE);
-            }
-            unset
-        });
-        after.clear();
-        self.stream().after = after;
-        if let Some((stream, wanted, e)) = unset.filter(|u| Some(u.0) == own) {
-            let kind = window_failed(cx, stream, wanted, e);
-            self.stream().failed = Some(kind);
-        }
         // The multi looks again at a server's new limit on streams, or
         // its GOAWAY (`Curl_multi_connchanged`).
-        if limit_changed || goaway.is_some() {
+        if limit_changed || goaway {
             cx.conn_changed();
         }
         // The peer's settings may grow the window of a stream held for
@@ -1696,21 +1608,12 @@ impl Request {
         if settings && self.sending() && !cx.pause().send_paused() {
             cx.mark_dirty();
         }
-        if goaway.is_some() {
+        if goaway {
             // Each stream on it learns so; no new request goes on it, as
             // it takes no more transfers than it has (`cf_h2_query`).
             self.wake_others(cx, lease);
         }
-        // What was done for the read, done after it here, ended the
-        // session: the read fails with it, as C's callbacks do it during
-        // the read, whose result its shim makes the session's end
-        // (`Curl_ngh2_session_mem_recv`).
-        let ended = lease.conn().h2().and_then(H2Conn::ended);
-        let fed = match (fed, ended) {
-            (Ok(Ok(_)), Some(e)) => Ok(Err(e)),
-            (fed, _) => fed,
-        };
-        if !matches!(fed, Ok(Ok(_))) {
+        if fed.is_err() {
             // The read failed for the session, not for this stream: what
             // it took of the bytes is gone with it, so the session is
             // read no more, and each other stream on it fails as its
@@ -1720,7 +1623,6 @@ impl Request {
             with_session(lease, |h2, _| h2.set_broken());
             self.wake_others(cx, lease);
         }
-        let fed = fed.map_err(|OutOfMemory| ErrorKind::OutOfMemory)?;
         if let Err(e) = fed {
             let n = e.code;
             let text = e.text;
@@ -1779,16 +1681,10 @@ impl Request {
         cx: &mut StepCx<'_, H>,
         lease: &mut ConnLease,
         event: Event<'_>,
-        goaway: Option<GoAway>,
-        after: &mut After,
-        line: &mut Vec<u8>,
+        reading: &mut InRead<'_>,
     ) -> Heard {
         let id = self.stream().id;
         let ours = |s: StreamId| Some(s) == id;
-        let pushed = |r: Result<(), curl_alloc::OutOfMemory>| match r {
-            Ok(()) => Heard::Fine,
-            Err(_) => Heard::Failed,
-        };
         match event {
             Event::Header {
                 stream,
@@ -1803,14 +1699,15 @@ impl Request {
                     // C's limits fails the stream as memory would.
                     return match s.trailers.add(name, value) {
                         Ok(()) => Heard::Fine,
-                        Err(OutOfMemory) => self.header_error(cx, ErrorKind::OutOfMemory, after),
+                        Err(OutOfMemory) => self.header_error(cx, ErrorKind::OutOfMemory, reading),
                     };
                 }
                 // Made in the connection's room, kept from field to field.
+                let line = &mut *reading.line;
                 line.clear();
                 let made = if name == b":status" {
                     let Some(code) = decode_status(value) else {
-                        return self.header_error(cx, ErrorKind::UnsupportedProtocol, after);
+                        return self.header_error(cx, ErrorKind::UnsupportedProtocol, reading);
                     };
                     self.stream().status = Some(code);
                     line.try_extend_from_slice(b"HTTP/2 ")
@@ -1823,10 +1720,11 @@ impl Request {
                         .and_then(|()| line.try_extend_from_slice(b"\r\n"))
                 };
                 if made.is_err() {
-                    return self.header_error(cx, ErrorKind::OutOfMemory, after);
+                    return self.header_error(cx, ErrorKind::OutOfMemory, reading);
                 }
-                let was = cx.pause();
-                self.h2_head_line(cx, lease, line);
+                let line = std::mem::take(line);
+                self.h2_head_line(cx, lease, stream, &line, reading);
+                *reading.line = line;
                 // Traced once written (`on_header`).
                 match self.stream().status.filter(|_| name == b":status") {
                     Some(code) => {
@@ -1835,10 +1733,9 @@ impl Request {
                     }
                     None => field_line(cx, stream, "header", name, value),
                 }
-                self.paused_by_write(cx, stream, was, after)
+                Heard::Fine
             }
             Event::HeadersDone { stream, end_stream } if ours(stream) => {
-                let was = cx.pause();
                 let s = self.stream();
                 if !s.body_started {
                     let Some(status) = s.status else {
@@ -1849,41 +1746,21 @@ impl Request {
                     } else {
                         s.status = None;
                     }
-                    self.h2_head_line(cx, lease, b"\r\n");
-                }
-                if self.paused_by_write(cx, stream, was, after) == Heard::Failed {
-                    return Heard::Failed;
+                    self.h2_head_line(cx, lease, stream, b"\r\n", reading);
                 }
                 if end_stream {
-                    self.stream_end(cx, stream, after);
-                    return Heard::Fine;
+                    self.stream_end(cx, stream, reading);
                 }
-                let wanted = self.wanted_window(cx);
-                pushed(after.windows.try_push((stream, wanted, None)))
+                Heard::Fine
             }
             Event::Data { stream, bytes } if ours(stream) => {
-                if !self.stream().body_started {
-                    after
-                        .resets
-                        .try_push((stream, H2Error::PROTOCOL_ERROR))
-                        .ok();
-                }
                 let was = cx.pause();
                 if self.stream().failed.is_none() {
                     let written = self.input(cx, lease, bytes);
                     deliver::write_resp(cx, bytes.len(), false, written);
-                    if let Err(e) = written {
-                        self.stream().failed = Some(e);
-                        // `NGHTTP2_ERR_CALLBACK_FAILURE`, as C resets it.
-                        after
-                            .resets
-                            .try_push((stream, H2Error::C_CALLBACK_FAILURE))
-                            .ok();
-                    }
+                    self.stream().failed = written.err();
                 }
-                if self.paused_by_write(cx, stream, was, after) == Heard::Failed {
-                    return Heard::Failed;
-                }
+                self.paused_by_write(cx, stream, was, reading);
                 // What the write came to (`h2_xfer_write_resp`): output
                 // held that its pause did not say, or no longer held.
                 let id = stream.0;
@@ -1898,24 +1775,22 @@ impl Request {
                             "[{id}] error {code} writing {len} bytes of data, RST-ing stream"
                         ),
                     );
+                    // `NGHTTP2_ERR_CALLBACK_FAILURE`, as C resets it.
+                    reset(reading, stream, H2Error::C_CALLBACK_FAILURE);
                 } else if held != s.write_paused {
                     s.write_paused = held;
                     let un = if held { "" } else { "un" };
                     trace::of(cx, H2, format_args!("[{id}] stream output {un}paused"));
                 }
-                let wanted = self.wanted_window(cx);
-                pushed(
-                    after
-                        .windows
-                        .try_push((stream, wanted, None))
-                        .and_then(|()| after.consumed.try_push((stream, bytes.len()))),
-                )
+                self.window_updated(cx, stream, reading);
+                // Only a fatal failure matters, which is the read's.
+                let _consumed = reading.streams.consume(stream, bytes.len());
+                Heard::Fine
             }
             // Nobody reads it: consumed as it comes.
             Event::Data { stream, bytes } => {
-                let id = stream.0;
-                trace::of(cx, H2, format_args!("[{id}] Data for unknown"));
-                pushed(after.consumed.try_push((stream, bytes.len())))
+                unread(cx, reading, stream, bytes.len());
+                Heard::Fine
             }
             // The frame whole, for the stream's transfer (`on_stream_frame`).
             Event::Received(Frame {
@@ -1928,10 +1803,14 @@ impl Request {
                     let (used, size) = window.get();
                     trace::of(cx, H2, format_args!("[{id}] DATA, window={used}/{size}"));
                 }
+                // DATA before the head is over is illegal.
+                if !self.stream().body_started {
+                    reset(reading, stream, H2Error::PROTOCOL_ERROR);
+                }
                 Heard::Fine
             }
             Event::DataEnd { stream } if ours(stream) => {
-                self.stream_end(cx, stream, after);
+                self.stream_end(cx, stream, reading);
                 Heard::Fine
             }
             Event::WindowUpdate {
@@ -1939,7 +1818,7 @@ impl Request {
             } if ours(stream) => {
                 let s = self.stream();
                 if !s.sendbuf.is_empty() {
-                    return pushed(after.resumes.try_push(stream));
+                    let _resumed = reading.streams.resume(stream);
                 }
                 Heard::Fine
             }
@@ -1947,9 +1826,9 @@ impl Request {
                 stream,
                 name,
                 value,
-            } if ours(stream) => self.push_field(cx, stream, name, value, after),
+            } if ours(stream) => self.push_field(cx, stream, name, value, reading),
             Event::Promised { stream, promised } if ours(stream) => {
-                self.h2_promised(cx, lease, promised, after)
+                self.h2_promised(cx, lease, promised, reading)
             }
             Event::Reset { stream, error } if ours(stream) => {
                 if error != H2Error::NO_ERROR {
@@ -1960,8 +1839,7 @@ impl Request {
             Event::Closed { stream, error } if ours(stream) => {
                 // A stream a GOAWAY refused fails with the GOAWAY's error,
                 // if it had one.
-                let goaway = after.goaway.or(goaway);
-                let failed = match goaway.filter(|g| g.error != H2Error::NO_ERROR) {
+                let failed = match reading.goaway.filter(|g| g.error != H2Error::NO_ERROR) {
                     Some(g) if error == H2Error::REFUSED_STREAM => g.error,
                     _ => error,
                 };
@@ -1978,7 +1856,7 @@ impl Request {
                 Heard::Fine
             }
             Event::GoAway { last_stream, error } => {
-                after.goaway = Some(GoAway {
+                *reading.goaway = Some(GoAway {
                     last: last_stream,
                     error,
                 });
@@ -2014,16 +1892,13 @@ impl Request {
         stream: StreamId,
         name: &[u8],
         value: &[u8],
-        after: &mut After,
+        reading: &mut InRead<'_>,
     ) -> Heard {
         if name == b":authority" {
             match self.serves_authority(value) {
                 Ok(true) => {}
                 Ok(false) => {
-                    after
-                        .resets
-                        .try_push((stream, H2Error::PROTOCOL_ERROR))
-                        .ok();
+                    reset(reading, stream, H2Error::PROTOCOL_ERROR);
                     return Heard::Failed;
                 }
                 Err(OutOfMemory) => return Heard::Failed,
@@ -2069,7 +1944,7 @@ impl Request {
         cx: &mut StepCx<'_, H>,
         lease: &mut ConnLease,
         promised: StreamId,
-        after: &mut After,
+        reading: &mut InRead<'_>,
     ) -> Heard {
         let fields = std::mem::take(&mut self.stream().promise);
         let p = promised.0;
@@ -2083,7 +1958,7 @@ impl Request {
             // reach no application (`push_promise`).
             Offered::Denied
         } else if cx.wants_push() {
-            match after.routed.try_reserve(1) {
+            match reading.reserve_route() {
                 Ok(()) => self.offer(cx, lease, promised, &fields),
                 Err(_) => Offered::Denied,
             }
@@ -2091,13 +1966,12 @@ impl Request {
             trace::of(cx, H2, format_args!("Got PUSH_PROMISE, ignore it"));
             Offered::Denied
         };
-        let pushed = match offered {
-            Offered::Added(to) => {
-                let routed = after.routed.try_push((promised, to));
-                routed.expect("room made before the offer");
-                Ok(())
-            }
-            Offered::Denied => after.resets.try_push((promised, H2Error::CANCEL)),
+        match offered {
+            // Its transfer's from here, as C sets its user data.
+            Offered::Added(to) => reading
+                .route(promised, to)
+                .expect("room made before the offer"),
+            Offered::Denied => reset(reading, promised, H2Error::CANCEL),
             Offered::Failed => {
                 if let Some(id) = self.stream().id {
                     let id = id.0;
@@ -2105,13 +1979,10 @@ impl Request {
                 }
                 let s = self.stream();
                 s.failed = s.failed.or(Some(ErrorKind::RecvError));
-                after.resets.try_push((promised, H2Error::CANCEL))
+                reset(reading, promised, H2Error::CANCEL);
             }
-        };
-        match pushed {
-            Ok(()) => Heard::Fine,
-            Err(OutOfMemory) => Heard::Failed,
         }
+        Heard::Fine
     }
 
     /// Make the pushed transfer's handle and offer it: one whose URL is
@@ -2266,11 +2137,15 @@ impl Request {
     /// A frame ended the stream (`on_stream_frame`'s END_STREAM): one
     /// that ends a response that was no success while the request's body
     /// still goes stops the body by a reset.
-    fn stream_end<H: Host>(&mut self, cx: &mut StepCx<'_, H>, stream: StreamId, after: &mut After) {
+    fn stream_end<H: Host>(
+        &mut self,
+        cx: &mut StepCx<'_, H>,
+        stream: StreamId,
+        reading: &mut InRead<'_>,
+    ) {
         let s = self.stream();
         let status = s.status.unwrap_or(0);
         if !s.closed() && !s.body_eos && !(200..400).contains(&status) {
-            after.resets.try_push((stream, H2Error::STREAM_CLOSED)).ok();
             s.end = s.end.ended();
             let id = stream.0;
             let status = s.status.map_or(-1, i32::from);
@@ -2282,6 +2157,7 @@ impl Request {
                      upload by RST"
                 ),
             );
+            reset(reading, stream, H2Error::STREAM_CLOSED);
         }
     }
 
@@ -2291,7 +2167,7 @@ impl Request {
         &mut self,
         cx: &mut StepCx<'_, H>,
         kind: ErrorKind,
-        after: &mut After,
+        reading: &mut InRead<'_>,
     ) -> Heard {
         let code = kind.number();
         let text = kind.message();
@@ -2302,25 +2178,38 @@ impl Request {
         );
         let s = self.stream();
         if let Some(id) = s.id {
-            after.resets.try_push((id, H2Error::STREAM_CLOSED)).ok();
+            reset(reading, id, H2Error::STREAM_CLOSED);
         }
         s.end = s.end.reset_by_us();
         Heard::Failed
     }
 
-    /// Hand on a line of the head (`h2_xfer_write_resp_hd`): once writing
+    /// Hand on a line of the head, and set the stream's receive window as
+    /// its transfer asks after (`h2_xfer_write_resp_hd`): once writing
     /// failed, nothing more is.
     fn h2_head_line<H: Host>(
         &mut self,
         cx: &mut StepCx<'_, H>,
         lease: &mut ConnLease,
+        stream: StreamId,
         line: &[u8],
+        reading: &mut InRead<'_>,
     ) {
         if self.stream().failed.is_some() {
             return;
         }
-        if let Err(e) = self.head_input(cx, lease, line, true) {
-            self.stream().failed = Some(e);
+        let was = cx.pause();
+        let written = self.head_input(cx, lease, line, true);
+        self.paused_by_write(cx, stream, was, reading);
+        self.stream().failed = written.err();
+        self.window_updated(cx, stream, reading);
+        if let Some(e) = self.stream().failed {
+            let (id, code, len) = (stream.0, e.number(), line.len());
+            trace::of(
+                cx,
+                H2,
+                format_args!("[{id}] error {code} writing {len} bytes of headers"),
+            );
         }
     }
 

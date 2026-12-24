@@ -28,6 +28,29 @@ const DEFERRED: FrameError = FrameError {
     fatal: false,
 };
 
+impl Streams for Counted {
+    fn set_stream_window(&mut self, _: StreamId, _: i32) -> Result<(), FrameError> {
+        self.count();
+        Ok(())
+    }
+    fn stream_window(&self, _: StreamId) -> i32 {
+        self.count();
+        7
+    }
+    fn consume(&mut self, _: StreamId, _: usize) -> Result<(), FrameError> {
+        self.count();
+        Ok(())
+    }
+    fn resume(&mut self, _: StreamId) -> Result<(), FrameError> {
+        self.count();
+        Ok(())
+    }
+    fn reset(&mut self, _: StreamId, _: H2Error) -> Result<(), FrameError> {
+        self.count();
+        Ok(())
+    }
+}
+
 impl Session for Counted {
     fn submit_settings(&mut self, _: &[Setting]) -> Result<(), FrameError> {
         self.count();
@@ -50,11 +73,7 @@ impl Session for Counted {
         self.count();
         Ok(StreamId(1))
     }
-    fn recv(
-        &mut self,
-        bytes: &[u8],
-        _: &mut dyn FnMut(Event<'_>) -> Heard,
-    ) -> Result<usize, FrameError> {
+    fn recv(&mut self, bytes: &[u8], _: &mut Hears<'_>) -> Result<usize, FrameError> {
         self.count();
         Ok(bytes.len())
     }
@@ -66,14 +85,6 @@ impl Session for Counted {
     ) -> Result<(), FrameError> {
         self.count();
         Ok(())
-    }
-    fn set_stream_window(&mut self, _: StreamId, _: i32) -> Result<(), FrameError> {
-        self.count();
-        Ok(())
-    }
-    fn stream_window(&self, _: StreamId) -> i32 {
-        self.count();
-        7
     }
     fn stream_recv_length(&self, _: StreamId) -> i32 {
         self.count();
@@ -94,18 +105,6 @@ impl Session for Counted {
     fn stream_remote_window(&self, _: StreamId) -> i32 {
         self.count();
         7
-    }
-    fn consume(&mut self, _: StreamId, _: usize) -> Result<(), FrameError> {
-        self.count();
-        Ok(())
-    }
-    fn resume(&mut self, _: StreamId) -> Result<(), FrameError> {
-        self.count();
-        Ok(())
-    }
-    fn reset(&mut self, _: StreamId, _: H2Error) -> Result<(), FrameError> {
-        self.count();
-        Ok(())
     }
     fn goaway(&mut self, _: H2Error, _: &[u8]) -> Result<(), FrameError> {
         self.count();
@@ -152,7 +151,7 @@ fn every_call(s: &mut Latched) -> Vec<Result<i64, FrameError>> {
         s.set_local_window(1).map(|()| 0),
         s.submit_request(&[], false, 16).map(|id| i64::from(id.0)),
         s.upgrade(b"", false).map(|id| i64::from(id.0)),
-        s.recv(b"ab", &mut events).map(|n| n as i64),
+        s.recv(b"ab", &mut |_, _| Heard::Fine).map(|n| n as i64),
         s.send(
             &mut |_| Took::Blocked,
             &mut |_, _| BodyRead::Later,

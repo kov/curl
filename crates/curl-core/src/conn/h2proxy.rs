@@ -19,7 +19,7 @@ use crate::conn::layer::LayerCalls as _;
 use crate::error::{AGAIN_NUMBER, ErrorKind};
 use crate::http2::{
     BodyRead, DEFAULT_WEIGHT, Event, FrameError, H2Error, Heard, Http2, Latched, Session, Setting,
-    StreamId, Took,
+    StreamId, Streams, Took,
 };
 
 /// What the session reads and writes at a time (`PROXY_H2_CHUNK_SIZE`).
@@ -616,7 +616,7 @@ impl H2Proxy {
         while !input.is_empty() {
             let blen = input.len();
             let mut oom = false;
-            let read = session.recv(input, &mut |event| {
+            let read = session.recv(input, &mut |_, event| {
                 if let Event::GoAway { last_stream, .. } = event {
                     *goaway = Some(last_stream);
                 }

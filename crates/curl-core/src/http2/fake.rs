@@ -54,8 +54,8 @@ use std::fmt::Write as _;
 use curl_alloc::OutOfMemory;
 
 use super::{
-    BodyRead, DataWindow, Event, Frame, FrameError, FrameKind, H2Error, Heard, Http2, Session,
-    Setting, StreamId, Took, Wants,
+    BodyRead, DataWindow, Event, Frame, FrameError, FrameKind, H2Error, Heard, Hears, Http2,
+    Session, Setting, StreamId, Streams, Took, Wants,
 };
 
 /// The longest header block nghttp2 sends by default
@@ -206,6 +206,10 @@ struct Stream {
     /// It has a body to read.
     body: bool,
     closed: bool,
+    /// The client reset it, which has not gone: what comes on it is
+    /// ignored, and another reset is not queued
+    /// (`NGHTTP2_STREAM_CLOSING`).
+    closing: bool,
     /// Its receive window, less 64 KiB, its start.
     window: i32,
     /// What the client used of its data and did not tell the peer yet.
@@ -368,7 +372,9 @@ impl FakeSession {
         events(Event::Sent(described(&frame, &self.goaway_debug)));
         if let Some(id) = ends {
             self.stream(id).unwrap().local_end = true;
-            self.maybe_close(id, events);
+            if let Some(closed) = self.maybe_close(id) {
+                events(closed);
+            }
         }
         Ok(true)
     }
@@ -401,27 +407,22 @@ impl FakeSession {
         id != 0 && self.open(id).is_none()
     }
 
-    /// Close `id` if both its sides are done, telling `events`.
-    fn maybe_close(&mut self, id: i32, events: &mut dyn FnMut(Event<'_>) -> Heard) -> Heard {
-        let Some(s) = self.stream(id) else {
-            return Heard::Fine;
-        };
+    /// Close `id` if both its sides are done: what to tell of it then.
+    fn maybe_close(&mut self, id: i32) -> Option<Event<'static>> {
+        let s = self.stream(id)?;
         if s.local_end && s.remote_end && !s.closed {
             s.closed = true;
-            return events(Event::Closed {
+            return Some(Event::Closed {
                 stream: StreamId(id),
                 error: H2Error::NO_ERROR,
             });
         }
-        Heard::Fine
+        None
     }
 
     /// One whole frame from the front of the input, read and told: how
     /// many bytes it was, or none if it is not all there.
-    fn frame(
-        &mut self,
-        events: &mut dyn FnMut(Event<'_>) -> Heard,
-    ) -> Result<Option<usize>, FrameError> {
+    fn frame(&mut self, events: &mut Hears<'_>) -> Result<Option<usize>, FrameError> {
         let input = std::mem::take(&mut self.input);
         let r = self.frame_of(&input, events);
         self.input = input;
@@ -431,7 +432,7 @@ impl FakeSession {
     fn frame_of(
         &mut self,
         input: &[u8],
-        events: &mut dyn FnMut(Event<'_>) -> Heard,
+        events: &mut Hears<'_>,
     ) -> Result<Option<usize>, FrameError> {
         let bad = FrameError {
             code: -505,
@@ -481,15 +482,19 @@ impl FakeSession {
                     flags: 0,
                     kind: FrameKind::Settings,
                 };
-                check(events(Event::Received(frame)))?;
-                check(events(Event::Settings {
-                    max_concurrent: self.max_concurrent.unwrap_or(u32::MAX),
-                    enable_push: true,
-                }))?;
+                check(events(self, Event::Received(frame)))?;
+                let max_concurrent = self.max_concurrent.unwrap_or(u32::MAX);
+                check(events(
+                    self,
+                    Event::Settings {
+                        max_concurrent,
+                        enable_push: true,
+                    },
+                ))?;
                 Ok(Some(nl + 1))
             }
             "P" => {
-                check(events(Event::Received(described(&input[..nl], &[]))))?;
+                check(events(self, Event::Received(described(&input[..nl], &[]))))?;
                 Ok(Some(nl + 1))
             }
             "XE" => {
@@ -516,11 +521,14 @@ impl FakeSession {
                 {
                     s.granted += num(2)?;
                 }
-                check(events(Event::Received(described(&input[..nl], &[]))))?;
+                check(events(self, Event::Received(described(&input[..nl], &[]))))?;
                 // Stream 0's is the connection's.
-                check(events(Event::WindowUpdate {
-                    stream: Some(StreamId(id)).filter(|s| s.0 != 0),
-                }))?;
+                check(events(
+                    self,
+                    Event::WindowUpdate {
+                        stream: Some(StreamId(id)).filter(|s| s.0 != 0),
+                    },
+                ))?;
                 Ok(Some(nl + 1))
             }
             "PP" => {
@@ -531,14 +539,17 @@ impl FakeSession {
                 };
                 for field in fields {
                     let (name, value) = split_field(field).ok_or(bad)?;
-                    check(events(Event::PushField {
-                        stream: StreamId(id),
-                        name,
-                        value,
-                    }))?;
+                    check(events(
+                        self,
+                        Event::PushField {
+                            stream: StreamId(id),
+                            name,
+                            value,
+                        },
+                    ))?;
                 }
                 let frame = described(&input[..nl + 1 + at], &[]);
-                check(events(Event::Received(frame)))?;
+                check(events(self, Event::Received(frame)))?;
                 // The client sends nothing on a pushed stream.
                 own(|| {
                     self.streams.push((
@@ -549,10 +560,13 @@ impl FakeSession {
                         },
                     ));
                 });
-                check(events(Event::Promised {
-                    stream: StreamId(id),
-                    promised: StreamId(promised),
-                }))?;
+                check(events(
+                    self,
+                    Event::Promised {
+                        stream: StreamId(id),
+                        promised: StreamId(promised),
+                    },
+                ))?;
                 Ok(Some(nl + 1 + at))
             }
             "H" => {
@@ -563,34 +577,48 @@ impl FakeSession {
                         let lines = own(|| whole_lines(&input[nl + 1..]));
                         for field in &lines[self.fields_told..] {
                             let (name, value) = split_field(field).ok_or(bad)?;
-                            check(events(Event::Header {
-                                stream: StreamId(id),
-                                name,
-                                value,
-                            }))?;
+                            check(events(
+                                self,
+                                Event::Header {
+                                    stream: StreamId(id),
+                                    name,
+                                    value,
+                                },
+                            ))?;
                         }
                         self.fields_told = lines.len();
                     }
                     return Ok(None);
                 };
+                if self.stream(id).is_some_and(|s| s.closing) {
+                    return Ok(Some(nl + 1 + at));
+                }
                 for field in &fields[std::mem::take(&mut self.fields_told)..] {
                     let (name, value) = split_field(field).ok_or(bad)?;
-                    check(events(Event::Header {
-                        stream: StreamId(id),
-                        name,
-                        value,
-                    }))?;
+                    check(events(
+                        self,
+                        Event::Header {
+                            stream: StreamId(id),
+                            name,
+                            value,
+                        },
+                    ))?;
                 }
                 let frame = described(&input[..nl + 1 + at], &[]);
-                check(events(Event::Received(frame)))?;
-                check(events(Event::HeadersDone {
-                    stream: StreamId(id),
-                    end_stream: end,
-                }))?;
+                check(events(self, Event::Received(frame)))?;
+                check(events(
+                    self,
+                    Event::HeadersDone {
+                        stream: StreamId(id),
+                        end_stream: end,
+                    },
+                ))?;
                 if end && let Some(s) = self.stream(id) {
                     s.remote_end = true;
                 }
-                check(self.maybe_close(id, events))?;
+                if let Some(closed) = self.maybe_close(id) {
+                    check(events(self, closed))?;
+                }
                 Ok(Some(nl + 1 + at))
             }
             "D" => {
@@ -600,15 +628,21 @@ impl FakeSession {
                 let Some(bytes) = input.get(nl + 1..nl + 1 + len) else {
                     return Ok(None);
                 };
+                if self.stream(id).is_some_and(|s| s.closing) {
+                    return Ok(Some(nl + 1 + len));
+                }
                 if !bytes.is_empty() {
                     if let Some(s) = self.stream(id) {
                         s.received += i32::try_from(len).expect("a frame fits a window");
                     }
                     self.local_window -= i32::try_from(len).expect("a frame fits a window");
-                    check(events(Event::Data {
-                        stream: StreamId(id),
-                        bytes,
-                    }))?;
+                    check(events(
+                        self,
+                        Event::Data {
+                            stream: StreamId(id),
+                            bytes,
+                        },
+                    ))?;
                 }
                 let mut frame = described(&input[..nl], &[]);
                 let window = (
@@ -620,34 +654,45 @@ impl FakeSession {
                     padlen: 0,
                     window: DataWindow::new(&ask),
                 };
-                check(events(Event::Received(frame)))?;
+                check(events(self, Event::Received(frame)))?;
                 if end {
-                    check(events(Event::DataEnd {
-                        stream: StreamId(id),
-                    }))?;
+                    check(events(
+                        self,
+                        Event::DataEnd {
+                            stream: StreamId(id),
+                        },
+                    ))?;
                     if let Some(s) = self.stream(id) {
                         s.remote_end = true;
                     }
-                    check(self.maybe_close(id, events))?;
+                    if let Some(closed) = self.maybe_close(id) {
+                        check(events(self, closed))?;
+                    }
                 }
                 Ok(Some(nl + 1 + len))
             }
             "R" => {
                 let id = num(1)? as i32;
                 let code = num(2)? as u32;
-                check(events(Event::Received(described(&input[..nl], &[]))))?;
-                check(events(Event::Reset {
-                    stream: StreamId(id),
-                    error: H2Error(code),
-                }))?;
+                check(events(self, Event::Received(described(&input[..nl], &[]))))?;
+                check(events(
+                    self,
+                    Event::Reset {
+                        stream: StreamId(id),
+                        error: H2Error(code),
+                    },
+                ))?;
                 if let Some(s) = self.stream(id)
                     && !s.closed
                 {
                     s.closed = true;
-                    check(events(Event::Closed {
-                        stream: StreamId(id),
-                        error: H2Error(code),
-                    }))?;
+                    check(events(
+                        self,
+                        Event::Closed {
+                            stream: StreamId(id),
+                            error: H2Error(code),
+                        },
+                    ))?;
                 }
                 Ok(Some(nl + 1))
             }
@@ -655,11 +700,14 @@ impl FakeSession {
                 let last = num(1)? as i32;
                 let code = num(2)? as u32;
                 self.goaway = true;
-                check(events(Event::Received(described(&input[..nl], &[]))))?;
-                check(events(Event::GoAway {
-                    last_stream: StreamId(last),
-                    error: H2Error(code),
-                }))?;
+                check(events(self, Event::Received(described(&input[..nl], &[]))))?;
+                check(events(
+                    self,
+                    Event::GoAway {
+                        last_stream: StreamId(last),
+                        error: H2Error(code),
+                    },
+                ))?;
                 let refused: Vec<i32> = own(|| {
                     self.streams
                         .iter()
@@ -669,15 +717,99 @@ impl FakeSession {
                 });
                 for id in refused {
                     self.stream(id).unwrap().closed = true;
-                    check(events(Event::Closed {
-                        stream: StreamId(id),
-                        error: super::H2Error::REFUSED_STREAM,
-                    }))?;
+                    check(events(
+                        self,
+                        Event::Closed {
+                            stream: StreamId(id),
+                            error: super::H2Error::REFUSED_STREAM,
+                        },
+                    ))?;
                 }
                 Ok(Some(nl + 1))
             }
             _ => Err(bad),
         }
+    }
+}
+
+impl Streams for FakeSession {
+    fn set_stream_window(&mut self, stream: StreamId, size: i32) -> Result<(), FrameError> {
+        let Some(s) = self.open(stream.0) else {
+            return Ok(());
+        };
+        match s.window_fails.take() {
+            Some(true) => {
+                return Err(FrameError {
+                    code: -901,
+                    text: "Out of memory",
+                    fatal: true,
+                });
+            }
+            Some(false) => {
+                return Err(FrameError {
+                    code: -501,
+                    text: "Invalid argument",
+                    fatal: false,
+                });
+            }
+            None => {}
+        }
+        // Growing it, nghttp2 tells the peer by how much itself.
+        let by = size - STREAM_WINDOW - s.window;
+        s.window = size - STREAM_WINDOW;
+        if by > 0 {
+            let id = stream.0;
+            own(|| self.queued.push_back(format!("U {id} {by}\n").into_bytes()));
+        }
+        Ok(())
+    }
+
+    fn stream_window(&self, stream: StreamId) -> i32 {
+        count(|c| c.recv_windows += 1);
+        self.streams
+            .iter()
+            .find(|(i, s)| *i == stream.0 && !s.closed)
+            .map_or(-1, |(_, s)| s.window + STREAM_WINDOW)
+    }
+
+    fn consume(&mut self, stream: StreamId, n: usize) -> Result<(), FrameError> {
+        let id = stream.0;
+        let Some(s) = self.open(id) else {
+            return Ok(());
+        };
+        s.consumed += i32::try_from(n).expect("a read fits a window");
+        let window = s.window + STREAM_WINDOW;
+        if window > 0 && s.consumed >= window / 2 {
+            let by = std::mem::take(&mut s.consumed);
+            s.received -= by;
+            own(|| self.queued.push_back(format!("U {id} {by}\n").into_bytes()));
+        }
+        Ok(())
+    }
+
+    fn resume(&mut self, stream: StreamId) -> Result<(), FrameError> {
+        count(|c| c.resume += 1);
+        if let Some(s) = self.stream(stream.0) {
+            s.deferred = false;
+        }
+        Ok(())
+    }
+
+    fn reset(&mut self, stream: StreamId, error: H2Error) -> Result<(), FrameError> {
+        let id = stream.0;
+        // One already closed is not sent, as nghttp2 drops it.
+        if self.stream(id).is_some_and(|s| s.closed || s.closing) {
+            return Ok(());
+        }
+        if let Some(s) = self.stream(id) {
+            s.closing = true;
+        }
+        own(|| {
+            self.queued
+                .push_back(format!("R {id} {error}\n").into_bytes());
+            self.resets.push((id, error));
+        });
+        Ok(())
     }
 }
 
@@ -743,11 +875,7 @@ impl Session for FakeSession {
         Ok(StreamId(1))
     }
 
-    fn recv(
-        &mut self,
-        bytes: &[u8],
-        events: &mut dyn FnMut(Event<'_>) -> Heard,
-    ) -> Result<usize, FrameError> {
+    fn recv(&mut self, bytes: &[u8], events: &mut Hears<'_>) -> Result<usize, FrameError> {
         own(|| self.input.extend_from_slice(bytes));
         while let Some(n) = self.frame(events)? {
             self.input.drain(..n);
@@ -765,6 +893,10 @@ impl Session for FakeSession {
         // A stream the client reset closes as its RST_STREAM goes, as
         // nghttp2 tells it.
         for (id, error) in std::mem::take(&mut self.resets) {
+            let Some(s) = self.open(id) else {
+                continue;
+            };
+            s.closed = true;
             events(Event::Closed {
                 stream: StreamId(id),
                 error,
@@ -861,60 +993,6 @@ impl Session for FakeSession {
         Ok(())
     }
 
-    fn consume(&mut self, stream: StreamId, n: usize) -> Result<(), FrameError> {
-        let id = stream.0;
-        let Some(s) = self.open(id) else {
-            return Ok(());
-        };
-        s.consumed += i32::try_from(n).expect("a read fits a window");
-        let window = s.window + STREAM_WINDOW;
-        if window > 0 && s.consumed >= window / 2 {
-            let by = std::mem::take(&mut s.consumed);
-            s.received -= by;
-            own(|| self.queued.push_back(format!("U {id} {by}\n").into_bytes()));
-        }
-        Ok(())
-    }
-
-    fn set_stream_window(&mut self, stream: StreamId, size: i32) -> Result<(), FrameError> {
-        let Some(s) = self.open(stream.0) else {
-            return Ok(());
-        };
-        match s.window_fails.take() {
-            Some(true) => {
-                return Err(FrameError {
-                    code: -901,
-                    text: "Out of memory",
-                    fatal: true,
-                });
-            }
-            Some(false) => {
-                return Err(FrameError {
-                    code: -501,
-                    text: "Invalid argument",
-                    fatal: false,
-                });
-            }
-            None => {}
-        }
-        // Growing it, nghttp2 tells the peer by how much itself.
-        let by = size - STREAM_WINDOW - s.window;
-        s.window = size - STREAM_WINDOW;
-        if by > 0 {
-            let id = stream.0;
-            own(|| self.queued.push_back(format!("U {id} {by}\n").into_bytes()));
-        }
-        Ok(())
-    }
-
-    fn stream_window(&self, stream: StreamId) -> i32 {
-        count(|c| c.recv_windows += 1);
-        self.streams
-            .iter()
-            .find(|(i, s)| *i == stream.0 && !s.closed)
-            .map_or(-1, |(_, s)| s.window + STREAM_WINDOW)
-    }
-
     fn stream_recv_length(&self, stream: StreamId) -> i32 {
         count(|c| c.recv_windows += 1);
         self.streams
@@ -947,33 +1025,6 @@ impl Session for FakeSession {
             .map_or(-1, |(_, s)| {
                 i32::try_from(self.send_room(s)).unwrap_or(i32::MAX)
             })
-    }
-
-    fn resume(&mut self, stream: StreamId) -> Result<(), FrameError> {
-        count(|c| c.resume += 1);
-        if let Some(s) = self.stream(stream.0) {
-            s.deferred = false;
-        }
-        Ok(())
-    }
-
-    fn reset(&mut self, stream: StreamId, error: H2Error) -> Result<(), FrameError> {
-        let id = stream.0;
-        // One already closed is not sent, as nghttp2 drops it.
-        if self.stream(id).is_some_and(|s| s.closed) {
-            return Ok(());
-        }
-        own(|| {
-            self.queued
-                .push_back(format!("R {id} {error}\n").into_bytes());
-            if let Some(s) = self.stream(id)
-                && !s.closed
-            {
-                s.closed = true;
-                self.resets.push((id, error));
-            }
-        });
-        Ok(())
     }
 
     fn goaway(&mut self, error: H2Error, debug: &[u8]) -> Result<(), FrameError> {
@@ -1028,7 +1079,7 @@ mod tests {
             .map(|bytes| {
                 let mut seen = Vec::new();
                 session
-                    .recv(bytes, &mut |event| {
+                    .recv(bytes, &mut |_, event| {
                         seen.push(match event {
                             Event::Header { name, .. } => String::from_utf8(name.to_vec()).unwrap(),
                             Event::HeadersDone { .. } => "done".to_owned(),

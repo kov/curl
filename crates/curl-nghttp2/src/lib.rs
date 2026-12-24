@@ -18,8 +18,8 @@ use curl_alloc::{OutOfMemory, TryVec as _, try_box};
 
 use curl_core::http2::Http2;
 pub use curl_core::http2::{
-    BodyRead, DataWindow, Event, Frame, FrameError, FrameKind, H2Error, Heard, Setting, StreamId,
-    Took, Wants,
+    BodyRead, DataWindow, Event, Frame, FrameError, FrameKind, H2Error, Heard, Hears, Setting,
+    StreamId, Streams, Took, Wants,
 };
 
 /// The library, as the handles are given it.
@@ -129,7 +129,7 @@ struct Lent {
 type OutSink = dyn FnMut(&[u8]) -> Took;
 
 /// What hears what the session read.
-type EventSink = dyn FnMut(Event<'_>) -> Heard;
+type EventSink = Hears<'static>;
 
 /// What reads a request's body: the stream's, into the room given.
 type BodySource = dyn FnMut(StreamId, &mut [u8]) -> BodyRead;
@@ -279,6 +279,64 @@ impl Session {
     }
 }
 
+/// The streams of a session: its own between its calls, and what hears a
+/// read reaches the session reading through, as nghttp2 lets a callback.
+/// Made of a session alive for as long as it is used.
+struct Raw(NonNull<sys::nghttp2_session>);
+
+impl Streams for Raw {
+    fn set_stream_window(&mut self, stream: StreamId, size: i32) -> Result<(), FrameError> {
+        // SAFETY: the session.
+        check_h2(unsafe {
+            sys::nghttp2_session_set_local_window_size(self.0.as_ptr(), 0, stream.0, size)
+        })
+    }
+
+    fn stream_window(&self, stream: StreamId) -> i32 {
+        // SAFETY: the session.
+        unsafe {
+            sys::nghttp2_session_get_stream_effective_local_window_size(self.0.as_ptr(), stream.0)
+        }
+    }
+
+    fn consume(&mut self, stream: StreamId, n: usize) -> Result<(), FrameError> {
+        // SAFETY: the session.
+        check_h2(unsafe { sys::nghttp2_session_consume(self.0.as_ptr(), stream.0, n) })
+    }
+
+    fn resume(&mut self, stream: StreamId) -> Result<(), FrameError> {
+        // SAFETY: the session.
+        check_h2(unsafe { sys::nghttp2_session_resume_data(self.0.as_ptr(), stream.0) })
+    }
+
+    fn reset(&mut self, stream: StreamId, code: H2Error) -> Result<(), FrameError> {
+        // SAFETY: the session.
+        check_h2(unsafe { sys::nghttp2_submit_rst_stream(self.0.as_ptr(), 0, stream.0, code.0) })
+    }
+}
+
+impl Streams for Session {
+    fn set_stream_window(&mut self, stream: StreamId, size: i32) -> Result<(), FrameError> {
+        self.streams().set_stream_window(stream, size)
+    }
+
+    fn stream_window(&self, stream: StreamId) -> i32 {
+        self.streams().stream_window(stream)
+    }
+
+    fn consume(&mut self, stream: StreamId, n: usize) -> Result<(), FrameError> {
+        self.streams().consume(stream, n)
+    }
+
+    fn resume(&mut self, stream: StreamId) -> Result<(), FrameError> {
+        self.streams().resume(stream)
+    }
+
+    fn reset(&mut self, stream: StreamId, error: H2Error) -> Result<(), FrameError> {
+        self.streams().reset(stream, error)
+    }
+}
+
 impl curl_core::http2::Session for Session {
     fn submit_settings(&mut self, settings: &[Setting]) -> Result<(), FrameError> {
         let (iv, n) = entries(settings);
@@ -363,19 +421,12 @@ impl curl_core::http2::Session for Session {
         Ok(StreamId(1))
     }
 
-    fn recv(
-        &mut self,
-        bytes: &[u8],
-        events: &mut dyn FnMut(Event<'_>) -> Heard,
-    ) -> Result<usize, FrameError> {
-        let events: *mut (dyn FnMut(Event<'_>) -> Heard + '_) = events;
+    fn recv(&mut self, bytes: &[u8], events: &mut Hears<'_>) -> Result<usize, FrameError> {
+        let events: *mut Hears<'_> = events;
         // SAFETY: lent for the call only; taken back below, before
         // `events` goes out of scope.
-        self.lent().events = Some(unsafe {
-            core::mem::transmute::<*mut (dyn FnMut(Event<'_>) -> Heard + '_), *mut EventSink>(
-                events,
-            )
-        });
+        self.lent().events =
+            Some(unsafe { core::mem::transmute::<*mut Hears<'_>, *mut EventSink>(events) });
         // SAFETY: the session and the bytes, which outlive the call.
         let n = unsafe {
             sys::nghttp2_session_mem_recv2(self.raw.as_ptr(), bytes.as_ptr(), bytes.len())
@@ -403,13 +454,11 @@ impl curl_core::http2::Session for Session {
                 *mut BodySource,
             >(body)
         });
-        let events: *mut (dyn FnMut(Event<'_>) -> Heard + '_) = events;
+        let mut sent = |_: &mut dyn Streams, event: Event<'_>| events(event);
+        let events: *mut Hears<'_> = &mut sent;
         // SAFETY: as above.
-        self.lent().events = Some(unsafe {
-            core::mem::transmute::<*mut (dyn FnMut(Event<'_>) -> Heard + '_), *mut EventSink>(
-                events,
-            )
-        });
+        self.lent().events =
+            Some(unsafe { core::mem::transmute::<*mut Hears<'_>, *mut EventSink>(events) });
         // SAFETY: the session; what its callbacks reach is lent above.
         let r = check_h2(unsafe { sys::nghttp2_session_send(self.raw.as_ptr()) });
         let lent = self.lent();
@@ -417,25 +466,6 @@ impl curl_core::http2::Session for Session {
         lent.body = None;
         lent.events = None;
         r
-    }
-
-    fn consume(&mut self, stream: StreamId, n: usize) -> Result<(), FrameError> {
-        // SAFETY: the session.
-        check_h2(unsafe { sys::nghttp2_session_consume(self.raw.as_ptr(), stream.0, n) })
-    }
-
-    fn set_stream_window(&mut self, stream: StreamId, size: i32) -> Result<(), FrameError> {
-        // SAFETY: the session.
-        check_h2(unsafe {
-            sys::nghttp2_session_set_local_window_size(self.raw.as_ptr(), 0, stream.0, size)
-        })
-    }
-
-    fn stream_window(&self, stream: StreamId) -> i32 {
-        // SAFETY: the session.
-        unsafe {
-            sys::nghttp2_session_get_stream_effective_local_window_size(self.raw.as_ptr(), stream.0)
-        }
     }
 
     fn stream_recv_length(&self, stream: StreamId) -> i32 {
@@ -469,16 +499,6 @@ impl curl_core::http2::Session for Session {
     fn stream_remote_window(&self, stream: StreamId) -> i32 {
         // SAFETY: the session; a stream it does not know answers -1.
         unsafe { sys::nghttp2_session_get_stream_remote_window_size(self.raw.as_ptr(), stream.0) }
-    }
-
-    fn resume(&mut self, stream: StreamId) -> Result<(), FrameError> {
-        // SAFETY: the session.
-        check_h2(unsafe { sys::nghttp2_session_resume_data(self.raw.as_ptr(), stream.0) })
-    }
-
-    fn reset(&mut self, stream: StreamId, code: H2Error) -> Result<(), FrameError> {
-        // SAFETY: the session.
-        check_h2(unsafe { sys::nghttp2_submit_rst_stream(self.raw.as_ptr(), 0, stream.0, code.0) })
     }
 
     fn goaway(&mut self, code: H2Error, debug: &[u8]) -> Result<(), FrameError> {
@@ -600,6 +620,13 @@ impl Session {
     }
 }
 
+impl Session {
+    /// Its streams, reached with no callback running.
+    fn streams(&self) -> Raw {
+        Raw(self.raw)
+    }
+}
+
 impl Drop for Session {
     fn drop(&mut self) {
         // SAFETY: the session, not used again.
@@ -645,14 +672,16 @@ impl<T> Drop for Owned<T> {
 ///
 /// # Safety
 ///
-/// `user` is the session's user data, its `Lent`.
-unsafe fn tell(user: *mut c_void, event: Event<'_>) -> c_int {
+/// `session` is the library's session, in one of its callbacks, and
+/// `user` its user data, its `Lent`.
+unsafe fn tell(session: *mut sys::nghttp2_session, user: *mut c_void, event: Event<'_>) -> c_int {
     // SAFETY: as the caller guarantees.
     let lent = unsafe { &*user.cast::<Lent>() };
+    let mut streams = Raw(NonNull::new(session).expect("a callback's session"));
     match lent.events {
         // SAFETY: lent by `recv` or `send` for the call that runs this
         // callback.
-        Some(events) => match unsafe { (*events)(event) } {
+        Some(events) => match unsafe { (*events)(&mut streams, event) } {
             Heard::Fine => 0,
             Heard::Failed => sys::NGHTTP2_ERR_CALLBACK_FAILURE,
         },
@@ -764,7 +793,7 @@ unsafe extern "C" fn on_frame_send(
     // What a frame sent is told fails nothing: the library's own GOAWAY
     // has failed the session already.
     // SAFETY: the session's user data.
-    let _heard = unsafe { tell(user, Event::Sent(frame)) };
+    let _heard = unsafe { tell(session, user, Event::Sent(frame)) };
     0
 }
 
@@ -787,7 +816,7 @@ unsafe extern "C" fn on_frame_recv(
     // SAFETY: the library's frame, in its callback.
     let whole = unsafe { describe(frame, &window) };
     // SAFETY: the session's user data.
-    let told = unsafe { tell(user, Event::Received(whole)) };
+    let told = unsafe { tell(session, user, Event::Received(whole)) };
     if told != 0 {
         return told;
     }
@@ -850,7 +879,7 @@ unsafe extern "C" fn on_frame_recv(
         _ => return 0,
     };
     // SAFETY: the session's user data.
-    unsafe { tell(user, event) }
+    unsafe { tell(session, user, event) }
 }
 
 /// # Safety
@@ -858,7 +887,7 @@ unsafe extern "C" fn on_frame_recv(
 /// Called by the library with a field it read and the session's user
 /// data.
 unsafe extern "C" fn on_header(
-    _session: *mut sys::nghttp2_session,
+    session: *mut sys::nghttp2_session,
     frame: *const sys::nghttp2_frame,
     name: *const u8,
     namelen: usize,
@@ -891,7 +920,7 @@ unsafe extern "C" fn on_header(
         }
     };
     // SAFETY: the session's user data.
-    unsafe { tell(user, event) }
+    unsafe { tell(session, user, event) }
 }
 
 /// # Safety
@@ -899,7 +928,7 @@ unsafe extern "C" fn on_header(
 /// Called by the library with body bytes it read and the session's user
 /// data.
 unsafe extern "C" fn on_data(
-    _session: *mut sys::nghttp2_session,
+    session: *mut sys::nghttp2_session,
     _flags: u8,
     stream: i32,
     data: *const u8,
@@ -911,6 +940,7 @@ unsafe extern "C" fn on_data(
     // SAFETY: the session's user data.
     unsafe {
         tell(
+            session,
             user,
             Event::Data {
                 stream: StreamId(stream),
@@ -925,7 +955,7 @@ unsafe extern "C" fn on_data(
 /// Called by the library as a stream closes, with the session's user
 /// data.
 unsafe extern "C" fn on_close(
-    _session: *mut sys::nghttp2_session,
+    session: *mut sys::nghttp2_session,
     stream: i32,
     error: u32,
     user: *mut c_void,
@@ -933,6 +963,7 @@ unsafe extern "C" fn on_close(
     // SAFETY: the session's user data.
     unsafe {
         tell(
+            session,
             user,
             Event::Closed {
                 stream: StreamId(stream),

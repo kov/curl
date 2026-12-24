@@ -308,7 +308,7 @@ fn a_tunnel_whose_session_ended_is_dead_and_says_no_goodbye() {
         if ended {
             // A frame its reader fails ends the session, as nghttp2's
             // callback failure does.
-            let read = p.session.recv(b"S\n", &mut |_| Heard::Failed);
+            let read = p.session.recv(b"S\n", &mut |_, _| Heard::Failed);
             assert!(read.is_err_and(|e| e.fatal), "{read:?}");
         }
         let socket = Scripted::default();

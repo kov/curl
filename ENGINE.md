@@ -2354,6 +2354,13 @@ response comes on stream 1, the head parser reads a new head in HTTP/2 (`HeadPar
 and what followed the 101 is fed to the session (`Curl_http2_upgrade`). A server that does not
 take it answers in HTTP/1.1.
 
+**What hears a read calls the session.** nghttp2 lets its callbacks call into the session that
+reads, and C's do: a stream's window set as its bytes are written, those bytes consumed, a reset
+asked for as a frame is heard. `Session::recv` lends its hearer the calls a callback may make
+(`http2::Streams`; `InRead` with the connection's routes), so each is made where C makes it, in
+C's order, and nothing is gathered for after the read. A fatal failure of one ends the session
+there and is what the read comes to (`Latched::recv`, `Curl_ngh2_session_mem_recv`).
+
 **The connection's life.** An idle HTTP/2 connection with input waiting is not dead as an HTTP/1
 one is: the session's `is_alive` reads the frames (a SETTINGS or PING), and it is alive unless the
 session failed, a GOAWAY came or the session wants nothing more (`http2_connisalive`). The

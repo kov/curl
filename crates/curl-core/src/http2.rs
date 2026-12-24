@@ -294,8 +294,34 @@ pub trait Http2: fmt::Debug + Send + Sync {
     fn settings_payload(&self, settings: &[Setting], out: &mut [u8]) -> Result<usize, FrameError>;
 }
 
+/// What is done to a session's streams, between its calls or by what
+/// hears a read of it, as C's callbacks call into the session reading.
+pub trait Streams {
+    /// Set `stream`'s receive window to `size`, which may tell the peer
+    /// if it grows (`nghttp2_session_set_local_window_size`).
+    fn set_stream_window(&mut self, stream: StreamId, size: i32) -> Result<(), FrameError>;
+
+    /// `stream`'s receive window as the session keeps it
+    /// (`nghttp2_session_get_stream_effective_local_window_size`).
+    fn stream_window(&self, stream: StreamId) -> i32;
+
+    /// The caller has used `n` bytes of `stream`'s data: its window opens
+    /// by as much.
+    fn consume(&mut self, stream: StreamId, n: usize) -> Result<(), FrameError>;
+
+    /// A body that said `Later` has more.
+    fn resume(&mut self, stream: StreamId) -> Result<(), FrameError>;
+
+    /// Reset `stream` with `error`.
+    fn reset(&mut self, stream: StreamId, error: H2Error) -> Result<(), FrameError>;
+}
+
+/// What hears a read of a session: each event, with the streams of the
+/// session reading.
+pub type Hears<'a> = dyn FnMut(&mut dyn Streams, Event<'_>) -> Heard + 'a;
+
 /// A client session (`nghttp2_session`).
-pub trait Session: fmt::Debug + Send {
+pub trait Session: Streams + fmt::Debug + Send {
     /// Queue the client's SETTINGS.
     fn submit_settings(&mut self, settings: &[Setting]) -> Result<(), FrameError>;
 
@@ -319,11 +345,7 @@ pub trait Session: fmt::Debug + Send {
 
     /// Feed the session `bytes` the connection received: what it read is
     /// told to `events`, in order. How many it read.
-    fn recv(
-        &mut self,
-        bytes: &[u8],
-        events: &mut dyn FnMut(Event<'_>) -> Heard,
-    ) -> Result<usize, FrameError>;
+    fn recv(&mut self, bytes: &[u8], events: &mut Hears<'_>) -> Result<usize, FrameError>;
 
     /// The bytes the session wants sent, given to `out` as it frames
     /// them, which says what it took (`nghttp2_session_send`'s send
@@ -337,14 +359,6 @@ pub trait Session: fmt::Debug + Send {
         body: &mut dyn FnMut(StreamId, &mut [u8]) -> BodyRead,
         events: &mut dyn FnMut(Event<'_>) -> Heard,
     ) -> Result<(), FrameError>;
-
-    /// Set `stream`'s receive window to `size`, which may tell the peer
-    /// if it grows (`nghttp2_session_set_local_window_size`).
-    fn set_stream_window(&mut self, stream: StreamId, size: i32) -> Result<(), FrameError>;
-
-    /// `stream`'s receive window as the session keeps it
-    /// (`nghttp2_session_get_stream_effective_local_window_size`).
-    fn stream_window(&self, stream: StreamId) -> i32;
 
     /// What the peer sent on `stream` the caller has not consumed yet
     /// (`nghttp2_session_get_stream_effective_recv_data_length`); -1 for
@@ -366,16 +380,6 @@ pub trait Session: fmt::Debug + Send {
     /// What the peer lets the client send on `stream`
     /// (`nghttp2_session_get_stream_remote_window_size`).
     fn stream_remote_window(&self, stream: StreamId) -> i32;
-
-    /// The caller has used `n` bytes of `stream`'s data: its window opens
-    /// by as much.
-    fn consume(&mut self, stream: StreamId, n: usize) -> Result<(), FrameError>;
-
-    /// A body that said `Later` has more.
-    fn resume(&mut self, stream: StreamId) -> Result<(), FrameError>;
-
-    /// Reset `stream` with `error`.
-    fn reset(&mut self, stream: StreamId, error: H2Error) -> Result<(), FrameError>;
 
     /// Say goodbye with `error` and `debug` data, no stream of the
     /// peer's having been served.

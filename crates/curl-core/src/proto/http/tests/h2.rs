@@ -522,9 +522,7 @@ fn a_101_switches_an_upgrade_to_http2() {
 
 /// An error response that ends the upgraded stream has it reset, as C's
 /// build does: the stream holds no body's end (`on_stream_frame`'s
-/// END_STREAM with `body_eos` unset). The stream is closed by then, both
-/// its sides done, and the reset does not go (`DIVERGENCE.md`, "Frames C
-/// sends beside a transfer").
+/// END_STREAM with `body_eos` unset), though both its sides are done.
 #[test]
 fn an_upgraded_stream_ended_by_an_error_is_reset() {
     let reply: &[u8] = b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: h2c\r\n\r\n\
@@ -549,7 +547,7 @@ fn an_upgraded_stream_ended_by_an_error_is_reset() {
         "{text:?}"
     );
     let sent = String::from_utf8_lossy(&ran.request).into_owned();
-    assert!(!sent.contains("R 1 5\n"), "{sent}");
+    assert!(sent.contains("R 1 5\n"), "{sent}");
 }
 
 /// A body of unknown size asks for a 100 over HTTP/1.1, but not with an
@@ -876,6 +874,9 @@ fn a_refused_body_resets_its_stream_as_c_does() {
     let mut m = serving(Peer::Accepts, &[&talk]);
     let mut e = Easy::new();
     e.set_libraries(with_h2());
+    let components = crate::components::Components::new().unwrap();
+    components.configure(b"http/2");
+    e.set_components(Some(components));
     let ran = get_with(&mut m, e, "/", talk.clone(), |o| {
         o.http.version = HttpVersion::Http2Prior;
         o.callbacks.write = Some(Handler::write(Refuses).unwrap());
@@ -883,6 +884,15 @@ fn a_refused_body_resets_its_stream_as_c_does() {
     assert_eq!(ran.result, Err(ErrorKind::WriteError));
     let sent = String::from_utf8(talk.received()).unwrap();
     assert!(sent.contains("R 1 4294966394\n"), "{sent}");
+    // Its window is left as it was: the stream is done with.
+    let text = ran.seen.text();
+    let failed = "error 23 writing 5 bytes of data, RST-ing stream\n";
+    let at = text.iter().position(|l| l.contains(failed));
+    let after = &text[at.unwrap_or_else(|| panic!("{text:#?}"))..];
+    assert!(
+        !after.iter().any(|l| l.contains("local window")),
+        "{after:#?}"
+    );
 }
 
 /// A multi with a manual clock, its server answering on `talks`.
@@ -1740,11 +1750,10 @@ fn a_refusal_mid_upload_is_the_response() {
 }
 
 /// A refusal whose server resets the stream along with it, in the same
-/// read, has closed it by the time the client would reset it: no reset
-/// goes, where C's does (`DIVERGENCE.md`, "Frames C sends beside a
-/// transfer").
+/// read, has the stream reset all the same: the client asks for it as the
+/// refusal is read, before the server's reset is (test 14_05).
 #[test]
-fn a_stream_the_server_reset_with_its_error_is_not_reset_again() {
+fn a_stream_the_server_reset_with_its_error_is_reset_too() {
     let reply: &[u8] = b"S\nH 1 1\n:status: 413\n\nR 1 0\n";
     let (ran, _) = h2_get(&[reply], "/up", |o| {
         o.upload = crate::options::UploadSource::Bytes(
@@ -1761,7 +1770,7 @@ fn a_stream_the_server_reset_with_its_error_is_not_reset_again() {
             .all(|l| !l.contains("premature DATA_DONE"))
     );
     let sent = String::from_utf8(ran.request.clone()).unwrap();
-    assert!(!sent.contains("R 1"), "{sent}");
+    assert_eq!(sent.matches("R 1 5\n").count(), 1, "{sent}");
 }
 
 /// A success that ends the stream while the body still goes does not
@@ -3781,29 +3790,29 @@ fn a_stream_whose_window_cannot_be_set_in_a_siblings_step_ends_the_session() {
         .unwrap();
     let done = drive_to_completion(&mut m, ids[1], &mut NoEvents).unwrap();
     assert_eq!(done, Err(ErrorKind::Http2), "{:#?}", b_seen.text());
-    // Said once, on its own transfer, where it failed.
-    let said = "[3] nghttp2 set_local_window_size(10485760) failed: Out of memory(-901)\n";
+    // Said on its own transfer, where it failed: as the write paused it,
+    // and as the window is set once the write is done, C's twice.
+    let said = "[3] nghttp2_session_set_local_window_size() failed: Out of memory(-901)\n";
     let lines = b_seen.text();
-    assert_eq!(lines.iter().filter(|l| *l == said).count(), 1, "{lines:#?}");
+    assert_eq!(lines.iter().filter(|l| *l == said).count(), 2, "{lines:#?}");
     for id in ids {
         m.remove(id, &mut NoEvents).unwrap();
     }
 }
 
 /// A sibling's window that cannot be set, nghttp2 refusing it without
-/// ending the session, resets the sibling's stream in the step that
-/// tried, as C's resets a stream whose write failed at its next data
-/// (`h2_xfer_write_resp`, `NGHTTP2_ERR_CALLBACK_FAILURE`); the session
-/// goes on and the step's own stream ends well. `/b` leaves the pass
-/// once its request is sent (`multistate_did`), so `/a` reads `/b`'s
-/// body, which pauses `/b` in `/a`'s step.
+/// ending the session, fails the sibling's stream, which its next data
+/// resets as a write that failed (`h2_xfer_write_resp`,
+/// `NGHTTP2_ERR_CALLBACK_FAILURE`); the session goes on and the step's
+/// own stream ends well. `/b` leaves the pass once its request is sent
+/// (`multistate_did`), so `/a` reads `/b`'s head and body.
 #[test]
 fn a_siblings_window_refused_in_a_step_resets_its_stream() {
     let talk = Conversation::replies(
         &[
             b"S\nH 1 0\n:status: 200\n\n",
             WINDOW_SENT,
-            b"H 3 0\n:status: 200\n\nD 3 2 0\naaXWI 3\nD 3 2 0\nbbD 1 1 1\nc",
+            b"XWI 3\nH 3 0\n:status: 200\n\nD 3 2 0\naaD 1 1 1\nc",
         ],
         false,
     )
@@ -3908,9 +3917,8 @@ fn said(lines: &[String], line: &str) -> bool {
 /// A read the session fails, here on a promise naming another authority,
 /// fails the transfer reading, and each other transfer on the connection
 /// fails as it next runs, at once and with C's code and lines: the
-/// session, ended, is called no more (`ngh2_shim`), so the window the
-/// other asks for is refused it, and nothing more is sent, not even the
-/// reset the failed read queued. `/b` sends its request and leaves the
+/// session, ended, is called no more (`ngh2_shim`), and nothing more is
+/// sent, not even the reset the failed read queued. `/b` sends its request and leaves the
 /// pass to `/a` (`multistate_did`), so `/a` reads the bytes for both
 /// streams.
 #[test]
@@ -3940,13 +3948,8 @@ fn a_failed_read_fails_every_stream_on_the_connection() {
         "{:?}",
         texts[0]
     );
-    for line in [
-        "[3] nghttp2 set_local_window_size(10485760) failed: \
-         The user callback function failed(-902)\n",
-        "[HTTP/2] [3] xfer write failed\n",
-    ] {
-        assert!(said(&texts[1], line), "{line:?} in {:?}", texts[1]);
-    }
+    let line = "[HTTP/2] [0] ingress: session is closed\n";
+    assert!(said(&texts[1], line), "{:?}", texts[1]);
     // Its stream is not reset, nor said to be: the session it was on
     // has ended.
     assert!(
@@ -4019,9 +4022,9 @@ fn a_reset_connection_fails_the_others_as_their_sends_fail() {
 /// runs once unpaused. `/b` leaves the pass once its request is sent, so
 /// `/a` reads `/b`'s body, which pauses `/b` in `/a`'s step. The window's
 /// closing is traced by `/b`'s own transfer as `/a`'s read delivers to
-/// it, before `/b`'s last DATA, read in its own step: C's write to a
-/// stream updates its window on the stream's handle
-/// (`h2_xfer_write_resp`'s `cf_h2_update_local_win`, on `data_s`).
+/// it, before that DATA frame's own line: C's write to a stream updates
+/// its window on the stream's handle (`h2_xfer_write_resp`'s
+/// `cf_h2_update_local_win`, on `data_s`), inside the session's callback.
 #[test]
 fn a_stream_paused_in_a_siblings_step_reopens_its_window_in_its_own() {
     let talk = Conversation::replies(
@@ -4089,11 +4092,20 @@ fn a_stream_paused_in_a_siblings_step_reopens_its_window_in_its_own() {
         .filter(|&i| b[i].starts_with("[HTTP/2] [3] DATA, window="))
         .collect();
     assert_eq!(datas.len(), 3, "{b:#?}");
+    // Its window opened as the first line of its head was written, which
+    // is said after.
+    let at = |what: &str| {
+        b.iter()
+            .position(|l| l.starts_with(what))
+            .unwrap_or_else(|| panic!("{what}: {b:#?}"))
+    };
+    let opened = at("[HTTP/2] [3] local window update by ");
+    assert!(opened < at("[HTTP/2] [3] status: HTTP/2 200"), "{b:#?}");
     let shut = b
         .iter()
         .position(|l| l == "[HTTP/2] [3] local window size now 0\n")
         .unwrap_or_else(|| panic!("{b:#?}"));
-    assert!(datas[1] < shut && shut < datas[2], "{b:#?}");
+    assert!(datas[0] < shut && shut < datas[1], "{b:#?}");
     let a = traced[0].text();
     assert!(
         !a.iter().any(|l| l.starts_with("[HTTP/2] [3] local window")),
@@ -4372,11 +4384,11 @@ fn a_pushed_transfer_reads_no_netrc() {
     assert_eq!(ev.seen.body(), b"abc");
 }
 
-/// A pushed response that is an error, ending its stream, has closed it,
-/// and it is not reset, where C's build resets it (`DIVERGENCE.md`,
-/// "Frames C sends beside a transfer"); the transfer ends as any.
+/// A pushed response that is an error, ending its stream, has it reset,
+/// as C's build does: the stream holds no body's end; the transfer ends
+/// as any.
 #[test]
-fn a_pushed_error_ending_its_stream_is_not_reset() {
+fn a_pushed_error_ending_its_stream_is_reset() {
     let mut ev = Pushes::answering(Answer::Take);
     let reply = format!(
         "S\nH 1 0\n:status: 200\n\nPP 1 2\n:method: GET\n:scheme: http\n\
@@ -4386,7 +4398,7 @@ fn a_pushed_error_ending_its_stream_is_not_reset() {
     let (done, sent) = pushed_get(reply.as_bytes(), &mut ev);
     assert_eq!(done.len(), 2, "{done:?}\n{sent}");
     assert!(done.iter().all(|d| d.1 == Ok(())), "{done:?}");
-    assert!(!sent.contains("R 2 "), "{sent}");
+    assert!(sent.contains("R 2 5\n"), "{sent}");
 }
 
 /// A push on a share's connection (`CURL_LOCK_DATA_CONNECT`) is taken as
@@ -4430,20 +4442,17 @@ fn a_push_on_a_share_s_connection_is_taken() {
 }
 
 /// A push the application refuses is cancelled, and the request goes on;
-/// one whose response came whole with its promise is closed by then, and
-/// not reset (`DIVERGENCE.md`, "Frames C sends beside a transfer").
+/// one whose response came whole with its promise too, as it is refused
+/// before that is read.
 #[test]
 fn a_refused_push_cancels_its_stream() {
     let at = format!("127.0.0.1:{PORT}");
-    for (reply, reset) in [
-        (promising_alone("http", &at), true),
-        (promising("http", &at), false),
-    ] {
+    for reply in [promising_alone("http", &at), promising("http", &at)] {
         let mut ev = Pushes::answering(Answer::Deny);
         let (done, sent) = pushed_get(&reply, &mut ev);
         assert_eq!(done.len(), 1, "{done:?}");
         assert_eq!(done[0].1, Ok(()), "{sent}");
-        assert_eq!(sent.contains("R 2 8\n"), reset, "{sent}");
+        assert!(sent.contains("R 2 8\n"), "{sent}");
         assert_eq!(ev.offers.len(), 1);
     }
 }

@@ -73,7 +73,7 @@ fn pump(from: &mut Session, to: &mut Session, body: &mut Vec<u8>, seen: &mut Vec
     )
     .unwrap();
     let n = to
-        .recv(&wire, &mut |e| {
+        .recv(&wire, &mut |_, e| {
             seen.push(own(e));
             Heard::Fine
         })
@@ -184,7 +184,7 @@ fn frames_are_told_as_c_describes_them() {
     assert!(headers.ends_with(", hend=1, eos=1]"), "{headers}");
     let mut at_server = Vec::new();
     server
-        .recv(&wire, &mut |e| {
+        .recv(&wire, &mut |_, e| {
             at_server.push(own(e));
             Heard::Fine
         })
@@ -233,7 +233,7 @@ fn frames_are_told_as_c_describes_them() {
     let mut settings = None;
     let mut at_client = Vec::new();
     client
-        .recv(&wire, &mut |e| {
+        .recv(&wire, &mut |_, e| {
             match e {
                 Event::Received(Frame {
                     kind: FrameKind::Data { window, .. },
@@ -306,8 +306,7 @@ fn resets_goaways_and_garbage() {
 }
 
 /// A reset asked for once the peer's own closed the stream is not sent,
-/// nghttp2 dropping it (`DIVERGENCE.md`, "Frames C sends beside a
-/// transfer"); one asked for while the stream is open is.
+/// nghttp2 dropping it; one asked for while the stream is open is.
 #[test]
 fn a_reset_of_a_stream_already_closed_is_not_sent() {
     for closed in [true, false] {
@@ -339,7 +338,7 @@ fn a_reset_of_a_stream_already_closed_is_not_sent() {
             wire.clone()
         };
         let request = flush(&mut client);
-        server.recv(&request, &mut |_| Heard::Fine).unwrap();
+        server.recv(&request, &mut |_, _| Heard::Fine).unwrap();
         server
             .submit_response(stream, &[(b":status", b"431")], false)
             .unwrap();
@@ -354,7 +353,7 @@ fn a_reset_of_a_stream_already_closed_is_not_sent() {
         let sent = flush(&mut client);
         let mut at_server = Vec::new();
         server
-            .recv(&sent, &mut |e| {
+            .recv(&sent, &mut |_, e| {
                 at_server.push(own(e));
                 Heard::Fine
             })
@@ -371,10 +370,11 @@ fn a_reset_of_a_stream_already_closed_is_not_sent() {
     }
 }
 
-/// So it is of a stream the server promised: refused once its response
-/// came whole, it is not reset; refused before, it is.
+/// What hears a read reaches the session reading: a promised stream
+/// reset as its promise is heard is, its response, whole behind the
+/// promise in the same read, no longer heard.
 #[test]
-fn a_promised_stream_already_whole_is_not_reset() {
+fn a_stream_reset_from_inside_a_read_is_heard_no_more() {
     for whole in [true, false] {
         let mut client = Session::client().unwrap();
         let mut server = Session::server().unwrap();
@@ -396,17 +396,33 @@ fn a_promised_stream_already_whole_is_not_reset() {
                 .submit_response(promised, &[(b":status", b"404")], false)
                 .unwrap();
         }
+        let mut wire = Vec::new();
+        server
+            .send(
+                &mut |b| {
+                    wire.extend_from_slice(b);
+                    Took::Bytes(core::num::NonZeroUsize::new(b.len()).unwrap())
+                },
+                &mut |_, _| BodyRead::Later,
+                &mut |_| Heard::Fine,
+            )
+            .unwrap();
         let mut seen = Vec::new();
-        pump(&mut server, &mut client, &mut Vec::new(), &mut seen);
-        assert_eq!(seen.contains(&Seen::Closed(2, 0)), whole, "{seen:?}");
-        client.reset(promised, H2Error::CANCEL).unwrap();
+        client
+            .recv(&wire, &mut |streams, e| {
+                if let Event::Promised { promised, .. } = e {
+                    assert_eq!(streams.stream_window(promised), 65535);
+                    streams.reset(promised, H2Error::CANCEL).unwrap();
+                }
+                seen.push(own(e));
+                Heard::Fine
+            })
+            .unwrap();
+        // What comes for it after is ignored.
+        assert!(seen.ends_with(&[Seen::Promised(1, 2)]), "{seen:?}");
         let mut at_server = Vec::new();
         pump(&mut client, &mut server, &mut Vec::new(), &mut at_server);
-        assert_eq!(
-            at_server.contains(&Seen::Reset(2, 8)),
-            !whole,
-            "{at_server:?}"
-        );
+        assert!(at_server.contains(&Seen::Reset(2, 8)), "{at_server:?}");
     }
 }
 
@@ -494,17 +510,14 @@ fn what_is_lent_reaches_the_callbacks_through_the_user_pointer() {
     let user = lent.user();
     let mut heard = Vec::new();
     for round in 0..2 {
-        let mut events = |e: Event<'_>| {
+        let mut events = |_: &mut dyn Streams, e: Event<'_>| {
             heard.push((round, own(e)));
             Heard::Fine
         };
-        let events: *mut (dyn FnMut(Event<'_>) -> Heard + '_) = &mut events;
+        let events: *mut Hears<'_> = &mut events;
         // SAFETY: lent for the calls below only, taken back after.
-        lent.get().events = Some(unsafe {
-            core::mem::transmute::<*mut (dyn FnMut(Event<'_>) -> Heard + '_), *mut EventSink>(
-                events,
-            )
-        });
+        lent.get().events =
+            Some(unsafe { core::mem::transmute::<*mut Hears<'_>, *mut EventSink>(events) });
         let mut body = |_: StreamId, room: &mut [u8]| {
             room[..2].copy_from_slice(b"ok");
             BodyRead::Last(2)
@@ -521,8 +534,10 @@ fn what_is_lent_reaches_the_callbacks_through_the_user_pointer() {
             max_concurrent: 1,
             enable_push: false,
         };
-        // SAFETY: the user pointer, its events lent.
-        assert_eq!(unsafe { tell(user, settings) }, 0);
+        let session = NonNull::dangling().as_ptr();
+        // SAFETY: the user pointer, its events lent, which reach nothing
+        // of the session.
+        assert_eq!(unsafe { tell(session, user, settings) }, 0);
         let mut buf = [0u8; 8];
         let mut flags = 0u32;
         // SAFETY: the user pointer, its body lent; a buffer of its

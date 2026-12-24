@@ -524,3 +524,11 @@ witness: curl-core proto::http::tests::write_trace::held_output_refused_fails_th
             OutState::Failed { held: true } => Err(ErrorKind::WriteError),
 --- new
             OutState::Failed { held: true } => Ok(()),
+
+=== a body's end passes over held output refused
+file: crates/curl-core/src/deliver/mod.rs
+witness: curl-core proto::http::tests::write_trace::held_output_refused_fails_the_body_s_end
+--- old
+                        _ => self.out.wrote_nothing(),
+--- new
+                        _ => Ok(()),

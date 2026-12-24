@@ -472,7 +472,9 @@ fn unpausing(
     writer: impl WriteHandler + 'static,
     calls: &Lock<u32>,
 ) -> (Result<(), ErrorKind>, Vec<String>) {
-    let (mut m, _talk, _clock) = server(&[reply], false);
+    // A body its head does not measure ends with the connection.
+    let closes = !reply.windows(3).any(|w| w == b"Len" || w == b"chu");
+    let (mut m, _talk, _clock) = server(&[reply], closes);
     let mut e = writing();
     let seen = Seen::default();
     let o = e.options_mut();
@@ -585,6 +587,56 @@ fn held_output_refused_fails_the_request_where_c_next_meets_it() {
             [WRITE] [OUT] done
             [WRITE] client_flush(eos=1) -> 23"
         )
+    );
+}
+
+/// Held output refused, the end of a body that ends with its connection
+/// meets it, though it writes no bytes, as C's empty last write does
+/// (`cw_out_ptr_flush`; pytest's test_02_27a over HTTP/2).
+#[test]
+fn held_output_refused_fails_the_body_s_end() {
+    let writer = PausesThenRefuses::default();
+    let (result, lines) = unpausing(b"HTTP/1.1 200 OK\r\n\r\nabc", writer.clone(), &writer.0);
+    assert_eq!(result, Err(ErrorKind::WriteError));
+    let after: Vec<String> = lines
+        .into_iter()
+        .skip_while(|l| !l.starts_with("== unpause failed"))
+        .filter(|l| l.starts_with("[WRITE]"))
+        .collect();
+    assert_eq!(
+        after[..2],
+        expect(
+            "[WRITE] download_write body(type=81, blen=0) -> 23
+            [WRITE] client_write(type=81, len=0) -> 23"
+        )
+    );
+}
+
+/// Refuses every write.
+struct Refuses;
+
+impl WriteHandler for Refuses {
+    fn write(&self, _: &mut crate::handler::WriteCx<'_>, _: &[u8]) -> Write {
+        Write::Fail
+    }
+}
+
+/// A chunked body refused fails the chunked decoder, which says so after
+/// the write, decoding the chunks or passing them on raw
+/// (`cw_chunked_write`; test 457).
+#[test]
+fn a_chunked_body_refused_fails_its_decoder() {
+    let reply = b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n0\r\n\r\n";
+    let (result, lines) = unpausing(reply, Refuses, &Lock::new(0));
+    assert_eq!(result, Err(ErrorKind::WriteError));
+    let at = lines
+        .iter()
+        .position(|l| l == "[WRITE] download_write body(type=1, blen=3) -> 23")
+        .unwrap_or_else(|| panic!("{lines:#?}"));
+    assert_eq!(
+        lines[at + 1],
+        "Failed reading the chunked-encoded stream",
+        "{lines:#?}"
     );
 }
 

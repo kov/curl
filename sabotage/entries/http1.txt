@@ -333,10 +333,10 @@ file: crates/curl-core/src/proto/http.rs
 witness: curl-core proto::http::tests::chunks_are_read_to_their_end
 --- old
                     if !raw {
-                        pipeline.decoded(cx, data)?;
+                        pipeline.decoded(cx, data).map_err(|e| refused(cx, e))?;
 --- new
                     if true {
-                        pipeline.decoded(cx, data)?;
+                        pipeline.decoded(cx, data).map_err(|e| refused(cx, e))?;
 
 === a CR after a trailer line is another trailer
 file: crates/curl-core/src/proto/http1/chunked.rs
@@ -558,3 +558,11 @@ witness: curl-core proto::http1::response::tests::a_line_is_at_most_100_kib
             return Err(HeadError::LineTooLong);
 --- new
             return Err(HeadError::LineTooLong);
+
+=== a chunk refused does not fail the chunked decoder
+file: crates/curl-core/src/proto/http.rs
+witness: curl-core proto::http::tests::write_trace::a_chunked_body_refused_fails_its_decoder
+--- old
+                        pipeline.decoded(cx, data).map_err(|e| refused(cx, e))?;
+--- new
+                        pipeline.decoded(cx, data)?;

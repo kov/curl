@@ -627,7 +627,7 @@ impl Pipeline {
                             let mut after = ws::After::new(content, &mut self.out, pausable);
                             ws.write(cx, &mut after, &[], true)
                         }
-                        _ => Ok(()),
+                        _ => self.out.wrote_nothing(),
                     };
                     let eos = WriteType::BODY.eos();
                     write_trace(
@@ -1341,6 +1341,15 @@ impl ClientOut {
             self.state = OutState::Failed { held };
         }
         result
+    }
+
+    /// A write of no bytes, as a body's end is: it calls no handler, and
+    /// fails where an earlier write did (`cw_out_ptr_flush`).
+    fn wrote_nothing(&self) -> Result<(), ErrorKind> {
+        match self.state {
+            OutState::Failed { .. } => Err(ErrorKind::WriteError),
+            OutState::Direct | OutState::Held(_) => Ok(()),
+        }
     }
 
     /// The request's end flushes what is left: a failure of held output is

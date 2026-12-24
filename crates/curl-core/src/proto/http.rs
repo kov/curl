@@ -3293,8 +3293,14 @@ impl Request {
         // last chunk with it, as C traces it before decoding; raw, it is
         // passed on as it came too, and the decoder only finds the end.
         pipeline.trace_raw(cx, input);
+        // A write past the decoder that fails is its failure too
+        // (`CHUNKE_PASSTHRU_ERROR`).
+        let refused = |cx: &mut StepCx<'_, H>, e| {
+            let why = format_args!("Failed reading the chunked-encoded stream");
+            trace::fail(cx, e, why)
+        };
         if raw {
-            pipeline.decoded(cx, input)?;
+            pipeline.decoded(cx, input).map_err(|e| refused(cx, e))?;
         }
         let mut piece = input;
         while !piece.is_empty() {
@@ -3317,7 +3323,7 @@ impl Request {
                 ),
                 Some(ChunkEvent::Data { data, left }) => {
                     if !raw {
-                        pipeline.decoded(cx, data)?;
+                        pipeline.decoded(cx, data).map_err(|e| refused(cx, e))?;
                     }
                     write_trace(
                         cx,
@@ -3332,13 +3338,7 @@ impl Request {
                     if trace::traces(cx, Component::Write) {
                         write_trace_with(cx, &[b"wrote trailer '", line, b"'"]);
                     }
-                    if let Err(e) = written {
-                        return Err(trace::fail(
-                            cx,
-                            e,
-                            format_args!("Failed reading the chunked-encoded stream"),
-                        ));
-                    }
+                    written.map_err(|e| refused(cx, e))?;
                     let head = head.as_mut().expect("the body follows its head");
                     head.count_delivered(
                         line.len() as u64,

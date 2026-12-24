@@ -300,18 +300,42 @@ def is_cut(cut, whole):
             and whole[n][len(cut[n]):].startswith("."))
 
 
+def content(dump):
+    """Return what the lines of a dump show of its data, the ids aside."""
+    if all(HEX.match(line) for line in dump):
+        shown = b"".join(bytes.fromhex(HEX.match(line)[1]) for line in dump)
+        return re.sub(rb"^" + IDS.encode(), b"", shown)
+    return re.sub("^" + IDS, "", "".join(line[6:] for line in dump))
+
+
+def goes_on(cut, whole, after):
+    """
+    Whether the dump `after` goes on with `whole` from where `cut` ends:
+    the data came in two pieces, and none of it was cut.
+    """
+    rest, then = content(whole)[len(content(cut)):], content(after)
+    return bool(then) and (rest.startswith(then) or then.startswith(rest))
+
+
 def cut_as(c, rust):
     """
     Return the lines `rust` with each dumped piece that C's piece in its
     place is cut from, at a zero byte, cut as C's is, and how many were.
-    A piece that differs from C's in any other way is left as it is.
+    A piece that differs from C's in any other way is left as it is, one
+    C got in two among them.
     """
     of_c, out, n = pieces(c), list(rust), 0
     swaps = []
     for key, spans in pieces(rust).items():
-        for (i, j), (a, b) in zip(spans, of_c.get(key, [])):
-            if b > a and rust[i:j] != c[a:b] and is_cut(c[a:b], rust[i:j]):
-                swaps.append((i, j, c[a:b]))
+        theirs = of_c.get(key, [])
+        for n_th, ((i, j), (a, b)) in enumerate(zip(spans, theirs)):
+            if (b == a or rust[i:j] == c[a:b]
+                    or not is_cut(c[a:b], rust[i:j])):
+                continue
+            after = theirs[n_th + 1:n_th + 2]
+            if after and goes_on(c[a:b], rust[i:j], c[slice(*after[0])]):
+                continue
+            swaps.append((i, j, c[a:b]))
     for i, j, cut in sorted(swaps, reverse=True):
         out[i:j] = cut
         n += 1

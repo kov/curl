@@ -752,11 +752,14 @@ struct Line {
     last: bool,
 }
 
-/// `now` of `total` as a percentage, if every total is `known`; a count
-/// too large to multiply is divided first.
+/// `now` of `total` as a percentage, if every total is `known`: 100 once
+/// all has come, however much more has. A count too large to multiply is
+/// divided first; the total, larger still, is then no less than 100.
 fn percent(known: bool, now: u64, total: u64) -> Option<u64> {
     (known && total > 0).then(|| {
-        if now < OFF_MAX / 100 {
+        if now >= total {
+            100
+        } else if now < OFF_MAX / 100 {
             now * 100 / total
         } else {
             now / (total / 100)
@@ -1158,8 +1161,20 @@ mod tests {
         assert_eq!(percent(false, 50, 200), None);
         assert_eq!(percent(true, 50, 0), None);
         let large = OFF_MAX / 100;
-        assert_eq!(percent(true, large, 250), Some(large / 2));
-        assert_eq!(percent(true, large - 1, 250), Some((large - 1) * 100 / 250));
+        assert_eq!(percent(true, large, large * 2), Some(50));
+        assert_eq!(percent(true, large - 1, large * 2), Some(49));
+    }
+
+    /// More than all is 100, however small the total and however large
+    /// the count: neither divides by a hundredth of a total under 100.
+    #[test]
+    fn a_percentage_past_the_total_is_100() {
+        for total in [1, 99, 100, 250] {
+            for now in [total, total + 1, OFF_MAX / 100, OFF_MAX] {
+                assert_eq!(percent(true, now, total), Some(100), "{now} of {total}");
+            }
+        }
+        assert_eq!(percent(true, 0, 1), Some(0));
     }
 
     /// The header goes once; a line goes when half a second passed since

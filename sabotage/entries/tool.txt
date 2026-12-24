@@ -2253,3 +2253,11 @@ witness: curl-tool operate::tests::hands_the_default_protocol_on_as_given
             Some(d) => o
                 .set_default_protocol(Some(d.protocol.name().as_bytes()))
                 .map_err(oom),
+
+=== the parallel meter divides a count past a small total by its hundredth
+file: crates/curl-tool/src/operate/parallel.rs
+witness: curl-tool a_percentage_past_the_total_is_100
+--- old
+        if now >= total {
+--- new
+        if false {

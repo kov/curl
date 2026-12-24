@@ -113,6 +113,22 @@ pub(crate) enum Note {
     Simulate304,
 }
 
+impl Note {
+    /// Said as the final head's body is made ready for, once what the
+    /// head says of the request is acted on (`http_firstwrite`,
+    /// `http_size`).
+    pub(crate) fn of_body(self) -> bool {
+        matches!(
+            self,
+            Note::AlreadyDownloaded
+                | Note::SizeWhileIgnoring
+                | Note::IgnoringBody
+                | Note::Unmet(_)
+                | Note::Simulate304
+        )
+    }
+}
+
 /// What C says of a line before it delivers it: at most four notes.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Notes([Option<Note>; 4]);

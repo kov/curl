@@ -4004,6 +4004,13 @@ fn a_redirect_with_little_of_the_body_left_keeps_the_connection() {
         text.contains(&"Keep sending data to get tossed away\n".to_string()),
         "{text:?}"
     );
+    // The request's body is seen to before the response's
+    // (`http_on_response`), as the C build traces a redirected upload.
+    let at = |line: &str| text.iter().position(|l| l == line);
+    assert!(
+        at("Keep sending data to get tossed away\n") < at("Ignoring the response-body\n"),
+        "{text:?}"
+    );
     assert!(
         !text.iter().any(|l| l.starts_with("close instead")),
         "{text:?}"

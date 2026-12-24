@@ -2836,8 +2836,9 @@ impl Request {
             }
             Some(HeadEvent::Line(line)) => line,
         };
-        if !line.notes.is_empty() {
-            for note in line.notes.iter() {
+        let notes = line.notes;
+        if !notes.is_empty() {
+            for note in notes.iter().filter(|note| !note.of_body()) {
                 if note == framing::Note::NeedRewind {
                     needs_rewind(cx);
                 }
@@ -3050,7 +3051,12 @@ impl Request {
                     }
                 }
                 let begun = match self.answered(cx, lease) {
-                    Ok(()) => self.body_start(cx),
+                    Ok(()) => {
+                        for note in notes.iter().filter(|note| note.of_body()) {
+                            trace::info(cx, format_args!("{note}"));
+                        }
+                        self.body_start(cx)
+                    }
                     failed => failed,
                 };
                 // Delivered whatever came of it.

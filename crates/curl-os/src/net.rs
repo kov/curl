@@ -20,6 +20,8 @@
 #![allow(unsafe_code)]
 
 use std::io::{self, Read as _, Write as _};
+#[cfg(target_os = "linux")]
+use std::mem::MaybeUninit;
 use std::net::{IpAddr, Shutdown, SocketAddr, TcpStream, UdpSocket as StdUdpSocket};
 use std::num::{NonZeroU32, NonZeroUsize};
 #[cfg(unix)]
@@ -1224,15 +1226,16 @@ impl UdpSocket {
         };
         let int = size_of::<libc::c_int>();
         let per = space(16) + space(48) + space(16) + space(int) + space(int);
-        // Aligned for the control messages' headers.
-        let mut control = [0u64; BATCH * 22];
+        // Aligned for the control messages' headers. Neither this nor the
+        // names are cleared, which would cost every receive some 5 KB of
+        // zeroes: of either, only what the kernel wrote is read.
+        let mut control = MaybeUninit::<[u64; BATCH * 22]>::uninit();
         assert!(
             per * BATCH <= size_of_val(&control),
             "the room holds the messages"
         );
+        let mut names = [const { MaybeUninit::<libc::sockaddr_storage>::uninit() }; BATCH];
         // SAFETY: all zeroes is a valid value of each.
-        let mut names: [libc::sockaddr_storage; BATCH] = unsafe { std::mem::zeroed() };
-        // SAFETY: as above.
         let mut iovs: [libc::iovec; BATCH] = unsafe { std::mem::zeroed() };
         // SAFETY: as above.
         let mut hdrs: [libc::mmsghdr; BATCH] = unsafe { std::mem::zeroed() };
@@ -1243,10 +1246,14 @@ impl UdpSocket {
             // holds its `slots` slots, `n` at most.
             iovs[i].iov_base = unsafe { base.add(i * slot) }.cast();
             iovs[i].iov_len = slot;
+            let name = names[i].as_mut_ptr();
+            // Of no family unless the kernel writes one.
+            // SAFETY: a field of the name's own room.
+            unsafe { (*name).ss_family = NO_FAMILY };
             let hdr = &mut hdrs[i].msg_hdr;
             hdr.msg_iov = &raw mut iovs[i];
             hdr.msg_iovlen = 1;
-            hdr.msg_name = (&raw mut names[i]).cast();
+            hdr.msg_name = name.cast();
             hdr.msg_namelen = libc::socklen_t::try_from(size_of::<libc::sockaddr_storage>())
                 .expect("its size fits");
             // SAFETY: message `i`'s room is within `control`, as checked.
@@ -1281,12 +1288,17 @@ impl UdpSocket {
             let len = hdrs[i].msg_len as usize;
             // The kernel wrote the datagram at the start of its slot.
             room.wrote(i, len);
-            let (segment, ecn) = control_of(&hdrs[i].msg_hdr, names[i].ss_family);
+            let name = names[i].as_ptr();
+            // SAFETY: a name's family, written above or by the kernel.
+            let family = unsafe { (*name).ss_family };
+            let (segment, ecn) = control_of(&hdrs[i].msg_hdr, family);
             *told = Datagram {
                 len,
                 segment,
                 ecn,
-                from: socket_addr(&names[i]),
+                // SAFETY: the family is written, and with one of IP's the
+                // kernel wrote its address.
+                from: unsafe { socket_addr(name) },
             };
         }
         Ok(count)
@@ -1353,7 +1365,8 @@ impl UdpSocket {
             len,
             segment: None,
             ecn,
-            from: socket_addr(&name),
+            // SAFETY: the whole name is initialised.
+            from: unsafe { socket_addr(&raw const name) },
         };
         Ok(1)
     }
@@ -1381,6 +1394,10 @@ pub const IO_FAILED: i32 = libc::EIO;
 
 /// The most datagrams one batched receive gets (`MMSG_NUM`, with GRO).
 pub const BATCH: usize = 16;
+
+#[cfg(target_os = "linux")]
+/// The family of a name the kernel wrote none into.
+const NO_FAMILY: libc::sa_family_t = libc::AF_UNSPEC as libc::sa_family_t;
 
 /// The room a batched receive gives each datagram: 64 packets of 1,500
 /// bytes the kernel may join into one (`MSG_BUF_SIZE`).
@@ -1612,18 +1629,25 @@ unsafe fn cmsg_data<T: Copy>(cm: *const libc::cmsghdr) -> Option<T> {
 
 #[cfg(unix)]
 /// The address the kernel wrote into `storage`, if of a family of IP's.
-fn socket_addr(storage: &libc::sockaddr_storage) -> Option<SocketAddr> {
-    match libc::c_int::from(storage.ss_family) {
+///
+/// # Safety
+///
+/// `storage` points at a storage whose family is written, and, if that is
+/// one of IP's, the address of that family with it. Nothing else of it
+/// need be.
+unsafe fn socket_addr(storage: *const libc::sockaddr_storage) -> Option<SocketAddr> {
+    // SAFETY: written, as the caller vouches.
+    match libc::c_int::from(unsafe { (*storage).ss_family }) {
         libc::AF_INET => {
-            // SAFETY: an IPv4 address the kernel wrote, which the storage,
-            // aligned for any, holds.
-            let sin = unsafe { &*(&raw const *storage).cast::<libc::sockaddr_in>() };
+            // SAFETY: an IPv4 address, written as the caller vouches, which
+            // the storage, aligned for any, holds.
+            let sin = unsafe { &*storage.cast::<libc::sockaddr_in>() };
             let ip = std::net::Ipv4Addr::from(u32::from_be(sin.sin_addr.s_addr));
             Some(SocketAddr::from((ip, u16::from_be(sin.sin_port))))
         }
         libc::AF_INET6 => {
             // SAFETY: as above, IPv6's.
-            let sin6 = unsafe { &*(&raw const *storage).cast::<libc::sockaddr_in6>() };
+            let sin6 = unsafe { &*storage.cast::<libc::sockaddr_in6>() };
             let ip = std::net::Ipv6Addr::from(sin6.sin6_addr.s6_addr);
             Some(SocketAddr::V6(std::net::SocketAddrV6::new(
                 ip,

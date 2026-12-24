@@ -458,7 +458,10 @@ impl Drop for Inner {
         let trace = self.internal.take();
         let net = self.net.get_mut().expect("no panic holds a share's lock");
         let pool = self.pool.get_mut().expect("no panic holds a share's lock");
-        if let Some(t) = &trace {
+        // Its pool is C's only while connections are shared
+        // (`share_destroy`).
+        let pools = *self.keeps.get_mut() & Kind::Connections.bit() != 0;
+        if let Some(t) = trace.as_ref().filter(|_| pools) {
             let n = pool.len();
             t.of(
                 crate::components::Component::Multi,

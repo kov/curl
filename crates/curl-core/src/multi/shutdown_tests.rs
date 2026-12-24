@@ -743,6 +743,20 @@ impl crate::handler::TextSink for Written {
     }
 }
 
+/// The transfer's text goes among the internal trace's.
+impl crate::handler::DebugHandler for Written {
+    fn debug(
+        &self,
+        _: &mut crate::multi::TransferCx<'_>,
+        kind: crate::handler::DebugKind,
+        data: &[u8],
+    ) {
+        if kind == crate::handler::DebugKind::Text {
+            self.0.lock().unwrap().extend_from_slice(data);
+        }
+    }
+}
+
 impl Written {
     fn lines(&self) -> Vec<String> {
         String::from_utf8(self.0.lock().unwrap().clone())
@@ -1964,6 +1978,91 @@ fn a_share_s_internal_trace_says_its_connections_close() {
             "* [TCP] cf_socket_close, fd=1000",
         ]
     );
+}
+
+/// The transfer says why its connection closes, and that it does, before
+/// the connection is shut down or closed on the internal trace, on its
+/// multi's pool and a share's alike (`multi_done_locked`, then
+/// `Curl_conn_close`). The C build says it so in pytest test_19_04 and
+/// test_05_05.
+#[test]
+fn a_connection_s_close_is_said_before_it_is_made() {
+    use crate::components::{Component, Components, Level};
+    use crate::share::{Kind, Share};
+    let run = |shared: bool, reply: &'static [u8]| {
+        let talk = Conversation::new(reply, true).late_replies();
+        let (mut m, wire, _clock) = answering(&[(1, std::slice::from_ref(&talk))]);
+        let components = Components::new().unwrap();
+        components.set(Component::Multi, Level::Info);
+        let written = Written::default();
+        m.trace_internally_to(
+            components.clone(),
+            crate::handler::Handler::text(written.clone()).unwrap(),
+        );
+        let mut ev = Rec::default();
+        let mut e = closing(1);
+        e.set_components(Some(components));
+        e.options_mut().output.verbose = true;
+        let debug = crate::handler::Handler::debug(written.clone()).unwrap();
+        let rare = &mut e.options_mut().callbacks.rare;
+        rare.set(|r| &mut r.debug, Some(debug)).unwrap();
+        if shared {
+            let share = Share::with_net(Box::new(wire.clone())).unwrap();
+            share.keep(Kind::Connections).unwrap();
+            e.set_share(Some(share)).unwrap();
+        }
+        let id = m.add(e, (), &mut ev).unwrap();
+        by_perform(&mut m, id, &mut ev);
+        let closes = [
+            "terminating conn #0",
+            "shutting down connection #0",
+            "closing connection #0",
+            "shutdown start",
+        ];
+        let mut lines = written.lines();
+        lines.retain(|l| closes.iter().any(|c| l.contains(c)));
+        lines
+    };
+    let why = "multi_done, terminating conn #0 to 127.0.0.1:1, forbid=1, close=";
+    for shared in [false, true] {
+        let ended = run(shared, OK);
+        assert_eq!(ended.len(), 4, "{shared}: {ended:#?}");
+        assert!(ended[0].contains(why), "{shared}: {ended:#?}");
+        assert_eq!(
+            ended[1..],
+            [
+                "shutting down connection #0",
+                "* [MULTI] shutdown start on connection",
+                "* [MULTI] [SHUTDOWN] closing connection #0",
+            ],
+            "{shared}"
+        );
+        // An answer cut short ends its transfer early.
+        let cut = run(shared, b"HTTP/1.1 200 OK\r\nContent-Length: 9\r\n\r\nhi");
+        assert!(cut[0].contains(why), "{shared}: {cut:#?}");
+        assert_eq!(cut[1], "closing connection #0", "{shared}: {cut:#?}");
+        let forced = "* [MULTI] [SHUTDOWN] force closing connection #0";
+        assert_eq!(cut[2..], [forced], "{shared}");
+    }
+}
+
+/// A share that keeps no connections says nothing of a pool as it goes:
+/// C's has none to destroy (`share_destroy`).
+#[test]
+fn a_share_of_no_connections_says_no_pool_destroyed() {
+    use crate::components::{Component, Components, Level};
+    use crate::share::{Kind, Share};
+    let share = Share::new().unwrap();
+    share.keep(Kind::Names).unwrap();
+    let components = Components::new().unwrap();
+    components.set(Component::Multi, Level::Info);
+    let written = Written::default();
+    share.trace_internally_to(
+        components,
+        crate::handler::Handler::text(written.clone()).unwrap(),
+    );
+    drop(share);
+    assert_eq!(written.lines(), Vec::<String>::new());
 }
 
 /// The filter of a proxy's tunnel, which only passes the bytes, is said

@@ -522,11 +522,37 @@ pub(crate) struct Full {
     pub(crate) max: u32,
 }
 
-/// The idle connection longest unused of a pool holding too many, still
-/// there: `Pool::close_oldest` closes it.
-#[derive(Debug)]
-#[must_use = "the pool is over its limit until it is closed"]
-pub(crate) struct Oldest(ConnId);
+/// What a pool given a connection back still has to close, once the
+/// transfer said why.
+#[must_use = "its connection is not closed until `Pool::close` or `Left::close` does it"]
+pub(crate) enum Owed {
+    /// The idle connection longest unused of a pool holding too many,
+    /// still there.
+    Oldest(ConnId),
+    /// The connection given back, which left the pool.
+    Left(Left),
+}
+
+/// A connection that left the pool it was given back to, not closed yet.
+pub(crate) struct Left {
+    slot: Box<ConnSlot>,
+    /// Its transfer ended prematurely: it is not shut down
+    /// (`cpool_discard_conn`).
+    premature: bool,
+    /// The connections its pool holds without it.
+    pool: u32,
+}
+
+impl Left {
+    /// Close it, which takes nothing of the pool.
+    pub(crate) fn close(self, exits: &mut dyn Exits, now: Instant) {
+        match *self.slot {
+            ConnSlot::Connecting(m) => terminate_unmade(m.number(), exits, |net| m.close(net)),
+            ConnSlot::Open(conn) => discard(conn, self.premature, true, self.pool, exits, now),
+            ConnSlot::Failed(number) => terminate_unmade(number, exits, |_| {}),
+        }
+    }
+}
 
 /// The limits a new connection is added under
 /// (`CURLMOPT_MAX_HOST_CONNECTIONS`, `CURLMOPT_MAX_TOTAL_CONNECTIONS`);
@@ -1646,6 +1672,7 @@ impl Pool {
     /// and the transfer finished with it, else closed. A connection kept
     /// may leave the pool over its limit (`cpool_conn_now_idle`). The
     /// lease must be from `here`, the pool this is.
+    #[cfg(test)]
     pub(crate) fn release(
         &mut self,
         here: &Home,
@@ -1655,36 +1682,37 @@ impl Pool {
         exits: &mut dyn Exits,
         now: Instant,
     ) -> Released {
-        let (released, oldest) = self.give_back(here, lease, finish, limit, exits, now);
-        if let Some(oldest) = oldest {
-            self.close_oldest(here, oldest, exits, now);
+        let (released, owed) = self.give_back(here, lease, finish, limit, now);
+        match owed {
+            Some(Owed::Oldest(oldest)) => self.close_oldest(here, oldest, exits, now),
+            Some(Owed::Left(left)) => left.close(exits, now),
+            None => {}
         }
         released
     }
 
-    /// Close what `give_back` found the pool to hold too many of.
+    /// Close `oldest`, which `give_back` found the pool to hold too many
+    /// with.
     pub(crate) fn close_oldest(
         &mut self,
         here: &Home,
-        oldest: Oldest,
+        oldest: ConnId,
         exits: &mut dyn Exits,
         now: Instant,
     ) {
-        evict(&mut self.conns, oldest.0, Evicted::of(here), exits, now);
+        evict(&mut self.conns, oldest, Evicted::of(here), exits, now);
     }
 
-    /// As `release`, the connection a full pool is to close left in it,
-    /// for the transfer to say so first, as C does
-    /// (`cpool_conn_now_idle`).
+    /// As `release`, nothing closed yet, for the transfer to say so first,
+    /// as C does (`multi_done_locked`, `cpool_conn_now_idle`).
     pub(crate) fn give_back(
         &mut self,
         here: &Home,
         lease: ConnLease,
         finish: Finish,
         limit: Limit,
-        exits: &mut dyn Exits,
         now: Instant,
-    ) -> (Released, Option<Oldest>) {
+    ) -> (Released, Option<Owed>) {
         let (id, slot, home) = lease.into_parts();
         assert!(
             home.is(here),
@@ -1751,27 +1779,18 @@ impl Pool {
                 Some(full) if oldest == Some(id) => Released::Evicted(full),
                 full => Released::Idle { number, full },
             };
-            return (released, oldest.map(Oldest));
+            return (released, oldest.map(Owed::Oldest));
         }
         self.conns.remove(id);
-        let number = match *slot {
-            ConnSlot::Connecting(m) => {
-                let number = m.number();
-                terminate_unmade(number, exits, |net| m.close(net));
-                number
-            }
-            ConnSlot::Open(conn) => {
-                // An aborted transfer's connection is not shut down
-                // (`cpool_discard_conn`).
-                let number = conn.number;
-                let left = self.conns.len();
-                discard(conn, finish.premature, true, left, exits, now);
-                number
-            }
-            ConnSlot::Failed(number) => {
-                terminate_unmade(number, exits, |_| {});
-                number
-            }
+        let number = match &*slot {
+            ConnSlot::Connecting(m) => m.number(),
+            ConnSlot::Open(conn) => conn.number,
+            ConnSlot::Failed(number) => *number,
+        };
+        let left = Left {
+            slot,
+            premature: finish.premature,
+            pool: self.conns.len(),
         };
         let released = if shut_down {
             Released::ShutDown {
@@ -1783,7 +1802,7 @@ impl Pool {
         } else {
             Released::Closed(number)
         };
-        (released, None)
+        (released, Some(Owed::Left(left)))
     }
 
     /// Make the connection `lease` holds, up and leased by it alone, one

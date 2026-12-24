@@ -543,8 +543,8 @@ listened on, then each closing chain's (`Layer::pollset_said`, TLS's `adjust_pol
 asked again as the socket callback hears of a connection joining; the event drive's `call
 curl_multi_socket_action(socket N)`; and the cleanup, once (`close_connections`, the drop after
 it finding nothing): `[CPOOL] destroy, N connections` first, `multi_cleanup, closing admin
-handle, done` last. Not said: C's `[TIMER]` lines and the share's own pool's `[SHARE] [CPOOL]
-destroy`, as the share has no internal trace.
+handle, done` last. Not said: C's `[TIMER]` lines. A connection given back is closed once the
+transfer said why (`Left`), so its lines there follow the transfer's.
 
 `WRITE` follows a response through C's writer chain, which the pipeline (`deliver/`) stands
 for: each write at the chain's start (`client_write`, `xfer_write_resp`), the transfer and

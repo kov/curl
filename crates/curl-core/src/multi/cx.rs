@@ -155,6 +155,35 @@ impl<H: Host> EngineRest<'_, H> {
         self.section_on(who, home, Room::EachConnection, section)
     }
 
+    /// Run `closing` with what closes a connection of `home`'s that left
+    /// its pool already, for transfer `who`: no lock is taken.
+    pub(crate) fn exits(
+        &mut self,
+        who: TransferId,
+        home: &Home,
+        closing: impl FnOnce(&mut dyn Exits),
+    ) {
+        let multi_pool = match home {
+            Home::Multi => None,
+            // The set is capped by the multi's own pool.
+            Home::Share(_) => Some(self.caches.pool.len()),
+        };
+        let max_total = self.tell.limits.max_total;
+        closing(&mut WithSet {
+            net: &mut Announcing {
+                net: &mut *self.net,
+                tell: self.tell.reborrow(),
+                events: &mut *self.events,
+                who: SocketFor::Transfer(who),
+            },
+            set: &mut *self.shutdowns,
+            max_total,
+            multi_pool,
+            room: &mut *self.rooms,
+        });
+        self.announce_closing();
+    }
+
     fn section_on<R>(
         &mut self,
         who: TransferId,

@@ -22,10 +22,9 @@ witness: curl-core multi::shutdown_tests::perform_moves_each_shutdown_on
 file: crates/curl-core/src/conn/pool.rs
 witness: curl-core multi::shutdown_tests::a_share_s_closing_connection_joins_the_releasing_multi_s_set
 --- old
-                discard(conn, finish.premature, true, left, exits, now);
+            ConnSlot::Open(conn) => discard(conn, self.premature, true, self.pool, exits, now),
 --- new
-                let lingers = matches!(here, Home::Multi);
-                discard(conn, finish.premature, lingers, left, exits, now);
+            ConnSlot::Open(conn) => discard(conn, self.premature, false, self.pool, exits, now),
 
 === a share's pool keeps what it evicts shutting down
 file: crates/curl-core/src/conn/pool.rs
@@ -718,3 +717,22 @@ witness: curl-core multi::tests::a_failed_setup_s_close_is_said_by_the_next_tran
         l.set.conn_changed();
 --- new
             .say(format_args!("[SHUTDOWN] trigger multi connchanged"));
+
+=== a connection closes before its transfer says it does
+file: crates/curl-core/src/multi/state.rs
+witness: curl-core multi::shutdown_tests::a_connection_s_close_is_said_before_it_is_made
+--- old
+        Some(pool::Owed::Left(left)) => Some(left),
+--- new
+        Some(pool::Owed::Left(left)) => {
+            cx.rest.exits(cx.me, &home, |exits| left.close(exits, now));
+            None
+        }
+
+=== a share of no connections says its pool destroyed
+file: crates/curl-core/src/share.rs
+witness: curl-core multi::shutdown_tests::a_share_of_no_connections_says_no_pool_destroyed
+--- old
+        if let Some(t) = trace.as_ref().filter(|_| pools) {
+--- new
+        if let Some(t) = trace.as_ref().filter(|_| pools || true) {

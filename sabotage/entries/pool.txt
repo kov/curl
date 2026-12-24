@@ -41,9 +41,9 @@ witness: curl-core conn::pool::tests::a_tcp_connection_is_set_up_in_its_slot
 file: crates/curl-core/src/conn/pool.rs
 witness: curl-core conn::pool::tests::refused_and_silent_attempts
 --- old
-                terminate_unmade(number, exits, |net| m.close(net));
+            ConnSlot::Connecting(m) => terminate_unmade(m.number(), exits, |net| m.close(net)),
 --- new
-                terminate_unmade(number, exits, |_| drop(m));
+            ConnSlot::Connecting(m) => terminate_unmade(m.number(), exits, |_| drop(m)),
 
 === a failed attempt keeps its socket open
 file: crates/curl-core/src/conn/connect.rs
@@ -981,17 +981,30 @@ witness: curl-core multi::shutdown_tests::an_idle_connection_closed_for_room_say
 file: crates/curl-core/src/multi/state.rs
 witness: curl-core multi::tests::a_full_pool_is_said_before_its_oldest_is_closed
 --- old
-            pool.give_back(here, lease, finish, limit, exits, now)
+    let kept_or_shut = matches!(
 --- new
-            (pool.release(here, lease, finish, limit, exits, now), None)
+    let owed = match owed {
+        Some(pool::Owed::Oldest(oldest)) => {
+            cx.rest.pool_section(cx.me, &home, |pool, exits, here| {
+                pool.close_oldest(here, oldest, exits, now);
+            });
+            None
+        }
+        owed => owed,
+    };
+    let kept_or_shut = matches!(
 
 === the connection a full pool is over by is never closed
 file: crates/curl-core/src/multi/state.rs
 witness: curl-core multi::tests::a_full_pool_is_traced_by_the_transfer_filling_it
 --- old
-            pool.close_oldest(here, oldest, exits, now);
+                pool.close_oldest(here, oldest, exits, now);
+            });
+            None
 --- new
-            let _ = (pool, exits, here, &oldest);
+                let _ = (pool, exits, here, &oldest);
+            });
+            None
 
 === one waiting is let out before the connection found is said
 file: crates/curl-core/src/multi/state/leg.rs

@@ -1214,7 +1214,7 @@ fn release<H: Host>(
         false => lease.marked_to_close(),
     };
     let multiplex = u8::from(lease.multiplexes());
-    let (released, oldest) = match home {
+    let (released, owed) = match home {
         // A share's lease, lent to the multi: the last key gives it back to
         // the share's pool. Each is a use of the share's pool, as C
         // returns any under its lock (`Curl_cpool_return`).
@@ -1233,22 +1233,28 @@ fn release<H: Host>(
             let back = cx.rest.caches.pool.release_lent(lease, now);
             // One that a full pool closes goes in the same section, for the
             // application to be told of one lock, as C takes one: the line
-            // saying so comes after what closing it said.
-            let released = cx
-                .rest
+            // saying so comes after what closing it said. One that left the
+            // pool needs no lock to close.
+            cx.rest
                 .pool_section(cx.me, &home, |pool, exits, here| match back {
-                    pool::LentBack::InUse(n) => Released::InUse(n),
+                    pool::LentBack::InUse(n) => (Released::InUse(n), None),
                     pool::LentBack::Last(lease) => {
-                        pool.release(here, lease, finish, limit, exits, now)
+                        match pool.give_back(here, lease, finish, limit, now) {
+                            (released, Some(pool::Owed::Oldest(oldest))) => {
+                                pool.close_oldest(here, oldest, exits, now);
+                                (released, None)
+                            }
+                            given => given,
+                        }
                     }
-                });
-            (released, None)
+                })
         }
-        Home::Multi => cx.rest.pool_section(cx.me, &home, |pool, exits, here| {
+        Home::Multi => {
             let mut lease = lease;
+            let pool = &mut cx.rest.caches.pool;
             pool.check_in(&mut lease);
-            pool.give_back(here, lease, finish, limit, exits, now)
-        }),
+            pool.give_back(&home, lease, finish, limit, now)
+        }
     };
     let in_use = match released {
         Released::InUse(n) => n.get(),
@@ -1301,11 +1307,16 @@ fn release<H: Host>(
         );
     }
     // Said first, then closed (`cpool_conn_now_idle`).
-    if let Some(oldest) = oldest {
-        cx.rest.pool_section(cx.me, &home, |pool, exits, here| {
-            pool.close_oldest(here, oldest, exits, now);
-        });
-    }
+    let left = match owed {
+        Some(pool::Owed::Oldest(oldest)) => {
+            cx.rest.pool_section(cx.me, &home, |pool, exits, here| {
+                pool.close_oldest(here, oldest, exits, now);
+            });
+            None
+        }
+        Some(pool::Owed::Left(left)) => Some(left),
+        None => None,
+    };
     match released {
         // Gone as it came back: not the transfer's any more.
         Released::Evicted(_) => cx.report_mut().forget_conn(),
@@ -1329,6 +1340,10 @@ fn release<H: Host>(
             premature: true,
         } => trace::info(cx, format_args!("closing connection {n}")),
         Released::InUse(_) => {}
+    }
+    // Closed once all that is said (`cpool_discard_conn`).
+    if let Some(left) = left {
+        cx.rest.exits(cx.me, &home, |exits| left.close(exits, now));
     }
     // Room, perhaps, for one waiting (`multi_done`).
     schedule_pending(&mut cx.rest);

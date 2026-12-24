@@ -1729,12 +1729,14 @@ struct PushRun {
 
 /// An HTTP/2 GET whose response promises a push the application takes,
 /// driven until nothing runs: the multi must count no transfer running
-/// once the parent is done, whatever became of the push.
+/// once the parent is done, whatever became of the push. The push's end
+/// comes in a read of its own, so its stream is open to be cancelled as
+/// the first ends.
 fn push_scenario() -> Result<PushRun, OutOfMemory> {
     const REPLY: &[u8] = b"S\nH 1 0\n:status: 200\n\nPP 1 2\n:method: GET\n:scheme: http\n\
         :authority: 127.0.0.1\n:path: /pushed\n\nH 2 0\n:status: 200\n\n\
-        D 2 3 1\nabcD 1 2 1\nok";
-    push_scenario_of(&[REPLY, b""])
+        D 2 2 0\nabD 1 2 1\nok";
+    push_scenario_of(&[REPLY, b"D 2 1 1\nc"])
 }
 
 /// As `push_scenario`, the server answering each of the client's sends

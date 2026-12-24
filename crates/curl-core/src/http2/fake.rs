@@ -959,6 +959,10 @@ impl Session for FakeSession {
 
     fn reset(&mut self, stream: StreamId, error: H2Error) -> Result<(), FrameError> {
         let id = stream.0;
+        // One already closed is not sent, as nghttp2 drops it.
+        if self.stream(id).is_some_and(|s| s.closed) {
+            return Ok(());
+        }
         own(|| {
             self.queued
                 .push_back(format!("R {id} {error}\n").into_bytes());

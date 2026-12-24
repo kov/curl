@@ -305,6 +305,111 @@ fn resets_goaways_and_garbage() {
     assert!(!version().is_empty());
 }
 
+/// A reset asked for once the peer's own closed the stream is not sent,
+/// nghttp2 dropping it (`DIVERGENCE.md`, "Frames C sends beside a
+/// transfer"); one asked for while the stream is open is.
+#[test]
+fn a_reset_of_a_stream_already_closed_is_not_sent() {
+    for closed in [true, false] {
+        let mut client = Session::client().unwrap();
+        let mut server = Session::server().unwrap();
+        client.submit_settings(&[]).unwrap();
+        server.submit_settings(&[]).unwrap();
+        let fields: [(&[u8], &[u8]); 4] = [
+            (b":method", b"POST"),
+            (b":scheme", b"https"),
+            (b":authority", b"x"),
+            (b":path", b"/"),
+        ];
+        let stream = client.submit_request(&fields, true, 16).unwrap();
+        // The client's body has not ended: more is to come.
+        let mut wire = Vec::new();
+        let mut flush = |client: &mut Session| {
+            wire.clear();
+            client
+                .send(
+                    &mut |b| {
+                        wire.extend_from_slice(b);
+                        Took::Bytes(core::num::NonZeroUsize::new(b.len()).unwrap())
+                    },
+                    &mut |_, _| BodyRead::Later,
+                    &mut |_| Heard::Fine,
+                )
+                .unwrap();
+            wire.clone()
+        };
+        let request = flush(&mut client);
+        server.recv(&request, &mut |_| Heard::Fine).unwrap();
+        server
+            .submit_response(stream, &[(b":status", b"431")], false)
+            .unwrap();
+        let mut seen = Vec::new();
+        pump(&mut server, &mut client, &mut Vec::new(), &mut seen);
+        if closed {
+            server.reset(stream, H2Error::NO_ERROR).unwrap();
+            pump(&mut server, &mut client, &mut Vec::new(), &mut seen);
+        }
+        assert_eq!(seen.contains(&Seen::Closed(1, 0)), closed, "{seen:?}");
+        client.reset(stream, H2Error::STREAM_CLOSED).unwrap();
+        let sent = flush(&mut client);
+        let mut at_server = Vec::new();
+        server
+            .recv(&sent, &mut |e| {
+                at_server.push(own(e));
+                Heard::Fine
+            })
+            .unwrap();
+        // The frame's type is its fourth byte, RST_STREAM's 3.
+        let mut rest = &sent[..];
+        let mut resets = 0;
+        while let [a, b, c, kind, ..] = *rest {
+            resets += usize::from(kind == 3);
+            let len = u32::from_be_bytes([0, a, b, c]) as usize;
+            rest = &rest[9 + len..];
+        }
+        assert_eq!(resets, usize::from(!closed), "{sent:?}");
+    }
+}
+
+/// So it is of a stream the server promised: refused once its response
+/// came whole, it is not reset; refused before, it is.
+#[test]
+fn a_promised_stream_already_whole_is_not_reset() {
+    for whole in [true, false] {
+        let mut client = Session::client().unwrap();
+        let mut server = Session::server().unwrap();
+        client
+            .submit_settings(&[Setting::EnablePush(true)])
+            .unwrap();
+        server.submit_settings(&[]).unwrap();
+        let fields: [(&[u8], &[u8]); 4] = [
+            (b":method", b"GET"),
+            (b":scheme", b"https"),
+            (b":authority", b"x"),
+            (b":path", b"/"),
+        ];
+        let stream = client.submit_request(&fields, false, 16).unwrap();
+        pump(&mut client, &mut server, &mut Vec::new(), &mut Vec::new());
+        let promised = server.submit_push_promise(stream, &fields).unwrap();
+        if whole {
+            server
+                .submit_response(promised, &[(b":status", b"404")], false)
+                .unwrap();
+        }
+        let mut seen = Vec::new();
+        pump(&mut server, &mut client, &mut Vec::new(), &mut seen);
+        assert_eq!(seen.contains(&Seen::Closed(2, 0)), whole, "{seen:?}");
+        client.reset(promised, H2Error::CANCEL).unwrap();
+        let mut at_server = Vec::new();
+        pump(&mut client, &mut server, &mut Vec::new(), &mut at_server);
+        assert_eq!(
+            at_server.contains(&Seen::Reset(2, 8)),
+            !whole,
+            "{at_server:?}"
+        );
+    }
+}
+
 /// A server's PUSH_PROMISE reaches a client that takes pushes as its
 /// fields, on the stream it is beside, then the promise of its stream.
 #[test]

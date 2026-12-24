@@ -520,9 +520,11 @@ fn a_101_switches_an_upgrade_to_http2() {
     assert_eq!(ran.easy.report().response_code(), Some(200));
 }
 
-/// An error response that ends the upgraded stream resets it, as C's
+/// An error response that ends the upgraded stream has it reset, as C's
 /// build does: the stream holds no body's end (`on_stream_frame`'s
-/// END_STREAM with `body_eos` unset).
+/// END_STREAM with `body_eos` unset). The stream is closed by then, both
+/// its sides done, and the reset does not go (`DIVERGENCE.md`, "Frames C
+/// sends beside a transfer").
 #[test]
 fn an_upgraded_stream_ended_by_an_error_is_reset() {
     let reply: &[u8] = b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: h2c\r\n\r\n\
@@ -547,7 +549,7 @@ fn an_upgraded_stream_ended_by_an_error_is_reset() {
         "{text:?}"
     );
     let sent = String::from_utf8_lossy(&ran.request).into_owned();
-    assert!(sent.contains("R 1 5\n"), "{sent}");
+    assert!(!sent.contains("R 1 5\n"), "{sent}");
 }
 
 /// A body of unknown size asks for a 100 over HTTP/1.1, but not with an
@@ -1735,6 +1737,31 @@ fn a_refusal_mid_upload_is_the_response() {
     assert_eq!(ran.easy.report().response_code(), Some(413));
     let sent = String::from_utf8(ran.request.clone()).unwrap();
     assert!(sent.contains("R 1 5\n"), "the body stopped by a reset");
+}
+
+/// A refusal whose server resets the stream along with it, in the same
+/// read, has closed it by the time the client would reset it: no reset
+/// goes, where C's does (`DIVERGENCE.md`, "Frames C sends beside a
+/// transfer").
+#[test]
+fn a_stream_the_server_reset_with_its_error_is_not_reset_again() {
+    let reply: &[u8] = b"S\nH 1 1\n:status: 413\n\nR 1 0\n";
+    let (ran, _) = h2_get(&[reply], "/up", |o| {
+        o.upload = crate::options::UploadSource::Bytes(
+            curl_alloc::TryArc::try_new(vec![b'x'; 200_000]).unwrap(),
+        );
+        o.method = Method::Post;
+    });
+    assert_eq!(ran.result, Ok(()), "{:?}", ran.seen.text());
+    assert_eq!(ran.easy.report().response_code(), Some(413));
+    assert!(
+        ran.seen
+            .text()
+            .iter()
+            .all(|l| !l.contains("premature DATA_DONE"))
+    );
+    let sent = String::from_utf8(ran.request.clone()).unwrap();
+    assert!(!sent.contains("R 1"), "{sent}");
 }
 
 /// A success that ends the stream while the body still goes does not
@@ -4156,6 +4183,15 @@ fn promising(scheme: &str, authority: &str) -> Vec<u8> {
     .into_bytes()
 }
 
+/// As `promising`, no response to the promise coming.
+fn promising_alone(scheme: &str, authority: &str) -> Vec<u8> {
+    format!(
+        "S\nH 1 0\n:status: 200\n\nPP 1 2\n:method: GET\n:scheme: {scheme}\n\
+         :authority: {authority}\n:path: /pushed\n\nD 1 2 1\nok"
+    )
+    .into_bytes()
+}
+
 /// Run a GET whose response promises `reply`'s push, the application
 /// answering it with `ev`: each transfer's result, by id, and what went
 /// on the wire.
@@ -4245,11 +4281,11 @@ fn a_pushed_transfer_reads_no_netrc() {
     assert_eq!(ev.seen.body(), b"abc");
 }
 
-/// A pushed response that is an error, ending its stream, resets it, as
-/// C's build does against a server pushing a 404: the stream holds no
-/// body's end (`on_stream_frame`'s END_STREAM with `body_eos` unset).
+/// A pushed response that is an error, ending its stream, has closed it,
+/// and it is not reset, where C's build resets it (`DIVERGENCE.md`,
+/// "Frames C sends beside a transfer"); the transfer ends as any.
 #[test]
-fn a_pushed_error_ending_its_stream_resets_it() {
+fn a_pushed_error_ending_its_stream_is_not_reset() {
     let mut ev = Pushes::answering(Answer::Take);
     let reply = format!(
         "S\nH 1 0\n:status: 200\n\nPP 1 2\n:method: GET\n:scheme: http\n\
@@ -4258,7 +4294,8 @@ fn a_pushed_error_ending_its_stream_resets_it() {
     );
     let (done, sent) = pushed_get(reply.as_bytes(), &mut ev);
     assert_eq!(done.len(), 2, "{done:?}\n{sent}");
-    assert!(sent.contains("R 2 5\n"), "{sent}");
+    assert!(done.iter().all(|d| d.1 == Ok(())), "{done:?}");
+    assert!(!sent.contains("R 2 "), "{sent}");
 }
 
 /// A push on a share's connection (`CURL_LOCK_DATA_CONNECT`) is taken as
@@ -4301,16 +4338,23 @@ fn a_push_on_a_share_s_connection_is_taken() {
     assert_eq!((leased, kept), (0, 1), "given back to the share, idle");
 }
 
-/// A push the application refuses is cancelled, and the request goes on.
+/// A push the application refuses is cancelled, and the request goes on;
+/// one whose response came whole with its promise is closed by then, and
+/// not reset (`DIVERGENCE.md`, "Frames C sends beside a transfer").
 #[test]
 fn a_refused_push_cancels_its_stream() {
-    let mut ev = Pushes::answering(Answer::Deny);
-    let reply = promising("http", &format!("127.0.0.1:{PORT}"));
-    let (done, sent) = pushed_get(&reply, &mut ev);
-    assert_eq!(done.len(), 1, "{done:?}");
-    assert_eq!(done[0].1, Ok(()), "{sent}");
-    assert!(sent.contains("R 2 8\n"), "{sent}");
-    assert_eq!(ev.offers.len(), 1);
+    let at = format!("127.0.0.1:{PORT}");
+    for (reply, reset) in [
+        (promising_alone("http", &at), true),
+        (promising("http", &at), false),
+    ] {
+        let mut ev = Pushes::answering(Answer::Deny);
+        let (done, sent) = pushed_get(&reply, &mut ev);
+        assert_eq!(done.len(), 1, "{done:?}");
+        assert_eq!(done[0].1, Ok(()), "{sent}");
+        assert_eq!(sent.contains("R 2 8\n"), reset, "{sent}");
+        assert_eq!(ev.offers.len(), 1);
+    }
 }
 
 /// A push the application fails fails its parent (`CURL_PUSH_ERROROUT`).
@@ -4327,7 +4371,7 @@ fn a_failed_push_fails_its_parent() {
 /// push the server sends anyway is cancelled.
 #[test]
 fn without_a_push_handler_a_push_is_cancelled() {
-    let reply = promising("http", &format!("127.0.0.1:{PORT}"));
+    let reply = promising_alone("http", &format!("127.0.0.1:{PORT}"));
     let (done, sent) = pushed_get(&reply, &mut NoEvents);
     assert_eq!(done.len(), 1, "{done:?}");
     assert_eq!(done[0].1, Ok(()), "{sent}");
@@ -4421,7 +4465,7 @@ fn a_promise_without_a_port_is_of_an_origin_at_the_default_port() {
 #[test]
 fn a_promise_of_another_origin_is_refused_unoffered() {
     let mut ev = Pushes::answering(Answer::Take);
-    let reply = promising("https", &format!("127.0.0.1:{PORT}"));
+    let reply = promising_alone("https", &format!("127.0.0.1:{PORT}"));
     let (done, sent) = pushed_get(&reply, &mut ev);
     assert_eq!(done.len(), 1, "{done:?}");
     assert_eq!(done[0].1, Ok(()), "{sent}");

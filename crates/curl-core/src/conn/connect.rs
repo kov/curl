@@ -1216,11 +1216,6 @@ impl ConnectMachine {
         &self.route
     }
 
-    /// How it dials the route's first hop.
-    pub(crate) fn dial(&self) -> Dial {
-        self.dial
-    }
-
     /// Dial as `dial`, the attempts not started: the HTTPS connect filter
     /// has chosen.
     pub(crate) fn set_dial(&mut self, dial: Dial) {

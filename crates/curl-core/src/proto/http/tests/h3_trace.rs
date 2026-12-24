@@ -4508,6 +4508,13 @@ fn a_tunnel_an_http3_proxy_never_answers_times_out_as_its_race() {
         ),
         "{got:#?}"
     );
+    // The QUIC socket to the proxy is connected as it opens.
+    let waits = lines(&ran, &["[UDP] adjust_pollset"]);
+    assert_eq!(
+        waits.first().map(String::as_str),
+        Some("[UDP] adjust_pollset, sub-chain, POLLIN fd=1000"),
+        "{waits:#?}"
+    );
 }
 
 /// A request not tunnelled goes to an HTTP/3 proxy over TCP, as C sends
@@ -5200,8 +5207,9 @@ fn http3_through_an_http_proxy_goes_over_connect_udp() {
     let talk = Conversation::replies(&[&head, &[], &flight, &response], false).per_send();
     let clock = ManualClock::new().unwrap();
     let at = SocketAddr::from(([127, 0, 0, 1], UDP_PROXY_PORT));
+    let soon = std::time::Duration::from_millis(1);
     let net = FakeNet::new(clock.clone())
-        .with_peer(at, Peer::Accepts)
+        .with_peer(at, Peer::AcceptsAfter(soon))
         .with_conversation(at, talk.clone());
     let env = Env {
         clock: Box::new(clock),
@@ -5222,6 +5230,13 @@ fn http3_through_an_http_proxy_goes_over_connect_udp() {
     });
     assert_eq!(ran.result, Ok(()), "{:#?}", ran.seen.text());
     assert_eq!(ran.seen.body(), b"123456789");
+    // The socket is the proxy's, a TCP connect's to wait for.
+    let waits = lines(&ran, &["[TCP] adjust_pollset"]);
+    assert_eq!(
+        waits.first().map(String::as_str),
+        Some("[TCP] adjust_pollset, !connected, POLLOUT fd=1000"),
+        "{waits:#?}"
+    );
     let request = format!(
         "GET http://127.0.0.1:{UDP_PROXY_PORT}/.well-known/masque/udp/localhost/{PORT}/ HTTP/1.1\r\n\
          Host: 127.0.0.1:{UDP_PROXY_PORT}\r\n\

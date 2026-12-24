@@ -1989,3 +1989,19 @@ witness: curl-core proto::http::tests::h3_trace::a_stream_of_an_ended_connection
         if let Err(kind) = self.egress(cx) {
 --- new
         if let Err(kind) = self.egress(cx) {
+
+=== the pollset says a QUIC socket to a proxy is not connected
+file: crates/curl-core/src/multi/state.rs
+witness: curl-core proto::http::tests::h3_trace::a_tunnel_an_http3_proxy_never_answers_times_out_as_its_race
+--- old
+                ) || c.socket_component() == Component::Udp,
+--- new
+                ),
+
+=== the pollset says a proxy's socket under QUIC is connected before it is
+file: crates/curl-core/src/multi/state.rs
+witness: curl-core proto::http::tests::h3_trace::http3_through_an_http_proxy_goes_over_connect_udp
+--- old
+                ) || c.socket_component() == Component::Udp,
+--- new
+                ) || c.lead().is_some_and(|m| m.dialing().dial == Dial::Quic),

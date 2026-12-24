@@ -97,6 +97,12 @@ pub(super) fn step<H: Host>(
     lent: &mut Lent<'_>,
     cx: &mut StepCx<'_, H>,
 ) -> Result<Wake, Failure> {
+    // Found closed before, the tunnel is not entered, and stays in the
+    // state it was in (`H2_CONNECT`).
+    if proxy(&mut s.handshake).conn_closed() {
+        let why = format_args!("proxy closed connection");
+        return Err(Failure::of(trace::fail(cx, ErrorKind::CouldntConnect, why)));
+    }
     match run(s, lent, cx) {
         Ok(Ran::Idle) => Ok(Wake::Idle),
         Ok(Ran::Again) => Ok(Wake::Again),
@@ -132,13 +138,6 @@ fn run<H: Host>(
         .proxy_tls()
         .map(|_| s.machine.dialing().socket_component());
     let p = proxy(&mut s.handshake);
-    if p.conn_closed() {
-        return Err(trace::fail(
-            cx,
-            ErrorKind::CouldntConnect,
-            format_args!("proxy closed connection"),
-        ));
-    }
     let stream = s.machine.dialed().stream();
     p.ingress(cx, stream.below(traced))
         .and_then(|()| p.egress(cx, stream.below(traced)))

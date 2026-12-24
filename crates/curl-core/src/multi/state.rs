@@ -1613,7 +1613,8 @@ impl Run {
     {
         let wants = self.state.pollset(pause, pool)?.into_wants();
         let setup = match &self.state {
-            // A QUIC socket is connected as its attempt starts.
+            // A UDP socket, QUIC's to the first hop, is connected as its
+            // attempt starts; QUIC in a tunnel dials its proxy.
             TransferState::Connecting(c) => Some(SetupTrace {
                 // The name's filter's sockets, ahead of the attempts', go
                 // with the first's turn while it runs beside the lead.
@@ -1628,7 +1629,7 @@ impl Run {
                 dialed: matches!(
                     c.lead().map(ConnectMachine::reached),
                     Some(SetupPoint::Dialed(..))
-                ) || c.lead().is_some_and(|m| m.dial() == Dial::Quic),
+                ) || c.socket_component() == Component::Udp,
                 held_apart: c.chain().socket_held_apart(),
                 socks: match c.lead_handshake() {
                     Some(connecting::Handshake::Socks(socks)) => Some(socks.says()),

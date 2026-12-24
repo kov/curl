@@ -1695,3 +1695,13 @@ features: test-util debug-hooks
         let wanted = self.wanted_window(cx);
 --- new
         let wanted = self.wanted_window(cx);
+
+=== a tunnel an HTTP/2 proxy left unanswered is said to have failed
+file: crates/curl-core/src/multi/state/h2tunnel.rs
+witness: curl-core proto::http::tests::tls::a_tunnel_an_http_2_proxy_leaves_unanswered_fails_to_connect
+--- old
+        let why = format_args!("proxy closed connection");
+--- new
+        let udp = s.machine.dialing().asks_udp();
+        proxy(&mut s.handshake).go_state(cx, TunnelState::Failed, udp);
+        let why = format_args!("proxy closed connection");

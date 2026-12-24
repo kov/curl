@@ -2631,6 +2631,39 @@ fn a_tunnel_an_http_2_proxy_resets_fails_naming_its_error() {
     assert_eq!(ran.easy.report().failure(), Some(said.as_bytes()));
 }
 
+/// A proxy that speaks HTTP/2 closing the connection before its answer
+/// fails the connect as it is entered again, the tunnel not said to have
+/// failed (`H2_CONNECT`; pytest's test_60_03 with an HTTP/2 proxy).
+#[test]
+fn a_tunnel_an_http_2_proxy_leaves_unanswered_fails_to_connect() {
+    let (_, libraries, replies) = h2_proxy(b"S\n", b"");
+    let replies: Vec<&[u8]> = replies.iter().map(Vec::as_slice).collect();
+    let talk = Conversation::replies(&replies, true).per_send();
+    let mut m = serving(Peer::Accepts, &[&talk]);
+    let mut e = Easy::new();
+    e.set_libraries(libraries);
+    let components = crate::components::Components::new().unwrap();
+    components.configure(b"h2-proxy");
+    e.set_components(Some(components));
+    let ran = get_with(&mut m, e, "/", talk, |o| {
+        https_proxy(o, b"http://origin.example/p");
+        let proxy = o.proxy.make_mut().unwrap();
+        proxy.kind = crate::options::ProxyType::Https2;
+        proxy.tunnel = true;
+    });
+    let said = ran.seen.text();
+    assert_eq!(ran.result, Err(ErrorKind::CouldntConnect), "{said:#?}");
+    assert_eq!(
+        ran.easy.report().failure(),
+        Some(&b"proxy closed connection"[..])
+    );
+    let states: Vec<&str> = said
+        .iter()
+        .filter_map(|l| l.split_once("new tunnel state ").map(|(_, s)| s.trim_end()))
+        .collect();
+    assert_eq!(states, ["'connect'"], "{said:#?}");
+}
+
 /// A proxy that speaks HTTP/2 refusing the `CONNECT` fails the transfer
 /// as one that could not connect, with no message of its own, and a 407's
 /// challenge does not ask again, as only Negotiate's would

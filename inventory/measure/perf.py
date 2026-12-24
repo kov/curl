@@ -858,15 +858,17 @@ def main():
                for key in cases(p)]),
           "## scorecard\n",
           ("C's tool loads libcurl as a shared library; Rust's holds the "
-           "library in its executable. The kernel maps an executable far "
-           "from the shared libraries, and on some CPUs a call across that "
-           "distance costs more, which shows most over TLS and QUIC, with "
-           "many short calls into libcrypto a packet. On the aarch64 "
-           "machine, 50 parallel 100MB downloads over HTTP/3 ran at 1,050 "
-           "MB/s with C's tool and at 808 MB/s with the same objects linked "
-           "into one executable; Rust's ran at 810, and at 928 started "
-           "through the dynamic loader, which maps it beside the libraries "
-           "(measured 2026-12-24).\n"),
+           "library in its executable, which Linux maps terabytes from the "
+           "shared libraries. Apple's M1 does not predict a call's target "
+           "4 GB away or more, so each call from the executable into "
+           "libcrypto or libc waits for its target: 2 ns a call within "
+           "4 GB and 6 to 8 past it, where a Zen 5 takes the same time at any "
+           "distance. HTTP/3 makes some 23 such calls a packet. On the "
+           "aarch64 machine, 50 parallel 100MB downloads over HTTP/3 ran at "
+           "1,054 MB/s with C's tool, at 849 with its objects linked into one "
+           "executable, and at 1,018 with that executable mapped beside the "
+           "libraries by the dynamic loader; Rust's ran at 830, and at 870 "
+           "mapped so (medians of 4, measured 2026-12-24).\n"),
           ("A run the scorecard reports errors for is left out of its "
            "cell's median and counted as failed in it. A requests run fails "
            "when a response is not a 200 or the tool exits with an error; "

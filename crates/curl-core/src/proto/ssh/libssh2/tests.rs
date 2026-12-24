@@ -111,6 +111,10 @@ struct World {
     /// The transfer traces SSH's states; and the file time it reported.
     trace_ssh: bool,
     filetime: Option<i64>,
+    /// The most bytes one write takes.
+    write_max: usize,
+    /// How many bytes each write offered.
+    offered: Vec<usize>,
 }
 
 impl Default for World {
@@ -132,6 +136,8 @@ impl Default for World {
                 read: true,
                 write: false,
             },
+            write_max: usize::MAX,
+            offered: Vec::new(),
             trace_multi: false,
             sizes: (None, None),
             internal: Internal::default(),
@@ -673,6 +679,8 @@ impl Session2 for FakeSession {
         self.w().quietly("write")?;
         let path = self.writing.clone().expect("a file open to write");
         let mut w = self.w();
+        w.offered.push(bytes.len());
+        let bytes = &bytes[..bytes.len().min(w.write_max)];
         let file = w.files.iter_mut().find(|(p, _)| *p == path).unwrap();
         file.1.extend_from_slice(bytes);
         Ok(bytes.len())
@@ -3591,6 +3599,72 @@ fn an_upload_s_lines_are_converted_as_asked() {
     }
 }
 
+/// Gives `each` bytes a read, `left` times, then its end.
+struct Drip {
+    each: usize,
+    left: Lock<usize>,
+}
+
+impl crate::handler::ReadHandler for Drip {
+    fn read(&self, _: &mut TransferCx<'_>, buf: &mut [u8]) -> crate::handler::Read {
+        let mut left = self.left.lock().unwrap();
+        if *left == 0 {
+            return crate::handler::Read::Eof;
+        }
+        *left -= 1;
+        buf[..self.each].fill(b'x');
+        crate::handler::Read::Data(std::num::NonZeroUsize::new(self.each).unwrap())
+    }
+}
+
+/// A pass reads the body before it sends, never after: the rest of a full
+/// buffer goes alone, the next piece read in the next pass, and what a
+/// short read left room for is read ahead of the rest it goes with
+/// (`Curl_req_send_more`).
+#[test]
+fn a_pass_reads_the_body_once_before_it_sends() {
+    let sends = |scheme: &str, each: usize, times: usize, write_max: usize| {
+        let url = &format!("{scheme}://u@127.0.0.1:PORT/home/u/up");
+        let w = world_with(&[], |w| {
+            w.write_max = write_max;
+            w.trace_ssh = true;
+            w.trace_multi = true;
+        });
+        let (r, _, said, _) = run_in(&w, url, |o| {
+            o.method = crate::options::Method::Upload;
+            let drip = Drip {
+                each,
+                left: Lock::new(times),
+            };
+            o.upload = crate::options::UploadSource::Read {
+                handler: crate::handler::Handler::read(drip).unwrap(),
+                rewind: None,
+                size: Some((each * times) as u64),
+            };
+        });
+        assert_eq!(r, Ok(()), "{said}");
+        // Each send's length, those of one pass together.
+        let mut passes = vec![Vec::new()];
+        for line in said.lines() {
+            if let Some(rest) = line.strip_prefix("[SSH] scp_send(len=") {
+                let len: usize = rest.split(',').next().unwrap().parse().unwrap();
+                passes.last_mut().unwrap().push(len);
+            } else if line.contains("] pollset[") && !passes.last().unwrap().is_empty() {
+                passes.push(Vec::new());
+            }
+        }
+        passes.retain(|p| !p.is_empty());
+        (passes, w.lock().unwrap().offered.clone())
+    };
+    let full = crate::options::Limits::default().upload_buffer.get();
+    let (passes, _) = sends("scp", full, 2, full - 10);
+    assert_eq!(passes, [vec![full], vec![10], vec![full], vec![10]]);
+    assert_eq!(sends("scp", 6, 2, 4).0, [[6], [8], [4]]);
+    // The piece an SFTP upload reads before it opens the file is its first
+    // pass's read.
+    assert_eq!(sends("sftp", 6, 2, usize::MAX).1, [6, 6]);
+}
+
 /// SCP's sends are said as C's `scp_send` says them as it returns, the
 /// last of the body among them; a write that fails is said in C's words
 /// with the library's, and fails the upload as the library's code says
@@ -3702,6 +3776,16 @@ fn scp_s_channel_as_c_drives_it() {
         assert_eq!(r, Err(kind), "{code}: {said}");
         says(&said, &["fake failure"]);
     }
+    // The failure is said before the channel is let go for it.
+    let w = world_with(&[], |w| {
+        w.fails = vec![("scp_send", Code(-28))];
+        w.trace_ssh = true;
+    });
+    let (_, _, said, _) = run_in(&w, url, |o| uploads(o, b"scp up"));
+    says(
+        &said,
+        &["fake failure\n[SSH] [SSH_SCP_UPLOAD_INIT] -> [SSH_SCP_CHANNEL_FREE]"],
+    );
     for (code, kind) in [
         (-28, ErrorKind::RemoteFileNotFound),
         (-5, ErrorKind::Ssh),

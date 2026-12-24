@@ -504,3 +504,33 @@ witness: curl-core proto::ssh::tests::an_upload_s_first_piece_is_read_once_acros
             return Ok(());
         }
 --- new
+
+=== a failed request's end is not said
+file: crates/curl-core/src/proto/ssh/mod.rs
+witness: curl-core proto::ssh::tests::a_request_that_fails_is_said_complete
+--- old
+        if ssh_of(lease).state == State::Stop {
+            cx.ssh(format_args!("DO phase is complete"));
+        }
+        Ok(if ran? { DoStep::Did } else { DoStep::Doing })
+--- new
+        let stopped = ran?;
+        if stopped {
+            cx.ssh(format_args!("DO phase is complete"));
+        }
+        Ok(if stopped { DoStep::Did } else { DoStep::Doing })
+
+=== an unused SFTP connection is let go unsaid
+file: crates/curl-core/src/proto/mod.rs
+witness: curl-core proto::ssh::tests::a_reuse_says_the_unused_connection_let_go
+--- old
+            ProtoState::Ssh(r) => r.let_go_unused(cx),
+--- new
+
+=== a listing without its body skips PERFORMING
+file: crates/curl-core/src/proto/ssh/mod.rs
+witness: curl-core proto::ssh::tests::a_listing_without_its_body_passes_through_performing
+--- old
+        self.ways.recv = true;
+--- new
+        self.ways.recv = false;

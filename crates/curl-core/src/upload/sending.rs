@@ -34,6 +34,9 @@ pub(crate) struct Sending {
     /// The body was first read: the send limit runs from then
     /// (`reader_started`).
     read_started: bool,
+    /// The first piece was read ahead of the pass that sends it
+    /// ([`read_first`](Self::read_first)).
+    read_ahead: bool,
 }
 
 impl Sending {
@@ -52,6 +55,7 @@ impl Sending {
             eos_sent: false,
             sent: 0,
             read_started: false,
+            read_ahead: false,
         })
         .map_err(|_| ErrorKind::OutOfMemory)
     }
@@ -74,15 +78,23 @@ impl Sending {
     /// Send the body on to `out`, as [`send`](Self::send) sends it over
     /// the transfer's connection: FTP's goes over its data connection,
     /// which the send of its end shuts down. The body is read at most
-    /// once a pass, as C's `Curl_req_send_more` reads once before it
-    /// flushes: what is read after a send, its end among them, waits for
-    /// the next pass.
+    /// once a pass, before anything is sent, into the room a send that fell
+    /// short left past its rest, as C's `Curl_req_send_more` reads once
+    /// before it flushes: what is read after a send, its end among them,
+    /// waits for the next pass.
     pub(crate) fn send_to<H: Host>(
         &mut self,
         cx: &mut StepCx<'_, H>,
         out: &mut dyn Outlet<H>,
     ) -> Result<ProtoStep, ErrorKind> {
-        let mut read = false;
+        // A piece read before this pass was its read.
+        let read_first = std::mem::take(&mut self.read_ahead);
+        let room = self.len < self.buf.len() && !self.eos && !cx.pause().send_paused();
+        if self.at < self.len && room && !read_first {
+            self.fill(cx)?;
+        }
+        // The rest a full buffer holds goes alone.
+        let mut read = self.at < self.len;
         loop {
             if self.at < self.len || (self.eos && !self.eos_sent) {
                 // The read took no more than the send limit allows: a send
@@ -181,38 +193,42 @@ impl Sending {
         if self.read_started || cx.pause().send_paused() {
             return Ok(());
         }
+        self.read_ahead = true;
         self.fill(cx).map(|_| ())
     }
 
-    /// Read the next piece of the body into the buffer, the last one all
-    /// sent: whether it gave bytes or its end; nothing is a pause by its
-    /// handler, or the send limit holding it back.
+    /// Read the next piece of the body into the buffer, past what is
+    /// unsent there: whether it gave bytes or its end; nothing is a pause
+    /// by its handler, or the send limit holding it back.
     fn fill<H: Host>(&mut self, cx: &mut StepCx<'_, H>) -> Result<bool, ErrorKind> {
         if !self.read_started {
             self.read_started = true;
             cx.rate_start(Way::Send, None);
         }
+        if self.at == self.len {
+            (self.at, self.len) = (0, 0);
+        }
+        let free = self.len;
+        let len = self.buf.len() - free;
         // Under a send limit, no more than it allows, and nothing once
         // it is spent (`Curl_client_read`).
         let room = match cx.rate_allowance(Way::Send) {
             Some(..=0) => {
                 let nothing = Ok(Readout { n: 0, eos: false });
-                client_read(cx, self.buf.len(), &nothing);
+                client_read(cx, len, &nothing);
                 return Ok(false);
             }
-            Some(allowed) => self
-                .buf
-                .len()
-                .min(usize::try_from(allowed).unwrap_or(usize::MAX)),
-            None => self.buf.len(),
+            Some(allowed) => len.min(usize::try_from(allowed).unwrap_or(usize::MAX)),
+            None => len,
         };
         let got = self
             .body
-            .read(cx, &mut self.buf[..room], true, |_| Ok(Vec::new()));
+            .read(cx, &mut self.buf[free..free + room], true, |_| {
+                Ok(Vec::new())
+            });
         client_read(cx, room, &got);
         let got = got?;
-        self.at = 0;
-        self.len = got.n;
+        self.len += got.n;
         self.eos = got.eos;
         // Nothing and no end: paused by its handler.
         Ok(got.n > 0 || got.eos)

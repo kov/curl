@@ -2716,6 +2716,49 @@ fn the_ssh_trace_says_the_states() {
     }
 }
 
+/// A request that ends its run is said complete whether it failed or not
+/// (`sftp_perform`'s `dophase_done`).
+#[test]
+fn a_request_that_fails_is_said_complete() {
+    let w = world_with(&[], |w| w.trace_ssh = true);
+    let (result, _, said, _) = run_in(&w, "sftp://u@127.0.0.1:PORT/~/none", |_| {});
+    assert!(result.is_err(), "{said}");
+    let line = "[SSH] DO phase is complete\n";
+    assert_eq!(said.matches(line).count(), 1, "{said}");
+}
+
+/// The connection C makes for a request before it finds one to reuse is
+/// let go as it does, SFTP's saying the goodbye it has no session for
+/// (`sftp_disconnect`), SCP's nothing. C's libssh2
+/// backend says nothing either.
+#[test]
+fn a_reuse_says_the_unused_connection_let_go() {
+    let goodbye = "[SSH] DISCONNECT starts now\n[SSH] DISCONNECT is done\n";
+    let w = world_with(&[("/home/u/f", "x")], |w| w.trace_ssh = true);
+    let mut m = serving(PORT, &silent());
+    for reused in [false, true] {
+        let (result, _, said) = run_on(&mut m, &w, "sftp://u@127.0.0.1:PORT/~/f", |_| {});
+        assert_eq!(result, Ok(()), "{said}");
+        assert_eq!(said.contains("Reusing existing sftp"), reused, "{said}");
+        assert_eq!(said.contains(goodbye), reused, "{said}");
+    }
+}
+
+/// A listing asked for without its body passes through PERFORMING, with
+/// nothing to read there, as C's connection wants to read since the login
+/// (runtests 627).
+#[test]
+fn a_listing_without_its_body_passes_through_performing() {
+    let w = world_with(&[("/home/u/f", "x")], |w| w.trace_ssh = true);
+    let (result, body, said, _) = run_in(&w, "sftp://u@127.0.0.1:PORT/~/", |o| {
+        o.method = crate::options::Method::Head;
+    });
+    assert_eq!((result, &body[..]), (Ok(()), &b""[..]), "{said}");
+    for line in ["[DID] -> [PERFORMING]\n", "[PERFORMING] -> [DONE]\n"] {
+        assert!(said.contains(line), "{line:?} in {said}");
+    }
+}
+
 /// An SSH request reads its credentials once, as C's every transfer
 /// does (`url_set_data_creds_netrc`): the credentials it sets out with are
 /// said as the handle's before, none on its first transfer, and once.

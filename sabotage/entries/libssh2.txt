@@ -339,3 +339,17 @@ witness: curl-core proto::ssh::libssh2::tests::a_transfer_removed_midway_gives_i
                     left = multi_done(cx, http, w);
                 }
                 left
+
+=== an SCP upload's channel is let go before its failure is said
+file: crates/curl-core/src/proto/ssh/libssh2.rs
+witness: curl-core proto::ssh::libssh2::tests::scp_s_channel_as_c_drives_it
+--- old
+            if let Err(Halt::Fail(kind)) = ran {
+                trace::fail_with(cx, kind, &[&text]);
+            }
+            sc.to(cx, State::ScpChannelFree);
+--- new
+            sc.to(cx, State::ScpChannelFree);
+            if let Err(Halt::Fail(kind)) = ran {
+                trace::fail_with(cx, kind, &[&text]);
+            }

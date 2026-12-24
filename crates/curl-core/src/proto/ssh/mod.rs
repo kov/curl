@@ -777,6 +777,20 @@ impl Request {
         }
     }
 
+    /// The connection C made for an SFTP request that reuses another is
+    /// let go, no session over it: libssh's backend says its goodbye
+    /// starts and is done (`sftp_disconnect`), libssh2's nothing.
+    pub(super) fn let_go_unused<H: Host>(&self, cx: &mut StepCx<'_, H>) {
+        let libssh = matches!(
+            cx.easy().libraries().ssh,
+            Some(crate::ssh::SshLibrary::Libssh(_))
+        );
+        if libssh && self.base.peer().scheme() == Scheme::of("sftp") {
+            cx.ssh(format_args!("DISCONNECT starts now"));
+            cx.ssh(format_args!("DISCONNECT is done"));
+        }
+    }
+
     /// Its credentials, which its route takes.
     pub(crate) fn take_login(&mut self) -> Option<Credentials> {
         self.base.credentials.take()
@@ -1697,6 +1711,7 @@ impl Request {
     fn sftp_readdir_init<H: Host>(&mut self, cx: &mut StepCx<'_, H>, sc: &mut SshConn) {
         self.base.pipeline.announce_size(cx, None);
         if self.no_body {
+            self.nothing_to_list();
             sc.to(cx, State::Stop);
             return;
         }
@@ -1969,6 +1984,13 @@ impl Request {
     fn xfer_setup<H: Host>(&mut self, cx: &mut StepCx<'_, H>, ways: Directions) {
         crate::multi::mstate::xfer_setup(cx, ways);
         self.ways = ways;
+    }
+
+    /// A listing asked for without its body moves no byte, and passes
+    /// through PERFORMING all the same: C sets up no exchange for it, and
+    /// its connection wants to read since the login (`want_recv`).
+    fn nothing_to_list(&mut self) {
+        self.ways.recv = true;
     }
 
     /// `SSH_SCP_TRANS_INIT`: the request's path worked out, the session
@@ -3272,17 +3294,16 @@ impl super::Phases for Request {
                     State::ScpTransInit
                 };
                 sc.to(cx, first);
-                self.run(cx, lease)?
+                self.run(cx, lease)
             }
-            DoPhase::Doing => self.run(cx, lease)?,
+            DoPhase::Doing => self.run(cx, lease),
             DoPhase::More => unreachable!("SSH has no second half"),
         };
-        if ran {
+        // Said of a run that stopped, failed or not (`dophase_done`).
+        if ssh_of(lease).state == State::Stop {
             cx.ssh(format_args!("DO phase is complete"));
-            Ok(DoStep::Did)
-        } else {
-            Ok(DoStep::Doing)
         }
+        Ok(if ran? { DoStep::Did } else { DoStep::Doing })
     }
 
     fn waits(&self, _: Waiting, line: Option<&LineConn>) -> Events {

@@ -2259,6 +2259,7 @@ impl Request {
     fn readdir_init<H: Host>(&mut self, cx: &mut StepCx<'_, H>, sc: &mut Ssh2Conn) -> Ran {
         self.base.pipeline.announce_size(cx, None);
         if self.no_body {
+            self.nothing_to_list();
             sc.to(cx, State::Stop);
             return Ok(());
         }
@@ -2542,17 +2543,18 @@ impl Request {
                 return Err(Halt::Again);
             }
             let (code, text) = sc.session().last_error();
-            sc.to(cx, State::ScpChannelFree);
-            let kind = match session_failure(code) {
-                Ok(()) => return Ok(()),
-                Err(Halt::Again) => return Err(Halt::Again),
+            let ran = match session_failure(code) {
                 // Generic failures are the upload's.
                 Err(Halt::Fail(ErrorKind::Ssh | ErrorKind::RemoteFileNotFound)) => {
-                    ErrorKind::UploadFailed
+                    Err(Halt::Fail(ErrorKind::UploadFailed))
                 }
-                Err(Halt::Fail(kind)) => kind,
+                ran => ran,
             };
-            return Err(Halt::Fail(trace::fail_with(cx, kind, &[&text])));
+            if let Err(Halt::Fail(kind)) = ran {
+                trace::fail_with(cx, kind, &[&text]);
+            }
+            sc.to(cx, State::ScpChannelFree);
+            return ran;
         }
         crate::upload::announce_size(cx, self.infilesize);
         let (body, _) = self
@@ -2800,17 +2802,16 @@ impl Request {
                     State::ScpTransInit
                 };
                 sc.to(cx, first);
-                self.run2(cx, lease)?
+                self.run2(cx, lease)
             }
-            DoPhase::Doing => self.run2(cx, lease)?,
+            DoPhase::Doing => self.run2(cx, lease),
             DoPhase::More => unreachable!("SSH has no second half"),
         };
-        if ran {
+        // Said of a run that stopped, failed or not (`dophase_done`).
+        if ssh2_of(lease).0.state == State::Stop {
             cx.ssh(format_args!("DO phase is complete"));
-            Ok(DoStep::Did)
-        } else {
-            Ok(DoStep::Doing)
         }
+        Ok(if ran? { DoStep::Did } else { DoStep::Doing })
     }
 }
 

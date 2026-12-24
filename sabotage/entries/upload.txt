@@ -522,3 +522,21 @@ features: test-util
 let sets_empty = carries && unread
 --- new
 let sets_empty = unread
+
+=== a pass sends the rest of a full buffer and reads on
+file: crates/curl-core/src/upload/sending.rs
+witness: curl-core proto::ssh::libssh2::tests::a_pass_reads_the_body_once_before_it_sends
+features: test-util
+--- old
+        let mut read = self.at < self.len;
+--- new
+        let mut read = false;
+
+=== the rest of a short read goes before more is read
+file: crates/curl-core/src/upload/sending.rs
+witness: curl-core proto::ssh::libssh2::tests::a_pass_reads_the_body_once_before_it_sends
+features: test-util
+--- old
+        if self.at < self.len && room && !read_first {
+--- new
+        if self.at < self.len && room && read_first {

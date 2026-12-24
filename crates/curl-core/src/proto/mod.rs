@@ -1085,11 +1085,13 @@ impl ProtoState {
 
     /// An idle connection is taken for the request: the one C made for
     /// it to compare with is let go, its disconnect handler run on it
-    /// (`url_find_or_create_conn`, `Curl_conn_free`). Only SMTP's says
-    /// anything there.
+    /// (`url_find_or_create_conn`, `Curl_conn_free`). SMTP's and, over
+    /// libssh, SFTP's say something there.
     pub(crate) fn reused<H: Host>(&self, cx: &mut StepCx<'_, H>) {
-        if let ProtoState::Smtp(_) = self {
-            smtp::let_go_unused(cx);
+        match self {
+            ProtoState::Smtp(_) => smtp::let_go_unused(cx),
+            ProtoState::Ssh(r) => r.let_go_unused(cx),
+            _ => {}
         }
     }
 

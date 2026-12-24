@@ -874,6 +874,8 @@ fn connecting_step<H: Host>(
         // failed.
         if c.lead_failed() {
             if https::second_due(&mut c, &mut run.deadlines, cx) && second_starts(&mut c) {
+                // Its own connect is called.
+                entered = false;
                 continue;
             }
             if !https::other_leads(&c) {
@@ -972,6 +974,7 @@ fn connecting_step<H: Host>(
                 if https::second_due(&mut next, &mut run.deadlines, cx) && second_starts(&mut next)
                 {
                     c = next;
+                    entered = false;
                     continue;
                 }
                 if !https::other_leads(&next) {

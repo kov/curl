@@ -2689,6 +2689,7 @@ fn a_silent_quic_peer_gives_way_to_tcp_at_the_soft_timeout() {
         [HTTPS-CONNECT] h3 [CHAIN]...[!SETUP][!HAPPY-EYEBALLS]
         [HAPPY-EYEBALLS] query connect reply: -1ms
         [HTTPS-CONNECT] h3 has not seen any data after 100ms, starting h1
+        [HTTPS-CONNECT] h1 [CHAIN]...[!SETUP]
         [HTTPS-CONNECT] connect -> 0, done=0
         [HTTPS-CONNECT] adjust_pollset -> 0, 2 socks
         ",
@@ -2754,6 +2755,7 @@ fn a_tcp_second_leads_beside_a_quic_first_until_it_wins() {
     let want = expect(
         "
         [0-0] [HTTPS-CONNECT] h3 has not seen any data after 100ms, starting h1
+        [0-0] [HTTPS-CONNECT] h1 [CHAIN]...[!SETUP]
         [0-0] [SETUP] connect [CHAIN]...[!SETUP]
         [0-0] [SETUP] happy eyeballing to origin 127.0.0.1:8990
         [0-0] [SETUP] connect [CHAIN]...[!SETUP][!HAPPY-EYEBALLS]
@@ -3081,6 +3083,7 @@ fn a_late_quic_peer_wins_after_the_leading_tcp_attempt_failed() {
     let want = expect(
         "
         [HTTPS-CONNECT] h3 has not seen any data after 100ms, starting h1
+        [HTTPS-CONNECT] h1 [CHAIN]...[!SETUP]
         [HTTPS-CONNECT] connect -> 0, done=0
         [HTTPS-CONNECT] adjust_pollset -> 0, 2 socks
         [HTTPS-CONNECT] h1 [CHAIN]...[!SETUP][!HAPPY-EYEBALLS]

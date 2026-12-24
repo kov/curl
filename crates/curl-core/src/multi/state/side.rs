@@ -219,14 +219,42 @@ impl SideSetup {
         Chain::of(machine.dialing(), Head::default(), reached, under_way, true).on(ConnRank::Second)
     }
 
+    /// What a handshake over `machine`, on `route`, is lent for `request`.
+    fn lent<'a>(&'a mut self, route: &'a NetRoute, request: &'a mut dyn SetupLend) -> Lent<'a> {
+        Lent {
+            route,
+            request,
+            negotiate: &mut self.negotiate,
+            rank: ConnRank::Second,
+            // A second connection's protocol is not HTTP's, and asks for
+            // no record.
+            record: super::https::RecordNow::Known(None),
+            https: None,
+        }
+    }
+
     /// SETUP's connect is entered (`cf_setup_connect`): the chain as it
-    /// goes on to, said as the transfer's own is.
+    /// goes on to, said as the transfer's own is, a SOCKS proxy's
+    /// destination's DNS filter above it asked first.
     pub(crate) fn enter<H: Host>(
-        &self,
-        machine: &ConnectMachine,
+        &mut self,
+        machine: &mut ConnectMachine,
+        request: &mut dyn SetupLend,
         cx: &mut StepCx<'_, H>,
         entered: &mut bool,
     ) -> Chain {
+        // A DNS filter a handshake added above the setup filter started,
+        // and connects the chain below it again.
+        if std::mem::take(&mut machine.reenters) {
+            *entered = false;
+        }
+        if !*entered && let Some(super::Handshake::Socks(_)) = machine.handshake.as_deref() {
+            let route = machine.route().clone();
+            let mut t = self.lent(&route, request);
+            if super::socks::ask_first(&mut SetupMut::of(&mut *machine), &mut t, cx) {
+                *entered = true;
+            }
+        }
         let under_way = machine.handshake.as_deref().map(super::Handshake::filter);
         let plan = machine.route().clone();
         enter_chain(
@@ -243,30 +271,25 @@ impl SideSetup {
     /// Move the handshakes over `machine`, dialed, on as far as they go
     /// now, in cf-setup.c's order, for `request`, the connect limit
     /// counted from `limited`. A failure is the transfer's: the setup is
-    /// not raced.
+    /// not raced. `entered` and `chain` are the call's, SETUP entered again
+    /// as each handshake after the first is due.
     pub(crate) fn shake<H: Host>(
         &mut self,
         machine: &mut ConnectMachine,
         request: &mut dyn SetupLend,
         limited: Instant,
         cx: &mut StepCx<'_, H>,
+        entered: &mut bool,
+        chain: &mut Option<Chain>,
     ) -> Result<Shaken, ErrorKind> {
         let route = machine.route().clone();
         loop {
+            *chain = Some(self.enter(machine, request, cx, entered));
             let SetupPoint::Dialed(made, _) = machine.reached() else {
                 return Ok(Shaken::Redialed);
             };
             let mut s = SetupMut::of(&mut *machine);
-            let mut t = Lent {
-                route: &route,
-                request: &mut *request,
-                negotiate: &mut self.negotiate,
-                rank: ConnRank::Second,
-                // A second connection's protocol is not HTTP's, and asks
-                // for no record.
-                record: super::https::RecordNow::Known(None),
-                https: None,
-            };
+            let mut t = self.lent(&route, request);
             // The tunnel looks at the time left on each lap (`H1_CONNECT`,
             // `cf_h2_proxy_connect`), on the clock read now: judged on the
             // pass's time, the check after the pass could find it out first.

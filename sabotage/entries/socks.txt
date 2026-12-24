@@ -251,3 +251,17 @@ witness: curl-core proto::http::tests::a_redial_for_a_407_makes_the_socks5_retry
         self.socks_retry = socks_retry;
 --- new
         self.socks_retry = socks_retry.or(self.socks_retry);
+
+=== a SOCKS5 handshake retried enters the setup again
+file: crates/curl-core/src/multi/state/connecting.rs
+witness: curl-core proto::http::tests::a_socks5_proxy_refusing_ipv6_is_asked_for_ipv4_over_a_new_connection
+--- old
+            if !*entered {
+                entry(cx, racing);
+                *entered = true;
+            }
+            return racing;
+--- new
+            entry(cx, racing);
+            *entered = true;
+            return racing;

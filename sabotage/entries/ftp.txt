@@ -79,9 +79,9 @@ file: crates/curl-core/src/multi/state/side.rs
 witness: curl-core proto::ftp::tests::the_data_connection_goes_through_the_socks_proxy
 features: test-util debug-hooks
 --- old
-                rank: ConnRank::Second,
+            rank: ConnRank::Second,
 --- new
-                rank: ConnRank::First,
+            rank: ConnRank::First,
 
 === a listing's line grows past C's buffer
 file: crates/curl-core/src/proto/ftp/list.rs
@@ -1621,3 +1621,21 @@ features: test-util debug-hooks
 --- new
             TransferState::LoggingIn(l) => {
                 l.setup.route.proxy.as_ref().is_some_and(|_| false)
+
+=== the second chain's SETUP is not entered again as its SOCKS target is asked for
+file: crates/curl-core/src/multi/state/side.rs
+witness: curl-core proto::ftp::tests::the_data_connection_goes_through_the_socks_proxy
+--- old
+        if std::mem::take(&mut machine.reenters) {
+--- new
+        if std::mem::take(&mut machine.reenters) && false {
+
+=== the second chain's SETUP is entered once for all its handshakes
+file: crates/curl-core/src/multi/state/side.rs
+witness: curl-core proto::ftp::tests::a_data_connection_s_tunnel_is_added_after_its_socks_handshake
+--- old
+            *chain = Some(self.enter(machine, request, cx, entered));
+--- new
+            if chain.is_none() {
+                *chain = Some(self.enter(machine, request, cx, entered));
+            }

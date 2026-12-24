@@ -5862,7 +5862,7 @@ fn a_socks5_proxy_refusing_ipv6_is_asked_for_ipv4_over_a_new_connection() {
     let mut m = serving(Peer::Accepts, &[&first, &second]);
     let mut e = Easy::new();
     let components = crate::components::Components::new().unwrap();
-    components.configure(b"socks,dns,setup");
+    components.configure(b"socks,dns,setup,happy-eyeballs,multi");
     e.set_components(Some(components));
     let ran = get_with(&mut m, e, "/", second.clone(), |o| {
         through_socks5_to_dual(o, "[::1],127.0.0.1");
@@ -5894,6 +5894,12 @@ fn a_socks5_proxy_refusing_ipv6_is_asked_for_ipv4_over_a_new_connection() {
         at("[SOCKS] SOCKS5 connect to 127.0.0.1:80 (locally resolved)\n"),
     ];
     assert!(retried.is_sorted(), "{said:?}");
+    // The SOCKS filter connects the new one itself, in the same call.
+    assert_eq!(
+        said[retried[3] + 1],
+        "[HAPPY-EYEBALLS] init ip ballers for transport 3\n",
+        "{said:#?}"
+    );
     assert!(
         !said.iter().any(|l| l.contains("cannot complete")),
         "{said:?}"

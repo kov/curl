@@ -3538,6 +3538,16 @@ fn the_data_connection_goes_through_the_socks_proxy() {
         2,
         "{said}"
     );
+    // The target's filter, once started, connects the chain below it
+    // again in the same call, as C's trace of test 706 has it.
+    let started = format!("[DNS-1] [A+AAAA] cf_dns_start host 127.0.0.1:{DATA_PORT}\n");
+    let after = said
+        .split(&started)
+        .nth(1)
+        .expect("the target is looked up");
+    let within = after.split("[DNS-1] Curl_conn_connect(").next().unwrap();
+    let again = "[SETUP-1] connect [CHAIN-1][!DNS][!DNS][!SETUP][!SOCKS][HAPPY-EYEBALLS][TCP]";
+    assert_eq!(within.matches(again).count(), 1, "{said}");
     let asked = file.received();
     assert_eq!(&asked[..3], [5, 1, 0], "{asked:?}");
     assert_eq!(asked[3..6], [5, 1, 0], "{asked:?}");
@@ -3561,6 +3571,50 @@ fn the_data_connection_goes_through_the_socks_proxy() {
         ],
         "{said}"
     );
+}
+
+/// The data connection's tunnel through an HTTP proxy, itself through a
+/// SOCKS one, is added as the SOCKS handshake is over and the setup entered
+/// again over it, as the control connection's is (`cf_setup_connect`); the
+/// C build says so in test 715.
+#[test]
+fn a_data_connection_s_tunnel_is_added_after_its_socks_handshake() {
+    let talk = through(&[&[5, 0], &granted(PROXY_PORT)], TUNNELED);
+    let file = Conversation::replies(&[&[5, 0], &granted(PROXY_PORT), TUNNELED, b"hello"], true)
+        .per_send()
+        .volunteering(1);
+    let mut m = proxied(&talk, &file);
+    let (id, body, text) = added_tracing(
+        &mut m,
+        URL,
+        Easy::new(),
+        b"multi,setup,socks,http-proxy",
+        |o| {
+            let url = format!("http://127.0.0.1:{PROXY_PORT}");
+            o.set_proxy_url(Some(url.into_bytes())).unwrap();
+            let url = format!("socks5://127.0.0.1:{PROXY_PORT}");
+            let proxy = o.proxy.make_mut().unwrap();
+            proxy.pre_proxy = Some(url.into_bytes());
+            proxy.tunnel = true;
+        },
+    );
+    let result = drive_to_completion(&mut m, id, &mut NoEvents).unwrap();
+    let said = text.text();
+    assert_eq!(result, Ok(()), "{said}");
+    assert_eq!(*body.0.lock().unwrap(), b"hello");
+    let lines: Vec<&str> = said.lines().collect();
+    let added = "[SETUP-1] added HTTP proxy tunnel filter";
+    let at = lines
+        .iter()
+        .position(|l| *l == added)
+        .unwrap_or_else(|| panic!("{said}"));
+    assert!(
+        lines[at - 1].starts_with("Opened 2nd SOCKS connection"),
+        "{said}"
+    );
+    let entered = "[SETUP-1] connect [CHAIN-1][!DNS][!DNS][!SETUP][!HTTP-PROXY][SOCKS]";
+    assert!(lines[at + 1].starts_with(entered), "{said}");
+    assert_eq!(lines[at + 2], "[HTTP-PROXY-1] CONNECT", "{said}");
 }
 
 /// What the handshakes of the data connection's proxies wait for is said

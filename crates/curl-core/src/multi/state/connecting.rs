@@ -1218,11 +1218,14 @@ pub(super) fn enter_chain<H: Host>(
     match reached {
         SetupPoint::Resolving => return chain(head, reached, None, true),
         // Retrying, the SOCKS filter put the happy eyeballs filter below
-        // it itself (`socks_proxy_cf_connect`): SETUP adds none.
+        // it itself (`socks_proxy_cf_connect`), and goes on connecting in
+        // the same call: SETUP adds none.
         SetupPoint::Racing { started: false } if setup.socks_retry().is_some() => {
             let racing = chain(head, SetupPoint::Racing { started: true }, None, true);
-            entry(cx, racing);
-            *entered = true;
+            if !*entered {
+                entry(cx, racing);
+                *entered = true;
+            }
             return racing;
         }
         SetupPoint::Racing { started: false } => {

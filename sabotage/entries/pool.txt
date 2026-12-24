@@ -375,7 +375,7 @@ witness: curl-core multi::tests::a_transfer_can_refuse_to_share_its_connection
 file: crates/curl-core/src/multi/state/leg.rs
 witness: curl-core multi::tests::a_transfer_reusing_a_connection_lets_the_next_look
 --- old
-    if !matches!(acquired, Ok(Acquired::Wait(_))) {
+    if !matches!(state, TransferState::Pending) {
 --- new
     if false {
 
@@ -992,3 +992,18 @@ witness: curl-core multi::tests::a_full_pool_is_traced_by_the_transfer_filling_i
             pool.close_oldest(here, oldest, exits, now);
 --- new
             let _ = (pool, exits, here, &oldest);
+
+=== one waiting is let out before the connection found is said
+file: crates/curl-core/src/multi/state/leg.rs
+witness: curl-core proto::http::tests::h2::a_connection_found_is_said_before_the_next_waiting_goes
+features: test-util debug-hooks
+--- old
+    let state = connection(run, cx, plan);
+    if !matches!(state, TransferState::Pending) {
+        // One waiting may now find room too.
+        schedule_pending(&mut cx.rest);
+    }
+    state
+--- new
+    schedule_pending(&mut cx.rest);
+    connection(run, cx, plan)

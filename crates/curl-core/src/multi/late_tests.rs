@@ -254,7 +254,7 @@ fn dns(qtype: u8, rdata: &[u8]) -> Vec<u8> {
 fn transfer(
     backend: &Backend,
     aaaa_meanwhile: bool,
-    held: impl FnOnce(&Multi, &FakeNetCheck),
+    held: impl FnOnce(&mut Multi, &FakeNetCheck),
     done: impl FnOnce(&Multi, &FakeNetCheck),
 ) -> Vec<String> {
     transfer_ending(backend, aaaa_meanwhile, None, held, done)
@@ -266,7 +266,7 @@ fn transfer_ending(
     backend: &Backend,
     aaaa_meanwhile: bool,
     limit: Option<u64>,
-    held: impl FnOnce(&Multi, &FakeNetCheck),
+    held: impl FnOnce(&mut Multi, &FakeNetCheck),
     done: impl FnOnce(&Multi, &FakeNetCheck),
 ) -> Vec<String> {
     let clock = ManualClock::new().unwrap();
@@ -396,7 +396,7 @@ fn transfer_ending(
         run(&mut m);
     }
     let check = FakeNetCheck(shared);
-    held(&m, &check);
+    held(&mut m, &check);
     if limit.is_some() {
         run(&mut m);
         run(&mut m);
@@ -621,6 +621,45 @@ fn through_a_library_a_record_still_going_on_goes_as_the_chain_connects() {
         .filter(|l| l.ends_with(&format!("Curl_multi_will_close fd={fd}")))
         .count();
     assert_eq!(closes, 1, "{said:#?}");
+}
+
+/// The origin's record, asked of a library, kept by another transfer
+/// meanwhile: the resolve is let go of, its socket said closed, and then
+/// the record is said (`Curl_resolv_take_result`'s `Curl_async_shutdown`,
+/// `cf_dns_report`), as C's tool over c-ares says it of the second of two
+/// URLs of one origin.
+#[test]
+fn through_a_library_a_record_kept_meanwhile_closes_the_resolve_first() {
+    let record_fd = Arc::new(AtomicU64::new(0));
+    let backend = Backend::Library {
+        alive: Arc::default(),
+        runs: Arc::default(),
+        fd: Arc::default(),
+        record_fd: Some(record_fd.clone()),
+    };
+    let said = transfer(
+        &backend,
+        false,
+        |m, _| {
+            let now = m.clock.now();
+            let cache = &mut m.caches.dns;
+            crate::conn::Names::Own { cache, now }
+                .section(|d| d.put_https(b"late.test", 443, None, true))
+                .unwrap();
+        },
+        |_, _| {},
+    );
+    let found = at(&said, 0, "Hostname 'late.test' was found in DNS cache");
+    let fd = record_fd.load(Ordering::Relaxed);
+    assert_eq!(
+        said[found + 1..found + 4],
+        [
+            "[DNS] [1] shutdown async".to_owned(),
+            format!("[MULTI] [CONNECTING] Curl_multi_will_close fd={fd}"),
+            "HTTPS-RR late.test:443: -".to_owned(),
+        ],
+        "{said:#?}"
+    );
 }
 
 /// Each DNS filter of the chain arms the name's timer as the pollset is

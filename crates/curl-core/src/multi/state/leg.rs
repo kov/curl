@@ -1378,12 +1378,18 @@ pub(super) fn copied(bytes: &[u8]) -> Result<Vec<u8>, ErrorKind> {
 /// A connection for the request (`Curl_connect`): one to set up, or an
 /// idle one to reuse, or none while the multi's limits allow none, the
 /// request waiting for one (`multistate_connect`).
-fn setup<H: Host>(run: &mut Run, cx: &mut StepCx<'_, H>, mut plan: Plan) -> TransferState {
-    let acquired = acquire(cx, &plan.proto, Route::Net(plan.route.clone()), plan.dial);
-    if !matches!(acquired, Ok(Acquired::Wait(_))) {
+fn setup<H: Host>(run: &mut Run, cx: &mut StepCx<'_, H>, plan: Plan) -> TransferState {
+    let state = connection(run, cx, plan);
+    if !matches!(state, TransferState::Pending) {
         // One waiting may now find room too.
         schedule_pending(&mut cx.rest);
     }
+    state
+}
+
+/// The connection of `setup`, said and set up.
+fn connection<H: Host>(run: &mut Run, cx: &mut StepCx<'_, H>, mut plan: Plan) -> TransferState {
+    let acquired = acquire(cx, &plan.proto, Route::Net(plan.route.clone()), plan.dial);
     // A new connection's route, its TLS made as the pool set it up, is
     // the one its setup reads its TLS identities from; one reused is up,
     // and the plan's, wanting TLS, names what it reaches.

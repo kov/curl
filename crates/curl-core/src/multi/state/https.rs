@@ -430,9 +430,7 @@ pub(super) fn connect_call<H: Host>(
             // (`Curl_resolv_take_result`).
             if let HttpsLookup::Found(kept) = cached(&c.route, cx) {
                 say_lookup(&c.route, true, cx);
-                found_since(&c.route, kept.as_ref(), cx);
-                c.record_lookup = None;
-                cx.libraries_closed();
+                found_since(&c.route, kept.as_ref(), &mut c.record_lookup, cx);
                 c.record = kept;
                 known(c);
                 return Ok(());
@@ -577,7 +575,7 @@ fn answer_came<H: Host>(
         HttpsLookup::Missing
     };
     if let HttpsLookup::Found(kept) = found {
-        found_since(&c.route, kept.as_ref(), cx);
+        found_since(&c.route, kept.as_ref(), &mut c.record_lookup, cx);
         c.record = kept;
     } else {
         let taken = if doh { Taken::OverDoh } else { Taken::Later };
@@ -838,7 +836,7 @@ fn look_up<H: Host>(
         // The answer is asked for at once, the cache looked in first
         // (`Curl_resolv_take_result`).
         if let HttpsLookup::Found(kept) = cached(route, cx) {
-            found_since(route, kept.as_ref(), cx);
+            found_since(route, kept.as_ref(), &mut lookup, cx);
             return Ok((Record::Known, kept, None));
         }
         if matches!(lookup, Some(RecordLookup::Library(_))) {
@@ -1030,14 +1028,18 @@ fn cached<H: Host>(route: &NetRoute, cx: &mut StepCx<'_, H>) -> HttpsLookup {
 /// The record, asked for, was kept by another transfer meanwhile: the
 /// resolve is let go (`Curl_resolv_take_result`), and what is kept is
 /// the answer, none.
-fn found_since<H: Host>(
+fn found_since<H: Host, L>(
     route: &NetRoute,
     kept: Option<&TryArc<HttpsRecord>>,
+    lookup: &mut Option<L>,
     cx: &mut StepCx<'_, H>,
 ) {
     let name = route.target().name();
     trace::info_with(cx, &[b"Hostname '", name, b"' was found in DNS cache"]);
     names::async_shut(cx, Holder::Record);
+    // Its library's sockets close before the record is said.
+    *lookup = None;
+    cx.libraries_closed();
     say_record(route, kept, cx);
 }
 

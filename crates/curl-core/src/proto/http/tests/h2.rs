@@ -2550,6 +2550,12 @@ fn h2_three_traced() -> (Vec<String>, Vec<Option<crate::report::Ends>>) {
 /// first waiting for the first's connection: the multi's lines of all,
 /// in order, and the connection's ends each transfer says.
 fn h2_traced(paths: &[&str]) -> (Vec<String>, Vec<Option<crate::report::Ends>>) {
+    let (all, ends) = h2_seen(paths);
+    (multi_states(&all), ends)
+}
+
+/// As `h2_traced`, with all that is traced.
+fn h2_seen(paths: &[&str]) -> (Seen, Vec<Option<crate::report::Ends>>) {
     let talk = Conversation::replies(&[b"S 100\nH 1 0\n:status: 200\n\n"], false).per_send();
     let mut m = serving(Peer::Accepts, &[&talk]);
     let all = Seen::default();
@@ -2581,7 +2587,7 @@ fn h2_traced(paths: &[&str]) -> (Vec<String>, Vec<Option<crate::report::Ends>>) 
         let removed = m.remove(id, &mut NoEvents).unwrap();
         ends.push(removed.easy.report().primary().cloned());
     }
-    (multi_states(&all), ends)
+    (all, ends)
 }
 
 /// The first's connection found to multiplex as it connects lets one
@@ -2638,6 +2644,30 @@ fn did_over_a_multiplexing_connection_lets_the_fourth_out() {
         .filter(|l| l.as_str() == "[MULTI] [PENDING] -> [CONNECT]")
         .count();
     assert_eq!(left, 3, "{states:#?}");
+}
+
+/// One that found its connection says so before it lets another waiting
+/// look for its own (`multistate_connect`'s `multi_schedule_pending`,
+/// after `Curl_connect`), as the C tool says it of five URLs over one
+/// HTTP/2 connection (`-Z`, pytest's test_02_04).
+#[test]
+fn a_connection_found_is_said_before_the_next_waiting_goes() {
+    let (all, _) = h2_seen(&["/a", "/b", "/c", "/d", "/e"]);
+    let said: Vec<String> = all.text().iter().map(|l| l.trim_end().to_owned()).collect();
+    let found = said
+        .iter()
+        .position(|l| l.starts_with("Reusing existing "))
+        .unwrap();
+    assert_eq!(
+        said[found - 1..found + 3],
+        [
+            "Multiplexed connection found",
+            "Reusing existing http: connection with host 127.0.0.1",
+            "[MULTI] [PENDING] -> [CONNECT]",
+            "[MULTI] [CONNECT] -> [PROTOCONNECT]",
+        ],
+        "{said:#?}"
+    );
 }
 
 /// A transfer let out onto a connection another is on is connected at

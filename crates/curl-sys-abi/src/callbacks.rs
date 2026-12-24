@@ -1481,35 +1481,53 @@ fn trace_as(easy: &ShimEasy, kind: DebugKind, bytes: &[u8]) {
 /// of the handle is borrowed: its debug function may call back into it, as
 /// C's may. A piece there is no memory to hold is not said, as a line too
 /// long for the trace is cut. Held on the stack, as a call's lines usually
-/// fit and C's trace allocates nothing; those past it are kept apart.
-pub(crate) struct Held {
-    bytes: [u8; Held::BYTES],
+/// fit and C's trace allocates nothing; those past it are kept apart. The
+/// room is written with the first line: a call traces none unless asked to.
+#[derive(Default)]
+pub(crate) struct Held(Option<HeldLines>);
+
+struct HeldLines {
+    bytes: [u8; HeldLines::BYTES],
     used: usize,
-    lines: [(DebugKind, usize); Held::LINES],
+    lines: [(DebugKind, usize); HeldLines::LINES],
     count: usize,
     more: Vec<(DebugKind, Vec<u8>)>,
 }
 
-impl Default for Held {
-    fn default() -> Self {
-        Held {
-            bytes: [0; Held::BYTES],
-            used: 0,
-            lines: [(DebugKind::Text, 0); Held::LINES],
-            count: 0,
-            more: Vec::new(),
+impl Held {
+    pub(crate) fn note(&mut self, kind: DebugKind, bytes: &[u8]) {
+        self.0
+            .get_or_insert_with(|| HeldLines {
+                bytes: [0; HeldLines::BYTES],
+                used: 0,
+                lines: [(DebugKind::Text, 0); HeldLines::LINES],
+                count: 0,
+                more: Vec::new(),
+            })
+            .note(kind, bytes);
+    }
+
+    /// Say what is held, in the order it was traced, until the debug
+    /// function turns the handle's verbose off: C asks before each line.
+    pub(crate) fn say(&self, easy: &ShimEasy) {
+        let Some(held) = &self.0 else { return };
+        for (kind, bytes) in held.pieces() {
+            if !easy.with_options(|o| o.output.verbose).unwrap_or(true) {
+                return;
+            }
+            trace_as(easy, kind, bytes);
         }
     }
 }
 
-impl Held {
+impl HeldLines {
     const BYTES: usize = 2048;
     const LINES: usize = 16;
 
-    pub(crate) fn note(&mut self, kind: DebugKind, bytes: &[u8]) {
+    fn note(&mut self, kind: DebugKind, bytes: &[u8]) {
         use curl_alloc::TryVec as _;
         let room = &mut self.bytes[self.used..];
-        if self.more.is_empty() && self.count < Held::LINES && bytes.len() <= room.len() {
+        if self.more.is_empty() && self.count < HeldLines::LINES && bytes.len() <= room.len() {
             room[..bytes.len()].copy_from_slice(bytes);
             self.used += bytes.len();
             self.lines[self.count] = (kind, bytes.len());
@@ -1531,17 +1549,6 @@ impl Held {
             (kind, piece)
         });
         held.chain(self.more.iter().map(|(kind, b)| (*kind, &b[..])))
-    }
-
-    /// Say what is held, in the order it was traced, until the debug
-    /// function turns the handle's verbose off: C asks before each line.
-    pub(crate) fn say(self, easy: &ShimEasy) {
-        for (kind, bytes) in self.pieces() {
-            if !easy.with_options(|o| o.output.verbose).unwrap_or(true) {
-                return;
-            }
-            trace_as(easy, kind, bytes);
-        }
     }
 }
 
@@ -1593,19 +1600,20 @@ mod tests {
     #[test]
     fn held_pieces_keep_their_order() {
         let mut held = Held::default();
-        let big = vec![b'b'; Held::BYTES];
-        let lines: Vec<Vec<u8>> = (0..Held::LINES + 2)
+        let big = vec![b'b'; HeldLines::BYTES];
+        let lines: Vec<Vec<u8>> = (0..HeldLines::LINES + 2)
             .map(|i| vec![b'a' + u8::try_from(i).unwrap()])
             .chain([big.clone(), b"last".to_vec()])
             .collect();
         for line in &lines {
             held.note(DebugKind::HeaderIn, line);
         }
+        let held = held.0.expect("lines noted");
         let said: Vec<&[u8]> = held.pieces().map(|(_, b)| b).collect();
         let want: Vec<&[u8]> = lines.iter().map(Vec::as_slice).collect();
         assert_eq!(said, want);
         // The first that fit are on the stack, those after kept apart.
-        assert_eq!((held.count, held.more.len()), (Held::LINES, 4));
+        assert_eq!((held.count, held.more.len()), (HeldLines::LINES, 4));
     }
 
     /// Text goes to the debug function with a zero byte after it, at any
@@ -1633,16 +1641,18 @@ mod tests {
     #[test]
     fn a_piece_held_fills_the_room_exactly() {
         let mut held = Held::default();
-        held.note(DebugKind::Text, &[b'a'; Held::BYTES - 1]);
+        held.note(DebugKind::Text, &[b'a'; HeldLines::BYTES - 1]);
         held.note(DebugKind::Text, b"b");
+        let lines = held.0.expect("lines noted");
         assert_eq!(
-            (held.count, held.used, held.more.len()),
-            (2, Held::BYTES, 0)
+            (lines.count, lines.used, lines.more.len()),
+            (2, HeldLines::BYTES, 0)
         );
         let mut held = Held::default();
-        held.note(DebugKind::Text, &[b'a'; Held::BYTES + 1]);
+        held.note(DebugKind::Text, &[b'a'; HeldLines::BYTES + 1]);
         held.note(DebugKind::Text, b"b");
-        assert_eq!((held.count, held.more.len()), (0, 2));
+        let lines = held.0.expect("lines noted");
+        assert_eq!((lines.count, lines.more.len()), (0, 2));
     }
 
     /// A few short pieces are held where the trace is, without an
@@ -1657,7 +1667,7 @@ mod tests {
             }
         });
         assert_eq!(made.allocations, 0);
-        assert_eq!(held.pieces().count(), 3);
+        assert_eq!(held.0.expect("lines noted").pieces().count(), 3);
     }
 
     /// Without a debug function only text goes to the standard error

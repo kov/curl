@@ -2399,12 +2399,10 @@ impl Request {
         code: u32,
     ) -> Step {
         if code >= 400 {
+            let why = format_args!("Failed FTP upload: {code}");
+            let kind = trace::fail(cx, ErrorKind::UploadFailed, why);
             set_state(cx, pc, State::Stop);
-            return Err(trace::fail(
-                cx,
-                ErrorKind::UploadFailed,
-                format_args!("Failed FTP upload: {code}"),
-            ));
+            return Err(kind);
         }
         if !self.accepted(cx, pc, carrier)? {
             return Ok(());

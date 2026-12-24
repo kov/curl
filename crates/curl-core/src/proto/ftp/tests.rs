@@ -5232,6 +5232,33 @@ fn a_listing_s_answers_are_read_as_c_reads_them() {
     assert_eq!(result, Err(ErrorKind::FtpCouldntRetrFile), "{said}");
 }
 
+/// Why an upload is refused is said before the login's state changes, as
+/// the C build traces test 236.
+#[test]
+fn a_refused_upload_is_said_before_its_state_changes() {
+    let control = logged_in(&[
+        b"229 Entering Extended Passive Mode (|||8022|)\r\n",
+        b"200 type\r\n",
+        b"550 denied\r\n",
+    ]);
+    let file = Conversation::replies(&[], false);
+    let mut m = serving(&[&control], &[&file]);
+    let (id, _, text) = added_tracing(&mut m, URL, Easy::new(), b"ftp", |o| {
+        o.method = crate::options::Method::Upload;
+        o.upload = crate::options::UploadSource::Bytes(
+            curl_alloc::TryArc::try_new(b"x".to_vec()).unwrap(),
+        );
+    });
+    let result = drive_to_completion(&mut m, id, &mut NoEvents).unwrap();
+    assert_eq!(result, Err(ErrorKind::UploadFailed));
+    let said = text.text();
+    let at = |line: &str| said.find(line).unwrap_or_else(|| panic!("{line}: {said}"));
+    assert!(
+        at("Failed FTP upload: 550") < at("[STOR] -> [STOP]"),
+        "{said}"
+    );
+}
+
 /// An upload refused fails with the server's code; one appended to an
 /// empty body, or a body converted for ASCII or CRLF, is sent as such
 /// (`ftp_state_stor_resp`, `ftp_state_ul_setup`). On Windows ASCII leaves

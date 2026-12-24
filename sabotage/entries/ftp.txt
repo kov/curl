@@ -1558,3 +1558,14 @@ features: test-util
 --- new
                     let left = (!shaken).then_some(*chain);
                     (left,
+
+=== a refused upload is said after its state changes
+file: crates/curl-core/src/proto/ftp.rs
+witness: curl-core proto::ftp::tests::a_refused_upload_is_said_before_its_state_changes
+features: test-util debug-hooks
+--- old
+            let kind = trace::fail(cx, ErrorKind::UploadFailed, why);
+            set_state(cx, pc, State::Stop);
+--- new
+            set_state(cx, pc, State::Stop);
+            let kind = trace::fail(cx, ErrorKind::UploadFailed, why);

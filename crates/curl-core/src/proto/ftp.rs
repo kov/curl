@@ -896,7 +896,7 @@ impl Request {
             // The TLS `AUTH` put on is the chain's below FTP's filter: its
             // handshake moves on alone, the connect's time limiting it,
             // and FTP's machine runs once it is made (`cf_ftp_connect`).
-            self.upgrade_tls(&mut cx.login_cx(), pc, &mut carrier, ready)
+            self.upgrade_tls(&mut cx.login_cx(), pc, &mut carrier, ready, Some(limit))
         } else {
             match drive::timed_with(cx, &pc.pp, limit) {
                 Ok(()) => self.machine(cx, pc, &mut carrier),
@@ -959,7 +959,7 @@ impl Request {
         carrier: &mut Carrier<'_>,
     ) -> Step {
         if let Some(ready) = self.upgrading {
-            return self.upgrade_tls(&mut cx.login_cx(), pc, carrier, ready);
+            return self.upgrade_tls(&mut cx.login_cx(), pc, carrier, ready, None);
         }
         if pc.pp.needs_flush() {
             return drive::flush(cx, &mut pc.pp, carrier);
@@ -1206,7 +1206,7 @@ impl Request {
             // TLS over the control connection, the data in the clear until
             // `PROT` says otherwise. C makes it blocking.
             self.upgrading = Some(ready);
-            return self.upgrade_tls(cx, pc, carrier, ready);
+            return self.upgrade_tls(cx, pc, carrier, ready, None);
         }
         if self.auth_tries < 1 {
             self.auth_tries += 1;
@@ -1222,13 +1222,16 @@ impl Request {
     }
 
     /// Move the control connection's TLS handshake on, after `AUTH` was
-    /// taken with nothing after it; once made, the login.
+    /// taken with nothing after it; once made, the login. Made in a pass
+    /// that began with it, FTP's machine only runs now, the server's time
+    /// to answer held to `starts` first.
     fn upgrade_tls<H: Host>(
         &mut self,
         cx: &mut LoginCx<'_, '_, H>,
         pc: &mut FtpConn,
         carrier: &mut Carrier<'_>,
         _ready: UpgradeReady,
+        starts: Option<drive::ResponseLimit>,
     ) -> Step {
         let Some(identity) = pc.upgrade.clone() else {
             return Err(ErrorKind::UseSslFailed);
@@ -1238,6 +1241,9 @@ impl Request {
             return Ok(());
         }
         self.upgrading = None;
+        if let Some(limit) = starts {
+            cx.timed_with(&pc.pp, limit)?;
+        }
         if self.in_setup {
             self.tls_made = Some(cx.now());
         }
@@ -2870,18 +2876,8 @@ impl Request {
                 }
             }
             if self.initiating {
-                // An active one is waited for until it is up, its TLS
-                // made, the control connection looked at meanwhile.
-                let active = self.port_cmd.is_some();
-                let up = self.data.open().map(DataConn::reached) == Some(Reached::Up);
-                if active && !up {
-                    self.check_ctrl(cx, pc, &mut carrier)?;
-                    return Ok(DoStep::More);
-                }
-                if active {
-                    // Up: the transfer starts now.
-                    self.due = None;
-                    self.initiating = false;
+                if self.port_cmd.is_some() {
+                    return self.await_accept(cx, pc, &mut carrier);
                 }
                 self.initiate_transfer(cx, pc)?;
                 return Ok(if self.initiating {
@@ -2893,6 +2889,10 @@ impl Request {
             if pc.state != State::Stop {
                 // Its commands are under way.
                 let complete = self.run(cx, lease)?;
+                if complete && self.initiating && self.port_cmd.is_some() {
+                    let (pc, mut carrier) = ftp_of(lease);
+                    return self.await_accept(cx, pc, &mut carrier);
+                }
                 return Ok(if complete && !self.initiating {
                     DoStep::Did
                 } else {
@@ -2952,6 +2952,38 @@ impl Request {
             DoStep::Did
         } else {
             DoStep::More
+        })
+    }
+
+    /// The server, told what to move, is waited for until the data
+    /// connection is up, its TLS made: looked for once more in the pass,
+    /// as C's DO_MORE does (`wait_data_conn`), and the control connection
+    /// looked at meanwhile, on its own once an answer there is being read.
+    fn await_accept<H: Host>(
+        &mut self,
+        cx: &mut StepCx<'_, H>,
+        pc: &mut FtpConn,
+        carrier: &mut Carrier<'_>,
+    ) -> Result<DoStep, ErrorKind> {
+        let up = |r: &Request| r.data.open().map(DataConn::reached) == Some(Reached::Up);
+        if self.heeding.is_none()
+            && !up(self)
+            && let Some(connected) = self.connect_data(cx)
+        {
+            connected?;
+        }
+        if !up(self) {
+            self.check_ctrl(cx, pc, carrier)?;
+            return Ok(DoStep::More);
+        }
+        // Up: the transfer starts now.
+        self.due = None;
+        self.initiating = false;
+        self.initiate_transfer(cx, pc)?;
+        Ok(if self.initiating {
+            DoStep::More
+        } else {
+            DoStep::Did
         })
     }
 

@@ -146,6 +146,15 @@ impl<H: Host> LoginCx<'_, '_, H> {
         trace::fail_with(self.cx, kind, parts)
     }
 
+    /// As `drive::timed_with`.
+    pub(crate) fn timed_with(
+        &mut self,
+        pp: &Pingpong,
+        limit: drive::ResponseLimit,
+    ) -> Result<(), ErrorKind> {
+        drive::timed_with(self.cx, pp, limit)
+    }
+
     /// As `tls::upgrade`: the connection's TLS put on, made with the
     /// identity its route made for it.
     pub(crate) fn upgrade(

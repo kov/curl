@@ -9,6 +9,7 @@
 use crate::conn::asyncs::Holder;
 use crate::conn::chain::SetupPoint;
 use crate::conn::io::{Events, Socket};
+use crate::conn::layer::{LayerAnswer, LayerQuery};
 use crate::conn::{ConnectMachine, Late};
 use crate::error::ErrorKind;
 use crate::multi::Host;
@@ -16,6 +17,7 @@ use crate::multi::cx::DriveCx;
 use crate::multi::timers::TimeLeft;
 use crate::proto::http::negotiate::Negotiate;
 use crate::time::Instant;
+use crate::tls::TlsWait;
 
 use super::{
     Chain, ConnRank, Failure, Head, Lent, SetupLend, SetupMut, StepCx, Wake, connect_ended_at,
@@ -33,10 +35,54 @@ pub(crate) enum SideSays<K> {
     /// Its first hop is dialed: each attempt's socket, said by their
     /// filter, which traces as the component given.
     Racing(K, Component),
-    /// Its TLS over the socket waits: what the session waits for.
-    TlsWaits(crate::conn::io::SocketKey, crate::tls::TlsWait),
+    /// A TLS session over the socket waits.
+    TlsWaits(crate::conn::io::SocketKey, SideTls),
+    /// A SOCKS proxy's handshake runs over it: its state, numbered as C's
+    /// is, and what it waits for.
+    Socks(u8, Events),
     /// It listens on the socket for the server to connect.
     Listening(crate::conn::io::SocketKey),
+}
+
+/// What the TLS sessions of a side connection wait for, those that do.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct SideTls {
+    /// The connection's own.
+    pub own: Option<TlsWait>,
+    /// An HTTPS proxy's, and how many of the filters above it ask it: its
+    /// own chain, and an HTTP/1 tunnel once it is made
+    /// (`cf_h1_proxy_adjust_pollset`).
+    pub proxy: Option<(TlsWait, u8)>,
+}
+
+impl SideTls {
+    /// What `query` answers for, `tunneled` once a tunnel through the
+    /// proxy is made; none if neither session waits.
+    pub(crate) fn of<'a>(
+        query: impl Fn(LayerQuery) -> Option<LayerAnswer<'a>>,
+        tunneled: bool,
+    ) -> Option<SideTls> {
+        let waits = |q| match query(q) {
+            Some(LayerAnswer::TlsWaits(TlsWait::Nothing)) | None => None,
+            Some(LayerAnswer::TlsWaits(waits)) => Some(waits),
+            Some(_) => unreachable!("an answer of another question"),
+        };
+        let h2 = query(LayerQuery::Tunnel) == Some(LayerAnswer::Tunnel(Component::H2Proxy));
+        let tls = SideTls {
+            own: waits(LayerQuery::TlsWaits),
+            proxy: waits(LayerQuery::ProxyTlsWaits).map(|w| (w, 1 + u8::from(tunneled && !h2))),
+        };
+        (tls.own.is_some() || tls.proxy.is_some()).then_some(tls)
+    }
+}
+
+/// What a SOCKS proxy's handshake under way over `machine` says of
+/// itself.
+pub(crate) fn socks_says(machine: &ConnectMachine) -> Option<(u8, Events)> {
+    match machine.handshake.as_deref()? {
+        super::Handshake::Socks(socks) => Some(socks.says()),
+        _ => None,
+    }
 }
 
 /// What a side connection's setup keeps beside its machine: the Negotiate

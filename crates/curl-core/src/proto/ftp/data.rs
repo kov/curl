@@ -16,7 +16,6 @@ use curl_alloc::TryArc;
 use crate::components::Component;
 use crate::conn::chain::{Chain, Head, SetupPoint};
 use crate::conn::io::{Closer, Events, Net, Remote, Sock, Socket, SocketKey};
-use crate::conn::layer::{LayerAnswer, LayerQuery};
 use crate::conn::mux::Carrier;
 use crate::conn::shutdown::ConnSettings;
 use crate::conn::{ConnNumber, Dial, NetRoute, Peer, Stream};
@@ -25,9 +24,8 @@ use crate::error::ErrorKind;
 use crate::multi::Host;
 use crate::multi::cx::DriveCx;
 use crate::multi::state::side;
-use crate::multi::state::side::SideSays;
+use crate::multi::state::side::{SideSays, SideTls};
 use crate::multi::state::{ConnRank, SetupLend, Shaken, SideSetup, StepCx};
-use crate::tls::TlsWait;
 use crate::tls::{Handshake, TlsIdentity};
 use crate::trace;
 
@@ -658,17 +656,24 @@ impl DataConn {
 
     /// What it says in the pollset: while its first hop
     /// is dialed, its attempts' sockets, which its socket filter says as
-    /// not connected (`cf_socket_adjust_pollset`), none once a proxy's
-    /// handshake runs over the hop; once it is up, what its TLS session
-    /// waits for, if it does, in its handshake, its reads and sends and its
-    /// shutdown until that is done, which its TLS filter says
-    /// (`Curl_ssl_adjust_pollset`); while it listens for the server to
+    /// not connected (`cf_socket_adjust_pollset`), and once a proxy's
+    /// handshake runs over the hop, what a SOCKS one or its TLS waits for;
+    /// once it is up, what its TLS sessions wait for, if they do, in its
+    /// handshake, its reads and sends and its shutdown until that is done,
+    /// which their filters say (`Curl_ssl_adjust_pollset`); while it listens for the server to
     /// connect, its socket (`cf_socket_adjust_pollset`).
     pub(crate) fn says(&self) -> Option<SideSays<impl Iterator<Item = SocketKey> + '_>> {
-        let (query, socket) = match self.phase.as_ref()? {
+        let (tls, socket) = match self.phase.as_ref()? {
             // Its setup makes no TLS of the origin's (`data_setup`): its route
             // has none.
             Phase::Connecting(m, _) => {
+                if let Some((state, events)) = side::socks_says(m) {
+                    return Some(SideSays::Socks(state, events));
+                }
+                if let Some(tls) = SideTls::of(|q| m.query(q), false) {
+                    let socket = m.sockets().next()?;
+                    return Some(SideSays::TlsWaits(socket.key(), tls));
+                }
                 let component = m.dialing().socket_component();
                 let keys = m.racing_wants().map(|(s, _)| s.key());
                 return Some(SideSays::Racing(keys, component));
@@ -676,15 +681,16 @@ impl DataConn {
             // Its TLS is the layer on top: shut down first, it says nothing
             // once it is.
             Phase::Up { .. } if self.shut.is_some_and(|shut| shut.layers.done > 0) => return None,
-            Phase::Up { stream, .. } => (stream.query(LayerQuery::TlsWaits), stream.socket()),
+            Phase::Up { stream, .. } => {
+                let route = self.name.route.as_ref();
+                let proxy = route.and_then(|r| r.proxy.as_ref());
+                let tunneled = proxy.is_some_and(|p| p.tunnels());
+                (SideTls::of(|q| stream.query(q), tunneled), stream.socket())
+            }
             Phase::Listening { sock, .. } => return Some(SideSays::Listening(sock.key())),
             Phase::Refused(_) | Phase::Failed(_) => return None,
         };
-        match query? {
-            LayerAnswer::TlsWaits(TlsWait::Nothing) => None,
-            LayerAnswer::TlsWaits(waits) => Some(SideSays::TlsWaits(socket.key(), waits)),
-            _ => unreachable!("an answer of another question"),
-        }
+        Some(SideSays::TlsWaits(socket.key(), tls?))
     }
 
     /// Move the shutdown of its direction the transfer used on, once it

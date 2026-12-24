@@ -1220,7 +1220,7 @@ fn a_handshake_after_auth_stalls_no_other_transfer() {
     let mut m = serving(&[&first, &second], &[&two, &one]);
     let mut e = Easy::new();
     e.set_libraries(with_tls());
-    let (waiting, body, text) = added_tracing(&mut m, URL, e, b"multi,setup", |o| {
+    let (waiting, body, text) = added_tracing(&mut m, URL, e, b"multi,setup,ssl,timer", |o| {
         o.line.make_mut().unwrap().use_ssl = UseSsl::Control;
     });
     for _ in 0..40 {
@@ -1250,6 +1250,15 @@ fn a_handshake_after_auth_stalls_no_other_transfer() {
     let result = drive_to_completion(&mut m, waiting, &mut NoEvents).unwrap();
     assert_eq!(result, Ok(()), "{}", text.text());
     assert_eq!(*body.0.lock().unwrap(), b"hello");
+    // FTP's machine runs once it is made, the server's time to answer
+    // taken first, as in any of its passes (`Curl_pp_statemach`).
+    let said = text.text();
+    let made = said.split("[SSL] cf_connect() -> 0, done=1\n").nth(1);
+    let next = made.expect("the handshake is made").lines().next();
+    assert!(
+        next.is_some_and(|l| l.contains("[TIMER] [SERVER_RESPONSE] set for ")),
+        "{said}"
+    );
 }
 
 /// A protected data connection's TLS handshake waits for the server's
@@ -3554,6 +3563,113 @@ fn the_data_connection_goes_through_the_socks_proxy() {
     );
 }
 
+/// What the handshakes of the data connection's proxies wait for is said
+/// of the second's filters as the pollset is made
+/// (`cf_ftp_adjust_pollset`): a SOCKS proxy's state, and an HTTPS proxy's
+/// TLS, asked once in its handshake and for the tunnel's answer, and once
+/// more by the tunnel's filter for the data. The C build says so in
+/// runtests 706, 712 and 1631; there the control connection's, logging in
+/// through its tunnel, is asked twice too.
+#[test]
+fn a_data_connection_s_proxies_say_what_they_wait_for() {
+    use crate::tls::fake::{self, WELCOME};
+    let tls = |plain: &[u8]| fake::records(plain).unwrap();
+    let run = |talk: &Conversation, file: &Conversation, proxy: &str| {
+        let clock = ManualClock::new().unwrap();
+        let mut m = proxied_at(clock.clone(), talk, file);
+        let mut e = Easy::new();
+        e.set_libraries(with_tls());
+        let components = b"multi,socks,ssl-proxy";
+        let (id, body, text) = added_tracing(&mut m, URL, e, components, |o| {
+            o.set_proxy_url(Some(
+                format!("{proxy}://127.0.0.1:{PROXY_PORT}").into_bytes(),
+            ))
+            .unwrap();
+            o.proxy.make_mut().unwrap().tunnel = true;
+        });
+        // Each of the file's answers comes once the transfer waited for it.
+        for answers in 0..6 {
+            file.allow(answers);
+            for _ in 0..40 {
+                m.perform(&mut NoEvents).unwrap();
+                m.sockets(&mut NoEvents, |_, _| {}).unwrap();
+                clock.advance(std::time::Duration::from_millis(1));
+            }
+        }
+        let result = drive_to_completion(&mut m, id, &mut NoEvents).unwrap();
+        assert_eq!(result, Ok(()), "{}", text.text());
+        assert_eq!(*body.0.lock().unwrap(), b"hello");
+        text.text()
+    };
+    // The lines said before the pollsets in `state`, those of a kind once.
+    let said_in = |said: &str, state: &str| {
+        let mut runs: Vec<Vec<String>> = Vec::new();
+        let mut run = Vec::new();
+        for line in said.lines() {
+            if line.contains("adjust") {
+                run.push(line.to_owned());
+            } else if line.contains("] pollset[") {
+                let lines = std::mem::take(&mut run);
+                if line.contains(state) && !lines.is_empty() && !runs.contains(&lines) {
+                    runs.push(lines);
+                }
+            }
+        }
+        runs
+    };
+    let talk = through(&[&[5, 0]], &granted(PORT));
+    let file = Conversation::replies(&[&[5, 0], &granted(DATA_PORT), b"hello"], true)
+        .per_send()
+        .volunteering(1)
+        .held();
+    let said = run(&talk, &file, "socks5");
+    assert_eq!(
+        said_in(&said, "[DOING_MORE]"),
+        [
+            ["[SOCKS-1] adjust pollset in (7)"],
+            ["[SOCKS-1] adjust pollset in (15)"],
+        ],
+        "{said}"
+    );
+    // The client's hello and its finished message are each a send.
+    let mut replies = vec![WELCOME.to_vec(), Vec::new(), tls(TUNNELED)];
+    replies[2].extend(tls(LOGIN_AND_SETUP[0]));
+    replies.extend(LOGIN_AND_SETUP[1..].iter().map(|r| tls(r)));
+    replies.push(tls(b"150 here\r\n226 done\r\n"));
+    let replies: Vec<&[u8]> = replies.iter().map(Vec::as_slice).collect();
+    let talk = Conversation::replies(&replies, false).per_send();
+    let file = [WELCOME.to_vec(), Vec::new(), tls(TUNNELED), tls(b"hello")];
+    let file: Vec<&[u8]> = file.iter().map(Vec::as_slice).collect();
+    let file = Conversation::replies(&file, true)
+        .per_send()
+        .volunteering(1)
+        .held();
+    let said = run(&talk, &file, "https");
+    let waits = "[SSL-PROXY-1] adjust_pollset, POLLIN fd=1001";
+    assert_eq!(said_in(&said, "[DOING_MORE]"), [[waits]], "{said}");
+    assert_eq!(said_in(&said, "[PERFORMING]"), [[waits, waits]], "{said}");
+    // The control connection's, greeted late, as it logs in.
+    let waits = "[SSL-PROXY] adjust_pollset, POLLIN fd=1000";
+    assert!(!said.contains(waits), "{said}");
+    let talk = Conversation::replies(&replies, false).per_send().held();
+    talk.allow(3);
+    let clock = ManualClock::new().unwrap();
+    let mut m = proxied_at(clock, &talk, &file);
+    let mut e = Easy::new();
+    e.set_libraries(with_tls());
+    let (_, _, text) = added_tracing(&mut m, URL, e, b"multi,ssl-proxy", |o| {
+        o.set_proxy_url(Some(format!("https://127.0.0.1:{PROXY_PORT}").into_bytes()))
+            .unwrap();
+        o.proxy.make_mut().unwrap().tunnel = true;
+    });
+    for _ in 0..40 {
+        m.perform(&mut NoEvents).unwrap();
+        m.sockets(&mut NoEvents, |_, _| {}).unwrap();
+    }
+    let said = text.text();
+    assert_eq!(said_in(&said, "[CONNECTING]"), [[waits, waits]], "{said}");
+}
+
 /// The data connection's SOCKS proxy refusing its connect fails the
 /// transfer, and the data connection's setup is let go of as C's second
 /// socket's filters are: its socket closed and said to be, none left open
@@ -4133,6 +4249,13 @@ fn an_active_download_accepts_the_server_s_connection() {
         .filter(|l| l.contains("[DOING_MORE] pollset["))
         .collect();
     assert!(!pollsets.is_empty(), "{waits}");
+    // It is looked for once more in the pass whose answer said the data
+    // comes, as C's DO_MORE does with the answer read (`wait_data_conn`).
+    let first = waits.split("[DOING_MORE] pollset[").next().unwrap();
+    let looks = first
+        .matches("[TCP-ACCEPT-1] Checking for incoming")
+        .count();
+    assert_eq!(looks, 1, "{waits}");
     assert!(
         pollsets
             .iter()
@@ -7683,15 +7806,15 @@ fn a_late_listen_is_woken_at_its_own_connect_limit() {
     assert_eq!(took, std::time::Duration::from_millis(2500), "{said}");
 }
 
-/// A trace that moves the clock on by a millisecond, once armed, as the
-/// accept filter says the server has not connected yet: the time passes
-/// within the step, between the accept's look at it and the multi's after
-/// the step.
+/// A trace that moves the clock on by a millisecond as the accept filter
+/// says for the `armed`th time that the server has not connected yet: the
+/// time passes within the step, between the accept's last look at it and
+/// the multi's after the step.
 #[derive(Clone)]
 struct Lagging {
     text: Text,
     clock: ManualClock,
-    armed: Arc<std::sync::atomic::AtomicBool>,
+    armed: Arc<std::sync::atomic::AtomicU32>,
 }
 
 impl DebugHandler for Lagging {
@@ -7699,7 +7822,11 @@ impl DebugHandler for Lagging {
         let needle = b"nothing heard from the server yet";
         if kind == DebugKind::Text
             && data.windows(needle.len()).any(|w| w == needle)
-            && self.armed.swap(false, std::sync::atomic::Ordering::Relaxed)
+            && self.armed.load(std::sync::atomic::Ordering::Relaxed) > 0
+            && self
+                .armed
+                .fetch_sub(1, std::sync::atomic::Ordering::Relaxed)
+                == 1
         {
             self.clock.advance(std::time::Duration::from_millis(1));
         }
@@ -7735,9 +7862,8 @@ fn a_connect_limit_spent_within_the_step_ends_the_wait_as_the_multi_looks() {
         m.perform(&mut NoEvents).unwrap();
     }
     clock.advance(std::time::Duration::from_millis(1999));
-    lagging
-        .armed
-        .store(true, std::sync::atomic::Ordering::Relaxed);
+    // The pass looks for the server twice.
+    lagging.armed.store(2, std::sync::atomic::Ordering::Relaxed);
     m.perform(&mut NoEvents).unwrap();
     let said = lagging.text.text();
     let ended = m.info_read().unwrap_or_else(|| panic!("{said}"));

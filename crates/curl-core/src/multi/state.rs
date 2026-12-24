@@ -548,8 +548,12 @@ impl TransferState {
     fn proxy_tls_waits(&self, pool: &Pool) -> Option<(TlsWait, bool)> {
         let waits = self.waits(LayerQuery::ProxyTlsWaits, pool)?;
         let tunneled = match self {
-            TransferState::Connecting(c) | TransferState::LoggingIn(LoggingIn { setup: c, .. }) => {
+            TransferState::Connecting(c) => {
                 matches!(c.lead().map(ConnectMachine::reached), Some(SetupPoint::Dialed(m, _)) if m.tunnel.is_some())
+            }
+            // It logs in through it, made.
+            TransferState::LoggingIn(l) => {
+                l.setup.route.proxy.as_ref().is_some_and(|p| p.tunnels())
             }
             state => state
                 .slot(pool)
@@ -1626,8 +1630,11 @@ impl Run {
                     }
                     Some(side::SideSays::Racing(all, component))
                 }
-                Some(side::SideSays::TlsWaits(key, waits)) => {
-                    Some(side::SideSays::TlsWaits(key, waits))
+                Some(side::SideSays::TlsWaits(key, tls)) => {
+                    Some(side::SideSays::TlsWaits(key, tls))
+                }
+                Some(side::SideSays::Socks(state, events)) => {
+                    Some(side::SideSays::Socks(state, events))
                 }
                 Some(side::SideSays::Listening(key)) => Some(side::SideSays::Listening(key)),
                 None => None,
@@ -1747,20 +1754,44 @@ impl<T: Iterator<Item = (Instant, TimerKind)> + Clone> PollsetTrace<T> {
         // The connection's own socket, under its TLS, past the resolves'.
         let socket = wants.iter().find(|(k, _)| own(*k));
         udp(cx, first, first.len());
-        // The second chain's TLS filter, made over its socket, says what
-        // its session waits for, as FTP's filter above the control
-        // connection's adjusts the pollset (`cf_ftp_adjust_pollset`).
-        if let Some(side::SideSays::TlsWaits(key, waits)) = &self.side {
+        // A TLS filter puts its socket in for what its session waits for
+        // (`Curl_ssl_adjust_pollset`).
+        let tls_says = |cx: &mut StepCx<'_, H>, filter, key: SocketKey, waits| {
             let fd = key.get();
+            let line = match waits {
+                TlsWait::Send => format_args!("adjust_pollset, POLLOUT fd={fd}"),
+                TlsWait::Recv | TlsWait::Nothing => format_args!("adjust_pollset, POLLIN fd={fd}"),
+            };
+            trace::of(cx, filter, line);
+        };
+        // A SOCKS filter whose handshake runs says what it waits for
+        // (`socks_cf_adjust_pollset`).
+        let socks_says = |cx: &mut StepCx<'_, H>, state: u8, events: Events| {
+            let way = if events.contains(Events::OUT) {
+                "out"
+            } else {
+                "in"
+            };
+            let line = format_args!("adjust pollset {way} ({state})");
+            trace::of(cx, Component::Socks, line);
+        };
+        // The second chain's, made over its socket, as FTP's filter above
+        // the control connection's adjusts the pollset
+        // (`cf_ftp_adjust_pollset`).
+        if let Some(side::SideSays::TlsWaits(key, tls)) = &self.side {
             cx.as_second(|cx| {
-                let line = match waits {
-                    TlsWait::Send => format_args!("adjust_pollset, POLLOUT fd={fd}"),
-                    TlsWait::Recv | TlsWait::Nothing => {
-                        format_args!("adjust_pollset, POLLIN fd={fd}")
+                if let Some(waits) = tls.own {
+                    tls_says(cx, Component::Ssl, *key, waits);
+                }
+                if let Some((waits, asked)) = tls.proxy {
+                    for _ in 0..asked {
+                        tls_says(cx, Component::SslProxy, *key, waits);
                     }
-                };
-                trace::of(cx, Component::Ssl, line);
+                }
             });
+        }
+        if let Some(side::SideSays::Socks(state, events)) = &self.side {
+            cx.as_second(|cx| socks_says(cx, *state, *events));
         }
         // The one that listens says its socket (`cf_socket_adjust_pollset`).
         if let Some(side::SideSays::Listening(key)) = &self.side {
@@ -1770,15 +1801,8 @@ impl<T: Iterator<Item = (Instant, TimerKind)> + Clone> PollsetTrace<T> {
                 trace::of(cx, Component::TcpAccept, line);
             });
         }
-        // The TLS filter puts its socket in for what its session waits
-        // for (`Curl_ssl_adjust_pollset`).
         if let (Some(waits), Some(&(key, _))) = (self.tls, socket) {
-            let fd = key.get();
-            let line = match waits {
-                TlsWait::Send => format_args!("adjust_pollset, POLLOUT fd={fd}"),
-                TlsWait::Recv | TlsWait::Nothing => format_args!("adjust_pollset, POLLIN fd={fd}"),
-            };
-            trace::of(cx, Component::Ssl, line);
+            tls_says(cx, Component::Ssl, key, waits);
         }
         // The session with an HTTP/2 proxy says what it asks of the
         // socket, the layers above's wants with its own
@@ -1794,15 +1818,8 @@ impl<T: Iterator<Item = (Instant, TimerKind)> + Clone> PollsetTrace<T> {
         // An HTTPS proxy's, below it, asked twice once an HTTP/1 tunnel
         // through it is made: by the tunnel's filter and on its own.
         if let (Some((waits, tunneled)), Some(&(key, _))) = (self.proxy_tls, socket) {
-            let fd = key.get();
             for _ in 0..1 + u8::from(tunneled && !self.h2_proxy) {
-                let line = match waits {
-                    TlsWait::Send => format_args!("adjust_pollset, POLLOUT fd={fd}"),
-                    TlsWait::Recv | TlsWait::Nothing => {
-                        format_args!("adjust_pollset, POLLIN fd={fd}")
-                    }
-                };
-                trace::of(cx, Component::SslProxy, line);
+                tls_says(cx, Component::SslProxy, key, waits);
             }
         }
         if let Some(SetupTrace {
@@ -1823,13 +1840,7 @@ impl<T: Iterator<Item = (Instant, TimerKind)> + Clone> PollsetTrace<T> {
                     continue;
                 }
                 if let Some((state, events)) = socks {
-                    let way = if events.contains(Events::OUT) {
-                        "out"
-                    } else {
-                        "in"
-                    };
-                    let line = format_args!("adjust pollset {way} ({state})");
-                    trace::of(cx, Component::Socks, line);
+                    socks_says(cx, state, events);
                 }
                 // Connected, its socket filter adds it from a chain of its
                 // own only; merged into the connection's, it leaves the

@@ -303,9 +303,11 @@ witness: curl-core proto::ftp::tests::an_active_protected_data_connection_waits_
 file: crates/curl-core/src/proto/ftp.rs
 witness: curl-core proto::ftp::tests::an_active_protected_data_connection_waits_for_its_tls
 --- old
-                if active && !up {
+        if !up(self) {
+            self.check_ctrl(cx, pc, carrier)?;
 --- new
-                if active && self.data.open().is_some_and(DataConn::listens) {
+        if self.data.open().is_some_and(DataConn::listens) {
+            self.check_ctrl(cx, pc, carrier)?;
 
 === the wait for TLS to end after CCC stalls the multi
 file: crates/curl-core/src/proto/ftp.rs
@@ -874,9 +876,9 @@ file: crates/curl-core/src/multi/state.rs
 witness: curl-core proto::ftp::tests::a_data_connection_s_handshake_is_said_in_the_pollset_in_doing_more
 features: test-util debug-hooks
 --- old
-        if let Some(side::SideSays::TlsWaits(key, waits)) = &self.side
+        if let Some(side::SideSays::TlsWaits(key, tls)) = &self.side {
 --- new
-        if let Some(side::SideSays::TlsWaits(key, waits)) = &self.side.as_ref().filter(|_| false)
+        if let Some(side::SideSays::TlsWaits(key, tls)) = &self.side.as_ref().filter(|_| false) {
 
 === a download asked for no range stops at its size
 file: crates/curl-core/src/proto/ftp.rs
@@ -1094,14 +1096,13 @@ features: test-util debug-hooks
         self.data.closed() && self.with(|carrier| carrier.reborrow().data_pending())
 
 === a data connection's handshake waiting for nothing says it waits for input
-file: crates/curl-core/src/proto/ftp/data.rs
+file: crates/curl-core/src/multi/state/side.rs
 witness: curl-core proto::ftp::tests::a_data_connection_s_handshake_waiting_for_nothing_says_nothing
 features: test-util debug-hooks
 --- old
-            LayerAnswer::TlsWaits(TlsWait::Nothing) => None,
-            LayerAnswer::TlsWaits(waits) => Some(SideSays::TlsWaits(socket.key(), waits)),
+            Some(LayerAnswer::TlsWaits(TlsWait::Nothing)) | None => None,
 --- new
-            LayerAnswer::TlsWaits(waits) => Some(SideSays::TlsWaits(socket.key(), waits)),
+            None => None,
 
 === a data read that would block runs again for input it does not hold
 file: crates/curl-core/src/proto/ftp.rs
@@ -1569,3 +1570,54 @@ features: test-util debug-hooks
 --- new
             set_state(cx, pc, State::Stop);
             let kind = trace::fail(cx, ErrorKind::UploadFailed, why);
+
+=== the login after AUTH's TLS goes without the server's time taken
+file: crates/curl-core/src/proto/ftp.rs
+witness: curl-core proto::ftp::tests::a_handshake_after_auth_stalls_no_other_transfer
+features: test-util debug-hooks
+--- old
+        if let Some(limit) = starts {
+--- new
+        if let Some(limit) = starts.filter(|_| false) {
+
+=== the server is looked for once in the pass whose answer says the data comes
+file: crates/curl-core/src/proto/ftp.rs
+witness: curl-core proto::ftp::tests::an_active_download_accepts_the_server_s_connection
+features: test-util debug-hooks
+--- old
+        if self.heeding.is_none()
+            && !up(self)
+            && let Some
+--- new
+        if self.heeding.is_none()
+            && up(self)
+            && let Some
+
+=== a data connection's tunnel does not ask its proxy's TLS again
+file: crates/curl-core/src/proto/ftp/data.rs
+witness: curl-core proto::ftp::tests::a_data_connection_s_proxies_say_what_they_wait_for
+features: test-util debug-hooks
+--- old
+                (SideTls::of(|q| stream.query(q), tunneled), stream.socket())
+--- new
+                (SideTls::of(|q| stream.query(q), !tunneled), stream.socket())
+
+=== a data connection's SOCKS handshake says nothing of its wait
+file: crates/curl-core/src/proto/ftp/data.rs
+witness: curl-core proto::ftp::tests::a_data_connection_s_proxies_say_what_they_wait_for
+features: test-util debug-hooks
+--- old
+                if let Some((state, events)) = side::socks_says(m) {
+--- new
+                if let Some((state, events)) = side::socks_says(m).filter(|_| false) {
+
+=== a tunnel logged in through does not ask its proxy's TLS again
+file: crates/curl-core/src/multi/state.rs
+witness: curl-core proto::ftp::tests::a_data_connection_s_proxies_say_what_they_wait_for
+features: test-util debug-hooks
+--- old
+            TransferState::LoggingIn(l) => {
+                l.setup.route.proxy.as_ref().is_some_and(|p| p.tunnels())
+--- new
+            TransferState::LoggingIn(l) => {
+                l.setup.route.proxy.as_ref().is_some_and(|_| false)

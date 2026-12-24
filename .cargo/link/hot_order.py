@@ -5,17 +5,20 @@ Lay the hot functions of a release libcurl and curl out first in `.text`.
 `.cargo/link/cc` hands a link here when its arguments carry
 `--curl-hot-order=<list>`, or a response file (`@file`) that may (where
 `--curl-soname=` is handled as the wrapper handles it, `own_soname`),
-which the build scripts of curl-sys-abi and
-curl-tool add to the release links of the library and the tool (and which
-cargo hands the tool's unit tests too: those link unordered). The
+which the build scripts of curl-sys-abi and curl-tool add to the release
+links of the library and the tool (and which cargo hands the tool's unit
+tests too: those link unordered). The libraries of BESIDE, whose functions
+the hot ones call for every packet, follow the hot functions whole. The
 list names functions by their demangled paths without crate hashes, which
 stay the same across toolchains, features and profiles where the mangled
 names do not; this resolves them against the symbols of the link's own
 objects, and passes the linker the result:
 
 - GNU ld 2.43 or later: `--section-ordering-file`, each function's own
-  section (rustc gives every function one, `.text.<mangled name>`);
-- LLD (rustc's own on x86_64 Linux, or the system's): `--symbol-ordering-file`.
+  section (rustc gives every function one, `.text.<mangled name>`), and the
+  code of the libraries' archives;
+- LLD (rustc's own on x86_64 Linux, or the system's):
+  `--symbol-ordering-file`, the libraries' functions by name.
 
 Any other linker (mold, gold, an older GNU ld) links unordered. That, and a
 list of which too few entries resolve, is said on standard error, which
@@ -38,6 +41,11 @@ SONAME = "--curl-soname="
 # Below this share of the list resolving, the list is stale: regenerate it
 # with inventory/measure/order.py.
 MIN_RESOLVED = 0.8
+# The crates whose archives hold a C library that follows the hot functions:
+# ngtcp2, which HTTP/3 calls and is called back by for every packet. On
+# Apple's M1, 3.5 MB between the two cost 50 parallel downloads a tenth of
+# their speed.
+BESIDE = ("libcurl_ngtcp2-",)
 # The crate disambiguator c++filt prints after a crate's name.
 DISAMBIGUATOR = re.compile(r"(?<=[A-Za-z0-9_])\[[0-9a-f]+\]")
 # A local symbol LLVM renamed when it promoted it.
@@ -84,6 +92,26 @@ def functions(objects):
             if m and "F" in m.group(1) and m.group(2).startswith(".text."):
                 found.append((m.group(3), m.group(2)))
     return found
+
+
+def beside(args):
+    """The archives of BESIDE's crates among the link's arguments."""
+    return [a for a in args if a.endswith(".rlib") and
+            os.path.basename(a).startswith(BESIDE) and os.path.isfile(a)]
+
+
+def archive_functions(archives):
+    """The names of the functions `archives` define, in their order."""
+    names = []
+    for archive in archives:
+        table = subprocess.run(["nm", "--defined-only", "--no-sort", archive],
+                               check=True, capture_output=True,
+                               text=True).stdout
+        for line in table.splitlines():
+            parts = line.split()
+            if len(parts) == 3 and parts[1] in "tT":
+                names.append(parts[2])
+    return names
 
 
 def linker(cc_args):
@@ -176,7 +204,7 @@ def link(argv):
         os.execvp("cc", ["cc", *respond(argv, args)])
     assert len(lists) == 1, f"several lists: {lists}"
     output = args[args.index("-o") + 1]
-    missing = [t for t in ("objdump", "c++filt") if not shutil.which(t)]
+    missing = [t for t in ("objdump", "c++filt", "nm") if not shutil.which(t)]
     if missing:
         warn(output, f"no {' or '.join(missing)} to read the objects with: "
              "linked unordered")
@@ -208,10 +236,13 @@ def link(argv):
     path = f"{output}.hot-order"
     if kind == "gnu":
         body = "".join(f"  *({section})\n" for _, section in ordered)
+        body += "".join(f"  *{os.path.basename(a)}:*(.text .text.*)\n"
+                        for a in beside(args))
         pathlib.Path(path).write_text(f".text : {{\n{body}}}\n")
         extra = [f"-Wl,--section-ordering-file={path}"]
     else:
-        pathlib.Path(path).write_text("".join(f"{n}\n" for n, _ in ordered))
+        names = [n for n, _ in ordered] + archive_functions(beside(args))
+        pathlib.Path(path).write_text("".join(f"{n}\n" for n in names))
         extra = [f"-Wl,--symbol-ordering-file={path}",
                  "-Wl,--no-warn-symbol-ordering"]
     os.execvp("cc", ["cc", *args, *extra])
@@ -267,6 +298,13 @@ def check(list_path, binary):
     ranks = [rank[k] for k in head]
     disorder = sum(1 for a, b in zip(ranks, ranks[1:]) if b < a)
     assert disorder == 0, f"{binary}: {disorder} listed functions out of order"
+    # ngtcp2, where the binary holds it, comes before any other function of
+    # Rust's.
+    rest = [n for _, n in symbols[len(head):]]
+    ngtcp2 = [i for i, n in enumerate(rest) if n.startswith("ngtcp2_")]
+    others = [i for i, n in enumerate(rest) if n.startswith("_R")]
+    assert not ngtcp2 or not others or ngtcp2[-1] < others[0], \
+        f"{binary}: ngtcp2 does not follow the listed functions"
     return len(present), len(wanted)
 
 

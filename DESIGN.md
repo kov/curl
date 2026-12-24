@@ -127,6 +127,11 @@ cold code: our hot code per request is larger than C's, and on a core with a lar
   functions it finds: GNU ld 2.43 and later `--section-ordering-file` (each function is its own
   section), LLD `--symbol-ordering-file`. Neither mold, gold nor an older GNU ld has such an
   option.
+- **ngtcp2 follows the hot functions whole** (`BESIDE` in `hot_order.py`), where it is linked
+  in: HTTP/3 goes back and forth between the two for every packet, and an Apple M1 runs that
+  slower the further apart they are, a tenth slower at the 3.5 MB the linker left between them.
+  On that machine it shows only with the program mapped near its shared libraries
+  (`inventory/perf.md` says what their distance costs).
 - **Failing to order is loud, not fatal.** An unsupported linker, or a configured linker
   other than the wrapper, warns in cargo's output and the build goes on unordered; a list of
   which under 80% resolves warns that it is stale, and what does resolve is still laid out

@@ -511,7 +511,7 @@ witness: curl-core deliver::tests::an_unpause_from_the_notify_callback_replays_a
 
 === a refused replay ends the request at once
 file: crates/curl-core/src/deliver/mod.rs
-witness: curl-core proto::http::tests::write_trace::held_output_refused_fails_the_request_where_c_next_meets_it
+witness: curl-core proto::http::tests::write_trace::held_output_refused_fails_the_body_s_end
 --- old
         if by == FlushBy::Pass && matches!(self.state, OutState::Failed { .. }) {
 --- new

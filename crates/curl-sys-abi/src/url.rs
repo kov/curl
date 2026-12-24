@@ -521,6 +521,10 @@ mod tests {
         );
         // The library's IDN is there to read the URL it is relative to.
         assert_eq!(
+            set(u, ffi::CURLUPART_HOST, Some(c"x.test"), 0),
+            ffi::CURLUE_OK
+        );
+        assert_eq!(
             set(u, ffi::CURLUPART_URL, Some(c"y"), ffi::CURLU_PUNY2IDN),
             ffi::CURLUE_OK
         );

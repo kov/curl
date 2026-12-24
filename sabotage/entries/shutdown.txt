@@ -726,7 +726,7 @@ witness: curl-core multi::shutdown_tests::a_connection_s_close_is_said_before_it
 --- new
         Some(pool::Owed::Left(left)) => {
             cx.rest.exits(cx.me, &home, |exits| left.close(exits, now));
-            None
+            None::<pool::Left>
         }
 
 === a share of no connections says its pool destroyed

@@ -569,6 +569,7 @@ mod tests {
         assert_eq!(parse(b"6 Nov 1994 -0100"), Ok(784_083_600));
         assert_eq!(parse(b"6 Nov 1994 +GMT0100"), Err(BadDate));
         assert_eq!(parse(b"6 Nov 1994 +CET-0100"), Err(BadDate));
+        assert_eq!(parse(b"6 1994 +Nov0100"), Err(BadDate));
     }
 
     /// unit4781: the names of days, months and zones.

@@ -4625,6 +4625,32 @@ fn a_queued_resolve_is_numbered_by_its_record() {
     );
 }
 
+/// A name kept with no address of the family wanted is told from the
+/// cache to have none (`fetch_entry`), as the C build does of
+/// `--resolve name:port:127.0.0.1` with `-6`; an address is reached all
+/// the same, its own family asked for too.
+#[test]
+fn a_name_kept_without_the_family_wanted_has_no_address() {
+    let (mut m, _clock) = networked();
+    dns_lines(&mut m, "tcp://v4.test:1/", |_| {});
+    let v6 = |o: &mut Options| o.ip_version = IpVersion::V6;
+    assert_eq!(
+        dns_lines(&mut m, "tcp://v4.test:1/", v6),
+        [
+            "[DNS] cache entry does not have type=AAAA addresses",
+            "[DNS] cache lookup v4.test:1 queries=AAAA -> 6 not found",
+            "Negative DNS entry",
+            "[DNS] [AAAA] error resolving: 6",
+        ]
+    );
+    dns_lines(&mut m, "tcp://127.0.0.1:1/", v6);
+    let lines = dns_lines(&mut m, "tcp://127.0.0.1:1/", v6);
+    assert!(
+        lines.contains(&"Hostname 127.0.0.1 was found in DNS cache".to_owned()),
+        "{lines:?}"
+    );
+}
+
 /// A name the resolver says no to is kept so, and found so the next
 /// time; a stale answer is said to be, then resolved again.
 #[test]

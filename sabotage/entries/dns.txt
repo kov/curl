@@ -1408,3 +1408,23 @@ features: test-util debug-hooks
     if why == Unresolved::Onion {
         return kind;
     }
+
+=== a name kept without the family wanted is found in the cache
+file: crates/curl-core/src/conn/dns.rs
+witness: curl-core multi::tests::a_name_kept_without_the_family_wanted_has_no_address
+features: test-util debug-hooks
+--- old
+        if answer.addrs.is_empty() || (!literal && !answer.addrs.iter().any(has)) {
+--- new
+        let _ = (literal, has);
+        if answer.addrs.is_empty() {
+
+=== an address kept is told to have none of the other family
+file: crates/curl-core/src/conn/dns.rs
+witness: curl-core multi::tests::a_name_kept_without_the_family_wanted_has_no_address
+features: test-util debug-hooks
+--- old
+        if answer.addrs.is_empty() || (!literal && !answer.addrs.iter().any(has)) {
+--- new
+        let _ = literal;
+        if answer.addrs.is_empty() || !answer.addrs.iter().any(has) {

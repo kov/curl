@@ -544,7 +544,8 @@ impl PartialEq for HttpsLookup {
 #[derive(Debug)]
 pub(crate) enum Lookup {
     Found(TryArc<Answer>),
-    /// The name was found not to exist.
+    /// The name was found not to exist, or to have no address of the
+    /// family asked for.
     Negative,
     /// It had gone stale, and is gone.
     Stale,
@@ -582,7 +583,16 @@ impl DnsCache {
         if answer.family != Family::Any && answer.family != family {
             return Lookup::Missing;
         }
-        if answer.addrs.is_empty() {
+        // None of the family asked for is an answer too: it has none
+        // (`fetch_entry`'s `dns_responses`). An address's own family is
+        // always asked for (`cf_dns_start`).
+        let has = |a: &ScopedIp| match family {
+            Family::Any => true,
+            Family::V4 => matches!(a, ScopedIp::V4(..)),
+            Family::V6 => matches!(a, ScopedIp::V6(..)),
+        };
+        let literal = super::connect::literal(name).is_some();
+        if answer.addrs.is_empty() || (!literal && !answer.addrs.iter().any(has)) {
             return Lookup::Negative;
         }
         Lookup::Found(answer.clone())

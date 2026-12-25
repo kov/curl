@@ -10,10 +10,9 @@ witness: curl-core proto::http::tests::hsts::an_http_url_to_a_host_kept_goes_ove
 file: crates/curl-core/src/proto/http/hsts.rs
 witness: curl-core proto::http::tests::hsts::a_field_over_http_is_passed_over
 --- old
-    if !secured {
-        return Ok(());
-    }
+    if !secured || std::mem::replace(seen, true) {
 --- new
+    if std::mem::replace(seen, true) {
 
 === an entry the application gives without a date expires at once
 file: crates/curl-core/src/hsts.rs
@@ -204,3 +203,12 @@ witness: curl-core hsts::tests::the_longest_entry_including_a_host_is_found
                         && best.is_none_or(|(_, len)| tail > len)
 --- new
                         && best.is_none()
+
+=== a response's later Strict-Transport-Security fields count too
+file: crates/curl-core/src/proto/http/hsts.rs
+witness: curl-core proto::http::tests::hsts::a_response_s_first_field_alone_counts
+--- old
+    if !secured || std::mem::replace(seen, true) {
+--- new
+    let _ = seen;
+    if !secured {

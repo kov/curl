@@ -407,6 +407,10 @@ pub(crate) struct Request {
     stage: Stage,
     /// The current response is interim (1xx).
     interim: bool,
+    /// The request's final response gave a `Strict-Transport-Security:`
+    /// field: those after the first are passed over (`hsts_header_seen`).
+    /// An interim one's are none of its, by `FinalHead`.
+    sts_seen: bool,
     /// The name a custom `Host:` header gives the cookies, in place of
     /// the URL's host.
     cookie_host: Option<Vec<u8>>,
@@ -917,6 +921,7 @@ impl Request {
             head: None,
             stage: Stage::Head,
             interim: false,
+            sts_seen: false,
             cookie_host: None,
             wire: Wire::H1,
             refused: false,
@@ -2767,6 +2772,7 @@ impl Request {
             base,
             head,
             interim,
+            sts_seen,
             body,
             outgoing,
             body_sent,
@@ -2955,7 +2961,8 @@ impl Request {
         {
             let value = value.strip_suffix(b"\n").unwrap_or(value);
             let value = value.strip_suffix(b"\r").unwrap_or(value);
-            hsts::from_field(cx, fin, peer.name(), value, peer.scheme().over_tls())?;
+            let secured = peer.scheme().over_tls();
+            hsts::from_field(cx, fin, sts_seen, peer.name(), value, secured)?;
         }
         // And its alternative services (`http_header_a`).
         if let Some(fin) = final_head

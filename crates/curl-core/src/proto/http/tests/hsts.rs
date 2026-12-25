@@ -97,6 +97,42 @@ fn an_http_url_to_a_host_kept_goes_over_https() {
     );
 }
 
+/// Only a response's first field counts, one that says nothing the cache
+/// can take included, and each response starts anew: an interim one's
+/// field is none of the final one's (RFC 6797 8.1; tests 446, 780, 3109).
+#[test]
+fn a_response_s_first_field_alone_counts() {
+    let sts = |value: &str| format!("Strict-Transport-Security: {value}\r\n");
+    let long = sts("max-age=100");
+    let (off, bad) = (sts("max-age=0"), sts("max-age=abc"));
+    let early = format!("HTTP/1.1 103 Early Hints\r\n{off}\r\n");
+    for (before, fields, kept) in [
+        ("", [&long, &off], true),
+        ("", [&off, &long], false),
+        ("", [&bad, &long], false),
+        (early.as_str(), [&long, &off], true),
+    ] {
+        let file = Temp::new("first", "");
+        let (_backend, libraries) = super::tls::tls();
+        let response = format!(
+            "{before}HTTP/1.1 200 OK\r\n{}{}Content-Length: 3\r\n\r\nok\n",
+            fields[0], fields[1]
+        );
+        let records = fake::records(response.as_bytes()).unwrap();
+        let (mut m, talk) = named_server(&[WELCOME, &records]);
+        let mut e = Easy::new();
+        e.set_libraries(libraries);
+        e.add_hsts_file(Some(file.name())).unwrap();
+        let url = format!("https://sts.example:{PORT}/a");
+        let mut ran = get_with(&mut m, e, "/a", talk, |o| {
+            o.set_url(Some(url.as_bytes())).unwrap();
+        });
+        assert_eq!(ran.result, Ok(()), "{response}");
+        ran.easy.save_hsts().unwrap();
+        assert_eq!(file.text().contains("sts.example"), kept, "{response}");
+    }
+}
+
 /// Over plain HTTP the field is not taken (RFC 6797 8.1), and a URL to a
 /// host the cache does not name goes as it is.
 #[test]

@@ -21,7 +21,8 @@ witness: curl-core proto::http::tests::a_cookie_set_goes_with_the_next_request
         {
             let value = value.strip_suffix(b"\n").unwrap_or(value);
             let value = value.strip_suffix(b"\r").unwrap_or(value);
-            hsts::from_field(cx, fin, peer.name(), value, peer.scheme().over_tls())?;
+            let secured = peer.scheme().over_tls();
+            hsts::from_field(cx, fin, sts_seen, peer.name(), value, secured)?;
         }
         // And its alternative services (`http_header_a`).
         if let Some(fin) = final_head
@@ -62,7 +63,8 @@ witness: curl-core proto::http::tests::a_cookie_set_goes_with_the_next_request
         {
             let value = value.strip_suffix(b"\n").unwrap_or(value);
             let value = value.strip_suffix(b"\r").unwrap_or(value);
-            hsts::from_field(cx, fin, peer.name(), value, peer.scheme().over_tls())?;
+            let secured = peer.scheme().over_tls();
+            hsts::from_field(cx, fin, sts_seen, peer.name(), value, secured)?;
         }
         // And its alternative services (`http_header_a`).
         if let Some(fin) = final_head

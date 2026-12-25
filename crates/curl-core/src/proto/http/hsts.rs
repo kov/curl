@@ -65,11 +65,13 @@ pub(crate) fn upgrade<H: Host>(
 /// Keep what a response's `Strict-Transport-Security:` field, `value`,
 /// says of `host`, if the cache is on and the transfer is over HTTPS
 /// (`secured`), or the debug build is told to take it over HTTP
-/// (`CURL_HSTS_HTTP`). A field the cache cannot take is passed over, and
-/// said so (`http_header_s`).
+/// (`CURL_HSTS_HTTP`). Only the response's first counts, whether the cache
+/// can take it or not (RFC 6797 8.1): `seen` says one came. A field the
+/// cache cannot take is passed over, and said so (`http_header_s`).
 pub(crate) fn from_field<H: Host>(
     cx: &mut StepCx<'_, H>,
     _: super::FinalHead,
+    seen: &mut bool,
     host: &[u8],
     value: &[u8],
     secured: bool,
@@ -79,7 +81,7 @@ pub(crate) fn from_field<H: Host>(
     }
     #[cfg(feature = "debug-hooks")]
     let secured = secured || curl_os::env::is_set(b"CURL_HSTS_HTTP");
-    if !secured {
+    if !secured || std::mem::replace(seen, true) {
         return Ok(());
     }
     let now = now(cx.unix_time());

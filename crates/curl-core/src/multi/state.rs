@@ -183,16 +183,11 @@ fn enter_did(x: Attached) -> (TransferState, Wake) {
 /// (curl/curl#24378, DIVERGENCE.md).
 fn prereq<H: Host>(cx: &mut StepCx<'_, H>) -> Result<(), ErrorKind> {
     let ends = cx.easy().report().primary().cloned();
-    prereq_of(cx, ends.as_ref())
-}
-
-/// The same, of a connection between `ends`, which is not up yet.
-fn prereq_of<H: Host>(cx: &mut StepCx<'_, H>, ends: Option<&Ends>) -> Result<(), ErrorKind> {
     let options = cx.easy().options();
     let Some(handler) = options.sockets.prereq.clone() else {
         return Ok(());
     };
-    match handler.prereq(&mut TransferCx::new(cx), ends) {
+    match handler.prereq(&mut TransferCx::new(cx), ends.as_ref()) {
         Ok(()) => Ok(()),
         Err(super::Abort) => {
             let why = format_args!("operation aborted by pre-request callback");

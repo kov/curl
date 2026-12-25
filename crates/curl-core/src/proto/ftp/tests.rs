@@ -9039,3 +9039,55 @@ fn epsv_turned_off_once_routed_is_still_asked_on_this_connection() {
     assert_eq!(result, Ok(()), "{}", text.text());
     assert_eq!(received(&talk), COMMANDS);
 }
+
+/// The pre-request handler, called before the login, finds the ends it is
+/// given in the transfer's report too, not those of the request before.
+#[test]
+fn a_prereq_handler_finds_the_new_connection_in_the_report() {
+    /// The ends it was given, and those it found.
+    type Pair = (Option<String>, Option<String>);
+    #[derive(Clone, Default)]
+    struct Seen(Arc<Lock<Vec<Pair>>>);
+    impl crate::handler::PrereqHandler for Seen {
+        fn prereq(
+            &self,
+            cx: &mut TransferCx<'_>,
+            ends: Option<&crate::report::Ends>,
+        ) -> Result<(), crate::multi::Abort> {
+            let id = cx.me();
+            let told = ends.map(|e| format!("{e:?}"));
+            let report = cx.info(id).expect("the transfer's own");
+            let found = report.primary().map(|e| format!("{e:?}"));
+            self.0.lock().unwrap().push((told, found));
+            Ok(())
+        }
+    }
+    let moved = format!(
+        "HTTP/1.1 302 Moved\r\nLocation: ftp://127.0.0.1:{PORT}/f\r\nConnection: close\r\n\
+         Content-Length: 0\r\n\r\n"
+    );
+    let http = Conversation::new(moved.as_bytes(), true);
+    let control = control(&[b"150 here\r\n226 done\r\n"]);
+    let file = data(b"hello");
+    let web = SocketAddr::from(([127, 0, 0, 1], 8080));
+    let (mut m, _, _) = clocked_with(&[&control], &[&file], |net| {
+        net.with_peer(web, Net::Accepts)
+            .with_conversation(web, http)
+    });
+    let seen = Seen::default();
+    let hook = Handler::prereq(seen.clone()).unwrap();
+    let (id, _, text) = added(&mut m, "http://127.0.0.1:8080/a", |o| {
+        o.http.follow = crate::options::Follow::All;
+        o.sockets.make_mut().unwrap().prereq = Some(hook);
+    });
+    let result = drive_to_completion(&mut m, id, &mut NoEvents).unwrap();
+    assert_eq!(result, Ok(()), "{}", text.text());
+    let seen = seen.0.lock().unwrap();
+    assert_eq!(seen.len(), 2);
+    assert!(
+        seen.iter()
+            .all(|(told, found)| told.is_some() && told == found),
+        "{seen:#?}"
+    );
+    assert_ne!(seen[0].0, seen[1].0, "the servers are at two ports");
+}

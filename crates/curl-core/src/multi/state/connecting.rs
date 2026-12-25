@@ -2493,8 +2493,10 @@ pub(super) fn up<H: Host>(
 ) -> (TransferState, Wake) {
     if let ProtoState::Ftp(request) = &mut c.proto {
         assert!(lost.is_none(), "an FTP setup races no other attempt");
-        // The application hears of the connection before the login.
-        if let Err(kind) = super::prereq_of(cx, Some(&ends)) {
+        // The application hears of the connection before the login, and
+        // finds its ends in the report too.
+        cx.report_mut().set_primary(ends.clone());
+        if let Err(kind) = super::prereq(cx) {
             chain_connect_ended(cx, Err(kind));
             return (TransferState::Connecting(c).fail(kind), Wake::Again);
         }

@@ -1585,7 +1585,7 @@ file: crates/curl-core/src/multi/state/connecting.rs
 witness: curl-core proto::http::tests::a_login_waits_for_the_pre_request_handler
 features: test-util,debug-hooks
 --- old
-        if let Err(kind) = super::prereq_of(cx, Some(&ends)) {
+        if let Err(kind) = super::prereq(cx) {
 --- new
         if let Err(kind) = Ok::<(), ErrorKind>(()) {
 

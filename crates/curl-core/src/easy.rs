@@ -663,10 +663,11 @@ impl Easy {
 
     /// The method of the running or last request, as
     /// `CURLINFO_EFFECTIVE_METHOD` names it: the application's custom one,
-    /// even where a redirect stopped sending it, or the one the request
-    /// had.
+    /// unless a redirect stopped sending it, or the one the request had.
     pub fn effective_method(&self) -> &[u8] {
-        if let Some(custom) = &self.options.http.custom.method {
+        if let Some(custom) = &self.options.http.custom.method
+            && !self.report.custom_dropped()
+        {
             return custom;
         }
         self.report.method().name()

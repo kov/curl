@@ -3708,11 +3708,7 @@ fn a_custom_method_follows_as_the_mode_says() {
             .text()
             .contains(&"Switch to GET because of 303 response\n".to_string())
     );
-    assert_eq!(
-        ran.easy.effective_method(),
-        b"DELETE",
-        "named as C names it"
-    );
+    assert_eq!(ran.easy.effective_method(), b"GET", "the one sent");
 
     let ran = redirected(307, Method::Get, b"", |o| {
         custom(o);

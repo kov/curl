@@ -35,6 +35,12 @@ impl Inherited {
             neg: crate::proto::http::Negotiation::new(version),
         }
     }
+
+    /// Whether a redirect stopped the application's custom method being
+    /// sent.
+    pub(crate) fn drops_custom(&self) -> bool {
+        self.ignore_custom
+    }
 }
 
 /// Where `location` leads from `base`, the request's URL, for a response

@@ -167,7 +167,8 @@ fn open_leg<H: Host>(
     // Cookies are counted from nothing for each request
     // (`Curl_req_hard_reset`).
     cx.easy_mut().set_cookies = 0;
-    cx.report_mut().set_method(run.method);
+    cx.report_mut()
+        .set_method(run.method, run.http.drops_custom());
     cx.mark(Timer::StartSingle);
     let armed = run.deadlines.start_leg(cx.rest.now, cx.time_limits());
     for (kind, at) in armed.into_iter().flatten() {

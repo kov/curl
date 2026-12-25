@@ -242,10 +242,12 @@ fn rtsp_info(easy: &ShimEasy, info: CURLINFO) -> Result<Option<Value>, Recursive
 }
 
 /// The last request's method (`CURLINFO_EFFECTIVE_METHOD`): the
-/// application's custom one if it set one, as `Easy::effective_method`.
+/// application's custom one if it set one and no redirect dropped it, as
+/// `Easy::effective_method`.
 fn effective_method(easy: &ShimEasy) -> Result<Option<Value>, Recursive> {
+    let dropped = easy.with_report(TransferReport::custom_dropped)?;
     let custom = easy.with_options(|o| {
-        let custom = o.http.custom.method.as_deref();
+        let custom = o.http.custom.method.as_deref().filter(|_| !dropped);
         custom.map(|c| string(kept(easy, |i| &mut i.method, c)))
     })?;
     match custom {

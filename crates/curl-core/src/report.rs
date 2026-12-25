@@ -165,6 +165,9 @@ pub struct TransferReport {
     /// The method of the last request, a redirect having perhaps changed
     /// it (`state.httpreq`).
     method: Method,
+    /// A redirect made it drop the application's custom method
+    /// (`state.http_ignorecustom`).
+    custom_dropped: bool,
     /// The referer the last request sent: the application's, or the URL
     /// a followed redirect came from (`state.referer`).
     referer: Option<Vec<u8>>,
@@ -527,8 +530,15 @@ impl TransferReport {
         self.method
     }
 
-    pub(crate) fn set_method(&mut self, method: Method) {
+    /// Whether a redirect made the last request drop the application's
+    /// custom method.
+    pub fn custom_dropped(&self) -> bool {
+        self.custom_dropped
+    }
+
+    pub(crate) fn set_method(&mut self, method: Method, custom_dropped: bool) {
         self.method = method;
+        self.custom_dropped = custom_dropped;
     }
 
     /// The referer the last request sent (`CURLINFO_REFERER`).

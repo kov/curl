@@ -1304,6 +1304,33 @@ impl ProtoState {
         }
     }
 
+    /// Whether the protocol's connect logs in over a new connection, or
+    /// says who the user is, before the request is made. FTP's does, but
+    /// as part of the setup below it. libldap's own connection does too,
+    /// once it is asked to connect, within DO.
+    pub(crate) fn logs_in(&self) -> bool {
+        match self {
+            ProtoState::Pop3(_)
+            | ProtoState::Imap(_)
+            | ProtoState::Smtp(_)
+            | ProtoState::Ssh(_)
+            | ProtoState::Ldap(_) => true,
+            ProtoState::File(_)
+            | ProtoState::Http(_)
+            | ProtoState::Ftp(_)
+            | ProtoState::LdapLocal(_)
+            | ProtoState::Dict(_)
+            | ProtoState::Gopher(_)
+            | ProtoState::Mqtt(_)
+            | ProtoState::Telnet(_)
+            | ProtoState::Tftp(_) => false,
+            #[cfg(any(test, feature = "test-util"))]
+            ProtoState::Null | ProtoState::Stall | ProtoState::Script(_) | ProtoState::Tcp(_) => {
+                false
+            }
+        }
+    }
+
     /// Whether a connect that had nothing to do still passes through
     /// PROTOCONNECTING: Gopher's and MQTT's over TLS, whose handlers alone
     /// have a `connecting` with no login behind it (`gopher_connecting`,

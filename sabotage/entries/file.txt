@@ -238,12 +238,14 @@ witness: curl-core proto::file::tests::a_file_is_its_headers_then_its_body
                 lease,
                 proto,
                 origin: None,
+                prereq: Prereq::Owed,
             });
 --- new
             return TransferState::Do(Attached {
                 lease,
                 proto,
                 origin: None,
+                prereq: Prereq::Owed,
             });
 
 === a request with nothing to exchange is exchanged

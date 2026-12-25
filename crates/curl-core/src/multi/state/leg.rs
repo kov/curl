@@ -810,6 +810,7 @@ fn set_out<H: Host>(run: &mut Run, cx: &mut StepCx<'_, H>, url: ParsedUrl) -> Tr
                 lease,
                 proto,
                 origin: None,
+                prereq: Prereq::Owed,
             });
         }
     };
@@ -1506,6 +1507,7 @@ fn setup<H: Host>(run: &mut Run, cx: &mut StepCx<'_, H>, mut plan: Plan) -> Tran
             lease,
             proto,
             origin: Some(route.origin),
+            prereq: Prereq::Owed,
         });
     }
     let mut https = None;

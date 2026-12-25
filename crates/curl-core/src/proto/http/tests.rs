@@ -2600,6 +2600,131 @@ fn a_pre_request_handler_hears_of_each_request_s_connection() {
     assert!(text.contains(&why), "{text:?}");
 }
 
+/// A protocol that logs in tells the pre-request handler of a new
+/// connection before the login, once: refused, neither the user nor the
+/// password is sent. C asks once they are (curl/curl#24378,
+/// DIVERGENCE.md). A reused connection's request is told of as any.
+#[test]
+fn a_login_waits_for_the_pre_request_handler() {
+    // What the server says first, then to each command.
+    let cases: [(&str, &[&[u8]], &str); 4] = [
+        (
+            "ftp",
+            &[b"220 hi\r\n", b"331 pw\r\n", b"530 no\r\n"],
+            "USER user\r\nPASS secret\r\n",
+        ),
+        (
+            "imap",
+            &[b"* OK hi\r\n", b"A001 OK\r\n", b"A002 NO no\r\n"],
+            "A001 CAPABILITY\r\nA002 LOGIN user secret\r\n",
+        ),
+        (
+            "pop3",
+            &[
+                b"+OK hi\r\n",
+                b"+OK\r\nUSER\r\n.\r\n",
+                b"+OK\r\n",
+                b"-ERR no\r\n",
+            ],
+            "CAPA\r\nUSER user\r\nPASS secret\r\n",
+        ),
+        (
+            "smtp",
+            &[b"220 hi\r\n", b"250 AUTH PLAIN\r\n", b"535 no\r\n"],
+            "EHLO ",
+        ),
+    ];
+    for (scheme, replies, login) in cases {
+        for abort in [true, false] {
+            let talk = Conversation::replies(replies, false).greeting();
+            let mut m = serving(Peer::Accepts, &[&talk]);
+            let told = Arc::new(Prereq {
+                abort,
+                ..Prereq::default()
+            });
+            let ran = get(&mut m, "/", talk.clone(), |o| {
+                let url = format!("{scheme}://127.0.0.1:{PORT}/");
+                o.set_url(Some(url.as_bytes())).unwrap();
+                *o.login.make_mut().unwrap() =
+                    crate::options::Login::from_pair(b"user:secret").unwrap();
+                let hook = Handler::prereq(told.clone()).unwrap();
+                o.sockets.make_mut().unwrap().prereq = Some(hook);
+            });
+            let sent = String::from_utf8(talk.received()).unwrap();
+            let which = format!("{scheme} {abort}: {sent:?} {:?}", ran.seen.text());
+            assert_eq!(*told.ports.lock().unwrap(), [Some(PORT)], "{which}");
+            if abort {
+                assert_eq!(ran.result, Err(ErrorKind::AbortedByCallback), "{which}");
+                assert_eq!(sent, "", "{which}");
+            } else {
+                assert_eq!(ran.result, Err(ErrorKind::LoginDenied), "{which}");
+                assert!(sent.starts_with(login), "{which}");
+            }
+        }
+    }
+}
+
+/// A login that is let in is followed by the request without the handler
+/// told again, and the next request, over the connection reused, is told
+/// of as it is made.
+#[test]
+fn a_login_let_in_is_told_of_once_and_a_reused_connection_as_it_is_asked() {
+    let pop3: &[&[u8]] = &[
+        b"+OK hi\r\n",
+        b"+OK\r\nUSER\r\n.\r\n",
+        b"+OK\r\n",
+        b"+OK\r\n",
+        b"+OK\r\nx\r\n.\r\n",
+        b"+OK\r\nx\r\n.\r\n",
+    ];
+    // An FTP request with no body and nothing to ask of a file: `QUOTE`s
+    // alone, after `PWD`.
+    let ftp: &[&[u8]] = &[
+        b"220 hi\r\n",
+        b"331 pw\r\n",
+        b"230 in\r\n",
+        b"257 \"/\"\r\n",
+        b"200 noop\r\n",
+        b"200 noop\r\n",
+    ];
+    for (scheme, replies, asked) in [("pop3", pop3, "RETR 1\r\n"), ("ftp", ftp, "NOOP\r\n")] {
+        let talk = Conversation::replies(replies, false).greeting();
+        let mut m = serving(Peer::Accepts, &[&talk]);
+        for (turn, abort) in [false, false, true].into_iter().enumerate() {
+            let told = Arc::new(Prereq {
+                abort,
+                ..Prereq::default()
+            });
+            let before = talk.received().len();
+            let ran = get(&mut m, "/", talk.clone(), |o| {
+                let path = if scheme == "pop3" { "1" } else { "" };
+                let url = format!("{scheme}://127.0.0.1:{PORT}/{path}");
+                o.set_url(Some(url.as_bytes())).unwrap();
+                *o.login.make_mut().unwrap() =
+                    crate::options::Login::from_pair(b"user:secret").unwrap();
+                let hook = Handler::prereq(told.clone()).unwrap();
+                o.sockets.make_mut().unwrap().prereq = Some(hook);
+                if scheme == "ftp" {
+                    o.method = crate::options::Method::Head;
+                    let line = o.line.make_mut().unwrap();
+                    line.quote.set([&b"NOOP"[..]]).unwrap();
+                }
+            });
+            let sent = String::from_utf8(talk.received()[before..].to_vec()).unwrap();
+            let which = format!("{scheme} {turn}: {sent:?} {:?}", ran.seen.text());
+            assert_eq!(*told.ports.lock().unwrap(), [Some(PORT)], "{which}");
+            if abort {
+                assert_eq!(ran.result, Err(ErrorKind::AbortedByCallback), "{which}");
+                assert_eq!(sent.matches(asked).count(), 0, "{which}");
+            } else {
+                assert_eq!(ran.result, Ok(()), "{which}");
+                assert!(sent.ends_with(asked), "{which}");
+                assert_eq!(sent.contains("secret"), turn == 0, "{which}");
+            }
+        }
+    }
+}
+
 /// Takes 1.5 s of `clock`'s time as the progress handler is called the
 /// `nth` time, as the body or a `Location:` header is written, or as the
 /// pre-request handler is told.

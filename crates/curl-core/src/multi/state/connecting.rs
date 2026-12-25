@@ -576,8 +576,9 @@ impl Connecting {
         up
     }
 
-    /// The connection is up: on to the protocol's connect.
-    pub(super) fn attached(self) -> TransferState {
+    /// The connection is up: on to the protocol's connect, `prereq` saying
+    /// whether the application's pre-request handler heard of it.
+    pub(super) fn attached(self, prereq: Prereq) -> TransferState {
         let Connecting {
             lease,
             proto,
@@ -604,6 +605,7 @@ impl Connecting {
             "a tunnel's Negotiate is the connection's once it is up"
         );
         TransferState::ProtoConnect(Attached {
+            prereq,
             lease,
             proto,
             origin: Some(route.origin),
@@ -1620,7 +1622,7 @@ fn connect_once<H: Host>(
             if let Some(remote) = remote {
                 cx.report_mut().set_primary(Ends { remote, local });
             }
-            (c.attached(), Wake::Again)
+            (c.attached(Prereq::Owed), Wake::Again)
         }
         Err(e) => {
             let kind = connect_failed(cx, &c.route, &c.route.origin, e);
@@ -2492,6 +2494,11 @@ pub(super) fn up<H: Host>(
 ) -> (TransferState, Wake) {
     if let ProtoState::Ftp(request) = &mut c.proto {
         assert!(lost.is_none(), "an FTP setup races no other attempt");
+        // The application hears of the connection before the login.
+        if let Err(kind) = super::prereq_of(cx, Some(&ends)) {
+            chain_connect_ended(cx, Err(kind));
+            return (TransferState::Connecting(c).fail(kind), Wake::Again);
+        }
         if let Err(kind) = request.setup_filters(cx, &mut c.lease) {
             chain_connect_ended(cx, Err(kind));
             return (TransferState::Connecting(c).fail(kind), Wake::Again);
@@ -2706,7 +2713,12 @@ fn up_now<H: Host>(
     assert!(lost.is_none(), "the HTTPS connect filter goes");
     let reduced = connected.reduced();
     mstate::trace(cx, format_args!("reduced to {reduced}"));
-    (c.attached(), Wake::Again)
+    // FTP's setup told of it before it logged in.
+    let prereq = match c.proto {
+        ProtoState::Ftp(_) => Prereq::Told,
+        _ => Prereq::Owed,
+    };
+    (c.attached(prereq), Wake::Again)
 }
 
 /// The connection to `host` is connected all the way, from `local` to

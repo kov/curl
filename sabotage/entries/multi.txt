@@ -1574,3 +1574,43 @@ features: test-util debug-hooks
         if before == MState::Connecting && matches!(run.state, TransferState::ProtoConnect(_)) {
             schedule_pending(&mut cx.rest);
         }
+
+=== a login goes before the pre-request handler hears of the connection
+file: crates/curl-core/src/multi/state.rs
+witness: curl-core proto::http::tests::a_login_waits_for_the_pre_request_handler
+features: test-util,debug-hooks
+--- old
+if x.prereq == Prereq::Owed && x.proto.logs_in() {
+--- new
+if false {
+
+=== FTP's login goes before the pre-request handler hears of the connection
+file: crates/curl-core/src/multi/state/connecting.rs
+witness: curl-core proto::http::tests::a_login_waits_for_the_pre_request_handler
+features: test-util,debug-hooks
+--- old
+        if let Err(kind) = super::prereq_of(cx, Some(&ends)) {
+--- new
+        if let Err(kind) = Ok::<(), ErrorKind>(()) {
+
+=== the pre-request handler hears twice of a connection that logs in
+file: crates/curl-core/src/multi/state.rs
+witness: curl-core proto::http::tests::a_login_let_in_is_told_of_once_and_a_reused_connection_as_it_is_asked
+features: test-util,debug-hooks
+--- old
+            Prereq::Told => Ok(()),
+--- new
+            Prereq::Told => prereq(cx),
+
+=== the pre-request handler hears of no reused FTP connection
+file: crates/curl-core/src/multi/state/connecting.rs
+witness: curl-core proto::http::tests::a_login_let_in_is_told_of_once_and_a_reused_connection_as_it_is_asked
+features: test-util,debug-hooks
+--- old
+            (c.attached(Prereq::Owed), Wake::Again)
+--- new
+            let prereq = match c.proto {
+                ProtoState::Ftp(_) => Prereq::Told,
+                _ => Prereq::Owed,
+            };
+            (c.attached(prereq), Wake::Again)

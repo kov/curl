@@ -1164,6 +1164,18 @@ so: weaknesses kept because C has them.
   (`crates/curl-core/src/proto/http/tests/negotiate.rs`) and
   `delegation_to_the_origin_does_not_reach_the_socks_proxy`
   (`crates/curl-core/src/proto/http/tests/socks_gss.rs`).
+- **The pre-request handler hears of a new connection before the login goes over it.** Over
+  FTP, IMAP, POP3, SMTP, SCP, SFTP and LDAP a new connection logs in as it is set up, and
+  `CURLOPT_PREREQFUNCTION`'s handler is called once the connection is up, its TLS too where that
+  comes first, and before anything of the protocol is sent. An application that refuses an
+  address so sends it no password. C calls the handler after the login, as its documentation
+  says: measured 2026-12-25 with a handler that refuses, C sends an FTP server `USER` and `PASS`,
+  and IMAP, POP3 and SMTP ones their logins, then fails with 42; here the server is sent nothing
+  (curl/curl#24378). The handler is called once a request, as in C, and as the request is made
+  over a reused connection or a protocol with no login. TLS begun by a command (`STARTTLS`,
+  `AUTH TLS`) comes after it. Where libldap makes the connection itself, it binds within the
+  request on both, after the handler. Pinned by
+  `a_login_waits_for_the_pre_request_handler` (`crates/curl-core/src/proto/http/tests.rs`).
 - **The FTP account goes only where the login may.** `CURLOPT_FTP_ACCOUNT` and
   `CURLOPT_FTP_ALTERNATIVE_TO_USER` reach the login only when the request's credential gate
   trusts its origin: the first origin, or any with `CURLOPT_UNRESTRICTED_AUTH`. C reads both

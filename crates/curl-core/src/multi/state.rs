@@ -177,14 +177,22 @@ fn enter_did(x: Attached) -> (TransferState, Wake) {
 
 /// The application's pre-request handler told of the connection a
 /// request is about to be made over: an abort fails the transfer
-/// (`mstate_process_do`'s `fprereq`).
+/// (`mstate_process_do`'s `fprereq`). A new connection that logs in as it
+/// is set up is told of before the login, so that no password goes to an
+/// address the application refuses; C tells of it after
+/// (curl/curl#24378, DIVERGENCE.md).
 fn prereq<H: Host>(cx: &mut StepCx<'_, H>) -> Result<(), ErrorKind> {
+    let ends = cx.easy().report().primary().cloned();
+    prereq_of(cx, ends.as_ref())
+}
+
+/// The same, of a connection between `ends`, which is not up yet.
+fn prereq_of<H: Host>(cx: &mut StepCx<'_, H>, ends: Option<&Ends>) -> Result<(), ErrorKind> {
     let options = cx.easy().options();
     let Some(handler) = options.sockets.prereq.clone() else {
         return Ok(());
     };
-    let ends = cx.easy().report().primary().cloned();
-    match handler.prereq(&mut TransferCx::new(cx), ends.as_ref()) {
+    match handler.prereq(&mut TransferCx::new(cx), ends) {
         Ok(()) => Ok(()),
         Err(super::Abort) => {
             let why = format_args!("operation aborted by pre-request callback");
@@ -338,6 +346,18 @@ pub(crate) struct Attached {
     proto: ProtoState,
     /// The host connected to; none without a network.
     origin: Option<Origin>,
+    /// Whether the application's pre-request handler heard of it.
+    prereq: Prereq,
+}
+
+/// Whether the application's pre-request handler heard of the connection a
+/// request is about to use.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Prereq {
+    /// It is told as the request is made.
+    Owed,
+    /// It was, before a login was sent over the connection.
+    Told,
 }
 
 /// A request whose exchange is over, and what follows it once its output
@@ -2291,6 +2311,12 @@ fn step_state<H: Host>(
         // (`mstate_process_protoconnect`, `bits.reuse`).
         TransferState::ProtoConnect(x) if x.lease.conn().reused() => enter_do(x),
         TransferState::ProtoConnect(mut x) => {
+            if x.prereq == Prereq::Owed && x.proto.logs_in() {
+                if let Err(kind) = prereq(cx) {
+                    return (TransferState::ProtoConnect(x).fail(kind), Wake::Again);
+                }
+                x.prereq = Prereq::Told;
+            }
             match x
                 .proto
                 .connect(cx, &mut x.lease)
@@ -2316,10 +2342,13 @@ fn step_state<H: Host>(
                 Err(e) => (TransferState::ProtoConnecting(x).fail(e), Wake::Again),
             }
         }
-        // The application hears of the connection first, and may stop
-        // the request; one that only connects is done once it has
-        // (`mstate_process_do`).
-        TransferState::Do(x) => match prereq(cx) {
+        // The application hears of the connection first, unless it did
+        // before the login, and may stop the request; one that only
+        // connects is done once it has (`mstate_process_do`).
+        TransferState::Do(x) => match match x.prereq {
+            Prereq::Owed => prereq(cx),
+            Prereq::Told => Ok(()),
+        } {
             Err(kind) => (TransferState::Do(x).fail(kind), Wake::Again),
             Ok(()) if !cx.easy().options().connect_only.requests() => (
                 TransferState::Done(x.done(Ok(()), Reached::Short)),
@@ -3192,6 +3221,8 @@ pub(crate) fn start_pushed<H: Host>(
         lease,
         proto,
         origin,
+        // No request of its own is made.
+        prereq: Prereq::Told,
     });
     run.method = Method::Get;
     run.alive = true;

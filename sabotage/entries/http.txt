@@ -1566,9 +1566,9 @@ witness: curl-core proto::http::tests::a_redirect_goes_only_where_the_option_let
 file: crates/curl-core/src/multi/state.rs
 witness: curl-core proto::http::tests::a_pre_request_handler_hears_of_each_request_s_connection
 --- old
-        TransferState::Do(x) => match prereq(cx) {
+            Prereq::Owed => prereq(cx),
 --- new
-        TransferState::Do(x) => match Ok::<(), ErrorKind>(()) {
+            Prereq::Owed => Ok(()),
 
 === the pre-request handler's abort is not heeded
 file: crates/curl-core/src/multi/state.rs

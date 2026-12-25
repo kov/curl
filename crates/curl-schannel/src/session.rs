@@ -27,6 +27,7 @@ use curl_os::error::ErrorText;
 
 use crate::client;
 use crate::close::{Flushed, Pending, Record};
+use crate::plain::Plain;
 use crate::sspi::{self, Context, CredKind, CredSpec, Credentials, StreamSizes, cred, req, status};
 use crate::text::Text;
 use crate::verify;
@@ -114,8 +115,7 @@ pub(crate) struct Session {
     enc_off: usize,
     enc_incomplete: bool,
     /// What was decrypted, not yet given out.
-    dec: Vec<u8>,
-    dec_off: usize,
+    dec: Plain,
     sizes: StreamSizes,
     send_buf: Vec<u8>,
     /// A record encrypted and not sent whole: its length, how much went,
@@ -165,8 +165,7 @@ impl Session {
             enc: Vec::new(),
             enc_off: 0,
             enc_incomplete: false,
-            dec: Vec::new(),
-            dec_off: 0,
+            dec: Plain::new(),
             sizes: StreamSizes::default(),
             send_buf: Vec::new(),
             sending: None,
@@ -212,22 +211,6 @@ fn ensure_encoding(buf: &mut Vec<u8>, used: usize, min: usize) -> Result<(), Out
     if buf.len() - used < FREE_SIZE || buf.len() < min {
         let len = (used + FREE_SIZE).max(min);
         buf.try_resize(len, 0)?;
-    }
-    Ok(())
-}
-
-/// Room for `now` bytes more past `used`, at least `FREE_SIZE`, and `len`
-/// in all (`ensure_decoding_size`).
-fn ensure_decoding(
-    buf: &mut Vec<u8>,
-    used: usize,
-    now: usize,
-    len: usize,
-) -> Result<(), OutOfMemory> {
-    let size = now.max(FREE_SIZE);
-    if buf.len() - used < size || buf.len() < len {
-        let length = (used + size).max(len);
-        buf.try_resize(length, 0)?;
     }
     Ok(())
 }
@@ -611,15 +594,6 @@ impl Session {
         if self.cred.is_none() || self.ctx.is_none() {
             return Err(ErrorKind::SslConnectError);
         }
-        if self.dec.is_empty() {
-            self.dec_off = 0;
-            self.dec.try_resize(INIT_SIZE, 0).map_err(|OutOfMemory| {
-                io.fail(
-                    ErrorKind::OutOfMemory,
-                    format_args!("schannel: unable to allocate memory"),
-                )
-            })?;
-        }
         if self.enc.is_empty() {
             self.enc_incomplete = false;
             self.enc_off = 0;
@@ -968,12 +942,7 @@ impl Session {
 
     /// Give out what was decrypted, at most `buf`'s length.
     fn give(&mut self, buf: &mut [u8]) -> Option<NonZeroUsize> {
-        let size = buf.len().min(self.dec_off);
-        let n = NonZeroUsize::new(size)?;
-        buf[..size].copy_from_slice(&self.dec[..size]);
-        self.dec.copy_within(size..self.dec_off, 0);
-        self.dec_off -= size;
-        Some(n)
+        NonZeroUsize::new(self.dec.take(buf))
     }
 
     /// `schannel_recv`, for a buffer of `buf.len()` bytes, which is not
@@ -982,7 +951,7 @@ impl Session {
         let len = buf.len();
         let mut result = Res::Ok;
         'cleanup: {
-            if len <= self.dec_off {
+            if len <= self.dec.len() {
                 break 'cleanup;
             }
             if let Some(e) = self.recv_err {
@@ -1022,23 +991,20 @@ impl Session {
                 }
             }
             let mut st = status::OK;
-            while self.enc_off > 0 && st == status::OK && (self.dec_off < len || self.closed) {
+            while self.enc_off > 0 && st == status::OK && (self.dec.len() < len || self.closed) {
                 let ctx = self.ctx.as_mut().expect("made at the first step");
                 let d = ctx.decrypt(&mut self.enc[..self.enc_off]);
                 st = d.status;
                 if st == status::OK || st == status::RENEGOTIATE || st == status::CONTEXT_EXPIRED {
-                    if let Some((at, n)) = d.plain {
-                        if ensure_decoding(&mut self.dec, self.dec_off, n, len).is_err() {
-                            io.fail(
-                                ErrorKind::OutOfMemory,
-                                format_args!("schannel: unable to re-allocate memory"),
-                            );
-                            result = Res::Err(ErrorKind::OutOfMemory);
-                            break 'cleanup;
-                        }
-                        self.dec[self.dec_off..self.dec_off + n]
-                            .copy_from_slice(&self.enc[at..at + n]);
-                        self.dec_off += n;
+                    if let Some((at, n)) = d.plain
+                        && self.dec.add(&self.enc[at..at + n]).is_err()
+                    {
+                        io.fail(
+                            ErrorKind::OutOfMemory,
+                            format_args!("schannel: failed to buffer decrypted data"),
+                        );
+                        result = Res::Err(ErrorKind::OutOfMemory);
+                        break 'cleanup;
                     }
                     match d.extra {
                         Some(extra) => {
@@ -1105,7 +1071,7 @@ impl Session {
                 }
             }
         }
-        if self.dec_off == 0 && self.closed && !self.close_notify {
+        if self.dec.is_empty() && self.closed && !self.close_notify {
             result = Res::Err(ErrorKind::RecvError);
             io.fail(
                 ErrorKind::RecvError,
@@ -1295,7 +1261,7 @@ impl TlsSession for Session {
     /// `schannel_data_pending`.
     fn pending(&self) -> bool {
         self.ctx.is_some()
-            && (self.dec_off > 0
+            && (!self.dec.is_empty()
                 || (self.enc_off > 0 && !self.enc_incomplete)
                 || self.closed
                 || self.close_notify

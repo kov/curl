@@ -26,6 +26,8 @@ mod verify;
 #[cfg(any(windows, test))]
 mod named;
 #[cfg(any(windows, test))]
+mod plain;
+#[cfg(any(windows, test))]
 mod versions;
 
 #[cfg(windows)]

@@ -57,3 +57,10 @@ witness: curl-schannel versions::tests::wine_offers_alpn_from_its_version_6
         .is_some_and(|major| (6..=20).contains(&major))
 --- new
         .is_some_and(|major| (1..=20).contains(&major))
+
+=== a record's text goes behind the part of the last already read
+file: crates/curl-schannel/src/plain.rs
+witness: curl-schannel plain::tests::records_are_read_in_order_in_any_parts
+--- old
+        self.bytes.drain(..self.read);
+--- new

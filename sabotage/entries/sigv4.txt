@@ -65,14 +65,6 @@ witness: curl-core proto::http::sigv4::tests::canonical_queries_c_leaves_out
 --- new
         if pairs.len() == MAX_QUERY {
 
-=== query parts of empty keys keep their order, whatever their values
-file: crates/curl-core/src/proto/http/sigv4.rs
-witness: curl-core proto::http::sigv4::tests::canonical_queries_c_leaves_out
---- old
-        (true, true) => std::cmp::Ordering::Equal,
---- new
-        (true, true) => a.1.cmp(&b.1),
-
 === S3's services sign the path as it is
 file: crates/curl-core/src/proto/http/sigv4.rs
 witness: curl-core proto::http::sigv4::tests::s3_paths_are_not_encoded
@@ -151,3 +143,11 @@ witness: curl-core proto::http::tests::sigv4::a_get_after_a_redirected_post_is_s
                     UploadSource::Bytes(bytes) => sigv4::PostFields::Bytes(bytes),
                     _ => sigv4::PostFields::None,
                 }),
+
+=== query parameters are signed by key, those of one key in the order given
+file: crates/curl-core/src/proto/http/sigv4.rs
+witness: curl-core proto::http::sigv4::tests::unit1980_canonical_queries
+--- old
+    pairs.sort_unstable();
+--- new
+    pairs.sort_by(|a, b| a.0.cmp(&b.0));

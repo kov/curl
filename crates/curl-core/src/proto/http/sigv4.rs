@@ -674,14 +674,9 @@ pub(super) fn canon_query(query: Option<&[u8]>, out: &mut Vec<u8>) -> Result<(),
         normalize(value, &mut v)?;
         pairs.try_push((k, v))?;
     }
-    // Keys first, an empty one before any other and two empty ones the
-    // same whatever their values (`compare_func`).
-    pairs.sort_by(|a, b| match (a.0.is_empty(), b.0.is_empty()) {
-        (true, true) => std::cmp::Ordering::Equal,
-        _ => a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)),
-    });
-    // An empty key is written as nothing. C writes `(nil)`, its printf's
-    // text for the NULL an empty buffer holds: a bug, not followed.
+    // By key, then by value, an empty one before any other
+    // (`compare_func`).
+    pairs.sort_unstable();
     for (i, (key, value)) in pairs.iter().enumerate() {
         if i > 0 {
             out.try_push(b'&')?;

@@ -56,7 +56,7 @@ fn query(q: &str) -> String {
 #[test]
 fn unit1980_canonical_queries() {
     let rows = crate::c_source::table("tests/unit/unit1980.c", "testcases[] =", |c| panic!("{c}"));
-    assert_eq!(rows.len(), 9);
+    assert_eq!(rows.len(), 11);
     for row in &rows {
         let [name, given, want] = row.group() else {
             panic!("{row:?}")
@@ -73,12 +73,10 @@ fn unit1980_canonical_queries() {
 fn canonical_queries_c_leaves_out() {
     let cases = [
         // Not unit 1980's: empty parts left out, `=` in a value encoded,
-        // a key of nothing first, and signed as nothing. C signs it as
-        // `(nil)=x`, its printf's text for the NULL an empty buffer holds
-        // (DIVERGENCE.md).
+        // a key of nothing first, and signed as nothing.
         ("&&b=1&&=x&a==", "=x&a=%3D&b=1"),
-        // Empty keys are as one: their values keep the order given.
-        ("=b&z&=a", "=b&=a&z="),
+        // Empty keys go by their values, an empty value first.
+        ("=b&z&=a&=", "=&=a&=b&z="),
     ];
     for (given, want) in cases {
         assert_eq!(query(given), want, "{given}");

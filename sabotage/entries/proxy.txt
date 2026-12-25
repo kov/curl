@@ -1513,3 +1513,13 @@ features: test-util,debug-hooks
 --- new
     let route = match false {
         true => {
+
+=== a tunnel redialed keeps the handshake of the connection before
+file: crates/curl-core/src/multi/state/tunnel.rs
+witness: curl-core proto::http::tests::tls::a_tunnel_redialed_for_a_407_may_find_an_http_2_proxy
+features: test-util,debug-hooks
+--- old
+        s.handshake = None;
+        let redialed
+--- new
+        let redialed

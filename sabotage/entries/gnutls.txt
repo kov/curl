@@ -267,3 +267,11 @@ witness: curl-gnutls tests::the_library_is_told_of_early_data_only_where_it_may_
         let early = self.early_data && early_max > 0;
 --- new
         let early = early_max > 0;
+
+=== a QUIC session is offered no P-256 (GnuTLS)
+file: crates/curl-gnutls/src/priority.rs
+witness: curl-gnutls tests::a_quic_session_is_made_as_vquic_tls_c_makes_it
+--- old
+:-GROUP-SECP256R1:+GROUP-SECP256R1"
+--- new
+:-GROUP-SECP256R1"

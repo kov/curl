@@ -2202,6 +2202,52 @@ fn a_tunnel_through_an_http_2_proxy_is_a_stream() {
     );
 }
 
+/// A proxy that answers over HTTP/1.1 with a 407, closes, and agrees to
+/// HTTP/2 on the next connection is sent one `CONNECT` over each, and the
+/// origin one request (curl/curl#24379).
+#[test]
+fn a_tunnel_redialed_for_a_407_may_find_an_http_2_proxy() {
+    static FAKE: crate::http2::fake::FakeH2 = crate::http2::fake::FakeH2;
+    let backend: &'static FakeTls = Box::leak(Box::new(FakeTls::agreeing_late().unwrap()));
+    let libraries = SharedLibraries::new(Libraries {
+        tls: Some(Library::Static(backend)),
+        h2: Some(&FAKE),
+        ..Libraries::NONE
+    })
+    .unwrap();
+    let challenge = fake::records(
+        b"HTTP/1.1 407 Who\r\nProxy-Authenticate: Basic realm=\"p\"\r\n\
+          Proxy-Connection: close\r\nContent-Length: 0\r\n\r\n",
+    )
+    .unwrap();
+    let first = Conversation::replies(&[WELCOME, &challenge], true).per_send();
+    let response = b"HTTP/1.1 200 OK\r\nContent-Length: 3\r\n\r\nok\n";
+    let data = [format!("D 1 {} 0\n", response.len()).as_bytes(), response].concat();
+    let up = fake::records(b"S\nH 1 0\n:status: 200\n\n").unwrap();
+    let data = fake::records(&data).unwrap();
+    let second = Conversation::replies(&[WELCOME, &up, &data], false).per_send();
+    let mut m = serving(Peer::Accepts, &[&first, &second]);
+    let mut e = Easy::new();
+    e.set_libraries(libraries);
+    let ran = get_with(&mut m, e, "/", second.clone(), |o| {
+        https_proxy(o, b"http://origin.example/p");
+        let proxy = o.proxy.make_mut().unwrap();
+        proxy.kind = crate::options::ProxyType::Https2;
+        proxy.tunnel = true;
+        proxy.user = Some(b"u".to_vec());
+        proxy.password = Some(crate::hash::Secret::joined(&[b"p"]).unwrap());
+        proxy.auth = crate::options::HttpAuth(crate::options::AuthMethods::ANY);
+    });
+    assert_eq!(ran.result, Ok(()), "{:?}", ran.seen.text());
+    assert_eq!(ran.seen.body(), b"ok\n");
+    assert_eq!(ran.easy.report().connects(), 2);
+    let said = [&first, &second].map(|t| String::from_utf8(sent(t)).unwrap());
+    let count = |i: usize, what: &str| said[i].matches(what).count();
+    assert_eq!((count(0, "CONNECT "), count(1, "CONNECT\n")), (1, 1));
+    assert_eq!(count(1, "proxy-authorization: Basic dTpw\n"), 1);
+    assert_eq!((count(0, "GET /p"), count(1, "GET /p")), (0, 1), "{said:?}");
+}
+
 /// What a run's trace says the session with an HTTP/2 proxy sent the
 /// layers below, in runs each ending as its output is flushed: the
 /// sizes of the chunks it passed on, each as given to its first send,

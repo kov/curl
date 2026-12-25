@@ -74,6 +74,8 @@ pub struct FakeTls {
     pause: bool,
     /// Each session's peer agrees by ALPN to the first protocol offered.
     agree: bool,
+    /// The first session's peer agrees to HTTP/1.1 all the same.
+    agree_late: bool,
     /// Each session resumes a ticket kept and gives one to keep.
     tickets: bool,
     /// It gives the ticket on its first read, as TLS 1.3's does, not as
@@ -279,6 +281,7 @@ impl FakeTls {
             log: TryArc::try_new(Lock::new(log))?,
             pause: false,
             agree: false,
+            agree_late: false,
             tickets: false,
             tickets_late: false,
             early: 0,
@@ -416,6 +419,16 @@ impl FakeTls {
         Ok(FakeTls {
             agree: true,
             ..FakeTls::new()?
+        })
+    }
+
+    /// The same, but for the first session's peer, which agrees to
+    /// HTTP/1.1: a server that speaks another protocol on the next
+    /// connection.
+    pub fn agreeing_late() -> Result<FakeTls, OutOfMemory> {
+        Ok(FakeTls {
+            agree_late: true,
+            ..FakeTls::agreeing()?
         })
     }
 
@@ -597,6 +610,10 @@ impl TlsBackend for FakeTls {
                 Alpn::H2Http11 | Alpn::H2 => Some(Chosen::H2),
                 Alpn::H3 => Some(Chosen::H3),
             }
+            .map(|chosen| match self.agree_late && number == 1 {
+                true => Chosen::Http11,
+                false => chosen,
+            })
             .filter(|_| self.agree),
             stage: Stage::Hello(0),
             waits: TlsWait::Nothing,

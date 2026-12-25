@@ -298,6 +298,11 @@ succeeded, or the new content is written beside it and renamed over it (`save::r
 (`Unemptied::first_read`); an SFTP upload reads its first piece before it opens the remote file
 to cut it (`Sending::read_first`). A source that fails at once leaves the target as it was.
 
+What is written back over a file is all that was in it. A cache of hosts or services knows which
+files it read to their end (`WholeFiles`), and only those are replaced as it is saved: one never
+read, or read as far as a line it could not take, would come back with entries missing, and the
+hosts lost are then asked for in clear text.
+
 ### A record is checked, not trusted
 
 Comments in an exhaustive destructure, and records such as a backend's `Residual`s, are prose:

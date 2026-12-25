@@ -587,7 +587,7 @@ fn the_resolver_s_wake_is_listened_on_while_a_transfer_is_alive() {
 }
 
 /// A multi whose resolver answers later, and the wake it listens on.
-fn waking() -> (Multi<Tagged>, i32) {
+fn waking() -> (Multi<Tagged>, curl_os::socket::RawSocket) {
     let clock = ManualClock::new().unwrap();
     let at = SocketAddr::from(([127, 0, 0, 1], 4));
     let net =

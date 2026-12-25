@@ -125,14 +125,12 @@ witness: curl-core upload::tests::a_rewind_needs_the_handler_s_rewind_once_read
             }
 --- new
 
-=== a handler that only paused needs no rewind
+=== a handler read from needs no rewind
 file: crates/curl-core/src/upload/mod.rs
 witness: curl-core upload::tests::a_rewind_needs_the_handler_s_rewind_once_read
 --- old
-            self.called = true;
-            handler.read
+            self.called |= !matches!(answer, Read::Pause);
 --- new
-            handler.read
 
 === a body without a rewind handler is rewound anyway
 file: crates/curl-core/src/upload/mod.rs
@@ -536,3 +534,22 @@ features: test-util
         if self.at < self.len && room && !read_first {
 --- new
         if self.at < self.len && room && read_first {
+
+=== a body read after the redirect came is not marked to rewind
+file: crates/curl-core/src/proto/http.rs
+witness: curl-core proto::http::tests::read_trace::a_body_read_after_the_redirect_came_is_rewound
+features: test-util,debug-hooks
+--- old
+            needs_rewind(cx);
+            head.meta_mut().rewind();
+--- new
+            let _ = (cx, head);
+
+=== a paused read counts as one to rewind
+file: crates/curl-core/src/upload/mod.rs
+witness: curl-core upload::tests::a_handler_that_only_paused_needs_no_rewind
+features: test-util,debug-hooks
+--- old
+            self.called |= !matches!(answer, Read::Pause);
+--- new
+            self.called = true;

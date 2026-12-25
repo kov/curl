@@ -291,6 +291,31 @@ fn bytes_need_a_rewind_once_read() {
     });
 }
 
+/// A handler that only paused has read nothing: it needs no rewind, and
+/// one without a rewind handler can send its body in the next request.
+#[test]
+fn a_handler_that_only_paused_needs_no_rewind() {
+    let (mut m, _clock) = multi();
+    let mut e = script(vec![]);
+    fed(&mut e, b"abc", None, None, |n| {
+        (n == 0).then_some(Read::Pause)
+    });
+    let source = e.options().upload.clone();
+    let id = m.add(Box::new(e), (), &mut NoEvents).unwrap();
+    m.perform(&mut NoEvents).unwrap();
+    m.with_step_cx(id, |cx| {
+        let mut upload = Upload::plain(&source);
+        let mut buf = [0; 8];
+        let paused = upload.read(cx, &mut buf, true);
+        assert_eq!(paused, Ok(Readout { n: 0, eos: false }));
+        assert!(!upload.needs_rewind());
+        assert_eq!(upload.rewind(cx), Ok(()));
+        assert_eq!(upload.read(cx, &mut buf, true).unwrap().n, 3);
+        assert!(upload.needs_rewind());
+        assert_eq!(upload.rewind(cx), Err(ErrorKind::SendFailRewind));
+    });
+}
+
 /// Lent bytes are read in pieces from where the last read left them, end
 /// with their last byte, and start over at a rewind; read from at all,
 /// they must be rewound to be sent again, as C's `cr_buf` must.
@@ -578,7 +603,7 @@ fn a_rewind_handler_s_trace_is_the_transfer_s() {
 }
 
 /// A body not yet read needs no rewind; one read from needs a rewind
-/// handler that works, even when the read only paused.
+/// handler that works, a pause before the read or not.
 #[test]
 fn a_rewind_needs_the_handler_s_rewind_once_read() {
     let mut e = script(vec![Piece::Rewind, Piece::SendAll]);

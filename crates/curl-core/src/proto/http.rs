@@ -1161,6 +1161,17 @@ impl Request {
         })
     }
 
+    /// Another request follows this one: a body read by now, if only
+    /// after the response came, is to be read again for it.
+    pub(crate) fn goes_on<H: Host>(&mut self, cx: &mut StepCx<'_, H>) {
+        if let (Some(body), Some(head)) = (&self.body, &mut self.head)
+            && body.upload().needs_rewind()
+        {
+            needs_rewind(cx);
+            head.meta_mut().rewind();
+        }
+    }
+
     /// The body is to be read again for the next request
     /// (`Curl_creader_set_rewind`).
     pub(crate) fn rewinds_upload(&self) -> bool {

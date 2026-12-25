@@ -1613,6 +1613,14 @@ impl ProtoState {
         }
     }
 
+    /// The transfer goes on to another request, as the one before it ends
+    /// (`mstate_process_follow`, `mstate_process_retry`).
+    pub(crate) fn goes_on<H: Host>(&mut self, cx: &mut StepCx<'_, H>) {
+        if let ProtoState::Http(r) = self {
+            r.goes_on(cx);
+        }
+    }
+
     /// The request's body is to be read again for the next request
     /// (`Curl_creader_will_rewind`).
     pub(crate) fn rewinds_upload(&self) -> bool {

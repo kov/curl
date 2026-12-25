@@ -235,13 +235,13 @@ file: crates/curl-core/src/multi/state.rs
 witness: curl-core proto::http::tests::h2::a_transfer_s_failure_keeps_the_multiplexed_connection
 --- old
         Ending::Ahead => {
-            mstate::trace(
+            if d.goes_on()
 --- new
         Ending::Ahead => {
             if d.result.is_err_and(|e| e != ErrorKind::Http2Stream) && d.lease.multiplexes() {
                 d.lease.get().mark_close();
             }
-            mstate::trace(
+            if d.goes_on()
 
 === an upload cut short by a redirect closes its multiplexed connection
 file: crates/curl-core/src/proto/http1/framing.rs

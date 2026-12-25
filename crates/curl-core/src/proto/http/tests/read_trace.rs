@@ -254,16 +254,49 @@ fn a_body_sent_again_is_kept_and_rewound() {
         .position(|l| l == "[READ] client reader needs rewind before next request")
         .unwrap();
     assert_eq!(
-        lines[at..at + 5],
+        lines[at..at + 6],
         [
             "[READ] client reader needs rewind before next request",
             "Need to rewind upload for next request",
+            "[READ] client reader needs rewind before next request",
             "[READ] client_reset, will rewind reader",
             "[READ] client start, rewind readers",
             "Issue another request to this URL: 'http://127.0.0.1:8990/b'",
         ]
     );
-    assert_eq!(lines[at + 5], "[READ] client_reset, clear readers");
+    assert_eq!(lines[at + 6], "[READ] client_reset, clear readers");
+}
+
+/// A body read only after the redirect's head was handled, sent on as the
+/// application asks, is rewound for the next request too, said as the
+/// request ends (the C build's test 1600).
+#[test]
+fn a_body_read_after_the_redirect_came_is_rewound() {
+    let first = redirect(307, "/b");
+    let (mut m, talk, _) = server(&[&first, OK], false);
+    let ran = get_with(&mut m, tracing_read(), "/a", talk, |o| {
+        o.method = Method::Post;
+        o.upload = UploadSource::Bytes(curl_alloc::TryArc::try_new(b"a=b".to_vec()).unwrap());
+        o.http.follow = Follow::All;
+        o.http.headers = UserHeaders::new([&b"Expect: 100-continue"[..]]).unwrap();
+        o.http.keep_sending_on_error = true;
+    });
+    assert_eq!(ran.result, Ok(()));
+    let lines = read_lines(&ran);
+    let at = lines
+        .iter()
+        .position(|l| l == "[READ] client reader needs rewind before next request")
+        .unwrap();
+    assert_eq!(
+        lines[at..at + 4],
+        [
+            "[READ] client reader needs rewind before next request",
+            "[READ] client_reset, will rewind reader",
+            "[READ] client start, rewind readers",
+            "Issue another request to this URL: 'http://127.0.0.1:8990/b'",
+        ],
+        "{lines:?}"
+    );
 }
 
 /// A body held for a 100 is asked for and gives nothing, behind the head
@@ -433,10 +466,11 @@ fn a_417_while_sending_keeps_the_body_to_rewind() {
         .cloned()
         .collect();
     assert_eq!(
-        lines[..5],
+        lines[..6],
         [
             "[READ] client reader needs rewind before next request".to_owned(),
             "Need to rewind upload for next request".to_owned(),
+            "[READ] client reader needs rewind before next request".to_owned(),
             "[READ] client_reset, will rewind reader".to_owned(),
             "[READ] client start, rewind readers".to_owned(),
             format!("Issue another request to this URL: 'http://127.0.0.1:{PORT}/p'"),

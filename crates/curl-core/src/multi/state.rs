@@ -1047,6 +1047,11 @@ fn multi_done<H: Host>(
     cx.easy_mut().ended = true;
     match d.ending {
         Ending::Ahead => {
+            if d.goes_on()
+                && let Some(proto) = d.proto.as_mut()
+            {
+                proto.goes_on(cx);
+            }
             mstate::trace(
                 cx,
                 // As the request asked, before its result makes it

@@ -31,7 +31,7 @@ pub(crate) struct Upload {
     read: u64,
     latch: Latch,
     /// The handler has been called since the start or the last rewind,
-    /// whatever it answered (`has_used_cb`).
+    /// and answered otherwise than by a pause (`has_used_cb`).
     called: bool,
     /// The reader is traced as set by the first read, as C makes it there
     /// when nothing set it before (`Curl_client_read`).
@@ -334,8 +334,10 @@ impl Upload {
         };
         // With the whole size read, the handler is not asked again.
         let answer = if room > 0 {
-            self.called = true;
-            handler.read(&mut TransferCx::new(cx), &mut buf[..room])
+            let answer = handler.read(&mut TransferCx::new(cx), &mut buf[..room]);
+            // One that pauses has read nothing to go back over.
+            self.called |= !matches!(answer, Read::Pause);
+            answer
         } else {
             Read::Eof
         };
@@ -498,7 +500,7 @@ impl Upload {
     }
 
     /// Start the body over (`cr_in_rewind`, `cr_buf_cntrl`). A handler that
-    /// was called, whatever it answered, needs its rewind: without one, or
+    /// was called, and did not only pause, needs its rewind: without one, or
     /// if it fails, SendFailRewind ("necessary data rewind was not
     /// possible", unless the handler gave its own reason), followed by
     /// the reader's failure (`Curl_client_start`).

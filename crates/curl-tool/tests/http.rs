@@ -508,7 +508,7 @@ fn gets_the_data_in_the_query() {
 }
 
 /// `--url-query` adds to the query, encoded unless it starts with `+`,
-/// whatever the method; `-G` with data puts the data there instead.
+/// whatever the method; the data `-G` puts there goes before it (test 32).
 #[test]
 fn adds_the_url_query() {
     let s = Server::new(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n");
@@ -530,10 +530,14 @@ fn adds_the_url_query() {
     );
     assert!(request.ends_with("\r\n\r\nx"), "{request}");
     let s = Server::new(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n");
-    let run = curl(&["-sS", "--url-query", "q", "-G", "-d", "x", &s.url()]);
+    let url = format!("{}?base", s.url());
+    let run = curl(&["-sS", "--url-query", "q r", "-G", "-d", "x", &url]);
     assert_eq!((run.code, &run.stderr[..]), (0, ""));
     let request = s.request();
-    assert!(request.starts_with("GET /?x HTTP/1.1\r\n"), "{request}");
+    assert!(
+        request.starts_with("GET /?base&x&q+r HTTP/1.1\r\n"),
+        "{request}"
+    );
     // Joined, they must fit in C's buffer of 100000 bytes, its
     // terminating zero counted. Given in a configuration file, as
     // Windows' command line holds no more than 32767 characters.

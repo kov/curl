@@ -833,12 +833,12 @@ witness: curl-tool operate::tests::adds_the_query_as_c_does
         no_guess_scheme: true,
         ..GetOptions::NONE
     };
-    url.set(Part::Query
+    queries
 --- new
         no_guess_scheme: false,
         ..GetOptions::NONE
     };
-    url.set(Part::Query
+    queries
 
 === --get's unparsable URL is reported twice
 file: crates/curl-tool/src/operate.rs
@@ -852,9 +852,9 @@ witness: curl-tool gets_the_data_in_the_query
 file: crates/curl-tool/src/operate.rs
 witness: curl-tool adds_the_url_query
 --- old
-    let query = fields.or(op.url_query.as_deref());
+    let query = [fields, op.url_query.as_deref()];
 --- new
-    let query = op.url_query.as_deref().or(fields);
+    let query = [op.url_query.as_deref(), None];
 
 === --url-query encodes what follows a +
 file: crates/curl-tool/src/options/apply.rs

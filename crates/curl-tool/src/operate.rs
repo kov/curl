@@ -1107,8 +1107,8 @@ fn create<'a, 'l>(run: &Shared<'_, '_>, item: Item<'a, '_, 'l>) -> Made<'a, 'l> 
     if wanted.is_some_and(|wanted| method.choose(wanted, &msgs).is_err()) {
         return Made::Failed(ErrorKind::FailedInit);
     }
-    // `--url-query` gives the query otherwise.
-    let query = fields.or(op.url_query.as_deref());
+    // What `--url-query` gives follows it.
+    let query = [fields, op.url_query.as_deref()];
     if upload.is_some() && method.choose(tool::Method::Put, &msgs).is_err() {
         return Made::Failed(ErrorKind::FailedInit);
     }
@@ -1293,10 +1293,11 @@ fn create<'a, 'l>(run: &Shared<'_, '_>, item: Item<'a, '_, 'l>) -> Made<'a, 'l> 
     };
     // Output to a terminal: no progress meter, and no binary output.
     let terminal = to_stdout && output_expected(url, upload.is_some()) && stdout_is_terminal();
-    // The query `--get` or `--url-query` makes is added once the output
+    // The query `--get` and `--url-query` make is added once the output
     // and the upload are named (`append2query`).
     let queried;
-    let given = match query.map(|query| with_query(url, query)) {
+    let queried_with = query.iter().any(Option::is_some);
+    let given = match queried_with.then(|| with_query(url, &query)) {
         Some(Ok(url)) => {
             queried = url;
             Given {
@@ -4190,9 +4191,10 @@ enum QueryFailed {
     Set(ErrorKind),
 }
 
-/// `url` with `query` added to its query, after a `&` if it has one, the
-/// scheme left out if it was only guessed (`append2query`).
-fn with_query(url: &[u8], query: &[u8]) -> Result<Vec<u8>, QueryFailed> {
+/// `url` with each of `queries` given added to its query in turn, after a
+/// `&` if it has one by then, the scheme left out if it was only guessed
+/// (`append2query`).
+fn with_query(url: &[u8], queries: &[Option<&[u8]>]) -> Result<Vec<u8>, QueryFailed> {
     let parse = ParseOptions {
         guess_scheme: true,
         ..ParseOptions::NONE
@@ -4206,7 +4208,10 @@ fn with_query(url: &[u8], query: &[u8]) -> Result<Vec<u8>, QueryFailed> {
         no_guess_scheme: true,
         ..GetOptions::NONE
     };
-    url.set(Part::Query, Some(query), append)
+    queries
+        .iter()
+        .flatten()
+        .try_for_each(|query| url.set(Part::Query, Some(query), append))
         .and_then(|()| url.get(Part::Url, shown))
         .map_err(|e| QueryFailed::Set(url_error(e)))
 }
@@ -5416,11 +5421,14 @@ mod tests {
     #[test]
     fn adds_the_query_as_c_does() {
         let queried = |url: &str, query: &str| {
-            with_query(url.as_bytes(), query.as_bytes()).map(|u| String::from_utf8(u).unwrap())
+            with_query(url.as_bytes(), &[None, Some(query.as_bytes())])
+                .map(|u| String::from_utf8(u).unwrap())
         };
         let ok = |s: &str| Ok(s.to_string());
         assert_eq!(queried("ftp.test", "hello"), ok("ftp.test/?hello"));
         assert_eq!(queried("http://h/p", "a=b&c=d"), ok("http://h/p?a=b&c=d"));
+        let both = with_query(b"h/?a", &[Some(b"b"), Some(b"c")]);
+        assert_eq!(both, Ok(b"h/?a&b&c".to_vec()));
         // Not encoded: the library refuses the space later, as C's does.
         assert_eq!(queried("http://h/p?x#f", "a b"), ok("http://h/p?x&a b#f"));
         assert_eq!(

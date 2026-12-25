@@ -4725,6 +4725,7 @@ fn the_progress_function_s_answer_decides() {
 
 /// What [`a_retry_is_not_unmade_by_an_option_set_under_way`]'s callbacks
 /// share.
+#[cfg(unix)]
 struct Dying {
     c: *mut CURL,
     /// The connection's socket.

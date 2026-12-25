@@ -123,7 +123,9 @@ fn an_aborted_transfer_s_connection_says_no_goodbye() {
 /// The server closes its side after the response with no close_notify:
 /// the end the client reads is not a goodbye, so as the multi goes the
 /// client still says its own, as the reference does, rather than taking
-/// the peer for one that said goodbye and closed.
+/// the peer for one that said goodbye and closed. To LibreSSL that end is
+/// an error it forbids any more I/O after, and nothing is said, as C says
+/// nothing there (`ossl_shutdown`).
 fn a_peer_gone_without_its_close_notify_is_still_said_goodbye_to() {
     let certs = certs("goodbye-gone", "localhost", &["localhost"]);
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -163,5 +165,6 @@ fn a_peer_gone_without_its_close_notify_is_still_said_goodbye_to() {
     });
     let got = get("localhost", at, trusting(&certs));
     assert_eq!(got.result, Ok(()), "{:#?}", got.seen.lines);
-    assert!(server.join().unwrap() > 0, "no close_notify came");
+    let after = server.join().unwrap();
+    assert_eq!(after > 0, !cfg!(libressl), "{after} bytes came");
 }

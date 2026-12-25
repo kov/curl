@@ -332,7 +332,7 @@ mod tests {
         // SAFETY: the store, whose objects are counted while it is alive.
         let objects = unsafe { openssl_sys::X509_STORE_get0_objects(store.as_ptr()) };
         // SAFETY: the store's stack of objects.
-        let held = unsafe { openssl_sys::OPENSSL_sk_num(objects.cast()) };
+        let held = unsafe { crate::ffi::sk_num(objects.cast()) };
         // SAFETY: the reference made above, given back once.
         unsafe { openssl_sys::X509_STORE_free(store.as_ptr()) };
         (answer, usize::try_from(held).unwrap(), notes.0)

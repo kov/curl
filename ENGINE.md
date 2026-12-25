@@ -5422,7 +5422,7 @@ report's, and the trace says "Switched from HTTP to HTTPS due to HSTS". A
 debug build's `CURL_HSTS_HTTP` says so; one the cache cannot take is said and passed over. The
 time is the clock's, or the debug build's `CURL_TIME`. The cache is written as the handle goes
 (`Easy::save_hsts`, which the shim's cleanup and the tool's handle call), to
-`HstsOptions::file` or the file last read, unless the cache's file is read-only
+`HstsOptions::file` or the file last read, if it was read whole (`WholeFiles`), unless the cache's file is read-only
 (`CacheFile::ReadOnly`, `CURLHSTS_READONLYFILE`, which C never honours: DIVERGENCE.md, a mode
 the handle holds, as a share's cache has several handles), then to
 the application's writer (`HstsWriter`). A copy of the handle reads its file and reader into a
@@ -5455,7 +5455,7 @@ HTTPS connect filter tries first (§2.5). An `Alt-Svc:` field from a
 response over HTTPS, or HTTP with `CURL_ALTSVC_HTTP`, is parsed as C parses it, as alternatives
 of the origin in the version the response came in, the cache taken out of the handle meanwhile so that what parsing says is traced as
 it is said. The cache is written as the handle goes (`Easy::save_alt_svc`, the shim's cleanup
-and the tool's handle), to `AltSvcOptions::file` or the file last read, unless read-only. A copy
+and the tool's handle), to `AltSvcOptions::file` or the file last read, if read whole, unless read-only. A copy
 of the handle has an empty cache of the same control, which reads the file named; C's copy
 loses the control (DIVERGENCE.md).
 

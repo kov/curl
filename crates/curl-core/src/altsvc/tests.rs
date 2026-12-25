@@ -431,7 +431,8 @@ fn ages_and_dates_are_capped_and_checked() {
 }
 
 /// A line longer than C reads one fails the load; a directory adds
-/// nothing and is still the file written back.
+/// nothing. Neither is written back, nor a file whose next reading
+/// failed; one that is not there is.
 #[test]
 fn a_long_line_fails_and_a_directory_adds_nothing() {
     let file = Temp::new("long", &[b'x'; MAX_LINE + 1]);
@@ -440,7 +441,17 @@ fn a_long_line_fails_and_a_directory_adds_nothing() {
     let dir = std::env::temp_dir();
     let dir = dir.as_os_str().as_encoded_bytes();
     a.load(dir, NOW).unwrap();
-    assert_eq!(a.file(), Some(dir));
+    for named in [None, Some(file.name()), Some(dir)] {
+        assert_eq!(a.file(named), None);
+    }
+    let good = Temp::new("whole", b"# none\n");
+    a.load(good.name(), NOW).unwrap();
+    a.load(b"/nosuch/altsvc", NOW).unwrap();
+    assert_eq!(a.file(None), Some(&b"/nosuch/altsvc"[..]));
+    assert_eq!(a.file(Some(good.name())), Some(good.name()));
+    std::fs::write(&good.0, vec![b'x'; MAX_LINE + 1]).unwrap();
+    assert_eq!(a.load(good.name(), NOW), Err(LoadError::TooLarge));
+    assert_eq!(a.file(Some(good.name())), None);
 }
 
 /// A file's line: a host as long as C reads one is kept, one longer is

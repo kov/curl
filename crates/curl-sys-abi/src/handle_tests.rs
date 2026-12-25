@@ -9647,8 +9647,15 @@ fn a_read_only_hsts_file_is_not_written() {
             pointer(c, ffi::CURLOPT_HSTS, name.as_ptr().cast_mut()),
             CURLE_OK
         );
-        // SAFETY: a live handle, not used again.
-        unsafe { curl_easy_cleanup(c) };
+        // A transfer reads it, without which it is not written either.
+        let url = std::ffi::CString::new(format!("file://{}", path.display())).unwrap();
+        pointer(c, ffi::CURLOPT_URL, url.as_ptr().cast_mut());
+        long(c, ffi::CURLOPT_NOBODY, 1);
+        // SAFETY: a live handle, not used again after.
+        unsafe {
+            assert_eq!(curl_easy_perform(c), CURLE_OK);
+            curl_easy_cleanup(c);
+        }
         let now = std::fs::read_to_string(&path).unwrap();
         assert_eq!(now != text, written, "{bits}: {now}");
     }

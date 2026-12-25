@@ -1403,7 +1403,7 @@ impl Easy {
     }
 
     /// Write the HSTS cache, if it is on, to `HstsOptions::file` or else
-    /// the file last read, and give it to the application's writer
+    /// the file last read, unless it was not read whole, and give it to the application's writer
     /// (`Curl_hsts_save`). A file not written, or a writer that says the
     /// save fails, fails it, after the rest is done. What is written is
     /// taken from a share's cache under its lock, and written and given to
@@ -1415,7 +1415,7 @@ impl Easy {
         // (`CURLHSTS_READONLYFILE`).
         let written = self.hsts_mode() == CacheFile::ReadWrite;
         let taken = self.read_hsts(|hsts| -> Result<_, OutOfMemory> {
-            let file = options.file.as_deref().or(hsts.file());
+            let file = hsts.file(options.file.as_deref());
             let file = file.filter(|f| written && !f.is_empty());
             let file = file.map(crate::options::copy).transpose()?;
             let text = file.is_some().then(|| hsts.text()).transpose()?;
@@ -1478,14 +1478,14 @@ impl Easy {
     }
 
     /// Write the alt-svc cache, if it is on and its file not read-only,
-    /// to `AltSvcOptions::file` or else the file last read
+    /// to `AltSvcOptions::file` or else the file last read, unless it was
+    /// not read whole
     /// (`Curl_altsvc_save`).
     pub fn save_alt_svc(&mut self) -> Result<(), SaveError> {
         let Some(alt_svc) = self.alt_svc() else {
             return Ok(());
         };
-        let file = self.options.http.alt_svc.file.as_deref();
-        let file = file.or(alt_svc.file());
+        let file = alt_svc.file(self.options.http.alt_svc.file.as_deref());
         match file {
             Some(file) if alt_svc.ctrl().file == CacheFile::ReadWrite && !file.is_empty() => {
                 crate::save::replace(file, &alt_svc.text()?)

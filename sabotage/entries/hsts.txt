@@ -212,3 +212,31 @@ witness: curl-core proto::http::tests::hsts::a_response_s_first_field_alone_coun
 --- new
     let _ = seen;
     if !secured {
+
+=== a file the HSTS cache was not read from is written over
+file: crates/curl-core/src/easy.rs
+witness: curl-core proto::http::tests::hsts::a_file_not_read_whole_is_not_written_over
+features: test-util,debug-hooks
+--- old
+            let file = hsts.file(options.file.as_deref());
+--- new
+            let file = options.file.as_deref().or(hsts.file(None));
+
+=== a file read whole once stays so though read in part since
+file: crates/curl-core/src/hsts.rs
+witness: curl-core altsvc::tests::a_long_line_fails_and_a_directory_adds_nothing
+features: test-util,debug-hooks
+--- old
+        self.names.retain(|n| n != path);
+--- new
+
+=== a file that cannot be opened is taken for one read whole
+file: crates/curl-core/src/hsts.rs
+witness: curl-core altsvc::tests::a_long_line_fails_and_a_directory_adds_nothing
+features: test-util,debug-hooks
+--- old
+is_dir()) {
+        return Ok(FileText::Unread);
+--- new
+is_dir()) {
+        return Ok(FileText::Absent);

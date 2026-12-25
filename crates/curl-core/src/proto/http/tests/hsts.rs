@@ -656,6 +656,7 @@ fn a_read_only_file_is_not_written_back() {
     let mut e = Easy::new();
     e.enable_hsts(CacheFile::ReadOnly).unwrap();
     e.add_hsts_file(Some(file.name())).unwrap();
+    e.load_hsts_files(0).unwrap();
     let now = crate::time::SystemClock::new().unix_time();
     e.with_hsts(|hsts| hsts.parse(b"kept.example", b"max-age=1000", now))
         .unwrap()
@@ -672,17 +673,54 @@ fn a_read_only_file_is_not_written_back() {
 
 /// A cache that cannot be written fails its save (unit1660, upstream
 /// f13c9e4f26).
-#[cfg(target_os = "linux")]
 #[test]
 fn a_cache_that_cannot_be_written_fails_its_save() {
     let (mut m, talk) = named_server(&[OK]);
     let mut e = Easy::new();
-    e.enable_hsts(CacheFile::ReadWrite).unwrap();
+    e.add_hsts_file(Some(b"/nosuch/hsts")).unwrap();
     let url = format!("http://sts.example:{PORT}/a");
     let mut ran = get_with(&mut m, e, "/a", talk, |o| {
         o.set_url(Some(url.as_bytes())).unwrap();
-        o.http.hsts.make_mut().unwrap().file = Some(b"/dev/full".to_vec());
     });
     assert_eq!(ran.result, Ok(()));
     assert_eq!(ran.easy.save_hsts(), Err(crate::save::SaveError::Write));
+}
+
+/// A file no transfer read is left as it is when the handle goes, turned
+/// on and never performed, or on a share that did not read it: the cache
+/// holds none of its entries. So is one whose reading failed half way,
+/// which keeps the entries after. C empties the first and cuts the second
+/// short (curl/curl#24400, curl/curl#24520, DIVERGENCE.md).
+#[test]
+fn a_file_not_read_whole_is_not_written_over() {
+    use crate::share::{Kind, Share};
+    let kept = "kept.example \"20401231 00:00:00\"\n";
+    let file = Temp::new("unread", kept);
+    let mut e = Easy::new();
+    e.add_hsts_file(Some(file.name())).unwrap();
+    let mut copy = e.try_clone().unwrap();
+    e.save_hsts().unwrap();
+    assert_eq!(file.text(), kept);
+    let share = Share::new().unwrap();
+    share.keep(Kind::Hsts).unwrap();
+    e.set_share(Some(share)).unwrap();
+    e.save_hsts().unwrap();
+    assert_eq!(file.text(), kept, "a share's cache that never read it");
+    // A copy reads it as it is made, and may write it.
+    copy.save_hsts().unwrap();
+    assert!(
+        file.text()
+            .ends_with("\nkept.example \"20401231 00:00:00\"\n")
+    );
+
+    let cut = format!(
+        "{kept}{}\nafter.example \"20401231 00:00:00\"\n",
+        "x".repeat(200_000)
+    );
+    let file = Temp::new("cut", &cut);
+    let mut e = Easy::new();
+    e.add_hsts_file(Some(file.name())).unwrap();
+    assert_eq!(e.load_hsts_files(0), Err(crate::hsts::LoadError::TooLarge));
+    e.save_hsts().unwrap();
+    assert_eq!(file.text(), cut);
 }

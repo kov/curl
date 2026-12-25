@@ -7,7 +7,7 @@
 use curl_alloc::{OutOfMemory, TryVec as _};
 
 use crate::date::HttpDate;
-use crate::hsts::{LoadError, file_lines, quoted_word, read_file};
+use crate::hsts::{FileText, LoadError, WholeFiles, file_lines, quoted_word, read_file};
 use crate::save::CacheFile;
 
 /// The most entries kept: past it, the oldest goes (`MAX_ALTSVC_ENTRIES`).
@@ -138,8 +138,8 @@ pub struct Alternative<'a> {
 pub struct AltSvc {
     /// Oldest first.
     entries: Vec<Entry>,
-    /// The file last read, written back when no other is named.
-    file: Option<Vec<u8>>,
+    /// The files whose every entry it was given.
+    files: WholeFiles,
     ctrl: AltSvcCtrl,
 }
 
@@ -147,7 +147,7 @@ impl Default for AltSvc {
     fn default() -> Self {
         AltSvc {
             entries: Vec::new(),
-            file: None,
+            files: WholeFiles::default(),
             ctrl: AltSvcCtrl::DEFAULT,
         }
     }
@@ -181,9 +181,10 @@ impl AltSvc {
         self.ctrl = ctrl;
     }
 
-    /// The file last read, if any.
-    pub fn file(&self) -> Option<&[u8]> {
-        self.file.as_deref()
+    /// Where the cache may be written, the file `named` or else the last
+    /// read: none if that was not read whole.
+    pub fn file(&self, named: Option<&[u8]>) -> Option<&[u8]> {
+        self.files.target(named)
     }
 
     /// How many entries it keeps.
@@ -239,17 +240,17 @@ impl AltSvc {
         Ok(true)
     }
 
-    /// Read the entries of the file at `path`, which is then the one
-    /// written back; lines that cannot be read are passed over, and a file
+    /// Read the entries of the file at `path`, which once read whole is
+    /// the one written back; lines that cannot be read are passed over, and a file
     /// that cannot be opened, or is a directory, adds nothing
     /// (`altsvc_load`). A file that cannot be read, or has a line longer
     /// than C's buffer, fails.
     pub fn load(&mut self, path: &[u8], now: i64) -> Result<(), LoadError> {
-        let mut name = Vec::new();
-        name.try_extend_from_slice(path)?;
-        self.file = Some(name);
-        let Some(text) = read_file(path)? else {
-            return Ok(());
+        let name = self.files.reading(path)?;
+        let text = match read_file(path)? {
+            FileText::Text(text) => text,
+            FileText::Absent => Vec::new(),
+            FileText::Unread => return Ok(()),
         };
         for line in file_lines(&text, MAX_LINE) {
             let line = line?;
@@ -271,7 +272,7 @@ impl AltSvc {
                 self.add_line(&ended, now)?;
             }
         }
-        Ok(())
+        Ok(self.files.read(name)?)
     }
 
     /// Keep a file's line, unless it cannot be read, names a version not
@@ -484,7 +485,7 @@ impl AltSvc {
     pub fn copy_empty(&self) -> AltSvc {
         AltSvc {
             entries: Vec::new(),
-            file: None,
+            files: WholeFiles::default(),
             ctrl: self.ctrl,
         }
     }

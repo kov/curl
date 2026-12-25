@@ -257,8 +257,8 @@ pub enum PullError {
 #[derive(Debug, Default)]
 pub struct Hsts {
     entries: Entries,
-    /// The file last read, written back when no other is named.
-    file: Option<Vec<u8>>,
+    /// The files whose every entry it was given.
+    files: WholeFiles,
 }
 
 /// Why a `Strict-Transport-Security:` header was not taken.
@@ -292,21 +292,76 @@ impl From<OutOfMemory> for LoadError {
     }
 }
 
-/// The whole of the file at `path`; `None` if it cannot be opened or is
-/// a directory.
-pub(crate) fn read_file(path: &[u8]) -> Result<Option<Vec<u8>>, LoadError> {
+/// The files a cache was read from whole, the last read last: the only
+/// ones it may be written back to, as writing replaces the file. One not
+/// read yet, or whose reading stopped short, holds entries the cache does
+/// not (curl/curl#24400, curl/curl#24520). C writes over any file named.
+#[derive(Debug, Default)]
+pub(crate) struct WholeFiles {
+    names: Vec<Vec<u8>>,
+    /// The last read is not written back unless it is named again.
+    forgotten: bool,
+}
+
+impl WholeFiles {
+    /// The file at `path` is about to be read: until `read`, it is not
+    /// whole. The name to say so with.
+    pub(crate) fn reading(&mut self, path: &[u8]) -> Result<Vec<u8>, OutOfMemory> {
+        let mut name = Vec::new();
+        name.try_extend_from_slice(path)?;
+        self.names.retain(|n| n != path);
+        Ok(name)
+    }
+
+    /// The file `reading` named was read to its end, or there is none.
+    pub(crate) fn read(&mut self, name: Vec<u8>) -> Result<(), OutOfMemory> {
+        self.names.try_push(name)?;
+        self.forgotten = false;
+        Ok(())
+    }
+
+    /// The file last read is not where the cache is written back to.
+    pub(crate) fn forget_last(&mut self) {
+        self.forgotten = true;
+    }
+
+    /// Where the cache may be written: the file `named`, if it was read
+    /// whole, or if none is, the last read.
+    pub(crate) fn target(&self, named: Option<&[u8]>) -> Option<&[u8]> {
+        match named {
+            Some(named) => self.names.iter().find(|n| *n == named),
+            None if self.forgotten => None,
+            None => self.names.last(),
+        }
+        .map(Vec::as_slice)
+    }
+}
+
+/// What reading a cache's file gave.
+pub(crate) enum FileText {
+    Text(Vec<u8>),
+    /// There is no such file: nothing of it is left out.
+    Absent,
+    /// It could not be opened, or is a directory: C passes it over.
+    Unread,
+}
+
+/// The whole of the file at `path`.
+pub(crate) fn read_file(path: &[u8]) -> Result<FileText, LoadError> {
     use std::io::Read as _;
     let mut z = Vec::new();
     z.try_extend_from_slice(path)?;
     z.try_push(0)?;
     let Ok(path) = std::ffi::CStr::from_bytes_with_nul(&z) else {
-        return Ok(None);
+        return Ok(FileText::Unread);
     };
-    let Ok(file) = curl_os::fs::open_read(path) else {
-        return Ok(None);
+    let file = match curl_os::fs::open_read(path) {
+        Ok(file) => file,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(FileText::Absent),
+        Err(_) => return Ok(FileText::Unread),
     };
     if file.metadata().is_ok_and(|m| m.is_dir()) {
-        return Ok(None);
+        return Ok(FileText::Unread);
     }
     // Read as text (`FOPEN_READTEXT`).
     let mut file = curl_os::text::Reader::new(file, curl_os::text::Mode::TEXT);
@@ -314,7 +369,7 @@ pub(crate) fn read_file(path: &[u8]) -> Result<Option<Vec<u8>>, LoadError> {
     let mut chunk = [0u8; 4096];
     loop {
         match file.read(&mut chunk) {
-            Ok(0) => return Ok(Some(text)),
+            Ok(0) => return Ok(FileText::Text(text)),
             Ok(n) => text.try_extend_from_slice(&chunk[..n])?,
             Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
             Err(_) => return Err(LoadError::Read),
@@ -461,17 +516,17 @@ impl Hsts {
         Ok(())
     }
 
-    /// Read the entries of the file at `path`, which is then the one
-    /// written back; lines that cannot be read are passed over, and a file
+    /// Read the entries of the file at `path`, which once read whole is
+    /// the one written back; lines that cannot be read are passed over, and a file
     /// that cannot be opened, or is a directory, adds nothing
     /// (`hsts_load`). A file that cannot be read, or has a line longer
     /// than C's buffer, fails.
     pub fn load(&mut self, path: &[u8], now: i64) -> Result<(), LoadError> {
-        let mut name = Vec::new();
-        name.try_extend_from_slice(path)?;
-        self.file = Some(name);
-        let Some(text) = read_file(path)? else {
-            return Ok(());
+        let name = self.files.reading(path)?;
+        let text = match read_file(path)? {
+            FileText::Text(text) => text,
+            FileText::Absent => Vec::new(),
+            FileText::Unread => return Ok(()),
         };
         for line in file_lines(&text, MAX_LINE) {
             let line = line?.trim_ascii_start();
@@ -485,7 +540,7 @@ impl Hsts {
                 }
             }
         }
-        Ok(())
+        Ok(self.files.read(name)?)
     }
 
     /// Keep what the application's reader gives, until it says no more
@@ -516,14 +571,15 @@ impl Hsts {
         ok
     }
 
-    /// The file last read, if any.
-    pub fn file(&self) -> Option<&[u8]> {
-        self.file.as_deref()
+    /// Where the cache may be written, the file `named` or else the last
+    /// read: none if that was not read whole.
+    pub fn file(&self, named: Option<&[u8]>) -> Option<&[u8]> {
+        self.files.target(named)
     }
 
     /// The file last read is not where the cache is written back to.
     pub(crate) fn forget_file(&mut self) {
-        self.file = None;
+        self.files.forget_last();
     }
 
     /// The text of the file the cache is written as, every entry a line

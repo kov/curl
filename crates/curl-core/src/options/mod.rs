@@ -2376,8 +2376,8 @@ impl ConnectOnly {
 #[derive(Debug)]
 pub struct AltSvcOptions {
     /// Where the cache is written as the handle goes, and what a copy of
-    /// the handle reads; without it, the file last read
-    /// (`CURLOPT_ALTSVC`).
+    /// the handle reads; without it, the file last read. Only a file the
+    /// handle has read whole is written over (`CURLOPT_ALTSVC`).
     pub file: Option<Vec<u8>>,
 }
 
@@ -2399,7 +2399,8 @@ impl AltSvcOptions {
 #[derive(Debug)]
 pub struct HstsOptions {
     /// Where the cache is written as the handle goes; without it, the
-    /// file last read (`CURLOPT_HSTS`).
+    /// file last read. Only a file the handle has read whole is written
+    /// over (`CURLOPT_HSTS`).
     pub file: Option<Vec<u8>>,
     /// Gives entries as each transfer starts (`CURLOPT_HSTSREADFUNCTION`).
     pub read: Option<Handler<dyn crate::hsts::HstsReader>>,

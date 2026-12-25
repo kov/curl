@@ -879,6 +879,20 @@ so: weaknesses kept because C has them.
   runs under the share's own lock. A writer changing the cache sees no change in what it is given.
   Pinned by `a_share_s_cache_is_not_locked_across_the_application` (same file).
 
+## Cache files C writes over without having read them
+
+- **An HSTS or alt-svc file is written back only by a cache that read it whole.** Writing one
+  replaces it. C writes the file named by `CURLOPT_HSTS` as the handle goes whatever the cache
+  holds, so a handle no transfer ran on empties it (`curl --hsts f -T missing URL`, or
+  `--skip-existing` with the output there), and a file with a line longer than C reads one, or
+  that failed as it was read, keeps only the entries before it; alt-svc files are cut the same
+  way. The next `http://` request to a host lost goes in clear text. Here such a file is left as
+  it is, and a file no transfer looked for is not made. One that is not there counts as read
+  whole. Upstream has the reports open or documented them (curl/curl#24400, curl/curl#24520).
+  Pinned by `a_file_not_read_whole_is_not_written_over`
+  (`crates/curl-core/src/proto/http/tests/hsts.rs`) and
+  `a_long_line_fails_and_a_directory_adds_nothing` (`crates/curl-core/src/altsvc/tests.rs`).
+
 ## Handles C closes inside a read
 
 - **A pushed transfer that cannot start goes as its parent's step ends.** When the push

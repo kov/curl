@@ -66,11 +66,12 @@ witness: curl-core proto::http::tests::alt_svc::a_read_only_file_is_kept_and_a_c
             Some(file) if !file.is_empty() => {
 
 === a reset handle writes its alt-svc cache nowhere
-file: crates/curl-core/src/easy.rs
+file: crates/curl-core/src/hsts.rs
 witness: curl-core proto::http::tests::alt_svc::a_reset_handle_writes_the_file_last_read
 --- old
-        let file = file.or(alt_svc.file());
+            None => self.names.last(),
 --- new
+            None => None,
 
 === a copy of the handle loses the alt-svc control
 file: crates/curl-core/src/altsvc.rs

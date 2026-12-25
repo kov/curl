@@ -614,9 +614,13 @@ openssl_sys::OCSP_check_validity(thisupd, nextupd, 300, -1)
 file: crates/curl-openssl/src/ssl.rs
 witness: curl-openssl a_read_meeting_a_ticket_returns_wanting_more
 --- old
-        unsafe { ffi::SSL_CTX_clear_mode_auto_retry(c) };
+        if !self.quic {
+            // SAFETY: as above.
+            unsafe { ffi::SSL_CTX_clear_mode_auto_retry(c) };
 --- new
-        if false { unsafe { ffi::SSL_CTX_clear_mode_auto_retry(c) } };
+        if false {
+            // SAFETY: as above.
+            unsafe { ffi::SSL_CTX_clear_mode_auto_retry(c) };
 
 === no store is kept for the multi
 file: crates/curl-openssl/src/ssl.rs
@@ -670,3 +674,15 @@ witness: curl-openssl a_renegotiation_is_refused
             ctx_options |= ffi::SSL_OP_NO_RENEGOTIATION;
 --- new
             ctx_options |= ffi::SSL_OP_NO_RENEGOTIATION & 0;
+
+=== a QUIC session reads one session ticket and leaves the next
+file: crates/curl-openssl/src/ssl.rs
+witness: curl-openssl ssl::tests::a_quic_session_reads_every_ticket
+--- old
+        if !self.quic {
+            // SAFETY: as above.
+            unsafe { ffi::SSL_CTX_clear_mode_auto_retry(c) };
+--- new
+        {
+            // SAFETY: as above.
+            unsafe { ffi::SSL_CTX_clear_mode_auto_retry(c) };

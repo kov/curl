@@ -777,8 +777,12 @@ impl Session {
         };
         // SAFETY: as above.
         unsafe { ffi::SSL_CTX_set_mode_moving_write_buffer(c) };
-        // SAFETY: as above.
-        unsafe { ffi::SSL_CTX_clear_mode_auto_retry(c) };
+        // Not over QUIC, whose every message after the handshake is to be
+        // taken in as it comes, each session ticket among them.
+        if !self.quic {
+            // SAFETY: as above.
+            unsafe { ffi::SSL_CTX_clear_mode_auto_retry(c) };
+        }
         if let Some(ciphers) = &options.ciphers
             && min_version != TlsMinVersion::Tls1_3
         {
@@ -2554,6 +2558,28 @@ mod tests {
             notes.0,
             ["fail: SslConnectError: QUIC needs at least TLS version 1.3"]
         );
+    }
+
+    /// QUIC's session reads on past a message that is no data
+    /// (`SSL_MODE_AUTO_RETRY`, on unless it is cleared, as a stream's
+    /// is), so that no session ticket is left unread behind another.
+    #[test]
+    #[cfg(ossl3)]
+    fn a_quic_session_reads_every_ticket() {
+        /// `SSL_CTRL_MODE` (`ssl.h`), which gives the mode as it stands.
+        const SSL_CTRL_MODE: c_int = 33;
+        let id = identity(|_| {});
+        let mut notes = Notes::default();
+        let made = TlsCx::testing(&id, b"localhost", &mut notes, |shared, cx| {
+            OPENSSL.quic_session(&id, &PEER, shared, &|_| Ok(()), cx)
+        });
+        let session = made.unwrap();
+        let ssl = session.native().session().unwrap().cast::<SSL>();
+        // SAFETY: the session's SSL, alive while it is; the command
+        // (`SSL_get_mode`) takes no pointer.
+        let mode =
+            unsafe { openssl_sys::SSL_ctrl(ssl.as_ptr(), SSL_CTRL_MODE, 0, ptr::null_mut()) };
+        assert_ne!(mode & openssl_sys::SSL_MODE_AUTO_RETRY, 0, "{mode:#x}");
     }
 
     /// The check a QUIC session's `drive` hands its call is for a

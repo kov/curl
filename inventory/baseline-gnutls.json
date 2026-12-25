@@ -1,5 +1,5 @@
 {
- "c-commit": "f2aafd4ac54350613694446986c9ab3e599eaea4",
+ "c-commit": "7f979b81165f0e1e50bdbc209bf4b208b074a3f4",
  "data": {
   "cmake-args": {
    "BUILD_TESTING": "ON",
@@ -30,8 +30,8 @@
   "compiler": "/usr/bin/cc",
   "counts": {
    "considered": 2323,
-   "failed": 4,
-   "ok": 2263,
+   "failed": 3,
+   "ok": 2264,
    "ran": 2267,
    "skipped": 56
   },
@@ -214,8 +214,8 @@
    ]
   },
   "measured": {
-   "finished": "2026-12-25T00:05:51Z",
-   "started": "2026-12-25T00:03:31Z"
+   "finished": "2026-12-25T14:24:50Z",
+   "started": "2026-12-25T14:22:35Z"
   },
   "protocols": [
    "dict",
@@ -2708,7 +2708,7 @@
      "outcome": "passed"
     },
     "test_17_ssl_use::test_17_09_ssl_min_max[TLSv1-none-1.0]": {
-     "message": "AssertionError: should succeed, server=0301, curl=[0301, 0301], allowed=[769]\n  >>--stdout ----------------------------------------------\n  >>--stderr ----------------------------------------------\n  21:05:27.416323 [0-x] * !!! WARNING !!!\n  21:05:27.416380 [0-x] * This is a debug build of libcurl, ",
+     "message": "AssertionError: should succeed, server=0301, curl=[0301, 0301], allowed=[769]\n  >>--stdout ----------------------------------------------\n  >>--stderr ----------------------------------------------\n  11:24:27.022212 [0-x] * !!! WARNING !!!\n  11:24:27.022252 [0-x] * This is a debug build of libcurl, ",
      "outcome": "failed"
     },
     "test_17_ssl_use::test_17_09_ssl_min_max[TLSv1-none-1.1]": {
@@ -2728,43 +2728,43 @@
      "outcome": "passed"
     },
     "test_17_ssl_use::test_17_09_ssl_min_max[TLSv1-tlsv1-1.0]": {
-     "message": "AssertionError: should succeed, server=0301, curl=[0301, 0301], allowed=[769]\n  >>--stdout ----------------------------------------------\n  >>--stderr ----------------------------------------------\n  21:05:27.167105 [0-x] * !!! WARNING !!!\n  21:05:27.167154 [0-x] * This is a debug build of libcurl, ",
+     "message": "AssertionError: should succeed, server=0301, curl=[0301, 0301], allowed=[769]\n  >>--stdout ----------------------------------------------\n  >>--stderr ----------------------------------------------\n  11:24:27.101151 [0-x] * !!! WARNING !!!\n  11:24:27.101201 [0-x] * This is a debug build of libcurl, ",
      "outcome": "failed"
     },
     "test_17_ssl_use::test_17_09_ssl_min_max[TLSv1-tlsv1-1.1]": {
-     "message": "AssertionError: should succeed, server=0301, curl=[0301, 0302], allowed=[769, 770]\n  >>--stdout ----------------------------------------------\n  >>--stderr ----------------------------------------------\n  21:05:27.189785 [0-x] * !!! WARNING !!!\n  21:05:27.189834 [0-x] * This is a debug build of libc",
+     "message": "AssertionError: should succeed, server=0301, curl=[0301, 0302], allowed=[769, 770]\n  >>--stdout ----------------------------------------------\n  >>--stderr ----------------------------------------------\n  11:24:27.118477 [0-x] * !!! WARNING !!!\n  11:24:27.118536 [0-x] * This is a debug build of libc",
      "outcome": "failed"
     },
     "test_17_ssl_use::test_17_09_ssl_min_max[TLSv1-tlsv1-1.2]": {
-     "message": "AssertionError: should succeed, server=0301, curl=[0301, 0303], allowed=[769, 770, 771]\n  >>--stdout ----------------------------------------------\n  >>--stderr ----------------------------------------------\n  21:05:27.211046 [0-x] * !!! WARNING !!!\n  21:05:27.211111 [0-x] * This is a debug build of",
+     "message": "AssertionError: should succeed, server=0301, curl=[0301, 0303], allowed=[769, 770, 771]\n  >>--stdout ----------------------------------------------\n  >>--stderr ----------------------------------------------\n  11:24:27.135989 [0-x] * !!! WARNING !!!\n  11:24:27.136041 [0-x] * This is a debug build of",
      "outcome": "failed"
     },
     "test_17_ssl_use::test_17_09_ssl_min_max[TLSv1-tlsv1-1.3]": {
-     "message": "AssertionError: should succeed, server=0301, curl=[0301, 0304], allowed=[769, 770, 771, 772]\n  >>--stdout ----------------------------------------------\n  >>--stderr ----------------------------------------------\n  21:05:27.237031 [0-x] * !!! WARNING !!!\n  21:05:27.237069 [0-x] * This is a debug bui",
+     "message": "AssertionError: should succeed, server=0301, curl=[0301, 0304], allowed=[769, 770, 771, 772]\n  >>--stdout ----------------------------------------------\n  >>--stderr ----------------------------------------------\n  11:24:27.152663 [0-x] * !!! WARNING !!!\n  11:24:27.152722 [0-x] * This is a debug bui",
      "outcome": "failed"
     },
     "test_17_ssl_use::test_17_09_ssl_min_max[TLSv1-tlsv1-none]": {
-     "message": "AssertionError: should succeed, server=0301, curl=[0301, 0304], allowed=[769, 770, 771, 772]\n  >>--stdout ----------------------------------------------\n  >>--stderr ----------------------------------------------\n  21:05:27.126073 [0-x] * !!! WARNING !!!\n  21:05:27.126107 [0-x] * This is a debug bui",
+     "message": "AssertionError: should succeed, server=0301, curl=[0301, 0304], allowed=[769, 770, 771, 772]\n  >>--stdout ----------------------------------------------\n  >>--stderr ----------------------------------------------\n  11:24:27.079210 [0-x] * !!! WARNING !!!\n  11:24:27.079302 [0-x] * This is a debug bui",
      "outcome": "failed"
     },
     "test_17_ssl_use::test_17_09_ssl_min_max[TLSv1-tlsv1.0-1.0]": {
-     "message": "AssertionError: should succeed, server=0301, curl=[0301, 0301], allowed=[769]\n  >>--stdout ----------------------------------------------\n  >>--stderr ----------------------------------------------\n  21:05:27.268414 [0-x] * !!! WARNING !!!\n  21:05:27.268462 [0-x] * This is a debug build of libcurl, ",
+     "message": "AssertionError: should succeed, server=0301, curl=[0301, 0301], allowed=[769]\n  >>--stdout ----------------------------------------------\n  >>--stderr ----------------------------------------------\n  11:24:27.082001 [0-x] * !!! WARNING !!!\n  11:24:27.082059 [0-x] * This is a debug build of libcurl, ",
      "outcome": "failed"
     },
     "test_17_ssl_use::test_17_09_ssl_min_max[TLSv1-tlsv1.0-1.1]": {
-     "message": "AssertionError: should succeed, server=0301, curl=[0301, 0302], allowed=[769, 770]\n  >>--stdout ----------------------------------------------\n  >>--stderr ----------------------------------------------\n  21:05:27.284656 [0-x] * !!! WARNING !!!\n  21:05:27.284707 [0-x] * This is a debug build of libc",
+     "message": "AssertionError: should succeed, server=0301, curl=[0301, 0302], allowed=[769, 770]\n  >>--stdout ----------------------------------------------\n  >>--stderr ----------------------------------------------\n  11:24:27.106586 [0-x] * !!! WARNING !!!\n  11:24:27.106650 [0-x] * This is a debug build of libc",
      "outcome": "failed"
     },
     "test_17_ssl_use::test_17_09_ssl_min_max[TLSv1-tlsv1.0-1.2]": {
-     "message": "AssertionError: should succeed, server=0301, curl=[0301, 0303], allowed=[769, 770, 771]\n  >>--stdout ----------------------------------------------\n  >>--stderr ----------------------------------------------\n  21:05:27.301554 [0-x] * !!! WARNING !!!\n  21:05:27.301616 [0-x] * This is a debug build of",
+     "message": "AssertionError: should succeed, server=0301, curl=[0301, 0303], allowed=[769, 770, 771]\n  >>--stdout ----------------------------------------------\n  >>--stderr ----------------------------------------------\n  11:24:27.127193 [0-x] * !!! WARNING !!!\n  11:24:27.127227 [0-x] * This is a debug build of",
      "outcome": "failed"
     },
     "test_17_ssl_use::test_17_09_ssl_min_max[TLSv1-tlsv1.0-1.3]": {
-     "message": "AssertionError: should succeed, server=0301, curl=[0301, 0304], allowed=[769, 770, 771, 772]\n  >>--stdout ----------------------------------------------\n  >>--stderr ----------------------------------------------\n  21:05:27.318744 [0-x] * !!! WARNING !!!\n  21:05:27.318813 [0-x] * This is a debug bui",
+     "message": "AssertionError: should succeed, server=0301, curl=[0301, 0304], allowed=[769, 770, 771, 772]\n  >>--stdout ----------------------------------------------\n  >>--stderr ----------------------------------------------\n  11:24:27.143680 [0-x] * !!! WARNING !!!\n  11:24:27.143725 [0-x] * This is a debug bui",
      "outcome": "failed"
     },
     "test_17_ssl_use::test_17_09_ssl_min_max[TLSv1-tlsv1.0-none]": {
-     "message": "AssertionError: should succeed, server=0301, curl=[0301, 0304], allowed=[769, 770, 771, 772]\n  >>--stdout ----------------------------------------------\n  >>--stderr ----------------------------------------------\n  21:05:27.253015 [0-x] * !!! WARNING !!!\n  21:05:27.253062 [0-x] * This is a debug bui",
+     "message": "AssertionError: should succeed, server=0301, curl=[0301, 0304], allowed=[769, 770, 771, 772]\n  >>--stdout ----------------------------------------------\n  >>--stderr ----------------------------------------------\n  11:24:27.055412 [0-x] * !!! WARNING !!!\n  11:24:27.055464 [0-x] * This is a debug bui",
      "outcome": "failed"
     },
     "test_17_ssl_use::test_17_09_ssl_min_max[TLSv1-tlsv1.1-1.0]": {
@@ -2832,7 +2832,7 @@
      "outcome": "passed"
     },
     "test_17_ssl_use::test_17_09_ssl_min_max[TLSv1.1-none-1.1]": {
-     "message": "AssertionError: should succeed, server=0302, curl=[0302, 0302], allowed=[770]\n  >>--stdout ----------------------------------------------\n  >>--stderr ----------------------------------------------\n  21:05:27.421091 [0-x] * !!! WARNING !!!\n  21:05:27.421124 [0-x] * This is a debug build of libcurl, ",
+     "message": "AssertionError: should succeed, server=0302, curl=[0302, 0302], allowed=[770]\n  >>--stdout ----------------------------------------------\n  >>--stderr ----------------------------------------------\n  11:24:27.277055 [0-x] * !!! WARNING !!!\n  11:24:27.277129 [0-x] * This is a debug build of libcurl, ",
      "outcome": "failed"
     },
     "test_17_ssl_use::test_17_09_ssl_min_max[TLSv1.1-none-1.2]": {
@@ -2852,19 +2852,19 @@
      "outcome": "passed"
     },
     "test_17_ssl_use::test_17_09_ssl_min_max[TLSv1.1-tlsv1-1.1]": {
-     "message": "AssertionError: should succeed, server=0302, curl=[0301, 0302], allowed=[769, 770]\n  >>--stdout ----------------------------------------------\n  >>--stderr ----------------------------------------------\n  21:05:27.483278 [0-x] * !!! WARNING !!!\n  21:05:27.483328 [0-x] * This is a debug build of libc",
+     "message": "AssertionError: should succeed, server=0302, curl=[0301, 0302], allowed=[769, 770]\n  >>--stdout ----------------------------------------------\n  >>--stderr ----------------------------------------------\n  11:24:27.235692 [0-x] * !!! WARNING !!!\n  11:24:27.235749 [0-x] * This is a debug build of libc",
      "outcome": "failed"
     },
     "test_17_ssl_use::test_17_09_ssl_min_max[TLSv1.1-tlsv1-1.2]": {
-     "message": "AssertionError: should succeed, server=0302, curl=[0301, 0303], allowed=[769, 770, 771]\n  >>--stdout ----------------------------------------------\n  >>--stderr ----------------------------------------------\n  21:05:27.500198 [0-x] * !!! WARNING !!!\n  21:05:27.500258 [0-x] * This is a debug build of",
+     "message": "AssertionError: should succeed, server=0302, curl=[0301, 0303], allowed=[769, 770, 771]\n  >>--stdout ----------------------------------------------\n  >>--stderr ----------------------------------------------\n  11:24:27.251945 [0-x] * !!! WARNING !!!\n  11:24:27.251986 [0-x] * This is a debug build of",
      "outcome": "failed"
     },
     "test_17_ssl_use::test_17_09_ssl_min_max[TLSv1.1-tlsv1-1.3]": {
-     "message": "AssertionError: should succeed, server=0302, curl=[0301, 0304], allowed=[769, 770, 771, 772]\n  >>--stdout ----------------------------------------------\n  >>--stderr ----------------------------------------------\n  21:05:27.516705 [0-x] * !!! WARNING !!!\n  21:05:27.516766 [0-x] * This is a debug bui",
+     "message": "AssertionError: should succeed, server=0302, curl=[0301, 0304], allowed=[769, 770, 771, 772]\n  >>--stdout ----------------------------------------------\n  >>--stderr ----------------------------------------------\n  11:24:27.269075 [0-x] * !!! WARNING !!!\n  11:24:27.269116 [0-x] * This is a debug bui",
      "outcome": "failed"
     },
     "test_17_ssl_use::test_17_09_ssl_min_max[TLSv1.1-tlsv1-none]": {
-     "message": "AssertionError: should succeed, server=0302, curl=[0301, 0304], allowed=[769, 770, 771, 772]\n  >>--stdout ----------------------------------------------\n  >>--stderr ----------------------------------------------\n  21:05:27.457413 [0-x] * !!! WARNING !!!\n  21:05:27.457460 [0-x] * This is a debug bui",
+     "message": "AssertionError: should succeed, server=0302, curl=[0301, 0304], allowed=[769, 770, 771, 772]\n  >>--stdout ----------------------------------------------\n  >>--stderr ----------------------------------------------\n  11:24:27.207835 [0-x] * !!! WARNING !!!\n  11:24:27.207880 [0-x] * This is a debug bui",
      "outcome": "failed"
     },
     "test_17_ssl_use::test_17_09_ssl_min_max[TLSv1.1-tlsv1.0-1.0]": {
@@ -2872,19 +2872,19 @@
      "outcome": "passed"
     },
     "test_17_ssl_use::test_17_09_ssl_min_max[TLSv1.1-tlsv1.0-1.1]": {
-     "message": "AssertionError: should succeed, server=0302, curl=[0301, 0302], allowed=[769, 770]\n  >>--stdout ----------------------------------------------\n  >>--stderr ----------------------------------------------\n  21:05:27.406773 [0-x] * !!! WARNING !!!\n  21:05:27.406827 [0-x] * This is a debug build of libc",
+     "message": "AssertionError: should succeed, server=0302, curl=[0301, 0302], allowed=[769, 770]\n  >>--stdout ----------------------------------------------\n  >>--stderr ----------------------------------------------\n  11:24:27.313402 [0-x] * !!! WARNING !!!\n  11:24:27.313446 [0-x] * This is a debug build of libc",
      "outcome": "failed"
     },
     "test_17_ssl_use::test_17_09_ssl_min_max[TLSv1.1-tlsv1.0-1.2]": {
-     "message": "AssertionError: should succeed, server=0302, curl=[0301, 0303], allowed=[769, 770, 771]\n  >>--stdout ----------------------------------------------\n  >>--stderr ----------------------------------------------\n  21:05:27.431009 [0-x] * !!! WARNING !!!\n  21:05:27.431064 [0-x] * This is a debug build of",
+     "message": "AssertionError: should succeed, server=0302, curl=[0301, 0303], allowed=[769, 770, 771]\n  >>--stdout ----------------------------------------------\n  >>--stderr ----------------------------------------------\n  11:24:27.330672 [0-x] * !!! WARNING !!!\n  11:24:27.330732 [0-x] * This is a debug build of",
      "outcome": "failed"
     },
     "test_17_ssl_use::test_17_09_ssl_min_max[TLSv1.1-tlsv1.0-1.3]": {
-     "message": "AssertionError: should succeed, server=0302, curl=[0301, 0304], allowed=[769, 770, 771, 772]\n  >>--stdout ----------------------------------------------\n  >>--stderr ----------------------------------------------\n  21:05:27.448188 [0-x] * !!! WARNING !!!\n  21:05:27.448253 [0-x] * This is a debug bui",
+     "message": "AssertionError: should succeed, server=0302, curl=[0301, 0304], allowed=[769, 770, 771, 772]\n  >>--stdout ----------------------------------------------\n  >>--stderr ----------------------------------------------\n  11:24:27.235692 [0-x] * !!! WARNING !!!\n  11:24:27.235745 [0-x] * This is a debug bui",
      "outcome": "failed"
     },
     "test_17_ssl_use::test_17_09_ssl_min_max[TLSv1.1-tlsv1.0-none]": {
-     "message": "AssertionError: should succeed, server=0302, curl=[0301, 0304], allowed=[769, 770, 771, 772]\n  >>--stdout ----------------------------------------------\n  >>--stderr ----------------------------------------------\n  21:05:27.534705 [0-x] * !!! WARNING !!!\n  21:05:27.534744 [0-x] * This is a debug bui",
+     "message": "AssertionError: should succeed, server=0302, curl=[0301, 0304], allowed=[769, 770, 771, 772]\n  >>--stdout ----------------------------------------------\n  >>--stderr ----------------------------------------------\n  11:24:27.285416 [0-x] * !!! WARNING !!!\n  11:24:27.285448 [0-x] * This is a debug bui",
      "outcome": "failed"
     },
     "test_17_ssl_use::test_17_09_ssl_min_max[TLSv1.1-tlsv1.1-1.0]": {
@@ -2892,19 +2892,19 @@
      "outcome": "passed"
     },
     "test_17_ssl_use::test_17_09_ssl_min_max[TLSv1.1-tlsv1.1-1.1]": {
-     "message": "AssertionError: should succeed, server=0302, curl=[0302, 0302], allowed=[770]\n  >>--stdout ----------------------------------------------\n  >>--stderr ----------------------------------------------\n  21:05:27.490671 [0-x] * !!! WARNING !!!\n  21:05:27.490720 [0-x] * This is a debug build of libcurl, ",
+     "message": "AssertionError: should succeed, server=0302, curl=[0302, 0302], allowed=[770]\n  >>--stdout ----------------------------------------------\n  >>--stderr ----------------------------------------------\n  11:24:27.295887 [0-x] * !!! WARNING !!!\n  11:24:27.295943 [0-x] * This is a debug build of libcurl, ",
      "outcome": "failed"
     },
     "test_17_ssl_use::test_17_09_ssl_min_max[TLSv1.1-tlsv1.1-1.2]": {
-     "message": "AssertionError: should succeed, server=0302, curl=[0302, 0303], allowed=[770, 771]\n  >>--stdout ----------------------------------------------\n  >>--stderr ----------------------------------------------\n  21:05:27.506446 [0-x] * !!! WARNING !!!\n  21:05:27.506492 [0-x] * This is a debug build of libc",
+     "message": "AssertionError: should succeed, server=0302, curl=[0302, 0303], allowed=[770, 771]\n  >>--stdout ----------------------------------------------\n  >>--stderr ----------------------------------------------\n  11:24:27.319259 [0-x] * !!! WARNING !!!\n  11:24:27.319311 [0-x] * This is a debug build of libc",
      "outcome": "failed"
     },
     "test_17_ssl_use::test_17_09_ssl_min_max[TLSv1.1-tlsv1.1-1.3]": {
-     "message": "AssertionError: should succeed, server=0302, curl=[0302, 0304], allowed=[770, 771, 772]\n  >>--stdout ----------------------------------------------\n  >>--stderr ----------------------------------------------\n  21:05:27.526792 [0-x] * !!! WARNING !!!\n  21:05:27.526849 [0-x] * This is a debug build of",
+     "message": "AssertionError: should succeed, server=0302, curl=[0302, 0304], allowed=[770, 771, 772]\n  >>--stdout ----------------------------------------------\n  >>--stderr ----------------------------------------------\n  11:24:27.344031 [0-x] * !!! WARNING !!!\n  11:24:27.344080 [0-x] * This is a debug build of",
      "outcome": "failed"
     },
     "test_17_ssl_use::test_17_09_ssl_min_max[TLSv1.1-tlsv1.1-none]": {
-     "message": "AssertionError: should succeed, server=0302, curl=[0302, 0304], allowed=[770, 771, 772]\n  >>--stdout ----------------------------------------------\n  >>--stderr ----------------------------------------------\n  21:05:27.465248 [0-x] * !!! WARNING !!!\n  21:05:27.465307 [0-x] * This is a debug build of",
+     "message": "AssertionError: should succeed, server=0302, curl=[0302, 0304], allowed=[770, 771, 772]\n  >>--stdout ----------------------------------------------\n  >>--stderr ----------------------------------------------\n  11:24:27.263894 [0-x] * !!! WARNING !!!\n  11:24:27.263939 [0-x] * This is a debug build of",
      "outcome": "failed"
     },
     "test_17_ssl_use::test_17_09_ssl_min_max[TLSv1.1-tlsv1.2-1.0]": {
@@ -2956,15 +2956,15 @@
      "outcome": "passed"
     },
     "test_17_ssl_use::test_17_09_ssl_min_max[TLSv1.2-none-1.2]": {
-     "message": "AssertionError: should succeed, server=0303, curl=[0303, 0303], allowed=[771]\n  >>--stdout ----------------------------------------------\n  >>--stderr ----------------------------------------------\n  21:05:27.625514 [0-x] * !!! WARNING !!!\n  21:05:27.625572 [0-x] * This is a debug build of libcurl, ",
+     "message": "AssertionError: should succeed, server=0303, curl=[0303, 0303], allowed=[771]\n  >>--stdout ----------------------------------------------\n  >>--stderr ----------------------------------------------\n  11:24:27.391289 [0-x] * !!! WARNING !!!\n  11:24:27.391320 [0-x] * This is a debug build of libcurl, ",
      "outcome": "failed"
     },
     "test_17_ssl_use::test_17_09_ssl_min_max[TLSv1.2-none-1.3]": {
-     "message": "AssertionError: should succeed, server=0303, curl=[0303, 0304], allowed=[771, 772]\n  >>--stdout ----------------------------------------------\n  >>--stderr ----------------------------------------------\n  21:05:27.644765 [0-x] * !!! WARNING !!!\n  21:05:27.644814 [0-x] * This is a debug build of libc",
+     "message": "AssertionError: should succeed, server=0303, curl=[0303, 0304], allowed=[771, 772]\n  >>--stdout ----------------------------------------------\n  >>--stderr ----------------------------------------------\n  11:24:27.409721 [0-x] * !!! WARNING !!!\n  11:24:27.409771 [0-x] * This is a debug build of libc",
      "outcome": "failed"
     },
     "test_17_ssl_use::test_17_09_ssl_min_max[TLSv1.2-none-none]": {
-     "message": "AssertionError: should succeed, server=0303, curl=[0303, 0304], allowed=[771, 772]\n  >>--stdout ----------------------------------------------\n  >>--stderr ----------------------------------------------\n  21:05:27.589721 [0-x] * !!! WARNING !!!\n  21:05:27.589763 [0-x] * This is a debug build of libc",
+     "message": "AssertionError: should succeed, server=0303, curl=[0303, 0304], allowed=[771, 772]\n  >>--stdout ----------------------------------------------\n  >>--stderr ----------------------------------------------\n  11:24:27.402548 [0-x] * !!! WARNING !!!\n  11:24:27.402603 [0-x] * This is a debug build of libc",
      "outcome": "failed"
     },
     "test_17_ssl_use::test_17_09_ssl_min_max[TLSv1.2-tlsv1-1.0]": {
@@ -2976,15 +2976,15 @@
      "outcome": "passed"
     },
     "test_17_ssl_use::test_17_09_ssl_min_max[TLSv1.2-tlsv1-1.2]": {
-     "message": "AssertionError: should succeed, server=0303, curl=[0301, 0303], allowed=[769, 770, 771]\n  >>--stdout ----------------------------------------------\n  >>--stderr ----------------------------------------------\n  21:05:27.697646 [0-x] * !!! WARNING !!!\n  21:05:27.697705 [0-x] * This is a debug build of",
+     "message": "AssertionError: should succeed, server=0303, curl=[0301, 0303], allowed=[769, 770, 771]\n  >>--stdout ----------------------------------------------\n  >>--stderr ----------------------------------------------\n  11:24:27.464435 [0-x] * !!! WARNING !!!\n  11:24:27.464492 [0-x] * This is a debug build of",
      "outcome": "failed"
     },
     "test_17_ssl_use::test_17_09_ssl_min_max[TLSv1.2-tlsv1-1.3]": {
-     "message": "AssertionError: should succeed, server=0303, curl=[0301, 0304], allowed=[769, 770, 771, 772]\n  >>--stdout ----------------------------------------------\n  >>--stderr ----------------------------------------------\n  21:05:27.582598 [0-x] * !!! WARNING !!!\n  21:05:27.582630 [0-x] * This is a debug bui",
+     "message": "AssertionError: should succeed, server=0303, curl=[0301, 0304], allowed=[769, 770, 771, 772]\n  >>--stdout ----------------------------------------------\n  >>--stderr ----------------------------------------------\n  11:24:27.481960 [0-x] * !!! WARNING !!!\n  11:24:27.482021 [0-x] * This is a debug bui",
      "outcome": "failed"
     },
     "test_17_ssl_use::test_17_09_ssl_min_max[TLSv1.2-tlsv1-none]": {
-     "message": "AssertionError: should succeed, server=0303, curl=[0301, 0304], allowed=[769, 770, 771, 772]\n  >>--stdout ----------------------------------------------\n  >>--stderr ----------------------------------------------\n  21:05:27.663096 [0-x] * !!! WARNING !!!\n  21:05:27.663136 [0-x] * This is a debug bui",
+     "message": "AssertionError: should succeed, server=0303, curl=[0301, 0304], allowed=[769, 770, 771, 772]\n  >>--stdout ----------------------------------------------\n  >>--stderr ----------------------------------------------\n  11:24:27.430063 [0-x] * !!! WARNING !!!\n  11:24:27.430139 [0-x] * This is a debug bui",
      "outcome": "failed"
     },
     "test_17_ssl_use::test_17_09_ssl_min_max[TLSv1.2-tlsv1.0-1.0]": {
@@ -2996,15 +2996,15 @@
      "outcome": "passed"
     },
     "test_17_ssl_use::test_17_09_ssl_min_max[TLSv1.2-tlsv1.0-1.2]": {
-     "message": "AssertionError: should succeed, server=0303, curl=[0301, 0303], allowed=[769, 770, 771]\n  >>--stdout ----------------------------------------------\n  >>--stderr ----------------------------------------------\n  21:05:27.636389 [0-x] * !!! WARNING !!!\n  21:05:27.636436 [0-x] * This is a debug build of",
+     "message": "AssertionError: should succeed, server=0303, curl=[0301, 0303], allowed=[769, 770, 771]\n  >>--stdout ----------------------------------------------\n  >>--stderr ----------------------------------------------\n  11:24:27.446779 [0-x] * !!! WARNING !!!\n  11:24:27.446823 [0-x] * This is a debug build of",
      "outcome": "failed"
     },
     "test_17_ssl_use::test_17_09_ssl_min_max[TLSv1.2-tlsv1.0-1.3]": {
-     "message": "AssertionError: should succeed, server=0303, curl=[0301, 0304], allowed=[769, 770, 771, 772]\n  >>--stdout ----------------------------------------------\n  >>--stderr ----------------------------------------------\n  21:05:27.654043 [0-x] * !!! WARNING !!!\n  21:05:27.654085 [0-x] * This is a debug bui",
+     "message": "AssertionError: should succeed, server=0303, curl=[0301, 0304], allowed=[769, 770, 771, 772]\n  >>--stdout ----------------------------------------------\n  >>--stderr ----------------------------------------------\n  11:24:27.474605 [0-x] * !!! WARNING !!!\n  11:24:27.474648 [0-x] * This is a debug bui",
      "outcome": "failed"
     },
     "test_17_ssl_use::test_17_09_ssl_min_max[TLSv1.2-tlsv1.0-none]": {
-     "message": "AssertionError: should succeed, server=0303, curl=[0301, 0304], allowed=[769, 770, 771, 772]\n  >>--stdout ----------------------------------------------\n  >>--stderr ----------------------------------------------\n  21:05:27.602234 [0-x] * !!! WARNING !!!\n  21:05:27.602282 [0-x] * This is a debug bui",
+     "message": "AssertionError: should succeed, server=0303, curl=[0301, 0304], allowed=[769, 770, 771, 772]\n  >>--stdout ----------------------------------------------\n  >>--stderr ----------------------------------------------\n  11:24:27.498528 [0-x] * !!! WARNING !!!\n  11:24:27.498573 [0-x] * This is a debug bui",
      "outcome": "failed"
     },
     "test_17_ssl_use::test_17_09_ssl_min_max[TLSv1.2-tlsv1.1-1.0]": {
@@ -3016,15 +3016,15 @@
      "outcome": "passed"
     },
     "test_17_ssl_use::test_17_09_ssl_min_max[TLSv1.2-tlsv1.1-1.2]": {
-     "message": "AssertionError: should succeed, server=0303, curl=[0302, 0303], allowed=[770, 771]\n  >>--stdout ----------------------------------------------\n  >>--stderr ----------------------------------------------\n  21:05:27.774251 [0-x] * !!! WARNING !!!\n  21:05:27.774307 [0-x] * This is a debug build of libc",
+     "message": "AssertionError: should succeed, server=0303, curl=[0302, 0303], allowed=[770, 771]\n  >>--stdout ----------------------------------------------\n  >>--stderr ----------------------------------------------\n  11:24:27.546361 [0-x] * !!! WARNING !!!\n  11:24:27.546419 [0-x] * This is a debug build of libc",
      "outcome": "failed"
     },
     "test_17_ssl_use::test_17_09_ssl_min_max[TLSv1.2-tlsv1.1-1.3]": {
-     "message": "AssertionError: should succeed, server=0303, curl=[0302, 0304], allowed=[770, 771, 772]\n  >>--stdout ----------------------------------------------\n  >>--stderr ----------------------------------------------\n  21:05:27.797800 [0-x] * !!! WARNING !!!\n  21:05:27.797868 [0-x] * This is a debug build of",
+     "message": "AssertionError: should succeed, server=0303, curl=[0302, 0304], allowed=[770, 771, 772]\n  >>--stdout ----------------------------------------------\n  >>--stderr ----------------------------------------------\n  11:24:27.571378 [0-x] * !!! WARNING !!!\n  11:24:27.571430 [0-x] * This is a debug build of",
      "outcome": "failed"
     },
     "test_17_ssl_use::test_17_09_ssl_min_max[TLSv1.2-tlsv1.1-none]": {
-     "message": "AssertionError: should succeed, server=0303, curl=[0302, 0304], allowed=[770, 771, 772]\n  >>--stdout ----------------------------------------------\n  >>--stderr ----------------------------------------------\n  21:05:27.670723 [0-x] * !!! WARNING !!!\n  21:05:27.670779 [0-x] * This is a debug build of",
+     "message": "AssertionError: should succeed, server=0303, curl=[0302, 0304], allowed=[770, 771, 772]\n  >>--stdout ----------------------------------------------\n  >>--stderr ----------------------------------------------\n  11:24:27.500194 [0-x] * !!! WARNING !!!\n  11:24:27.500256 [0-x] * This is a debug build of",
      "outcome": "failed"
     },
     "test_17_ssl_use::test_17_09_ssl_min_max[TLSv1.2-tlsv1.2-1.0]": {
@@ -3036,15 +3036,15 @@
      "outcome": "passed"
     },
     "test_17_ssl_use::test_17_09_ssl_min_max[TLSv1.2-tlsv1.2-1.2]": {
-     "message": "AssertionError: should succeed, server=0303, curl=[0303, 0303], allowed=[771]\n  >>--stdout ----------------------------------------------\n  >>--stderr ----------------------------------------------\n  21:05:27.847342 [0-x] * !!! WARNING !!!\n  21:05:27.847405 [0-x] * This is a debug build of libcurl, ",
+     "message": "AssertionError: should succeed, server=0303, curl=[0303, 0303], allowed=[771]\n  >>--stdout ----------------------------------------------\n  >>--stderr ----------------------------------------------\n  11:24:27.467251 [0-x] * !!! WARNING !!!\n  11:24:27.467306 [0-x] * This is a debug build of libcurl, ",
      "outcome": "failed"
     },
     "test_17_ssl_use::test_17_09_ssl_min_max[TLSv1.2-tlsv1.2-1.3]": {
-     "message": "AssertionError: should succeed, server=0303, curl=[0303, 0304], allowed=[771, 772]\n  >>--stdout ----------------------------------------------\n  >>--stderr ----------------------------------------------\n  21:05:27.863628 [0-x] * !!! WARNING !!!\n  21:05:27.863673 [0-x] * This is a debug build of libc",
+     "message": "AssertionError: should succeed, server=0303, curl=[0303, 0304], allowed=[771, 772]\n  >>--stdout ----------------------------------------------\n  >>--stderr ----------------------------------------------\n  11:24:27.485873 [0-x] * !!! WARNING !!!\n  11:24:27.485944 [0-x] * This is a debug build of libc",
      "outcome": "failed"
     },
     "test_17_ssl_use::test_17_09_ssl_min_max[TLSv1.2-tlsv1.2-none]": {
-     "message": "AssertionError: should succeed, server=0303, curl=[0303, 0304], allowed=[771, 772]\n  >>--stdout ----------------------------------------------\n  >>--stderr ----------------------------------------------\n  21:05:27.813206 [0-x] * !!! WARNING !!!\n  21:05:27.813257 [0-x] * This is a debug build of libc",
+     "message": "AssertionError: should succeed, server=0303, curl=[0303, 0304], allowed=[771, 772]\n  >>--stdout ----------------------------------------------\n  >>--stderr ----------------------------------------------\n  11:24:27.432286 [0-x] * !!! WARNING !!!\n  11:24:27.432347 [0-x] * This is a debug build of libc",
      "outcome": "failed"
     },
     "test_17_ssl_use::test_17_09_ssl_min_max[TLSv1.2-tlsv1.3-1.0]": {
@@ -3080,11 +3080,11 @@
      "outcome": "passed"
     },
     "test_17_ssl_use::test_17_09_ssl_min_max[TLSv1.3-none-1.3]": {
-     "message": "AssertionError: should succeed, server=0304, curl=[0303, 0304], allowed=[771, 772]\n  >>--stdout ----------------------------------------------\n  >>--stderr ----------------------------------------------\n  21:05:27.787575 [0-x] * !!! WARNING !!!\n  21:05:27.787624 [0-x] * This is a debug build of libc",
+     "message": "AssertionError: should succeed, server=0304, curl=[0303, 0304], allowed=[771, 772]\n  >>--stdout ----------------------------------------------\n  >>--stderr ----------------------------------------------\n  11:24:27.660594 [0-x] * !!! WARNING !!!\n  11:24:27.660668 [0-x] * This is a debug build of libc",
      "outcome": "failed"
     },
     "test_17_ssl_use::test_17_09_ssl_min_max[TLSv1.3-none-none]": {
-     "message": "AssertionError: should succeed, server=0304, curl=[0303, 0304], allowed=[771, 772]\n  >>--stdout ----------------------------------------------\n  >>--stderr ----------------------------------------------\n  21:05:27.727353 [0-x] * !!! WARNING !!!\n  21:05:27.727411 [0-x] * This is a debug build of libc",
+     "message": "AssertionError: should succeed, server=0304, curl=[0303, 0304], allowed=[771, 772]\n  >>--stdout ----------------------------------------------\n  >>--stderr ----------------------------------------------\n  11:24:27.609571 [0-x] * !!! WARNING !!!\n  11:24:27.609620 [0-x] * This is a debug build of libc",
      "outcome": "failed"
     },
     "test_17_ssl_use::test_17_09_ssl_min_max[TLSv1.3-tlsv1-1.0]": {
@@ -3100,11 +3100,11 @@
      "outcome": "passed"
     },
     "test_17_ssl_use::test_17_09_ssl_min_max[TLSv1.3-tlsv1-1.3]": {
-     "message": "AssertionError: should succeed, server=0304, curl=[0301, 0304], allowed=[769, 770, 771, 772]\n  >>--stdout ----------------------------------------------\n  >>--stderr ----------------------------------------------\n  21:05:27.696664 [0-x] * !!! WARNING !!!\n  21:05:27.696706 [0-x] * This is a debug bui",
+     "message": "AssertionError: should succeed, server=0304, curl=[0301, 0304], allowed=[769, 770, 771, 772]\n  >>--stdout ----------------------------------------------\n  >>--stderr ----------------------------------------------\n  11:24:27.566086 [0-x] * !!! WARNING !!!\n  11:24:27.566115 [0-x] * This is a debug bui",
      "outcome": "failed"
     },
     "test_17_ssl_use::test_17_09_ssl_min_max[TLSv1.3-tlsv1-none]": {
-     "message": "AssertionError: should succeed, server=0304, curl=[0301, 0304], allowed=[769, 770, 771, 772]\n  >>--stdout ----------------------------------------------\n  >>--stderr ----------------------------------------------\n  21:05:27.809514 [0-x] * !!! WARNING !!!\n  21:05:27.809551 [0-x] * This is a debug bui",
+     "message": "AssertionError: should succeed, server=0304, curl=[0301, 0304], allowed=[769, 770, 771, 772]\n  >>--stdout ----------------------------------------------\n  >>--stderr ----------------------------------------------\n  11:24:27.677118 [0-x] * !!! WARNING !!!\n  11:24:27.677147 [0-x] * This is a debug bui",
      "outcome": "failed"
     },
     "test_17_ssl_use::test_17_09_ssl_min_max[TLSv1.3-tlsv1.0-1.0]": {
@@ -3120,11 +3120,11 @@
      "outcome": "passed"
     },
     "test_17_ssl_use::test_17_09_ssl_min_max[TLSv1.3-tlsv1.0-1.3]": {
-     "message": "AssertionError: should succeed, server=0304, curl=[0301, 0304], allowed=[769, 770, 771, 772]\n  >>--stdout ----------------------------------------------\n  >>--stderr ----------------------------------------------\n  21:05:27.746217 [0-x] * !!! WARNING !!!\n  21:05:27.746266 [0-x] * This is a debug bui",
+     "message": "AssertionError: should succeed, server=0304, curl=[0301, 0304], allowed=[769, 770, 771, 772]\n  >>--stdout ----------------------------------------------\n  >>--stderr ----------------------------------------------\n  11:24:27.635285 [0-x] * !!! WARNING !!!\n  11:24:27.635326 [0-x] * This is a debug bui",
      "outcome": "failed"
     },
     "test_17_ssl_use::test_17_09_ssl_min_max[TLSv1.3-tlsv1.0-none]": {
-     "message": "AssertionError: should succeed, server=0304, curl=[0301, 0304], allowed=[769, 770, 771, 772]\n  >>--stdout ----------------------------------------------\n  >>--stderr ----------------------------------------------\n  21:05:27.715609 [0-x] * !!! WARNING !!!\n  21:05:27.715663 [0-x] * This is a debug bui",
+     "message": "AssertionError: should succeed, server=0304, curl=[0301, 0304], allowed=[769, 770, 771, 772]\n  >>--stdout ----------------------------------------------\n  >>--stderr ----------------------------------------------\n  11:24:27.584414 [0-x] * !!! WARNING !!!\n  11:24:27.584475 [0-x] * This is a debug bui",
      "outcome": "failed"
     },
     "test_17_ssl_use::test_17_09_ssl_min_max[TLSv1.3-tlsv1.1-1.0]": {
@@ -3140,11 +3140,11 @@
      "outcome": "passed"
     },
     "test_17_ssl_use::test_17_09_ssl_min_max[TLSv1.3-tlsv1.1-1.3]": {
-     "message": "AssertionError: should succeed, server=0304, curl=[0302, 0304], allowed=[770, 771, 772]\n  >>--stdout ----------------------------------------------\n  >>--stderr ----------------------------------------------\n  21:05:27.808447 [0-x] * !!! WARNING !!!\n  21:05:27.808504 [0-x] * This is a debug build of",
+     "message": "AssertionError: should succeed, server=0304, curl=[0302, 0304], allowed=[770, 771, 772]\n  >>--stdout ----------------------------------------------\n  >>--stderr ----------------------------------------------\n  11:24:27.611074 [0-x] * !!! WARNING !!!\n  11:24:27.611114 [0-x] * This is a debug build of",
      "outcome": "failed"
     },
     "test_17_ssl_use::test_17_09_ssl_min_max[TLSv1.3-tlsv1.1-none]": {
-     "message": "AssertionError: should succeed, server=0304, curl=[0302, 0304], allowed=[770, 771, 772]\n  >>--stdout ----------------------------------------------\n  >>--stderr ----------------------------------------------\n  21:05:27.764656 [0-x] * !!! WARNING !!!\n  21:05:27.764702 [0-x] * This is a debug build of",
+     "message": "AssertionError: should succeed, server=0304, curl=[0302, 0304], allowed=[770, 771, 772]\n  >>--stdout ----------------------------------------------\n  >>--stderr ----------------------------------------------\n  11:24:27.566183 [0-x] * !!! WARNING !!!\n  11:24:27.566246 [0-x] * This is a debug build of",
      "outcome": "failed"
     },
     "test_17_ssl_use::test_17_09_ssl_min_max[TLSv1.3-tlsv1.2-1.0]": {
@@ -3160,11 +3160,11 @@
      "outcome": "passed"
     },
     "test_17_ssl_use::test_17_09_ssl_min_max[TLSv1.3-tlsv1.2-1.3]": {
-     "message": "AssertionError: should succeed, server=0304, curl=[0303, 0304], allowed=[771, 772]\n  >>--stdout ----------------------------------------------\n  >>--stderr ----------------------------------------------\n  21:05:27.751786 [0-x] * !!! WARNING !!!\n  21:05:27.751835 [0-x] * This is a debug build of libc",
+     "message": "AssertionError: should succeed, server=0304, curl=[0303, 0304], allowed=[771, 772]\n  >>--stdout ----------------------------------------------\n  >>--stderr ----------------------------------------------\n  11:24:27.629709 [0-x] * !!! WARNING !!!\n  11:24:27.629764 [0-x] * This is a debug build of libc",
      "outcome": "failed"
     },
     "test_17_ssl_use::test_17_09_ssl_min_max[TLSv1.3-tlsv1.2-none]": {
-     "message": "AssertionError: should succeed, server=0304, curl=[0303, 0304], allowed=[771, 772]\n  >>--stdout ----------------------------------------------\n  >>--stderr ----------------------------------------------\n  21:05:27.825719 [0-x] * !!! WARNING !!!\n  21:05:27.825765 [0-x] * This is a debug build of libc",
+     "message": "AssertionError: should succeed, server=0304, curl=[0303, 0304], allowed=[771, 772]\n  >>--stdout ----------------------------------------------\n  >>--stderr ----------------------------------------------\n  11:24:27.629443 [0-x] * !!! WARNING !!!\n  11:24:27.629492 [0-x] * This is a debug build of libc",
      "outcome": "failed"
     },
     "test_17_ssl_use::test_17_09_ssl_min_max[TLSv1.3-tlsv1.3-1.0]": {
@@ -3180,11 +3180,11 @@
      "outcome": "passed"
     },
     "test_17_ssl_use::test_17_09_ssl_min_max[TLSv1.3-tlsv1.3-1.3]": {
-     "message": "AssertionError: should succeed, server=0304, curl=[0304, 0304], allowed=[772]\n  >>--stdout ----------------------------------------------\n  >>--stderr ----------------------------------------------\n  21:05:27.816086 [0-x] * !!! WARNING !!!\n  21:05:27.816137 [0-x] * This is a debug build of libcurl, ",
+     "message": "AssertionError: should succeed, server=0304, curl=[0304, 0304], allowed=[772]\n  >>--stdout ----------------------------------------------\n  >>--stderr ----------------------------------------------\n  11:24:27.697134 [0-x] * !!! WARNING !!!\n  11:24:27.697178 [0-x] * This is a debug build of libcurl, ",
      "outcome": "failed"
     },
     "test_17_ssl_use::test_17_09_ssl_min_max[TLSv1.3-tlsv1.3-none]": {
-     "message": "AssertionError: should succeed, server=0304, curl=[0304, 0304], allowed=[772]\n  >>--stdout ----------------------------------------------\n  >>--stderr ----------------------------------------------\n  21:05:27.772324 [0-x] * !!! WARNING !!!\n  21:05:27.772355 [0-x] * This is a debug build of libcurl, ",
+     "message": "AssertionError: should succeed, server=0304, curl=[0304, 0304], allowed=[772]\n  >>--stdout ----------------------------------------------\n  >>--stderr ----------------------------------------------\n  11:24:27.651130 [0-x] * !!! WARNING !!!\n  11:24:27.651166 [0-x] * This is a debug build of libcurl, ",
      "outcome": "failed"
     },
     "test_17_ssl_use::test_17_10_h3_session_reuse": {
@@ -8876,7 +8876,7 @@
    },
    "3283": {
     "failed-parts": [
-     "output (log/1/stderr3283)"
+     "output (log/6/stderr3283)"
     ],
     "result": "failed"
    },
@@ -9198,10 +9198,7 @@
     "result": "ok"
    },
    "3630": {
-    "failed-parts": [
-     "exit"
-    ],
-    "result": "failed"
+    "result": "ok"
    },
    "3631": {
     "class": "feature missing from build",

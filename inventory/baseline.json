@@ -1,5 +1,5 @@
 {
- "c-commit": "f2aafd4ac54350613694446986c9ab3e599eaea4",
+ "c-commit": "7f979b81165f0e1e50bdbc209bf4b208b074a3f4",
  "data": {
   "cmake-args": {
    "BUILD_TESTING": "ON",
@@ -29,8 +29,8 @@
   "compiler": "/usr/bin/cc",
   "counts": {
    "considered": 2323,
-   "failed": 3,
-   "ok": 2270,
+   "failed": 2,
+   "ok": 2271,
    "ran": 2273,
    "skipped": 50
   },
@@ -214,8 +214,8 @@
    ]
   },
   "measured": {
-   "finished": "2026-12-25T00:42:02Z",
-   "started": "2026-12-25T00:39:25Z"
+   "finished": "2026-12-25T15:11:05Z",
+   "started": "2026-12-25T15:08:34Z"
   },
   "protocols": [
    "dict",
@@ -8863,7 +8863,7 @@
    },
    "3283": {
     "failed-parts": [
-     "output (log/7/stderr3283)"
+     "output (log/5/stderr3283)"
     ],
     "result": "failed"
    },
@@ -9185,10 +9185,7 @@
     "result": "ok"
    },
    "3630": {
-    "failed-parts": [
-     "exit"
-    ],
-    "result": "failed"
+    "result": "ok"
    },
    "3631": {
     "class": "feature missing from build",

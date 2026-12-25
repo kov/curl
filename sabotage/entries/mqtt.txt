@@ -126,3 +126,12 @@ features: test-util
         if idle >= crate::time::millis(interval) {
 --- new
         if idle > crate::time::millis(interval) {
+
+=== a POST redirected as a GET is published
+file: crates/curl-core/src/proto/mqtt.rs
+witness: curl-core proto::mqtt::tests::a_post_redirected_as_a_get_subscribes
+features: test-util debug-hooks
+--- old
+let posts = self.base.method() == Method::Post
+--- new
+let posts = cx.easy().options().method == Method::Post

@@ -728,9 +728,8 @@ impl Request {
                 }
                 // A form or MIME post is no post here, as C's `httpreq`
                 // has it.
-                let options = cx.easy().options();
-                let posts = options.method == Method::Post
-                    && !matches!(options.upload, UploadSource::Mime(_));
+                let posts = self.base.method() == Method::Post
+                    && !matches!(cx.easy().options().upload, UploadSource::Mime(_));
                 if !posts {
                     self.subscribe(cx, lease)?;
                     self.go(cx, State::First, State::Suback);

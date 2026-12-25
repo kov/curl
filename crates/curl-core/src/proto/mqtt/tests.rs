@@ -1030,3 +1030,27 @@ fn unit4998_parts_are_read_and_pings_go_between() {
     );
     assert_eq!(kept.0, [0, 1, 2], "{}", ran.text);
 }
+
+/// A POST that a 302 made a GET subscribes, as the request it is now, and
+/// publishes nothing of the body (`state.httpreq`, `mqtt_doing`).
+#[test]
+fn a_post_redirected_as_a_get_subscribes() {
+    use crate::proto::raw::wire::{serving, transfer};
+    let location = format!("mqtt://127.0.0.1:{}/t", crate::proto::raw::wire::PORT);
+    let moved = format!(
+        "HTTP/1.1 302 Moved\r\nLocation: {location}\r\nConnection: close\r\n\
+         Content-Length: 0\r\n\r\n"
+    );
+    let http = Conversation::new(moved.as_bytes(), true);
+    let broker = server(&then(&[SUBACK, DISCONNECT]));
+    let mut m = serving(&[&http, &broker]);
+    let ran = transfer(&mut m, "http://127.0.0.1:PORT/a", |o| {
+        posting(b"something")(o);
+        o.http.follow = crate::options::Follow::All;
+        o.schemes.make_mut().unwrap().redirect = crate::options::Protocols::ALL;
+    });
+    let sent = broker.received();
+    let connect = sent[1] as usize + 2;
+    assert_eq!(sent[connect] >> 4, 8, "SUBSCRIBE: {sent:?} {}", ran.text);
+    assert!(!sent.windows(9).any(|w| w == b"something"));
+}

@@ -35,6 +35,33 @@ fn a_base64_key_checked_matches_whatever_follows_it() {
     assert_eq!(check, Check::Match);
 }
 
+/// A known-hosts file read up to a line that does not parse answers
+/// otherwise than one that does not open: the hosts after the line are
+/// missing from the collection, those before it are there.
+#[test]
+fn a_known_hosts_file_cut_at_a_broken_line_is_not_one_that_does_not_open() {
+    let dir = std::env::temp_dir().join(format!("curl-libssh2-kh-cut-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("known_hosts");
+    let key = "AAAAC3NzaC1lZDI1NTE5AAAAIGLBTp4Fy7M6YNcJmZyGk5+FEU2qhpd17ay9Znd1Cfmn";
+    std::fs::write(
+        &file,
+        format!("a.test ssh-ed25519 {key}\ncut.example ssh-rsa AAAA\nb.test ssh-ed25519 {key}\n"),
+    )
+    .unwrap();
+    let mut s = LIBSSH2.session().unwrap();
+    s.knownhost_init().unwrap();
+    let cut = s.knownhost_readfile(file.as_os_str().as_encoded_bytes());
+    let entries = s.knownhost_entries().unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+    let missing = s.knownhost_readfile(file.as_os_str().as_encoded_bytes());
+    let cut = cut.unwrap_err();
+    assert_ne!(cut, Code::FILE);
+    assert_eq!(entries.len(), 1);
+    assert_eq!(missing, Err(Code::FILE));
+    assert_eq!(Code::FILE.0, sys::LIBSSH2_ERROR_FILE);
+}
+
 /// The values and layouts `sys.rs` declares are the headers', in
 /// `csrc/layout.c`'s order: a value or field out of step reads or writes
 /// the wrong bytes, which no other test would see.
@@ -52,6 +79,7 @@ fn the_declarations_are_the_headers() {
         LIBSSH2_ERROR_HOSTKEY_INIT as i64,
         LIBSSH2_ERROR_HOSTKEY_SIGN as i64,
         LIBSSH2_ERROR_PASSWORD_EXPIRED as i64,
+        LIBSSH2_ERROR_FILE as i64,
         LIBSSH2_ERROR_PUBLICKEY_UNRECOGNIZED as i64,
         LIBSSH2_ERROR_PUBLICKEY_UNVERIFIED as i64,
         LIBSSH2_ERROR_SCP_PROTOCOL as i64,

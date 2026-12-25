@@ -1704,6 +1704,7 @@ fn c_s_numbers_and_words_for_libssh2_s_failures() {
         (Code::HOSTKEY_INIT, -10),
         (Code::HOSTKEY_SIGN, -11),
         (Code::PASSWORD_EXPIRED, -15),
+        (Code::FILE, -16),
         (Code::PUBLICKEY_UNRECOGNIZED, -18),
         (Code::PUBLICKEY_UNVERIFIED, -19),
         (Code::SCP_PROTOCOL, -28),
@@ -2343,7 +2344,7 @@ fn the_known_hosts_entry_s_key_type_is_asked_for() {
     let (r, _, said, _) = over(
         "x",
         URL,
-        |w| w.fails = vec![("knownhost_readfile", Code(-5))],
+        |w| w.fails = vec![("knownhost_readfile", Code::FILE)],
         |o| {
             known(o);
             o.ssh.make_mut().unwrap().key_handler =
@@ -2352,6 +2353,65 @@ fn the_known_hosts_entry_s_key_type_is_asked_for() {
     );
     assert_eq!(r, Ok(()), "{said}");
     says(&said, &["SSH: failed to read known hosts from /known"]);
+}
+
+/// A known-hosts file read up to a line that does not parse may list the
+/// host after it. A host not found is refused with the key handler not
+/// asked, whatever it would say; one found is decided as ever, and the
+/// file, whose other hosts the collection lacks, is not written.
+#[test]
+fn a_known_hosts_file_read_in_part_neither_misses_a_host_nor_is_written() {
+    use KeyVerdict as V;
+    // A collection that ran out of memory is as short as one cut by its
+    // syntax.
+    for code in [Code(-34), Code(-4), Code::ALLOC] {
+        for (kind, matched) in [
+            (None, KeyMatch::Missing),
+            (Some(KnownKeyType::ED25519), KeyMatch::Ok),
+            (Some(KnownKeyType::SSHRSA), KeyMatch::Mismatch),
+            (Some(KnownKeyType(15)), KeyMatch::Failure),
+        ] {
+            for verdict in [V::Fine, V::FineAddToFile, V::FineReplace] {
+                let told = Arc::new(Lock::new(Vec::new()));
+                let handler = Handler::ssh_key(Verdict(verdict, told.clone())).unwrap();
+                let (r, _, said, calls) = over(
+                    "x",
+                    URL,
+                    |w| {
+                        w.known_kind = kind;
+                        w.fails = vec![("knownhost_readfile", code)];
+                    },
+                    |o| {
+                        known(o);
+                        o.ssh.make_mut().unwrap().key_handler = Some(handler);
+                    },
+                );
+                let case = format!("{code:?} {matched:?} {verdict:?}: {said}");
+                says(&said, &["SSH: failed to parse known hosts from /known"]);
+                assert!(!said.contains("failed to read known hosts"), "{case}");
+                let has = |name: &str| calls.iter().any(|c| c.starts_with(name));
+                assert!(!has("knownhost_writefile"), "{case}");
+                let refused = "SSH: host not found in the part of known hosts file /known \
+                               that could be parsed";
+                let asked = told.lock().unwrap().len();
+                if matched == KeyMatch::Missing {
+                    assert_eq!(r, Err(ErrorKind::PeerFailedVerification), "{case}");
+                    says(&said, &["SSH: host check 2, key: <none>", refused]);
+                    assert_eq!(asked, 0, "{case}");
+                    assert!(!has("knownhost_add"), "{case}");
+                    continue;
+                }
+                assert_eq!(r, Ok(()), "{case}");
+                assert_eq!(asked, 1, "{case}");
+                assert!(!said.contains(refused), "{case}");
+                assert_eq!(
+                    said.contains("WARNING: not writing /known, it was not read to its end\n"),
+                    matched != KeyMatch::Ok && verdict != V::Fine,
+                    "{case}"
+                );
+            }
+        }
+    }
 }
 
 /// The server's key against the file, each check's outcome told to the

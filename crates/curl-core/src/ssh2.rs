@@ -188,6 +188,8 @@ impl Code {
     pub const HOSTKEY_INIT: Code = Code(-10);
     pub const HOSTKEY_SIGN: Code = Code(-11);
     pub const PASSWORD_EXPIRED: Code = Code(-15);
+    /// A file does not open.
+    pub const FILE: Code = Code(-16);
     /// Also `LIBSSH2_ERROR_AUTHENTICATION_FAILED`.
     pub const PUBLICKEY_UNRECOGNIZED: Code = Code(-18);
     pub const PUBLICKEY_UNVERIFIED: Code = Code(-19);
@@ -420,7 +422,9 @@ pub trait Session2: fmt::Debug + Send {
 
     fn knownhost_init(&mut self) -> Result<(), Failed>;
     fn has_knownhosts(&self) -> bool;
-    /// Read the entries of `file`, an OpenSSH known-hosts file.
+    /// Read the entries of `file`, an OpenSSH known-hosts file, up to
+    /// the first line that does not parse. `Code::FILE` when it does not
+    /// open; any other failure leaves the entries before it read.
     fn knownhost_readfile(&mut self, file: &[u8]) -> Result<(), Code>;
     /// The entries, in the collection's order.
     fn knownhost_entries(&self) -> Result<Vec<KnownEntry>, OutOfMemory>;

@@ -189,6 +189,8 @@ impl State {
 pub(crate) struct Ssh2Conn {
     /// The library's session, none once it is freed (`SSH_SESSION_FREE`).
     session: Option<Box<dyn Session2>>,
+    /// How much of the known-hosts file the session's collection holds.
+    known_read: KnownRead,
     /// SFTP's, not SCP's.
     sftp: bool,
     state: State,
@@ -227,6 +229,19 @@ pub(crate) struct Ssh2Conn {
     slash: usize,
     /// The upload's directories were made once (`secondCreateDirs`).
     second_create_dirs: bool,
+}
+
+/// How the known-hosts file was read into the session's collection
+/// (`kh_partial`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum KnownRead {
+    /// To its end, or not at all: there is no file, or it does not open.
+    /// A host the collection lacks is not in the file.
+    Whole,
+    /// Up to a line that does not parse. A host the collection lacks may
+    /// be listed after it, and writing the collection back would drop
+    /// what is.
+    InPart,
 }
 
 /// What C's trace says, from a transfer's step or from a connection's
@@ -1003,17 +1018,26 @@ impl Request {
                 format_args!("SSH: failed to enable compression for session"),
             );
         }
+        let mut known_read = KnownRead::Whole;
         if let Some(known) = set_up.host.known_hosts.as_deref() {
             let known = copy(c_string(known))?;
             if session.knownhost_init().is_err() {
                 return Err(ErrorKind::FailedInit);
             }
-            if session.knownhost_readfile(&known).is_err() {
-                trace::info_with(cx, &[b"SSH: failed to read known hosts from ", &known]);
+            match session.knownhost_readfile(&known) {
+                Ok(()) => {}
+                Err(Code::FILE) => {
+                    trace::info_with(cx, &[b"SSH: failed to read known hosts from ", &known]);
+                }
+                Err(_) => {
+                    trace::info_with(cx, &[b"SSH: failed to parse known hosts from ", &known]);
+                    known_read = KnownRead::InPart;
+                }
             }
         }
         let sc = Ssh2Conn {
             session: Some(session),
+            known_read,
             sftp,
             state: State::Stop,
             next: None,
@@ -1813,6 +1837,19 @@ impl Request {
                                 shown,
                             ],
                         );
+                        if check == Check::NotFound && sc.known_read == KnownRead::InPart {
+                            let e = trace::fail_with(
+                                cx,
+                                ErrorKind::PeerFailedVerification,
+                                &[
+                                    b"SSH: host not found in the part of known hosts file ",
+                                    &file,
+                                    b" that could be parsed",
+                                ],
+                            );
+                            sc.to(cx, State::SessionFree);
+                            return Err(Halt::Fail(e));
+                        }
                         let matched = match check {
                             Check::Match => KeyMatch::Ok,
                             Check::Mismatch => KeyMatch::Mismatch,
@@ -1883,10 +1920,22 @@ impl Request {
                         cx,
                         &[b"WARNING: adding the known host ", &named, b" failed"],
                     );
-                } else if matches!(verdict, KeyVerdict::FineAddToFile | KeyVerdict::FineReplace)
-                    && sc.session().knownhost_writefile(&file).is_err()
-                {
-                    trace::info_with(cx, &[b"WARNING: writing ", &file, b" failed"]);
+                } else if verdict != KeyVerdict::Fine {
+                    match sc.known_read {
+                        KnownRead::InPart => trace::info_with(
+                            cx,
+                            &[
+                                b"WARNING: not writing ",
+                                &file,
+                                b", it was not read to its end",
+                            ],
+                        ),
+                        KnownRead::Whole => {
+                            if sc.session().knownhost_writefile(&file).is_err() {
+                                trace::info_with(cx, &[b"WARNING: writing ", &file, b" failed"]);
+                            }
+                        }
+                    }
                 }
                 Ok(verified)
             }

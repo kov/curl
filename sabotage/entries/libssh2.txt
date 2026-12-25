@@ -353,3 +353,35 @@ witness: curl-core proto::ssh::libssh2::tests::scp_s_channel_as_c_drives_it
             if let Err(Halt::Fail(kind)) = ran {
                 trace::fail_with(cx, kind, &[&text]);
             }
+
+=== a host missing from a known-hosts file read in part is asked about
+file: crates/curl-core/src/proto/ssh/libssh2.rs
+witness: curl-core proto::ssh::libssh2::tests::a_known_hosts_file_read_in_part_neither_misses_a_host_nor_is_written
+--- old
+                        if check == Check::NotFound && sc.known_read == KnownRead::InPart {
+--- new
+                        if false {
+
+=== a known-hosts file cut at a broken line is taken as whole
+file: crates/curl-core/src/proto/ssh/libssh2.rs
+witness: curl-core proto::ssh::libssh2::tests::a_known_hosts_file_read_in_part_neither_misses_a_host_nor_is_written
+--- old
+                    known_read = KnownRead::InPart;
+--- new
+                    known_read = KnownRead::Whole;
+
+=== a known-hosts file read in part is written over
+file: crates/curl-core/src/proto/ssh/libssh2.rs
+witness: curl-core proto::ssh::libssh2::tests::a_known_hosts_file_read_in_part_neither_misses_a_host_nor_is_written
+--- old
+                        KnownRead::InPart => trace::info_with(
+                            cx,
+                            &[
+                                b"WARNING: not writing ",
+                                &file,
+                                b", it was not read to its end",
+                            ],
+                        ),
+                        KnownRead::Whole => {
+--- new
+                        KnownRead::InPart | KnownRead::Whole => {

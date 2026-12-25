@@ -155,6 +155,7 @@ pub(crate) const LIBSSH2_ERROR_TIMEOUT: c_int = -9;
 pub(crate) const LIBSSH2_ERROR_HOSTKEY_INIT: c_int = -10;
 pub(crate) const LIBSSH2_ERROR_HOSTKEY_SIGN: c_int = -11;
 pub(crate) const LIBSSH2_ERROR_PASSWORD_EXPIRED: c_int = -15;
+pub(crate) const LIBSSH2_ERROR_FILE: c_int = -16;
 pub(crate) const LIBSSH2_ERROR_PUBLICKEY_UNRECOGNIZED: c_int = -18;
 pub(crate) const LIBSSH2_ERROR_PUBLICKEY_UNVERIFIED: c_int = -19;
 pub(crate) const LIBSSH2_ERROR_SCP_PROTOCOL: c_int = -28;
@@ -492,4 +493,4 @@ unsafe extern "C" {
 }
 
 #[cfg(test)]
-pub(crate) const LAYOUT_LEN: usize = 104;
+pub(crate) const LAYOUT_LEN: usize = 105;

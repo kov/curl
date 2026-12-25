@@ -45,13 +45,19 @@ fn main() {
     println!("cargo::rerun-if-changed={}", options.display());
     let options =
         std::fs::read_to_string(&options).unwrap_or_else(|e| panic!("{}: {e}", options.display()));
-    println!("cargo::rustc-check-cfg=cfg(no_sha512_256)");
-    if options.lines().any(|l| {
-        l.split_whitespace()
-            .take(2)
-            .eq(["#define", "WOLFSSL_NOSHA512_256"])
-    }) {
-        println!("cargo::rustc-cfg=no_sha512_256");
+    // And revocation lists, with or without the fetching of one missing.
+    for (name, cfg) in [
+        ("WOLFSSL_NOSHA512_256", "no_sha512_256"),
+        ("HAVE_CRL", "have_crl"),
+        ("HAVE_CRL_IO", "have_crl_io"),
+    ] {
+        println!("cargo::rustc-check-cfg=cfg({cfg})");
+        if options
+            .lines()
+            .any(|l| l.split_whitespace().take(2).eq(["#define", name]))
+        {
+            println!("cargo::rustc-cfg={cfg}");
+        }
     }
     let lib = dir.join("lib");
     println!(

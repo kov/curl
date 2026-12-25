@@ -5,7 +5,9 @@
 //! `wssl_set_cached_x509_store`), which take it in place of loading their
 //! own.
 
-use curl_alloc::TryArc;
+use std::io::Read as _;
+
+use curl_alloc::{OutOfMemory, TryArc, TryVec as _};
 use curl_core::error::ErrorKind;
 use curl_core::options::CaCache;
 use curl_core::tls::{StoreCache, Text, TlsCx, TlsIdentity, TlsShared};
@@ -140,11 +142,128 @@ fn setup<W: Wolfssl>(
     }
 }
 
-/// Load what the session trusts into the context's store
-/// (`wssl_populate_x509_store`): the system's, a blob, and the file (but
-/// for a blob) and directory, which fail the session only where it
-/// verifies its peer and nothing else loaded.
+/// Load what the session trusts into the context's store, then the
+/// revocation lists, whose issuers it must trust already
+/// (`wssl_populate_x509_store`).
 fn populate<C: Ctx>(
+    ctx: &mut C,
+    identity: &TlsIdentity,
+    io: &mut TlsCx<'_>,
+) -> Result<(), ErrorKind> {
+    load_cas(ctx, identity, io)?;
+    let Some(file) = identity.options.crl_file.as_deref() else {
+        return Ok(());
+    };
+    load_crls(ctx, file)
+        .map_err(|kind| io.fail(kind, format_args!("error loading CRL file: {}", Text(file))))
+}
+
+/// The most one list may take, with the zero byte C's buffer adds
+/// (`DYN_CRLFILE_SIZE`).
+const CRL_MOST: usize = 400 * 1024 * 1024;
+
+/// Load the revocation lists of `file`, in PEM, and have the peer's chain
+/// checked against them (`wssl_load_crl`). A file with none in it, or
+/// with anything after the last, is refused: a list that does not load is
+/// never one that revokes nothing.
+fn load_crls<C: Ctx>(ctx: &mut C, file: &[u8]) -> Result<(), ErrorKind> {
+    const BAD: ErrorKind = ErrorKind::SslCrlBadfile;
+    if !ctx.check_crls() {
+        return Err(BAD);
+    }
+    let mut file =
+        curl_os::fs::with_c_name(file, curl_os::fs::open_read).map_err(|_unopened| BAD)?;
+    let mut lists = CrlBlocks::new();
+    let mut chunk = [0u8; 4096];
+    loop {
+        match file.read(&mut chunk) {
+            Ok(0) => return lists.end(ctx),
+            Ok(n) => {
+                for &b in &chunk[..n] {
+                    lists.byte(ctx, b)?;
+                }
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(_) => return Err(BAD),
+        }
+    }
+}
+
+/// A file of revocation lists taken apart, the library loading one PEM
+/// block at a time.
+struct CrlBlocks {
+    /// The line being read, as far as C's `fgets` takes one at a time.
+    line: [u8; 255],
+    len: usize,
+    /// The block's lines so far.
+    block: Vec<u8>,
+    /// A list was loaded.
+    loaded: bool,
+}
+
+impl CrlBlocks {
+    fn new() -> CrlBlocks {
+        CrlBlocks {
+            line: [0; 255],
+            len: 0,
+            block: Vec::new(),
+            loaded: false,
+        }
+    }
+
+    /// The file's next byte.
+    fn byte<C: Ctx>(&mut self, ctx: &mut C, b: u8) -> Result<(), ErrorKind> {
+        self.line[self.len] = b;
+        self.len += 1;
+        if b == b'\n' || self.len == self.line.len() {
+            self.end_line(ctx)?;
+        }
+        Ok(())
+    }
+
+    /// The line goes with the block's, but for a blank one before a
+    /// block; the block's last has the library load it.
+    fn end_line<C: Ctx>(&mut self, ctx: &mut C) -> Result<(), ErrorKind> {
+        let line = &self.line[..std::mem::take(&mut self.len)];
+        // C sees a line to its first zero byte.
+        let line = line.split(|&b| b == 0).next().unwrap_or_default();
+        if self.block.is_empty() && line.iter().all(|b| b" \t\r\n".contains(b)) {
+            return Ok(());
+        }
+        if self.block.len() + line.len() >= CRL_MOST {
+            return Err(ErrorKind::TooLarge);
+        }
+        self.block
+            .try_extend_from_slice(line)
+            .map_err(|OutOfMemory| ErrorKind::OutOfMemory)?;
+        if line.starts_with(b"-----END X509 CRL-----") {
+            if !ctx.crl_buffer(&self.block) {
+                return Err(ErrorKind::SslCrlBadfile);
+            }
+            self.loaded = true;
+            self.block.clear();
+        }
+        Ok(())
+    }
+
+    /// The file is over: a list was loaded, and nothing is left over.
+    fn end<C: Ctx>(mut self, ctx: &mut C) -> Result<(), ErrorKind> {
+        if self.len > 0 {
+            self.end_line(ctx)?;
+        }
+        if self.loaded && self.block.is_empty() {
+            Ok(())
+        } else {
+            Err(ErrorKind::SslCrlBadfile)
+        }
+    }
+}
+
+/// Load the certificates the session trusts into the context's store: the
+/// system's, a blob, and the file (but for a blob) and directory, which
+/// fail the session only where it verifies its peer and nothing else
+/// loaded.
+fn load_cas<C: Ctx>(
     ctx: &mut C,
     identity: &TlsIdentity,
     io: &mut TlsCx<'_>,

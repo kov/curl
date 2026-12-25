@@ -166,3 +166,42 @@ fn the_library_goes_with_the_last_that_uses_it() {
     drop(store);
     assert_eq!(wolfssl::held(), 0);
 }
+
+/// The library takes a revocation list whose issuer it trusts, and none
+/// it cannot check or read.
+#[cfg(have_crl)]
+#[test]
+// Calls into C, which Miri cannot run.
+#[cfg_attr(miri, ignore)]
+fn the_library_takes_a_revocation_list_of_an_issuer_it_trusts() {
+    // An authority, and its list of nothing revoked, both for a century.
+    const CA: &[u8] = b"\
+-----BEGIN CERTIFICATE-----\n\
+MIIBhDCCASqgAwIBAgIUawej9PV1Ic3cwBEaiw/Uo+CCaVwwCgYIKoZIzj0EAwIw\n\
+HzEdMBsGA1UEAwwUY3VybC13b2xmc3NsIHRlc3QgQ0EwIBcNMjYxMjI1MDExNDM2\n\
+WhgPMjEyNjEyMDEwMTE0MzZaMB8xHTAbBgNVBAMMFGN1cmwtd29sZnNzbCB0ZXN0\n\
+IENBMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEwB9uNZW6OsjFEw2fHBgd5gCR\n\
+/wtpTxsHgfmj4yOtm2IdWLS9MWHHE2wHaYqWtCPyQeUfOgfOWWtNURTTt0k7taNC\n\
+MEAwDwYDVR0TAQH/BAUwAwEB/zAdBgNVHQ4EFgQUwMxOQp2MMgzY6e2PzZ+I3q8Z\n\
+LQowDgYDVR0PAQH/BAQDAgEGMAoGCCqGSM49BAMCA0gAMEUCIEHZm+yEBDngrr1I\n\
+AA0qAzqfTBnZrj8tOdzwfL0947i2AiEA56wjjaYL3amSnyHmV4QzQ/vVgNAz46Wu\n\
+vl2jLjKFdm8=\n\
+-----END CERTIFICATE-----\n\n";
+    const LIST: &[u8] = b"\
+-----BEGIN X509 CRL-----\n\
+MIHaMIGBAgEBMAoGCCqGSM49BAMCMB8xHTAbBgNVBAMMFGN1cmwtd29sZnNzbCB0\n\
+ZXN0IENBFw0yNjEyMjUwMTE0MzdaGA8yMTI2MTIwMTAxMTQzN1qgLzAtMB8GA1Ud\n\
+IwQYMBaAFMDMTkKdjDIM2Ontj82fiN6vGS0KMAoGA1UdFAQDAgEBMAoGCCqGSM49\n\
+BAMCA0gAMEUCIA6w9vGEx/TSo2LyoCSyqcFqHLz7thEcenm7Mkthz02jAiEAgjTM\n\
+5ghHoImKcy9iR/FQzIRXSQu25+WjEdtq9g/1sCE=\n\
+-----END X509 CRL-----\n\n";
+    let started = Started::new().expect("the library");
+    let method = TryArc::try_new(Method::new(started).expect("a method")).unwrap();
+    let mut ctx = WOLFSSL.ctx(&method).expect("a context");
+    assert!(ctx.check_crls());
+    assert!(!ctx.crl_buffer(LIST), "its issuer is not trusted yet");
+    assert!(ctx.ca_buffer(CA));
+    assert!(!ctx.crl_buffer(CA), "a certificate is no list");
+    assert!(ctx.crl_buffer(LIST));
+    drop((ctx, method));
+}

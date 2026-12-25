@@ -125,8 +125,9 @@ impl Default for WolfSsl {
 /// What C's wolfSSL build has (`Curl_ssl_wolfssl.supports`): pinning
 /// (`KEEP_PEER_CERT`), HTTPS proxies (the BIO chain), a CA path and blob,
 /// the context callback, TLS 1.3's suites, the CA cache, a cipher list,
-/// curves and Encrypted Client Hello (`HAVE_ECH`, which the build of the
-/// library is checked for). Not the chain reported, a revocation list, an
+/// curves, Encrypted Client Hello (`HAVE_ECH`, which the build of the
+/// library is checked for) and, where the library is built with them
+/// (`HAVE_CRL`), revocation lists. Not the chain reported, an
 /// issuer, signature algorithms, the stapled status (no
 /// `cert_status_request`) or engines.
 pub(crate) const SUPPORT: TlsSupport = TlsSupport {
@@ -141,7 +142,7 @@ pub(crate) const SUPPORT: TlsSupport = TlsSupport {
     tls13_ciphers: true,
     curves: true,
     signature_algorithms: false,
-    crl_file: false,
+    crl_file: cfg!(have_crl),
     issuer_cert: false,
     issuer_cert_blob: false,
     ech: true,

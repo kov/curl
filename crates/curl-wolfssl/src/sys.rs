@@ -45,6 +45,11 @@ pub(crate) type new_session_cb =
     unsafe extern "C" fn(ssl: *mut WOLFSSL, session: *mut WOLFSSL_SESSION) -> c_int;
 pub(crate) type verify_cb = unsafe extern "C" fn(ok: c_int, store: *mut c_void) -> c_int;
 
+/// `CbCrlIO`, which fetches a missing list.
+#[cfg(have_crl_io)]
+pub(crate) type crl_io_cb =
+    unsafe extern "C" fn(crl: *mut c_void, url: *const c_char, len: c_int) -> c_int;
+
 pub(crate) const WOLFSSL_SUCCESS: c_int = 1;
 pub(crate) const WOLFSSL_FAILURE: c_int = 0;
 pub(crate) const WOLFSSL_ERROR_NONE: c_int = 0;
@@ -56,6 +61,10 @@ pub(crate) const DOMAIN_NAME_MISMATCH: c_int = -322;
 pub(crate) const ASN_NO_SIGNER_E: c_int = -188;
 pub(crate) const ASN_AFTER_DATE_E: c_int = -151;
 pub(crate) const ASN_BEFORE_DATE_E: c_int = -150;
+pub(crate) const CRL_CERT_REVOKED: c_int = -361;
+pub(crate) const CRL_MISSING: c_int = -362;
+pub(crate) const CRL_CERT_DATE_ERR: c_int = -179;
+pub(crate) const WOLFSSL_CRL_CHECKALL: c_int = 1;
 pub(crate) const WOLFSSL_FILETYPE_PEM: c_int = 1;
 pub(crate) const WOLFSSL_FILETYPE_ASN1: c_int = 2;
 pub(crate) const WOLFSSL_VERIFY_NONE: c_int = 0;
@@ -83,7 +92,7 @@ pub(crate) const ED25519_SIG_SIZE: usize = 64;
 
 unsafe extern "C" {
     // The headers' values, from `csrc/layout.c`.
-    pub(crate) static curl_wolfssl_values: [i64; 34];
+    pub(crate) static curl_wolfssl_values: [i64; 38];
 
     pub(crate) fn wolfSSL_Init() -> c_int;
     pub(crate) fn wolfSSL_Cleanup() -> c_int;
@@ -158,6 +167,17 @@ unsafe extern "C" {
         path: *const c_char,
         flags: u32,
     ) -> c_int;
+    #[cfg(have_crl)]
+    pub(crate) fn wolfSSL_CTX_EnableCRL(ctx: *mut WOLFSSL_CTX, options: c_int) -> c_int;
+    #[cfg(have_crl)]
+    pub(crate) fn wolfSSL_CTX_LoadCRLBuffer(
+        ctx: *mut WOLFSSL_CTX,
+        buff: *const u8,
+        sz: c_long,
+        kind: c_int,
+    ) -> c_int;
+    #[cfg(have_crl_io)]
+    pub(crate) fn wolfSSL_CTX_SetCRL_IOCb(ctx: *mut WOLFSSL_CTX, cb: Option<crl_io_cb>) -> c_int;
     pub(crate) fn wolfSSL_CTX_get_cert_store(ctx: *const WOLFSSL_CTX) -> *mut WOLFSSL_X509_STORE;
     pub(crate) fn wolfSSL_CTX_set_cert_store(ctx: *mut WOLFSSL_CTX, store: *mut WOLFSSL_X509_STORE);
     pub(crate) fn wolfSSL_X509_STORE_new() -> *mut WOLFSSL_X509_STORE;
@@ -324,7 +344,7 @@ mod tests {
     // Reads a table C defines, which Miri cannot.
     #[cfg_attr(miri, ignore)]
     fn the_declared_values_are_the_headers() {
-        let ours: [i64; 34] = [
+        let ours: [i64; 38] = [
             WOLFSSL_SUCCESS as i64,
             WOLFSSL_ERROR_NONE as i64,
             WOLFSSL_ERROR_WANT_READ as i64,
@@ -359,8 +379,12 @@ mod tests {
             ED25519_KEY_SIZE as i64,
             ED25519_SIG_SIZE as i64,
             WOLFSSL_FAILURE as i64,
+            CRL_CERT_REVOKED as i64,
+            CRL_MISSING as i64,
+            CRL_CERT_DATE_ERR as i64,
+            WOLFSSL_CRL_CHECKALL as i64,
         ];
-        // SAFETY: a table of 34 numbers C defines, read only.
+        // SAFETY: a table of 38 numbers C defines, read only.
         let theirs = unsafe { &curl_wolfssl_values };
         for (i, (o, t)) in ours.iter().zip(theirs.iter()).enumerate() {
             assert_eq!(o, t, "entry {i} of csrc/layout.c");

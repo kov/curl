@@ -459,3 +459,27 @@ witness: curl-wolfssl tests::real::the_library_makes_and_frees_what_the_binding_
 --- new
         let store = core::mem::ManuallyDrop::new(store);
         let store = &store.store;
+
+=== a revocation list with something after it is taken
+file: crates/curl-wolfssl/src/trust.rs
+witness: curl-wolfssl tests::a_revocation_list_is_loaded_before_the_handshake
+--- old
+        if self.loaded && self.block.is_empty() {
+--- new
+        if self.loaded {
+
+=== a file with no revocation list in it is taken
+file: crates/curl-wolfssl/src/trust.rs
+witness: curl-wolfssl tests::a_revocation_list_is_loaded_before_the_handshake
+--- old
+        if self.loaded && self.block.is_empty() {
+--- new
+        if self.block.is_empty() {
+
+=== a revocation list is loaded as the peer is spoken to
+file: crates/curl-wolfssl/src/session.rs
+witness: curl-wolfssl tests::a_revocation_list_is_loaded_before_the_handshake
+--- old
+        if self.identity.options.crl_file.is_some() || io.configures_context() {
+--- new
+        if io.configures_context() {

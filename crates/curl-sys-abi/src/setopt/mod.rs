@@ -2592,11 +2592,13 @@ mod tests {
         let support = curl_core::tls::TlsBackend::support(&crate::tlslib::TLS);
         let tls13_ciphers = (openssl || mbedtls || wolfssl || rustls) && support.tls13_ciphers;
         let cert_status = !(schannel || mbedtls || wolfssl || rustls) && support.cert_status;
+        // wolfSSL takes a revocation list where it is built with them.
+        let crl_file = !schannel && (!wolfssl || support.crl_file);
         for (option, lacks) in [
             (ffi::CURLOPT_CAPATH, schannel || rustls),
             (ffi::CURLOPT_PROXY_CAPATH, schannel || rustls),
-            (ffi::CURLOPT_CRLFILE, schannel || wolfssl),
-            (ffi::CURLOPT_PROXY_CRLFILE, schannel || wolfssl),
+            (ffi::CURLOPT_CRLFILE, !crl_file),
+            (ffi::CURLOPT_PROXY_CRLFILE, !crl_file),
             (
                 ffi::CURLOPT_ISSUERCERT,
                 schannel || mbedtls || wolfssl || rustls,

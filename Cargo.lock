@@ -506,6 +506,7 @@ dependencies = [
  "curl-alloc",
  "curl-build",
  "curl-core",
+ "curl-os",
 ]
 
 [[package]]

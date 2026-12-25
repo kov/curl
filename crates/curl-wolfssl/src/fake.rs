@@ -351,6 +351,15 @@ impl library::Ctx for FakeCtx {
             .takes("ca_locations", format!("ca_locations({f:?}, {p:?})"))
     }
 
+    fn check_crls(&mut self) -> bool {
+        self.w().takes("check_crls", "check_crls".into())
+    }
+
+    fn crl_buffer(&mut self, pem: &[u8]) -> bool {
+        self.w()
+            .takes("crl_buffer", format!("crl_buffer({})", bytes(pem)))
+    }
+
     fn uses_store(&self, store: &FakeStore) -> bool {
         self.store == store.0
     }

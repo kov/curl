@@ -688,6 +688,21 @@ fn the_handshake_waits_and_fails_as_c_s() {
             "fail: PeerFailedVerification: server verification failed: certificate not valid yet.",
         ),
         (
+            sys::CRL_CERT_REVOKED,
+            ErrorKind::PeerFailedVerification,
+            "fail: PeerFailedVerification: server verification failed: certificate revoked",
+        ),
+        (
+            sys::CRL_MISSING,
+            ErrorKind::PeerFailedVerification,
+            "fail: PeerFailedVerification: server verification failed: missing CRL",
+        ),
+        (
+            sys::CRL_CERT_DATE_ERR,
+            ErrorKind::PeerFailedVerification,
+            "fail: PeerFailedVerification: server verification failed: CRL has expired",
+        ),
+        (
             -313,
             ErrorKind::SslConnectError,
             "fail: SslConnectError: SSL_connect failed with error -313: Unknown error",
@@ -891,6 +906,76 @@ fn the_trust_is_loaded_as_c_loads_it() {
         },
     );
     assert_eq!(r, Ok(Handshake::Done));
+}
+
+/// A revocation list is loaded after the certificates that issue it,
+/// each PEM block on its own, before the handshake; a file that is not
+/// lists and nothing else fails the session, whatever of it loaded, and
+/// so does a library that takes no list or checks none. Nothing is sent
+/// to the peer then.
+#[test]
+// Writes files, which Miri's isolation refuses.
+#[cfg_attr(miri, ignore)]
+fn a_revocation_list_is_loaded_before_the_handshake() {
+    let dir = std::env::temp_dir().join(format!("curl-wolfssl-crl-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("crl.pem");
+    let name = path.to_str().unwrap().to_owned();
+    let run = |text: Option<&[u8]>, world: World| {
+        match text {
+            Some(text) => std::fs::write(&path, text).unwrap(),
+            None => std::fs::remove_file(&path).unwrap(),
+        }
+        let id = identity(|i| {
+            i.options.ca_file = CaSetting::Given(b"/ca.pem".to_vec());
+            i.options.crl_file = Some(name.clone().into_bytes());
+        });
+        let (r, notes, calls) = shake(world, &id);
+        let calls: Vec<String> = calls
+            .into_iter()
+            .filter(|c| c.starts_with("ca_") || c.contains("crl") || c == "connect")
+            .collect();
+        (r, notes, calls)
+    };
+    let one = "-----BEGIN X509 CRL-----\nQQ==\n-----END X509 CRL-----\n";
+    let two = "-----BEGIN X509 CRL-----\nQg==\n-----END X509 CRL-----";
+    let both = format!("\n \t\r\n{one}\n{two}");
+    let (r, _, calls) = run(Some(both.as_bytes()), World::default());
+    assert_eq!(r, Ok(Handshake::Done));
+    assert_eq!(
+        calls,
+        [
+            "ca_locations(Some(\"/ca.pem\"), None)".to_owned(),
+            "check_crls".to_owned(),
+            format!("crl_buffer({one})"),
+            format!("crl_buffer({two})"),
+            "connect".to_owned(),
+        ]
+    );
+    let left_over = format!("{one}junk\n");
+    let cut = &one[..one.len() - 8];
+    let cert = "-----BEGIN CERTIFICATE-----\nQQ==\n-----END CERTIFICATE-----\n";
+    let refuses = |name| World {
+        refuse: vec![name],
+        ..World::default()
+    };
+    for (text, world) in [
+        (Some(""), World::default()),
+        (Some("\n\n"), World::default()),
+        (Some(cert), World::default()),
+        (Some(cut), World::default()),
+        (Some(&*left_over), World::default()),
+        (Some(one), refuses("crl_buffer")),
+        (Some(one), refuses("check_crls")),
+        (None, World::default()),
+    ] {
+        let (r, notes, calls) = run(text.map(str::as_bytes), world);
+        assert_eq!(r, Err(ErrorKind::SslCrlBadfile), "{text:?}");
+        let line = format!("fail: SslCrlBadfile: error loading CRL file: {name}");
+        assert!(has(&notes, &line), "{text:?}: {notes:#?}");
+        assert!(!calls.contains(&"connect".to_owned()), "{text:?}");
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 /// The store is set up as the handshake's first read is about to be

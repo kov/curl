@@ -181,6 +181,14 @@ pub(crate) trait Ctx: Send {
     /// `wolfSSL_CTX_load_verify_locations_ex`, errors ignored
     /// (`WOLFSSL_LOAD_FLAG_IGNORE_ERR`): whether it loaded them.
     fn ca_locations(&mut self, file: Option<&CStr>, path: Option<&CStr>) -> bool;
+    /// Every certificate of the peer's chain checked against the
+    /// revocation lists loaded, and only them (`wolfSSL_CTX_EnableCRL`
+    /// with `WOLFSSL_CRL_CHECKALL`, `wolfSSL_CTX_SetCRL_IOCb` of none):
+    /// whether it is; never in a library built without them.
+    fn check_crls(&mut self) -> bool;
+    /// `wolfSSL_CTX_LoadCRLBuffer` of one list in PEM: whether it loaded
+    /// it, its signature checked with an issuer already trusted.
+    fn crl_buffer(&mut self, pem: &[u8]) -> bool;
     /// The context's store is `store` (`wolfSSL_CTX_get_cert_store`).
     fn uses_store(&self, store: &Self::Store) -> bool;
     /// Another reference to the context's store, if it could count it.

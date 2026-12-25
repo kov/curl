@@ -443,10 +443,14 @@ impl<W: Wolfssl> Session<W> {
                 self.ctx().tell_sessions();
             }
         }
-        // The application's turn at the context (`ssl_fsslctx`), its
-        // trust store set up first.
-        if io.configures_context() {
+        // The trust store set up now where the handshake's first read is
+        // too late for it: a revocation list that does not load is said
+        // before the peer is spoken to, and the application's turn at the
+        // context (`ssl_fsslctx`) comes after.
+        if self.identity.options.crl_file.is_some() || io.configures_context() {
             self.setup_store(io)?;
+        }
+        if io.configures_context() {
             let native = self.ctx().native(None);
             io.configure_context(native)?;
         }
@@ -1022,6 +1026,17 @@ impl<W: Wolfssl> Session<W> {
                 ));
                 self.named = Named::LetOff;
                 Ok(Handshake::Done)
+            }
+            sys::CRL_CERT_REVOKED | sys::CRL_MISSING | sys::CRL_CERT_DATE_ERR if cfg!(have_crl) => {
+                let why = match detail {
+                    sys::CRL_CERT_REVOKED => "certificate revoked",
+                    sys::CRL_MISSING => "missing CRL",
+                    _ => "CRL has expired",
+                };
+                Err(io.fail(
+                    ErrorKind::PeerFailedVerification,
+                    format_args!("server verification failed: {why}"),
+                ))
             }
             sys::ASN_AFTER_DATE_E => Err(io.fail(
                 ErrorKind::PeerFailedVerification,

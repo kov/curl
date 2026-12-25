@@ -417,6 +417,46 @@ impl library::Ctx for Ctx {
         }
     }
 
+    #[cfg(have_crl)]
+    fn check_crls(&mut self) -> bool {
+        // SAFETY: the context.
+        let on = unsafe { sys::wolfSSL_CTX_EnableCRL(self.p(), sys::WOLFSSL_CRL_CHECKALL) };
+        if on != sys::WOLFSSL_SUCCESS {
+            return false;
+        }
+        // Its answer is not looked at, as in C: it fails only for a null
+        // context.
+        #[cfg(have_crl_io)]
+        // SAFETY: the context, and no callback.
+        unsafe {
+            sys::wolfSSL_CTX_SetCRL_IOCb(self.p(), None)
+        };
+        true
+    }
+
+    #[cfg(have_crl)]
+    fn crl_buffer(&mut self, pem: &[u8]) -> bool {
+        // SAFETY: the context, and bytes the library copies.
+        unsafe {
+            sys::wolfSSL_CTX_LoadCRLBuffer(
+                self.p(),
+                pem.as_ptr(),
+                long_len(pem),
+                sys::WOLFSSL_FILETYPE_PEM,
+            ) == sys::WOLFSSL_SUCCESS
+        }
+    }
+
+    #[cfg(not(have_crl))]
+    fn check_crls(&mut self) -> bool {
+        false
+    }
+
+    #[cfg(not(have_crl))]
+    fn crl_buffer(&mut self, _: &[u8]) -> bool {
+        false
+    }
+
     fn uses_store(&self, store: &Store) -> bool {
         // SAFETY: the context.
         unsafe { sys::wolfSSL_CTX_get_cert_store(self.p()) == store.store.0.as_ptr() }

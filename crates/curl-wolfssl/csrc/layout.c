@@ -54,9 +54,10 @@ const int64_t curl_wolfssl_values[] = {
   WOLFSSL_BIO_CTRL_EOF, WOLFSSL_BIO_CTRL_GET_CLOSE, WOLFSSL_BIO_CTRL_SET_CLOSE,
   WOLFSSL_BIO_CTRL_FLUSH, WOLFSSL_BIO_CTRL_DUP, WOLFSSL_SSLV3,
   WOLFSSL_TLSV1_2, INVALID_DEVID, ED25519_KEY_SIZE, ED25519_SIG_SIZE,
-  WOLFSSL_FAILURE,
+  WOLFSSL_FAILURE, CRL_CERT_REVOKED, CRL_MISSING, CRL_CERT_DATE_ERR,
+  WOLFSSL_CRL_CHECKALL,
 };
 
 _Static_assert(sizeof(curl_wolfssl_values) / sizeof(curl_wolfssl_values[0])
-               == 34, "src/sys.rs's VALUES");
+               == 38, "src/sys.rs's VALUES");
 _Static_assert(ED25519_PUB_KEY_SIZE == 32, "src/sys.rs's ED25519_PUB_KEY_SIZE");

@@ -15,6 +15,7 @@ debug-hooks = ["curl-alloc/debug-hooks"]
 [dependencies]
 curl-alloc = { path = "../curl-alloc" }
 curl-core = { path = "../curl-core" }
+curl-os = { path = "../curl-os", features = ["fs"] }
 
 [build-dependencies]
 curl-build = { path = "../curl-build" }

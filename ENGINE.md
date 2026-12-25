@@ -3691,7 +3691,11 @@ then the others, else the library's, in 4096 bytes), curves as groups, the clien
 certificate and key, the verify mode, SNI, the new-session callback, the context callback (its
 trust store set up first), then the session object, FTP's or the cache's session resumed and
 the ALPN offer. The trust store is loaded as the handshake's first read is about to be made,
-after the ClientHello is written, or after the first `wolfSSL_connect` if that read none; it is
+after the ClientHello is written, or after the first `wolfSSL_connect` if that read none, but
+before the session object is made where the context callback or a revocation list needs it then.
+A list (`CURLOPT_CRLFILE`, in a library built with `HAVE_CRL`) is loaded after the trust
+anchors, one PEM block at a time, and has every certificate of the chain checked against what
+was loaded alone; a file that is not lists throughout fails the setup with 82. The store is
 kept in the multi's `TlsShared` (`StoreCache`, as OpenSSL's) by CA file while the taking
 transfer's `CURLOPT_CA_CACHE_TIMEOUT` allows, a store of its own made for it (the context's
 first is not shareable), for a verified peer with no CA path, blob, CRL or native store. The

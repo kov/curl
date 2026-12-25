@@ -1114,10 +1114,10 @@ witness: curl-core proto::http::tests::h2::a_change_is_heard_in_the_call_that_ma
 file: crates/curl-core/src/proto/http.rs
 witness: curl-core proto::http::tests::h2::a_refused_upgrade_is_said_as_the_next_step_starts
 --- old
-            if !interim && self.upgrade.take().is_some() {
-                cx.conn_changed();
+        if refused && self.upgrade.take().is_some() {
+            cx.conn_changed();
 --- new
-            if !interim && self.upgrade.take().is_some() {
+        if refused && self.upgrade.take().is_some() {
 
 === a 101 taking up an upgrade is no news to the multi
 file: crates/curl-core/src/proto/http.rs

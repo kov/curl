@@ -573,9 +573,9 @@ witness: curl-core proto::http::tests::an_interim_response_does_not_end_the_wait
 file: crates/curl-core/src/proto/http.rs
 witness: curl-core proto::http::tests::a_body_waits_for_a_100
 --- old
-            if interim && cx.report_mut().response_code() == Some(100) {
+        if kind == (LineKind::End { interim: true }) && cx.report_mut().response_code() == Some(100)
 --- new
-            if interim && cx.report_mut().response_code() == Some(101) {
+        if kind == (LineKind::End { interim: true }) && cx.report_mut().response_code() == Some(101)
 
 === a 4xx before the body has gone is ignored
 file: crates/curl-core/src/proto/http.rs

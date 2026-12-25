@@ -3073,6 +3073,14 @@ impl Request {
         if !ends {
             trace::bytes(cx, DebugKind::HeaderIn, line.bytes);
         }
+        // The upgrade was not taken: the connection speaks HTTP/1 on, which
+        // is news to those waiting on it, whatever comes of the transfer
+        // (`http_on_response`'s `conn_changed`).
+        let refused = kind == (LineKind::End { interim: false })
+            && cx.report_mut().response_code() != Some(101);
+        if refused && self.upgrade.take().is_some() {
+            cx.conn_changed();
+        }
         match kind {
             LineKind::Status(status) => {
                 *interim = (100..200).contains(&status.code);
@@ -3149,17 +3157,10 @@ impl Request {
             let head = self.head.as_mut().expect("made at DO");
             head.meta_mut().negotiate_answered(side, any, last);
         }
-        if let LineKind::End { interim } = kind {
-            // The upgrade was not taken: the connection speaks HTTP/1 on,
-            // which is news to those waiting on it (`http_on_response`'s
-            // `conn_changed`).
-            if !interim && self.upgrade.take().is_some() {
-                cx.conn_changed();
-            }
-            if interim && cx.report_mut().response_code() == Some(100) {
-                // The server is ready for the body (`http_exp100_got100`).
-                self.release(cx);
-            }
+        if kind == (LineKind::End { interim: true }) && cx.report_mut().response_code() == Some(100)
+        {
+            // The server is ready for the body (`http_exp100_got100`).
+            self.release(cx);
         }
         if kind == (LineKind::End { interim: false }) {
             let abandoned = self.head().framing() == Some(Framing::Abandoned);

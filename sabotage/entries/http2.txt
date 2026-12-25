@@ -392,19 +392,19 @@ witness: curl-core proto::http::tests::h2::a_single_use_connection_ends_a_pipewa
 file: crates/curl-core/src/proto/http.rs
 witness: curl-core proto::http::tests::multi_trace::a_connection_closed_at_once_is_said_by_the_next_step
 --- old
-            if !interim && self.upgrade.take().is_some() {
+        if refused && self.upgrade.take().is_some() {
 --- new
-            if !interim && (self.upgrade.take().is_some() || true) {
+        if refused && (self.upgrade.take().is_some() || true) {
 
 === a connection found not to multiplex leaves its waiters waiting
 file: crates/curl-core/src/proto/http.rs
 witness: curl-core proto::http::tests::h2::a_pipewait_on_a_refused_upgrade_ends_with_its_answer
 --- old
-            if !interim && self.upgrade.take().is_some() {
-                cx.conn_changed();
+        if refused && self.upgrade.take().is_some() {
+            cx.conn_changed();
 --- new
-            if !interim && self.upgrade.take().is_some() && false {
-                cx.conn_changed();
+        if refused && self.upgrade.take().is_some() && false {
+            cx.conn_changed();
 
 === a connection that multiplexes leaves its waiters waiting
 file: crates/curl-core/src/multi/state.rs
@@ -419,9 +419,17 @@ witness: curl-core proto::http::tests::h2::a_connection_found_to_multiplex_is_sa
 file: crates/curl-core/src/proto/http.rs
 witness: curl-core proto::http::tests::h2::a_pipewait_on_a_refused_upgrade_ends_with_its_answer
 --- old
-            if !interim && self.upgrade.take().is_some() {
+        if refused && self.upgrade.take().is_some() {
 --- new
-            if !interim && self.upgrade.as_ref().is_some() {
+        if refused && self.upgrade.as_ref().is_some() {
+
+=== a refused upgrade that fails the transfer is no news to the multi
+file: crates/curl-core/src/proto/http.rs
+witness: curl-core proto::http::tests::h2::a_refused_upgrade_that_fails_is_said_in_failed
+--- old
+        if refused && self.upgrade.take().is_some() {
+--- new
+        if refused && early.is_ok() && self.upgrade.take().is_some() {
 
 === the multi's check counts a shared connection as one lease
 file: crates/curl-core/src/conn/pool.rs

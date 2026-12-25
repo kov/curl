@@ -5103,8 +5103,9 @@ fn a_connection_closed_under_two_streams_ends_both_in_one_pass() {
 }
 
 /// The multi's lines of a request over clear text asking to upgrade to
-/// HTTP/2, answered with `reply`, driven `performs` times.
-fn refused_upgrade_states(reply: &[u8], performs: usize) -> Vec<String> {
+/// HTTP/2, or to a WebSocket with `scheme` ws, answered with `reply`,
+/// driven `performs` times.
+fn refused_upgrade_states(scheme: &str, reply: &[u8], performs: usize) -> Vec<String> {
     let talk = Conversation::new(reply, false);
     let mut m = serving(Peer::Accepts, &[&talk]);
     let mut e = Easy::new();
@@ -5114,7 +5115,7 @@ fn refused_upgrade_states(reply: &[u8], performs: usize) -> Vec<String> {
     e.set_components(Some(c));
     let s = Seen::default();
     let o = e.options_mut();
-    let url = format!("http://127.0.0.1:{PORT}/");
+    let url = format!("{scheme}://127.0.0.1:{PORT}/");
     o.set_url(Some(url.as_bytes())).unwrap();
     o.output.verbose = true;
     o.http.version = HttpVersion::Http2;
@@ -5137,7 +5138,7 @@ fn refused_upgrade_states(reply: &[u8], performs: usize) -> Vec<String> {
 #[test]
 fn a_refused_upgrade_is_said_as_the_next_step_starts() {
     let reply = b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok";
-    let states = refused_upgrade_states(reply, 4);
+    let states = refused_upgrade_states("http", reply, 4);
     let done = states
         .iter()
         .position(|l| l == "[MULTI] [PERFORMING] -> [FINISH], err=0")
@@ -5153,13 +5154,31 @@ fn a_refused_upgrade_is_said_as_the_next_step_starts() {
     );
 }
 
+/// An upgrade refused is news to the multi though the refusal fails the
+/// transfer, as a WebSocket's does: said in FAILED, as the C build says
+/// in test 2303.
+#[test]
+fn a_refused_upgrade_that_fails_is_said_in_failed() {
+    let reply = b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok";
+    let states = refused_upgrade_states("ws", reply, 4);
+    let failed = states
+        .iter()
+        .position(|l| l.starts_with("[MULTI] [PERFORMING] -> [FAILED], err=22"))
+        .unwrap_or_else(|| panic!("{states:#?}"));
+    assert_eq!(
+        states[failed + 1],
+        "[MULTI] [FAILED] multi changed, check CONNECT_PEND queue",
+        "{states:#?}"
+    );
+}
+
 /// The note is heard in the same call that made it, the transfer's loop
 /// going on while it is set (`multi_runsingle`): a response whose body
 /// is still to come says it in PERFORMING, before the call returns.
 #[test]
 fn a_change_is_heard_in_the_call_that_made_it() {
     let reply = b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nab";
-    let states = refused_upgrade_states(reply, 4);
+    let states = refused_upgrade_states("http", reply, 4);
     let changed: Vec<&String> = states.iter().filter(|l| l.contains("changed")).collect();
     assert_eq!(
         changed,

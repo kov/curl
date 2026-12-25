@@ -85,6 +85,11 @@ pub enum Protocol {
     Mptcp,
 }
 
+/// Datagrams go unfragmented over IPv6: `netinet6/in6.h`'s value under
+/// `__APPLE_USE_RFC_3542`, which the libc crate does not declare.
+#[cfg(target_vendor = "apple")]
+const IPV6_DONTFRAG: libc::c_int = 62;
+
 /// An option set on a socket between its opening and its connect
 /// (`cf_socket_open`, `do_connect`), each one `setsockopt`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -119,7 +124,7 @@ pub enum SocketOption {
     ReceiveEcn,
     /// Datagrams go unfragmented, the path's MTU found
     /// (`IP_MTU_DISCOVER`, `IPV6_MTU_DISCOVER`: `PMTUDISC_DO`,
-    /// `linux_quic_mtu`; on macOS `IP_DONTFRAG` over IPv4,
+    /// `linux_quic_mtu`; on macOS `IP_DONTFRAG`, `IPV6_DONTFRAG`,
     /// `linux_ip_dontfrag`).
     DiscoverMtu,
     /// Datagrams of one flow may be received joined (`UDP_GRO`,
@@ -186,12 +191,10 @@ impl SocketOption {
                 ),
                 _ => return None,
             },
-            // IPv4's alone: the system's headers declare no
-            // `IPV6_DONTFRAG` without RFC 3542's names, so C sets nothing
-            // over IPv6 there.
             #[cfg(target_vendor = "apple")]
             SocketOption::DiscoverMtu => match family {
                 libc::AF_INET => (libc::IPPROTO_IP, libc::IP_DONTFRAG, 1),
+                libc::AF_INET6 => (libc::IPPROTO_IPV6, IPV6_DONTFRAG, 1),
                 _ => return None,
             },
             #[cfg(target_os = "linux")]
@@ -2842,6 +2845,8 @@ mod tests {
             option(v6.fd(), libc::IPPROTO_IPV6, libc::IPV6_MTU_DISCOVER),
             libc::IPV6_PMTUDISC_DO
         );
+        #[cfg(target_vendor = "apple")]
+        assert_ne!(option(v6.fd(), libc::IPPROTO_IPV6, IPV6_DONTFRAG), 0);
     }
 
     /// Each datagram sent goes alone, as macOS cannot cut a send, and is

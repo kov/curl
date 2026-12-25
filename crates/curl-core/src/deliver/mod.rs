@@ -1516,9 +1516,31 @@ fn wrote_traced<H: Host>(cx: &mut StepCx<'_, H>, kind: OutKind, len: usize, w: W
     );
 }
 
-/// Give an RTSP connection's RTP message to the interleave handler, else
-/// the write handler, whole, as C's `rtp_client_write` does: a pause fails
-/// it, and it counts toward no size limit.
+/// Whether `len` more bytes stay within the size the transfer may
+/// receive (`CURLOPT_MAXFILESIZE_LARGE`), what the handlers took so far
+/// counted.
+fn room_for<H: Host>(cx: &mut StepCx<'_, H>, len: usize) -> Result<(), ErrorKind> {
+    let easy = cx.easy();
+    // Body bytes delivered, included header lines among them (C's
+    // `progress.deliver`).
+    let so_far = easy.report().sizes().delivered();
+    if let Some(max) = easy.options().flow.max_filesize
+        && len as u64 > max.get().saturating_sub(so_far)
+    {
+        return Err(trace::fail(
+            cx,
+            ErrorKind::FilesizeExceeded,
+            format_args!("Would have exceeded max file size"),
+        ));
+    }
+    Ok(())
+}
+
+/// Give an RTSP connection's RTP message to the interleave handler whole,
+/// else to the write handler, in pieces of at most what it is ever given:
+/// a pause fails it (`rtp_client_write`). It counts toward the size limit
+/// as a body does. C counts it toward none, and gives the write handler a
+/// message of up to 65539 bytes at once (curl/curl#23804, DIVERGENCE.md).
 pub(crate) fn rtp<H: Host>(cx: &mut StepCx<'_, H>, message: &[u8]) -> Result<(), ErrorKind> {
     if message.is_empty() {
         return Err(trace::fail(
@@ -1528,28 +1550,35 @@ pub(crate) fn rtp<H: Host>(cx: &mut StepCx<'_, H>, message: &[u8]) -> Result<(),
         ));
     }
     let options = cx.easy().options();
-    let handler = options
-        .small
-        .interleave
-        .clone()
-        .or_else(|| options.callbacks.write.clone());
-    let Some(handler) = handler else {
-        return Ok(());
+    let (handler, most) = match &options.small.interleave {
+        Some(interleave) => (Some(interleave.clone()), message.len()),
+        None => (options.callbacks.write.clone(), MAX_WRITE),
     };
-    match handler.write(&mut WriteCx::new(cx), message) {
-        Write::Accepted => Ok(()),
-        Write::Took(n) if n == message.len() => Ok(()),
-        Write::Pause => Err(trace::fail(
-            cx,
-            ErrorKind::WriteError,
-            format_args!("Cannot pause RTP"),
-        )),
-        Write::Took(_) | Write::Fail => Err(trace::fail(
-            cx,
-            ErrorKind::WriteError,
-            format_args!("Failed writing RTP data"),
-        )),
+    for piece in message.chunks(most) {
+        room_for(cx, piece.len())?;
+        if let Some(handler) = &handler {
+            match handler.write(&mut WriteCx::new(cx), piece) {
+                Write::Accepted => {}
+                Write::Took(n) if n == piece.len() => {}
+                Write::Pause => {
+                    return Err(trace::fail(
+                        cx,
+                        ErrorKind::WriteError,
+                        format_args!("Cannot pause RTP"),
+                    ));
+                }
+                Write::Took(_) | Write::Fail => {
+                    return Err(trace::fail(
+                        cx,
+                        ErrorKind::WriteError,
+                        format_args!("Failed writing RTP data"),
+                    ));
+                }
+            }
+        }
+        cx.report_mut().sizes_mut().delivered += piece.len() as u64;
     }
+    Ok(())
 }
 
 /// How much of an entry the handlers took.
@@ -1634,20 +1663,8 @@ fn deliver_body<H: Host>(
         if handler.is_none() && listing.is_none() {
             return Ok(bytes.len());
         }
-        // Body bytes delivered, included header lines among them (C's
-        // `progress.deliver`).
-        let so_far = easy.report().sizes().delivered();
         let reasons = easy.report().reasons();
-        if let Some(max) = easy.options().flow.max_filesize
-            && piece.len() as u64 > max.get().saturating_sub(so_far)
-        {
-            let kind = ErrorKind::FilesizeExceeded;
-            return Err(trace::fail(
-                cx,
-                kind,
-                format_args!("Would have exceeded max file size"),
-            ));
-        }
+        room_for(cx, piece.len())?;
         let w = match (listing.as_deref_mut(), handler) {
             (Some(listing), _) => {
                 listing.take(cx, piece);

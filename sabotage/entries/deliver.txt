@@ -101,7 +101,9 @@ file: crates/curl-core/src/deliver/mod.rs
 witness: curl-core deliver::tests::included_headers_count_against_the_size_limit
 --- old
         cx.report_mut().sizes_mut().delivered += piece.len() as u64;
+        delivered += piece.len();
 --- new
+        delivered += piece.len();
 
 === bytes are traced without verbose
 file: crates/curl-core/src/trace.rs
@@ -501,3 +503,24 @@ features: test-util,debug-hooks
             while StepCx::pause(cx).recv == RecvPause::Resumed {
 --- new
             while false {
+
+=== RTSP's RTP counts toward no size limit
+file: crates/curl-core/src/deliver/mod.rs
+witness: curl-core proto::http::tests::rtsp::rtp_is_held_to_the_size_limit_and_the_write_size
+features: test-util,debug-hooks
+--- old
+        cx.report_mut().sizes_mut().delivered += piece.len() as u64;
+    }
+    Ok(())
+--- new
+    }
+    Ok(())
+
+=== the write handler is given RTP larger than its most
+file: crates/curl-core/src/deliver/mod.rs
+witness: curl-core proto::http::tests::rtsp::rtp_is_held_to_the_size_limit_and_the_write_size
+features: test-util,debug-hooks
+--- old
+(options.callbacks.write.clone(), MAX_WRITE),
+--- new
+(options.callbacks.write.clone(), message.len()),

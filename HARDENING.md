@@ -264,8 +264,8 @@ an ETag only with the `Closed` its output's close returned.
 
 The write and header handlers are reached through `deliver` alone, which applies the pause and
 the size limit in one place. A second caller is a second place to forget them. RTSP's
-interleaved RTP is still one, as in C (`deliver::rtp`, not counted against the size limit);
-upstream's fix is pending (#23804, #24169).
+interleaved RTP goes the same way (`deliver::rtp`), under the same limit and cut to the same
+size for the write handler; C's goes around both (#23804).
 
 ### Teardown claims before it calls out
 

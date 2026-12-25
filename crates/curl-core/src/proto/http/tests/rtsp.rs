@@ -405,6 +405,61 @@ fn without_an_interleave_handler_rtp_is_written() {
     );
 }
 
+/// RTP counts toward the size a transfer may receive, whichever handler
+/// takes it; the write handler, which may be no RTSP application's, gets
+/// it in pieces no larger than it is ever given, the interleave handler
+/// a message at a time. C counts none of it, and gives both the whole
+/// message (curl/curl#23804, DIVERGENCE.md).
+#[test]
+fn rtp_is_held_to_the_size_limit_and_the_write_size() {
+    let head = b"RTSP/1.0 200 OK\r\nCSeq: 1\r\n\
+                 Transport: RTP/AVP/TCP;interleaved=0-1\r\nContent-Length: 1\r\n\r\n";
+    let mut message = b"$\x00\x9c\x40".to_vec();
+    message.resize(40_004, b'x');
+    let reply = [&head[..], &message, &message, b"x"].concat();
+    let whole = vec![40_004, 40_004];
+    let cut = [16_384, 16_384, 7_236].repeat(2);
+    let cases = [
+        (true, None, whole.clone(), Ok(())),
+        (false, None, cut.clone(), Ok(())),
+        (true, Some(80_009), whole.clone(), Ok(())),
+        (
+            true,
+            Some(80_007),
+            whole[..1].to_vec(),
+            Err(ErrorKind::FilesizeExceeded),
+        ),
+        (
+            false,
+            Some(80_007),
+            cut[..5].to_vec(),
+            Err(ErrorKind::FilesizeExceeded),
+        ),
+        (
+            false,
+            Some(16_383),
+            vec![],
+            Err(ErrorKind::FilesizeExceeded),
+        ),
+    ];
+    for (interleave, max, sizes, result) in cases {
+        let written = Rtp::default();
+        let to = written.clone();
+        let (ran, rtp) = rtsp(&[&reply], |o| {
+            o.flow.make_mut().unwrap().max_filesize = max.and_then(std::num::NonZeroU64::new);
+            if !interleave {
+                o.small.make_mut().unwrap().interleave = None;
+                o.callbacks.write = Some(Handler::write(to).unwrap());
+            }
+        });
+        let got = if interleave { rtp.got() } else { written.got() };
+        // But for the body, a byte, which counts too.
+        let got: Vec<usize> = got.iter().map(Vec::len).filter(|&n| n > 1).collect();
+        assert_eq!(got, sizes, "{interleave} {max:?}");
+        assert_eq!(ran.result, result, "{interleave} {max:?}");
+    }
+}
+
 /// A response numbered other than its request fails it, once it is
 /// read (`rtsp_done`).
 #[test]

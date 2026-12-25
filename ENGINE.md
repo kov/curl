@@ -1014,8 +1014,9 @@ Sync` on C's contract that one thread at a time uses a handle.
 
 The write and header handlers take a `WriteCx`, a `TransferCx` (which it derefs to) that only
 `deliver` makes: no other code can call them, so the pause and the size limit, checked there,
-hold for every piece of output. RTSP's RTP goes the same way (`deliver::rtp`), whole and outside
-the pause and the limit, as C's `rtp_client_write`.
+hold for every piece of output. RTSP's RTP goes the same way (`deliver::rtp`), under the same
+limit, whole to the interleave handler and in pieces to the write handler; a pause fails it, as
+in C's `rtp_client_write`.
 
 `TransferCx` names no `Host`: the handlers live in an `Easy`, which has none. It wraps a
 crate-private object-safe trait, `TransferCalls`, which the step context implements for each

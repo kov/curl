@@ -406,9 +406,13 @@ impl Request {
             return Finish::Done(result);
         }
         let (pc, mut carrier) = imap_of(lease);
+        // The transfer may have taken longer than the server has to answer.
         match self.last {
             Final::None => return Finish::Done(Ok(())),
-            Final::Fetch => set_state(cx, pc, State::FetchFinal),
+            Final::Fetch => {
+                pc.pp.restart_response_timer(cx.now());
+                set_state(cx, pc, State::FetchFinal);
+            }
             Final::Append => {
                 if let Err(e) = drive::send(cx, &mut pc.pp, &mut carrier, None, &[]) {
                     return Finish::Done(Err(e));

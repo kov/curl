@@ -459,6 +459,8 @@ impl Request {
         }
         let (pc, _) = smtp_of(lease);
         set_state(cx, pc, State::PostData);
+        // The body may have taken longer than the server has to answer.
+        pc.pp.restart_response_timer(cx.now());
         self.finishing(cx, lease, exchanged)
     }
 

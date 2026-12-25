@@ -157,10 +157,11 @@ fn recv<H: Host>(
     // Read in the multi's buffer, and pushed from there.
     let (got, pushed) = crate::conn::buf::lending(cx, carrier, |cx, carrier| {
         let got = carrier.recv(cx, READ_SIZE);
+        let now = cx.now();
         let pushed = matches!(got, Ok(Recv::Data(_))).then(|| {
             let rx = carrier.rx_mut();
             let n = rx.filled().len().min(READ_SIZE);
-            let pushed = pp.push(&rx.filled()[..n]);
+            let pushed = pp.received(&rx.filled()[..n], now);
             rx.consume(n);
             pushed.map(|()| n)
         });
@@ -264,10 +265,11 @@ pub(crate) fn goodbye_answer<E: Ends>(
         // from there.
         let got = crate::conn::buf::lending(cx, carrier, |cx, carrier| {
             let got = carrier.recv(cx, READ_SIZE);
+            let now = cx.now();
             let pushed = matches!(got, Ok(Recv::Data(_))).then(|| {
                 let rx = carrier.rx_mut();
                 let n = rx.filled().len().min(READ_SIZE);
-                let pushed = pp.push(&rx.filled()[..n]);
+                let pushed = pp.received(&rx.filled()[..n], now);
                 rx.consume(n);
                 pushed
             });

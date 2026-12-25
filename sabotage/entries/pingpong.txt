@@ -63,9 +63,9 @@ witness: curl-core proto::pingpong::tests::held_bytes_not_looked_through_are_tol
             Scan::Line(_) => true,
             Scan::Unscanned => false,
 
-=== FTP's restart leaves the time to answer running from the last command
+=== a transfer's end leaves the time to answer running from the last command
 file: crates/curl-core/src/proto/pingpong.rs
-witness: curl-core proto::pingpong::tests::ftp_restarts_the_time_to_answer
+witness: curl-core proto::pingpong::tests::a_transfer_s_end_restarts_the_time_to_answer
 --- old
     pub(crate) fn restart_response_timer(&mut self, now: Instant) {
         self.response = now;
@@ -109,22 +109,49 @@ witness: curl-core proto::pingpong::tests::a_command_is_capped_short_of_64_kib
 file: crates/curl-core/src/proto/pingpong.rs
 witness: curl-core proto::pingpong::tests::only_the_first_send_is_traced
 --- old
-        pp.sent_up_to(n, now);
+        pp.sends(0, n, now);
         &pp.send[..n]
 --- new
-        pp.sent_up_to(n, now);
+        pp.sends(0, n, now);
         &pp.send[..]
 
-=== the server's time to answer starts at every send of a command
+=== a command partly sent does not start the server's time to answer
 file: crates/curl-core/src/proto/pingpong.rs
-witness: curl-core proto::pingpong::tests::the_time_to_answer_runs_from_the_last_command_sent_whole
+witness: curl-core proto::pingpong::tests::the_time_to_answer_runs_from_what_last_went_or_came
 --- old
-        if sent < self.send.len() {
-            self.sent = Sent::Partly(sent);
---- new
-        if sent < self.send.len() {
-            self.sent = Sent::Partly(sent);
+        if n > 0 {
             self.response = now;
+--- new
+        if before + n >= self.send.len() {
+            self.response = now;
+
+=== what the server says does not start its time to answer again
+file: crates/curl-core/src/proto/pingpong.rs
+witness: curl-core proto::pingpong::tests::the_time_to_answer_runs_from_what_last_went_or_came
+--- old
+        self.response = now;
+        self.push(read)
+--- new
+        let _ = now;
+        self.push(read)
+
+=== the time a mail's body takes is the server's to answer it
+file: crates/curl-core/src/proto/smtp.rs
+witness: curl-core proto::smtp::tests::over_the_wire::a_slow_mail_leaves_the_server_its_time_to_answer
+features: test-util
+--- old
+        pc.pp.restart_response_timer(cx.now());
+        self.finishing(cx, lease, exchanged)
+--- new
+        self.finishing(cx, lease, exchanged)
+
+=== the time a message takes is the server's to end the fetch
+file: crates/curl-core/src/proto/imap.rs
+witness: curl-core proto::imap::tests::over_the_wire::a_slow_message_leaves_the_server_its_time_to_answer
+features: test-util
+--- old
+                pc.pp.restart_response_timer(cx.now());
+--- new
 
 === a pass of the back and forth reads without a limit
 file: crates/curl-core/src/proto/pingpong/drive.rs
@@ -237,10 +264,10 @@ witness: curl-core proto::pingpong::tests::the_back_and_forth_rests_only_between
 file: crates/curl-core/src/proto/pingpong.rs
 witness: curl-core proto::pingpong::tests::the_back_and_forth_rests_only_between_a_reply_and_a_command
 --- old
-            self.response = now;
+            self.sent = Sent::Idle;
             self.turn = Turn::Server;
 --- new
-            self.response = now;
+            self.sent = Sent::Idle;
 
 === a reply read whole leaves the server's turn
 file: crates/curl-core/src/proto/pingpong.rs

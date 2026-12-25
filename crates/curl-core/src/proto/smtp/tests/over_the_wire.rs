@@ -1342,6 +1342,22 @@ fn a_mail_s_body_keeps_to_the_send_limit() {
     assert!(ran.total.as_millis() >= 2000, "{:?}", ran.total);
 }
 
+/// A body that takes longer to send than the server has to answer does
+/// not run its answer out of time: that time is counted from the body's
+/// end (test 2579).
+#[test]
+fn a_slow_mail_leaves_the_server_its_time_to_answer() {
+    let talk = mailing(&[]);
+    let mut m = serving(&[&talk]);
+    let ran = transfer(&mut m, URL, |o| {
+        mail(&[b'x'; 3500])(o);
+        o.flow.make_mut().unwrap().max_send_speed = std::num::NonZeroU64::new(1000);
+        o.line.make_mut().unwrap().server_response = crate::time::TimeLimit::from_millis(1500);
+    });
+    assert_eq!(ran.result, Ok(()), "{}", ran.text);
+    assert!(ran.total.as_millis() >= 3000, "{:?}", ran.total);
+}
+
 /// What a request is set up to move once made is said as C's
 /// `xfer_setup` says it: the body to send for a mail, its sending ending
 /// in PERFORMING; a command sets up nothing, its sending over at DID.

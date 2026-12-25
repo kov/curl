@@ -327,8 +327,8 @@ pub(crate) struct Pingpong {
     literal: u64,
     send: Vec<u8>,
     sent: Sent,
-    /// When the server's time to answer started: the last command fully
-    /// sent, or the start (`pp->response`).
+    /// When the server's time to answer started: the last bytes sent or
+    /// received, or the start (`pp->response`).
     response: Instant,
     /// An answer is awaited: from the start, and from each command built,
     /// until a pass of reads ends without the connection blocking it
@@ -402,11 +402,18 @@ impl Pingpong {
         self.pending = false;
     }
 
-    /// Takes the bytes of one read (`Curl_pp_readresp`'s read). A read is
-    /// taken only once [`next`](Self::next) has said it needs one, or
-    /// after a reply nothing followed, as C reads only then; an empty read
-    /// is the server closing.
-    pub(crate) fn push(&mut self, read: &[u8]) -> Result<(), ReadError> {
+    /// Takes the bytes of one read made at `now` (`Curl_pp_readresp`'s
+    /// read), from which the server has its time to answer again.
+    pub(crate) fn received(&mut self, read: &[u8], now: Instant) -> Result<(), ReadError> {
+        self.response = now;
+        self.push(read)
+    }
+
+    /// Takes the bytes of one read. A read is taken only once
+    /// [`next`](Self::next) has said it needs one, or after a reply
+    /// nothing followed, as C reads only then; an empty read is the server
+    /// closing.
+    fn push(&mut self, read: &[u8]) -> Result<(), ReadError> {
         if let Scan::Failed(e) = self.scan {
             return Err(e);
         }
@@ -511,9 +518,9 @@ impl Pingpong {
         }
     }
 
-    /// Starts the server's time to answer again at `now`, as FTP does
-    /// before it reads the answer that ends a transfer (ftp.c:3604,
-    /// ftp.c:3751).
+    /// Starts the server's time to answer again at `now`, as a protocol
+    /// does before it reads the answer that ends a transfer, which went
+    /// outside the back and forth (`Curl_pp_activity`).
     pub(crate) fn restart_response_timer(&mut self, now: Instant) {
         self.response = now;
     }
@@ -667,23 +674,27 @@ impl Pingpong {
         self.sent != Sent::Idle
     }
 
-    /// `n` more bytes of the command partly sent went, at `now`: once the
-    /// last has, the server's time to answer starts. What a flush sends is
-    /// not traced (`Curl_pp_flushsend`).
+    /// `n` more bytes of the command partly sent went, at `now`, from
+    /// which the server has its time to answer. What a flush sends is not
+    /// traced (`Curl_pp_flushsend`).
     pub(crate) fn flushed(&mut self, n: usize, now: Instant) {
         let Sent::Partly(sent) = self.sent else {
             panic!("a flush with nothing to send");
         };
         assert!(sent + n <= self.send.len(), "more flushed than was left");
-        self.sent_up_to(sent + n, now);
+        self.sends(sent, n, now);
     }
 
-    fn sent_up_to(&mut self, sent: usize, now: Instant) {
-        if sent < self.send.len() {
-            self.sent = Sent::Partly(sent);
+    /// `n` bytes of the command went at `now` after the `before` that had:
+    /// none, if the connection would have blocked, start nothing.
+    fn sends(&mut self, before: usize, n: usize, now: Instant) {
+        if n > 0 {
+            self.response = now;
+        }
+        if before + n < self.send.len() {
+            self.sent = Sent::Partly(before + n);
         } else {
             self.sent = Sent::Idle;
-            self.response = now;
             self.turn = Turn::Server;
         }
     }
@@ -698,7 +709,7 @@ impl Pingpong {
 
     /// What is left at `now` of the time the server has to answer: the
     /// transfer's `limit` for it (`CURLOPT_SERVER_RESPONSE_TIMEOUT`) or
-    /// [`RESPONSE_TIMEOUT`] since the last command went, or less if the
+    /// [`RESPONSE_TIMEOUT`] since bytes last went or came, or less if the
     /// transfer's own time ends sooner (`Curl_pp_state_timeleft_ms`).
     pub(crate) fn time_left(
         &self,
@@ -739,11 +750,11 @@ impl<'p> Unsent<'p> {
     /// would have blocked. Gives the bytes to trace as sent
     /// (`CURLINFO_HEADER_OUT`): those `n`, even none, as C traces what its
     /// first send wrote and nothing of a flush. The rest waits to be
-    /// flushed; if all went, the server's time to answer starts.
+    /// flushed; if any went, the server's time to answer starts.
     pub(crate) fn wrote(self, n: usize, now: Instant) -> &'p [u8] {
         let pp = self.pp;
         assert!(n <= pp.send.len(), "more written than the command holds");
-        pp.sent_up_to(n, now);
+        pp.sends(0, n, now);
         &pp.send[..n]
     }
 }

@@ -621,7 +621,7 @@ fn no_more_data_while_a_command_is_partly_sent() {
 }
 
 #[test]
-fn the_time_to_answer_runs_from_the_last_command_sent_whole() {
+fn the_time_to_answer_runs_from_what_last_went_or_came() {
     let none = TimeLeft::Unlimited;
     let mut pp = Pingpong::new(at(1000));
     let left = |pp: &Pingpong, now: u64, limit: Option<u64>, transfer: TimeLeft| {
@@ -650,21 +650,23 @@ fn the_time_to_answer_runs_from_the_last_command_sent_whole() {
         pp.time_left(micro, TimeLimit::from_millis(500), none),
         ms(500)
     );
-    // A command partly sent leaves the anchor where it was.
+    // A command none of which went leaves the anchor where it was.
     let cmd = pp.command(None, &[b"NOOP"]).unwrap();
-    let _ = cmd.wrote(2, at(5000));
+    let _ = cmd.wrote(0, at(4000));
     assert_eq!(left(&pp, 5000, Some(10_000), none), ms(6000));
-    pp.flushed(1, at(6000));
-    assert_eq!(left(&pp, 6000, Some(10_000), none), ms(5000));
-    // Sent whole, it starts again.
+    // Any of it sent starts it again, and so does the rest.
+    pp.flushed(3, at(6000));
+    assert_eq!(left(&pp, 6500, Some(10_000), none), ms(9500));
+    pp.flushed(0, at(6600));
+    assert_eq!(left(&pp, 6600, Some(10_000), none), ms(9400));
     pp.flushed(3, at(7000));
     assert_eq!(left(&pp, 7000, Some(10_000), none), ms(10_000));
     let _ = pp.command(None, &[b"QUIT"]).unwrap().wrote(6, at(9000));
     assert_eq!(left(&pp, 9000, Some(10_000), none), ms(10_000));
-    // What arrives does not move it.
-    pp.push(b"221 bye\r\n").unwrap();
+    // As does what arrives.
+    pp.received(b"221-by", at(9500)).unwrap();
     let _ = pp.next(&Ftp);
-    assert_eq!(left(&pp, 9500, Some(10_000), none), ms(9500));
+    assert_eq!(left(&pp, 9600, Some(10_000), none), ms(9900));
 }
 
 #[test]
@@ -704,8 +706,8 @@ fn held_bytes_not_looked_through_are_told_apart_from_a_partial_line() {
 }
 
 #[test]
-fn ftp_restarts_the_time_to_answer() {
-    // ftp.c:3751: the answer ending a transfer is waited for from now.
+fn a_transfer_s_end_restarts_the_time_to_answer() {
+    // The answer ending a transfer is waited for from now.
     let mut pp = Pingpong::new(at(0));
     pp.restart_response_timer(at(50_000));
     assert_eq!(

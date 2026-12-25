@@ -4679,7 +4679,7 @@ DO, so `Did` goes straight to `Done`.
 `Pingpong` per connection holds the answer read, the command being sent and the instant the
 server's time to answer runs from. `pingpong::drive` runs it over a connection, for a
 protocol's phases (the drive, below).
-- **Reading is one event per call.** `push` takes one read (a driver asks for `READ_SIZE`,
+- **Reading is one event per call.** `received` takes one read (a driver asks for `READ_SIZE`,
   900, at most `MAX_READS` times a pass, so that what follows a reply is what C holds);
   `next(&ends)` gives `NeedMore`, a `Line` that ends no reply, or the `Reply` line with what
   the protocol's `Ends` reads in it and its `ReplySize` (bytes pushed since the last reply).
@@ -4692,8 +4692,7 @@ protocol's phases (the drive, below).
   `UpgradeReady` the upgrading state holds); an IMAP literal or a POP3 body is taken from it
   (`consume_after_reply`), the rest read on as lines. `unscanned` is C's `overflow` as the
   step polls it: bytes held and not looked through, which run the step without waiting on the
-  connection; a partial line looked through is not, though `more_data` counts it. FTP
-  restarts the time to answer before the answer ending a transfer (`restart_response_timer`).
+  connection; a partial line looked through is not, though `more_data` counts it.
 - **Limits are C's.** What is held, plus the read and a zero byte, stays within 64 KiB
   (`TooLarge`), the reply's line dropped first; a whole line with a zero byte is
   `WeirdServerReply`; an empty read is `RecvError`. Each failure is final: every later call
@@ -4711,7 +4710,9 @@ protocol's phases (the drive, below).
   (`Unsent::wrote`: what it wrote, even nothing); the rest is flushed (`unsent`, `flushed`)
   untraced, `wants` saying to write meanwhile. The time to answer
   (`time_left`, the server-response limit or 60 s, or the transfer's if less) runs from the
-  last command sent whole; what arrives does not move it.
+  last bytes sent or received (`Curl_pp_activity`), and again from the end of a transfer, whose
+  own time does not count: FTP, IMAP and SMTP restart it before the answer that ends one
+  (`restart_response_timer`).
 - **`pending_resp` is C's**: set at init and by each command, cleared as a read that found a
   reply ends (`reads_ended`); FTP's DONE reads it.
 - **The drive** (`proto/pingpong/drive.rs`): `send` sends a command and traces what its first

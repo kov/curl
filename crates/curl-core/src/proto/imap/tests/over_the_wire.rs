@@ -1228,6 +1228,25 @@ fn a_server_that_does_not_answer_in_time_times_out() {
     assert!((2500..2600).contains(&total), "{total} ms");
 }
 
+/// A message that takes longer to come than the server has to answer
+/// does not run the fetch's end out of time: that time is counted from
+/// the message's end (`imap_done`).
+#[test]
+fn a_slow_message_leaves_the_server_its_time_to_answer() {
+    let mut fetched = b"* 1 FETCH (BODY[] {4000}\r\n".to_vec();
+    fetched.extend_from_slice(&[b'x'; 4000]);
+    fetched.extend_from_slice(b")\r\nA004 OK\r\n");
+    let replies = [GREETING, CAPABILITY, LOGGED_IN, SELECTED, &fetched[..]];
+    let talk = Conversation::replies(&replies, false).greeting();
+    let mut m = serving(&[&talk]);
+    let ran = transfer(&mut m, &plain(), FETCH_URL, |o| {
+        o.flow.make_mut().unwrap().max_recv_speed = std::num::NonZeroU64::new(1000);
+        o.line.make_mut().unwrap().server_response = crate::time::TimeLimit::from_millis(1500);
+    });
+    assert_eq!(ran.result, Ok(()), "{}", ran.text);
+    assert!(ran.total.as_millis() >= 2000, "{:?}", ran.total);
+}
+
 /// The server a retried request goes to the second time: its tags are
 /// connection #1's.
 fn second_connection() -> Conversation {

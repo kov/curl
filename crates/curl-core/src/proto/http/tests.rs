@@ -4718,6 +4718,110 @@ fn cookie_files_are_read_as_a_transfer_starts() {
     }
 }
 
+/// The `Cookie:` value of the last GET `ran`'s server was sent, if it had
+/// one.
+fn cookie_of(ran: &Ran) -> Option<String> {
+    let request = String::from_utf8_lossy(&ran.request).into_owned();
+    let last = &request[request.rfind("GET ").expect("a request")..];
+    let line = last.lines().find_map(|l| l.strip_prefix("Cookie: "));
+    line.map(str::to_owned)
+}
+
+/// A cookie file is read once into a jar, whichever of the handles sharing
+/// it comes first, and again on `RELOAD`; one that was not there is read
+/// once it is (upstream's tests 1927 and 1930).
+#[test]
+fn a_cookie_file_is_read_once_into_a_jar() {
+    let dir = std::env::temp_dir().join(format!("curl-cookie-once-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("jar");
+    let name = file.as_os_str().as_encoded_bytes().to_vec();
+    let write = |cookie: &str| {
+        let line = format!("127.0.0.1\tFALSE\t/\tFALSE\t0\t{cookie}\t1\n");
+        std::fs::write(&file, line).unwrap();
+    };
+    let named = |e: &mut Easy| {
+        let cookies = e.options_mut().http.cookies.make_mut().unwrap();
+        cookies.files.push(&name).unwrap();
+    };
+    let share = crate::share::Share::new().unwrap();
+    share.keep(crate::share::Kind::Cookies).unwrap();
+    for shared in [false, true] {
+        let _ = std::fs::remove_file(&file);
+        let (mut m, talk, _) = server(&[OK; 5], false);
+        let mut e = Easy::new();
+        if shared {
+            e.set_share(Some(share.clone())).unwrap();
+        }
+        named(&mut e);
+        let ran = get_with(&mut m, e, "/", talk.clone(), |_| {});
+        assert_eq!(cookie_of(&ran), None, "not there yet");
+        write("a");
+        let ran = get_with(&mut m, ran.easy, "/", talk.clone(), |_| {});
+        assert_eq!(cookie_of(&ran).as_deref(), Some("a=1"));
+        write("b");
+        let mut ran = get_with(&mut m, ran.easy, "/", talk.clone(), |_| {});
+        assert_eq!(cookie_of(&ran).as_deref(), Some("a=1"));
+        if shared {
+            let mut other = Easy::new();
+            other.set_share(Some(share.clone())).unwrap();
+            named(&mut other);
+            let ran = get_with(&mut m, other, "/", talk.clone(), |_| {});
+            assert_eq!(cookie_of(&ran).as_deref(), Some("a=1"));
+        }
+        ran.easy.reload_cookies(|_| {}).unwrap();
+        let ran = get_with(&mut m, ran.easy, "/", talk, |_| {});
+        assert_eq!(cookie_of(&ran).as_deref(), Some("b=1; a=1"));
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// A cookie file read without its session cookies is read again for a
+/// transfer that wants them, though not for one that does not; and one is
+/// read again once the jar's cookies, or the session's, are cleared
+/// (upstream's test 1931).
+#[test]
+fn a_cookie_file_is_read_again_for_what_its_jar_lacks() {
+    let dir = std::env::temp_dir().join(format!("curl-cookie-again-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("jar");
+    let name = file.as_os_str().as_encoded_bytes().to_vec();
+    let write = |cookies: &[(&str, i64)]| {
+        let lines: String = cookies
+            .iter()
+            .map(|(c, e)| format!("127.0.0.1\tFALSE\t/\tFALSE\t{e}\t{c}\t1\n"))
+            .collect();
+        std::fs::write(&file, lines).unwrap();
+    };
+    const LATE: i64 = 22_147_483_647;
+    write(&[("keep", LATE), ("sess", 0)]);
+    let (mut m, talk, _) = server(&[OK; 5], false);
+    let mut e = Easy::new();
+    let cookies = e.options_mut().http.cookies.make_mut().unwrap();
+    cookies.files.push(&name).unwrap();
+    let mut go = |e: Easy, new_session: bool| {
+        let ran = get_with(&mut m, e, "/", talk.clone(), |o| {
+            o.http.cookies.make_mut().unwrap().new_session = new_session;
+        });
+        (cookie_of(&ran).unwrap_or_default(), ran.easy)
+    };
+    let (sent, e) = go(e, true);
+    assert_eq!(sent, "keep=1");
+    let (sent, mut e) = go(e, false);
+    assert_eq!(sent, "sess=1; keep=1");
+    e.clear_cookies().unwrap();
+    let (sent, mut e) = go(e, false);
+    assert_eq!(sent, "sess=1; keep=1");
+    e.clear_session_cookies().unwrap();
+    let (sent, e) = go(e, false);
+    assert_eq!(sent, "sess=1; keep=1");
+    // Read whole, it has what a transfer without the session's asks for.
+    write(&[("other", LATE)]);
+    let (sent, _) = go(e, true);
+    assert_eq!(sent, "sess=1; keep=1");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 /// A cookie file with a line longer than C reads one fails the transfer
 /// before its request, `CURLE_TOO_LARGE`, and the files after it are not
 /// read; the cookies before that line stay in the jar (`cookie_load`,

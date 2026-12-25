@@ -486,6 +486,29 @@ pub(crate) struct Jar {
     running: bool,
     /// Session cookies in the files read are passed over (`newsession`).
     new_session: bool,
+    /// The files read into it, which no transfer reads again (`loaded`,
+    /// `loaded_nosession`).
+    files_read: Vec<FileRead>,
+}
+
+/// A cookie file read into the jar.
+#[derive(Debug)]
+struct FileRead {
+    name: Vec<u8>,
+    /// Its session cookies were passed over: a load that wants them reads
+    /// it again.
+    without_session: bool,
+}
+
+/// How a cookie file is read into the jar.
+#[derive(Clone, Copy)]
+pub(crate) struct Loading<'a> {
+    pub(crate) name: &'a [u8],
+    /// Pass over the cookies that last the session (`COOKIE_NOSESSION`).
+    pub(crate) new_session: bool,
+    /// Check no public suffixes, as on a reload the application asks for
+    /// (`COOKIE_NOPSL`).
+    pub(crate) trusted: bool,
 }
 
 impl Default for Jar {
@@ -497,11 +520,50 @@ impl Default for Jar {
             last_created: 0,
             running: false,
             new_session: false,
+            files_read: Vec::new(),
         }
     }
 }
 
 impl Jar {
+    /// Whether the file `name` was read into the jar with all that a load
+    /// asks for that passes over the session's cookies if `new_session`
+    /// (`cookie_file_loaded`).
+    pub(crate) fn has_read(&self, name: &[u8], new_session: bool) -> bool {
+        self.files_read
+            .iter()
+            .any(|f| f.name == name && (new_session || !f.without_session))
+    }
+
+    /// Read the text of the file `file` names into the jar, as
+    /// [`load`](Jar::load) does, and remember that it was read. One whose
+    /// load fails is read again next time.
+    pub(crate) fn load_file(
+        &mut self,
+        file: Loading<'_>,
+        text: &[u8],
+        suffixes: Option<&dyn SuffixCheck>,
+        now: i64,
+        set: &mut u8,
+        said: impl FnMut(&Said<'_>),
+    ) -> Result<(), LoadError> {
+        let Loading {
+            name,
+            new_session,
+            trusted,
+        } = file;
+        self.load(text, new_session, trusted, suffixes, now, set, said)?;
+        if !self.has_read(name, new_session) {
+            let mut copy = Vec::new();
+            copy.try_extend_from_slice(name)?;
+            self.files_read.try_push(FileRead {
+                name: copy,
+                without_session: new_session,
+            })?;
+        }
+        Ok(())
+    }
+
     /// How many cookies it holds.
     pub(crate) fn len(&self) -> usize {
         self.count
@@ -818,21 +880,25 @@ impl Jar {
         Ok(())
     }
 
-    /// Forget every cookie (`Curl_cookie_clearall`).
+    /// Forget every cookie, and that any file was read: the next transfer
+    /// reads them again (`Curl_cookie_clearall`).
     pub(crate) fn clear(&mut self) {
         for bucket in &mut self.buckets {
             *bucket = Vec::new();
         }
         self.count = 0;
+        self.files_read = Vec::new();
     }
 
-    /// Forget the cookies that last the session (`Curl_cookie_clearsess`).
+    /// Forget the cookies that last the session, and that the files they
+    /// may have come from were read (`Curl_cookie_clearsess`).
     pub(crate) fn clear_session(&mut self) {
         for bucket in &mut self.buckets {
             let before = bucket.len();
             bucket.retain(|co| co.expires.at().is_some());
             self.count -= before - bucket.len();
         }
+        self.files_read.retain(|f| f.without_session);
     }
 
     /// A Netscape line read into a cookie (`parse_netscape`); `secure`:

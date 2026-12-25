@@ -11,7 +11,7 @@ use crate::auth::http::Auth;
 use crate::coding::Decoders;
 use crate::components::Components;
 use crate::conn::pool::Pool;
-use crate::cookie::{Jar, LoadError, NeverAsked, SuffixCheck};
+use crate::cookie::{Jar, LoadError, Loading, NeverAsked, SuffixCheck};
 use crate::error::{Error, ErrorKind, MultiErrorKind};
 use crate::handler::{Handler, WriteHandler};
 use crate::hsts::{Hsts, LoadError as CacheLoadError};
@@ -1592,7 +1592,12 @@ impl Easy {
                         jar.start();
                         return Ok(());
                     };
-                    jar.load(&text, new_session, true, list, now, &mut set, |said| {
+                    let file = Loading {
+                        name,
+                        new_session,
+                        trusted: true,
+                    };
+                    jar.load_file(file, &text, list, now, &mut set, |said| {
                         said.lines(|parts| notes(trace::line_with(parts).ended().bytes()));
                     })?;
                     Ok(())

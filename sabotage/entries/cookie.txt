@@ -291,11 +291,11 @@ witness: curl-core easy::tests::cookie_commands_note_what_c_traces
 file: crates/curl-core/src/easy.rs
 witness: curl-core easy::tests::cookie_commands_note_what_c_traces
 --- old
-                    jar.load(&text, new_session, true, list, now, &mut set, |said| {
+                    jar.load_file(file, &text, list, now, &mut set, |said| {
                         said.lines(|parts| notes(trace::line_with(parts).ended().bytes()));
                     })
 --- new
-                    jar.load(&text, new_session, true, list, now, &mut set, |_| {})
+                    jar.load_file(file, &text, list, now, &mut set, |_| {})
 
 === a cookie the application adds notes nothing
 file: crates/curl-core/src/easy.rs
@@ -672,3 +672,33 @@ witness: curl-core cookie::tests::drops_all_the_slashes_a_path_ends_in
         while let [shorter @ .., b'/'] = path
 --- new
         if let [shorter @ .., b'/'] = path
+
+=== a cookie file is read again by each transfer
+file: crates/curl-core/src/proto/http/cookies.rs
+witness: curl-core proto::http::tests::a_cookie_file_is_read_once_into_a_jar
+--- old
+            if name.is_empty() || jar_has_read(cx.easy(), name, new_session) {
+--- new
+            if name.is_empty() {
+
+=== a cookie file read without its session cookies counts as read whole
+file: crates/curl-core/src/cookie.rs
+witness: curl-core proto::http::tests::a_cookie_file_is_read_again_for_what_its_jar_lacks
+--- old
+            .any(|f| f.name == name && (new_session || !f.without_session))
+--- new
+            .any(|f| f.name == name)
+
+=== a jar cleared of its cookies does not read its files again
+file: crates/curl-core/src/cookie.rs
+witness: curl-core proto::http::tests::a_cookie_file_is_read_again_for_what_its_jar_lacks
+--- old
+        self.files_read = Vec::new();
+--- new
+
+=== a jar cleared of its session cookies does not read their files again
+file: crates/curl-core/src/cookie.rs
+witness: curl-core proto::http::tests::a_cookie_file_is_read_again_for_what_its_jar_lacks
+--- old
+        self.files_read.retain(|f| f.without_session);
+--- new

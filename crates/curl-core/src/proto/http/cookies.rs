@@ -11,8 +11,8 @@
 use curl_alloc::{OutOfMemory, TryVec as _};
 
 use crate::auth::gate::SameOrigin;
-use crate::cookie::{Jar, LoadError, Source, SuffixCheck};
-use crate::easy::Easy;
+use crate::cookie::{Jar, LoadError, Loading, Source, SuffixCheck};
+use crate::easy::{Easy, JarUse};
 use crate::error::ErrorKind;
 use crate::handler::Handler;
 use crate::multi::Host;
@@ -115,8 +115,12 @@ pub(crate) fn load<H: Host>(cx: &mut StepCx<'_, H>) -> Result<(), ErrorKind> {
 /// those that cannot be opened are warned of. They are walked live, the
 /// list staying in the options while a file is traced: the debug handler
 /// may add one, and C, walking the list it appends to, reads that one
-/// too. One that cannot be read stops the walk.
+/// too. One that cannot be read stops the walk. A file the jar has read is
+/// not read again, by any handle that shares it: a cookie a server deleted
+/// since stays deleted. One that could not be opened is tried again.
+/// Whether the session's cookies are passed over is asked once, for all.
 fn read_files<H: Host>(cx: &mut StepCx<'_, H>) -> Result<(), ErrorKind> {
+    let new_session = cx.easy().options().http.cookies.new_session;
     let mut walk = LiveCursor::start();
     loop {
         let opened = {
@@ -127,30 +131,57 @@ fn read_files<H: Host>(cx: &mut StepCx<'_, H>) -> Result<(), ErrorKind> {
             walk.advance();
             // An empty name reads nothing, and turns the jar on all the
             // same.
-            if name.is_empty() {
+            if name.is_empty() || jar_has_read(cx.easy(), name, new_session) {
                 continue;
             }
-            read_named(name).map_err(load_failed)?
+            // Its name is not in the options once a line is traced, if the
+            // debug handler changes them.
+            let mut named = Vec::new();
+            named.try_extend_from_slice(name).map_err(oom)?;
+            read_named(name).map_err(load_failed)?.map(|t| (named, t))
         };
         match opened {
-            Ok(text) => load_text(cx, &text)?,
+            Ok((name, text)) => {
+                let file = Loading {
+                    name: &name,
+                    new_session,
+                    trusted: false,
+                };
+                load_text(cx, file, &text)?;
+            }
             Err(said) => trace::info_line(cx, &said),
         }
     }
 }
 
-/// Read a cookie file's `text` into the jar, counted with the request's
-/// cookies, and trace what its lines say (`cookie_load`). The share's jar
-/// is used untold: the walk of the files is told.
-fn load_text<H: Host>(cx: &mut StepCx<'_, H>, text: &[u8]) -> Result<(), ErrorKind> {
-    let new_session = cx.easy().options().http.cookies.new_session;
+/// Whether the jar the handle uses has read the cookie file `name`, looked
+/// at untold: the walk of the files is told.
+fn jar_has_read(easy: &Easy, name: &[u8], new_session: bool) -> bool {
+    let read = |jar: &Jar| jar.has_read(name, new_session);
+    match &easy.jar {
+        JarUse::Own(jar) => read(jar),
+        JarUse::Shared { .. } => easy
+            .shared(Kind::Cookies)
+            .is_some_and(|share| share.cookies().as_ref().is_some_and(read)),
+        JarUse::Off => false,
+    }
+}
+
+/// Read the `text` of the cookie file `file` into the jar, counted with
+/// the request's cookies, and trace what its lines say (`cookie_load`). The
+/// share's jar is used untold: the walk of the files is told.
+fn load_text<H: Host>(
+    cx: &mut StepCx<'_, H>,
+    file: Loading<'_>,
+    text: &[u8],
+) -> Result<(), ErrorKind> {
     let now = cx.unix_time();
     let mut held = Held::new(cx);
     let (easy, suffixes) = cx.easy_and_suffixes();
     let list = suffixes.as_ref().map(|s| s as &dyn SuffixCheck);
     let mut set = easy.set_cookies;
     let read = |jar: &mut Jar| {
-        jar.load(text, new_session, false, list, now, &mut set, |said| {
+        jar.load_file(file, text, list, now, &mut set, |said| {
             said.lines(|parts| held.hold(parts));
         })
     };

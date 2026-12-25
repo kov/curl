@@ -11,6 +11,7 @@ they are run and judged the same way.
 import json
 import pathlib
 import re
+import shutil
 import subprocess
 import sys
 import time
@@ -48,6 +49,19 @@ def venv():
                        check=True)
 
 
+def drop_built_modules():
+    """
+    Remove the server modules earlier pytest runs built.
+
+    The suite copies a module's source again only when it is newer than
+    the copy, so one an older tree left later would stay in use.
+    """
+    gen = ROOT / "tests/http/gen"
+    for built in [gen / "mod_curltest", *gen.glob("gw*/mod_curltest")]:
+        if built.exists():
+            shutil.rmtree(built)
+
+
 def run(build, results, env):
     """
     Run runtests.pl and pytest from `build`/tests into `results`.
@@ -56,6 +70,7 @@ def run(build, results, env):
     metadata.
     """
     results.mkdir(parents=True, exist_ok=True)
+    drop_built_modules()
     started = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
     with (results / "runtests.log").open("w") as log:
         r = subprocess.run(["perl", str(ROOT / "tests/runtests.pl"),

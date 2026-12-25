@@ -664,3 +664,11 @@ witness: curl-core cookie::tests::drops_what_c_drops
     if value.len() > MAX_LINE || matches!(value.first(), None | Some(b'\r' | b'\n')) {
 --- new
     if value.len() > MAX_LINE {
+
+=== a cookie's path keeps all but one of the slashes it ends in
+file: crates/curl-core/src/cookie/text.rs
+witness: curl-core cookie::tests::drops_all_the_slashes_a_path_ends_in
+--- old
+        while let [shorter @ .., b'/'] = path
+--- new
+        if let [shorter @ .., b'/'] = path

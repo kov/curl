@@ -391,6 +391,48 @@ fn reads_max_age_and_expires_as_c() {
     assert_eq!(got, want);
 }
 
+/// Every slash a path ends in is dropped but its first, from an attribute,
+/// the request's path and a file's line alike: `/a//` is `/a`, sent for
+/// `/a` too.
+#[test]
+fn drops_all_the_slashes_a_path_ends_in() {
+    let mut jar = running();
+    for (name, path) in [
+        ("a", "/a//"),
+        ("b", "\"/a/b///\""),
+        ("c", "///"),
+        ("d", "/"),
+    ] {
+        let line = format!("{name}=1; path={path}");
+        set(&mut jar, b"example.com", b"/", line.as_bytes());
+    }
+    set(&mut jar, b"example.com", b"/e//x", b"e=1");
+    jar.add_line(
+        b"example.com\tFALSE\t/f//\tFALSE\t0\tf\t1",
+        None,
+        NOW,
+        &mut 0,
+    )
+    .unwrap();
+    let mut got = lines(&jar);
+    got.sort();
+    let mut want = [
+        ("/a", "a"),
+        ("/a/b", "b"),
+        ("/", "c"),
+        ("/", "d"),
+        ("/e", "e"),
+        ("/f", "f"),
+    ]
+    .map(|(path, name)| format!("example.com\tFALSE\t{path}\tFALSE\t0\t{name}\t1"));
+    want.sort();
+    assert_eq!(got, want);
+    assert_eq!(
+        sent(&jar, b"example.com", b"/a", false),
+        ["a=1", "d=1", "c=1"]
+    );
+}
+
 /// A `Path` not starting with `/` (inside quotes or not) is ignored, and
 /// the default path is used.
 #[test]

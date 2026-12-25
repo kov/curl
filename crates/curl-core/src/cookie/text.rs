@@ -20,14 +20,16 @@ impl CookiePath<'static> {
 impl<'a> CookiePath<'a> {
     /// `path` as stored (`sanitize_cookie_path`): out of the quotes some
     /// sites put it in, `/` for one that does not then start with a slash,
-    /// empty or not, and with one trailing slash dropped from a longer one.
+    /// empty or not, and without the slashes a longer one ends in.
     pub(super) fn sanitized(path: &'a [u8]) -> CookiePath<'a> {
         let mut path = unquoted_path(path);
         if path.first() != Some(&b'/') {
             return CookiePath::ROOT;
         }
-        if path.len() > 1 {
-            path = path.strip_suffix(b"/").unwrap_or(path);
+        while let [shorter @ .., b'/'] = path
+            && !shorter.is_empty()
+        {
+            path = shorter;
         }
         CookiePath(path)
     }
@@ -154,7 +156,7 @@ mod tests {
             (b"/", b"/"),
             (b"//", b"/"),
             (b"/a/", b"/a"),
-            (b"/a//", b"/a/"),
+            (b"/a//", b"/a"),
             (b"\"/a\"", b"/a"),
             (b"\"/a/\"", b"/a"),
             (b"\"/a", b"/a"),

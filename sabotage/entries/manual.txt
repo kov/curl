@@ -34,7 +34,7 @@ witness: curl-tool hugehelp::tests::shows_an_option_as_c_does
 file: crates/curl-tool/src/options/mod.rs
 witness: curl-tool options::tests::searches_the_manual_as_c_does
 --- old
-            Some(name) => find_long(name).filter(|s| s.kind == ArgKind::Bool),
+            Some(name) => find_documented(name).filter(|s| s.kind == ArgKind::Bool),
 --- new
             Some(name) => find_long(name),
 

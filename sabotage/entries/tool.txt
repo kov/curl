@@ -2291,6 +2291,13 @@ witness: curl-tool options::cert::tests::tool1394_splits
 --- new
         return Err(ParamError::BlankString);
 
+=== `--help` looks for an option's other name as it is
+file: crates/curl-tool/src/options/mod.rs
+witness: curl-tool shows_help_on_an_option_s_other_names
+--- old
+        b"include" => b"show-headers",
+--- new
+
 === a size's fraction stops at its ninth digit
 file: crates/curl-tool/src/options/number.rs
 witness: curl-tool options::number::tests::tool1623_size

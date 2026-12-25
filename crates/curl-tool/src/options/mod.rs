@@ -100,8 +100,8 @@ impl HelpSearch {
 pub(crate) fn help_search(topic: &[u8]) -> Option<HelpSearch> {
     let spec = match topic {
         [b'-', b'-', name @ ..] => match name.strip_prefix(b"no-") {
-            Some(name) => find_long(name).filter(|s| s.kind == ArgKind::Bool),
-            None => find_long(name),
+            Some(name) => find_documented(name).filter(|s| s.kind == ArgKind::Bool),
+            None => find_documented(name),
         },
         [b'-', letter] => find_short(*letter),
         _ => None,
@@ -127,6 +127,19 @@ pub(crate) fn help_search(topic: &[u8]) -> Option<HelpSearch> {
         b"\n    -"
     };
     Some(HelpSearch { start, len, end })
+}
+
+/// The option the manual describes for `name`: for one of several names
+/// of an option, the one it goes by there (`findhelpopt`).
+fn find_documented(name: &[u8]) -> Option<&'static Spec> {
+    find_long(match name {
+        b"eprt" => b"disable-eprt",
+        b"epsv" => b"disable-epsv",
+        b"ftp-ssl" => b"ssl",
+        b"ftp-ssl-reqd" => b"ssl-reqd",
+        b"include" => b"show-headers",
+        name => name,
+    })
 }
 
 /// The option named `name`, as `findlongopt` finds it.
@@ -198,6 +211,17 @@ mod tests {
         assert_eq!(start("verbose"), None);
         assert_eq!(help_search(b"--xattr").unwrap().end, b"\nFILES");
         assert_eq!(help_search(b"--url").unwrap().end, b"\n    -");
+        // Another name of an option is looked for as the manual has it.
+        for (name, documented) in [
+            ("--eprt", "--disable-eprt\n"),
+            ("--no-epsv", "--disable-epsv\n"),
+            ("--ftp-ssl", "--ssl\n"),
+            ("--ftp-ssl-reqd", "--ssl-reqd\n"),
+        ] {
+            let want = format!("\n    {documented}").into_bytes();
+            assert_eq!(start(name), Some(want), "{name}");
+        }
+        assert_eq!(start("--include"), Some(b"\n    -i, --".to_vec()));
         // Every option's fits the manual's search.
         for s in OPTIONS {
             let h = help_search(format!("--{}", s.long).as_bytes()).unwrap();

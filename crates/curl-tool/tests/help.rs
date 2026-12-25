@@ -119,6 +119,24 @@ fn shows_help_on_what_is_asked() {
     );
 }
 
+/// An option's other name shows the text of the one the manual has it
+/// under (test 1727).
+#[test]
+fn shows_help_on_an_option_s_other_names() {
+    for (name, heading) in [
+        ("--include", "    -i, --show-headers\n"),
+        ("--eprt", "    --disable-eprt\n"),
+        ("--epsv", "    --disable-epsv\n"),
+        ("--ftp-ssl", "    --ssl\n"),
+        ("--ftp-ssl-reqd", "    --ssl-reqd\n"),
+    ] {
+        let run = curl(&["--help", name]);
+        assert_eq!((run.code, &run.stderr[..]), (0, ""), "{name}");
+        assert!(run.stdout.starts_with(heading), "{name}: {}", run.stdout);
+        assert!(run.stdout.len() > heading.len() + 40, "{name}");
+    }
+}
+
 /// `--manual` shows the whole manual.
 #[test]
 fn shows_the_manual() {

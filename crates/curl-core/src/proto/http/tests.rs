@@ -5443,6 +5443,52 @@ fn a_tunnelled_request_carries_no_proxy_authorization() {
     }
 }
 
+/// The method picked of those one host offers is not used with the next a
+/// redirect leads to: it is asked first, before it is sent a login by a
+/// method that shows it (test 1753); unless the application lets
+/// credentials follow, whose method goes along with them.
+#[test]
+fn a_redirect_s_host_is_asked_before_it_is_sent_a_login() {
+    let asks: &[u8] =
+        b"HTTP/1.1 401 No\r\nWWW-Authenticate: Basic realm=\"r\"\r\nContent-Length: 0\r\n\r\n";
+    let sends_on: &[u8] =
+        b"HTTP/1.1 302 On\r\nLocation: http://you:yours@second.example/\r\nContent-Length: 0\r\n\r\n";
+    for unrestricted in [false, true] {
+        let replies: &[&[u8]] = if unrestricted {
+            &[asks, sends_on, OK]
+        } else {
+            &[asks, sends_on, asks, OK]
+        };
+        let (mut m, talk, _) = server(replies, false);
+        let ran = get(&mut m, "/", talk, |o| {
+            o.set_url(Some(b"http://iam:myself@first.example/"))
+                .unwrap();
+            o.set_proxy_url(Some(format!("127.0.0.1:{PORT}").into_bytes()))
+                .unwrap();
+            o.http.auth = crate::options::HttpAuth(AuthMethods::ANY);
+            o.http.unrestricted_auth = unrestricted;
+            o.http.follow = Follow::All;
+        });
+        assert_eq!(ran.result, Ok(()), "{:?}", ran.seen.text());
+        let text = String::from_utf8_lossy(&ran.request).into_owned();
+        let logins: Vec<(bool, Option<&str>)> = text
+            .split_terminator("\r\n\r\n")
+            .map(|r| {
+                let login = r.lines().find_map(|l| l.strip_prefix("Authorization: "));
+                (r.starts_with("GET http://second.example/"), login)
+            })
+            .collect();
+        let first = [(false, None), (false, Some("Basic aWFtOm15c2VsZg=="))];
+        assert_eq!(logins[..2], first, "{text}");
+        let second = Some("Basic eW91OnlvdXJz");
+        if unrestricted {
+            assert_eq!(logins[2..], [(true, second)], "{text}");
+        } else {
+            assert_eq!(logins[2..], [(true, None), (true, second)], "{text}");
+        }
+    }
+}
+
 /// A transfer handed whole to a proxy says it spoke the proxy's scheme
 /// (`CURLINFO_SCHEME`, from `conn->scheme`), so an FTP URL asked of an
 /// HTTP proxy reports HTTP, whose headers the tool then shows (test 79).

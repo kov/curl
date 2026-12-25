@@ -18,24 +18,35 @@ use crate::proto::GateKey;
 /// first request over a network is addressed, before that request's gate
 /// is decided ([`FirstOrigin::lend`]), so every gate compares with one.
 #[derive(Debug)]
-pub(crate) struct FirstOrigin(Option<Origin>);
+pub(crate) struct FirstOrigin {
+    peer: Option<Origin>,
+    /// A request of the run went to another origin, as only a redirect
+    /// makes one do.
+    left: bool,
+}
 
 impl FirstOrigin {
     /// A run's before its first request.
     pub(crate) fn fresh() -> FirstOrigin {
-        FirstOrigin(None)
+        FirstOrigin {
+            peer: None,
+            left: false,
+        }
     }
 
     /// A pushed stream's run, which makes no first request of its own:
     /// the first origin of the request it was promised on (C links the
     /// pushed handle's `initial_origin` to its parent's).
     pub(crate) fn inherited(first: Origin) -> FirstOrigin {
-        FirstOrigin(Some(first))
+        FirstOrigin {
+            peer: Some(first),
+            left: false,
+        }
     }
 
     /// The transfer starts over.
     pub(crate) fn reset(&mut self) {
-        self.0 = None;
+        *self = FirstOrigin::fresh();
     }
 
     /// What a request of this run to `peer` decides its gate by: the
@@ -45,9 +56,12 @@ impl FirstOrigin {
     /// than copied; `unrestricted` lets credentials follow it anywhere
     /// (`CURLOPT_UNRESTRICTED_AUTH`).
     pub(crate) fn lend(&mut self, peer: &Origin, unrestricted: bool) -> Origins<'_> {
+        let first = self.peer.get_or_insert_with(|| peer.clone());
+        self.left |= **first != **peer;
         Origins {
-            first: self.0.get_or_insert_with(|| peer.clone()),
+            first,
             unrestricted,
+            left: self.left,
         }
     }
 }
@@ -58,6 +72,7 @@ impl FirstOrigin {
 pub(crate) struct Origins<'r> {
     first: &'r Origin,
     unrestricted: bool,
+    left: bool,
 }
 
 impl<'r> Origins<'r> {
@@ -69,6 +84,7 @@ impl<'r> Origins<'r> {
         CredentialGate {
             same,
             trusted: same || self.unrestricted,
+            pick_follows: self.unrestricted && self.left,
         }
     }
 
@@ -85,6 +101,7 @@ impl CredentialGate {
         CredentialGate {
             same: true,
             trusted: true,
+            pick_follows: false,
         }
     }
 }
@@ -97,6 +114,7 @@ impl CredentialGate {
 pub(crate) struct CredentialGate {
     same: bool,
     trusted: bool,
+    pick_follows: bool,
 }
 
 impl CredentialGate {
@@ -108,6 +126,14 @@ impl CredentialGate {
         self.trusted.then_some(OriginTrusted(()))
     }
 
+    /// Whether the authentication method picked for the origin before is
+    /// used with this one, without asking it: only in a transfer that was
+    /// redirected away from its first, and whose credentials go along
+    /// (`CURLOPT_UNRESTRICTED_AUTH`, `this_is_a_follow`).
+    pub(crate) fn pick_follows(&self) -> bool {
+        self.pick_follows
+    }
+
     /// The gate of a request to `now` in a transfer that started at
     /// `first`, for a test's own request.
     #[cfg(test)]
@@ -116,6 +142,7 @@ impl CredentialGate {
         CredentialGate {
             same,
             trusted: same || unrestricted,
+            pick_follows: unrestricted && !same,
         }
     }
 }
@@ -271,6 +298,13 @@ mod tests {
         assert!(same.same_origin().is_some() && same.trusted().is_some());
         let followed = first.lend(&there, true).gate(&there, key());
         assert!(followed.same_origin().is_none() && followed.trusted().is_some());
+        // The method picked goes along from where it was first left, back
+        // to the first origin too, with credentials let follow.
+        assert!(!opened.pick_follows() && !other.pick_follows());
+        assert!(followed.pick_follows());
+        assert!(first.lend(&here, true).gate(&here, key()).pick_follows());
+        first.reset();
+        assert!(!first.lend(&here, true).gate(&here, key()).pick_follows());
         first.reset();
         let anew = first.lend(&there, false).gate(&there, key());
         assert!(anew.same_origin().is_some() && anew.trusted().is_some());

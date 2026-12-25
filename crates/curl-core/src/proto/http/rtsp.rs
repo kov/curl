@@ -583,10 +583,15 @@ impl Request {
         // (`Curl_http_output_auth` with `HTTPREQ_GET`).
         let credentials = self.base.credentials.as_ref().map(Credentials::secret);
         let (auth_state, options) = cx.easy_mut().auth_with_options();
-        auth_state.side(Side::Proxy).finish();
+        let side = auth_state.side(Side::Proxy);
+        if let Some(proxy) = lease.conn().http_proxy_peer() {
+            side.tie(proxy, false);
+        }
+        side.finish();
         let request = AuthRequest {
             side: Side::Host,
-            origin: self.base.peer(),
+            origin: self.base.shared_peer(),
+            pick_follows: self.base.gate().pick_follows(),
             method,
             uri: &stream_uri,
             get_or_head: true,

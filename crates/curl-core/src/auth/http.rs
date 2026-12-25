@@ -12,6 +12,7 @@ use super::digest::{Digest, DigestError};
 use super::digest_sspi::{self, Refused, SspiDigest, SspiDigestNote};
 use super::gate::OriginTrusted;
 use crate::conn::Peer;
+use crate::multi::state::Origin;
 use crate::options::{AuthMethods, ProxyGeneration};
 use crate::sspi::Sspi;
 
@@ -154,6 +155,10 @@ impl Auth {
 pub(crate) struct PeerAuth {
     /// The methods the transfer may use.
     want: AuthMethods,
+    /// The peer the methods in `picked` and `avail` were offered by and
+    /// picked for (`authhost_origin`, `authproxy_peer`): a request to
+    /// another forgets them first ([`PeerAuth::tie`]).
+    of: Option<Origin>,
     /// The method chosen. Kept from one transfer to the next, as the
     /// handle keeps it.
     picked: Picked,
@@ -307,7 +312,12 @@ pub(crate) struct AuthRequest<'r> {
     /// Whether the peer is the origin or the proxy.
     pub(crate) side: Side,
     /// The peer authenticated with.
-    pub(crate) origin: &'r Peer,
+    pub(crate) origin: &'r Origin,
+    /// The method picked for another origin is used with this one too
+    /// ([`CredentialGate::pick_follows`]).
+    ///
+    /// [`CredentialGate::pick_follows`]: super::gate::CredentialGate::pick_follows
+    pub(crate) pick_follows: bool,
     /// The method as the request line names it.
     pub(crate) method: &'r [u8],
     /// The path and query, as the URL holds them.
@@ -407,6 +417,22 @@ impl PeerAuth {
         };
     }
 
+    /// The next request goes to `peer`: what another offered, and the
+    /// method picked of it, are forgotten, so that `peer` is asked before
+    /// it is sent a login by a method that shows it; unless the pick
+    /// `follows` the transfer from one origin to the next
+    /// (`auth_tie_to_peer`).
+    pub(crate) fn tie(&mut self, peer: &Origin, follows: bool) {
+        if self.of.as_ref().is_some_and(|of| **of == **peer) {
+            return;
+        }
+        if !follows {
+            self.picked = Picked::NotYet;
+            self.avail = AuthMethods::NONE;
+        }
+        self.of = Some(peer.clone());
+    }
+
     /// What `request`, with `credentials`, sends to authenticate with
     /// the peer (`Curl_http_output_auth`, `output_auth_headers`).
     /// `custom` says the application sends its own Authorization, which
@@ -421,6 +447,7 @@ impl PeerAuth {
         random: impl FnOnce(&mut [u8; 12]) -> Result<(), ()>,
         said: &mut DigestSaid,
     ) -> Result<Output, OutputError> {
+        self.tie(request.origin, request.pick_follows);
         // A message signature signs with its own key, and Negotiate with
         // the library's credentials, credentials or not
         // (`Curl_http_output_auth`).
@@ -1186,6 +1213,10 @@ mod tests {
     use crate::conn::Scheme;
     use crate::tls::Hashes;
 
+    fn shared(host: &[u8]) -> Origin {
+        curl_alloc::TryArc::try_new(Peer::new(HTTP, host.to_vec(), 80, None)).unwrap()
+    }
+
     const HTTP: Scheme = Scheme::HTTP;
 
     /// Methods are read at the start of each comma-separated part, whole
@@ -1706,7 +1737,7 @@ mod tests {
     /// acted on leaves what it offered open for the next (`avail`).
     #[test]
     fn keeps_digest_for_its_origin_and_credentials() {
-        let peer = |host: &[u8]| Peer::new(HTTP, host.to_vec(), 80, None);
+        let peer = |host: &[u8]| shared(host);
         let creds = |password: &[u8]| Credentials::of_options(b"u", password, b"");
         let read = |auth: &mut PeerAuth| {
             let digest = Digest::decode(b"realm=\"r\", nonce=\"n\"", Hashes::NONE).unwrap();
@@ -1720,13 +1751,14 @@ mod tests {
             auth.apply(None, false, challenges, &peer(b"a"), None)
                 .unwrap();
         };
-        let answers = |auth: &mut PeerAuth, at: &Peer, c: &Credentials| {
+        let answers = |auth: &mut PeerAuth, at: &Origin, c: &Credentials| {
             let request = AuthRequest {
                 side: Side::Host,
                 origin: at,
                 method: b"GET",
                 uri: b"/",
                 get_or_head: true,
+                pick_follows: false,
                 trusted: Some(OriginTrusted::testing()),
             };
             let out = auth
@@ -1801,16 +1833,17 @@ mod tests {
     /// `Curl_input_digest` does.
     #[test]
     fn digest_says_why_it_starts_over() {
-        let peer = |host: &[u8]| Peer::new(HTTP, host.to_vec(), 80, None);
+        let peer = |host: &[u8]| shared(host);
         let creds = |password: &[u8]| Credentials::of_options(b"u", password, b"");
         let (a, b) = (peer(b"a"), peer(b"b"));
-        let restarted = |auth: &mut PeerAuth, at: &Peer, c: &Credentials| {
+        let restarted = |auth: &mut PeerAuth, at: &Origin, c: &Credentials| {
             let request = AuthRequest {
                 side: Side::Host,
                 origin: at,
                 method: b"GET",
                 uri: b"/",
                 get_or_head: true,
+                pick_follows: false,
                 trusted: Some(OriginTrusted::testing()),
             };
             let mut said = DigestSaid::default();
@@ -1900,12 +1933,58 @@ mod tests {
         assert!(asked(&auth).host.done);
     }
 
+    /// The method picked for one peer is not used with another, nor what
+    /// the one offered picked from, unless it follows the transfer there
+    /// (`auth_tie_to_peer`, tests 1753 to 1755).
+    #[test]
+    fn the_method_picked_is_its_peer_s() {
+        let (a, b) = (shared(b"a"), shared(b"b"));
+        let basic = AuthMethods::BASIC;
+        let sends = |auth: &mut PeerAuth, at: &Origin, pick_follows| {
+            let request = AuthRequest {
+                side: Side::Host,
+                origin: at,
+                pick_follows,
+                method: b"GET",
+                uri: b"/",
+                get_or_head: true,
+                trusted: Some(OriginTrusted::testing()),
+            };
+            let secret = Some(Secret::new(b"u", b"p", b""));
+            let mut said = DigestSaid::default();
+            let out = auth.output(secret, false, &request, |_| Ok(()), &mut said);
+            out.unwrap().header.is_some()
+        };
+        let picked = || {
+            let mut auth = PeerAuth::default();
+            auth.start(AuthMethods::ANY);
+            assert!(!sends(&mut auth, &a, false), "it is asked first");
+            auth.apply(Some(basic), false, offered(basic), &a, None)
+                .unwrap();
+            assert!(sends(&mut auth, &a, false));
+            auth
+        };
+        let mut auth = picked();
+        assert!(!sends(&mut auth, &b, false), "another is asked first");
+        assert!(!sends(&mut auth, &a, false), "and it anew");
+        let mut auth = picked();
+        assert!(sends(&mut auth, &b, true), "it follows");
+        assert!(sends(&mut auth, &b, false), "and is the other's then");
+        assert!(!sends(&mut auth, &a, false));
+        let mut auth = picked();
+        auth.avail = basic;
+        auth.tie(&a, false);
+        assert_eq!(auth.avail, basic);
+        auth.tie(&b, false);
+        assert_eq!(auth.avail, AuthMethods::NONE);
+    }
+
     /// Basic and Digest only with a user or a password, Bearer only with
     /// a token; a token sent only where the application sends no
     /// Authorization of its own.
     #[test]
     fn picks_and_sends_by_what_the_credentials_have() {
-        let peer = Peer::new(HTTP, b"h".to_vec(), 80, None);
+        let peer = shared(b"h");
         let (none, b, br) = (AuthMethods::NONE, AuthMethods::BASIC, AuthMethods::BEARER);
         let pick = |secret: Secret<'_>, methods| {
             let mut auth = Auth::default();
@@ -1940,6 +2019,7 @@ mod tests {
             method: b"GET",
             uri: b"/",
             get_or_head: true,
+            pick_follows: false,
             trusted: Some(OriginTrusted::testing()),
         };
         let send = |c: &Credentials, custom| {
@@ -1964,13 +2044,14 @@ mod tests {
     /// the request is signed where it is made. A proxy never uses it.
     #[test]
     fn aws_sigv4_is_used_at_once_and_never_by_a_proxy() {
-        let peer = Peer::new(HTTP, b"h".to_vec(), 80, None);
+        let peer = shared(b"h");
         let request = AuthRequest {
             side: Side::Host,
             origin: &peer,
             method: b"GET",
             uri: b"/",
             get_or_head: true,
+            pick_follows: false,
             trusted: Some(OriginTrusted::testing()),
         };
         let sigv4 = AuthMethods::AWS_SIGV4;
@@ -2000,7 +2081,7 @@ mod tests {
     /// settings may not go to, and never to a proxy.
     #[test]
     fn a_message_signature_is_used_at_once_and_never_by_a_proxy() {
-        let peer = Peer::new(HTTP, b"h".to_vec(), 80, None);
+        let peer = shared(b"h");
         let sig = AuthMethods::HTTPSIG;
         for (secret, trusted, used) in [
             (None, true, sig),
@@ -2013,6 +2094,7 @@ mod tests {
                 method: b"GET",
                 uri: b"/",
                 get_or_head: true,
+                pick_follows: false,
                 trusted: trusted.then(OriginTrusted::testing),
             };
             let mut auth = Auth::default();

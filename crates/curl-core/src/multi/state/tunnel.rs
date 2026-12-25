@@ -367,7 +367,7 @@ fn udp_answer<H: Host>(
 }
 
 /// The proxy and what it is given, as the route has them.
-pub(super) fn proxy(route: &NetRoute) -> (&Peer, Option<Secret<'_>>, bool) {
+pub(super) fn proxy(route: &NetRoute) -> (&super::Origin, Option<Secret<'_>>, bool) {
     let proxy = route.proxy.as_ref().expect("a tunnel goes through a proxy");
     let secret = proxy.creds.as_deref().map(crate::conn::ProxyCreds::secret);
     (&proxy.peer, secret, proxy.kind == ProxyType::Http10)
@@ -455,6 +455,7 @@ pub(super) fn connect_head<H: Host>(
     let request = AuthRequest {
         side: Side::Proxy,
         origin: peer,
+        pick_follows: false,
         method,
         uri,
         get_or_head: true,

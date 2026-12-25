@@ -765,9 +765,9 @@ witness: curl-core proto::http::tests::the_application_s_credentials_stay_with_t
 file: crates/curl-core/src/auth/gate.rs
 witness: curl-core proto::http::tests::the_application_s_credentials_stay_with_the_first_origin
 --- old
-            first: self.0.get_or_insert_with(|| peer.clone()),
+        let first = self.peer.get_or_insert_with(|| peer.clone());
 --- new
-            first: self.0.insert(peer.clone()),
+        let first = self.peer.insert(peer.clone());
 
 === unrestricted auth is ignored
 file: crates/curl-core/src/auth/gate.rs

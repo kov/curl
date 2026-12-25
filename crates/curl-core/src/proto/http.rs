@@ -1499,8 +1499,8 @@ impl Request {
         // Without one, nothing goes to a proxy: its side is done at once,
         // as for its own peer.
         let (proxy_peer, proxy_secret) = match &forwarding {
-            Some((peer, creds)) => (&**peer, creds.as_deref().map(ProxyCreds::secret)),
-            None => (self.base.peer(), None),
+            Some((peer, creds)) => (peer, creds.as_deref().map(ProxyCreds::secret)),
+            None => (self.base.shared_peer(), None),
         };
         let now = cx.unix_time();
         let ed25519 = cx.easy().libraries().ed25519;
@@ -1513,6 +1513,7 @@ impl Request {
             let request = AuthRequest {
                 side: Side::Proxy,
                 origin: proxy_peer,
+                pick_follows: false,
                 method: self.method_line(http),
                 uri: &self.target,
                 get_or_head,
@@ -1533,6 +1534,12 @@ impl Request {
                 digest_said(cx, said, proxy_peer, proxy_secret);
                 made(output)?
             } else {
+                // One the request is tunnelled through is the one the
+                // methods are for all the same, a tunnel of another
+                // transfer's making included.
+                if let Some(proxy) = lease.conn().http_proxy_peer() {
+                    side.tie(proxy, false);
+                }
                 side.finish();
                 Output {
                     header: None,
@@ -1557,7 +1564,8 @@ impl Request {
         let http = &options.http;
         let request = AuthRequest {
             side: Side::Host,
-            origin: self.base.peer(),
+            origin: self.base.shared_peer(),
+            pick_follows: self.base.gate().pick_follows(),
             method: self.method_line(http),
             uri: &self.target,
             get_or_head,

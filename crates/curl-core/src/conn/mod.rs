@@ -2533,7 +2533,16 @@ impl Conn {
 
     /// Whether it goes through an HTTP proxy (`http_proxy.peer`).
     pub(crate) fn http_proxy(&self) -> bool {
-        matches!(&self.route, Route::Net(NetRoute { proxy: Some(p), .. }) if p.http())
+        self.http_proxy_peer().is_some()
+    }
+
+    /// The HTTP proxy it goes through, forwarding or tunnelling
+    /// (`http_proxy.peer`).
+    pub(crate) fn http_proxy_peer(&self) -> Option<&TryArc<Peer>> {
+        match &self.route {
+            Route::Net(NetRoute { proxy: Some(p), .. }) if p.http() => Some(&p.peer),
+            _ => None,
+        }
     }
 
     /// Whether it may serve a transfer whose route is `wanted` and whose

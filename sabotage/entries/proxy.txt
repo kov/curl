@@ -1361,7 +1361,8 @@ features: test-util
         let http = &options.http;
         let request = AuthRequest {
             side: Side::Host,
-            origin: self.base.peer(),
+            origin: self.base.shared_peer(),
+            pick_follows: self.base.gate().pick_follows(),
             method: self.method_line(http),
             uri: &self.target,
             get_or_head,
@@ -1379,7 +1380,8 @@ features: test-util
         let http = &options.http;
         let request = AuthRequest {
             side: Side::Host,
-            origin: self.base.peer(),
+            origin: self.base.shared_peer(),
+            pick_follows: self.base.gate().pick_follows(),
             method: self.method_line(http),
             uri: &self.target,
             get_or_head,

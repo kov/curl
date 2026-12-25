@@ -588,6 +588,8 @@ fn the_race_begins_before_a_late_a_as_aaaa_has_answered() {
             .unwrap_or_else(|| panic!("{needle}: {said}"))
     };
     assert!(at("init ip ballers") < at("resolve complete"), "{said}");
+    // AAAA's are the preferred: with them, A is not waited for at all.
+    assert!(!said.contains("still waiting"), "{said}");
     assert!(said.contains("family=2, dns=0"), "{said}");
     assert!(said.contains("family=2, dns=1"), "{said}");
 }

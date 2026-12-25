@@ -89,3 +89,19 @@ witness: curl-core proto::smtp::tests::a_mailbox_s_host_is_converted_where_it_ca
             Ok(Some(ascii)) => (Some(ascii), true),
             Err(crate::idn::NameRefused::Illegal(ascii)) => (Some(ascii), true),
             Ok(None) | Err(_) => (Some(copy(name)?), false),
+
+=== a name with a sharp s falls back to the conversion that makes it ss
+file: crates/curl-idn2/src/idn2.rs
+witness: curl-idn2 idn2::tests::names_convert_as_c_s_build_converts_them
+--- old
+        if rc != DISALLOWED || has_deviation(name) {
+--- new
+        if rc != DISALLOWED {
+
+=== a name 2008 refuses for any reason falls back to 2003's conversion
+file: crates/curl-idn2/src/idn2.rs
+witness: curl-idn2 idn2::tests::names_convert_as_c_s_build_converts_them
+--- old
+        if rc != DISALLOWED || has_deviation(name) {
+--- new
+        if rc == OK || has_deviation(name) {

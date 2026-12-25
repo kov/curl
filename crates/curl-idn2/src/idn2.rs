@@ -33,9 +33,16 @@ pub(crate) fn version_c() -> &'static CStr {
 const NFC_INPUT: c_int = 1;
 const TRANSITIONAL: c_int = 4;
 const NONTRANSITIONAL: c_int = 8;
-/// `IDN2_OK` and `IDN2_MALLOC`.
+/// `IDN2_OK`, `IDN2_MALLOC`, `IDN2_ENCODING_ERROR` and `IDN2_DISALLOWED`.
 const OK: c_int = 0;
 const MALLOC: c_int = -100;
+const ENCODING_ERROR: c_int = -200;
+const DISALLOWED: c_int = -304;
+/// The characters transitional processing maps to others where IDNA 2008
+/// does not, which makes a name with one another host's: the sharp s, the
+/// capital one, which maps to it, the final sigma, and the zero width
+/// non-joiner and joiner (`idn_has_deviation`).
+const DEVIATIONS: [&CStr; 5] = [c"\u{df}", c"\u{1e9e}", c"\u{3c2}", c"\u{200c}", c"\u{200d}"];
 /// The oldest libidn2 C asks for, which has non-transitional processing
 /// (`IDN2_VERSION_NUMBER >= 0x00140000`).
 const WANTED: &CStr = c"0.20.0";
@@ -44,6 +51,7 @@ unsafe extern "C" {
     fn idn2_check_version(req_version: *const c_char) -> *const c_char;
     fn idn2_lookup_ul(src: *const c_char, lookupname: *mut *mut c_char, flags: c_int) -> c_int;
     fn idn2_lookup_u8(src: *const u8, lookupname: *mut *mut u8, flags: c_int) -> c_int;
+    fn idn2_to_unicode_8zlz(input: *const c_char, output: *mut *mut c_char, flags: c_int) -> c_int;
     fn idn2_to_unicode_8z8z(input: *const c_char, output: *mut *mut c_char, flags: c_int) -> c_int;
     fn idn2_free(ptr: *mut c_void);
 }
@@ -113,6 +121,28 @@ fn lookup(name: &CStr, flags: c_int) -> (c_int, Made) {
     (rc, Made(out))
 }
 
+/// Whether `name`, in the encoding [`lookup`] takes, holds a character
+/// of [`DEVIATIONS`]. One the locale has no such character for is not in
+/// it; any other failure to tell counts as holding it.
+fn has_deviation(name: &CStr) -> bool {
+    let holds = |c: &[u8]| name.to_bytes().windows(c.len()).any(|w| w == c);
+    DEVIATIONS.iter().any(|c| {
+        if curl_os::UNICODE {
+            return holds(c.to_bytes());
+        }
+        let mut out = core::ptr::null_mut();
+        // SAFETY: a C string in, and a pointer libidn2 sets to a string of
+        // its own on success.
+        let rc = unsafe { idn2_to_unicode_8zlz(c.as_ptr(), &raw mut out, 0) };
+        let made = Made(out);
+        match rc {
+            OK => made.copied().map_or(true, |c| c.is_empty() || holds(&c)),
+            ENCODING_ERROR => false,
+            _ => true,
+        }
+    })
+}
+
 impl Idn for Idn2 {
     fn to_ascii(&self, name: &[u8]) -> Result<Unchecked, IdnFailure> {
         // SAFETY: a C string libidn2 compares its own version with.
@@ -124,9 +154,10 @@ impl Idn for Idn2 {
         let z = terminated(name)?;
         let name = CStr::from_bytes_with_nul(&z).expect("one NUL, at the end");
         // IDNA 2008 non-transitional, then 2003's transitional where 2008
-        // refuses the name (`idn_decode`).
+        // disallows a character, but not for a name that would then be
+        // another host's (`idn_decode`).
         let (rc, made) = lookup(name, NFC_INPUT | NONTRANSITIONAL);
-        if rc == OK {
+        if rc != DISALLOWED || has_deviation(name) {
             return answer(rc, made).map(Unchecked::new);
         }
         drop(made);
@@ -177,6 +208,24 @@ mod tests {
             Idn2.to_ascii("a\u{308}.test".as_bytes()),
             Idn2.to_ascii("\u{e4}.test".as_bytes())
         );
+        // A character IDNA 2008 disallows converts as 2003 has it, but
+        // not in a name with one the two convert differently, nor where
+        // 2008 refuses the name for another reason (test 1560).
+        assert_eq!(
+            Idn2.to_ascii("\u{1f600}.example".as_bytes()),
+            Ok(Unchecked::new(b"xn--e28h.example".to_vec()))
+        );
+        for refused in [
+            "\u{1f600}.stra\u{df}e.example",
+            "\u{1f600}.stra\u{1e9e}e.example",
+            "\u{1f600}.\u{3b1}\u{3c2}.example",
+            "a\u{200c}b.example",
+            "a\u{200d}b.example",
+            "a\u{5d0}b.example",
+        ] {
+            let got = Idn2.to_ascii(refused.as_bytes());
+            assert_eq!(got, Err(IdnFailure::Malformed), "{refused:?}");
+        }
         assert_eq!(
             Idn2.to_ascii(b"invalid-utf8-\xe2\x90.local"),
             Err(IdnFailure::Malformed)

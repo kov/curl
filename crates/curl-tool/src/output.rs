@@ -1313,7 +1313,7 @@ impl Stream {
             if at + 9 > line.len() {
                 break;
             }
-            if &line[at..at + 9] != b"filename=" {
+            if !line[at..at + 9].eq_ignore_ascii_case(b"filename=") {
                 // Not it: the next parameter.
                 while at < line.len() && line[at] != 0 && line[at] != b';' {
                     at += 1;
@@ -1942,7 +1942,8 @@ mod tests {
             );
         }
         assert_eq!(std::fs::read(&path).unwrap(), b"precious");
-        let line = b"Content-Disposition: attachment; filename=other\r\n";
+        // The parameter's name is read in any case.
+        let line = b"Content-Disposition: attachment; FileName=other\r\n";
         assert_eq!(
             out.stream()
                 .header(line, http, Some(200), None, HeaderOrigin::Header),
@@ -1954,7 +1955,7 @@ mod tests {
         assert_eq!(
             std::fs::read(dir.join("other")).unwrap(),
             b"HTTP/1.1 200 OK\r\nContent-Disposition: inline\r\n\
-              Content-Disposition: attachment; filename=other\r\nbody"
+              Content-Disposition: attachment; FileName=other\r\nbody"
         );
         // No body and no name: the URL's file at the end, with the lines.
         std::fs::remove_file(&path).unwrap();

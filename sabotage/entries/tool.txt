@@ -2321,3 +2321,11 @@ witness: curl-tool write_out::tests::url_parts_take_the_default_protocol
                 (facts.url, facts.default_protocol)
 --- new
                 (facts.url, None)
+
+=== `-J` reads the `filename=` of lower case only
+file: crates/curl-tool/src/output.rs
+witness: curl-tool output::tests::a_disposition_naming_no_file_makes_none
+--- old
+            if !line[at..at + 9].eq_ignore_ascii_case(b"filename=") {
+--- new
+            if &line[at..at + 9] != b"filename=" {

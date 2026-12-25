@@ -603,13 +603,25 @@ witness: curl-core cookie::tests::a_cookie_without_a_domain_goes_to_every_addres
 --- new
     let Some(domain) = domain.filter(|d| !d.is_empty()) else {
 
-=== an ignored Max-Age sets an expiry past 400 days
+=== a Max-Age that cannot be read makes a session cookie
 file: crates/curl-core/src/cookie.rs
 witness: curl-core cookie::tests::reads_max_age_and_expires_as_c
 --- old
-                    MaxAge::Ignored(left) => co.expires = Expiry::said(left, now),
+                    None => {}
+                }
+            } else if name.eq_ignore_ascii_case(b"expires")
 --- new
-                    MaxAge::Ignored(left) => co.expires = Expiry::written(left),
+                    None => co.expires = Expiry::SESSION,
+                }
+            } else if name.eq_ignore_ascii_case(b"expires")
+
+=== a negative Max-Age too large to read keeps its cookie
+file: crates/curl-core/src/cookie.rs
+witness: curl-core cookie::tests::reads_max_age_and_expires_as_c
+--- old
+        Number::Overflow if negative => return Some(MaxAge::BelowAny),
+--- new
+        Number::Overflow if negative => return None,
 
 === a server's expiry is stored uncapped
 file: crates/curl-core/src/cookie.rs

@@ -1058,13 +1058,12 @@ fn header_cookie<'a>(
                 }
             } else if name.eq_ignore_ascii_case(b"max-age") && !val.is_empty() {
                 match max_age(val, now) {
-                    MaxAge::Used(expires) => {
-                        co.expires = Expiry::said(expires, now);
+                    Some(MaxAge::Lasts(until)) => {
+                        co.expires = Expiry::said(until, now);
                         used_max_age = true;
                     }
-                    // Capped as a value used is, where C leaves it as read
-                    // (DIVERGENCE.md).
-                    MaxAge::Ignored(left) => co.expires = Expiry::said(left, now),
+                    Some(MaxAge::BelowAny) => co.expires = Expiry::said(1, now),
+                    None => {}
                 }
             } else if name.eq_ignore_ascii_case(b"expires")
                 && !val.is_empty()
@@ -1249,51 +1248,43 @@ mod expiry {
     }
 }
 
-/// What a `Max-Age` attribute does (`parse_maxage`).
+/// A `Max-Age` attribute that can be read (`parse_maxage`).
 enum MaxAge {
-    /// It counts, and sets the cookie's expiry time: a later `Expires` is
-    /// ignored.
-    Used(i64),
-    /// It is ignored, but leaves the expiry time as C's reading of it
-    /// does: 0 for no number, the number before trailing bytes, the
-    /// largest value for one too large; the 400-day cap then applies
-    /// to it as to any other.
-    Ignored(i64),
+    /// The cookie expires at this time, and a later `Expires` is ignored.
+    Lasts(i64),
+    /// Negative, and too large to read: the cookie expires at once, but a
+    /// later `Expires` still counts, as in C.
+    BelowAny,
 }
 
-/// `Max-Age`, optionally quoted and optionally negative: zero or a
-/// negative number expires the cookie at once; anything after the
-/// number, or a number too large to read, is ignored.
-fn max_age(val: &[u8], now: i64) -> MaxAge {
-    let (quoted, unquoted) = match val.strip_prefix(b"\"") {
-        Some(rest) => (true, rest),
-        None => (false, val),
+/// `Max-Age`, a number optionally quoted, on both sides, and optionally
+/// negative: zero or a negative number expires the cookie at once, one too
+/// large to read is the largest there is. None for anything else, which
+/// leaves the cookie's expiry as it was.
+fn max_age(val: &[u8], now: i64) -> Option<MaxAge> {
+    let unquoted = match val.strip_prefix(b"\"") {
+        Some(rest) => rest.strip_suffix(b"\"")?,
+        None => val,
     };
     let (negative, digits) = match unquoted.strip_prefix(b"-") {
         Some(rest) => (true, rest),
         None => (false, unquoted),
     };
+    if !digits.iter().all(u8::is_ascii_digit) {
+        return None;
+    }
     let n = match number(digits) {
-        Number::None => return MaxAge::Ignored(0),
-        // C reads no further than where the number started, so the
-        // attribute never ends there.
-        Number::Overflow => return MaxAge::Ignored(i64::MAX),
+        Number::None => return None,
+        Number::Overflow if negative => return Some(MaxAge::BelowAny),
+        Number::Overflow => i64::MAX,
         Number::Ok(n) => n,
     };
-    let len = digits.iter().take_while(|b| b.is_ascii_digit()).count();
-    let mut after = &digits[len..];
-    if quoted {
-        after = after.strip_prefix(b"\"").unwrap_or(after);
-    }
-    if !after.is_empty() {
-        return MaxAge::Ignored(n);
-    }
-    MaxAge::Used(if negative || n == 0 {
+    Some(MaxAge::Lasts(if negative || n == 0 {
         1
     } else {
         // Past the latest time, the latest.
         n.saturating_add(now)
-    })
+    }))
 }
 
 enum Number {

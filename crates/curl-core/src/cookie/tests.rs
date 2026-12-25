@@ -318,13 +318,10 @@ fn caps_expiry_at_400_days() {
 
 /// `Max-Age` and `Expires` as `parse_maxage` and `parse_expires` read
 /// them: the last date that can be read wins unless a `Max-Age` counted;
-/// a `Max-Age` with bytes after its number, or too large to read, does
-/// not count, but leaves the expiry time where C's reading of it left it:
-/// the number read (`60x` long past, so the cookie is not kept), or the
-/// largest time, then capped at 400 days as any other. C leaves those
-/// two uncapped, storing `99999999999x` and an overflowing number as
-/// 99999999999 and 9223372036854775807 (DIVERGENCE.md). Measured on the
-/// C build.
+/// a `Max-Age` that cannot be read, with bytes after its number or one
+/// quote of two, leaves the expiry as it was. One too large to read is the
+/// largest, capped at 400 days as any other; one as large and negative
+/// expires the cookie at once, unless an `Expires` follows.
 #[test]
 fn reads_max_age_and_expires_as_c() {
     let mut jar = running();
@@ -340,8 +337,25 @@ fn reads_max_age_and_expires_as_c() {
         ("minus0", "max-age=-0".to_owned()),
         ("junk", format!("{}; max-age=60x", date("2037"))),
         ("none", format!("{}; max-age=x", date("2037"))),
+        ("kept", "max-age=60; max-age=5x".to_owned()),
         ("huge", "max-age=99999999999999999999".to_owned()),
+        ("hugeq", "max-age=\"99999999999999999999\"".to_owned()),
+        (
+            "hugewins",
+            format!("max-age=99999999999999999999; {}", date("1999")),
+        ),
+        ("hugejunk", "max-age=99999999999999999999x".to_owned()),
         ("far", "max-age=99999999999x".to_owned()),
+        ("open", "max-age=\"60".to_owned()),
+        ("close", "max-age=60\"".to_owned()),
+        ("quotes", "max-age=\"".to_owned()),
+        ("minus", "max-age=-".to_owned()),
+        ("below", "max-age=-99999999999999999999".to_owned()),
+        (
+            "belowdate",
+            format!("max-age=-99999999999999999999; {}", date("2037")),
+        ),
+        ("belowjunk", "max-age=-99999999999999999999x".to_owned()),
         ("after", format!("max-age=x; {}", date("2037"))),
     ] {
         let line = format!("{name}=v; {attrs}");
@@ -351,11 +365,24 @@ fn reads_max_age_and_expires_as_c() {
     got.sort();
     let mut want: Vec<_> = [
         ("after", soon),
-        ("far", soon),
+        // Only a cookie that has expired is swept out as others are stored,
+        // `below` and `minus0` among them.
+        ("belowdate", soon),
+        ("belowjunk", 0),
+        ("close", 0),
+        ("far", 0),
         ("huge", soon),
+        ("hugejunk", 0),
+        ("hugeq", soon),
+        ("hugewins", soon),
+        ("junk", soon),
+        ("kept", NOW + 60),
         ("last", soon),
-        ("none", 0),
+        ("minus", 0),
+        ("none", soon),
+        ("open", 0),
         ("quoted", NOW + 60),
+        ("quotes", 0),
     ]
     .iter()
     .map(|(n, e)| format!("example.com\tFALSE\t/\tFALSE\t{e}\t{n}\tv"))
@@ -1469,8 +1496,7 @@ fn expiry_is_capped_without_overflowing() {
     let rounded = |now: i64| (now + MAX_AGE + 30) / 60 * 60;
     let far = "max-age=9223372036854775807";
     for (value, now, want) in [
-        // Too large to read: ignored, but the expiry left at the largest
-        // time, then capped (C leaves it uncapped; DIVERGENCE.md).
+        // Too large to read: the largest, capped.
         ("max-age=99999999999999999999", NOW, rounded(NOW)),
         // Where 400 days do not fit, the largest time.
         ("max-age=99999999999999999999", MAX - MAX_AGE - 30, MAX),

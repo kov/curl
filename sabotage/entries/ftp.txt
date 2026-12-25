@@ -1729,3 +1729,11 @@ witness: curl-core proto::ftp::list::tests::a_name_that_leaves_the_directory_is_
 (windows && matches!(b, b'\\' | b':'))
 --- new
 (windows && false)
+
+=== a listed link that points through another arrow is kept
+file: crates/curl-core/src/proto/ftp/list.rs
+witness: curl-core proto::ftp::list::tests::only_files_whose_names_match_are_kept
+--- old
+                .is_some_and(|t| t.windows(4).any(|w| w == b" -> "));
+--- new
+                .is_some_and(|_| false);

@@ -2,20 +2,17 @@
 file: crates/curl-core/src/conn/bind.rs
 witness: curl-core proto::http::tests::bind_trace::a_port_in_use_gives_way_to_the_next_of_the_range
 --- old
-        port = port.wrapping_add(1);
-        if port == 0 {
+        let port = bind.port + *passed;
 --- new
-        if port == 0 {
+        let port = bind.port;
 
 === a range is tried once more than its length
 file: crates/curl-core/src/conn/bind.rs
 witness: curl-core proto::http::tests::bind_trace::a_range_all_in_use_fails_to_bind
 --- old
-        tries -= 1;
-        if tries <= 0 {
+filter(|n| *n < bind.port_range)
 --- new
-        tries -= 1;
-        if tries < 0 {
+filter(|n| *n <= bind.port_range)
 
 === an address of the other family fails the transfer rather than the attempt
 file: crates/curl-core/src/conn/bind.rs
@@ -131,3 +128,32 @@ features: test-util,debug-hooks
         .find(|ip| ip.is_ipv6() == v6);
 --- new
         .next();
+
+=== a busy port found by a connect under way is not passed over
+file: crates/curl-core/src/conn/connect.rs
+witness: curl-core proto::http::tests::bind_trace::a_port_busy_at_its_connect_gives_way_to_the_next_of_the_range
+features: test-util
+--- old
+        if !a.passes_port(opening.dialing, error.as_ref()) {
+--- new
+        if true || !a.passes_port(opening.dialing, error.as_ref()) {
+
+=== a busy port's number is kept though the next connects
+file: crates/curl-core/src/report.rs
+witness: curl-core proto::http::tests::bind_trace::a_port_busy_at_its_connect_gives_way_to_the_next_of_the_range
+features: test-util
+--- old
+    pub(crate) fn forget_errno(&mut self) {
+        self.os_errno = None;
+--- new
+    pub(crate) fn forget_errno(&mut self) {
+
+=== an attempt passing a port over waits to be woken
+file: crates/curl-core/src/multi/cx.rs
+witness: curl-core proto::http::tests::bind_trace::an_attempt_passing_a_port_over_runs_again_at_once
+features: test-util
+--- old
+        self.step.report_mut().forget_errno();
+        self.step.mark_dirty();
+--- new
+        self.step.report_mut().forget_errno();

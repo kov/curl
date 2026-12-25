@@ -1891,7 +1891,8 @@ pub(crate) struct ConnectMachine {     // conn/connect.rs: one setup of one conn
     socks_retry: Option<socks::Family>, // the family a SOCKS5 handshake was retried in
 }
 enum Stage { Resolving(Option<Pending>), Racing(Racing), Dialed(Dialed) }
-struct Racing { eyeballs: Eyeballs, attempts: Vec<Attempt>, last_start: Option<Instant> }
+struct Racing { eyeballs: Eyeballs, attempts: Vec<Racer>, last_start: Option<Instant> }
+enum Racer { Open(Attempt), Again(Making) }   // Again: no socket, its local port was busy
 struct Attempt { remote: Remote, socket: Sock, link: Link }
 enum Link { Connect, Quic(Box<Quic>), Tunnel(Box<H3Proxy>) }   // what decides the attempt
 pub(crate) struct Dialed {             // connected to the first hop, its handshakes to make
@@ -2111,6 +2112,9 @@ by name with `SO_BINDTODEVICE`, else by its address (`Net::interface_address`, `
 a host's, resolved; then the ports of the range in turn. A failure closes the socket as one not
 opened; an address of the other family fails the attempt as `CouldntConnect`, letting the next
 address be tried, any other as `InterfaceFailed`. A socket the application connected is not bound.
+A port of the range a connect finds in use, as Windows' may of one its bind took, counts as one a
+bind found so: the attempt's socket is closed and the attempt is `Racer::Again` until the transfer's
+next run, asked for at once, makes another from the port after it (`cf_socket_next_port`).
 
 **The bind name** is resolved by a DNS filter of its own (`BindName`, held with the name's `Late`
 in the setup's `SetupNames`), for the families the connection may use, at port 80. The first

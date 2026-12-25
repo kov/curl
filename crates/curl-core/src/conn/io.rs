@@ -1834,6 +1834,9 @@ struct Binding {
     devices: Vec<Vec<u8>>,
     /// The local ports in use, which a bind is refused.
     in_use: Vec<u16>,
+    /// The local ports a bind takes and a connect refuses as in use, and
+    /// whether it says so only once it is under way.
+    busy: Vec<(u16, bool)>,
 }
 
 /// The first number a fake socket gets: past the descriptors a test
@@ -1907,6 +1910,13 @@ impl FakeNet {
     /// The local port `port` is in use: a bind to it is refused.
     pub fn with_port_in_use(self, port: u16) -> FakeNet {
         self.binding_with(|b| b.in_use.try_push(port).expect("a test's ports fit"))
+    }
+
+    /// The local port `port` is in use, as a connect from it finds,
+    /// `late`, once under way, or at once: a bind to it is taken, as
+    /// Windows takes one to a port in TIME_WAIT.
+    pub fn with_port_busy(self, port: u16, late: bool) -> FakeNet {
+        self.binding_with(|b| b.busy.try_push((port, late)).expect("a test's ports fit"))
     }
 
     fn binding_with(mut self, change: impl FnOnce(&mut Binding)) -> FakeNet {
@@ -2377,6 +2387,15 @@ struct Incoming {
 
 #[cfg(any(test, feature = "test-util"))]
 impl FakeSocket {
+    /// Whether a connect finds the port it is bound to busy, and if so
+    /// whether late.
+    fn busy(&self) -> Option<bool> {
+        let bound = (*self.bound.lock().expect("no test panics holding it"))?;
+        let busy = &self.binding.as_ref()?.busy;
+        let found = busy.iter().find(|(port, _)| *port == bound.port())?;
+        Some(found.1)
+    }
+
     /// Its peer; nothing is heard from an address without one.
     fn peer(&self) -> Peer {
         self.peer.unwrap_or(Peer::Silent)
@@ -2500,6 +2519,9 @@ impl Socket for FakeSocket {
     }
 
     fn take_error(&self) -> io::Result<Option<io::Error>> {
+        if self.busy() == Some(true) {
+            return Ok(Some(io::Error::from_raw_os_error(libc_errno::EADDRINUSE)));
+        }
         Ok(match self.peer() {
             Peer::Refuses | Peer::RefusesAfter(_) => {
                 Some(io::Error::from_raw_os_error(libc_errno::ECONNREFUSED))
@@ -2645,6 +2667,9 @@ impl Socket for FakeSocket {
             *addr, self.opened_for,
             "a fake socket connects where it was opened for"
         );
+        if self.busy() == Some(false) {
+            return Err(io::Error::from_raw_os_error(libc_errno::EADDRINUSE));
+        }
         if self.peer.is_none() {
             return Err(io::Error::from_raw_os_error(libc_errno::ECONNREFUSED));
         }

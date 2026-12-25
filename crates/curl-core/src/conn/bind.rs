@@ -406,7 +406,8 @@ pub(super) fn where_to_bind(
 
 /// Bind `socket`, about to connect to `remote`, `to` what it is to be
 /// bound to, a name's address as `names` have it or, for the first hop's
-/// own, `first`, that hop's addresses; to `bind`'s port. Whether it was
+/// own, `first`, that hop's addresses; to the first port of `bind`'s range
+/// that is free, past those `passed` over already. Whether it was
 /// bound to an address or a port (`bits.bound`), not merely to an
 /// interface by its name, or nothing; `None` while the name is still to
 /// resolve.
@@ -414,7 +415,7 @@ pub(super) fn bind_local(
     cx: &mut dyn ConnCx,
     socket: &dyn Socket,
     remote: SocketAddr,
-    bind: &LocalBind,
+    (bind, passed): (&LocalBind, &mut u16),
     to: BindTo,
     (names, first): (&SetupNames, Option<&Answer>),
 ) -> Result<Option<bool>, BindFailed> {
@@ -429,18 +430,18 @@ pub(super) fn bind_local(
             None => return Ok(None),
         },
     };
-    let mut port = bind.port;
     let mut at = match ip {
-        IpAddr::V4(_) => SocketAddr::new(ip, port),
-        IpAddr::V6(v6) => SocketAddr::V6(SocketAddrV6::new(v6, port, 0, scope)),
+        IpAddr::V4(_) => SocketAddr::new(ip, 0),
+        IpAddr::V6(v6) => SocketAddr::V6(SocketAddrV6::new(v6, 0, 0, scope)),
     };
     // The port is left for the connect to choose, if it is to choose
     // one; C ignores whether the system takes this.
     match socket.set(SocketOption::BindAddressNoPort) {
         Ok(()) | Err(_) => {}
     }
-    let mut tries = i32::from(bind.port_range);
     let error = loop {
+        let port = bind.port + *passed;
+        at.set_port(port);
         let error = match socket.bind(at) {
             Ok(()) => {
                 cx.info(format_args!("Local port: {port}"));
@@ -451,25 +452,31 @@ pub(super) fn bind_local(
         if error.kind() == io::ErrorKind::OutOfMemory {
             return Err(BindFailed::OutOfMemory);
         }
-        tries -= 1;
-        if tries <= 0 {
+        if !next_port(bind, passed) {
             break error;
         }
-        port = port.wrapping_add(1);
-        if port == 0 {
-            break error;
-        }
-        let tried = port - 1;
         cx.info(format_args!(
-            "Bind to local port {tried} failed, trying next"
+            "Bind to local port {port} failed, trying next"
         ));
-        at.set_port(port);
     };
     cx.socket_failed(&error);
     let n = error.raw_os_error().unwrap_or(0);
     let n = Text::<48>::clipped(format_args!("bind failed with errno {n}: ")).0;
     cx.fail_with(&[n.bytes(), ErrorText::of(&error).as_bytes()]);
     Err(BindFailed::Failed(ErrorKind::InterfaceFailed))
+}
+
+/// Pass over one more port of `bind`'s range, if there is one after the
+/// `passed` ones and the one just found busy (`cf_socket_next_port`).
+pub(super) fn next_port(bind: &LocalBind, passed: &mut u16) -> bool {
+    let next = passed.checked_add(1).filter(|n| *n < bind.port_range);
+    match next.filter(|n| bind.port.checked_add(*n).is_some()) {
+        Some(n) => {
+            *passed = n;
+            true
+        }
+        None => false,
+    }
 }
 
 /// The address the bind name stands for in the family connected over

@@ -17,7 +17,6 @@ witness: curl-core proto::http::tests::tcp_trace::a_losing_attempt_is_closed_as_
             Component::HappyEyeballs,
             format_args!("connect attempt #{i} successful"),
         );
-        let won = r.attempts.remove(i);
         let component = Dialing {
             route: &self.route,
             dial: self.dial,
@@ -27,7 +26,6 @@ witness: curl-core proto::http::tests::tcp_trace::a_losing_attempt_is_closed_as_
             a.discard(cx, component);
         }
 --- new
-        let won = r.attempts.remove(i);
         let component = Dialing {
             route: &self.route,
             dial: self.dial,
@@ -53,13 +51,11 @@ witness: curl-core proto::http::tests::tcp_trace::a_refused_socket_is_traced_as_
 file: crates/curl-core/src/conn/connect.rs
 witness: curl-core proto::http::tests::tcp_trace::a_refused_socket_is_traced_as_c
 --- old
-        cx.info_with(&[line.bytes()]);
+        self.fail_said(cx, error.as_ref());
         cx.of(component, format_args!("destroy"));
-        Ok(error)
 --- new
         cx.of(component, format_args!("destroy"));
-        cx.info_with(&[line.bytes()]);
-        Ok(error)
+        self.fail_said(cx, error.as_ref());
 
 === a connect that polls in error is taken for one decided by the socket's error alone
 file: crates/curl-core/src/conn/connect.rs
@@ -102,7 +98,7 @@ file: crates/curl-core/src/conn/connect.rs
 witness: curl-core proto::http::tests::tcp_trace::a_configurer_failing_a_socket_aborts_as_c
 --- old
             Configured::Abort => {
-                cx.net().close(Sock::new(socket, self.closer.clone()));
+                cx.net().close(Sock::new(socket, opening.closer.clone()));
 --- new
             Configured::Abort => {
                 cx.net().close(Sock::new(socket, Closer::System));

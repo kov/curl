@@ -322,7 +322,7 @@ struct Racing {
     last_failed: Option<(Option<io::Error>, ErrorKind)>,
     eyeballs: Eyeballs,
     /// The attempts running, oldest first.
-    attempts: Vec<Attempt>,
+    attempts: Vec<Racer>,
     /// When the last attempt started.
     last_start: Option<Instant>,
     /// The SOCKS proxy's target's addresses, found before the setup was
@@ -381,6 +381,11 @@ pub(crate) trait ConnCx: LayerCx {
     /// A socket for `address`: the application's opener's, which may
     /// change the address, or else the network's (`socket_open`).
     fn open_socket(&mut self, address: &mut Remote, kind: SocketKind) -> Opened;
+
+    /// An attempt begins anew at the transfer's next run, which is to come
+    /// at once: the number its failed connect left is forgotten
+    /// (`state.os_errno`, `Curl_multi_mark_dirty`).
+    fn run_again_anew(&mut self);
 
     /// Whether the application opens the sockets, with an opener of its
     /// own (`data->set.fopensocket`).
@@ -662,6 +667,8 @@ impl ConnCx for Plain<'_> {
             by_application: false,
         }
     }
+
+    fn run_again_anew(&mut self) {}
 
     fn application_opens(&self) -> bool {
         false
@@ -979,8 +986,54 @@ const AF_UNIX: u8 = 1;
 pub(crate) const AF_INET: u8 = 2;
 pub(crate) const AF_INET6: u8 = 10;
 
+/// An attempt running (C's `cf_ip_attempt`).
+#[derive(Debug)]
+enum Racer {
+    /// With its socket, connecting.
+    Open(Attempt),
+    /// Without one: its connect found the local port busy, and the next
+    /// run makes it again, from the next port (`cf_tcp_connect`).
+    Again(Making),
+}
+
+impl Racer {
+    fn open(&self) -> Option<&Attempt> {
+        match self {
+            Racer::Open(a) => Some(a),
+            Racer::Again(_) => None,
+        }
+    }
+
+    fn open_mut(&mut self) -> Option<&mut Attempt> {
+        match self {
+            Racer::Open(a) => Some(a),
+            Racer::Again(_) => None,
+        }
+    }
+
+    /// The attempt goes (`cf_ip_attempt_free`).
+    fn discard(self, cx: &mut dyn ConnCx, component: Component) {
+        match self {
+            Racer::Open(a) => a.discard(cx, component),
+            Racer::Again(_) => cx.of(component, format_args!("destroy")),
+        }
+    }
+}
+
+/// What an attempt's socket is made for (`cf_socket_ctx`).
+#[derive(Debug)]
+struct Making {
+    remote: Remote,
+    /// What the debug build's knobs make its socket's filter do, read as
+    /// the attempt was made (`cf_socket_ctx_init`).
+    knobs: SocketKnobs,
+    /// How many ports of the range its local end is bound in were passed
+    /// over, busy, a bind or a connect finding them so (`port_offset`).
+    ports_passed: u16,
+}
+
 /// A socket connecting to one address, and over it what decides the
-/// attempt (C's `cf_ip_attempt` and its filter).
+/// attempt (C's filter).
 #[derive(Debug)]
 struct Attempt {
     remote: Remote,
@@ -988,6 +1041,8 @@ struct Attempt {
     /// What the debug build's knobs make its socket's filter do, read as
     /// the attempt was made (`cf_socket_ctx_init`).
     knobs: SocketKnobs,
+    /// The ports passed over, as `Making` has them.
+    ports_passed: u16,
     /// Its end here, as the system said when last asked (C's
     /// `ctx->ip.local_*`, which `set_local_ip` sets): as its connect
     /// started, and again as it connected.
@@ -1303,7 +1358,11 @@ impl ConnectMachine {
             Stage::Racing(r) => (&r.attempts[..], None),
             Stage::Dialed(d) => (&[][..], Some(d.stream.socket())),
         };
-        running.iter().map(|a| a.socket.socket()).chain(dialed)
+        running
+            .iter()
+            .filter_map(Racer::open)
+            .map(|a| a.socket.socket())
+            .chain(dialed)
     }
 
     /// What the resolves it holds wait for (`Curl_async_pollset`): its
@@ -1355,6 +1414,7 @@ impl ConnectMachine {
         };
         running
             .iter()
+            .filter_map(Racer::open)
             .filter(|a| !matches!(a.link, Link::Bind(_)))
             .map(|a| (a.socket.socket(), a.link.wants()))
     }
@@ -1372,7 +1432,7 @@ impl ConnectMachine {
             Stage::Racing(r) => Reply::Racing(
                 r.attempts
                     .iter()
-                    .filter_map(|a| a.link.quic()?.reply_ms())
+                    .filter_map(|a| a.open()?.link.quic()?.reply_ms())
                     .min(),
             ),
             Stage::Resolving(_) | Stage::Resolved(_) => Reply::Racing(None),
@@ -1840,7 +1900,8 @@ impl ConnectMachine {
             },
             names,
             settings: &mut self.settings,
-            fastopen: setup.socket.fastopen,
+            closer: &self.closer,
+            setup,
         };
         match r.check(cx, &mut opening) {
             Checked::Pending => r.checked(cx),
@@ -1907,7 +1968,7 @@ impl ConnectMachine {
             Checked::Pending | Checked::Gone(..) => {}
             Checked::Failed(i, error) => {
                 // Traced; whatever the new attempt comes to supersedes it.
-                let superseded = r.attempts.remove(i).fail(cx, component, error)?;
+                let superseded = r.decided_one(i).fail(cx, component, error)?;
                 drop(superseded);
             }
             Checked::QuicFailed(i, _) => r.attempts.remove(i).discard(cx, component),
@@ -1927,11 +1988,6 @@ impl ConnectMachine {
                 (Remote::Unix(peer), None)
             }
         };
-        let kind = if self.dialing().first_hop_quic() || self.dial == super::Dial::Udp {
-            SocketKind::Datagram
-        } else {
-            SocketKind::Stream
-        };
         // Its first connect, before its socket is opened.
         let (filters, n) = attempt_filters(self.dialing(), false);
         attempt_said(cx, &filters[..n], None);
@@ -1946,114 +2002,34 @@ impl ConnectMachine {
                 "determined scope_id={scope} for link-local address from local interface"
             )),
         }
-        // The knobs are read as the socket's filter is made; an IPv6
-        // socket the library opens itself may be made to fail
-        // (`cf_socket_ctx_init`, `socket_open`).
-        let knobs = cx.net().socket_knobs();
-        if knobs.fails_ipv6()
-            && matches!(remote, Remote::Inet(SocketAddr::V6(_)))
-            && !cx.application_opens()
-        {
-            cx.fail_with(&[b"CURL_DBG_SOCK_FAIL_IPV6: failed to open socket"]);
-            return self.not_opened(cx, None, ErrorKind::CouldntConnect);
-        }
-        let opened = cx.open_socket(&mut remote, kind);
-        // The system's own `socket()` that failed keeps its number, the
-        // application's opener's does not (`socket_open`).
-        if let Err(error) = &opened.socket
-            && !opened.by_application
-        {
-            cx.socket_failed(error);
-        }
-        let socket = match opened.socket {
-            Ok(socket) => socket,
-            Err(error) if !opened.by_application && error.kind() == io::ErrorKind::OutOfMemory => {
-                return Err(ConnectError::OutOfMemory);
-            }
-            Err(error) => {
-                // Neither address is known yet (`set_remote_ip`).
-                let why = ErrorText::of(&error);
-                cx.fail_with(&[b"failed to open socket: ", why.as_bytes()]);
-                return self.not_opened(cx, None, ErrorKind::CouldntConnect);
-            }
+        // The knobs are read as the socket's filter is made
+        // (`cf_socket_ctx_init`).
+        let making = Making {
+            remote: remote.clone(),
+            knobs: cx.net().socket_knobs(),
+            ports_passed: 0,
         };
-        // Windows' IPv6 sockets reach IPv4 peers too, by their mapped
-        // addresses, whatever the system's default; C ignores whether this
-        // takes.
-        #[cfg(windows)]
-        if let Remote::Inet(SocketAddr::V6(_)) = remote {
-            match socket.set(SocketOption::DualStack) {
-                Ok(()) | Err(_) => {}
-            }
-        }
-        trace_trying(cx, &remote);
-        // Only TCP's are set (`is_tcp`): neither a Unix socket nor
-        // QUIC's UDP one.
-        let tcp = matches!(remote, Remote::Inet(_)) && kind == SocketKind::Stream;
-        if tcp {
-            set_up(cx, &*socket, setup.socket);
-            #[cfg(windows)]
-            if let Remote::Inet(at) = remote {
-                give_up_on_loopback(&*socket, at);
-            }
-        }
-        let connected = match cx.configure_socket(&*socket) {
-            Configured::Ok => false,
-            Configured::AlreadyConnected => true,
-            Configured::Abort => {
-                cx.net().close(Sock::new(socket, self.closer.clone()));
-                return self.not_opened(cx, Some(&remote), ErrorKind::AbortedByCallback);
-            }
-        };
-        // The local end is bound as the route says, for the address's
-        // family (`cf_socket_bind_local_sa`); a failure closes the socket,
-        // and one for the family alone lets the next address be tried.
-        let dialing = Dialing {
-            route: &self.route,
-            dial: self.dial,
-        };
-        let mut bind = None;
-        if let (Some(local), Remote::Inet(at)) = (self.route.local(), &remote)
-            && !connected
-        {
-            let scope = setup
-                .scope
-                .or(self.route.destination().scope())
-                .map_or(0, NonZeroU32::get);
-            match where_to_bind(cx, &*socket, *at, local, scope, dialing, names) {
-                Ok(to) => bind = Some(to),
-                Err(failed) => {
-                    cx.net().close(Sock::new(socket, self.closer.clone()));
-                    if failed == BindFailed::OutOfMemory {
-                        return Err(ConnectError::OutOfMemory);
-                    }
-                    return self.not_opened(cx, Some(&remote), failed.kind());
-                }
-            }
-        }
         let Stage::Racing(r) = &mut self.stage else {
             unreachable!("an attempt is made in a race");
         };
-        r.attempts
-            .try_push(Attempt {
-                remote: remote.clone(),
-                socket: Sock::new(socket, self.closer.clone()),
-                knobs,
-                local: None,
-                link: Link::Bind(ToOpen {
-                    bind,
-                    by_application: opened.by_application,
-                    connected,
-                }),
-            })
-            .expect("reserved");
-        let i = r.attempts.len() - 1;
         let mut opening = Opening {
-            dialing,
+            dialing: Dialing {
+                route: &self.route,
+                dial: self.dial,
+            },
             names,
             settings: &mut self.settings,
-            fastopen: setup.socket.fastopen,
+            closer: &self.closer,
+            setup,
         };
+        let made = match making.make(cx, &mut opening) {
+            Ok(made) => made,
+            Err(decided) => return self.decided(cx, setup, decided, now),
+        };
+        // The application's opener may have changed the address.
+        remote = made.remote.clone();
+        r.attempts.try_push(Racer::Open(made)).expect("reserved");
+        let i = r.attempts.len() - 1;
         if let Some(decided) = r.open(i, cx, &mut opening) {
             return self.decided(cx, setup, decided, now);
         }
@@ -2082,7 +2058,7 @@ impl ConnectMachine {
             Checked::Won(i) => return self.won(cx, setup, i, now),
             Checked::OutOfMemory => return Err(ConnectError::OutOfMemory),
             Checked::Failed(i, error) => {
-                let failure = r.attempts.remove(i).fail(cx, component, error)?;
+                let failure = r.decided_one(i).fail(cx, component, error)?;
                 (failure, ErrorKind::CouldntConnect)
             }
             Checked::QuicFailed(i, kind) => {
@@ -2243,24 +2219,6 @@ impl ConnectMachine {
         curl_alloc::try_box(quic).map_err(oom)
     }
 
-    /// An attempt whose socket did not open, or was closed as it was set,
-    /// goes, none of the socket's own errors being its reason
-    /// (`ctx->sockerr`): the race goes on without it.
-    fn not_opened(
-        mut self,
-        cx: &mut dyn ConnCx,
-        remote: Option<&Remote>,
-        kind: ErrorKind,
-    ) -> Result<Drove, ConnectError> {
-        say_not_opened(cx, self.dialing().socket_component(), remote, kind, None);
-        let of = asking(&self.route);
-        let Stage::Racing(r) = &mut self.stage else {
-            unreachable!("an attempt is made in a race");
-        };
-        r.failed(cx, of, None, kind)
-            .map(|p| Drove::Connecting(self, p))
-    }
-
     /// The race's attempt `i` connected: the others close, and the
     /// connection is up, or dialed for the handshakes over it. One whose
     /// QUIC connection to an HTTP/3 proxy is up races on, its tunnel to
@@ -2277,15 +2235,15 @@ impl ConnectMachine {
         let Stage::Racing(r) = &mut self.stage else {
             unreachable!("only a race is won");
         };
-        if to_proxy && let Link::Quic(_) = r.attempts[i].link {
-            let Link::Quic(quic) = std::mem::replace(&mut r.attempts[i].link, Link::Connect) else {
-                unreachable!("matched");
-            };
+        let won = r.decided_one(i);
+        if to_proxy && let Link::Quic(quic) = won.link {
             let Ok(tunnel) = curl_alloc::try_box(H3Proxy::new(quic, udp)) else {
+                cx.net().close(won.socket);
                 r.close_all(cx.net());
                 return Err(ConnectError::OutOfMemory);
             };
-            r.attempts[i].link = Link::Tunnel(tunnel);
+            let link = Link::Tunnel(tunnel);
+            r.put_back(i, Racer::Open(Attempt { link, ..won }));
             let until = r
                 .last_start
                 .filter(|_| r.eyeballs.more())
@@ -2296,7 +2254,6 @@ impl ConnectMachine {
             Component::HappyEyeballs,
             format_args!("connect attempt #{i} successful"),
         );
-        let won = r.attempts.remove(i);
         let component = Dialing {
             route: &self.route,
             dial: self.dial,
@@ -2439,6 +2396,7 @@ impl ConnectMachine {
         running
             .iter_mut()
             .enumerate()
+            .filter_map(|(i, a)| Some((i, a.open_mut()?)))
             .filter_map(|(i, a)| match &mut a.link {
                 Link::Tunnel(t) => Some((i, &mut **t, a.socket.socket())),
                 Link::Connect | Link::Bind(_) | Link::Quic(_) | Link::Record(_) => None,
@@ -2699,11 +2657,128 @@ enum Checked {
 /// What an attempt's socket is opened with.
 struct Opening<'a> {
     dialing: Dialing<'a>,
-    names: &'a SetupNames,
+    names: &'a mut SetupNames,
     /// What the connection keeps, whether it is bound among it.
     settings: &'a mut ConnSettings,
-    /// TCP's fast open is asked for (`CURLOPT_TCP_FASTOPEN`).
-    fastopen: bool,
+    /// What closes the sockets the application opened.
+    closer: &'a Closer,
+    setup: DriveOptions,
+}
+
+impl Making {
+    /// The attempt with its socket, opened, set and shown the
+    /// application, and what it is to be bound to found
+    /// (`cf_socket_open_create`, `cf_socket_bind_local_sa`); a failure is
+    /// said as the socket's filter says it.
+    fn make(self, cx: &mut dyn ConnCx, opening: &mut Opening<'_>) -> Result<Attempt, Checked> {
+        let Making {
+            mut remote,
+            knobs,
+            ports_passed,
+        } = self;
+        let Opening { dialing, setup, .. } = *opening;
+        let component = dialing.socket_component();
+        let kind = if dialing.first_hop_quic() || dialing.dial == super::Dial::Udp {
+            SocketKind::Datagram
+        } else {
+            SocketKind::Stream
+        };
+        let not_opened = |cx: &mut dyn ConnCx, remote: Option<&Remote>, kind| {
+            say_not_opened(cx, component, remote, kind, None);
+            Checked::Gone(None, kind)
+        };
+        // An IPv6 socket the library opens itself may be made to fail
+        // (`socket_open`).
+        if knobs.fails_ipv6()
+            && matches!(remote, Remote::Inet(SocketAddr::V6(_)))
+            && !cx.application_opens()
+        {
+            cx.fail_with(&[b"CURL_DBG_SOCK_FAIL_IPV6: failed to open socket"]);
+            return Err(not_opened(cx, None, ErrorKind::CouldntConnect));
+        }
+        let opened = cx.open_socket(&mut remote, kind);
+        // The system's own `socket()` that failed keeps its number, the
+        // application's opener's does not (`socket_open`).
+        if let Err(error) = &opened.socket
+            && !opened.by_application
+        {
+            cx.socket_failed(error);
+        }
+        let socket = match opened.socket {
+            Ok(socket) => socket,
+            Err(error) if !opened.by_application && error.kind() == io::ErrorKind::OutOfMemory => {
+                return Err(Checked::OutOfMemory);
+            }
+            Err(error) => {
+                // Neither address is known yet (`set_remote_ip`).
+                let why = ErrorText::of(&error);
+                cx.fail_with(&[b"failed to open socket: ", why.as_bytes()]);
+                return Err(not_opened(cx, None, ErrorKind::CouldntConnect));
+            }
+        };
+        // Windows' IPv6 sockets reach IPv4 peers too, by their mapped
+        // addresses, whatever the system's default; C ignores whether this
+        // takes.
+        #[cfg(windows)]
+        if let Remote::Inet(SocketAddr::V6(_)) = remote {
+            match socket.set(SocketOption::DualStack) {
+                Ok(()) | Err(_) => {}
+            }
+        }
+        trace_trying(cx, &remote);
+        // Only TCP's are set (`is_tcp`): neither a Unix socket nor
+        // QUIC's UDP one.
+        let tcp = matches!(remote, Remote::Inet(_)) && kind == SocketKind::Stream;
+        if tcp {
+            set_up(cx, &*socket, setup.socket);
+            #[cfg(windows)]
+            if let Remote::Inet(at) = remote {
+                give_up_on_loopback(&*socket, at);
+            }
+        }
+        let connected = match cx.configure_socket(&*socket) {
+            Configured::Ok => false,
+            Configured::AlreadyConnected => true,
+            Configured::Abort => {
+                cx.net().close(Sock::new(socket, opening.closer.clone()));
+                return Err(not_opened(cx, Some(&remote), ErrorKind::AbortedByCallback));
+            }
+        };
+        // The local end is bound as the route says, for the address's
+        // family (`cf_socket_bind_local_sa`); a failure closes the socket,
+        // and one for the family alone lets the next address be tried.
+        let mut bind = None;
+        if let (Some(local), Remote::Inet(at)) = (dialing.route.local(), &remote)
+            && !connected
+        {
+            let scope = setup
+                .scope
+                .or(dialing.route.destination().scope())
+                .map_or(0, NonZeroU32::get);
+            match where_to_bind(cx, &*socket, *at, local, scope, dialing, opening.names) {
+                Ok(to) => bind = Some(to),
+                Err(failed) => {
+                    cx.net().close(Sock::new(socket, opening.closer.clone()));
+                    if failed == BindFailed::OutOfMemory {
+                        return Err(Checked::OutOfMemory);
+                    }
+                    return Err(not_opened(cx, Some(&remote), failed.kind()));
+                }
+            }
+        }
+        Ok(Attempt {
+            remote,
+            socket: Sock::new(socket, opening.closer.clone()),
+            knobs,
+            ports_passed,
+            local: None,
+            link: Link::Bind(ToOpen {
+                bind,
+                by_application: opened.by_application,
+                connected,
+            }),
+        })
+    }
 }
 
 impl Racing {
@@ -2715,7 +2790,12 @@ impl Racing {
         let dialing = opening.dialing;
         let (route, component) = (dialing.route, dialing.socket_component());
         for i in 0..self.attempts.len() {
-            let a = &mut self.attempts[i];
+            let Racer::Open(a) = &mut self.attempts[i] else {
+                match self.make_again(i, cx, opening) {
+                    None => continue,
+                    Some(decided) => return decided,
+                }
+            };
             let socket = a.socket.socket();
             // A tunnel's is said as the transfer drives it.
             if !matches!(a.link, Link::Tunnel(_)) {
@@ -2777,17 +2857,75 @@ impl Racing {
                 }
                 Link::Tunnel(_) => continue,
             }
-            match a.look(cx, component, route) {
-                None => {}
-                Some(Ok(())) => return Checked::Won(i),
-                Some(Err(error)) => return Checked::Failed(i, error),
+            let looked = a.look(cx, component, route);
+            if let Some(decided) = self.looked(i, cx, opening, looked) {
+                return decided;
             }
         }
         Checked::Pending
     }
 
+    /// Attempt `i`, decided, taken out.
+    fn decided_one(&mut self, i: usize) -> Attempt {
+        match self.attempts.remove(i) {
+            Racer::Open(a) => a,
+            Racer::Again(_) => unreachable!("one without a socket is not decided"),
+        }
+    }
+
+    /// Attempt `i`, which waits to be made again, is, and its socket opened
+    /// the rest of the way: `None` while it goes on.
+    fn make_again(
+        &mut self,
+        i: usize,
+        cx: &mut dyn ConnCx,
+        opening: &mut Opening<'_>,
+    ) -> Option<Checked> {
+        let (filters, n) = attempt_filters(opening.dialing, false);
+        attempt_said(cx, &filters[..n], None);
+        let Racer::Again(making) = self.attempts.remove(i) else {
+            unreachable!("only one without a socket is made again");
+        };
+        match making.make(cx, opening) {
+            Ok(made) => {
+                self.put_back(i, Racer::Open(made));
+                self.open(i, cx, opening)
+            }
+            Err(decided) => Some(decided),
+        }
+    }
+
+    /// Attempt `i`'s connect came to `looked`. One failed for its local
+    /// port in use, which Windows may say only now of a port its bind took,
+    /// goes on with the next of the range, if there is one: its socket is
+    /// closed, and the next run, asked for at once, makes another.
+    fn looked(
+        &mut self,
+        i: usize,
+        cx: &mut dyn ConnCx,
+        opening: &Opening<'_>,
+        looked: Option<Result<(), Option<io::Error>>>,
+    ) -> Option<Checked> {
+        let error = match looked? {
+            Ok(()) => return Some(Checked::Won(i)),
+            Err(error) => error,
+        };
+        let Racer::Open(a) = &mut self.attempts[i] else {
+            unreachable!("it was looked at");
+        };
+        if !a.passes_port(opening.dialing, error.as_ref()) {
+            return Some(Checked::Failed(i, error));
+        }
+        let a = self.decided_one(i);
+        let making = a.making();
+        a.fail_said(cx, error.as_ref());
+        self.put_back(i, Racer::Again(making));
+        cx.run_again_anew();
+        None
+    }
+
     /// Attempt `i`, taken out to be moved on, goes on among the others.
-    fn put_back(&mut self, i: usize, a: Attempt) {
+    fn put_back(&mut self, i: usize, a: Racer) {
         self.attempts
             .try_push(a)
             .expect("the room it was taken from");
@@ -2805,7 +2943,7 @@ impl Racing {
         cx: &mut dyn ConnCx,
         opening: &mut Opening<'_>,
     ) -> Option<Checked> {
-        let mut a = self.attempts.remove(i);
+        let mut a = self.decided_one(i);
         let Link::Bind(to) = a.link else {
             unreachable!("a socket is opened once");
         };
@@ -2817,15 +2955,16 @@ impl Racing {
                 Addresses::Resolved(answer) => Some(&**answer),
                 Addresses::Unix => None,
             };
-            let names = (opening.names, first);
-            match bind_local(cx, a.socket.socket(), *at, local, bind, names) {
+            let names = (&*opening.names, first);
+            let passed = &mut a.ports_passed;
+            match bind_local(cx, a.socket.socket(), *at, (local, passed), bind, names) {
                 Ok(Some(bound)) => opening.settings.set_bound_local(bound),
                 Ok(None) => {
                     cx.of(
                         component,
                         format_args!("cf_socket_open() -> {AGAIN_NUMBER}, fd={fd}"),
                     );
-                    self.put_back(i, a);
+                    self.put_back(i, Racer::Open(a));
                     return None;
                 }
                 Err(failed) => {
@@ -2857,7 +2996,7 @@ impl Racing {
         if dial == super::Dial::Udp {
             a.local = asked_local(route, a.socket.socket());
             a.link = Link::Connect;
-            self.put_back(i, a);
+            self.put_back(i, Racer::Open(a));
             return Some(Checked::Won(i));
         }
         if opening.dialing.first_hop_quic() {
@@ -2868,11 +3007,11 @@ impl Racing {
         if to.connected {
             a.local = asked_local(route, a.socket.socket());
             cx.of(component, format_args!("connected on fd={fd}"));
-            self.put_back(i, a);
+            self.put_back(i, Racer::Open(a));
             return Some(Checked::Won(i));
         }
         let socket = a.socket.socket();
-        if opening.fastopen
+        if opening.setup.socket.fastopen
             && matches!(a.remote, Remote::Inet(_))
             && socket.set(SocketOption::FastOpenConnect).is_err()
         {
@@ -2897,11 +3036,8 @@ impl Racing {
             // connect said it is done (`cf_tcp_connect`).
             Ok(Connect::Done | Connect::InProgress) => {
                 let looked = a.look(cx, component, route);
-                self.put_back(i, a);
-                looked.map(|connected| match connected {
-                    Ok(()) => Checked::Won(i),
-                    Err(error) => Checked::Failed(i, error),
-                })
+                self.put_back(i, Racer::Open(a));
+                self.looked(i, cx, opening, looked)
             }
             Err(error) => {
                 cx.socket_failed(&error);
@@ -2909,6 +3045,8 @@ impl Racing {
                 let why = why.as_bytes();
                 let rip = a.remote.shown_ip();
                 cx.info_with(&[b"Immediate connect fail for ", rip.bytes(), b": ", why]);
+                let again = a.passes_port(opening.dialing, Some(&error));
+                let making = a.making();
                 cx.net().close(a.socket);
                 let mut line = Line::new();
                 line.raw(b"connect to ").raw(rip.bytes());
@@ -2918,6 +3056,11 @@ impl Racing {
                 ));
                 line.raw(why);
                 cx.info_with(&[line.bytes()]);
+                if again {
+                    self.put_back(i, Racer::Again(making));
+                    cx.run_again_anew();
+                    return None;
+                }
                 cx.of(component, format_args!("destroy"));
                 Some(Checked::Gone(Some(error), ErrorKind::CouldntConnect))
             }
@@ -2983,7 +3126,7 @@ impl Racing {
                     local,
                     remote: addr,
                 });
-                self.put_back(i, a);
+                self.put_back(i, Racer::Open(a));
                 return None;
             }
             Some(local) => ConnectMachine::make_quic(route, cx, local, addr, false),
@@ -3000,7 +3143,7 @@ impl Racing {
         match started {
             Ok((quic, done)) => {
                 a.link = Link::Quic(quic);
-                self.put_back(i, a);
+                self.put_back(i, Racer::Open(a));
                 done.then_some(Checked::Won(i))
             }
             Err(ErrorKind::OutOfMemory) => {
@@ -3048,7 +3191,10 @@ impl Racing {
 
     fn close_all(&mut self, net: &mut dyn Net) {
         for a in self.attempts.drain(..) {
-            net.close(a.socket);
+            match a {
+                Racer::Open(a) => net.close(a.socket),
+                Racer::Again(_) => {}
+            }
         }
     }
 
@@ -3187,12 +3333,22 @@ impl Attempt {
         component: Component,
         error: Option<io::Error>,
     ) -> Result<Option<io::Error>, ConnectError> {
+        if let Some(error) = &error
+            && error.kind() == io::ErrorKind::OutOfMemory
+        {
+            cx.net().close(self.socket);
+            return Err(ConnectError::OutOfMemory);
+        }
+        self.fail_said(cx, error.as_ref());
+        cx.of(component, format_args!("destroy"));
+        Ok(error)
+    }
+
+    /// Its socket closed, its connect failed with `error`, which is said.
+    fn fail_said(self, cx: &mut dyn ConnCx, error: Option<&io::Error>) {
         let local = self.socket.socket().local_addr().ok();
         cx.net().close(self.socket);
-        if let Some(error) = &error {
-            if error.kind() == io::ErrorKind::OutOfMemory {
-                return Err(ConnectError::OutOfMemory);
-            }
+        if let Some(error) = error {
             cx.socket_failed(error);
         }
         let (lip, lport) = (Ip(local.map(|l| l.ip())), local.map_or(0, |l| l.port()));
@@ -3203,10 +3359,29 @@ impl Attempt {
             " port {} from {lip} port {lport} failed: ",
             remote.port()
         ));
-        failure_said(&mut line, error.as_ref(), ErrorKind::CouldntConnect);
+        failure_said(&mut line, error, ErrorKind::CouldntConnect);
         cx.info_with(&[line.bytes()]);
-        cx.of(component, format_args!("destroy"));
-        Ok(error)
+    }
+
+    /// Whether its connect, failed with `error`, found its local port in
+    /// use, and the next of the range it is bound in is passed on to.
+    fn passes_port(&mut self, dialing: Dialing<'_>, error: Option<&io::Error>) -> bool {
+        let in_use = error.is_some_and(|e| e.kind() == io::ErrorKind::AddrInUse);
+        let Some(local) = dialing.route.local().filter(|l| l.port != 0) else {
+            return false;
+        };
+        in_use
+            && matches!(self.remote, Remote::Inet(_))
+            && super::bind::next_port(local, &mut self.ports_passed)
+    }
+
+    /// What it is made again from.
+    fn making(&self) -> Making {
+        Making {
+            remote: self.remote.clone(),
+            knobs: self.knobs,
+            ports_passed: self.ports_passed,
+        }
     }
 }
 

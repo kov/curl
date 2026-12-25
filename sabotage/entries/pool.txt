@@ -49,8 +49,10 @@ witness: curl-core conn::pool::tests::refused_and_silent_attempts
 file: crates/curl-core/src/conn/connect.rs
 witness: curl-core conn::pool::tests::refused_and_silent_attempts
 --- old
+        let local = self.socket.socket().local_addr().ok();
         cx.net().close(self.socket);
 --- new
+        let local = self.socket.socket().local_addr().ok();
         drop(self.socket);
 
 === an established connection takes a new slot
@@ -431,11 +433,11 @@ witness: curl-core multi::tests::a_connection_closes_its_sockets_through_its_mak
 file: crates/curl-core/src/conn/connect.rs
 witness: curl-core multi::tests::a_connection_closes_its_sockets_through_its_maker_s_closer
 --- old
-                socket: Sock::new(socket, self.closer.clone()),
-                knobs,
+            socket: Sock::new(socket, opening.closer.clone()),
+            knobs,
 --- new
-                socket: Sock::new(socket, Closer::System),
-                knobs,
+            socket: Sock::new(socket, Closer::System),
+            knobs,
 
 === a connection is not given its maker's closer
 file: crates/curl-core/src/multi/state/leg.rs
@@ -639,11 +641,9 @@ witness: curl-core a_get_survives_every_allocation_failing
 file: crates/curl-core/src/conn/connect.rs
 witness: curl-core conn::connect::tests::a_route_over_quic_opens_a_socket_for_datagrams
 --- old
-        let kind = if self.dialing().first_hop_quic() || self.dial == super::Dial::Udp {
-            SocketKind::Datagram
+        let kind = if dialing.first_hop_quic() || dialing.dial == super::Dial::Udp {
 --- new
-        let kind = if self.dial == super::Dial::Udp {
-            SocketKind::Datagram
+        let kind = if dialing.dial == super::Dial::Udp {
 
 === the upkeep pings a connection an interval and a millisecond after its last
 file: crates/curl-core/src/conn/mod.rs

@@ -25,6 +25,7 @@ fn bind_lines(ran: &Ran) -> Vec<String> {
         "  Trying ",
         "Local port",
         "Bind to local port",
+        "Immediate connect fail",
         "bind failed",
         "socket successfully bound",
         "Local Interface",
@@ -71,12 +72,12 @@ fn bound(net: impl FnOnce(FakeNet) -> FakeNet, bind: LocalBind) -> Ran {
     let clock = ManualClock::new().unwrap();
     let at = SocketAddr::from(([127, 0, 0, 1], PORT));
     let talk = Conversation::replies(&[OK], false);
-    let fake = FakeNet::new(clock.clone())
-        .with_peer(at, Peer::Accepts)
-        .with_conversation(at, talk.clone());
+    let fake = FakeNet::new(clock.clone()).with_peer(at, Peer::Accepts);
+    // Any conversation of `net`'s is an earlier connection's.
+    let fake = net(fake).with_conversation(at, talk.clone());
     let env = Env {
         clock: Box::new(clock),
-        net: Box::new(net(fake)),
+        net: Box::new(fake),
         arena: ArenaPolicy::new(16, 0).unwrap(),
         waker: None,
     };
@@ -136,13 +137,7 @@ fn a_port_in_use_gives_way_to_the_next_of_the_range() {
 /// reason given way to the connect's.
 #[test]
 fn a_range_all_in_use_fails_to_bind() {
-    const IN_USE: i32 = if cfg!(windows) {
-        10048
-    } else if cfg!(target_vendor = "apple") {
-        48
-    } else {
-        98
-    };
+    let in_use = IN_USE.0;
     let ran = bound(
         |n| n.with_port_in_use(18700).with_port_in_use(18701),
         ports(18700, 2),
@@ -153,7 +148,7 @@ fn a_range_all_in_use_fails_to_bind() {
         lines(&format!(
             "Trying 127.0.0.1:{PORT}...
             Bind to local port 18700 failed, trying next
-            bind failed with errno {IN_USE}: Address already in use
+            bind failed with errno {in_use}: Address already in use
             [TCP] cf_socket_open() -> 45, fd=-1
             connect to 127.0.0.1 port {PORT} from  port 0 failed: Failed binding local connection end
             [TCP] destroy
@@ -164,6 +159,131 @@ fn a_range_all_in_use_fails_to_bind() {
         "Failed to connect to 127.0.0.1:{PORT} after 0 ms: Failed binding local connection end"
     );
     assert_eq!(ran.easy.report().failure(), Some(said.as_bytes()));
+}
+
+/// What the system says of an address in use, and its number.
+const IN_USE: (i32, &str) = if cfg!(windows) {
+    (10048, "Address already in use")
+} else if cfg!(target_vendor = "apple") {
+    (48, "Address already in use")
+} else {
+    (98, "Address already in use")
+};
+
+/// The lines of an attempt from `port`, which its connect finds in use,
+/// at once or `late`.
+fn found_busy(port: u16, late: bool) -> String {
+    let why = IN_USE.1;
+    let at_once = format!("Immediate connect fail for 127.0.0.1: {why}");
+    let (from, looked) = if late {
+        ("127.0.0.1", "[TCP] not connected yet on fd=1000")
+    } else {
+        ("0.0.0.0", &*at_once)
+    };
+    format!(
+        "Trying 127.0.0.1:{PORT}...
+        Local port: {port}
+        [TCP] cf_socket_open() -> 0, fd=1000
+        [TCP] local address {from} port {port}
+        {looked}
+        connect to 127.0.0.1 port {PORT} from {from} port {port} failed: {why}\n"
+    )
+}
+
+/// A port its connect finds in use, which Windows' bind may take, gives way
+/// to the next of the range too: the attempt goes on from it with a new
+/// socket, and the failed connect's number is not kept
+/// (`cf_tcp_connect`).
+#[test]
+fn a_port_busy_at_its_connect_gives_way_to_the_next_of_the_range() {
+    for late in [false, true] {
+        let at = SocketAddr::from(([127, 0, 0, 1], PORT));
+        let first = Conversation::replies(&[], false);
+        let ran = bound(
+            |n| n.with_port_busy(18700, late).with_conversation(at, first),
+            ports(18700, 2),
+        );
+        assert_eq!(ran.result, Ok(()));
+        let said: Vec<String> = bind_lines(&ran)
+            .into_iter()
+            .map(|l| l.replace("fd=1001", "fd=1000"))
+            .collect();
+        let want = found_busy(18700, late)
+            + &format!(
+                "Trying 127.0.0.1:{PORT}...
+                Local port: 18701
+                [TCP] cf_socket_open() -> 0, fd=1000
+                [TCP] local address 127.0.0.1 port 18701
+                [TCP] not connected yet on fd=1000
+                [TCP] connected on fd=1000
+                Established connection to 127.0.0.1 (127.0.0.1 port {PORT}) from 127.0.0.1 port 18701"
+            );
+        assert_eq!(said, lines(&want), "late: {late}");
+        assert_eq!(ran.easy.report().os_errno(), None, "late: {late}");
+    }
+}
+
+/// Busy binds and connects count against the one range, and with none of
+/// it left the attempt fails as its last connect did; so does one from a
+/// port alone, or from the last there is.
+#[test]
+fn a_range_all_busy_at_its_connects_fails_to_connect() {
+    let tried = |ran: &Ran| {
+        let said = bind_lines(ran);
+        said.iter().filter(|l| l.starts_with("Local port")).count()
+    };
+    let failed = |ran: &Ran| {
+        assert_eq!(ran.result, Err(ErrorKind::CouldntConnect));
+        let errno = ran.easy.report().os_errno().map(|e| e.get());
+        assert_eq!(errno, Some(IN_USE.0));
+    };
+    for late in [false, true] {
+        let ran = bound(
+            |n| {
+                n.with_port_busy(18700, late)
+                    .with_port_in_use(18701)
+                    .with_port_busy(18702, late)
+            },
+            ports(18700, 3),
+        );
+        failed(&ran);
+        assert_eq!(tried(&ran), 2, "18700 and 18702");
+        let ran = bound(|n| n.with_port_busy(18700, late), ports(18700, 1));
+        failed(&ran);
+        assert_eq!(tried(&ran), 1);
+        let ran = bound(|n| n.with_port_busy(65535, late), ports(65535, 9));
+        failed(&ran);
+        assert_eq!(tried(&ran), 1);
+    }
+}
+
+/// The attempt waiting for its next port has no socket to wait on, so the
+/// multi is to be run again at once (`Curl_multi_mark_dirty`).
+#[test]
+fn an_attempt_passing_a_port_over_runs_again_at_once() {
+    let clock = ManualClock::new().unwrap();
+    let at = SocketAddr::from(([127, 0, 0, 1], PORT));
+    let net = FakeNet::new(clock.clone())
+        .with_peer(at, Peer::Accepts)
+        .with_port_busy(18700, false);
+    let env = Env {
+        clock: Box::new(clock),
+        net: Box::new(net),
+        arena: ArenaPolicy::new(16, 0).unwrap(),
+        waker: None,
+    };
+    let mut m: Multi = Multi::with_env(env).unwrap();
+    let mut e = Easy::new();
+    let o = e.options_mut();
+    o.set_url(Some(format!("http://127.0.0.1:{PORT}/").as_bytes()))
+        .unwrap();
+    o.sockets.make_mut().unwrap().local = ports(18700, 2);
+    m.add(Box::new(e), (), &mut NoEvents).unwrap();
+    m.perform(&mut NoEvents).unwrap();
+    let mut sockets = 0;
+    m.sockets(&mut NoEvents, |_, _| sockets += 1).unwrap();
+    assert_eq!(sockets, 0, "its socket was closed");
+    assert_eq!(m.timeout(), Some(std::time::Duration::ZERO));
 }
 
 /// A plain name binds to the interface of that name, and to nothing

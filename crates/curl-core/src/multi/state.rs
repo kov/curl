@@ -1892,7 +1892,7 @@ impl<T: Iterator<Item = (Instant, TimerKind)> + Clone> PollsetTrace<T> {
                     trace::of(cx, component, line);
                 }
             }
-            if racing && !wants.is_empty() {
+            if racing {
                 eyeballs(cx, first.len() + wants.len());
             }
             udp(cx, last, all.len());

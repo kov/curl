@@ -632,6 +632,11 @@ impl<H: Host> ConnCx for DriveCx<'_, '_, H> {
         }
     }
 
+    fn run_again_anew(&mut self) {
+        self.step.report_mut().forget_errno();
+        self.step.mark_dirty();
+    }
+
     fn application_opens(&self) -> bool {
         self.step.easy().options().sockets.open.is_some()
     }

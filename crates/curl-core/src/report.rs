@@ -661,6 +661,11 @@ impl TransferReport {
         }
     }
 
+    /// The failed call is made again: its number is not kept.
+    pub(crate) fn forget_errno(&mut self) {
+        self.os_errno = None;
+    }
+
     /// Why the transfer failed, in the words of the first reason given.
     pub fn failure(&self) -> Option<&[u8]> {
         self.failure.as_deref()

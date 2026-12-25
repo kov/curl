@@ -200,6 +200,10 @@ impl EasyView<'_> {
         self.easy.add_hsts_file(file)
     }
 
+    pub fn own_hsts_again(&mut self) -> Result<(), crate::hsts::LoadError> {
+        self.easy.own_hsts_again()
+    }
+
     pub fn enable_alt_svc(&mut self, ctrl: AltSvcCtrl) -> Result<(), OutOfMemory> {
         self.easy.enable_alt_svc(ctrl)
     }
@@ -479,8 +483,10 @@ impl JarUse {
 /// share's, as `CURLOPT_HSTS_CTRL` and `CURLOPT_SHARE` leave it).
 #[derive(Debug, Default)]
 enum HstsUse {
-    /// None: the application has not turned one on, and the handle is on
-    /// no share keeping one.
+    /// None, on no share keeping one: the application has not turned one
+    /// on, or it was a share's the handle left. If it is turned on
+    /// (`HostCaches::hsts_ctrl`), the handle makes its own before a
+    /// transfer uses it ([`Easy::own_hsts_again`]).
     #[default]
     Off,
     /// Its own, on no share keeping one.
@@ -501,8 +507,10 @@ struct HostCaches {
     /// The files read into the cache in use as each transfer starts (C's
     /// `state.hstslist`).
     hsts_files: Vec<Vec<u8>>,
-    /// Whether this handle writes the cache's file back.
-    hsts_mode: CacheFile,
+    /// The application turned the HSTS cache on for this handle, a
+    /// share's or its own, and whether it writes the file back
+    /// (`state.hsts_flags`). Kept as the handle joins a share and leaves.
+    hsts_ctrl: Option<CacheFile>,
     /// C's `asi`.
     alt_svc: Option<AltSvc>,
 }
@@ -837,7 +845,15 @@ impl Easy {
         if let Some(alive) = self.read_hsts(|hsts| hsts.alive_copy(now)) {
             let hsts = copy.hsts_copy(alive?, now)?;
             copy.hsts = HstsUse::Own(try_box(hsts)?);
-            copy.caches_made()?.hsts_mode = self.hsts_mode();
+        }
+        if let Some(caches) = self.caches.as_deref() {
+            let of_copy = copy.caches_made()?;
+            of_copy.hsts_ctrl = caches.hsts_ctrl;
+            for file in &caches.hsts_files {
+                let mut named = Vec::new();
+                named.try_extend_from_slice(file)?;
+                of_copy.hsts_files.try_push(named)?;
+            }
         }
         if let Some(original) = self.alt_svc() {
             // A cache of its own, which reads the file named and keeps
@@ -1108,7 +1124,8 @@ impl Easy {
     /// cache, the handle's own is gone and the share's used, turned on or
     /// not; leaving one, the handle has only its own, if it made one after
     /// letting go of the share's (`Curl_share_easy_link`,
-    /// `Curl_share_easy_unlink`). The files named stay.
+    /// `Curl_share_easy_unlink`), or makes it before its next transfer if
+    /// HSTS is on for it. The files named stay.
     fn relink_hsts(&mut self, next: Option<&Share>) {
         let own = match std::mem::take(&mut self.hsts) {
             HstsUse::Own(own) | HstsUse::Left(Some(own)) => Some(own),
@@ -1173,7 +1190,7 @@ impl Easy {
     /// as `mode` says (`CURLHSTS_ENABLE`, `CURLHSTS_READONLYFILE`).
     pub fn enable_hsts(&mut self, mode: CacheFile) -> Result<(), OutOfMemory> {
         self.hsts_made()?;
-        self.caches_made()?.hsts_mode = mode;
+        self.caches_made()?.hsts_ctrl = Some(mode);
         Ok(())
     }
 
@@ -1229,11 +1246,44 @@ impl Easy {
         watched(watch.as_deref(), &share, Kind::Hsts, || self.with_hsts(f))
     }
 
-    /// Read the files named into the cache the handle uses, as one use of
-    /// the share's (`Curl_hsts_loadfiles`). Without a cache they stay named
-    /// and are not read: C dereferences the cache it does not have
-    /// (DIVERGENCE.md).
+    /// Give the handle a cache of its own with the files named read into
+    /// it, if HSTS is on for it and it uses none, having left a share that
+    /// kept one (`setopt_share`). A transfer does this before it starts, so
+    /// that leaving a share never leaves HSTS off; done before, a file that
+    /// cannot be read is told of there. Failing, the handle has none still,
+    /// which nothing writes over a file.
+    pub fn own_hsts_again(&mut self) -> Result<(), crate::hsts::LoadError> {
+        self.own_hsts_at(crate::date::cache_now(SystemClock::new().unix_time()))
+    }
+
+    fn own_hsts_at(&mut self, now: i64) -> Result<(), crate::hsts::LoadError> {
+        let on = self
+            .caches
+            .as_deref()
+            .is_some_and(|c| c.hsts_ctrl.is_some());
+        if !on || !matches!(self.hsts, HstsUse::Off) {
+            return Ok(());
+        }
+        self.hsts_made()?;
+        let read = self.read_hsts_files(now);
+        if read.is_err() {
+            self.hsts = HstsUse::Off;
+        }
+        read
+    }
+
+    /// Read the files named into the cache the handle uses, as a transfer
+    /// starts, its own made first if it left a share's.
     pub(crate) fn load_hsts_files(&mut self, now: i64) -> Result<(), crate::hsts::LoadError> {
+        if matches!(self.hsts, HstsUse::Off) {
+            return self.own_hsts_at(now);
+        }
+        self.read_hsts_files(now)
+    }
+
+    /// Read the files named into the cache the handle uses, as one use of
+    /// the share's (`Curl_hsts_loadfiles`).
+    fn read_hsts_files(&mut self, now: i64) -> Result<(), crate::hsts::LoadError> {
         let Some(caches) = self.caches.as_deref_mut() else {
             return Ok(());
         };
@@ -1258,7 +1308,8 @@ impl Easy {
     fn hsts_mode(&self) -> CacheFile {
         self.caches
             .as_deref()
-            .map_or_else(CacheFile::default, |c| c.hsts_mode)
+            .and_then(|c| c.hsts_ctrl)
+            .unwrap_or_default()
     }
 
     /// The caches, made now if the handle has none.
@@ -1279,36 +1330,33 @@ impl Easy {
     }
 
     /// Turn the HSTS cache off (`CURLOPT_HSTS_CTRL` without
-    /// `CURLHSTS_ENABLE`): its entries and the files named are forgotten,
-    /// but on a share keeping one the share's is only let go, and the files
-    /// stay named.
+    /// `CURLHSTS_ENABLE`): its entries and the files named are forgotten;
+    /// a share's is only let go.
     pub fn disable_hsts(&mut self) {
-        if self.on_hsts_share() {
-            self.hsts = HstsUse::Left(None);
-            return;
-        }
-        self.hsts = HstsUse::Off;
+        self.hsts = match self.on_hsts_share() {
+            true => HstsUse::Left(None),
+            false => HstsUse::Off,
+        };
         if let Some(caches) = self.caches.as_deref_mut() {
             caches.hsts_files = Vec::new();
-            caches.hsts_mode = CacheFile::default();
+            caches.hsts_ctrl = None;
         }
     }
 
     /// Read the HSTS file `file` into the cache as each transfer starts,
     /// and write the cache to it as the handle goes; the cache is turned
-    /// on. Without a file, the files named are forgotten and the cache
-    /// turned off, unless it is a share's (`CURLOPT_HSTS`).
+    /// on. Without a file, the files named are forgotten, the last read
+    /// among them, and the cache turned on, with what it holds
+    /// (`CURLOPT_HSTS`).
     pub fn add_hsts_file(&mut self, file: Option<&[u8]>) -> Result<(), OutOfMemory> {
         self.hsts_made()?;
         let Some(file) = file else {
-            if self.on_hsts_share() {
-                if let Some(caches) = self.caches.as_deref_mut() {
-                    caches.hsts_files = Vec::new();
-                }
-            } else {
-                self.disable_hsts();
+            self.options.http.hsts.make_mut()?.file = None;
+            self.caches_made()?.hsts_files = Vec::new();
+            if let HstsUse::Own(own) = &mut self.hsts {
+                own.forget_file();
             }
-            return Ok(());
+            return self.turn_hsts_on();
         };
         let mut copy = Vec::new();
         copy.try_extend_from_slice(file)?;
@@ -1322,7 +1370,14 @@ impl Easy {
         {
             caches.hsts_files = Vec::new();
         }
-        named
+        named.and_then(|()| self.turn_hsts_on())
+    }
+
+    /// HSTS is on for the handle, its file written back unless the
+    /// control said otherwise.
+    fn turn_hsts_on(&mut self) -> Result<(), OutOfMemory> {
+        self.caches_made()?.hsts_ctrl.get_or_insert_default();
+        Ok(())
     }
 
     /// `file` after the HSTS files named before.

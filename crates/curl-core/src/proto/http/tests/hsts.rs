@@ -330,8 +330,8 @@ fn a_reader_s_failure_fails_the_transfer() {
 }
 
 /// A copy of the handle starts with the entries alive in the original,
-/// after what its file and reader give (`curl_easy_duphandle`); the
-/// files named are not the copy's.
+/// after what its file and reader give, and reads the files named as its
+/// transfers start (`curl_easy_duphandle`, `dupset`).
 #[test]
 fn a_copy_of_the_handle_keeps_the_entries_alive() {
     let file = Temp::new("copy", "");
@@ -346,7 +346,7 @@ fn a_copy_of_the_handle_keeps_the_entries_alive() {
         .unwrap();
     let copy = e.try_clone().unwrap();
     assert!(copy.hsts_enabled());
-    assert_eq!(copy.hsts_files_named(), 0);
+    assert_eq!(copy.hsts_files_named(), 1);
     let mut copy = copy;
     copy.save_hsts().unwrap();
     assert!(file.text().contains("\nkept.example \""), "{}", file.text());
@@ -452,12 +452,12 @@ fn a_handle_uses_the_cache_its_share_and_options_say() {
     e.set_share(Some(share.clone())).unwrap();
     assert_eq!(knows(&mut e, b"own.example"), Some(false));
     learn(&mut e, b"shared.example");
-    // Let go of: off, the share's left whole and the files still named.
+    // Let go of: off, the share's left whole and the files forgotten.
     let file = Temp::new("ctrl", "");
     e.add_hsts_file(Some(file.name())).unwrap();
     e.disable_hsts();
     assert_eq!(knows(&mut e, b"shared.example"), None);
-    assert_eq!(e.hsts_files_named(), 1);
+    assert_eq!(e.hsts_files_named(), 0);
     let mut other = Easy::new();
     other.set_share(Some(share.clone())).unwrap();
     assert_eq!(knows(&mut other, b"shared.example"), Some(true));
@@ -486,12 +486,15 @@ fn a_handle_uses_the_cache_its_share_and_options_say() {
     learn(&mut own, b"own.example");
     own.set_share(Some(Share::new().unwrap())).unwrap();
     assert_eq!(knows(&mut own, b"own.example"), Some(true));
-    // There, no file throws its own cache away with the files.
+    // There, no file forgets the files, not what its cache holds.
     let own_file = Temp::new("own", "");
     own.add_hsts_file(Some(own_file.name())).unwrap();
     own.add_hsts_file(None).unwrap();
     assert_eq!(own.hsts_files_named(), 0);
-    assert!(!own.hsts_enabled());
+    assert_eq!(knows(&mut own, b"own.example"), Some(true));
+    std::fs::remove_file(&own_file.0).unwrap();
+    own.save_hsts().unwrap();
+    assert!(!own_file.0.exists());
     // A copy of a handle on the share has its own, of the share's entries,
     // and the share's cache is what stops being used.
     let mut on = Easy::new();
@@ -515,33 +518,74 @@ fn a_handle_uses_the_cache_its_share_and_options_say() {
     );
 }
 
-/// C asserts, or reads through a null pointer, reading the files named
-/// into the cache a handle let go of or left with its share. Here they are
-/// not read, and stay named: the transfer runs with no cache.
+/// HSTS turned on for a handle stays on as it leaves a share that keeps
+/// a cache, or changes to one that keeps none: it has its own again, the
+/// files named read into it before its next transfer, or as it is asked to
+/// (test 1926). Turned off on the share it stays off, its files forgotten.
 #[test]
-fn files_named_with_no_cache_are_not_read() {
+fn a_handle_that_leaves_a_share_keeps_hsts_on() {
     use crate::share::{Kind, Share};
     let share = Share::new().unwrap();
     share.keep(Kind::Hsts).unwrap();
     let file = Temp::new("off", "sts.example \"unlimited\"\n");
-    for left in [true, false] {
+    let on_it = || {
         let mut e = Easy::new();
         e.add_hsts_file(Some(file.name())).unwrap();
         e.set_share(Some(share.clone())).unwrap();
-        if left {
-            e.disable_hsts();
-        } else {
-            e.set_share(None).unwrap();
-        }
+        e
+    };
+    // An upgrade to a scheme not allowed fails before anything is sent.
+    let upgraded = |e: Easy| {
         let (mut m, talk) = named_server(&[OK]);
         let url = format!("http://sts.example:{PORT}/a");
         let ran = get_with(&mut m, e, "/a", talk, |o| {
             o.set_url(Some(url.as_bytes())).unwrap();
+            o.schemes.make_mut().unwrap().allowed =
+                crate::options::Protocols::of(&["http"]).unwrap();
         });
-        assert_eq!(ran.result, Ok(()), "not switched: {left}");
-        assert_eq!(ran.easy.hsts_files_named(), 1);
-        assert!(!ran.easy.hsts_enabled());
+        match ran.result {
+            Ok(()) => false,
+            Err(ErrorKind::UnsupportedProtocol) => true,
+            Err(e) => panic!("{e:?}"),
+        }
+    };
+    let mut e = on_it();
+    e.set_share(None).unwrap();
+    assert!(upgraded(e));
+    let mut e = on_it();
+    e.set_share(Some(Share::new().unwrap())).unwrap();
+    assert!(
+        upgraded(e.try_clone().unwrap()),
+        "a copy made before it does"
+    );
+    e.own_hsts_again().unwrap();
+    assert!(e.hsts_enabled());
+    assert!(upgraded(e));
+    let mut e = on_it();
+    e.disable_hsts();
+    assert_eq!(e.hsts_files_named(), 0);
+    e.set_share(None).unwrap();
+    e.own_hsts_again().unwrap();
+    assert!(!e.hsts_enabled());
+    assert!(!upgraded(e));
+    // Never turned on, only used while on the share.
+    let mut e = Easy::new();
+    e.set_share(Some(share.clone())).unwrap();
+    e.set_share(None).unwrap();
+    assert!(!upgraded(e));
+    // One that cannot be read fails each transfer, the next too, and is
+    // not written over.
+    let long = Temp::new("long", &"x".repeat(200_000));
+    let mut e = Easy::new();
+    e.add_hsts_file(Some(long.name())).unwrap();
+    e.set_share(Some(share)).unwrap();
+    e.set_share(None).unwrap();
+    for _ in 0..2 {
+        assert_eq!(e.own_hsts_again(), Err(crate::hsts::LoadError::TooLarge));
+        assert!(!e.hsts_enabled());
     }
+    e.save_hsts().unwrap();
+    assert_eq!(long.text().len(), 200_000);
 }
 
 /// The application's reader and writer, which may do what they like, run

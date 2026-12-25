@@ -2110,6 +2110,11 @@ pub unsafe extern "C" fn curl_easy_setopt(
                 CURLE_BAD_FUNCTION_ARGUMENT
             }
             Err(crate::share::Refused::OutOfMemory) => ffi::CURLE_OUT_OF_MEMORY,
+            Err(crate::share::Refused::HstsFile(e)) => match e {
+                CacheLoadError::OutOfMemory => ffi::CURLE_OUT_OF_MEMORY,
+                CacheLoadError::Read => ffi::CURLE_READ_ERROR,
+                CacheLoadError::TooLarge => ffi::CURLE_TOO_LARGE,
+            },
         };
     }
     // SAFETY: as the caller guarantees.

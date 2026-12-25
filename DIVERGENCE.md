@@ -945,12 +945,6 @@ so: weaknesses kept because C has them.
 
 ## The HSTS cache on a share
 
-- **HSTS files named with no cache are not read.** A handle that named a file and then left a
-  share keeping HSTS, or turned `CURLOPT_HSTS_CTRL` off while on it, has no cache and its files
-  still named. Its next transfer in C fails the assertion in `Curl_hsts_loadfile`, and reads through
-  the null pointer in a build without assertions (reproduced on the debug build). Here the files
-  stay named and unread, and the transfer runs without a cache. Pinned by
-  `files_named_with_no_cache_are_not_read` (`crates/curl-core/src/proto/http/tests/hsts.rs`).
 - **A share's HSTS cache is not held across the application's reader and writer.** C runs both on
   the live cache, without telling the lock functions. Here the reader's entries are kept one at a
   time and the writer is given a copy of the entries taken as the save starts, so that no callback

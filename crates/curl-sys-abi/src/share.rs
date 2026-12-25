@@ -306,7 +306,9 @@ const _: ffi::proto::curl_share_cleanup = curl_share_cleanup;
 /// `CURLOPT_SHARE`: refused while the handle holds a connection, as C
 /// refuses it with `data->conn` set (`setopt_share`), saying so to a verbose
 /// handle, before any of the share's lock functions is called; else as
-/// [`set`], which the core refuses the same.
+/// [`set`], which the core refuses the same. A handle left without the
+/// share's HSTS cache, by a pointer that is no share too, then has its own
+/// again if HSTS is on for it, its files read now.
 ///
 /// # Safety
 ///
@@ -317,7 +319,18 @@ pub(crate) unsafe fn set_by_option(easy: &ShimEasy, sh: *mut CURLSH) -> Result<(
         return Err(Refused::Running);
     }
     // SAFETY: as the caller guarantees.
-    unsafe { set(easy, sh) }
+    let changed = unsafe { set(easy, sh) };
+    if let Err(Refused::Running | Refused::InCallback) = changed {
+        return changed;
+    }
+    let read = easy.with_easy(|e| match e {
+        crate::easy::EasyRef::Easy(mut easy) => easy.own_hsts_again(),
+        crate::easy::EasyRef::Frame(..) => unreachable!("the share was changed"),
+    });
+    changed.and(match read {
+        Ok(read) => read.map_err(Refused::HstsFile),
+        Err(_) => Err(Refused::InCallback),
+    })
 }
 
 /// Give the handle `easy` the share `sh`, or none if NULL, in place of the
@@ -425,6 +438,9 @@ pub(crate) enum Refused {
     /// The pointer given is no share (`GOOD_SHARE_HANDLE`).
     NoShare,
     OutOfMemory,
+    /// It was changed, and a file read into the handle's own HSTS cache
+    /// could not be.
+    HstsFile(curl_core::hsts::LoadError),
 }
 
 // C's share functions may be called from several threads at once.

@@ -438,18 +438,18 @@ witness: curl-core proto::http::tests::hsts::a_handle_uses_the_cache_its_share_a
 file: crates/curl-core/src/easy.rs
 witness: curl-core proto::http::tests::hsts::a_handle_uses_the_cache_its_share_and_options_say
 --- old
-            self.hsts = HstsUse::Left(None);
+            true => HstsUse::Left(None),
 --- new
-            self.hsts = HstsUse::Shared;
+            true => HstsUse::Shared,
 
-=== the files named are forgotten as the handle lets the share's cache go
+=== the files named stay as HSTS is turned off for the handle
 file: crates/curl-core/src/easy.rs
-witness: curl-core proto::http::tests::hsts::a_handle_uses_the_cache_its_share_and_options_say
+witness: curl-core proto::http::tests::hsts::a_handle_that_leaves_a_share_keeps_hsts_on
 --- old
-            self.hsts = HstsUse::Left(None);
-            return;
+            caches.hsts_files = Vec::new();
+            caches.hsts_ctrl = None;
 --- new
-            self.hsts = HstsUse::Off;
+            caches.hsts_ctrl = None;
 
 === the application's HSTS writer runs under the share's lock
 file: crates/curl-core/src/easy.rs
@@ -462,15 +462,31 @@ witness: curl-core proto::http::tests::hsts::a_share_s_cache_is_not_locked_acros
             }
             let every = options.write.as_ref().map(|_| hsts.alive_copy(i64::MIN));
 
-=== files named with no cache to read them into are dropped from the list
+=== a handle that leaves a share keeping an HSTS cache has HSTS off
 file: crates/curl-core/src/easy.rs
-witness: curl-core proto::http::tests::hsts::files_named_with_no_cache_are_not_read
+witness: curl-core proto::http::tests::hsts::a_handle_that_leaves_a_share_keeps_hsts_on
 --- old
-        if let Some(caches) = self.caches.as_deref_mut() {
-            caches.hsts_files = files;
-        }
+        if !on || !matches!(self.hsts, HstsUse::Off) {
 --- new
-        drop(files);
+        if on || !matches!(self.hsts, HstsUse::Off) {
+
+=== a copy of a handle that left a share has HSTS off
+file: crates/curl-core/src/easy.rs
+witness: curl-core proto::http::tests::hsts::a_handle_that_leaves_a_share_keeps_hsts_on
+--- old
+            of_copy.hsts_ctrl = caches.hsts_ctrl;
+--- new
+
+=== an HSTS file that could not be read is written over with what was
+file: crates/curl-core/src/easy.rs
+witness: curl-core proto::http::tests::hsts::a_handle_that_leaves_a_share_keeps_hsts_on
+--- old
+        if read.is_err() {
+            self.hsts = HstsUse::Off;
+        }
+        read
+--- new
+        read
 
 === the shim tells a shared use as single
 file: crates/curl-sys-abi/src/share.rs

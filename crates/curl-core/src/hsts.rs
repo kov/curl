@@ -521,6 +521,11 @@ impl Hsts {
         self.file.as_deref()
     }
 
+    /// The file last read is not where the cache is written back to.
+    pub(crate) fn forget_file(&mut self) {
+        self.file = None;
+    }
+
     /// The text of the file the cache is written as, every entry a line
     /// (`Curl_hsts_save`); one whose date `gmtime` cannot hold is left
     /// out.

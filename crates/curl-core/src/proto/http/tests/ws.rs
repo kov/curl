@@ -46,6 +46,28 @@ fn a_ping_delivered_is_answered_with_a_pong() {
     assert_eq!(size, ran.request.len() as u64);
 }
 
+/// The 128th ping answered in one piece of what the server sends fails the
+/// transfer; as many go to a handler that answers them itself (upstream's
+/// test_20_11).
+#[test]
+fn a_piece_with_128_pings_fails_the_transfer() {
+    let pings = |n: usize| [&b"\x89\x00".repeat(n)[..], b"\x81\x01x"].concat();
+    let ran = ws(&pings(127), |_| {});
+    assert_eq!(ran.result, Ok(()));
+    assert_eq!(ran.seen.body(), b"x");
+    let ran = ws(&pings(128), |_| {});
+    assert_eq!(ran.result, Err(ErrorKind::WeirdServerReply));
+    assert_eq!(ran.seen.body(), b"");
+    let text = ran.seen.text();
+    let at = text
+        .iter()
+        .position(|l| l == "received 128 PING frames in one chunk, aborting\n")
+        .unwrap_or_else(|| panic!("{text:?}"));
+    assert_eq!(text[at + 1], "[WS] decode payload error 8\n");
+    let ran = ws(&pings(128), |o| o.ws.no_auto_pong = true);
+    assert_eq!(ran.result, Ok(()));
+}
+
 /// With CURLWS_NOAUTOPONG, and in raw mode, nothing answers the ping.
 #[test]
 fn a_ping_goes_unanswered_when_asked() {

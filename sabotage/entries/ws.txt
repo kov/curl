@@ -99,9 +99,9 @@ witness: curl-core proto::http::tests::connect_only::a_websocket_head_cut_short_
 file: crates/curl-core/src/deliver/ws.rs
 witness: curl-core proto::http::tests::ws::a_ping_delivered_is_answered_with_a_pong
 --- old
-            if let Some(len) = ws_of(self.cx).ping_piece(bytes, offset, len)? {
+            match ws_of(self.cx).ping_piece(bytes, offset, len) {
 --- new
-            if let Some(len) = None::<u64> {
+            match Ok::<_, crate::proto::ws::PingRefused>(None::<u64>) {
 
 === a frame cut short at the end is taken as whole
 file: crates/curl-core/src/deliver/ws.rs
@@ -133,9 +133,9 @@ witness: curl-sys-abi handle_tests::the_websocket_s_frame_is_zero_before_the_fir
 file: crates/curl-core/src/proto/ws.rs
 witness: curl-core proto::ws::tests::a_ping_in_pieces_is_answered_at_its_last
 --- old
-    *pending = Some(Pong::of(&ping[..total]));
+        *pending = Some(Pong::of(&self.payload[..total]));
 --- new
-    *pending = Some(Pong::of(&ping[at..total]));
+        *pending = Some(Pong::of(&self.payload[at..total]));
 
 === a ping's early pieces are written in callback mode
 file: crates/curl-core/src/deliver/ws.rs
@@ -157,9 +157,9 @@ witness: curl-core proto::ws::tests::a_ping_in_pieces_is_answered_at_its_last
 file: crates/curl-core/src/proto/ws.rs
 witness: curl-core proto::http::tests::ws::a_frame_in_pieces_is_written_as_it_comes
 --- old
-    if end < total {
-        return Ok(None);
-    }
+        if end < total {
+            return Ok(None);
+        }
 --- new
 
 === a frame's payload is written past a write's size with one metadata
@@ -175,9 +175,9 @@ features: test-util,debug-hooks
 file: crates/curl-core/src/proto/ws.rs
 witness: curl-core proto::ws::tests::a_ping_too_long_for_a_pong_is_refused_where_it_is_kept
 --- old
-        .filter(|&(_, end)| end <= total);
+            .filter(|&(_, end)| end <= total);
 --- new
-        .filter(|&(_, end)| end <= total || true);
+            .filter(|&(_, end)| end <= total || true);
 
 === a WebSocket decode failure is forgotten, the stage decoding afresh
 file: crates/curl-core/src/deliver/ws.rs
@@ -476,3 +476,19 @@ witness: curl-core proto::ws::tests::a_receive_after_a_refused_frame_fails_the_s
                     *undecodable = Some(kind);
 --- new
                     let _ = &undecodable;
+
+=== a server's pings are answered without end
+file: crates/curl-core/src/proto/ws.rs
+witness: curl-core proto::http::tests::ws::a_piece_with_128_pings_fails_the_transfer
+--- old
+        self.answered += 1;
+--- new
+
+=== the pings answered are counted over all a WebSocket receives
+file: crates/curl-core/src/proto/ws.rs
+witness: curl-core proto::ws::tests::a_receive_answers_127_pings
+--- old
+        self.chunk_starts();
+        let WsConn {
+--- new
+        let WsConn {

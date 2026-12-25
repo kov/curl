@@ -213,8 +213,7 @@ pub(crate) struct WsConn {
     /// The frame the bytes last received are of (`recvframe`).
     meta: Option<Frame>,
     pending: Option<Pong>,
-    /// The payload of the ping being received, for its pong (`ping`).
-    ping: [u8; MAX_CONTROL],
+    ping: Pings,
     /// The transfer's upload is sent as frames through its reader
     /// (`using_reader`), which sends what is encoded.
     pub(crate) using_reader: bool,
@@ -241,7 +240,7 @@ impl WsConn {
             control_end: Mark::default(),
             meta: None,
             pending: None,
-            ping: [0; MAX_CONTROL],
+            ping: Pings::default(),
             using_reader: false,
             undecodable: None,
             debugging,
@@ -299,14 +298,24 @@ impl WsConn {
 
     /// Take `bytes` of a ping's payload, from `offset` of its `len`, and
     /// answer it once it is whole; the length answered, if it is
-    /// (`ws_auto_pong`), or a ping too long refused.
+    /// (`ws_auto_pong`), or a ping too long or one too many refused, the
+    /// latter for every later receive too.
     pub(crate) fn ping_piece(
         &mut self,
         bytes: &[u8],
         offset: u64,
         len: u64,
-    ) -> Result<Option<u64>, ErrorKind> {
-        ping_piece(&mut self.ping, &mut self.pending, bytes, offset, len)
+    ) -> Result<Option<u64>, PingRefused> {
+        let answered = self.ping.piece(&mut self.pending, bytes, offset, len);
+        if let Err(refused @ PingRefused::TooMany) = answered {
+            self.undecodable = Some(refused.kind());
+        }
+        answered
+    }
+
+    /// The transfer was given more to decode: its pings count anew.
+    pub(crate) fn chunk_starts(&mut self) {
+        self.ping.answered = 0;
     }
 
     /// Start a frame, `len` bytes long, its head into the send buffer:
@@ -722,6 +731,7 @@ impl WsConn {
             let why = format_args!("[WS] failing receive due to earlier error");
             return Err(Stop::Failed(wire.fail(kind, why)));
         }
+        self.chunk_starts();
         let WsConn {
             dec,
             recvbuf,
@@ -1011,7 +1021,7 @@ struct Collect<'a> {
     written: bool,
     auto_pong: bool,
     pending: &'a mut Option<Pong>,
-    ping: &'a mut [u8; MAX_CONTROL],
+    ping: &'a mut Pings,
 }
 
 impl Said for Collect<'_> {
@@ -1046,9 +1056,12 @@ impl Take for Collect<'_> {
         if self.auto_pong && frame.kind == FrameKind::Ping {
             // A ping is never the application's: its payload, as it
             // comes, is its pong's (`ws_client_collect`).
-            if let Some(len) = ping_piece(self.ping, self.pending, bytes, offset, len)? {
-                self.said
-                    .ws(format_args!("auto PONG to [PING payload={len}]"));
+            match self.ping.piece(self.pending, bytes, offset, len) {
+                Ok(Some(len)) => self
+                    .said
+                    .ws(format_args!("auto PONG to [PING payload={len}]")),
+                Ok(None) => {}
+                Err(refused) => return Err(Stop::Failed(refused.said(self))),
             }
             return Ok(bytes.len());
         }
@@ -1071,34 +1084,91 @@ impl Take for Collect<'_> {
     }
 }
 
-/// Keep `bytes`, from `offset` of a ping's payload of `len`, in `ping`,
-/// and once the payload is whole, make the pong of it the one waiting in
-/// `pending`: the length answered, if it is (`ws_auto_pong`). A ping
-/// longer than a control frame may be, or a piece past its end, is
-/// refused as C refuses it.
-fn ping_piece(
-    ping: &mut [u8; MAX_CONTROL],
-    pending: &mut Option<Pong>,
-    bytes: &[u8],
-    offset: u64,
-    len: u64,
-) -> Result<Option<u64>, ErrorKind> {
-    let total = ControlLen::new(len)
-        .ok_or(ErrorKind::BadFunctionArgument)?
-        .get();
-    let end = usize::try_from(offset)
-        .ok()
-        .and_then(|at| Some((at, at.checked_add(bytes.len())?)))
-        .filter(|&(_, end)| end <= total);
-    let Some((at, end)) = end else {
-        return Err(ErrorKind::BadFunctionArgument);
-    };
-    ping[at..end].copy_from_slice(bytes);
-    if end < total {
-        return Ok(None);
+/// The pings received, as they are answered.
+#[derive(Debug)]
+struct Pings {
+    /// The payload of the one being received, for its pong (`ping`).
+    payload: [u8; MAX_CONTROL],
+    /// How many were answered in what the transfer was last given to
+    /// decode, or in the receive under way (`ping_abuse_count`).
+    answered: u8,
+}
+
+impl Default for Pings {
+    fn default() -> Pings {
+        Pings {
+            payload: [0; MAX_CONTROL],
+            answered: 0,
+        }
     }
-    *pending = Some(Pong::of(&ping[..total]));
-    Ok(Some(len))
+}
+
+/// The ping that is one too many in one go: a server sending so many has
+/// us busy with nothing else.
+const TOO_MANY_PINGS: u8 = 128;
+
+/// Why a ping is not answered but refused.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PingRefused {
+    /// It is longer than a control frame may be, or a piece goes past its
+    /// end; C says nothing of it.
+    TooLong,
+    /// It is the `TOO_MANY_PINGS`th.
+    TooMany,
+}
+
+impl PingRefused {
+    fn kind(self) -> ErrorKind {
+        match self {
+            PingRefused::TooLong => ErrorKind::BadFunctionArgument,
+            PingRefused::TooMany => ErrorKind::WeirdServerReply,
+        }
+    }
+
+    /// The failure, said as C says it.
+    pub(crate) fn said(self, said: &mut dyn Said) -> ErrorKind {
+        match self {
+            PingRefused::TooLong => self.kind(),
+            PingRefused::TooMany => said.fail(
+                self.kind(),
+                format_args!("received {TOO_MANY_PINGS} PING frames in one chunk, aborting"),
+            ),
+        }
+    }
+}
+
+impl Pings {
+    /// Keep `bytes`, from `offset` of a ping's payload of `len`, and once
+    /// the payload is whole, make the pong of it the one waiting in
+    /// `pending`: the length answered, if it is (`ws_auto_pong`). A ping
+    /// longer than a control frame may be, or a piece past its end, is
+    /// refused as C refuses it, and so is one too many.
+    fn piece(
+        &mut self,
+        pending: &mut Option<Pong>,
+        bytes: &[u8],
+        offset: u64,
+        len: u64,
+    ) -> Result<Option<u64>, PingRefused> {
+        let total = ControlLen::new(len).ok_or(PingRefused::TooLong)?.get();
+        let end = usize::try_from(offset)
+            .ok()
+            .and_then(|at| Some((at, at.checked_add(bytes.len())?)))
+            .filter(|&(_, end)| end <= total);
+        let Some((at, end)) = end else {
+            return Err(PingRefused::TooLong);
+        };
+        self.payload[at..end].copy_from_slice(bytes);
+        if end < total {
+            return Ok(None);
+        }
+        if self.answered + 1 >= TOO_MANY_PINGS {
+            return Err(PingRefused::TooMany);
+        }
+        self.answered += 1;
+        *pending = Some(Pong::of(&self.payload[..total]));
+        Ok(Some(len))
+    }
 }
 
 impl Pong {

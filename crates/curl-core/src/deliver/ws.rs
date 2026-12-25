@@ -117,7 +117,10 @@ impl WsStage {
         let mut result = after
             .out
             .flush(cx, after.pausable, super::FlushBy::Unpause)
-            .and_then(|()| self.decode(cx, after));
+            .and_then(|()| {
+                ws_of(cx).chunk_starts();
+                self.decode(cx, after)
+            });
         if result.is_ok() {
             result = send_pending(cx);
         }
@@ -278,8 +281,10 @@ impl<H: Host> Take for Pass<'_, '_, '_, H> {
         if self.auto_pong && frame.kind == FrameKind::Ping {
             // A ping is never the application's: its payload, as it
             // comes, is its pong's (`ws_cw_dec_next`).
-            if let Some(len) = ws_of(self.cx).ping_piece(bytes, offset, len)? {
-                self.ws(format_args!("auto PONG to [PING payload={len}]"));
+            match ws_of(self.cx).ping_piece(bytes, offset, len) {
+                Ok(Some(len)) => self.ws(format_args!("auto PONG to [PING payload={len}]")),
+                Ok(None) => {}
+                Err(refused) => return Err(Stop::Failed(refused.said(self))),
             }
         } else if !bytes.is_empty() || remain == 0 {
             // No more than a write is given, so that the frame's metadata,

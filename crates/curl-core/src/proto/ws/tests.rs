@@ -266,33 +266,21 @@ fn a_control_frame_is_at_most_125_bytes() {
 /// as C refuses it, nothing written and no pong made.
 #[test]
 fn a_ping_too_long_for_a_pong_is_refused_where_it_is_kept() {
-    let mut ping = [0u8; MAX_CONTROL];
+    let mut ping = Pings::default();
     let mut pending = None;
-    assert_eq!(ping_piece(&mut ping, &mut pending, b"ab", 0, 4), Ok(None));
+    assert_eq!(ping.piece(&mut pending, b"ab", 0, 4), Ok(None));
     assert!(pending.is_none());
-    assert_eq!(
-        ping_piece(&mut ping, &mut pending, b"cd", 2, 4),
-        Ok(Some(4))
-    );
+    assert_eq!(ping.piece(&mut pending, b"cd", 2, 4), Ok(Some(4)));
     let pong = pending.take().expect("whole");
     assert_eq!(&pong.payload[..usize::from(pong.len)], b"abcd");
 
     let full = [b'p'; MAX_CONTROL];
-    assert_eq!(
-        ping_piece(&mut ping, &mut pending, &full, 0, 125),
-        Ok(Some(125))
-    );
+    assert_eq!(ping.piece(&mut pending, &full, 0, 125), Ok(Some(125)));
     pending = None;
-    let refused = Err(ErrorKind::BadFunctionArgument);
-    assert_eq!(ping_piece(&mut ping, &mut pending, b"x", 0, 126), refused);
-    assert_eq!(
-        ping_piece(&mut ping, &mut pending, b"xy", 124, 125),
-        refused
-    );
-    assert_eq!(
-        ping_piece(&mut ping, &mut pending, b"x", u64::MAX, 125),
-        refused
-    );
+    let refused = Err(PingRefused::TooLong);
+    assert_eq!(ping.piece(&mut pending, b"x", 0, 126), refused);
+    assert_eq!(ping.piece(&mut pending, b"xy", 124, 125), refused);
+    assert_eq!(ping.piece(&mut pending, b"x", u64::MAX, 125), refused);
     assert!(pending.is_none());
 }
 
@@ -593,6 +581,37 @@ fn a_ping_is_answered() {
     assert_eq!(ws.flush_controls(&mut rec, false), Ok(()));
     assert!(!ws.pending());
     assert_eq!(rec.sent, [0x8a, 0x82, 1, 2, 3, 4, b'h' ^ 1, b'i' ^ 2]);
+}
+
+/// The 128th ping one receive answers fails it, and every later one: the
+/// receives before it that each gave a frame answered as many as came.
+#[test]
+fn a_receive_answers_127_pings() {
+    let pings = |n: usize| [&b"\x89\x00".repeat(n)[..], b"\x81\x01x"].concat();
+    let mut rec = Rec::default();
+    let mut ws = WsConn::new(&mut rec).unwrap();
+    let mut buf = [0u8; 16];
+    for _ in 0..2 {
+        rec.incoming = pings(127);
+        assert_eq!(ws.recv(&mut rec, &mut buf, true).unwrap().len, 1);
+    }
+    // Asked not to be answered, they are the application's, one by one.
+    rec.incoming = pings(200);
+    for _ in 0..201 {
+        assert!(ws.recv(&mut rec, &mut buf, false).is_ok());
+    }
+    assert!(rec.failed.is_empty());
+    rec.incoming = pings(128);
+    let refused = Err(Stop::Failed(ErrorKind::WeirdServerReply));
+    assert_eq!(ws.recv(&mut rec, &mut buf, true), refused);
+    assert_eq!(ws.recv(&mut rec, &mut buf, true), refused);
+    assert_eq!(
+        rec.failed,
+        [
+            "received 128 PING frames in one chunk, aborting",
+            "[WS] failing receive due to earlier error"
+        ]
+    );
 }
 
 /// The end of the stream with nothing held is the connection closing.

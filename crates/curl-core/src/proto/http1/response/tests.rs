@@ -1109,7 +1109,11 @@ fn a_line_never_needs_more_than_four_notes() {
                     });
                     for rereads in [false, true] {
                         for left in [Left::Nothing, Left::Bytes(10), Left::Unknown] {
-                            let sending = Unsent { rereads, left };
+                            let sending = Unsent {
+                                rereads,
+                                left,
+                                expects: false,
+                            };
                             let mut p = HeadParser::new(exchange);
                             let mut input = &reply[..];
                             while !input.is_empty() && !p.is_done() {

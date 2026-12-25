@@ -392,6 +392,9 @@ pub(crate) struct Meta {
     challenges: Offered,
     /// What the final head led to in authenticating.
     auth: AuthAct,
+    /// A 417 refused the library's own `Expect: 100-continue`: the
+    /// request is made again without it.
+    expect_refused: bool,
     /// The body is read again for the next request, and what is left of
     /// it now is sent to be dropped (`Curl_creader_will_rewind`).
     rewinds: bool,
@@ -412,6 +415,10 @@ pub(crate) struct Unsent {
     /// it again (`Curl_creader_needs_rewind`).
     pub(crate) rereads: bool,
     pub(crate) left: Left,
+    /// Not all of it went, and the head announced it by the library's own
+    /// `Expect: 100-continue`: a 417 has the request made again without
+    /// that header, which one the application gave would go with again.
+    pub(crate) expects: bool,
 }
 
 /// What is left of a body to send.
@@ -817,13 +824,20 @@ impl Meta {
                 || picked(self.auth.proxy_picked, asked.auth.proxy.picked());
             self.perhaps_rewind(sending, negotiate, conn, &mut note);
         }
+        // The server may still read the body announced, so the request
+        // goes again on another connection (`http_handle_send_error`).
+        if status.code == 417 && sending.expects {
+            self.expect_refused = true;
+            self.stream_close();
+        }
         if self.length_void || self.chunked {
             self.size = None;
         }
         // `http_firstwrite`: a response to follow, or to make again with
-        // credentials, is read no further than its head on a connection
-        // that closes, and its body is dropped on one kept.
-        let again = self.follow || self.auth.again();
+        // credentials or without `Expect`, is read no further than its
+        // head on a connection that closes, and its body is dropped on
+        // one kept.
+        let again = self.follow || self.auth.again() || self.expect_refused;
         if again && self.close {
             if let Some(size) = self.size
                 && asked.max_filesize.is_some_and(|max| size > max.get())
@@ -941,6 +955,11 @@ impl Meta {
     /// What the final head led to in authenticating.
     pub(crate) fn auth(&self) -> &AuthAct {
         &self.auth
+    }
+
+    /// A 417 has the request made again without `Expect`.
+    pub(crate) fn expect_refused(&self) -> bool {
+        self.expect_refused
     }
 
     /// The body is read and dropped.
@@ -1179,7 +1198,12 @@ pub(crate) mod arbitrary {
                 Just(Left::Unknown),
                 count().prop_map(Left::Bytes),
             ],
+            any::<bool>(),
         )
-            .prop_map(|(rereads, left)| Unsent { rereads, left })
+            .prop_map(|(rereads, left, expects)| Unsent {
+                rereads,
+                left,
+                expects,
+            })
     }
 }

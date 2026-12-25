@@ -4249,38 +4249,68 @@ fn a_redirect_s_own_credentials_go_with_it() {
 /// A 417 to a body held for a 100 has the request made again without
 /// `Expect`, counted as a redirect, on a new connection: the first still
 /// owes the server the body its head announced. The library adds no
-/// `Expect` after. C makes it again on the kept connection, where a
-/// server that reads the announced body takes the new request for it
-/// (curl/curl#24332, DIVERGENCE.md).
+/// `Expect` after. The same of a 417 that closes the connection itself,
+/// and of one with a body, which is not read (`http_handle_send_error`,
+/// `http_firstwrite`).
 #[test]
 fn a_417_has_the_request_made_again_without_expect() {
+    for rest in [
+        "Content-Length: 0\r\n\r\n",
+        "Content-Length: 0\r\nConnection: close\r\n\r\n",
+        "Content-Length: 4\r\n\r\nnope",
+    ] {
+        let refused = format!("HTTP/1.1 417 Expectation Failed\r\n{rest}");
+        // The 417 comes while the body waits for a 100, not before the
+        // wait starts.
+        let first = Conversation::replies(&[refused.as_bytes()], false).late_replies();
+        let second = Conversation::replies(&[OK], false);
+        let mut m = serving(Peer::Accepts, &[&first, &second]);
+        let body = vec![b'x'; 2 * 1024 * 1024];
+        let ran = get(&mut m, "/a", first.clone(), |o| {
+            o.method = Method::Upload;
+            o.upload = UploadSource::Bytes(curl_alloc::TryArc::try_new(body).unwrap());
+        });
+        assert_eq!(ran.result, Ok(()));
+        let first = String::from_utf8_lossy(&first.received()).into_owned();
+        assert!(first.starts_with("PUT /a HTTP/1.1\r\n"), "{first}");
+        assert!(first.contains("Expect: 100-continue\r\n"));
+        assert!(first.ends_with("\r\n\r\n"), "no body went first");
+        let second = String::from_utf8_lossy(&second.received()).into_owned();
+        assert!(second.starts_with("PUT /a HTTP/1.1\r\n"));
+        assert!(!second.contains("Expect:"), "{}", &second[..200]);
+        assert_eq!(
+            second.len() - second.find("\r\n\r\n").unwrap() - 4,
+            2 * 1024 * 1024
+        );
+        assert!(fixture::find(&ran.seen.body(), b"nope").is_none());
+        let said = ran.seen.text();
+        assert!(said.contains(&"Got HTTP failure 417 while waiting for a 100\n".to_string()));
+        assert!(
+            !said.contains(&"Ignoring the response-body\n".to_string()),
+            "{said:?}"
+        );
+        let report = ran.easy.report();
+        assert_eq!((report.redirects(), report.connects()), (1, 2));
+    }
+}
+
+/// A 417 to an `Expect` of the application's own is an error like any:
+/// made again, the request would send that header again.
+#[test]
+fn a_417_to_the_application_s_expect_is_the_response() {
     let refused: &[u8] = b"HTTP/1.1 417 Expectation Failed\r\nContent-Length: 0\r\n\r\n";
-    // The 417 comes while the body waits for a 100, not before the wait
-    // starts.
-    let first = Conversation::replies(&[refused], false).late_replies();
-    let second = Conversation::replies(&[OK], false);
-    let mut m = serving(Peer::Accepts, &[&first, &second]);
-    let body = vec![b'x'; 2 * 1024 * 1024];
-    let ran = get(&mut m, "/a", first.clone(), |o| {
-        o.method = Method::Upload;
-        o.upload = UploadSource::Bytes(curl_alloc::TryArc::try_new(body).unwrap());
+    let (mut m, talk, _) = server(&[refused, OK], false);
+    let ran = get(&mut m, "/a", talk.clone(), |o| {
+        o.method = Method::Post;
+        o.upload = UploadSource::Bytes(curl_alloc::TryArc::try_new(b"a=b".to_vec()).unwrap());
+        o.http.headers = UserHeaders::new([&b"Expect: 100-continue"[..]]).unwrap();
     });
     assert_eq!(ran.result, Ok(()));
-    let first = String::from_utf8_lossy(&first.received()).into_owned();
-    assert!(first.starts_with("PUT /a HTTP/1.1\r\n"), "{first}");
-    assert!(first.contains("Expect: 100-continue\r\n"));
-    assert!(first.ends_with("\r\n\r\n"), "no body went first");
-    let second = String::from_utf8_lossy(&second.received()).into_owned();
-    assert!(second.starts_with("PUT /a HTTP/1.1\r\n"));
-    assert!(!second.contains("Expect:"), "{}", &second[..200]);
-    assert_eq!(
-        second.len() - second.find("\r\n\r\n").unwrap() - 4,
-        2 * 1024 * 1024
-    );
-    let said = ran.seen.text();
-    assert!(said.contains(&"Got HTTP failure 417 while waiting for a 100\n".to_string()));
     let report = ran.easy.report();
-    assert_eq!((report.redirects(), report.connects()), (1, 2));
+    assert_eq!((report.response_code(), report.redirects()), (Some(417), 0));
+    let said = "HTTP error before end of send, stop sending\n".to_string();
+    assert!(ran.seen.text().contains(&said), "{:?}", ran.seen.text());
+    assert!(talk.received().ends_with(b"\r\n\r\n"), "no body went");
 }
 
 /// A chunked body refused with a 417 before any of it went owes its
@@ -4339,8 +4369,8 @@ fn a_417_retry_drops_the_application_s_port() {
         o.set_url(Some(b"http://127.0.0.1:1/a")).unwrap();
         o.port = std::num::NonZeroU16::new(PORT);
         o.method = Method::Post;
-        o.upload = UploadSource::Bytes(curl_alloc::TryArc::try_new(b"hello".to_vec()).unwrap());
-        o.http.headers = UserHeaders::new([&b"Expect: 100-continue"[..]]).unwrap();
+        let body = vec![b'x'; 2 * 1024 * 1024];
+        o.upload = UploadSource::Bytes(curl_alloc::TryArc::try_new(body).unwrap());
     });
     assert_eq!(ran.result, Err(ErrorKind::CouldntConnect));
     let said = ran.seen.text();
@@ -8211,8 +8241,8 @@ fn a_417_after_the_100_is_one_while_sending() {
     let mut m = serving(Peer::Accepts, &[&first, &second]);
     let ran = get(&mut m, "/p", first, |o| {
         o.method = Method::Post;
-        o.upload = UploadSource::Bytes(curl_alloc::TryArc::try_new(b"a=b".to_vec()).unwrap());
-        o.http.headers = UserHeaders::new([&b"Expect: 100-continue"[..]]).unwrap();
+        let body = vec![b'x'; 2 * 1024 * 1024];
+        o.upload = UploadSource::Bytes(curl_alloc::TryArc::try_new(body).unwrap());
     });
     assert_eq!(ran.result, Ok(()));
     let said = "Got HTTP failure 417 while sending data\n".to_string();
@@ -8331,7 +8361,7 @@ fn a_body_all_sent_has_nothing_left() {
         size: None,
     };
     let body = crate::upload::chain::Body::new(crate::upload::Upload::plain(&source));
-    let left = |sent_all| super::Request::left_to_send(Some(&body), sent_all, 1).left;
+    let left = |sent_all| super::Request::left_to_send(Some(&body), sent_all, 1, false).left;
     assert_eq!(left(true), Left::Nothing);
     assert_eq!(left(false), Left::Unknown);
 }
@@ -8346,12 +8376,12 @@ fn a_chunked_body_has_an_unknown_amount_left() {
     let mut body =
         crate::upload::chain::Body::new(crate::upload::Upload::plain(&stream.source(false)));
     assert_eq!(
-        super::Request::left_to_send(Some(&body), false, 4).left,
+        super::Request::left_to_send(Some(&body), false, 4, false).left,
         Left::Bytes(6)
     );
     body.chunked().unwrap();
     assert_eq!(
-        super::Request::left_to_send(Some(&body), false, 4).left,
+        super::Request::left_to_send(Some(&body), false, 4, false).left,
         Left::Unknown
     );
 }

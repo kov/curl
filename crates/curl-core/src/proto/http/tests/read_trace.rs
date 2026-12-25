@@ -409,11 +409,10 @@ fn a_417_while_sending_keeps_the_body_to_rewind() {
     .per_send();
     let second = Conversation::replies(&[OK_EMPTY], false);
     let mut m = serving(Peer::Accepts, &[&first, &second]);
-    let stream = Stream::new(big_body(300_000));
+    let stream = Stream::new(big_body(1_100_000));
     let ran = get_with(&mut m, tracing_read(), "/p", first, |o| {
         o.method = Method::Upload;
         o.upload = stream.source(true);
-        o.http.headers = UserHeaders::new([&b"Expect: 100-continue"[..]]).unwrap();
     });
     assert_eq!(ran.result, Ok(()));
     let text: Vec<_> = ran

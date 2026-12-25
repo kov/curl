@@ -580,10 +580,10 @@ file: crates/curl-core/src/proto/http.rs
 witness: curl-core proto::http::tests::an_error_response_stops_the_body
 --- old
         if code >= 300 {
-            self.send_error(cx, code)?;
+            self.send_error(cx)?;
 --- new
         if code >= 500 {
-            self.send_error(cx, code)?;
+            self.send_error(cx)?;
 
 === an error is acted on once its head is delivered
 file: crates/curl-core/src/proto/http.rs
@@ -927,12 +927,36 @@ witness: curl-core proto::http::tests::a_redirect_s_own_credentials_go_with_it
         }
 
 === a 417 is not made again
+file: crates/curl-core/src/proto/http1/framing.rs
+witness: curl-core proto::http::tests::a_417_has_the_request_made_again_without_expect
+--- old
+            self.expect_refused = true;
+--- new
+
+=== a 417 leaves its connection for the request made again
+file: crates/curl-core/src/proto/http1/framing.rs
+witness: curl-core proto::http::tests::a_417_has_the_request_made_again_without_expect
+--- old
+            self.expect_refused = true;
+            self.stream_close();
+--- new
+            self.expect_refused = true;
+
+=== a 417 on a connection that closes is the response
 file: crates/curl-core/src/proto/http.rs
 witness: curl-core proto::http::tests::a_417_has_the_request_made_again_without_expect
 --- old
-        if self.expect_refused {
+            || (head.closes() && !meta.expect_refused())
 --- new
-        if false {
+            || head.closes()
+
+=== a 417 to the application's Expect has the request made again
+file: crates/curl-core/src/proto/http.rs
+witness: curl-core proto::http::tests::a_417_to_the_application_s_expect_is_the_response
+--- old
+            && !cx.easy().options().http.headers.replaces(b"Expect");
+--- new
+            ;
 
 === the request made again after a 417 still expects a 100
 file: crates/curl-core/src/proto/http.rs
@@ -941,22 +965,6 @@ witness: curl-core proto::http::tests::a_417_has_the_request_made_again_without_
             && !self.no_expect
 --- new
             && true
-
-=== a request whose body was cut short leaves its connection to be used again
-file: crates/curl-core/src/proto/http.rs
-witness: curl-core proto::http::tests::a_417_has_the_request_made_again_without_expect
---- old
-        if self.closes() || !self.framed_whole() {
---- new
-        if self.closes() {
-
-=== a chunked body stopped before its last chunk is taken for one sent whole
-file: crates/curl-core/src/proto/http.rs
-witness: curl-core proto::http::tests::a_417_to_a_chunked_body_closes_the_connection
---- old
-        !matches!(self.wire, Wire::H1) || matches!(self.outgoing, Sending::Done)
---- new
-        !matches!(self.wire, Wire::H1) || matches!(self.outgoing, Sending::Done | Sending::Aborted)
 
 === every HTTP/1 request is taken for one cut short
 file: crates/curl-core/src/proto/http.rs
@@ -1025,9 +1033,9 @@ witness: curl-core auth::creds::tests::composes_the_login_and_the_url_s_as_c
 file: crates/curl-core/src/proto/http1/framing.rs
 witness: curl-core proto::http::tests::a_401_is_answered_with_a_method_it_offers
 --- old
-        let again = self.follow || self.auth.again();
+        let again = self.follow || self.auth.again() || self.expect_refused;
 --- new
-        let again = self.follow;
+        let again = self.follow || self.expect_refused;
 
 === a 401 to be answered is not made again
 file: crates/curl-core/src/proto/http.rs
@@ -1708,9 +1716,7 @@ file: crates/curl-core/src/proto/http.rs
 witness: curl-core proto::http::tests::a_challenge_read_as_a_probe_goes_lets_its_head_go
 --- old
             || head.probe()
-            || head.closes()
 --- new
-            || head.closes()
 
 === a location followed is parsed with spaces allowed
 file: crates/curl-core/src/multi/state/leg.rs

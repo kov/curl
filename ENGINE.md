@@ -5049,8 +5049,10 @@ pub(crate) fn render_h1(head: &RequestHead<'_>, gate: &CredentialGate, out: &mut
   the deadline ("Done waiting for 100-continue") or keep-sending-on-error opens it. A final
   response of 300 or more before the body has gone, the connection not closing anyway, stops
   the send ("HTTP error before end of send, stop sending", then "abort upload") and the
-  connection is not used again, unless keep-sending-on-error. A 417 makes the request again
-  without it, on a second leg (`follow::Inherited::no_expect`) and a new connection. Whatever
+  connection is not used again, unless keep-sending-on-error. A 417 to the library's own, of a
+  POST or a PUT, makes the request again without it, on a second leg
+  (`follow::Inherited::no_expect`) and a new connection, whether or not this one was to close
+  (`Unsent::expects`, asked as the head ends); to the application's it is the response. Whatever
   stopped it, an HTTP/1 request whose body did not go whole closes its connection as it ends
   (`framed_whole`): the server would read the next request as the rest of it.
   Unknown body length on HTTP/1.1 uses the chunk encoder (chunks ≤ 64 KiB, trailers from the
@@ -5227,10 +5229,10 @@ another request" is said, then HTTP's `redirected`: `FIRSTONLY` drops the custom
 `follow::switches_to_get` decides from `(code, method, POSTREDIR)` and `switch_to_get` applies
 it (a HEAD stays one).
 A failed rewind fails the transfer unless the next request is a GET. A retry rewinds the same
-way. A 417 to a body sent behind `Expect: 100-continue` makes the exchange end with a Follow
+way. A 417 to a body held behind the library's `Expect: 100-continue` makes the exchange end with a Follow
 to the request's own URL, as C's `newurl` does: counted as a redirect, and with
 `no_expect` set so the library adds no Expect again. The connection is closed, the body it
-announced not sent whole, as `DIVERGENCE.md` records. A URL the application keeps (`SharedUrl`, `CURLOPT_CURLU`, which the shim's `CURLU *` is) goes
+announced not sent whole. A URL the application keeps (`SharedUrl`, `CURLOPT_CURLU`, which the shim's `CURLU *` is) goes
 before the text URL. The shim keeps the option's pointer as given, never in `Options`, and the
 core asks its host for the URL behind it as each transfer starts (`Host::start_url`, before
 `Options::shared_url`), as C reads `set.uh` only in `Curl_pretransfer`: that share lasts the read,

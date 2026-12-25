@@ -377,8 +377,6 @@ pub(crate) struct Request {
     after_http10: bool,
     /// The library adds no `Expect: 100-continue`.
     no_expect: bool,
-    /// A 417 refused the `Expect: 100-continue` sent.
-    expect_refused: bool,
     /// The connection is not used again (`streamclose`).
     closing: bool,
     /// What the request sends and has not yet (`req.sendbuf`): the head,
@@ -905,7 +903,6 @@ impl Request {
             method: before.method,
             custom: !before.http.ignore_custom,
             no_expect: before.http.no_expect,
-            expect_refused: false,
             closing: false,
             version: SentIn::Http11,
             after_http10: before.http.http10,
@@ -1091,7 +1088,11 @@ impl Request {
     ) -> Result<Ended<'_>, ErrorKind> {
         // A 417 has the request made again without `Expect`, as a
         // redirect to its own URL.
-        if self.expect_refused {
+        if self
+            .head
+            .as_ref()
+            .is_some_and(|h| h.meta().expect_refused())
+        {
             inherited.no_expect = true;
             let mut location = Vec::new();
             location
@@ -2699,8 +2700,13 @@ impl Request {
     /// What of the body is still to go, as the response's head weighs it
     /// (`http_perhapsrewind`): its size less what went, unless all went.
     /// Sent `chunked`, its framing makes its size unknown
-    /// (`cr_chunked_total_length`).
-    fn left_to_send(body: Option<&chain::Body>, sent_all: bool, body_sent: u64) -> Unsent {
+    /// (`cr_chunked_total_length`). It `expects` what `Unsent` says.
+    fn left_to_send(
+        body: Option<&chain::Body>,
+        sent_all: bool,
+        body_sent: u64,
+        expects: bool,
+    ) -> Unsent {
         let rereads = body.is_some_and(|b| b.upload().needs_rewind());
         let left = match body {
             None => Left::Nothing,
@@ -2711,7 +2717,11 @@ impl Request {
                 None => Left::Unknown,
             },
         };
-        Unsent { rereads, left }
+        Unsent {
+            rereads,
+            left,
+            expects,
+        }
     }
 
     fn head(&self) -> &HeadParser {
@@ -2786,6 +2796,7 @@ impl Request {
             cookie_host,
             target,
             rtsp,
+            method,
             ..
         } = self;
         let (pipeline, credentials, peer) = base.parts_mut();
@@ -2811,7 +2822,13 @@ impl Request {
         // it was before.
         let bodyless = head.meta().bodyless();
         let sent_all = matches!(outgoing, Sending::Done | Sending::Aborted);
-        let unsent = Self::left_to_send(body.as_ref(), sent_all, *body_sent);
+        // C asks this as the head ends, of a POST or a PUT that is no
+        // probe for a challenge (`http_handle_send_error`).
+        let expects = outgoing.announced()
+            && matches!(method, Method::Post | Method::Upload)
+            && !head.probe()
+            && !cx.easy().options().http.headers.replaces(b"Expect");
+        let unsent = Self::left_to_send(body.as_ref(), sent_all, *body_sent, expects);
         let fed = if whole {
             head.line(input, unsent, conn_negotiate)
                 .map(|event| (input.len(), Some(event)))
@@ -3134,7 +3151,7 @@ impl Request {
             negotiate::responded(lease.get(), code);
         }
         if code >= 300 {
-            self.send_error(cx, code)?;
+            self.send_error(cx)?;
         }
         // What is left of a body read again for the next request goes, to
         // be dropped (`http_handle_send_error`).
@@ -3177,22 +3194,22 @@ impl Request {
     /// sent: it goes on if the application says so, and stops otherwise,
     /// the connection not used again (`http_handle_send_error`). A probe
     /// for a challenge, which has no body, and a request of another
-    /// method send all of their head whatever came.
-    fn send_error<H: Host>(&mut self, cx: &mut StepCx<'_, H>, code: u16) -> Result<(), ErrorKind> {
+    /// method send all of their head whatever came. On a connection that
+    /// closes already only a 417's refusal is acted on.
+    fn send_error<H: Host>(&mut self, cx: &mut StepCx<'_, H>) -> Result<(), ErrorKind> {
         let head = self.head();
         let meta = head.meta();
         if !self.sending()
             || head.probe()
-            || head.closes()
+            || (head.closes() && !meta.expect_refused())
             || meta.rewinds()
             || !matches!(self.method, Method::Post | Method::Upload)
         {
             return Ok(());
         }
-        if code == 417 && self.outgoing.announced() {
+        if meta.expect_refused() {
             // Made again without `Expect`, its body started over if any
-            // went. Its body cut short, the connection is not used again
-            // (`framed_whole`), the wait for the 100 too.
+            // went.
             if self.body_sent == 0 && matches!(self.outgoing, Sending::AwaitingContinue { .. }) {
                 trace::info(
                     cx,
@@ -3200,7 +3217,6 @@ impl Request {
                 );
             } else {
                 trace::info(cx, format_args!("Got HTTP failure 417 while sending data"));
-                self.closing = true;
                 if self
                     .body
                     .as_ref()
@@ -3211,7 +3227,6 @@ impl Request {
                     self.head.as_mut().expect("made at DO").meta_mut().rewind();
                 }
             }
-            self.expect_refused = true;
             self.upload_done(cx, true);
             return Ok(());
         }
@@ -3425,8 +3440,7 @@ impl Request {
     /// announced, by `Content-Length` or chunked to its last chunk. One
     /// that stopped short leaves the server waiting for the rest, which
     /// it would read the next request as, so its connection is not used
-    /// again. C keeps it after a 417 heard while waiting for a 100
-    /// (DIVERGENCE.md). A stream ends on its own, its connection whole.
+    /// again. A stream ends on its own, its connection whole.
     /// Asked only as the request ends: until then a body still going is
     /// not one cut short.
     fn framed_whole(&self) -> bool {

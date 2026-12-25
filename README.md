@@ -207,12 +207,13 @@ The suite has three parts:
 
 The C test oracles are built from this tree by `inventory/measure/baseline.py`, one for each
 backend, and `inventory/measure/score.py` compares the two legs. Results from the last full
-run:
+run, on the C tree of 8.25.0-DEV for Linux and of the release cycles before it for macOS and
+Windows:
 
 | Build | Test-suite result | Notes |
 |---|---|---|
-| Linux reference (OpenSSL, c-ares, libssh2, HTTP/2 and HTTP/3) | runtests 1992 of 1996, pytest 949 of 949 | One of the four failures is a C source check that C's own build fails too. |
-| Linux, the other backends | Every test C passes | GnuTLS, wolfSSL, mbedTLS, AWS-LC, BoringSSL, GNU GSS, quiche and Rustls, each against a C build with the same backend |
+| Linux reference (OpenSSL, c-ares, libssh2, HTTP/2 and HTTP/3) | runtests 2148 of 2150, pytest 996 of 998 | The four are the next row's. |
+| Linux, the other backends | Every test C passes but the same four | Tests 1756 (the application's own allocator, which the rewrite does not use), 1995 (raw sends on an HTTP/2 connection) and `22_06`, twice (an HTTPS record asked for a name a proxy resolves). GnuTLS, wolfSSL, mbedTLS, AWS-LC, BoringSSL, GNU GSS, quiche and Rustls, each against a C build with the same backend |
 | macOS arm64 | Matches C | Also checked against C's build with Apple SecTrust and AppleIDN |
 | Windows, OpenSSL | 1966 of 1981, as C | |
 | Windows, Schannel | 1933 of 1948 | C passes 1934; C alone fails one test |
@@ -224,8 +225,8 @@ rustls-ffi directly are left out. Each of the following was also checked:
   Linux system that link libcurl resolve every libcurl symbol against the rewrite. The
   system's `curl` and CMake's downloads run on it.
 - **The C unit tests are ported.** They link C internals, so they cannot run against the
-  rewrite. 74 of the 87 are ported to Rust tests that read their cases from the C sources.
-  The other 13 test C internals that have nothing in Rust to port to, each listed with its
+  rewrite. 88 of the 98 are ported to Rust tests, the larger tables read from the C
+  sources. The other 10 test C internals that have nothing in Rust to port to, each listed with its
   reason.
 - **The tool matches real command lines.** A corpus of real command lines, taken from
   distribution packages, is checked against the tool's option parsing.

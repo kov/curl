@@ -213,6 +213,8 @@ push does not waive them: say which has not run, and ask again.
   '!558'`;
   without `-a` it stops at the first failure, and 96 and 558 are replaced by Rust tests), and
   pytest; then the score.
+- `python3 inventory/measure/ported.py --missing`: no C unit test that came with the merge is
+  without a Rust port or a reason to have none, and no port names one that is gone.
 - The sabotage sweep, on banana, over the entries the catch-up added or moved.
 - cargo-mutants over the diff since the merge, started on banana and not waited for: it takes
   hours. Its output directory goes in the notes, and its survivors open the next catch-up's

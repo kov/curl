@@ -1833,3 +1833,188 @@ proptest! {
         }
     }
 }
+
+const HEADER_NOW: i64 = 1_700_000_000;
+
+/// `value` read as a `Set-Cookie:` field from `domain` and `path`, no
+/// `domain` being C's NULL; `psl`: the build checks public suffixes.
+fn read_header<'a>(
+    value: &'a [u8],
+    domain: Option<&'a [u8]>,
+    path: &'a [u8],
+    secure: bool,
+    psl: bool,
+) -> Option<Cookie> {
+    let source = match domain {
+        Some(host) => Source::Server { host, path, secure },
+        None => Source::Application,
+    };
+    let suffixes: Option<&dyn SuffixCheck> = psl.then_some(&NeverAsked);
+    match header_cookie(value, source, suffixes, HEADER_NOW).unwrap() {
+        Parsed::Cookie(co) => Some(co),
+        Parsed::Dropped(_) => None,
+    }
+}
+
+/// unit3308: `parse_cookie_header`'s table, read from the C test, with a
+/// list of public suffixes and without one.
+#[test]
+fn unit3308_reads_each_header_as_c() {
+    for psl in [true, false] {
+        let rows = crate::c_source::table_after(
+            "tests/unit/unit3308.c",
+            "static CURLcode test_unit3308",
+            "cases[] =",
+            |c| match c {
+                "defined(USE_LIBPSL)" => psl,
+                "!(defined(USE_LIBPSL))" => !psl,
+                other => panic!("{other}"),
+            },
+        );
+        assert!(rows.len() > 80, "{}", rows.len());
+        for row in &rows {
+            let [
+                desc,
+                header,
+                domain,
+                path,
+                secure,
+                ok,
+                name,
+                value,
+                d,
+                p,
+                flags,
+            ] = row.group()
+            else {
+                panic!("{row:?}");
+            };
+            let desc = desc.str().escape_ascii().to_string();
+            let got = read_header(
+                header.str(),
+                domain.bytes(),
+                path.bytes().unwrap_or_default(),
+                secure.word() == "TRUE",
+                psl,
+            );
+            assert_eq!(got.is_some(), ok.word() == "TRUE", "{desc}");
+            let Some(co) = got else { continue };
+            assert_eq!(co.name(), name.str(), "{desc}");
+            assert_eq!(co.value(), value.str(), "{desc}");
+            assert_eq!(co.domain(), d.bytes(), "{desc}");
+            assert_eq!(co.path().bytes(), p.str(), "{desc}");
+            let want: Vec<&str> = match flags.word() {
+                "0" => Vec::new(),
+                words => words.split('|').map(str::trim).collect(),
+            };
+            let got: Vec<&str> = [
+                (co.tailmatch, "T3308_TAILMATCH"),
+                (co.secure, "T3308_SECURE"),
+                (co.http_only, "T3308_HTTPONLY"),
+                (co.prefix == Prefix::Secure, "T3308_PFX_SEC"),
+                (co.prefix == Prefix::Host, "T3308_PFX_HOST"),
+            ]
+            .iter()
+            .filter_map(|&(set, flag)| set.then_some(flag))
+            .collect();
+            let mut want = want;
+            want.sort_unstable();
+            let mut got = got;
+            got.sort_unstable();
+            assert_eq!(got, want, "{desc}");
+        }
+    }
+}
+
+/// unit3308: the longest name with value, and the longest line, that are
+/// read, and one byte more.
+#[test]
+fn unit3308_stops_at_c_s_lengths() {
+    let read = |line: &[u8]| {
+        read_header(line, Some(b"example.com"), b"/", false, true)
+            .map(|co| (co.name().to_vec(), co.value().len()))
+    };
+    let pair = |value: usize| [&b"a="[..], &vec![b'v'; value]].concat();
+    assert_eq!(
+        read(&pair(MAX_NAME - 1)),
+        Some((b"a".to_vec(), MAX_NAME - 1))
+    );
+    assert_eq!(read(&pair(MAX_NAME)), None);
+    let line = |len: usize| [&b"a=b; x="[..], &vec![b'p'; len - 7]].concat();
+    assert_eq!(read(&line(MAX_LINE)), Some((b"a".to_vec(), 1)));
+    assert_eq!(read(&line(MAX_LINE + 1)), None);
+}
+
+/// unit3308: what `Max-Age` and `Expires` make of a cookie's expiry, at a
+/// time the test gives where C's reads the clock. C's `maxage` mark has
+/// no field here: what it does, keeping a later `Expires` out, is checked
+/// by the expiry.
+#[test]
+fn unit3308_expires_as_c() {
+    const PAST: &str = "Expires=Wed, 21 Oct 2015 07:28:00 GMT";
+    const FAR: &str = "EXPIRES=Thu, 01 Jan 2099 00:00:00 GMT";
+    let cap = (HEADER_NOW + 400 * 24 * 3600 + 30) / 60 * 60;
+    let soon = |s: i64| Some(HEADER_NOW + s);
+    let long = "x".repeat(85);
+    for (attrs, want) in [
+        (String::new(), None),
+        ("; Max-Age=3600".into(), soon(3600)),
+        ("; MAX-AGE=\"120\"".into(), soon(120)),
+        ("; Max-Age=0".into(), Some(1)),
+        ("; Max-Age=-42".into(), Some(1)),
+        ("; Max-Age=\"-42\"".into(), Some(1)),
+        ("; Max-Age=-".into(), None),
+        ("; Max-Age=abc".into(), None),
+        (format!("; Max-Age=abc; {PAST}"), Some(1_445_412_480)),
+        ("; Max-Age=".into(), None),
+        ("; Max-Age=50000000".into(), Some(cap)),
+        ("; Max-Age=9223372036854775807".into(), Some(cap)),
+        ("; Max-Age=-9223372036854775809".into(), Some(1)),
+        (format!("; {PAST}"), Some(1_445_412_480)),
+        ("; Expires=Thu, 01 Jan 1970 00:00:00 GMT".into(), Some(1)),
+        (format!("; {FAR}"), Some(cap)),
+        ("; Expires=not-a-date".into(), None),
+        (format!("; Expires={long}"), None),
+        (format!("; Max-Age=600; {PAST}"), soon(600)),
+        (format!("; {PAST}; Max-Age=600"), soon(600)),
+        (
+            format!("; {PAST}; Expires=Thu, 22 Oct 2015 07:28:00 GMT"),
+            Some(1_445_498_880),
+        ),
+        ("; Max-Age=3600; Max-Age=0".into(), Some(1)),
+        // A `Max-Age` that cannot be read changes nothing.
+        ("; Max-Age=12,34".into(), None),
+        ("; Max-Age=99999999999999999999junk".into(), None),
+        ("; Max-Age=-99999999999999999999junk".into(), None),
+        ("; Max-Age=\"99999999999999999999".into(), None),
+        ("; Max-Age=0; Max-Age=60junk".into(), Some(1)),
+        (format!("; {PAST}; Max-Age=bad"), Some(1_445_412_480)),
+        ("; Max-Age=600; Max-Age=60junk".into(), soon(600)),
+        // One too large to read is the largest there is.
+        ("; Max-Age=99999999999999999999".into(), Some(cap)),
+        ("; Max-Age=\"99999999999999999999\"".into(), Some(cap)),
+    ] {
+        let line = format!("a=1{attrs}");
+        let co = read_header(line.as_bytes(), Some(b"example.com"), b"/", false, true)
+            .unwrap_or_else(|| panic!("{line}"));
+        assert_eq!(co.expires.at(), want, "{line}");
+    }
+}
+
+/// unit4997: a cookie that replaces one takes its creation time, and the
+/// jar counts one.
+#[test]
+fn unit4997_a_replacement_keeps_its_creation_time() {
+    let mut jar = Jar::default();
+    let mut set = |value: &str| {
+        let line = format!("example.com\tFALSE\t/\tFALSE\t0\tsid\t{value}");
+        jar.add_line(line.as_bytes(), None, NOW, &mut 0).unwrap();
+        let created: Vec<(Vec<u8>, u32)> = jar
+            .listed()
+            .map(|co| (co.value().to_vec(), co.created))
+            .collect();
+        (created, jar.len())
+    };
+    assert_eq!(set("old"), (vec![(b"old".to_vec(), 1)], 1));
+    assert_eq!(set("new"), (vec![(b"new".to_vec(), 1)], 1));
+}

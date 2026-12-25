@@ -13494,3 +13494,101 @@ fn a_handle_added_from_its_share_s_lock_function_is_refused() {
         assert_eq!(crate::share::curl_share_cleanup(sh), ffi::CURLSHE_OK);
     }
 }
+
+/// The lines of `CURLINFO_COOKIELIST`.
+#[cfg(feature = "debug-hooks")]
+fn cookie_lines(c: *mut CURL) -> Vec<Vec<u8>> {
+    let mut list: *mut ffi::curl_slist = ptr::null_mut();
+    let mut lines = Vec::new();
+    // SAFETY: a live handle, and the list the info gives, walked to its
+    // end and then freed.
+    unsafe {
+        assert_eq!(
+            curl_easy_getinfo(c, ffi::CURLINFO_COOKIELIST, &raw mut list),
+            CURLE_OK
+        );
+        let mut at = list;
+        while !at.is_null() {
+            lines.push(CStr::from_ptr((*at).data).to_bytes().to_vec());
+            at = (*at).next;
+        }
+        crate::strings::curl_slist_free_all(list);
+    }
+    lines
+}
+
+/// unit4997: a cookie that replaces one, refused any of the memory it
+/// takes, fails with CURLE_OUT_OF_MEMORY and leaves the one it was to
+/// replace, the only one; with the memory it replaces it.
+#[cfg(feature = "debug-hooks")]
+#[test]
+fn unit4997_a_cookie_refused_memory_keeps_the_old_one() {
+    use curl_alloc::track::fail_once_after_here;
+    let old = c"example.com\tFALSE\t/\tFALSE\t0\tsid\told";
+    let new = c"example.com\tFALSE\t/\tFALSE\t0\tsid\tnew";
+    let set = |c, line: &CStr| pointer(c, ffi::CURLOPT_COOKIELIST, line.as_ptr().cast_mut());
+    let mut refusals = 0;
+    for limit in 0.. {
+        let c = curl_easy_init();
+        assert_eq!(set(c, old), CURLE_OK);
+        let (code, refused) = fail_once_after_here(limit, || set(c, new));
+        let now = cookie_lines(c);
+        if refused {
+            assert_eq!(code, ffi::CURLE_OUT_OF_MEMORY, "{limit}");
+            assert_eq!(now, [old.to_bytes().to_vec()], "{limit}");
+            assert_eq!(set(c, new), CURLE_OK);
+            refusals += 1;
+        } else {
+            assert_eq!(code, CURLE_OK);
+        }
+        assert_eq!(cookie_lines(c), [new.to_bytes().to_vec()], "{limit}");
+        // SAFETY: a live handle, not used again.
+        unsafe { curl_easy_cleanup(c) };
+        if !refused {
+            break;
+        }
+    }
+    assert!(refusals > 0, "the cookie allocates");
+}
+
+/// unit3903: a list given to the handle is copied there and then, its
+/// lines in order and no more (`Curl_frzn_strs_from_slist`); no list is
+/// no lines; and a copy of the handle has the same
+/// (`Curl_frzn_strs_dup`), the application's list gone.
+#[test]
+fn unit3903_a_list_is_copied_and_duplicated() {
+    let lines = |c| options(c, |o| o.line.quote.to_vecs());
+    let duplicate = |c| {
+        // SAFETY: a live handle.
+        let copy = unsafe { easy::curl_easy_duphandle(c) };
+        assert!(!copy.is_null());
+        copy
+    };
+    let c = curl_easy_init();
+    assert_eq!(
+        pointer(c, ffi::CURLOPT_QUOTE, ptr::null_mut::<c_void>()),
+        CURLE_OK
+    );
+    let none = duplicate(c);
+    assert!(lines(c).is_empty());
+    assert!(lines(none).is_empty());
+    let given = [
+        c"host-a.invalid:59998:127.0.0.1",
+        c"host-b.invalid:59998:127.0.0.1",
+        c"host-c.invalid:59998:127.0.0.1",
+    ];
+    let want: Vec<Vec<u8>> = given.iter().map(|l| l.to_bytes().to_vec()).collect();
+    let list = append(ptr::null_mut(), &given);
+    assert_eq!(pointer(c, ffi::CURLOPT_QUOTE, list), CURLE_OK);
+    // SAFETY: the list, not used again.
+    unsafe { crate::strings::curl_slist_free_all(list) };
+    assert_eq!(lines(c), want);
+    let copy = duplicate(c);
+    assert_eq!(lines(copy), want);
+    // SAFETY: live handles, not used again.
+    unsafe {
+        curl_easy_cleanup(none);
+        curl_easy_cleanup(copy);
+        curl_easy_cleanup(c);
+    }
+}

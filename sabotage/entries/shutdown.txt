@@ -640,7 +640,7 @@ features: test-util
 
 === an HTTP/2 shutdown holding input below waits for the socket
 file: crates/curl-core/src/conn/shutdown.rs
-witness: curl-core conn::pool::tests::an_h2_shutdown_reads_once_a_pass_and_runs_again_for_held_input
+witness: curl-core conn::pool::tests::unit2642_an_h2_shutdown_reads_once_a_pass_and_runs_again_for_held_input
 features: test-util
 --- old
                 Ok(Handshake::Waiting) if self.conn.goodbye_reads_held() => return Tried::Again,
@@ -649,7 +649,7 @@ features: test-util
 
 === a shutdown to run again at once does not make the set dirty
 file: crates/curl-core/src/conn/shutdown.rs
-witness: curl-core conn::pool::tests::an_h2_shutdown_reads_once_a_pass_and_runs_again_for_held_input
+witness: curl-core conn::pool::tests::unit2642_an_h2_shutdown_reads_once_a_pass_and_runs_again_for_held_input
 features: test-util
 --- old
             if tried == Tried::Again {

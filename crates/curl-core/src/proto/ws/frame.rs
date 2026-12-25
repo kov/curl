@@ -674,3 +674,87 @@ impl Encoder {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Quiet;
+
+    impl Said for Quiet {
+        fn ws(&mut self, _: fmt::Arguments<'_>) {}
+        fn info(&mut self, _: fmt::Arguments<'_>) {}
+        fn fail(&mut self, kind: ErrorKind, _: fmt::Arguments<'_>) -> ErrorKind {
+            kind
+        }
+    }
+
+    /// C's generator (`t2607_rand`).
+    fn rand(seed: &mut u32) -> usize {
+        *seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12345);
+        ((*seed >> 16) & 0x7fff) as usize
+    }
+
+    /// unit2607: payload written in pieces of random sizes, with reads of
+    /// random sizes between, comes out as masked byte by byte, the mask
+    /// turning by the bytes taken alone. A full buffer takes none. C's
+    /// test gives its queue a hard limit, which neither C's send buffer
+    /// nor this one has: here a piece is taken whole or not at all.
+    #[test]
+    fn unit2607_masks_pieces_as_byte_by_byte() {
+        let mut seed = 2607;
+        let pool: Vec<u8> = (0..8192).map(|_| rand(&mut seed) as u8).collect();
+        let mut refused = 0;
+        for round in 0..300 {
+            let xori0 = rand(&mut seed) & 3;
+            let chunk = 1 + rand(&mut seed) % 700;
+            let max = 1 + rand(&mut seed) % 3;
+            let mask: [u8; 4] = std::array::from_fn(|_| rand(&mut seed) as u8);
+            let mut enc = Encoder {
+                mask,
+                xori: xori0,
+                len: u64::MAX,
+                remain: u64::MAX,
+                ..Encoder::default()
+            };
+            let mut out = SendBuf::new(chunk, max);
+            let (mut sent, mut checked) = (0, 0);
+            for _ in 0..100 {
+                let len = rand(&mut seed) % 3000;
+                let drain = rand(&mut seed) % 2048;
+                let (before, full) = (out.len(), out.is_full());
+                let piece: Vec<u8> = (0..len).map(|i| pool[(sent + i) % pool.len()]).collect();
+                let taken = match enc.write_payload(&mut Quiet, &piece, &mut out) {
+                    Ok(n) => {
+                        assert!(!full, "round {round}: a full buffer took {n}");
+                        assert_eq!(n, len, "round {round}");
+                        n
+                    }
+                    Err(Stop::Again) => {
+                        assert!(full, "round {round}: refused with room");
+                        refused += 1;
+                        0
+                    }
+                    Err(e) => panic!("round {round}: {e:?}"),
+                };
+                assert_eq!(out.len(), before + taken, "round {round}");
+                sent += taken;
+                assert_eq!(enc.xori, (xori0 + sent) & 3, "round {round}");
+                assert_eq!(enc.remain, u64::MAX - sent as u64, "round {round}");
+                let mut drained = vec![0; drain];
+                let n = out.read(&mut drained);
+                for (i, &b) in drained[..n].iter().enumerate() {
+                    let k = checked + i;
+                    assert_eq!(
+                        b,
+                        pool[k % pool.len()] ^ mask[(xori0 + k) & 3],
+                        "round {round} byte {k}"
+                    );
+                }
+                checked += n;
+            }
+            assert_eq!(checked + out.len(), sent, "round {round}: lost data");
+        }
+        assert!(refused > 0, "no buffer was ever full");
+    }
+}

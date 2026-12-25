@@ -2,7 +2,7 @@
 
 === SHA-512/256 starts from SHA-512's values
 file: crates/curl-core/src/hash.rs
-witness: curl-core hash::tests::unit1615_sha512_256
+witness: curl-core hash::tests::unit1601_sha512_256
 --- old
                 0x22312194fc2bf72c,
 --- new

@@ -2186,9 +2186,20 @@ struct Pieces {
     send_blocks: std::sync::Arc<std::sync::atomic::AtomicBool>,
     /// The bytes sends passed on.
     sent: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    /// Set as it is shut down.
+    shut: std::sync::Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl crate::conn::layer::Part<crate::conn::layer::Below<'_>> for Pieces {
+    fn shutdown(
+        &mut self,
+        _: &mut dyn crate::conn::layer::LayerCx,
+        _: crate::conn::layer::Below<'_>,
+    ) -> Result<crate::conn::layer::Handshake, crate::error::ErrorKind> {
+        self.shut.store(true, std::sync::atomic::Ordering::Relaxed);
+        Ok(crate::conn::layer::Handshake::Done)
+    }
+
     fn data_pending(&self, _: crate::conn::layer::Below<'_>) -> bool {
         !self.left.is_empty()
     }
@@ -2265,6 +2276,8 @@ struct H2Shutting {
     trace: Option<Written>,
     /// Added without running it first.
     unrun: bool,
+    /// Whether what is below was shut down.
+    shut: std::sync::Arc<std::sync::atomic::AtomicBool>,
 }
 
 /// What the set's trace was given.
@@ -2314,6 +2327,7 @@ fn h2_shutting_as(
         reads: reads.clone(),
         send_blocks: how.send_blocks.clone(),
         sent: how.sent.clone(),
+        shut: how.shut.clone(),
     };
     stream
         .layers_mut()
@@ -2352,13 +2366,15 @@ fn h2_shutting_as(
 /// An HTTP/2 connection shutting down while its session still wants to
 /// read takes one receive a pass, short as it may be, and runs again at
 /// once while what is below holds more; the peer's GOAWAY read on the
-/// next pass ends it (C's unit 2642, upstream d0031b97b2;
+/// next pass ends it, what is below shut down after (upstream d0031b97b2;
 /// `cf_h2_shutdown`).
 #[test]
-fn an_h2_shutdown_reads_once_a_pass_and_runs_again_for_held_input() {
+fn unit2642_an_h2_shutdown_reads_once_a_pass_and_runs_again_for_held_input() {
     use std::sync::atomic::Ordering;
     // SETTINGS, then a GOAWAY that serves none of the client's streams.
-    let (mut set, mut net, mut room, reads, now) = h2_shutting(&[b"S\n", b"G 0 0\n"]);
+    let how = H2Shutting::default();
+    let shut = how.shut.clone();
+    let (mut set, mut net, mut room, reads, now) = h2_shutting_as(&[b"S\n", b"G 0 0\n"], how);
     set.perform(&mut net, now, &mut room);
     assert_eq!(
         reads.load(Ordering::Relaxed),
@@ -2366,6 +2382,7 @@ fn an_h2_shutdown_reads_once_a_pass_and_runs_again_for_held_input() {
         "one receive, however short"
     );
     assert_eq!(set.len(), 1);
+    assert!(!shut.load(Ordering::Relaxed), "the session first");
     assert!(set.take_dirty(), "held input runs it again at once");
     set.perform(&mut net, now, &mut room);
     assert_eq!(
@@ -2374,6 +2391,7 @@ fn an_h2_shutdown_reads_once_a_pass_and_runs_again_for_held_input() {
         "the GOAWAY on the next pass"
     );
     assert_eq!(set.len(), 0, "done, and closed");
+    assert!(shut.load(Ordering::Relaxed), "what is below shut down");
     assert!(!set.is_dirty());
 }
 

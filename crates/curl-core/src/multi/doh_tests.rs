@@ -1654,3 +1654,198 @@ fn probes_are_looked_for_only_once_a_lookup_drops() {
     assert_eq!(m.census().counts.current, 4, "the probes went");
     assert_eq!(m.reaping.looked, 1, "once, as the lookup dropped");
 }
+
+/// The queries of C's `t2608_cases`, as bits: a name's, or both address
+/// queries'. `ALIAS` marks a record answer that only names another host,
+/// `CACHED` a case whose addresses are known before the transfer.
+fn t2608_bits(word: &str) -> u8 {
+    word.split('|').fold(0, |bits, name| {
+        bits | match name.trim() {
+            "0" => 0,
+            "CURL_DNSQ_A" => A,
+            "CURL_DNSQ_AAAA" => AAAA,
+            "CURL_DNSQ_ADDR" => A | AAAA,
+            "CURL_DNSQ_HTTPS" => HTTPS,
+            "T2608_ALIAS" => ALIAS,
+            "T2608_CACHED_ADDR" => CACHED,
+            other => panic!("{other}"),
+        }
+    })
+}
+
+const A: u8 = 1;
+const AAAA: u8 = 2;
+const HTTPS: u8 = 4;
+const ALIAS: u8 = 0x40;
+const CACHED: u8 = 0x80;
+
+/// The answer to the query `kind`: `127.0.0.1`, `::1`, a record of the
+/// origin's own or one naming another host (`alias`); no records if
+/// neither `positive` nor an alias.
+fn t2608_answer(kind: u8, positive: bool, alias: bool) -> Vec<u8> {
+    if !positive && !alias {
+        return no_records();
+    }
+    let (qtype, data): (u8, &[u8]) = match kind {
+        A => return a_answer(),
+        AAAA => (28, b"\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01"),
+        _ if alias => (65, b"\x00\x00\x03cdn\x04test\x00"),
+        _ => (65, b"\x00\x01\x00"),
+    };
+    let mut m = vec![0, 0, 0x81, 0x80, 0, 1, 0, 1, 0, 0, 0, 0];
+    m.extend_from_slice(b"\x03foo\x04test\x00\x00");
+    m.extend_from_slice(&[qtype, 0, 1, 0xc0, 0x0c, 0, qtype, 0, 1, 0, 0, 0, 0x37, 0]);
+    m.push(u8::try_from(data.len()).unwrap());
+    m.extend_from_slice(data);
+    m
+}
+
+/// One step: the time, the queries answered by then and those of them
+/// with something in them, whether the connect may begin, and the wait
+/// armed if not.
+struct T2608Step {
+    at_ms: u64,
+    responses: u8,
+    positive: u8,
+    ready: bool,
+    wait_ms: Option<u64>,
+}
+
+fn t2608_run(name: &str, queries: u8, steps: &[T2608Step]) {
+    let clock = ManualClock::new().unwrap();
+    let https = queries & HTTPS != 0;
+    let port = if https { 443 } else { 80 };
+    let v6 = SocketAddr::from((std::net::Ipv6Addr::LOCALHOST, port));
+    let mut net = FakeNet::new(clock.clone())
+        .with_peer(SERVER.into(), Peer::Accepts)
+        .with_peer(at(port), Peer::Silent)
+        .with_peer(v6, Peer::Silent);
+    // In the order the probes connect, each answering when allowed.
+    let mut probes = Vec::new();
+    for (kind, qtype) in [(HTTPS, 65), (AAAA, 28), (A, 1)] {
+        if queries & kind == 0 || (queries & CACHED != 0 && kind != HTTPS) {
+            continue;
+        }
+        let answered = steps.iter().find(|s| s.responses & kind != 0);
+        let body = t2608_answer(
+            kind,
+            answered.is_some_and(|s| s.positive & kind != 0),
+            answered.is_some_and(|s| kind == HTTPS && s.positive & ALIAS != 0),
+        );
+        let talk = Conversation::new(&http(&body), false).held();
+        net = net.with_conversation(SERVER.into(), talk.clone());
+        probes.push((kind, qtype, talk));
+    }
+    let mut m = multi_over(net, &clock);
+    let scheme = if https { "https" } else { "http" };
+    let mut easy = asking(&format!("{scheme}://foo.test/x"));
+    let tls = Box::leak(Box::new(crate::tls::fake::FakeTls::new().unwrap()));
+    easy.set_libraries(
+        crate::libraries::SharedLibraries::new(crate::libraries::Libraries {
+            tls: Some(crate::libraries::Library::Static(tls)),
+            ..crate::libraries::Libraries::NONE
+        })
+        .unwrap(),
+    );
+    let lines = Lines::default();
+    let o = easy.options_mut();
+    o.ip_version = match queries & (A | AAAA) {
+        A => crate::options::IpVersion::V4,
+        AAAA => crate::options::IpVersion::V6,
+        _ => crate::options::IpVersion::Any,
+    };
+    if queries & CACHED != 0 {
+        o.resolve.set([&b"foo.test:443:127.0.0.1"[..]]).unwrap();
+    }
+    o.output.verbose = true;
+    o.callbacks
+        .rare
+        .set(
+            |r| &mut r.debug,
+            Some(crate::handler::Handler::debug(lines.clone()).unwrap()),
+        )
+        .unwrap();
+    m.add(easy, (), &mut NoEvents).unwrap();
+    let mut now = 0;
+    for step in steps {
+        clock.advance(Duration::from_millis(step.at_ms - now));
+        now = step.at_ms;
+        for (kind, _, talk) in &probes {
+            if step.responses & kind != 0 {
+                talk.allow(1);
+            }
+        }
+        for _ in 0..8 {
+            m.perform(&mut NoEvents).unwrap();
+        }
+        let origin = [
+            format!("  Trying 127.0.0.1:{port}..."),
+            format!("  Trying [::1]:{port}..."),
+        ];
+        let ready = lines
+            .0
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|l| origin.iter().any(|o| l.trim_end() == o));
+        let at = format!("{name} at {now} ms");
+        assert_eq!(ready, step.ready, "{at}: ready");
+        match step.wait_ms {
+            Some(wait) => {
+                assert_eq!(m.timeout(), Some(Duration::from_millis(wait)), "{at}: wait");
+            }
+            // Ready, the race's own timers run.
+            None if ready => {}
+            None => {
+                let next = m.timeout();
+                assert!(
+                    next.is_none_or(|t| t > Duration::from_millis(25)),
+                    "{at}: woken in {next:?}"
+                );
+            }
+        }
+    }
+    for (_, qtype, talk) in &probes {
+        let asked = talk.received();
+        assert!(asked.ends_with(&[0, *qtype, 0, 1]), "{name}: {asked:?}");
+    }
+}
+
+/// unit2608: the table of C's test, read from it: when a connect may
+/// begin, and how long it is held back for IPv6's addresses and the
+/// origin's HTTPS record, the answers coming from a `DoH` server at the
+/// table's times. C's test also asks its HTTPS filter before its first
+/// connect; here a record not asked yet holds the connect back the same.
+#[test]
+fn unit2608_holds_the_connect_back_as_c() {
+    let holds = |c: &str| match c {
+        "defined(USE_HTTPSRR)" => true,
+        other => panic!("{other}"),
+    };
+    let rows = crate::c_source::table("tests/unit/unit2608.c", "t2608_cases[] =", holds);
+    assert!(rows.len() > 18, "{}", rows.len());
+    for row in &rows {
+        let [name, queries, count, steps] = row.group() else {
+            panic!("{row:?}");
+        };
+        let name = String::from_utf8_lossy(name.str()).into_owned();
+        let steps: Vec<T2608Step> = steps
+            .group()
+            .iter()
+            .map(|step| {
+                let [at, responses, positive, ready, wait] = step.group() else {
+                    panic!("{step:?}");
+                };
+                T2608Step {
+                    at_ms: u64::try_from(at.int()).unwrap(),
+                    responses: t2608_bits(responses.word()),
+                    positive: t2608_bits(positive.word()),
+                    ready: ready.word() == "TRUE",
+                    wait_ms: u64::try_from(wait.int()).ok(),
+                }
+            })
+            .collect();
+        assert_eq!(steps.len(), usize::try_from(count.int()).unwrap(), "{name}");
+        t2608_run(&name, t2608_bits(queries.word()), &steps);
+    }
+}

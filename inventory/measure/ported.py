@@ -41,13 +41,9 @@ NO_COUNTERPART = {
                 "cache is a std HashMap",
     "unit1330": "curlx_malloc and curlx_free; Rust allocates through "
                 "curl-alloc's fallible containers",
-    "unit1600": "NTLM's NT hash; the reference build has no NTLM "
-                "(SCOPE.md), and the C test compiles to nothing in it",
     "unit1602": "Curl_hash's clean and destroy; the rewrite's maps are std's",
     "unit1603": "Curl_hash's slots, its string hash and its element "
                 "destructors; the rewrite's maps are std's",
-    "unit1611": "MD4, used by NTLM alone; the reference build has no NTLM "
-                "(SCOPE.md), and the C test compiles to nothing in it",
     "unit1661": "Curl_bufref, a pointer, length and destructor; the "
                 "rewrite holds bytes as Vec, Cow and slices",
     "unit2602": "dynhds, C's growable header list with its own limits; the "

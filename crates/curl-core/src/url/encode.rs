@@ -445,6 +445,45 @@ mod tests {
         assert_eq!(escape(b"a b/~").unwrap(), b"a%20b%2F~");
     }
 
+    /// unit1731: `Curl_urldecode`'s table, read from the C test, each row
+    /// by the function that decodes with its rejection. A length of 0 is
+    /// the string's own. C's terminating zero, untouched outputs and a
+    /// length not asked for have no counterpart in a returned vector.
+    #[test]
+    fn unit1731_decodes_and_rejects_as_c() {
+        let rows = crate::c_source::table("tests/unit/unit1731.c", "tests[] =", |c| panic!("{c}"));
+        assert!(rows.len() > 80, "{}", rows.len());
+        for (i, row) in rows.iter().enumerate() {
+            let [input, len, out, outlen, reject, result] = row.group() else {
+                panic!("{row:?}");
+            };
+            let input = if len.int() == 0 {
+                let s = input.str();
+                s[..s.iter().position(|&b| b == 0).unwrap_or(s.len())].to_vec()
+            } else {
+                input.sized(len)
+            };
+            let got = match reject.word() {
+                "REJECT_NADA" => Some(crate::url::unescape(&input).unwrap()),
+                "REJECT_CTRL" => decode(&input).unwrap().map(|b| b.to_vec()),
+                "REJECT_ZERO" => decode_but_zero(&input).unwrap().map(|b| b.to_vec()),
+                other => panic!("{other}"),
+            };
+            let want = match result.word() {
+                "CURLE_OK" => Some(out.sized(outlen)),
+                "CURLE_URL_MALFORMAT" => None,
+                other => panic!("{other}"),
+            };
+            assert_eq!(
+                got,
+                want,
+                "row {i}: {} {}",
+                input.escape_ascii(),
+                reject.word()
+            );
+        }
+    }
+
     /// Decoding reads `%` with two hex digits as the byte they name and
     /// anything else as itself, rejecting by the decoded byte, as
     /// `Curl_urldecode` does: checked one byte at a time against every

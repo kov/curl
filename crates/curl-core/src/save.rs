@@ -203,6 +203,50 @@ mod tests {
         assert_eq!(dir_of(br"c:\a/b"), Some(&br"c:\a"[..]));
     }
 
+    /// unit1699: the directory a temporary file is named in, as C's
+    /// `dirslash` gives it: with one separator after it, and empty for a
+    /// bare name.
+    #[test]
+    fn unit1699_names_the_temporary_file_in_the_directory() {
+        let sep = char::from(PATHSEP);
+        let mut cases = vec![
+            ("cookies", String::new()),
+            ("/cookies", format!("{sep}")),
+            ("//cookies", format!("{sep}")),
+            ("/etc/cookies", format!("/etc{sep}")),
+            ("/etc/curl/cookies", format!("/etc/curl{sep}")),
+        ];
+        if cfg!(windows) {
+            cases.extend([
+                (r"\cookies", format!("{sep}")),
+                (r"C:\cookies", format!("C:{sep}")),
+                (r"C:\curl\cookies", format!(r"C:\curl{sep}")),
+            ]);
+        }
+        for (path, dir) in cases {
+            let temp = temp_beside(path.as_bytes()).unwrap().into_string().unwrap();
+            let (at, name) = temp.split_at(temp.len() - TEMP_NAME - b".tmp".len());
+            assert_eq!(at, dir, "{path}");
+            assert!(name.ends_with(".tmp"), "{path}: {temp}");
+        }
+    }
+
+    /// unit1699: a replacement written and never renamed over its target,
+    /// as when a save fails, leaves the target's contents.
+    #[cfg(unix)]
+    #[test]
+    fn unit1699_an_abandoned_replacement_leaves_the_original() {
+        let dir = scratch("abandoned");
+        let target = dir.join("jar");
+        std::fs::write(&target, "x").unwrap();
+        let temp = temp_beside(target.as_os_str().as_encoded_bytes()).unwrap();
+        write_temp(&temp, &std::fs::metadata(&target).unwrap(), b"new").unwrap();
+        assert_eq!(std::fs::read(&target).unwrap(), b"x");
+        let temp = temp.into_string().unwrap();
+        assert_eq!(std::fs::read(temp).unwrap(), b"new");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
     /// The file written first is beside the one it replaces: in its
     /// directory, the root's for a file under `/`, and the current one's
     /// for a bare name.

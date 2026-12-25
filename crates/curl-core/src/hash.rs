@@ -713,9 +713,14 @@ mod tests {
         }
     }
 
-    /// unit1601: MD5's digests.
+    fn hex_of(d: &[u8]) -> String {
+        d.iter().map(|b| format!("{b:02x}")).collect()
+    }
+
+    /// unit1601: MD5's digests, the empty input's among them.
     #[test]
     fn unit1601_md5() {
+        assert_eq!(hex::<Md5>(b""), "d41d8cd98f00b204e9800998ecf8427e");
         assert_eq!(hex::<Md5>(b"1"), "c4ca4238a0b923820dcc509a6f75849b");
         assert_eq!(
             hex::<Md5>(b"hello-you-fool"),
@@ -723,9 +728,13 @@ mod tests {
         );
     }
 
-    /// unit1610: SHA-256's digests.
+    /// unit1601: SHA-256's digests, the empty input's among them.
     #[test]
-    fn unit1610_sha256() {
+    fn unit1601_sha256() {
+        assert_eq!(
+            hex::<Sha256>(b""),
+            "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        );
         assert_eq!(
             hex::<Sha256>(b"1"),
             "6b86b273ff34fce19d6b804eff5a3f5747ada4eaa22f1d49c01e52ddb7875b4b"
@@ -736,23 +745,45 @@ mod tests {
         );
     }
 
-    /// unit1612: HMAC-MD5's, keyed with a password.
+    /// unit1601: HMAC-MD5's, with an empty key and data, and keyed with a
+    /// password.
     #[test]
-    fn unit1612_hmac_md5() {
-        let hex = |d: &[u8]| d.iter().map(|b| format!("{b:02x}")).collect::<String>();
+    fn unit1601_hmac_md5() {
+        let mac = |key: &[u8], data: &[u8]| hex_of(hmac_md5(key, &[data]).bytes());
+        assert_eq!(mac(b"", b""), "74e6f7298a9c2d168935f58c001bad88");
+        assert_eq!(mac(b"Pa55worD", b""), "e5f5f564fabf58a72a93023b3a177d52");
+        assert_eq!(mac(b"Pa55worD", b"1"), "d129754358dcab78dfcd7f2b29311337");
         assert_eq!(
-            hex(hmac_md5(b"Pa55worD", &[b"1"]).bytes()),
-            "d129754358dcab78dfcd7f2b29311337"
-        );
-        assert_eq!(
-            hex(hmac_md5(b"Pa55worD", &[b"hello-you-fool"]).bytes()),
+            mac(b"Pa55worD", b"hello-you-fool"),
             "75f1a7b9f540e5a498839f645a276dd0"
         );
     }
 
-    /// unit1615: SHA-512/256's digests, of one block and of several.
+    /// unit1601: HMAC-SHA256's, the same keys and data.
     #[test]
-    fn unit1615_sha512_256() {
+    fn unit1601_hmac_sha256() {
+        let mac = |key: &[u8], data: &[u8]| hex_of(hmac_sha256(key, &[data]).bytes());
+        assert_eq!(
+            mac(b"", b""),
+            "b613679a0814d9ec772f95d778c35fc5ff1697c493715653c6c712144292c5ad"
+        );
+        assert_eq!(
+            mac(b"Pa55worD", b""),
+            "ef4c89330233577fe6a27d617e39201c6bd41165ad26aa97f169cdaae1ef0dd9"
+        );
+        assert_eq!(
+            mac(b"Pa55worD", b"1"),
+            "8c9d740f32f7bbb7ece0077ec18e1fdb17026eaf9ccf763d2688566dc807bf59"
+        );
+        assert_eq!(
+            mac(b"Pa55worD", b"hello-you-fool"),
+            "e4816353abc68c34d4a8e5c8f31d12bdafd6587311e9e6f9932e0aba6949638c"
+        );
+    }
+
+    /// unit1601: SHA-512/256's digests, of one block and of several.
+    #[test]
+    fn unit1601_sha512_256() {
         let twice = b"abcdefghijklmnopqrstuvwxyzzyxwvutsrqponMLKJIHGFEDCBA".repeat(2);
         let long = [
             &b"/long".repeat(66)[..],

@@ -1055,3 +1055,136 @@ impl<G: Rustls> TlsSession for Session<G> {
         Ok(None)
     }
 }
+
+#[cfg(test)]
+mod unit2640 {
+    use curl_alloc::TryArc;
+    use curl_core::options::{CaSetting, ColdGroup as _};
+    use curl_core::tls::{
+        Alpn, CaDefaults, Kept, TlsIdentity, TlsIo, TlsOrigin, TlsPeer, TlsPeerKind,
+    };
+
+    use super::*;
+    use crate::fake::{Fake, Wire, World};
+
+    const HOST: &[u8] = b"example.com";
+
+    /// A send before the handshake's end, `partial` bytes of the hello
+    /// going out before it blocks, then retried: with the same bytes or
+    /// more (`extend`), after a flush of no bytes (`flush_only`), or into
+    /// a socket that then fails (`fatal`).
+    fn run(partial: usize, extend: bool, flush_only: bool, fatal: bool) {
+        let case = format!("partial {partial}, {extend}, {flush_only}, {fatal}");
+        let lib = Fake::new(World::default());
+        lib.w().out.push_back(b"ClientHello".to_vec());
+        let mut id = TlsIdentity::for_tests(
+            true,
+            true,
+            curl_core::options::TlsOptions::NONE,
+            CaDefaults::NONE,
+            TlsOrigin::First,
+        );
+        id.options.ca_blob = CaSetting::Given(b"CA".to_vec());
+        let id = TryArc::try_new(id).unwrap();
+        let peer = TlsPeer {
+            name: HOST,
+            port: 443,
+            kind: TlsPeerKind::Name,
+            early_data: false,
+            ech_configs: None,
+        };
+        let mut s = Session::new(lib, &id, &peer, Alpn::None, None).unwrap();
+        let mut kept = Kept::new();
+        let mut wire = Wire {
+            room: Some(0),
+            ..Wire::default()
+        };
+        macro_rules! io {
+            ($f:expr) => {
+                TlsIo::testing(&id, HOST, &mut kept, &wire, $f)
+            };
+        }
+        io!(|io| s.handshake(io).map(|shaken| shaken.as_handshake())).unwrap();
+        assert!(wire.sent.lock().unwrap().is_empty(), "{case}");
+
+        let buf = [b'x'; 1024];
+        let retry = [b'x'; 1536];
+        let writes = || lib.w().made("write_tls").len();
+        let sent_len = |wire: &Wire| wire.sent.lock().unwrap().len();
+        if partial > 0 {
+            wire.room = Some(partial);
+            lib.w().write_tls_fails.extend([None, Some(Errno::Again)]);
+        }
+        let got = io!(|io| s.send(io, &buf)).unwrap();
+        assert_eq!(got, TlsSent::WouldBlock, "{case}");
+        assert_eq!(sent_len(&wire), partial, "{case}");
+        wire.room = Some(0);
+        let got = io!(|io| s.send(io, &retry[..1024])).unwrap();
+        assert_eq!(got, TlsSent::WouldBlock, "{case}");
+
+        let before = writes();
+        let got = io!(|io| s.send(io, &retry[..1023]));
+        assert!(
+            matches!(got, Err(SendFailed::Refused(_))),
+            "{case}: {got:?}"
+        );
+        assert_eq!(writes(), before, "{case}: a short retry wrote");
+        if flush_only {
+            assert_eq!(io!(|io| s.flush_records(io)), Ok(Flushed::Again), "{case}");
+        }
+        if fatal {
+            wire.room = None;
+            lib.w().write_tls_fails.push_back(Some(Errno::Invalid));
+            let got = io!(|io| s.send(io, &retry[..1024]));
+            assert!(matches!(got, Err(SendFailed::Fatal(_))), "{case}: {got:?}");
+            return;
+        }
+        wire.room = None;
+        if flush_only {
+            assert_eq!(io!(|io| s.flush_records(io)), Ok(Flushed::Done), "{case}");
+            assert!(sent_len(&wire) > partial, "{case}");
+        }
+        let before = writes();
+        let got = io!(|io| s.send(io, &retry[..1023]));
+        assert!(
+            matches!(got, Err(SendFailed::Refused(_))),
+            "{case}: {got:?}"
+        );
+        assert_eq!(writes(), before, "{case}: a short retry wrote");
+
+        let len = if extend { retry.len() } else { buf.len() };
+        let got = io!(|io| s.send(io, &retry[..len])).unwrap();
+        assert_eq!(got.count(), len, "{case}");
+        assert!(sent_len(&wire) > partial, "{case}");
+        // The library was given each byte once.
+        let want: &[&str] = match extend {
+            true => &["write(1024)", "write(512)"],
+            false => &["write(1024)"],
+        };
+        assert_eq!(lib.w().made("write("), want, "{case}");
+        let mut plain = [b"ClientHello".to_vec(), b"E:".to_vec(), buf.to_vec()].concat();
+        if extend {
+            plain.extend_from_slice(b"E:");
+            plain.extend_from_slice(&[b'x'; 512]);
+        }
+        assert_eq!(*wire.sent.lock().unwrap(), plain, "{case}");
+    }
+
+    /// unit2640: a send that blocked keeps count of what the library took
+    /// of it: a shorter retry is refused and writes nothing, a socket's
+    /// failure is not hidden, and a retry of the same bytes or more counts
+    /// them without handing them over again. C runs each case against a
+    /// server's session and a proxy's, which here are one type.
+    #[test]
+    fn unit2640_a_blocked_send_s_retry_adds_nothing_twice() {
+        for partial in [0, 7] {
+            for extend in [false, true] {
+                for flush_only in [false, true] {
+                    for fatal in [false, true] {
+                        run(partial, extend, flush_only, fatal);
+                    }
+                }
+            }
+        }
+    }
+}

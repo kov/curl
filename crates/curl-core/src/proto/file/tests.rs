@@ -1850,3 +1850,38 @@ fn a_file_that_does_not_open_is_out_of_the_queue() {
         assert!(left[0].0 < failed, "{said}");
     }
 }
+
+/// unit1694: `Curl_range`'s table, read from the C test. A row with no
+/// range in force (`use_range` off or no string) is a transfer with none.
+/// Where C leaves `maxdownload` as it was (-8) the span has no most; where
+/// C fails, leaving both, the range is an error.
+#[test]
+fn unit1694_reads_each_range_as_c() {
+    use super::span;
+    use crate::options::Ranged;
+    let rows = crate::c_source::table("tests/unit/unit1694.c", "tests[] =", |c| panic!("{c}"));
+    assert!(rows.len() > 120, "{}", rows.len());
+    for row in &rows {
+        let [used, range, result, resume, max] = row.group() else {
+            panic!("{row:?}");
+        };
+        let given = range.bytes().filter(|_| used.word() == "TRUE");
+        let got = span(given.map(Ranged::Given)).map(|s| s.map(|s| (s.resume, s.max)));
+        let want = match result.word() {
+            "CURLE_RANGE_ERROR" => Err(ErrorKind::RangeError),
+            "CURLE_OK" if given.is_none() => Ok(None),
+            "CURLE_OK" => {
+                let resume = i64::try_from(resume.int()).unwrap();
+                let max = i64::try_from(max.int()).unwrap();
+                Ok(Some((resume, (max != -8).then_some(max))))
+            }
+            other => panic!("{other}"),
+        };
+        assert_eq!(
+            got,
+            want,
+            "{used:?} {}",
+            given.unwrap_or_default().escape_ascii()
+        );
+    }
+}

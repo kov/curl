@@ -964,3 +964,69 @@ fn unit1693_partial_sends() {
         }
     }
 }
+
+/// unit4998: each of the server's packets read on its own, the SUBACK and
+/// the second PUBLISH in two parts, a ping falling due as each PUBLISH is
+/// delivered: both are delivered whole, and each ping goes before what
+/// follows it is read.
+#[test]
+fn unit4998_parts_are_read_and_pings_go_between() {
+    use crate::proto::raw::wire::{serving_on, transfer};
+    use std::time::Duration;
+    const PUBLISH: &[u8] = b"\x30\x0c\x00\x05topichello";
+    /// Lets the upkeep interval go by as it takes a part, and keeps how
+    /// many pings had gone before each.
+    struct Due {
+        clock: crate::time::ManualClock,
+        talk: Conversation,
+        pings: std::sync::Arc<curl_alloc::Lock<(Vec<usize>, Vec<u8>)>>,
+    }
+    impl crate::handler::WriteHandler for Due {
+        fn write(&self, _: &mut crate::handler::WriteCx<'_>, body: &[u8]) -> crate::handler::Write {
+            let said = self.talk.received();
+            let pings = said.windows(2).filter(|w| *w == b"\xc0\x00").count();
+            let mut kept = self.pings.lock().unwrap();
+            kept.0.push(pings);
+            kept.1.extend_from_slice(body);
+            self.clock.advance(Duration::from_secs(1));
+            crate::handler::Write::Took(body.len())
+        }
+    }
+    let (first, last) = PUBLISH.split_at(PUBLISH.len() - 1);
+    let packets = [
+        CONNACK,
+        b"\x90\x03\x00",
+        b"\x01\x00",
+        PUBLISH,
+        b"\xd0\x00",
+        first,
+        last,
+        DISCONNECT,
+    ];
+    let talk = Conversation::replies(&packets, true)
+        .per_send()
+        .volunteering(packets.len() - 2);
+    let clock = crate::time::ManualClock::new().unwrap();
+    let pings = std::sync::Arc::default();
+    let due = Due {
+        clock: clock.clone(),
+        talk: talk.clone(),
+        pings: std::sync::Arc::clone(&pings),
+    };
+    let ran = transfer(
+        &mut serving_on(clock, &[&talk]),
+        "mqtt://127.0.0.1:PORT/topic",
+        |o| {
+            o.callbacks.write = Some(crate::handler::Handler::write(due).unwrap());
+            o.limits.reuse.upkeep = crate::options::UpkeepInterval(Duration::from_secs(1));
+        },
+    );
+    assert_eq!(ran.result, Some(Ok(())), "{}", ran.text);
+    let kept = pings.lock().unwrap();
+    assert_eq!(
+        kept.1, b"\x00\x05topichello\x00\x05topichello",
+        "{}",
+        ran.text
+    );
+    assert_eq!(kept.0, [0, 1, 2], "{}", ran.text);
+}

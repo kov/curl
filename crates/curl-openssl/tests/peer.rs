@@ -93,6 +93,8 @@ fn main() {
         .skip(1)
         .filter(|a| !a.starts_with('-'))
         .collect();
+    // `--list`, as libtest lists: `inventory/measure/ported.py` reads it.
+    let list = std::env::args().any(|a| a == "--list");
     curl_openssl::init();
     // Removed however the run ends but by an abort: a failing test's
     // panic unwinds out of `main` past it.
@@ -210,6 +212,10 @@ fn main() {
     {
         // The tests whose names hold a filter given, if any is, as libtest.
         if !wanted.is_empty() && !wanted.iter().any(|w| name.contains(w.as_str())) {
+            continue;
+        }
+        if list {
+            track::untracked(|| println!("{name}: test"));
             continue;
         }
         // Reported as libtest does, the name before the run, so that a run

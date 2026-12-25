@@ -88,6 +88,16 @@ fn a_mechanism_s_name_ends_where_a_word_does() {
     assert_eq!(decode_mech(b"PLAINx"), Some((Mechs::PLAIN, 5)));
 }
 
+/// unit4048: a name that is no mechanism's, and one that only starts as
+/// a mechanism's does, give no mechanism and so no length (C sets it to
+/// 0); a mechanism's gives its length.
+#[test]
+fn unit4048_only_a_known_mechanism_has_a_length() {
+    assert_eq!(decode_mech(&b"UNKNOWN"[..7]), None);
+    assert_eq!(decode_mech(&b"PLAIN-X"[..7]), None);
+    assert_eq!(decode_mech(&b"PLAIN"[..5]), Some((Mechs::PLAIN, 5)));
+}
+
 #[test]
 fn the_url_s_first_auth_replaces_the_defaults() {
     let mut sasl = Sasl::new(&POP, AuthMethods::BASIC);

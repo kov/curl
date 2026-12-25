@@ -1587,7 +1587,7 @@ features: test-util
 
 === the HTTP/2 shutdown reads on while the peer has more
 file: crates/curl-core/src/proto/http2.rs
-witness: curl-core conn::pool::tests::an_h2_shutdown_reads_once_a_pass_and_runs_again_for_held_input
+witness: curl-core conn::pool::tests::unit2642_an_h2_shutdown_reads_once_a_pass_and_runs_again_for_held_input
 features: test-util
 --- old
         if self.session.wants().read {

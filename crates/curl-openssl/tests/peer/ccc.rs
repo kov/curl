@@ -29,8 +29,8 @@ pub(crate) const TESTS: &[(&str, fn())] = &[
         a_ccc_whose_first_read_fails_says_nothing_more,
     ),
     (
-        "a_ccc_whose_close_notify_fails_to_go_reads_nothing_more",
-        a_ccc_whose_close_notify_fails_to_go_reads_nothing_more,
+        "unit2641_a_ccc_whose_close_notify_fails_to_go_reads_nothing_more",
+        unit2641_a_ccc_whose_close_notify_fails_to_go_reads_nothing_more,
     ),
 ];
 
@@ -342,7 +342,10 @@ fn a_ccc_whose_first_read_fails_says_nothing_more() {
 /// eighth: the hello, the handshake's end, and the five commands in TLS.
 /// LibreSSL's is the ninth, its handshake's end two sends, and its first
 /// read finds the server's, so that the first reply is one.
-fn a_ccc_whose_close_notify_fails_to_go_reads_nothing_more() {
+///
+/// unit2641, over a connection a CCC clears: the shutdown whose
+/// close_notify cannot be sent is over, with no read after.
+fn unit2641_a_ccc_whose_close_notify_fails_to_go_reads_nothing_more() {
     let certs = certs("ccc-send-fails", "localhost", &["localhost"]);
     let hold = track::untracked(|| Arc::new(Hold::default()));
     let (at, server) = serve_ccc(&certs, End::CloseNotify(Some(hold.clone())));

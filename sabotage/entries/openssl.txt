@@ -578,7 +578,7 @@ witness: curl-openssl a_ccc_whose_first_read_fails_says_nothing_more
 
 === a goodbye goes on after its close_notify's send failed
 file: crates/curl-openssl/src/ssl.rs
-witness: curl-openssl a_ccc_whose_close_notify_fails_to_go_reads_nothing_more
+witness: curl-openssl unit2641_a_ccc_whose_close_notify_fails_to_go_reads_nothing_more
 --- old
                     openssl_sys::SSL_ERROR_WANT_READ => {}
 --- new

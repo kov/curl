@@ -1594,6 +1594,23 @@ mod tests {
         assert_eq!(khmatch(KeyMatch::Missing), ffi::CURLKHMATCH_MISSING);
     }
 
+    /// unit3307: a stream that cannot be read is a read error to the
+    /// default read, not its end. C's other half, a client reader closed
+    /// once when the line-end converter cannot be allocated, has no
+    /// counterpart: a body owns its source, which is dropped once.
+    #[cfg(unix)]
+    #[test]
+    fn unit3307_a_stream_s_read_error_is_not_its_end() {
+        // SAFETY: names the test gives, both C strings.
+        let stream = unsafe { libc::fopen(c"/dev/null".as_ptr(), c"w".as_ptr()) };
+        assert!(!stream.is_null());
+        // SAFETY: the stream just opened, for writing alone.
+        let read = unsafe { read_stream(stream.cast(), &mut [0]) };
+        assert!(matches!(read, Read::Fail), "{read:?}");
+        // SAFETY: the stream, not used again.
+        unsafe { libc::fclose(stream) };
+    }
+
     /// Pieces held keep their order, past what the stack holds too.
     #[test]
     fn held_pieces_keep_their_order() {

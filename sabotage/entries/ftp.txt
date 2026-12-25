@@ -1656,3 +1656,12 @@ features: test-util debug-hooks
                 if up && pc.state == State::Stop && !waits.contains(Events::OUT) {
 --- new
                 if up && pc.state == State::Stop && false {
+
+=== a file's size is read of the reply after the 150
+file: crates/curl-core/src/proto/ftp.rs
+witness: curl-core proto::ftp::tests::a_download_expects_the_size_it_was_told
+features: test-util debug-hooks
+--- old
+                size = pc.pp.reply_line().and_then(reply::transfer_size);
+--- new
+                size = reply::transfer_size(pc.pp.held());

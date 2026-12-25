@@ -5308,6 +5308,18 @@ fn a_download_expects_the_size_it_was_told() {
     );
     let (result, said) = run(URL, b"500 no\r\n", told_more, &none);
     assert_eq!(result, Err(ErrorKind::PartialFile), "{said}");
+    // Not another reply's, read with the 150 (test 4036).
+    let (result, said) = run(
+        URL,
+        b"500 no\r\n",
+        b"150 Opening\r\n226 Transfer complete. 1,234 bytes transferred.\r\n",
+        &none,
+    );
+    assert_eq!(
+        (result, size_of(&said)),
+        (Ok(()), Some("-1".into())),
+        "{said}"
+    );
     // The same from a 125.
     let (result, said) = run(
         URL,

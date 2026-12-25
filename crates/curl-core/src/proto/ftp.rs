@@ -2455,7 +2455,8 @@ impl Request {
             {
                 // Listings give no size, or 0; ASCII sizes are not the
                 // bytes that come.
-                size = reply::transfer_size(pc.pp.held());
+                // Of the 150's line alone: the 226 may be held behind it.
+                size = pc.pp.reply_line().and_then(reply::transfer_size);
             } else if let Some(known) = self.download_size {
                 size = Some(known);
             }

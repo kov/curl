@@ -98,3 +98,31 @@ witness: curl-core proto::mqtt::tests::unit4999_fixed_headers
 --- new
             _ => Ok(false),
             other => Err(trace::fail(
+
+=== a message received puts off the ping
+file: crates/curl-core/src/proto/mqtt.rs
+witness: curl-core proto::mqtt::tests::what_comes_does_not_put_off_the_ping
+features: test-util
+--- old
+                self.base.pipeline.body(cx, &buf[..n])?;
+--- new
+                self.last_time = cx.now();
+                self.base.pipeline.body(cx, &buf[..n])?;
+
+=== no ping goes between the reads of a message
+file: crates/curl-core/src/proto/mqtt.rs
+witness: curl-core proto::mqtt::tests::what_comes_does_not_put_off_the_ping
+features: test-util
+--- old
+        let may = matches!(self.state, State::First | State::PubRemain);
+--- new
+        let may = matches!(self.state, State::First);
+
+=== a ping waits past the upkeep interval's end
+file: crates/curl-core/src/proto/mqtt.rs
+witness: curl-core proto::mqtt::tests::what_comes_does_not_put_off_the_ping
+features: test-util
+--- old
+        if idle >= crate::time::millis(interval) {
+--- new
+        if idle > crate::time::millis(interval) {

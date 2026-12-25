@@ -99,7 +99,8 @@ pub(crate) struct Request {
     remaining_length: usize,
     /// The remaining length's bytes as they come.
     length_bytes: [u8; 4],
-    /// When anything was last sent or received.
+    /// When anything was last sent, which the server's keep-alive counts
+    /// from (MQTT 3.1.1, 3.1.2.10).
     last_time: Instant,
     first_byte: u8,
     /// A PINGREQ waits for its answer.
@@ -646,7 +647,6 @@ impl Request {
                     }
                     Got::Data(n) => n,
                 };
-                self.last_time = cx.now();
                 self.base.pipeline.body(cx, &buf[..n])?;
                 self.npacket -= n;
                 if self.npacket == 0 {
@@ -658,20 +658,21 @@ impl Request {
         }
     }
 
-    /// Send a PINGREQ if nothing went or came for the upkeep interval
-    /// (`mqtt_ping`).
+    /// Send a PINGREQ if nothing went for the upkeep interval, between
+    /// packets or between the reads of a PUBLISH's payload (`mqtt_ping`).
     fn ping<H: Host>(
         &mut self,
         cx: &mut StepCx<'_, H>,
         lease: &mut ConnLease,
     ) -> Result<(), ErrorKind> {
         let interval = cx.easy().options().limits.reuse.upkeep.0;
-        if self.state != State::First || self.ping_sent || interval.is_zero() {
+        let may = matches!(self.state, State::First | State::PubRemain);
+        if !may || self.ping_sent || interval.is_zero() {
             return Ok(());
         }
         // In milliseconds, as C counts them.
         let idle = cx.now().ms_since(self.last_time);
-        if idle > crate::time::millis(interval) {
+        if idle >= crate::time::millis(interval) {
             let sent = self.send(cx, lease, &[0xc0, 0x00]);
             if sent.is_ok() {
                 self.ping_sent = true;
@@ -716,7 +717,6 @@ impl Request {
                 }
                 self.first_byte = byte[0];
                 trace::bytes(cx, DebugKind::HeaderIn, &byte);
-                self.last_time = cx.now();
                 self.npacket = 0;
                 self.go(cx, State::RemainingLength, State::Unset);
                 self.remaining(cx, lease)

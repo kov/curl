@@ -4878,9 +4878,9 @@ byte, its remaining length a byte at a time (four at most), a CONNACK or SUBACK'
 bytes, or up to 4 KiB of a PUBLISH, whose whole remaining length, its topic too, is the
 body. A GET SUBSCRIBEs and reads until DISCONNECT; a POST of bytes PUBLISHes them and says
 DISCONNECT. What of a packet the connection does not take waits, and DOING waits to send
-it before anything else, as C's `mqtt_pollset` says. PINGREQ goes after the upkeep
-interval with nothing sent or read, when DOING runs then, as C's does; there is no timer
-for it. The server's bytes are checked as C checks them: lengths, the CONNACK's code, the
+it before anything else, as C's `mqtt_pollset` says. PINGREQ goes once
+nothing was sent for the upkeep interval, whatever came, between packets or between the reads
+of a PUBLISH, when DOING runs then, as C's does; there is no timer for it. The server's bytes are checked as C checks them: lengths, the CONNACK's code, the
 SUBACK's id, a PINGRESP or DISCONNECT with a length or reserved bits, and a PUBLISH past
 the most the transfer may deliver.
 

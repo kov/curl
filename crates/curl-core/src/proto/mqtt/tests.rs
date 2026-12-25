@@ -720,6 +720,57 @@ fn an_idle_subscription_pings_once() {
     assert!(!said.ends_with(b"\xc0\x00"), "{said:?}");
 }
 
+/// A server that never falls quiet is pinged all the same once nothing
+/// was sent to it for the upkeep interval, between two messages and
+/// between two reads of one (unit test 4998).
+#[test]
+fn what_comes_does_not_put_off_the_ping() {
+    use crate::proto::raw::wire::{serving_on, transfer};
+    use std::time::Duration;
+    /// Takes `each` to write a piece, and keeps whether a ping had gone
+    /// before it.
+    struct Slow {
+        clock: crate::time::ManualClock,
+        talk: Conversation,
+        each: Duration,
+        pinged: std::sync::Arc<curl_alloc::Lock<Vec<bool>>>,
+    }
+    impl crate::handler::WriteHandler for Slow {
+        fn write(&self, _: &mut crate::handler::WriteCx<'_>, body: &[u8]) -> crate::handler::Write {
+            let pinged = self.talk.received().ends_with(b"\xc0\x00");
+            self.pinged.lock().unwrap().push(pinged);
+            self.clock.advance(self.each);
+            crate::handler::Write::Took(body.len())
+        }
+    }
+    let run = |messages: &[&[u8]], each: u64| {
+        let rest = [&[SUBACK][..], messages, &[DISCONNECT]].concat().concat();
+        let talk = server(&rest);
+        let clock = crate::time::ManualClock::new().unwrap();
+        let pinged = std::sync::Arc::default();
+        let slow = Slow {
+            clock: clock.clone(),
+            talk: talk.clone(),
+            each: Duration::from_millis(each),
+            pinged: std::sync::Arc::clone(&pinged),
+        };
+        let ran = transfer(
+            &mut serving_on(clock, &[&talk]),
+            "mqtt://127.0.0.1:PORT/topic",
+            |o| {
+                o.callbacks.write = Some(crate::handler::Handler::write(slow).unwrap());
+                o.limits.reuse.upkeep = crate::options::UpkeepInterval(Duration::from_secs(1));
+            },
+        );
+        assert_eq!(ran.result, Some(Ok(())), "{}", ran.text);
+        pinged.lock().unwrap().clone()
+    };
+    assert_eq!(run(&[PUBLISH; 3], 600), [false, false, true]);
+    let long = [&b"\x30\x8f\x27\x00\x05topic"[..], &[b'p'; 5000]].concat();
+    // Due at the interval's very end.
+    assert_eq!(run(&[&long], 1000), [false, true]);
+}
+
 /// The server's PINGRESP is said, and the subscription waits on.
 #[test]
 fn a_ping_response_is_taken() {

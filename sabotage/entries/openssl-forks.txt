@@ -67,3 +67,12 @@ openssl-fork: boringssl
     cert_status: !cfg!(no_ocsp),
 --- new
     cert_status: true,
+
+=== an RSA-PSS signature is said by its key's type over AWS-LC
+file: crates/curl-openssl/src/ssl.rs
+witness: curl-openssl the_group_and_the_signature_agreed_on_are_said
+openssl-fork: awslc
+--- old
+        if algorithm != 0 && pss {
+--- new
+        if algorithm != 0 && pss && algorithm == 0 {

@@ -10,6 +10,10 @@ use super::*;
 
 pub(crate) const TESTS: &[(&str, fn())] = &[
     (
+        "the_group_and_the_signature_agreed_on_are_said",
+        the_group_and_the_signature_agreed_on_are_said,
+    ),
+    (
         "the_protocol_the_server_accepts_is_said",
         the_protocol_the_server_accepts_is_said,
     ),
@@ -24,6 +28,51 @@ pub(crate) const TESTS: &[(&str, fn())] = &[
         no_certificate_of_the_chain_is_said_by_its_level,
     ),
 ];
+
+/// The handshake's line names the group agreed on and the type of the
+/// peer's signature, RSA's padding told apart, each as the library names
+/// it: LibreSSL's neither, BoringSSL's the group alone.
+fn the_group_and_the_signature_agreed_on_are_said() {
+    let rsa = PKey::from_rsa(openssl::rsa::Rsa::generate(2048).unwrap()).unwrap();
+    for (key, signature) in [(key(), "id-ecPublicKey"), (rsa, "RSASSA-PSS")] {
+        let mut own = certs("group", "localhost", &["localhost"]);
+        let mut cert = X509::builder().unwrap();
+        cert.set_version(2).unwrap();
+        cert.set_subject_name(&name("localhost")).unwrap();
+        cert.set_issuer_name(&name("localhost")).unwrap();
+        cert.set_pubkey(&key).unwrap();
+        cert.set_not_before(&Asn1Time::days_from_now(0).unwrap())
+            .unwrap();
+        cert.set_not_after(&Asn1Time::days_from_now(2).unwrap())
+            .unwrap();
+        cert.sign(&key, MessageDigest::sha256()).unwrap();
+        (own.cert, own.key) = (cert.build(), key);
+        let (at, server) = serve(&own);
+        let got = get("localhost", at, |o| {
+            o.tls.verify_peer = false;
+            o.tls.verify_host = false;
+            o.tls.options.make_mut().unwrap().curves = Some(b"X25519".to_vec());
+        });
+        server.join().unwrap();
+        assert_eq!(got.result, Ok(()), "{:#?}", got.seen.lines);
+        let lines: Vec<&String> = (got.seen.lines.iter())
+            .filter(|l| l.starts_with("SSL connection using "))
+            .collect();
+        let end = if cfg!(libressl) {
+            " / [blank] / UNDEF".to_owned()
+        } else if cfg!(boringssl) {
+            " / X25519 / UNDEF".to_owned()
+        } else if cfg!(awslc) {
+            format!(" / X25519 / {signature}")
+        } else {
+            format!(" / x25519 / {signature}")
+        };
+        assert!(
+            matches!(lines[..], [line] if line.ends_with(&end)),
+            "{end}: {lines:?}"
+        );
+    }
+}
 
 /// A server choosing `http/1.1` of the offer says so; one that chooses
 /// none is said to have not agreed.

@@ -1637,18 +1637,33 @@ unsafe fn group_name<'a>(ssl: NonNull<SSL>) -> Option<&'a [u8]> {
     unsafe { c_text(name) }
 }
 
-/// LibreSSL's: none looked for, as C's build without OpenSSL 3 looks for
-/// none (`ossl_trace_ciphers`), and said `[blank]`.
+/// The forks', by their own names; none where the handshake agreed on
+/// none.
+///
+/// # Safety
+/// As above.
+#[cfg(boringssl_like)]
+unsafe fn group_name<'a>(ssl: NonNull<SSL>) -> Option<&'a [u8]> {
+    // SAFETY: as the caller says.
+    let group = unsafe { ffi::SSL_get_group_id(ssl.as_ptr()) };
+    // SAFETY: a function of no state, for any number.
+    let name = unsafe { ffi::SSL_get_group_name(group) };
+    // SAFETY: the library's static text, or null.
+    unsafe { c_text(name) }
+}
+
+/// LibreSSL's: none looked for, as C's build over it looks for none
+/// (`Curl_ossl_report_handshake`), and said `[blank]`.
 ///
 /// # Safety
 /// None needed: nothing is asked of `ssl`.
-#[cfg(not(ossl3))]
+#[cfg(libressl)]
 unsafe fn group_name<'a>(_ssl: NonNull<SSL>) -> Option<&'a [u8]> {
     None
 }
 
-/// The peer's signature type, as an object id: OpenSSL 3's, or, from
-/// LibreSSL, as C's build without OpenSSL 3 has it, none
+/// The peer's signature type, as an object id: OpenSSL 3's and AWS-LC's,
+/// or, from LibreSSL and BoringSSL, as C's builds over them have it, none
 /// (`NID_undef`, which reads `UNDEF`).
 ///
 /// # Safety
@@ -1661,7 +1676,23 @@ unsafe fn peer_signature_nid(ssl: NonNull<SSL>) -> c_int {
         unsafe { ffi::SSL_get_peer_signature_type_nid(ssl.as_ptr(), &mut nid) };
         nid
     }
-    #[cfg(not(ossl3))]
+    #[cfg(awslc)]
+    {
+        let mut nid: c_int = 0;
+        // SAFETY: as the caller says; it writes the id if it knows one.
+        unsafe { ffi::SSL_get_peer_signature_type_nid(ssl.as_ptr(), &mut nid) };
+        // SAFETY: as the caller says.
+        let algorithm = unsafe { ffi::SSL_get_peer_signature_algorithm(ssl.as_ptr()) };
+        // SAFETY: a function of no state, for any number.
+        let pss = unsafe { ffi::SSL_is_signature_algorithm_rsa_pss(algorithm) } != 0;
+        // AWS-LC says the type of the key, OpenSSL the signature's.
+        if algorithm != 0 && pss {
+            openssl_sys::NID_rsassaPss
+        } else {
+            nid
+        }
+    }
+    #[cfg(any(libressl, boringssl))]
     {
         let _ = ssl;
         openssl_sys::NID_undef

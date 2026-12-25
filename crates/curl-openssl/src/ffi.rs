@@ -87,6 +87,14 @@ pub(crate) use openssl_sys::{
     d2i_PKCS12_bio, d2i_PrivateKey_bio, i2a_ASN1_OBJECT, i2d_X509_PUBKEY, i2t_ASN1_OBJECT,
 };
 
+#[cfg(boringssl_like)]
+pub(crate) use openssl_sys::{SSL_get_group_id, SSL_get_group_name};
+#[cfg(awslc)]
+pub(crate) use openssl_sys::{
+    SSL_get_peer_signature_algorithm, SSL_get_peer_signature_type_nid,
+    SSL_is_signature_algorithm_rsa_pss,
+};
+
 /// `sk_pop_free`: the forks' takes the free function through a caller of
 /// its own (`OPENSSL_sk_pop_free_ex`), which the header's macro passes.
 ///

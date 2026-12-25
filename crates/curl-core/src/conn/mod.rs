@@ -55,6 +55,7 @@ use curl_alloc::{OutOfMemory, TryArc, TryVec as _};
 
 use crate::idn::{Idn, NameRefused};
 use crate::options::{IpVersion, ProxyType};
+use crate::proto::http1::request::OwnProxyAuth;
 use crate::report::ResponseVersion;
 use crate::tls::{TlsIdentity, TlsView};
 #[cfg(any(test, feature = "test-util"))]
@@ -1123,6 +1124,10 @@ pub(crate) struct ProxyRoute {
 struct ProxyCold {
     /// The SOCKS proxy in front of it, which only an HTTP proxy has.
     pre: Option<PreProxy>,
+    /// The application's own `Proxy-Authorization` lines, where the route
+    /// tunnels: the `CONNECT` sends these, whatever the options say by
+    /// then, so that they are what the tunnel was opened with.
+    authorization: Option<TryArc<OwnProxyAuth>>,
     /// The identity an HTTPS proxy's TLS is made with, which a connection
     /// must share to serve the transfer (C's `proxy_ssl_config`), once a
     /// connection is set up: until then, the transfer's settings are
@@ -1157,6 +1162,7 @@ struct ProxyKey<'a> {
     creds: Option<&'a ProxyCreds>,
     forward: bool,
     pre: Option<(ProxyType, Destination<'a>, Option<&'a ProxyCreds>)>,
+    authorization: Option<&'a OwnProxyAuth>,
 }
 
 /// Compared by hand, every field by name: the credentials as secrets, in
@@ -1169,6 +1175,7 @@ impl PartialEq for ProxyKey<'_> {
             creds,
             forward,
             pre,
+            authorization,
         } = self;
         let pre_same = match (pre, &other.pre) {
             (None, None) => true,
@@ -1182,6 +1189,11 @@ impl PartialEq for ProxyKey<'_> {
             && *forward == other.forward
             && same_creds(*creds, other.creds)
             && pre_same
+            && match (authorization, other.authorization) {
+                (None, None) => true,
+                (Some(a), Some(b)) => a.same(b),
+                _ => false,
+            }
     }
 }
 
@@ -1215,8 +1227,13 @@ impl ProxyRoute {
     /// The same proxy, what few have changed by `change`.
     fn with_cold(self, change: impl FnOnce(&mut ProxyCold)) -> Result<ProxyRoute, OutOfMemory> {
         let mut cold = match self.cold.as_deref() {
-            Some(ProxyCold { pre, tls }) => ProxyCold {
+            Some(ProxyCold {
+                pre,
+                authorization,
+                tls,
+            }) => ProxyCold {
                 pre: pre.clone(),
+                authorization: authorization.clone(),
                 tls: tls.clone(),
             },
             None => ProxyCold::default(),
@@ -1277,6 +1294,18 @@ impl ProxyRoute {
             "a pre-proxy is SOCKS"
         );
         self.with_cold(|cold| cold.pre = Some(pre))
+    }
+
+    /// The same proxy, tunnelled through as `own` authorizes.
+    pub(crate) fn authorized(self, own: OwnProxyAuth) -> Result<ProxyRoute, OutOfMemory> {
+        assert!(self.tunnels(), "a request sent whole carries its own");
+        let own = TryArc::try_new(own)?;
+        self.with_cold(|cold| cold.authorization = Some(own))
+    }
+
+    /// The application's own lines its tunnel is asked for with, if any.
+    pub(crate) fn own_authorization(&self) -> Option<&OwnProxyAuth> {
+        self.cold.as_deref()?.authorization.as_deref()
     }
 
     /// The peer connected to first.
@@ -1343,9 +1372,13 @@ impl ProxyRoute {
         } = self;
         // Its TLS is compared apart, as the transfer's settings say
         // (`tls_view`).
-        let pre = match cold.as_deref() {
-            Some(ProxyCold { pre, tls: _ }) => pre.as_ref(),
-            None => None,
+        let (pre, authorization) = match cold.as_deref() {
+            Some(ProxyCold {
+                pre,
+                authorization,
+                tls: _,
+            }) => (pre.as_ref(), authorization.as_deref()),
+            None => (None, None),
         };
         ProxyKey {
             kind: *kind,
@@ -1356,6 +1389,7 @@ impl ProxyRoute {
                 let PreProxy { kind, peer, creds } = pre;
                 (*kind, Destination(peer), creds.as_deref())
             }),
+            authorization,
         }
     }
 }

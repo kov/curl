@@ -284,30 +284,90 @@ impl UserHeaders {
         self.host(same)?.value()
     }
 
-    /// The lines that may go as the application gave them: its credentials
-    /// among them only with the gate's leave.
     /// The lines as a `CONNECT` sends them (`dynhds_add_custom`), read
     /// as a request's are (`Curl_dynhds_add_slist`): each name trimmed,
     /// with its value trimmed and cut at the line's end; `Name;` alone
     /// with an empty value. A line that sends nothing, or has no name, is
     /// left out, and so are an Authorization and a Cookie unless
-    /// `trusted`.
-    pub(crate) fn for_connect(
-        &self,
+    /// `trusted`. The Proxy-Authorization lines are the route's, `own`,
+    /// each where one of these is and any more after the rest, so that a
+    /// list changed since the route was made does not change what opens
+    /// its tunnel.
+    pub(crate) fn for_connect<'a>(
+        &'a self,
+        own: Option<&'a OwnProxyAuth>,
         trusted: Option<OriginTrusted>,
-    ) -> impl Iterator<Item = (&[u8], &[u8])> {
-        self.lines.items().iter().filter_map(move |h| {
+    ) -> impl Iterator<Item = (&'a [u8], &'a [u8])> {
+        let own = own.map_or(&[][..], |own| own.0.lines.items());
+        let here = self.lines.items();
+        let places = here.iter().filter(|h| OwnProxyAuth::takes(h)).count();
+        let mut next = own.iter();
+        let placed = here
+            .iter()
+            .filter_map(move |h| match OwnProxyAuth::takes(h) {
+                true => next.next(),
+                false => Some(h),
+            });
+        let rest = own.get(places..).unwrap_or_default();
+        placed.chain(rest).filter_map(move |h| {
             let value = h.sent_value()?;
             let secret = h.is(b"Authorization") || h.is(b"Cookie");
             (!h.name().is_empty() && (trusted.is_some() || !secret)).then_some((h.name(), value))
         })
     }
 
+    /// The lines that may go as the application gave them: its credentials
+    /// among them only with the gate's leave.
     fn sendable(&self, trusted: Option<OriginTrusted>) -> impl Iterator<Item = &UserHeader> {
         self.lines
             .items()
             .iter()
             .filter(move |h| trusted.is_some() || !(h.is(b"Authorization") || h.is(b"Cookie")))
+    }
+}
+
+/// The application's own `Proxy-Authorization` lines, as a route through a
+/// tunnel holds them: what the `CONNECT` sends, and what a transfer must
+/// give to use the tunnel. One that sends nothing is among them, as it
+/// keeps the library's from going.
+pub(crate) struct OwnProxyAuth(UserHeaders);
+
+/// Its lines are not said: they are credentials.
+impl std::fmt::Debug for OwnProxyAuth {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "OwnProxyAuth({} lines)", self.0.lines().count())
+    }
+}
+
+impl OwnProxyAuth {
+    const NAME: &'static [u8] = b"Proxy-Authorization";
+
+    fn takes(h: &UserHeader) -> bool {
+        h.is(Self::NAME) || h.replaces(Self::NAME)
+    }
+
+    /// Those of the proxy's `headers`; none if it has none.
+    pub(crate) fn of(headers: ProxyHeaders<'_>) -> Result<Option<OwnProxyAuth>, OutOfMemory> {
+        let all = headers.lines().lines.items();
+        if !all.iter().any(Self::takes) {
+            return Ok(None);
+        }
+        let own = all.iter().filter(|h| Self::takes(h)).map(|h| &h.line[..]);
+        Ok(Some(OwnProxyAuth(UserHeaders::new(own)?)))
+    }
+
+    /// They replace the library's (`Curl_checkProxyheaders`).
+    pub(crate) fn replaces(&self) -> bool {
+        self.0.replaces(Self::NAME)
+    }
+
+    /// Whether `other` are the same lines, compared as secrets.
+    pub(crate) fn same(&self, other: &OwnProxyAuth) -> bool {
+        let (a, b) = (self.0.lines.items(), other.0.lines.items());
+        a.len() == b.len()
+            && a.iter().zip(b).fold(true, |same, (a, b)| {
+                same & crate::auth::creds::same_secret(&a.line, &b.line)
+            })
     }
 }
 

@@ -8128,6 +8128,65 @@ fn an_unauthenticated_socks5_connection_serves_a_transfer_not_insisting() {
     assert_eq!(ran.easy.report().connects(), 0, "reused");
 }
 
+/// A tunnel opened with the application's own `Proxy-Authorization` serves
+/// only a transfer giving the same line: another's, or none, has a tunnel
+/// of its own, opened as it says. C uses the first for them all
+/// (curl/curl#24598, DIVERGENCE.md). Other lines of the proxy's are not
+/// compared, nor is anything where the request itself goes to the proxy.
+#[test]
+fn a_tunnel_is_reused_only_with_the_same_own_authorization() {
+    let through = |tunnel: bool, line: &'static [u8]| {
+        move |o: &mut Options| {
+            o.set_url(Some(b"http://origin.example/a")).unwrap();
+            let p = o.proxy.make_mut().unwrap();
+            p.tunnel = tunnel;
+            p.unified_headers = false;
+            p.headers = UserHeaders::new([line]).unwrap();
+            o.set_proxy_url(Some(format!("127.0.0.1:{PORT}").into_bytes()))
+                .unwrap();
+        }
+    };
+    let alice: &[u8] = b"Proxy-Authorization: Bearer alice";
+    let bob: &[u8] = b"Proxy-Authorization: Bearer bobby";
+    let nothing: &[u8] = b"Proxy-Authorization:";
+    let cases = [
+        (true, alice, alice, 0),
+        (true, alice, bob, 1),
+        (true, alice, b"X-Other: 1", 1),
+        (true, b"X-Other: 1", alice, 1),
+        (true, b"X-Other: 1", b"X-Other: 2", 0),
+        (true, nothing, b"X-Other: 1", 1),
+        (false, alice, bob, 0),
+    ];
+    for (tunnel, first, second, connects) in cases {
+        let replies: &[&[u8]] = match tunnel {
+            true => &[TUNNEL_UP, OK, OK],
+            false => &[OK, OK],
+        };
+        let talk = Conversation::replies(replies, false).per_send();
+        let other = Conversation::replies(replies, false).per_send();
+        let mut m = serving(Peer::Accepts, &[&talk, &other]);
+        let ran = get(&mut m, "/", talk.clone(), through(tunnel, first));
+        assert_eq!(ran.result, Ok(()));
+        let easy = ran.easy;
+        let ran = get_with(&mut m, easy, "/", talk.clone(), through(tunnel, second));
+        let which = format!(
+            "{tunnel} {} {}",
+            first.escape_ascii(),
+            second.escape_ascii()
+        );
+        assert_eq!(ran.result, Ok(()), "{which}");
+        assert_eq!(ran.easy.report().connects(), connects, "{which}");
+        if connects == 1 {
+            let head = String::from_utf8(other.received()).unwrap();
+            assert!(head.starts_with("CONNECT "), "{which}: {head}");
+            let sent = head.contains(std::str::from_utf8(second).unwrap());
+            assert!(sent, "{which}: {head}");
+            assert!(!head.contains("alice") || second == alice, "{which}");
+        }
+    }
+}
+
 /// The proxy variables a child run of this binary is given; nothing else
 /// of the kind reaches it.
 const PROXY_VARIABLES: [&str; 8] = [

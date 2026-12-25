@@ -13,7 +13,7 @@ use curl_alloc::{OutOfMemory, TryVec as _};
 use super::chunked::{ChunkDecoder, ChunkError, ChunkEvent};
 use super::fields::{self, BadLine};
 use super::framing::value_of;
-use super::request::ProxyAuthorization;
+use super::request::{OwnProxyAuth, ProxyAuthorization};
 use crate::auth::gate::OriginTrusted;
 use crate::options::ProxyHeaders;
 
@@ -33,6 +33,8 @@ pub(crate) struct ConnectRequest<'a> {
     /// The application's lines for the proxy, which replace the
     /// library's Host, User-Agent and Proxy-Connection and follow them.
     pub(crate) headers: ProxyHeaders<'a>,
+    /// Those of them that authorize, from the tunnel's route.
+    pub(crate) own_authorization: Option<&'a OwnProxyAuth>,
     /// Its Authorization and Cookie may go (`Curl_auth_allowed_to_host`).
     pub(crate) trusted: Option<OriginTrusted>,
     /// A CONNECT-UDP's, which asks the proxy at `authority` to upgrade
@@ -114,7 +116,8 @@ impl ConnectRequest<'_> {
                 line(&[b"Proxy-Connection: Keep-Alive"])?;
             }
         }
-        for (name, value) in self.headers.lines().for_connect(self.trusted) {
+        let lines = self.headers.lines();
+        for (name, value) in lines.for_connect(self.own_authorization, self.trusted) {
             line(&[name, b": ", value])?;
         }
         line(&[])

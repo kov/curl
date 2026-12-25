@@ -279,9 +279,9 @@ witness: curl-core proto::http::tests::a_socks_refusal_fails_with_the_proxy_s_er
 file: crates/curl-core/src/proto/http1/tunnel.rs
 witness: curl-core proto::http1::tunnel::tests::the_proxy_s_lines_replace_the_library_s_and_follow
 --- old
-        for (name, value) in self.headers.lines().for_connect(self.trusted) {
+        for (name, value) in lines.for_connect(self.own_authorization, self.trusted) {
 --- new
-        for (name, value) in self.headers.lines().for_connect(self.trusted).take(0) {
+        for (name, value) in lines.for_connect(self.own_authorization, self.trusted).take(0) {
 
 === the proxy's own Host does not replace the library's in CONNECT
 file: crates/curl-core/src/proto/http1/tunnel.rs
@@ -1473,3 +1473,43 @@ features: test-util,debug-hooks
             Err(kind)
         }
         Err(ConnectError::OutOfMemory)
+
+=== a tunnel serves a transfer whatever its own proxy authorization
+file: crates/curl-core/src/conn/mod.rs
+witness: curl-core proto::http::tests::a_tunnel_is_reused_only_with_the_same_own_authorization
+features: test-util,debug-hooks
+--- old
+                (Some(a), Some(b)) => a.same(b),
+--- new
+                (Some(_), Some(_)) => true,
+
+=== a tunnel opened with no authorization of its own serves one that gives it
+file: crates/curl-core/src/conn/mod.rs
+witness: curl-core proto::http::tests::a_tunnel_is_reused_only_with_the_same_own_authorization
+features: test-util,debug-hooks
+--- old
+                (Some(a), Some(b)) => a.same(b),
+                _ => false,
+--- new
+                (Some(a), Some(b)) => a.same(b),
+                _ => true,
+
+=== a CONNECT authorizes as the options say now, not as its route
+file: crates/curl-core/src/proto/http1/request.rs
+witness: curl-core proto::http1::tunnel::tests::the_application_s_authorization_is_the_route_s
+features: test-util,debug-hooks
+--- old
+            true => next.next(),
+--- new
+            true => next.next().map(|_| h),
+
+=== a tunnel's route does not hold what the application authorizes it with
+file: crates/curl-core/src/multi/state/leg.rs
+witness: curl-core proto::http::tests::a_tunnel_is_reused_only_with_the_same_own_authorization
+features: test-util,debug-hooks
+--- old
+    let route = match tunnel {
+        true => {
+--- new
+    let route = match false {
+        true => {

@@ -40,6 +40,7 @@ fn renders_connect_as_c() {
         proxy_authorization: Some(ProxyAuthorization::new("Basic", b"eW91YXJlOnlvdXJzZWxm")),
         user_agent: Some(b""),
         headers: ProxyHeaders::testing(&none),
+        own_authorization: None,
         trusted: Some(OriginTrusted::testing()),
         udp: None,
     };
@@ -57,6 +58,7 @@ fn renders_connect_as_c() {
         proxy_authorization: None,
         user_agent: Some(b"curl/test"),
         headers: ProxyHeaders::testing(&none),
+        own_authorization: None,
         trusted: Some(OriginTrusted::testing()),
         udp: None,
     };
@@ -98,6 +100,7 @@ fn the_proxy_s_lines_replace_the_library_s_and_follow() {
         proxy_authorization: None,
         user_agent: Some(b"curl/test"),
         headers: ProxyHeaders::testing(&headers),
+        own_authorization: None,
         trusted,
         udp: None,
     };
@@ -757,4 +760,47 @@ fn the_filter_s_lines_are_said() {
         said(Traced::Unframed),
         "CONNECT: no content-length or chunked"
     );
+}
+
+/// The application's Proxy-Authorization lines are the route's, each where
+/// the options have one now, any more after the rest: a list changed since
+/// opens the tunnel with what the route says, and in the order C sends an
+/// unchanged one.
+#[test]
+fn the_application_s_authorization_is_the_route_s() {
+    let sent = |now: &[&[u8]], routed: &[&[u8]]| {
+        let now = UserHeaders::new(now.iter().copied()).unwrap();
+        let routed = UserHeaders::new(routed.iter().copied()).unwrap();
+        let own = OwnProxyAuth::of(ProxyHeaders::testing(&routed)).unwrap();
+        let mut out = Vec::new();
+        ConnectRequest {
+            authority: b"o:80",
+            http10: false,
+            proxy_authorization: None,
+            user_agent: None,
+            headers: ProxyHeaders::testing(&now),
+            own_authorization: own.as_ref(),
+            trusted: None,
+            udp: None,
+        }
+        .render(&mut out)
+        .unwrap();
+        let out = String::from_utf8(out).unwrap();
+        let lines = out.split("\r\n").skip(3).filter(|l| !l.is_empty());
+        lines.collect::<Vec<_>>().join("|")
+    };
+    let a: &[u8] = b"Proxy-Authorization: a";
+    let b: &[u8] = b"proxy-authorization : b";
+    let (x, y): (&[u8], &[u8]) = (b"X: 1", b"Y: 2");
+    let all = [x, a, y, b];
+    assert_eq!(
+        sent(&all, &all),
+        "X: 1|Proxy-Authorization: a|Y: 2|proxy-authorization: b"
+    );
+    assert_eq!(
+        sent(&[x, b, y], &[a, x]),
+        "X: 1|Proxy-Authorization: a|Y: 2"
+    );
+    assert_eq!(sent(&[x, a, y], &[x]), "X: 1|Y: 2");
+    assert_eq!(sent(&[x], &[a]), "X: 1|Proxy-Authorization: a");
 }

@@ -4,6 +4,7 @@
 use super::*;
 use crate::auth::gate::CredentialGate;
 use crate::conn::{OriginTls, RouteTls};
+use crate::proto::http1::request::OwnProxyAuth;
 
 /// C's pretransfer, once per transfer: the option's URL parsed for the
 /// first request. One the parser refuses is the first leg's to refuse,
@@ -1252,6 +1253,20 @@ fn choose_proxy<H: Host>(
             .behind(PreProxy { kind, peer, creds })
             .map_err(|OutOfMemory| ErrorKind::OutOfMemory)?,
         None => route,
+    };
+    // What the application authorizes the tunnel with is the tunnel's.
+    let route = match tunnel {
+        true => {
+            let options = cx.easy().options();
+            let own = OwnProxyAuth::of(options.proxy.own_headers(&options.http));
+            match own.map_err(|OutOfMemory| ErrorKind::OutOfMemory)? {
+                Some(own) => route
+                    .authorized(own)
+                    .map_err(|OutOfMemory| ErrorKind::OutOfMemory)?,
+                None => route,
+            }
+        }
+        false => route,
     };
     // An HTTPS proxy's TLS is wanted, as its type says: its settings stay
     // in the transfer's options, which a connection must share to serve

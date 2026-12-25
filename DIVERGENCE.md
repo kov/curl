@@ -1439,6 +1439,19 @@ so: weaknesses kept because C has them.
   `--next` through one SOCKS5 proxy make one connection there. Pinned by
   `a_socks5_connection_is_reused_only_with_the_same_ways_to_log_in`
   (`crates/curl-core/src/proto/http/tests.rs`).
+- **A tunnel opened with the application's own `Proxy-Authorization` line serves only a transfer
+  giving the same line.** The route keeps the lines of that name among the proxy's headers
+  (`CURLOPT_PROXYHEADER`, or `CURLOPT_HTTPHEADER` where the two are one), compared as secrets; a
+  transfer giving another, or none, gets a tunnel of its own. The `CONNECT` sends the route's, so
+  one the application changes from a callback between two `CONNECT`s goes with the next transfer.
+  No other header is compared, and a request sent whole to a proxy carries its own. C compares
+  the user and password alone and reuses the tunnel, as its documentation says: measured
+  2026-12-25, four transfers as `alice`, `bob`, nobody and `alice` make one `CONNECT` there and
+  three here (curl/curl#24598). Pinned by
+  `a_tunnel_is_reused_only_with_the_same_own_authorization`
+  (`crates/curl-core/src/proto/http/tests.rs`) and
+  `the_application_s_authorization_is_the_route_s`
+  (`crates/curl-core/src/proto/http1/tunnel/tests.rs`).
 - **A TLS connection made under an `SSL_CTX` function serves only transfers with the same
   function.** The connection's TLS identity keeps the function its transfer set
   (`CURLOPT_SSL_CTX_FUNCTION`), not its data: a transfer with the same function and other data

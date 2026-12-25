@@ -26,8 +26,7 @@ use crate::proto::http::negotiate;
 use crate::proto::http1::chunked::ChunkError;
 use crate::proto::http1::fields;
 use crate::proto::http1::framing::Note as HeadNote;
-use crate::proto::http1::request::ProxyAuthorization;
-use crate::proto::http1::request::decimal;
+use crate::proto::http1::request::{OwnProxyAuth, ProxyAuthorization, decimal};
 use crate::proto::http1::tunnel::{
     Answer, AnswerError, Applied, ConnectRequest, Read, Traced, UdpTarget,
 };
@@ -460,12 +459,12 @@ pub(super) fn connect_head<H: Host>(
         trusted: None,
     };
     let random = |bytes: &mut [u8; 12]| curl_os::random::fill(bytes).map_err(|_| ());
-    let options = cx.easy().options();
-    let custom = options
+    let own_authorization = lent
+        .route
         .proxy
-        .own_headers(&options.http)
-        .lines()
-        .replaces(b"Proxy-Authorization");
+        .as_ref()
+        .and_then(crate::conn::ProxyRoute::own_authorization);
+    let custom = own_authorization.is_some_and(OwnProxyAuth::replaces);
     let mut said = auth::DigestSaid::default();
     let output = cx
         .easy_mut()
@@ -526,6 +525,7 @@ pub(super) fn connect_head<H: Host>(
             .map(|(m, v)| ProxyAuthorization::new(m.name(), v)),
         user_agent: options.http.user_agent.as_deref(),
         headers: options.proxy.own_headers(&options.http),
+        own_authorization,
         trusted,
     };
     connect.render(&mut out).map_err(oom)?;

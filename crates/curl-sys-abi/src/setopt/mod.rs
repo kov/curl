@@ -2343,43 +2343,29 @@ unsafe fn jar_option(shim: &ShimEasy, option: CURLoption, p: *mut c_void) -> CUR
     // SAFETY: as the caller guarantees; its length was checked with the
     // option.
     let given = unsafe { string(p) }.ok().flatten();
+    let command = match (option, given) {
+        (ffi::CURLOPT_COOKIEFILE, None) => JarCommand::Forget,
+        (ffi::CURLOPT_COOKIEJAR, _) => JarCommand::Enable,
+        (ffi::CURLOPT_COOKIELIST, Some(command)) => jar_command(command),
+        _ => return CURLE_OK,
+    };
     // What a cookie command traces, held until the handle is no longer
     // borrowed: the debug function may call back into it.
     let mut notes: Vec<Vec<u8>> = Vec::new();
     let verbose = shim.with_options(|o| o.output.verbose).unwrap_or(false);
     let done = shim.with_easy(|e| {
-        let mut easy = match e {
-            easy::EasyRef::Easy(easy) => easy,
-            // A command reaches the jar from a callback too, as C's does.
+        let mut note = noting(verbose, &mut notes);
+        let done = match e {
+            easy::EasyRef::Easy(mut easy) => easy.jar_command(command, |l| note.note(l)),
+            // From a callback too, as C's does.
             easy::EasyRef::Frame(frame, id) => {
-                let (ffi::CURLOPT_COOKIELIST, Some(command)) = (option, given) else {
-                    // From a callback, only the options are reached: the
-                    // jar the files and the save name turn on is made as
-                    // the next transfer starts.
-                    return Ok(());
-                };
-                let mut note = noting(verbose, &mut notes);
                 // SAFETY: the frame is the innermost lent, and the borrow
                 // ends with this call, inside its callback.
-                let done =
-                    unsafe { frame.jar_command(id, jar_command(command), &mut |l| note.note(l)) };
-                let done = done.expect("an added handle is in its multi");
-                return note.finish(done).map_err(EasyError::from);
+                let done = unsafe { frame.jar_command(id, command, &mut |l| note.note(l)) };
+                done.expect("an added handle is in its multi")
             }
         };
-        match (option, given) {
-            (ffi::CURLOPT_COOKIEFILE, None) => easy.forget_cookies(),
-            (ffi::CURLOPT_COOKIEJAR, _) => {
-                easy.enable_cookies().map_err(|_| ErrorKind::OutOfMemory)?;
-            }
-            (ffi::CURLOPT_COOKIELIST, Some(command)) => {
-                let mut note = noting(verbose, &mut notes);
-                let done = easy.jar_command(jar_command(command), |l| note.note(l));
-                return note.finish(done).map_err(EasyError::from);
-            }
-            _ => {}
-        }
-        Ok(())
+        note.finish(done).map_err(EasyError::from)
     });
     for line in &notes {
         callbacks::trace_text(shim, line);

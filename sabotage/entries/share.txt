@@ -9,14 +9,14 @@ witness: curl-sys-abi handle_tests::a_jar_gone_is_not_brought_back_by_its_name
         !self.files.is_empty() || self.save_to.is_some()
 
 === a jar once made is asked for again at each transfer
-file: crates/curl-core/src/options/mod.rs
+file: crates/curl-core/src/easy.rs
 witness: curl-sys-abi handle_tests::a_jar_gone_is_not_brought_back_by_its_name
 --- old
-    pub(crate) fn jar_made(&mut self) {
-        self.jar_asked = false;
-    }
+        if let Some(cookies) = self.options.http.cookies.made_mut() {
+            cookies.jar_answered();
 --- new
-    pub(crate) fn jar_made(&mut self) {}
+        if let Some(cookies) = self.options.http.cookies.made_mut() {
+            let _ = cookies;
 
 === a transfer ignores its share's connections
 file: crates/curl-core/src/multi/state/leg.rs

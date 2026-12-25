@@ -255,6 +255,11 @@ impl EasyView<'_> {
         mut notes: impl FnMut(&[u8]),
     ) -> Result<(), JarError> {
         match command {
+            JarCommand::Enable => self.enable_cookies().map_err(JarError::from),
+            JarCommand::Forget => {
+                self.forget_cookies();
+                Ok(())
+            }
             JarCommand::Clear => self.clear_cookies().map_err(JarError::from),
             JarCommand::ClearSession => self.clear_session_cookies().map_err(JarError::from),
             JarCommand::Save => {
@@ -283,10 +288,15 @@ impl EasyView<'_> {
 }
 
 /// A change the application asks of a handle's cookie jar
-/// (`CURLOPT_COOKIELIST`), from outside a transfer or from one of its
+/// (`CURLOPT_COOKIELIST`, `CURLOPT_COOKIEJAR` and `CURLOPT_COOKIEFILE`'s
+/// NULL), from outside a transfer or from one of its
 /// handlers alike.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum JarCommand<'a> {
+    /// The jar turned on, as `Easy::enable_cookies`.
+    Enable,
+    /// The jar turned off and its cookies gone, as `Easy::forget_cookies`.
+    Forget,
     /// Every cookie dropped.
     Clear,
     /// The session cookies dropped.
@@ -1494,7 +1504,7 @@ impl Easy {
             JarUse::Own(_) => {}
         }
         if let Some(cookies) = self.options.http.cookies.made_mut() {
-            cookies.jar_made();
+            cookies.jar_answered();
         }
         Ok(())
     }
@@ -1505,6 +1515,7 @@ impl Easy {
     pub fn forget_cookies(&mut self) {
         if let Some(cookies) = self.options.http.cookies.made_mut() {
             cookies.files = Lines::default();
+            cookies.jar_answered();
         }
         self.jar = match self.jar {
             JarUse::Shared { .. } => JarUse::Shared { on: false },
@@ -2451,6 +2462,18 @@ mod tests {
         e.forget_cookies();
         assert!(e.cookie_list().unwrap().is_empty());
         assert!(e.options().http.cookies.files.is_empty());
+    }
+
+    /// A name to save the jar under asks for one; the cookies forgotten
+    /// before it was made, none is asked for any more.
+    #[test]
+    fn a_jar_asked_for_and_forgotten_is_not_made() {
+        let mut e = Easy::new();
+        let cookies = e.options_mut().http.cookies.make_mut().unwrap();
+        cookies.set_save_to(Some(b"-".to_vec()));
+        assert!(e.options().http.cookies.wanted());
+        e.forget_cookies();
+        assert!(!e.options().http.cookies.wanted());
     }
 
     /// The jar is listed bucket by bucket (`CURLINFO_COOKIELIST`), a domain

@@ -2575,8 +2575,9 @@ impl Cookies {
         self.jar_asked = true;
     }
 
-    /// A jar has been made: what asked for one has its answer.
-    pub(crate) fn jar_made(&mut self) {
+    /// A jar has been made, or is not to be: what asked for one has its
+    /// answer.
+    pub(crate) fn jar_answered(&mut self) {
         self.jar_asked = false;
     }
 

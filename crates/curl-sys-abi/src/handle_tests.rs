@@ -8487,6 +8487,76 @@ fn a_jar_gone_is_not_brought_back_by_its_name() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// A write function whose user data is its handle: it turns the cookies
+/// off (`CURLOPT_COOKIEFILE` NULL).
+extern "C" fn forgets_cookies(_: *mut c_char, size: usize, n: usize, user: *mut c_void) -> usize {
+    let none = ptr::null_mut::<c_char>();
+    assert_eq!(
+        pointer(user.cast(), ffi::CURLOPT_COOKIEFILE, none),
+        CURLE_OK
+    );
+    size * n
+}
+
+/// As `forgets_cookies`, naming where the jar is saved
+/// (`CURLOPT_COOKIEJAR`), which turns the cookies on.
+extern "C" fn names_a_jar(_: *mut c_char, size: usize, n: usize, user: *mut c_void) -> usize {
+    let name = c"-".as_ptr().cast_mut();
+    assert_eq!(pointer(user.cast(), ffi::CURLOPT_COOKIEJAR, name), CURLE_OK);
+    size * n
+}
+
+/// The cookie options reach the jar from a callback as they do from
+/// outside one: `CURLOPT_COOKIEFILE` NULL turns it off there and then, and
+/// `CURLOPT_COOKIEJAR` on, so that a NULL set after leaves none to come
+/// back at the next transfer. As the C build does.
+#[test]
+fn a_callback_turns_the_cookies_off_and_on() {
+    const REPLY: &[u8] = b"HTTP/1.1 200 OK\r\nSet-Cookie: a=1\r\nContent-Length: 1\r\n\
+                           Connection: close\r\n\r\nx";
+    let has_cookies = |c| {
+        let mut list: *mut ffi::curl_slist = ptr::null_mut();
+        // SAFETY: a live handle, and where the option's list goes; then the
+        // list just given.
+        unsafe {
+            let got = curl_easy_getinfo(c, ffi::CURLINFO_COOKIELIST, &raw mut list);
+            assert_eq!(got, CURLE_OK);
+            let any = !list.is_null();
+            crate::strings::curl_slist_free_all(list);
+            any
+        }
+    };
+    let none = ptr::null_mut::<c_char>();
+    for (in_callback, on_first) in [
+        (forgets_cookies as WriteFn, true),
+        (names_a_jar as WriteFn, false),
+    ] {
+        let (port, server) = serve(vec![REPLY, REPLY]);
+        let url = std::ffi::CString::new(format!("http://127.0.0.1:{port}/")).unwrap();
+        let c = curl_easy_init();
+        pointer(c, ffi::CURLOPT_URL, url.as_ptr().cast_mut());
+        long(c, ffi::CURLOPT_TIMEOUT, 10);
+        function(c, ffi::CURLOPT_WRITEFUNCTION, in_callback as *const ());
+        pointer(c, ffi::CURLOPT_WRITEDATA, c);
+        if on_first {
+            pointer(c, ffi::CURLOPT_COOKIEFILE, c"".as_ptr().cast_mut());
+        }
+        // SAFETY: a live handle.
+        assert_eq!(unsafe { curl_easy_perform(c) }, CURLE_OK);
+        assert!(!has_cookies(c), "on first: {on_first}");
+        if !on_first {
+            assert_eq!(pointer(c, ffi::CURLOPT_COOKIEFILE, none), CURLE_OK);
+        }
+        function(c, ffi::CURLOPT_WRITEFUNCTION, sink as WriteFn as *const ());
+        // SAFETY: a live handle.
+        assert_eq!(unsafe { curl_easy_perform(c) }, CURLE_OK);
+        assert!(!has_cookies(c), "the next transfer, on first: {on_first}");
+        // SAFETY: a live handle, not used again.
+        unsafe { curl_easy_cleanup(c) };
+        server.join().unwrap();
+    }
+}
+
 /// What libtest 751 pays for each of its thousand handles, made, given a
 /// URL and VERBOSE, and added to a multi, stays within a budget: no more
 /// than C's 3,081 bytes (its `Curl_easy`, 3,056, and the URL), half the

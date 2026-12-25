@@ -223,7 +223,7 @@ fn quotes_and_bounds_what_it_signs() {
     sig.key_id = Some(b"a\x7f".to_vec());
     assert_eq!(
         sign(&request(&sig, &none, None)).result,
-        Err(SignError::Unquotable)
+        Err(SignError::UnprintableKeyId)
     );
     sig.key_id = Some(vec![b'k'; MAX_PART]);
     assert_eq!(
@@ -262,7 +262,8 @@ fn a_failure_has_c_s_code() {
 }
 
 /// A key id is quoted whatever its printable bytes, up to C's buffer of
-/// 100 KiB; a control byte is refused.
+/// 100 KiB; a byte that is not printable ASCII is refused, in a header
+/// component's name too (upstream's tests 5039 and 5040).
 #[test]
 fn a_key_id_is_quoted_up_to_c_s_buffer() {
     let none = headers(&[]);
@@ -270,11 +271,19 @@ fn a_key_id_is_quoted_up_to_c_s_buffer() {
     sig.key_id = Some(b"a b~".to_vec());
     let signing = sign(&request(&sig, &none, None));
     assert!(text(&signing.notes[0]).contains(";keyid=\"a b~\";"));
-    sig.key_id = Some(b"a\x01".to_vec());
-    assert_eq!(
-        sign(&request(&sig, &none, None)).result,
-        Err(SignError::Unquotable)
-    );
+    for unprintable in [b"\x01", b"\x1f", b"\x7f", b"\x80", b"\xc3", b"\xff"] {
+        let named = [b"a", &unprintable[..]].concat();
+        sig.key_id = Some(named.clone());
+        assert_eq!(
+            sign(&request(&sig, &none, None)).result,
+            Err(SignError::UnprintableKeyId)
+        );
+        let given = headers(&[&[&named[..], b": x"].concat()]);
+        assert_eq!(
+            failure(&[&named[..], b":"].concat(), &given),
+            SignError::UnprintableComponent
+        );
+    }
     sig.key_id = Some(vec![b'k'; 100_000]);
     assert!(sign(&request(&sig, &none, None)).result.is_ok());
 }

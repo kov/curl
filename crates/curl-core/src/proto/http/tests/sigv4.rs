@@ -295,3 +295,29 @@ fn an_ed25519_message_signature_is_the_handle_s_libraries_own() {
     let ran = get(&mut m, "/p", talk, set);
     assert_eq!(ran.result, Err(ErrorKind::NotBuiltIn));
 }
+
+/// A key's name or a component that no RFC 8941 string holds fails the
+/// transfer before a byte is sent, saying which (upstream's tests 5039 and
+/// 5040).
+#[test]
+fn a_message_signature_says_what_is_not_printable() {
+    for (key_id, components, said) in [
+        (&b"k\xc3\xa9y"[..], &b"method"[..], "keyid"),
+        (b"key", b"method x\xc3\xa9:", "component name"),
+    ] {
+        let headers = UserHeaders::new([&b"x\xc3\xa9: x"[..]]).unwrap();
+        let ran = run("/", OK, false, |o| {
+            let message = &mut o.http.signing.make_mut().unwrap().message;
+            message.algorithm = Some(crate::options::SignatureAlgorithm::HmacSha256);
+            message.key = Some(b"00112233445566778899aabbccddeeff".to_vec());
+            message.key_id = Some(key_id.to_vec());
+            message.components = Some(components.to_vec());
+            o.http.auth = crate::options::HttpAuth(AuthMethods::HTTPSIG);
+            o.http.headers = headers;
+        });
+        assert_eq!(ran.result, Err(ErrorKind::BadFunctionArgument));
+        assert!(ran.request.is_empty());
+        let line = format!("httpsig: {said} must be printable ASCII\n");
+        assert!(ran.seen.text().contains(&line), "{:?}", ran.seen.text());
+    }
+}

@@ -82,9 +82,13 @@ pub(crate) enum SignError {
     DuplicateComponent(Vec<u8>),
     /// A header component the application does not send.
     HeaderNotFound(Vec<u8>),
-    /// A quote or a backslash in a component, or a control character in
-    /// what goes quoted; C says nothing of it.
+    /// A quote or a backslash in a component; C says nothing of it.
     Unquotable,
+    /// A component holds a byte no RFC 8941 string has: one that is not
+    /// printable ASCII.
+    UnprintableComponent,
+    /// The key's name holds one.
+    UnprintableKeyId,
     /// Ed25519, which this build cannot sign with.
     NotBuiltIn,
     /// The library refused to sign; C says nothing of it.
@@ -165,6 +169,10 @@ impl SignError {
                 cx,
                 &[b"httpsig: algorithm 'ed25519' not supported by TLS backend"],
             ),
+            SignError::UnprintableComponent => {
+                say(cx, &[b"httpsig: component name must be printable ASCII"])
+            }
+            SignError::UnprintableKeyId => say(cx, &[b"httpsig: keyid must be printable ASCII"]),
             SignError::Unquotable
             | SignError::Ed25519Failed
             | SignError::TooLarge
@@ -219,12 +227,13 @@ impl Part {
         Ok(())
     }
 
-    /// `text` quoted as an RFC 8941 string (`sf_append_quoted`).
-    fn put_quoted(&mut self, text: &[u8]) -> Result<(), SignError> {
+    /// `text` quoted as an RFC 8941 string (`sf_append_quoted`), which
+    /// holds printable ASCII only: `unprintable` for any other byte.
+    fn put_quoted(&mut self, text: &[u8], unprintable: SignError) -> Result<(), SignError> {
         self.put(&[b"\""])?;
         for &b in text {
-            if b < 0x20 || b == 0x7f {
-                return Err(SignError::Unquotable);
+            if !matches!(b, b' '..=b'~') {
+                return Err(unprintable);
             }
             if b == b'\\' || b == b'"' {
                 self.put(&[b"\\"])?;
@@ -274,14 +283,14 @@ fn signed(request: &Request<'_>, notes: &mut Vec<Vec<u8>>) -> Result<Option<Vec<
         if i > 0 {
             params.put(&[b" "])?;
         }
-        params.put_quoted(c.name(&lowered))?;
+        params.put_quoted(c.name(&lowered), SignError::UnprintableComponent)?;
     }
     params.put(&[b")"])?;
     let mut digits = crate::text::Text::<24>::new();
     write_number(&mut digits, created);
     params.put(&[b";created=", digits.bytes()])?;
     params.put(&[b";keyid="])?;
-    params.put_quoted(key_id)?;
+    params.put_quoted(key_id, SignError::UnprintableKeyId)?;
     params.put(&[b";alg=\"", algorithm_name(algorithm), b"\""])?;
     notes.try_push(joined(&[b"httpsig: Signature-Input params: ", &params.0])?)?;
     let mut base = Part::new();

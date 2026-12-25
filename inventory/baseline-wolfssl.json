@@ -1,5 +1,5 @@
 {
- "c-commit": "8af0ebad75cf8c80e93460b0a43782c94e7d13de",
+ "c-commit": "f2aafd4ac54350613694446986c9ab3e599eaea4",
  "data": {
   "cmake-args": {
    "BUILD_TESTING": "ON",
@@ -31,16 +31,16 @@
   },
   "compiler": "/usr/bin/cc",
   "counts": {
-   "considered": 2227,
-   "failed": 1,
-   "ok": 2174,
-   "ran": 2175,
-   "skipped": 52
+   "considered": 2323,
+   "failed": 4,
+   "ok": 2265,
+   "ran": 2269,
+   "skipped": 54
   },
   "curl-version": [
-   "curl 8.24.0-DEV (Linux) libcurl/8.24.0-DEV wolfSSL/5.9.4 zlib/1.3.1.zlib-ng brotli/1.2.0 zstd/1.5.7 c-ares/1.34.8 libidn2/2.3.8 libpsl/0.21.5 libssh2/1.11.1 nghttp2/1.68.0 ngtcp2/1.26.0 nghttp3/1.18.0 mit-krb5/1.22.2 OpenLDAP/2.6.15",
+   "curl 8.25.0-DEV (Linux) libcurl/8.25.0-DEV wolfSSL/5.9.4 zlib/1.3.1.zlib-ng brotli/1.2.0 zstd/1.5.7 c-ares/1.34.8 libidn2/2.3.8 libpsl/0.21.5 libssh2/1.11.1 nghttp2/1.68.0 ngtcp2/1.27.0 nghttp3/1.18.0 mit-krb5/1.22.2 OpenLDAP/2.6.15",
    "Release-Date: [unreleased]",
-   "Protocols: dict file ftp ftps gopher gophers http https imap imaps ipfs ipns ldap ldaps mqtt mqtts pop3 pop3s rtsp scp sftp smtp smtps telnet tftp ws wss",
+   "Protocols: dict file ftp ftps gopher gophers http https imap imaps ipfs ipns ldap ldaps mqtt mqtts pop3 pop3s rtsp rtsps scp sftp smtp smtps telnet tftp ws wss",
    "Features: alt-svc AsynchDNS brotli Debug ECH GSS-API HSTS HTTP2 HTTP3 HTTPS-proxy HTTPSIG HTTPSRR IDN IPv6 Kerberos Largefile libz PSL SPNEGO SSL SSLS-EXPORT threadsafe UnixSockets zstd"
   ],
   "features": [
@@ -217,8 +217,8 @@
    ]
   },
   "measured": {
-   "finished": "2026-12-11T15:57:00Z",
-   "started": "2026-12-11T15:54:45Z"
+   "finished": "2026-12-25T00:10:52Z",
+   "started": "2026-12-25T00:08:33Z"
   },
   "protocols": [
    "dict",
@@ -240,6 +240,7 @@
    "pop3",
    "pop3s",
    "rtsp",
+   "rtsps",
    "scp",
    "sftp",
    "smtp",
@@ -1381,6 +1382,14 @@
      "message": null,
      "outcome": "passed"
     },
+    "test_07_upload::test_07_18_hx_put_abort[h2]": {
+     "message": null,
+     "outcome": "passed"
+    },
+    "test_07_upload::test_07_18_hx_put_abort[h3]": {
+     "message": null,
+     "outcome": "passed"
+    },
     "test_07_upload::test_07_20_upload_parallel[h2]": {
      "message": null,
      "outcome": "passed"
@@ -1649,6 +1658,14 @@
      "message": null,
      "outcome": "passed"
     },
+    "test_07_upload::test_07_45_put_1_1_required": {
+     "message": null,
+     "outcome": "passed"
+    },
+    "test_07_upload::test_07_46_put_stdin_1_1_required": {
+     "message": null,
+     "outcome": "passed"
+    },
     "test_07_upload::test_07_50_put_speed_limit[h2]": {
      "message": null,
      "outcome": "passed"
@@ -1822,6 +1839,22 @@
      "outcome": "passed"
     },
     "test_09_push::test_09_02_h2_push": {
+     "message": null,
+     "outcome": "passed"
+    },
+    "test_09_push::test_09_03_h2_push_origin[altsvc-push--a-alt-svc]": {
+     "message": null,
+     "outcome": "passed"
+    },
+    "test_09_push::test_09_03_h2_push_origin[cookie-push--c-None]": {
+     "message": null,
+     "outcome": "passed"
+    },
+    "test_09_push::test_09_03_h2_push_origin[hsts-push--s-HSTS]": {
+     "message": null,
+     "outcome": "passed"
+    },
+    "test_09_push::test_09_03_h2_push_origin[hsts-share--H-HSTS]": {
      "message": null,
      "outcome": "passed"
     },
@@ -3161,6 +3194,10 @@
      "message": null,
      "outcome": "passed"
     },
+    "test_17_ssl_use::test_17_10b_h3_session_tickets": {
+     "message": "test is for ngtcp2 with OpenSSL",
+     "outcome": "skipped"
+    },
     "test_17_ssl_use::test_17_11_wrong_host[h2]": {
      "message": null,
      "outcome": "passed"
@@ -3339,6 +3376,10 @@
     },
     "test_17_ssl_use::test_17_25_no_common_name_fallback[http/1.1]": {
      "message": "TLS library has not yet been updated for RFC 9525",
+     "outcome": "skipped"
+    },
+    "test_17_ssl_use::test_17_26_tls12_renegotiate": {
+     "message": "renegotiation test only for OpenSSL and GnuTLS",
      "outcome": "skipped"
     },
     "test_18_methods::test_18_01_delete[h2]": {
@@ -3601,6 +3642,34 @@
      "message": null,
      "outcome": "passed"
     },
+    "test_21_resolve::test_21_18_ipv4_interface[ipv4-ok]": {
+     "message": null,
+     "outcome": "passed"
+    },
+    "test_21_resolve::test_21_18_ipv4_interface[ipv6-fail]": {
+     "message": null,
+     "outcome": "passed"
+    },
+    "test_21_resolve::test_21_18_ipv4_interface[localhost-ok]": {
+     "message": null,
+     "outcome": "passed"
+    },
+    "test_21_resolve::test_21_19_ipv6_interface[ipv4-fail]": {
+     "message": null,
+     "outcome": "passed"
+    },
+    "test_21_resolve::test_21_19_ipv6_interface[ipv4-ipv6-ok]": {
+     "message": null,
+     "outcome": "passed"
+    },
+    "test_21_resolve::test_21_19_ipv6_interface[ipv4-localhost-ok]": {
+     "message": null,
+     "outcome": "passed"
+    },
+    "test_21_resolve::test_21_20_ipv4_if_delay": {
+     "message": null,
+     "outcome": "passed"
+    },
     "test_22_httpsrr::test_22_01_httpsrr_h1[DNS]": {
      "message": null,
      "outcome": "passed"
@@ -3725,11 +3794,11 @@
      "message": null,
      "outcome": "passed"
     },
-    "test_23_ech::test_23_03_ech_bad_config[hard-rejected-101]": {
+    "test_23_ech::test_23_03_ech_bad_config[hard-rejected-60]": {
      "message": null,
      "outcome": "passed"
     },
-    "test_23_ech::test_23_03_ech_bad_config[true-rejected-101]": {
+    "test_23_ech::test_23_03_ech_bad_config[true-rejected-60]": {
      "message": null,
      "outcome": "passed"
     },
@@ -3746,8 +3815,8 @@
      "outcome": "passed"
     },
     "test_23_ech::test_23_06_ech_conn_ech_config_reuse": {
-     "message": "AssertionError: expected exit code 0, got 35\n  >>--stdout ----------------------------------------------\n  {\"certs\":\"\",\"conn_id\":0,\"content_type\":\"text/html; charset=iso-8859-1\",\"errormsg\":null,\"exitcode\":0,\"filename_effective\":\"download_#1.data\",\"ftp_entry_path\":null,\"http_code\":404,\"http_connect\":",
-     "outcome": "failed"
+     "message": null,
+     "outcome": "passed"
     },
     "test_23_ech::test_23_07_ech_conn_ech_pub_reuse": {
      "message": "needs OpenSSL",
@@ -3782,6 +3851,10 @@
      "outcome": "passed"
     },
     "test_23_ech::test_23_08_ech_h3_record_coming[silent-true-28]": {
+     "message": null,
+     "outcome": "passed"
+    },
+    "test_23_ech::test_23_08_ech_session_reuse": {
      "message": null,
      "outcome": "passed"
     },
@@ -4431,11 +4504,10 @@
     }
    },
    "counts": {
-    "failed": 1,
-    "passed": 956,
-    "skipped": 86
+    "passed": 973,
+    "skipped": 88
    },
-   "exit-status": 1,
+   "exit-status": 0,
    "functions-without-cases": []
   },
   "results": {
@@ -4470,6 +4542,9 @@
     "result": "ok"
    },
    "1007": {
+    "result": "ok"
+   },
+   "1008": {
     "result": "ok"
    },
    "1009": {
@@ -6269,6 +6344,9 @@
    "1549": {
     "result": "ok"
    },
+   "155": {
+    "result": "ok"
+   },
    "1550": {
     "result": "ok"
    },
@@ -6402,6 +6480,9 @@
    "1589": {
     "result": "ok"
    },
+   "159": {
+    "result": "ok"
+   },
    "1590": {
     "result": "ok"
    },
@@ -6436,6 +6517,9 @@
     "result": "ok"
    },
    "160": {
+    "result": "ok"
+   },
+   "1600": {
     "result": "ok"
    },
    "1601": {
@@ -6839,7 +6923,13 @@
    "1726": {
     "result": "ok"
    },
+   "1727": {
+    "result": "ok"
+   },
    "173": {
+    "result": "ok"
+   },
+   "1731": {
     "result": "ok"
    },
    "1737": {
@@ -6867,6 +6957,21 @@
     "result": "ok"
    },
    "175": {
+    "result": "ok"
+   },
+   "1753": {
+    "result": "ok"
+   },
+   "1754": {
+    "result": "ok"
+   },
+   "1755": {
+    "result": "ok"
+   },
+   "1756": {
+    "result": "ok"
+   },
+   "1757": {
     "result": "ok"
    },
    "177": {
@@ -7054,7 +7159,19 @@
    "1925": {
     "result": "ok"
    },
+   "1926": {
+    "result": "ok"
+   },
+   "1927": {
+    "result": "ok"
+   },
    "193": {
+    "result": "ok"
+   },
+   "1930": {
+    "result": "ok"
+   },
+   "1931": {
     "result": "ok"
    },
    "1933": {
@@ -7204,6 +7321,9 @@
    "1985": {
     "result": "ok"
    },
+   "1988": {
+    "result": "ok"
+   },
    "1989": {
     "result": "ok"
    },
@@ -7211,6 +7331,18 @@
     "result": "ok"
    },
    "1990": {
+    "result": "ok"
+   },
+   "1991": {
+    "result": "ok"
+   },
+   "1992": {
+    "result": "ok"
+   },
+   "1994": {
+    "result": "ok"
+   },
+   "1995": {
     "result": "ok"
    },
    "1997": {
@@ -7274,6 +7406,9 @@
     "result": "ok"
    },
    "2015": {
+    "result": "ok"
+   },
+   "2016": {
     "result": "ok"
    },
    "202": {
@@ -7679,6 +7814,18 @@
    "2212": {
     "result": "ok"
    },
+   "2213": {
+    "result": "ok"
+   },
+   "2214": {
+    "result": "ok"
+   },
+   "2215": {
+    "result": "ok"
+   },
+   "2216": {
+    "result": "ok"
+   },
    "222": {
     "result": "ok"
    },
@@ -7712,8 +7859,16 @@
    "228": {
     "result": "ok"
    },
+   "2287": {
+    "result": "ok"
+   },
    "229": {
     "result": "ok"
+   },
+   "2298": {
+    "class": "feature missing from build",
+    "reason": "curl lacks gsasl support",
+    "result": "skipped"
    },
    "23": {
     "result": "ok"
@@ -7761,9 +7916,6 @@
     "result": "ok"
    },
    "2312": {
-    "result": "ok"
-   },
-   "2313": {
     "result": "ok"
    },
    "2318": {
@@ -7864,6 +8016,9 @@
    "2415": {
     "result": "ok"
    },
+   "2416": {
+    "result": "ok"
+   },
    "2418": {
     "result": "ok"
    },
@@ -7874,6 +8029,17 @@
     "result": "ok"
    },
    "244": {
+    "result": "ok"
+   },
+   "2440": {
+    "result": "ok"
+   },
+   "2441": {
+    "class": "environment",
+    "reason": "Test requires fe80::1 on lo0",
+    "result": "skipped"
+   },
+   "2442": {
     "result": "ok"
    },
    "245": {
@@ -7889,6 +8055,9 @@
     "result": "ok"
    },
    "2471": {
+    "result": "ok"
+   },
+   "2472": {
     "result": "ok"
    },
    "248": {
@@ -7942,7 +8111,13 @@
    "256": {
     "result": "ok"
    },
+   "2563": {
+    "result": "ok"
+   },
    "257": {
+    "result": "ok"
+   },
+   "2579": {
     "result": "ok"
    },
    "258": {
@@ -7984,6 +8159,9 @@
    "2607": {
     "result": "ok"
    },
+   "2608": {
+    "result": "ok"
+   },
    "261": {
     "result": "ok"
    },
@@ -7994,6 +8172,9 @@
     "result": "ok"
    },
    "263": {
+    "result": "ok"
+   },
+   "2637": {
     "result": "ok"
    },
    "264": {
@@ -8010,6 +8191,9 @@
     "result": "skipped"
    },
    "2642": {
+    "result": "ok"
+   },
+   "2644": {
     "result": "ok"
    },
    "266": {
@@ -8133,6 +8317,9 @@
     "class": "feature missing from build",
     "reason": "curl lacks asyn-rr support",
     "result": "skipped"
+   },
+   "2787": {
+    "result": "ok"
    },
    "279": {
     "result": "ok"
@@ -8385,7 +8572,16 @@
    "3042": {
     "result": "ok"
    },
+   "3043": {
+    "result": "ok"
+   },
    "305": {
+    "result": "ok"
+   },
+   "3051": {
+    "result": "ok"
+   },
+   "3052": {
     "result": "ok"
    },
    "3059": {
@@ -8458,9 +8654,7 @@
     "result": "ok"
    },
    "313": {
-    "class": "test requires a feature to be absent",
-    "reason": "curl has wolfssl support",
-    "result": "skipped"
+    "result": "ok"
    },
    "314": {
     "result": "ok"
@@ -8471,10 +8665,16 @@
    "3150": {
     "result": "ok"
    },
+   "3151": {
+    "result": "ok"
+   },
    "316": {
     "result": "ok"
    },
    "317": {
+    "result": "ok"
+   },
+   "3171": {
     "result": "ok"
    },
    "3173": {
@@ -8605,6 +8805,12 @@
    "3234": {
     "result": "ok"
    },
+   "3235": {
+    "result": "ok"
+   },
+   "3236": {
+    "result": "ok"
+   },
    "3237": {
     "result": "ok"
    },
@@ -8669,7 +8875,10 @@
     "result": "ok"
    },
    "3283": {
-    "result": "ok"
+    "failed-parts": [
+     "output (log/7/stderr3283)"
+    ],
+    "result": "failed"
    },
    "3284": {
     "result": "ok"
@@ -8737,6 +8946,9 @@
    "3307": {
     "result": "ok"
    },
+   "3308": {
+    "result": "ok"
+   },
    "331": {
     "result": "ok"
    },
@@ -8797,10 +9009,88 @@
    "3401": {
     "result": "ok"
    },
+   "3402": {
+    "result": "ok"
+   },
+   "3403": {
+    "result": "ok"
+   },
+   "3404": {
+    "result": "ok"
+   },
+   "3405": {
+    "result": "ok"
+   },
+   "3406": {
+    "result": "ok"
+   },
+   "3407": {
+    "result": "ok"
+   },
+   "3408": {
+    "result": "ok"
+   },
+   "3409": {
+    "result": "ok"
+   },
    "341": {
     "result": "ok"
    },
+   "3410": {
+    "result": "ok"
+   },
+   "3411": {
+    "result": "ok"
+   },
+   "3412": {
+    "result": "ok"
+   },
+   "3413": {
+    "result": "ok"
+   },
+   "3414": {
+    "result": "ok"
+   },
+   "3415": {
+    "result": "ok"
+   },
+   "3416": {
+    "result": "ok"
+   },
+   "3417": {
+    "result": "ok"
+   },
+   "3418": {
+    "result": "ok"
+   },
+   "3419": {
+    "result": "ok"
+   },
    "342": {
+    "result": "ok"
+   },
+   "3420": {
+    "result": "ok"
+   },
+   "3421": {
+    "result": "ok"
+   },
+   "3422": {
+    "result": "ok"
+   },
+   "3423": {
+    "result": "ok"
+   },
+   "3424": {
+    "result": "ok"
+   },
+   "3425": {
+    "result": "ok"
+   },
+   "3426": {
+    "result": "ok"
+   },
+   "3427": {
     "result": "ok"
    },
    "343": {
@@ -8810,6 +9100,15 @@
     "result": "ok"
    },
    "345": {
+    "result": "ok"
+   },
+   "3451": {
+    "result": "ok"
+   },
+   "3452": {
+    "result": "ok"
+   },
+   "3453": {
     "result": "ok"
    },
    "346": {
@@ -8899,7 +9198,10 @@
     "result": "ok"
    },
    "3630": {
-    "result": "ok"
+    "failed-parts": [
+     "exit"
+    ],
+    "result": "failed"
    },
    "3631": {
     "class": "feature missing from build",
@@ -8993,6 +9295,15 @@
    "3710": {
     "result": "ok"
    },
+   "3711": {
+    "failed-parts": [
+     "allocs"
+    ],
+    "result": "failed"
+   },
+   "3712": {
+    "result": "ok"
+   },
    "372": {
     "result": "ok"
    },
@@ -9008,6 +9319,9 @@
     "result": "skipped"
    },
    "376": {
+    "result": "ok"
+   },
+   "377": {
     "result": "ok"
    },
    "3772": {
@@ -9106,6 +9420,18 @@
    "3992": {
     "result": "ok"
    },
+   "3993": {
+    "result": "ok"
+   },
+   "3994": {
+    "result": "ok"
+   },
+   "3995": {
+    "result": "ok"
+   },
+   "3996": {
+    "result": "ok"
+   },
    "4": {
     "result": "ok"
    },
@@ -9130,6 +9456,12 @@
    "403": {
     "result": "ok"
    },
+   "4035": {
+    "result": "ok"
+   },
+   "4036": {
+    "result": "ok"
+   },
    "4039": {
     "result": "ok"
    },
@@ -9137,6 +9469,9 @@
     "result": "ok"
    },
    "4040": {
+    "result": "ok"
+   },
+   "4048": {
     "result": "ok"
    },
    "405": {
@@ -9196,6 +9531,9 @@
     "result": "ok"
    },
    "421": {
+    "result": "ok"
+   },
+   "4217": {
     "result": "ok"
    },
    "422": {
@@ -9283,6 +9621,9 @@
     "result": "ok"
    },
    "444": {
+    "result": "ok"
+   },
+   "4444": {
     "result": "ok"
    },
    "445": {
@@ -9373,6 +9714,9 @@
    "4658": {
     "result": "ok"
    },
+   "466": {
+    "result": "ok"
+   },
    "467": {
     "result": "ok"
    },
@@ -9442,6 +9786,11 @@
    },
    "483": {
     "result": "ok"
+   },
+   "4832": {
+    "class": "feature missing from build",
+    "reason": "curl lacks gsasl support",
+    "result": "skipped"
    },
    "484": {
     "result": "ok"
@@ -9635,7 +9984,16 @@
    "5037": {
     "result": "ok"
    },
+   "5038": {
+    "result": "ok"
+   },
+   "5039": {
+    "result": "ok"
+   },
    "504": {
+    "result": "ok"
+   },
+   "5040": {
     "result": "ok"
    },
    "505": {
@@ -9778,6 +10136,12 @@
    "546": {
     "result": "ok"
    },
+   "547": {
+    "result": "ok"
+   },
+   "548": {
+    "result": "ok"
+   },
    "549": {
     "result": "ok"
    },
@@ -9797,6 +10161,9 @@
     "result": "ok"
    },
    "554": {
+    "result": "ok"
+   },
+   "555": {
     "result": "ok"
    },
    "556": {
@@ -10520,6 +10887,12 @@
    "774": {
     "result": "ok"
    },
+   "775": {
+    "result": "ok"
+   },
+   "776": {
+    "result": "ok"
+   },
    "777": {
     "result": "ok"
    },
@@ -11235,11 +11608,11 @@
   ],
   "runtests-exit-status": 1,
   "system": [
-   "* curl 8.24.0-DEV (Linux) ",
-   "* libcurl/8.24.0-DEV wolfSSL/5.9.4 zlib/1.3.1.zlib-ng brotli/1.2.0 zstd/1.5.7 c-ares/1.34.8 libidn2/2.3.8 libpsl/0.21.5 libssh2/1.11.1 nghttp2/1.68.0 ngtcp2/1.26.0 nghttp3/1.18.0 mit-krb5/1.22.2 OpenLDAP/2.6.15",
-   "* Protocols: dict file ftp ftps gopher gophers http https imap imaps ipfs ipns ldap ldaps mqtt mqtts pop3 pop3s rtsp scp sftp smtp smtps telnet tftp ws wss",
+   "* curl 8.25.0-DEV (Linux) ",
+   "* libcurl/8.25.0-DEV wolfSSL/5.9.4 zlib/1.3.1.zlib-ng brotli/1.2.0 zstd/1.5.7 c-ares/1.34.8 libidn2/2.3.8 libpsl/0.21.5 libssh2/1.11.1 nghttp2/1.68.0 ngtcp2/1.27.0 nghttp3/1.18.0 mit-krb5/1.22.2 OpenLDAP/2.6.15",
+   "* Protocols: dict file ftp ftps gopher gophers http https imap imaps ipfs ipns ldap ldaps mqtt mqtts pop3 pop3s rtsp rtsps scp sftp smtp smtps telnet tftp ws wss",
    "* Features: alt-svc AsynchDNS brotli Debug ECH GSS-API HSTS HTTP2 HTTP3 HTTPS-proxy HTTPSIG HTTPSRR IDN IPv6 Kerberos Largefile libz PSL SPNEGO SSL SSLS-EXPORT threadsafe UnixSockets zstd",
-   "* Disabled: resolv-threaded, win32-ca-searchpath, win32-ca-search-safe, cert-status",
+   "* Disabled: resolv-threaded, win32-ca-searchpath, win32-ca-search-safe, cert-status, winldap",
    "* Host: banana",
    "* System: Linux banana 7.2.9-201.fc44.x86_64 #1 SMP PREEMPT_DYNAMIC Fri Oct  9 15:04:46 UTC 2026 x86_64 GNU/Linux",
    "* OS: linux",
@@ -11247,7 +11620,7 @@
    "* Args: -a -n -j8",
    "* Jobs: 8",
    "* Env: nghttpx-h3 ",
-   "* Seed: 249354",
+   "* Seed: 216031",
    "* Servers: SSL HTTP-IPv6 HTTP-unix FTP-IPv6"
   ]
  },

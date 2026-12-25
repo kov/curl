@@ -203,7 +203,14 @@ enum Naming {
 pub(crate) struct EtagSave {
     target: EtagTarget,
     /// The ETag to write once the transfer succeeds.
-    pending: Option<Vec<u8>>,
+    pending: Option<Pending>,
+}
+
+/// An ETag received, and how many redirects had been followed by then
+/// (C's `etag`, `etag_redirects`).
+struct Pending {
+    etag: Vec<u8>,
+    redirects: u32,
 }
 
 enum EtagTarget {
@@ -254,8 +261,9 @@ impl EtagSave {
 
     /// Keep the ETag in `value`, what follows `ETag:` in a whole header
     /// line, without the blanks around it (`save_etag`), in place of one
-    /// kept before. `false` if it could not be kept.
-    fn save(&mut self, value: &[u8]) -> bool {
+    /// kept before, received after `redirects` followed. `false` if it
+    /// could not be kept.
+    fn save(&mut self, value: &[u8], redirects: u32) -> bool {
         let Some((&b'\n', _)) = value.split_last() else {
             return true;
         };
@@ -270,15 +278,20 @@ impl EtagSave {
         if kept.try_extend_from_slice(&value[start..=end]).is_err() {
             return false;
         }
-        self.pending = Some(kept);
+        self.pending = Some(Pending {
+            etag: kept,
+            redirects,
+        });
         true
     }
 
-    /// The transfer succeeded and its output closed: write the ETag kept,
-    /// if any, with a newline after it, a regular file emptied of the one
-    /// it held first (`post_etag_save`).
-    pub(crate) fn commit(&mut self, _: &Closed) -> Result<(), EtagFailed> {
-        let Some(etag) = self.pending.take() else {
+    /// The transfer succeeded, `redirects` followed, and its output
+    /// closed: write the ETag kept, if any, with a newline after it, a
+    /// regular file emptied of the one it held first (`post_etag_save`).
+    /// The ETag of a redirect since followed is not the resource's.
+    pub(crate) fn commit(&mut self, _: &Closed, redirects: u32) -> Result<(), EtagFailed> {
+        let Some(Pending { etag, .. }) = self.pending.take().filter(|p| p.redirects == redirects)
+        else {
             return Ok(());
         };
         match &mut self.target {
@@ -1127,7 +1140,7 @@ impl Stream {
 
     /// The output side of `tool_header_cb`: shown header lines, their
     /// names in bold on a terminal, of a response to the transfer's URL
-    /// `url`, or of what `origin` says.
+    /// `url`, or of what `origin` says, `redirects` followed by then.
     fn header(
         &mut self,
         line: &[u8],
@@ -1135,6 +1148,7 @@ impl Stream {
         code: Option<u16>,
         url: Option<&[u8]>,
         origin: HeaderOrigin,
+        redirects: u32,
     ) -> Write {
         if self.after_blank {
             self.num_headers = 0;
@@ -1161,7 +1175,7 @@ impl Stream {
             && etag
             && let Some(save) = &mut self.etag_save
         {
-            if origin != HeaderOrigin::Connect && !save.save(&line[5..]) {
+            if origin != HeaderOrigin::Connect && !save.save(&line[5..], redirects) {
                 return Write::Fail;
             }
         } else if http && self.name_from_header.is_some() && answered {
@@ -1514,7 +1528,10 @@ impl HeaderHandler for Headers {
         let protocol = report.and_then(|r| r.protocol());
         let code = report.and_then(|r| r.response_code());
         let url = report.and_then(|r| r.url());
-        self.0.stream().header(line, protocol, code, url, origin)
+        let redirects = report.map_or(0, |r| r.redirects());
+        self.0
+            .stream()
+            .header(line, protocol, code, url, origin, redirects)
     }
 }
 
@@ -1791,7 +1808,8 @@ mod tests {
                     Some(Protocol::Http),
                     Some(200),
                     None,
-                    HeaderOrigin::Header
+                    HeaderOrigin::Header,
+                    0
                 ),
                 Write::Accepted
             );
@@ -1870,13 +1888,13 @@ mod tests {
         for (line, code) in lines {
             assert_eq!(
                 out.stream()
-                    .header(line, http, Some(code), None, HeaderOrigin::Header),
+                    .header(line, http, Some(code), None, HeaderOrigin::Header, 0),
                 Write::Accepted
             );
         }
         assert_eq!(
             out.stream()
-                .header(b"\r\n", http, Some(200), None, HeaderOrigin::Header),
+                .header(b"\r\n", http, Some(200), None, HeaderOrigin::Header, 0),
             Write::Accepted
         );
         assert_eq!(out.stream().body(b"body"), Write::Accepted);
@@ -1901,7 +1919,7 @@ mod tests {
         let line = b"Content-Disposition: inline; filename=final\r\n";
         assert_eq!(
             out.stream()
-                .header(line, http, Some(200), None, HeaderOrigin::Header),
+                .header(line, http, Some(200), None, HeaderOrigin::Header, 0),
             Write::Fail
         );
         assert_eq!(std::fs::read(&final_path).unwrap(), written);
@@ -1937,7 +1955,7 @@ mod tests {
         ] {
             assert_eq!(
                 out.stream()
-                    .header(line, http, Some(200), None, HeaderOrigin::Header),
+                    .header(line, http, Some(200), None, HeaderOrigin::Header, 0),
                 Write::Accepted
             );
         }
@@ -1946,7 +1964,7 @@ mod tests {
         let line = b"Content-Disposition: attachment; FileName=other\r\n";
         assert_eq!(
             out.stream()
-                .header(line, http, Some(200), None, HeaderOrigin::Header),
+                .header(line, http, Some(200), None, HeaderOrigin::Header, 0),
             Write::Accepted
         );
         assert_eq!(out.stream().body(b"body"), Write::Accepted);
@@ -1967,7 +1985,7 @@ mod tests {
         ] {
             assert_eq!(
                 out.stream()
-                    .header(line, http, Some(200), None, HeaderOrigin::Header),
+                    .header(line, http, Some(200), None, HeaderOrigin::Header, 0),
                 Write::Accepted
             );
         }
@@ -2134,8 +2152,8 @@ mod tests {
             (b" y", b"a b\n"),
             (b"\x0bz\x0c\n", b"\x0bz\n"),
         ] {
-            assert!(save.save(value), "{}", value.escape_ascii());
-            save.commit(&Closed::nothing_opened()).unwrap();
+            assert!(save.save(value, 0), "{}", value.escape_ascii());
+            save.commit(&Closed::nothing_opened(), 0).unwrap();
             assert_eq!(
                 std::fs::read(&path).unwrap().escape_ascii().to_string(),
                 want.escape_ascii().to_string(),
@@ -2156,14 +2174,18 @@ mod tests {
             target: EtagTarget::File(File::options().append(true).open(&path).unwrap()),
             pending: None,
         };
-        assert!(save.save(b" \"new\"\r\n"));
+        assert!(save.save(b" \"new\"\r\n", 0));
         assert_eq!(std::fs::read(&path).unwrap(), b"old\n");
         save.forget();
-        save.commit(&Closed::nothing_opened()).unwrap();
+        save.commit(&Closed::nothing_opened(), 0).unwrap();
         assert_eq!(std::fs::read(&path).unwrap(), b"old\n");
-        assert!(save.save(b" \"one\"\r\n"));
-        assert!(save.save(b" \"two\"\r\n"));
-        save.commit(&Closed::nothing_opened()).unwrap();
+        assert!(save.save(b" \"one\"\r\n", 0));
+        assert!(save.save(b" \"two\"\r\n", 0));
+        save.commit(&Closed::nothing_opened(), 0).unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), b"\"two\"\n");
+        // A redirect followed since: its ETag is not the resource's.
+        assert!(save.save(b" \"moved\"\r\n", 1));
+        save.commit(&Closed::nothing_opened(), 2).unwrap();
         assert_eq!(std::fs::read(&path).unwrap(), b"\"two\"\n");
         std::fs::remove_file(&path).unwrap();
     }
@@ -2178,9 +2200,9 @@ mod tests {
             target: EtagTarget::File(File::open(&path).unwrap()),
             pending: None,
         };
-        save.commit(&Closed::nothing_opened()).unwrap();
-        assert!(save.save(b" \"new\"\r\n"));
-        assert!(save.commit(&Closed::nothing_opened()).is_err());
+        save.commit(&Closed::nothing_opened(), 0).unwrap();
+        assert!(save.save(b" \"new\"\r\n", 0));
+        assert!(save.commit(&Closed::nothing_opened(), 0).is_err());
         std::fs::remove_file(&path).unwrap();
     }
 
@@ -2201,7 +2223,7 @@ mod tests {
             s.styled = styled;
             for line in lines {
                 assert_eq!(
-                    s.header(line, protocol, None, None, HeaderOrigin::Header),
+                    s.header(line, protocol, None, None, HeaderOrigin::Header, 0),
                     Write::Accepted
                 );
             }
@@ -2230,7 +2252,7 @@ mod tests {
             );
             assert_eq!(
                 out.stream()
-                    .header(line, None, None, None, HeaderOrigin::Header),
+                    .header(line, None, None, None, HeaderOrigin::Header, 0),
                 Write::Accepted
             );
         }
@@ -2354,12 +2376,12 @@ mod tests {
         long.extend_from_slice(b": y\r\n");
         assert_eq!(
             out.stream()
-                .header(&long, None, None, None, HeaderOrigin::Header),
+                .header(&long, None, None, None, HeaderOrigin::Header, 0),
             Write::Took(0)
         );
         assert_eq!(
             out.stream()
-                .header(b"A: 1\r\n", None, None, None, HeaderOrigin::Header),
+                .header(b"A: 1\r\n", None, None, None, HeaderOrigin::Header, 0),
             Write::Fail
         );
     }
@@ -2518,7 +2540,7 @@ mod tests {
             s.name_from_header = Some(FromHeader::new(Some(b"dir")).unwrap());
             s.show_headers = show;
             for line in &lines {
-                s.header(line, Some(Protocol::Http), Some(code), None, HeaderOrigin::Header);
+                s.header(line, Some(Protocol::Http), Some(code), None, HeaderOrigin::Header, 0);
             }
         }
     }

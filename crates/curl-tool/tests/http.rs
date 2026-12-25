@@ -1121,6 +1121,27 @@ fn saves_the_etag_only_of_a_transfer_that_succeeded() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// `--etag-save` saves no ETag of a redirect that is followed: the file
+/// keeps what it held if the last response names none (test 3041). A
+/// redirect not followed is the last response.
+#[test]
+fn saves_no_etag_of_a_redirect_followed() {
+    let dir = scratch("etag-redirect");
+    let etag = dir.join("etag");
+    let moved = b"HTTP/1.1 302 Found\r\nETag: \"moved\"\r\nLocation: /b\r\n\
+        Content-Length: 0\r\n\r\n";
+    let unchanged = b"HTTP/1.1 304 Not Modified\r\n\r\n";
+    for (follow, want) in [("-L", "\"old\"\n"), ("-s", "\"moved\"\n")] {
+        std::fs::write(&etag, b"\"old\"\n").unwrap();
+        let s = Server::script(vec![vec![moved.to_vec(), unchanged.to_vec()]]);
+        let etag = etag.to_str().unwrap();
+        let run = curl(&["-sS", follow, "--etag-save", etag, &s.url()]);
+        assert_eq!((run.code, &run.stderr[..]), (0, ""), "{follow}");
+        assert_eq!(std::fs::read_to_string(etag).unwrap(), want, "{follow}");
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 /// `--etag-save` saves the server's ETag, never the one a proxy's answer
 /// to `CONNECT` names. After a redirect C's tool takes the proxy's, the
 /// redirect's 302 still the response's code as the answer comes

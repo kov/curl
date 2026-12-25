@@ -3789,7 +3789,7 @@ fn finish(
             if result.is_ok()
                 && let Ok(closed) = &closed
                 && let Some(save) = stream.etag_save.as_mut()
-                && save.commit(closed).is_err()
+                && save.commit(closed, easy.report().redirects()).is_err()
             {
                 msgs.error(&[b"Failed writing etag"]);
                 result = Err(ErrorKind::WriteError);

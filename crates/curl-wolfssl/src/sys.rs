@@ -266,6 +266,7 @@ unsafe extern "C" {
         buf: *mut u8,
         len: *mut c_int,
     ) -> c_int;
+    pub(crate) fn wolfSSL_X509_get_der(x509: *mut WOLFSSL_X509, len: *mut c_int) -> *const u8;
     pub(crate) fn wolfSSL_X509_free(x509: *mut WOLFSSL_X509);
     pub(crate) fn wolfSSL_X509_check_host(
         x509: *mut WOLFSSL_X509,

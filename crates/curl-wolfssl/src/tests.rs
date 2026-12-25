@@ -10,11 +10,11 @@ use curl_core::error::ErrorKind;
 use curl_core::options::{
     CaCache, CaSetting, ColdGroup as _, SslOptions, TlsMaxVersion, TlsMinVersion, TlsOptions,
 };
-use curl_core::tls::TlsSent;
 use curl_core::tls::{
     Alpn, CaDefaults, Goodbye, Handshake, Kept, NamedBy, Shaken, SharedKeyLog, TlsIdentity, TlsIo,
     TlsPeer, TlsPeerKind, TlsSession as _, TlsShared, TlsTicket, TlsWait,
 };
+use curl_core::tls::{PeerUntil, TlsSent};
 
 use crate::fake::{Act, Fake, SOCKET_ERROR_E, Wire, World};
 use crate::library::{
@@ -1263,6 +1263,7 @@ fn ticket(der: &'static [u8], early_max: u32) -> Act {
         version: 0x0304,
         timeout: 300,
         early_max,
+        seen: PeerUntil::ANY,
     })
 }
 
@@ -1340,6 +1341,7 @@ fn sessions_that_fail_say_so() {
         version: 0x0303,
         timeout: 300,
         early_max: 0,
+        seen: PeerUntil::ANY,
     };
     assert_eq!(keep(lib, &mut kept, made(b"one")), Ok(Handshake::Done));
     let mut s = session(lib, &id, Alpn::None, &shared);

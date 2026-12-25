@@ -18,10 +18,10 @@ use curl_core::error::ErrorKind;
 use curl_core::options::{SslOptions, TlsMaxVersion, TlsMinVersion};
 use curl_core::tls::{
     Alpn, BlockedWrite, CaDefaults, Checked, Chosen, Deferred, DriveCall, FreshQuicTls, Goodbye,
-    Handshake, Hashes, KeyLog, QuicContextSetup, QuicTls, QuicheTls, RecordWait, RecvFailed, Retry,
-    SendFailed, Shaken, SharedKeyLog, SystemStore, TlsBackend, TlsCx, TlsIdentity, TlsIo, TlsKind,
-    TlsNative, TlsPeer, TlsPeerKind, TlsSent, TlsSession, TlsShared, TlsSupport, TlsTicket,
-    TlsWait,
+    Handshake, Hashes, KeyLog, PeerUntil, QuicContextSetup, QuicTls, QuicheTls, RecordWait,
+    RecvFailed, Retry, SendFailed, Shaken, SharedKeyLog, SystemStore, TlsBackend, TlsCx,
+    TlsIdentity, TlsIo, TlsKind, TlsNative, TlsPeer, TlsPeerKind, TlsSent, TlsSession, TlsShared,
+    TlsSupport, TlsTicket, TlsWait,
 };
 use curl_os::error::ErrorText;
 use openssl_sys::{SSL, SSL_CTX, SSL_SESSION};
@@ -1507,6 +1507,7 @@ impl Session {
             } else {
                 let alpn = ticket.alpn_name().unwrap_or(b"-");
                 io.info_with(&[b"SSL reusing session with ALPN '", alpn, b"'"]);
+                self.flags.offered_until = ticket.peer_until();
                 self.offered = Some(x509::Offered {
                     from_sectrust: ticket.sectrust(),
                 });
@@ -1618,7 +1619,9 @@ pub(crate) fn keep_verified_session(ssl: NonNull<SSL>, io: &mut TlsCx<'_>) {
     let ticket = unsafe { ticket_of(ssl, session, true, io) };
     // Out of memory, the session is not kept, as C goes on without it.
     if let Ok(ticket) = ticket {
-        io.keep_session(ticket.with_sectrust(true));
+        // A handshake that resumed is not kept again here.
+        let peer_until = NonNull::new(ssl).map(|ssl| x509::peer_until(ssl, PeerUntil::ANY));
+        io.keep_session(ticket.with_sectrust(true), peer_until.unwrap_or_default());
     }
 }
 

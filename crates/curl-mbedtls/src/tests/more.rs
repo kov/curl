@@ -6,6 +6,7 @@
 
 use super::*;
 use curl_core::tls::TlsSent;
+use curl_core::tls::{PeerUntil, TlsTicket};
 
 /// The client's certificate blob and a key blob that cannot sign fail as
 /// C's do.
@@ -299,4 +300,37 @@ fn a_callback_answers_as_c_s_bio() {
     assert_eq!(Moved::Bytes(five).rc(-7), 5);
     assert_eq!(Moved::Again.rc(-7), -7);
     assert_eq!(Moved::Failed.rc(-7), -1);
+}
+
+/// A session kept of a resumed connection is good no longer than the peer
+/// of the one it resumed is trusted; one of a full handshake no longer
+/// than the certificate seen there (curl/curl#24465, DIVERGENCE.md). The
+/// fixture's time is 0.
+#[test]
+fn a_session_kept_is_good_as_long_as_its_peer_s_certificate() {
+    let kept_until = |scripts: Vec<Act>, given: bool| {
+        let lib = Fake::new(World {
+            version: sys::MBEDTLS_SSL_VERSION_TLS1_2,
+            chain: vec![b"no certificate"],
+            scripts: vec![("handshake", scripts)],
+            ..World::default()
+        });
+        let id = plain();
+        let mut kept = Kept::new();
+        let wire = Wire::default();
+        let given = given.then(|| {
+            let until = PeerUntil::ANY.and_not_after(0x17, b"700101000100Z");
+            TlsTicket::new(b"given".to_vec(), 0x0303, None, 0, 0).with_peer_until(until)
+        });
+        let mut s = session(lib, &id, Alpn::None);
+        let r = TlsIo::testing_given(&id, HOST, &mut kept, &wire, given, |io| {
+            s.handshake(io).map(|shaken| shaken.as_handshake())
+        });
+        assert_eq!(r, Ok(Handshake::Done));
+        TlsIo::testing(&id, HOST, &mut kept, &wire, |io| io.take_session()).map(|t| t.valid_until())
+    };
+    assert_eq!(kept_until(vec![], false), Some(86400), "none seen");
+    assert_eq!(kept_until(vec![], true), Some(60), "resumed");
+    let seen = || vec![Act::Verify(0, 0), Act::Return(0)];
+    assert_eq!(kept_until(seen(), false), None, "one that does not read");
 }

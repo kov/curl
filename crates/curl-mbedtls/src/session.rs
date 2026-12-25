@@ -18,7 +18,7 @@ use curl_core::tls::{
     Text, TlsCx, TlsIdentity, TlsIo, TlsNative, TlsPeer, TlsPeerKind, TlsSent, TlsSession,
     TlsTicket, TlsWait,
 };
-use curl_core::tls::{Checked, PeerName, Residuals, Shaken};
+use curl_core::tls::{Checked, PeerName, PeerUntil, Residuals, Shaken};
 
 use crate::library::{
     AGAIN, Call, Conn as _, Hex, LowHex, Mbedtls, Rc, Resume, Saved, as_c, c_string,
@@ -65,6 +65,10 @@ pub(crate) struct Session<G: Mbedtls> {
     send_blocked: Option<BlockedWrite>,
     /// What ALPN agreed (`connssl->negotiated.alpn`).
     negotiated: Option<Chosen>,
+    /// Until when the certificates the handshake checked are good, and
+    /// the peer of the session offered to it is trusted.
+    seen: PeerUntil,
+    offered: PeerUntil,
 }
 
 impl<G: Mbedtls> Session<G> {
@@ -96,6 +100,8 @@ impl<G: Mbedtls> Session<G> {
             shut: false,
             send_blocked: None,
             negotiated: None,
+            seen: PeerUntil::ANY,
+            offered: PeerUntil::ANY,
         })
     }
 
@@ -116,6 +122,7 @@ impl<G: Mbedtls> Session<G> {
             verify_peer: self.identity.verify_peer,
             verify_host: self.identity.verify_host,
             explain: lib,
+            seen: &mut self.seen,
         };
         let conn = self.conn.as_mut().expect("made at the first step");
         op(conn, &mut call)
@@ -484,6 +491,7 @@ impl<G: Mbedtls> Session<G> {
         match self.conn().resume(data) {
             Resume::Done => {
                 io.info(format_args!("SSL reusing session ID"));
+                self.offered = ticket.peer_until();
                 true
             }
             Resume::Load(rc) => {
@@ -591,7 +599,8 @@ impl<G: Mbedtls> Session<G> {
             }
             Saved::Data(data) => {
                 let version = u16::try_from(self.conn().version()).unwrap_or_default();
-                io.keep_session(TlsTicket::new(data, version, self.negotiated, 0, 0));
+                let ticket = TlsTicket::new(data, version, self.negotiated, 0, 0);
+                io.keep_session(ticket, self.seen.or(self.offered));
                 Ok(())
             }
         }

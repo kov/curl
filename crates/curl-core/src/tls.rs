@@ -33,7 +33,7 @@ use crate::time::Instant;
 pub use crate::conn::layer::Handshake;
 pub(crate) use cache::SessionCache;
 pub(crate) use cache::unpack as unpack_session;
-pub use cache::{SessionExport, SessionFor, SessionPeer, TLS1_3, TlsTicket};
+pub use cache::{PeerUntil, SessionExport, SessionFor, SessionPeer, TLS1_3, TlsTicket};
 pub use checked::{Checked, LibraryAnswer, NamedBy, PeerName, Residual, Residuals};
 pub use keylog::{KeyLog, SharedKeyLog};
 pub use store::StoreCache;
@@ -1399,7 +1399,9 @@ impl TlsCx<'_> {
     /// connection's, to resume before any of the cache's
     /// (`Curl_ssl_get_cf_session`): given once.
     pub fn take_given_session(&mut self) -> Option<TlsTicket> {
-        self.own.as_deref_mut().and_then(|own| own.given.take())
+        let given = self.own.as_deref_mut().and_then(|own| own.given.take())?;
+        let now = self.cx.unix_time();
+        (!given.peer_until().past(now)).then_some(given)
     }
 
     /// A session to resume, taken from the transfer's cache
@@ -1420,12 +1422,17 @@ impl TlsCx<'_> {
     }
 
     /// Keep `ticket` in the transfer's cache, if the connection keeps its
-    /// sessions (`Curl_ssl_scache_put`). Out of memory, it is said, and
-    /// the transfer goes on without it.
-    pub fn keep_session(&mut self, ticket: TlsTicket) {
+    /// sessions (`Curl_ssl_scache_put`), no longer than its peer is
+    /// trusted, `peer_until`, where the peer is verified at all. Out of
+    /// memory, it is said, and the transfer goes on without it.
+    pub fn keep_session(&mut self, ticket: TlsTicket, peer_until: PeerUntil) {
         if !self.peer.keeps() {
             return;
         }
+        let ticket = ticket.with_peer_until(match self.peer.identity().verify_peer {
+            true => peer_until,
+            false => PeerUntil::ANY,
+        });
         // Out of memory, the copy is not kept and the cache's is
         // (`Curl_ssl_session_dup`).
         if let Some(own) = self.own.as_deref_mut().filter(|own| own.keeps_latest)
@@ -1456,7 +1463,8 @@ impl TlsCx<'_> {
     /// serve two connections (RFC 8446 C.4, `Curl_ssl_scache_return`).
     pub fn return_session(&mut self, ticket: Option<TlsTicket>) {
         if let Some(t) = ticket.filter(|t| t.version < TLS1_3) {
-            self.keep_session(t);
+            let peer_until = t.peer_until();
+            self.keep_session(t, peer_until);
         }
     }
 

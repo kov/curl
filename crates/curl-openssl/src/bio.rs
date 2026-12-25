@@ -19,7 +19,7 @@ use core::ptr::{self, NonNull};
 
 use curl_core::conn::io::{Recv, Sent};
 use curl_core::error::ErrorKind;
-use curl_core::tls::{KeyLog, TlsCx, TlsIo, TlsWay};
+use curl_core::tls::{KeyLog, PeerUntil, TlsCx, TlsIo, TlsWay};
 use openssl_sys::{BIO, BIO_METHOD, SSL, SSL_SESSION};
 // The method's setters, under openssl-sys's names for OpenSSL's, and the
 // forks' own from their headers.
@@ -51,6 +51,8 @@ pub(crate) struct Flags {
     /// Apple's SecTrust verified the peer (`sectrust_verified`), which the
     /// sessions it gives are kept with.
     pub(crate) sectrust_verified: bool,
+    /// Until when the peer of the session offered to resume is trusted.
+    pub(crate) offered_until: PeerUntil,
     /// The handshake is done as the connection counts it, the protocol
     /// ALPN chose recorded (`connssl->negotiated.alpn`): a session the
     /// library gives before then, inside the handshake as TLS 1.2's, is
@@ -353,7 +355,11 @@ pub(crate) unsafe extern "C" fn new_session(ssl: *mut SSL, session: *mut SSL_SES
             None => ticket,
         };
         let ticket = ticket.with_sectrust(slot.flags.sectrust_verified);
-        slot.io.cx().keep_session(ticket);
+        let peer_until = match NonNull::new(ssl) {
+            Some(ssl) => crate::x509::peer_until(ssl, slot.flags.offered_until),
+            None => PeerUntil::ANY,
+        };
+        slot.io.cx().keep_session(ticket, peer_until);
     }
     0
 }

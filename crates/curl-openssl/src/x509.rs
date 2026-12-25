@@ -13,7 +13,7 @@ use std::net::{Ipv4Addr, Ipv6Addr};
 use curl_alloc::{OutOfMemory, TryArc, TryVec as _};
 use curl_core::error::ErrorKind;
 use curl_core::options::SslOptions;
-use curl_core::tls::{TlsCx, TlsIdentity, TlsPeerKind, TlsShared};
+use curl_core::tls::{PeerUntil, TlsCx, TlsIdentity, TlsPeerKind, TlsShared};
 use openssl_sys::{BIO, SSL, SSL_CTX, X509, X509_STORE};
 
 use crate::cache::{self, StoreCache};
@@ -798,6 +798,56 @@ fn resumed(ssl: NonNull<SSL>, offered: Option<Offered>, io: &mut TlsCx<'_>) -> O
         return None;
     }
     Some(offered)
+}
+
+/// Until when the peer of `ssl`, whose certificates are checked by now, is
+/// trusted without them: as the session resumed says, `offered`, no longer
+/// than the peer's own certificate is good; in a full handshake, than any
+/// of the chain it was verified by, where the library tells it.
+pub(crate) fn peer_until(ssl: NonNull<SSL>, offered: PeerUntil) -> PeerUntil {
+    // SAFETY: the session's SSL.
+    let mut until = match unsafe { openssl_sys::SSL_session_reused(ssl.as_ptr()) } {
+        0 => PeerUntil::ANY,
+        _ => offered,
+    };
+    // SAFETY: the session's SSL; a reference to the certificate, freed as
+    // `leaf` goes.
+    let leaf = NonNull::new(unsafe { ffi::SSL_get1_peer_certificate(ssl.as_ptr()) });
+    if let Some(leaf) = leaf.map(Cert) {
+        // SAFETY: the certificate just had.
+        until = unsafe { and_cert(until, leaf.as_ptr()) };
+    }
+    #[cfg(not(any(libressl, boringssl_like)))]
+    {
+        // SAFETY: the session's SSL; its own chain, or none.
+        let chain = unsafe { openssl_sys::SSL_get0_verified_chain(ssl.as_ptr()) };
+        if !chain.is_null() {
+            // SAFETY: the chain, alive while `ssl` is and not changed here.
+            for i in 0..unsafe { ffi::sk_num(chain.cast()) } {
+                // SAFETY: as above, `i` within its length.
+                let cert = unsafe { ffi::sk_value(chain.cast(), i) }.cast::<X509>();
+                // SAFETY: the chain's, alive while it is.
+                until = unsafe { and_cert(until, cert) };
+            }
+        }
+    }
+    until
+}
+
+/// `until`, and no longer than `cert` is good.
+///
+/// # Safety
+/// `cert` is a live certificate.
+unsafe fn and_cert(until: PeerUntil, cert: *mut X509) -> PeerUntil {
+    // SAFETY: as the caller says; its own time, never null, a string of
+    // the library's.
+    let end = unsafe { openssl_sys::X509_getm_notAfter(cert) }
+        .cast_const()
+        .cast();
+    // SAFETY: as above.
+    let tag = unsafe { openssl_sys::ASN1_STRING_type(end) };
+    // SAFETY: as above, alive while the certificate is.
+    until.and_not_after(u8::try_from(tag).unwrap_or(0), unsafe { asn1_bytes(end) })
 }
 
 /// Check the peer's certificate once the handshake is done

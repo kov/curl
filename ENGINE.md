@@ -3601,7 +3601,8 @@ impl TlsIo<'_> {                                   // what a library's BIO and c
     pub fn unix_time(&self) -> i64;                // time(NULL), a ticket's lifetime's start
     pub fn caches_sessions(&self) -> bool;         // Curl_ssl_scache_use
     pub fn take_session(&mut self) -> Option<TlsTicket>;   // Curl_ssl_scache_take
-    pub fn keep_session(&mut self, t: TlsTicket);          // Curl_ssl_scache_put
+    pub fn keep_session(&mut self, t: TlsTicket, until: PeerUntil); // Curl_ssl_scache_put; no
+                                                   // later than the peer's certificates are good
     pub fn return_session(&mut self, t: Option<TlsTicket>); // Curl_ssl_scache_return
     pub fn forget_sessions(&mut self);             // Curl_ssl_scache_remove_all
     pub fn session_object<T: Any + Clone>(&mut self) -> Option<T>;   // Curl_ssl_scache_get_obj
@@ -3609,7 +3610,7 @@ impl TlsIo<'_> {                                   // what a library's BIO and c
                                                    // Curl_ssl_scache_add_obj
 }
 pub struct TlsTicket { pub data: Vec<u8>, pub version: u16, pub alpn: Option<Chosen>,
-                       pub earlydata_max: usize, /* valid_until */ }
+                       pub earlydata_max: usize, /* valid_until, peer_until */ }
 pub struct TlsPeer<'a> { pub name: &'a [u8], pub port: u16, pub kind: TlsPeerKind,
                          pub early_data: bool, pub ech_configs: Option<&'a [u8]> }
 pub struct TlsIdentity { pub verify_peer: bool, pub verify_host: bool, pub options: TlsOptions,

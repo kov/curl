@@ -224,3 +224,59 @@ features: test-util,debug-hooks
     w(out, format_args!("{}:", origin.scheme().name()));
 --- new
     w(out, format_args!("https:"));
+
+=== a session is kept past the certificates that verified its peer
+file: crates/curl-core/src/tls/cache.rs
+witness: curl-core tls::cache::tests::a_session_does_not_outlive_its_peer_s_certificate
+features: test-util,debug-hooks
+--- old
+s.peer_until.unix().map_or(until, |t| t.min(until))
+--- new
+s.peer_until.unix().map_or(until, |_| until)
+
+=== a certificate that does not read bounds no session
+file: crates/curl-core/src/tls/cache.rs
+witness: curl-core tls::cache::tests::a_session_does_not_outlive_its_peer_s_certificate
+features: test-util,debug-hooks
+--- old
+let end = end.unwrap_or(i64::MIN);
+--- new
+let end = end.unwrap_or(i64::MAX);
+
+=== an imported session bounds nothing that follows from it
+file: crates/curl-core/src/tls/cache.rs
+witness: curl-core tls::cache::tests::a_session_does_not_outlive_its_peer_s_certificate
+features: test-util,debug-hooks
+--- old
+        s.imported(now);
+--- new
+
+=== over OpenSSL, a session is kept past the certificate that signed its peer's
+file: crates/curl-openssl/src/x509.rs
+witness: curl-openssl no_session_outlives_the_certificates_of_its_peer
+--- old
+                until = unsafe { and_cert(until, cert) };
+--- new
+                let _: PeerUntil = unsafe { and_cert(until, cert) };
+
+=== over mbedTLS, a session given after a resumption forgets what bounds it
+file: crates/curl-mbedtls/src/session.rs
+witness: curl-mbedtls tests::more::a_session_kept_is_good_as_long_as_its_peer_s_certificate
+--- old
+                self.offered = ticket.peer_until();
+--- new
+
+=== over mbedTLS, the certificates checked bound no session
+file: crates/curl-mbedtls/src/library.rs
+witness: curl-mbedtls tests::more::a_session_kept_is_good_as_long_as_its_peer_s_certificate
+--- old
+        *self.seen = self.seen.and_cert(der.first().copied().unwrap_or_default());
+--- new
+        let _ = der;
+
+=== over wolfSSL, a session given after a resumption forgets what bounds it
+file: crates/curl-wolfssl/src/session.rs
+witness: curl-wolfssl tests::more::a_session_kept_is_good_as_long_as_its_peer_s_certificate
+--- old
+                self.state.offered = ticket.peer_until();
+--- new

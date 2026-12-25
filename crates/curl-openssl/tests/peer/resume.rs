@@ -13,6 +13,11 @@ pub(crate) const TESTS: &[(&str, fn())] = &[
         "the_next_connection_resumes_a_tls_1_3_ticket",
         the_next_connection_resumes_a_tls_1_3_ticket,
     ),
+    #[cfg(not(libressl))]
+    (
+        "no_session_outlives_the_certificates_of_its_peer",
+        no_session_outlives_the_certificates_of_its_peer,
+    ),
     (
         "the_next_connection_resumes_a_tls_1_2_session",
         the_next_connection_resumes_a_tls_1_2_session,
@@ -956,4 +961,75 @@ fn a_session_keeps_its_key_log_past_its_owner() {
         ["CLIENT_RANDOM"],
         "TLS 1.2's master secret: {log}"
     );
+}
+
+/// The system's clock, its calendar put forward.
+#[cfg(not(libressl))]
+struct Forward(std::sync::Arc<std::sync::atomic::AtomicI64>);
+
+#[cfg(not(libressl))]
+impl Clock for Forward {
+    fn now(&self) -> curl_core::time::Instant {
+        SystemClock::new().now()
+    }
+
+    fn unix_time(&self) -> i64 {
+        SystemClock::new().unix_time() + self.0.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    fn identity(&self) -> curl_core::time::ClockId {
+        // Not the system's, which would be read in its place.
+        curl_core::time::ClockId::of(&*self.0)
+    }
+}
+
+/// A session is resumed only while the certificates that verified its peer
+/// are good, the server's or the one that signed it, though its ticket
+/// lives longer, and so are the sessions the resumed one gives in turn: past
+/// them a handshake is made in full, which would find them expired. A peer
+/// not verified is not held to them. C resumes on (curl/curl#24465,
+/// DIVERGENCE.md).
+#[cfg(not(libressl))]
+fn no_session_outlives_the_certificates_of_its_peer() {
+    const HOUR: i64 = 3600;
+    let two_days = 48 * HOUR;
+    // Good for: the authority's, the server's; whether the peer is
+    // verified; whether the third resumes.
+    let mut cases = vec![
+        ([two_days, HOUR], true, false),
+        ([two_days, HOUR], false, true),
+        ([two_days, two_days], true, true),
+    ];
+    // The forks' `SSL_get0_verified_chain` is not everywhere: there the
+    // server's own is looked at alone.
+    if cfg!(not(boringssl_like)) {
+        cases.push(([HOUR, two_days], true, false));
+    }
+    for version in [SslVersion::TLS1_2, SslVersion::TLS1_3] {
+        for &(secs, verify, resumes) in &cases {
+            let certs = certs_good_for("outlived", "localhost", &["localhost"], secs);
+            let a = acceptor(&certs, |a| {
+                a.set_min_proto_version(Some(version)).unwrap();
+                a.set_max_proto_version(Some(version)).unwrap();
+            });
+            let (at, server) = serve_each(vec![a.clone(), a.clone(), a]);
+            let forward = std::sync::Arc::new(std::sync::atomic::AtomicI64::new(0));
+            let mut m = multi(try_box(Forward(forward.clone())).unwrap());
+            let set = |o: &mut Options| {
+                trusting(&certs)(o);
+                o.tls.verify_peer = verify;
+            };
+            let got = [0, HOUR / 2, HOUR + 60].map(|t| {
+                forward.store(t, std::sync::atomic::Ordering::Relaxed);
+                get_in(&mut m, "https", "localhost", at, set, false)
+            });
+            server.join().unwrap();
+            let which = format!("{version:?} {secs:?} {verify}");
+            for g in &got {
+                assert_eq!(g.result, Ok(()), "{which}: {:#?}", g.seen.lines);
+            }
+            let each = got.each_ref().map(resumed);
+            assert_eq!(each, [false, true, resumes], "{which}");
+        }
+    }
 }

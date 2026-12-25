@@ -19,7 +19,9 @@ use std::io;
 
 use curl_core::conn::io::{Recv, Sent};
 use curl_core::error::ErrorKind;
-use curl_core::tls::{Checked, Chosen, DriveCall, KeyLog, TlsCx, TlsIo, TlsTicket, Took};
+use curl_core::tls::{
+    Checked, Chosen, DriveCall, KeyLog, PeerUntil, TlsCx, TlsIo, TlsTicket, Took,
+};
 
 use curl_core::tls::Text;
 
@@ -549,10 +551,13 @@ fn keep_ticket_with(
         data.len()
     ));
     let ticket = TlsTicket::new(data, ietf_version(version), alpn, early_max, 0);
-    io.keep_session(match params {
+    let ticket = match params {
         Some(params) => ticket.with_quic_params(params),
         None => ticket,
-    });
+    };
+    // A session of GnuTLS's holds the peer's chain, which is verified
+    // again as it is resumed.
+    io.keep_session(ticket, PeerUntil::ANY);
 }
 
 pub(crate) use curl_core::tls::{as_c, c_string};

@@ -80,6 +80,7 @@ fn a_given_session_keeps_the_cache_s_untaken() {
                 version: 0x0303,
                 timeout: 300,
                 early_max: 0,
+                seen: PeerUntil::ANY,
             }),
             Act::Return(1, 0),
         ],
@@ -348,4 +349,44 @@ fn the_session_binds_no_channel() {
     }
     let (s, _, _) = connected(World::default());
     assert_eq!(s.channel_binding(&mut NoNotes), Ok(None));
+}
+
+/// A session kept of a resumed connection is good no longer than the peer
+/// of the one it resumed is trusted; one of a full handshake no longer
+/// than the certificate seen there (curl/curl#24465, DIVERGENCE.md). The
+/// fixture's time is 0.
+#[test]
+fn a_session_kept_is_good_as_long_as_its_peer_s_certificate() {
+    let minute = PeerUntil::ANY.and_not_after(0x17, b"700101000100Z");
+    let later = PeerUntil::ANY.and_not_after(0x17, b"700101000200Z");
+    let kept_until = |seen: PeerUntil, given: PeerUntil| {
+        let lib = Fake::new(World::default());
+        lib.w().scripts = vec![(
+            "connect",
+            vec![
+                Act::Session(NewSession::Made {
+                    der: b"made".to_vec(),
+                    version: 0x0304,
+                    timeout: 300,
+                    early_max: 0,
+                    seen,
+                }),
+                Act::Return(1, 0),
+            ],
+        )];
+        let id = plain();
+        let shared = TlsShared::testing();
+        let mut kept = Kept::new();
+        let wire = Wire::default();
+        let given = TlsTicket::new(b"given".to_vec(), 0x0304, None, 0, 0).with_peer_until(given);
+        let mut s = session(lib, &id, Alpn::None, &shared);
+        let r = TlsIo::testing_given(&id, HOST, &mut kept, &wire, Some(given), |io| {
+            s.handshake(io).map(|shaken| shaken.as_handshake())
+        });
+        assert_eq!(r, Ok(Handshake::Done));
+        TlsIo::testing(&id, HOST, &mut kept, &wire, |io| io.take_session()).map(|t| t.valid_until())
+    };
+    assert_eq!(kept_until(PeerUntil::ANY, PeerUntil::ANY), Some(300));
+    assert_eq!(kept_until(PeerUntil::ANY, minute), Some(60), "resumed");
+    assert_eq!(kept_until(later, minute), Some(120), "seen");
 }

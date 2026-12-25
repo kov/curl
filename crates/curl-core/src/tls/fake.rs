@@ -33,9 +33,9 @@ use std::ptr::NonNull;
 use curl_alloc::{OutOfMemory, TryArc, TryVec as _, try_box};
 
 use super::{
-    Alpn, CaDefaults, Checked, Chosen, DriveCall, Goodbye, Handshake, QuicContextSetup, QuicTls,
-    RecvFailed, SendFailed, Shaken, SystemStore, TLS1_3, TlsBackend, TlsCx, TlsIdentity, TlsIo,
-    TlsNative, TlsPeer, TlsPeerKind, TlsSent, TlsSession, TlsShared, TlsTicket, TlsWait,
+    Alpn, CaDefaults, Checked, Chosen, DriveCall, Goodbye, Handshake, PeerUntil, QuicContextSetup,
+    QuicTls, RecvFailed, SendFailed, Shaken, SystemStore, TLS1_3, TlsBackend, TlsCx, TlsIdentity,
+    TlsIo, TlsNative, TlsPeer, TlsPeerKind, TlsSent, TlsSession, TlsShared, TlsTicket, TlsWait,
 };
 use crate::conn::io::{Recv, Sent};
 use crate::error::ErrorKind;
@@ -1006,13 +1006,8 @@ impl FakeSession {
         let mut ticket = Vec::new();
         ticket.try_extend_from_slice(TICKET)?;
         let until = io.unix_time() + 7200;
-        io.keep_session(TlsTicket::new(
-            ticket,
-            TLS1_3,
-            self.agreed,
-            self.early,
-            until,
-        ));
+        let ticket = TlsTicket::new(ticket, TLS1_3, self.agreed, self.early, until);
+        io.keep_session(ticket, PeerUntil::ANY);
         Ok(())
     }
 
@@ -1267,7 +1262,8 @@ impl FakeQuicSession {
         let mut ticket = Vec::new();
         if ticket.try_extend_from_slice(TICKET).is_ok() {
             let until = cx.unix_time() + 7200;
-            cx.keep_session(TlsTicket::new(ticket, TLS1_3, Some(Chosen::H3), 0, until));
+            let ticket = TlsTicket::new(ticket, TLS1_3, Some(Chosen::H3), 0, until);
+            cx.keep_session(ticket, PeerUntil::ANY);
         }
     }
 }

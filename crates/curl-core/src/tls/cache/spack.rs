@@ -10,7 +10,7 @@
 
 use curl_alloc::{OutOfMemory, TryVec as _};
 
-use super::{Expiry, Kept, Ticket, TicketAlpn, TlsTicket, copy};
+use super::{Expiry, Kept, PeerUntil, Ticket, TicketAlpn, TlsTicket, copy};
 use crate::error::ErrorKind;
 use crate::tls::Chosen;
 
@@ -92,6 +92,7 @@ pub(crate) fn unpack(blob: &[u8]) -> Result<Kept, ErrorKind> {
         quic_params: Vec::new(),
         expiry: Expiry::Unknown,
         sectrust: false,
+        peer_until: PeerUntil::ANY,
     };
     while let [tag, rest @ ..] = r.0 {
         r.0 = rest;

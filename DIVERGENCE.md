@@ -1452,6 +1452,25 @@ so: weaknesses kept because C has them.
   (`crates/curl-core/src/proto/http/tests.rs`) and
   `the_application_s_authorization_is_the_route_s`
   (`crates/curl-core/src/proto/http1/tunnel/tests.rs`).
+- **A TLS session is not resumed past the certificates that verified its peer.** A resumed
+  session shows no certificate, and gives new sessions in turn, so C goes on accepting a server
+  whose certificate has expired as long as it keeps reconnecting. Here a session is kept no
+  longer than the certificate is good, and so are those given by a connection that resumed it;
+  past that the handshake is made in full, and fails as a new process's would. With OpenSSL the
+  whole chain the peer was verified by counts, and with mbedTLS every certificate it checked;
+  with wolfSSL, AWS-LC, BoringSSL and LibreSSL, the server's own. A session imported
+  (`curl_easy_ssls_import`) comes with no such word: over a library that does not show its
+  certificate, what follows from it lasts as long as it did. A peer not verified is held to
+  nothing. Schannel keeps its sessions itself, and they are as C's. Measured 2026-12-25 with a
+  certificate that lives 5 seconds, over TLS 1.2 and 1.3: C's build resumes past its end with
+  OpenSSL, AWS-LC, BoringSSL, mbedTLS and wolfSSL, and fails with 60 with GnuTLS, which checks a
+  resumed session's chain again, and rustls, which resumes nothing (curl/curl#24465). Pinned by
+  `no_session_outlives_the_certificates_of_its_peer`
+  (`crates/curl-openssl/tests/peer/resume.rs`),
+  `a_session_does_not_outlive_its_peer_s_certificate`
+  (`crates/curl-core/src/tls/cache/tests.rs`) and
+  `a_session_kept_is_good_as_long_as_its_peer_s_certificate` (`curl-mbedtls` and
+  `curl-wolfssl`).
 - **A TLS connection made under an `SSL_CTX` function serves only transfers with the same
   function.** The connection's TLS identity keeps the function its transfer set
   (`CURLOPT_SSL_CTX_FUNCTION`), not its data: a transfer with the same function and other data

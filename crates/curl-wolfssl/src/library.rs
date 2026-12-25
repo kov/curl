@@ -21,7 +21,7 @@ use core::fmt;
 use curl_alloc::{OutOfMemory, TryArc};
 use curl_core::conn::io::{Recv, Sent};
 use curl_core::error::ErrorKind;
-use curl_core::tls::{Checked, Chosen, DriveCall, Text, TlsCx, TlsIo, TlsTicket, Took};
+use curl_core::tls::{Checked, Chosen, DriveCall, PeerUntil, Text, TlsCx, TlsIo, TlsTicket, Took};
 
 /// `CURLE_AGAIN`, as the trace numbers a call that would block.
 pub(crate) const AGAIN: u16 = 81;
@@ -391,6 +391,8 @@ pub(crate) struct IoState {
     /// The handshake's first step is over (`ssl_connect_2`): its reads
     /// set the trust store up first, if it is not.
     pub(crate) handshaking: bool,
+    /// Until when the peer of the session offered to resume is trusted.
+    pub(crate) offered: PeerUntil,
 }
 
 /// Sets the trust store up, from inside a read, on the context, if it is
@@ -408,6 +410,8 @@ pub(crate) enum NewSession {
         version: u16,
         timeout: i64,
         early_max: u32,
+        /// Until when the peer's certificate is good, if it is at hand.
+        seen: PeerUntil,
     },
     /// Its length could not be had, or it would not be written: the
     /// number the library answered, as C's unsigned length reads it.
@@ -584,6 +588,7 @@ impl Call<'_, '_> {
                 version,
                 timeout,
                 early_max,
+                seen,
             } => {
                 let until = self.io.cx().unix_time().saturating_add(timeout);
                 let early = usize::try_from(early_max).unwrap_or(usize::MAX);
@@ -592,7 +597,8 @@ impl Call<'_, '_> {
                     Some(params) => ticket.with_quic_params(params),
                     None => ticket,
                 };
-                self.io.cx().keep_session(ticket);
+                let peer_until = seen.or(self.state.offered);
+                self.io.cx().keep_session(ticket, peer_until);
             }
         }
     }

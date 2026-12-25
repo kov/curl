@@ -15,7 +15,7 @@ use core::fmt;
 use curl_alloc::{OutOfMemory, TryArc};
 use curl_core::conn::io::{Recv, Sent};
 use curl_core::error::ErrorKind;
-use curl_core::tls::{Text, TlsIo, Took};
+use curl_core::tls::{PeerUntil, Text, TlsIo, Took};
 
 use crate::sys;
 
@@ -293,6 +293,8 @@ pub(crate) struct Call<'s, 'a> {
     pub(crate) verify_peer: bool,
     pub(crate) verify_host: bool,
     pub(crate) explain: &'s dyn Explain,
+    /// Until when the certificates checked are good.
+    pub(crate) seen: &'s mut PeerUntil,
 }
 
 impl Call<'_, '_> {
@@ -360,6 +362,9 @@ impl Call<'_, '_> {
                 crate::verify::certinfo(self.io, chain);
             }
         }
+        // One not read ends the trust at once.
+        let der = chain.ders(1).unwrap_or_default();
+        *self.seen = self.seen.and_cert(der.first().copied().unwrap_or_default());
         // `verifypeer` and `verifyhost` are independent: the name's
         // mismatch is `verifyhost`'s alone.
         if !self.verify_peer {

@@ -12,7 +12,7 @@ use core::ptr::{self, NonNull};
 
 use curl_alloc::{OutOfMemory, TryArc, TryVec as _, try_box};
 use curl_core::error::ErrorKind;
-use curl_core::tls::{Checked, DriveCall, FreshQuicTls, TlsCx, TlsKind, TlsNative};
+use curl_core::tls::{Checked, DriveCall, FreshQuicTls, PeerUntil, TlsCx, TlsKind, TlsNative};
 
 use crate::library::{
     self, AlpnGot, Call, FileType, Moved, NewSession, NoCtx, PeerKey, Rc, Resume, Tls12Keys, Words,
@@ -750,6 +750,32 @@ unsafe extern "C" fn bio_read(bio: *mut sys::WOLFSSL_BIO, buf: *mut c_char, len:
     }
 }
 
+/// Until when the peer's certificate is good, if the library has it at
+/// hand: it may not where a session was resumed.
+///
+/// # Safety
+/// `ssl` is a live session object.
+unsafe fn peer_until(ssl: *mut sys::WOLFSSL) -> PeerUntil {
+    // SAFETY: as the caller says; a certificate of its own, freed below.
+    let x = unsafe { sys::wolfSSL_get_peer_certificate(ssl) };
+    if x.is_null() {
+        return PeerUntil::ANY;
+    }
+    let mut len: c_int = 0;
+    // SAFETY: the certificate; its DER, alive while it is.
+    let der = unsafe { sys::wolfSSL_X509_get_der(x, &raw mut len) };
+    let until = match usize::try_from(len) {
+        Ok(n) if !der.is_null() => {
+            // SAFETY: the `n` bytes the library says are there.
+            PeerUntil::ANY.and_cert(unsafe { core::slice::from_raw_parts(der, n) })
+        }
+        _ => PeerUntil::ANY.and_cert(&[]),
+    };
+    // SAFETY: the certificate just had, freed once.
+    unsafe { sys::wolfSSL_X509_free(x) };
+    until
+}
+
 /// The library made a session (`wssl_vtls_new_session_cb`): its DER
 /// written out for the call under way to keep.
 unsafe extern "C" fn new_session(
@@ -800,6 +826,8 @@ unsafe extern "C" fn new_session(
     let early_max = unsafe { sys::wolfSSL_SESSION_get_max_early_data(session) };
     // SAFETY: the session object, read.
     let version = unsafe { sys::wolfSSL_version(ssl) };
+    // SAFETY: the session object, as above.
+    let seen = unsafe { peer_until(ssl) };
     call.new_session(NewSession::Made {
         der,
         version: u16::try_from(version).unwrap_or_default(),
@@ -807,6 +835,7 @@ unsafe extern "C" fn new_session(
         #[allow(clippy::useless_conversion)]
         timeout: i64::from(timeout),
         early_max,
+        seen,
     });
     0
 }

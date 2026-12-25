@@ -127,6 +127,37 @@ pub struct Certificate<'a> {
     pub extensions: Option<Element<'a>>,
 }
 
+/// When the DER certificate `der` expires, its `notAfter` in seconds
+/// since 1970; none if it does not read.
+pub(crate) fn expires(der: &[u8]) -> Option<i64> {
+    let not_after = parse(der)?.not_after;
+    time(not_after.tag, not_after.content)
+}
+
+/// A certificate's time, the element's tag and `text`, in seconds since
+/// 1970, as RFC 5280 (4.1.2.5) has it written: a `UTCTime` or a
+/// `GeneralizedTime` in UTC, to the second. None if it is not.
+pub(crate) fn time(tag: u8, text: &[u8]) -> Option<i64> {
+    let (year, rest) = match (tag, text) {
+        (0x17, [a, b, rest @ ..]) if *a < b'5' => ([b'2', b'0', *a, *b], rest),
+        (0x17, [a, b, rest @ ..]) => ([b'1', b'9', *a, *b], rest),
+        (0x18, [a, b, c, d, rest @ ..]) => ([*a, *b, *c, *d], rest),
+        _ => return None,
+    };
+    let [m0, m1, d0, d1, h0, h1, i0, i1, s0, s1, b'Z'] = *rest else {
+        return None;
+    };
+    let date = [m0, m1, d0, d1, h0, h1, i0, i1, s0, s1];
+    if !year.iter().chain(&date).all(u8::is_ascii_digit) {
+        return None;
+    }
+    let [y0, y1, y2, y3] = year;
+    let text = [
+        y0, y1, y2, y3, m0, m1, d0, d1, b' ', h0, h1, b':', i0, i1, b':', s0, s1,
+    ];
+    crate::date::parse(&text).ok()
+}
+
 /// The parts of the DER certificate `der` (`Curl_parseX509`); none if it
 /// does not read as one.
 pub fn parse(der: &[u8]) -> Option<Certificate<'_>> {
@@ -282,6 +313,56 @@ pub fn host_name_holds_zero(der: &[u8]) -> Option<bool> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A certificate's time as RFC 5280 writes it: in UTC, to the second,
+    /// a `UTCTime`'s year from 1950; any other is none.
+    #[test]
+    fn a_certificate_s_time_reads_as_rfc_5280_writes_it() {
+        let cases: &[(u8, &[u8], Option<i64>)] = &[
+            (0x17, b"700101000000Z", Some(0)),
+            (0x17, b"491231235959Z", Some(2_524_607_999)),
+            (0x17, b"500101000000Z", Some(-631_152_000)),
+            (0x18, b"20500101000000Z", Some(2_524_608_000)),
+            (0x18, b"99991231235959Z", Some(253_402_300_799)),
+            (0x18, b"700101000000Z", None),
+            (0x17, b"20500101000000Z", None),
+            (0x17, b"7001010000Z", None),
+            (0x17, b"700101000000+0100", None),
+            (0x17, b"70010100000 Z", None),
+            (0x17, b"", None),
+            (0x04, b"700101000000Z", None),
+        ];
+        for (tag, text, want) in cases {
+            assert_eq!(time(*tag, text), *want, "{tag:#x} {}", text.escape_ascii());
+        }
+    }
+
+    /// A certificate's `notAfter` is found, past its `notBefore`; none in
+    /// one cut short.
+    #[test]
+    fn a_certificate_expires_at_its_not_after() {
+        let der = |tag: u8, parts: &[&[u8]]| {
+            let content = parts.concat();
+            let mut out = vec![tag, u8::try_from(content.len()).unwrap()];
+            out.extend(content);
+            out
+        };
+        let none = der(0x30, &[]);
+        let bits = der(0x03, &[b"\0"]);
+        let validity = der(
+            0x30,
+            &[
+                &der(0x17, &[b"700101000000Z"]),
+                &der(0x17, &[b"700101000100Z"]),
+            ],
+        );
+        let key = der(0x30, &[&none, &bits]);
+        let serial = der(0x02, &[b"\x01"]);
+        let tbs = der(0x30, &[&serial, &none, &none, &validity, &none, &key]);
+        let cert = der(0x30, &[&tbs, &none, &bits]);
+        assert_eq!(expires(&cert), Some(60));
+        assert_eq!(expires(&cert[..cert.len() - 1]), None);
+    }
 
     /// unit1657's tables, read from its source: elements nested `n`
     /// deep, each of an unknown length, read whole to 16 deep and refused

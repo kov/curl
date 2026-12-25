@@ -76,3 +76,12 @@ openssl-fork: awslc
         if algorithm != 0 && pss {
 --- new
         if algorithm != 0 && pss && algorithm == 0 {
+
+=== over OpenSSL, a session is kept past its peer's own certificate
+file: crates/curl-openssl/src/x509.rs
+witness: curl-openssl no_session_outlives_the_certificates_of_its_peer
+--- old
+        // SAFETY: the certificate just had.
+        until = unsafe { and_cert(until, leaf.as_ptr()) };
+--- new
+        let _: Cert = leaf;

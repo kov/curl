@@ -507,6 +507,46 @@ fn lifetimes_are_cut_to_the_most_a_version_is_kept() {
     assert_eq!(lines.last().unwrap(), "add, session already expired");
 }
 
+/// A session is kept no longer than the certificates that verified its
+/// peer are good, whatever its own lifetime, and one past them not at
+/// all: their word goes on with it, to a copy and to those it gives
+/// (curl/curl#24465, DIVERGENCE.md). One imported comes with no word of
+/// them, and is good for what follows from it as long as it was itself,
+/// unless a certificate is seen.
+#[test]
+fn a_session_does_not_outlive_its_peer_s_certificate() {
+    let mut cache = SessionCache::new(25);
+    let p = peer(|_| {});
+    let until = |t| PeerUntil(Until::At(t));
+    let given = ticket(TLS1_3, NOW + 500).with_peer_until(until(NOW + 60));
+    let mut put = |t: TlsTicket, now| {
+        cache.put(&p, t, now, &mut say_nothing()).unwrap();
+        cache.take(&p, now + 61, &mut say_nothing()).is_some()
+    };
+    assert!(!put(given.try_clone().unwrap(), NOW), "past it");
+    assert!(put(given.try_clone().unwrap(), NOW - 1), "until it");
+    assert!(put(ticket(TLS1_3, NOW + 500), NOW), "no word of one");
+    assert!(!put(given, NOW + 61), "kept past it");
+    let from_0 = ticket(TLS1_3, NOW + 500).with_peer_until(PeerUntil::ANY.and_cert(b""));
+    assert!(!put(from_0, NOW), "a certificate that does not read");
+
+    let mut cache = SessionCache::new(25);
+    import_by_key(&mut cache, p.key(), imported(TLS1_3, NOW + 60));
+    let from = cache.take(&p, NOW, &mut say_nothing()).unwrap();
+    assert!(!from.peer_until().past(NOW + 60) && from.peer_until().past(NOW + 61));
+
+    let seen = PeerUntil::ANY.and_not_after(0x17, b"491231235959Z");
+    let sooner = seen.and_not_after(0x17, b"400101000000Z");
+    assert_eq!(sooner, until(2_208_988_800));
+    assert_eq!(sooner.and_not_after(0x17, b"491231235959Z"), sooner);
+    assert_eq!(
+        from.peer_until().and_not_after(0x17, b"491231235959Z"),
+        seen
+    );
+    assert_eq!(PeerUntil::ANY.or(sooner), sooner, "resumed");
+    assert_eq!(seen.or(sooner), seen, "in full");
+}
+
 /// With every slot holding sessions, a new peer takes the slot of the
 /// one used least recently; an empty slot goes first.
 #[test]

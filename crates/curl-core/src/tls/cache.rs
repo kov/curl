@@ -33,6 +33,77 @@ pub(crate) use spack::unpack;
 /// TLS 1.3's version on the wire.
 pub const TLS1_3: u16 = 0x304;
 
+/// Until when a session's peer is trusted without its certificate being
+/// seen: the earliest any of those that verified it expires. A resumed
+/// session shows none, and the sessions it gives in turn would each live
+/// on past them (curl/curl#24465); so what is known goes from a session
+/// to those it gives, and none is resumed past it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PeerUntil(Until);
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Until {
+    /// No certificate is known of, or none need be.
+    #[default]
+    Any,
+    /// Seconds since 1970.
+    At(i64),
+    /// An imported session's, which comes with no word of them: as long
+    /// as it was good itself, unless a certificate is seen.
+    Imported(i64),
+}
+
+impl PeerUntil {
+    /// Nothing known of the peer's certificates, or a library that checks
+    /// them again as it resumes.
+    pub const ANY: PeerUntil = PeerUntil(Until::Any);
+
+    /// The same, and no longer than the DER certificate `der` is good.
+    /// One whose end cannot be read ends at once: its peer's sessions are
+    /// not resumed.
+    #[must_use]
+    pub fn and_cert(self, der: &[u8]) -> PeerUntil {
+        self.and_end(super::x509::expires(der))
+    }
+
+    /// The same, the certificate's `notAfter` given as the ASN.1 type's
+    /// number and its `text`.
+    #[must_use]
+    pub fn and_not_after(self, tag: u8, text: &[u8]) -> PeerUntil {
+        self.and_end(super::x509::time(tag, text))
+    }
+
+    fn and_end(self, end: Option<i64>) -> PeerUntil {
+        let end = end.unwrap_or(i64::MIN);
+        PeerUntil(Until::At(match self.0 {
+            Until::Any | Until::Imported(_) => end,
+            Until::At(t) => t.min(end),
+        }))
+    }
+
+    /// What this handshake saw, or if it saw no certificate, what is known
+    /// of the session it resumed.
+    #[must_use]
+    pub fn or(self, resumed: PeerUntil) -> PeerUntil {
+        match self.0 {
+            Until::Any => resumed,
+            Until::At(_) | Until::Imported(_) => self,
+        }
+    }
+
+    fn unix(self) -> Option<i64> {
+        match self.0 {
+            Until::Any => None,
+            Until::At(t) | Until::Imported(t) => Some(t),
+        }
+    }
+
+    /// It is past at `now`.
+    pub(crate) fn past(self, now: i64) -> bool {
+        self.unix().is_some_and(|t| t < now)
+    }
+}
+
 /// What a session a peer gave can be resumed with: the library's own
 /// form of it, and what the cache knows of it (C's `Curl_ssl_session`).
 pub struct TlsTicket {
@@ -55,6 +126,8 @@ pub struct TlsTicket {
     /// Its peer was verified by Apple's SecTrust (`sectrust_verified`):
     /// a peer that resumes it is trusted as SecTrust trusted it.
     sectrust: bool,
+    /// Until when its peer is trusted on that word.
+    peer_until: PeerUntil,
 }
 
 /// The protocol ALPN chose on a session's connection: one this build
@@ -93,6 +166,7 @@ impl TlsTicket {
             quic_params: Vec::new(),
             expiry: Expiry::from_unix(valid_until),
             sectrust: false,
+            peer_until: PeerUntil::ANY,
         }
     }
 
@@ -113,6 +187,16 @@ impl TlsTicket {
     /// Its peer was verified by Apple's SecTrust (`sectrust_verified`).
     pub fn sectrust(&self) -> bool {
         self.sectrust
+    }
+
+    /// The same, its peer trusted until `peer_until`.
+    pub fn with_peer_until(self, peer_until: PeerUntil) -> TlsTicket {
+        TlsTicket { peer_until, ..self }
+    }
+
+    /// Until when its peer is trusted without a certificate.
+    pub fn peer_until(&self) -> PeerUntil {
+        self.peer_until
     }
 
     /// The protocol it was made for, if one this build knows.
@@ -154,6 +238,7 @@ impl TlsTicket {
             quic_params,
             expiry: self.expiry,
             sectrust: self.sectrust,
+            peer_until: self.peer_until,
         })
     }
 
@@ -196,6 +281,15 @@ impl Kept {
     /// Good until `expiry` from now on.
     fn set_expiry(&mut self, expiry: Expiry) {
         self.0.expiry = expiry;
+    }
+
+    /// It was imported at `now`, no word of its peer's certificates with
+    /// it.
+    fn imported(&mut self, now: i64) {
+        self.0.peer_until = PeerUntil(Until::Imported(match self.0.expiry {
+            Expiry::Unknown => now + DEFAULT_LIFETIME,
+            Expiry::At(t) => t.get(),
+        }));
     }
 
     /// The session, to resume.
@@ -835,8 +929,12 @@ impl SessionCache {
         } else {
             MOST_12
         };
-        s.set_expiry(Expiry::from_unix(until.min(now + most)));
-        if s.expired(now) {
+        let until = until.min(now + most);
+        // Nor past the certificates that verified its peer, which C does
+        // not look at.
+        let until = s.peer_until.unix().map_or(until, |t| t.min(until));
+        s.set_expiry(Expiry::from_unix(until));
+        if s.peer_until.past(now) || s.expired(now) {
             trace(format_args!("add, session already expired"));
             return Ok(());
         }
@@ -881,7 +979,7 @@ impl SessionCache {
     pub(crate) fn import(
         &mut self,
         who: SessionFor<'_>,
-        s: Kept,
+        mut s: Kept,
         now: i64,
         trace: &mut dyn FnMut(fmt::Arguments<'_>),
     ) -> Result<(), ErrorKind> {
@@ -904,6 +1002,7 @@ impl SessionCache {
         let Some(i) = slot else {
             return Ok(());
         };
+        s.imported(now);
         let per_peer = self.per_peer;
         let peer = &mut self.peers[i];
         if peer.add(s, now, per_peer).is_err() {

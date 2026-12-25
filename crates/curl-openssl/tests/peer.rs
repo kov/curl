@@ -288,6 +288,14 @@ fn name(cn: &str) -> X509Name {
 /// A server certificate for `cn`, with `alt` as its DNS names, signed by
 /// a new CA, which is written to a file of its own (`tag`).
 fn certs(tag: &str, cn: &str, alt: &[&str]) -> Certs {
+    certs_good_for(tag, cn, alt, [2 * 86400; 2])
+}
+
+/// As `certs`, the authority's certificate good for the first of `secs`
+/// from now, and the server's for the second.
+fn certs_good_for(tag: &str, cn: &str, alt: &[&str], secs: [i64; 2]) -> Certs {
+    let now = SystemClock::new().unix_time();
+    let [ca_ends, ends] = secs.map(|s| Asn1Time::from_unix(now + s).unwrap());
     let ca_key = key();
     let mut ca = X509::builder().unwrap();
     ca.set_version(2).unwrap();
@@ -299,8 +307,7 @@ fn certs(tag: &str, cn: &str, alt: &[&str]) -> Certs {
     ca.set_pubkey(&ca_key).unwrap();
     ca.set_not_before(&Asn1Time::days_from_now(0).unwrap())
         .unwrap();
-    ca.set_not_after(&Asn1Time::days_from_now(2).unwrap())
-        .unwrap();
+    ca.set_not_after(&ca_ends).unwrap();
     ca.append_extension(BasicConstraints::new().critical().ca().build().unwrap())
         .unwrap();
     ca.sign(&ca_key, MessageDigest::sha256()).unwrap();
@@ -315,8 +322,7 @@ fn certs(tag: &str, cn: &str, alt: &[&str]) -> Certs {
     cert.set_pubkey(&key).unwrap();
     cert.set_not_before(&Asn1Time::days_from_now(0).unwrap())
         .unwrap();
-    cert.set_not_after(&Asn1Time::days_from_now(2).unwrap())
-        .unwrap();
+    cert.set_not_after(&ends).unwrap();
     if !alt.is_empty() {
         let mut san = SubjectAlternativeName::new();
         for a in alt {

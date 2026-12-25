@@ -810,6 +810,7 @@ impl<W: Wolfssl> Session<W> {
                 false
             }
             Resume::Done => {
+                self.state.offered = ticket.peer_until();
                 let alpn = ticket.alpn_name().unwrap_or(b"-");
                 io.info_with(&[b"SSL reusing session with ALPN '", alpn, b"'"]);
                 // A QUIC session's is the QUIC library's to decide on.

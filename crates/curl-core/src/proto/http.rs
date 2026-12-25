@@ -1206,6 +1206,14 @@ impl Request {
         )
     }
 
+    /// Whether some of the request is still to reach the network: some of
+    /// it to send, or what its HTTP/2 stream holds of it
+    /// (`!Curl_req_done_sending`, whose `Curl_xfer_needs_flush` asks the
+    /// filters).
+    fn unsent(&self) -> bool {
+        self.sending() || self.wire.h2().is_some_and(h2::H2Stream::needs_flush)
+    }
+
     /// A WebSocket's switch is still to be taken up: the transfer counts
     /// as connecting (`Curl_is_connecting`).
     pub(crate) fn still_connecting(&self) -> bool {
@@ -2479,6 +2487,14 @@ impl Request {
         Ok(true)
     }
 
+    /// Nothing more of the request goes, unless all of it was handed on
+    /// already (`Curl_req_abort_sending`).
+    fn abort_sending<H: Host>(&mut self, cx: &mut StepCx<'_, H>) {
+        if self.sending() {
+            self.upload_done(cx, true);
+        }
+    }
+
     /// Nothing more of the request goes, all of it sent or, `aborted`,
     /// not (`req_set_upload_done`).
     fn upload_done<H: Host>(&mut self, cx: &mut StepCx<'_, H>, aborted: bool) {
@@ -3203,7 +3219,7 @@ impl Request {
         }
         // What is left of a body read again for the next request goes, to
         // be dropped (`http_handle_send_error`).
-        if self.head().meta().rewinds() && self.sending() {
+        if self.head().meta().rewinds() && self.unsent() {
             trace::info(cx, format_args!("Keep sending data to get tossed away"));
         }
         // A document the time condition ruled out ends the transfer as a
@@ -3244,7 +3260,7 @@ impl Request {
     fn send_error<H: Host>(&mut self, cx: &mut StepCx<'_, H>) -> Result<(), ErrorKind> {
         let head = self.head();
         let meta = head.meta();
-        if !self.sending()
+        if !self.unsent()
             || head.probe()
             || (head.closes() && !meta.expect_refused())
             || meta.rewinds()
@@ -3272,7 +3288,7 @@ impl Request {
                     self.head.as_mut().expect("made at DO").meta_mut().rewind();
                 }
             }
-            self.upload_done(cx, true);
+            self.abort_sending(cx);
             return Ok(());
         }
         if cx.easy().options().http.keep_sending_on_error {
@@ -3287,7 +3303,7 @@ impl Request {
                 format_args!("HTTP error before end of send, stop sending"),
             );
             self.closing = true;
-            self.upload_done(cx, true);
+            self.abort_sending(cx);
         }
         Ok(())
     }

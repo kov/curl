@@ -1799,6 +1799,40 @@ fn a_refusal_mid_upload_is_the_response() {
     }
 }
 
+/// An error response stops an upload whose last bytes the stream still
+/// holds for want of window, as one with more to read: said so, though
+/// nothing is left of the upload to abort (`Curl_req_done_sending`, whose
+/// `Curl_xfer_needs_flush` counts them), as the C build says of the second
+/// stream in test 2644.
+#[test]
+fn an_error_response_finds_the_last_bytes_of_an_upload_held() {
+    for (len, sends, stops, aborts) in [
+        (60_000, 3, false, false),
+        (65_540, 4, true, false),
+        (200_000, 4, true, true),
+    ] {
+        // The refusal answers the last of the sends the window lets go.
+        let mut replies: Vec<&[u8]> = vec![b"S 100 65535\n"];
+        replies.extend(std::iter::repeat_n(&b""[..], sends));
+        replies.push(b"H 1 1\n:status: 413\n\n");
+        let (ran, _) = h2_get(&replies, "/up", |o| {
+            o.upload = crate::options::UploadSource::Bytes(
+                curl_alloc::TryArc::try_new(vec![b'x'; len]).unwrap(),
+            );
+            o.method = Method::Post;
+        });
+        assert_eq!(ran.result, Ok(()), "{len}: {:?}", ran.seen.text());
+        let text = ran.seen.text();
+        let said = |what: &str| text.iter().any(|l| l.starts_with(what));
+        assert_eq!(
+            said("HTTP error before end of send, stop sending"),
+            stops,
+            "{len}: {text:?}"
+        );
+        assert_eq!(said("abort upload"), aborts, "{len}: {text:?}");
+    }
+}
+
 /// The reset of an upload its response cut short may go in a sibling's
 /// step, before the upload's own transfer reads the response's end: the
 /// stream closes with that reset, which is no error of the response

@@ -210,6 +210,12 @@ impl H2Stream {
         }
     }
 
+    /// Whether bytes handed to it wait to go: its session's output for
+    /// the connection, or its body for window (`CF_QUERY_NEED_FLUSH`).
+    pub(super) fn needs_flush(&self) -> bool {
+        self.out_pending || !self.sendbuf.is_empty()
+    }
+
     /// What of `bytes` the body's buffer has room for, put into it
     /// (`Curl_bufq_write` into `sendbuf`): how much.
     fn buffer(&mut self, bytes: &[u8]) -> Result<usize, OutOfMemory> {

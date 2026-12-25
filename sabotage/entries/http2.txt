@@ -1776,3 +1776,23 @@ features: test-util,debug-hooks
     }
 
     /// Have the session frame
+
+=== the last bytes of an upload a stream holds count as sent
+file: crates/curl-core/src/proto/http.rs
+witness: curl-core proto::http::tests::h2::an_error_response_finds_the_last_bytes_of_an_upload_held
+--- old
+        self.sending() || self.wire.h2().is_some_and(h2::H2Stream::needs_flush)
+--- new
+        self.sending()
+
+=== an upload all handed on is aborted
+file: crates/curl-core/src/proto/http.rs
+witness: curl-core proto::http::tests::h2::an_error_response_finds_the_last_bytes_of_an_upload_held
+--- old
+        if self.sending() {
+            self.upload_done(cx, true);
+        }
+    }
+--- new
+        self.upload_done(cx, true);
+    }

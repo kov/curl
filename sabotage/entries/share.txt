@@ -830,3 +830,11 @@ witness: curl-sys-abi handle_tests::unsharing_connections_is_told_to_the_lock_fu
 --- new
     let _ = calls;
     sh.core.stop_keeping(kind, None)
+
+=== a callback asking for no share where there is none aborts
+file: crates/curl-sys-abi/src/share.rs
+witness: curl-sys-abi handle_tests::a_callback_may_ask_for_no_share_where_there_is_none
+--- old
+        crate::easy::EasyRef::Frame(..) => Ok(()),
+--- new
+        crate::easy::EasyRef::Frame(..) => unreachable!("the share was changed"),

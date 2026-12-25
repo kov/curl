@@ -12179,6 +12179,46 @@ fn a_callback_cannot_change_the_share() {
     std::fs::remove_file(path).unwrap();
 }
 
+/// From a callback, a handle with no share takes none again, and refuses
+/// a pointer that is none, as C does.
+#[test]
+fn a_callback_may_ask_for_no_share_where_there_is_none() {
+    struct Asked {
+        c: *mut CURL,
+        answers: Vec<ffi::CURLcode>,
+    }
+    unsafe extern "C" fn write(_: *mut c_char, size: usize, n: usize, user: *mut c_void) -> usize {
+        // SAFETY: the test passes its record as the write data.
+        let asked = unsafe { &mut *user.cast::<Asked>() };
+        if asked.answers.is_empty() {
+            let mut other = [0u64; 64];
+            let none: *mut ffi::CURLSH = ptr::null_mut();
+            let not_one = other.as_mut_ptr().cast::<ffi::CURLSH>();
+            asked.answers = vec![
+                pointer(asked.c, ffi::CURLOPT_SHARE, none),
+                pointer(asked.c, ffi::CURLOPT_SHARE, not_one),
+            ];
+        }
+        size * n
+    }
+    let (path, url) = file("no-share-in-callback", b"hello");
+    let c = curl_easy_init();
+    let mut asked = Asked {
+        c,
+        answers: Vec::new(),
+    };
+    pointer(c, ffi::CURLOPT_URL, url.as_ptr().cast_mut());
+    function(c, ffi::CURLOPT_WRITEFUNCTION, write as WriteFn as *const ());
+    pointer(c, ffi::CURLOPT_WRITEDATA, &raw mut asked);
+    // SAFETY: a live handle, then not used again.
+    unsafe {
+        assert_eq!(curl_easy_perform(c), CURLE_OK);
+        curl_easy_cleanup(c);
+    }
+    assert_eq!(asked.answers, [CURLE_OK, CURLE_BAD_FUNCTION_ARGUMENT]);
+    std::fs::remove_file(path).unwrap();
+}
+
 /// A bad argument to any option adds C's `failf` line: to ERRORBUFFER if no
 /// reason is kept yet, which a reset does not change, and to a verbose
 /// handle's trace every time. Other refusals say nothing. The answers are

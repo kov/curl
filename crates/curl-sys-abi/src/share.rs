@@ -346,7 +346,9 @@ pub(crate) unsafe fn set_by_option(easy: &ShimEasy, sh: *mut CURLSH) -> Result<(
     }
     let read = easy.with_easy(|e| match e {
         crate::easy::EasyRef::Easy(mut easy) => easy.own_hsts_again(),
-        crate::easy::EasyRef::Frame(..) => unreachable!("the share was changed"),
+        // From a callback, a handle's share is changed only if there was
+        // none and there is none: no cache was left with it.
+        crate::easy::EasyRef::Frame(..) => Ok(()),
     });
     changed.and(match read {
         Ok(read) => read.map_err(Refused::HstsFile),

@@ -589,7 +589,6 @@ fn step<H: Host>(
     };
     let mut sink = Sink {
         cx,
-        gss,
         token: Vec::new(),
     };
     match context.step(input.as_deref(), binding, &mut sink) {
@@ -781,7 +780,6 @@ impl<H: Host> crate::tls::BindingNotes for Notes<'_, '_, H> {
 /// What a step makes, its notes traced as they come.
 struct Sink<'s, 'c, H: Host> {
     cx: &'s mut StepCx<'c, H>,
-    gss: &'static dyn Gss,
     token: Vec<u8>,
 }
 
@@ -792,9 +790,6 @@ impl<H: Host> StepSink for Sink<'_, '_, H> {
 
     fn note(&mut self, note: GssNote) {
         match note {
-            GssNote::SetNegMechs(status) => {
-                logged(self.cx, self.gss, "gss_set_neg_mechs() failed: ", &status);
-            }
             GssNote::NoDelegationPolicy => {
                 trace::info(self.cx, format_args!("{}", GssNote::NO_DELEGATION_POLICY));
             }
@@ -823,6 +818,9 @@ fn failed<H: Host>(
             let prefix = match failure.call {
                 GssCall::ImportName => "gss_import_name() failed: ",
                 GssCall::AcquireCred => "gss_acquire_cred() failed: ",
+                GssCall::IndicateMechs => "gss_indicate_mechs() failed: ",
+                GssCall::CreateEmptyOidSet => "gss_create_empty_oid_set() failed: ",
+                GssCall::SetNegMechs => "gss_set_neg_mechs() failed: ",
                 GssCall::InitSecContext => "gss_init_sec_context() failed: ",
                 GssCall::InquireContext => "gss_inquire_context() failed: ",
                 GssCall::DisplayName => "gss_display_name() failed: ",

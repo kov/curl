@@ -157,9 +157,6 @@ pub enum Progress {
 /// What the library failed at, without failing the step.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum GssNote {
-    /// SPNEGO's mechanisms could not be narrowed to leave NTLM out
-    /// (`gss_set_neg_mechs`).
-    SetNegMechs(GssStatus),
     /// Delegation by policy was asked for, which the library cannot do
     /// (C built without `GSS_C_DELEG_POLICY_FLAG`): noted at every step.
     NoDelegationPolicy,
@@ -199,6 +196,10 @@ impl GssFailure {
 pub enum GssCall {
     ImportName,
     AcquireCred,
+    /// The library's mechanisms listed, to leave NTLM out of SPNEGO's.
+    IndicateMechs,
+    CreateEmptyOidSet,
+    SetNegMechs,
     InitSecContext,
     InquireContext,
     DisplayName,

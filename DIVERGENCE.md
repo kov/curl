@@ -1200,6 +1200,16 @@ so: weaknesses kept because C has them.
   `AUTH TLS`) comes after it. Where libldap makes the connection itself, it binds within the
   request on both, after the handler. Pinned by
   `a_login_waits_for_the_pre_request_handler` (`crates/curl-core/src/proto/http/tests.rs`).
+- **SPNEGO does not go on where NTLM could not be left out.** Before a Negotiate login the
+  credentials are narrowed to every mechanism but NTLM, where the library can narrow them (MIT
+  krb5). If listing the mechanisms or narrowing to them fails, the login fails, and says which
+  call did; the request goes without it. C traces `gss_set_neg_mechs() failed` and goes on with
+  NTLM among the mechanisms, or says nothing if it was the listing that failed: measured
+  2026-12-25 with a library whose `gss_set_neg_mechs` fails, C calls `gss_init_sec_context`
+  next, and here it is not called (curl/curl#24648). Pinned by
+  `the_library_s_contexts_from_a_cached_ticket` (`crates/curl-gssapi/src/tests.rs`) and
+  `the_library_s_failures_are_said_as_c_says_them`
+  (`crates/curl-core/src/proto/http/tests/negotiate.rs`).
 - **The FTP account goes only where the login may.** `CURLOPT_FTP_ACCOUNT` and
   `CURLOPT_FTP_ALTERNATIVE_TO_USER` reach the login only when the request's credential gate
   trusts its origin: the first origin, or any with `CURLOPT_UNRESTRICTED_AUTH`. C reads both

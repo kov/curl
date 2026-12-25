@@ -403,6 +403,21 @@ fn cached_ticket_in_a_child() {
     if !is_child("tests::cached_ticket_in_a_child") {
         return;
     }
+    // Credentials for Kerberos alone have no mechanisms of SPNEGO's to
+    // narrow: refused, where C goes on with them.
+    #[cfg(gss_set_neg_mechs)]
+    {
+        let all = sys::OidSet::mechanisms().unwrap();
+        let mut kerberos = sys::OidSet::mechanisms().unwrap();
+        for oid in all.oids().filter(|&oid| oid != KRB5_OID) {
+            kerberos = kerberos.without(oid).unwrap();
+        }
+        let cred = sys::Cred::acquire_for(Some(&kerberos)).unwrap();
+        let refused = crate::without_ntlm(cred).map(|_| ()).unwrap_err();
+        assert_eq!(refused.call, GssCall::SetNegMechs, "{refused:?}");
+        let cred = sys::Cred::acquire().unwrap();
+        assert!(crate::without_ntlm(cred).is_ok());
+    }
     let both = |progress| Step {
         progress,
         confidentiality: true,

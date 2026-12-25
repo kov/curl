@@ -61,9 +61,9 @@ file: crates/curl-gssapi/src/lib.rs
 witness: curl-gssapi tests::stub::the_stub_leaves_ntlm_out_of_spnego
 features: debug-hooks
 --- old
-                        if *oid != NTLMSSP_OID {
+                    if *oid != NTLMSSP_OID {
 --- new
-                        if *oid != NTLMSSP_OID || true {
+                    if *oid != NTLMSSP_OID || true {
 
 === the shim keeps Negotiate's bit though the build does not claim SPNEGO
 file: crates/curl-sys-abi/src/setopt/mod.rs
@@ -107,3 +107,12 @@ witness: curl-gssapi tests::the_library_s_contexts_from_a_cached_ticket
         self.0 = NonNull::new(ctx).map(MadeCtx);
 --- new
         self.0 = NonNull::new(ctx).map(MadeCtx).filter(|_| false);
+
+=== SPNEGO goes on with credentials it could not leave NTLM out of
+file: crates/curl-gssapi/src/lib.rs
+witness: curl-gssapi tests::the_library_s_contexts_from_a_cached_ticket
+--- old
+    cred.set_neg_mechs(&narrowed)
+        .map_err(failed(GssCall::SetNegMechs))?;
+--- new
+    let _ = cred.set_neg_mechs(&narrowed);

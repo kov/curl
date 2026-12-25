@@ -173,42 +173,54 @@ impl Backend {
         }
     }
 
-    #[cfg(gss_set_neg_mechs)]
     /// SPNEGO's credentials, without NTLM among the mechanisms it may
     /// negotiate where the library lets them be narrowed (C's
-    /// `HAVE_GSS_SET_NEG_MECHS` block).
-    fn spnego_cred(&mut self, sink: &mut dyn StepSink) -> Result<(), GssFailure> {
-        let acquired = |s| GssFailure::status(GssCall::AcquireCred, status(s));
+    /// `HAVE_GSS_SET_NEG_MECHS` block). None are kept that could not be:
+    /// the step fails. C goes on with them (curl/curl#24648,
+    /// DIVERGENCE.md).
+    #[cfg(gss_set_neg_mechs)]
+    fn spnego_cred(&mut self) -> Result<(), GssFailure> {
         match self {
             Backend::Library { cred, .. } => {
-                let new = sys::Cred::acquire().map_err(acquired)?;
-                if let Ok(all) = sys::OidSet::mechanisms()
-                    && let Ok(narrowed) = all.without(NTLMSSP_OID)
-                    && let Err(s) = new.set_neg_mechs(&narrowed)
-                {
-                    sink.note(GssNote::SetNegMechs(status(s)));
-                }
-                *cred = Some(new);
+                let new = sys::Cred::acquire().map_err(failed(GssCall::AcquireCred))?;
+                *cred = Some(without_ntlm(new)?);
             }
             #[cfg(feature = "debug-hooks")]
             Backend::Stub { cred, .. } => {
-                let mut new = stub::Cred::acquire().map_err(acquired)?;
-                if let Ok((all, n)) = stub::mechanisms() {
-                    let mut narrowed = [&[][..]; 2];
-                    let mut kept = 0;
-                    for oid in &all[..n] {
-                        if *oid != NTLMSSP_OID {
-                            narrowed[kept] = oid;
-                            kept += 1;
-                        }
+                let mut new = stub::Cred::acquire().map_err(failed(GssCall::AcquireCred))?;
+                let (all, n) = stub::mechanisms().map_err(failed(GssCall::IndicateMechs))?;
+                let mut narrowed = [&[][..]; 2];
+                let mut kept = 0;
+                for oid in &all[..n] {
+                    if *oid != NTLMSSP_OID {
+                        narrowed[kept] = oid;
+                        kept += 1;
                     }
-                    new.set_neg_mechs(&narrowed[..kept]);
                 }
+                new.set_neg_mechs(&narrowed[..kept]);
                 *cred = Some(new);
             }
         }
         Ok(())
     }
+}
+
+/// `cred`, SPNEGO's mechanisms with it all the library's but NTLM.
+#[cfg(gss_set_neg_mechs)]
+fn without_ntlm(cred: sys::Cred) -> Result<sys::Cred, GssFailure> {
+    let all = sys::OidSet::mechanisms().map_err(failed(GssCall::IndicateMechs))?;
+    let narrowed = all
+        .without(NTLMSSP_OID)
+        .map_err(failed(GssCall::CreateEmptyOidSet))?;
+    cred.set_neg_mechs(&narrowed)
+        .map_err(failed(GssCall::SetNegMechs))?;
+    Ok(cred)
+}
+
+/// The failure of `call` the library's status says.
+#[cfg(gss_set_neg_mechs)]
+fn failed(call: GssCall) -> impl Fn(sys::Status) -> GssFailure {
+    move |s| GssFailure::status(call, status(s))
 }
 
 impl GssContext for Context {
@@ -221,7 +233,7 @@ impl GssContext for Context {
         let backend = self.backend.get_or_insert_with(Backend::chosen);
         #[cfg(gss_set_neg_mechs)]
         if self.mech == Mech::Spnego && !backend.has_cred() {
-            backend.spnego_cred(sink)?;
+            backend.spnego_cred()?;
         }
         // Said before each step, the stub's too, as C says it in
         // `Curl_gss_init_sec_context`.

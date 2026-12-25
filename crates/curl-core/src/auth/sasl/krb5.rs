@@ -85,17 +85,11 @@ pub(super) fn user_message(
             let gss = *gss;
             let mut sink = Sink {
                 token: Vec::new(),
-                neg_mechs: None,
                 no_policy: false,
             };
             // A context already made is stepped again with no token, as C
             // steps the one it keeps.
             let stepped = context.step(None, None, &mut sink);
-            // In the order C says them: the credentials' narrowing, then
-            // the step's flags.
-            if let Some(status) = sink.neg_mechs {
-                logged(cx, gss, "gss_set_neg_mechs() failed: ", &status);
-            }
             if sink.no_policy {
                 (cx.said)(Say::Info, format_args!("{}", GssNote::NO_DELEGATION_POLICY));
             }
@@ -270,7 +264,6 @@ fn cancel(cx: &mut Ctx<'_>, why: &str) -> Result<Option<Vec<u8>>, SaslError> {
 /// What a step makes: its token, and what the library noted on the way.
 struct Sink {
     token: Vec<u8>,
-    neg_mechs: Option<GssStatus>,
     no_policy: bool,
 }
 
@@ -281,7 +274,6 @@ impl StepSink for Sink {
 
     fn note(&mut self, note: GssNote) {
         match note {
-            GssNote::SetNegMechs(status) => self.neg_mechs = Some(status),
             GssNote::NoDelegationPolicy => self.no_policy = true,
         }
     }
@@ -296,6 +288,9 @@ fn gss_failed(cx: &mut Ctx<'_>, gss: &'static dyn Gss, failure: GssFailure) -> S
             let prefix = match failure.call {
                 GssCall::ImportName => "gss_import_name() failed: ",
                 GssCall::AcquireCred => "gss_acquire_cred() failed: ",
+                GssCall::IndicateMechs => "gss_indicate_mechs() failed: ",
+                GssCall::CreateEmptyOidSet => "gss_create_empty_oid_set() failed: ",
+                GssCall::SetNegMechs => "gss_set_neg_mechs() failed: ",
                 GssCall::InitSecContext => "gss_init_sec_context() failed: ",
                 GssCall::InquireContext => "gss_inquire_context() failed: ",
                 GssCall::DisplayName => "gss_display_name() failed: ",

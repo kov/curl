@@ -224,6 +224,9 @@ impl GssError {
         match call {
             GssCall::ImportName => "gss_import_name()",
             GssCall::AcquireCred => "gss_acquire_cred",
+            GssCall::IndicateMechs => "gss_indicate_mechs",
+            GssCall::CreateEmptyOidSet => "gss_create_empty_oid_set",
+            GssCall::SetNegMechs => "gss_set_neg_mechs",
             GssCall::InitSecContext => "gss_init_sec_context",
             GssCall::InquireContext => "gss_inquire_context",
             GssCall::DisplayName => "gss_display_name",
@@ -379,8 +382,6 @@ impl StepSink for Framer<'_> {
 
     fn note(&mut self, note: GssNote) {
         match note {
-            // SPNEGO's alone.
-            GssNote::SetNegMechs(_) => {}
             GssNote::NoDelegationPolicy => {
                 (self.say)(super::SocksLine::Gss(GssLine::NoDelegationPolicy))
             }

@@ -435,16 +435,24 @@ impl Cred {
     /// The default credentials to initiate with (`gss_acquire_cred` with
     /// no name, for as long as they last, for every mechanism).
     pub(crate) fn acquire() -> Result<Cred, Status> {
+        Cred::acquire_for(None)
+    }
+
+    #[cfg(gss_set_neg_mechs)]
+    /// The same, for the mechanisms in `mechs` alone, if given.
+    pub(crate) fn acquire_for(mechs: Option<&OidSet>) -> Result<Cred, Status> {
+        let mechs = mechs.map_or(ptr::null_mut(), |set| set.0.as_ptr());
         let mut cred = ptr::null_mut();
         let mut minor = 0;
-        // SAFETY: every optional argument is NULL; `cred` receives new
+        // SAFETY: every optional argument is NULL but `mechs`, a live set
+        // the library only reads, or NULL as well; `cred` receives new
         // credentials or stays NULL.
         let major = unsafe {
             gss_acquire_cred(
                 &mut minor,
                 ptr::null_mut(),
                 GSS_C_INDEFINITE,
-                ptr::null_mut(),
+                mechs,
                 GSS_C_INITIATE,
                 &mut cred,
                 ptr::null_mut(),

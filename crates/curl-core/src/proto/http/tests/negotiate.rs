@@ -751,10 +751,11 @@ fn the_library_s_failures_are_said_as_c_says_them() {
         plain_get("/")
     );
     let (gss, libraries) = scripted();
-    gss.then(Answer::Notes(crate::gss::GssNote::SetNegMechs(
+    // C says so and goes on, NTLM left in (curl/curl#24648).
+    gss.then(Answer::Fails(GssFailure::status(
+        GssCall::SetNegMechs,
         GssStatus::new(1 << 16, 2),
-    )))
-    .then_token(b"t");
+    )));
     let (mut m, talk, _) = server(&[OK_200], false);
     let ran = get_with(&mut m, negotiating(&libraries), "/", talk, |_| {});
     assert!(text_has(
@@ -763,7 +764,7 @@ fn the_library_s_failures_are_said_as_c_says_them() {
     ));
     assert_eq!(
         String::from_utf8(ran.request.clone()).unwrap(),
-        negotiated_get("/", b"t")
+        plain_get("/")
     );
     // Delegation by policy the library cannot do, before the step that
     // then fails.

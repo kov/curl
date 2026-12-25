@@ -1,5 +1,5 @@
 {
- "c-commit": "f2aafd4ac54350613694446986c9ab3e599eaea4",
+ "c-commit": "f06944b071cded7e1c0d9172fc06f2ddeb1bf130",
  "data": {
   "attribute_value_counts": {
    "base64=yes": 2,
@@ -385,7 +385,7 @@
    "30": 1,
    "33": 8,
    "35": 5,
-   "36": 4,
+   "36": 5,
    "37": 7,
    "39": 1,
    "4": 2,
@@ -1482,7 +1482,7 @@
    "reply/size": 19,
    "verify/data": 1,
    "verify/dns": 1,
-   "verify/errorcode": 586,
+   "verify/errorcode": 587,
    "verify/file": 196,
    "verify/file1": 82,
    "verify/file2": 80,
@@ -115836,13 +115836,13 @@
     "attr_values": [
      "crlf=yes"
     ],
-    "bytes": 534,
+    "bytes": 562,
     "command": "ftp://%HOSTIP:%FTPPORT/%TESTNUMBER -T %LOGDIR/upload%TESTNUMBER -C 60",
     "command_option": null,
     "command_type": null,
     "disable": [],
     "eol": "lf",
-    "errorcode": null,
+    "errorcode": "36",
     "features": [],
     "has_command": true,
     "has_precheck": false,
@@ -115863,6 +115863,7 @@
      "client/name",
      "client/server",
      "info/keywords",
+     "verify/errorcode",
      "verify/protocol"
     ],
     "postcheck": false,

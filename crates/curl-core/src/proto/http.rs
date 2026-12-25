@@ -3573,6 +3573,8 @@ impl Request {
             lease.get().stream_close();
         }
         result?;
+        // Of a request made again in HTTP/1.1 C says so too, here nothing
+        // is (DIVERGENCE.md, "Bodies C cannot send again").
         if !premature
             && !matches!(next, AfterRequest::Retry(_))
             && !cx.easy().options().connect_only.reserves()

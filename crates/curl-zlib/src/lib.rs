@@ -123,8 +123,8 @@ unsafe extern "C" fn zfree(_: *mut c_void, block: *mut c_void) {
 enum State {
     /// Ended, or never begun: nothing more is inflated.
     Uninit,
-    /// Begun, with nothing out yet: a `deflate` body may still turn out
-    /// to be raw.
+    /// A `deflate` body whose first two bytes are not yet read, which
+    /// zlib's header takes: refused, the body is raw.
     Init,
     Inflating,
     /// The stream ended; this many bytes more of trailer are let by.
@@ -157,10 +157,37 @@ struct Inflater {
     state: State,
     /// What a `gzip` or `deflate` body starts in once it has made output.
     started: State,
+    /// A `deflate` body's first two bytes, or as many as came, held
+    /// until both did: inflated on their own, so that how the body is
+    /// split does not tell whether it is raw.
+    head: Head,
     /// Bytes of trailer let by after a raw stream.
     trailer: u32,
     body: Body,
     buffer: Box<[u8; BUFFER]>,
+}
+
+/// Up to the two bytes of zlib's header (`head`, `headlen`).
+#[derive(Clone, Copy, Default)]
+struct Head {
+    bytes: [u8; 2],
+    len: usize,
+}
+
+impl Head {
+    /// Take what fits of `input`; what is left of it.
+    fn fill<'i>(&mut self, input: &'i [u8]) -> &'i [u8] {
+        let n = input.len().min(2 - self.len);
+        let (taken, rest) = input.split_at(n);
+        self.bytes[self.len..self.len + n].copy_from_slice(taken);
+        self.len += n;
+        rest
+    }
+
+    /// Both bytes, once they came.
+    fn whole(self) -> Option<[u8; 2]> {
+        (self.len == 2).then_some(self.bytes)
+    }
 }
 
 impl std::fmt::Debug for Inflater {
@@ -230,6 +257,7 @@ impl Inflater {
             z,
             state,
             started,
+            head: Head::default(),
             trailer: 0,
             body: Body::Unread,
             buffer,
@@ -294,6 +322,14 @@ impl Inflater {
     /// Inflate `input` into the buffer and on, a buffer at a time, until
     /// zlib has nothing more to make of it (`inflate_stream`).
     fn inflate(&mut self, input: &[u8], out: &mut dyn Sink) -> Result<(), ErrorKind> {
+        let Ok(len) = c_uint::try_from(input.len()) else {
+            return Err(ErrorKind::WriteError);
+        };
+        self.z.next_in = input.as_ptr();
+        self.z.avail_in = len;
+        if self.state == State::ExternalTrailer {
+            return self.trailer(out);
+        }
         if !matches!(self.state, State::Init | State::Inflating | State::InitGzip) {
             return self.exit(out, Err(ErrorKind::WriteError));
         }
@@ -350,12 +386,12 @@ impl Inflater {
                     }
                 }
                 // A server that sends raw deflate without zlib's framing:
-                // read it again as that.
+                // the two bytes read are read again as that.
                 Z_DATA_ERROR if self.state == State::Init => {
                     // SAFETY: the stream is initialised.
                     if unsafe { inflateReset2(&mut *self.z, -MAX_WBITS) } == Z_OK {
                         self.z.next_in = input.as_ptr();
-                        self.z.avail_in = input.len() as c_uint;
+                        self.z.avail_in = len;
                         self.state = State::Inflating;
                         // Up to 4 bytes of an unknown trailer are let by.
                         self.trailer = 4;
@@ -386,14 +422,17 @@ impl Inflater {
 unsafe impl Send for Inflater {}
 
 impl Decoder for Inflater {
-    fn decode(&mut self, input: &[u8], out: &mut dyn Sink) -> Result<(), ErrorKind> {
-        let Ok(len) = c_uint::try_from(input.len()) else {
-            return Err(ErrorKind::WriteError);
-        };
-        self.z.next_in = input.as_ptr();
-        self.z.avail_in = len;
-        if self.state == State::ExternalTrailer {
-            return self.trailer(out);
+    fn decode(&mut self, mut input: &[u8], out: &mut dyn Sink) -> Result<(), ErrorKind> {
+        if self.state == State::Init {
+            input = self.head.fill(input);
+            let Some(head) = self.head.whole() else {
+                self.body = Body::Inflating;
+                return Ok(());
+            };
+            self.inflate(&head, out)?;
+            if input.is_empty() {
+                return Ok(());
+            }
         }
         if self.started == State::InitGzip && self.state != State::InitGzip {
             return self.exit(out, Err(ErrorKind::WriteError));

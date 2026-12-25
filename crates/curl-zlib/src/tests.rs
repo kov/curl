@@ -130,6 +130,26 @@ fn a_raw_deflate_body_is_read_as_one() {
     let (r, out) = decode(deflate, &five);
     assert_eq!(r, Err(ErrorKind::WriteError));
     assert!(out.said.is_empty(), "{:?}", out.said);
+    // However it is split.
+    for at in 1..RAW_HELLO.len() {
+        let mut out = Collect::default();
+        let mut d = deflate().unwrap();
+        for piece in [&RAW_HELLO[..at], &RAW_HELLO[at..]] {
+            assert_eq!(d.decode(piece, &mut out), Ok(()), "split at {at}");
+        }
+        assert_eq!((d.end(&mut out), out.made()), (Ok(()), HELLO.to_vec()));
+    }
+    let mut out = Collect::default();
+    let mut d = deflate().unwrap();
+    d.decode(&RAW_HELLO[..1], &mut out).unwrap();
+    assert_eq!(d.end(&mut out), Err(ErrorKind::BadContentEncoding));
+    // Zlib's header makes it zlib's: a raw stream that starts as one does
+    // is refused, in one piece as in two.
+    let mut like = b"\x78\x01\x00\xfe\xffX".to_vec();
+    like.extend(stored(b"Y"));
+    let (r, out) = decode(deflate, &like);
+    assert_eq!(r, Err(ErrorKind::BadContentEncoding));
+    assert!(out.made().is_empty());
     // Only in its first piece: here zlib's framing and a stored block's
     // length came first, and what follows, though raw deflate itself, is
     // not that block.

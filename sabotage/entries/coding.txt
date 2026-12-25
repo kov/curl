@@ -54,6 +54,16 @@ witness: curl-zlib tests::a_raw_deflate_body_is_read_as_one
 --- new
                 Z_DATA_ERROR if false => {
 
+=== a deflate body's first piece alone tells whether it is raw
+file: crates/curl-zlib/src/lib.rs
+witness: curl-zlib tests::a_raw_deflate_body_is_read_as_one
+--- old
+        if self.state == State::Init {
+            input = self.head.fill(input);
+--- new
+        if false {
+            input = self.head.fill(input);
+
 === a raw deflate body lets five bytes after it by
 file: crates/curl-zlib/src/lib.rs
 witness: curl-zlib tests::a_raw_deflate_body_is_read_as_one
@@ -204,8 +214,10 @@ witness: curl-zlib tests::a_body_cut_short_fails_at_its_end
 file: crates/curl-zlib/src/lib.rs
 witness: curl-zlib tests::a_body_cut_short_fails_at_its_end
 --- old
+        if self.body == Body::Unread {
             self.body = Body::Inflating;
 --- new
+        if self.body == Body::Unread {
             self.body = Body::Unread;
 
 === decoders are told the body ended though the gate holds it

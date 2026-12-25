@@ -243,9 +243,9 @@ features: test-util,debug-hooks
         if let Some((state, result)) = run.state.c_state() {
             mstate::enter_with(cx, state, result);
         }
-        let wake = connect_limit
+        // A new connection is made
 --- new
-        let wake = connect_limit
+        // A new connection is made
 
 === a transfer failing before DO gets the request's times
 file: crates/curl-core/src/multi/state.rs

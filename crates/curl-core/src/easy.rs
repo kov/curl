@@ -749,14 +749,8 @@ impl Easy {
             &b"Accept: application/dns-message"[..],
             b"Content-Type: application/dns-message",
         ])?;
-        let maybe_https = !url.is_some_and(|u| {
-            u.get(..5)
-                .is_some_and(|scheme| scheme.eq_ignore_ascii_case(b"http:"))
-        });
-        if maybe_https {
-            to.http.version = crate::options::HttpVersion::Http2Tls;
-            to.http.pipewait = true;
-        }
+        to.http.version = crate::options::HttpVersion::Http2Tls;
+        to.http.pipewait = true;
         // HTTP as well only in the debug build, for the tests.
         #[cfg(any(test, feature = "debug-hooks"))]
         let schemes: &[&str] = &["http", "https"];
@@ -777,25 +771,25 @@ impl Easy {
             .as_ref()
             .is_some_and(|c| c.traces(crate::components::Component::Doh));
         to.output.verbose = from.output.verbose && traces;
-        if maybe_https {
-            to.tls.verify_host = from.doh.verify_host;
-            to.tls.verify_peer = from.doh.verify_peer;
-            to.tls.certinfo = from.tls.certinfo;
-            let (t, f) = (to.tls.options.make_mut()?, &*from.tls.options);
-            t.verify_status = from.doh.verify_status;
-            t.ca_file = f.ca_file.try_clone()?;
-            t.ca_path = f.ca_path.try_clone()?;
-            t.ca_blob = f.ca_blob.try_clone()?;
-            t.crl_file = f
-                .crl_file
-                .as_deref()
-                .map(crate::options::copy)
-                .transpose()?;
-            t.curves = f.curves.as_deref().map(crate::options::copy).transpose()?;
-            t.context = f.context.clone();
-            let auto = crate::options::SslOptions::AUTO_CLIENT_CERT.bits();
-            t.ssl_options = crate::options::SslOptions::from_bits(f.ssl_options.bits() & !auto);
-        }
+        // Whether it will speak TLS is not known yet: a redirect may ask
+        // for it.
+        to.tls.verify_host = from.doh.verify_host;
+        to.tls.verify_peer = from.doh.verify_peer;
+        to.tls.certinfo = from.tls.certinfo;
+        let (t, f) = (to.tls.options.make_mut()?, &*from.tls.options);
+        t.verify_status = from.doh.verify_status;
+        t.ca_file = f.ca_file.try_clone()?;
+        t.ca_path = f.ca_path.try_clone()?;
+        t.ca_blob = f.ca_blob.try_clone()?;
+        t.crl_file = f
+            .crl_file
+            .as_deref()
+            .map(crate::options::copy)
+            .transpose()?;
+        t.curves = f.curves.as_deref().map(crate::options::copy).transpose()?;
+        t.context = f.context.clone();
+        let auto = crate::options::SslOptions::AUTO_CLIENT_CERT.bits();
+        t.ssl_options = crate::options::SslOptions::from_bits(f.ssl_options.bits() & !auto);
         Ok(probe)
     }
 

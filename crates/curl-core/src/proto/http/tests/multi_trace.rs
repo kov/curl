@@ -711,9 +711,12 @@ fn a_connection_closed_at_once_is_said_by_the_next_step() {
             [MULTI] [CONNECT] transfer credentials: -
             [MULTI] [CONNECT] -> [PENDING], err=0
             [MULTI] [CONNECTING] -> [PROTOCONNECT], err=0
+            [MULTI] [PENDING] -> [CONNECT], err=0
             [MULTI] [PROTOCONNECT] -> [DO], err=0
             [MULTI] [DO] -> [DID], err=0
             [MULTI] [DID] -> [PERFORMING], err=0
+            [MULTI] [CONNECT] transfer credentials: -
+            [MULTI] [CONNECT] -> [PENDING], err=0
             [MULTI] [PERFORMING] -> [FINISH], err=0
             [MULTI] [FINISH] -> [DONE], err=0
             shutting down connection #0
@@ -796,7 +799,9 @@ fn a_transfer_let_out_of_pending_scans_the_netrc_it_read() {
             path.display()
         );
         let found = "[MULTI] [CONNECT] netrc: using credentials for 127.0.0.1 as u";
-        assert_eq!(said, [&scan, found, &scan, found], "rewrite {rewrite}");
+        // As it is added, as the first connects and as the first is done.
+        let once = [scan.as_str(), found];
+        assert_eq!(said, [once; 3].concat(), "rewrite {rewrite}");
         assert_eq!(results, [Ok(()), Ok(())], "rewrite {rewrite}");
         // `u:p`, for both.
         for talk in &talks {
@@ -873,7 +878,8 @@ fn a_transfer_let_out_of_pending_sends_the_netrc_that_came() {
         path.display()
     );
     let found = "[MULTI] [CONNECT] netrc: using credentials for 127.0.0.1 as n";
-    assert_eq!(said, [&scan, &unread, &missing, &scan, found]);
+    // Again as the first connects, and as the first is done.
+    assert_eq!(said, [&scan, &unread, &missing, &scan, found, &scan, found]);
     let first = String::from_utf8(talks[0].received()).unwrap();
     assert!(!first.contains("Authorization"), "{first}");
     // `n:q`.

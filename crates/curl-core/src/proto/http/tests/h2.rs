@@ -2605,7 +2605,7 @@ fn h2_pair_traced(second: &[u8]) -> Vec<String> {
 }
 
 /// A connection found to speak HTTP/2 by prior knowledge, as its setup
-/// filter connects it, lets the one waiting out at once, and is news the
+/// filter connects it, lets the one waiting out as it is, and is news the
 /// multi hears as the transfer's next step starts, in PROTOCONNECT, once
 /// (`Curl_http_setup_filters`, `Curl_conn_set_multiplex`,
 /// `multi_runsingle`). The C build says the same against nghttpd
@@ -2621,8 +2621,8 @@ fn a_connection_found_to_multiplex_is_said_once_as_the_next_step_starts() {
         states[pending..pending + 5],
         [
             "[MULTI] [CONNECT] -> [PENDING], err=0",
-            "[MULTI] [PENDING] -> [CONNECT], err=0",
             "[MULTI] [CONNECTING] -> [PROTOCONNECT], err=0",
+            "[MULTI] [PENDING] -> [CONNECT], err=0",
             "[MULTI] [PROTOCONNECT] multi changed, check CONNECT_PEND queue",
             "[MULTI] [PROTOCONNECT] -> [DO], err=0",
         ],
@@ -2686,9 +2686,9 @@ fn h2_seen(paths: &[&str]) -> (Seen, Vec<Option<crate::report::Ends>>) {
     (all, ends)
 }
 
-/// The first's connection found to multiplex as it connects lets one
-/// waiting out, and the news of it, heard in PROTOCONNECT, the other,
-/// before the first goes on, as the C build does against nghttpd
+/// The first's connection, new, lets one waiting out once it is said
+/// connected, and the news that it multiplexes, heard in PROTOCONNECT,
+/// the other, before the first goes on, as the C build does against nghttpd
 /// (`--http2-prior-knowledge -Z` of three URLs).
 #[test]
 fn did_over_a_multiplexing_connection_lets_one_more_out() {
@@ -2698,10 +2698,10 @@ fn did_over_a_multiplexing_connection_lets_one_more_out() {
         .position(|l| l == "[MULTI] [CONNECTING] -> [PROTOCONNECT], err=0")
         .unwrap();
     assert_eq!(
-        states[connected - 1..connected + 4],
+        states[connected..connected + 5],
         [
-            "[MULTI] [PENDING] -> [CONNECT], err=0",
             "[MULTI] [CONNECTING] -> [PROTOCONNECT], err=0",
+            "[MULTI] [PENDING] -> [CONNECT], err=0",
             "[MULTI] [PROTOCONNECT] multi changed, check CONNECT_PEND queue",
             "[MULTI] [PENDING] -> [CONNECT], err=0",
             "[MULTI] [PROTOCONNECT] -> [DO], err=0",
@@ -2725,7 +2725,7 @@ fn did_over_a_multiplexing_connection_lets_the_fourth_out() {
     assert_eq!(
         states[did - 4..did + 3],
         [
-            "[MULTI] [CONNECTING] -> [PROTOCONNECT], err=0",
+            "[MULTI] [PENDING] -> [CONNECT], err=0",
             "[MULTI] [PROTOCONNECT] multi changed, check CONNECT_PEND queue",
             "[MULTI] [PENDING] -> [CONNECT], err=0",
             "[MULTI] [PROTOCONNECT] -> [DO], err=0",
@@ -2742,12 +2742,11 @@ fn did_over_a_multiplexing_connection_lets_the_fourth_out() {
     assert_eq!(left, 3, "{states:#?}");
 }
 
-/// One that found its connection says so before it lets another waiting
-/// look for its own (`mstate_process_connect`'s `multi_schedule_pending`,
-/// after `Curl_connect`), as the C tool says it of five URLs over one
-/// HTTP/2 connection (`-Z`, pytest's test_02_04).
+/// One that found its connection lets no other waiting look for its own:
+/// only a new one does (`mstate_process_connect`), as the C tool says it
+/// of five URLs over one HTTP/2 connection (`-Z`, pytest's test_02_04).
 #[test]
-fn a_connection_found_is_said_before_the_next_waiting_goes() {
+fn a_connection_found_lets_no_one_waiting_go() {
     let (all, _) = h2_seen(&["/a", "/b", "/c", "/d", "/e"]);
     let said: Vec<String> = all.text().iter().map(|l| l.trim_end().to_owned()).collect();
     let found = said
@@ -2755,11 +2754,10 @@ fn a_connection_found_is_said_before_the_next_waiting_goes() {
         .position(|l| l.starts_with("Reusing existing "))
         .unwrap();
     assert_eq!(
-        said[found - 1..found + 3],
+        said[found - 1..found + 2],
         [
             "Multiplexed connection found",
             "Reusing existing http: connection with host 127.0.0.1",
-            "[MULTI] [PENDING] -> [CONNECT], err=0",
             "[MULTI] [CONNECT] -> [PROTOCONNECT], err=0",
         ],
         "{said:#?}"
@@ -2911,68 +2909,18 @@ fn a_connection_not_open_enough_is_said_before_the_transfer_has_one() {
     assert!(passed.is_some() && passed < added, "{text:#?}");
 }
 
-/// A transfer that pipewaits on a connection that turns out to take one
-/// request at a time waits for it to be given back and reuses it, making
-/// none of its own: nothing wakes it sooner (checked against the C build:
-/// one connection, the second request after the first's answer).
+/// A transfer that pipewaits on a connection being made looks again as
+/// it is, whatever it speaks: finding that it takes one request at a
+/// time, it makes its own (the C build over a network, the first request
+/// never answered: two connections).
 #[test]
-fn a_pipewait_on_a_connection_that_does_not_multiplex_waits_for_it() {
+fn a_pipewait_on_a_connection_that_does_not_multiplex_ends_as_it_connects() {
     pipewait_on_http_1(|_| {});
-}
-
-/// The first request finding its connection speaks HTTP/1 lets no one go:
-/// C pokes the multi only for an upgrade's answer (`http_on_response`'s
-/// `conn_changed`), so the transfer pipewaiting stays in PENDING.
-#[test]
-fn a_pipewait_outlasts_the_pass_its_connection_settles() {
-    let first = Conversation::replies(&[OK, OK], false).held();
-    let mut m = serving(Peer::Accepts, &[&first]);
-    let mut ids = Vec::new();
-    for path in ["/a", "/b"] {
-        let mut e = Easy::new();
-        e.set_libraries(with_h2());
-        let o = e.options_mut();
-        let url = format!("http://127.0.0.1:{PORT}{path}");
-        o.set_url(Some(url.as_bytes())).unwrap();
-        o.http.pipewait = true;
-        ids.push(m.add(Box::new(e), (), &mut NoEvents).unwrap());
-    }
-    let mut passes = 0;
-    loop {
-        m.perform(&mut NoEvents).unwrap();
-        passes += 1;
-        if first.received().ends_with(b"\r\n\r\n") {
-            break;
-        }
-        assert!(
-            matches!(
-                m.state_of(ids[1]),
-                crate::multi::state::TransferState::Pending
-            ),
-            "let go before its connection settled"
-        );
-        assert!(passes < 20, "the first never sent");
-    }
-    assert!(
-        matches!(
-            m.state_of(ids[1]),
-            crate::multi::state::TransferState::Pending
-        ),
-        "let go by its connection settling"
-    );
-    first.allow(2);
-    for id in ids {
-        assert_eq!(
-            drive_to_completion(&mut m, id, &mut NoEvents).unwrap(),
-            Ok(())
-        );
-        m.remove(id, &mut NoEvents).unwrap();
-    }
 }
 
 /// As a connection of the multi's own, a share's (`CURL_LOCK_DATA_CONNECT`).
 #[test]
-fn a_pipewait_on_a_share_s_connection_waits_for_it() {
+fn a_pipewait_on_a_share_s_connection_ends_as_it_connects() {
     use crate::share::{Kind, Share};
     let share = Share::new().unwrap();
     share.keep(Kind::Connections).unwrap();
@@ -2982,10 +2930,11 @@ fn a_pipewait_on_a_share_s_connection_waits_for_it() {
 /// Two transfers that pipewait, `handle` making each handle's own
 /// settings, to an origin whose connections take one request at a time,
 /// the first's answer held: the second waits for the first's connection
-/// to be given back, then reuses it.
+/// to be made, then makes one of its own.
 fn pipewait_on_http_1(handle: impl Fn(&mut Easy)) {
-    let first = Conversation::replies(&[OK, OK], false).held();
-    let mut m = serving(Peer::Accepts, &[&first]);
+    let first = Conversation::replies(&[OK], false).held();
+    let second = Conversation::replies(&[OK], false);
+    let mut m = serving(Peer::Accepts, &[&first, &second]);
     let mut ids = Vec::new();
     let mut seen = Vec::new();
     for path in ["/a", "/b"] {
@@ -3021,15 +2970,13 @@ fn pipewait_on_http_1(handle: impl Fn(&mut Easy)) {
         ],
         "{text:#?}"
     );
-    assert_eq!(text.len(), 3, "it still waits: {text:#?}");
-    first.allow(2);
+    assert!(text.iter().any(|l| l.contains("Trying")), "{text:#?}");
+    assert!(!text.iter().any(|l| l.starts_with("Reusing")), "{text:#?}");
+    let b = drive_to_completion(&mut m, ids[1], &mut NoEvents).unwrap();
+    assert_eq!(b, Ok(()), "the first still held");
+    first.allow(1);
     let a = drive_to_completion(&mut m, ids[0], &mut NoEvents).unwrap();
     assert_eq!(a, Ok(()));
-    let b = drive_to_completion(&mut m, ids[1], &mut NoEvents).unwrap();
-    assert_eq!(b, Ok(()));
-    let text = seen[1].text();
-    assert!(text.iter().any(|l| l.starts_with("Reusing")), "{text:#?}");
-    assert!(!text.iter().any(|l| l.contains("Trying")), "{text:#?}");
     assert_eq!(seen[1].body(), b"ok\n");
     for id in ids {
         m.remove(id, &mut NoEvents).unwrap();

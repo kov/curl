@@ -1296,7 +1296,7 @@ before DID and none from Finish on (§3.6).
 |---|---|---|
 | Init | Exchanging setup | pretransfer: `Starts::op`, fresh `TransferReport` (header store empties), cookies and resolve list; on failure `fail` → Failed |
 | (setup) | Connecting / Exchanging / Pending | `Starts::single`; arm Total and Connect; `pool.acquire(route)` → `Connecting(lease)`, `Ready(lease)` (reused or `file:`), or `Wait`; a connection joined while another transfer is on it (`Pool::joined`, C's `attached_xfers > 1`) goes to ProtoConnect at once, its ends set, where one reused with none on it goes through Connecting |
-| Pending | Setup | `schedule_pending` (one per call, the pending queue's next, marked dirty): after a connection is given back, after a setup finds or makes one, when a transfer is removed, when a woken one fails, when a connection of the multi's changed (§3.5), as a new connection that multiplexes is made, and in DID over one; or its own step finding its time up ("PENDING handle timeout", after the timeout's failure is traced once) |
+| Pending | Setup | `schedule_pending` (one per call, the pending queue's next, marked dirty): after a connection is given back, as a new connection is made, when a transfer is removed, when a woken one fails, when a connection of the multi's changed (§3.5), and in DID over one that multiplexes; or its own step finding its time up ("PENDING handle timeout", after the timeout's failure is traced once) |
 | Setup | Connecting / Pending / Failed | the search again, as from setup; past its time (connect limit too), fails with the timeout traced a second time |
 | Connecting | ProtoConnect | the slot became `Open`; not advanced while `recv != Running` |
 | ProtoConnect | Do / ProtoConnecting / Done | over a reused connection, Do at once; else `ProtoState::connect` (`Connect::Done(ConnReady)` or `Waiting`); a failure is premature |
@@ -1616,8 +1616,9 @@ queue" in its state and lets one waiting transfer look again, itself if it is th
 A request made again or redirected takes it too as it enters SETUP within the step, where C's
 loop passes again (`connections_changed`).
 The end of `perform` and `socket_action` takes it untraced. Apart from the note, a new
-connection that multiplexes lets one waiting look as it is made, before PROTOCONNECT
-(`multi_connecting`), and DID over one lets another (`mstate_process_did`).
+connection, whether or not it multiplexes, lets one waiting look as it is made, once PROTOCONNECT
+is entered (`mstate_process_connect`, `mstate_process_connecting`), and DID over one that
+multiplexes lets another (`mstate_process_did`). One found to reuse lets none.
 
 **`run_single(id, now)`** moves the `Run` out of the slot, and loops
 while the step returns `Wake::Again`, or while the note is set and the transfer is not completed
@@ -2484,8 +2485,8 @@ search returns, before a connection is made or attached, so the tool's ids name 
 transfer (`[1-x]`). A connection
 found to multiplex, or an upgrade's answer read, is news the multi takes as a step
 next starts (§3.5, "A connection changed"), which lets one waiting transfer look again, as does
-one given back; each one that then gets a connection lets the next. A connection that never asked
-to upgrade tells no one as it settles: a transfer pipewaiting on it reuses it once given back.
+one given back and one newly made. A transfer pipewaiting on a connection being made thus looks
+again as it is, and makes its own if that one takes one request at a time.
 
 **Windows.** Each stream's receive window is the one its transfer asks for
 (`cf_h2_update_local_win`): the most once its head is in, what a receive limit allows under one,

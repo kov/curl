@@ -2201,8 +2201,17 @@ fn step_lent<H: Host>(run: &mut Run, cx: &mut StepCx<'_, H>) -> Wake {
     } else {
         // C's switch changes the state before its loop's progress pass,
         // so the change is traced ahead of the meter.
+        let before = cx.mstate();
         if let Some((state, result)) = run.state.c_state() {
             mstate::enter_with(cx, state, result);
+        }
+        // A new connection is made: one waiting may join it, or find room
+        // now (`mstate_process_connect`, `mstate_process_connecting`).
+        if let TransferState::ProtoConnect(x) = &run.state
+            && before != MState::ProtoConnect
+            && !x.lease.conn().reused()
+        {
+            schedule_pending(&mut cx.rest);
         }
         let wake = connect_limit_after_step(&mut run.state, wake, cx);
         progress_after_step(&mut run.state, wake, cx)

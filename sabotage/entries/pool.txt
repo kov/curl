@@ -373,14 +373,6 @@ witness: curl-core multi::tests::a_transfer_can_refuse_to_share_its_connection
 --- new
     matches!(route, Route::Net(..))
 
-=== a transfer finding room lets no one waiting look
-file: crates/curl-core/src/multi/state/leg.rs
-witness: curl-core multi::tests::a_transfer_reusing_a_connection_lets_the_next_look
---- old
-    if !matches!(state, TransferState::Pending) {
---- new
-    if false {
-
 === room is made by the youngest idle connection
 file: crates/curl-core/src/conn/pool.rs
 witness: curl-core conn::pool::tests::room_is_made_by_the_connection_idle_longest
@@ -1006,21 +998,6 @@ witness: curl-core multi::tests::a_full_pool_is_traced_by_the_transfer_filling_i
                 let _ = (pool, exits, here, &oldest);
             });
             None
-
-=== one waiting is let out before the connection found is said
-file: crates/curl-core/src/multi/state/leg.rs
-witness: curl-core proto::http::tests::h2::a_connection_found_is_said_before_the_next_waiting_goes
-features: test-util debug-hooks
---- old
-    let state = connection(run, cx, plan);
-    if !matches!(state, TransferState::Pending) {
-        // One waiting may now find room too.
-        schedule_pending(&mut cx.rest);
-    }
-    state
---- new
-    schedule_pending(&mut cx.rest);
-    connection(run, cx, plan)
 
 === a dead connection found by a search is left open once it is said so
 file: crates/curl-core/src/multi/state/leg.rs

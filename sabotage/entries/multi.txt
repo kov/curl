@@ -1076,16 +1076,6 @@ witness: curl-core proto::http::tests::h2::a_connection_found_to_multiplex_is_sa
 --- new
         self.multiplexes()
 
-=== a new connection that multiplexes lets no one waiting out as it is made
-file: crates/curl-core/src/multi/state/connecting.rs
-witness: curl-core proto::http::tests::h3_trace::a_connection_made_to_multiplex_lets_one_waiting_out_and_says_so
---- old
-    if c.lease.multiplexes() {
-        schedule_pending(&mut cx.rest);
---- new
-    if false {
-        schedule_pending(&mut cx.rest);
-
 === DID over a multiplexing connection lets no one waiting out
 file: crates/curl-core/src/multi/state.rs
 witness: curl-core proto::http::tests::h2::did_over_a_multiplexing_connection_lets_the_fourth_out
@@ -1548,3 +1538,39 @@ features: test-util,debug-hooks
         let assessed = self.assess_all(ev);
 --- new
         let assessed = Ok(());
+
+=== a new connection lets no one waiting look
+file: crates/curl-core/src/multi/state.rs
+witness: curl-core proto::http::tests::h2::a_pipewait_on_a_connection_that_does_not_multiplex_ends_as_it_connects
+features: test-util,debug-hooks
+--- old
+            && !x.lease.conn().reused()
+        {
+            schedule_pending(&mut cx.rest);
+--- new
+            && !x.lease.conn().reused()
+        {
+
+=== a transfer reusing a connection lets one waiting look
+file: crates/curl-core/src/multi/state.rs
+witness: curl-core multi::tests::a_transfer_reusing_a_connection_lets_no_one_look
+features: test-util,debug-hooks
+--- old
+            && !x.lease.conn().reused()
+        {
+            schedule_pending(&mut cx.rest);
+--- new
+        {
+            schedule_pending(&mut cx.rest);
+
+=== one waiting is let out before the new connection is said made
+file: crates/curl-core/src/multi/state.rs
+witness: curl-core proto::http::tests::h2::a_connection_found_to_multiplex_is_said_once_as_the_next_step_starts
+features: test-util debug-hooks
+--- old
+        let before = cx.mstate();
+--- new
+        let before = cx.mstate();
+        if before == MState::Connecting && matches!(run.state, TransferState::ProtoConnect(_)) {
+            schedule_pending(&mut cx.rest);
+        }

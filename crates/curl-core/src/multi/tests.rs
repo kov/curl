@@ -6081,12 +6081,11 @@ fn a_waiting_transfer_reads_its_ip_version_as_it_looks_again() {
     assert_eq!(m.easy(b).unwrap().report().connects(), 1);
 }
 
-/// A waiting transfer that finds room by reusing an idle connection
-/// lets the next one waiting look too, while it still holds the
-/// connection: no connection closed for the room, nothing else wakes
-/// the next (`mstate_process_connect`'s `multi_schedule_pending`).
+/// A waiting transfer that finds room by reusing an idle connection lets
+/// no other look: only a connection newly made may take one more or make
+/// it room (`mstate_process_connect`'s `multi_schedule_pending`).
 #[test]
-fn a_transfer_reusing_a_connection_lets_the_next_look() {
+fn a_transfer_reusing_a_connection_lets_no_one_look() {
     use crate::conn::io::{Conversation, Peer};
     let clock = ManualClock::new().unwrap();
     let at = |port| std::net::SocketAddr::from(([127, 0, 0, 1], port));
@@ -6114,8 +6113,8 @@ fn a_transfer_reusing_a_connection_lets_the_next_look() {
     // One never connects, one is answered whole; two wait for room.
     let (stuck, _) = add("tcp://127.0.0.1:3/");
     let (first, _) = add("http://127.0.0.1:7/");
-    let (reuser, reuser_lines) = add("http://127.0.0.1:7/");
     let (next, next_lines) = add("tcp://127.0.0.1:1/");
+    let (reuser, reuser_lines) = add("http://127.0.0.1:7/");
     for _ in 0..4 {
         m.perform(&mut NoEvents).unwrap();
     }
@@ -6127,8 +6126,9 @@ fn a_transfer_reusing_a_connection_lets_the_next_look() {
             .any(|l| l.starts_with("Reusing existing")),
         "{reuser_lines:?}"
     );
-    // The reuser holds the connection, its body still to come, as the
-    // next looks, and waits again.
+    // It looked as it was added and as the first connected; the first,
+    // done, let out the reuser, which holds the connection, its body
+    // still to come.
     let total = "No connections available, total of 2 reached.\n";
     assert_eq!(trace_of(&next_lines), [total, total]);
     assert_eq!(m.census().pending, 1);

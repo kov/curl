@@ -290,7 +290,7 @@ fn transfer_ending(
             o.doh.make_mut().unwrap().url = Some(b"http://127.0.0.1:53/dns".to_vec());
             net = net
                 .with_peer(DOH.into(), Peer::Accepts)
-                .with_conversation(DOH.into(), Conversation::new(&dns(65, &[]), false))
+                .with_conversation(DOH.into(), Conversation::new(&dns(65, &[]), true))
                 .with_conversation(DOH.into(), aaaa_probe.clone())
                 .with_conversation(
                     DOH.into(),

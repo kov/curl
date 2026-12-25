@@ -352,14 +352,17 @@ fn a_probe_inherits_only_cs_list() {
         "not to pick a client certificate on its own"
     );
     assert_eq!(probe.doing(), Some(crate::components::Component::Doh));
-    // Over clear text, TLS's settings and HTTP/2's are not asked for.
+    // Over clear text it is given the same: whether it will speak TLS is
+    // not known yet.
     let o = master.options_mut();
     o.doh.make_mut().unwrap().url = Some(b"HTTP://dns.test/".to_vec());
     let body = crate::handler::Handler::write(Dropped).unwrap();
     let probe = master.doh_probe(b"query", body, None).unwrap();
     let p = probe.options();
-    assert_eq!(p.http.version, crate::options::HttpVersion::Any);
-    assert!(p.tls.verify_peer, "its own default");
+    assert_eq!(p.http.version, crate::options::HttpVersion::Http2Tls);
+    assert!(p.http.pipewait);
+    assert!(!p.tls.verify_peer);
+    assert_eq!(p.tls.options.crl_file.as_deref(), Some(&b"crl"[..]));
     assert!(p.limits.total.is_none());
 }
 
@@ -836,12 +839,9 @@ fn a_record_answered_first_chooses_the_first_attempt() {
     let net = FakeNet::new(clock.clone())
         .with_peer(SERVER.into(), Peer::Accepts)
         .with_peer(at(443), Peer::Silent)
-        .with_conversation(SERVER.into(), Conversation::new(&http(&answer), false))
-        .with_conversation(
-            SERVER.into(),
-            Conversation::new(&http(&no_records()), false),
-        )
-        .with_conversation(SERVER.into(), Conversation::new(&http(&a_answer()), false));
+        .with_conversation(SERVER.into(), Conversation::new(&http(&answer), true))
+        .with_conversation(SERVER.into(), Conversation::new(&http(&no_records()), true))
+        .with_conversation(SERVER.into(), Conversation::new(&http(&a_answer()), true));
     let mut m = multi_over(net, &clock);
     let mut easy = asking("https://foo.test/x");
     let tls = Box::leak(Box::new(crate::tls::fake::FakeTls::new().unwrap()));
@@ -1014,12 +1014,9 @@ fn the_resolves_lines_are_c_s() {
     let net = FakeNet::new(clock.clone())
         .with_peer(SERVER.into(), Peer::Accepts)
         .with_peer(at(443), Peer::Silent)
-        .with_conversation(SERVER.into(), Conversation::new(&http(&rcode(3)), false))
-        .with_conversation(
-            SERVER.into(),
-            Conversation::new(&http(&no_records()), false),
-        )
-        .with_conversation(SERVER.into(), Conversation::new(&http(&a_answer()), false));
+        .with_conversation(SERVER.into(), Conversation::new(&http(&rcode(3)), true))
+        .with_conversation(SERVER.into(), Conversation::new(&http(&no_records()), true))
+        .with_conversation(SERVER.into(), Conversation::new(&http(&a_answer()), true));
     let mut m = multi_over(net, &clock);
     let mut easy = asking("https://foo.test/x");
     let tls = Box::leak(Box::new(crate::tls::fake::FakeTls::new().unwrap()));

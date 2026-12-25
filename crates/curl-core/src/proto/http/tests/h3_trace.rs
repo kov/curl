@@ -1794,10 +1794,10 @@ fn pipewaiting(script: &Arc<Lock<Script>>, seen: &Seen) -> Easy {
 }
 
 /// The second, waiting for the first's connection, is let out as that
-/// connection is made, as it multiplexes, before the first goes on; the
-/// first then says the multi changed as its next step starts, once: C's
-/// lines in C's order (`build/m5-c-h3-par.trace`; `multi_connecting`,
-/// `Curl_conn_set_multiplex`, `multi_runsingle`).
+/// connection is said made, before the first goes on; the first then says
+/// the multi changed as its next step starts, once
+/// (`mstate_process_connecting`, `Curl_conn_set_multiplex`,
+/// `multi_runsingle`).
 #[test]
 fn a_connection_made_to_multiplex_lets_one_waiting_out_and_says_so() {
     let (script, mut m) = two_streams();
@@ -1823,8 +1823,8 @@ fn a_connection_made_to_multiplex_lets_one_waiting_out_and_says_so() {
     assert_eq!(
         states[at + 1..at + 5],
         [
-            "[MULTI] [PENDING] -> [CONNECT], err=0",
             "[MULTI] [CONNECTING] -> [PROTOCONNECT], err=0",
+            "[MULTI] [PENDING] -> [CONNECT], err=0",
             "[MULTI] [PROTOCONNECT] multi changed, check CONNECT_PEND queue",
             "[MULTI] [PROTOCONNECT] -> [DO], err=0",
         ],

@@ -493,3 +493,12 @@ features: test-util debug-hooks
                                 self.delay.began.get_or_insert(p.asked);
                                 let left = self.delay.left(
                                     part.v6_answered,
+
+=== a probe over clear text does not wait to share a connection
+file: crates/curl-core/src/easy.rs
+witness: curl-core multi::doh_tests::a_probe_inherits_only_cs_list
+features: test-util,debug-hooks
+--- old
+        to.http.pipewait = true;
+--- new
+        to.http.pipewait = !url.is_some_and(|u| u.starts_with(b"HTTP:"));

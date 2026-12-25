@@ -941,6 +941,46 @@ fn a_download_ends_through_the_writers() {
     assert!(said.lines().any(|l| l == "[WRITE] [OUT] done"), "{said}");
 }
 
+/// Refuses the connection, or lets it, and counts the times it is asked.
+struct Asked(bool, std::sync::atomic::AtomicU32);
+
+impl crate::handler::PrereqHandler for Arc<Asked> {
+    fn prereq(
+        &self,
+        _: &mut TransferCx<'_>,
+        _: Option<&crate::report::Ends>,
+    ) -> Result<(), crate::multi::Abort> {
+        self.1.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        match self.0 {
+            true => Err(crate::multi::Abort),
+            false => Ok(()),
+        }
+    }
+}
+
+/// The pre-request handler hears of the connection before the library is
+/// given it, so before any login (curl/curl#24378, DIVERGENCE.md).
+#[test]
+fn an_ssh_login_waits_for_the_pre_request_handler() {
+    for refuses in [true, false] {
+        let asked = Arc::new(Asked(refuses, 0.into()));
+        let hook = crate::handler::Handler::prereq(asked.clone()).unwrap();
+        let (result, _, said, calls) = run(
+            &[("/home/u/f", "hello\n")],
+            "sftp://u@127.0.0.1:PORT/~/f",
+            |o| o.sockets.make_mut().unwrap().prereq = Some(hook),
+        );
+        let given = calls.iter().any(|c| c == "set_socket");
+        assert_eq!(given, !refuses, "{calls:?}");
+        let expected = match refuses {
+            true => Err(ErrorKind::AbortedByCallback),
+            false => Ok(()),
+        };
+        assert_eq!(result, expected, "{said}");
+        assert_eq!(asked.1.load(std::sync::atomic::Ordering::Relaxed), 1);
+    }
+}
+
 #[test]
 fn an_sftp_file_is_downloaded() {
     let (result, body, said, calls) = run(

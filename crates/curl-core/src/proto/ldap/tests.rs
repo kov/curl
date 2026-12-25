@@ -1320,6 +1320,46 @@ fn a_referral_is_passed_over() {
     );
 }
 
+/// Refuses the connection, or lets it, and counts the times it is asked.
+struct Asked(bool, std::sync::atomic::AtomicU32);
+
+impl crate::handler::PrereqHandler for Arc<Asked> {
+    fn prereq(
+        &self,
+        _: &mut TransferCx<'_>,
+        _: Option<&crate::report::Ends>,
+    ) -> Result<(), crate::multi::Abort> {
+        self.1.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        match self.0 {
+            true => Err(crate::multi::Abort),
+            false => Ok(()),
+        }
+    }
+}
+
+/// The pre-request handler hears of the connection before the bind goes
+/// over it (curl/curl#24378, DIVERGENCE.md): refused, nothing is asked of
+/// the library.
+#[test]
+fn a_bind_waits_for_the_pre_request_handler() {
+    for refuses in [true, false] {
+        let asked = Arc::new(Asked(refuses, 0.into()));
+        let hook = crate::handler::Handler::prereq(asked.clone()).unwrap();
+        let ran = run(URL, one_entry, |o| {
+            credentials(o, b"user:secret");
+            o.sockets.make_mut().unwrap().prereq = Some(hook);
+        });
+        let bound = ran.calls.iter().any(|c| c.starts_with("bind"));
+        assert_eq!(bound, !refuses, "{:?}", ran.calls);
+        let result = match refuses {
+            true => Err(ErrorKind::AbortedByCallback),
+            false => Ok(()),
+        };
+        assert_eq!(ran.result, result, "{}", ran.said);
+        assert_eq!(asked.1.load(std::sync::atomic::Ordering::Relaxed), 1);
+    }
+}
+
 /// TLS asked for over `ldaps:`, which has it, starts none inside it: no
 /// STARTTLS is sent, and the session binds at once. C sends one since
 /// upstream 558428bbd2.

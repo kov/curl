@@ -1612,3 +1612,29 @@ features: test-util,debug-hooks
                 _ => Prereq::Owed,
             };
             (c.attached(prereq), Wake::Again)
+
+=== the pre-request handler hears of an LDAP connection after its bind
+file: crates/curl-core/src/proto/mod.rs
+witness: curl-core proto::ldap::tests::a_bind_waits_for_the_pre_request_handler
+features: test-util,debug-hooks
+--- old
+            | ProtoState::Ssh(_)
+            | ProtoState::Ldap(_) => true,
+            ProtoState::File(_)
+--- new
+            | ProtoState::Ssh(_) => true,
+            ProtoState::Ldap(_)
+            | ProtoState::File(_)
+
+=== the pre-request handler hears of an SSH connection after its login
+file: crates/curl-core/src/proto/mod.rs
+witness: curl-core proto::ssh::tests::an_ssh_login_waits_for_the_pre_request_handler
+features: test-util,debug-hooks
+--- old
+            | ProtoState::Ssh(_)
+            | ProtoState::Ldap(_) => true,
+            ProtoState::File(_)
+--- new
+            | ProtoState::Ldap(_) => true,
+            ProtoState::Ssh(_)
+            | ProtoState::File(_)

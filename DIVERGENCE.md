@@ -1199,7 +1199,9 @@ so: weaknesses kept because C has them.
   over a reused connection or a protocol with no login. TLS begun by a command (`STARTTLS`,
   `AUTH TLS`) comes after it. Where libldap makes the connection itself, it binds within the
   request on both, after the handler. Pinned by
-  `a_login_waits_for_the_pre_request_handler` (`crates/curl-core/src/proto/http/tests.rs`).
+  `a_login_waits_for_the_pre_request_handler` (`crates/curl-core/src/proto/http/tests.rs`),
+  `an_ssh_login_waits_for_the_pre_request_handler` (`crates/curl-core/src/proto/ssh/tests.rs`) and
+  `a_bind_waits_for_the_pre_request_handler` (`crates/curl-core/src/proto/ldap/tests.rs`).
 - **SPNEGO does not go on where NTLM could not be left out.** Before a Negotiate login the
   credentials are narrowed to every mechanism but NTLM, where the library can narrow them (MIT
   krb5). If listing the mechanisms or narrowing to them fails, the login fails, and says which

@@ -369,18 +369,24 @@ fn the_library_parses_as_rustls_ffi_does() {
     // A key with a certificate that is not its own does not match.
     let other = self::pki(&["localhost"]);
     let key = RUSTLS
-        .certified_key(pki.cert.as_bytes(), other.key.as_bytes())
+        .certified_key(
+            pki.cert.as_bytes(),
+            RUSTLS.signing_key(other.key.as_bytes()).unwrap(),
+        )
         .unwrap();
     assert_eq!(
         RUSTLS.keys_match(&key).err(),
         Some(Code::InconsistentKeysKeysMismatch)
     );
     let key = RUSTLS
-        .certified_key(pki.cert.as_bytes(), pki.key.as_bytes())
+        .certified_key(
+            pki.cert.as_bytes(),
+            RUSTLS.signing_key(pki.key.as_bytes()).unwrap(),
+        )
         .unwrap();
     assert_eq!(RUSTLS.keys_match(&key), Ok(()));
     assert_eq!(
-        RUSTLS.certified_key(pki.cert.as_bytes(), b"no key").err(),
+        RUSTLS.signing_key(b"no key").err(),
         Some(Code::PrivateKeyParseError)
     );
     // With no verifier, the configuration does not build.

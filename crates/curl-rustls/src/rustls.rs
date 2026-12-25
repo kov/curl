@@ -31,7 +31,7 @@ use rustls::pki_types::{
     CertificateDer, CertificateRevocationListDer, EchConfigListBytes, PrivateKeyDer, ServerName,
     UnixTime,
 };
-use rustls::sign::CertifiedKey;
+use rustls::sign::{CertifiedKey, SigningKey};
 use rustls::{
     ClientConfig, ClientConnection, DigitallySignedStruct, KeyLog, ProtocolVersion, RootCertStore,
     SignatureScheme, SupportedCipherSuite, SupportedProtocolVersion,
@@ -211,6 +211,7 @@ impl crate::library::Rustls for Real {
     type Roots = RootCertStore;
     type Crls = Vec<CertificateRevocationListDer<'static>>;
     type Verifier = Arc<dyn ServerCertVerifier>;
+    type SigningKey = Arc<dyn SigningKey>;
     type Key = Arc<CertifiedKey>;
     type Config = Config;
     type Conn = Conn;
@@ -309,13 +310,22 @@ impl crate::library::Rustls for Real {
         })
     }
 
-    fn certified_key(&self, chain: &[u8], key: &[u8]) -> Result<Arc<CertifiedKey>, Code> {
+    fn signing_key(&self, key: &[u8]) -> Result<Arc<dyn SigningKey>, Code> {
         quiet(|| {
             let der = PrivateKeyDer::from_pem_slice(key).map_err(|_| Code::PrivateKeyParseError)?;
-            let key = provider()
+            provider()
                 .key_provider
                 .load_private_key(der)
-                .map_err(map_error)?;
+                .map_err(map_error)
+        })
+    }
+
+    fn certified_key(
+        &self,
+        chain: &[u8],
+        key: Arc<dyn SigningKey>,
+    ) -> Result<Arc<CertifiedKey>, Code> {
+        quiet(|| {
             let chain = CertificateDer::pem_slice_iter(chain)
                 .collect::<Result<Vec<_>, _>>()
                 .map_err(|_| Code::CertificateParseError)?;

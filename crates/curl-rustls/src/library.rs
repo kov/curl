@@ -44,6 +44,8 @@ pub(crate) trait Rustls: Sync + 'static {
     type Crls;
     /// A verifier of the peer's certificate (`rustls_server_cert_verifier`).
     type Verifier;
+    /// The client's private key (`rustls_signing_key`).
+    type SigningKey;
     /// The client's certificate and key (`rustls_certified_key`).
     type Key;
     /// A configuration built (`rustls_client_config`).
@@ -78,9 +80,13 @@ pub(crate) trait Rustls: Sync + 'static {
     /// The verifier of the system's own (`rustls_platform_server_cert_verifier`).
     fn platform(&self) -> Result<Self::Verifier, Code>;
 
-    /// The client's certificate chain and key from their PEM
-    /// (`rustls_certified_key_build`).
-    fn certified_key(&self, chain: &[u8], key: &[u8]) -> Result<Self::Key, Code>;
+    /// The client's private key from its PEM
+    /// (`rustls_crypto_provider_load_key`).
+    fn signing_key(&self, key: &[u8]) -> Result<Self::SigningKey, Code>;
+
+    /// The client's certificate chain, from its PEM, with its key
+    /// (`rustls_certified_key_build_with_signing_key`).
+    fn certified_key(&self, chain: &[u8], key: Self::SigningKey) -> Result<Self::Key, Code>;
 
     /// The key is the certificate's (`rustls_certified_key_keys_match`).
     fn keys_match(&self, key: &Self::Key) -> Result<(), Code>;

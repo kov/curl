@@ -531,8 +531,9 @@ fn the_client_s_certificate_and_key_are_c_s() {
     assert_eq!(r, Ok(Handshake::Done));
     let at = calls.iter().position(|c| c == "verifier(webpki)").unwrap();
     assert_eq!(
-        calls[at + 1..at + 4],
+        calls[at + 1..at + 5],
         [
+            "signing_key(KEY)",
             "certified_key(CERT, KEY)",
             "keys_match(key)",
             "certify(key)"
@@ -571,14 +572,37 @@ fn the_client_s_certificate_and_key_are_c_s() {
         notes,
         ["fail: SslCertproblem: rustls: unsupported key type 'ENG', only 'PEM' is supported"]
     );
+    // An empty certificate is refused before the key is looked at.
+    let (r, notes, calls) = fails(
+        &|id| {
+            both(id);
+            id.options.cert_blob = Some(Vec::new());
+        },
+        World::one_round(),
+    );
+    assert_eq!(r, Err(ErrorKind::SslCertproblem));
+    assert_eq!(
+        notes,
+        ["fail: SslCertproblem: rustls: empty client certificate"]
+    );
+    assert!(!calls.iter().any(|c| c.starts_with("signing_key")));
     let world = World {
-        answers: vec![("certified_key", Code::PrivateKeyParseError)],
+        answers: vec![("signing_key", Code::PrivateKeyParseError)],
         ..World::one_round()
     };
     let (_, notes, _) = fails(&both, world);
     assert_eq!(
         notes,
-        ["fail: SslCertproblem: rustls: failed to build certified key: error parsing private key"]
+        ["fail: SslCertproblem: rustls: failed to load private key: error parsing private key"]
+    );
+    let world = World {
+        answers: vec![("certified_key", Code::CertificateParseError)],
+        ..World::one_round()
+    };
+    let (_, notes, _) = fails(&both, world);
+    assert_eq!(
+        notes,
+        ["fail: SslCertproblem: rustls: failed to build certified key: error parsing certificate"]
     );
     let world = World {
         answers: vec![("keys_match", Code::InconsistentKeysKeysMismatch)],

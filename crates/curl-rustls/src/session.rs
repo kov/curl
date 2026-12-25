@@ -363,7 +363,19 @@ impl<G: Rustls> Session<G> {
             }
         };
         let lib = self.lib;
-        let certified = lib.certified_key(&cert, &key).map_err(|code| {
+        if cert.is_empty() {
+            return Err(io.fail(
+                ErrorKind::SslCertproblem,
+                format_args!("rustls: empty client certificate"),
+            ));
+        }
+        let key = lib.signing_key(&key).map_err(|code| {
+            io.fail(
+                ErrorKind::SslCertproblem,
+                format_args!("rustls: failed to load private key: {}", code.words()),
+            )
+        })?;
+        let certified = lib.certified_key(&cert, key).map_err(|code| {
             io.fail(
                 ErrorKind::SslCertproblem,
                 format_args!("rustls: failed to build certified key: {}", code.words()),

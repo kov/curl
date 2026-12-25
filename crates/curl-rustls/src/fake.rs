@@ -180,6 +180,7 @@ impl library::Rustls for Fake {
     type Roots = String;
     type Crls = String;
     type Verifier = String;
+    type SigningKey = String;
     type Key = String;
     type Config = ();
     type Conn = FakeConn;
@@ -220,10 +221,16 @@ impl library::Rustls for Fake {
         Ok("platform".into())
     }
 
-    fn certified_key(&self, chain: &[u8], key: &[u8]) -> Result<String, Code> {
+    fn signing_key(&self, key: &[u8]) -> Result<String, Code> {
+        self.w()
+            .answer("signing_key", format!("signing_key({})", text(key)))?;
+        Ok(text(key))
+    }
+
+    fn certified_key(&self, chain: &[u8], key: String) -> Result<String, Code> {
         self.w().answer(
             "certified_key",
-            format!("certified_key({}, {})", text(chain), text(key)),
+            format!("certified_key({}, {key})", text(chain)),
         )?;
         Ok("key".into())
     }

@@ -2291,6 +2291,14 @@ witness: curl-tool options::cert::tests::tool1394_splits
 --- new
         return Err(ParamError::BlankString);
 
+=== `--rate` takes a unit of more than one letter
+file: crates/curl-tool/src/options/number.rs
+witness: curl-tool options::number::tests::rate_like_c
+--- old
+        if !matches!(rest, b"s" | b"m" | b"h" | b"d") {
+--- new
+        if !matches!(rest.first(), Some(b's' | b'm' | b'h' | b'd')) {
+
 === `--help` looks for an option's other name as it is
 file: crates/curl-tool/src/options/mod.rs
 witness: curl-tool shows_help_on_an_option_s_other_names

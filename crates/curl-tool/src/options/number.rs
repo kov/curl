@@ -98,9 +98,8 @@ pub(crate) fn octal(s: &[u8], max: u64) -> Result<u64, ParamError> {
 /// The shortest time between transfer starts `--rate` asks for, in
 /// milliseconds, as `set_rate` reads it: transfers per hour, or per `N`
 /// seconds, minutes, hours or days after a `/`, `N` 1 if not given.
-/// Anything else after the count is refused; what follows the unit's
-/// letter is ignored. `bad` is told the error
-/// C reports about the unit.
+/// Anything else after the count is refused, and so is anything after the
+/// unit's letter. `bad` is told the error C reports about the unit.
 pub(crate) fn rate(s: &[u8], bad: &mut dyn FnMut(&[u8])) -> Result<u64, ParamError> {
     const MAX: u64 = i64::MAX.unsigned_abs();
     let (per, rest) = leading_number(s, MAX).ok_or(ParamError::BadNumeric)?;
@@ -117,14 +116,15 @@ pub(crate) fn rate(s: &[u8], bad: &mut dyn FnMut(&[u8])) -> Result<u64, ParamErr
         match rest.first() {
             Some(b's') => span = 1000,
             Some(b'm') => span = 60 * 1000,
-            Some(b'h') => {}
             Some(b'd') => span = 24 * 60 * 60 * 1000,
-            _ => {
-                bad(b"unsupported --rate unit");
-                err = Some(ParamError::BadUse);
-            }
+            _ => {}
         }
-        // The check is made after an unknown unit too, as in C.
+        if !matches!(rest, b"s" | b"m" | b"h" | b"d") {
+            bad(b"unsupported --rate unit");
+            err = Some(ParamError::BadUse);
+        }
+        // The check is made after an unknown unit too, by the span its
+        // first letter gives, as in C.
         if MAX / span < units {
             bad(b"too large --rate unit");
             err = Some(ParamError::NumberTooLarge);
@@ -323,7 +323,7 @@ mod tests {
             ("1/h", 3_600_000),
             ("2", 1_800_000),
             ("1/d", 86_400_000),
-            ("1/2days", 172_800_000),
+            ("1/2d", 172_800_000),
             ("1000/s", 1),
         ] {
             assert_eq!(read(given), (Ok(ms), vec![]), "{given}");
@@ -342,7 +342,17 @@ mod tests {
         let unknown = vec!["unsupported --rate unit".to_string()];
         assert_eq!(read("1/w"), (Err(BadUse), unknown.clone()));
         assert_eq!(read("1/"), (Err(BadUse), unknown.clone()));
-        assert_eq!(read("1/xs"), (Err(BadUse), unknown));
+        assert_eq!(read("1/xs"), (Err(BadUse), unknown.clone()));
+        // The unit is one letter (test 2472).
+        for long in ["2/ms", "1/2days", "2/hours", "2/s "] {
+            assert_eq!(read(long), (Err(BadUse), unknown.clone()), "{long}");
+        }
+        // A day's span overflows where a second's does not.
+        assert_eq!(
+            read("1/9223372036854775days").1,
+            ["unsupported --rate unit", "too large --rate unit"]
+        );
+        assert_eq!(read("1/9223372036854775sec"), (Err(BadUse), unknown));
         assert_eq!(
             read("1/9999999999999999s"),
             (

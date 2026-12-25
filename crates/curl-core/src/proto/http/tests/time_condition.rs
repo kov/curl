@@ -106,6 +106,32 @@ fn an_older_document_ends_as_a_304() {
     assert_eq!(ran.easy.report().response_code(), Some(304));
 }
 
+/// A document the condition rules out and past the size limit too fails
+/// for its size, after the condition was judged: it reports 304 all the
+/// same. The C build does (`-z`, `--max-filesize`).
+#[test]
+fn an_older_document_past_the_size_limit_is_a_304_too() {
+    let ran = run("/", &modified(OLD), false, |o| {
+        since(Condition::ModifiedSince, DEC_1999)(o);
+        o.flow.make_mut().unwrap().max_filesize = std::num::NonZeroU64::new(5);
+    });
+    assert_eq!(ran.result, Err(ErrorKind::FilesizeExceeded));
+    assert_eq!(ran.easy.report().response_code(), Some(304));
+    assert!(ran.easy.report().condition_unmet());
+    let text = ran.seen.text();
+    let at = text
+        .iter()
+        .position(|l| l == "The requested document is not new enough\n")
+        .expect("said");
+    assert_eq!(
+        text[at + 1..at + 3],
+        [
+            "Simulate an HTTP 304 response\n",
+            "Maximum file size exceeded\n"
+        ]
+    );
+}
+
 /// A document that meets the condition, one whose time is not known, a
 /// condition at time 0 and a range asked for all read the body.
 #[test]

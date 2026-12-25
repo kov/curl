@@ -3009,6 +3009,20 @@ impl Request {
                 negotiate::persistence(cx, fin, lease.get(), value)?;
             }
         }
+        // A body too large is refused once the time condition is judged,
+        // and a document that fails it is a 304 already (`http_firstwrite`,
+        // then `http_size`).
+        if matches!(
+            line.early,
+            Err(HeadError::Framing(framing::FramingError::FileTooLarge))
+        ) {
+            for note in notes.iter().filter(|note| note.of_body()) {
+                trace::info(cx, format_args!("{note}"));
+                if note == framing::Note::Simulate304 {
+                    simulate_304(cx);
+                }
+            }
+        }
         // A cookie is stored before its line is traced (`http_header`).
         if let Some(fin) = final_head
             && letter == Some(b's')
@@ -3196,10 +3210,7 @@ impl Request {
         // condition was unmet by its code alone, as C's getinfo reads it
         // (`TransferReport::condition_unmet`).
         if self.head().meta().unmet() {
-            cx.report_mut().set_condition_unmet();
-            if let Some(version) = cx.report_mut().response_version() {
-                cx.report_mut().set_response(304, version);
-            }
+            simulate_304(cx);
         }
         Ok(())
     }
@@ -3475,6 +3486,8 @@ impl Request {
     /// again. A stream ends on its own, its connection whole.
     /// Asked only as the request ends: until then a body still going is
     /// not one cut short.
+    /// A net, which no path needs today: each that stops a body short
+    /// closes the connection itself.
     fn framed_whole(&self) -> bool {
         !matches!(self.wire, Wire::H1) || matches!(self.outgoing, Sending::Done)
     }
@@ -3805,6 +3818,15 @@ fn copied(bytes: &[u8]) -> Result<Vec<u8>, ErrorKind> {
     copy.try_extend_from_slice(bytes)
         .map_err(|_| ErrorKind::OutOfMemory)?;
     Ok(copy)
+}
+
+/// The document fails the time condition: the transfer reports what a 304
+/// would have.
+fn simulate_304<H: Host>(cx: &mut StepCx<'_, H>) {
+    cx.report_mut().set_condition_unmet();
+    if let Some(version) = cx.report_mut().response_version() {
+        cx.report_mut().set_response(304, version);
+    }
 }
 
 /// Why the head is refused, said as C says it.

@@ -2031,6 +2031,82 @@ fn a_share_s_internal_trace_says_its_connections_close() {
     );
 }
 
+/// A share told to keep connections no more closes those it has, said as
+/// when it goes, and told to the lock functions as a use of them
+/// (`CURLSHOPT_UNSHARE`, `Curl_cpool_destroy`); asked again it does
+/// nothing, and going it has none to say. Each socket closes once the
+/// lock functions are done, where C closes it between them
+/// (DIVERGENCE.md).
+#[test]
+fn a_share_that_keeps_connections_no_more_closes_them() {
+    use crate::components::{Component, Components, Level};
+    use crate::share::{Access, Kind, Share, ShareLock};
+    /// The lock functions' calls and the sockets closed, in order.
+    #[derive(Clone, Default)]
+    struct Seen(std::sync::Arc<curl_alloc::Lock<Vec<String>>>);
+    impl Seen {
+        fn say(&self, what: String) {
+            self.0.lock().unwrap().push(what);
+        }
+    }
+    impl ShareLock for Seen {
+        fn lock(&self, kind: Kind, access: Access) {
+            self.say(format!("lock {kind:?} {access:?}"));
+        }
+
+        fn unlock(&self, kind: Kind) {
+            self.say(format!("unlock {kind:?}"));
+        }
+    }
+    impl crate::handler::SocketCloser for Seen {
+        fn close(&self, socket: SocketKey) {
+            self.say(format!("close {}", socket.get()));
+        }
+    }
+    let talk = Conversation::new(OK, false).late_replies();
+    let (mut m, wire, _clock) = answering(&[(1, std::slice::from_ref(&talk))]);
+    let share = Share::with_net(Box::new(wire.clone())).unwrap();
+    share.keep(Kind::Connections).unwrap();
+    let components = Components::new().unwrap();
+    components.set(Component::Multi, Level::Info);
+    let written = Written::default();
+    share.trace_internally_to(
+        components,
+        crate::handler::Handler::text(written.clone()).unwrap(),
+    );
+    let seen = Seen::default();
+    let mut ev = Rec::default();
+    let mut e = closing(1);
+    e.options_mut().limits.reuse.forbid = false;
+    e.options_mut().sockets.make_mut().unwrap().close =
+        Some(crate::handler::Handler::socket_closer(seen.clone()).unwrap());
+    e.set_share(Some(share.clone())).unwrap();
+    let id = m.add(e, (), &mut ev).unwrap();
+    by_perform(&mut m, id, &mut ev);
+    drop(m.remove(id, &mut ev).unwrap());
+    drop(m);
+    assert_eq!(share.pool().len(), 1);
+    share.stop_keeping(Kind::Connections, Some(&seen)).unwrap();
+    assert!(!share.keeps(Kind::Connections));
+    assert_eq!(share.pool().len(), 0);
+    let told = [
+        "lock Connections Single",
+        "unlock Connections",
+        "close 1000",
+    ];
+    assert_eq!(*seen.0.lock().unwrap(), told);
+    let said = written.lines();
+    assert_eq!(said[0], "* [MULTI] [SHARE] [CPOOL] destroy, 1 connections");
+    assert_eq!(
+        said.last().unwrap(),
+        "* [MULTI] [SHUTDOWN] closing connection #0"
+    );
+    share.stop_keeping(Kind::Connections, Some(&seen)).unwrap();
+    drop(share);
+    assert_eq!(*seen.0.lock().unwrap(), told, "nothing more to close");
+    assert_eq!(written.lines(), said, "nor to say");
+}
+
 /// The transfer says why its connection closes, and that it does, before
 /// the connection is shut down or closed on the internal trace, on its
 /// multi's pool and a share's alike (`multi_done_locked`, then

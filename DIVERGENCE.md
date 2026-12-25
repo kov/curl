@@ -1412,6 +1412,13 @@ so: weaknesses kept because C has them.
   application's lock function holding it). Here its socket is held and closed once the pool's
   lock and the application's are let go. Read from the code. Pinned by
   `a_share_s_sockets_close_out_of_its_lock` (`crates/curl-core/src/multi/tests.rs`).
+- **A share that stops keeping connections closes their sockets once the share's locks are let
+  go.** `CURLSHOPT_UNSHARE` of `CURL_LOCK_DATA_CONNECT` closes them in C between the calls of the
+  application's lock and unlock functions (`Curl_cpool_destroy` under `CPOOL_LOCK`). Here each
+  connection's goodbye is said there, and its socket closed after the unlock function returns.
+  Measured 2026-12-25 on both builds with a kept HTTP/1.1 connection. Pinned by
+  `a_share_that_keeps_connections_no_more_closes_them`
+  (`crates/curl-core/src/multi/shutdown_tests.rs`).
 
 ## Calls C lets in from callbacks
 

@@ -3127,6 +3127,8 @@ transfer holds (`ShareInUse`). `Multi::easy_mut` gives out an `EasyView`, withou
 setters, so a change cannot go round that. Each transfer uses its share's pool, names or jar where the share keeps
 that kind, else its multi's (or, for cookies, its handle's), whichever multi or thread runs it,
 so a connection one handle's multi made is reused by the next (tests 2051, 2052, 3225).
+Told to keep connections no more (`stop_keeping`), a share closes those it has, as when it goes
+(test 3235).
 Where a handle's data of each kind lives is answered in one place, `Easy::shared(kind)`: for
 cookies and the HSTS cache, what the handle took up as it joined the share (`JarUse`,
 `HstsUse`), as C points the handle at the share's then; for the other kinds, what the share

@@ -130,6 +130,15 @@ struct Inner {
 #[derive(Debug)]
 pub struct InUse;
 
+/// Why a share still keeps what it was to keep no more.
+#[derive(Debug)]
+pub enum StillKept {
+    /// A handle holds the share.
+    InUse,
+    /// No room to hold the connections' sockets as they close.
+    OutOfMemory,
+}
+
 impl Share {
     /// A share keeping nothing yet, whose connections are the system's.
     pub fn new() -> Result<Share, OutOfMemory> {
@@ -215,10 +224,15 @@ impl Share {
     }
 
     /// Keep `kind` no more (`CURLSHOPT_UNSHARE`), forgetting the cookies,
-    /// TLS sessions or HSTS cache kept; connections and names stay until the share
-    /// goes, as C's do.
-    pub fn stop_keeping(&self, kind: Kind) -> Result<(), InUse> {
-        self.idle()?;
+    /// TLS sessions or HSTS cache kept, and closing the connections, told
+    /// to `watch` as a use of them (`Curl_cpool_destroy`); names stay
+    /// until the share goes, as C's do.
+    pub fn stop_keeping(&self, kind: Kind, watch: Option<&dyn ShareLock>) -> Result<(), StillKept> {
+        self.idle().map_err(|InUse| StillKept::InUse)?;
+        if kind == Kind::Connections && self.keeps(kind) {
+            self.close_connections(watch)
+                .map_err(|OutOfMemory| StillKept::OutOfMemory)?;
+        }
         self.let_go(kind);
         Ok(())
     }
@@ -232,6 +246,14 @@ impl Share {
                 self.0.keeps.fetch_and(!kind.bit(), Ordering::Relaxed);
             }
         }
+    }
+
+    /// Close the connections kept, as when the share goes.
+    fn close_connections(&self, watch: Option<&dyn ShareLock>) -> Result<(), OutOfMemory> {
+        let now = self.0.clock().now();
+        let n = self.pool().len();
+        self.0.say_destroyed(n);
+        self.closing(watch, |pool, exits| pool.close_idle(exits, now))
     }
 
     /// Whether the share keeps `kind`. For cookies, TLS sessions and the
@@ -355,6 +377,17 @@ impl Share {
         now: crate::time::Instant,
         watch: Option<&dyn ShareLock>,
     ) -> Result<(), OutOfMemory> {
+        self.closing(watch, |pool, exits| pool.upkeep(interval, exits, now))
+    }
+
+    /// Run `f`, which may close connections of the pool through the
+    /// share's own network, watched by `watch`: each socket is held, and
+    /// closed once the locks are let go.
+    fn closing(
+        &self,
+        watch: Option<&dyn ShareLock>,
+        f: impl FnOnce(&mut Pool, &mut NoSet<'_>),
+    ) -> Result<(), OutOfMemory> {
         let clock = self.0.clock();
         let internal = self.0.internal.get().cloned();
         let held = watched(watch, self, Kind::Connections, || {
@@ -365,8 +398,7 @@ impl Share {
                 // Each connection may close.
                 let each = usize::try_from(pool.len()).expect("a pool's size fits");
                 later.make_room(each)?;
-                let mut exits = NoSet(&mut later, clock, internal);
-                pool.upkeep(interval, &mut exits, now);
+                f(&mut pool, &mut NoSet(&mut later, clock, internal));
             }
             Ok::<_, OutOfMemory>(later.held())
         })?;
@@ -446,6 +478,16 @@ impl Inner {
         let clock = SharedClock::system();
         clock
     }
+
+    /// Its pool of `n` connections is said to go, on its internal trace.
+    fn say_destroyed(&self, n: u32) {
+        if let Some(t) = self.internal.get() {
+            t.of(
+                crate::components::Component::Multi,
+                format_args!("[SHARE] [CPOOL] destroy, {n} connections"),
+            );
+        }
+    }
 }
 
 impl Drop for Inner {
@@ -455,19 +497,16 @@ impl Drop for Inner {
     fn drop(&mut self) {
         let clock = self.clock();
         let now = clock.now();
+        // Its pool is C's only while connections are shared
+        // (`share_destroy`).
+        if *self.keeps.get_mut() & Kind::Connections.bit() != 0 {
+            let pool = self.pool.get_mut().expect("no panic holds a share's lock");
+            let n = pool.len();
+            self.say_destroyed(n);
+        }
         let trace = self.internal.take();
         let net = self.net.get_mut().expect("no panic holds a share's lock");
         let pool = self.pool.get_mut().expect("no panic holds a share's lock");
-        // Its pool is C's only while connections are shared
-        // (`share_destroy`).
-        let pools = *self.keeps.get_mut() & Kind::Connections.bit() != 0;
-        if let Some(t) = trace.as_ref().filter(|_| pools) {
-            let n = pool.len();
-            t.of(
-                crate::components::Component::Multi,
-                format_args!("[SHARE] [CPOOL] destroy, {n} connections"),
-            );
-        }
         pool.close_idle(&mut NoSet(&mut **net, clock, trace), now);
     }
 }
@@ -623,10 +662,10 @@ mod tests {
             let jar = jar.as_mut().unwrap();
             jar.add_line(line, None, 0, &mut 0).unwrap();
         }
-        share.stop_keeping(Kind::Hsts).unwrap();
+        share.stop_keeping(Kind::Hsts, None).unwrap();
         let kept = share.cookies().as_ref().map(|j| j.listed().count());
         assert_eq!(kept, Some(1), "another kind let go");
-        share.stop_keeping(Kind::Cookies).unwrap();
+        share.stop_keeping(Kind::Cookies, None).unwrap();
         share.keep(Kind::Cookies).unwrap();
         let kept = share.cookies().as_ref().map(|j| j.listed().count());
         assert_eq!(kept, Some(0), "kept again, empty");
@@ -640,28 +679,28 @@ mod tests {
         share.keep(Kind::Cookies).unwrap();
         assert!(share.keeps(Kind::Names) && share.keeps(Kind::Cookies));
         assert!(!share.keeps(Kind::Connections));
-        share.stop_keeping(Kind::Names).unwrap();
+        share.stop_keeping(Kind::Names, None).unwrap();
         assert!(!share.keeps(Kind::Names), "let go");
         assert!(share.keeps(Kind::Cookies), "the other kept");
         assert!(share.cookies().is_some(), "the jar kept with them");
         let held = share.clone();
         assert_eq!(share.holders(), 2);
         assert!(share.keep(Kind::Connections).is_err());
-        assert!(share.stop_keeping(Kind::Cookies).is_err());
+        assert!(share.stop_keeping(Kind::Cookies, None).is_err());
         assert!(held.keeps(Kind::Cookies), "unchanged while held");
         drop(held);
         assert_eq!(share.holders(), 1);
-        share.stop_keeping(Kind::Cookies).unwrap();
+        share.stop_keeping(Kind::Cookies, None).unwrap();
         assert!(!share.keeps(Kind::Cookies));
         assert!(share.cookies().is_none(), "the jar forgotten");
         share.keep(Kind::SslSessions).unwrap();
         assert!(share.sessions().is_some(), "a cache made for them");
         assert!(share.keeps(Kind::SslSessions));
-        share.stop_keeping(Kind::SslSessions).unwrap();
+        share.stop_keeping(Kind::SslSessions, None).unwrap();
         assert!(share.sessions().is_none(), "the sessions forgotten");
         share.keep(Kind::Hsts).unwrap();
         assert!(share.keeps(Kind::Hsts) && share.hsts().is_some());
-        share.stop_keeping(Kind::Hsts).unwrap();
+        share.stop_keeping(Kind::Hsts, None).unwrap();
         assert!(share.hsts().is_none(), "the HSTS cache forgotten");
         // What is let go is no longer kept, nor told of.
         let told = Told::new(&share);

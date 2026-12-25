@@ -6148,6 +6148,61 @@ fn a_share_is_used_from_two_threads_at_once() {
     std::fs::remove_file(path).unwrap();
 }
 
+/// The lock functions are told as a share stops sharing connections, as C
+/// destroys its pool there, with a handle that is not NULL and is none of
+/// the application's (`share->admin`); of nothing for another kind, nor
+/// where connections are not shared.
+#[test]
+fn unsharing_connections_is_told_to_the_lock_functions() {
+    use crate::share::{curl_share_cleanup, curl_share_init, curl_share_setopt};
+    type Told = Vec<(bool, c_int, bool)>;
+    unsafe extern "C" fn lock(
+        c: *mut CURL,
+        data: ffi::curl_lock_data,
+        _: ffi::curl_lock_access,
+        user: *mut c_void,
+    ) {
+        // SAFETY: the test's list, live and reached from its thread alone.
+        unsafe { (*user.cast::<Told>()).push((true, data.0 as c_int, c.is_null())) };
+    }
+    unsafe extern "C" fn unlock(c: *mut CURL, data: ffi::curl_lock_data, user: *mut c_void) {
+        // SAFETY: as in `lock`.
+        unsafe { (*user.cast::<Told>()).push((false, data.0 as c_int, c.is_null())) };
+    }
+    let mut told = Told::new();
+    let user = (&raw mut told).cast::<c_void>();
+    let sh = curl_share_init();
+    let set = |o, data: ffi::curl_lock_data| {
+        // SAFETY: a live share and an int, as the option takes.
+        unsafe { curl_share_setopt(sh, o, data.0 as c_int) }
+    };
+    let (on, off) = (ffi::CURLSHOPT_SHARE, ffi::CURLSHOPT_UNSHARE);
+    let lock: ffi::curl_lock_function = Some(lock);
+    let unlock: ffi::curl_unlock_function = Some(unlock);
+    let connect = ffi::CURL_LOCK_DATA_CONNECT;
+    // SAFETY: a live share, and what each option takes.
+    unsafe {
+        let lock = lock.map_or(ptr::null_mut(), |f| f as *mut c_void);
+        let unlock = unlock.map_or(ptr::null_mut(), |f| f as *mut c_void);
+        curl_share_setopt(sh, ffi::CURLSHOPT_LOCKFUNC, lock);
+        curl_share_setopt(sh, ffi::CURLSHOPT_UNLOCKFUNC, unlock);
+        curl_share_setopt(sh, ffi::CURLSHOPT_USERDATA, user);
+    }
+    for (o, data) in [
+        (off, connect),
+        (on, ffi::CURL_LOCK_DATA_COOKIE),
+        (off, ffi::CURL_LOCK_DATA_COOKIE),
+        (on, connect),
+        (off, connect),
+    ] {
+        assert_eq!(set(o, data), ffi::CURLSHE_OK);
+    }
+    // SAFETY: a live share no handle holds, not used again.
+    assert_eq!(unsafe { curl_share_cleanup(sh) }, ffi::CURLSHE_OK);
+    let connect = connect.0 as c_int;
+    assert_eq!(told, [(true, connect, false), (false, connect, false)]);
+}
+
 /// The share answers each kind of data as C built like this one does,
 /// refuses changes and its cleanup while a handle holds it, which a reset
 /// keeps and a copy does not, and calls the lock functions for itself as

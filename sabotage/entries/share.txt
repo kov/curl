@@ -141,9 +141,9 @@ witness: curl-sys-abi handle_tests::a_share_is_held_and_locked_as_in_c
 file: crates/curl-sys-abi/src/share.rs
 witness: curl-sys-abi handle_tests::a_share_is_used_from_two_threads_at_once
 --- old
-        true => sh.core.keep(kind),
+        true => sh.core.keep(kind).map_err(|_| StillKept::InUse),
 --- new
-        true => sh.core.stop_keeping(kind),
+        true => stop(sh, kind),
 
 === a drive looks names up in the multi's cache though the share keeps them
 file: crates/curl-core/src/multi/cx.rs
@@ -171,9 +171,9 @@ witness: curl-core multi::tests::a_share_s_sockets_close_out_of_its_lock
 file: crates/curl-sys-abi/src/share.rs
 witness: curl-sys-abi share::tests::a_handle_linked_in_a_race_is_the_share_in_use
 --- old
-        Err(_) => CURLSHE_IN_USE,
+        Err(StillKept::InUse) => CURLSHE_IN_USE,
 --- new
-        Err(_) => panic!("held"),
+        Err(StillKept::InUse) => panic!("held"),
 
 === a share is changed under a running transfer
 file: crates/curl-sys-abi/src/share.rs
@@ -821,3 +821,12 @@ witness: curl-sys-abi share::tests::a_pointer_that_is_no_share_is_refused
         return Err(Refused::NoShare);
 --- new
         return Ok(());
+
+=== unsharing connections tells the lock functions of nothing
+file: crates/curl-sys-abi/src/share.rs
+witness: curl-sys-abi handle_tests::unsharing_connections_is_told_to_the_lock_functions
+--- old
+    sh.core.stop_keeping(kind, Some(&calls))
+--- new
+    let _ = calls;
+    sh.core.stop_keeping(kind, None)

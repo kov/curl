@@ -18,12 +18,12 @@ use curl_alloc::Lock;
 
 use curl_alloc::try_box;
 use curl_core::handler::Handler;
-use curl_core::share::{Access, Kind, Share, ShareInUse, ShareLock};
+use curl_core::share::{Access, Kind, Share, ShareInUse, ShareLock, StillKept};
 
 use crate::easy::{HomeRef, ShimEasy};
 use crate::ffi::{
-    self, CURL, CURLSH, CURLSHE_BAD_OPTION, CURLSHE_IN_USE, CURLSHE_INVALID, CURLSHE_OK,
-    CURLSHcode, CURLSHoption, curl_lock_data, curl_lock_function, curl_unlock_function,
+    self, CURL, CURLSH, CURLSHE_BAD_OPTION, CURLSHE_IN_USE, CURLSHE_INVALID, CURLSHE_NOMEM,
+    CURLSHE_OK, CURLSHcode, CURLSHoption, curl_lock_data, curl_lock_function, curl_unlock_function,
 };
 use crate::setopt::function;
 
@@ -204,15 +204,36 @@ fn kind(sh: &ShimShare, data: curl_lock_data, on: bool) -> CURLSHcode {
 fn keep(sh: &ShimShare, data: curl_lock_data, on: bool) -> CURLSHcode {
     let kind = core_kind(data).expect("one the core keeps");
     let kept = match on {
-        true => sh.core.keep(kind),
-        false => sh.core.stop_keeping(kind),
+        true => sh.core.keep(kind).map_err(|_| StillKept::InUse),
+        false => stop(sh, kind),
     };
-    // A handle may have linked on another thread since `in_use` was asked.
     match kept {
         Ok(()) => CURLSHE_OK,
-        Err(_) => CURLSHE_IN_USE,
+        // A handle may have linked on another thread since `in_use` was
+        // asked.
+        Err(StillKept::InUse) => CURLSHE_IN_USE,
+        Err(StillKept::OutOfMemory) => CURLSHE_NOMEM,
     }
 }
+
+/// Have the core keep `kind` no more. The lock functions are told of the
+/// connections closed with a handle that is no transfer's, as C passes
+/// its share's own (`share->admin`).
+fn stop(sh: &ShimShare, kind: Kind) -> Result<(), StillKept> {
+    if kind != Kind::Connections {
+        return sh.core.stop_keeping(kind, None);
+    }
+    let admin = try_box(ShimEasy::internal()).map_err(|_| StillKept::OutOfMemory)?;
+    let set = sh.settings();
+    let calls = LockCalls {
+        curl: ptr::from_ref(&*admin).cast_mut().cast(),
+        lock: set.lock,
+        unlock: set.unlock,
+        user: set.user,
+    };
+    sh.core.stop_keeping(kind, Some(&calls))
+}
+
 /// The kind of data the core keeps for `data`, if it keeps it.
 fn core_kind(data: curl_lock_data) -> Option<Kind> {
     match data {

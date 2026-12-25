@@ -733,6 +733,28 @@ witness: curl-core multi::shutdown_tests::a_connection_s_close_is_said_before_it
 file: crates/curl-core/src/share.rs
 witness: curl-core multi::shutdown_tests::a_share_of_no_connections_says_no_pool_destroyed
 --- old
-        if let Some(t) = trace.as_ref().filter(|_| pools) {
+        if *self.keeps.get_mut() & Kind::Connections.bit() != 0 {
 --- new
-        if let Some(t) = trace.as_ref().filter(|_| pools || true) {
+        if *self.keeps.get_mut() & Kind::Connections.bit() != 0 || true {
+
+=== a share that keeps connections no more holds them till it goes
+file: crates/curl-core/src/share.rs
+witness: curl-core multi::shutdown_tests::a_share_that_keeps_connections_no_more_closes_them
+features: test-util,debug-hooks
+--- old
+        self.closing(watch, |pool, exits| pool.close_idle(exits, now))
+--- new
+        self.closing(watch, |_, _| {
+            let _ = now;
+        })
+
+=== a share that keeps connections no more closes them unsaid
+file: crates/curl-core/src/share.rs
+witness: curl-core multi::shutdown_tests::a_share_that_keeps_connections_no_more_closes_them
+features: test-util,debug-hooks
+--- old
+        self.0.say_destroyed(n);
+        self.closing
+--- new
+        let _ = n;
+        self.closing

@@ -215,3 +215,12 @@ witness: curl-core an_https_get_stays_within_its_allocation_budget
     key.try_reserve(KEY_ROOM + name.len() + shown.len())?;
 --- new
     key.try_reserve(0)?;
+
+=== a session kept for one scheme is found for another on the same host and port
+file: crates/curl-core/src/tls/cache.rs
+witness: curl-core tls::cache::tests::a_session_s_key_tells_schemes_apart
+features: test-util,debug-hooks
+--- old
+    w(out, format_args!("{}:", origin.scheme().name()));
+--- new
+    w(out, format_args!("https:"));

@@ -289,6 +289,21 @@ fn a_session_serves_only_the_settings_it_was_made_with() {
     assert!(cache.take(&one, 1000, &mut trace).is_some());
 }
 
+/// A session is its scheme's: one kept for `https` is not found for
+/// another protocol's connection to the same host and port.
+#[test]
+fn a_session_s_key_tells_schemes_apart() {
+    let id = identity(|_| {});
+    let key = |scheme: &'static [u8]| {
+        let scheme = crate::conn::Scheme::named(scheme).unwrap();
+        let o = Peer::new(scheme, b"example.com".to_vec(), 443, None);
+        let p = SessionPeer::new(&id, &o, None, &"test", Dial::Stream).unwrap();
+        p.key().to_vec()
+    };
+    assert_eq!(key(b"https"), key(b"https"));
+    assert_ne!(key(b"https"), key(b"smtps"));
+}
+
 /// unit3304: the key of a client with a certificate and key, made twice
 /// the same, carries `KEY-V3` after the port (an exported session is
 /// found by it), and is told apart by a key, a key type or a certificate

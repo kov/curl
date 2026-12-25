@@ -70,6 +70,32 @@ fn an_absolute_target_gives_the_stream_s_fields() {
     );
 }
 
+/// An HTTP/2 request through a tunnel is the origin's: the proxy's
+/// credentials go in the `CONNECT` alone, never as a field of the stream.
+#[test]
+fn a_tunnelled_stream_carries_no_proxy_authorization() {
+    let (ran, _) = h2_get(&[TUNNEL_UP, RESPONSE], "/", |o| {
+        o.set_url(Some(b"http://origin.example/a")).unwrap();
+        o.set_proxy_url(Some(format!("127.0.0.1:{PORT}").into_bytes()))
+            .unwrap();
+        let proxy = o.proxy.make_mut().unwrap();
+        proxy.tunnel = true;
+        proxy.user = Some(b"u".to_vec());
+        proxy.password = Some(crate::hash::Secret::joined(&[b"p"]).unwrap());
+        proxy.auth = crate::options::HttpAuth(AuthMethods::BASIC);
+    });
+    let text = ran.seen.text();
+    assert_eq!(ran.result, Ok(()), "{text:?}");
+    let request = String::from_utf8_lossy(&ran.request);
+    let (connect, stream) = request.split_once("\r\n\r\n").unwrap();
+    assert!(connect.contains("Proxy-Authorization: Basic dTpw"));
+    assert!(text.contains(&"[HTTP/2] [1] [:path: /a]\n".to_owned()));
+    let stream = stream.to_ascii_lowercase();
+    assert!(!stream.contains("proxy-authorization"), "{stream}");
+    let named = |l: &String| l.to_ascii_lowercase().contains("[proxy-authorization");
+    assert!(!text.iter().any(named), "{text:?}");
+}
+
 /// A GET by prior knowledge goes as the stream's fields, after the
 /// client's SETTINGS; the response's fields come to the header handler
 /// and the trace as HTTP/1 lines, `HTTP/2 200 ` first, and its body to

@@ -5249,6 +5249,52 @@ fn http3_through_a_proxy_refusing_both_tunnels_fails() {
     );
 }
 
+/// An HTTP/3 request through a tunnel is the origin's: the proxy's
+/// credentials go in the CONNECT-UDP alone, never as a field of the
+/// stream.
+#[test]
+fn a_tunnelled_http3_stream_carries_no_proxy_authorization() {
+    let script = get_script(b"123456789");
+    let head = b"HTTP/1.1 101 Switching Protocols\r\nCapsule-Protocol: ?1\r\n\r\n".to_vec();
+    let (flight, response) = (capsule(b"server flight"), capsule(b"response"));
+    let talk = Conversation::replies(&[&head, &[], &flight, &response], false).per_send();
+    let clock = ManualClock::new().unwrap();
+    let at = SocketAddr::from(([127, 0, 0, 1], UDP_PROXY_PORT));
+    let net = FakeNet::new(clock.clone())
+        .with_peer(at, Peer::Accepts)
+        .with_conversation(at, talk.clone());
+    let env = Env {
+        clock: Box::new(clock),
+        net: Box::new(net),
+        arena: ArenaPolicy::new(16, 0).unwrap(),
+        waker: None,
+    };
+    let mut m: Multi = Multi::with_env(env).unwrap();
+    let e = tracing(FakeTls::new().unwrap(), &script);
+    let url = format!("https://localhost:{PORT}/");
+    let ran = get_with(&mut m, e, "/", talk, |o| {
+        o.set_url(Some(url.as_bytes())).unwrap();
+        o.http.version = crate::options::HttpVersion::Http3Only;
+        o.set_proxy_url(Some(
+            format!("http://127.0.0.1:{UDP_PROXY_PORT}").into_bytes(),
+        ))
+        .unwrap();
+        let proxy = o.proxy.make_mut().unwrap();
+        proxy.user = Some(b"u".to_vec());
+        proxy.password = Some(crate::hash::Secret::joined(&[b"p"]).unwrap());
+        proxy.auth = crate::options::HttpAuth(AuthMethods::BASIC);
+    });
+    let text = ran.seen.text();
+    assert_eq!(ran.result, Ok(()), "{text:#?}");
+    let sent = String::from_utf8_lossy(&ran.request);
+    let (connect, _) = sent.split_once("\r\n\r\n").unwrap();
+    assert!(connect.contains("Proxy-Authorization: Basic dTpw"));
+    let fields = lines(&ran, &["[HTTP/3] [0] ["]);
+    assert!(fields.iter().any(|l| l.contains("[:path: /]")), "{text:#?}");
+    let named = |l: &String| l.to_ascii_lowercase().contains("proxy-authorization");
+    assert!(!fields.iter().any(named), "{fields:#?}");
+}
+
 /// HTTP/3 alone through an HTTP proxy goes over its CONNECT-UDP
 /// (`http_proxy_create_CONNECTUDP`): the race's attempt is the proxy's,
 /// in TCP; the request asks the proxy at the path naming the origin to

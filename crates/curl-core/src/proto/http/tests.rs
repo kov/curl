@@ -5612,6 +5612,33 @@ fn a_tunnelled_request_carries_no_proxy_authorization() {
     }
 }
 
+/// A body to be rewound for a redirect that then fails is forgotten with
+/// the transfer: the next one on the handle sends its own body, whole.
+#[test]
+fn a_body_after_a_failed_redirect_is_the_next_transfer_s_own() {
+    let on: &[u8] =
+        b"HTTP/1.1 307 On\r\nLocation: nosuch://127.0.0.1/\r\nContent-Length: 0\r\n\r\n";
+    let body = |o: &mut Options, body: &[u8]| {
+        o.method = Method::Post;
+        o.upload = crate::options::UploadSource::Bytes(
+            curl_alloc::TryArc::try_new(body.to_vec()).unwrap(),
+        );
+    };
+    let (mut m, talk, _) = server(&[on], false);
+    let ran = get(&mut m, "/", talk, |o| {
+        o.http.follow = crate::options::Follow::All;
+        body(o, b"the first one");
+    });
+    assert_eq!(ran.result, Err(ErrorKind::UnsupportedProtocol));
+    assert!(ran.request.ends_with(b"the first one"));
+    let (mut m, talk, _) = server(&[OK], false);
+    let ran = get_with(&mut m, ran.easy, "/", talk, |o| body(o, b"second"));
+    assert_eq!(ran.result, Ok(()), "{:?}", ran.seen.text());
+    let sent = String::from_utf8_lossy(&ran.request).into_owned();
+    assert!(sent.contains("\r\nContent-Length: 6\r\n"), "{sent}");
+    assert!(sent.ends_with("\r\n\r\nsecond"), "{sent}");
+}
+
 /// The method picked of those one host offers is not used with the next a
 /// redirect leads to: it is asked first, before it is sent a login by a
 /// method that shows it (test 1753); unless the application lets

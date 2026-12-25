@@ -1189,15 +1189,15 @@ protocols need, each step leaving behaviour and traces as they are:
     time-outs, the server's address pinned; the server's errors as C's codes; `curl -V`. Every
     TFTP test both legs run passes (271, 283 to 286, 332, 1007, 1009, 1049, 1093, 1094, 1099,
     1238, 1242, 1243, 1453, 2002 to 2004).
-80. **RTSP.** **Done.** `rtsp://` (`proto::http::rtsp`, after `lib/rtsp.c`), a mode of HTTP's
+80. **RTSP and RTSPS.** **Done.** `rtsp://` and `rtsps://` (`proto::http::rtsp`, after `lib/rtsp.c`), a mode of HTTP's
     request: every request kind of `CURLOPT_RTSP_REQUEST`, its head in C's order with the
     stream URI, transport, session and CSeq options, the CSeq and the session checked, the
     channels a `Transport:` names, the RTP interleaved with the responses taken out for
     `CURLOPT_INTERLEAVEFUNCTION`, the `CURLOPT_RTSP_*` options and `CURLINFO_RTSP_*` infos, the
     tool's headers shown, `curl -V`. The tool has no `--rtsp-*` options, as C's has none. The
     filter and the header readings are tested at every split point and with mutated input.
-    Every RTSP test both legs run passes (567 to 572, 577, 657, 689, 1688, 2622, 3100, 3233,
-    445).
+    Every RTSP test both legs run passes (445, 548, 555, 567 to 572, 577, 657, 689, 1688, 2622,
+    3100, 3233).
 81. **LDAP and LDAPS.** **Done.** `ldap://` and `ldaps://` (`proto::ldap`, after
     `lib/openldap.c`) through OpenLDAP's libldap, bound in `crates/curl-ldap` behind
     `curl_core::ldap::Ldap` as SSH is behind its trait: the session over a copy of the

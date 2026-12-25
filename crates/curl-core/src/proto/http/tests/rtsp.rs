@@ -119,6 +119,43 @@ fn an_options_request_is_sent_as_c_sends_it() {
     assert_eq!(ran.easy.rtsp().cseq_recv(), 1);
 }
 
+/// `rtsps:` is RTSP over TLS, its header lines and its RTP read as
+/// `rtsp:`'s are; without a TLS library, a scheme the build leaves out,
+/// nothing sent (tests 548 and 555).
+#[test]
+fn rtsps_is_rtsp_over_tls() {
+    use crate::libraries::{Libraries, Library, SharedLibraries};
+    use crate::tls::fake::{self, FakeTls, WELCOME};
+    let backend: &'static FakeTls = Box::leak(Box::new(FakeTls::new().unwrap()));
+    let tls = SharedLibraries::new(Libraries {
+        tls: Some(Library::Static(backend)),
+        ..Libraries::NONE
+    })
+    .unwrap();
+    let response = fake::records(INTERLEAVED).unwrap();
+    for (libraries, result) in [
+        (Some(tls), Ok(())),
+        (None, Err(ErrorKind::UnsupportedProtocol)),
+    ] {
+        let secured = libraries.is_some();
+        let mut e = Easy::new();
+        if let Some(libraries) = libraries {
+            e.set_libraries(libraries);
+        }
+        let ran = rtsp_with(e, &[WELCOME, &response], false, usize::MAX, |o| {
+            let url = format!("rtsps://127.0.0.1:{PORT}/s");
+            o.set_url(Some(url.as_bytes())).unwrap();
+            o.small.make_mut().unwrap().rtsp_request = RtspRequest::Describe;
+        });
+        let (ran, rtp) = ran;
+        assert_eq!(ran.result, result);
+        assert_eq!(ran.request.is_empty(), !secured);
+        assert_eq!(rtp.got().is_empty(), !secured);
+        let status = b"RTSP/1.0 200 OK\r\n".to_vec();
+        assert_eq!(ran.seen.of("header").contains(&status), secured);
+    }
+}
+
 /// RTSP's header lines are delivered but not kept for the headers API,
 /// and its chain of writers is made only by its first output: C
 /// installs its header collector for HTTP's family alone

@@ -4,7 +4,7 @@
 //! `dict:`, `file:`, `ftp:`, `gopher:`, `http:`, `imap:`, `mqtt:`,
 //! `pop3:`, `rtsp:`, `smtp:`, `telnet:`, `tftp:` and `ws:`, with a TLS
 //! library `ftps:`, `gophers:`, `https:`, `imaps:`, `mqtts:`, `pop3s:`,
-//! `smtps:` and `wss:`, with an SSH library `scp:` and `sftp:`, and with
+//! `rtsps:`, `smtps:` and `wss:`, with an SSH library `scp:` and `sftp:`, and with
 //! an LDAP library `ldap:` and, with TLS too, `ldaps:` are built in.
 //! Tests have three more, networkless: `null:`, which completes at once,
 //! `stall:`, which never does, and `script:`, which delivers the pieces
@@ -836,6 +836,9 @@ impl ProtoState {
             // RTSP is spoken through HTTP's request (`lib/rtsp.c`).
             b"rtsp" => ProtoState::Http(
                 http::Request::rtsp(url, addressed(url, b"rtsp", first, cx)?, before, cx)?.into(),
+            ),
+            b"rtsps" if cx.easy().libraries().tls.is_some() => ProtoState::Http(
+                http::Request::rtsp(url, addressed(url, b"rtsps", first, cx)?, before, cx)?.into(),
             ),
             b"imap" => ProtoState::Imap(
                 curl_alloc::try_box(imap::Request::new(

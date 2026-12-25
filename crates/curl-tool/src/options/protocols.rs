@@ -149,8 +149,8 @@ mod tests {
     /// The protocols the library may speak, by name.
     const BUILT: &[&str] = &[
         "dict", "file", "ftp", "ftps", "gopher", "gophers", "http", "https", "imap", "imaps",
-        "ldap", "ldaps", "mqtt", "mqtts", "pop3", "pop3s", "rtsp", "scp", "sftp", "smtp", "smtps",
-        "telnet", "tftp", "ws", "wss",
+        "ldap", "ldaps", "mqtt", "mqtts", "pop3", "pop3s", "rtsp", "rtsps", "scp", "sftp", "smtp",
+        "smtps", "telnet", "tftp", "ws", "wss",
     ];
 
     /// The protocols the library speaks: LDAP's only where the build has

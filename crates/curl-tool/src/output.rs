@@ -1171,11 +1171,17 @@ impl Stream {
                 Naming::Shown => named = true,
             }
         }
-        // C shows them for HTTP, HTTPS, RTSP and FILE.
+        // C shows them for HTTP, HTTPS, RTSP, RTSPS and FILE.
         if !self.show_headers
             || !matches!(
                 protocol,
-                Some(Protocol::File | Protocol::Http | Protocol::Https | Protocol::Rtsp)
+                Some(
+                    Protocol::File
+                        | Protocol::Http
+                        | Protocol::Https
+                        | Protocol::Rtsp
+                        | Protocol::Rtsps
+                )
             )
         {
             return Write::Accepted;

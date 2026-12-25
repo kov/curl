@@ -47,7 +47,7 @@ The C tree is the reference, and it was not translated line by line:
 ### What it covers
 
 - **Protocols:** all of curl's: HTTP/1.1, HTTP/2 and HTTP/3, FTP and FTPS, SMTP, IMAP, POP3,
-  SCP and SFTP, LDAP, MQTT, WebSocket, DICT, Gopher, RTSP, TELNET, TFTP and FILE.
+  SCP and SFTP, LDAP, MQTT, WebSocket, DICT, Gopher, RTSP(S), TELNET, TFTP and FILE.
 - **APIs:** the share, multi and URL interfaces, and HSTS, alt-svc, DoH and SSL session
   export.
 - **TLS backends:**

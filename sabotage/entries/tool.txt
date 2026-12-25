@@ -62,9 +62,10 @@ witness: curl-tool keeps_the_remote_time
 file: crates/curl-tool/src/output.rs
 witness: curl-tool includes_headers
 --- old
-                Some(Protocol::File | Protocol::Http | Protocol::Https | Protocol::Rtsp)
+                    Protocol::File
+                        | Protocol::Http
 --- new
-                Some(Protocol::Http | Protocol::Https | Protocol::Rtsp)
+                    Protocol::Http
 
 === an upload that cannot be opened is not reported as a transfer
 file: crates/curl-tool/src/operate.rs
@@ -298,9 +299,10 @@ witness: curl-tool dumps_the_headers
 file: crates/curl-tool/src/output.rs
 witness: curl-tool shows_the_headers_of_http
 --- old
-                Some(Protocol::File | Protocol::Http | Protocol::Https | Protocol::Rtsp)
+                        | Protocol::Http
+                        | Protocol::Https
 --- new
-                Some(Protocol::File | Protocol::Https | Protocol::Rtsp)
+                        | Protocol::Https
 
 === `--max-time` is not given to the transfer
 file: crates/curl-tool/src/operate.rs

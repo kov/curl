@@ -466,7 +466,7 @@ pub(crate) fn cseq(value: &[u8]) -> Option<u32> {
 }
 
 impl Request {
-    /// A request for `url`, whose scheme is `rtsp`, as the transfer's
+    /// A request for `url`, whose scheme is `rtsp` or `rtsps`, as the transfer's
     /// earlier ones left it `before`: in HTTP/1.1 alone, as C reads its
     /// responses, and refused where the version asked for leaves HTTP/1.x
     /// out (`rtsp_setup_connection`).

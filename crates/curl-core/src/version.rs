@@ -324,6 +324,7 @@ const PROTOCOLS: &[Protocol] = &[
     Protocol::Pop3,
     Protocol::Pop3s,
     Protocol::Rtsp,
+    Protocol::Rtsps,
     Protocol::Scp,
     Protocol::Sftp,
     Protocol::Smtp,
@@ -351,6 +352,7 @@ const PROTOCOLS: &[Protocol] = &[
     Protocol::Pop3,
     Protocol::Pop3s,
     Protocol::Rtsp,
+    Protocol::Rtsps,
     Protocol::Scp,
     Protocol::Sftp,
     Protocol::Smtp,
@@ -394,8 +396,8 @@ mod tests {
         let names: Vec<_> = version().protocols.iter().map(|p| p.name()).collect();
         let mut want = vec![
             "dict", "file", "ftp", "ftps", "gopher", "gophers", "http", "https", "imap", "imaps",
-            "ldap", "ldaps", "mqtt", "mqtts", "pop3", "pop3s", "rtsp", "scp", "sftp", "smtp",
-            "smtps", "telnet", "tftp", "ws", "wss",
+            "ldap", "ldaps", "mqtt", "mqtts", "pop3", "pop3s", "rtsp", "rtsps", "scp", "sftp",
+            "smtp", "smtps", "telnet", "tftp", "ws", "wss",
         ];
         // No LDAP without an LDAP library.
         if !cfg!(ldap) {

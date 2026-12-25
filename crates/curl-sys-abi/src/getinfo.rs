@@ -134,7 +134,7 @@ pub(crate) fn auth_mask(methods: AuthMethods, spnego: bool) -> c_long {
 
 /// The bit `CURLINFO_PROTOCOL` tells of `p` (`conn_protocol`): its
 /// `CURLPROTO_*` bit within `CURLPROTO_MASK`, so none for the protocols
-/// C names only inside (ws, wss, mqtts).
+/// C names only inside (ws, wss, mqtts, rtsps).
 fn proto_bit(p: Protocol) -> c_long {
     (crate::protocols::BITS[p.index()] & crate::protocols::MASK) as c_long
 }
@@ -708,13 +708,18 @@ mod tests {
     }
 
     /// unit3219: `CURLPROTO_MASK` keeps HTTP's bit and the highest public
-    /// one, gophers', and drops ws's, wss's and mqtts's from the protocol
-    /// a transfer is told as.
+    /// one, gophers', and drops ws's, wss's, mqtts's and rtsps's from the
+    /// protocol a transfer is told as.
     #[test]
     fn unit3219_protocol_mask() {
         assert_eq!(proto_bit(Protocol::Http), ffi::CURLPROTO_HTTP);
         assert_eq!(proto_bit(Protocol::Gophers), ffi::CURLPROTO_GOPHERS);
-        for p in [Protocol::Ws, Protocol::Wss, Protocol::Mqtts] {
+        for p in [
+            Protocol::Ws,
+            Protocol::Wss,
+            Protocol::Mqtts,
+            Protocol::Rtsps,
+        ] {
             assert_ne!(crate::protocols::BITS[p.index()], 0, "{p:?}");
             assert_eq!(proto_bit(p), 0, "{p:?}");
         }

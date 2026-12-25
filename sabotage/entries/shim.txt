@@ -734,3 +734,11 @@ features: debug-hooks
 --- new
             if !p.is_null() {
 
+
+=== `rtsps:` is spoken without TLS where the handle has no TLS library
+file: crates/curl-core/src/proto/mod.rs
+witness: curl-core proto::http::tests::rtsp::rtsps_is_rtsp_over_tls
+--- old
+            b"rtsps" if cx.easy().libraries().tls.is_some() => ProtoState::Http(
+--- new
+            b"rtsps" => ProtoState::Http(

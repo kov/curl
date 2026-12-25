@@ -5392,8 +5392,8 @@ loses the control (DIVERGENCE.md).
 
 ### 6.8 RTSP
 
-`rtsp://` is HTTP's request in a mode (`proto/http/rtsp.rs`, after `lib/rtsp.c`), as C speaks it
-through `http.c`: `Request::rtsp` makes one in HTTP/1.1 alone, with its `Rtsp` (the request's
+`rtsp://`, and `rtsps://` over TLS, is HTTP's request in a mode (`proto/http/rtsp.rs`, after
+`lib/rtsp.c`), as C speaks it through `http.c`: `Request::rtsp` makes one in HTTP/1.1 alone, with its `Rtsp` (the request's
 kind, the CSeq it went with and the one its response said, whether a body is read). Its connect
 starts the handle's sequence numbers at 1 and puts `LineConn::Rtsp` on a new connection: the RTP
 message read in part between responses, which says no goodbye. Its DO is `rtsp_do`: a RECEIVE

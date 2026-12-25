@@ -4357,22 +4357,26 @@ fn a_body_sent_on_after_an_error_keeps_the_connection() {
     assert_eq!(again.easy.report().connects(), 0, "the connection kept");
 }
 
-/// The request a 417 has made again goes to its URL as given, the
-/// application's port dropped: C follows the request's own URL, which
-/// never carried that port, as a redirect to an absolute URL
-/// (`Curl_http_follow`'s `disallowport`). The C build tries port 1.
+/// The request a 417 has made again goes to the application's port as
+/// the first did: the URL is the same, and only a redirect's own port is
+/// used in its place (`Curl_http_follow`'s `disallowport`).
 #[test]
-fn a_417_retry_drops_the_application_s_port() {
+fn a_417_retry_keeps_the_application_s_port() {
     let refused: &[u8] = b"HTTP/1.1 417 Expectation Failed\r\nContent-Length: 0\r\n\r\n";
-    let (mut m, talk, _) = server(&[refused, OK], false);
-    let ran = get(&mut m, "/a", talk, |o| {
+    let first = Conversation::replies(&[refused], false).late_replies();
+    let second = Conversation::replies(&[OK], false);
+    let mut m = serving(Peer::Accepts, &[&first, &second]);
+    let ran = get(&mut m, "/a", first, |o| {
         o.set_url(Some(b"http://127.0.0.1:1/a")).unwrap();
         o.port = std::num::NonZeroU16::new(PORT);
         o.method = Method::Post;
         let body = vec![b'x'; 2 * 1024 * 1024];
         o.upload = UploadSource::Bytes(curl_alloc::TryArc::try_new(body).unwrap());
     });
-    assert_eq!(ran.result, Err(ErrorKind::CouldntConnect));
+    assert_eq!(ran.result, Ok(()));
+    let second = second.received();
+    let host = format!("\r\nHost: 127.0.0.1:{PORT}\r\n");
+    assert!(fixture::find(&second, host.as_bytes()).is_some());
     let said = ran.seen.text();
     let issue = "Issue another request to this URL: 'http://127.0.0.1:1/a'\n".to_string();
     assert!(said.contains(&issue), "{said:?}");

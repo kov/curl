@@ -480,9 +480,9 @@ pub(super) fn follow_leg<H: Host>(
             return TransferState::Init.fail(trace::fail(cx, kind, why));
         }
     };
-    // An absolute URL is reached on its own port, unless the code asks
-    // for credentials.
-    if !matches!(code, 401 | 407) && url::is_absolute(location) {
+    // An absolute URL redirected to is reached on its own port; any other
+    // response has the same URL requested again.
+    if code / 100 == 3 && url::is_absolute(location) {
         run.course.drop_port();
     }
     let text = match url.get(Part::Url, GetOptions::NONE) {

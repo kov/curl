@@ -1390,9 +1390,17 @@ witness: curl-core proto::http::tests::a_post_asked_chunked_as_its_request_is_bu
 --- new
             if asked == Some(true) && self.method == Method::Upload {
 
-=== a 417's retry keeps the application's port
+=== a 417's retry drops the application's port
 file: crates/curl-core/src/multi/state/leg.rs
-witness: curl-core proto::http::tests::a_417_retry_drops_the_application_s_port
+witness: curl-core proto::http::tests::a_417_retry_keeps_the_application_s_port
+--- old
+    if code / 100 == 3 && url::is_absolute(location) {
+--- new
+    if !matches!(code, 401 | 407) && url::is_absolute(location) {
+
+=== the application's port is told as the URL's
+file: crates/curl-core/src/multi/state/leg.rs
+witness: curl-core proto::http::tests::a_417_retry_keeps_the_application_s_port
 --- old
     match url.get(Part::Url, get) {
         Ok(whole) => run.url = whole,

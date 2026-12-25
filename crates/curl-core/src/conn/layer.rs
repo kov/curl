@@ -1487,13 +1487,14 @@ mod tests {
             }
         );
         let (refused, mut cx) = socket(Peer::Refuses, &talk);
-        let below = Below {
+        let below = || Below {
             layers: &mut [],
             socket: &*refused,
             traced: None,
             kept: None,
         };
-        assert_eq!(below.alive(&mut cx), Alive::Dead);
+        assert!(matches!(below().alive(&mut cx), Alive::Alive { .. }));
+        assert_eq!(below().alive(&mut cx), Alive::Dead, "its refusal came");
     }
 
     /// A socket that is ready for `0` now, and polls as nothing else.

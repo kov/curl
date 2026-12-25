@@ -105,8 +105,8 @@ fn v4(last: u8) -> IpAddr {
     IpAddr::from([127, 0, 0, last])
 }
 
-/// A direct connection: its socket opened, then found connected in the
-/// next call.
+/// A direct connection: its socket opened and looked at, then found
+/// connected in the next call.
 #[test]
 fn a_socket_s_setup_is_traced_as_c() {
     let (mut m, talk, _) = server(&[OK], false);
@@ -120,6 +120,7 @@ fn a_socket_s_setup_is_traced_as_c() {
               Trying 127.0.0.1:{PORT}...
             [TCP] cf_socket_open() -> 0, fd=1000
             [TCP] local address 127.0.0.1 port 40000
+            [TCP] not connected yet on fd=1000
             [TCP] connected on fd=1000
             [HAPPY-EYEBALLS] connect attempt #0 successful
             [HAPPY-EYEBALLS] Connected to 127.0.0.1 (127.0.0.1) port {PORT}
@@ -143,6 +144,7 @@ fn a_refused_socket_is_traced_as_c() {
               Trying 127.0.0.1:{PORT}...
             [TCP] cf_socket_open() -> 0, fd=1000
             [TCP] local address 127.0.0.1 port 40000
+            [TCP] not connected yet on fd=1000
             [TCP] poll/select error on fd=1000
             [MULTI] [CONNECTING] Curl_multi_will_close fd=1000
             connect to 127.0.0.1 port {PORT} from 127.0.0.1 port 40000 failed: Connection refused
@@ -167,6 +169,7 @@ fn a_socket_hung_up_without_an_error_fails() {
               Trying 127.0.0.1:{PORT}...
             [TCP] cf_socket_open() -> 0, fd=1000
             [TCP] local address 127.0.0.1 port 40000
+            [TCP] not connected yet on fd=1000
             [TCP] poll/select error on fd=1000
             [MULTI] [CONNECTING] Curl_multi_will_close fd=1000
             connect to 127.0.0.1 port {PORT} from 127.0.0.1 port 40000 failed: {NO_ERROR}
@@ -201,6 +204,7 @@ fn a_refused_family_gives_way_to_the_next() {
               Trying [::1]:{PORT}...
             [TCP] cf_socket_open() -> 0, fd=1000
             [TCP] local address ::1 port 40000
+            [TCP] not connected yet on fd=1000
             [TCP] poll/select error on fd=1000
             [MULTI] [CONNECTING] Curl_multi_will_close fd=1000
             connect to ::1 port {PORT} from ::1 port 40000 failed: Connection refused
@@ -209,6 +213,7 @@ fn a_refused_family_gives_way_to_the_next() {
               Trying 127.0.0.1:{PORT}...
             [TCP] cf_socket_open() -> 0, fd=1000
             [TCP] local address 127.0.0.1 port 40000
+            [TCP] not connected yet on fd=1000
             [TCP] connected on fd=1000
             [HAPPY-EYEBALLS] connect attempt #0 successful
             [HAPPY-EYEBALLS] Connected to dual.example (127.0.0.1) port {PORT}
@@ -242,12 +247,14 @@ fn a_losing_attempt_is_closed_as_c_closes_it() {
             [TCP] cf_socket_open() -> 0, fd=1000
             [TCP] local address 127.0.0.1 port 40000
             [TCP] not connected yet on fd=1000
+            [TCP] not connected yet on fd=1000
             [HAPPY-EYEBALLS] happy eyeballs timeout expired, start next attempt
             [HAPPY-EYEBALLS] starting next attempt for ipv4 -> 0
             [TCP] not connected yet on fd=1000
               Trying 127.0.0.1:{PORT}...
             [TCP] cf_socket_open() -> 0, fd=1001
             [TCP] local address 127.0.0.1 port 40001
+            [TCP] not connected yet on fd=1001
             [TCP] not connected yet on fd=1000
             [TCP] connected on fd=1001
             [HAPPY-EYEBALLS] connect attempt #1 successful
@@ -284,6 +291,7 @@ fn a_redial_closes_the_socket_as_c() {
               Trying 127.0.0.1:{PORT}...
             [TCP] cf_socket_open() -> 0, fd=1000
             [TCP] local address 127.0.0.1 port 40000
+            [TCP] not connected yet on fd=1000
             [TCP] connected on fd=1000
             [HAPPY-EYEBALLS] connect attempt #0 successful
             [HAPPY-EYEBALLS] Connected to 127.0.0.1 (127.0.0.1) port {PORT}"

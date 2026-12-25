@@ -1109,20 +1109,21 @@ pub(crate) fn poll_together(
 #[cfg(any(test, feature = "test-util"))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Peer {
-    /// It accepts once the socket is polled.
+    /// It accepts, its answer found by the second look at the socket, as
+    /// a peer over a network is not there yet at the first.
     Accepts,
     /// It accepts as the socket connects, as a Unix socket's listening
     /// peer does (`connect` answering 0).
     AcceptsAtOnce,
     /// It accepts once this much time has passed.
     AcceptsAfter(Duration),
-    /// It refuses once the socket is polled (`ECONNREFUSED`).
+    /// It refuses (`ECONNREFUSED`), found by the second look.
     Refuses,
     /// It refuses once this much time has passed.
     RefusesAfter(Duration),
     /// It never answers.
     Silent,
-    /// It hangs up once the socket is polled, the socket saying no error
+    /// It hangs up, found by the second look, the socket saying no error
     /// (`SO_ERROR` 0).
     HangsUp,
 }
@@ -2273,6 +2274,8 @@ impl Net for FakeNet {
             binding: self.binding.clone(),
             bound: curl_alloc::Lock::new(None),
             connected: std::sync::atomic::AtomicBool::new(false),
+            under_way: std::sync::atomic::AtomicBool::new(false),
+            datagrams: kind == SocketKind::Datagram,
             opened_for: addr.clone(),
             clock: self.clock.clone(),
             ready_at,
@@ -2340,6 +2343,11 @@ struct FakeSocket {
     bound: curl_alloc::Lock<Option<SocketAddr>>,
     /// Whether its connect started: only then is it bound.
     connected: std::sync::atomic::AtomicBool,
+    /// Whether its peer's answer to the connect is still on its way: the
+    /// first look at the socket finds none.
+    under_way: std::sync::atomic::AtomicBool,
+    /// It is a socket of datagrams, whose connect waits for no answer.
+    datagrams: bool,
     opened_for: Remote,
     clock: crate::time::ManualClock,
     /// When a peer that answers late answers.
@@ -2441,6 +2449,15 @@ impl Socket for FakeSocket {
                     now: Events::NONE,
                     later,
                 },
+            };
+        }
+        if self
+            .under_way
+            .swap(false, std::sync::atomic::Ordering::Relaxed)
+        {
+            return Readiness::Known {
+                now: Events::NONE,
+                later: Some(crate::time::Clock::now(&self.clock)),
             };
         }
         let wire = self.wire.0.lock().expect("no test panics holding the wire");
@@ -2601,6 +2618,8 @@ impl Socket for FakeSocket {
             binding: None,
             bound: curl_alloc::Lock::new(None),
             connected: std::sync::atomic::AtomicBool::new(true),
+            under_way: std::sync::atomic::AtomicBool::new(false),
+            datagrams: false,
             opened_for: Remote::Inet(incoming.from),
             clock: self.clock.clone(),
             ready_at: None,
@@ -2634,6 +2653,11 @@ impl Socket for FakeSocket {
         if self.peer() == Peer::AcceptsAtOnce {
             return Ok(Connect::Done);
         }
+        let answers = matches!(self.peer(), Peer::Accepts | Peer::Refuses | Peer::HangsUp);
+        self.under_way.store(
+            answers && !self.datagrams,
+            std::sync::atomic::Ordering::Relaxed,
+        );
         Ok(Connect::InProgress)
     }
 
@@ -3442,6 +3466,9 @@ mod tests {
             SocketPoll::new(&*b, Events::OUT),
             SocketPoll::new(&*c, Events::OUT),
         ];
+        // No answer is there yet as they connect.
+        let ready = net.poll(&mut sockets, &mut [], Duration::ZERO).unwrap();
+        assert_eq!(ready, 0);
         let ready = net
             .poll(&mut sockets, &mut [], Duration::from_secs(5))
             .unwrap();

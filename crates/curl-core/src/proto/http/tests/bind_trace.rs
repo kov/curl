@@ -123,6 +123,7 @@ fn a_port_in_use_gives_way_to_the_next_of_the_range() {
             Local port: 18701
             [TCP] cf_socket_open() -> 0, fd=1000
             [TCP] local address 127.0.0.1 port 18701
+            [TCP] not connected yet on fd=1000
             [TCP] connected on fd=1000
             Established connection to 127.0.0.1 (127.0.0.1 port {PORT}) from 127.0.0.1 port 18701"
         ))

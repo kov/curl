@@ -270,7 +270,13 @@ fn first_waits(
         None => Conversation::new(UNTIL_CLOSE, false).endless(Duration::from_millis(1)),
     };
     let net = FakeNet::new(clock.clone())
-        .with_peer(at, Peer::AcceptsAfter(delay))
+        .with_peer(
+            at,
+            match delay {
+                Duration::ZERO => Peer::Accepts,
+                delay => Peer::AcceptsAfter(delay),
+            },
+        )
         .with_conversation(at, talk);
     let env = Env {
         clock: Box::new(clock.clone()),

@@ -1922,9 +1922,9 @@ for the drive (the eyeballs delay, the scope, the socket options, the names' rul
 line). A drive moves it by at most one event and gives it back. The transfer's step drives it
 again for as long as one call of C's `Curl_conn_connect` would go on (`multi/state/connecting.rs`'s
 `connecting`): through a name resolved, an attempt failed or connected at once and a handshake
-made; a connect under way ends the call, as `cf_tcp_connect` returns at once on `EINPROGRESS`,
-and the attempt is first polled at the transfer's next run, so its socket is waited on and
-announced to the socket callback first. A transfer whose receiving is paused is not driven
+made. A new attempt's socket is looked at in the call that starts its connect (`Attempt::look`,
+`cf_tcp_connect`): one connected or refused by then, as over the loopback, is decided at once; one
+still under way ends the call, its socket waited on and announced to the socket callback. A transfer whose receiving is paused is not driven
 (`multistate_connecting`). The overall limit is judged before each drive, the connect limit
 after it: by the race once its running attempts are polled (`ConnCx::connect_time_up`), and by
 the step's end for a setup waiting past the race (§3.4).

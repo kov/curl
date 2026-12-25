@@ -69,9 +69,11 @@ witness: curl-core proto::http::tests::tcp_trace::a_refused_socket_is_traced_as_
 file: crates/curl-core/src/conn/connect.rs
 witness: curl-core proto::http::tests::tcp_trace::a_refused_socket_is_traced_as_c
 --- old
-            if broken {
+        if broken {
+            cx.of(component, format_args!("poll/select error on fd={fd}"));
 --- new
-            if false {
+        if false {
+            cx.of(component, format_args!("poll/select error on fd={fd}"));
 
 === a redial discards the tunnel without its HTTP/1.1 filter
 file: crates/curl-core/src/conn/connect.rs
@@ -197,21 +199,13 @@ witness: curl-core multi::tests::the_race_is_traced_as_c_s_happy_eyeballs
 --- new
             Checked::Pending => {}
 
-=== a new attempt is checked before it is counted among those running
+=== a new attempt does not say it is among those running
 file: crates/curl-core/src/conn/connect.rs
 witness: curl-core multi::tests::the_race_is_traced_as_c_s_happy_eyeballs
 --- old
-                let until = if at_once {
-                    None
-                } else {
-                    r.went_on(cx, of, delay)
-                };
+                    until: r.went_on(cx, of, delay),
 --- new
-                let until = if at_once {
-                    r.went_on(cx, of, delay)
-                } else {
-                    None
-                };
+                    until: None,
 
 === a new QUIC attempt is not counted among those running
 file: crates/curl-core/src/conn/connect.rs
@@ -350,6 +344,6 @@ witness: curl-core proto::http::tests::https_trace::a_connection_asks_for_its_en
 file: crates/curl-core/src/conn/connect.rs
 witness: curl-core proto::http::tests::https_trace::a_connection_asks_for_its_end_here_where_c_does
 --- old
-                    a.local = asked_local(route, socket);
+                self.local = asked_local(route, socket);
 --- new
-                    let _ = (route, socket);
+                let _ = route;

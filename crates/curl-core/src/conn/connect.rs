@@ -996,10 +996,6 @@ struct Attempt {
 enum Link {
     /// Its connect alone: TCP's, or a Unix socket's.
     Connect,
-    /// Its connect alone, done as it was asked for: decided as the race
-    /// looks, as C's `cf_tcp_connect` decides it in the call that asked,
-    /// without saying the attempt again.
-    Connected,
     /// A QUIC connection, decided by its handshake.
     Quic(Box<Quic>),
     /// The origin's QUIC connection before it is made, waiting for the
@@ -1016,7 +1012,7 @@ impl Link {
     /// The QUIC connection it holds, if it is over QUIC and made.
     fn quic(&self) -> Option<&Quic> {
         match self {
-            Link::Connect | Link::Connected | Link::Record(_) => None,
+            Link::Connect | Link::Record(_) => None,
             Link::Quic(q) => Some(q),
             Link::Tunnel(t) => Some(t.quic()),
         }
@@ -1028,7 +1024,7 @@ impl Link {
     /// the connection's yet (`adjust_pollset, sub-chain, POLLIN`).
     fn wants(&self) -> Events {
         match self {
-            Link::Connect | Link::Connected => Events::OUT,
+            Link::Connect => Events::OUT,
             Link::Quic(q) => q.wants(),
             Link::Tunnel(t) => t.quic().wants(),
             Link::Record(_) => Events::IN,
@@ -1082,10 +1078,9 @@ pub(crate) enum Drove {
 pub(crate) enum Progress {
     /// The name resolved: its answer is the machine's.
     Resolved(Found),
-    /// An attempt started on `remote`. Its socket connected `at_once`, or
-    /// its connect is in progress, to be polled when the transfer is next
-    /// run, as C polls it (`cf_tcp_connect` returns at once on
-    /// `EINPROGRESS`); the next attempt is due at `until`, as `Waiting`
+    /// An attempt started on `remote`. Its connection for early data is up
+    /// `at_once`, or its connect is in progress, to be looked at when the
+    /// transfer is next run; the next attempt is due at `until`, as `Waiting`
     /// has it.
     Trying {
         #[cfg_attr(
@@ -2072,32 +2067,33 @@ impl ConnectMachine {
         }
         let socket = Sock::new(socket, self.closer.clone());
         match connect {
-            Ok(connect) => {
-                let at_once = connect == Connect::Done;
+            // Looked at in the call that started it, whether or not the
+            // connect said it is done (`cf_tcp_connect`).
+            Ok(Connect::Done | Connect::InProgress) => {
                 r.attempts
                     .try_push(Attempt {
                         remote: remote.clone(),
                         socket,
                         knobs,
                         local,
-                        link: if at_once {
-                            Link::Connected
-                        } else {
-                            Link::Connect
-                        },
+                        link: Link::Connect,
                     })
                     .expect("reserved");
-                // Checked with those before it, the new attempt among
-                // them (`goto evaluate`), unless it connected at once.
-                let until = if at_once {
-                    None
-                } else {
-                    r.went_on(cx, of, delay)
-                };
+                let i = r.attempts.len() - 1;
+                match r.attempts[i].look(cx, component, &self.route) {
+                    None => {}
+                    Some(Ok(())) => return self.won(cx, setup, i, now),
+                    Some(Err(error)) => {
+                        let failure = r.attempts.remove(i).fail(cx, component, error)?;
+                        return r
+                            .failed(cx, of, Some(failure), ErrorKind::CouldntConnect)
+                            .map(|p| Drove::Connecting(self, p));
+                    }
+                }
                 let tried = Progress::Trying {
                     remote,
-                    at_once,
-                    until,
+                    at_once: false,
+                    until: r.went_on(cx, of, delay),
                 };
                 Ok(Drove::Connecting(self, tried))
             }
@@ -2504,7 +2500,7 @@ impl ConnectMachine {
         // A tunnel through an HTTP/3 proxy is the first hop's, the
         // handshakes over it still to be made.
         let (quic, tunnel) = match won.link {
-            Link::Connect | Link::Connected => (None, None),
+            Link::Connect => (None, None),
             Link::Record(_) => unreachable!("an attempt waiting for the record has not connected"),
             Link::Quic(quic) => (Some(quic), None),
             Link::Tunnel(tunnel) => (None, Some(tunnel)),
@@ -2632,7 +2628,7 @@ impl ConnectMachine {
             .enumerate()
             .filter_map(|(i, a)| match &mut a.link {
                 Link::Tunnel(t) => Some((i, &mut **t, a.socket.socket())),
-                Link::Connect | Link::Connected | Link::Quic(_) | Link::Record(_) => None,
+                Link::Connect | Link::Quic(_) | Link::Record(_) => None,
             })
     }
 
@@ -2890,9 +2886,8 @@ impl Racing {
         let route = dialing.route;
         for (i, a) in self.attempts.iter_mut().enumerate() {
             let socket = a.socket.socket();
-            // A tunnel's is said as the transfer drives it; one that
-            // connected as it was asked to is not entered again.
-            if !matches!(a.link, Link::Tunnel(_) | Link::Connected) {
+            // A tunnel's is said as the transfer drives it.
+            if !matches!(a.link, Link::Tunnel(_)) {
                 let (filters, n) = attempt_filters(dialing, true);
                 attempt_said(cx, &filters[..n], Some(socket.key()));
             }
@@ -2900,7 +2895,7 @@ impl Racing {
             // connected from the start; a tunnel's, as the transfer
             // drives it.
             match &mut a.link {
-                Link::Connect | Link::Connected => {}
+                Link::Connect => {}
                 // Its connect is put off again while the record is still
                 // to come; once it is known, the connection is made with
                 // its ECH configurations and its first flight sent
@@ -2943,37 +2938,11 @@ impl Racing {
                 }
                 Link::Tunnel(_) => continue,
             }
-            let fd = socket.key().get();
-            let mut watch = [SocketPoll::new(socket, Events::OUT)];
-            let revents = match cx.net().poll(&mut watch, &mut [], Duration::ZERO) {
-                Ok(_) => watch[0].revents(),
-                Err(error) => return Checked::Failed(i, error),
-            };
-            if revents.is_empty() {
-                cx.of(component, format_args!("not connected yet on fd={fd}"));
-                continue;
+            match a.look(cx, component, route) {
+                None => {}
+                Some(Ok(())) => return Checked::Won(i),
+                Some(Err(error)) => return Checked::Failed(i, error),
             }
-            // Writable alone, the connect is decided by the socket's
-            // error; with an error or a hang-up it failed.
-            let broken = [Events::ERR, Events::HUP, Events::PRI, Events::NVAL]
-                .into_iter()
-                .any(|e| revents.contains(e));
-            if broken {
-                cx.of(component, format_args!("poll/select error on fd={fd}"));
-            }
-            return match socket.take_error() {
-                Ok(None) if !broken => {
-                    // Its end here asked for again as it connected
-                    // (`cf_tcp_connect`), kept as the connection's.
-                    a.local = asked_local(route, socket);
-                    cx.of(component, format_args!("connected on fd={fd}"));
-                    Checked::Won(i)
-                }
-                // C fails it with whatever error the socket says, none
-                // included.
-                Ok(None) => Checked::Failed(i, io::Error::from_raw_os_error(0)),
-                Ok(Some(error)) | Err(error) => Checked::Failed(i, error),
-            };
         }
         Checked::Pending
     }
@@ -3052,6 +3021,49 @@ fn asked_local(route: &NetRoute, socket: &dyn Socket) -> Option<SocketAddr> {
 }
 
 impl Attempt {
+    /// Whether its socket, its connect started, is connected, or how the
+    /// connect failed, none while neither (`cf_tcp_connect`'s
+    /// `SOCKET_WRITABLE(sock, 0)`). The race is over `route`.
+    fn look(
+        &mut self,
+        cx: &mut dyn ConnCx,
+        component: Component,
+        route: &NetRoute,
+    ) -> Option<Result<(), io::Error>> {
+        let socket = self.socket.socket();
+        let fd = socket.key().get();
+        let mut watch = [SocketPoll::new(socket, Events::OUT)];
+        let revents = match cx.net().poll(&mut watch, &mut [], Duration::ZERO) {
+            Ok(_) => watch[0].revents(),
+            Err(error) => return Some(Err(error)),
+        };
+        if revents.is_empty() {
+            cx.of(component, format_args!("not connected yet on fd={fd}"));
+            return None;
+        }
+        // Writable alone, the connect is decided by the socket's error;
+        // with an error or a hang-up it failed.
+        let broken = [Events::ERR, Events::HUP, Events::PRI, Events::NVAL]
+            .into_iter()
+            .any(|e| revents.contains(e));
+        if broken {
+            cx.of(component, format_args!("poll/select error on fd={fd}"));
+        }
+        Some(match socket.take_error() {
+            Ok(None) if !broken => {
+                // Its end here asked for again as it connected
+                // (`cf_tcp_connect`), kept as the connection's.
+                self.local = asked_local(route, socket);
+                cx.of(component, format_args!("connected on fd={fd}"));
+                Ok(())
+            }
+            // C fails it with whatever error the socket says, none
+            // included.
+            Ok(None) => Err(io::Error::from_raw_os_error(0)),
+            Ok(Some(error)) | Err(error) => Err(error),
+        })
+    }
+
     /// The attempt failed with `error`: its socket is closed, its local
     /// address read first, as C reads it for the trace, and the failure
     /// traced as the attempt goes.
@@ -3088,7 +3100,7 @@ impl Attempt {
     /// (`cf_ip_attempt_free`).
     fn discard(self, cx: &mut dyn ConnCx, component: Component) {
         match &self.link {
-            Link::Connect | Link::Connected => {}
+            Link::Connect => {}
             Link::Quic(quic) => cx.of(quic.component(), format_args!("destroy")),
             // C's filter, its connection not made, says it goes too
             // (`cf_ngtcp2_destroy`).

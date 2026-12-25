@@ -279,11 +279,11 @@ witness: curl-core proto::http::tests::setup_trace::a_socks_wait_to_an_https_ori
 --- new
                 if false && held_apart {
 
-=== an attempt whose connect was done as it was asked for is entered again as the race looks
+=== a connect is not looked at in the call that starts it
 file: crates/curl-core/src/conn/connect.rs
 witness: curl-core proto::http::tests::unix_trace::a_connect_done_at_once_is_not_entered_again
 features: test-util
 --- old
-            if !matches!(a.link, Link::Tunnel(_) | Link::Connected) {
+                match r.attempts[i].look(cx, component, &self.route) {
 --- new
-            if !matches!(a.link, Link::Tunnel(_)) {
+                match None::<Result<(), io::Error>> {

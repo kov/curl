@@ -289,7 +289,7 @@
    ],
    "replace": [
     [
-     "(\\[PROTOCONNECTING\\] multi_done, terminating conn #\\d+ to \\S+, forbid=0, )close=[01](?=, premature=1, conn_multiplex=0$)",
+     "(\\[FAILED\\] multi_done, terminating conn #\\d+ to \\S+, forbid=0, )close=[01](?=, premature=1, conn_multiplex=0$)",
      "\\1close=C"
     ]
    ],
@@ -310,7 +310,7 @@
     "3690"
    ],
    "match": [
-    "\\[MULTI\\] \\[DO\\] -> \\[DOING\\]$"
+    "\\[MULTI\\] \\[DO\\] -> \\[DOING\\], err=\\d+$"
    ],
    "replace": [
     [
@@ -370,7 +370,7 @@
    ],
    "match": [
     "upload completely sent off",
-    "\\[(PERFORMING|DONE)\\] -> \\[(DONE|COMPLETED)\\]$",
+    "\\[(PERFORMING|DONE)\\] -> \\[(DONE|COMPLETED)\\], err=\\d+$",
     "\\[(PERFORMING|DONE)\\] multi_done",
     "(shutting down|closing) connection #0$"
    ],

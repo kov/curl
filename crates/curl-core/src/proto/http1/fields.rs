@@ -360,9 +360,6 @@ mod tests {
             let verified = verify_line(&line, number);
             proptest::prop_assert!(verified.is_err() || !line.contains(&0));
             proptest::prop_assert_eq!(verified, verify_bytewise(&line, number));
-            if let Some(v) = framing::content_type(&line) {
-                proptest::prop_assert!(within(v));
-            }
             if let Some(wait) = framing::retry_after(&line, now) {
                 proptest::prop_assert!(wait.as_secs() <= 6 * 3600);
             }

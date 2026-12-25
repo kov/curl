@@ -155,8 +155,9 @@ fn a_field_over_http_is_passed_over() {
 
 /// A head whose status is below 100, refused once it ends, changes nothing
 /// before then: its cookie is not stored, its HSTS and alternative
-/// service not kept, its retry wait and media type not taken, as C's
-/// `httpcode/100 >= 2` passes them over; a 200's are.
+/// service not kept, its retry wait not taken, as C's `httpcode/100 >= 2`
+/// passes them over; a 200's are. Its media type is read of the headers
+/// stored, which any head's are.
 #[test]
 fn a_head_below_100_sets_nothing() {
     for (status, kept) in [("042 X", false), ("200 OK", true)] {
@@ -201,8 +202,8 @@ fn a_head_below_100_sets_nothing() {
         let report = ran.easy.report();
         let wait = kept.then_some(std::time::Duration::from_secs(30));
         assert_eq!(report.retry_after(), wait, "{status}");
-        let media = kept.then_some(&b"text/x-early"[..]);
-        assert_eq!(report.content_type(), media, "{status}");
+        let media = &b"text/x-early"[..];
+        assert_eq!(report.content_type(), Some(media), "{status}");
     }
 }
 

@@ -882,19 +882,6 @@ fn bad_heads_of_the_suite() {
     assert_eq!(bad(1473), None, "a blank-led line 2 with a colon");
 }
 
-/// A media type is a line's, trimmed; an empty one is none.
-#[test]
-fn the_content_type_is_trimmed_and_an_empty_one_ignored() {
-    use crate::proto::http1::framing::content_type;
-    assert_eq!(content_type(b"Content-Type: a\r\n"), Some(&b"a"[..]));
-    assert_eq!(content_type(b"Content-Type:  \r\n"), None);
-    assert_eq!(
-        content_type(b"content-type:  text/html \r\n"),
-        Some(&b"text/html"[..])
-    );
-    assert_eq!(content_type(b"X-Content-Type: a\r\n"), None);
-}
-
 /// Announced trailers are noted.
 #[test]
 fn trailers_are_noted() {

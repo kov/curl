@@ -258,6 +258,23 @@ impl HeaderStore {
         Some(self.view(at, index, amount))
     }
 
+    /// The media type the last request's response gave, not a CONNECT's
+    /// nor an interim's (`getinfo_char`'s `CURLINFO_CONTENT_TYPE`): of
+    /// more `Content-Type:` lines than one, the last after the first that
+    /// is not blank.
+    pub(super) fn content_type(&self) -> Option<&[u8]> {
+        let mut values = self
+            .matching(b"Content-Type", HeaderOrigin::Header.into(), self.request)
+            .map(|(_, e)| self.text(&e.value));
+        let first = values.next()?;
+        let media = match values.next_back() {
+            None => first,
+            Some([]) => values.rfind(|v| !v.is_empty())?,
+            Some(last) => last,
+        };
+        (!media.is_empty()).then_some(media)
+    }
+
     fn request_number(&self, request: Request) -> Option<u16> {
         match request {
             Request::Last => Some(self.request),
@@ -273,7 +290,7 @@ impl HeaderStore {
         name: &'s [u8],
         origins: Origins,
         request: u16,
-    ) -> impl Iterator<Item = (usize, &'s Entry)> + 's {
+    ) -> impl DoubleEndedIterator<Item = (usize, &'s Entry)> + 's {
         self.entries.iter().enumerate().filter(move |(_, e)| {
             origins.contains(e.origin)
                 && e.request == request
@@ -342,6 +359,35 @@ mod tests {
     }
 
     const H: HeaderOrigin = HeaderOrigin::Header;
+
+    /// The media type is the last request's, trimmed, whatever an earlier
+    /// one's was: its one `Content-Type:` line's, or the last after the
+    /// first that is not blank; blank, it is none.
+    #[test]
+    fn the_content_type_is_the_last_request_s() {
+        let of = |requests: &[&[&[u8]]]| {
+            HeaderStore::of_requests(requests)
+                .content_type()
+                .map(<[u8]>::to_vec)
+        };
+        let (a, b): (&[u8], &[u8]) = (b"Content-Type: a\r\n", b"content-type:  b/c \r\n");
+        let blank: &[u8] = b"Content-Type:  \r\n";
+        let other: &[u8] = b"X-Content-Type: x\r\n";
+        assert_eq!(of(&[]), None);
+        assert_eq!(of(&[&[a, other]]), Some(b"a".to_vec()));
+        assert_eq!(of(&[&[a], &[b]]), Some(b"b/c".to_vec()));
+        assert_eq!(of(&[&[a], &[other]]), None);
+        assert_eq!(of(&[&[a, b]]), Some(b"b/c".to_vec()));
+        assert_eq!(of(&[&[a, b, blank, blank]]), Some(b"b/c".to_vec()));
+        assert_eq!(of(&[&[blank, a]]), Some(b"a".to_vec()));
+        assert_eq!(of(&[&[blank]]), None);
+        assert_eq!(of(&[&[a, blank]]), None);
+        let mut interim = HeaderStore::default();
+        interim.push(a, HeaderOrigin::Interim).unwrap();
+        interim.push(a, HeaderOrigin::Connect).unwrap();
+        interim.push(a, HeaderOrigin::Trailer).unwrap();
+        assert_eq!(interim.content_type(), None);
+    }
 
     #[test]
     fn a_line_is_split_into_name_and_trimmed_value() {

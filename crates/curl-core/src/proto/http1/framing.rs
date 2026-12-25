@@ -981,14 +981,6 @@ impl Meta {
     }
 }
 
-/// The media type a `Content-Type:` line gives, its blanks trimmed
-/// (`Curl_copy_header_value`); none for another line or an empty value,
-/// which C ignores.
-pub(crate) fn content_type(line: &[u8]) -> Option<&[u8]> {
-    value_of(line, b"Content-Type:")?;
-    fields::header_value(line).filter(|v| !v.is_empty())
-}
-
 /// The longest wait `Retry-After` is taken to ask for: six hours.
 const MAX_RETRY_AFTER: u64 = 6 * 3600;
 

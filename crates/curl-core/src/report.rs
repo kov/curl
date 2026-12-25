@@ -150,9 +150,6 @@ pub struct TransferReport {
     /// Where the last response's `Location:` points, resolved, when it
     /// was not followed (`info.wouldredirect`).
     redirect_url: Option<Vec<u8>>,
-    /// The last `Content-Type:` a response gave, not empty
-    /// (`info.contenttype`).
-    content_type: Option<Vec<u8>>,
     /// The ends of the connection last used (`info.primary`).
     primary: Option<Ends>,
     /// The connection the handle's transfer had last, unless the pool
@@ -344,22 +341,10 @@ impl TransferReport {
         self.response_code = Some(code);
     }
 
-    /// The media type of the last response that gave one
+    /// The media type the last request's response gave
     /// (`CURLINFO_CONTENT_TYPE`).
     pub fn content_type(&self) -> Option<&[u8]> {
-        self.content_type.as_deref()
-    }
-
-    /// The media type a final response's head gives.
-    pub(crate) fn set_content_type(
-        &mut self,
-        _: crate::proto::http::FinalHead,
-        value: &[u8],
-    ) -> Result<(), OutOfMemory> {
-        let mut owned = Vec::new();
-        owned.try_extend_from_slice(value)?;
-        self.content_type = Some(owned);
-        Ok(())
+        self.headers.content_type()
     }
 
     /// The ends of the connection the transfer last used

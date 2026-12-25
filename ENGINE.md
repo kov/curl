@@ -5742,8 +5742,8 @@ peer gets a protocol error, not an out-of-memory one.
   back once parsed, as C reads it back; the target, its path and query made at once; the protocol's state;
   the peer; the effective URL kept for the report; the answer for the host kept in the DNS
   cache (its name, its addresses, the answer shared, the cache's table); the connection, as
-  C's `connectdata`; the list of connect attempts; the socket; the request head; the receive buffer; the head parser's line; the
-  header store; and the content type. `Stream`, `Sock`, `Closer::System`, `Home` and an empty
+  C's `connectdata`; the list of connect attempts; the socket; the request head; the receive buffer; the head parser's line; and the
+  header store. `Stream`, `Sock`, `Closer::System`, `Home` and an empty
   `LayerStack` allocate nothing, so step 40 leaves the budget as it is.
 - The core's own part of an HTTPS GET is pinned over the fake TLS library
   (`HTTPS_FAKE_GET_BUDGET`, 52): the plain GET's 43, then the connection's `TlsIdentity`, made

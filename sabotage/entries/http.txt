@@ -1932,16 +1932,6 @@ witness: curl-core proto::http::tests::hsts::a_head_below_100_sets_nothing
                 if let Some(fin) = final_head.or(FinalHead::of(200))
                     && letter == Some(b'r')
 
-=== a media type is taken from any head
-file: crates/curl-core/src/proto/http.rs
-witness: curl-core proto::http::tests::hsts::a_head_below_100_sets_nothing
---- old
-                if let Some(fin) = final_head
-                    && letter == Some(b'c')
---- new
-                if let Some(fin) = final_head.or(FinalHead::of(200))
-                    && letter == Some(b'c')
-
 === Digest's state starting over for another peer is not said
 file: crates/curl-core/src/auth/http.rs
 witness: curl-core proto::http::tests::multi_trace::digest_starts_over_for_another_origin_only

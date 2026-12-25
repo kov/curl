@@ -376,13 +376,20 @@ witness: curl-core proto::http::tests::responses_end_as_c_ends_them
 
 --- new
 
-=== an empty media type is kept
-file: crates/curl-core/src/proto/http1/framing.rs
-witness: curl-core proto::http1::response::tests::the_content_type_is_trimmed_and_an_empty_one_ignored
+=== a blank media type hides the one before it
+file: crates/curl-core/src/report/headers.rs
+witness: curl-core report::headers::tests::the_content_type_is_the_last_request_s
 --- old
-    fields::header_value(line).filter(|v| !v.is_empty())
+            Some([]) => values.rfind(|v| !v.is_empty())?,
 --- new
-    fields::header_value(line)
+
+=== an earlier request's media type is taken for the last one's
+file: crates/curl-core/src/report/headers.rs
+witness: curl-core report::headers::tests::the_content_type_is_the_last_request_s
+--- old
+            .matching(b"Content-Type", HeaderOrigin::Header.into(), self.request)
+--- new
+            .matching(b"Content-Type", HeaderOrigin::Header.into(), 0)
 
 === a Digest value that cannot be held ends the challenge
 file: crates/curl-core/src/auth/digest.rs

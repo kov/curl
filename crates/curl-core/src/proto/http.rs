@@ -3031,14 +3031,6 @@ impl Request {
                 {
                     cx.report_mut().set_retry_after(fin, wait);
                 }
-                if let Some(fin) = final_head
-                    && letter == Some(b'c')
-                    && let Some(media) = framing::content_type(line.bytes)
-                {
-                    cx.report_mut()
-                        .set_content_type(fin, media)
-                        .map_err(|_| ErrorKind::OutOfMemory)?;
-                }
                 pipeline.header(cx, line.bytes, origin)?;
             }
             LineKind::End { .. } if ends => {

@@ -167,10 +167,9 @@ witness: curl-core deliver::tests::held_output_is_replayed_in_the_order_it_came
 file: crates/curl-core/src/deliver/held.rs
 witness: curl-core deliver::tests::output_written_while_held_goes_behind_it
 --- old
-        let joins = matches!(kind, OutKind::Body | OutKind::EmptyBody)
+        let joins = self.joins(kind);
 --- new
-        let joins = false
-            && matches!(kind, OutKind::Body | OutKind::EmptyBody)
+        let joins = false;
 
 === a write after held output skips the queue
 file: crates/curl-core/src/deliver/mod.rs
@@ -434,7 +433,7 @@ witness: curl-core proto::http::tests::write_trace::a_coded_body_held_at_the_gat
 file: crates/curl-core/src/deliver/mod.rs
 witness: curl-core proto::http::tests::write_trace::a_coded_body_held_at_the_gate_is_traced_as_it_is_held_and_flushed
 --- old
-            && held.last_kind().map(out_type) != Some(out_type(kind))
+            && !held.joins(kind)
 --- new
             && false
 

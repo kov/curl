@@ -1393,10 +1393,10 @@ impl ClientOut {
         bytes: &[u8],
         pausable: bool,
     ) -> Result<(), ErrorKind> {
-        // Output of another kind than the last held tries what is held
-        // first (`cw_out_do_write`).
+        // Output that does not join the last held tries what is held first
+        // (`cw_out_do_write`).
         if let OutState::Held(held) = &self.state
-            && held.last_kind().map(out_type) != Some(out_type(kind))
+            && !held.joins(kind)
         {
             self.replay(cx, pausable)?;
         }

@@ -80,18 +80,23 @@ impl HeldOutput {
         }
     }
 
-    /// Hold `data` after what is held; body joins body held just before
-    /// it, and an empty body one held just before it. Past the limit is
-    /// TooLarge ("pause buffer not large enough").
+    /// Whether output of `kind` joins the last entry held: body joins
+    /// body, and anything else is an entry of its own, an empty body
+    /// among them, as each is a write of its own (`cw_out_need_new_buf`).
+    pub(crate) fn joins(&self, kind: OutKind) -> bool {
+        let last = self.entries[self.first..].last();
+        kind == OutKind::Body && last.is_some_and(|e| e.kind == OutKind::Body)
+    }
+
+    /// Hold `data` after what is held, in its last entry or one of its
+    /// own (`joins`). Past the limit is TooLarge ("pause buffer not large
+    /// enough").
     pub(crate) fn append(&mut self, kind: OutKind, data: &[u8]) -> Result<(), ErrorKind> {
         if self.held + data.len() > self.limit {
             return Err(ErrorKind::TooLarge);
         }
         let start = self.bytes.len();
-        let joins = matches!(kind, OutKind::Body | OutKind::EmptyBody)
-            && self.entries[self.first..]
-                .last()
-                .is_some_and(|e| e.kind == kind);
+        let joins = self.joins(kind);
         if !joins {
             self.entries
                 .try_reserve(1)
@@ -163,11 +168,6 @@ impl HeldOutput {
     pub(crate) fn held(&self) -> usize {
         self.held
     }
-
-    /// What the last entry held goes to, if any is held.
-    pub(crate) fn last_kind(&self) -> Option<OutKind> {
-        self.entries[self.first..].last().map(|e| e.kind)
-    }
 }
 
 #[cfg(test)]
@@ -206,8 +206,8 @@ mod tests {
         assert!(h.is_empty());
     }
 
-    /// A WebSocket's empty frame held is an entry of its own, which an
-    /// empty frame after it joins but body does not: held, it is still
+    /// A WebSocket's empty frame held is an entry of its own, which
+    /// neither body nor another empty frame joins: held, each is still
     /// something to deliver.
     #[test]
     fn an_empty_body_is_held_apart_from_body() {
@@ -220,6 +220,7 @@ mod tests {
         assert_eq!(
             drain(&mut h),
             [
+                (OutKind::EmptyBody, Vec::new()),
                 (OutKind::EmptyBody, Vec::new()),
                 (OutKind::Body, b"ab".to_vec()),
                 (OutKind::EmptyBody, Vec::new()),

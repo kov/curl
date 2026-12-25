@@ -66,9 +66,17 @@ witness: curl-core proto::http1::response::tests::a_websocket_refused_says_its_c
 file: crates/curl-core/src/deliver/held.rs
 witness: curl-core deliver::held::tests::an_empty_body_is_held_apart_from_body
 --- old
-                .is_some_and(|e| e.kind == kind);
+        kind == OutKind::Body && last.is_some_and(|e| e.kind == OutKind::Body)
 --- new
-                .is_some_and(|e| e.kind == kind || e.kind == OutKind::Body);
+        kind == OutKind::Body && last.is_some()
+
+=== an empty frame held joins the one before it
+file: crates/curl-core/src/deliver/held.rs
+witness: curl-core deliver::held::tests::an_empty_body_is_held_apart_from_body
+--- old
+        kind == OutKind::Body && last.is_some_and(|e| e.kind == OutKind::Body)
+--- new
+        matches!(kind, OutKind::Body | OutKind::EmptyBody) && last.is_some_and(|e| e.kind == kind)
 
 === a raw send's size without CURLWS_OFFSET is ignored
 file: crates/curl-sys-abi/src/ws.rs

@@ -425,6 +425,9 @@ struct World {
     late_entry: usize,
     /// The trace says the writers' lines.
     trace_write: bool,
+    /// The library's messages go through the wire, each answer a byte the
+    /// server sent: over `ldaps:` and after STARTTLS they always do.
+    on_wire: bool,
 }
 
 impl Default for World {
@@ -444,6 +447,7 @@ impl Default for World {
             late: 0,
             late_entry: 0,
             trace_write: false,
+            on_wire: false,
         }
     }
 }
@@ -479,7 +483,7 @@ impl Ldap for FakeLdap {
 
     fn session(
         &self,
-        transport: crate::ldap::Transport<'_>,
+        _: Option<curl_os::socket::BorrowedSocket<'_>>,
         scheme: &[u8],
         url: &[u8],
     ) -> Result<Box<dyn Session>, SessionFailed> {
@@ -492,10 +496,7 @@ impl Ldap for FakeLdap {
         if let Some(code) = w.refuse {
             return Err(SessionFailed::Library(code));
         }
-        let wired = matches!(transport, crate::ldap::Transport::Wired(_));
-        if wired {
-            w.calls.push("wired from the start".into());
-        }
+        let wired = w.on_wire || scheme == b"ldaps";
         Ok(Box::new(FakeSession {
             world: self.0.clone(),
             next: 1,
@@ -554,8 +555,8 @@ impl FakeSession {
         self.world.lock().unwrap().calls.push(said);
     }
 
-    /// Once wired, each message goes through the wire as a line, as
-    /// the library's would.
+    /// Wired, each message goes through the wire as a line, as the
+    /// library's would.
     fn put(&self, wire: &mut dyn Wire, said: &str) {
         if !self.wired {
             return;
@@ -601,15 +602,6 @@ impl Session for FakeSession {
     fn set_max_incoming(&mut self, max: usize) -> Result<(), Refused> {
         self.call(format!("max {max}"));
         Ok(())
-    }
-
-    fn use_wire(&mut self) -> Result<(), Refused> {
-        self.wired = true;
-        Ok(())
-    }
-
-    fn uses_wire(&self) -> bool {
-        self.wired
     }
 
     fn bind(
@@ -689,6 +681,7 @@ impl Session for FakeSession {
         self.put(wire, "starttls");
         self.call("starttls".into());
         let code = self.world.lock().unwrap().starttls;
+        self.wired |= code == Code::SUCCESS;
         Ok(self.sent(vec![Answer::of(Kind::Extended, code)]))
     }
 
@@ -713,14 +706,16 @@ impl Session for FakeSession {
             }
         }
         match self.answers.front() {
-            Some((at, _)) if *at == id => {
-                // Once wired, each answer is a byte `A` the server sent,
-                // read through the wire.
-                if self.wired {
-                    let pending = wire.pending();
+            Some((at, answer)) if *at == id => {
+                // Wired, each answer is a byte `A` the server sent,
+                // read through the wire; STARTTLS's came in the clear.
+                if self.wired && answer.kind != Kind::Extended {
+                    if !wire.ready() {
+                        return Ok(None);
+                    }
                     let mut byte = [0];
                     match wire.recv(&mut byte) {
-                        Ok(1) if byte == *b"A" => self.call(format!("read, pending {pending}")),
+                        Ok(1) if byte == *b"A" => self.call("read".into()),
                         Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => return Ok(None),
                         other => {
                             self.call(format!("read {other:?} {byte:?}"));
@@ -887,11 +882,13 @@ fn run_driven(
         crate::handler::Handler::text(internal.clone()).unwrap(),
     );
     let mut e = Easy::new();
-    if trace_write {
-        let c = crate::components::Components::new().unwrap();
-        c.configure(b"write,read");
-        e.set_components(Some(c));
-    }
+    let c = crate::components::Components::new().unwrap();
+    c.configure(if trace_write {
+        b"ldap,write,read"
+    } else {
+        b"ldap"
+    });
+    e.set_components(Some(c));
     e.set_libraries(
         SharedLibraries::new(Libraries {
             ldap: Some(LdapLibrary::Fd(ldap)),
@@ -1280,6 +1277,59 @@ fn a_search_ends_through_the_writers() {
     );
 }
 
+/// TLS asked for over `ldaps:`, which has it, starts none inside it: no
+/// STARTTLS is sent, and the session binds at once. C sends one since
+/// upstream 558428bbd2.
+#[test]
+fn ldaps_starts_no_tls_inside_its_own() {
+    let (backend, tls) = fake_tls();
+    let ran = run_over(
+        URL.replace("ldap:", "ldaps:").as_str(),
+        Some(tls),
+        welcome_then(3),
+        one_entry,
+        |o| use_ssl(o, UseSsl::All),
+    );
+    assert_eq!(ran.result, Ok(()), "{}", ran.said);
+    assert_eq!(backend.log().handshakes, 1);
+    assert!(!ran.calls.contains(&"starttls".into()), "{:?}", ran.calls);
+}
+
+/// What the library reads and writes is traced as C's `oldap_cfio` traces
+/// it, and each look for the search's answer.
+#[test]
+fn what_goes_through_the_connection_is_traced() {
+    let (_, tls) = fake_tls();
+    let ran = run_over(
+        URL.replace("ldap:", "ldaps:").as_str(),
+        Some(tls),
+        welcome_then(3),
+        one_entry,
+        |_| {},
+    );
+    assert_eq!(ran.result, Ok(()), "{}", ran.said);
+    let lines: Vec<_> = ran
+        .said
+        .lines()
+        .filter(|l| l.starts_with("[LDAP]") && !l.contains("state change"))
+        .collect();
+    assert_eq!(
+        lines,
+        [
+            "[LDAP] cfio, send(len=15) -> 0, 15",
+            "[LDAP] cfio, data_ready: yes",
+            "[LDAP] cfio, recv(len=1) -> 0, 1",
+            "[LDAP] cfio, send(len=34) -> 0, 34",
+            "[LDAP] conn->do_recv(len=16384)",
+            "[LDAP] cfio, data_ready: yes (pending)",
+            "[LDAP] cfio, recv(len=1) -> 0, 1",
+            "[LDAP] conn->do_recv(len=16384)",
+            "[LDAP] cfio, data_ready: yes (pending)",
+            "[LDAP] cfio, recv(len=1) -> 0, 1",
+        ]
+    );
+}
+
 /// A transfer that ends before the search's result gives the search up.
 #[test]
 fn a_search_cut_short_is_abandoned() {
@@ -1345,37 +1395,6 @@ fn a_session_not_made_fails_the_connect() {
     );
 }
 
-/// A connection only made, over TLS, is refused once its handshake is
-/// done, as C's `oldap_ssl_connect` refuses it since upstream e17e3aa616:
-/// such a connection is for HTTP and WebSocket alone.
-#[test]
-fn a_connection_only_made_over_tls_is_refused() {
-    use crate::tls::fake::FakeTls;
-    let backend: &'static FakeTls = Box::leak(Box::new(FakeTls::new().unwrap()));
-    let tls = crate::libraries::Library::Static(backend as &dyn crate::tls::TlsBackend);
-    let ran = run_over(
-        "ldaps://127.0.0.1:PORT/dc=x",
-        Some(tls),
-        welcome_then(2),
-        |_| {},
-        |o| o.connect_only = crate::options::ConnectOnly::Yes,
-    );
-    assert_eq!(
-        ran.result,
-        Err(ErrorKind::BadFunctionArgument),
-        "{}",
-        ran.said
-    );
-    assert_eq!(backend.log().handshakes, 1, "the connection's TLS");
-    assert!(
-        !ran.calls
-            .iter()
-            .any(|c| c.starts_with("search") || c.starts_with("bind")),
-        "{:?}",
-        ran.calls
-    );
-}
-
 /// `ldaps:` needs a TLS library as well as LDAP's: without one it is
 /// disabled; with one the session is made once TLS is on, for `ldaps`.
 #[test]
@@ -1401,7 +1420,7 @@ fn ldaps_wants_a_tls_library_too() {
     );
     assert_eq!(ran.result, Ok(()), "{}", ran.said);
     assert_eq!(backend.log().handshakes, 1, "the connection's TLS");
-    assert_eq!(ran.calls[0], "session ldaps ldaps://127.0.0.1:8389");
+    assert_eq!(ran.calls[0], "session ldaps ldap://127.0.0.1:8389");
     assert!(
         ran.calls.iter().any(|c| c.starts_with("search")),
         "{:?}",
@@ -1431,7 +1450,7 @@ fn fake_tls() -> (
 
 /// Over TLS the session reads and writes through the connection's
 /// layers: what it sends reaches the server through TLS, each answer
-/// is read back through it, and bytes TLS holds are said pending.
+/// is read back through it, bytes TLS holds among them.
 #[test]
 fn over_tls_the_session_uses_the_connection_s_layers() {
     let (_, tls) = fake_tls();
@@ -1445,16 +1464,12 @@ fn over_tls_the_session_uses_the_connection_s_layers() {
     );
     assert_eq!(ran.result, Ok(()), "{}", ran.said);
     assert_eq!(ran.body, b"DN: cn=a,dc=x\n\tcn: a\n\n\n");
-    let reads: Vec<_> = ran.calls.iter().filter(|c| c.starts_with("read")).collect();
-    // The first read finds nothing in TLS yet; the record it decrypts
-    // holds the answers after.
-    assert_eq!(
-        reads,
-        [
-            "read, pending false",
-            "read, pending true",
-            "read, pending true"
-        ]
+    let reads = ran.calls.iter().filter(|c| *c == "read").count();
+    assert_eq!(reads, 3, "{:?}", ran.calls);
+    assert!(
+        ran.calls[0].starts_with("session ldaps ldap://"),
+        "{:?}",
+        ran.calls
     );
     let sent = crate::tls::fake::read_client(&talk.received()).unwrap();
     let sent = String::from_utf8_lossy(&sent);
@@ -1464,10 +1479,9 @@ fn over_tls_the_session_uses_the_connection_s_layers() {
     );
 }
 
-/// Through an HTTPS proxy the session is on the connection's layers from
-/// the start: its bind and search go inside the proxy's TLS after the
-/// CONNECT, never in clear, and its answers come back out of it. C hands
-/// libldap the socket under the proxy's TLS.
+/// Through an HTTPS proxy too the session is on the connection's layers:
+/// its bind and search go inside the proxy's TLS after the CONNECT, never
+/// in clear, and its answers come back out of it.
 #[test]
 fn through_an_https_proxy_the_session_uses_the_proxy_s_tls() {
     use crate::tls::fake::{self, WELCOME};
@@ -1475,7 +1489,11 @@ fn through_an_https_proxy_the_session_uses_the_proxy_s_tls() {
     let answer = fake::records(b"HTTP/1.1 200 Connection established\r\n\r\n").unwrap();
     let answers = fake::records(b"AAA").unwrap();
     let talk = Conversation::replies(&[WELCOME, &answer, &answers], false).per_send();
-    let ran = run_over(URL, Some(tls), talk.clone(), one_entry, |o| {
+    let on_wire = |w: &mut World| {
+        one_entry(w);
+        w.on_wire = true;
+    };
+    let ran = run_over(URL, Some(tls), talk.clone(), on_wire, |o| {
         o.set_proxy_url(Some(format!("https://127.0.0.1:{PORT}").into_bytes()))
             .unwrap();
         credentials(o, b"u:secret");
@@ -1483,7 +1501,6 @@ fn through_an_https_proxy_the_session_uses_the_proxy_s_tls() {
     assert_eq!(ran.result, Ok(()), "{}", ran.said);
     assert_eq!(ran.body, b"DN: cn=a,dc=x\n\tcn: a\n\n\n");
     assert_eq!(backend.log().handshakes, 1, "the proxy's TLS");
-    assert_eq!(ran.calls[1], "wired from the start", "{:?}", ran.calls);
     let wire = talk.received();
     let sent = fake::read_client(&wire).unwrap();
     let sent = String::from_utf8_lossy(&sent).into_owned();

@@ -1571,6 +1571,7 @@ mod tests {
         assert!(on(&["x", "-v", "--trace-ids"]).0);
         let protocol = [
             "FTP",
+            "LDAP",
             "SMTP",
             "SSH",
             "WS",

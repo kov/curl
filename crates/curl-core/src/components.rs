@@ -31,6 +31,7 @@ pub enum Component {
     Timer,
     Threads,
     Ftp,
+    Ldap,
     Smtp,
     Ssls,
     Ssh,
@@ -78,7 +79,7 @@ enum Category {
 
 impl Component {
     /// Every component, in the order C's tables list them.
-    pub const ALL: [Component; 31] = [
+    pub const ALL: [Component; 32] = [
         Component::Ids,
         Component::Multi,
         Component::Read,
@@ -88,6 +89,7 @@ impl Component {
         Component::Timer,
         Component::Threads,
         Component::Ftp,
+        Component::Ldap,
         Component::Smtp,
         Component::Ssls,
         Component::Ssh,
@@ -125,6 +127,7 @@ impl Component {
             Component::Timer => "TIMER",
             Component::Threads => "THREADS",
             Component::Ftp => "FTP",
+            Component::Ldap => "LDAP",
             Component::Smtp => "SMTP",
             Component::Ssls => "SSLS",
             Component::Ssh => "SSH",
@@ -168,6 +171,7 @@ impl Component {
             | Component::HappyEyeballs
             | Component::Ssl => Category::Network,
             Component::Ftp
+            | Component::Ldap
             | Component::Smtp
             | Component::Ssh
             | Component::Ws
@@ -209,6 +213,7 @@ impl Component {
                 | Component::Timer
                 | Component::Threads
                 | Component::Ftp
+                | Component::Ldap
                 | Component::Smtp
                 | Component::Ssls
                 | Component::Ssh
@@ -409,6 +414,7 @@ mod tests {
             on(&[b"protocol"]),
             [
                 "FTP",
+                "LDAP",
                 "SMTP",
                 "SSH",
                 "WS",

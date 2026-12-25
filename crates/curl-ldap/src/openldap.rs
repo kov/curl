@@ -1,8 +1,7 @@
 //! LDAP from OpenLDAP's libldap (`lib/openldap.c`): the URL's search, a
-//! session over a copy of the connection's socket, its binds, searches
-//! and the messages answering them, and the layer through which a
-//! session over TLS reads and writes the connection's layers. The calls
-//! are libldap's, one for one with C's.
+//! session over the connection, its binds, searches and the messages
+//! answering them, and the layer through which it reads and writes the
+//! connection's layers. The calls are libldap's, one for one with C's.
 
 #![allow(unsafe_code)]
 #![cfg_attr(test, allow(clippy::disallowed_methods, clippy::disallowed_macros))]
@@ -11,7 +10,7 @@ use core::cell::Cell;
 use core::ffi::{c_char, c_int, c_void};
 use core::marker::PhantomData;
 use core::ptr;
-use std::os::fd::{BorrowedFd, FromRawFd as _, IntoRawFd as _, OwnedFd};
+use std::os::fd::{AsRawFd as _, BorrowedFd};
 
 use curl_alloc::{OutOfMemory, TryVec as _};
 
@@ -19,7 +18,7 @@ use crate::common::{self, CSearch, bytes, copied, scope_number, terminated};
 use crate::sys;
 use curl_core::ldap::{
     Attribute, Code, Kind, Ldap, Mech, Message, MsgId, Refused, Search, Session, SessionFailed,
-    Transport, UrlError, Version, Wire,
+    UrlError, Version, Wire,
 };
 
 /// libldap, as C's build uses it.
@@ -47,11 +46,11 @@ impl Ldap for Libldap {
 
     fn session(
         &self,
-        transport: Transport<'_>,
+        socket: Option<BorrowedFd<'_>>,
         scheme: &[u8],
         url: &[u8],
     ) -> Result<Box<dyn Session>, SessionFailed> {
-        let made = Libsession::new(transport, scheme, url)?;
+        let made = Libsession::new(socket, scheme, url)?;
         // A box that cannot be made drops the session, which frees it.
         match curl_alloc::try_box(made) {
             Ok(b) => {
@@ -63,12 +62,11 @@ impl Ldap for Libldap {
     }
 }
 
-/// Where a session over the connection's layers finds the wire of the
-/// call it is in: set for that call only, none between calls. Boxed, so
+/// Where a session's layer finds the wire of the call it is in: set for that call only, none between calls. Boxed, so
 /// its address, the layer's private pointer, stays put.
 struct Slot {
     wire: Cell<Option<*mut (dyn Wire + 'static)>>,
-    /// The layer's last send would have blocked: the TLS below must be
+    /// The layer's last send would have blocked: a TLS below must be
     /// given those bytes again, whole, before any other
     /// (`li->send_blocked`).
     send_blocked: Cell<bool>,
@@ -78,8 +76,6 @@ struct Slot {
 struct Libsession {
     ld: *mut sys::LDAP,
     slot: Box<Slot>,
-    /// Its layer over the connection's is on (C's `ssl_installed`).
-    wired: bool,
     /// It unbound, and is freed.
     unbound: bool,
 }
@@ -87,7 +83,6 @@ struct Libsession {
 impl core::fmt::Debug for Libsession {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.debug_struct("Libsession")
-            .field("wired", &self.wired)
             .field("unbound", &self.unbound)
             .finish_non_exhaustive()
     }
@@ -99,11 +94,27 @@ impl core::fmt::Debug for Libsession {
 unsafe impl Send for Libsession {}
 
 impl Libsession {
-    /// A session over a copy of `transport`'s socket, for `url` of
-    /// `scheme`, with its layer on if the socket's bytes are not the
-    /// connection's.
+    /// A session for `url` of `scheme`, its layer in place of the
+    /// library's own over `socket`.
     fn new(
-        transport: Transport<'_>,
+        socket: Option<BorrowedFd<'_>>,
+        scheme: &[u8],
+        url: &[u8],
+    ) -> Result<Libsession, SessionFailed> {
+        let mut made = Libsession::over_socket(socket, scheme, url)?;
+        // Without its layer, the session is freed with no socket: the
+        // library's own would write to the connection's and close it.
+        if made.use_wire().is_err() {
+            made.forget_socket();
+            return Err(SessionFailed::NoWire);
+        }
+        Ok(made)
+    }
+
+    /// The library's session, as it makes it: its own layer reads, writes
+    /// and closes `socket`.
+    fn over_socket(
+        socket: Option<BorrowedFd<'_>>,
         scheme: &[u8],
         url: &[u8],
     ) -> Result<Libsession, SessionFailed> {
@@ -118,43 +129,53 @@ impl Libsession {
             Ok(slot) => slot,
             Err(OutOfMemory) => return nomem,
         };
-        let (socket, wired) = match transport {
-            Transport::Bare(socket) => (socket, false),
-            Transport::Wired(socket) => (socket, true),
-        };
-        let socket: BorrowedFd<'_> = socket.ok_or(SessionFailed::NoCopy)?;
-        // A copy of its own, close-on-exec (`F_DUPFD_CLOEXEC`): libldap
-        // closes it as the session is freed.
-        let copy: OwnedFd = socket
-            .try_clone_to_owned()
-            .map_err(|_| SessionFailed::NoCopy)?;
+        let socket = socket.ok_or(SessionFailed::NoSocket)?.as_raw_fd();
         // SAFETY: a C string.
         let proto = unsafe { sys::ldap_pvt_url_scheme2proto(scheme.as_ptr().cast::<c_char>()) };
-        let raw = copy.into_raw_fd();
         let mut ld: *mut sys::LDAP = ptr::null_mut();
-        // SAFETY: a socket of ours, a C string, and where the session goes.
+        // SAFETY: an open socket, a C string, and where the session goes.
         let rc =
-            unsafe { sys::ldap_init_fd(raw, proto, url.as_ptr().cast::<c_char>(), &raw mut ld) };
+            unsafe { sys::ldap_init_fd(socket, proto, url.as_ptr().cast::<c_char>(), &raw mut ld) };
         if rc != sys::LDAP_SUCCESS {
-            // SAFETY: the copy, not taken by a session it did not make:
-            // ours to close, once.
-            drop(unsafe { OwnedFd::from_raw_fd(raw) });
             return Err(SessionFailed::Library(Code(rc)));
         }
-        let mut made = Libsession {
+        Ok(Libsession {
             ld,
             slot,
-            wired: false,
             unbound: false,
+        })
+    }
+
+    /// Put the session's layer on its buffer, over the connection's, and
+    /// take the library's own off, so that nothing but the layer reads,
+    /// writes or closes the socket (`oldap_use_cf_io`).
+    fn use_wire(&mut self) -> Result<(), Refused> {
+        let sb = self.sockbuf().ok_or(Refused)?;
+        let slot: *const Slot = &*self.slot;
+        let layer = (&raw const LAYER).cast_mut();
+        // SAFETY: the session's buffer; the layer's functions are a
+        // static's, and its private pointer is the slot, which the
+        // session owns and outlives the layer on its buffer.
+        let rc = unsafe {
+            sys::ber_sockbuf_add_io(
+                sb,
+                layer,
+                sys::LBER_SBIOD_LEVEL_PROVIDER,
+                slot.cast_mut().cast::<c_void>(),
+            )
         };
-        // Its layer on before it says anything, where the socket is not
-        // the connection's bytes. Without it, the session is freed with
-        // no socket, so that its unbind reaches nothing.
-        if wired && made.use_wire().is_err() {
-            made.forget_socket();
-            return Err(SessionFailed::NoWire);
+        if rc != 0 {
+            return Err(Refused);
         }
-        Ok(made)
+        // SAFETY: the session's buffer, and the library's own layer.
+        let rc = unsafe {
+            sys::ber_sockbuf_remove_io(
+                sb,
+                &raw mut sys::ber_sockbuf_io_tcp,
+                sys::LBER_SBIOD_LEVEL_PROVIDER,
+            )
+        };
+        if rc != 0 { Err(Refused) } else { Ok(()) }
     }
 
     /// Run `f` on the session with `wire` in its slot, for the layer over
@@ -173,38 +194,23 @@ impl Libsession {
         r
     }
 
-    /// Close the session's copy of the socket and leave it none, so that
-    /// nothing it sends after reaches the connection: its writes to no
-    /// socket fail.
+    /// Leave the session no socket, so that nothing it sends after
+    /// reaches the connection and nothing it closes is the connection's:
+    /// its writes to no socket fail.
     fn forget_socket(&mut self) {
-        let (Some(sb), Some(fd)) = (self.sockbuf(), self.socket()) else {
+        let Some(sb) = self.sockbuf() else {
             return;
         };
         let mut none: sys::ber_socket_t = -1;
-        // SAFETY: as above, and the socket that is none (`AC_SOCKET_INVALID`).
-        let rc = unsafe {
+        // SAFETY: the session's buffer, and the socket that is none
+        // (`AC_SOCKET_INVALID`).
+        unsafe {
             sys::ber_sockbuf_ctrl(
                 sb,
                 sys::LBER_SB_OPT_SET_FD,
                 (&raw mut none).cast::<c_void>(),
             )
         };
-        if rc == 1 {
-            // SAFETY: the copy the session was given, which it no longer
-            // holds: ours to close, once.
-            drop(unsafe { OwnedFd::from_raw_fd(fd) });
-        }
-    }
-
-    /// The socket the session holds, if any.
-    fn socket(&mut self) -> Option<sys::ber_socket_t> {
-        let sb = self.sockbuf()?;
-        let mut fd: sys::ber_socket_t = -1;
-        // SAFETY: the session's buffer, and where its socket goes.
-        let rc = unsafe {
-            sys::ber_sockbuf_ctrl(sb, sys::LBER_SB_OPT_GET_FD, (&raw mut fd).cast::<c_void>())
-        };
-        (rc == 1 && fd >= 0).then_some(fd)
     }
 
     /// The session's socket buffer, which its layers are on.
@@ -234,8 +240,8 @@ impl Libsession {
 
 impl Drop for Libsession {
     fn drop(&mut self) {
-        // Its layer, if on, finds no wire: an unbind over TLS fails to
-        // be sent, and the session is freed all the same.
+        // Its layer finds no wire: the unbind fails to be sent, and the
+        // session is freed all the same.
         self.unbind_now();
     }
 }
@@ -282,31 +288,6 @@ impl Session for Libsession {
             )
         };
         if rc != 0 { Ok(()) } else { Err(Refused) }
-    }
-
-    fn use_wire(&mut self) -> Result<(), Refused> {
-        let sb = self.sockbuf().ok_or(Refused)?;
-        let slot: *const Slot = &*self.slot;
-        // SAFETY: the session's buffer; the layer's functions are a
-        // static's, and its private pointer is the slot, which the
-        // session owns and outlives the layer on its buffer.
-        let rc = unsafe {
-            sys::ber_sockbuf_add_io(
-                sb,
-                (&raw const LAYER).cast_mut(),
-                sys::LBER_SBIOD_LEVEL_TRANSPORT,
-                slot.cast_mut().cast::<c_void>(),
-            )
-        };
-        if rc != 0 {
-            return Err(Refused);
-        }
-        self.wired = true;
-        Ok(())
-    }
-
-    fn uses_wire(&self) -> bool {
-        self.wired
     }
 
     fn bind(
@@ -624,8 +605,8 @@ impl Message for Libmessage<'_> {
     }
 }
 
-/// The layer through which a session over TLS reads and writes: C's
-/// `ldapsb_tls`, the slot its private pointer.
+/// The layer through which a session reads and writes: C's
+/// `oldap_cfio`, the slot its private pointer.
 static LAYER: sys::Sockbuf_IO = sys::Sockbuf_IO {
     sbi_setup: layer_setup,
     sbi_remove: layer_remove,
@@ -684,8 +665,7 @@ unsafe extern "C" fn layer_remove(sbiod: *mut sys::Sockbuf_IO_Desc) -> c_int {
     0
 }
 
-/// Nothing to close: the socket below is the session's copy, which the
-/// library's own layer under this one closes.
+/// Nothing to close: the socket is the connection's.
 unsafe extern "C" fn layer_close(_: *mut sys::Sockbuf_IO_Desc) -> c_int {
     0
 }
@@ -700,7 +680,7 @@ unsafe extern "C" fn layer_ctrl(
     }
     // SAFETY: the library's descriptor of this layer.
     match unsafe { wire_of(sbiod) } {
-        Some(wire) => c_int::from(wire.pending()),
+        Some(wire) => c_int::from(wire.ready()),
         None => 0,
     }
 }

@@ -34,11 +34,11 @@ impl Ldap for NoLdap {
 
     fn session(
         &self,
-        _: crate::ldap::Transport<'_>,
+        _: Option<curl_os::socket::BorrowedSocket<'_>>,
         _: &[u8],
         _: &[u8],
     ) -> Result<Box<dyn LdapSession>, SessionFailed> {
-        Err(SessionFailed::NoCopy)
+        Err(SessionFailed::NoSocket)
     }
 
     fn describe(&self, _: Code) -> &'static [u8] {

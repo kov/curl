@@ -2,9 +2,9 @@
 //! search, sent once the connection is bound, and each entry the server
 //! answers with written as LDIF, as C writes it.
 //!
-//! The library does the protocol: the connection's state is its session
-//! over a copy of the socket, which over TLS reads and writes through
-//! the connection's layers instead ([`crate::ldap::Wire`]). A connection
+//! The library does the protocol: the connection's state is its session,
+//! which reads and writes through the connection's layers
+//! ([`crate::ldap::Wire`]), whatever they are. A connection
 //! binds as it connects, simply, by SASL where a mechanism is asked for,
 //! or not at all; over `ldap:` it may first be upgraded to TLS
 //! (STARTTLS).
@@ -16,20 +16,21 @@ use super::ready::{ConnReady, Skipped};
 use super::{Connect, DoPhase, DoStep, Finish, ProtoStep, Waiting};
 use crate::auth::creds::{Credentials, Takes};
 use crate::auth::sasl::{self, Mechs, Progress, Sasl, SaslError};
+use crate::components::Component;
 use crate::conn::io::{Events, Sent};
 use crate::conn::layer::LayerCx;
 use crate::conn::line::LineConn;
 use crate::conn::mux::Carrier;
 use crate::conn::{ConnLease, RecvFailed, RouteCold};
 use crate::deliver::{self, Pause, Pipeline, Reach};
-use crate::error::{ErrorKind, UrlErrorKind, url_error};
+use crate::error::{AGAIN_NUMBER, ErrorKind, UrlErrorKind, url_error};
 use crate::ldap::{
     Code, Kind, Ldap, LdapLibrary, Mech, Message, MsgId, Scope, Search, Session, SessionFailed,
-    Transport, UrlError, Version, Wire,
+    UrlError, Version, Wire,
 };
 use crate::multi::Host;
 use crate::multi::state::StepCx;
-use crate::options::{ConnectOnly, UseSsl};
+use crate::options::UseSsl;
 use crate::trace;
 use crate::url::{GetOptions, Part, Url};
 
@@ -87,8 +88,6 @@ pub(crate) struct Request {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum State {
     Stop,
-    /// TLS from the start, under way.
-    Ssl,
     /// STARTTLS sent.
     StartTls,
     /// STARTTLS's handshake under way.
@@ -108,7 +107,6 @@ impl State {
     fn name(self) -> &'static str {
         match self {
             State::Stop => "STOP",
-            State::Ssl => "SSL",
             State::StartTls => "STARTTLS",
             State::Tls => "TLS",
             State::Mechs => "MECHS",
@@ -134,8 +132,7 @@ pub(crate) struct LdapConn {
 }
 
 impl LdapConn {
-    /// Unbind, through the connection's layers if the session reads and
-    /// writes through them (`oldap_disconnect`): said whether the
+    /// Unbind, through the connection's layers (`oldap_disconnect`): said whether the
     /// connection is dead or not, as C's ignores it.
     pub(crate) fn goodbye(&mut self, cx: &mut dyn LayerCx, below: Carrier<'_>) {
         let mut wire = ConnWire { cx, carrier: below };
@@ -143,16 +140,38 @@ impl LdapConn {
     }
 }
 
-/// The connection's layers, as a session over TLS reads and writes them
-/// (C's `li->recv` and `li->send`, under `ldapsb_tls`).
+/// The connection's layers, as a session reads and writes them, each
+/// traced (`oldap_cfio`'s `ldapsb_cfio_read`, `ldapsb_cfio_write` and
+/// `ldapsb_cfio_ctrl`).
 struct ConnWire<'a, 'c> {
     cx: &'a mut dyn LayerCx,
     carrier: Carrier<'c>,
 }
 
+impl ConnWire<'_, '_> {
+    fn trace(&mut self, line: core::fmt::Arguments<'_>) {
+        if let Some(trace) = self.cx.trace() {
+            trace.line(Component::Ldap, line);
+        }
+    }
+
+    /// What a `call` of `len` bytes came to, by C's number for it.
+    fn said(&mut self, call: &str, len: usize, (code, n): (u16, usize)) {
+        self.trace(format_args!("cfio, {call}(len={len}) -> {code}, {n}"));
+    }
+}
+
 impl Wire for ConnWire<'_, '_> {
     fn recv(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
-        match self.carrier.recv_into(self.cx, buf) {
+        let read = self.carrier.recv_into(self.cx, buf);
+        let came = match &read {
+            Ok(Some(n)) => (0, *n),
+            Ok(None) => (AGAIN_NUMBER, 0),
+            Err(RecvFailed::Os(_)) => (ErrorKind::RecvError.number(), 0),
+            Err(RecvFailed::OutOfMemory) => (ErrorKind::OutOfMemory.number(), 0),
+        };
+        self.said("recv", buf.len(), came);
+        match read {
             Ok(Some(n)) => Ok(n),
             Ok(None) => Err(std::io::ErrorKind::WouldBlock.into()),
             Err(RecvFailed::Os(e)) => Err(e),
@@ -164,15 +183,30 @@ impl Wire for ConnWire<'_, '_> {
         if bytes.is_empty() {
             return Ok(0);
         }
-        match self.carrier.send(self.cx, bytes)? {
+        let sent = self.carrier.send(self.cx, bytes);
+        let went = match &sent {
+            Ok(Sent::Bytes(n)) => (0, n.get()),
+            Ok(Sent::WouldBlock) => (AGAIN_NUMBER, 0),
+            Err(_) => (ErrorKind::SendError.number(), 0),
+        };
+        self.said("send", bytes.len(), went);
+        match sent? {
             Sent::Bytes(n) => Ok(n.get()),
             Sent::WouldBlock => Err(std::io::ErrorKind::WouldBlock.into()),
         }
     }
 
-    fn pending(&mut self) -> bool {
+    fn ready(&mut self) -> bool {
         use crate::conn::part::Lower as _;
-        self.carrier.reborrow().data_pending()
+        let pending = self.carrier.reborrow().data_pending();
+        let ready = pending || self.carrier.ready_now(Events::IN);
+        let said = match (ready, pending) {
+            (true, true) => "yes (pending)",
+            (true, false) => "yes",
+            (false, _) => "no",
+        };
+        self.trace(format_args!("cfio, data_ready: {said}"));
+        ready
     }
 }
 
@@ -422,21 +456,18 @@ impl Request {
 
     /// Move the state on, said as C's debug build says it (`oldap_state`).
     fn to<H: Host>(cx: &mut LoginCx<'_, '_, H>, lc: &mut LdapConn, state: State) {
-        if lc.state != state {
-            cx.debug_info(format_args!(
-                "LDAP {:p} state change from {} to {}",
-                lc as *const LdapConn,
-                lc.state.name(),
-                state.name()
-            ));
+        if lc.state != state && cfg!(feature = "debug-hooks") {
+            cx.of(
+                Component::Ldap,
+                format_args!("state change from {} to {}", lc.state.name(), state.name()),
+            );
         }
         lc.state = state;
     }
 
     /// The connection's LDAP state, made the first time, and its set-up
-    /// begun (`oldap_connect`): the session over a copy of its socket,
-    /// set to version 3, no referrals and the largest message; then TLS,
-    /// STARTTLS or the bind.
+    /// begun (`oldap_connect`): the session, set to version 3, no
+    /// referrals and the largest message; then STARTTLS or the bind.
     fn connect_first<H: Host>(
         &mut self,
         cx: &mut LoginCx<'_, '_, H>,
@@ -453,12 +484,16 @@ impl Request {
         } else {
             self.base.peer().name()
         };
+        // Over TLS the library's scheme is `ldap`, or it might think of
+        // making TLS itself.
+        let over_tls = lease.get().carrier().over_tls();
+        let named = if over_tls { "ldap" } else { scheme.name() };
         let mut hosturl = Vec::new();
         let port = curl_alloc::try_format(format_args!(":{}", self.base.peer().port()))
             .map_err(|_| ErrorKind::OutOfMemory)?;
         let oom = |_| ErrorKind::OutOfMemory;
         hosturl
-            .try_extend_from_slice(scheme.name().as_bytes())
+            .try_extend_from_slice(named.as_bytes())
             .map_err(oom)?;
         hosturl.try_extend_from_slice(b"://").map_err(oom)?;
         hosturl.try_extend_from_slice(host).map_err(oom)?;
@@ -466,20 +501,18 @@ impl Request {
             .try_extend_from_slice(port.as_bytes())
             .map_err(oom)?;
         let carrier = lease.get().carrier();
-        // The library reads and writes the socket itself only where
-        // nothing works on its bytes; C hands it the socket whatever is
-        // layered over it, an HTTPS proxy's TLS among them.
-        let transport = match carrier.bare_socket() {
-            Some(socket) => Transport::Bare(socket.descriptor()),
-            None => match carrier.stream_socket() {
-                Some(socket) => Transport::Wired(socket.descriptor()),
-                None => return Err(ErrorKind::CouldntConnect),
-            },
+        let Some(socket) = carrier.stream_socket() else {
+            return Err(ErrorKind::CouldntConnect);
         };
-        let made = library.session(transport, scheme.name().as_bytes(), &hosturl);
+        let made = library.session(socket.descriptor(), scheme.name().as_bytes(), &hosturl);
         let mut session = match made {
-            Err(SessionFailed::NoCopy) => return Err(ErrorKind::CouldntConnect),
-            Err(SessionFailed::NoWire) => return Err(ErrorKind::FailedInit),
+            Err(SessionFailed::NoSocket) => return Err(ErrorKind::CouldntConnect),
+            Err(SessionFailed::NoWire) => {
+                return Err(cx.fail(
+                    ErrorKind::FailedInit,
+                    format_args!("error adding provider sockbuf"),
+                ));
+            }
             Err(SessionFailed::Library(code)) => {
                 return Err(cx.fail_with(
                     ErrorKind::CouldntConnect,
@@ -497,7 +530,10 @@ impl Request {
         session.set_version(Version::V3);
         session.set_no_referrals();
         if session.set_max_incoming(MAX_INCOMING).is_err() {
-            return Err(ErrorKind::FailedInit);
+            return Err(cx.fail(
+                ErrorKind::FailedInit,
+                format_args!("error setting receive limit on openldap's sockbuf"),
+            ));
         }
         let lc = LdapConn {
             session,
@@ -508,12 +544,10 @@ impl Request {
         };
         let line = curl_alloc::try_box(LineConn::Ldap(lc)).map_err(|_| ErrorKind::OutOfMemory)?;
         lease.get().put_line(line);
-        let over_tls = lease.get().carrier().over_tls();
-        if over_tls {
-            return self.ssl_connect(cx, lease, State::Ssl).map(|_| ());
-        }
         let use_ssl = RouteCold::of(&route).use_ssl;
-        if use_ssl != UseSsl::None {
+        // The connection's TLS is made before the protocol connects: there
+        // is none to start.
+        if use_ssl != UseSsl::None && !over_tls {
             let started = self.perform_starttls(cx, lease);
             if started.is_ok() || use_ssl != UseSsl::Try {
                 return started;
@@ -664,41 +698,26 @@ impl Request {
             .map_err(|code| map_error(code, ErrorKind::LdapCannotBind))
     }
 
-    /// Make TLS on, or move its handshake on, and once it is done read
-    /// and write through it (`oldap_ssl_connect`): whether it is done.
-    fn ssl_connect<H: Host>(
+    /// Start TLS over the connection, or move its handshake on
+    /// (`Curl_conn_connect`): whether it is done. C stays in STARTTLS
+    /// meanwhile and reads the handshake's bytes as LDAP.
+    fn upgrade<H: Host>(
         &mut self,
         cx: &mut LoginCx<'_, '_, H>,
         lease: &mut ConnLease,
-        state: State,
     ) -> Result<bool, ErrorKind> {
-        let done = if lease.get().carrier().over_tls() && state == State::Ssl {
-            // The connection's TLS is made before the protocol connects.
-            true
-        } else {
-            let upgrade = lease.conn().net_route().and_then(|r| r.upgrade().cloned());
-            let Some(identity) = upgrade else {
-                return Err(ErrorKind::NotBuiltIn);
-            };
-            let in_place = crate::multi::state::tls::InPlace::of(lease.conn());
-            let mut carrier = lease.get().carrier();
-            // Timed, and said established, once done, as C's connect of the
-            // chain does (`oldap_ssl_connect`, `Curl_conn_connect`).
-            let shaken = cx.upgrade(&mut carrier, &identity, self.base.peer(), &in_place)?;
-            shaken == crate::tls::Handshake::Done
+        let upgrade = lease.conn().net_route().and_then(|r| r.upgrade().cloned());
+        let Some(identity) = upgrade else {
+            return Err(ErrorKind::NotBuiltIn);
         };
+        let in_place = crate::multi::state::tls::InPlace::of(lease.conn());
+        let mut carrier = lease.get().carrier();
+        // Timed, and said established, once done, as C's connect of the
+        // chain does.
+        let shaken = cx.upgrade(&mut carrier, &identity, self.base.peer(), &in_place)?;
         let (lc, _) = ldap_of(lease);
-        Self::to(cx, lc, state);
-        // A connection only made is for HTTP and WebSocket alone; over
-        // TLS, C refuses it here (`oldap_ssl_connect`).
-        if done && cx.connect_only() != ConnectOnly::No {
-            return Err(ErrorKind::BadFunctionArgument);
-        }
-        // C puts its layer on each time; once is the same to the library.
-        if done && !lc.session.uses_wire() && lc.session.use_wire().is_err() {
-            return Err(ErrorKind::FailedInit);
-        }
-        Ok(done)
+        Self::to(cx, lc, State::Tls);
+        Ok(shaken == crate::tls::Handshake::Done)
     }
 
     /// Send STARTTLS (`oldap_perform_starttls`).
@@ -797,7 +816,7 @@ impl Request {
         let mut kind = Kind::Other(0);
         let mut servercred = None;
         let mut offered = None;
-        if state != State::Ssl && state != State::Tls {
+        if state != State::Tls {
             let (lc, carrier) = ldap_of(lease);
             let id = lc.msgid.unwrap_or(MsgId(0));
             let mut wire = ConnWire {
@@ -806,8 +825,8 @@ impl Request {
             };
             // What C reads of the message: its kind, its code, a bind's
             // answer, and the mechanisms an entry offers.
-            // The connection's own TLS is on (`ssl_installed`): what
-            // allows a bind in version 2 where TLS is asked for.
+            // The connection's own TLS is on: what allows a bind in
+            // version 2 where TLS is asked for.
             let tls_on = wire.carrier.over_tls();
             let read = match lc.session.result(&mut wire, id) {
                 Ok(None) => None,
@@ -876,11 +895,6 @@ impl Request {
             }
         }
         match state {
-            State::Ssl => {
-                if self.ssl_connect(cx, lease, State::Ssl)? {
-                    self.login(cx, lease)?;
-                }
-            }
             State::StartTls => {
                 if code != Code::SUCCESS {
                     if use_ssl != UseSsl::Try {
@@ -1005,7 +1019,7 @@ impl Request {
         code: Code,
     ) -> Result<(), ErrorKind> {
         let done = self
-            .ssl_connect(cx, lease, State::Tls)
+            .upgrade(cx, lease)
             .map_err(|_| map_error(code, ErrorKind::UseSslFailed))?;
         if !done {
             return Ok(());
@@ -1051,6 +1065,12 @@ impl Request {
         self.msgid = Some(id);
         self.entries = 0;
         self.receiving = true;
+        // The answer is all there is to move (`Curl_xfer_setup_recv`).
+        let ways = deliver::Directions {
+            recv: true,
+            send: false,
+        };
+        crate::multi::mstate::xfer_setup(cx, ways);
         Ok(())
     }
 
@@ -1082,6 +1102,12 @@ impl Request {
     ) -> Result<ProtoStep, ErrorKind> {
         let library = self.library;
         let id = self.msgid.unwrap_or(MsgId(0));
+        let len = cx.easy().options().limits.buffer_size.get();
+        trace::of(
+            cx,
+            Component::Ldap,
+            format_args!("conn->do_recv(len={len})"),
+        );
         let (lc, carrier) = ldap_of(lease);
         let mut wire = ConnWire {
             cx: &mut *cx,
@@ -1151,21 +1177,24 @@ impl Request {
             }
             Read::Entry(wrote) => {
                 wrote?;
-                // After each entry, the socket is waited on, unless bytes
-                // wait where a poll cannot see them (`data_pending`).
-                if lease.get().data_pending() {
-                    crate::multi::mstate::trace(
-                        cx,
-                        format_args!("sendrecv_dl() no EAGAIN/pending data, mark as dirty"),
-                    );
-                    Ok(ProtoStep::AtReadLimit)
-                } else {
-                    Ok(ProtoStep::Blocked)
-                }
+                Ok(self.reads_on(cx, lease))
             }
             // Any other message ends the answer, as nothing it read.
             Read::Other => self.end(cx),
         }
+    }
+
+    /// More of the answer is to come: the socket is waited on, unless
+    /// bytes wait where a poll cannot see them (`data_pending`).
+    fn reads_on<H: Host>(&self, cx: &mut StepCx<'_, H>, lease: &mut ConnLease) -> ProtoStep {
+        if !lease.get().data_pending() {
+            return ProtoStep::Blocked;
+        }
+        crate::multi::mstate::trace(
+            cx,
+            format_args!("sendrecv_dl() no EAGAIN/pending data, mark as dirty"),
+        );
+        ProtoStep::AtReadLimit
     }
 
     /// The answer is all read (`sendrecv_dl`'s end).

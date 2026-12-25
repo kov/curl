@@ -1,6 +1,6 @@
 use super::*;
 use crate::ber::*;
-use curl_core::ldap::{Scope, Transport};
+use curl_core::ldap::Scope;
 use std::io::{Read as _, Write as _};
 use std::os::fd::AsFd as _;
 use std::os::unix::net::UnixStream;
@@ -16,11 +16,11 @@ fn the_version_is_the_vendor_and_its_number() {
     assert!(parts[0] >= 2, "{v}");
 }
 
-/// A socket with no descriptor is one libldap cannot be given a copy of.
+/// A socket with no descriptor is one libldap cannot be given.
 #[test]
 fn a_socket_without_a_descriptor_makes_no_session() {
-    let made = LIBLDAP.session(Transport::Bare(None), b"ldap", b"ldap://h:389");
-    assert_eq!(made.err(), Some(SessionFailed::NoCopy));
+    let made = LIBLDAP.session(None, b"ldap", b"ldap://h:389");
+    assert_eq!(made.err(), Some(SessionFailed::NoSocket));
 }
 
 /// A wire of bytes: what the session sends is kept, what it reads is
@@ -56,91 +56,78 @@ impl Wire for Bytes {
         Ok(bytes.len())
     }
 
-    fn pending(&mut self) -> bool {
+    fn ready(&mut self) -> bool {
         self.claims || !self.incoming.is_empty()
     }
 }
 
-/// A session made over a socket under layers is on the wire from the
-/// start: its bind goes out on the wire, none of it on the socket, and
-/// its unbind too as it is dropped.
-#[test]
-fn a_session_made_wired_says_nothing_on_its_socket() {
-    let (ours, mut theirs) = UnixStream::pair().unwrap();
-    let mut session = LIBLDAP
-        .session(
-            Transport::Wired(Some(ours.as_fd())),
-            b"ldap",
-            b"ldap://h:389",
-        )
-        .unwrap();
+/// The other end of a session's socket reads nothing, and the socket is
+/// still open: ours to say something on.
+fn untouched(mut ours: UnixStream, mut theirs: UnixStream) {
+    ours.write_all(b"!").unwrap();
     drop(ours);
-    assert!(session.uses_wire());
-    session.set_version(Version::V3);
-    let mut wire = Bytes::default();
-    let id = session
-        .bind(&mut wire, Some(b"cn=me"), Mech::Simple, Some(b"pw"))
-        .unwrap();
-    let mut bind = ber(0x02, &[3]);
-    bind.extend_from_slice(&ber(0x04, b"cn=me"));
-    bind.extend_from_slice(&ber(0x80, b"pw"));
-    assert_eq!(wire.sent, ldap_message(id.0 as u8, &ber(0x60, &bind)));
-    wire.sent.clear();
-    session.unbind(&mut wire);
-    assert!(!wire.sent.is_empty(), "the unbind goes on the wire");
-    drop(session);
-    // The session's copy closed with it, the socket said nothing.
-    let mut heard = Vec::new();
-    theirs.read_to_end(&mut heard).unwrap();
-    assert!(heard.is_empty(), "{heard:?}");
-}
-
-/// A session whose layer cannot go on forgets its socket: it holds none
-/// after, its copy is closed, and its unbind as it is freed reaches no
-/// socket at all.
-#[test]
-fn a_session_that_forgets_its_socket_closes_it_and_says_nothing() {
-    let (ours, mut theirs) = UnixStream::pair().unwrap();
-    let mut made = Libsession::new(
-        Transport::Bare(Some(ours.as_fd())),
-        b"ldap",
-        b"ldap://h:389",
-    )
-    .unwrap();
-    drop(ours);
-    assert!(made.socket().is_some());
-    made.forget_socket();
-    assert_eq!(made.socket(), None);
-    drop(made);
     theirs
         .set_read_timeout(Some(std::time::Duration::from_secs(5)))
         .unwrap();
     let mut heard = Vec::new();
     theirs.read_to_end(&mut heard).unwrap();
-    assert!(heard.is_empty(), "{heard:?}");
+    assert_eq!(heard, b"!");
 }
 
-/// A session over the connection's layers sends and reads through the
-/// wire each call is handed, and nothing through its socket: a bind is
+/// A session says nothing on its socket, nor closes it, which is the
+/// connection's: its bind goes out on the wire it is handed, its unbind
+/// too, or nowhere when it is dropped without one.
+#[test]
+fn a_session_leaves_its_socket_alone() {
+    for unbound in [true, false] {
+        let (ours, theirs) = UnixStream::pair().unwrap();
+        let mut session = LIBLDAP
+            .session(Some(ours.as_fd()), b"ldap", b"ldap://h:389")
+            .unwrap();
+        session.set_version(Version::V3);
+        let mut wire = Bytes::default();
+        let id = session
+            .bind(&mut wire, Some(b"cn=me"), Mech::Simple, Some(b"pw"))
+            .unwrap();
+        let mut bind = ber(0x02, &[3]);
+        bind.extend_from_slice(&ber(0x04, b"cn=me"));
+        bind.extend_from_slice(&ber(0x80, b"pw"));
+        assert_eq!(wire.sent, ldap_message(id.0 as u8, &ber(0x60, &bind)));
+        wire.sent.clear();
+        if unbound {
+            session.unbind(&mut wire);
+            assert_eq!(wire.sent, ldap_message(id.0 as u8 + 1, &ber(0x42, b"")));
+        }
+        drop(session);
+        untouched(ours, theirs);
+    }
+}
+
+/// A session its layer cannot go on forgets its socket: the library's
+/// own layer, still on, neither says its unbind there nor closes it as it
+/// is freed; without that it does both.
+#[test]
+fn a_session_without_its_layer_forgets_its_socket() {
+    let (ours, theirs) = UnixStream::pair().unwrap();
+    let mut made = Libsession::over_socket(Some(ours.as_fd()), b"ldap", b"ldap://h:389").unwrap();
+    made.forget_socket();
+    drop(made);
+    untouched(ours, theirs);
+}
+
+/// A session sends and reads through the wire each call is handed: a
+/// bind is
 /// answered, a search's entries are read with their attributes and its
 /// result with the server's words, and its unbind goes out on the wire.
 #[test]
 fn a_session_over_a_wire_reads_and_writes_through_it() {
-    let (ours, mut theirs) = UnixStream::pair().unwrap();
+    let (ours, theirs) = UnixStream::pair().unwrap();
     let mut session = LIBLDAP
-        .session(
-            Transport::Bare(Some(ours.as_fd())),
-            b"ldap",
-            b"ldap://h:389",
-        )
+        .session(Some(ours.as_fd()), b"ldap", b"ldap://h:389")
         .unwrap();
-    drop(ours);
     session.set_version(Version::V3);
     session.set_no_referrals();
     assert_eq!(session.set_max_incoming(256 * 1024), Ok(()));
-    assert!(!session.uses_wire());
-    assert_eq!(session.use_wire(), Ok(()));
-    assert!(session.uses_wire());
     let mut wire = Bytes::default();
     let id = session
         .bind(&mut wire, Some(b"cn=me"), Mech::Simple, Some(b"pw"))
@@ -150,8 +137,7 @@ fn a_session_over_a_wire_reads_and_writes_through_it() {
     bind.extend_from_slice(&ber(0x04, b"cn=me"));
     bind.extend_from_slice(&ber(0x80, b"pw"));
     assert_eq!(wire.sent, ldap_message(id.0 as u8, &ber(0x60, &bind)));
-    // Nothing yet: the socket below is quiet, and the wire holds nothing,
-    // so the layer is not read.
+    // Nothing yet: the wire is not ready, so it is not read.
     assert!(
         session.result(&mut wire, id).unwrap().is_none(),
         "nothing yet"
@@ -213,12 +199,7 @@ fn a_session_over_a_wire_reads_and_writes_through_it() {
     session.unbind(&mut wire);
     assert_eq!(wire.sent, ldap_message(n + 1, &ber(0x42, b"")));
     drop(session);
-    // Nothing went through the socket, and the session's copy of it is
-    // closed: the other end reads its end.
-    theirs.set_nonblocking(false).unwrap();
-    let mut rest = Vec::new();
-    theirs.read_to_end(&mut rest).unwrap();
-    assert!(rest.is_empty(), "{rest:?}");
+    untouched(ours, theirs);
 }
 
 /// After a send over the layers that would block, the unbind is not
@@ -230,15 +211,9 @@ fn an_unbind_after_a_blocked_send_is_not_sent() {
     for blocked in [true, false] {
         let (ours, _theirs) = UnixStream::pair().unwrap();
         let mut session = LIBLDAP
-            .session(
-                Transport::Bare(Some(ours.as_fd())),
-                b"ldap",
-                b"ldap://h:389",
-            )
+            .session(Some(ours.as_fd()), b"ldap", b"ldap://h:389")
             .unwrap();
-        drop(ours);
         session.set_version(Version::V3);
-        assert_eq!(session.use_wire(), Ok(()));
         let mut wire = Bytes {
             blocks: blocked,
             ..Bytes::default()
@@ -263,58 +238,13 @@ fn an_unbind_after_a_blocked_send_is_not_sent() {
     }
 }
 
-/// A session over its socket reads and writes the socket itself; a
-/// failed read is the library's code.
-#[test]
-fn a_session_over_its_socket_uses_it() {
-    let (ours, mut theirs) = UnixStream::pair().unwrap();
-    let mut session = LIBLDAP
-        .session(
-            Transport::Bare(Some(ours.as_fd())),
-            b"ldap",
-            b"ldap://h:389",
-        )
-        .unwrap();
-    let mut unused = Bytes::default();
-    let id = session
-        .bind(&mut unused, None, Mech::Simple, Some(b""))
-        .unwrap();
-    assert!(unused.sent.is_empty());
-    let mut got = [0u8; 64];
-    let n = theirs.read(&mut got).unwrap();
-    assert_eq!(got[0], 0x30, "{:?}", &got[..n]);
-    theirs
-        .write_all(&ldap_message(id.0 as u8, &result_op(0x61, 49, b"")))
-        .unwrap();
-    // The answer comes on the socket; a read that finds nothing is none.
-    let msg = loop {
-        if let Some(msg) = session.result(&mut unused, id).unwrap() {
-            break msg;
-        }
-    };
-    let mut msg = msg;
-    assert_eq!(msg.result().unwrap().0, Code::INVALID_CREDENTIALS);
-    drop(msg);
-    drop(theirs);
-    let failed = loop {
-        match session.result(&mut unused, MsgId(-1)) {
-            Ok(None) => continue,
-            Ok(Some(_)) => panic!("no message"),
-            Err(code) => break code,
-        }
-    };
-    assert!(failed.0 < 0, "{failed:?}");
-    assert_eq!(unused.reads, 0);
-    drop(ours);
-}
-
 /// The notices a server sends unasked, message id 0, are let go as each
 /// read takes them, so a server cannot grow what libldap keeps of them
 /// without end (`oldap_result`): asked for after the search is read,
 /// there is none left. The search's own messages are read as before.
 #[test]
 fn notices_sent_unasked_are_let_go() {
-    let mut session = wired();
+    let (mut session, _ends) = wired();
     let mut wire = Bytes::default();
     let search = Search {
         dn: Some(b"dc=x".to_vec()),
@@ -349,21 +279,16 @@ fn notices_sent_unasked_are_let_go() {
     assert_eq!(left, None, "a notice kept");
 }
 
-/// A session over a wire, as the connect leaves it.
-fn wired() -> Box<dyn Session> {
-    let (ours, _theirs) = UnixStream::pair().unwrap();
+/// A session as the connect leaves it, and its socket's two ends, which
+/// it polls and must find open.
+fn wired() -> (Box<dyn Session>, (UnixStream, UnixStream)) {
+    let (ours, theirs) = UnixStream::pair().unwrap();
     let mut session = LIBLDAP
-        .session(
-            Transport::Bare(Some(ours.as_fd())),
-            b"ldap",
-            b"ldap://h:389",
-        )
+        .session(Some(ours.as_fd()), b"ldap", b"ldap://h:389")
         .unwrap();
-    drop(ours);
     session.set_version(Version::V3);
     session.set_no_referrals();
-    assert_eq!(session.use_wire(), Ok(()));
-    session
+    (session, (ours, theirs))
 }
 
 /// An answer larger than the most the session takes is refused; a read
@@ -379,7 +304,7 @@ fn a_wired_session_s_limits_and_answers_are_the_library_s() {
     };
     let big = |n: u8| ldap_message(n, &entry_op(b"cn=a,dc=x", &[(b"cn", &[&[b'a'; 100]])]));
     for (max, taken) in [(64, false), (1024, true)] {
-        let mut session = wired();
+        let (mut session, _ends) = wired();
         assert_eq!(session.set_max_incoming(max), Ok(()));
         let mut wire = Bytes::default();
         let id = session.search(&mut wire, &search).unwrap();
@@ -387,7 +312,7 @@ fn a_wired_session_s_limits_and_answers_are_the_library_s() {
         let got = session.result(&mut wire, id).map(|m| m.is_some());
         assert_eq!(got.is_ok(), taken, "{max}: {got:?}");
     }
-    let mut session = wired();
+    let (mut session, _ends) = wired();
     let mut wire = Bytes {
         claims: true,
         ..Bytes::default()
@@ -408,27 +333,6 @@ fn a_wired_session_s_limits_and_answers_are_the_library_s() {
     wire.sent.clear();
     session.abandon(&mut wire, MsgId(5));
     assert_eq!(wire.sent, ldap_message(id.0 as u8 + 1, &ber(0x50, &[5])));
-}
-
-/// A session dropped unbinds over its socket, and closes it.
-#[test]
-fn a_session_dropped_says_goodbye_and_closes() {
-    let (ours, mut theirs) = UnixStream::pair().unwrap();
-    let session = LIBLDAP
-        .session(
-            Transport::Bare(Some(ours.as_fd())),
-            b"ldap",
-            b"ldap://h:389",
-        )
-        .unwrap();
-    drop(ours);
-    drop(session);
-    theirs
-        .set_read_timeout(Some(std::time::Duration::from_secs(10)))
-        .unwrap();
-    let mut got = Vec::new();
-    theirs.read_to_end(&mut got).unwrap();
-    assert_eq!(got, ldap_message(1, &ber(0x42, b"")));
 }
 
 /// A search's answer as a server might send it, every kind of message
@@ -468,15 +372,13 @@ proptest::proptest! {
     ) {
         let (ours, _theirs) = UnixStream::pair().unwrap();
         let mut session = LIBLDAP
-            .session(Transport::Bare(Some(ours.as_fd())), b"ldap", b"ldap://h:389")
+            .session(Some(ours.as_fd()), b"ldap", b"ldap://h:389")
             .unwrap();
-        drop(ours);
         session.set_version(Version::V3);
         // As the connect sets it: with referrals chased, the library
         // would connect to whatever host a mangled answer named.
         session.set_no_referrals();
         assert_eq!(session.set_max_incoming(256 * 1024), Ok(()));
-        assert_eq!(session.use_wire(), Ok(()));
         let mut wire = Bytes::default();
         let search = Search { dn: Some(b"dc=x".to_vec()), scope: Scope::Subtree, filter: None, attrs: None };
         let id = session.search(&mut wire, &search).unwrap();

@@ -85,25 +85,6 @@ witness: curl-core proto::ldap::tests::ldaps_wants_a_tls_library_too
 --- new
                     && (scheme == b"ldap" || true) =>
 
-=== a session dropped unbound is not unbound
-file: crates/curl-ldap/src/openldap.rs
-witness: curl-ldap openldap::tests::a_session_dropped_says_goodbye_and_closes
---- old
-        // be sent, and the session is freed all the same.
-        self.unbind_now();
---- new
-        // be sent, and the session is freed all the same.
-
-=== a socket with no descriptor goes on to make a session
-file: crates/curl-ldap/src/openldap.rs
-witness: curl-ldap openldap::tests::a_socket_without_a_descriptor_makes_no_session
---- old
-        let socket: BorrowedFd<'_> = socket.ok_or(SessionFailed::NoCopy)?;
---- new
-        let Some(socket) = socket else {
-            return Err(SessionFailed::Library(Code::NO_MEMORY));
-        };
-
 === a URL's `children` scope is refused
 file: crates/curl-ldap/src/common.rs
 witness: curl-ldap common::tests::a_url_names_its_search
@@ -160,22 +141,6 @@ witness: curl-ldap openldap::tests::notices_sent_unasked_are_let_go
 --- new
             let _ = sys::LDAP_RES_UNSOLICITED;
 
-=== a connection only made over LDAP's TLS goes on
-file: crates/curl-core/src/proto/ldap.rs
-witness: curl-core proto::ldap::tests::a_connection_only_made_over_tls_is_refused
---- old
-        if done && cx.connect_only() != ConnectOnly::No {
---- new
-        if false && done && cx.connect_only() != ConnectOnly::No {
-
-=== a session under the connection's layers reads and writes the socket itself
-file: crates/curl-core/src/proto/ldap.rs
-witness: curl-core proto::ldap::tests::through_an_https_proxy_the_session_uses_the_proxy_s_tls
---- old
-                Some(socket) => Transport::Wired(socket.descriptor()),
---- new
-                Some(socket) => Transport::Bare(socket.descriptor()),
-
 === a server without version 3 is not bound to in version 2 after STARTTLS where TLS is required
 file: crates/curl-core/src/proto/ldap.rs
 witness: curl-core proto::ldap::tests::version_2_where_tls_is_required_follows_the_connection_s_tls
@@ -183,40 +148,6 @@ witness: curl-core proto::ldap::tests::version_2_where_tls_is_required_follows_t
                 && (tls_on || use_ssl <= UseSsl::Try)
 --- new
                 && (false || use_ssl <= UseSsl::Try)
-
-=== libldap's session made wired is left on its socket
-file: crates/curl-ldap/src/openldap.rs
-witness: curl-ldap openldap::tests::a_session_made_wired_says_nothing_on_its_socket
---- old
-        if wired && made.use_wire().is_err() {
---- new
-        if false && made.use_wire().is_err() {
-
-=== a session whose layer cannot go on keeps its socket
-file: crates/curl-ldap/src/openldap.rs
-witness: curl-ldap openldap::tests::a_session_that_forgets_its_socket_closes_it_and_says_nothing
---- old
-        let (Some(sb), Some(fd)) = (self.sockbuf(), self.socket()) else {
---- new
-        let (Some(sb), Some(fd), true) = (self.sockbuf(), self.socket(), false) else {
-
-=== a socket the session forgot is left open
-file: crates/curl-ldap/src/openldap.rs
-witness: curl-ldap openldap::tests::a_session_that_forgets_its_socket_closes_it_and_says_nothing
---- old
-        if rc == 1 {
-            // SAFETY: the copy the session was given, which it no longer
---- new
-        if rc != 1 {
-            // SAFETY: the copy the session was given, which it no longer
-
-=== a session holding a socket is taken for one holding none
-file: crates/curl-ldap/src/openldap.rs
-witness: curl-ldap openldap::tests::a_session_that_forgets_its_socket_closes_it_and_says_nothing
---- old
-        (rc == 1 && fd >= 0).then_some(fd)
---- new
-        (rc == 1 && fd < 0).then_some(fd)
 
 === LDAP's DONE passes on a failure, so the request's end goes unsaid
 file: crates/curl-core/src/proto/ldap.rs
@@ -226,3 +157,51 @@ features: test-util
         Finish::Done(Ok(()))
 --- new
         Finish::Done(Err(ErrorKind::WriteError))
+
+=== a socket with no descriptor goes on to make a session
+file: crates/curl-ldap/src/openldap.rs
+witness: curl-ldap openldap::tests::a_socket_without_a_descriptor_makes_no_session
+--- old
+        let socket = socket.ok_or(SessionFailed::NoSocket)?.as_raw_fd();
+--- new
+        let socket = socket.map_or(-1, |s| s.as_raw_fd());
+
+=== libldap's own layer stays on the connection's socket
+file: crates/curl-ldap/src/openldap.rs
+witness: curl-ldap openldap::tests::a_session_leaves_its_socket_alone
+--- old
+            sys::ber_sockbuf_remove_io(
+                sb,
+                &raw mut sys::ber_sockbuf_io_tcp,
+                sys::LBER_SBIOD_LEVEL_PROVIDER,
+            )
+--- new
+            c_int::from(sb.is_null())
+
+=== a session whose layer cannot go on keeps its socket
+file: crates/curl-ldap/src/openldap.rs
+witness: curl-ldap openldap::tests::a_session_without_its_layer_forgets_its_socket
+--- old
+                sys::LBER_SB_OPT_SET_FD,
+--- new
+                sys::LBER_SB_OPT_DATA_READY,
+
+=== STARTTLS's handshake is read as LDAP
+file: crates/curl-core/src/proto/ldap.rs
+witness: curl-core proto::ldap::tests::an_accepted_starttls_upgrades_the_connection
+features: test-util,debug-hooks
+--- old
+        Self::to(cx, lc, State::Tls);
+        Ok(shaken
+--- new
+        let _ = lc;
+        Ok(shaken
+
+=== STARTTLS is sent inside ldaps's TLS
+file: crates/curl-core/src/proto/ldap.rs
+witness: curl-core proto::ldap::tests::ldaps_starts_no_tls_inside_its_own
+features: test-util,debug-hooks
+--- old
+        if use_ssl != UseSsl::None && !over_tls {
+--- new
+        if use_ssl != UseSsl::None {

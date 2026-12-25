@@ -5,12 +5,11 @@
 //! is the library's as in C.
 //!
 //! [`Ldap`] is OpenLDAP's libldap as `lib/openldap.c` drives it: the
-//! URL's search, a session over a copy of the connected socket, its binds
-//! and searches, and the messages that answer them, none of them waited
-//! for. Over TLS, or under any layer that works on the socket's bytes,
-//! the library's reads and writes go through the connection's layers,
-//! not its socket: each call that may touch the wire is handed the
-//! [`Wire`] to use, for that call only.
+//! URL's search, a session over the connection, its binds and searches,
+//! and the messages that answer them, none of them waited for. The
+//! library's reads and writes go through the connection's layers, never
+//! its socket: each call that may touch the wire is handed the [`Wire`]
+//! to use, for that call only.
 //!
 //! [`Local`] is a library as `lib/ldap.c` drives it, where libldap has no
 //! `ldap_init_fd` (macOS's LDAP.framework) or the library is another
@@ -35,13 +34,15 @@ pub trait Ldap: fmt::Debug + Send + Sync {
     /// number for what is wrong with it (`LDAP_URL_ERR_*`).
     fn parse_url(&self, url: &[u8]) -> Result<Search, UrlError>;
 
-    /// A session over a copy of the connected socket, which stays the
-    /// caller's, reaching the connection as `transport` says, for
-    /// `scheme`'s connection to `url` (`ldap_pvt_url_scheme2proto`,
-    /// `ldap_init_fd`).
+    /// A session for `scheme`'s connection to `url`
+    /// (`ldap_pvt_url_scheme2proto`, `ldap_init_fd`), which reads and
+    /// writes through the [`Wire`] each call is handed. The connected
+    /// `socket` stays the caller's, the library's to poll alone within
+    /// those calls, and never closed by it; none is a socket without a
+    /// descriptor, which a library over the system's cannot poll.
     fn session(
         &self,
-        transport: Transport<'_>,
+        socket: Option<BorrowedSocket<'_>>,
         scheme: &[u8],
         url: &[u8],
     ) -> Result<Box<dyn Session>, SessionFailed>;
@@ -50,26 +51,11 @@ pub trait Ldap: fmt::Debug + Send + Sync {
     fn describe(&self, code: Code) -> &'static [u8];
 }
 
-/// How a session reaches its connection. A socket with no descriptor is
-/// one a library over the system's sockets cannot copy.
-#[derive(Clone, Copy, Debug)]
-pub enum Transport<'s> {
-    /// The connected socket, which no layer works on and on which no byte
-    /// received waits unused: the session reads and writes it itself,
-    /// until told to use the [`Wire`].
-    Bare(Option<BorrowedSocket<'s>>),
-    /// The socket under layers that work on its bytes (an HTTPS proxy's
-    /// TLS, a tunnel's stream), or with bytes received not yet used: the
-    /// session reads and writes through the [`Wire`] from the start, and
-    /// the socket is the library's to poll alone.
-    Wired(Option<BorrowedSocket<'s>>),
-}
-
 /// Why no session was made.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SessionFailed {
-    /// The connected socket could not be copied.
-    NoCopy,
+    /// The connected socket has no descriptor.
+    NoSocket,
     /// The session made would not read and write through the [`Wire`].
     NoWire,
     /// The library's code for it.
@@ -165,22 +151,22 @@ pub enum Kind {
     Other(i32),
 }
 
-/// The connection a session reads and writes through over TLS or other
-/// layers: the connection's layers, as C's `ldapsb_tls` calls them.
+/// The connection a session reads and writes through: its layers, as C's
+/// `oldap_cfio` calls them.
 pub trait Wire {
     /// Read into `buf`: how much, none at the connection's end; a read
     /// that would wait fails as [`io::ErrorKind::WouldBlock`].
     fn recv(&mut self, buf: &mut [u8]) -> io::Result<usize>;
     /// Send from `bytes` what the connection takes now.
     fn send(&mut self, bytes: &[u8]) -> io::Result<usize>;
-    /// Whether bytes wait that a poll of the socket cannot see
-    /// (`Curl_conn_data_pending`).
-    fn pending(&mut self) -> bool;
+    /// Whether a read now gives something: bytes held that a poll of the
+    /// socket cannot see (`Curl_conn_data_pending`), or its socket ready
+    /// (`LBER_SB_OPT_DATA_READY`).
+    fn ready(&mut self) -> bool;
 }
 
 /// A session's settings and calls, one for one with libldap's. Dropping
-/// it unbinds and frees it (`ldap_unbind_ext`), its copy of the socket
-/// closed.
+/// it frees it (`ldap_unbind_ext`), its unbind going nowhere.
 pub trait Session: fmt::Debug + Send {
     /// The protocol version it speaks (`LDAP_OPT_PROTOCOL_VERSION`).
     fn set_version(&mut self, version: Version);
@@ -188,11 +174,6 @@ pub trait Session: fmt::Debug + Send {
     fn set_no_referrals(&mut self);
     /// The largest message it reads (`LBER_SB_OPT_SET_MAX_INCOMING`).
     fn set_max_incoming(&mut self, max: usize) -> Result<(), Refused>;
-    /// Read and write through the [`Wire`] each call is handed from now
-    /// on, not its socket (`ber_sockbuf_add_io` of C's `ldapsb_tls`).
-    fn use_wire(&mut self) -> Result<(), Refused>;
-    /// Whether it does.
-    fn uses_wire(&self) -> bool;
 
     /// Send a bind as `dn`, with `mech` and `cred` (`ldap_sasl_bind`).
     fn bind(

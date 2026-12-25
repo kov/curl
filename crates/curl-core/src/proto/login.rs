@@ -21,7 +21,6 @@ use crate::libraries::SharedLibraries;
 use crate::multi::Host;
 use crate::multi::state::StepCx;
 use crate::multi::state::tls::InPlace;
-use crate::options::ConnectOnly;
 use crate::proto::pingpong::Pingpong;
 use crate::proto::pingpong::drive;
 use crate::report::TransferReport;
@@ -117,13 +116,6 @@ impl<H: Host> LoginCx<'_, '_, H> {
 
     pub(crate) fn libraries(&self) -> SharedLibraries {
         self.cx.easy().shared_libraries()
-    }
-
-    /// Whether the transfer only connects (`CURLOPT_CONNECT_ONLY`): the
-    /// transfer's own, not its connection's, which C reads as LDAP's TLS
-    /// is made (`oldap_ssl_connect`).
-    pub(crate) fn connect_only(&self) -> ConnectOnly {
-        self.cx.easy().options().connect_only
     }
 
     /// As `trace::info`.

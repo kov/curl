@@ -4961,26 +4961,23 @@ a CONNECT-UDP tunnel, then writes its packets to the proxy's TCP socket unframed
 session, C's connect state and the message whose answer it awaits; the request holds the
 search's message and the URL's parts.
 
-- **The session reads through the connection.** It is made over a copy of the connection's
-  socket (`ldap_init_fd`), and told how it reaches the connection (`Transport`): bare, where
-  no layer works on the socket's bytes and none received waits unused, or wired. A bare
-  session reads and writes that socket itself until TLS is on, as C's does. Once the
-  connection's TLS is made (ldaps) or STARTTLS's handshake is done, an I/O layer goes on the
-  session's stream that reads and writes through the connection's chain (`Wire`, lent for the
-  length of each library call, `ConnWire` over the carrier), as C's `ldapsb_tls` does; a
-  wired session has it from the start, under an HTTPS proxy's TLS or a tunnel, where C's
-  reads and writes the raw socket (`DIVERGENCE.md`). Its close leaves the socket to the
-  library's own layer, which closes its copy.
-- **The connect** is C's machine (`oldap_connecting`): version 3 and no referrals, then TLS,
-  STARTTLS (refused, the bind goes on only for `--ssl`), and the bind: SASL's where the login
-  options or the HTTP methods ask for a mechanism (the mechanisms read from the server's root,
-  `Sasl` with raw messages, as LDAP carries them), else a simple one; a protocol error falls
-  back to version 2 once. A STARTTLS handshake done says the connection is established again,
-  as C's `Curl_conn_connect` does.
+- **The session reads through the connection.** It is made for the connection's socket
+  (`ldap_init_fd`), which stays the connection's, the library's to poll alone: an I/O layer
+  replaces the library's own on the session's buffer (`oldap_use_cf_io`), and reads and writes
+  the connection's chain, whatever is in it (`Wire`, lent for the length of each library call,
+  `ConnWire` over the carrier, each call traced as `[LDAP] cfio, ..`). A session dropped has no
+  wire: its unbind goes nowhere, and the socket is not closed. One its layer cannot go on is
+  left no socket before it is freed.
+- **The connect** is C's machine (`oldap_connecting`): version 3 and no referrals, then
+  STARTTLS (never within the TLS of `ldaps:`; refused, the bind goes on only for `--ssl`), and
+  the bind: SASL's where the login options or the HTTP methods ask for a mechanism (the
+  mechanisms read from the server's root, `Sasl` with raw messages, as LDAP carries them), else
+  a simple one; a protocol error falls back to version 2 once. A STARTTLS handshake done says
+  the connection is established again, as C's `Curl_conn_connect` does.
 - **DO** sends the URL's search; PERFORMING reads its answer an entry a step, written as C's
   LDIF (a name or value with bytes LDIF does not allow in base64, a binary type's always, an
-  attribute type with them refused), until the result, whose code is the transfer's. DONE
-  abandons a search not answered; the connection unbinds as it shuts down.
+  attribute type with them refused), until the result, whose code is
+  the transfer's. DONE abandons a search not answered; the connection unbinds as it shuts down.
 
 Where libldap has no `ldap_init_fd`, as macOS's LDAP.framework, C's build takes `lib/ldap.c`
 instead, and so does the rewrite: `Libraries.ldap` is an `LdapLibrary`, `Fd` for the above or

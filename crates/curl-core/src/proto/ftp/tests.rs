@@ -318,8 +318,7 @@ fn file_bytes_a_data_layer_holds_are_read_without_waiting() {
 /// (`cf_ftp_adjust_pollset`): while its first hop is dialed, its socket
 /// filter says its socket not connected and its happy eyeballs filter
 /// the sockets so far, the control connection's first; once it is up, it
-/// waits for what the control connection does, as DO_MORE's commands go
-/// on over that.
+/// waits for nothing while DO_MORE's commands go on over that.
 #[test]
 fn the_data_connection_waits_beside_the_control_connection_in_doing_more() {
     // Held from the answer to `TYPE` on.
@@ -361,9 +360,7 @@ fn the_data_connection_waits_beside_the_control_connection_in_doing_more() {
         .collect();
     assert!(!waits.is_empty(), "{said}");
     assert!(
-        waits
-            .iter()
-            .all(|l| l.contains("pollset[fd=1000 IN, fd=1001 IN]")),
+        waits.iter().all(|l| l.contains("pollset[fd=1000 IN]")),
         "{waits:#?}"
     );
     talk.allow(8);
@@ -2084,16 +2081,13 @@ fn performing_pollsets(text: &Text) -> Vec<String> {
         .collect()
 }
 
-/// While the data moves, the control connection waits for input, the
-/// data connection for what the transfer wants: C's FTP filter gives
-/// the transfer's wants to the data connection's socket and leaves the
-/// control connection's waiting for input (`cf_ftp_adjust_pollset`).
-/// The C build waits so in runtests 541's upload, "pollset[fd=6 IN,
-/// fd=7 OUT]" and "multi_wait(fds=3, ...)", and in pytest's
-/// test_31_05's, "pollset[fd=5 IN, fd=6 IN]" as the data connection's
-/// TLS shuts down.
+/// While the data moves, the data connection alone is waited for: C's
+/// FTP filter gives the transfer's wants to its socket and takes the
+/// control connection's out (`cf_ftp_adjust_pollset`). Nothing reads
+/// that one then, and a server that writes on it, as this one has with
+/// its last answer, would have each wait end at once.
 #[test]
-fn an_upload_s_control_connection_waits_for_input_beside_its_data() {
+fn an_upload_waits_for_its_data_connection_alone() {
     use crate::handler::{Read, ReadHandler};
     /// Gives `up`, then the end in a read of its own.
     struct Up(crate::test_cell::Cell<bool>);
@@ -2133,9 +2127,7 @@ fn an_upload_s_control_connection_waits_for_input_beside_its_data() {
     let waits = performing_pollsets(&text);
     assert!(!waits.is_empty(), "{}", text.text());
     assert!(
-        waits
-            .iter()
-            .all(|l| l.contains("pollset[fd=1000 IN, fd=1001 OUT]")),
+        waits.iter().all(|l| l.contains("pollset[fd=1001 OUT]")),
         "{waits:#?}"
     );
     let result = drive_to_completion(&mut m, id, &mut NoEvents).unwrap();
@@ -2143,10 +2135,10 @@ fn an_upload_s_control_connection_waits_for_input_beside_its_data() {
     assert_eq!(file.received(), b"up");
 }
 
-/// A download's control connection waits for input beside its data
-/// connection's, as C's FTP filter leaves it (`cf_ftp_adjust_pollset`).
+/// A download waits for its data connection alone, as C's FTP filter has
+/// it (`cf_ftp_adjust_pollset`).
 #[test]
-fn a_download_s_control_connection_waits_for_input_beside_its_data() {
+fn a_download_waits_for_its_data_connection_alone() {
     let control = logged_in(&[
         b"229 Entering Extended Passive Mode (|||8022|)\r\n",
         b"200 binary\r\n",
@@ -2167,9 +2159,7 @@ fn a_download_s_control_connection_waits_for_input_beside_its_data() {
     let waits = performing_pollsets(&text);
     assert!(!waits.is_empty(), "{}", text.text());
     assert!(
-        waits
-            .iter()
-            .all(|l| l.contains("pollset[fd=1000 IN, fd=1001 IN]")),
+        waits.iter().all(|l| l.contains("pollset[fd=1001 IN]")),
         "{waits:#?}"
     );
     file.allow(1);
@@ -3148,9 +3138,8 @@ fn ftps_wants_a_tls_library() {
     assert!(talk.received().is_empty());
 }
 
-/// While the data comes, the transfer waits on its data connection for
-/// it to be readable, the socket a download receives on, and on its
-/// control connection for input, as C's FTP filter leaves it
+/// While the data comes, the transfer waits on its data connection alone
+/// for it to be readable, the socket a download receives on
 /// (`cf_ftp_adjust_pollset`).
 #[test]
 fn a_download_waits_on_its_data_connection() {
@@ -3175,14 +3164,10 @@ fn a_download_waits_on_its_data_connection() {
     let mut waits = Vec::new();
     m.sockets(&mut NoEvents, |key, events| waits.push((key, events)))
         .unwrap();
-    let control = crate::conn::io::SocketKey::new(1000);
     let data = crate::conn::io::SocketKey::new(1001);
     assert_eq!(
         waits,
-        [
-            (control, crate::conn::io::Events::IN),
-            (data, crate::conn::io::Events::IN)
-        ],
+        [(data, crate::conn::io::Events::IN)],
         "{}",
         text.text()
     );
@@ -6479,9 +6464,8 @@ fn a_command_sent_half_waits_to_send_the_rest() {
 
 /// What the exchange waits for: an upload's data connection to take
 /// more, unless its sending is paused; a download's to give more, unless
-/// its receiving is; the control connection's input beside either,
-/// unless paused (`cf_ftp_adjust_pollset`); and, the data moved, DONE
-/// the control connection's verdict, by when the server is to give it
+/// its receiving is; nothing of the control connection beside either
+/// (`cf_ftp_adjust_pollset`); and, the data moved, DONE the control connection's verdict, by when the server is to give it
 /// (`ftp_pollset`).
 #[test]
 fn an_exchange_waits_on_what_it_moves() {
@@ -6506,12 +6490,7 @@ fn an_exchange_waits_on_what_it_moves() {
         m.perform(&mut NoEvents).unwrap();
     }
     assert!(received(&talk).ends_with("STOR f\r\n"), "{}", text.text());
-    assert_eq!(
-        waits(&mut m),
-        [(control_fd, Events::IN), (data_fd, Events::OUT)],
-        "{}",
-        text.text()
-    );
+    assert_eq!(waits(&mut m), [(data_fd, Events::OUT)], "{}", text.text());
     // A send that took nothing says no flush of its own (`req_flush`).
     #[cfg(feature = "debug-hooks")]
     assert!(
@@ -6546,12 +6525,7 @@ fn an_exchange_waits_on_what_it_moves() {
         m.perform(&mut NoEvents).unwrap();
     }
     assert!(received(&talk).ends_with("RETR f\r\n"), "{}", text.text());
-    assert_eq!(
-        waits(&mut m),
-        [(control_fd, Events::IN), (data_fd, Events::IN)],
-        "{}",
-        text.text()
-    );
+    assert_eq!(waits(&mut m), [(data_fd, Events::IN)], "{}", text.text());
     // Nothing held unread, the read that would block waits for the
     // socket rather than running again at once.
     assert!(!text.text().contains("mark as dirty"), "{}", text.text());

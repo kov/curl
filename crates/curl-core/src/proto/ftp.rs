@@ -626,14 +626,25 @@ impl Request {
     /// the head of the control connection's layers, gives the transfer's
     /// wants to the data connection and leaves the control connection
     /// waiting for input, and for output too while a command is part
-    /// sent (`cf_ftp_adjust_pollset`). A transfer that wants nothing
-    /// has no filter asked (`Curl_cfchain_adjust_pollset`).
+    /// sent (`cf_ftp_adjust_pollset`). Not while the data connection is
+    /// up and no answer awaited: nothing reads the control connection
+    /// then, and a server that writes on it would have each wait end at
+    /// once. A transfer that wants nothing has no filter asked
+    /// (`Curl_cfchain_adjust_pollset`).
     pub(crate) fn control_interest(&self, transfer: Events, line: Option<&LineConn>) -> Events {
         if transfer.is_empty() {
             return Events::NONE;
         }
         match line {
-            Some(LineConn::Ftp(pc)) => drive::waits(&pc.pp) | Events::IN,
+            Some(LineConn::Ftp(pc)) => {
+                let waits = drive::waits(&pc.pp) | Events::IN;
+                let up = self.data.open().is_some_and(|d| d.reached() == Reached::Up);
+                if up && pc.state == State::Stop && !waits.contains(Events::OUT) {
+                    Events::NONE
+                } else {
+                    waits
+                }
+            }
             Some(_) => unreachable!("an FTP transfer's connection keeps FTP's state"),
             None => Events::IN,
         }

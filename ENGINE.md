@@ -1836,8 +1836,9 @@ drivers from FTP's own phases (`SideSetup`, as C's ftp.c connects the second soc
 over what FTP's request lends them; or listened for and accepted, with TLS of the control connection's identity
 when protected, resuming first the copy of its latest session the control connection's TLS
 layer keeps (`tls::OwnSessions`, C's `connssl->session`), as servers may insist on; its socket joins the transfer's pollset (`ProtoState::side_pollset`,
-for what `ProtoState::side_interest` wants of it; in DO and DO_MORE, once up, for what the
-control connection waits for, as C's FTP filter adds it, `cf_ftp_adjust_pollset`, and while its
+for what `ProtoState::side_interest` wants of it, the control connection's leaving it while the data
+moves, as nothing reads that then; in DO and DO_MORE, once up, for nothing, as C's FTP filter has
+both, `cf_ftp_adjust_pollset`; and while its
 first hop is dialed its socket and happy eyeballs filters say the pollset as the second chain's,
 and while its TLS is made its TLS filter says what the handshake waits for, `ProtoState::side_says`).
 A download is read through FTP's filter, as C's (`cf_ftp_recv`, `[FTP] recv(...)` beside the

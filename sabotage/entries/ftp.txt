@@ -861,14 +861,14 @@ features: test-util debug-hooks
         TransferState::LoggingIn(LoggingIn { setup: c, .. }) if false => {
             return Some((&mut c.lease, &c.proto, Some(Waiting::Connecting)));
 
-=== a data connection up waits for nothing of its own in DOING_MORE
+=== a data connection up is waited for while DOING_MORE's commands go on
 file: crates/curl-core/src/multi/state.rs
 witness: curl-core proto::ftp::tests::the_data_connection_waits_beside_the_control_connection_in_doing_more
 features: test-util debug-hooks
 --- old
-                    if let Some(side) = x.proto.side_pollset(events, waits) {
---- new
                     if let Some(side) = x.proto.side_pollset(Events::NONE, waits) {
+--- new
+                    if let Some(side) = x.proto.side_pollset(events, waits) {
 
 === the data connection's filters say nothing of the pollset as it is dialed
 file: crates/curl-core/src/multi/state.rs
@@ -1229,17 +1229,9 @@ witness: curl-core conn::tests::ftp_connections_serve_transfers_set_up_alike
             (Some(have), Some(want)) => have.serves(want, *use_ssl, *want_use_ssl),
             _ => true,
 
-=== an FTP transfer's control connection is not polled while its data moves
-file: crates/curl-core/src/proto/ftp.rs
-witness: curl-core proto::ftp::tests::an_upload_s_control_connection_waits_for_input_beside_its_data
---- old
-            Some(LineConn::Ftp(pc)) => drive::waits(&pc.pp) | Events::IN,
---- new
-            Some(LineConn::Ftp(_)) => Events::NONE,
-
 === an FTP transfer's control connection waits for what the transfer wants of its data
 file: crates/curl-core/src/multi/state.rs
-witness: curl-core proto::ftp::tests::an_upload_s_control_connection_waits_for_input_beside_its_data
+witness: curl-core proto::ftp::tests::an_upload_waits_for_its_data_connection_alone
 --- old
                     let filtered = x.proto.filter_interest(interest, transfer, slot.line());
 --- new
@@ -1655,3 +1647,12 @@ witness: curl-core proto::ftp::tests::an_upload_is_sent_as_its_options_say
             if self.infilesize.is_some_and(|size| from > size) {
 --- new
             if false {
+
+=== the control connection is waited for while the data moves
+file: crates/curl-core/src/proto/ftp.rs
+witness: curl-core proto::ftp::tests::an_upload_waits_for_its_data_connection_alone
+features: test-util debug-hooks
+--- old
+                if up && pc.state == State::Stop && !waits.contains(Events::OUT) {
+--- new
+                if up && pc.state == State::Stop && false {

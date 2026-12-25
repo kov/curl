@@ -1439,9 +1439,9 @@ impl TransferState {
                         set.add(s, events)?;
                     }
                     // A second connection, set up beside it, waits for
-                    // what its setup does; once up, for what the control
-                    // connection waits for (`cf_ftp_adjust_pollset`).
-                    if let Some(side) = x.proto.side_pollset(events, waits) {
+                    // what its setup does; once up, for nothing while the
+                    // commands go on (`cf_ftp_adjust_pollset`).
+                    if let Some(side) = x.proto.side_pollset(Events::NONE, waits) {
                         for (s, events) in side {
                             set.add(s, events)?;
                         }

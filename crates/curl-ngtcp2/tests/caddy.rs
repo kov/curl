@@ -602,16 +602,27 @@ fn a_connection_writes_its_qlog_to_the_directory_given() {
         "{name}"
     );
     let qlog = std::fs::read(&files[0]).unwrap();
+    // The library's own schema: 0.3 before ngtcp2 1.27, a draft of the
+    // RFC's from then on, its events under another name.
     let start = b"\x1e{\"qlog_format\":\"JSON-SEQ\",\"qlog_version\":\"0.3\",";
-    assert!(qlog.starts_with(start), "{}", qlog.escape_ascii());
+    let since = b"\x1e{\"file_schema\":\"urn:ietf:params:qlog:file:sequential\",";
+    let events = match qlog.starts_with(start) {
+        true => "transport",
+        false => "quic",
+    };
+    assert!(
+        qlog.starts_with(start) || qlog.starts_with(since),
+        "{}",
+        qlog.escape_ascii()
+    );
     let has = |what: &[u8]| qlog.windows(what.len()).any(|w| w == what);
     assert!(
-        has(b"\"name\":\"transport:packet_sent\""),
+        has(format!("\"name\":\"{events}:packet_sent\"").as_bytes()),
         "{}",
         qlog.escape_ascii()
     );
     assert!(
-        has(b"\"name\":\"transport:packet_received\""),
+        has(format!("\"name\":\"{events}:packet_received\"").as_bytes()),
         "{}",
         qlog.escape_ascii()
     );

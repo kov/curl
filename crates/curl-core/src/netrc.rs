@@ -430,6 +430,13 @@ impl<'a> Lexer<'a> {
                 if word.is_empty() {
                     return Err(NetrcError::Syntax);
                 }
+                if word[0] == b'#' {
+                    // A comment, to the line's end.
+                    while self.peek().is_some_and(|b| b != b'\n') {
+                        self.at += 1;
+                    }
+                    return Ok(Token::Junk);
+                }
                 let is = |name: &str| word.eq_ignore_ascii_case(name.as_bytes());
                 Ok(if is("machine") {
                     Token::Machine
@@ -455,13 +462,18 @@ impl<'a> Lexer<'a> {
 #[derive(Default)]
 struct Entry {
     matches_host: bool,
+    /// It named a login, of another user's pair passed over too: a
+    /// password it gives alone after is not for any user.
+    had_login: bool,
     login: Option<Vec<u8>>,
     password: Option<Secret<Vec<u8>>>,
 }
 
 /// The credentials `text` gives for `host`, and for `user` if one is
 /// named: the first entry for the host, or `default`, with a login (the
-/// user's, with a password) or a password alone (`netrc_scan`).
+/// user's, with a password) or a password alone. An entry's first login
+/// and password for the user are what it gives, whatever follows them
+/// (`netrc_scan`).
 pub(crate) fn scan(text: &[u8], host: &[u8], user: Option<&[u8]>) -> Result<Found, NetrcError> {
     let user = user.filter(|u| !u.is_empty());
     let mut lexer = Lexer::new(text)?;
@@ -486,14 +498,13 @@ pub(crate) fn scan(text: &[u8], host: &[u8], user: Option<&[u8]>) -> Result<Foun
                 other => lexer.pushed = Some(other),
             },
             Token::Default => entry.matches_host = true,
-            Token::Account => {
-                literal(&mut lexer, false)?;
-            }
+            Token::Account => account(&mut lexer)?,
             Token::Login => {
                 if literal(&mut lexer, entry.matches_host)? {
                     let mut login = Vec::new();
                     login.try_extend_from_slice(lexer.literal.bytes())?;
                     entry.login = Some(login);
+                    entry.had_login = true;
                 }
             }
             Token::Password => {
@@ -504,7 +515,30 @@ pub(crate) fn scan(text: &[u8], host: &[u8], user: Option<&[u8]>) -> Result<Foun
             Token::Macdef => lexer.skip_to_empty_line(),
             Token::Literal | Token::Junk => {}
         }
+        if entry.login.is_some() && entry.password.is_some() {
+            if let Some(found) = end_entry(&mut entry, user)? {
+                return Ok(found);
+            }
+            // Another user's: the entry may go on to give this one's.
+            (entry.login, entry.password) = (None, None);
+        }
     }
+}
+
+/// An account's name passed over, one starting with `#` too, but not a
+/// keyword that starts what comes next: it had no name
+/// (`netrc_scan_account`).
+fn account(lexer: &mut Lexer<'_>) -> Result<(), NetrcError> {
+    lexer.skip_blanks();
+    let named = lexer.peek() == Some(b'#');
+    let token = lexer.next(named)?;
+    if matches!(
+        token,
+        Token::Eof | Token::Machine | Token::Default | Token::Macdef
+    ) {
+        lexer.pushed = Some(token);
+    }
+    Ok(())
 }
 
 /// Whether a literal follows a keyword, in the lexer's `literal`, and is
@@ -530,7 +564,7 @@ fn end_entry(entry: &mut Entry, user: Option<&[u8]>) -> Result<Option<Found>, Ne
             crate::auth::creds::same_secret(login, user) && entry.password.is_some()
         }
         (Some(_), None) => true,
-        (None, _) => entry.password.is_some(),
+        (None, _) => entry.password.is_some() && !entry.had_login,
     };
     if !found {
         return Ok(None);
@@ -668,28 +702,42 @@ mod tests {
         );
     }
 
-    /// Unit 1304's empty literals, its table read from its source: each
-    /// content scanned for `example.com`, no user given.
+    /// Unit 1304's tables, read from its source: the empty literals, and
+    /// the entries whose first login and password, comments and accounts
+    /// decide what they give, some for a user named. Each file's text is
+    /// scanned for `example.com` afresh.
     #[test]
-    fn unit1304_reads_empty_literals() {
-        let rows = crate::c_source::table("tests/unit/unit1304.c", "tests[] =", |c| panic!("{c}"));
-        assert_eq!(rows.len(), 8);
-        for row in &rows {
-            let [content, result, login, passwd] = row.group() else {
-                panic!("{row:?}")
-            };
-            let got = scan(content.str(), b"example.com", None);
-            let show = String::from_utf8_lossy(content.str());
-            match result.word() {
-                "NETRC_OK" => {
-                    let want = Found {
-                        user: login.str().to_vec(),
-                        password: Secret::joined(&[passwd.str()]).unwrap(),
-                    };
-                    assert_eq!(got, Ok(want), "{show}");
+    fn unit1304_reads_its_tables() {
+        for (table, rows_there) in [
+            ("static void t1304_empty_literals(", 8),
+            ("static void t1304_first_pair(", 38),
+        ] {
+            let rows = crate::c_source::table("tests/unit/unit1304.c", table, |c| panic!("{c}"));
+            assert_eq!(rows.len(), rows_there, "{table}");
+            for row in &rows {
+                let none = crate::c_source::Value::Word("NULL".to_owned());
+                let (content, user, result, login, passwd) = match row.group() {
+                    [content, result, login, passwd] => (content, &none, result, login, passwd),
+                    [content, user, result, login, passwd] => {
+                        (content, user, result, login, passwd)
+                    }
+                    _ => panic!("{row:?}"),
+                };
+                let got = scan(content.str(), b"example.com", user.bytes());
+                let show = String::from_utf8_lossy(content.str());
+                match result.word() {
+                    "NETRC_OK" => {
+                        let want = Found {
+                            user: login.str().to_vec(),
+                            password: Secret::joined(&[passwd.str()]).unwrap(),
+                        };
+                        assert_eq!(got, Ok(want), "{show} {user:?}");
+                    }
+                    "NETRC_NO_MATCH" => {
+                        assert_eq!(got, Err(NetrcError::NoMatch), "{show} {user:?}");
+                    }
+                    other => panic!("{other}"),
                 }
-                "NETRC_NO_MATCH" => assert_eq!(got, Err(NetrcError::NoMatch), "{show}"),
-                other => panic!("{other}"),
             }
         }
     }

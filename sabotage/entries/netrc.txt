@@ -64,3 +64,36 @@ witness: curl-core proto::http::tests::multi_trace::a_transfer_after_a_refused_o
     run.retries = 0;
 --- new
     run.retries = 0;
+
+=== a comment after an entry is read as part of it
+file: crates/curl-core/src/netrc.rs
+witness: curl-core netrc::tests::unit1304_reads_its_tables
+--- old
+                if word[0] == b'#' {
+--- new
+                if false {
+
+=== a login after an entry's first pair takes the pair's place
+file: crates/curl-core/src/netrc.rs
+witness: curl-core netrc::tests::unit1304_reads_its_tables
+--- old
+        if entry.login.is_some() && entry.password.is_some() {
+--- new
+        if false {
+
+=== another user's password is given to the user asked for
+file: crates/curl-core/src/netrc.rs
+witness: curl-core netrc::tests::unit1304_reads_its_tables
+--- old
+        (None, _) => entry.password.is_some() && !entry.had_login,
+--- new
+        (None, _) => entry.password.is_some(),
+
+=== an account without a name takes the next entry's keyword for one
+file: crates/curl-core/src/netrc.rs
+witness: curl-core netrc::tests::unit1304_reads_its_tables
+--- old
+    let token = lexer.next(named)?;
+--- new
+    let token = lexer.next(true)?;
+    let _ = named;

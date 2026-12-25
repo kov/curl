@@ -5,9 +5,9 @@
 file: crates/curl-core/src/conn/connect.rs
 witness: curl-core multi::tests::a_zone_is_the_socket_address_s_scope
 --- old
-    let scope = scope.or(found).map_or(0, NonZeroU32::get);
+    let scope = scope.or(taken).map_or(0, NonZeroU32::get);
 --- new
-    let scope = found.map_or(0, NonZeroU32::get);
+    let scope = taken.map_or(0, NonZeroU32::get);
 
 === a zone that names an interface is not looked up
 file: crates/curl-core/src/conn/mod.rs
@@ -21,9 +21,9 @@ witness: curl-core multi::tests::connections_are_reused_within_a_scope
 file: crates/curl-core/src/conn/connect.rs
 witness: curl-core multi::tests::a_link_local_address_without_a_scope_takes_an_interface_s
 --- old
-        None if v6.is_unicast_link_local() => net.link_local_scope(),
+        None if v6.is_unicast_link_local() => {
 --- new
-        None if false => net.link_local_scope(),
+        None if false => {
 
 === a link-local address with a scope still takes an interface's
 file: crates/curl-core/src/conn/connect.rs

@@ -2343,3 +2343,11 @@ witness: curl-tool saves_no_etag_of_a_redirect_followed
         let Some(Pending { etag, .. }) = self.pending.take().filter(|p| p.redirects == redirects)
 --- new
         let Some(Pending { etag, .. }) = self.pending.take().filter(|_| redirects < u32::MAX)
+
+=== a status line with a colon in its text counts as a header
+file: crates/curl-tool/src/output.rs
+witness: curl-tool output::tests::a_status_line_with_a_colon_is_no_header
+--- old
+            .filter(|_| !status_line);
+--- new
+            .filter(|_| !status_line || true);

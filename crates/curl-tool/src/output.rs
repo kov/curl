@@ -1154,7 +1154,15 @@ impl Stream {
             self.num_headers = 0;
         }
         self.after_blank = matches!(line.first(), Some(b'\r' | b'\n'));
-        if line.contains(&b':') {
+        // The status line is no header, though its text have a colon.
+        let status_line = line.len() >= 5
+            && (line[..5].eq_ignore_ascii_case(b"HTTP/")
+                || line[..5].eq_ignore_ascii_case(b"RTSP/"));
+        let colon = line
+            .iter()
+            .position(|&b| b == b':')
+            .filter(|_| !status_line);
+        if colon.is_some() {
             self.num_headers += 1;
         }
         let dumped = self.dump(line);
@@ -1210,7 +1218,7 @@ impl Stream {
         if !self.create() {
             return Write::Fail;
         }
-        let colon = line.iter().position(|&b| b == b':').filter(|_| self.styled);
+        let colon = colon.filter(|_| self.styled);
         // C does not check these writes: a failure shows when the output
         // is next written, flushed or closed.
         match colon {
@@ -1815,6 +1823,32 @@ mod tests {
             );
         }
         assert_eq!(s.num_headers(), 2);
+    }
+
+    /// A status line with a colon in its text is no header: it is not
+    /// counted (test 3052), nor is the text before its colon in bold.
+    #[test]
+    fn a_status_line_with_a_colon_is_no_header() {
+        let http = Some(Protocol::Http);
+        let lines: [&[u8]; 3] = [b"HTTP/1.1 503 Error: later\r\n", b"A: 1\r\n", b"\r\n"];
+        let out = Output::null(quiet()).unwrap();
+        let mut s = out.stream();
+        for line in lines {
+            assert_eq!(
+                s.header(line, http, Some(503), None, HeaderOrigin::Header, 0),
+                Write::Accepted
+            );
+        }
+        assert_eq!(s.num_headers(), 1);
+        for status in [
+            &b"HTTP/1.1 503 Error: later\r\n"[..],
+            b"rtsp/1.0 500 a:b\r\n",
+        ] {
+            assert_eq!(shown(&[status], Some(Protocol::Rtsp), true), status);
+        }
+        // Too short for one, and a name that only starts like it.
+        let bold = |name: &str| format!("\x1b[1m{name}\x1b[0m: 1\r\n").into_bytes();
+        assert_eq!(shown(&[b"HTTP: 1\r\n"], http, true), bold("HTTP"));
     }
 
     /// Binary output to a terminal is refused in its first 2000 bytes,

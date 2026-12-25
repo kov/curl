@@ -1,12 +1,12 @@
 {
- "c-commit": "f06944b071cded7e1c0d9172fc06f2ddeb1bf130",
+ "c-commit": "7f979b81165f0e1e50bdbc209bf4b208b074a3f4",
  "data": {
   "attribute_value_counts": {
    "base64=yes": 2,
    "crlf=headers": 1159,
    "crlf=yes": 633,
    "delay=1": 3,
-   "mode=text": 246,
+   "mode=text": 244,
    "mode=warn": 2,
    "nocheck=yes": 627,
    "nonewline=yes": 189,
@@ -1483,7 +1483,7 @@
    "verify/data": 1,
    "verify/dns": 1,
    "verify/errorcode": 587,
-   "verify/file": 196,
+   "verify/file": 194,
    "verify/file1": 82,
    "verify/file2": 80,
    "verify/file3": 29,
@@ -109112,10 +109112,8 @@
     ]
    },
    {
-    "attr_values": [
-     "mode=text"
-    ],
-    "bytes": 842,
+    "attr_values": [],
+    "bytes": 757,
     "command": "http://invalid.invalid/%TESTNUMBER --hsts %LOGDIR/hsts%TESTNUMBER",
     "command_option": null,
     "command_type": null,
@@ -109144,8 +109142,7 @@
      "client/file",
      "client/name",
      "info/keywords",
-     "verify/errorcode",
-     "verify/file"
+     "verify/errorcode"
     ],
     "postcheck": false,
     "precheck": null,
@@ -109162,10 +109159,9 @@
    },
    {
     "attr_values": [
-     "mode=text",
      "nonewline=yes"
     ],
-    "bytes": 930,
+    "bytes": 807,
     "command": "http://invalid.invalid/%TESTNUMBER --alt-svc %LOGDIR/altsvc%TESTNUMBER",
     "command_option": null,
     "command_type": null,
@@ -109194,8 +109190,7 @@
      "client/file",
      "client/name",
      "info/keywords",
-     "verify/errorcode",
-     "verify/file"
+     "verify/errorcode"
     ],
     "postcheck": false,
     "precheck": null,

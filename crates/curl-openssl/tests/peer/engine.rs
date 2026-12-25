@@ -92,6 +92,7 @@ pub(crate) const CHILD: &str = "CURL_OPENSSL_PEER_ENGINE_CHILD";
 /// Set in the child `a_configuration_a_provider_cannot_load_is_said`
 /// runs, which runs `conf_child` alone; OpenSSL reads `OPENSSL_CONF` as
 /// a context loads its configuration.
+#[cfg(ossl3)]
 pub(crate) const CONF_CHILD: &str = "CURL_OPENSSL_PEER_CONF_CHILD";
 
 /// Set in the child `a_pkcs11_uri_s_provider_keeps_the_store_from_the_multi`

@@ -425,6 +425,7 @@
   },
   {
    "id": "scp-cut-in-done",
+   "ssh": "libssh2",
    "side": "both",
    "cases": [
     "test_50_scp::test_50_23*"

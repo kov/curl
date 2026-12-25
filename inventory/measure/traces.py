@@ -29,7 +29,8 @@ A difference fails unless an entry of the tracked allowlist,
 traces-allow.json beside this script, names it. Each entry names the
 DIVERGENCE.md section it rests on, the category whose ruling it applies,
 or is `owner-pending` with its reason; an entry whose section is gone, or
-which matched nothing in a full run, fails too. An entry of a category the
+which matched nothing in a full run, fails too; one that names an SSH
+library applies with that `--ssh` alone. An entry of a category the
 allowlist switches off is not applied. The `debug-build` category, the
 lines only a debug build traces, is on: they are not contract.
 
@@ -413,8 +414,11 @@ def debugf_patterns():
     return pats
 
 
-def load_allowlist(path=ALLOW, allow=()):
-    """Return the allowlist's entries to apply, each checked, and categories."""
+def load_allowlist(path=ALLOW, allow=(), ssh=None):
+    """
+    Return the allowlist's entries to apply, each checked, and categories.
+    An entry of one SSH library's applies to a run over it alone (`ssh`).
+    """
     data = json.loads(path.read_text())
     sections = divergence_sections()
     categories = data["categories"]
@@ -441,7 +445,12 @@ def load_allowlist(path=ALLOW, allow=()):
         pats = [re.compile(p) for p in e.get("match", [])]
         strips = ([(re.compile(p), "") for p in e.get("strip", [])]
                   + [(re.compile(p), r) for p, r in e.get("replace", [])])
+        only = e.get("ssh")
+        check(only is None or only in SSH,
+              f"allowlist entry {e['id']}: no SSH library {only}")
         if cat is not None and not categories[cat]["allowed"]:
+            continue
+        if only not in (None, ssh):
             continue
         if e.get("generate") == "c-debugf":
             pats += debugf_patterns()
@@ -970,7 +979,7 @@ def main():
                             if args.ssh else OUT)
     if args.ssh and not args.cases:
         args.cases = ssh_cases()
-    entries, categories = load_allowlist(allow=args.allow)
+    entries, categories = load_allowlist(allow=args.allow, ssh=args.ssh)
     started = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
     runs = {}
     if (args.out / "runs.json").exists():

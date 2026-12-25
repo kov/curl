@@ -1025,6 +1025,7 @@ fn a_transfer_after_a_refused_one_reads_its_netrc_again() {
     let (mut m, talk, _) = server(&[OK], false);
     let ran = get_with(&mut m, tracing_multi(), "/", talk, with(Protocols::NONE));
     assert_eq!(ran.result, Err(ErrorKind::UnsupportedProtocol));
+    assert!(ran.easy.netrc.is_clear(), "its secrets go with it");
     std::fs::write(&path, b"default login user password new\n").unwrap();
     let (mut m, talk, _) = server(&[OK], false);
     let ran = get_with(&mut m, ran.easy, "/", talk, with(Protocols::ALL));

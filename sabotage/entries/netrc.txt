@@ -99,3 +99,14 @@ witness: curl-core netrc::tests::unit1304_reads_its_tables
 --- new
     let token = lexer.next(true)?;
     let _ = named;
+
+=== a refused transfer's handle keeps the .netrc's secrets
+file: crates/curl-core/src/multi/state.rs
+witness: curl-core proto::http::tests::multi_trace::a_transfer_after_a_refused_one_reads_its_netrc_again
+--- old
+            cx.easy_mut().netrc.clear();
+            (
+                TransferState::Completed(Completed { outcome: Err(e) }),
+--- new
+            (
+                TransferState::Completed(Completed { outcome: Err(e) }),

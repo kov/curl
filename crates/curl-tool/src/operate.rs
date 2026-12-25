@@ -919,6 +919,10 @@ impl PerTransfer<'_, '_> {
             num: self.num,
         };
         let bar = self.bar.as_ref();
+        let ended = End {
+            how: ended,
+            retries: self.retrying.retries,
+        };
         finish(self.op, run, given, easy, &self.out, bar, ended)
     }
 
@@ -1036,7 +1040,7 @@ impl PerTransfer<'_, '_> {
                     .check(self.op, msgs, &mut easy, &self.out, attempt)
                 {
                     Again::After(wait) => std::thread::sleep(wait),
-                    Again::No(result) => break Ended::Settled(result, self.retrying.retries),
+                    Again::No(result) => break Ended::Settled(result),
                 }
             }
         };
@@ -1825,8 +1829,8 @@ fn answered_resumably(easy: &Easy, resumed_at: u64) -> bool {
 enum Ended {
     /// With this result, from the library.
     Ran(Result<(), ErrorKind>),
-    /// With this result, settled, after this many retries.
-    Settled(Result<(), ErrorKind>, u64),
+    /// With this result, settled.
+    Settled(Result<(), ErrorKind>),
     /// Not to be started: its output file exists (`--skip-existing`). Only
     /// its `--write-out` is written, with the result given: success, or
     /// the run's when it ends parallel transfers.
@@ -1834,6 +1838,13 @@ enum Ended {
     /// Not set up, for a reason the tool has said itself: it is not said
     /// again (C's `synthetic_error`).
     Said(ErrorKind),
+}
+
+/// The same, and how many times the transfer was tried again
+/// (`per->num_retries`).
+struct End {
+    how: Ended,
+    retries: u64,
 }
 
 /// What one transfer is set up with, beyond its operation's options.
@@ -3732,23 +3743,23 @@ fn finish(
     easy: &Easy,
     out: &output::Output,
     bar: Option<&Bar>,
-    ended: Ended,
+    End { how, retries }: End,
 ) -> Result<(), ErrorKind> {
     let msgs = run.msgs;
     let mut skipped = Ok(());
-    let (result, retries) = match ended {
+    let result = match how {
         Ended::Ran(result) => {
             let result = settle(op, run, url.text, easy, out, result, Told::Not);
-            (Some(result), 0)
+            Some(result)
         }
         Ended::Said(e) => {
             let result = settle(op, run, url.text, easy, out, Err(e), Told::Already);
-            (Some(result), 0)
+            Some(result)
         }
-        Ended::Settled(result, retries) => (Some(result), retries),
+        Ended::Settled(result) => Some(result),
         Ended::Skipped(result) => {
             skipped = result;
-            (None, 0)
+            None
         }
     };
     // The output is closed once there is no retrying (`post_close_output`).

@@ -536,8 +536,7 @@ impl Parallel<'_, '_, '_> {
                 Again::No(settled) => {
                     // Counted once, as it goes for good.
                     self.meter.finalize(&entry.counted);
-                    let retries = entry.per.retrying.retries;
-                    let done = entry.per.end(run, &easy, Ended::Settled(settled, retries));
+                    let done = entry.per.end(run, &easy, Ended::Settled(settled));
                     if done.is_err() && (!aborted || result.is_ok()) {
                         result = done;
                     }

@@ -2090,6 +2090,36 @@ fn parallel_transfers_are_tried_again() {
     assert_eq!((r.code, &r.stdout[..]), (37, &b"1 37\n"[..]));
 }
 
+/// A transfer waiting to be tried again as another ends the run counts
+/// the retry it was waiting for (`per->num_retries`).
+#[test]
+fn parallel_fail_early_counts_the_retries_of_one_waiting() {
+    let s = Scratch::new("parallelearlyretry");
+    let w = "%{urlnum} %{num_retries} %{exitcode}\n";
+    let (retried, bad) = (s.url("missing"), s.url("missing2"));
+    let args = [
+        "-s",
+        "-Z",
+        "--retry",
+        "1",
+        "--retry-all-errors",
+        "--retry-delay",
+        "5",
+        "-w",
+        w,
+        &retried,
+        "--next",
+        "--fail-early",
+        "-s",
+        "-w",
+        w,
+        &bad,
+    ];
+    let r = curl(&s, &args);
+    // Standard output is a download's too, and so binary on Windows.
+    assert_eq!(r.stdout, b"1 0 37\n0 1 37\n", "{}", r.stderr);
+}
+
 /// A transfer skipped for its output file ends after the others, with
 /// the run's result (`run_all_transfers`'s cleanup).
 #[test]

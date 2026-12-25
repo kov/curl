@@ -98,3 +98,11 @@ witness: curl-tool parallel_setup_failures_drop_only_that_transfer
         self.before += self.ops[self.op].nodes.len() as u64;
 --- new
         self.before += self.node.map_or(0, |n| n as u64 + 1);
+
+=== a waiting transfer's retries are not counted as the run ends
+file: crates/curl-tool/src/operate.rs
+witness: curl-tool parallel_fail_early_counts_the_retries_of_one_waiting
+--- old
+            retries: self.retrying.retries,
+--- new
+            retries: if matches!(ended, Ended::Settled(_)) { self.retrying.retries } else { 0 },

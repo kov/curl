@@ -1799,6 +1799,15 @@ impl Peer {
         }
     }
 
+    /// The peer, in the IPv6 scope `other` is in: a second connection's
+    /// beside the first (`conn->scope_id`).
+    pub(crate) fn in_scope_of(self, other: &Peer) -> Peer {
+        Peer {
+            scope: other.scope,
+            ..self
+        }
+    }
+
     /// The zone and the address, of a link-local address in a zone that
     /// is no interface here nor a number, nor "0" for the default: there
     /// is no telling which link it is on.

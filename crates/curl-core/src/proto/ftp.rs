@@ -2189,7 +2189,8 @@ impl Request {
             return Err(ErrorKind::NotBuiltIn);
         }
         let mut route = control.route.clone();
-        let origin = Peer::new(self.base.peer().scheme(), host, port, None);
+        let origin = Peer::new(self.base.peer().scheme(), host, port, None)
+            .in_scope_of(control.route.destination());
         // A peer the control connection goes to in the origin's place,
         // the data connection does too, at the new port.
         route.via = match route.via.as_deref() {

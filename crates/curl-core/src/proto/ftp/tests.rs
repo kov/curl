@@ -9091,3 +9091,36 @@ fn a_prereq_handler_finds_the_new_connection_in_the_report() {
     );
     assert_ne!(seen[0].0, seen[1].0, "the servers are at two ports");
 }
+
+/// The data connection to a link-local server is made in the scope the
+/// control connection is in, the URL's zone (`conn->scope_id`), though
+/// the server's answer names none and another interface comes first.
+#[test]
+fn a_data_connection_is_made_in_the_control_connection_s_scope() {
+    use std::net::{Ipv6Addr, SocketAddrV6};
+    let ip = Ipv6Addr::new(0xfe80, 0, 0, 0, 0, 0, 0, 1);
+    let at = |port| SocketAddr::V6(SocketAddrV6::new(ip, port, 0, 4));
+    let clock = ManualClock::new().unwrap();
+    let control = control(&[b"150 here\r\n226 done\r\n"]);
+    let file = data(b"hello");
+    let net = FakeNet::new(clock.clone())
+        .with_peer(at(PORT), Net::Accepts)
+        .with_peer(at(DATA_PORT), Net::Accepts)
+        .with_conversation(at(PORT), control.clone())
+        .with_conversation(at(DATA_PORT), file.clone())
+        .with_link_local_scope(std::num::NonZeroU32::new(3).unwrap());
+    let env = Env {
+        clock: Box::new(clock),
+        net: Box::new(net),
+        arena: ArenaPolicy::new(16, 0).unwrap(),
+        waker: None,
+    };
+    let mut m = Multi::with_env(env).unwrap();
+    let (id, body, text) = added(&mut m, "ftp://[fe80::1%254]:PORT/f", |_| {});
+    let result = drive_to_completion(&mut m, id, &mut NoEvents).unwrap();
+    let said = text.text();
+    assert_eq!(result, Ok(()), "{said}");
+    assert_eq!(body.0.lock().unwrap()[..], *b"hello");
+    let data = format!("Trying [fe80::1]:{DATA_PORT} scope_id=4...");
+    assert!(said.contains(&data), "{said}");
+}

@@ -1756,3 +1756,13 @@ features: test-util debug-hooks
         if let Err(kind)
 --- new
         if let Err(kind)
+
+=== a data connection is made in another scope than its control connection's
+file: crates/curl-core/src/proto/ftp.rs
+witness: curl-core proto::ftp::tests::a_data_connection_is_made_in_the_control_connection_s_scope
+features: test-util debug-hooks
+--- old
+        let origin = Peer::new(self.base.peer().scheme(), host, port, None)
+            .in_scope_of(control.route.destination());
+--- new
+        let origin = Peer::new(self.base.peer().scheme(), host, port, None);

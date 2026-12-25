@@ -417,6 +417,12 @@ impl SocketOpener for Adapter {
                     .map_err(|_| io::ErrorKind::OutOfMemory)?
             }
         };
+        // Ours to close from here on, which the memdump the application
+        // opened it in must be told; its own closer tells it itself.
+        #[cfg(feature = "debug-hooks")]
+        if c.close.is_none() {
+            crate::debug::socket_taken(fd);
+        }
         // A Unix socket's address is not read back: it is connected to
         // as the options name it.
         if let (Remote::Inet(to), Some(changed)) = (&mut *address, ex.read()) {

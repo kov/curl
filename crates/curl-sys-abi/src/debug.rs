@@ -497,6 +497,13 @@ pub unsafe extern "C" fn curl_dbg_mark_sclose(fd: Socket, line: c_int, source: *
 }
 const _: unsafe extern "C" fn(Socket, c_int, *const c_char) = curl_dbg_mark_sclose;
 
+/// The library takes over the closing of a socket the application opened,
+/// and may have logged: logged as closed, as the library's own sockets are
+/// not logged at all.
+pub(crate) fn socket_taken(fd: Socket) {
+    log_call(Source::caller(), "FD", |l| write!(l, "sclose({fd})"));
+}
+
 /// # Safety
 ///
 /// The caller owns `fd`; `source` is NULL or a C string.

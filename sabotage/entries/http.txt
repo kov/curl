@@ -2148,3 +2148,11 @@ features: test-util,debug-hooks
                     simulate_304(cx);
                 }
 --- new
+
+=== a probe let through is made again without the application's port
+file: crates/curl-core/src/multi/state/leg.rs
+witness: curl-core proto::http::tests::a_probe_let_through_is_made_again_on_the_application_s_port
+--- old
+    if code / 100 == 3 && url::is_absolute(location) {
+--- new
+    if url::is_absolute(location) {

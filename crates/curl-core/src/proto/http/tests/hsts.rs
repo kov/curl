@@ -569,6 +569,15 @@ fn a_handle_that_leaves_a_share_keeps_hsts_on() {
     e.own_hsts_again().unwrap();
     assert!(!e.hsts_enabled());
     assert!(!upgraded(e));
+    // A copy that joins a share before any transfer has the files named
+    // for its original read into the share's cache (curl/curl#24400).
+    let mut e = Easy::new();
+    e.add_hsts_file(Some(file.name())).unwrap();
+    let mut copy = e.try_clone().unwrap();
+    let fresh = Share::new().unwrap();
+    fresh.keep(Kind::Hsts).unwrap();
+    copy.set_share(Some(fresh)).unwrap();
+    assert!(upgraded(copy), "a copy on a share of its own");
     // Never turned on, only used while on the share.
     let mut e = Easy::new();
     e.set_share(Some(share.clone())).unwrap();

@@ -275,3 +275,11 @@ witness: curl-gnutls tests::a_quic_session_is_made_as_vquic_tls_c_makes_it
 :-GROUP-SECP256R1:+GROUP-SECP256R1"
 --- new
 :-GROUP-SECP256R1"
+
+=== GnuTLS waits for the peer's goodbye as it says its own
+file: crates/curl-gnutls/src/gnutls.rs
+witness: curl-gnutls gnutls::tests::the_goodbye_waits_for_none_from_the_peer
+--- old
+        self.with_call(call, |s| unsafe { sys::gnutls_bye(s, sys::GNUTLS_SHUT_WR) })
+--- new
+        self.with_call(call, |s| unsafe { sys::gnutls_bye(s, 0) })

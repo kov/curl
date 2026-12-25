@@ -502,3 +502,12 @@ features: test-util,debug-hooks
         to.http.pipewait = true;
 --- new
         to.http.pipewait = !url.is_some_and(|u| u.starts_with(b"HTTP:"));
+
+=== a DoH probe's TLS settings are left out by its URL's first letters
+file: crates/curl-core/src/easy.rs
+witness: curl-core multi::doh_tests::a_probe_inherits_only_cs_list
+--- old
+        t.verify_status = from.doh.verify_status;
+--- new
+        t.verify_status =
+            from.doh.verify_status && !url.is_some_and(|u| u.starts_with(b"http:"));

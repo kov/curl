@@ -240,3 +240,13 @@ is_dir()) {
 --- new
 is_dir()) {
         return Ok(FileText::Absent);
+
+=== a copy of the handle forgets the HSTS files named for it
+file: crates/curl-core/src/easy.rs
+witness: curl-core proto::http::tests::hsts::a_handle_that_leaves_a_share_keeps_hsts_on
+--- old
+            for file in &caches.hsts_files {
+                let mut named = Vec::new();
+--- new
+            for file in caches.hsts_files.iter().take(0) {
+                let mut named = Vec::new();

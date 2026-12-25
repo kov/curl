@@ -1153,8 +1153,12 @@ impl library::Cert for Cert {
 
 #[cfg(test)]
 mod tests {
+    use curl_alloc::TryArc;
+    use curl_core::options::{ColdGroup as _, TlsOptions};
+    use curl_core::tls::{CaDefaults, Kept, TlsIdentity, TlsIo, TlsOrigin, Wire};
+
     use super::*;
-    use crate::library::{Gnutls as _, Session as _};
+    use crate::library::{Call, Gnutls as _, IoResult, Reach, Session as _};
 
     /// A session is fresh for a QUIC library's setup once: what vouches
     /// that no handshake has used it is the session's own state, whatever
@@ -1164,5 +1168,40 @@ mod tests {
         let s = Real.session(sys::GNUTLS_CLIENT).unwrap();
         assert!(s.fresh_quic().is_some());
         assert!(s.fresh_quic().is_none(), "once");
+    }
+
+    /// The goodbye is over once said: the library is not to wait for the
+    /// peer's, which would hold the close back (curl/curl#24401). A session
+    /// with no handshake yet says it in clear text.
+    #[test]
+    #[cfg_attr(miri, ignore = "calls GnuTLS")]
+    fn the_goodbye_waits_for_none_from_the_peer() {
+        let id = TlsIdentity::for_tests(
+            true,
+            true,
+            TlsOptions::NONE,
+            CaDefaults::NONE,
+            TlsOrigin::First,
+        );
+        let id = TryArc::try_new(id).unwrap();
+        let mut s = Real.session(sys::GNUTLS_CLIENT).unwrap();
+        assert_eq!(s.default_priority(), 0);
+        s.hook();
+        let wire = Wire::default();
+        let rc = TlsIo::testing(&id, b"example.com", &mut Kept::new(), &wire, |io| {
+            s.bye(&mut Call {
+                io: Reach::Stream(io),
+                io_result: IoResult::Ok,
+                trust: None,
+                trust_ready: true,
+                keylog: None,
+                alpn: None,
+                quic_params: None,
+            })
+        });
+        assert_eq!(rc, 0);
+        // An alert record: a warning, close_notify.
+        let sent = wire.sent();
+        assert_eq!((sent[0], &sent[3..]), (21, &[0, 2, 1, 0][..]), "{sent:?}");
     }
 }

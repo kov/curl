@@ -364,6 +364,21 @@ fn a_probe_inherits_only_cs_list() {
     assert!(!p.tls.verify_peer);
     assert_eq!(p.tls.options.crl_file.as_deref(), Some(&b"crl"[..]));
     assert!(p.limits.total.is_none());
+    // Nor is it told by a URL's first letters: this one names no scheme,
+    // its user is `http`, and it is asked over TLS (curl/curl#24517).
+    let o = master.options_mut();
+    o.doh.make_mut().unwrap().url = Some(b"http:443@dns.test/".to_vec());
+    let body = crate::handler::Handler::write(Dropped).unwrap();
+    let probe = master.doh_probe(b"query", body, None).unwrap();
+    let p = probe.options();
+    assert_eq!(p.default_protocol(), Some(&b"https"[..]));
+    assert!(!p.tls.verify_peer);
+    assert!(p.tls.options.verify_status);
+    assert_eq!(p.tls.options.crl_file.as_deref(), Some(&b"crl"[..]));
+    assert_eq!(
+        p.tls.options.ca_blob,
+        crate::options::CaSetting::Given(b"blob".to_vec())
+    );
 }
 
 struct Dropped;

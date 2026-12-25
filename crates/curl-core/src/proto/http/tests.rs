@@ -3357,6 +3357,31 @@ fn a_probe_let_through_is_made_again_with_its_body() {
     assert_eq!(ran.seen.body(), b"ok\n");
 }
 
+/// A probe let through is made again on the port the application set, on
+/// a new connection as on the first (curl/curl#24586).
+#[test]
+fn a_probe_let_through_is_made_again_on_the_application_s_port() {
+    let last: &[u8] = b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+    let first = Conversation::replies(&[last], false);
+    let second = Conversation::replies(&[OK], false);
+    let mut m = serving(Peer::Accepts, &[&first, &second]);
+    let ran = get(&mut m, "/a", first.clone(), |o| {
+        o.set_url(Some(b"http://127.0.0.1:1/a")).unwrap();
+        o.port = std::num::NonZeroU16::new(PORT);
+        o.method = Method::Post;
+        o.upload = UploadSource::Bytes(curl_alloc::TryArc::try_new(b"a=b".to_vec()).unwrap());
+        *o.login.make_mut().unwrap() = crate::options::Login::from_pair(b"u:p").unwrap();
+        o.http.auth = crate::options::HttpAuth(AuthMethods::DIGEST);
+    });
+    assert_eq!(ran.result, Ok(()));
+    let host = format!("\r\nHost: 127.0.0.1:{PORT}\r\n");
+    for (asked, body) in [(first.received(), &b""[..]), (second.received(), b"a=b")] {
+        let text = String::from_utf8_lossy(&asked);
+        assert!(text.contains(&host), "{text}");
+        assert!(asked.ends_with(&[b"\r\n\r\n", body].concat()), "{text}");
+    }
+}
+
 /// A build whose TLS library has no SHA-512/256, as here with none,
 /// passes a Digest challenge of it over for the Basic offered beside it,
 /// saying so (upstream 397689396f; C's mbedTLS build).

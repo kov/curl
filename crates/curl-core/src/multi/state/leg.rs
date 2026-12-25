@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::auth::gate::CredentialGate;
+use crate::auth::http::Side;
 use crate::conn::{OriginTls, RouteTls};
 use crate::proto::http1::request::OwnProxyAuth;
 
@@ -814,6 +815,9 @@ fn set_out<H: Host>(run: &mut Run, cx: &mut StepCx<'_, H>, url: ParsedUrl) -> Tr
             });
         }
     };
+    if redirected {
+        cx.easy_mut().auth.side(Side::Host).redirected_to(&origin);
+    }
     // A Unix socket is connected to in place of the origin's host, and
     // of any connect-to entry, and no proxy is gone through
     // (`url_set_conn_origin_etc`).

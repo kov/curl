@@ -395,6 +395,15 @@ impl PeerAuth {
         };
     }
 
+    /// A redirect leads to `peer`: a Digest challenge kept for another is
+    /// let go of (`Curl_http_auth_cleanup_digest_one`, where a redirect
+    /// leaves its origin).
+    pub(crate) fn redirected_to(&mut self, peer: &Peer) {
+        if ForPeer::holds_for(&self.digest, peer).is_none() {
+            self.digest = None;
+        }
+    }
+
     /// The next request goes to `peer`: what another offered, and the
     /// method picked of it, are forgotten, so that `peer` is asked before
     /// it is sent a login by a method that shows it; unless the pick

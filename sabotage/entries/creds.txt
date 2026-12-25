@@ -51,3 +51,11 @@ witness: curl-core auth::creds::tests::credentials_are_the_same_only_byte_for_by
             & same_secret(authzid, other.authzid)
 --- new
             & (same_secret(authzid, other.authzid) | true)
+
+=== a redirect elsewhere keeps the Digest challenge
+file: crates/curl-core/src/multi/state/leg.rs
+witness: curl-core proto::http::tests::multi_trace::a_redirect_elsewhere_lets_go_of_the_digest_challenge
+--- old
+        cx.easy_mut().auth.side(Side::Host).redirected_to(&origin);
+--- new
+

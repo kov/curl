@@ -335,6 +335,38 @@ fn digest_starts_over_for_another_origin_only() {
     );
 }
 
+/// A redirect away from an origin lets go of the Digest challenge it
+/// gave, so the request to the next, with credentials of its own, has none
+/// to start over (`Curl_http_follow`'s `Curl_http_auth_cleanup_digest_one`),
+/// as the C build's test 1966 says nothing of one.
+#[test]
+fn a_redirect_elsewhere_lets_go_of_the_digest_challenge() {
+    let away = format!(
+        "HTTP/1.1 302 Go\r\nLocation: http://other.example:{PORT}/\r\nContent-Length: 0\r\n\r\n"
+    );
+    let talk = Conversation::replies(&[DIGEST_CHALLENGE, away.as_bytes()], false);
+    let second = Conversation::replies(&[OK], false);
+    let mut m = serving(Peer::Accepts, &[&talk, &second]);
+    let ran = get_with(&mut m, tracing_multi(), "/", talk, |o| {
+        *o.login.make_mut().unwrap() = crate::options::Login::from_pair(b"u:p").unwrap();
+        o.http.auth = crate::options::HttpAuth(AuthMethods::DIGEST);
+        o.http.follow = Follow::All;
+        o.http.unrestricted_auth = true;
+        let entry = format!("other.example:{PORT}:127.0.0.1");
+        o.resolve.set([entry.as_bytes()]).unwrap();
+    });
+    assert_eq!(ran.result, Ok(()), "{:?}", ran.seen.text());
+    // The challenge answered counts as one, too.
+    assert_eq!(ran.easy.report().redirects(), 2);
+    let said = |ran: &Ran| multi_lines(ran).iter().any(|l| l.contains("http_digest"));
+    assert!(!said(&ran), "{:?}", multi_lines(&ran));
+    let uses = ran.seen.text();
+    let uses = uses
+        .iter()
+        .filter(|l| l.starts_with("Server auth using Digest"));
+    assert_eq!(uses.count(), 3);
+}
+
 /// A forwarding proxy's authentication is made and said before the
 /// origin's is made (`Curl_http_output_auth`): the C build's tests 168
 /// and 335.

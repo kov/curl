@@ -165,7 +165,8 @@ pub(crate) struct PeerAuth {
     /// Authenticating is as far as it goes.
     done: bool,
     /// The last Digest challenge read (C's `state.digest`), in memory of
-    /// its own: made only where a server asks for Digest.
+    /// its own, where it is one to answer: made only where a server asks
+    /// for Digest.
     digest: Option<Box<ForPeer<DigestKind>>>,
     /// The methods offered and not yet picked from (`avail`): a response
     /// whose challenges are not acted on leaves them for the next, of
@@ -209,23 +210,21 @@ mod keyed {
     /// (`digest_flush_stale`'s two lines).
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
     pub(crate) enum Restarted {
-        /// Kept for no peer, or for another than the one asked for.
+        /// Kept for another peer than the one asked for.
         Peer,
         /// Last answered with other credentials.
         Credentials,
     }
 
     /// The peer a value is kept for, and the credentials it was last
-    /// answered with (`digest_flush_stale`): asked of for any other peer
-    /// it starts over, and other credentials start it over. The peer is
-    /// kept from the first ask, a value or not, as C links its `origin`.
-    /// Its fields are this module's, so no reader reaches the value
+    /// answered with (`digest_flush_stale`): asked of for any other peer,
+    /// or with other credentials, it goes. Its fields are this module's, so no reader reaches the value
     /// without naming its peer.
     #[derive(Debug)]
     pub(super) struct ForPeer<T> {
         peer: Peer,
         answered: Option<Answered>,
-        value: Option<T>,
+        value: T,
     }
 
     impl<T> ForPeer<T> {
@@ -234,47 +233,36 @@ mod keyed {
             try_box(ForPeer {
                 peer: peer.try_clone()?,
                 answered: None,
-                value: Some(value),
+                value,
             })
         }
 
         /// The value in `slot`, to answer `peer` with `credentials`, which
-        /// it is then answered with, and why it started over: kept for
-        /// no peer or another, `slot` is then kept for `peer` with nothing
-        /// in it; answered with other credentials, what it held is gone.
+        /// it is then answered with; and why it is gone from there, kept
+        /// for another peer or answered with other credentials before.
         pub(super) fn for_peer<'s>(
             slot: &'s mut Option<Box<ForPeer<T>>>,
             peer: &Peer,
             credentials: Secret<'_>,
         ) -> Result<(Option<&'s mut T>, Option<Restarted>), OutOfMemory> {
-            let restarted = match slot.as_deref() {
-                Some(kept) if kept.peer != *peer => Some(Restarted::Peer),
-                None => Some(Restarted::Peer),
-                Some(kept)
-                    if kept
-                        .answered
-                        .as_ref()
-                        .is_some_and(|a| !credentials.answers_as(a)) =>
-                {
-                    Some(Restarted::Credentials)
-                }
-                Some(_) => None,
+            let Some(kept) = slot.as_deref() else {
+                return Ok((None, None));
             };
-            let answered = credentials.answered()?;
-            let kept = match (restarted, slot) {
-                (Some(Restarted::Peer), slot) => slot.insert(try_box(ForPeer {
-                    peer: peer.try_clone()?,
-                    answered: None,
-                    value: None,
-                })?),
-                (_, Some(kept)) => kept,
-                (_, None) => unreachable!("a slot of no peer starts over"),
+            let restarted = if kept.peer != *peer {
+                Some(Restarted::Peer)
+            } else if (kept.answered.as_ref()).is_some_and(|a| !credentials.answers_as(a)) {
+                Some(Restarted::Credentials)
+            } else {
+                None
             };
-            if restarted == Some(Restarted::Credentials) {
-                kept.value = None;
+            if restarted.is_some() {
+                *slot = None;
             }
-            kept.answered = Some(answered);
-            Ok((kept.value.as_mut(), restarted))
+            let Some(kept) = slot else {
+                return Ok((None, restarted));
+            };
+            kept.answered = Some(credentials.answered()?);
+            Ok((Some(&mut kept.value), None))
         }
 
         /// The value in `slot`, if it was kept for `peer`.
@@ -284,7 +272,7 @@ mod keyed {
         ) -> Option<&'s T> {
             slot.as_ref()
                 .filter(|kept| kept.peer == *peer)
-                .and_then(|kept| kept.value.as_ref())
+                .map(|kept| &kept.value)
         }
     }
 }
@@ -294,16 +282,6 @@ mod keyed {
 enum DigestKind {
     Own(Digest),
     Sspi(SspiDigest),
-}
-
-impl DigestKind {
-    /// A challenge to answer: a nonce, or SSPI's challenge.
-    fn answerable(&self) -> bool {
-        match self {
-            DigestKind::Own(d) => d.has_nonce(),
-            DigestKind::Sspi(d) => d.has_challenge(),
-        }
-    }
 }
 
 /// What a request is, for its credentials to answer.
@@ -571,9 +549,6 @@ impl PeerAuth {
         let Some(kept) = kept else {
             return Ok(None);
         };
-        if !kept.answerable() {
-            return Ok(None);
-        }
         let digest = match kept {
             DigestKind::Own(digest) => digest,
             DigestKind::Sspi(digest) => {
@@ -621,8 +596,7 @@ impl PeerAuth {
             bearer: credentials.is_some_and(|c| c.has_bearer()),
             done: self.done,
             avail: self.avail,
-            digest_nonce: ForPeer::holds_for(&self.digest, origin)
-                .is_some_and(DigestKind::answerable),
+            digest_nonce: ForPeer::holds_for(&self.digest, origin).is_some(),
             sspi_digest: sspi,
             hashes,
         }
@@ -630,8 +604,8 @@ impl PeerAuth {
 
     /// What a response from `origin` offered, the method it led to pick
     /// and whether authenticating is done. A Digest challenge read
-    /// replaces the one kept, refused or not, as C's does
-    /// (`Curl_input_digest`).
+    /// replaces the one kept, refused or not, and one with nothing to
+    /// answer leaves none, as C's does (`Curl_input_digest`).
     fn apply(
         &mut self,
         picked: Option<AuthMethods>,
@@ -655,13 +629,13 @@ impl PeerAuth {
         };
         if let Some(digest) = challenges.digest {
             let digest = match digest {
-                DigestRead::Own(digest) => DigestKind::Own(digest),
-                DigestRead::Sspi(challenge) => DigestKind::Sspi(SspiDigest::new(
-                    sspi.expect("read for SSPI where the handle has it"),
-                    challenge,
-                )),
+                DigestRead::Own(digest) => digest.has_nonce().then_some(DigestKind::Own(digest)),
+                DigestRead::Sspi(challenge) => challenge.map(|challenge| {
+                    let sspi = sspi.expect("read for SSPI where the handle has it");
+                    DigestKind::Sspi(SspiDigest::new(sspi, challenge))
+                }),
             };
-            self.digest = Some(ForPeer::new(origin, digest)?);
+            self.digest = digest.map(|d| ForPeer::new(origin, d)).transpose()?;
         }
         Ok(())
     }
@@ -1827,10 +1801,10 @@ mod tests {
     }
 
     /// Digest's state says why it starts over as a request asks for it
-    /// (`digest_flush_stale`): kept for no peer yet, a challenge or not,
-    /// or for another; answered with other credentials. A challenge read
-    /// keeps its peer and forgets the credentials, as C's
-    /// `Curl_input_digest` does.
+    /// (`digest_flush_stale`): kept for another peer, or answered with
+    /// other credentials. With no challenge kept there is nothing to
+    /// start over, nor again once it did. A challenge read keeps its peer
+    /// and forgets the credentials, as C's `Curl_input_digest` does.
     #[test]
     fn digest_says_why_it_starts_over() {
         let peer = |host: &[u8]| shared(host);
@@ -1854,22 +1828,28 @@ mod tests {
         let mut auth = PeerAuth::default();
         auth.start(AuthMethods::DIGEST);
         let (p, q) = (creds(b"p"), creds(b"q"));
-        assert_eq!(restarted(&mut auth, &a, &p), Some(Restarted::Peer), "first");
-        assert_eq!(restarted(&mut auth, &a, &p), None, "no challenge yet");
-        let digest = Digest::decode(b"realm=\"r\", nonce=\"n\"", Hashes::NONE).unwrap();
-        let challenges = Challenges {
-            open: Some(AuthMethods::DIGEST),
-            offered: AuthMethods::DIGEST,
-            refused: false,
-            digest: Some(DigestRead::Own(digest)),
-            ..Challenges::default()
+        let read = |auth: &mut PeerAuth, digest: Digest| {
+            let challenges = Challenges {
+                open: Some(AuthMethods::DIGEST),
+                offered: AuthMethods::DIGEST,
+                refused: false,
+                digest: Some(DigestRead::Own(digest)),
+                ..Challenges::default()
+            };
+            auth.apply(None, false, challenges, &a, None).unwrap();
         };
-        auth.apply(None, false, challenges, &a, None).unwrap();
+        let nonce = || Digest::decode(b"realm=\"r\", nonce=\"n\"", Hashes::NONE).unwrap();
+        assert_eq!(restarted(&mut auth, &a, &p), None, "no challenge yet");
+        read(&mut auth, Digest::default());
+        assert_eq!(restarted(&mut auth, &b, &p), None, "none to answer");
+        read(&mut auth, nonce());
         assert_eq!(restarted(&mut auth, &a, &q), None, "read, then answered");
+        assert_eq!(restarted(&mut auth, &a, &q), None, "the same again");
         assert_eq!(restarted(&mut auth, &a, &p), Some(Restarted::Credentials));
-        assert_eq!(restarted(&mut auth, &a, &p), None);
+        assert_eq!(restarted(&mut auth, &a, &q), None, "gone");
+        read(&mut auth, nonce());
         assert_eq!(restarted(&mut auth, &b, &p), Some(Restarted::Peer));
-        assert_eq!(restarted(&mut auth, &a, &p), Some(Restarted::Peer));
+        assert_eq!(restarted(&mut auth, &a, &p), None, "gone too");
     }
 
     /// The handle's state as transfers read it: a problem acted on, until

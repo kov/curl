@@ -18,8 +18,8 @@ use crate::sspi::{
 pub(crate) struct SspiDigest {
     pub(crate) sspi: &'static dyn Sspi,
     /// The challenge after `Digest` and its blanks, the rest of the line
-    /// as it came; none after a challenge that could not be read.
-    pub(crate) challenge: Option<Vec<u8>>,
+    /// as it came.
+    pub(crate) challenge: Vec<u8>,
     /// The context the first response was made with, which signs the
     /// next.
     context: Option<Box<dyn SspiContext>>,
@@ -27,17 +27,12 @@ pub(crate) struct SspiDigest {
 
 impl SspiDigest {
     /// `challenge` read, for `sspi`, no context made yet.
-    pub(crate) fn new(sspi: &'static dyn Sspi, challenge: Option<Vec<u8>>) -> SspiDigest {
+    pub(crate) fn new(sspi: &'static dyn Sspi, challenge: Vec<u8>) -> SspiDigest {
         SspiDigest {
             sspi,
             challenge,
             context: None,
         }
-    }
-
-    /// A challenge to answer.
-    pub(crate) fn has_challenge(&self) -> bool {
-        self.challenge.is_some()
     }
 }
 
@@ -146,7 +141,7 @@ pub(crate) fn respond(
             }
         }
     }
-    let challenge = state.challenge.as_deref().unwrap_or_default();
+    let challenge = &state.challenge[..];
     let realm = realm(challenge)?;
     let identity = if credentials.user().is_empty() {
         Identity::Current
@@ -259,7 +254,7 @@ mod tests {
         let sspi = Scripted::leaked();
         let mut state = SspiDigest {
             sspi,
-            challenge: Some(b"realm=\"r\", nonce=\"1\"".to_vec()),
+            challenge: b"realm=\"r\", nonce=\"1\"".to_vec(),
             context: None,
         };
         let creds = Secret::new(b"user", b"pw", b"");
@@ -327,7 +322,7 @@ mod tests {
         for status in [SecStatus::COMPLETE_NEEDED, SecStatus::COMPLETE_AND_CONTINUE] {
             let mut state = SspiDigest {
                 sspi,
-                challenge: Some(b"realm=\"r\"".to_vec()),
+                challenge: b"realm=\"r\"".to_vec(),
                 context: None,
             };
             let invalid_handle = SecStatus::new(0x8009_0301_u32 as i32);
@@ -364,7 +359,7 @@ mod tests {
         ] {
             let mut state = SspiDigest {
                 sspi,
-                challenge: Some(b"realm=\"r\"".to_vec()),
+                challenge: b"realm=\"r\"".to_vec(),
                 context: None,
             };
             sspi.then(Answer::MaxToken(Ok(8)))
@@ -385,7 +380,7 @@ mod tests {
         let creds = Secret::new(b"u", b"p", b"");
         let mut state = SspiDigest {
             sspi,
-            challenge: Some(Vec::new()),
+            challenge: Vec::new(),
             context: None,
         };
         let mut notes = Vec::new();

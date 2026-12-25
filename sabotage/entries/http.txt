@@ -1223,17 +1223,17 @@ witness: curl-core proto::http::tests::a_probe_let_through_is_made_again_with_it
 file: crates/curl-core/src/auth/http.rs
 witness: curl-core auth::http::tests::keeps_digest_for_its_origin_and_credentials
 --- old
-                Some(kept) if kept.peer != *peer => Some(Restarted::Peer),
+            let restarted = if kept.peer != *peer {
 --- new
-                Some(_) if false => Some(Restarted::Peer),
+            let restarted = if false {
 
 === a Digest challenge answers with any credentials
 file: crates/curl-core/src/auth/http.rs
 witness: curl-core auth::http::tests::keeps_digest_for_its_origin_and_credentials
 --- old
-                        .is_some_and(|a| !credentials.answers_as(a)) =>
+is_some_and(|a| !credentials.answers_as(a)) {
 --- new
-                        .is_some_and(|_| false) =>
+is_some_and(|a| !credentials.answers_as(a) && false) {
 
 === a Digest challenge left open is read again
 file: crates/curl-core/src/auth/http.rs
@@ -1944,23 +1944,19 @@ witness: curl-core proto::http::tests::hsts::a_head_below_100_sets_nothing
 
 === Digest's state starting over for another peer is not said
 file: crates/curl-core/src/auth/http.rs
-witness: curl-core proto::http::tests::multi_trace::digest_starts_over_for_its_first_origin_only
+witness: curl-core proto::http::tests::multi_trace::digest_starts_over_for_another_origin_only
 --- old
         said.restarted = restarted;
 --- new
         said.restarted = restarted.filter(|r| *r != Restarted::Peer);
 
-=== Digest's state for a peer with no challenge yet starts over at each ask
+=== a Digest challenge with nothing to answer is kept
 file: crates/curl-core/src/auth/http.rs
 witness: curl-core auth::http::tests::digest_says_why_it_starts_over
 --- old
-                Some(_) => None,
-            };
-            let answered = credentials.answered()?;
+                DigestRead::Own(digest) => digest.has_nonce().then_some(DigestKind::Own(digest)),
 --- new
-                Some(_) => Some(Restarted::Peer),
-            };
-            let answered = credentials.answered()?;
+                DigestRead::Own(digest) => Some(DigestKind::Own(digest)),
 
 === Digest's state starting over for other credentials is not said
 file: crates/curl-core/src/auth/http.rs

@@ -4,6 +4,7 @@
 
 mod decode;
 mod held;
+mod lines;
 mod pause;
 mod ws;
 
@@ -26,6 +27,7 @@ use crate::report::Timer;
 use crate::trace::{self, Code};
 use decode::{Gate, Onward};
 use held::{HeldOutput, OutKind};
+use lines::LineEnds;
 
 /// The most body a write handler is given at once (`CURL_MAX_WRITE_SIZE`).
 pub(crate) const MAX_WRITE: usize = 16384;
@@ -234,6 +236,9 @@ struct Codings {
     /// A WebSocket's frames to decode, before the content codings
     /// (`ws_cw_decode`).
     ws: Option<ws::WsStage>,
+    /// The body is an FTP text transfer's, its line ends to be made the
+    /// platform's: the only stage such a body has.
+    lines: Option<LineEnds>,
 }
 
 impl Codings {
@@ -243,6 +248,7 @@ impl Codings {
             gate: None,
             content: ContentStack::default(),
             ws: None,
+            lines: None,
         }
     }
 }
@@ -354,6 +360,19 @@ impl Pipeline {
             self.codings = Some(codings.map_err(|_| ErrorKind::OutOfMemory)?);
         }
         self.codings.as_mut().expect("made above").ws = Some(ws::WsStage::new(raw));
+        Ok(())
+    }
+
+    /// The body is text whose lines may end with CRLF, as FTP's `TYPE A`
+    /// sends it: its line ends are made the platform's (`ftp_cw_lc`).
+    pub(crate) fn text_lines(&mut self) -> Result<(), ErrorKind> {
+        if lines::PREFERS_LF {
+            assert!(self.codings.is_none(), "FTP's body has no codings");
+            let mut codings = Codings::new();
+            codings.lines = Some(LineEnds::default());
+            let codings = curl_alloc::try_box(codings);
+            self.codings = Some(codings.map_err(|_| ErrorKind::OutOfMemory)?);
+        }
         Ok(())
     }
 
@@ -485,6 +504,12 @@ impl Pipeline {
         bytes: &[u8],
     ) -> Result<(), ErrorKind> {
         let pausable = self.pausable();
+        if kind == OutKind::Body
+            && let Some(lines) = self.codings.as_deref_mut().and_then(|c| c.lines.as_mut())
+        {
+            let out = &mut self.out;
+            return lines.write(bytes, &mut Client { cx, out, pausable });
+        }
         let (gate, decoders, ws) = match self.codings.as_deref_mut() {
             Some(c) => (c.gate.as_mut(), &mut c.content.0[..], c.ws.as_mut()),
             None => (None, &mut [][..], None),
@@ -704,6 +729,14 @@ impl Pipeline {
                         }) => {
                             let mut after = ws::After::new(content, &mut self.out, pausable);
                             ws.write(cx, &mut after, &[], true)
+                        }
+                        Some(Codings {
+                            lines: Some(lines), ..
+                        }) => {
+                            let out = &mut self.out;
+                            lines
+                                .end(&mut Client { cx, out, pausable })
+                                .and_then(|()| self.out.wrote_nothing())
                         }
                         _ => self.out.wrote_nothing(),
                     };

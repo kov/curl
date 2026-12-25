@@ -246,6 +246,13 @@ fn data(data: &[u8]) -> Conversation {
     Conversation::replies(&[data], true).greeting()
 }
 
+/// The text `sent` with CRLFs as a text transfer delivers it: with the
+/// platform's line ends.
+fn as_text(sent: &[u8]) -> Vec<u8> {
+    let kept = |b: &u8| cfg!(windows) || *b != b'\r';
+    sent.iter().copied().filter(kept).collect()
+}
+
 /// What the server was sent.
 fn received(talk: &Conversation) -> String {
     String::from_utf8_lossy(&talk.received()).into_owned()
@@ -4193,6 +4200,45 @@ fn a_wildcard_download_fails_on_a_listing_of_too_many_files() {
     assert_eq!(said.matches(&line).count(), 1, "{said}");
 }
 
+/// A text transfer's CRLFs, and its CRs alone, come out as line feeds
+/// where the platform's lines end so, the one its body ends with too,
+/// though the server then says the transfer failed. A binary one is left
+/// as it came.
+#[test]
+fn a_text_download_has_the_platform_s_line_ends() {
+    const SENT: &[u8] = b"a\r\nb\rc\r\r\n\r";
+    let downloads = |ascii: bool, verdict: &[u8]| {
+        let last = [b"150 go\r\n", verdict].concat();
+        // The size of a text transfer is not asked for.
+        let size: &[&[u8]] = if ascii { &[] } else { &[b"500 no size\r\n"] };
+        let replies = [&LOGIN_AND_SETUP[..6], size, &[&last[..]]].concat();
+        let talk = Conversation::replies(&replies, false).greeting();
+        let sent = data(SENT);
+        let mut m = serving(&[&talk], &[&sent]);
+        let (id, body, text) = added(&mut m, URL, |o| {
+            o.line.make_mut().unwrap().ftp.ascii = ascii;
+        });
+        let result = drive_to_completion(&mut m, id, &mut NoEvents).unwrap();
+        let body = body.0.lock().unwrap().clone();
+        (result, body, text.text())
+    };
+    let text = if cfg!(windows) {
+        SENT
+    } else {
+        b"a\nb\nc\n\n\n"
+    };
+    let done = b"226 done\r\n";
+    let (result, body, said) = downloads(true, done);
+    assert_eq!(result, Ok(()), "{said}");
+    assert_eq!(body, text);
+    let (result, body, said) = downloads(true, b"451 no\r\n");
+    assert_eq!(result, Err(ErrorKind::PartialFile), "{said}");
+    assert_eq!(body, text);
+    let (result, body, said) = downloads(false, done);
+    assert_eq!(result, Ok(()), "{said}");
+    assert_eq!(body, SENT);
+}
+
 /// A URL that ends with its directory is only listed, its listing the
 /// body, as without a wildcard; a scheme other than FTP's has none.
 #[test]
@@ -4206,7 +4252,7 @@ fn a_wildcard_download_without_a_pattern_lists_its_directory() {
     let result = drive_to_completion(&mut m, id, &mut NoEvents).unwrap();
     let said = text.text();
     assert_eq!(result, Ok(()), "{said}");
-    assert_eq!(*body.0.lock().unwrap(), LISTING);
+    assert_eq!(*body.0.lock().unwrap(), as_text(LISTING));
     assert!(!said.contains("Wildcard - Parsing started"), "{said}");
 }
 
@@ -4856,7 +4902,7 @@ fn a_directory_with_a_prequote_lists_after_its_type() {
         "{}",
         received(&control)
     );
-    assert_eq!(*body.0.lock().unwrap(), LISTING);
+    assert_eq!(*body.0.lock().unwrap(), as_text(LISTING));
 }
 
 /// The control replies of a login and `PWD`, then these.

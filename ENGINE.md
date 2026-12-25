@@ -4343,6 +4343,8 @@ pub(crate) struct HeldOutput { bytes: Vec<u8>, entries: Vec<Entry>, first: usize
 - **Order is the chain's**: raw trace, transfer decoding (chunks, then the `Codings`' transfer
   decoders), accounting, pause gate, content decoders (last listed runs first), client output. The header collector writes into the
   report's `HeaderStore` from the response parser, before the line reaches `out`.
+  An FTP body sent as text (`TYPE A`) has one stage there instead, `LineEnds`: its CRLFs and lone
+  CRs become line feeds, except on Windows (`ftp_cw_lc`), its size counted as it came.
 - **`ClientOut`** passes body in pieces of at most 16384 bytes whatever BUFFERSIZE is, header
   lines whole; with `include_header` a line goes to the write handler, then the header handler.
   Once anything is held, every later write is appended behind it and the entries replayed in

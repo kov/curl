@@ -1673,3 +1673,42 @@ features: test-util debug-hooks
 --- new
         self.wildcard_done(cx);
         self.done_path(cx, lease, result);
+
+=== a text download keeps the line ends it came with
+file: crates/curl-core/src/proto/ftp.rs
+witness: curl-core proto::ftp::tests::a_text_download_has_the_platform_s_line_ends
+features: test-util,debug-hooks
+--- old
+            if pc.transfer_type == Some(b'A') {
+--- new
+            if false {
+
+=== a binary download has its line ends converted
+file: crates/curl-core/src/proto/ftp.rs
+witness: curl-core proto::ftp::tests::a_text_download_has_the_platform_s_line_ends
+features: test-util,debug-hooks
+--- old
+            if pc.transfer_type == Some(b'A') {
+--- new
+            if pc.transfer_type.is_some() {
+
+=== a text download that ends with a CR loses its last line end
+file: crates/curl-core/src/deliver/mod.rs
+witness: curl-core proto::ftp::tests::a_text_download_has_the_platform_s_line_ends
+features: test-util,debug-hooks
+--- old
+                            lines
+                                .end(&mut Client { cx, out, pausable })
+                                .and_then(|()| self.out.wrote_nothing())
+--- new
+                            let _ = (lines, out);
+                            self.out.wrote_nothing()
+
+=== a CRLF split between two reads ends two lines
+file: crates/curl-core/src/deliver/lines.rs
+witness: curl-core deliver::lines::tests::line_ends_are_made_line_feeds_across_reads
+features: test-util,debug-hooks
+--- old
+            if std::mem::take(&mut self.pending) && first != b'\n' {
+--- new
+            if std::mem::take(&mut self.pending) && first != 0 {

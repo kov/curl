@@ -2561,6 +2561,9 @@ impl Request {
                 max: self.max_download,
                 ..Expect::default()
             });
+            if pc.transfer_type == Some(b'A') {
+                self.base.pipeline.text_lines()?;
+            }
             self.receive.start();
         }
         pc.pp.awaits_answer();

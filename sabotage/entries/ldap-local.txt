@@ -194,3 +194,12 @@ features: test-util debug-hooks
 let use_ssl = RouteCold::of(&super::route_of(lease)).use_ssl;
 --- new
 let use_ssl = cx.easy().options().line.use_ssl;
+
+=== an HTTPS proxy's TLS is taken for the LDAP server's
+file: crates/curl-core/src/proto/ldap/local.rs
+witness: curl-core proto::ldap::local::tests::an_https_proxy_s_tls_is_not_the_ldap_server_s
+features: test-util debug-hooks
+--- old
+let ssl = conn.origin_tls();
+--- new
+let ssl = conn.any_tls();

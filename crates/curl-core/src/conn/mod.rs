@@ -2570,7 +2570,7 @@ impl Conn {
 
     /// Whether any of it is TLS now, the origin's or an HTTPS proxy's,
     /// as its layers say: one upgraded to TLS is.
-    pub(crate) fn over_tls(&self) -> bool {
+    pub(crate) fn any_tls(&self) -> bool {
         match &self.transport {
             Transport::Stream(stream) => {
                 stream.query(layer::LayerQuery::TlsWaits).is_some()

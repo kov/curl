@@ -1297,3 +1297,30 @@ fn tls_asked_for_after_the_connection_was_made_does_not_upgrade_it() {
         ran.calls
     );
 }
+
+/// Through an HTTPS proxy an `ldap:` URL's session is a clear one: the
+/// connection's TLS is the proxy's, not the server's (`Curl_conn_is_ssl`).
+#[test]
+fn an_https_proxy_s_tls_is_not_the_ldap_server_s() {
+    use crate::tls::fake;
+    let answer = fake::records(b"HTTP/1.1 200 Connection established\r\n\r\n").unwrap();
+    let talk = Conversation::replies(&[fake::WELCOME, &answer], false).per_send();
+    let ran = run_over(
+        URL,
+        true,
+        talk,
+        |_| {},
+        |o| {
+            o.set_proxy_url(Some(format!("https://127.0.0.1:{PORT}").into_bytes()))
+                .unwrap();
+        },
+    );
+    assert_eq!(ran.result, Ok(()), "{}", ran.said);
+    let said = "LDAP local: trying to establish cleartext connection\n";
+    assert!(ran.said.contains(said), "{}", ran.said);
+    assert!(
+        !ran.calls.iter().any(|c| c == "tls hard"),
+        "{:?}",
+        ran.calls
+    );
+}

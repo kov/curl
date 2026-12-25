@@ -670,7 +670,7 @@ impl Request {
             let upgrade = cx.easy().options().http.version == HttpVersion::Http2;
             !h2 && upgrade
                 && self.neg.wanted.h2
-                && !lease.conn().over_tls()
+                && !lease.conn().any_tls()
                 && lease.conn().forwarding().is_none()
         }) else {
             return Ok(None);

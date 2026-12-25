@@ -190,7 +190,7 @@ impl Request {
             return Err(ErrorKind::FailedInit);
         };
         let port = remote.inet().map_or(0, |a| a.port());
-        let ssl = conn.over_tls();
+        let ssl = conn.origin_tls();
         let state = if ssl { "encrypted" } else { "cleartext" };
         trace::info(
             cx,

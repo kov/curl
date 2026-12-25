@@ -2409,7 +2409,7 @@ fn step_state<H: Host>(
         // Over a speed limit: nothing moves until it says
         // (`mstate_process_performing`'s first `mspeed_check`).
         TransferState::Exchanging(x) if over_limit(run, cx) => {
-            (TransferState::RateLimiting(x), Wake::Idle)
+            (TransferState::RateLimiting(x), Wake::Again)
         }
         // The progress and the low-speed check, then the limits again
         // (`mstate_process_ratelimiting`).
@@ -2529,7 +2529,7 @@ fn step_state<H: Host>(
                                 // Over a speed limit now, it waits, its
                                 // run in the next pass called off.
                                 if over_limit(run, cx) {
-                                    (TransferState::RateLimiting(x), Wake::Idle)
+                                    (TransferState::RateLimiting(x), Wake::Again)
                                 } else {
                                     (TransferState::Exchanging(x), Wake::Idle)
                                 }
@@ -3094,7 +3094,8 @@ fn marks_buffered<H: Host>(run: &mut Run, cx: &mut StepCx<'_, H>) {
 /// for the wait and its run in the next pass called off; if not, the
 /// timer is armed for when a limit next earns tokens, as the transfer
 /// may need them to go on (`mspeed_check`, `EXPIRE_TOOFAST`). C's state
-/// changes here, before the timer is armed, and each is traced.
+/// changes here, before the timer is armed, and each is traced. A state
+/// changed to wait in is passed through at once, which looks again.
 fn over_limit<H: Host>(run: &mut Run, cx: &mut StepCx<'_, H>) -> bool {
     match cx.rate_verdict() {
         Verdict::Wait(wait) => {

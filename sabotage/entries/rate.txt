@@ -159,3 +159,11 @@ witness: curl-core progress::rate::tests::a_limit_is_the_options_at_each_use
         if rate.is_none() && !bucket.active() {
 --- new
         if rate.is_none() {
+
+=== a transfer over its speed limit is not looked at again at once
+file: crates/curl-core/src/multi/state.rs
+witness: curl-core proto::http::tests::timer_trace::a_receive_limit_s_waits_are_traced_as_c
+--- old
+                                    (TransferState::RateLimiting(x), Wake::Again)
+--- new
+                                    (TransferState::RateLimiting(x), Wake::Idle)

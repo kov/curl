@@ -228,13 +228,17 @@ fn a_receive_limit_s_waits_are_traced_as_c() {
         .position(|l| l == "[MULTI] [PERFORMING] -> [RATELIMITING], err=0")
         .unwrap_or_else(|| panic!("{text:?}"));
     // The wait is the pass's, from its start; the timer's is what is left
-    // of it once the pass's four reads have moved the clock 4 ms on.
+    // of it once the pass's four reads have moved the clock 4 ms on. The
+    // state changed to is passed through at once, as C's loop does, and
+    // says the wait again (the C build's tests 1610 and 3262).
     assert_eq!(
-        text[at..at + 7],
+        text[at..at + 9],
         [
             "[MULTI] [PERFORMING] -> [RATELIMITING], err=0",
             "[TIMER] [TOOFAST] set for 996000us",
             "[MULTI] [RATELIMITING] [RLIMIT] waiting 1000ms",
+            "[TIMER] [TOOFAST] set for 996000us",
+            "[MULTI] [RATELIMITING] [RLIMIT] waiting 996ms",
             "[TIMER] [TOOFAST] set for 1000000us",
             "[MULTI] [RATELIMITING] [RLIMIT] next token update in 1000ms",
             "[MULTI] [RATELIMITING] [RLIMIT] wait over, continue",

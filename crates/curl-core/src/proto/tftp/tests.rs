@@ -221,10 +221,10 @@ mod over_the_wire {
         })
     }
 
-    /// An upload's reader is set as it is first read, once the server has
-    /// answered (`Curl_client_read`): the C build's tests 285 and 1243.
+    /// An upload's reader is set as the request is made, whose `tsize` is
+    /// the length it gives (`tftp_send_first`).
     #[test]
-    fn an_upload_s_reader_is_said_as_it_is_first_read() {
+    fn an_upload_s_reader_is_said_as_the_request_is_made() {
         let talk = Conversation::replies(&[&ack(0), &ack(1)], false).per_send();
         let ran = against_tracing_with(talk, "tftp://127.0.0.1:PORT/f", b"read", |o| {
             o.method = Method::Upload;
@@ -236,8 +236,9 @@ mod over_the_wire {
             at.unwrap_or_else(|| panic!("no {line}: {}", ran.text))
         };
         let set = at("[READ] add buf reader, len=3 -> 0\n");
-        assert!(at("Connected for transmit\n") < set, "{}", ran.text);
-        assert!(set < at("[READ] cr_buf_read("), "{}", ran.text);
+        let connected = at("Connected for transmit\n");
+        assert!(set < connected, "{}", ran.text);
+        assert!(connected < at("[READ] cr_buf_read("), "{}", ran.text);
         assert_eq!(ran.text.matches("[READ] add ").count(), 1, "{}", ran.text);
     }
 
@@ -460,6 +461,48 @@ mod over_the_wire {
             "{}",
             ran.text
         );
+    }
+
+    /// What an upload of `body` to `f` and `mode` sends, `crlf` set or not.
+    fn upload_as(mode: &str, body: &[u8], crlf: bool) -> Vec<u8> {
+        let talk = Conversation::replies(&[&ack(0), &ack(1), &ack(2)], false).per_send();
+        let url = format!("tftp://127.0.0.1:PORT/f{mode}");
+        let (said, ran) = against(talk, &url, |o| {
+            o.method = Method::Upload;
+            o.crlf = crlf;
+            o.upload = UploadSource::Bytes(curl_alloc::TryArc::try_new(body.to_vec()).unwrap());
+        });
+        assert_eq!(ran.result, Some(Ok(())), "{}", ran.text);
+        said
+    }
+
+    /// A netascii upload sends every LF as CRLF and every CR as CR NUL, a
+    /// CRLF's too, over a block's end, and says no size (test 2787). On
+    /// Windows, where text's line ends are kept, it takes `CURLOPT_CRLF`.
+    #[test]
+    fn a_netascii_upload_sends_its_line_ends_and_crs_so() {
+        let body = [&[b'a'; 511][..], b"\nb\r\nc\rd\r\0"].concat();
+        let said = upload_as(";mode=netascii", &body, cfg!(windows));
+        let wrq = b"\0\x02f\0netascii\0tsize\x000\0blksize\x00512\0timeout\x003\0";
+        let first = [&[b'a'; 511][..], b"\r"].concat();
+        let second = b"\nb\r\0\r\nc\r\0d\r\0\0";
+        assert_eq!(
+            said,
+            [&wrq[..], &data(1, &first), &data(2, second)].concat()
+        );
+        // A CR alone is converted as well.
+        let said = upload_as(";mode=netascii", b"a\rb", cfg!(windows));
+        assert!(said.ends_with(&data(1, b"a\r\0b")), "{said:?}");
+    }
+
+    /// `CURLOPT_CRLF` converts a binary upload's lone LFs alone.
+    #[test]
+    fn a_binary_upload_s_lone_lfs_are_converted_if_asked() {
+        let said = upload_as("", b"a\nb\r\nc\rd", true);
+        let wrq = b"\0\x02f\0octet\0tsize\x000\0blksize\x00512\0timeout\x003\0";
+        assert_eq!(said, [&wrq[..], &data(1, b"a\r\nb\r\nc\rd")].concat());
+        let said = upload_as("", b"a\nb\rc", false);
+        assert!(said.ends_with(&data(1, b"a\nb\rc")), "{said:?}");
     }
 
     /// An acknowledgement of another block sends the last block again.

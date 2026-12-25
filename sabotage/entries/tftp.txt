@@ -159,3 +159,30 @@ features: test-util debug-hooks
             state::trace_set(cx, TimerKind::SpeedCheck, at);
 --- new
             let _ = at;
+
+=== a netascii upload's CR goes without its NUL
+file: crates/curl-core/src/upload/chain.rs
+witness: curl-core proto::tftp::tests::over_the_wire::a_netascii_upload_sends_its_line_ends_and_crs_so
+features: test-util
+--- old
+            if b == b'\r' && self.netascii {
+--- new
+            if b == b'\r' && self.netascii && read.len() == 1 {
+
+=== a netascii upload's CRLF is taken for a line's end
+file: crates/curl-core/src/upload/chain.rs
+witness: curl-core proto::tftp::tests::over_the_wire::a_netascii_upload_sends_its_line_ends_and_crs_so
+features: test-util
+--- old
+            if b == b'\n' && (self.netascii || !self.prev_cr) {
+--- new
+            if b == b'\n' && !self.prev_cr {
+
+=== a binary TFTP upload asked for CRLF goes as netascii
+file: crates/curl-core/src/upload/chain.rs
+witness: curl-core proto::tftp::tests::over_the_wire::a_binary_upload_s_lone_lfs_are_converted_if_asked
+features: test-util
+--- old
+            LineEnds::Converted if ascii => LineEnds::Netascii,
+--- new
+            LineEnds::Converted => LineEnds::Netascii,

@@ -33,8 +33,8 @@ struct Chain {
     /// escaped and its end marked (`cr-smtp-eob`), reading from the
     /// conversion below it; boxed, as the conversion is.
     mail: Option<Box<MailEnd>>,
-    /// `CURL_CR_CONTENT_ENCODE`: each lone LF sent as CRLF
-    /// (`cr-lineconv`); boxed, as few bodies are converted and every
+    /// `CURL_CR_CONTENT_ENCODE`: each lone LF sent as CRLF, or the body
+    /// as netascii (`cr-lineconv`); boxed, as few bodies are converted and every
     /// transfer's state holds its body inline.
     lines: Option<Box<LineConv>>,
     /// `CURL_CR_CONTENT_ENCODE`: a WebSocket's frames, what is read sent
@@ -338,12 +338,15 @@ impl MailEnd {
     }
 }
 
-/// The line ends of a body converted, each LF not after a CR sent as CRLF
-/// (`cr_lc_read`). Whatever it gives that holds a converted LF waits in
-/// its buffer for the reads after; a read with no LF to convert goes on
-/// as it is.
+/// The line ends of a body converted, each LF not after a CR sent as CRLF,
+/// or for netascii each LF as CRLF and each CR as CR NUL (`cr_lc_read`).
+/// Whatever it gives that holds a converted byte waits in its buffer for
+/// the reads after; a read with nothing to convert goes on as it is.
 #[derive(Debug, Default)]
 pub(crate) struct LineConv {
+    /// The body goes in netascii (RFC 764), where a CR ends no line but
+    /// before an LF, and any other is CR NUL.
+    netascii: bool,
     /// What was converted and not yet given, from `at` on.
     buf: Vec<u8>,
     at: usize,
@@ -356,6 +359,11 @@ pub(crate) struct LineConv {
 }
 
 impl LineConv {
+    /// Whether `b` may need another byte beside it.
+    fn converts(&self, b: u8) -> bool {
+        b == b'\n' || (self.netascii && b == b'\r')
+    }
+
     /// Read into `dest`, which is not empty, from `upload` converted.
     fn read<H: Host>(
         &mut self,
@@ -376,7 +384,7 @@ impl LineConv {
             let got = upload.read(cx, dest, pausable)?;
             self.read_eos = got.eos;
             let read = &dest[..got.n];
-            if !read.contains(&b'\n') {
+            if !read.iter().any(|&b| self.converts(b)) {
                 // Nothing to convert: given as it came.
                 if let Some(&last) = read.last() {
                     self.prev_cr = last == b'\r';
@@ -397,16 +405,21 @@ impl LineConv {
     fn convert(&mut self, read: &[u8]) -> Result<(), OutOfMemory> {
         self.buf.clear();
         self.at = 0;
-        let lfs = read.iter().filter(|&&b| b == b'\n').count();
+        let added = read.iter().filter(|&&b| self.converts(b)).count();
         self.buf
-            .try_reserve(read.len() + lfs)
+            .try_reserve(read.len() + added)
             .map_err(|_| OutOfMemory)?;
         for &b in read {
-            if b == b'\n' && !self.prev_cr {
+            // In netascii an LF is a line's end whatever is before it: a
+            // CRLF becomes CR NUL CR LF.
+            if b == b'\n' && (self.netascii || !self.prev_cr) {
                 self.buf.try_push(b'\r').expect("reserved");
             }
             self.prev_cr = b == b'\r';
             self.buf.try_push(b).expect("reserved");
+            if b == b'\r' && self.netascii {
+                self.buf.try_push(0).expect("reserved");
+            }
         }
         Ok(())
     }
@@ -431,6 +444,9 @@ pub(crate) enum LineEnds {
     /// LF is the system's line end, everywhere but Windows, which keeps
     /// text's CRLF as it is (`CURL_PREFER_LF_LINEENDS`).
     Converted,
+    /// Sent as netascii, TFTP's text: LF made CRLF and CR made CR NUL, so
+    /// that what the server makes of it is what was read.
+    Netascii,
 }
 
 impl LineEnds {
@@ -439,6 +455,15 @@ impl LineEnds {
         match crlf || (ascii && !cfg!(windows)) {
             true => LineEnds::Converted,
             false => LineEnds::Kept,
+        }
+    }
+
+    /// TFTP's, under `crlf` or in the netascii mode, `ascii`: that mode's
+    /// own conversion wherever one is made.
+    pub(crate) fn tftp(crlf: bool, ascii: bool) -> LineEnds {
+        match LineEnds::of(crlf, ascii) {
+            LineEnds::Converted if ascii => LineEnds::Netascii,
+            ends => ends,
         }
     }
 }
@@ -473,8 +498,11 @@ impl Body {
     /// (`do_init_reader_stack`, the conversion stage `cr_lc_add`).
     pub(crate) fn sent(upload: Upload, ends: LineEnds) -> Result<Body, OutOfMemory> {
         let mut body = Body::new(upload);
-        if ends == LineEnds::Converted && body.upload.size() != Some(0) {
-            body.chain.lines = Some(try_box(LineConv::default())?);
+        if ends != LineEnds::Kept && body.upload.size() != Some(0) {
+            body.chain.lines = Some(try_box(LineConv {
+                netascii: ends == LineEnds::Netascii,
+                ..LineConv::default()
+            })?);
         }
         Ok(body)
     }

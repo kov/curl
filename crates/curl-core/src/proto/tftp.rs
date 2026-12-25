@@ -26,6 +26,7 @@ use crate::options::{Method, TftpBlockSize};
 use crate::progress;
 use crate::time::Instant;
 use crate::trace;
+use crate::upload::chain::{Body, LineEnds, WireSize};
 use crate::upload::{self, Readout, Upload};
 use crate::url::{GetOptions, Part, Url, decode_but_zero};
 
@@ -316,7 +317,7 @@ pub(crate) struct Request {
     rx_time: i64,
     /// The server's address, pinned by its first answer.
     remote: Option<SocketAddr>,
-    reader: Option<Upload>,
+    reader: Option<Body>,
     /// The upload's bytes sent (`writebytecount`).
     written: u64,
     /// When DOING last looked, for its next look a second on.
@@ -527,13 +528,14 @@ impl Request {
                     let reader = match self.reader.take() {
                         Some(reader) => reader,
                         None => {
-                            let mut reader = Upload::open(cx)?;
-                            // Set as it is first read (`Curl_client_read`).
-                            reader.trace_set_when_read();
-                            reader
+                            let upload = Upload::open(cx)?;
+                            upload.trace_set(cx);
+                            let ends = LineEnds::tftp(cx.easy().options().crlf, self.ascii);
+                            Body::sent(upload, ends).map_err(|_| ErrorKind::OutOfMemory)?
                         }
                     };
-                    size = reader.size();
+                    // None where a conversion changes it.
+                    size = reader.size().map(WireSize::get);
                     self.reader = Some(reader);
                     if size.is_some() {
                         upload::announce_size(cx, size);
@@ -819,7 +821,9 @@ impl Request {
         let read = loop {
             let room = blksize - self.sbytes;
             let at = 4 + self.sbytes;
-            let got = reader.read(cx, &mut self.spacket[at..at + room], false);
+            let got = reader.read(cx, &mut self.spacket[at..at + room], false, |_| {
+                Ok(Vec::new())
+            });
             upload::client_read(cx, room, &got);
             match got {
                 Ok(Readout { n, .. }) => {

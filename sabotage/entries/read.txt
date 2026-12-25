@@ -184,15 +184,6 @@ features: test-util
 --- new
             && size.is_none_or(|n| n > EXPECT_100_THRESHOLD);
 
-=== an empty body is converted too
-file: crates/curl-core/src/upload/chain.rs
-witness: curl-core proto::http::tests::read_trace::an_empty_body_is_not_converted
-features: test-util
---- old
-        if ends == LineEnds::Converted && body.upload.size() != Some(0) {
---- new
-        if ends == LineEnds::Converted {
-
 === a lifted pause is not told to the conversion stage
 file: crates/curl-core/src/upload/mod.rs
 witness: curl-core proto::http::tests::read_trace::a_lifted_pause_is_told_to_the_conversion_stage

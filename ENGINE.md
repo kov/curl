@@ -4417,7 +4417,8 @@ back, which `Sending::AwaitingContinue` does (§6.1). `CURLOPT_CRLF` is the `Lin
 known to be empty (`do_init_reader_stack`), `file:`'s too: each LF not after a CR
 goes as CRLF, a CR ending one read carried to the next; a read with no LF passes through, one
 with an LF is converted into the stage's buffer, boxed and grown fallibly as only such a body
-needs it. It makes the body's size unknown (`Body::size`, C's total length), so HTTP sends it
+needs it. TFTP's netascii has a form of its own (`LineEnds::Netascii`): each LF goes as CRLF and
+each CR as CR NUL. It makes the body's size unknown (`Body::size`, C's total length), so HTTP sends it
 chunked, while `Expect: 100-continue` still weighs the client's size, as `addexpect` does. A
 length a head says of the body (HTTP's `Content-Length` and `Content-Range` total, RTSP's
 `Content-Length`, SCP's offer of the file) is a `WireSize`, which only `Body::size` gives: the
@@ -4925,7 +4926,8 @@ any other refused, a DATA block delivered if it is the next, an ERROR's code kep
 options read (`parse_oack`) and checked against what was asked. The machine is C's: START sends
 or resends the request, RX acknowledges each block and ends on a short one, TX reads each block
 from the upload and ends after a short one is acknowledged; each resends on a time-out until the
-retries run out. Every packet goes with `Socket::send_to`, untraced, as C's `sendto`. The
+retries run out. An upload is a `Body`, made as its request is, whose `tsize` is the length it
+goes at, 0 where a conversion leaves that unknown. Every packet goes with `Socket::send_to`, untraced, as C's `sendto`. The
 exchange's error, if any, is the transfer's at DONE (`tftp_translate_code`). A datagram's opcode
 is taken as an event whatever it is, as C takes it. Through an HTTP proxy, the tunnel refuses the
 scheme with C's `PROTOPT_NOTCPPROXY` message, before sending anything; C instead asks the proxy for

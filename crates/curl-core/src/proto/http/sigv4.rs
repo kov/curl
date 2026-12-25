@@ -569,7 +569,7 @@ fn trim(entry: &mut Vec<u8>) {
 }
 
 /// Whether the path is encoded once more: for all but S3's services,
-/// which sign it as it is (`should_urlencode`).
+/// which sign it encoded once (`should_urlencode`).
 fn should_encode(service: &[u8]) -> bool {
     !matches!(
         service,
@@ -588,24 +588,25 @@ fn percent(b: u8, out: &mut Vec<u8>) -> Result<(), OutOfMemory> {
 }
 
 /// The path as signed (`canon_path`): encoded, but for its slashes and
-/// unreserved bytes; with `encode` off, an escape already in it is kept
-/// rather than encoded again (`%2F` stays, a lone `%` is `%25`); `/` if
-/// empty.
+/// unreserved bytes; with `encode` off, an escape already in it is decoded
+/// first, so that its byte is signed in its one form (`%2F` is `/`, `%7e`
+/// is `~`, `%2b` is `%2B`, a lone `%` is `%25`); `/` if empty.
 pub(super) fn canon_path(path: &[u8], encode: bool, out: &mut Vec<u8>) -> Result<(), OutOfMemory> {
     let start = out.len();
     let mut rest = path;
-    while let Some(&b) = rest.first() {
-        match rest {
-            // Not encoded twice: an escape is kept as it is.
+    while let Some(&first) = rest.first() {
+        let (byte, len) = match rest {
             [b'%', h, l, ..] if !encode && h.is_ascii_hexdigit() && l.is_ascii_hexdigit() => {
-                out.try_extend_from_slice(&rest[..3])?;
-                rest = &rest[3..];
-                continue;
+                (hex_value(*h) << 4 | hex_value(*l), 3)
             }
-            _ if unreserved(b) || b == b'/' => out.try_push(b)?,
-            _ => percent(b, out)?,
+            _ => (first, 1),
+        };
+        rest = &rest[len..];
+        if unreserved(byte) || byte == b'/' {
+            out.try_push(byte)?;
+        } else {
+            percent(byte, out)?;
         }
-        rest = &rest[1..];
     }
     if out.len() == start {
         out.try_push(b'/')?;

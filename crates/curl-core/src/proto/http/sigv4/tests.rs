@@ -15,7 +15,7 @@ fn path(p: &str, encode: bool) -> String {
 #[test]
 fn unit1979_canonical_paths() {
     let rows = crate::c_source::table("tests/unit/unit1979.c", "testcases[] =", |c| panic!("{c}"));
-    assert_eq!(rows.len(), 13);
+    assert_eq!(rows.len(), 15);
     for row in &rows {
         let [name, encode, given, want] = row.group() else {
             panic!("{row:?}")
@@ -31,8 +31,8 @@ fn unit1979_canonical_paths() {
     }
 }
 
-/// The S3 services leave a path as it is, in that case only; an empty
-/// path is `/` either way.
+/// The S3 services alone, so named in that case, have an escape in a path
+/// decoded and encoded again; an empty path is `/` either way.
 #[test]
 fn s3_paths_are_not_encoded() {
     for service in ["s3", "s3express", "s3-outposts", "s3-object-lambda"] {
@@ -41,6 +41,9 @@ fn s3_paths_are_not_encoded() {
     for service in ["S3", "es", "s3x", ""] {
         assert!(should_encode(service.as_bytes()), "{service}");
     }
+    let given = "/a%2fb%7e/%2b%C3%a9/%zz%4";
+    assert_eq!(path(given, false), "/a/b~/%2B%C3%A9/%25zz%254");
+    assert_eq!(path(given, true), "/a%252fb%257e/%252b%25C3%25a9/%25zz%254");
     assert_eq!(path("", true), "/");
     assert_eq!(path("", false), "/");
 }

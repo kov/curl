@@ -1568,10 +1568,14 @@ and the value it assigned; a transfer keeps no copy and is found by asking the t
 only while the events want sockets, as C keeps it only with a socket callback. A transfer is
 assessed after it runs in `socket_action`, inside `pause` when the pause changed and the
 transfer is not done (easy.c:1233, after the timer), and with nothing to wait on inside `remove`
-(`Curl_multi_ev_xfer_done`); `perform` assesses nothing. A change is told when the sockets'
+(`Curl_multi_ev_xfer_done`); `perform` assesses nothing, and `socket_all` every transfer once it
+has performed. A change is told when the sockets'
 users together want something else than the application last heard; an announcement whose
-callback aborts is not recorded, so no REMOVE follows it. The shim's `curl_multi_cleanup` tells
-the socket callback but not the timer.
+callback aborts is not recorded, so no REMOVE follows it. The abort is the call's error, the
+first if there are more: the dirty transfers after it run, and fail, in the same call, and the
+one it was for in the next. The resolver's wake is told as the first transfer comes alive, and
+`socket_action`'s timer run tells it again, for a callback set late. The shim's
+`curl_multi_cleanup` tells the socket callback but not the timer.
 
 **`wait`** (multi.c:1522) polls the multi's sockets, the application's `extra` descriptors and,
 when the wait will be one (`WaitMode::Poll`, or anything else to poll), the waker, through

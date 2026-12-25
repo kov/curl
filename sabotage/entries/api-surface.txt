@@ -50,7 +50,7 @@ witness: curl-sys-abi handle_tests::multi_handles_and_old_socket_calls
 file: crates/curl-sys-abi/src/multi.rs
 witness: curl-sys-abi handle_tests::multi_handles_and_old_socket_calls
 --- old
-        None => core.perform(&mut events).map(|_| ()),
+        None => core.socket_all(&mut events).map(|_| ()),
 --- new
         None => Ok(()),
 

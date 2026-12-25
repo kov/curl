@@ -2169,6 +2169,12 @@ fn step_lent<H: Host>(run: &mut Run, cx: &mut StepCx<'_, H>) -> Wake {
     if matches!(run.state, TransferState::Init) && !run.alive {
         run.alive = true;
         if cx.rest.tell.came_alive(&mut *cx.rest.events).is_err() {
+            // C says its number for it, `CURLM_ABORTED_BY_CALLBACK`.
+            trace::fail(
+                cx,
+                ErrorKind::AbortedByCallback,
+                format_args!("error enabling wakeup listening: 11"),
+            );
             return Wake::Idle;
         }
     }

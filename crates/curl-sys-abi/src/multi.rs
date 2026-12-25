@@ -855,7 +855,7 @@ unsafe fn socket_call(
         Some(s) => core
             .socket_action(SocketEvent::Socket(SocketKey::new(s)), &mut events)
             .map(|_| ()),
-        None => core.perform(&mut events).map(|_| ()),
+        None => core.socket_all(&mut events).map(|_| ()),
     };
     // SAFETY: as the caller guarantees.
     unsafe { put(running_handles, running(core.counts().running)) };

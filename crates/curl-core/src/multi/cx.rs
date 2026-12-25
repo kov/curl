@@ -962,6 +962,13 @@ impl<H: Host> Telling<'_, H> {
         }
     }
 
+    /// The multi listens on the resolver's wake while any transfer is
+    /// alive, told anew where the socket callback was not
+    /// (`multi_assess_wakeup`).
+    pub(super) fn listen_again(&mut self, events: &mut dyn MultiEvents<H>) -> Result<(), Abort> {
+        self.listen_to_resolver(self.alive.count > 0, events)
+    }
+
     /// A transfer alive is done, or gone: with the last, the multi stops
     /// listening on the resolver's wake (`multi_assess_wakeup`).
     pub(super) fn went(&mut self, events: &mut dyn MultiEvents<H>) {

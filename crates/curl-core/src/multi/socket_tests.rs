@@ -586,6 +586,120 @@ fn the_resolver_s_wake_is_listened_on_while_a_transfer_is_alive() {
     assert_eq!(keys, [], "none alive");
 }
 
+/// A multi whose resolver answers later, and the wake it listens on.
+fn waking() -> (Multi<Tagged>, i32) {
+    let clock = ManualClock::new().unwrap();
+    let at = SocketAddr::from(([127, 0, 0, 1], 4));
+    let net =
+        FakeNet::new(clock.clone()).with_peer(at, Peer::AcceptsAfter(Duration::from_millis(5)));
+    let waker = TryArc::try_new(Waker::new().unwrap()).unwrap();
+    let wake = curl_os::socket::raw(waker.fd());
+    let env = Env {
+        clock: Box::new(clock),
+        net: Box::new(Waking(net, waker, None)),
+        arena: ArenaPolicy::new(16, 0).unwrap(),
+        waker: None,
+    };
+    (Multi::with_env(env).unwrap(), wake)
+}
+
+/// The callback's refusal of the resolver's wake is the call's error,
+/// whatever the transfers run after it come to; they fail in the same
+/// call, and the one it was asked for in the next (unit 3230's
+/// `t3230_test_socket_action_failure`).
+#[test]
+fn a_refused_wake_is_the_call_s_error() {
+    let (mut m, _wake) = waking();
+    let mut ev = Sockets {
+        abort_at: Some(1),
+        ..Sockets::default()
+    };
+    let [first, second] = [(); 2].map(|()| {
+        m.add(Box::new(easy("tcp://127.0.0.1:4/")), (), &mut ev)
+            .unwrap()
+    });
+    let left = |m: &mut Multi<Tagged>, id| {
+        let msg = m.info_read().unwrap();
+        assert_eq!(
+            (msg.id, msg.result),
+            (id, Err(ErrorKind::AbortedByCallback))
+        );
+        assert!(m.info_read().is_none());
+    };
+    assert_eq!(
+        m.socket_action(SocketEvent::Timeout, &mut ev),
+        Err(MultiErrorKind::AbortedByCallback)
+    );
+    assert_eq!(m.counts().running, 1);
+    left(&mut m, second);
+    assert_eq!(m.socket_action(SocketEvent::Timeout, &mut ev), Ok(0));
+    left(&mut m, first);
+}
+
+/// So is a refusal under `perform`, which runs the others all the same.
+#[test]
+fn a_refused_wake_is_perform_s_error() {
+    let (mut m, _wake) = waking();
+    let mut ev = Sockets {
+        abort_at: Some(1),
+        ..Sockets::default()
+    };
+    for _ in 0..2 {
+        m.add(Box::new(easy("tcp://127.0.0.1:4/")), (), &mut ev)
+            .unwrap();
+    }
+    assert_eq!(m.perform(&mut ev), Err(MultiErrorKind::AbortedByCallback));
+    assert_eq!(m.counts().running, 1);
+    assert_eq!(m.perform(&mut ev), Ok(0));
+}
+
+/// A socket callback that refuses a transfer's socket is called for no
+/// other's: the transfers after it fail in the same call, and it in the
+/// next.
+#[test]
+fn a_refused_socket_fails_the_transfers_after_it() {
+    let (mut m, _clock, mut ev) = networked();
+    ev.abort_at = Some(1);
+    for _ in 0..3 {
+        m.add(Box::new(easy("tcp://127.0.0.1:3/")), (), &mut ev)
+            .unwrap();
+    }
+    assert_eq!(
+        m.socket_action(SocketEvent::Timeout, &mut ev),
+        Err(MultiErrorKind::AbortedByCallback)
+    );
+    assert_eq!(m.counts().running, 1);
+    assert_eq!(m.socket_action(SocketEvent::Timeout, &mut ev), Ok(0));
+}
+
+/// A socket callback set after the transfers started hears of the
+/// resolver's wake as the multi is next run for its timer.
+#[test]
+fn a_late_socket_callback_hears_of_the_wake() {
+    let (mut m, wake) = waking();
+    m.add(Box::new(easy("tcp://127.0.0.1:4/")), (), &mut NoEvents)
+        .unwrap();
+    m.socket_action(SocketEvent::Timeout, &mut NoEvents)
+        .unwrap();
+    let mut ev = Sockets::default();
+    m.socket_action(SocketEvent::Timeout, &mut ev).unwrap();
+    assert_eq!(ev.calls, [(u32::MAX, wake, SocketWhat::In, None, 0)]);
+}
+
+/// `socket_all` runs every transfer and tells the callback what each waits
+/// on.
+#[test]
+fn running_all_tells_the_sockets() {
+    let (mut m, _clock, mut ev) = networked();
+    let ids = [(); 2].map(|()| {
+        m.add(Box::new(easy("tcp://127.0.0.1:3/")), (), &mut ev)
+            .unwrap()
+    });
+    assert_eq!(m.socket_all(&mut ev), Ok(2));
+    let told: Vec<_> = ev.calls.iter().map(|c| c.0).collect();
+    assert_eq!(told, ids.map(|id| id.index()));
+}
+
 /// The resolver's settings reach the pool it answers from, from the
 /// multi and from inside its callbacks (`CURLMOPT_RESOLVE_THREADS_MAX`,
 /// `CURLMOPT_QUICK_EXIT`).

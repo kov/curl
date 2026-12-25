@@ -1168,22 +1168,37 @@ impl<H: Host> Multi<H> {
         // The connections shutting down first, as C's internal handle is
         // the first it runs.
         self.drive_shutdowns(now, ev);
+        let mut ran = Ok(());
         let mut cursor = None;
         while let Some(id) = self.slots.next_after(cursor) {
             cursor = Some(id);
-            self.run_single(id, now, ev);
+            ran = self.run_single(id, now, ev).and(ran);
         }
         self.schedule_if_changed(now, ev);
-        let delivered = self.dispatch(ev);
+        let delivered = ran.and_then(|()| self.dispatch(ev));
         // Timers due by the pass's start have been dealt with.
         while let Some(id) = self.timers.pop_due(now) {
             self.requeue_after_expiry(id, now);
         }
         self.shutdowns.expire(now);
-        // A delivery that failed is the call's error, the timer not told.
+        // A run or a delivery that failed is the call's error, the timer
+        // not told.
         delivered?;
         self.update_timer(ev)?;
         Ok(self.counts.get().running)
+    }
+
+    /// What tells the application of the multi's own work.
+    fn telling(&mut self) -> Telling<'_, H> {
+        Telling {
+            alive: &mut self.alive,
+            slots: &mut self.slots,
+            limits: &mut self.limits,
+            notify: &mut self.notify,
+            counts: &mut self.counts,
+            sockets: &mut self.sockets,
+            life: &mut self.life,
+        }
     }
 
     /// The transfers whose resolves the resolver has answered are run
@@ -1250,6 +1265,43 @@ impl<H: Host> Multi<H> {
         running
     }
 
+    /// Run every transfer, as `perform` does, and tell the socket callback
+    /// what each now waits on, whatever running them came to
+    /// (`curl_multi_socket_all`). The first error is the call's.
+    pub fn socket_all(&mut self, ev: &mut dyn MultiEvents<H>) -> Result<u32, MultiErrorKind> {
+        let ran = self.socket_all_unchecked(ev);
+        self.check();
+        ran
+    }
+
+    fn socket_all_unchecked(&mut self, ev: &mut dyn MultiEvents<H>) -> Result<u32, MultiErrorKind> {
+        let performed = self.perform_unchecked(ev);
+        let assessed = self.assess_all(ev);
+        let now = self.clock.now();
+        self.schedule_if_changed(now, ev);
+        performed?;
+        assessed?;
+        self.dispatch(ev)?;
+        self.update_timer(ev)?;
+        Ok(self.counts.get().running)
+    }
+
+    /// Tell the socket callback what each running transfer waits on, up to
+    /// the first it refuses (`Curl_multi_ev_assess_xfer_bset`).
+    fn assess_all(&mut self, ev: &mut dyn MultiEvents<H>) -> Result<(), MultiErrorKind> {
+        if ev.on_socket().is_none() {
+            return Ok(());
+        }
+        let mut cursor = None;
+        while let Some(id) = self.slots.next_after(cursor) {
+            cursor = Some(id);
+            if !self.run_of(id).state.is_completed() {
+                self.assess(id, ev)?;
+            }
+        }
+        Ok(())
+    }
+
     fn socket_action_unchecked(
         &mut self,
         what: SocketEvent,
@@ -1258,7 +1310,16 @@ impl<H: Host> Multi<H> {
         match what {
             // The application ran its timer: tell it the next one even if
             // unchanged.
-            SocketEvent::Timeout => self.announce.forget(),
+            SocketEvent::Timeout => {
+                self.announce.forget();
+                // A socket callback set after the transfers started hears
+                // of the resolver's wake.
+                if self.life == Life::Alive {
+                    self.telling()
+                        .listen_again(ev)
+                        .map_err(|Abort| MultiErrorKind::AbortedByCallback)?;
+                }
+            }
             // Every transfer waiting on it runs (`Curl_multi_ev_dirty_xfers`).
             SocketEvent::Socket(key) => {
                 for user in self.sockets.users(key) {
@@ -1274,15 +1335,17 @@ impl<H: Host> Multi<H> {
         self.take_answers();
         let mut now = self.clock.now();
         self.mark_expired_dirty(now, ev);
-        // A socket callback's abort ends the call before notifications and
-        // the timer (`multi_socket`'s `goto out`).
-        if self.run_dirty(now, ev)? > 0 {
+        let mut ran = self.run_dirty(now, ev);
+        if matches!(ran, Ok(1..)) {
             // Running took time: catch what came due meanwhile, once.
             now = self.clock.now();
             self.mark_expired_dirty(now, ev);
-            self.run_dirty(now, ev)?;
+            ran = self.run_dirty(now, ev);
         }
         self.schedule_if_changed(now, ev);
+        // A socket callback's abort ends the call before notifications and
+        // the timer (`multi_socket`'s `goto out`).
+        ran?;
         self.dispatch(ev)?;
         self.update_timer(ev)?;
         Ok(self.counts.get().running)
@@ -1810,14 +1873,21 @@ impl<H: Host> Multi<H> {
         r
     }
 
-    fn run_single(&mut self, id: TransferId, now: Instant, ev: &mut dyn MultiEvents<H>) {
+    /// An error is the multi's, the transfer left where it was: the socket
+    /// callback refused the resolver's wake as the first one came alive.
+    fn run_single(
+        &mut self,
+        id: TransferId,
+        now: Instant,
+        ev: &mut dyn MultiEvents<H>,
+    ) -> Result<(), MultiErrorKind> {
         self.dirty.remove(id.index());
         let (slot, edits) = self
             .slots
             .get_mut_counted(id)
             .expect("a transfer in the multi");
         if slot.run.as_ref().is_some_and(|r| r.state.is_completed()) {
-            return;
+            return Ok(());
         }
         let mut run = slot.run.take().expect("not already out");
         let failed = self.life == Life::Dead;
@@ -1874,6 +1944,8 @@ impl<H: Host> Multi<H> {
             run.deadlines.arm_at(TimerKind::Quic, now, at);
         }
         let completed = run.state.is_completed();
+        // Any step but one cut short there leaves INIT.
+        let refused = matches!(run.state, TransferState::Init);
         // The application's completion posts a message, the first unread
         // one asking for a read (`multi_addmsg`); the multi's own leaves
         // none, its result told to its master.
@@ -1938,6 +2010,10 @@ impl<H: Host> Multi<H> {
             }
             None => self.reap(ev, false),
         }
+        if refused {
+            return Err(MultiErrorKind::AbortedByCallback);
+        }
+        Ok(())
     }
 
     /// The pushed transfers the step just run added and could not start
@@ -2039,6 +2115,7 @@ impl<H: Host> Multi<H> {
             self.drive_shutdowns(now, ev);
         }
         let mut from = 0;
+        let mut failed = Ok(ran);
         while let Some(row) = self.dirty.first_from(from) {
             from = row + 1;
             let Some(id) = self.slots.key_at(row) else {
@@ -2052,10 +2129,18 @@ impl<H: Host> Multi<H> {
                 continue;
             }
             ran += 1;
-            self.run_single(id, now, ev);
-            self.assess(id, ev)?;
+            let run = self.run_single(id, now, ev);
+            if let Err(kind) = run.and_then(|()| self.assess(id, ev)) {
+                failed = failed.and(Err(kind));
+                if kind != MultiErrorKind::AbortedByCallback {
+                    break;
+                }
+                // Every transfer fails now: the others in this call, this
+                // one in the next.
+                self.dirty.insert(row);
+            }
         }
-        Ok(ran)
+        failed.map(|_| ran)
     }
 
     /// Mark every transfer with a timer due by `now` dirty

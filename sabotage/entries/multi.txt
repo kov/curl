@@ -100,9 +100,10 @@ witness: curl-core multi::tests::timers_wake_transfers_through_socket_action
 file: crates/curl-core/src/multi/mod.rs
 witness: curl-core multi::tests::timers_wake_transfers_through_socket_action
 --- old
-            SocketEvent::Timeout => self.announce.forget(),
+                self.announce.forget();
+                // A socket callback set
 --- new
-            SocketEvent::Timeout => {}
+                // A socket callback set
 
 === a completed transfer is still counted as running
 file: crates/curl-core/src/multi/mod.rs
@@ -166,10 +167,10 @@ witness: curl-core multi::tests::timers_wake_transfers_through_socket_action
 --- old
         let mut now = self.clock.now();
         self.mark_expired_dirty(now, ev);
-        // A socket callback's abort
+        let mut ran
 --- new
         let mut now = self.clock.now();
-        // A socket callback's abort
+        let mut ran
 
 === a completed transfer is never said done
 file: crates/curl-core/src/multi/state.rs
@@ -298,28 +299,20 @@ witness: curl-core multi::tests::info_read_is_notified_again_once_every_message_
 file: crates/curl-core/src/multi/mod.rs
 witness: curl-core multi::tests::socket_action_delivers_notifications
 --- old
-            self.run_dirty(now, ev)?;
-        }
-        self.schedule_if_changed(now, ev);
+        // the timer (`multi_socket`'s `goto out`).
+        ran?;
         self.dispatch(ev)?;
 --- new
-            self.run_dirty(now, ev)?;
-        }
-        self.schedule_if_changed(now, ev);
+        // the timer (`multi_socket`'s `goto out`).
+        ran?;
 
 === perform never delivers notifications
 file: crates/curl-core/src/multi/mod.rs
 witness: curl-core multi::tests::notifications_come_in_the_order_things_happened
 --- old
-            self.run_single(id, now, ev);
-        }
-        self.schedule_if_changed(now, ev);
-        let delivered = self.dispatch(ev);
+        let delivered = ran.and_then(|()| self.dispatch(ev));
 --- new
-            self.run_single(id, now, ev);
-        }
-        self.schedule_if_changed(now, ev);
-        let delivered = Ok::<(), MultiErrorKind>(());
+        let delivered = ran;
 
 === the timer callback's context reads no messages
 file: crates/curl-core/src/multi/cx.rs
@@ -1504,3 +1497,54 @@ features: test-util,debug-hooks
 --- new
         if true {
             let now
+
+=== a refused wake is not the run's error
+file: crates/curl-core/src/multi/mod.rs
+witness: curl-core multi::socket_tests::a_refused_wake_is_the_call_s_error
+features: test-util,debug-hooks
+--- old
+            return Err(MultiErrorKind::AbortedByCallback);
+        }
+        Ok(())
+--- new
+        }
+        Ok(())
+
+=== a transfer whose socket is refused does not run again
+file: crates/curl-core/src/multi/mod.rs
+witness: curl-core multi::socket_tests::a_refused_socket_fails_the_transfers_after_it
+features: test-util,debug-hooks
+--- old
+                self.dirty.insert(row);
+--- new
+
+=== a refused socket ends the call before the others fail
+file: crates/curl-core/src/multi/mod.rs
+witness: curl-core multi::socket_tests::a_refused_socket_fails_the_transfers_after_it
+features: test-util,debug-hooks
+--- old
+                if kind != MultiErrorKind::AbortedByCallback {
+                    break;
+                }
+--- new
+                break;
+
+=== a late socket callback misses the wake
+file: crates/curl-core/src/multi/mod.rs
+witness: curl-core multi::socket_tests::a_late_socket_callback_hears_of_the_wake
+features: test-util,debug-hooks
+--- old
+                if self.life == Life::Alive {
+                    self.telling()
+--- new
+                if false {
+                    self.telling()
+
+=== socket_all tells no socket
+file: crates/curl-core/src/multi/mod.rs
+witness: curl-core multi::socket_tests::running_all_tells_the_sockets
+features: test-util,debug-hooks
+--- old
+        let assessed = self.assess_all(ev);
+--- new
+        let assessed = Ok(());

@@ -1419,11 +1419,11 @@ fn refuses_binary_output_to_a_character_device() {
 #[test]
 fn reports_a_bad_pattern() {
     let s = Scratch::new("badglob");
-    let r = curl(&s, &["h/[2-1]"]);
+    let r = curl(&s, &["h/[2-]"]);
     assert_eq!(r.code, 3);
     assert_eq!(
         r.stderr,
-        "curl: (3) bad range in position 8:\nh/[2-1]\n       ^\n"
+        "curl: (3) bad range in position 6:\nh/[2-]\n     ^\n"
     );
     let r = curl(&s, &[&format!("h/{}", "{a,b}".repeat(64))]);
     assert_eq!((r.code, &r.stderr[..]), (3, "curl: (3) range overflow\n"));

@@ -2351,3 +2351,19 @@ witness: curl-tool output::tests::a_status_line_with_a_colon_is_no_header
             .filter(|_| !status_line);
 --- new
             .filter(|_| !status_line || true);
+
+=== a glob range going down is walked up
+file: crates/curl-tool/src/glob.rs
+witness: curl-tool glob::tests::tool2155_globs
+--- old
+            self.at < self.stop
+--- new
+            self.at <= self.stop
+
+=== a glob range's last end pads none of its numbers
+file: crates/curl-tool/src/glob.rs
+witness: curl-tool glob::tests::either_end_s_zeros_pad
+--- old
+                pad = zeros(*at);
+--- new
+                pad = 0;

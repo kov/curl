@@ -43,20 +43,9 @@ enum Kind {
     /// A set, or fixed text as a set of one.
     Set { elems: Vec<Vec<u8>>, at: usize },
     /// `[a-z]` with a step.
-    Letters {
-        min: u32,
-        max: u32,
-        step: u32,
-        at: u32,
-    },
+    Letters(Walk),
     /// `[1-9]` with a step, padded with zeros to `pad` digits.
-    Numbers {
-        min: i64,
-        max: i64,
-        step: i64,
-        at: i64,
-        pad: usize,
-    },
+    Numbers { walk: Walk, pad: usize },
 }
 
 /// Why a pattern was refused: the error, and what to show of it.
@@ -342,6 +331,48 @@ impl Glob {
     }
 }
 
+/// A range walked from its start towards its stop, up or down, never past
+/// it.
+#[derive(Clone, Copy, Debug)]
+struct Walk {
+    start: i64,
+    stop: i64,
+    /// Towards the stop: negative downwards.
+    step: i64,
+    at: i64,
+}
+
+impl Walk {
+    /// From `start` to `stop`, neither negative, by `width`, more than 0.
+    fn new(start: i64, stop: i64, width: i64) -> Walk {
+        Walk {
+            start,
+            stop,
+            step: if start > stop { -width } else { width },
+            at: start,
+        }
+    }
+
+    /// How many it goes through, if that can be counted.
+    fn count(&self) -> Option<i64> {
+        ((self.stop - self.start) / self.step).checked_add(1)
+    }
+
+    /// Move on by one; whether it went round to its start.
+    fn step(&mut self) -> bool {
+        self.at += self.step;
+        let past = if self.step > 0 {
+            self.at > self.stop
+        } else {
+            self.at < self.stop
+        };
+        if past {
+            self.at = self.start;
+        }
+        past
+    }
+}
+
 impl Kind {
     /// Move on by one; whether it went round to its first.
     fn step(&mut self) -> bool {
@@ -353,22 +384,8 @@ impl Kind {
                     return true;
                 }
             }
-            Kind::Letters { min, max, step, at } => {
-                *at += *step;
-                if *at > *max {
-                    *at = *min;
-                    return true;
-                }
-            }
-            Kind::Numbers {
-                min, max, step, at, ..
-            } => {
-                *at += *step;
-                if *at > *max {
-                    *at = *min;
-                    return true;
-                }
-            }
+            Kind::Letters(walk) => return walk.step(),
+            Kind::Numbers { walk, .. } => return walk.step(),
         }
         false
     }
@@ -377,9 +394,10 @@ impl Kind {
     fn len(&self) -> usize {
         match self {
             Kind::Set { elems, at } => elems[*at].len(),
-            Kind::Letters { .. } => 1,
+            Kind::Letters(_) => 1,
             // A range's numbers are never negative: each end is digits.
-            Kind::Numbers { at, pad, .. } => at
+            Kind::Numbers { walk, pad } => walk
+                .at
                 .unsigned_abs()
                 .checked_ilog10()
                 .map_or(1, |d| d as usize + 1)
@@ -391,8 +409,9 @@ impl Kind {
     fn write(&self, out: &mut Vec<u8>) -> Result<(), OutOfMemory> {
         match self {
             Kind::Set { elems, at } => out.try_extend_from_slice(&elems[*at]),
-            Kind::Letters { at, .. } => out.try_push(*at as u8),
-            Kind::Numbers { at, pad, .. } => {
+            Kind::Letters(walk) => out.try_push(walk.at as u8),
+            Kind::Numbers { walk, pad } => {
+                let at = walk.at;
                 /// Formatting straight into `out`: an `i64` fails to
                 /// format only as `out` cannot grow.
                 struct Appending<'a>(&'a mut Vec<u8>);
@@ -552,20 +571,16 @@ fn parse_range(
     let first = url.get(start).copied().unwrap_or(0);
     if first.is_ascii_alphabetic() {
         let mut matched = false;
-        // C's `char`: signed.
-        let (mut min, mut max) = (0i32, 0i32);
-        let mut step: u32 = 1;
+        let mut step: i64 = 1;
         let p = |i: usize| url.get(start + i).copied().unwrap_or(0);
         if p(1) == b'-' && p(2) != 0 && p(3) != 0 {
-            min = i32::from(p(0) as i8);
-            max = i32::from(p(2) as i8);
             matched = true;
             match p(3) {
                 b':' => {
                     let mut q = start + 4;
                     step = match take_number(url, &mut q, 256) {
                         // C keeps the step in an unsigned char.
-                        Some(n) if take_byte(url, &mut q, b']') => u32::from(n as u8),
+                        Some(n) if take_byte(url, &mut q, b']') => i64::from(n as u8),
                         _ => 0,
                     };
                     *at = q;
@@ -575,47 +590,53 @@ fn parse_range(
             }
         }
         *pos += *at - start;
-        // A start past the end makes the span negative, narrower than any
-        // step.
-        let span = max - min;
+        let (from, to) = (i64::from(p(0)), i64::from(p(2)));
+        let span = (to - from).abs();
+        // A lower-case letter ends at another, and an upper-case one so.
+        let cased = |class: fn(&u8) -> bool| !class(&p(0)) || class(&p(2));
         if !matched
             || step == 0
-            || (min == max && step != 1)
-            || (min != max && (step as i32 > span || span > i32::from(b'z' - b'a')))
+            || (from == to && step != 1)
+            || (from != to
+                && (step > span
+                    || span > i64::from(b'z' - b'a')
+                    || !cased(u8::is_ascii_lowercase)
+                    || !cased(u8::is_ascii_uppercase)))
         {
             return Err(GlobError::malformed("bad range", *pos));
         }
-        let (min, max) = (u32::from(min as u8), u32::from(max as u8));
-        if !multiply(amount, i64::from((max - min) / step + 1)) {
+        let walk = Walk::new(from, to, step);
+        if !walk.count().is_some_and(|n| multiply(amount, n)) {
             return Err(GlobError::malformed("range overflow", *pos));
         }
-        return Ok(Kind::Letters {
-            min,
-            max,
-            step,
-            at: min,
-        });
+        return Ok(Kind::Letters(walk));
     }
     if !first.is_ascii_digit() {
         return Err(GlobError::malformed("bad range specification", *pos));
     }
-    let pad = if first == b'0' {
-        url[start..]
-            .iter()
-            .take_while(|b| b.is_ascii_digit())
-            .count()
-    } else {
-        0
+    // A leading zero pads every number to that end's width: the first
+    // end's, or else the other's.
+    let zeros = |end: usize| {
+        let digits = url[end..].iter().take_while(|b| b.is_ascii_digit());
+        if url.get(end) == Some(&b'0') {
+            digits.count()
+        } else {
+            0
+        }
     };
-    let (mut min, mut max, mut step) = (0, 0, 0);
+    let mut pad = zeros(start);
+    let (mut from, mut to, mut step) = (0, 0, 0);
     if let Some(n) = take_number(url, at, i64::MAX) {
-        min = n;
+        from = n;
         if take_byte(url, at, b'-') {
             while matches!(url.get(*at), Some(b' ' | b'\t')) {
                 *at += 1;
             }
+            if pad == 0 {
+                pad = zeros(*at);
+            }
             if let Some(n) = take_number(url, at, i64::MAX) {
-                max = n;
+                to = n;
                 if take_byte(url, at, b']') {
                     step = 1;
                 } else if take_byte(url, at, b':')
@@ -628,23 +649,17 @@ fn parse_range(
         }
     }
     *pos += *at - start;
-    // A start past the end is a step wider than the range.
-    if step == 0 || (min == max && step != 1) || (min != max && step > max - min) {
+    if step == 0 || (from == to && step != 1) || (from != to && step > (to - from).abs()) {
         return Err(GlobError::malformed("bad range", *pos));
     }
-    if i64::MAX - step < max {
+    if i64::MAX - step < to {
         return Err(GlobError::malformed("range end/step overflow", *pos));
     }
-    if !multiply(amount, (max - min) / step + 1) {
+    let walk = Walk::new(from, to, step);
+    if !walk.count().is_some_and(|n| multiply(amount, n)) {
         return Err(GlobError::malformed("range overflow", *pos));
     }
-    Ok(Kind::Numbers {
-        min,
-        max,
-        step,
-        at: min,
-        pad,
-    })
+    Ok(Kind::Numbers { walk, pad })
 }
 
 #[cfg(test)]
@@ -676,7 +691,7 @@ mod tests {
         assert_eq!(n, 2);
         let one = format!("h/{}1", &zeros[1..]);
         assert_eq!(urls, [format!("h/{zeros}"), one]);
-        let url = format!("h/{}[z-a]", "a".repeat(70_000));
+        let url = format!("h/{}[z-A]", "a".repeat(70_000));
         let e = Glob::parse(url.as_bytes()).err().unwrap();
         assert!(e.pos > 65_536, "{}", e.pos);
         let said = crate::msgs::captured(|msgs| {
@@ -727,6 +742,96 @@ mod tests {
         assert_eq!(all("h/{<>a}").0, ["h/<>a"]);
     }
 
+    /// Tool unit test 2155's tables, read from its source: what each
+    /// pattern makes, ranges going down among them, what is refused and
+    /// where, and the names made from the first URL's patterns.
+    #[test]
+    fn tool2155_globs() {
+        use curl_core::c_source::{Value, table};
+        const FILE: &str = "tests/tunit/tool2155.c";
+        let rows = |name: &str| {
+            let rows = table(FILE, &format!("{name}[]"), |c| match c {
+                "defined(_WIN32) || defined(MSDOS)" => false,
+                "!(defined(_WIN32) || defined(MSDOS))" => true,
+                other => panic!("{other}"),
+            });
+            assert!(rows.len() > 1, "{name}");
+            rows
+        };
+        let text = |v: &Value| String::from_utf8(v.str().to_vec()).unwrap();
+        let mut down = 0;
+        for row in rows("expand_cases") {
+            let [url, n, urls] = row.group() else {
+                panic!("{row:?}")
+            };
+            let want: Vec<String> = table(FILE, &format!("{}[]", urls.word()), |c| panic!("{c}"))
+                .iter()
+                .filter(|v| v.bytes().is_some())
+                .map(text)
+                .collect();
+            let url = text(url);
+            assert_eq!(all(&url), (want, n.int() as i64), "{url}");
+            down += usize::from(urls.word().contains("_rev"));
+        }
+        assert!(down > 20, "{down}");
+        for row in rows("error_cases") {
+            let [url, _, what, pos] = row.group() else {
+                panic!("{row:?}")
+            };
+            let (said, at) = refused(&text(url));
+            assert_eq!(
+                (said, at as i128),
+                (Some(&*text(what)), pos.int()),
+                "{url:?}"
+            );
+        }
+        let names = |url: &[u8], upload: Option<&[u8]>, name: &[u8]| {
+            let first = |url: &[u8]| {
+                let mut glob = Glob::parse(url).unwrap().0;
+                glob.next_url().unwrap();
+                glob
+            };
+            first(url)
+                .output_name(name, upload.map(first).as_ref())
+                .ok()
+        };
+        let mut named = 0;
+        for row in rows("match_cases") {
+            // The row whose name differs on Windows is cut by its `#if`,
+            // where the reader's table ends.
+            let [url, upload, name, want, _] = row.group() else {
+                break;
+            };
+            let got = names(url.str(), upload.bytes(), name.str());
+            assert_eq!(got.as_deref(), want.bytes(), "{name:?}");
+            named += 1;
+        }
+        assert_eq!(named, 12);
+        // That row and those after it.
+        let site = "http://example.com/{<site>siteA,siteB}";
+        let part = Some(&b"[<part>1-2]"[..]);
+        for (url, upload, name, want) in [
+            ("h/{<name>a,b}", None, "#<unclosed", "#<unclosed"),
+            (site, part, "dump_#<site>_#<part>.tar", "dump_siteA_1.tar"),
+            (site, part, "part_#<part>.bin", "part_1.bin"),
+            ("h/page.html", None, "saved_#1.html", "saved_#1.html"),
+            ("h/[02-01]", None, "file_#1.dat", "file_02.dat"),
+            ("h/[<rev>3-1]", None, "file_#<rev>.txt", "file_3.txt"),
+        ] {
+            let got = names(url.as_bytes(), upload, name.as_bytes());
+            assert_eq!(got.as_deref(), Some(want.as_bytes()), "{name}");
+        }
+    }
+
+    /// Zeros leading either end of a range pad its numbers.
+    #[test]
+    fn either_end_s_zeros_pad() {
+        assert_eq!(all("h/[9-010:1]").0, ["h/009", "h/010"]);
+        assert_eq!(all("h/[1-0]").0, ["h/1", "h/0"]);
+        assert_eq!(all("h/[10- 09]").0, ["h/10", "h/09"]);
+        assert_eq!(all("h/[002-01]").0, ["h/002", "h/001"]);
+    }
+
     /// Each URL is measured before it is made, and measured as long as
     /// it comes out, numbers crossing a power of ten or padded with zeros.
     #[test]
@@ -735,6 +840,7 @@ mod tests {
             "h/[8-12]",
             "h/[098-101]/{ab,c,}[x-z]",
             "h/[0-0]",
+            "h/[101-098]/[c-a]",
             "[99-100]",
         ] {
             let (mut glob, _) = Glob::parse(url.as_bytes()).unwrap();
@@ -763,8 +869,8 @@ mod tests {
     #[test]
     fn refuses_as_c_does() {
         assert_eq!(
-            refused("http://a-site-never-accessed.example.org/[2-1]"),
-            (Some("bad range"), 47)
+            refused("http://a-site-never-accessed.example.org/[2-]"),
+            (Some("bad range"), 45)
         );
         assert_eq!(refused("h/{a"), (Some("unmatched brace"), 5));
         assert_eq!(refused("h/{a[b]}"), (Some("nested brace"), 5));
@@ -778,7 +884,7 @@ mod tests {
         let cases = [
             (r"h/\{a}", "unmatched close brace/bracket", 6),
             ("h/{<>a}x}", "unmatched close brace/bracket", 8),
-            ("h/[<n>2-1]", "bad range", 11),
+            ("h/[<n>3-3:2]", "bad range", 13),
             ("h/{a,b", "unmatched brace", 7),
             (r"h/{a\", "unmatched brace", 6),
             (r"h/{\a", "unmatched brace", 6),
@@ -786,15 +892,18 @@ mod tests {
             ("h/[a-c", "bad range", 4),
             // C reads the URL up to its zero.
             ("h/[a-\0]x", "bad range", 4),
-            ("h/[c-a]", "bad range", 8),
+            ("h/[c-A]", "bad range", 8),
+            ("h/[Z-[]", "bad range", 8),
+            ("h/[y-{]", "bad range", 8),
             ("h/[a-a:2]", "bad range", 10),
             ("h/[a-c:3]", "bad range", 10),
             ("h/[A-z]", "bad range", 8),
-            ("h/[3-1]", "bad range", 8),
+            ("h/[3-1:3]", "bad range", 10),
             ("h/[1-3", "bad range", 7),
             ("h/[3-3:2]", "bad range", 10),
             ("h/[1-3:3]", "bad range", 10),
             ("h/[1-9223372036854775807]", "range end/step overflow", 26),
+            ("h/[9223372036854775807-0]", "range overflow", 26),
         ];
         for (url, what, pos) in cases {
             assert_eq!(refused(url), (Some(what), pos), "{url}");

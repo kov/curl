@@ -14,7 +14,7 @@ use curl_core::tls::TlsSent;
 use curl_core::tls::{
     Alpn, CaDefaults, Chosen, DriveCall, Goodbye, Handshake, Kept, QuicContextSetup, QuicTls as _,
     SharedKeyLog, TlsCx, TlsIdentity, TlsIo, TlsPeer, TlsPeerKind, TlsSession as _, TlsShared,
-    TlsWait,
+    TlsTicket, TlsWait,
 };
 
 use crate::fake::{Act, Fake, Wire, World};
@@ -1744,6 +1744,47 @@ fn a_session_that_allows_no_early_data_resumes_without_it() {
             has(&kept.notes.0, "trace: SSL session does not allow earlydata"),
             "{most}"
         );
+    }
+}
+
+/// The library is told of early data only where the transfer may send it
+/// and the session resumed allows it, over TCP and over QUIC, which ends
+/// early data itself: a session resumed without asking for it is as any
+/// other.
+#[test]
+fn the_library_is_told_of_early_data_only_where_it_may_go() {
+    for (quic, early, flags) in [
+        (false, false, "session(flags=202)"),
+        (false, true, "session(flags=100202)"),
+        (true, false, "session(flags=202)"),
+        (true, true, "session(flags=500202)"),
+    ] {
+        let world = World {
+            alpn: if quic { b"h3" } else { b"h2" },
+            data: b"ticket-13",
+            max_early: 1000,
+            ..World::default()
+        };
+        let lib = Fake::new(world);
+        let id = identity(|i| i.options.session_cache = true);
+        let peer = peer(HOST, TlsPeerKind::Name, early);
+        let shared = TlsShared::testing();
+        let mut s = if quic {
+            Session::new_quic(lib, &id, &peer, &shared, None)
+        } else {
+            Session::new(lib, &id, &peer, Alpn::H2Http11, &shared, None)
+        }
+        .unwrap();
+        let chosen = if quic { Chosen::H3 } else { Chosen::H2 };
+        let ticket = TlsTicket::new(b"ticket-13".to_vec(), 0x304, Some(chosen), 1000, 0);
+        let mut kept = Kept::new();
+        let made = TlsCx::testing_kept(&id, HOST, &mut kept, |_, cx| s.apply_session(cx, &ticket));
+        assert_eq!(made, Ok(true));
+        let calls = &lib.w().calls;
+        let told: Vec<_> = calls.iter().filter(|c| c.starts_with("session(")).collect();
+        assert_eq!(told, [flags], "quic {quic}, early {early}");
+        let resumed = calls.iter().any(|c| c.starts_with("set_data("));
+        assert!(resumed, "{calls:#?}");
     }
 }
 

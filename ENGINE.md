@@ -3624,8 +3624,8 @@ OpenSSL's place, with Ed25519 from GnuTLS's nettle and HTTP/3 over ngtcp2's GnuT
 library, and the tests over a scripted fake (`fake.rs`). The library's callbacks (push, pull,
 the handshake hook, the key log) reach the `Call` of the session's call under way, through the
 transport pointer set for that call alone; the session pointer is ngtcp2's. The session is made at the first step,
-`gnutls_init` with `GNUTLS_CLIENT | GNUTLS_FORCE_CLIENT_CERT` (and early data for a resumed
-ticket that allows a known amount), its priority string `NORMAL:%PROFILE_MEDIUM:-ARCFOUR-128:-CTYPE-ALL:+CTYPE-X509`
+`gnutls_init` with `GNUTLS_CLIENT | GNUTLS_FORCE_CLIENT_CERT` (and early data, where the
+transfer may send it, for a resumed ticket that allows a known amount), its priority string `NORMAL:%PROFILE_MEDIUM:-ARCFOUR-128:-CTYPE-ALL:+CTYPE-X509`
 plus the version range, the cipher list added to it (`+`, `-`, `!`) or replacing it. The trust
 anchors and revocation lists load into the credentials at the first pull, after the ClientHello
 is written (before it with a client certificate, which goes into the same credentials), and are
@@ -3639,7 +3639,7 @@ A TLS 1.2 session is kept as the peer is checked, before ALPN is agreed (`alpn=-
 ticket as the handshake hook sees it. `CURLINFO_TLS_SSL_PTR` and `TLS_SESSION` both hand out
 the `gnutls_session_t`, as `gtls_get_internals` does. A QUIC session (`quic.rs`) is made as
 `Curl_gtls_ctx_init` makes one for `TRNSPRT_QUIC`: `gnutls_init` with early data and
-`GNUTLS_NO_END_OF_EARLY_DATA` for a resumed ticket that allows any, ngtcp2's setup of the session
+`GNUTLS_NO_END_OF_EARLY_DATA` for a resumed ticket that allows any and a transfer that may send it, ngtcp2's setup of the session
 right after, QUIC's priority (TLS 1.3 alone, P-256 the last group; refused if the transfer's maximum is
 below it), and the handshake hook only where sessions are kept, which traces each message
 (`SSL message: <- Name [n]`) and keeps a ticket with `h3` and the transport parameters. Under a

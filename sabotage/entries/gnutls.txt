@@ -13,9 +13,9 @@ witness: curl-gnutls tests::credentials_are_kept_for_the_multi_only_where_they_m
 file: crates/curl-gnutls/src/session.rs
 witness: curl-gnutls tests::a_session_that_allows_no_early_data_resumes_without_it
 --- old
-        } else if early_max > 0 && early_max != EARLY_UNKNOWN {
+        } else if early && early_max != EARLY_UNKNOWN {
 --- new
-        } else if early_max > 0 {
+        } else if early {
 
 === a certificate at its last second is taken for expired
 file: crates/curl-gnutls/src/verify.rs
@@ -259,3 +259,11 @@ witness: curl-gnutls tests::a_goodbye_waits_to_read_past_the_peer_s_data
 --- new
             Ok(false)
         } else if nread == 0 {
+
+=== early data is prepared for a session resumed that asks for none
+file: crates/curl-gnutls/src/session.rs
+witness: curl-gnutls tests::the_library_is_told_of_early_data_only_where_it_may_go
+--- old
+        let early = self.early_data && early_max > 0;
+--- new
+        let early = early_max > 0;

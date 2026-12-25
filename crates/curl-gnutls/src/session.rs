@@ -460,10 +460,15 @@ impl<G: Gnutls> Session<G> {
         self.made = Some(io.now());
         io.verified(0);
         let mut flags = sys::GNUTLS_CLIENT | sys::GNUTLS_FORCE_CLIENT_CERT;
-        if self.quic && early_max > 0 {
+        // Only where the transfer may send it: told of early data, the
+        // library prepares it for any session resumed, even one whose
+        // ticket it then finds expired and leaves out, and the handshake
+        // fails.
+        let early = self.early_data && early_max > 0;
+        if early && self.quic {
             // Over QUIC, which ends early data itself.
             flags |= sys::GNUTLS_ENABLE_EARLY_DATA | sys::GNUTLS_NO_END_OF_EARLY_DATA;
-        } else if early_max > 0 && early_max != EARLY_UNKNOWN {
+        } else if early && early_max != EARLY_UNKNOWN {
             flags |= sys::GNUTLS_ENABLE_EARLY_DATA;
         }
         io.trace(format_args!(

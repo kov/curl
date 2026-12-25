@@ -39,7 +39,7 @@ fn lines(jar: &Jar) -> Vec<String> {
 }
 
 fn sent(jar: &Jar, host: &[u8], path: &[u8], secure: bool) -> Vec<String> {
-    jar.matching(host, path, secure)
+    jar.matching(host, path, secure, 0)
         .unwrap()
         .cookies
         .iter()
@@ -712,13 +712,80 @@ fn caps_the_cookies_a_request_sends() {
     }
     jar.load(&file, false, false, None, NOW, &mut 0, |_| {})
         .unwrap();
-    let m = jar.matching(b"example.com", b"/", false).unwrap();
-    assert!(m.capped);
+    let m = jar.matching(b"example.com", b"/", false, 0).unwrap();
     assert_eq!(m.cookies.len(), 150);
     assert_eq!(
-        m.capped_line(|p| p.concat()),
+        m.limited.unwrap().line(|p| p.concat()),
         b"Included max number of cookies (150) in request!"
     );
+}
+
+/// 150 that match are all sent and nothing is said; the 151st is said.
+#[test]
+fn says_the_cookies_are_capped_only_when_one_is_left_out() {
+    for (stored, capped) in [(150, false), (151, true)] {
+        let mut jar = Jar::default();
+        let file: String = (0..stored)
+            .map(|i| format!("example.com\tFALSE\t/\tFALSE\t0\tc{i}\tv\n"))
+            .collect();
+        jar.load(file.as_bytes(), false, false, None, NOW, &mut 0, |_| {})
+            .unwrap();
+        let m = jar.matching(b"example.com", b"/", false, 0).unwrap();
+        assert_eq!((m.cookies.len(), m.limited.is_some()), (150, capped));
+    }
+}
+
+/// Where not all fit, the cookies that the most hosts could have set go
+/// first, whichever was stored first: those of a secure connection stay,
+/// then those for the host alone, then those for the longest domain. What
+/// is left is sent in the usual order.
+#[test]
+fn cookies_of_other_hosts_do_not_push_out_the_hosts_own() {
+    let mut file = String::new();
+    // A sibling's flood for the parent, over the paths that sort first.
+    for i in 0..200 {
+        file += &format!(".example.com\tTRUE\t/dir\tFALSE\t0\tflood{i}\tv\n");
+    }
+    file += "www.example.com\tFALSE\t/\tFALSE\t0\town\t1\n";
+    file += ".www.example.com\tTRUE\t/\tFALSE\t0\tlonger\t1\n";
+    file += ".example.com\tTRUE\t/\tTRUE\t0\tsafe\t1\n";
+    let mut jar = Jar::default();
+    jar.load(file.as_bytes(), false, false, None, NOW, &mut 0, |_| {})
+        .unwrap();
+    let m = jar.matching(b"www.example.com", b"/dir", true, 0).unwrap();
+    let names: Vec<&[u8]> = m.cookies.iter().map(|co| co.name()).collect();
+    assert_eq!(names.len(), 150);
+    assert_eq!(names[147..], [&b"longer"[..], b"own", b"safe"]);
+    // The size limit leaves them out alike: the line has room for the
+    // three beside what is reserved, and for none of the flood's.
+    let m = jar
+        .matching(b"www.example.com", b"/dir", true, 8150)
+        .unwrap();
+    let names: Vec<&[u8]> = m.cookies.iter().map(|co| co.name()).collect();
+    assert_eq!(names, [&b"longer"[..], b"own", b"safe"]);
+    assert!(
+        m.limited
+            .unwrap()
+            .line(|p| p.concat())
+            .starts_with(b"Restricted outgoing cookies due to header size, 'flood")
+    );
+}
+
+/// The search ends at four times a limit, so those past it are not seen,
+/// whatever they are.
+#[test]
+fn looks_at_600_cookies_that_match() {
+    for (before, sent) in [(599, true), (600, false)] {
+        let mut file: String = (0..before)
+            .map(|i| format!("example.com\tFALSE\t/\tFALSE\t0\tc{i}\tv\n"))
+            .collect();
+        file += "example.com\tFALSE\t/\tTRUE\t0\tsafe\t1\n";
+        let mut jar = Jar::default();
+        jar.load(file.as_bytes(), false, false, None, NOW, &mut 0, |_| {})
+            .unwrap();
+        let m = jar.matching(b"example.com", b"/", true, 0).unwrap();
+        assert_eq!(m.cookies.iter().any(|co| co.name() == b"safe"), sent);
+    }
 }
 
 #[test]
@@ -1623,9 +1690,11 @@ proptest! {
             jar.sweep(now);
             for host in HOSTS {
                 for path in PATHS {
-                    let m = jar.matching(host, path, true).unwrap();
+                    let m = jar.matching(host, path, true, 0).unwrap();
                     prop_assert!(m.cookies.len() <= MAX_SEND);
-                    m.capped_line(|_| ());
+                    if let Some(limited) = &m.limited {
+                        limited.line(|_| ());
+                    }
                 }
             }
             prop_assert!(jar.listed().count() <= jar.len());

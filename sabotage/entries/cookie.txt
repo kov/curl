@@ -387,17 +387,43 @@ witness: curl-core cookie::tests::a_tab_before_an_attribute_is_a_blank
 file: crates/curl-core/src/cookie.rs
 witness: curl-core cookie::tests::caps_the_cookies_a_request_sends
 --- old
-            if cookies.len() >= MAX_SEND {
+        let limited = if i >= MAX_SEND {
 --- new
-            if cookies.len() > MAX_SEND {
+        let limited = if i > MAX_SEND {
 
 === a request's Cookie line reaches 8190 bytes
+file: crates/curl-core/src/cookie.rs
+witness: curl-core proto::http::cookies::tests::the_line_holds_8190_bytes_with_its_name
+--- old
+        } else if len >= MAX_SEND_LINE {
+--- new
+        } else if len > MAX_SEND_LINE {
+
+=== a domain's cookies push out the host's own at the limit
+file: crates/curl-core/src/cookie.rs
+witness: curl-core cookie::tests::cookies_of_other_hosts_do_not_push_out_the_hosts_own
+--- old
+            cookies.sort_unstable_by(|a, b| keep_order(a, b));
+--- new
+            cookies.sort_unstable_by(|a, b| send_order(a, b));
+
+=== cookies left out for a request's count include secure ones first
+file: crates/curl-core/src/cookie.rs
+witness: curl-core cookie::tests::cookies_of_other_hosts_do_not_push_out_the_hosts_own
+--- old
+    b.secure
+        .cmp(&a.secure)
+--- new
+    a.secure
+        .cmp(&b.secure)
+
+=== the jar's cookies leave no room for the application's own
 file: crates/curl-core/src/proto/http/cookies.rs
 witness: curl-core proto::http::cookies::tests::the_line_holds_8190_bytes_with_its_name
 --- old
-        if len + add >= MAX_LINE {
+        .matching(site.host, site.path, site.secure(), reserved)
 --- new
-        if len + add > MAX_LINE {
+        .matching(site.host, site.path, site.secure(), 0 * reserved)
 
 === a cookie file's long line is passed over as it is read
 file: crates/curl-core/src/cookie.rs

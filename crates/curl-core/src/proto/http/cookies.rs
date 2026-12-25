@@ -22,9 +22,6 @@ use crate::proto::http1::request::UserHeaders;
 use crate::share::{Access, Kind, ShareLock, watched};
 use crate::trace;
 
-/// The longest `Cookie:` line a request sends (`MAX_COOKIE_HEADER_LEN`).
-const MAX_LINE: usize = 8190;
-
 /// Where a request goes, as its cookies see it.
 pub(super) struct Site<'a> {
     /// The custom `Host:` header's name, where one is sent, else the
@@ -371,18 +368,17 @@ pub(super) fn request_value<H: Host>(
 ) -> Result<Option<Vec<u8>>, ErrorKind> {
     let mut value = Vec::new();
     let mut count = 0;
-    // The line is full: the application's do not go either.
-    let mut full = false;
+    // The application's own go whatever the jar has: its cookies are given
+    // what is left of the line.
+    let reserved = application.map_or(0, |send| send.len() + 2);
     let now = cx.unix_time();
     let mut held = Held::new(cx);
     let made = jar_section(cx.easy_mut(), |jar| {
-        jar_cookies(jar, site, now, &mut held, &mut value, &mut count, &mut full)
+        jar_cookies(jar, site, now, reserved, &mut held, &mut value, &mut count)
     });
     held.trace(cx)?;
     made.transpose()?;
-    if let Some(send) = application
-        && !full
-    {
+    if let Some(send) = application {
         if count > 0 {
             value.try_extend_from_slice(b"; ").map_err(oom)?;
         }
@@ -396,39 +392,25 @@ fn jar_cookies(
     jar: &mut Jar,
     site: &Site<'_>,
     now: i64,
+    reserved: usize,
     held: &mut Held,
     value: &mut Vec<u8>,
     count: &mut usize,
-    full: &mut bool,
 ) -> Result<(), ErrorKind> {
     jar.sweep(now);
     let matching = jar
-        .matching(site.host, site.path, site.secure())
+        .matching(site.host, site.path, site.secure(), reserved)
         .map_err(oom)?;
-    if matching.capped {
-        matching.capped_line(|parts| held.hold(parts));
+    if let Some(limited) = &matching.limited {
+        limited.line(|parts| held.hold(parts));
     }
-    // "Cookie: " counts.
-    let mut len = 8;
     for co in &matching.cookies {
-        let add = co.name().len() + co.value().len() + 1;
-        if len + add >= MAX_LINE {
-            held.hold(&[
-                b"Restricted outgoing cookies due to header size, '",
-                co.name(),
-                b"' not sent",
-            ]);
-            *full = true;
-            break;
-        }
         if *count > 0 {
             value.try_extend_from_slice(b"; ").map_err(oom)?;
-            len += 2;
         }
         value.try_extend_from_slice(co.name()).map_err(oom)?;
         value.try_push(b'=').map_err(oom)?;
         value.try_extend_from_slice(co.value()).map_err(oom)?;
-        len += add;
         *count += 1;
     }
     Ok(())
@@ -495,9 +477,10 @@ mod tests {
         }
     }
 
-    /// The `Cookie:` value the jar `file` gives a request to example.com,
-    /// whether the line is full, and what was said.
-    fn cookie_line(file: &[u8]) -> (String, bool, Vec<String>) {
+    /// The jar's part of the `Cookie:` value `file` gives a request to
+    /// example.com, `reserved` bytes of the line being the application's,
+    /// and what was said.
+    fn cookie_line(file: &[u8], reserved: usize) -> (String, Vec<String>) {
         let mut jar = Jar::default();
         jar.load(file, false, false, None, 0, &mut 0, |_| {})
             .unwrap();
@@ -508,9 +491,9 @@ mod tests {
             proxied: false,
         };
         let mut held = held();
-        let (mut value, mut count, mut full) = (Vec::new(), 0, false);
+        let (mut value, mut count) = (Vec::new(), 0);
         jar_cookies(
-            &mut jar, &site, 0, &mut held, &mut value, &mut count, &mut full,
+            &mut jar, &site, 0, reserved, &mut held, &mut value, &mut count,
         )
         .unwrap();
         let said = held
@@ -518,7 +501,7 @@ mod tests {
             .iter()
             .map(|l| String::from_utf8(l.clone()).unwrap())
             .collect();
-        (String::from_utf8(value).unwrap(), full, said)
+        (String::from_utf8(value).unwrap(), said)
     }
 
     fn cookie(name: &str, value_len: usize) -> String {
@@ -531,31 +514,40 @@ mod tests {
     #[test]
     fn the_line_holds_8190_bytes_with_its_name() {
         // "Cookie: " and `a=` and the value, short of 8190.
-        let (value, full, said) = cookie_line(cookie("a", 8179).as_bytes());
-        assert_eq!((value.len(), full, said.len()), (8181, false, 0));
-        let (value, full, said) = cookie_line(cookie("a", 8180).as_bytes());
-        assert_eq!((value.as_str(), full), ("", true));
+        let (value, said) = cookie_line(cookie("a", 8179).as_bytes(), 0);
+        assert_eq!((value.len(), said.len()), (8181, 0));
+        let refused = ["Restricted outgoing cookies due to header size, 'a' not sent"];
+        let (value, said) = cookie_line(cookie("a", 8180).as_bytes(), 0);
         assert_eq!(
-            said,
-            ["Restricted outgoing cookies due to header size, 'a' not sent"]
+            (value.as_str(), &said[..]),
+            ("", &refused.map(String::from)[..])
         );
+        // The application's own come out of the jar's.
+        let (value, said) = cookie_line(cookie("a", 8079).as_bytes(), 100);
+        assert_eq!((value.len(), said.len()), (8081, 0));
+        for (len, reserved) in [(8080, 100), (1, 8190), (1, usize::MAX)] {
+            let (value, said) = cookie_line(cookie("a", len).as_bytes(), reserved);
+            assert_eq!(
+                (value.as_str(), &said[..]),
+                ("", &refused.map(String::from)[..])
+            );
+        }
     }
 
     #[test]
     fn each_cookie_after_the_first_counts_its_separator() {
-        // Sent longest name first, each fitting with all before it but
+        // Kept longest name first, each fitting with all before it but
         // its own separator: 8 for "Cookie: ", 5 for `ccc=v`, 2 + 103 for
-        // `; bb=` and its value, and 1 + 8069 + 1 for `a=` and its value
+        // `; bb=` and its value, and 2 + 2 + 8067 for `; a=` and its value
         // make 8189.
         let three = |a: usize| [cookie("ccc", 1), cookie("bb", 100), cookie("a", a)].concat();
-        let (value, full, _) = cookie_line(three(8069).as_bytes());
-        assert!(!full);
+        let (value, said) = cookie_line(three(8067).as_bytes(), 0);
+        assert!(said.is_empty());
         assert_eq!(
             value,
-            format!("ccc=v; bb={}; a={}", "v".repeat(100), "v".repeat(8069))
+            format!("ccc=v; bb={}; a={}", "v".repeat(100), "v".repeat(8067))
         );
-        let (value, full, said) = cookie_line(three(8070).as_bytes());
-        assert!(full);
+        let (value, said) = cookie_line(three(8068).as_bytes(), 0);
         assert_eq!(value, format!("ccc=v; bb={}", "v".repeat(100)));
         assert_eq!(
             said,

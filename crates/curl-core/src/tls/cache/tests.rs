@@ -779,6 +779,23 @@ fn another_key_finds_nothing_of_an_imported_peer() {
     assert!(cache.peers[0].key.is_none());
 }
 
+/// A session imported without a word of when it ends, which C resumes for
+/// ever, is trusted for as long as one whose peer gave no lifetime: past
+/// that it is neither resumed nor exported.
+#[test]
+fn an_imported_session_without_an_end_is_not_resumed_for_ever() {
+    let key = b"https:one.example:443:G";
+    let taken = |after: i64| {
+        let mut cache = SessionCache::new(5);
+        import_by_key(&mut cache, key, imported(TLS1_3, 0));
+        let slot = &mut cache.peers[0];
+        slot.remove_expired(NOW + after);
+        slot.sessions.len()
+    };
+    assert_eq!(taken(DEFAULT_LIFETIME), 1);
+    assert_eq!(taken(DEFAULT_LIFETIME + 1), 0);
+}
+
 /// A peer known only by its salted HMAC holds its slot: the next peer goes
 /// beside it, not over it.
 #[test]

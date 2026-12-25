@@ -697,7 +697,9 @@ impl CachePeer {
     }
 
     fn remove_expired(&mut self, now: i64) {
-        self.sessions.retain(|s| !s.expired(now));
+        // An imported one may be trusted for less time than it is good.
+        self.sessions
+            .retain(|s| !s.expired(now) && !s.peer_until.past(now));
     }
 
     /// Add `s` (`cf_scache_peer_add_session`): a session not of TLS 1.3

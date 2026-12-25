@@ -157,3 +157,11 @@ features: test-util
         self.step.mark_dirty();
 --- new
         self.step.report_mut().forget_errno();
+
+=== a connection is not made in the scope the application asked for
+file: crates/curl-core/src/multi/state/leg.rs
+witness: curl-core multi::tests::a_connection_s_scope_is_the_one_it_was_begun_with
+--- old
+        scope: options.address_scope,
+--- new
+        scope: None,

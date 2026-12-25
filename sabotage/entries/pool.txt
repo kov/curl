@@ -858,10 +858,10 @@ file: crates/curl-core/src/conn/mod.rs
 witness: curl-core multi::tests::a_waiting_transfer_reads_its_ip_version_as_it_looks_again
 --- old
         *ip == IpVersion::Any
-            && *delegation == crate::options::Delegation::default()
+            && scope.is_none()
 --- new
         true
-            && *delegation == crate::options::Delegation::default()
+            && scope.is_none()
 
 === a route's GSS-API delegation is lost when it has nothing else rare
 file: crates/curl-core/src/conn/mod.rs

@@ -740,9 +740,6 @@ pub(crate) struct DriveOptions {
     /// or none is asked for it (`Curl_dns_cf_resolved_https`): the race
     /// waits for it a while.
     pub(crate) service_known: bool,
-    /// The IPv6 scope connections are made in, whatever the peer's
-    /// (`CURLOPT_ADDRESS_SCOPE`).
-    pub(crate) scope: Option<NonZeroU32>,
     /// What each socket is set to before it connects.
     pub(crate) socket: SocketSetup,
     /// A layer of the tests' to put on the connection once it is up.
@@ -1980,7 +1977,7 @@ impl ConnectMachine {
             Candidate::Ip(ip) => {
                 let interface = self.route.local().and_then(|l| l.interface.as_ref());
                 let peer = self.route.destination();
-                let (at, found) = address(ip, peer, setup.scope, interface, cx.net());
+                let (at, found) = address(ip, peer, self.route.scope(), interface, cx.net());
                 (Remote::Inet(at), found)
             }
             Candidate::Unix => {
@@ -2751,8 +2748,9 @@ impl Making {
         if let (Some(local), Remote::Inet(at)) = (dialing.route.local(), &remote)
             && !connected
         {
-            let scope = setup
-                .scope
+            let scope = dialing
+                .route
+                .scope()
                 .or(dialing.route.destination().scope())
                 .map_or(0, NonZeroU32::get);
             match where_to_bind(cx, &*socket, *at, local, scope, dialing, opening.names) {
@@ -5472,7 +5470,6 @@ mod tests {
             max_age: Some(Duration::from_secs(60)),
             service_known: true,
             delay: Duration::from_millis(200),
-            scope: None,
             socket: SocketSetup::PLAIN,
             layer: None,
             linger: None,
@@ -5578,7 +5575,6 @@ mod tests {
                 max_age: Some(Duration::from_secs(60)),
                 service_known: true,
                 delay: he,
-                scope: None,
                 socket: SocketSetup::PLAIN,
                 layer: None,
                 linger: None,
@@ -5654,7 +5650,6 @@ mod tests {
             max_age: Some(Duration::from_secs(60)),
             service_known: true,
             delay: Duration::from_millis(200),
-            scope: None,
             socket: SocketSetup::PLAIN,
             layer: None,
             linger: None,
@@ -5717,7 +5712,6 @@ mod tests {
                 max_age: Some(Duration::from_secs(60)),
                 service_known: true,
                 delay: Duration::from_millis(200),
-                scope: None,
                 socket: SocketSetup {
                     nodelay: true,
                     keepalive: KeepAlive {
@@ -5864,7 +5858,6 @@ mod tests {
                 max_age: Some(Duration::from_secs(60)),
                 service_known: true,
                 delay: Duration::from_millis(200),
-                scope: None,
                 socket: SocketSetup::PLAIN,
                 layer: None,
                 linger: None,
@@ -5932,7 +5925,6 @@ mod tests {
             max_age: Some(Duration::from_secs(60)),
             service_known: true,
             delay: Duration::from_millis(200),
-            scope: None,
             socket: SocketSetup::PLAIN,
             layer: None,
             linger: None,
@@ -6023,7 +6015,6 @@ mod tests {
                 max_age: Some(Duration::from_secs(60)),
                 service_known: true,
                 delay: he,
-                scope: None,
                 socket: SocketSetup::PLAIN,
                 layer: None,
                 linger: None,
@@ -6255,7 +6246,6 @@ mod tests {
             max_age: Some(Duration::from_secs(60)),
             service_known: true,
             delay: Duration::from_millis(200),
-            scope: None,
             socket: SocketSetup::PLAIN,
             layer: None,
             linger: None,

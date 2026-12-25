@@ -328,6 +328,10 @@ pub(crate) struct NetRoute {
 pub(crate) struct RouteCold {
     /// Which addresses of the name it may use (`CURLOPT_IPRESOLVE`).
     pub(crate) ip: IpVersion,
+    /// The IPv6 scope it connects and binds in, whatever its peer's
+    /// (`conn->scope_id`), as the application asked when it was made
+    /// (`CURLOPT_ADDRESS_SCOPE`).
+    pub(crate) scope: Option<NonZeroU32>,
     /// How far GSS-API contexts over it delegate the user's credentials
     /// (`conn->gssapi_delegation`): a transfer reusing it must ask the
     /// same (`url_match_auth`).
@@ -512,6 +516,7 @@ impl RouteCold {
     /// What a route without any of it has.
     const NONE: RouteCold = RouteCold {
         ip: IpVersion::Any,
+        scope: None,
         delegation: crate::options::Delegation {
             by_policy: false,
             always: false,
@@ -554,6 +559,7 @@ impl RouteCold {
     pub(crate) fn is_empty(&self) -> bool {
         let RouteCold {
             ip,
+            scope,
             delegation,
             proxy_delegation,
             local,
@@ -567,6 +573,7 @@ impl RouteCold {
             socks,
         } = self;
         *ip == IpVersion::Any
+            && scope.is_none()
             && *delegation == crate::options::Delegation::default()
             && *proxy_delegation == crate::options::Delegation::default()
             && !local.binds()
@@ -595,6 +602,9 @@ impl RouteCold {
         let RouteCold {
             // `Route::reaches`, before C's notes of what the search saw.
             ip: _,
+            // The origin's peer is made in it (`Peer::scoped`), and
+            // compared there.
+            scope: _,
             delegation,
             proxy_delegation,
             local: _,
@@ -615,6 +625,7 @@ impl RouteCold {
         } = self;
         let RouteCold {
             ip: _,
+            scope: _,
             delegation: want_delegation,
             proxy_delegation: want_proxy_delegation,
             local: _,
@@ -901,6 +912,11 @@ impl NetRoute {
     /// What each socket's local end is bound to, if anything.
     pub(crate) fn local(&self) -> Option<&crate::options::LocalBind> {
         self.cold.as_deref().map(|c| &c.local).filter(|l| l.binds())
+    }
+
+    /// The scope the application asked for, if it did.
+    pub(crate) fn scope(&self) -> Option<NonZeroU32> {
+        self.cold.as_deref().and_then(|c| c.scope)
     }
 
     /// Which addresses of the name it may use.
@@ -3138,6 +3154,7 @@ mod tests {
                 cold: Some(
                     TryArc::try_new(RouteCold {
                         ip: IpVersion::Any,
+                        scope: None,
                         delegation: Default::default(),
                         proxy_delegation: Default::default(),
                         local: crate::options::LocalBind::NONE,
@@ -3602,6 +3619,7 @@ mod tests {
                 cold: local.binds().then(|| {
                     TryArc::try_new(RouteCold {
                         ip: IpVersion::Any,
+                        scope: None,
                         delegation: Default::default(),
                         proxy_delegation: Default::default(),
                         local,

@@ -1691,7 +1691,6 @@ pub(crate) fn drive_options<H: Host>(cx: &mut StepCx<'_, H>) -> DriveOptions {
         max_age: options.limits.reuse.dns_max_age,
         delay: options.limits.eyeballs.0,
         service_known: true,
-        scope: options.address_scope,
         socket: crate::conn::SocketSetup::of(&options.sockets),
         #[cfg(test)]
         layer: options.layer,

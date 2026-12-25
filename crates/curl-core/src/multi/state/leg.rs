@@ -1051,6 +1051,7 @@ fn route_cold<H: Host>(
     let (login_options, login_setup) = proto.take_login_setup(options)?;
     let cold = crate::conn::RouteCold {
         ip: options.ip_version,
+        scope: options.address_scope,
         delegation: options.login.delegation,
         proxy_delegation: options.proxy.delegation,
         local,

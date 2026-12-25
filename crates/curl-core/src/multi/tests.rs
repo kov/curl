@@ -6965,6 +6965,57 @@ fn the_application_s_scope_overrides_the_zone() {
     assert_eq!(trace[0], "Reusing existing tcp: connection with host ::1\n");
 }
 
+/// A connection is made in the scope the application asked for as it was
+/// begun, each of its attempts (`conn->scope_id`): it is kept as one in
+/// that scope, and one in another reaches another host. The option set
+/// under way is for the next transfer.
+#[test]
+fn a_connection_s_scope_is_the_one_it_was_begun_with() {
+    use crate::conn::io::Peer;
+    use std::net::{IpAddr, Ipv6Addr, SocketAddr, SocketAddrV6};
+    // To the origin, and to a proxy, which has no scope of its own.
+    for proxy in [None, Some(&b"http://two.test:5"[..])] {
+        let clock = ManualClock::new().unwrap();
+        let ip = |n| Ipv6Addr::new(0x2001, 0xdb8, 0, 0, 0, 0, 0, n);
+        let at = |n, scope| SocketAddr::V6(SocketAddrV6::new(ip(n), 5, 0, scope));
+        let net = FakeNet::new(clock.clone())
+            .with_name("two.test", &[IpAddr::V6(ip(1)), IpAddr::V6(ip(2))])
+            .with_peer(at(1, 9), Peer::Refuses)
+            .with_peer(at(2, 9), Peer::Refuses);
+        let mut m: Multi = Multi::with_env(Env {
+            clock: Box::new(clock),
+            net: Box::new(net),
+            arena: ArenaPolicy::new(16, 0).unwrap(),
+            waker: None,
+        })
+        .unwrap();
+        let (mut e, lines) = traced("http://two.test:5/");
+        e.options_mut().address_scope = std::num::NonZeroU32::new(9);
+        let proxy_url = proxy.map(|p| p.to_vec());
+        e.options_mut().set_proxy_url(proxy_url).unwrap();
+        let id = m.add(Box::new(e), (), &mut NoEvents).unwrap();
+        let tried = |lines: &TextLines| -> Vec<String> {
+            let trace = trace_of(lines);
+            let tried = trace.iter().filter(|l| l.starts_with("  Trying"));
+            tried.cloned().collect()
+        };
+        while tried(&lines).is_empty() {
+            m.perform(&mut NoEvents).unwrap();
+        }
+        m.easy_mut(id).unwrap().options_mut().address_scope = std::num::NonZeroU32::new(10);
+        let result = drive_to_completion(&mut m, id, &mut NoEvents).unwrap();
+        assert_eq!(result, Err(ErrorKind::CouldntConnect));
+        assert_eq!(
+            tried(&lines),
+            [
+                "  Trying [2001:db8::1]:5 scope_id=9...\n",
+                "  Trying [2001:db8::2]:5 scope_id=9...\n"
+            ],
+            "by {proxy:?}"
+        );
+    }
+}
+
 /// A connection serves a transfer in the same scope, however its zone
 /// spells it, and none in another (`Curl_peer_equal`).
 #[cfg(unix)]

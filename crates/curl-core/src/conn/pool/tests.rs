@@ -48,7 +48,6 @@ fn connect(
         max_age: Some(Duration::from_secs(60)),
         service_known: true,
         delay: Duration::from_millis(200),
-        scope: None,
         socket: crate::conn::SocketSetup::PLAIN,
         layer: None,
         linger: None,

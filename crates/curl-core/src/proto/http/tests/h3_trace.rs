@@ -2574,6 +2574,59 @@ fn an_upload_cut_short_never_ends_its_body() {
     assert!(!s.body.ended, "the cut body ended");
 }
 
+/// An upload unfinished as an error response ends is reset, so that the
+/// stream closes and the transfer ends with the response, as the C build
+/// does against a server that never stops the upload
+/// (`cb_h3_end_stream`); not one that ended, nor under a response that is
+/// no error, which may want the rest.
+#[test]
+fn an_upload_unfinished_as_an_error_ends_is_reset() {
+    let long = vec![b'x'; 100_000];
+    for (status, body, resets) in [
+        ("400", &long[..], true),
+        ("300", &long, true),
+        ("299", &long, false),
+        ("400", b"hello", false),
+    ] {
+        let script = post_script(b"no\n", 1);
+        {
+            let mut s = script.lock().unwrap();
+            let reply = s.on_read.back_mut().unwrap();
+            for told in reply.iter_mut() {
+                if let Told::Header { name, value, .. } = told
+                    && name == b":status"
+                {
+                    *value = status.as_bytes().to_vec();
+                }
+            }
+            // The peer's end alone, but where both ends are to be over.
+            let closed = reply.iter().position(|t| matches!(t, Told::Closed(..)));
+            let closed = closed.unwrap();
+            if resets {
+                reply.truncate(closed);
+            }
+            reply.insert(closed, Told::PeerEnded(0));
+        }
+        let ran = h3_with(&script, 1, |o| {
+            o.method = Method::Post;
+            o.upload = bytes(body);
+            o.http.keep_sending_on_error = true;
+        });
+        let what = format!("{status}, {} bytes", body.len());
+        assert_eq!(
+            script.lock().unwrap().sends_reset.len(),
+            usize::from(resets),
+            "{what}"
+        );
+        let said = lines(&ran, &["[HTTP/3] [0] end of response"]);
+        let line = "[HTTP/3] [0] end of response, reset unfinished upload -> 0";
+        assert_eq!(said, vec![line; usize::from(resets)], "{what}");
+        if resets {
+            assert_eq!(ran.result, Ok(()), "{what}: {:#?}", ran.seen.text());
+        }
+    }
+}
+
 /// A peer at `PORT` on IPv4 alone, whose datagrams meet `quic`, its first
 /// conversation `quic_talk`, and whose streams meet `tcp`, its next
 /// `tcp_talk`: the race's two attempts, QUIC's opened first.

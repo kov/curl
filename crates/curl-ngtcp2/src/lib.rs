@@ -887,7 +887,7 @@ static H3_CALLBACKS: sys::nghttp3_callbacks = sys::nghttp3_callbacks {
     recv_trailer: Some(h3_recv_header),
     end_trailers: None,
     stop_sending: Some(h3_stop_sending),
-    end_stream: None,
+    end_stream: Some(h3_end_stream),
     reset_stream: Some(h3_reset_stream),
     shutdown: None,
     recv_settings: None,
@@ -1773,6 +1773,11 @@ fn write_packet(
             if rv != 0 {
                 return Err(h3_error("nghttp3_conn_add_write_offset", rv));
             }
+            // The stream's end goes only with the last of its bytes.
+            if fin != 0 && written == vecs[..count].iter().map(|v| v.len).sum::<usize>() {
+                // SAFETY: inside the call, holding nothing of the state.
+                unsafe { tell_stream(inner, sid, StreamEvent::SendEnded) };
+            }
         }
         if let Some(n) = NonZeroUsize::new(n) {
             return Ok(Some(n));
@@ -2405,20 +2410,61 @@ unsafe extern "C" fn h3_reset_stream(
 ) -> c_int {
     let inner = inner_of(user_data);
     // SAFETY: inside the call, holding nothing of the state.
+    unsafe {
+        reset_sending(inner, stream_id, app_error_code, |answer| {
+            StreamEvent::H3Reset { answer }
+        })
+    }
+}
+
+/// The peer ended its sending on a stream (`cb_h3_end_stream`): the
+/// request's own, not ended, is reset if the caller says so. ngtcp2
+/// before 1.25.0 says the stream closed with the code given here.
+unsafe extern "C" fn h3_end_stream(
+    _conn: *mut sys::nghttp3_conn,
+    stream_id: i64,
+    user_data: *mut c_void,
+    _stream_user_data: *mut c_void,
+) -> c_int {
+    let inner = inner_of(user_data);
+    let reset = core::cell::Cell::new(false);
+    // SAFETY: inside the call, holding nothing of the state.
+    unsafe { tell_stream(inner, stream_id, StreamEvent::PeerEnded { reset: &reset }) };
+    if !reset.get() {
+        return 0;
+    }
+    // SAFETY: as above.
+    unsafe {
+        reset_sending(inner, stream_id, sys::NGHTTP3_H3_NO_ERROR, |answer| {
+            StreamEvent::SendReset { answer }
+        })
+    }
+}
+
+/// Reset a stream's sending with `code`, tell the caller of the answer
+/// as `event` makes it, and answer the HTTP/3 library.
+///
+/// # Safety
+/// As `tell`'s.
+unsafe fn reset_sending(
+    inner: *mut Inner,
+    stream_id: i64,
+    code: u64,
+    event: impl FnOnce(Result<(), QuicError>) -> StreamEvent<'static>,
+) -> c_int {
+    // SAFETY: as the caller says.
     let rv = match unsafe { asking(inner, Ask::Sound) } {
         Ok(conn) => {
             // SAFETY: the connection.
-            let rv = unsafe {
-                sys::ngtcp2_conn_shutdown_stream_write(conn, 0, stream_id, app_error_code)
-            };
+            let rv = unsafe { sys::ngtcp2_conn_shutdown_stream_write(conn, 0, stream_id, code) };
             // SAFETY: as above, the call returned.
             unsafe { answered(inner, rv, Ends::Fatal) }
         }
         Err(rv) => rv,
     };
     let answer = answer(rv, |rv| quic_error("ngtcp2_conn_shutdown_stream_write", rv));
-    // SAFETY: inside the call, holding nothing of the state.
-    unsafe { tell_stream(inner, stream_id, StreamEvent::H3Reset { answer }) };
+    // SAFETY: as the caller says, holding nothing of the state.
+    unsafe { tell_stream(inner, stream_id, event(answer)) };
     if rv != 0 && rv != sys::NGTCP2_ERR_STREAM_NOT_FOUND {
         return sys::NGHTTP3_ERR_CALLBACK_FAILURE;
     }

@@ -693,6 +693,14 @@ pub(crate) type nghttp3_end_headers = Option<
         stream_user_data: *mut c_void,
     ) -> c_int,
 >;
+pub(crate) type nghttp3_end_stream = Option<
+    unsafe extern "C" fn(
+        conn: *mut nghttp3_conn,
+        stream_id: i64,
+        conn_user_data: *mut c_void,
+        stream_user_data: *mut c_void,
+    ) -> c_int,
+>;
 
 /// At `NGHTTP3_CALLBACKS_V4`.
 #[repr(C)]
@@ -708,7 +716,7 @@ pub(crate) struct nghttp3_callbacks {
     pub(crate) recv_trailer: nghttp3_recv_header,
     pub(crate) end_trailers: Unset,
     pub(crate) stop_sending: nghttp3_stream_cb,
-    pub(crate) end_stream: Unset,
+    pub(crate) end_stream: nghttp3_end_stream,
     pub(crate) reset_stream: nghttp3_stream_cb,
     pub(crate) shutdown: Unset,
     pub(crate) recv_settings: Unset,

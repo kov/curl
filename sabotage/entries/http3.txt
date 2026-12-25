@@ -2023,3 +2023,30 @@ features: test-util,debug-hooks
             let r = first_fatal(r, quic.egress(step));
 --- new
             let r = first_fatal(r, quic.egress(step));
+
+=== an upload unfinished as an error response ends is left open
+file: crates/curl-core/src/proto/http/h3.rs
+witness: curl-core proto::http::tests::h3_trace::an_upload_unfinished_as_an_error_ends_is_reset
+features: test-util,debug-hooks
+--- old
+                reset.set(!s.send_closed && s.status >= 300);
+--- new
+                let _ = reset;
+
+=== an upload that ended is reset as an error response ends
+file: crates/curl-core/src/proto/http/h3.rs
+witness: curl-core proto::http::tests::h3_trace::an_upload_unfinished_as_an_error_ends_is_reset
+features: test-util,debug-hooks
+--- old
+reset.set(!s.send_closed && s.status >= 300)
+--- new
+reset.set(s.status >= 300)
+
+=== an upload is reset as any response ends
+file: crates/curl-core/src/proto/http/h3.rs
+witness: curl-core proto::http::tests::h3_trace::an_upload_unfinished_as_an_error_ends_is_reset
+features: test-util,debug-hooks
+--- old
+reset.set(!s.send_closed && s.status >= 300)
+--- new
+reset.set(!s.send_closed)

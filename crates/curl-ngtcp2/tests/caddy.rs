@@ -291,6 +291,14 @@ struct Told {
     headers: Vec<(Vec<u8>, Vec<u8>)>,
     body: Vec<u8>,
     closed: bool,
+    /// The request's sending ended.
+    send_ended: bool,
+    /// The response ended.
+    peer_ended: bool,
+    /// Its end is answered by asking for the request's to be reset.
+    resets: bool,
+    /// What that reset came to.
+    send_reset: Option<Result<(), QuicError>>,
     /// Whether the early data sent was taken, if any was sent.
     early: Option<Option<bool>>,
 }
@@ -322,6 +330,12 @@ impl Told {
             }
             Event::Stream(_, StreamEvent::Data(bytes)) => self.body.extend_from_slice(bytes),
             Event::Stream(_, StreamEvent::Closed(_)) => self.closed = true,
+            Event::Stream(_, StreamEvent::SendEnded) => self.send_ended = true,
+            Event::Stream(_, StreamEvent::PeerEnded { reset }) => {
+                self.peer_ended = true;
+                reset.set(self.resets);
+            }
+            Event::Stream(_, StreamEvent::SendReset { answer }) => self.send_reset = Some(answer),
             Event::Connection(ConnEvent::H3Failed(failed)) => panic!("{failed}"),
             _ => {}
         }
@@ -530,7 +544,34 @@ fn a_get_over_http3_is_answered() {
         told.headers
     );
     assert_eq!(told.body, BODY);
+    assert!(told.send_ended && told.peer_ended && told.send_reset.is_none());
     assert!(notes.iter().any(|n| n.contains(VERIFIED)), "{notes:?}");
+}
+
+/// A request whose body never ends, its response over, is reset as the
+/// caller asks at the response's end, and the stream closes.
+#[test]
+fn an_unfinished_request_is_reset_at_its_response_s_end() {
+    let (told, _) = with_conn("reset", "ca.pem", |conn, cx, over, addr| {
+        let mut told = Told {
+            resets: true,
+            ..Told::default()
+        };
+        run(conn, cx, over, &mut told, |t| t.checked.is_some()).unwrap();
+        let authority = format!("localhost:{}", addr.port());
+        let fields: [(&[u8], &[u8]); 4] = [
+            (b":method", b"POST"),
+            (b":scheme", b"https"),
+            (b":authority", authority.as_bytes()),
+            (b":path", b"/data.txt"),
+        ];
+        conn.submit_request(&fields, true).unwrap();
+        run(conn, cx, over, &mut told, |t| t.closed).unwrap();
+        told
+    });
+    assert_eq!(told.status.as_deref(), Some(&b"405"[..]));
+    assert!(told.peer_ended && !told.send_ended);
+    assert_eq!(told.send_reset, Some(Ok(())));
 }
 
 /// With a directory for qlogs, the connection writes ngtcp2's qlog of

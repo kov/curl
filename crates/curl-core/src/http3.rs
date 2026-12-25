@@ -285,7 +285,18 @@ pub enum StreamEvent<'a> {
         eof: bool,
         buffered: usize,
     },
+    /// The end of the stream's sending is with the QUIC library, gone
+    /// with the last of its bytes (`read_pkt_to_send`).
+    SendEnded,
+    /// The peer's sending ended, the response whole; the caller sets
+    /// `reset` for the stream's own sending, not ended, to be reset with
+    /// no error, as the stream closes only once both ends have
+    /// (`cb_h3_end_stream`).
+    PeerEnded { reset: &'a std::cell::Cell<bool> },
+    /// The QUIC library's answer to that reset.
+    SendReset { answer: Result<(), QuicError> },
 }
+
 /// What the caller is told the events of a call with: the transfer the
 /// call reaches, and each event.
 pub type Events<'e> = &'e mut dyn FnMut(&mut TlsCx<'_>, &Event<'_>) -> Heard;

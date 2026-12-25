@@ -66,3 +66,23 @@ witness: curl-ngtcp2 tests::a_session_is_freed_after_its_connection_and_leads_to
 --- new
         let _ = conn;
         state.h3 = ptr::null_mut();
+
+=== the end of a stream's sending is told to no one
+file: crates/curl-ngtcp2/src/lib.rs
+witness: curl-ngtcp2 a_get_over_http3_is_answered
+--- old
+            if fin != 0 && written == vecs[..count].iter().map(|v| v.len).sum::<usize>() {
+--- new
+            if false {
+
+=== a response's end resets nothing it is asked to
+file: crates/curl-ngtcp2/src/lib.rs
+witness: curl-ngtcp2 an_unfinished_request_is_reset_at_its_response_s_end
+--- old
+    if !reset.get() {
+        return 0;
+    }
+--- new
+    if !reset.get() || true {
+        return 0;
+    }

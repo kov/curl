@@ -316,6 +316,11 @@ impl Tunnel {
             }
             // C's proxy sets no stream's user data, so a refused stream is
             // no known one (`cb_recv_stream_data`).
+            // A tunnel ended by the peer is not reset for what it still
+            // sends (`cf-ngtcp2-proxy.c` sets no `end_stream`).
+            StreamEvent::SendEnded
+            | StreamEvent::PeerEnded { .. }
+            | StreamEvent::SendReset { .. } => Heard::Fine,
             StreamEvent::QuicReset { .. } | StreamEvent::Consumed(_) | StreamEvent::ReadFailed => {
                 Heard::Fine
             }

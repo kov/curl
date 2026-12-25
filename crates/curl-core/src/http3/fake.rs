@@ -56,6 +56,11 @@ pub enum Told {
         eof: bool,
         buffered: usize,
     },
+    /// The end of a stream's sending went.
+    SendEnded(i64),
+    /// The peer ended its sending on a stream: the request's is reset if
+    /// it is told so, and the stream closes, as both ends are over.
+    PeerEnded(i64),
     /// The HTTP/3 library took this much of a stream's framing.
     Consumed(i64, u64),
     /// HTTP/3 could not be set up, for this reason; the call fails, as
@@ -140,6 +145,8 @@ pub struct Script {
     pub requests: Vec<Vec<String>>,
     pub windows: Vec<(i64, u64)>,
     pub cancelled: Vec<(i64, u64)>,
+    /// The streams whose sending it reset as the peer's ended.
+    pub sends_reset: Vec<i64>,
     /// The priorities told of streams, each as its value.
     pub priorities: Vec<(i64, String)>,
     /// What the session's checks said.
@@ -433,6 +440,22 @@ impl FakeConnection {
                         };
                         told_to(call, events, stream(0, read))
                     }
+                    Told::SendEnded(s) => told_to(call, events, stream(*s, StreamEvent::SendEnded)),
+                    Told::PeerEnded(s) => {
+                        let reset = std::cell::Cell::new(false);
+                        let ended = StreamEvent::PeerEnded { reset: &reset };
+                        let h = told_to(call, events, stream(*s, ended));
+                        if reset.get() {
+                            let mut sc = script.lock().unwrap_or_else(PoisonError::into_inner);
+                            own(|| sc.sends_reset.push(*s));
+                            drop(sc);
+                            let reset = StreamEvent::SendReset { answer: Ok(()) };
+                            told_to(call, events, stream(*s, reset));
+                            let closed = StreamEvent::Closed(H3Error::NO_ERROR);
+                            told_to(call, events, stream(*s, closed));
+                        }
+                        h
+                    }
                     Told::Consumed(s, n) => {
                         told_to(call, events, stream(*s, StreamEvent::Consumed(*n)))
                     }
@@ -585,7 +608,11 @@ impl Connection for FakeConnection {
             let Told::BodyRead { n, eof, .. } = told else {
                 unreachable!("a read")
             };
-            if self.tell(cx, own(|| vec![told]), events) == Heard::Failed {
+            let told = own(|| match eof {
+                true => vec![told, Told::SendEnded(0)],
+                false => vec![told],
+            });
+            if self.tell(cx, told, events) == Heard::Failed {
                 return Err(quic_error("ngtcp2_conn_writev_stream", -502));
             }
             // What it handed goes in a packet of its own: its bytes, or

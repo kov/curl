@@ -54,7 +54,8 @@ pub(super) struct H3Stream {
     head_done: bool,
     /// How the stream ended, once it did (`closed`, `reset`, `error3`).
     ended: Option<Ended>,
-    /// Nothing more of the request goes (`send_closed`).
+    /// Nothing more of the request goes: it has no body, or the body's
+    /// end is with the QUIC library (`send_closed`).
     send_closed: bool,
     /// All there is of the body is in the library's hands: the last of
     /// it came with the sender's `eos` (`sendbuf_eos`). An upload cut
@@ -981,6 +982,23 @@ impl Request {
                 }
                 Heard::Fine
             }
+            StreamEvent::SendEnded => {
+                s.send_closed = true;
+                Heard::Fine
+            }
+            StreamEvent::PeerEnded { reset } => {
+                reset.set(!s.send_closed && s.status >= 300);
+                Heard::Fine
+            }
+            StreamEvent::SendReset { answer } => {
+                let rv = crate::http3::returned(answer);
+                trace::of(
+                    cx,
+                    h3,
+                    format_args!("[{id}] end of response, reset unfinished upload -> {rv}"),
+                );
+                Heard::Fine
+            }
             StreamEvent::BodyRead {
                 vecs,
                 n,
@@ -989,9 +1007,6 @@ impl Request {
             } => {
                 // As C's `cb_h3_read_req_body` says it, with whether all of
                 // the body is in its buffer.
-                if eof {
-                    s.send_closed = true;
-                }
                 if n == 0 && !eof {
                     trace::of(cx, h3, format_args!("[{id}] read req body -> AGAIN"));
                 } else {

@@ -183,6 +183,36 @@
    "divergence": "Waits C makes blocking"
   },
   {
+   "id": "goodbye-change",
+   "side": "c",
+   "cases": [
+    "803",
+    "829",
+    "852",
+    "855",
+    "875",
+    "913",
+    "914",
+    "916",
+    "918",
+    "926",
+    "955",
+    "956",
+    "957",
+    "958",
+    "1520",
+    "2110",
+    "3006",
+    "3007",
+    "3173"
+   ],
+   "match": [
+    "\\[COMPLETED\\] multi changed, check CONNECT_PEND queue$"
+   ],
+   "divergence": "Waits C makes blocking",
+   "about": "a connection closed after its goodbye's answer, which C waits for as the transfer ends, so that the transfer's last pass sees the close"
+  },
+  {
    "id": "ftp-user-traced",
    "side": "both",
    "cases": [
@@ -334,10 +364,11 @@
    "id": "sftp-range-refused",
    "side": "both",
    "cases": [
+    "609",
     "637"
    ],
    "match": [
-    "\\[DOING\\] multi_done, terminating conn",
+    "\\[(FAILED|DONE)\\] multi_done, terminating conn",
     "shutting down connection #0$",
     "Connection #0 to host \\S+ left intact$"
    ],
@@ -370,8 +401,8 @@
    ],
    "match": [
     "upload completely sent off",
-    "\\[(PERFORMING|DONE)\\] -> \\[(DONE|COMPLETED)\\], err=\\d+$",
-    "\\[(PERFORMING|DONE)\\] multi_done",
+    "\\[(PERFORMING|FINISH|DONE|FAILED)\\] -> \\[(FINISH|DONE|FAILED|COMPLETED)\\], err=\\d+$",
+    "\\[(DONE|FAILED)\\] multi_done",
     "(shutting down|closing) connection #0$"
    ],
    "divergence": "Ends C runs inside a send",

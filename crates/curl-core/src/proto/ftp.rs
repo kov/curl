@@ -2369,9 +2369,15 @@ impl Request {
         self.infilesize = upload.size();
         if append && self.resume_from > 0 {
             let from = u64::try_from(self.resume_from).unwrap_or(0);
+            // Before the source is asked to seek there, or read.
+            if self.infilesize.is_some_and(|size| from > size) {
+                let kind = ErrorKind::BadDownloadResume;
+                let why = format_args!("Resume point beyond source size");
+                return Err(trace::fail(cx, kind, why));
+            }
             upload.resume_from(cx, from)?;
             if let Some(size) = self.infilesize.filter(|&s| s > 0) {
-                let left = size.saturating_sub(from);
+                let left = size - from;
                 self.infilesize = Some(left);
                 if left == 0 {
                     trace::info(cx, format_args!("File already completely uploaded"));

@@ -1647,3 +1647,11 @@ witness: curl-core proto::ftp::tests::a_data_connection_s_tunnel_is_added_after_
             if chain.is_none() {
                 *chain = Some(self.enter(machine, request, cx, entered));
             }
+
+=== an upload resumed past the end of its source is taken for done
+file: crates/curl-core/src/proto/ftp.rs
+witness: curl-core proto::ftp::tests::an_upload_is_sent_as_its_options_say
+--- old
+            if self.infilesize.is_some_and(|size| from > size) {
+--- new
+            if false {

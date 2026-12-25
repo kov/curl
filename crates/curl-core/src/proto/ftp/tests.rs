@@ -5163,62 +5163,13 @@ fn an_upload_s_reader_is_traced_as_its_body_is_first_read() {
     assert_eq!(text.matches("add buf reader").count(), 1, "{text}");
 }
 
-/// Gives nothing, and seeks anywhere.
+/// Gives nothing.
 struct Empty;
 
 impl crate::handler::ReadHandler for Empty {
     fn read(&self, _: &mut crate::multi::TransferCx<'_>, _: &mut [u8]) -> crate::handler::Read {
         crate::handler::Read::Eof
     }
-}
-
-impl crate::handler::Rewind for Empty {
-    fn rewind(
-        &self,
-        _: &mut crate::multi::TransferCx<'_>,
-    ) -> Result<(), crate::handler::RewindFailed> {
-        Ok(())
-    }
-
-    fn seek(
-        &self,
-        _: &mut crate::multi::TransferCx<'_>,
-        _: u64,
-    ) -> Result<(), crate::handler::SeekFailed> {
-        Ok(())
-    }
-}
-
-/// An upload of a size of nothing, resumed past it by a seek, is not
-/// taken for one already done: only a size above nothing is, and the
-/// file is appended nothing, as C's `curl -T empty -C 5` is
-/// (`ftp_state_ul_setup`'s `infilesize > 0`).
-#[test]
-fn an_empty_upload_resumed_by_a_seek_is_appended() {
-    use crate::handler::Handler;
-    let control = logged_in(&[
-        b"229 Entering Extended Passive Mode (|||8022|)\r\n",
-        b"200 binary\r\n",
-        b"150 go on\r\n226 stored\r\n",
-    ]);
-    let file = Conversation::replies(&[], false);
-    let mut m = serving(&[&control], &[&file]);
-    let (id, _, text) = added(&mut m, URL, |o| {
-        o.method = crate::options::Method::Upload;
-        o.resume = Some(crate::options::Resume::At(
-            crate::options::ResumeOffset::new(5).unwrap(),
-        ));
-        o.upload = crate::options::UploadSource::Read {
-            handler: Handler::read(Empty).unwrap(),
-            rewind: Some(Handler::rewind(Empty).unwrap()),
-            size: Some(0),
-        };
-    });
-    let result = drive_to_completion(&mut m, id, &mut NoEvents).unwrap();
-    assert_eq!(result, Ok(()), "{}", text.text());
-    let sent = received(&control);
-    assert!(sent.ends_with("TYPE I\r\nAPPE f\r\n"), "{sent}");
-    assert_eq!(file.received(), b"");
 }
 
 /// An active download offering an address it names resolves it, saying
@@ -5480,8 +5431,18 @@ fn an_upload_is_sent_as_its_options_say() {
     let text: &[u8] = if cfg!(windows) { b"a\nb" } else { b"a\r\nb" };
     assert_eq!((result, got), (Ok(()), text.to_vec()), "{said}");
     assert!(sent.ends_with("TYPE A\r\nSTOR f\r\n"), "{sent}");
-    let six = crate::options::Resume::At(crate::options::ResumeOffset::new(6).unwrap());
-    let at_end = |o: &mut Options| o.resume = Some(six);
+    let at = |n| crate::options::Resume::At(crate::options::ResumeOffset::new(n).unwrap());
+    // A resume point past the end is no upload done but an error, of an
+    // empty source too (tests 123 and 3630).
+    let past = |o: &mut Options| o.resume = Some(at(7));
+    for body in [&b"upload"[..], b""] {
+        let (result, sent, got, said) = run(URL, body, b"", &past);
+        assert_eq!(result, Err(ErrorKind::BadDownloadResume), "{said}");
+        assert_eq!(got, b"");
+        assert!(said.contains("Resume point beyond source size"), "{said}");
+        assert!(sent.ends_with("TYPE I\r\n"), "{sent}");
+    }
+    let at_end = |o: &mut Options| o.resume = Some(at(6));
     let (result, sent, got, said) = run(URL, b"upload", b"", &at_end);
     assert_eq!((result, got), (Ok(()), vec![]), "{said}");
     assert!(said.contains("File already completely uploaded"), "{said}");
@@ -5699,11 +5660,12 @@ fn the_states_are_traced_by_c_s_names() {
 }
 
 /// An upload resumed further in than one read reaches skips its body in
-/// reads of 4 KiB, and fails if the body ends first (`ftp_state_ul_setup`).
+/// reads of 4 KiB, and one of no known size fails if it ends first
+/// (`ftp_state_ul_setup`).
 #[test]
 fn an_upload_resumed_far_in_skips_its_body_in_pieces() {
     let body: Vec<u8> = (0..6000u32).map(|i| (i % 251) as u8).collect();
-    let run = |from: u64, then: &[&'static [u8]]| {
+    let run = |from: u64, source: crate::options::UploadSource, then: &[&'static [u8]]| {
         let mut replies: Vec<&'static [u8]> = vec![
             b"229 Entering Extended Passive Mode (|||8022|)\r\n",
             b"200 binary\r\n",
@@ -5717,17 +5679,22 @@ fn an_upload_resumed_far_in_skips_its_body_in_pieces() {
             o.resume = Some(crate::options::Resume::At(
                 crate::options::ResumeOffset::new(from).unwrap(),
             ));
-            o.upload = crate::options::UploadSource::Bytes(
-                curl_alloc::TryArc::try_new(body.clone()).unwrap(),
-            );
+            o.upload = source;
         });
         let result = drive_to_completion(&mut m, id, &mut NoEvents).unwrap();
         (result, file.received(), text.text())
     };
-    let (result, stored, said) = run(5000, &[b"150 go on\r\n226 stored\r\n"]);
+    let bytes = curl_alloc::TryArc::try_new(body.clone()).unwrap();
+    let bytes = crate::options::UploadSource::Bytes(bytes);
+    let (result, stored, said) = run(5000, bytes, &[b"150 go on\r\n226 stored\r\n"]);
     assert_eq!(result, Ok(()), "{said}");
     assert_eq!(stored, body[5000..]);
-    let (result, stored, said) = run(7000, &[]);
+    let unsized_source = crate::options::UploadSource::Read {
+        handler: Handler::read(Empty).unwrap(),
+        rewind: None,
+        size: None,
+    };
+    let (result, stored, said) = run(7000, unsized_source, &[]);
     assert_eq!(result, Err(ErrorKind::FtpCouldntUseRest), "{said}");
     assert!(said.contains("Failed to read data"), "{said}");
     assert_eq!(stored, b"");

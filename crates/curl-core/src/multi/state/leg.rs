@@ -450,6 +450,12 @@ pub(super) fn follow_leg<H: Host>(
             return TransferState::Init.fail(url_error(e));
         }
     }
+    // The first URL's login goes along while each request keeps it.
+    if run.course.followed()
+        && let Err(OutOfMemory) = run.first.follow(proto.http_login())
+    {
+        return TransferState::Init.fail(ErrorKind::OutOfMemory);
+    }
     if let Some(max) = max
         && cx.report_mut().redirects() >= u32::from(max)
     {

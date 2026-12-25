@@ -9,6 +9,9 @@
 //! application said. Credentials the request's own URL or a `.netrc` entry
 //! carry go to their origin by `OwnLeave`, which opens nothing else.
 
+use curl_alloc::OutOfMemory;
+
+use crate::auth::creds::{Credentials, UrlLogin};
 use crate::conn::Peer;
 use crate::multi::state::Origin;
 use crate::proto::GateKey;
@@ -20,9 +23,22 @@ use crate::proto::GateKey;
 #[derive(Debug)]
 pub(crate) struct FirstOrigin {
     peer: Option<Origin>,
-    /// A request of the run went to another origin, as only a redirect
-    /// makes one do.
-    left: bool,
+    /// The login its URL carried, as redirects are followed.
+    login: FirstLogin,
+}
+
+/// The login the transfer's first URL carried, which a redirect to a URL
+/// of the first origin without one keeps, for as long as each request has
+/// gone to that origin with it (`creds_from_initial_url`).
+#[derive(Clone, Debug)]
+pub(crate) enum FirstLogin {
+    /// No redirect was followed yet: the request's own URL is the first.
+    Own,
+    /// The last request went with it.
+    Kept(curl_alloc::TryArc<UrlLogin>),
+    /// A request went elsewhere, or with another login or none: it does
+    /// not come back.
+    Gone,
 }
 
 impl FirstOrigin {
@@ -30,7 +46,7 @@ impl FirstOrigin {
     pub(crate) fn fresh() -> FirstOrigin {
         FirstOrigin {
             peer: None,
-            left: false,
+            login: FirstLogin::Own,
         }
     }
 
@@ -40,7 +56,7 @@ impl FirstOrigin {
     pub(crate) fn inherited(first: Origin) -> FirstOrigin {
         FirstOrigin {
             peer: Some(first),
-            left: false,
+            login: FirstLogin::Gone,
         }
     }
 
@@ -57,12 +73,22 @@ impl FirstOrigin {
     /// (`CURLOPT_UNRESTRICTED_AUTH`).
     pub(crate) fn lend(&mut self, peer: &Origin, unrestricted: bool) -> Origins<'_> {
         let first = self.peer.get_or_insert_with(|| peer.clone());
-        self.left |= **first != **peer;
         Origins {
             first,
             unrestricted,
-            left: self.left,
+            login: &self.login,
         }
+    }
+
+    /// The next request follows a redirect, or answers a challenge after
+    /// one, from a request that went with the first URL's `login`, if it
+    /// did.
+    pub(crate) fn follow(&mut self, login: Option<&Credentials>) -> Result<(), OutOfMemory> {
+        self.login = match login.map(Credentials::first_url_login).transpose()? {
+            Some(Some(login)) => FirstLogin::Kept(curl_alloc::TryArc::try_new(login)?),
+            Some(None) | None => FirstLogin::Gone,
+        };
+        Ok(())
     }
 }
 
@@ -72,7 +98,7 @@ impl FirstOrigin {
 pub(crate) struct Origins<'r> {
     first: &'r Origin,
     unrestricted: bool,
-    left: bool,
+    login: &'r FirstLogin,
 }
 
 impl<'r> Origins<'r> {
@@ -84,7 +110,12 @@ impl<'r> Origins<'r> {
         CredentialGate {
             same,
             trusted: same || self.unrestricted,
-            pick_follows: self.unrestricted && self.left,
+            pick_follows: self.unrestricted && !matches!(self.login, FirstLogin::Own),
+            login: if same {
+                self.login.clone()
+            } else {
+                FirstLogin::Gone
+            },
         }
     }
 
@@ -102,6 +133,7 @@ impl CredentialGate {
             same: true,
             trusted: true,
             pick_follows: false,
+            login: FirstLogin::Own,
         }
     }
 }
@@ -115,6 +147,7 @@ pub(crate) struct CredentialGate {
     same: bool,
     trusted: bool,
     pick_follows: bool,
+    login: FirstLogin,
 }
 
 impl CredentialGate {
@@ -124,6 +157,12 @@ impl CredentialGate {
 
     pub(crate) fn trusted(&self) -> Option<OriginTrusted> {
         self.trusted.then_some(OriginTrusted(()))
+    }
+
+    /// The first URL's login, as this request finds it: gone where it is
+    /// for another origin.
+    pub(crate) fn first_login(&self) -> &FirstLogin {
+        &self.login
     }
 
     /// Whether the authentication method picked for the origin before is
@@ -143,6 +182,11 @@ impl CredentialGate {
             same,
             trusted: same || unrestricted,
             pick_follows: unrestricted && !same,
+            login: if same {
+                FirstLogin::Own
+            } else {
+                FirstLogin::Gone
+            },
         }
     }
 }
@@ -298,10 +342,13 @@ mod tests {
         assert!(same.same_origin().is_some() && same.trusted().is_some());
         let followed = first.lend(&there, true).gate(&there, key());
         assert!(followed.same_origin().is_none() && followed.trusted().is_some());
-        // The method picked goes along from where it was first left, back
-        // to the first origin too, with credentials let follow.
+        // The method picked goes along with a redirect, back to the first
+        // origin too, with credentials let follow.
         assert!(!opened.pick_follows() && !other.pick_follows());
-        assert!(followed.pick_follows());
+        assert!(!followed.pick_follows());
+        first.follow(None).unwrap();
+        assert!(!first.lend(&there, false).gate(&there, key()).pick_follows());
+        assert!(first.lend(&there, true).gate(&there, key()).pick_follows());
         assert!(first.lend(&here, true).gate(&here, key()).pick_follows());
         first.reset();
         assert!(!first.lend(&here, true).gate(&here, key()).pick_follows());

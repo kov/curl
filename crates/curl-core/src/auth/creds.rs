@@ -6,7 +6,7 @@
 
 use curl_alloc::{OutOfMemory, TryVec as _};
 
-use crate::auth::gate::{CredentialGate, Leave, OriginTrusted, OwnLeave};
+use crate::auth::gate::{CredentialGate, FirstLogin, Leave, OriginTrusted, OwnLeave};
 use crate::error::UrlErrorKind;
 use crate::netrc::Found;
 use crate::options::{ForOrigin, Login, NetrcMode};
@@ -36,9 +36,22 @@ pub(crate) struct Credentials {
     user: Vec<u8>,
     password: Password,
     proof: Proof,
+    /// They are what the transfer's first URL carried
+    /// (`creds_from_initial_url`).
+    of_first_url: bool,
     /// What only the application gives, there only where the request's
     /// gate trusts its origin.
     app: Option<AppSecrets>,
+}
+
+/// A user and a password a URL carried, kept for a redirect to a URL
+/// that carries none ([`FirstLogin`]).
+///
+/// [`FirstLogin`]: super::gate::FirstLogin
+#[derive(Debug)]
+pub(crate) struct UrlLogin {
+    user: Vec<u8>,
+    password: Password,
 }
 
 /// Where credentials came from, each with what lets them go to the
@@ -173,6 +186,7 @@ impl Credentials {
             user: copy(&self.user)?,
             password: self.password.try_clone()?,
             proof: self.proof,
+            of_first_url: self.of_first_url,
             app: self.app.as_ref().map(AppSecrets::try_clone).transpose()?,
         })
     }
@@ -180,7 +194,9 @@ impl Credentials {
     /// What a request to `url` authenticates with (`url_set_data_creds`):
     /// the application's `login`, if `trusted` lets it go to the URL's
     /// origin; then what the URL carries, if the login named no user,
-    /// each part it has replacing the login's.
+    /// each part it has replacing the login's. A URL a redirect gives
+    /// for the first origin that carries nothing goes with what the first
+    /// URL carried, if the request before did.
     pub(crate) fn for_request(
         login: &Login,
         gate: &CredentialGate,
@@ -188,7 +204,8 @@ impl Credentials {
         takes: Takes,
     ) -> Result<Option<Credentials>, CredentialsError> {
         // Nothing to take from either: none, without looking further.
-        if login.gives_nothing() && !url.has_login() {
+        let first = gate.first_login();
+        if login.gives_nothing() && !url.has_login() && !matches!(first, FirstLogin::Kept(_)) {
             return Ok(None);
         }
         let trusted = gate.trusted();
@@ -214,11 +231,18 @@ impl Credentials {
                     user,
                     password: password.unwrap_or_else(|| Password::new(Vec::new())),
                     proof: Proof::Options(trusted),
+                    of_first_url: false,
                     app,
                 }));
             }
         }
-        if let Some((url_user, url_password)) = Self::of_url(url, takes)? {
+        let carried = match (Self::of_url(url, takes)?, first) {
+            (None, FirstLogin::Kept(kept)) => {
+                Some((Some(copy(&kept.user)?), Some(kept.password.try_clone()?)))
+            }
+            (carried, _) => carried,
+        };
+        if let Some((url_user, url_password)) = carried {
             user = url_user.or(user);
             password = url_password.or(password);
         } else if user.is_none() && password.is_none() && app.is_none() {
@@ -228,10 +252,22 @@ impl Credentials {
         // one: by the gate's leave where the login gave to them, else by
         // their own.
         let leave = trusted.map_or_else(|| Leave::own(OwnLeave::given()), Leave::of);
+        let user = user.unwrap_or_default();
+        let password = password.unwrap_or_else(|| Password::new(Vec::new()));
+        let of_first_url = match first {
+            FirstLogin::Own => url.has_login() && !(user.is_empty() && password.bytes().is_empty()),
+            // The last URL's with a new path, or the same given again.
+            FirstLogin::Kept(kept) => {
+                same_secret(&kept.user, &user)
+                    && same_secret(kept.password.bytes(), password.bytes())
+            }
+            FirstLogin::Gone => false,
+        };
         Ok(Some(Credentials {
-            user: user.unwrap_or_default(),
-            password: password.unwrap_or_else(|| Password::new(Vec::new())),
+            user,
+            password,
             proof: Proof::Url(leave),
+            of_first_url,
             app,
         }))
     }
@@ -248,8 +284,21 @@ impl Credentials {
             user: user.to_vec(),
             password: Password::new(password.to_vec()),
             proof: Proof::Options(OriginTrusted::testing()),
+            of_first_url: false,
             app,
         }
+    }
+
+    /// A copy of the user and password, if they are what the transfer's
+    /// first URL carried.
+    pub(crate) fn first_url_login(&self) -> Result<Option<UrlLogin>, OutOfMemory> {
+        if !self.of_first_url {
+            return Ok(None);
+        }
+        Ok(Some(UrlLogin {
+            user: copy(&self.user)?,
+            password: self.password.try_clone()?,
+        }))
     }
 
     /// Whether `credentials` leave a `.netrc` file to read in `mode`, and
@@ -288,6 +337,7 @@ impl Credentials {
             user: found.user,
             password: found.password,
             proof: Proof::Netrc(OwnLeave::given()),
+            of_first_url: false,
             // What the application gave the origin goes with the entry
             // for its host.
             app: credentials.and_then(|c| c.app),
@@ -343,6 +393,7 @@ impl Credentials {
             // where they go, not who they are: C's `Curl_creds_same`
             // compares neither.
             proof: _,
+            of_first_url: _,
         } = self;
         self.secret().same(&other.secret())
     }
@@ -965,6 +1016,7 @@ mod tests {
                 Source::Url => Proof::Url(Leave::of(OriginTrusted::testing())),
                 Source::Netrc => Proof::Netrc(OwnLeave::given()),
             },
+            of_first_url: false,
             app: None,
         };
         let (opt, req, ign) = (NetrcMode::Optional, NetrcMode::Required, NetrcMode::Ignored);

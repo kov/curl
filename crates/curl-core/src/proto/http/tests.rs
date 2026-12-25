@@ -5489,6 +5489,55 @@ fn a_redirect_s_host_is_asked_before_it_is_sent_a_login() {
     }
 }
 
+/// The login the first URL carries goes with a redirect that stays on its
+/// origin, though the new URL carries none, until a request goes to
+/// another origin or with another login: it does not come back then
+/// (tests 2213 to 2216). An empty login given is one given.
+#[test]
+fn the_first_url_s_login_stays_while_the_origin_does() {
+    let logins = |locations: &[&str], unrestricted: bool| -> Vec<Option<String>> {
+        let mut replies: Vec<Vec<u8>> = locations
+            .iter()
+            .map(|l| {
+                format!("HTTP/1.1 302 On\r\nLocation: {l}\r\nContent-Length: 0\r\n\r\n").into()
+            })
+            .collect();
+        replies.push(OK.to_vec());
+        let replies: Vec<&[u8]> = replies.iter().map(Vec::as_slice).collect();
+        let (mut m, talk, _) = server(&replies, false);
+        let ran = get(&mut m, "/", talk, |o| {
+            o.set_url(Some(b"http://u:p@h.example/")).unwrap();
+            o.set_proxy_url(Some(format!("127.0.0.1:{PORT}").into_bytes()))
+                .unwrap();
+            o.http.unrestricted_auth = unrestricted;
+            o.http.follow = Follow::All;
+        });
+        assert_eq!(ran.result, Ok(()), "{:?}", ran.seen.text());
+        let text = String::from_utf8(ran.request).unwrap();
+        let login = |r: &str| {
+            let line = r.lines().find_map(|l| l.strip_prefix("Authorization: "));
+            line.map(str::to_owned)
+        };
+        let mut sent: Vec<_> = text.split_terminator("\r\n\r\n").map(login).collect();
+        assert_eq!(sent.len(), locations.len() + 1, "{text}");
+        assert_eq!(sent.remove(0).as_deref(), Some("Basic dTpw"), "{text}");
+        sent
+    };
+    let yes = || Some("Basic dTpw".to_owned());
+    for unrestricted in [false, true] {
+        let stays = ["http://h.example/2", "/3", "//H.EXAMPLE:80/4", "?5"];
+        let all = [yes(), yes(), yes(), yes()];
+        assert_eq!(logins(&stays, unrestricted), all);
+        let leaves = ["http://h.example:8080/2", "http://h.example/3"];
+        assert_eq!(logins(&leaves, unrestricted), [None, None]);
+        let another = ["http://a:b@h.example/2", "http://h.example/3"];
+        let other = Some("Basic YTpi".to_owned());
+        assert_eq!(logins(&another, unrestricted), [other, None]);
+        let none = ["http://@h.example/2", "http://h.example/3"];
+        assert_eq!(logins(&none, unrestricted), [None, None]);
+    }
+}
+
 /// A transfer handed whole to a proxy says it spoke the proxy's scheme
 /// (`CURLINFO_SCHEME`, from `conn->scheme`), so an FTP URL asked of an
 /// HTTP proxy reports HTTP, whose headers the tool then shows (test 79).

@@ -1864,8 +1864,13 @@ impl ProtoState {
     /// C writes into the URL a redirect is resolved against
     /// (`url_set_data_creds_netrc`, into `state.uh`).
     pub(crate) fn netrc_login(&self) -> Option<&Credentials> {
+        self.http_login().filter(|c| c.found_in_netrc())
+    }
+
+    /// The credentials an HTTP request goes with.
+    pub(crate) fn http_login(&self) -> Option<&Credentials> {
         match self {
-            ProtoState::Http(r) => r.login().filter(|c| c.found_in_netrc()),
+            ProtoState::Http(r) => r.login(),
             _ => None,
         }
     }

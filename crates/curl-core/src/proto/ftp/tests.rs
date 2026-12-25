@@ -1471,6 +1471,14 @@ fn a_silent_data_address_is_woken_at_its_own_connect_limit() {
 /// (test 1792). A millisecond before the limit, it still waits.
 #[test]
 fn a_data_connection_s_stalled_handshake_runs_out_of_the_connect_limit() {
+    // The connect limit first, then the transfer's, 2 s after the data
+    // connection's start both.
+    for (connect, total) in [(2000, 5000), (0, 3000)] {
+        stalled_data_handshake(connect, total);
+    }
+}
+
+fn stalled_data_handshake(connect: u64, total: u64) {
     use crate::tls::fake::{self, WELCOME};
     let tls = |plain: &[u8]| fake::records(plain).unwrap();
     let replies = [
@@ -1499,8 +1507,8 @@ fn a_data_connection_s_stalled_handshake_runs_out_of_the_connect_limit() {
     let mut e = Easy::new();
     e.set_libraries(with_tls());
     let (id, _, text) = added_tracing(&mut m, url, e, b"all", |o| {
-        o.limits.connect = crate::time::TimeLimit::from_millis(2000);
-        o.limits.total = crate::time::TimeLimit::from_millis(5000);
+        o.limits.connect = crate::time::TimeLimit::from_millis(connect);
+        o.limits.total = crate::time::TimeLimit::from_millis(total);
     });
     for _ in 0..40 {
         m.perform(&mut NoEvents).unwrap();

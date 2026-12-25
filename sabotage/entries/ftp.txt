@@ -836,10 +836,10 @@ features: test-util debug-hooks
             pc.proto_connecting = true;
         }
 
-=== a login that failed the connect marks its connection to close
+=== a connection whose setup failed loses its protocol's mark to close
 file: crates/curl-core/src/multi/state.rs
-witness: curl-core proto::ftp::tests::a_login_never_answered_runs_out_of_the_connect_limit
-features: test-util debug-hooks
+witness: curl-core multi::tests::a_refused_connection_has_its_protocol_s_end
+features: test-util,debug-hooks
 --- old
     let judged = d.proto.is_some();
 --- new

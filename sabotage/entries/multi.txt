@@ -432,7 +432,7 @@ witness: curl-core multi::state::tests::a_url_without_a_scheme_takes_the_default
 --- old
             Err(UrlErrorKind::NoScheme) => {}
 --- new
-            Err(UrlErrorKind::NoScheme) => return Ok(parsed),
+            Err(UrlErrorKind::NoScheme) => return Ok(ParsedUrl::own(parsed)),
 
 === a duplicate drops the default protocol
 file: crates/curl-core/src/options/mod.rs
@@ -928,9 +928,7 @@ witness: curl-core multi::tests::a_waiting_protocol_connect_times_out_at_the_con
             (Phase::Connecting, x.proto.request_size())
         }
 --- new
-        TransferState::ProtoConnecting(_) | TransferState::ProtoConnect(_) => {
-            return (next, wake);
-        }
+        TransferState::ProtoConnecting(_) | TransferState::ProtoConnect(_) => return wake,
 
 === DOING runs again in the same pass
 file: crates/curl-core/src/multi/state.rs
@@ -968,7 +966,7 @@ witness: curl-core multi::tests::a_request_waiting_to_be_made_times_out_closing_
 
 === a request cut short in DOING leaves its connection unmarked
 file: crates/curl-core/src/multi/state.rs
-witness: curl-core multi::tests::a_request_waiting_to_be_made_times_out_closing_its_connection
+witness: curl-core multi::tests::a_transfer_removed_as_its_request_waits_marks_its_connection
 --- old
         let lease = match self {
             TransferState::Doing(x)

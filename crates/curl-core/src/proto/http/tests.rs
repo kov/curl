@@ -2806,12 +2806,19 @@ impl HeaderHandler for Arc<Slow> {
 /// it says, from a server replying `replies`; the pre-request handler's
 /// calls counted.
 fn slow_get(replies: &[&[u8]], slow: impl FnOnce(&mut Slow)) -> (Ran, usize) {
+    slow_get_by("http", replies, slow)
+}
+
+/// The same, by `scheme`.
+fn slow_get_by(scheme: &str, replies: &[&[u8]], slow: impl FnOnce(&mut Slow)) -> (Ran, usize) {
     let (mut m, talk, clock) = server(replies, false);
     let mut s = Slow::new(&clock);
     slow(&mut s);
     let s = Arc::new(s);
     let told = Arc::new(Prereq::default());
     let ran = get(&mut m, "/a", talk, |o| {
+        let url = format!("{scheme}://127.0.0.1:{PORT}/a");
+        o.set_url(Some(url.as_bytes())).unwrap();
         o.limits.total = crate::time::TimeLimit::from_millis(1000);
         o.http.follow = Follow::All;
         let hook = Handler::prereq(told.clone()).unwrap();
@@ -2836,19 +2843,22 @@ fn slow_get(replies: &[&[u8]], slow: impl FnOnce(&mut Slow)) -> (Ran, usize) {
 /// call (`mstate_handle_timeout` at the top of `multi_runsingle`'s loop).
 #[test]
 fn a_transfer_out_of_time_as_its_protocol_connect_starts_fails_there() {
-    let (ran, told) = slow_get(&[OK], |s| s.nth = Some(1));
-    assert_eq!(ran.result, Err(ErrorKind::OperationTimedout));
-    assert_eq!(ran.request, b"", "nothing of the request is sent");
-    assert_eq!(told, 0);
-    let text = ran.seen.text();
-    assert_eq!(
-        text[2..],
-        [
-            "Operation timed out after 1500 milliseconds with 0 bytes received\n",
-            "closing connection #0\n",
-        ],
-        "{text:?}"
-    );
+    // The handler is told in PROTOCONNECT where the protocol logs in.
+    for scheme in ["http", "pop3"] {
+        let (ran, told) = slow_get_by(scheme, &[OK], |s| s.nth = Some(1));
+        assert_eq!(ran.result, Err(ErrorKind::OperationTimedout));
+        assert_eq!(ran.request, b"", "nothing of the request is sent");
+        assert_eq!(told, 0, "{scheme}");
+        let text = ran.seen.text();
+        assert_eq!(
+            text[2..],
+            [
+                "Operation timed out after 1500 milliseconds with 0 bytes received\n",
+                "closing connection #0\n",
+            ],
+            "{text:?}"
+        );
+    }
 }
 
 /// A transfer whose time ran out in the pass that connected its protocol

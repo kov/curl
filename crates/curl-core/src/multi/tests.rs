@@ -6293,18 +6293,23 @@ fn a_dead_multi_fails_a_waiting_transfer_out_of_the_queue() {
         ..RecordingEvents::default()
     };
     // The first holds the host's one connection, never connecting.
-    let ids = [0; 3].map(|_| {
+    let ids = [0; 4].map(|_| {
         m.add(Box::new(easy("tcp://127.0.0.1:3/")), (), &mut ev)
             .unwrap()
     });
     assert_eq!(m.perform(&mut ev), Err(MultiErrorKind::AbortedByCallback));
-    assert!(m.pending.holds(ids[2]), "it waits as the multi dies");
+    // Two, as the first's end lets one out of the queue.
+    for id in &ids[2..] {
+        assert!(m.pending.holds(*id), "it waits as the multi dies");
+    }
     m.perform(&mut ev).unwrap();
-    assert!(!m.pending.holds(ids[2]), "failed, it waits no more");
+    for id in ids {
+        assert!(!m.pending.holds(id), "failed, it waits no more");
+    }
     let failed = Err(ErrorKind::AbortedByCallback);
     assert_eq!(
         messages(&mut m),
-        [2u32, 1, 0].map(|left| (ids[2 - left as usize].index(), failed, left))
+        [3u32, 2, 1, 0].map(|left| (ids[3 - left as usize].index(), failed, left))
     );
     for id in ids {
         m.remove(id, &mut ev).unwrap();
@@ -7352,6 +7357,28 @@ fn a_request_waiting_to_be_made_times_out_closing_its_connection() {
         assert!(at.is_some(), "{trace:?}");
         let next = at.and_then(|i| trace.get(i + 1)).map(String::as_str);
         assert_eq!(next, Some("closing connection #0\n"), "{trace:?}");
+    }
+}
+
+/// A transfer removed as either half of its request waits leaves its
+/// connection marked for closing, as one past DO is in no known state
+/// (`curl_multi_remove_handle`'s `streamclose`).
+#[test]
+fn a_transfer_removed_as_its_request_waits_marks_its_connection() {
+    use crate::options::script::{Piece, Script};
+    for piece in [Piece::Doing, Piece::DoingMore] {
+        let (mut m, _clock) = networked();
+        let (mut e, lines) = traced("tcp://127.0.0.1:1/");
+        e.options_mut().script = Some(Script::new(vec![piece]).unwrap());
+        let components = crate::components::Components::new().unwrap();
+        components.configure(b"multi");
+        e.set_components(Some(components));
+        let id = m.add(Box::new(e), (), &mut NoEvents).unwrap();
+        perform_and_connect(&mut m);
+        m.remove(id, &mut NoEvents).unwrap();
+        let trace = trace_of(&lines);
+        let done = "multi_done, terminating conn #0 to 127.0.0.1:1, forbid=0, close=1, premature=1";
+        assert!(trace.iter().any(|l| l.contains(done)), "{trace:?}");
     }
 }
 

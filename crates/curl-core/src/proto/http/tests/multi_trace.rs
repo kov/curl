@@ -967,6 +967,40 @@ fn a_handle_s_next_request_reads_its_netrc_again() {
     assert!(sent.contains("\r\nAuthorization: Basic bjpx\r\n"), "{sent}");
 }
 
+/// A transfer refused before it has a connection has read the `.netrc`
+/// all the same: the handle's next transfer reads the file again, and
+/// does not send what it held then (test 1994).
+#[test]
+fn a_transfer_after_a_refused_one_reads_its_netrc_again() {
+    use crate::options::Protocols;
+    let path = std::env::temp_dir().join(format!("curl-core-late-netrc-{}", std::process::id()));
+    let file = path.as_os_str().as_encoded_bytes().to_vec();
+    let with = |allowed: Protocols| {
+        let file = file.clone();
+        move |o: &mut Options| {
+            let netrc = o.netrc.make_mut().unwrap();
+            netrc.mode = crate::options::NetrcMode::Required;
+            netrc.file = Some(file);
+            o.schemes.make_mut().unwrap().allowed = allowed;
+        }
+    };
+    std::fs::write(&path, b"default login user password old\n").unwrap();
+    let (mut m, talk, _) = server(&[OK], false);
+    let ran = get_with(&mut m, tracing_multi(), "/", talk, with(Protocols::NONE));
+    assert_eq!(ran.result, Err(ErrorKind::UnsupportedProtocol));
+    std::fs::write(&path, b"default login user password new\n").unwrap();
+    let (mut m, talk, _) = server(&[OK], false);
+    let ran = get_with(&mut m, ran.easy, "/", talk, with(Protocols::ALL));
+    std::fs::remove_file(&path).unwrap();
+    assert_eq!(ran.result, Ok(()));
+    // `user:new`.
+    let sent = String::from_utf8(ran.request).unwrap();
+    assert!(
+        sent.contains("\r\nAuthorization: Basic dXNlcjpuZXc=\r\n"),
+        "{sent}"
+    );
+}
+
 /// A body whose read callback aborts at once.
 struct AbortsRead;
 

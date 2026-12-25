@@ -137,7 +137,8 @@ fn in_home(
 /// (`store_netrc`): a request that scans again, as one let out of PENDING
 /// does, scans what it read then, whatever the file holds now or whether
 /// it is still there. The request's end lets it go (`multi_done`'s
-/// `Curl_netrc_cleanup`).
+/// `Curl_netrc_cleanup`), and so does the next transfer's start, for one
+/// refused before it had a connection to end with.
 #[derive(Debug, Default)]
 pub(crate) struct Store {
     /// Made when a file is first read, a pointer on every handle until

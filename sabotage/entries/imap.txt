@@ -149,7 +149,10 @@ features: test-util
             return Err(trace::fail(
                 cx,
                 ErrorKind::OperationTimedout,
-                format_args!("{said}"),
+                match reader {
+                    Reader::Machine => format_args!("server response timeout"),
+                    Reader::Ftp => format_args!("FTP response timeout"),
+                },
             ));
         }
     };

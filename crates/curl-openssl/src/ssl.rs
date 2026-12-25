@@ -343,7 +343,9 @@ impl Drop for Objects {
         drop(self.method.take());
         drop(self.ctx.take());
         drop(self.password.take());
-        drop(std::mem::take(&mut self.crypto));
+        // Assigned over, which drops it: over the forks it has nothing to
+        // drop, and `drop` of it is a lint.
+        self.crypto = Crypto::default();
     }
 }
 

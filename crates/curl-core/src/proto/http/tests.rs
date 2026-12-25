@@ -5639,6 +5639,40 @@ fn a_body_after_a_failed_redirect_is_the_next_transfer_s_own() {
     assert!(sent.ends_with("\r\n\r\nsecond"), "{sent}");
 }
 
+/// A form to be rewound for a redirect that then fails is forgotten too
+/// where the handle's next transfer uploads by another protocol: it reads
+/// its own source, and the form, let go of by then, is not reached
+/// (CVE-2026-125702).
+#[test]
+fn a_form_after_a_failed_redirect_is_not_the_next_upload_s() {
+    // Two redirects in one head, as the report's server answers.
+    let on: &[u8] = b"HTTP/1.1 307 On\r\nLocation: /a\r\nLocation: /b\r\nContent-Length: 0\r\n\r\n";
+    let form = mime_tree(crate::mime::Content::Bytes(
+        curl_alloc::TryArc::try_new(vec![b'P'; 4096]).unwrap(),
+    ));
+    let (mut m, talk, _) = server(&[on], false);
+    let ran = get(&mut m, "/", talk, |o| {
+        o.http.follow = crate::options::Follow::All;
+        o.method = Method::Post;
+        o.upload = mime_source(form);
+    });
+    assert!(ran.result.is_err(), "{:?}", ran.seen.text());
+    let path = std::env::temp_dir().join(format!("curl-core-after-form-{}", std::process::id()));
+    let (mut m, talk, _) = server(&[], false);
+    let ran = get_with(&mut m, ran.easy, "/", talk, |o| {
+        o.set_url(Some(format!("file://{}", path.display()).as_bytes()))
+            .unwrap();
+        o.method = Method::Upload;
+        o.upload = crate::options::UploadSource::Bytes(
+            curl_alloc::TryArc::try_new(b"second".to_vec()).unwrap(),
+        );
+    });
+    let written = std::fs::read(&path);
+    let _gone = std::fs::remove_file(&path);
+    assert_eq!(ran.result, Ok(()), "{:?}", ran.seen.text());
+    assert_eq!(written.unwrap(), b"second");
+}
+
 /// The method picked of those one host offers is not used with the next a
 /// redirect leads to: it is asked first, before it is sent a login by a
 /// method that shows it (test 1753); unless the application lets

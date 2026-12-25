@@ -260,7 +260,7 @@ witness: curl-core deliver::tests::an_unpause_tells_the_timer
 
 === an unpaused transfer is not marked to run
 file: crates/curl-core/src/multi/mod.rs
-witness: curl-core deliver::tests::a_receive_pause_holds_the_rest_of_the_write_under_way
+witness: curl-core multi::tests::a_pause_never_blocks_a_setup
 --- old
                 slot.speedometer.forget_slow();
                 rest.dirty.insert(id.index());

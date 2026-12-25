@@ -5098,7 +5098,8 @@ fn decide_framing(meta: &ResponseMeta, method: &Method<'_>, opts: &FramingOption
 - **Framing is folded once, at the final blank line, by `Meta::decide`**: a HEAD and a size of 0
   have no body, chunked is `Chunked`, a size is `Length`, anything else `UntilClose`; an HTTP/1.1
   body with no size, no chunks and no close closes ("no chunk, no close, no size"), and a size
-  past `max_filesize` is 63 after the blank line is delivered. These are the inputs pinned by 365,
+  past `max_filesize` is 63 after the blank line is delivered, but for a body ignored, whether
+  dropped or not read. These are the inputs pinned by 365,
   2918, 1722, 1723, 2119, 334, 499, 1484, 178, 394 and 282. A 1xx is interim but for a 101
   nothing asked to upgrade to, which C takes for the final response (`http_on_101_upgrade`): it
   ends the head without `decide`, its body all that follows until the connection closes, its

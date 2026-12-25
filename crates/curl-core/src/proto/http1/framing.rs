@@ -109,7 +109,8 @@ pub(crate) enum Note {
     ClosedNegotiating,
     /// The document fails the time condition.
     Unmet(Unmet),
-    /// And the transfer ends as if the server had said 304.
+    /// And the transfer ends as if the server had said 304: given out
+    /// after `Unmet` by `Notes::iter`.
     Simulate304,
 }
 
@@ -155,19 +156,21 @@ impl Notes {
         self.0[0].is_none()
     }
 
-    /// The notes, a challenge line's one by one.
+    /// The notes, a challenge line's one by one, and what an unmet time
+    /// condition comes to after it.
     pub(crate) fn iter(&self) -> impl Iterator<Item = Note> + '_ {
         self.0.iter().flatten().flat_map(|&note| {
-            let (one, heard) = match note {
-                Note::Heard(heard) => (None, Some(heard)),
-                note => (Some(note), None),
+            let (one, then, heard) = match note {
+                Note::Heard(heard) => (None, None, Some(heard)),
+                Note::Unmet(_) => (Some(note), Some(Note::Simulate304), None),
+                note => (Some(note), None, None),
             };
             let heard = heard.into_iter().flat_map(Heard::notes).map(|n| match n {
                 HeardNote::Problem(method) => Note::AuthProblem(method),
                 HeardNote::DuplicateDigest => Note::DuplicateDigest,
                 HeardNote::UnusableDigest => Note::UnusableDigest,
             });
-            one.into_iter().chain(heard)
+            one.into_iter().chain(then).chain(heard)
         })
     }
 }
@@ -838,20 +841,13 @@ impl Meta {
         // head on a connection that closes, and its body is dropped on
         // one kept.
         let again = self.follow || self.auth.again() || self.expect_refused;
-        if again && self.close {
-            if let Some(size) = self.size
-                && asked.max_filesize.is_some_and(|max| size > max.get())
-            {
-                return (note, Err(FramingError::FileTooLarge));
-            }
-            return (note, Ok(Framing::Abandoned));
-        }
         let resume_from = asked.resume_from.filter(|_| !self.whole);
         self.ignore_body = again || (resume_from.is_some() && status.code == 416);
-        if again {
-            note.push(Note::IgnoringBody);
-        }
-        if let Some(from) = resume_from
+        // The transfer ends at the head, whatever body follows it.
+        let mut abandoned = again && self.close;
+        if abandoned {
+            // Nothing more is asked of it.
+        } else if let Some(from) = resume_from
             && !self.content_range
             && !self.ignore_body
         {
@@ -868,25 +864,30 @@ impl Meta {
             // What is stored is the whole document; abandoned, the
             // connection goes with it (`Response::closes`).
             note.push(Note::AlreadyDownloaded);
-            return (note, Ok(Framing::Abandoned));
+            abandoned = true;
+        } else {
+            if again {
+                note.push(Note::IgnoringBody);
+            }
+            // A document the condition rules out is not read, and the
+            // connection goes with what is left of it.
+            if let Some(Err(unmet)) = asked.time_condition.map(|c| c.met_by(self.doc_time)) {
+                note.push(Note::Unmet(unmet));
+                self.unmet = true;
+                abandoned = true;
+            }
         }
-        // A document the condition rules out is not read, and the
-        // connection goes with what is left of it. A head that closes
-        // and asks for another request ended above, so at most two notes
-        // came before these.
-        if let Some(Err(unmet)) = asked.time_condition.map(|c| c.met_by(self.doc_time)) {
-            note.push(Note::Unmet(unmet));
-            note.push(Note::Simulate304);
-            self.unmet = true;
-            return (note, Ok(Framing::Abandoned));
-        }
-        // `http_size`.
+        // `http_size`, of a body read or not: the limit is of what the
+        // application is given.
         if let Some(size) = self.size {
             if self.ignore_body {
                 note.push(Note::SizeWhileIgnoring);
             } else if asked.max_filesize.is_some_and(|max| size > max.get()) {
                 return (note, Err(FramingError::FileTooLarge));
             }
+        }
+        if abandoned {
+            return (note, Ok(Framing::Abandoned));
         }
         let framing = if asked.head {
             Framing::None

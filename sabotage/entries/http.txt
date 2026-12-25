@@ -2121,3 +2121,12 @@ witness: curl-core proto::http::tests::a_resumed_get_takes_only_the_rest
             let whole = status.code != 206
 --- new
             let whole = true
+
+=== a redirect not read is held to the limit on a file's size
+file: crates/curl-core/src/proto/http1/framing.rs
+witness: curl-core proto::http1::response::tests::a_size_past_the_limit_fails_at_the_head
+--- old
+        self.ignore_body = again || (resume_from.is_some() && status.code == 416);
+--- new
+        self.ignore_body =
+            (again && !self.close) || (resume_from.is_some() && status.code == 416);

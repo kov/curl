@@ -748,22 +748,32 @@ fn a_size_past_the_limit_fails_at_the_head() {
         (got.lines.len(), got.error),
         (1, Some(HeadError::Framing(FramingError::FileTooLarge)))
     );
-    // A redirect read no further than its head, on a connection that
-    // closes, is held to the limit all the same (`http_size`).
+    // A redirect's body is not the application's, and is held to no limit,
+    // read and dropped or, on a connection that closes, not read (test
+    // 377).
     let following = asked(|a| {
         a.max_filesize = NonZeroU64::new(5);
         a.follow = true;
     });
-    let moved = |size: u32| {
-        let reply = format!(
-            "HTTP/1.1 301 Moved\r\nLocation: /b\r\nConnection: close\r\nContent-Length: {size}\r\n\r\n"
-        );
-        outcome(reply.as_bytes(), following).error
-    };
-    assert_eq!(moved(4), None);
-    assert_eq!(moved(5), None);
+    for (close, framing) in [
+        ("Connection: close\r\n", Framing::Abandoned),
+        ("", Framing::Length(6)),
+    ] {
+        let reply =
+            format!("HTTP/1.1 301 Moved\r\nLocation: /b\r\n{close}Content-Length: 6\r\n\r\n");
+        let got = outcome(reply.as_bytes(), following);
+        assert_eq!((got.error, got.framing), (None, Some(framing)));
+        assert_eq!(got.notes.last(), Some(&Note::SizeWhileIgnoring));
+    }
+    // A document stored already is still one too large.
+    let stored = asked(|a| {
+        a.max_filesize = NonZeroU64::new(5);
+        a.resume_from = Some(Resume::At(crate::options::ResumeOffset::new(6).unwrap()));
+    });
+    let got = outcome(b"HTTP/1.1 200 OK\r\nContent-Length: 6\r\n\r\n", stored);
+    assert_eq!(got.notes, [Note::AlreadyDownloaded]);
     assert_eq!(
-        moved(6),
+        got.error,
         Some(HeadError::Framing(FramingError::FileTooLarge))
     );
 }

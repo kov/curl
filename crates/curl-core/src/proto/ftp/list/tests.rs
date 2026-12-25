@@ -237,6 +237,31 @@ lrwxrwxrwx    1 u g       0 Jan  6  4:42 one -> x\r\n";
     assert_eq!(asked, [&b"a.txt"[..], b"b.dat", b"two", b"one"]);
 }
 
+/// A name that could make a file outside the directory is not listed: one
+/// with a slash, and on Windows one with a backslash or a colon, which
+/// are as any other byte elsewhere.
+#[test]
+fn a_name_that_leaves_the_directory_is_not_kept() {
+    let line = |name: &str| format!("-rw-r--r-- 1 u g 5 Jan 1 2020 {name}\r\n");
+    let listing: String = ["a", "../b", "..\\c", "C:d", "e:s"].map(line).concat();
+    let listed = read(listing.as_bytes(), listing.len());
+    let kept: &[&[u8]] = if cfg!(windows) {
+        &[b"a"]
+    } else {
+        &[b"a", b"..\\c", b"C:d", b"e:s"]
+    };
+    assert_eq!(names(&listed), kept);
+    for (name, unix, windows) in [
+        (&b"a.txt"[..], false, false),
+        (b"..", false, false),
+        (b"d/a", true, true),
+        (b"..\\a", false, true),
+        (b"C:a", false, true),
+    ] {
+        assert_eq!((leaves(name, false), leaves(name, true)), (unix, windows));
+    }
+}
+
 /// A line too long for C's buffer fails the listing, as C reports it:
 /// out of memory.
 #[test]

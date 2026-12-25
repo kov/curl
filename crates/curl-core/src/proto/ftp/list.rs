@@ -862,8 +862,7 @@ impl Listing {
             at: self.offsets,
         };
         let info = entry.info();
-        // A real file's name has no slash.
-        let keep = !info.name.contains(&b'/')
+        let keep = !leaves(info.name, cfg!(windows))
             && matches(info.name)?
             && !info
                 .target
@@ -882,6 +881,16 @@ impl Listing {
         }
         Ok(())
     }
+}
+
+/// Whether a file made by the listed `name` could be made outside the
+/// directory asked for: a real file's name has no slash, nor, on
+/// `windows`, a backslash or a colon, which separate directories, drives
+/// and streams there. C refuses the slash alone (curl/curl#24649,
+/// DIVERGENCE.md).
+fn leaves(name: &[u8], windows: bool) -> bool {
+    name.iter()
+        .any(|&b| b == b'/' || (windows && matches!(b, b'\\' | b':')))
 }
 
 #[cfg(test)]

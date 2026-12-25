@@ -429,6 +429,17 @@ so: weaknesses kept because C has them.
   one handle. Pinned by `a_session_an_interim_head_names_is_not_kept`
   (`crates/curl-core/src/proto/http/tests/rtsp.rs`).
 
+## Names C lists that leave the directory
+
+- **On Windows, a wildcard match skips a listed name with a backslash or a colon.** An
+  application that saves each file by the name `CURLOPT_CHUNK_BGN_FUNCTION` gives it, as the
+  documentation's example does, would let the FTP server name a file in another directory or on
+  another drive. Such a name is dropped as one with a slash is, on every platform and in C; C
+  reads the slash alone (`ftp_pl_insert_finfo`), and no file of such a name can be made on
+  Windows. Elsewhere both are bytes of a name like any other. `.` and `..` are listed, as in C.
+  Not run on C (curl/curl#24649). Pinned by `a_name_that_leaves_the_directory_is_not_kept`
+  (`crates/curl-core/src/proto/ftp/list/tests.rs`).
+
 ## Sizes C holds RTP to none of
 
 - **Interleaved RTP counts toward the size limit, and the write handler gets it in pieces of

@@ -186,6 +186,14 @@ witness: curl-ldap openldap::tests::a_session_without_its_layer_forgets_its_sock
 --- new
                 sys::LBER_SB_OPT_DATA_READY,
 
+=== a server's referral ends the search
+file: crates/curl-core/src/proto/ldap.rs
+witness: curl-core proto::ldap::tests::a_referral_is_passed_over
+features: test-util,debug-hooks
+--- old
+                Kind::SearchReference => Read::Referral,
+--- new
+
 === STARTTLS's handshake is read as LDAP
 file: crates/curl-core/src/proto/ldap.rs
 witness: curl-core proto::ldap::tests::an_accepted_starttls_upgrades_the_connection

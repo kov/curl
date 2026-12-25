@@ -353,6 +353,7 @@ enum Read {
     Result(Result<(Code, Option<Vec<u8>>), Code>),
     /// An entry, written.
     Entry(Wrote),
+    Referral,
     Other,
 }
 
@@ -1123,6 +1124,7 @@ impl Request {
                     self.entries += 1;
                     Read::Entry(self.write_entry(cx, &mut *msg))
                 }
+                Kind::SearchReference => Read::Referral,
                 _ => Read::Other,
             }),
         };
@@ -1179,6 +1181,9 @@ impl Request {
                 wrote?;
                 Ok(self.reads_on(cx, lease))
             }
+            // A referral, which is not followed: what comes next is read
+            // when it comes, as after an entry.
+            Read::Referral => Ok(self.reads_on(cx, lease)),
             // Any other message ends the answer, as nothing it read.
             Read::Other => self.end(cx),
         }

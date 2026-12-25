@@ -419,6 +419,8 @@ struct World {
     /// The root's entry's code, and the result of the search for it.
     root: Code,
     root_found: Code,
+    /// The answer to a search starts with a referral elsewhere.
+    refers: bool,
     /// So many asks for an answer find none yet.
     late: usize,
     /// So many asks for a search's entry find none yet.
@@ -444,6 +446,7 @@ impl Default for World {
             starttls_unsent: None,
             root: Code::NO_RESULTS_RETURNED,
             root_found: Code::SUCCESS,
+            refers: false,
             late: 0,
             late_entry: 0,
             trace_write: false,
@@ -662,6 +665,9 @@ impl Session for FakeSession {
             answers.push(root);
             answers.push(Answer::of(Kind::SearchResult, w.root_found));
         } else {
+            if w.refers {
+                answers.push(Answer::of(Kind::SearchReference, Code::SUCCESS));
+            }
             for (dn, attrs) in &w.entries {
                 let mut e = Answer::of(Kind::SearchEntry, Code::NO_RESULTS_RETURNED);
                 e.dn = dn.clone();
@@ -1274,6 +1280,27 @@ fn a_search_ends_through_the_writers() {
         ran.said.lines().any(|l| l == "[WRITE] [OUT] done"),
         "{}",
         ran.said
+    );
+}
+
+/// A server's referral elsewhere is passed over: the entries after it are
+/// read, and the search ends with its result, not given up (test 3414).
+#[test]
+fn a_referral_is_passed_over() {
+    let ran = run(
+        URL,
+        |w| {
+            one_entry(w);
+            w.refers = true;
+        },
+        |_| {},
+    );
+    assert_eq!(ran.result, Ok(()), "{}", ran.said);
+    assert_eq!(ran.body, b"DN: cn=a,dc=x\n\tcn: a\n\n\n");
+    assert!(
+        !ran.calls.iter().any(|c| c.starts_with("abandon")),
+        "{:?}",
+        ran.calls
     );
 }
 

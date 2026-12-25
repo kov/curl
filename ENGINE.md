@@ -4976,7 +4976,7 @@ search's message and the URL's parts.
   the connection is established again, as C's `Curl_conn_connect` does.
 - **DO** sends the URL's search; PERFORMING reads its answer an entry a step, written as C's
   LDIF (a name or value with bytes LDIF does not allow in base64, a binary type's always, an
-  attribute type with them refused), until the result, whose code is
+  attribute type with them refused) and a referral passed over, until the result, whose code is
   the transfer's. DONE abandons a search not answered; the connection unbinds as it shuts down.
 
 Where libldap has no `ldap_init_fd`, as macOS's LDAP.framework, C's build takes `lib/ldap.c`

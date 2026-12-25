@@ -4,6 +4,22 @@ Work agreed on and not yet scheduled. Each entry says what is wrong or missing, 
 fix, and where to start. An entry leaves this file when its work lands, or moves to
 [`MILESTONES.md`](MILESTONES.md) when it is scheduled as a step.
 
+## GnuTLS verifies with Apple's SecTrust
+
+To be done first, once the catch-up with upstream at `43f2ebfb1c` is closed.
+
+C verifies a peer's chain with SecTrust beside OpenSSL or GnuTLS (`USE_APPLE_SECTRUST`,
+`lib/vtls/gtls.c`); `apple-sectrust` here does so beside OpenSSL alone. The calls into
+Security.framework are written, in `crates/curl-openssl/src/apple.rs`.
+
+- **Where the calls live.** Both backends need them, so they move to a crate of their own that
+  each depends on, and `CLAUDE.md`'s list of unsafe modules follows.
+- **The feature.** `apple-sectrust` in `crates/curl-backends/Cargo.toml` turns it on for
+  `curl-gnutls` too, and `curl -V` says `AppleSecTrust` there as C's does.
+- **CVE-2026-111953 comes with it.** The combination is where C had that defect; its fix
+  (84a4c39311) is part of the first version, with a test that fails without it.
+- **Verified** on the Mac, against a C build with GnuTLS and SecTrust.
+
 ## libssh's run result travels with the step that ends it
 
 `SshConn::actual` (`crates/curl-core/src/proto/ssh/mod.rs`) is C's `actualcode`: a step that

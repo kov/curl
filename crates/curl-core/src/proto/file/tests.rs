@@ -869,6 +869,19 @@ fn traced(e: &mut Easy, components: &[u8]) -> Lines {
     lines
 }
 
+/// An upload gives the application no output, so no end of it is said
+/// (`Curl_cw_out_done` finds no writer), as the C build says none.
+#[test]
+fn an_upload_says_no_end_of_its_output() {
+    let s = Scratch::new("upload-write");
+    let (mut e, _) = upload(&s.url("new"), bytes(b"short"));
+    let lines = traced(&mut e, b"write,multi");
+    assert_eq!(run(e).0, Ok(()));
+    let lines = lines.0.lock().unwrap();
+    assert!(lines.iter().any(|l| l.contains("[FINISH] -> [DONE]")));
+    assert!(!lines.iter().any(|l| l.contains("[WRITE]")), "{lines:?}");
+}
+
 /// An upload's body is read through C's readers, set as it is first read,
 /// and not read again past its end (`file_upload`, `Curl_client_read`).
 #[test]

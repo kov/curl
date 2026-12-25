@@ -559,17 +559,9 @@ witness: curl-core multi::tests::a_paused_transfer_does_not_connect
 file: crates/curl-core/src/multi/state.rs
 witness: curl-core multi::tests::removing_a_connecting_transfer_closes_its_socket
 --- old
-    release(cx, d.lease, premature, (judged, marked), d.origin.as_ref());
+        } => trace::info(cx, format_args!("closing connection {n}")),
 --- new
-    let _ = (judged, marked);
-    let lease = d.lease;
-    let home = lease.home().clone();
-    let now = cx.rest.now;
-    let finish = Finish { premature, forbid_reuse: false, reserve: false, shut_down: false };
-    let limit = Limit { max: None, attached: 0 };
-    let _released = cx.rest.pool_section(cx.me, &home, |pool, net, here| {
-        pool.release(here, lease, finish, limit, net, now)
-    });
+        } => drop(n),
 
 === a pause of receiving blocks a request that moves no bytes yet
 file: crates/curl-core/src/deliver/pause.rs
@@ -1284,7 +1276,7 @@ features: test-util
 
 === a redirect's timeout as CONNECT starts says the bytes of the request before
 file: crates/curl-core/src/multi/state/leg.rs
-witness: curl-core proto::http::tests::a_redirect_out_of_time_is_not_followed
+witness: curl-core proto::http::tests::a_redirect_out_of_time_in_its_last_progress_call_fails_as_the_next_starts
 features: test-util
 --- old
         got: 0,

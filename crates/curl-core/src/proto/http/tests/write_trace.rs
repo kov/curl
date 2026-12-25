@@ -844,6 +844,20 @@ fn a_failure_before_any_output_says_no_end_of_it() {
     assert_eq!(lines, [""; 0]);
 }
 
+/// HTTP's chain of writers is made with the request, so the output's end
+/// is said though the server closed without a word, as the C build says
+/// it before "Empty reply from server".
+#[test]
+fn an_empty_reply_s_output_has_its_end_said() {
+    let (mut m, talk, _) = server(&[b""], true);
+    let ran = get_with(&mut m, writing(), "/", talk, |_| {});
+    assert_eq!(ran.result, Err(ErrorKind::GotNothing));
+    let text = ran.seen.text();
+    let done = text.iter().position(|l| l == "[WRITE] [OUT] done\n");
+    let empty = text.iter().position(|l| l == "Empty reply from server\n");
+    assert!(done.is_some() && done < empty, "{text:?}");
+}
+
 /// A header line over the limit on a response's head fails it before the
 /// application is given the line (`cw_download_limit_hds`): one alone, and
 /// the one that takes them over it together.

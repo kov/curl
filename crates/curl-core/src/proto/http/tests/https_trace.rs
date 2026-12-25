@@ -137,17 +137,22 @@ fn the_chains_are_said_only_with_the_multi_s_trace() {
     assert_eq!(chains, [4, 2, 2, 1, 1]);
 }
 
+/// A record of the origin itself with `alpn=http/1.1`.
+const H1_RECORD: &[u8] = b"\x00\x01\x00\x00\x01\x00\x09\x08http/1.1";
+
 /// A resolve of the library [`Ares`] stands for: a name's addresses,
 /// 127.0.0.1, at once, as c-ares answers `localhost` from the hosts file,
-/// or `late`, as a DNS server answers, at the third run; its record at
-/// the run `record_at` says, none or `alpn=http/1.1` as it says; the two
+/// or as a DNS server answers, at the run `addrs_at` says, A's before
+/// with AAAA's still to come if `a_first`; its record at
+/// the run `record_at` says, of the data `rdata` or none if empty; the two
 /// runs before the third just as it starts.
 #[derive(Debug)]
 struct AresResolve {
     record: bool,
-    late: bool,
+    addrs_at: u32,
+    a_first: bool,
     record_at: u32,
-    with_alpn: bool,
+    rdata: &'static [u8],
     performed: u32,
 }
 
@@ -164,15 +169,23 @@ impl crate::conn::io::DnsResolve for AresResolve {
     }
     fn partial(&self) -> Result<crate::conn::io::Partial, curl_alloc::OutOfMemory> {
         // AAAA is not asked for over IPv4 alone.
+        let mut addrs = Vec::new();
+        if self.a_first {
+            addrs.push(std::net::IpAddr::from([127, 0, 0, 1]).into());
+        }
         Ok(crate::conn::io::Partial {
-            addrs: Vec::new(),
-            v6_answered: true,
-            v4_answered: false,
+            addrs,
+            v6_answered: !self.a_first,
+            v4_answered: self.a_first,
         })
     }
     fn ongoing(&self) -> (u32, &'static str) {
-        let at = if self.record { self.record_at } else { 3 };
-        if (self.record || self.late) && self.performed < at {
+        let at = if self.record {
+            self.record_at
+        } else {
+            self.addrs_at
+        };
+        if self.performed < at {
             (1, "-")
         } else {
             (0, "A")
@@ -181,18 +194,17 @@ impl crate::conn::io::DnsResolve for AresResolve {
     fn answer(
         &mut self,
     ) -> Option<Result<Vec<crate::conn::io::ScopedIp>, crate::conn::io::ResolveFailure>> {
-        (!self.record && (!self.late || self.performed >= 3))
+        (!self.record && self.performed >= self.addrs_at)
             .then(|| Ok(vec![std::net::IpAddr::from([127, 0, 0, 1]).into()]))
     }
     fn record(&mut self) -> Option<crate::doh::RecordAnswer> {
         if self.performed < self.record_at {
             None
-        } else if self.with_alpn {
-            let rdata = b"\x00\x01\x00\x00\x01\x00\x09\x08http/1.1";
-            let record = crate::doh::decode_https_record(rdata).unwrap();
-            Some(crate::doh::RecordAnswer::Record(record))
-        } else {
+        } else if self.rdata.is_empty() {
             Some(crate::doh::RecordAnswer::NoSuchName)
+        } else {
+            let record = crate::doh::decode_https_record(self.rdata).unwrap();
+            Some(crate::doh::RecordAnswer::Record(record))
         }
     }
     fn explain(&self) -> Option<&'static str> {
@@ -205,13 +217,14 @@ impl crate::conn::io::DnsResolve for AresResolve {
 }
 
 /// A resolver library standing for c-ares, the reference build's: its
-/// addresses late if it says so, its record at the run it says, with an
-/// ALPN if it says so.
+/// addresses at the run it says, its record's data at the run it
+/// says.
 #[derive(Debug)]
 struct Ares {
-    late: bool,
+    addrs_at: u32,
+    a_first: bool,
     record_at: u32,
-    with_alpn: bool,
+    rdata: &'static [u8],
 }
 
 impl crate::conn::io::DnsLibrary for Ares {
@@ -222,9 +235,10 @@ impl crate::conn::io::DnsLibrary for Ares {
     ) -> Result<Box<dyn crate::conn::io::DnsResolve>, crate::conn::io::DnsRefused> {
         Ok(Box::new(AresResolve {
             record: ask.family.is_none(),
-            late: self.late,
+            addrs_at: self.addrs_at,
+            a_first: self.a_first,
             record_at: self.record_at,
-            with_alpn: self.with_alpn,
+            rdata: self.rdata,
             performed: 0,
         }))
     }
@@ -234,9 +248,10 @@ impl crate::conn::io::DnsLibrary for Ares {
 fn tracing_over_ares(components: &[u8]) -> Easy {
     tracing_over(
         &Ares {
-            late: false,
+            addrs_at: 0,
+            a_first: false,
             record_at: 3,
-            with_alpn: false,
+            rdata: b"",
         },
         components,
     )
@@ -260,13 +275,14 @@ fn tracing_over(ares: &'static Ares, components: &[u8]) -> Easy {
 }
 
 /// For a name, the record is asked for as the setup's first connect
-/// starts, and the timer armed as the attempt starts, with half the
-/// happy eyeballs delay; the record is looked for in the cache as the
-/// resolve starts, again right after (`Curl_resolv_take_result`), and once
-/// more as the answer, none, comes at the next connect and is kept; the
-/// timer stays until the transfer completes. The next setup for the name
-/// finds the record kept and arms nothing. C's tool over c-ares traces
-/// the same lines for `https://localhost:PORT/` twice in one run.
+/// starts, and looked for in the cache as the resolve starts, again right
+/// after (`Curl_resolv_take_result`), and once more as the answer, none,
+/// comes at the next connect and is kept. The addresses known at once,
+/// the attempts wait for it for a while (`cf_dns_ready_to_connect`), and
+/// none is left to choose a second by, so its timer is never armed. The
+/// next setup for the name finds the record kept and waits for nothing.
+/// C's tool over c-ares traces the same lines for
+/// `https://localhost:PORT/` twice in one run.
 #[test]
 fn an_https_setup_to_a_name_waits_for_its_record_once() {
     let mut m = tls_server(2);
@@ -287,16 +303,16 @@ fn an_https_setup_to_a_name_waits_for_its_record_once() {
         [DNS] cache lookup localhost:{PORT} queries=HTTPS -> 0 not found
         [DNS] cache lookup localhost:{PORT} queries=A -> 0 not found
         [DNS] cached entry for localhost:{PORT} queries=A
+        [HTTPS-CONNECT] adjust_pollset -> 0, 0 socks
+        [DNS] cache lookup localhost:{PORT} queries=HTTPS -> 0 not found
+        [DNS] cache negative name resolve for localhost:{PORT} type=HTTPS
         [HTTPS-CONNECT] connect, init
         [HTTPS-CONNECT] HTTPS-RR not available
         [HTTPS-CONNECT] 1st attempt uses h1 from wanted versions
-        [TIMER] [ALPN_EYEBALLS] set for 100000us
+        [HTTPS-CONNECT] HTTPS-RR not available
         [HTTPS-CONNECT] h1 [CHAIN]...[!SETUP]
         [HTTPS-CONNECT] connect -> 0, done=0
         [HTTPS-CONNECT] adjust_pollset -> 0, 1 socks
-        [DNS] cache lookup localhost:{PORT} queries=HTTPS -> 0 not found
-        [DNS] cache negative name resolve for localhost:{PORT} type=HTTPS
-        [HTTPS-CONNECT] HTTPS-RR not available
         [HTTPS-CONNECT] h1 [CHAIN]...[!SETUP][!HAPPY-EYEBALLS]
         [HTTPS-CONNECT] merged winner [CHAIN][!DNS][!DNS][HTTPS-CONNECT][SETUP][SSL][HAPPY-EYEBALLS][TCP]<fd=1000>
         [HTTPS-CONNECT] connect -> 0, done=1
@@ -347,9 +363,10 @@ fn an_https_setup_to_a_name_waits_for_its_record_once() {
 #[test]
 fn a_failed_attempt_with_no_other_version_allowed_waits_for_no_record() {
     static NEVER: Ares = Ares {
-        late: false,
+        addrs_at: 0,
+        a_first: false,
         record_at: u32::MAX,
-        with_alpn: false,
+        rdata: b"",
     };
     let closes = Conversation::replies(&[], true);
     let mut m = serving(Peer::Accepts, &[&closes]);
@@ -383,18 +400,18 @@ fn a_failed_attempt_with_no_other_version_allowed_waits_for_no_record() {
     assert_eq!(got, want);
 }
 
-/// A name's record and its addresses answered by the same connect, after
-/// the first attempt started: both are taken, the record's first, before
-/// the HTTPS connect filter chooses the second attempt by the record, as
-/// the chain's DNS filters head it (`cf_dns_connect` above
+/// A name's record and its addresses answered by the same connect: both
+/// are taken, the record's first, before the HTTPS connect filter chooses
+/// an attempt, as the chain's DNS filters head it (`cf_dns_connect` above
 /// `cf_hc_connect`). C's tool over c-ares, a DNS server answering the
 /// name, traces the same.
 #[test]
-fn a_record_and_addresses_come_together_are_taken_before_the_second_is_chosen() {
+fn a_record_and_addresses_come_together_are_taken_before_an_attempt_is_chosen() {
     static LATE: Ares = Ares {
-        late: true,
+        addrs_at: 3,
+        a_first: false,
         record_at: 3,
-        with_alpn: false,
+        rdata: b"",
     };
     let mut m = tls_server(1);
     let url = format!("https://name.test:{PORT}/");
@@ -418,17 +435,86 @@ fn a_record_and_addresses_come_together_are_taken_before_the_second_is_chosen() 
         [DNS] [A] resolve incomplete, responses=-, ongoing=1 for name.test:{PORT}
         [DNS] cache lookup name.test:{PORT} queries=A -> 0 not found
         [DNS] [A] resolve incomplete, responses=-, ongoing=1 for name.test:{PORT}
-        [HTTPS-CONNECT] connect, init
-        [HTTPS-CONNECT] HTTPS-RR not available
-        [HTTPS-CONNECT] 1st attempt uses h1 from wanted versions
         [DNS] cache lookup name.test:{PORT} queries=HTTPS -> 0 not found
         [DNS] cache negative name resolve for name.test:{PORT} type=HTTPS
         [DNS] cache lookup name.test:{PORT} queries=A -> 0 not found
         [DNS] [A] resolve complete for name.test:{PORT}
         [DNS] cached entry for name.test:{PORT} queries=A
+        [HTTPS-CONNECT] connect, init
+        [HTTPS-CONNECT] HTTPS-RR not available
+        [HTTPS-CONNECT] 1st attempt uses h1 from wanted versions
         [HTTPS-CONNECT] HTTPS-RR not available"
     ));
     assert_eq!(got, want, "{got:#?}");
+}
+
+/// AAAA's answer and the record coming in one connect after the first
+/// attempt started on A's: both are taken, the record's first, before
+/// the HTTPS connect filter chooses the second attempt by the record, as
+/// the chain's DNS filters head it (`cf_dns_connect` above
+/// `cf_hc_connect`).
+#[test]
+fn a_record_and_addresses_come_late_are_taken_before_the_second_is_chosen() {
+    static LATE: Ares = Ares {
+        addrs_at: 4,
+        a_first: true,
+        record_at: 4,
+        rdata: b"",
+    };
+    let mut m = tls_server(1);
+    let url = format!("https://name.test:{PORT}/");
+    let ran = https_get(
+        &mut m,
+        tracing_over(&LATE, b"https-connect,dns"),
+        &url,
+        |_| {},
+    );
+    assert_eq!(ran.result, Ok(()), "{:#?}", ran.seen.text());
+    let starts = [
+        "[HTTPS-CONNECT] 1st",
+        "[HTTPS-CONNECT] HTTPS-RR",
+        "[DNS] [A] resolve complete",
+        "[DNS] cache negative",
+    ];
+    let got = lines(&ran, &starts);
+    let want = expect(&format!(
+        "[HTTPS-CONNECT] HTTPS-RR not available
+        [HTTPS-CONNECT] 1st attempt uses h1 from wanted versions
+        [DNS] cache negative name resolve for name.test:{PORT} type=HTTPS
+        [DNS] [A] resolve complete for name.test:{PORT}
+        [HTTPS-CONNECT] HTTPS-RR not available"
+    ));
+    assert_eq!(got, want, "{:#?}", ran.seen.text());
+}
+
+/// The addresses known, an origin's HTTPS record that only names an alias
+/// says nothing of the service: the attempts wait on for what may, as
+/// long as for a record that does not come; one of the origin's own ends
+/// the wait at once (`cf_dns_ready_to_connect`).
+#[test]
+fn an_alias_record_leaves_the_attempts_waiting() {
+    static ALIAS: Ares = Ares {
+        addrs_at: 0,
+        a_first: false,
+        record_at: 1,
+        rdata: b"\x00\x00\x03cdn\x04test\x00",
+    };
+    static OWN: Ares = Ares {
+        addrs_at: 0,
+        a_first: false,
+        record_at: 1,
+        rdata: H1_RECORD,
+    };
+    let waits = |ares| {
+        let mut m = tls_server(1);
+        let url = format!("https://name.test:{PORT}/");
+        let ran = https_get(&mut m, tracing_over(ares, b"dns"), &url, |_| {});
+        assert_eq!(ran.result, Ok(()), "{:#?}", ran.seen.text());
+        lines(&ran, &["[DNS] [A] still waiting"])
+    };
+    let line = "[DNS] [A] still waiting 25ms for preferred addresses or HTTPS service information";
+    assert_eq!(waits(&ALIAS).first().map(String::as_str), Some(line));
+    assert_eq!(waits(&OWN), [] as [String; 0]);
 }
 
 /// A name's record the library has at the start's first look is taken
@@ -441,14 +527,16 @@ fn a_record_and_addresses_come_together_are_taken_before_the_second_is_chosen() 
 #[test]
 fn a_record_had_at_the_start_s_first_look_is_taken_inside_the_start() {
     static FIRST: Ares = Ares {
-        late: false,
+        addrs_at: 0,
+        a_first: false,
         record_at: 1,
-        with_alpn: true,
+        rdata: H1_RECORD,
     };
     static NONE_FIRST: Ares = Ares {
-        late: false,
+        addrs_at: 0,
+        a_first: false,
         record_at: 1,
-        with_alpn: false,
+        rdata: b"",
     };
     let starts = [
         "[DNS] cache",
@@ -506,14 +594,16 @@ fn a_record_had_at_the_start_s_first_look_is_taken_inside_the_start() {
 #[test]
 fn a_record_s_lines_fall_about_the_share_s_locks_as_c_s() {
     static FIRST: Ares = Ares {
-        late: false,
+        addrs_at: 0,
+        a_first: false,
         record_at: 1,
-        with_alpn: true,
+        rdata: H1_RECORD,
     };
     static NONE_FIRST: Ares = Ares {
-        late: false,
+        addrs_at: 0,
+        a_first: false,
         record_at: 1,
-        with_alpn: false,
+        rdata: b"",
     };
     let starts = [
         "LOCK",
@@ -587,9 +677,10 @@ fn a_record_s_lines_fall_about_the_share_s_locks_as_c_s() {
 
 /// The record answered, none, at the third look: after the start's.
 static LATER_NONE: Ares = Ares {
-    late: false,
+    addrs_at: 0,
+    a_first: false,
     record_at: 3,
-    with_alpn: false,
+    rdata: b"",
 };
 
 /// The lines of `ran` about its resolves' records, with what they follow:
@@ -618,9 +709,10 @@ fn asyncs(seen: &Seen) -> Vec<String> {
 #[test]
 fn resolves_are_let_go_of_where_c_lets_them_go() {
     static LATE: Ares = Ares {
-        late: true,
+        addrs_at: 3,
+        a_first: false,
         record_at: 3,
-        with_alpn: false,
+        rdata: b"",
     };
     let mut m = tls_server(1);
     let get = |m: &mut Multi, e: Easy, url: String| https_get(m, e, &url, |_| {});
@@ -1201,9 +1293,10 @@ fn over_a_unix_socket_no_record_is_asked_for() {
     use crate::conn::{Peer as Host, Scheme};
     use crate::options::UnixSocket;
     static LATE_RECORD: Ares = Ares {
-        late: false,
+        addrs_at: 0,
+        a_first: false,
         record_at: 3,
-        with_alpn: false,
+        rdata: b"",
     };
     let path = "/tmp/https-over-unix";
     let peer = Host::unix(Scheme::HTTPS, path.as_bytes().to_vec(), 0, false);
@@ -1264,9 +1357,10 @@ fn a_get_through_a_socks_proxy_over_a_unix_socket_races_the_socket() {
     use crate::conn::io::{Remote, UnixPeer};
     use crate::conn::{Peer as Host, Scheme};
     static LATE_RECORD: Ares = Ares {
-        late: false,
+        addrs_at: 0,
+        a_first: false,
         record_at: 3,
-        with_alpn: false,
+        rdata: b"",
     };
     let path = "/tmp/socks-over-unix";
     let peer = Host::unix(Scheme::HTTP, path.as_bytes().to_vec(), 1080, false);
@@ -1330,9 +1424,10 @@ fn a_get_through_a_socks5_proxy_over_a_unix_socket_with_the_record_late_races() 
     use crate::conn::io::{Remote, UnixPeer};
     use crate::conn::{Peer as Host, Scheme};
     static LATE_RECORD: Ares = Ares {
-        late: false,
+        addrs_at: 0,
+        a_first: false,
         record_at: 3,
-        with_alpn: false,
+        rdata: b"",
     };
     let path = "/tmp/socks-over-unix";
     let peer = Host::unix(Scheme::HTTP, path.as_bytes().to_vec(), 1080, false);
@@ -1989,9 +2084,10 @@ fn stopped_lines(ran: &Ran, first: &str) -> Vec<String> {
 #[test]
 fn the_record_s_resolve_is_told_first_and_stopping_it_fails_the_setup() {
     static ARES: Ares = Ares {
-        late: false,
+        addrs_at: 0,
+        a_first: false,
         record_at: 3,
-        with_alpn: false,
+        rdata: b"",
     };
     let at = format!("name.test:{PORT}");
     let run_over = |stop_at: u32, doh: bool| {
@@ -2152,9 +2248,10 @@ impl crate::conn::io::DnsLibrary for NoRecords {
         say: &mut crate::conn::io::DnsSay<'_>,
     ) -> Result<Box<dyn crate::conn::io::DnsResolve>, crate::conn::io::DnsRefused> {
         static ADDRESSES: Ares = Ares {
-            late: false,
+            addrs_at: 0,
+            a_first: false,
             record_at: 3,
-            with_alpn: false,
+            rdata: b"",
         };
         match ask.family {
             None => Err(crate::conn::io::DnsRefused::Init),

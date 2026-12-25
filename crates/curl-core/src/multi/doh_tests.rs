@@ -969,6 +969,40 @@ fn the_wait_for_aaaa_ends_at_its_very_end() {
     );
 }
 
+/// The wait for AAAA begins with the first address, however long that
+/// took: A's answer coming after more than the whole wait is not
+/// connected to until AAAA has had its time
+/// (`cf_dns_ready_to_connect`).
+#[test]
+fn the_wait_for_aaaa_begins_with_the_first_address() {
+    let clock = ManualClock::new().unwrap();
+    let target = Conversation::new(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok", false);
+    let a = Conversation::new(&http(&a_answer()), false).held();
+    let net = FakeNet::new(clock.clone())
+        .with_peer(SERVER.into(), Peer::Accepts)
+        .with_peer(at(80), Peer::Accepts)
+        .with_conversation(SERVER.into(), Conversation::replies(&[], false))
+        .with_conversation(SERVER.into(), a.clone())
+        .with_conversation(at(80), target.clone());
+    let mut m = multi_over(net, &clock);
+    m.add(asking("http://foo.test/x"), (), &mut NoEvents)
+        .unwrap();
+    let mut passes = |after| {
+        clock.advance(Duration::from_millis(after));
+        for _ in 0..6 {
+            m.perform(&mut NoEvents).unwrap();
+        }
+    };
+    passes(0);
+    passes(100);
+    a.allow(1);
+    passes(0);
+    passes(24);
+    assert!(target.received().is_empty(), "AAAA is waited for");
+    passes(1);
+    assert!(target.received().starts_with(b"GET /x"));
+}
+
 /// The lines of the names' and the record's resolves over DoH, as C's.
 #[test]
 fn the_resolves_lines_are_c_s() {

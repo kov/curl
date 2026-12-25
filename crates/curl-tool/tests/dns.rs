@@ -10,7 +10,8 @@ use std::thread;
 use std::time::Duration;
 
 /// A server on a port of its own that answers each query with `127.0.0.1`
-/// for A, `alpn=http/1.1` for HTTPS and nothing for AAAA, or with NXDOMAIN
+/// for A, `alpn=http/1.1` for HTTPS and nothing for AAAA, `::1` with
+/// `v6too` in the name, or with NXDOMAIN
 /// for a name under `nx`. A name under `silent` gets no answer, one under
 /// `slowa` or `nxslow` its A late and one under `slowv6` its AAAA; one with `norec` in
 /// it gets no answer for its HTTPS record, one with `h3rec` `alpn=h3`, one
@@ -49,6 +50,10 @@ fn dns_server() -> (u16, mpsc::Receiver<(u16, String)>) {
             if !nx && kind == 1 {
                 answer.extend_from_slice(b"\xc0\x0c\x00\x01\x00\x01\x00\x00\x00\x37\x00\x04");
                 answer.extend_from_slice(&[127, 0, 0, 1]);
+            }
+            if !nx && kind == 28 && name.contains("v6too") {
+                answer.extend_from_slice(b"\xc0\x0c\x00\x1c\x00\x01\x00\x00\x00\x37\x00\x10");
+                answer.extend_from_slice(&std::net::Ipv6Addr::LOCALHOST.octets());
             }
             if !nx && kind == 65 && name.contains("tworec") {
                 answer.extend_from_slice(b"\xc0\x0c\x00\x41\x00\x01\x00\x00\x00\x37\x00\x12");
@@ -575,7 +580,7 @@ fn the_race_begins_before_a_late_a_as_aaaa_has_answered() {
         "dns,happy-eyeballs",
         "--dns-servers",
         &servers,
-        "http://slowa.test:1/",
+        "http://slowa-v6too.test:1/",
     ]);
     assert_eq!(run.status.code(), Some(7));
     let said = String::from_utf8_lossy(&run.stderr);

@@ -6662,17 +6662,23 @@ fn a_quic_attempt_waiting_for_the_record_polls_its_socket_to_read() {
         elsewhere: false,
     };
     let (tls, mut e) = ech_h3_easy(&ARES);
-    let mut m = quic_server(&[b"server flight", b"response"]);
+    let clock = ManualClock::new().unwrap();
+    let mut m = quic_server_on(clock.clone(), &[b"server flight", b"response"]);
     let url = format!("https://localhost:{PORT}/");
     let o = e.options_mut();
     o.set_url(Some(url.as_bytes())).unwrap();
     o.http.version = crate::options::HttpVersion::Http3Only;
     o.tls.options.make_mut().unwrap().ech.mode = crate::options::EchMode::Hard;
     m.add(Box::new(e), (), &mut NoEvents).unwrap();
-    m.perform(&mut NoEvents).unwrap();
-    let mut waits = Vec::new();
-    m.sockets(&mut NoEvents, |_, e| waits.push(e)).unwrap();
-    assert_eq!(waits, [Events::IN]);
+    let waits = |m: &mut Multi| {
+        m.perform(&mut NoEvents).unwrap();
+        let mut waits = Vec::new();
+        m.sockets(&mut NoEvents, |_, e| waits.push(e)).unwrap();
+        waits
+    };
+    assert_eq!(waits(&mut m), [], "the race waits for the record a while");
+    clock.advance(Duration::from_millis(25));
+    assert_eq!(waits(&mut m), [Events::IN]);
     assert_eq!(tls.log().ech_configs, None, "no session is made yet");
 }
 

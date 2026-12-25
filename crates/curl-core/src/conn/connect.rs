@@ -79,6 +79,38 @@ pub(crate) struct ConnectMachine {
     /// said again: a DNS filter above it, added by the handshake under way,
     /// started (`cf_dns_connect`'s `sub_chain_connect`).
     pub(crate) reenters: bool,
+    /// The wait for what the name's resolve is still to say.
+    delay: ResolveDelay,
+}
+
+/// How long a race holds back, once it has an address to try, for IPv6's
+/// addresses, which are preferred, and the origin's HTTPS record
+/// (`cf_dns_ready_to_connect`): from the first look that found an
+/// address, which no later one moves.
+#[derive(Debug, Default)]
+struct ResolveDelay {
+    began: Option<Instant>,
+}
+
+impl ResolveDelay {
+    /// With an address known at `now`: how many milliseconds of `most` it
+    /// is still to hold back, unless `preferred` says that IPv6's have
+    /// answered and `service` that the record has.
+    fn left(
+        &mut self,
+        preferred: bool,
+        service: bool,
+        now: Instant,
+        most: Duration,
+    ) -> Option<Duration> {
+        if preferred && service {
+            return None;
+        }
+        // In milliseconds, as C counts them.
+        let gone = now.ms_since(*self.began.get_or_insert(now));
+        let left = crate::time::millis(most).saturating_sub(gone);
+        (left > 0).then(|| Duration::from_millis(left.unsigned_abs()))
+    }
 }
 
 #[derive(Debug)]
@@ -91,6 +123,10 @@ enum Stage {
     /// The destination's name is to be resolved, or its resolve waits
     /// for the resolver's answer.
     Resolving(Option<Pending>),
+    /// The name is resolved, to these, and said; the origin's HTTPS
+    /// record is waited for a while before the race begins
+    /// (`cf_dns_ready_to_connect`).
+    Resolved(Addresses),
     /// Attempts are made to the addresses it resolved to.
     Racing(Racing),
     /// Connected to the first hop, the handshakes over it are made.
@@ -292,6 +328,20 @@ struct Racing {
     /// started over: kept by their DNS filter, above the setup's, which a
     /// redial leaves as it is (`cf_setup_connect`).
     target: Option<SocksTarget>,
+}
+
+impl Racing {
+    /// The race over `eyeballs`, nothing of it started.
+    fn of(eyeballs: Eyeballs) -> Racing {
+        Racing {
+            ran: false,
+            last_failed: None,
+            eyeballs,
+            attempts: Vec::new(),
+            last_start: None,
+            target: None,
+        }
+    }
 }
 
 /// What a drive reaches while it works, as C's connection filters reach
@@ -678,6 +728,10 @@ pub(crate) struct DriveOptions {
     pub(crate) max_age: Option<Duration>,
     /// The happy eyeballs delay (`CURLOPT_HAPPY_EYEBALLS_TIMEOUT_MS`).
     pub(crate) delay: Duration,
+    /// What the destination's HTTPS record says of its service is known,
+    /// or none is asked for it (`Curl_dns_cf_resolved_https`): the race
+    /// waits for it a while.
+    pub(crate) service_known: bool,
     /// The IPv6 scope connections are made in, whatever the peer's
     /// (`CURLOPT_ADDRESS_SCOPE`).
     pub(crate) scope: Option<NonZeroU32>,
@@ -1049,13 +1103,16 @@ pub(crate) enum Progress {
     Waiting { until: Option<Instant> },
     /// Nothing until the resolver answers, or until `retry`, when
     /// queries waiting for a thread that could not be started are tried
-    /// again (`EXPIRE_ASYNC_NAME`); or until `aaaa`, when what came is
-    /// connected to though AAAA has not (`EXPIRE_HAPPY_EYEBALLS`, which
+    /// again (`EXPIRE_ASYNC_NAME`); or until `delay`, when what came is
+    /// connected to though more is waited for (`EXPIRE_HAPPY_EYEBALLS`, which
     /// stays armed as the race begins).
     Resolving {
         retry: Option<Instant>,
-        aaaa: Option<Instant>,
+        delay: Option<Instant>,
     },
+    /// Nothing until the origin's HTTPS record comes, or until `until`,
+    /// when the race begins without it (`EXPIRE_HAPPY_EYEBALLS`).
+    AwaitingRecord { until: Instant },
     /// Connected to the first hop, over which handshakes are to be made
     /// (`ConnLease::dialed`).
     Dialed,
@@ -1162,6 +1219,7 @@ impl ConnectMachine {
             settings,
             handshake: None,
             reenters: false,
+            delay: ResolveDelay::default(),
         }
     }
 
@@ -1185,20 +1243,14 @@ impl ConnectMachine {
             route,
             dial,
             created,
-            stage: Stage::Racing(Racing {
-                ran: false,
-                last_failed: None,
-                eyeballs,
-                attempts: Vec::new(),
-                last_start: None,
-                target: None,
-            }),
+            stage: Stage::Racing(Racing::of(eyeballs)),
             redials: 0,
             socks_retry: None,
             closer,
             settings,
             handshake: None,
             reenters: false,
+            delay: ResolveDelay::default(),
         }
     }
 
@@ -1233,7 +1285,7 @@ impl ConnectMachine {
     /// The sockets of the attempts running.
     pub(crate) fn sockets(&self) -> impl Iterator<Item = &dyn Socket> {
         let (running, dialed) = match &self.stage {
-            Stage::Resolving(_) => (&[][..], None),
+            Stage::Resolving(_) | Stage::Resolved(_) => (&[][..], None),
             Stage::Racing(r) => (&r.attempts[..], None),
             Stage::Dialed(d) => (&[][..], Some(d.stream.socket())),
         };
@@ -1247,7 +1299,7 @@ impl ConnectMachine {
     pub(crate) fn resolve_wants(&self) -> impl Iterator<Item = (&dyn Socket, Events)> {
         let (pending, beside) = match &self.stage {
             Stage::Resolving(p) => (p.as_ref(), None),
-            Stage::Racing(_) => (None, None),
+            Stage::Resolved(_) | Stage::Racing(_) => (None, None),
             Stage::Dialed(d) => (None, d.target_late.as_ref()),
         };
         [pending, beside]
@@ -1265,7 +1317,9 @@ impl ConnectMachine {
     ) -> Option<Option<Instant>> {
         match &self.stage {
             Stage::Resolving(Some(p)) => Some(p.wake_at(now, cx)),
-            Stage::Resolving(None) | Stage::Racing(_) | Stage::Dialed(_) => None,
+            Stage::Resolving(None) | Stage::Resolved(_) | Stage::Racing(_) | Stage::Dialed(_) => {
+                None
+            }
         }
     }
 
@@ -1274,7 +1328,7 @@ impl ConnectMachine {
     pub(crate) fn resolve_due(&self, now: Instant, left: Duration) -> Option<Instant> {
         match &self.stage {
             Stage::Dialed(d) => d.target_late.as_ref()?.due(now, left),
-            Stage::Racing(_) | Stage::Resolving(_) => None,
+            Stage::Racing(_) | Stage::Resolving(_) | Stage::Resolved(_) => None,
         }
     }
 
@@ -1283,7 +1337,7 @@ impl ConnectMachine {
     pub(crate) fn racing_wants(&self) -> impl Iterator<Item = (&dyn Socket, Events)> {
         let running = match &self.stage {
             Stage::Racing(r) => &r.attempts[..],
-            Stage::Resolving(_) | Stage::Dialed(_) => &[][..],
+            Stage::Resolving(_) | Stage::Resolved(_) | Stage::Dialed(_) => &[][..],
         };
         running.iter().map(|a| (a.socket.socket(), a.link.wants()))
     }
@@ -1304,7 +1358,7 @@ impl ConnectMachine {
                     .filter_map(|a| a.link.quic()?.reply_ms())
                     .min(),
             ),
-            Stage::Resolving(_) => Reply::Racing(None),
+            Stage::Resolving(_) | Stage::Resolved(_) => Reply::Racing(None),
             Stage::Dialed(d) => Reply::Dialed(
                 d.stream.heard() || d.quic.as_ref().is_some_and(|q| q.first_byte_at().is_some()),
             ),
@@ -1320,7 +1374,7 @@ impl ConnectMachine {
     /// How far it got, as C's filter chain shows it.
     pub(crate) fn reached(&self) -> SetupPoint {
         match &self.stage {
-            Stage::Resolving(_) => SetupPoint::Resolving,
+            Stage::Resolving(_) | Stage::Resolved(_) => SetupPoint::Resolving,
             Stage::Racing(r) => SetupPoint::Racing { started: r.ran },
             Stage::Dialed(d) => SetupPoint::Dialed(d.made, d.stream.socket().key()),
         }
@@ -1411,10 +1465,11 @@ impl ConnectMachine {
     }
 
     /// What its attempts race to, the addresses or the Unix socket, once
-    /// the race begins. A dialed first hop keeps them only to race again
+    /// they are known. A dialed first hop keeps them only to race again
     /// on a redial, which reads them itself: nothing asks one for them.
     pub(crate) fn addresses(&self) -> Option<&Addresses> {
         match &self.stage {
+            Stage::Resolved(answer) => Some(answer),
             Stage::Racing(r) => Some(&r.eyeballs.answer),
             Stage::Resolving(_) | Stage::Dialed(_) => None,
         }
@@ -1427,14 +1482,16 @@ impl ConnectMachine {
     pub(crate) fn query(&self, q: LayerQuery) -> Option<LayerAnswer<'_>> {
         match &self.stage {
             Stage::Dialed(d) => d.stream.query(q),
-            Stage::Resolving(_) | Stage::Racing(_) => None,
+            Stage::Resolving(_) | Stage::Resolved(_) | Stage::Racing(_) => None,
         }
     }
 
     pub(crate) fn handshake_pollset(&self, wanted: Events) -> Events {
         match &self.stage {
             Stage::Dialed(d) => d.stream.adjust_pollset(wanted),
-            Stage::Resolving(_) | Stage::Racing(_) => panic!("no handshake is made"),
+            Stage::Resolving(_) | Stage::Resolved(_) | Stage::Racing(_) => {
+                panic!("no handshake is made")
+            }
         }
     }
 
@@ -1444,7 +1501,7 @@ impl ConnectMachine {
     pub(crate) fn partly_made(&self) -> Option<(Remote, Option<SocketAddr>, Instant)> {
         match &self.stage {
             Stage::Dialed(d) => Some((d.remote.clone(), d.local, d.connected_at)),
-            Stage::Resolving(_) | Stage::Racing(_) => None,
+            Stage::Resolving(_) | Stage::Resolved(_) | Stage::Racing(_) => None,
         }
     }
 
@@ -1452,7 +1509,9 @@ impl ConnectMachine {
     pub(crate) fn dialed(&mut self) -> &mut Dialed {
         match &mut self.stage {
             Stage::Dialed(d) => d,
-            Stage::Resolving(_) | Stage::Racing(_) => panic!("no handshake is made"),
+            Stage::Resolving(_) | Stage::Resolved(_) | Stage::Racing(_) => {
+                panic!("no handshake is made")
+            }
         }
     }
 
@@ -1637,63 +1696,40 @@ impl ConnectMachine {
                             // multi runs the transfer again.
                             Looked::Pending(mut p) => {
                                 let retry = p.wake_at(cx.now(), cx);
-                                // AAAA is preferred, and waited for a while
-                                // before what came is connected to
+                                // With an address, AAAA's, preferred, and
+                                // the record are waited for a while; with
+                                // none, for as long as it takes
                                 // (`cf_dns_ready_to_connect`).
                                 let oom = |OutOfMemory| ConnectError::OutOfMemory;
-                                if let Some(part) = p.partial().map_err(oom)? {
-                                    // In milliseconds, as C counts them.
-                                    let left = crate::time::millis(p.aaaa_wait)
-                                        .saturating_sub(now.ms_since(p.asked));
-                                    if !part.v6_answered && left > 0 {
-                                        let until =
-                                            now.after(Duration::from_millis(left.unsigned_abs()));
-                                        let queries = family_queries(p.family);
-                                        cx.of(
-                                            Component::DnsFilter,
-                                            format_args!(
-                                                "[{queries}] still waiting {left}ms \
-                                                 for AAAA result"
-                                            ),
-                                        );
-                                        self.stage = Stage::Resolving(Some(p));
-                                        let aaaa = Some(until);
-                                        let progress = Progress::Resolving { retry, aaaa };
-                                        return Ok(Drove::Connecting(self, progress));
-                                    } else {
-                                        let answer = part.answer(name, p.family).map_err(oom)?;
-                                        let mut eyeballs = Eyeballs::new(
-                                            Addresses::Resolved(answer.clone()),
-                                            self.route.ip(),
-                                        );
-                                        // The rest is the name's filter's,
-                                        // above the setup.
-                                        late.begin(p, answer).map_err(oom)?;
-                                        eyeballs.follow(late);
-                                        self.stage = Stage::Racing(Racing {
-                                            ran: false,
-                                            last_failed: None,
-                                            eyeballs,
-                                            attempts: Vec::new(),
-                                            last_start: None,
-                                            target: None,
-                                        });
-                                        // Nothing to say: the race starts, with
-                                        // no address yet if none came, as what
-                                        // heads it goes on without
-                                        // (`cf_dns_ready_to_connect`).
-                                        return Ok(Drove::Connecting(self, Progress::Failed));
-                                    }
+                                let part = p.partial().map_err(oom)?;
+                                let Some(part) = part.filter(|part| !part.addrs.is_empty()) else {
+                                    self.stage = Stage::Resolving(Some(p));
+                                    let progress = Progress::Resolving { retry, delay: None };
+                                    return Ok(Drove::Connecting(self, progress));
+                                };
+                                let left = self.delay.left(
+                                    part.v6_answered,
+                                    setup.service_known,
+                                    now,
+                                    resolve_delay(),
+                                );
+                                if let Some(left) = left {
+                                    say_waiting(p.family, left, cx);
+                                    self.stage = Stage::Resolving(Some(p));
+                                    let delay = Some(now.after(left));
+                                    let progress = Progress::Resolving { retry, delay };
+                                    return Ok(Drove::Connecting(self, progress));
                                 }
-                                // Nothing to wait for before the race runs,
-                                // with no address: it looks at the time
-                                // (`cf_ip_ballers_run`).
-                                self.stage = Stage::Resolving(Some(p));
-                                if cx.connect_time_up() {
-                                    return Ok(Drove::Connecting(self, Progress::TimedOut));
-                                }
-                                let progress = Progress::Resolving { retry, aaaa: None };
-                                return Ok(Drove::Connecting(self, progress));
+                                let answer = part.answer(name, p.family).map_err(oom)?;
+                                // The rest is the name's filter's, above
+                                // the setup.
+                                late.begin(p, answer.clone()).map_err(oom)?;
+                                let mut eyeballs =
+                                    Eyeballs::new(Addresses::Resolved(answer), self.route.ip());
+                                eyeballs.follow(late);
+                                self.stage = Stage::Racing(Racing::of(eyeballs));
+                                // Nothing to say: the race starts.
+                                return Ok(Drove::Connecting(self, Progress::Failed));
                             }
                         }
                     }
@@ -1702,15 +1738,26 @@ impl ConnectMachine {
                 if !eyeballs.more() {
                     return Err(ConnectError::Unresolved(Unresolved::NoAddress(found)));
                 }
-                self.stage = Stage::Racing(Racing {
-                    ran: false,
-                    last_failed: None,
-                    eyeballs,
-                    attempts: Vec::new(),
-                    last_start: None,
-                    target: None,
-                });
+                self.stage = if setup.service_known || self.unix_peer().is_some() {
+                    Stage::Racing(Racing::of(eyeballs))
+                } else {
+                    Stage::Resolved(eyeballs.answer)
+                };
                 return Ok(Drove::Connecting(self, Progress::Resolved(found)));
+            }
+            Stage::Resolved(answer) => {
+                let left = self
+                    .delay
+                    .left(true, setup.service_known, now, resolve_delay());
+                if let Some(left) = left {
+                    say_waiting(family(self.route.ip(), cx), left, cx);
+                    let until = now.after(left);
+                    return Ok(Drove::Connecting(self, Progress::AwaitingRecord { until }));
+                }
+                let eyeballs = Eyeballs::new(answer.clone(), self.route.ip());
+                self.stage = Stage::Racing(Racing::of(eyeballs));
+                // Nothing to say: the race starts.
+                return Ok(Drove::Connecting(self, Progress::Failed));
             }
             Stage::Racing(r) => {
                 r.eyeballs.follow(late);
@@ -1761,7 +1808,7 @@ impl ConnectMachine {
             let progress = match late.pending() {
                 Some(p) => Progress::Resolving {
                     retry: p.due(now, cx.await_resolve_left(p.asked).unwrap_or_default()),
-                    aaaa: None,
+                    delay: None,
                 },
                 None => Progress::Waiting { until: None },
             };
@@ -2578,7 +2625,7 @@ impl ConnectMachine {
     pub(crate) fn tunnels(&mut self) -> impl Iterator<Item = (usize, &mut H3Proxy, &dyn Socket)> {
         let running = match &mut self.stage {
             Stage::Racing(r) => &mut r.attempts[..],
-            Stage::Resolving(_) | Stage::Dialed(_) => &mut [][..],
+            Stage::Resolving(_) | Stage::Resolved(_) | Stage::Dialed(_) => &mut [][..],
         };
         running
             .iter_mut()
@@ -2794,14 +2841,16 @@ impl ConnectMachine {
                 discard(cx, component, d.stream.into_socket());
                 d.target_late = None;
             }
-            stage @ Stage::Resolving(_) => ConnectMachine { stage, ..self }.close(cx.net()),
+            stage @ (Stage::Resolving(_) | Stage::Resolved(_)) => {
+                ConnectMachine { stage, ..self }.close(cx.net())
+            }
         }
     }
 
     /// End the setup, closing what it has open.
     pub(crate) fn close(self, net: &mut dyn Net) {
         match self.stage {
-            Stage::Resolving(None) => {}
+            Stage::Resolving(None) | Stage::Resolved(_) => {}
             // Its answer, if it comes, is not wanted.
             Stage::Resolving(Some(p)) => drop(p),
             Stage::Racing(mut r) => r.close_all(net),
@@ -3697,10 +3746,8 @@ pub(super) struct Pending<V = Via> {
     found: fn(Asked) -> Found,
     keep_negative: bool,
     queried: Queried,
-    /// When the resolve was asked, and how long AAAA is waited for from
-    /// then.
+    /// When the resolve was asked.
     asked: Instant,
-    aaaa_wait: Duration,
     /// How the cache is looked in as its answer is taken.
     looks: Looks,
     /// A resolver's resolve whose lines are said as it goes, as C's
@@ -3822,7 +3869,6 @@ impl<V: Into<Via>> Pending<V> {
             keep_negative,
             queried,
             asked,
-            aaaa_wait,
             looks,
             live,
             record,
@@ -3834,7 +3880,6 @@ impl<V: Into<Via>> Pending<V> {
             keep_negative,
             queried,
             asked,
-            aaaa_wait,
             looks,
             live,
             record,
@@ -3985,9 +4030,21 @@ impl Late {
     }
 }
 
-/// How long AAAA's answer is waited for once A's came
+/// The race held back for `left`, said as it is.
+fn say_waiting(family: Family, left: Duration, cx: &mut dyn ConnCx) {
+    let queries = family_queries(family);
+    cx.of(
+        Component::DnsFilter,
+        format_args!(
+            "[{queries}] still waiting {}ms for preferred addresses or HTTPS service information",
+            left.as_millis()
+        ),
+    );
+}
+
+/// How long a race holds back for what is preferred
 /// (`CURL_HE_AAAA_AWAIT_MS`).
-fn aaaa_await() -> Duration {
+fn resolve_delay() -> Duration {
     #[cfg(feature = "debug-hooks")]
     {
         let mut buf = [0u8; 16];
@@ -4560,7 +4617,6 @@ fn start<V: Backend>(
             found,
             keep_negative,
             asked: now,
-            aaaa_wait: aaaa_await(),
             looks,
             live: None,
         };
@@ -4616,7 +4672,6 @@ fn start<V: Backend>(
                 found,
                 keep_negative,
                 asked: now,
-                aaaa_wait: aaaa_await(),
                 looks,
                 live: None,
             };
@@ -4985,7 +5040,6 @@ mod tests {
             queried: Queried { v6: true, v4: true },
             record: None,
             asked: ManualClock::new().unwrap().now(),
-            aaaa_wait: Duration::ZERO,
             looks: Looks {
                 holder: Holder::Addresses(crate::multi::state::ConnRank::First),
                 wildcard: false,
@@ -5054,6 +5108,7 @@ mod tests {
         let setup = || DriveOptions {
             wildcard: false,
             max_age: Some(Duration::from_secs(60)),
+            service_known: true,
             delay: Duration::from_millis(200),
             scope: None,
             socket: SocketSetup::PLAIN,
@@ -5159,6 +5214,7 @@ mod tests {
             let setup = DriveOptions {
                 wildcard: false,
                 max_age: Some(Duration::from_secs(60)),
+                service_known: true,
                 delay: he,
                 scope: None,
                 socket: SocketSetup::PLAIN,
@@ -5189,9 +5245,9 @@ mod tests {
                         } => unreachable!("no Unix socket"),
                         Progress::Failed => {}
                         Progress::Waiting { .. } => clock.advance(Duration::from_millis(1)),
-                        Progress::Resolved(_) | Progress::Resolving { .. } => {
-                            unreachable!("resolved already")
-                        }
+                        Progress::Resolved(_)
+                        | Progress::Resolving { .. }
+                        | Progress::AwaitingRecord { .. } => unreachable!("resolved already"),
                         Progress::Dialed | Progress::Tunnel { .. } => unreachable!("no proxy"),
                         Progress::TimedOut => unreachable!("no time limit"),
                     }
@@ -5234,6 +5290,7 @@ mod tests {
         let setup = DriveOptions {
             wildcard: false,
             max_age: Some(Duration::from_secs(60)),
+            service_known: true,
             delay: Duration::from_millis(200),
             scope: None,
             socket: SocketSetup::PLAIN,
@@ -5296,6 +5353,7 @@ mod tests {
             let setup = DriveOptions {
                 wildcard: false,
                 max_age: Some(Duration::from_secs(60)),
+                service_known: true,
                 delay: Duration::from_millis(200),
                 scope: None,
                 socket: SocketSetup {
@@ -5442,6 +5500,7 @@ mod tests {
             let setup = DriveOptions {
                 wildcard: false,
                 max_age: Some(Duration::from_secs(60)),
+                service_known: true,
                 delay: Duration::from_millis(200),
                 scope: None,
                 socket: SocketSetup::PLAIN,
@@ -5509,6 +5568,7 @@ mod tests {
         let setup = DriveOptions {
             wildcard: false,
             max_age: Some(Duration::from_secs(60)),
+            service_known: true,
             delay: Duration::from_millis(200),
             scope: None,
             socket: SocketSetup::PLAIN,
@@ -5599,6 +5659,7 @@ mod tests {
             let setup = DriveOptions {
                 wildcard: false,
                 max_age: Some(Duration::from_secs(60)),
+                service_known: true,
                 delay: he,
                 scope: None,
                 socket: SocketSetup::PLAIN,
@@ -5830,6 +5891,7 @@ mod tests {
         let setup = DriveOptions {
             wildcard: false,
             max_age: Some(Duration::from_secs(60)),
+            service_known: true,
             delay: Duration::from_millis(200),
             scope: None,
             socket: SocketSetup::PLAIN,

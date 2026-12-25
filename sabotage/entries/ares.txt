@@ -78,15 +78,15 @@ witness: curl-core multi::socket_tests::a_library_s_socket_closing_is_removed_th
         let _ = key;
     }
 
-=== the race waits for a first address
+=== the race waits for A though AAAA has answered
 file: crates/curl-core/src/conn/connect.rs
 witness: curl-tool the_race_begins_before_a_late_a_as_aaaa_has_answered
 --- old
-                                    } else {
-                                        let answer = part.answer(name, p.family).map_err(oom)?;
+                                let left = self.delay.left(
+                                    part.v6_answered,
 --- new
-                                    } else if !part.addrs.is_empty() {
-                                        let answer = part.answer(name, p.family).map_err(oom)?;
+                                let left = self.delay.left(
+                                    part.v6_answered && part.v4_answered,
 
 === a race on part of a resolve times out as a connection
 file: crates/curl-core/src/multi/state/connecting.rs

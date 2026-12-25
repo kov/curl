@@ -644,6 +644,24 @@ fn first_choosing<H: Host>(c: &Connecting, cx: &StepCx<'_, H>) -> Choosing {
     }
 }
 
+/// Whether what the HTTPS record says of the service at the name the
+/// setup dials first is known, or no record of that is to come
+/// (`Curl_dns_cf_resolved_https`): one that only names an alias says
+/// nothing of it (`cf_dns_ready_to_connect`).
+pub(super) fn service_known(c: &Connecting) -> bool {
+    let Some(ask) = c.record_ask else {
+        return true;
+    };
+    if !c.route.destination().same_destination(c.route.target()) {
+        return true;
+    }
+    match ask.at {
+        Record::Known => c.record.as_ref().is_none_or(|r| r.priority != 0),
+        // Where nothing answers, none comes.
+        Record::Unasked | Record::Pending | Record::Aborted => c.record_lookup.is_none(),
+    }
+}
+
 /// The debug build's `CURL_DBG_AWAIT_HTTPSRR`: the setup waits for the
 /// record before its attempts.
 fn awaits_record() -> bool {

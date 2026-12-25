@@ -1380,7 +1380,10 @@ fn connect_once<H: Host>(
     if let Some(SetupPoint::Dialed(..)) = c.attempt(a).map(ConnectMachine::reached) {
         return handshake_next(c, cx, a);
     }
-    let setup = drive_options(cx);
+    let setup = DriveOptions {
+        service_known: https::service_known(&c),
+        ..drive_options(cx)
+    };
     let mut displaced = None;
     // What is known of the record, for a QUIC attempt the drive makes.
     let record = https::RecordNow::owned(c.record_ask.as_ref(), c.record.as_ref());
@@ -1423,6 +1426,7 @@ fn connect_once<H: Host>(
                     | Progress::Waiting { .. }
                     | Progress::Tunnel { .. }
                     | Progress::Resolving { .. }
+                    | Progress::AwaitingRecord { .. }
                     | Progress::TimedOut
             ))
         )
@@ -1466,14 +1470,19 @@ fn connect_once<H: Host>(
         }
         // The resolve's own timer is armed as the pollset is made
         // (`after_step`); over DoH, whose probes wake the multi, none.
-        Ok(Connected::Connecting(Progress::Resolving { retry, aaaa })) => {
+        Ok(Connected::Connecting(Progress::Resolving { retry, delay })) => {
             if retry.is_none() {
                 run.deadlines.clear(TimerKind::AsyncName);
             }
-            if let Some(at) = aaaa {
+            if let Some(at) = delay {
                 let wait = wait_ms(cx.now(), at);
                 arm(&mut run.deadlines, cx, TimerKind::Eyeballs, wait);
             }
+            (TransferState::Connecting(c), Wake::Idle)
+        }
+        Ok(Connected::Connecting(Progress::AwaitingRecord { until })) => {
+            let wait = wait_ms(cx.now(), until);
+            arm(&mut run.deadlines, cx, TimerKind::Eyeballs, wait);
             (TransferState::Connecting(c), Wake::Idle)
         }
         Ok(Connected::Established { remote, local, at }) => {
@@ -1550,12 +1559,15 @@ fn tunnel_decided<H: Host>(
 }
 
 /// What a drive of a setup is told of the transfer's options.
+/// None asks for an HTTPS record of the destination: the transfer's own
+/// setup, which may, says whether it is known.
 pub(crate) fn drive_options<H: Host>(cx: &mut StepCx<'_, H>) -> DriveOptions {
     let options = cx.easy().options();
     DriveOptions {
         wildcard: cx.easy().wildcard_resolve,
         max_age: options.limits.reuse.dns_max_age,
         delay: options.limits.eyeballs.0,
+        service_known: true,
         scope: options.address_scope,
         socket: crate::conn::SocketSetup::of(&options.sockets),
         #[cfg(test)]
@@ -1960,12 +1972,13 @@ pub(crate) fn side_progress<H: Host>(
                 due.eyeballs = SideTimer::Arm(at);
             }
         }
-        Progress::Resolving { retry, aaaa } => {
-            if let Some(at) = aaaa {
+        Progress::Resolving { retry, delay } => {
+            if let Some(at) = delay {
                 due.eyeballs = SideTimer::Arm(at);
             }
             due.name = retry.map_or(SideTimer::Clear, SideTimer::Arm);
         }
+        Progress::AwaitingRecord { until } => due.eyeballs = SideTimer::Arm(until),
         Progress::Dialed => {
             let (remote, merged) = dialed();
             side_won(cx, route, &remote, merged);

@@ -460,7 +460,7 @@ witness: curl-core proto::http::tests::https_trace::an_https_setup_to_a_name_wai
 
 === the second attempt is chosen before the addresses of the same call are taken
 file: crates/curl-core/src/multi/state/https.rs
-witness: curl-core proto::http::tests::https_trace::a_record_and_addresses_come_together_are_taken_before_the_second_is_chosen
+witness: curl-core proto::http::tests::https_trace::a_record_and_addresses_come_late_are_taken_before_the_second_is_chosen
 --- old
     known(c);
     Ok(())
@@ -617,3 +617,21 @@ witness: curl-core proto::http::tests::h3_trace::a_silent_quic_peer_gives_way_to
 --- new
                     c = next;
                     continue;
+
+=== an alias record ends the wait for the origin's service
+file: crates/curl-core/src/multi/state/https.rs
+witness: curl-core proto::http::tests::https_trace::an_alias_record_leaves_the_attempts_waiting
+features: test-util debug-hooks
+--- old
+        Record::Known => c.record.as_ref().is_none_or(|r| r.priority != 0),
+--- new
+        Record::Known => true,
+
+=== the race does not wait for the origin's record
+file: crates/curl-core/src/conn/connect.rs
+witness: curl-core proto::http::tests::h3_trace::a_quic_attempt_waiting_for_the_record_polls_its_socket_to_read
+features: test-util debug-hooks
+--- old
+                self.stage = if setup.service_known || self.unix_peer().is_some() {
+--- new
+                self.stage = if true {

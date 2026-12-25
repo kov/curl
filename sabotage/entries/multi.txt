@@ -482,15 +482,13 @@ witness: curl-core multi::tests::a_connect_made_before_a_late_perform_is_taken_p
         match r.check(cx, component, dialing) {
             Checked::Pending => r.checked(cx),
 
-=== the race with no address never looks at the time
+=== the race begins with no address
 file: crates/curl-core/src/conn/connect.rs
-witness: curl-core multi::tests::a_resolve_that_never_answers_times_out_in_the_race
+witness: curl-core multi::tests::an_a_answered_empty_before_aaaa_is_said_as_it_comes
 --- old
-                                self.stage = Stage::Resolving(Some(p));
-                                if cx.connect_time_up() {
+                                let Some(part) = part.filter(|part| !part.addrs.is_empty()) else {
 --- new
-                                self.stage = Stage::Resolving(Some(p));
-                                if false {
+                                let Some(part) = part else {
 
 === a setup's step judges the connect limit before it looks at the connection
 file: crates/curl-core/src/multi/state.rs
@@ -702,6 +700,7 @@ witness: curl-core multi::tests::an_established_connection_forgets_the_next_atte
                     | Progress::Waiting { .. }
                     | Progress::Tunnel { .. }
                     | Progress::Resolving { .. }
+                    | Progress::AwaitingRecord { .. }
                     | Progress::TimedOut
             ))
         )

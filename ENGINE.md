@@ -3207,8 +3207,9 @@ DoH variant, as C cannot wait for DoH: the lookup is started generic over its ba
 (`Backend`, `Pending<V>`), and only the setup's (`Via`) can be DoH. A SOCKS proxy's destination, resolved here, waits as the setup's own
 does (C's second DNS filter): its resolve is held by the dialed setup, the handshake,
 `Handshake::SocksTarget`, starting once it has answered. What a resolve has found while it goes
-on (`Resolver::partial`, DoH's and the threaded resolver's) is connected to once AAAA has answered
-or 25 ms have passed (`cf_dns_ready_to_connect`): the resolve goes on to the name's `Late`, its
+on (`Resolver::partial`, DoH's and the threaded resolver's) is connected to once AAAA and the
+origin's HTTPS record have answered, or 25 ms after the first look that found an address
+(`ResolveDelay`, `cf_dns_ready_to_connect`); with no address, nothing starts. The resolve goes on to the name's `Late`, its
 addresses growing as the queries answer. It is the setup's, not an attempt's, as C's one DNS
 filter heads the chain above the HTTPS connect filter and both its attempts: `Connecting::name`
 owns it, each attempt's machine is handed it by reference as it is driven
@@ -3276,9 +3277,8 @@ they are taken. The transfer in `queueing query [transfer/id]` is the transfer's
 id the number of the record kept of the resolve (`ResolveNumber`, `hostip_async_new`), taken
 as the resolve starts, for the setup's resolve and for a blocking one alike; the resolver's
 own resolves have no number the trace sees. A blocking resolve's other lines are written as it ends. A name not answered within
-the connect limit fails as the race finds the time up ("Connection timeout after N ms"), the
-race running with no address; while the name's filter still holds the race back for AAAA,
-the step's end times it out as "Resolving", not "Connection".
+the connect limit is timed out by the step's end, as "Resolving", not "Connection": no race runs
+without an address.
 
 Built so far (step 48b): the pool, its queries and answers, the eventfd it wakes, `SystemNet`
 holding it in a build with the feature, the multi listening on that eventfd, the two options,
@@ -3392,9 +3392,11 @@ C's `doh_probe_run`). The message and its checks are `curl_core::doh`, free of t
   `Curl_async_getaddrinfo` returns `CURLE_OK` for it: `started -> 81`, then the look after,
   which takes the answer there if the library has it, the HTTPS record's as the addresses'
   (`look_at_library`, `hostip_resolv_take_result`).
-- **Going on before the name is known.** Once AAAA has answered or its wait is over the setup goes
-  on to its race though no address has come (`cf_dns_ready_to_connect`), so the HTTPS filter's
-  first connect and its choice of attempts do not wait for A. The wait for AAAA runs on
+- **Going on before the name is known.** With an address, and AAAA and the origin's HTTPS record
+  answered or their wait over, the setup goes on to its race though A has not answered
+  (`cf_dns_ready_to_connect`), as do the HTTPS filter's first connect and its choice of attempts.
+  A record that only names an alias does not end the wait (`https::service_known`). A name whose
+  addresses are all known waits for the record in `Stage::Resolved`. The wait runs on
   `TimerKind::Eyeballs`, the resolve's next try on `AsyncName`. The name's `Late` holds the
   resolve still going on, and a race waits on it when it has nothing to try; a transfer timing
   out while it goes on times out `Resolving`, as C's per-connection `dns_resolved` says. What

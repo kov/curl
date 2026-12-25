@@ -1865,16 +1865,15 @@ fn never_answered(limit: impl FnOnce(&mut crate::options::Limits)) -> (Vec<Strin
 }
 
 /// A resolve that does not answer within the connect limit fails the
-/// transfer as the race, running with no address, finds the time up
-/// (`cf_ip_ballers_run`), and is cancelled.
+/// transfer as resolving: no race runs before it has an address
+/// (`cf_dns_ready_to_connect`). It is cancelled.
 #[test]
-fn a_resolve_that_never_answers_times_out_in_the_race() {
+fn a_resolve_that_never_answers_runs_no_race() {
     let (trace, cancelled) = never_answered(|l| l.connect = TimeLimit::from_millis(1500));
     assert_eq!(
         trace,
         [
-            "Connection timeout after 1500 ms\n",
-            "Failed to connect to never.test:1 after 1500 ms: Timeout was reached\n",
+            "Resolving timed out after 1500 milliseconds\n",
             "closing connection #0\n",
         ]
     );
@@ -3720,7 +3719,6 @@ fn an_a_answered_empty_before_aaaa_is_said_as_it_comes() {
             "[DNS] cache lookup v6only.test:1 queries=A+AAAA -> 0 not found",
             "[DNS] Host v6only.test:1 resolved IPv4: (none)",
             "[DNS] [A+AAAA] resolve incomplete, responses=A, ongoing=1 for v6only.test:1",
-            "[DNS] [A+AAAA] still waiting 25ms for AAAA result",
             "[DNS] cache lookup v6only.test:1 queries=A+AAAA -> 0 not found",
             "[DNS] Host v6only.test:1 resolved IPv6: ::1",
             "[DNS] [A+AAAA] resolve complete for v6only.test:1",

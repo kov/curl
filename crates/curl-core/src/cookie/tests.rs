@@ -840,20 +840,69 @@ fn cookies_of_other_hosts_do_not_push_out_the_hosts_own() {
     );
 }
 
-/// The search ends at four times a limit, so those past it are not seen,
-/// whatever they are.
+/// However many match, by number or by size, the ones sent are the best
+/// of them all: where a flood of another host's was stored, before, after
+/// or between, changes nothing, neither which are sent nor what is said of
+/// those left out. C looks at 600, or four lines' worth
+/// (curl/curl#24402, DIVERGENCE.md).
 #[test]
-fn looks_at_600_cookies_that_match() {
-    for (before, sent) in [(599, true), (600, false)] {
-        let mut file: String = (0..before)
-            .map(|i| format!("example.com\tFALSE\t/\tFALSE\t0\tc{i}\tv\n"))
-            .collect();
-        file += "example.com\tFALSE\t/\tTRUE\t0\tsafe\t1\n";
-        let mut jar = Jar::default();
-        jar.load(file.as_bytes(), false, false, None, NOW, &mut 0, |_| {})
+fn a_flood_of_any_length_hides_no_cookie() {
+    let own = [
+        "www.example.com\tFALSE\t/\tFALSE\t0\tsid\t1\n",
+        "www.example.com\tFALSE\t/\tTRUE\t0\tsafe\t1\n",
+    ];
+    let big = "v".repeat(4000);
+    for (count, value) in [(9, &big[..]), (599, "v"), (600, "v"), (5000, "v")] {
+        // The second half could be set by fewer hosts than the first.
+        let flood = |i: usize| {
+            let domain = if i * 2 < count { "" } else { "www" };
+            let domain = format!("{domain}.example.com");
+            let domain = format!(".{}", domain.trim_start_matches('.'));
+            format!("{domain}\tTRUE\t/\tFALSE\t0\tf{i:04}\t{value}\n")
+        };
+        let floods: Vec<String> = (0..count).map(flood).collect();
+        let mut said = Vec::new();
+        for order in 0..4 {
+            let mut lines: Vec<&str> = floods.iter().map(String::as_str).collect();
+            match order {
+                0 => lines.extend(own),
+                1 => lines.splice(..0, own).for_each(drop),
+                2 => lines.splice(count / 2..count / 2, own).for_each(drop),
+                _ => {
+                    lines.extend(own);
+                    lines.rotate_left(count / 2);
+                }
+            }
+            let mut jar = Jar::default();
+            jar.load(
+                lines.concat().as_bytes(),
+                false,
+                false,
+                None,
+                NOW,
+                &mut 0,
+                |_| {},
+            )
             .unwrap();
-        let m = jar.matching(b"example.com", b"/", true, 0).unwrap();
-        assert_eq!(m.cookies.iter().any(|co| co.name() == b"safe"), sent);
+            let m = jar.matching(b"www.example.com", b"/", true, 0).unwrap();
+            let sent = |name: &[u8]| m.cookies.iter().any(|co| co.name() == name);
+            assert!(sent(b"sid") && sent(b"safe"), "{count} {order}");
+            assert!(m.cookies.len() <= MAX_SEND);
+            // The rest the first half set goes last.
+            let others = m.cookies.iter().filter(|co| co.tailmatch);
+            assert!(
+                others
+                    .clone()
+                    .all(|co| co.domain() == Some(b"www.example.com"))
+            );
+            said.push((m.cookies.len(), m.limited.unwrap().line(|p| p.concat())));
+        }
+        if count == 9 {
+            // Which is the first left out goes by the newest.
+            said.iter_mut().for_each(|s| s.1.clear());
+        }
+        said.dedup();
+        assert_eq!(said.len(), 1, "{count}: {said:?}");
     }
 }
 

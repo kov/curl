@@ -5363,8 +5363,8 @@ from C's built-ins.
 ### 6.5 Cookies
 
 The jar is `cookie::Jar`, a port of `lib/cookie.c` that keeps C's 63 buckets, its hash and the
-order within each bucket, which decide the order `CURLINFO_COOKIELIST` lists and the cap of
-150 a request sends applies in; it does no I/O and reads no clock. It is the `Easy`'s
+order within each bucket, which decide the order `CURLINFO_COOKIELIST` lists; the cap of 150 a
+request sends keeps the best of all that match, wherever they are (DIVERGENCE.md); it does no I/O and reads no clock. It is the `Easy`'s
 (`cookies: Option<Jar>`, C's `cookies` with `cookie_engine`), on once `Cookies::files` names
 any file or `save_to` is set, or the application turns it on (`enable_cookies`,
 `add_cookie`); it is kept through `reset`, and a duplicate gets an empty one if the original's

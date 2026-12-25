@@ -1615,6 +1615,17 @@ so: weaknesses kept because C has them.
   is sent or traced differently. Pinned by
   `a_session_is_freed_after_its_connection_and_leads_to_none` (`crates/curl-ngtcp2/src/lib.rs`).
 
+## Cookies C does not look at
+
+- **The cookies a request sends are the best of all that match.** Where more match than a
+  request holds, 150 or 8190 bytes, those the fewest hosts could have set are kept, as in C. C
+  stops looking at four times either limit, in the order the jar has them, so a host that sets
+  600 cookies for the parent domain before another host's own hides them: measured 2026-12-25,
+  with 599 before it C sends the host's own cookie, and with 600 it does not. Here every one is
+  weighed, and no more than four times the limits are held at once. Which are sent differs only
+  past that (curl/curl#24402). Pinned by `a_flood_of_any_length_hides_no_cookie`
+  (`crates/curl-core/src/cookie/tests.rs`).
+
 ## Cookies C keeps past what they were set for
 
 - **A cookie file's line whose path does not start with `/` is dropped.** A line in the

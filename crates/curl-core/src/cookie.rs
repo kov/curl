@@ -71,9 +71,9 @@ const MAX_SEND: usize = 150;
 /// The longest `Cookie:` line a request sends (`MAX_COOKIE_HEADER_LEN`).
 const MAX_SEND_LINE: usize = 8190;
 
-/// The search for a request's cookies stops at this many times either
-/// limit.
-const SEARCHED: usize = 4;
+/// The search for a request's cookies holds no more than this many times
+/// either limit before it cuts what it holds to one request's.
+const HELD: usize = 4;
 
 /// No cookie lasts more than 400 days from when it is set
 /// (`COOKIES_MAXAGE`).
@@ -809,8 +809,11 @@ impl Jar {
     /// first (`Curl_cookie_getlist`); `secure`: over a secure connection,
     /// or to this host. No more than a request holds beside the
     /// application's own, which take `reserved` bytes of its line: where
-    /// not all fit, those the fewest hosts could have set are kept. The
-    /// jar is to be swept first.
+    /// not all fit, those the fewest hosts could have set are kept, however
+    /// many match and wherever the jar has them: C looks no further than
+    /// four times what fits, so that enough cookies of another host's
+    /// stored first hide the rest (curl/curl#24402, DIVERGENCE.md). The jar
+    /// is to be swept first.
     pub(crate) fn matching(
         &self,
         host: &[u8],
@@ -823,6 +826,9 @@ impl Jar {
         // The longest line all that match can make, "Cookie: " with it.
         let taken = reserved.saturating_add(8).min(MAX_SEND_LINE);
         let mut len = taken;
+        let mut limited: Option<Limited<'_>> = None;
+        // The first left out so far: none that goes after it can be sent.
+        let mut bar: Option<&Cookie> = None;
         for co in self.buckets.get(bucket(Some(host))).into_iter().flatten() {
             if co.secure && !secure {
                 continue;
@@ -832,21 +838,25 @@ impl Jar {
                 Some(d) if co.tailmatch && !is_ip => tailmatch(d, host),
                 Some(d) => host.eq_ignore_ascii_case(d),
             };
-            if !domain_matches || !co.path().matches(path) {
+            if !domain_matches
+                || !co.path().matches(path)
+                || bar.is_some_and(|bar| keep_order(co, bar).is_gt())
+            {
                 continue;
             }
             cookies.try_push(co)?;
-            len += co.name().len() + co.value().len() + 3;
-            if len >= MAX_SEND_LINE * SEARCHED || cookies.len() >= MAX_SEND * SEARCHED {
-                break;
+            len += line_len(co);
+            if (len >= MAX_SEND_LINE * HELD || cookies.len() >= MAX_SEND * HELD)
+                && let Some((cut, by)) = keep_best(&mut cookies, taken)
+            {
+                (bar, limited) = (Some(cut), Some(by));
+                len = taken + cookies.iter().map(|co| line_len(co)).sum::<usize>();
             }
         }
-        let mut limited = None;
-        if cookies.len() > MAX_SEND || len >= MAX_SEND_LINE {
-            // A cookie another host or a response in the clear could have
-            // set is left out first, and cannot push the others out.
-            cookies.sort_unstable_by(|a, b| keep_order(a, b));
-            limited = limit(&mut cookies, taken);
+        if (cookies.len() > MAX_SEND || len >= MAX_SEND_LINE)
+            && let Some((_, by)) = keep_best(&mut cookies, taken)
+        {
+            limited = Some(by);
         }
         // A name set for more than one path goes with its longest first.
         cookies.sort_unstable_by(|a, b| send_order(a, b));
@@ -1421,12 +1431,26 @@ fn keep_order(a: &Cookie, b: &Cookie) -> Ordering {
         .then(send_order(a, b))
 }
 
+/// The most of a request's line `co` takes.
+fn line_len(co: &Cookie) -> usize {
+    co.name().len() + co.value().len() + 3
+}
+
+/// Cut `cookies` to those kept in a request, as `keep_order` has them and
+/// `limit` cuts them: a cookie another host or a response in the clear
+/// could have set is left out first, and cannot push the others out. The
+/// first left out, and by which limit, if one is.
+fn keep_best<'j>(cookies: &mut Vec<&'j Cookie>, taken: usize) -> Option<(&'j Cookie, Limited<'j>)> {
+    cookies.sort_unstable_by(|a, b| keep_order(a, b));
+    limit(cookies, taken)
+}
+
 /// Cut `cookies` to the first that fit in a request (`cookie_limit`), of
-/// whose line `taken` bytes are spoken for: which limit cut them, if one
-/// did.
-fn limit<'j>(cookies: &mut Vec<&'j Cookie>, taken: usize) -> Option<Limited<'j>> {
+/// whose line `taken` bytes are spoken for: the first left out, and which
+/// limit cut it, if one did.
+fn limit<'j>(cookies: &mut Vec<&'j Cookie>, taken: usize) -> Option<(&'j Cookie, Limited<'j>)> {
     let mut len = taken;
-    for (i, co) in cookies.iter().enumerate() {
+    for (i, &co) in cookies.iter().enumerate() {
         let separator = if i > 0 { 2 } else { 0 };
         len += co.name().len() + co.value().len() + 1 + separator;
         let limited = if i >= MAX_SEND {
@@ -1437,7 +1461,7 @@ fn limit<'j>(cookies: &mut Vec<&'j Cookie>, taken: usize) -> Option<Limited<'j>>
             continue;
         };
         cookies.truncate(i);
-        return Some(limited);
+        return Some((co, limited));
     }
     None
 }

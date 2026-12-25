@@ -403,9 +403,9 @@ witness: curl-core proto::http::cookies::tests::the_line_holds_8190_bytes_with_i
 file: crates/curl-core/src/cookie.rs
 witness: curl-core cookie::tests::cookies_of_other_hosts_do_not_push_out_the_hosts_own
 --- old
-            cookies.sort_unstable_by(|a, b| keep_order(a, b));
+    cookies.sort_unstable_by(|a, b| keep_order(a, b));
 --- new
-            cookies.sort_unstable_by(|a, b| send_order(a, b));
+    cookies.sort_unstable_by(|a, b| send_order(a, b));
 
 === cookies left out for a request's count include secure ones first
 file: crates/curl-core/src/cookie.rs
@@ -724,3 +724,13 @@ witness: curl-core easy::tests::a_jar_asked_for_and_forgotten_is_not_made
             cookies.jar_answered();
 --- new
             cookies.files = Lines::default();
+
+=== the search for a request's cookies stops at four times what fits
+file: crates/curl-core/src/cookie.rs
+witness: curl-core cookie::tests::a_flood_of_any_length_hides_no_cookie
+features: test-util,debug-hooks
+--- old
+                (bar, limited) = (Some(cut), Some(by));
+--- new
+                (bar, limited) = (Some(cut), Some(by));
+                break;

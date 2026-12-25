@@ -413,10 +413,6 @@ impl H2Error {
     pub const REFUSED_STREAM: H2Error = H2Error(7);
     pub const CANCEL: H2Error = H2Error(8);
     pub const HTTP_1_1_REQUIRED: H2Error = H2Error(0xd);
-    /// What C resets a stream with where its write fails or a window
-    /// cannot be set: nghttp2's `NGHTTP2_ERR_CALLBACK_FAILURE`, -902, as
-    /// an unsigned code, which no RFC defines. Copied as C sends it.
-    pub const C_CALLBACK_FAILURE: H2Error = H2Error(-902_i32 as u32);
 }
 
 /// The code's number, as C's messages print it.

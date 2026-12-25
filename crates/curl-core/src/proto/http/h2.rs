@@ -1778,8 +1778,8 @@ impl Request {
                             "[{id}] error {code} writing {len} bytes of data, RST-ing stream"
                         ),
                     );
-                    // `NGHTTP2_ERR_CALLBACK_FAILURE`, as C resets it.
-                    reset(reading, stream, H2Error::C_CALLBACK_FAILURE);
+                    // The code C gives a write that failed.
+                    reset(reading, stream, H2Error::PROTOCOL_ERROR);
                 } else if held != s.write_paused {
                     s.write_paused = held;
                     let un = if held { "" } else { "un" };

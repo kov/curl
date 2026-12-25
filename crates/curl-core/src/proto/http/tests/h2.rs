@@ -881,8 +881,7 @@ fn an_idle_connection_its_server_closed_is_alive_and_reused() {
 }
 
 /// A body the application refuses resets its stream with what C resets
-/// it with, nghttp2's callback failure as an unsigned code, which no RFC
-/// defines (`on_data_chunk_recv`'s `NGHTTP2_ERR_CALLBACK_FAILURE`).
+/// it with, PROTOCOL_ERROR (`h2_xfer_write_resp`).
 #[test]
 fn a_refused_body_resets_its_stream_as_c_does() {
     struct Refuses;
@@ -905,7 +904,7 @@ fn a_refused_body_resets_its_stream_as_c_does() {
     });
     assert_eq!(ran.result, Err(ErrorKind::WriteError));
     let sent = String::from_utf8(talk.received()).unwrap();
-    assert!(sent.contains("R 1 4294966394\n"), "{sent}");
+    assert!(sent.contains("R 1 1\n"), "{sent}");
     // Its window is left as it was: the stream is done with.
     let text = ran.seen.text();
     let failed = "error 23 writing 5 bytes of data, RST-ing stream\n";
@@ -3861,8 +3860,7 @@ fn a_stream_whose_window_cannot_be_set_in_a_siblings_step_ends_the_session() {
 
 /// A sibling's window that cannot be set, nghttp2 refusing it without
 /// ending the session, fails the sibling's stream, which its next data
-/// resets as a write that failed (`h2_xfer_write_resp`,
-/// `NGHTTP2_ERR_CALLBACK_FAILURE`); the session goes on and the step's
+/// resets as a write that failed (`h2_xfer_write_resp`); the session goes on and the step's
 /// own stream ends well. `/b` leaves the pass once its request is sent
 /// (`multistate_did`), so `/a` reads `/b`'s head and body.
 #[test]
@@ -3911,7 +3909,7 @@ fn a_siblings_window_refused_in_a_step_resets_its_stream() {
         Ok(())
     );
     let sent = String::from_utf8(talk.received()).unwrap();
-    assert!(sent.contains("R 3 "), "{sent}");
+    assert!(sent.contains("R 3 1\n"), "{sent}");
     assert!(!sent.contains("R 1 "), "{sent}");
     // The library's refusal is said with its code.
     let text = said.text().concat();

@@ -692,12 +692,13 @@ witness: curl-core proto::http::tests::h2::a_success_mid_upload_does_not_reset_t
         if !s.closed() && (!s.body_eos || !(200..400).contains(&status)) {
 
 === a body the application refuses resets its stream with a code of its own
-file: crates/curl-core/src/http2.rs
+file: crates/curl-core/src/proto/http/h2.rs
 witness: curl-core proto::http::tests::h2::a_refused_body_resets_its_stream_as_c_does
 --- old
-    pub const C_CALLBACK_FAILURE: H2Error = H2Error(-902_i32 as u32);
+                    // The code C gives a write that failed.
+                    reset(reading, stream, H2Error::PROTOCOL_ERROR);
 --- new
-    pub const C_CALLBACK_FAILURE: H2Error = H2Error(902);
+                    reset(reading, stream, H2Error::INTERNAL_ERROR);
 
 === the trailers' framing counts against their limit
 file: crates/curl-core/src/proto/http/h2.rs

@@ -866,6 +866,11 @@ impl<H: Host> StepCx<'_, H> {
         (easy, check)
     }
 
+    /// The number C gives transfer `id` (its `mid`), for the trace.
+    pub(crate) fn mid(&self, id: TransferId) -> u32 {
+        crate::multi::c_mid(self.rest.tell.slots, id)
+    }
+
     pub(crate) fn speedometer_mut(&mut self) -> &mut Speedometer {
         &mut self
             .rest

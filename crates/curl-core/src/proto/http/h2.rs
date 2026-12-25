@@ -2037,9 +2037,17 @@ impl Request {
         };
         match offered {
             // Its transfer's from here, as C sets its user data.
-            Offered::Added(to) => reading
-                .route(promised, to)
-                .expect("room made before the offer"),
+            Offered::Added(to) => {
+                let mid = cx.mid(to);
+                trace::of(
+                    cx,
+                    H2,
+                    format_args!("promise easy handle added to multi, mid={mid}"),
+                );
+                reading
+                    .route(promised, to)
+                    .expect("room made before the offer");
+            }
             Offered::Denied => reset(reading, promised, H2Error::CANCEL),
             Offered::Failed => {
                 if let Some(id) = self.stream().id {

@@ -4546,7 +4546,19 @@ fn pushed_get_with(
 fn a_pushed_response_becomes_a_transfer_of_its_own() {
     let mut ev = Pushes::answering(Answer::Take);
     let reply = promising("http", &format!("127.0.0.1:{PORT}"));
-    let (done, sent) = pushed_get(&reply, &mut ev);
+    let traced = Seen::default();
+    let (done, sent) = pushed_get_with(&reply, &mut ev, |e| {
+        let c = crate::components::Components::new().unwrap();
+        c.configure(b"http/2");
+        e.set_components(Some(c));
+        let o = e.options_mut();
+        o.output.verbose = true;
+        o.callbacks.rare.make_mut().unwrap().debug = Some(Handler::debug(traced.clone()).unwrap());
+    });
+    // Said on the request's trace once it is added, by its number.
+    let added = "[HTTP/2] promise easy handle added to multi, mid=2\n";
+    let text = traced.text();
+    assert_eq!(text.iter().filter(|l| *l == added).count(), 1, "{text:?}");
     assert_eq!(done.len(), 2, "{done:?}\n{sent}");
     assert!(done.iter().all(|(_, r)| r.is_ok()), "{done:?}\n{sent}");
     assert!(sent.starts_with("S MCS=100;IWS=65536;EP=1;\n"), "{sent}");

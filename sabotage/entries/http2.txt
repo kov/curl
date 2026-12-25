@@ -451,13 +451,23 @@ witness: curl-core proto::http::tests::h2::a_paused_streams_window_closes_until_
 file: crates/curl-core/src/proto/http/h2.rs
 witness: curl-core proto::http::tests::h2::a_stream_unpaused_in_a_siblings_step_opens_its_window_in_its_own
 --- old
-            let wanted = self.wanted_window(cx);
-            if let Err(e) = with_session(lease, |h2, _| h2.window_to(&mut *cx, id, wanted)) {
-                let kind
+            && lease.conn().h2().is_some()
+            && let Some(wanted) = self.wanted_window(cx)
 --- new
-            let wanted = 0;
-            if let Err(e) = with_session(lease, |h2, _| h2.window_to(&mut *cx, id, wanted)) {
-                let kind
+            && lease.conn().h2().is_some()
+            && let (Some(_), wanted) = (self.wanted_window(cx), 0)
+
+=== a closed stream's window is set
+file: crates/curl-core/src/proto/http/h2.rs
+witness: curl-core proto::http::tests::h2::a_closed_streams_window_is_left_alone
+features: test-util debug-hooks
+--- old
+        if s.closed() {
+            return None;
+        }
+        let failed
+--- new
+        let failed
 
 === a stream paused in a sibling's step keeps its window open
 file: crates/curl-core/src/proto/http/h2.rs
@@ -1131,15 +1141,9 @@ witness: curl-core proto::http::tests::h2::a_pause_from_outside_shuts_the_window
 file: crates/curl-core/src/proto/http/h2.rs
 witness: curl-core proto::http::tests::h2::an_unpause_sends_the_window_update_before_it_returns
 --- old
-                trace::of(cx, H2, format_args!("[{id}] stream now {un}paused"));
-            }
-            Err(e) => {
-                window_failed(cx, stream, wanted, e);
+        let (id, un) = (stream.0, if paused { "" } else { "un" });
+        trace::of(cx, H2, format_args!("[{id}] stream now {un}paused"));
 --- new
-                let _ = (id, un);
-            }
-            Err(e) => {
-                window_failed(cx, stream, wanted, e);
 
 === an unpause that cannot reach the connection is not told the stream
 file: crates/curl-core/src/multi/state.rs
@@ -1696,9 +1700,9 @@ features: test-util debug-hooks
         if self.stream().failed.is_some() {
             return;
         }
-        let wanted = self.wanted_window(cx);
+        if let Some(wanted)
 --- new
-        let wanted = self.wanted_window(cx);
+        if let Some(wanted)
 
 === a tunnel an HTTP/2 proxy left unanswered is said to have failed
 file: crates/curl-core/src/multi/state/h2tunnel.rs

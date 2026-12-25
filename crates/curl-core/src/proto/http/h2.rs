@@ -1301,12 +1301,11 @@ impl Request {
         if self.stream().failed.is_none()
             && let Some(id) = self.stream().id
             && lease.conn().h2().is_some()
+            && let Some(wanted) = self.wanted_window(cx)
+            && let Err(e) = with_session(lease, |h2, _| h2.window_to(&mut *cx, id, wanted))
         {
-            let wanted = self.wanted_window(cx);
-            if let Err(e) = with_session(lease, |h2, _| h2.window_to(&mut *cx, id, wanted)) {
-                let kind = window_failed(cx, id, wanted, e);
-                self.stream().failed = Some(kind);
-            }
+            let kind = window_failed(cx, id, wanted, e);
+            self.stream().failed = Some(kind);
         }
         let stream = self.stream();
         let id = stream.id.map_or(-1, |id| id.0);
@@ -1332,15 +1331,21 @@ impl Request {
         Ok(StreamRecv::Again)
     }
 
-    /// The receive window the stream asks for (`cf_h2_update_local_win`).
+    /// The receive window the stream asks for, if it is open: a closed
+    /// one has none to set, nothing more coming on it
+    /// (`cf_h2_update_local_win`).
     /// C's shuts it while `write_paused` too, which only says what the
     /// transfer's pause says, and C's rate limit is blocked while that
     /// does: the pause itself is asked here, so that a pause no stream
     /// was told of (its transfer's run out with a step) cannot leave the
     /// window shut.
-    fn wanted_window<H: Host>(&mut self, cx: &mut StepCx<'_, H>) -> i32 {
-        let failed = self.stream().failed.is_some();
-        wanted_window(cx, failed)
+    fn wanted_window<H: Host>(&mut self, cx: &mut StepCx<'_, H>) -> Option<i32> {
+        let s = self.stream();
+        if s.closed() {
+            return None;
+        }
+        let failed = s.failed.is_some();
+        Some(wanted_window(cx, failed))
     }
 
     /// What a write to the stream's transfer did to its pause: one that
@@ -1363,18 +1368,16 @@ impl Request {
         }
         let paused = now.recv_paused();
         self.stream().write_paused = paused;
-        let wanted = self.wanted_window(cx);
         // A failure is said, and drops only the line after it: the pause
         // does not fail for it (`Curl_xfer_pause_recv`).
-        match reading.window_to(cx, stream, wanted) {
-            Ok(()) => {
-                let (id, un) = (stream.0, if paused { "" } else { "un" });
-                trace::of(cx, H2, format_args!("[{id}] stream now {un}paused"));
-            }
-            Err(e) => {
-                window_failed(cx, stream, wanted, e);
-            }
+        if let Some(wanted) = self.wanted_window(cx)
+            && let Err(e) = reading.window_to(cx, stream, wanted)
+        {
+            window_failed(cx, stream, wanted, e);
+            return;
         }
+        let (id, un) = (stream.0, if paused { "" } else { "un" });
+        trace::of(cx, H2, format_args!("[{id}] stream now {un}paused"));
     }
 
     /// The stream's receive window set as its transfer asks, once what
@@ -1389,8 +1392,9 @@ impl Request {
         if self.stream().failed.is_some() {
             return;
         }
-        let wanted = self.wanted_window(cx);
-        if let Err(e) = reading.window_to(cx, stream, wanted) {
+        if let Some(wanted) = self.wanted_window(cx)
+            && let Err(e) = reading.window_to(cx, stream, wanted)
+        {
             self.stream().failed = Some(window_failed(cx, stream, wanted, e));
         }
     }
@@ -1428,8 +1432,9 @@ impl Request {
         if lease.conn().h2().is_none_or(H2Conn::broken) {
             return;
         }
-        let wanted = self.wanted_window(cx);
-        if let Err(e) = with_session(lease, |h2, _| h2.window_to(&mut *cx, id, wanted)) {
+        if let Some(wanted) = self.wanted_window(cx)
+            && let Err(e) = with_session(lease, |h2, _| h2.window_to(&mut *cx, id, wanted))
+        {
             // Said, but the pause does not fail for it: its caller drops
             // what C's returns (`Curl_xfer_pause_recv`).
             window_failed(cx, id, wanted, e);

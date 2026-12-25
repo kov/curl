@@ -3464,6 +3464,43 @@ fn an_unpause_sends_the_window_update_before_it_returns() {
     m.remove(id, &mut NoEvents).unwrap();
 }
 
+/// A stream that closed while its output was held has no window to set:
+/// unpaused, it is only said so, and the peer is told nothing
+/// (`cf_h2_update_local_win`).
+#[test]
+fn a_closed_streams_window_is_left_alone() {
+    let talk = Conversation::replies(&[b"S\nH 1 0\n:status: 200\n\nD 1 2 1\naa"], false).per_send();
+    let seen = Seen::default();
+    let w = PausesFirst::default();
+    let (mut m, id) = traced_h2(&talk, &seen, w.clone());
+    for _ in 0..10 {
+        m.perform(&mut NoEvents).unwrap();
+    }
+    let lines = h2_lines_from(&seen, 0);
+    let at = |l: &str| lines.iter().position(|x| x == l);
+    // Paused while it was open, then closed.
+    let paused = at("[HTTP/2] [1] stream now paused");
+    assert!(
+        paused.is_some() && paused < at("[HTTP/2] [1] CLOSED"),
+        "{lines:#?}"
+    );
+    let sent = String::from_utf8(talk.received()).unwrap();
+    let from = seen.text().len();
+    m.pause(id, crate::deliver::PauseRequest::CONT, &mut NoEvents)
+        .unwrap();
+    assert_eq!(
+        h2_lines_from(&seen, from),
+        ["[HTTP/2] [1] stream now unpaused"]
+    );
+    assert_eq!(String::from_utf8(talk.received()).unwrap(), sent);
+    assert_eq!(
+        drive_to_completion(&mut m, id, &mut NoEvents).unwrap(),
+        Ok(())
+    );
+    assert_eq!(&w.0.lock().unwrap()[1..], b"aa");
+    m.remove(id, &mut NoEvents).unwrap();
+}
+
 /// A pause the write handler asks for in a read does not stop the read:
 /// the connection is read on as C's `h2_progress_ingress` reads it,
 /// what comes for the paused stream held, its end among it, and given

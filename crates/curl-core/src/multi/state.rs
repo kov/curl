@@ -2456,7 +2456,7 @@ fn step_state<H: Host>(
                 // any is (`mstate_process_performing`).
                 Err(e) => {
                     sendrecv_failed(cx, e);
-                    if e == ErrorKind::RecvError && should_retry(run, &x, cx, false) {
+                    if e == ErrorKind::RecvError && should_retry(run, &x, false) {
                         (TransferState::Retry(x, RetryCause::Received), Wake::Again)
                     } else {
                         (TransferState::Exchanging(x).fail(e), Wake::Again)
@@ -2475,7 +2475,7 @@ fn step_state<H: Host>(
             match stepped {
                 // Received nothing, perhaps over a reused connection that
                 // closed as it was reused (`mstate_process_performing`).
-                Err(ErrorKind::RecvError) if should_retry(run, &x, cx, false) => {
+                Err(ErrorKind::RecvError) if should_retry(run, &x, false) => {
                     (TransferState::Retry(x, RetryCause::Received), Wake::Again)
                 }
                 // A stream that said HTTP/1.1 is required.
@@ -2500,7 +2500,7 @@ fn step_state<H: Host>(
                             if let Some(wait) = look_again {
                                 arm(&mut run.deadlines, cx, TimerKind::SpeedCheck, wait);
                             }
-                            if done && should_retry(run, &x, cx, true) {
+                            if done && should_retry(run, &x, true) {
                                 (TransferState::Retry(x, RetryCause::Empty), Wake::Again)
                             } else if done {
                                 match x.proto.exchanged(
@@ -2608,17 +2608,26 @@ fn retry<H: Host>(
     cause: RetryCause,
     cx: &mut StepCx<'_, H>,
 ) -> (TransferState, Wake) {
-    match (retry_request(run, &mut x, cx, cause.ended()), cause) {
+    // The other causes were entered as the request was to be made again:
+    // that is not asked twice, as what is asked of may have changed since.
+    let again = cause != RetryCause::Http11 || should_retry(run, &x, cause.ended());
+    // Said once, whether or not it is what has the request made again.
+    x.proto.take_refused();
+    let counted = if again {
+        retry_request(run, &mut x, cx)
+    } else {
+        Ok(())
+    };
+    match (counted, cause) {
         // Made again in HTTP/1.1, its failure let go, whether or not it
         // was to be made again anyway, and counted as such.
-        (Ok(_), RetryCause::Http11) => {
+        (Ok(()), RetryCause::Http11) => {
             trace::info(cx, format_args!("Downgrades to HTTP/1.1"));
             x.proto.downgrade();
             x.lease.get().stream_close();
             trace::reset_fail(cx);
         }
-        (Ok(true), _) => {}
-        (Ok(false), _) => unreachable!("asked for as it was to be made again"),
+        (Ok(()), _) => {}
         // The receive's failure stands over the retry's.
         (Err(_), RetryCause::Received) => {
             let state = TransferState::Retry(x, cause);
@@ -2752,9 +2761,7 @@ fn make_request<H: Host>(
         Ok(DoStep::More) => (TransferState::DoingMore(x), Wake::Again),
         // A reused connection that died may be the request's trouble: it
         // is made again on a fresh one.
-        Err(ErrorKind::SendError)
-            if x.lease.conn().reused() && should_retry(run, &x, cx, false) =>
-        {
+        Err(ErrorKind::SendError) if x.lease.conn().reused() && should_retry(run, &x, false) => {
             (TransferState::Retry(x, RetryCause::Sent), Wake::Again)
         }
         Err(e) => (TransferState::Do(x).fail(e), Wake::Again),

@@ -1111,7 +1111,8 @@ before `multi_done`, as C's http.c sets `req.newurl` while it reads the head: th
 callback sees the report already updated, and a failure in deciding fails the request with it.
 What the end of a request another follows comes to, an abort at its last pass among them, is let
 go (`Done::goes_on`): the next is made all the same, as C's is (`(void)multi_done`). A retry is
-the engine's own (`should_retry`, before the protocol is asked, then `retry_request` in RETRY),
+the engine's own (`should_retry`, asked once, before the protocol is asked, then `retry_request`
+in RETRY, which a callback may run ahead of),
 and the protocol's `done` is told the `AfterRequest` only to leave out "Empty reply" for a retry. The engine keeps the generic
 follow mechanics of C's multi.c: the redirect limit, counting and resolving the location, the
 port's leave, rewinding the body, "Issue another request", and starting the next leg

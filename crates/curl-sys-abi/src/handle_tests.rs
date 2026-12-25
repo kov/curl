@@ -4723,6 +4723,127 @@ fn the_progress_function_s_answer_decides() {
     std::fs::remove_file(path).unwrap();
 }
 
+/// What [`a_retry_is_not_unmade_by_an_option_set_under_way`]'s callbacks
+/// share.
+struct Dying {
+    c: *mut CURL,
+    /// The connection's socket.
+    socket: ffi::curl_socket_t,
+    /// The next request finds it shut for sending.
+    armed: bool,
+    shut: bool,
+}
+
+/// A request found to be made again on a fresh connection is, whatever its
+/// application sets from a callback before it is: `CURLOPT_UPLOAD`, with
+/// which it would not have been, is for the next transfer
+/// (`state.upload`). A POP3 command cannot be sent over the connection
+/// reused, and the message comes over a new one.
+#[cfg(unix)]
+#[test]
+fn a_retry_is_not_unmade_by_an_option_set_under_way() {
+    use std::io::{BufRead as _, Write as _};
+    unsafe extern "C" fn opened(
+        user: *mut c_void,
+        socket: ffi::curl_socket_t,
+        _: ffi::curlsocktype,
+    ) -> c_int {
+        // SAFETY: the test's, alive as long as the handle.
+        unsafe { (*user.cast::<Dying>()).socket = socket };
+        0
+    }
+    unsafe extern "C" fn shuts(
+        user: *mut c_void,
+        _: *mut c_char,
+        _: *mut c_char,
+        _: c_int,
+        _: c_int,
+    ) -> c_int {
+        // SAFETY: as above; no other reference to it lives.
+        let d = unsafe { &mut *user.cast::<Dying>() };
+        if std::mem::take(&mut d.armed) {
+            // SAFETY: the connection's own socket, open.
+            assert_eq!(unsafe { libc::shutdown(d.socket, libc::SHUT_WR) }, 0);
+            d.shut = true;
+        }
+        0
+    }
+    unsafe extern "C" fn uploads(
+        user: *mut c_void,
+        _: curl_off_t,
+        _: curl_off_t,
+        _: curl_off_t,
+        _: curl_off_t,
+    ) -> c_int {
+        // SAFETY: as above.
+        let d = unsafe { &*user.cast::<Dying>() };
+        if d.shut {
+            long(d.c, ffi::CURLOPT_UPLOAD, 1);
+        }
+        0
+    }
+    type SockoptFn =
+        unsafe extern "C" fn(*mut c_void, ffi::curl_socket_t, ffi::curlsocktype) -> c_int;
+    type PrereqFn =
+        unsafe extern "C" fn(*mut c_void, *mut c_char, *mut c_char, c_int, c_int) -> c_int;
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let server = std::thread::spawn(move || {
+        for _ in 0..2 {
+            let (mut peer, _) = listener.accept().unwrap();
+            peer.write_all(b"+OK hi\r\n").unwrap();
+            for line in std::io::BufReader::new(peer.try_clone().unwrap()).lines() {
+                let Ok(line) = line else { break };
+                let reply: &[u8] = match line.split(' ').next().unwrap() {
+                    "CAPA" => b"+OK\r\nUSER\r\n.\r\n",
+                    "RETR" => b"+OK\r\nhello\r\n.\r\n",
+                    _ => b"+OK\r\n",
+                };
+                if peer.write_all(reply).is_err() {
+                    break;
+                }
+            }
+        }
+    });
+    let c = curl_easy_init();
+    let mut dying = Dying {
+        c,
+        socket: -1,
+        armed: false,
+        shut: false,
+    };
+    let d = (&raw mut dying).cast::<c_void>();
+    let url = std::ffi::CString::new(format!("pop3://u:p@127.0.0.1:{port}/1")).unwrap();
+    pointer(c, ffi::CURLOPT_URL, url.as_ptr().cast_mut());
+    long(c, ffi::CURLOPT_TIMEOUT, 10);
+    long(c, ffi::CURLOPT_NOPROGRESS, 0);
+    function(c, ffi::CURLOPT_WRITEFUNCTION, sink as WriteFn as *const ());
+    let f = opened as SockoptFn as *const ();
+    function(c, ffi::CURLOPT_SOCKOPTFUNCTION, f);
+    pointer(c, ffi::CURLOPT_SOCKOPTDATA, d);
+    function(
+        c,
+        ffi::CURLOPT_PREREQFUNCTION,
+        shuts as PrereqFn as *const (),
+    );
+    pointer(c, ffi::CURLOPT_PREREQDATA, d);
+    let f = uploads as XferFn as *const ();
+    function(c, ffi::CURLOPT_XFERINFOFUNCTION, f);
+    pointer(c, ffi::CURLOPT_XFERINFODATA, d);
+    // SAFETY: a live handle.
+    assert_eq!(unsafe { curl_easy_perform(c) }, CURLE_OK);
+    // SAFETY: the test's own; no callback runs.
+    unsafe { (*d.cast::<Dying>()).armed = true };
+    // SAFETY: a live handle.
+    assert_eq!(unsafe { curl_easy_perform(c) }, CURLE_OK);
+    assert_eq!(info::<c_long>(c, ffi::CURLINFO_NUM_CONNECTS), 1);
+    // SAFETY: a live handle, not used again.
+    unsafe { curl_easy_cleanup(c) };
+    // SAFETY: as above.
+    assert!(unsafe { (*d.cast::<Dying>()).shut });
+    server.join().unwrap();
+}
+
 /// What the multi's callbacks saw.
 #[derive(Default)]
 struct Calls {

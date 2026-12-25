@@ -620,34 +620,23 @@ fn hsts_upgrade<H: Host>(
 /// before it brought anything, or on a stream HTTP/2 refused, which is
 /// safe to make again on any connection if nothing came on it. `ended`
 /// says its exchange did.
-pub(super) fn should_retry<H: Host>(
-    run: &Run,
-    x: &Attached,
-    cx: &StepCx<'_, H>,
-    ended: bool,
-) -> bool {
+pub(super) fn should_retry(run: &Run, x: &Attached, ended: bool) -> bool {
+    let uploads = run.method == Method::Upload;
     // Nothing the application did asked for a pushed one.
-    let uploads = cx.easy().options().method == Method::Upload;
     run.asked != super::AskedBy::Push
         && x.proto.retryable(ended, uploads)
         && (x.lease.conn().reused() || x.proto.refused())
 }
 
-/// Whether a request that got nothing back over a reused connection is
-/// made again on a fresh one (`Curl_retry_request`): the connection may
-/// have closed as it was reused. The fifth retry fails the transfer.
+/// A request that got nothing back over a reused connection is made again
+/// on a fresh one (`Curl_retry_request`), as [`should_retry`] said: the
+/// connection may have closed as it was reused. The fifth retry fails the
+/// transfer.
 pub(super) fn retry_request<H: Host>(
     run: &mut Run,
     x: &mut Attached,
     cx: &mut StepCx<'_, H>,
-    ended: bool,
-) -> Result<bool, ErrorKind> {
-    let again = should_retry(run, x, cx, ended);
-    // Said once, whether or not it is what has the request made again.
-    x.proto.take_refused();
-    if !again {
-        return Ok(false);
-    }
+) -> Result<(), ErrorKind> {
     if !x.lease.conn().reused() {
         trace::info(cx, format_args!("REFUSED_STREAM, retrying a fresh connect"));
     }
@@ -666,7 +655,7 @@ pub(super) fn retry_request<H: Host>(
         format_args!("Connection died, retrying a fresh connect (retry count: {count})"),
     );
     x.lease.get().mark_close();
-    Ok(true)
+    Ok(())
 }
 
 /// C's SETUP and CONNECT, which always run in one pass, for each request

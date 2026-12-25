@@ -1385,10 +1385,37 @@ fn a_receive_hands_on_what_the_library_decrypted() {
     let warned = sys::GNUTLS_E_WARNING_ALERT_RECEIVED as isize;
     let (r, _, notes) = recv(&mut s, vec![Act::Return(warned)]);
     assert_eq!(r, Err("retryable"), "{notes:#?}");
-    // A renegotiation's handshake is run, and the read waits.
-    let (r, _, _) = recv(&mut s, vec![Act::Return(-37)]);
-    assert!(matches!(r, Ok(Recv::WouldBlock)), "{r:?}");
-    assert_eq!(lib.w().made("handshake").len(), 2);
+}
+
+/// A renegotiation the server asks for is refused, no handshake run: the
+/// server is warned and the read fails for good, whether the warning
+/// went or not.
+#[test]
+fn a_renegotiation_is_refused() {
+    for told in [0, -9] {
+        let (mut s, lib, id) = connected(World::default());
+        lib.w().scripts = vec![
+            ("recv", vec![Act::Return(-37)]),
+            ("refuse_renegotiation", vec![Act::Return(told)]),
+        ];
+        let mut kept = Kept::new();
+        let mut buf = [0u8; 16];
+        let r = with_io(&mut s, &id, &mut kept, &Wire::default(), |s, io| {
+            s.recv(io, &mut buf)
+        });
+        assert_eq!(r.map_err(|e| recv_failed(&e)), Err("fatal"));
+        let notes = &kept.notes.0;
+        assert!(
+            has(notes, "fail: RecvError: GnuTLS: TLS renegotiation refused"),
+            "{notes:#?}"
+        );
+        assert!(
+            has(notes, "trace: gtls_recv(len=16) -> 56, -37"),
+            "{notes:#?}"
+        );
+        assert_eq!(lib.w().made("refuse_renegotiation").len(), 1);
+        assert_eq!(lib.w().made("handshake").len(), 1);
+    }
 }
 
 #[test]

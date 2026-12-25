@@ -230,3 +230,21 @@ witness: curl-gnutls tests::the_library_goes_with_the_last_that_uses_it
     fn cert(&self) -> Result<Cert, Rc> {
         core::mem::forget(Started::new()?);
         let started = Started::new()?;
+
+=== a renegotiation refused leaves the session to be read from again
+file: crates/curl-gnutls/src/session.rs
+witness: curl-gnutls tests::a_renegotiation_is_refused
+--- old
+                Err(RecvFailed::Fatal(said())),
+                ErrorKind::RecvError.number(),
+--- new
+                Err(RecvFailed::Retryable(said())),
+                ErrorKind::RecvError.number(),
+
+=== the server is not told its renegotiation is refused
+file: crates/curl-gnutls/src/session.rs
+witness: curl-gnutls tests::a_renegotiation_is_refused
+--- old
+            let (_told, _) = self.call(io, |gs, call| gs.refuse_renegotiation(call));
+--- new
+            let _not = &self;

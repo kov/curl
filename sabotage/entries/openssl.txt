@@ -662,3 +662,11 @@ witness: curl-openssl a_doh_probe_s_records_are_said_without_its_mark
         slot.io.cx().info(format_args!(
             "{version} ({dir}), {record}, {name} ({msg_type}):"
         ));
+
+=== a server's renegotiation is done
+file: crates/curl-openssl/src/ssl.rs
+witness: curl-openssl a_renegotiation_is_refused
+--- old
+            ctx_options |= ffi::SSL_OP_NO_RENEGOTIATION;
+--- new
+            ctx_options |= ffi::SSL_OP_NO_RENEGOTIATION & 0;

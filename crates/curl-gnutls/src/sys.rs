@@ -92,6 +92,8 @@ pub(crate) const GNUTLS_NO_END_OF_EARLY_DATA: c_uint = 1 << 22;
 pub(crate) const GNUTLS_CRD_CERTIFICATE: c_int = 1;
 pub(crate) const GNUTLS_NAME_DNS: c_int = 1;
 pub(crate) const GNUTLS_SHUT_RDWR: c_int = 0;
+pub(crate) const GNUTLS_AL_WARNING: c_int = 1;
+pub(crate) const GNUTLS_A_NO_RENEGOTIATION: c_int = 100;
 pub(crate) const GNUTLS_X509_FMT_DER: c_int = 0;
 pub(crate) const GNUTLS_X509_FMT_PEM: c_int = 1;
 pub(crate) const GNUTLS_ALPN_MANDATORY: c_uint = 1;
@@ -143,6 +145,7 @@ unsafe extern "C" {
     pub(crate) fn gnutls_check_version(req_version: *const c_char) -> *const c_char;
     pub(crate) fn gnutls_strerror(error: c_int) -> *const c_char;
     pub(crate) fn gnutls_error_is_fatal(error: c_int) -> c_int;
+    pub(crate) fn gnutls_alert_send(session: gnutls_session_t, level: c_int, desc: c_int) -> c_int;
     pub(crate) fn gnutls_alert_get(session: gnutls_session_t) -> c_int;
     pub(crate) fn gnutls_alert_get_name(alert: c_int) -> *const c_char;
 
@@ -414,7 +417,7 @@ unsafe extern "C" {
 }
 
 /// How many values `csrc/layout.c` gives.
-pub(crate) const LAYOUT_LEN: usize = 57;
+pub(crate) const LAYOUT_LEN: usize = 59;
 
 #[cfg(test)]
 mod tests {
@@ -444,6 +447,8 @@ mod tests {
             GNUTLS_CRD_CERTIFICATE.into(),
             GNUTLS_NAME_DNS.into(),
             GNUTLS_SHUT_RDWR.into(),
+            GNUTLS_AL_WARNING.into(),
+            GNUTLS_A_NO_RENEGOTIATION.into(),
             GNUTLS_X509_FMT_DER.into(),
             GNUTLS_X509_FMT_PEM.into(),
             GNUTLS_ALPN_MANDATORY.into(),

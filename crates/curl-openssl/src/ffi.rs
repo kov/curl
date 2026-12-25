@@ -529,6 +529,13 @@ pub(crate) unsafe fn SSL_CTX_set_mode_moving_write_buffer(ctx: *mut SSL_CTX) {
     };
 }
 
+#[cfg(ossl3)]
+pub(crate) use openssl_sys::SSL_OP_NO_RENEGOTIATION;
+/// `SSL_OP_NO_RENEGOTIATION`, which LibreSSL has since 3.5 under a number
+/// of its own; an older one gives that number no meaning.
+#[cfg(libressl)]
+pub(crate) const SSL_OP_NO_RENEGOTIATION: c_ulong = 0x0004_0000;
+
 /// `SSL_CTX_clear_mode(ctx, SSL_MODE_AUTO_RETRY)`: a read that meets a
 /// record carrying no data, a session ticket, returns, wanting to read,
 /// rather than reading on from the connection, where a server sending

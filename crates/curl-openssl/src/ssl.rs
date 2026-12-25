@@ -728,6 +728,12 @@ impl Session {
         let mut ctx_options = openssl_sys::SSL_OP_ALL
             | openssl_sys::SSL_OP_NO_TICKET
             | openssl_sys::SSL_OP_NO_COMPRESSION;
+        // A server's renegotiation is refused; the forks never do one
+        // unless told to.
+        #[cfg(not(boringssl_like))]
+        {
+            ctx_options |= ffi::SSL_OP_NO_RENEGOTIATION;
+        }
         if !options.ssl_options.contains(SslOptions::ALLOW_BEAST) {
             ctx_options &= !openssl_sys::SSL_OP_DONT_INSERT_EMPTY_FRAGMENTS;
         }

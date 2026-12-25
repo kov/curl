@@ -742,6 +742,14 @@ impl library::Session for Session {
         })
     }
 
+    fn refuse_renegotiation(&mut self, call: &mut Call<'_, '_, Creds>) -> Rc {
+        // SAFETY: the session, its callbacks reaching `call`, and an
+        // alert's level and number.
+        self.with_call(call, |s| unsafe {
+            sys::gnutls_alert_send(s, sys::GNUTLS_AL_WARNING, sys::GNUTLS_A_NO_RENEGOTIATION)
+        })
+    }
+
     fn wants_write(&mut self) -> bool {
         // SAFETY: the session.
         unsafe { sys::gnutls_record_get_direction(self.s()) != 0 }

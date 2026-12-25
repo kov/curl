@@ -19,6 +19,7 @@ const int64_t curl_gnutls_values[] = {
   GNUTLS_CLIENT, GNUTLS_FORCE_CLIENT_CERT, GNUTLS_ENABLE_EARLY_DATA,
   GNUTLS_NO_END_OF_EARLY_DATA,
   GNUTLS_CRD_CERTIFICATE, GNUTLS_NAME_DNS, GNUTLS_SHUT_RDWR,
+  GNUTLS_AL_WARNING, GNUTLS_A_NO_RENEGOTIATION,
   GNUTLS_X509_FMT_DER, GNUTLS_X509_FMT_PEM, GNUTLS_ALPN_MANDATORY,
   (int64_t)GNUTLS_HANDSHAKE_ANY, GNUTLS_HANDSHAKE_NEW_SESSION_TICKET,
   GNUTLS_HOOK_POST, GNUTLS_SFLAGS_EARLY_DATA,
@@ -47,4 +48,4 @@ const char *const curl_gnutls_oid_cn = GNUTLS_OID_X520_COMMON_NAME;
 const char *const curl_gnutls_kp_tls_www_server = GNUTLS_KP_TLS_WWW_SERVER;
 
 _Static_assert(sizeof(curl_gnutls_values) / sizeof(curl_gnutls_values[0])
-               == 57, "src/sys.rs's LAYOUT_LEN");
+               == 59, "src/sys.rs's LAYOUT_LEN");

@@ -913,7 +913,8 @@ where
 
     /// A read that fails says whether GnuTLS ends the session for the
     /// code it answered (`gnutls_error_is_fatal`): a warning alert, for
-    /// one, leaves it to be read from again.
+    /// one, leaves it to be read from again. A renegotiation the server
+    /// asks for is refused, and the session over with it.
     fn recv(&mut self, io: &mut TlsIo<'_>, buf: &mut [u8]) -> Result<Recv, RecvFailed> {
         let lib = self.lib;
         let len = buf.len();
@@ -928,11 +929,18 @@ where
         {
             (Ok(Recv::WouldBlock), AGAIN)
         } else if nread == sys::GNUTLS_E_REHANDSHAKE as isize {
-            // A renegotiation before TLS 1.3, or TLS 1.3's key update.
-            match self.handshake_step(io) {
-                Ok(_) => (Ok(Recv::WouldBlock), AGAIN),
-                Err(kind) => (Err(RecvFailed::Fatal(said())), kind.number()),
-            }
+            // A renegotiation before TLS 1.3 (TLS 1.3's key update is
+            // GnuTLS's own). The session is over whether the server is
+            // told why or not, so the alert's failure changes nothing.
+            let (_told, _) = self.call(io, |gs, call| gs.refuse_renegotiation(call));
+            io.fail(
+                ErrorKind::RecvError,
+                format_args!("GnuTLS: TLS renegotiation refused"),
+            );
+            (
+                Err(RecvFailed::Fatal(said())),
+                ErrorKind::RecvError.number(),
+            )
         } else {
             let rc = Rc::try_from(nread).unwrap_or(Rc::MIN);
             io.fail(

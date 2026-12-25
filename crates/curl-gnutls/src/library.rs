@@ -147,6 +147,8 @@ pub(crate) trait Session: Send {
     fn send_early(&mut self, call: &mut Call<'_, '_, Self::Creds>, bytes: &[u8]) -> isize;
     /// `gnutls_bye`, both ways.
     fn bye(&mut self, call: &mut Call<'_, '_, Self::Creds>) -> Rc;
+    /// `gnutls_alert_send`: the warning that no renegotiation is done.
+    fn refuse_renegotiation(&mut self, call: &mut Call<'_, '_, Self::Creds>) -> Rc;
 
     /// `gnutls_record_get_direction`: the last call that would have
     /// blocked would have written.

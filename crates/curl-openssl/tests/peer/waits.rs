@@ -20,6 +20,10 @@ use curl_core::options::{Method, UploadSource};
 use super::*;
 
 pub(crate) const TESTS: &[(&str, fn())] = &[
+    // The server is the system's `openssl s_server`, a renegotiation of
+    // which is asked for on its standard input.
+    #[cfg(target_os = "linux")]
+    ("a_renegotiation_is_refused", a_renegotiation_is_refused),
     // The server's ticket count is set through OpenSSL's own call, which
     // the forks' builds of the crate serving it lack.
     #[cfg(ossl3)]
@@ -310,6 +314,74 @@ pub(crate) fn multi_over(plan: Plan) -> Multi {
 
 fn count(got: &Got, line: &str) -> usize {
     got.seen.lines.iter().filter(|l| l.as_str() == line).count()
+}
+
+/// A TLS 1.2 server that asks for a renegotiation is refused, with the
+/// request sent and its response awaited: the server gives up on its
+/// handshake, and the transfer fails.
+#[cfg(target_os = "linux")]
+fn a_renegotiation_is_refused() {
+    use std::io::{BufRead as _, BufReader, Write as _};
+    use std::process::{Command, Stdio};
+
+    let certs = certs("renegotiate", "localhost", &["localhost"]);
+    let dir = certs_dir();
+    let (cert, key) = (dir.join("renegotiate.pem"), dir.join("renegotiate.key"));
+    std::fs::write(&cert, certs.cert.to_pem().unwrap()).unwrap();
+    std::fs::write(&key, certs.key.private_key_to_pem_pkcs8().unwrap()).unwrap();
+    // Its lines are seen as they are written, not once its buffer fills.
+    let mut server = track::untracked(|| {
+        Command::new("stdbuf")
+            .args(["-oL", "openssl", "s_server", "-tls1_2"])
+            .args(["-accept", "127.0.0.1:0", "-naccept", "1", "-cert"])
+            .arg(&cert)
+            .arg("-key")
+            .arg(&key)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap()
+    });
+    let mut told = server.stdin.take().unwrap();
+    let mut says = BufReader::new(server.stdout.take().unwrap()).lines();
+    let mut line_with = move |start: &str| loop {
+        let line = says.next().expect("the server says more").unwrap();
+        if let Some(rest) = line.strip_prefix(start) {
+            return rest.to_owned();
+        }
+    };
+    let at: SocketAddr = line_with("ACCEPT ").parse().unwrap();
+    let asked = std::thread::spawn(move || {
+        line_with("GET / HTTP/1.1");
+        told.write_all(b"r\n").unwrap();
+        // The server's hello request is sent. Refused, it ends the
+        // connection; given its handshake, it has the time for it, then
+        // responds.
+        line_with("SSL_do_handshake -> ");
+        std::thread::sleep(Duration::from_millis(500));
+        let response = told.write_all(b"HTTP/1.1 200 OK\nContent-Length: 0\n\n");
+        std::thread::sleep(Duration::from_millis(200));
+        // Gone already, or not.
+        server.kill().unwrap();
+        server.wait().unwrap();
+        response.is_ok()
+    });
+    let got = get_traced("localhost", at, trusting(&certs), true);
+    let responded = asked.join().unwrap();
+    assert_eq!(
+        got.result,
+        Err(ErrorKind::RecvError),
+        "responded: {responded}, {:#?}",
+        got.seen.lines
+    );
+    // The forks' trace names no alert's direction the same way.
+    #[cfg(ossl3)]
+    assert!(
+        said(&got, "TLSv1.2 (OUT), TLS alert, no renegotiation (356):"),
+        "{:#?}",
+        got.seen.lines
+    );
 }
 
 /// A read that meets a record carrying no data, a TLS 1.3 session ticket,

@@ -452,6 +452,10 @@ impl library::Session for FakeSession {
         self.w().call("bye".into());
         self.run("bye", call, None, vec![Act::Return(0)]) as Rc
     }
+    fn refuse_renegotiation(&mut self, call: &mut Call<'_, '_, FakeCreds>) -> Rc {
+        self.w().call("refuse_renegotiation".into());
+        self.run("refuse_renegotiation", call, None, vec![Act::Return(0)]) as Rc
+    }
 
     fn wants_write(&mut self) -> bool {
         self.w().wants_write

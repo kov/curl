@@ -408,10 +408,12 @@ impl Request {
         }
         let (pc, mut carrier) = imap_of(lease);
         // The transfer may have taken longer than the server has to answer.
+        if self.last != Final::None {
+            pc.pp.restart_response_timer(cx.now());
+        }
         match self.last {
             Final::None => return Finish::Done(Ok(())),
             Final::Fetch => {
-                pc.pp.restart_response_timer(cx.now());
                 set_state(cx, pc, State::FetchFinal);
             }
             Final::Append => {

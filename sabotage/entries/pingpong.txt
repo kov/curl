@@ -150,8 +150,9 @@ file: crates/curl-core/src/proto/imap.rs
 witness: curl-core proto::imap::tests::over_the_wire::a_slow_message_leaves_the_server_its_time_to_answer
 features: test-util
 --- old
-                pc.pp.restart_response_timer(cx.now());
+        if self.last != Final::None {
 --- new
+        if self.last == Final::Append {
 
 === a pass of the back and forth reads without a limit
 file: crates/curl-core/src/proto/pingpong/drive.rs

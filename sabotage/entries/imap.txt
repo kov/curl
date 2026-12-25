@@ -343,3 +343,12 @@ witness: curl-core proto::imap::tests::over_the_wire::a_message_without_a_mailbo
             Final::None => return Finish::Done(Ok(())),
 --- new
             Final::None if self.asked.custom.is_some() || (self.asked.uid.is_none() && self.asked.mindex.is_none()) => return Finish::Done(Ok(())), Final::None => set_state(cx, pc, State::FetchFinal),
+
+=== an APPEND's answer is timed from before its upload
+file: crates/curl-core/src/proto/imap.rs
+witness: curl-core proto::imap::tests::over_the_wire::an_append_s_answer_is_timed_from_the_end_of_the_upload
+features: test-util debug-hooks
+--- old
+        if self.last != Final::None {
+--- new
+        if self.last == Final::Fetch {

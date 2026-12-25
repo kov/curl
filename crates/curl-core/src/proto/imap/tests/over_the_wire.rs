@@ -2227,3 +2227,55 @@ fn sasl_mechanisms_changed_once_routed_do_not_change_this_login() {
         String::from_utf8_lossy(&talk.received())
     );
 }
+
+/// The server's time to answer an `APPEND` counts from the end of the
+/// upload, though the connection takes none of the line that ends it at
+/// first (`imap_done`'s `Curl_pp_activity`).
+#[test]
+fn an_append_s_answer_is_timed_from_the_end_of_the_upload() {
+    use crate::conn::io::ScriptedSend::Takes;
+    use crate::handler::{Read, ReadHandler};
+    struct Slow(ManualClock, std::sync::atomic::AtomicBool);
+    impl ReadHandler for Slow {
+        fn read(&self, _: &mut TransferCx<'_>, buf: &mut [u8]) -> Read {
+            if self.1.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                return Read::Eof;
+            }
+            self.0.advance(std::time::Duration::from_secs(6));
+            buf[..5].copy_from_slice(b"hello");
+            Read::Data(NonZeroUsize::new(5).unwrap())
+        }
+    }
+    let clock = ManualClock::new().unwrap();
+    // The three commands and the body whole, then nothing of the end.
+    let mut script = [Takes(usize::MAX); 5];
+    script[4] = Takes(0);
+    let talk = Conversation::replies(
+        &[GREETING, CAPABILITY, LOGGED_IN, b"+ go\r\n", b"A003 OK\r\n"],
+        false,
+    )
+    .greeting()
+    .scripted_sends(&script);
+    let at = SocketAddr::from(([127, 0, 0, 1], PORT));
+    let net = FakeNet::new(clock.clone())
+        .with_peer(at, Net::Accepts)
+        .with_conversation(at, talk.clone());
+    let env = Env {
+        clock: Box::new(clock.clone()),
+        net: Box::new(net),
+        arena: ArenaPolicy::new(16, 0).unwrap(),
+        waker: None,
+    };
+    let mut m = Multi::with_env(env).unwrap();
+    let ran = transfer(&mut m, &plain(), "imap://u:p@127.0.0.1:PORT/Sent", |o| {
+        o.method = Method::Upload;
+        o.upload = UploadSource::Read {
+            handler: Handler::read(Slow(clock, false.into())).unwrap(),
+            rewind: None,
+            size: Some(5),
+        };
+        o.line.make_mut().unwrap().server_response = crate::time::TimeLimit::from_millis(5_000);
+    });
+    assert_eq!(ran.result, Ok(()), "{}", ran.text);
+    assert!(talk.received().ends_with(b"{5}\r\nhello\r\n"));
+}

@@ -1917,7 +1917,9 @@ impl ConnectMachine {
         }
         let (mut remote, scope_found) = match candidate {
             Candidate::Ip(ip) => {
-                let (at, found) = address(ip, self.route.destination(), setup.scope, cx.net());
+                let interface = self.route.local().and_then(|l| l.interface.as_ref());
+                let peer = self.route.destination();
+                let (at, found) = address(ip, peer, setup.scope, interface, cx.net());
                 (Remote::Inet(at), found)
             }
             Candidate::Unix => {
@@ -1933,10 +1935,16 @@ impl ConnectMachine {
         // Its first connect, before its socket is opened.
         let (filters, n) = attempt_filters(self.dialing(), false);
         attempt_said(cx, &filters[..n], None);
-        if let Some(scope) = scope_found {
-            cx.info(format_args!(
+        match scope_found {
+            None => {}
+            Some(ScopeFound::Named(scope, name)) => {
+                let head =
+                    Text::<64>::clipped(format_args!("using scope_id={scope} of interface "));
+                cx.info_with(&[head.0.bytes(), name, b" for link-local address"]);
+            }
+            Some(ScopeFound::Local(scope)) => cx.info(format_args!(
                 "determined scope_id={scope} for link-local address from local interface"
-            ));
+            )),
         }
         // The knobs are read as the socket's filter is made; an IPv6
         // socket the library opens itself may be made to fail
@@ -3354,30 +3362,56 @@ fn targets_localhost(ip: IpAddr) -> bool {
     ip == IpAddr::from(Ipv4Addr::LOCALHOST) || ip == IpAddr::from(Ipv6Addr::LOCALHOST)
 }
 
+/// The scope a link-local address with none of its own was put in.
+#[derive(Clone, Copy, Debug)]
+enum ScopeFound<'i> {
+    /// The interface's the application binds to, of this name.
+    Named(NonZeroU32, &'i [u8]),
+    /// The first local interface's that has a link-local address.
+    Local(NonZeroU32),
+}
+
 /// The address an attempt to `ip` on `peer` connects to, and the scope
-/// taken from a local interface for it, if one was. An IPv6 address is in
+/// taken from an interface for it, if one was. An IPv6 address is in
 /// the application's scope, or else the peer's (`conn->scope_id`), or
 /// else the one its resolver gave it (`sin6_scope_id`); a link-local one
-/// with none of them is in the first local interface's that has a
-/// link-local address, as it is unreachable without one (cf-socket.c's
+/// with none of them, unreachable without one, is in that of the
+/// `interface` the socket binds to, if it names one there is, or else in
+/// the first local interface's that has a link-local address (cf-socket.c's
 /// `get_scope_id`).
-fn address(
+fn address<'i>(
     ip: ScopedIp,
     peer: &Peer,
     given: Option<NonZeroU32>,
+    interface: Option<&'i crate::options::Interface>,
     net: &mut dyn Net,
-) -> (SocketAddr, Option<NonZeroU32>) {
+) -> (SocketAddr, Option<ScopeFound<'i>>) {
     let port = peer.port();
     let ScopedIp::V6(v6, resolved) = ip else {
         return (SocketAddr::new(ip.ip(), port), None);
     };
     let scope = given.or(peer.scope()).or(resolved);
     let found = match scope {
-        None if v6.is_unicast_link_local() => net.link_local_scope(),
+        None if v6.is_unicast_link_local() => {
+            named_scope(interface).or_else(|| net.link_local_scope().map(ScopeFound::Local))
+        }
         _ => None,
     };
-    let scope = scope.or(found).map_or(0, NonZeroU32::get);
+    let taken = found.map(|(ScopeFound::Named(s, _) | ScopeFound::Local(s))| s);
+    let scope = scope.or(taken).map_or(0, NonZeroU32::get);
     (SocketAddr::V6(SocketAddrV6::new(v6, port, 0, scope)), found)
+}
+
+/// The scope of the interface `interface` names, if it names one there is
+/// (`interface_scope_id`): none on Windows, where C has no `net/if.h` to
+/// ask with.
+fn named_scope(interface: Option<&crate::options::Interface>) -> Option<ScopeFound<'_>> {
+    let name = interface?.parts().interface?;
+    if cfg!(windows) {
+        return None;
+    }
+    let scope = curl_os::net::interface_index(name)?;
+    Some(ScopeFound::Named(scope, name))
 }
 
 /// The addresses of `family` `host` stands for, for port `port`,

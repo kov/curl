@@ -128,3 +128,12 @@ witness: curl-core multi::tests::a_link_local_address_in_an_unknown_zone_is_not_
 --- new
         let _ = v6;
         None
+
+=== the interface bound to gives a link-local address no scope
+file: crates/curl-core/src/conn/connect.rs
+witness: curl-core multi::tests::a_link_local_address_takes_the_scope_of_the_interface_bound_to
+features: test-util
+--- old
+            named_scope(interface).or_else(|| net.link_local_scope().map(ScopeFound::Local))
+--- new
+            net.link_local_scope().map(ScopeFound::Local)

@@ -6802,6 +6802,43 @@ fn a_link_local_address_without_a_scope_takes_an_interface_s() {
     assert_eq!(trace[0], "  Trying [fe80::1]:6 scope_id=4...\n");
 }
 
+/// A link-local address without a scope is in the one of the interface the
+/// application binds to, before any other's; a scope of its own is kept,
+/// and a name that is no interface's leaves it to the first that has a
+/// link-local address (`interface_scope_id`).
+#[cfg(unix)]
+#[test]
+fn a_link_local_address_takes_the_scope_of_the_interface_bound_to() {
+    let (mut m, lo) = scoped_net();
+    let mut run = |url: &str, interface: &str| {
+        let (mut e, lines) = traced(url);
+        e.options_mut().sockets.make_mut().unwrap().local.interface =
+            crate::options::Interface::parse(interface.as_bytes()).unwrap();
+        run_traced(&mut m, e, &lines).1
+    };
+    let name = crate::LOOPBACK;
+    for interface in [name.to_owned(), format!("if!{name}")] {
+        let trace = run("tcp://[fe80::1]:6/", &interface);
+        assert_eq!(
+            trace[..2],
+            [
+                format!("using scope_id={lo} of interface {name} for link-local address\n"),
+                format!("  Trying [fe80::1]:6 scope_id={lo}...\n"),
+            ],
+            "{interface}"
+        );
+    }
+    let trace = run("tcp://[fe80::1%254]:6/", name);
+    assert_eq!(trace[0], "  Trying [fe80::1]:6 scope_id=4...\n");
+    for interface in ["nosuch0", &format!("host!{name}")] {
+        let trace = run("tcp://[fe80::1]:6/", interface);
+        assert_eq!(
+            trace[0], "determined scope_id=3 for link-local address from local interface\n",
+            "{interface}"
+        );
+    }
+}
+
 /// A link-local address in a zone naming no interface is not connected
 /// to: the link it is on is not known, and another's host may have the
 /// address. Nor is a number too large for a scope (test 2440).

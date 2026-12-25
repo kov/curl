@@ -1456,7 +1456,7 @@ pub(crate) fn apply<'a>(
         Opt::ProxyCert => {
             let (cert, pass) = super::cert::split(value.text())?;
             let proxy = &mut line.current().tls.proxy;
-            proxy.cert = Some(cert);
+            proxy.cert = cert;
             if pass.is_some() {
                 proxy.key_password = pass;
             }
@@ -1496,7 +1496,7 @@ pub(crate) fn apply<'a>(
         Opt::Cert => {
             let (cert, pass) = super::cert::split(value.text())?;
             let tls = &mut line.current().tls;
-            tls.cert = Some(cert);
+            tls.cert = cert;
             if pass.is_some() {
                 tls.key_password = pass;
             }

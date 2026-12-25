@@ -1101,6 +1101,30 @@ mod tests {
         }
     }
 
+    /// A blank `--cert` takes back a certificate given before, a proxy's
+    /// alike, and leaves the passphrase given with it.
+    #[test]
+    fn a_blank_certificate_unsets_one() {
+        let line = line(&[
+            "x",
+            "-E",
+            "mine:pw",
+            "-E",
+            "",
+            "--proxy-cert",
+            "its:word",
+            "--proxy-cert",
+            "",
+        ]);
+        let tls = &line.operations[0].tls;
+        assert_eq!((&tls.cert, tls.key_password), (&None, Some(&b"pw"[..])));
+        let proxy = &tls.proxy;
+        assert_eq!(
+            (&proxy.cert, proxy.key_password),
+            (&None, Some(&b"word"[..]))
+        );
+    }
+
     /// The cases checked against `build/c/src/curl`: the C tool rejects
     /// each with the same error.
     #[test]

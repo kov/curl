@@ -2282,3 +2282,11 @@ witness: curl-tool tests::revocation_lists_and_the_ldap_library_are_reported_as_
         "crlfile" => (name, on && tlslib::support().crl_file),
 --- new
         "crlfile" => (name, on && !tlslib::support().crl_file),
+
+=== `--cert ""` is refused instead of taking back the certificate
+file: crates/curl-tool/src/options/cert.rs
+witness: curl-tool options::cert::tests::tool1394_splits
+--- old
+        return Ok((None, None));
+--- new
+        return Err(ParamError::BlankString);

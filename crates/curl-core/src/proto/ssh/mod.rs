@@ -2246,7 +2246,7 @@ impl Request {
             if sc.sftp {
                 // After the file is closed, as a command may need it so.
                 if !premature
-                    && *next != AfterRequest::Retry
+                    && !matches!(next, AfterRequest::Retry(_))
                     && !cx.easy().options().line.postquote.is_empty()
                 {
                     sc.next = Some(State::SftpPostquoteInit);

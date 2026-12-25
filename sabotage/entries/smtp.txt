@@ -343,16 +343,15 @@ file: crates/curl-core/src/multi/state.rs
 witness: curl-core proto::smtp::tests::over_the_wire::a_mail_removed_with_its_body_unsent_closes_its_connection
 features: test-util
 --- old
-        let ended = match multi_done(cx, http, done) {
+        let ended = match multi_done(cx, http, done, true) {
             Err(mut waiting) => {
-                waiting.how = HowEnded::CutShort;
                 waiting.ending = Ending::Cut;
-                multi_done(cx, http, waiting)
+                multi_done(cx, http, waiting, true)
             }
             ended => ended,
         };
 --- new
-        let ended = multi_done(cx, http, done).map_err(drop);
+        let ended = multi_done(cx, http, done, true).map_err(drop);
 
 === DONE reads an endless answer to a mail in one pass, stalling the multi
 file: crates/curl-core/src/proto/smtp.rs

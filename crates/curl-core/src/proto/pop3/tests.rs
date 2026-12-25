@@ -406,7 +406,7 @@ mod over_the_wire {
     /// connection, made wanting nothing, it goes from DID to DONE; after
     /// a retrieval over the same connection, whose socket is still
     /// wanted for reading (`want_recv`, which nothing turns off), to
-    /// PERFORMING (`multistate_did`).
+    /// PERFORMING (`mstate_process_did`).
     #[test]
     fn a_listing_without_a_body_goes_to_done_on_a_fresh_connection() {
         let listed: &[u8] = b"+OK 1 9\r\n";
@@ -421,13 +421,13 @@ mod over_the_wire {
         };
         let ran = tracing(&mut m, &plain(), &url, b"multi", list);
         assert_eq!(ran.result, Ok(()), "{}", ran.text);
-        assert_eq!(did(&ran), ["[DID] -> [DONE]"], "{}", ran.text);
+        assert_eq!(did(&ran), ["[DID] -> [FINISH], err=0"], "{}", ran.text);
         let ran = tracing(&mut m, &plain(), &url, b"multi", |_| {});
         assert_eq!(ran.result, Ok(()), "{}", ran.text);
-        assert_eq!(did(&ran), ["[DID] -> [PERFORMING]"], "{}", ran.text);
+        assert_eq!(did(&ran), ["[DID] -> [PERFORMING], err=0"], "{}", ran.text);
         let ran = tracing(&mut m, &plain(), &url, b"multi", list);
         assert_eq!(ran.result, Ok(()), "{}", ran.text);
-        assert_eq!(did(&ran), ["[DID] -> [PERFORMING]"], "{}", ran.text);
+        assert_eq!(did(&ran), ["[DID] -> [PERFORMING], err=0"], "{}", ran.text);
         assert_eq!(
             talk.received(),
             b"CAPA\r\nUSER u\r\nPASS p\r\nLIST 1\r\nRETR 1\r\nLIST 1\r\n"
@@ -511,7 +511,7 @@ mod over_the_wire {
             o.line.make_mut().unwrap().use_ssl = UseSsl::All;
         });
         assert_eq!(ran.result, Ok(()), "{}", ran.text);
-        let next = "[PROTOCONNECTING] -> [DO]";
+        let next = "[PROTOCONNECTING] -> [DO], err=0";
         crate::multi::state::tls::assert_upgraded_in_place(&ran.text, 0, next);
     }
 
@@ -941,7 +941,7 @@ mod over_the_wire {
 
     /// A server that does not answer the login in time fails the
     /// transfer, cut short in PROTOCONNECTING: its connection is closed
-    /// without a `QUIT` (`multistate_protoconnecting`'s premature
+    /// without a `QUIT` (`mstate_process_protoconnecting`'s premature
     /// `multi_done`), as the C build does.
     #[test]
     fn a_server_that_does_not_answer_times_out() {
@@ -955,7 +955,7 @@ mod over_the_wire {
     }
 
     /// The transfer's own time running out while the command waits for
-    /// its answer cuts it short: no `QUIT` (`multi_handle_timeout`'s
+    /// its answer cuts it short: no `QUIT` (`mstate_handle_timeout`'s
     /// premature `multi_done`), as the C build does.
     #[test]
     fn a_transfer_out_of_time_says_no_quit() {
@@ -1166,7 +1166,7 @@ mod over_the_wire {
 
     /// A server that does not answer the command in time fails it too,
     /// in DOING, which is not cut short: the connection is shut down
-    /// with a `QUIT` (`multistate_doing`'s `multi_done`, not premature),
+    /// with a `QUIT` (`mstate_process_doing`'s `multi_done`, not premature),
     /// as the C build does.
     #[test]
     fn a_server_that_does_not_answer_the_command_times_out() {
@@ -1174,13 +1174,9 @@ mod over_the_wire {
             o.line.make_mut().unwrap().server_response = crate::time::TimeLimit::from_millis(1000);
         });
         assert_eq!(ran.result, Err(ErrorKind::OperationTimedout));
-        assert_eq!(sent, b"CAPA\r\nUSER u\r\nPASS p\r\nRETR 1\r\nQUIT\r\n");
+        assert_eq!(sent, b"CAPA\r\nUSER u\r\nPASS p\r\nRETR 1\r\n");
         assert!(ran.text.contains("server response timeout"), "{}", ran.text);
-        assert!(
-            ran.text.contains("shutting down connection #0"),
-            "{}",
-            ran.text
-        );
+        assert!(ran.text.contains("closing connection #0"), "{}", ran.text);
     }
 
     /// A server that closes before it answers fails the read, said as C
@@ -1234,7 +1230,10 @@ mod over_the_wire {
         let next = transfer(&mut m, &plain(), &url, |_| {});
         assert_eq!(next.result, Ok(()), "{}", next.text);
         assert!(!next.text.contains("seems to be dead"), "{}", next.text);
-        assert_eq!(first.received(), b"CAPA\r\nUSER u\r\nPASS p\r\nRETR 1\r\n");
+        assert_eq!(
+            first.received(),
+            b"CAPA\r\nUSER u\r\nPASS p\r\nRETR 1\r\nQUIT\r\n"
+        );
     }
 
     /// Retrieve message 1 twice over `m`, the second set as `set` says:
@@ -1257,7 +1256,7 @@ mod over_the_wire {
     /// A reused connection whose peer is gone fails the command's send:
     /// the request, which nothing came back for, is made again on a fresh
     /// connection, as a retry of a protocol without HTTP's follow is,
-    /// nothing said of another request (`multistate_do`,
+    /// nothing said of another request (`mstate_process_do`,
     /// `Curl_retry_request`, `multi_follow`).
     #[test]
     fn a_command_a_reused_connection_cannot_send_is_retried() {
@@ -1513,7 +1512,7 @@ mod over_the_wire {
             assert!(ran.text.contains(&did), "{}", ran.text);
             ran.text.contains("[PGRS-STARTTRANSFER]")
         };
-        assert!(!marked(b"DELE", OK, "DONE"));
+        assert!(!marked(b"DELE", OK, "FINISH"));
         assert!(marked(b"RETR", MESSAGE, "PERFORMING"));
     }
 
@@ -1554,7 +1553,7 @@ mod over_the_wire {
             o.limits.connect = crate::time::TimeLimit::from_millis(1000);
         });
         assert_eq!(ran.result, Err(ErrorKind::OperationTimedout));
-        assert!(sent.ends_with(b"RETR 1\r\nQUIT\r\n"), "{sent:?}");
+        assert!(sent.ends_with(b"RETR 1\r\n"), "{sent:?}");
         assert!(ran.text.contains("server response timeout"), "{}", ran.text);
         let total = ran.total.as_millis();
         assert!((2500..2600).contains(&total), "{total} ms");
@@ -1916,13 +1915,11 @@ mod over_the_wire {
         }
     }
 
-    /// The meter starts over as the request is made
-    /// (`pop3_regular_transfer`'s `Curl_pgrsReset`), drawn again at once:
-    /// a `RETR` draws C's two lines of nothing, then its three with the
-    /// body (`curl -o /dev/null pop3://...` against the C build).
+    /// The meter is not drawn before the exchange: a `RETR` whose message
+    /// came with its answer draws C's five lines, each with the body
+    /// (`curl -o /dev/null pop3://...` against the C build).
     #[test]
-    fn the_meter_starts_over_as_the_request_is_made() {
-        // The body comes after the request is made, as from C's server.
+    fn the_meter_is_drawn_from_the_exchange_on() {
         let talk = in_the_clear().late_replies();
         let mut m = serving(&[&talk]);
         let drawn = Drawn::default();
@@ -1937,10 +1934,8 @@ mod over_the_wire {
             .filter(|l| !l.is_empty())
             .skip(2)
             .collect();
-        let zeros = "  0      0   0      0   0      0      0      0                              0";
         assert_eq!(lines.len(), 5, "{lines:?}");
-        assert_eq!(lines[..2], [zeros; 2]);
-        assert!(lines[2..].iter().all(|l| l.starts_with("100")), "{lines:?}");
+        assert!(lines.iter().all(|l| l.starts_with("100")), "{lines:?}");
     }
 
     /// The `QUIT` the connection says as it closes waits for its answer,

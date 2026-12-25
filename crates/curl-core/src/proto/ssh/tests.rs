@@ -2754,7 +2754,11 @@ fn a_listing_without_its_body_passes_through_performing() {
         o.method = crate::options::Method::Head;
     });
     assert_eq!((result, &body[..]), (Ok(()), &b""[..]), "{said}");
-    for line in ["[DID] -> [PERFORMING]\n", "[PERFORMING] -> [DONE]\n"] {
+    for line in [
+        "[DID] -> [PERFORMING], err=0\n",
+        "[PERFORMING] -> [FINISH], err=0\n",
+        "[FINISH] -> [DONE], err=0\n",
+    ] {
         assert!(said.contains(line), "{line:?} in {said}");
     }
 }

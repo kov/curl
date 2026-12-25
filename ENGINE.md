@@ -562,7 +562,8 @@ traces while it reads.
 in, which every multi line names, and a change is traced in the state left. The engine's states
 fold several of C's (INIT runs C's INIT and SETUP and starts its CONNECT), so the step enters C's
 at the points C passes them, and after each step the state is brought to the one the engine's
-names; a request that failed stays where it failed, as C's is done with there. Traced: the
+names. A change says what the state left came to (`-> [FAILED], err=28`, `multistate_error`), and
+the slot keeps the state before, which C's FAILED judges the connection by. Traced: the
 changes, the times taken (`[PGRS-*]`), the transfer's coming and going, `[CPOOL]`'s new
 connection, `Curl_conn_setup`, `multi_done`'s lines, and the chain C's filters make
 (`Curl_cfchain_trc`), rendered by `conn/chain.rs` from how far the setup got, the handshake
@@ -1040,10 +1041,14 @@ pub(crate) enum TransferState {
     DoResumed(Attached),               // DO still: `file:`'s next piece
     Doing(Attached),                   // DOING: the request's first half waits
     DoingMore(Attached),               // DOING_MORE: its second half waits
-    Did(Attached),                     // DID: one step, to Exchanging or, with nothing to exchange, Done
+    Did(Attached),                     // DID: one step, to Exchanging or, with nothing to exchange, Finish
     Exchanging(Attached),              // PERFORMING
     RateLimiting(Attached),            // RATELIMITING: over a speed limit, waits on its timer
-    Done(Done),                        // multi_done pending or awaiting the protocol's answer; holds the lease
+    Finish(Finishing),                 // FINISH: the exchange over, its output handed on, held while paused
+    Retry(Attached, RetryCause),       // RETRY: one step, to be made again on a fresh connection
+    Done(Done),                        // DONE, FOLLOW or FAILED, by its result and what comes next:
+                                       // multi_done pending or awaiting the protocol's answer; holds the lease
+    Failed(ErrorKind),                 // FAILED with no connection
     Completed(Completed),              // terminal until remove
 }
 type Origin = TryArc<Peer>;          // the request's peer, shared with its connection's route
@@ -1054,21 +1059,25 @@ pub(crate) struct Connecting { lease: ConnLease, proto: ProtoState, route: NetRo
                                race: Option<Box<Race>>,           // HTTP/3 against TCP, its second
                                negotiate: Option<Box<Negotiate>> } // the tunnel's, across a redial
 pub(crate) struct Attached { lease: ConnLease, proto: ProtoState, origin: Option<Origin> }
+pub(crate) struct Finishing { x: Attached, reached: Reached, next: AfterRequest }
+pub(crate) enum RetryCause { Empty, Received, Sent, Http11 }  // nothing came; a receive or DO's send
+                                      // failed on a reused connection; HTTP/2 said HTTP/1.1
 pub(crate) struct Done { lease: ConnLease, proto: Option<ProtoState>,
-                         unconnected_chain: bool,  // C's `req.writer.stack`, read only without `proto`
-                         result: Result<(), ErrorKind>, how: HowEnded, reached: Reached,
+                         unconnected: Unconnected,  // what the protocol's end does without `proto`
+                         result: Result<(), ErrorKind>, reached: Reached,
                          origin: Option<Origin>, next: AfterRequest,
                          race: Option<Box<Race>>,  // the race it failed in, its attempt out of the lease
-                         name: Late,               // the name's resolve its setup failed beside
-                         record_over_doh: Option<doh::Lookup>,  // the HTTPS record's, over DoH
+                         names: SetupNames,        // the resolves its setup failed beside
+                         record: Option<Box<RecordLookup>>,  // the origin's HTTPS record's
                          ending: Ending }
-enum HowEnded { InCourse, CutShort, Aborted }  // as its ender says: `multi_done`'s premature is
-                                      // `CutShort`; an abort at a progress pass goes to DONE
-enum Ending { Ahead, Waiting, Cut }   // multi_done not begun; its protocol's done awaits an answer;
-                                      // that wait given up (failed or removed), the connection closing
+enum Ending { Ahead, Waiting { premature: bool }, Cut }  // multi_done not begun; its protocol's done
+                                      // awaits an answer; that wait given up (failed or removed),
+                                      // the connection closing
 enum Reached { Short, Exchanged }     // Exchanged: the exchange ran to its end
 pub(crate) enum AfterRequest { Complete, Nothing, // Nothing: a wildcard download with no more to get
-                               Retry, Follow { location: Vec<u8>, code: u16, reload: bool } }
+                               Retry(Result<(), ErrorKind>),  // what the protocol's end is told
+                               Follow { location: Vec<u8>, code: u16, reload: bool },
+                               Unfollowed(Vec<u8>) }  // a place noted, not gone to (FOLLOW_FAKE)
                                                   // the protocol's `exchanged` decides it
 pub(crate) struct Completed { outcome: Result<(), ErrorKind> }  // its message: the Tally's
 ```
@@ -1091,19 +1100,18 @@ needs nothing said here. The route is built once per look and kept by `Connectin
 its destination and target from it.
 
 **The protocol decides what follows an exchange; the engine carries it out.** When an exchange
-is complete, the engine asks the protocol (`ProtoState::exchanged`), which answers with an
-`Ended`: `Then(next)`, the `AfterRequest` to go to `Done` with, or `Unfollowed(location)`, a
-`Location:` the engine keeps where it would have led (FOLLOW_FAKE, generic in C's multi.c too).
+is complete, the engine asks the protocol (`ProtoState::exchanged`), which answers with the
+`AfterRequest` to go through `Finish` with; `Unfollowed(location)` is a `Location:` the engine
+keeps where it would have led (FOLLOW_FAKE, generic in C's multi.c too), noted in FOLLOW.
 HTTP's answer holds everything HTTP-specific: a 417 or an answerable 401/407 made again as a
 `Follow` to the request's own URL, the challenges applied to `Easy::auth` and the report, a
 redirect followed (§6.4); every other protocol completes. It is asked at the exchange's end,
 before `multi_done`, as C's http.c sets `req.newurl` while it reads the head: the progress
-callback sees the report already updated, and a failure in deciding fails the request with it,
-premature. A request another follows has no progress pass between the step and its end, and what
-its end comes to, an abort at its last pass among them, is let go (`Done::goes_on`): the next is
-made all the same, as C's is (`(void)multi_done`). A retry is the engine's own
-(`retry_request`, before the protocol is asked), and the protocol's `done` is told the
-`AfterRequest` only to leave out "Empty reply" for a retry. The engine keeps the generic
+callback sees the report already updated, and a failure in deciding fails the request with it.
+What the end of a request another follows comes to, an abort at its last pass among them, is let
+go (`Done::goes_on`): the next is made all the same, as C's is (`(void)multi_done`). A retry is
+the engine's own (`should_retry`, before the protocol is asked, then `retry_request` in RETRY),
+and the protocol's `done` is told the `AfterRequest` only to leave out "Empty reply" for a retry. The engine keeps the generic
 follow mechanics of C's multi.c: the redirect limit, counting and resolving the location, the
 port's leave, rewinding the body, "Issue another request", and starting the next leg
 (`follow_leg`, `retry_leg`, `next_leg`); what a redirect changes of the next request is the
@@ -1135,10 +1143,11 @@ credentials, POSTQUEUE, and a connection.
 byte read for the request, C's `headerbytecount`, and no body byte, that wants a body and has not
 read it whole, C's `!no_body && !done`; RTSP when it wants a body, is no receive and was not
 ended by the connection's close, a reset leaving it open), at the end of the exchange, on a
-receive error, or on a send error at DO, closes the connection and goes to `Done { next: Retry }`,
-whose result is not failed by the protocol's `done` (C's `(void)multi_done`); the protocol's
-`done` then says no "Empty reply" (C's `conn->bits.retry`), and the Done step parses `Run::url`
-again. For HTTP, whose `follow` makes the next request (`ProtoState::follows`), it traces "Issue
+receive error, or on a send error at DO, goes to `Retry`, whose step closes the connection and
+ends the request (`Done { next: Retry(told) }`), whose result is not failed by the protocol's
+`done` (C's `(void)multi_done`); the protocol's `done` then says no "Empty reply" (C's
+`conn->bits.retry`), and a request not sent tells it so, as it has no answer to await. The step
+parses `Run::url` again. For HTTP, whose `follow` makes the next request (`ProtoState::follows`), it traces "Issue
 another request to this URL", counts a new request in the header store, marks REDIRECT, clears
 the expected sizes and starts the next leg; any other protocol's next leg starts at once, its
 readers' reset traced as one a rewind waits on (`multi_follow` with no `follow`). The fifth
@@ -1152,27 +1161,33 @@ retry of a transfer fails it with SendError.
   after a FETCH or an APPEND, and SMTP's after a mail's body, which C reads blocking
   (`imap_block_statemach`, `smtp_block_statemach`): the `Done` step
   then rests, `Ending::Waiting`, its head (the "multi_done" line, the premature verdict) run
-  once, waiting for what the protocol's `waits(Waiting::Done)` and `due` say, and each wake
+  once, in the state its end began in, waiting for what the protocol's `waits(Waiting::Done)` and `due` say, and each wake
   runs `finishing` until it is over; no progress pass follows its steps, as none follows C's
   call. A failure meanwhile (a dead multi) or a removal gives the wait up (`Ending::Cut`), the
   connection closed. The others of the multi go on meanwhile, where C's wait stalls them
   (DIVERGENCE.md). Output still held at `Done` is that of a failed request and is dropped with the
-  protocol; a request that succeeds reaches `Done` only with nothing held (§3.2).
-- **A failure without a connection** (Init's setup) goes straight to `Completed`. A failure
-  holding a lease, from `Connecting` on, goes through `Done { result: Err(..), how }`: how is
-  what C passes `multi_done` as `premature`, `CutShort` for a failed setup or exchange and for
-  time run out, `InCourse` for a failure in DO or DOING and for a dead multi's
-  (`fail_with_multi`), `Aborted` at a progress pass. `TransferState::fail(self, err)` picks the
-  route from the variant, and a transfer already in `Done` or `Completed` keeps its result, as
-  `multi_done` runs once. That the connection is in no known state is the connection's own mark
-  (`Conn::stream_close`, nothing on one that multiplexes), made where C calls `streamclose`: an
-  exchange that fails (`fail`), time run out or a removal past DO (`close_past_do`), and an
-  abort at a progress pass. `abandon` is `remove`'s
-  premature end: past connecting, a last progress pass (`Curl_pgrsDone`) with a watch of the
-  connection's TLS objects lent, then the stream let go.
-- **`enter_completed` is the one exit hook for the report**: the times a jump to the end skipped
-  and the total (`mstate_enter_completed`, `Curl_pgrsCompleted`); the step that enters
-  `Completed` clears the deadlines and queues the message and EASY_DONE.
+  protocol; a request that succeeds reaches `Done` only through `Finish`, with nothing held (§3.2).
+- **Every failure goes to C's FAILED, by one function.** `TransferState::fail(self, err)` picks
+  the variant: `Failed(err)` without a connection (Init's setup, a wait for room), else `Done {
+  result: Err(..) }`, whose step judges it before ending it (`failed`, C's
+  `mstate_process_failed`). It goes by the state before FAILED: one made from DO to before DID
+  takes the times it skipped; a connection past DO is in no known state and is marked
+  (`Conn::stream_close`, nothing on one that multiplexes), one whose time ran out not trusted at
+  all, and FTP's past DO is left to its own end, its data connection being what failed. The end
+  is premature, what C passes `multi_done`, for time run out and for a failure before DO; an
+  application's own abort or refusal makes it so too (`is_premature`). An abort at the
+  request's last progress call, its exchange over, does not: the connection is kept, as C keeps
+  it. A connection never made
+  has its protocol's end all the same (`Unconnected`): a mail protocol says so and marks it, SSH
+  has a last progress pass made. A transfer already in `Failed`, `Done` with a failure or
+  `Completed` keeps its result, as `multi_done` runs once. A dead multi's transfers fail the same
+  way, ahead of their step.
+- **`abandon` is `remove`'s premature end**: past connecting, a last progress pass
+  (`Curl_pgrsDone`) with a watch of the connection's TLS objects lent, then the stream let go, a
+  connection past DO marked (`close_past_do`).
+- **`completed` is the one exit hook** (`mstate_process_completed`): the total time, the deadlines
+  cleared, the message and EASY_DONE queued, and MSGSENT, once for a transfer however many
+  requests it made.
 - **A pushed transfer starts in `Exchanging`** (`start_pushed`), given its lease and its
   request on the promised stream, owned by what the application's `MultiEvents::push` gave
   (§4.4). What can fail in its start comes last, so one that cannot start is set up as a
@@ -1264,40 +1279,45 @@ connection closes rather than carry it, the response ending at its head; less, a
 dropped on a connection kept.
 
 The pipeline and the done gate belong to the engine. Each protocol owns a `Pipeline`
-(accounting, the write handlers, held output) and drives it; the engine moves `Exchanging` to
-`Done` only when the protocol says `Done` and receiving is neither paused nor resumed with output
-yet to hand on, so a protocol cannot end a request whose output is still held, whatever it does
-with its own stages.
+(accounting, the write handlers, held output) and drives it. The engine moves `Exchanging` to
+`Finish` when the protocol says `Done`, and on from there only once receiving is neither paused
+nor resumed with output yet to hand on; it then tells the writers the output is over
+(`Pipeline::done`, C's `Curl_xfer_write_done`), which nothing else does. So a protocol cannot
+end a request whose output is still held, whatever it does with its own stages, and a request
+that failed says no end of its output.
 
 Which ways a request moves bytes (C's `req.io_flags`) is `Directions`, never stored: it is
 derived from the protocol's state where a pause is judged (`TransferState::directions`), none
-before DID and none from Done on (§3.6).
+before DID and none from Finish on (§3.6).
 
 ### 3.3 Transitions
 
 | From | To | Condition and work (C's order) |
 |---|---|---|
-| Init | Exchanging setup | pretransfer: fresh `TransferReport` (header store empties), cookies and resolve list, `Starts::op`; on failure `fail` → Completed |
+| Init | Exchanging setup | pretransfer: `Starts::op`, fresh `TransferReport` (header store empties), cookies and resolve list; on failure `fail` → Failed |
 | (setup) | Connecting / Exchanging / Pending | `Starts::single`; arm Total and Connect; `pool.acquire(route)` → `Connecting(lease)`, `Ready(lease)` (reused or `file:`), or `Wait`; a connection joined while another transfer is on it (`Pool::joined`, C's `attached_xfers > 1`) goes to ProtoConnect at once, its ends set, where one reused with none on it goes through Connecting |
 | Pending | Setup | `schedule_pending` (one per call, the pending queue's next, marked dirty): after a connection is given back, after a setup finds or makes one, when a transfer is removed, when a woken one fails, when a connection of the multi's changed (§3.5), as a new connection that multiplexes is made, and in DID over one; or its own step finding its time up ("PENDING handle timeout", after the timeout's failure is traced once) |
-| Setup | Connecting / Pending / Completed | the search again, as from setup; past its time (connect limit too), fails with the timeout traced a second time |
+| Setup | Connecting / Pending / Failed | the search again, as from setup; past its time (connect limit too), fails with the timeout traced a second time |
 | Connecting | ProtoConnect | the slot became `Open`; not advanced while `recv != Running` |
 | ProtoConnect | Do / ProtoConnecting / Done | over a reused connection, Do at once; else `ProtoState::connect` (`Connect::Done(ConnReady)` or `Waiting`); a failure is premature |
 | ProtoConnecting | Do / ProtoConnecting / Done | `connect` again, a pass each while `Waiting`; the connect limit judged after the step (§3.4), from STARTSINGLE (C's `Curl_is_connecting`), "Operation timed out …", the connection left as it is |
-| Do | DoResumed / Doing / DoingMore / Did / Done | prereq callback, then `ProtoState::make(DoPhase::Do)`: `DoStep::Did` made the request, `Doing` or `More` go on in that phase in the same pass, `Piece` (`file:`'s each piece read or written, C's one call: the step goes to DoResumed, which makes the next piece with no progress pass, no time check and no prereq, so the drive's clock read times each piece); DID entry marks PRETRANSFER (+POSTTRANSFER if nothing to send); a failure is Done, not premature |
+| Do | DoResumed / Doing / DoingMore / Did / Done | prereq callback, then `ProtoState::make(DoPhase::Do)`: `DoStep::Did` made the request, `Doing` or `More` go on in that phase in the same pass, `Piece` (`file:`'s each piece read or written, C's one call: the step goes to DoResumed, which makes the next piece with no progress pass, no time check and no prereq, so the drive's clock read times each piece); DID entry marks PRETRANSFER as DID's step runs (+POSTTRANSFER if nothing to send); a failure is Done, not premature; a send that failed over a reused connection is Retry |
 | Doing / DoingMore | Did / Doing / DoingMore / Done | `make(DoPhase::Doing / More)`, a pass each while it stays; DOING_MORE's `Doing` is DOMORE_GOBACK; a failure is Done, not premature; past the transfer's time, cut short with the connection closed (C's `mstate > MSTATE_DO`) |
-| Did | Exchanging / Done | past its time, fails (C's loop-top `multi_handle_timeout`; `file:` writes its whole upload first); Done at once if the protocol exchanges nothing more (`file:`, C's DID without sockets); an HTTP-family protocol yields once when more than one transfer is alive (C returns CURLM_OK there) |
-| Exchanging | Done | request complete with output not held, or a retry: `next` is Complete or Retry (Follow with redirects); FOLLOW_FAKE writes `report.redirect_url` |
+| Did | Exchanging / Finish | past its time, fails (C's loop-top `mstate_handle_timeout`; `file:` writes its whole upload first); Finish at once if the protocol exchanges nothing more (`file:`, C's DID without sockets); an HTTP-family protocol yields once when more than one transfer is alive (C returns CURLM_OK there) |
+| Exchanging | Finish / Retry | request complete, `next` what the protocol says follows; or nothing came over a reused connection, a receive failed there, or HTTP/1.1 is required |
+| Finish | Done | past its time, fails; the output held is handed on, rests while receiving is paused, then the writers are told it is over |
+| Retry | (leg) / Done | the retry counted and its connection closed, then `multi_done` and the next leg; the fifth fails |
 | connected | Done(Err) | progress callback abort |
-| any live | fail | an error, a timeout, `remove`, or a dead multi (AbortedByCallback) |
-| Done | (leg) / Completed / Done | `multi_done`'s order; Retry (and Follow) start the next leg, past its time at CONNECT failing there; rests while the protocol's `done` awaits its answer |
+| any live | Done(Err) / Failed | an error, a timeout, or a dead multi (AbortedByCallback) |
+| Failed | Completed | `multi_done`'s line alone |
+| Done | (leg) / Completed / Done | `Unfollowed` writes `report.redirect_url` first; `multi_done`'s order; Follow starts the next leg, past its time at CONNECT failing there; rests while the protocol's `done` awaits its answer |
 | Completed, message unread | Completed, message read | `info_read`, the drive to its end, `remove` |
 
 Each step but INIT's first checks the transfer's time, ahead of the state's work, as C's loop
-does at the top of each pass (`multi_handle_timeout`); `PassCheck::of` names every state, so
+does at the top of each pass (`mstate_handle_timeout`); `PassCheck::of` names every state, so
 that none can be added without saying how it is checked. CONNECT (Setup, and a leg's start
 within its step) counts the connect limit too; CONNECTING fails as the setup's handshake says
-it; PROTOCONNECT to RATELIMITING, and DONE after a request that went well, fail "Operation
+it; PROTOCONNECT to FINISH fail "Operation
 timed out …", the connection closed past DO. Unchecked: PENDING (its timer), DO's later
 pieces, a protocol that times its own DOING, and a request whose end has begun, each within
 one call of C's.
@@ -1359,7 +1379,7 @@ pub(crate) struct Starts { op: Instant, single: Instant }  // in Timings: TIMER_
   to whole milliseconds would fire before the state agrees and be spent, and not again once it
   has fired, as a transfer that stays in the state, paused, would be woken without end.
 - **The C behaviour is ported**: `start_leg` arms `Total` and `Connect` from the leg's start
-  (C arms EXPIRE_TIMEOUT and EXPIRE_CONNECTTIMEOUT at every SETUP, `multistate_setup`), and
+  (C arms EXPIRE_TIMEOUT and EXPIRE_CONNECTTIMEOUT at every SETUP, `mstate_process_setup`), and
   `time_left` judges the total limit from `Starts::op` and the connect limit (300 s when unset)
   from `Starts::single` (connect.c:70), in C's whole-millisecond arithmetic, where a limit
   reached exactly counts as passed by 1 ms. The connect timer is armed at every leg, with the
@@ -1590,7 +1610,7 @@ A request made again or redirected takes it too as it enters SETUP within the st
 loop passes again (`connections_changed`).
 The end of `perform` and `socket_action` takes it untraced. Apart from the note, a new
 connection that multiplexes lets one waiting look as it is made, before PROTOCONNECT
-(`multi_connecting`), and DID over one lets another (`multistate_did`).
+(`multi_connecting`), and DID over one lets another (`mstate_process_did`).
 
 **`run_single(id, now)`** moves the `Run` out of the slot, and loops
 while the step returns `Wake::Again`, or while the note is set and the transfer is not completed
@@ -1722,8 +1742,8 @@ The rules that keep this sound:
 - **Notifications** are dispatched at the end of `perform`/`socket_action` with no borrow live;
   `NotifyCx` borrows the whole multi minus the call-out entry points. A stale id resolves to
   nothing and is dropped; internal transfers are never passed (3107). A transfer queues `EasyDone`
-  as it enters DONE, or COMPLETED from short of DONE after COMPLETED's times (`mstate_enter_done`,
-  `mstate_enter_completed`), then at its step's end `InfoRead` if no other message was unread
+  as it enters DONE, or COMPLETED from short of DONE after COMPLETED's times (`mstate_process_done`,
+  `mstate_process_completed`), then at its step's end `InfoRead` if no other message was unread
   (`multi_addmsg`); removing one queues nothing. A kind is queued only while enabled and the host
   gives an `on_notify`, and delivered only if both still hold. Each one queued is traced as C's
   `[NTFY] add` (`EasyDone` on the transfer, `InfoRead` on the internal trace), and each delivered
@@ -1924,7 +1944,7 @@ again for as long as one call of C's `Curl_conn_connect` would go on (`multi/sta
 made. A new attempt's socket is looked at in the call that starts its connect (`Attempt::look`,
 `cf_tcp_connect`): one connected or refused by then, as over the loopback, is decided at once; one
 still under way ends the call, its socket waited on and announced to the socket callback. A transfer whose receiving is paused is not driven
-(`multistate_connecting`). The overall limit is judged before each drive, the connect limit
+(`mstate_process_connecting`). The overall limit is judged before each drive, the connect limit
 after it: by the race once its running attempts are polled (`ConnCx::connect_time_up`), and by
 the step's end for a setup waiting past the race (§3.4).
 
@@ -2956,7 +2976,7 @@ failure stopped where it would let go a file or channel never opened) and what t
 - **Places.** `Leased`, `Idle`, `Reserved` and `WithHandle`, and `Attached` for a connection
   that multiplexes (§4.4, "Ownership"). A transfer that only connects
   (`Options::connect_only`, `CURLOPT_CONNECT_ONLY` 1) never searches, is done once connected
-  without a request (`multistate_do`), and gives its connection back as `Finish::reserve`: the
+  without a request (`mstate_process_do`), and gives its connection back as `Finish::reserve`: the
   pool keeps it `Reserved`, whatever its protocol, unless it must close, as C keeps one with
   `bits.connect_only`. A reserved connection is never found, pruned, closed to make room or by
   the idle limit, but counts toward the limits (3231, 3232). The handle names it by its last
@@ -5253,7 +5273,7 @@ where the request goes and what a relative redirect resolves against (`request_u
 at the transfer's start, until a redirect followed with AUTOREFERER replaces it with the URL it
 came from, without credentials or fragment.
 A wildcard download (`CURLOPT_WILDCARDMATCH`, FTP's alone) is a run of requests too, each from
-INIT to DONE (`multistate_done`): one lists the directory, one gets each file the pattern
+INIT to DONE (`mstate_process_done`): one lists the directory, one gets each file the pattern
 matched, and a last finds nothing left, its DO making no request and the transfer going to
 COMPLETED without a DONE (`DoStep::Nothing`, `AfterRequest::Nothing`). What they share,
 `proto::ftp::Wildcard` (C's `data->wildcard`), is on `Run`, made as the first starts if the

@@ -250,7 +250,7 @@ witness: curl-core proto::file::tests::a_file_is_its_headers_then_its_body
 file: crates/curl-core/src/multi/state.rs
 witness: curl-core proto::file::tests::a_file_is_its_headers_then_its_body
 --- old
-            if !x.proto.exchanges() && !x.proto.holds_output() {
+            if !x.proto.exchanges() {
 --- new
             if false {
 
@@ -484,3 +484,22 @@ witness: curl-core proto::file::tests::a_file_sized_past_what_it_reads_is_done
     sized.size - sized.from > read && file.metadata().is_ok_and(|m| m.len() < sized.size)
 --- new
     sized.size - sized.from > read && file.metadata().is_ok_and(|m| m.len() <= sized.size)
+
+=== a file's output goes on while the application pauses
+file: crates/curl-core/src/deliver/mod.rs
+witness: curl-core proto::file::tests::a_file_is_held_while_the_application_pauses
+features: test-util,debug-hooks
+--- old
+    if cx.pause().recv == RecvPause::Stopped {
+        cx.pause_mut().recv = RecvPause::Held;
+--- new
+    if false {
+        cx.pause_mut().recv = RecvPause::Held;
+
+=== a file's held output is not said to be held
+file: crates/curl-core/src/proto/mod.rs
+witness: curl-core proto::file::tests::a_file_is_held_while_the_application_pauses
+features: test-util,debug-hooks
+--- old
+            ProtoState::File(ref f) => f.holds_output(),
+--- new

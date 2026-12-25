@@ -393,6 +393,8 @@ struct Slot<H: Host> {
     run: seat::Seat,
     /// Where it is in C's states, for the trace.
     mstate: mstate::MState,
+    /// The one before it (`mstate_prev`).
+    mstate_before: mstate::MState,
     /// The readers C would stack for the request's body, for the trace of
     /// a lift of the pause one of them asked for.
     readers: Option<Readers>,
@@ -1788,21 +1790,28 @@ impl<H: Host> Multi<H> {
             return;
         }
         let mut run = slot.run.take().expect("not already out");
-        if self.life == Life::Dead {
+        let failed = self.life == Life::Dead;
+        if failed {
             // A callback aborted the multi: every transfer fails.
             let unstarted = matches!(run.state, TransferState::Init);
-            // One waiting waits no longer (`mstate_enter_completed`).
+            // One waiting waits no longer (`mstate_process_completed`).
             if matches!(run.state, TransferState::Pending) {
                 let waited = self.pending.take(id);
                 assert!(waited, "a waiting transfer is queued");
             }
-            run.state = std::mem::replace(&mut run.state, TransferState::Init).fail_with_multi();
+            run.state = std::mem::replace(&mut run.state, TransferState::Init)
+                .fail(ErrorKind::AbortedByCallback);
             if unstarted {
                 state::complete_unstarted(slot.easy.easy_mut(edits), now);
             }
         }
         let mut cx = StepCx::new(id, self.rest(now, ev));
         cx.quic_armed = run.deadlines.armed(TimerKind::Quic);
+        // Into FAILED from where it was, before the loop
+        // (`multi_runsingle`'s look at `multi->dead`).
+        if failed && let Some((state, result)) = run.state.c_state() {
+            mstate::enter_with(&mut cx, state, result);
+        }
         // The clock is read before each step, as C reads it at the top of
         // `multi_runsingle`'s loop: a step that took time, a `file:`
         // transfer's or a slow handler's, is timed and checked as it ends.
@@ -2270,6 +2279,7 @@ fn seated<H: Host>(
         rate: RateLimits::default(),
         run: seat::Seat::new(Run::new()),
         mstate: mstate::MState::Init,
+        mstate_before: mstate::MState::Init,
         readers: None,
         closed: None,
         discard: false,

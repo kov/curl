@@ -208,7 +208,7 @@ fn a_file_is_its_headers_then_its_body() {
     let mut want: Vec<Event> = vec![Event::Progress(down(None, 0)); 2];
     want.extend(SMALL_HEADERS.map(|h| Event::Header(h.to_vec())));
     want.push(Event::Body(b"hello".to_vec()));
-    want.extend(vec![Event::Progress(down(Some(5), 5)); 5]);
+    want.extend(vec![Event::Progress(down(Some(5), 5)); 6]);
     assert_eq!(seen.events(), want);
     let report = e.report();
     assert_eq!(report.filetime(), Some(Y2K_NOON as i64));
@@ -255,7 +255,7 @@ fn a_large_file_is_read_in_pieces() {
     let total = Some(40000);
     let mut want = vec![down(None, 0); 2];
     want.extend([down(total, 16383), down(total, 32766)]);
-    want.extend(vec![down(total, 40000); 5]);
+    want.extend(vec![down(total, 40000); 6]);
     assert_eq!(seen.progress(), want);
 }
 
@@ -461,7 +461,7 @@ fn an_empty_file_is_its_headers() {
     assert_eq!(seen.body(), b"");
     // Its size is known: nothing.
     let mut want = vec![down(None, 0); 2];
-    want.extend(vec![down(Some(0), 0); 4]);
+    want.extend(vec![down(Some(0), 0); 5]);
     assert_eq!(seen.progress(), want);
 }
 
@@ -486,7 +486,7 @@ fn a_directory_is_its_names() {
     names.sort();
     assert_eq!(names, [&b"a\n"[..], b"bb\n"]);
     let mut want = vec![down(None, 0); 2];
-    want.extend(vec![down(None, 5); 4]);
+    want.extend(vec![down(None, 5); 5]);
     assert_eq!(seen.progress(), want);
     assert_eq!(e.report().sizes().download_expected(), None);
 }
@@ -556,7 +556,7 @@ fn a_file_that_cannot_be_stated_is_read_without_its_size() {
     assert_eq!(e.report().sizes().download_expected(), None);
     assert_eq!(e.report().filetime(), None);
     let mut want = vec![down(None, 0); 2];
-    want.extend(vec![down(None, 5); 5]);
+    want.extend(vec![down(None, 5); 6]);
     assert_eq!(seen.progress(), want);
     let (r, seen, e) = unstated(&s, |e| {
         e.options_mut().time_condition = Some(TimeCondition {
@@ -606,7 +606,7 @@ fn a_head_request_on_a_file_that_cannot_be_stated_reads_its_body() {
 
 /// A file that cannot be opened ends the transfer before a connection,
 /// without progress, and before its request: none of the request's
-/// times is taken (`mstate_enter_completed` from before DO).
+/// times is taken (`mstate_process_completed` from before DO).
 #[test]
 fn a_missing_file_cannot_be_read() {
     let s = Scratch::new("missing");
@@ -649,7 +649,7 @@ fn a_head_request_is_the_headers() {
     assert_eq!(seen.headers(), SMALL_HEADERS);
     assert_eq!(seen.body(), b"");
     let mut want = vec![down(None, 0); 2];
-    want.extend(vec![down(Some(5), 0); 3]);
+    want.extend(vec![down(Some(5), 0); 4]);
     assert_eq!(seen.progress(), want);
     assert_eq!(e.report().sizes().download_expected(), Some(5));
 }
@@ -757,6 +757,50 @@ fn a_pausing_write_fails() {
     let (mut e, _) = easy(&s.url("f"));
     e.options_mut().callbacks.write = Some(Handler::write(Pauser).unwrap());
     assert_eq!(run(e).0, Err(ErrorKind::WriteError));
+}
+
+/// An application that pauses receiving from its write handler, which
+/// takes what it was given, is given no more of a file until it lets it go
+/// on: the rest is held, the transfer waiting in FINISH (test 3452).
+#[test]
+fn a_file_is_held_while_the_application_pauses() {
+    #[derive(Clone, Default)]
+    struct PausesOnce(Arc<Lock<Vec<usize>>>);
+    impl WriteHandler for PausesOnce {
+        fn write(&self, cx: &mut crate::handler::WriteCx<'_>, b: &[u8]) -> Write {
+            let mut took = self.0.lock().unwrap();
+            took.push(b.len());
+            if took.len() == 1 {
+                let me = cx.me();
+                cx.pause(me, crate::deliver::PauseRequest::RECV).unwrap();
+            }
+            Write::Accepted
+        }
+    }
+    let s = Scratch::new("held");
+    s.file("f", &[b'A'; 40000], Y2K_NOON);
+    let (mut e, _) = easy(&s.url("f"));
+    let writes = PausesOnce::default();
+    e.options_mut().callbacks.write = Some(Handler::write(writes.clone()).unwrap());
+    let clock = ManualClock::new().unwrap();
+    let env = Env {
+        clock: Box::new(clock.clone()),
+        net: Box::new(FakeNet::new(clock)),
+        arena: ArenaPolicy::new(16, 0).unwrap(),
+        waker: None,
+    };
+    let mut m: Multi = Multi::with_env(env).unwrap();
+    let id = m.add(Box::new(e), (), &mut NoEvents).unwrap();
+    for _ in 0..3 {
+        m.perform(&mut NoEvents).unwrap();
+        assert!(m.info_read().is_none(), "held open");
+        assert_eq!(*writes.0.lock().unwrap(), [16383], "given no more");
+    }
+    m.pause(id, crate::deliver::PauseRequest::CONT, &mut NoEvents)
+        .unwrap();
+    m.perform(&mut NoEvents).unwrap();
+    assert_eq!(m.info_read().expect("over").result, Ok(()));
+    assert_eq!(writes.0.lock().unwrap().iter().sum::<usize>(), 40000);
 }
 
 /// Reads `left` bytes of `u`, as much as each read has room for.
@@ -894,7 +938,7 @@ fn an_upload_writes_the_file() {
     }
     let mut want = vec![up(0); 2];
     want.push(up(65536));
-    want.extend(vec![up(70000); 5]);
+    want.extend(vec![up(70000); 6]);
     assert_eq!(seen.progress(), want);
     assert_eq!(e.report().sizes().upload(), 70000);
     assert_eq!(e.report().sizes().upload_expected(), None);
@@ -1013,12 +1057,7 @@ fn a_download_is_timed_piece_by_piece() {
     assert_eq!(e.report().speeds().download(), 13333);
     assert_eq!(
         meter_lines(&stderr)[2..],
-        [
-            "  0      0   0      0   0      0      0      0                              0",
-            " 40  40000  40  16383   0      0  16383      0   00:02   00:01   00:01  16383",
-            " 81  40000  81  32766   0      0  16383      0   00:02   00:02          16383",
-            "100  40000 100  40000   0      0  13333      0   00:03   00:03          13333",
-        ]
+        ["100  40000 100  40000   0      0  13333      0   00:03   00:03          13333",]
     );
 }
 
@@ -1051,7 +1090,7 @@ fn a_download_past_its_time_limit_names_no_size() {
 /// A download whose time runs out after its last piece, as the
 /// application is told of its end, fails as the multi looks at it, which
 /// says what was received and not of how much: the size is only the
-/// progress's (`multi_handle_timeout`, `req.size` never set).
+/// progress's (`mstate_handle_timeout`, `req.size` never set).
 #[test]
 fn a_download_out_of_time_at_its_end_names_no_size() {
     /// Takes three seconds of the clock's time in its `slow`th call.
@@ -1129,12 +1168,7 @@ fn an_upload_is_timed_piece_by_piece() {
     assert_eq!(e.report().speeds().upload(), 23333);
     assert_eq!(
         meter_lines(&stderr)[2..],
-        [
-            "  0      0   0      0   0      0      0      0                              0",
-            "100  65536   0      0   0  65536      0  65536           00:01          65536",
-            "100  70000   0      0   0  70000      0  35000           00:02          35000",
-            "100  70000   0      0   0  70000      0  23333           00:03          23333",
-        ]
+        ["100  70000   0      0   0  70000      0  23333           00:03          23333",]
     );
 }
 
@@ -1419,9 +1453,9 @@ impl TextSink for Stderr {
 }
 
 /// The meter of a file's transfer, over within a second, is drawn once,
-/// at the start, and its line ended: the request never exchanges, so its
-/// last pass shows nothing new (C's `req.done` stays false), as C's
-/// `curl -o O file://...` prints.
+/// as it ends, and its line ended: nothing is drawn before PERFORMING,
+/// which a file's transfer passes over, as C's `curl -o O file://...`
+/// prints.
 #[test]
 fn a_file_draws_its_meter_once() {
     let s = Scratch::new("meter");
@@ -1435,7 +1469,7 @@ fn a_file_draws_its_meter_once() {
     let drawn = String::from_utf8(stderr.0.lock().unwrap().clone()).unwrap();
     assert_eq!(
         drawn,
-        "  % Total    % Received % Xferd  Average Speed  Time    Time    Time   Current\n                                 Dload  Upload  Total   Spent   Left   Speed\n\r  0      0   0      0   0      0      0      0                              0\n"
+        "  % Total    % Received % Xferd  Average Speed  Time    Time    Time   Current\n                                 Dload  Upload  Total   Spent   Left   Speed\n\r100      5 100      5   0      0  4.76M      0                          4.76M\n"
     );
 }
 

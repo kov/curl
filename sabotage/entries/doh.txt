@@ -412,12 +412,13 @@ file: crates/curl-core/src/multi/state.rs
 witness: curl-core multi::doh_tests::a_probe_tells_its_master_before_its_message_is_sent
 features: test-util debug-hooks
 --- old
-            if !internal {
-                mstate::enter(cx, MState::MsgSent);
-            }
---- new
-            let _ = internal;
+            mstate::easy_done(cx);
             mstate::enter(cx, MState::MsgSent);
+        }
+--- new
+            mstate::easy_done(cx);
+        }
+        mstate::enter(cx, MState::MsgSent);
 
 === a completed probe is told to its master unsaid
 file: crates/curl-core/src/multi/mod.rs

@@ -14,6 +14,7 @@ use curl_alloc::{OutOfMemory, TryArc, TryVec};
 use crate::conn::chain::{Chain, Head, SetupPoint};
 use crate::conn::io::{Closer, Events, Remote, ResolveFailure, SocketKey};
 use crate::conn::layer::{LayerAnswer, LayerCx, LayerQuery};
+use crate::conn::line::LineConn;
 use crate::conn::pool;
 use crate::conn::proxy::{self, Refused};
 use crate::conn::shutdown::ConnSettings;
@@ -55,8 +56,8 @@ use crate::conn::asyncs::Holder;
 use crate::proto::http::negotiate::Wants as AuthWants;
 use crate::proto::http1::follow;
 use crate::proto::http1::follow::Inherited;
-use crate::proto::{Before, Connect, DoPhase, DoStep, Ended, ProtoState, ProtoStep, Waiting};
-use crate::report::{Ends, Marked, Starts, Timer, TransferReport};
+use crate::proto::{Before, Connect, DoPhase, DoStep, ProtoState, ProtoStep, Unconnected, Waiting};
+use crate::report::{Ends, Starts, Timer, TransferReport};
 use crate::text::Text;
 use crate::time::{Instant, TimeLimit};
 use crate::tls::{TlsNative, TlsWait, Watch};
@@ -164,26 +165,19 @@ pub(crate) enum AskedBy {
 }
 
 /// The protocol is connected: the request is made in the next pass,
-/// which checks the time left first (`multistate_protoconnect`).
+/// which checks the time left first (`mstate_process_protoconnect`).
 fn enter_do(x: Attached) -> (TransferState, Wake) {
     (TransferState::Do(x), Wake::Again)
 }
 
-/// The request is made: about to send, or sent already with no body
-/// (`mstate_enter_did`).
-fn enter_did<H: Host>(x: Attached, cx: &mut StepCx<'_, H>) -> (TransferState, Wake) {
-    mstate::enter(cx, MState::Did);
-    cx.mark(Timer::PreTransfer);
-    let send = x.proto.wants_send(cx.easy().options());
-    if !send {
-        cx.mark(Timer::PostTransfer);
-    }
+/// The request is made: about to send, or sent already with no body.
+fn enter_did(x: Attached) -> (TransferState, Wake) {
     (TransferState::Did(x), Wake::Again)
 }
 
 /// The application's pre-request handler told of the connection a
 /// request is about to be made over: an abort fails the transfer
-/// (`multistate_do`'s `fprereq`).
+/// (`mstate_process_do`'s `fprereq`).
 fn prereq<H: Host>(cx: &mut StepCx<'_, H>) -> Result<(), ErrorKind> {
     let options = cx.easy().options();
     let Some(handler) = options.sockets.prereq.clone() else {
@@ -244,11 +238,13 @@ pub(crate) enum AfterRequest {
     Complete,
     /// The transfer is over without a request made: the wildcard
     /// download it is had no more to get. Its end is no DONE
-    /// (`multistate_do`'s skip to COMPLETED).
+    /// (`mstate_process_do`'s skip to COMPLETED).
     Nothing,
     /// The same URL is asked for again on a fresh connection, the reused
-    /// one having died (C's `FOLLOW_RETRY`).
-    Retry,
+    /// one having died (C's `FOLLOW_RETRY`). Its protocol's end is told
+    /// what the request came to: a request not sent leaves the protocol no
+    /// answer to await.
+    Retry(Result<(), ErrorKind>),
     /// The response's `Location:`, as the server gave it, is followed
     /// (C's `FOLLOW_REDIR`); `code` is the response's. A `reload` asks
     /// for the same URL again, to answer a challenge or drop `Expect:`:
@@ -259,6 +255,10 @@ pub(crate) enum AfterRequest {
         code: u16,
         reload: bool,
     },
+    /// The transfer is over; where the response's `Location:`, as the
+    /// server gave it, would have led is kept for the application (C's
+    /// `FOLLOW_FAKE`).
+    Unfollowed(Vec<u8>),
 }
 
 #[derive(Debug)]
@@ -286,7 +286,7 @@ pub(crate) enum TransferState {
     /// Making its request (DO).
     Do(Attached),
     /// Making its request, a piece of it made already
-    /// (`DoStep::Piece`): all one call of C's `multistate_do`, so no pass
+    /// (`DoStep::Piece`): all one call of C's `mstate_process_do`, so no pass
     /// of its loop starts between pieces, nor does DO begin again.
     DoResumed(Attached),
     /// The first half of its request under way, waiting (DOING).
@@ -301,8 +301,17 @@ pub(crate) enum TransferState {
     /// waited for on the sockets, until the limit's timer says
     /// (RATELIMITING).
     RateLimiting(Attached),
-    /// The request is over; the connection goes back at the next step.
+    /// The exchange is over, what it gave the application yet to be all
+    /// handed on, which waits while receiving is paused (FINISH).
+    Finish(Finishing),
+    /// To be made again, for the reason given, if it can be (RETRY).
+    Retry(Attached, RetryCause),
+    /// The request is over, its end to run at the next step, which gives
+    /// the connection back: well (DONE), with another to follow (FOLLOW),
+    /// or failed (FAILED).
     Done(Done),
+    /// Failed without a connection (FAILED).
+    Failed(ErrorKind),
     /// Over; its message is read or not. Terminal until removed.
     Completed(Completed),
 }
@@ -331,20 +340,63 @@ pub(crate) struct Attached {
     origin: Option<Origin>,
 }
 
+/// A request whose exchange is over, and what follows it once its output
+/// is handed on.
+#[derive(Debug)]
+pub(crate) struct Finishing {
+    x: Attached,
+    reached: Reached,
+    next: AfterRequest,
+}
+
+/// Why a request is to be made again (what C's RETRY is entered with).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum RetryCause {
+    /// Its exchange ended with nothing received.
+    Empty,
+    /// A receive failed, perhaps over a reused connection that closed as
+    /// it was reused.
+    Received,
+    /// Its request could not be sent over a reused connection.
+    Sent,
+    /// Its stream said HTTP/1.1 is required.
+    Http11,
+}
+
+impl RetryCause {
+    /// The exchange that came to this was over.
+    fn ended(self) -> bool {
+        self == RetryCause::Empty
+    }
+
+    /// What its protocol's end is told of the request.
+    fn end(self) -> Result<(), ErrorKind> {
+        match self {
+            RetryCause::Sent => Err(ErrorKind::SendError),
+            RetryCause::Empty | RetryCause::Received | RetryCause::Http11 => Ok(()),
+        }
+    }
+
+    /// What the state it was found in came to, as C says it entering
+    /// RETRY: DO's failure is not said.
+    fn result(self) -> Result<(), ErrorKind> {
+        match self {
+            RetryCause::Empty | RetryCause::Sent => Ok(()),
+            RetryCause::Received => Err(ErrorKind::RecvError),
+            RetryCause::Http11 => Err(ErrorKind::Http2Stream),
+        }
+    }
+}
+
 #[derive(Debug)]
 pub(crate) struct Done {
     lease: ConnLease,
     /// The protocol, to say its last of the request; none if it never
     /// connected over the connection.
     proto: Option<ProtoState>,
-    /// Whether the chain of writers of a protocol dropped before it
-    /// connected was made (C's `req.writer.stack`): HTTP's is, its header
-    /// collector installed as the connection is set up. Read only without
-    /// `proto`, whose pipeline says it otherwise (`chain_made`).
-    unconnected_chain: bool,
+    /// What the end of one that never did comes to.
+    unconnected: Unconnected,
     result: Result<(), ErrorKind>,
-    /// How it came to its end.
-    how: HowEnded,
     reached: Reached,
     /// The host connected to, if any, as a connection kept names it.
     origin: Option<Origin>,
@@ -363,21 +415,6 @@ pub(crate) struct Done {
     ending: Ending,
 }
 
-/// How a request came to its end, as whoever ended it says: what it came
-/// to, its result, may make it a premature one besides (`is_premature`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum HowEnded {
-    /// In its own course, well or not (`multi_done`'s `premature` false).
-    InCourse,
-    /// Before it was complete: it failed, its time ran out or it was taken
-    /// out of the multi (`premature` true).
-    CutShort,
-    /// The application ended the transfer at a progress pass, which C
-    /// takes to DONE, no premature end as asked (`is_finished`), where any
-    /// other failure ends in the state it was found in.
-    Aborted,
-}
-
 /// How far a request's end (`multi_done`) is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Ending {
@@ -385,11 +422,12 @@ enum Ending {
     Ahead,
     /// Begun, its protocol's `done` awaiting the last answer, which C
     /// reads blocking (`imap_block_statemach`): the transfer waits in
-    /// DONE for what the protocol waits for.
-    Waiting,
+    /// the state its end began in for what the protocol waits for.
+    /// Whether the end was a premature one as asked goes with it.
+    Waiting { premature: bool },
     /// Begun, and the protocol's wait given up, the transfer failed or
     /// taken out of the multi meanwhile: its connection, left within an
-    /// answer, closes.
+    /// answer, closes, the end premature.
     Cut,
 }
 
@@ -397,14 +435,16 @@ impl Done {
     /// The end of a request whose connection was never made, its setup
     /// `c` failed with `result` or given up: what is left of the setup
     /// goes with the request's end.
-    fn unmade(mut c: Connecting, result: Result<(), ErrorKind>) -> Done {
+    fn unmade(c: Connecting, result: Result<(), ErrorKind>) -> Done {
         Done {
-            unconnected_chain: c.proto.pipeline_mut().is_some_and(|p| p.made()),
-            record: c.record_lookup.take(),
+            record: c.record_lookup,
+            unconnected: match c.lease.holding().and_then(ConnSlot::line) {
+                Some(LineConn::Ftp(pc)) => Unconnected::FtpLogin(pc.state()),
+                _ => c.proto.unconnected(),
+            },
             lease: c.lease,
             proto: None,
             result,
-            how: HowEnded::CutShort,
             reached: Reached::Short,
             origin: Some(c.route.origin),
             next: AfterRequest::Complete,
@@ -414,12 +454,11 @@ impl Done {
         }
     }
 
-    /// Whether the request's chain of writers was made, which its end is
-    /// said of (`Curl_cw_out_done`).
-    fn chain_made(&mut self) -> bool {
-        match self.proto.as_mut() {
-            Some(proto) => proto.pipeline_mut().is_some_and(|p| p.made()),
-            None => self.unconnected_chain,
+    /// What its protocol's end is told it came to.
+    fn told(&self) -> Result<(), ErrorKind> {
+        match self.next {
+            AfterRequest::Retry(told) => self.result.and(told),
+            _ => self.result,
         }
     }
 
@@ -433,18 +472,26 @@ impl Done {
         self.result.and(done)
     }
 
-    /// Another request follows this one from PERFORMING, whatever its end
-    /// comes to (`(void)multi_done`): a retry from DO was failing already.
+    /// Another request follows this one, whatever its end comes to
+    /// (`(void)multi_done`).
     fn goes_on(&self) -> bool {
         self.result.is_ok()
-            && matches!(self.next, AfterRequest::Retry | AfterRequest::Follow { .. })
+            && matches!(
+                self.next,
+                AfterRequest::Retry(_) | AfterRequest::Follow { .. }
+            )
+    }
+
+    /// Its protocol's last answer is awaited.
+    fn waits(&self) -> bool {
+        matches!(self.ending, Ending::Waiting { .. })
     }
 
     /// The next request is to send the body again: a retry always rewinds
     /// it (`Curl_retry_request`), a request the response asks for as the
     /// protocol decided (`Curl_creader_will_rewind`).
     fn rewinding(&self) -> bool {
-        self.next == AfterRequest::Retry
+        matches!(self.next, AfterRequest::Retry(_))
             || self.proto.as_ref().is_some_and(ProtoState::rewinds_upload)
     }
 }
@@ -671,7 +718,9 @@ impl TransferState {
             | TransferState::DoingMore(x)
             | TransferState::Did(x)
             | TransferState::Exchanging(x)
-            | TransferState::RateLimiting(x) => Some(x),
+            | TransferState::RateLimiting(x)
+            | TransferState::Finish(Finishing { x, .. })
+            | TransferState::Retry(x, _) => Some(x),
             _ => None,
         }
     }
@@ -686,7 +735,9 @@ impl TransferState {
             | TransferState::DoingMore(x)
             | TransferState::Did(x)
             | TransferState::Exchanging(x)
-            | TransferState::RateLimiting(x) => Some(x),
+            | TransferState::RateLimiting(x)
+            | TransferState::Finish(Finishing { x, .. })
+            | TransferState::Retry(x, _) => Some(x),
             _ => None,
         }
     }
@@ -722,7 +773,7 @@ impl TransferState {
     /// Whether its request's end waits for its protocol's last answer.
     #[cfg(debug_assertions)]
     pub(crate) fn awaits_end(&self) -> bool {
-        matches!(self, TransferState::Done(d) if d.ending == Ending::Waiting)
+        matches!(self, TransferState::Done(d) if d.waits())
     }
 
     pub(crate) fn is_completed(&self) -> bool {
@@ -759,7 +810,7 @@ impl TransferState {
             | TransferState::Did(x)
             | TransferState::Exchanging(x)
             | TransferState::RateLimiting(x) => x.proto.due().map(|at| (x.proto.due_timer(), at)),
-            TransferState::Done(d) if d.ending == Ending::Waiting => d
+            TransferState::Done(d) if d.waits() => d
                 .proto
                 .as_ref()
                 .and_then(ProtoState::due)
@@ -768,56 +819,14 @@ impl TransferState {
         }
     }
 
-    /// End the transfer with `err`: through `Done` if it holds a
-    /// connection, straight to `Completed` if not. A transfer already
-    /// finishing keeps its result, as `multi_done` runs once.
-    ///
-    /// One failed as it exchanges leaves its connection in no known state,
-    /// so that is marked to close (`multistate_performing`,
-    /// `multistate_ratelimiting`). C leaves the mark to FTP's own end,
-    /// which sets it for any premature one, and passes over an HTTP/2
-    /// stream's failure, whose connection multiplexes: neither shows.
-    pub(crate) fn fail(mut self, err: ErrorKind) -> TransferState {
-        if let TransferState::Exchanging(x) | TransferState::RateLimiting(x) = &mut self {
-            x.lease.get().stream_close();
-        }
-        self.end(err)
-    }
-
-    /// The transfer fails with its multi, which a callback aborted: its
-    /// request's end is no premature one as asked, and its connection
-    /// is not marked (`multi_runsingle` as `multi->dead`).
-    pub(in crate::multi) fn fail_with_multi(self) -> TransferState {
-        match self.end(ErrorKind::AbortedByCallback) {
-            TransferState::Done(mut d) => {
-                d.how = HowEnded::InCourse;
-                TransferState::Done(d)
-            }
-            s => s,
-        }
-    }
-
-    /// The transfer's connection, if it is past DO, is in no known state,
-    /// whatever its scheme: it closes, unless it multiplexes
-    /// (`multi_handle_timeout`, `curl_multi_remove_handle`).
-    fn close_past_do(&mut self) {
-        let lease = match self {
-            TransferState::Doing(x)
-            | TransferState::DoingMore(x)
-            | TransferState::Did(x)
-            | TransferState::Exchanging(x)
-            | TransferState::RateLimiting(x) => &mut x.lease,
-            TransferState::Done(d) => &mut d.lease,
-            _ => return,
-        };
-        lease.get().stream_close();
-    }
-
-    /// As `fail`, its connection left as it is marked.
-    fn end(self, err: ErrorKind) -> TransferState {
+    /// The transfer fails with `err`, to FAILED, which ends its request
+    /// (`multistate_error`). One already failed or completed keeps its
+    /// result, as does a request whose end has begun: a protocol's wait
+    /// within it is given up.
+    pub(crate) fn fail(self, err: ErrorKind) -> TransferState {
         match self {
             TransferState::Init | TransferState::Pending | TransferState::Setup => {
-                TransferState::Completed(Completed { outcome: Err(err) })
+                TransferState::Failed(err)
             }
             TransferState::Connecting(c) | TransferState::LoggingIn(LoggingIn { setup: c, .. }) => {
                 TransferState::Done(Done::unmade(c, Err(err)))
@@ -830,48 +839,47 @@ impl TransferState {
             | TransferState::DoingMore(x)
             | TransferState::Did(x)
             | TransferState::Exchanging(x)
-            | TransferState::RateLimiting(x) => {
-                TransferState::Done(x.done(Err(err), HowEnded::CutShort, Reached::Short))
-            }
-            // Its protocol's wait is given up, the first failure kept.
-            TransferState::Done(mut d) if d.ending == Ending::Waiting => {
-                d.lease.get().mark_close();
-                d.ending = Ending::Cut;
+            | TransferState::RateLimiting(x)
+            | TransferState::Finish(Finishing { x, .. })
+            | TransferState::Retry(x, _) => TransferState::Done(x.done(Err(err), Reached::Short)),
+            TransferState::Done(mut d) => {
+                if d.waits() {
+                    d.lease.get().mark_close();
+                    d.ending = Ending::Cut;
+                }
                 if d.result.is_ok() {
                     d.result = Err(err);
                 }
                 TransferState::Done(d)
             }
-            s @ (TransferState::Done(_) | TransferState::Completed(_)) => s,
+            s @ (TransferState::Failed(_) | TransferState::Completed(_)) => s,
         }
     }
 
-    /// Its request is over otherwise than whole, which C ends within the
-    /// call that ended it, in no state of its own.
-    fn ends_unshown(&self) -> bool {
-        matches!(self, TransferState::Done(_)) && self.c_state().is_none()
+    /// The transfer's connection, if it is past DO, is in no known state,
+    /// whatever its scheme: it closes, unless it multiplexes
+    /// (`curl_multi_remove_handle`).
+    fn close_past_do(&mut self) {
+        let lease = match self {
+            TransferState::Doing(x)
+            | TransferState::DoingMore(x)
+            | TransferState::Did(x)
+            | TransferState::Exchanging(x)
+            | TransferState::RateLimiting(x)
+            | TransferState::Finish(Finishing { x, .. })
+            | TransferState::Retry(x, _) => &mut x.lease,
+            TransferState::Done(d) => &mut d.lease,
+            _ => return,
+        };
+        lease.get().stream_close();
     }
 
-    /// End the transfer with `err`, the application's abort at a progress
-    /// pass: C marks its connection's stream closed and goes to DONE, its
-    /// request's end no premature one (`is_finished`).
-    fn abort(self, err: ErrorKind) -> TransferState {
-        match self.end(err) {
-            TransferState::Done(mut d) => {
-                d.lease.get().stream_close();
-                d.how = HowEnded::Aborted;
-                TransferState::Done(d)
-            }
-            s => s,
-        }
-    }
-
-    /// Where the transfer is in C's states, when the engine's say: a
-    /// request ended otherwise than whole stays where it ended, as it is
-    /// done with there, unless a progress pass aborted it.
-    fn c_state(&self) -> Option<MState> {
-        Some(match self {
-            TransferState::Init => return None,
+    /// Where the transfer is in C's states, and what the one before it
+    /// came to, when the engine's say: a request whose end has begun
+    /// stays in the state it began in.
+    pub(crate) fn c_state(&self) -> Option<(MState, Result<(), ErrorKind>)> {
+        let state = match self {
+            TransferState::Init | TransferState::Completed(_) => return None,
             TransferState::Pending => MState::Pending,
             TransferState::Setup => MState::Connect,
             TransferState::Connecting(_) | TransferState::LoggingIn(_) => MState::Connecting,
@@ -883,14 +891,19 @@ impl TransferState {
             TransferState::Did(_) => MState::Did,
             TransferState::Exchanging(_) => MState::Performing,
             TransferState::RateLimiting(_) => MState::RateLimiting,
-            TransferState::Done(d)
-                if d.how == HowEnded::Aborted
-                    || d.result.is_ok() && matches!(d.next, AfterRequest::Complete) =>
-            {
-                MState::Done
+            TransferState::Finish(_) => MState::Finish,
+            TransferState::Retry(_, cause) => return Some((MState::Retry, cause.result())),
+            TransferState::Done(d) if d.ending != Ending::Ahead => return None,
+            TransferState::Done(Done { result: Err(e), .. }) | TransferState::Failed(e) => {
+                return Some((MState::Failed, Err(*e)));
             }
-            TransferState::Done(_) | TransferState::Completed(_) => return None,
-        })
+            TransferState::Done(d) => match d.next {
+                AfterRequest::Follow { .. } | AfterRequest::Unfollowed(_) => MState::Follow,
+                AfterRequest::Retry(_) => MState::Retry,
+                AfterRequest::Complete | AfterRequest::Nothing => MState::Done,
+            },
+        };
+        Some((state, Ok(())))
     }
 
     /// Take the transfer out of the multi before it completed: its
@@ -912,7 +925,10 @@ impl TransferState {
                 assert!(waited, "a waiting transfer is queued");
                 return;
             }
-            TransferState::Init | TransferState::Setup | TransferState::Completed(_) => return,
+            TransferState::Init
+            | TransferState::Setup
+            | TransferState::Failed(_)
+            | TransferState::Completed(_) => return,
             TransferState::Connecting(c) | TransferState::LoggingIn(LoggingIn { setup: c, .. }) => {
                 Done::unmade(c, Ok(()))
             }
@@ -924,16 +940,16 @@ impl TransferState {
             | TransferState::DoingMore(x)
             | TransferState::Did(x)
             | TransferState::Exchanging(x)
-            | TransferState::RateLimiting(x) => x.done(Ok(()), HowEnded::CutShort, Reached::Short),
+            | TransferState::RateLimiting(x)
+            | TransferState::Finish(Finishing { x, .. })
+            | TransferState::Retry(x, _) => x.done(Ok(()), Reached::Short),
             // Taken out as its protocol awaits its last answer: the wait
             // is given up, the end premature, so the connection closes.
             TransferState::Done(mut d) => {
-                assert_eq!(
-                    d.ending,
-                    Ending::Waiting,
+                assert!(
+                    d.waits(),
                     "a request's end is run by the step that reaches it"
                 );
-                d.how = HowEnded::CutShort;
                 d.ending = Ending::Cut;
                 d
             }
@@ -941,11 +957,10 @@ impl TransferState {
         // A protocol whose end awaits its last answer even for a request
         // cut short (`smtp_done` after a mail's body, sent or not) has the
         // wait given up at once, as for one taken out as it waited.
-        let ended = match multi_done(cx, http, done) {
+        let ended = match multi_done(cx, http, done, true) {
             Err(mut waiting) => {
-                waiting.how = HowEnded::CutShort;
                 waiting.ending = Ending::Cut;
-                multi_done(cx, http, waiting)
+                multi_done(cx, http, waiting, true)
             }
             ended => ended,
         };
@@ -966,26 +981,33 @@ struct RequestEnd {
 /// The request is over, whole, failed or taken out of the multi
 /// (`multi_done`): the protocol says its last, the progress its last,
 /// the output and the request end, and the connection goes back. A
-/// protocol that awaits its last answer leaves it waiting in DONE,
-/// given back to be run again as what it waits for comes.
+/// protocol that awaits its last answer leaves it waiting, given back to
+/// be run again as what it waits for comes. `asked` says whether the end
+/// is asked for as a premature one, as its beginning did if it goes on.
 fn multi_done<H: Host>(
     cx: &mut StepCx<'_, H>,
     http: &mut Inherited,
     mut d: Done,
+    asked: bool,
 ) -> Result<RequestEnd, Done> {
     // A key's connection is in its place outside a step, as a removed
     // transfer's is.
     cx.rest.caches.pool.check_out(&mut d.lease);
-    // Whether the request was cut short is decided by how it ended, not
-    // by the protocol's last word, which comes first.
-    let cut_short = d.how == HowEnded::CutShort;
-    let mut premature = cut_short || is_premature(d.result);
+    let cut_short = match d.ending {
+        Ending::Ahead => asked,
+        Ending::Waiting { premature } => premature,
+        Ending::Cut => true,
+    };
+    // Decided by the request's result, not by its protocol's last word.
+    let told = d.told();
+    let premature = cut_short || is_premature(told);
     let exchanged = d.reached == Reached::Exchanged;
     // What C's `multi_done` comes to itself (its `result`): the
-    // protocol's DONE's, else the request's own; then the progress's and
-    // the output's. The request's end is said only if it is a success,
-    // whatever the request's own.
-    let mut done = d.result;
+    // protocol's DONE's, else the request's own; then the progress's. The
+    // request's end is said only if it is a success, whatever the
+    // request's own.
+    let mut done = told;
+    cx.easy_mut().ended = true;
     match d.ending {
         Ending::Ahead => {
             mstate::trace(
@@ -994,7 +1016,7 @@ fn multi_done<H: Host>(
                 // premature.
                 format_args!(
                     "multi_done: status: {} prem: {} done: 0",
-                    trace::Code(d.result),
+                    trace::Code(told),
                     u8::from(cut_short)
                 ),
             );
@@ -1036,15 +1058,7 @@ fn multi_done<H: Host>(
                 _ => false,
             });
             if let Some(proto) = d.proto.as_mut() {
-                match proto.done(
-                    cx,
-                    &mut d.lease,
-                    d.result,
-                    premature,
-                    &d.next,
-                    http,
-                    exchanged,
-                ) {
+                match proto.done(cx, &mut d.lease, told, premature, &d.next, http, exchanged) {
                     // The transfer's own failure stands over DONE's
                     // (`multi_done`'s callers: `if(!result) result = rc`).
                     crate::proto::Finish::Done(result) => {
@@ -1052,13 +1066,31 @@ fn multi_done<H: Host>(
                         d.result = d.done_with(result);
                     }
                     crate::proto::Finish::Waiting => {
-                        d.ending = Ending::Waiting;
+                        d.ending = Ending::Waiting {
+                            premature: cut_short,
+                        };
                         return Err(d);
                     }
                 }
+            } else if let Err(e) = d.result {
+                // In FAILED, one whose connection was never made has its
+                // protocol's end too.
+                match d.unconnected {
+                    Unconnected::Says(mail) => mail.say(cx, e),
+                    Unconnected::FtpLogin(state) => crate::proto::ftp::login_done(cx, state, e),
+                    _ => {}
+                }
+                if matches!(d.unconnected, Unconnected::Fine | Unconnected::ShowsFine) {
+                    done = Ok(());
+                }
+                if matches!(d.unconnected, Unconnected::Shows | Unconnected::ShowsFine)
+                    && let Err(e) = progress::finish(cx, false)
+                {
+                    done = Err(e);
+                }
             }
         }
-        Ending::Waiting => {
+        Ending::Waiting { .. } => {
             let proto = d.proto.as_mut().expect("only a protocol waits as it ends");
             match proto.finishing(cx, &mut d.lease, exchanged) {
                 crate::proto::Finish::Done(result) => {
@@ -1081,17 +1113,9 @@ fn multi_done<H: Host>(
     {
         done = done.and(Err(e));
         if d.result.is_ok() && !d.goes_on() {
+            // Its exchange is over: the connection is not closed for it.
             d.result = Err(e);
-            premature |= is_premature(d.result);
         }
-    }
-    if d.chain_made() {
-        let pipeline = d.proto.as_mut().and_then(ProtoState::pipeline_mut);
-        let ended = crate::deliver::Pipeline::done(pipeline, cx);
-        // The transfer's own failure stands over the output's
-        // (`Curl_1st_fatal`).
-        done = done.and(ended);
-        d.result = d.done_with(ended);
     }
     let max_age = cx.easy().options().limits.reuse.dns_max_age;
     let kept = cx.rest.kept(cx.me, Kind::Names);
@@ -1127,7 +1151,10 @@ fn multi_done<H: Host>(
         }
     }
     let judged = d.proto.is_some();
-    release(cx, d.lease, premature, judged, d.origin.as_ref());
+    // One never up is closed as it is, its mark only said.
+    let marked = d.unconnected.marks() || d.result == Err(ErrorKind::OperationTimedout);
+    let marked = !judged && marked;
+    release(cx, d.lease, premature, (judged, marked), d.origin.as_ref());
     // A resolve the setup still had went with it.
     cx.libraries_closed();
     // The `.netrc` the request read is let go of: the next reads the
@@ -1170,13 +1197,13 @@ fn client_start<H: Host>(cx: &mut StepCx<'_, H>) {
 /// (`Curl_cpool_return`, `cpool_conn_close`).
 ///
 /// `judged` says its protocol's DONE ran, which closes a connection its
-/// exchange left mid-way; one whose setup failed, FTP's login cut short
-/// among them, is closed unmarked (`cf_ftp_connect`).
+/// exchange left mid-way; one whose setup failed is closed unmarked, or
+/// `marked` to.
 fn release<H: Host>(
     cx: &mut StepCx<'_, H>,
     lease: ConnLease,
     premature: bool,
-    judged: bool,
+    (judged, marked): (bool, bool),
     origin: Option<&Origin>,
 ) {
     // The connection's objects go with its lease: the step lends them no
@@ -1215,7 +1242,7 @@ fn release<H: Host>(
     let home = lease.home().clone();
     let closes = match judged {
         true => lease.closes(),
-        false => lease.marked_to_close(),
+        false => marked || lease.marked_to_close(),
     };
     let multiplex = u8::from(lease.multiplexes());
     let (released, owed) = match home {
@@ -1443,7 +1470,7 @@ impl TransferState {
                     }
                 }
             }
-            TransferState::Done(d) if d.ending == Ending::Waiting => {
+            TransferState::Done(d) if d.waits() => {
                 let proto = d.proto.as_ref().expect("only a protocol waits as it ends");
                 if let Some(slot) = pool.slot_of(&d.lease) {
                     let events = slot.adjust_pollset(proto.waits(Waiting::Done, slot.line()), None);
@@ -1952,13 +1979,12 @@ impl fmt::Display for FdEvents {
 }
 
 impl Attached {
-    fn done(self, result: Result<(), ErrorKind>, how: HowEnded, reached: Reached) -> Done {
+    fn done(self, result: Result<(), ErrorKind>, reached: Reached) -> Done {
         Done {
             lease: self.lease,
             proto: Some(self.proto),
-            unconnected_chain: false,
+            unconnected: Unconnected::default(),
             result,
-            how,
             reached,
             origin: self.origin,
             next: AfterRequest::Complete,
@@ -1987,15 +2013,24 @@ impl Attached {
     fn nothing(self) -> Done {
         Done {
             next: AfterRequest::Nothing,
-            ..self.done(Ok(()), HowEnded::InCourse, Reached::Short)
+            ..self.done(Ok(()), Reached::Short)
         }
     }
 
     /// The request is over, to be made again on a fresh connection.
-    fn retried(self, result: Result<(), ErrorKind>, reached: Reached) -> Done {
+    fn retried(self, cause: RetryCause) -> Done {
         Done {
-            next: AfterRequest::Retry,
-            ..self.done(result, HowEnded::InCourse, reached)
+            next: AfterRequest::Retry(cause.end()),
+            ..self.done(Ok(()), Reached::Short)
+        }
+    }
+
+    /// The output is all handed on, its writers told so
+    /// (`Curl_xfer_write_done`), if the request made any.
+    fn write_done<H: Host>(&mut self, cx: &mut StepCx<'_, H>) -> Result<(), ErrorKind> {
+        match self.proto.pipeline_mut() {
+            Some(pipeline) if pipeline.made() => pipeline.done(cx),
+            _ => Ok(()),
         }
     }
 }
@@ -2028,10 +2063,8 @@ pub(super) fn connections_changed<H: Host>(run: &mut Run, cx: &mut StepCx<'_, H>
 /// said first, and lets one waiting look again (`multi_runsingle`'s
 /// `multi_ischanged`).
 pub(crate) fn step<H: Host>(run: &mut Run, cx: &mut StepCx<'_, H>) -> Wake {
-    // A completed transfer's run is over: C's loop has ended
-    // (`handle_completed`). A request ending otherwise than whole ends in
-    // the step that ended it, as C's does (`is_finished`).
-    if !run.state.is_completed() && !run.state.ends_unshown() {
+    // A completed transfer's run is over.
+    if !run.state.is_completed() {
         connections_changed(run, cx);
     }
     if let Some(lease) = run.state.lease_mut() {
@@ -2094,7 +2127,7 @@ pub(crate) fn step<H: Host>(run: &mut Run, cx: &mut StepCx<'_, H>) -> Wake {
 }
 
 fn step_lent<H: Host>(run: &mut Run, cx: &mut StepCx<'_, H>) -> Wake {
-    // Alive from its first step (`multistate_init`); a socket callback's
+    // Alive from its first step (`mstate_process_init`); a socket callback's
     // abort ends the step there.
     if matches!(run.state, TransferState::Init) && !run.alive {
         run.alive = true;
@@ -2118,40 +2151,48 @@ fn step_lent<H: Host>(run: &mut Run, cx: &mut StepCx<'_, H>) -> Wake {
     let wake = if within_do {
         wake
     } else {
-        // C's switch changes the state before its loop's progress pass
-        // (`is_finished`), so the change is traced ahead of the meter.
-        if let Some(state) = run.state.c_state() {
-            mstate::enter(cx, state);
+        // C's switch changes the state before its loop's progress pass,
+        // so the change is traced ahead of the meter.
+        if let Some((state, result)) = run.state.c_state() {
+            mstate::enter_with(cx, state, result);
         }
         let wake = connect_limit_after_step(&mut run.state, wake, cx);
         progress_after_step(&mut run.state, wake, cx)
     };
     if run.state.is_completed() {
-        // Its message is ready at once (`handle_completed`). One of the
-        // multi's own tells its master first, as the step is over.
-        if cx.mstate() != MState::MsgSent {
-            let from = cx.mstate();
-            mstate::enter(cx, MState::Completed);
-            mstate::completed_from(cx, from);
-            timers_cleared(run, cx);
-            let internal = cx
-                .rest
-                .tell
-                .slots
-                .get(cx.me)
-                .is_some_and(|slot| slot.owner.is_internal());
-            if !internal {
-                mstate::enter(cx, MState::MsgSent);
-            }
-        }
-        // Done: no longer alive (`multi_done`'s MSGSENT).
-        if std::mem::replace(&mut run.alive, false) {
-            cx.rest.tell.went(&mut *cx.rest.events);
-        }
-    } else if let Some(state) = run.state.c_state() {
-        mstate::enter(cx, state);
+        completed(run, cx);
+    } else if let Some((state, result)) = run.state.c_state() {
+        mstate::enter_with(cx, state, result);
     }
     wake
+}
+
+/// The transfer entered COMPLETED, and goes through it to its last state
+/// at once (`mstate_process_completed`): its time is taken, its timers
+/// go, and its message is ready. One of the multi's own tells its master
+/// first, as the step is over.
+fn completed<H: Host>(run: &mut Run, cx: &mut StepCx<'_, H>) {
+    if cx.mstate() != MState::MsgSent {
+        mstate::enter(cx, MState::Completed);
+        connections_changed(run, cx);
+        let now = cx.now();
+        cx.report_mut().timings_mut().completed(now);
+        timers_cleared(run, cx);
+        let internal = cx
+            .rest
+            .tell
+            .slots
+            .get(cx.me)
+            .is_some_and(|slot| slot.owner.is_internal());
+        if !internal {
+            mstate::easy_done(cx);
+            mstate::enter(cx, MState::MsgSent);
+        }
+    }
+    // Done: no longer alive.
+    if std::mem::replace(&mut run.alive, false) {
+        cx.rest.tell.went(&mut *cx.rest.events);
+    }
 }
 
 /// The work of a step for a transfer in `state`, its time checked
@@ -2167,10 +2208,10 @@ fn step_state<H: Host>(
             let now = cx.rest.now;
             cx.report_mut().restart(now);
             *cx.speedometer_mut() = Speedometer::default();
+            cx.mark(Timer::StartOp);
             let next = match pretransfer(run, cx) {
                 Ok(url) => {
                     mstate::enter(cx, MState::Setup);
-                    cx.mark(Timer::StartOp);
                     let received = Received::of(cx.easy().report());
                     match url {
                         Ok(url) => start_leg(run, cx, url, false, received),
@@ -2179,26 +2220,18 @@ fn step_state<H: Host>(
                 }
                 Err(kind) => TransferState::Init.fail(kind),
             };
-            if next.is_completed() {
-                complete(cx, now);
-            }
             (next, Wake::Again)
         }
         TransferState::Pending => pending(cx),
         TransferState::Setup => {
             // Let out of PENDING by another transfer (`multi_schedule_pending`).
             mstate::enter(cx, MState::Connect);
-            let now = cx.rest.now;
-            let next = leg::set_out_again(run, cx);
-            if next.is_completed() {
-                complete(cx, now);
-            }
-            (next, Wake::Again)
+            (leg::set_out_again(run, cx), Wake::Again)
         }
         TransferState::Connecting(c) => connecting(run, c, cx),
         TransferState::LoggingIn(l) => connecting::logging_in(run, l, cx),
         // A reused connection's protocol connected as it was made
-        // (`multistate_protoconnect`, `bits.reuse`).
+        // (`mstate_process_protoconnect`, `bits.reuse`).
         TransferState::ProtoConnect(x) if x.lease.conn().reused() => enter_do(x),
         TransferState::ProtoConnect(mut x) => {
             match x
@@ -2212,11 +2245,7 @@ fn step_state<H: Host>(
                 }
                 Ok(Connect::Done(_ready)) => enter_do(x),
                 Ok(Connect::Waiting) => (TransferState::ProtoConnecting(x), Wake::Again),
-                // Cut short (`multistate_protoconnect`).
-                Err(e) => (
-                    TransferState::Done(x.done(Err(e), HowEnded::CutShort, Reached::Short)),
-                    Wake::Again,
-                ),
+                Err(e) => (TransferState::ProtoConnect(x).fail(e), Wake::Again),
             }
         }
         TransferState::ProtoConnecting(mut x) => {
@@ -2227,23 +2256,16 @@ fn step_state<H: Host>(
             {
                 Ok(Connect::Done(_ready)) => enter_do(x),
                 Ok(Connect::Waiting) => (TransferState::ProtoConnecting(x), Wake::Idle),
-                // Cut short (`multistate_protoconnecting`).
-                Err(e) => (
-                    TransferState::Done(x.done(Err(e), HowEnded::CutShort, Reached::Short)),
-                    Wake::Again,
-                ),
+                Err(e) => (TransferState::ProtoConnecting(x).fail(e), Wake::Again),
             }
         }
         // The application hears of the connection first, and may stop
         // the request; one that only connects is done once it has
-        // (`multistate_do`).
+        // (`mstate_process_do`).
         TransferState::Do(x) => match prereq(cx) {
-            Err(kind) => (
-                TransferState::Done(x.done(Err(kind), HowEnded::InCourse, Reached::Short)),
-                Wake::Again,
-            ),
+            Err(kind) => (TransferState::Do(x).fail(kind), Wake::Again),
             Ok(()) if !cx.easy().options().connect_only.requests() => (
-                TransferState::Done(x.done(Ok(()), HowEnded::InCourse, Reached::Short)),
+                TransferState::Done(x.done(Ok(()), Reached::Short)),
                 Wake::Again,
             ),
             Ok(()) => make_request(run, x, cx),
@@ -2254,74 +2276,57 @@ fn step_state<H: Host>(
             .make(cx, &mut x.lease, DoPhase::Doing)
             .map_err(|e| layer_failed(&x.lease, e))
         {
-            Ok(DoStep::Did) => enter_did(x, cx),
+            Ok(DoStep::Did) => enter_did(x),
             Ok(DoStep::Doing) => (TransferState::Doing(x), Wake::Idle),
             Ok(DoStep::More) => (TransferState::DoingMore(x), Wake::Again),
             Ok(DoStep::Piece | DoStep::Nothing) => unreachable!("only DO's step answers it"),
-            // A failed request is done with, not cut short
-            // (`multistate_doing`).
-            Err(e) => (
-                TransferState::Done(x.done(Err(e), HowEnded::InCourse, Reached::Short)),
-                Wake::Again,
-            ),
+            Err(e) => (TransferState::Doing(x).fail(e), Wake::Again),
         },
         TransferState::DoingMore(mut x) => match x
             .proto
             .make(cx, &mut x.lease, DoPhase::More)
             .map_err(|e| layer_failed(&x.lease, e))
         {
-            Ok(DoStep::Did) => enter_did(x, cx),
+            Ok(DoStep::Did) => enter_did(x),
             // Back to the first half (DOMORE_GOBACK).
             Ok(DoStep::Doing) => (TransferState::Doing(x), Wake::Again),
             Ok(DoStep::More) => (TransferState::DoingMore(x), Wake::Idle),
             Ok(DoStep::Piece | DoStep::Nothing) => unreachable!("only DO's step answers it"),
-            // A failed request is done with, not cut short
-            // (`multistate_doing_more`).
-            Err(e) => (
-                TransferState::Done(x.done(Err(e), HowEnded::InCourse, Reached::Short)),
-                Wake::Again,
-            ),
+            Err(e) => (TransferState::DoingMore(x).fail(e), Wake::Again),
         },
         // Without anything to exchange, the request is over
-        // (`multistate_did`).
+        // (`mstate_process_did`).
         TransferState::Did(x) => {
+            cx.mark(Timer::PreTransfer);
+            if !x.proto.wants_send(cx.easy().options()) {
+                cx.mark(Timer::PostTransfer);
+            }
             // Over a connection that multiplexes, one waiting may join it
-            // (`multistate_did`).
+            // (`mstate_process_did`).
             if x.lease.multiplexes() {
                 schedule_pending(&mut cx.rest);
             }
-            // Output the application paused is still held, and delivered
-            // in PERFORMING: C goes to DONE and drops it, the transfer
-            // reported a success (an open question, MILESTONES step 70).
-            if !x.proto.exchanges() && !x.proto.holds_output() {
+            if !x.proto.exchanges() {
                 (
-                    TransferState::Done(x.done(Ok(()), HowEnded::InCourse, Reached::Short)),
+                    TransferState::Finish(Finishing {
+                        x,
+                        reached: Reached::Short,
+                        next: AfterRequest::Complete,
+                    }),
                     Wake::Again,
                 )
             } else {
-                // With other transfers running, an HTTP request goes on
-                // in the next pass, giving the others a chance to send
-                // theirs first (`multistate_did`): its response is rarely
-                // there yet.
-                let http = x
-                    .proto
-                    .scheme()
-                    .is_some_and(crate::conn::Scheme::http_family);
-                let wake = if http && cx.running() > 1 {
-                    Wake::Idle
-                } else {
-                    Wake::Again
-                };
+                let wake = yields_to_others(&x, cx);
                 (TransferState::Exchanging(x), wake)
             }
         }
         // Over a speed limit: nothing moves until it says
-        // (`multistate_performing`'s first `mspeed_check`).
+        // (`mstate_process_performing`'s first `mspeed_check`).
         TransferState::Exchanging(x) if over_limit(run, cx) => {
             (TransferState::RateLimiting(x), Wake::Idle)
         }
         // The progress and the low-speed check, then the limits again
-        // (`multistate_ratelimiting`).
+        // (`mstate_process_ratelimiting`).
         TransferState::RateLimiting(mut x) => match progress::check(cx, false) {
             Err(e) => (TransferState::RateLimiting(x).fail(e), Wake::Again),
             Ok(look_again) => {
@@ -2336,11 +2341,12 @@ fn step_state<H: Host>(
                         Err(e) => (TransferState::RateLimiting(x).fail(e), Wake::Again),
                     }
                 } else {
-                    (TransferState::Exchanging(x), Wake::Again)
+                    let wake = yields_to_others(&x, cx);
+                    (TransferState::Exchanging(x), wake)
                 }
             }
         },
-        // What was held goes first (`multistate_performing`).
+        // What was held goes first (`mstate_process_performing`).
         TransferState::Exchanging(mut x) if StepCx::pause(cx).recv == RecvPause::Resumed => {
             match x.replay(cx) {
                 // It may have been paused, or let go, again meanwhile.
@@ -2361,16 +2367,11 @@ fn step_state<H: Host>(
             match kept {
                 Ok(()) => (TransferState::Exchanging(x), Wake::Idle),
                 // Its failure is `Curl_sendrecv`'s, a receive's retried as
-                // any is (`multistate_performing`).
+                // any is (`mstate_process_performing`).
                 Err(e) => {
                     sendrecv_failed(cx, e);
-                    let retried = e == ErrorKind::RecvError
-                        && matches!(retry_request(run, &mut x, cx, false), Ok(true));
-                    if retried {
-                        (
-                            TransferState::Done(x.retried(Ok(()), Reached::Short)),
-                            Wake::Again,
-                        )
+                    if e == ErrorKind::RecvError && should_retry(run, &x, cx, false) {
+                        (TransferState::Retry(x, RetryCause::Received), Wake::Again)
                     } else {
                         (TransferState::Exchanging(x).fail(e), Wake::Again)
                     }
@@ -2387,51 +2388,23 @@ fn step_state<H: Host>(
             }
             match stepped {
                 // Received nothing, perhaps over a reused connection that
-                // closed as it was reused (`multistate_performing`).
-                Err(ErrorKind::RecvError) => match retry_request(run, &mut x, cx, false) {
-                    Ok(true) => (
-                        TransferState::Done(x.retried(Ok(()), Reached::Short)),
-                        Wake::Again,
-                    ),
-                    // The receive's failure stands over the retry's.
-                    Ok(false) | Err(_) => (
-                        TransferState::Exchanging(x).fail(ErrorKind::RecvError),
-                        Wake::Again,
-                    ),
-                },
-                // A stream that said HTTP/1.1 is required is made again
-                // in it, on a fresh connection, its failure let go
-                // (`multistate_performing`).
+                // closed as it was reused (`mstate_process_performing`).
+                Err(ErrorKind::RecvError) if should_retry(run, &x, cx, false) => {
+                    (TransferState::Retry(x, RetryCause::Received), Wake::Again)
+                }
+                // A stream that said HTTP/1.1 is required.
                 Err(ErrorKind::Http2Stream)
                     if x.proto.h1_required() && run.asked != AskedBy::Push =>
                 {
-                    // Asked first whether it is to be made again anyway,
-                    // counted as such, as over a connection reused.
-                    match retry_request(run, &mut x, cx, false) {
-                        Ok(_) => {
-                            trace::info(cx, format_args!("Downgrades to HTTP/1.1"));
-                            x.proto.downgrade();
-                            x.lease.get().stream_close();
-                            trace::reset_fail(cx);
-                            (
-                                TransferState::Done(x.retried(Ok(()), Reached::Short)),
-                                Wake::Again,
-                            )
-                        }
-                        Err(e) => (TransferState::Exchanging(x).fail(e), Wake::Again),
-                    }
+                    (TransferState::Retry(x, RetryCause::Http11), Wake::Again)
                 }
                 Err(e) => (TransferState::Exchanging(x).fail(e), Wake::Again),
                 // `Curl_sendrecv` looks at the time limit again, but the
                 // step's time is the one checked as it started.
                 Ok(stepped) => {
-                    // The end of a receive pass (`Curl_sendrecv`). A request
-                    // is not over while the application pauses receiving,
-                    // nor while what it held is to be handed on, which it
-                    // may pause again on (`multi.c`: `req.done`, the writers
-                    // neither paused nor to be flushed).
-                    let ended = stepped == ProtoStep::Done;
-                    let done = ended && StepCx::pause(cx).recv == RecvPause::Running;
+                    // The end of a receive pass (`Curl_sendrecv`). Output
+                    // held is FINISH's to hand on.
+                    let done = stepped == ProtoStep::Done;
                     match progress::check(cx, done) {
                         Err(e) => {
                             sendrecv_failed(cx, e);
@@ -2441,28 +2414,20 @@ fn step_state<H: Host>(
                             if let Some(wait) = look_again {
                                 arm(&mut run.deadlines, cx, TimerKind::SpeedCheck, wait);
                             }
-                            let retry = if ended {
-                                retry_request(run, &mut x, cx, true)
-                            } else {
-                                Ok(false)
-                            };
-                            if let Err(e) = retry {
-                                (TransferState::Exchanging(x).fail(e), Wake::Again)
-                            } else if retry == Ok(true) {
-                                (
-                                    TransferState::Done(x.retried(Ok(()), Reached::Short)),
-                                    Wake::Again,
-                                )
+                            if done && should_retry(run, &x, cx, true) {
+                                (TransferState::Retry(x, RetryCause::Empty), Wake::Again)
                             } else if done {
-                                // Decided as the exchange ends, before the
-                                // progress pass below, so that the report
-                                // is current when the application's
-                                // progress callback reads it.
-                                match exchanged(run, &mut x, cx) {
+                                match x.proto.exchanged(
+                                    cx,
+                                    &run.url,
+                                    x.origin.as_deref(),
+                                    &mut run.http,
+                                ) {
                                     Ok(next) => (
-                                        TransferState::Done(Done {
+                                        TransferState::Finish(Finishing {
+                                            x,
+                                            reached: Reached::Exchanged,
                                             next,
-                                            ..x.done(Ok(()), HowEnded::InCourse, Reached::Exchanged)
                                         }),
                                         Wake::Again,
                                     ),
@@ -2488,71 +2453,200 @@ fn step_state<H: Host>(
                 }
             }
         }
-        TransferState::Done(d) => 'done: {
-            let mut d = match multi_done(cx, &mut run.http, d) {
-                Ok(ended) => ended,
-                // Its protocol awaits its last answer.
-                Err(waiting) => break 'done (TransferState::Done(waiting), Wake::Idle),
-            };
-            // A wildcard download's request gives it back.
-            let wildcard = d.proto.as_mut().and_then(ProtoState::take_wildcard);
-            let more = wildcard.as_ref().is_some_and(|w| !w.done());
-            if wildcard.is_some() {
-                run.wildcard = wildcard;
-            }
-            // Held output went with the request; a pause the application
-            // asked for stays.
-            let pause = cx.pause_mut();
-            pause.take_resumed();
-            if pause.recv == RecvPause::Held {
-                pause.recv = RecvPause::Running;
-                // Unpaused, the limit starts over (`Curl_req_reset`).
-                cx.rate_start(Way::Recv, None);
-            }
-            let now = cx.rest.now;
-            let leg = match (&d.next, d.result, d.proto.as_mut()) {
-                // A send failure is what a retry from DO set out to mend.
-                (AfterRequest::Retry, Ok(()) | Err(ErrorKind::SendError), Some(proto)) => {
-                    Some(retry_leg(run, cx, proto))
+        // The output held is handed on, as often as the application lets
+        // it go on, then the writers are told it was the last
+        // (`mstate_process_finish`).
+        TransferState::Finish(mut f) => {
+            while StepCx::pause(cx).recv == RecvPause::Resumed {
+                if let Err(e) = f.x.replay(cx) {
+                    return (TransferState::Finish(f).fail(e), Wake::Again);
                 }
-                (
-                    AfterRequest::Follow {
-                        location,
-                        code,
-                        reload,
-                    },
-                    Ok(()),
-                    Some(proto),
-                ) => {
-                    if !reload {
-                        run.course.follow();
-                    }
-                    Some(follow_leg(run, cx, proto, location, *code, *reload))
-                }
-                _ => None,
-            };
-            if let Some(next) = leg {
-                if next.is_completed() {
-                    complete(cx, now);
-                }
-                (next, Wake::Again)
-            } else if more && d.result.is_ok() {
-                // The download has more to get: its next request starts
-                // from INIT (`multistate_done`).
-                mstate::enter(cx, MState::Init);
-                (TransferState::Init, Wake::Again)
-            } else {
-                complete(cx, now);
-                let completed = TransferState::Completed(Completed { outcome: d.result });
-                (completed, Wake::Again)
             }
+            if StepCx::pause(cx).recv_paused() {
+                mstate::trace(cx, format_args!("writer paused"));
+                return (TransferState::Finish(f), Wake::Idle);
+            }
+            match f.x.write_done(cx) {
+                Ok(()) => (
+                    TransferState::Done(Done {
+                        next: f.next,
+                        ..f.x.done(Ok(()), f.reached)
+                    }),
+                    Wake::Again,
+                ),
+                Err(e) => (TransferState::Finish(f).fail(e), Wake::Again),
+            }
+        }
+        TransferState::Retry(x, cause) => retry(run, x, cause, cx),
+        TransferState::Done(d) => end_request(run, d, cx),
+        // Nothing of it is left to end but the handle's own
+        // (`multi_done` without a connection).
+        TransferState::Failed(e) => {
+            let prem = u8::from(cx.mstate_before() < MState::Do);
+            let done = u8::from(std::mem::replace(&mut cx.easy_mut().ended, true));
+            let status = trace::Code(Err(e));
+            mstate::trace(
+                cx,
+                format_args!("multi_done: status: {status} prem: {prem} done: {done}"),
+            );
+            cx.easy_mut().netrc.clear();
+            (
+                TransferState::Completed(Completed { outcome: Err(e) }),
+                Wake::Again,
+            )
         }
         s @ TransferState::Completed(_) => (s, Wake::Idle),
     }
 }
 
+/// Whether an HTTP request entering PERFORMING goes on in the next pass,
+/// other transfers running: they have a chance to send theirs first, its
+/// response rarely being there yet (`multi_runsingle`).
+fn yields_to_others<H: Host>(x: &Attached, cx: &StepCx<'_, H>) -> Wake {
+    let http = x
+        .proto
+        .scheme()
+        .is_some_and(crate::conn::Scheme::http_family);
+    if http && cx.running() > 1 {
+        Wake::Idle
+    } else {
+        Wake::Again
+    }
+}
+
+/// The request is made again on a fresh connection, unless it has been
+/// too often (`mstate_process_retry`).
+fn retry<H: Host>(
+    run: &mut Run,
+    mut x: Attached,
+    cause: RetryCause,
+    cx: &mut StepCx<'_, H>,
+) -> (TransferState, Wake) {
+    match (retry_request(run, &mut x, cx, cause.ended()), cause) {
+        // Made again in HTTP/1.1, its failure let go, whether or not it
+        // was to be made again anyway, and counted as such.
+        (Ok(_), RetryCause::Http11) => {
+            trace::info(cx, format_args!("Downgrades to HTTP/1.1"));
+            x.proto.downgrade();
+            x.lease.get().stream_close();
+            trace::reset_fail(cx);
+        }
+        (Ok(true), _) => {}
+        (Ok(false), _) => unreachable!("asked for as it was to be made again"),
+        // The receive's failure stands over the retry's.
+        (Err(_), RetryCause::Received) => {
+            let state = TransferState::Retry(x, cause);
+            return (state.fail(ErrorKind::RecvError), Wake::Again);
+        }
+        (Err(e), _) => return (TransferState::Retry(x, cause).fail(e), Wake::Again),
+    }
+    end_request(run, x.retried(cause), cx)
+}
+
+/// The request's end (`mstate_process_done`, `mstate_process_follow`,
+/// `mstate_process_failed`), and what comes after it: another request, or
+/// the transfer's own end.
+fn end_request<H: Host>(
+    run: &mut Run,
+    mut d: Done,
+    cx: &mut StepCx<'_, H>,
+) -> (TransferState, Wake) {
+    // The place a response pointed to is noted, not gone to
+    // (`FOLLOW_FAKE`).
+    if d.result.is_ok()
+        && let AfterRequest::Unfollowed(location) = &d.next
+    {
+        match keep_redirect_url(run, cx, location) {
+            Ok(()) => d.next = AfterRequest::Complete,
+            Err(e) => d.result = Err(e),
+        }
+        return (TransferState::Done(d), Wake::Again);
+    }
+    let premature = match d.result {
+        Err(e) if d.ending == Ending::Ahead => failed(&mut d, e, cx),
+        _ => false,
+    };
+    let mut d = match multi_done(cx, &mut run.http, d, premature) {
+        Ok(ended) => ended,
+        // Its protocol awaits its last answer.
+        Err(waiting) => return (TransferState::Done(waiting), Wake::Idle),
+    };
+    // A wildcard download's request gives it back.
+    let wildcard = d.proto.as_mut().and_then(ProtoState::take_wildcard);
+    let more = wildcard.as_ref().is_some_and(|w| !w.done());
+    if wildcard.is_some() {
+        run.wildcard = wildcard;
+    }
+    // Held output went with the request; a pause the application asked
+    // for stays.
+    let pause = cx.pause_mut();
+    pause.take_resumed();
+    if pause.recv == RecvPause::Held {
+        pause.recv = RecvPause::Running;
+        // Unpaused, the limit starts over (`Curl_req_reset`).
+        cx.rate_start(Way::Recv, None);
+    }
+    let next = match (&d.next, d.result, d.proto.as_mut()) {
+        (AfterRequest::Retry(_), Ok(()), Some(proto)) => retry_leg(run, cx, proto),
+        (
+            AfterRequest::Follow {
+                location,
+                code,
+                reload,
+            },
+            Ok(()),
+            Some(proto),
+        ) => {
+            if !reload {
+                run.course.follow();
+            }
+            follow_leg(run, cx, proto, location, *code, *reload)
+        }
+        // The download has more to get: its next request starts from
+        // INIT.
+        _ if more && d.result.is_ok() => {
+            mstate::enter(cx, MState::Init);
+            TransferState::Init
+        }
+        _ => TransferState::Completed(Completed { outcome: d.result }),
+    };
+    (next, Wake::Again)
+}
+
+/// The request `d` failed with `e` in the state before FAILED: the times
+/// a jump to the end skipped are taken, and its connection, in no known
+/// state, is marked to close, one that timed out not to be trusted at
+/// all. FTP's, whose data connection it is that failed once a request is
+/// being made, is left to its own end. Whether its end is a premature one
+/// (`mstate_process_failed`).
+fn failed<H: Host>(d: &mut Done, e: ErrorKind, cx: &mut StepCx<'_, H>) -> bool {
+    let from = cx.mstate_before();
+    if (MState::Do..MState::Did).contains(&from) {
+        cx.mark(Timer::PreTransfer);
+        cx.mark(Timer::PostTransfer);
+        cx.mark(Timer::StartTransfer);
+    }
+    let two_channels = matches!(d.proto, Some(ProtoState::Ftp(_)));
+    let timed_out = e == ErrorKind::OperationTimedout;
+    cx.rest.caches.pool.check_out(&mut d.lease);
+    match from >= MState::Do {
+        true if two_channels => false,
+        _ if timed_out => {
+            if d.lease.is_up() {
+                d.lease.get().mark_close();
+            }
+            true
+        }
+        true => {
+            d.lease.get().stream_close();
+            false
+        }
+        false => true,
+    }
+}
+
 /// DO's call of the protocol, for the whole request or the next piece of
-/// it (`multistate_do`'s `multi_do`).
+/// it (`mstate_process_do`'s `multi_do`).
 fn make_request<H: Host>(
     run: &mut Run,
     mut x: Attached,
@@ -2564,30 +2658,20 @@ fn make_request<H: Host>(
         .map_err(|e| layer_failed(&x.lease, e))
     {
         Ok(DoStep::Piece) => (TransferState::DoResumed(x), Wake::Again),
-        Ok(DoStep::Did) => enter_did(x, cx),
-        Ok(DoStep::Nothing) => (TransferState::Done(x.nothing()), Wake::Again),
-        // On to its rest, in the same pass (`multistate_do`).
+        Ok(DoStep::Did) => enter_did(x),
+        // Ended within DO (`mstate_process_do`'s `multi_done`).
+        Ok(DoStep::Nothing) => end_request(run, x.nothing(), cx),
+        // On to its rest, in the same pass (`mstate_process_do`).
         Ok(DoStep::Doing) => (TransferState::Doing(x), Wake::Again),
         Ok(DoStep::More) => (TransferState::DoingMore(x), Wake::Again),
-        // A reused connection that died may be the request's
-        // trouble: it is made again on a fresh one (`multistate_do`).
-        Err(ErrorKind::SendError) if x.lease.conn().reused() => {
-            let next = match retry_request(run, &mut x, cx, false) {
-                Ok(true) => x.retried(Err(ErrorKind::SendError), Reached::Short),
-                Ok(false) => x.done(
-                    Err(ErrorKind::SendError),
-                    HowEnded::InCourse,
-                    Reached::Short,
-                ),
-                Err(e) => x.done(Err(e), HowEnded::InCourse, Reached::Short),
-            };
-            (TransferState::Done(next), Wake::Again)
+        // A reused connection that died may be the request's trouble: it
+        // is made again on a fresh one.
+        Err(ErrorKind::SendError)
+            if x.lease.conn().reused() && should_retry(run, &x, cx, false) =>
+        {
+            (TransferState::Retry(x, RetryCause::Sent), Wake::Again)
         }
-        // A failed request is done with, not cut short (`multistate_do`).
-        Err(e) => (
-            TransferState::Done(x.done(Err(e), HowEnded::InCourse, Reached::Short)),
-            Wake::Again,
-        ),
+        Err(e) => (TransferState::Do(x).fail(e), Wake::Again),
     }
 }
 
@@ -2703,6 +2787,7 @@ fn connect_limit_after_step<H: Host>(
         {
             (past_do(&x.proto), x.proto.request_size())
         }
+        TransferState::Finish(Finishing { x, .. }) => (past_do(&x.proto), x.proto.request_size()),
         TransferState::Exchanging(x) | TransferState::RateLimiting(x) => {
             (past_do(&x.proto), RequestSize::Reported)
         }
@@ -2736,10 +2821,10 @@ fn expired<H: Host>(cx: &StepCx<'_, H>) -> bool {
 
 /// What C's check of the time left at the top of each pass of
 /// `multi_runsingle`'s loop, ahead of the state's work, looks at for a
-/// transfer in a state (`multi_handle_timeout`).
+/// transfer in a state (`mstate_handle_timeout`).
 enum PassCheck {
-    /// Nothing: not begun, waiting for room (its timer looks), over, or
-    /// within one call of C's that no pass ends.
+    /// Nothing: not begun, waiting for room (its timer looks), its
+    /// exchange over, or within one call of C's that no pass ends.
     Skipped,
     /// The connect limit too, in CONNECT.
     Connect,
@@ -2757,9 +2842,12 @@ impl PassCheck {
     fn of(state: &TransferState) -> PassCheck {
         match state {
             // PENDING's time is the timer sweep's (`multi_perform`).
-            TransferState::Init | TransferState::Pending | TransferState::Completed(_) => {
-                PassCheck::Skipped
-            }
+            TransferState::Init
+            | TransferState::Pending
+            | TransferState::Retry(..)
+            | TransferState::Done(_)
+            | TransferState::Failed(_)
+            | TransferState::Completed(_) => PassCheck::Skipped,
             TransferState::Setup => PassCheck::Connect,
             TransferState::Connecting(_) | TransferState::LoggingIn(_) => PassCheck::Setup,
             TransferState::ProtoConnect(x) | TransferState::ProtoConnecting(x) => {
@@ -2778,7 +2866,8 @@ impl PassCheck {
             TransferState::Do(x)
             | TransferState::Doing(x)
             | TransferState::DoingMore(x)
-            | TransferState::Did(x) => PassCheck::Total {
+            | TransferState::Did(x)
+            | TransferState::Finish(Finishing { x, .. }) => PassCheck::Total {
                 phase: past_do(&x.proto),
                 size: x.proto.request_size(),
             },
@@ -2786,33 +2875,14 @@ impl PassCheck {
                 phase: past_do(&x.proto),
                 size: RequestSize::Reported,
             },
-            // C's DONE, from a request that went well. One that failed
-            // ends in the pass that failed it, a followed or retried one
-            // goes on to CONNECT, which checks its own, and one whose end
-            // has begun is within `multi_done`'s call.
-            TransferState::Done(d)
-                if d.ending == Ending::Ahead
-                    && d.result.is_ok()
-                    && d.next == AfterRequest::Complete =>
-            {
-                PassCheck::Total {
-                    phase: d.proto.as_ref().map_or(Phase::Transferring, past_do),
-                    size: d
-                        .proto
-                        .as_ref()
-                        .map_or(RequestSize::Reported, ProtoState::request_size),
-                }
-            }
-            TransferState::Done(_) => PassCheck::Skipped,
         }
     }
 }
 
 /// The transfer's time is checked as the pass starts, before the work of
-/// the state it is in, every state past INIT but those within one call
-/// of C's (`multi_runsingle`, `multi_handle_timeout`): out of it, it
-/// fails, its connection kept unless past DO, and the pass ends with
-/// the state it failed to.
+/// the state it is in, every state from CONNECT to FINISH but those
+/// within one call of C's (`multi_runsingle`, `mstate_handle_timeout`):
+/// out of it, it fails, and the pass ends with the state it failed to.
 fn out_of_time<H: Host>(state: &mut TransferState, cx: &mut StepCx<'_, H>) -> ControlFlow<()> {
     match PassCheck::of(state) {
         PassCheck::Skipped => return ControlFlow::Continue(()),
@@ -2824,8 +2894,6 @@ fn out_of_time<H: Host>(state: &mut TransferState, cx: &mut StepCx<'_, H>) -> Co
                 return ControlFlow::Continue(());
             };
             *state = state.take().fail(kind);
-            let now = cx.rest.now;
-            complete(cx, now);
         }
         PassCheck::Setup if expired(cx) => {
             let now = cx.rest.now;
@@ -2833,13 +2901,7 @@ fn out_of_time<H: Host>(state: &mut TransferState, cx: &mut StepCx<'_, H>) -> Co
         }
         PassCheck::Total { phase, size } if expired(cx) => {
             let kind = timed_out(cx, phase, size);
-            state.close_past_do();
-            if let TransferState::Done(d) = state {
-                d.result = Err(kind);
-                d.how = HowEnded::CutShort;
-            } else {
-                *state = state.take().end(kind);
-            }
+            *state = state.take().fail(kind);
         }
         PassCheck::Setup | PassCheck::Total { .. } => return ControlFlow::Continue(()),
     }
@@ -2847,7 +2909,7 @@ fn out_of_time<H: Host>(state: &mut TransferState, cx: &mut StepCx<'_, H>) -> Co
 }
 
 /// CONNECT's check of the time left, its connect limit's too, a leg's
-/// start counted from now (`multi_handle_timeout`): out of it, the
+/// start counted from now (`mstate_handle_timeout`): out of it, the
 /// failure, said with what the request `received` as C's request holds
 /// it, and another transfer may be let out of waiting.
 fn connect_out_of_time<H: Host>(cx: &mut StepCx<'_, H>, received: Received) -> Option<ErrorKind> {
@@ -2973,13 +3035,13 @@ fn over_limit<H: Host>(run: &mut Run, cx: &mut StepCx<'_, H>) -> bool {
 }
 
 /// A step that went well, with a connection, ends with a progress pass
-/// (the tail of `multi_runsingle`'s loop, after `is_finished`).
+/// (the tail of `multi_runsingle`'s loop).
 fn progress_after_step<H: Host>(
     state: &mut TransferState,
     wake: Wake,
     cx: &mut StepCx<'_, H>,
 ) -> Wake {
-    match state {
+    let done = match state {
         TransferState::ProtoConnect(_)
         | TransferState::ProtoConnecting(_)
         | TransferState::Do(_)
@@ -2988,47 +3050,36 @@ fn progress_after_step<H: Host>(
         | TransferState::DoingMore(_)
         | TransferState::Did(_)
         | TransferState::Exchanging(_)
-        | TransferState::RateLimiting(_) => {
-            if let Err(e) = progress::update(cx, false) {
-                *state = state.take().abort(e);
-                return Wake::Again;
-            }
-            wake
+        | TransferState::RateLimiting(_) => false,
+        // Before PROTOCONNECT the time so far is taken, and nothing shown
+        // (`Curl_pgrsUpdate_nometer`).
+        TransferState::Connecting(_) | TransferState::LoggingIn(_) => {
+            let now = cx.rest.clock.now();
+            cx.report_mut().timings_mut().completed(now);
+            return wake;
         }
-        // A connection reused is up as its setup starts, and a new one not
-        // before PROTOCONNECT (`Curl_conn_is_connected`).
-        TransferState::Connecting(c) if c.up() => match progress::update(cx, false) {
-            Ok(()) => wake,
-            Err(e) => {
-                *state = state.take().abort(e);
-                Wake::Again
-            }
-        },
+        TransferState::Finish(f) => f.reached == Reached::Exchanged,
+        TransferState::Retry(_, cause) => cause.ended(),
         // Once begun, the end runs on as C's within `multi_done`, with no
-        // pass of its loop's; nor is there one before a request that
-        // another follows ends, which C ends within the same call.
-        TransferState::Done(d)
-            if d.result.is_ok()
-                && d.ending == Ending::Ahead
-                && d.next == AfterRequest::Complete =>
-        {
-            match progress::update(cx, d.reached == Reached::Exchanged) {
-                Ok(()) => wake,
-                // An abort ends the request early, closing its connection.
-                Err(e) => {
-                    d.lease.get().stream_close();
-                    d.how = HowEnded::Aborted;
-                    d.result = Err(e);
-                    Wake::Again
-                }
-            }
+        // pass of its loop's.
+        TransferState::Done(d) if d.result.is_ok() && d.ending == Ending::Ahead => {
+            d.reached == Reached::Exchanged
         }
-        _ => wake,
+        _ => return wake,
+    };
+    // As of the step's end, which may have taken time (`Curl_pgrs_now`).
+    cx.rest.now = cx.rest.clock.now();
+    match progress::update(cx, done) {
+        Ok(()) => wake,
+        Err(e) => {
+            *state = state.take().fail(e);
+            Wake::Again
+        }
     }
 }
 
 /// A transfer waiting for a connection runs only to find its time up
-/// (`multi_handle_timeout` from the timer sweep, "PENDING handle
+/// (`mstate_handle_timeout` from the timer sweep, "PENDING handle
 /// timeout"), and then fails as it looks for one again.
 fn pending<H: Host>(cx: &mut StepCx<'_, H>) -> (TransferState, Wake) {
     let now = cx.rest.now;
@@ -3047,53 +3098,12 @@ fn pending<H: Host>(cx: &mut StepCx<'_, H>) -> (TransferState, Wake) {
     }
 }
 
-/// The report of a transfer completing from C's state `from`
-/// (`mstate_enter_completed`, `Curl_pgrsCompleted`): the times it took,
-/// if any. One whose request was being made and not yet made gets the
-/// times a jump to the end skipped; one that never got to make it, as
-/// one whose connect failed, never reached them and gets none.
-fn enter_completed(
-    report: &mut TransferReport,
-    now: Instant,
-    from: MState,
-) -> [Option<(Timer, Marked)>; 3] {
-    let t = report.timings_mut();
-    let mut marks = [None; 3];
-    if (MState::Do..MState::Did).contains(&from) {
-        // The times a jump to the end skipped.
-        let skipped = [
-            Timer::PreTransfer,
-            Timer::PostTransfer,
-            Timer::StartTransfer,
-        ];
-        for (mark, timer) in marks.iter_mut().zip(skipped) {
-            *mark = Some((timer, t.mark(timer, now)));
-        }
-    }
-    t.completed(now);
-    marks
-}
-
-/// `enter_completed` from where the transfer is as it steps, traced in
-/// COMPLETED: a request that failed is where it ended (`c_state`).
-fn complete<H: Host>(cx: &mut StepCx<'_, H>, now: Instant) {
-    let from = cx.mstate();
-    mstate::enter(cx, MState::Completed);
-    for (timer, marked) in enter_completed(cx.report_mut(), now, from)
-        .into_iter()
-        .flatten()
-    {
-        mstate::marked(cx, timer, marked);
-    }
-    mstate::completed_from(cx, from);
-}
-
 /// A transfer that never ran, ended by its multi: its report starts and
 /// completes at once.
 pub(crate) fn complete_unstarted(easy: &mut Easy, now: Instant) {
     let report = easy.report_mut();
     report.restart(now);
-    enter_completed(report, now, MState::Init);
+    report.timings_mut().completed(now);
 }
 
 /// `multi_done` treats these failures as premature whatever the caller

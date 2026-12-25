@@ -510,9 +510,6 @@ impl Request {
             self.sending = None;
             self.upload_done = true;
         }
-        if self.base.pipeline.holds_output() {
-            return Ok(ProtoStep::Blocked);
-        }
         Ok(ProtoStep::Done)
     }
 

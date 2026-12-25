@@ -136,9 +136,9 @@ file: crates/curl-core/src/multi/state.rs
 witness: curl-core proto::imap::tests::over_the_wire::an_answer_awaited_in_done_stalls_no_other_transfer
 features: test-util
 --- old
-                Err(waiting) => break 'done (TransferState::Done(waiting), Wake::Idle),
+        Err(waiting) => return (TransferState::Done(waiting), Wake::Idle),
 --- new
-                Err(waiting) => break 'done (TransferState::Done(waiting), Wake::Again),
+        Err(waiting) => return (TransferState::Done(waiting), Wake::Again),
 
 === the answer awaited in DONE has no time limit
 file: crates/curl-core/src/proto/pingpong/drive.rs
@@ -165,20 +165,21 @@ file: crates/curl-core/src/multi/state.rs
 witness: curl-core proto::imap::tests::over_the_wire::a_transfer_removed_as_its_answer_is_awaited_closes_its_connection
 features: test-util
 --- old
-                d.how = HowEnded::CutShort;
-                d.ending = Ending::Cut;
+        Ending::Cut => true,
+    };
 --- new
-                d.ending = Ending::Cut;
+        Ending::Cut => false,
+    };
 
 === a transfer that fails as its answer is awaited waits on
 file: crates/curl-core/src/multi/state.rs
 witness: curl-core proto::imap::tests::over_the_wire::a_dead_multi_ends_an_answer_awaited_in_done
 features: test-util
 --- old
-                d.lease.get().mark_close();
-                d.ending = Ending::Cut;
+                    d.lease.get().mark_close();
+                    d.ending = Ending::Cut;
 --- new
-                d.lease.get().mark_close();
+                    d.lease.get().mark_close();
 
 === a FETCH whose literal came whole says it is set up to read it
 file: crates/curl-core/src/proto/imap.rs
@@ -212,9 +213,11 @@ file: crates/curl-core/src/multi/state.rs
 witness: curl-core proto::imap::tests::over_the_wire::a_paused_body_holds_the_transfer_open
 features: test-util
 --- old
-            if !x.proto.exchanges() && !x.proto.holds_output() {
+            if StepCx::pause(cx).recv_paused() {
+                mstate::trace(cx, format_args!("writer paused"));
 --- new
-            if !x.proto.exchanges() {
+            if f.reached == Reached::Exchanged && StepCx::pause(cx).recv_paused() {
+                mstate::trace(cx, format_args!("writer paused"));
 
 === the TLS made in place is not timed
 file: crates/curl-core/src/multi/state/tls.rs

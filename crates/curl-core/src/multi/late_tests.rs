@@ -823,7 +823,7 @@ fn through_a_library_a_setup_failed_closes_each_resolve_as_it_is_shut_down() {
         .unwrap_or_else(|| panic!("the transfer timed out: {said:#?}"));
     let closed = |fd: &AtomicU64| {
         let fd = fd.load(Ordering::Relaxed);
-        format!("[MULTI] [CONNECTING] Curl_multi_will_close fd={fd}")
+        format!("[MULTI] [FAILED] Curl_multi_will_close fd={fd}")
     };
     assert_eq!(
         said[ended + 1..ended + 5],

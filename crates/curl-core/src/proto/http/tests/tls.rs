@@ -731,7 +731,7 @@ fn a_read_asks_the_session_for_the_transfer_s_length() {
 
 /// A handshake its peer never answers is held to the connect limit, as
 /// the rest of the setup is, and fails as a connect that timed out
-/// (`multi_handle_timeout`).
+/// (`mstate_handle_timeout`).
 #[test]
 fn an_unanswered_handshake_times_out_as_the_connect() {
     let (_, libraries) = tls();

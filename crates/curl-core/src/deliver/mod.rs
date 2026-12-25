@@ -443,44 +443,30 @@ impl Pipeline {
         self.made
     }
 
-    /// The request's output is over (`Curl_cw_out_done`), its chain made,
-    /// by `pipeline` if the request has one: what is held goes with the
-    /// request, and the content decoders are told the body ended
-    /// (`Curl_client_flush` with `eos`), unless the gate holds body they
-    /// have not been given (`cw_pause_flush`'s `eos && !ctx->buf`). A
-    /// coded body cut short fails here, and output whose replay failed
-    /// with nothing written since to say so (`cw_out_do_flush`).
-    pub(crate) fn done<H: Host>(
-        pipeline: Option<&mut Pipeline>,
-        cx: &mut StepCx<'_, H>,
-    ) -> Result<(), ErrorKind> {
+    /// The output is over, all of it handed on: the writers are told, a
+    /// decoder left with input it cannot end failing (`Curl_cw_out_done`,
+    /// `Curl_client_flush`).
+    pub(crate) fn done<H: Host>(&mut self, cx: &mut StepCx<'_, H>) -> Result<(), ErrorKind> {
         write_trace(cx, format_args!("[OUT] done"));
-        let result = match pipeline {
-            Some(p) => {
-                // The chain flushed with the end, the WebSocket's writer
-                // first (`Curl_client_flush`'s `ws_cw_flush`).
-                if p.codings.as_ref().is_some_and(|c| c.ws.is_some()) {
-                    write_trace(cx, format_args!("[ws] flush"));
-                }
-                let pausable = p.pausable();
-                match p.codings.as_deref_mut() {
-                    Some(c) if !c.gate.as_ref().is_some_and(Gate::holds_output) => {
-                        let out = &mut p.out;
-                        decode::end(&mut c.content.0, &mut Client { cx, out, pausable })
-                    }
-                    _ => Ok(()),
-                }
-                .and_then(|()| p.out.ended())
+        // The chain flushed with the end, the WebSocket's writer first
+        // (`ws_cw_flush`).
+        if self.codings.as_ref().is_some_and(|c| c.ws.is_some()) {
+            write_trace(cx, format_args!("[ws] flush"));
+        }
+        let pausable = self.pausable();
+        let result = match self.codings.as_deref_mut() {
+            Some(c) => {
+                let out = &mut self.out;
+                decode::end(&mut c.content.0, &mut Client { cx, out, pausable })
             }
             None => Ok(()),
-        };
+        }
+        .and_then(|()| self.out.wrote_nothing());
         let code = result.map_or_else(ErrorKind::number, |()| 0);
         write_trace(cx, format_args!("client_flush(eos=1) -> {code}"));
         result
     }
 
-    /// Whether output is held: the request cannot be over until it is
-    /// delivered.
     pub(crate) fn holds_output(&self) -> bool {
         self.out.holds_output()
             || self
@@ -1176,10 +1162,11 @@ fn handler_paused<H: Host>(cx: &StepCx<'_, H>) -> bool {
 /// The application paused receiving, from a handler or outside one, and
 /// output is about to go to it: none goes until it unpauses, what there
 /// is held as when a handler asks for a pause (the documented
-/// `CURLPAUSE_RECV`). Asked only with output to hold, so that what is
-/// held is never nothing.
-fn app_paused<H: Host>(cx: &mut StepCx<'_, H>, pausable: bool) -> bool {
-    if pausable && cx.pause().recv == RecvPause::Stopped {
+/// `CURLPAUSE_RECV`), a protocol without a network's too, though no
+/// handler of its output may ask for a pause. Asked only with output to
+/// hold, so that what is held is never nothing.
+fn app_paused<H: Host>(cx: &mut StepCx<'_, H>) -> bool {
+    if cx.pause().recv == RecvPause::Stopped {
         cx.pause_mut().recv = RecvPause::Held;
         return true;
     }
@@ -1308,10 +1295,9 @@ enum OutState {
     /// Output a write handler paused on, held until it is replayed, with
     /// what came after it.
     Held(HeldOutput),
-    /// A write failed: no handler is called again (#13337). Whether it
-    /// had held output before it, which C's flushes say again
-    /// (`ctx->errored`).
-    Failed { held: bool },
+    /// A write failed: no handler is called again (#13337), and every
+    /// later write and flush fails as it did (`ctx->errored`).
+    Failed,
 }
 
 impl ClientOut {
@@ -1375,7 +1361,7 @@ impl ClientOut {
             self.replay(cx, pausable)?;
         }
         match &mut self.state {
-            OutState::Failed { .. } => Err(ErrorKind::WriteError),
+            OutState::Failed => Err(ErrorKind::WriteError),
             OutState::Held(held) => {
                 buffering(cx, bytes.len(), held.held());
                 held.append(kind, bytes)?;
@@ -1397,7 +1383,7 @@ impl ClientOut {
 
     fn replay<H: Host>(&mut self, cx: &mut StepCx<'_, H>, pausable: bool) -> Result<(), ErrorKind> {
         let held = match &mut self.state {
-            OutState::Failed { .. } => return Err(ErrorKind::WriteError),
+            OutState::Failed => return Err(ErrorKind::WriteError),
             OutState::Direct => return Ok(()),
             OutState::Held(held) => held,
         };
@@ -1425,31 +1411,18 @@ impl ClientOut {
     /// Any error ends the output for good.
     fn fail_on(&mut self, result: Result<(), ErrorKind>) -> Result<(), ErrorKind> {
         if result.is_err() {
-            let held = match self.state {
-                OutState::Failed { held } => held,
-                OutState::Held(_) => true,
-                OutState::Direct => false,
-            };
-            self.state = OutState::Failed { held };
+            self.state = OutState::Failed;
         }
         result
     }
 
-    /// A write of no bytes, as a body's end is: it calls no handler, and
+    /// A write of no bytes, as a body's end is, or the request's last
+    /// flush: it calls no handler, and
     /// fails where an earlier write did (`cw_out_ptr_flush`).
     fn wrote_nothing(&self) -> Result<(), ErrorKind> {
         match self.state {
-            OutState::Failed { .. } => Err(ErrorKind::WriteError),
+            OutState::Failed => Err(ErrorKind::WriteError),
             OutState::Direct | OutState::Held(_) => Ok(()),
-        }
-    }
-
-    /// The request's end flushes what is left: a failure of held output is
-    /// told then, if nothing has since.
-    fn ended(&self) -> Result<(), ErrorKind> {
-        match self.state {
-            OutState::Failed { held: true } => Err(ErrorKind::WriteError),
-            _ => Ok(()),
         }
     }
 
@@ -1576,7 +1549,7 @@ fn deliver<H: Host>(
             })
         }
         OutKind::EmptyBody => {
-            if app_paused(cx, pausable) {
+            if app_paused(cx) {
                 return Ok(Took::Part(0));
             }
             let Some(handler) = cx.easy().options().callbacks.write.clone() else {
@@ -1592,7 +1565,7 @@ fn deliver<H: Host>(
             })
         }
         OutKind::Header(_) | OutKind::Status(_) | OutKind::ConnectTrailer | OutKind::Info => {
-            if app_paused(cx, pausable) {
+            if app_paused(cx) {
                 return Ok(Took::Part(0));
             }
             // A line protocol's lines are told as a head's.
@@ -1620,7 +1593,7 @@ fn deliver_body<H: Host>(
 ) -> Result<usize, ErrorKind> {
     let mut delivered = 0;
     for piece in bytes.chunks(MAX_WRITE) {
-        if app_paused(cx, pausable) {
+        if app_paused(cx) {
             break;
         }
         let easy = cx.easy();

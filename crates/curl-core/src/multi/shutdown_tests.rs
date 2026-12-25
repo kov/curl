@@ -2088,12 +2088,11 @@ fn a_connection_s_close_is_said_before_it_is_made() {
             ],
             "{shared}"
         );
-        // An answer cut short ends its transfer early.
+        // An answer cut short is no less gracefully closed: its transfer
+        // failed, but was not cut off (`mstate_process_failed`).
         let cut = run(shared, b"HTTP/1.1 200 OK\r\nContent-Length: 9\r\n\r\nhi");
         assert!(cut[0].contains(why), "{shared}: {cut:#?}");
-        assert_eq!(cut[1], "closing connection #0", "{shared}: {cut:#?}");
-        let forced = "* [MULTI] [SHUTDOWN] force closing connection #0";
-        assert_eq!(cut[2..], [forced], "{shared}");
+        assert_eq!(cut[1..], ended[1..], "{shared}");
     }
 }
 

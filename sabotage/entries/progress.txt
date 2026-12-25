@@ -110,16 +110,6 @@ witness: curl-core progress::tests::an_abort_fails_the_transfer_with_no_last_cal
 --- new
         && let Err(e) = progress::finish(cx, d.reached == Reached::Exchanged)
 
-=== the last progress call's abort is ignored
-file: crates/curl-core/src/multi/state.rs
-witness: curl-core progress::tests::an_abort_after_the_request_fails_the_transfer
---- old
-        if d.result.is_ok() && !d.goes_on() {
-            d.result = Err(e);
---- new
-        if d.result.is_ok() && !d.goes_on() {
-            drop(e);
-
 === a transfer cut short draws its meter at the end
 file: crates/curl-core/src/multi/state.rs
 witness: curl-core progress::tests::a_transfer_cut_short_ends_the_meter_without_drawing_it
@@ -164,11 +154,9 @@ witness: curl-core progress::tests::progress_off_calls_nothing_but_takes_stock
 file: crates/curl-core/src/multi/state.rs
 witness: curl-core progress::tests::an_abort_after_the_request_fails_the_transfer
 --- old
-                    d.how = HowEnded::Aborted;
-                    d.result = Err(e);
+        if d.result.is_ok() && !d.goes_on() {
 --- new
-                    d.how = HowEnded::Aborted;
-                    drop(e);
+        if false {
 
 === an unpause keeps the speed records
 file: crates/curl-core/src/multi/mod.rs
@@ -217,14 +205,6 @@ witness: curl-core proto::file::tests::a_file_draws_its_meter_once
 --- new
         && let Err(e) = progress::finish(cx, d.reached == Reached::Exchanged || !cut_short)
 
-=== the pass after a request without an exchange counts it as done
-file: crates/curl-core/src/multi/state.rs
-witness: curl-core proto::file::tests::a_file_draws_its_meter_once
---- old
-            match progress::update(cx, d.reached == Reached::Exchanged) {
---- new
-            match progress::update(cx, true) {
-
 === a transfer that never connected gets a last progress pass
 file: crates/curl-core/src/multi/state.rs
 witness: curl-core multi::tests::a_transfer_that_never_connects_shows_no_progress
@@ -255,35 +235,17 @@ witness: curl-core proto::http::tests::tls::a_transfer_removed_mid_response_hear
 --- new
         // A key's
 
-=== an IMAP request's progress goes on from before it was made
-file: crates/curl-core/src/proto/imap.rs
-witness: curl-core proto::imap::tests::over_the_wire::the_meter_starts_over_as_the_request_is_made
-features: test-util
---- old
-                // The progress counts from nothing (`imap_regular_transfer`).
-                crate::progress::reset(cx);
---- new
-
-=== a POP3 request's progress goes on from before it was made
-file: crates/curl-core/src/proto/pop3.rs
-witness: curl-core proto::pop3::tests::over_the_wire::the_meter_starts_over_as_the_request_is_made
-features: test-util
---- old
-                // The progress counts from nothing (`pop3_regular_transfer`).
-                crate::progress::reset(cx);
---- new
-
 === a step's change of state is said after its progress pass, the meter drawn ahead of the line
 file: crates/curl-core/src/multi/state.rs
 witness: curl-core multi::tests::a_change_of_state_is_said_before_the_progress_pass
 features: test-util,debug-hooks
 --- old
-        if let Some(state) = run.state.c_state() {
-            mstate::enter(cx, state);
+        if let Some((state, result)) = run.state.c_state() {
+            mstate::enter_with(cx, state, result);
         }
-        let wake = connect_limit_after_step(&mut run.state, wake, cx);
+        let wake = connect_limit
 --- new
-        let wake = connect_limit_after_step(&mut run.state, wake, cx);
+        let wake = connect_limit
 
 === a transfer failing before DO gets the request's times
 file: crates/curl-core/src/multi/state.rs
@@ -334,55 +296,44 @@ features: test-util
 --- new
         && d.result != Err(ErrorKind::AbortedByCallback)
 
-=== a progress pass's abort ends as any failure does
-file: crates/curl-core/src/multi/state.rs
-witness: curl-core proto::http::tests::multi_trace::a_transfer_aborted_at_a_progress_pass_ends_in_done
---- old
-                *state = state.take().abort(e);
-                return Wake::Again;
---- new
-                *state = state.take().fail(e);
-                return Wake::Again;
-
 === a transfer aborted at a pass leaves its connection unmarked
 file: crates/curl-core/src/multi/state.rs
-witness: curl-core proto::http::tests::multi_trace::a_transfer_aborted_at_a_progress_pass_ends_in_done
+witness: curl-core proto::http::tests::multi_trace::a_transfer_aborted_at_a_progress_pass_ends_in_failed
 --- old
-                d.lease.get().stream_close();
-                d.how = HowEnded::Aborted;
+            d.lease.get().stream_close();
+            false
 --- new
-                d.how = HowEnded::Aborted;
+            false
 
-=== a transfer aborted at a pass ends as a premature one
+=== a transfer aborted before its request ends in its course
 file: crates/curl-core/src/multi/state.rs
-witness: curl-core proto::http::tests::multi_trace::a_transfer_aborted_at_a_progress_pass_ends_in_done
+witness: curl-core proto::http::tests::multi_trace::a_transfer_aborted_at_a_progress_pass_ends_in_failed
 --- old
-                d.lease.get().stream_close();
-                d.how = HowEnded::Aborted;
---- new
-                d.lease.get().stream_close();
+        false => true,
+    }
+}
 
-=== an abort after the request leaves its connection unmarked
-file: crates/curl-core/src/multi/state.rs
-witness: curl-core proto::http::tests::multi_trace::a_transfer_aborted_at_a_progress_pass_ends_in_done
---- old
-                    d.lease.get().stream_close();
-                    d.how = HowEnded::Aborted;
+/// DO
 --- new
-                    d.how = HowEnded::Aborted;
+        false => false,
+    }
+}
 
-=== a reused connection's setup has no progress pass
+/// DO
+
+=== a connection's setup has progress passes shown
 file: crates/curl-core/src/multi/state.rs
 witness: curl-core proto::http::tests::multi_trace::an_abort_at_each_progress_pass_of_a_redirect_ends_it_where_c_does
 --- old
-        TransferState::Connecting(c) if c.up() => match progress::update(cx, false) {
-            Ok(()) => wake,
-            Err(e) => {
-                *state = state.take().abort(e);
-                Wake::Again
-            }
-        },
+            cx.report_mut().timings_mut().completed(now);
+            return wake;
+        }
+        TransferState::Finish
 --- new
+            cx.report_mut().timings_mut().completed(now);
+            false
+        }
+        TransferState::Finish
 
 === an abort as a redirected request ends stops the transfer
 file: crates/curl-core/src/multi/state.rs
@@ -391,3 +342,45 @@ witness: curl-core proto::http::tests::multi_trace::an_abort_at_each_progress_pa
         if d.result.is_ok() && !d.goes_on() {
 --- new
         if d.result.is_ok() {
+
+=== a step's progress pass is as of the step's start
+file: crates/curl-core/src/multi/state.rs
+witness: curl-core proto::ftp::tests::a_download_done_out_of_time_draws_the_meter_s_last_line
+features: test-util,debug-hooks
+--- old
+    cx.rest.now = cx.rest.clock.now();
+    match progress::update(cx, done) {
+--- new
+    match progress::update(cx, done) {
+
+=== the meter is drawn before the exchange
+file: crates/curl-core/src/progress/mod.rs
+witness: curl-core proto::file::tests::a_file_draws_its_meter_once
+features: test-util,debug-hooks
+--- old
+    let show = performing && speedometer
+--- new
+    let _ = performing;
+    let show = speedometer
+
+=== a connecting transfer's time is not taken
+file: crates/curl-core/src/multi/state.rs
+witness: curl-core multi::tests::a_connecting_transfer_s_time_is_taken
+features: test-util,debug-hooks
+--- old
+            let now = cx.rest.clock.now();
+            cx.report_mut().timings_mut().completed(now);
+            return wake;
+--- new
+            return wake;
+
+=== an abort at the last progress call closes the connection
+file: crates/curl-core/src/multi/state.rs
+witness: curl-core proto::http::tests::an_abort_at_the_last_progress_pass_keeps_the_connection
+features: test-util,debug-hooks
+--- old
+    let premature = cut_short || is_premature(told);
+--- new
+    let premature = cut_short
+        || is_premature(told)
+        || matches!(cx.easy().options().progress, crate::options::Progress::Handler(_));

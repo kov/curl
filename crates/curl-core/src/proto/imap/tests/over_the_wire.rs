@@ -713,7 +713,11 @@ fn starttls_is_timed_and_said_connected() {
         },
     );
     assert_eq!(ran.result, Ok(()), "{}", ran.text);
-    crate::multi::state::tls::assert_upgraded_in_place(&ran.text, 0, "[PROTOCONNECTING] -> [DO]");
+    crate::multi::state::tls::assert_upgraded_in_place(
+        &ran.text,
+        0,
+        "[PROTOCONNECTING] -> [DO], err=0",
+    );
 }
 
 /// A STARTTLS handshake that fails is said as C's connect says its
@@ -985,7 +989,7 @@ fn the_request_says_what_it_is_set_up_to_move() {
 /// after it once `multi_done` has begun, as C's `imap_done` does; one
 /// after it that sets up nothing goes to DONE too, and so does one on a
 /// fresh connection,
-/// which is made wanting nothing (`multistate_did`).
+/// which is made wanting nothing (`mstate_process_did`).
 #[test]
 fn a_transfer_after_one_that_set_up_nothing_goes_to_done() {
     let fetched = b"* 1 FETCH (BODY[] {2}\r\nhi)\r\nA004 OK\r\n";
@@ -1000,7 +1004,7 @@ fn a_transfer_after_one_that_set_up_nothing_goes_to_done() {
     assert_eq!(ran.result, Ok(()));
     assert_eq!(ran.body, b"hi");
     let text = &ran.text;
-    assert!(text.contains("[DID] -> [DONE]"), "{text}");
+    assert!(text.contains("[DID] -> [FINISH], err=0"), "{text}");
     assert!(!text.contains("[PERFORMING]"), "{text}");
     if cfg!(feature = "debug-hooks") {
         let done = text.find("[MULTI] [DONE] multi_done: status: 0 prem: 0 done: 0");
@@ -1012,7 +1016,11 @@ fn a_transfer_after_one_that_set_up_nothing_goes_to_done() {
     let ran = tracing(&mut m, &plain(), list, b"multi", |_| {});
     assert_eq!(ran.result, Ok(()));
     assert_eq!(ran.body, b"* LIST () \"/\" x\r\n");
-    assert!(ran.text.contains("[DID] -> [DONE]"), "{}", ran.text);
+    assert!(
+        ran.text.contains("[DID] -> [FINISH], err=0"),
+        "{}",
+        ran.text
+    );
     assert!(!ran.text.contains("[PERFORMING]"), "{}", ran.text);
 
     let talk =
@@ -1020,7 +1028,11 @@ fn a_transfer_after_one_that_set_up_nothing_goes_to_done() {
     let mut m = serving(&[&talk]);
     let ran = tracing(&mut m, &plain(), list, b"multi", |_| {});
     assert_eq!(ran.result, Ok(()));
-    assert!(ran.text.contains("[DID] -> [DONE]"), "{}", ran.text);
+    assert!(
+        ran.text.contains("[DID] -> [FINISH], err=0"),
+        "{}",
+        ran.text
+    );
     assert!(!ran.text.contains("[PERFORMING]"), "{}", ran.text);
 }
 
@@ -1341,9 +1353,8 @@ fn text_of(text: &Text) -> String {
 
 /// A body whose writer paused holds the transfer open until it is
 /// delivered (`Curl_cwriter_is_paused`), though the FETCH's literal came
-/// whole with its line. C then has nothing to exchange after DO
-/// (`Curl_xfer_setup_nop`), goes from DID to DONE, and drops the held body:
-/// the transfer succeeds with nothing written (DIVERGENCE.md).
+/// whole with its line and nothing is left to exchange: it waits in FINISH
+/// (test 3452 for a file).
 #[test]
 fn a_paused_body_holds_the_transfer_open() {
     use crate::deliver::PauseRequest;
@@ -1902,7 +1913,7 @@ fn an_answer_awaited_in_done_stalls_no_other_transfer() {
         m.perform(&mut NoEvents).unwrap();
     }
     let said = String::from_utf8_lossy(&text.0.lock().unwrap()).into_owned();
-    assert!(said.contains("[PERFORMING] -> [DONE]"), "{said}");
+    assert!(said.contains("[PERFORMING] -> [FINISH], err=0"), "{said}");
     assert!(m.info_read().is_none(), "the APPEND's answer is awaited");
     let (fetcher, _) = added(&mut m, FETCH_URL, b"", Body(Arc::default()), |_| {});
     let fetched = drive_to_completion(&mut m, fetcher, &mut NoEvents).unwrap();
@@ -1989,8 +2000,12 @@ fn an_answer_a_layer_holds_is_read_on_at_once_in_done() {
         o.layer = Some(holdback);
     });
     assert_eq!(ran.result, Ok(()), "{}", ran.text);
-    let done = &ran.text[ran.text.find("-> [DONE]").unwrap()..];
-    assert!(done.contains("[DONE] -> [COMPLETED]"), "{}", ran.text);
+    let done = &ran.text[ran.text.find("-> [DONE], err=0").unwrap()..];
+    assert!(
+        done.contains("[DONE] -> [COMPLETED], err=0"),
+        "{}",
+        ran.text
+    );
     assert!(!done.contains("multi_wait"), "{}", ran.text);
 }
 
@@ -2097,18 +2112,22 @@ fn meter(talk: &Conversation, url: &str) -> Vec<String> {
         .collect()
 }
 
-/// The meter starts over as the request is made (`imap_regular_transfer`'s
-/// `Curl_pgrsReset`), drawn again at once: a `LIST` on a fresh connection
-/// and a `FETCH` whose literal came whole, each going from DID to DONE,
-/// draw C's two lines of nothing (`curl -o /dev/null imap://...` against
-/// the C build, its server answering at once or 0.4 s late).
+/// The meter is not drawn before the exchange: a `LIST` on a fresh
+/// connection and a `FETCH` whose literal came whole, each going from DID
+/// to FINISH, draw one line, as `curl -o /dev/null imap://...` does on the
+/// C build.
 #[test]
-fn the_meter_starts_over_as_the_request_is_made() {
+fn the_meter_is_drawn_once_for_a_request_with_no_exchange() {
     let zeros = "  0      0   0      0   0      0      0      0                              0";
     let talk =
         Conversation::replies(&[GREETING, CAPABILITY, LOGGED_IN, b"A003 OK\r\n"], false).greeting();
-    assert_eq!(meter(&talk, "imap://u:p@127.0.0.1:PORT/"), [zeros; 2]);
-    assert_eq!(meter(&fetching(&[]), FETCH_URL), [zeros; 2]);
+    assert_eq!(meter(&talk, "imap://u:p@127.0.0.1:PORT/"), [zeros]);
+    let fetched = meter(&fetching(&[]), FETCH_URL);
+    assert_eq!(fetched.len(), 1, "{fetched:?}");
+    assert!(
+        fetched[0].starts_with("100     11 100     11"),
+        "{fetched:?}"
+    );
 }
 
 /// The `LOGOUT` the connection says as it closes waits for its tagged

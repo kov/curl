@@ -1777,12 +1777,10 @@ fn a_negotiation_refused_after_its_token_closes_the_connection() {
     ));
 }
 
-/// A first token the library makes empty fails the request with the
-/// connection bound to the origin and credentials it was for, though not
-/// negotiating: it serves a transfer not negotiating, but not one
-/// negotiating as others.
+/// A first token the library makes empty fails the request in DO, which
+/// closes the connection: it serves no other transfer, negotiating or not.
 #[test]
-fn a_token_made_empty_leaves_the_connection_bound() {
+fn a_token_made_empty_closes_the_connection() {
     let script = |gss: &Scripted| {
         gss.then_token(b"").then_token(b"t");
     };
@@ -1790,7 +1788,7 @@ fn a_token_made_empty_leaves_the_connection_bound() {
         o.login.make_mut().unwrap().user = Some(crate::options::ForOrigin::new(b"u".to_vec()))
     };
     let denied = Err(ErrorKind::RemoteAccessDenied);
-    assert!(second_reuses(script, &[], |_| {}, denied, as_u, false));
+    assert!(!second_reuses(script, &[], |_| {}, denied, as_u, false));
     assert!(!second_reuses(script, &[], |_| {}, denied, as_u, true));
 }
 

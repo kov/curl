@@ -515,14 +515,16 @@ fn an_ended_exchange_moves_nothing_more() {
             .text
             .lines()
             .filter(|l| {
-                l.contains("xfer_setup") || l.contains("-> [DID]") || l.contains("multi_done:")
+                l.contains("xfer_setup")
+                    || l.contains("-> [DID], err=0")
+                    || l.contains("multi_done:")
             })
             .map(|l| l.split(" multi_done:").next().unwrap())
             .collect();
         let want: &[&str] = if result.is_ok() {
             &[
                 "[MULTI] [DOING] xfer_setup: want_recv=0, want_send=0",
-                "[MULTI] [DOING] -> [DID]",
+                "[MULTI] [DOING] -> [DID], err=0",
                 "[MULTI] [DONE]",
             ]
         } else {
@@ -536,7 +538,7 @@ fn an_ended_exchange_moves_nothing_more() {
             } else {
                 &[
                     "[MULTI] [DO] xfer_setup: want_recv=0, want_send=0",
-                    "[MULTI] [DO]",
+                    "[MULTI] [FAILED]",
                 ]
             }
         };

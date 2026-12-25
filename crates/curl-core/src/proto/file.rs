@@ -200,6 +200,12 @@ impl Request {
         CStr::from_bytes_with_nul(&self.path).expect("a path without zero bytes, ended by one")
     }
 
+    /// Whether output is held, the application having paused receiving: a
+    /// write itself cannot ask for a pause.
+    pub(crate) fn holds_output(&self) -> bool {
+        self.pipeline.holds_output()
+    }
+
     pub(crate) fn pipeline_mut(&mut self) -> &mut Pipeline {
         &mut self.pipeline
     }

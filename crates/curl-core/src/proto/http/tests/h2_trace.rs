@@ -356,20 +356,21 @@ fn a_new_stream_limit_is_said_as_the_next_step_starts() {
     assert_eq!(
         states,
         [
-            "[MULTI] [INIT] -> [SETUP]".to_owned(),
-            "[MULTI] [SETUP] -> [CONNECT]".to_owned(),
-            "[MULTI] [CONNECT] -> [CONNECTING]".to_owned(),
-            "[MULTI] [CONNECTING] -> [PROTOCONNECT]".to_owned(),
+            "[MULTI] [INIT] -> [SETUP], err=0".to_owned(),
+            "[MULTI] [SETUP] -> [CONNECT], err=0".to_owned(),
+            "[MULTI] [CONNECT] -> [CONNECTING], err=0".to_owned(),
+            "[MULTI] [CONNECTING] -> [PROTOCONNECT], err=0".to_owned(),
             format!("[MULTI] [PROTOCONNECT] {changed}"),
-            "[MULTI] [PROTOCONNECT] -> [DO]".to_owned(),
-            "[MULTI] [DO] -> [DID]".to_owned(),
-            "[MULTI] [DID] -> [PERFORMING]".to_owned(),
+            "[MULTI] [PROTOCONNECT] -> [DO], err=0".to_owned(),
+            "[MULTI] [DO] -> [DID], err=0".to_owned(),
+            "[MULTI] [DID] -> [PERFORMING], err=0".to_owned(),
             "[HTTP/2] [0] MAX_CONCURRENT_STREAMS: 50".to_owned(),
             "[HTTP/2] [0] notify MAX_CONCURRENT_STREAMS: 50".to_owned(),
-            "[MULTI] [PERFORMING] -> [DONE]".to_owned(),
-            format!("[MULTI] [DONE] {changed}"),
-            "[MULTI] [DONE] -> [COMPLETED]".to_owned(),
-            "[MULTI] [COMPLETED] -> [MSGSENT]".to_owned(),
+            "[MULTI] [PERFORMING] -> [FINISH], err=0".to_owned(),
+            format!("[MULTI] [FINISH] {changed}"),
+            "[MULTI] [FINISH] -> [DONE], err=0".to_owned(),
+            "[MULTI] [DONE] -> [COMPLETED], err=0".to_owned(),
+            "[MULTI] [COMPLETED] -> [MSGSENT], err=0".to_owned(),
         ]
     );
     // The limit C guesses is no news.
@@ -381,22 +382,20 @@ fn a_new_stream_limit_is_said_as_the_next_step_starts() {
 }
 
 /// A GOAWAY is news to the multi too (`on_frame_recv`'s
-/// `Curl_multi_connchanged`), but not to the transfer it fails, which
-/// ends in the step that read it, as C's does in that call
-/// (`is_finished`). The C build says the same against a server answering
-/// with a GOAWAY alone.
+/// `Curl_multi_connchanged`), said by the transfer it fails as it looks in
+/// FAILED, and its connection's close as it looks in COMPLETED.
 #[test]
-fn a_goaway_failing_the_transfer_is_no_news_to_it() {
+fn a_goaway_failing_the_transfer_is_said_in_failed() {
     let (result, states) = h2_states(&[b"S 100\nG 0 2\n"]);
     assert_eq!(result, Err(ErrorKind::Http2Stream));
     assert_eq!(
         states[states.len() - 5..],
         [
-            "[HTTP/2] [0] MAX_CONCURRENT_STREAMS: 100",
-            "[HTTP/2] [0] <- FRAME[GOAWAY, error=2, reason='', last_stream=0]",
-            "received GOAWAY, error=2, last_stream=0",
-            "[MULTI] [PERFORMING] -> [COMPLETED]",
-            "[MULTI] [COMPLETED] -> [MSGSENT]",
+            "[MULTI] [PERFORMING] -> [FAILED], err=92",
+            "[MULTI] [FAILED] multi changed, check CONNECT_PEND queue",
+            "[MULTI] [FAILED] -> [COMPLETED], err=0",
+            "[MULTI] [COMPLETED] multi changed, check CONNECT_PEND queue",
+            "[MULTI] [COMPLETED] -> [MSGSENT], err=0",
         ],
         "{states:#?}"
     );

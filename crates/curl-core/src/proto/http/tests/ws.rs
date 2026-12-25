@@ -934,15 +934,17 @@ fn the_switch_is_said_as_the_next_step_starts() {
         .collect();
     let done = states
         .iter()
-        .position(|l| l == "[MULTI] [PERFORMING] -> [DONE]")
+        .position(|l| l == "[MULTI] [PERFORMING] -> [FINISH], err=0")
         .unwrap_or_else(|| panic!("{states:#?}"));
     assert_eq!(
         states[done..],
         [
-            "[MULTI] [PERFORMING] -> [DONE]",
-            "[MULTI] [DONE] multi changed, check CONNECT_PEND queue",
-            "[MULTI] [DONE] -> [COMPLETED]",
-            "[MULTI] [COMPLETED] -> [MSGSENT]",
+            "[MULTI] [PERFORMING] -> [FINISH], err=0",
+            "[MULTI] [FINISH] multi changed, check CONNECT_PEND queue",
+            "[MULTI] [FINISH] -> [DONE], err=0",
+            "[MULTI] [DONE] -> [COMPLETED], err=0",
+            "[MULTI] [COMPLETED] multi changed, check CONNECT_PEND queue",
+            "[MULTI] [COMPLETED] -> [MSGSENT], err=0",
         ],
         "{states:#?}"
     );

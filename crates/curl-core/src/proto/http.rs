@@ -39,7 +39,7 @@ use super::http1::request::{
     self, Accepted, Authorization, Conditional, Forwarding, ProxyAuthorization, RangeLine,
     RequestHead, SentIn, Typed,
 };
-use super::{Before, Ended, ProtoStep};
+use super::{Before, ProtoStep};
 use crate::auth::creds::{Credentials, Secret, Takes};
 use crate::auth::digest_sspi::SspiDigestNote;
 use crate::auth::gate::{Leave, OriginTrusted};
@@ -765,6 +765,10 @@ impl Request {
         std::mem::take(&mut self.refused)
     }
 
+    pub(crate) fn refused(&self) -> bool {
+        self.refused
+    }
+
     /// Credentials may go to the request's origin.
     pub(crate) fn trusted(&self) -> Option<OriginTrusted> {
         self.base.gate().trusted()
@@ -1085,7 +1089,7 @@ impl Request {
         url: &[u8],
         proxy: Option<&Peer>,
         inherited: &mut Inherited,
-    ) -> Result<Ended<'_>, ErrorKind> {
+    ) -> Result<AfterRequest, ErrorKind> {
         // A 417 has the request made again without `Expect`, as a
         // redirect to its own URL.
         if self
@@ -1098,11 +1102,11 @@ impl Request {
             location
                 .try_extend_from_slice(url)
                 .map_err(|_| ErrorKind::OutOfMemory)?;
-            return Ok(Ended::Then(AfterRequest::Follow {
+            return Ok(AfterRequest::Follow {
                 location,
                 code: 417,
                 reload: true,
-            }));
+            });
         }
         // A 401 or 407 whose challenge the request can answer has it made
         // again.
@@ -1131,26 +1135,29 @@ impl Request {
                 location
                     .try_extend_from_slice(url)
                     .map_err(|_| ErrorKind::OutOfMemory)?;
-                return Ok(Ended::Then(AfterRequest::Follow {
+                return Ok(AfterRequest::Follow {
                     location,
                     code,
                     reload: true,
-                }));
+                });
             }
         }
-        if let Some((location, code)) = self.follow() {
+        let copied = |location: &[u8]| {
             let mut copy = Vec::new();
             copy.try_extend_from_slice(location)
                 .map_err(|_| ErrorKind::OutOfMemory)?;
-            return Ok(Ended::Then(AfterRequest::Follow {
-                location: copy,
+            Ok(copy)
+        };
+        if let Some((location, code)) = self.follow() {
+            return Ok(AfterRequest::Follow {
+                location: copied(location)?,
                 code,
                 reload: false,
-            }));
+            });
         }
         Ok(match self.location() {
-            Some(location) => Ended::Unfollowed(location),
-            None => Ended::Then(AfterRequest::Complete),
+            Some(location) => AfterRequest::Unfollowed(copied(location)?),
+            None => AfterRequest::Complete,
         })
     }
 
@@ -3502,7 +3509,7 @@ impl Request {
         }
         result?;
         if !premature
-            && *next != AfterRequest::Retry
+            && !matches!(next, AfterRequest::Retry(_))
             && !cx.easy().options().connect_only.reserves()
             && self.base.pipeline.got_nothing()
         {

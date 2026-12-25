@@ -44,8 +44,10 @@ witness: curl-core netrc::tests::a_store_scans_what_it_kept_until_let_go
 file: crates/curl-core/src/multi/state.rs
 witness: curl-core proto::http::tests::multi_trace::a_handle_s_next_request_reads_its_netrc_again
 --- old
+    // file again (`Curl_netrc_cleanup`).
     cx.easy_mut().netrc.clear();
 --- new
+    // file again (`Curl_netrc_cleanup`).
 
 === a .netrc that cannot be read is said only as one that gives nothing
 file: crates/curl-core/src/proto/mod.rs

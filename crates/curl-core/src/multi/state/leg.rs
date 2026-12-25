@@ -153,7 +153,7 @@ pub(super) fn refuse_leg<H: Host>(
 
 /// What C's SETUP and CONNECT do for each request before its URL is
 /// read: the leg's timers, then in CONNECT the request started over
-/// from nothing (`multistate_setup`, `Curl_req_hard_reset`). A leg
+/// from nothing (`mstate_process_setup`, `Curl_req_hard_reset`). A leg
 /// already out of time fails.
 fn open_leg<H: Host>(
     run: &mut Run,
@@ -161,6 +161,9 @@ fn open_leg<H: Host>(
     rewinding: bool,
     received: super::Received,
 ) -> Result<(), ErrorKind> {
+    // As of now, not of the step that ended the request before: its last
+    // progress call may have taken the time.
+    cx.rest.now = cx.rest.clock.now();
     // Cookies are counted from nothing for each request
     // (`Curl_req_hard_reset`).
     cx.easy_mut().set_cookies = 0;
@@ -172,7 +175,7 @@ fn open_leg<H: Host>(
     }
     mstate::enter(cx, MState::Connect);
     // Out of time as CONNECT's pass starts, as a leg after a request that
-    // took it is (`multi_handle_timeout`).
+    // took it is (`mstate_handle_timeout`).
     if let Some(kind) = super::connect_out_of_time(cx, received) {
         return Err(kind);
     }
@@ -354,27 +357,6 @@ fn read_entry<H: Host>(cx: &mut StepCx<'_, H>, line: &[u8]) -> Result<(), ErrorK
     Ok(())
 }
 
-/// What follows a complete exchange, as its protocol decides; a
-/// `Location:` not followed has where it would have led kept for the
-/// application, as C's `FOLLOW_FAKE` keeps it at the end of the
-/// exchange.
-pub(super) fn exchanged<H: Host>(
-    run: &mut Run,
-    x: &mut Attached,
-    cx: &mut StepCx<'_, H>,
-) -> Result<AfterRequest, ErrorKind> {
-    match x
-        .proto
-        .exchanged(cx, &run.url, x.origin.as_deref(), &mut run.http)?
-    {
-        Ended::Then(next) => Ok(next),
-        Ended::Unfollowed(location) => {
-            keep_redirect_url(run, cx, location)?;
-            Ok(AfterRequest::Complete)
-        }
-    }
-}
-
 /// The URL of the request just made, as it was parsed for it (C's
 /// `state.uh`).
 fn request_url<H: Host>(run: &Run, cx: &StepCx<'_, H>) -> Result<Url, ErrorKind> {
@@ -402,7 +384,7 @@ fn apply_port<H: Host>(url: &mut Url, run: &Run, cx: &StepCx<'_, H>) {
 
 /// Where `location` would have led from the request, kept for the
 /// application (`follow_fake`).
-fn keep_redirect_url<H: Host>(
+pub(super) fn keep_redirect_url<H: Host>(
     run: &Run,
     cx: &mut StepCx<'_, H>,
     location: &[u8],
@@ -629,6 +611,24 @@ fn hsts_upgrade<H: Host>(
     Ok(())
 }
 
+/// Whether the request `x` made is to be made again on a fresh
+/// connection (`Curl_should_retry_request`): over a reused one that died
+/// before it brought anything, or on a stream HTTP/2 refused, which is
+/// safe to make again on any connection if nothing came on it. `ended`
+/// says its exchange did.
+pub(super) fn should_retry<H: Host>(
+    run: &Run,
+    x: &Attached,
+    cx: &StepCx<'_, H>,
+    ended: bool,
+) -> bool {
+    // Nothing the application did asked for a pushed one.
+    let uploads = cx.easy().options().method == Method::Upload;
+    run.asked != super::AskedBy::Push
+        && x.proto.retryable(ended, uploads)
+        && (x.lease.conn().reused() || x.proto.refused())
+}
+
 /// Whether a request that got nothing back over a reused connection is
 /// made again on a fresh one (`Curl_retry_request`): the connection may
 /// have closed as it was reused. The fifth retry fails the transfer.
@@ -638,19 +638,13 @@ pub(super) fn retry_request<H: Host>(
     cx: &mut StepCx<'_, H>,
     ended: bool,
 ) -> Result<bool, ErrorKind> {
-    // Nothing the application did asked for a pushed one.
-    if run.asked == super::AskedBy::Push {
+    let again = should_retry(run, x, cx, ended);
+    // Said once, whether or not it is what has the request made again.
+    x.proto.take_refused();
+    if !again {
         return Ok(false);
     }
-    let uploads = cx.easy().options().method == Method::Upload;
-    let reused = x.proto.retryable(ended, uploads) && x.lease.conn().reused();
-    // A stream HTTP/2 refused is safe to make again, on any connection,
-    // if nothing came on it.
-    let refused = x.proto.take_refused() && x.proto.retryable(ended, uploads);
-    if !reused && !refused {
-        return Ok(false);
-    }
-    if !reused {
+    if !x.lease.conn().reused() {
         trace::info(cx, format_args!("REFUSED_STREAM, retrying a fresh connect"));
     }
     if run.retries >= MAX_RETRIES {
@@ -1397,7 +1391,7 @@ pub(super) fn copied(bytes: &[u8]) -> Result<Vec<u8>, ErrorKind> {
 
 /// A connection for the request (`Curl_connect`): one to set up, or an
 /// idle one to reuse, or none while the multi's limits allow none, the
-/// request waiting for one (`multistate_connect`).
+/// request waiting for one (`mstate_process_connect`).
 fn setup<H: Host>(run: &mut Run, cx: &mut StepCx<'_, H>, plan: Plan) -> TransferState {
     let state = connection(run, cx, plan);
     if !matches!(state, TransferState::Pending) {

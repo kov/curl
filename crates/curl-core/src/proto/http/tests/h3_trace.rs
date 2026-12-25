@@ -1107,12 +1107,12 @@ fn a_connection_closed_mid_body_fails_the_transfer() {
     assert_eq!(
         lines(
             &ran,
-            &["[HTTP/3] query conn", "[MULTI] [PERFORMING] multi_done, conn", "closing connection", "Connection #"]
+            &["[HTTP/3] query conn", "[MULTI] [FAILED] multi_done, conn", "shutting down connection", "Connection #"]
         ),
         expect(&format!(
             "[HTTP/3] query conn[0]: MAX_CONCURRENT -> 0 (0 in use)
-            [MULTI] [PERFORMING] multi_done, conn #0 to localhost:{PORT} was shutdown by server, not reusing
-            closing connection #0"
+            [MULTI] [FAILED] multi_done, conn #0 to localhost:{PORT} was shutdown by server, not reusing
+            shutting down connection #0"
         ))
     );
     assert_eq!(ran.seen.body(), b"1234");
@@ -1283,7 +1283,7 @@ fn held_back_then(flavour: crate::http3::Flavour, second: Vec<Told>) -> Ran {
 
 /// A transfer held back by its speed limit keeps its ngtcp2 connection
 /// up meanwhile: each of its steps reads and sends what the connection
-/// has, and it waits to read on its socket (`multistate_ratelimiting`,
+/// has, and it waits to read on its socket (`mstate_process_ratelimiting`,
 /// `mstate_ratelimit_pollset`). quiche's is left alone, and waits on
 /// nothing but its timer.
 #[test]
@@ -1482,10 +1482,10 @@ impl crate::handler::WriteHandler for PausesFirst {
     }
 }
 
-/// A transfer paused with its whole response in, its ngtcp2 connection
-/// kept up, waits on nothing: HTTP reads no more once its response is
-/// over (`Curl_http_perform_pollset` on a transfer no longer
-/// `KEEP_RECV`), and the upkeep adds no read the protocol does not ask.
+/// A transfer paused with its whole response in waits in FINISH on
+/// nothing, its ngtcp2 connection not kept up, which C does for a transfer
+/// in PERFORMING or RATELIMITING alone (`mxfer_state`'s `has_pollset`,
+/// `Curl_conn_do_maintenance`'s callers).
 #[test]
 fn a_transfer_paused_with_its_response_in_waits_on_nothing() {
     let script = get_script(b"123456789");
@@ -1518,10 +1518,10 @@ fn a_transfer_paused_with_its_response_in_waits_on_nothing() {
         .iter()
         .filter(|l| l.ends_with("[HTTP/3] maintenance() -> 0\n"))
         .count();
-    assert!(kept > 0, "{text:#?}");
+    assert_eq!(kept, 0, "{text:#?}");
     let paused: Vec<&String> = text
         .iter()
-        .filter(|l| l.contains("[PERFORMING] pollset[") && l.contains("paused 0/1"))
+        .filter(|l| l.contains("[FINISH] pollset[") && l.contains("paused 0/1"))
         .collect();
     assert!(!paused.is_empty(), "{text:#?}");
     assert!(
@@ -1559,7 +1559,7 @@ fn a_paused_transfer_ends_when_its_upkeep_fails() {
     assert!(
         ran.lines
             .iter()
-            .any(|l| l.ends_with("[MULTI] [PERFORMING] -> [COMPLETED]")),
+            .any(|l| l.ends_with("[MULTI] [PERFORMING] -> [FAILED], err=56")),
         "{:#?}",
         ran.lines
     );
@@ -1567,7 +1567,7 @@ fn a_paused_transfer_ends_when_its_upkeep_fails() {
 
 /// A connection that fails as it is kept up ends its held-back transfer
 /// there, as a premature end, as a failed progress check does
-/// (`multistate_ratelimiting`).
+/// (`mstate_process_ratelimiting`).
 #[test]
 fn a_held_back_transfer_ends_when_its_upkeep_fails() {
     let ran = held_back_then(crate::http3::Flavour::Ngtcp2, vec![Told::ReadFails(-224)]);
@@ -1584,7 +1584,7 @@ fn a_held_back_transfer_ends_when_its_upkeep_fails() {
     );
     assert_eq!(
         got.last().map(String::as_str),
-        Some("[MULTI] [RATELIMITING] -> [COMPLETED]")
+        Some("[MULTI] [RATELIMITING] -> [FAILED], err=56")
     );
     assert!(got.contains(&failed), "{got:#?}");
 }
@@ -1666,7 +1666,7 @@ fn an_http3_connection_is_passed_over_by_a_transfer_in_http1() {
 /// being set up, waits for it (`CURLOPT_PIPEWAIT`, which the tool sets for
 /// `-Z`), then joins it on a stream of its own, as many as the peer allows
 /// and those open. The second leaves the pass once its request is sent
-/// (`multistate_did`), so the first's read hands each stream's response to
+/// (`mstate_process_did`), so the first's read hands each stream's response to
 /// its transfer, the second's to its sibling, and the first is done first;
 /// the connection is kept for the last.
 #[test]
@@ -1823,10 +1823,10 @@ fn a_connection_made_to_multiplex_lets_one_waiting_out_and_says_so() {
     assert_eq!(
         states[at + 1..at + 5],
         [
-            "[MULTI] [PENDING] -> [CONNECT]",
-            "[MULTI] [CONNECTING] -> [PROTOCONNECT]",
+            "[MULTI] [PENDING] -> [CONNECT], err=0",
+            "[MULTI] [CONNECTING] -> [PROTOCONNECT], err=0",
             "[MULTI] [PROTOCONNECT] multi changed, check CONNECT_PEND queue",
-            "[MULTI] [PROTOCONNECT] -> [DO]",
+            "[MULTI] [PROTOCONNECT] -> [DO], err=0",
         ],
         "{states:#?}"
     );
@@ -2217,8 +2217,8 @@ fn a_body_of_known_size_ends_with_its_last_bytes() {
             "[HTTP/3] [0] cf_send(148), added 148, inflight=5, reduce tx_win=30720",
             "[HTTP/3] [0] cf_send(len=148, eos=1) -> 0, 148",
             "upload completely sent off: 5 bytes",
-            "[MULTI] [DO] -> [DID]",
-            "[MULTI] [DID] -> [PERFORMING]",
+            "[MULTI] [DO] -> [DID], err=0",
+            "[MULTI] [DID] -> [PERFORMING], err=0",
         ]
     );
     // The body goes into the buffer before the stream's receive window
@@ -2257,8 +2257,8 @@ fn a_body_of_unknown_size_ends_once_it_is_sent() {
             "[HTTP/3] [0] read req body -> AGAIN",
             "[HTTP/3] [0] cf_send(137), added 137, inflight=13, reduce tx_win=30720",
             "[HTTP/3] [0] cf_send(len=137, eos=0) -> 0, 137",
-            "[MULTI] [DO] -> [DID]",
-            "[MULTI] [DID] -> [PERFORMING]",
+            "[MULTI] [DO] -> [DID], err=0",
+            "[MULTI] [DID] -> [PERFORMING], err=0",
             "[HTTP/3] [0] cf_send, add to sendbuf(len=0, eos=1) -> 0, 0",
             "[HTTP/3] [0] read req body -> 0 vecs EOF with 0 (buffered=13, buf-eos1)",
             "[HTTP/3] [0] cf_send(len=0, eos=1) -> 0, 0",
@@ -2360,7 +2360,10 @@ fn an_empty_body_is_none() {
                 "[MULTI] [DO] -> "
             ]
         ),
-        ["Request completely sent off", "[MULTI] [DO] -> [DID]"]
+        [
+            "Request completely sent off",
+            "[MULTI] [DO] -> [DID], err=0"
+        ]
     );
     assert!(!script.lock().unwrap().body.ended);
 }
@@ -2753,7 +2756,7 @@ fn a_tcp_second_leads_beside_a_quic_first_until_it_wins() {
         .expect("the second starts");
     let to = text
         .iter()
-        .position(|l| l.contains("[PROTOCONNECT] -> [DO]"))
+        .position(|l| l.contains("[PROTOCONNECT] -> [DO], err=0"))
         .expect("the transfer goes on");
     let got = &text[from..=to];
     let want = expect(
@@ -2843,8 +2846,8 @@ fn a_tcp_second_leads_beside_a_quic_first_until_it_wins() {
         [0-0] [HAPPY-EYEBALLS] removing connected setup filter
         [0-0] [HAPPY-EYEBALLS] destroy
         [0-0] [MULTI] [CONNECTING] reduced to [CHAIN][SSL][TCP]<fd=1001>
-        [0-0] [MULTI] [CONNECTING] -> [PROTOCONNECT]
-        [0-0] [MULTI] [PROTOCONNECT] -> [DO]
+        [0-0] [MULTI] [CONNECTING] -> [PROTOCONNECT], err=0
+        [0-0] [MULTI] [PROTOCONNECT] -> [DO], err=0
         ",
     );
     assert_eq!(got, &want[..], "{got:#?}");
@@ -3494,17 +3497,18 @@ fn a_race_timed_out_closes_both_attempts() {
         .iter()
         .map(String::as_str)
         .filter(|l| l.starts_with("[0-0] [MULTI]") || l.starts_with("[0-0] closing"))
-        .take(5)
+        .take(6)
         .collect();
     assert_eq!(
         after,
         [
-            "[0-0] [MULTI] [CONNECTING] multi_done: status: 28 prem: 1 done: 0",
-            "[0-0] [MULTI] [CONNECTING] multi_done_locked, in use=0",
-            "[0-0] [MULTI] [CONNECTING] multi_done, terminating conn #0 to 127.0.0.1:8990, \
-             forbid=0, close=0, premature=1, conn_multiplex=0",
+            "[0-0] [MULTI] [CONNECTING] -> [FAILED], err=28",
+            "[0-0] [MULTI] [FAILED] multi_done: status: 28 prem: 1 done: 0",
+            "[0-0] [MULTI] [FAILED] multi_done_locked, in use=0",
+            "[0-0] [MULTI] [FAILED] multi_done, terminating conn #0 to 127.0.0.1:8990, \
+             forbid=0, close=1, premature=1, conn_multiplex=0",
             "[0-0] closing connection #0",
-            "[0-0] [MULTI] [CONNECTING] -> [COMPLETED]",
+            "[0-0] [MULTI] [FAILED] -> [COMPLETED], err=0",
         ],
         "{text:#?}"
     );
@@ -3590,8 +3594,6 @@ fn a_race_removed_as_it_runs_closes_both_attempts() {
         after,
         [
             "[0-0] [MULTI] [CONNECTING] multi_done: status: 0 prem: 1 done: 0".to_string(),
-            "[0-0] [WRITE] [OUT] done".to_string(),
-            "[0-0] [WRITE] client_flush(eos=1) -> 0".to_string(),
             "[0-0] [READ] client_reset, clear readers".to_string(),
             "[0-0] [MULTI] [CONNECTING] multi_done_locked, in use=0".to_string(),
             format!(
@@ -4483,7 +4485,7 @@ fn a_tunnel_an_http3_proxy_refuses_fails_the_attempt() {
 
 /// A `CONNECT` the HTTP/3 proxy never answers times out as the race
 /// does, the attempt still running: the multi's own check says the
-/// connection timed out (`multi_handle_timeout`), as C's H3-PROXY filter
+/// connection timed out (`mstate_handle_timeout`), as C's H3-PROXY filter
 /// has no timeout of its own, unlike the HTTP/1.1 and HTTP/2 tunnels'.
 #[test]
 fn a_tunnel_an_http3_proxy_never_answers_times_out_as_its_race() {
@@ -5187,10 +5189,7 @@ fn http3_through_a_proxy_refusing_both_tunnels_fails() {
             "[0-0] [MULTI] [CONNECTING] failed to connect [CHAIN][!DNS][!DNS][!HTTPS-CONNECT]\n",
             "[0-0] [MULTI] [CONNECTING] [PGRS-CONNECT] added Nus\n",
             "[0-0] [MULTI] [CONNECTING] connect failed -> 7\n",
-            "[0-0] [MULTI] [CONNECTING] multi_done: status: 7 prem: 1 done: 0\n",
-            "[0-0] [MULTI] [CONNECTING] multi_done_locked, in use=0\n",
-            "[0-0] [MULTI] [CONNECTING] multi_done, terminating conn #0 to localhost:8990, \
-             forbid=0, close=0, premature=1, conn_multiplex=0\n",
+            "[0-0] [MULTI] [CONNECTING] -> [FAILED], err=7\n",
             "[0-0] closing connection #0\n",
         ],
         "{text:#?}"

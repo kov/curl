@@ -48,24 +48,29 @@ fn expect(lines: &str) -> Vec<String> {
 /// The states a request goes through, from the transfer's coming to its
 /// going, the times among them.
 const WHOLE_START: &str = "[MULTI] [INIT] added to multi, mid=1, running=1, total=2
-    [MULTI] [INIT] -> [SETUP]
-    [MULTI] [SETUP] [PGRS-STARTOP] set
+    [MULTI] [INIT] [PGRS-STARTOP] set
+    [MULTI] [INIT] -> [SETUP], err=0
     [MULTI] [SETUP] [PGRS-STARTSINGLE] set
-    [MULTI] [SETUP] -> [CONNECT]
+    [MULTI] [SETUP] -> [CONNECT], err=0
     [MULTI] [CONNECT] transfer credentials: -
     [MULTI] [CONNECT] [PGRS-POSTQUEUE] set
     [MULTI] [CONNECT] [CPOOL] added connection 0. The cache now contains 1 members
     [MULTI] [CONNECT] Curl_conn_setup() -> 0
-    [MULTI] [CONNECT] -> [CONNECTING]
+    [MULTI] [CONNECT] -> [CONNECTING], err=0
     [MULTI] [CONNECTING] [PGRS-NAMELOOKUP] added Nus";
 
 /// A transfer the application's progress handler aborts, at a pass before
-/// its request, at one after and as its response ended, goes to DONE and
-/// ends there, its connection marked to close and its end not premature as
-/// asked (`is_finished`), as test 3287 on the C build says.
+/// its request, at one after and as its response ended, goes to FAILED
+/// from where it was and ends there: before the request it is cut off, its
+/// connection unmarked, and after it marked to close.
 #[test]
-fn a_transfer_aborted_at_a_progress_pass_ends_in_done() {
-    for (abort_at, state) in [(1, "PROTOCONNECT"), (3, "DID"), (6, "PERFORMING")] {
+fn a_transfer_aborted_at_a_progress_pass_ends_in_failed() {
+    let states = [
+        (1, "PROTOCONNECT", 1, 0),
+        (3, "DID", 0, 1),
+        (6, "FINISH", 0, 1),
+    ];
+    for (abort_at, state, cut, close) in states {
         let (mut m, talk, _) = server(&[OK], false);
         let aborts = AbortsAt {
             abort_at,
@@ -77,24 +82,28 @@ fn a_transfer_aborted_at_a_progress_pass_ends_in_done() {
         });
         assert_eq!(ran.result, Err(ErrorKind::AbortedByCallback));
         let lines = multi_lines(&ran);
-        let left = format!("[MULTI] [{state}] -> [DONE]");
+        let left = format!("[MULTI] [{state}] -> [FAILED], err=42");
         let at = lines
             .iter()
             .position(|l| *l == left)
             .unwrap_or_else(|| panic!("{state}: {lines:#?}"));
+        let done = format!("[MULTI] [FAILED] multi_done: status: 42 prem: {cut} done: 0");
         let gone = format!(
-            "[MULTI] [DONE] multi_done, terminating conn #0 to 127.0.0.1:{PORT}, \
-             forbid=0, close=1, premature=1, conn_multiplex=0"
+            "[MULTI] [FAILED] multi_done, terminating conn #0 to 127.0.0.1:{PORT}, \
+             forbid=0, close={close}, premature=1, conn_multiplex=0"
         );
+        let end = &lines[at + 1..];
+        let end = &end[end.iter().position(|l| l.contains("multi_done")).unwrap()..];
         assert_eq!(
-            lines[at + 1..],
+            end,
             [
-                "[MULTI] [DONE] multi_done: status: 42 prem: 0 done: 0",
-                "[MULTI] [DONE] multi_done_locked, in use=0",
+                &done,
+                "[MULTI] [FAILED] multi_done_locked, in use=0",
                 &gone,
-                "[MULTI] [DONE] -> [COMPLETED]",
+                "[MULTI] [FAILED] -> [COMPLETED], err=0",
+                "[MULTI] [COMPLETED] multi changed, check CONNECT_PEND queue",
                 "[MULTI] [COMPLETED] [TIMEOUT] all cleared",
-                "[MULTI] [COMPLETED] -> [MSGSENT]",
+                "[MULTI] [COMPLETED] -> [MSGSENT], err=0",
                 "[MULTI] [COMPLETED] removed from multi, mid=1, running=0, total=1",
             ],
             "{state}"
@@ -103,10 +112,9 @@ fn a_transfer_aborted_at_a_progress_pass_ends_in_done() {
 }
 
 /// The passes of a redirect followed over the same connection, by the
-/// change of state an abort at each ends in: none comes between the end of
-/// the first exchange and its request's, the abort at whose last pass is
-/// let go, and one comes as the connection reused is found, in
-/// CONNECTING. A program on the C build, aborting at each call in turn,
+/// state an abort at each fails in: the abort at the last pass of the first
+/// request's end is let go, and the connection reused has none before
+/// PROTOCONNECT. A program on the C build, aborting at each call in turn,
 /// says the same.
 #[test]
 fn an_abort_at_each_progress_pass_of_a_redirect_ends_it_where_c_does() {
@@ -131,10 +139,11 @@ fn an_abort_at_each_progress_pass_of_a_redirect_ends_it_where_c_does() {
             "goes on".to_owned()
         } else {
             let lines = multi_lines(&ran);
-            let to = |state| lines.iter().find(|l| l.ends_with(state));
-            to("-> [DONE]")
-                .or_else(|| to("-> [COMPLETED]"))
-                .unwrap_or_else(|| panic!("{abort_at}: {lines:#?}"))
+            // The last, as the transfer is done, ends it where it is.
+            lines
+                .iter()
+                .find_map(|l| l.strip_suffix(" -> [FAILED], err=42"))
+                .unwrap_or("done")
                 .replace("[MULTI] ", "")
         };
         if ends.last() != Some(&end) {
@@ -144,19 +153,20 @@ fn an_abort_at_each_progress_pass_of_a_redirect_ends_it_where_c_does() {
     assert_eq!(
         ends,
         [
-            "[PROTOCONNECT] -> [DONE]",
-            "[DO] -> [DONE]",
-            "[DID] -> [DONE]",
-            "[PERFORMING] -> [DONE]",
-            "[PERFORMING] -> [COMPLETED]",
+            "[PROTOCONNECT]",
+            "[DO]",
+            "[DID]",
+            "[PERFORMING]",
+            "[FINISH]",
+            "[FOLLOW]",
             "goes on",
-            "[CONNECTING] -> [DONE]",
-            "[PROTOCONNECT] -> [DONE]",
-            "[DO] -> [DONE]",
-            "[DID] -> [DONE]",
-            "[PERFORMING] -> [DONE]",
-            "[PERFORMING] -> [COMPLETED]",
-            "[PERFORMING] -> [DONE]",
+            "[PROTOCONNECT]",
+            "[DO]",
+            "[DID]",
+            "[PERFORMING]",
+            "[FINISH]",
+            "[DONE]",
+            "done",
         ]
     );
 }
@@ -172,20 +182,21 @@ fn a_request_is_traced_through_c_s_states() {
         "[MULTI] [CONNECTING] [PGRS-CONNECT] added Nus
         [MULTI] [CONNECTING] connected [CHAIN][DNS][SETUP][HAPPY-EYEBALLS][TCP]<fd=1000>
         [MULTI] [CONNECTING] reduced to [CHAIN][TCP]<fd=1000>
-        [MULTI] [CONNECTING] -> [PROTOCONNECT]
-        [MULTI] [PROTOCONNECT] -> [DO]
+        [MULTI] [CONNECTING] -> [PROTOCONNECT], err=0
+        [MULTI] [PROTOCONNECT] -> [DO], err=0
         [MULTI] [DO] xfer_setup: want_recv=1, want_send=1
-        [MULTI] [DO] -> [DID]
+        [MULTI] [DO] -> [DID], err=0
         [MULTI] [DID] [PGRS-PRETRANSFER] added Nus
         [MULTI] [DID] [PGRS-POSTRANSFER] added Nus
-        [MULTI] [DID] -> [PERFORMING]
+        [MULTI] [DID] -> [PERFORMING], err=0
         [MULTI] [PERFORMING] [PGRS-STARTTRANSFER] added Nus
-        [MULTI] [PERFORMING] -> [DONE]
+        [MULTI] [PERFORMING] -> [FINISH], err=0
+        [MULTI] [FINISH] -> [DONE], err=0
         [MULTI] [DONE] multi_done: status: 0 prem: 0 done: 0
         [MULTI] [DONE] multi_done_locked, in use=0
-        [MULTI] [DONE] -> [COMPLETED]
+        [MULTI] [DONE] -> [COMPLETED], err=0
         [MULTI] [COMPLETED] [TIMEOUT] all cleared
-        [MULTI] [COMPLETED] -> [MSGSENT]
+        [MULTI] [COMPLETED] -> [MSGSENT], err=0
         [MULTI] [COMPLETED] removed from multi, mid=1, running=0, total=1",
     ));
     assert_eq!(multi_lines(&ran), want);
@@ -219,21 +230,24 @@ fn a_request_made_out_of_time_fails_as_did_starts() {
     });
     assert_eq!(ran.result, Err(ErrorKind::OperationTimedout));
     let lines = multi_lines(&ran);
-    let from = lines.iter().position(|l| l.ends_with("-> [DO]")).unwrap();
+    let from = lines
+        .iter()
+        .position(|l| l.ends_with("-> [DO], err=0"))
+        .unwrap();
     assert_eq!(
         lines[from..],
         expect(&format!(
-            "[MULTI] [PROTOCONNECT] -> [DO]
+            "[MULTI] [PROTOCONNECT] -> [DO], err=0
             [MULTI] [DO] xfer_setup: want_recv=1, want_send=1
-            [MULTI] [DO] -> [DID]
-            [MULTI] [DID] [PGRS-PRETRANSFER] added Nus
-            [MULTI] [DID] [PGRS-POSTRANSFER] added Nus
-            [MULTI] [DID] multi_done: status: 28 prem: 1 done: 0
-            [MULTI] [DID] multi_done_locked, in use=0
-            [MULTI] [DID] multi_done, terminating conn #0 to 127.0.0.1:{PORT}, forbid=0, close=1, premature=1, conn_multiplex=0
-            [MULTI] [DID] -> [COMPLETED]
+            [MULTI] [DO] -> [DID], err=0
+            [MULTI] [DID] -> [FAILED], err=28
+            [MULTI] [FAILED] multi_done: status: 28 prem: 1 done: 0
+            [MULTI] [FAILED] multi_done_locked, in use=0
+            [MULTI] [FAILED] multi_done, terminating conn #0 to 127.0.0.1:{PORT}, forbid=0, close=1, premature=1, conn_multiplex=0
+            [MULTI] [FAILED] -> [COMPLETED], err=0
+            [MULTI] [COMPLETED] multi changed, check CONNECT_PEND queue
             [MULTI] [COMPLETED] [TIMEOUT] all cleared
-            [MULTI] [COMPLETED] -> [MSGSENT]
+            [MULTI] [COMPLETED] -> [MSGSENT], err=0
             [MULTI] [COMPLETED] removed from multi, mid=1, running=0, total=1"
         ))
     );
@@ -254,29 +268,30 @@ fn a_redirect_starts_over_from_setup() {
     assert_eq!(
         lines[from..],
         expect(
-            "[MULTI] [PERFORMING] multi_done: status: 0 prem: 0 done: 0
-            [MULTI] [PERFORMING] multi_done_locked, in use=0
-            [MULTI] [PERFORMING] [PGRS-REDIRECT] set
-            [MULTI] [PERFORMING] -> [SETUP]
+            "[MULTI] [FOLLOW] multi_done: status: 0 prem: 0 done: 0
+            [MULTI] [FOLLOW] multi_done_locked, in use=0
+            [MULTI] [FOLLOW] [PGRS-REDIRECT] set
+            [MULTI] [FOLLOW] -> [SETUP], err=0
             [MULTI] [SETUP] [PGRS-STARTSINGLE] set
-            [MULTI] [SETUP] -> [CONNECT]
+            [MULTI] [SETUP] -> [CONNECT], err=0
             [MULTI] [CONNECT] transfer credentials: -
             [MULTI] [CONNECT] [PGRS-POSTQUEUE] set
-            [MULTI] [CONNECT] -> [CONNECTING]
-            [MULTI] [CONNECTING] -> [PROTOCONNECT]
-            [MULTI] [PROTOCONNECT] -> [DO]
+            [MULTI] [CONNECT] -> [CONNECTING], err=0
+            [MULTI] [CONNECTING] -> [PROTOCONNECT], err=0
+            [MULTI] [PROTOCONNECT] -> [DO], err=0
             [MULTI] [DO] xfer_setup: want_recv=1, want_send=1
-            [MULTI] [DO] -> [DID]
+            [MULTI] [DO] -> [DID], err=0
             [MULTI] [DID] [PGRS-PRETRANSFER] added Nus
             [MULTI] [DID] [PGRS-POSTRANSFER] added Nus
-            [MULTI] [DID] -> [PERFORMING]
+            [MULTI] [DID] -> [PERFORMING], err=0
             [MULTI] [PERFORMING] [PGRS-STARTTRANSFER] added Nus
-            [MULTI] [PERFORMING] -> [DONE]
+            [MULTI] [PERFORMING] -> [FINISH], err=0
+            [MULTI] [FINISH] -> [DONE], err=0
             [MULTI] [DONE] multi_done: status: 0 prem: 0 done: 0
             [MULTI] [DONE] multi_done_locked, in use=0
-            [MULTI] [DONE] -> [COMPLETED]
+            [MULTI] [DONE] -> [COMPLETED], err=0
             [MULTI] [COMPLETED] [TIMEOUT] all cleared
-            [MULTI] [COMPLETED] -> [MSGSENT]
+            [MULTI] [COMPLETED] -> [MSGSENT], err=0
             [MULTI] [COMPLETED] removed from multi, mid=1, running=0, total=1"
         )[..]
     );
@@ -370,11 +385,11 @@ fn an_ftp_url_forwarded_is_set_up_as_http() {
     assert_eq!(said("transfer credentials"), 1, "{text:#?}");
 }
 
-/// A refused connect is done with in CONNECTING, its connection
+/// A refused connect is done with in FAILED, its connection
 /// terminated, and none of the request's times taken as it completes:
 /// it never got to make its request (test 1698).
 #[test]
-fn a_refused_connect_is_done_with_where_it_failed() {
+fn a_refused_connect_is_done_with_in_failed() {
     let mut m = serving(Peer::Refuses, &[]);
     let ran = get_with(
         &mut m,
@@ -389,20 +404,23 @@ fn a_refused_connect_is_done_with_where_it_failed() {
         "[MULTI] [CONNECTING] Curl_multi_will_close fd=1000
         [MULTI] [CONNECTING] failed to connect [CHAIN][!DNS][!SETUP][!HAPPY-EYEBALLS]
         [MULTI] [CONNECTING] connect failed -> 7
-        [MULTI] [CONNECTING] multi_done: status: 7 prem: 1 done: 0
-        [MULTI] [CONNECTING] multi_done_locked, in use=0
-        [MULTI] [CONNECTING] multi_done, terminating conn #0 to 127.0.0.1:{PORT}, forbid=0, close=0, premature=1, conn_multiplex=0
-        [MULTI] [CONNECTING] -> [COMPLETED]
+        [MULTI] [CONNECTING] -> [FAILED], err=7
+        [MULTI] [FAILED] multi_done: status: 7 prem: 1 done: 0
+        [MULTI] [FAILED] multi_done_locked, in use=0
+        [MULTI] [FAILED] multi_done, terminating conn #0 to 127.0.0.1:{PORT}, forbid=0, close=0, premature=1, conn_multiplex=0
+        [MULTI] [FAILED] -> [COMPLETED], err=0
+        [MULTI] [COMPLETED] multi changed, check CONNECT_PEND queue
         [MULTI] [COMPLETED] [TIMEOUT] all cleared
-        [MULTI] [COMPLETED] -> [MSGSENT]
+        [MULTI] [COMPLETED] -> [MSGSENT], err=0
         [MULTI] [COMPLETED] removed from multi, mid=1, running=0, total=1"
     )));
     assert_eq!(multi_lines(&ran), want);
 }
 
-/// A request failed past its request marks its connection to close.
+/// A request failed past its request goes to FAILED, its connection marked
+/// to close and closed gracefully: it was not cut off.
 #[test]
-fn a_failed_response_closes_its_connection_in_performing() {
+fn a_failed_response_closes_its_connection_in_failed() {
     let missing = b"HTTP/1.1 404 Not Found\r\nContent-Length: 3\r\n\r\nabc";
     let (mut m, talk, _) = server(&[missing], false);
     let ran = get_with(&mut m, tracing_multi(), "/", talk, |o| {
@@ -414,12 +432,13 @@ fn a_failed_response_closes_its_connection_in_performing() {
     assert_eq!(
         lines[from..],
         expect(&format!(
-            "[MULTI] [PERFORMING] multi_done: status: 22 prem: 1 done: 0
-            [MULTI] [PERFORMING] multi_done_locked, in use=0
-            [MULTI] [PERFORMING] multi_done, terminating conn #0 to 127.0.0.1:{PORT}, forbid=0, close=1, premature=1, conn_multiplex=0
-            [MULTI] [PERFORMING] -> [COMPLETED]
+            "[MULTI] [FAILED] multi_done: status: 22 prem: 0 done: 0
+            [MULTI] [FAILED] multi_done_locked, in use=0
+            [MULTI] [FAILED] multi_done, terminating conn #0 to 127.0.0.1:{PORT}, forbid=0, close=1, premature=0, conn_multiplex=0
+            [MULTI] [FAILED] -> [COMPLETED], err=0
+            [MULTI] [COMPLETED] multi changed, check CONNECT_PEND queue
             [MULTI] [COMPLETED] [TIMEOUT] all cleared
-            [MULTI] [COMPLETED] -> [MSGSENT]
+            [MULTI] [COMPLETED] -> [MSGSENT], err=0
             [MULTI] [COMPLETED] removed from multi, mid=1, running=0, total=1"
         ))[..]
     );
@@ -683,34 +702,37 @@ fn a_connection_closed_at_once_is_said_by_the_next_step() {
     assert_eq!(
         lines,
         expect(
-            "[MULTI] [INIT] -> [SETUP]
-            [MULTI] [SETUP] -> [CONNECT]
+            "[MULTI] [INIT] -> [SETUP], err=0
+            [MULTI] [SETUP] -> [CONNECT], err=0
             [MULTI] [CONNECT] transfer credentials: -
-            [MULTI] [CONNECT] -> [CONNECTING]
-            [MULTI] [INIT] -> [SETUP]
-            [MULTI] [SETUP] -> [CONNECT]
+            [MULTI] [CONNECT] -> [CONNECTING], err=0
+            [MULTI] [INIT] -> [SETUP], err=0
+            [MULTI] [SETUP] -> [CONNECT], err=0
             [MULTI] [CONNECT] transfer credentials: -
-            [MULTI] [CONNECT] -> [PENDING]
-            [MULTI] [CONNECTING] -> [PROTOCONNECT]
-            [MULTI] [PROTOCONNECT] -> [DO]
-            [MULTI] [DO] -> [DID]
-            [MULTI] [DID] -> [PERFORMING]
-            [MULTI] [PERFORMING] -> [DONE]
+            [MULTI] [CONNECT] -> [PENDING], err=0
+            [MULTI] [CONNECTING] -> [PROTOCONNECT], err=0
+            [MULTI] [PROTOCONNECT] -> [DO], err=0
+            [MULTI] [DO] -> [DID], err=0
+            [MULTI] [DID] -> [PERFORMING], err=0
+            [MULTI] [PERFORMING] -> [FINISH], err=0
+            [MULTI] [FINISH] -> [DONE], err=0
             shutting down connection #0
-            [MULTI] [PENDING] -> [CONNECT]
-            [MULTI] [DONE] -> [COMPLETED]
-            [MULTI] [COMPLETED] -> [MSGSENT]
-            [MULTI] [CONNECT] multi changed, check CONNECT_PEND queue
+            [MULTI] [PENDING] -> [CONNECT], err=0
+            [MULTI] [DONE] -> [COMPLETED], err=0
+            [MULTI] [COMPLETED] multi changed, check CONNECT_PEND queue
+            [MULTI] [COMPLETED] -> [MSGSENT], err=0
             [MULTI] [CONNECT] transfer credentials: -
-            [MULTI] [CONNECT] -> [CONNECTING]
-            [MULTI] [CONNECTING] -> [PROTOCONNECT]
-            [MULTI] [PROTOCONNECT] -> [DO]
-            [MULTI] [DO] -> [DID]
-            [MULTI] [DID] -> [PERFORMING]
-            [MULTI] [PERFORMING] -> [DONE]
+            [MULTI] [CONNECT] -> [CONNECTING], err=0
+            [MULTI] [CONNECTING] -> [PROTOCONNECT], err=0
+            [MULTI] [PROTOCONNECT] -> [DO], err=0
+            [MULTI] [DO] -> [DID], err=0
+            [MULTI] [DID] -> [PERFORMING], err=0
+            [MULTI] [PERFORMING] -> [FINISH], err=0
+            [MULTI] [FINISH] -> [DONE], err=0
             shutting down connection #1
-            [MULTI] [DONE] -> [COMPLETED]
-            [MULTI] [COMPLETED] -> [MSGSENT]"
+            [MULTI] [DONE] -> [COMPLETED], err=0
+            [MULTI] [COMPLETED] multi changed, check CONNECT_PEND queue
+            [MULTI] [COMPLETED] -> [MSGSENT], err=0"
         ),
         "{lines:#?}"
     );
@@ -961,6 +983,7 @@ fn a_handle_s_next_request_reads_its_netrc_again() {
         found(&ran),
         ["[MULTI] [CONNECT] netrc: using credentials for 127.0.0.1 as u"]
     );
+    assert!(ran.easy.netrc.is_clear(), "its secrets go with the request");
     std::fs::write(&path, b"machine 127.0.0.1 login n password q\n").unwrap();
     let (mut m, talk, _) = server(&[OK], false);
     let ran = get_with(&mut m, ran.easy, "/", talk, netrc);
@@ -1037,8 +1060,8 @@ impl crate::multi::OnNotify<crate::multi::NoHost> for TakesNotifications {
 }
 
 /// A request that fails as it is made, in DO, gets the times a jump to
-/// the end skipped, traced in COMPLETED (`mstate_enter_completed`); with
-/// EASY_DONE asked for, it is said done after them.
+/// the end skipped, traced in FAILED (`mstate_process_failed`); with
+/// EASY_DONE asked for, it is said done once it has completed.
 #[test]
 fn a_request_failing_in_do_gets_the_times_it_skipped() {
     for notified in [false, true] {
@@ -1064,19 +1087,28 @@ fn a_request_failing_in_do_gets_the_times_it_skipped() {
         let lines = multi_lines(&ran);
         let from = lines
             .iter()
-            .position(|l| l == "[MULTI] [DO] -> [COMPLETED]")
+            .position(|l| l == "[MULTI] [DO] -> [FAILED], err=42")
             .expect("failed in DO");
+        let gone = format!(
+            "[MULTI] [FAILED] multi_done, terminating conn #0 to 127.0.0.1:{PORT}, \
+             forbid=0, close=1, premature=1, conn_multiplex=0"
+        );
         let mut expected = vec![
-            "[MULTI] [DO] -> [COMPLETED]",
-            "[MULTI] [COMPLETED] [PGRS-PRETRANSFER] added Nus",
-            "[MULTI] [COMPLETED] [PGRS-POSTRANSFER] added Nus",
-            "[MULTI] [COMPLETED] [PGRS-STARTTRANSFER] added Nus",
+            "[MULTI] [DO] -> [FAILED], err=42",
+            "[MULTI] [FAILED] [PGRS-PRETRANSFER] added Nus",
+            "[MULTI] [FAILED] [PGRS-POSTRANSFER] added Nus",
+            "[MULTI] [FAILED] [PGRS-STARTTRANSFER] added Nus",
+            "[MULTI] [FAILED] multi_done: status: 42 prem: 0 done: 0",
+            "[MULTI] [FAILED] multi_done_locked, in use=0",
+            &gone,
+            "[MULTI] [FAILED] -> [COMPLETED], err=0",
+            "[MULTI] [COMPLETED] multi changed, check CONNECT_PEND queue",
             "[MULTI] [COMPLETED] [TIMEOUT] all cleared",
-            "[MULTI] [COMPLETED] -> [MSGSENT]",
+            "[MULTI] [COMPLETED] -> [MSGSENT], err=0",
             "[MULTI] [COMPLETED] removed from multi, mid=1, running=0, total=1",
         ];
         if notified {
-            expected.insert(4, "[MULTI] [COMPLETED] [NTFY] add 1 for xfer 1");
+            expected.insert(10, "[MULTI] [COMPLETED] [NTFY] add 1 for xfer 1");
         }
         assert_eq!(lines[from..], expected);
     }

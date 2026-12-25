@@ -109,9 +109,9 @@ file: crates/curl-core/src/multi/state.rs
 witness: curl-core proto::ftp::tests::a_wildcard_download_gets_each_file_the_listing_matches
 features: test-util debug-hooks
 --- old
-            } else if more && d.result.is_ok() {
+        _ if more && d.result.is_ok() => {
 --- new
-            } else if more && d.result.is_err() {
+        _ if more && d.result.is_err() => {
 
 === a wildcard download's listing goes to the write handler
 file: crates/curl-core/src/proto/ftp/wildcard.rs
@@ -409,12 +409,9 @@ file: crates/curl-core/src/multi/state.rs
 witness: curl-core proto::ftp::tests::a_wildcard_download_with_nothing_left_skips_its_done
 features: test-util debug-hooks
 --- old
-        Done {
-            next: AfterRequest::Nothing,
-            ..self.done(Ok(()), HowEnded::InCourse, Reached::Short)
+        Ok(DoStep::Nothing) => end_request(run, x.nothing(), cx),
 --- new
-        Done {
-            ..self.done(Ok(()), HowEnded::InCourse, Reached::Short)
+        Ok(DoStep::Nothing) => (TransferState::Done(x.nothing()), Wake::Again),
 
 === each pass waiting on the data connection copies the control connection's host
 file: crates/curl-core/src/proto/ftp/data.rs

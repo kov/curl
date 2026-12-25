@@ -111,8 +111,8 @@ proptest::proptest! {
 fn over_tls_the_connect_takes_a_step_more() {
     let states = crate::proto::raw::wire::states;
     let through = [
-        "[PROTOCONNECT] -> [PROTOCONNECTING]",
-        "[PROTOCONNECTING] -> [DO]",
+        "[PROTOCONNECT] -> [PROTOCONNECTING], err=0",
+        "[PROTOCONNECTING] -> [DO], err=0",
     ];
     // A CONNACK, and the server's close.
     let connack = b"\x20\x02\0\0";
@@ -121,7 +121,7 @@ fn over_tls_the_connect_takes_a_step_more() {
         let over = states(answer, &url("s"), true);
         assert!(over.windows(2).any(|w| w == through), "{over:?}");
         let clear = states(answer, &url(""), false);
-        let straight = clear.iter().any(|s| s == "[PROTOCONNECT] -> [DO]");
+        let straight = clear.iter().any(|s| s == "[PROTOCONNECT] -> [DO], err=0");
         assert!(straight, "{clear:?}");
     }
 }

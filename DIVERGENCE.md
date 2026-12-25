@@ -76,14 +76,6 @@ so: weaknesses kept because C has them.
   --retry 3 --retry-max-time 10` and a 503 with `Retry-After: 60`. Pinned by
   `a_failure_not_retried_for_its_wait_still_fails` (`crates/curl-tool/tests/http.rs`).
 
-- **IMAP output paused as a fetched message came whole is delivered.** When a FETCH's whole
-  literal arrives with its line and the write callback pauses on it, the transfer stays in its
-  exchange until the application unpauses, and the held body is then written. C has nothing to
-  exchange after DO there (`Curl_xfer_setup_nop`), goes from DID to DONE, and drops what the
-  writer holds: the transfer reports success with 0 bytes written after the unpause. Measured
-  against the C build with a C program. Pinned by `a_paused_body_holds_the_transfer_open`
-  (`crates/curl-core/src/proto/imap/tests/over_the_wire.rs`).
-
 - **A resumed upload with no seek function sends the bytes after its point.** An FTP or SFTP
   upload resumed at an offset (`CURLOPT_RESUME_FROM_LARGE`) whose application set no
   `CURLOPT_SEEKFUNCTION` has the bytes before the point read and dropped, as when the seek
@@ -184,7 +176,7 @@ so: weaknesses kept because C has them.
 - **An FTP data connection's connect limit wakes the transfer.** The limit of
   `--connect-timeout` (300 s without one) counts from the data connection's start, but the
   timer that wakes the transfer for it, `CONNECTTIMEOUT`, is armed only as the transfer starts
-  (`multistate_setup` in `lib/multi.c`), so it fires before the limit is up. Where no other
+  (`mstate_process_setup` in `lib/multi.c`), so it fires before the limit is up. Where no other
   timer is due then, as when the data address of an `EPSV` or `PASV` answer is silent, C ends
   the transfer at its next wake, whatever brings it: the tool polls at least once a second, an
   application driving the multi by its sockets and timer may wait much longer. Here the timer,

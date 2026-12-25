@@ -75,35 +75,26 @@ file: crates/curl-core/src/multi/state.rs
 witness: curl-core proto::pop3::tests::over_the_wire::a_server_that_does_not_answer_times_out
 features: test-util
 --- old
-                // Cut short (`multistate_protoconnecting`).
-                Err(e) => (
-                    TransferState::Done(x.done(Err(e), HowEnded::CutShort, Reached::Short)),
+            if d.lease.is_up() {
+                d.lease.get().mark_close();
+            }
+            true
 --- new
-                // Cut short (`multistate_protoconnecting`).
-                Err(e) => (
-                    TransferState::Done(x.done(Err(e), HowEnded::InCourse, Reached::Short)),
+            if d.lease.is_up() {
+                d.lease.get().mark_close();
+            }
+            false
 
-=== a transfer out of time while its command waits says QUIT on its way out
+=== a request that failed otherwise leaves without QUIT
 file: crates/curl-core/src/multi/state.rs
-witness: curl-core proto::pop3::tests::over_the_wire::a_transfer_out_of_time_says_no_quit
+witness: curl-core proto::pop3::tests::over_the_wire::a_body_ended_by_closing_is_a_partial_file
 features: test-util
 --- old
-                TransferState::Done(x.done(Err(err), HowEnded::CutShort, Reached::Short))
+            d.lease.get().stream_close();
+            false
 --- new
-                TransferState::Done(x.done(Err(err), HowEnded::InCourse, Reached::Short))
-
-=== a command the server did not answer in time leaves without QUIT
-file: crates/curl-core/src/multi/state.rs
-witness: curl-core proto::pop3::tests::over_the_wire::a_server_that_does_not_answer_the_command_times_out
-features: test-util
---- old
-            // (`multistate_doing`).
-            Err(e) => (
-                TransferState::Done(x.done(Err(e), HowEnded::InCourse, Reached::Short)),
---- new
-            // (`multistate_doing`).
-            Err(e) => (
-                TransferState::Done(x.done(Err(e), HowEnded::CutShort, Reached::Short)),
+            d.lease.get().stream_close();
+            true
 
 === a POP3 request whose answer was read is made again after a reset
 file: crates/curl-core/src/proto/pop3.rs

@@ -895,7 +895,7 @@ fn starttls_is_timed_and_said_connected() {
         o.line.make_mut().unwrap().use_ssl = UseSsl::All;
     });
     assert_eq!(ran.result, Ok(()), "{}", ran.text);
-    let next = "[PROTOCONNECTING] -> [DO]";
+    let next = "[PROTOCONNECTING] -> [DO], err=0";
     crate::multi::state::tls::assert_upgraded_in_place(&ran.text, 0, next);
 }
 
@@ -1070,11 +1070,11 @@ fn what_the_last_transfer_set_up_stays_with_the_connection() {
         from(&ran.text, "xfer_setup"),
         ["xfer_setup: want_recv=0, want_send=0"]
     );
-    assert_eq!(from(&ran.text, "[DID] -> "), ["[DID] -> [DONE]"]);
+    assert_eq!(from(&ran.text, "[DID] -> "), ["[DID] -> [FINISH], err=0"]);
     let ran = tracing(&mut m, &plain(), URL, b"multi,smtp", |_| {});
     assert_eq!(ran.result, Ok(()), "{}", ran.text);
     assert_eq!(ran.body, help);
-    assert_eq!(from(&ran.text, "[DID] -> "), ["[DID] -> [DONE]"]);
+    assert_eq!(from(&ran.text, "[DID] -> "), ["[DID] -> [FINISH], err=0"]);
     let reused = ran.text.find("Reusing existing smtp:").expect("reused");
     let let_go = ran
         .text
@@ -1092,11 +1092,14 @@ fn what_the_last_transfer_set_up_stays_with_the_connection() {
     );
     let ran = tracing(&mut m, &plain(), URL, b"multi", |_| {});
     assert_eq!(ran.result, Ok(()), "{}", ran.text);
-    assert_eq!(from(&ran.text, "[DID] -> "), ["[DID] -> [PERFORMING]"]);
+    assert_eq!(
+        from(&ran.text, "[DID] -> "),
+        ["[DID] -> [PERFORMING], err=0"]
+    );
     // A fresh connection has set up nothing yet, and wants nothing.
     let talk = Conversation::replies(&[GREETING, EHLO, help], false).greeting();
     let ran = tracing(&mut serving(&[&talk]), &plain(), URL, b"multi,smtp", |_| {});
-    assert_eq!(from(&ran.text, "[DID] -> "), ["[DID] -> [DONE]"]);
+    assert_eq!(from(&ran.text, "[DID] -> "), ["[DID] -> [FINISH], err=0"]);
     assert!(!ran.text.contains("smtp_disconnect"), "{}", ran.text);
 }
 
@@ -1157,7 +1160,7 @@ fn an_answer_awaited_in_done_stalls_no_other_transfer() {
         m.perform(&mut NoEvents).unwrap();
     }
     let said = String::from_utf8_lossy(&text.0.lock().unwrap()).into_owned();
-    assert!(said.contains("[PERFORMING] -> [DONE]"), "{said}");
+    assert!(said.contains("[PERFORMING] -> [FINISH], err=0"), "{said}");
     assert!(m.info_read().is_none(), "the body's answer is awaited");
     let (verifier, _) = added(&mut m, URL, b"", |o| {
         o.line
@@ -1310,7 +1313,7 @@ fn an_answer_awaited_in_done_says_the_server_s_time_each_round() {
         .text
         .lines()
         .skip_while(|l| !l.contains("multi_done: status"))
-        .take_while(|l| !l.contains("-> [COMPLETED]"))
+        .take_while(|l| !l.contains("-> [COMPLETED], err=0"))
         .filter(|l| l.contains("SERVER_RESPONSE") || l.contains("state change"))
         .map(|l| l.split(" set for ").next().unwrap())
         .collect();
@@ -1443,8 +1446,12 @@ fn an_answer_a_layer_holds_is_read_on_at_once_in_done() {
     });
     assert_eq!(ran.result, Ok(()), "{}", ran.text);
     assert_eq!(ran.code, Some(250));
-    let done = &ran.text[ran.text.find("-> [DONE]").unwrap()..];
-    assert!(done.contains("[DONE] -> [COMPLETED]"), "{}", ran.text);
+    let done = &ran.text[ran.text.find("-> [DONE], err=0").unwrap()..];
+    assert!(
+        done.contains("[DONE] -> [COMPLETED], err=0"),
+        "{}",
+        ran.text
+    );
     assert!(!done.contains("multi_wait"), "{}", ran.text);
 }
 
@@ -1483,7 +1490,7 @@ fn an_answer_awaited_in_done_checks_the_progress_once_a_poll() {
         m.perform(&mut NoEvents).unwrap();
     }
     let said = String::from_utf8_lossy(&text.0.lock().unwrap()).into_owned();
-    assert!(said.contains("[PERFORMING] -> [DONE]"), "{said}");
+    assert!(said.contains("[PERFORMING] -> [FINISH], err=0"), "{said}");
     let before = *calls.0.lock().unwrap();
     assert!(before > 0, "the handler is called");
     for _ in 0..10 {
@@ -1880,7 +1887,7 @@ fn a_command_s_answer_to_come_waits_on_its_socket() {
         m.perform(&mut NoEvents).unwrap();
     }
     let said = String::from_utf8_lossy(&text.0.lock().unwrap()).into_owned();
-    assert!(said.contains("[DO] -> [DOING]"), "{said}");
+    assert!(said.contains("[DO] -> [DOING], err=0"), "{said}");
     assert!(
         received(&talk).starts_with("EHLO 900\r\nMAIL FROM:"),
         "{said}"

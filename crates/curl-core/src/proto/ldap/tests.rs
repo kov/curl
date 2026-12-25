@@ -1301,13 +1301,12 @@ fn a_search_cut_short_is_abandoned() {
     );
 }
 
-/// A transfer failed as its search is answered has the request's end said
-/// all the same, LDAP's DONE ending well whatever the result
-/// (`oldap_done`, `Curl_req_done`): the C build traces `client_reset,
-/// clear readers` after the output is done for a search whose entry the
-/// output refused.
+/// A transfer failed as its search is answered lets its readers go all the
+/// same, LDAP's DONE ending well whatever the result (`oldap_done`,
+/// `Curl_req_done`), and says no end of the output, which FINISH alone
+/// says.
 #[test]
-fn a_failed_search_still_says_the_request_s_end() {
+fn a_failed_search_still_lets_its_readers_go() {
     let ran = run(
         URL,
         |w| {
@@ -1320,15 +1319,17 @@ fn a_failed_search_still_says_the_request_s_end() {
     );
     assert_eq!(ran.result, Err(ErrorKind::WriteError));
     let lines: Vec<&str> = ran.said.lines().collect();
-    let done = lines
+    let failed = lines
         .iter()
-        .position(|l| *l == "[WRITE] [OUT] done")
+        .position(|l| *l == "[WRITE] client_write(type=1, len=4) -> 23")
         .unwrap_or_else(|| panic!("{}", ran.said));
+    let end = &lines[failed..];
     assert!(
-        lines[done..].contains(&"[READ] client_reset, clear readers"),
+        end.contains(&"[READ] client_reset, clear readers"),
         "{}",
         ran.said
     );
+    assert!(!end.contains(&"[WRITE] [OUT] done"), "{}", ran.said);
 }
 
 /// A session the library would not make fails the connect, in its words.

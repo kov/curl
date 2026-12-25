@@ -952,7 +952,7 @@ impl<H: Host> Telling<'_, H> {
     }
 
     /// A transfer came alive, running its first step
-    /// (`multistate_init`): the first one has the multi listen on the
+    /// (`mstate_process_init`): the first one has the multi listen on the
     /// resolver's wake, told to the socket callback as the multi's own.
     pub(super) fn came_alive(&mut self, events: &mut dyn MultiEvents<H>) -> Result<(), Abort> {
         self.alive.count += 1;

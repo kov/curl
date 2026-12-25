@@ -78,11 +78,9 @@ witness: curl-core multi::tests::a_timer_abort_inside_add_refuses_the_transfer
 file: crates/curl-core/src/multi/mod.rs
 witness: curl-core multi::tests::a_dead_multi_fails_its_transfers_and_takes_no_more
 --- old
-        if self.life == Life::Dead {
-            // A callback aborted the multi: every transfer fails.
+        let failed = self.life == Life::Dead;
 --- new
-        if false {
-            // A callback aborted the multi: every transfer fails.
+        let failed = false;
 
 === a transfer out of time keeps waiting
 file: crates/curl-core/src/multi/state.rs
@@ -174,23 +172,14 @@ witness: curl-core multi::tests::timers_wake_transfers_through_socket_action
         let mut now = self.clock.now();
         // A socket callback's abort
 
-=== a transfer that ends in DONE is never said done
-file: crates/curl-core/src/multi/mstate.rs
+=== a completed transfer is never said done
+file: crates/curl-core/src/multi/state.rs
 witness: curl-core multi::tests::notifications_come_in_the_order_things_happened
 --- old
-    if next == MState::Done {
-        easy_done(cx);
-    }
+            mstate::easy_done(cx);
+            mstate::enter(cx, MState::MsgSent);
 --- new
-
-=== a transfer that skips DONE is never said done
-file: crates/curl-core/src/multi/mstate.rs
-witness: curl-core multi::tests::notifications_come_in_the_order_things_happened
---- old
-    if from < MState::Done {
-        easy_done(cx);
-    }
---- new
+            mstate::enter(cx, MState::MsgSent);
 
 === notifications past the room reserved at add are refused
 file: crates/curl-core/src/multi/notify.rs
@@ -254,16 +243,16 @@ witness: curl-core multi::tests::notifications_are_traced_as_they_are_added_and_
                 self.say(format_args!("[NTFY] dispatch {kind} to xfer {mid}"));
 --- new
 
-=== a transfer that skips DONE is said done before COMPLETED's times
+=== a transfer is said done before its timers are cleared
 file: crates/curl-core/src/multi/state.rs
 witness: curl-core proto::http::tests::multi_trace::a_request_failing_in_do_gets_the_times_it_skipped
 --- old
-        mstate::marked(cx, timer, marked);
-    }
-    mstate::completed_from(cx, from);
+        timers_cleared(run, cx);
+        let internal = cx
 --- new
-        mstate::marked(cx, timer, marked);
-    }
+        mstate::easy_done(cx);
+        timers_cleared(run, cx);
+        let internal = cx
 
 === info_read is notified for every message, not once per batch
 file: crates/curl-core/src/multi/mod.rs
@@ -406,6 +395,7 @@ witness: curl-core add_perform_remove_survives_every_allocation_failing
         rate: RateLimits::default(),
         run: seat::Seat::new(Run::new()),
         mstate: mstate::MState::Init,
+        mstate_before: mstate::MState::Init,
         readers: None,
         closed: None,
         discard: false,
@@ -421,6 +411,7 @@ witness: curl-core add_perform_remove_survives_every_allocation_failing
         rate: RateLimits::default(),
         run: seat::Seat::new(Run::new()),
         mstate: mstate::MState::Init,
+        mstate_before: mstate::MState::Init,
         readers: None,
         closed: None,
         discard: false,
@@ -568,9 +559,9 @@ witness: curl-core multi::tests::a_paused_transfer_does_not_connect
 file: crates/curl-core/src/multi/state.rs
 witness: curl-core multi::tests::removing_a_connecting_transfer_closes_its_socket
 --- old
-    release(cx, d.lease, premature, judged, d.origin.as_ref());
+    release(cx, d.lease, premature, (judged, marked), d.origin.as_ref());
 --- new
-    let _ = judged;
+    let _ = (judged, marked);
     let lease = d.lease;
     let home = lease.home().clone();
     let now = cx.rest.now;
@@ -615,17 +606,16 @@ witness: curl-core multi::tests::connections_are_numbered_in_their_traces
 file: crates/curl-core/src/multi/state/leg.rs
 witness: curl-core proto::http::tests::a_fresh_connection_that_died_is_an_empty_reply
 --- old
-    let reused = x.proto.retryable(ended, uploads) && x.lease.conn().reused();
+        && (x.lease.conn().reused() || x.proto.refused())
 --- new
-    let reused = x.proto.retryable(ended, uploads);
 
 === a request that got something back is retried
 file: crates/curl-core/src/multi/state/leg.rs
 witness: curl-core proto::http::tests::a_response_until_close_over_a_reused_connection_is_whole
 --- old
-    let reused = x.proto.retryable(ended, uploads) && x.lease.conn().reused();
+        && x.proto.retryable(ended, uploads)
 --- new
-    let reused = x.lease.conn().reused();
+        && (x.proto.retryable(ended, uploads) || true)
 
 === a retried request is retried without end
 file: crates/curl-core/src/multi/state/leg.rs
@@ -843,13 +833,14 @@ features: test-util
             TransferState::Do(x)
             | TransferState::Doing(x)
             | TransferState::DoingMore(x)
-            | TransferState::Did(x) => PassCheck::Total {
+            | TransferState::Did(x)
+            | TransferState::Finish
 --- new
             TransferState::Did(_) => PassCheck::Skipped,
             TransferState::Do(x)
             | TransferState::Doing(x)
             | TransferState::DoingMore(x)
-            | TransferState::Did(x) => PassCheck::Total {
+            | TransferState::Finish
 
 === a transfer let out of PENDING by a removal stays traced as pending
 file: crates/curl-core/src/multi/mod.rs
@@ -1024,18 +1015,18 @@ file: crates/curl-core/src/multi/state.rs
 witness: curl-core proto::http::tests::a_request_sent_beside_another_transfer_is_read_in_the_next_pass
 features: test-util
 --- old
-            let wake = if http && cx.running() > 1 {
+    if http && cx.running() > 1 {
 --- new
-            let wake = if http && cx.running() > 0 && false {
+    if http && cx.running() > 0 && false {
 
 === an HTTP request sent by a lone transfer waits a pass to read
 file: crates/curl-core/src/multi/state.rs
 witness: curl-core proto::http::tests::a_request_sent_beside_another_transfer_is_read_in_the_next_pass
 features: test-util
 --- old
-            let wake = if http && cx.running() > 1 {
+    if http && cx.running() > 1 {
 --- new
-            let wake = if http && cx.running() > 0 {
+    if http && cx.running() > 0 {
 
 === a look for a waiting transfer that finds none keeps its place
 file: crates/curl-core/src/multi/pending.rs
@@ -1089,14 +1080,6 @@ witness: curl-core proto::http::tests::h2::a_connection_found_to_multiplex_is_sa
     if cx.rest.shutdowns.take_changed() {
 --- new
     if false && cx.rest.shutdowns.take_changed() {
-
-=== a request that failed says the multi changed before it ends
-file: crates/curl-core/src/multi/state.rs
-witness: curl-core proto::http::tests::h2_trace::a_goaway_failing_the_transfer_is_no_news_to_it
---- old
-    if !run.state.is_completed() && !run.state.ends_unshown() {
---- new
-    if !run.state.is_completed() {
 
 === a connection that multiplexes is news to the multi at every step on it
 file: crates/curl-core/src/conn/mod.rs
@@ -1260,32 +1243,39 @@ features: test-util
     }
     match PassCheck::of(state) {
 
-=== a transfer out of time as DONE starts completes
+=== a transfer out of time as FINISH starts completes
 file: crates/curl-core/src/multi/state.rs
 witness: curl-core proto::http::tests::a_transfer_out_of_time_as_done_starts_fails_with_the_whole_response
 features: test-util
 --- old
-                if d.ending == Ending::Ahead
-                    && d.result.is_ok()
+            | TransferState::Finish(Finishing { x, .. }) => PassCheck::Total {
+                phase: past_do(&x.proto),
+                size: x.proto.request_size(),
+            },
 --- new
-                if false
-                    && d.ending == Ending::Ahead
-                    && d.result.is_ok()
+            => PassCheck::Total {
+                phase: past_do(&x.proto),
+                size: x.proto.request_size(),
+            },
+            TransferState::Finish(_) => PassCheck::Skipped,
 
-=== a transfer out of time as DONE starts keeps its connection
+=== a transfer out of time keeps its connection
 file: crates/curl-core/src/multi/state.rs
 witness: curl-core proto::http::tests::a_transfer_out_of_time_as_done_starts_fails_with_the_whole_response
 features: test-util
 --- old
-                d.result = Err(kind);
-                d.how = HowEnded::CutShort;
+        _ if timed_out => {
+            if d.lease.is_up() {
+                d.lease.get().mark_close();
+            }
+            true
+        }
 --- new
-                d.result = Err(kind);
-                d.how = HowEnded::Aborted;
+        _ if timed_out => false,
 
 === a leg after a request that took the transfer's time is not checked as CONNECT starts
 file: crates/curl-core/src/multi/state/leg.rs
-witness: curl-core proto::http::tests::a_redirect_followed_out_of_time_fails_as_its_connect_starts
+witness: curl-core proto::http::tests::a_redirect_out_of_time_in_its_last_progress_call_fails_as_the_next_starts
 features: test-util
 --- old
     if let Some(kind) = super::connect_out_of_time(cx, received) {
@@ -1294,7 +1284,7 @@ features: test-util
 
 === a redirect's timeout as CONNECT starts says the bytes of the request before
 file: crates/curl-core/src/multi/state/leg.rs
-witness: curl-core proto::http::tests::a_redirect_followed_out_of_time_fails_as_its_connect_starts
+witness: curl-core proto::http::tests::a_redirect_out_of_time_is_not_followed
 features: test-util
 --- old
         got: 0,
@@ -1349,17 +1339,6 @@ features: test-util,debug-hooks
 --- new
             if false =>
 
-=== a request out of time in DONE takes its exchange as cut short
-file: crates/curl-core/src/multi/state.rs
-witness: curl-core proto::ftp::tests::a_download_done_out_of_time_draws_the_meter_s_last_line
---- old
-                d.result = Err(kind);
-                d.how = HowEnded::CutShort;
---- new
-                d.result = Err(kind);
-                d.reached = Reached::Short;
-                d.how = HowEnded::CutShort;
-
 === a wildcard download that waits for a connection is forgotten
 file: crates/curl-core/src/multi/state/leg.rs
 witness: curl-core proto::ftp::tests::a_wildcard_download_that_waited_gets_its_files
@@ -1401,22 +1380,14 @@ witness: curl-core multi::late_tests::each_dns_filter_arms_the_name_timer_for_ea
 --- new
         retry.or(self.due(cx.now(), left))
 
-=== a transfer its dead multi fails ends as one cut short
-file: crates/curl-core/src/multi/state.rs
+=== a transfer its dead multi fails is ended where it was
+file: crates/curl-core/src/multi/mod.rs
 witness: curl-core multi::tests::a_dead_multi_ends_a_request_in_its_course
 --- old
-                d.how = HowEnded::InCourse;
-                TransferState::Done(d)
+        if failed && let Some((state, result)) = run.state.c_state() {
+            mstate::enter_with(&mut cx, state, result);
+        }
 --- new
-                TransferState::Done(d)
-
-=== a transfer its dead multi fails marks its connection
-file: crates/curl-core/src/multi/state.rs
-witness: curl-core multi::tests::a_dead_multi_ends_a_request_in_its_course
---- old
-        match self.end(ErrorKind::AbortedByCallback) {
---- new
-        match self.fail(ErrorKind::AbortedByCallback) {
 
 === Gopher over TLS goes from PROTOCONNECT straight to DO
 file: crates/curl-core/src/proto/mod.rs
@@ -1433,3 +1404,90 @@ witness: curl-core proto::gopher::tests::over_tls_the_connect_takes_a_step_more
             && lease.conn().origin().is_some_and(|o| o.scheme().over_tls())
 --- new
             && lease.conn().origin().is_some()
+
+=== a mail protocol says nothing of a connection never made
+file: crates/curl-core/src/multi/state.rs
+witness: curl-core multi::tests::a_refused_connection_has_its_protocol_s_end
+features: test-util,debug-hooks
+--- old
+                    Unconnected::Says(mail) => mail.say(cx, e),
+--- new
+                    Unconnected::Says(mail) => drop((mail, e)),
+
+=== a mail protocol leaves a connection never made unmarked
+file: crates/curl-core/src/proto/mod.rs
+witness: curl-core multi::tests::a_refused_connection_has_its_protocol_s_end
+features: test-util,debug-hooks
+--- old
+        matches!(self, Unconnected::Says(_) | Unconnected::FtpLogin(_))
+--- new
+        matches!(self, Unconnected::FtpLogin(_))
+
+=== FTP says nothing of a login that failed
+file: crates/curl-core/src/multi/state.rs
+witness: curl-core proto::ftp::tests::a_login_never_answered_runs_out_of_the_connect_limit
+features: test-util,debug-hooks
+--- old
+                    Unconnected::FtpLogin(state) => crate::proto::ftp::login_done(cx, state, e),
+--- new
+                    Unconnected::FtpLogin(_) => {}
+
+=== every connection never made has a last progress pass
+file: crates/curl-core/src/multi/state.rs
+witness: curl-core multi::tests::a_refused_connection_has_its_protocol_s_end
+features: test-util,debug-hooks
+--- old
+                if matches!(d.unconnected, Unconnected::Shows | Unconnected::ShowsFine)
+--- new
+                if true
+
+=== a request DO could not send is ended as one that went well
+file: crates/curl-core/src/multi/state.rs
+witness: curl-core proto::ftp::tests::a_reused_connection_that_died_is_retried_on_a_fresh_one
+features: test-util,debug-hooks
+--- old
+            RetryCause::Sent => Err(ErrorKind::SendError),
+            RetryCause::Empty | RetryCause::Received | RetryCause::Http11 => Ok(()),
+--- new
+            _ => Ok(()),
+
+=== a request DO could not send fails the transfer
+file: crates/curl-core/src/multi/state.rs
+witness: curl-core proto::ftp::tests::a_reused_connection_that_died_is_retried_on_a_fresh_one
+features: test-util,debug-hooks
+--- old
+            if x.lease.conn().reused() && should_retry(run, &x, cx, false) =>
+        {
+            (TransferState::Retry(x, RetryCause::Sent), Wake::Again)
+--- new
+            if false && should_retry(run, &x, cx, false) =>
+        {
+            (TransferState::Retry(x, RetryCause::Sent), Wake::Again)
+
+=== a failure of FTP's data connection closes its control connection
+file: crates/curl-core/src/multi/state.rs
+witness: curl-core proto::ftp::tests::an_accept_out_of_time_is_closed_at_the_transfer_s_end
+features: test-util,debug-hooks
+--- old
+    let two_channels = matches!(d.proto, Some(ProtoState::Ftp(_)));
+--- new
+    let two_channels = false;
+
+=== SSH's end makes no progress pass for a connection never made
+file: crates/curl-core/src/proto/mod.rs
+witness: curl-core proto::ssh::libssh2::tests::a_refused_connection_has_a_last_progress_pass
+features: test-util,debug-hooks
+--- old
+            ProtoState::Ssh(_) => Unconnected::Shows,
+--- new
+            ProtoState::Ssh(_) => Unconnected::Fails,
+
+=== a leg starts as of the last step of the request before it
+file: crates/curl-core/src/multi/state/leg.rs
+witness: curl-core proto::http::tests::a_redirect_out_of_time_in_its_last_progress_call_fails_as_the_next_starts
+features: test-util,debug-hooks
+--- old
+    cx.rest.now = cx.rest.clock.now();
+    // Cookies are
+--- new
+    // Cookies are

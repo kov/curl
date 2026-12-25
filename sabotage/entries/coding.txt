@@ -220,14 +220,6 @@ witness: curl-zlib tests::a_body_cut_short_fails_at_its_end
         if self.body == Body::Unread {
             self.body = Body::Unread;
 
-=== decoders are told the body ended though the gate holds it
-file: crates/curl-core/src/deliver/mod.rs
-witness: curl-core proto::http::tests::coding::a_body_held_in_front_of_its_decoders_is_not_ended
---- old
-                    Some(c) if !c.gate.as_ref().is_some_and(Gate::holds_output) => {
---- new
-                    Some(c) => {
-
 === the first coding added is told the body ended first
 file: crates/curl-core/src/deliver/decode.rs
 witness: curl-core proto::http::tests::coding::a_coded_body_cut_short_fails_at_its_end
@@ -242,6 +234,9 @@ pub(crate) fn end(chain: &mut [Box<dyn Decoder>], last: &mut dyn Sink) -> Result
 file: crates/curl-core/src/multi/state.rs
 witness: curl-core proto::http::tests::coding::a_coded_body_cut_short_fails_at_its_end
 --- old
-        d.result = d.done_with(ended);
+            match f.x.write_done(cx) {
+                Ok(()) => (
 --- new
-        drop(ended);
+            let ended = f.x.write_done(cx);
+            match ended.or(Ok::<(), ErrorKind>(())) {
+                Ok(()) => (

@@ -49,7 +49,7 @@ fn a_leg_arms_its_limits_and_the_race_clears_its_timer() {
             "[MULTI] [SETUP] [PGRS-STARTSINGLE] set",
             "[TIMER] [TIMEOUT] set for 10000000us",
             "[TIMER] [CONNECTTIMEOUT] set for 3000000us",
-            "[MULTI] [SETUP] -> [CONNECT]",
+            "[MULTI] [SETUP] -> [CONNECT], err=0",
         ]
     );
     let at = lines
@@ -225,20 +225,20 @@ fn a_receive_limit_s_waits_are_traced_as_c() {
         .collect();
     let at = text
         .iter()
-        .position(|l| l == "[MULTI] [PERFORMING] -> [RATELIMITING]")
+        .position(|l| l == "[MULTI] [PERFORMING] -> [RATELIMITING], err=0")
         .unwrap_or_else(|| panic!("{text:?}"));
     // The wait is the pass's, from its start; the timer's is what is left
     // of it once the pass's four reads have moved the clock 4 ms on.
     assert_eq!(
         text[at..at + 7],
         [
-            "[MULTI] [PERFORMING] -> [RATELIMITING]",
+            "[MULTI] [PERFORMING] -> [RATELIMITING], err=0",
             "[TIMER] [TOOFAST] set for 996000us",
             "[MULTI] [RATELIMITING] [RLIMIT] waiting 1000ms",
             "[TIMER] [TOOFAST] set for 1000000us",
             "[MULTI] [RATELIMITING] [RLIMIT] next token update in 1000ms",
             "[MULTI] [RATELIMITING] [RLIMIT] wait over, continue",
-            "[MULTI] [RATELIMITING] -> [PERFORMING]",
+            "[MULTI] [RATELIMITING] -> [PERFORMING], err=0",
         ],
         "{text:?}"
     );
@@ -342,7 +342,7 @@ fn performing(seen: &Seen) -> Vec<usize> {
     lines(seen)
         .iter()
         .enumerate()
-        .filter(|(_, l)| *l == "[MULTI] [DID] -> [PERFORMING]")
+        .filter(|(_, l)| *l == "[MULTI] [DID] -> [PERFORMING], err=0")
         .map(|(i, _)| i)
         .collect()
 }
@@ -453,17 +453,17 @@ fn a_timer_left_at_the_end_is_said_to_be_cleared() {
     assert_eq!(
         cleared(crate::time::TimeLimit::from_millis(10_000)),
         [
-            "[MULTI] [DONE] -> [COMPLETED]",
+            "[MULTI] [DONE] -> [COMPLETED], err=0",
             "[MULTI] [COMPLETED] [TIMEOUT] all cleared",
-            "[MULTI] [COMPLETED] -> [MSGSENT]",
+            "[MULTI] [COMPLETED] -> [MSGSENT], err=0",
         ]
     );
     assert_eq!(
         cleared(None),
         [
-            "[MULTI] [DONE] -> [COMPLETED]",
+            "[MULTI] [DONE] -> [COMPLETED], err=0",
             "[MULTI] [COMPLETED] [TIMEOUT] all cleared",
-            "[MULTI] [COMPLETED] -> [MSGSENT]",
+            "[MULTI] [COMPLETED] -> [MSGSENT], err=0",
         ]
     );
 }

@@ -596,12 +596,12 @@ fn a_probe_tells_its_master_before_its_message_is_sent() {
         [
             "[MULTI] [COMPLETED] sub xfer done for master 1",
             "[DoH] DoH request complete, 1 to go",
-            "[MULTI] [COMPLETED] -> [MSGSENT]",
+            "[MULTI] [COMPLETED] -> [MSGSENT], err=0",
             "[MULTI] [COMPLETED] sub xfer done for master 1",
             "[DoH] DoH request complete, 0 to go",
-            "[MULTI] [COMPLETED] -> [MSGSENT]",
+            "[MULTI] [COMPLETED] -> [MSGSENT], err=0",
             // The master's own.
-            "[MULTI] [COMPLETED] -> [MSGSENT]",
+            "[MULTI] [COMPLETED] -> [MSGSENT], err=0",
         ]
     );
 }

@@ -441,9 +441,7 @@ fn a_bad_end_of_chunks_is_traced_as_c() {
             [WRITE] http_chunked, write 3 body bytes, 0 bytes in chunk remain
             [WRITE] http_chunk error, expected 0x0a, seeing 0x88x
             [WRITE] client_write(type=1, len=13) -> 56
-            [WRITE] xfer_write_resp(len=60, eos=0) -> 56
-            [WRITE] [OUT] done
-            [WRITE] client_flush(eos=1) -> 0"
+            [WRITE] xfer_write_resp(len=60, eos=0) -> 56"
         )
     );
 }
@@ -564,7 +562,7 @@ impl WriteHandler for PausesThenRefuses {
 
 /// Held output refused as the transfer runs again fails it there, by the
 /// flush, whether its response is whole or its end is yet to be read
-/// (`multistate_performing`'s `Curl_client_flush`).
+/// (`mstate_process_performing`'s `Curl_client_flush`).
 #[test]
 fn held_output_refused_fails_the_request_at_its_flush() {
     for reply in [
@@ -832,20 +830,18 @@ fn a_body_paused_part_way_holds_what_is_left() {
     assert!(lines.contains(&want), "{lines:?}");
 }
 
-/// HTTP's chain of writers is made before any output, its header
-/// collector installed as the connection is set up (`Curl_headers_init`):
-/// a reply of nothing, or a connect refused, still says the output's end,
-/// as the C build does.
+/// The output's end is said in FINISH alone: a request never answered, or
+/// a connect refused, fails before it and says none, as the C build does.
 #[test]
-fn an_empty_reply_says_the_output_s_end() {
-    let end = ["[WRITE] [OUT] done", "[WRITE] client_flush(eos=1) -> 0"];
-    let (_, lines) = written(writing(), b"", |_| {});
-    assert_eq!(lines, end);
+fn a_failure_before_any_output_says_no_end_of_it() {
+    let (ran, lines) = written(writing(), b"", |_| {});
+    assert_eq!(ran.result, Err(ErrorKind::OperationTimedout));
+    assert_eq!(lines, [""; 0]);
     let (ran, lines) = written(writing(), b"", |o| {
         o.set_url(Some(b"http://127.0.0.1:9/")).unwrap();
     });
     assert_eq!(ran.result, Err(ErrorKind::CouldntConnect));
-    assert_eq!(lines, end);
+    assert_eq!(lines, [""; 0]);
 }
 
 /// A header line over the limit on a response's head fails it before the

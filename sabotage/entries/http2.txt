@@ -267,7 +267,7 @@ witness: curl-core proto::http::tests::h2::a_transfer_s_failure_keeps_the_multip
 file: crates/curl-core/src/multi/state.rs
 witness: curl-core proto::http::tests::h2::http_1_1_required_downgrades_the_request
 --- old
-                    x.proto.downgrade();
+            x.proto.downgrade();
 --- new
 
 === a connection is reused whatever HTTP version it speaks
@@ -1442,9 +1442,11 @@ file: crates/curl-core/src/multi/state/leg.rs
 witness: curl-core proto::http::tests::h2::a_pushed_transfer_is_never_made_again
 features: test-util
 --- old
-    if run.asked == super::AskedBy::Push {
+    run.asked != super::AskedBy::Push
+        && x.proto.retryable
 --- new
-    if false {
+    (run.asked != super::AskedBy::Push || true)
+        && x.proto.retryable
 
 === a pushed transfer is made again in HTTP/1.1
 file: crates/curl-core/src/multi/state.rs

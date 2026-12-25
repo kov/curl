@@ -3991,11 +3991,14 @@ fn a_handle_s_return_to_init_is_traced_where_it_can_be_asked() {
     unsafe { curl_easy_cleanup(c) };
     let back: Vec<_> = seen
         .iter()
-        .filter(|(line, _)| line.ends_with("-> [INIT]\n"))
+        .filter(|(line, _)| line.ends_with("-> [INIT], err=0\n"))
         .collect();
     assert_eq!(
         back,
-        [&("[MULTI] [COMPLETED] -> [INIT]\n".to_string(), Some(0))],
+        [&(
+            "[MULTI] [COMPLETED] -> [INIT], err=0\n".to_string(),
+            Some(0)
+        )],
         "{seen:?}"
     );
 }

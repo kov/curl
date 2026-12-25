@@ -364,9 +364,11 @@ witness: curl-core proto::http::tests::a_line_ending_the_head_is_only_crlf_or_lf
 file: crates/curl-core/src/multi/state.rs
 witness: curl-core proto::http::tests::a_paused_last_piece_waits_to_be_delivered
 --- old
-                    let done = ended && StepCx::pause(cx).recv == RecvPause::Running;
+            if StepCx::pause(cx).recv_paused() {
+                mstate::trace(cx, format_args!("writer paused"));
 --- new
-                    let done = ended;
+            if false {
+                mstate::trace(cx, format_args!("writer paused"));
 
 === a chunked body is traced as decoded
 file: crates/curl-core/src/proto/http.rs
@@ -435,7 +437,7 @@ witness: curl-core proto::http::tests::a_retry_after_date_counts_from_the_clock
 file: crates/curl-core/src/proto/http.rs
 witness: curl-core proto::http::tests::a_request_over_a_reused_connection_that_died_is_made_again
 --- old
-            && *next != AfterRequest::Retry
+            && !matches!(next, AfterRequest::Retry(_))
             && !cx.easy().options().connect_only.reserves()
 --- new
             && !cx.easy().options().connect_only.reserves()
@@ -1543,21 +1545,21 @@ witness: curl-core proto::http::tests::a_netrc_file_is_read_before_the_protocol_
 file: crates/curl-core/src/multi/state.rs
 witness: curl-core proto::http::tests::a_401_answered_is_no_redirect_for_the_protocols
 --- old
-                    if !reload {
-                        run.course.follow();
+            if !reload {
+                run.course.follow();
 --- new
-                    if !reload || *reload {
-                        run.course.follow();
+            if !reload || *reload {
+                run.course.follow();
 
 === a followed Location is not held to the redirect protocols
 file: crates/curl-core/src/multi/state.rs
 witness: curl-core proto::http::tests::a_redirect_goes_only_where_the_option_lets_it
 --- old
-                    if !reload {
-                        run.course.follow();
+            if !reload {
+                run.course.follow();
 --- new
-                    if *reload {
-                        run.course.follow();
+            if *reload {
+                run.course.follow();
 
 === the pre-request handler is never told
 file: crates/curl-core/src/multi/state.rs

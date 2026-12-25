@@ -371,9 +371,10 @@ fn the_handler_is_called_at_each_pass_and_at_the_end() {
     m.perform(&mut NoEvents).unwrap();
     assert_eq!(result(&mut m), Some(Ok(())));
     let seen: Vec<_> = calls.lock().unwrap().iter().skip(6).map(|c| c.0).collect();
-    // The receive pass that ended the request, its step, and the end.
-    assert_eq!(seen, [known(1000); 3]);
-    let last = calls.lock().unwrap()[8];
+    // The receive pass that ended the request, its step, FINISH, and the
+    // end.
+    assert_eq!(seen, [known(1000); 4]);
+    let last = calls.lock().unwrap()[9];
     // It started at the first perform.
     assert_eq!(last.1, Duration::from_millis(500), "the total so far");
     assert_eq!(last.2, 2000);
@@ -432,9 +433,9 @@ fn an_abort_fails_the_transfer_with_no_last_call() {
 /// step's pass (with no last call) or from the last call.
 #[test]
 fn an_abort_after_the_request_fails_the_transfer() {
-    // Four calls before the request, one at its receive pass, then the
-    // step that ended it, then the last call.
-    for (abort_at, calls_made) in [(5, 6), (6, 7)] {
+    // Four calls before the request, counted from none, one at its receive
+    // pass, then the step that ended it, FINISH, and the last call.
+    for abort_at in 5..=7 {
         let (mut m, _clock) = multi();
         let mut e = script(vec![body(100)]);
         let calls = recorded(&mut e, move |_, n| {
@@ -453,8 +454,8 @@ fn an_abort_after_the_request_fails_the_transfer() {
         );
         assert_eq!(
             calls.lock().unwrap().len(),
-            calls_made,
-            "abort at {abort_at}"
+            abort_at + 1,
+            "abort at {abort_at}: no handler is called after it"
         );
     }
 }
@@ -512,9 +513,10 @@ fn the_meter_draws_once_a_second_and_ends_its_line() {
         " ".repeat(7)
     );
     let end = "100   3000 100   3000   0      0   3000      0   00:01   00:01           3000";
-    // At the end: the receive pass, its step, and the last call, which
-    // ends the line.
-    assert_eq!(lines, [start, end.into(), end.into(), format!("{end}\n")]);
+    // At the end: the receive pass, its step, FINISH, and the last call,
+    // which ends the line.
+    let ended = format!("{end}\n");
+    assert_eq!(lines, [&start, end, end, end, &ended]);
     // The same handle, run again: no titles.
     let mut e = m.remove(id, &mut NoEvents).unwrap().easy;
     e.options_mut().script = Some(Script::new(vec![body(1)]).unwrap());

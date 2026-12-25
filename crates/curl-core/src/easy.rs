@@ -68,6 +68,9 @@ pub struct Easy {
     /// and let go of as the request ends (C's `state.netrc`): kept through
     /// `reset`, not copied with the handle.
     pub(crate) netrc: crate::netrc::Store,
+    /// A request of its ended, whatever it came to (C's `state.done`, whose
+    /// clearing as a connection is found no one sees).
+    pub(crate) ended: bool,
     /// It was taken out of a multi, which leaves a handle's state completed
     /// whatever it was (`curl_multi_remove_handle`'s `MSTATE_COMPLETED`):
     /// joining a multi again, it is traced going back to INIT.
@@ -826,6 +829,7 @@ impl Easy {
             set_cookies: 0,
             shown_credentials: None,
             netrc: crate::netrc::Store::default(),
+            ended: false,
             left_multi: false,
             caches: None,
             hsts: HstsUse::Off,

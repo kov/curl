@@ -15,6 +15,7 @@ use std::time::Duration;
 
 use crate::error::ErrorKind;
 use crate::handler::{Handler, ProgressNow, ProgressVerdict, TextSink};
+use crate::multi::mstate::MState;
 use crate::multi::state::StepCx;
 use crate::multi::{Host, TransferCx};
 use crate::options::{LowSpeed, Progress};
@@ -198,9 +199,11 @@ pub(crate) fn update<H: Host>(cx: &mut StepCx<'_, H>, done: bool) -> Result<(), 
         down: sizes.download(),
         up: sizes.upload(),
     };
+    // Before PERFORMING, speeds make no sense (`progress_calc`).
+    let performing = cx.mstate() >= MState::Performing;
     let (speedometer, report) = cx.progress_parts();
     report.timings_mut().completed(now);
-    let show = speedometer.take_stock(elapsed_us, moved, done, report.speeds_mut());
+    let show = performing && speedometer.take_stock(elapsed_us, moved, done, report.speeds_mut());
     match cx.easy().options().progress.clone() {
         Progress::Off => return Ok(()),
         Progress::Meter => {}

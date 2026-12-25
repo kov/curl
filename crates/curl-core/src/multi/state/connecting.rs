@@ -176,12 +176,6 @@ impl Failure {
 }
 
 impl Connecting {
-    /// Its connection is up already: one reused, as a new one is up only
-    /// once its setup is over.
-    pub(super) fn up(&self) -> bool {
-        self.lease.is_up()
-    }
-
     /// Attempt `a`'s setup and what the transfer lends it, borrowed
     /// apart.
     fn shaking(&mut self, a: Attempt) -> (SetupMut<'_>, Lent<'_>) {
@@ -617,7 +611,7 @@ impl Connecting {
     }
 }
 
-/// A step of the connection's setup (`multistate_connecting`), its
+/// A step of the connection's setup (`mstate_process_connecting`), its
 /// overall time checked as the pass started: not while receiving is
 /// paused; its connect limit is judged once the step has looked at the
 /// connection, by its race or after the step.
@@ -765,7 +759,7 @@ fn async_due<H: Host>(
 
 /// The transfer's time ran out at `now` with its setup, `state`, under
 /// way, in CONNECTING: it fails as the handshake it is in says it, what is
-/// known of a partly made connection kept (`multi_handle_timeout`,
+/// known of a partly made connection kept (`mstate_handle_timeout`,
 /// `Curl_cfchain_report_failed`).
 pub(super) fn setup_out_of_time<H: Host>(
     state: TransferState,
@@ -800,7 +794,7 @@ pub(super) fn tunnel_timed_out<H: Host>(cx: &mut StepCx<'_, H>) -> ErrorKind {
 }
 
 /// The connect deadline passed at `now` with the setup under way: the
-/// failure, as the handshake it is in says it (`multi_handle_timeout`).
+/// failure, as the handshake it is in says it (`mstate_handle_timeout`).
 fn setup_timed_out<H: Host>(c: &mut Connecting, cx: &mut StepCx<'_, H>, now: Instant) -> ErrorKind {
     let ms = cx.easy().report().timings().since_single_ms(now);
     let kind = ErrorKind::OperationTimedout;
@@ -3074,7 +3068,7 @@ pub(crate) enum RequestSize {
 /// The request ran out of time, with what it received of its `size`, and
 /// the time since its own start while it was
 /// `Connecting`, since the transfer's first request's after
-/// (`multi_handle_timeout`: from `TIMER_STARTSINGLE` while
+/// (`mstate_handle_timeout`: from `TIMER_STARTSINGLE` while
 /// `Curl_is_connecting`, else `TIMER_STARTOP`; `req.size`).
 pub(super) fn timed_out<H: Host>(
     cx: &mut StepCx<'_, H>,
@@ -3124,7 +3118,7 @@ impl Received {
 }
 
 /// The request ran out of time `ms` after its start, with what it
-/// `received` (`multi_handle_timeout`).
+/// `received` (`mstate_handle_timeout`).
 pub(super) fn timed_out_after<H: Host>(
     cx: &mut StepCx<'_, H>,
     ms: u64,

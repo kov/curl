@@ -186,7 +186,7 @@ impl Deadlines {
     /// from it, the connect limit's default where none is set. The total limit is still judged from the transfer's start,
     /// so it wakes the transfer later than it is due; C does the same.
     /// Returns the timers armed, and when each fires, in the order C
-    /// arms them (`multistate_setup`).
+    /// arms them (`mstate_process_setup`).
     pub(crate) fn start_leg(
         &mut self,
         now: Instant,

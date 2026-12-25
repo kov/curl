@@ -975,9 +975,20 @@ impl<H: Host> StepCx<'_, H> {
             .mstate
     }
 
+    /// The state it was in before that (`mstate_prev`).
+    pub(crate) fn mstate_before(&self) -> MState {
+        self.rest
+            .tell
+            .slots
+            .get(self.me)
+            .expect("the stepping transfer")
+            .mstate_before
+    }
+
     pub(in crate::multi) fn set_mstate(&mut self, state: MState) {
         let slot = self.rest.tell.slots.get_mut(self.me);
-        slot.expect("the stepping transfer").mstate = state;
+        let slot = slot.expect("the stepping transfer");
+        slot.mstate_before = std::mem::replace(&mut slot.mstate, state);
     }
 }
 

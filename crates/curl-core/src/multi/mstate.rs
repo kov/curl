@@ -5,6 +5,7 @@
 //! C's.
 
 use crate::components::Component;
+use crate::error::ErrorKind;
 use crate::multi::state::StepCx;
 use crate::multi::{Host, Notification};
 use crate::report::{Marked, Timer};
@@ -14,8 +15,8 @@ use crate::trace;
 pub(crate) enum MState {
     #[default]
     Init,
-    Pending,
     Setup,
+    Pending,
     Connect,
     Connecting,
     ProtoConnect,
@@ -26,7 +27,11 @@ pub(crate) enum MState {
     Did,
     Performing,
     RateLimiting,
+    Finish,
+    Follow,
+    Retry,
     Done,
+    Failed,
     Completed,
     MsgSent,
 }
@@ -48,7 +53,11 @@ impl MState {
             MState::Did => "DID",
             MState::Performing => "PERFORMING",
             MState::RateLimiting => "RATELIMITING",
+            MState::Finish => "FINISH",
+            MState::Follow => "FOLLOW",
+            MState::Retry => "RETRY",
             MState::Done => "DONE",
+            MState::Failed => "FAILED",
             MState::Completed => "COMPLETED",
             MState::MsgSent => "MSGSENT",
         }
@@ -88,31 +97,28 @@ pub(crate) fn trace_with<H: Host>(cx: &mut StepCx<'_, H>, parts: &[&[u8]]) {
 }
 
 /// The transfer goes to `next` (`multistate`): traced in the state it
-/// leaves. Nothing is traced for a state it is in already. Entering DONE
-/// says the transfer is done (`mstate_enter_done`).
+/// leaves. Nothing is traced for a state it is in already.
 pub(crate) fn enter<H: Host>(cx: &mut StepCx<'_, H>, next: MState) {
+    enter_with(cx, next, Ok(()));
+}
+
+/// `enter`, for what came of the state it leaves (`multistate_error`).
+pub(crate) fn enter_with<H: Host>(
+    cx: &mut StepCx<'_, H>,
+    next: MState,
+    result: Result<(), ErrorKind>,
+) {
     if cx.mstate() == next {
         return;
     }
-    trace(cx, format_args!("-> [{}]", next.name()));
+    let (name, err) = (next.name(), trace::Code(result));
+    trace(cx, format_args!("-> [{name}], err={err}"));
     cx.set_mstate(next);
-    if next == MState::Done {
-        easy_done(cx);
-    }
-}
-
-/// The transfer entered COMPLETED from `from`: one that skipped DONE is
-/// done now (`mstate_enter_completed`), told once COMPLETED's times are
-/// taken.
-pub(crate) fn completed_from<H: Host>(cx: &mut StepCx<'_, H>, from: MState) {
-    if from < MState::Done {
-        easy_done(cx);
-    }
 }
 
 /// The application's transfer is done: its notification queued, if the
 /// host takes it, and traced (`CURLM_NTFY`'s `CURLMNOTIFY_EASY_DONE`).
-fn easy_done<H: Host>(cx: &mut StepCx<'_, H>) {
+pub(crate) fn easy_done<H: Host>(cx: &mut StepCx<'_, H>) {
     let me = cx.me;
     let slot = cx.rest.tell.slots.get(me).expect("the stepping transfer");
     if slot.owner.is_internal() {

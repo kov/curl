@@ -737,7 +737,7 @@ fn resolves_are_let_go_of_where_c_lets_them_go() {
     assert_eq!(
         asyncs(&failed.seen),
         expect(
-            "[MULTI] [CONNECTING] multi_done: status: 7 prem: 1 done: 0
+            "[MULTI] [FAILED] multi_done: status: 7 prem: 1 done: 0
             [DNS] [4] shutdown async
             [DNS] [3] shutdown async"
         )
@@ -751,7 +751,7 @@ fn resolves_are_let_go_of_where_c_lets_them_go() {
         expect(
             "[DNS] [4] destroy async
             [DNS] [3] destroy async
-            [MULTI] [CONNECTING] multi_done: status: 7 prem: 1 done: 0"
+            [MULTI] [FAILED] multi_done: status: 7 prem: 1 done: 0"
         )
     );
     // A handle let go of lets go of those it still keeps.
@@ -762,7 +762,7 @@ fn resolves_are_let_go_of_where_c_lets_them_go() {
     assert_eq!(
         asyncs(&seen),
         expect(
-            "[MULTI] [CONNECTING] multi_done: status: 7 prem: 1 done: 0
+            "[MULTI] [FAILED] multi_done: status: 7 prem: 1 done: 0
             [DNS] [6] shutdown async
             [DNS] [5] shutdown async
             [DNS] [6] destroy async
@@ -776,7 +776,7 @@ fn resolves_are_let_go_of_where_c_lets_them_go() {
     assert_eq!(
         asyncs(&reset.seen),
         expect(
-            "[MULTI] [CONNECTING] multi_done: status: 7 prem: 1 done: 0
+            "[MULTI] [FAILED] multi_done: status: 7 prem: 1 done: 0
             [DNS] [8] shutdown async
             [DNS] [7] shutdown async
             [DNS] [8] destroy async
@@ -1914,7 +1914,7 @@ fn a_connection_asks_for_its_end_here_where_c_does() {
 }
 
 /// A transfer whose request goes over a TLS connection reused while
-/// another transfer runs leaves the pass in DID (`multistate_did`), its
+/// another transfer runs leaves the pass in DID (`mstate_process_did`), its
 /// response not read yet. The session still says input may be pending,
 /// from the last response read whole, as OpenSSL's filter does
 /// (`input_pending`), so the multi's wait, making the transfer's
@@ -1976,7 +1976,7 @@ fn a_reused_tls_connection_still_pending_makes_the_wait_not_wait() {
         if seen
             .text()
             .iter()
-            .filter(|l| l.contains("[DID] -> [PERFORMING]"))
+            .filter(|l| l.contains("[DID] -> [PERFORMING], err=0"))
             .count()
             == 2
         {

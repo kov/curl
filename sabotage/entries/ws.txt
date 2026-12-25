@@ -414,9 +414,12 @@ witness: curl-sys-abi handle_tests::a_ws_receive_from_its_own_write_function_is_
 file: crates/curl-core/src/deliver/mod.rs
 witness: curl-core proto::http::tests::ws::the_websocket_s_flush_is_said_where_c_flushes_its_writers
 --- old
-                if p.codings.as_ref().is_some_and(|c| c.ws.is_some()) {
+        if self.codings.as_ref().is_some_and(|c| c.ws.is_some()) {
+            write_trace(cx, format_args!("[ws] flush"));
+        }
+        let pausable
 --- new
-                if false {
+        let pausable
 
 === a frame started while the environment says to leave it unmasked is masked
 file: crates/curl-core/src/proto/ws.rs

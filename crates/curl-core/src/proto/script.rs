@@ -131,24 +131,21 @@ impl Player {
     }
 
     /// Play the rest of the script, each piece while its direction is not
-    /// paused; done at its end, once nothing is held.
+    /// paused; done at its end.
     pub(crate) fn step<H: Host>(&mut self, cx: &mut StepCx<'_, H>) -> Result<ProtoStep, ErrorKind> {
         loop {
             // Read again for every piece: a handler may change the options.
             let Some(script) = cx.easy().options().script.clone() else {
                 return Ok(ProtoStep::Done);
             };
-            let piece = script.get(self.next);
-            let sends = matches!(piece, Some(Piece::Send(_) | Piece::SendAll));
+            let Some(piece) = script.get(self.next) else {
+                return Ok(ProtoStep::Done);
+            };
+            let sends = matches!(piece, Piece::Send(_) | Piece::SendAll);
             // A paused direction moves nothing more.
             if (sends && cx.pause().send_paused()) || (!sends && cx.pause().recv_paused()) {
                 return Ok(ProtoStep::Blocked);
             }
-            let Some(piece) = piece else {
-                // What was held was handed on, or the pause stopped us.
-                assert!(!self.pipeline.holds_output(), "done with output held");
-                return Ok(ProtoStep::Done);
-            };
             match piece {
                 Piece::Send(n) => {
                     if self.send(cx, *n)?.is_none() {

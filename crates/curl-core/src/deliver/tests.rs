@@ -1572,7 +1572,7 @@ impl crate::multi::OnTimer<crate::multi::NoHost> for Timers {
 #[test]
 fn an_unpause_tells_the_timer() {
     let mut m = multi();
-    let mut e = script(vec![body(b"one")]);
+    let mut e = script(vec![body(b"one"), Piece::Yield, body(b"two")]);
     planned(&mut e, pausing_on(&[0]));
     let ev = &mut Timers::default();
     let id = m.add(Box::new(e), (), ev).unwrap();
@@ -1673,9 +1673,8 @@ fn output_written_while_held_goes_behind_it() {
 }
 
 /// Output a handler refused once is refused from then on, no handler
-/// called again: written, handed on once let go, and at the body's end
-/// (`cw_out_ctx`'s `errored`). The request's end says it again of output
-/// that had been held.
+/// called again: written, handed on once let go, at the body's end and at
+/// the request's (`cw_out_ctx`'s `errored`).
 #[test]
 fn refused_output_calls_no_handler_again() {
     for held in [false, true] {
@@ -1700,9 +1699,7 @@ fn refused_output_calls_no_handler_again() {
             assert_eq!(p.flush(cx), refused);
             assert_eq!(p.body(cx, b"two"), refused);
             assert_eq!(p.end(cx), refused);
-            // What was refused as it was written ended the request then.
-            let ended = if held { refused } else { Ok(()) };
-            assert_eq!(Pipeline::done(Some(&mut p), cx), ended);
+            assert_eq!(p.done(cx), refused);
         });
         assert_eq!(calls.lock().unwrap().len(), 1 + usize::from(held));
     }

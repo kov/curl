@@ -357,7 +357,7 @@ mod over_the_wire {
                 .find(|l| l.starts_with("[MULTI]"))
                 .unwrap();
             assert!(
-                next.ends_with("-> [DID]") || next.contains("multi_done: status: 69"),
+                next.ends_with("-> [DID], err=0") || next.ends_with("-> [FAILED], err=69"),
                 "{}",
                 ran.text
             );

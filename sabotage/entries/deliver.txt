@@ -85,7 +85,7 @@ witness: curl-core deliver::tests::included_header_lines_go_to_the_write_handler
 file: crates/curl-core/src/deliver/mod.rs
 witness: curl-core deliver::tests::failed_output_stays_failed
 --- old
-            self.state = OutState::Failed { held };
+            self.state = OutState::Failed;
 --- new
 
 === a body over the size limit is delivered whole
@@ -279,11 +279,11 @@ witness: curl-core deliver::tests::a_transfer_not_exchanging_cannot_be_paused
 file: crates/curl-core/src/multi/state.rs
 witness: curl-core deliver::tests::held_output_keeps_the_transfer_going_until_its_time_is_up
 --- old
-            if pause.recv == RecvPause::Held {
-                pause.recv = RecvPause::Running;
+    if pause.recv == RecvPause::Held {
+        pause.recv = RecvPause::Running;
 --- new
-            if pause.recv == RecvPause::Held && false {
-                pause.recv = RecvPause::Running;
+    if pause.recv == RecvPause::Held && false {
+        pause.recv = RecvPause::Running;
 
 === held output survives a receive pause as stopped
 file: crates/curl-core/src/deliver/pause.rs
@@ -439,25 +439,13 @@ file: crates/curl-core/src/multi/state.rs
 witness: curl-core proto::smtp::tests::over_the_wire::an_end_with_nothing_written_says_nothing_of_the_output
 features: test-util
 --- old
-    if d.chain_made() {
-        let pipeline = d.proto.as_mut().and_then(ProtoState::pipeline_mut);
+            Some(pipeline) if pipeline.made() => pipeline.done(cx),
 --- new
-    if true {
-        let pipeline = d.proto.as_mut().and_then(ProtoState::pipeline_mut);
-
-=== HTTP's chain of writers is taken as unmade once its connect fails
-file: crates/curl-core/src/multi/state.rs
-witness: curl-core proto::http::tests::write_trace::an_empty_reply_says_the_output_s_end
---- old
-            unconnected_chain: c.proto.pipeline_mut().is_some_and(|p| p.made()),
-            record: c.record_lookup.take(),
---- new
-            unconnected_chain: false,
-            record: c.record_lookup.take(),
+            Some(pipeline) => pipeline.done(cx),
 
 === HTTP's chain of writers is made only by its first output
 file: crates/curl-core/src/deliver/mod.rs
-witness: curl-core proto::http::tests::write_trace::an_empty_reply_says_the_output_s_end
+witness: curl-core proto::http::tests::write_trace::a_failure_before_any_output_says_no_end_of_it
 --- old
         Pipeline {
             made: true,
@@ -469,17 +457,9 @@ witness: curl-core proto::http::tests::write_trace::an_empty_reply_says_the_outp
 file: crates/curl-core/src/deliver/mod.rs
 witness: curl-core deliver::tests::a_receive_pause_holds_the_rest_of_the_write_under_way
 --- old
-    if pausable && cx.pause().recv == RecvPause::Stopped {
+    if cx.pause().recv == RecvPause::Stopped {
 --- new
-    if pausable && cx.pause().recv == RecvPause::Stopped && false {
-
-=== a request whose held output was refused ends well
-file: crates/curl-core/src/deliver/mod.rs
-witness: curl-core deliver::tests::refused_output_calls_no_handler_again
---- old
-            OutState::Failed { held: true } => Err(ErrorKind::WriteError),
---- new
-            OutState::Failed { held: true } => Ok(()),
+    if cx.pause().recv == RecvPause::Stopped && false {
 
 === a body's end passes over held output refused
 file: crates/curl-core/src/deliver/mod.rs
@@ -512,3 +492,12 @@ features: test-util
         let code = result.map_or_else(ErrorKind::number, |()| 0);
         write_trace(cx, format_args!("client_flush(eos=0) -> {code}"));
         Ok(())
+
+=== output let go on in FINISH is not handed on
+file: crates/curl-core/src/multi/state.rs
+witness: curl-core proto::http::tests::a_paused_last_piece_waits_to_be_delivered
+features: test-util,debug-hooks
+--- old
+            while StepCx::pause(cx).recv == RecvPause::Resumed {
+--- new
+            while false {

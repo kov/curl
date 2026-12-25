@@ -55,7 +55,7 @@ use crate::url::{GetOptions, Part, Url};
 
 /// Where the connection's back and forth is (`ftpstate`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum State {
+pub(crate) enum State {
     Stop,
     Wait220,
     Auth,
@@ -192,6 +192,11 @@ pub(crate) struct FtpConn {
 }
 
 impl FtpConn {
+    /// Where its back and forth is.
+    pub(crate) fn state(&self) -> State {
+        self.state
+    }
+
     /// Where its back and forth stands between two requests
     /// ([`Pingpong::rest`]).
     pub(crate) fn rest(&self) -> crate::conn::line::Rest {
@@ -731,6 +736,16 @@ impl Request {
             None => Events::IN,
         }
     }
+}
+
+/// The end of a request that failed with `kind` as its filter logged in,
+/// in `state` (`ftp_done` of a premature end).
+pub(crate) fn login_done<H: Host>(cx: &mut StepCx<'_, H>, state: State, kind: ErrorKind) {
+    let ended = format_args!("FTP ended with bad error code");
+    trace::of(cx, Component::Ftp, ended);
+    let (state, n) = (state.name(), kind.number());
+    let done = format_args!("[{state}] done, result={n}");
+    trace::of(cx, Component::Ftp, done);
 }
 
 /// The connection's FTP state and what it works over.
@@ -3054,9 +3069,6 @@ impl Request {
                     format_args!("transfer closed with {left} bytes remaining to read"),
                 ));
             }
-        }
-        if self.base.pipeline.holds_output() {
-            return Ok(ProtoStep::Blocked);
         }
         Ok(ProtoStep::Done)
     }

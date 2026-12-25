@@ -2,7 +2,7 @@
 //! URL's last part is a pattern. A transfer lists the directory before
 //! it, its listing read for the files the pattern matches, then one
 //! transfer gets each, and a last one finds nothing left. Each is a
-//! request of its own, from INIT to DONE (`multistate_done`), on the one
+//! request of its own, from INIT to DONE (`mstate_process_done`), on the one
 //! connection; what they have in common is kept here, the transfer's
 //! from one to the next, lent to each FTP request as it is made.
 

@@ -308,9 +308,9 @@ fn a_failed_transfer_s_end_lets_its_readers_go() {
     assert_eq!(
         lines,
         [
-            "[MULTI] [DOING] multi_done: status: 8 prem: 0 done: 0",
+            "[MULTI] [FAILED] multi_done: status: 8 prem: 0 done: 0",
             "[READ] client_reset, clear readers",
-            "[MULTI] [DOING] multi_done_locked, in use=0",
+            "[MULTI] [FAILED] multi_done_locked, in use=0",
         ],
         "{}",
         ran.text

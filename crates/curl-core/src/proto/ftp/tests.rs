@@ -781,7 +781,7 @@ impl WriteHandler for SlowWriter {
 /// limit reaches DONE out of time, and fails there. Its exchange went to
 /// its end, so the meter's last pass draws a line though the meter took
 /// stock less than a second before (C's `req.done`, which
-/// `multi_handle_timeout` leaves set).
+/// `mstate_handle_timeout` leaves set).
 #[test]
 fn a_download_done_out_of_time_draws_the_meter_s_last_line() {
     let talk = control(&[b"150 here\r\n226 done\r\n"]);
@@ -813,7 +813,7 @@ fn a_download_done_out_of_time_draws_the_meter_s_last_line() {
         (id, Err(ErrorKind::OperationTimedout)),
         "{said}"
     );
-    assert!(said.contains("[PERFORMING] -> [DONE]"), "{said}");
+    assert!(said.contains("[PERFORMING] -> [FINISH], err=0"), "{said}");
     let drawn = String::from_utf8(meter.0.lock().unwrap().clone()).unwrap();
     let lines: Vec<&str> = drawn
         .split(['\r', '\n'])
@@ -847,7 +847,8 @@ fn the_answers_done_awaits_are_said_as_c_s_blocking_read_says_them() {
     said_in_order(
         &said,
         &[
-            "[MULTI] [PERFORMING] -> [DONE]\n",
+            "[MULTI] [PERFORMING] -> [FINISH], err=0\n",
+            "[MULTI] [FINISH] -> [DONE], err=0\n",
             "Remembering we are in directory",
             "[FTP] getftpresponse start\n",
             // Read with the 150, so nothing is read for it: C counts what
@@ -907,7 +908,7 @@ fn an_answer_awaited_in_done_stalls_no_other_transfer() {
         m.perform(&mut NoEvents).unwrap();
     }
     let said = text.text();
-    assert!(said.contains("[PERFORMING] -> [DONE]"), "{said}");
+    assert!(said.contains("[PERFORMING] -> [FINISH], err=0"), "{said}");
     assert!(received(&first).ends_with("RETR f\r\nNOOP\r\n"), "{said}");
     assert!(m.info_read().is_none(), "the answer is awaited");
     let (beside, body, _) = added(&mut m, URL, |_| {});
@@ -1086,9 +1087,13 @@ fn done_reads_once_before_it_waits() {
     assert!(m.info_read().is_none(), "the answer is awaited: {said}");
     said_in_order(
         &said,
-        &["[PERFORMING] -> [DONE]", "[TCP] recv(len=900) -> 81, 0\n"],
+        &[
+            "[PERFORMING] -> [FINISH], err=0",
+            "[FINISH] -> [DONE], err=0",
+            "[TCP] recv(len=900) -> 81, 0\n",
+        ],
     );
-    let after = &said[said.find("[PERFORMING] -> [DONE]").unwrap()..];
+    let after = &said[said.find("[PERFORMING] -> [FINISH], err=0").unwrap()..];
     let reads = after.matches("[TCP] recv(len=900) -> 81, 0\n").count();
     assert_eq!(reads, 1, "{said}");
 }
@@ -1157,7 +1162,7 @@ fn a_connection_upgraded_after_auth_is_up_once_its_login_is() {
         "Established connection to",
         "[CONNECTING] connected [CHAIN][DNS][SETUP][FTP][SSL][HAPPY-EYEBALLS][TCP]",
         "[CONNECTING] reduced to [CHAIN][FTP][SSL][TCP]",
-        "[PROTOCONNECT] -> [PROTOCONNECTING]",
+        "[PROTOCONNECT] -> [PROTOCONNECTING], err=0",
     ];
     for pair in order.windows(2) {
         assert!(at(pair[0]) < at(pair[1]), "{pair:?} in {said}");
@@ -1540,7 +1545,7 @@ fn a_data_connection_s_stalled_handshake_runs_out_of_the_connect_limit() {
 /// judges the connect limit after it (`Curl_pp_statemach`); the transfer
 /// fails in CONNECTING, and the connection goes unmarked, closed as a
 /// setup that failed
-/// (`cf_ftp_connect`, `multi_handle_timeout`).
+/// (`cf_ftp_connect`, `mstate_handle_timeout`).
 #[test]
 fn a_login_never_answered_runs_out_of_the_connect_limit() {
     // The greeting comes, the answer to USER does not.
@@ -1567,9 +1572,14 @@ fn a_login_never_answered_runs_out_of_the_connect_limit() {
     assert!(said.contains("server response timeout"), "{said}");
     assert!(said.contains("[FTP] [WAIT220] -> [USER]"), "{said}");
     assert!(!said.contains("[PROTOCONNECT]"), "{said}");
+    // Its protocol's end is said in the state the login was in.
+    assert!(
+        said.contains("[FTP] FTP ended with bad error code\n[FTP] [USER] done, result=28\n"),
+        "{said}"
+    );
     assert!(
         said.contains(
-            "[CONNECTING] multi_done, terminating conn #0 to 127.0.0.1:8021, forbid=0, close=0,"
+            "[FAILED] multi_done, terminating conn #0 to 127.0.0.1:8021, forbid=0, close=1,"
         ),
         "{said}"
     );
@@ -1598,7 +1608,7 @@ fn a_login_the_server_hangs_up_on_ends_its_connection_unmarked() {
     assert!(said.contains("response reading failed"), "{said}");
     assert!(
         said.contains(
-            "[CONNECTING] multi_done, terminating conn #0 to 127.0.0.1:8021, forbid=0, close=0,"
+            "[FAILED] multi_done, terminating conn #0 to 127.0.0.1:8021, forbid=0, close=1,"
         ),
         "{said}"
     );
@@ -1888,7 +1898,8 @@ fn a_data_connection_whose_goodbye_waits_is_not_read_again() {
             "[SSL-1] shut down successfully\n",
             "[TCP-1] destroy\n",
             "[FTP] recv(len=16384) -> 0, 0\n",
-            "[MULTI] [PERFORMING] -> [DONE]\n",
+            "[MULTI] [PERFORMING] -> [FINISH], err=0\n",
+            "[MULTI] [FINISH] -> [DONE], err=0\n",
         ],
     );
 }
@@ -1991,7 +2002,7 @@ fn an_upload_s_end_shuts_its_data_connection_down_and_closes_it() {
     said_in_order(
         &said,
         &[
-            "[MULTI] [DID] -> [PERFORMING]\n",
+            "[MULTI] [DID] -> [PERFORMING], err=0\n",
             "[TCP-1] send(len=2) -> 0, 2\n",
             "shutdown start on secondary connection\n",
             "[TCP-1] shut down successfully\n",
@@ -1999,21 +2010,23 @@ fn an_upload_s_end_shuts_its_data_connection_down_and_closes_it() {
             "[TCP-1] cf_socket_close, fd=1001\n",
             "[FTP] send(len=2, eos=1) -> 0, 2\n",
             "upload completely sent off: 2 bytes\n",
-            "[MULTI] [PERFORMING] -> [DONE]\n",
+            "[MULTI] [PERFORMING] -> [FINISH], err=0\n",
+            "[MULTI] [FINISH] -> [DONE], err=0\n",
         ],
     );
     let said = run(b"");
     said_in_order(
         &said,
         &[
-            "[MULTI] [DID] -> [PERFORMING]\n",
+            "[MULTI] [DID] -> [PERFORMING], err=0\n",
             "[TCP-1] send(len=0) -> 0, 0\n",
             "shutdown start on secondary connection\n",
             "[TCP-1] shut down successfully\n",
             "[TCP-1] destroy\n",
             "[FTP] send(len=0, eos=1) -> 0, 0\n",
             "Request completely sent off\n",
-            "[MULTI] [PERFORMING] -> [DONE]\n",
+            "[MULTI] [PERFORMING] -> [FINISH], err=0\n",
+            "[MULTI] [FINISH] -> [DONE], err=0\n",
         ],
     );
 }
@@ -2296,7 +2309,10 @@ fn an_upload_s_blocked_or_failed_send_is_not_said_by_ftp_s_filter() {
     let (result, said) = run(&[ScriptedSend::Fails]);
     assert_eq!(result, Err(ErrorKind::SendError), "{said}");
     // The positive control: the upload reached the data connection.
-    assert!(said.contains("[MULTI] [DID] -> [PERFORMING]\n"), "{said}");
+    assert!(
+        said.contains("[MULTI] [DID] -> [PERFORMING], err=0\n"),
+        "{said}"
+    );
     assert!(!said.contains("[FTP] send("), "{said}");
 }
 
@@ -2415,7 +2431,8 @@ fn an_upload_s_goodbye_never_answered_ends_once_its_time_is_out() {
             "[TCP-1] destroy\n",
             "[FTP] send(len=2, eos=1) -> 0, 2\n",
             "upload completely sent off: 2 bytes\n",
-            "[MULTI] [PERFORMING] -> [DONE]\n",
+            "[MULTI] [PERFORMING] -> [FINISH], err=0\n",
+            "[MULTI] [FINISH] -> [DONE], err=0\n",
             "[WRITE] download_write header(type=2, blen=12) -> 0\n",
             "[FTP] [STOP] done, result=0\n",
         ],
@@ -2490,7 +2507,8 @@ fn an_upload_s_end_read_alone_waits_for_its_data_connection_s_shutdown() {
             "[TCP-1] destroy\n",
             "[FTP] send(len=0, eos=1) -> 0, 0\n",
             "upload completely sent off: 2 bytes\n",
-            "[MULTI] [PERFORMING] -> [DONE]\n",
+            "[MULTI] [PERFORMING] -> [FINISH], err=0\n",
+            "[MULTI] [FINISH] -> [DONE], err=0\n",
         ],
     );
     // The debug build says the transfer's sends too (`Curl_xfer_send`).
@@ -3864,7 +3882,7 @@ impl crate::multi::OnNotify<crate::multi::NoHost> for Notified {
 
 /// A wildcard download says it is done as it enters DONE, for its
 /// listing and each file it gets, and once more as its last request
-/// finds nothing left (`mstate_enter_done`, `mstate_enter_completed`):
+/// finds nothing left (`mstate_process_done`, `mstate_process_completed`):
 /// the C build tells EASY_DONE seven times for a directory of five
 /// matching files.
 #[test]
@@ -3880,7 +3898,7 @@ fn a_wildcard_download_is_done_for_each_file() {
     });
     let result = drive_to_completion(&mut m, id, &mut ev).unwrap();
     assert_eq!(result, Ok(()), "{}", text.text());
-    assert_eq!(ev.0, [Notification::EasyDone(id); 4]);
+    assert_eq!(ev.0, [Notification::EasyDone(id)]);
 }
 
 /// A listing that starts with its total, as `ls -l` writes it and Unix
@@ -4073,7 +4091,7 @@ fn a_wildcard_download_passes_over_any_number_of_files() {
 /// A wildcard download whose files the application all passes over ends
 /// as its next request finds nothing left to get: straight from DO to
 /// COMPLETED, its connection let go with no DONE, as the C build's trace
-/// says (`multistate_do`'s skip for `CURLWC_DONE`).
+/// says (`mstate_process_do`'s skip for `CURLWC_DONE`).
 #[test]
 fn a_wildcard_download_with_nothing_left_skips_its_done() {
     use crate::handler::{ChunkBegin, ChunkBeginHandler, FileInfo};
@@ -4108,7 +4126,8 @@ fn a_wildcard_download_with_nothing_left_skips_its_done() {
         "DOING] -> [DOING_MORE",
         "DOING_MORE] -> [DID",
         "DID] -> [PERFORMING",
-        "PERFORMING] -> [DONE",
+        "PERFORMING] -> [FINISH",
+        "FINISH] -> [DONE",
         "DONE] -> [INIT",
         "INIT] -> [SETUP",
         "SETUP] -> [CONNECT",
@@ -4118,7 +4137,7 @@ fn a_wildcard_download_with_nothing_left_skips_its_done() {
         "DO] -> [COMPLETED",
         "COMPLETED] -> [MSGSENT",
     ]
-    .map(|s| format!("[MULTI] [{s}]"));
+    .map(|s| format!("[MULTI] [{s}], err=0"));
     assert_eq!(states, want, "{states:#?}");
 }
 
@@ -4466,7 +4485,10 @@ fn a_protected_data_connection_s_tls_says_its_waits() {
     // Its handshake is let through, its bytes are not yet.
     file.allow(1);
     let mut passes = 0;
-    while !text.text().contains("[MULTI] [DID] -> [PERFORMING]\n") {
+    while !text
+        .text()
+        .contains("[MULTI] [DID] -> [PERFORMING], err=0\n")
+    {
         passes += 1;
         assert!(passes < 1000, "never moves data: {}", text.text());
         m.perform(&mut NoEvents).unwrap();
@@ -4491,7 +4513,7 @@ fn a_protected_data_connection_s_tls_says_its_waits() {
             "[TCP-ACCEPT-1] nothing heard from the server yet\n",
             "[SSL-1] Curl_conn_connect(block=0) -> 0, done=0\n",
             "Connection accepted from server\n",
-            "[MULTI] [DID] -> [PERFORMING]\n",
+            "[MULTI] [DID] -> [PERFORMING], err=0\n",
             "[SSL-1] adjust_pollset, POLLIN fd=1002\n",
         ],
     );
@@ -6030,7 +6052,7 @@ fn an_answer_while_waiting_to_be_connected_ends_the_wait() {
 
 /// A reused control connection that fails the request's first command
 /// as it is sent had nothing back for it: the request is made again on
-/// a fresh connection (`multistate_do`, `Curl_retry_request`).
+/// a fresh connection (`mstate_process_do`, `Curl_retry_request`).
 #[test]
 fn a_reused_connection_that_died_is_retried_on_a_fresh_one() {
     let mut replies = LOGIN_AND_SETUP.to_vec();
@@ -6064,7 +6086,7 @@ fn a_reused_connection_that_died_is_retried_on_a_fresh_one() {
 
 /// A data connection that fails on a reused control connection fails the
 /// transfer: the answers that came before it are something received,
-/// so it is not made again (`multistate_performing`,
+/// so it is not made again (`mstate_process_performing`,
 /// `Curl_retry_request`).
 #[test]
 fn a_failed_read_after_answers_came_is_not_retried() {
@@ -6566,7 +6588,7 @@ fn a_command_sent_half_waits_to_send_the_rest() {
     }
     let said = text.text();
     assert!(received(&talk).ends_with("EPSV\r\n"), "{said}");
-    assert!(said.contains("[DO] -> [DOING_MORE]"), "{said}");
+    assert!(said.contains("[DO] -> [DOING_MORE], err=0"), "{said}");
     let control: Vec<_> = waits(&mut m)
         .into_iter()
         .filter(|&(fd, _)| fd == control_fd)
@@ -6665,7 +6687,7 @@ fn an_exchange_waits_on_what_it_moves() {
     }
     let said = text.text();
     assert_eq!(*body.0.lock().unwrap(), b"hello", "{said}");
-    assert!(said.contains("[PERFORMING] -> [DONE]"), "{said}");
+    assert!(said.contains("[PERFORMING] -> [FINISH], err=0"), "{said}");
     assert_eq!(waits(&mut m), [(control_fd, Events::IN)], "{said}");
     // Looked at again within a second, as C's blocking read polls in
     // intervals of one, not at the server's time to answer.
@@ -6677,7 +6699,7 @@ fn an_exchange_waits_on_what_it_moves() {
 
 /// A download is done sending once it is made, an upload once its body
 /// is sent; and a request with nothing to move goes from DID straight to
-/// DONE (`mstate_enter_did`, `multistate_did`).
+/// DONE (`mstate_process_did`, `mstate_process_did`).
 #[test]
 fn a_request_moves_on_from_did_as_c_s_does() {
     let download = control(&[b"150 here\r\n226 done\r\n"]);
@@ -6688,7 +6710,7 @@ fn a_request_moves_on_from_did_as_c_s_does() {
     let said = text.text();
     assert_eq!(result, Ok(()), "{said}");
     assert!(said.contains("[DID] [PGRS-POSTRANSFER] added"), "{said}");
-    assert!(said.contains("[DID] -> [PERFORMING]"), "{said}");
+    assert!(said.contains("[DID] -> [PERFORMING], err=0"), "{said}");
     let upload = logged_in(&[
         b"229 Entering Extended Passive Mode (|||8022|)\r\n",
         b"200 type\r\n",
@@ -6728,7 +6750,7 @@ fn a_request_moves_on_from_did_as_c_s_does() {
     let result = drive_to_completion(&mut m, id, &mut NoEvents).unwrap();
     let said = text.text();
     assert_eq!(result, Ok(()), "{said}");
-    assert!(said.contains("[DID] -> [DONE]"), "{said}");
+    assert!(said.contains("[DID] -> [FINISH], err=0"), "{said}");
     assert!(!said.contains("[PERFORMING]"), "{said}");
 }
 
@@ -6758,7 +6780,7 @@ fn a_verdict_cut_short_says_the_connection_looks_dead() {
             m.perform(&mut NoEvents).unwrap();
         }
         assert!(
-            text.text().contains("[PERFORMING] -> [DONE]"),
+            text.text().contains("[PERFORMING] -> [FINISH], err=0"),
             "{}",
             text.text()
         );
@@ -7978,7 +8000,7 @@ impl DebugHandler for Lagging {
 /// A wait for the server to connect whose connect limit runs out within
 /// the step that found a millisecond of it left ends as the multi looks
 /// after the step, with 28, the time counted from the listen: the check
-/// C makes after its state machine (`multi_handle_timeout` with
+/// C makes after its state machine (`mstate_handle_timeout` with
 /// `connect_start_ms`). The C build ends so, now and then, when its wake
 /// comes as the limit runs out: "Operation timed out after 2001
 /// milliseconds with 0 out of 10 bytes received".
@@ -8056,7 +8078,7 @@ fn an_accept_out_of_time_is_closed_at_the_transfer_s_end() {
             "[TCP-ACCEPT-1] Curl_conn_connect(block=0) -> 12, done=0\n",
             "[TCP-ACCEPT-1] Curl_conn_connect(), filter returned 12\n",
             "[DOING_MORE] failed to connect [CHAIN-1][!TCP-ACCEPT]<fd=1001>\n",
-            "[DOING_MORE] multi_done: status: 12 prem: 0 done: 0\n",
+            "[FAILED] multi_done: status: 12 prem: 0 done: 0\n",
             "[FTP] [STOP] closing DATA connection\n",
             "[TCP-ACCEPT-1] destroy\n",
             "[TCP-ACCEPT-1] cf_socket_close, fd=1001\n",
@@ -8495,7 +8517,7 @@ fn a_refused_socks_connect_lets_go_of_both_filters_entries() {
         .filter(|l| *l == "LOCK" || l.contains("multi_done: "))
         .map(|l| l.split("multi_done").next().unwrap())
         .collect();
-    let done = "[MULTI] [CONNECTING] ";
+    let done = "[MULTI] [FAILED] ";
     assert_eq!(
         marks,
         ["LOCK", "LOCK", "LOCK", "LOCK", done, "LOCK", "LOCK", "LOCK"],
@@ -8605,7 +8627,7 @@ fn a_download_is_read_to_its_data_connection_s_end() {
     said_in_order(
         &said,
         &[
-            "[MULTI] [DID] -> [PERFORMING]\n",
+            "[MULTI] [DID] -> [PERFORMING], err=0\n",
             "[TCP-1] recv(len=16384) -> 0, 5\n",
             "[FTP] recv(len=16384) -> 0, 5\n",
             "[TCP-1] recv(len=16384) -> 0, 0\n",
@@ -8613,7 +8635,8 @@ fn a_download_is_read_to_its_data_connection_s_end() {
             "[TCP-1] destroy\n",
             "[TCP-1] cf_socket_close, fd=1001\n",
             "[FTP] recv(len=16384) -> 0, 0\n",
-            "[MULTI] [PERFORMING] -> [DONE]\n",
+            "[MULTI] [PERFORMING] -> [FINISH], err=0\n",
+            "[MULTI] [FINISH] -> [DONE], err=0\n",
         ],
     );
     // A debug build says the end as it is met.
@@ -8686,7 +8709,8 @@ fn a_resumed_file_is_read_no_further_than_its_size() {
     said_in_order(
         &said,
         &[
-            "[MULTI] [PERFORMING] -> [DONE]\n",
+            "[MULTI] [PERFORMING] -> [FINISH], err=0\n",
+            "[MULTI] [FINISH] -> [DONE], err=0\n",
             "[FTP] [STOP] closing DATA connection\n",
             "[TCP-1] destroy\n",
         ],

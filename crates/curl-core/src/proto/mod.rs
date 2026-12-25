@@ -268,15 +268,59 @@ impl std::ops::DerefMut for HttpBox {
     }
 }
 
-/// What a complete exchange leads to, as its protocol decides.
-#[derive(Debug)]
-pub(crate) enum Ended<'r> {
-    /// What follows the request.
-    Then(AfterRequest),
-    /// The transfer is over; where the response's `Location:`, as the
-    /// server gave it, would have led is kept for the application (C's
-    /// `FOLLOW_FAKE`).
-    Unfollowed(&'r [u8]),
+/// What a protocol's end does for a request that failed before its
+/// connection was made (its handler's `done`, given the failure).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum Unconnected {
+    /// Nothing: it comes to the request's failure.
+    #[default]
+    Fails,
+    /// It says so and marks the connection to close.
+    Says(MailDone),
+    /// FTP's, its filter logging in as the connection is set up: it says
+    /// so, in the state its login was in, and marks the connection.
+    FtpLogin(ftp::State),
+    /// It has a last progress pass made (`Curl_pgrsDone`).
+    Shows,
+    /// Both that and a success, whatever the request's failure.
+    ShowsFine,
+    /// It comes to a success, whatever the request's failure.
+    Fine,
+}
+
+impl Unconnected {
+    /// The connection is marked to close.
+    pub(crate) fn marks(self) -> bool {
+        matches!(self, Unconnected::Says(_) | Unconnected::FtpLogin(_))
+    }
+}
+
+/// The mail protocol whose end says it was given a failure.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum MailDone {
+    Imap,
+    Pop3,
+    Smtp,
+}
+
+impl MailDone {
+    /// Says it of a request that failed with `kind`.
+    pub(crate) fn say<H: Host>(self, cx: &mut StepCx<'_, H>, kind: ErrorKind) {
+        let line = match self {
+            MailDone::Imap => "IMAP done, not finalizing transfer",
+            MailDone::Pop3 => "POP3 done with bad status",
+            MailDone::Smtp => "SMTP done with bad status",
+        };
+        crate::multi::mstate::trace(cx, format_args!("{line}"));
+        if self == MailDone::Smtp {
+            let n = kind.number();
+            trace::of(
+                cx,
+                crate::components::Component::Smtp,
+                format_args!("smtp_done(status={n}, premature=1) -> {n}"),
+            );
+        }
+    }
 }
 
 /// What a protocol step achieved.
@@ -399,7 +443,7 @@ pub(crate) enum DoStep {
     /// piece a step). Only DO's step answers it.
     Piece,
     /// None to make: the wildcard download it is one of has no more to
-    /// get, and the transfer is over (`multistate_do`, `CURLWC_DONE`).
+    /// get, and the transfer is over (`mstate_process_do`, `CURLWC_DONE`).
     /// Only DO's step answers it.
     Nothing,
 }
@@ -1546,10 +1590,10 @@ impl ProtoState {
         url: &[u8],
         origin: Option<&Peer>,
         http: &mut Inherited,
-    ) -> Result<Ended<'_>, ErrorKind> {
+    ) -> Result<AfterRequest, ErrorKind> {
         match *self {
             ProtoState::Http(ref mut r) => r.exchanged(cx, url, origin, http),
-            _ => Ok(Ended::Then(AfterRequest::Complete)),
+            _ => Ok(AfterRequest::Complete),
         }
     }
 
@@ -1614,7 +1658,7 @@ impl ProtoState {
         match *self {
             #[cfg(any(test, feature = "test-util"))]
             ProtoState::Script(ref p) => p.holds_output(),
-            // A write cannot pause a file's: it never holds.
+            ProtoState::File(ref f) => f.holds_output(),
             _ => false,
         }
     }
@@ -1950,6 +1994,32 @@ impl ProtoState {
         match self {
             ProtoState::Http(r) => r.take_refused(),
             _ => false,
+        }
+    }
+
+    /// The same, asked before it is said.
+    pub(crate) fn refused(&self) -> bool {
+        match self {
+            ProtoState::Http(r) => r.refused(),
+            _ => false,
+        }
+    }
+
+    /// What its end comes to if its connection is never made.
+    pub(crate) fn unconnected(&self) -> Unconnected {
+        match self {
+            ProtoState::Imap(_) => Unconnected::Says(MailDone::Imap),
+            ProtoState::Pop3(_) => Unconnected::Says(MailDone::Pop3),
+            ProtoState::Smtp(_) => Unconnected::Says(MailDone::Smtp),
+            ProtoState::Ssh(_) => Unconnected::Shows,
+            ProtoState::Tftp(_) => Unconnected::ShowsFine,
+            ProtoState::File(_)
+            | ProtoState::Ftp(_)
+            | ProtoState::Ldap(_)
+            | ProtoState::Mqtt(_)
+            | ProtoState::Telnet(_) => Unconnected::Fine,
+            // C's handler has no `done`, or gives back the failure.
+            _ => Unconnected::Fails,
         }
     }
 

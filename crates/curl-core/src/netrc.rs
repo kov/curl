@@ -174,6 +174,12 @@ impl Store {
     pub(crate) fn clear(&mut self) {
         self.kept = None;
     }
+
+    /// Nothing is kept.
+    #[cfg(test)]
+    pub(crate) fn is_clear(&self) -> bool {
+        self.kept.is_none()
+    }
 }
 
 /// The file at `path`, its comment lines left out (`file2memory`).

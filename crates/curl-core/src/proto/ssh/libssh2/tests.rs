@@ -3446,6 +3446,36 @@ fn a_long_listing_gives_the_others_their_turn() {
     assert_eq!(b.iter().filter(|&&c| c == b'\n').count(), 2000);
 }
 
+/// A connection refused has a last progress pass made by SSH's end, the
+/// connection never made though it was (`ssh_done`'s `Curl_pgrsDone`), as
+/// the C build does.
+#[test]
+fn a_refused_connection_has_a_last_progress_pass() {
+    #[derive(Clone, Default)]
+    struct Counts(Arc<std::sync::atomic::AtomicUsize>);
+    impl crate::handler::ProgressHandler for Counts {
+        fn progress(
+            &self,
+            _: &mut TransferCx<'_>,
+            _: crate::handler::ProgressNow,
+        ) -> crate::handler::ProgressVerdict {
+            self.0.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            crate::handler::ProgressVerdict::Continue
+        }
+    }
+    for scheme in ["sftp", "scp"] {
+        let w = world_with(&[], |_| {});
+        let counts = Counts::default();
+        let (result, _, said, _) = run_in(&w, &format!("{scheme}://u@127.0.0.1:1/f"), |o| {
+            o.progress =
+                crate::options::Progress::Handler(Handler::progress(counts.clone()).unwrap());
+        });
+        assert_eq!(result, Err(ErrorKind::CouldntConnect), "{said}");
+        let calls = counts.0.load(std::sync::atomic::Ordering::Relaxed);
+        assert_eq!(calls, 1, "{said}");
+    }
+}
+
 /// Pauses its transfer at the first write of the body, and unpauses it
 /// from its progress handler five runs later; keeps what it is given.
 #[derive(Clone, Default)]
@@ -3488,7 +3518,9 @@ impl crate::handler::ProgressHandler for PausedAWhile {
 /// nothing, again and again.
 #[test]
 fn a_paused_download_waits_on_nothing() {
-    let w = world_with(&[("/home/u/f", "0123456789")], |w: &mut World| {
+    // More than one read of it, so that it is paused with some to come.
+    let whole = "0123456789".repeat(20_000);
+    let w = world_with(&[("/home/u/f", &whole)], |w: &mut World| {
         w.trace_multi = true;
     });
     let h = PausedAWhile::default();
@@ -3497,7 +3529,7 @@ fn a_paused_download_waits_on_nothing() {
         o.progress = crate::options::Progress::Handler(Handler::progress(h.clone()).unwrap());
     });
     assert_eq!(result, Ok(()), "{said}");
-    assert_eq!(&h.body.lock().unwrap()[..], b"0123456789");
+    assert_eq!(&h.body.lock().unwrap()[..], whole.as_bytes());
     let pollsets: Vec<&str> = said
         .lines()
         .filter(|l| l.contains("[PERFORMING] pollset["))
@@ -4578,11 +4610,10 @@ impl crate::handler::ProgressHandler for StopOnWait {
 }
 
 /// A file that cannot be opened stops the state machine where it would
-/// let the file or the channel go, with none open: nothing is owed, and
-/// the connection is kept, as C keeps it (the C build's tests 620 and
-/// 621 over libssh2).
+/// let the file or the channel go, with none open, and fails the request in
+/// DO, which closes the connection, gracefully (`mstate_process_failed`).
 #[test]
-fn a_file_not_opened_leaves_the_connection_kept() {
+fn a_file_not_opened_closes_the_connection() {
     for url in [
         "sftp://u@127.0.0.1:PORT/~/missing",
         "scp://u@127.0.0.1:PORT/~/missing",
@@ -4590,8 +4621,11 @@ fn a_file_not_opened_leaves_the_connection_kept() {
         let w = world_with(&[("/home/u/f", "hello\n")], |w| w.trace_multi = true);
         let (result, _, said, _) = run_in(&w, url, |_| {});
         assert!(result.is_err(), "{said}");
-        assert!(said.contains("left intact"), "{url}: {said}");
-        assert!(!said.contains("terminating conn"), "{url}: {said}");
+        assert!(!said.contains("left intact"), "{url}: {said}");
+        assert!(
+            said.contains("shutting down connection #0"),
+            "{url}: {said}"
+        );
     }
 }
 

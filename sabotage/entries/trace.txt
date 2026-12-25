@@ -247,58 +247,55 @@ witness: curl-core proto::http::tests::write_trace::a_coded_body_held_at_the_gat
 file: crates/curl-core/src/multi/mstate.rs
 witness: curl-core proto::http::tests::multi_trace::a_request_is_traced_through_c_s_states
 --- old
-    trace(cx, format_args!("-> [{}]", next.name()));
+    trace(cx, format_args!("-> [{name}], err={err}"));
     cx.set_mstate(next);
 --- new
     cx.set_mstate(next);
-    trace(cx, format_args!("-> [{}]", next.name()));
+    trace(cx, format_args!("-> [{name}], err={err}"));
 
-=== the request's start is timed before SETUP
+=== the request's start is timed in SETUP
 file: crates/curl-core/src/multi/state.rs
 witness: curl-core proto::http::tests::multi_trace::a_request_is_traced_through_c_s_states
 --- old
+            cx.mark(Timer::StartOp);
+            let next = match pretransfer(run, cx) {
+                Ok(url) => {
+                    mstate::enter(cx, MState::Setup);
+--- new
+            let next = match pretransfer(run, cx) {
+                Ok(url) => {
                     mstate::enter(cx, MState::Setup);
                     cx.mark(Timer::StartOp);
---- new
-                    cx.mark(Timer::StartOp);
-                    mstate::enter(cx, MState::Setup);
-
-=== the request is timed as sent before DID
-file: crates/curl-core/src/multi/state.rs
-witness: curl-core proto::http::tests::multi_trace::a_request_is_traced_through_c_s_states
---- old
-    mstate::enter(cx, MState::Did);
-    cx.mark(Timer::PreTransfer);
---- new
-    cx.mark(Timer::PreTransfer);
-    mstate::enter(cx, MState::Did);
 
 === a failed request goes through DONE
 file: crates/curl-core/src/multi/state.rs
-witness: curl-core proto::http::tests::multi_trace::a_failed_response_closes_its_connection_in_performing
+witness: curl-core proto::http::tests::multi_trace::a_failed_response_closes_its_connection_in_failed
 --- old
-                if d.how == HowEnded::Aborted
-                    || d.result.is_ok() && matches!(d.next, AfterRequest::Complete) =>
+            TransferState::Done(Done { result: Err(e), .. }) | TransferState::Failed(e) => {
+                return Some((MState::Failed, Err(*e)));
+            }
 --- new
-                if matches!(d.next, AfterRequest::Complete) =>
+            TransferState::Failed(e) => {
+                return Some((MState::Failed, Err(*e)));
+            }
 
 === a request failed past its request leaves its connection unmarked
 file: crates/curl-core/src/multi/state.rs
-witness: curl-core proto::http::tests::multi_trace::a_failed_response_closes_its_connection_in_performing
+witness: curl-core proto::http::tests::multi_trace::a_failed_response_closes_its_connection_in_failed
 --- old
-        if let TransferState::Exchanging(x) | TransferState::RateLimiting(x) = &mut self {
-            x.lease.get().stream_close();
+            d.lease.get().stream_close();
+            false
 --- new
-        if let TransferState::Exchanging(_x) | TransferState::RateLimiting(_x) = &mut self {
+            false
 
-=== the times a failure skipped are taken before COMPLETED
+=== a request failed as it is made has no time to its first byte
 file: crates/curl-core/src/multi/state.rs
 witness: curl-core proto::http::tests::multi_trace::a_request_failing_in_do_gets_the_times_it_skipped
 --- old
-    mstate::enter(cx, MState::Completed);
-    for (timer, marked) in enter_completed(cx.report_mut(), now, from)
+        cx.mark(Timer::PostTransfer);
+        cx.mark(Timer::StartTransfer);
 --- new
-    for (timer, marked) in enter_completed(cx.report_mut(), now, from)
+        cx.mark(Timer::PostTransfer);
 
 === a redirect's request starts over from CONNECT
 file: crates/curl-core/src/multi/state/leg.rs

@@ -454,9 +454,6 @@ impl Request {
         if self.sending.is_some() && self.send_body(cx, lease)? != ProtoStep::Done {
             return Ok(ProtoStep::Blocked);
         }
-        if self.base.pipeline.holds_output() {
-            return Ok(ProtoStep::Blocked);
-        }
         Ok(ProtoStep::Done)
     }
 

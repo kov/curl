@@ -260,11 +260,11 @@ fn a_dead_multi_ends_a_request_in_its_course() {
     };
     let done = said("multi_done: ");
     assert!(
-        done.contains("[PERFORMING] multi_done: status: 42 prem: 0"),
+        done.contains("[FAILED] multi_done: status: 42 prem: 0"),
         "{done}"
     );
     let closed = said("terminating conn");
-    assert!(closed.contains("close=0, premature=1"), "{closed}");
+    assert!(closed.contains("close=1, premature=1"), "{closed}");
 }
 
 #[test]
@@ -785,14 +785,14 @@ fn notifications_are_traced_as_they_are_added_and_delivered() {
                 .unwrap_or_else(|| panic!("{line} in {trace:#?}"));
             trace[at + 1].clone()
         };
-        assert_eq!(
-            after(&failing, "[MULTI] [CONNECT] -> [COMPLETED]\n"),
-            format!("[MULTI] [COMPLETED] [NTFY] add 1 for xfer {b}\n"),
-        );
-        assert_eq!(
-            after(&working, "[MULTI] [PERFORMING] -> [DONE]\n"),
-            format!("[MULTI] [DONE] [NTFY] add 1 for xfer {a}\n"),
-        );
+        // Said as each goes through COMPLETED, its timers cleared first
+        // (`mstate_process_completed`).
+        for (trace, mid) in [(&failing, b), (&working, a)] {
+            assert_eq!(
+                after(trace, "[MULTI] [COMPLETED] [TIMEOUT] all cleared\n"),
+                format!("[MULTI] [COMPLETED] [NTFY] add 1 for xfer {mid}\n"),
+            );
+        }
         assert_eq!(
             inner,
             [
@@ -1534,7 +1534,7 @@ fn a_refused_url_is_reported_with_its_path_as_the_handle_keeps_it() {
 }
 
 /// A transfer that ends before it got to make its request gets none of
-/// the request's times, which it never reached (`mstate_enter_completed`
+/// the request's times, which it never reached (`mstate_process_completed`
 /// from before DO).
 #[test]
 fn a_transfer_failing_before_its_request_gets_no_request_times() {
@@ -1882,7 +1882,7 @@ fn a_resolve_that_never_answers_runs_no_race() {
 
 /// The overall limit running out as the step starts fails the transfer
 /// as resolving, not connecting, its name not answered
-/// (`multi_handle_timeout`'s `dns_resolved`), and the resolve is
+/// (`mstate_handle_timeout`'s `dns_resolved`), and the resolve is
 /// cancelled.
 #[test]
 fn a_resolve_that_never_answers_times_out_as_resolving() {
@@ -2754,7 +2754,7 @@ fn removing_a_connecting_transfer_closes_its_socket() {
 }
 
 /// A setup does not move on while receiving is paused
-/// (`multistate_connecting`), and does once it is not.
+/// (`mstate_process_connecting`), and does once it is not.
 #[test]
 fn a_paused_transfer_does_not_connect() {
     let (mut m, clock) = networked();
@@ -5791,7 +5791,7 @@ fn a_transfer_can_refuse_to_share_its_connection() {
 
 /// A transfer that would pass the host limit waits, running not at all,
 /// until a connection is given back; then it looks again, and reuses it
-/// (`multistate_connect`, `multi_schedule_pending`).
+/// (`mstate_process_connect`, `multi_schedule_pending`).
 /// A transfer is numbered in the multi's trace as C numbers it: the first
 /// is mid 1, after C's internal handle, whether the table keeps its first
 /// row for that handle, as the C ABI's does, or not, as the Rust API's.
@@ -5847,7 +5847,7 @@ fn a_transfer_let_out_of_pending_is_in_connect_at_once() {
     m.wait(&mut [], Duration::ZERO, WaitMode::Poll, &mut NoEvents)
         .unwrap();
     let let_out = [
-        "[MULTI] [PENDING] -> [CONNECT]\n",
+        "[MULTI] [PENDING] -> [CONNECT], err=0\n",
         "[MULTI] [CONNECT] pollset[], timeouts=1, paused 0/0 (r/w)\n",
     ];
     assert_eq!(trace_of(&waiting[0])[before[0]..], let_out);
@@ -5897,14 +5897,14 @@ fn a_transfer_leaving_lets_the_one_waiting_out_first() {
     m.remove(a, &mut NoEvents).unwrap();
     let said: Vec<String> = trace_of(&lines)[before..]
         .iter()
-        .filter(|l| l.contains("-> [CONNECT]") || l.contains("removed from multi"))
+        .filter(|l| l.contains("-> [CONNECT], err=0") || l.contains("removed from multi"))
         .map(|l| l.split(", mid=").next().unwrap().to_owned())
         .collect();
     assert_eq!(
         said,
         [
-            "[MULTI] [PENDING] -> [CONNECT]\n",
-            "[MULTI] [PENDING] -> [CONNECT]\n",
+            "[MULTI] [PENDING] -> [CONNECT], err=0\n",
+            "[MULTI] [PENDING] -> [CONNECT], err=0\n",
             "[MULTI] [COMPLETED] removed from multi",
         ]
     );
@@ -5940,7 +5940,7 @@ fn a_transfer_let_out_of_pending_scans_its_netrc_again() {
     let out = trace_of(&lines);
     let out = out
         .iter()
-        .skip_while(|l| *l != "[MULTI] [PENDING] -> [CONNECT]\n")
+        .skip_while(|l| *l != "[MULTI] [PENDING] -> [CONNECT], err=0\n")
         .filter(|l| !l.contains("multi changed"));
     assert_eq!(
         out.map(String::as_str).nth(1),
@@ -5949,7 +5949,9 @@ fn a_transfer_let_out_of_pending_scans_its_netrc_again() {
     );
     let said: Vec<String> = trace_of(&lines)
         .into_iter()
-        .filter(|l| l.contains("NETRC") || l.contains("netrc:") || l.contains("-> [CONNECT]"))
+        .filter(|l| {
+            l.contains("NETRC") || l.contains("netrc:") || l.contains("-> [CONNECT], err=0")
+        })
         .collect();
     let scan = format!(
         "[MULTI] [CONNECT] [NETRC] scanning '{}' for host '127.0.0.1' user ''\n",
@@ -5959,10 +5961,10 @@ fn a_transfer_let_out_of_pending_scans_its_netrc_again() {
     assert_eq!(
         said,
         [
-            "[MULTI] [SETUP] -> [CONNECT]\n",
+            "[MULTI] [SETUP] -> [CONNECT], err=0\n",
             &scan,
             found,
-            "[MULTI] [PENDING] -> [CONNECT]\n",
+            "[MULTI] [PENDING] -> [CONNECT], err=0\n",
             &scan,
             found,
         ]
@@ -6052,7 +6054,7 @@ fn a_waiting_transfer_reads_its_ip_version_as_it_looks_again() {
 /// A waiting transfer that finds room by reusing an idle connection
 /// lets the next one waiting look too, while it still holds the
 /// connection: no connection closed for the room, nothing else wakes
-/// the next (`multistate_connect`'s `multi_schedule_pending`).
+/// the next (`mstate_process_connect`'s `multi_schedule_pending`).
 #[test]
 fn a_transfer_reusing_a_connection_lets_the_next_look() {
     use crate::conn::io::{Conversation, Peer};
@@ -6107,7 +6109,7 @@ fn a_transfer_reusing_a_connection_lets_the_next_look() {
 
 /// A waiting transfer that finds room lets the next one waiting look
 /// too, while it is still connecting, and one that finds none lets no
-/// one (`multistate_connect`'s `multi_schedule_pending`). The idle
+/// one (`mstate_process_connect`'s `multi_schedule_pending`). The idle
 /// connection closed for the room also says the multi changed, which
 /// lets the next look on its own (`multi_ischanged`); the look a
 /// transfer finding room makes is pinned apart, with nothing closed, by
@@ -6146,7 +6148,7 @@ fn a_transfer_finding_room_lets_the_next_look() {
 /// (`multi_runsingle`'s `multi_ischanged`), as C's tool traces each of
 /// many parallel transfers failing to resolve (pytest `test_21_03`).
 #[test]
-fn a_failed_setup_s_close_is_said_by_the_next_transfer_s_pass() {
+fn a_failed_setup_s_close_is_said_as_it_completes() {
     let (mut m, _clock) = networked();
     let traced_multi = |url| {
         let (mut e, lines) = traced(url);
@@ -6155,24 +6157,26 @@ fn a_failed_setup_s_close_is_said_by_the_next_transfer_s_pass() {
         e.set_components(Some(components));
         (e, lines)
     };
-    let (refused, _) = traced_multi("tcp://127.0.0.1:2/");
+    let (refused, own) = traced_multi("tcp://127.0.0.1:2/");
     let (silent, lines) = traced_multi("tcp://127.0.0.1:3/");
     let a = m.add(Box::new(refused), (), &mut NoEvents).unwrap();
     let b = m.add(Box::new(silent), (), &mut NoEvents).unwrap();
     m.perform(&mut NoEvents).unwrap();
-    let changed = "[MULTI] [CONNECTING] multi changed, check CONNECT_PEND queue\n";
-    assert!(!trace_of(&lines).iter().any(|l| l == changed));
     m.perform(&mut NoEvents).unwrap();
     assert_eq!(
         messages(&mut m),
         [(a.index(), Err(ErrorKind::CouldntConnect), 0)]
     );
-    let said = trace_of(&lines);
+    let changed = |lines: &TextLines| -> Vec<String> {
+        let mut said = trace_of(lines);
+        said.retain(|l| l.contains("multi changed"));
+        said
+    };
     assert_eq!(
-        said.iter().filter(|l| *l == changed).count(),
-        1,
-        "{said:#?}"
+        changed(&own),
+        ["[MULTI] [COMPLETED] multi changed, check CONNECT_PEND queue\n"]
     );
+    assert_eq!(changed(&lines), [""; 0]);
     for id in [a, b] {
         m.remove(id, &mut NoEvents).unwrap();
     }
@@ -6248,7 +6252,7 @@ fn a_removed_waiting_transfer_is_let_out_no_more() {
 }
 
 /// A dead multi fails a transfer waiting for a connection too, which
-/// waits no longer (`mstate_enter_completed`): of two waiting, the one
+/// waits no longer (`mstate_process_completed`): of two waiting, the one
 /// the failing holder's connection does not let out.
 #[test]
 fn a_dead_multi_fails_a_waiting_transfer_out_of_the_queue() {
@@ -6295,7 +6299,7 @@ fn an_idle_connection_makes_room_under_the_total_limit() {
 }
 
 /// A waiting transfer's time runs on: once it is up, the timer finds it
-/// late and lets it look again, and it fails there (`multi_handle_timeout`,
+/// late and lets it look again, and it fails there (`mstate_handle_timeout`,
 /// twice).
 #[test]
 fn a_waiting_transfer_runs_out_of_time() {
@@ -6962,14 +6966,95 @@ fn states_entered(lines: &TextLines) -> Vec<String> {
         .filter_map(|l| l.split_once("] -> ["))
         .map(|(from, to)| {
             let from = from.rsplit_once('[').map_or(from, |(_, f)| f);
-            format!("{from}->{}", to.trim_end().trim_end_matches(']'))
+            format!("{from}->{}", to.split(']').next().unwrap())
         })
         .collect()
 }
 
+/// A connection refused has its protocol's end all the same, in FAILED: a
+/// mail protocol says it was given a failure and marks the connection. None
+/// of these has a last progress pass made, as SSH's does. The C build says
+/// the same of each.
+#[test]
+fn a_refused_connection_has_its_protocol_s_end() {
+    #[derive(Clone, Default)]
+    struct Counts(Arc<crate::test_cell::Cell<usize>>);
+    impl crate::handler::ProgressHandler for Counts {
+        fn progress(
+            &self,
+            _: &mut TransferCx<'_>,
+            _: crate::handler::ProgressNow,
+        ) -> crate::handler::ProgressVerdict {
+            self.0.set(self.0.get() + 1);
+            crate::handler::ProgressVerdict::Continue
+        }
+    }
+    let ends = [
+        ("http", None, 0),
+        ("ftp", None, 0),
+        ("imap", Some("IMAP done, not finalizing transfer"), 1),
+        ("pop3", Some("POP3 done with bad status"), 1),
+        ("smtp", Some("SMTP done with bad status"), 1),
+    ];
+    for (scheme, said, close) in ends {
+        let (mut m, _clock) = networked();
+        let (e, lines) = traced(&format!("{scheme}://127.0.0.1:2/"));
+        let mut e = tracing(e, b"multi");
+        let counts = Counts::default();
+        e.options_mut().progress = crate::options::Progress::Handler(
+            crate::handler::Handler::progress(counts.clone()).unwrap(),
+        );
+        m.add(Box::new(e), (), &mut NoEvents).unwrap();
+        while messages(&mut m).is_empty() {
+            m.perform(&mut NoEvents).unwrap();
+        }
+        assert_eq!(counts.0.get(), 0, "{scheme}");
+        let lines = trace_of(&lines);
+        let from = lines
+            .iter()
+            .position(|l| l.contains("multi_done: status: 7 prem: 1"))
+            .unwrap_or_else(|| panic!("{scheme}: {lines:#?}"));
+        let end: Vec<&str> = lines[from + 1..]
+            .iter()
+            .filter_map(|l| l.trim_end().strip_prefix("[MULTI] [FAILED] "))
+            .filter(|l| !l.contains("will_close"))
+            .collect();
+        let gone = format!(
+            "multi_done, terminating conn #0 to 127.0.0.1:2, forbid=0, close={close}, \
+             premature=1, conn_multiplex=0"
+        );
+        let want: Vec<&str> = said
+            .into_iter()
+            .chain([
+                "multi_done_locked, in use=0",
+                &gone,
+                "-> [COMPLETED], err=0",
+            ])
+            .collect();
+        assert_eq!(end, want, "{scheme}");
+    }
+}
+
+/// The time a transfer takes is known while it connects, each pass taking
+/// it, though nothing is shown (`Curl_pgrsUpdate_nometer`).
+#[test]
+fn a_connecting_transfer_s_time_is_taken() {
+    let (mut m, clock) = networked();
+    let id = m
+        .add(Box::new(easy("tcp://127.0.0.1:3/")), (), &mut NoEvents)
+        .unwrap();
+    m.perform(&mut NoEvents).unwrap();
+    clock.advance(Duration::from_secs(2));
+    m.socket_action(SocketEvent::Timeout, &mut NoEvents)
+        .unwrap();
+    m.perform(&mut NoEvents).unwrap();
+    let total = m.easy(id).unwrap().report().timings().total();
+    assert!(total >= Duration::from_secs(2), "{total:?}");
+}
+
 /// A protocol waits in each of C's phases before its request is made,
 /// each run again in the next pass and moved on within one as it says
-/// (`multistate_protoconnect`, `_protoconnecting`, `_do`, `_doing`,
+/// (`mstate_process_protoconnect`, `_protoconnecting`, `_do`, `_doing`,
 /// `_doing_more`): a connect that waits, a request's first half in
 /// DOING and its second in DOING_MORE, and back to the first.
 #[test]
@@ -7041,7 +7126,7 @@ impl crate::handler::ProgressHandler for ProgressNoted {
 
 /// A step that changes the transfer's state says so before the progress
 /// pass that ends it, as C's switch changes state (`multistate`) before
-/// its loop's pass (`is_finished`): the meter is drawn after the line.
+/// its loop's pass: the meter is drawn after the line.
 #[test]
 fn a_change_of_state_is_said_before_the_progress_pass() {
     use crate::options::script::{Piece, Script};
@@ -7071,12 +7156,13 @@ fn a_change_of_state_is_said_before_the_progress_pass() {
         seen[at + 1].as_str()
     };
     for change in [
-        "[CONNECT] -> [PROTOCONNECT]",
-        "[PROTOCONNECT] -> [PROTOCONNECTING]",
-        "[PROTOCONNECTING] -> [DO]",
-        "[DO] -> [DOING]",
-        "[DID] -> [PERFORMING]",
-        "[PERFORMING] -> [DONE]",
+        "[CONNECT] -> [PROTOCONNECT], err=0",
+        "[PROTOCONNECT] -> [PROTOCONNECTING], err=0",
+        "[PROTOCONNECTING] -> [DO], err=0",
+        "[DO] -> [DOING], err=0",
+        "[DID] -> [PERFORMING], err=0",
+        "[PERFORMING] -> [FINISH], err=0",
+        "[FINISH] -> [DONE], err=0",
     ] {
         assert_eq!(after(change), "PROGRESS\n", "{change} in {seen:#?}");
     }
@@ -7110,12 +7196,14 @@ fn a_refused_url_is_refused_as_connect_begins() {
     assert_eq!(
         trace[from..=to],
         [
-            "[MULTI] [INIT] -> [SETUP]\n",
+            "[MULTI] [INIT] -> [SETUP], err=0\n",
             "[TIMER] [CONNECTTIMEOUT] set for 300000000us\n",
-            "[MULTI] [SETUP] -> [CONNECT]\n",
+            "[MULTI] [SETUP] -> [CONNECT], err=0\n",
             "[READ] client_reset, clear readers\n",
             "URL rejected: Port number was not a decimal number between 0 and 65535\n",
-            "[MULTI] [CONNECT] -> [COMPLETED]\n",
+            "[MULTI] [CONNECT] -> [FAILED], err=3\n",
+            "[MULTI] [FAILED] multi_done: status: 3 prem: 1 done: 0\n",
+            "[MULTI] [FAILED] -> [COMPLETED], err=0\n",
             "[MULTI] [COMPLETED] [TIMEOUT] all cleared\n",
         ]
     );
@@ -7123,7 +7211,7 @@ fn a_refused_url_is_refused_as_connect_begins() {
 
 /// A reused connection's protocol connected as the connection was
 /// made: a transfer over it goes straight to DO, where one over a fresh
-/// connection waits in PROTOCONNECTING (`multistate_protoconnect`'s
+/// connection waits in PROTOCONNECTING (`mstate_process_protoconnect`'s
 /// `bits.reuse`), for its socket to be readable.
 #[test]
 fn a_reused_connection_skips_the_protocol_connect() {
@@ -7158,7 +7246,7 @@ fn a_reused_connection_skips_the_protocol_connect() {
 
 /// A protocol's connect is timed as the connection's is, from the
 /// transfer's start on the connect limit, and fails as an operation
-/// out of time (`multi_handle_timeout`, `Curl_is_connecting`).
+/// out of time (`mstate_handle_timeout`, `Curl_is_connecting`).
 #[test]
 fn a_waiting_protocol_connect_times_out_at_the_connect_limit() {
     use crate::options::script::{Piece, Script};
@@ -7194,7 +7282,7 @@ fn a_waiting_protocol_connect_times_out_at_the_connect_limit() {
 /// A request whose first or second half waits does so to send
 /// (`mstate_do_pollset`, `mstate_domore_pollset`), and is timed on the
 /// transfer's limit; out of time past DO, it fails and its connection,
-/// in no known state, is closed (`multi_handle_timeout`'s `mstate >
+/// in no known state, is closed (`mstate_handle_timeout`'s `mstate >
 /// MSTATE_DO`).
 #[test]
 fn a_request_waiting_to_be_made_times_out_closing_its_connection() {
@@ -7917,7 +8005,7 @@ impl crate::handler::PrereqHandler for SlowPrereq {
 /// A request made with the transfer's time spent, here in a pre-request
 /// handler, fails as out of time as DID's step starts, though the
 /// request itself went well: C checks the time left at the top of each
-/// pass of `multi_runsingle`'s loop, DID's too (`multi_handle_timeout`).
+/// pass of `multi_runsingle`'s loop, DID's too (`mstate_handle_timeout`).
 /// A `file:` download of an empty file makes the whole request in DO,
 /// its loop reading nothing and so checking no limit (`file_read`), and
 /// has nothing to exchange: DID's check is the only one it meets.

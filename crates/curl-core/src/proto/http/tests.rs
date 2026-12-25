@@ -668,7 +668,10 @@ fn a_bad_head_fails() {
             .text()
             .contains(&"Header without colon\n".to_string())
     );
-    assert_eq!(ran.seen.text().last().unwrap(), "closing connection #0\n");
+    assert_eq!(
+        ran.seen.text().last().unwrap(),
+        "shutting down connection #0\n"
+    );
     let ran = run("/", b"hello\r\n", true, |_| {});
     assert_eq!(ran.result, Err(ErrorKind::UnsupportedProtocol));
     assert!(
@@ -728,7 +731,10 @@ fn a_failing_code_ends_the_transfer_at_its_head() {
         .position(|(_, l)| l == b"The requested URL returned error: 404\n")
         .expect("the reason");
     assert_eq!(lines[failed + 1], ("in", b"\r\n".to_vec()));
-    assert_eq!(ran.seen.text().last().unwrap(), "closing connection #0\n");
+    assert_eq!(
+        ran.seen.text().last().unwrap(),
+        "shutting down connection #0\n"
+    );
     // Below 400, or without asking, nothing fails.
     for (reply, fail) in [
         (&b"HTTP/1.1 399 X\r\nContent-Length: 0\r\n\r\n"[..], true),
@@ -928,12 +934,13 @@ impl crate::handler::ProgressHandler for AbortsAt {
     }
 }
 
-/// A progress handler that aborts at the last pass, once the request is
-/// done, fails the transfer and closes its connection, as the C library
-/// does (checked with a program on the C build: the next transfer
-/// connects anew).
+/// A progress handler that aborts at the last pass, the request over,
+/// fails the transfer but keeps its connection: `multi_done` counts as
+/// premature only the failure it was called with. On the C build an abort
+/// one call earlier closes it, "closing connection #0", and one at the last
+/// says "left intact".
 #[test]
-fn an_abort_at_the_last_progress_pass_closes_the_connection() {
+fn an_abort_at_the_last_progress_pass_keeps_the_connection() {
     let reply = b"HTTP/1.1 200 OK\r\nContent-Length: 3\r\n\r\nabc";
     let (mut m, talk, _clock) = server(&[reply, reply], false);
     let counting = AbortsAt::default();
@@ -958,10 +965,7 @@ fn an_abort_at_the_last_progress_pass_closes_the_connection() {
         "aborted at the last"
     );
     let text = two.seen.text();
-    assert!(
-        text.iter().any(|l| l == "closing connection #0\n"),
-        "{text:?}"
-    );
+    assert!(text.last().unwrap().ends_with("left intact\n"), "{text:?}");
 }
 
 /// While its response is to come, a request waits to read its socket;
@@ -1432,7 +1436,7 @@ fn records_as_built(net: FakeNet) -> FakeNet {
 
 /// An HTTP transfer that has sent its request leaves the pass while
 /// another transfer is alive, so the others send theirs before it looks
-/// for a response that is rarely there yet (`multistate_did`); alone, it
+/// for a response that is rarely there yet (`mstate_process_did`); alone, it
 /// reads in the same pass.
 #[test]
 fn a_request_sent_beside_another_transfer_is_read_in_the_next_pass() {
@@ -2704,7 +2708,7 @@ fn slow_get(replies: &[&[u8]], slow: impl FnOnce(&mut Slow)) -> (Ran, usize) {
 /// the next starts, in PROTOCONNECT, before its protocol connects, its
 /// request unmade and the pre-request handler not told: as the C build
 /// does with an `xferinfo` callback sleeping past the limit in its first
-/// call (`multi_handle_timeout` at the top of `multi_runsingle`'s loop).
+/// call (`mstate_handle_timeout` at the top of `multi_runsingle`'s loop).
 #[test]
 fn a_transfer_out_of_time_as_its_protocol_connect_starts_fails_there() {
     let (ran, told) = slow_get(&[OK], |s| s.nth = Some(1));
@@ -2765,13 +2769,11 @@ fn a_transfer_out_of_time_as_done_starts_fails_with_the_whole_response() {
     );
 }
 
-/// A redirect followed with the transfer's time spent fails as the next
-/// leg's CONNECT starts, the time said from that leg's start and the size
-/// the redirect's response said, nothing of it looked up or connected:
-/// as the C build does with a header callback sleeping past the limit on
-/// the `Location:` line.
+/// A redirect whose response took the transfer's time is not followed: it
+/// fails as FINISH starts, its connection closed, as the C build does with
+/// a header callback sleeping past the limit on the `Location:` line.
 #[test]
-fn a_redirect_followed_out_of_time_fails_as_its_connect_starts() {
+fn a_redirect_out_of_time_is_not_followed() {
     let first = moved("/b", false);
     let (ran, told) = slow_get(&[&first, OK], |s| s.on_location = true);
     assert_eq!(ran.result, Err(ErrorKind::OperationTimedout));
@@ -2782,16 +2784,29 @@ fn a_redirect_followed_out_of_time_fails_as_its_connect_starts() {
     assert_eq!(
         end,
         [
-            &format!("Connection #0 to host 127.0.0.1:{PORT} left intact\n"),
-            &format!("Issue another request to this URL: 'http://127.0.0.1:{PORT}/b'\n"),
-            "Operation timed out after 0 milliseconds with 0 out of 5 bytes received\n",
+            "setting size while ignoring\n",
+            "Operation timed out after 1500 milliseconds with 5 out of 5 bytes received\n",
+            "closing connection #0\n",
         ],
         "{text:?}"
     );
-    // The report has the redirect's bytes, its size reset as C resets it
-    // (`Curl_pgrsResetTransferSizes`): the message's are the request's.
     let sizes = ran.easy.report().sizes();
-    assert_eq!((sizes.download(), sizes.download_expected()), (5, None));
+    assert_eq!((sizes.download(), sizes.download_expected()), (5, Some(5)));
+}
+
+/// A redirect whose last progress call took the transfer's time fails as
+/// the request it leads to starts, in CONNECT: as the C build does with an
+/// `xferinfo` callback sleeping past the limit in its tenth call.
+#[test]
+fn a_redirect_out_of_time_in_its_last_progress_call_fails_as_the_next_starts() {
+    let first = moved("/b", false);
+    // Its eighth is the last of the first request, in `multi_done`.
+    let (ran, told) = slow_get(&[&first, OK], |s| s.nth = Some(8));
+    assert_eq!(ran.result, Err(ErrorKind::OperationTimedout));
+    assert_eq!((ran.request, told), (request_of("/a"), 1));
+    let text = ran.seen.text();
+    let why = "Operation timed out after 0 milliseconds with 0 out of 5 bytes received\n";
+    assert_eq!(text.last().unwrap(), why, "{text:?}");
 }
 
 /// A response whose first line the application named as a 200's is read
@@ -8187,7 +8202,7 @@ fn proxy_from_the_environment() {
 
 /// A request whose head cannot be sent over a reused connection, its
 /// peer gone, is made again on a fresh one; over a fresh one, the failure
-/// is the transfer's (`multistate_do` retries a reused connection alone).
+/// is the transfer's (`mstate_process_do` retries a reused connection alone).
 #[test]
 fn a_send_failing_on_a_reused_connection_is_made_again() {
     let first = Conversation::replies(&[OK], false).breaking_after(1);
@@ -8732,10 +8747,10 @@ fn an_unpause_starts_the_receive_limit_over() {
 
 /// The total time limit is the whole transfer's, every request it is
 /// redirected to counted, and the time said is the transfer's
-/// (`Curl_timeleft_ms` and `multi_handle_timeout` from `TIMER_STARTOP`):
+/// (`Curl_timeleft_ms` and `mstate_handle_timeout` from `TIMER_STARTOP`):
 /// a second request that would end within the limit of its own fails as
 /// the transfer's runs out. The timer that wakes the transfer is armed
-/// from each request's start (`multistate_setup`), so a peer that stays
+/// from each request's start (`mstate_process_setup`), so a peer that stays
 /// silent is given up on that much after the second request starts, as
 /// the C build does: 1600 ms into a transfer limited to 1000 whose first
 /// request took 600.
@@ -8794,7 +8809,7 @@ fn the_time_limit_is_the_whole_transfer_s() {
 }
 
 /// A transfer whose time runs out as it waits for the response fails as
-/// the next pass starts, reading nothing more (`multi_handle_timeout`
+/// the next pass starts, reading nothing more (`mstate_handle_timeout`
 /// ahead of `Curl_sendrecv`): its one receive is the one before it first
 /// waited.
 #[test]
@@ -9852,7 +9867,7 @@ fn a_closed_connection_is_named_no_longer() {
             .position(|l| l == line)
             .unwrap_or_else(|| panic!("{line}: {text:#?}"))
     };
-    let setup = at("[0-0] [MULTI] [PERFORMING] -> [SETUP]");
+    let setup = at("[0-0] [MULTI] [FOLLOW] -> [SETUP], err=0");
     assert_eq!(
         text[setup + 1],
         "[0-0] [MULTI] [SETUP] multi changed, check CONNECT_PEND queue"
@@ -9886,7 +9901,10 @@ fn a_handle_added_again_is_traced_back_to_init() {
     };
     let text = first.seen.text();
     assert!(text[added(&text)].starts_with("[0-x] "), "{text:#?}");
-    assert!(!text.iter().any(|l| l.contains("-> [INIT]")), "{text:#?}");
+    assert!(
+        !text.iter().any(|l| l.contains("-> [INIT], err=0")),
+        "{text:#?}"
+    );
     let again = get_with(&mut m, first.easy, "/b", talk, |_| {});
     assert_eq!(again.result, Ok(()));
     let text = again.seen.text();
@@ -9894,7 +9912,7 @@ fn a_handle_added_again_is_traced_back_to_init() {
     assert!(at > 0, "{text:#?}");
     assert_eq!(
         text[at - 1],
-        "[0-0] [MULTI] [COMPLETED] -> [INIT]\n",
+        "[0-0] [MULTI] [COMPLETED] -> [INIT], err=0\n",
         "{text:#?}"
     );
     assert!(text[at].starts_with("[1-x] "), "{text:#?}");

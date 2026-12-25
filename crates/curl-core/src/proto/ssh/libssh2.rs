@@ -446,14 +446,8 @@ impl Ssh2Conn {
     /// it while the state machine has not stopped.
     pub(crate) fn rest(&self) -> crate::conn::line::Rest {
         use crate::conn::line::{Owed, Rest};
-        let session = self.session.as_deref();
         match self.state {
             State::Stop => Rest::AtRest,
-            // A failure stops the machine where it would let the file or
-            // the channel go (`SSH_SFTP_CLOSE`, `SSH_SCP_CHANNEL_FREE`):
-            // with none open, nothing is owed, and C keeps the connection.
-            State::SftpClose if session.is_some_and(|s| !s.has_handle()) => Rest::AtRest,
-            State::ScpChannelFree if session.is_some_and(|s| !s.has_channel()) => Rest::AtRest,
             _ => Rest::Owes(Owed::SshExchange),
         }
     }
@@ -2783,7 +2777,7 @@ impl Request {
             if sc.sftp {
                 // After the file is closed, as a command may need it so.
                 if !premature
-                    && *next != AfterRequest::Retry
+                    && !matches!(next, AfterRequest::Retry(_))
                     && !cx.easy().options().line.postquote.is_empty()
                 {
                     sc.next = Some(State::SftpPostquoteInit);

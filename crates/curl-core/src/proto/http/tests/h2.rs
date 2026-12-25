@@ -155,7 +155,7 @@ fn a_failed_stream_leaves_its_connection_unmarked() {
     let text = ran.seen.text();
     let closed = text.iter().find(|l| l.contains("terminating conn"));
     assert!(
-        closed.is_some_and(|l| l.contains("forbid=1, close=0, premature=1, conn_multiplex=1")),
+        closed.is_some_and(|l| l.contains("forbid=1, close=0, premature=0, conn_multiplex=1")),
         "{text:#?}"
     );
 }
@@ -734,18 +734,19 @@ fn a_stream_limit_read_while_idle_is_news_to_the_multi() {
     assert_eq!(
         states,
         [
-            "[MULTI] [INIT] -> [SETUP]",
-            "[MULTI] [SETUP] -> [CONNECT]",
-            "[MULTI] [CONNECT] -> [CONNECTING]",
+            "[MULTI] [INIT] -> [SETUP], err=0",
+            "[MULTI] [SETUP] -> [CONNECT], err=0",
+            "[MULTI] [CONNECT] -> [CONNECTING], err=0",
             "[MULTI] [CONNECTING] multi changed, check CONNECT_PEND queue",
-            "[MULTI] [CONNECTING] -> [PROTOCONNECT]",
-            "[MULTI] [PROTOCONNECT] -> [DO]",
-            "[MULTI] [DO] -> [DID]",
-            "[MULTI] [DID] -> [PERFORMING]",
+            "[MULTI] [CONNECTING] -> [PROTOCONNECT], err=0",
+            "[MULTI] [PROTOCONNECT] -> [DO], err=0",
+            "[MULTI] [DO] -> [DID], err=0",
+            "[MULTI] [DID] -> [PERFORMING], err=0",
             "[HTTP/2] [0] MAX_CONCURRENT_STREAMS: 5",
-            "[MULTI] [PERFORMING] -> [DONE]",
-            "[MULTI] [DONE] -> [COMPLETED]",
-            "[MULTI] [COMPLETED] -> [MSGSENT]",
+            "[MULTI] [PERFORMING] -> [FINISH], err=0",
+            "[MULTI] [FINISH] -> [DONE], err=0",
+            "[MULTI] [DONE] -> [COMPLETED], err=0",
+            "[MULTI] [COMPLETED] -> [MSGSENT], err=0",
         ],
         "{states:#?}"
     );
@@ -2352,7 +2353,7 @@ fn a_transfer_done_on_a_shared_connection_says_it_is_still_in_use() {
     let said = |s: &Seen, line: &str| s.text().iter().any(|l| l.ends_with(line));
     let still = "] Connection still in use 1, no more multi_done now!\n";
     // The second leaves the pass once its request is sent
-    // (`multistate_did`), so the first reads both streams' ends and is
+    // (`mstate_process_did`), so the first reads both streams' ends and is
     // done first, the second still on.
     assert!(
         said(&sa, "] multi_done_locked, in use=1\n"),
@@ -2614,16 +2615,16 @@ fn a_connection_found_to_multiplex_is_said_once_as_the_next_step_starts() {
     let states = h2_pair_traced(SECOND);
     let pending = states
         .iter()
-        .position(|l| l == "[MULTI] [CONNECT] -> [PENDING]")
+        .position(|l| l == "[MULTI] [CONNECT] -> [PENDING], err=0")
         .unwrap();
     assert_eq!(
         states[pending..pending + 5],
         [
-            "[MULTI] [CONNECT] -> [PENDING]",
-            "[MULTI] [PENDING] -> [CONNECT]",
-            "[MULTI] [CONNECTING] -> [PROTOCONNECT]",
+            "[MULTI] [CONNECT] -> [PENDING], err=0",
+            "[MULTI] [PENDING] -> [CONNECT], err=0",
+            "[MULTI] [CONNECTING] -> [PROTOCONNECT], err=0",
             "[MULTI] [PROTOCONNECT] multi changed, check CONNECT_PEND queue",
-            "[MULTI] [PROTOCONNECT] -> [DO]",
+            "[MULTI] [PROTOCONNECT] -> [DO], err=0",
         ],
         "{states:#?}"
     );
@@ -2694,16 +2695,16 @@ fn did_over_a_multiplexing_connection_lets_one_more_out() {
     let (states, _) = h2_three_traced();
     let connected = states
         .iter()
-        .position(|l| l == "[MULTI] [CONNECTING] -> [PROTOCONNECT]")
+        .position(|l| l == "[MULTI] [CONNECTING] -> [PROTOCONNECT], err=0")
         .unwrap();
     assert_eq!(
         states[connected - 1..connected + 4],
         [
-            "[MULTI] [PENDING] -> [CONNECT]",
-            "[MULTI] [CONNECTING] -> [PROTOCONNECT]",
+            "[MULTI] [PENDING] -> [CONNECT], err=0",
+            "[MULTI] [CONNECTING] -> [PROTOCONNECT], err=0",
             "[MULTI] [PROTOCONNECT] multi changed, check CONNECT_PEND queue",
-            "[MULTI] [PENDING] -> [CONNECT]",
-            "[MULTI] [PROTOCONNECT] -> [DO]",
+            "[MULTI] [PENDING] -> [CONNECT], err=0",
+            "[MULTI] [PROTOCONNECT] -> [DO], err=0",
         ],
         "{states:#?}"
     );
@@ -2711,7 +2712,7 @@ fn did_over_a_multiplexing_connection_lets_one_more_out() {
 
 /// With a fourth waiting, the first's DID over the connection found to
 /// multiplex lets it out, after the connect and its news let out the
-/// second and the third (`multistate_did`'s `multi_schedule_pending`):
+/// second and the third (`mstate_process_did`'s `multi_schedule_pending`):
 /// the C build's lines against nghttpd (`--http2-prior-knowledge -Z` of
 /// four URLs).
 #[test]
@@ -2719,30 +2720,30 @@ fn did_over_a_multiplexing_connection_lets_the_fourth_out() {
     let (states, _) = h2_traced(&["/a", "/b", "/c", "/d"]);
     let did = states
         .iter()
-        .position(|l| l == "[MULTI] [DO] -> [DID]")
+        .position(|l| l == "[MULTI] [DO] -> [DID], err=0")
         .unwrap();
     assert_eq!(
         states[did - 4..did + 3],
         [
-            "[MULTI] [CONNECTING] -> [PROTOCONNECT]",
+            "[MULTI] [CONNECTING] -> [PROTOCONNECT], err=0",
             "[MULTI] [PROTOCONNECT] multi changed, check CONNECT_PEND queue",
-            "[MULTI] [PENDING] -> [CONNECT]",
-            "[MULTI] [PROTOCONNECT] -> [DO]",
-            "[MULTI] [DO] -> [DID]",
-            "[MULTI] [PENDING] -> [CONNECT]",
-            "[MULTI] [DID] -> [PERFORMING]",
+            "[MULTI] [PENDING] -> [CONNECT], err=0",
+            "[MULTI] [PROTOCONNECT] -> [DO], err=0",
+            "[MULTI] [DO] -> [DID], err=0",
+            "[MULTI] [PENDING] -> [CONNECT], err=0",
+            "[MULTI] [DID] -> [PERFORMING], err=0",
         ],
         "{states:#?}"
     );
     let left = states
         .iter()
-        .filter(|l| l.as_str() == "[MULTI] [PENDING] -> [CONNECT]")
+        .filter(|l| l.as_str() == "[MULTI] [PENDING] -> [CONNECT], err=0")
         .count();
     assert_eq!(left, 3, "{states:#?}");
 }
 
 /// One that found its connection says so before it lets another waiting
-/// look for its own (`multistate_connect`'s `multi_schedule_pending`,
+/// look for its own (`mstate_process_connect`'s `multi_schedule_pending`,
 /// after `Curl_connect`), as the C tool says it of five URLs over one
 /// HTTP/2 connection (`-Z`, pytest's test_02_04).
 #[test]
@@ -2758,8 +2759,8 @@ fn a_connection_found_is_said_before_the_next_waiting_goes() {
         [
             "Multiplexed connection found",
             "Reusing existing http: connection with host 127.0.0.1",
-            "[MULTI] [PENDING] -> [CONNECT]",
-            "[MULTI] [CONNECT] -> [PROTOCONNECT]",
+            "[MULTI] [PENDING] -> [CONNECT], err=0",
+            "[MULTI] [CONNECT] -> [PROTOCONNECT], err=0",
         ],
         "{said:#?}"
     );
@@ -2779,25 +2780,25 @@ fn a_transfer_joining_a_connection_in_use_skips_connecting() {
     assert_eq!(ends[1..], [ends[0].clone(), ends[0].clone()]);
     let first = states
         .iter()
-        .position(|l| l == "[MULTI] [DID] -> [PERFORMING]")
+        .position(|l| l == "[MULTI] [DID] -> [PERFORMING], err=0")
         .unwrap();
     assert_eq!(
         states[first + 1..first + 9],
         [
-            "[MULTI] [CONNECT] -> [PROTOCONNECT]",
-            "[MULTI] [PROTOCONNECT] -> [DO]",
-            "[MULTI] [DO] -> [DID]",
-            "[MULTI] [DID] -> [PERFORMING]",
-            "[MULTI] [CONNECT] -> [PROTOCONNECT]",
-            "[MULTI] [PROTOCONNECT] -> [DO]",
-            "[MULTI] [DO] -> [DID]",
-            "[MULTI] [DID] -> [PERFORMING]",
+            "[MULTI] [CONNECT] -> [PROTOCONNECT], err=0",
+            "[MULTI] [PROTOCONNECT] -> [DO], err=0",
+            "[MULTI] [DO] -> [DID], err=0",
+            "[MULTI] [DID] -> [PERFORMING], err=0",
+            "[MULTI] [CONNECT] -> [PROTOCONNECT], err=0",
+            "[MULTI] [PROTOCONNECT] -> [DO], err=0",
+            "[MULTI] [DO] -> [DID], err=0",
+            "[MULTI] [DID] -> [PERFORMING], err=0",
         ],
         "{states:#?}"
     );
     let connecting = states
         .iter()
-        .filter(|l| l.as_str() == "[MULTI] [CONNECT] -> [CONNECTING]")
+        .filter(|l| l.as_str() == "[MULTI] [CONNECT] -> [CONNECTING], err=0")
         .count();
     assert_eq!(connecting, 1, "the first's alone: {states:#?}");
 }
@@ -2813,7 +2814,7 @@ fn a_goaway_is_said_as_the_next_step_starts() {
         .iter()
         .filter(|l| l.contains("multi changed"))
         .collect();
-    assert_eq!(changed.len(), 2, "{states:#?}");
+    assert_eq!(changed.len(), 3, "{states:#?}");
     assert_eq!(
         changed[0],
         "[MULTI] [PROTOCONNECT] multi changed, check CONNECT_PEND queue"
@@ -3860,7 +3861,7 @@ impl WriteHandler for PausesOnceAt {
 /// callback and its shim makes that the read's result
 /// (`Curl_ngh2_session_mem_recv`); the stream is not reset, as nothing
 /// more goes on the session, and its transfer fails as it next reads.
-/// `/b` leaves the pass once its request is sent (`multistate_did`), so
+/// `/b` leaves the pass once its request is sent (`mstate_process_did`), so
 /// `/a` reads `/b`'s body, which pauses `/b` in `/a`'s step.
 #[test]
 fn a_stream_whose_window_cannot_be_set_in_a_siblings_step_ends_the_session() {
@@ -3927,7 +3928,7 @@ fn a_stream_whose_window_cannot_be_set_in_a_siblings_step_ends_the_session() {
 /// ending the session, fails the sibling's stream, which its next data
 /// resets as a write that failed (`h2_xfer_write_resp`); the session goes on and the step's
 /// own stream ends well. `/b` leaves the pass once its request is sent
-/// (`multistate_did`), so `/a` reads `/b`'s head and body.
+/// (`mstate_process_did`), so `/a` reads `/b`'s head and body.
 #[test]
 fn a_siblings_window_refused_in_a_step_resets_its_stream() {
     let talk = Conversation::replies(
@@ -4041,7 +4042,7 @@ fn said(lines: &[String], line: &str) -> bool {
 /// fails as it next runs, at once and with C's code and lines: the
 /// session, ended, is called no more (`ngh2_shim`), and nothing more is
 /// sent, not even the reset the failed read queued. `/b` sends its request and leaves the
-/// pass to `/a` (`multistate_did`), so `/a` reads the bytes for both
+/// pass to `/a` (`mstate_process_did`), so `/a` reads the bytes for both
 /// streams.
 #[test]
 fn a_failed_read_fails_every_stream_on_the_connection() {
@@ -4775,7 +4776,7 @@ fn a_failed_session_s_connection_is_not_kept_and_not_marked() {
         "{text:#?}"
     );
     let gone = format!(
-        "[MULTI] [PERFORMING] multi_done, conn #0 to 127.0.0.1:{PORT} was shutdown by server, \
+        "[MULTI] [FAILED] multi_done, conn #0 to 127.0.0.1:{PORT} was shutdown by server, \
          not reusing\n"
     );
     assert!(text.contains(&gone), "{text:#?}");
@@ -5053,14 +5054,14 @@ fn a_refused_upgrade_is_said_as_the_next_step_starts() {
     let states = refused_upgrade_states(reply, 4);
     let done = states
         .iter()
-        .position(|l| l == "[MULTI] [PERFORMING] -> [DONE]")
+        .position(|l| l == "[MULTI] [PERFORMING] -> [FINISH], err=0")
         .unwrap_or_else(|| panic!("{states:#?}"));
     assert_eq!(
         states[done..done + 3],
         [
-            "[MULTI] [PERFORMING] -> [DONE]",
-            "[MULTI] [DONE] multi changed, check CONNECT_PEND queue",
-            "[MULTI] [DONE] -> [COMPLETED]",
+            "[MULTI] [PERFORMING] -> [FINISH], err=0",
+            "[MULTI] [FINISH] multi changed, check CONNECT_PEND queue",
+            "[MULTI] [FINISH] -> [DONE], err=0",
         ],
         "{states:#?}"
     );
@@ -5082,7 +5083,7 @@ fn a_change_is_heard_in_the_call_that_made_it() {
     assert_eq!(
         states[states.len() - 2..],
         [
-            "[MULTI] [DID] -> [PERFORMING]",
+            "[MULTI] [DID] -> [PERFORMING], err=0",
             "[MULTI] [PERFORMING] multi changed, check CONNECT_PEND queue",
         ],
         "{states:#?}"

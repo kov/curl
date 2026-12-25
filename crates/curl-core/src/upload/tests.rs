@@ -504,7 +504,7 @@ fn a_rewind_handler_s_reason_is_the_transfer_s() {
     };
     let mine = b"seek callback returned error 1";
     let reader = b"rewind of client reader 'cr-in' failed: 65\n";
-    let closed = b"closing connection #0\n";
+    let closed = b"shutting down connection #0\n";
     assert_eq!(
         reason(true),
         (

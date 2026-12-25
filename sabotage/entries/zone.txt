@@ -119,3 +119,12 @@ witness: curl-core conn::dns::tests::an_answer_is_renewed_only_if_it_is_the_one_
             && answer.addrs.iter().copied().eq(addrs.map(ScopedIp::from));
 --- new
             && answer.addrs.iter().map(|a| a.ip()).eq(addrs);
+
+=== a link-local address in an unknown zone is connected to on any link
+file: crates/curl-core/src/conn/mod.rs
+witness: curl-core multi::tests::a_link_local_address_in_an_unknown_zone_is_not_connected_to
+--- old
+        v6.is_unicast_link_local().then_some((zone, address))
+--- new
+        let _ = v6;
+        None

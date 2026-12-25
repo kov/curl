@@ -1579,8 +1579,8 @@ pub(crate) enum PeerAt {
 impl Peer {
     pub(crate) fn new(scheme: Scheme, host: Vec<u8>, port: u16, zone: Option<Vec<u8>>) -> Peer {
         // A zone that is a plain number is the scope, and a name is its
-        // interface's index; one naming no interface leaves none, without
-        // an error (`peer_create`).
+        // interface's index; one naming no interface leaves none, which
+        // fails a connection to a link-local address (`peer_create`).
         let scope = zone
             .as_deref()
             .filter(|z| !z.is_empty())
@@ -1732,6 +1732,19 @@ impl Peer {
             at: PeerAt::Network,
             named: None,
         }
+    }
+
+    /// The zone and the address, of a link-local address in a zone that
+    /// is no interface here nor a number, nor "0" for the default: there
+    /// is no telling which link it is on.
+    pub(crate) fn link_not_found(&self) -> Option<(&[u8], &[u8])> {
+        let zone = self.zone.as_deref().filter(|z| !z.is_empty())?;
+        if self.scope != 0 || zone == b"0" || !self.ipv6() {
+            return None;
+        }
+        let address = self.name();
+        let v6: std::net::Ipv6Addr = std::str::from_utf8(address).ok()?.parse().ok()?;
+        v6.is_unicast_link_local().then_some((zone, address))
     }
 
     /// The IPv6 scope a connection to the peer is made in, if it has one.

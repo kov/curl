@@ -6766,7 +6766,8 @@ fn a_zone_is_the_socket_address_s_scope() {
     let (result, trace) = run_traced(&mut m, e, &lines);
     assert_eq!(result, Ok(()));
     assert_eq!(trace[0], format!("  Trying [::1]:5 scope_id={lo}...\n"));
-    // An interface no one has leaves no scope, without an error.
+    // An interface no one has leaves no scope, without an error for an
+    // address that is not a link's own.
     let (e, lines) = traced("tcp://[::1%25nosuch0]:5/");
     let (result, trace) = run_traced(&mut m, e, &lines);
     assert_eq!(result, Err(ErrorKind::CouldntConnect));
@@ -6779,7 +6780,7 @@ fn a_zone_is_the_socket_address_s_scope() {
 #[test]
 fn a_link_local_address_without_a_scope_takes_an_interface_s() {
     let (mut m, _) = scoped_net();
-    for url in ["tcp://[fe80::1]:6/", "tcp://[fe80::1%25nosuch0]:6/"] {
+    for url in ["tcp://[fe80::1]:6/", "tcp://[fe80::1%250]:6/"] {
         let (e, lines) = traced(url);
         let (result, trace) = run_traced(&mut m, e, &lines);
         assert_eq!(result, Ok(()), "{url}");
@@ -6796,6 +6797,23 @@ fn a_link_local_address_without_a_scope_takes_an_interface_s() {
     let (result, trace) = run_traced(&mut m, e, &lines);
     assert_eq!(result, Err(ErrorKind::CouldntConnect));
     assert_eq!(trace[0], "  Trying [fe80::1]:6 scope_id=4...\n");
+}
+
+/// A link-local address in a zone naming no interface is not connected
+/// to: the link it is on is not known, and another's host may have the
+/// address. Nor is a number too large for a scope (test 2440).
+#[cfg(unix)]
+#[test]
+fn a_link_local_address_in_an_unknown_zone_is_not_connected_to() {
+    let (mut m, _) = scoped_net();
+    for zone in ["nosuch0", "00", "99999999999"] {
+        let (e, lines) = traced(&format!("tcp://[fe80::1%25{zone}]:6/"));
+        let (result, trace) = run_traced(&mut m, e, &lines);
+        assert_eq!(result, Err(ErrorKind::CouldntConnect), "{zone}");
+        let why = format!("IPv6 zone '{zone}' not found for link-local address fe80::1\n");
+        assert_eq!(trace[0], why);
+        assert!(!trace.iter().any(|l| l.contains("Trying")), "{trace:?}");
+    }
 }
 
 /// A link-local address the resolver gave a scope is connected to in

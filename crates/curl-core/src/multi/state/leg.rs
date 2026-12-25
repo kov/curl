@@ -970,6 +970,17 @@ fn set_out<H: Host>(run: &mut Run, cx: &mut StepCx<'_, H>, url: ParsedUrl) -> Tr
         // (`cf_hc_set_baller1`).
         dial = Dial::Quic;
     }
+    // A link-local address is one on the link its zone names, which must
+    // be there (`setup_connection_internals`).
+    if let Some((zone, address)) = route.destination().link_not_found() {
+        let why = [
+            &b"IPv6 zone '"[..],
+            zone,
+            b"' not found for link-local address ",
+            address,
+        ];
+        return TransferState::Init.fail(trace::fail_with(cx, ErrorKind::CouldntConnect, &why));
+    }
     // TFTP sends its own datagrams, straight to its peer; through a
     // proxy, the tunnel refuses it (`TRNSPRT_UDP`, `tunnel_init`).
     if proto.sends_datagrams() && route.proxy.is_none() {

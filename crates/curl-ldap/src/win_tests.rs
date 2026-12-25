@@ -81,7 +81,8 @@ fn search() -> Search {
 /// A session of the library's own reaches the host and port it is
 /// given, binds in the version it is set to and searches there, each call
 /// waiting for its answer; the entries of the answer are read in turn with
-/// their attributes and values, and the session unbinds as it is dropped.
+/// their attributes and values as they come, and the session unbinds as
+/// it is dropped.
 #[test]
 fn a_session_binds_and_searches_on_a_connection_of_its_own() {
     let (port, server) = serve(|op, id| finds_two(op, id, 0));
@@ -93,9 +94,8 @@ fn a_session_binds_and_searches_on_a_connection_of_its_own() {
         password: b"pw",
     };
     assert_eq!(session.bind(simple), Code::SUCCESS);
-    let (code, mut found) = session.search(&search()).unwrap();
-    assert_eq!(code, Code::SUCCESS);
-    assert!(found.next_entry());
+    let id = session.search(&search()).unwrap();
+    let mut found = entry(&mut *session, id);
     assert_eq!(found.dn().unwrap(), b"cn=a,dc=x");
     let a = found.next_attribute().unwrap().unwrap();
     assert_eq!(
@@ -109,7 +109,9 @@ fn a_session_binds_and_searches_on_a_connection_of_its_own() {
         "an attribute without values"
     );
     assert!(found.next_attribute().unwrap().is_none());
-    assert!(found.next_entry());
+    assert!(!found.next_entry());
+    drop(found);
+    let mut found = entry(&mut *session, id);
     assert_eq!(found.dn().unwrap(), b"cn=c,dc=x");
     let a = found.next_attribute().unwrap().unwrap();
     assert_eq!(
@@ -120,6 +122,7 @@ fn a_session_binds_and_searches_on_a_connection_of_its_own() {
     assert!(!found.next_entry());
     assert!(!found.next_entry(), "and none after");
     drop(found);
+    assert_eq!(end(&mut *session, id), (0, Code::SUCCESS));
     drop(session);
     let got = server.join().unwrap();
     // The bind, the search, the unbind.
@@ -155,8 +158,8 @@ fn a_session_binds_as_it_is_set_to() {
         filter: None,
         attrs: None,
     };
-    let (_, found) = session.search(&every).unwrap();
-    drop(found);
+    let id = session.search(&every).unwrap();
+    assert_eq!(end(&mut *session, id), (2, Code::SUCCESS));
     drop(session);
     let got = server.join().unwrap();
     assert_eq!(bind_of(&got[0].1), Sent::Simple(2, Vec::new(), Vec::new()));
@@ -178,12 +181,8 @@ fn the_server_s_codes_are_given() {
         password: b"",
     };
     assert_eq!(session.bind(anonymous), Code::SUCCESS);
-    let (code, mut found) = session.search(&search()).unwrap();
-    assert_eq!(code, Code::SIZELIMIT_EXCEEDED);
-    assert!(found.next_entry());
-    assert!(found.next_entry());
-    assert!(!found.next_entry());
-    drop(found);
+    let id = session.search(&search()).unwrap();
+    assert_eq!(end(&mut *session, id), (2, Code::SIZELIMIT_EXCEEDED));
     drop(session);
     server.join().unwrap();
 
@@ -205,9 +204,49 @@ fn the_server_s_codes_are_given() {
     let mut session = open(port, false);
     session.set_version(Version::V3);
     assert_eq!(session.bind(anonymous), Code::SUCCESS);
-    assert_eq!(session.search(&search()).err(), Some(Code(32)));
+    let id = session.search(&search()).unwrap();
+    assert_eq!(end(&mut *session, id), (0, Code(32)));
     drop(session);
     server.join().unwrap();
+}
+
+/// A referral is another message, passed over; an answer that does not
+/// come in the time given has timed out, and the search is given up; the
+/// library's own codes are numbered its own way.
+#[test]
+fn an_answer_is_waited_for_as_long_as_it_is_let() {
+    let (port, server) = serve(|op, id| match op {
+        0x60 => vec![ldap_message(id, &result_op(0x61, 0, b""))],
+        0x63 => vec![ldap_message(id, &ber(0x73, &ber(0x04, b"ldap://h/")))],
+        _ => Vec::new(),
+    });
+    let mut session = open(port, false);
+    session.set_version(Version::V3);
+    session.set_no_referrals();
+    let anonymous = WinBind::Simple {
+        user: b"",
+        password: b"",
+    };
+    assert_eq!(session.bind(anonymous), Code::SUCCESS);
+    let id = session.search(&search()).unwrap();
+    let answer = session.answer(id, Some(Duration::from_secs(10)));
+    assert!(matches!(answer, Answer::Other), "{}", named(&answer));
+    drop(answer);
+    let answer = session.answer(id, Some(Duration::from_millis(20)));
+    assert!(matches!(answer, Answer::TimedOut), "{}", named(&answer));
+    drop(answer);
+    session.abandon(id);
+    drop(session);
+    assert_eq!(ops(&server.join().unwrap()), [0x60, 0x63, 0x50, 0x42]);
+
+    assert_eq!(
+        WINLDAP.own_failure(Code(0x51)),
+        Some(OwnFailure::ServerDown)
+    );
+    assert_eq!(WINLDAP.own_failure(Code(0x55)), Some(OwnFailure::TimedOut));
+    assert_eq!(WINLDAP.own_failure(Code(0x5a)), Some(OwnFailure::NoMemory));
+    assert_eq!(WINLDAP.own_failure(Code(-1)), None);
+    assert!(!WINLDAP.has_sasl());
 }
 
 /// Binds by SSPI ask the server's root for its mechanisms first; with
@@ -347,9 +386,8 @@ fn the_wide_calls_speak_utf8() {
         filter: Some("(cn=é)".as_bytes().to_vec()),
         attrs: Some(vec!["naïve".as_bytes().to_vec()]),
     };
-    let (code, mut found) = session.search(&search).unwrap();
-    assert_eq!(code, Code::SUCCESS);
-    assert!(found.next_entry());
+    let id = session.search(&search).unwrap();
+    let mut found = entry(&mut *session, id);
     assert_eq!(found.dn().unwrap(), "cn=é,dc=x".as_bytes());
     let a = found.next_attribute().unwrap().unwrap();
     assert_eq!(

@@ -41,12 +41,14 @@ const int64_t curl_ldap_values[] = {
   /* The options lib/ldap.c sets. */
   LDAP_OPT_NETWORK_TIMEOUT, LDAP_OPT_X_TLS, LDAP_OPT_X_TLS_CACERTFILE,
   LDAP_OPT_X_TLS_REQUIRE_CERT, LDAP_OPT_X_TLS_NEVER, LDAP_OPT_X_TLS_DEMAND,
-  LDAP_OPT_X_TLS_HARD,
+  LDAP_OPT_X_TLS_HARD, LDAP_OPT_X_TLS_NEWCTX, LDAP_OPT_TIMEOUT,
+  LDAP_OPT_RESULT_CODE, LDAP_OPT_DIAGNOSTIC_MESSAGE, LDAP_SERVER_DOWN,
+  LDAP_TIMEOUT,
   (int64_t)sizeof(struct timeval), (int64_t)offsetof(struct timeval, tv_usec),
 };
 
 _Static_assert(sizeof(curl_ldap_values) / sizeof(curl_ldap_values[0])
-               == 74, "src/sys.rs's LAYOUT_LEN");
+               == 80, "src/sys.rs's LAYOUT_LEN");
 
 /* What lib/ldap.c says of the library, from its headers: its name and
  * version (LDAP_VENDOR_NAME, LDAP_VENDOR_VERSION), and whether it is

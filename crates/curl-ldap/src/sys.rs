@@ -138,6 +138,12 @@ pub(crate) const LDAP_OPT_X_TLS_REQUIRE_CERT: c_int = 0x6006;
 pub(crate) const LDAP_OPT_X_TLS_NEVER: c_int = 0;
 pub(crate) const LDAP_OPT_X_TLS_DEMAND: c_int = 2;
 pub(crate) const LDAP_OPT_X_TLS_HARD: c_int = 1;
+pub(crate) const LDAP_OPT_X_TLS_NEWCTX: c_int = 0x600f;
+pub(crate) const LDAP_OPT_TIMEOUT: c_int = 0x5002;
+pub(crate) const LDAP_OPT_RESULT_CODE: c_int = 0x0031;
+pub(crate) const LDAP_OPT_DIAGNOSTIC_MESSAGE: c_int = 0x0032;
+pub(crate) const LDAP_SERVER_DOWN: c_int = -1;
+pub(crate) const LDAP_TIMEOUT: c_int = -5;
 
 #[link(name = "ldap")]
 unsafe extern "C" {
@@ -248,6 +254,30 @@ unsafe extern "C" {
         attrsonly: c_int,
         res: *mut *mut LDAPMessage,
     ) -> c_int;
+    pub(crate) fn ldap_sasl_bind_s(
+        ld: *mut LDAP,
+        dn: *const c_char,
+        mechanism: *const c_char,
+        cred: *mut berval,
+        sctrls: *mut *mut LDAPControl,
+        cctrls: *mut *mut LDAPControl,
+        servercredp: *mut *mut berval,
+    ) -> c_int;
+    pub(crate) fn ldap_start_tls_s(
+        ld: *mut LDAP,
+        sctrls: *mut *mut LDAPControl,
+        cctrls: *mut *mut LDAPControl,
+    ) -> c_int;
+    pub(crate) fn ldap_search(
+        ld: *mut LDAP,
+        base: *const c_char,
+        scope: c_int,
+        filter: *const c_char,
+        attrs: *mut *mut c_char,
+        attrsonly: c_int,
+    ) -> c_int;
+    pub(crate) fn ldap_abandon(ld: *mut LDAP, msgid: c_int) -> c_int;
+    pub(crate) fn ldap_result2error(ld: *mut LDAP, res: *mut LDAPMessage, freeit: c_int) -> c_int;
     pub(crate) fn ldap_first_entry(ld: *mut LDAP, chain: *mut LDAPMessage) -> *mut LDAPMessage;
     pub(crate) fn ldap_next_entry(ld: *mut LDAP, entry: *mut LDAPMessage) -> *mut LDAPMessage;
     pub(crate) fn ldap_get_dn(ld: *mut LDAP, entry: *mut LDAPMessage) -> *mut c_char;
@@ -315,4 +345,4 @@ unsafe extern "C" {
 }
 
 /// How many values and layouts `csrc/layout.c` gives.
-pub(crate) const LAYOUT_LEN: usize = 74;
+pub(crate) const LAYOUT_LEN: usize = 80;

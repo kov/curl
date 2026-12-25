@@ -7,7 +7,7 @@ use crate::conn::io::{Conversation, FakeNet, Peer as Net};
 use crate::easy::Easy;
 use crate::handler::{DebugHandler, DebugKind, Write as Writes, WriteHandler};
 use crate::id::ArenaPolicy;
-use crate::ldap::{Attribute, LdapLibrary, LocalCalls, Scope, Search};
+use crate::ldap::{Attribute, LdapLibrary, LocalCalls, MsgId, Scope, Search};
 use crate::libraries::{Libraries, SharedLibraries};
 use crate::multi::{Env, Multi, NoEvents, TransferCx, drive_to_completion};
 use crate::options::AuthMethods;
@@ -29,14 +29,33 @@ struct World {
     open: bool,
     /// The binds' answers, in turn; success past the last.
     binds: Vec<Code>,
+    /// Whether the search is sent, else the library's code.
+    sent: Result<(), Code>,
+    /// The search's code, or the library's for why no answer came.
     search: Result<Code, Code>,
+    /// The search's end never comes.
+    stalls: bool,
     entries: Vec<Found>,
+    /// Messages come before the first entry that are none.
+    others: usize,
+    /// What STARTTLS comes to.
+    start_tls: Code,
+    /// What a new TLS context comes to.
+    tls_context: Result<(), Code>,
+    /// The mechanisms the server's root offers, or the code the search for
+    /// them fails with.
+    mechs: Result<Vec<Vec<u8>>, Code>,
+    /// The SASL binds' answers, in turn; success past the last.
+    sasl: Vec<(Code, Option<Vec<u8>>)>,
+    diagnostic: Option<Vec<u8>>,
     url: Result<Search, UrlError>,
     /// The kind of session the library makes.
     kind: Kind,
     /// The URL's path and query, as the library was handed them.
     url_parts: Option<(Vec<u8>, Option<Vec<u8>>)>,
     calls: Vec<String>,
+    /// How long each wait for an answer was let take.
+    waits: Vec<Option<Duration>>,
 }
 
 impl Default for World {
@@ -44,8 +63,16 @@ impl Default for World {
         World {
             open: true,
             binds: Vec::new(),
+            sent: Ok(()),
             search: Ok(Code::SUCCESS),
+            stalls: false,
             entries: Vec::new(),
+            others: 0,
+            start_tls: Code::SUCCESS,
+            tls_context: Ok(()),
+            mechs: Ok(Vec::new()),
+            sasl: Vec::new(),
+            diagnostic: None,
             url: Ok(Search {
                 dn: Some(b"dc=x".to_vec()),
                 scope: Scope::Subtree,
@@ -55,6 +82,7 @@ impl Default for World {
             kind: Kind::OpenLdap,
             url_parts: None,
             calls: Vec::new(),
+            waits: Vec::new(),
         }
     }
 }
@@ -90,6 +118,19 @@ impl Local for FakeLocal {
             0x31 => b"Invalid credentials",
             _ => b"Other",
         }
+    }
+
+    fn own_failure(&self, code: Code) -> Option<OwnFailure> {
+        match code.0 {
+            -10 => Some(OwnFailure::NoMemory),
+            -1 => Some(OwnFailure::ServerDown),
+            -5 => Some(OwnFailure::TimedOut),
+            _ => None,
+        }
+    }
+
+    fn has_sasl(&self) -> bool {
+        matches!(self.0.lock().unwrap().kind, Kind::OpenLdap)
     }
 
     fn open(&self, host: &[u8], port: u16, secured: bool) -> Result<LocalSession, Opened> {
@@ -137,7 +178,15 @@ fn shown(v: Option<&[u8]>) -> Option<String> {
 
 impl OpenLdapSession for FakeSession {
     fn set_network_timeout(&mut self, timeout: Duration) {
-        self.call(format!("timeout {}", timeout.as_secs()));
+        self.call(format!("connect in {}", timeout.as_millis()));
+    }
+
+    fn set_timeout(&mut self, timeout: Duration) {
+        self.call(format!("answer in {}", timeout.as_millis()));
+    }
+
+    fn set_max_incoming(&mut self, max: usize) {
+        self.call(format!("max incoming {max}"));
     }
 
     fn set_ca_file(&mut self, path: &[u8]) -> Result<(), Code> {
@@ -155,8 +204,53 @@ impl OpenLdapSession for FakeSession {
         Ok(())
     }
 
+    fn new_tls_context(&mut self) -> Result<(), Code> {
+        self.call("tls context".into());
+        self.0.lock().unwrap().tls_context
+    }
+
+    fn start_tls(&mut self) -> Code {
+        self.call("starttls".into());
+        self.0.lock().unwrap().start_tls
+    }
+
     fn simple_bind(&mut self, user: Option<&[u8]>, password: Option<&[u8]>) -> Code {
         self.bind_call(format!("bind {:?} {:?}", shown(user), shown(password)))
+    }
+
+    fn sasl_bind(&mut self, mech: Mech<'_>, cred: Option<&[u8]>) -> (Code, Option<Vec<u8>>) {
+        let mech = match mech {
+            Mech::Simple => "simple".to_owned(),
+            Mech::Null => "null".to_owned(),
+            Mech::Sasl(m) => String::from_utf8_lossy(m).into_owned(),
+        };
+        let mut w = self.0.lock().unwrap();
+        w.calls.push(format!("sasl {mech} {:?}", shown(cred)));
+        if w.sasl.is_empty() {
+            (Code::SUCCESS, None)
+        } else {
+            w.sasl.remove(0)
+        }
+    }
+
+    fn diagnostic(&mut self) -> Option<Vec<u8>> {
+        self.0.lock().unwrap().diagnostic.clone()
+    }
+
+    fn search_whole(&mut self, search: &Search) -> Result<(Code, Box<dyn Entries + '_>), Code> {
+        let mut w = self.0.lock().unwrap();
+        w.calls.push(format!("mechanisms {:?}", search.scope));
+        assert_eq!(search.dn.as_deref(), Some(&b""[..]));
+        assert_eq!(
+            search.attrs,
+            Some(vec![b"supportedSASLMechanisms".to_vec()])
+        );
+        let mechs = w.mechs.clone()?;
+        let entries = vec![(
+            None,
+            vec![(b"supportedSASLMechanisms".to_vec(), Some(mechs))],
+        )];
+        Ok((Code::SUCCESS, Box::new(FakeEntries::new(entries))))
     }
 }
 
@@ -198,19 +292,35 @@ impl LocalCalls for FakeSession {
         self.call("no referrals".into());
     }
 
-    fn search(&mut self, search: &Search) -> Result<(Code, Box<dyn Entries + '_>), Code> {
+    fn search(&mut self, search: &Search) -> Result<MsgId, Code> {
         let mut w = self.0.lock().unwrap();
         w.calls.push(format!("search {search:?}"));
-        let code = w.search?;
-        let entries = std::mem::take(&mut w.entries);
-        Ok((
-            code,
-            Box::new(FakeEntries {
-                entries,
-                at: None,
-                attr: 0,
-            }),
-        ))
+        w.sent.map(|()| MsgId(7))
+    }
+
+    fn answer(&mut self, id: MsgId, wait: Option<Duration>) -> Answer<'_> {
+        assert_eq!(id, MsgId(7));
+        let mut w = self.0.lock().unwrap();
+        w.waits.push(wait);
+        if w.others > 0 {
+            w.others -= 1;
+            return Answer::Other;
+        }
+        if !w.entries.is_empty() {
+            let entry = w.entries.remove(0);
+            return Answer::Entry(Box::new(FakeEntries::new(vec![entry])));
+        }
+        if w.stalls {
+            return Answer::TimedOut;
+        }
+        match w.search {
+            Ok(code) => Answer::End(code),
+            Err(rc) => Answer::Failed(rc),
+        }
+    }
+
+    fn abandon(&mut self, id: MsgId) {
+        self.call(format!("abandon {}", id.0));
     }
 }
 
@@ -224,6 +334,16 @@ struct FakeEntries {
     entries: Vec<Found>,
     at: Option<usize>,
     attr: usize,
+}
+
+impl FakeEntries {
+    fn new(entries: Vec<Found>) -> FakeEntries {
+        FakeEntries {
+            entries,
+            at: None,
+            attr: 0,
+        }
+    }
 }
 
 impl Entries for FakeEntries {
@@ -278,6 +398,8 @@ impl DebugHandler for Text {
 /// What a transfer came to.
 struct Ran {
     result: Result<(), ErrorKind>,
+    code: Option<i32>,
+    waits: Vec<Option<Duration>>,
     body: Vec<u8>,
     said: String,
     calls: Vec<String>,
@@ -345,14 +467,22 @@ fn run(
     set(o);
     let id = m.add(Box::new(e), (), &mut NoEvents).unwrap();
     let result = drive_to_completion(&mut m, id, &mut NoEvents).unwrap();
-    m.remove(id, &mut NoEvents).unwrap();
+    let code = m
+        .remove(id, &mut NoEvents)
+        .unwrap()
+        .easy
+        .report()
+        .response_code();
     drop(m);
+    let waits = w.lock().unwrap().waits.clone();
     let calls = w.lock().unwrap().calls.clone();
     let url_parts = w.lock().unwrap().url_parts.clone();
     let body = body.0.lock().unwrap().clone();
     let said = String::from_utf8_lossy(&text.0.lock().unwrap()).into_owned();
     Ran {
         result,
+        code,
+        waits,
         body,
         said,
         calls,
@@ -407,9 +537,11 @@ fn an_anonymous_search_runs_over_a_session_of_the_librarys_own() {
         [
             "parse ldap://127.0.0.1:8389/dc=x??sub?(cn=*)",
             "open 127.0.0.1:8389",
-            "timeout 10",
+            "connect in 10000",
+            "answer in 10000",
             "version V3",
             "no referrals",
+            "max incoming 262144",
             "bind None None",
             "search Search { dn: Some([100, 99, 61, 120]), scope: Subtree, filter: Some([40, 99, 110, 61, 42, 41]), attrs: None }",
             "unbind",
@@ -417,7 +549,7 @@ fn an_anonymous_search_runs_over_a_session_of_the_librarys_own() {
     );
     assert_eq!(
         String::from_utf8_lossy(&ran.body),
-        "DN: cn=a,dc=x\n\tcn: a\n\n\tsn: b\n\tsn: c\n\nDN: cn=d,dc=x\n\tcn: d\n\n"
+        "DN: cn=a,dc=x\n\tcn: a\n\n\tsn: b\n\tsn: c\n\n\nDN: cn=d,dc=x\n\tcn: d\n\n\n"
     );
     for line in [
         "LDAP local: LDAP Vendor = Fake ; LDAP Version = 20428\n",
@@ -447,55 +579,100 @@ fn the_bind_is_made_as_the_login() {
     );
 }
 
-/// A bind refused in the clear is made again in version 2; refused again,
-/// it fails the transfer naming the library's call and its words.
+/// A bind in the clear a server without version 3 refuses is made again
+/// in version 2; one refused for anything else is not, and fails the
+/// transfer naming the library's call, its words and what more was said.
 #[test]
-fn a_bind_refused_in_the_clear_is_tried_in_version_2() {
+fn a_bind_is_tried_in_version_2_where_version_3_is_not_spoken() {
     let ran = run(
         URL,
         false,
-        |w| w.binds = vec![Code::INVALID_CREDENTIALS, Code::INVALID_CREDENTIALS],
+        |w| w.binds = vec![Code::PROTOCOL_ERROR, Code::PROTOCOL_ERROR],
         |_| {},
     );
-    assert_eq!(ran.result, Err(ErrorKind::LdapCannotBind));
+    assert_eq!(ran.result, Err(ErrorKind::UnsupportedProtocol));
+    assert_eq!(ran.code, Some(2));
     let at = ran.calls.iter().position(|c| c == "version V2").unwrap();
-    assert_eq!(ran.calls[at + 1], "bind None None");
-    assert_eq!(ran.calls.last().unwrap(), "unbind");
-    assert!(!ran.calls.iter().any(|c| c.starts_with("search")));
-    assert!(
-        ran.said
-            .contains("LDAP local: bind via ldap_simple_bind_s Invalid credentials\n"),
-        "{}",
-        ran.said
-    );
+    assert_eq!(ran.calls[at + 1..], ["bind None None", "unbind"]);
     // Taken in version 2, it searches.
     let ran = run(URL, false, |w| w.binds = vec![Code::PROTOCOL_ERROR], |_| {});
     assert_eq!(ran.result, Ok(()), "{}", ran.said);
     assert!(ran.calls.iter().any(|c| c.starts_with("search")));
+    // Refused for the login, it is not tried again.
+    let ran = run(
+        URL,
+        false,
+        |w| {
+            w.binds = vec![Code::INVALID_CREDENTIALS];
+            w.diagnostic = Some(b"no such user".to_vec());
+        },
+        |_| {},
+    );
+    assert_eq!(ran.result, Err(ErrorKind::LoginDenied));
+    assert!(!ran.calls.contains(&"version V2".to_owned()));
+    assert!(
+        ran.said.contains(
+            "LDAP local: bind via ldap_simple_bind_s Invalid credentials: no such user\n"
+        ),
+        "{}",
+        ran.said
+    );
+}
+
+/// A refused bind's code is the transfer's response code, and the error
+/// the code's own where C has one for it, the library's own codes among
+/// them; else that of a login refused, or of a bind as no one.
+#[test]
+fn a_refused_bind_fails_as_its_code_says() {
+    let login = "ldap://u:p@127.0.0.1:PORT/dc=x";
+    for (url, code, kind) in [
+        (URL, 49, ErrorKind::LoginDenied),
+        (URL, 50, ErrorKind::RemoteAccessDenied),
+        (URL, 53, ErrorKind::LdapCannotBind),
+        (login, 53, ErrorKind::LoginDenied),
+        (URL, -1, ErrorKind::RecvError),
+        (URL, -5, ErrorKind::OperationTimedout),
+        (URL, -10, ErrorKind::OutOfMemory),
+    ] {
+        let ran = run(url, false, |w| w.binds = vec![Code(code)], |_| {});
+        assert_eq!(
+            (ran.result, ran.code),
+            (Err(kind), Some(code)),
+            "{url} {code}"
+        );
+        assert!(!ran.calls.iter().any(|c| c.starts_with("search")));
+    }
 }
 
 /// Over `ldaps:` the session speaks TLS from the start, trusting the
 /// connection's CA file and demanding the peer's certificate verify; a
-/// refused bind is not tried in version 2.
+/// bind refused for its version is not tried in version 2.
 #[test]
 fn an_ldaps_session_speaks_tls_from_the_start() {
     let ran = run(
         "ldaps://127.0.0.1:PORT/dc=x",
         true,
-        |w| w.binds = vec![Code::INVALID_CREDENTIALS],
+        |w| w.binds = vec![Code::PROTOCOL_ERROR],
         |o| {
             o.tls.options.make_mut().unwrap().ca_file =
                 crate::options::CaSetting::Given(b"/ca.pem".to_vec());
         },
     );
-    assert_eq!(ran.result, Err(ErrorKind::LdapCannotBind), "{}", ran.said);
+    assert_eq!(
+        ran.result,
+        Err(ErrorKind::UnsupportedProtocol),
+        "{}",
+        ran.said
+    );
     let at = ran.calls.iter().position(|c| c == "no referrals").unwrap();
     assert_eq!(
         ran.calls[at + 1..],
         [
+            "max incoming 262144",
             "ca /ca.pem",
             "require Demand",
             "tls hard",
+            "tls context",
             "bind None None",
             "unbind"
         ]
@@ -554,47 +731,187 @@ fn an_ldaps_session_checks_the_peer_as_the_options_say() {
         "{}",
         ran.said
     );
-}
 
-/// TLS asked for over `ldap:` is not built in.
-#[test]
-fn tls_asked_for_over_ldap_is_not_built_in() {
+    // The options hold only in a context made of them.
     let ran = run(
-        URL,
-        false,
-        |_| {},
-        |o| {
-            o.line.make_mut().unwrap().use_ssl = UseSsl::All;
-        },
+        "ldaps://127.0.0.1:PORT/dc=x",
+        true,
+        |w| w.tls_context = Err(Code(-1)),
+        |o| o.tls.verify_peer = false,
     );
-    assert_eq!(ran.result, Err(ErrorKind::NotBuiltIn));
+    assert_eq!(ran.result, Err(ErrorKind::SslCertproblem));
     assert!(
         ran.said
-            .contains("LDAP local: explicit TLS not supported\n"),
+            .contains("LDAP local: ERROR creating TLS context: Other\n"),
         "{}",
         ran.said
     );
     assert!(!ran.calls.iter().any(|c| c.starts_with("bind")));
-    // Required for the commands alone, as for everything.
-    let ran = run(
-        URL,
-        false,
-        |_| {},
-        |o| {
-            o.line.make_mut().unwrap().use_ssl = UseSsl::Control;
-        },
+}
+
+/// TLS asked for over `ldap:` upgrades OpenLDAP's session before the
+/// bind, the peer checked as the options say; refused, the transfer fails
+/// unless TLS was only tried.
+#[test]
+fn tls_asked_for_over_ldap_upgrades_the_session() {
+    let asks = |ssl: UseSsl, verify: bool| {
+        move |o: &mut Options| {
+            o.line.make_mut().unwrap().use_ssl = ssl;
+            o.tls.verify_peer = verify;
+        }
+    };
+    let ran = run(URL, true, |_| {}, asks(UseSsl::All, false));
+    assert_eq!(ran.result, Ok(()), "{}", ran.said);
+    let at = ran.calls.iter().position(|c| c == "require Never").unwrap();
+    assert_eq!(
+        ran.calls[at + 1..at + 4],
+        ["tls context", "starttls", "bind None None"]
     );
-    assert_eq!(ran.result, Err(ErrorKind::NotBuiltIn));
-    // Tried only, it goes on in the clear.
     let ran = run(
         URL,
-        false,
+        true,
         |_| {},
         |o| {
-            o.line.make_mut().unwrap().use_ssl = UseSsl::Try;
+            asks(UseSsl::Control, true)(o);
+            o.tls.options.make_mut().unwrap().ca_file =
+                crate::options::CaSetting::Given(b"/ca.pem".to_vec());
         },
     );
     assert_eq!(ran.result, Ok(()), "{}", ran.said);
+    let at = ran.calls.iter().position(|c| c == "ca /ca.pem").unwrap();
+    assert_eq!(
+        ran.calls[at + 1..at + 4],
+        ["require Demand", "tls context", "starttls"]
+    );
+
+    for (code, ssl, kind) in [
+        (52, UseSsl::All, Some(ErrorKind::UseSslFailed)),
+        (52, UseSsl::Control, Some(ErrorKind::UseSslFailed)),
+        (2, UseSsl::All, Some(ErrorKind::UnsupportedProtocol)),
+        (52, UseSsl::Try, None),
+    ] {
+        let ran = run(URL, true, |w| w.start_tls = Code(code), asks(ssl, false));
+        let said = ran.said.contains("LDAP local: StartTLS failed: Other\n");
+        let bound = ran.calls.iter().any(|c| c.starts_with("bind"));
+        assert_eq!(
+            (ran.result, said, bound),
+            (kind.map_or(Ok(()), Err), kind.is_some(), kind.is_none()),
+            "{code} {ssl:?}"
+        );
+    }
+}
+
+/// WinLDAP's session is not upgraded: TLS required over `ldap:` is not
+/// built in, and tried only, the exchange goes on in the clear.
+#[test]
+fn tls_asked_for_over_ldap_is_not_built_in_on_windows() {
+    for (ssl, refused) in [
+        (UseSsl::All, true),
+        (UseSsl::Control, true),
+        (UseSsl::Try, false),
+    ] {
+        let ran = run(
+            URL,
+            false,
+            |w| w.kind = Kind::Windows,
+            |o| o.line.make_mut().unwrap().use_ssl = ssl,
+        );
+        assert_eq!(
+            ran.said
+                .contains("LDAP local: explicit TLS not supported\n"),
+            refused
+        );
+        assert_eq!(ran.calls.iter().any(|c| c.starts_with("bind")), !refused);
+        let result = if refused {
+            Err(ErrorKind::NotBuiltIn)
+        } else {
+            Ok(())
+        };
+        assert_eq!(ran.result, result, "{ssl:?}");
+    }
+}
+
+/// A mechanism asked for in the login options binds by SASL with it, of
+/// those the server's root offers, the exchange taken on with what each
+/// bind is answered with.
+#[test]
+fn a_mechanism_asked_for_binds_by_sasl() {
+    let offers = |mechs: &[&[u8]]| mechs.iter().map(|m| m.to_vec()).collect::<Vec<_>>();
+    let url = "ldap://u:p@127.0.0.1:PORT/dc=x";
+    let plain = |o: &mut Options| {
+        o.line.make_mut().unwrap().login_options = Some(b"AUTH=PLAIN".to_vec());
+    };
+    let sasl = |ran: &Ran| -> Vec<String> {
+        let mine = |c: &&String| c.starts_with("sasl") || c.starts_with("bind");
+        ran.calls.iter().filter(mine).cloned().collect()
+    };
+    let ran = run(
+        url,
+        false,
+        |w| w.mechs = Ok(offers(&[b"CRAM-MD5", b"PLAIN"])),
+        plain,
+    );
+    assert_eq!(ran.result, Ok(()), "{}", ran.said);
+    assert!(ran.calls.contains(&"mechanisms Base".to_owned()));
+    assert_eq!(sasl(&ran), [r#"sasl PLAIN Some("\0u\0p")"#]);
+    assert!(ran.calls.iter().any(|c| c.starts_with("search")));
+
+    // A challenge is answered by a bind of its own.
+    let challenged = |w: &mut World| {
+        w.mechs = Ok(offers(&[b"CRAM-MD5", b"PLAIN"]));
+        w.sasl = vec![(Code::SASL_BIND_IN_PROGRESS, Some(b"<1@x>".to_vec()))];
+    };
+    let cram = |o: &mut Options| {
+        o.line.make_mut().unwrap().login_options = Some(b"AUTH=CRAM-MD5".to_vec());
+    };
+    let ran = run(url, false, challenged, cram);
+    assert_eq!(ran.result, Ok(()), "{}", ran.said);
+    let made = sasl(&ran);
+    assert_eq!(made.len(), 2, "{made:?}");
+    assert_eq!(made[0], "sasl CRAM-MD5 None");
+    assert!(made[1].starts_with(r#"sasl CRAM-MD5 Some("u "#), "{made:?}");
+
+    // Refused, not offered, not asked for with words the server gives.
+    let fails = |world: &dyn Fn(&mut World), set: &dyn Fn(&mut Options)| {
+        let ran = run(url, false, |w| world(w), |o| set(o));
+        assert!(!ran.calls.iter().any(|c| c.starts_with("search")));
+        ran.result.unwrap_err()
+    };
+    let refused = fails(
+        &|w| {
+            w.mechs = Ok(offers(&[b"PLAIN"]));
+            w.sasl = vec![(Code::INVALID_CREDENTIALS, None)];
+        },
+        &plain,
+    );
+    assert_eq!(refused, ErrorKind::LoginDenied);
+    let absent = fails(&|w| w.mechs = Ok(offers(&[b"LOGIN"])), &plain);
+    assert_eq!(absent, ErrorKind::LoginDenied);
+    let wordless = fails(
+        &|w| {
+            challenged(w);
+            w.sasl[0].1 = None;
+        },
+        &cram,
+    );
+    assert_eq!(wordless, ErrorKind::WeirdServerReply);
+    let early = fails(
+        &|w| {
+            challenged(w);
+            w.sasl[0] = (Code::SUCCESS, None);
+        },
+        &cram,
+    );
+    assert_eq!(early, ErrorKind::LoginDenied);
+    let down = fails(&|w| w.mechs = Err(Code(-1)), &plain);
+    assert_eq!(down, ErrorKind::RecvError);
+    let bad = fails(&|_| {}, &|o| {
+        o.line.make_mut().unwrap().login_options = Some(b"AUTH=NONSUCH".to_vec());
+    });
+    assert_eq!(bad, ErrorKind::SetoptOptionSyntax);
+    // WinLDAP's binds are never SASL's.
+    let ran = run(url, false, |w| w.kind = Kind::Windows, plain);
+    assert_eq!(sasl(&ran), [r#"bind Some("u") Some("p")"#]);
 }
 
 /// A URL the library cannot read fails the transfer, its number named as
@@ -624,19 +941,20 @@ fn a_session_not_made_fails_the_connect() {
     );
 }
 
-/// A search the server refuses fails the transfer with its words; one cut
-/// short by the size limit writes what came and says there were more.
+/// A search the server refuses fails the transfer with its words, as its
+/// code says; one cut short by the size limit writes what came and says
+/// there were more.
 #[test]
 fn a_search_ends_as_its_code_says() {
-    let ran = run(
-        URL,
-        false,
-        |w| w.search = Err(Code::INSUFFICIENT_ACCESS),
-        |_| {},
-    );
-    assert_eq!(ran.result, Err(ErrorKind::LdapSearchFailed));
-    assert!(ran.said.contains("LDAP remote: Other\n"), "{}", ran.said);
-    assert_eq!(ran.calls.last().unwrap(), "unbind");
+    for (code, kind) in [
+        (50, ErrorKind::RemoteAccessDenied),
+        (32, ErrorKind::LdapSearchFailed),
+    ] {
+        let ran = run(URL, false, |w| w.search = Ok(Code(code)), |_| {});
+        assert_eq!((ran.result, ran.code), (Err(kind), Some(code)));
+        assert!(ran.said.contains("LDAP remote: Other\n"), "{}", ran.said);
+        assert_eq!(ran.calls.last().unwrap(), "unbind");
+    }
 
     let ran = run(
         URL,
@@ -647,13 +965,80 @@ fn a_search_ends_as_its_code_says() {
         },
         |_| {},
     );
-    assert_eq!(ran.result, Ok(()), "{}", ran.said);
-    assert_eq!(String::from_utf8_lossy(&ran.body), "DN: cn=a\nDN: cn=b\n");
+    assert_eq!((ran.result, ran.code), (Ok(()), Some(4)), "{}", ran.said);
+    assert_eq!(
+        String::from_utf8_lossy(&ran.body),
+        "DN: cn=a\n\nDN: cn=b\n\n"
+    );
     assert!(
         ran.said.contains("There are more than 2 entries\n"),
         "{}",
         ran.said
     );
+}
+
+/// Each entry is written as it comes, messages that are none passed over;
+/// a search not sent, or whose answer breaks off, fails as the library's
+/// code says, and one that takes the transfer's time, or whose entry
+/// cannot be written, is given up.
+#[test]
+fn a_search_s_answer_is_read_as_it_comes() {
+    let found = |w: &mut World| w.entries = vec![entry(b"cn=a", &[])];
+    let ran = run(
+        URL,
+        false,
+        |w| {
+            found(w);
+            w.others = 2;
+        },
+        |_| {},
+    );
+    assert_eq!(ran.result, Ok(()), "{}", ran.said);
+    assert_eq!(ran.body, b"DN: cn=a\n\n");
+    assert_eq!(ran.waits, [Some(Duration::from_secs(10)); 4]);
+
+    let ran = run(
+        URL,
+        false,
+        |w| {
+            found(w);
+            w.search = Err(Code(-1));
+        },
+        |_| {},
+    );
+    assert_eq!(ran.result, Err(ErrorKind::RecvError));
+    assert_eq!(ran.body, b"DN: cn=a\n\n");
+    assert!(ran.said.contains("LDAP remote: Other\n"), "{}", ran.said);
+    assert_eq!(ran.calls[ran.calls.len() - 2..][0][..6], *"search");
+
+    let ran = run(URL, false, |w| w.sent = Err(Code(-7)), |_| {});
+    assert_eq!(ran.result, Err(ErrorKind::LdapSearchFailed));
+    assert!(
+        ran.said.contains("LDAP local: ldap_search Other\n"),
+        "{}",
+        ran.said
+    );
+
+    let ran = run(URL, false, |w| w.stalls = true, |_| {});
+    assert_eq!(ran.result, Err(ErrorKind::OperationTimedout));
+    assert_eq!(ran.calls[ran.calls.len() - 2..], ["abandon 7", "unbind"]);
+
+    // Without a limit it waits for as long as it takes, but for the
+    // connect.
+    let ran = run(
+        URL,
+        false,
+        |_| {},
+        |o| o.limits.total = crate::time::TimeLimit::from_millis(0),
+    );
+    assert_eq!(ran.result, Ok(()), "{}", ran.said);
+    assert_eq!(ran.waits, [None]);
+    assert!(ran.calls.contains(&"connect in 10000".to_owned()));
+    assert!(!ran.calls.iter().any(|c| c.starts_with("answer in")));
+
+    let ran = run(URL, false, |w| w.entries = vec![(None, Vec::new())], |_| {});
+    assert_eq!(ran.result, Err(ErrorKind::FailedInit));
+    assert_eq!(ran.calls[ran.calls.len() - 2..], ["abandon 7", "unbind"]);
 }
 
 /// LDIF as `lib/ldap.c` writes it: a name or a value not safe as it is
@@ -681,7 +1066,7 @@ fn values_not_safe_in_ldif_are_written_in_base64() {
     assert_eq!(ran.result, Ok(()), "{}", ran.said);
     assert_eq!(
         String::from_utf8_lossy(&ran.body),
-        "DN:: Y249YQpi\n\tcn:: IGxlYWQ=\n\tcn: plain\n\n\tphoto;binary:: eA==\n\tphoto;binary:: \n\n\n\tsn: \n\n"
+        "DN:: Y249YQpi\n\tcn:: IGxlYWQ=\n\tcn: plain\n\n\tphoto;binary:: eA==\n\tphoto;binary:: \n\n\n\tsn: \n\n\n"
     );
 }
 
@@ -808,7 +1193,7 @@ fn a_windows_ldaps_session_checks_the_peer_as_c_s_does() {
 fn a_windows_bind_is_made_as_ldap_win_bind_makes_it() {
     let windows = |w: &mut World| {
         w.kind = Kind::Windows;
-        w.binds = vec![Code::INVALID_CREDENTIALS];
+        w.binds = vec![Code::PROTOCOL_ERROR];
     };
     let binds = |url: &str, auth: Option<AuthMethods>| {
         let ran = run(url, false, windows, |o| {
@@ -851,13 +1236,14 @@ fn a_windows_bind_is_made_as_ldap_win_bind_makes_it() {
         "bind as the process"
     );
 
-    // Refused in both versions, it fails naming C's call.
+    // Refused, it fails naming C's call.
     let refused = |w: &mut World| {
         w.kind = Kind::Windows;
-        w.binds = vec![Code::INVALID_CREDENTIALS, Code::INVALID_CREDENTIALS];
+        w.binds = vec![Code::INVALID_CREDENTIALS];
+        w.diagnostic = Some(b"unsaid".to_vec());
     };
     let ran = run(URL, false, refused, |_| {});
-    assert_eq!(ran.result, Err(ErrorKind::LdapCannotBind));
+    assert_eq!(ran.result, Err(ErrorKind::LoginDenied));
     assert!(
         ran.said
             .contains("LDAP local: bind via ldap_win_bind Invalid credentials\n"),

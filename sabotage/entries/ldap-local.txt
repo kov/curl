@@ -1,8 +1,8 @@
 === a bind refused in the clear is not tried again in version 2
 file: crates/curl-core/src/proto/ldap/local.rs
-witness: curl-core proto::ldap::local::tests::a_bind_refused_in_the_clear_is_tried_in_version_2
+witness: curl-core proto::ldap::local::tests::a_bind_is_tried_in_version_2_where_version_3_is_not_spoken
 --- old
-        if !ssl && rc != Code::SUCCESS {
+        if !ssl && rc == Code::PROTOCOL_ERROR {
 --- new
         if false {
 
@@ -36,10 +36,10 @@ witness: curl-core proto::ldap::local::tests::values_not_safe_in_ldif_are_writte
 --- old
         w(b"\n")?;
     }
-    Ok(())
+    w(b"\n")
 --- new
     }
-    Ok(())
+    w(b"\n")
 
 === a search cut short by the size limit does not say so
 file: crates/curl-core/src/proto/ldap/local.rs
@@ -54,20 +54,28 @@ file: crates/curl-core/src/proto/ldap/local.rs
 witness: curl-core proto::ldap::local::tests::an_ldaps_session_speaks_tls_from_the_start
 --- old
             RequireCert::Demand
+        } else {
+            RequireCert::Never
+        };
+        if let Err(rc) = s.set_require_cert(require) {
 --- new
             RequireCert::Never
+        } else {
+            RequireCert::Never
+        };
+        if let Err(rc) = s.set_require_cert(require) {
 
-=== TLS required over ldap: is not refused
+=== TLS required over ldap: is not refused by a WinLDAP session
 file: crates/curl-core/src/proto/ldap/local.rs
-witness: curl-core proto::ldap::local::tests::tls_asked_for_over_ldap_is_not_built_in
+witness: curl-core proto::ldap::local::tests::tls_asked_for_over_ldap_is_not_built_in_on_windows
 --- old
-            UseSsl::Control | UseSsl::All
+                if matches!(use_ssl, UseSsl::Control | UseSsl::All) {
 --- new
-            UseSsl::All
+                if matches!(use_ssl, UseSsl::All) {
 
 === the library's entries after the first are not read
 file: crates/curl-ldap/src/local.rs
-witness: curl-ldap local::tests::a_session_binds_and_searches_on_a_connection_of_its_own
+witness: curl-ldap local::tests::a_sasl_bind_gives_the_server_s_credentials
 --- old
             unsafe { sys::ldap_next_entry(self.ld, self.entry) }
 --- new
@@ -77,5 +85,103 @@ witness: curl-ldap local::tests::a_session_binds_and_searches_on_a_connection_of
 file: crates/curl-core/src/proto/ldap/local.rs
 witness: curl-core proto::ldap::local::tests::an_anonymous_search_runs_over_a_session_of_the_librarys_own
 --- old
-            s.set_network_timeout(NETWORK_TIMEOUT);
+            s.set_network_timeout(limit.unwrap_or(NETWORK_TIMEOUT));
 --- new
+
+=== a bind refused for its login is tried again in version 2
+file: crates/curl-core/src/proto/ldap/local.rs
+witness: curl-core proto::ldap::local::tests::a_bind_is_tried_in_version_2_where_version_3_is_not_spoken
+--- old
+        if !ssl && rc == Code::PROTOCOL_ERROR {
+--- new
+        if !ssl && rc != Code::SUCCESS {
+
+=== an ldaps session keeps the process's TLS context
+file: crates/curl-core/src/proto/ldap/local.rs
+witness: curl-core proto::ldap::local::tests::an_ldaps_session_speaks_tls_from_the_start
+--- old
+        if let Err(rc) = s.new_tls_context() {
+--- new
+        if let Err(rc) = Ok::<(), Code>(()) {
+
+=== a STARTTLS refused where TLS is required is passed over
+file: crates/curl-core/src/proto/ldap/local.rs
+witness: curl-core proto::ldap::local::tests::tls_asked_for_over_ldap_upgrades_the_session
+--- old
+        if rc != Code::SUCCESS && use_ssl != UseSsl::Try {
+--- new
+        if false {
+
+=== a STARTTLS session does not demand the peer's certificate verify
+file: crates/curl-core/src/proto/ldap/local.rs
+witness: curl-core proto::ldap::local::tests::tls_asked_for_over_ldap_upgrades_the_session
+--- old
+        let _refused = s.set_require_cert(require);
+--- new
+        let _refused = s.set_require_cert(RequireCert::Never);
+        let _ = require;
+
+=== a search that takes the transfer's time is not given up
+file: crates/curl-core/src/proto/ldap/local.rs
+witness: curl-core proto::ldap::local::tests::a_search_s_answer_is_read_as_it_comes
+--- old
+                    s.abandon(id);
+
+--- new
+
+=== a search is waited for with no limit
+file: crates/curl-core/src/proto/ldap/local.rs
+witness: curl-core proto::ldap::local::tests::a_search_s_answer_is_read_as_it_comes
+--- old
+            let came = match s.answer(id, wait) {
+--- new
+            let came = match s.answer(id, wait.and(None)) {
+
+=== a mechanism asked for is passed over for a simple bind
+file: crates/curl-core/src/proto/ldap/local.rs
+witness: curl-core proto::ldap::local::tests::a_mechanism_asked_for_binds_by_sasl
+--- old
+            sasl = (s.preferred() != Mechs::NONE).then_some(s);
+--- new
+            sasl = None.or(s.preferred().eq(&Mechs::NONE).then_some(s));
+
+=== a SASL challenge the server did not give is taken as empty
+file: crates/curl-core/src/proto/ldap/local.rs
+witness: curl-core proto::ldap::local::tests::a_mechanism_asked_for_binds_by_sasl
+--- old
+            if said == sasl::Code::Continue && sasl.wants_challenge() && cred.is_none() {
+--- new
+            if false {
+
+=== the library's own codes are not mapped to their errors
+file: crates/curl-core/src/proto/ldap/local.rs
+witness: curl-core proto::ldap::local::tests::a_refused_bind_fails_as_its_code_says
+--- old
+            Some(OwnFailure::ServerDown) => ErrorKind::RecvError,
+--- new
+            Some(OwnFailure::ServerDown) => otherwise,
+
+=== a message an OpenLDAP session reads in its search is taken for its end
+file: crates/curl-ldap/src/local.rs
+witness: curl-ldap local::tests::an_answer_is_waited_for_as_long_as_it_is_let
+--- old
+            _ => Answer::Other,
+--- new
+            _ => Answer::End(Code::SUCCESS),
+
+=== the credentials a server's SASL bind answers with are lost
+file: crates/curl-ldap/src/local.rs
+witness: curl-ldap local::tests::a_sasl_bind_gives_the_server_s_credentials
+--- old
+            Some(Ok(())) => (Code(rc), Some(copy)),
+--- new
+            Some(Ok(())) => (Code(rc), None),
+
+=== a SASL login a synchronous server ends before its challenge fails as a reply without one
+file: crates/curl-core/src/proto/ldap/local.rs
+witness: curl-core proto::ldap::local::tests::a_mechanism_asked_for_binds_by_sasl
+features: test-util,debug-hooks
+--- old
+            if said == sasl::Code::Continue && sasl.wants_challenge() && cred.is_none() {
+--- new
+            if sasl.wants_challenge() && cred.is_none() {

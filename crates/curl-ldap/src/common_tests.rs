@@ -81,6 +81,12 @@ fn the_declarations_are_the_headers() {
         LDAP_OPT_X_TLS_NEVER.into(),
         LDAP_OPT_X_TLS_DEMAND.into(),
         LDAP_OPT_X_TLS_HARD.into(),
+        LDAP_OPT_X_TLS_NEWCTX.into(),
+        LDAP_OPT_TIMEOUT.into(),
+        LDAP_OPT_RESULT_CODE.into(),
+        LDAP_OPT_DIAGNOSTIC_MESSAGE.into(),
+        LDAP_SERVER_DOWN.into(),
+        LDAP_TIMEOUT.into(),
         n(size_of::<timeval>()),
         n(offset_of!(timeval, tv_usec)),
     ];

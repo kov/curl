@@ -254,10 +254,29 @@ pub trait Local: fmt::Debug + Send + Sync {
     /// The library's words for `code` (`ldap_err2string`).
     fn describe(&self, code: Code) -> &'static [u8];
 
+    /// What `code` says, if it is one of the library's own that C maps to
+    /// an error of its own, which each library numbers its own way.
+    fn own_failure(&self, code: Code) -> Option<OwnFailure>;
+
+    /// Whether its sessions bind by SASL as the login options ask
+    /// (`LDAP_SASL_BIND_IN_PROGRESS`): OpenLDAP's do, WinLDAP's not.
+    fn has_sasl(&self) -> bool;
+
     /// A session to `host`'s `port`, made but not connected
     /// (`ldap_init`); with TLS from the start if `secured` where the
     /// library is told so as the session is made (`ldap_sslinit`).
     fn open(&self, host: &[u8], port: u16, secured: bool) -> Result<LocalSession, Opened>;
+}
+
+/// What a code of a [`Local`] library's own says.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OwnFailure {
+    /// `LDAP_NO_MEMORY`.
+    NoMemory,
+    /// `LDAP_SERVER_DOWN`.
+    ServerDown,
+    /// `LDAP_TIMEOUT`.
+    TimedOut,
 }
 
 /// The URL a [`Local`] library is handed: the whole of it as the
@@ -379,15 +398,39 @@ pub trait LocalCalls: fmt::Debug + Send {
     fn set_version(&mut self, version: Version);
     /// Chase no referrals (`LDAP_OPT_REFERRALS`).
     fn set_no_referrals(&mut self);
-    /// Search, waiting for the whole answer (`ldap_search_s`): its code,
-    /// success or too many entries, and the entries; the code otherwise.
-    fn search(&mut self, search: &Search) -> Result<(Code, Box<dyn Entries + '_>), Code>;
+    /// Send a search (`ldap_search`): its id, or why it was not sent.
+    fn search(&mut self, search: &Search) -> Result<MsgId, Code>;
+    /// The next message answering the search `id`, waited for as long as
+    /// `wait` says, or until it comes (`ldap_result` with
+    /// `LDAP_MSG_ONE`).
+    fn answer(&mut self, id: MsgId, wait: Option<Duration>) -> Answer<'_>;
+    /// Give up on `id` (`ldap_abandon`).
+    fn abandon(&mut self, id: MsgId);
+}
+
+/// What came of waiting for a search's next message.
+pub enum Answer<'s> {
+    /// Nothing, in the time given.
+    TimedOut,
+    /// Nothing more: the library's code for why.
+    Failed(Code),
+    /// An entry found.
+    Entry(Box<dyn Entries + 's>),
+    /// The search's end, and how it ended (`ldap_result2error`).
+    End(Code),
+    /// A message passed over, as a referral.
+    Other,
 }
 
 /// A session of OpenLDAP's libldap, as `lib/ldap.c` drives it.
 pub trait OpenLdapSession: LocalCalls {
     /// How long a connect may take (`LDAP_OPT_NETWORK_TIMEOUT`).
     fn set_network_timeout(&mut self, timeout: Duration);
+    /// How long a call may wait for its answer (`LDAP_OPT_TIMEOUT`).
+    fn set_timeout(&mut self, timeout: Duration);
+    /// The largest message it reads (`LBER_SB_OPT_SET_MAX_INCOMING`), the
+    /// library's answer not looked at.
+    fn set_max_incoming(&mut self, max: usize);
     /// Trust the certificates in the file `path` names
     /// (`LDAP_OPT_X_TLS_CACERTFILE`).
     fn set_ca_file(&mut self, path: &[u8]) -> Result<(), Code>;
@@ -397,14 +440,30 @@ pub trait OpenLdapSession: LocalCalls {
     /// Speak TLS from the start (`LDAP_OPT_X_TLS` to
     /// `LDAP_OPT_X_TLS_HARD`).
     fn set_tls_hard(&mut self) -> Result<(), Code>;
+    /// Make the session a TLS context of its own from the options set
+    /// (`LDAP_OPT_X_TLS_NEWCTX`), which the library's one for the process
+    /// would otherwise stand for.
+    fn new_tls_context(&mut self) -> Result<(), Code>;
+    /// Connect and upgrade the connection to TLS (`ldap_start_tls_s`).
+    fn start_tls(&mut self) -> Code;
     /// Bind simply as `user` with `password`, none for none, the
     /// connection made first if it is not yet (`ldap_simple_bind_s`): the
     /// library's or the server's code.
     fn simple_bind(&mut self, user: Option<&[u8]>, password: Option<&[u8]>) -> Code;
+    /// Bind with `mech` and `cred`, none for none (`ldap_sasl_bind_s`):
+    /// the code, and the credentials the server answered with, if any.
+    fn sasl_bind(&mut self, mech: Mech<'_>, cred: Option<&[u8]>) -> (Code, Option<Vec<u8>>);
+    /// What the library or the server said of the last call that failed
+    /// (`LDAP_OPT_DIAGNOSTIC_MESSAGE`).
+    fn diagnostic(&mut self) -> Option<Vec<u8>>;
+    /// Search, waiting for the whole answer (`ldap_search_s`): the entries
+    /// if the search was a success, was cut short or found nothing; the
+    /// code otherwise.
+    fn search_whole(&mut self, search: &Search) -> Result<(Code, Box<dyn Entries + '_>), Code>;
 }
 
 /// A session of WinLDAP, as `lib/ldap.c` drives it with
-/// `USE_WIN32_LDAP`. It has no connect timeout to set: WinLDAP has no
+/// `USE_WIN32_LDAP`. It has no timeouts to set: WinLDAP has no
 /// `LDAP_OPT_NETWORK_TIMEOUT`.
 pub trait WinLdapSession: LocalCalls {
     /// Speak TLS (`LDAP_OPT_SSL` on), the library's answer not looked at,

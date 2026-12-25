@@ -579,22 +579,7 @@ impl Request {
         cx: &mut LoginCx<'_, '_, H>,
         lease: &mut ConnLease,
     ) -> Result<(), ErrorKind> {
-        let oom = |_| ErrorKind::OutOfMemory;
-        let mut attrs = Vec::new();
-        let mut attr = Vec::new();
-        attr.try_extend_from_slice(b"supportedSASLMechanisms")
-            .map_err(oom)?;
-        attrs.try_push(attr).map_err(oom)?;
-        let mut filter = Vec::new();
-        filter
-            .try_extend_from_slice(b"(objectclass=*)")
-            .map_err(oom)?;
-        let search = Search {
-            dn: Some(Vec::new()),
-            scope: Scope::Base,
-            filter: Some(filter),
-            attrs: Some(attrs),
-        };
+        let search = mechs_search()?;
         let (lc, carrier) = ldap_of(lease);
         let mut wire = ConnWire {
             cx: &mut *cx,
@@ -984,11 +969,7 @@ impl Request {
             }
         };
         let (lc, _) = ldap_of(lease);
-        let said = match code {
-            Code::SASL_BIND_IN_PROGRESS => sasl::Code::Continue,
-            Code::SUCCESS => sasl::Code::Final,
-            _ => sasl::Code::Other,
-        };
+        let said = sasl_code(code);
         // A challenge the server did not give (`oldap_get_message`).
         if said == sasl::Code::Continue && lc.sasl.wants_challenge() && servercred.is_none() {
             return Err(ErrorKind::WeirdServerReply);
@@ -1282,6 +1263,44 @@ pub(crate) fn parse_login_options(sasl: &mut Sasl, mut options: &[u8]) -> Result
     Ok(())
 }
 
+/// The search of the server's root for the SASL mechanisms it supports
+/// (`supportedSASLMechanisms`).
+fn mechs_search() -> Result<Search, ErrorKind> {
+    let oom = |_| ErrorKind::OutOfMemory;
+    let mut attrs = Vec::new();
+    let mut attr = Vec::new();
+    attr.try_extend_from_slice(b"supportedSASLMechanisms")
+        .map_err(oom)?;
+    attrs.try_push(attr).map_err(oom)?;
+    let mut filter = Vec::new();
+    filter
+        .try_extend_from_slice(b"(objectclass=*)")
+        .map_err(oom)?;
+    Ok(Search {
+        dn: Some(Vec::new()),
+        scope: Scope::Base,
+        filter: Some(filter),
+        attrs: Some(attrs),
+    })
+}
+
+/// The SASL mechanism `value` names, if it is one's name whole.
+fn mechanism(value: &[u8]) -> Mechs {
+    match sasl::decode_mech(value) {
+        Some((mech, n)) if n == value.len() => mech,
+        _ => Mechs::NONE,
+    }
+}
+
+/// What `code`, a SASL bind's answer, says of the exchange.
+fn sasl_code(code: Code) -> sasl::Code {
+    match code {
+        Code::SASL_BIND_IN_PROGRESS => sasl::Code::Continue,
+        Code::SUCCESS => sasl::Code::Final,
+        _ => sasl::Code::Other,
+    }
+}
+
 /// The SASL mechanisms an entry of the server's root offers, each value
 /// one only if it is one's name whole; the library's code if the entry
 /// could not be read.
@@ -1290,11 +1309,7 @@ fn mechanisms(msg: &mut dyn Message) -> Result<Mechs, Code> {
     let mut offered = Mechs::NONE;
     while let Ok(Some(attr)) = msg.next_attribute() {
         for value in attr.values.into_iter().flatten() {
-            if let Some((mech, n)) = sasl::decode_mech(value)
-                && n == value.len()
-            {
-                offered = offered.or(mech);
-            }
+            offered = offered.or(mechanism(value));
         }
     }
     Ok(offered)

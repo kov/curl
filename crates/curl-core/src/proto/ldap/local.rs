@@ -11,24 +11,28 @@
 use std::time::Duration;
 
 use super::{base64, needs_base64};
-use crate::auth::creds::Takes;
+use crate::auth::creds::{Credentials, Takes};
+use crate::auth::sasl::{self, Mechs, Progress, Sasl};
 use crate::conn::ConnLease;
 use crate::conn::io::Events;
-use crate::deliver::{Pipeline, Reach};
+use crate::deliver::{Directions, Pipeline, Reach};
 use crate::error::{ErrorKind, UrlErrorKind, url_error};
 use crate::ldap::{
-    Code, Entries, Local, LocalSession, LocalUrl, NoName, OpenLdapSession, Opened, RequireCert,
-    UrlError, Version, WinBind, WinLdapSession,
+    Answer, Code, Entries, Local, LocalSession, LocalUrl, Mech, NoName, OpenLdapSession, Opened,
+    OwnFailure, RequireCert, UrlError, Version, WinBind, WinLdapSession,
 };
 use crate::multi::Host;
 use crate::multi::state::StepCx;
+use crate::multi::timers::TimeLeft;
 use crate::options::UseSsl;
+use crate::proto::login::Talk as _;
 use crate::proto::ready::ConnReady;
 use crate::proto::{Connect, DoPhase, DoStep, Waiting};
 use crate::trace;
 use crate::url::{GetOptions, Part, Url};
 
-/// How long the library's connect may take (`ldap_timeout`).
+/// How long the library's connect may take where the transfer's time has
+/// no limit (`ldap_timeout`).
 const NETWORK_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// An LDAP transfer over a [`Local`] library.
@@ -42,6 +46,9 @@ pub(crate) struct Request {
     path: Vec<u8>,
     /// The URL's query, empty where it ends in `?` (`state.up.query`).
     query: Option<Vec<u8>>,
+    /// The URL's login options (`state.up.options`), which it logs in by
+    /// unless the application gives its own.
+    url_options: Option<Vec<u8>>,
 }
 
 /// What became of the exchange before the session was let go of: the
@@ -50,6 +57,17 @@ pub(crate) struct Request {
 struct Ended {
     code: Option<Code>,
     entries: u32,
+}
+
+/// What came of a wait for the search's next message, the message let go
+/// of.
+enum Came {
+    /// A message read, or the time up: the search goes on, or is given up.
+    Read(Result<(), ErrorKind>),
+    /// The library's code for why nothing comes.
+    Failed(Code),
+    /// The search's end, and how it ended.
+    End(Code),
 }
 
 impl Request {
@@ -83,24 +101,33 @@ impl Request {
             Err(UrlErrorKind::NoQuery) => None,
             Err(e) => return Err(url_error(e)),
         };
+        let decoded = GetOptions {
+            url_decode: true,
+            ..GetOptions::NONE
+        };
+        let url_options = match url.get(Part::Options, decoded) {
+            Ok(options) => Some(options),
+            Err(UrlErrorKind::NoOptions) => None,
+            Err(e) => return Err(url_error(e)),
+        };
         Ok(Request {
             library,
             base,
             url_text,
             path,
             query,
+            url_options,
         })
     }
 
     /// The whole exchange (`ldap_do`), then what C does at its `quit`
     /// whatever came of it: the entries' count said if there were more,
-    /// and the session let go of. C's `connclose` there has nothing to do
-    /// here: an LDAP scheme's connection is never kept
-    /// (`PROTOPT_CONN_REUSE` unset).
+    /// the session let go of, and the transfer's own connection, with
+    /// nothing to carry, closed.
     fn exchange<H: Host>(
         &mut self,
         cx: &mut StepCx<'_, H>,
-        lease: &ConnLease,
+        lease: &mut ConnLease,
     ) -> Result<(), ErrorKind> {
         let mut ended = Ended::default();
         let mut session = None;
@@ -110,6 +137,8 @@ impl Request {
             trace::info(cx, format_args!("There are more than {n} entries"));
         }
         drop(session);
+        crate::multi::mstate::xfer_setup(cx, Directions::default());
+        lease.get().mark_close();
         result
     }
 
@@ -127,6 +156,18 @@ impl Request {
             format_args!("LDAP local: LDAP Vendor = {vendor} ; LDAP Version = {version}"),
         );
         trace::info_with(cx, &[b"LDAP local: ", &self.url_text]);
+        let limit = time_left(cx)?;
+        let mut sasl = None;
+        if library.has_sasl() {
+            let options = cx.easy().options();
+            let mut s = Sasl::new(&super::SASL, options.http.auth.0);
+            let login = options.line.login_options.as_deref();
+            super::parse_login_options(
+                &mut s,
+                login.or(self.url_options.as_deref()).unwrap_or_default(),
+            )?;
+            sasl = (s.preferred() != Mechs::NONE).then_some(s);
+        }
         let url = LocalUrl {
             text: &self.url_text,
             path: &self.path,
@@ -169,67 +210,99 @@ impl Request {
             }
         };
         let s = session.insert(made);
-        // WinLDAP has no connect timeout to set.
+        // WinLDAP has no timeouts to set.
         if let LocalSession::OpenLdap(s) = s {
-            s.set_network_timeout(NETWORK_TIMEOUT);
+            s.set_network_timeout(limit.unwrap_or(NETWORK_TIMEOUT));
+            if let Some(limit) = limit {
+                s.set_timeout(limit);
+            }
         }
         s.calls().set_version(Version::V3);
         s.calls().set_no_referrals();
-        if ssl {
-            match s {
-                LocalSession::OpenLdap(s) => self.secure_openldap(cx, lease, &mut **s)?,
-                LocalSession::Windows(s) => self.secure_windows(cx, lease, &mut **s)?,
+        let use_ssl = cx.easy().options().line.use_ssl;
+        match s {
+            LocalSession::OpenLdap(s) => {
+                s.set_max_incoming(super::MAX_INCOMING);
+                if ssl {
+                    self.secure_openldap(cx, lease, &mut **s)?;
+                } else if use_ssl != UseSsl::None {
+                    self.start_tls(cx, lease, &mut **s, use_ssl)?;
+                }
             }
-        } else if matches!(
-            cx.easy().options().line.use_ssl,
-            UseSsl::Control | UseSsl::All
-        ) {
-            return Err(trace::fail(
-                cx,
-                ErrorKind::NotBuiltIn,
-                format_args!("LDAP local: explicit TLS not supported"),
-            ));
+            LocalSession::Windows(s) if ssl => self.secure_windows(cx, lease, &mut **s)?,
+            LocalSession::Windows(_) => {
+                if matches!(use_ssl, UseSsl::Control | UseSsl::All) {
+                    return Err(trace::fail(
+                        cx,
+                        ErrorKind::NotBuiltIn,
+                        format_args!("LDAP local: explicit TLS not supported"),
+                    ));
+                }
+            }
         }
-        let secret = self.base.credentials.as_ref().map(|c| c.secret());
-        let user = secret.map(|s| s.user());
-        let password = secret.map(|s| s.password());
-        let auth = cx.easy().options().http.auth.0;
-        let bind = |s: &mut LocalSession| match s {
-            LocalSession::OpenLdap(s) => s.simple_bind(user, password),
-            LocalSession::Windows(s) => s.bind(WinBind::new(user, password, auth)),
-        };
-        let mut rc = bind(s);
-        // A bind in the clear refused in version 3 is tried in version 2.
-        if !ssl && rc != Code::SUCCESS {
-            s.calls().set_version(Version::V2);
-            rc = bind(s);
-        }
-        if rc != Code::SUCCESS {
-            let call: &[u8] = match s {
-                LocalSession::OpenLdap(_) => b"ldap_simple_bind_s",
-                LocalSession::Windows(_) => b"ldap_win_bind",
-            };
-            return Err(trace::fail_with(
-                cx,
-                ErrorKind::LdapCannotBind,
-                &[b"LDAP local: bind via ", call, b" ", library.describe(rc)],
-            ));
+        match (s, sasl) {
+            (LocalSession::OpenLdap(s), Some(sasl)) => self.bind_sasl(cx, &mut **s, sasl)?,
+            (s, _) => self.bind(cx, s, ssl)?,
         }
         crate::progress::reset(cx);
-        let (code, mut entries) = match s.calls().search(&search) {
-            Ok(found) => found,
-            Err(rc) => {
+        let s = session.as_mut().expect("made above").calls();
+        let id = s.search(&search).map_err(|rc| {
+            trace::fail_with(
+                cx,
+                self.mapped(rc, ErrorKind::LdapSearchFailed),
+                &[b"LDAP local: ldap_search ", library.describe(rc)],
+            )
+        })?;
+        loop {
+            let wait = time_left(cx).inspect_err(|_| s.abandon(id))?;
+            let came = match s.answer(id, wait) {
+                Answer::Entry(mut entries) => {
+                    Came::Read(self.write_entries(cx, &mut *entries, ended))
+                }
+                Answer::Other => Came::Read(Ok(())),
+                Answer::TimedOut => Came::Read(Err(ErrorKind::OperationTimedout)),
+                Answer::Failed(rc) => Came::Failed(rc),
+                Answer::End(code) => Came::End(code),
+            };
+            let code = match came {
+                Came::Read(Ok(())) => continue,
+                Came::Read(Err(kind)) => {
+                    s.abandon(id);
+                    return Err(kind);
+                }
+                Came::Failed(rc) => {
+                    ended.code = Some(rc);
+                    return Err(trace::fail_with(
+                        cx,
+                        self.mapped(rc, ErrorKind::RecvError),
+                        &[b"LDAP remote: ", library.describe(rc)],
+                    ));
+                }
+                Came::End(code) => code,
+            };
+            ended.code = Some(code);
+            cx.report_mut().set_reply_code(code.0);
+            if code != Code::SUCCESS && code != Code::SIZELIMIT_EXCEEDED {
                 return Err(trace::fail_with(
                     cx,
-                    ErrorKind::LdapSearchFailed,
-                    &[b"LDAP remote: ", library.describe(rc)],
+                    self.mapped(code, ErrorKind::LdapSearchFailed),
+                    &[b"LDAP remote: ", library.describe(code)],
                 ));
             }
-        };
-        ended.code = Some(code);
+            return Ok(());
+        }
+    }
+
+    /// Write each of the entries a message holds.
+    fn write_entries<H: Host>(
+        &mut self,
+        cx: &mut StepCx<'_, H>,
+        entries: &mut dyn Entries,
+        ended: &mut Ended,
+    ) -> Result<(), ErrorKind> {
         let pipeline = &mut self.base.pipeline;
         while entries.next_entry() {
-            let wrote = write_entry(&mut *entries, &mut |bytes| pipeline.body(cx, bytes));
+            let wrote = write_entry(entries, &mut |bytes| pipeline.body(cx, bytes));
             match wrote {
                 Ok(()) => {}
                 Err(Ldif::Write(kind)) => return Err(kind),
@@ -244,6 +317,202 @@ impl Request {
                 }
             }
             ended.entries += 1;
+        }
+        Ok(())
+    }
+
+    /// Map the codes C maps to their own errors, the library's own among
+    /// them, else `otherwise` (`ldap_map_error`).
+    fn mapped(&self, code: Code, otherwise: ErrorKind) -> ErrorKind {
+        match self.library.own_failure(code) {
+            Some(OwnFailure::NoMemory) => ErrorKind::OutOfMemory,
+            Some(OwnFailure::ServerDown) => ErrorKind::RecvError,
+            Some(OwnFailure::TimedOut) => ErrorKind::OperationTimedout,
+            None => super::map_error(code, otherwise),
+        }
+    }
+
+    /// Bind with the transfer's login, or as no one (`ldap_do_bind`).
+    fn bind<H: Host>(
+        &self,
+        cx: &mut StepCx<'_, H>,
+        s: &mut LocalSession,
+        ssl: bool,
+    ) -> Result<(), ErrorKind> {
+        let secret = self.base.credentials.as_ref().map(|c| c.secret());
+        let user = secret.map(|s| s.user());
+        let password = secret.map(|s| s.password());
+        let auth = cx.easy().options().http.auth.0;
+        let bind = |s: &mut LocalSession| match s {
+            LocalSession::OpenLdap(s) => s.simple_bind(user, password),
+            LocalSession::Windows(s) => s.bind(WinBind::new(user, password, auth)),
+        };
+        let mut rc = bind(s);
+        // A server without version 3 is bound to in version 2.
+        if !ssl && rc == Code::PROTOCOL_ERROR {
+            s.calls().set_version(Version::V2);
+            rc = bind(s);
+        }
+        cx.report_mut().set_reply_code(rc.0);
+        if rc == Code::SUCCESS {
+            return Ok(());
+        }
+        let (call, said): (&[u8], _) = match s {
+            LocalSession::OpenLdap(s) => (b"ldap_simple_bind_s", s.diagnostic()),
+            LocalSession::Windows(_) => (b"ldap_win_bind", None),
+        };
+        let otherwise = match secret {
+            Some(_) => ErrorKind::LoginDenied,
+            None => ErrorKind::LdapCannotBind,
+        };
+        let colon: &[u8] = if said.is_some() { b": " } else { b"" };
+        Err(trace::fail_with(
+            cx,
+            self.mapped(rc, otherwise),
+            &[
+                b"LDAP local: bind via ",
+                call,
+                b" ",
+                self.library.describe(rc),
+                colon,
+                said.as_deref().unwrap_or_default(),
+            ],
+        ))
+    }
+
+    /// Bind by SASL, with the best mechanism the server's root offers and
+    /// the login options allow (`ldap_perform_sasl`).
+    fn bind_sasl<H: Host>(
+        &self,
+        cx: &mut StepCx<'_, H>,
+        s: &mut dyn OpenLdapSession,
+        mut sasl: Sasl,
+    ) -> Result<(), ErrorKind> {
+        let sasl = &mut sasl;
+        match s.search_whole(&super::mechs_search()?) {
+            Ok((code, mut entries)) => {
+                cx.report_mut().set_reply_code(code.0);
+                while entries.next_entry() {
+                    while let Some(attr) = entries
+                        .next_attribute()
+                        .map_err(|_| ErrorKind::OutOfMemory)?
+                    {
+                        for value in attr.values.into_iter().flatten() {
+                            sasl.offers(super::mechanism(value));
+                        }
+                    }
+                }
+            }
+            Err(rc) => {
+                cx.report_mut().set_reply_code(rc.0);
+                return Err(self.mapped(rc, ErrorKind::LoginDenied));
+            }
+        }
+        if !self.with_sasl(cx, |sx| sasl.can_authenticate(sx)) {
+            return Err(ErrorKind::LoginDenied);
+        }
+        let mut progress = self.with_sasl(cx, |sx| sasl.start(sx, true));
+        if matches!(progress, Ok(Progress::Idle)) {
+            self.with_sasl(cx, |sx| sasl.blocked(sx));
+        }
+        loop {
+            let send = match progress.map_err(|e| super::sasl_failed(&mut cx.login_cx(), e))? {
+                Progress::Done(_) => return Ok(()),
+                Progress::Idle => return Err(ErrorKind::LoginDenied),
+                Progress::Sends(send) => send,
+            };
+            let current = sasl.current().unwrap_or_default().as_bytes();
+            let cancels = matches!(send, sasl::Send::Cancel);
+            let (code, cred) = match &send {
+                sasl::Send::Auth { mech, initial } => {
+                    s.sasl_bind(Mech::Sasl(mech.as_bytes()), initial.as_deref())
+                }
+                sasl::Send::Continue(resp) => s.sasl_bind(Mech::Sasl(current), Some(&resp[..])),
+                sasl::Send::Cancel => s.sasl_bind(Mech::Null, None),
+            };
+            let said = super::sasl_code(code);
+            // How a cancel is answered is not looked at.
+            let ok = cancels || said != sasl::Code::Other;
+            self.with_sasl(cx, |sx| sasl.sent(sx, ok));
+            if !cancels {
+                cx.report_mut().set_reply_code(code.0);
+            }
+            if !ok {
+                return Err(self.mapped(code, ErrorKind::LoginDenied));
+            }
+            // A challenge the server did not give
+            // (`ldap_sasl_get_message`).
+            if said == sasl::Code::Continue && sasl.wants_challenge() && cred.is_none() {
+                return Err(ErrorKind::WeirdServerReply);
+            }
+            let message = cred.unwrap_or_default();
+            progress = self.with_sasl(cx, |sx| sasl.step(sx, said, &message));
+        }
+    }
+
+    /// Run `f` with what SASL's steps read: the transfer's credentials and
+    /// what its options say of its login.
+    fn with_sasl<H: Host, R>(
+        &self,
+        cx: &mut StepCx<'_, H>,
+        f: impl FnOnce(&mut sasl::Ctx<'_>) -> R,
+    ) -> R {
+        let options = cx.easy().options();
+        let (sasl_ir, delegation) = (options.line.sasl_ir, options.login.delegation);
+        let mut cx = cx.login_cx();
+        let libraries = cx.libraries();
+        let mut random = |out: &mut [u8]| libraries.random(out).map_err(|_| ());
+        let mut say = |to: sasl::Say, args: core::fmt::Arguments<'_>| match to {
+            sasl::Say::Debug => cx.debug_info(args),
+            sasl::Say::Info => cx.info(args),
+        };
+        f(&mut sasl::Ctx {
+            creds: self.base.credentials.as_ref().map(Credentials::secret),
+            sasl_ir,
+            host: self.base.peer().name(),
+            port: self.base.peer().port(),
+            random: &mut random,
+            security: libraries.security,
+            delegation,
+            said: &mut say,
+        })
+    }
+
+    /// Upgrade OpenLDAP's session to TLS, the peer checked as the
+    /// connection's TLS settings say; refused, the exchange goes on in the
+    /// clear if TLS is only tried (`ldap_do_starttls`).
+    fn start_tls<H: Host>(
+        &self,
+        cx: &mut StepCx<'_, H>,
+        lease: &ConnLease,
+        s: &mut dyn OpenLdapSession,
+        use_ssl: UseSsl,
+    ) -> Result<(), ErrorKind> {
+        let identity = lease
+            .conn()
+            .net_route()
+            .and_then(|route| route.upgrade().map(|t| &**t));
+        let tls = &cx.easy().options().tls;
+        // An option the library refuses is passed over, as in C: the
+        // upgrade then fails or checks the peer as the library would.
+        let require = if identity.map_or(tls.verify_peer, |i| i.verify_peer) {
+            if let Some(ca) = identity.and_then(|i| i.ca_file()) {
+                let _refused = s.set_ca_file(ca);
+            }
+            RequireCert::Demand
+        } else {
+            RequireCert::Never
+        };
+        let _refused = s.set_require_cert(require);
+        let _refused = s.new_tls_context();
+        let rc = s.start_tls();
+        cx.report_mut().set_reply_code(rc.0);
+        if rc != Code::SUCCESS && use_ssl != UseSsl::Try {
+            return Err(trace::fail_with(
+                cx,
+                self.mapped(rc, ErrorKind::UseSslFailed),
+                &[b"LDAP local: StartTLS failed: ", self.library.describe(rc)],
+            ));
         }
         Ok(())
     }
@@ -318,6 +587,16 @@ impl Request {
                 ],
             ));
         }
+        if let Err(rc) = s.new_tls_context() {
+            return Err(trace::fail_with(
+                cx,
+                ErrorKind::SslCertproblem,
+                &[
+                    b"LDAP local: ERROR creating TLS context: ",
+                    library.describe(rc),
+                ],
+            ));
+        }
         Ok(())
     }
 
@@ -371,7 +650,7 @@ pub(crate) enum Ldif {
 /// Write the entry `entries` is at as `lib/ldap.c` writes LDIF, a write
 /// for each of C's: its name, then each attribute's values, each on a
 /// line of its own and in base64 where binary or not safe as they are,
-/// and a blank line after each attribute, none after the entry.
+/// and a blank line after each attribute, and after the entry.
 pub(crate) fn write_entry(
     entries: &mut dyn Entries,
     write: &mut dyn FnMut(&[u8]) -> Result<(), ErrorKind>,
@@ -427,7 +706,17 @@ pub(crate) fn write_entry(
         }
         w(b"\n")?;
     }
-    Ok(())
+    w(b"\n")
+}
+
+/// How long the library may wait: what is left of the transfer's time
+/// now, none for no limit; a time that is up fails (`ldap_do_timeout`).
+fn time_left<H: Host>(cx: &StepCx<'_, H>) -> Result<Option<Duration>, ErrorKind> {
+    match cx.time_left_at(cx.clock_now()) {
+        TimeLeft::Unlimited => Ok(None),
+        TimeLeft::Remaining(left) => Ok(Some(left)),
+        TimeLeft::Expired(_) => Err(ErrorKind::OperationTimedout),
+    }
 }
 
 impl crate::proto::Phases for Request {

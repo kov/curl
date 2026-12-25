@@ -84,9 +84,9 @@ witness: curl-core ldap::low_url::tests::a_url_is_refused_as_c_refuses_it
 file: crates/curl-core/src/proto/ldap/local.rs
 witness: curl-core proto::ldap::local::tests::a_windows_bind_is_made_as_ldap_win_bind_makes_it
 --- old
-                LocalSession::Windows(_) => b"ldap_win_bind",
+            LocalSession::Windows(_) => (b"ldap_win_bind", None),
 --- new
-                LocalSession::Windows(_) => b"ldap_simple_bind_s",
+            LocalSession::Windows(_) => (b"ldap_simple_bind_s", None),
 
 === C's LDAP URL parser takes a part that is not UTF-8 in the Unicode build
 file: crates/curl-core/src/ldap/low_url.rs

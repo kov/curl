@@ -1,10 +1,14 @@
-//! LDAP's messages as a server sends them, for the tests' fake servers.
+//! LDAP's messages as a server sends them, for the tests' fake servers,
+//! and a search's answer as the tests read it.
 
 #![allow(clippy::disallowed_methods, clippy::disallowed_macros)]
 
 use std::io::{Read as _, Write as _};
 use std::net::{TcpListener, TcpStream};
 use std::thread;
+use std::time::Duration;
+
+use curl_core::ldap::{Answer, Code, Entries, LocalCalls, MsgId};
 
 /// A BER element: `tag`, its length and `content`.
 pub(crate) fn ber(tag: u8, content: &[u8]) -> Vec<u8> {
@@ -124,4 +128,38 @@ pub(crate) fn finds_two(op: u8, id: u8, code: u8) -> Vec<Vec<u8>> {
 /// The operations' tags of the requests a server was sent.
 pub(crate) fn ops(got: &[(u8, Vec<u8>)]) -> Vec<u8> {
     got.iter().map(|(op, _)| *op).collect()
+}
+
+/// The next message of the search `id`, an entry's.
+pub(crate) fn entry(session: &mut dyn LocalCalls, id: MsgId) -> Box<dyn Entries + '_> {
+    match session.answer(id, Some(Duration::from_secs(10))) {
+        Answer::Entry(mut e) => {
+            assert!(e.next_entry());
+            e
+        }
+        other => panic!("{}", named(&other)),
+    }
+}
+
+/// How the search `id` ends, its entries and the rest passed over.
+pub(crate) fn end(session: &mut dyn LocalCalls, id: MsgId) -> (usize, Code) {
+    let mut entries = 0;
+    loop {
+        match session.answer(id, Some(Duration::from_secs(10))) {
+            Answer::Entry(_) => entries += 1,
+            Answer::Other => {}
+            Answer::End(code) => return (entries, code),
+            other => panic!("{}", named(&other)),
+        }
+    }
+}
+
+pub(crate) fn named(a: &Answer<'_>) -> String {
+    match a {
+        Answer::TimedOut => "timed out".to_owned(),
+        Answer::Failed(code) => format!("failed {code:?}"),
+        Answer::Entry(_) => "an entry".to_owned(),
+        Answer::End(code) => format!("the end {code:?}"),
+        Answer::Other => "another".to_owned(),
+    }
 }

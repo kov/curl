@@ -5004,19 +5004,25 @@ instead, and so does the rewrite: `Libraries.ldap` is an `LdapLibrary`, `Fd` for
 `Local` for `proto/ldap/local.rs` over the `Local` traits, which WinLDAP's binding answers too.
 The whole exchange is DO's, blocking in each library call as C's `ldap_do` does: the library
 opens a connection of its own to the host and port the transfer's connection reached (which
-carries nothing and is closed after), sets C's options, binds (again in version 2 if refused in
-the clear), searches, and the entries are written as `lib/ldap.c`'s LDIF, which differs from
-`openldap.c`'s: an attribute with no values is an empty line alone, no blank line ends an entry,
-and a size-limited search says how many entries came. What differs by library is the library's
-to say: its URL parser (`parse_url`, handed the URL's text and its path and query; WinLDAP has
-none, so C's own `ldap_url_parse_low` is the core's `ldap::parse_url_low`), and the kind of
-session it opens (`LocalSession`), whose trait holds that library's settings and bind and no
-other's. `OpenLdap` (`OpenLdapSession`) has a connect timeout, the CA file and certificate checks
-as `LDAP_OPT_X_TLS` options, and a simple bind; `Windows` (`WinLdapSession`) is made for TLS,
-turns `LDAP_OPT_SSL` on, leaves the peer to the system's store or a callback accepting any
-certificate where it is not checked, and binds as `ldap_win_bind` chooses (`WinBind`: a simple
-bind with the login, an SSPI one with it, or one as the process's user). What both have
-(`LocalCalls`: the version, referrals, the search) is reached through `LocalSession::calls`.
+carries nothing and is closed after), sets C's options, binds (again in version 2 where the server
+speaks no version 3 in the clear), sends the search and waits for its messages one by one, no
+longer than the transfer's time lets it: each entry is written as it comes, as LDIF, a referral is
+passed over, and a search that takes the time left or whose entry cannot be written is abandoned.
+A failing code is the transfer's response code, and its error C's for that code (`mapped`); the
+codes the library makes itself are numbered by each library its own way, so it says which one a
+code is (`Local::own_failure`). What differs by library is the library's to say: its URL parser
+(`parse_url`, handed the URL's text and its path and query; WinLDAP has none, so C's own
+`ldap_url_parse_low` is the core's `ldap::parse_url_low`), whether it binds by SASL (`has_sasl`),
+and the kind of session it opens (`LocalSession`), whose trait holds that library's settings and
+bind and no other's. `OpenLdap` (`OpenLdapSession`) has timeouts, a limit on what it reads, the CA
+file and certificate checks as `LDAP_OPT_X_TLS` options, which hold in a TLS context made of them,
+STARTTLS for `--ssl`, a simple bind, and a SASL one where the login options ask for a mechanism
+(`bind_sasl`, the same `Sasl` as `openldap.c`'s path, each step waited for); `Windows`
+(`WinLdapSession`) is made for TLS, turns `LDAP_OPT_SSL` on, leaves the peer to the system's store
+or a callback accepting any certificate where it is not checked, and binds as `ldap_win_bind`
+chooses (`WinBind`: a simple bind with the login, an SSPI one with it, or one as the process's
+user). What both have (`LocalCalls`: the version, referrals, the search and its messages) is
+reached through `LocalSession::calls`.
 WinLDAP's binding makes C's `TCHAR` calls: the ANSI ones, or in the Unicode build the wide ones,
 with the strings converted from UTF-8 and back; there C's parser refuses a part that is not
 UTF-8 where it reads it (`parse_url_low`'s `utf8`, which the binding sets as it sets its calls).

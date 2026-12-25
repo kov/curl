@@ -21,19 +21,20 @@ fn search() -> Search {
 
 /// A session of the library's own reaches the host and port it is
 /// given, binds and searches there, each call waiting for its answer;
-/// the entries of the answer are read in turn with their attributes and
-/// values, and the session unbinds as it is dropped.
+/// the entries of the answer are read as they come with their attributes
+/// and values, and the session unbinds as it is dropped.
 #[test]
 fn a_session_binds_and_searches_on_a_connection_of_its_own() {
     let (port, server) = serve(|op, id| finds_two(op, id, 0));
     let mut session = open(port);
     session.set_network_timeout(Duration::from_secs(10));
+    session.set_timeout(Duration::from_millis(9999));
+    session.set_max_incoming(256 * 1024);
     session.set_version(Version::V3);
     session.set_no_referrals();
     assert_eq!(session.simple_bind(None, None), Code::SUCCESS);
-    let (code, mut found) = session.search(&search()).unwrap();
-    assert_eq!(code, Code::SUCCESS);
-    assert!(found.next_entry());
+    let id = session.search(&search()).unwrap();
+    let mut found = entry(&mut *session, id);
     assert_eq!(found.dn().unwrap(), b"cn=a,dc=x");
     let a = found.next_attribute().unwrap().unwrap();
     assert_eq!(
@@ -47,7 +48,9 @@ fn a_session_binds_and_searches_on_a_connection_of_its_own() {
         "an attribute without values"
     );
     assert!(found.next_attribute().unwrap().is_none());
-    assert!(found.next_entry());
+    assert!(!found.next_entry());
+    drop(found);
+    let mut found = entry(&mut *session, id);
     assert_eq!(found.dn().unwrap(), b"cn=c,dc=x");
     let a = found.next_attribute().unwrap().unwrap();
     assert_eq!(
@@ -58,6 +61,7 @@ fn a_session_binds_and_searches_on_a_connection_of_its_own() {
     assert!(!found.next_entry());
     assert!(!found.next_entry(), "and none after");
     drop(found);
+    assert_eq!(end(&mut *session, id), (0, Code::SUCCESS));
     drop(session);
     // The bind, the search, the unbind.
     assert_eq!(ops(&server.join().unwrap()), [0x60, 0x63, 0x42]);
@@ -70,12 +74,8 @@ fn a_search_cut_short_gives_what_came() {
     let mut session = open(port);
     session.set_version(Version::V3);
     assert_eq!(session.simple_bind(None, None), Code::SUCCESS);
-    let (code, mut found) = session.search(&search()).unwrap();
-    assert_eq!(code, Code::SIZELIMIT_EXCEEDED);
-    assert!(found.next_entry());
-    assert!(found.next_entry());
-    assert!(!found.next_entry());
-    drop(found);
+    let id = session.search(&search()).unwrap();
+    assert_eq!(end(&mut *session, id), (2, Code::SIZELIMIT_EXCEEDED));
     drop(session);
     server.join().unwrap();
 }
@@ -84,7 +84,7 @@ fn a_search_cut_short_gives_what_came() {
 #[test]
 fn refusals_are_the_server_s_codes() {
     let (port, server) = serve(|op, id| match op {
-        0x60 => vec![ldap_message(id, &result_op(0x61, 49, b""))],
+        0x60 => vec![ldap_message(id, &result_op(0x61, 49, b"no such user"))],
         _ => Vec::new(),
     });
     let mut session = open(port);
@@ -93,6 +93,7 @@ fn refusals_are_the_server_s_codes() {
         session.simple_bind(Some(b"cn=me"), Some(b"pw")),
         Code::INVALID_CREDENTIALS
     );
+    assert_eq!(session.diagnostic().as_deref(), Some(&b"no such user"[..]));
     drop(session);
     server.join().unwrap();
 
@@ -104,8 +105,86 @@ fn refusals_are_the_server_s_codes() {
     let mut session = open(port);
     session.set_version(Version::V3);
     assert_eq!(session.simple_bind(None, None), Code::SUCCESS);
-    assert_eq!(session.search(&search()).err(), Some(Code(32)));
+    let id = session.search(&search()).unwrap();
+    assert_eq!(end(&mut *session, id), (0, Code(32)));
+    assert_eq!(session.search_whole(&search()).err(), Some(Code(32)));
     drop(session);
+    server.join().unwrap();
+}
+
+/// The server's root is searched with its whole answer waited for, and a
+/// SASL bind gives the code and the credentials it is answered with, a
+/// challenge's among them.
+#[test]
+fn a_sasl_bind_gives_the_server_s_credentials() {
+    let (port, server) = serve(|op, id| match op {
+        0x60 => {
+            let mut content = ber(0x0a, &[14]);
+            content.extend_from_slice(&ber(0x04, b""));
+            content.extend_from_slice(&ber(0x04, b""));
+            content.extend_from_slice(&ber(0x87, b"<1@x>"));
+            vec![ldap_message(id, &ber(0x61, &content))]
+        }
+        _ => finds_two(op, id, 0),
+    });
+    let mut session = open(port);
+    session.set_version(Version::V3);
+    let (code, mut found) = session.search_whole(&search()).unwrap();
+    assert_eq!(code, Code::SUCCESS);
+    assert!(found.next_entry() && found.next_entry() && !found.next_entry());
+    drop(found);
+    assert_eq!(
+        session.sasl_bind(Mech::Sasl(b"CRAM-MD5"), None),
+        (Code::SASL_BIND_IN_PROGRESS, Some(b"<1@x>".to_vec()))
+    );
+    drop(session);
+    let got = server.join().unwrap();
+    assert_eq!(ops(&got), [0x63, 0x60, 0x42]);
+    assert!(got[1].1.windows(8).any(|w| w == b"CRAM-MD5"), "{got:?}");
+}
+
+/// A referral is another message, passed over; an answer that does not
+/// come in the time given has timed out, and the search is given up; one
+/// broken off fails with the library's code for a server gone.
+#[test]
+fn an_answer_is_waited_for_as_long_as_it_is_let() {
+    let (port, server) = serve(|op, id| match op {
+        0x60 => vec![ldap_message(id, &result_op(0x61, 0, b""))],
+        0x63 => vec![ldap_message(id, &ber(0x73, &ber(0x04, b"ldap://h/")))],
+        _ => Vec::new(),
+    });
+    let mut session = open(port);
+    session.set_version(Version::V3);
+    assert_eq!(session.simple_bind(None, None), Code::SUCCESS);
+    let id = session.search(&search()).unwrap();
+    let answer = session.answer(id, Some(Duration::from_secs(10)));
+    assert!(matches!(answer, Answer::Other), "{}", named(&answer));
+    drop(answer);
+    let answer = session.answer(id, Some(Duration::from_millis(20)));
+    assert!(matches!(answer, Answer::TimedOut), "{}", named(&answer));
+    drop(answer);
+    session.abandon(id);
+    drop(session);
+    assert_eq!(ops(&server.join().unwrap()), [0x60, 0x63, 0x50, 0x42]);
+
+    let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let server = std::thread::spawn(move || drop(curl_core::test_server::accept(&listener)));
+    let mut session = open(port);
+    let failed = match session.search(&search()) {
+        Err(code) => code,
+        Ok(id) => match session.answer(id, Some(Duration::from_secs(10))) {
+            Answer::Failed(code) => code,
+            other => panic!("{}", named(&other)),
+        },
+    };
+    assert_eq!(LEGACY.own_failure(failed), Some(OwnFailure::ServerDown));
+    assert_eq!(
+        LEGACY.own_failure(Code::NO_MEMORY),
+        Some(OwnFailure::NoMemory)
+    );
+    assert_eq!(LEGACY.own_failure(Code(-5)), Some(OwnFailure::TimedOut));
+    assert_eq!(LEGACY.own_failure(Code::INVALID_CREDENTIALS), None);
     server.join().unwrap();
 }
 
@@ -125,6 +204,14 @@ fn the_tls_options_are_taken() {
     assert_eq!(session.set_require_cert(RequireCert::Demand), Ok(()));
     assert_eq!(session.set_require_cert(RequireCert::Never), Ok(()));
     assert_eq!(session.set_tls_hard(), Ok(()));
+    // The context is made of the options: a CA file that is not there
+    // fails it.
+    if cfg!(not(target_vendor = "apple")) {
+        assert_eq!(session.new_tls_context(), Err(Code(-1)));
+    }
+    let mut session = open(9);
+    assert_eq!(session.set_require_cert(RequireCert::Never), Ok(()));
+    assert_eq!(session.new_tls_context(), Ok(()));
 }
 
 /// The vendor is the headers' and the version the library's; Apple's

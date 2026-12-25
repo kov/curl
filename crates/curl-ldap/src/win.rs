@@ -16,11 +16,13 @@
 use core::ffi::{CStr, c_char, c_void};
 use core::marker::PhantomData;
 use core::ptr;
+use std::time::Duration;
 
 use curl_alloc::{OutOfMemory, TryVec as _};
 use curl_core::ldap::{
-    Attribute, Code, Entries, Local, LocalCalls, LocalSession, LocalUrl, LowUrlError, NoName,
-    Opened, Scope, Search, SspiMethod, UrlError, Version, WinBind, WinLdapSession, parse_url_low,
+    Answer, Attribute, Code, Entries, Local, LocalCalls, LocalSession, LocalUrl, LowUrlError,
+    MsgId, NoName, Opened, OwnFailure, Scope, Search, SspiMethod, UrlError, Version, WinBind,
+    WinLdapSession, parse_url_low,
 };
 use windows_sys::Win32::Networking::Ldap as sys;
 use windows_sys::Win32::Security::Authentication::Identity::{
@@ -96,6 +98,19 @@ impl Local for WinLdap {
         // SAFETY: a C string of the library's, which lives as it is
         // loaded, as long as the process.
         unsafe { CStr::from_ptr(s.cast::<c_char>()) }.to_bytes()
+    }
+
+    fn own_failure(&self, code: Code) -> Option<OwnFailure> {
+        match code.0 {
+            sys::LDAP_NO_MEMORY => Some(OwnFailure::NoMemory),
+            sys::LDAP_SERVER_DOWN => Some(OwnFailure::ServerDown),
+            sys::LDAP_TIMEOUT => Some(OwnFailure::TimedOut),
+            _ => None,
+        }
+    }
+
+    fn has_sasl(&self) -> bool {
+        false
     }
 
     fn open(&self, host: &[u8], port: u16, secured: bool) -> Result<LocalSession, Opened> {
@@ -204,15 +219,14 @@ impl LocalCalls for Session {
         unsafe { self.set_raw(sys::LDAP_OPT_REFERRALS, ptr::null()) };
     }
 
-    fn search(&mut self, search: &Search) -> Result<(Code, Box<dyn Entries + '_>), Code> {
+    fn search(&mut self, search: &Search) -> Result<MsgId, Code> {
         let scope = match search.scope {
             Scope::Base => sys::LDAP_SCOPE_BASE,
             Scope::OneLevel => sys::LDAP_SCOPE_ONELEVEL,
             Scope::Subtree => sys::LDAP_SCOPE_SUBTREE,
             Scope::Subordinate => unreachable!("C's parser reads no such scope"),
         };
-        let mut res: *mut sys::LDAPMessage = ptr::null_mut();
-        let rc = if self.wide {
+        let id = if self.wide {
             let z = |s: &[u8]| text(s, wide_terminated);
             let dn = search.dn.as_deref().map(z).transpose()?;
             let filter = search.filter.as_deref().map(z).transpose()?;
@@ -228,10 +242,8 @@ impl LocalCalls for Session {
             let list = list.as_ref().map_or(ptr::null(), |l| l.as_ptr());
             // SAFETY: a live session; NULL or wide C strings, and NULL or
             // a NULL-terminated list of them, which live across the call
-            // and which the library only reads; where the answer goes.
-            unsafe {
-                sys::ldap_search_sW(self.ld, c(&dn), scope, c(&filter), list, 0, &raw mut res)
-            }
+            // and which the library only reads.
+            unsafe { sys::ldap_searchW(self.ld, c(&dn), scope, c(&filter), list, 0) }
         } else {
             let z = |s: &[u8]| text(s, terminated);
             let dn = search.dn.as_deref().map(z).transpose()?;
@@ -250,11 +262,43 @@ impl LocalCalls for Session {
                 .map_or(ptr::null(), |l| l.as_ptr().cast::<*const i8>());
             // SAFETY: a live session; NULL or C strings, and NULL or a
             // NULL-terminated list of them, which live across the call and
-            // which the library only reads; where the answer goes.
-            unsafe {
-                sys::ldap_search_sA(self.ld, c(&dn), scope, c(&filter), list, 0, &raw mut res)
-            }
+            // which the library only reads.
+            unsafe { sys::ldap_searchA(self.ld, c(&dn), scope, c(&filter), list, 0) }
         };
+        if id == u32::MAX {
+            // SAFETY: the calling thread's last code.
+            return Err(Code(unsafe { sys::LdapGetLastError() } as i32));
+        }
+        // The id's bits, which the library takes back as they are.
+        Ok(MsgId(id as i32))
+    }
+
+    fn answer(&mut self, id: MsgId, wait: Option<Duration>) -> Answer<'_> {
+        let tv = wait.map(|d| sys::LDAP_TIMEVAL {
+            // A time past the type's is as good as its last.
+            tv_sec: i32::try_from(d.as_secs()).unwrap_or(i32::MAX),
+            tv_usec: i32::try_from(d.subsec_micros()).expect("below a million"),
+        });
+        let mut res: *mut sys::LDAPMessage = ptr::null_mut();
+        // SAFETY: a live session; NULL or how long to wait; where the
+        // message goes.
+        let kind = unsafe {
+            sys::ldap_result(
+                self.ld,
+                id.0 as u32,
+                sys::LDAP_MSG_ONE,
+                tv.as_ref().map_or(ptr::null(), ptr::from_ref),
+                &raw mut res,
+            )
+        };
+        if kind == 0 {
+            return Answer::TimedOut;
+        }
+        if kind == u32::MAX || res.is_null() {
+            // C asks for `LDAP_OPT_RESULT_CODE`, which WinLDAP has not.
+            return Answer::Failed(Code(sys::LDAP_OTHER));
+        }
+        // Freed as this is dropped, whatever it is.
         let found = Found {
             ld: self.ld,
             wide: self.wide,
@@ -268,18 +312,25 @@ impl LocalCalls for Session {
             vals: ptr::null_mut(),
             session: PhantomData,
         };
-        let code = Code(rc as i32);
-        if code != Code::SUCCESS && code.0 != sys::LDAP_SIZELIMIT_EXCEEDED {
-            // What was found, if anything, is freed with `found`.
-            return Err(code);
-        }
-        match curl_alloc::try_box(found) {
-            Ok(b) => {
-                let b: Box<dyn Entries + '_> = b;
-                Ok((code, b))
+        match kind as i32 {
+            sys::LDAP_RES_SEARCH_ENTRY => match curl_alloc::try_box(found) {
+                Ok(b) => Answer::Entry(b),
+                Err(OutOfMemory) => Answer::Failed(NO_MEMORY),
+            },
+            sys::LDAP_RES_SEARCH_RESULT => {
+                // SAFETY: a live session, and its message, not freed by
+                // the call.
+                let code = unsafe { sys::ldap_result2error(self.ld, res, 0) };
+                Answer::End(Code(code as i32))
             }
-            Err(OutOfMemory) => Err(NO_MEMORY),
+            _ => Answer::Other,
         }
+    }
+
+    fn abandon(&mut self, id: MsgId) {
+        // As C, the answer is not looked at: the session is let go of next.
+        // SAFETY: a live session.
+        unsafe { sys::ldap_abandon(self.ld, id.0 as u32) };
     }
 }
 

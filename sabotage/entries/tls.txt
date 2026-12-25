@@ -730,8 +730,10 @@ witness: curl-core proto::http::tests::tls::a_transfer_checking_the_peer_s_statu
 file: crates/curl-core/src/conn/tls.rs
 witness: curl-core conn::tls::tests::only_a_session_whose_handshake_is_done_is_said_goodbye
 --- old
+        // after, which C's says goodbye to.
         if !matches!(self.peer_state, PeerState::Open { .. }) {
 --- new
+        // after, which C's says goodbye to.
         if matches!(self.peer_state, PeerState::Shaking) {
 
 === a certificate name with a trailing dot names the host without it
@@ -1007,10 +1009,11 @@ witness: curl-core conn::tls::tests::a_session_whose_read_or_write_failed_is_ask
 file: crates/curl-core/src/conn/tls.rs
 witness: curl-core conn::tls::tests::a_session_whose_read_or_write_failed_is_asked_nothing_more
 --- old
-        if let PeerState::Broken = self.peer_state {
-            return Some(Ok(Handshake::Done));
-        }
+        // Only an open session says goodbye, as in `shutdown`.
+        if !matches!(self.peer_state, PeerState::Open { .. }) {
 --- new
+        // Only an open session says goodbye, as in `shutdown`.
+        if !matches!(self.peer_state, PeerState::Open { .. } | PeerState::Broken) {
 
 === a broken TLS session is read from and written to again
 file: crates/curl-core/src/conn/tls.rs
@@ -1140,3 +1143,14 @@ witness: curl-core proto::http::tests::tls::a_request_goes_as_early_data_where_t
         cx.of(*filter, format_args!("cf_connect() -> {code}, done={done}"));
 --- new
         let _ = (code, done);
+
+=== TLS taken off in place says goodbye though its handshake is not done
+file: crates/curl-core/src/conn/tls.rs
+witness: curl-core conn::tls::tests::a_session_not_open_is_cleared_unasked
+features: test-util,debug-hooks
+--- old
+        // Only an open session says goodbye, as in `shutdown`.
+        if !matches!(self.peer_state, PeerState::Open { .. }) {
+--- new
+        // Only an open session says goodbye, as in `shutdown`.
+        if let PeerState::Broken = self.peer_state {

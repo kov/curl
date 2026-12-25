@@ -510,8 +510,8 @@ impl Layer for TlsLayer {
         if self.filter != Component::Ssl {
             return None;
         }
-        // A broken session's goodbye is over unsaid, as `shutdown`'s.
-        if let PeerState::Broken = self.peer_state {
+        // Only an open session says goodbye, as in `shutdown`.
+        if !matches!(self.peer_state, PeerState::Open { .. }) {
             return Some(Ok(Handshake::Done));
         }
         Some(self.call(cx, below, |session, io| session.shutdown(io, goodbye)))
@@ -974,6 +974,36 @@ mod tests {
         // the transfer's as it came: none is kept to name.
         assert_eq!(layer.query(LayerQuery::Spent), Some(LayerAnswer::Spent));
         assert_eq!(layer.query(LayerQuery::Failure), None);
+    }
+
+    /// TLS taken off in place before its handshake was done goes without a
+    /// goodbye (`ssl_cf_shutdown`, which asks only a connected filter).
+    #[test]
+    fn a_session_not_open_is_cleared_unasked() {
+        let clock = ManualClock::new().unwrap();
+        let at = std::net::SocketAddr::from(([127, 0, 0, 1], 1));
+        let mut net = FakeNet::new(clock)
+            .with_peer(at, Peer::Accepts)
+            .with_conversation(at, Conversation::new(b"", false));
+        let socket = crate::conn::io::dial(&mut net, at);
+        let reached = std::sync::Arc::new(curl_alloc::Lock::new(Vec::new()));
+        let session = Answering {
+            recv: Ends::Fine,
+            send: Ends::Fine,
+            reached: std::sync::Arc::clone(&reached),
+        };
+        let mut layer = TlsLayer::boxed(
+            try_box(session).unwrap(),
+            Vec::new(),
+            SessionPeer::testing(),
+            OwnSessions::default(),
+            Component::Ssl,
+        )
+        .unwrap();
+        let below = Below::new(&mut [], &*socket);
+        let cleared = layer.clear_tls(&mut Noting(None), below, crate::tls::Goodbye::Mutual);
+        assert_eq!(cleared, Some(Ok(Handshake::Done)));
+        assert!(!reached.lock().unwrap().contains(&"shutdown"));
     }
 
     /// An open session whose read or write failed fatally is asked

@@ -250,3 +250,13 @@ witness: curl-core proto::http::tests::hsts::a_handle_that_leaves_a_share_keeps_
 --- new
             for file in caches.hsts_files.iter().take(0) {
                 let mut named = Vec::new();
+
+=== a cache whose last file was read in part is written to the one before
+file: crates/curl-core/src/hsts.rs
+witness: curl-core hsts::tests::a_last_file_read_in_part_leaves_no_file_to_write
+features: test-util debug-hooks
+--- old
+        self.names.retain(|n| n != path);
+        self.forgotten = true;
+--- new
+        self.names.retain(|n| n != path);

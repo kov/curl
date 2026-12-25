@@ -299,7 +299,8 @@ impl From<OutOfMemory> for LoadError {
 #[derive(Debug, Default)]
 pub(crate) struct WholeFiles {
     names: Vec<Vec<u8>>,
-    /// The last read is not written back unless it is named again.
+    /// The last read was not read whole, or is not to be written back:
+    /// neither it nor one read before it is, unless named.
     forgotten: bool,
 }
 
@@ -310,6 +311,7 @@ impl WholeFiles {
         let mut name = Vec::new();
         name.try_extend_from_slice(path)?;
         self.names.retain(|n| n != path);
+        self.forgotten = true;
         Ok(name)
     }
 
@@ -1023,6 +1025,34 @@ mod tests {
             assert_eq!(hosts, kept, "{len} bytes, last {last}");
         }
         std::fs::remove_file(&path).unwrap();
+    }
+
+    /// A cache whose last file was not read whole has no file to be
+    /// written back to unnamed: not the one read whole before it, whose
+    /// entries it would lose and which would be given the other's.
+    #[test]
+    fn a_last_file_read_in_part_leaves_no_file_to_write() {
+        let named = |n: &str| {
+            std::env::temp_dir().join(format!("curl-core-hsts-{n}-{}", std::process::id()))
+        };
+        let (whole, bad) = (named("whole"), named("bad"));
+        std::fs::write(&whole, b"one.example \"20991231 10:00:00\"\n").unwrap();
+        std::fs::write(&bad, vec![b'x'; MAX_LINE + 1]).unwrap();
+        let (at, bad_at) = (
+            whole.as_os_str().as_encoded_bytes(),
+            bad.as_os_str().as_encoded_bytes(),
+        );
+        let mut h = Hsts::default();
+        h.load(at, NOW).unwrap();
+        assert_eq!(h.file(None), Some(at));
+        assert_eq!(h.load(bad_at, NOW), Err(LoadError::TooLarge));
+        assert_eq!(h.file(None), None);
+        assert_eq!(h.file(Some(bad_at)), None);
+        assert_eq!(h.file(Some(at)), Some(at), "named, it is written");
+        h.load(at, NOW).unwrap();
+        assert_eq!(h.file(None), Some(at), "read whole again");
+        std::fs::remove_file(&whole).unwrap();
+        std::fs::remove_file(&bad).unwrap();
     }
 
     /// unit3200: `Curl_get_line` over each of the program's files, read

@@ -1117,6 +1117,26 @@ fn a_sasl_challenge_is_answered_in_another_bind() {
     assert_eq!(ran.result, Err(ErrorKind::WeirdServerReply));
 }
 
+/// A server that ends the login where its mechanism has a challenge to
+/// come has not logged anyone in: the login fails, as the C build's does
+/// (`Curl_sasl_continue`, which looks at the code first).
+#[test]
+fn a_sasl_login_ended_before_its_challenge_is_refused() {
+    let ran = run(
+        URL,
+        |w| {
+            one_entry(w);
+            w.mechs = vec![b"CRAM-MD5".to_vec()];
+            w.sasl = [(Code::SUCCESS, None)].into();
+        },
+        |o| {
+            credentials(o, b"u:p");
+            login_options(o, b"AUTH=CRAM-MD5")
+        },
+    );
+    assert_eq!(ran.result, Err(ErrorKind::LoginDenied), "{}", ran.said);
+}
+
 /// A challenge the mechanism cannot answer cancels it; with no other
 /// mechanism left, the login fails and nothing is searched.
 #[test]

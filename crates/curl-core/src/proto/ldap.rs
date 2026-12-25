@@ -985,15 +985,15 @@ impl Request {
             }
         };
         let (lc, _) = ldap_of(lease);
-        // A challenge the server did not give (`oldap_get_message`).
-        if lc.sasl.wants_challenge() && servercred.is_none() {
-            return Err(ErrorKind::WeirdServerReply);
-        }
         let said = match code {
             Code::SASL_BIND_IN_PROGRESS => sasl::Code::Continue,
             Code::SUCCESS => sasl::Code::Final,
             _ => sasl::Code::Other,
         };
+        // A challenge the server did not give (`oldap_get_message`).
+        if said == sasl::Code::Continue && lc.sasl.wants_challenge() && servercred.is_none() {
+            return Err(ErrorKind::WeirdServerReply);
+        }
         let message = servercred.unwrap_or_default();
         let progress = self.with_sasl(cx, lease, |sasl, sx| sasl.step(sx, said, &message));
         match progress.map_err(|e| sasl_failed(cx, e))? {

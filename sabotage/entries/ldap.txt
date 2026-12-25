@@ -50,7 +50,7 @@ witness: curl-core proto::ldap::tests::a_refused_sasl_bind_fails_the_login
 file: crates/curl-core/src/proto/ldap.rs
 witness: curl-core proto::ldap::tests::a_sasl_challenge_is_answered_in_another_bind
 --- old
-        if lc.sasl.wants_challenge() && servercred.is_none() {
+        if said == sasl::Code::Continue && lc.sasl.wants_challenge() && servercred.is_none() {
 --- new
         if false {
 
@@ -213,3 +213,12 @@ features: test-util,debug-hooks
         if use_ssl != UseSsl::None && !over_tls {
 --- new
         if use_ssl != UseSsl::None {
+
+=== a SASL login the server ends before its challenge fails as a reply without one
+file: crates/curl-core/src/proto/ldap.rs
+witness: curl-core proto::ldap::tests::a_sasl_login_ended_before_its_challenge_is_refused
+features: test-util,debug-hooks
+--- old
+        if said == sasl::Code::Continue && lc.sasl.wants_challenge() && servercred.is_none() {
+--- new
+        if lc.sasl.wants_challenge() && servercred.is_none() {

@@ -1980,7 +1980,8 @@ the step's end for a setup waiting past the race (§3.4).
   connect to H:P after N ms: …" or "Could not resolve host: …"). A reason an attempt gives for
   failing the transfer (`failed to open socket`, a bind's) is let go as the race starts the next
   attempt, connects, or ends with none left (`Curl_reset_fail`): the reason kept is the race's, or
-  none. An IPv6 attempt's address carries C's
+  none. A failure, one for want of memory while other attempts run among them, leaves through
+  `drive`, which closes the sockets still open. An IPv6 attempt's address carries C's
   `conn->scope_id`: `CURLOPT_ADDRESS_SCOPE` as the route was made with it, else the destination
   peer's scope, else the scope its resolver gave the address (`ScopedIp`, §4.8),
   else, for a link-local address, that of the interface the socket binds to by name

@@ -61,6 +61,10 @@ fn main() {
             a_refused_connect_survives_every_allocation_failing,
         ),
         (
+            "a_race_survives_every_allocation_failing",
+            a_race_survives_every_allocation_failing,
+        ),
+        (
             "a_get_takes_no_refusal_for_success",
             a_get_takes_no_refusal_for_success,
         ),
@@ -798,6 +802,50 @@ fn refused_scenario() -> Result<Result<(), ErrorKind>, OutOfMemory> {
 
 fn a_refused_connect_survives_every_allocation_failing() {
     torture(refused_scenario, Ok(Err(ErrorKind::CouldntConnect)));
+}
+
+/// A GET to a name of two addresses, the first of which never answers:
+/// the second is tried with the first's attempt still connecting.
+fn race_scenario() -> Result<Result<(), ErrorKind>, OutOfMemory> {
+    let (clock, net) = track::untracked(|| {
+        let clock = ManualClock::new().expect("a clock");
+        let ip = |n| std::net::IpAddr::from([127, 0, 0, n]);
+        let net = FakeNet::new(clock.clone())
+            .with_name("two.test", &[ip(2), ip(3)])
+            .with_peer((ip(2), 4).into(), Peer::Silent)
+            .with_peer((ip(3), 4).into(), Peer::Accepts);
+        (clock, net)
+    });
+    let env = Env {
+        net: try_box(net)?,
+        clock: try_box(clock)?,
+        arena: ArenaPolicy::new(16, 0).expect("a valid policy"),
+        waker: None,
+    };
+    let mut m: Multi = Multi::with_env(env)?;
+    let mut easy = Easy::new();
+    easy.options_mut().set_url(Some(b"tcp://two.test:4/"))?;
+    let id = match m.add(try_box(easy)?, (), &mut NoEvents) {
+        Ok(id) => id,
+        Err(AddError {
+            kind: MultiErrorKind::OutOfMemory,
+            ..
+        }) => return Err(OutOfMemory),
+        Err(e) => panic!("add refused with {:?}, not for memory", e.kind),
+    };
+    let result = curl_core::multi::drive_to_completion(&mut m, id, &mut NoEvents)
+        .expect("the transfer is in the multi");
+    m.remove(id, &mut NoEvents).expect("in the multi");
+    Ok(result)
+}
+
+/// Memory running out as an attempt is made while another runs fails the
+/// transfer, the running one's socket closed: one dropped open aborts.
+fn a_race_survives_every_allocation_failing() {
+    torture(race_scenario, Ok(Ok(())));
+    refused_alone(race_scenario, |done| {
+        matches!(done, Err(OutOfMemory) | Ok(Err(ErrorKind::OutOfMemory)))
+    });
 }
 
 /// Run `scenario` once for each allocation it makes, that one alone

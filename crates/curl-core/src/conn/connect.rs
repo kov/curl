@@ -1145,6 +1145,14 @@ pub(crate) enum Drove {
     Established(Conn),
 }
 
+/// What one event of a setup came to.
+enum Step {
+    /// Still setting up.
+    Goes(Progress),
+    /// The race's attempt `.0` connected.
+    Won(usize),
+}
+
 /// Something a setup said, or nothing new.
 #[derive(Debug)]
 pub(crate) enum Progress {
@@ -1711,6 +1719,25 @@ impl ConnectMachine {
         names: &mut SetupNames,
     ) -> Result<Drove, ConnectError> {
         let now = cx.now();
+        match self.step(cx, setup, names, now) {
+            Ok(Step::Goes(progress)) => Ok(Drove::Connecting(self, progress)),
+            Ok(Step::Won(i)) => self.won(cx, setup, i, now),
+            Err(error) => {
+                self.close(cx.net());
+                Err(error)
+            }
+        }
+    }
+
+    /// `drive`'s event, at `now`. It may fail with attempts running, for
+    /// want of memory: `drive` closes what is open.
+    fn step(
+        &mut self,
+        cx: &mut dyn ConnCx,
+        setup: DriveOptions,
+        names: &mut SetupNames,
+        now: Instant,
+    ) -> Result<Step, ConnectError> {
         let delay = setup.delay;
         let component = self.dialing().socket_component();
         let of = asking(&self.route);
@@ -1782,7 +1809,7 @@ impl ConnectMachine {
                                 let Some(part) = part.filter(|part| !part.addrs.is_empty()) else {
                                     self.stage = Stage::Resolving(Some(p));
                                     let progress = Progress::Resolving { retry, delay: None };
-                                    return Ok(Drove::Connecting(self, progress));
+                                    return Ok(Step::Goes(progress));
                                 };
                                 let left = self.delay.left(
                                     part.v6_answered,
@@ -1795,7 +1822,7 @@ impl ConnectMachine {
                                     self.stage = Stage::Resolving(Some(p));
                                     let delay = Some(now.after(left));
                                     let progress = Progress::Resolving { retry, delay };
-                                    return Ok(Drove::Connecting(self, progress));
+                                    return Ok(Step::Goes(progress));
                                 }
                                 let answer = part.answer(name, p.family).map_err(oom)?;
                                 // The rest is the name's filter's, above
@@ -1806,7 +1833,7 @@ impl ConnectMachine {
                                 eyeballs.follow(&names.hop);
                                 self.stage = Stage::Racing(Racing::of(eyeballs));
                                 // Nothing to say: the race starts.
-                                return Ok(Drove::Connecting(self, Progress::Failed));
+                                return Ok(Step::Goes(Progress::Failed));
                             }
                         }
                     }
@@ -1820,7 +1847,7 @@ impl ConnectMachine {
                 } else {
                     Stage::Resolved(eyeballs.answer)
                 };
-                return Ok(Drove::Connecting(self, Progress::Resolved(found)));
+                return Ok(Step::Goes(Progress::Resolved(found)));
             }
             Stage::Resolved(answer) => {
                 let left = self
@@ -1829,12 +1856,12 @@ impl ConnectMachine {
                 if let Some(left) = left {
                     say_waiting(family(self.route.ip(), cx), left, cx);
                     let until = now.after(left);
-                    return Ok(Drove::Connecting(self, Progress::AwaitingRecord { until }));
+                    return Ok(Step::Goes(Progress::AwaitingRecord { until }));
                 }
                 let eyeballs = Eyeballs::new(answer.clone(), self.route.ip());
                 self.stage = Stage::Racing(Racing::of(eyeballs));
                 // Nothing to say: the race starts.
-                return Ok(Drove::Connecting(self, Progress::Failed));
+                return Ok(Step::Goes(Progress::Failed));
             }
             Stage::Racing(r) => {
                 r.eyeballs.follow(&names.hop);
@@ -1849,7 +1876,7 @@ impl ConnectMachine {
             // With nothing running to check, the time is looked at
             // before the setup gives up (`cf_ip_ballers_run`).
             if cx.connect_time_up() {
-                return Ok(Drove::Connecting(self, Progress::TimedOut));
+                return Ok(Step::Goes(Progress::TimedOut));
             }
             // Looked for once more, as C's run does before it gives up.
             assert!(r.eyeballs.next(cx, of).is_none(), "no address is left");
@@ -1873,7 +1900,7 @@ impl ConnectMachine {
         }
         if idle {
             if cx.connect_time_up() {
-                return Ok(Drove::Connecting(self, Progress::TimedOut));
+                return Ok(Step::Goes(Progress::TimedOut));
             }
             assert!(r.eyeballs.next(cx, of).is_none(), "no address is left");
             r.eyeballs.more_asked(cx, of);
@@ -1886,7 +1913,7 @@ impl ConnectMachine {
                 },
                 None => Progress::Waiting { until: None },
             };
-            return Ok(Drove::Connecting(self, progress));
+            return Ok(Step::Goes(progress));
         }
         // A running attempt that connected wins; one that failed is
         // dropped (`cf_ip_ballers_run`).
@@ -1902,13 +1929,13 @@ impl ConnectMachine {
         };
         match r.check(cx, &mut opening) {
             Checked::Pending => r.checked(cx),
-            decided => return self.decided(cx, setup, decided, now),
+            decided => return self.decided(cx, decided),
         }
         // None connected. Only now is the time looked at: an attempt that
         // connected while the transfer was not run is taken, however late
         // the application is to run it (`cf_ip_ballers_run`).
         if cx.connect_time_up() {
-            return Ok(Drove::Connecting(self, Progress::TimedOut));
+            return Ok(Step::Goes(Progress::TimedOut));
         }
         // With none running another is wanted; with some, one is if an
         // address is left and the last started long enough ago, in
@@ -1919,7 +1946,7 @@ impl ConnectMachine {
                     .is_none_or(|at| now.ms_since(at) >= crate::time::millis(delay)));
         if !do_more {
             let until = r.next_due(cx, of, delay);
-            return Ok(Drove::Connecting(self, Progress::Waiting { until }));
+            return Ok(Step::Goes(Progress::Waiting { until }));
         }
         let first = r.attempts.is_empty();
         // What an attempt before said is let go, as C's race does as it
@@ -1970,7 +1997,7 @@ impl ConnectMachine {
             }
             Checked::QuicFailed(i, _) => r.attempts.remove(i).discard(cx, component),
             decided @ (Checked::Won(_) | Checked::OutOfMemory) => {
-                return self.decided(cx, setup, decided, now);
+                return self.decided(cx, decided);
             }
         }
         let (mut remote, scope_found) = match candidate {
@@ -2021,30 +2048,24 @@ impl ConnectMachine {
         };
         let made = match making.make(cx, &mut opening) {
             Ok(made) => made,
-            Err(decided) => return self.decided(cx, setup, decided, now),
+            Err(decided) => return self.decided(cx, decided),
         };
         // The application's opener may have changed the address.
         remote = made.remote.clone();
         r.attempts.try_push(Racer::Open(made)).expect("reserved");
         let i = r.attempts.len() - 1;
         if let Some(decided) = r.open(i, cx, &mut opening) {
-            return self.decided(cx, setup, decided, now);
+            return self.decided(cx, decided);
         }
         let tried = Progress::Trying {
             remote,
             until: r.went_on(cx, of, delay),
         };
-        Ok(Drove::Connecting(self, tried))
+        Ok(Step::Goes(tried))
     }
 
     /// The race goes on, or is over, as one of its attempts was `decided`.
-    fn decided(
-        mut self,
-        cx: &mut dyn ConnCx,
-        setup: DriveOptions,
-        decided: Checked,
-        now: Instant,
-    ) -> Result<Drove, ConnectError> {
+    fn decided(&mut self, cx: &mut dyn ConnCx, decided: Checked) -> Result<Step, ConnectError> {
         let component = self.dialing().socket_component();
         let of = asking(&self.route);
         let Stage::Racing(r) = &mut self.stage else {
@@ -2052,7 +2073,7 @@ impl ConnectMachine {
         };
         let (error, kind) = match decided {
             Checked::Pending => unreachable!("an attempt was decided"),
-            Checked::Won(i) => return self.won(cx, setup, i, now),
+            Checked::Won(i) => return Ok(Step::Won(i)),
             Checked::OutOfMemory => return Err(ConnectError::OutOfMemory),
             Checked::Failed(i, error) => {
                 let failure = r.decided_one(i).fail(cx, component, error)?;
@@ -2064,8 +2085,7 @@ impl ConnectMachine {
             }
             Checked::Gone(error, kind) => (error, kind),
         };
-        r.failed(cx, of, error, kind)
-            .map(|p| Drove::Connecting(self, p))
+        r.failed(cx, of, error, kind).map(Step::Goes)
     }
 
     /// The QUIC connection from `local` to `remote`: its TLS session made

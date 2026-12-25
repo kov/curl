@@ -168,6 +168,11 @@ peer names is clamped where it is read (`MAX_RETRY_AFTER`). A parse is linear in
 scan stops at the first byte that settles its answer, and a search over offsets never reads a
 run again from each one (FTP's 227 and 150 numbers, read one run of digits at a time).
 
+Nor does a deadline bound a loop inside one step: the step's clock (`cx.now()`) stands still, so no
+timeout passes in it. A loop a peer can keep going counts its laps and gives the step back, as the
+readers do at `MAX_READS`. And a wait is timed from where it begins: every branch that enters it
+restarts its timer first.
+
 ### A failure is not a count
 
 A read that returns how much it got, with failure as a flag beside it or a state to ask for

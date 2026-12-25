@@ -9040,6 +9040,30 @@ fn epsv_turned_off_once_routed_is_still_asked_on_this_connection() {
     assert_eq!(received(&talk), COMMANDS);
 }
 
+/// A server whose answer to a command after the transfer goes on without
+/// end, line after line, is read a few times a step, so that the
+/// transfer's time limit passes and ends it.
+#[test]
+fn an_endless_answer_after_the_transfer_ends_at_the_time_limit() {
+    let mut replies = LOGIN_AND_SETUP.to_vec();
+    replies.push(b"150 here\r\n226 done\r\n");
+    replies.push(b"200-going\r\n");
+    let control = Conversation::replies(&replies, false)
+        .greeting()
+        .endless(std::time::Duration::from_millis(1))
+        .endless_lines(b"still going\r\n");
+    let file = data(b"hello");
+    let mut m = serving(&[&control], &[&file]);
+    let (id, _, text) = added(&mut m, URL, |o| {
+        o.limits.total = crate::time::TimeLimit::from_millis(50);
+        let line = o.line.make_mut().unwrap();
+        line.postquote.set([&b"NOOP"[..]]).unwrap();
+    });
+    let result = drive_to_completion(&mut m, id, &mut NoEvents).unwrap();
+    assert_eq!(result, Err(ErrorKind::OperationTimedout), "{}", text.text());
+    assert!(received(&control).ends_with("NOOP\r\n"));
+}
+
 /// The pre-request handler, called before the login, finds the ends it is
 /// given in the transfer's report too, not those of the request before.
 #[test]

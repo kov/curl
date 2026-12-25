@@ -1766,3 +1766,12 @@ features: test-util debug-hooks
             .in_scope_of(control.route.destination());
 --- new
         let origin = Peer::new(self.base.peer().scheme(), host, port, None);
+
+=== DONE reads an endless answer in one step
+file: crates/curl-core/src/proto/ftp.rs
+witness: curl-core proto::ftp::tests::an_endless_answer_after_the_transfer_ends_at_the_time_limit
+features: test-util debug-hooks
+--- old
+            if laps == MAX_READS {
+--- new
+            if laps == u32::MAX {

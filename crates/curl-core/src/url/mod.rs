@@ -950,8 +950,6 @@ impl Url {
                 });
                 return Ok(());
             }
-            // Gone whether or not the host is taken.
-            Part::Host => self.zone_id = None,
             _ => {}
         }
         let url_encode = opts.parse.url_encode;
@@ -981,12 +979,16 @@ impl Url {
             },
             Part::Fragment => self.fragment = Some(text.map_or(Tail::Bare, Tail::Text)),
             Part::Host => {
-                let host = match text {
-                    Some(h) if !h.is_empty() => Some(self.checked_host(h, url_encode)?),
+                // The zone is the host's: a host refused leaves both, one
+                // without a zone clears it.
+                (self.host, self.zone_id) = match text {
+                    Some(h) if !h.is_empty() => {
+                        let (host, zone) = checked_host(h, url_encode)?;
+                        (Some(host), zone)
+                    }
                     _ if !opts.parse.no_authority => return Err(UrlErrorKind::BadHostname),
-                    empty => empty,
+                    empty => (empty, None),
                 };
-                self.host = host;
             }
             Part::Password => self.password = text.map(Secret::new),
             Part::User => self.user = text,
@@ -1127,34 +1129,6 @@ impl Url {
         push(&mut joined, q)?;
         self.query = Some(Tail::Text(joined));
         Ok(())
-    }
-
-    /// `url_sethost`: `host` checked, as given or decoded, and an IPv4
-    /// address in any form C reads written as four decimals. A bracketed
-    /// address's zone id is taken; the host keeps its own text.
-    fn checked_host(&mut self, host: Bytes, encoded: bool) -> Result<Bytes, UrlErrorKind> {
-        let bad = |_| UrlErrorKind::BadHostname;
-        let plain = if encoded {
-            copy(&host)?
-        } else {
-            encode::decode(&host)?.ok_or(UrlErrorKind::BadHostname)?
-        };
-        if plain.first() == Some(&b'[') {
-            let mut addr = plain;
-            self.zone_id = host::ipv6(&mut addr).map_err(bad)?;
-            // Set as encoded, it is held as checked: normalized, its zone id
-            // apart, as a parsed URL holds it (`url_sethost`).
-            return Ok(if encoded { host } else { addr });
-        }
-        host::check_name(&plain).map_err(bad)?;
-        match host::ipv4(&plain) {
-            Some(a) => {
-                let mut dotted = Bytes::new();
-                host::ipv4_text(&mut dotted, a)?;
-                Ok(dotted)
-            }
-            None => Ok(host),
-        }
     }
 
     /// Whether it has a user or a password, even an empty one
@@ -1744,6 +1718,34 @@ impl SharedUrl {
     }
 }
 
+/// `url_sethost`: `host` checked, as given or decoded, and an IPv4 address
+/// in any form C reads written as four decimals; with the zone id of a
+/// bracketed address, whose host keeps its own text.
+fn checked_host(host: Bytes, encoded: bool) -> Result<(Bytes, Option<Bytes>), UrlErrorKind> {
+    let bad = |_| UrlErrorKind::BadHostname;
+    let plain = if encoded {
+        copy(&host)?
+    } else {
+        encode::decode(&host)?.ok_or(UrlErrorKind::BadHostname)?
+    };
+    if plain.first() == Some(&b'[') {
+        let mut addr = plain;
+        let zone = host::ipv6(&mut addr).map_err(bad)?;
+        // Set as encoded, it is held as checked: normalized, its zone id
+        // apart, as a parsed URL holds it (`url_sethost`).
+        return Ok((if encoded { host } else { addr }, zone));
+    }
+    host::check_name(&plain).map_err(bad)?;
+    match host::ipv4(&plain) {
+        Some(a) => {
+            let mut dotted = Bytes::new();
+            host::ipv4_text(&mut dotted, a)?;
+            Ok((dotted, None))
+        }
+        None => Ok((host, None)),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2309,6 +2311,12 @@ mod tests {
             show(&u.get(Part::Url, g).unwrap()),
             "https://[fe80::20c:29ff:fe9c:409b%25eth0]/hello.html"
         );
+        // A host refused leaves the one there, its zone with it.
+        for refused in [&b"bad host"[..], b"[::1", b""] {
+            let set = u.set(Part::Host, Some(refused), none);
+            assert_eq!(set, Err(UrlErrorKind::BadHostname));
+            assert_eq!(u.get(Part::ZoneId, g).unwrap(), b"eth0");
+        }
         u.set(Part::ZoneId, Some(b"clown"), none).unwrap();
         assert_eq!(u.get(Part::ZoneId, g).unwrap(), b"clown");
 

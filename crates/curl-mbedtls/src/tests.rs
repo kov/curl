@@ -881,6 +881,34 @@ fn the_goodbye_is_said_once_and_the_peer_s_awaited() {
     assert_eq!(lib.w().made("read(").len(), 3);
 }
 
+/// A goodbye the connection below does not take is said again, until it
+/// does, and the peer's is awaited only then. C says it once
+/// (curl/curl#24660, DIVERGENCE.md).
+#[test]
+fn a_goodbye_not_taken_is_said_again() {
+    let (mut s, lib, id) = connected(World::default());
+    let wire = Wire::default();
+    let mut kept = Kept::new();
+    for (answer, waits, said, reads) in [
+        (sys::MBEDTLS_ERR_SSL_WANT_WRITE, TlsWait::Send, 1, 0),
+        (sys::MBEDTLS_ERR_SSL_WANT_WRITE, TlsWait::Send, 2, 0),
+        (0, TlsWait::Recv, 3, 2),
+        (0, TlsWait::Recv, 3, 4),
+    ] {
+        lib.w().scripts = vec![
+            ("close_notify", vec![Act::Return(answer)]),
+            ("read", vec![Act::Return(sys::MBEDTLS_ERR_SSL_WANT_READ)]),
+            ("read", vec![Act::Return(sys::MBEDTLS_ERR_SSL_WANT_READ)]),
+        ];
+        let r = with_io(&mut s, &id, &mut kept, &wire, |s, io| {
+            s.shutdown(io, Goodbye::Mutual)
+        });
+        assert_eq!((r, s.waits()), (Ok(Handshake::Waiting), waits));
+        assert_eq!(lib.w().made("close_notify").len(), said);
+        assert_eq!(lib.w().made("read(").len(), reads);
+    }
+}
+
 /// A session never set up has nothing to say goodbye in.
 #[test]
 fn a_session_never_set_up_says_no_goodbye() {

@@ -677,6 +677,19 @@ so: weaknesses kept because C has them.
   on the wire are C's. Pinned by `an_upload_s_end_shuts_its_data_connection_down_and_closes_it`
   (`crates/curl-core/src/proto/ftp/tests.rs`).
 
+## Goodbyes C never sends
+
+- **A TLS close_notify the socket would not take is sent once it does.** OpenSSL and mbedTLS
+  count one as sent from the first try, and send it when asked to again; C asks once, then waits
+  for the peer's answer to what never went, 2 seconds over an FTP data connection. Here the
+  library is asked again until it went. Measured 2026-12-25 against vsftpd with
+  `strict_ssl_read_eof`, the socket refusing the first try alone: C's upload, whole at the
+  server, fails with 18 after 2 seconds, vsftpd answering 426; here it is answered 226 and ends
+  with 0 (curl/curl#24660). Pinned by
+  `a_goodbye_the_socket_would_not_take_is_sent_once_it_does`
+  (`crates/curl-openssl/tests/peer/goodbye.rs`) and `a_goodbye_not_taken_is_said_again`
+  (`crates/curl-mbedtls/src/tests.rs`).
+
 ## Shutdowns C fails
 
 - **An FTP control connection is shut down politely as the multi closes it.** C shuts the

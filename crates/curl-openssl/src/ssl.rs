@@ -238,6 +238,7 @@ impl OpenSsl {
             blocked_write: None,
             agreed: None,
             shut: false,
+            notify_held: false,
             keylog: self.keylog.clone(),
             offered: None,
             early_data: peer.early_data,
@@ -409,6 +410,10 @@ struct Session {
     agreed: Option<Chosen>,
     /// The goodbye is over, or failed (the filter's `shutdown`).
     shut: bool,
+    /// Our close_notify is the library's still: the connection below did
+    /// not take it. The library counts it as sent all the same
+    /// (`SSL_SENT_SHUTDOWN`), and sends it when asked to again.
+    notify_held: bool,
     /// Where the secrets are logged, if anywhere.
     keylog: Option<SharedKeyLog>,
     /// The session the handshake offers to resume, which the cache kept
@@ -2321,12 +2326,16 @@ impl Session {
                 }
             }
         }
-        if goodbye.sends() && sent() == 0 {
+        // One the connection below did not take is sent again: C takes it
+        // for sent, and waits for an answer to what never went
+        // (curl/curl#24660, DIVERGENCE.md).
+        if goodbye.sends() && (sent() == 0 || self.notify_held) {
             // SAFETY: the thread's error queue.
             unsafe { openssl_sys::ERR_clear_error() };
             io.trace(format_args!("send SSL close notify"));
             // SAFETY: the session's SSL, its BIO reaching `io`.
             let (rc, below) = self.call(io, |ssl| unsafe { openssl_sys::SSL_shutdown(ssl) });
+            self.notify_held = false;
             if rc == 1 {
                 io.trace(format_args!("SSL shutdown finished"));
                 return true;
@@ -2338,6 +2347,7 @@ impl Session {
                 match unsafe { openssl_sys::SSL_get_error(ssl, rc) } {
                     openssl_sys::SSL_ERROR_WANT_WRITE => {
                         io.trace(format_args!("SSL shutdown still wants to send"));
+                        self.notify_held = true;
                         self.waits = TlsWait::Send;
                         return false;
                     }

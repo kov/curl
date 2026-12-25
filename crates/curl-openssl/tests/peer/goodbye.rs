@@ -23,6 +23,10 @@ pub(crate) const TESTS: &[(&str, fn())] = &[
         "a_peer_gone_without_its_close_notify_is_still_said_goodbye_to",
         a_peer_gone_without_its_close_notify_is_still_said_goodbye_to,
     ),
+    (
+        "a_goodbye_the_socket_would_not_take_is_sent_once_it_does",
+        a_goodbye_the_socket_would_not_take_is_sent_once_it_does,
+    ),
 ];
 
 /// A server for one connection answering one GET with `BODY`, the
@@ -69,6 +73,21 @@ fn a_kept_connection_says_goodbye_as_the_multi_goes() {
     let got = get("localhost", at, trusting(&certs));
     assert_eq!(got.result, Ok(()), "{:#?}", got.seen.lines);
     assert_eq!(got.seen.body, BODY);
+    assert!(server.join().unwrap(), "no close_notify came");
+}
+
+/// Every first try of a send would block, the close_notify's too: it is
+/// sent once the socket takes it. C never sends it (curl/curl#24660,
+/// DIVERGENCE.md).
+fn a_goodbye_the_socket_would_not_take_is_sent_once_it_does() {
+    let certs = certs("goodbye-blocked", "localhost", &["localhost"]);
+    let (at, server) = serve_goodbye(&certs, false);
+    let plan = waits::Plan {
+        stutter: true,
+        ..waits::Plan::default()
+    };
+    let got = waits::get_over(plan, "localhost", at, trusting(&certs));
+    assert_eq!(got.result, Ok(()), "{:#?}", got.seen.lines);
     assert!(server.join().unwrap(), "no close_notify came");
 }
 

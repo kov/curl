@@ -434,7 +434,7 @@ witness: curl-openssl ssl::tests::a_quic_session_s_check_needs_its_handshake_don
 file: crates/curl-openssl/src/ssl.rs
 witness: curl-openssl a_passive_ccc_answers_no_close_notify
 --- old
-        if goodbye.sends() && sent() == 0 {
+        if goodbye.sends() && (sent() == 0 || self.notify_held) {
 --- new
         if sent() == 0 {
 
@@ -686,3 +686,11 @@ witness: curl-openssl ssl::tests::a_quic_session_reads_every_ticket
         {
             // SAFETY: as above.
             unsafe { ffi::SSL_CTX_clear_mode_auto_retry(c) };
+
+=== a close_notify the socket did not take is taken for sent
+file: crates/curl-openssl/src/ssl.rs
+witness: curl-openssl a_goodbye_the_socket_would_not_take_is_sent_once_it_does
+--- old
+(sent() == 0 || self.notify_held)
+--- new
+(sent() == 0)

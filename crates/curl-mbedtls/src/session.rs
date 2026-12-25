@@ -636,7 +636,12 @@ impl<G: Mbedtls> Session<G> {
             // Only once.
             self.sent_shutdown = true;
             if goodbye.sends() {
-                match self.call(io, |c, call| c.close_notify(call)) {
+                let rc = self.call(io, |c, call| c.close_notify(call));
+                // One the connection below did not take is the library's
+                // still, which sends it when asked to again: C takes it for
+                // sent (curl/curl#24660, DIVERGENCE.md).
+                self.sent_shutdown = rc != sys::MBEDTLS_ERR_SSL_WANT_WRITE;
+                match rc {
                     0 => {}
                     sys::MBEDTLS_ERR_SSL_PEER_CLOSE_NOTIFY => return Ok(true),
                     sys::MBEDTLS_ERR_SSL_WANT_READ => {

@@ -129,3 +129,11 @@ witness: curl-mbedtls mbedtls::tests::the_library_goes_with_the_last_that_uses_i
         if *users == 0 {
 --- new
         if *users < usize::MAX {
+
+=== a close_notify the socket did not take is taken for sent, over mbedTLS
+file: crates/curl-mbedtls/src/session.rs
+witness: curl-mbedtls tests::a_goodbye_not_taken_is_said_again
+--- old
+                self.sent_shutdown = rc != sys::MBEDTLS_ERR_SSL_WANT_WRITE;
+--- new
+                self.sent_shutdown = true;

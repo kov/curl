@@ -1190,8 +1190,6 @@ fn create<'a, 'l>(run: &Shared<'_, '_>, item: Item<'a, '_, 'l>) -> Made<'a, 'l> 
     // result, and is finished as one (`run_all_transfers`'s cleanup).
     let orig = given;
     let failed = |easy, e| unfinished(op, &out, method, easy, orig, Ended::Ran(Err(e)));
-    // A failure the tool has said already (C's `synthetic_error`).
-    let said = |easy, e| unfinished(op, &out, method, easy, orig, Ended::Said(e));
     // `setup_headerfile`.
     if let Some(name) = op.dump_header {
         if op.create_dirs
@@ -1237,9 +1235,26 @@ fn create<'a, 'l>(run: &Shared<'_, '_>, item: Item<'a, '_, 'l>) -> Made<'a, 'l> 
         if let Some(from) = resume_from.filter(|n| *n > 0)
             && !out.stream().open_to_append(from)
         {
-            return failed(easy, ErrorKind::WriteError);
+            let e = ErrorKind::WriteError;
+            let ended = match skip {
+                true => Ended::Skipped(Err(e)),
+                false => Ended::Ran(Err(e)),
+            };
+            return unfinished(op, &out, method, easy, orig, ended);
         }
     }
+    // One to be skipped is set up all the same, and only its result tells
+    // if that fails (`post_per_transfer` on `per->skip`).
+    let unmade = |easy, e, ended: fn(ErrorKind) -> Ended| {
+        let ended = match skip {
+            true => Ended::Skipped(Err(e)),
+            false => ended(e),
+        };
+        unfinished(op, &out, method, easy, orig, ended)
+    };
+    let failed = |easy, e| unmade(easy, e, |e| Ended::Ran(Err(e)));
+    // A failure the tool has said already (C's `synthetic_error`).
+    let said = |easy, e| unmade(easy, e, Ended::Said);
     // An upload of standard input is warned of with more than one way to
     // authenticate, which may need it sent again (`check_stdin_upload`).
     if upload.is_some_and(|file| file == b"-" || file == b".")
@@ -1401,6 +1416,12 @@ fn create<'a, 'l>(run: &Shared<'_, '_>, item: Item<'a, '_, 'l>) -> Made<'a, 'l> 
     match set {
         Ok(()) => {}
         Err(SetFailed::Failed(e)) => return failed(easy, e),
+        Err(SetFailed::Because(e, why)) => {
+            if !skip && let Ok(code) = try_format(format_args!("curl: ({}) ", exit_code(e))) {
+                msgs.error_line(&[code.as_bytes(), why.as_bytes(), b"\n"]);
+            }
+            return said(easy, e);
+        }
         Err(SetFailed::Said(e)) => return said(easy, e),
     }
     let url = match copy(given.text) {
@@ -1806,7 +1827,7 @@ enum Ended {
     Ran(Result<(), ErrorKind>),
     /// With this result, settled, after this many retries.
     Settled(Result<(), ErrorKind>, u64),
-    /// Never started: its output file exists (`--skip-existing`). Only
+    /// Not to be started: its output file exists (`--skip-existing`). Only
     /// its `--write-out` is written, with the result given: success, or
     /// the run's when it ends parallel transfers.
     Skipped(Result<(), ErrorKind>),
@@ -1881,6 +1902,9 @@ fn long(n: u64) -> i64 {
 enum SetFailed {
     /// With this result, said as the transfer ends.
     Failed(ErrorKind),
+    /// With this result, for this reason, the library's own, said as the
+    /// transfer ends.
+    Because(ErrorKind, &'static str),
     /// With this result, said already.
     Said(ErrorKind),
 }
@@ -2028,12 +2052,10 @@ fn setopts(
             return Err(SetFailed::Failed(ErrorKind::OutOfMemory));
         }
         Some(Err(options::InterfaceError::Malformed)) => {
-            let e = ErrorKind::BadFunctionArgument;
-            if let Ok(code) = try_format(format_args!("curl: ({}) ", exit_code(e))) {
-                run.msgs
-                    .error_line(&[code.as_bytes(), b"setopt 0x274e got bad argument\n"]);
-            }
-            return Err(SetFailed::Said(e));
+            return Err(SetFailed::Because(
+                ErrorKind::BadFunctionArgument,
+                "setopt 0x274e got bad argument",
+            ));
         }
     };
     s.str("CURLOPT_INTERFACE", op.interface, |o| {

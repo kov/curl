@@ -173,15 +173,13 @@ witness: curl-tool options::parse::tests::fills_nodes_in_turn
 file: crates/curl-tool/src/operate.rs
 witness: curl-tool reports_an_output_it_cannot_open
 --- old
-            return failed(easy, ErrorKind::WriteError);
-        }
-    }
-    // An upload of standard input is warned of with more than one way to
+            let ended = match skip {
+                true => Ended::Skipped(Err(e)),
+                false => Ended::Ran(Err(e)),
+            };
+            return unfinished(op, &out, method, easy, orig, ended);
 --- new
-            return Made::Failed(ErrorKind::WriteError);
-        }
-    }
-    // An upload of standard input is warned of with more than one way to
+            return Made::Failed(e);
 
 === a line buffer is written only when full
 file: crates/curl-tool/src/stdio.rs
@@ -2367,3 +2365,11 @@ witness: curl-tool glob::tests::either_end_s_zeros_pad
                 pad = zeros(*at);
 --- new
                 pad = 0;
+
+=== a skipped transfer's refused option is said
+file: crates/curl-tool/src/operate.rs
+witness: curl-tool skips_an_existing_output_file
+--- old
+            if !skip && let Ok(code)
+--- new
+            if let Ok(code)

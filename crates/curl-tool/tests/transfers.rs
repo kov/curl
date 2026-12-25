@@ -758,6 +758,22 @@ fn skips_an_existing_output_file() {
     // Without tracing, nothing is said.
     let r = curl(&s, &["--skip-existing", "-o", "out", &s.url("f")]);
     assert_eq!((r.code, &r.stderr[..]), (0, ""));
+    // Its options are set all the same: one refused is its result, which
+    // nothing is said of but by `--write-out`.
+    let bad = ["--skip-existing", "-o", "out", "--interface", "if!"];
+    let r = curl(
+        &s,
+        &[&bad[..], &["-w", "[%{exitcode}]", &s.url("f")]].concat(),
+    );
+    assert_eq!(
+        (r.code, &r.stderr[..], &r.stdout[..]),
+        (43, "", &b"[43]"[..])
+    );
+    let r = curl(
+        &s,
+        &[&bad[..], &["-o", "new", &s.url("f"), &s.url("f")]].concat()[1..],
+    );
+    assert!(r.stderr.contains("(43)"), "{}", r.stderr);
 }
 
 /// `--remote-time` gives the output file the source's modification time.

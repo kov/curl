@@ -21,6 +21,7 @@ use crate::multi::state::StepCx;
 use crate::multi::{Host, TransferCx};
 use crate::progress::rate::Way;
 use crate::proto::ftp::Matching;
+use crate::proto::http1::fields::MAX_HEADERS as MAX_HEAD_BYTES;
 use crate::report::Timer;
 use crate::trace::{self, Code};
 use decode::{Gate, Onward};
@@ -72,6 +73,84 @@ pub(crate) enum Reach {
     Local,
 }
 
+/// The bytes of head lines and trailers a request was answered with
+/// (`req.resp_all_hds_len` and its kin), each counted as it reaches the
+/// chain's limit (`cw_download_limit_hds`): one place, whatever protocol
+/// read them. They may come to [`MAX_HEAD_BYTES`] for a request, the
+/// proxy's answer to a `CONNECT` apart, and to twenty times that for the
+/// transfer.
+#[derive(Clone, Copy, Debug, Default)]
+struct HeadBytes {
+    /// Of all the responses.
+    all: u64,
+    /// Of those that are no answer of the request's, the 1xx.
+    interim: u64,
+    /// Of the proxy's answer to the `CONNECT` being made.
+    connect: u64,
+}
+
+impl HeadBytes {
+    /// Count a line of `len` bytes from `origin`, and in `transfer`'s
+    /// total: what is said of it if it is over a limit.
+    fn count(
+        &mut self,
+        len: usize,
+        origin: HeaderOrigin,
+        transfer: &mut u64,
+    ) -> Result<(), HeadTooLarge> {
+        let max = MAX_HEAD_BYTES as u64;
+        let len = len as u64;
+        if len > max {
+            return Err(HeadTooLarge::Line { bytes: len });
+        }
+        *transfer += len;
+        // C sums the two, each back at 0 by the time the other counts.
+        let heads = match origin {
+            HeaderOrigin::Connect => &mut self.connect,
+            HeaderOrigin::Interim => {
+                self.interim += len;
+                &mut self.all
+            }
+            HeaderOrigin::Header | HeaderOrigin::Trailer => &mut self.all,
+        };
+        *heads += len;
+        let bytes = *heads;
+        if bytes > max {
+            Err(HeadTooLarge::Heads { bytes, max })
+        } else if *transfer > max * 20 {
+            Err(HeadTooLarge::Heads {
+                bytes: *transfer,
+                max: max * 20,
+            })
+        } else {
+            Ok(())
+        }
+    }
+}
+
+/// A response's head is over a limit.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum HeadTooLarge {
+    /// By one line alone.
+    Line { bytes: u64 },
+    /// By all of them together.
+    Heads { bytes: u64, max: u64 },
+}
+
+impl std::fmt::Display for HeadTooLarge {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            HeadTooLarge::Line { bytes } => write!(
+                f,
+                "Too large, single response header: {bytes} > {MAX_HEAD_BYTES}"
+            ),
+            HeadTooLarge::Heads { bytes, max } => {
+                write!(f, "Too large response headers: {bytes} > {max}")
+            }
+        }
+    }
+}
+
 /// One request's output, from the protocol to the handlers.
 #[derive(Debug)]
 pub(crate) struct Pipeline {
@@ -88,6 +167,10 @@ pub(crate) struct Pipeline {
     /// Header lines are kept for the headers API: C's collector is in
     /// the chain for HTTP's family alone (`Curl_headers_init`).
     collects: bool,
+    /// Header lines count against the limits on a head: HTTP's and
+    /// RTSP's do (`limit_hds`), and any protocol's from a `CONNECT`.
+    limits: bool,
+    head_bytes: HeadBytes,
     /// Header lines go to the write handler too, whatever the
     /// application set: while FTP writes one of its own
     /// (`client_write_header`).
@@ -182,6 +265,8 @@ impl Pipeline {
             reach,
             made: false,
             collects: false,
+            limits: false,
+            head_bytes: HeadBytes::default(),
             include_all: false,
         }
     }
@@ -193,6 +278,7 @@ impl Pipeline {
         Pipeline {
             made: true,
             collects: true,
+            limits: true,
             ..Pipeline::new(Reach::Network)
         }
     }
@@ -214,8 +300,29 @@ impl Pipeline {
         if scheme.http_family() {
             Pipeline::collecting()
         } else {
-            Pipeline::new(Reach::Network)
+            Pipeline {
+                limits: true,
+                ..Pipeline::new(Reach::Network)
+            }
         }
+    }
+
+    /// Head bytes of this request's responses.
+    pub(crate) fn head_bytes(&self) -> u64 {
+        self.head_bytes.all
+    }
+
+    /// Whether the server sent nothing that counts: no head but interim
+    /// ones, and no body bytes (`Curl_http_done`'s "Empty reply from
+    /// server").
+    pub(crate) fn got_nothing(&self) -> bool {
+        self.bytecount() + self.head_bytes.all - self.head_bytes.interim == 0
+    }
+
+    /// Another `CONNECT` is made, whose answer is counted anew
+    /// (`Curl_req_soft_reset`).
+    pub(crate) fn connect_begins(&mut self) {
+        self.head_bytes.connect = 0;
     }
 
     /// The codings, made the first time a decoder is added; the gate
@@ -823,11 +930,22 @@ impl Pipeline {
         line: &[u8],
         kind: OutKind,
     ) -> Result<(), ErrorKind> {
-        if kind.origin() != Some(HeaderOrigin::Connect) {
+        let connect = kind.origin() == Some(HeaderOrigin::Connect);
+        if !connect {
             self.accountant.response_started(cx);
-        } else if cx.easy().options().proxy.suppress_connect_headers
-            || (cfg!(feature = "debug-hooks")
-                && curl_os::env::is_set(b"CURL_DBG_SUPPRESS_CONNECT_HDS"))
+        }
+        if (self.limits || connect)
+            && let Some(origin) = kind.origin()
+        {
+            let transfer = &mut cx.report_mut().sizes_mut().header;
+            self.head_bytes
+                .count(line.len(), origin, transfer)
+                .map_err(|e| trace::fail(cx, ErrorKind::RecvError, format_args!("{e}")))?;
+        }
+        if connect
+            && (cx.easy().options().proxy.suppress_connect_headers
+                || (cfg!(feature = "debug-hooks")
+                    && curl_os::env::is_set(b"CURL_DBG_SUPPRESS_CONNECT_HDS")))
         {
             // The debug test build suppresses them on request as well, as
             // C's `cw_download_write` does, whatever the application set.

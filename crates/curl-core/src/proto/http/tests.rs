@@ -501,6 +501,14 @@ fn responses_end_as_c_ends_them() {
             b"",
             "Empty reply from server\n",
         ),
+        // Its head not ended either (`resp_1xx_hds_len`).
+        (
+            b"HTTP/1.1 100 Continue\r\nA: b\r\n",
+            true,
+            Err(ErrorKind::GotNothing),
+            b"",
+            "Empty reply from server\n",
+        ),
         // Not cut short: the connection is shut down, not terminated.
         (
             b"HTTP/1.1 100 Continue\r\n\r\n",
@@ -6833,7 +6841,7 @@ fn a_proxy_handshake_waits_to_send_then_to_read() {
 }
 
 /// A tunnel's `CONNECT` is traced as sent, and its answer's head counts
-/// in the header size (`Curl_bump_headersize`).
+/// in the header size.
 #[test]
 fn a_tunnel_s_connect_is_traced_and_its_answer_counted() {
     let (mut m, talk, _) = server(&[TUNNEL_UP, OK], false);

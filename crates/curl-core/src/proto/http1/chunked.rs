@@ -6,7 +6,6 @@ use std::fmt;
 use curl_alloc::{OutOfMemory, TryVec as _};
 
 use super::fields::{self, BadLine};
-use super::response::HeadError;
 use crate::error::ErrorKind;
 
 /// The most hex digits a chunk's size may have (`CHUNK_MAXNUM_LEN`).
@@ -46,8 +45,8 @@ pub(crate) enum ChunkEvent<'a> {
     /// Body bytes, from the input, and what is left of their chunk after
     /// them. Raw, they are given too, though already passed on.
     Data { data: &'a [u8], left: u64 },
-    /// A trailer line, verified, to be delivered as a header, then counted
-    /// with the head's (`HeadParser::count_delivered`).
+    /// A trailer line, verified, to be delivered as a header, counted with
+    /// the head's.
     Trailer(&'a [u8]),
     /// The body ended; what is left of the input is no part of it.
     Done,
@@ -64,7 +63,6 @@ pub(crate) enum ChunkError {
     BadEnd(u8),
     BadTrailer(BadLine),
     TrailerTooLong,
-    TrailerLimit(HeadError),
     /// The input ended before the body did.
     Outstanding,
     OutOfMemory,
@@ -77,8 +75,7 @@ impl ChunkError {
             | ChunkError::NotHex(_)
             | ChunkError::BadSize(..)
             | ChunkError::Malformed
-            | ChunkError::BadEnd(_)
-            | ChunkError::TrailerLimit(_) => ErrorKind::RecvError,
+            | ChunkError::BadEnd(_) => ErrorKind::RecvError,
             ChunkError::BadTrailer(_) => ErrorKind::WeirdServerReply,
             ChunkError::TrailerTooLong => ErrorKind::TooLarge,
             ChunkError::Outstanding => ErrorKind::PartialFile,
@@ -93,8 +90,7 @@ impl ChunkError {
             ChunkError::TooLongHex
             | ChunkError::NotHex(_)
             | ChunkError::BadSize(..)
-            | ChunkError::BadTrailer(_)
-            | ChunkError::TrailerLimit(_) => Some(Reason(self)),
+            | ChunkError::BadTrailer(_) => Some(Reason(self)),
             ChunkError::Malformed
             | ChunkError::BadEnd(_)
             | ChunkError::TrailerTooLong
@@ -122,7 +118,6 @@ impl fmt::Display for Reason<'_> {
                 )
             }
             ChunkError::BadTrailer(bad) => bad.fmt(f),
-            ChunkError::TrailerLimit(e) => e.fmt(f),
             other => unreachable!("{other:?} has no reason"),
         }
     }
@@ -145,7 +140,6 @@ impl fmt::Display for ChunkError {
             // C's buffer refuses the byte as too large, which the decoder
             // reports as it reports an allocation failing.
             ChunkError::TrailerTooLong => "Out of memory",
-            ChunkError::TrailerLimit(_) => "trailers exceeded header limit",
         };
         write!(f, "{code} in chunked-encoding")
     }
@@ -495,13 +489,12 @@ mod tests {
         let mut head = HeadParser::new(exchange);
         let mut body: Option<ChunkDecoder> = None;
         let mut got = Got::default();
-        let mut transfer = 0;
         for chunk in chunks {
             let mut input = *chunk;
             while !input.is_empty() {
                 let Some(decoder) = body.as_mut() else {
                     let (used, event) = head
-                        .feed(input, &mut transfer, Default::default(), Default::default())
+                        .feed(input, Default::default(), Default::default())
                         .unwrap();
                     input = &input[used..];
                     if let Some(HeadEvent::Line(line)) = event {

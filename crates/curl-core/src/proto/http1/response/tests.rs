@@ -49,22 +49,17 @@ struct Outcome {
 }
 
 /// Feed `chunks` in turn, each as far as the parser takes it.
-fn parse(chunks: &[&[u8]], exchange: Exchange, transfer_bytes: &mut u64) -> Outcome {
-    parse_sending(chunks, exchange, Unsent::default(), transfer_bytes)
+fn parse(chunks: &[&[u8]], exchange: Exchange) -> Outcome {
+    parse_sending(chunks, exchange, Unsent::default())
 }
 
 /// `parse`, while the request's body is `sending`.
-fn parse_sending(
-    chunks: &[&[u8]],
-    exchange: Exchange,
-    sending: Unsent,
-    transfer_bytes: &mut u64,
-) -> Outcome {
-    run(HeadParser::new(exchange), chunks, sending, transfer_bytes)
+fn parse_sending(chunks: &[&[u8]], exchange: Exchange, sending: Unsent) -> Outcome {
+    run(HeadParser::new(exchange), chunks, sending)
 }
 
 /// Feed `chunks` to `p` in turn, as `parse_sending`.
-fn run(mut p: HeadParser, chunks: &[&[u8]], sending: Unsent, transfer_bytes: &mut u64) -> Outcome {
+fn run(mut p: HeadParser, chunks: &[&[u8]], sending: Unsent) -> Outcome {
     let mut out = Outcome {
         lines: Vec::new(),
         notes: Vec::new(),
@@ -82,7 +77,7 @@ fn run(mut p: HeadParser, chunks: &[&[u8]], sending: Unsent, transfer_bytes: &mu
                 break;
             }
             assert!(p.held().len() <= MAX_LINE, "a line kept past C's buffer");
-            let (used, event) = match p.feed(input, transfer_bytes, sending, Default::default()) {
+            let (used, event) = match p.feed(input, sending, Default::default()) {
                 Ok(fed) => fed,
                 Err(e) => {
                     out.error = Some(e);
@@ -113,13 +108,13 @@ fn run(mut p: HeadParser, chunks: &[&[u8]], sending: Unsent, transfer_bytes: &mu
 /// The outcome of `reply` fed whole, which every split of it into two
 /// pieces, and one byte at a time, must give alike.
 fn outcome(reply: &[u8], exchange: Exchange) -> Outcome {
-    let whole = parse(&[reply], exchange, &mut 0);
+    let whole = parse(&[reply], exchange);
     for at in 0..=reply.len() {
         let (a, b) = reply.split_at(at);
-        assert_eq!(parse(&[a, b], exchange, &mut 0), whole, "split at {at}");
+        assert_eq!(parse(&[a, b], exchange), whole, "split at {at}");
     }
     let bytes: Vec<&[u8]> = reply.chunks(1).collect();
-    assert_eq!(parse(&bytes, exchange, &mut 0), whole, "byte by byte");
+    assert_eq!(parse(&bytes, exchange), whole, "byte by byte");
     whole
 }
 
@@ -261,7 +256,7 @@ fn a_reply_without_a_status_line_is_http_0_9() {
     // `HTT` could still become a status line; nothing is decided.
     let mut p = HeadParser::new(allowed);
     assert!(matches!(
-        p.feed(b"HTT", &mut 0, Unsent::default(), Default::default()),
+        p.feed(b"HTT", Unsent::default(), Default::default()),
         Ok((3, None))
     ));
 }
@@ -276,7 +271,7 @@ fn a_blank_first_line_an_empty_alias_takes_fails_the_response() {
     aliases.set([&b""[..]]).unwrap();
     for reply in [&b"\r\n\r\n"[..], b"\r\nHTTP/1.1 200 OK\r\n\r\n", b"\n"] {
         let make = || HeadParser::with_aliases(PLAIN, &aliases).unwrap();
-        let got = run(make(), &[reply], Unsent::default(), &mut 0);
+        let got = run(make(), &[reply], Unsent::default());
         assert_eq!(got.error, Some(HeadError::BadCode), "{reply:?}");
         let kinds: Vec<LineKind> = got.lines.iter().map(|(k, _)| *k).collect();
         assert_eq!(kinds, [LineKind::End { interim: false }], "{reply:?}");
@@ -292,9 +287,9 @@ fn an_alias_is_a_200_in_http_1_0() {
     aliases.set([&b"ICY 200"[..], b"SHOUT"]).unwrap();
     let with = |reply: &[u8]| {
         let make = || HeadParser::with_aliases(PLAIN, &aliases).unwrap();
-        let whole = run(make(), &[reply], Unsent::default(), &mut 0);
+        let whole = run(make(), &[reply], Unsent::default());
         let bytes: Vec<&[u8]> = reply.chunks(1).collect();
-        let byte = run(make(), &bytes, Unsent::default(), &mut 0);
+        let byte = run(make(), &bytes, Unsent::default());
         assert_eq!(byte, whole, "byte by byte");
         whole
     };
@@ -386,9 +381,9 @@ fn a_line_is_at_most_100_kib() {
         r
     };
     let fits = 100 * 1024 - 1 - b"X: \r\n".len();
-    let got = parse(&[&reply(fits)], PLAIN, &mut 0);
+    let got = parse(&[&reply(fits)], PLAIN);
     assert_eq!((got.lines[1].1.len(), got.error), (100 * 1024 - 1, None));
-    let got = parse(&[&reply(fits + 1)], PLAIN, &mut 0);
+    let got = parse(&[&reply(fits + 1)], PLAIN);
     assert_eq!(got.error, Some(HeadError::LineTooLong));
     assert!(!HeadError::LineTooLong.says());
     // None of it is left to give out as the request ends, though it came
@@ -397,73 +392,13 @@ fn a_line_is_at_most_100_kib() {
     let long = reply(fits + 1);
     let (status, rest) = long.split_at(b"HTTP/1.1 200 OK\r\n".len());
     let mut feed = |input| {
-        let fed = p.feed(input, &mut 0, Unsent::default(), Default::default());
+        let fed = p.feed(input, Unsent::default(), Default::default());
         fed.map(|_| ())
     };
     feed(status).unwrap();
     feed(&rest[..1000]).unwrap();
     assert_eq!(feed(&rest[1000..]), Err(HeadError::LineTooLong));
     assert_eq!(p.held(), b"");
-}
-
-/// A request's heads may total 300 KiB and a transfer's twenty times
-/// that; the line that passes a limit is given out before the error
-/// (test 497).
-#[test]
-fn heads_are_counted_against_their_limits() {
-    let reply = fixture::reply(497);
-    let got = parse(&[&reply], PLAIN, &mut 0);
-    let delivered: u64 = got.lines.iter().map(|(_, l)| l.len() as u64).sum();
-    assert_eq!(
-        got.error,
-        Some(HeadError::TooLarge {
-            bytes: delivered,
-            max: 300 * 1024
-        })
-    );
-    assert!(delivered > 300 * 1024);
-    assert_eq!(
-        HeadError::TooLarge { bytes: 9, max: 8 }.kind(),
-        ErrorKind::RecvError
-    );
-    // Each request's heads within their limit, the transfer's past its.
-    let mut line = b"X: ".to_vec();
-    line.resize(1000, b'a');
-    line.extend_from_slice(b"\r\n");
-    let head: Vec<u8> = [&b"HTTP/1.1 301 Moved\r\n"[..], &line.repeat(250), b"\r\n"].concat();
-    let mut transfer = 0;
-    let mut requests = 0;
-    let error = loop {
-        requests += 1;
-        let got = parse(&[&head], PLAIN, &mut transfer);
-        if let Some(e) = got.error {
-            break e;
-        }
-    };
-    assert_eq!(requests, 25);
-    assert_eq!(
-        error,
-        HeadError::TooLarge {
-            bytes: transfer,
-            max: 20 * 300 * 1024
-        }
-    );
-}
-
-/// The parser counts what it gave out, so a request's head bytes are
-/// known at its end.
-#[test]
-fn a_request_s_head_bytes_are_counted() {
-    let mut p = HeadParser::new(PLAIN);
-    let mut transfer = 0;
-    let mut input = &b"HTTP/1.1 200 OK\r\nA: b\r\n\r\nrest"[..];
-    while !p.is_done() {
-        let (used, _) = p
-            .feed(input, &mut transfer, Unsent::default(), Default::default())
-            .unwrap();
-        input = &input[used..];
-    }
-    assert_eq!((p.request_bytes(), transfer, input), (25, 25, &b"rest"[..]));
 }
 
 /// A line handed on whole after the final head is refused, never read
@@ -476,49 +411,11 @@ fn a_line_after_the_final_head_is_refused() {
         ..PLAIN
     });
     for line in [&b"HTTP/3 200 \r\n"[..], b"\r\n"] {
-        p.line(line, &mut 0, Unsent::default(), Default::default())
-            .unwrap();
+        p.line(line, Unsent::default(), Default::default()).unwrap();
     }
     assert!(p.is_done());
-    let late = p.line(
-        b"HTTP/3 200 \r\n",
-        &mut 0,
-        Unsent::default(),
-        Default::default(),
-    );
+    let late = p.line(b"HTTP/3 200 \r\n", Unsent::default(), Default::default());
     assert_eq!(late.err(), Some(HeadError::AfterHead));
-}
-
-/// Only interim heads, and no body, is nothing that counts: as the C
-/// tool showed for a lone "100 Continue". A final head's status line
-/// alone is something.
-#[test]
-fn interim_heads_alone_are_nothing() {
-    let fed = |reply: &[u8]| {
-        let mut p = HeadParser::new(PLAIN);
-        let mut transfer = 0;
-        let mut input = reply;
-        while !input.is_empty() {
-            let (used, _) = p
-                .feed(input, &mut transfer, Unsent::default(), Default::default())
-                .unwrap();
-            input = &input[used..];
-        }
-        p
-    };
-    let p = fed(b"HTTP/1.1 100 Continue\r\n\r\n");
-    assert!(p.got_nothing(0));
-    assert!(!p.got_nothing(1), "a body byte counts");
-    let p = fed(b"HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 200 OK\r\n");
-    assert!(!p.got_nothing(0));
-    let p = fed(b"HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 200 OK\r\n\r\n");
-    assert!(!p.got_nothing(0), "a final head's bytes count");
-    assert!(fed(b"").got_nothing(0));
-    // A 101 is an interim head too, final as it is (`deductheadercount`):
-    // a WebSocket's 101 and the connection's end is an empty reply.
-    let p = fed(b"HTTP/1.1 101 Switching\r\nUpgrade: websocket\r\n\r\n");
-    assert!(p.got_nothing(0));
-    assert!(!p.got_nothing(1), "a frame's byte counts");
 }
 
 /// A final response to a request for a WebSocket refuses it, whatever
@@ -995,7 +892,7 @@ fn trailers_are_noted() {
     let mut input = &b"HTTP/1.1 200 OK\r\nContent-Type: a\r\nTrailer: x\r\n\r\n"[..];
     while !p.is_done() {
         let (used, _) = p
-            .feed(input, &mut 0, Unsent::default(), Default::default())
+            .feed(input, Unsent::default(), Default::default())
             .unwrap();
         input = &input[used..];
     }
@@ -1004,51 +901,11 @@ fn trailers_are_noted() {
     let mut input = &b"HTTP/1.1 200 OK\r\nX-Trailer: x\r\n\r\n"[..];
     while !p.is_done() {
         let (used, _) = p
-            .feed(input, &mut 0, Unsent::default(), Default::default())
+            .feed(input, Unsent::default(), Default::default())
             .unwrap();
         input = &input[used..];
     }
     assert!(!p.meta().trailer(), "no Trailer header");
-}
-
-/// The limits are C's (`Curl_bump_headersize`): a request's heads may
-/// come to 300 KiB and the transfer's to twenty times that, each exactly;
-/// a line of 300 KiB or more is refused counting what came before it.
-#[test]
-fn head_bytes_are_counted_to_c_s_limits() {
-    let max = MAX_HEADERS as u64;
-    let (mut request, mut transfer) = (0, 0);
-    assert_eq!(count_head(max - 1, &mut request, &mut transfer), Ok(()));
-    assert_eq!(count_head(1, &mut request, &mut transfer), Ok(()));
-    assert_eq!(
-        count_head(1, &mut request, &mut transfer),
-        Err(HeadError::TooLarge {
-            bytes: max + 1,
-            max
-        })
-    );
-    let (mut request, mut transfer) = (0, max * 20 - 1);
-    assert_eq!(count_head(1, &mut request, &mut transfer), Ok(()));
-    assert_eq!(
-        count_head(1, &mut request, &mut transfer),
-        Err(HeadError::TooLarge {
-            bytes: max * 20 + 1,
-            max: max * 20
-        })
-    );
-    let (mut request, mut transfer) = (10, 0);
-    assert_eq!(
-        count_head(max, &mut request, &mut transfer),
-        Err(HeadError::TooLarge {
-            bytes: max + 10,
-            max
-        })
-    );
-    assert_eq!(
-        (request, transfer),
-        (10, 0),
-        "a refused line is not counted"
-    );
 }
 
 const HEAD_WORDS: &[&[u8]] = &[
@@ -1194,9 +1051,9 @@ proptest! {
         exchange in exchange(),
         sending in framing::arbitrary::sending(),
     ) {
-        let whole = parse_sending(&[&reply], exchange, sending, &mut 0);
+        let whole = parse_sending(&[&reply], exchange, sending);
         let pieces = untrusted::pieces(&reply, &cuts);
-        prop_assert_eq!(parse_sending(&pieces, exchange, sending, &mut 0), whole);
+        prop_assert_eq!(parse_sending(&pieces, exchange, sending), whole);
     }
 }
 
@@ -1256,8 +1113,7 @@ fn a_line_never_needs_more_than_four_notes() {
                             let mut p = HeadParser::new(exchange);
                             let mut input = &reply[..];
                             while !input.is_empty() && !p.is_done() {
-                                let Ok((used, event)) =
-                                    p.feed(input, &mut 0, sending, Default::default())
+                                let Ok((used, event)) = p.feed(input, sending, Default::default())
                                 else {
                                     break;
                                 };
@@ -1286,7 +1142,7 @@ fn only_a_401_s_www_authenticate_is_read_as_a_challenge() {
         let mut input = reply;
         while !input.is_empty() && !p.is_done() {
             let (used, _) = p
-                .feed(input, &mut 0, Unsent::default(), Default::default())
+                .feed(input, Unsent::default(), Default::default())
                 .expect("a head that parses");
             input = &input[used..];
         }
@@ -1333,7 +1189,7 @@ fn an_rtsp_status_line_is_read_as_c_reads_it() {
         b"RTSP/1.0 OK\r\n\r\n",
         b"RTSP/1.0\r\n\r\n",
     ] {
-        let got = parse(&[line], rtsp, &mut 0);
+        let got = parse(&[line], rtsp);
         assert!(
             matches!(
                 got.error,
@@ -1344,15 +1200,15 @@ fn an_rtsp_status_line_is_read_as_c_reads_it() {
         );
     }
     // HTTP's prefix is no head at all to RTSP, and HTTP/0.9 is refused.
-    let got = parse(&[b"HTTP/1.1 200 OK\r\n\r\n"], rtsp, &mut 0);
+    let got = parse(&[b"HTTP/1.1 200 OK\r\n\r\n"], rtsp);
     assert_eq!(got.error, Some(HeadError::Http09NotAllowed));
-    let got = parse(&[b"RTSP/1.0 999\r\n\r\n"], rtsp, &mut 0);
+    let got = parse(&[b"RTSP/1.0 999\r\n\r\n"], rtsp);
     assert_eq!(got.lines[0].0, status(HttpVersion::Http11, 999));
     // The word is at most 32 bytes, its blanks counted (checked against
     // the C build, which fails the 33 as a weird reply).
     for (tabs, read) in [(24, true), (25, false)] {
         let line = [&b"RTSP/1.0"[..], &vec![b'\t'; tabs], b" 200 OK\r\n\r\n"].concat();
-        let got = parse(&[&line], rtsp, &mut 0);
+        let got = parse(&[&line], rtsp);
         assert_eq!(got.error.is_none(), read, "{tabs}: {got:?}");
     }
 }

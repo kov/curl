@@ -199,9 +199,11 @@ witness: curl-core proto::http::tests::a_tunnel_redials_when_the_proxy_closes_on
 file: crates/curl-core/src/deliver/mod.rs
 witness: curl-core proto::http::tests::suppressed_connect_headers_are_kept_and_not_delivered
 --- old
-        } else if cx.easy().options().proxy.suppress_connect_headers
+            && (cx.easy().options().proxy.suppress_connect_headers
+                || (cfg!
 --- new
-        } else if false
+            && (false
+                || (cfg!
 
 === a 407 from a host reached without a forwarding proxy sets the proxy's challenge
 file: crates/curl-core/src/proto/http1/framing.rs
@@ -1413,23 +1415,25 @@ witness: curl-core proto::http::tests::write_trace::a_connect_answer_s_trailers_
                 self.body = Body::Chunked(ChunkDecoder::new(raw && false, 0));
 
 === a trailer of a proxy's answer to CONNECT is not counted
-file: crates/curl-core/src/multi/state/tunnel.rs
+file: crates/curl-core/src/deliver/mod.rs
 witness: curl-core proto::http::tests::write_trace::a_connect_answer_s_bad_chunks_fail_the_tunnel_as_c
 --- old
-    written?;
-    count(&mut t.head_bytes, line.len(), cx)
+        if (self.limits || connect)
+
 --- new
-    written
+        if (self.limits || connect)
+            && kind != OutKind::ConnectTrailer
 
 === a refused trailer of a proxy's answer to CONNECT is let by
 file: crates/curl-core/src/multi/state/tunnel.rs
 witness: curl-core proto::http::tests::write_trace::a_connect_answer_s_bad_chunks_fail_the_tunnel_as_c
 --- old
-    written?;
-    count(
+    written
+}
 --- new
     let _refused = written;
-    count(
+    Ok(())
+}
 
 === a CONNECT answer's trailer is told as a response's
 file: crates/curl-core/src/deliver/held.rs

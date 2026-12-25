@@ -7,7 +7,7 @@ use std::fmt;
 
 use curl_alloc::{OutOfMemory, TryVec as _};
 
-use super::fields::{self, BadLine, MAX_HEADERS};
+use super::fields::{self, BadLine};
 use super::framing::{
     Asked, CodingTale, ConnNegotiate, Framing, FramingError, Meta, Notes, Unsent,
 };
@@ -110,10 +110,6 @@ pub(crate) enum HeadError {
         got: u8,
     },
     BadLine(BadLine),
-    TooLarge {
-        bytes: u64,
-        max: u64,
-    },
     BadCode,
     /// A line taken for the end of the head, starting with CR or LF, that
     /// is not exactly CR LF or LF.
@@ -143,7 +139,6 @@ impl HeadError {
             | HeadError::BadSubversion
             | HeadError::UnknownVersion
             | HeadError::BadCode => ErrorKind::UnsupportedProtocol,
-            HeadError::TooLarge { .. } => ErrorKind::RecvError,
             HeadError::Framing(FramingError::BadLength | FramingError::MultipleLocations) => {
                 ErrorKind::WeirdServerReply
             }
@@ -192,9 +187,6 @@ impl fmt::Display for HeadError {
                 write!(f, "Version mismatch (from HTTP/{sent} to HTTP/{got})")
             }
             HeadError::BadLine(bad) => bad.fmt(f),
-            HeadError::TooLarge { bytes, max } => {
-                write!(f, "Too large response headers: {bytes} > {max}")
-            }
             HeadError::BadCode => f.write_str("Unsupported response code in HTTP response"),
             HeadError::SwitchedNotHttp11 => {
                 f.write_str("server sent 101 response while not talking HTTP/1.1")
@@ -255,12 +247,6 @@ struct Heads {
     http10: bool,
     /// The version the last response said.
     last_version: Option<HttpVersion>,
-    /// Head bytes of this request's responses (C's `allheadercount`).
-    request_bytes: u64,
-    /// Of those, the interim heads' up to the last that ended (C's
-    /// `deductheadercount`, which a final head resets to no effect: its
-    /// own bytes count).
-    interim_bytes: u64,
     /// What the heads said so far.
     meta: Meta,
     /// The body's framing, once the final head ended.
@@ -285,8 +271,6 @@ impl HeadParser {
                 version_seen: false,
                 http10: false,
                 last_version: None,
-                request_bytes: 0,
-                interim_bytes: 0,
                 meta: Meta::default(),
                 framing: None,
                 refused: false,
@@ -359,44 +343,18 @@ impl HeadParser {
         self.heads.phase == Phase::Done
     }
 
-    /// Head bytes of this request's responses, each line counted once
-    /// delivered.
-    pub(crate) fn request_bytes(&self) -> u64 {
-        self.heads.request_bytes
-    }
-
     /// Bytes read and not given out: a line not ended, or one held to see
     /// whether the next continues it (`state.headerb` at the end).
     pub(crate) fn held(&self) -> &[u8] {
         if self.given { &[] } else { &self.line }
     }
 
-    /// Count `len` bytes just delivered as part of this response's head
-    /// against the limits: `held` at the end, or a trailer.
-    pub(crate) fn count_delivered(
-        &mut self,
-        len: u64,
-        transfer_bytes: &mut u64,
-    ) -> Result<(), HeadError> {
-        self.heads.count(len, transfer_bytes)
-    }
-
-    /// Whether the server sent nothing that counts: no head but interim
-    /// ones, and no `body` bytes (`Curl_http_done`'s "Empty reply from
-    /// server").
-    pub(crate) fn got_nothing(&self, body: u64) -> bool {
-        body + self.heads.request_bytes - self.heads.interim_bytes == 0
-    }
-
-    /// Read from `input`; `transfer_bytes` counts head bytes over every
-    /// request of the transfer (C's `info.header_size`). Gives how much of
-    /// `input` was used and what it made, if anything: feed the rest
-    /// again until the head is done. `conn` is where the connection's
-    /// Negotiate is.
+    /// Read from `input`. Gives how much of it was used and what it made,
+    /// if anything: feed the rest again until the head is done. `conn` is
+    /// where the connection's Negotiate is.
     pub(crate) fn feed<'s>(
         &'s mut self,
         mut input: &'s [u8],
-        transfer_bytes: &mut u64,
         sending: Unsent,
         conn: ConnNegotiate,
     ) -> Result<(usize, Option<HeadEvent<'s>>), HeadError> {
@@ -414,9 +372,7 @@ impl HeadParser {
                 self.unfold();
             } else {
                 // The waiting line was whole.
-                return self
-                    .line_out(transfer_bytes, sending, conn)
-                    .map(|e| (0, Some(e)));
+                return self.line_out(sending, conn).map(|e| (0, Some(e)));
             }
         }
         while !input.is_empty() {
@@ -447,7 +403,7 @@ impl HeadParser {
                 && (is_newline(line[0]) || after.first().is_some_and(|&b| !is_blank(b)))
             {
                 return self
-                    .whole_out(line, transfer_bytes, sending, conn)
+                    .whole_out(line, sending, conn)
                     .map(|e| (used + line.len(), Some(e)));
             }
             self.push(line)?;
@@ -470,9 +426,7 @@ impl HeadParser {
                     }
                 }
             }
-            return self
-                .line_out(transfer_bytes, sending, conn)
-                .map(|e| (used, Some(e)));
+            return self.line_out(sending, conn).map(|e| (used, Some(e)));
         }
         Ok((used, None))
     }
@@ -485,7 +439,6 @@ impl HeadParser {
     pub(crate) fn line<'s>(
         &'s mut self,
         line: &'s [u8],
-        transfer_bytes: &mut u64,
         sending: Unsent,
         conn: ConnNegotiate,
     ) -> Result<HeadEvent<'s>, HeadError> {
@@ -495,7 +448,7 @@ impl HeadParser {
             return Err(HeadError::AfterHead);
         }
         self.line.clear();
-        self.whole_out(line, transfer_bytes, sending, conn)
+        self.whole_out(line, sending, conn)
     }
 
     /// Read a new head, in `sent`, as a request upgraded on a 101 is
@@ -587,12 +540,11 @@ impl HeadParser {
     /// Give out the complete line in `line`.
     fn line_out(
         &mut self,
-        transfer_bytes: &mut u64,
         sending: Unsent,
         conn: ConnNegotiate,
     ) -> Result<HeadEvent<'_>, HeadError> {
         self.given = true;
-        self.heads.read(&self.line, transfer_bytes, sending, conn)
+        self.heads.read(&self.line, sending, conn)
     }
 
     /// Give out `line`, complete, where it lies in the input. One refused
@@ -600,12 +552,11 @@ impl HeadParser {
     fn whole_out<'s>(
         &'s mut self,
         line: &'s [u8],
-        transfer_bytes: &mut u64,
         sending: Unsent,
         conn: ConnNegotiate,
     ) -> Result<HeadEvent<'s>, HeadError> {
         debug_assert!(self.line.is_empty(), "a line is given out in order");
-        let read = self.heads.read(line, transfer_bytes, sending, conn);
+        let read = self.heads.read(line, sending, conn);
         if read.is_err() {
             self.given = true;
             self.line.try_extend_from_slice(line)?;
@@ -634,7 +585,6 @@ impl Heads {
     fn read<'s>(
         &'s mut self,
         line: &'s [u8],
-        transfer_bytes: &mut u64,
         sending: Unsent,
         conn: ConnNegotiate,
     ) -> Result<HeadEvent<'s>, HeadError> {
@@ -737,23 +687,14 @@ impl Heads {
             }
             kind
         };
-        let counted = self.count(line.len() as u64, transfer_bytes);
-        // A 1xx's head, a 101's among them, is no answer of the request's
-        // (`deductheadercount`).
-        let switched = self.status.is_some_and(|s| s.code == 101);
-        if kind == (LineKind::End { interim: true })
-            || (kind == (LineKind::End { interim: false }) && switched)
-        {
-            self.interim_bytes = self.request_bytes;
-        }
         // Below 200, C writes the line before it looks at the code.
-        let then = counted
-            .and_then(|()| (!bad_code).then_some(()).ok_or(HeadError::BadCode))
-            .and_then(|()| {
-                (!switched_late)
-                    .then_some(())
-                    .ok_or(HeadError::SwitchedNotHttp11)
-            });
+        let then = if bad_code {
+            Err(HeadError::BadCode)
+        } else if switched_late {
+            Err(HeadError::SwitchedNotHttp11)
+        } else {
+            Ok(())
+        };
         let codings = match kind {
             LineKind::Header => self.meta.coding_tale(line, &self.exchange.asked),
             _ => None,
@@ -773,42 +714,6 @@ impl Heads {
             offered: self.meta.offered(),
             final_head,
         }))
-    }
-
-    fn count(&mut self, len: u64, transfer_bytes: &mut u64) -> Result<(), HeadError> {
-        count_head(len, &mut self.request_bytes, transfer_bytes)
-    }
-}
-
-/// Count a delivered head line, or trailer, against the limits
-/// (`Curl_bump_headersize`): 300 KiB for a request's heads, twenty times
-/// that for the transfer's.
-pub(crate) fn count_head(
-    len: u64,
-    request_bytes: &mut u64,
-    transfer_bytes: &mut u64,
-) -> Result<(), HeadError> {
-    let max = MAX_HEADERS as u64;
-    if len >= max {
-        return Err(HeadError::TooLarge {
-            bytes: *request_bytes + len,
-            max,
-        });
-    }
-    *transfer_bytes += len;
-    *request_bytes += len;
-    if *request_bytes > max {
-        Err(HeadError::TooLarge {
-            bytes: *request_bytes,
-            max,
-        })
-    } else if *transfer_bytes > max * 20 {
-        Err(HeadError::TooLarge {
-            bytes: *transfer_bytes,
-            max: max * 20,
-        })
-    } else {
-        Ok(())
     }
 }
 

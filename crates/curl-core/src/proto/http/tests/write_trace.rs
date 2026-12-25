@@ -168,8 +168,8 @@ fn a_header_not_kept_says_why() {
 }
 
 /// Trailers are held to C's limit on a response's head bytes, all of them
-/// together with the head: the one past it is delivered, then fails the
-/// response (`Curl_bump_headersize`), as the C tool's run of this reply.
+/// together with the head: the one past it fails the response before it is
+/// delivered (`cw_download_limit_hds`).
 #[test]
 fn trailers_count_together_against_the_head_limit() {
     let head = "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n";
@@ -180,14 +180,14 @@ fn trailers_count_together_against_the_head_limit() {
     assert_eq!(ran.result, Ok(()));
     let (ran, _) = written(Easy::new(), reply(110).as_bytes(), |_| {});
     assert_eq!(ran.result, Err(ErrorKind::RecvError));
-    assert_eq!(ran.seen.of("trailer").len(), 103);
+    assert_eq!(ran.seen.of("trailer").len(), 102);
     let bytes = head.len() + 103 * 3000;
     let text = ran.seen.text();
     let first = format!("Too large response headers: {bytes} > 307200\n");
     let at = text.iter().position(|l| *l == first);
     assert_eq!(
         at.and_then(|at| text.get(at + 1)).map(String::as_str),
-        Some("trailers exceeded header limit in chunked-encoding\n"),
+        Some("Failed reading the chunked-encoded stream\n"),
         "{text:?}"
     );
     assert_eq!(ran.easy.report().sizes().header(), bytes as u64);
@@ -867,4 +867,41 @@ fn an_empty_reply_says_the_output_s_end() {
     });
     assert_eq!(ran.result, Err(ErrorKind::CouldntConnect));
     assert_eq!(lines, end);
+}
+
+/// A header line over the limit on a response's head fails it before the
+/// application is given the line (`cw_download_limit_hds`): one alone, and
+/// the one that takes them over it together.
+#[test]
+fn a_header_line_over_the_limit_is_not_delivered() {
+    use crate::proto::http1::fields::MAX_HEADERS;
+    let head = "HTTP/1.1 200 OK\r\nContent-Length: 0\r\n";
+    let line = |name: char, len: usize| format!("{name}: {}\r\n", "a".repeat(len - 5));
+    // An HTTP/1 line comes to 100 KiB at most, so three fill the head.
+    let left = MAX_HEADERS - head.len() - 3 * 100_000 - 2;
+    for (last, over) in [(left, 0), (left + 3, 3)] {
+        let reply = [
+            head.to_owned(),
+            line('A', 100_000),
+            line('B', 100_000),
+            line('C', 100_000),
+            line('D', last),
+            "\r\n".to_owned(),
+        ];
+        let (ran, _) = written(Easy::new(), reply.concat().as_bytes(), |_| {});
+        let given = ran.seen.of("header");
+        let bytes: usize = given.iter().map(Vec::len).sum();
+        let size = ran.easy.report().sizes().header();
+        if over == 0 {
+            assert_eq!(ran.result, Ok(()));
+            assert_eq!((bytes, size), (MAX_HEADERS, MAX_HEADERS as u64));
+            continue;
+        }
+        assert_eq!(ran.result, Err(ErrorKind::RecvError));
+        assert_eq!(given.len(), 5, "the last is not given");
+        let total = MAX_HEADERS + over - 2;
+        assert_eq!(size, total as u64);
+        let said = format!("Too large response headers: {total} > 307200\n");
+        assert!(ran.seen.text().contains(&said));
+    }
 }

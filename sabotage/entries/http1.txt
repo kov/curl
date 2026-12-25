@@ -162,12 +162,34 @@ witness: curl-core proto::http1::response::tests::status_lines_are_read_as_c_rea
                 if status.version.major() == 9 {
 
 === the transfer's heads have no limit
-file: crates/curl-core/src/proto/http1/response.rs
-witness: curl-core proto::http1::response::tests::heads_are_counted_against_their_limits
+file: crates/curl-core/src/deliver/mod.rs
+witness: curl-core deliver::tests::head_bytes_are_counted_to_c_s_limits
 --- old
-    } else if *transfer_bytes > max * 20 {
+        } else if *transfer > max * 20 {
 --- new
-    } else if *transfer_bytes > max * 200 {
+        } else if *transfer > max * 200 {
+
+=== a header line over the limit reaches the application
+file: crates/curl-core/src/deliver/mod.rs
+witness: curl-core proto::http::tests::write_trace::a_header_line_over_the_limit_is_not_delivered
+--- old
+                .map_err(|e| trace::fail(cx, ErrorKind::RecvError, format_args!("{e}")))?;
+        }
+--- new
+                .map_err(|e| {
+                    let _late = self.onward(cx, kind, line);
+                    trace::fail(cx, ErrorKind::RecvError, format_args!("{e}"))
+                })?;
+        }
+
+=== RTSP's heads have no limit
+file: crates/curl-core/src/deliver/mod.rs
+witness: curl-core proto::http::tests::rtsp::an_options_request_is_sent_as_c_sends_it
+--- old
+                limits: true,
+                ..Pipeline::new(Reach::Network)
+--- new
+                ..Pipeline::new(Reach::Network)
 
 === a line may be a byte past C's line buffer
 file: crates/curl-core/src/proto/http1/response.rs
@@ -347,12 +369,12 @@ witness: curl-core proto::http1::chunked::tests::the_grammar_s_corners
                     if b != b'\n' {
 
 === interim heads count as a reply
-file: crates/curl-core/src/proto/http1/response.rs
-witness: curl-core proto::http1::response::tests::interim_heads_alone_are_nothing
+file: crates/curl-core/src/deliver/mod.rs
+witness: curl-core proto::http::tests::responses_end_as_c_ends_them
 --- old
-            self.interim_bytes = self.request_bytes;
+                self.interim += len;
+
 --- new
-            self.interim_bytes = 0;
 
 === an empty media type is kept
 file: crates/curl-core/src/proto/http1/framing.rs

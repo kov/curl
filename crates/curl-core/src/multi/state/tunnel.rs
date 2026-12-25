@@ -28,7 +28,6 @@ use crate::proto::http1::fields;
 use crate::proto::http1::framing::Note as HeadNote;
 use crate::proto::http1::request::ProxyAuthorization;
 use crate::proto::http1::request::decimal;
-use crate::proto::http1::response;
 use crate::proto::http1::tunnel::{
     Answer, AnswerError, Applied, ConnectRequest, Read, Traced, UdpTarget,
 };
@@ -59,8 +58,6 @@ pub(crate) struct Tunnel {
     /// again: the next `CONNECT` goes over a new one
     /// (`close_connection`).
     closed: bool,
-    /// The answer's head bytes, against C's limit (`allheadercount`).
-    head_bytes: u64,
     /// Bytes at the front of the connection's input that progress was
     /// taken for already: the byte a line's end was checked against.
     counted: usize,
@@ -405,6 +402,7 @@ fn start<H: Host>(
         authorized,
         ..
     } = connect_head(lent, cx, b"HTTP", udp)?;
+    lent.request.pipeline().connect_begins();
     let tunnel = Tunnel {
         request,
         sent: 0,
@@ -412,7 +410,6 @@ fn start<H: Host>(
         challenges: Challenges::default(),
         authorized,
         closed: false,
-        head_bytes: 0,
         counted: 0,
         state: State::Connect,
     };
@@ -799,7 +796,6 @@ fn line<H: Host>(
     } else {
         pipeline.header(cx, line, HeaderOrigin::Connect)?;
     }
-    count(&mut t.head_bytes, line.len(), cx)?;
     let applied = match t.answer.apply() {
         Ok(applied) => applied,
         Err(e) => return Err(refused(cx, e)),
@@ -874,20 +870,7 @@ fn trailer<H: Host>(
     let line = t.answer.trailer();
     let written = lent.request.pipeline().connect_trailer(cx, line);
     trace::of_with(cx, Component::Write, &[b"wrote trailer '", line, b"'"]);
-    written?;
-    count(&mut t.head_bytes, line.len(), cx)
-}
-
-/// Count `len` bytes of the answer just delivered against the limits on a
-/// response's head (`Curl_bump_headersize`).
-fn count<H: Host>(
-    head_bytes: &mut u64,
-    len: usize,
-    cx: &mut StepCx<'_, H>,
-) -> Result<(), ErrorKind> {
-    let transfer = &mut cx.report_mut().sizes_mut().header;
-    response::count_head(len as u64, head_bytes, transfer)
-        .map_err(|e| trace::fail(cx, e.kind(), format_args!("{e}")))
+    written
 }
 
 /// The `Proxy-Authenticate` line just read, Negotiate in use with the

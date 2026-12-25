@@ -117,6 +117,7 @@ fn an_options_request_is_sent_as_c_sends_it() {
     );
     assert_eq!(ran.easy.rtsp().next_client_cseq(), 2);
     assert_eq!(ran.easy.rtsp().cseq_recv(), 1);
+    assert_eq!(ran.easy.report().sizes().header(), ok.len() as u64);
 }
 
 /// `rtsps:` is RTSP over TLS, its header lines and its RTP read as

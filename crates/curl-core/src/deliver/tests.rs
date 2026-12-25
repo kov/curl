@@ -14,7 +14,7 @@ use crate::multi::{
 use crate::options::script::{Piece, Script};
 use crate::report::{HeaderCursor, HeaderError, HeaderView, Origins, Request};
 
-use super::{Expect, Pipeline, Reach};
+use super::{Expect, HeadBytes, HeadTooLarge, MAX_HEAD_BYTES, Pipeline, Reach};
 use crate::time::ManualClock;
 
 fn multi() -> Multi {
@@ -1845,4 +1845,41 @@ fn an_unwanted_body_is_dropped() {
         assert_eq!(p.body(cx, b"abc"), Err(ErrorKind::WeirdServerReply));
     });
     assert_eq!(lengths(&log.lock().unwrap(), "write"), [0usize; 0]);
+}
+
+/// The limits are C's (`cw_download_limit_hds`): a request's heads may
+/// come to 300 KiB, a proxy's answer to its `CONNECT` alike, and the
+/// transfer's to twenty times that, each exactly. A line longer than the
+/// first limit is refused by itself, and counts for nothing.
+#[test]
+fn head_bytes_are_counted_to_c_s_limits() {
+    let max = MAX_HEAD_BYTES as u64;
+    let final_head = HeaderOrigin::Header;
+    let over = |bytes, max| Err(HeadTooLarge::Heads { bytes, max });
+    let (mut heads, mut transfer) = (HeadBytes::default(), 0);
+    let mut count = |len: usize, origin| heads.count(len, origin, &mut transfer);
+    assert_eq!(count(MAX_HEAD_BYTES - 2, final_head), Ok(()));
+    assert_eq!(count(1, HeaderOrigin::Trailer), Ok(()));
+    assert_eq!(count(1, HeaderOrigin::Interim), Ok(()));
+    assert_eq!(count(MAX_HEAD_BYTES, HeaderOrigin::Connect), Ok(()));
+    assert_eq!(count(1, HeaderOrigin::Connect), over(max + 1, max));
+    assert_eq!(count(1, HeaderOrigin::Interim), over(max + 1, max));
+    assert_eq!(
+        (heads.all, heads.interim, heads.connect, transfer),
+        (max + 1, 2, max + 1, 2 * max + 2)
+    );
+    let (mut heads, mut transfer) = (HeadBytes::default(), max * 20 - 1);
+    assert_eq!(heads.count(1, final_head, &mut transfer), Ok(()));
+    assert_eq!(
+        heads.count(1, final_head, &mut transfer),
+        over(max * 20 + 1, max * 20)
+    );
+    let (mut heads, mut transfer) = (HeadBytes::default(), 0);
+    let long = heads.count(MAX_HEAD_BYTES + 1, final_head, &mut transfer);
+    assert_eq!(long, Err(HeadTooLarge::Line { bytes: max + 1 }));
+    assert_eq!((heads.all, transfer), (0, 0));
+    assert_eq!(
+        heads.count(MAX_HEAD_BYTES, final_head, &mut transfer),
+        Ok(())
+    );
 }

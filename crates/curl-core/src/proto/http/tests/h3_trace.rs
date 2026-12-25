@@ -870,8 +870,8 @@ fn a_trailer_not_taken_is_said_over_quiche_alone() {
 }
 
 /// Trailers count together against the limit on a response's head bytes
-/// (`Curl_bump_headersize`): two over HTTP/3, each within it alone, fail
-/// the stream past it.
+/// (`cw_download_limit_hds`): two over HTTP/3, each within it alone, fail
+/// the stream past it, the second not delivered.
 #[test]
 fn trailers_over_http3_count_together_against_the_head_limit() {
     for (len, taken) in [(100_000, true), (200_000, false)] {
@@ -893,7 +893,11 @@ fn trailers_over_http3_count_together_against_the_head_limit() {
         let mut m = quic_server(&[b"server flight", b"response"]);
         let e = tracing(FakeTls::new().unwrap(), &script);
         let ran = h3_get(&mut m, e);
-        assert_eq!(ran.seen.of("trailer").len(), 2, "{len}");
+        assert_eq!(
+            ran.seen.of("trailer").len(),
+            1 + usize::from(taken),
+            "{len}"
+        );
         assert_eq!(ran.result.is_ok(), taken, "{len}: {:?}", ran.result);
     }
 }

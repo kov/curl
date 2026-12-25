@@ -5049,16 +5049,19 @@ fn decide_framing(meta: &ResponseMeta, method: &Method<'_>, opts: &FramingOption
     -> Result<BodyFraming, Error>;
 ```
 
-- `feed(&mut self, input, &mut transfer_bytes) -> Result<(usize, Option<HeadEvent>), HeadError>`
+- `feed(&mut self, input) -> Result<(usize, Option<HeadEvent>), HeadError>`
   is pure and gives out at most one line per call, assembled in the parser's own buffer as C's
   `headerb` is (a line over 100 KiB less a byte is `TooLarge`, silently). Folding lives in the
   parser, not in transfer state (1274): a header line at the end of the input waits for the next
   byte, and a blank-led continuation is joined by one space.
 - A line is given out only once it is good: the status line read (and the version checked
   against the request's), the line verified (NUL, stray CR, missing colon → 8). The driver then
-  delivers it (HEADER_IN, the handlers, the store) and raises its `then`: the size limits count a
-  line only after the handlers had it, as `Curl_bump_headersize` does, and a blank line ending a
-  head whose code is below 100 fails after it is delivered. A first line that is no HTTP is
+  delivers it (HEADER_IN, the store, the handlers) and raises its `then`: a blank line ending a
+  head whose code is below 100 fails after it is delivered. The size limits are the output
+  pipeline's (`deliver::HeadBytes`), as `cw_download_limit_hds` is in C's chain of writers: a line
+  is counted once the store has it and before the handlers do, so the one past a limit never
+  reaches them, whichever protocol read it. What of it came from 1xx responses is counted apart,
+  for "Empty reply from server". A first line that is no HTTP is
   `Http09` (or 8 on a reused connection or after a status line, 1 when 0.9 is not allowed),
   decided on a partial line as soon as it cannot become `HTTP/`.
 - What a line says is applied as it arrives, with C's gates (`framing.rs`'s `Meta`): the status
@@ -5092,8 +5095,7 @@ fn decide_framing(meta: &ResponseMeta, method: &Method<'_>, opts: &FramingOption
 - **`ChunkDecoder`** (`chunked.rs`) is C's HEX/LF/DATA/POSTLF/TRAILER/STOP/DONE machine as an
   enum, fed like the head parser and giving out data from the input, a trailer line (CRLF
   ended, verified as a header with the final head's line count) or the end. A trailer, chunked or
-  a stream's, is counted against the head limit once delivered, all of them together with the head
-  (`HeadParser::count_delivered`). The size state swallows everything up to its LF, extensions
+  a stream's, is counted against the head limit as it is delivered, all of them together with the head. The size state swallows everything up to its LF, extensions
   included. Raw (`--raw`), the driver delivers each piece of input as it came and the decoder
   only reads the body to its end. Its errors say what C says: a reason where C gives one, then
   "… in chunked-encoding"; the input ending first is 18. A failure delivering data or a trailer

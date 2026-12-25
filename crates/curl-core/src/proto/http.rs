@@ -1173,7 +1173,7 @@ impl Request {
     /// Whether the response so far is nothing at all: no head line and no
     /// body byte (C's `bytecount + headerbytecount`).
     pub(crate) fn received_nothing(&self, ended: bool) -> bool {
-        self.head.as_ref().is_none_or(|h| h.request_bytes() == 0)
+        self.base.pipeline.head_bytes() == 0
             && self.base.pipeline.bytecount() == 0
             && self.rtsp.as_ref().is_none_or(|r| r.retryable(ended))
     }
@@ -2813,12 +2813,11 @@ impl Request {
         let bodyless = head.meta().bodyless();
         let sent_all = matches!(outgoing, Sending::Done | Sending::Aborted);
         let unsent = Self::left_to_send(body.as_ref(), sent_all, *body_sent);
-        let header_bytes = &mut cx.report_mut().sizes_mut().header;
         let fed = if whole {
-            head.line(input, header_bytes, unsent, conn_negotiate)
+            head.line(input, unsent, conn_negotiate)
                 .map(|event| (input.len(), Some(event)))
         } else {
-            head.feed(input, header_bytes, unsent, conn_negotiate)
+            head.feed(input, unsent, conn_negotiate)
         };
         let (used, event) = match fed {
             Ok(fed) => fed,
@@ -3298,7 +3297,6 @@ impl Request {
         let Request {
             base: super::base::RequestBase { pipeline, .. },
             stage,
-            head,
             ..
         } = self;
         let Stage::Body(Body::Chunked(decoder)) = stage else {
@@ -3354,12 +3352,6 @@ impl Request {
                         write_trace_with(cx, &[b"wrote trailer '", line, b"'"]);
                     }
                     written.map_err(|e| refused(cx, e))?;
-                    let head = head.as_mut().expect("the body follows its head");
-                    head.count_delivered(
-                        line.len() as u64,
-                        &mut cx.report_mut().sizes_mut().header,
-                    )
-                    .map_err(|e| chunks_failed(cx, &ChunkError::TrailerLimit(e)))?;
                 }
                 Some(ChunkEvent::Done) => {
                     write_trace(cx, format_args!("http_chunk, response complete"));
@@ -3491,11 +3483,7 @@ impl Request {
                 HeaderOrigin::Header
             };
             // C ignores what comes of it.
-            if self.base.pipeline.header(cx, &line, origin).is_ok() {
-                let head = self.head.as_mut().expect("made at DO");
-                let _counted = head
-                    .count_delivered(line.len() as u64, &mut cx.report_mut().sizes_mut().header);
-            }
+            let _ignored = self.base.pipeline.header(cx, &line, origin);
         }
         let head = self.head.as_ref().expect("made at DO");
         if let Some(seen) = head.last_version() {
@@ -3513,7 +3501,7 @@ impl Request {
         if !premature
             && *next != AfterRequest::Retry
             && !cx.easy().options().connect_only.reserves()
-            && head.got_nothing(self.base.pipeline.bytecount())
+            && self.base.pipeline.got_nothing()
         {
             lease.get().stream_close();
             return Err(trace::fail(

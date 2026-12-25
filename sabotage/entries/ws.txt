@@ -45,12 +45,12 @@ witness: curl-core proto::http1::request::tests::a_websocket_upgrade_sends_its_h
                         if true {
 
 === a 101's head counts as an answer
-file: crates/curl-core/src/proto/http1/response.rs
-witness: curl-core proto::http1::response::tests::interim_heads_alone_are_nothing
+file: crates/curl-core/src/proto/http.rs
+witness: curl-core proto::http::tests::ws::wss_needs_a_tls_library
 --- old
-            || (kind == (LineKind::End { interim: false }) && switched)
+                *interim = (100..200).contains(&status.code);
 --- new
-            || (kind == (LineKind::End { interim: false }) && switched && false)
+                *interim = status.code == 100;
 
 === a final response to a WebSocket's request is taken
 file: crates/curl-core/src/proto/http1/framing.rs

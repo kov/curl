@@ -1026,13 +1026,7 @@ impl Request {
             return;
         }
         trace::bytes(cx, DebugKind::HeaderIn, line);
-        let mut handed = self.base.pipeline.header(cx, line, HeaderOrigin::Trailer);
-        if handed.is_ok() {
-            let head = self.head.as_mut().expect("made at DO");
-            handed = head
-                .count_delivered(line.len() as u64, &mut cx.report_mut().sizes_mut().header)
-                .map_err(|e| head_failed(cx, &e));
-        }
+        let handed = self.base.pipeline.header(cx, line, HeaderOrigin::Trailer);
         if let Err(kind) = handed {
             let quiche = flavour == Flavour::Quiche;
             let s = self.h3_stream();

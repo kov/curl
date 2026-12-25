@@ -251,7 +251,7 @@ fn trailers_past_c_s_limits_fail_the_stream() {
     // Two trailers, each within the limit on a response's head alone.
     let two = |n: usize| [wide(n), wide(n)].concat();
     let held = "Error receiving HTTP2 header: 27(Out of memory)\n";
-    let large = "Too large response headers: 1048595 > 307200\n";
+    let large = "Too large, single response header: 1048580 > 307200\n";
     let both = "Too large response headers: 400025 > 307200\n";
     // A MiB less the name's one byte is a value that fills it.
     let fills = 1024 * 1024 - 1;

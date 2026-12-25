@@ -1235,6 +1235,29 @@ impl Request {
         events
     }
 
+    /// Whether it has a stream whose server hears of its priority.
+    pub(crate) fn tells_priority(&self) -> bool {
+        match &self.wire {
+            Wire::H1 => false,
+            Wire::H2(s) => s.id().is_some(),
+            Wire::H3(s) => s.sending().is_some(),
+        }
+    }
+
+    /// The transfer's priority changed outside its step, the connection
+    /// free to reach: its stream's server is told
+    /// (`Curl_conn_ev_prio_changed`).
+    pub(crate) fn tell_priority<H: Host>(&mut self, cx: &mut StepCx<'_, H>, lease: &mut ConnLease) {
+        match self.wire {
+            Wire::H1 => {}
+            Wire::H2(_) => {
+                // Said; the option does not fail for it.
+                let _told = self.h2_tell_priority(cx, lease);
+            }
+            Wire::H3(_) => self.h3_tell_priority(cx, lease),
+        }
+    }
+
     /// Keep its HTTP/3 session up while the transfer moves nothing, if
     /// it is over one: the session's part of `Curl_conn_do_maintenance`,
     /// above the connection's layers.
@@ -1883,6 +1906,7 @@ impl Request {
             port: shown_port,
             user_agent: http.user_agent.as_deref(),
             referer: cx.easy().report().referer(),
+            priority: http.priority,
             authorization,
             signed: signed.as_ref().map(|(_, lines)| &lines[..]),
             range,

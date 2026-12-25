@@ -7308,3 +7308,69 @@ fn a_read_failing_as_the_server_closes_fails_the_connect_by_its_filter() {
         assert_eq!(got.first(), Some(&want), "{flavour:?}");
     }
 }
+
+/// A priority changed as the transfer runs is told each library once, its
+/// words as each filter's (`cf_ngtcp2_prio_changed`,
+/// `cf_quiche_prio_changed`); what the head said is not told again.
+#[test]
+fn a_priority_changed_is_told_the_server() {
+    use crate::http3::Flavour::{Ngtcp2, Quiche};
+    use crate::options::{Priority, Urgency};
+    let ask = |n, incremental| Priority {
+        urgency: Urgency::new(n).unwrap(),
+        incremental,
+    };
+    for (flavour, said) in [
+        (Ngtcp2, "[HTTP/3] [0] PRIORITY_UPDATE 'u=1, i'"),
+        (Quiche, "[HTTP/3] [0] PRIORITY_UPDATE urgency=1, inc=1"),
+    ] {
+        let script = get_script(b"123456789");
+        {
+            let mut s = script.lock().unwrap();
+            s.flavour = flavour;
+            // The response never comes.
+            s.on_read.pop_back();
+        }
+        let mut m = quic_server(&[b"server flight"]);
+        let mut e = tracing(FakeTls::new().unwrap(), &script);
+        let seen = Seen::default();
+        let o = e.options_mut();
+        o.set_url(Some(format!("https://localhost:{PORT}/").as_bytes()))
+            .unwrap();
+        o.output.verbose = true;
+        o.http.version = crate::options::HttpVersion::Http3Only;
+        o.http.priority = ask(6, false);
+        o.ip_version = IpVersion::Any;
+        o.callbacks
+            .rare
+            .set(
+                |r| &mut r.debug,
+                Some(Handler::debug(seen.clone()).unwrap()),
+            )
+            .unwrap();
+        let id = m.add(Box::new(e), (), &mut NoEvents).unwrap();
+        for _ in 0..20 {
+            m.perform(&mut NoEvents).unwrap();
+        }
+        let priorities = || script.lock().unwrap().priorities.clone();
+        let head = script.lock().unwrap().requests[0].clone();
+        assert!(head.contains(&"priority: u=6".to_owned()), "{head:?}");
+        assert_eq!(priorities(), []);
+        for _ in 0..2 {
+            m.easy_mut(id).unwrap().options_mut().http.priority = ask(1, true);
+            m.priority_changed(id, &mut NoEvents);
+        }
+        assert_eq!(priorities(), [(0, "u=1, i".to_owned())]);
+        let text = seen.text();
+        assert_eq!(
+            text.iter().filter(|l| l.trim_end().ends_with(said)).count(),
+            1,
+            "{text:?}"
+        );
+        // One changed where nothing said so is told as the transfer runs.
+        m.easy_mut(id).unwrap().options_mut().http.priority = ask(2, false);
+        m.perform(&mut NoEvents).unwrap();
+        assert_eq!(priorities()[1..], [(0, "u=2".to_owned())]);
+        m.remove(id, &mut NoEvents).unwrap();
+    }
+}

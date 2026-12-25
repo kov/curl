@@ -265,6 +265,19 @@ unsafe extern "C" {
         data_prd: *const nghttp2_data_provider2,
         stream_user_data: *mut c_void,
     ) -> i32;
+    pub(crate) fn nghttp2_submit_priority(
+        session: *mut nghttp2_session,
+        flags: u8,
+        stream_id: i32,
+        pri_spec: *const nghttp2_priority_spec,
+    ) -> c_int;
+    pub(crate) fn nghttp2_submit_priority_update(
+        session: *mut nghttp2_session,
+        flags: u8,
+        stream_id: i32,
+        field_value: *const u8,
+        field_value_len: usize,
+    ) -> c_int;
     pub(crate) fn nghttp2_submit_response2(
         session: *mut nghttp2_session,
         stream_id: i32,

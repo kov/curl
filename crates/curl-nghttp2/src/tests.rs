@@ -672,3 +672,48 @@ fn a_frame_is_told_sent_once_the_connection_took_it_whole() {
     );
     assert_eq!(order.iter().filter(|o| **o != "blocked").count(), 2);
 }
+
+/// A stream's new priority goes in a PRIORITY_UPDATE to a server that says
+/// it heeds no weights, and nothing goes to one that has not said so. A
+/// weight is taken, whether or not the library sends it: 1.68 does not.
+#[test]
+fn a_priority_goes_to_a_server_that_heeds_no_weights() {
+    let fields: [(&[u8], &[u8]); 4] = [
+        (b":method", b"GET"),
+        (b":scheme", b"https"),
+        (b":authority", b"example.com"),
+        (b":path", b"/"),
+    ];
+    let sent = |client: &mut Session| {
+        let mut wire = Vec::new();
+        client
+            .send(
+                &mut |b| {
+                    wire.extend_from_slice(b);
+                    Took::Bytes(core::num::NonZeroUsize::new(b.len()).unwrap())
+                },
+                &mut |_, _| BodyRead::Last(0),
+                &mut |_| Heard::Fine,
+            )
+            .unwrap();
+        wire
+    };
+    // SETTINGS_NO_RFC7540_PRIORITIES, 9, is 1, or not said.
+    let heeds_none: &[u8] = &[0, 0, 6, 4, 0, 0, 0, 0, 0, 0, 9, 0, 0, 0, 1];
+    let says_nothing: &[u8] = &[0, 0, 0, 4, 0, 0, 0, 0, 0];
+    let update: &[u8] = b"\0\0\x0a\x10\0\0\0\0\0\0\0\0\x01u=1, i";
+    for (settings, want) in [(says_nothing, &[][..]), (heeds_none, update)] {
+        let mut client = Session::client().unwrap();
+        client.submit_settings(&[]).unwrap();
+        client.recv(settings, &mut |_, _| Heard::Fine).unwrap();
+        let stream = client.submit_request(&fields, false, 16).unwrap();
+        sent(&mut client);
+        let priority = curl_core::options::Priority {
+            urgency: curl_core::options::Urgency::new(1).unwrap(),
+            incremental: true,
+        };
+        client.submit_priority(stream, priority).unwrap();
+        assert_eq!(sent(&mut client), want);
+        client.submit_weight(stream, 32).unwrap();
+    }
+}

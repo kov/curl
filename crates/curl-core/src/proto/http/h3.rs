@@ -15,6 +15,7 @@ use crate::conn::mux::Routes;
 use crate::conn::quic::{LayersIo, Quic, QuicIo, RecvRoom, STREAM_WINDOW_INITIAL, SocketIo, Via};
 use crate::error::AGAIN_NUMBER;
 use crate::http3::{Flavour, H3Error, Heard, StreamEvent, StreamId};
+use crate::options::Priority;
 use crate::proto::http2::fields_of;
 use crate::proto::http3::H3Conn;
 use crate::text::Text;
@@ -63,6 +64,8 @@ pub(super) struct H3Stream {
     /// The peer's flow control holds its sending back
     /// (`quic_flow_blocked`).
     flow_blocked: bool,
+    /// The priority its server was told (`rfc9218prio`).
+    told: Priority,
 }
 
 /// How a request's stream ended.
@@ -100,6 +103,7 @@ impl Default for H3Stream {
             send_closed: false,
             body_eos: false,
             flow_blocked: false,
+            told: Priority::default(),
         }
     }
 }
@@ -442,6 +446,16 @@ impl Request {
         })
     }
 
+    /// The transfer's priority changed outside its step: its server is
+    /// told.
+    pub(super) fn h3_tell_priority<H: Host>(
+        &mut self,
+        cx: &mut StepCx<'_, H>,
+        lease: &mut ConnLease,
+    ) {
+        self.with_h3(cx, lease, |step, quic| tell_priority(step, quic));
+    }
+
     /// Send what of the request is in `out[sent..end]`, the last of it if
     /// `eos` (`cf_ngtcp2_send`): what came is read first; the head opens
     /// the stream with its fields. Whether it failed, and how much was
@@ -661,6 +675,9 @@ impl Request {
                 }
                 Ok(Called::Again)
             };
+            // What the application changed inside this step, where the
+            // connection could not be reached.
+            tell_priority(step, quic);
             let r = first_fatal(r, quic.egress(step));
             let r = first_fatal(r, quic.set_expiry(step));
             let r = match quic.verified() {
@@ -1218,8 +1235,11 @@ fn open<H: Host>(
     step.routes
         .route(stream, me, ())
         .map_err(|_| ErrorKind::OutOfMemory)?;
+    // Its head said it.
+    let told = step.cx.easy().options().http.priority;
     let s = step.stream();
     s.id = Some(stream);
+    s.told = told;
     s.send_closed = !body;
     s.body_eos = !body;
     // The body's bytes that came with the head are taken with it: into
@@ -1254,6 +1274,57 @@ fn open<H: Host>(
         taken = add_body(step, quic, stream, rest, eos, true)?;
     }
     Ok(Some(head + taken))
+}
+
+/// Tell the server the priority the stream's transfer asks now, where it
+/// is not what it was told, and run the transfer again to send that
+/// (`cf_ngtcp2_prio_changed`, `cf_quiche_prio_changed`). A failure is said,
+/// and dropped, as C's option drops it.
+fn tell_priority<H: Host>(step: &mut H3Step<'_, '_, H>, quic: &mut Quic) {
+    let priority = step.cx.easy().options().http.priority;
+    let s = step.stream();
+    let Some(stream) = s.id else {
+        return;
+    };
+    if std::mem::replace(&mut s.told, priority) == priority {
+        return;
+    }
+    let told = quic.set_priority(stream, priority);
+    let id = stream.0;
+    let h3 = Component::Http3;
+    let cx = &mut *step.cx;
+    match (told, step.flavour) {
+        (Ok(()), Flavour::Ngtcp2) => {
+            trace::of(cx, h3, format_args!("[{id}] PRIORITY_UPDATE '{priority}'"));
+        }
+        (Ok(()), Flavour::Quiche) => {
+            let (urgency, inc) = (priority.urgency.get(), u8::from(priority.incremental));
+            trace::of(
+                cx,
+                h3,
+                format_args!("[{id}] PRIORITY_UPDATE urgency={urgency}, inc={inc}"),
+            );
+        }
+        (Err(e), Flavour::Ngtcp2) => {
+            let (code, text) = (e.code, e.text);
+            trace::of(
+                cx,
+                h3,
+                format_args!("h3sid[{id}] failed to set priority -> {code} ({text})"),
+            );
+            return;
+        }
+        (Err(e), Flavour::Quiche) => {
+            let code = e.code;
+            trace::of(
+                cx,
+                h3,
+                format_args!("[{id}] PRIORITY_UPDATE failed: {code}"),
+            );
+            return;
+        }
+    }
+    cx.mark_dirty();
 }
 
 /// A send said as C's filter ends it: ngtcp2's with the send's `eos`

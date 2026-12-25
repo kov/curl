@@ -323,9 +323,9 @@ witness: curl-core proto::http::tests::h2::the_settings_say_the_multi_s_streams
 file: crates/curl-core/src/proto/http/h2.rs
 witness: curl-core proto::http::tests::h2::a_stream_asks_its_weight
 --- old
-                .map_or(DEFAULT_WEIGHT, std::num::NonZeroU16::get);
+            .map_or(DEFAULT_WEIGHT, std::num::NonZeroU16::get),
 --- new
-                .map_or(DEFAULT_WEIGHT, |_| DEFAULT_WEIGHT);
+            .map_or(DEFAULT_WEIGHT, |_| DEFAULT_WEIGHT),
 
 === what the session reads for a sibling's stream goes to the stepping transfer
 file: crates/curl-core/src/proto/http/h2.rs
@@ -1735,3 +1735,29 @@ witness: curl-core proto::http::tests::h2::a_forwarded_request_asks_for_no_upgra
 --- old
                 && lease.conn().forwarding().is_none()
 --- new
+
+=== a priority changed inside a step is not told
+file: crates/curl-core/src/proto/http/h2.rs
+witness: curl-core proto::http::tests::h2::a_priority_changed_in_a_write_is_told_behind_the_read
+features: test-util,debug-hooks
+--- old
+        let _told = self.h2_tell_priority(cx, lease);
+        let stream
+--- new
+        let stream
+
+=== a changed priority waits for the socket
+file: crates/curl-core/src/proto/http/h2.rs
+witness: curl-core proto::http::tests::h2::a_priority_changed_from_outside_is_told_at_the_next_run
+features: test-util,debug-hooks
+--- old
+        cx.mark_dirty();
+        Ok(())
+    }
+
+    /// Have the session frame
+--- new
+        Ok(())
+    }
+
+    /// Have the session frame

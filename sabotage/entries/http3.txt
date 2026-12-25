@@ -2005,3 +2005,21 @@ witness: curl-core proto::http::tests::h3_trace::http3_through_an_http_proxy_goe
                 ) || c.socket_component() == Component::Udp,
 --- new
                 ) || c.lead().is_some_and(|m| m.dialing().dial == Dial::Quic),
+
+=== HTTP/3 forgets that its head said the priority
+file: crates/curl-core/src/proto/http/h3.rs
+witness: curl-core proto::http::tests::h3_trace::a_priority_changed_is_told_the_server
+features: test-util,debug-hooks
+--- old
+    s.told = told;
+--- new
+
+=== a priority changed is not told over HTTP/3 as the transfer runs
+file: crates/curl-core/src/proto/http/h3.rs
+witness: curl-core proto::http::tests::h3_trace::a_priority_changed_is_told_the_server
+features: test-util,debug-hooks
+--- old
+            tell_priority(step, quic);
+            let r = first_fatal(r, quic.egress(step));
+--- new
+            let r = first_fatal(r, quic.egress(step));

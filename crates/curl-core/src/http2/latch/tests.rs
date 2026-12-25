@@ -81,6 +81,18 @@ impl Session for Counted {
         self.count();
         Ok(StreamId(1))
     }
+    fn submit_weight(&mut self, _: StreamId, _: u16) -> Result<(), FrameError> {
+        self.count();
+        Ok(())
+    }
+    fn submit_priority(
+        &mut self,
+        _: StreamId,
+        _: crate::options::Priority,
+    ) -> Result<(), FrameError> {
+        self.count();
+        Ok(())
+    }
     fn upgrade(&mut self, _: &[u8], _: bool) -> Result<StreamId, FrameError> {
         self.count();
         Ok(StreamId(1))

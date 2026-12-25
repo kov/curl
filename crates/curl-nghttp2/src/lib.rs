@@ -320,6 +320,15 @@ impl Streams for Raw {
     }
 }
 
+/// A stream's `weight`, and no dependency.
+fn weighing(weight: u16) -> sys::nghttp2_priority_spec {
+    sys::nghttp2_priority_spec {
+        stream_id: 0,
+        weight: i32::from(weight),
+        exclusive: 0,
+    }
+}
+
 impl Streams for Session {
     fn set_stream_window(&mut self, stream: StreamId, size: i32) -> Result<(), FrameError> {
         self.streams().set_stream_window(stream, size)
@@ -391,12 +400,7 @@ impl curl_core::http2::Session for Session {
         } else {
             ptr::null()
         };
-        // No dependency, and the weight asked (`h2_pri_spec`).
-        let priority = sys::nghttp2_priority_spec {
-            stream_id: 0,
-            weight: i32::from(weight),
-            exclusive: 0,
-        };
+        let priority = weighing(weight);
         // SAFETY: the session, the priority and the fields, which outlive
         // the call, and a provider whose callback reads through what
         // `send` lends.
@@ -414,6 +418,32 @@ impl curl_core::http2::Session for Session {
             return Err(error(id));
         }
         Ok(StreamId(id))
+    }
+
+    fn submit_weight(&mut self, stream: StreamId, weight: u16) -> Result<(), FrameError> {
+        // SAFETY: the session, and the weight, which outlives the call.
+        check_h2(unsafe {
+            sys::nghttp2_submit_priority(self.raw.as_ptr(), 0, stream.0, &weighing(weight))
+        })
+    }
+
+    fn submit_priority(
+        &mut self,
+        stream: StreamId,
+        priority: curl_core::options::Priority,
+    ) -> Result<(), FrameError> {
+        let value = curl_alloc::try_format(format_args!("{priority}"))
+            .map_err(|_| error(sys::NGHTTP2_ERR_NOMEM))?;
+        // SAFETY: the session, and the value, which it copies.
+        check_h2(unsafe {
+            sys::nghttp2_submit_priority_update(
+                self.raw.as_ptr(),
+                0,
+                stream.0,
+                value.as_ptr(),
+                value.len(),
+            )
+        })
     }
 
     fn upgrade(&mut self, settings: &[u8], head: bool) -> Result<StreamId, FrameError> {

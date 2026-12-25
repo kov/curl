@@ -864,6 +864,39 @@ impl ShimEasy {
         .and_then(core::convert::identity)
     }
 
+    /// The handle's options ask another priority or stream weight: its
+    /// transfer's server is told, if one runs
+    /// (`Curl_conn_ev_prio_changed`).
+    pub(crate) fn priority_changed(&self) {
+        let Some((multi, id)) = self.added() else {
+            // Alone, only its own handler finds it running.
+            let told = self.with_home(|home| {
+                if let HomeRef::Frame(Frame::Transfer(cx), id) = home {
+                    // SAFETY: the callback lent its context and does not
+                    // use it until it returns.
+                    unsafe { &mut *cx.as_ptr() }.priority_changed(id);
+                }
+            });
+            return told.expect("the handle was reached to set the option");
+        };
+        // SAFETY: the handle's multi outlives its `Added`.
+        let m = unsafe { multi.as_ref() };
+        let on_multi = m
+            .stack
+            .hold()
+            .expect("the handle was reached to set the option");
+        let mut ev = ShimEvents::new(m);
+        match on_multi.reach {
+            Reach::Direct(direct) => {
+                // SAFETY: nothing runs on the multi.
+                unsafe { m.core_mut(direct) }.priority_changed(id, &mut ev);
+            }
+            // SAFETY: the callback lent its context and does not use it
+            // until it returns.
+            Reach::Frame(frame) => unsafe { frame.priority_changed(id, &mut ev) },
+        }
+    }
+
     /// What the handle's RTSP requests number and read, wherever it is.
     pub(crate) fn rtsp(&self) -> Result<curl_core::easy::RtspState, Recursive> {
         self.with_easy(|e| match e {

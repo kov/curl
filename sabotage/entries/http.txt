@@ -2128,3 +2128,13 @@ features: test-util,debug-hooks
 .set_method(run.method, run.http.drops_custom());
 --- new
 .set_method(run.method, false);
+
+=== the default priority is said
+file: crates/curl-core/src/proto/http1/request.rs
+witness: curl-core proto::http1::request::tests::a_priority_follows_the_referer
+features: test-util,debug-hooks
+--- old
+                if head.priority != crate::options::Priority::default()
+                    && !head.headers
+--- new
+                if !head.headers

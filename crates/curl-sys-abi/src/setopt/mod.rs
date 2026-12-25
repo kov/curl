@@ -26,9 +26,9 @@ use curl_core::error::ErrorKind;
 use curl_core::hsts::LoadError as CacheLoadError;
 use curl_core::options::{
     BufferSize, Cold, ColdGroup, ConnectOnly, ContinueWait, EyeballsDelay, FileMode, Follow,
-    HttpVersion, IpVersion, Lines, LowSpeed, MaxRedirects, Method, Options, PostRedir, Protocols,
-    ProxyType, Resume, ReuseLimits, Schemes, Sockets, TimeCondition, UpkeepInterval,
-    UploadBufferSize, UploadFlags, UseSsl, UserHeaders,
+    HttpVersion, IpVersion, Lines, LowSpeed, MaxRedirects, Method, Options, PostRedir, Priority,
+    Protocols, ProxyType, Resume, ReuseLimits, Schemes, Sockets, TimeCondition, UpkeepInterval,
+    UploadBufferSize, UploadFlags, Urgency, UseSsl, UserHeaders,
 };
 use curl_core::options::{
     Ccc, CreateDirs, ForOrigin, FtpMethod, RtspRequest, Secret, SslAuth, TftpBlockSize,
@@ -739,8 +739,23 @@ fn apply(
                 options.http.stream_weight = Some(w);
             }
         }
+        // An urgency, incremental or not, or none of either
+        // (`CURLOPT_HTTP_PRIO`).
+        (ffi::CURLOPT_HTTP_PRIO, Long(ffi::CURL_HTTP_PRIO_NONE)) => {
+            options.http.priority = Priority::default();
+        }
+        (ffi::CURLOPT_HTTP_PRIO, Long(n)) => {
+            let urgency = u8::try_from(n & !ffi::CURL_HTTP_PRIO_I)
+                .ok()
+                .and_then(Urgency::new)
+                .ok_or(Refused::Bad)?;
+            options.http.priority = Priority {
+                urgency,
+                incremental: n & ffi::CURL_HTTP_PRIO_I != 0,
+            };
+        }
         // A stream's dependency on another handle's: taken, and not sent,
-        // as C's HTTP/2 sends none (`h2_pri_spec`).
+        // as C's HTTP/2 sends none (`h2_submit`).
         (ffi::CURLOPT_STREAM_DEPENDS | ffi::CURLOPT_STREAM_DEPENDS_E, Ptr(_)) => {}
         (ffi::CURLOPT_UNRESTRICTED_AUTH, Long(n)) => options.http.unrestricted_auth = n != 0,
         (ffi::CURLOPT_HTTPAUTH, Long(n)) => {
@@ -2205,6 +2220,9 @@ unsafe fn set_arg(easy: &ShimEasy, option: CURLoption, arg: Arg) -> CURLcode {
         Ok(Err(Refused::Malformed)) => return ffi::CURLE_URL_MALFORMAT,
         Err(_) => return CURLE_RECURSIVE_API_CALL,
     };
+    if matches!(option, ffi::CURLOPT_STREAM_WEIGHT | ffi::CURLOPT_HTTP_PRIO) {
+        easy.priority_changed();
+    }
     if option == ffi::CURLOPT_CURLU {
         // The URL reported goes, as C frees `state.url`: the last
         // transfer's, or the one under way's, set from its callback,

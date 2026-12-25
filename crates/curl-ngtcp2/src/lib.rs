@@ -1587,6 +1587,26 @@ impl curl_core::http3::Connection for Connection {
         body_of(bodies, stream.0).map_or(0, |b| b.buffered())
     }
 
+    fn set_priority(
+        &mut self,
+        stream: StreamId,
+        priority: curl_core::options::Priority,
+    ) -> Result<(), QuicError> {
+        const CALL: &str = "nghttp3_conn_set_client_stream_priority";
+        let value = curl_alloc::try_format(format_args!("{priority}"))
+            .map_err(|_| h3_error(CALL, sys::NGHTTP3_ERR_NOMEM))?;
+        let h3 = self.h3();
+        assert!(!h3.is_null(), "a stream is open once the connection is up");
+        // SAFETY: the HTTP/3 connection, and the value, which it copies; a
+        // stream it does not know is refused.
+        match unsafe {
+            sys::nghttp3_conn_set_client_stream_priority(h3, stream.0, value.as_ptr(), value.len())
+        } {
+            0 => Ok(()),
+            rc => Err(h3_error(CALL, rc)),
+        }
+    }
+
     fn resume(&mut self, stream: StreamId) {
         // SAFETY: the HTTP/3 connection; a stream it does not know is
         // refused, which C ignores.

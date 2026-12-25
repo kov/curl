@@ -1018,6 +1018,10 @@ impl<H: Host> TransferCalls for StepCx<'_, H> {
         super::super::pause_transfer(&mut self.rest, id, req)
     }
 
+    fn priority_changed(&mut self, id: TransferId) {
+        super::super::tell_priority(&mut self.rest, id);
+    }
+
     fn trace(&mut self, component: Component, line: fmt::Arguments<'_>) {
         trace::of(self, component, line);
     }

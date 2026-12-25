@@ -659,6 +659,15 @@ pub trait Connection: fmt::Debug + Send {
     fn body_in_flight(&self, stream: StreamId) -> usize;
     fn body_buffered(&self, stream: StreamId) -> usize;
 
+    /// Tell the server `stream`'s new priority, in a PRIORITY_UPDATE on
+    /// the control stream (`nghttp3_conn_set_client_stream_priority`,
+    /// `quiche_h3_send_priority_update_for_request`).
+    fn set_priority(
+        &mut self,
+        stream: StreamId,
+        priority: crate::options::Priority,
+    ) -> Result<(), QuicError>;
+
     /// `stream` has more to send (`nghttp3_conn_resume_stream`).
     fn resume(&mut self, stream: StreamId);
 

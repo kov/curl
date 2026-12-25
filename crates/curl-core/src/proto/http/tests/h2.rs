@@ -2049,7 +2049,7 @@ fn a_request_after_an_upgrade_says_the_window() {
 }
 
 /// The stream asks the weight the application set, as its priority
-/// (`h2_pri_spec`).
+/// (`h2_submit`).
 #[test]
 fn a_stream_asks_its_weight() {
     let (ran, _) = h2_get(&[RESPONSE], "/", |o| {
@@ -3688,6 +3688,107 @@ fn a_pause_from_outside_shuts_the_window_at_once() {
         Ok(())
     );
     assert_eq!(body.body(), b"bb");
+    m.remove(id, &mut NoEvents).unwrap();
+}
+
+/// The weight and the priority a test's transfer asks.
+fn ask(o: &mut Options, weight: u16, urgency: u8, incremental: bool) {
+    o.http.stream_weight = std::num::NonZeroU16::new(weight);
+    o.http.priority = crate::options::Priority {
+        urgency: crate::options::Urgency::new(urgency).unwrap(),
+        incremental,
+    };
+}
+
+/// A priority set before the request goes in its head, and in an update of
+/// its stream, as C sends both (`h2_submit`); its weight in its head alone.
+#[test]
+fn a_priority_goes_in_the_head_and_an_update() {
+    let talk = Conversation::replies(&[RESPONSE], false).per_send();
+    let seen = Seen::default();
+    let (mut m, id) = traced_h2_by(&talk, &seen, Seen::default(), |o| ask(o, 200, 1, true));
+    assert_eq!(
+        drive_to_completion(&mut m, id, &mut NoEvents).unwrap(),
+        Ok(())
+    );
+    let sent = String::from_utf8(talk.received()).unwrap();
+    assert!(sent.contains("\nH 1 1\nweight: 200\n"), "{sent}");
+    assert!(sent.contains("\npriority: u=1, i\n"), "{sent}");
+    assert_eq!(sent.matches("P 1 ").count(), 1, "{sent}");
+    assert!(sent.contains("P 1 u=1, i\n"), "{sent}");
+    let lines = h2_lines_from(&seen, 0);
+    let told: Vec<_> = lines.iter().filter(|l| l.contains("PRIORITY")).collect();
+    assert_eq!(
+        told,
+        ["[HTTP/2] [1] sending PRIORITY, 'u=1, i'"],
+        "{lines:?}"
+    );
+    m.remove(id, &mut NoEvents).unwrap();
+}
+
+/// What a running transfer asks anew from outside its step is queued for
+/// its server at once, and goes as the transfer runs next, which it does
+/// without the socket's or a timer's say; asked again, nothing goes
+/// (`cf_h2_prio_changed`).
+#[test]
+fn a_priority_changed_from_outside_is_told_at_the_next_run() {
+    let talk =
+        Conversation::replies(&[b"S\nH 1 0\n:status: 200\n\n", WINDOW_SENT], false).per_send();
+    let seen = Seen::default();
+    let (mut m, id) = traced_h2(&talk, &seen, Seen::default());
+    for _ in 0..10 {
+        m.perform(&mut NoEvents).unwrap();
+    }
+    let before = String::from_utf8(talk.received()).unwrap();
+    assert!(!before.contains("P 1 "), "{before}");
+    let from = seen.text().len();
+    for _ in 0..2 {
+        ask(m.easy_mut(id).unwrap().options_mut(), 32, 6, false);
+        m.priority_changed(id, &mut NoEvents);
+    }
+    assert_eq!(
+        h2_lines_from(&seen, from),
+        [
+            "[HTTP/2] [1] sending PRIORITY, rfc7540 weight=32",
+            "[HTTP/2] [1] sending PRIORITY, 'u=6'",
+        ]
+    );
+    assert_eq!(m.timeout(), Some(std::time::Duration::ZERO));
+    m.perform(&mut NoEvents).unwrap();
+    let sent = String::from_utf8(talk.received()).unwrap();
+    assert_eq!(&sent[before.len()..], "P 1 weight 32\n\nP 1 u=6\n\n");
+    m.remove(id, &mut NoEvents).unwrap();
+}
+
+/// Asks for less urgency at its first write, and takes them all.
+#[derive(Debug)]
+struct LessUrgent;
+
+impl WriteHandler for LessUrgent {
+    fn write(&self, cx: &mut crate::handler::WriteCx<'_>, body: &[u8]) -> crate::handler::Write {
+        let me = cx.me();
+        ask(cx.options_mut(me).unwrap(), 16, 5, true);
+        cx.priority_changed(me);
+        crate::handler::Write::Took(body.len())
+    }
+}
+
+/// A priority the transfer's own handler changes, its connection in use
+/// for the write, goes with what the read leaves to send.
+#[test]
+fn a_priority_changed_in_a_write_is_told_behind_the_read() {
+    let talk = Conversation::replies(
+        &[b"S\nH 1 0\n:status: 200\n\nD 1 2 0\naa", WINDOW_SENT],
+        false,
+    )
+    .per_send();
+    let seen = Seen::default();
+    let (mut m, id) = traced_h2(&talk, &seen, LessUrgent);
+    for _ in 0..10 {
+        m.perform(&mut NoEvents).unwrap();
+    }
+    let sent = String::from_utf8(talk.received()).unwrap();
+    assert_eq!(sent.matches("P 1 u=5, i\n").count(), 1, "{sent}");
     m.remove(id, &mut NoEvents).unwrap();
 }
 

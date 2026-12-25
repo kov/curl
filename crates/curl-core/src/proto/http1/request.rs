@@ -389,6 +389,7 @@ enum Part {
     Te,
     AcceptEncoding,
     Referer,
+    Priority,
     ProxyConnection,
     TransferEncoding,
     AltUsed,
@@ -402,7 +403,7 @@ enum Part {
 }
 
 impl Part {
-    const ALL: [Part; 20] = [
+    const ALL: [Part; 21] = [
         Part::Request,
         Part::Host,
         Part::ProxyAuthorization,
@@ -413,6 +414,7 @@ impl Part {
         Part::Te,
         Part::AcceptEncoding,
         Part::Referer,
+        Part::Priority,
         Part::ProxyConnection,
         Part::TransferEncoding,
         Part::AltUsed,
@@ -449,6 +451,8 @@ pub(crate) struct RequestHead<'o> {
     pub(crate) port: Option<u16>,
     pub(crate) user_agent: Option<&'o [u8]>,
     pub(crate) referer: Option<&'o [u8]>,
+    /// Said unless it is the default, which a server takes for granted.
+    pub(crate) priority: crate::options::Priority,
     pub(crate) authorization: Option<Authorization<'o>>,
     /// The lines a signature sends in Authorization's place, each ended
     /// by CRLF: AWS SigV4's `Authorization` and the headers it adds.
@@ -695,6 +699,15 @@ fn write_h1(
                     out.line(&[b"Referer: ", referer])?;
                 }
             }
+            Part::Priority => {
+                if head.priority != crate::options::Priority::default()
+                    && !head.headers.replaces(b"Priority")
+                {
+                    let value = curl_alloc::try_format(format_args!("{}", head.priority))
+                        .map_err(|_| ErrorKind::OutOfMemory)?;
+                    out.line(&[b"Priority: ", value.as_bytes()])?;
+                }
+            }
             Part::Content => {
                 if let Some(content) = head.content {
                     if let Some(length) = content.length
@@ -936,6 +949,7 @@ mod tests {
     use super::*;
     use crate::conn::Peer;
     use crate::conn::Scheme;
+    use crate::options::{Priority, Urgency};
 
     const PORT: u16 = 8990;
     const UA: &[u8] = b"curl/8.99.0-test";
@@ -997,6 +1011,7 @@ mod tests {
             port: Some(PORT),
             user_agent: Some(UA),
             referer: None,
+            priority: Priority::default(),
             authorization: None,
             signed: None,
             range: None,
@@ -1065,56 +1080,87 @@ mod tests {
     /// own; the C tool's request with `-e` (with `;auto` cut by the tool).
     #[test]
     fn the_referer_follows_accept() {
-        let send = |headers: &[&[u8]]| {
-            let headers = UserHeaders::new(headers.iter().copied()).unwrap();
-            let head = RequestHead {
-                method: b"GET",
-                target: b"/",
-                version: SentIn::Http11,
-                host: b"127.0.0.1",
-                port: Some(PORT),
-                user_agent: Some(b"ua/1"),
-                referer: Some(b"http://ref.example/x"),
-                authorization: None,
-                signed: None,
-                range: None,
-                content: None,
-                chunked: false,
-                probe: false,
-                accept_encoding: None,
-                te: false,
-                conditional: None,
-                cookie: None,
-                alt_used: None,
-                forwarded: None,
-                upgrade: None,
-
-                headers: &headers,
-            };
-            let here = peer(b"127.0.0.1");
-            let mut out = Vec::new();
-            render_h1(
-                &head,
-                &CredentialGate::testing(&here, &here, false),
-                &mut out,
-            )
-            .unwrap();
-            String::from_utf8(out).unwrap()
-        };
         assert_eq!(
-            send(&[b"X-A: 1", b"Accept-Encoding: q"]),
+            with_referer(&[b"X-A: 1", b"Accept-Encoding: q"], Priority::default()),
             format!(
                 "GET / HTTP/1.1\r\nHost: 127.0.0.1:{PORT}\r\nUser-Agent: ua/1\r\nAccept: */*\r\n\
                  Referer: http://ref.example/x\r\nX-A: 1\r\nAccept-Encoding: q\r\n\r\n"
             )
         );
         assert_eq!(
-            send(&[b"Referer: mine"]),
+            with_referer(&[b"Referer: mine"], Priority::default()),
             format!(
                 "GET / HTTP/1.1\r\nHost: 127.0.0.1:{PORT}\r\nUser-Agent: ua/1\r\nAccept: */*\r\n\
                  Referer: mine\r\n\r\n"
             )
         );
+    }
+
+    /// The priority goes after the referer, but the default, which is not
+    /// said, and unless the application sends its own, or none
+    /// (`H1_HD_PRIORITY`).
+    #[test]
+    fn a_priority_follows_the_referer() {
+        let ask = |n, incremental| Priority {
+            urgency: Urgency::new(n).unwrap(),
+            incremental,
+        };
+        let sent = |headers: &[&[u8]], p| {
+            let head = with_referer(headers, p);
+            let after = head.split_once("/x\r\n").unwrap().1;
+            after.strip_suffix("\r\n").unwrap().to_owned()
+        };
+        assert_eq!(
+            sent(&[b"X-A: 1"], ask(0, false)),
+            "Priority: u=0\r\nX-A: 1\r\n"
+        );
+        assert_eq!(sent(&[], ask(1, true)), "Priority: u=1, i\r\n");
+        assert_eq!(sent(&[], ask(3, true)), "Priority: u=3, i\r\n");
+        assert_eq!(sent(&[], ask(3, false)), "");
+        assert_eq!(
+            sent(&[b"priority: mine"], ask(7, false)),
+            "priority: mine\r\n"
+        );
+        assert_eq!(sent(&[b"Priority:"], ask(7, false)), "");
+    }
+
+    /// A GET with a referer, `headers` and `priority`.
+    fn with_referer(headers: &[&[u8]], priority: Priority) -> String {
+        let headers = UserHeaders::new(headers.iter().copied()).unwrap();
+        let head = RequestHead {
+            method: b"GET",
+            target: b"/",
+            version: SentIn::Http11,
+            host: b"127.0.0.1",
+            port: Some(PORT),
+            user_agent: Some(b"ua/1"),
+            referer: Some(b"http://ref.example/x"),
+            priority,
+            authorization: None,
+            signed: None,
+            range: None,
+            content: None,
+            chunked: false,
+            probe: false,
+            accept_encoding: None,
+            te: false,
+            conditional: None,
+            cookie: None,
+            alt_used: None,
+            forwarded: None,
+            upgrade: None,
+
+            headers: &headers,
+        };
+        let here = peer(b"127.0.0.1");
+        let mut out = Vec::new();
+        render_h1(
+            &head,
+            &CredentialGate::testing(&here, &here, false),
+            &mut out,
+        )
+        .unwrap();
+        String::from_utf8(out).unwrap()
     }
 
     /// Basic credentials go after Host, as test 367 sends them, unless
@@ -1134,6 +1180,7 @@ mod tests {
                 port: None,
                 user_agent: Some(b"ua/1"),
                 referer: None,
+                priority: Priority::default(),
                 authorization: Authorization::new(
                     "Basic",
                     b"OmV4YW1wbGU=",
@@ -1328,6 +1375,7 @@ mod tests {
             port: None,
             user_agent: None,
             referer: None,
+            priority: Priority::default(),
             authorization: None,
             signed: None,
             range: None,
@@ -1368,6 +1416,7 @@ mod tests {
             port: None,
             user_agent: None,
             referer: None,
+            priority: Priority::default(),
             authorization: None,
             signed: None,
             range: None,
@@ -1409,6 +1458,7 @@ mod tests {
             port: None,
             user_agent: None,
             referer: None,
+            priority: Priority::default(),
             authorization: None,
             signed: None,
             range: None,
@@ -1469,6 +1519,7 @@ mod tests {
             port: None,
             user_agent: None,
             referer: None,
+            priority: Priority::default(),
             authorization: None,
             signed: None,
             range: None,
@@ -1531,6 +1582,7 @@ mod tests {
                 port: None,
                 user_agent: None,
                 referer: None,
+                priority: Priority::default(),
                 authorization: None,
                 signed: None,
                 range: None,

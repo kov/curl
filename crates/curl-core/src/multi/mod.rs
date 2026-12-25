@@ -1468,6 +1468,17 @@ impl<H: Host> Multi<H> {
         result.and(timer).and(sockets)
     }
 
+    /// A transfer's options ask another priority or stream weight than
+    /// they did (`Curl_conn_ev_prio_changed`): a request under way over
+    /// HTTP/2 or HTTP/3 tells its server. What the timer's callback makes
+    /// of it is the multi's next call's to say, as in C.
+    pub fn priority_changed(&mut self, id: TransferId, ev: &mut dyn MultiEvents<H>) {
+        let now = self.clock.now();
+        tell_priority(&mut self.rest(now, ev), id);
+        let _dead = self.update_timer(ev);
+        self.check();
+    }
+
     /// The transfer after `after` in the multi, or the first; transfers
     /// added meanwhile may or may not be met.
     pub fn next_transfer(&self, after: Option<TransferId>) -> Option<TransferId> {
@@ -2383,6 +2394,22 @@ fn pause_transfer<H: Host>(
     run.state.data_pause(&mut cx, paused);
     put_back(rest.tell.slots, rest.dirty, id, run);
     Ok(())
+}
+
+/// Tell transfer `id`'s server the priority its options ask now
+/// (`Curl_conn_ev_prio_changed`). One whose own handler changed it, its run
+/// out of its slot, runs again and tells it then.
+fn tell_priority<H: Host>(rest: &mut EngineRest<'_, H>, id: TransferId) {
+    let Some(slot) = rest.tell.slots.app_mut(id) else {
+        return;
+    };
+    let Some(mut run) = slot.run.take() else {
+        rest.dirty.insert(id.index());
+        return;
+    };
+    let mut cx = StepCx::new(id, rest.reborrow());
+    run.state.tell_priority(&mut cx);
+    put_back(rest.tell.slots, rest.dirty, id, run);
 }
 
 /// The TLS library's objects of the connection transfer `id`, whose run

@@ -699,9 +699,9 @@ impl Easy {
 
     /// A handle for a response the server pushes in answer to one of this
     /// handle's requests (`h2_duphandle`): this one's libraries and share,
-    /// its stream's weight, and where its output, its headers, its trace
-    /// and its progress go; nothing else. Out of memory only where the
-    /// trace's handler needs its group made.
+    /// and where its output, its headers, its trace and its progress go;
+    /// nothing else, not its priority. Out of memory only where the trace's
+    /// handler needs its group made.
     pub(crate) fn pushed(&self) -> Result<Easy, OutOfMemory> {
         let mut pushed = Easy::default();
         pushed.libraries = self.libraries.clone();
@@ -711,7 +711,6 @@ impl Easy {
         pushed.link_share(self.share.clone());
         pushed.share_watch = self.share_watch.clone();
         let (to, from) = (&mut pushed.options, &self.options);
-        to.http.stream_weight = from.http.stream_weight;
         to.callbacks.write = from.callbacks.write.clone();
         to.callbacks.header = from.callbacks.header.clone();
         to.callbacks

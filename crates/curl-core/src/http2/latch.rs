@@ -148,6 +148,18 @@ impl Session for Latched {
         self.call(|s| s.submit_request(fields, body, weight))
     }
 
+    fn submit_weight(&mut self, stream: StreamId, weight: u16) -> Result<(), FrameError> {
+        self.call(|s| s.submit_weight(stream, weight))
+    }
+
+    fn submit_priority(
+        &mut self,
+        stream: StreamId,
+        priority: crate::options::Priority,
+    ) -> Result<(), FrameError> {
+        self.call(|s| s.submit_priority(stream, priority))
+    }
+
     fn upgrade(&mut self, settings: &[u8], head: bool) -> Result<StreamId, FrameError> {
         self.call(|s| s.upgrade(settings, head))
     }

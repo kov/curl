@@ -794,6 +794,12 @@ unsafe extern "C" {
     pub(crate) fn nghttp3_conn_block_stream(conn: *mut nghttp3_conn, stream_id: i64);
     pub(crate) fn nghttp3_conn_unblock_stream(conn: *mut nghttp3_conn, stream_id: i64) -> c_int;
     pub(crate) fn nghttp3_conn_resume_stream(conn: *mut nghttp3_conn, stream_id: i64) -> c_int;
+    pub(crate) fn nghttp3_conn_set_client_stream_priority(
+        conn: *mut nghttp3_conn,
+        stream_id: i64,
+        data: *const u8,
+        datalen: usize,
+    ) -> c_int;
     pub(crate) fn nghttp3_conn_close_stream(
         conn: *mut nghttp3_conn,
         stream_id: i64,

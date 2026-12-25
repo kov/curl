@@ -1278,6 +1278,27 @@ fn http_options_reach_the_request() {
         assert_eq!(long(c, ffi::CURLOPT_STREAM_WEIGHT, n), CURLE_OK, "{n}");
         assert_eq!(weight(c), want, "{n}");
     }
+    // A priority is an urgency, incremental or not, or none, alone.
+    let priority = |c| options(c, |o| o.http.priority.to_string());
+    for (n, want) in [
+        (0, Some("u=0")),
+        (15, Some("u=7, i")),
+        (17, None),
+        (24, None),
+        (32, None),
+        (-1, None),
+        (16, Some("u=3")),
+        (9, Some("u=1, i")),
+    ] {
+        let was = priority(c);
+        let code = if want.is_some() {
+            CURLE_OK
+        } else {
+            CURLE_BAD_FUNCTION_ARGUMENT
+        };
+        assert_eq!(long(c, ffi::CURLOPT_HTTP_PRIO, n), code, "{n}");
+        assert_eq!(priority(c), want.unwrap_or(&was), "{n}");
+    }
     for o in [ffi::CURLOPT_STREAM_DEPENDS, ffi::CURLOPT_STREAM_DEPENDS_E] {
         assert_eq!(pointer(c, o, ptr::null_mut::<c_void>()), CURLE_OK);
     }

@@ -868,6 +868,26 @@ impl Session for FakeSession {
         Ok(StreamId(id))
     }
 
+    fn submit_weight(&mut self, stream: StreamId, weight: u16) -> Result<(), FrameError> {
+        own(|| {
+            let frame = format!("P {} weight {weight}\n\n", stream.0);
+            self.queued.push_back(frame.into_bytes());
+        });
+        Ok(())
+    }
+
+    fn submit_priority(
+        &mut self,
+        stream: StreamId,
+        priority: crate::options::Priority,
+    ) -> Result<(), FrameError> {
+        own(|| {
+            let frame = format!("P {} {priority}\n\n", stream.0);
+            self.queued.push_back(frame.into_bytes());
+        });
+        Ok(())
+    }
+
     fn upgrade(&mut self, _: &[u8], _: bool) -> Result<StreamId, FrameError> {
         self.next = 1;
         own(|| {

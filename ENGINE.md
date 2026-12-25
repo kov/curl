@@ -2500,7 +2500,7 @@ pushed transfer's run inherits its parent request's first origin (`FirstOrigin::
 and is never made again, by a retry or HTTP/1.1's (`AskedBy::Push`, C's `never_retry`). A
 PUSH_PROMISE's fields come to the request whose stream it is beside, which keeps them as C does (`name:value`, at most 1,280) and fails the read on one
 naming another authority (`on_header`). On the promise, the request makes the pushed transfer's
-`Easy` as `h2_duphandle` does (`Easy::pushed`: libraries, share, weight, the write, header,
+`Easy` as `h2_duphandle` does (`Easy::pushed`: libraries, share, the write, header,
 debug and progress handlers; not the cookie engine, so its cookies are off even on a share that
 keeps them), sets its URL from the pseudo-fields, refusing one of another
 origin unasked, and offers it with the fields (`MultiEvents::push`). Taken, the transfer is
@@ -2517,6 +2517,16 @@ unable to start (only for memory), its stream is cancelled as a refused one's an
 transfer is taken out as the parent's step ends, with no message, its `Easy` and owner handed
 back through `MultiEvents::unpushed` for the host to close, as C closes the handle it added
 (`discard_newhandle`); C does it inside the read (`DIVERGENCE.md`).
+
+**Priorities.** A request's priority (RFC 9218, `options::Priority`) goes in its
+head, as `Priority:`, unless it is the default or the application writes its own; its weight (RFC
+7540) goes with an HTTP/2 stream's head. Each stream keeps what its server was told (`Told`,
+`H3Stream::told`), and is the one place that tells it more: an HTTP/2 stream as it opens, whose
+head's priority the session does not know, and any stream whose transfer's options have changed
+since. `Multi::priority_changed` (`Curl_conn_ev_prio_changed`) reaches the connection at once from
+outside a step, and marks the transfer dirty to send what that queued; from the transfer's own
+handler, whose step has the connection, the step tells it before it sends what it leaves
+(`h2_egress`, `h3_recv`). A failure to tell is traced, and fails only a request being opened.
 
 An idle connection's health is looked at each time the prune or a reuse meets it, multiplexed
 or not (`Curl_cpool_conn_seems_healthy`); C spares only a connection in use a second look

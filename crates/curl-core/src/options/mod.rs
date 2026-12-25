@@ -2269,6 +2269,12 @@ pub struct Http {
     /// The weight an HTTP/2 stream asks of its server, 1 to 256
     /// (`CURLOPT_STREAM_WEIGHT`); none for the protocol's default, 16.
     pub stream_weight: Option<std::num::NonZeroU16>,
+    /// How soon the response is wanted, and whether it is of use before it
+    /// is whole (`CURLOPT_HTTP_PRIO`). One changed as the transfer runs
+    /// over HTTP/2 or HTTP/3 is told its server once
+    /// [`Multi::priority_changed`](crate::multi::Multi::priority_changed)
+    /// says so, as a changed weight is, or as the transfer next runs.
+    pub priority: Priority,
     /// What the application said for the first origin goes to any a
     /// redirect leads to (`CURLOPT_UNRESTRICTED_AUTH`).
     pub unrestricted_auth: bool,
@@ -2281,6 +2287,44 @@ pub struct Http {
     pub hsts: Cold<HstsOptions>,
     /// Where the alt-svc cache is written.
     pub alt_svc: Cold<AltSvcOptions>,
+}
+
+/// What a request asks of the order its server answers in (RFC 9218),
+/// written as the value of its `Priority:`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Priority {
+    pub urgency: Urgency,
+    /// The response is of use as it comes, before it is whole.
+    pub incremental: bool,
+}
+
+impl std::fmt::Display for Priority {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let i = if self.incremental { ", i" } else { "" };
+        write!(f, "u={}{i}", self.urgency.0)
+    }
+}
+
+/// How urgent a response is, 0 the most and 7 the least; 3 if nothing is
+/// said.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Urgency(u8);
+
+impl Urgency {
+    /// `None` if `n` is past 7.
+    pub const fn new(n: u8) -> Option<Urgency> {
+        if n > 7 { None } else { Some(Urgency(n)) }
+    }
+
+    pub const fn get(self) -> u8 {
+        self.0
+    }
+}
+
+impl Default for Urgency {
+    fn default() -> Urgency {
+        Urgency(3)
+    }
 }
 
 /// What a transfer does once connected (`CURLOPT_CONNECT_ONLY`).
@@ -3147,6 +3191,7 @@ impl Http {
             auto_referer: self.auto_referer,
             pipewait: self.pipewait,
             stream_weight: self.stream_weight,
+            priority: self.priority,
             unrestricted_auth: self.unrestricted_auth,
             auth: self.auth,
             cookies: self.cookies.try_clone(Cookies::try_clone)?,

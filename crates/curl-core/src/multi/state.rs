@@ -764,6 +764,31 @@ impl TransferState {
         cx.rest.caches.pool.check_in(lease);
     }
 
+    /// Tell the request's server the priority its transfer asks now
+    /// (`Curl_conn_ev_prio_changed`), at once, unless another transfer's
+    /// step has the connection out; then the stream tells it as the
+    /// transfer next runs, which this sees to.
+    pub(crate) fn tell_priority<H: Host>(&mut self, cx: &mut StepCx<'_, H>) {
+        let Some(Attached {
+            proto: ProtoState::Http(req),
+            lease,
+            ..
+        }) = self.attached_mut()
+        else {
+            return;
+        };
+        if !req.tells_priority() {
+            return;
+        }
+        if cx.rest.caches.pool.slot_of(lease).is_none() {
+            cx.mark_dirty();
+            return;
+        }
+        cx.rest.caches.pool.check_out(lease);
+        req.tell_priority(cx, lease);
+        cx.rest.caches.pool.check_in(lease);
+    }
+
     /// Whether the request under way holds output for the application.
     #[cfg(debug_assertions)]
     pub(crate) fn holds_output(&self) -> bool {

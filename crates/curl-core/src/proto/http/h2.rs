@@ -19,11 +19,13 @@ use crate::conn::layer::LayerCx;
 use crate::deliver::RecvPause;
 use crate::error::AGAIN_NUMBER;
 use crate::http2::{
-    BodyRead, DEFAULT_WEIGHT, Event, Frame, FrameKind, H2Error, Heard, Setting, StreamId,
+    BodyRead, DEFAULT_WEIGHT, Event, Frame, FrameError, FrameKind, H2Error, Heard, Setting,
+    StreamId,
 };
 use crate::multi::PushFields;
 use crate::multi::push::Full;
 use crate::multi::state::{Offered, Origin, start_pushed};
+use crate::options::Priority;
 use crate::proto::http2::{
     CHUNK, EgressFailed, GoAway, H2Conn, InRead, STREAM_WINDOW_MAX, WindowFailed, fields_of,
     first_window, settings, trace_frame, trace_settings,
@@ -107,6 +109,16 @@ pub(super) struct H2Stream {
     /// was found when last written to (`write_paused`): its window stays
     /// shut.
     write_paused: bool,
+    /// What the server was told of its order (`prio`).
+    told: Told,
+}
+
+/// What of a stream's order its server knows: its weight (RFC 7540) and
+/// its priority (RFC 9218), the protocol's defaults until told.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Told {
+    weight: u16,
+    priority: Priority,
 }
 
 impl Default for H2Stream {
@@ -124,8 +136,30 @@ impl Default for H2Stream {
             out_pending: false,
             promise: PushFields::default(),
             write_paused: false,
+            told: Told {
+                weight: DEFAULT_WEIGHT,
+                priority: Priority::default(),
+            },
         }
     }
+}
+
+/// The order the transfer asks of its server now.
+fn wanted_order<H: Host>(cx: &StepCx<'_, H>) -> Told {
+    let http = &cx.easy().options().http;
+    Told {
+        weight: http
+            .stream_weight
+            .map_or(DEFAULT_WEIGHT, std::num::NonZeroU16::get),
+        priority: http.priority,
+    }
+}
+
+/// The library's `call` that tells the stream's order failed, said.
+fn untold<H: Host>(cx: &mut StepCx<'_, H>, call: &str, e: FrameError) -> ErrorKind {
+    let (text, code) = (e.text, e.code);
+    trace::of(cx, H2, format_args!("{call}() failed: {text}({code})"));
+    ErrorKind::SendError
 }
 
 /// What a send of a request's body came to, short of a failure.
@@ -783,12 +817,7 @@ impl Request {
             let fields = fields_of(&self.out[..start + head], custom.as_deref(), scheme)?;
             let pairs = fields.pairs().map_err(|_| ErrorKind::OutOfMemory)?;
             let body = self.body.is_some();
-            let weight = cx
-                .easy()
-                .options()
-                .http
-                .stream_weight
-                .map_or(DEFAULT_WEIGHT, std::num::NonZeroU16::get);
+            let weight = wanted_order(cx).weight;
             let me = cx.me;
             let window = first_window(cx.recv_per_step());
             if with_session(lease, |h2, _| h2.start_streams_at(window)).is_err() {
@@ -821,7 +850,9 @@ impl Request {
                     return Err(ErrorKind::SendError);
                 }
             };
-            self.stream().id = Some(id);
+            let stream = self.stream();
+            stream.id = Some(id);
+            stream.told.weight = weight;
             if cx.verbose() {
                 let url = cx.easy().report().url().map(copied).transpose()?;
                 let url = url.as_deref().unwrap_or_default();
@@ -857,11 +888,14 @@ impl Request {
             }
             *n = head;
             let body_len = end - start - head;
-            let body = if body_len > 0 || eos {
-                self.h2_body(cx, lease, start + head..end, eos)
-            } else {
-                Ok(0)
-            };
+            let told = self.h2_tell_priority(cx, lease);
+            let body = told.and_then(|()| {
+                if body_len > 0 || eos {
+                    self.h2_body(cx, lease, start + head..end, eos)
+                } else {
+                    Ok(0)
+                }
+            });
             let code = body.as_ref().err().map_or(0, |e| e.number());
             if let Ok(k) = body {
                 *n += k;
@@ -955,6 +989,45 @@ impl Request {
         Ok(n)
     }
 
+    /// Tell the server the weight and the priority the stream's transfer
+    /// asks now, where they are not what it was told, and run the transfer
+    /// again to send that (`cf_h2_prio_changed`).
+    pub(super) fn h2_tell_priority<H: Host>(
+        &mut self,
+        cx: &mut StepCx<'_, H>,
+        lease: &mut ConnLease,
+    ) -> Result<(), ErrorKind> {
+        let wanted = wanted_order(cx);
+        let stream = self.stream();
+        let Some(id) = stream.id else {
+            return Ok(());
+        };
+        let was = std::mem::replace(&mut stream.told, wanted);
+        // A session that ended has no one to tell (`Curl_ngh2_valid`).
+        if was == wanted || lease.conn().h2().is_none_or(H2Conn::broken) {
+            return Ok(());
+        }
+        let n = id.0;
+        if was.weight != wanted.weight {
+            let weight = wanted.weight;
+            with_session(lease, |h2, _| h2.session().submit_weight(id, weight))
+                .map_err(|e| untold(cx, "submit_priority", e))?;
+            trace::of(
+                cx,
+                H2,
+                format_args!("[{n}] sending PRIORITY, rfc7540 weight={weight}"),
+            );
+        }
+        if was.priority != wanted.priority {
+            let priority = wanted.priority;
+            with_session(lease, |h2, _| h2.session().submit_priority(id, priority))
+                .map_err(|e| untold(cx, "submit_priority_update", e))?;
+            trace::of(cx, H2, format_args!("[{n}] sending PRIORITY, '{priority}'"));
+        }
+        cx.mark_dirty();
+        Ok(())
+    }
+
     /// Have the session frame what it holds, and send what the
     /// connection takes (`h2_progress_egress`).
     pub(super) fn h2_egress<H: Host>(
@@ -972,6 +1045,11 @@ impl Request {
                 ask.keep_alive(lease.get(), cx.now());
             }
         }
+        // What the application changed of its order inside this step, where
+        // the connection could not be reached. A failure ends the session,
+        // which the egress finds, or is of this alone and C's option drops
+        // it (`Curl_conn_ev_prio_changed`).
+        let _told = self.h2_tell_priority(cx, lease);
         let stream = self.wire.h2_mut().expect("a request over HTTP/2");
         let sent = with_session(lease, |h2, lease| {
             let mut with = Egressing {

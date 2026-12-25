@@ -1221,6 +1221,14 @@ impl<'a> TransferCx<'a> {
         self.calls.pause(id, req)
     }
 
+    /// A transfer's options, this one's among them, ask another priority
+    /// or stream weight than they did (`Curl_conn_ev_prio_changed`): a
+    /// request under way over HTTP/2 or HTTP/3 tells its server, this
+    /// transfer's as it next runs.
+    pub fn priority_changed(&mut self, id: TransferId) {
+        self.calls.priority_changed(id);
+    }
+
     /// A line of the handler's in this transfer's trace, as one of
     /// `component`'s: said if the application has that traced.
     pub fn trace(
@@ -1308,6 +1316,7 @@ pub(crate) trait TransferCalls {
     fn easy(&self, id: TransferId) -> Option<&Easy>;
     fn easy_mut(&mut self, id: TransferId) -> Option<&mut Easy>;
     fn pause(&mut self, id: TransferId, req: PauseRequest) -> Result<(), ErrorKind>;
+    fn priority_changed(&mut self, id: TransferId);
     fn trace(&mut self, component: crate::components::Component, line: std::fmt::Arguments<'_>);
     fn fail(&mut self, why: &[u8]);
     fn tls_native(&self, id: TransferId) -> Option<TlsNative<'_>>;
@@ -1358,6 +1367,9 @@ impl<H: Host> TransferCalls for EventCalls<'_, '_, H> {
     fn pause(&mut self, _: TransferId, _: PauseRequest) -> Result<(), ErrorKind> {
         Err(ErrorKind::BadFunctionArgument)
     }
+
+    // Told as the transfer next runs.
+    fn priority_changed(&mut self, _: TransferId) {}
 
     fn trace(&mut self, _: crate::components::Component, _: std::fmt::Arguments<'_>) {}
 
@@ -1428,6 +1440,9 @@ impl TransferCalls for LoneCalls<'_> {
     fn pause(&mut self, _: TransferId, _: PauseRequest) -> Result<(), ErrorKind> {
         Err(ErrorKind::BadFunctionArgument)
     }
+
+    // Told as the transfer next runs.
+    fn priority_changed(&mut self, _: TransferId) {}
 
     fn trace(&mut self, _: crate::components::Component, _: std::fmt::Arguments<'_>) {}
 
@@ -1748,6 +1763,11 @@ impl<H: Host> NotifyCx<'_, H> {
         ev: &mut dyn MultiEvents<H>,
     ) -> Result<(), ErrorKind> {
         self.multi.pause(id, req, ev)
+    }
+
+    /// As `Multi::priority_changed`.
+    pub fn priority_changed(&mut self, id: TransferId, ev: &mut dyn MultiEvents<H>) {
+        self.multi.priority_changed(id, ev);
     }
 
     pub fn options_mut(&mut self, id: TransferId) -> Option<&mut Options> {

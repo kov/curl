@@ -153,6 +153,34 @@ impl Frame {
         }
     }
 
+    /// Tell a transfer's server the priority its options ask now, through
+    /// the context lent (`TransferCx::priority_changed`); one changed
+    /// inside an event callback is told as the transfer next runs. `ev` is
+    /// the multi's.
+    ///
+    /// # Safety
+    ///
+    /// As `options_mut`.
+    pub(crate) unsafe fn priority_changed(
+        self,
+        id: TransferId,
+        ev: &mut dyn curl_core::multi::MultiEvents<CHost>,
+    ) {
+        match self {
+            Frame::Transfer(cx) => {
+                // SAFETY: as the caller guarantees, the adapter that lent
+                // the context does not use it until its callback returns.
+                unsafe { &mut *cx.as_ptr() }.priority_changed(id);
+            }
+            Frame::Event(_) => {}
+            Frame::Notify(cx) => {
+                // SAFETY: as the caller guarantees, the adapter that lent
+                // the context does not use it until its callback returns.
+                unsafe { &mut *cx.as_ptr() }.priority_changed(id, ev);
+            }
+        }
+    }
+
     /// Forget the URL a transfer reports, through the context lent
     /// (`Easy::forget_url`).
     ///

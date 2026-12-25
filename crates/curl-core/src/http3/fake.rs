@@ -140,6 +140,8 @@ pub struct Script {
     pub requests: Vec<Vec<String>>,
     pub windows: Vec<(i64, u64)>,
     pub cancelled: Vec<(i64, u64)>,
+    /// The priorities told of streams, each as its value.
+    pub priorities: Vec<(i64, String)>,
     /// What the session's checks said.
     pub checked: Vec<Result<(), ErrorKind>>,
     /// The request's body, on stream 0.
@@ -881,6 +883,21 @@ impl Connection for FakeConnection {
     fn body_buffered(&self, _stream: StreamId) -> usize {
         let s = self.script.lock().unwrap_or_else(PoisonError::into_inner);
         s.body.bytes.len() - s.body.acked
+    }
+
+    fn set_priority(
+        &mut self,
+        stream: StreamId,
+        priority: crate::options::Priority,
+    ) -> Result<(), QuicError> {
+        own(|| {
+            self.script
+                .lock()
+                .unwrap()
+                .priorities
+                .push((stream.0, priority.to_string()));
+        });
+        Ok(())
     }
 
     fn resume(&mut self, _stream: StreamId) {

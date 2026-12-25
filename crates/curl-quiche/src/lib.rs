@@ -1071,6 +1071,22 @@ impl curl_core::http3::Connection for Connection {
         0
     }
 
+    fn set_priority(
+        &mut self,
+        stream: StreamId,
+        priority: curl_core::options::Priority,
+    ) -> Result<(), QuicError> {
+        let id = u64::try_from(stream.0).expect("an opened stream's id");
+        let asked = quiche::h3::Priority::new(priority.urgency.get(), priority.incremental);
+        let quic = &mut *self.quic;
+        let h3 = self
+            .h3
+            .as_mut()
+            .expect("a stream is open once HTTP/3 is set up");
+        quiet(|| h3.send_priority_update_for_request(quic, id, &asked))
+            .map_err(|e| h3_error("quiche_h3_send_priority_update_for_request", e))
+    }
+
     fn resume(&mut self, _stream: StreamId) {}
 
     /// Shut both ways (`cf_quiche_stream_close`): quiche says nothing of

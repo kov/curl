@@ -1115,6 +1115,16 @@ impl Quic {
         self.conn.get_mut().write_body(stream, bytes, eos)
     }
 
+    /// Tell the peer `stream`'s new priority, sent as the connection next
+    /// sends.
+    pub(crate) fn set_priority(
+        &mut self,
+        stream: StreamId,
+        priority: crate::options::Priority,
+    ) -> Result<(), QuicError> {
+        self.conn.get_mut().set_priority(stream, priority)
+    }
+
     /// `stream` has more of its body to send (`nghttp3_conn_resume_stream`).
     pub(crate) fn resume(&mut self, stream: StreamId) {
         self.conn.get_mut().resume(stream);

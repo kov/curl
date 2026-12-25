@@ -343,6 +343,17 @@ pub trait Session: Streams + fmt::Debug + Send {
         weight: u16,
     ) -> Result<StreamId, FrameError>;
 
+    /// Queue `stream`'s new weight, 1 to 256 (`nghttp2_submit_priority`).
+    fn submit_weight(&mut self, stream: StreamId, weight: u16) -> Result<(), FrameError>;
+
+    /// Queue `stream`'s new priority (`nghttp2_submit_priority_update`):
+    /// nothing goes to a server that has not said it heeds them.
+    fn submit_priority(
+        &mut self,
+        stream: StreamId,
+        priority: crate::options::Priority,
+    ) -> Result<(), FrameError>;
+
     /// The connection was upgraded from HTTP/1.1, the request having sent
     /// `settings` as its `HTTP2-Settings`: its response comes on stream 1
     /// (`nghttp2_session_upgrade2`). `head` if it was a HEAD.

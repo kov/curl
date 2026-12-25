@@ -367,3 +367,11 @@ witness: curl-tool a_session_file_fails_only_as_the_buffer_is_written
         if file.fwrite(piece) == piece.len() {
 --- new
         if file.fwrite(piece) == piece.len() && file.flush().is_ok() {
+
+=== a session imported out of date takes the place of one that is good
+file: crates/curl-core/src/multi/ssls.rs
+witness: curl-core multi::ssls::tests::an_import_out_of_date_is_ignored
+--- old
+    if ticket.expired(now) {
+--- new
+    if ticket.expired(now) && false {

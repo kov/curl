@@ -95,6 +95,14 @@ fn import(
             return Err(kind);
         }
     };
+    // Out of date already, it takes no place from another, and the cache
+    // is not locked for it.
+    if ticket.expired(now) {
+        note_line(easy, Some(Component::Ssls), notes, |l| {
+            l.push_fmt(format_args!("import, session already expired"));
+        });
+        return Ok(());
+    }
     let mut lines = HeldLines::default();
     let mut trace = |line: fmt::Arguments<'_>| lines.hold(line);
     let done = match (share, own) {

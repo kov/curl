@@ -60,6 +60,41 @@ fn an_import_is_refused_in_c_s_order() {
     assert_eq!(import(SessionFor::Key(b"k:G"), PACKED), Ok(()));
 }
 
+/// A session out of date is ignored and said so: its salted HMAC is not
+/// looked at, the lock is not taken, and the session kept for its peer,
+/// which one before TLS 1.3 would replace, stays.
+#[test]
+fn an_import_out_of_date_is_ignored() {
+    // Of TLS 1.2, good until a second into 1970.
+    const OLD: &[u8] = &[1, 4, 0, 1, b'E', 2, 3, 3, 3, 0, 0, 0, 0, 0, 0, 0, 1];
+    let (mut easy, _share, told) = kept_by_a_share();
+    easy.ssls_import(SessionFor::Key(b"k:G"), PACKED, &mut no_notes())
+        .unwrap();
+    assert_eq!(told.uses(), [Kind::SslSessions]);
+    easy.options_mut().output.verbose = true;
+    let on = crate::components::Components::new().unwrap();
+    on.configure(b"ssls");
+    easy.set_components(Some(on));
+    let mut lines = Vec::new();
+    for who in [SessionFor::Key(b"k:G"), SessionFor::SaltedHmac(&[0; 5])] {
+        let done = easy.ssls_import(who, OLD, &mut |_, line| lines.push(line.to_vec()));
+        assert_eq!(done, Ok(()));
+    }
+    assert_eq!(told.calls(), []);
+    let line = b"[SSLS] import, session already expired\n".to_vec();
+    assert_eq!(lines, [line.clone(), line]);
+    let mut seen = Vec::new();
+    let done = easy
+        .ssls_export()
+        .expect("memory for the mark")
+        .deliver::<()>(&mut |s| {
+            seen.push(s.packed.to_vec());
+            Ok(())
+        });
+    assert_eq!(done.end(&easy, &mut no_notes()), Ok(()));
+    assert_eq!(seen, [PACKED.to_vec()]);
+}
+
 /// What will not unpack is refused with no lock taken; one that will is
 /// kept under one use of the lock. An export holds it from before its
 /// sessions are read until the last has gone out, as C holds it across its

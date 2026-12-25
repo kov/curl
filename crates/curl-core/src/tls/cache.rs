@@ -163,7 +163,8 @@ impl TlsTicket {
         self.expiry.unix()
     }
 
-    fn expired(&self, now: i64) -> bool {
+    /// It is out of date at `now`.
+    pub(crate) fn expired(&self, now: i64) -> bool {
         matches!(self.expiry, Expiry::At(t) if t.get() < now)
     }
 }
@@ -873,9 +874,10 @@ impl SessionCache {
     }
 
     /// Keep `s`, as it came, for the peer `who` names, at `now`
-    /// (`Curl_ssl_session_import`): its lifetime is left as it is, and it
-    /// is kept even if out of date, as C keeps it. A salted HMAC not 64
-    /// bytes long is refused; a cache of no slot keeps nothing.
+    /// (`Curl_ssl_session_import`): its lifetime is left as it is. One
+    /// out of date is the caller's to leave out, before the cache is
+    /// locked. A salted HMAC not 64 bytes long is refused; a cache of no
+    /// slot keeps nothing.
     pub(crate) fn import(
         &mut self,
         who: SessionFor<'_>,

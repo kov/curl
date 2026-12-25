@@ -3087,8 +3087,9 @@ impl Request {
             return Finish::Done(result);
         }
         let mut result = self.done_status(cx, lease, result, premature);
-        self.wildcard_done(cx);
+        // The path is remembered before a wildcard's end lets it go.
         self.done_path(cx, lease, result);
+        self.wildcard_done(cx);
         result = self.done_data(cx, lease, result);
         let (pc, _) = ftp_of(lease);
         if result.is_ok() && self.transfer == Transfer::Body && pc.pp.pending_resp() && !premature {

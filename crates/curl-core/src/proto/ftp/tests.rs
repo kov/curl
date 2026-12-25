@@ -3908,6 +3908,48 @@ fn a_wildcard_download_reads_past_the_listing_s_total() {
     }
 }
 
+/// The directory a wildcard download's file is in is remembered for its
+/// connection though the application is told of the file's end, which
+/// lets its path go: with the listing's connection closed, the files'
+/// connection goes there once (test 3709).
+#[test]
+fn a_wildcard_download_remembers_the_directory_of_a_new_connection() {
+    #[derive(Clone)]
+    struct Ends;
+    impl crate::handler::ChunkEndHandler for Ends {
+        fn end(&self, _: &mut TransferCx<'_>) {}
+    }
+    const PASV: &[u8] = b"229 Entering Extended Passive Mode (|||8022|)\r\n";
+    let login: [&[u8]; 5] = [
+        b"220 hi\r\n",
+        b"331 password?\r\n",
+        b"230 in\r\n",
+        b"257 \"/\" is it\r\n",
+        b"250 there\r\n",
+    ];
+    let got: &[u8] = b"150 here\r\n226 done\r\n";
+    let first = [&login[..], &[PASV, b"200 ascii\r\n", got]].concat();
+    let first = Conversation::replies(&first, true).greeting();
+    let second = [&login[..], &[PASV, b"200 binary\r\n", got, PASV, got]].concat();
+    let second = Conversation::replies(&second, false).greeting();
+    let (list, a, c) = (data(LISTING), data(b"aaaaa"), data(b"ccc"));
+    let mut m = serving(&[&first, &second], &[&list, &a, &c]);
+    let (id, body, text) = added(&mut m, WILDCARD, |o| {
+        let ftp = &mut o.line.make_mut().unwrap().ftp;
+        ftp.wildcard = true;
+        ftp.chunk_end = Some(Handler::chunk_end(Ends).unwrap());
+    });
+    let result = drive_to_completion(&mut m, id, &mut NoEvents).unwrap();
+    let said = text.text();
+    assert_eq!(result, Ok(()), "{said}");
+    assert_eq!(*body.0.lock().unwrap(), b"aaaaaccc");
+    assert_eq!(
+        received(&second),
+        "USER anonymous\r\nPASS ftp@example.com\r\nPWD\r\nCWD d\r\nEPSV\r\nTYPE I\r\n\
+         RETR a.txt\r\nEPSV\r\nRETR c%.txt\r\n"
+    );
+}
+
 /// The application's handlers: the names matched by its own, each file
 /// told of with how many are left, and of its end; one it passes over is
 /// not got, and told the end of still.

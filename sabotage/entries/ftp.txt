@@ -1665,3 +1665,14 @@ features: test-util debug-hooks
                 size = pc.pp.reply_line().and_then(reply::transfer_size);
 --- new
                 size = reply::transfer_size(pc.pp.held());
+
+=== a wildcard's file ends before its directory is remembered
+file: crates/curl-core/src/proto/ftp.rs
+witness: curl-core proto::ftp::tests::a_wildcard_download_remembers_the_directory_of_a_new_connection
+features: test-util debug-hooks
+--- old
+        self.done_path(cx, lease, result);
+        self.wildcard_done(cx);
+--- new
+        self.wildcard_done(cx);
+        self.done_path(cx, lease, result);

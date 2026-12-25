@@ -359,11 +359,13 @@ impl<'a> Parser<'a> {
                             getparameter(arg, i, next, line, &mut self.room, msgs, wipe)
                         }
                     } else {
-                        // A URL: it is the argument of an implied `--url`, not
-                        // a word after this one to skip.
-                        let line = &mut self.line;
-                        getparameter(b"--url", i, Some(arg), line, &mut self.room, msgs, wipe)
-                            .map(|(flow, _)| (flow, false))
+                        // A URL as it is: `@file` names a file of them only
+                        // as the argument of `--url`.
+                        if has_leading_unicode(arg) {
+                            leading_unicode_warning(msgs, arg);
+                        }
+                        let added = self.line.current().add_url(arg, false, msgs);
+                        added.map(|()| (Flow::Continue, false))
                     };
                     // A word to read again is not passed.
                     if let Ok((flow, used_next)) = &step
@@ -756,13 +758,18 @@ pub(super) fn deprecated(msgs: &Messages, spec: &Spec) {
     ]);
 }
 
+const LEADING_UNICODE: &[u8] = b" starts with a Unicode character. Maybe ASCII was intended?";
+
 fn unicode_warning(msgs: &Messages, spec: &Spec, arg: &[u8]) {
-    const MAYBE: &[u8] = b" starts with a Unicode character. Maybe ASCII was intended?";
     if spec.secret {
-        msgs.warn(&[b"The argument to --", spec.long.as_bytes(), MAYBE]);
+        msgs.warn(&[b"The argument to --", spec.long.as_bytes(), LEADING_UNICODE]);
     } else {
-        msgs.warn(&[b"The argument '", arg, b"'", MAYBE]);
+        leading_unicode_warning(msgs, arg);
     }
+}
+
+fn leading_unicode_warning(msgs: &Messages, arg: &[u8]) {
+    msgs.warn(&[b"The argument '", arg, b"'", LEADING_UNICODE]);
 }
 
 #[cfg(test)]
@@ -779,6 +786,18 @@ mod tests {
         let mut msgs = Messages::new();
         msgs.silent = true;
         parse_args(argv, &mut msgs, &mut |_, _| {})
+    }
+
+    /// A word that is no option is a URL as it is, `@` and all; only
+    /// `--url` takes `@file` for a file of URLs (test 5038).
+    #[test]
+    fn a_bare_word_starting_with_an_at_sign_is_a_url() {
+        let Ok(Parsed::Run(line)) = parsed(&["@/nonexistent/x", "--", "@/nonexistent/y"]) else {
+            panic!("the words are URLs");
+        };
+        let urls: Vec<_> = line.operations[0].nodes.iter().map(|n| n.url).collect();
+        let named = [&b"@/nonexistent/x"[..], b"@/nonexistent/y"];
+        assert_eq!(urls, named.map(Some));
     }
 
     fn run(args: &[&str]) -> Result<(usize, Option<String>), ParamError> {

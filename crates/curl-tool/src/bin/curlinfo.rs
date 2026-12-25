@@ -8,6 +8,8 @@
 // Tests may allocate infallibly; the non-test build is still checked.
 #![cfg_attr(test, allow(clippy::disallowed_methods, clippy::disallowed_macros))]
 
+use curl_core::ldap::LdapLibrary;
+
 /// The tool's TLS library, which says what it can do; the rest of it is
 /// the tool's.
 #[allow(dead_code)]
@@ -59,13 +61,19 @@ const TOGGLES: &[(&str, bool)] = &[
     ("override-dns", false),
     ("ssl-sessions", true),
     ("cert-status", true),
+    ("crlfile", true),
     // Asked of the platform: see `toggles`.
     ("getrlimit", true),
+    // Asked of the LDAP library: see `toggles`.
+    ("openldap", true),
+    ("winldap", true),
 ];
 
 /// Each toggle, `httpsig` ON where the library signs messages,
-/// `sha512-256` where the build's TLS library has the hash, `cert-status` ON where the TLS library checks a stapled
-/// status, `resolv-threaded` ON when the library resolves with the
+/// `sha512-256` where the build's TLS library has the hash, `cert-status`
+/// ON where the TLS library checks a stapled status and `crlfile` where it
+/// reads a revocation list, `openldap` or `winldap` as the LDAP library is
+/// driven, `resolv-threaded` ON when the library resolves with the
 /// threaded resolver, and `override-dns` where a debug build's c-ares takes
 /// `CURL_DNS_SERVER`. On Windows `wakeup` and `getrlimit` are OFF, as C's
 /// build there has no wakeup socket pair (`ENABLE_WAKEUP`, not under
@@ -84,6 +92,17 @@ fn toggles() -> impl Iterator<Item = (&'static str, bool)> {
         "httpsig" => (name, on && signs),
         // Schannel checks no stapled status, as C's build with it.
         "cert-status" => (name, on && tlslib::support().cert_status),
+        "crlfile" => (name, on && tlslib::support().crl_file),
+        // OpenLDAP is libldap over the connection's own socket
+        // (`lib/openldap.c`), not the older one of macOS (`lib/ldap.c`).
+        "openldap" => (
+            name,
+            on && matches!(curl_ldap::library(), Some(LdapLibrary::Fd(_))),
+        ),
+        "winldap" => (
+            name,
+            on && cfg!(windows) && matches!(curl_ldap::library(), Some(LdapLibrary::Local(_))),
+        ),
         // C has SHA-512/256 only where its TLS library has it.
         "sha512-256" => (name, on && tlslib::hashes().sha512_256),
         _ => (name, on),
@@ -119,6 +138,29 @@ mod tests {
         let on = |name| toggles().find(|&(n, _)| n == name).map(|(_, on)| on);
         assert_eq!(on("wakeup"), Some(cfg!(unix)));
         assert_eq!(on("getrlimit"), Some(cfg!(unix)));
+    }
+
+    /// A revocation list and the LDAP library are reported as C's build
+    /// with the same libraries reports them: the test suites skip the
+    /// tests of `--crlfile` and of LDAP where they read OFF.
+    #[test]
+    fn revocation_lists_and_the_ldap_library_are_reported_as_the_build_has_them() {
+        let on = |name| toggles().find(|&(n, _)| n == name).map(|(_, on)| on);
+        assert_eq!(
+            on("crlfile"),
+            Some(cfg!(any(
+                feature = "openssl-tls",
+                feature = "gnutls",
+                feature = "mbedtls",
+                feature = "rustls"
+            )))
+        );
+        assert_eq!(on("winldap"), Some(cfg!(windows)));
+        if curl_ldap::library().is_none() || cfg!(any(windows, target_os = "macos")) {
+            assert_eq!(on("openldap"), Some(false));
+        } else {
+            assert_eq!(on("openldap"), Some(true));
+        }
     }
 
     /// Message signatures are reported as the build has them: with

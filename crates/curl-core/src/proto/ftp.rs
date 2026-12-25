@@ -524,7 +524,7 @@ impl Request {
             upgrading: None,
             clearing: None,
             initiating: false,
-            infilesize: None,
+            infilesize: options.upload.size(),
             cwd_done: false,
             cwd_fail: false,
             cwd_count: 0,

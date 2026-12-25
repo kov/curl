@@ -3736,6 +3736,20 @@ pub enum UploadSource {
     },
 }
 
+impl UploadSource {
+    /// The body's size as it is known before the source is opened
+    /// (`CURLOPT_INFILESIZE_LARGE`), which a multipart's is not.
+    pub(crate) fn size(&self) -> Option<u64> {
+        match self {
+            UploadSource::None => Some(0),
+            UploadSource::Bytes(bytes) => Some(bytes.len() as u64),
+            UploadSource::Lent(bytes) => Some(bytes.size()),
+            UploadSource::Mime(_) => None,
+            UploadSource::Read { size, .. } => *size,
+        }
+    }
+}
+
 /// How a transfer shows its progress.
 #[derive(Clone, Debug, Default)]
 pub enum Progress {

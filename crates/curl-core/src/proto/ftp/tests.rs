@@ -5552,6 +5552,30 @@ fn a_refused_upload_is_said_before_its_state_changes() {
     );
 }
 
+/// An upload that fails before its file is stored knows the size it was
+/// to have, and says none of it went, beside the failure it ends with
+/// (`state.infilesize`, set as the transfer starts).
+#[test]
+fn an_upload_failing_before_its_store_says_nothing_went() {
+    let mut replies = LOGIN_AND_SETUP[..4].to_vec();
+    replies.push(b"550 no such directory\r\n");
+    let control = Conversation::replies(&replies, false).greeting();
+    let mut m = serving(&[&control], &[]);
+    let (id, _, text) = added(&mut m, "ftp://127.0.0.1:PORT/d/f", |o| {
+        o.method = crate::options::Method::Upload;
+        o.upload = crate::options::UploadSource::Bytes(
+            curl_alloc::TryArc::try_new(b"hello".to_vec()).unwrap(),
+        );
+    });
+    let result = drive_to_completion(&mut m, id, &mut NoEvents).unwrap();
+    let said = text.text();
+    assert_eq!(result, Err(ErrorKind::RemoteAccessDenied), "{said}");
+    assert!(
+        said.contains("Uploaded unaligned file size (0 out of 5 bytes)"),
+        "{said}"
+    );
+}
+
 /// An upload refused fails with the server's code; one appended to an
 /// empty body, or a body converted for ASCII or CRLF, is sent as such
 /// (`ftp_state_stor_resp`, `ftp_state_ul_setup`). On Windows ASCII leaves

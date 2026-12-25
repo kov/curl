@@ -1712,3 +1712,12 @@ features: test-util,debug-hooks
             if std::mem::take(&mut self.pending) && first != b'\n' {
 --- new
             if std::mem::take(&mut self.pending) && first != 0 {
+
+=== an upload does not know its size until its store
+file: crates/curl-core/src/proto/ftp.rs
+witness: curl-core proto::ftp::tests::an_upload_failing_before_its_store_says_nothing_went
+features: test-util,debug-hooks
+--- old
+            infilesize: options.upload.size(),
+--- new
+            infilesize: None,

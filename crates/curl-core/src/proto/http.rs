@@ -1271,7 +1271,13 @@ impl Request {
             method,
             kind: match self.method {
                 Method::Get | Method::Head => sigv4::Kind::GetOrHead,
-                Method::Post => sigv4::Kind::Post,
+                Method::Post => sigv4::Kind::Post(match &options.upload {
+                    UploadSource::Bytes(bytes) => sigv4::PostFields::Bytes(bytes),
+                    UploadSource::Lent(lent) => sigv4::PostFields::Lent(&**lent),
+                    UploadSource::None | UploadSource::Read { .. } | UploadSource::Mime(_) => {
+                        sigv4::PostFields::None
+                    }
+                }),
                 Method::Upload => sigv4::Kind::Put,
             },
             hostname: self.base.peer().name(),
@@ -1280,13 +1286,6 @@ impl Request {
             path,
             query,
             headers: &options.http.headers,
-            post_fields: match &options.upload {
-                UploadSource::Bytes(bytes) => sigv4::PostFields::Bytes(bytes),
-                UploadSource::Lent(lent) => sigv4::PostFields::Lent(&**lent),
-                UploadSource::None | UploadSource::Read { .. } | UploadSource::Mime(_) => {
-                    sigv4::PostFields::None
-                }
-            },
             empty_upload: matches!(options.upload, UploadSource::Read { size: Some(0), .. }),
             user: credentials.user(),
             password: credentials.password(),

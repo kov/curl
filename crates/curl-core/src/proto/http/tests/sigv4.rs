@@ -122,6 +122,30 @@ fn a_signing_fails_as_c_fails_it() {
     );
 }
 
+/// A POST a redirect makes a GET is signed over no body, though the
+/// application's POST data is still set; one that stays a POST is signed
+/// over it again (upstream's test 4217).
+#[test]
+fn a_get_after_a_redirected_post_is_signed_over_no_body() {
+    const EMPTY: &str = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
+    const HELLO: &str = "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824";
+    for (code, method, hash) in [(302, "GET", EMPTY), (307, "POST", HELLO)] {
+        let ran = redirected(code, Method::Post, b"hello", signing(b"aws:amz:r1:s3"));
+        assert_eq!(ran.result, Ok(()));
+        let first = String::from_utf8_lossy(&ran.request).into_owned();
+        assert!(
+            first.contains(&format!("\r\nx-amz-content-sha256: {HELLO}\r\n")),
+            "{first}"
+        );
+        let second = second_request(&ran);
+        assert!(second.starts_with(&format!("{method} /b ")), "{second}");
+        assert!(
+            second.contains(&format!("\r\nx-amz-content-sha256: {hash}\r\n")),
+            "{second}"
+        );
+    }
+}
+
 /// What is signed is the request as it goes: its path and its query
 /// apart, the port the URL names, the login's password.
 #[test]
@@ -150,7 +174,6 @@ fn the_request_signed_is_the_one_sent() {
             path: path.as_bytes(),
             query,
             headers: &UserHeaders::NONE,
-            post_fields: crate::proto::http::sigv4::PostFields::None,
             empty_upload: false,
             user: b"u",
             password,

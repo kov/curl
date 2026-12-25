@@ -45,9 +45,9 @@ witness: curl-core proto::http::sigv4::tests::signs_the_headers_as_c
 file: crates/curl-core/src/proto/http/sigv4.rs
 witness: curl-core proto::http::sigv4::tests::hashes_the_payload_as_c
 --- old
-    let empty = request.kind == Kind::GetOrHead || request.empty_upload;
+        Kind::Post(PostFields::None) | Kind::Put => request.empty_upload,
 --- new
-    let empty = true;
+        Kind::Post(PostFields::None) | Kind::Put => true,
 
 === a decoded plus in a query stays encoded
 file: crates/curl-core/src/proto/http/sigv4.rs
@@ -140,3 +140,14 @@ witness: curl-core proto::http::sigv4::tests::unit1979_canonical_paths
             [b'%', h, l, ..] if !encode && h.is_ascii_hexdigit() && l.is_ascii_hexdigit() => {
 --- new
             [b'%', h, l, ..] if false && !encode && h.is_ascii_hexdigit() && l.is_ascii_hexdigit() => {
+
+=== a GET is signed over the POST data of the request it follows
+file: crates/curl-core/src/proto/http.rs
+witness: curl-core proto::http::tests::sigv4::a_get_after_a_redirected_post_is_signed_over_no_body
+--- old
+                Method::Get | Method::Head => sigv4::Kind::GetOrHead,
+--- new
+                Method::Get | Method::Head => sigv4::Kind::Post(match &options.upload {
+                    UploadSource::Bytes(bytes) => sigv4::PostFields::Bytes(bytes),
+                    _ => sigv4::PostFields::None,
+                }),

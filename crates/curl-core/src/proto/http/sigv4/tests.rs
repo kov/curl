@@ -165,7 +165,6 @@ fn test_439<'a>(headers: &'a UserHeaders) -> Request<'a> {
         path: b"/439/",
         query: Some(b"name=me&noval&aim=b%aad&&&weirdo=*.//-"),
         headers,
-        post_fields: PostFields::None,
         empty_upload: false,
         user: b"user",
         password: b"secret",
@@ -269,16 +268,15 @@ fn signs_the_headers_as_c() {
 /// S3 sends the payload's hash: of the POST data for a POST, of nothing
 /// for a GET or an upload said to be empty, `UNSIGNED-PAYLOAD` for any
 /// other upload; the application's own hash replaces it. Other services
-/// sign the POST data's hash, whatever the method, and send none.
+/// sign the hash of a POST's data, or of nothing, and send none.
 #[test]
 fn hashes_the_payload_as_c() {
     const EMPTY: &str = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
     let none = headers(&[]);
-    let s3 = |kind, post, empty_upload| {
+    let s3 = |kind, empty_upload| {
         let mut request = test_439(&none);
         request.params = Some(b"AWS:amz:us-east-1:S3");
         request.kind = kind;
-        request.post_fields = post;
         request.empty_upload = empty_upload;
         let (hash, header) = payload_hash(
             &request,
@@ -291,19 +289,16 @@ fn hashes_the_payload_as_c() {
         )
     };
     let hashed = |h: &str| (h.to_string(), Some(format!("x-amz-content-sha256: {h}")));
-    assert_eq!(s3(Kind::GetOrHead, PostFields::None, false), hashed(EMPTY));
-    let posted = s3(Kind::Post, PostFields::Bytes(b"postData"), false);
+    assert_eq!(s3(Kind::GetOrHead, false), hashed(EMPTY));
+    let posted = s3(Kind::Post(PostFields::Bytes(b"postData")), false);
     let mut want = Sha256::default();
     want.update(b"postData");
     let want = String::from_utf8(hex(&want.finish()).unwrap()).unwrap();
     assert_eq!(posted, hashed(&want));
-    assert_eq!(s3(Kind::Put, PostFields::None, true), hashed(EMPTY));
+    assert_eq!(s3(Kind::Put, true), hashed(EMPTY));
+    assert_eq!(s3(Kind::Put, false), hashed("UNSIGNED-PAYLOAD"));
     assert_eq!(
-        s3(Kind::Put, PostFields::None, false),
-        hashed("UNSIGNED-PAYLOAD")
-    );
-    assert_eq!(
-        s3(Kind::Post, PostFields::None, false),
+        s3(Kind::Post(PostFields::None), false),
         hashed("UNSIGNED-PAYLOAD")
     );
     let own = headers(&["X-Amz-Content-Sha256:  abc  "]);
@@ -316,7 +311,7 @@ fn hashes_the_payload_as_c() {
     .unwrap();
     assert_eq!((hash, header), (b"abc".to_vec(), None));
     let mut request = test_439(&none);
-    request.post_fields = PostFields::Bytes(b"postData");
+    request.kind = Kind::Post(PostFields::Bytes(b"postData"));
     let (hash, header) = payload_hash(
         &request,
         &params(request.params, b"", &mut Vec::new()).unwrap(),

@@ -29,7 +29,7 @@ pub(crate) struct Request<'a> {
     /// As the request line names it.
     pub(crate) method: &'a [u8],
     /// What the request asks, whatever the method line says.
-    pub(crate) kind: Kind,
+    pub(crate) kind: Kind<'a>,
     /// The URL's host, without an IPv6 address's brackets: the service
     /// and the region, if not given, are its first two labels.
     pub(crate) hostname: &'a [u8],
@@ -42,9 +42,6 @@ pub(crate) struct Request<'a> {
     /// The URL's query, without its `?`, if it has one.
     pub(crate) query: Option<&'a [u8]>,
     pub(crate) headers: &'a UserHeaders,
-    /// The body the application gives as POST data
-    /// (`CURLOPT_POSTFIELDS`), whatever the method.
-    pub(crate) post_fields: PostFields<'a>,
     /// The application says the upload is empty (`CURLOPT_INFILESIZE`
     /// of 0).
     pub(crate) empty_upload: bool,
@@ -54,15 +51,17 @@ pub(crate) struct Request<'a> {
     pub(crate) now: i64,
 }
 
-/// What a request asks for (C's `httpreq`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Kind {
+/// What a request asks for (C's `httpreq`). Only a POST has POST data to
+/// sign: the application's stays set when a redirect makes the request a
+/// GET, which sends none.
+#[derive(Clone, Copy)]
+pub(crate) enum Kind<'a> {
     GetOrHead,
-    Post,
+    Post(PostFields<'a>),
     Put,
 }
 
-/// The POST data, if the application gives any.
+/// The POST data (`CURLOPT_POSTFIELDS`), if the application gives any.
 #[derive(Clone, Copy)]
 pub(crate) enum PostFields<'a> {
     None,
@@ -352,15 +351,22 @@ fn payload_hash(
             .map_or(start, |e| e + 1);
         return Ok((joined(&[&value[start..end.max(start)]])?, None));
     }
+    let post_fields = match request.kind {
+        Kind::Post(fields) => fields,
+        Kind::GetOrHead | Kind::Put => PostFields::None,
+    };
     let s3 =
         params.provider0.eq_ignore_ascii_case(b"aws") && params.service.eq_ignore_ascii_case(b"s3");
     if !s3 {
-        return Ok((post_fields_hash(request.post_fields)?, None));
+        return Ok((post_fields_hash(post_fields)?, None));
     }
-    let empty = request.kind == Kind::GetOrHead || request.empty_upload;
-    let post = request.kind == Kind::Post && !matches!(request.post_fields, PostFields::None);
-    let hash = if empty || post {
-        post_fields_hash(request.post_fields)?
+    let known = match request.kind {
+        Kind::GetOrHead => true,
+        Kind::Post(PostFields::Bytes(_) | PostFields::Lent(_)) => true,
+        Kind::Post(PostFields::None) | Kind::Put => request.empty_upload,
+    };
+    let hash = if known {
+        post_fields_hash(post_fields)?
     } else {
         joined(&[UNSIGNED_PAYLOAD])?
     };

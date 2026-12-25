@@ -737,9 +737,7 @@ impl library::Session for Session {
 
     fn bye(&mut self, call: &mut Call<'_, '_, Creds>) -> Rc {
         // SAFETY: the session, its callbacks reaching `call`.
-        self.with_call(call, |s| unsafe {
-            sys::gnutls_bye(s, sys::GNUTLS_SHUT_RDWR)
-        })
+        self.with_call(call, |s| unsafe { sys::gnutls_bye(s, sys::GNUTLS_SHUT_WR) })
     }
 
     fn refuse_renegotiation(&mut self, call: &mut Call<'_, '_, Creds>) -> Rc {

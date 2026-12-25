@@ -91,7 +91,7 @@ pub(crate) const GNUTLS_NO_END_OF_EARLY_DATA: c_uint = 1 << 22;
 
 pub(crate) const GNUTLS_CRD_CERTIFICATE: c_int = 1;
 pub(crate) const GNUTLS_NAME_DNS: c_int = 1;
-pub(crate) const GNUTLS_SHUT_RDWR: c_int = 0;
+pub(crate) const GNUTLS_SHUT_WR: c_int = 1;
 pub(crate) const GNUTLS_AL_WARNING: c_int = 1;
 pub(crate) const GNUTLS_A_NO_RENEGOTIATION: c_int = 100;
 pub(crate) const GNUTLS_X509_FMT_DER: c_int = 0;
@@ -446,7 +446,7 @@ mod tests {
             GNUTLS_NO_END_OF_EARLY_DATA.into(),
             GNUTLS_CRD_CERTIFICATE.into(),
             GNUTLS_NAME_DNS.into(),
-            GNUTLS_SHUT_RDWR.into(),
+            GNUTLS_SHUT_WR.into(),
             GNUTLS_AL_WARNING.into(),
             GNUTLS_A_NO_RENEGOTIATION.into(),
             GNUTLS_X509_FMT_DER.into(),

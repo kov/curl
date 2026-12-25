@@ -771,7 +771,9 @@ impl<G: Gnutls> Session<G> {
             }
         }
         if nread > 0 {
-            // Still data coming in.
+            // Still data coming in: the peer's goodbye is looked for
+            // again once more has come.
+            self.waits = TlsWait::Recv;
             Ok(false)
         } else if nread == 0 {
             Ok(true)

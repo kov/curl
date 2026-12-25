@@ -1863,6 +1863,27 @@ fn the_goodbye_is_sent_then_the_peer_s_read_for() {
     ));
 }
 
+/// A peer still sending data has its goodbye waited for: ten reads at a
+/// time, then a wait for the connection to be readable, not another try
+/// at once.
+#[test]
+fn a_goodbye_waits_to_read_past_the_peer_s_data() {
+    let (mut s, lib, id) = connected(World::default());
+    lib.w().scripts = (0..11).map(|_| ("recv", vec![Act::Return(5)])).collect();
+    let mut kept = Kept::new();
+    let wire = Wire::default();
+    let mut shut = |s: &mut Session<Fake>| {
+        with_io(s, &id, &mut kept, &wire, |s, io| {
+            s.shutdown(io, Goodbye::Mutual)
+        })
+    };
+    assert_eq!(shut(&mut s), Ok(Handshake::Waiting));
+    assert_eq!(s.waits(), TlsWait::Recv);
+    assert_eq!(lib.w().made("recv").len(), 10);
+    assert_eq!(shut(&mut s), Ok(Handshake::Done));
+    assert_eq!(lib.w().made("bye").len(), 1);
+}
+
 #[test]
 // Writes a file, which Miri's isolation refuses.
 #[cfg_attr(miri, ignore)]

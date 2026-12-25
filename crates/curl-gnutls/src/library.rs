@@ -145,7 +145,9 @@ pub(crate) trait Session: Send {
     fn recv(&mut self, call: &mut Call<'_, '_, Self::Creds>, buf: &mut [u8]) -> isize;
     /// `gnutls_record_send_early_data`.
     fn send_early(&mut self, call: &mut Call<'_, '_, Self::Creds>, bytes: &[u8]) -> isize;
-    /// `gnutls_bye`, both ways.
+    /// `gnutls_bye`, our side's alone: it reads nothing. Both ways, it
+    /// would read until the peer's, keeping all the application data that
+    /// comes before it, however much.
     fn bye(&mut self, call: &mut Call<'_, '_, Self::Creds>) -> Rc;
     /// `gnutls_alert_send`: the warning that no renegotiation is done.
     fn refuse_renegotiation(&mut self, call: &mut Call<'_, '_, Self::Creds>) -> Rc;

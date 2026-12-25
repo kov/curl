@@ -248,3 +248,14 @@ witness: curl-gnutls tests::a_renegotiation_is_refused
             let (_told, _) = self.call(io, |gs, call| gs.refuse_renegotiation(call));
 --- new
             let _not = &self;
+
+=== a goodbye among the peer's data waits for nothing
+file: crates/curl-gnutls/src/session.rs
+witness: curl-gnutls tests::a_goodbye_waits_to_read_past_the_peer_s_data
+--- old
+            self.waits = TlsWait::Recv;
+            Ok(false)
+        } else if nread == 0 {
+--- new
+            Ok(false)
+        } else if nread == 0 {

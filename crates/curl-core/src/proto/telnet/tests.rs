@@ -533,7 +533,7 @@ fn an_ended_exchange_moves_nothing_more() {
             if WINSOCK {
                 &[
                     "[MULTI] [DOING] xfer_setup: want_recv=0, want_send=0",
-                    "[MULTI] [DOING]",
+                    "[MULTI] [FAILED]",
                 ]
             } else {
                 &[

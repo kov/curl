@@ -2197,7 +2197,7 @@ fn parallel_transfers_ending_together() {
 }
 
 /// A transfer that fails as it is made, after its handle exists, ends
-/// with its failure, and nothing more runs.
+/// with its failure.
 #[test]
 fn parallel_transfer_failing_as_it_is_made() {
     let s = Scratch::new("parallelmade");
@@ -2222,6 +2222,83 @@ fn parallel_transfer_failing_as_it_is_made() {
         r.stderr,
         "curl: cannot open 'nodir/x'\ncurl: (23) Failed writing received data to disk/application\n"
     );
+}
+
+/// The words for a failed read of what is sent, as a transfer that cannot
+/// be set up for it ends.
+const UNREAD: &str = "curl: (26) Failed to open/read local data from file/application\n";
+
+/// A transfer that cannot be made, or made ready, ends at once with its
+/// failure said and its write-out written. What is left of its operation
+/// is passed over if it could not be made; the others go on, each with its
+/// number on the command line. The first failure is the run's (test 3151).
+#[test]
+fn parallel_setup_failures_drop_only_that_transfer() {
+    let s = Scratch::new("paralleldrop");
+    s.write("a", b"A");
+    s.write("b", b"B");
+    let w = "%{urlnum} %{exitcode}\n";
+    let (a, b, x) = (s.url("a"), s.url("b"), s.url("x"));
+    let common = ["-sS", "-Z", "--parallel-max", "1"];
+    // A form that cannot be made: its operation's second URL goes too.
+    let form = ["-w", w, "-F", "f=@none", &a, &a, "--next", "-w", w, &b];
+    let r = curl(&s, &[&common[..], &form].concat());
+    assert_eq!((r.code, &r.stderr[..]), (26, UNREAD));
+    assert_eq!(r.stdout, b"0 26\nB2 0\n");
+    // A pattern refused, before there is a transfer to end.
+    let bad = format!("{a}{{");
+    let glob = ["-w", w, &bad, &a, "--next", "-w", w, &b];
+    let r = curl(&s, &[&common[..], &glob].concat());
+    assert_eq!((r.code, &r.stdout[..]), (3, &b"B2 0\n"[..]));
+    // An upload that does not open: its operation's next URL goes on.
+    let unopened = format!(
+        "curl: cannot open 'none'\n\
+         curl: try 'curl --help' or 'curl --manual' for more information\n{UNREAD}"
+    );
+    let upload = ["-w", w, "-T", "none", &x, &a, "--next", "-w", w, &b];
+    let r = curl(&s, &[&common[..], &upload].concat());
+    assert_eq!((r.code, r.stderr), (26, unopened.clone()));
+    assert_eq!(r.stdout, b"0 26\nA1 0\nB2 0\n");
+    // One made while others run.
+    let later = [
+        "-w", w, &a, "--next", "-w", w, "-F", "f=@none", &x, "--next", "-w", w, &b,
+    ];
+    let r = curl(&s, &[&common[..], &later].concat());
+    assert_eq!((r.code, &r.stderr[..]), (26, UNREAD));
+    let out = String::from_utf8(r.stdout).unwrap();
+    for ran in ["A", "0 0\n", "1 26\n", "B2 0\n"] {
+        assert!(out.contains(ran), "{out:?}");
+    }
+}
+
+/// A set-up failure that ends the run (`--fail-early`, or a fatal one)
+/// while the first are added lets go of those made, unrun and unsaid
+/// (`discard_per_transfer`); a fatal one after another failure does not.
+#[test]
+fn parallel_setup_failures_that_end_the_run() {
+    let s = Scratch::new("parallelsetupend");
+    s.write("a", b"A");
+    s.write("b", b"B");
+    let w = "%{urlnum} %{exitcode}\n";
+    let (a, b, x) = (s.url("a"), s.url("b"), s.url("x"));
+    for sent in [["-F", "f=@none"], ["-T", "none"]] {
+        let mut args = vec!["-sS", "-Z", "--fail-early", "-w", w, &a, "--next", "-w", w];
+        args.extend(sent);
+        args.extend([&x, "--next", "-w", w, &b]);
+        let r = curl(&s, &args);
+        assert_eq!((r.code, &r.stdout[..]), (26, &b"1 26\n"[..]), "{sent:?}");
+        assert!(r.stderr.ends_with(UNREAD), "{:?}", r.stderr);
+    }
+    let r = curl(&s, &["-sS", "-Z", "-w", w, &a, "--next", "-s"]);
+    assert_eq!((r.code, &r.stdout[..]), (2, &b""[..]));
+    let bad = format!("{a}{{");
+    let r = curl(
+        &s,
+        &[
+            "-sS", "-Z", "-w", w, &bad, "--next", "-w", w, &b, "--next", "-s",
+        ],
+    );
+    assert_eq!((r.code, &r.stdout[..]), (3, &b"B1 0\n"[..]));
 }
 
 /// `--socks5-basic` and `--socks5-gssapi` set the SOCKS5 methods to those

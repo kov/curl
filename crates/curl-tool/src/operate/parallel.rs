@@ -4,6 +4,7 @@
 
 use std::io::Write as _;
 use std::num::NonZeroU32;
+use std::ops::ControlFlow;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
@@ -137,32 +138,25 @@ struct Entry<'a, 'l> {
     /// Tried again after a wait: when it started and how long it is
     /// (`retry_start`, `retry_delay_ms`).
     retry: Option<(Instant, Duration)>,
-    /// It failed as it was made, and ends so at the end.
-    unfinished: Option<Ended>,
 }
 
 impl<'a, 'l> Entry<'a, 'l> {
     /// A transfer just made, to the list.
     #[inline(always)]
-    fn boxed(
-        per: PerTransfer<'a, 'l>,
-        easy: Handle,
-        unfinished: Option<Ended>,
-    ) -> Result<Box<Entry<'a, 'l>>, ErrorKind> {
+    fn boxed(per: PerTransfer<'a, 'l>, easy: Handle) -> Result<Box<Entry<'a, 'l>>, ErrorKind> {
         let counted = Counted::new().map_err(|_| ErrorKind::OutOfMemory)?;
         try_box(Entry {
             per,
             place: Place::Here(easy),
             counted,
             retry: None,
-            unfinished,
         })
         .map_err(|_| ErrorKind::OutOfMemory)
     }
 
     /// Added, or not to be (C's `added`, `skip`).
     fn passed(&self) -> bool {
-        matches!(self.place, Place::Added(_)) || self.per.skip || self.unfinished.is_some()
+        matches!(self.place, Place::Added(_)) || self.per.skip
     }
 }
 
@@ -198,75 +192,110 @@ fn wait_left(started: Instant, delay: Duration, now: Instant) -> Option<Duration
     (ms > 0).then(|| Duration::from_millis(ms))
 }
 
-/// The failure of a transfer that ended as it was made.
-fn failure(ended: Ended) -> ErrorKind {
-    match ended {
-        Ended::Ran(Err(e)) | Ended::Said(e) => e,
-        _ => unreachable!("a transfer failed as it was made"),
-    }
+/// Why a transfer made was not added to the multi.
+enum Unadded {
+    /// It could not be made ready for its attempt (`pre_transfer`).
+    Unready(ErrorKind),
+    OutOfMemory,
+}
+
+/// What one adding of transfers came to (`add_parallel_transfers`).
+struct Adding {
+    /// More may be left to add.
+    more: bool,
+    /// Any was added.
+    added: bool,
+    /// The first failure to set one up.
+    result: Ending,
 }
 
 impl<'a, 'l> Parallel<'_, 'a, 'l> {
     /// Make the next transfer and those skipped before it, each onto the
-    /// list (`create_transfer`, while it skips).
-    fn create_next(&mut self) -> Result<(), ErrorKind> {
+    /// list. One that cannot be set up has ended, and what is left of its
+    /// operation is passed over for the next's; `first` keeps the first
+    /// such failure. Broken off by one that ends the run
+    /// (`create_next_parallel`).
+    fn create_next(&mut self, first: &mut Ending) -> ControlFlow<()> {
         loop {
-            match self.transfers.advance() {
+            match self.create_one() {
                 Ok(true) => {}
-                Ok(false) => return Ok(()),
-                Err(ending) => return ending,
-            }
-            // Boxed straight from what was made: an entry is a few hundred
-            // bytes, and each move of it a copy.
-            let entry = match create(self.run, self.transfers.item()) {
-                Made::Ready(per, easy) => Entry::boxed(per, easy, None)?,
-                Made::Unfinished(per, easy, ended) => Entry::boxed(per, easy, Some(ended))?,
-                Made::Failed(e) => return Err(e),
-                Made::Abandoned => {
+                Ok(false) => return ControlFlow::Continue(()),
+                Err(e) => {
                     self.transfers.abandon();
-                    continue;
+                    self.failed(first, e)?;
                 }
-            };
-            self.terminal = entry.per.terminal;
-            let skip = entry.per.skip;
-            let unfinished = entry.unfinished;
-            self.list
-                .try_push(entry)
-                .map_err(|_| ErrorKind::OutOfMemory)?;
-            if let Some(ended) = unfinished {
-                return Err(failure(ended));
-            }
-            if !skip {
-                return Ok(());
             }
         }
     }
 
+    /// Keep a set-up's failure `e` in `first` if it is the first, and
+    /// break off if it ends the run.
+    fn failed(&self, first: &mut Ending, e: ErrorKind) -> ControlFlow<()> {
+        *first = first.and(Err(e));
+        if ends_run(Err(e), self.run.global.fail_early) {
+            ControlFlow::Break(())
+        } else {
+            ControlFlow::Continue(())
+        }
+    }
+
+    /// Make one transfer, onto the list: whether another is to be made
+    /// after it, as it is skipped (`create_transfer`). One that fails once
+    /// its handle exists ends here, its failure said and its write-out
+    /// written.
+    fn create_one(&mut self) -> Result<bool, ErrorKind> {
+        if !self.transfers.advance()? {
+            return Ok(false);
+        }
+        // Boxed straight from what was made: an entry is a few hundred
+        // bytes, and each move of it a copy.
+        let entry = match create(self.run, self.transfers.item()) {
+            Made::Ready(per, easy) => Entry::boxed(per, easy)?,
+            Made::Unfinished(per, easy, ended) => {
+                return Err(per
+                    .end(self.run, &easy, ended)
+                    .expect_err("a failure stays one"));
+            }
+            Made::Failed(e) => return Err(e),
+            Made::Abandoned => {
+                self.transfers.abandon();
+                return Ok(true);
+            }
+        };
+        self.terminal = entry.per.terminal;
+        let skip = entry.per.skip;
+        self.list
+            .try_push(entry)
+            .map_err(|_| ErrorKind::OutOfMemory)?;
+        Ok(skip)
+    }
+
     /// Add transfers until as many run as may, each made ready for its
-    /// attempt, and the one after each made (`add_parallel_transfers`).
-    /// Whether more are left to add, and whether any was.
-    fn add_more(&mut self) -> Result<(bool, bool), ErrorKind> {
+    /// attempt, and one more made once the last listed is added
+    /// (`add_parallel_transfers`). One that cannot be made ready ends
+    /// there, and those after it go on, unless its failure ends the run.
+    fn add_more(&mut self) -> Adding {
         self.retry_wait = None;
+        let mut adding = Adding {
+            more: false,
+            added: false,
+            result: Ok(()),
+        };
         if self.all_added >= self.max {
             // Not looked at: there may be.
-            return Ok((true, false));
+            adding.more = true;
+            return adding;
         }
-        if self.list.is_empty() {
-            self.create_next()?;
+        if self.list.is_empty() && self.create_next(&mut adding.result).is_break() {
+            return adding;
         }
         let now = Instant::now();
-        let (mut sleeping, mut added) = (false, false);
-        // Stopped by the cap, transfers may be left (C's `per` not NULL).
-        let mut capped = false;
+        let mut sleeping = false;
         let mut at = 0;
-        while at < self.list.len() {
-            if self.all_added >= self.max {
-                capped = true;
-                break;
-            }
+        while at < self.list.len() && self.all_added < self.max {
             let entry = &mut self.list[at];
-            at += 1;
             if entry.passed() {
+                at += 1;
                 continue;
             }
             if let Some((started, delay)) = entry.retry {
@@ -274,64 +303,97 @@ impl<'a, 'l> Parallel<'_, 'a, 'l> {
                     // Woken no earlier than the first is due.
                     self.retry_wait = Some(self.retry_wait.map_or(left, |w| w.min(left)));
                     sleeping = true;
+                    at += 1;
                     continue;
                 }
                 entry.retry = None;
             }
-            let Place::Here(easy) = &mut entry.place else {
-                unreachable!("not added");
+            let flow = match self.add_one(at) {
+                Ok(()) => {
+                    self.all_added += 1;
+                    adding.added = true;
+                    at += 1;
+                    ControlFlow::Continue(())
+                }
+                Err(Unadded::Unready(e)) => {
+                    let entry = *self.list.remove(at);
+                    let Place::Here(easy) = &entry.place else {
+                        unreachable!("not added");
+                    };
+                    let ended = entry.per.end(self.run, easy, Ended::Ran(Err(e)));
+                    self.failed(&mut adding.result, ended.expect_err("a failure stays one"))
+                }
+                Err(Unadded::OutOfMemory) => {
+                    adding.result = Err(ErrorKind::OutOfMemory);
+                    return adding;
+                }
             };
-            match entry.per.pre_transfer(self.run, easy) {
-                Ok(()) => {}
-                Err(Pre::Failed(e)) => return Err(e),
-                Err(Pre::Unopened) => return Err(ErrorKind::ReadError),
+            // The next is made once the last listed is dealt with.
+            if flow.is_break()
+                || (at == self.list.len() && self.create_next(&mut adding.result).is_break())
+            {
+                break;
             }
-            // Connecting at once is not waiting to multiplex
-            // (`add_parallel_transfers`).
-            let pipewait = !self.run.global.parallel_immediate;
+        }
+        adding.more = at < self.list.len() || sleeping || self.transfers.more();
+        adding
+    }
+
+    /// Make the transfer listed `at` ready for its attempt and add it to
+    /// the multi.
+    fn add_one(&mut self, at: usize) -> Result<(), Unadded> {
+        let entry = &mut self.list[at];
+        let Place::Here(easy) = &mut entry.place else {
+            unreachable!("not added");
+        };
+        entry.per.pre_transfer(self.run, easy).map_err(|e| {
+            Unadded::Unready(match e {
+                Pre::Failed(e) => e,
+                Pre::Unopened => ErrorKind::ReadError,
+            })
+        })?;
+        // Connecting at once is not waiting to multiplex
+        // (`add_parallel_transfers`).
+        let pipewait = !self.run.global.parallel_immediate;
+        Setopt::new(easy, None)
+            .unwritten("C sets it with `curl_easy_setopt` as it adds", |o| {
+                o.http.pipewait = pipewait;
+                Ok(())
+            })
+            .expect("setting a flag cannot fail");
+        let oom = |_| Unadded::OutOfMemory;
+        let gauged = Handler::progress(Gauged(entry.counted.gauge.clone())).map_err(oom)?;
+        // It lets a `-T .` upload waiting for its input go on.
+        let gauged = match &entry.per.stdin {
+            Some(stdin) => stdin.progress(gauged).map_err(oom)?,
+            None => gauged,
+        };
+        Setopt::new(easy, None)
+            .unwritten("C sets it with `curl_easy_setopt` as it adds", |o| {
+                o.progress = Progress::Handler(gauged);
+                Ok(())
+            })
+            .expect("setting a handler cannot fail");
+        // The debug build forbids reuse when asked.
+        #[cfg(feature = "debug-hooks")]
+        if curl_os::env::is_set(b"CURL_FORBID_REUSE") {
             Setopt::new(easy, None)
-                .unwritten("C sets it with `curl_easy_setopt` as it adds", |o| {
-                    o.http.pipewait = pipewait;
+                .unwritten("C's debug build sets it with `curl_easy_setopt`", |o| {
+                    o.limits.reuse.forbid = true;
                     Ok(())
                 })
                 .expect("setting a flag cannot fail");
-            let oom = |_| ErrorKind::OutOfMemory;
-            let gauged = Handler::progress(Gauged(entry.counted.gauge.clone())).map_err(oom)?;
-            // It lets a `-T .` upload waiting for its input go on.
-            let gauged = match &entry.per.stdin {
-                Some(stdin) => stdin.progress(gauged).map_err(oom)?,
-                None => gauged,
-            };
-            Setopt::new(easy, None)
-                .unwritten("C sets it with `curl_easy_setopt` as it adds", |o| {
-                    o.progress = Progress::Handler(gauged);
-                    Ok(())
-                })
-                .expect("setting a handler cannot fail");
-            // The debug build forbids reuse when asked.
-            #[cfg(feature = "debug-hooks")]
-            if curl_os::env::is_set(b"CURL_FORBID_REUSE") {
-                Setopt::new(easy, None)
-                    .unwritten("C's debug build sets it with `curl_easy_setopt`", |o| {
-                        o.limits.reuse.forbid = true;
-                        Ok(())
-                    })
-                    .expect("setting a flag cannot fail");
-            }
-            // The handle's box goes to the multi; what is left behind is
-            // empty, and its drop saves nothing.
-            match self.multi.add(easy.take(), (), &mut NoEvents) {
-                Ok(id) => entry.place = Place::Added(id),
-                Err(refused) => {
-                    easy.put_back(refused.easy);
-                    return Err(ErrorKind::OutOfMemory);
-                }
-            }
-            self.create_next()?;
-            self.all_added += 1;
-            added = true;
         }
-        Ok((capped || sleeping, added))
+        // The handle's box goes to the multi; what is left behind is
+        // empty, and its drop saves nothing.
+        match self.multi.add(easy.take(), (), &mut NoEvents) {
+            Ok(id) => entry.place = Place::Added(id),
+            Err(refused) => {
+                easy.put_back(refused.easy);
+                return Err(Unadded::OutOfMemory);
+            }
+        }
+        Ok(())
     }
 }
 
@@ -340,7 +402,21 @@ impl Parallel<'_, '_, '_> {
     /// failure or one with `--fail-early`, until those running stopped
     /// (`parallel_transfers`). The first failure.
     fn drive(&mut self) -> Ending {
-        let (mut more, _) = self.add_more()?;
+        let fail_early = self.run.global.fail_early;
+        let Adding {
+            mut more,
+            mut result,
+            ..
+        } = self.add_more();
+        if ends_run(result, fail_early) {
+            // Those made go without a word (`discard_per_transfer`), taken
+            // out of the multi first.
+            self.discard_all();
+            return result;
+        }
+        if self.all_added == 0 {
+            return result;
+        }
         // Driven by events, C's runs on libuv, which this build has not:
         // it says so, and runs none of those it added.
         #[cfg(feature = "debug-hooks")]
@@ -348,12 +424,8 @@ impl Parallel<'_, '_, '_> {
             self.run
                 .msgs
                 .error(&[b"Testing --parallel event-based requires libuv"]);
-            return Ok(());
+            return result;
         }
-        if self.all_added == 0 {
-            return Ok(());
-        }
-        let mut result = Ok(());
         let mut still_running = true;
         let mut wrapitup = false;
         let mut failed = None;
@@ -373,13 +445,10 @@ impl Parallel<'_, '_, '_> {
             } else if more {
                 // A failure before this adding is kept: the adding's own
                 // counts only if none came first (`parallel_transfers`).
-                match self.add_more() {
-                    Ok((left, _)) => more = left,
-                    Err(e) => {
-                        result = result.and(Err(e));
-                        break;
-                    }
-                }
+                let adding = self.add_more();
+                more = adding.more;
+                result = result.and(adding.result);
+                wrapitup = ends_run(adding.result, fail_early);
             }
             let ran = self
                 .multi
@@ -481,23 +550,39 @@ impl Parallel<'_, '_, '_> {
             }
         }
         if !*wrapitup && checked {
-            match self.add_more() {
-                Ok((left, added)) => {
-                    *more = left;
-                    if added {
-                        *still_running = true;
-                    }
-                }
-                Err(e) => {
-                    *more = false;
-                    result = Err(e);
-                }
-            }
+            let adding = self.add_more();
+            *more = adding.more;
+            *still_running |= adding.added;
+            result = result.and(adding.result);
             if ends_run(result, fail_early) {
                 *wrapitup = true;
             }
         }
         result
+    }
+
+    /// The handle of a transfer listed, taken out of the multi if it is
+    /// there.
+    fn handle_of(&mut self, place: Place) -> Handle {
+        match place {
+            Place::Here(easy) => easy,
+            Place::Added(id) => Handle::back(
+                self.multi
+                    .remove(id, &mut NoEvents)
+                    .expect("an added transfer is in the multi")
+                    .easy,
+            ),
+        }
+    }
+
+    /// Let go of every transfer listed, none of which ran: nothing is said
+    /// and no write-out is written (`discard_per_transfer`).
+    fn discard_all(&mut self) {
+        for entry in std::mem::take(&mut self.list) {
+            let entry = *entry;
+            drop(self.handle_of(entry.place));
+        }
+        self.all_added = 0;
     }
 
     /// End every transfer still listed, with the run's `result`, taking
@@ -506,19 +591,11 @@ impl Parallel<'_, '_, '_> {
         let mut result = result;
         for entry in std::mem::take(&mut self.list) {
             let entry = *entry;
-            let easy = match entry.place {
-                Place::Here(easy) => easy,
-                Place::Added(id) => Handle::back(
-                    self.multi
-                        .remove(id, &mut NoEvents)
-                        .expect("an added transfer is in the multi")
-                        .easy,
-                ),
-            };
-            let ended = match entry.unfinished {
-                Some(ended) => ended,
-                None if entry.per.skip => Ended::Skipped(result),
-                None => Ended::Ran(result),
+            let easy = self.handle_of(entry.place);
+            let ended = if entry.per.skip {
+                Ended::Skipped(result)
+            } else {
+                Ended::Ran(result)
             };
             let done = entry.per.end(self.run, &easy, ended);
             // The first failure stays.

@@ -1370,9 +1370,9 @@ witness: curl-tool uploads_standard_input_without_waiting_for_it
 file: crates/curl-tool/src/operate/parallel.rs
 witness: curl-tool uploads_standard_input_without_waiting_for_it
 --- old
-                Some(stdin) => stdin.progress(gauged).map_err(oom)?,
+            Some(stdin) => stdin.progress(gauged).map_err(oom)?,
 --- new
-                Some(_) => gauged,
+            Some(_) => gauged,
 
 === `-T .` under `--max-time` reads without waiting for input
 file: crates/curl-tool/src/operate/nonblocking.rs

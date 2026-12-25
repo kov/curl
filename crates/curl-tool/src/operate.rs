@@ -265,7 +265,7 @@ fn run_all(line: &CommandLine<'_>, run: &Shared<'_, '_>) -> Ending {
                 run.msgs.error(&[b"no transfer performed"]);
                 return Err(ErrorKind::ReadError);
             }
-            Err(ending) => return ending,
+            Err(e) => return Err(e),
         }
         rate_wait(run.global.ms_per_transfer, run.started.get(), run.msgs);
         let step = transfer(run, transfers.item());
@@ -305,9 +305,10 @@ struct Transfers<'a, 'l> {
     /// The operation walked, and its node, none before its first.
     op: usize,
     node: Option<usize>,
-    /// Each URL's number on the command line, across operations
-    /// (`outnum`).
-    urlnum: u64,
+    /// How many nodes the operations before have: a node's number is its
+    /// place on the command line, whether those before it were walked or
+    /// passed over (`outnum`).
+    before: u64,
     /// The transfer ready is its operation's first.
     first: bool,
     /// A transfer is ready.
@@ -355,7 +356,7 @@ impl<'a, 'l> Transfers<'a, 'l> {
             literal: Glob::literal(),
             op: 0,
             node: None,
-            urlnum: 0,
+            before: 0,
             first: true,
             ready: false,
             stranded: false,
@@ -363,9 +364,24 @@ impl<'a, 'l> Transfers<'a, 'l> {
         }
     }
 
-    /// Make the next transfer ready: `false` once there is none, or how
-    /// the run ends if it cannot be made.
-    fn advance(&mut self) -> Result<bool, Ending> {
+    /// Whether an operation is left whose transfers are not all made
+    /// (C's `global->current`).
+    fn more(&self) -> bool {
+        self.op < self.ops.len()
+    }
+
+    /// Go to the operation after the one walked, whatever is left of it.
+    fn next_operation(&mut self) {
+        self.before += self.ops[self.op].nodes.len() as u64;
+        self.op += 1;
+        self.node = None;
+        self.walk = None;
+        self.ready = false;
+    }
+
+    /// Make the next transfer ready: `false` once there is none, or why
+    /// it cannot be made.
+    fn advance(&mut self) -> Result<bool, ErrorKind> {
         let msgs = self.msgs;
         if std::mem::take(&mut self.ready) {
             self.first = false;
@@ -409,11 +425,11 @@ impl<'a, 'l> Transfers<'a, 'l> {
             if self.node.is_none() {
                 if op.nodes.first().and_then(|n| n.url).is_none() {
                     msgs.help(&[b"(2) no URL specified"]);
-                    return Err(Err(ErrorKind::FailedInit));
+                    return Err(ErrorKind::FailedInit);
                 }
                 if self.stranded {
                     msgs.warn(&[b"Got more output options than URLs"]);
-                    self.op += 1;
+                    self.next_operation();
                     continue;
                 }
                 self.first = true;
@@ -425,16 +441,14 @@ impl<'a, 'l> Transfers<'a, 'l> {
                     msgs.warn(&[b"Got more output options than URLs"]);
                     self.stranded = true;
                 }
-                self.op += 1;
-                self.node = None;
+                self.next_operation();
                 continue;
             };
             self.node = Some(at);
             let given = Given {
                 text: url,
-                num: self.urlnum,
+                num: self.before + at as u64,
             };
-            self.urlnum += 1;
             let file = match node.upload {
                 Upload::File(file) => Some(file),
                 Upload::Unset | Upload::Nothing => None,
@@ -458,13 +472,10 @@ impl<'a, 'l> Transfers<'a, 'l> {
         }
     }
 
-    /// Pass over what is left of the operation walked (C's
-    /// `create_transfer` once `single_transfer` breaks its loop).
+    /// Pass over what is left of the operation walked, a transfer of
+    /// which could not be made (C's `create_transfer`).
     fn abandon(&mut self) {
-        self.op += 1;
-        self.node = None;
-        self.walk = None;
-        self.ready = false;
+        self.next_operation();
     }
 
     /// The transfer `advance` made ready.
@@ -507,7 +518,7 @@ fn expand(
     text: &[u8],
     literal: bool,
     msgs: Messages,
-) -> Result<Option<Glob>, Ending> {
+) -> Result<Option<Glob>, ErrorKind> {
     if op.globoff || literal || !glob::has_patterns(text) {
         return Ok(None);
     }
@@ -515,7 +526,7 @@ fn expand(
         Ok((parsed, _)) => Ok(Some(parsed)),
         Err(e) => {
             e.show(text, &msgs);
-            Err(Err(e.kind))
+            Err(e.kind)
         }
     }
 }
@@ -526,7 +537,7 @@ fn next_text(
     glob: &mut Option<Glob>,
     once: &mut bool,
     held: &mut Vec<u8>,
-) -> Result<Option<bool>, Ending> {
+) -> Result<Option<bool>, ErrorKind> {
     match glob {
         Some(glob) => match glob.next_url() {
             Ok(Some(next)) => {
@@ -534,7 +545,7 @@ fn next_text(
                 Ok(Some(true))
             }
             Ok(None) => Ok(None),
-            Err(OutOfMemory) => Err(Err(ErrorKind::OutOfMemory)),
+            Err(OutOfMemory) => Err(ErrorKind::OutOfMemory),
         },
         None => Ok(std::mem::take(once).then_some(false)),
     }

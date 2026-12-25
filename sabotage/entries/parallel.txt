@@ -2,12 +2,11 @@
 file: crates/curl-tool/src/operate/parallel.rs
 witness: curl-tool parallel_transfers_keep_the_first_failure
 --- old
-                    Ok((left, _)) => more = left,
+                result = result.and(adding.result);
+                wrapitup
 --- new
-                    Ok((left, _)) => {
-                        more = left;
-                        result = Ok(());
-                    }
+                result = adding.result;
+                wrapitup
 
 === a transfer stopped for another's failure gives the library's reason
 file: crates/curl-tool/src/operate/parallel.rs
@@ -29,9 +28,9 @@ witness: curl-tool parallel_transfers_are_tried_again
 file: crates/curl-tool/src/operate/parallel.rs
 witness: curl-tool parallel_skipped_transfers_end_last
 --- old
-                None if entry.per.skip => Ended::Skipped(result),
+                Ended::Skipped(result)
 --- new
-                None if entry.per.skip => Ended::Skipped(Ok(())),
+                Ended::Skipped(Ok(()))
 
 === the meter's last line ends with its newline before the padding
 file: crates/curl-tool/src/operate/parallel.rs
@@ -76,3 +75,26 @@ features: debug-hooks
                     entry.retry = (!wait.is_zero()).then(|| (Instant::now(), wait));
 --- new
                     entry.retry = wait.is_zero().then(|| (Instant::now(), wait));
+
+=== a parallel transfer that cannot be set up stops those after it
+file: crates/curl-tool/src/operate/parallel.rs
+witness: curl-tool parallel_setup_failures_drop_only_that_transfer
+--- old
+        if ends_run(Err(e), self.run.global.fail_early) {
+--- new
+        if true {
+
+=== a parallel run ended as its first transfers are added ends those made as if they ran
+file: crates/curl-tool/src/operate/parallel.rs
+witness: curl-tool parallel_setup_failures_that_end_the_run
+--- old
+            self.discard_all();
+--- new
+
+=== an operation passed over leaves its URLs out of the count of those before the next
+file: crates/curl-tool/src/operate.rs
+witness: curl-tool parallel_setup_failures_drop_only_that_transfer
+--- old
+        self.before += self.ops[self.op].nodes.len() as u64;
+--- new
+        self.before += self.node.map_or(0, |n| n as u64 + 1);

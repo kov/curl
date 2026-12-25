@@ -604,7 +604,8 @@ impl Request {
     /// The settings a request asks to go on in HTTP/2 with, over a
     /// connection in clear text, where the application wants HTTP/2 by
     /// an upgrade and a library speaks it (`H1_HD_UPGRADE`,
-    /// `populate_binsettings`).
+    /// `populate_binsettings`); never of a proxy that forwards the
+    /// request, which would be the one to upgrade.
     pub(super) fn upgrade_settings<H: Host>(
         &self,
         cx: &mut StepCx<'_, H>,
@@ -614,7 +615,10 @@ impl Request {
         let library = cx.easy().libraries().h2;
         let Some(library) = library.filter(|_| {
             let upgrade = cx.easy().options().http.version == HttpVersion::Http2;
-            !h2 && upgrade && self.neg.wanted.h2 && !lease.conn().over_tls()
+            !h2 && upgrade
+                && self.neg.wanted.h2
+                && !lease.conn().over_tls()
+                && lease.conn().forwarding().is_none()
         }) else {
             return Ok(None);
         };

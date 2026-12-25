@@ -472,6 +472,28 @@ fn an_asked_chunked_body_goes_plain() {
     );
 }
 
+/// A request handed whole to a proxy asks for no upgrade: the proxy, not
+/// the origin, would be the one to switch (test 4444).
+#[test]
+fn a_forwarded_request_asks_for_no_upgrade() {
+    let talk = Conversation::new(OK, false);
+    let mut m = serving(Peer::Accepts, &[&talk]);
+    let mut e = Easy::new();
+    e.set_libraries(with_h2());
+    let ran = get_with(&mut m, e, "/u", talk.clone(), |o| {
+        o.http.version = HttpVersion::Http2;
+        o.set_url(Some(b"http://origin.example/u")).unwrap();
+        o.set_proxy_url(Some(format!("127.0.0.1:{PORT}").into_bytes()))
+            .unwrap();
+    });
+    assert_eq!(ran.result, Ok(()), "{:?}", ran.seen.text());
+    let sent = String::from_utf8(ran.request.clone()).unwrap();
+    assert!(sent.starts_with("GET http://origin.example/u "), "{sent}");
+    for name in ["Upgrade", "HTTP2-Settings", "\r\nConnection:"] {
+        assert!(!sent.contains(name), "{sent}");
+    }
+}
+
 /// `--http2` over clear text asks for an upgrade with the client's
 /// settings in base64url, and no `Expect:`; a 101 switches the
 /// connection, its head handed on as an interim one, and the response

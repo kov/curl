@@ -1709,3 +1709,10 @@ witness: curl-core proto::http::tests::tls::a_tunnel_an_http_2_proxy_leaves_unan
         let udp = s.machine.dialing().asks_udp();
         proxy(&mut s.handshake).go_state(cx, TunnelState::Failed, udp);
         let why = format_args!("proxy closed connection");
+
+=== a proxy that forwards the request is asked to upgrade to HTTP/2
+file: crates/curl-core/src/proto/http/h2.rs
+witness: curl-core proto::http::tests::h2::a_forwarded_request_asks_for_no_upgrade
+--- old
+                && lease.conn().forwarding().is_none()
+--- new

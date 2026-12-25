@@ -443,7 +443,7 @@ pub(crate) fn persistence<H: Host>(
 /// A final response came after a token went: other than a 401, the
 /// connection is authenticated with the origin, and other than a 407,
 /// with the proxy (`http_check_auth_closure`).
-pub(crate) fn responded(conn: &mut Conn, code: u16) {
+pub(crate) fn responded(conn: &mut Conn, code: i32) {
     if let Some(nego) = conn.negotiate_mut().as_deref_mut() {
         for (peering, refused) in [(&mut nego.host, 401), (&mut nego.proxy, 407)] {
             if peering.state == State::Done && code != refused {

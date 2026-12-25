@@ -1597,7 +1597,7 @@ fn reason(
     op: &Operation<'_>,
     result: Result<(), ErrorKind>,
     protocol: Option<Protocol>,
-    code: Option<u16>,
+    code: Option<i32>,
     os_errno: Option<OsErrno>,
 ) -> Option<Reason> {
     let passing = matches!(

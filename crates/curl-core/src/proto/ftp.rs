@@ -967,7 +967,7 @@ impl Request {
             Read::Waiting => (0, 0),
         };
         cx.report_mut()
-            .set_reply_code(u16::try_from(code).unwrap_or(u16::MAX));
+            .set_reply_code(i32::try_from(code).unwrap_or(i32::MAX));
         if code == 421 {
             trace::info(cx, format_args!("We got a 421 - timeout"));
             set_state(cx, pc, State::Stop);

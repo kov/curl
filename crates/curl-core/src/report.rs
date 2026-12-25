@@ -138,7 +138,7 @@ pub struct TransferReport {
     protocol: Option<Protocol>,
     /// The last response's code, a status line's or a line protocol's
     /// reply's (`info.httpcode`).
-    response_code: Option<u16>,
+    response_code: Option<i32>,
     /// The last status line's version (`info.httpversion`).
     response_version: Option<ResponseVersion>,
     /// How long the last response to say asked to wait before trying
@@ -325,7 +325,7 @@ impl TransferReport {
 
     /// The code of the last response, interim ones included
     /// (`CURLINFO_RESPONSE_CODE`).
-    pub fn response_code(&self) -> Option<u16> {
+    pub fn response_code(&self) -> Option<i32> {
         self.response_code
     }
 
@@ -335,12 +335,13 @@ impl TransferReport {
     }
 
     pub(crate) fn set_response(&mut self, code: u16, version: ResponseVersion) {
-        self.response_code = Some(code);
+        self.response_code = Some(i32::from(code));
         self.response_version = Some(version);
     }
 
-    /// A line protocol's reply's code, which says no HTTP version.
-    pub(crate) fn set_reply_code(&mut self, code: u16) {
+    /// The code of a line protocol's reply or of an LDAP result, the
+    /// LDAP library's own below zero, which says no HTTP version.
+    pub(crate) fn set_reply_code(&mut self, code: i32) {
         self.response_code = Some(code);
     }
 

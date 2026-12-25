@@ -1145,7 +1145,7 @@ impl Stream {
         &mut self,
         line: &[u8],
         protocol: Option<Protocol>,
-        code: Option<u16>,
+        code: Option<i32>,
         url: Option<&[u8]>,
         origin: HeaderOrigin,
         redirects: u32,
@@ -1285,7 +1285,7 @@ impl Stream {
     /// (`content_disposition`): a 3xx's `Location:` names the file for
     /// now; `Content-Disposition:` names it for good with its `filename=`,
     /// and has it made, with the lines held written to it.
-    fn name_from(&mut self, line: &[u8], code: u16) -> Naming {
+    fn name_from(&mut self, line: &[u8], code: i32) -> Naming {
         let starts = |prefix: &[u8]| {
             line.len() > prefix.len() && line[..prefix.len()].eq_ignore_ascii_case(prefix)
         };
@@ -1912,7 +1912,7 @@ mod tests {
                 Some(FromHeader::new(Some(dir.as_os_str().as_encoded_bytes())).unwrap());
         }
         let http = Some(Protocol::Http);
-        let lines: [(&[u8], u16); 5] = [
+        let lines: [(&[u8], i32); 5] = [
             (b"HTTP/1.1 301 Moved\r\n", 301),
             (b"Location: /a/moved?x\r\n", 301),
             (b"\r\n", 301),
@@ -2558,7 +2558,7 @@ mod tests {
         #[test]
         fn any_header_names_a_file_or_not(
             lines in proptest::collection::vec(crate::untrusted::input(WORDS, LINES, 8), 1..6),
-            code in proptest::sample::select(&[200u16, 204, 301, 302, 404][..]),
+            code in proptest::sample::select(&[200i32, 204, 301, 302, 404][..]),
             show in proptest::prelude::any::<bool>(),
         ) {
             for line in &lines {

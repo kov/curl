@@ -749,7 +749,7 @@ enum Value<'a> {
     Failure(ErrorKind),
     Number(i64),
     /// A status code: three digits as text (`%03ld`).
-    Status(u16),
+    Status(i32),
     /// Seconds, and six digits of microseconds.
     Time(Duration),
 }
@@ -841,7 +841,7 @@ fn value<'a>(var: Var, facts: &Facts<'a>) -> Value<'a> {
         Var::UrlNum => number(facts.urlnum),
         Var::FilenameEffective => bytes(facts.filename),
         Var::HttpCode => Value::Status(r.response_code().unwrap_or(0)),
-        Var::HttpConnect => Value::Status(r.connect_code().unwrap_or(0)),
+        Var::HttpConnect => Value::Status(i32::from(r.connect_code().unwrap_or(0))),
         Var::HttpVersion => Value::Bytes(match r.response_version() {
             None => b"0",
             Some(ResponseVersion::Http10) => b"1",

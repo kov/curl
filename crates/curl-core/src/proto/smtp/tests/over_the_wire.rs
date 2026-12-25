@@ -83,7 +83,7 @@ struct Ran {
     result: Result<(), ErrorKind>,
     body: Vec<u8>,
     text: String,
-    code: Option<u16>,
+    code: Option<i32>,
     /// How long it took, start to end.
     total: std::time::Duration,
 }

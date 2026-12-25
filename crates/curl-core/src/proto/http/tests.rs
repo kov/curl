@@ -1257,7 +1257,7 @@ fn a_416_saying_another_size_fails_the_resume() {
 struct Watched(Arc<Lock<Vec<WatchedLine>>>);
 
 /// A header line, with the response code and body size known then.
-type WatchedLine = (Vec<u8>, Option<u16>, Option<u64>);
+type WatchedLine = (Vec<u8>, Option<i32>, Option<u64>);
 
 impl HeaderHandler for Watched {
     fn header(&self, cx: &mut crate::handler::WriteCx<'_>, line: &[u8], _: HeaderOrigin) -> Write {

@@ -864,8 +864,7 @@ impl Request {
                 Err(rc) => code = rc,
                 Ok((c, _)) => {
                     code = c;
-                    cx.report_mut()
-                        .set_reply_code(u16::try_from(c.0).unwrap_or(u16::MAX));
+                    cx.report_mut().set_reply_code(c.0);
                 }
             }
             // A server without version 3 is bound to in version 2.
@@ -1154,8 +1153,7 @@ impl Request {
                         ));
                     }
                 };
-                cx.report_mut()
-                    .set_reply_code(u16::try_from(code.0).unwrap_or(u16::MAX));
+                cx.report_mut().set_reply_code(code.0);
                 match code {
                     Code::SIZELIMIT_EXCEEDED => {
                         let n = self.entries;

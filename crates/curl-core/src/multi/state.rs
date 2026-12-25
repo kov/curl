@@ -129,11 +129,11 @@ pub(crate) struct Run {
 impl Run {
     /// Take the transfer out of the multi before it completed
     /// (`TransferState::abandon`).
-    pub(crate) fn abandon<H: Host>(self, cx: &mut StepCx<'_, H>) {
+    pub(crate) fn abandon<H: Host>(self, cx: &mut StepCx<'_, H>, how: super::Removal) {
         let Run {
             state, mut http, ..
         } = self;
-        state.abandon(cx, &mut http);
+        state.abandon(cx, &mut http, how);
     }
 
     pub(crate) fn new() -> Run {
@@ -934,7 +934,12 @@ impl TransferState {
     /// Take the transfer out of the multi before it completed: its
     /// request ends as a premature one, as `curl_multi_remove_handle`
     /// ends it, its status the transfer's, which no failure has set.
-    pub(crate) fn abandon<H: Host>(mut self, cx: &mut StepCx<'_, H>, http: &mut Inherited) {
+    pub(crate) fn abandon<H: Host>(
+        mut self,
+        cx: &mut StepCx<'_, H>,
+        http: &mut Inherited,
+        how: super::Removal,
+    ) {
         // Its connection's TLS objects are the handlers' to reach while it
         // goes, as C's transfer still holds its connection in `multi_done`.
         cx.lent = self.tls_watch(Some(&cx.rest.caches.pool)).cloned();
@@ -942,12 +947,19 @@ impl TransferState {
         if let Some(lease) = self.lease_mut() {
             cx.rest.caches.pool.check_out(lease);
         }
-        self.close_past_do();
+        // With the multi, its connection goes for its request's premature
+        // end alone.
+        if how == super::Removal::Taken {
+            self.close_past_do();
+        }
         let done = match self {
             // It waits no longer (`curl_multi_remove_handle`, multi.c:860).
             TransferState::Pending => {
                 let waited = cx.rest.pending.take(cx.me);
-                assert!(waited, "a waiting transfer is queued");
+                assert!(
+                    waited || how == super::Removal::Cleanup,
+                    "a waiting transfer is queued"
+                );
                 return;
             }
             TransferState::Init

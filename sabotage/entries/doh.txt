@@ -403,9 +403,10 @@ file: crates/curl-core/src/multi/mod.rs
 witness: curl-core multi::doh_tests::probes_still_running_go_in_c_s_order_as_their_master_is_done
 features: test-util
 --- old
-        if armed && how == Removal::Taken {
+        if armed {
+            mstate::trace(&mut cx, format_args!("[TIMEOUT] all cleared"));
 --- new
-        if armed && how == Removal::Cleanup {
+        if armed {
 
 === a probe goes to MSGSENT before it is told to its master
 file: crates/curl-core/src/multi/state.rs

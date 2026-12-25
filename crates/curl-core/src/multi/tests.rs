@@ -5910,6 +5910,36 @@ fn a_transfer_leaving_lets_the_one_waiting_out_first() {
     );
 }
 
+/// A multi taken down lets none of those waiting out as the others leave,
+/// and says none of them removed; the one whose request was under way ends
+/// it as a premature one, its connection closed for that alone
+/// (`curl_multi_cleanup`, upstream 1eee1b1484).
+#[test]
+fn a_multi_taken_down_lets_no_one_waiting_out() {
+    let (mut m, _clock) = networked();
+    m.conn_limits_mut().max_host = NonZeroU32::new(1);
+    // The first never connects, holding the host's one connection.
+    let lines = [(); 3].map(|()| {
+        let (mut e, lines) = traced("tcp://127.0.0.1:3/");
+        let components = crate::components::Components::new().unwrap();
+        components.configure(b"multi");
+        e.set_components(Some(components));
+        m.add(Box::new(e), (), &mut NoEvents).unwrap();
+        lines
+    });
+    m.perform(&mut NoEvents).unwrap();
+    assert_eq!(m.census().pending, 2);
+    let before = lines.each_ref().map(|l| trace_of(l).len());
+    let mut gone = 0;
+    m.clean_up(&mut NoEvents, |_| gone += 1);
+    assert_eq!(gone, 3);
+    for (lines, before) in lines.iter().zip(before) {
+        let said = trace_of(lines)[before..].concat();
+        assert!(!said.contains("-> [CONNECT]"), "{said}");
+        assert!(!said.contains("removed from multi"), "{said}");
+    }
+}
+
 /// A transfer let out of PENDING scans its `.netrc` again as its CONNECT
 /// pass looks for a connection anew, as C's `Curl_connect` does
 /// (`url_set_data_creds_netrc`): the C build scans the file a second time

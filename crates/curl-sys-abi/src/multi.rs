@@ -638,14 +638,12 @@ pub unsafe extern "C" fn curl_multi_cleanup(m: *mut CURLM) -> CURLMcode {
     // is not told (multi.c's cleanup removes nothing through it), but the
     // socket callback hears of each socket that closes.
     let mut ev = Cleanup(ShimEvents::new(multi));
-    while let Some(id) = core.next_transfer(None) {
-        let removed = core.remove(id, &mut ev).expect("just found");
+    // Its connections go last, each socket told as the multi's own
+    // (`Curl_cpool_destroy`, `Curl_cshutdn_destroy`).
+    core.clean_up(&mut ev, |removed| {
         // SAFETY: a transfer's owner is a live handle while it is added.
         unsafe { removed.owner.as_ref() }.return_home(removed.easy);
-    }
-    // Then its connections, the socket callback told of each socket as
-    // the multi's own (`Curl_cpool_destroy`, `Curl_cshutdn_destroy`).
-    core.close_connections(&mut ev);
+    });
     drop(entry);
     // SAFETY: `m` is the pointer `curl_multi_init` returned (the gate
     // admitted it), which the caller does not use again.

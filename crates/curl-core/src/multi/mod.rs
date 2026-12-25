@@ -114,7 +114,7 @@ type TakenOut<H> = (Box<Easy>, Owner<H>, Result<(), MultiErrorKind>);
 
 /// How a transfer leaves the multi before it completed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Removal {
+pub(crate) enum Removal {
     /// Taken out of it (`curl_multi_remove_handle`).
     Taken,
     /// With the multi itself (`curl_multi_cleanup`).
@@ -372,6 +372,18 @@ enum Life {
     Dead,
 }
 
+/// How far a multi is taken down.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Teardown {
+    No,
+    /// Its transfers are going, those waiting for a connection forgotten
+    /// by the queue that would let them out in another's place.
+    Transfers,
+    /// Its connections were closed for good: the drop after the
+    /// application's cleanup has nothing left to close, and says nothing.
+    Closed,
+}
+
 struct Slot<H: Host> {
     owner: Owner<H>,
     /// In memory of its own, which the handle's owner hands in and takes
@@ -616,10 +628,8 @@ pub struct Multi<H: Host = NoHost> {
     /// The multi is one handle's own, which `perform` runs it in (C's
     /// `multi_easy`).
     handle_own: bool,
-    /// Its connections were closed for good (`curl_multi_cleanup`): the
-    /// drop after the application's cleanup has nothing left to close,
-    /// and says nothing.
-    closed: bool,
+    /// How far it is taken down (`curl_multi_cleanup`).
+    teardown: Teardown,
     /// The transfers alive, and the resolver's wake listened on while
     /// any is.
     alive: cx::Alive,
@@ -787,7 +797,7 @@ impl<H: Host> Multi<H> {
             fail_ipv6,
             waker: env.waker,
             handle_own: env.kind == MultiKind::HandleOwn,
-            closed: false,
+            teardown: Teardown::No,
             alive,
             counts: Tally::default(),
             reaping: doh::Reaping::default(),
@@ -1012,7 +1022,10 @@ impl<H: Host> Multi<H> {
         // What it had going on its behalf goes with it, whether or not a
         // lookup of its own dropped.
         self.reap(ev, true);
-        self.check();
+        // One waiting is no longer queued as the multi is taken down.
+        if self.teardown == Teardown::No {
+            self.check();
+        }
         Some(Removed {
             easy,
             owner,
@@ -1090,7 +1103,11 @@ impl<H: Host> Multi<H> {
             };
             tell.went(ev);
         }
-        self.abandon(id, run, ev, Removal::Taken);
+        let how = match self.teardown {
+            Teardown::No => Removal::Taken,
+            Teardown::Transfers | Teardown::Closed => Removal::Cleanup,
+        };
+        self.abandon(id, run, ev, how);
         // A connection the handle only connected is closed as it leaves a
         // multi of the application's: no other can reach it (`multi_done`
         // of `curl_multi_remove_handle`).
@@ -1113,7 +1130,7 @@ impl<H: Host> Multi<H> {
         // Waiting on nothing now, which event handling assesses
         // (`Curl_multi_ev_xfer_done`); C does not mind the callback's
         // answer.
-        if ev.on_socket().is_some() {
+        if how == Removal::Taken && ev.on_socket().is_some() {
             let gone = PollsetTrace::gone(slot.pause);
             let now = self.clock.now();
             self.trace_pollset(id, now, gone, ev);
@@ -1121,9 +1138,11 @@ impl<H: Host> Multi<H> {
         let _ = self.tell_wants(id, Wants::NONE, ev);
         // One waiting may run now, let out before the handle is said to
         // leave (`multi_schedule_pending` in `curl_multi_remove_handle`).
-        let now = self.clock.now();
-        self.wake_pending(now, ev);
-        self.trace_membership(id, "removed from", ev);
+        if how == Removal::Taken {
+            let now = self.clock.now();
+            self.wake_pending(now, ev);
+            self.trace_membership(id, "removed from", ev);
+        }
         let slot = self.slots.remove(id).expect("still in the multi");
         self.timers.remove(id);
         self.dirty.remove(id.index());
@@ -1764,9 +1783,9 @@ impl<H: Host> Multi<H> {
         run.deadlines.clear(TimerKind::Proto);
         run.deadlines.clear(TimerKind::FtpAccept);
         let armed = run.deadlines.any();
-        run.abandon(&mut cx);
+        run.abandon(&mut cx, how);
         cx.libraries_closed();
-        if armed && how == Removal::Taken {
+        if armed {
             mstate::trace(&mut cx, format_args!("[TIMEOUT] all cleared"));
         }
     }
@@ -2459,6 +2478,20 @@ fn judge_pause<H: Host>(slot: &mut Slot<H>, dirty: &mut RowSet, id: TransferId) 
 }
 
 impl<H: Host> Multi<H> {
+    /// Take the multi down (`curl_multi_cleanup`): each transfer still in
+    /// it is taken out in turn and given to `gone`, those waiting for a
+    /// connection never let look for the ones the others leave, then the
+    /// connections close (`close_connections`).
+    pub fn clean_up(&mut self, ev: &mut dyn MultiEvents<H>, mut gone: impl FnMut(Removed<H>)) {
+        assert_eq!(self.teardown, Teardown::No, "a multi is taken down once");
+        self.teardown = Teardown::Transfers;
+        self.pending.clear();
+        while let Some(id) = self.next_transfer(None) {
+            gone(self.remove(id, ev).expect("just found"));
+        }
+        self.close_connections(ev);
+    }
+
     /// Close the multi's connections, as `curl_multi_cleanup` does once
     /// its transfers are out (`Curl_cpool_destroy`,
     /// `Curl_cshutdn_destroy`): each idle one is shut down once, and those
@@ -2467,14 +2500,14 @@ impl<H: Host> Multi<H> {
     /// milliseconds), and what is left is closed. The socket callback in
     /// `ev` hears of each socket that closes, as the multi's own.
     pub fn close_connections(&mut self, ev: &mut dyn MultiEvents<H>) {
-        if self.closed {
+        if self.teardown == Teardown::Closed {
             assert!(
                 self.caches.pool.len() == 0 && self.shutdowns.is_empty(),
                 "a multi whose connections were closed made more"
             );
             return;
         }
-        self.closed = true;
+        self.teardown = Teardown::Closed;
         let n = self.caches.pool.len();
         self.say(format_args!("[CPOOL] destroy, {n} connections"));
         self.terminate_connections(ev);

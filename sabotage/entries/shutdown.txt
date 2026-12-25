@@ -180,10 +180,10 @@ witness: curl-sys-abi handle_tests::a_closing_connection_s_socket_is_removed_by_
             SocketFor::Multi => ptr::null_mut(),
 
 === curl_multi_cleanup closes the connections without the socket function
-file: crates/curl-sys-abi/src/multi.rs
+file: crates/curl-core/src/multi/mod.rs
 witness: curl-sys-abi handle_tests::a_closing_connection_s_socket_is_removed_by_the_internal_handle
 --- old
-    core.close_connections(&mut ev);
+        self.close_connections(ev);
 --- new
 
 === room for one host closes another host's closing connection
@@ -289,9 +289,9 @@ witness: curl-core multi::shutdown_tests::the_internal_trace_says_a_shutdown_as_
 file: crates/curl-core/src/multi/mod.rs
 witness: curl-core multi::shutdown_tests::a_handle_s_own_multi_says_its_cleanup_s_removes
 --- old
-        self.closed = true;
+        self.teardown = Teardown::Closed;
 --- new
-        self.closed = false;
+        self.teardown = Teardown::No;
 
 === the event drive does not say the socket actions it calls
 file: crates/curl-core/src/multi/wait.rs

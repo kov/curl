@@ -46,9 +46,8 @@ witness: curl-core multi::tests::driving_a_transfer_to_completion_leaves_others_
 file: crates/curl-core/src/multi/mod.rs
 witness: curl-core multi::tests::removing_a_running_transfer_gives_its_connection_back
 --- old
-        self.abandon(id, run, ev, Removal::Taken);
+        self.abandon(id, run, ev, how);
 --- new
-        std::mem::forget(run);
 
 === the timer callback is not called inside add
 file: crates/curl-core/src/multi/mod.rs
@@ -1041,7 +1040,10 @@ witness: curl-core multi::tests::a_removed_waiting_transfer_is_let_out_no_more
 --- old
             TransferState::Pending => {
                 let waited = cx.rest.pending.take(cx.me);
-                assert!(waited, "a waiting transfer is queued");
+                assert!(
+                    waited || how == super::Removal::Cleanup,
+                    "a waiting transfer is queued"
+                );
                 return;
             }
 --- new
@@ -1289,11 +1291,11 @@ features: test-util
 file: crates/curl-core/src/multi/mod.rs
 witness: curl-core multi::tests::a_transfer_leaving_lets_the_one_waiting_out_first
 --- old
-        self.wake_pending(now, ev);
-        self.trace_membership(id, "removed from", ev);
+            self.wake_pending(now, ev);
+            self.trace_membership(id, "removed from", ev);
 --- new
-        self.trace_membership(id, "removed from", ev);
-        self.wake_pending(now, ev);
+            self.trace_membership(id, "removed from", ev);
+            self.wake_pending(now, ev);
 
 === multi_done says the request premature for its result
 file: crates/curl-core/src/multi/state.rs
@@ -1483,3 +1485,22 @@ features: test-util,debug-hooks
     // Cookies are
 --- new
     // Cookies are
+
+=== a multi taken down lets those waiting out
+file: crates/curl-core/src/multi/mod.rs
+witness: curl-core multi::tests::a_multi_taken_down_lets_no_one_waiting_out
+features: test-util,debug-hooks
+--- old
+        self.pending.clear();
+--- new
+
+=== a multi taken down says each transfer removed
+file: crates/curl-core/src/multi/mod.rs
+witness: curl-core multi::tests::a_multi_taken_down_lets_no_one_waiting_out
+features: test-util,debug-hooks
+--- old
+        if how == Removal::Taken {
+            let now
+--- new
+        if true {
+            let now

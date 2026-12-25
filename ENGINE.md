@@ -1531,7 +1531,10 @@ forget its socket interest (socket callback REMOVE inside the call, multi.c:821)
 timer entry; remove the row; `schedule_pending`; `timer_update` (multi.c:868). The `Easy` and the
 owner value come back even when the timer callback aborts; `status` carries the abort. Removing
 an id that is not in this multi returns `None`, which the shim maps to `CURLM_OK` (3105).
-Dropping a `Multi` removes every transfer still in it (`curl_multi_cleanup`).
+`clean_up` takes the multi down (`curl_multi_cleanup`): the queue of those waiting for a connection
+is emptied first, so none is let out as the others leave, each transfer is given back in turn,
+said neither removed nor to the timer, and the connections close last. Dropping a `Multi` removes
+every transfer still in it the same way.
 
 **`perform`** (multi.c:2898), with `now` read once:
 0. drive the `ShutdownSet` (`Curl_cshutdn_perform`), as C's internal handle is the first of

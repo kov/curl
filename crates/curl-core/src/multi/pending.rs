@@ -65,6 +65,12 @@ impl PendingQueue {
         true
     }
 
+    /// Forget every one waiting.
+    pub(crate) fn clear(&mut self) {
+        self.entries.fill(None);
+        self.rows.clear();
+    }
+
     /// The next transfer to let out: the first waiting after
     /// the one let out last, or else the first of all, which a look
     /// finding none after starts the next one from too

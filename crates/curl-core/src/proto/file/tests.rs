@@ -1816,3 +1816,37 @@ fn a_file_time_is_seconds_since_1970() {
     assert_eq!(from_file_time(epoch - 1), -1);
     assert_eq!(from_file_time(0), -11_644_473_600);
 }
+
+/// A file that does not open leaves the transfer out of the queue
+/// already, before it says so (`Curl_connect`'s `TIMER_POSTQUEUE`), once,
+/// as one that does.
+#[test]
+fn a_file_that_does_not_open_is_out_of_the_queue() {
+    #[derive(Clone, Default)]
+    struct Said(Arc<Lock<Vec<u8>>>);
+    impl crate::handler::DebugHandler for Said {
+        fn debug(&self, _: &mut TransferCx<'_>, _: crate::handler::DebugKind, data: &[u8]) {
+            self.0.lock().unwrap().extend_from_slice(data);
+        }
+    }
+    let s = Scratch::new("queue");
+    s.file("f", b"hello", Y2K_NOON);
+    for (name, result) in [("none", Err(ErrorKind::FileCouldntReadFile)), ("f", Ok(()))] {
+        let (mut e, _) = easy(&s.url(name));
+        let traced = crate::components::Components::new().unwrap();
+        traced.configure(b"multi");
+        e.set_components(Some(traced));
+        let said = Said::default();
+        let debug = Handler::debug(said.clone()).unwrap();
+        let o = e.options_mut();
+        o.output.verbose = true;
+        let rare = &mut o.callbacks.rare;
+        rare.set(|r| &mut r.debug, Some(debug)).unwrap();
+        assert_eq!(run(e).0, result);
+        let said = String::from_utf8(said.0.lock().unwrap().clone()).unwrap();
+        let left: Vec<_> = said.match_indices("[PGRS-POSTQUEUE] set").collect();
+        assert_eq!(left.len(), 1, "{said}");
+        let failed = said.find("Could not open file").unwrap_or(said.len());
+        assert!(left[0].0 < failed, "{said}");
+    }
+}

@@ -375,6 +375,7 @@ impl Request {
         let takes = Takes::of(Some(base.peer().scheme()));
         let credentials = super::request_credentials(cx, base.gate(), url, takes)?;
         base.credentials = super::with_netrc(credentials, base.peer().name(), takes, cx)?;
+        cx.mark_now(crate::report::Timer::PostQueue);
         let url_text = url.get(Part::Url, GetOptions::NONE).map_err(url_error)?;
         let decoded = GetOptions {
             url_decode: true,

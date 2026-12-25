@@ -762,8 +762,11 @@ fn set_out<H: Host>(run: &mut Run, cx: &mut StepCx<'_, H>, url: ParsedUrl) -> Tr
     };
     // Out of the queue once the request knows its origin and its
     // credentials, before its protocol is checked and a connection looked
-    // for (`Curl_connect`, after `url_set_data_origin_and_creds`).
-    if started.is_ok() {
+    // for (`Curl_connect`, after `url_set_data_origin_and_creds`). A file's
+    // request, or OpenLDAP's, which may refuse its URL as it is made, said
+    // so before it did.
+    let said = matches!(started, Ok(Some(ProtoState::File(_) | ProtoState::Ldap(_))));
+    if started.is_ok() && !said {
         cx.mark_now(Timer::PostQueue);
     }
     let mut proto = match started {

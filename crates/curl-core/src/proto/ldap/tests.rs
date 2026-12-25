@@ -425,8 +425,8 @@ struct World {
     late: usize,
     /// So many asks for a search's entry find none yet.
     late_entry: usize,
-    /// The trace says the writers' lines.
-    trace_write: bool,
+    /// What the trace says besides LDAP's lines.
+    trace: &'static [u8],
     /// The library's messages go through the wire, each answer a byte the
     /// server sent: over `ldaps:` and after STARTTLS they always do.
     on_wire: bool,
@@ -449,7 +449,7 @@ impl Default for World {
             refers: false,
             late: 0,
             late_entry: 0,
-            trace_write: false,
+            trace: b"ldap",
             on_wire: false,
         }
     }
@@ -862,7 +862,7 @@ fn run_driven(
 ) -> Ran {
     let mut w = World::default();
     world(&mut w);
-    let trace_write = w.trace_write;
+    let trace = w.trace;
     let w = Arc::new(Lock::new(w));
     let ldap: &'static FakeLdap = Box::leak(Box::new(FakeLdap(w.clone())));
     let clock = ManualClock::new().unwrap();
@@ -889,11 +889,7 @@ fn run_driven(
     );
     let mut e = Easy::new();
     let c = crate::components::Components::new().unwrap();
-    c.configure(if trace_write {
-        b"ldap,write,read"
-    } else {
-        b"ldap"
-    });
+    c.configure(trace);
     e.set_components(Some(c));
     e.set_libraries(
         SharedLibraries::new(Libraries {
@@ -1291,7 +1287,7 @@ fn a_search_ends_through_the_writers() {
         URL,
         |w| {
             one_entry(w);
-            w.trace_write = true;
+            w.trace = b"ldap,write,read";
         },
         |_| {},
     );
@@ -1408,7 +1404,7 @@ fn a_failed_search_still_lets_its_readers_go() {
         URL,
         |w| {
             one_entry(w);
-            w.trace_write = true;
+            w.trace = b"ldap,write,read";
         },
         |o| {
             o.callbacks.write = Some(crate::handler::Handler::write(Refuses).unwrap());
@@ -1898,4 +1894,28 @@ fn tls_asked_for_once_routed_does_not_start_on_this_connection() {
         "{:?}",
         ran.calls
     );
+}
+
+/// A URL the library is not given leaves the transfer out of the queue
+/// already (`Curl_connect`'s `TIMER_POSTQUEUE`), once, as one it takes.
+#[test]
+fn a_refused_url_is_out_of_the_queue() {
+    for (url, result) in [
+        (
+            "ldap://u:p@127.0.0.1:PORT/dc=x",
+            Err(ErrorKind::UrlMalformat),
+        ),
+        (URL, Ok(())),
+    ] {
+        let ran = run(
+            url,
+            |w| {
+                one_entry(w);
+                w.trace = b"multi";
+            },
+            |_| {},
+        );
+        assert_eq!(ran.result, result, "{}", ran.said);
+        assert_eq!(ran.said.matches("[PGRS-POSTQUEUE] set").count(), 1);
+    }
 }

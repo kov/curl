@@ -855,6 +855,7 @@ impl ProtoState {
         Ok(Some(match scheme {
             b"file" => {
                 netrc_unkept(url, first, cx)?;
+                cx.mark_now(crate::report::Timer::PostQueue);
                 ProtoState::File(
                     curl_alloc::try_box(file::Request::open(url, cx)?)
                         .map_err(|_| ErrorKind::OutOfMemory)?,

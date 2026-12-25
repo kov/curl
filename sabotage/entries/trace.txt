@@ -1011,11 +1011,11 @@ file: crates/curl-core/src/multi/state/leg.rs
 witness: curl-core proto::http::tests::multi_trace::an_ftp_url_forwarded_is_set_up_as_http
 features: test-util
 --- old
-    if started.is_ok() {
+    if started.is_ok() && !said {
         cx.mark_now(Timer::PostQueue);
     }
 --- new
-    if started.is_ok() {
+    if started.is_ok() && !said {
         cx.mark_now(Timer::PostQueue);
     }
     if let Ok(Some(proto)) = &started {

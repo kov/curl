@@ -3640,7 +3640,7 @@ ticket as the handshake hook sees it. `CURLINFO_TLS_SSL_PTR` and `TLS_SESSION` b
 the `gnutls_session_t`, as `gtls_get_internals` does. A QUIC session (`quic.rs`) is made as
 `Curl_gtls_ctx_init` makes one for `TRNSPRT_QUIC`: `gnutls_init` with early data and
 `GNUTLS_NO_END_OF_EARLY_DATA` for a resumed ticket that allows any, ngtcp2's setup of the session
-right after, the priority `QUIC_PRIORITY` (TLS 1.3 alone, refused if the transfer's maximum is
+right after, QUIC's priority (TLS 1.3 alone, P-256 the last group; refused if the transfer's maximum is
 below it), and the handshake hook only where sessions are kept, which traces each message
 (`SSL message: <- Name [n]`) and keeps a ticket with `h3` and the transport parameters. Under a
 resumed ticket the QUIC library decides on early data, and the ALPN offer waits for its word, as

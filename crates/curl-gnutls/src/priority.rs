@@ -32,15 +32,13 @@ macro_rules! concat_ciphers {
 #[cfg(test)]
 const CIPHERS: &str = "NORMAL:%PROFILE_MEDIUM:-ARCFOUR-128:-CTYPE-ALL:+CTYPE-X509";
 
-/// The priorities of a QUIC session, whatever the transfer's versions
-/// (`QUIC_PRIORITY`): TLS 1.3 alone, QUIC's ciphers and groups, and no
-/// TLS 1.3 compatibility mode.
-pub(crate) const QUIC: &CStr = c(concat!(
-    "NORMAL:%PROFILE_MEDIUM:-VERS-ALL:+VERS-TLS1.3:-CIPHER-ALL:+AES-128-GCM:",
-    "+AES-256-GCM:+CHACHA20-POLY1305:+AES-128-CCM:-GROUP-ALL:",
-    "+GROUP-SECP384R1:+GROUP-SECP521R1:+GROUP-X25519:+GROUP-SECP256R1:",
-    "%DISABLE_TLS13_COMPAT_MODE\0"
-));
+/// The priorities of a QUIC session, whatever the transfer's versions:
+/// C's defaults with TLS 1.3 alone, no compatibility mode of it, and
+/// QUIC's ciphers. Every group the library has is offered, its
+/// post-quantum ones among them, P-256 the last of them.
+pub(crate) const QUIC: &CStr = concat_ciphers!(
+    ":-VERS-SSL3.0:-VERS-TLS-ALL:+VERS-TLS1.3:%DISABLE_TLS13_COMPAT_MODE:-CIPHER-ALL:+AES-128-GCM:+AES-256-GCM:+CHACHA20-POLY1305:+AES-128-CCM:-GROUP-SECP256R1:+GROUP-SECP256R1"
+);
 
 /// The priorities of the versions from `min` to `max`, as C names them,
 /// TLS 1.3 the newest when none is set; none for a range C has none for

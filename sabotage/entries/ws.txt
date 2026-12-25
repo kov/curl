@@ -468,3 +468,11 @@ witness: curl-core proto::http::tests::ws::callback_mode_traces_its_frames_as_c_
         trace::traces(self.cx, Component::Ws)
 --- new
         !trace::traces(self.cx, Component::Ws)
+
+=== a receive after a refused frame reads the rest of it as frames
+file: crates/curl-core/src/proto/ws.rs
+witness: curl-core proto::ws::tests::a_receive_after_a_refused_frame_fails_the_same
+--- old
+                    *undecodable = Some(kind);
+--- new
+                    let _ = &undecodable;

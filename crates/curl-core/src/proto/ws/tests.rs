@@ -607,6 +607,23 @@ fn a_receive_at_the_end_got_nothing() {
     assert_eq!(got, Err(Stop::Failed(ErrorKind::GotNothing)));
 }
 
+/// Once a frame is refused every receive fails as the first did: what
+/// follows its first bytes, here the masking key and more of a masked
+/// frame, is not taken for frames (tests 2716 to 2723).
+#[test]
+fn a_receive_after_a_refused_frame_fails_the_same() {
+    let mut rec = Rec::default();
+    let mut ws = WsConn::new(&mut rec).unwrap();
+    rec.incoming = b"\x81\x85\x81\x02ZZ\xe9g66\xee".to_vec();
+    let mut buf = [0u8; 16];
+    let first = ws.recv(&mut rec, &mut buf, true);
+    assert!(matches!(first, Err(Stop::Failed(_))), "{first:?}");
+    for _ in 0..2 {
+        assert_eq!(ws.recv(&mut rec, &mut buf, true), first);
+    }
+    assert_eq!(buf, [0; 16]);
+}
+
 /// Frames that make sense, for the decoder's fuzzing.
 const SAMPLES: &[&[u8]] = &[
     b"\x81\x03txt\x82\x03bin\x89\x04ping\x8a\x04pong\x88\x07\x03\xe8close",

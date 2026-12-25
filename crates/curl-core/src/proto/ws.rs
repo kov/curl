@@ -218,6 +218,9 @@ pub(crate) struct WsConn {
     /// The transfer's upload is sent as frames through its reader
     /// (`using_reader`), which sends what is encoded.
     pub(crate) using_reader: bool,
+    /// Why a receive could not decode what came: every later one fails
+    /// the same, as what follows starts inside a frame (`recv_result`).
+    undecodable: Option<ErrorKind>,
     debugging: Debugging,
 }
 
@@ -240,6 +243,7 @@ impl WsConn {
             pending: None,
             ping: [0; MAX_CONTROL],
             using_reader: false,
+            undecodable: None,
             debugging,
         })
     }
@@ -714,11 +718,16 @@ impl WsConn {
         buf: &mut [u8],
         auto_pong: bool,
     ) -> Result<Frame, Stop> {
+        if let Some(kind) = self.undecodable {
+            let why = format_args!("[WS] failing receive due to earlier error");
+            return Err(Stop::Failed(wire.fail(kind, why)));
+        }
         let WsConn {
             dec,
             recvbuf,
             pending,
             ping,
+            undecodable,
             ..
         } = self;
         let mut collect = Collect {
@@ -758,7 +767,10 @@ impl WsConn {
                     dec.info(collect.said, "need more input");
                 }
                 Ok(Passed::Again) | Err(Stop::Again) => break,
-                Err(stop) => return Err(stop),
+                Err(Stop::Failed(kind)) => {
+                    *undecodable = Some(kind);
+                    return Err(Stop::Failed(kind));
+                }
                 Ok(Passed::Frame) if collect.written => break,
                 Ok(Passed::Frame) => {}
             }

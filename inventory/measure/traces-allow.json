@@ -30,7 +30,7 @@
    "category": "debug-build",
    "side": "c",
    "strip": [
-    "(?<=\\]) \\(line \\d+\\)$"
+    "(?<=[\\]\\d]) \\(line \\d+\\)$"
    ],
    "about": "the C source line a debug build adds to each change of a transfer's state (lib/multi.c, mstate)"
   },

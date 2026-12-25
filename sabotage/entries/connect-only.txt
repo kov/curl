@@ -438,3 +438,11 @@ features: test-util,debug-hooks
                 if n < room || q.is_full() {
 --- new
                 if n < room {
+
+=== a handle that used its connection leaves without its request said ended again
+file: crates/curl-core/src/multi/mod.rs
+witness: curl-core proto::http::tests::connect_only::a_handle_that_used_its_connection_is_said_done_again_as_it_leaves
+--- old
+        if how != Removal::Taken || !attached {
+--- new
+        if how != Removal::Taken || attached {

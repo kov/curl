@@ -38,6 +38,34 @@ fn recv_some(mut recv: impl FnMut(&mut [u8]) -> Result<RawIo, ErrorKind>) -> Vec
     panic!("nothing came");
 }
 
+/// A handle that sent on the connection it only made is said to have its
+/// request ended again as it leaves the multi, before the connection
+/// closes, as the C build says in test 677; one that did not is not.
+#[test]
+fn a_handle_that_used_its_connection_is_said_done_again_as_it_leaves() {
+    for sends in [true, false] {
+        let (mut m, _, _) = server(&[OK], false);
+        let mut e = Easy::new();
+        let seen = connect_only(&mut e);
+        let c = crate::components::Components::new().unwrap();
+        c.configure(b"multi");
+        e.set_components(Some(c));
+        let id = m.add(Box::new(e), (), &mut NoEvents).unwrap();
+        drive_to_completion(&mut m, id, &mut NoEvents)
+            .unwrap()
+            .unwrap();
+        if sends {
+            m.send_raw(id, b"x", &mut |_, _| {}).unwrap().unwrap();
+        }
+        let before = seen.text().len();
+        m.remove(id, &mut NoEvents).unwrap();
+        let text = seen.text();
+        let said = "[MULTI] [MSGSENT] multi_done: status: 0 prem: 0 done: 1\n";
+        assert_eq!(text[before] == said, sends, "{:?}", &text[before..]);
+        assert_eq!(text.iter().filter(|l| *l == said).count(), sends.into());
+    }
+}
+
 /// The transfer sends nothing and is done once connected; its handle
 /// then sends and receives on the connection, whose socket it is told,
 /// and the connection closes, said so, as the handle leaves the multi.

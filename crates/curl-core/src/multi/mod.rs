@@ -1008,6 +1008,23 @@ impl<H: Host> Multi<H> {
         trace_membership(&mut StepCx::new(id, self.rest(now, ev)), what);
     }
 
+    /// The handle sent or received on the connection it only made, which C
+    /// attached to it again to: taken out, it has its request ended once
+    /// more, which is said and does nothing (`multi_done`'s
+    /// `state.done`).
+    fn say_done_again(&mut self, id: TransferId, how: Removal, ev: &mut dyn MultiEvents<H>) {
+        let easy = &self.slots.get(id).expect("in the multi").easy;
+        let attached = easy.report().last_conn().is_some_and(|last| last.used);
+        if how != Removal::Taken || !attached {
+            return;
+        }
+        let now = self.clock.now();
+        mstate::trace(
+            &mut StepCx::new(id, self.rest(now, ev)),
+            format_args!("multi_done: status: 0 prem: 0 done: 1"),
+        );
+    }
+
     /// Take a transfer out, completed or not, and give its `Easy` back
     /// (`curl_multi_remove_handle`). `None` if `id` is not in this multi.
     /// A transfer that had not completed gives its connection back as a
@@ -1107,6 +1124,7 @@ impl<H: Host> Multi<H> {
             Teardown::No => Removal::Taken,
             Teardown::Transfers | Teardown::Closed => Removal::Cleanup,
         };
+        self.say_done_again(id, how, ev);
         self.abandon(id, run, ev, how);
         // A connection the handle only connected is closed as it leaves a
         // multi of the application's: no other can reach it (`multi_done`

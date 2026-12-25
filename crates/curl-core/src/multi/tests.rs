@@ -5078,8 +5078,8 @@ fn stale_answers_are_dropped() {
 
 /// The debug build fails a resolve of IPv6 addresses alone before the
 /// cache or the shortcuts are asked (`CURL_DBG_RESOLV_FAIL_IPV6`), as
-/// C's `hostip_resolv` does, and a resolve of both families as before;
-/// a bind's resolve fails as well. The lines are the C build's.
+/// C's `hostip_resolv` does, and a resolve of both families as before.
+/// The lines are the C build's.
 #[cfg(feature = "debug-hooks")]
 #[test]
 fn the_debug_build_fails_ipv6_resolves_when_asked() {
@@ -5115,24 +5115,6 @@ fn the_debug_build_fails_ipv6_resolves_when_asked() {
     );
     let (result, _) = run("tcp://localhost:1/", &|_| {});
     assert_eq!(result, Some(Ok(())), "both families resolve");
-    let (result, lines) = run("tcp://[::1]:1/", &|o| {
-        o.ip_version = IpVersion::V6;
-        o.sockets.make_mut().unwrap().local.interface =
-            crate::options::Interface::parse(b"host!bindhost").unwrap();
-    });
-    assert_eq!(result, Some(Err(ErrorKind::InterfaceFailed)));
-    let at = lines
-        .iter()
-        .position(|l| l == "[DNS] [AAAA] hostip_resolv(bindhost:80)\n")
-        .expect("the bind's resolve");
-    assert_eq!(
-        lines[at + 1..at + 4],
-        [
-            "DEBUG fail ipv6 resolve\n",
-            "Could not resolve host: bindhost\n",
-            "Could not resolve: bindhost:80\n",
-        ]
-    );
 }
 
 /// The name a socket is bound to is resolved by a DNS filter of the

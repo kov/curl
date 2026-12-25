@@ -3302,7 +3302,7 @@ the resolver then asks to be tried again in 100 ms (`Resolver::retry`), which th
 its `ASYNC_NAME` timer, and the next pass starts one. The debug build's
 `CURL_DBG_RESOLV_FAIL_IPV6`, `hostip_resolv`'s for every resolver, is read as the multi is made:
 a resolve of IPv6 addresses alone then fails before the cache and the shortcuts are asked
-(`Unresolved::DebugFailIpv6`), for the setup and for a bind's name alike. Left out by decision: the
+(`Unresolved::DebugFailIpv6`). Left out by decision: the
 blocking resolve's `await` lines (`Curl_async_await`'s "await, waiting Nms") and the thread
 queue's own trace (`thrdq`), which no test reads and whose count depends on the threads'
 timing. Not ported: C's re-query, for `AF_UNSPEC`, of an IPv6 answer

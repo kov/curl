@@ -1594,6 +1594,32 @@ pub(crate) unsafe fn ticket_of(
     ))
 }
 
+/// Keep the session of the finished handshake of `ssl` again, now that
+/// SecTrust has verified its peer. Before TLS 1.3 the library gave it
+/// out during the handshake, and it was kept as one whose peer nothing
+/// verified, which none may resume; kept again, it takes that one's
+/// place. TLS 1.3's come after the check.
+pub(crate) fn keep_verified_session(ssl: NonNull<SSL>, io: &mut TlsCx<'_>) {
+    let ssl = ssl.as_ptr();
+    // SAFETY: the session's SSL, its handshake done.
+    if unsafe { openssl_sys::SSL_version(ssl) } >= openssl_sys::TLS1_3_VERSION
+        || !io.caches_sessions()
+    {
+        return;
+    }
+    // SAFETY: as above; its session, if any, alive while it is.
+    let session = unsafe { openssl_sys::SSL_get_session(ssl) };
+    if session.is_null() {
+        return;
+    }
+    // SAFETY: the SSL and its session, alive for the call.
+    let ticket = unsafe { ticket_of(ssl, session, true, io) };
+    // Out of memory, the session is not kept, as C goes on without it.
+    if let Ok(ticket) = ticket {
+        io.keep_session(ticket.with_sectrust(true));
+    }
+}
+
 /// `SSL_ERROR_WANT_ASYNC`.
 #[cfg(not(boringssl_like))]
 const SSL_ERROR_WANT_ASYNC: c_int = 9;

@@ -863,6 +863,9 @@ pub(crate) fn check_peer(
     if by_sectrust {
         io.info(format_args!("SSL certificate verified via Apple SecTrust."));
         io.verified(openssl_sys::X509_V_OK);
+        if !reused {
+            crate::ssl::keep_verified_session(ssl, io);
+        }
         trusted = true;
     }
     if !trusted {

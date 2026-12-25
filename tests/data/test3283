@@ -37,7 +37,6 @@ http
 * [SETUP] connect [CHAIN][!DNS][!SETUP]
 * [SETUP] happy eyeballing to origin ADDRESS
 * [SETUP] connect [CHAIN][!DNS][!SETUP][!HAPPY-EYEBALLS]
-* [SETUP] connect [CHAIN][!DNS][!SETUP][!HAPPY-EYEBALLS]
 * [SETUP] query ALPN
 * [SETUP] using HTTP/1.x
 * [MULTI] [CONNECTING] connected [CHAIN][DNS][SETUP][HAPPY-EYEBALLS][TCP]

@@ -2313,3 +2313,11 @@ witness: curl-tool options::number::tests::tool1623_size
             for &digit in fraction.iter().rev() {
 --- new
             for &digit in fraction.iter().take(9).rev() {
+
+=== `%{url.scheme}` guesses a scheme `--proto-default` gives
+file: crates/curl-tool/src/write_out.rs
+witness: curl-tool write_out::tests::url_parts_take_the_default_protocol
+--- old
+                (facts.url, facts.default_protocol)
+--- new
+                (facts.url, None)

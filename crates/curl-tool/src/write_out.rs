@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use curl_alloc::{OutOfMemory, TryVec, try_format};
 use curl_core::conn::io::Remote;
-use curl_core::error::ErrorKind;
+use curl_core::error::{ErrorKind, UrlErrorKind};
 use curl_core::report::{
     CertInfo, HeaderError, HeaderStore, Origins, Request, ResponseVersion, TransferReport,
 };
@@ -233,6 +233,9 @@ pub(crate) struct Facts<'a> {
     pub(crate) server_named: Option<&'a crate::output::ServerNamed>,
     /// `--path-as-is`: the URL's parts are read with its dot segments.
     pub(crate) path_as_is: bool,
+    /// `--proto-default`'s, as given: what the URL as given is read with
+    /// if it names no scheme.
+    pub(crate) default_protocol: Option<&'a [u8]>,
 }
 
 /// A format, as given or as read from a file.
@@ -827,12 +830,12 @@ fn value<'a>(var: Var, facts: &Facts<'a>) -> Value<'a> {
         },
         Var::Url => Value::Bytes(facts.url),
         Var::UrlPart { part, effective } => {
-            let url = if effective {
-                r.url().unwrap_or_default()
+            let (url, default) = if effective {
+                (r.url().unwrap_or_default(), None)
             } else {
-                facts.url
+                (facts.url, facts.default_protocol)
             };
-            url_part(url, part, facts.path_as_is).map_or(Value::Missing, Value::Owned)
+            url_part(url, part, facts.path_as_is, default).map_or(Value::Missing, Value::Owned)
         }
         Var::UrlEffective => Value::Bytes(r.url().unwrap_or_default()),
         Var::UrlNum => number(facts.urlnum),
@@ -970,8 +973,9 @@ fn write_seconds(out: &mut dyn Write, d: Duration) -> std::io::Result<()> {
 
 /// `part` of `url`, read as `urlpart` reads it: a scheme guessed if none
 /// is given, any scheme allowed, the scheme's port if none is given, and
-/// the path as the transfer takes it.
-fn url_part(url: &[u8], part: Part, path_as_is: bool) -> Option<Vec<u8>> {
+/// the path as the transfer takes it. A `default` protocol takes the
+/// place of a scheme only guessed (`set_writeout_url`).
+fn url_part(url: &[u8], part: Part, path_as_is: bool, default: Option<&[u8]>) -> Option<Vec<u8>> {
     let parse = ParseOptions {
         guess_scheme: true,
         non_support_scheme: true,
@@ -982,7 +986,23 @@ fn url_part(url: &[u8], part: Part, path_as_is: bool) -> Option<Vec<u8>> {
         default_port: true,
         ..GetOptions::NONE
     };
-    Url::parse(url, parse).ok()?.get(part, get).ok()
+    let parsed = Url::parse(url, parse);
+    let default = default.filter(|default| match &parsed {
+        Ok(url) => url.scheme_name(true) == Err(UrlErrorKind::NoScheme),
+        // A file's path may parse only once it is a `file:` URL's.
+        Err(e) => *e != UrlErrorKind::OutOfMemory && default.eq_ignore_ascii_case(b"file"),
+    });
+    let parsed = match default {
+        Some(default) => {
+            let mut whole = Vec::new();
+            for piece in [default, b"://", url] {
+                whole.try_extend_from_slice(piece).ok()?;
+            }
+            Url::parse(&whole, parse)
+        }
+        None => parsed,
+    };
+    parsed.ok()?.get(part, get).ok()
 }
 
 /// Standard output as a `Write`.
@@ -1002,6 +1022,54 @@ impl Write for Buffered<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The parts of the URL as given are read with `--proto-default`'s
+    /// protocol where it names no scheme, as it is fetched, and a file's
+    /// path that is no URL alone is one with `file`; a scheme named stays
+    /// (tests 423 and 1146).
+    #[test]
+    fn url_parts_take_the_default_protocol() {
+        let read = |url: &[u8], part, default: Option<&str>| {
+            url_part(url, part, false, default.map(str::as_bytes))
+                .map(|v| String::from_utf8(v).unwrap())
+        };
+        let ok = |s: &str| Some(s.to_owned());
+        let ftp = b"ftp.example/x";
+        assert_eq!(read(ftp, Part::Scheme, None), ok("ftp"));
+        assert_eq!(read(ftp, Part::Scheme, Some("HTTP")), ok("http"));
+        assert_eq!(read(ftp, Part::Port, Some("http")), ok("80"));
+        let named = b"https://ftp.example/x";
+        assert_eq!(read(named, Part::Scheme, Some("http")), ok("https"));
+        assert_eq!(read(b"/tmp/x", Part::Scheme, None), None);
+        assert_eq!(read(b"/tmp/x", Part::Scheme, Some("http")), None);
+        assert_eq!(read(b"/tmp/x", Part::Scheme, Some("File")), ok("file"));
+        assert_eq!(read(b"/tmp/x", Part::Path, Some("file")), ok("/tmp/x"));
+        // The effective URL is read as it is.
+        let report = TransferReport::default();
+        let facts = Facts {
+            result: Ok(()),
+            url: ftp,
+            urlnum: 0,
+            num_headers: 0,
+            num_retries: 0,
+            filename: None,
+            method: b"GET",
+            report: &report,
+            server_named: None,
+            path_as_is: false,
+            default_protocol: Some(b"http"),
+        };
+        let shown = |effective| {
+            let mut out = Vec::new();
+            let part = Part::Scheme;
+            value(Var::UrlPart { part, effective }, &facts)
+                .write(&mut out, Shape::Text)
+                .unwrap();
+            out
+        };
+        assert_eq!(shown(false), b"http");
+        assert_eq!(shown(true), b"");
+    }
 
     /// `%{certs}`: each line, the PEM's label dropped in any case, each
     /// ended by one newline; nothing for no chain.
@@ -1027,8 +1095,8 @@ mod tests {
     #[test]
     fn a_url_s_path_is_read_as_is_when_the_transfer_takes_it_so() {
         let url = b"http://example.com/a/../b";
-        assert_eq!(url_part(url, Part::Path, true).unwrap(), b"/a/../b");
-        assert_eq!(url_part(url, Part::Path, false).unwrap(), b"/b");
+        assert_eq!(url_part(url, Part::Path, true, None).unwrap(), b"/a/../b");
+        assert_eq!(url_part(url, Part::Path, false, None).unwrap(), b"/b");
     }
 
     /// The pieces of `format`, as text, the way C writes them for a
@@ -1113,6 +1181,7 @@ mod tests {
             report: &report,
             server_named: None,
             path_as_is: false,
+            default_protocol: None,
         };
         let mut out = Vec::new();
         value(lookup(name.as_bytes()).unwrap().var, &facts)
@@ -1136,6 +1205,7 @@ mod tests {
             report: &report,
             server_named: None,
             path_as_is: false,
+            default_protocol: None,
         };
         let mut out = Vec::new();
         json(&facts, &mut out).unwrap();
@@ -1264,6 +1334,7 @@ mod tests {
             report: &report,
             server_named: None,
             path_as_is: false,
+            default_protocol: None,
         };
         let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
         write_to(format.as_bytes(), &facts, &mut stdout, &mut stderr);
@@ -1523,6 +1594,7 @@ mod tests {
                 report: &report,
             server_named: None,
             path_as_is: false,
+            default_protocol: None,
             };
             let store = HeaderStore::of_requests(&[
                 &[b"Name: one\r\n", b"name: two\r\n"],

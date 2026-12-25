@@ -3811,6 +3811,7 @@ fn finish(
             report: easy.report(),
             server_named: Some(&run.server_named),
             path_as_is: op.path_as_is,
+            default_protocol: op.default_protocol.map(|d| d.given),
         };
         write_out::write(format.bytes(), &facts, run.stdout);
     }

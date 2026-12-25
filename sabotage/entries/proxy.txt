@@ -535,17 +535,16 @@ witness: curl-core proto::http::tests::a_connection_is_not_open_until_its_proxy_
 file: crates/curl-core/src/multi/state.rs
 witness: curl-core proto::http::tests::a_transfer_removed_mid_connect_leaves_no_connection_to_reuse
 --- old
-                Done::unmade(c, Ok(()))
+    let asked = match lease.is_up() {
 --- new
-                let mut c = c;
-                let promoted = c.lease.setup().is_some_and(|s| s.handshake.is_some());
-                if promoted {
-                    c.lease.handshaken();
-                }
-                Done {
-                    premature: !promoted,
-                    ..Done::unmade(c, Ok(()))
-                }
+    let premature = match lease.setup().is_some_and(|s| s.handshake.is_some()) {
+        true => {
+            lease.handshaken();
+            false
+        }
+        false => premature,
+    };
+    let asked = match lease.is_up() {
 
 === the tunnel reads the proxy's answer a byte at a time, as C does
 file: crates/curl-core/src/multi/state/tunnel.rs

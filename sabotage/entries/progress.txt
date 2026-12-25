@@ -223,7 +223,7 @@ witness: curl-core proto::http::tests::tls::a_transfer_removed_mid_response_hear
         && done != Err(ErrorKind::AbortedByCallback)
 --- new
     if d.proto.is_some()
-        && !d.premature
+        && d.reached == Reached::Exchanged
         && done != Err(ErrorKind::AbortedByCallback)
 
 === a transfer removed hears its progress with its TLS objects out of reach
@@ -249,7 +249,7 @@ features: test-util,debug-hooks
 
 === a transfer failing before DO gets the request's times
 file: crates/curl-core/src/multi/state.rs
-witness: curl-core multi::tests::a_transfer_failing_before_its_request_gets_no_request_times
+witness: curl-core proto::http::tests::multi_trace::a_refused_connect_is_done_with_in_failed
 --- old
     if (MState::Do..MState::Did).contains(&from) {
 --- new

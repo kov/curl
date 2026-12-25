@@ -1038,6 +1038,44 @@ fn a_transfer_after_a_refused_one_reads_its_netrc_again() {
     );
 }
 
+/// A transfer taken out while it waits for a connection to come free has
+/// read its `.netrc` too, and ends with none: the handle's next reads the
+/// file as it is then (`Curl_pretransfer`'s `Curl_netrc_cleanup`).
+#[test]
+fn a_transfer_taken_out_of_pending_reads_its_netrc_again() {
+    let path = std::env::temp_dir().join(format!("curl-core-taken-netrc-{}", std::process::id()));
+    std::fs::write(&path, b"machine 127.0.0.1 login u password p\n").unwrap();
+    let reply: &[u8] = b"HTTP/1.0 200 OK\r\nContent-Length: 2\r\n\r\nok";
+    let talks = [0, 1].map(|_| Conversation::replies(&[reply], true));
+    // The first connects late, so the second waits for it.
+    let late = Peer::AcceptsAfter(Duration::from_millis(5));
+    let mut m = serving(late, &[&talks[0], &talks[1]]);
+    m.conn_limits_mut().max_host = std::num::NonZeroU32::new(1);
+    let [first, second] = [0, 1].map(|_| {
+        let mut e = Easy::new();
+        let o = e.options_mut();
+        let url = format!("http://127.0.0.1:{PORT}/");
+        o.set_url(Some(url.as_bytes())).unwrap();
+        let netrc = o.netrc.make_mut().unwrap();
+        netrc.mode = crate::options::NetrcMode::Required;
+        netrc.file = Some(path.as_os_str().as_encoded_bytes().to_vec());
+        m.add(Box::new(e), (), &mut NoEvents).unwrap()
+    });
+    m.perform(&mut NoEvents).unwrap();
+    assert_eq!(m.census().pending, 1);
+    let taken = m.remove(second, &mut NoEvents).unwrap().easy;
+    std::fs::write(&path, b"machine 127.0.0.1 login n password q\n").unwrap();
+    let ran = drive_to_completion(&mut m, first, &mut NoEvents).unwrap();
+    assert_eq!(ran, Ok(()));
+    let again = m.add(taken, (), &mut NoEvents).unwrap();
+    let ran = drive_to_completion(&mut m, again, &mut NoEvents).unwrap();
+    std::fs::remove_file(&path).unwrap();
+    assert_eq!(ran, Ok(()));
+    // `n:q`.
+    let sent = String::from_utf8(talks[1].received()).unwrap();
+    assert!(sent.contains("\r\nAuthorization: Basic bjpx\r\n"), "{sent}");
+}
+
 /// A body whose read callback aborts at once.
 struct AbortsRead;
 

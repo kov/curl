@@ -58,9 +58,9 @@ features: test-util debug-hooks
 --- new
                             &[b"[NETRC] could not load '", path.to_bytes(), b"'"][..0],
 
-=== a transfer goes by the .netrc a refused one read
+=== a transfer goes by the .netrc one taken out as it waited read
 file: crates/curl-core/src/multi/state/leg.rs
-witness: curl-core proto::http::tests::multi_trace::a_transfer_after_a_refused_one_reads_its_netrc_again
+witness: curl-core proto::http::tests::multi_trace::a_transfer_taken_out_of_pending_reads_its_netrc_again
 --- old
     cx.easy_mut().netrc.clear();
     run.retries = 0;

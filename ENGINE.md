@@ -5778,7 +5778,7 @@ peer gets a protocol error, not an out-of-memory one.
   that what is refused is the library's.
 - Budgets count allocations on the test's thread (`curl_alloc::track::count_allocations`). They
   are set as each scenario lands, at what this design calls for: the first, a plain GET over
-  `FakeNet`, is fixed beside the test (`GET_BUDGET`) at 43, some of these taking more than one: the multi, and the test's clock,
+  `FakeNet`, is fixed beside the test (`GET_BUDGET`) at 37, some of these taking more than one: the multi, and the test's clock,
   shared with the QUIC connections the multi makes (a build without `test-util` reads the system
   clock and holds none); the easy's URL, user
   agent and handlers; the transfer's place in the multi and its slot, boxed so the table's
@@ -5792,7 +5792,7 @@ peer gets a protocol error, not an out-of-memory one.
   header store. `Stream`, `Sock`, `Closer::System`, `Home` and an empty
   `LayerStack` allocate nothing, so step 40 leaves the budget as it is.
 - The core's own part of an HTTPS GET is pinned over the fake TLS library
-  (`HTTPS_FAKE_GET_BUDGET`, 52): the plain GET's 43, then the connection's `TlsIdentity`, made
+  (`HTTPS_FAKE_GET_BUDGET`, 47): the plain GET's 37, then the connection's `TlsIdentity`, made
   as it is set up, the handshake under way, the library's session (the fake's one box), its
   layer, the stream's layer stack and its list, the multi's `TlsShared` with the fake's state
   in its box, and the key the connection's sessions are kept by. The same GET is run with each
@@ -5800,7 +5800,7 @@ peer gets a protocol error, not an out-of-memory one.
   connection's shutdown, as the multi goes, finishes in its one try and joins no set.
   A plain GET makes no TLS group, identity or layer.
 - An HTTP/2 GET by prior knowledge over the fake HTTP/2 library, its head of eight fields of
-  a usual length, is pinned at its measured 57 (`H2_GET_BUDGET`): the plain GET's own beside
+  a usual length, is pinned at its measured 48 (`H2_GET_BUDGET`): the plain GET's own beside
   the session, its stream and the request's fields. Its fields' lines, read and stored, grow
   no buffer but the connection's line, which grows to the longest; a body's DATA frames
   allocate nothing of their own (`an_http_2_body_s_frames_allocate_nothing`).
@@ -5811,8 +5811,8 @@ peer gets a protocol error, not an out-of-memory one.
   tracker (curl-core's `test-util` turns curl-alloc's on), as a real library's memory is its
   own. A refusal inside the library's read callbacks fails the read, and the transfer with
   `RecvError`, as C fails any callback's failure (`cf_ngtcp2_recv`); those runs take it beside
-  `OutOfMemory`. The GET is pinned at its measured 62 allocations (`H3_GET_BUDGET`), not yet
-  itemised against the HTTPS GET's 52.
+  `OutOfMemory`. The GET is pinned at its measured 58 allocations (`H3_GET_BUDGET`), not yet
+  itemised against the HTTPS GET's 47.
 - Over OpenSSL, `crates/curl-openssl/tests/peer.rs` pins three, as the core cannot depend on
   the binding; OpenSSL's own allocations are libc's, not counted, as C's tracker does not count
   them, and the ALPN list and trace text are on the stack:

@@ -40,8 +40,9 @@ pub(super) fn pretransfer<H: Host>(
         cx.easy_mut().options_mut().keep_url_text(text);
         copy
     });
-    // A transfer refused before it had a connection to end with leaves
-    // the `.netrc` it read, which this one is to read as it is now.
+    // A transfer taken out of the multi as it waited for a connection
+    // leaves the `.netrc` it read, which this one is to read as it is now
+    // (`Curl_pretransfer`'s `Curl_netrc_cleanup`).
     cx.easy_mut().netrc.clear();
     run.retries = 0;
     run.first.reset();

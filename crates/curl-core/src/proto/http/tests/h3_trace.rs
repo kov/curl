@@ -1530,6 +1530,66 @@ fn a_transfer_paused_with_its_response_in_waits_on_nothing() {
     );
 }
 
+/// A transfer paused both ways with its response in, its body not yet
+/// sent, waits on nothing though its connection, an ngtcp2 proxy's
+/// tunnel, is kept up: HTTP asks to read through a pause only while a
+/// response is to come (`Curl_http_perform_pollset`'s
+/// `CURL_REQ_WANT_RECV`).
+#[test]
+fn a_paused_upload_with_its_response_in_waits_on_nothing() {
+    struct PausesRead;
+    impl crate::handler::ReadHandler for PausesRead {
+        fn read(&self, _: &mut crate::multi::TransferCx<'_>, _: &mut [u8]) -> crate::handler::Read {
+            crate::handler::Read::Pause
+        }
+    }
+    let response = b"HTTP/1.1 200 OK\r\nContent-Length: 3\r\n\r\nok\n".to_vec();
+    let script = tunnel_script(b"200", vec![Told::Data(0, response)]);
+    let mut m = quic_server(&[b"server flight", b"connect answer", b"response"]);
+    let mut e = tracing(FakeTls::new().unwrap(), &script);
+    let seen = Seen::default();
+    let o = e.options_mut();
+    o.set_url(Some(b"http://origin.example/p")).unwrap();
+    o.set_proxy_url(Some(format!("https://localhost:{PORT}").into_bytes()))
+        .unwrap();
+    let proxy = o.proxy.make_mut().unwrap();
+    proxy.kind = crate::options::ProxyType::Https3;
+    proxy.tunnel = true;
+    o.output.verbose = true;
+    o.limits.total = crate::time::TimeLimit::from_millis(100_000);
+    o.method = Method::Post;
+    o.upload = crate::options::UploadSource::Read {
+        handler: Handler::read(PausesRead).unwrap(),
+        rewind: None,
+        size: Some(3),
+    };
+    let pauses = PausesFirst::default();
+    o.callbacks.write = Some(Handler::write(pauses.clone()).unwrap());
+    o.callbacks
+        .rare
+        .set(
+            |r| &mut r.debug,
+            Some(Handler::debug(seen.clone()).unwrap()),
+        )
+        .unwrap();
+    let id = m.add(Box::new(e), (), &mut NoEvents).unwrap();
+    for _ in 0..30 {
+        let ended = crate::multi::drive_round(&mut m, id, &mut NoEvents).unwrap();
+        assert_eq!(ended, None, "{:#?}", seen.text());
+    }
+    assert_eq!(*pauses.0.lock().unwrap(), 1, "paused at the body");
+    let text = seen.text();
+    let paused: Vec<&String> = text
+        .iter()
+        .filter(|l| l.contains("[PERFORMING] pollset[") && l.contains("paused 1/1"))
+        .collect();
+    assert!(!paused.is_empty(), "{text:#?}");
+    assert!(
+        paused.iter().all(|l| l.contains("pollset[], ")),
+        "{paused:#?}"
+    );
+}
+
 /// A paused transfer whose connection fails as it is kept up ends there,
 /// with what the receive failed with, as `Curl_sendrecv`'s failure, not
 /// made again: bytes came for it.

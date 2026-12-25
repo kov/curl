@@ -837,6 +837,28 @@ fn through_a_library_a_setup_failed_closes_each_resolve_as_it_is_shut_down() {
     );
 }
 
+/// The same over DoH, AAAA's probe still out beside the connection's
+/// handshake: said done with right after the record of its resolve is
+/// told the transfer is done (`Curl_async_shutdown`'s `Curl_doh_cleanup`).
+#[test]
+fn over_doh_a_setup_failed_says_the_probe_still_out_done() {
+    let said = transfer_ending(&Backend::Doh, false, Some(150), |_, _| {}, |_, _| {});
+    let ended = said
+        .iter()
+        .position(|l| l.contains("multi_done: status: 28"))
+        .unwrap_or_else(|| panic!("the transfer timed out: {said:#?}"));
+    let probes: Vec<&str> = said[ended..]
+        .iter()
+        .map(String::as_str)
+        .filter(|l| l.ends_with(" shutdown async") || l.ends_with("probe done"))
+        .collect();
+    assert_eq!(
+        probes[..2],
+        ["[DNS] [2] shutdown async", "[DNS] [DoH] probe done"],
+        "{said:#?}"
+    );
+}
+
 /// Whether the name's timer is armed as each of the transfer's pollsets
 /// is said in `state`, past line `from`: the timers armed are said right
 /// after it.

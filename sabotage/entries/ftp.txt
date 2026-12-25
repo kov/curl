@@ -570,7 +570,7 @@ features: test-util
 --- old
             names.chain_connected(holder, &mut DriveCx::new(cx, None));
 --- new
-            if holder != Holder::Addresses(ConnRank::Second) {
+            if holder != crate::conn::asyncs::Holder::Addresses(ConnRank::Second) {
                 names.chain_connected(holder, &mut DriveCx::new(cx, None));
             }
 

@@ -1687,6 +1687,7 @@ impl ProtoState {
     }
 
     /// Whether the request holds output for the application.
+    #[cfg(debug_assertions)]
     pub(crate) fn holds_output(&self) -> bool {
         if let Some(base) = self.base() {
             return base.pipeline.holds_output();

@@ -1,7 +1,8 @@
 //! The multi's invariants, recomputed from scratch and compared with what
 //! the multi keeps up to date, after every call in the debug build.
 
-use super::{Host, Multi, RecvPause, TransferState};
+use super::{Host, Multi, TransferState};
+use crate::deliver::RecvPause;
 
 /// Where the multi is when checked.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

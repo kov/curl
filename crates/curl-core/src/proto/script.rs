@@ -122,6 +122,7 @@ impl Player {
         !self.uploaded && wants_send(options)
     }
 
+    #[cfg(debug_assertions)]
     pub(crate) fn holds_output(&self) -> bool {
         self.pipeline.holds_output()
     }

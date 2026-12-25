@@ -202,6 +202,7 @@ impl Request {
 
     /// Whether output is held, the application having paused receiving: a
     /// write itself cannot ask for a pause.
+    #[cfg(debug_assertions)]
     pub(crate) fn holds_output(&self) -> bool {
         self.pipeline.holds_output()
     }

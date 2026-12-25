@@ -142,6 +142,7 @@ impl Gate {
         Ok(())
     }
 
+    #[cfg(any(debug_assertions, test))]
     pub(crate) fn holds_output(&self) -> bool {
         !self.held.is_empty()
     }

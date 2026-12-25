@@ -35,7 +35,7 @@ use crate::conn::io::{Events, Net, Socket, SocketKey, Waker};
 use crate::conn::shutdown::{Linger, ShutdownSet, WithSet};
 use crate::conn::{AddLimits, Caches, Pool};
 use crate::conn::{ConnId, Home};
-use crate::deliver::{Pause, RecvPause};
+use crate::deliver::Pause;
 use crate::easy::{Easy, EasyView};
 use crate::error::{ErrorKind, MultiErrorKind};
 use crate::handler::Handler;

@@ -486,6 +486,7 @@ impl Pipeline {
         result
     }
 
+    #[cfg(any(debug_assertions, test))]
     pub(crate) fn holds_output(&self) -> bool {
         self.out.holds_output()
             || self
@@ -1459,6 +1460,7 @@ impl ClientOut {
         }
     }
 
+    #[cfg(any(debug_assertions, test))]
     fn holds_output(&self) -> bool {
         matches!(self.state, OutState::Held(_))
     }

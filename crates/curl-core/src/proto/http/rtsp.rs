@@ -473,7 +473,7 @@ impl Request {
     pub(crate) fn rtsp<H: Host>(
         url: &crate::url::Url,
         to: super::super::Addressed<'_>,
-        before: super::super::Before<'_>,
+        before: &super::Inherited,
         cx: &mut StepCx<'_, H>,
     ) -> Result<Box<Request>, ErrorKind> {
         let mut request = Request::of_scheme(url, to, before, cx)?;

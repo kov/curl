@@ -504,14 +504,15 @@ impl Request {
             Some(TypeCode::Binary) => prefer_ascii = false,
             None => {}
         }
+        let (upload, no_body) = (base.uploads(), base.method() == Method::Head);
         Ok(Request {
             base,
             encoded,
             parsed: None,
             prefer_ascii,
             list_only,
-            upload: options.method == Method::Upload,
-            no_body: options.method == Method::Head,
+            upload,
+            no_body,
             transfer: Transfer::Body,
             download_size: Some(0),
             known_filesize: None,

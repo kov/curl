@@ -5269,7 +5269,8 @@ reads it before it checks the protocol: what is wrong with the origin fails firs
 file missing or malformed then fails the transfer with `ReadError`, and an entry not found is
 said, before the protocol is refused.
 What one request takes from the ones before it is on `Run`, reset at a transfer's start: the
-first origin and the method (C's `state.httpreq`), which any protocol's request reads, and
+first origin and the method (C's `state.httpreq`), which any protocol's request reads (its
+`RequestBase::method`, never the option, which may be set for the next transfer under way), and
 HTTP's own, `http1::follow::Inherited`, which the engine holds for HTTP and never reads:
 whether the custom method is still sent (`state.http_ignorecustom`), whether a response said
 HTTP/1.0 (`rcvd_min`, which makes the later requests HTTP/1.0; HTTP's `done` records it) and

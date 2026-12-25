@@ -110,9 +110,9 @@ file: crates/curl-core/src/proto/pop3.rs
 witness: curl-core proto::pop3::tests::over_the_wire::a_command_wanting_no_body_is_not_retried
 features: test-util
 --- old
-            no_body: cx.easy().options().method == crate::options::Method::Head,
+        let no_body = base.method() == crate::options::Method::Head;
 --- new
-            no_body: false,
+        let no_body = false;
 
 === a retry of a protocol without HTTP's follow is announced as another request
 file: crates/curl-core/src/proto/mod.rs
@@ -314,9 +314,9 @@ file: crates/curl-core/src/proto/mod.rs
 witness: curl-core proto::pop3::tests::over_the_wire::the_application_s_login_stays_with_the_first_host
 features: test-util
 --- old
-addressed(url, b"pop3", first, cx)?
+addressed(url, b"pop3", first, before.method, cx)?
 --- new
-addressed(url, b"pop3", &mut crate::auth::gate::FirstOrigin::fresh(), cx)?
+addressed(url, b"pop3", &mut crate::auth::gate::FirstOrigin::fresh(), before.method, cx)?
 
 === the connection's end marks every protocol's connection for closing
 file: crates/curl-core/src/conn/mux.rs

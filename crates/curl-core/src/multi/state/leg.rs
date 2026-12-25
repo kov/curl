@@ -883,11 +883,7 @@ fn set_out<H: Host>(run: &mut Run, cx: &mut StepCx<'_, H>, url: ParsedUrl) -> Tr
                 }
             });
             if ftp {
-                let before = Before {
-                    method: run.method,
-                    http: &run.http,
-                };
-                proto = match proto.forward_ftp(&url, before, cx) {
+                proto = match proto.forward_ftp(&url, &run.http, cx) {
                     Ok(proto) => proto,
                     Err(e) => return TransferState::Init.fail(e),
                 };

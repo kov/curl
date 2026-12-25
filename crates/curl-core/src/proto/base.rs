@@ -9,6 +9,7 @@ use crate::error::{ErrorKind, UrlErrorKind, url_error};
 use crate::multi::Host;
 use crate::multi::state::Origin;
 use crate::multi::state::StepCx;
+use crate::options::Method;
 use crate::url::{GetOptions, Part, Url};
 
 /// What `auth::gate` decides a gate with: made here alone, so a request's
@@ -46,13 +47,20 @@ pub(crate) struct RequestBase {
     /// The transfer's first origin, this request's own where it is the
     /// first. A stream the server pushes beside this request inherits it.
     first: Origin,
+    /// What the request asks, as it was made: a redirect may have turned
+    /// the application's into a GET, and its option may change under way.
+    method: Method,
 }
 
 impl RequestBase {
     /// A request to the peer it is addressed to, its gate decided for that
     /// peer by the first origin, with no credentials yet.
     pub(super) fn new(to: super::Addressed<'_>, pipeline: Pipeline) -> RequestBase {
-        let super::Addressed { peer, origins } = to;
+        let super::Addressed {
+            peer,
+            origins,
+            method,
+        } = to;
         let gate = origins.gate(&peer, GateKey(()));
         RequestBase {
             peer,
@@ -60,6 +68,7 @@ impl RequestBase {
             credentials: None,
             gate,
             first: origins.first().clone(),
+            method,
         }
     }
 
@@ -74,6 +83,7 @@ impl RequestBase {
             credentials: self.credentials,
             gate: self.gate,
             first: self.first,
+            method: self.method,
         }
     }
 
@@ -90,6 +100,16 @@ impl RequestBase {
     /// What may go to it.
     pub(super) fn gate(&self) -> &CredentialGate {
         &self.gate
+    }
+
+    /// The method the request was made with.
+    pub(super) fn method(&self) -> Method {
+        self.method
+    }
+
+    /// Whether it uploads (`state.upload`).
+    pub(super) fn uploads(&self) -> bool {
+        self.method == Method::Upload
     }
 
     /// The transfer's first origin.

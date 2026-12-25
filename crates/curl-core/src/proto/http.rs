@@ -30,6 +30,7 @@ use crate::upload::chain;
 use crate::upload::{self, Upload};
 use crate::url::{GetOptions, Part, SetOptions, Url};
 
+use super::ProtoStep;
 use super::base::RequestBase;
 use super::http1::chunked::{ChunkDecoder, ChunkError, ChunkEvent};
 use super::http1::fields;
@@ -39,7 +40,6 @@ use super::http1::request::{
     self, Accepted, Authorization, Conditional, Forwarding, ProxyAuthorization, RangeLine,
     RequestHead, SentIn, Typed,
 };
-use super::{Before, ProtoStep};
 use crate::auth::creds::{Credentials, Secret, Takes};
 use crate::auth::digest_sspi::SspiDigestNote;
 use crate::auth::gate::{Leave, OriginTrusted};
@@ -781,7 +781,7 @@ impl Request {
     pub(crate) fn new<H: Host>(
         url: &Url,
         to: super::Addressed<'_>,
-        before: Before<'_>,
+        before: &Inherited,
         cx: &mut StepCx<'_, H>,
     ) -> Result<Box<Request>, ErrorKind> {
         Request::of_scheme(url, to, before, cx)
@@ -793,7 +793,7 @@ impl Request {
     pub(crate) fn websocket<H: Host>(
         url: &Url,
         to: super::Addressed<'_>,
-        before: Before<'_>,
+        before: &Inherited,
         cx: &mut StepCx<'_, H>,
     ) -> Result<Box<Request>, ErrorKind> {
         let mut request = Request::of_scheme(url, to, before, cx)?;
@@ -816,7 +816,7 @@ impl Request {
     pub(super) fn of_scheme<H: Host>(
         url: &Url,
         to: super::Addressed<'_>,
-        before: Before<'_>,
+        before: &Inherited,
         cx: &mut StepCx<'_, H>,
     ) -> Result<Box<Request>, ErrorKind> {
         let scheme = to.peer.scheme();
@@ -834,7 +834,7 @@ impl Request {
     pub(crate) fn forwarding<H: Host>(
         url: &Url,
         base: RequestBase,
-        before: Before<'_>,
+        before: &Inherited,
         cx: &mut StepCx<'_, H>,
     ) -> Result<Box<Request>, ErrorKind> {
         let (peer, target) = Request::addressed(url, HTTP, cx)?;
@@ -852,7 +852,7 @@ impl Request {
         scheme: Scheme,
         base: RequestBase,
         target: Vec<u8>,
-        before: Before<'_>,
+        before: &Inherited,
         cx: &mut StepCx<'_, H>,
     ) -> Result<Box<Request>, ErrorKind> {
         let mut request = curl_alloc::try_box(Request::fresh(base, target, before))
@@ -872,7 +872,7 @@ impl Request {
     fn uncredentialed(
         url: &Url,
         to: super::Addressed<'_>,
-        before: Before<'_>,
+        before: &Inherited,
     ) -> Result<Request, ErrorKind> {
         let target = url.request_target().map_err(url_error)?;
         let pipeline = Pipeline::for_http(to.peer.scheme());
@@ -898,18 +898,19 @@ impl Request {
     /// A request on `base` for `target` not begun, with no credentials:
     /// made in place where it is to live, as it is large.
     #[inline(always)]
-    fn fresh(base: RequestBase, target: Vec<u8>, before: Before<'_>) -> Request {
+    fn fresh(base: RequestBase, target: Vec<u8>, before: &Inherited) -> Request {
+        let method = base.method();
         Request {
             base,
             target,
             forward_target: None,
             alt_used: None,
-            method: before.method,
-            custom: !before.http.ignore_custom,
-            no_expect: before.http.no_expect,
+            method,
+            custom: !before.ignore_custom,
+            no_expect: before.no_expect,
             closing: false,
             version: SentIn::Http11,
-            after_http10: before.http.http10,
+            after_http10: before.http10,
             out: Vec::new(),
             filled: 0,
             sent: 0,
@@ -930,7 +931,7 @@ impl Request {
             websocket: None,
             rtsp: None,
             unread: 0,
-            neg: before.http.neg,
+            neg: before.neg,
         }
     }
 

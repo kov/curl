@@ -105,10 +105,10 @@ witness: curl-core proto::file::tests::a_download_resumed_at_the_end_is_the_last
 file: crates/curl-core/src/proto/file.rs
 witness: curl-core proto::file::tests::a_head_request_is_the_headers
 --- old
-        if cx.easy().options().method == Method::Head {
+        if self.method == Method::Head {
             return Ok(DoStep::Did);
 --- new
-        if cx.easy().options().method == Method::Upload {
+        if self.method == Method::Upload {
             return Ok(DoStep::Did);
 
 === a zero byte in the path is a name

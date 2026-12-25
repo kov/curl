@@ -470,9 +470,9 @@ impl crate::multi::state::SetupLend for Lent<'_> {
 file: crates/curl-core/src/proto/mod.rs
 witness: curl-core proto::ftp::tests::tunnels_after_a_redirect_to_another_host_s_ftp_send_no_credentials
 --- old
-addressed(url, b"ftp", first, cx)?
+addressed(url, b"ftp", first, before.method, cx)?
 --- new
-addressed(url, b"ftp", &mut crate::auth::gate::FirstOrigin::fresh(), cx)?
+addressed(url, b"ftp", &mut crate::auth::gate::FirstOrigin::fresh(), before.method, cx)?
 
 === an accepted data connection is said to have a DNS filter connected
 file: crates/curl-core/src/multi/state/side.rs
@@ -1737,3 +1737,12 @@ witness: curl-core proto::ftp::list::tests::only_files_whose_names_match_are_kep
                 .is_some_and(|t| t.windows(4).any(|w| w == b" -> "));
 --- new
                 .is_some_and(|_| false);
+
+=== an upload a redirect turned into a GET is still sent to the FTP server
+file: crates/curl-core/src/proto/ftp.rs
+witness: curl-core proto::ftp::tests::an_upload_a_303_turned_into_a_get_downloads_from_ftp
+--- old
+        let (upload, no_body) = (base.uploads(), base.method() == Method::Head);
+--- new
+        let upload = options.method == Method::Upload;
+        let no_body = base.method() == Method::Head;

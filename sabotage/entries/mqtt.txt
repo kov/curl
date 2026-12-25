@@ -58,9 +58,9 @@ witness: curl-core proto::mqtt::tests::a_post_ends_once_its_disconnect_has_gone
 file: crates/curl-core/src/proto/mod.rs
 witness: curl-core proto::mqtt::tests::the_application_s_login_stays_with_the_first_host
 --- old
-addressed(url, b"mqtt", first, cx)?
+addressed(url, b"mqtt", first, before.method, cx)?
 --- new
-addressed(url, b"mqtt", &mut crate::auth::gate::FirstOrigin::fresh(), cx)?
+addressed(url, b"mqtt", &mut crate::auth::gate::FirstOrigin::fresh(), before.method, cx)?
 
 === a SUBACK read in parts ends the transfer
 file: crates/curl-core/src/proto/mqtt.rs

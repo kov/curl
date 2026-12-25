@@ -22,7 +22,7 @@ use crate::error::{ErrorKind, url_error};
 use crate::multi::Host;
 use crate::multi::state::{self, StepCx};
 use crate::multi::timers::{TimeLeft, TimerKind};
-use crate::options::{Method, TftpBlockSize};
+use crate::options::TftpBlockSize;
 use crate::progress;
 use crate::time::Instant;
 use crate::trace;
@@ -348,7 +348,7 @@ impl Request {
             ascii = false;
             path.truncate(path.len() - 11);
         }
-        let upload = options.method == Method::Upload;
+        let upload = base.uploads();
         Ok(Request {
             base,
             path,

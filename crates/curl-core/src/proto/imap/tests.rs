@@ -188,7 +188,11 @@ fn request() -> Request {
     let peer = curl_alloc::TryArc::try_new(peer).unwrap();
     let origins = first.lend(&peer, false);
     let pipeline = Pipeline::new(Reach::Network);
-    let to = crate::proto::Addressed { peer, origins };
+    let to = crate::proto::Addressed {
+        peer,
+        origins,
+        method: Method::Get,
+    };
     Request {
         base: crate::proto::base::RequestBase::new(to, pipeline),
         path: Vec::new(),

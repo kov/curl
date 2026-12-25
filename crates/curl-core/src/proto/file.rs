@@ -50,6 +50,8 @@ pub(crate) struct Faults {
 pub(crate) struct Request {
     /// The path, decoded, with a zero byte after it.
     path: Vec<u8>,
+    /// What the request asks (`state.upload`, `req.no_body`).
+    method: Method,
     /// Open to read, for anything but an upload; for an upload, open to
     /// write once the body's first read has gone well. On Windows a directory is not open, as it
     /// does not open there.
@@ -157,7 +159,11 @@ impl Request {
     /// The path `url` names, opened to read unless the request is an
     /// upload (`file_connect`). The host is not looked at: the URL's
     /// parser allows only this one.
-    pub(crate) fn open<H: Host>(url: &Url, cx: &mut StepCx<'_, H>) -> Result<Request, ErrorKind> {
+    pub(crate) fn open<H: Host>(
+        url: &Url,
+        method: Method,
+        cx: &mut StepCx<'_, H>,
+    ) -> Result<Request, ErrorKind> {
         // C asks for the path URL-encoded, which the parser has made it
         // already.
         let encoded = url.get(Part::Path, GetOptions::NONE).map_err(url_error)?;
@@ -170,13 +176,14 @@ impl Request {
         path.try_push(0).map_err(|_| ErrorKind::OutOfMemory)?;
         let mut request = Request {
             path,
+            method,
             file: None,
             buf: Vec::new(),
             pipeline: Pipeline::new(Reach::Local),
             doing: Doing::Start,
             sized: None,
         };
-        if cx.easy().options().method != Method::Upload {
+        if method != Method::Upload {
             match fs::open_read(request.c_path()) {
                 Ok(file) => request.file = Some(file),
                 // A directory does not open on Windows: it is listed by its
@@ -215,7 +222,7 @@ impl Request {
     /// piece, a piece, or its end.
     pub(crate) fn do_it<H: Host>(&mut self, cx: &mut StepCx<'_, H>) -> Result<DoStep, ErrorKind> {
         match std::mem::replace(&mut self.doing, Doing::Start) {
-            Doing::Start => match cx.easy().options().method {
+            Doing::Start => match self.method {
                 Method::Upload => self.upload(cx),
                 Method::Get | Method::Head | Method::Post => self.download(cx),
             },
@@ -304,7 +311,7 @@ impl Request {
         let mut expected = if is_dir { -1 } else { st_size };
         self.pipeline
             .announce_size(cx, u64::try_from(expected).ok());
-        if cx.easy().options().method == Method::Head {
+        if self.method == Method::Head {
             return Ok(DoStep::Did);
         }
         let Span {
@@ -411,7 +418,7 @@ impl Request {
         // bytes, wanted by none and after no head, are a weird reply. It
         // reads on, the size unknown, and delivers no more than the range
         // asks for (`maxdownload`).
-        let head = cx.easy().options().method == Method::Head;
+        let head = self.method == Method::Head;
         self.pipeline.expect(Expect {
             no_body: head,
             no_head: head,

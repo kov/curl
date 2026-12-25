@@ -362,6 +362,7 @@ impl Request {
             Err(crate::error::UrlErrorKind::NoOptions) => None,
             Err(e) => return Err(url_error(e)),
         };
+        let no_body = base.method() == crate::options::Method::Head;
         Ok(Request {
             base,
             path,
@@ -369,7 +370,7 @@ impl Request {
             custom: None,
             url_options,
             body: true,
-            no_body: cx.easy().options().method == crate::options::Method::Head,
+            no_body,
             receive: Receive::default(),
             eob: Eob::default(),
             in_place: Default::default(),

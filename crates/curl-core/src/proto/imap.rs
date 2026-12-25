@@ -315,13 +315,14 @@ impl Request {
             Err(crate::error::UrlErrorKind::NoOptions) => None,
             Err(e) => return Err(url_error(e)),
         };
+        let no_body = base.method() == Method::Head;
         Ok(Request {
             base,
             path,
             query,
             url_options,
             asked: Box::default(),
-            no_body: cx.easy().options().method == Method::Head,
+            no_body,
             nothing_after: false,
             receive: Receive::default(),
             sending: None,
@@ -986,11 +987,10 @@ impl Request {
         Ok(())
     }
 
-    /// Whether the transfer uploads (`state.upload`, or a MIME post).
-    fn uploads<H: Host>(cx: &StepCx<'_, H>) -> bool {
-        let options = cx.easy().options();
-        options.method == Method::Upload
-            || (options.method == Method::Post && matches!(options.upload, UploadSource::Mime(_)))
+    /// Whether the request uploads (`state.upload`, or a MIME post).
+    fn uploads<H: Host>(&self, cx: &StepCx<'_, H>) -> bool {
+        let mime = matches!(cx.easy().options().upload, UploadSource::Mime(_));
+        self.base.uploads() || (self.base.method() == Method::Post && mime)
     }
 
     /// Make the request's first command (`imap_perform`): `APPEND`, the
@@ -1013,7 +1013,7 @@ impl Request {
                 _ => false,
             }
         };
-        if Self::uploads(cx) {
+        if self.uploads(cx) {
             return self.append(cx, lease);
         }
         let (pc, mut carrier) = imap_of(lease);

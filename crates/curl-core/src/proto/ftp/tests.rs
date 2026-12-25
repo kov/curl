@@ -5957,6 +5957,55 @@ fn the_entry_path_is_reported_after_reuse() {
     );
 }
 
+/// An upload over HTTP answered 303 goes on as a GET (`state.httpreq`):
+/// sent to an FTP server, that downloads the file named and is given
+/// nothing of the upload. Answered 302, an upload stays one (`state.upload`
+/// as each request is made; run on the C build, both).
+#[test]
+fn an_upload_a_303_turned_into_a_get_downloads_from_ftp() {
+    use crate::options::{Follow, Method, UploadSource};
+    for (code, downloads) in [("303 See Other", true), ("302 Moved", false)] {
+        let moved = format!(
+            "HTTP/1.1 {code}\r\nLocation: ftp://127.0.0.1:{PORT}/f\r\nConnection: close\r\n\
+             Content-Length: 0\r\n\r\n"
+        );
+        let http = Conversation::new(moved.as_bytes(), true);
+        let mut replies: Vec<&'static [u8]> = vec![
+            b"220 hi\r\n",
+            b"331 password?\r\n",
+            b"230 in\r\n",
+            b"257 \"/\" is it\r\n",
+            b"229 ok (|||8022|)\r\n",
+            b"200 binary\r\n",
+        ];
+        if downloads {
+            replies.push(b"213 5\r\n");
+        }
+        replies.push(b"150 go\r\n");
+        let control = Conversation::replies(&replies, false).greeting();
+        let mut m = serving(&[&http, &control], &[]);
+        let (id, _, text) = added(&mut m, "http://127.0.0.1:PORT/a", |o| {
+            o.method = Method::Upload;
+            o.upload = UploadSource::Bytes(curl_alloc::TryArc::try_new(b"mine".to_vec()).unwrap());
+            o.http.follow = Follow::All;
+        });
+        let _ended = drive_to_completion(&mut m, id, &mut NoEvents);
+        let sent = received(&control);
+        assert_eq!(
+            sent.contains("RETR f\r\n"),
+            downloads,
+            "{sent}{}",
+            text.text()
+        );
+        assert_eq!(
+            sent.contains("STOR f\r\n"),
+            !downloads,
+            "{sent}{}",
+            text.text()
+        );
+    }
+}
+
 /// The FTP account and the command in place of `USER` are what the
 /// application said for the first origin: a server a redirect from HTTP
 /// on another host leads to is sent neither, as it is not sent the

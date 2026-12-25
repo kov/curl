@@ -2157,16 +2157,16 @@ impl Request {
         // A run of its own, as C's pushed handle is, whose first origin is
         // the request's it was promised on.
         let mut inherited_first = crate::auth::gate::FirstOrigin::inherited(first.clone());
-        let before = Before {
-            method: Method::Get,
-            http: &inherited,
-        };
         let of = if secured { HTTPS } else { HTTP };
         let peer = super::super::base::peer_of(url, of.name().as_bytes(), cx)?;
         let peer = curl_alloc::TryArc::try_new(peer).map_err(|_| ErrorKind::OutOfMemory)?;
         let origins = inherited_first.lend(&peer, false);
-        let to = super::super::Addressed { peer, origins };
-        let mut request = Request::uncredentialed(url, to, before)?;
+        let to = super::super::Addressed {
+            peer,
+            origins,
+            method: Method::Get,
+        };
+        let mut request = Request::uncredentialed(url, to, &inherited)?;
         let options = cx.easy().options();
         let (want, proxy_want) = (options.http.auth.0, options.proxy.auth.0);
         let generation = options.proxy.generation();

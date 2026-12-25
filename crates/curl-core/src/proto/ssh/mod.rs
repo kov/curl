@@ -725,13 +725,15 @@ impl Request {
         } else {
             options.range.as_deref().map(copy).transpose()?
         };
+        let head = crate::options::Method::Head;
+        let (upload, no_body) = (base.uploads(), base.method() == head);
         Ok(Request {
             base,
             setup: Some(SshSetup::find(cx)?),
             url_path,
             path: None,
-            upload: options.method == crate::options::Method::Upload,
-            no_body: options.method == crate::options::Method::Head,
+            upload,
+            no_body,
             readdir_count: 0,
             yielded: false,
             done_due: None,

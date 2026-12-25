@@ -367,6 +367,7 @@ impl Request {
             Err(crate::error::UrlErrorKind::NoOptions) => None,
             Err(e) => return Err(url_error(e)),
         };
+        let no_body = base.method() == Method::Head;
         Ok(Request {
             base,
             path,
@@ -376,7 +377,7 @@ impl Request {
             rcpt_last_error: 0,
             rcpt_had_ok: false,
             upload_size: None,
-            no_body: cx.easy().options().method == Method::Head,
+            no_body,
             nothing_after: false,
             sending: None,
             round: drive::Blocking::default(),
@@ -454,7 +455,7 @@ impl Request {
         // Asked of the options as they are now (`smtp_done`), not of the
         // recipients the request walked.
         let rcpts = &cx.easy().options().line.mail_rcpt;
-        if cx.easy().options().connect_only != ConnectOnly::No || !mails(cx, rcpts) {
+        if cx.easy().options().connect_only != ConnectOnly::No || !self.mails(cx, rcpts) {
             return self.finished(cx, Ok(()));
         }
         let (pc, _) = smtp_of(lease);
@@ -964,7 +965,7 @@ impl Request {
         self.rcpt_had_ok = false;
         self.rcpt_last_error = 0;
         let (pc, mut carrier) = smtp_of(lease);
-        if mails(cx, &cx.easy().options().line.mail_rcpt) {
+        if self.mails(cx, &cx.easy().options().line.mail_rcpt) {
             self.mail(cx, pc, &mut carrier)
         } else {
             self.command(cx, pc, &mut carrier)
@@ -1264,15 +1265,14 @@ impl Request {
         }
         self.nothing_after = pc.no_socket;
     }
-}
 
-/// Whether the transfer sends a mail (`state.upload`, or a MIME post,
-/// with recipients): else it sends a command.
-fn mails<H: Host>(cx: &StepCx<'_, H>, rcpts: &Lines) -> bool {
-    let options = cx.easy().options();
-    let uploads = options.method == Method::Upload
-        || (options.method == Method::Post && matches!(options.upload, UploadSource::Mime(_)));
-    uploads && !rcpts.is_empty()
+    /// Whether the request sends a mail (`state.upload`, or a MIME post,
+    /// with recipients): else it sends a command.
+    fn mails<H: Host>(&self, cx: &StepCx<'_, H>, rcpts: &Lines) -> bool {
+        let mime = matches!(cx.easy().options().upload, UploadSource::Mime(_));
+        let uploads = self.base.uploads() || (self.base.method() == Method::Post && mime);
+        uploads && !rcpts.is_empty()
+    }
 }
 
 /// `EHLO`, what the server offered and the login used forgotten

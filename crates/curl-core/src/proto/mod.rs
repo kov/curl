@@ -140,36 +140,54 @@ pub(super) fn transfer_peer<H: Host>(
     url_peer(target, url, scope, idn).map_err(|e| e.fail(cx))
 }
 
-/// Where a request over a network goes, and the transfer's first origin
-/// its gate is decided by: what the application said for that goes
-/// nowhere else.
+/// Where a request over a network goes and what it asks, and the
+/// transfer's first origin its gate is decided by: what the application
+/// said for that goes nowhere else.
 pub(crate) struct Addressed<'r> {
     pub(crate) peer: crate::multi::state::Origin,
     pub(crate) origins: Origins<'r>,
+    pub(crate) method: Method,
 }
 
 /// The peer of `url`, a URL of `scheme`, recorded as the transfer's first
 /// origin if it is the first request's (`state.initial_origin`, set in
 /// `url_set_data_origin_and_creds` as the origin is made, before the
 /// protocol is set up), with what its gate is decided by.
-pub(crate) fn addressed<'f, H: Host>(
+fn origin_of<'f, H: Host>(
     url: &Url,
     scheme: &[u8],
     first: &'f mut FirstOrigin,
     cx: &mut StepCx<'_, H>,
-) -> Result<Addressed<'f>, ErrorKind> {
+) -> Result<(crate::multi::state::Origin, Origins<'f>), ErrorKind> {
     let peer = base::peer_of(url, scheme, cx)?;
     let peer = TryArc::try_new(peer).map_err(|_| ErrorKind::OutOfMemory)?;
     let unrestricted = cx.easy().options().http.unrestricted_auth;
     let origins = first.lend(&peer, unrestricted);
-    Ok(Addressed { peer, origins })
+    Ok((peer, origins))
+}
+
+/// A request of `method` addressed to `url`'s origin ([`origin_of`]).
+fn addressed<'f, H: Host>(
+    url: &Url,
+    scheme: &[u8],
+    first: &'f mut FirstOrigin,
+    method: Method,
+    cx: &mut StepCx<'_, H>,
+) -> Result<Addressed<'f>, ErrorKind> {
+    let (peer, origins) = origin_of(url, scheme, first, cx)?;
+    Ok(Addressed {
+        peer,
+        origins,
+        method,
+    })
 }
 
 /// What a transfer's next request takes from the ones before it.
 #[derive(Clone, Copy)]
 pub(crate) struct Before<'r> {
     /// The method, which a redirect may have turned into a GET
-    /// (`state.httpreq`).
+    /// (`state.httpreq`): what every protocol goes by (`state.upload`),
+    /// not the application's option.
     pub(crate) method: Method,
     /// What HTTP's requests take from the ones before them.
     pub(crate) http: &'r Inherited,
@@ -698,10 +716,10 @@ pub(crate) fn netrc_unkept<H: Host>(
     let scheme = Scheme::named(&name);
     let takes = Takes::of(scheme);
     if let Some(scheme) = scheme.filter(|s| !s.no_network()) {
-        let to = addressed(url, scheme.name().as_bytes(), first, cx)?;
-        let gate = base::gate_at(to.origins, &to.peer);
+        let (peer, origins) = origin_of(url, scheme.name().as_bytes(), first, cx)?;
+        let gate = base::gate_at(origins, &peer);
         let credentials = request_credentials(cx, &gate, url, takes)?;
-        return with_netrc(credentials, to.peer.name(), takes, cx);
+        return with_netrc(credentials, peer.name(), takes, cx);
     }
     let credentials = request_credentials(cx, &base::gate_locally(), url, takes)?;
     let host = match url.get(Part::Host, GetOptions::NONE) {
@@ -857,38 +875,72 @@ impl ProtoState {
                 netrc_unkept(url, first, cx)?;
                 cx.mark_now(crate::report::Timer::PostQueue);
                 ProtoState::File(
-                    curl_alloc::try_box(file::Request::open(url, cx)?)
+                    curl_alloc::try_box(file::Request::open(url, before.method, cx)?)
                         .map_err(|_| ErrorKind::OutOfMemory)?,
                 )
             }
             b"http" => ProtoState::Http(
-                http::Request::new(url, addressed(url, b"http", first, cx)?, before, cx)?.into(),
+                http::Request::new(
+                    url,
+                    addressed(url, b"http", first, before.method, cx)?,
+                    before.http,
+                    cx,
+                )?
+                .into(),
             ),
             // Over TLS, if the handle has a TLS library: without one, it
             // is a scheme the build leaves out, as in C built without.
             b"https" if cx.easy().libraries().tls.is_some() => ProtoState::Http(
-                http::Request::new(url, addressed(url, b"https", first, cx)?, before, cx)?.into(),
+                http::Request::new(
+                    url,
+                    addressed(url, b"https", first, before.method, cx)?,
+                    before.http,
+                    cx,
+                )?
+                .into(),
             ),
             // A WebSocket is an HTTP/1.1 request until its 101.
             b"ws" => ProtoState::Http(
-                http::Request::websocket(url, addressed(url, b"ws", first, cx)?, before, cx)?
-                    .into(),
+                http::Request::websocket(
+                    url,
+                    addressed(url, b"ws", first, before.method, cx)?,
+                    before.http,
+                    cx,
+                )?
+                .into(),
             ),
             b"wss" if cx.easy().libraries().tls.is_some() => ProtoState::Http(
-                http::Request::websocket(url, addressed(url, b"wss", first, cx)?, before, cx)?
-                    .into(),
+                http::Request::websocket(
+                    url,
+                    addressed(url, b"wss", first, before.method, cx)?,
+                    before.http,
+                    cx,
+                )?
+                .into(),
             ),
             // RTSP is spoken through HTTP's request (`lib/rtsp.c`).
             b"rtsp" => ProtoState::Http(
-                http::Request::rtsp(url, addressed(url, b"rtsp", first, cx)?, before, cx)?.into(),
+                http::Request::rtsp(
+                    url,
+                    addressed(url, b"rtsp", first, before.method, cx)?,
+                    before.http,
+                    cx,
+                )?
+                .into(),
             ),
             b"rtsps" if cx.easy().libraries().tls.is_some() => ProtoState::Http(
-                http::Request::rtsp(url, addressed(url, b"rtsps", first, cx)?, before, cx)?.into(),
+                http::Request::rtsp(
+                    url,
+                    addressed(url, b"rtsps", first, before.method, cx)?,
+                    before.http,
+                    cx,
+                )?
+                .into(),
             ),
             b"imap" => ProtoState::Imap(
                 curl_alloc::try_box(imap::Request::new(
                     url,
-                    addressed(url, b"imap", first, cx)?,
+                    addressed(url, b"imap", first, before.method, cx)?,
                     cx,
                 )?)
                 .map_err(|_| ErrorKind::OutOfMemory)?,
@@ -896,7 +948,7 @@ impl ProtoState {
             b"imaps" if cx.easy().libraries().tls.is_some() => ProtoState::Imap(
                 curl_alloc::try_box(imap::Request::new(
                     url,
-                    addressed(url, b"imaps", first, cx)?,
+                    addressed(url, b"imaps", first, before.method, cx)?,
                     cx,
                 )?)
                 .map_err(|_| ErrorKind::OutOfMemory)?,
@@ -904,7 +956,7 @@ impl ProtoState {
             b"ftp" => ProtoState::Ftp(
                 curl_alloc::try_box(ftp::Request::new(
                     url,
-                    addressed(url, b"ftp", first, cx)?,
+                    addressed(url, b"ftp", first, before.method, cx)?,
                     cx,
                 )?)
                 .map_err(|_| ErrorKind::OutOfMemory)?,
@@ -912,7 +964,7 @@ impl ProtoState {
             b"ftps" if cx.easy().libraries().tls.is_some() => ProtoState::Ftp(
                 curl_alloc::try_box(ftp::Request::new(
                     url,
-                    addressed(url, b"ftps", first, cx)?,
+                    addressed(url, b"ftps", first, before.method, cx)?,
                     cx,
                 )?)
                 .map_err(|_| ErrorKind::OutOfMemory)?,
@@ -920,7 +972,7 @@ impl ProtoState {
             b"pop3" => ProtoState::Pop3(
                 curl_alloc::try_box(pop3::Request::new(
                     url,
-                    addressed(url, b"pop3", first, cx)?,
+                    addressed(url, b"pop3", first, before.method, cx)?,
                     cx,
                 )?)
                 .map_err(|_| ErrorKind::OutOfMemory)?,
@@ -928,7 +980,7 @@ impl ProtoState {
             b"pop3s" if cx.easy().libraries().tls.is_some() => ProtoState::Pop3(
                 curl_alloc::try_box(pop3::Request::new(
                     url,
-                    addressed(url, b"pop3s", first, cx)?,
+                    addressed(url, b"pop3s", first, before.method, cx)?,
                     cx,
                 )?)
                 .map_err(|_| ErrorKind::OutOfMemory)?,
@@ -936,7 +988,7 @@ impl ProtoState {
             b"smtp" => ProtoState::Smtp(
                 curl_alloc::try_box(smtp::Request::new(
                     url,
-                    addressed(url, b"smtp", first, cx)?,
+                    addressed(url, b"smtp", first, before.method, cx)?,
                     cx,
                 )?)
                 .map_err(|_| ErrorKind::OutOfMemory)?,
@@ -944,7 +996,7 @@ impl ProtoState {
             b"smtps" if cx.easy().libraries().tls.is_some() => ProtoState::Smtp(
                 curl_alloc::try_box(smtp::Request::new(
                     url,
-                    addressed(url, b"smtps", first, cx)?,
+                    addressed(url, b"smtps", first, before.method, cx)?,
                     cx,
                 )?)
                 .map_err(|_| ErrorKind::OutOfMemory)?,
@@ -956,7 +1008,7 @@ impl ProtoState {
                 if cx.easy().libraries().ldap.is_some()
                     && (scheme == b"ldap" || cx.easy().libraries().tls.is_some()) =>
             {
-                let to = addressed(url, scheme, first, cx)?;
+                let to = addressed(url, scheme, first, before.method, cx)?;
                 match cx.easy().libraries().ldap {
                     Some(LdapLibrary::Local(library)) => ProtoState::LdapLocal(
                         curl_alloc::try_box(ldap::local::Request::new(library, url, to, cx)?)
@@ -972,7 +1024,7 @@ impl ProtoState {
             b"scp" if cx.easy().libraries().ssh.is_some() => ProtoState::Ssh(
                 curl_alloc::try_box(ssh::Request::new(
                     url,
-                    addressed(url, b"scp", first, cx)?,
+                    addressed(url, b"scp", first, before.method, cx)?,
                     cx,
                 )?)
                 .map_err(|_| ErrorKind::OutOfMemory)?,
@@ -980,7 +1032,7 @@ impl ProtoState {
             b"sftp" if cx.easy().libraries().ssh.is_some() => ProtoState::Ssh(
                 curl_alloc::try_box(ssh::Request::new(
                     url,
-                    addressed(url, b"sftp", first, cx)?,
+                    addressed(url, b"sftp", first, before.method, cx)?,
                     cx,
                 )?)
                 .map_err(|_| ErrorKind::OutOfMemory)?,
@@ -990,7 +1042,7 @@ impl ProtoState {
                 ProtoState::Dict(
                     curl_alloc::try_box(dict::Request::new(
                         url,
-                        addressed(url, b"dict", first, cx)?,
+                        addressed(url, b"dict", first, before.method, cx)?,
                     )?)
                     .map_err(|_| ErrorKind::OutOfMemory)?,
                 )
@@ -1000,7 +1052,7 @@ impl ProtoState {
                 ProtoState::Gopher(
                     curl_alloc::try_box(gopher::Request::new(
                         url,
-                        addressed(url, b"gopher", first, cx)?,
+                        addressed(url, b"gopher", first, before.method, cx)?,
                     )?)
                     .map_err(|_| ErrorKind::OutOfMemory)?,
                 )
@@ -1010,7 +1062,7 @@ impl ProtoState {
                 ProtoState::Gopher(
                     curl_alloc::try_box(gopher::Request::new(
                         url,
-                        addressed(url, b"gophers", first, cx)?,
+                        addressed(url, b"gophers", first, before.method, cx)?,
                     )?)
                     .map_err(|_| ErrorKind::OutOfMemory)?,
                 )
@@ -1018,7 +1070,7 @@ impl ProtoState {
             b"mqtt" => ProtoState::Mqtt(
                 curl_alloc::try_box(mqtt::Request::new(
                     url,
-                    addressed(url, b"mqtt", first, cx)?,
+                    addressed(url, b"mqtt", first, before.method, cx)?,
                     cx,
                 )?)
                 .map_err(|_| ErrorKind::OutOfMemory)?,
@@ -1026,7 +1078,7 @@ impl ProtoState {
             b"mqtts" if cx.easy().libraries().tls.is_some() => ProtoState::Mqtt(
                 curl_alloc::try_box(mqtt::Request::new(
                     url,
-                    addressed(url, b"mqtts", first, cx)?,
+                    addressed(url, b"mqtts", first, before.method, cx)?,
                     cx,
                 )?)
                 .map_err(|_| ErrorKind::OutOfMemory)?,
@@ -1034,7 +1086,7 @@ impl ProtoState {
             b"telnet" => ProtoState::Telnet(
                 curl_alloc::try_box(telnet::Request::new(
                     url,
-                    addressed(url, b"telnet", first, cx)?,
+                    addressed(url, b"telnet", first, before.method, cx)?,
                     cx,
                 )?)
                 .map_err(|_| ErrorKind::OutOfMemory)?,
@@ -1044,7 +1096,7 @@ impl ProtoState {
                 ProtoState::Tftp(
                     curl_alloc::try_box(tftp::Request::new(
                         url,
-                        addressed(url, b"tftp", first, cx)?,
+                        addressed(url, b"tftp", first, before.method, cx)?,
                         cx,
                     )?)
                     .map_err(|_| ErrorKind::OutOfMemory)?,
@@ -1262,7 +1314,7 @@ impl ProtoState {
     pub(crate) fn forward_ftp<H: Host>(
         self,
         url: &Url,
-        before: Before<'_>,
+        before: &Inherited,
         cx: &mut StepCx<'_, H>,
     ) -> Result<ProtoState, ErrorKind> {
         match self {

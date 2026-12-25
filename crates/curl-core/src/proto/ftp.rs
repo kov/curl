@@ -3013,7 +3013,6 @@ impl Request {
         cx: &mut StepCx<'_, H>,
         _: &mut ConnLease,
     ) -> Result<ProtoStep, ErrorKind> {
-        self.base.pipeline.flush(cx)?;
         match self.with_data(|r, data| r.exchange(cx, data)) {
             Some(step) => step,
             None => Ok(ProtoStep::Done),

@@ -130,11 +130,9 @@ impl Player {
         &mut self.pipeline
     }
 
-    /// Replay what is held, then play the rest of the script, each piece
-    /// while its direction is not paused; done at its end, once nothing is
-    /// held.
+    /// Play the rest of the script, each piece while its direction is not
+    /// paused; done at its end, once nothing is held.
     pub(crate) fn step<H: Host>(&mut self, cx: &mut StepCx<'_, H>) -> Result<ProtoStep, ErrorKind> {
-        self.pipeline.flush(cx)?;
         loop {
             // Read again for every piece: a handler may change the options.
             let Some(script) = cx.easy().options().script.clone() else {
@@ -147,7 +145,7 @@ impl Player {
                 return Ok(ProtoStep::Blocked);
             }
             let Some(piece) = piece else {
-                // The flush above delivered it all, or the pause stopped us.
+                // What was held was handed on, or the pause stopped us.
                 assert!(!self.pipeline.holds_output(), "done with output held");
                 return Ok(ProtoStep::Done);
             };

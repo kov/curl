@@ -2192,7 +2192,6 @@ impl Request {
         if libssh2::ssh2_on(lease.conn().line()).is_some() {
             return self.step2(cx, lease);
         }
-        self.base.pipeline.flush(cx)?;
         let sc = ssh_of(lease);
         if self.receiving {
             let read = self.read_body(cx, sc);

@@ -1432,28 +1432,18 @@ impl<H: Host> Multi<H> {
     }
 
     /// Pause or unpause a transfer's directions from outside its handlers
-    /// (`curl_easy_pause`): an unpause replays held output before it
-    /// returns, and a change that leaves it running tells the timer.
+    /// (`curl_easy_pause`): what an unpause lets go is handed on as the
+    /// transfer next runs, and a change that leaves it running tells the
+    /// timer.
     pub fn pause(
         &mut self,
         id: TransferId,
         req: PauseRequest,
         ev: &mut dyn MultiEvents<H>,
     ) -> Result<(), ErrorKind> {
-        self.pause_replaying(id, req, Replay::AtOnce, ev)
-    }
-
-    /// As `pause`, held output replayed `when` says.
-    pub(crate) fn pause_replaying(
-        &mut self,
-        id: TransferId,
-        req: PauseRequest,
-        when: Replay,
-        ev: &mut dyn MultiEvents<H>,
-    ) -> Result<(), ErrorKind> {
         let now = self.clock.now();
         let was = self.slots.get(id).map(|s| s.pause);
-        let result = pause_transfer(&mut self.rest(now, ev), id, req, when);
+        let result = pause_transfer(&mut self.rest(now, ev), id, req);
         // The timer hears only of a change: one that leaves the transfer
         // running, which it marks dirty (easy.c:1229).
         let timer = self
@@ -2316,29 +2306,14 @@ fn number<H: Host>(slots: &mut Slots<H>, pool: &mut Pool, id: TransferId) {
     easy.report_mut().forget_conn();
 }
 
-/// When an unpause replays the output a transfer holds.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Replay {
-    /// Before the unpause returns: nothing runs on the multi.
-    AtOnce,
-    /// At the transfer's next step, which the unpause marks to run: from
-    /// inside a handler or the notify callback, so no handler is called
-    /// inside another (`Curl_xfer_pause_recv`'s `flush`, false when
-    /// `Curl_api_is_in_callback`).
-    AtItsStep,
-}
-
-/// Pause or unpause transfer `id` (the core of `curl_easy_pause`). An
-/// unpause of held output replays it as `when` says, at once only if the
-/// transfer's run is in its slot; if it is out (the transfer is being
-/// stepped, or replayed already), the replay sees the change before its
-/// next entry. A failed replay leaves the output failed, and the transfer
-/// fails at its next step.
+/// Pause or unpause transfer `id` (the core of `curl_easy_pause`).
+/// Output held is handed on as the transfer next runs, which an unpause
+/// marks it to: no handler is called here, inside another perhaps
+/// (`Curl_xfer_pause_recv`).
 fn pause_transfer<H: Host>(
     rest: &mut EngineRest<'_, H>,
     id: TransferId,
     req: PauseRequest,
-    when: Replay,
 ) -> Result<(), ErrorKind> {
     let Some(slot) = rest.tell.slots.app_mut(id) else {
         return Err(ErrorKind::BadFunctionArgument);
@@ -2348,7 +2323,6 @@ fn pause_transfer<H: Host>(
         return Err(ErrorKind::BadFunctionArgument);
     }
     let was = slot.pause;
-    let was_held = was.recv == RecvPause::Held;
     slot.pause.apply(req);
     // A pause a reader asked for is lifted: each reader hears of it
     // (`Curl_creader_unpause`).
@@ -2380,40 +2354,25 @@ fn pause_transfer<H: Host>(
         }
         None => slot.judge_pause = true,
     }
-    let replay = was_held && slot.pause.recv == RecvPause::Running && when == Replay::AtOnce;
-    // The connection hears of a change to receiving, once held output is
-    // replayed (`Curl_xfer_pause_recv`).
+    // The connection hears of a change to receiving
+    // (`Curl_xfer_pause_recv`).
     let paused = slot.pause.recv_paused();
     let tell = (was.recv_paused() != paused).then_some(paused);
-    let run = if replay || tell.is_some() {
-        slot.run.take()
-    } else {
-        None
-    };
+    if tell == Some(false) {
+        rest.dirty.insert(id.index());
+    }
+    let run = tell.and_then(|_| slot.run.take());
     if let Some(readers) = unpaused {
         let mut cx = StepCx::new(id, rest.reborrow());
         readers.trace_unpause(&mut cx);
     }
-    let Some(mut run) = run else {
+    let (Some(mut run), Some(paused)) = (run, tell) else {
         return Ok(());
     };
     let mut cx = StepCx::new(id, rest.reborrow());
-    let replayed = if replay {
-        state::flush(&mut run, &mut cx)
-    } else {
-        Ok(())
-    };
-    if let Some(paused) = tell {
-        // A replay its handler paused again told the connection so as it
-        // paused (`cw_out`'s `Curl_xfer_pause_recv`), before the unpause
-        // does, whatever the replay came to.
-        if !paused && cx.pause().recv == RecvPause::Held {
-            run.state.data_pause(&mut cx, true);
-        }
-        run.state.data_pause(&mut cx, paused);
-    }
+    run.state.data_pause(&mut cx, paused);
     put_back(rest.tell.slots, rest.dirty, id, run);
-    replayed
+    Ok(())
 }
 
 /// The TLS library's objects of the connection transfer `id`, whose run

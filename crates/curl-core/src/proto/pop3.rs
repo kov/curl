@@ -435,7 +435,6 @@ impl Request {
         cx: &mut StepCx<'_, H>,
         lease: &mut ConnLease,
     ) -> Result<ProtoStep, ErrorKind> {
-        self.base.pipeline.flush(cx)?;
         let mut sink = Body {
             pipeline: &mut self.base.pipeline,
             eob: &mut self.eob,

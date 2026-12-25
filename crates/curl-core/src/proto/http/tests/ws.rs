@@ -395,9 +395,7 @@ fn an_empty_frame_paused_on_is_given_again() {
 }
 
 /// A frame that fails to decode as held output is replayed fails the
-/// transfer, though the replay came from outside its step and told only
-/// the unpause: the failure stays, and every later write and flush meets
-/// it (`ws_cw_ctx`'s `result`).
+/// transfer (`ws_cw_flush`).
 #[test]
 fn a_decode_failure_in_a_replay_fails_the_transfer() {
     let mut reply = SWITCH.to_vec();
@@ -415,11 +413,7 @@ fn a_decode_failure_in_a_replay_fails_the_transfer() {
         m.perform(&mut NoEvents).unwrap();
     }
     assert!(m.info_read().is_none(), "held by the pause");
-    assert_eq!(
-        m.pause(id, PauseRequest::CONT, &mut NoEvents),
-        Err(ErrorKind::RecvError),
-        "the replay meets the bad frame"
-    );
+    m.pause(id, PauseRequest::CONT, &mut NoEvents).unwrap();
     let mut result = None;
     for _ in 0..100 {
         m.perform(&mut NoEvents).unwrap();

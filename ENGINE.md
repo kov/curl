@@ -957,7 +957,7 @@ per-transfer state lives in its `Curl_easy`: one allocation at `add`, not two.
 
 `Slot.run` is a `Seat`, which gives the `Run` only while it is in and whole. It reads as out,
 `None`, in two situations, both the middle of a step: while the engine has moved the `Run` out
-to run it (a step, or `pause_transfer`'s replay of held output), and while its HTTP request is
+to run it (a step, or `pause_transfer` telling its connection), and while its HTTP request is
 lent to the step of another transfer on its connection (`StepCx::lend_sibling`, §4.4). The
 second moves only the request's box (`proto::HttpBox`) and leaves the rest of the `Run` where it
 is: a sibling is lent once for each packet read for it, and moving its run out and back for
@@ -1265,8 +1265,9 @@ dropped on a connection kept.
 
 The pipeline and the done gate belong to the engine. Each protocol owns a `Pipeline`
 (accounting, the write handlers, held output) and drives it; the engine moves `Exchanging` to
-`Done` only when the protocol says `Done` and `holds_output()` is false, so a protocol cannot
-end a request whose paused output is still held, whatever it does with its own stages.
+`Done` only when the protocol says `Done` and receiving is neither paused nor resumed with output
+yet to hand on, so a protocol cannot end a request whose output is still held, whatever it does
+with its own stages.
 
 Which ways a request moves bytes (C's `req.io_flags`) is `Directions`, never stored: it is
 derived from the protocol's state where a pause is judged (`TransferState::directions`), none
@@ -1685,14 +1686,10 @@ The rules that keep this sound:
   unless the connection is kept up (`ProtoState::reads_through_pause`,
   `multi_adjust_pollset`): a paused transfer over ngtcp2 waits to read, and its connection
   adds what it wants on top.
-- **A call on a sibling transfer** routes to that slot. An unpause from a handler, or from the
-  notify callback, does not flush: it marks the sibling to run, and the progress pass after its
-  next step replays what it holds (`Replay::AtItsStep`; C's `Curl_xfer_pause_recv` with no
-  flush inside a callback), so no handler is called inside another's. An unpause from outside
-  (`Multi::pause`) flushes at once by the same rule as a step: the `Run` is moved out for the
-  flush and put back after, so the handlers it calls get a context whose `EngineRest` does not
-  alias it. A `pause` reaching a transfer whose `Run` is already out finds no pipeline to
-  flush and only changes the value.
+- **A call on a sibling transfer** routes to that slot. An unpause, from a handler, the notify
+  callback or outside (`Multi::pause`), calls no handler: it marks the transfer to run, and its
+  next step hands on what it holds before it reads more (`RecvPause::Resumed`, C's
+  `writer.needs_flush`), so no handler is called inside another's.
 - **A connection being driven** is driven in its lease: `ConnLease::connect` moves the
   machine out of the lease's `ConnSlot::Connecting`, drives it and puts the result back, the
   pool not borrowed at all. The machine is part of the stepping transfer's `Run`, so it is one
@@ -2440,8 +2437,8 @@ closes it (`multi_done_locked`): one that takes none is closed, "was shutdown by
 set as a request opens its stream and let go as it is done); the session's events and body reads
 come with the transfer their stream is routed to, looked up as they come. What the session reads
 for a sibling's stream goes to it as it is read, in the order C delivers it, by lending that
-sibling's request to the step (`StepCx::lend_sibling`), its run read as out meanwhile as the
-unpause replay's is (§2.7, §5.3), and a copy of the step's watch of the connection's TLS
+sibling's request to the step (`StepCx::lend_sibling`), its run read as out meanwhile (§2.7), and
+a copy of the step's watch of the connection's TLS
 objects lent with it (§4.9), which reads none once the session is gone; the sibling is
 marked to run, not stepped in the same pass. A paused sibling's bytes wait in its pipeline's
 paused output, as C's client writer holds them. A sibling's body is read from its own buffer as
@@ -2469,7 +2466,7 @@ none while its output is paused or failed, so that the server holds back what wo
 buffered. It is asked for as each piece of the response is written to the transfer, in whichever
 transfer's step the session read it, and again as the transfer next reads; a window grown tells
 the peer by how much. A pause or unpause tells the stream as C's `http2_data_pause` does: from
-outside a step (`Multi::pause`, after held output is replayed) the window is set and the update
+outside a step (`Multi::pause`) the window is set and the update
 sent before the pause returns, the connection checked out of its place for it, and `stream now
 (un)paused` said; one a write asked for in a step (the write handler's pause, or a handler
 pausing its own transfer) is said once the session's read returns and the window it asks for is
@@ -4366,21 +4363,20 @@ pub enum SendPause { Running, Paused }
   piece under way.
 - `Write::Pause` → `Held`: delivery stops at once and output is held.
 - `Read::Pause` and an API send pause → `SendPause::Paused`.
-- `CONT` → `Running`, flush held output (synchronously where the `Run` is in its slot, §3.6), reset
-  the token bucket and the speed window, tell a mux (`stream_pause`).
+- `CONT` → `Resumed`: the token bucket and the speed window start over, a mux is told
+  (`stream_pause`), and the transfer is marked to run. In `Exchanging`, its next step makes it
+  `Running` and hands on what is held (`Attached::replay`, `Curl_client_flush`), once its speed
+  limits let it and before it reads.
 - A new request (redirect, retry) starts with both `Running`. `Held` goes with the output it
   held when the transfer completes; a `Stopped` the application asked for stays.
-- Derived effects: `Connecting` does not advance while `recv != Running`; the pollset drops IN
-  while `recv != Running` and OUT while `send == Paused`; speed checks are skipped while either
-  is paused; `Exchanging` does not reach `Done` while `recv == Held`.
+- Derived effects: `Connecting` does not advance while receiving is paused (`Stopped`, `Held`);
+  the pollset drops IN while it is and OUT while `send == Paused`; speed checks are skipped while
+  either is paused; `Exchanging` does not reach `Done` until `recv == Running`.
 
 `pause` (core of `curl_easy_pause`):
 1. no lease held → BadFunctionArgument;
-2. apply per direction; an unpause of held output from outside the multi's callbacks flushes
-   when the `Run` is in its slot, and a failed flush is `pause`'s error, leaving the output
-   `Failed` for the next step to report; one from inside them leaves the flush to the step.
-   That flush is C's `Curl_cwriter_unpause`, which a WebSocket's writer says (`[ws] flush`);
-   the replay at each step's start and end (`FlushBy::Pass`) is the rewrite's, and says none;
+2. apply per direction: an unpause of receiving marks the transfer dirty, its next step to hand
+   on what is held and to fail if that does;
 3. unless blocked in every wanted direction, mark the transfer dirty;
 4. if anything changed: `timer_update`, then `assess(id)`; an `Abort` from either is
    AbortedByCallback.
@@ -4633,7 +4629,7 @@ over the last five one-second records. The handler is called, or the meter drawn
 - after every receive/send pass, with the low-speed check unless the request is done or either
   direction is paused; while `LowSpeed` is set the check re-arms `SpeedCheck` for a second;
 - after every step that went well while holding a connection (the tail of `multi_runsingle`'s
-  loop), with held output a handler unpaused replayed then; the state the step went to is
+  loop); the state the step went to is
   traced first, as C's switch changes state before `is_finished`. Every C state from CONNECT on
   that holds a connection is a step of its own, so the counts are C's: file:// pins them,
   two before DO and three after it; a piece of DO is not a C state, and has none;

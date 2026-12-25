@@ -1125,8 +1125,10 @@ fn the_paused_piece_is_given_again_whole() {
         (40000, 16384),
         "held is downloaded, not delivered"
     );
-    // The unpause replays at once, before it returns.
+    // The unpause calls no handler: the next run gives the rest.
     m.pause(id, PauseRequest::CONT, &mut NoEvents).unwrap();
+    assert_eq!(calls.lock().unwrap().len(), 2);
+    m.perform(&mut NoEvents).unwrap();
     let lens: Vec<_> = calls
         .lock()
         .unwrap()
@@ -1135,7 +1137,6 @@ fn the_paused_piece_is_given_again_whole() {
         .collect();
     assert_eq!(lens, [16384, 16384, 16384, 7232]);
     assert_eq!(m.easy(id).unwrap().report().sizes().delivered(), 40000);
-    m.perform(&mut NoEvents).unwrap();
     assert_eq!(m.info_read().map(|msg| msg.result), Some(Ok(())));
 }
 
@@ -1314,31 +1315,27 @@ fn a_receive_pause_holds_the_rest_of_the_write_under_way() {
     m.perform(&mut NoEvents).unwrap();
     assert_eq!(calls.lock().unwrap().len(), 1, "still paused");
     m.pause(id, PauseRequest::CONT, &mut NoEvents).unwrap();
+    // The unpause marks it to run: a pass that runs only what is due or
+    // marked runs it, giving what was held first.
+    m.socket_action(SocketEvent::Timeout, &mut NoEvents)
+        .unwrap();
     let lens: Vec<_> = calls
         .lock()
         .unwrap()
         .iter()
         .map(|(_, b, _)| b.len())
         .collect();
-    assert_eq!(
-        lens,
-        [16384, 16384, 7232],
-        "the unpause gives what was held"
-    );
-    // The unpause marks it to run: a pass that runs only what is due or
-    // marked runs it.
-    m.socket_action(SocketEvent::Timeout, &mut NoEvents)
-        .unwrap();
+    assert_eq!(lens, [16384, 16384, 7232, 1]);
     assert_eq!(taken(&calls).last(), Some(&("write", b"z".to_vec())));
     assert_eq!(m.info_read().map(|msg| msg.result), Some(Ok(())));
 }
 
 /// An unpause from another transfer's handler does not replay inside it:
 /// the held output goes on at its own transfer's next step, after the
-/// handler returned (`Curl_xfer_pause_recv` with no flush in a callback),
-/// so a second unpause before that step changes nothing. A pause during
-/// the replay holds again, and an unpause from outside goes on at once
-/// from the piece it held. No byte is lost or given twice.
+/// handler returned (`Curl_xfer_pause_recv`), so a second unpause before
+/// that step changes nothing. A pause during the replay holds again, and
+/// an unpause from outside goes on, at the next step too, from the piece
+/// it held. No byte is lost or given twice.
 #[test]
 fn a_sibling_s_unpause_replays_at_its_next_step() {
     let order = std::sync::Arc::new(curl_alloc::Lock::new(Vec::new()));
@@ -1368,7 +1365,8 @@ fn a_sibling_s_unpause_replays_at_its_next_step() {
         "a's replay after b's handler returned"
     );
     m.pause(a_id, PauseRequest::CONT, &mut NoEvents).unwrap();
-    assert_eq!(order.lock().unwrap().len(), 9, "replayed before it returns");
+    assert_eq!(order.lock().unwrap().len(), 7);
+    m.perform(&mut NoEvents).unwrap();
     let a_seen: Vec<_> = a_calls
         .lock()
         .unwrap()
@@ -1383,7 +1381,6 @@ fn a_sibling_s_unpause_replays_at_its_next_step() {
     let a_bytes: Vec<u8> = taken(&a_calls).into_iter().flat_map(|(_, b)| b).collect();
     assert_eq!(a_bytes, bytes(40000));
     assert_eq!(taken(&b_calls).len(), 2);
-    m.perform(&mut NoEvents).unwrap();
     let mut results: Vec<_> = std::iter::from_fn(|| m.info_read().map(|msg| msg.result)).collect();
     results.sort_by_key(|r| r.is_err());
     assert_eq!(results, [Ok(()), Ok(())]);
@@ -1391,7 +1388,7 @@ fn a_sibling_s_unpause_replays_at_its_next_step() {
 
 /// Output a sibling's handler unpaused goes on at its transfer's next
 /// step though nothing more has come in: it does not wait for more input
-/// to come with, as C's client writer has it wait (DIVERGENCE.md).
+/// to come with (`writer.needs_flush`).
 #[test]
 fn an_unpaused_hold_goes_on_before_more_input() {
     let mut m = multi();
@@ -1516,25 +1513,21 @@ fn an_unpause_inside_the_replay_lets_it_go_on() {
     let id = m.add(Box::new(e), (), &mut NoEvents).unwrap();
     m.perform(&mut NoEvents).unwrap();
     m.pause(id, PauseRequest::CONT, &mut NoEvents).unwrap();
+    m.perform(&mut NoEvents).unwrap();
     let lens: Vec<_> = calls
         .lock()
         .unwrap()
         .iter()
         .map(|(_, b, _)| b.len())
         .collect();
-    assert_eq!(
-        lens,
-        [16384, 16384, 16384, 7232],
-        "the whole replay ran inside the unpause"
-    );
-    m.perform(&mut NoEvents).unwrap();
+    assert_eq!(lens, [16384, 16384, 16384, 7232]);
     assert_eq!(m.info_read().map(|msg| msg.result), Some(Ok(())));
 }
 
-/// A replay that fails is the unpause's error; the output stays failed
-/// and the transfer fails at its next step, calling no handler again.
+/// A replay that fails fails the transfer, not the unpause that let it go
+/// on, and no handler is called again.
 #[test]
-fn a_failed_replay_fails_the_unpause_and_then_the_transfer() {
+fn a_failed_replay_fails_the_transfer() {
     let mut m = multi();
     let mut e = script(vec![Piece::Body(bytes(40000))]);
     let calls = planned(&mut e, |_, n| match n {
@@ -1544,10 +1537,7 @@ fn a_failed_replay_fails_the_unpause_and_then_the_transfer() {
     });
     let id = m.add(Box::new(e), (), &mut NoEvents).unwrap();
     m.perform(&mut NoEvents).unwrap();
-    assert_eq!(
-        m.pause(id, PauseRequest::CONT, &mut NoEvents),
-        Err(ErrorKind::WriteError)
-    );
+    m.pause(id, PauseRequest::CONT, &mut NoEvents).unwrap();
     m.perform(&mut NoEvents).unwrap();
     assert_eq!(
         m.info_read().map(|msg| msg.result),
@@ -1619,6 +1609,7 @@ fn a_receive_pause_inside_the_replay_holds_the_rest() {
     let id = m.add(Box::new(e), (), &mut NoEvents).unwrap();
     m.perform(&mut NoEvents).unwrap();
     m.pause(id, PauseRequest::CONT, &mut NoEvents).unwrap();
+    m.perform(&mut NoEvents).unwrap();
     let seen: Vec<_> = calls
         .lock()
         .unwrap()
@@ -1638,12 +1629,12 @@ fn a_receive_pause_inside_the_replay_holds_the_rest() {
     );
     assert_eq!(m.info_read().map(|msg| msg.id), None);
     m.pause(id, PauseRequest::CONT, &mut NoEvents).unwrap();
+    m.perform(&mut NoEvents).unwrap();
     assert_eq!(
         taken(&calls)[1],
         ("header", status.to_vec()),
-        "the unpause gives the header's copy held"
+        "the header's copy held goes first"
     );
-    m.perform(&mut NoEvents).unwrap();
     assert_eq!(taken(&calls).last(), Some(&("write", b"z".to_vec())));
     assert_eq!(m.info_read().map(|msg| msg.result), Some(Ok(())));
 }
@@ -1662,7 +1653,7 @@ fn output_written_while_held_goes_behind_it() {
         let mut p = Pipeline::new(Reach::Network);
         p.body(cx, b"one").unwrap();
         assert!(p.holds_output());
-        cx.pause_mut().recv = super::RecvPause::Running;
+        cx.pause_mut().recv = super::RecvPause::Resumed;
         p.body(cx, b"two").unwrap();
         assert!(!p.holds_output());
     });
@@ -1679,6 +1670,42 @@ fn output_written_while_held_goes_behind_it() {
             (b"onetwo".to_vec(), Write::Accepted)
         ]
     );
+}
+
+/// Output a handler refused once is refused from then on, no handler
+/// called again: written, handed on once let go, and at the body's end
+/// (`cw_out_ctx`'s `errored`). The request's end says it again of output
+/// that had been held.
+#[test]
+fn refused_output_calls_no_handler_again() {
+    for held in [false, true] {
+        let mut m = multi();
+        let mut e = easy("stall://a");
+        let calls = planned(&mut e, move |_, n| match n {
+            0 if held => Write::Pause,
+            _ => Write::Fail,
+        });
+        let id = m.add(Box::new(e), (), &mut NoEvents).unwrap();
+        m.perform(&mut NoEvents).unwrap();
+        m.with_step_cx(id, |cx| {
+            let refused = Err(ErrorKind::WriteError);
+            let mut p = Pipeline::new(Reach::Network);
+            if held {
+                p.body(cx, b"one").unwrap();
+                cx.pause_mut().recv = super::RecvPause::Running;
+                assert_eq!(p.flush(cx), refused);
+            } else {
+                assert_eq!(p.body(cx, b"one"), refused);
+            }
+            assert_eq!(p.flush(cx), refused);
+            assert_eq!(p.body(cx, b"two"), refused);
+            assert_eq!(p.end(cx), refused);
+            // What was refused as it was written ended the request then.
+            let ended = if held { refused } else { Ok(()) };
+            assert_eq!(Pipeline::done(Some(&mut p), cx), ended);
+        });
+        assert_eq!(calls.lock().unwrap().len(), 1 + usize::from(held));
+    }
 }
 
 /// A stalled verbose transfer whose writes and trace are kept, for driving

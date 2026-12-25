@@ -445,7 +445,6 @@ impl Request {
         cx: &mut StepCx<'_, H>,
         lease: &mut ConnLease,
     ) -> Result<ProtoStep, ErrorKind> {
-        self.base.pipeline.flush(cx)?;
         if self.receive.is_receiving() {
             let read = self.receive.read(cx, lease, &mut self.base.pipeline);
             if read? != ProtoStep::Done {

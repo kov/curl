@@ -160,14 +160,6 @@ witness: curl-core progress::tests::progress_off_calls_nothing_but_takes_stock
 --- new
     let show
 
-=== a progress handler's unpause waits for the next pass
-file: crates/curl-core/src/multi/state.rs
-witness: curl-core progress::tests::an_unpause_from_the_progress_handler_replays_at_once
---- old
-            match state.flush_output(cx, FlushBy::Pass) {
---- new
-            match Ok(()) {
-
 === an abort after the request is ignored
 file: crates/curl-core/src/multi/state.rs
 witness: curl-core progress::tests::an_abort_after_the_request_fails_the_transfer

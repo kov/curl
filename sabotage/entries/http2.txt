@@ -1138,9 +1138,9 @@ witness: curl-core proto::http::tests::tls::an_http_2_proxy_tunnel_holds_its_chu
 file: crates/curl-core/src/multi/mod.rs
 witness: curl-core proto::http::tests::h2::an_unpause_sends_the_window_update_before_it_returns
 --- old
-        run.state.data_pause(&mut cx, paused);
+    run.state.data_pause(&mut cx, paused);
 --- new
-        let _ = paused;
+    let _ = paused;
 
 === a pause from outside sets the window but sends nothing
 file: crates/curl-core/src/proto/http/h2.rs

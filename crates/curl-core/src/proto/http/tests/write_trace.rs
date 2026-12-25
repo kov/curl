@@ -506,10 +506,7 @@ fn unpausing(
                 .lock()
                 .unwrap()
                 .push(("text", format!("== unpause after {made}").into()));
-            if let Err(e) = m.pause(id, PauseRequest::CONT, &mut NoEvents) {
-                let failed = format!("== unpause failed: {}", e.number());
-                seen.0.lock().unwrap().push(("text", failed.into()));
-            }
+            m.pause(id, PauseRequest::CONT, &mut NoEvents).unwrap();
         }
     };
     let lines = seen
@@ -565,51 +562,33 @@ impl WriteHandler for PausesThenRefuses {
     }
 }
 
-/// Held output refused at the unpause fails it there, and the transfer
-/// where C next writes or flushes: a response already whole has nothing
-/// more to write, so its request is done, and fails as it ends
-/// (`Curl_cw_out_done`). One with more to come fails at that.
+/// Held output refused as the transfer runs again fails it there, by the
+/// flush, whether its response is whole or its end is yet to be read
+/// (`multistate_performing`'s `Curl_client_flush`).
 #[test]
-fn held_output_refused_fails_the_request_where_c_next_meets_it() {
-    let whole = b"HTTP/1.1 200 OK\r\nContent-Length: 3\r\n\r\nabc";
-    let writer = PausesThenRefuses::default();
-    let (result, lines) = unpausing(whole, writer.clone(), &writer.0);
-    assert_eq!(result, Err(ErrorKind::WriteError));
-    assert_eq!(*writer.0.lock().unwrap(), 2);
-    let after: Vec<String> = lines
-        .into_iter()
-        .skip_while(|l| !l.starts_with("== unpause failed"))
-        .collect();
-    assert_eq!(
-        after[..3],
-        expect(
-            "== unpause failed: 23
-            [WRITE] [OUT] done
-            [WRITE] client_flush(eos=1) -> 23"
-        )
-    );
-}
-
-/// Held output refused, the end of a body that ends with its connection
-/// meets it, though it writes no bytes, as C's empty last write does
-/// (`cw_out_ptr_flush`; pytest's test_02_27a over HTTP/2).
-#[test]
-fn held_output_refused_fails_the_body_s_end() {
-    let writer = PausesThenRefuses::default();
-    let (result, lines) = unpausing(b"HTTP/1.1 200 OK\r\n\r\nabc", writer.clone(), &writer.0);
-    assert_eq!(result, Err(ErrorKind::WriteError));
-    let after: Vec<String> = lines
-        .into_iter()
-        .skip_while(|l| !l.starts_with("== unpause failed"))
-        .filter(|l| l.starts_with("[WRITE]"))
-        .collect();
-    assert_eq!(
-        after[..2],
-        expect(
-            "[WRITE] download_write body(type=81, blen=0) -> 23
-            [WRITE] client_write(type=81, len=0) -> 23"
-        )
-    );
+fn held_output_refused_fails_the_request_at_its_flush() {
+    for reply in [
+        &b"HTTP/1.1 200 OK\r\nContent-Length: 3\r\n\r\nabc"[..],
+        b"HTTP/1.1 200 OK\r\n\r\nabc",
+    ] {
+        let writer = PausesThenRefuses::default();
+        let (result, lines) = unpausing(reply, writer.clone(), &writer.0);
+        assert_eq!(result, Err(ErrorKind::WriteError));
+        assert_eq!(*writer.0.lock().unwrap(), 2);
+        let after: Vec<String> = lines
+            .into_iter()
+            .skip_while(|l| l != "== unpause after 1")
+            .collect();
+        assert_eq!(
+            after[1..5],
+            expect(
+                "[WRITE] [OUT] flush
+                [WRITE] [OUT] wrote 3 body bytes, type=1 -> 4294967295
+                client returned ERROR on write of 3 bytes
+                [WRITE] client_flush(eos=0) -> 23"
+            ),
+        );
+    }
 }
 
 /// Refuses every write.

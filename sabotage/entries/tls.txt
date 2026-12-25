@@ -245,7 +245,7 @@ file: crates/curl-core/src/deliver/pause.rs
 witness: curl-core proto::http::tests::tls_hands::a_handshake_paused_for_the_application_waits_for_its_word
 features: test-util
 --- old
-        if self.recv == RecvPause::Running {
+        if !self.recv_paused() {
             self.recv = RecvPause::Stopped;
         }
 --- new

@@ -679,10 +679,10 @@ fn a_paused_transfer_is_not_too_slow() {
     }
 }
 
-/// Held output a progress handler unpauses is replayed when it returns,
-/// in the same step.
+/// Held output a progress handler unpauses is replayed as the transfer
+/// next runs, which is asked for at once.
 #[test]
-fn an_unpause_from_the_progress_handler_replays_at_once() {
+fn an_unpause_from_the_progress_handler_replays_at_the_next_run() {
     let (mut m, _clock) = multi();
     let mut e = script(vec![body(10), Piece::Yield]);
     let written = Arc::new(Lock::new(Vec::new()));
@@ -702,8 +702,11 @@ fn an_unpause_from_the_progress_handler_replays_at_once() {
     });
     m.add(Box::new(e), (), &mut NoEvents).unwrap();
     m.perform(&mut NoEvents).unwrap();
-    assert_eq!(*written.lock().unwrap(), [10, 10], "paused, then replayed");
+    assert_eq!(*written.lock().unwrap(), [10], "paused");
     assert_eq!(calls.lock().unwrap().len(), 6);
+    assert_eq!(m.timeout(), Some(Duration::ZERO));
+    m.perform(&mut NoEvents).unwrap();
+    assert_eq!(*written.lock().unwrap(), [10, 10], "replayed");
 }
 
 /// A speed back over the limit starts the low-speed time over.

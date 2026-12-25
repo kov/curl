@@ -217,15 +217,6 @@ impl ContentRoom<'_> {
     }
 }
 
-/// Who has held output go on.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum FlushBy {
-    /// An unpause (`Curl_cwriter_unpause`).
-    Unpause,
-    /// A pass of the transfer's, as it starts or ends.
-    Pass,
-}
-
 /// A response's codings to undo, in the order of the chain.
 #[derive(Debug)]
 struct Codings {
@@ -394,21 +385,19 @@ impl Pipeline {
         self.reach == Reach::Network
     }
 
-    /// Replay held output, unless a handler holds it still: the gate's,
-    /// then the handlers', as C flushes its writers in the chain's order.
-    /// The rewrite's own replay, as a pass of the transfer's starts or
-    /// ends, which C makes within its writers' next write, says nothing.
+    /// Hand on the output held while a handler paused, now that it runs
+    /// again, until one pauses once more: the gate's, then the handlers',
+    /// as C flushes its writers in the chain's order
+    /// (`Curl_client_flush`).
     pub(crate) fn flush<H: Host>(&mut self, cx: &mut StepCx<'_, H>) -> Result<(), ErrorKind> {
-        self.flush_by(cx, FlushBy::Pass)
+        self.made = true;
+        let result = self.flush_chain(cx);
+        let code = result.map_or_else(ErrorKind::number, |()| 0);
+        write_trace(cx, format_args!("client_flush(eos=0) -> {code}"));
+        result
     }
 
-    /// `flush`, for `by`: an unpause's is C flushing its chain of writers
-    /// (`Curl_cwriter_unpause`), each saying so as C's does.
-    pub(crate) fn flush_by<H: Host>(
-        &mut self,
-        cx: &mut StepCx<'_, H>,
-        by: FlushBy,
-    ) -> Result<(), ErrorKind> {
+    fn flush_chain<H: Host>(&mut self, cx: &mut StepCx<'_, H>) -> Result<(), ErrorKind> {
         let pausable = self.pausable();
         if let Some(Codings {
             gate: Some(gate),
@@ -432,13 +421,9 @@ impl Pipeline {
             ..
         }) = self.codings.as_deref_mut()
         {
-            return ws.flush(
-                cx,
-                &mut ws::After::new(content, &mut self.out, pausable),
-                by,
-            );
+            return ws.flush(cx, &mut ws::After::new(content, &mut self.out, pausable));
         }
-        self.out.flush(cx, pausable, by)
+        self.out.flush(cx, pausable)
     }
 
     /// The body goes to `listing`, a wildcard download's, in place of
@@ -1366,19 +1351,8 @@ impl ClientOut {
     }
 
     /// Replay held output until it is all delivered or a handler pauses
-    /// again (`cw_out_flush_chain`).
-    /// Output that failed before is told to an unpause, whose flush in C
-    /// is this one, and not to a pass of the transfer's, which C does not
-    /// make: the next write says it, or the request's end.
-    fn flush<H: Host>(
-        &mut self,
-        cx: &mut StepCx<'_, H>,
-        pausable: bool,
-        by: FlushBy,
-    ) -> Result<(), ErrorKind> {
-        if by == FlushBy::Pass && matches!(self.state, OutState::Failed { .. }) {
-            return Ok(());
-        }
+    /// again (`cw_out_do_flush`). Output that failed before fails still.
+    fn flush<H: Host>(&mut self, cx: &mut StepCx<'_, H>, pausable: bool) -> Result<(), ErrorKind> {
         if matches!(self.state, OutState::Held(_)) && !handler_paused(cx) {
             write_trace(cx, format_args!("[OUT] flush"));
         }

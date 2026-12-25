@@ -23,7 +23,7 @@ use crate::conn::{
     ListEntry, Made, NetRoute, Peer, Pool, PoolNote, PreProxy, Progress, ProxyCreds, ProxyRoute,
     Released, ReuseRules, Route, Unresolved, WaitReason, parse_entry, queries,
 };
-use crate::deliver::{Directions, FlushBy, Pause, PauseRequest, Pipeline, RecvPause};
+use crate::deliver::{Directions, Pause, PauseRequest, Pipeline, RecvPause};
 use crate::easy::Easy;
 use crate::error::{ErrorKind, UrlErrorKind, url_error};
 use crate::options::{Flow, Method, Options, ProxyType, ResolveList};
@@ -688,28 +688,6 @@ impl TransferState {
             | TransferState::Exchanging(x)
             | TransferState::RateLimiting(x) => Some(x),
             _ => None,
-        }
-    }
-
-    /// Replay the output its request holds, unless a handler holds it
-    /// still, for `by`: HTTP's with a WebSocket's connection lent for its
-    /// frames.
-    pub(crate) fn flush_output<H: Host>(
-        &mut self,
-        cx: &mut StepCx<'_, H>,
-        by: FlushBy,
-    ) -> Result<(), ErrorKind> {
-        match self.attached_mut() {
-            Some(Attached {
-                proto: ProtoState::Http(req),
-                lease,
-                ..
-            }) => req.flush_output(cx, lease, by),
-            Some(x) => match x.proto.pipeline_mut() {
-                Some(p) => p.flush_by(cx, by),
-                None => Ok(()),
-            },
-            None => Ok(()),
         }
     }
 
@@ -1399,7 +1377,7 @@ impl TransferState {
             // forth does (`cf_ftp_adjust_pollset`).
             TransferState::LoggingIn(LoggingIn { setup: c, .. }) => {
                 // Its step waits while receiving is paused.
-                if pause.recv == RecvPause::Running
+                if !pause.recv_paused()
                     && let Some(slot) = pool.slot_of(&c.lease)
                 {
                     let waits = c.proto.waits(Waiting::Connecting, slot.line());
@@ -1409,7 +1387,7 @@ impl TransferState {
                     }
                 }
             }
-            TransferState::Connecting(c) if pause.recv == RecvPause::Running => {
+            TransferState::Connecting(c) if !pause.recv_paused() => {
                 // The race's attempts in their order (`cf_hc_adjust_pollset`):
                 // the one out of the lease first if it is the first.
                 let leads = https::other_leads(c);
@@ -1702,7 +1680,7 @@ impl Run {
             proxy_tls: self.state.proxy_tls_waits(pool),
             h2_proxy: self.state.tunnels_h2(pool),
             timers: self.deadlines.in_order(),
-            paused: (pause.send_paused(), pause.recv != RecvPause::Running),
+            paused: (pause.send_paused(), pause.recv_paused()),
         })
     }
 }
@@ -1744,7 +1722,7 @@ impl PollsetTrace<std::iter::Empty<(Instant, TimerKind)>> {
             proxy_tls: None,
             h2_proxy: false,
             timers: std::iter::empty(),
-            paused: (pause.send_paused(), pause.recv != RecvPause::Running),
+            paused: (pause.send_paused(), pause.recv_paused()),
         }
     }
 }
@@ -1991,6 +1969,20 @@ impl Attached {
         }
     }
 
+    /// The output held while the application paused receiving, which it
+    /// has let go on since, is handed on (`Curl_client_flush` for
+    /// `writer.needs_flush`): HTTP's with a WebSocket's connection lent
+    /// for its frames.
+    fn replay<H: Host>(&mut self, cx: &mut StepCx<'_, H>) -> Result<(), ErrorKind> {
+        if !cx.pause_mut().take_resumed() {
+            return Ok(());
+        }
+        match &mut self.proto {
+            ProtoState::Http(req) => req.flush_output(cx, &mut self.lease),
+            proto => proto.pipeline_mut().map_or(Ok(()), |p| p.flush(cx)),
+        }
+    }
+
     /// The request is not made: the transfer is over.
     fn nothing(self) -> Done {
         Done {
@@ -2006,15 +1998,6 @@ impl Attached {
             ..self.done(result, HowEnded::InCourse, reached)
         }
     }
-}
-
-/// Replay a transfer's held output as it is unpaused, from outside its
-/// step (`Curl_xfer_pause_recv`'s `Curl_cwriter_unpause`).
-pub(crate) fn flush<H: Host>(run: &mut Run, cx: &mut StepCx<'_, H>) -> Result<(), ErrorKind> {
-    cx.lent = run.state.tls_watch(Some(&cx.rest.caches.pool)).cloned();
-    let flushed = run.state.flush_output(cx, FlushBy::Unpause);
-    cx.lent = None;
-    flushed
 }
 
 /// When the running transfer and its request started.
@@ -2357,6 +2340,14 @@ fn step_state<H: Host>(
                 }
             }
         },
+        // What was held goes first (`multistate_performing`).
+        TransferState::Exchanging(mut x) if StepCx::pause(cx).recv == RecvPause::Resumed => {
+            match x.replay(cx) {
+                // It may have been paused, or let go, again meanwhile.
+                Ok(()) => step_state(run, TransferState::Exchanging(x), cx),
+                Err(e) => (TransferState::Exchanging(x).fail(e), Wake::Again),
+            }
+        }
         // Paused every way the request moves bytes: nothing is read, sent
         // or checked, but its connection is kept up (`Curl_sendrecv`'s
         // `Curl_xfer_is_blocked`).
@@ -2435,11 +2426,12 @@ fn step_state<H: Host>(
                 // step's time is the one checked as it started.
                 Ok(stepped) => {
                     // The end of a receive pass (`Curl_sendrecv`). A request
-                    // is not over while output waits for the application to
-                    // unpause (`multi.c`: `req.done` and the writers not
-                    // paused).
+                    // is not over while the application pauses receiving,
+                    // nor while what it held is to be handed on, which it
+                    // may pause again on (`multi.c`: `req.done`, the writers
+                    // neither paused nor to be flushed).
                     let ended = stepped == ProtoStep::Done;
-                    let done = ended && !x.proto.holds_output();
+                    let done = ended && StepCx::pause(cx).recv == RecvPause::Running;
                     match progress::check(cx, done) {
                         Err(e) => {
                             sendrecv_failed(cx, e);
@@ -2511,6 +2503,7 @@ fn step_state<H: Host>(
             // Held output went with the request; a pause the application
             // asked for stays.
             let pause = cx.pause_mut();
+            pause.take_resumed();
             if pause.recv == RecvPause::Held {
                 pause.recv = RecvPause::Running;
                 // Unpaused, the limit starts over (`Curl_req_reset`).
@@ -2980,9 +2973,7 @@ fn over_limit<H: Host>(run: &mut Run, cx: &mut StepCx<'_, H>) -> bool {
 }
 
 /// A step that went well, with a connection, ends with a progress pass
-/// (the tail of `multi_runsingle`'s loop, after `is_finished`). The
-/// handler may have unpaused held output, its own or, before this step, a
-/// sibling's handler: it is replayed here.
+/// (the tail of `multi_runsingle`'s loop, after `is_finished`).
 fn progress_after_step<H: Host>(
     state: &mut TransferState,
     wake: Wake,
@@ -3002,13 +2993,7 @@ fn progress_after_step<H: Host>(
                 *state = state.take().abort(e);
                 return Wake::Again;
             }
-            match state.flush_output(cx, FlushBy::Pass) {
-                Ok(()) => wake,
-                Err(e) => {
-                    *state = state.take().fail(e);
-                    Wake::Again
-                }
-            }
+            wake
         }
         // A connection reused is up as its setup starts, and a new one not
         // before PROTOCONNECT (`Curl_conn_is_connected`).

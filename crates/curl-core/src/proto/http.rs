@@ -10,7 +10,7 @@ use crate::components::Component;
 use crate::conn::io::{Events, Recv, Sent};
 use crate::conn::{ConnLease, NetRoute, Peer, ProxyCreds, RecvFailed, Scheme};
 use crate::date::{HttpDate, OutOfRange};
-use crate::deliver::{self, Expect, FlushBy, MAX_CONTENT_CODINGS, Pause, Pipeline, WriteType};
+use crate::deliver::{self, Expect, MAX_CONTENT_CODINGS, Pause, Pipeline, WriteType};
 use crate::error::{ErrorKind, UrlErrorKind, url_error};
 use crate::handler::{DebugKind, HeaderOrigin, TrailerLines, Trailers};
 use crate::libraries::Ed25519;
@@ -2491,7 +2491,6 @@ impl Request {
         cx: &mut StepCx<'_, H>,
         lease: &mut ConnLease,
     ) -> Result<ProtoStep, ErrorKind> {
-        self.flush_output(cx, lease, FlushBy::Pass)?;
         let read = match self.receive(cx, lease) {
             Ok(read) => read,
             Err(e) => {
@@ -3375,22 +3374,21 @@ impl Request {
         Ok(())
     }
 
-    /// Replay held output for `by`, the WebSocket's connection lent if
-    /// its frames are delivered.
+    /// Hand on held output, the WebSocket's connection lent if its frames
+    /// are delivered.
     pub(crate) fn flush_output<H: Host>(
         &mut self,
         cx: &mut StepCx<'_, H>,
         lease: &mut ConnLease,
-        by: FlushBy,
     ) -> Result<(), ErrorKind> {
         if self.base.pipeline.decodes_websocket() {
             let conn = lease
                 .get()
                 .ws_lend()
                 .expect("a WebSocket's connection speaks it");
-            return cx.lending_ws(conn, |cx| self.base.pipeline.flush_by(cx, by));
+            return cx.lending_ws(conn, |cx| self.base.pipeline.flush(cx));
         }
-        self.base.pipeline.flush_by(cx, by)
+        self.base.pipeline.flush(cx)
     }
 
     /// The connection closed: the response must be whole

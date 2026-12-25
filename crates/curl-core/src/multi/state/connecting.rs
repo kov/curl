@@ -644,7 +644,7 @@ pub(super) fn logging_in<H: Host>(
 }
 
 fn login_step<H: Host>(l: LoggingIn, cx: &mut StepCx<'_, H>) -> (TransferState, Wake) {
-    if StepCx::pause(cx).recv != RecvPause::Running {
+    if StepCx::pause(cx).recv_paused() {
         return (TransferState::LoggingIn(l), Wake::Idle);
     }
     log_in(l, cx)
@@ -843,7 +843,7 @@ fn connecting_step<H: Host>(
     mut c: Connecting,
     cx: &mut StepCx<'_, H>,
 ) -> (TransferState, Wake) {
-    if StepCx::pause(cx).recv != RecvPause::Running {
+    if StepCx::pause(cx).recv_paused() {
         return (TransferState::Connecting(c), Wake::Idle);
     }
     cx.setup_hides_tls = c.https.is_some();

@@ -1061,7 +1061,6 @@ impl Request {
         cx: &mut StepCx<'_, H>,
         lease: &mut ConnLease,
     ) -> Result<ProtoStep, ErrorKind> {
-        self.base.pipeline.flush(cx)?;
         if !self.receiving {
             return Ok(ProtoStep::Done);
         }

@@ -114,13 +114,10 @@ impl WsStage {
             trace::info(cx, format_args!("[WS] error adding data to buffer {code}"));
             return Err(ErrorKind::OutOfMemory);
         }
-        let mut result = after
-            .out
-            .flush(cx, after.pausable, super::FlushBy::Unpause)
-            .and_then(|()| {
-                ws_of(cx).chunk_starts();
-                self.decode(cx, after)
-            });
+        let mut result = after.out.flush(cx, after.pausable).and_then(|()| {
+            ws_of(cx).chunk_starts();
+            self.decode(cx, after)
+        });
         if result.is_ok() {
             result = send_pending(cx);
         }
@@ -157,19 +154,14 @@ impl WsStage {
         &mut self,
         cx: &mut StepCx<'_, H>,
         after: &mut After<'_, H>,
-        by: super::FlushBy,
     ) -> Result<(), ErrorKind> {
-        // Said where C flushes its writers, not at the rewrite's own
-        // replay as a pass starts or ends.
-        if by == super::FlushBy::Unpause {
-            write_trace(cx, format_args!("[ws] flush"));
-        }
+        write_trace(cx, format_args!("[ws] flush"));
         if !self.raw {
             self.held(cx, "flush")?;
-            after.out.flush(cx, after.pausable, by)?;
+            after.out.flush(cx, after.pausable)?;
             self.decode(cx, after)?;
         }
-        after.out.flush(cx, after.pausable, by)
+        after.out.flush(cx, after.pausable)
     }
 
     /// Decode what is held, while the handler takes it (`ws_dec_pass`

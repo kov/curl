@@ -58,6 +58,10 @@ pub(crate) struct Lifts(u16);
 pub(crate) enum RecvPause {
     #[default]
     Running,
+    /// Running again, the output held to be handed on as the transfer next
+    /// runs, before it reads more (`writer.needs_flush`): not where it was
+    /// let go, which may be within another handler.
+    Resumed,
     /// Paused by the application: nothing more is read, and output that
     /// would go to the application is held as it comes (`Held`).
     Stopped,
@@ -83,7 +87,8 @@ impl Pause {
     /// held keeps it held.
     pub(crate) fn apply(&mut self, req: PauseRequest) {
         self.recv = match (req.recv, self.recv) {
-            (false, _) => RecvPause::Running,
+            (false, RecvPause::Running) => RecvPause::Running,
+            (false, _) => RecvPause::Resumed,
             (true, RecvPause::Held) => RecvPause::Held,
             (true, _) => RecvPause::Stopped,
         };
@@ -105,9 +110,18 @@ impl Pause {
     /// (`Curl_xfer_pause_recv`), until the application unpauses it;
     /// output held stays held.
     pub(crate) fn stop_recv(&mut self) {
-        if self.recv == RecvPause::Running {
+        if !self.recv_paused() {
             self.recv = RecvPause::Stopped;
         }
+    }
+
+    /// Whether output held is to be handed on now, which the caller does.
+    pub(crate) fn take_resumed(&mut self) -> bool {
+        let resumed = self.recv == RecvPause::Resumed;
+        if resumed {
+            self.recv = RecvPause::Running;
+        }
+        resumed
     }
 
     /// A read handler asked for a pause.
@@ -128,7 +142,7 @@ impl Pause {
     }
 
     pub(crate) fn recv_paused(&self) -> bool {
-        self.recv != RecvPause::Running
+        matches!(self.recv, RecvPause::Stopped | RecvPause::Held)
     }
 
     pub(crate) fn send_paused(&self) -> bool {
@@ -167,11 +181,16 @@ mod tests {
         p.apply(PauseRequest::RECV);
         assert_eq!((p.recv, p.send), (RecvPause::Stopped, SendPause::Running));
         p.apply(PauseRequest::SEND);
-        assert_eq!((p.recv, p.send), (RecvPause::Running, SendPause::Paused));
+        assert_eq!((p.recv, p.send), (RecvPause::Resumed, SendPause::Paused));
         p.apply(PauseRequest::ALL);
         assert_eq!((p.recv, p.send), (RecvPause::Stopped, SendPause::Paused));
         p.apply(PauseRequest::CONT);
+        assert_eq!((p.recv, p.send), (RecvPause::Resumed, SendPause::Running));
+        assert!(!p.recv_paused());
+        assert!(p.take_resumed());
         assert_eq!(p, Pause::default());
+        p.apply(PauseRequest::CONT);
+        assert!(!p.take_resumed(), "nothing was paused");
     }
 
     /// A pause a handler asked for stays so under the application's pause,
@@ -220,6 +239,6 @@ mod tests {
         p.apply(PauseRequest::ALL);
         assert_eq!((p.recv, p.send), (RecvPause::Held, SendPause::Paused));
         p.apply(PauseRequest::CONT);
-        assert_eq!(p.recv, RecvPause::Running);
+        assert_eq!(p.recv, RecvPause::Resumed);
     }
 }

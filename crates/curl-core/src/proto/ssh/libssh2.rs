@@ -2729,7 +2729,6 @@ impl Request {
         cx: &mut StepCx<'_, H>,
         lease: &mut ConnLease,
     ) -> Result<ProtoStep, ErrorKind> {
-        self.base.pipeline.flush(cx)?;
         let (sc, mut carrier) = ssh2_of(lease);
         if self.receiving {
             let read = self.read_body2(cx, sc, &mut carrier);

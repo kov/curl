@@ -185,14 +185,6 @@ witness: curl-core deliver::tests::output_written_while_held_goes_behind_it
             OutState::Held(held) => {
                 buffering(cx, bytes.len(), held.held());
 
-=== an unpause from outside waits for the next step to replay
-file: crates/curl-core/src/multi/mod.rs
-witness: curl-core deliver::tests::the_paused_piece_is_given_again_whole
---- old
-    let replay = was_held && slot.pause.recv == RecvPause::Running && when == Replay::AtOnce;
---- new
-    let replay = false && was_held && slot.pause.recv == RecvPause::Running && when == Replay::AtOnce;
-
 === a paused transfer reads on
 file: crates/curl-core/src/proto/script.rs
 witness: curl-core deliver::tests::a_receive_pause_holds_the_rest_of_the_write_under_way
@@ -236,20 +228,9 @@ witness: curl-core deliver::held::tests::what_was_delivered_does_not_pile_up
 --- new
         } else if false {
 
-=== a failed replay is not the unpause's error
-file: crates/curl-core/src/multi/mod.rs
-witness: curl-core deliver::tests::a_failed_replay_fails_the_unpause_and_then_the_transfer
---- old
-    put_back(rest.tell.slots, rest.dirty, id, run);
-    replayed
---- new
-    put_back(rest.tell.slots, rest.dirty, id, run);
-    drop(replayed);
-    Ok(())
-
 === a failed replay leaves the output usable
 file: crates/curl-core/src/deliver/mod.rs
-witness: curl-core deliver::tests::a_failed_replay_fails_the_unpause_and_then_the_transfer
+witness: curl-core deliver::tests::refused_output_calls_no_handler_again
 --- old
         let result = self.replay(cx, pausable);
         self.fail_on(result)
@@ -492,33 +473,9 @@ witness: curl-core deliver::tests::a_receive_pause_holds_the_rest_of_the_write_u
 --- new
     if pausable && cx.pause().recv == RecvPause::Stopped && false {
 
-=== an unpause from a sibling's handler replays inside that handler
-file: crates/curl-core/src/multi/mod.rs
-witness: curl-core deliver::tests::a_sibling_s_unpause_replays_at_its_next_step
---- old
-    let replay = was_held && slot.pause.recv == RecvPause::Running && when == Replay::AtOnce;
---- new
-    let replay = was_held && slot.pause.recv == RecvPause::Running;
-
-=== an unpause from the notify callback replays inside it
-file: crates/curl-core/src/multi/cx.rs
-witness: curl-core deliver::tests::an_unpause_from_the_notify_callback_replays_at_its_next_step
---- old
-            .pause_replaying(id, req, super::Replay::AtItsStep, ev)
---- new
-            .pause_replaying(id, req, super::Replay::AtOnce, ev)
-
-=== a refused replay ends the request at once
-file: crates/curl-core/src/deliver/mod.rs
-witness: curl-core proto::http::tests::write_trace::held_output_refused_fails_the_body_s_end
---- old
-        if by == FlushBy::Pass && matches!(self.state, OutState::Failed { .. }) {
---- new
-        if by == FlushBy::Unpause && matches!(self.state, OutState::Failed { .. }) {
-
 === a request whose held output was refused ends well
 file: crates/curl-core/src/deliver/mod.rs
-witness: curl-core proto::http::tests::write_trace::held_output_refused_fails_the_request_where_c_next_meets_it
+witness: curl-core deliver::tests::refused_output_calls_no_handler_again
 --- old
             OutState::Failed { held: true } => Err(ErrorKind::WriteError),
 --- new
@@ -526,8 +483,32 @@ witness: curl-core proto::http::tests::write_trace::held_output_refused_fails_th
 
 === a body's end passes over held output refused
 file: crates/curl-core/src/deliver/mod.rs
-witness: curl-core proto::http::tests::write_trace::held_output_refused_fails_the_body_s_end
+witness: curl-core deliver::tests::refused_output_calls_no_handler_again
 --- old
                         _ => self.out.wrote_nothing(),
 --- new
                         _ => Ok(()),
+
+=== output let go waits for more input to be handed on
+file: crates/curl-core/src/multi/state.rs
+witness: curl-core deliver::tests::an_unpaused_hold_goes_on_before_more_input
+features: test-util
+--- old
+        if !cx.pause_mut().take_resumed() {
+--- new
+        if cx.pause_mut().take_resumed() || true {
+
+=== a refused replay is let pass
+file: crates/curl-core/src/deliver/mod.rs
+witness: curl-core deliver::tests::refused_output_calls_no_handler_again
+features: test-util
+--- old
+        let result = self.flush_chain(cx);
+        let code = result.map_or_else(ErrorKind::number, |()| 0);
+        write_trace(cx, format_args!("client_flush(eos=0) -> {code}"));
+        result
+--- new
+        let result = self.flush_chain(cx);
+        let code = result.map_or_else(ErrorKind::number, |()| 0);
+        write_trace(cx, format_args!("client_flush(eos=0) -> {code}"));
+        Ok(())

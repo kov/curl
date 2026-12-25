@@ -410,14 +410,6 @@ witness: curl-sys-abi handle_tests::a_ws_receive_from_its_own_write_function_is_
 --- new
         if false {
 
-=== the WebSocket's writer says a flush at every pass
-file: crates/curl-core/src/deliver/ws.rs
-witness: curl-core proto::http::tests::ws::the_websocket_s_flush_is_said_where_c_flushes_its_writers
---- old
-        if by == super::FlushBy::Unpause {
---- new
-        if by == super::FlushBy::Unpause || by == super::FlushBy::Pass {
-
 === the WebSocket's writer says no flush as the request ends
 file: crates/curl-core/src/deliver/mod.rs
 witness: curl-core proto::http::tests::ws::the_websocket_s_flush_is_said_where_c_flushes_its_writers

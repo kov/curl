@@ -503,7 +503,6 @@ impl Request {
         cx: &mut StepCx<'_, H>,
         lease: &mut ConnLease,
     ) -> Result<ProtoStep, ErrorKind> {
-        self.base.pipeline.flush(cx)?;
         if let Some(sending) = self.sending.as_deref_mut() {
             if sending.send(cx, lease)? != ProtoStep::Done {
                 return Ok(ProtoStep::Blocked);

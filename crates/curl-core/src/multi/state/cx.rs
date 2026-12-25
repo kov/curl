@@ -1004,7 +1004,7 @@ impl<H: Host> TransferCalls for StepCx<'_, H> {
     }
 
     fn pause(&mut self, id: TransferId, req: PauseRequest) -> Result<(), ErrorKind> {
-        super::super::pause_transfer(&mut self.rest, id, req, super::super::Replay::AtItsStep)
+        super::super::pause_transfer(&mut self.rest, id, req)
     }
 
     fn trace(&mut self, component: Component, line: fmt::Arguments<'_>) {

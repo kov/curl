@@ -1233,19 +1233,6 @@ so: weaknesses kept because C has them.
   a proxy name the file after a redirect. Pinned by
   `a_proxy_s_connect_answer_names_no_etag_to_save` (`crates/curl-tool/tests/http.rs`).
 
-## Output held by a pause
-
-- **Output an unpause from a callback lets go does not wait for more input.** An unpause from
-  inside a handler or the notify callback replays held output after the callback returns, at
-  its transfer's next step, as C now does (`Curl_xfer_pause_recv` does not flush inside a
-  callback). There C's client writer gives what it holds only with the next bytes the
-  connection reads (`cw_out_do_flush` as a write comes down the stack) or at the transfer's end
-  (`Curl_cw_out_done`), so held output waits for the server to send more, without bound if it
-  sends nothing. Measured 2026-11-26 with two transfers, the second's write callback unpausing
-  the first, whose server then sends nothing for 1.5 seconds: C delivers the held bytes with
-  the next ones after the stall, the rewrite as soon as the callback returns. Pinned by
-  `an_unpaused_hold_goes_on_before_more_input` (`crates/curl-core/src/deliver/tests.rs`).
-
 ## Peers C takes a datagram from
 
 - **TFTP takes its first answer only from the host it asked.** The first datagram is accepted

@@ -520,7 +520,7 @@ witness: curl-core proto::http::tests::ws::a_websocket_awaiting_its_101_is_still
 file: crates/curl-core/src/multi/state/connecting.rs
 witness: curl-core multi::tests::a_paused_transfer_does_not_connect
 --- old
-    if StepCx::pause(cx).recv != RecvPause::Running {
+    if StepCx::pause(cx).recv_paused() {
         return (TransferState::Connecting(c), Wake::Idle);
 --- new
     if false {
@@ -560,7 +560,7 @@ witness: curl-core multi::tests::an_ipv6_host_is_named_as_c_names_it
 file: crates/curl-core/src/multi/state.rs
 witness: curl-core multi::tests::a_paused_transfer_does_not_connect
 --- old
-            TransferState::Connecting(c) if pause.recv == RecvPause::Running => {
+            TransferState::Connecting(c) if !pause.recv_paused() => {
 --- new
             TransferState::Connecting(c) => {
 

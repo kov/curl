@@ -46,9 +46,10 @@
    "category": "debug-build",
    "side": "both",
    "match": [
-    "^(\\* )?\\[x-[\\dx]+\\] "
+    "^(\\* )?\\[x-[\\dx]+\\] ",
+    "^\\* \\[(DNS|SETUP|HTTPS-CONNECT|HAPPY-EYEBALLS)\\] destroy$"
    ],
-   "about": "the lines of a handle with no transfer id: under CURL_DEBUG the multi's internal handle's, as it closes connections and is cleaned up. A handle of the application's has no id either until it first has a connection pool, and what it traced before then would be dropped too"
+   "about": "the lines of a handle with no transfer id: under CURL_DEBUG the multi's internal handle's, as it closes connections and is cleaned up, the filters of a connection never made among them, which it says with no ids at all where only the tool's lines have them. A handle of the application's has no id either until it first has a connection pool, and what it traced before then would be dropped too"
   },
   {
    "id": "https-record-through-proxy",
@@ -116,6 +117,20 @@
    "about": "C's lookup of the origin's record: its lines, its timers, and the close of the resolver's socket, which follows them"
   },
   {
+   "id": "https-record-through-proxy-cached",
+   "side": "c",
+   "cases": [
+    "test_10_proxy::test_10_11*",
+    "test_10_proxy::test_10_13*"
+   ],
+   "match": [
+    "HTTPS-RR localhost:",
+    "Hostname localhost was found in DNS cache"
+   ],
+   "divergence": "Names a proxy resolves",
+   "about": "the absent record a second request finds in the cache, where the first asked for it"
+  },
+  {
    "id": "https-record-through-proxy-passes",
    "side": "both",
    "cases": [
@@ -181,6 +196,21 @@
     "\\] Curl_conn_connect\\(block=1\\)"
    ],
    "divergence": "Waits C makes blocking"
+  },
+  {
+   "id": "http11-required-unsaid",
+   "side": "both",
+   "cases": [
+    "test_05_errors::test_05_03*",
+    "test_07_upload::test_07_45*",
+    "test_07_upload::test_07_46*"
+   ],
+   "match": [
+    "Empty reply from server",
+    "\\[READ\\] client_reset, will rewind reader"
+   ],
+   "divergence": "Bodies C cannot send again",
+   "about": "the end C gives a request reset with HTTP_1_1_REQUIRED as one that failed, where the rewrite ends it as one that is made again"
   },
   {
    "id": "goodbye-change",

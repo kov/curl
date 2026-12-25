@@ -545,6 +545,36 @@ fn resumes_into_the_output_file() {
     assert_eq!(s.read("out"), b"0123456789");
 }
 
+/// The meter says first where a transfer that does not start at 0 does:
+/// for a range as for a resume point, the last bytes of a file from where
+/// they start. An upload to a file, which has passed what it skips before
+/// the meter is drawn, says nothing. Each as the C build says it.
+#[test]
+fn the_meter_says_where_a_file_s_transfer_starts() {
+    let s = Scratch::new("meter-resume");
+    s.write("f", b"0123456789");
+    let (from, to) = (s.url("f"), s.url("up"));
+    for (args, said) in [
+        (&["-C", "3", &from][..], Some("3")),
+        (&["-r", "3-", &from], Some("3")),
+        (&["-r", "1-4", &from], Some("1")),
+        (&["-r", "-4", &from], Some("6")),
+        (&["-r", "0-4", &from], None),
+        (&["-C", "50", &from], Some("50")),
+        (&["-C", "2", "-T", "f", &to], None),
+        (&["-C", "-", "-T", "f", &to], None),
+    ] {
+        s.write("up", b"abcd");
+        let r = curl(&s, &[&["-o", "out"], args].concat());
+        let starts = r
+            .stderr
+            .strip_prefix("** Resuming transfer from byte position ");
+        let starts = starts.map(|rest| rest.split_once('\n').unwrap().0);
+        assert_eq!(starts, said, "{args:?}: {}", r.stderr);
+        assert!(r.stderr.contains("% Total"), "{args:?}: {}", r.stderr);
+    }
+}
+
 /// An output file that cannot be created fails the transfer, with the
 /// reason; one that cannot be opened to resume into fails setting it up,
 /// which is still reported as the transfer's result.

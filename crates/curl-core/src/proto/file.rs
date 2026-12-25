@@ -321,6 +321,7 @@ impl Request {
                 ));
             }
             resume += st_size;
+            cx.speedometer_mut().starts_at(resume);
         }
         // A size of 0 may be a virtual file with data to read: not known.
         let mut size_known = expected > 0;
@@ -594,6 +595,11 @@ impl Request {
         }
         let skipped = usize::try_from(skip).map_or(got.n, |s| s.min(got.n));
         skip -= skipped as u64;
+        if skipped > 0 {
+            // What is left to skip, as C counts its resume point down.
+            let left = i64::try_from(skip).unwrap_or(i64::MAX);
+            cx.speedometer_mut().starts_at(left);
+        }
         let body = &self.buf[skipped..got.n];
         let target = self.file.as_mut().expect("opened to write");
         target.write_all(body).map_err(|_| ErrorKind::SendError)?;
@@ -784,6 +790,9 @@ pub(crate) fn span_of<H: Host>(cx: &mut StepCx<'_, H>) -> Result<Span, ErrorKind
     #[cfg(feature = "debug-hooks")]
     if let Some(span) = span {
         span.trace(cx);
+    }
+    if let Some(span) = span {
+        cx.speedometer_mut().starts_at(span.resume);
     }
     Ok(span.unwrap_or(Span {
         resume: 0,

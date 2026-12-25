@@ -2361,14 +2361,25 @@ fn uploads(o: &mut Options, bytes: &[u8]) {
 fn a_resumed_upload_is_stored_as_c_stores_it() {
     use crate::options::Resume;
     let at = |n| Some(Resume::At(crate::options::ResumeOffset::new(n).unwrap()));
-    let cases: [(&str, Option<Resume>, bool, &str, &str); 5] = [
-        ("abcdef", at(3), false, "abc3456789", "Write"),
-        ("abcd", Some(Resume::AtEnd), false, "abcd456789", "Write"),
-        ("", Some(Resume::AtEnd), false, "0123456789", "Truncate"),
-        ("abcdefghijkl", None, false, "0123456789", "Truncate"),
-        ("abcd", None, true, "abcd0123456789", "Append"),
+    let end = Some(Resume::AtEnd);
+    // The last is where the meter says it starts.
+    type Case = (
+        &'static str,
+        Option<Resume>,
+        bool,
+        &'static str,
+        &'static str,
+        Option<&'static str>,
+    );
+    let cases: [Case; 5] = [
+        ("abcdef", at(3), false, "abc3456789", "Write", Some("3")),
+        ("abcd", end, false, "abcd456789", "Write", Some("4")),
+        ("", end, false, "0123456789", "Truncate", None),
+        ("abcdefghijkl", None, false, "0123456789", "Truncate", None),
+        ("abcd", None, true, "abcd0123456789", "Append", None),
     ];
-    for (stored, resume, append, want, mode) in cases {
+    for (stored, resume, append, want, mode, said_from) in cases {
+        let mut meter = None;
         let files: &[(&str, &str)] = if stored.is_empty() {
             &[]
         } else {
@@ -2379,8 +2390,11 @@ fn a_resumed_upload_is_stored_as_c_stores_it() {
             uploads(o, b"0123456789");
             o.resume = resume;
             o.line.make_mut().unwrap().ftp.append = append;
+            meter = Some(crate::progress::tests::metered_by(o));
         });
         assert_eq!(result, Ok(()), "{stored:?}: {said}");
+        let from = crate::progress::tests::resumed_from(&meter.unwrap());
+        assert_eq!(from.as_deref(), said_from, "{stored:?}");
         let file = w.lock().unwrap().files[0].1.clone();
         assert_eq!(String::from_utf8(file).unwrap(), want, "{stored:?}");
         assert!(calls.contains(&format!("open mode {mode}")), "{calls:?}");

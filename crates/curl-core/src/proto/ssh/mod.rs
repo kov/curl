@@ -1523,7 +1523,7 @@ impl Request {
                 let path = self.path.take().unwrap_or_default();
                 let attrs = sc.session().stat(&path);
                 self.path = Some(path);
-                match attrs {
+                let size = match attrs {
                     Err(AttrsError::OutOfMemory) => {
                         sc.goto_error(cx, ErrorKind::OutOfMemory);
                         return;
@@ -1545,7 +1545,10 @@ impl Request {
                         size
                     }
                     Err(AttrsError::Status(_)) => 0,
-                }
+                };
+                let at = i64::try_from(size).expect("one too large was refused");
+                cx.speedometer_mut().starts_at(at);
+                size
             }
         };
         let options = cx.easy().options();

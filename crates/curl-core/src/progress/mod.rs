@@ -8,7 +8,7 @@ pub(crate) mod rate;
 #[rustfmt::skip]
 mod c_tests;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 use std::io::Write as _;
 use std::time::Duration;
@@ -48,6 +48,9 @@ pub(crate) struct Speedometer {
     last_shown: Option<u64>,
     /// Since when the speed has stayed under the low-speed limit.
     slow_since: Option<Instant>,
+    /// Where the transfer starts, once its protocol has worked it out
+    /// (C's `state.resume_from`): below zero, from the end.
+    starts_at: Option<i64>,
 }
 
 impl Default for Speedometer {
@@ -59,6 +62,7 @@ impl Default for Speedometer {
             current: 0,
             last_shown: Some(0),
             slow_since: None,
+            starts_at: None,
         }
     }
 }
@@ -68,6 +72,12 @@ impl Speedometer {
     pub(crate) fn start_over(&mut self) {
         self.made = 0;
         self.slow_since = None;
+    }
+
+    /// The transfer starts at `at`, below zero from the end: said before
+    /// the meter's titles.
+    pub(crate) fn starts_at(&mut self, at: i64) {
+        self.starts_at = Some(at);
     }
 
     /// Forget how long the speed has been low (`keeps_speed`).
@@ -274,7 +284,11 @@ pub(crate) fn finish<H: Host>(cx: &mut StepCx<'_, H>, done: bool) -> Result<(), 
 /// Draw a line of the meter, its titles first the first time a handle
 /// draws one (`progress_meter`).
 fn draw<H: Host>(cx: &mut StepCx<'_, H>, elapsed_us: u64) {
-    let current_speed = cx.speedometer_mut().current;
+    let Speedometer {
+        current: current_speed,
+        starts_at,
+        ..
+    } = *cx.speedometer_mut();
     let easy = cx.easy_mut();
     let first = !easy.meter_titled;
     easy.meter_titled = true;
@@ -297,11 +311,12 @@ fn draw<H: Host>(cx: &mut StepCx<'_, H>, elapsed_us: u64) {
     if first {
         // The titles say first where a resumed transfer starts, as the
         // transfer holds it when the meter first draws (C's
-        // `state.resume_from`, the option's value until the protocol's
-        // request reads it).
-        if let Some(from) = easy.options().resume {
+        // `state.resume_from`, the option's value until the protocol has
+        // worked it out).
+        let from = starts_at.or_else(|| Some(easy.options().resume?.signed()));
+        if let Some(from) = from.filter(|&from| from != 0) {
             let mut text = Text::<64>::new();
-            meter::resuming(from.signed(), &mut text).expect("the resume line fits its buffer");
+            meter::resuming(from, &mut text).expect("the resume line fits its buffer");
             to_stderr(sink, text.bytes());
         }
         to_stderr(sink, meter::HEADER.as_bytes());

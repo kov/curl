@@ -1907,6 +1907,7 @@ impl Request {
             }
             _ => {
                 self.resume_from = filesize.map_or(-1, |s| i64::try_from(s).unwrap_or(i64::MAX));
+                cx.speedometer_mut().starts_at(self.resume_from);
                 self.ul_setup(cx, pc, carrier, true)
             }
         }
@@ -2345,6 +2346,7 @@ impl Request {
                     // The last bytes of it, from where they start.
                     let left = -self.resume_from;
                     self.resume_from = size - left;
+                    cx.speedometer_mut().starts_at(self.resume_from);
                     left
                 } else {
                     size - self.resume_from

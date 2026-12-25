@@ -275,9 +275,9 @@ witness: curl-tool operate::parallel::tests::a_count_that_goes_down_draws_no_spe
 file: crates/curl-core/src/progress/mod.rs
 witness: curl-core progress::tests::the_meter_says_where_a_resumed_transfer_starts
 --- old
-        if let Some(from) = easy.options().resume {
+        if let Some(from) = from.filter(|&from| from != 0) {
 --- new
-        if let Some(from) = None::<crate::options::Resume> {
+        if let Some(from) = from.filter(|&from| from == 0) {
 
 === the end of a resource is said as a position of its own
 file: crates/curl-core/src/options/mod.rs
@@ -384,3 +384,52 @@ features: test-util,debug-hooks
     let premature = cut_short
         || is_premature(told)
         || matches!(cx.easy().options().progress, crate::options::Progress::Handler(_));
+
+=== a range's start is not said before the meter
+file: crates/curl-core/src/proto/file.rs
+witness: curl-tool the_meter_says_where_a_file_s_transfer_starts
+--- old
+        cx.speedometer_mut().starts_at(span.resume);
+--- new
+        let _ = span.resume;
+
+=== a file's last bytes are said to start from its end
+file: crates/curl-core/src/proto/file.rs
+witness: curl-tool the_meter_says_where_a_file_s_transfer_starts
+--- old
+            cx.speedometer_mut().starts_at(resume);
+--- new
+
+=== a file's upload is said to resume past what it skipped
+file: crates/curl-core/src/proto/file.rs
+witness: curl-tool the_meter_says_where_a_file_s_transfer_starts
+--- old
+            cx.speedometer_mut().starts_at(left);
+--- new
+            let _ = left;
+
+=== an FTP upload resumed at the end is said to start at -1
+file: crates/curl-core/src/proto/ftp.rs
+witness: curl-core proto::ftp::tests::an_upload_resumed_at_the_end_appends_past_the_stored_size
+--- old
+                cx.speedometer_mut().starts_at(self.resume_from);
+                self.ul_setup(cx, pc, carrier, true)
+--- new
+                self.ul_setup(cx, pc, carrier, true)
+
+=== an FTP range of the last bytes is said to start below 0
+file: crates/curl-core/src/proto/ftp.rs
+witness: curl-core proto::ftp::tests::a_resume_is_checked_against_the_file_s_size
+--- old
+                    self.resume_from = size - left;
+                    cx.speedometer_mut().starts_at(self.resume_from);
+--- new
+                    self.resume_from = size - left;
+
+=== an SFTP upload resumed at the end is said to start at -1
+file: crates/curl-core/src/proto/ssh/mod.rs
+witness: curl-core proto::ssh::tests::a_resumed_upload_is_stored_as_c_stores_it
+--- old
+                cx.speedometer_mut().starts_at(at);
+--- new
+                let _ = at;

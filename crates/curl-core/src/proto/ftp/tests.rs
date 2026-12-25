@@ -4985,6 +4985,7 @@ fn a_size_refused_fails_a_resumed_download() {
 /// `STOR_SIZE`).
 #[test]
 fn an_upload_resumed_at_the_end_appends_past_the_stored_size() {
+    use crate::progress::tests::{metered_by, resumed_from};
     let run = |size: &'static [u8]| {
         let control = logged_in(&[
             b"229 Entering Extended Passive Mode (|||8022|)\r\n",
@@ -4994,7 +4995,9 @@ fn an_upload_resumed_at_the_end_appends_past_the_stored_size() {
         ]);
         let file = Conversation::replies(&[], false);
         let mut m = serving(&[&control], &[&file]);
+        let mut meter = None;
         let (id, _, text) = added(&mut m, URL, |o| {
+            meter = Some(metered_by(o));
             o.method = crate::options::Method::Upload;
             o.resume = Some(crate::options::Resume::AtEnd);
             o.upload = crate::options::UploadSource::Bytes(
@@ -5003,14 +5006,18 @@ fn an_upload_resumed_at_the_end_appends_past_the_stored_size() {
         });
         let result = drive_to_completion(&mut m, id, &mut NoEvents).unwrap();
         assert_eq!(result, Ok(()), "{}", text.text());
-        (received(&control), file.received())
+        let from = resumed_from(&meter.unwrap());
+        (received(&control), file.received(), from)
     };
-    let (sent, stored) = run(b"213 2\r\n");
+    let (sent, stored, from) = run(b"213 2\r\n");
     assert!(sent.ends_with("SIZE f\r\nAPPE f\r\n"), "{sent}");
     assert_eq!(stored, b"load");
-    let (sent, stored) = run(b"550 none\r\n");
+    // The meter says where it starts, as the size tells.
+    assert_eq!(from.as_deref(), Some("2"));
+    let (sent, stored, from) = run(b"550 none\r\n");
     assert!(sent.ends_with("SIZE f\r\nSTOR f\r\n"), "{sent}");
     assert_eq!(stored, b"upload");
+    assert_eq!(from.as_deref(), Some("-1"));
 }
 
 /// `PRET` names the listing's command, `NLST` only for names alone
@@ -5206,12 +5213,19 @@ fn a_resume_is_checked_against_the_file_s_size() {
     assert!(sent.ends_with("SIZE f\r\n"), "{sent}");
     assert_eq!(got, b"");
 
+    let meter = std::cell::RefCell::new(None);
     let (result, sent, got, said) = run(
-        &range(b"-3"),
+        &|o| {
+            range(b"-3")(o);
+            *meter.borrow_mut() = Some(crate::progress::tests::metered_by(o));
+        },
         &[b"350 restarting\r\n", b"150 here\r\n226 done\r\n"],
         b"llo",
     );
     assert_eq!(result, Ok(()), "{said}");
+    // The meter says where the last bytes start.
+    let from = crate::progress::tests::resumed_from(&meter.take().unwrap());
+    assert_eq!(from.as_deref(), Some("2"));
     // A range's end not checked, the transfer is aborted, as in test 1057.
     assert!(
         sent.ends_with("SIZE f\r\nREST 2\r\nRETR f\r\nABOR\r\n"),

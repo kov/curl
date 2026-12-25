@@ -462,7 +462,7 @@ fn an_abort_after_the_request_fails_the_transfer() {
 
 /// What the meter wrote.
 #[derive(Clone, Default)]
-struct Sink(Arc<Lock<Vec<u8>>>);
+pub(crate) struct Sink(Arc<Lock<Vec<u8>>>);
 
 impl TextSink for Sink {
     fn write(&self, text: &[u8]) {
@@ -471,10 +471,23 @@ impl TextSink for Sink {
 }
 
 fn metered(e: &mut Easy) -> Sink {
+    metered_by(e.options_mut())
+}
+
+/// What the meter of a transfer with these options draws.
+pub(crate) fn metered_by(o: &mut crate::options::Options) -> Sink {
     let sink = Sink::default();
-    e.options_mut().progress = Progress::Meter;
-    e.options_mut().callbacks.stderr = Some(Handler::text(sink.clone()).unwrap());
+    o.progress = Progress::Meter;
+    o.callbacks.stderr = Some(Handler::text(sink.clone()).unwrap());
     sink
+}
+
+/// Where the meter says the transfer starts, if it says so.
+pub(crate) fn resumed_from(sink: &Sink) -> Option<String> {
+    let all = text(sink);
+    assert!(all.contains(meter::HEADER), "{all:?}");
+    let said = all.strip_prefix("** Resuming transfer from byte position ")?;
+    Some(said.split_once('\n').unwrap().0.to_owned())
 }
 
 fn text(sink: &Sink) -> String {

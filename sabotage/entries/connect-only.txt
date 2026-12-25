@@ -429,3 +429,12 @@ witness: curl-core proto::ws::tests::a_full_send_buffer_takes_its_pong_once_empt
 --- new
             if self.sendbuf.len() <= self.sendbuf.chunk_size() {
                 match self.add_pending(wire) {
+
+=== a WebSocket read goes on past a full queue
+file: crates/curl-core/src/proto/ws.rs
+witness: curl-core proto::ws::tests::a_flood_is_read_no_further_than_the_queue_holds
+features: test-util,debug-hooks
+--- old
+                if n < room || q.is_full() {
+--- new
+                if n < room {

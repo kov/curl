@@ -793,8 +793,10 @@ impl WsConn {
 }
 
 /// Receive from `wire` into `q`, while each read fills the room its last
-/// chunk has (`Curl_bufq_slurp`): how much, none at the stream's end; a
-/// first read that has nothing for now is waited on.
+/// chunk has (`Curl_bufq_slurp`), and until it is full: how much, none at
+/// the stream's end; a first read that has nothing for now is waited on.
+/// C's reads on past the queue's limit, a soft one, for as long as its
+/// peer sends faster than it reads (curl/curl#24380).
 fn slurp(q: &mut ChunkQueue, wire: &mut dyn Wire) -> Result<usize, Stop> {
     let mut total = 0;
     let mut buf = Vec::new();
@@ -810,7 +812,7 @@ fn slurp(q: &mut ChunkQueue, wire: &mut dyn Wire) -> Result<usize, Stop> {
             Ok(Some(n)) => {
                 q.write(&buf[..n]).map_err(|_| ErrorKind::OutOfMemory)?;
                 total += n;
-                if n < room {
+                if n < room || q.is_full() {
                     return Ok(total);
                 }
             }

@@ -1841,3 +1841,17 @@ fn a_failed_pong_fails_only_a_receive_of_nothing() {
         "{got:?}"
     );
 }
+
+/// A peer that sends without end is read until the queue is full, not for
+/// as long as it sends.
+#[test]
+fn a_flood_is_read_no_further_than_the_queue_holds() {
+    let mut rec = Rec {
+        incoming: vec![7; 100],
+        ..Rec::default()
+    };
+    let mut q = ChunkQueue::new(16, CHUNK_COUNT);
+    assert_eq!(slurp(&mut q, &mut rec).ok(), Some(16 * CHUNK_COUNT));
+    assert_eq!(q.len(), 16 * CHUNK_COUNT);
+    assert_eq!(rec.incoming.len(), 100 - 16 * CHUNK_COUNT);
+}

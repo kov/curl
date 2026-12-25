@@ -358,6 +358,13 @@ def cut_as(c, rust):
         if not dumps or ours == dumps:
             continue
         shown = [content(d) for d in dumps]
+        if len(dumps) == len(ours) and all(
+                a == content(b) or cuts([a], content(b))
+                for a, b in zip(shown, ours)):
+            # Read in the same pieces: each is cut where it stands.
+            n += 1
+            swaps += [(*span, dump) for span, dump in zip(spans, dumps)]
+            continue
         whole = "".join(content(d) for d in ours)
         if "".join(shown) == whole or not cuts(shown, whole):
             continue

@@ -439,7 +439,9 @@ fn a_long_line_fails_and_a_directory_adds_nothing() {
     let mut a = AltSvc::default();
     assert_eq!(a.load(file.name(), NOW), Err(LoadError::TooLarge));
     let dir = std::env::temp_dir();
+    // Windows' ends with a separator, by which no file there opens.
     let dir = dir.as_os_str().as_encoded_bytes();
+    let dir = dir.strip_suffix(b"\\").unwrap_or(dir);
     a.load(dir, NOW).unwrap();
     for named in [None, Some(file.name()), Some(dir)] {
         assert_eq!(a.file(named), None);

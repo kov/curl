@@ -708,10 +708,9 @@ fn a_file_not_read_whole_is_not_written_over() {
     assert_eq!(file.text(), kept, "a share's cache that never read it");
     // A copy reads it as it is made, and may write it.
     copy.save_hsts().unwrap();
-    assert!(
-        file.text()
-            .ends_with("\nkept.example \"20401231 00:00:00\"\n")
-    );
+    let text = file.text();
+    assert!(text.lines().count() > 1, "its heading is written: {text}");
+    assert_eq!(text.lines().last(), Some(kept.trim_end()));
 
     let cut = format!(
         "{kept}{}\nafter.example \"20401231 00:00:00\"\n",

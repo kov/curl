@@ -175,18 +175,20 @@ pub(crate) fn size(s: &[u8]) -> Result<u64, ParamError> {
         .ok_or(ParamError::NumberTooLarge)?
         .0;
     let mut unit = &s[digits..];
-    let (mut prec, mut plen) = (0, 0);
-    if let Some(fraction) = unit.strip_prefix(b".") {
-        let (p, after) = leading_number(fraction, LONG_MAX).ok_or(ParamError::BadNumeric)?;
-        plen = fraction.len() - after.len();
-        prec = p;
-        unit = after;
+    // The fraction's digits, as many as there are.
+    let mut fraction: &[u8] = b"";
+    if let Some(rest) = unit.strip_prefix(b".") {
+        let digits = rest.iter().take_while(|b| b.is_ascii_digit()).count();
+        if digits == 0 {
+            return Err(ParamError::BadNumeric);
+        }
+        (fraction, unit) = rest.split_at(digits);
     }
     if unit.len() > 1 {
         return Err(ParamError::BadUse);
     }
     let (mul, add) = match unit.first().map(|&u| u | 0x20) {
-        None | Some(b'b') if plen > 0 => return Err(ParamError::BadUse),
+        None | Some(b'b') if !fraction.is_empty() => return Err(ParamError::BadUse),
         None | Some(b'b') => (1, 0),
         Some(u) => {
             let mul: u64 = match u {
@@ -200,9 +202,8 @@ pub(crate) fn size(s: &[u8]) -> Result<u64, ParamError> {
             // The fraction scaled one digit at a time, from the right: the
             // sum stays below ten units, and no digit is dropped.
             let mut add = 0;
-            for _ in 0..plen {
-                add = ((prec % 10) * mul + add) / 10;
-                prec /= 10;
+            for &digit in fraction.iter().rev() {
+                add = (u64::from(digit - b'0') * mul + add) / 10;
             }
             (mul, add)
         }

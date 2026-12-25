@@ -249,9 +249,9 @@ witness: curl-tool output::tests::shows_header_names_in_bold_on_a_terminal
 file: crates/curl-tool/src/options/number.rs
 witness: curl-tool options::number::tests::tool1623_size
 --- old
-                add = ((prec % 10) * mul + add) / 10;
+                add = (u64::from(digit - b'0') * mul + add) / 10;
 --- new
-                add = (prec % 10) * mul / 10 + add / 10;
+                add = u64::from(digit - b'0') * mul / 10 + add / 10;
 
 === a dumped headers file is added to by an operation's first transfer
 file: crates/curl-tool/src/output.rs
@@ -2290,3 +2290,11 @@ witness: curl-tool options::cert::tests::tool1394_splits
         return Ok((None, None));
 --- new
         return Err(ParamError::BlankString);
+
+=== a size's fraction stops at its ninth digit
+file: crates/curl-tool/src/options/number.rs
+witness: curl-tool options::number::tests::tool1623_size
+--- old
+            for &digit in fraction.iter().rev() {
+--- new
+            for &digit in fraction.iter().take(9).rev() {

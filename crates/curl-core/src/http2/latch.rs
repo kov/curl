@@ -98,6 +98,10 @@ impl Streams for Latch<'_> {
     fn reset(&mut self, stream: StreamId, error: H2Error) -> Result<(), FrameError> {
         checked(self.ended, || self.streams.reset(stream, error))
     }
+
+    fn local_closed(&self, stream: StreamId) -> bool {
+        self.ended.is_some() || self.streams.local_closed(stream)
+    }
 }
 
 impl Streams for Latched {
@@ -119,6 +123,10 @@ impl Streams for Latched {
 
     fn reset(&mut self, stream: StreamId, error: H2Error) -> Result<(), FrameError> {
         self.call(|s| s.reset(stream, error))
+    }
+
+    fn local_closed(&self, stream: StreamId) -> bool {
+        self.ask(true, |s| s.local_closed(stream))
     }
 }
 

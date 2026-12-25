@@ -410,11 +410,6 @@ impl H2Conn {
         self.routes.unroute(stream);
     }
 
-    /// The transfer stream `stream` is for, while its request runs.
-    pub(crate) fn route_of(&self, stream: StreamId) -> Option<TransferId> {
-        self.routes.route_of(stream)
-    }
-
     /// The transfers of the streams open, but `but`'s.
     pub(crate) fn others(&self, but: TransferId) -> impl Iterator<Item = TransferId> + '_ {
         self.routes.others(but)

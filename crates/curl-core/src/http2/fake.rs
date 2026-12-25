@@ -811,6 +811,13 @@ impl Streams for FakeSession {
         });
         Ok(())
     }
+
+    fn local_closed(&self, stream: StreamId) -> bool {
+        self.streams
+            .iter()
+            .find(|(i, s)| *i == stream.0 && !s.closed)
+            .is_none_or(|(_, s)| s.local_end)
+    }
 }
 
 impl Session for FakeSession {

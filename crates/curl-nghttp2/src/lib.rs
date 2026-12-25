@@ -313,6 +313,11 @@ impl Streams for Raw {
         // SAFETY: the session.
         check_h2(unsafe { sys::nghttp2_submit_rst_stream(self.0.as_ptr(), 0, stream.0, code.0) })
     }
+
+    fn local_closed(&self, stream: StreamId) -> bool {
+        // SAFETY: the session; a stream it does not know answers -1.
+        unsafe { sys::nghttp2_session_get_stream_local_close(self.0.as_ptr(), stream.0) != 0 }
+    }
 }
 
 impl Streams for Session {
@@ -334,6 +339,10 @@ impl Streams for Session {
 
     fn reset(&mut self, stream: StreamId, error: H2Error) -> Result<(), FrameError> {
         self.streams().reset(stream, error)
+    }
+
+    fn local_closed(&self, stream: StreamId) -> bool {
+        self.streams().local_closed(stream)
     }
 }
 

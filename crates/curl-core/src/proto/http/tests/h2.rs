@@ -542,11 +542,11 @@ fn a_101_switches_an_upgrade_to_http2() {
     assert_eq!(ran.easy.report().response_code(), Some(200));
 }
 
-/// An error response that ends the upgraded stream has it reset, as C's
-/// build does: the stream holds no body's end (`on_stream_frame`'s
-/// END_STREAM with `body_eos` unset), though both its sides are done.
+/// An error response that ends the upgraded stream ends it as any: the
+/// request went whole in HTTP/1.1, so the client's side has nothing left
+/// to reset (`on_stream_frame`'s END_STREAM).
 #[test]
-fn an_upgraded_stream_ended_by_an_error_is_reset() {
+fn an_upgraded_stream_ended_by_an_error_is_not_reset() {
     let reply: &[u8] = b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: h2c\r\n\r\n\
                          S\nH 1 1\n:status: 404\n\n";
     let talk = Conversation::new(reply, false);
@@ -563,13 +563,12 @@ fn an_upgraded_stream_ended_by_an_error_is_reset() {
     assert_eq!(ran.easy.report().response_code(), Some(404));
     let text = ran.seen.text();
     assert!(
-        text.iter().any(|l| l
-            == "[HTTP/2] [1] EOS frame with unfinished upload and HTTP status 404, abort \
-                upload by RST\n"),
+        text.iter().any(|l| l == "[HTTP/2] [1] CLOSED\n"),
         "{text:?}"
     );
+    assert!(!text.iter().any(|l| l.contains("abort upload")), "{text:?}");
     let sent = String::from_utf8_lossy(&ran.request).into_owned();
-    assert!(sent.contains("R 1 5\n"), "{sent}");
+    assert!(!sent.contains("R 1 "), "{sent}");
 }
 
 /// A body of unknown size asks for a 100 over HTTP/1.1, but not with an
@@ -1752,22 +1751,88 @@ fn a_transfer_s_failure_keeps_the_multiplexed_connection() {
     assert!(at(&kept).is_some(), "{text:?}");
 }
 
-/// A refusal that ends the stream while the body still goes is the
-/// response: the body stops by a reset, which does not fail the
-/// response already whole (`on_stream_frame`'s END_STREAM, test 07_43).
+/// A refusal or a redirect that ends the stream while the body still
+/// goes is the response: the body stops by a reset, which does not fail
+/// the response already whole (`on_stream_frame`'s END_STREAM, test
+/// 07_43).
 #[test]
 fn a_refusal_mid_upload_is_the_response() {
-    let reply: &[u8] = b"S\nH 1 1\n:status: 413\n\n";
-    let (ran, _) = h2_get(&[reply], "/up", |o| {
-        o.upload = crate::options::UploadSource::Bytes(
-            curl_alloc::TryArc::try_new(vec![b'x'; 200_000]).unwrap(),
-        );
-        o.method = Method::Post;
-    });
-    assert_eq!(ran.result, Ok(()), "{:?}", ran.seen.text());
-    assert_eq!(ran.easy.report().response_code(), Some(413));
-    let sent = String::from_utf8(ran.request.clone()).unwrap();
-    assert!(sent.contains("R 1 5\n"), "the body stopped by a reset");
+    for status in [413, 307] {
+        let reply = format!("S\nH 1 1\n:status: {status}\n\n");
+        let (ran, _) = h2_get(&[reply.as_bytes()], "/up", |o| {
+            o.upload = crate::options::UploadSource::Bytes(
+                curl_alloc::TryArc::try_new(vec![b'x'; 200_000]).unwrap(),
+            );
+            o.method = Method::Post;
+        });
+        assert_eq!(ran.result, Ok(()), "{:?}", ran.seen.text());
+        assert_eq!(ran.easy.report().response_code(), Some(status));
+        let sent = String::from_utf8(ran.request.clone()).unwrap();
+        assert!(sent.contains("R 1 5\n"), "the body stopped by a reset");
+    }
+}
+
+/// The reset of an upload its response cut short may go in a sibling's
+/// step, before the upload's own transfer reads the response's end: the
+/// stream closes with that reset, which is no error of the response
+/// (`on_stream_close`, upstream's test 2644). `/b` leaves the pass once
+/// its window is full, so `/a` reads `/b`'s response and sends its reset.
+#[test]
+fn a_reset_sent_by_a_sibling_does_not_fail_a_whole_response() {
+    let talk = Conversation::replies(
+        &[
+            b"S 100 65536\nH 1 0\n:status: 200\n\n",
+            WINDOW_SENT,
+            b"H 3 1\n:status: 307\n\nD 1 1 1\nc",
+        ],
+        false,
+    )
+    .per_send();
+    let mut m = serving(Peer::Accepts, &[&talk]);
+    let mut ids = Vec::new();
+    let said = Seen::default();
+    for path in ["/a", "/b"] {
+        let mut e = Easy::new();
+        e.set_libraries(with_h2());
+        let c = crate::components::Components::new().unwrap();
+        c.configure(b"http/2");
+        e.set_components(Some(c));
+        let o = e.options_mut();
+        let url = format!("http://127.0.0.1:{PORT}{path}");
+        o.set_url(Some(url.as_bytes())).unwrap();
+        o.limits.total = crate::time::TimeLimit::from_millis(10_000);
+        o.http.version = HttpVersion::Http2Prior;
+        o.output.verbose = true;
+        if path == "/b" {
+            o.callbacks
+                .rare
+                .set(
+                    |r| &mut r.debug,
+                    Some(Handler::debug(said.clone()).unwrap()),
+                )
+                .unwrap();
+            o.upload = crate::options::UploadSource::Bytes(
+                curl_alloc::TryArc::try_new(vec![b'x'; 200_000]).unwrap(),
+            );
+            o.method = Method::Post;
+        }
+        ids.push(m.add(Box::new(e), (), &mut NoEvents).unwrap());
+        for _ in 0..3 {
+            m.perform(&mut NoEvents).unwrap();
+        }
+    }
+    for id in ids {
+        let done = drive_to_completion(&mut m, id, &mut NoEvents).unwrap();
+        assert_eq!(done, Ok(()), "{:#?}", said.text());
+        m.remove(id, &mut NoEvents).unwrap();
+    }
+    let sent = String::from_utf8(talk.received()).unwrap();
+    assert!(sent.contains("R 3 5\n"), "{sent}");
+    let text = said.text();
+    assert!(
+        text.iter().any(|l| l == "[HTTP/2] [3] CLOSED\n"),
+        "{text:#?}"
+    );
 }
 
 /// A refusal whose server resets the stream along with it, in the same
@@ -1796,7 +1861,7 @@ fn a_stream_the_server_reset_with_its_error_is_reset_too() {
 
 /// A success that ends the stream while the body still goes does not
 /// stop the body by a reset, as a refusal does (`on_stream_frame`'s
-/// END_STREAM resets only for a status outside 2xx and 3xx).
+/// END_STREAM resets only for a status outside 2xx).
 #[test]
 fn a_success_mid_upload_does_not_reset_the_stream() {
     let reply: &[u8] = b"S\nH 1 1\n:status: 201\n\n";
@@ -4441,11 +4506,10 @@ fn a_pushed_transfer_reads_no_netrc() {
     assert_eq!(ev.seen.body(), b"abc");
 }
 
-/// A pushed response that is an error, ending its stream, has it reset,
-/// as C's build does: the stream holds no body's end; the transfer ends
-/// as any.
+/// A pushed response that is an error, ending its stream, leaves nothing
+/// to reset, the client sending nothing on it; the transfer ends as any.
 #[test]
-fn a_pushed_error_ending_its_stream_is_reset() {
+fn a_pushed_error_ending_its_stream_is_not_reset() {
     let mut ev = Pushes::answering(Answer::Take);
     let reply = format!(
         "S\nH 1 0\n:status: 200\n\nPP 1 2\n:method: GET\n:scheme: http\n\
@@ -4455,7 +4519,7 @@ fn a_pushed_error_ending_its_stream_is_reset() {
     let (done, sent) = pushed_get(reply.as_bytes(), &mut ev);
     assert_eq!(done.len(), 2, "{done:?}\n{sent}");
     assert!(done.iter().all(|d| d.1 == Ok(())), "{done:?}");
-    assert!(sent.contains("R 2 5\n"), "{sent}");
+    assert!(!sent.contains("R 2 "), "{sent}");
 }
 
 /// A push on a share's connection (`CURL_LOCK_DATA_CONNECT`) is taken as

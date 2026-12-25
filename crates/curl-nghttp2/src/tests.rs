@@ -470,6 +470,31 @@ fn a_push_promise_is_told_as_its_fields_then_the_promise() {
     );
 }
 
+/// A stream's side of the client's is done once its last frame went, not
+/// as it is queued, and stays open while a body is still to come; a stream
+/// the session does not know has nothing more to send.
+#[test]
+fn a_streams_local_side_closes_as_its_last_frame_goes() {
+    let mut client = Session::client().unwrap();
+    let mut server = Session::server().unwrap();
+    client.submit_settings(&[]).unwrap();
+    server.submit_settings(&[]).unwrap();
+    let fields: [(&[u8], &[u8]); 4] = [
+        (b":method", b"POST"),
+        (b":scheme", b"https"),
+        (b":authority", b"x"),
+        (b":path", b"/"),
+    ];
+    let whole = client.submit_request(&fields, false, 16).unwrap();
+    let more = client.submit_request(&fields, true, 16).unwrap();
+    // More than its window lets go.
+    let mut body = vec![b'x'; 100_000];
+    pump(&mut client, &mut server, &mut body, &mut Vec::new());
+    assert!(client.local_closed(whole));
+    assert!(!client.local_closed(more), "its body is still to come");
+    assert!(client.local_closed(StreamId(99)));
+}
+
 /// A stream's receive window is set as asked and read back; one grown is
 /// told to the peer by the update submitted with it, the calls C makes.
 #[test]

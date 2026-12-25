@@ -57,6 +57,10 @@ impl Streams for Counted {
         self.count();
         Ok(())
     }
+    fn local_closed(&self, _: StreamId) -> bool {
+        self.count();
+        false
+    }
 }
 
 impl Session for Counted {
@@ -186,10 +190,11 @@ fn every_call(s: &mut Latched) -> Vec<Result<i64, FrameError>> {
         Ok(i64::from(wants.read) + i64::from(wants.write)),
         Ok(i64::from(s.takes_requests())),
         Ok(i64::from(s.max_concurrent())),
+        Ok(i64::from(s.local_closed(id))),
     ]
 }
 
-const CALLS: usize = 20;
+const CALLS: usize = 21;
 
 /// A session that failed fatally reaches the library no more: each call
 /// that could fail answers the failure that ended it, and each question
@@ -232,6 +237,7 @@ fn a_session_ended_by_a_fatal_failure_is_called_no_more() {
         Ok(0),
         Ok(0),
         Ok(0), // wanting nothing, taking no request, and no limit said
+        Ok(1), // no stream has more to send
     ];
     assert_eq!(answers, expected);
     // A ping too, which ended it.

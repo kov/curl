@@ -182,9 +182,19 @@ impl H2Stream {
         self.sendbuf.fill(bytes)
     }
 
-    /// The session closed the stream as it sent, with `error`.
-    fn closed_with(&mut self, error: H2Error) {
+    /// The session closed the stream with `error` (`on_stream_close`):
+    /// what it ended with. One that ended before, no side having reset
+    /// it, had its response whole: the reset that closes it now is ours,
+    /// of the upload that response cut short, and is no error.
+    fn closed_with(&mut self, error: H2Error) -> H2Error {
+        let whole = matches!(self.end, StreamEnd::Ended { reset: false, .. });
+        let error = if whole && !self.reset_by_server {
+            H2Error::NO_ERROR
+        } else {
+            error
+        };
         self.end = self.end.closed_with(error);
+        error
     }
 
     fn closed(&self) -> bool {
@@ -303,12 +313,10 @@ fn window_failed<H: Host>(
 /// What the session sends with, for a request's step: the stepping
 /// stream's body, and a sibling's, read from its own buffer as C reads
 /// the stream's (`req_body_read_callback`); the streams closed as it
-/// sends, told after.
+/// sends, told so.
 struct Egressing<'a, 'c, H: Host> {
     cx: &'a mut StepCx<'c, H>,
     stream: &'a mut H2Stream,
-    closes: Vec<(StreamId, H2Error)>,
-    oom: bool,
 }
 
 impl<H: Host> crate::proto::http2::Egress for Egressing<'_, '_, H> {
@@ -340,8 +348,8 @@ impl<H: Host> crate::proto::http2::Egress for Egressing<'_, '_, H> {
         }
     }
 
-    /// A stream closed as the session sent is traced by its transfer
-    /// (`on_stream_close`), and told after.
+    /// A stream closed as the session sent is told so, and its transfer
+    /// traces it (`on_stream_close`).
     fn event(&mut self, event: Event<'_>, to: Option<crate::multi::TransferId>) -> Heard {
         let Event::Closed { stream, error } = event else {
             return Heard::Fine;
@@ -349,17 +357,22 @@ impl<H: Host> crate::proto::http2::Egress for Egressing<'_, '_, H> {
         let me = self.cx.me;
         // The stepping transfer's own stream, once its request is done, is
         // no transfer's, as C has unset its user data by then.
-        if Some(stream) == self.stream.id && to == Some(me) {
-            trace_closed(&mut *self.cx, stream, error);
-        } else if let Some(to) = to.filter(|&to| to != me) {
-            self.cx
-                .with_sibling(to, |bcx, _| trace_closed(bcx, stream, error));
-        } else {
-            no_easy(&mut *self.cx, stream);
+        if Some(stream) == self.stream.id {
+            let error = self.stream.closed_with(error);
+            if to == Some(me) {
+                trace_closed(&mut *self.cx, stream, error);
+                return Heard::Fine;
+            }
         }
-        if self.closes.try_push((stream, error)).is_err() {
-            self.oom = true;
-            return Heard::Failed;
+        match to.filter(|&to| to != me) {
+            Some(to) => {
+                self.cx.with_sibling(to, |bcx, req| {
+                    let sib = req.wire.h2_mut().filter(|sib| sib.id == Some(stream));
+                    let error = sib.map_or(error, |sib| sib.closed_with(error));
+                    trace_closed(bcx, stream, error);
+                });
+            }
+            None => no_easy(&mut *self.cx, stream),
         }
         Heard::Fine
     }
@@ -656,9 +669,6 @@ impl Request {
         lease
             .get()
             .put_h2(try_box(conn).map_err(|_| ErrorKind::OutOfMemory)?);
-        // The request went whole in HTTP/1.1, but its stream holds no
-        // body's end: an error response ending it resets it, as C's
-        // fresh stream has no `body_eos`.
         self.wire = Wire::H2(H2Stream {
             id: stream,
             ..H2Stream::default()
@@ -962,35 +972,14 @@ impl Request {
                 ask.keep_alive(lease.get(), cx.now());
             }
         }
-        let me = cx.me;
         let stream = self.wire.h2_mut().expect("a request over HTTP/2");
         let sent = with_session(lease, |h2, lease| {
             let mut with = Egressing {
                 cx: &mut *cx,
                 stream,
-                closes: Vec::new(),
-                oom: false,
             };
-            let sent = h2.egress(&mut with, &mut lease.get().carrier());
-            (sent, with.closes, with.oom)
+            h2.egress(&mut with, &mut lease.get().carrier())
         });
-        let (sent, closes, oom) = sent;
-        for (s, e) in closes {
-            if Some(s) == self.stream().id {
-                self.stream().closed_with(e);
-            } else if let Some(to) = lease.conn().h2().and_then(|h2| h2.route_of(s))
-                && to != me
-            {
-                cx.with_sibling(to, |_, req| {
-                    if let Some(sib) = req.wire.h2_mut().filter(|sib| sib.id == Some(s)) {
-                        sib.closed_with(e);
-                    }
-                });
-            }
-        }
-        if oom {
-            return Err(ErrorKind::OutOfMemory);
-        }
         match sent {
             Ok(all) => {
                 self.stream().out_pending = !all;
@@ -1840,15 +1829,14 @@ impl Request {
                 Heard::Fine
             }
             Event::Closed { stream, error } if ours(stream) => {
+                let error = self.stream().closed_with(error);
                 // A stream a GOAWAY refused fails with the GOAWAY's error,
                 // if it had one.
                 let failed = match reading.goaway.filter(|g| g.error != H2Error::NO_ERROR) {
                     Some(g) if error == H2Error::REFUSED_STREAM => g.error,
                     _ => error,
                 };
-                let s = self.stream();
-                s.end = s.end.closed_with(error);
-                if let StreamEnd::Ended { error, .. } = &mut s.end {
+                if let StreamEnd::Ended { error, .. } = &mut self.stream().end {
                     *error = failed;
                 }
                 trace_closed(cx, stream, error);
@@ -2127,8 +2115,6 @@ impl Request {
         };
         request.head = Some(HeadParser::new(exchange));
         request.version = SentIn::Http2;
-        // No body's end, as C's fresh stream has none: an error
-        // response ending it resets it.
         request.wire = Wire::H2(H2Stream {
             id: Some(promised),
             ..H2Stream::default()
@@ -2138,8 +2124,8 @@ impl Request {
     }
 
     /// A frame ended the stream (`on_stream_frame`'s END_STREAM): one
-    /// that ends a response that was no success while the request's body
-    /// still goes stops the body by a reset.
+    /// that ends a response that was no success, a redirect among them,
+    /// before the request's body all went stops the body by a reset.
     fn stream_end<H: Host>(
         &mut self,
         cx: &mut StepCx<'_, H>,
@@ -2148,7 +2134,7 @@ impl Request {
     ) {
         let s = self.stream();
         let status = s.status.unwrap_or(0);
-        if !s.closed() && !s.body_eos && !(200..400).contains(&status) {
+        if !s.closed() && !(200..300).contains(&status) && !reading.streams.local_closed(stream) {
             s.end = s.end.ended();
             let id = stream.0;
             let status = s.status.map_or(-1, i32::from);

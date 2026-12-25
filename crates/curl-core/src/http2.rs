@@ -314,6 +314,11 @@ pub trait Streams {
 
     /// Reset `stream` with `error`.
     fn reset(&mut self, stream: StreamId, error: H2Error) -> Result<(), FrameError>;
+
+    /// Whether the client's side of `stream` is done: its last frame
+    /// went, or the session has no such stream
+    /// (`nghttp2_session_get_stream_local_close`).
+    fn local_closed(&self, stream: StreamId) -> bool;
 }
 
 /// What hears a read of a session: each event, with the streams of the

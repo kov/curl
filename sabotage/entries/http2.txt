@@ -687,9 +687,35 @@ witness: curl-core proto::http::tests::h2::a_stream_refused_by_a_goaway_with_an_
 file: crates/curl-core/src/proto/http/h2.rs
 witness: curl-core proto::http::tests::h2::a_success_mid_upload_does_not_reset_the_stream
 --- old
-        if !s.closed() && !s.body_eos && !(200..400).contains(&status) {
+        if !s.closed() && !(200..300).contains(&status) && !reading.streams.local_closed(stream) {
 --- new
-        if !s.closed() && (!s.body_eos || !(200..400).contains(&status)) {
+        if !s.closed() && !reading.streams.local_closed(stream) {
+
+=== a redirect mid-upload does not reset the stream
+file: crates/curl-core/src/proto/http/h2.rs
+witness: curl-core proto::http::tests::h2::a_refusal_mid_upload_is_the_response
+--- old
+        if !s.closed() && !(200..300).contains(&status) && !reading.streams.local_closed(stream) {
+--- new
+        if !s.closed() && !(200..400).contains(&status) && !reading.streams.local_closed(stream) {
+
+=== a stream with nothing left to send is reset by an error response
+file: crates/curl-core/src/proto/http/h2.rs
+witness: curl-core proto::http::tests::h2::an_upgraded_stream_ended_by_an_error_is_not_reset
+features: test-util debug-hooks
+--- old
+        if !s.closed() && !(200..300).contains(&status) && !reading.streams.local_closed(stream) {
+--- new
+        if !s.closed() && !(200..300).contains(&status) {
+
+=== our own reset of a cut short upload fails its whole response
+file: crates/curl-core/src/proto/http/h2.rs
+witness: curl-core proto::http::tests::h2::a_reset_sent_by_a_sibling_does_not_fail_a_whole_response
+features: test-util debug-hooks
+--- old
+        let error = if whole && !self.reset_by_server {
+--- new
+        let error = if whole && self.reset_by_server {
 
 === a body the application refuses resets its stream with a code of its own
 file: crates/curl-core/src/proto/http/h2.rs
@@ -710,14 +736,12 @@ witness: curl-core proto::http::h2::tests::trailers_are_held_to_c_s_limits_at_th
 
 === a stream closed as its reset goes is not told so
 file: crates/curl-core/src/proto/http/h2.rs
-witness: curl-core proto::http::tests::h2::a_success_mid_upload_does_not_reset_the_stream
+witness: curl-core proto::http::tests::h2_trace::a_body_goes_to_the_connection_a_chunk_at_a_time
+features: test-util debug-hooks
 --- old
-    fn closed_with(&mut self, error: H2Error) {
-        self.end = self.end.closed_with(error);
+            let error = self.stream.closed_with(error);
 --- new
-    fn closed_with(&mut self, error: H2Error) {
-        return;
-        self.end = self.end.closed_with(error);
+
 
 === a stream closed with an error as its reset goes is not taken as reset
 file: crates/curl-core/src/proto/http/h2.rs
@@ -886,20 +910,6 @@ features: test-util debug-hooks
 --- new
         let _ = id;
 
-=== an upgraded stream is made with its body ended
-file: crates/curl-core/src/proto/http/h2.rs
-witness: curl-core proto::http::tests::h2::an_upgraded_stream_ended_by_an_error_is_reset
-features: test-util debug-hooks
---- old
-        self.wire = Wire::H2(H2Stream {
-            id: stream,
-            ..H2Stream::default()
---- new
-        self.wire = Wire::H2(H2Stream {
-            id: stream,
-            body_eos: true,
-            ..H2Stream::default()
-
 === a promised stream is routed into room not made before the offer
 file: crates/curl-core/src/proto/http/h2.rs
 witness: curl-core a_push_that_cannot_start_leaves_nothing_running
@@ -944,9 +954,11 @@ witness: curl-core proto::http::tests::h2::a_reset_connection_fails_the_others_a
 file: crates/curl-core/src/proto/http/h2.rs
 witness: curl-core proto::http::tests::h2::a_reset_connection_fails_the_others_as_their_sends_fail
 --- old
-        if Some(stream) == self.stream.id && to == Some(me) {
+            let error = self.stream.closed_with(error);
+            if to == Some(me) {
 --- new
-        if Some(stream) == self.stream.id {
+            let error = self.stream.closed_with(error);
+            if true {
 
 === a failed read of the connection returns before its line and its sends
 file: crates/curl-core/src/proto/http/h2.rs

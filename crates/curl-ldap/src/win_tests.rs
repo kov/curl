@@ -375,25 +375,25 @@ fn the_wide_calls_speak_utf8() {
     assert_eq!(filter[1].1, "é".as_bytes());
 }
 
-/// Through the wide calls a part of a simple bind that is not UTF-8 is
-/// handed over as NULL, as C's Unicode build hands it: a user so is a
-/// bind with no name.
+/// Through the wide calls a login whose name or password is not UTF-8
+/// fails its bind as if memory ran out, and is never sent as a bind with
+/// no name or no password. The session is then bound with a login that
+/// is, for the server to have been spoken to.
 #[test]
-fn the_wide_calls_bind_with_no_name_for_a_user_that_is_not_utf8() {
+fn the_wide_calls_bind_nothing_for_a_login_that_is_not_utf8() {
     let (port, server) = serve(|op, id| finds_two(op, id, 0));
     let mut session = open_with(&WIDE, port, false);
     session.set_version(Version::V3);
-    let login = WinBind::Simple {
-        user: b"cn=\xe9",
-        password: b"pw",
-    };
-    assert_eq!(session.bind(login), Code::SUCCESS);
+    let login = |user, password| WinBind::Simple { user, password };
+    assert_eq!(session.bind(login(b"cn=\xe9", b"pw")), NO_MEMORY);
+    assert_eq!(session.bind(login(b"cn=me", b"\xe9")), NO_MEMORY);
+    assert_eq!(session.bind(login(b"cn=me", b"pw")), Code::SUCCESS);
     drop(session);
     let got = server.join().unwrap();
     assert_eq!(ops(&got), [0x60, 0x42]);
     assert_eq!(
         bind_of(&got[0].1),
-        Sent::Simple(3, Vec::new(), b"pw".to_vec())
+        Sent::Simple(3, b"cn=me".to_vec(), b"pw".to_vec())
     );
 }
 

@@ -380,21 +380,20 @@ fn wide_list(zs: &[Vec<u16>]) -> Result<Vec<*const u16>, OutOfMemory> {
 
 impl Session {
     /// A simple bind, which `ldap_win_bind` makes with a login alone. In
-    /// the Unicode build a part C cannot convert is handed over as NULL,
-    /// as C hands it.
+    /// the Unicode build a login of which a part cannot be converted binds
+    /// nothing: a NULL in its place would bind without a name.
     fn simple_bind(&mut self, user: &[u8], password: &[u8]) -> Code {
         if user.contains(&0) || password.contains(&0) {
             return PARAM_ERROR;
         }
         let rc = if self.wide {
-            let (Ok(user), Ok(password)) = (wide_terminated(user), wide_terminated(password))
+            let (Ok(Some(user)), Ok(Some(password))) =
+                (wide_terminated(user), wide_terminated(password))
             else {
                 return NO_MEMORY;
             };
-            let c = |z: &Option<Vec<u16>>| z.as_ref().map_or(ptr::null(), |z| z.as_ptr());
-            // SAFETY: a live session, and NULL or wide C strings the call
-            // reads.
-            unsafe { sys::ldap_simple_bind_sW(self.ld, c(&user), c(&password)) }
+            // SAFETY: a live session, and wide C strings the call reads.
+            unsafe { sys::ldap_simple_bind_sW(self.ld, user.as_ptr(), password.as_ptr()) }
         } else {
             let (Ok(Some(user)), Ok(Some(password))) = (terminated(user), terminated(password))
             else {

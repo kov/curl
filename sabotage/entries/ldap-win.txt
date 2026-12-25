@@ -143,3 +143,20 @@ platform: windows
             Version::V3 => sys::LDAP_VERSION3 as i32,
 --- new
             Version::V3 => sys::LDAP_VERSION2 as i32,
+
+=== a WinLDAP login that is not UTF-8 binds without a name
+file: crates/curl-ldap/src/win.rs
+platform: windows
+witness: curl-ldap win::tests::the_wide_calls_bind_nothing_for_a_login_that_is_not_utf8
+--- old
+            let (Ok(Some(user)), Ok(Some(password))) =
+                (wide_terminated(user), wide_terminated(password))
+            else {
+                return NO_MEMORY;
+            };
+--- new
+            let (Ok(user), Ok(password)) = (wide_terminated(user), wide_terminated(password))
+            else {
+                return NO_MEMORY;
+            };
+            let (user, password) = (user.unwrap_or(vec![0]), password.unwrap_or(vec![0]));

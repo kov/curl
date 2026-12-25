@@ -1202,8 +1202,7 @@ fn rewind_part(part: PartRef<'_>, c: &mut PartCursor, calls: &mut dyn Calls) -> 
     let mut ok = true;
     if c.state > target {
         ok = match part.content {
-            // Nothing to start over. C has no seek function for it and
-            // fails (DIVERGENCE.md).
+            // Nothing to start over.
             ContentRef::None => true,
             ContentRef::Bytes(_) => true,
             ContentRef::File(f) => match (&mut c.src.file, f.size()) {
@@ -1260,7 +1259,7 @@ fn rewind_parts(m: &Mime, calls: &mut dyn Calls) -> bool {
             continue;
         }
         let over = match &p.content {
-            // Nothing to start over, where C fails (DIVERGENCE.md).
+            // Nothing to start over.
             Content::None | Content::Bytes(_) => true,
             Content::File(f) => f.size().is_some(),
             Content::Read { rewind, .. } => {

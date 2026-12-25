@@ -3326,9 +3326,7 @@ unsafe extern "C" fn stream_seek(data: *mut c_void, offset: curl_off_t, origin: 
 /// A body resumed is moved to its point by the seek function: one that
 /// cannot seek, or no seek function, has the bytes before read instead,
 /// so that the bytes after the point are the ones sent, and any other
-/// answer fails the transfer (`ftp_state_ul_setup`). With no seek
-/// function C seeks nothing and reads nothing before the point, and sends
-/// the stream's first bytes as the ones after it (DIVERGENCE.md).
+/// answer fails the transfer (`ftp_state_ul_setup`).
 #[test]
 fn a_resumed_body_asks_the_seek_function() {
     let run = |answer: Option<c_int>| {
@@ -3411,8 +3409,7 @@ const DEV_NULL: &std::ffi::CStr = c"NUL";
 /// parts the first one's reading reached, as C keeps that in the part
 /// (`mime_part_rewind` past `MIMESTATE_BEGIN`): a part a function reads is
 /// seeked though its function was never called, as its size is 0; a file
-/// that is not regular fails the transfer; a part of nothing does not,
-/// where C fails it too (DIVERGENCE.md).
+/// that is not regular fails the transfer; a part of nothing does not.
 #[test]
 fn a_tree_posted_again_starts_over_what_was_reached() {
     thread_local!(static SEEKS: core::cell::Cell<u32> = const { core::cell::Cell::new(0) });
@@ -7049,10 +7046,7 @@ unsafe extern "C" fn hello_seek(data: *mut c_void, _: curl_off_t, _: c_int) -> c
 
 /// A body still waiting for `100 Continue` when a redirect comes, then
 /// sent under `CURLOPT_KEEP_SENDING_ON_ERROR`, is rewound for the request
-/// the redirect makes, which sends it whole. C decides on the rewind as
-/// the `Location:` line comes, before the body is read, so it does not
-/// rewind, sends the second request without its body and fails with
-/// `CURLE_READ_ERROR` (upstream #24334; DIVERGENCE.md).
+/// the redirect makes, which sends it whole.
 #[test]
 fn an_early_redirect_rewinds_a_body_sent_after_it() {
     use std::io::{Read as _, Write as _};

@@ -67,8 +67,8 @@ fixed, from an argument, or absent), so a later write cannot leave the two halve
 An invalid value narrows; it never widens. A scope (a path, a domain, a lifetime) that fails
 its check is refused or read as the narrowest it can mean, and an attribute that is ignored
 leaves nothing behind: a cookie file's path that does not start with `/` drops its line rather
-than become `/`, and a Max-Age that does not parse is capped as a valid one is (`Expiry::said`,
-the only way a server's word becomes an expiry).
+than become `/`, a Max-Age that does not parse sets no expiry, and any expiry a server sets is
+capped (`Expiry::said`, the only way its word becomes one).
 
 ### An empty message is a message
 

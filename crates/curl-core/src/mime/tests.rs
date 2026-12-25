@@ -932,7 +932,7 @@ fn new_reader(m: &TryArc<Mime>) -> MimeReader {
 /// it, as C keeps in the part whether it was reached: a handler's part is
 /// rewound only then, even if its handler was never called (a size of 0),
 /// and a file that is not regular fails it. A part of nothing starts
-/// over, where C fails (DIVERGENCE.md).
+/// over.
 #[test]
 fn a_part_reached_before_starts_over_as_c_s() {
     let m = TryArc::try_new(tree([named("a", callback(Some(0), true))])).unwrap();

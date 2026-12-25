@@ -76,15 +76,6 @@ so: weaknesses kept because C has them.
   --retry 3 --retry-max-time 10` and a 503 with `Retry-After: 60`. Pinned by
   `a_failure_not_retried_for_its_wait_still_fails` (`crates/curl-tool/tests/http.rs`).
 
-- **A resumed upload with no seek function sends the bytes after its point.** An FTP or SFTP
-  upload resumed at an offset (`CURLOPT_RESUME_FROM_LARGE`) whose application set no
-  `CURLOPT_SEEKFUNCTION` has the bytes before the point read and dropped, as when the seek
-  function answers `CURL_SEEKFUNC_CANTSEEK`. C seeks nothing and reads nothing then, so the
-  stream's first bytes are stored at the resume point and the remote file is silently wrong:
-  measured against the C build, a resume at 20 stored bytes 0 to 20 there. Pinned by
-  `a_resumed_body_asks_the_seek_function` (`crates/curl-sys-abi/src/handle_tests.rs`), its run
-  without a seek function.
-
 - **wolfSSL over QUIC passes a peer's name only on the library's match.** After an HTTP/3
   handshake, C's `Curl_vquic_tls_verify_peer` (`lib/vquic/vquic-tls.c`) fails the name check
   only when `wolfSSL_X509_check_host` returns `WOLFSSL_FAILURE`; its other failure,
@@ -350,35 +341,12 @@ so: weaknesses kept because C has them.
 
 ## Bodies C cannot send again
 
-- **A form part of nothing is sent again.** A part given a name but no content
-  (`curl_mime_addpart` with no `curl_mime_data` or the like) is posted again by a second
-  transfer, or by a request sent again, as it was the first time. C gives such a part no seek
-  function, so `mime_part_rewind` fails it once it was read: the second `curl_easy_perform`
-  of the tree fails with 65 (`CURLE_SEND_FAIL_REWIND`), "Cannot rewind mime/post data".
-  Measured against the C build. Pinned by `a_tree_posted_again_starts_over_what_was_reached`
-  (`crates/curl-sys-abi/src/handle_tests.rs`) and `a_part_reached_before_starts_over_as_c_s`
-  (`crates/curl-core/src/mime/tests.rs`).
-- **An upload is rewound for the request HTTP_1_1_REQUIRED makes again.** When a server resets
-  an HTTP/2 stream with `HTTP_1_1_REQUIRED` on a fresh connection, the request is made again
-  in HTTP/1.1 with its body from the start, as any request made again is: a file is sought
-  back and sent whole, and a body that cannot be rewound, such as standard input, fails with
-  `CURLE_SEND_FAIL_REWIND` (65). The request reset is over without a word, where C says
-  "Empty reply from server" of it as it makes it again. C sets that request up without a rewind: a body from the read
-  callback goes as what is left of it, so `echo hello | curl --http2-prior-knowledge -T -`
-  sends an empty body and exits 0, and a file fails with `CURLE_READ_ERROR` (26). On Windows a
-  seek of a pipe succeeds without moving, for both: piped standard input is "rewound" and
-  sent as the same empty body, and exits 0. Measured 2026-12-09 with the reporter's server on
-  both legs, and on Windows 2026-12-21. Upstream: #24330. Pinned by
-  `an_upload_downgraded_to_http_1_1_is_sent_again_from_its_start`
+- **A request reset with HTTP_1_1_REQUIRED is over without a word.** When a server resets an
+  HTTP/2 stream with `HTTP_1_1_REQUIRED` on a fresh connection, the request is made again in
+  HTTP/1.1. C's verbose trace says "Empty reply from server" of the request reset as it makes
+  it again, though the transfer then succeeds; here nothing is said of it. Measured against the
+  C build. Pinned by `an_upload_downgraded_to_http_1_1_is_sent_again_from_its_start`
   (`crates/curl-tool/tests/http.rs`).
-- **A body sent after an early redirect is rewound for the next request.** With
-  `CURLOPT_KEEP_SENDING_ON_ERROR`, a body still waiting for `100 Continue` when a 307 comes is
-  sent, and the request the redirect makes rewinds it through the seek function and sends it
-  whole. C decides on the rewind as the `Location:` line comes, before the body was read, so it
-  does not rewind: the second request goes without its body and the transfer fails with
-  `CURLE_READ_ERROR` (26); a 401 or 407 does the same. Measured 2026-12-09 with the reporter's
-  program and server against both libraries. Upstream: #24334. Pinned by
-  `an_early_redirect_rewinds_a_body_sent_after_it` (`crates/curl-sys-abi/src/handle_tests.rs`).
 
 ## Options C loses
 
@@ -393,10 +361,10 @@ so: weaknesses kept because C has them.
 ## State C carries across transfers
 
 - **A Digest challenge refused as malformed leaves nothing behind.** C reads a challenge into
-  the handle's Digest state before it checks it (`Curl_auth_decode_digest_http_message`): one
-  refused for want of a nonce, for a `-sess` algorithm without a qop, or for an `algorithm` it
-  does not know stays there, the unknown name kept as the server wrote it and sent back, unquoted,
-  as the `algorithm` of a later answer to the same server. Here a challenge that does not read
+  the handle's Digest state before it checks it (`Curl_auth_decode_digest_http_message`), and
+  forgets a refused one only if it gave no nonce (`Curl_input_digest`): one with a nonce,
+  refused for a `-sess` algorithm without a qop or for an `algorithm` it does not know, stays
+  there, the unknown name kept as the server wrote it. Here a challenge that does not read
   leaves an empty state, and an algorithm is kept only where it is one the build knows, with the
   name the server spelled it with. A well-formed challenge refused only because a nonce was
   answered already and the new one is not called stale is kept, as C keeps it: an application
@@ -460,18 +428,6 @@ so: weaknesses kept because C has them.
   none. Measured against the C build with a libcurl program making four OPTIONS requests on
   one handle. Pinned by `a_session_an_interim_head_names_is_not_kept`
   (`crates/curl-core/src/proto/http/tests/rtsp.rs`).
-
-- **A connection kept after an FTP data connection was given up serves the next transfer.**
-  The connect limit of a data connection counts from its start, and a transfer's reads of the
-  server's answers count it while one is not made, as in C; that start is the transfer's own,
-  and goes with it. C keeps it on the connection (`connect_start_ms`, cleared only by a connect
-  that completes, `lib/connect.c`): after an active download whose server never connects back
-  fails with 12, the connection is kept, and the next transfer on it finds the connect limit
-  spent before it starts and fails at once with 28, `server response timeout`, after its
-  `EPRT`. `curl -P 127.0.0.1 --connect-timeout 2 ftp://h/skip ftp://h/ok`, against a server
-  that connects back only for `ok`, shows it. Measured against the C build. Pinned by
-  `a_connection_kept_after_an_accept_out_of_time_serves_the_next_transfer`
-  (`crates/curl-core/src/proto/ftp/tests.rs`).
 
 ## Reads C makes smaller
 
@@ -622,14 +578,6 @@ so: weaknesses kept because C has them.
 - **A header cursor from an earlier transfer leads nowhere**, where C reads the freed header
   store. Pinned by `a_cursor_from_an_earlier_transfer_leads_nowhere`
   (`crates/curl-core/src/report/headers.rs`).
-
-- **An empty query key is signed as nothing.** AWS SigV4 (`--aws-sigv4`, `CURLOPT_AWS_SIGV4`)
-  signs a query part with an empty key, `?=x`, as `=x` in its canonical query. C passes the
-  empty key's buffer, NULL, to a `%s` (`canon_query`, `lib/http_aws_sigv4.c`), which its printf
-  writes as `(nil)`: it signs `(nil)=x`, a request no server computes the same signature for.
-  Measured against the C build: its string to sign for `GET /f?=x` hashes the canonical request
-  with `(nil)=x`. Pinned by `canonical_queries_c_leaves_out`
-  (`crates/curl-core/src/proto/http/sigv4/tests.rs`).
 
 - **A mime tree freed again from inside its own free is freed once.** A part's free function
   (`curl_mime_data_cb`) that calls `curl_mime_free` on the tree being freed, or on a tree of
@@ -871,8 +819,9 @@ so: weaknesses kept because C has them.
   connection, while its own step has that connection out, the stream learns of it at once but
   its window is set, and a grown one's WINDOW_UPDATE sent, as its own transfer next reads, and
   `stream now (un)paused` is not said. C's `curl_easy_pause` reaches the stream's filter from
-  inside the sibling's write (`http2_data_pause`) and sends the update there; here the session
-  is the stepping transfer's until its step ends. A pause from outside any step, the common
+  inside the sibling's write (`http2_data_pause`), sets the window there and says so, and the
+  update goes once nghttp2's call returns, within the sibling's step; here the session is the
+  stepping transfer's until its step ends. A pause from outside any step, the common
   case, tells the peer before it returns as C does. Pinned by
   `a_stream_unpaused_in_a_siblings_step_opens_its_window_in_its_own`
   (`crates/curl-core/src/proto/http/tests/h2.rs`).
@@ -1269,23 +1218,6 @@ so: weaknesses kept because C has them.
   Pinned by `a_connection_closed_within_a_head_is_not_kept`
   (`crates/curl-core/src/proto/http/tests.rs`).
 
-- **An HTTP/1 connection whose request body was cut short is closed, not kept.** As a request
-  ends, HTTP/1 asks whether all of the body its head announced went, by `Content-Length` or
-  chunked to its last chunk, and closes the connection if not. The case C gets wrong is a 417
-  heard while waiting for a 100 (curl/curl#24332): C's `http_handle_send_error` aborts the
-  body without `streamclose` and makes the request again, without `Expect`, on the same
-  connection, where a server still reading the announced body takes the new request for it.
-  Measured against the C build with `curl -T` of a 2 MB file, and of standard input sent
-  chunked, to a server answering `Expect: 100-continue` with a 417: C sends the retry and a
-  second URL on the first connection; the rewrite sends the retry on a second connection.
-  Against a server that reads the refused 2 MB body, C hangs with the retry swallowed as that
-  body, and the rewrite completes. A body sent whole after an error, as
-  `CURLOPT_KEEP_SENDING_ON_ERROR` asks, keeps the connection. Pinned by
-  `a_417_has_the_request_made_again_without_expect`,
-  `a_417_to_a_chunked_body_closes_the_connection` and
-  `a_body_sent_on_after_an_error_keeps_the_connection`
-  (`crates/curl-core/src/proto/http/tests.rs`).
-
 ## Datagram sizes C keeps past their run
 
 - **What a failed write leaves of a QUIC run is cut at that run's size.** The packets collected
@@ -1613,18 +1545,6 @@ so: weaknesses kept because C has them.
   `a_session_is_freed_after_its_connection_and_leads_to_none` (`crates/curl-ngtcp2/src/lib.rs`).
 
 ## Cookies C keeps past what they were set for
-
-- **An ignored `Max-Age` is capped at 400 days.** A `Max-Age` with bytes after its number, or
-  one too large to read, does not count, but C leaves the expiry where its reading of the
-  number left it, and `parse_maxage` returns before `cap_expires`: `Max-Age=99999999999x`
-  expires in the year 5138 and `Max-Age=99999999999999999999999` at the largest time there is, past the 400-day limit
-  every other expiry a server sets is held to, and the jar writes them so. Here the value is
-  kept as C reads it and then capped as a valid one is, so a cookie it leaves a session cookie
-  stays one. Measured against the C build (`-c` after a response setting both): C writes
-  `99999999999` and `9223372036854775807`; the rewrite's tool writes the cap for both, 400
-  days on, rounded to the minute. A cookie file's expiry is taken as written by both. No runtests case sets either.
-  Pinned by `reads_max_age_and_expires_as_c` and `expiry_is_capped_without_overflowing`
-  (`crates/curl-core/src/cookie/tests.rs`).
 
 - **A cookie file's line whose path does not start with `/` is dropped.** A line in the
   Netscape format, from a cookie file or `CURLOPT_COOKIELIST`, whose path field, out of the

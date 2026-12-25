@@ -4527,9 +4527,8 @@ part of it the body's last bytes do not already give. FTP's ASCII uploads (`--cr
   "Failed to read data". The source's known size becomes what is left; FTP and SFTP have the
   reader traced as set ("add fread reader, len=") by the body's first read
   (`Upload::trace_set_when_read`), with that size, as C makes its reader only then. Other sources are
-  read to the point through `Upload::read`. Where the application gives no seek function, C
-  sends from the stream's start, the wrong bytes; the shim answers `CantSeek`, and they are
-  read past instead. C's reader-level `resume_from` is never called and is not ported.
+  read to the point through `Upload::read`. Where the application gives no seek function, the
+  shim answers `CantSeek`, and they are read past. C's reader-level `resume_from` is never called and is not ported.
 - The protocol announces the body's size (CONTENT_LENGTH_UPLOAD) and, for a request with a
   body, marks POSTTRANSFER when the body is sent rather than at DID.
 
@@ -4607,8 +4606,7 @@ pub(crate) struct MimeReader { mime: TryArc<Mime>, cursor: Cursor /* a tree besi
   `Upload::rewind` the whole tree: a `Read` part's `Rewind` is called (C's seek function),
   even if its handler never was; its failure, a part without one, or a file that is not regular
   is SendFailRewind "Cannot rewind mime/post data"; bytes and nothing start over, and a regular
-  file is opened again at its next read. A part of nothing is the exception to C, which fails it
-  (DIVERGENCE.md).
+  file is opened again at its next read.
 - **One tree, the application's.** The application gives `UploadSource::Mime(Handler<dyn
   MimeSource>)`; the core asks it for the tree each time it builds a request with a body, so a
   tree changed between performs (653) or given subparts after setopt (695) is sent as it is then, and one that is gone (`None`)
@@ -5378,8 +5376,7 @@ not written. The request's `Cookie:` line is the jar's matches for the cookie ho
 `Host:`'s name where the first origin sends one, else the URL's host) and the URL's path,
 then `Cookies::send` if the gate trusts the origin and the application sends no `Cookie:` of
 its own, under C's 8190-byte cap. A `Set-Cookie:` line is stored before it is traced, 50 a
-request at most; its expiry, from `Expires` or `Max-Age` (an ignored one's too, which C
-leaves uncapped; DIVERGENCE.md), no later than 400 days on (`Expiry::said`), where a file's
+request at most; its expiry, from `Expires` or `Max-Age`, no later than 400 days on (`Expiry::said`), where a file's
 is taken as written. A file's line whose path does not start with `/` is dropped (C
 sends it to every path; DIVERGENCE.md). `Easy::save_cookies` writes the jar to `save_to` (`Curl_flush_cookies`):
 the shim at `curl_easy_cleanup` and FLUSH, the tool as each transfer's handle is done with.

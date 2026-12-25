@@ -3328,9 +3328,8 @@ const H2_RESET_TO_H1: &[u8] = b"\0\0\0\x04\0\0\0\0\0\
 /// An upload whose HTTP/2 stream is reset with HTTP_1_1_REQUIRED on a
 /// fresh connection is made again in HTTP/1.1 from its start: a file is
 /// sent again whole, and standard input, which cannot be rewound, fails
-/// with 65. C sends a body it cannot rewind as what is left of it, an
-/// empty one here, and exits 0, and fails a file with 26 (upstream
-/// #24330; DIVERGENCE.md); this test fails on its tool. On Windows a
+/// with 65, and nothing is said of the request reset, where C says "Empty
+/// reply from server" (DIVERGENCE.md). On Windows a
 /// seek of a pipe succeeds without moving, for C's tool as for this
 /// one: standard input is sent again as what is left of it, as C's is.
 #[test]
@@ -3343,13 +3342,15 @@ fn an_upload_downgraded_to_http_1_1_is_sent_again_from_its_start() {
     let s = Server::script(vec![vec![H2_RESET_TO_H1.to_vec()], vec![ok]]);
     let url = s.url();
     let run = curl(&[
-        "-s",
+        "-sv",
         "--http2-prior-knowledge",
         "-T",
         body.to_str().unwrap(),
         &url,
     ]);
     assert_eq!(run.code, 0, "{}", run.stderr);
+    assert!(run.stderr.contains("> PUT /body.txt HTTP/1.1"));
+    assert!(!run.stderr.contains("Empty reply"), "{}", run.stderr);
     let sent = s.request();
     let again = &sent[sent.find("PUT /body.txt HTTP/1.1").expect("sent again")..];
     assert!(

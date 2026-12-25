@@ -73,12 +73,12 @@ witness: curl-core mime::tests::a_rewind_starts_over
             continue;
         }
         let over = match &p.content {
-            // Nothing to start over, where C fails (DIVERGENCE.md).
+            // Nothing to start over.
             Content::None
 --- new
     for p in &m.parts {
         let over = match &p.content {
-            // Nothing to start over, where C fails (DIVERGENCE.md).
+            // Nothing to start over.
             Content::None
 
 === a part whose headers were read is not reached

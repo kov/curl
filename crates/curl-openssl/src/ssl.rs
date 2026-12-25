@@ -494,8 +494,8 @@ fn said(errno: i32) -> io::Error {
     }
 }
 
-/// A failed `SSL_read` or `SSL_write` that `SSL_get_error` answered
-/// `err` leaves the session unusable: after `SSL_ERROR_SYSCALL` or
+/// A failed `SSL_read` that `SSL_get_error` answered `err` leaves the
+/// session unusable: after `SSL_ERROR_SYSCALL` or
 /// `SSL_ERROR_SSL` no further I/O may be made on it, nor `SSL_shutdown`
 /// called (`SSL_get_error(3)`); its other answers, such as
 /// `SSL_ERROR_WANT_X509_LOOKUP` or `SSL_ERROR_WANT_CONNECT`, ask for the
@@ -1855,10 +1855,10 @@ impl TlsSession for Session {
         // SAFETY: the SSL and what its call returned.
         let err = unsafe { openssl_sys::SSL_get_error(self.ssl().as_ptr(), n) };
         let errno = errno_of(below);
-        let failed = |e| match ends_session(err) {
-            true => SendFailed::Fatal(e),
-            false => SendFailed::Retryable(e),
-        };
+        // Any send that fails ends the session, whatever OpenSSL would
+        // allow after it: the connection serves no other transfer
+        // (`connclose`).
+        let failed = SendFailed::Fatal;
         match err {
             openssl_sys::SSL_ERROR_WANT_READ => {
                 self.waits = TlsWait::Recv;
@@ -2474,8 +2474,8 @@ mod tests {
     use super::*;
 
     /// Only OpenSSL's answers after which it forbids further I/O are
-    /// fatal: a read or write it asks to be made again leaves the
-    /// session open (`SSL_get_error(3)`).
+    /// fatal to a read: one it asks to be made again leaves the session
+    /// open (`SSL_get_error(3)`).
     #[test]
     fn only_a_syscall_or_ssl_error_is_fatal() {
         assert!(ends_session(openssl_sys::SSL_ERROR_SYSCALL));

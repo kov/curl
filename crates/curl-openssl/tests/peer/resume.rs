@@ -704,8 +704,8 @@ fn a_peer_failing_its_pin_leaves_no_session_to_resume() {
 ///
 /// SecTrust trusts no local server without a change to the system's
 /// trust settings, so the first session is made unverified and marked
-/// by hand: exported, and imported under a verified transfer's key with
-/// the packed form's SecTrust tag (`CURL_SPACK_SECTRUST`). C's Apple
+/// by hand: exported, and imported under a verified transfer's key, which
+/// names the system's store, with the packed form's SecTrust tag (`CURL_SPACK_SECTRUST`). C's Apple
 /// build answers both cases as this does (measured on macOS 27).
 #[cfg(all(target_os = "macos", feature = "apple-sectrust"))]
 fn a_session_sectrust_verified_resumes_and_is_kept_so() {
@@ -738,7 +738,8 @@ fn a_session_sectrust_verified_resumes_and_is_kept_so() {
         let key = String::from_utf8(key)
             .unwrap()
             .replace(":NO-VRFY-PEER", "")
-            .replace(":NO-VRFY-HOST", "");
+            .replace(":NO-VRFY-HOST", "")
+            .replace(":IMPL-", ":NATIVE-CA:IMPL-");
         if marked {
             packed.push(0x08);
         }

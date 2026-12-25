@@ -225,6 +225,9 @@ fn another_pinned_key_fails_even_unverified() {
 /// `CURLINFO_SSL_VERIFYRESULT`: 0 for a peer verified; OpenSSL's code for
 /// one that did not verify, whether that failed the handshake or was let
 /// through unverified (20, `X509_V_ERR_UNABLE_TO_GET_ISSUER_CERT_LOCALLY`).
+/// With SecTrust to ask after, the check goes on past that error to its
+/// last, 21 (`X509_V_ERR_UNABLE_TO_VERIFY_LEAF_SIGNATURE`), where the peer
+/// is let through, as in C's build with it.
 fn the_verify_result_is_reported_as_openssl_gives_it() {
     let certs = certs("verify-result", "localhost", &["localhost"]);
     let (at, server) = serve(&certs);
@@ -237,7 +240,8 @@ fn the_verify_result_is_reported_as_openssl_gives_it() {
         o.tls.verify_host = false;
     });
     server.join().unwrap();
-    assert_eq!((got.result, got.verify), (Ok(()), 20));
+    let let_through = if super::sectrust() { 21 } else { 20 };
+    assert_eq!((got.result, got.verify), (Ok(()), let_through));
     let (at, server) = serve(&certs);
     let got = get("localhost", at, |_| {});
     server.join().unwrap();

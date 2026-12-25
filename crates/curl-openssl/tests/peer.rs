@@ -613,6 +613,12 @@ fn trusting(certs: &Certs) -> impl FnOnce(&mut Options) + '_ {
     }
 }
 
+/// Apple's SecTrust is asked of a peer OpenSSL does not verify, so that
+/// the handshake ends whatever OpenSSL found.
+fn sectrust() -> bool {
+    cfg!(all(target_os = "macos", feature = "apple-sectrust"))
+}
+
 fn said(got: &Got, line: &str) -> bool {
     got.seen.lines.iter().any(|l| l == line)
 }

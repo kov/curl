@@ -8336,8 +8336,14 @@ unsafe extern "C" fn access_unlock(_: *mut CURL, data: ffi::curl_lock_data, user
 fn an_address_info_is_written_where_it_was() {
     const OK: &[u8] = b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
     let first = answering(OK);
-    // A second address on the loopback network.
-    let other = std::net::TcpListener::bind("127.0.0.2:0").unwrap();
+    // A second address on the loopback network, and the one the kernel
+    // connects from to it; macOS's has 127.0.0.1 alone of IPv4's.
+    let (ip, host, from) = if cfg!(target_os = "macos") {
+        ("::1", "[::1]", "::1")
+    } else {
+        ("127.0.0.2", "127.0.0.2", "127.0.0.1")
+    };
+    let other = std::net::TcpListener::bind((ip, 0)).unwrap();
     let second = other.local_addr().unwrap().port();
     std::thread::spawn(move || {
         use std::io::{Read as _, Write as _};
@@ -8349,7 +8355,10 @@ fn an_address_info_is_written_where_it_was() {
     let c = curl_easy_init();
     long(c, ffi::CURLOPT_TIMEOUT, 10);
     let mut kept = Vec::new();
-    for (host, port) in [("127.0.0.1", first), ("127.0.0.2", second)] {
+    for (ip, host, from, port) in [
+        ("127.0.0.1", "127.0.0.1", "127.0.0.1", first),
+        (ip, host, from, second),
+    ] {
         let url = std::ffi::CString::new(format!("http://{host}:{port}/")).unwrap();
         pointer(c, ffi::CURLOPT_URL, url.as_ptr().cast_mut());
         // SAFETY: a live handle.
@@ -8360,9 +8369,8 @@ fn an_address_info_is_written_where_it_was() {
             kept.extend(at);
         }
         assert_eq!(at.as_slice(), kept.as_slice(), "{host}");
-        // The kernel connects from 127.0.0.1 to either.
-        assert_eq!(text_of(kept[0]), host);
-        assert_eq!(text_of(kept[1]), "127.0.0.1");
+        assert_eq!(text_of(kept[0]), ip);
+        assert_eq!(text_of(kept[1]), from);
     }
     // SAFETY: a live handle, not used again.
     unsafe { curl_easy_cleanup(c) };

@@ -123,7 +123,10 @@ fn the_chain_is_reported_as_c_words_it_when_asked() {
     let got = get("localhost", at, |o| o.tls.certinfo = true);
     server.join().unwrap();
     assert_eq!(got.result, Err(ErrorKind::PeerFailedVerification));
-    assert_eq!(got.chain, None);
+    // With SecTrust to ask after, the handshake ends and the chain is read
+    // first, as from C's build with it.
+    let read = super::sectrust().then_some(1);
+    assert_eq!(got.chain.map(|c| c.len()), read);
     // One not to be verified has its chain read and reported.
     let (at, server) = serve(&certs);
     let got = get("localhost", at, |o| {

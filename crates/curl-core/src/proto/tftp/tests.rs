@@ -609,8 +609,8 @@ mod over_the_wire {
     /// An interface bound by its name is not a socket bound
     /// (`bits.bound`): the transfer's own bind goes on, and fails. A bind
     /// by name is Linux's (`SO_BINDTODEVICE`): elsewhere the name is
-    /// taken for a host, resolved, and the bind fails as C's does on
-    /// macOS (`curl --interface eth9` exits 45 there).
+    /// taken for a host, which does not resolve, and the bind fails as C's
+    /// does on macOS (`curl --interface eth9` exits 45 there).
     #[cfg(unix)]
     #[test]
     fn an_interface_named_does_not_spare_the_bind() {
@@ -630,7 +630,7 @@ mod over_the_wire {
             assert!(ran.text.contains(INVALID), "{}", ran.text);
         } else {
             assert!(
-                ran.text.contains("Could not bind to 'eth9' with errno "),
+                ran.text.contains("Could not resolve bind name 'eth9': "),
                 "{}",
                 ran.text
             );

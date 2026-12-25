@@ -110,7 +110,7 @@ witness: curl-core proto::http::tests::h3_trace::a_quic_attempt_is_won_by_its_ha
 file: crates/curl-core/src/conn/connect.rs
 witness: curl-core conn::connect::tests::a_route_over_quic_opens_a_socket_for_datagrams
 --- old
-            socket.socket().set(option).ok();
+            a.socket.socket().set(option).ok();
 --- new
             let _ = option;
 
@@ -427,11 +427,11 @@ witness: curl-core proto::http::tests::h3_trace::a_race_removed_as_it_runs_close
 --- old
             next: AfterRequest::Complete,
             race: c.race,
-            name: c.name,
+            names: c.names,
 --- new
             next: AfterRequest::Complete,
             race: None,
-            name: c.name,
+            names: c.names,
 
 === an HTTP/3 second is polled before the TCP first it races
 file: crates/curl-core/src/multi/state.rs

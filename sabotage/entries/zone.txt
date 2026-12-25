@@ -68,9 +68,9 @@ file: crates/curl-core/src/conn/connect.rs
 witness: curl-core multi::tests::unresolved_and_immediate_failures
 --- old
         trace_trying(cx, &remote);
-        let fd = socket.key().get();
+        // Only TCP's
 --- new
-        let fd = socket.key().get();
+        // Only TCP's
 
 === an interface name too long for the kernel is looked up
 file: crates/curl-os/src/net.rs

@@ -6,11 +6,10 @@
 //! protocol's request lends them, as C's ftp.c connects the second
 //! socket's filters from its own phases.
 
-use crate::conn::asyncs::Holder;
 use crate::conn::chain::SetupPoint;
 use crate::conn::io::{Events, Socket};
 use crate::conn::layer::{LayerAnswer, LayerQuery};
-use crate::conn::{ConnectMachine, Late};
+use crate::conn::{ConnectMachine, SetupNames};
 use crate::error::ErrorKind;
 use crate::multi::Host;
 use crate::multi::cx::DriveCx;
@@ -19,6 +18,7 @@ use crate::proto::http::negotiate::Negotiate;
 use crate::time::Instant;
 use crate::tls::TlsWait;
 
+use super::names::Filters;
 use super::{
     Chain, ConnRank, Failure, Head, Lent, SetupLend, SetupMut, StepCx, Wake, connect_ended_at,
     enter_chain, handshake_due, mstate, names, start_handshake, step_handshake,
@@ -134,26 +134,26 @@ pub(crate) fn call_failed<H: Host>(cx: &mut StepCx<'_, H>, kind: ErrorKind, chai
     mstate::trace(cx, format_args!("failed to connect {chain}"));
 }
 
-/// The call ends with all of `connected` connected, `late` the resolve of
-/// its first hop's name still going on, if it is.
-pub(crate) fn call_connected<H: Host>(cx: &mut StepCx<'_, H>, connected: Chain, late: Late) {
-    // Its SOCKS proxy's target's filter, if it has one, below the first
-    // hop's; never the record's. An accepted connection has none. The
-    // resolve still going on goes with the first hop's filter, after its
-    // record's line (`cf_dns_connect`'s `Curl_resolv_destroy`).
-    let mut late = Some(late);
+/// The call ends with all of `connected` connected, `names` the resolves
+/// of its DNS filters still going on, if they are.
+pub(crate) fn call_connected<H: Host>(
+    cx: &mut StepCx<'_, H>,
+    connected: Chain,
+    mut names: SetupNames,
+) {
+    // Its bind name's and its SOCKS proxy's target's filters, if it has
+    // them, are below the first hop's; never the record's. An accepted
+    // connection has none. A resolve still going on goes with its filter,
+    // after its record's line (`cf_dns_connect`'s `Curl_resolv_destroy`).
     if connected.dns_filters() > 0 {
-        let target = connected.dns_filters() > 1;
-        names::connected(cx, ConnRank::Second, target, false, false, |cx, holder| {
-            if holder == Holder::Addresses(ConnRank::Second) {
-                let late = late.take().expect("one filter for the name");
-                late.chain_connected(&mut DriveCx::new(cx, None));
-            }
+        let filters = Filters::of_second(&connected);
+        names::connected(cx, ConnRank::Second, filters, |cx, holder| {
+            names.chain_connected(holder, &mut DriveCx::new(cx, None));
         });
     }
     assert!(
-        late.is_none_or(|l| !l.going()),
-        "the name's resolve goes with its filter"
+        !names.hop.going() && !names.bind.going(),
+        "a name's resolve goes with its filter"
     );
     let top = connected.top().unwrap_or(Component::DnsFilter);
     connect_ended_at(cx, top, Ok(true));
@@ -193,11 +193,10 @@ pub(crate) fn setup_connect<H: Host>(cx: &mut StepCx<'_, H>, chain: &Chain) {
 /// (`Curl_conn_remove_setup_filters`).
 pub(crate) fn setup_filters_go<H: Host>(cx: &mut StepCx<'_, H>, connected: Chain) {
     mstate::trace(cx, format_args!("connected {connected}"));
-    // Its SOCKS proxy's target's filter, if it has one, below the first
-    // hop's; never the record's; none for a connection accepted from the
-    // server.
+    // None for a connection accepted from the server.
     let filters = connected.dns_filters();
-    let dns = names::filters(ConnRank::Second, filters > 1, false, false).take(filters);
+    let dns = Filters::of_second(&connected).holders(ConnRank::Second);
+    let dns = dns.take(filters);
     names::setup_filters_go(cx, &connected, ConnRank::Second, dns, |_, _| {});
     let reduced = connected.reduced();
     mstate::trace(cx, format_args!("reduced to {reduced}"));
@@ -207,16 +206,25 @@ pub(crate) fn setup_filters_go<H: Host>(cx: &mut StepCx<'_, H>, connected: Chain
 /// above its sockets' go, top first, each that says so said, a DNS filter
 /// letting go of the entry it holds (`Curl_conn_cf_discard_all`).
 pub(crate) fn filters_discarded<H: Host>(cx: &mut StepCx<'_, H>, chain: &Chain) {
-    let dns = names::filters(ConnRank::Second, chain.dns_filters() > 1, false, false);
+    let dns = Filters::of_second(chain).holders(ConnRank::Second);
     names::filters_discarded(cx, chain, ConnRank::Second, dns);
 }
 
+/// What heads a second connection's chain, set up beside `names`.
+pub(crate) fn side_head(names: &SetupNames) -> Head {
+    Head {
+        bind: names.bind.has_filter(),
+        ..Head::default()
+    }
+}
+
 impl SideSetup {
-    /// The chain `machine`'s setup has come to.
-    pub(crate) fn chain(&self, machine: &ConnectMachine) -> Chain {
+    /// The chain `machine`'s setup beside `names` has come to.
+    pub(crate) fn chain(&self, machine: &ConnectMachine, names: &SetupNames) -> Chain {
         let under_way = machine.handshake.as_deref().map(super::Handshake::filter);
         let reached = machine.reached();
-        Chain::of(machine.dialing(), Head::default(), reached, under_way, true).on(ConnRank::Second)
+        let head = side_head(names);
+        Chain::of(machine.dialing(), head, reached, under_way, true).on(ConnRank::Second)
     }
 
     /// What a handshake over `machine`, on `route`, is lent for `request`.
@@ -239,6 +247,7 @@ impl SideSetup {
     pub(crate) fn enter<H: Host>(
         &mut self,
         machine: &mut ConnectMachine,
+        names: &SetupNames,
         request: &mut dyn SetupLend,
         cx: &mut StepCx<'_, H>,
         entered: &mut bool,
@@ -260,7 +269,7 @@ impl SideSetup {
         enter_chain(
             machine,
             &plan,
-            (Head::default(), None),
+            (side_head(names), None),
             under_way,
             cx,
             entered,
@@ -269,13 +278,13 @@ impl SideSetup {
     }
 
     /// Move the handshakes over `machine`, dialed, on as far as they go
-    /// now, in cf-setup.c's order, for `request`, the connect limit
+    /// now, in cf-setup.c's order, beside `names`, for `request`, the connect limit
     /// counted from `limited`. A failure is the transfer's: the setup is
     /// not raced. `entered` and `chain` are the call's, SETUP entered again
     /// as each handshake after the first is due.
     pub(crate) fn shake<H: Host>(
         &mut self,
-        machine: &mut ConnectMachine,
+        (machine, names): (&mut ConnectMachine, &SetupNames),
         request: &mut dyn SetupLend,
         limited: Instant,
         cx: &mut StepCx<'_, H>,
@@ -284,7 +293,7 @@ impl SideSetup {
     ) -> Result<Shaken, ErrorKind> {
         let route = machine.route().clone();
         loop {
-            *chain = Some(self.enter(machine, request, cx, entered));
+            *chain = Some(self.enter(machine, names, request, cx, entered));
             let SetupPoint::Dialed(made, _) = machine.reached() else {
                 return Ok(Shaken::Redialed);
             };

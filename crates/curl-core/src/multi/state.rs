@@ -352,9 +352,9 @@ pub(crate) struct Done {
     /// The race its setup ran, if it failed racing: its attempt out of
     /// the lease goes with the lease's.
     race: Option<Box<Race>>,
-    /// The resolve of the name its setup went on beside, if it failed
-    /// with one going on: let go of with the setup's attempts.
-    name: crate::conn::Late,
+    /// The resolves its setup went on beside, if it failed with any going
+    /// on: let go of with the setup's attempts.
+    names: crate::conn::SetupNames,
     /// The resolve of the origin's HTTPS record, if its setup failed with
     /// one going on: let go of as its record is told the transfer is done
     /// (`Curl_async_shutdown`).
@@ -409,7 +409,7 @@ impl Done {
             origin: Some(c.route.origin),
             next: AfterRequest::Complete,
             race: c.race,
-            name: c.name,
+            names: c.names,
             ending: Ending::Ahead,
         }
     }
@@ -1029,19 +1029,26 @@ fn multi_done<H: Host>(
             // step").
             let Done {
                 lease,
-                name,
+                names: resolves,
                 record,
                 ..
             } = &mut d;
             let mut asked = false;
             names::asyncs_done(cx, |holder| match holder {
                 Holder::Addresses(ConnRank::First) if !std::mem::replace(&mut asked, true) => {
-                    let mut over_doh = name.going_over_doh();
+                    let mut over_doh = resolves.hop.going_over_doh();
                     if !over_doh {
-                        name.end();
+                        resolves.hop.end();
                     }
                     if lease.setup().is_some() {
                         over_doh |= lease.setting_up().resolve_not_wanted();
+                    }
+                    over_doh
+                }
+                Holder::Bind(ConnRank::First) => {
+                    let over_doh = resolves.bind.going_over_doh();
+                    if !over_doh {
+                        resolves.bind.end();
                     }
                     over_doh
                 }
@@ -1126,7 +1133,7 @@ fn multi_done<H: Host>(
     // announced gone.
     // The name's resolve goes first, as the first attempt's chain's DNS
     // filter would before its sockets (`Curl_resolv_destroy`).
-    d.name.end();
+    d.names.end();
     if let Some(race) = d.race.take() {
         let Race { second, failed, .. } = *race;
         let me = cx.me;
@@ -1416,8 +1423,8 @@ impl TransferState {
                         set.add(&**s, *events)?;
                     }
                 }
-                // The name's filter, above the attempts (`Curl_resolv_pollset`).
-                for (s, events) in c.name.wants() {
+                // The names' filters, above the attempts (`Curl_resolv_pollset`).
+                for (s, events) in c.names.wants() {
                     set.add(s, events)?;
                 }
                 for a in order.into_iter().flatten() {
@@ -1622,11 +1629,11 @@ impl Run {
             // A UDP socket, QUIC's to the first hop, is connected as its
             // attempt starts; QUIC in a tunnel dials its proxy.
             TransferState::Connecting(c) => Some(SetupTrace {
-                // The name's filter's sockets, ahead of the attempts', go
+                // The names' filters' sockets, ahead of the attempts', go
                 // with the first's turn while it runs beside the lead.
                 other: c.other().map_or(0, |m| {
                     let name = match c.beside() {
-                        Some(Attempt::First) => c.name.wants().count(),
+                        Some(Attempt::First) => c.names.wants().count(),
                         _ => 0,
                     };
                     name + m.racing_wants().count() + m.resolve_wants().count()
@@ -1709,7 +1716,7 @@ fn resolver_sockets(c: &Connecting) -> Result<Vec<SocketKey>, OutOfMemory> {
             keys.try_push(s.key())?;
         }
     }
-    for (s, _) in c.name.wants() {
+    for (s, _) in c.names.wants() {
         keys.try_push(s.key())?;
     }
     for a in [Attempt::First, Attempt::Second] {
@@ -1978,7 +1985,7 @@ impl Attached {
             origin: self.origin,
             next: AfterRequest::Complete,
             race: None,
-            name: crate::conn::Late::default(),
+            names: crate::conn::SetupNames::default(),
             record: None,
             ending: Ending::Ahead,
         }

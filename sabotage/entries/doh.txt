@@ -187,17 +187,9 @@ witness: curl-core multi::doh_tests::a_race_out_of_addresses_waits_for_the_rest
 file: crates/curl-core/src/multi/state/socks.rs
 witness: curl-core multi::doh_tests::a_socks_destination_goes_over_doh
 --- old
-            let Some(answer) = found else {
-                return waits(s, lent, cx);
-            };
+                SocksTarget::None | SocksTarget::Unlooked => return waits(s, lent, cx),
 --- new
-            let Some(answer) = found else {
-                let h = socks(&mut s.handshake);
-                return match h.resolved(Resolved::NoAddress, &mut |_| {}) {
-                    Ok(()) => Ok(Ran::Blocked),
-                    Err(e) => Err(refused(cx, &e)),
-                };
-            };
+                SocksTarget::None | SocksTarget::Unlooked => Resolved::NoAddress,
 
 === a record for another port is followed
 file: crates/curl-core/src/doh.rs
@@ -351,19 +343,21 @@ features: debug-hooks
 file: crates/curl-core/src/multi/state/connecting.rs
 witness: curl-core multi::doh_tests::a_record_still_asked_for_goes_as_the_chain_connects
 --- old
-                Some(RecordLookup::Doh(_)) => {
-                    trace::of(cx, Component::Dns, format_args!("[DoH] probe done"));
-                }
+            Some(RecordLookup::Doh(_)) => {
+                trace::of(cx, Component::Dns, format_args!("[DoH] probe done"));
+            }
 --- new
-                Some(RecordLookup::Doh(_)) => {}
+            Some(RecordLookup::Doh(_)) => {}
 
 === a name's resolve over DoH is not looked at right after its start
 file: crates/curl-core/src/conn/connect.rs
 witness: curl-core multi::doh_tests::the_resolves_lines_are_c_s
 --- old
-                                if p.says_its_own() || p.live.is_some() || !fresh =>
+        if self.says_its_own() || self.live.is_some() {
+            self.take(at, cx)
 --- new
-                                if (p.says_its_own() && !p.over_doh()) || p.live.is_some() || !fresh =>
+        if (self.says_its_own() && !self.over_doh()) || self.live.is_some() {
+            self.take(at, cx)
 
 === a record's resolve over DoH is not looked at right after its start
 file: crates/curl-core/src/multi/state/https.rs
@@ -400,7 +394,7 @@ file: crates/curl-core/src/multi/state.rs
 witness: curl-core multi::doh_tests::probes_still_running_go_in_c_s_order_as_their_master_is_done
 features: test-util
 --- old
-                    let mut over_doh = name.going_over_doh();
+                    let mut over_doh = resolves.hop.going_over_doh();
 --- new
                     let mut over_doh = false;
 

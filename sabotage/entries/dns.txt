@@ -348,9 +348,10 @@ witness: curl-sys-abi handle_tests::the_resolver_s_options_are_the_build_s
 file: crates/curl-core/src/multi/state/connecting.rs
 witness: curl-core multi::tests::a_resolve_that_never_answers_times_out_as_resolving
 --- old
-            let resolving = c.name.going() || c.lead().is_some_and(ConnectMachine::resolving);
+            let resolving = (c.names.hop.going()
+                || c.lead().is_some_and(ConnectMachine::resolving))
 --- new
-            let resolving = c.name.going();
+            let resolving = c.names.hop.going()
 
 === the threaded resolver's queries are traced IPv6's first, as queued
 file: crates/curl-core/src/conn/connect.rs
@@ -484,7 +485,7 @@ witness: curl-core multi::tests::a_stopped_resolve_fails_as_c_says_it
         queries,
         (name, port),
         ErrorKind::AbortedByCallback,
-        true,
+        (true, true),
         cx,
     );
     ConnectError::Aborted
@@ -580,13 +581,11 @@ file: crates/curl-core/src/multi/state/connecting.rs
 witness: curl-core proto::http::tests::https_trace::an_https_setup_to_a_name_has_the_record_s_dns_filter_and_the_addresses
 features: test-util
 --- old
-        head.record,
-        head.tls_record,
-        |cx, holder| match holder {
+    let filters = names::Filters::of(head, target);
+    names::connected(cx, ConnRank::First, filters,
 --- new
-        false,
-        head.tls_record,
-        |cx, holder| match holder {
+    let filters = names::Filters { record: false, ..names::Filters::of(head, target) };
+    names::connected(cx, ConnRank::First, filters,
 
 === the name's DNS filter is traced as started at every connect of the setup
 file: crates/curl-core/src/multi/state/connecting.rs
@@ -692,7 +691,7 @@ witness: curl-core conn::threaded::tests::a_resolve_is_told_of_as_each_family_an
 
 === a failure to connect counts from the step's start, not the clock
 file: crates/curl-core/src/multi/state/connecting.rs
-witness: curl-tool an_interface_name_is_waited_for_no_longer_than_the_transfer_may_take
+witness: curl-core proto::http::tests::tcp_trace::a_failed_connect_counts_the_time_its_own_call_took
 --- old
     let now = cx.rest.clock.now();
     let ms = cx.easy().report().timings().since_single_ms(now);
@@ -714,19 +713,19 @@ file: crates/curl-core/src/multi/state/connecting.rs
 witness: curl-core multi::late_tests::through_a_library_a_resolve_still_going_on_goes_as_the_chain_connects
 features: test-util
 --- old
-                late.chain_connected(&mut DriveCx::new(cx, None));
+        holder => resolves.chain_connected(holder, &mut DriveCx::new(cx, None)),
 --- new
-                std::mem::forget(late);
+        _ => std::mem::forget(std::mem::take(&mut resolves)),
 
 === a chain that connects lets go of the name's resolve still going on before its record's line
 file: crates/curl-core/src/multi/state/connecting.rs
 witness: curl-core multi::late_tests::over_doh_a_probe_still_out_goes_as_the_chain_connects
 features: test-util
 --- old
-    let mut late = Some(std::mem::take(&mut c.name));
+    let mut resolves = std::mem::take(&mut c.names);
 --- new
-    c.name.end();
-    let mut late = Some(std::mem::take(&mut c.name));
+    c.names.end();
+    let mut resolves = std::mem::take(&mut c.names);
 
 === an answer that comes during the handshake is not taken
 file: crates/curl-core/src/multi/state/connecting.rs
@@ -749,9 +748,11 @@ file: crates/curl-core/src/multi/state.rs
 witness: curl-core multi::late_tests::through_a_library_an_answer_during_the_handshake_is_kept
 features: test-util
 --- old
-                for (s, events) in c.name.wants() {
+                for (s, events) in c.names.wants() {
+                    set.add(s, events)?;
 --- new
-                for (s, events) in c.name.wants().filter(|_| c.lead().is_none_or(|m| m.racing_wants().next().is_some())) {
+                for (s, events) in c.names.wants().filter(|_| c.lead().is_none_or(|m| m.racing_wants().next().is_some())) {
+                    set.add(s, events)?;
 
 === a DoH resolve let go of as the chain connects does not say its probe is done
 file: crates/curl-core/src/conn/connect.rs
@@ -779,12 +780,9 @@ file: crates/curl-core/src/multi/state/connecting.rs
 witness: curl-core multi::late_tests::over_doh_a_probe_still_out_goes_as_the_chain_connects
 features: test-util
 --- old
-            Holder::Addresses(ConnRank::First) => {
-                let late = late.take().expect("one filter for the name");
-                late.chain_connected(&mut DriveCx::new(cx, None));
-            }
+        holder => resolves.chain_connected(holder, &mut DriveCx::new(cx, None)),
 --- new
-            Holder::Addresses(ConnRank::First) => {}
+        _ => {}
 
 === a resolver's socket is said as the connection's
 file: crates/curl-core/src/multi/state.rs
@@ -799,9 +797,9 @@ features: test-util
 file: crates/curl-core/src/multi/state/connecting.rs
 witness: curl-core multi::socket_tests::a_library_s_resolve_is_run_again_when_it_says
 --- old
-        Holder::Addresses(ConnRank::First) if c.name.going() => Some(c.name.due(now, left)),
+            Some(c.names.hop.due(now, left))
 --- new
-        Holder::Addresses(ConnRank::First) if c.name.going() => Some(None),
+            Some(None)
 
 === a library's record lookup is not run again when it says
 file: crates/curl-core/src/multi/state/connecting.rs
@@ -856,7 +854,7 @@ witness: curl-core proto::http::tests::https_trace::resolves_are_let_go_of_where
 
 === a blocking resolve keeps its record past its wait
 file: crates/curl-core/src/conn/connect.rs
-witness: curl-core multi::socket_tests::a_blocking_resolve_lets_go_of_its_record_as_its_wait_ends
+witness: curl-core proto::ftp::tests::the_wait_for_the_address_port_offers_may_be_stopped
 --- old
     cx.resolve_gone(Holder::Blocking);
 --- new
@@ -1066,15 +1064,6 @@ features: test-util
                         Some(Ok(addrs)) if addrs.is_empty() => {
                             // Had at once, it is taken inside the start
 
-=== a transfer that fails keeps its name's resolve alive in the resolver
-file: crates/curl-core/src/multi/state.rs
-witness: curl-core multi::late_tests::a_race_failed_with_the_resolve_going_on_lets_go_of_it
-features: test-util
---- old
-    d.name.end();
---- new
-    std::mem::forget(std::mem::take(&mut d.name));
-
 === a lone handle's debug function reaches other transfers, not itself
 file: crates/curl-core/src/multi/cx.rs
 witness: curl-core multi::tests::a_lone_handle_s_records_go_through_its_debug_function_reaching_it_alone
@@ -1207,9 +1196,10 @@ file: crates/curl-core/src/multi/state/connecting.rs
 witness: curl-core multi::late_tests::a_handshake_timed_out_beside_the_resolve_times_out_as_resolving
 features: test-util
 --- old
-            let resolving = c.name.going() || c.lead().is_some_and(ConnectMachine::resolving);
+            let resolving = (c.names.hop.going()
+                || c.lead().is_some_and(ConnectMachine::resolving))
 --- new
-            let resolving = c.lead().is_some_and(ConnectMachine::resolving);
+            let resolving = c.lead().is_some_and(ConnectMachine::resolving)
 
 === a library's answered resolve stops arming the name's timer while its record is kept
 file: crates/curl-core/src/conn/connect.rs
@@ -1346,10 +1336,10 @@ file: crates/curl-core/src/multi/state/connecting.rs
 witness: curl-core multi::late_tests::through_a_library_a_record_still_going_on_goes_as_the_chain_connects
 features: test-util
 --- old
-                    drop(resolve);
-                    cx.libraries_closed();
+                drop(resolve);
+                cx.libraries_closed();
 --- new
-                    drop(resolve);
+                drop(resolve);
 
 === the DNS filters of the chain arm the name's timer once between them, not each
 file: crates/curl-core/src/multi/state/connecting.rs
@@ -1445,7 +1435,7 @@ file: crates/curl-core/src/multi/state.rs
 witness: curl-core multi::late_tests::through_a_library_a_setup_failed_closes_each_resolve_as_it_is_shut_down
 --- old
                     if !over_doh {
-                        name.end();
+                        resolves.hop.end();
                     }
 --- new
 
@@ -1463,8 +1453,18 @@ witness: curl-core multi::late_tests::a_resolve_failing_beside_a_dialed_connecti
 file: crates/curl-core/src/proto/ftp/data.rs
 witness: curl-core multi::late_tests::ftp_s_data_connection_fails_with_its_late_resolve
 --- old
-                Some(Phase::Connecting(machine, setup)) => Some(setup.chain(machine)),
+                Some(Phase::Connecting(machine, setup)) => {
+                    Some(setup.chain(machine, &self.name.resolves))
+                }
                 // Up
 --- new
-                Some(Phase::Connecting(machine, setup)) => Some(setup.chain(machine)).filter(|_| false),
+                Some(Phase::Connecting(..)) => None,
                 // Up
+
+=== a bind name's resolve refused is said to fail its filter
+file: crates/curl-core/src/conn/connect.rs
+witness: curl-tool a_refused_resolve_is_said_as_c_says_it
+--- old
+                    let vital = matches!(holder, Holder::Addresses(_));
+--- new
+                    let vital = true;

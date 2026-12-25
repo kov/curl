@@ -20,6 +20,9 @@ pub(crate) enum Holder {
     /// The first hop's addresses', on the transfer's connection or its
     /// second (FTP's data connection).
     Addresses(ConnRank),
+    /// The name's a setup's sockets are bound to (`CURLOPT_INTERFACE`), on
+    /// the transfer's connection or its second, below the first hop's.
+    Bind(ConnRank),
     /// The SOCKS proxy's target's, resolved here, below the others.
     Target,
     /// A blocking resolve's.

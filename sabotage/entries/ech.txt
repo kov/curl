@@ -191,15 +191,17 @@ file: crates/curl-core/src/multi/state/names.rs
 witness: curl-core proto::http::tests::https_trace::without_the_https_connect_filter_the_tls_asks_for_the_record_too_late
 features: test-util
 --- old
-        record.then_some(Holder::Record),
-        Some(Holder::Addresses(rank)),
-        target.then_some(Holder::Target),
-        tls_record.then_some(Holder::Record),
+            self.record.then_some(Holder::Record),
+            Some(Holder::Addresses(rank)),
+            self.bind.then_some(Holder::Bind(rank)),
+            self.target.then_some(Holder::Target),
+            self.tls_record.then_some(Holder::Record),
 --- new
-        record.then_some(Holder::Record),
-        tls_record.then_some(Holder::Record),
-        Some(Holder::Addresses(rank)),
-        target.then_some(Holder::Target),
+            self.record.then_some(Holder::Record),
+            self.tls_record.then_some(Holder::Record),
+            Some(Holder::Addresses(rank)),
+            self.bind.then_some(Holder::Bind(rank)),
+            self.target.then_some(Holder::Target),
 
 === the record's filter the origin's TLS starts as the pollset is made takes the answer at once
 file: crates/curl-core/src/multi/state/https.rs
@@ -251,9 +253,9 @@ file: crates/curl-core/src/conn/connect.rs
 witness: curl-core proto::http::tests::h3_trace::a_quic_attempt_waits_for_the_origin_s_record
 features: test-util,debug-hooks
 --- old
-            Some(local) if RecordWait::needed(&self.route, cx) => {
+            Some(local) if RecordWait::needed(route, cx) => {
 --- new
-            Some(local) if false && RecordWait::needed(&self.route, cx) => {
+            Some(local) if false && RecordWait::needed(route, cx) => {
 
 === A waiting QUIC attempt makes its connection at the next check, the record still coming
 file: crates/curl-core/src/conn/connect.rs

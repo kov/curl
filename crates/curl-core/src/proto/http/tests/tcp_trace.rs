@@ -172,7 +172,7 @@ fn a_socket_hung_up_without_an_error_fails() {
             [TCP] not connected yet on fd=1000
             [TCP] poll/select error on fd=1000
             [MULTI] [CONNECTING] Curl_multi_will_close fd=1000
-            connect to 127.0.0.1 port {PORT} from 127.0.0.1 port 40000 failed: {NO_ERROR}
+            connect to 127.0.0.1 port {PORT} from 127.0.0.1 port 40000 failed: Could not connect to server
             [TCP] destroy
             Failed to connect to 127.0.0.1:{PORT} after 0 ms: Could not connect to server"
         ))
@@ -402,6 +402,9 @@ struct Hooks {
     mark: Option<crate::conn::io::SocketOption>,
     /// The port the URL names, if not the server's.
     url_port: Option<u16>,
+    /// The time the configurer takes, on the transfer's clock.
+    takes: std::time::Duration,
+    clock: ManualClock,
     set: Arc<Lock<Vec<crate::conn::io::RawSocket>>>,
     closed: Arc<Lock<Vec<crate::conn::io::RawSocket>>>,
 }
@@ -434,6 +437,7 @@ impl crate::handler::SocketConfigurer for Hooks {
         socket: crate::handler::SocketToSet<'_>,
     ) -> crate::handler::Configured {
         self.set.lock().unwrap().push(socket.key().get());
+        self.clock.advance(self.takes);
         if let Some(option) = self.mark {
             socket.set(option).unwrap();
         }
@@ -468,7 +472,7 @@ fn hooked(peer: Peer, hooks: impl FnOnce(&mut Hooks)) -> Hooked {
         .with_conversation(at, talk.clone());
     let net = Arc::new(Lock::new(net));
     let env = Env {
-        clock: Box::new(clock),
+        clock: Box::new(clock.clone()),
         net: Box::new(crate::conn::io::SharedNet(net.clone())),
         arena: ArenaPolicy::new(16, 0).unwrap(),
         waker: None,
@@ -483,6 +487,8 @@ fn hooked(peer: Peer, hooks: impl FnOnce(&mut Hooks)) -> Hooked {
         configured: crate::handler::Configured::Ok,
         mark: None,
         url_port: None,
+        takes: std::time::Duration::ZERO,
+        clock: clock.clone(),
         set: Arc::clone(&set),
         closed: Arc::clone(&closed),
     };
@@ -548,7 +554,7 @@ fn an_opener_opening_nothing_fails_as_c() {
             "[HAPPY-EYEBALLS] starting first attempt for ipv4 -> 0
             failed to open socket: {NO_ERROR}
             [TCP] cf_socket_open() -> 7, fd=-1
-            connect to  port 0 from  port 0 failed: {NO_ERROR}
+            connect to  port 0 from  port 0 failed: Could not connect to server
             [TCP] destroy
             Failed to connect to 127.0.0.1:{PORT} after 0 ms: Could not connect to server"
         ))
@@ -605,12 +611,25 @@ fn a_configurer_failing_a_socket_aborts_as_c() {
               Trying 127.0.0.1:{PORT}...
             [MULTI] [CONNECTING] Curl_multi_will_close fd=1000
             [TCP] cf_socket_open() -> 42, fd=-1
-            connect to 127.0.0.1 port {PORT} from  port 0 failed: {NO_ERROR}
+            connect to 127.0.0.1 port {PORT} from  port 0 failed: Operation was aborted by an application callback
             [TCP] destroy
             Failed to connect to 127.0.0.1:{PORT} after 0 ms: Operation was aborted by an application callback"
         ))
     );
     assert_eq!((h.set, h.closed), (vec![1000], vec![1000]));
+}
+
+/// How long the connect took is counted to when it failed, the time the
+/// application's callbacks took in the same call among it.
+#[test]
+fn a_failed_connect_counts_the_time_its_own_call_took() {
+    let h = hooked(Peer::Refuses, |h| {
+        h.takes = std::time::Duration::from_millis(700);
+    });
+    assert_eq!(h.ran.result, Err(ErrorKind::CouldntConnect));
+    let failed = format!("Failed to connect to 127.0.0.1:{PORT} after 700 ms: ");
+    let lines = socket_lines(&h.ran);
+    assert!(lines.iter().any(|l| l.starts_with(&failed)), "{lines:#?}");
 }
 
 /// A socket the application connected skips its connect: it wins as it
@@ -624,17 +643,18 @@ fn a_socket_already_connected_wins_as_it_opens() {
     assert_eq!(h.ran.result, Ok(()));
     let lines = socket_lines(&h.ran);
     assert_eq!(
-        lines[..5],
+        lines[..6],
         expect(&format!(
             "[HAPPY-EYEBALLS] starting first attempt for ipv4 -> 0
               Trying 127.0.0.1:{PORT}...
             [TCP] cf_socket_open() -> 0, fd=1000
+            [TCP] connected on fd=1000
             [HAPPY-EYEBALLS] connect attempt #0 successful
             [HAPPY-EYEBALLS] Connected to 127.0.0.1 (127.0.0.1) port {PORT}"
         ))
     );
     assert_eq!(
-        lines[5],
+        lines[6],
         format!(
             "Established connection to 127.0.0.1 (127.0.0.1 port {PORT}) from 127.0.0.1 port 40000"
         )

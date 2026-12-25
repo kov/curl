@@ -19,7 +19,7 @@ use std::num::NonZeroU32;
 use curl_alloc::{OutOfMemory, TryArc, TryVec as _};
 
 use super::asyncs::{Holder, ResolveNumber};
-use super::bind::{BindFailed, bind_local};
+use super::bind::{BindFailed, BindName, BindTo, bind_local, where_to_bind};
 use super::chain::SetupPoint;
 #[cfg(test)]
 use super::dns::DnsCache;
@@ -44,6 +44,7 @@ use crate::http3::Flavour;
 use crate::multi::doh::{Lookup as DohLookup, Polled as DohPolled};
 use crate::multi::state::ConnRank;
 use crate::options::{IpVersion, KeepAlive, Sockets};
+use crate::text::Text;
 use crate::time::Instant;
 use crate::trace::{Ip, Line};
 use curl_os::error::ErrorText;
@@ -88,7 +89,7 @@ pub(crate) struct ConnectMachine {
 /// (`cf_dns_ready_to_connect`): from the first look that found an
 /// address, which no later one moves.
 #[derive(Debug, Default)]
-struct ResolveDelay {
+pub(super) struct ResolveDelay {
     began: Option<Instant>,
 }
 
@@ -96,7 +97,7 @@ impl ResolveDelay {
     /// With an address known at `now`: how many milliseconds of `most` it
     /// is still to hold back, unless `preferred` says that IPv6's have
     /// answered and `service` that the record has.
-    fn left(
+    pub(super) fn left(
         &mut self,
         preferred: bool,
         service: bool,
@@ -771,6 +772,9 @@ pub(crate) enum SocksTarget {
     /// The name's addresses; where they came from was said as they were
     /// looked up.
     Found(TryArc<Answer>),
+    /// The lookup failed, as was said: the handshake fails with it once it
+    /// comes to need the address (`Curl_dns_cf_addr_result`).
+    Failed(ErrorKind),
 }
 
 /// What answered a name the cache did not.
@@ -1001,6 +1005,8 @@ enum Link {
     /// The origin's QUIC connection before it is made, waiting for the
     /// origin's HTTPS record.
     Record(RecordWait),
+    /// Nothing yet: its socket is open, and not yet bound and connected.
+    Bind(ToOpen),
     /// The tunnel through an HTTP/3 proxy, over the QUIC connection to
     /// it, its handshake done: decided as the proxy answers its
     /// `CONNECT`, the attempt being C's H3-PROXY filter
@@ -1008,11 +1014,23 @@ enum Link {
     Tunnel(Box<H3Proxy>),
 }
 
+/// What is left of opening an attempt's socket once it is made
+/// (`cf_socket_open`).
+#[derive(Clone, Copy, Debug)]
+struct ToOpen {
+    /// What it is to be bound to; none if it is not to be.
+    bind: Option<BindTo>,
+    /// The application opened it, blocking for all that is known.
+    by_application: bool,
+    /// The application connected it.
+    connected: bool,
+}
+
 impl Link {
     /// The QUIC connection it holds, if it is over QUIC and made.
     fn quic(&self) -> Option<&Quic> {
         match self {
-            Link::Connect | Link::Record(_) => None,
+            Link::Connect | Link::Bind(_) | Link::Record(_) => None,
             Link::Quic(q) => Some(q),
             Link::Tunnel(t) => Some(t.quic()),
         }
@@ -1021,13 +1039,15 @@ impl Link {
     /// What its socket waits for: a TCP connect to write, a QUIC
     /// connection what it says (`cf_ngtcp2_adjust_pollset`); one not made
     /// yet, what the UDP socket's filter asks of a socket that is not
-    /// the connection's yet (`adjust_pollset, sub-chain, POLLIN`).
+    /// the connection's yet (`adjust_pollset, sub-chain, POLLIN`); one
+    /// whose bind name is still to resolve, nothing.
     fn wants(&self) -> Events {
         match self {
             Link::Connect => Events::OUT,
             Link::Quic(q) => q.wants(),
             Link::Tunnel(t) => t.quic().wants(),
             Link::Record(_) => Events::IN,
+            Link::Bind(_) => Events::NONE,
         }
     }
 }
@@ -1078,9 +1098,9 @@ pub(crate) enum Drove {
 pub(crate) enum Progress {
     /// The name resolved: its answer is the machine's.
     Resolved(Found),
-    /// An attempt started on `remote`. Its connection for early data is up
-    /// `at_once`, or its connect is in progress, to be looked at when the
-    /// transfer is next run; the next attempt is due at `until`, as `Waiting`
+    /// An attempt started on `remote`: its connect is in progress, to be
+    /// looked at when the transfer is next run, or the name its socket is
+    /// bound to is to resolve first; the next attempt is due at `until`, as `Waiting`
     /// has it.
     Trying {
         #[cfg_attr(
@@ -1088,7 +1108,6 @@ pub(crate) enum Progress {
             expect(dead_code, reason = "the race's tests tell the families by it")
         )]
         remote: Remote,
-        at_once: bool,
         until: Option<Instant>,
     },
     /// An attempt failed, traced as it went, and the setup goes on.
@@ -1334,7 +1353,10 @@ impl ConnectMachine {
             Stage::Racing(r) => &r.attempts[..],
             Stage::Resolving(_) | Stage::Resolved(_) | Stage::Dialed(_) => &[][..],
         };
-        running.iter().map(|a| (a.socket.socket(), a.link.wants()))
+        running
+            .iter()
+            .filter(|a| !matches!(a.link, Link::Bind(_)))
+            .map(|a| (a.socket.socket(), a.link.wants()))
     }
 
     /// Whether its peer has answered, as C's race asks it
@@ -1616,20 +1638,20 @@ impl ConnectMachine {
             last_start: None,
             target: match d.target {
                 found @ SocksTarget::Found(..) => Some(found),
-                SocksTarget::None | SocksTarget::Unlooked => None,
+                SocksTarget::None | SocksTarget::Unlooked | SocksTarget::Failed(_) => None,
             },
         });
     }
 
-    /// Move the setup on by one event, `name` the resolve of its first
-    /// hop's name the setup goes on beside, which the machine never holds:
-    /// it hands it there as its race begins on part of the answer, and its
-    /// race follows it from then on.
+    /// Move the setup on by one event, `names` the resolves the setup goes
+    /// on beside, which the machine never holds: its first hop's name's,
+    /// which it hands there as its race begins on part of the answer, and
+    /// which its race follows from then on, and its sockets' bind name's.
     pub(crate) fn drive(
         mut self,
         cx: &mut dyn ConnCx,
         setup: DriveOptions,
-        late: &mut Late,
+        names: &mut SetupNames,
     ) -> Result<Drove, ConnectError> {
         let now = cx.now();
         let delay = setup.delay;
@@ -1667,10 +1689,13 @@ impl ConnectMachine {
                         // filter takes the answer right after its start
                         // (`cf_dns_connect`'s `Curl_resolv_take_result`).
                         let looked = match looked {
-                            Looked::Pending(p)
-                                if p.says_its_own() || p.live.is_some() || !fresh =>
-                            {
-                                match p.take((name, port), cx) {
+                            Looked::Pending(p) => {
+                                let taken = if fresh {
+                                    p.take_as_started((name, port), cx)
+                                } else {
+                                    p.take((name, port), cx)
+                                };
+                                match taken {
                                     Taken::Done(done) => {
                                         let (a, f) = done?;
                                         Looked::Found(a, f)
@@ -1718,10 +1743,10 @@ impl ConnectMachine {
                                 let answer = part.answer(name, p.family).map_err(oom)?;
                                 // The rest is the name's filter's, above
                                 // the setup.
-                                late.begin(p, answer.clone()).map_err(oom)?;
+                                names.hop.begin(p, answer.clone()).map_err(oom)?;
                                 let mut eyeballs =
                                     Eyeballs::new(Addresses::Resolved(answer), self.route.ip());
-                                eyeballs.follow(late);
+                                eyeballs.follow(&names.hop);
                                 self.stage = Stage::Racing(Racing::of(eyeballs));
                                 // Nothing to say: the race starts.
                                 return Ok(Drove::Connecting(self, Progress::Failed));
@@ -1755,7 +1780,7 @@ impl ConnectMachine {
                 return Ok(Drove::Connecting(self, Progress::Failed));
             }
             Stage::Racing(r) => {
-                r.eyeballs.follow(late);
+                r.eyeballs.follow(&names.hop);
                 r
             }
             Stage::Dialed(_) => unreachable!("a dialed setup is driven by its handshakes"),
@@ -1778,15 +1803,12 @@ impl ConnectMachine {
             return Err(ConnectError::Failed(error, kind));
         }
         // The race's first run sets it up (`cf_ip_happy_init`).
-        // Numbered as C's `TRNSPRT_*`: TFTP's datagrams are UDP's, QUIC's
-        // its own.
         if !std::mem::replace(&mut r.ran, true) {
-            let transport = match component {
-                Component::Unix => 6,
-                Component::Udp if self.dial == super::Dial::Udp => 4,
-                Component::Udp => 5,
-                _ => 3,
+            let dialing = Dialing {
+                route: &self.route,
+                dial: self.dial,
             };
+            let transport = dialing.transport();
             cx.of(
                 Component::HappyEyeballs,
                 format_args!("init ip ballers for transport {transport}"),
@@ -1800,7 +1822,7 @@ impl ConnectMachine {
             r.eyeballs.more_asked(cx, of);
             // The resolve's own timer, not the race's: the race has
             // nothing to start (`cf_ip_ballers_run`).
-            let progress = match late.pending() {
+            let progress = match names.hop.pending() {
                 Some(p) => Progress::Resolving {
                     retry: p.due(now, cx.await_resolve_left(p.asked).unwrap_or_default()),
                     delay: None,
@@ -1811,26 +1833,18 @@ impl ConnectMachine {
         }
         // A running attempt that connected wins; one that failed is
         // dropped (`cf_ip_ballers_run`).
-        let dialing = Dialing {
-            route: &self.route,
-            dial: self.dial,
+        let mut opening = Opening {
+            dialing: Dialing {
+                route: &self.route,
+                dial: self.dial,
+            },
+            names,
+            settings: &mut self.settings,
+            fastopen: setup.socket.fastopen,
         };
-        match r.check(cx, component, dialing) {
+        match r.check(cx, &mut opening) {
             Checked::Pending => r.checked(cx),
-            Checked::Won(i) => return self.won(cx, setup, i, now),
-            Checked::OutOfMemory => return Err(ConnectError::OutOfMemory),
-            Checked::Failed(i, error) => {
-                let failure = r.attempts.remove(i).fail(cx, component, error)?;
-                return r
-                    .failed(cx, of, Some(failure), ErrorKind::CouldntConnect)
-                    .map(|p| Drove::Connecting(self, p));
-            }
-            Checked::QuicFailed(i, kind) => {
-                r.attempts.remove(i).discard(cx, component);
-                return r
-                    .failed(cx, of, None, kind)
-                    .map(|p| Drove::Connecting(self, p));
-            }
+            decided => return self.decided(cx, setup, decided, now),
         }
         // None connected. Only now is the time looked at: an attempt that
         // connected while the transfer was not run is taken, however late
@@ -1889,20 +1903,17 @@ impl ConnectMachine {
         // The attempts running are checked again before the new one's
         // first connect (`goto evaluate`): one connecting now wins before
         // it is made, and one failing now is dropped as it is made.
-        let dialing = Dialing {
-            route: &self.route,
-            dial: self.dial,
-        };
-        match r.check(cx, component, dialing) {
-            Checked::Pending => {}
-            Checked::Won(i) => return self.won(cx, setup, i, now),
-            Checked::OutOfMemory => return Err(ConnectError::OutOfMemory),
+        match r.check(cx, &mut opening) {
+            Checked::Pending | Checked::Gone(..) => {}
             Checked::Failed(i, error) => {
                 // Traced; whatever the new attempt comes to supersedes it.
                 let superseded = r.attempts.remove(i).fail(cx, component, error)?;
                 drop(superseded);
             }
             Checked::QuicFailed(i, _) => r.attempts.remove(i).discard(cx, component),
+            decided @ (Checked::Won(_) | Checked::OutOfMemory) => {
+                return self.decided(cx, setup, decided, now);
+            }
         }
         let (mut remote, scope_found) = match candidate {
             Candidate::Ip(ip) => {
@@ -1936,8 +1947,7 @@ impl ConnectMachine {
             && !cx.application_opens()
         {
             cx.fail_with(&[b"CURL_DBG_SOCK_FAIL_IPV6: failed to open socket"]);
-            let none = io::Error::from_raw_os_error(0);
-            return self.not_opened(cx, None, ErrorKind::CouldntConnect, none);
+            return self.not_opened(cx, None, ErrorKind::CouldntConnect);
         }
         let opened = cx.open_socket(&mut remote, kind);
         // The system's own `socket()` that failed keeps its number, the
@@ -1956,8 +1966,7 @@ impl ConnectMachine {
                 // Neither address is known yet (`set_remote_ip`).
                 let why = ErrorText::of(&error);
                 cx.fail_with(&[b"failed to open socket: ", why.as_bytes()]);
-                let none = io::Error::from_raw_os_error(0);
-                return self.not_opened(cx, None, ErrorKind::CouldntConnect, none);
+                return self.not_opened(cx, None, ErrorKind::CouldntConnect);
             }
         };
         // Windows' IPv6 sockets reach IPv4 peers too, by their mapped
@@ -1970,7 +1979,6 @@ impl ConnectMachine {
             }
         }
         trace_trying(cx, &remote);
-        let fd = socket.key().get();
         // Only TCP's are set (`is_tcp`): neither a Unix socket nor
         // QUIC's UDP one.
         let tcp = matches!(remote, Remote::Inet(_)) && kind == SocketKind::Stream;
@@ -1986,270 +1994,97 @@ impl ConnectMachine {
             Configured::AlreadyConnected => true,
             Configured::Abort => {
                 cx.net().close(Sock::new(socket, self.closer.clone()));
-                let none = io::Error::from_raw_os_error(0);
-                let kind = ErrorKind::AbortedByCallback;
-                return self.not_opened(cx, Some(&remote), kind, none);
+                return self.not_opened(cx, Some(&remote), ErrorKind::AbortedByCallback);
             }
         };
-        // The local end bound, as the route says, for the address's
-        // family, TCP's alone (`bindlocal`); a failure closes the socket,
+        // The local end is bound as the route says, for the address's
+        // family (`cf_socket_bind_local_sa`); a failure closes the socket,
         // and one for the family alone lets the next address be tried.
-        let cold = self.route.cold.clone();
-        if let (Some(local), Remote::Inet(at)) = (cold.as_deref().map(|c| &c.local), &remote)
-            && local.binds()
+        let dialing = Dialing {
+            route: &self.route,
+            dial: self.dial,
+        };
+        let mut bind = None;
+        if let (Some(local), Remote::Inet(at)) = (self.route.local(), &remote)
+            && !connected
         {
             let scope = setup
                 .scope
                 .or(self.route.destination().scope())
                 .map_or(0, NonZeroU32::get);
-            match bind_local(cx, &*socket, *at, local, scope, setup) {
-                Ok(bound) => self.settings.set_bound_local(bound),
+            match where_to_bind(cx, &*socket, *at, local, scope, dialing, names) {
+                Ok(to) => bind = Some(to),
                 Err(failed) => {
                     cx.net().close(Sock::new(socket, self.closer.clone()));
                     if failed == BindFailed::OutOfMemory {
                         return Err(ConnectError::OutOfMemory);
                     }
-                    let none = io::Error::from_raw_os_error(0);
-                    return self.not_opened(cx, Some(&remote), failed.kind(), none);
+                    return self.not_opened(cx, Some(&remote), failed.kind());
                 }
             }
         }
-        if opened.by_application
-            && let Err(error) = socket.set_nonblocking()
-        {
-            cx.net().close(Sock::new(socket, self.closer.clone()));
-            let kind = ErrorKind::UnsupportedProtocol;
-            return self.not_opened(cx, Some(&remote), kind, error);
-        }
-        cx.of(component, format_args!("cf_socket_open() -> 0, fd={fd}"));
-        if kind == SocketKind::Datagram && self.dial != super::Dial::Udp {
-            return self.quic_attempt(cx, socket, knobs, remote, delay);
-        }
-        let Stage::Racing(r) = &mut self.stage else {
-            unreachable!("an attempt is made in a race");
-        };
-        // A socket of datagrams the request sends itself connects to no
-        // peer: it is up as it opens (`cf_udp_connect`).
-        if connected || self.dial == super::Dial::Udp {
-            // The application connected it: it won as it opened, with no
-            // connect to check, its end here asked for once
-            // (`cf_socket_open`, `cf_udp_connect`).
-            let local = asked_local(&self.route, &*socket);
-            let socket = Sock::new(socket, self.closer.clone());
-            r.attempts
-                .try_push(Attempt {
-                    remote,
-                    socket,
-                    knobs,
-                    local,
-                    link: Link::Connect,
-                })
-                .expect("reserved");
-            let i = r.attempts.len() - 1;
-            return self.won(cx, setup, i, now);
-        }
-        if tcp && setup.socket.fastopen && socket.set(SocketOption::FastOpenConnect).is_err() {
-            cx.of(
-                Component::Tcp,
-                format_args!("Failed to enable TCP Fast Open on fd {fd}"),
-            );
-        }
-        let connect = socket.connect(&remote);
-        let local = asked_local(&self.route, &*socket);
-        let (lip, lport) = (Ip(local.map(|l| l.ip())), local.map_or(0, |l| l.port()));
-        cx.of(component, format_args!("local address {lip} port {lport}"));
-        // The debug build's wait once the connect started, whatever it
-        // came to (`cf_tcp_connect`).
-        if let Some(wait) = knobs.connect_wait() {
-            let ms = wait.as_millis();
-            cx.of(component, format_args!("debug connect wait {ms} ms"));
-            std::thread::sleep(wait);
-        }
-        let socket = Sock::new(socket, self.closer.clone());
-        match connect {
-            // Looked at in the call that started it, whether or not the
-            // connect said it is done (`cf_tcp_connect`).
-            Ok(Connect::Done | Connect::InProgress) => {
-                r.attempts
-                    .try_push(Attempt {
-                        remote: remote.clone(),
-                        socket,
-                        knobs,
-                        local,
-                        link: Link::Connect,
-                    })
-                    .expect("reserved");
-                let i = r.attempts.len() - 1;
-                match r.attempts[i].look(cx, component, &self.route) {
-                    None => {}
-                    Some(Ok(())) => return self.won(cx, setup, i, now),
-                    Some(Err(error)) => {
-                        let failure = r.attempts.remove(i).fail(cx, component, error)?;
-                        return r
-                            .failed(cx, of, Some(failure), ErrorKind::CouldntConnect)
-                            .map(|p| Drove::Connecting(self, p));
-                    }
-                }
-                let tried = Progress::Trying {
-                    remote,
-                    at_once: false,
-                    until: r.went_on(cx, of, delay),
-                };
-                Ok(Drove::Connecting(self, tried))
-            }
-            Err(error) => {
-                // The socket was opened before its connect failed, and
-                // never got a local address (`cf_tcp_connect`).
-                cx.socket_failed(&error);
-                let why = ErrorText::of(&error);
-                let why = why.as_bytes();
-                let rip = remote.shown_ip();
-                cx.info_with(&[b"Immediate connect fail for ", rip.bytes(), b": ", why]);
-                cx.net().close(socket);
-                let mut line = Line::new();
-                line.raw(b"connect to ").raw(rip.bytes());
-                line.text(format_args!(
-                    " port {} from {lip} port {lport} failed: ",
-                    remote.port()
-                ));
-                line.raw(why);
-                cx.info_with(&[line.bytes()]);
-                cx.of(component, format_args!("destroy"));
-                r.failed(cx, of, Some(error), ErrorKind::CouldntConnect)
-                    .map(|p| Drove::Connecting(self, p))
-            }
-        }
-    }
-
-    /// An attempt over QUIC, its socket `socket` opened for `remote`:
-    /// connected, set as QUIC's sockets are (`cf_udp_setup_quic`), and
-    /// the QUIC connection over it made and its first flight sent
-    /// (`cf_connect_start`, `Curl_cf_ngtcp2_cmn_connect`).
-    fn quic_attempt(
-        self,
-        cx: &mut dyn ConnCx,
-        socket: Box<dyn Socket>,
-        knobs: SocketKnobs,
-        remote: Remote,
-        delay: Duration,
-    ) -> Result<Drove, ConnectError> {
-        let component = self.dialing().socket_component();
-        let fd = socket.key().get();
-        let socket = Sock::new(socket, self.closer.clone());
-        let Remote::Inet(addr) = remote else {
-            unreachable!("HTTP/3 is refused over a Unix socket");
-        };
-        let rip = addr.ip();
-        if let Err(error) = socket.socket().connect(&remote) {
-            cx.socket_failed(&error);
-            let why = ErrorText::of(&error);
-            let rip = crate::text::Text::<48>::clipped(format_args!("{rip}: ")).0;
-            cx.info_with(&[b"Immediate connect fail for ", rip.bytes(), why.as_bytes()]);
-            cx.of(self.quic_component(), format_args!("destroy"));
-            discard(cx, component, socket);
-            return self.quic_failed(cx, Some(error), ErrorKind::CouldntConnect);
-        }
-        let local = socket.socket().local_addr().ok();
-        let (lip, lport) = (Ip(local.map(|l| l.ip())), local.map_or(0, |l| l.port()));
-        let rport = remote.port();
-        cx.of(
-            component,
-            format_args!("QUIC socket {fd} connected: [{lip}:{lport}] -> [{rip}:{rport}]"),
-        );
-        // What the system does not take, it does without, as C does.
-        for option in [
-            SocketOption::ReceiveEcn,
-            SocketOption::DiscoverMtu,
-            SocketOption::ReceiveJoined,
-        ] {
-            socket.socket().set(option).ok();
-        }
-        cx.of(
-            component,
-            format_args!("cf_udp_connect(), opened socket={fd} ({lip}:{lport})"),
-        );
-        let made = match local {
-            Some(local) if RecordWait::needed(&self.route, cx) => {
-                RecordWait::delays(cx);
-                let wait = RecordWait {
-                    local,
-                    remote: addr,
-                };
-                let link = Link::Record(wait);
-                let opened = (socket, knobs);
-                return Ok(self.attempt_on(cx, remote, opened, Some(local), link, false, delay));
-            }
-            Some(local) => Self::make_quic(&self.route, cx, local, addr, false),
-            None => Err(ErrorKind::QuicConnectError),
-        };
-        let started = made.and_then(|mut quic| {
-            let mut over = crate::conn::quic::Over {
-                cx: &mut *cx,
-                on: socket.socket(),
-            };
-            let done = quic.start(&mut over)?;
-            Ok((quic, done))
-        });
-        let (quic, done) = match started {
-            Ok(started) => started,
-            Err(ErrorKind::OutOfMemory) => {
-                cx.net().close(socket);
-                return Err(ConnectError::OutOfMemory);
-            }
-            Err(kind) => {
-                cx.of(self.quic_component(), format_args!("destroy"));
-                discard(cx, component, socket);
-                return self.quic_failed(cx, None, kind);
-            }
-        };
-        let opened = (socket, knobs);
-        Ok(self.attempt_on(cx, remote, opened, local, Link::Quic(quic), done, delay))
-    }
-
-    /// The QUIC attempt over `socket` to `remote`, its end here `local`,
-    /// its `link` made, runs in the race: connected `done` as it started,
-    /// for early data, it has won at once.
-    #[allow(clippy::too_many_arguments)]
-    fn attempt_on(
-        mut self,
-        cx: &mut dyn ConnCx,
-        remote: Remote,
-        (socket, knobs): (Sock, SocketKnobs),
-        local: Option<SocketAddr>,
-        link: Link,
-        done: bool,
-        delay: Duration,
-    ) -> Drove {
-        let of = asking(&self.route);
         let Stage::Racing(r) = &mut self.stage else {
             unreachable!("an attempt is made in a race");
         };
         r.attempts
             .try_push(Attempt {
                 remote: remote.clone(),
-                socket,
+                socket: Sock::new(socket, self.closer.clone()),
                 knobs,
-                local,
-                link,
+                local: None,
+                link: Link::Bind(ToOpen {
+                    bind,
+                    by_application: opened.by_application,
+                    connected,
+                }),
             })
             .expect("reserved");
-        let until = if done { None } else { r.went_on(cx, of, delay) };
+        let i = r.attempts.len() - 1;
+        let mut opening = Opening {
+            dialing,
+            names,
+            settings: &mut self.settings,
+            fastopen: setup.socket.fastopen,
+        };
+        if let Some(decided) = r.open(i, cx, &mut opening) {
+            return self.decided(cx, setup, decided, now);
+        }
         let tried = Progress::Trying {
             remote,
-            at_once: done,
-            until,
+            until: r.went_on(cx, of, delay),
         };
-        Drove::Connecting(self, tried)
+        Ok(Drove::Connecting(self, tried))
     }
 
-    /// The filter a QUIC attempt's connection is traced as: an HTTP/3
-    /// proxy's (`H3-PROXY`), or the origin's (`HTTP/3`).
-    fn quic_component(&self) -> Component {
-        if self.route.proxy_over_quic() {
-            Component::H3Proxy
-        } else {
-            Component::Http3
-        }
+    /// The race goes on, or is over, as one of its attempts was `decided`.
+    fn decided(
+        mut self,
+        cx: &mut dyn ConnCx,
+        setup: DriveOptions,
+        decided: Checked,
+        now: Instant,
+    ) -> Result<Drove, ConnectError> {
+        let component = self.dialing().socket_component();
+        let of = asking(&self.route);
+        let Stage::Racing(r) = &mut self.stage else {
+            unreachable!("an attempt is made in a race");
+        };
+        let (error, kind) = match decided {
+            Checked::Pending => unreachable!("an attempt was decided"),
+            Checked::Won(i) => return self.won(cx, setup, i, now),
+            Checked::OutOfMemory => return Err(ConnectError::OutOfMemory),
+            Checked::Failed(i, error) => {
+                let failure = r.attempts.remove(i).fail(cx, component, error)?;
+                (failure, ErrorKind::CouldntConnect)
+            }
+            Checked::QuicFailed(i, kind) => {
+                r.attempts.remove(i).discard(cx, component);
+                (None, kind)
+            }
+            Checked::Gone(error, kind) => (error, kind),
+        };
+        r.failed(cx, of, error, kind)
+            .map(|p| Drove::Connecting(self, p))
     }
 
     /// The QUIC connection from `local` to `remote`: its TLS session made
@@ -2400,53 +2235,21 @@ impl ConnectMachine {
         curl_alloc::try_box(quic).map_err(oom)
     }
 
-    /// A QUIC attempt failed as it was made: the race goes on while
-    /// another runs or an address is left.
-    fn quic_failed(
-        mut self,
-        cx: &mut dyn ConnCx,
-        error: Option<io::Error>,
-        kind: ErrorKind,
-    ) -> Result<Drove, ConnectError> {
-        let of = asking(&self.route);
-        let Stage::Racing(r) = &mut self.stage else {
-            unreachable!("an attempt is made in a race");
-        };
-        r.failed(cx, of, error, kind)
-            .map(|p| Drove::Connecting(self, p))
-    }
-
-    /// An attempt whose socket did not open, or was closed as it was set:
-    /// traced as `cf_socket_open` and `cf_tcp_connect` trace it, the
-    /// remote address only once it is known, and the local one never
-    /// (`ip_quadruple` starts out empty). `error` is the socket's own
-    /// (`ctx->sockerr`), none for most.
+    /// An attempt whose socket did not open, or was closed as it was set,
+    /// goes, none of the socket's own errors being its reason
+    /// (`ctx->sockerr`): the race goes on without it.
     fn not_opened(
         mut self,
         cx: &mut dyn ConnCx,
         remote: Option<&Remote>,
         kind: ErrorKind,
-        error: io::Error,
     ) -> Result<Drove, ConnectError> {
-        let code = crate::trace::Code(Err(kind));
-        let component = self.dialing().socket_component();
-        cx.of(component, format_args!("cf_socket_open() -> {code}, fd=-1"));
-        let rport = remote.map_or(0, Remote::port);
-        let why = ErrorText::of(&error);
-        let mut line = Line::new();
-        line.raw(b"connect to ");
-        if let Some(remote) = remote {
-            line.raw(remote.shown_ip().bytes());
-        }
-        line.text(format_args!(" port {rport} from  port 0 failed: "));
-        line.raw(why.as_bytes());
-        cx.info_with(&[line.bytes()]);
-        cx.of(component, format_args!("destroy"));
+        say_not_opened(cx, self.dialing().socket_component(), remote, kind, None);
         let of = asking(&self.route);
         let Stage::Racing(r) = &mut self.stage else {
             unreachable!("an attempt is made in a race");
         };
-        r.failed(cx, of, Some(error), kind)
+        r.failed(cx, of, None, kind)
             .map(|p| Drove::Connecting(self, p))
     }
 
@@ -2501,7 +2304,9 @@ impl ConnectMachine {
         // handshakes over it still to be made.
         let (quic, tunnel) = match won.link {
             Link::Connect => (None, None),
-            Link::Record(_) => unreachable!("an attempt waiting for the record has not connected"),
+            Link::Bind(_) | Link::Record(_) => {
+                unreachable!("an attempt waiting for a name's record has not connected")
+            }
             Link::Quic(quic) => (Some(quic), None),
             Link::Tunnel(tunnel) => (None, Some(tunnel)),
         };
@@ -2628,7 +2433,7 @@ impl ConnectMachine {
             .enumerate()
             .filter_map(|(i, a)| match &mut a.link {
                 Link::Tunnel(t) => Some((i, &mut **t, a.socket.socket())),
-                Link::Connect | Link::Quic(_) | Link::Record(_) => None,
+                Link::Connect | Link::Bind(_) | Link::Quic(_) | Link::Record(_) => None,
             })
     }
 
@@ -2646,12 +2451,12 @@ impl ConnectMachine {
 
     /// Attempt `i`'s tunnel failed with `kind`, traced: it goes, and the
     /// race goes on while another runs or an address is left, or more may
-    /// come of `late`, the name's resolve (`cf_ip_ballers_run` discarding a
+    /// come of the name's resolve in `names` (`cf_ip_ballers_run` discarding a
     /// failed baller).
     pub(crate) fn tunnel_failed(
         mut self,
         cx: &mut dyn ConnCx,
-        late: &Late,
+        names: &SetupNames,
         i: usize,
         kind: ErrorKind,
     ) -> Result<Drove, ConnectError> {
@@ -2660,7 +2465,7 @@ impl ConnectMachine {
         let Stage::Racing(r) = &mut self.stage else {
             unreachable!("a tunnel is an attempt of a race");
         };
-        r.eyeballs.follow(late);
+        r.eyeballs.follow(&names.hop);
         r.attempts.remove(i).discard(cx, component);
         r.failed(cx, of, None, kind)
             .map(|p| Drove::Connecting(self, p))
@@ -2742,6 +2547,14 @@ impl ConnectMachine {
         };
         d.target = SocksTarget::Found(done.clone());
         Ok(Some(done))
+    }
+
+    /// The lookup of a SOCKS proxy's destination failed as `kind` says.
+    pub(crate) fn target_failed(&mut self, kind: ErrorKind) {
+        let Stage::Dialed(d) = &mut self.stage else {
+            panic!("a handshake goes over a dialed connection");
+        };
+        d.target = SocksTarget::Failed(kind);
     }
 
     /// Whether a SOCKS proxy's destination's lookup goes on.
@@ -2864,38 +2677,56 @@ enum Checked {
     Pending,
     /// Attempt `.0` connected.
     Won(usize),
-    /// Attempt `.0` failed with `.1`.
-    Failed(usize, io::Error),
+    /// Attempt `.0` failed with `.1`, its socket's error if it said one.
+    Failed(usize, Option<io::Error>),
     /// Attempt `.0`, over QUIC, failed as `.1` says, traced as it did.
     QuicFailed(usize, ErrorKind),
-    /// An attempt's QUIC connection, made once the origin's record came,
-    /// could not be for want of memory.
+    /// An attempt failed as its socket was opened or its connect started,
+    /// with the socket's error if there was one, traced: it is gone.
+    Gone(Option<io::Error>, ErrorKind),
+    /// What an attempt is made of could not be for want of memory.
     OutOfMemory,
+}
+
+/// What an attempt's socket is opened with.
+struct Opening<'a> {
+    dialing: Dialing<'a>,
+    names: &'a SetupNames,
+    /// What the connection keeps, whether it is bound among it.
+    settings: &'a mut ConnSettings,
+    /// TCP's fast open is asked for (`CURLOPT_TCP_FASTOPEN`).
+    fastopen: bool,
 }
 
 impl Racing {
     /// Each running attempt's socket checked for its connect, oldest
     /// first, as `cf_tcp_connect` checks it (`SOCKET_WRITABLE(sock, 0)`):
-    /// the first decided ends the check. The race is over `route`.
-    fn check(
-        &mut self,
-        cx: &mut dyn ConnCx,
-        component: Component,
-        dialing: Dialing<'_>,
-    ) -> Checked {
-        let route = dialing.route;
-        for (i, a) in self.attempts.iter_mut().enumerate() {
+    /// the first decided ends the check. One whose socket waited for its
+    /// bind name goes on with `opening`.
+    fn check(&mut self, cx: &mut dyn ConnCx, opening: &mut Opening<'_>) -> Checked {
+        let dialing = opening.dialing;
+        let (route, component) = (dialing.route, dialing.socket_component());
+        for i in 0..self.attempts.len() {
+            let a = &mut self.attempts[i];
             let socket = a.socket.socket();
             // A tunnel's is said as the transfer drives it.
             if !matches!(a.link, Link::Tunnel(_)) {
-                let (filters, n) = attempt_filters(dialing, true);
+                let opened = !matches!(a.link, Link::Bind(_));
+                let (filters, n) = attempt_filters(dialing, opened);
                 attempt_said(cx, &filters[..n], Some(socket.key()));
+            }
+            if let Link::Bind(_) = a.link {
+                match self.open(i, cx, opening) {
+                    None => continue,
+                    Some(decided) => return decided,
+                }
             }
             // A QUIC attempt is decided by its handshake, its socket
             // connected from the start; a tunnel's, as the transfer
             // drives it.
             match &mut a.link {
                 Link::Connect => {}
+                Link::Bind(_) => unreachable!("opened above"),
                 // Its connect is put off again while the record is still
                 // to come; once it is known, the connection is made with
                 // its ECH configurations and its first flight sent
@@ -2945,6 +2776,235 @@ impl Racing {
             }
         }
         Checked::Pending
+    }
+
+    /// Attempt `i`, taken out to be moved on, goes on among the others.
+    fn put_back(&mut self, i: usize, a: Attempt) {
+        self.attempts
+            .try_push(a)
+            .expect("the room it was taken from");
+        self.attempts[i..].rotate_right(1);
+    }
+
+    /// Attempt `i`'s socket, made, is opened the rest of the way, its
+    /// local end bound first, and its connect started and looked at:
+    /// `None` while it goes on, its bind name still to resolve or its
+    /// connect under way (`cf_socket_open`, `cf_tcp_connect`,
+    /// `cf_udp_connect`).
+    fn open(
+        &mut self,
+        i: usize,
+        cx: &mut dyn ConnCx,
+        opening: &mut Opening<'_>,
+    ) -> Option<Checked> {
+        let mut a = self.attempts.remove(i);
+        let Link::Bind(to) = a.link else {
+            unreachable!("a socket is opened once");
+        };
+        let Dialing { route, dial } = opening.dialing;
+        let component = opening.dialing.socket_component();
+        let fd = a.socket.key().get();
+        if let (Some(bind), Some(local), Remote::Inet(at)) = (to.bind, route.local(), &a.remote) {
+            let first = match &self.eyeballs.answer {
+                Addresses::Resolved(answer) => Some(&**answer),
+                Addresses::Unix => None,
+            };
+            let names = (opening.names, first);
+            match bind_local(cx, a.socket.socket(), *at, local, bind, names) {
+                Ok(Some(bound)) => opening.settings.set_bound_local(bound),
+                Ok(None) => {
+                    cx.of(
+                        component,
+                        format_args!("cf_socket_open() -> {AGAIN_NUMBER}, fd={fd}"),
+                    );
+                    self.put_back(i, a);
+                    return None;
+                }
+                Err(failed) => {
+                    cx.net().close(a.socket);
+                    if failed == BindFailed::OutOfMemory {
+                        return Some(Checked::OutOfMemory);
+                    }
+                    let kind = failed.kind();
+                    say_not_opened(cx, component, Some(&a.remote), kind, None);
+                    return Some(Checked::Gone(None, kind));
+                }
+            }
+        } else if to.connected && route.local().is_some() {
+            cx.info(format_args!(
+                "callback already connected socket, ignoring local interface/port options"
+            ));
+        }
+        if to.by_application
+            && let Err(error) = a.socket.socket().set_nonblocking()
+        {
+            cx.net().close(a.socket);
+            let kind = ErrorKind::UnsupportedProtocol;
+            say_not_opened(cx, component, Some(&a.remote), kind, Some(&error));
+            return Some(Checked::Gone(Some(error), kind));
+        }
+        cx.of(component, format_args!("cf_socket_open() -> 0, fd={fd}"));
+        // A socket of datagrams the request sends itself connects to no
+        // peer: it is up as it opens (`cf_udp_connect`).
+        if dial == super::Dial::Udp {
+            a.local = asked_local(route, a.socket.socket());
+            a.link = Link::Connect;
+            self.put_back(i, a);
+            return Some(Checked::Won(i));
+        }
+        if opening.dialing.first_hop_quic() {
+            return self.open_quic(i, cx, route, a);
+        }
+        a.link = Link::Connect;
+        // The application connected it: there is no connect to check.
+        if to.connected {
+            a.local = asked_local(route, a.socket.socket());
+            cx.of(component, format_args!("connected on fd={fd}"));
+            self.put_back(i, a);
+            return Some(Checked::Won(i));
+        }
+        let socket = a.socket.socket();
+        if opening.fastopen
+            && matches!(a.remote, Remote::Inet(_))
+            && socket.set(SocketOption::FastOpenConnect).is_err()
+        {
+            cx.of(
+                Component::Tcp,
+                format_args!("Failed to enable TCP Fast Open on fd {fd}"),
+            );
+        }
+        let connect = socket.connect(&a.remote);
+        a.local = asked_local(route, socket);
+        let (lip, lport) = (Ip(a.local.map(|l| l.ip())), a.local.map_or(0, |l| l.port()));
+        cx.of(component, format_args!("local address {lip} port {lport}"));
+        // The debug build's wait once the connect started, whatever it
+        // came to (`cf_tcp_connect`).
+        if let Some(wait) = a.knobs.connect_wait() {
+            let ms = wait.as_millis();
+            cx.of(component, format_args!("debug connect wait {ms} ms"));
+            std::thread::sleep(wait);
+        }
+        match connect {
+            // Looked at in the call that started it, whether or not the
+            // connect said it is done (`cf_tcp_connect`).
+            Ok(Connect::Done | Connect::InProgress) => {
+                let looked = a.look(cx, component, route);
+                self.put_back(i, a);
+                looked.map(|connected| match connected {
+                    Ok(()) => Checked::Won(i),
+                    Err(error) => Checked::Failed(i, error),
+                })
+            }
+            Err(error) => {
+                cx.socket_failed(&error);
+                let why = ErrorText::of(&error);
+                let why = why.as_bytes();
+                let rip = a.remote.shown_ip();
+                cx.info_with(&[b"Immediate connect fail for ", rip.bytes(), b": ", why]);
+                cx.net().close(a.socket);
+                let mut line = Line::new();
+                line.raw(b"connect to ").raw(rip.bytes());
+                line.text(format_args!(
+                    " port {} from {lip} port {lport} failed: ",
+                    a.remote.port()
+                ));
+                line.raw(why);
+                cx.info_with(&[line.bytes()]);
+                cx.of(component, format_args!("destroy"));
+                Some(Checked::Gone(Some(error), ErrorKind::CouldntConnect))
+            }
+        }
+    }
+
+    /// Attempt `i`, `a`, over QUIC, its socket open: connected, set as
+    /// QUIC's sockets are (`cf_udp_setup_quic`), and the QUIC connection
+    /// over it made and its first flight sent (`cf_connect_start`,
+    /// `Curl_cf_ngtcp2_cmn_connect`), unless it waits for the origin's
+    /// record. One up as it started, for early data, has won.
+    fn open_quic(
+        &mut self,
+        i: usize,
+        cx: &mut dyn ConnCx,
+        route: &NetRoute,
+        mut a: Attempt,
+    ) -> Option<Checked> {
+        let component = Component::Udp;
+        // An HTTP/3 proxy's (`H3-PROXY`), or the origin's (`HTTP/3`).
+        let quic_component = if route.proxy_over_quic() {
+            Component::H3Proxy
+        } else {
+            Component::Http3
+        };
+        let fd = a.socket.key().get();
+        let Remote::Inet(addr) = a.remote else {
+            unreachable!("HTTP/3 is refused over a Unix socket");
+        };
+        let rip = addr.ip();
+        if let Err(error) = a.socket.socket().connect(&a.remote) {
+            cx.socket_failed(&error);
+            let why = ErrorText::of(&error);
+            let rip = crate::text::Text::<48>::clipped(format_args!("{rip}: ")).0;
+            cx.info_with(&[b"Immediate connect fail for ", rip.bytes(), why.as_bytes()]);
+            cx.of(quic_component, format_args!("destroy"));
+            discard(cx, component, a.socket);
+            return Some(Checked::Gone(Some(error), ErrorKind::CouldntConnect));
+        }
+        a.local = a.socket.socket().local_addr().ok();
+        let (lip, lport) = (Ip(a.local.map(|l| l.ip())), a.local.map_or(0, |l| l.port()));
+        let rport = a.remote.port();
+        cx.of(
+            component,
+            format_args!("QUIC socket {fd} connected: [{lip}:{lport}] -> [{rip}:{rport}]"),
+        );
+        // What the system does not take, it does without, as C does.
+        for option in [
+            SocketOption::ReceiveEcn,
+            SocketOption::DiscoverMtu,
+            SocketOption::ReceiveJoined,
+        ] {
+            a.socket.socket().set(option).ok();
+        }
+        cx.of(
+            component,
+            format_args!("cf_udp_connect(), opened socket={fd} ({lip}:{lport})"),
+        );
+        let made = match a.local {
+            Some(local) if RecordWait::needed(route, cx) => {
+                RecordWait::delays(cx);
+                a.link = Link::Record(RecordWait {
+                    local,
+                    remote: addr,
+                });
+                self.put_back(i, a);
+                return None;
+            }
+            Some(local) => ConnectMachine::make_quic(route, cx, local, addr, false),
+            None => Err(ErrorKind::QuicConnectError),
+        };
+        let started = made.and_then(|mut quic| {
+            let mut over = crate::conn::quic::Over {
+                cx: &mut *cx,
+                on: a.socket.socket(),
+            };
+            let done = quic.start(&mut over)?;
+            Ok((quic, done))
+        });
+        match started {
+            Ok((quic, done)) => {
+                a.link = Link::Quic(quic);
+                self.put_back(i, a);
+                done.then_some(Checked::Won(i))
+            }
+            Err(ErrorKind::OutOfMemory) => {
+                cx.net().close(a.socket);
+                Some(Checked::OutOfMemory)
+            }
+            Err(kind) => {
+                cx.of(quic_component, format_args!("destroy"));
+                discard(cx, component, a.socket);
+                Some(Checked::Gone(None, kind))
+            }
+        }
     }
 
     /// The attempts were checked and none decided: those running say so
@@ -3010,6 +3070,52 @@ impl Racing {
     }
 }
 
+/// An attempt to `remote` whose socket did not open, or was closed as it
+/// was set, is said to go, as `kind` and the socket's own `error`, if it
+/// is the reason, say (`ctx->sockerr`; `cf_socket_open`,
+/// `cf_udp_connect`, `cf_tcp_connect`): over TCP the remote address only once it is known, and the
+/// local one never (`set_local_ip` with no socket).
+fn say_not_opened(
+    cx: &mut dyn ConnCx,
+    component: Component,
+    remote: Option<&Remote>,
+    kind: ErrorKind,
+    error: Option<&io::Error>,
+) {
+    let code = crate::trace::Code(Err(kind));
+    cx.of(component, format_args!("cf_socket_open() -> {code}, fd=-1"));
+    if let Some(error) = error {
+        cx.socket_failed(error);
+    }
+    if component == Component::Udp {
+        cx.of(
+            component,
+            format_args!("cf_udp_connect(), open failed -> {code}"),
+        );
+        cx.of(component, format_args!("destroy"));
+        return;
+    }
+    let rport = remote.map_or(0, Remote::port);
+    let mut line = Line::new();
+    line.raw(b"connect to ");
+    if let Some(remote) = remote {
+        line.raw(remote.shown_ip().bytes());
+    }
+    line.text(format_args!(" port {rport} from  port 0 failed: "));
+    failure_said(&mut line, error, kind);
+    cx.info_with(&[line.bytes()]);
+    cx.of(component, format_args!("destroy"));
+}
+
+/// Why an attempt failed, on its `line`: its socket's `error`, or with
+/// none, what `kind` says (`cf_tcp_connect`).
+fn failure_said(line: &mut Line, error: Option<&io::Error>, kind: ErrorKind) {
+    match error {
+        Some(error) => line.raw(ErrorText::of(error).as_bytes()),
+        None => line.raw(kind.message().as_bytes()),
+    };
+}
+
 /// The end here of `socket`, connecting or connected, as the system says
 /// (`set_local_ip`). A connection of a scheme of datagrams over `route`
 /// never asks, even as it goes over a stream to a proxy.
@@ -3029,13 +3135,13 @@ impl Attempt {
         cx: &mut dyn ConnCx,
         component: Component,
         route: &NetRoute,
-    ) -> Option<Result<(), io::Error>> {
+    ) -> Option<Result<(), Option<io::Error>>> {
         let socket = self.socket.socket();
         let fd = socket.key().get();
         let mut watch = [SocketPoll::new(socket, Events::OUT)];
         let revents = match cx.net().poll(&mut watch, &mut [], Duration::ZERO) {
             Ok(_) => watch[0].revents(),
-            Err(error) => return Some(Err(error)),
+            Err(error) => return Some(Err(Some(error))),
         };
         if revents.is_empty() {
             cx.of(component, format_args!("not connected yet on fd={fd}"));
@@ -3059,8 +3165,8 @@ impl Attempt {
             }
             // C fails it with whatever error the socket says, none
             // included.
-            Ok(None) => Err(io::Error::from_raw_os_error(0)),
-            Ok(Some(error)) | Err(error) => Err(error),
+            Ok(None) => Err(None),
+            Ok(Some(error)) | Err(error) => Err(Some(error)),
         })
     }
 
@@ -3071,16 +3177,17 @@ impl Attempt {
         self,
         cx: &mut dyn ConnCx,
         component: Component,
-        error: io::Error,
-    ) -> Result<io::Error, ConnectError> {
+        error: Option<io::Error>,
+    ) -> Result<Option<io::Error>, ConnectError> {
         let local = self.socket.socket().local_addr().ok();
         cx.net().close(self.socket);
-        if error.kind() == io::ErrorKind::OutOfMemory {
-            return Err(ConnectError::OutOfMemory);
+        if let Some(error) = &error {
+            if error.kind() == io::ErrorKind::OutOfMemory {
+                return Err(ConnectError::OutOfMemory);
+            }
+            cx.socket_failed(error);
         }
-        cx.socket_failed(&error);
         let (lip, lport) = (Ip(local.map(|l| l.ip())), local.map_or(0, |l| l.port()));
-        let why = ErrorText::of(&error);
         let remote = &self.remote;
         let mut line = Line::new();
         line.raw(b"connect to ").raw(remote.shown_ip().bytes());
@@ -3088,7 +3195,7 @@ impl Attempt {
             " port {} from {lip} port {lport} failed: ",
             remote.port()
         ));
-        line.raw(why.as_bytes());
+        failure_said(&mut line, error.as_ref(), ErrorKind::CouldntConnect);
         cx.info_with(&[line.bytes()]);
         cx.of(component, format_args!("destroy"));
         Ok(error)
@@ -3100,7 +3207,7 @@ impl Attempt {
     /// (`cf_ip_attempt_free`).
     fn discard(self, cx: &mut dyn ConnCx, component: Component) {
         match &self.link {
-            Link::Connect => {}
+            Link::Connect | Link::Bind(_) => {}
             Link::Quic(quic) => cx.of(quic.component(), format_args!("destroy")),
             // C's filter, its connection not made, says it goes too
             // (`cf_ngtcp2_destroy`).
@@ -3125,12 +3232,12 @@ fn discard(cx: &mut dyn ConnCx, component: Component, socket: Sock) {
 }
 
 /// The filters of an attempt over `dialing`'s first hop, top first,
-/// `started` or not yet (`a->chain`), as its connect is entered: over
-/// QUIC, the QUIC filter, or the HTTP/3 proxy's, its handshake not done,
-/// over the UDP socket's, connected once it is open; else the socket's
+/// its socket `opened` all the way or not yet (`a->chain`), as its connect
+/// is entered: over QUIC, the QUIC filter, or the HTTP/3 proxy's, its
+/// handshake not done, over the UDP socket's, connected as it opens; else the socket's
 /// filter alone, connected as it wins. A tunnel through an HTTP/3 proxy,
 /// its handshake done, is said as the transfer drives it.
-fn attempt_filters(dialing: Dialing<'_>, started: bool) -> ([(Component, bool); 2], usize) {
+fn attempt_filters(dialing: Dialing<'_>, opened: bool) -> ([(Component, bool); 2], usize) {
     let socket = dialing.socket_component();
     if !dialing.first_hop_quic() {
         return ([(socket, false); 2], 1);
@@ -3140,7 +3247,7 @@ fn attempt_filters(dialing: Dialing<'_>, started: bool) -> ([(Component, bool); 
     } else {
         Component::Http3
     };
-    ([(top, false), (socket, started)], 2)
+    ([(top, false), (socket, opened)], 2)
 }
 
 /// The race's attempt over `filters` is connected again, or for the
@@ -3345,6 +3452,9 @@ fn resolve_blocking_said(
     let at = crate::text::Text::<8>::clipped(format_args!(":{port}")).0;
     let at = at.bytes();
     let dns = Component::Dns;
+    // A resolve that failed says what it asked for (`Curl_async_failed`).
+    let failed = Text::<48>::clipped(format_args!("Could not resolve [{queries}] for host: ")).0;
+    let failed = failed.bytes();
     // The lookup said its own lines as it looked in the cache.
     let looked = lookup_name((host, port), family, cx, setup, false);
     // A library's resolve said its lines as it went, and however it ends
@@ -3380,14 +3490,8 @@ fn resolve_blocking_said(
             ..
         })) => {
             match explained {
-                Some(reason) => cx.fail_with(&[
-                    b"Could not resolve host: ",
-                    name,
-                    b" (",
-                    reason.as_bytes(),
-                    b")",
-                ]),
-                None => cx.fail_with(&[b"Could not resolve host: ", name]),
+                Some(reason) => cx.fail_with(&[failed, name, b" (", reason.as_bytes(), b")"]),
+                None => cx.fail_with(&[failed, name]),
             }
             cx.of(
                 dns,
@@ -3396,7 +3500,7 @@ fn resolve_blocking_said(
                      ares_status={status}, dns=not found"
                 ),
             );
-            cx.fail_with(&[b"Could not resolve host: ", name]);
+            cx.fail_with(&[failed, name]);
             cx.resolve_gone(holder);
             cx.of(dns, format_args!("[{queries}] hostip_resolv started -> 6"));
             if matches!(why, ResolveFailure::NotFound | ResolveFailure::NoData) {
@@ -3424,14 +3528,8 @@ fn resolve_blocking_said(
             ..
         })) => {
             match explained {
-                Some(reason) => cx.fail_with(&[
-                    b"Could not resolve host: ",
-                    name,
-                    b" (",
-                    reason.as_bytes(),
-                    b")",
-                ]),
-                None => cx.fail_with(&[b"Could not resolve host: ", name]),
+                Some(reason) => cx.fail_with(&[failed, name, b" (", reason.as_bytes(), b")"]),
+                None => cx.fail_with(&[failed, name]),
             }
             cx.of(
                 dns,
@@ -3505,14 +3603,10 @@ fn resolve_blocking_said(
                 Unresolved::Resolver {
                     explained: Some(reason),
                     ..
-                } => cx.fail_with(&[
-                    b"Could not resolve host: ",
-                    name,
-                    b" (",
-                    reason.as_bytes(),
-                    b")",
-                ]),
-                _ => cx.fail_with(&[b"Could not resolve host: ", name]),
+                } => cx.fail_with(&[failed, name, b" (", reason.as_bytes(), b")"]),
+                // One kept from before says nothing of that.
+                Unresolved::Negative => cx.fail_with(&[b"Could not resolve host: ", name]),
+                _ => cx.fail_with(&[failed, name]),
             }
             Ok(None)
         }
@@ -3919,6 +4013,51 @@ struct Queried {
 #[derive(Debug, Default)]
 pub(crate) struct Late(Option<Box<Going>>);
 
+/// The resolves a setup goes on beside, each its own DNS filter's, above
+/// every attempt: its first hop's name's, once its race began, and that
+/// of the name its sockets are bound to.
+#[derive(Debug, Default)]
+pub(crate) struct SetupNames {
+    pub(crate) hop: Late,
+    pub(crate) bind: BindName,
+}
+
+impl SetupNames {
+    /// What their libraries wait on.
+    pub(crate) fn wants(&self) -> impl Iterator<Item = (&dyn Socket, Events)> {
+        self.hop.wants().chain(self.bind.wants())
+    }
+
+    /// Not wanted: let go of now, where C destroys them.
+    pub(crate) fn end(&mut self) {
+        self.hop.end();
+        self.bind.end();
+    }
+
+    /// The resolve of `holder`'s filter, if it still goes on, let go of
+    /// as the chain below it connects, after its record's line
+    /// (`cf_dns_connect`'s `Curl_resolv_destroy`): a library's sockets
+    /// say they close, and DoH's probes that they are done (`doh_close`).
+    pub(crate) fn chain_connected(&mut self, holder: Holder, cx: &mut dyn ConnCx) {
+        let pending = match holder {
+            Holder::Addresses(_) => std::mem::take(&mut self.hop)
+                .0
+                .and_then(|going| going.pending),
+            Holder::Bind(_) => std::mem::take(&mut self.bind).into_pending(),
+            Holder::Record | Holder::Target | Holder::Blocking => None,
+        };
+        let Some(p) = pending else {
+            return;
+        };
+        let doh = p.over_doh();
+        drop(p);
+        cx.libraries_closed();
+        if doh {
+            cx.of(Component::Dns, format_args!("[DoH] probe done"));
+        }
+    }
+}
+
 /// A resolve the setup goes on beside.
 #[derive(Debug)]
 struct Going {
@@ -4024,26 +4163,10 @@ impl Late {
     pub(crate) fn due(&self, now: Instant, left: Duration) -> Option<Instant> {
         self.pending()?.due(now, left)
     }
-
-    /// Let go of as the chain of the setup it went on beside connects,
-    /// after its record's line (`cf_dns_connect`'s `Curl_resolv_destroy`):
-    /// a library's sockets say they close, and DoH's probes that they are
-    /// done (`doh_close`).
-    pub(crate) fn chain_connected(self, cx: &mut dyn ConnCx) {
-        let Some(p) = self.0.and_then(|going| going.pending) else {
-            return;
-        };
-        let doh = p.over_doh();
-        drop(p);
-        cx.libraries_closed();
-        if doh {
-            cx.of(Component::Dns, format_args!("[DoH] probe done"));
-        }
-    }
 }
 
 /// The race held back for `left`, said as it is.
-fn say_waiting(family: Family, left: Duration, cx: &mut dyn ConnCx) {
+pub(super) fn say_waiting(family: Family, left: Duration, cx: &mut dyn ConnCx) {
     let queries = family_queries(family);
     cx.of(
         Component::DnsFilter,
@@ -4056,7 +4179,7 @@ fn say_waiting(family: Family, left: Duration, cx: &mut dyn ConnCx) {
 
 /// How long a race holds back for what is preferred
 /// (`CURL_HE_AAAA_AWAIT_MS`).
-fn resolve_delay() -> Duration {
+pub(super) fn resolve_delay() -> Duration {
     #[cfg(feature = "debug-hooks")]
     {
         let mut buf = [0u8; 16];
@@ -4087,7 +4210,7 @@ impl Partial {
 
 impl Pending {
     /// What has come so far, if it can say.
-    fn partial(&mut self) -> Result<Option<Partial>, OutOfMemory> {
+    pub(super) fn partial(&mut self) -> Result<Option<Partial>, OutOfMemory> {
         match &mut self.via {
             Via::Doh(lookup) => lookup.partial().map(Some),
             Via::Library(resolve) => resolve.partial().map(Some),
@@ -4131,13 +4254,25 @@ impl Pending {
         }
     }
 
-    fn over_doh(&self) -> bool {
+    pub(super) fn over_doh(&self) -> bool {
         matches!(self.via, Via::Doh(_))
     }
 
     /// Whether it says its own lines as it goes, not the network's resolver.
     fn says_its_own(&self) -> bool {
         !matches!(self.via, Via::Resolver(_))
+    }
+
+    /// Taken as soon as it started, by one that says its own lines, a
+    /// library's or DoH's, as a DNS filter takes the answer right after
+    /// its start (`cf_dns_connect`'s `Curl_resolv_take_result`); another
+    /// waits.
+    pub(super) fn take_as_started(self, at: (&[u8], u16), cx: &mut dyn ConnCx) -> Taken {
+        if self.says_its_own() || self.live.is_some() {
+            self.take(at, cx)
+        } else {
+            Taken::Waiting(self)
+        }
     }
 
     /// When it wants to be looked at again, from `now`, before its race
@@ -4159,7 +4294,7 @@ impl Pending {
     /// network's resolver, which wakes the multi as it answers, at the end
     /// of it, as C's threaded resolver arms its timer; DoH's transfers
     /// never, as they wake the multi themselves.
-    fn due(&self, now: Instant, left: Duration) -> Option<Instant> {
+    pub(super) fn due(&self, now: Instant, left: Duration) -> Option<Instant> {
         match &self.via {
             Via::Library(r) => Some(now.after(r.due(left).min(left))),
             Via::Resolver(_) => Some(now.after(left)),
@@ -4168,7 +4303,7 @@ impl Pending {
     }
 
     /// What its library waits on.
-    fn wants(&self) -> &[(Box<dyn Socket>, Events)] {
+    pub(super) fn wants(&self) -> &[(Box<dyn Socket>, Events)] {
         match &self.via {
             Via::Library(r) => r.wants(),
             Via::Resolver(_) | Via::Doh(_) => &[],
@@ -4434,7 +4569,7 @@ fn setup_queries(family: Family, ip: IpAddr) -> &'static str {
 
 /// The queries of a resolve in `family`, as the DNS trace names them
 /// (`Curl_resolv_query_str`).
-fn family_queries(family: Family) -> &'static str {
+pub(crate) fn family_queries(family: Family) -> &'static str {
     match family {
         Family::V4 => "A",
         Family::V6 => "AAAA",
@@ -4594,7 +4729,8 @@ fn start<V: Backend>(
                         cx.resolve_kept(holder).map_err(oom)?;
                         cx.resolve_gone(holder);
                     }
-                    start_failed::<V>(queries, (name, port), kind, !over_doh, cx);
+                    let vital = matches!(holder, Holder::Addresses(_));
+                    start_failed::<V>(queries, (name, port), kind, (!over_doh, vital), cx);
                 }
                 return Err(e);
             }
@@ -4735,7 +4871,7 @@ fn vetoed<V: Backend>(
         queries,
         (name, port),
         ErrorKind::AbortedByCallback,
-        true,
+        (true, true),
         cx,
     );
     ConnectError::Aborted
@@ -4743,13 +4879,14 @@ fn vetoed<V: Backend>(
 
 /// A resolve that failed to start with `kind`, said as C says it: by the
 /// resolve, `started` if it says it started (`hostip_resolv`), and by
-/// the setup's filter (`cf_dns_start`, `cf_dns_connect`); a blocking
-/// resolve has no filter.
+/// the setup's filter (`cf_dns_start`), which fails too if it is `vital`:
+/// the first hop's addresses, or one the application stopped
+/// (`cf_dns_connect`); a blocking resolve has no filter.
 fn start_failed<V: Backend>(
     queries: &str,
     (name, port): (&[u8], u16),
     kind: ErrorKind,
-    started: bool,
+    (started, vital): (bool, bool),
     cx: &mut dyn ConnCx,
 ) {
     let code = crate::trace::Code(Err(kind));
@@ -4764,7 +4901,7 @@ fn start_failed<V: Backend>(
     cx.fail_with(&[error.bytes(), name, port.bytes()]);
     if V::SETUP {
         cx.fail_with(&[b"Could not resolve: ", name]);
-        if started {
+        if started && vital {
             cx.of(
                 Component::Dns,
                 format_args!("[{queries}] error resolving: {code}"),
@@ -5063,11 +5200,15 @@ mod tests {
 
     /// The name's resolve, going on with `answer` found so far, or ended
     /// with it.
-    fn name_with(answer: TryArc<Answer>, going: bool) -> Late {
-        Late(Some(Box::new(Going {
+    fn name_with(answer: TryArc<Answer>, going: bool) -> SetupNames {
+        let hop = Late(Some(Box::new(Going {
             pending: going.then(unanswered),
             answer,
-        })))
+        })));
+        SetupNames {
+            hop,
+            ..SetupNames::default()
+        }
     }
 
     /// A race expects more addresses only while the name's resolve it
@@ -5078,9 +5219,9 @@ mod tests {
         let mut e = Eyeballs::new(Addresses::Unix, IpVersion::Any);
         assert!(!e.coming(), "nothing goes on");
         let answer = TryArc::try_new(Answer::new(b"abc.test", Vec::new()).unwrap()).unwrap();
-        e.follow(&name_with(answer.clone(), true));
+        e.follow(&name_with(answer.clone(), true).hop);
         assert!(e.coming(), "the name's resolve goes on");
-        e.follow(&name_with(answer, false));
+        e.follow(&name_with(answer, false).hop);
         assert!(!e.coming(), "the name's resolve ended");
     }
     use crate::conn::io::{FakeNet, Peer as FakePeer};
@@ -5238,7 +5379,7 @@ mod tests {
                 dns: &mut DnsCache::default(),
                 now: clock.now(),
             };
-            match m.drive(&mut cx, setup, &mut Late::default()) {
+            match m.drive(&mut cx, setup, &mut SetupNames::default()) {
                 Ok(Drove::Connecting(next, progress)) => {
                     m = next;
                     raced.most_running = raced.most_running.max(m.sockets().count());
@@ -5314,7 +5455,7 @@ mod tests {
             dns: &mut DnsCache::default(),
             now: clock.now(),
         };
-        let m = match m.drive(&mut cx, setup, &mut Late::default()) {
+        let m = match m.drive(&mut cx, setup, &mut SetupNames::default()) {
             // Looked at again as its time runs out, as C's threaded
             // resolver arms its timer (`Curl_async_pollset`).
             Ok(Drove::Connecting(m, Progress::Resolving { retry: Some(_), .. })) => m,
@@ -5389,7 +5530,7 @@ mod tests {
                 match m.take().expect("driven while it sets up").drive(
                     &mut cx,
                     setup,
-                    &mut Late::default(),
+                    &mut SetupNames::default(),
                 ) {
                     Ok(Drove::Connecting(next, Progress::Trying { .. })) => {
                         m = Some(next);
@@ -5506,7 +5647,7 @@ mod tests {
             ConnSettings::DEFAULT,
         );
         let mut dns = DnsCache::default();
-        let mut name = Late::default();
+        let mut name = SetupNames::default();
         let mut raced = false;
         let conn = loop {
             let setup = DriveOptions {
@@ -5527,7 +5668,7 @@ mod tests {
             match m.drive(&mut cx, setup, &mut name).unwrap() {
                 Drove::Connecting(next, progress) => {
                     m = next;
-                    raced |= name.going() && m.races();
+                    raced |= name.hop.going() && m.races();
                     match progress {
                         Progress::Waiting { .. } | Progress::Resolving { .. } => {
                             clock.advance(Duration::from_millis(1));
@@ -5540,7 +5681,7 @@ mod tests {
         };
         assert!(raced, "the race began while A was awaited");
         assert_eq!(conn.remote, Some(Remote::Inet(up)));
-        assert!(name.going(), "the name's");
+        assert!(name.hop.going(), "the name's");
         assert_eq!(net.resolving(), 1, "still asked for");
         drop(name);
         assert_eq!(net.resolving(), 0, "the resolve was cancelled");
@@ -5552,7 +5693,7 @@ mod tests {
 
     /// A setup to `late.test` driven until its race has begun on what
     /// AAAA answered, A still awaited by the name's resolve.
-    fn racing_while_a_is_awaited() -> (ConnectMachine, Late, FakeNet, DnsCache, ManualClock) {
+    fn racing_while_a_is_awaited() -> (ConnectMachine, SetupNames, FakeNet, DnsCache, ManualClock) {
         let clock = ManualClock::new().unwrap();
         let late = crate::conn::io::Late::new();
         let up: SocketAddr = "[::1]:5".parse().unwrap();
@@ -5587,7 +5728,7 @@ mod tests {
             layer: None,
             linger: None,
         };
-        let mut name = Late::default();
+        let mut name = SetupNames::default();
         let m = loop {
             let mut cx = Plain {
                 net: &mut net,
@@ -5596,7 +5737,7 @@ mod tests {
             };
             match m.drive(&mut cx, setup, &mut name).unwrap() {
                 Drove::Connecting(next, _) => {
-                    if name.going() && next.races() {
+                    if name.hop.going() && next.races() {
                         break next;
                     }
                     m = next;
@@ -5625,7 +5766,7 @@ mod tests {
         };
         m.discard(&mut cx);
         assert_eq!(net.resolving(), 1, "the name's goes on");
-        name.end();
+        name.hop.end();
         assert_eq!(net.resolving(), 0, "the resolve was cancelled");
     }
 
@@ -5683,7 +5824,7 @@ mod tests {
                 dns: &mut dns,
                 now: clock.now(),
             };
-            match m.drive(&mut cx, setup, &mut Late::default()).unwrap() {
+            match m.drive(&mut cx, setup, &mut SetupNames::default()).unwrap() {
                 Drove::Connecting(next, progress) => {
                     m = next;
                     if let Progress::Waiting { .. } = progress {

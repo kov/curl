@@ -52,7 +52,7 @@ witness: curl-tool an_interface_named_by_host_is_resolved_by_the_servers_named
 
 === a blocking resolve waits on with no limit
 file: crates/curl-core/src/conn/connect.rs
-witness: curl-tool an_interface_name_is_waited_for_no_longer_than_the_transfer_may_take
+witness: curl-tool the_address_port_offers_is_waited_for_in_place
 --- old
         let left = cx.await_resolve_left(since)?;
 --- new
@@ -88,13 +88,14 @@ witness: curl-tool the_race_begins_before_a_late_a_as_aaaa_has_answered
                                 let left = self.delay.left(
                                     part.v6_answered && part.v4_answered,
 
-=== a race on part of a resolve times out as a connection
+=== a resolve that does not end times out as a connection
 file: crates/curl-core/src/multi/state/connecting.rs
 witness: curl-tool a_resolve_that_does_not_end_times_out_as_resolving
 --- old
-            let resolving = c.name.going() || c.lead().is_some_and(ConnectMachine::resolving);
+            let resolving = (c.names.hop.going()
+                || c.lead().is_some_and(ConnectMachine::resolving))
 --- new
-            let resolving = c.lead().is_some_and(ConnectMachine::resolving);
+            let resolving = c.names.hop.going()
 
 === a second attempt gives up while the first's resolve goes on
 file: crates/curl-core/src/conn/connect.rs
@@ -108,9 +109,11 @@ witness: curl-core conn::connect::tests::a_second_attempt_goes_on_what_the_first
 file: crates/curl-core/src/conn/connect.rs
 witness: curl-tool a_resolve_is_looked_at_as_soon_as_it_starts
 --- old
-                                if p.says_its_own() || p.live.is_some() || !fresh =>
+        if self.says_its_own() || self.live.is_some() {
+            self.take(at, cx)
 --- new
-                                if p.live.is_some() || !fresh =>
+        if self.live.is_some() {
+            self.take(at, cx)
 
 === the sockets a resolve closes are told where no one reads
 file: crates/curl-core/src/multi/dns.rs
@@ -132,7 +135,7 @@ witness: curl-tool a_socket_closed_is_said_before_the_answer_is_taken
 
 === a blocking resolve's answer is taken unsaid
 file: crates/curl-core/src/conn/connect.rs
-witness: curl-tool a_socket_closed_is_said_before_the_answer_is_taken
+witness: curl-tool the_address_port_offers_is_waited_for_in_place
 --- old
         let status = resolve.status();
         say_taken(queries, status, cx);

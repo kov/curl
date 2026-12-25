@@ -10,7 +10,9 @@ use std::time::Duration;
 
 use curl_alloc::{OutOfMemory, TryVec as _, try_box};
 
-use super::connect::{ConnCx, ConnectError, ConnectMachine, DriveOptions, Drove, Late, Progress};
+use super::connect::{
+    ConnCx, ConnectError, ConnectMachine, DriveOptions, Drove, Progress, SetupNames,
+};
 use super::io::{Closer, Events, Socket, SocketKey};
 use super::layer::{Alive, LayerAnswer, LayerQuery, Silent};
 use super::mux::Mux as _;
@@ -79,23 +81,23 @@ impl ConnLease {
     }
 
     /// Move the connection's setup on by one event with `step`,
-    /// `ConnectMachine::drive` or one of its kind, beside `name`, the
-    /// resolve of its first hop's name. A connection already up says so.
+    /// `ConnectMachine::drive` or one of its kind, beside `names`, the
+    /// resolves of its DNS filters above its attempts. A connection already up says so.
     pub(crate) fn connect(
         &mut self,
         cx: &mut dyn ConnCx,
         setup: DriveOptions,
-        name: &mut Late,
+        names: &mut SetupNames,
         step: impl FnOnce(
             ConnectMachine,
             &mut dyn ConnCx,
             DriveOptions,
-            &mut Late,
+            &mut SetupNames,
         ) -> Result<Drove, ConnectError>,
     ) -> Result<Connected, ConnectError> {
         let number = self.number();
         let (slot, connected) = match std::mem::replace(self.slot_mut(), ConnSlot::Failed(number)) {
-            ConnSlot::Connecting(machine) => match step(machine, cx, setup, name) {
+            ConnSlot::Connecting(machine) => match step(machine, cx, setup, names) {
                 Ok(Drove::Connecting(m, progress)) => {
                     (ConnSlot::Connecting(m), Ok(Connected::Connecting(progress)))
                 }

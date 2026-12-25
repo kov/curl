@@ -31,11 +31,12 @@ mod stream;
 pub mod threaded;
 pub(crate) mod tls;
 
+pub(crate) use bind::{BindLook, filter_created};
 pub(crate) use connect::{
     AF_INET, AF_INET6, Addresses, Asked, ConnCx, ConnectError, ConnectMachine, DriveOptions, Drove,
-    Found, Handshook, Held, Late, LateLook, MAX_ATTEMPTS, Made, OfFamily, Opened, OriginRecord,
-    Progress, QuicMaking, Reply, SocketSetup, SocksTarget, Tunneled, Unresolved, family, literal,
-    queries, resolve_blocking, say_answered,
+    Found, Handshook, Held, LateLook, MAX_ATTEMPTS, Made, OfFamily, Opened, OriginRecord, Progress,
+    QuicMaking, Reply, SetupNames, SocketSetup, SocksTarget, Tunneled, Unresolved, family,
+    family_queries, literal, queries, resolve_blocking, say_answered,
 };
 pub(crate) use connect_to::{BadVia, via};
 pub(crate) use dns::{
@@ -864,6 +865,20 @@ impl Dialing<'_> {
             crate::components::Component::Udp
         } else {
             crate::components::Component::Tcp
+        }
+    }
+
+    /// The transport its first hop's socket is for, numbered as C's
+    /// `TRNSPRT_*`: TFTP's datagrams are UDP's, QUIC's its own.
+    pub(crate) fn transport(&self) -> u8 {
+        if self.route.destination().is_unix() {
+            6
+        } else if self.first_hop_quic() {
+            5
+        } else if self.dial == Dial::Udp {
+            4
+        } else {
+            3
         }
     }
 }
@@ -2439,12 +2454,13 @@ impl Conn {
     /// (`Curl_conn_remove_setup_filters`), as its route made it; none for
     /// a local one.
     pub(crate) fn chain(&self) -> Option<chain::Chain> {
-        self.connected_chain().map(|connected| connected.reduced())
+        self.connected_chain(chain::Head::default())
+            .map(|connected| connected.reduced())
     }
 
     /// Its chain of filters as it connected, its setup's still there;
-    /// none for a local one.
-    pub(crate) fn connected_chain(&self) -> Option<chain::Chain> {
+    /// none for a local one. `head` says what headed it.
+    pub(crate) fn connected_chain(&self, head: chain::Head) -> Option<chain::Chain> {
         let Route::Net(_) = &self.route else {
             return None;
         };
@@ -2456,12 +2472,7 @@ impl Conn {
             Some(layer::LayerAnswer::Tunnel(filter)) => filter,
             _ => crate::components::Component::H1Proxy,
         };
-        Some(chain::Chain::connected(
-            self,
-            chain::Head::default(),
-            false,
-            tunnel,
-        ))
+        Some(chain::Chain::connected(self, head, false, tunnel))
     }
 
     /// What its socket's filter traces as (`TCP`, `UNIX`).

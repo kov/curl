@@ -2596,8 +2596,8 @@ fn unresolved_and_immediate_failures() {
     assert_eq!(
         trace_of(&named_lines),
         [
-            "Could not resolve host: example.com (Domain name not found)\n",
-            "Could not resolve host: example.com\n",
+            "Could not resolve [A+AAAA] for host: example.com (Domain name not found)\n",
+            "Could not resolve [A+AAAA] for host: example.com\n",
             "Could not resolve: example.com:80\n",
             "closing connection #0\n",
         ]
@@ -2661,8 +2661,9 @@ fn through_proxies(
 fn an_unresolved_proxy_is_named_in_the_failure() {
     let names = |port| {
         [
-            "Could not resolve proxy: example.com (Domain name not found)\n".to_string(),
-            "Could not resolve proxy: example.com\n".to_string(),
+            "Could not resolve [A+AAAA] for proxy: example.com (Domain name not found)\n"
+                .to_string(),
+            "Could not resolve [A+AAAA] for proxy: example.com\n".to_string(),
             format!("Could not resolve: example.com:{port}\n"),
         ]
     };
@@ -4218,9 +4219,9 @@ fn a_failure_a_library_has_at_its_first_look_is_said_inside_the_start() {
         lines,
         [
             "[DNS] cache lookup nx.test:1 queries=A -> 0 not found",
-            "Could not resolve host: nx.test (Domain name not found)",
+            "Could not resolve [A] for host: nx.test (Domain name not found)",
             "[DNS] [A] ares_take_result, result=6, ares_result=0, ares_status=4, dns=not found",
-            "Could not resolve host: nx.test",
+            "Could not resolve [A] for host: nx.test",
             "[DNS] [1] destroy async",
             "[DNS] [A] hostip_resolv started -> 6",
             "[DNS] cache negative name resolve for nx.test:1 type=A",
@@ -4279,9 +4280,9 @@ fn a_bind_s_name_a_library_answers_at_its_first_look_is_taken_inside_the_start()
         lines[..8],
         [
             "[DNS] cache lookup nx.test:80 queries=A -> 0 not found",
-            "Could not resolve host: nx.test (Domain name not found)",
+            "Could not resolve [A] for host: nx.test (Domain name not found)",
             "[DNS] [A] ares_take_result, result=6, ares_result=0, ares_status=4, dns=not found",
-            "Could not resolve host: nx.test",
+            "Could not resolve [A] for host: nx.test",
             "[DNS] [1] destroy async",
             "[DNS] [A] hostip_resolv started -> 6",
             "[DNS] cache negative name resolve for nx.test:80 type=A",
@@ -5115,6 +5116,7 @@ fn the_debug_build_fails_ipv6_resolves_when_asked() {
     let (result, _) = run("tcp://localhost:1/", &|_| {});
     assert_eq!(result, Some(Ok(())), "both families resolve");
     let (result, lines) = run("tcp://[::1]:1/", &|o| {
+        o.ip_version = IpVersion::V6;
         o.sockets.make_mut().unwrap().local.interface =
             crate::options::Interface::parse(b"host!bindhost").unwrap();
     });
@@ -5133,19 +5135,17 @@ fn the_debug_build_fails_ipv6_resolves_when_asked() {
     );
 }
 
-/// A bind's name is resolved as C's blocking resolve does it: a failure
-/// says the resolver's reason, and is not kept, so the setup's resolve
-/// of the name asks again; an answer the resolver gives later is waited
-/// for (`Curl_resolv_blocking`).
+/// The name a socket is bound to is resolved by a DNS filter of the
+/// connection's own, in the families it may use: a failure says the
+/// resolver's reason and fails the attempts, not the resolve's waiter, and
+/// is kept as any name's is; an answer that comes later is waited for, the
+/// transfer giving way meanwhile (`cf_socket_bind_local_resolve`).
 #[test]
-fn a_bind_s_name_is_resolved_waiting_and_keeping_no_failure() {
+fn a_bind_s_name_is_resolved_beside_the_setup() {
     let (mut m, _clock) = networked();
     let run = |m: &mut Multi, url: &str, host: &[u8]| {
         let (mut e, lines) = traced(url);
-        if host.is_empty() {
-            // The family the bind looked up, which a kept answer is for.
-            e.options_mut().ip_version = IpVersion::V4;
-        } else {
+        if !host.is_empty() {
             e.options_mut().sockets.make_mut().unwrap().local.interface =
                 crate::options::Interface::parse(host).unwrap();
         }
@@ -5155,17 +5155,25 @@ fn a_bind_s_name_is_resolved_waiting_and_keeping_no_failure() {
         m.remove(id, &mut NoEvents).unwrap();
         (result, trace_of(&lines))
     };
-    let failed = "Could not resolve host: nowhere.test (Domain name not found)\n";
     let (result, lines) = run(&mut m, "tcp://127.0.0.1:1/", b"host!nowhere.test");
     assert_eq!(result, Some(Err(ErrorKind::InterfaceFailed)));
-    assert!(lines.iter().any(|l| l == failed), "{lines:?}");
+    let at = lines
+        .iter()
+        .position(|l| l.starts_with("Could not resolve ["))
+        .unwrap_or_else(|| panic!("{lines:?}"));
+    assert_eq!(
+        lines[at..at + 5],
+        [
+            "Could not resolve [A+AAAA] for host: nowhere.test (Domain name not found)\n",
+            "Could not resolve [A+AAAA] for host: nowhere.test\n",
+            "Could not resolve: nowhere.test:80\n",
+            "Could not resolve bind name 'nowhere.test': Failed binding local connection end\n",
+            "connect to 127.0.0.1 port 1 from  port 0 failed: Failed binding local connection end\n",
+        ]
+    );
     let (result, lines) = run(&mut m, "tcp://nowhere.test:80/", b"");
     assert_eq!(result, Some(Err(ErrorKind::CouldntResolveHost)));
-    assert_eq!(
-        lines.first().map(String::as_str),
-        Some(failed),
-        "asked again"
-    );
+    assert_eq!(lines[0], "Negative DNS entry\n", "kept");
 
     let clock = ManualClock::new().unwrap();
     let late = crate::conn::io::Late::new();
@@ -5182,10 +5190,24 @@ fn a_bind_s_name_is_resolved_waiting_and_keeping_no_failure() {
         waker: None,
     };
     let mut m: Multi = Multi::with_env(env).unwrap();
-    let (result, lines) = run(&mut m, "tcp://127.0.0.1:1/", b"host!latehost");
-    assert_eq!(result, Some(Ok(())), "{lines:?}");
-    let bound = "Name 'latehost' family 2 resolved to '127.0.0.7' family 2\n";
-    assert!(lines.iter().any(|l| l == bound), "{lines:?}");
+    let (mut e, lines) = traced("tcp://127.0.0.1:1/");
+    e.options_mut().sockets.make_mut().unwrap().local.interface =
+        crate::options::Interface::parse(b"host!latehost").unwrap();
+    let id = m.add(Box::new(e), (), &mut NoEvents).unwrap();
+    for _ in 0..4 {
+        m.perform(&mut NoEvents).unwrap();
+    }
+    let bound = "bind: 'latehost' resolved to '127.0.0.7'\n";
+    let said = trace_of(&lines);
+    assert!(said.iter().any(|l| l.starts_with("  Trying ")), "{said:?}");
+    assert!(!said.iter().any(|l| l == bound), "{said:?}");
+    assert!(messages(&mut m).is_empty(), "it waits");
+    late.release();
+    perform_and_connect(&mut m);
+    assert_eq!(messages(&mut m).last().map(|r| r.1), Some(Ok(())));
+    let said = trace_of(&lines);
+    assert!(said.iter().any(|l| l == bound), "{said:?}");
+    m.remove(id, &mut NoEvents).unwrap();
 }
 
 /// A resolver that gives no reason, as the threaded one gives none, says
@@ -5210,8 +5232,8 @@ fn a_failure_without_a_reason_is_said_twice() {
     assert_eq!(
         trace_of(&lines),
         [
-            "Could not resolve host: nowhere.test\n",
-            "Could not resolve host: nowhere.test\n",
+            "Could not resolve [A+AAAA] for host: nowhere.test\n",
+            "Could not resolve [A+AAAA] for host: nowhere.test\n",
             "Could not resolve: nowhere.test:1\n",
             "closing connection #0\n",
         ]
@@ -5257,7 +5279,7 @@ fn an_onion_name_is_never_resolved() {
     let (_, lines) = run("tcp://.onion:1/");
     assert_eq!(
         lines[0],
-        "Could not resolve host: .onion (Domain name not found)\n"
+        "Could not resolve [A+AAAA] for host: .onion (Domain name not found)\n"
     );
     // A proxy's name is the proxy's failure.
     let ran = through_proxies(
@@ -5296,8 +5318,8 @@ fn the_resolver_s_answers_are_kept() {
     assert_eq!(
         lines,
         [
-            "Could not resolve host: nowhere.test (Domain name not found)\n",
-            "Could not resolve host: nowhere.test\n",
+            "Could not resolve [A+AAAA] for host: nowhere.test (Domain name not found)\n",
+            "Could not resolve [A+AAAA] for host: nowhere.test\n",
             "Could not resolve: nowhere.test:1\n",
             "closing connection #0\n",
         ]
@@ -5317,7 +5339,8 @@ fn the_resolver_s_answers_are_kept() {
     // No IPv6 address: kept as such, which says nothing of IPv4.
     let (result, lines) = run("tcp://v4.test:1/", IpVersion::V6);
     assert_eq!(result, failed);
-    let no_data = "Could not resolve host: v4.test (DNS server returned answer with no data)\n";
+    let no_data =
+        "Could not resolve [AAAA] for host: v4.test (DNS server returned answer with no data)\n";
     assert_eq!(lines[0], no_data);
     let (result, lines) = run("tcp://v4.test:1/", IpVersion::Any);
     assert_eq!(result, Some(Ok(())));

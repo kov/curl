@@ -225,11 +225,11 @@ file: crates/curl-core/src/proto/ftp/data.rs
 witness: curl-core proto::ftp::tests::a_data_connection_s_handshake_stalls_no_other_transfer
 --- old
         if shaken {
-            let late = std::mem::take(&mut self.name.late);
+            let late = std::mem::take(&mut self.name.resolves);
             connected_all(cx, host, peer.as_ref(), &stream, chain, late);
         } else {
 --- new
-        let gone = std::mem::take(&mut self.name.late);
+        let gone = std::mem::take(&mut self.name.resolves);
         connected_all(cx, host, peer.as_ref(), &stream, chain, gone);
         if !shaken {
 
@@ -249,14 +249,10 @@ witness: curl-core proto::ftp::tests::the_address_port_offers_is_resolved_as_c_r
                 Unresolved::Resolver {
                     explained: Some(reason),
                     ..
-                } => cx.fail_with(&[
-                    b"Could not resolve host: ",
-                    name,
-                    b" (",
-                    reason.as_bytes(),
-                    b")",
-                ]),
-                _ => cx.fail_with(&[b"Could not resolve host: ", name]),
+                } => cx.fail_with(&[failed, name, b" (", reason.as_bytes(), b")"]),
+                // One kept from before says nothing of that.
+                Unresolved::Negative => cx.fail_with(&[b"Could not resolve host: ", name]),
+                _ => cx.fail_with(&[failed, name]),
             }
 --- new
             let _ = why;
@@ -487,10 +483,10 @@ witness: curl-core proto::ftp::tests::an_active_download_accepts_the_server_s_co
 features: test-util debug-hooks
 --- old
     if connected.dns_filters() > 0 {
-        let target = connected.dns_filters() > 1;
+        let filters = Filters::of_second(&connected);
 --- new
     if connected.dns_filters() > 0 || connected.dns_filters() == 0 {
-        let target = connected.dns_filters() > 1;
+        let filters = Filters::of_second(&connected);
 
 === an MDTM time past the minute's last second is taken
 file: crates/curl-core/src/proto/ftp/reply.rs
@@ -554,27 +550,29 @@ file: crates/curl-core/src/multi/state/connecting.rs
 witness: curl-core multi::late_tests::ftp_s_data_connection_waits_on_its_late_resolve_s_socket
 features: test-util
 --- old
-        .chain(name.due(now, left))
+        .chain(names.hop.due(now, left))
 --- new
-        .chain(name.due(now, left).filter(|_| setup.is_none()))
+        .chain(names.hop.due(now, left).filter(|_| setup.is_none()))
 
 === the data connection's resolve beside its TLS arms no name timer
 file: crates/curl-core/src/multi/state/connecting.rs
 witness: curl-core multi::late_tests::ftp_s_data_connection_waits_on_its_late_resolve_s_socket
 features: test-util
 --- old
-        .chain(name.due(now, left))
+        .chain(names.hop.due(now, left))
 --- new
-        .chain(name.due(now, left).filter(|_| setup.is_some()))
+        .chain(names.hop.due(now, left).filter(|_| setup.is_some()))
 
 === the data connection's resolve still going on at its chain's connect is not let go of
 file: crates/curl-core/src/multi/state/side.rs
 witness: curl-core multi::late_tests::ftp_s_data_connection_lets_go_of_its_late_resolve_as_its_chain_connects
 features: test-util
 --- old
-            if holder == Holder::Addresses(ConnRank::Second) {
+            names.chain_connected(holder, &mut DriveCx::new(cx, None));
 --- new
             if holder != Holder::Addresses(ConnRank::Second) {
+                names.chain_connected(holder, &mut DriveCx::new(cx, None));
+            }
 
 === the data connection's resolved name is not reported
 file: crates/curl-core/src/multi/state/connecting.rs
@@ -604,13 +602,13 @@ features: test-util
             Some(Phase::Connecting(machine, _)) => Some(machine),
             _ => None,
         };
-        crate::multi::state::side_name_timer(cx, &self.name.late, setup);
+        crate::multi::state::side_name_timer(cx, &self.name.resolves, setup);
         Ok(())
 --- new
             Some(Phase::Connecting(machine, _)) => Some(machine),
             _ => return Ok(()),
         };
-        crate::multi::state::side_name_timer(cx, &self.name.late, setup);
+        crate::multi::state::side_name_timer(cx, &self.name.resolves, setup);
         Ok(())
 
 === the data connection's late resolve failing is let go unheard
@@ -1417,7 +1415,9 @@ witness: curl-core proto::ftp::tests::an_epsv_port_unreached_falls_back_to_pasv
 file: crates/curl-core/src/proto/ftp/data.rs
 witness: curl-core proto::ftp::tests::a_silent_data_address_runs_out_of_the_connect_limit_from_its_start
 --- old
-                Some(Phase::Connecting(machine, setup)) => (Some(setup.chain(machine)), None),
+                Some(Phase::Connecting(machine, setup)) => {
+                    (Some(setup.chain(machine, &self.name.resolves)), None)
+                }
 --- new
                 Some(Phase::Connecting(..)) => (None, None),
 
@@ -1634,10 +1634,10 @@ witness: curl-core proto::ftp::tests::the_data_connection_goes_through_the_socks
 file: crates/curl-core/src/multi/state/side.rs
 witness: curl-core proto::ftp::tests::a_data_connection_s_tunnel_is_added_after_its_socks_handshake
 --- old
-            *chain = Some(self.enter(machine, request, cx, entered));
+            *chain = Some(self.enter(machine, names, request, cx, entered));
 --- new
             if chain.is_none() {
-                *chain = Some(self.enter(machine, request, cx, entered));
+                *chain = Some(self.enter(machine, names, request, cx, entered));
             }
 
 === an upload resumed past the end of its source is taken for done

@@ -230,7 +230,7 @@ fn a_name_that_does_not_exist_is_said_as_c_ares_says_it() {
     assert_eq!(run.status.code(), Some(6));
     let said = String::from_utf8_lossy(&run.stderr);
     assert!(
-        said.contains("Could not resolve host: nx.test (Domain name not found)"),
+        said.contains("Could not resolve [A+AAAA] for host: nx.test (Domain name not found)"),
         "{said}"
     );
 }
@@ -309,7 +309,8 @@ fn a_bad_setting_fails_the_resolve_as_c_does() {
 
 /// A resolve c-ares refuses for a bad setting says how it started and
 /// how it failed, as C's `hostip_resolv` does; one for an interface's
-/// name fails the bind, as C ignores the blocking resolve's result.
+/// name fails the bind with it, its DNS filter letting the attempt go on
+/// to (`cf_dns_vital_query`).
 #[test]
 fn a_refused_resolve_is_said_as_c_says_it() {
     let (dns, _heard) = dns_server();
@@ -331,9 +332,16 @@ fn a_refused_resolve_is_said_as_c_says_it() {
     );
     assert!(said.contains("[A+AAAA] error resolving: 43"), "{said}");
     let (code, said) = run(&["--interface", "host!bind.test", "http://127.0.0.1:1/"]);
-    assert_eq!(code, Some(45), "{said}");
-    assert!(said.contains("[A] hostip_resolv started -> 43"), "{said}");
-    assert!(said.contains("Could not bind to 'bind.test'"), "{said}");
+    assert_eq!(code, Some(43), "{said}");
+    assert!(
+        said.contains("[A+AAAA] hostip_resolv started -> 43"),
+        "{said}"
+    );
+    assert!(!said.contains("error resolving: 43"), "{said}");
+    assert!(
+        said.contains("Could not resolve bind name 'bind.test': "),
+        "{said}"
+    );
 }
 
 /// Servers that refuse every query answer the resolve at once: it is not
@@ -351,7 +359,9 @@ fn a_resolve_no_server_takes_is_not_said_incomplete() {
     let said = String::from_utf8_lossy(&run.stderr);
     assert_eq!(run.status.code(), Some(6), "{said}");
     assert!(
-        said.contains("Could not resolve host: name.test (Could not contact DNS servers)"),
+        said.contains(
+            "Could not resolve [A+AAAA] for host: name.test (Could not contact DNS servers)"
+        ),
         "{said}"
     );
     assert!(!said.contains("ongoing=0"), "{said}");
@@ -470,18 +480,16 @@ fn an_interface_named_by_host_is_resolved_by_the_servers_named() {
     let said = String::from_utf8_lossy(&run.stderr);
     assert_eq!(run.stdout, b"ok", "{said}");
     let asked: Vec<_> = heard.try_iter().collect();
-    assert!(asked.contains(&(1, "bind.test".to_owned())), "{asked:?}");
-    // The blocking resolve's lines are c-ares's own, said once, as C's
-    // `Curl_resolv_blocking` says them.
-    let looked = said.matches("cache lookup bind.test:80 queries=A ").count();
-    assert_eq!(looked, 1, "{said}");
-    // Started once: with `-> 0` if the server's answer was read inside
-    // the start, as C reads it then too, else `-> 81`.
-    let started = said.matches("[A] hostip_resolv started -> ").count();
+    for query in [1, 28] {
+        assert!(
+            asked.contains(&(query, "bind.test".to_owned())),
+            "{asked:?}"
+        );
+    }
+    let started = said.matches("[A+AAAA] hostip_resolv started -> 81").count();
     assert_eq!(started, 1, "{said}");
     assert!(
-        said.contains("[A] hostip_resolv started -> 81")
-            || said.contains("[A] hostip_resolv started -> 0"),
+        said.contains("bind: 'bind.test' resolved to '127.0.0.1'"),
         "{said}"
     );
 }
@@ -503,19 +511,20 @@ fn an_interface_name_that_does_not_exist_is_said_as_c_ares_says_it() {
     assert_eq!(run.status.code(), Some(45));
     let said = String::from_utf8_lossy(&run.stderr);
     assert!(
-        said.contains("Could not resolve host: nx.test (Domain name not found)"),
+        said.contains("Could not resolve [A+AAAA] for host: nx.test (Domain name not found)"),
         "{said}"
     );
-    assert!(said.contains("Could not bind to 'nx.test'"), "{said}");
-    // c-ares's status follows its words, and the lookup is said once.
+    assert!(
+        said.contains("Could not resolve bind name 'nx.test': "),
+        "{said}"
+    );
+    // c-ares's status follows its words.
     assert!(
         said.contains(
-            "[A] ares_take_result, result=6, ares_result=0, ares_status=4, dns=not found"
+            "[A+AAAA] ares_take_result, result=6, ares_result=0, ares_status=4, dns=not found"
         ),
         "{said}"
     );
-    let looked = said.matches("cache lookup nx.test:80 queries=A ").count();
-    assert_eq!(looked, 1, "{said}");
 }
 
 #[test]
@@ -534,21 +543,11 @@ fn an_interface_name_is_waited_for_no_longer_than_the_transfer_may_take() {
         "http://127.0.0.1:1/",
     ]);
     let said = String::from_utf8_lossy(&run.stderr);
-    assert_eq!(run.status.code(), Some(45), "{said}");
-    assert!(said.contains("Could not bind to 'silent.test'"), "{said}");
-    // The wait given up is not the name's failure: C says nothing of it.
-    assert!(!said.contains("Could not resolve host"), "{said}");
+    assert_eq!(run.status.code(), Some(28), "{said}");
+    assert!(said.contains("Connection timed out after 1"), "{said}");
     // Before c-ares would give up on its own, its first try taking 2 s.
     let took = started.elapsed();
     assert!(took < Duration::from_millis(1900), "{took:?}");
-    // The failure counts the wait, as C's does.
-    let after = said
-        .split("Failed to connect to 127.0.0.1:1 after ")
-        .nth(1)
-        .and_then(|rest| rest.split(' ').next())
-        .and_then(|ms| ms.parse::<u64>().ok())
-        .unwrap_or_else(|| panic!("{said}"));
-    assert!(after >= 900, "{said}");
 }
 
 #[test]
@@ -653,7 +652,8 @@ fn a_resolve_is_looked_at_as_soon_as_it_starts() {
     // Still going on, or answered already where the server was quick.
     let next = lines[started + 2];
     assert!(
-        next.contains("resolve incomplete") || next.contains("Could not resolve host: nx.test"),
+        next.contains("resolve incomplete")
+            || next.contains("Could not resolve [A+AAAA] for host: nx.test"),
         "{said}"
     );
 }
@@ -821,8 +821,8 @@ fn a_name_another_transfer_found_missing_meanwhile_fails_from_the_cache() {
     assert_eq!(
         failed,
         [
-            "curl: (6) Could not resolve host: nxslow.test (Domain name not found)",
-            "curl: (6) Could not resolve host: nxslow.test",
+            "curl: (6) Could not resolve [A] for host: nxslow.test (Domain name not found)",
+            "curl: (6) Could not resolve [A] for host: nxslow.test",
         ],
         "{said}"
     );
@@ -837,7 +837,7 @@ fn a_name_another_transfer_found_missing_meanwhile_fails_from_the_cache() {
     assert!(lines[at + 1].ends_with("] shutdown async"), "{said}");
     assert_eq!(
         lines[at + 2],
-        "* Could not resolve host: nxslow.test",
+        "* Could not resolve [A] for host: nxslow.test",
         "{said}"
     );
     assert_eq!(lines[at + 3], "* [DNS] [A] error resolving: 6", "{said}");
@@ -853,9 +853,9 @@ fn at(said: &str, needle: &str) -> usize {
 fn a_socket_closed_is_said_before_the_answer_is_taken() {
     let (dns, _heard) = dns_server();
     let servers = format!("127.0.0.1:{dns}");
-    for (interface, url, queries) in [
-        (None, "http://plain.test:1/", "A+AAAA"),
-        (Some("host!bind.test"), "http://127.0.0.1:1/", "A"),
+    for (interface, url) in [
+        (None, "http://plain.test:1/"),
+        (Some("host!bind.test"), "http://127.0.0.1:1/"),
     ] {
         let mut args = vec![
             "-v",
@@ -872,14 +872,77 @@ fn a_socket_closed_is_said_before_the_answer_is_taken() {
         assert_eq!(run.status.code(), Some(7));
         let said = String::from_utf8_lossy(&run.stderr);
         // As C's `sock_state_cb` tells it, in the call that answers.
-        let taken = format!(
-            "[{queries}] ares_take_result, result=0, ares_result=0, ares_status=0, dns=found"
-        );
+        let taken = "[A+AAAA] ares_take_result, result=0, ares_result=0, ares_status=0, dns=found";
         assert!(
-            at(&said, "Curl_multi_will_close fd=") < at(&said, &taken),
+            at(&said, "Curl_multi_will_close fd=") < at(&said, taken),
             "{said}"
         );
     }
+}
+
+/// An FTP server that logs anyone in and knows no command after, for one
+/// connection.
+fn ftp_server() -> u16 {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    thread::spawn(move || {
+        let (mut control, _) = listener.accept().unwrap();
+        control.write_all(b"220 hi\r\n").unwrap();
+        let mut heard = [0; 512];
+        while let Ok(n @ 1..) = control.read(&mut heard) {
+            let answer: &[u8] = match &heard[..n.min(4)] {
+                b"USER" => b"331 password\r\n",
+                b"PASS" => b"230 in\r\n",
+                b"PWD\r" => b"257 \"/\" is it\r\n",
+                _ => b"500 what\r\n",
+            };
+            if control.write_all(answer).is_err() {
+                return;
+            }
+        }
+    });
+    port
+}
+
+/// The address FTP's `PORT` offers is waited for in place, its lines
+/// c-ares's own, said once (`Curl_resolv_blocking`): the socket c-ares
+/// closes as it answers before the answer, and no longer than the
+/// transfer may take.
+#[test]
+fn the_address_port_offers_is_waited_for_in_place() {
+    let (dns, _heard) = dns_server();
+    let servers = format!("127.0.0.1:{dns}");
+    let run = |name: &str| {
+        let url = format!("ftp://127.0.0.1:{}/f", ftp_server());
+        curl(&[
+            "-v",
+            "--trace-config",
+            "dns,multi",
+            "--max-time",
+            "1",
+            "--dns-servers",
+            &servers,
+            "-P",
+            name,
+            &url,
+        ])
+    };
+    let answered = run("bind.test");
+    let said = String::from_utf8_lossy(&answered.stderr);
+    let taken = "ares_take_result, result=0, ares_result=0, ares_status=0, dns=found";
+    assert_eq!(said.matches(taken).count(), 1, "{said}");
+    assert!(
+        at(&said, "Curl_multi_will_close fd=") < at(&said, taken),
+        "{said}"
+    );
+    assert!(said.contains("EPRT |1|127.0.0.1|"), "{said}");
+    let started = std::time::Instant::now();
+    let silent = run("silent.test");
+    // Before c-ares would give up on its own, its first try taking 2 s.
+    let took = started.elapsed();
+    let said = String::from_utf8_lossy(&silent.stderr);
+    assert!(!silent.status.success(), "{said}");
+    assert!(took < Duration::from_millis(1900), "{took:?}: {said}");
 }
 
 #[test]

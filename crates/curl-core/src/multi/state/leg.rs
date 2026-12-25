@@ -1532,7 +1532,7 @@ fn connection<H: Host>(run: &mut Run, cx: &mut StepCx<'_, H>, mut plan: Plan) ->
         record_ask,
         record: None,
         record_lookup: None,
-        name: crate::conn::Late::default(),
+        names: crate::conn::SetupNames::default(),
         race: None,
         negotiate: None,
     })

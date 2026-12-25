@@ -120,11 +120,11 @@ witness: curl-core a_refused_connect_survives_every_allocation_failing
 --- old
                 let why = ErrorText::of(&error);
                 let why = why.as_bytes();
-                let rip = remote.shown_ip();
+                let rip = a.remote.shown_ip();
 --- new
                 let shown = crate::text::Text::<128>::clipped(format_args!("{error}")).0;
                 let why = shown.bytes();
-                let rip = remote.shown_ip();
+                let rip = a.remote.shown_ip();
 
 === a name past 32 bytes is read as a component's
 file: crates/curl-core/src/components.rs
@@ -927,11 +927,14 @@ witness: curl-core proto::http::tests::a_handle_added_again_is_traced_back_to_in
         self.dirty.insert(id.index());
 
 === TFTP's race is traced as QUIC's
-file: crates/curl-core/src/conn/connect.rs
+file: crates/curl-core/src/conn/mod.rs
 witness: curl-core multi::tests::a_tftp_race_is_traced_as_udp_s
 --- old
-                Component::Udp if self.dial == super::Dial::Udp => 4,
+        } else if self.dial == Dial::Udp {
+            4
 --- new
+        } else if self.dial == Dial::Udp {
+            5
 
 === TFTP's name is looked up for TCP
 file: crates/curl-core/src/multi/state/leg.rs

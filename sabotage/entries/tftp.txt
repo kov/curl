@@ -119,11 +119,9 @@ witness: curl-core proto::tftp::tests::over_the_wire::a_tunnel_granted_fails_to_
 file: crates/curl-core/src/conn/bind.rs
 witness: curl-core proto::tftp::tests::over_the_wire::an_interface_named_does_not_spare_the_bind
 --- old
-            // Bound to the interface by its name, and nothing else.
-            None => return Ok(false),
+        BindTo::Port if bind.port == 0 => return Ok(Some(false)),
 --- new
-            // Bound to the interface by its name, and nothing else.
-            None => return Ok(true),
+        BindTo::Port if bind.port == 0 => return Ok(Some(true)),
 
 === a socket bound to a port is bound again by TFTP
 file: crates/curl-core/src/proto/tftp.rs

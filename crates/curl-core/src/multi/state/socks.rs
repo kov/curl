@@ -219,15 +219,15 @@ fn run<H: Host>(
             return Ok(Ran::Done);
         }
         if h.awaits_target() {
-            let found = match s.machine.dialed().target() {
-                SocksTarget::Found(answer) => Some(answer.clone()),
-                SocksTarget::None | SocksTarget::Unlooked => None,
+            let resolved = match s.machine.dialed().target() {
+                SocksTarget::Found(answer) => {
+                    let answer = answer.clone();
+                    let families = Families::of(lent.route.ip(), s.machine.socks_retry());
+                    address_of(cx, lent, &answer, families)
+                }
+                SocksTarget::Failed(kind) => Resolved::Failed(*kind),
+                SocksTarget::None | SocksTarget::Unlooked => return waits(s, lent, cx),
             };
-            let Some(answer) = found else {
-                return waits(s, lent, cx);
-            };
-            let families = Families::of(lent.route.ip(), s.machine.socks_retry());
-            let resolved = address_of(cx, lent, &answer, families);
             let h = socks(&mut s.handshake);
             if let Err(e) = h.resolved(resolved, &mut |line| say(cx, line)) {
                 return Err(refused_in(cx, h, &e, &[]));
@@ -346,8 +346,9 @@ pub(super) fn ask_first<H: Host>(
 }
 
 /// The destination's lookup moved on (`cf_dns_connect`): its answer, as
-/// it comes, marks the name's time and is reported; its failure is the
-/// transfer's, said as the name's, the SOCKS filter never run again.
+/// it comes, marks the name's time and is reported; its failure is said,
+/// and is the handshake's to fail with (`cf_dns_vital_query`), unless the
+/// application stopped the transfer or memory ran out.
 fn look<H: Host>(
     s: &mut SetupMut<'_>,
     lent: &mut Lent<'_>,
@@ -371,13 +372,17 @@ fn look<H: Host>(
                 ip: leg.version.ip(lent.route.ip()),
                 proxy: false,
             };
-            Err(super::unresolved(cx, of, why))
+            let kind = super::resolve_failed(cx, of, why);
+            s.machine.target_failed(kind);
+            Ok(())
         }
         Err(ConnectError::OutOfMemory) => Err(ErrorKind::OutOfMemory),
         Err(ConnectError::Aborted) => Err(ErrorKind::AbortedByCallback),
-        Err(ConnectError::Refused(kind)) => Err(kind),
-        // A probe that found no time left (`doh_probe_run`).
-        Err(ConnectError::Failed(_, kind)) => Err(kind),
+        // The last, a probe that found no time left (`doh_probe_run`).
+        Err(ConnectError::Refused(kind) | ConnectError::Failed(_, kind)) => {
+            s.machine.target_failed(kind);
+            Ok(())
+        }
     }
 }
 
@@ -455,7 +460,7 @@ fn retries<H: Host>(
     ask(cx, lent, af);
     let found = match s.machine.dialed().target() {
         SocksTarget::Found(answer) => answer.addrs().iter().any(|a| a.is_ipv6() == v6),
-        SocksTarget::None | SocksTarget::Unlooked => false,
+        SocksTarget::None | SocksTarget::Unlooked | SocksTarget::Failed(_) => false,
     };
     if !found {
         return false;

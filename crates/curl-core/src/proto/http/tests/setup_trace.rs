@@ -937,13 +937,13 @@ fn a_late_socks_target_is_asked_before_the_setup_is_entered() {
     assert!(answered < entered && entered < address, "{said:#?}");
 }
 
-/// A SOCKS proxy's destination that does not resolve fails the transfer
-/// as the name's lookup, its DNS filter failing before the SOCKS one runs
-/// again: C's words and code for a host not resolved, no proxy error, and
-/// the SOCKS state not said to fail. SOCKS4 sends nothing; SOCKS5's offer
-/// went before the lookup started (`cf_dns_connect`).
+/// A SOCKS proxy's destination that does not resolve fails the handshake
+/// as it comes to need the address, its DNS filter letting it go on: the
+/// lookup's reason is the transfer's first, the code the proxy's. SOCKS4
+/// sends nothing; SOCKS5's offer went before the lookup started, and its
+/// answer is read (`cf_dns_vital_query`, `Curl_dns_cf_addr_result`).
 #[test]
-fn a_socks_target_that_does_not_resolve_fails_as_the_name() {
+fn a_socks_target_that_does_not_resolve_fails_the_handshake() {
     for (kind, sent) in [("socks4", &b""[..]), ("socks5", &b"\x05\x01\x00"[..])] {
         let talk = Conversation::replies(&[b"\x05\x00"], false).per_send();
         let mut m = serving(Peer::Accepts, &[&talk]);
@@ -951,26 +951,19 @@ fn a_socks_target_that_does_not_resolve_fails_as_the_name() {
             through_socks(o, kind, b"http://nosuch.test/a");
         });
         let said = lines_of(&ran);
-        assert_eq!(
-            ran.result,
-            Err(ErrorKind::CouldntResolveHost),
-            "{kind} {said:#?}"
-        );
+        assert_eq!(ran.result, Err(ErrorKind::Proxy), "{kind} {said:#?}");
         let failure = ran.easy.report().failure().unwrap();
-        assert!(
-            failure.starts_with(b"Could not resolve host: nosuch.test"),
-            "{failure:?}"
+        assert!(failure.starts_with(b"Could not resolve ["), "{failure:?}");
+        assert_eq!(
+            ran.easy.report().proxy_error(),
+            Some(crate::conn::ProxyError::ResolveHost),
+            "{kind}"
         );
-        assert_eq!(ran.easy.report().proxy_error(), None, "{kind}");
+        let why = "error 6 resolving SOCKS destination nosuch.test:80";
+        assert_eq!(said.iter().filter(|l| *l == why).count(), 1, "{said:#?}");
         assert!(
-            !said.iter().any(|l| l.contains("SOCKS_FAILED")),
-            "{kind} {said:#?}"
-        );
-        assert!(
-            !said
-                .iter()
-                .any(|l| l.contains("resolving SOCKS destination")),
-            "{said:#?}"
+            !said.iter().any(|l| l.contains("] error resolving: ")),
+            "the filter does not fail: {said:#?}"
         );
         assert_eq!(talk.received(), sent, "{kind}");
     }

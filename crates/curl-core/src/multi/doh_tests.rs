@@ -625,7 +625,11 @@ fn a_probes_lines_say_whose_they_are() {
         1,
         "{lines:?}"
     );
-    assert_eq!(has("Could not resolve host: nx.test"), 1, "{lines:?}");
+    assert_eq!(
+        has("Could not resolve [A+AAAA] for host: nx.test"),
+        1,
+        "{lines:?}"
+    );
     assert_eq!(has("Could not resolve: nx.test:80"), 1, "{lines:?}");
     let lines = traced("http://nx.test/", b"dns");
     let has = |want: &str| lines.iter().filter(|l| l.trim_end() == want).count();

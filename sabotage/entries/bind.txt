@@ -76,3 +76,58 @@ witness: curl-core proto::http::tests::bind_trace::an_interface_not_utf8_fails_a
                 ))
                 .0;
                 cx.fail_with(&[line.bytes()]);
+
+=== a bind name's failed resolve fails the setup, not the attempt
+file: crates/curl-core/src/conn/bind.rs
+witness: curl-core multi::tests::a_bind_s_name_is_resolved_beside_the_setup
+features: test-util,debug-hooks
+--- old
+                ErrorKind::CouldntResolveHost => ErrorKind::InterfaceFailed,
+--- new
+                ErrorKind::CouldntResolveHost => ErrorKind::CouldntResolveHost,
+
+=== every attempt puts in a filter of its own for the bind name
+file: crates/curl-core/src/conn/bind.rs
+witness: curl-core proto::http::tests::bind_trace::every_attempt_binds_to_the_name_in_its_own_family
+features: test-util,debug-hooks
+--- old
+        if self.0.is_some() {
+            return Ok(());
+        }
+--- new
+
+=== the first hop's own name is asked for again to bind to
+file: crates/curl-core/src/conn/bind.rs
+witness: curl-core proto::http::tests::bind_trace::a_bind_to_the_first_hop_s_own_name_asks_nothing_more
+features: test-util,debug-hooks
+--- old
+        let stage = if peer.same_destination(route.destination()) {
+--- new
+        let stage = if false && peer.same_destination(route.destination()) {
+
+=== a bind name's resolve is started only in the next call
+file: crates/curl-core/src/multi/state/connecting.rs
+witness: curl-core proto::http::tests::bind_trace::a_bind_s_name_has_a_filter_of_its_own
+features: test-util,debug-hooks
+--- old
+    if c.names.bind.unstarted().is_some() {
+--- new
+    if false && c.names.bind.unstarted().is_some() {
+
+=== attempts go on while the bind name is still to resolve
+file: crates/curl-core/src/multi/state/connecting.rs
+witness: curl-core proto::http::tests::bind_trace::a_bind_s_name_still_to_come_holds_the_attempts_back
+features: test-util,debug-hooks
+--- old
+            if let Some(shut) = bind_timers(run, cx, look) {
+--- new
+            if let Some(shut) = bind_timers(run, cx, look).filter(|_| false) {
+
+=== the bind name takes any family's address
+file: crates/curl-core/src/conn/bind.rs
+witness: curl-core proto::http::tests::bind_trace::a_host_of_the_other_family_cannot_connect
+features: test-util,debug-hooks
+--- old
+        .find(|ip| ip.is_ipv6() == v6);
+--- new
+        .next();

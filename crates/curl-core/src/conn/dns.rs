@@ -268,17 +268,19 @@ pub(crate) struct Holds(u8);
 
 impl Holds {
     /// The bit of the filter `holder` names on `rank`'s chain: the first
-    /// hop's addresses' or the SOCKS proxy's target's. The record's filter
+    /// hop's addresses', the SOCKS proxy's target's or the bind name's. The
+    /// record's filter
     /// holds no entry of addresses, and a blocking resolve has no filter.
     fn bit(holder: Holder, rank: ConnRank) -> u8 {
         let (rank, at) = match holder {
             Holder::Addresses(rank) => (rank, 0),
             Holder::Target => (rank, 1),
+            Holder::Bind(rank) => (rank, 2),
             Holder::Record | Holder::Blocking => unreachable!("{holder:?} holds no entry"),
         };
         match rank {
             ConnRank::First => 1 << at,
-            ConnRank::Second => 1 << (at + 2),
+            ConnRank::Second => 1 << (at + 3),
         }
     }
 
@@ -301,9 +303,9 @@ impl Holds {
     /// how many entries they held.
     pub(crate) fn take_all(&mut self, rank: Option<ConnRank>) -> u32 {
         let mask = match rank {
-            Some(ConnRank::First) => 0b0011,
-            Some(ConnRank::Second) => 0b1100,
-            None => 0b1111,
+            Some(ConnRank::First) => 0b00_0111,
+            Some(ConnRank::Second) => 0b11_1000,
+            None => 0b11_1111,
         };
         let held = (self.0 & mask).count_ones();
         self.0 &= !mask;

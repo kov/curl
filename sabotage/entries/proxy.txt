@@ -816,12 +816,12 @@ file: crates/curl-core/src/multi/state/socks.rs
 witness: curl-core proto::http::tests::a_socks_target_found_in_the_cache_is_said_once
 features: test-util debug-hooks
 --- old
-                SocksTarget::Found(answer) => Some(answer.clone()),
+                    let answer = answer.clone();
+                    let families =
 --- new
-                SocksTarget::Found(answer) => {
+                    let answer = answer.clone();
                     trace::info_with(cx, &[b"Hostname ", answer.name(), b" was found in DNS cache"]);
-                    Some(answer.clone())
-                }
+                    let families =
 
 === a tunnel through an HTTP/1.0 proxy says it installs HTTP/1.1's filter
 file: crates/curl-core/src/multi/state/tunnel.rs
@@ -1460,3 +1460,17 @@ witness: curl-core proto::http::tests::h3_trace::a_udp_tunnel_s_407_is_said_of_c
 --- new
             b"[0] ",
             method_name(udp && false).as_bytes(),
+
+=== a SOCKS target that does not resolve fails the transfer as the name
+file: crates/curl-core/src/multi/state/socks.rs
+witness: curl-core proto::http::tests::setup_trace::a_socks_target_that_does_not_resolve_fails_the_handshake
+features: test-util,debug-hooks
+--- old
+            s.machine.target_failed(kind);
+            Ok(())
+        }
+        Err(ConnectError::OutOfMemory)
+--- new
+            Err(kind)
+        }
+        Err(ConnectError::OutOfMemory)

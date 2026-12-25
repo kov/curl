@@ -264,7 +264,8 @@ curl-core/src/
     socks.rs                 the SOCKS4, 4a and 5 handshakes, sans-IO
     socks/gss.rs             SOCKS5's GSS-API method (RFC 1961), states of the same
                              handshake
-    bind.rs                  a socket's local end bound before it connects (`bindlocal`)
+    bind.rs                  a socket's local end bound before it connects (`cf_socket_open`), and
+                             the name it is bound to, resolved beside the setup
     h2proxy.rs, h3proxy.rs   a tunnel through an HTTPS proxy speaking HTTP/2 or HTTP/3
     capsule.rs               HTTP Datagrams in capsules, as a CONNECT-UDP tunnel carries them
     threaded.rs              the threaded resolver, its queries on a pool of threads
@@ -2103,13 +2104,23 @@ TCP_FASTOPEN_CONNECT, on TCP's; the connect and the local address. `Socket::set`
 as it is set, is traced as C traces it, with neither address known or the local one not, and the
 setup's failure is the last attempt's kind (`ConnectError::Failed`); an attempt that fails at
 once is traced as tried first, as C opens and traces the socket before its connect. The local end
-is bound between the SOCKOPT callback and non-blocking (`conn/bind.rs`, `bindlocal`), as the
-route's `LocalBind` says (`CURLOPT_INTERFACE`, `LOCALPORT`, `LOCALPORTRANGE`): an interface by
-name with `SO_BINDTODEVICE`, else by its address (`Net::interface_address`, `Curl_if2ip`), else a
-host's, resolved for the connection's family alone through the DNS cache, which keeps no negative
-entry for it; then the ports of the range in turn. A failure closes the socket as one not opened;
-an address of the other family fails the attempt as `CouldntConnect`, letting the next address be
-tried, any other as `InterfaceFailed`.
+is bound between the SOCKOPT callback and non-blocking (`conn/bind.rs`, `cf_socket_bind_local`),
+as the route's `LocalBind` says (`CURLOPT_INTERFACE`, `LOCALPORT`, `LOCALPORTRANGE`): an interface
+by name with `SO_BINDTODEVICE`, else by its address (`Net::interface_address`, `Curl_if2ip`), else
+a host's, resolved; then the ports of the range in turn. A failure closes the socket as one not
+opened; an address of the other family fails the attempt as `CouldntConnect`, letting the next
+address be tried, any other as `InterfaceFailed`. A socket the application connected is not bound.
+
+**The bind name** is resolved by a DNS filter of its own (`BindName`, held with the name's `Late`
+in the setup's `SetupNames`), for the families the connection may use, at port 80. The first
+socket to need it puts the filter in, below the first hop's, unless it is that hop's own name and
+port, whose filter then answers for it (`cf_dns_add_resolve`). The attempt keeps its socket at
+`Link::Bind`, open but neither bound nor polled (`cf_socket_open() -> 81`), and the filter starts
+in the same call (`call_waits`); while it is shut nothing below it connects, no attempt more
+starts, and the transfer waits as on any resolve. Every attempt binds to the name's address in its
+own family. That it has none, or does not resolve, fails the attempts (`cf_dns_vital_query`), each
+in turn. A transfer that runs out of time on it says "Connection timed out" once the name of the
+host is known.
 
 **Unix sockets.** A transfer over the network with `Sockets::unix` set connects to that socket in
 place of its host (`url_set_conn_origin_etc`): the route's `via` is a `Peer` at it (`PeerAt::Unix`
@@ -3201,17 +3212,19 @@ one is, as in C's threaded build; the system's is not, as C's synchronous one is
 The setup's own resolve waits in `Stage::Resolving`, held there, its answer asked for each time
 the transfer is run, and let go of as the setup closes or is dropped. What it finds goes to the
 cache as before.
-The other resolves wait where they are, as C's do (`Curl_resolv_blocking`): the interface a
-socket binds to, by name. Their backend is a `Waited`, the resolver's or a library's, with no
+One other resolve waits where it is, as C's does (`Curl_resolv_blocking`): the address FTP's
+`PORT` offers. Its backend is a `Waited`, the resolver's or a library's, with no
 DoH variant, as C cannot wait for DoH: the lookup is started generic over its backend
 (`Backend`, `Pending<V>`), and only the setup's (`Via`) can be DoH. A SOCKS proxy's destination, resolved here, waits as the setup's own
 does (C's second DNS filter): its resolve is held by the dialed setup, the handshake,
-`Handshake::SocksTarget`, starting once it has answered. What a resolve has found while it goes
+going on beside it as far as it can without the address. One that does not resolve
+(`SocksTarget::Failed`) is the handshake's to fail with, as the proxy's error, once it needs the
+address (`cf_dns_vital_query`). What a resolve has found while it goes
 on (`Resolver::partial`, DoH's and the threaded resolver's) is connected to once AAAA and the
 origin's HTTPS record have answered, or 25 ms after the first look that found an address
 (`ResolveDelay`, `cf_dns_ready_to_connect`); with no address, nothing starts. The resolve goes on to the name's `Late`, its
 addresses growing as the queries answer. It is the setup's, not an attempt's, as C's one DNS
-filter heads the chain above the HTTPS connect filter and both its attempts: `Connecting::name`
+filter heads the chain above the HTTPS connect filter and both its attempts: `Connecting::names`
 owns it, each attempt's machine is handed it by reference as it is driven
 (`ConnectMachine::drive`, `Eyeballs::follow`) and never holds it, so no attempt's failure,
 discard or win can take it from the other. It is looked at once in each pass whichever attempt
@@ -3289,7 +3302,7 @@ the resolver then asks to be tried again in 100 ms (`Resolver::retry`), which th
 its `ASYNC_NAME` timer, and the next pass starts one. The debug build's
 `CURL_DBG_RESOLV_FAIL_IPV6`, `hostip_resolv`'s for every resolver, is read as the multi is made:
 a resolve of IPv6 addresses alone then fails before the cache and the shortcuts are asked
-(`Unresolved::DebugFailIpv6`), for the setup and for a bind alike. Left out by decision: the
+(`Unresolved::DebugFailIpv6`), for the setup and for a bind's name alike. Left out by decision: the
 blocking resolve's `await` lines (`Curl_async_await`'s "await, waiting Nms") and the thread
 queue's own trace (`thrdq`), which no test reads and whose count depends on the threads'
 timing. Not ported: C's re-query, for `AF_UNSPEC`, of an IPv6 answer

@@ -11,6 +11,7 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use curl_alloc::{OutOfMemory, TryVec as _};
 
 use crate::conn::io::ScopedIp;
+use crate::error::ErrorKind;
 use crate::options::{IpVersion, ProxyType, Socks5Auth};
 
 mod gss;
@@ -124,6 +125,8 @@ pub(crate) enum Resolved {
     Address(IpAddr),
     /// Resolved, to no address of those families.
     NoAddress,
+    /// It did not resolve, for this.
+    Failed(ErrorKind),
 }
 
 impl Resolved {
@@ -473,6 +476,12 @@ pub(crate) enum SocksError {
     /// The proxy granted GSS-API protection, which is not implemented.
     GssProtection,
     NotResolved5(Vec<u8>),
+    /// The destination's name, resolved here, did not resolve.
+    Unresolved {
+        kind: ErrorKind,
+        name: Vec<u8>,
+        port: u16,
+    },
     BadIpv6,
     /// The version byte of SOCKS5's answer to the request.
     BadVersion5(u8),
@@ -489,7 +498,9 @@ impl SocksError {
             SocksError::OutOfMemory => return None,
             SocksError::LongUser4 | SocksError::LongUser5 => ProxyError::LongUser,
             SocksError::LongHostname4 | SocksError::LongHostname5 => ProxyError::LongHostname,
-            SocksError::NotIpv4(_) | SocksError::NotResolved5(_) => ProxyError::ResolveHost,
+            SocksError::NotIpv4(_)
+            | SocksError::NotResolved5(_)
+            | SocksError::Unresolved { .. } => ProxyError::ResolveHost,
             SocksError::Refused4 { code, .. } => match code {
                 91 => ProxyError::RequestFailed,
                 92 => ProxyError::Identd,
@@ -623,6 +634,11 @@ impl fmt::Display for Said<'_> {
                     "Failed to resolve \"{}\" for SOCKS5 connect.",
                     Text(name)
                 )
+            }
+            SocksError::Unresolved { kind, name, port } => {
+                let code = crate::trace::Code(Err(*kind));
+                let name = Text(name);
+                write!(f, "error {code} resolving SOCKS destination {name}:{port}")
             }
             SocksError::BadVersion5(version) => write!(
                 f,
@@ -869,6 +885,11 @@ impl Handshake {
             "the address is handed as it is waited for"
         );
         match (self.version, resolved) {
+            (Version::V4 | Version::V5, Resolved::Failed(kind)) => Err(SocksError::Unresolved {
+                kind,
+                name: take(&mut self.name),
+                port: self.port,
+            }),
             (Version::V4, Resolved::Address(IpAddr::V4(v4))) => {
                 say(SocksLine::Locally4(v4));
                 self.request4_to(v4.octets(), say)

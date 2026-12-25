@@ -4,11 +4,12 @@
 //! (`cf_dns_connect`). The engine resolves without filters; these say
 //! what C's would, where they would.
 
-use super::{ConnRank, StepCx};
+use super::{ConnRank, DriveCx, StepCx};
 use crate::components::Component;
 use crate::conn::asyncs::Holder;
 use crate::conn::asyncs::ResolveNumber;
-use crate::conn::{Dial, NetRoute, Peer};
+use crate::conn::chain::Head;
+use crate::conn::{Dial, NetRoute, Peer, SetupNames};
 use crate::multi::Host;
 use crate::options::IpVersion;
 use crate::text::Text;
@@ -32,16 +33,10 @@ fn at(peer: &Peer) -> Text<8> {
     Text::clipped(format_args!(":{}", peer.port())).0
 }
 
-/// A DNS filter for `peer` asking `queries` is made (`cf_dns_add`,
-/// `cf_dns_insert_after`).
+/// A DNS filter for `peer` asking `queries` is made
+/// ([`crate::conn::filter_created`]).
 fn created<H: Host>(cx: &mut StepCx<'_, H>, queries: &str, peer: &Peer, transport: u8) {
-    let head = Text::<48>::clipped(format_args!("[{queries}] created DNS filter for ")).0;
-    let tail = Text::<24>::clipped(format_args!(", transport={transport:x}")).0;
-    trace::of_with(
-        cx,
-        Component::Dns,
-        &[head.bytes(), peer.name(), at(peer).bytes(), tail.bytes()],
-    );
+    crate::conn::filter_created(&mut DriveCx::new(cx, None), queries, peer, transport);
 }
 
 /// The chain is set up over `route` (`Curl_conn_setup`): the filter
@@ -127,24 +122,68 @@ fn resolved_unix<H: Host>(cx: &mut StepCx<'_, H>, peer: &Peer) {
     }
 }
 
-/// The DNS filters of the chain set up for `rank`, top first: the origin's
-/// HTTPS record's if the HTTPS connect filter asks for it, the first
-/// hop's, the SOCKS proxy's target's if it is resolved here, and the
-/// record's if the origin's TLS asks for it (`cf_dns_add_resolve`).
-pub(super) fn filters(
-    rank: ConnRank,
-    target: bool,
-    record: bool,
-    tls_record: bool,
-) -> impl DoubleEndedIterator<Item = Holder> + Clone {
-    [
-        record.then_some(Holder::Record),
-        Some(Holder::Addresses(rank)),
-        target.then_some(Holder::Target),
-        tls_record.then_some(Holder::Record),
-    ]
-    .into_iter()
-    .flatten()
+/// The bind name's filter in `names` starts, if it is put in and has not
+/// (`cf_dns_start`).
+pub(super) fn bind_started<H: Host>(cx: &mut StepCx<'_, H>, names: &SetupNames) {
+    let Some((peer, asked)) = names.bind.unstarted() else {
+        return;
+    };
+    let queries = crate::conn::family_queries(asked);
+    let head = Text::<48>::clipped(format_args!("[{queries}] cf_dns_start host ")).0;
+    trace::of_with(
+        cx,
+        Component::DnsFilter,
+        &[head.bytes(), peer.name(), at(peer).bytes()],
+    );
+}
+
+/// Which DNS filters a chain has beside the first hop's: the origin's
+/// HTTPS record's if the HTTPS connect filter asks for it, the bind
+/// name's, the SOCKS proxy's target's if it is resolved here, and the
+/// record's if the origin's TLS asks for it.
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct Filters {
+    pub(super) record: bool,
+    pub(super) bind: bool,
+    pub(super) target: bool,
+    pub(super) tls_record: bool,
+}
+
+impl Filters {
+    /// Those a setup headed as `head` says has, a SOCKS proxy's `target`
+    /// among them or not.
+    pub(super) fn of(head: Head, target: bool) -> Filters {
+        Filters {
+            record: head.record,
+            bind: head.bind,
+            target,
+            tls_record: head.tls_record,
+        }
+    }
+
+    /// Those of a second connection's `chain`, which asks for no record.
+    pub(super) fn of_second(chain: &super::Chain) -> Filters {
+        let bind = chain.binds_a_name();
+        Filters {
+            bind,
+            target: chain.dns_filters() > 1 + usize::from(bind),
+            ..Filters::default()
+        }
+    }
+
+    /// Whose each is, on the chain set up for `rank`, top first
+    /// (`cf_dns_add_resolve`).
+    pub(super) fn holders(self, rank: ConnRank) -> impl DoubleEndedIterator<Item = Holder> + Clone {
+        [
+            self.record.then_some(Holder::Record),
+            Some(Holder::Addresses(rank)),
+            self.bind.then_some(Holder::Bind(rank)),
+            self.target.then_some(Holder::Target),
+            self.tls_record.then_some(Holder::Record),
+        ]
+        .into_iter()
+        .flatten()
+    }
 }
 
 /// The chain below each of the DNS filters of the chain set up for
@@ -154,12 +193,10 @@ pub(super) fn filters(
 pub(super) fn connected<H: Host>(
     cx: &mut StepCx<'_, H>,
     rank: ConnRank,
-    target: bool,
-    record: bool,
-    tls_record: bool,
+    filters: Filters,
     mut gone: impl FnMut(&mut StepCx<'_, H>, Holder),
 ) {
-    for holder in filters(rank, target, record, tls_record).rev() {
+    for holder in filters.holders(rank).rev() {
         trace::of(
             cx,
             Component::DnsFilter,

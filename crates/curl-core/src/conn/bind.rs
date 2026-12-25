@@ -1,17 +1,32 @@
-//! A socket's local end bound before it connects (`bindlocal` in
-//! cf-socket.c): to an interface by its name, else to the address an
-//! interface or a name has, and to a port, the ports of a range tried in
-//! turn. Its traces and failures are C's.
+//! A socket's local end bound before it connects
+//! (`cf_socket_bind_local_sa`, `cf_socket_bind_local_resolve` and
+//! `cf_socket_bind_local_port` in cf-socket.c): to an interface by its
+//! name, else to the address an interface or a host has, and to a port,
+//! the ports of a range tried in turn. A host is resolved by a DNS filter
+//! of the connection's own, which its attempts share, their sockets open
+//! and waiting. Its traces and failures are C's.
 
 use std::io;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV6};
 
-use super::connect::{ConnCx, DriveOptions, Held, resolve_blocking};
-use super::io::{AF_INET, AF_INET6, Family, InterfaceAddress, Socket, SocketOption, ipv6_scope};
+use curl_alloc::{OutOfMemory, TryArc, try_box};
+
+use super::asyncs::Holder;
+use super::connect::{
+    ConnCx, ConnectError, DriveOptions, Found, Looked, Pending, ResolveDelay, SetupNames, Taken,
+    family, family_queries, lookup_start, resolve_delay, say_waiting,
+};
+use super::dns::Answer;
+use super::io::{
+    AF_INET, AF_INET6, Events, Family, InterfaceAddress, ScopedIp, Socket, SocketOption, ipv6_scope,
+};
+use super::{Dialing, Peer};
+use crate::components::Component;
 use crate::conn::layer::LayerCalls as _;
 use crate::error::ErrorKind;
 use crate::options::LocalBind;
 use crate::text::Text;
+use crate::time::Instant;
 use curl_os::error::ErrorText;
 
 /// Why a socket's local end was not bound.
@@ -40,50 +55,379 @@ impl BindFailed {
 /// The port a host's name is resolved for, as C resolves it to bind.
 const BIND_RESOLVE_PORT: u16 = 80;
 
-/// Bind `socket`, about to connect to `remote`, as `bind` says: in
-/// `scope_id`, the connection's IPv6 scope (0 for none), an interface's
-/// address is taken (`bindlocal`). Whether it was bound to an address or a
-/// port (`bits.bound`), not merely to an interface by its name, or nothing.
-pub(super) fn bind_local(
+/// What a socket is to be bound to, as it was made
+/// (`cf_socket_bind_local_sa`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum BindTo {
+    /// To its port alone, if it has one: nothing is named, or an
+    /// interface, by its name, which it is bound to.
+    Port,
+    /// To an address, in its IPv6 scope, 0 for none.
+    Address(IpAddr, u32),
+    /// To the address the setup's [`BindName`] stands for.
+    Name,
+}
+
+/// The DNS filter resolving the host a setup's sockets are bound to, put
+/// in below the first hop's as the first of them opens
+/// (`Curl_dns_cf_add_addr_resolve`): none until then, and shared by every
+/// attempt after. It lets nothing below it connect until the name has an
+/// address, or never will (`cf_dns_ready_to_connect`); that it has none
+/// is the attempts' failure, not the filter's (`cf_dns_vital_query`).
+///
+/// Held apart, as few setups have one.
+#[derive(Debug, Default)]
+pub(crate) struct BindName(Option<Box<Naming>>);
+
+#[derive(Debug)]
+struct Naming {
+    /// The host, at port 80.
+    peer: Peer,
+    family: Family,
+    stage: NameStage,
+}
+
+/// How far the name is.
+#[derive(Debug)]
+enum NameStage {
+    /// The first hop's own name and port, whose filter answers for it:
+    /// this has none.
+    FirstHop,
+    /// The filter is put in, not yet started.
+    Asked,
+    Going(Pending, ResolveDelay),
+    Found(TryArc<Answer>),
+    /// It has no address, as the resolve's failure says.
+    Failed(ErrorKind),
+}
+
+/// What a look at a [`BindName`] came to.
+#[derive(Debug)]
+pub(crate) enum BindLook {
+    /// What is below its filter may connect.
+    Open,
+    /// It may not yet; a while longer at most, up to then, once the name
+    /// has an address.
+    Shut(Option<Instant>),
+    /// The name resolved just now, found so, and what is below may connect.
+    Found(Found),
+    /// The resolve failed just now, for its caller to say, and to name
+    /// the failure ([`BindName::failed`]).
+    Failed(ConnectError),
+}
+
+impl BindName {
+    /// Whether it has a DNS filter of its own in the chain.
+    pub(crate) fn has_filter(&self) -> bool {
+        self.0
+            .as_ref()
+            .is_some_and(|n| !matches!(n.stage, NameStage::FirstHop))
+    }
+
+    /// The peer and families of its filter, put in and not yet started.
+    pub(crate) fn unstarted(&self) -> Option<(&Peer, Family)> {
+        self.0
+            .as_ref()
+            .filter(|n| matches!(n.stage, NameStage::Asked))
+            .map(|n| (&n.peer, n.family))
+    }
+
+    /// The host it resolves, with the port it is resolved for.
+    pub(crate) fn peer(&self) -> Option<&Peer> {
+        self.0.as_ref().map(|n| &n.peer)
+    }
+
+    /// What it resolved to, once it has.
+    pub(crate) fn answer(&self) -> Option<&TryArc<Answer>> {
+        match &self.0.as_ref()?.stage {
+            NameStage::Found(answer) => Some(answer),
+            _ => None,
+        }
+    }
+
+    fn pending(&self) -> Option<&Pending> {
+        match &self.0.as_ref()?.stage {
+            NameStage::Going(p, _) => Some(p),
+            _ => None,
+        }
+    }
+
+    /// What its library waits on.
+    pub(crate) fn wants(&self) -> impl Iterator<Item = (&dyn Socket, Events)> {
+        self.pending()
+            .map_or(&[][..], Pending::wants)
+            .iter()
+            .map(|(s, e)| (&**s, *e))
+    }
+
+    /// Whether its resolve goes on.
+    pub(crate) fn going(&self) -> bool {
+        self.pending().is_some()
+    }
+
+    /// Whether it goes on over DoH, its probes running.
+    pub(crate) fn going_over_doh(&self) -> bool {
+        self.pending().is_some_and(Pending::over_doh)
+    }
+
+    /// When its resolve wants to be looked at again, `left` the time it
+    /// has.
+    pub(crate) fn due(&self, now: Instant, left: std::time::Duration) -> Option<Instant> {
+        self.pending()?.due(now, left)
+    }
+
+    /// Not wanted: its resolve let go of now, where C destroys it.
+    pub(crate) fn end(&mut self) {
+        if let Some(n) = self.0.as_deref_mut()
+            && let NameStage::Going(..) = n.stage
+        {
+            n.stage = NameStage::Failed(ErrorKind::CouldntResolveHost);
+        }
+    }
+
+    /// A resolve still going on, let go of as the chain connects.
+    pub(super) fn into_pending(self) -> Option<Pending> {
+        match self.0?.stage {
+            NameStage::Going(p, _) => Some(p),
+            _ => None,
+        }
+    }
+
+    /// The resolve failed as `kind` says.
+    pub(crate) fn failed(&mut self, kind: ErrorKind) {
+        let n = self.0.as_deref_mut().expect("a name's resolve failed");
+        n.stage = NameStage::Failed(kind);
+    }
+
+    /// A socket of a setup as `dialing` says is to be bound to `host`: its filter put in, unless an attempt before put it in
+    /// or the first hop's is for the same name and port
+    /// (`cf_dns_add_resolve`).
+    fn ask(
+        &mut self,
+        cx: &mut dyn ConnCx,
+        host: &[u8],
+        dialing: Dialing<'_>,
+    ) -> Result<(), BindFailed> {
+        let route = dialing.route;
+        let family = family(route.ip(), cx);
+        cx.of_with(
+            dialing.socket_component(),
+            &[
+                b"bind: resolving '",
+                host,
+                b"' type '",
+                family_queries(family).as_bytes(),
+                b"'",
+            ],
+        );
+        if self.0.is_some() {
+            return Ok(());
+        }
+        let oom = |OutOfMemory| BindFailed::OutOfMemory;
+        let Some(peer) =
+            Peer::create(route.origin.scheme(), host, BIND_RESOLVE_PORT).map_err(oom)?
+        else {
+            return Err(BindFailed::Failed(ErrorKind::UrlMalformat));
+        };
+        let stage = if peer.same_destination(route.destination()) {
+            NameStage::FirstHop
+        } else {
+            NameStage::Asked
+        };
+        let naming = Naming {
+            peer,
+            family,
+            stage,
+        };
+        self.0 = Some(try_box(naming).map_err(oom)?);
+        if let Some((peer, family)) = self.unstarted() {
+            filter_created(cx, family_queries(family), peer, dialing.transport());
+        }
+        Ok(())
+    }
+
+    /// Looked at, as its filter looks at its resolve in each call of the
+    /// chain's connect, which starts it in the first (`cf_dns_connect`).
+    pub(crate) fn look(&mut self, cx: &mut dyn ConnCx, setup: DriveOptions) -> BindLook {
+        let Some(n) = self.0.as_deref_mut() else {
+            return BindLook::Open;
+        };
+        let holder = Holder::Bind(cx.rank());
+        let at = (n.peer.name(), n.peer.port());
+        let (taken, mut delay) = match std::mem::replace(&mut n.stage, NameStage::Asked) {
+            NameStage::Asked => {
+                let taken = match lookup_start(at, n.family, cx, setup, true, holder) {
+                    Ok(Looked::Found(answer, found)) => Taken::Done(Ok((answer, found))),
+                    Ok(Looked::Pending(p)) => p.take_as_started(at, cx),
+                    Err(e) => Taken::Done(Err(e)),
+                };
+                (taken, ResolveDelay::default())
+            }
+            NameStage::Going(p, delay) => (p.take(at, cx), delay),
+            settled => {
+                n.stage = settled;
+                return BindLook::Open;
+            }
+        };
+        let mut p = match taken {
+            Taken::Done(Ok((answer, found))) => {
+                cx.hold(holder);
+                n.stage = NameStage::Found(answer);
+                return BindLook::Found(found);
+            }
+            Taken::Done(Err(e)) => return BindLook::Failed(e),
+            Taken::Waiting(p) => p,
+        };
+        let part = match p.partial() {
+            Ok(part) => part.filter(|part| !part.addrs.is_empty()),
+            Err(OutOfMemory) => return BindLook::Failed(ConnectError::OutOfMemory),
+        };
+        let look = match part {
+            None => BindLook::Shut(None),
+            Some(part) => {
+                let now = cx.now();
+                match delay.left(part.v6_answered, true, now, resolve_delay()) {
+                    Some(left) => {
+                        say_waiting(n.family, left, cx);
+                        BindLook::Shut(Some(now.after(left)))
+                    }
+                    None => BindLook::Open,
+                }
+            }
+        };
+        n.stage = NameStage::Going(p, delay);
+        look
+    }
+}
+
+/// A DNS filter for `peer` asking `queries` is made (`cf_dns_add`,
+/// `cf_dns_insert_after`).
+pub(crate) fn filter_created(cx: &mut dyn ConnCx, queries: &str, peer: &Peer, transport: u8) {
+    let head = Text::<48>::clipped(format_args!("[{queries}] created DNS filter for ")).0;
+    let at = Text::<8>::clipped(format_args!(":{}", peer.port())).0;
+    let tail = Text::<24>::clipped(format_args!(", transport={transport:x}")).0;
+    cx.of_with(
+        Component::Dns,
+        &[head.bytes(), peer.name(), at.bytes(), tail.bytes()],
+    );
+}
+
+/// What `socket`, about to connect to `remote`, is to be bound to, as
+/// `bind` says, a host's name asked for in `names`: in `scope_id`, the
+/// connection's IPv6 scope (0 for none), an interface's address is taken
+/// (`cf_socket_bind_local_sa`).
+pub(super) fn where_to_bind(
     cx: &mut dyn ConnCx,
     socket: &dyn Socket,
     remote: SocketAddr,
     bind: &LocalBind,
     scope_id: u32,
-    setup: DriveOptions,
-) -> Result<bool, BindFailed> {
-    let v6 = remote.is_ipv6();
-    let parts = bind
+    dialing: Dialing<'_>,
+    names: &mut SetupNames,
+) -> Result<BindTo, BindFailed> {
+    let Some(parts) = bind
         .interface
         .as_ref()
-        .map(crate::options::Interface::parts);
-    let (iface, host, iface_in, host_in) = match &parts {
-        Some(p) => (p.interface, p.host, p.interface_named, p.host_named),
-        None => (None, None, false, false),
+        .map(crate::options::Interface::parts)
+    else {
+        return Ok(BindTo::Port);
     };
-    if iface.is_none() && host.is_none() && bind.port == 0 {
-        return Ok(false);
+    let (iface, host) = (parts.interface, parts.host);
+    let (iface_in, host_in) = (parts.interface_named, parts.host_named);
+    if iface.is_none() && host.is_none() {
+        return Ok(BindTo::Port);
     }
     if iface.is_some_and(|name| name.len() >= 255) {
         return Err(BindFailed::Failed(ErrorKind::BadFunctionArgument));
     }
-    let (ip, scope) = if iface.is_some() || host.is_some() {
-        match where_to_bind(
-            cx,
-            socket,
-            remote,
-            (iface, host, iface_in, host_in),
-            scope_id,
-            setup,
-        )? {
-            Some(at) => at,
-            // Bound to the interface by its name, and nothing else.
-            None => return Ok(false),
+    // An interface bound to by name, unless a host is named too: not
+    // allowed to most users, it fails then, and its address is looked
+    // for instead. Only Linux has binding by name (`SO_BINDTODEVICE`), so
+    // C looks for the address alone elsewhere.
+    #[cfg(not(target_os = "linux"))]
+    let (by_name, _unused): (Option<io::Error>, _) = (None, socket);
+    #[cfg(target_os = "linux")]
+    let mut by_name = None;
+    #[cfg(target_os = "linux")]
+    if let Some(name) = iface {
+        match socket.bind_to_device(name) {
+            Ok(()) if !host_in => {
+                cx.info_with(&[b"socket successfully bound to interface '", name, b"'"]);
+                return Ok(BindTo::Port);
+            }
+            Ok(()) => {}
+            Err(error) => by_name = Some(error),
         }
-    } else if v6 {
-        (IpAddr::V6(Ipv6Addr::UNSPECIFIED), 0)
-    } else {
-        (IpAddr::V4(Ipv4Addr::UNSPECIFIED), 0)
+    }
+    if let Some(name) = iface.filter(|_| !host_in) {
+        let v6 = remote.is_ipv6();
+        let af = if v6 { AF_INET6 } else { AF_INET };
+        let remote_scope = ipv6_scope(remote.ip());
+        match cx.net().interface_address(name, v6, remote_scope, scope_id) {
+            InterfaceAddress::NotFound(left) if iface_in => {
+                // Not taken for a host's name. C says the error number
+                // the lookup left: on Linux the failed bind by name's,
+                // which the lookup leaves as it was. This reason replaces
+                // any given before (`state.errorbuf` cleared).
+                let error = by_name.unwrap_or_else(|| io::Error::from_raw_os_error(left));
+                cx.socket_failed(&error);
+                cx.reset_fail();
+                let n = error.raw_os_error().unwrap_or(0);
+                let n = Text::<32>::clipped(format_args!("' with errno {n}: ")).0;
+                cx.fail_with(&[
+                    b"Could not bind to interface '",
+                    name,
+                    n.bytes(),
+                    ErrorText::of(&error).as_bytes(),
+                ]);
+                return Err(BindFailed::Failed(ErrorKind::InterfaceFailed));
+            }
+            InterfaceAddress::NotFound(_) => {}
+            InterfaceAddress::OtherFamily => return Err(BindFailed::OtherFamily),
+            InterfaceAddress::Found(ip, scope) => {
+                let host = Text::<64>::clipped(format_args!("{ip}{}", Scope(scope))).0;
+                let af = Text::<32>::clipped(format_args!(" using address family {af}")).0;
+                cx.info_with(&[
+                    b"Local Interface ",
+                    name,
+                    b" is ip ",
+                    host.bytes(),
+                    af.bytes(),
+                ]);
+                return Ok(BindTo::Address(ip, scope));
+            }
+        }
+    }
+    // Not an interface: a name or an address.
+    let host = host.expect("what is no interface's is a host's");
+    names.bind.ask(cx, host, dialing)?;
+    Ok(BindTo::Name)
+}
+
+/// Bind `socket`, about to connect to `remote`, `to` what it is to be
+/// bound to, a name's address as `names` have it or, for the first hop's
+/// own, `first`, that hop's addresses; to `bind`'s port. Whether it was
+/// bound to an address or a port (`bits.bound`), not merely to an
+/// interface by its name, or nothing; `None` while the name is still to
+/// resolve.
+pub(super) fn bind_local(
+    cx: &mut dyn ConnCx,
+    socket: &dyn Socket,
+    remote: SocketAddr,
+    bind: &LocalBind,
+    to: BindTo,
+    (names, first): (&SetupNames, Option<&Answer>),
+) -> Result<Option<bool>, BindFailed> {
+    let v6 = remote.is_ipv6();
+    let (ip, scope) = match to {
+        BindTo::Port if bind.port == 0 => return Ok(Some(false)),
+        BindTo::Port if v6 => (IpAddr::V6(Ipv6Addr::UNSPECIFIED), 0),
+        BindTo::Port => (IpAddr::V4(Ipv4Addr::UNSPECIFIED), 0),
+        BindTo::Address(ip, scope) => (ip, scope),
+        BindTo::Name => match name_s_address(cx, names, first, v6)? {
+            Some(ip) => (ip, 0),
+            None => return Ok(None),
+        },
     };
     let mut port = bind.port;
     let mut at = match ip {
@@ -100,7 +444,7 @@ pub(super) fn bind_local(
         let error = match socket.bind(at) {
             Ok(()) => {
                 cx.info(format_args!("Local port: {port}"));
-                return Ok(true);
+                return Ok(Some(true));
             }
             Err(error) => error,
         };
@@ -128,117 +472,57 @@ pub(super) fn bind_local(
     Err(BindFailed::Failed(ErrorKind::InterfaceFailed))
 }
 
-/// The address `bindlocal` binds to, with its IPv6 scope id, for the
-/// interface and host named; `None` if the socket was bound to the
-/// interface by its name and is to be bound to nothing else.
-fn where_to_bind(
+/// The address the bind name stands for in the family connected over
+/// (`cf_socket_bind_local_resolve`); `None` while it is still to resolve.
+fn name_s_address(
     cx: &mut dyn ConnCx,
-    socket: &dyn Socket,
-    remote: SocketAddr,
-    (iface, host, iface_in, host_in): (Option<&[u8]>, Option<&[u8]>, bool, bool),
-    scope_id: u32,
-    setup: DriveOptions,
-) -> Result<Option<(IpAddr, u32)>, BindFailed> {
-    let v6 = remote.is_ipv6();
+    names: &SetupNames,
+    first: Option<&Answer>,
+    v6: bool,
+) -> Result<Option<IpAddr>, BindFailed> {
+    let naming = names.bind.0.as_deref().expect("asked for as its socket");
+    let name = naming.peer.name();
+    let answer = match &naming.stage {
+        NameStage::FirstHop if names.hop.going() => return Ok(None),
+        NameStage::FirstHop => first,
+        NameStage::Asked | NameStage::Going(..) => return Ok(None),
+        NameStage::Found(answer) => Some(&**answer),
+        NameStage::Failed(kind) => {
+            let kind = match kind {
+                ErrorKind::CouldntResolveHost => ErrorKind::InterfaceFailed,
+                ErrorKind::OutOfMemory => return Err(BindFailed::OutOfMemory),
+                kind => *kind,
+            };
+            let why = kind.message().as_bytes();
+            cx.fail_with(&[b"Could not resolve bind name '", name, b"': ", why]);
+            return Err(BindFailed::Failed(kind));
+        }
+    };
     let af = if v6 { AF_INET6 } else { AF_INET };
-    // An interface bound to by name, unless a host is named too: not
-    // allowed to most users, it fails then, and its address is looked
-    // for instead. Only Linux has binding by name (`SO_BINDTODEVICE`), so
-    // C looks for the address alone elsewhere.
-    #[cfg(not(target_os = "linux"))]
-    let (by_name, _unused): (Option<io::Error>, _) = (None, socket);
-    #[cfg(target_os = "linux")]
-    let mut by_name = None;
-    #[cfg(target_os = "linux")]
-    if let Some(name) = iface {
-        match socket.bind_to_device(name) {
-            Ok(()) if !host_in => {
-                cx.info_with(&[b"socket successfully bound to interface '", name, b"'"]);
-                return Ok(None);
-            }
-            Ok(()) => {}
-            Err(error) => by_name = Some(error),
-        }
-    }
-    let mut found = None;
-    // The host, or what the interface's address is, as text.
-    let host_text: Text<64>;
-    let mut host = host.unwrap_or_default();
-    if !host_in {
-        let name = iface.expect("an interface is named where no host is");
-        let remote_scope = ipv6_scope(remote.ip());
-        match cx.net().interface_address(name, v6, remote_scope, scope_id) {
-            InterfaceAddress::NotFound(left) if iface_in => {
-                // Not taken for a host's name. C says the error number
-                // the lookup left: on Linux the failed bind by name's,
-                // which the lookup leaves as it was.
-                let error = by_name.unwrap_or_else(|| io::Error::from_raw_os_error(left));
-                cx.socket_failed(&error);
-                let n = error.raw_os_error().unwrap_or(0);
-                let n = Text::<32>::clipped(format_args!("' with errno {n}: ")).0;
-                cx.fail_with(&[
-                    b"Could not bind to interface '",
-                    name,
-                    n.bytes(),
-                    ErrorText::of(&error).as_bytes(),
-                ]);
-                return Err(BindFailed::Failed(ErrorKind::InterfaceFailed));
-            }
-            InterfaceAddress::NotFound(_) => {}
-            InterfaceAddress::OtherFamily => return Err(BindFailed::OtherFamily),
-            InterfaceAddress::Found(ip, scope) => {
-                host_text = Text::clipped(format_args!("{ip}{}", Scope(scope))).0;
-                host = host_text.bytes();
-                let af = Text::<32>::clipped(format_args!(" using address family {af}")).0;
-                cx.info_with(&[b"Local Interface ", name, b" is ip ", host, af.bytes()]);
-                found = Some((ip, scope));
-            }
-        }
-    }
-    if !iface_in || host_in {
-        // Not an interface: a name or an address, of the family connected
-        // over alone.
-        found = match resolve_host(cx, host, v6, setup)? {
-            // Let go of once said, as C does (`Curl_dns_entry_unlink`).
-            Some(held) => {
-                let ip = held.addrs().first().map(|a| a.ip());
-                if let Some(ip) = ip {
-                    let h_af = if ip.is_ipv6() { AF_INET6 } else { AF_INET };
-                    let rest = Text::<128>::clipped(format_args!(
-                        "' family {af} resolved to '{ip}' family {h_af}"
-                    ))
-                    .0;
-                    cx.info_with(&[b"Name '", host, rest.bytes()]);
-                }
-                held.let_go(cx);
-                match ip {
-                    Some(ip) if ip.is_ipv6() != v6 => return Err(BindFailed::OtherFamily),
-                    Some(ip) => Some((ip, 0)),
-                    None => None,
-                }
-            }
-            None => None,
-        };
-    }
-    match found {
-        Some(at) => Ok(Some(at)),
-        None => {
-            // Whatever the system said last; this reason replaces any
-            // given before (`state.errorbuf` cleared).
-            let error = io::Error::last_os_error();
-            cx.socket_failed(&error);
-            let n = error.raw_os_error().unwrap_or(0);
-            cx.reset_fail();
-            let n = Text::<32>::clipped(format_args!("' with errno {n}: ")).0;
-            cx.fail_with(&[
-                b"Could not bind to '",
-                host,
-                n.bytes(),
-                ErrorText::of(&error).as_bytes(),
-            ]);
-            Err(BindFailed::Failed(ErrorKind::InterfaceFailed))
-        }
-    }
+    let rest = Text::<48>::clipped(format_args!(":{}, family={af}, dns=1", naming.peer.port())).0;
+    cx.of_with(
+        Component::DnsFilter,
+        &[b"get 0th result for ", name, rest.bytes()],
+    );
+    let ip = answer
+        .into_iter()
+        .flat_map(|a| a.addrs())
+        .copied()
+        .map(ScopedIp::ip)
+        .find(|ip| ip.is_ipv6() == v6);
+    let Some(ip) = ip else {
+        let family = if v6 { "6" } else { "4" };
+        cx.fail_with(&[
+            b"bind name '",
+            name,
+            b"' has no address for ipv",
+            family.as_bytes(),
+        ]);
+        return Err(BindFailed::OtherFamily);
+    };
+    let to = Text::<64>::clipped(format_args!("' resolved to '{ip}'")).0;
+    cx.info_with(&[b"bind: '", name, to.bytes()]);
+    Ok(Some(ip))
 }
 
 /// An IPv6 scope id as an address's text ends with it, `%N`, none for 0.
@@ -250,22 +534,5 @@ impl std::fmt::Display for Scope {
             0 => Ok(()),
             n => write!(f, "%{n}"),
         }
-    }
-}
-
-/// The addresses of the family IPv6 if `v6`, else IPv4, `host` stands
-/// for, resolved as C's blocking resolve does it (`Curl_resolv_blocking`,
-/// for port 80), held until let go of. `None` if it has none.
-fn resolve_host(
-    cx: &mut dyn ConnCx,
-    host: &[u8],
-    v6: bool,
-    setup: DriveOptions,
-) -> Result<Option<Held>, BindFailed> {
-    let family = if v6 { Family::V6 } else { Family::V4 };
-    match resolve_blocking(cx, host, BIND_RESOLVE_PORT, family, setup) {
-        Ok(held) => Ok(held),
-        Err(ErrorKind::OutOfMemory) => Err(BindFailed::OutOfMemory),
-        Err(kind) => Err(BindFailed::Failed(kind)),
     }
 }

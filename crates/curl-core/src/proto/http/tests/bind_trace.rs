@@ -1,4 +1,4 @@
-//! A socket's local end bound before it connects (`bindlocal`): to a
+//! A socket's local end bound before it connects (`cf_socket_open`): to a
 //! port of a range, to an interface by its name, to the address an
 //! interface or a name has. Each expected sequence is the C build's for
 //! the same setup, its descriptors and local ports the fake network's.
@@ -28,7 +28,9 @@ fn bind_lines(ran: &Ran) -> Vec<String> {
         "bind failed",
         "socket successfully bound",
         "Local Interface",
-        "Name '",
+        "bind: ",
+        "bind name",
+        "Could not resolve",
         "Could not bind",
         "connect to ",
         "Failed to connect",
@@ -153,7 +155,7 @@ fn a_range_all_in_use_fails_to_bind() {
             Bind to local port 18700 failed, trying next
             bind failed with errno {IN_USE}: Address already in use
             [TCP] cf_socket_open() -> 45, fd=-1
-            connect to 127.0.0.1 port {PORT} from  port 0 failed: {NO_ERROR}
+            connect to 127.0.0.1 port {PORT} from  port 0 failed: Failed binding local connection end
             [TCP] destroy
             Failed to connect to 127.0.0.1:{PORT} after 0 ms: Failed binding local connection end"
         ))
@@ -243,26 +245,25 @@ fn an_interface_not_utf8_fails_as_its_bytes() {
 /// could not connect: the next address would be tried.
 #[test]
 fn a_host_of_the_other_family_cannot_connect() {
-    const AF_INET6: i32 = if cfg!(windows) {
-        23
-    } else if cfg!(target_vendor = "apple") {
-        30
-    } else {
-        10
-    };
     let ran = bound(|n| n, interface("host!::1"));
     assert_eq!(ran.result, Err(ErrorKind::CouldntConnect));
     assert_eq!(
-        bind_lines(&ran)[..3],
+        bind_lines(&ran)[..7],
         lines(&format!(
             "Trying 127.0.0.1:{PORT}...
-            Name '::1' family 2 resolved to '::1' family {AF_INET6}
-            [TCP] cf_socket_open() -> 7, fd=-1"
+            [TCP] bind: resolving '::1' type 'A+AAAA'
+            [TCP] cf_socket_open() -> 81, fd=1000
+            bind name '::1' has no address for ipv4
+            [TCP] cf_socket_open() -> 7, fd=-1
+            connect to 127.0.0.1 port {PORT} from  port 0 failed: Could not connect to server
+            [TCP] destroy"
         ))
     );
 }
 
-/// A host's name is resolved for its address, which is bound to.
+/// A host's name is resolved for its address, which is bound to, the
+/// socket open meanwhile and opened the rest of the way in the same call
+/// once the resolver had the answer at once.
 #[test]
 fn a_host_s_name_is_bound_to_as_resolved() {
     let ip = IpAddr::from([127, 0, 0, 7]);
@@ -272,10 +273,12 @@ fn a_host_s_name_is_bound_to_as_resolved() {
     );
     assert_eq!(ran.result, Ok(()));
     assert_eq!(
-        bind_lines(&ran)[..5],
+        bind_lines(&ran)[..7],
         lines(&format!(
             "Trying 127.0.0.1:{PORT}...
-            Name 'bindhost' family 2 resolved to '127.0.0.7' family 2
+            [TCP] bind: resolving 'bindhost' type 'A+AAAA'
+            [TCP] cf_socket_open() -> 81, fd=1000
+            bind: 'bindhost' resolved to '127.0.0.7'
             Local port: 0
             [TCP] cf_socket_open() -> 0, fd=1000
             [TCP] local address 127.0.0.7 port 40000"
@@ -293,10 +296,12 @@ fn an_interface_with_a_host_binds_to_both() {
     );
     assert_eq!(ran.result, Ok(()));
     assert_eq!(
-        bind_lines(&ran)[..5],
+        bind_lines(&ran)[..7],
         lines(&format!(
             "Trying 127.0.0.1:{PORT}...
-            Name '127.0.0.7' family 2 resolved to '127.0.0.7' family 2
+            [TCP] bind: resolving '127.0.0.7' type 'A+AAAA'
+            [TCP] cf_socket_open() -> 81, fd=1000
+            bind: '127.0.0.7' resolved to '127.0.0.7'
             Local port: 0
             [TCP] cf_socket_open() -> 0, fd=1000
             [TCP] local address 127.0.0.7 port 40000"
@@ -304,14 +309,221 @@ fn an_interface_with_a_host_binds_to_both() {
     );
 }
 
-/// The name bound to is resolved through a share's names, held until it
-/// is said, then let go of: a use of the names the application's lock
-/// function sees right after the line, as C's (`Curl_dns_entry_unlink`).
-/// The sequence is C's for the same bind, over a share keeping names: the
-/// setup's lookup and keeping, the bind's, its letting go, the setup's
-/// filter's at "Established", and the names pruned at the end.
+/// An interface bound to by its name leaves its port to be bound to all
+/// the same (`cf_socket_bind_local_port`).
+#[cfg(target_os = "linux")]
 #[test]
-fn a_bind_s_name_is_let_go_of_after_it_is_said() {
+fn a_name_s_interface_is_bound_to_with_a_port() {
+    let bind = LocalBind {
+        port: 18700,
+        ..interface("eth9")
+    };
+    let ran = bound(|n| n.with_device("eth9"), bind);
+    assert_eq!(ran.result, Ok(()));
+    assert_eq!(
+        bind_lines(&ran)[1..4],
+        lines(
+            "socket successfully bound to interface 'eth9'
+            Local port: 18700
+            [TCP] cf_socket_open() -> 0, fd=1000"
+        )
+    );
+}
+
+/// A handle tracing the whole setup.
+fn tracing_setup() -> Easy {
+    let mut e = Easy::new();
+    let components = Components::new().unwrap();
+    components.configure(b"tcp,dns,setup,happy-eyeballs,multi,timer");
+    e.set_components(Some(components));
+    e
+}
+
+/// The bind name's DNS filter is put in below the first hop's as the first
+/// socket opens, starts in the same call, and lets the chain below it
+/// connect again once the name resolved. Both filters say the chain below
+/// is connected, and go, as C's do for the same setup.
+#[test]
+fn a_bind_s_name_has_a_filter_of_its_own() {
+    let clock = ManualClock::new().unwrap();
+    let at = SocketAddr::from(([127, 0, 0, 1], PORT));
+    let talk = Conversation::replies(&[OK], false);
+    let net = FakeNet::new(clock.clone())
+        .with_peer(at, Peer::Accepts)
+        .with_conversation(at, talk.clone())
+        .with_name("bindhost", &[IpAddr::from([127, 0, 0, 7])]);
+    let env = Env {
+        clock: Box::new(clock),
+        net: Box::new(net),
+        arena: ArenaPolicy::new(16, 0).unwrap(),
+        waker: None,
+    };
+    let mut m = Multi::with_env(env).unwrap();
+    let ran = get_with(&mut m, tracing_setup(), "/", talk, |o| {
+        o.sockets.make_mut().unwrap().local = interface("host!bindhost");
+    });
+    assert_eq!(ran.result, Ok(()));
+    let text: Vec<String> = ran
+        .seen
+        .text()
+        .into_iter()
+        .map(|l| l.trim_end().to_owned())
+        // The debug build's alone, and one with the time in it.
+        .filter(|l| !l.contains("hostip_resolv(") && !l.contains("[PGRS-"))
+        .collect();
+    let at = |want: &str| {
+        text.iter()
+            .position(|l| l.starts_with(want))
+            .unwrap_or_else(|| panic!("{want}: {text:#?}"))
+    };
+    let (from, to) = (at("[TCP] bind: resolving"), at("[TCP] local address"));
+    assert_eq!(
+        text[from..to],
+        lines(&format!(
+            "[TCP] bind: resolving 'bindhost' type 'A+AAAA'
+            [DNS] [A+AAAA] created DNS filter for bindhost:80, transport=3
+            [TCP] cf_socket_open() -> 81, fd=1000
+            [HAPPY-EYEBALLS] checked connect attempts: 1 ongoing, 0 inconclusive
+            [DNS] get 1th result for 127.0.0.1:{PORT}, family=2, dns=1
+            [DNS] get 0th result for 127.0.0.1:{PORT}, family=10, dns=1
+            [DNS] get 1th result for 127.0.0.1:{PORT}, family=2, dns=1
+            [DNS] get 0th result for 127.0.0.1:{PORT}, family=10, dns=1
+            [DNS] [A+AAAA] cf_dns_start host bindhost:80
+            [DNS] cache lookup bindhost:80 queries=A+AAAA -> 0 not found
+            [DNS] [A+AAAA] hostip_resolv started -> 81
+            [DNS] [A+AAAA] resolve complete for bindhost:80
+            [DNS] cached entry for bindhost:80 queries=A+AAAA
+            Host bindhost:80 was resolved.
+            IPv6: (none)
+            IPv4: 127.0.0.7
+            [SETUP] connect [CHAIN][!DNS][!DNS][!SETUP][!HAPPY-EYEBALLS]
+            [HAPPY-EYEBALLS] attempt [CHAIN]...[!TCP]<fd=1000>
+            [DNS] get 0th result for bindhost:80, family=2, dns=1
+            bind: 'bindhost' resolved to '127.0.0.7'
+            Local port: 0
+            [TCP] cf_socket_open() -> 0, fd=1000"
+        )),
+        "{text:#?}"
+    );
+    let said = |want: &str| text.iter().filter(|l| *l == want).count();
+    assert_eq!(said("[DNS] connected filter chain below"), 2);
+    assert_eq!(said("[DNS] removing connected setup filter"), 2);
+    let up =
+        "[MULTI] [CONNECTING] connected [CHAIN][DNS][DNS][SETUP][HAPPY-EYEBALLS][TCP]<fd=1000>";
+    assert_eq!(said(up), 1, "{text:#?}");
+}
+
+/// A name that is the first hop's own, at its port, is that hop's
+/// filter's to answer: no other is put in, and every attempt binds in its
+/// own family (`cf_dns_add_resolve`).
+#[test]
+fn a_bind_to_the_first_hop_s_own_name_asks_nothing_more() {
+    let clock = ManualClock::new().unwrap();
+    let talk = Conversation::replies(&[OK], false);
+    let v6 = IpAddr::from(std::net::Ipv6Addr::LOCALHOST);
+    let v4 = IpAddr::from([127, 0, 0, 1]);
+    let net = FakeNet::new(clock.clone())
+        .with_peer(SocketAddr::new(v6, 80), Peer::Refuses)
+        .with_peer(SocketAddr::new(v4, 80), Peer::Accepts)
+        .with_conversation(SocketAddr::new(v4, 80), talk.clone())
+        .with_name("dual.example", &[v6, v4]);
+    let env = Env {
+        clock: Box::new(clock),
+        net: Box::new(net),
+        arena: ArenaPolicy::new(16, 0).unwrap(),
+        waker: None,
+    };
+    let mut m = Multi::with_env(env).unwrap();
+    let ran = get_with(&mut m, tracing_setup(), "/", talk, |o| {
+        o.set_url(Some(b"http://dual.example/")).unwrap();
+        o.sockets.make_mut().unwrap().local = interface("host!dual.example");
+    });
+    assert_eq!(ran.result, Ok(()));
+    let text = ran.seen.text();
+    let count = |want: &str| text.iter().filter(|l| l.contains(want)).count();
+    assert_eq!(count("created DNS filter"), 1, "{text:#?}");
+    assert_eq!(count("bind: resolving 'dual.example'"), 2);
+    assert_eq!(count("bind: 'dual.example' resolved to '::1'"), 1);
+    assert_eq!(count("bind: 'dual.example' resolved to '127.0.0.1'"), 1);
+}
+
+/// The attempts share the bind name's filter, each taking the name's
+/// address in its own family: one refused over IPv6 gives way to IPv4's,
+/// the name asked for once.
+#[test]
+fn every_attempt_binds_to_the_name_in_its_own_family() {
+    let clock = ManualClock::new().unwrap();
+    let talk = Conversation::replies(&[OK], false);
+    let v6 = IpAddr::from(std::net::Ipv6Addr::LOCALHOST);
+    let v4 = IpAddr::from([127, 0, 0, 1]);
+    let net = FakeNet::new(clock.clone())
+        .with_peer(SocketAddr::new(v6, PORT), Peer::Refuses)
+        .with_peer(SocketAddr::new(v4, PORT), Peer::Accepts)
+        .with_conversation(SocketAddr::new(v4, PORT), talk.clone())
+        .with_name("dual.example", &[v6, v4])
+        .with_name("bindhost", &[IpAddr::from([127, 0, 0, 7])]);
+    let env = Env {
+        clock: Box::new(clock),
+        net: Box::new(net),
+        arena: ArenaPolicy::new(16, 0).unwrap(),
+        waker: None,
+    };
+    let mut m = Multi::with_env(env).unwrap();
+    let ran = get_with(&mut m, tracing_setup(), "/", talk, |o| {
+        let url = format!("http://dual.example:{PORT}/");
+        o.set_url(Some(url.as_bytes())).unwrap();
+        o.sockets.make_mut().unwrap().local = interface("host!bindhost");
+    });
+    assert_eq!(ran.result, Ok(()));
+    let text = ran.seen.text();
+    let count = |want: &str| text.iter().filter(|l| l.contains(want)).count();
+    assert_eq!(count("cache lookup bindhost:80"), 1, "{text:#?}");
+    assert_eq!(count("bind name 'bindhost' has no address for ipv6"), 1);
+    assert_eq!(count("bind: 'bindhost' resolved to '127.0.0.7'"), 1);
+}
+
+/// A name still resolving holds back every attempt below its filter, the
+/// first's socket open and not waited on: nothing more is tried, and the
+/// transfer runs out of time as any connection does.
+#[test]
+fn a_bind_s_name_still_to_come_holds_the_attempts_back() {
+    let clock = ManualClock::new().unwrap();
+    let never = crate::conn::io::Late::new();
+    let talk = Conversation::replies(&[OK], false);
+    let (one, two) = ([127, 0, 0, 1], [127, 0, 0, 2]);
+    let net = FakeNet::new(clock.clone())
+        .with_peer(SocketAddr::from((one, PORT)), Peer::Accepts)
+        .with_peer(SocketAddr::from((two, PORT)), Peer::Accepts)
+        .with_name("two.example", &[one.into(), two.into()])
+        .with_late_name("bindhost", &[[127, 0, 0, 7].into()], &never);
+    let env = Env {
+        clock: Box::new(clock),
+        net: Box::new(net),
+        arena: ArenaPolicy::new(16, 0).unwrap(),
+        waker: None,
+    };
+    let mut m = Multi::with_env(env).unwrap();
+    let ran = get_with(&mut m, tracing_setup(), "/", talk, |o| {
+        let url = format!("http://two.example:{PORT}/");
+        o.set_url(Some(url.as_bytes())).unwrap();
+        o.limits.total = crate::time::TimeLimit::from_millis(1_500);
+        o.sockets.make_mut().unwrap().local = interface("host!bindhost");
+    });
+    assert_eq!(ran.result, Err(ErrorKind::OperationTimedout));
+    let text = ran.seen.text();
+    let count = |want: &str| text.iter().filter(|l| l.contains(want)).count();
+    assert_eq!(count("  Trying "), 1, "{text:#?}");
+    assert_eq!(count("cf_socket_open() -> 81"), 1);
+    assert_eq!(count("adjust_pollset, !connected"), 0);
+    assert_eq!(count("Connection timed out after"), 1);
+}
+
+/// The names a share keeps, looked in and kept as a bind's name resolves,
+/// its entry held by the name's filter until that goes, after the first
+/// hop's (`cf_dns_ctx_destroy`): the uses the application's lock function
+/// sees, as C's.
+#[test]
+fn a_bind_s_name_is_let_go_of_with_its_filter() {
     let clock = ManualClock::new().unwrap();
     let at = SocketAddr::from(([127, 0, 0, 1], PORT));
     let talk = Conversation::replies(&[OK], false);
@@ -342,7 +554,7 @@ fn a_bind_s_name_is_let_go_of_after_it_is_said() {
     let marks: Vec<String> = seen
         .text()
         .into_iter()
-        .filter(|l| l == "LOCK" || l.starts_with("Name '") || l.starts_with("Established "))
+        .filter(|l| l == "LOCK" || l.starts_with("bind: '") || l.starts_with("Established "))
         .map(|l| l.split(" to ").next().unwrap().to_owned())
         .collect();
     assert_eq!(
@@ -352,9 +564,9 @@ fn a_bind_s_name_is_let_go_of_after_it_is_said() {
             "LOCK",
             "LOCK",
             "LOCK",
-            "Name 'bindhost' family 2 resolved",
-            "LOCK",
+            "bind: 'bindhost' resolved",
             "Established connection",
+            "LOCK",
             "LOCK",
             "LOCK",
         ],

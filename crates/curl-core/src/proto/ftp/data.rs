@@ -14,12 +14,12 @@ use crate::multi::TransferCx;
 use curl_alloc::TryArc;
 
 use crate::components::Component;
-use crate::conn::chain::{Chain, Head, SetupPoint};
+use crate::conn::chain::{Chain, SetupPoint};
 use crate::conn::io::{Closer, Events, Net, Remote, Sock, Socket, SocketKey};
 use crate::conn::mux::Carrier;
 use crate::conn::shutdown::ConnSettings;
 use crate::conn::{ConnNumber, Dial, NetRoute, Peer, Stream};
-use crate::conn::{ConnectMachine, Drove, Late, LateLook, Progress};
+use crate::conn::{ConnectMachine, Drove, LateLook, Progress, SetupNames};
 use crate::error::ErrorKind;
 use crate::multi::Host;
 use crate::multi::cx::DriveCx;
@@ -100,10 +100,11 @@ enum Phase {
 /// over `route`: the resolve of its first hop's name, still going on once
 /// its race began on part of the answer, which the setup's race follows
 /// and never holds, kept until all of the chain below connects, its TLS
-/// too (`cf_dns_connect`). An accepted connection has none.
+/// too (`cf_dns_connect`); and below it that of the name its sockets are
+/// bound to, if one is. An accepted connection has neither.
 #[derive(Debug, Default)]
 struct DataName {
-    late: Late,
+    resolves: SetupNames,
     route: Option<NetRoute>,
 }
 
@@ -138,7 +139,7 @@ impl DataConn {
         }
         .socket_component();
         let name = DataName {
-            late: Late::default(),
+            resolves: SetupNames::default(),
             route: Some(route.clone()),
         };
         let machine = ConnectMachine::new(
@@ -237,12 +238,20 @@ impl DataConn {
         // chain below connects (`cf_dns_connect`).
         if let Err(kind) = self.look_at_name(cx, control) {
             *chain = match self.phase.as_ref() {
-                Some(Phase::Connecting(machine, setup)) => Some(setup.chain(machine)),
+                Some(Phase::Connecting(machine, setup)) => {
+                    Some(setup.chain(machine, &self.name.resolves))
+                }
                 // Up but for its TLS, which the resolve is looked at in.
                 Some(Phase::Up { chain, .. }) => Some(chain.with_tls(false)),
                 _ => None,
             };
             return Err(kind);
+        }
+        if let Some(Phase::Connecting(..)) = self.phase.as_ref()
+            && !self.look_at_bind(cx, chain)?
+        {
+            side::call_waits(cx, Component::DnsFilter);
+            return Ok(Reached::Connecting);
         }
         let host = control.destination().shown();
         loop {
@@ -252,8 +261,16 @@ impl DataConn {
                 .expect("a data connection is set up or up")
             {
                 Phase::Connecting(mut machine, mut setup) => {
+                    let names = &self.name.resolves;
                     if let SetupPoint::Dialed(..) = machine.reached() {
-                        match setup.shake(&mut machine, request, limited, cx, entered, chain) {
+                        match setup.shake(
+                            (&mut machine, names),
+                            request,
+                            limited,
+                            cx,
+                            entered,
+                            chain,
+                        ) {
                             Ok(Shaken::Waiting) => {
                                 self.phase = Some(Phase::Connecting(machine, setup));
                                 side::call_waits(cx, Component::DnsFilter);
@@ -275,10 +292,14 @@ impl DataConn {
                             }
                         }
                     }
-                    *chain = Some(setup.enter(&mut machine, request, cx, entered));
+                    *chain = Some(setup.enter(&mut machine, names, request, cx, entered));
                     let route = machine.route().clone();
-                    match crate::multi::state::side_drive(cx, machine, &mut self.name.late, limited)
-                    {
+                    match crate::multi::state::side_drive(
+                        cx,
+                        machine,
+                        &mut self.name.resolves,
+                        limited,
+                    ) {
                         // Its race found the time up: the request fails,
                         // its attempts left for the close.
                         Ok(Drove::Connecting(m, Progress::TimedOut)) => {
@@ -292,24 +313,23 @@ impl DataConn {
                                 crate::multi::state::side_resolved(cx, &m, found);
                             }
                             let rank = cx.rank();
+                            let head = side::side_head(&self.name.resolves);
                             crate::multi::state::side_progress(cx, &route, &progress, || {
-                                let merged = Chain::of(
-                                    m.dialing(),
-                                    Head::default(),
-                                    m.reached(),
-                                    None,
-                                    false,
-                                );
+                                let merged = Chain::of(m.dialing(), head, m.reached(), None, false);
                                 (m.dialed().remote().clone(), merged.on(rank))
                             });
                             self.phase = Some(Phase::Connecting(m, setup));
                             match progress {
                                 // Moved on: on again at once, to its
                                 // handshakes if it dialed a proxy.
-                                Progress::Resolved(_)
-                                | Progress::Failed
-                                | Progress::Dialed
-                                | Progress::Trying { at_once: true, .. } => {}
+                                Progress::Resolved(_) | Progress::Failed | Progress::Dialed => {}
+                                // Its socket put the bind name's filter in,
+                                // which starts in the same call.
+                                _ if self.name.resolves.bind.unstarted().is_some()
+                                    && self.look_at_bind(cx, chain)? =>
+                                {
+                                    *entered = false;
+                                }
                                 _ => {
                                     side::call_waits(cx, Component::DnsFilter);
                                     return Ok(Reached::Connecting);
@@ -319,7 +339,8 @@ impl DataConn {
                         Ok(Drove::Established(conn)) => {
                             if let Some(remote) = conn.remote() {
                                 let he = Component::HappyEyeballs;
-                                let merged = conn.connected_chain().map(|c| c.on(cx.rank()));
+                                let head = side::side_head(&self.name.resolves);
+                                let merged = conn.connected_chain(head).map(|c| c.on(cx.rank()));
                                 let merged = merged.expect("set up over the network").merged_at(he);
                                 crate::multi::state::side_won(cx, &route, remote, merged);
                             }
@@ -461,7 +482,7 @@ impl DataConn {
                             // Said once all of it is connected, its TLS
                             // too (`conn_connect_trace`).
                             let made = connected.with_tls(true);
-                            let late = std::mem::take(&mut self.name.late);
+                            let late = std::mem::take(&mut self.name.resolves);
                             connected_all(cx, host, peer.as_ref(), &stream, made, late);
                             self.phase = Some(Phase::Up {
                                 stream,
@@ -508,7 +529,7 @@ impl DataConn {
         conn: crate::conn::Conn,
     ) -> Result<(), ErrorKind> {
         let connected = conn
-            .connected_chain()
+            .connected_chain(side::side_head(&self.name.resolves))
             .expect("a second connection is over the network")
             .on(ConnRank::Second);
         let (stream, remote) = conn.into_stream();
@@ -533,7 +554,7 @@ impl DataConn {
         let chain = chain.on(ConnRank::Second);
         let shaken = self.tls.is_none();
         if shaken {
-            let late = std::mem::take(&mut self.name.late);
+            let late = std::mem::take(&mut self.name.resolves);
             connected_all(cx, host, peer.as_ref(), &stream, chain, late);
         } else {
             side::tls_added(cx, chain.with_tls(false));
@@ -572,17 +593,18 @@ impl DataConn {
             _ => return Ok(()),
         };
         let Some(route) = self.name.route.as_ref() else {
-            crate::multi::state::side_name_timer(cx, &self.name.late, setup);
+            crate::multi::state::side_name_timer(cx, &self.name.resolves, setup);
             return Ok(());
         };
         let polled = self
             .name
-            .late
+            .resolves
+            .hop
             .poll(route.destination(), &mut DriveCx::new(cx, None));
         match polled {
             Ok(LateLook::Waiting) => {}
             Ok(LateLook::Found(found)) => {
-                let answer = self.name.late.answer().map(|a| &**a);
+                let answer = self.name.resolves.hop.answer().map(|a| &**a);
                 crate::multi::state::side_resolved_at(cx, route, answer, found);
             }
             Ok(LateLook::Failed(e)) => {
@@ -599,8 +621,41 @@ impl DataConn {
             Some(Phase::Connecting(machine, _)) => Some(machine),
             _ => None,
         };
-        crate::multi::state::side_name_timer(cx, &self.name.late, setup);
+        crate::multi::state::side_name_timer(cx, &self.name.resolves, setup);
         Ok(())
+    }
+
+    /// The bind name's filter, once a socket put it in, looked at: whether
+    /// what is below it may connect (`cf_dns_connect`). Its wait, and its
+    /// resolve's, are asked of the transfer's timers.
+    fn look_at_bind<H: Host>(
+        &mut self,
+        cx: &mut StepCx<'_, H>,
+        chain: &mut Option<Chain>,
+    ) -> Result<bool, ErrorKind> {
+        let Some(route) = self.name.route.as_ref() else {
+            return Ok(true);
+        };
+        let gate = crate::multi::state::look_at_bind(&mut self.name.resolves, route, cx);
+        let gate = match gate {
+            Ok(gate) => gate,
+            Err(kind) => {
+                if let Some(Phase::Connecting(machine, setup)) = self.phase.as_ref() {
+                    *chain = Some(setup.chain(machine, &self.name.resolves));
+                }
+                return Err(kind);
+            }
+        };
+        crate::multi::state::side_bind(cx, gate);
+        let open = matches!(gate, crate::multi::state::BindGate::Open { .. });
+        if !open {
+            let setup = match self.phase.as_ref() {
+                Some(Phase::Connecting(machine, _)) => Some(machine),
+                _ => None,
+            };
+            crate::multi::state::side_name_timer(cx, &self.name.resolves, setup);
+        }
+        Ok(open)
     }
 
     /// How far it has come, without moving it on.
@@ -656,7 +711,7 @@ impl DataConn {
         };
         // The resolve's sockets first, as its filter heads the chain.
         self.name
-            .late
+            .resolves
             .wants()
             .chain(racing.into_iter().flatten())
             .chain(up)
@@ -791,14 +846,16 @@ impl DataConn {
                 Some(Phase::Listening { sock, .. } | Phase::Refused(sock)) => {
                     (None, Some(sock.key().get()))
                 }
-                Some(Phase::Connecting(machine, setup)) => (Some(setup.chain(machine)), None),
+                Some(Phase::Connecting(machine, setup)) => {
+                    (Some(setup.chain(machine, &self.name.resolves)), None)
+                }
                 Some(Phase::Failed(chain)) => (Some(*chain), None),
                 None => (None, None),
             };
             if let Some(left) = left {
                 side::filters_discarded(cx, &left);
             }
-            self.name.late.end();
+            self.name.resolves.end();
             if let Some(fd) = open {
                 trace::of(cx, self.socket, format_args!("destroy"));
                 trace::of(cx, self.socket, format_args!("cf_socket_close, fd={fd}"));
@@ -816,7 +873,7 @@ impl DataConn {
 
     /// Close it at once.
     fn close_now(&mut self, net: &mut dyn Net) {
-        self.name.late.end();
+        self.name.resolves.end();
         match self.phase.take() {
             Some(Phase::Connecting(machine, _)) => machine.close(net),
             Some(Phase::Listening { sock, .. } | Phase::Refused(sock)) => net.close(sock),
@@ -867,9 +924,9 @@ fn connected_all<H: Host>(
     remote: Option<&Remote>,
     stream: &Stream,
     chain: Chain,
-    late: Late,
+    resolves: SetupNames,
 ) {
-    side::call_connected(cx, chain, late);
+    side::call_connected(cx, chain, resolves);
     established(cx, host, remote, stream);
     side::setup_filters_go(cx, chain);
 }

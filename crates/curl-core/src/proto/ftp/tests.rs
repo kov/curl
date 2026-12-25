@@ -4491,7 +4491,7 @@ fn the_address_port_offers_is_resolved_as_c_resolves_it() {
     // Asked of the resolver, which found nothing: started, as C says it.
     let looked = at_in(&said, "[DNS] cache lookup bogus.invalid:0 queries=");
     at_in(&said[looked..], "] hostip_resolv started -> 81\n");
-    let any = at_in(&said, "Could not resolve host: bogus.invalid");
+    let any = at_in(&said, "Could not resolve [A+AAAA] for host: bogus.invalid");
     let port = at_in(
         &said,
         "failed to resolve the address provided to PORT: bogus.invalid",
@@ -4558,8 +4558,66 @@ fn the_address_port_offers_is_resolved_as_the_threaded_resolver_says_it() {
     let v4 = at_in(after, "[DNS] Host gone.test:0 resolved IPv4: (none)\n");
     let cleared = "[DNS] Host gone.test:0 resolved IPv6: (none)\n[TIMER] [ASYNC_NAME] cleared\n";
     assert!(after.contains(cleared), "{said}");
-    let failed = at_in(after, "Could not resolve host: gone.test\n");
+    let failed = at_in(after, "Could not resolve [A+AAAA] for host: gone.test\n");
     assert!(queued < started && started < v4 && v4 < failed, "{said}");
+}
+
+/// The address `PORT` offers is waited for in place, its resolve telling
+/// the application of the transfer's progress meanwhile, which may stop it
+/// (`Curl_async_await`'s `Curl_pgrsUpdate`): the wait ends after its first
+/// turn, not at the transfer's limit. The resolve's record goes as the
+/// wait ends, before the transfer is done, rather than with the transfer
+/// (`Curl_resolv_blocking`'s `Curl_resolv_destroy`).
+#[test]
+fn the_wait_for_the_address_port_offers_may_be_stopped() {
+    struct Stop(ManualClock, crate::time::Instant);
+
+    impl crate::handler::ProgressHandler for Stop {
+        fn progress(
+            &self,
+            _: &mut TransferCx<'_>,
+            _: crate::handler::ProgressNow,
+        ) -> crate::handler::ProgressVerdict {
+            // Only the wait has the clock move on.
+            let now = crate::time::Clock::now(&self.0);
+            if now.since(self.1) >= std::time::Duration::from_secs(1) {
+                crate::handler::ProgressVerdict::Abort
+            } else {
+                crate::handler::ProgressVerdict::Continue
+            }
+        }
+    }
+
+    let never = crate::conn::io::Late::new();
+    let control = Conversation::replies(&ACTIVE_LOGIN_AND_SETUP[..4], false).greeting();
+    let clock = ManualClock::new().unwrap();
+    let at = SocketAddr::from(([127, 0, 0, 1], PORT));
+    let net = FakeNet::new(clock.clone())
+        .with_peer(at, Net::Accepts)
+        .with_conversation(at, control)
+        .with_late_name("port.test", &[], &never);
+    let env = Env {
+        clock: Box::new(clock.clone()),
+        net: Box::new(net),
+        arena: ArenaPolicy::new(16, 0).unwrap(),
+        waker: None,
+    };
+    let mut m = Multi::with_env(env).unwrap();
+    let start = crate::time::Clock::now(&clock);
+    let stop = Stop(clock.clone(), start);
+    let (id, _, text) = added_tracing(&mut m, URL, Easy::new(), b"multi,dns", |o| {
+        o.limits.total = crate::time::TimeLimit::from_millis(30_000);
+        o.progress =
+            crate::options::Progress::Handler(crate::handler::Handler::progress(stop).unwrap());
+        o.line.make_mut().unwrap().ftp.port = Some(b"port.test".to_vec());
+    });
+    let result = drive_to_completion(&mut m, id, &mut NoEvents).unwrap();
+    let said = text.text();
+    assert!(result.is_err(), "{said}");
+    let took = crate::time::Clock::now(&clock).since(start);
+    assert!(took <= std::time::Duration::from_secs(2), "{said}");
+    let gone = at_in(&said, "] destroy async\n");
+    assert!(gone < at_in(&said, "multi_done: status"), "{said}");
 }
 
 /// Where `line` is in `said`, which must hold it.

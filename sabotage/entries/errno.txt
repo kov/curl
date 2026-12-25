@@ -29,10 +29,12 @@ file: crates/curl-core/src/conn/connect.rs
 witness: curl-core proto::http::tests::os_errno::a_refused_attempt_s_number_outlives_the_next_s_success
 features: test-util
 --- old
-        cx.socket_failed(&error);
-        let (lip, lport) = (Ip(local.map(|l| l.ip())), local.map_or(0, |l| l.port()));
+            cx.socket_failed(error);
+        }
+        let (lip, lport)
 --- new
-        let (lip, lport) = (Ip(local.map(|l| l.ip())), local.map_or(0, |l| l.port()));
+        }
+        let (lip, lport)
 
 === a connect refused at once keeps no number
 file: crates/curl-core/src/conn/connect.rs

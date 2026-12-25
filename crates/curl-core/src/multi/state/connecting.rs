@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::conn::asyncs::Holder;
-use crate::conn::{Late, LateLook};
+use crate::conn::{BindLook, LateLook, SetupNames};
 use crate::options::IpVersion;
 
 /// Who is asked for an origin's HTTPS record.
@@ -32,12 +32,13 @@ pub(crate) struct Connecting {
     /// Its resolve over DoH, while it goes on: gone with the setup. Boxed,
     /// as few setups ask for the record.
     pub(super) record_lookup: Option<Box<RecordLookup>>,
-    /// The name's DNS filter, above the HTTPS connect filter and so above
+    /// The names' DNS filters, above the HTTPS connect filter and so above
     /// both attempts of a race (`cf_dns`): the resolve of the first hop's
     /// name, once the first attempt's race began on part of its answer,
-    /// which every attempt follows and none holds, let go of as the chain
-    /// connects or with the setup.
-    pub(super) name: Late,
+    /// and that of the name the sockets are bound to, which every attempt
+    /// follows and none holds, let go of as the chain connects or with the
+    /// setup.
+    pub(super) names: SetupNames,
     /// The race of an HTTP/3 attempt against one over TCP, once its first
     /// started: what the second is made from, and the QUIC attempt out
     /// of the lease while both run.
@@ -544,14 +545,14 @@ impl Connecting {
             ConnectMachine,
             &mut dyn crate::conn::ConnCx,
             DriveOptions,
-            &mut Late,
+            &mut SetupNames,
         ) -> Result<Drove, ConnectError>,
     ) -> Result<Connected, ConnectError> {
         let Some(race) = self.race.as_deref_mut().filter(|_| a == Attempt::Second) else {
-            return self.lease.connect(cx, options, &mut self.name, step);
+            return self.lease.connect(cx, options, &mut self.names, step);
         };
         let machine = race.second.take_running().expect("the second runs");
-        match step(machine, cx, options, &mut self.name)? {
+        match step(machine, cx, options, &mut self.names)? {
             Drove::Connecting(m, progress) => {
                 race.second = RaceSecond::Running(m);
                 Ok(Connected::Connecting(progress))
@@ -591,13 +592,13 @@ impl Connecting {
             record_ask: _,
             record: _,
             record_lookup,
-            name,
+            names,
             race,
             negotiate,
         } = self;
         assert!(
-            !name.going(),
-            "the name's resolve goes as the chain connects"
+            !names.hop.going() && !names.bind.going(),
+            "the names' resolves go as the chain connects"
         );
         assert!(
             record_lookup.is_none(),
@@ -741,7 +742,10 @@ fn async_due<H: Host>(
         },
         // The name's, above the attempts: the setup's once its race
         // began, its lead's before.
-        Holder::Addresses(ConnRank::First) if c.name.going() => Some(c.name.due(now, left)),
+        Holder::Addresses(ConnRank::First) if c.names.hop.going() => {
+            Some(c.names.hop.due(now, left))
+        }
+        Holder::Bind(ConnRank::First) if c.names.bind.going() => Some(c.names.bind.due(now, left)),
         Holder::Addresses(ConnRank::First) => c
             .lead()
             .and_then(|m| m.resolving_due(now, &mut DriveCx::new(cx, None)))
@@ -751,7 +755,7 @@ fn async_due<H: Host>(
             .into_iter()
             .find_map(|a| c.attempt(a)?.resolve_due(now, left))
             .map(Some),
-        Holder::Addresses(ConnRank::Second) | Holder::Blocking => None,
+        Holder::Addresses(ConnRank::Second) | Holder::Bind(_) | Holder::Blocking => None,
     };
     match running {
         Some(due) => due,
@@ -819,9 +823,11 @@ fn setup_timed_out<H: Host>(c: &mut Connecting, cx: &mut StepCx<'_, H>, now: Ins
         )
         | None => {
             // Named for the name, while it is not resolved yet: the
-            // connection's, which its attempts share
-            // (`bits.dns_resolved`).
-            let resolving = c.name.going() || c.lead().is_some_and(ConnectMachine::resolving);
+            // connection's, which its attempts share, or else its bind
+            // name (`bits.dns_resolved`).
+            let resolving = (c.names.hop.going()
+                || c.lead().is_some_and(ConnectMachine::resolving))
+                && c.names.bind.answer().is_none();
             let what = if resolving { "Resolving" } else { "Connection" };
             trace::fail(
                 cx,
@@ -858,7 +864,73 @@ fn connecting_step<H: Host>(
     if let Err(kind) = look_at_name(&mut c, run, cx) {
         return filter_failed(c, cx, kind);
     }
-    // Then the HTTPS connect filter's own connect.
+    // The bind name's filter, once a socket put it in, is below the
+    // name's.
+    match look_at_bind(&mut c.names, &c.route, cx) {
+        Ok(look) => {
+            if let Some(shut) = bind_timers(run, cx, look) {
+                chain_connect_ended(cx, Ok(false));
+                return (TransferState::Connecting(c), shut);
+            }
+        }
+        Err(kind) => return filter_failed(c, cx, kind),
+    }
+    chain_below(run, c, cx)
+}
+
+/// What the bind name's filter `look`ed at asks of the timers, and how the
+/// transfer waits if nothing below it may connect yet.
+fn bind_timers<H: Host>(run: &mut Run, cx: &mut StepCx<'_, H>, look: BindGate) -> Option<Wake> {
+    match look {
+        BindGate::Open { resolved } => {
+            // As the first hop's name's (`resolved`).
+            if resolved && !cx.easy().asyncs.arms() {
+                run.deadlines.clear(TimerKind::AsyncName);
+            }
+            None
+        }
+        BindGate::Shut { until } => {
+            if let Some(at) = until {
+                let wait = wait_ms(cx.now(), at);
+                arm(&mut run.deadlines, cx, TimerKind::Eyeballs, wait);
+            }
+            Some(Wake::Idle)
+        }
+    }
+}
+
+/// The call waits, `wake` as its transfer would, unless a socket put the
+/// bind name's filter in: that starts in the same call, and with the name
+/// resolved at once the chain below it connects again (`cf_dns_connect`'s
+/// `sub_chain_connect`).
+fn call_waits<H: Host>(
+    run: &mut Run,
+    mut c: Connecting,
+    cx: &mut StepCx<'_, H>,
+    wake: Wake,
+) -> (TransferState, Wake) {
+    if c.names.bind.unstarted().is_some() {
+        match look_at_bind(&mut c.names, &c.route, cx) {
+            Ok(look) => {
+                if bind_timers(run, cx, look).is_none() {
+                    return chain_below(run, c, cx);
+                }
+            }
+            Err(kind) => return filter_failed(c, cx, kind),
+        }
+    }
+    chain_connect_ended(cx, Ok(false));
+    (TransferState::Connecting(c), wake)
+}
+
+/// The chain below the names' filters connects, for as long as the call
+/// goes on.
+fn chain_below<H: Host>(
+    run: &mut Run,
+    mut c: Connecting,
+    cx: &mut StepCx<'_, H>,
+) -> (TransferState, Wake) {
+    // The HTTPS connect filter's own connect.
     https::second_chosen(&mut c, cx);
     let mut c = c;
     if https::other_leads(&c) {
@@ -916,14 +988,12 @@ fn connecting_step<H: Host>(
                 return (TransferState::Connecting(c).fail(kind), Wake::Again);
             }
             https::call_ended(https, cx, Ok(false));
-            chain_connect_ended(cx, Ok(false));
-            return (TransferState::Connecting(c), Wake::Idle);
+            return call_waits(run, c, cx, Wake::Idle);
         }
         if let Some(SetupPoint::Racing { started: false }) = c.lead().map(ConnectMachine::reached) {
             if https::awaiting(&c, cx) {
                 https::call_ended(c.https, cx, Ok(false));
-                chain_connect_ended(cx, Ok(false));
-                return (TransferState::Connecting(c), Wake::Idle);
+                return call_waits(run, c, cx, Wake::Idle);
             }
             https::start(&mut c, &mut run.deadlines, cx);
             if race_starts(&mut c, cx).is_err() {
@@ -984,8 +1054,7 @@ fn connecting_step<H: Host>(
                     };
                 }
                 https::call_ended(https, cx, Ok(false));
-                chain_connect_ended(cx, Ok(false));
-                return (TransferState::Connecting(next), wake);
+                return call_waits(run, next, cx, wake);
             }
             next => return (next, wake),
         }
@@ -1047,6 +1116,7 @@ fn head_of(c: &Connecting) -> Head {
     Head {
         https: c.https.is_some(),
         record: c.record_ask.is_some_and(|a| a.heads()),
+        bind: c.names.bind.has_filter(),
         tls_record: c.record_ask.is_some_and(|a| !a.heads()),
         h2: false,
         ftp: false,
@@ -1108,18 +1178,78 @@ fn look_at_name<H: Host>(
     cx: &mut StepCx<'_, H>,
 ) -> Result<(), ErrorKind> {
     let polled = c
-        .name
+        .names
+        .hop
         .poll(c.route.destination(), &mut DriveCx::new(cx, None));
     match polled {
         Ok(LateLook::Waiting) => Ok(()),
         Ok(LateLook::Found(found)) => {
-            let answer = c.name.answer().cloned();
+            let answer = c.names.hop.answer().cloned();
             resolved(c, run, cx, answer, found);
             Ok(())
         }
         Ok(LateLook::Failed(e)) => Err(connect_failed(cx, &c.route, &c.route.origin, e)),
         Err(curl_alloc::OutOfMemory) => Err(ErrorKind::OutOfMemory),
     }
+}
+
+/// What a look at the bind name's filter in `names` came to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum BindGate {
+    /// What is below it may connect: there is none, or its name
+    /// `resolved`, just now or before, or never will.
+    Open { resolved: bool },
+    /// Nothing below it may, until the name resolves, or `until` then
+    /// alone.
+    Shut { until: Option<Instant> },
+}
+
+/// The bind name's filter in `names`, put in as a setup over `route`
+/// opened a socket, looked at as each call of the chain's connect reaches
+/// it, for the transfer's connection or its second (`cf_dns_connect`): the
+/// name's resolve started in the first, what came of it said. One that
+/// fails is not the filter's failure (`cf_dns_vital_query`), but the
+/// attempts', which are told why, unless the application stopped it.
+pub(crate) fn look_at_bind<H: Host>(
+    names: &mut SetupNames,
+    route: &NetRoute,
+    cx: &mut StepCx<'_, H>,
+) -> Result<BindGate, ErrorKind> {
+    names::bind_started(cx, names);
+    let options = drive_options(cx);
+    let looked = names.bind.look(&mut DriveCx::new(cx, None), options);
+    let (found, failed) = match looked {
+        BindLook::Open => return Ok(BindGate::Open { resolved: false }),
+        BindLook::Shut(until) => return Ok(BindGate::Shut { until }),
+        BindLook::Found(found) => (Some(found), None),
+        BindLook::Failed(e) => (None, Some(e)),
+    };
+    let of = Lookup {
+        peer: names.bind.peer().expect("a name was looked up"),
+        ip: route.ip(),
+        proxy: false,
+    };
+    if let Some(e) = failed {
+        let kind = match e {
+            ConnectError::Unresolved(why) => resolve_failed(cx, of, why),
+            ConnectError::OutOfMemory => return Err(ErrorKind::OutOfMemory),
+            ConnectError::Aborted => return Err(ErrorKind::AbortedByCallback),
+            ConnectError::Refused(kind) | ConnectError::Failed(_, kind) => kind,
+        };
+        names.bind.failed(kind);
+        return Ok(BindGate::Open { resolved: true });
+    }
+    let answer = names.bind.answer().map(|a| &**a);
+    if let Some(Found::Stale(asked) | Found::Resolved(asked)) = found {
+        trace_resolved(cx, of, Some(asked), answer);
+    }
+    if cx.rank() == ConnRank::First {
+        cx.mark(Timer::NameLookup);
+    }
+    if let Some(answer) = answer {
+        report_resolved(cx, answer, of.peer.port());
+    }
+    Ok(BindGate::Open { resolved: true })
 }
 
 /// SETUP's connect is entered (`cf_setup_connect`), and traces the chain
@@ -1447,14 +1577,6 @@ fn connect_once<H: Host>(
             let kind = race_timed_out(cx, &c.route, &c.route.origin);
             attempt_failed(c, cx, a, kind)
         }
-        Ok(Connected::Connecting(Progress::Trying { at_once, until, .. })) => {
-            if at_once {
-                return (TransferState::Connecting(c), Wake::Again);
-            }
-            // A connect under way is polled at the next call.
-            waiting(run, cx, until);
-            (TransferState::Connecting(c), Wake::Idle)
-        }
         Ok(Connected::Connecting(Progress::Dialed)) => {
             let machine = c.attempt(a).expect("the attempt that dialed");
             let reached = machine.reached();
@@ -1464,7 +1586,12 @@ fn connect_once<H: Host>(
             eyeballs_won(cx, &c.route, &remote);
             (TransferState::Connecting(c), Wake::Again)
         }
-        Ok(Connected::Connecting(Progress::Waiting { until } | Progress::Tunnel { until })) => {
+        // A connect under way is polled at the next call.
+        Ok(Connected::Connecting(
+            Progress::Trying { until, .. }
+            | Progress::Waiting { until }
+            | Progress::Tunnel { until },
+        )) => {
             waiting(run, cx, until);
             (TransferState::Connecting(c), Wake::Idle)
         }
@@ -1550,8 +1677,8 @@ fn tunnel_decided<H: Host>(
             })
         }
         Ok(Tunnels::Failed(i, kind)) => {
-            c.connect_attempt(a, &mut dcx, setup, displaced, |m, cx, _, late| {
-                m.tunnel_failed(cx, late, i, kind)
+            c.connect_attempt(a, &mut dcx, setup, displaced, |m, cx, _, names| {
+                m.tunnel_failed(cx, names, i, kind)
             })
         }
         Err(OutOfMemory) => Err(ConnectError::OutOfMemory),
@@ -1899,18 +2026,18 @@ fn debug_failed_ipv6<H: Host>(cx: &mut StepCx<'_, H>, of: Lookup<'_>) -> ErrorKi
 }
 
 /// A second connection's `setup`, started at `since`, moves on by one
-/// event beside `name`, the resolve of its first hop's name, as the
-/// transfer's own does: through the names the transfer keeps, its share's
+/// event beside `names`, its DNS filters' resolves, as the transfer's own
+/// does: through the names the transfer keeps, its share's
 /// if it shares them; its race's connect limit counts from `since`.
 pub(crate) fn side_drive<H: Host>(
     cx: &mut StepCx<'_, H>,
     setup: ConnectMachine,
-    name: &mut Late,
+    names: &mut SetupNames,
     since: Instant,
 ) -> Result<Drove, ConnectError> {
     let options = drive_options(cx);
     let mut dcx = DriveCx::new(cx, None).connecting_since(since);
-    setup.drive(&mut dcx, options, name)
+    setup.drive(&mut dcx, options, names)
 }
 
 /// What one of a second connection's waits asks of its timer.
@@ -1988,6 +2115,19 @@ pub(crate) fn side_progress<H: Host>(
     }
 }
 
+/// What a look at a second connection's bind name's filter asks of the
+/// transfer's timers.
+pub(crate) fn side_bind<H: Host>(cx: &mut StepCx<'_, H>, gate: BindGate) {
+    match gate {
+        BindGate::Open { resolved: true } => {
+            cx.side_due.name = SideTimer::Clear;
+            side_answered_due(cx);
+        }
+        BindGate::Shut { until: Some(at) } => cx.side_due.eyeballs = SideTimer::Arm(at),
+        BindGate::Open { resolved: false } | BindGate::Shut { until: None } => {}
+    }
+}
+
 /// A second connection's attempt to `remote` connected, merged into the
 /// chain `merged`: the race is over, said as the transfer's is; the
 /// connection is counted once it is up.
@@ -2056,12 +2196,12 @@ pub(crate) fn side_resolved_at<H: Host>(
 }
 
 /// What a second connection's resolves ask of the name's timer: its
-/// name's, still going on beside its race or its connection, and one its
+/// `names`', still going on beside its race or its connection, and one its
 /// `setup` holds; and what a resolve a library answered still asks while
 /// its record is kept (`Curl_resolv_pollset`).
 pub(crate) fn side_name_timer<H: Host>(
     cx: &mut StepCx<'_, H>,
-    name: &Late,
+    names: &SetupNames,
     setup: Option<&ConnectMachine>,
 ) {
     let now = cx.rest.clock.now();
@@ -2070,7 +2210,8 @@ pub(crate) fn side_name_timer<H: Host>(
     let held = setup
         .and_then(|s| s.resolve_due(now, left))
         .into_iter()
-        .chain(name.due(now, left))
+        .chain(names.hop.due(now, left))
+        .chain(names.bind.due(now, left))
         .min();
     side_name_due(cx, held, now, left);
 }
@@ -2459,9 +2600,9 @@ fn up_now<H: Host>(
     https::call_ended(c.https, cx, Ok(true));
     let route = c.lease.conn().dialing().expect("set up over the network");
     let target = crate::conn::chain::resolves_target(route.route);
-    // The name's resolve still going on goes with the chain's DNS filter
-    // above both attempts.
-    let mut late = Some(std::mem::take(&mut c.name));
+    // A name's resolve still going on goes with the chain's DNS filter for
+    // it, above both attempts.
+    let mut resolves = std::mem::take(&mut c.names);
     // The record's resolve, still going, goes as its filter lets go of
     // its record (`Curl_resolv_destroy`): a library's sockets say they
     // close, as `ares_destroy` closes its channel's, and DoH's probe says
@@ -2469,35 +2610,23 @@ fn up_now<H: Host>(
     // of the multi after the step, not here as C's is (DIVERGENCE.md,
     // "Probes C removes inside their master's step").
     let lookup = &mut c.record_lookup;
-    names::connected(
-        cx,
-        ConnRank::First,
-        target,
-        head.record,
-        head.tls_record,
-        |cx, holder| match holder {
-            Holder::Record => match lookup.take().map(|l| *l) {
-                Some(RecordLookup::Doh(_)) => {
-                    trace::of(cx, Component::Dns, format_args!("[DoH] probe done"));
-                }
-                Some(RecordLookup::Library(resolve)) => {
-                    drop(resolve);
-                    cx.libraries_closed();
-                }
-                None => {}
-            },
-            Holder::Addresses(ConnRank::First) => {
-                let late = late.take().expect("one filter for the name");
-                late.chain_connected(&mut DriveCx::new(cx, None));
+    let filters = names::Filters::of(head, target);
+    names::connected(cx, ConnRank::First, filters, |cx, holder| match holder {
+        Holder::Record => match lookup.take().map(|l| *l) {
+            Some(RecordLookup::Doh(_)) => {
+                trace::of(cx, Component::Dns, format_args!("[DoH] probe done"));
             }
-            _ => {}
+            Some(RecordLookup::Library(resolve)) => {
+                drop(resolve);
+                cx.libraries_closed();
+            }
+            None => {}
         },
-    );
-    // A chain without the name's filter, to a Unix socket or an address,
-    // has no resolve beside it.
+        holder => resolves.chain_connected(holder, &mut DriveCx::new(cx, None)),
+    });
     assert!(
-        late.is_none_or(|l| !l.going()),
-        "the name's resolve goes with its filter"
+        !resolves.hop.going() && !resolves.bind.going(),
+        "a name's resolve goes with its filter"
     );
     chain_connect_ended(cx, Ok(true));
     // Its TLS is up now, and its socket was when it connected
@@ -2564,7 +2693,7 @@ fn up_now<H: Host>(
     let mut lost = lost;
     // Each DNS filter lets go of the entry it holds as it goes, the race's
     // above both its attempts.
-    let dns = names::filters(ConnRank::First, target, head.record, head.tls_record);
+    let dns = filters.holders(ConnRank::First);
     names::setup_filters_go(cx, &connected, ConnRank::First, dns, |cx, filter| {
         if filter != Component::HttpsConnect {
             return;
@@ -2755,7 +2884,11 @@ pub(super) fn unresolved<H: Host>(
 
 /// The resolve of `of` failed, `why`, as it and its start say
 /// (`Curl_async_failed`, `cf_dns_start`).
-fn resolve_failed<H: Host>(cx: &mut StepCx<'_, H>, of: Lookup<'_>, why: Unresolved) -> ErrorKind {
+pub(super) fn resolve_failed<H: Host>(
+    cx: &mut StepCx<'_, H>,
+    of: Lookup<'_>,
+    why: Unresolved,
+) -> ErrorKind {
     let first = of.peer;
     match why {
         Unresolved::GaveUp => unreachable!("said of a blocking resolve, to its caller"),
@@ -2802,11 +2935,21 @@ fn resolve_failed<H: Host>(cx: &mut StepCx<'_, H>, of: Lookup<'_>, why: Unresolv
     // first proxy's.
     let (host, at) = (first.name(), port_text(first.port()));
     let at = at.bytes();
-    let (what, kind): (&[u8], _) = if of.proxy {
-        (b"Could not resolve proxy: ", ErrorKind::CouldntResolveProxy)
+    let (what, kind) = if of.proxy {
+        ("proxy", ErrorKind::CouldntResolveProxy)
     } else {
-        (b"Could not resolve host: ", ErrorKind::CouldntResolveHost)
+        ("host", ErrorKind::CouldntResolveHost)
     };
+    // A resolve that failed says what it asked for (`Curl_async_failed`);
+    // a failure kept from before does not.
+    let what = if why == Unresolved::Negative {
+        Text::<48>::clipped(format_args!("Could not resolve {what}: "))
+    } else {
+        let queries = queries(first, of.ip, cx.rest.ipv6_works);
+        Text::<48>::clipped(format_args!("Could not resolve [{queries}] for {what}: "))
+    };
+    let what = what.0;
+    let what = what.bytes();
     if why == Unresolved::Negative {
         trace::info(cx, format_args!("Negative DNS entry"));
     }

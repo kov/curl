@@ -81,16 +81,6 @@ features: test-util debug-hooks
             look(s, lent, cx)?
         }
 
-=== a SOCKS proxy's destination that does not resolve fails as the proxy's error
-file: crates/curl-core/src/multi/state/socks.rs
-witness: curl-core proto::http::tests::setup_trace::a_socks_target_that_does_not_resolve_fails_as_the_name
-features: test-util debug-hooks
---- old
-            Err(super::unresolved(cx, of, why))
---- new
-            let _ = (of, why);
-            Err(ErrorKind::Proxy)
-
 === a SOCKS proxy's late destination is asked after the setup filter is entered
 file: crates/curl-core/src/multi/state/socks.rs
 witness: curl-core proto::http::tests::setup_trace::a_late_socks_target_is_asked_before_the_setup_is_entered

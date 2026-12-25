@@ -473,13 +473,13 @@ witness: curl-core multi::tests::a_silent_peer_times_out_at_the_connect_limit
 file: crates/curl-core/src/conn/connect.rs
 witness: curl-core multi::tests::a_connect_made_before_a_late_perform_is_taken_past_the_connect_limit
 --- old
-        match r.check(cx, component, dialing) {
+        match r.check(cx, &mut opening) {
             Checked::Pending => r.checked(cx),
 --- new
         if cx.connect_time_up() {
             return Ok(Drove::Connecting(self, Progress::TimedOut));
         }
-        match r.check(cx, component, dialing) {
+        match r.check(cx, &mut opening) {
             Checked::Pending => r.checked(cx),
 
 === the race begins with no address
@@ -530,15 +530,15 @@ witness: curl-core multi::tests::a_paused_transfer_does_not_connect
 file: crates/curl-core/src/conn/connect.rs
 witness: curl-core multi::tests::a_refused_connect_fails_as_c_says
 --- old
-        let why = ErrorText::of(&error);
         let remote = &self.remote;
+        let mut line = Line::new();
 --- new
-        let why = ErrorText::of(&error);
         let remote = &self.remote;
         if remote.port() > 0 {
-            let _ = (lip, lport, why);
+            let _ = (lip, lport);
             return Ok(error);
         }
+        let mut line = Line::new();
 
 === a kept IPv6 connection is named without its brackets
 file: crates/curl-core/src/multi/state.rs

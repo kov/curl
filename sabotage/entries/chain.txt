@@ -55,13 +55,9 @@ witness: curl-core proto::http::tests::setup_trace::a_direct_setup_is_traced_as_
 file: crates/curl-core/src/multi/state/connecting.rs
 witness: curl-core proto::http::tests::multi_trace::a_request_is_traced_through_c_s_states
 --- old
-            if at_once {
-                return (TransferState::Connecting(c), Wake::Again);
-            }
+                return call_waits(run, next, cx, wake);
 --- new
-            if !at_once {
-                return (TransferState::Connecting(c), Wake::Again);
-            }
+                return (TransferState::Connecting(next), Wake::Again);
 
 === a failed setup is not said to fail the connect
 file: crates/curl-core/src/multi/state/connecting.rs
@@ -199,7 +195,7 @@ file: crates/curl-core/src/conn/connect.rs
 witness: curl-core proto::http::tests::h3_trace::a_quic_attempt_is_won_by_its_handshake
 features: test-util
 --- old
-    ([(top, false), (socket, started)], 2)
+    ([(top, false), (socket, opened)], 2)
 --- new
     ([(top, false), (socket, false)], 2)
 
@@ -284,6 +280,6 @@ file: crates/curl-core/src/conn/connect.rs
 witness: curl-core proto::http::tests::unix_trace::a_connect_done_at_once_is_not_entered_again
 features: test-util
 --- old
-                match r.attempts[i].look(cx, component, &self.route) {
+                let looked = a.look(cx, component, route);
 --- new
-                match None::<Result<(), io::Error>> {
+                let looked = None::<Result<(), Option<io::Error>>>;

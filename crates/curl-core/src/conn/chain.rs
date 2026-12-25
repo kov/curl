@@ -36,24 +36,26 @@ pub(crate) enum SetupPoint {
 /// filter HTTP's put in once HTTP/2 was agreed or is known
 /// (`Curl_http_setup_filters`), or FTP's control filter
 /// (`ftp_setup_filters`), above the TLS FTP's `AUTH` puts on in place
-/// (`tls_in_place`, made or not). Without the HTTPS connect filter, the
+/// (`tls_in_place`, made or not). A name the sockets are bound to has a
+/// DNS filter below the first hop's (`bind`). Without the HTTPS connect filter, the
 /// origin's TLS, added, may ask for the record itself, its DNS filter put
 /// after the others (`tls_record`, `Curl_cf_ssl_insert_after`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Head {
     pub(crate) https: bool,
     pub(crate) record: bool,
+    pub(crate) bind: bool,
     pub(crate) tls_record: bool,
     pub(crate) h2: bool,
     pub(crate) ftp: bool,
     pub(crate) tls_in_place: Option<bool>,
 }
 
-/// The most filters a chain holds: three DNS, HTTPS-CONNECT, HTTP/2,
+/// The most filters a chain holds: four DNS, HTTPS-CONNECT, HTTP/2,
 /// SETUP, SSL, HAPROXY, HTTP-PROXY, H1-PROXY, SSL-PROXY, SOCKS,
-/// HAPPY-EYEBALLS and TCP; or, with no HTTPS connect filter, a fourth DNS
+/// HAPPY-EYEBALLS and TCP; or, with no HTTPS connect filter, a fifth DNS
 /// in its place.
-const MOST: usize = 14;
+const MOST: usize = 15;
 
 /// A chain of filters, top first, each connected or not.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -65,6 +67,9 @@ pub(crate) struct Chain {
     /// Its socket, once the race's winner is merged into it
     /// (`chain->sock`).
     sock: Option<SocketKey>,
+    /// Its second DNS filter from the first hop's down is the bind
+    /// name's.
+    binds: bool,
 }
 
 impl Chain {
@@ -74,6 +79,7 @@ impl Chain {
             len: 0,
             rank: ConnRank::First,
             sock: None,
+            binds: false,
         }
     }
 
@@ -178,10 +184,14 @@ impl Chain {
     /// The DNS filters over the name the setup connects to first, the
     /// record's above them, then the HTTPS connect filter.
     fn head(&mut self, head: Head, connected: bool) {
+        self.binds = head.bind;
         if head.record {
             self.push(Component::DnsFilter, connected);
         }
         self.push(Component::DnsFilter, connected);
+        if head.bind {
+            self.push(Component::DnsFilter, connected);
+        }
         if head.https {
             self.push(Component::HttpsConnect, connected);
         }
@@ -260,11 +270,17 @@ impl Chain {
         connected: impl Fn(Component) -> bool,
     ) -> Chain {
         let mut chain = Chain::new();
+        chain.binds = head.bind;
         let mut push = |filter| chain.push(filter, connected(filter));
         if head.record {
             push(Component::DnsFilter);
         }
         push(Component::DnsFilter);
+        // The bind name's is put in as the first socket opens, before any
+        // handshake's (`cf_dns_add_resolve`).
+        if head.bind {
+            push(Component::DnsFilter);
+        }
         // The SOCKS proxy's goes after the last DNS filter there is
         // (`cf_dns_add_resolve`), above the HTTPS connect filter.
         if added.socks && resolves_target(route.route) {
@@ -349,6 +365,7 @@ impl Chain {
     pub(crate) fn failed(&self) -> Chain {
         let mut left = Chain::new().on(self.rank);
         left.sock = self.sock;
+        left.binds = self.binds;
         for &(filter, connected) in &self.filters[..self.len] {
             left.push(filter, connected);
             if filter == Component::HttpsConnect {
@@ -366,6 +383,7 @@ impl Chain {
     pub(crate) fn reduced(&self) -> Chain {
         let mut left = Chain::new().on(self.rank);
         left.sock = self.sock;
+        left.binds = self.binds;
         for &(filter, connected) in &self.filters[..self.len] {
             if !is_setup(filter) {
                 left.push(filter, connected);
@@ -436,6 +454,7 @@ impl Chain {
             .map_or(0, |setup| setup + 1);
         let mut chain = Chain::new().on(self.rank);
         chain.sock = self.sock;
+        chain.binds = self.binds;
         for &(filter, _) in &filters[..at] {
             chain.push(filter, made);
         }
@@ -467,12 +486,18 @@ impl Chain {
             .count()
     }
 
+    /// Whether one of them is the bind name's.
+    pub(crate) fn binds_a_name(&self) -> bool {
+        self.binds
+    }
+
     /// The chain with `filter` put on top of it, `connected` or not, as a
     /// filter added to a connection already up goes (`Curl_conn_cf_add`):
     /// TLS upgraded to in place.
     pub(crate) fn under(&self, filter: Component, connected: bool) -> Chain {
         let mut topped = Chain::new().on(self.rank);
         topped.sock = self.sock;
+        topped.binds = self.binds;
         topped.push(filter, connected);
         for &(filter, connected) in &self.filters[..self.len] {
             topped.push(filter, connected);

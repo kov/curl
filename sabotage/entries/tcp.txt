@@ -2,16 +2,12 @@
 file: crates/curl-core/src/conn/connect.rs
 witness: curl-core proto::http::tests::tcp_trace::a_losing_attempt_is_closed_as_c_closes_it
 --- old
-            dial: self.dial,
-        };
-        match r.check(cx, component, dialing) {
-            Checked::Pending => {}
+        match r.check(cx, &mut opening) {
+            Checked::Pending | Checked::Gone(..) => {}
 --- new
-            dial: self.dial,
-        };
-        let _ = &dialing;
+        let _ = &mut opening;
         match Checked::Pending {
-            Checked::Pending => {}
+            Checked::Pending | Checked::Gone(..) => {}
 
 === the losers close before the winner is named
 file: crates/curl-core/src/conn/connect.rs
@@ -87,11 +83,11 @@ witness: curl-core proto::http::tests::tcp_trace::a_redial_closes_the_socket_as_
 file: crates/curl-core/src/conn/connect.rs
 witness: curl-core proto::http::tests::tcp_trace::an_opener_may_change_the_address
 --- old
-        if opened.by_application
-            && let Err(error) = socket.set_nonblocking()
+        if to.by_application
+            && let Err(error) = a.socket.socket().set_nonblocking()
 --- new
         if false
-            && let Err(error) = socket.set_nonblocking()
+            && let Err(error) = a.socket.socket().set_nonblocking()
 
 === a socket the application connected is connected again
 file: crates/curl-core/src/conn/connect.rs
@@ -203,17 +199,17 @@ witness: curl-core multi::tests::the_race_is_traced_as_c_s_happy_eyeballs
 file: crates/curl-core/src/conn/connect.rs
 witness: curl-core multi::tests::the_race_is_traced_as_c_s_happy_eyeballs
 --- old
-                    until: r.went_on(cx, of, delay),
+            until: r.went_on(cx, of, delay),
 --- new
-                    until: None,
+            until: None,
 
 === a new QUIC attempt is not counted among those running
 file: crates/curl-core/src/conn/connect.rs
 witness: curl-core proto::http::tests::h3_trace::a_quic_attempt_is_won_by_its_handshake
 --- old
-        let until = if done { None } else { r.went_on(cx, of, delay) };
+            until: r.went_on(cx, of, delay),
 --- new
-        let until = if done { r.went_on(cx, of, delay) } else { None };
+            until: if self.dial == super::Dial::Quic { None } else { r.went_on(cx, of, delay) },
 
 === a racing QUIC attempt's eyeballs say nothing of the pollset
 file: crates/curl-core/src/multi/state.rs
@@ -309,20 +305,24 @@ witness: curl-core multi::tests::the_race_is_traced_as_c_s_happy_eyeballs
 
 
 === a Unix socket's race is set up as TCP's
-file: crates/curl-core/src/conn/connect.rs
+file: crates/curl-core/src/conn/mod.rs
 witness: curl-core proto::http::tests::unix_trace::a_unix_socket_is_connected_in_place_of_the_host
 --- old
-                Component::Unix => 6,
+        if self.route.destination().is_unix() {
+            6
 --- new
-                Component::Unix => 3,
+        if self.route.destination().is_unix() {
+            3
 
 === a QUIC race is set up as TCP's
-file: crates/curl-core/src/conn/connect.rs
+file: crates/curl-core/src/conn/mod.rs
 witness: curl-core proto::http::tests::h3_trace::a_quic_attempt_is_won_by_its_handshake
 --- old
-                Component::Udp => 5,
+        } else if self.first_hop_quic() {
+            5
 --- new
-                Component::Udp => 3,
+        } else if self.first_hop_quic() {
+            3
 
 === a Unix socket's long path shows whole as an address
 file: crates/curl-core/src/conn/io.rs

@@ -741,7 +741,8 @@ so: weaknesses kept because C has them.
 
 - **No TLS session is said goodbye after a read or write of its records failed fatally.** Once
   the handshake is done, a read or write that fails with an error its library documents as
-  ending the session (OpenSSL's `SSL_ERROR_SSL` and `SSL_ERROR_SYSCALL`, a GnuTLS code
+  ending the session (OpenSSL's `SSL_ERROR_SSL` and `SSL_ERROR_SYSCALL`, and any failed
+  OpenSSL send, a GnuTLS code
   `gnutls_error_is_fatal` calls fatal, any mbedTLS code but `*_IN_PROGRESS`, one wolfSSL leaves
   its session dead for, any rustls read and any rustls write but one that took no bytes, any
   Schannel read and any Schannel send whose record SSPI made) leaves the connection's TLS layer
@@ -749,8 +750,8 @@ so: weaknesses kept because C has them.
   again, and its connection is not reused. A send refused as the caller's error (a retry with
   fewer or other bytes than the one that would block) and a failure the library documents as
   leaving the session usable (a GnuTLS warning alert or `E_INTERRUPTED`, OpenSSL's
-  `SSL_ERROR_WANT_X509_LOOKUP`, mbedTLS's `*_IN_PROGRESS`, rustls taking no bytes) leave it
-  open, and the next call reaches the library, as C's does. Each backend's session says which
+  `SSL_ERROR_WANT_X509_LOOKUP` to a read, mbedTLS's `*_IN_PROGRESS`, rustls taking no bytes)
+  leave it open, and the next call reaches the library, as C's does. Each backend's session says which
   it was (`RecvFailed`, `SendFailed` in `crates/curl-core/src/tls.rs`). C's `ssl_cf_shutdown`
   (`lib/vtls/vtls.c`) says goodbye to any session whose handshake completed, and each
   backend's `shut_down` then calls into a library that has given up on the session (mbedTLS's

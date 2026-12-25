@@ -142,7 +142,9 @@ mod tests {
 
     /// A revocation list and the LDAP library are reported as C's build
     /// with the same libraries reports them: the test suites skip the
-    /// tests of `--crlfile` and of LDAP where they read OFF.
+    /// tests of `--crlfile` and of LDAP where they read OFF. wolfSSL has
+    /// revocation lists where it is built with them (`HAVE_CRL`), as the
+    /// one tested with is.
     #[test]
     fn revocation_lists_and_the_ldap_library_are_reported_as_the_build_has_them() {
         let on = |name| toggles().find(|&(n, _)| n == name).map(|(_, on)| on);
@@ -152,6 +154,7 @@ mod tests {
                 feature = "openssl-tls",
                 feature = "gnutls",
                 feature = "mbedtls",
+                feature = "wolfssl",
                 feature = "rustls"
             )))
         );

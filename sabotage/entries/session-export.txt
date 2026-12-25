@@ -59,7 +59,8 @@ witness: curl-core tls::cache::tests::an_import_leaves_the_lifetime_alone
         let peer = &mut self.peers[i];
 --- new
         let mut s = s;
-        s.expiry = Expiry::from_unix(s.valid_until().min(now + MOST_13));
+        let until = s.valid_until().min(now + 604_800);
+        s.set_expiry(Expiry::from_unix(until));
         let per_peer = self.per_peer;
         let peer = &mut self.peers[i];
 

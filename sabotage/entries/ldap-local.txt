@@ -185,3 +185,12 @@ features: test-util,debug-hooks
             if said == sasl::Code::Continue && sasl.wants_challenge() && cred.is_none() {
 --- new
             if sasl.wants_challenge() && cred.is_none() {
+
+=== a session is upgraded for TLS asked for after its connection was made
+file: crates/curl-core/src/proto/ldap/local.rs
+witness: curl-core proto::ldap::local::tests::tls_asked_for_after_the_connection_was_made_does_not_upgrade_it
+features: test-util debug-hooks
+--- old
+let use_ssl = RouteCold::of(&super::route_of(lease)).use_ssl;
+--- new
+let use_ssl = cx.easy().options().line.use_ssl;

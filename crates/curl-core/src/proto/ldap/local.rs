@@ -13,8 +13,8 @@ use std::time::Duration;
 use super::{base64, needs_base64};
 use crate::auth::creds::{Credentials, Takes};
 use crate::auth::sasl::{self, Mechs, Progress, Sasl};
-use crate::conn::ConnLease;
 use crate::conn::io::Events;
+use crate::conn::{ConnLease, RouteCold};
 use crate::deliver::{Directions, Pipeline, Reach};
 use crate::error::{ErrorKind, UrlErrorKind, url_error};
 use crate::ldap::{
@@ -219,7 +219,8 @@ impl Request {
         }
         s.calls().set_version(Version::V3);
         s.calls().set_no_referrals();
-        let use_ssl = cx.easy().options().line.use_ssl;
+        // As the connection was made for it, with the CA file beside it.
+        let use_ssl = RouteCold::of(&super::route_of(lease)).use_ssl;
         match s {
             LocalSession::OpenLdap(s) => {
                 s.set_max_incoming(super::MAX_INCOMING);

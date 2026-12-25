@@ -414,17 +414,28 @@ fn run(
     world: impl FnOnce(&mut World),
     set: impl FnOnce(&mut Options),
 ) -> Ran {
+    let talk = if tls {
+        Conversation::replies(&[crate::tls::fake::WELCOME], false).per_send()
+    } else {
+        Conversation::replies(&[], false)
+    };
+    run_over(url, tls, talk, world, set)
+}
+
+/// The same, the transfer's own connection answered with `talk`.
+fn run_over(
+    url: &str,
+    tls: bool,
+    talk: Conversation,
+    world: impl FnOnce(&mut World),
+    set: impl FnOnce(&mut Options),
+) -> Ran {
     let mut w = World::default();
     world(&mut w);
     let w = Arc::new(Lock::new(w));
     let ldap: &'static FakeLocal = Box::leak(Box::new(FakeLocal(w.clone())));
     let clock = ManualClock::new().unwrap();
     let at = SocketAddr::from(([127, 0, 0, 1], PORT));
-    let talk = if tls {
-        Conversation::replies(&[crate::tls::fake::WELCOME], false).per_send()
-    } else {
-        Conversation::replies(&[], false)
-    };
     let net = FakeNet::new(clock.clone())
         .with_peer(at, Net::Accepts)
         .with_conversation(at, talk);
@@ -1249,5 +1260,40 @@ fn a_windows_bind_is_made_as_ldap_win_bind_makes_it() {
             .contains("LDAP local: bind via ldap_win_bind Invalid credentials\n"),
         "{}",
         ran.said
+    );
+}
+
+/// TLS a handler asks for once the connection is made is not for this
+/// session: whether it is upgraded and the CA file it then trusts are
+/// both the connection's (`CURLOPT_USE_SSL` in DIVERGENCE.md).
+#[test]
+fn tls_asked_for_after_the_connection_was_made_does_not_upgrade_it() {
+    struct Asks;
+    impl crate::handler::PrereqHandler for Asks {
+        fn prereq(
+            &self,
+            cx: &mut crate::multi::TransferCx<'_>,
+            _: Option<&crate::report::Ends>,
+        ) -> Result<(), crate::multi::Abort> {
+            let id = cx.me();
+            let o = cx.options_mut(id).expect("the transfer's own");
+            o.line.make_mut().unwrap().use_ssl = UseSsl::All;
+            Ok(())
+        }
+    }
+    let ran = run(
+        URL,
+        true,
+        |_| {},
+        |o| {
+            let hook = crate::handler::Handler::prereq(Asks).unwrap();
+            o.sockets.make_mut().unwrap().prereq = Some(hook);
+        },
+    );
+    assert_eq!(ran.result, Ok(()), "{}", ran.said);
+    assert!(
+        !ran.calls.iter().any(|c| c == "starttls"),
+        "{:?}",
+        ran.calls
     );
 }

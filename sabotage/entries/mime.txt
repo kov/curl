@@ -424,3 +424,11 @@ witness: curl-core mime::read::tests::a_read_a_signal_interrupts_fails_the_part
 --- new
             Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
             Err(_) => return Err(ReadFailed),
+
+=== a form past C's largest size has a size
+file: crates/curl-core/src/mime/read.rs
+witness: curl-core mime::tests::a_form_past_c_s_largest_size_is_of_unknown_size
+--- old
+    a.checked_add(b).filter(|&n| n <= i64::MAX as u64)
+--- new
+    a.checked_add(b)

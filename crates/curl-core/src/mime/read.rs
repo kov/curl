@@ -562,6 +562,12 @@ fn disposition_line(
     Ok(())
 }
 
+/// The sum of two sizes, unless it is more than a `curl_off_t` holds:
+/// such a size is not known, as C has it.
+fn sum(a: u64, b: u64) -> Option<u64> {
+    a.checked_add(b).filter(|&n| n <= i64::MAX as u64)
+}
+
 /// The size of the part as sent, if known (`mime_size`).
 fn part_size(part: PartRef<'_>, c: &mut PartCursor) -> Option<u64> {
     if let (ContentRef::Parts(m), Some(sub)) = (part.content, c.src.sub.as_mut()) {
@@ -582,7 +588,7 @@ fn part_size(part: PartRef<'_>, c: &mut PartCursor) -> Option<u64> {
         .filter(|h| !is_header(h, b"Content-Type"))
         .map(|h| h.len() as u64 + 2)
         .sum();
-    size.checked_add(head)?.checked_add(user)?.checked_add(2)
+    sum(sum(sum(size, head)?, user)?, 2)
 }
 
 /// The size of a tree's parts between their boundaries (`multipart_size`):
@@ -592,7 +598,7 @@ fn multipart_size(m: &Mime, sub: &mut MimeCursor) -> Option<u64> {
     for (p, pc) in m.parts.iter().zip(&mut sub.parts) {
         let sz = part_size(PartRef::of(p), pc);
         size = match (size, sz) {
-            (Some(a), Some(b)) => a.checked_add(BOUNDARY_SIZE)?.checked_add(b),
+            (Some(a), Some(b)) => sum(a, BOUNDARY_SIZE).and_then(|n| sum(n, b)),
             _ => None,
         };
     }

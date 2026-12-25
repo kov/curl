@@ -1174,9 +1174,30 @@ fn the_application_s_type_is_read_after_its_separator() {
     }
 }
 
+/// A form too large for a `curl_off_t` is of unknown size, by a part's
+/// own headers or by its parts together (`mime_size`, `multipart_size`).
+#[test]
+fn a_form_past_c_s_largest_size_is_of_unknown_size() {
+    let size = |parts: &[u64]| {
+        let parts = parts.iter().map(|&n| Part {
+            content: callback(Some(n), false),
+            ..Part::default()
+        });
+        reader(tree(parts)).size()
+    };
+    const MOST: u64 = i64::MAX as u64;
+    let framing = size(&[0]).unwrap();
+    assert_eq!(size(&[MOST - framing]), Some(MOST));
+    for over in [MOST - framing + 1, MOST - 1, MOST] {
+        assert_eq!(size(&[over]), None, "{over}");
+    }
+    assert_eq!(size(&[MOST / 2, MOST / 2]), None);
+}
+
 /// The size of a base64 part: four characters for each three bytes or
 /// part of three, a CRLF between lines of 76; past C's limit against
-/// overflowing a `curl_off_t`, unknown (`encoder_base64_size`).
+/// overflowing a `curl_off_t`, and where the part's headers take it past
+/// one, unknown (`encoder_base64_size`, `mime_size`).
 #[test]
 fn a_base64_part_s_size_is_c_s() {
     let size = |n: u64| {
@@ -1202,8 +1223,15 @@ fn a_base64_part_s_size_is_c_s() {
     }
     const MAX: u64 = ((i64::MAX as u64 / 78) * 76 / 4) * 3 - 3;
     assert_eq!(MAX, 6_740_156_488_470_797_697);
-    let chars = 4 * (1 + (MAX - 1) / 3);
-    assert_eq!(size(MAX), Some(none + chars + 2 * ((chars - 1) / 76)));
+    let encoded = |n: u64| {
+        let chars = 4 * (1 + (n - 1) / 3);
+        chars + 2 * ((chars - 1) / 76)
+    };
+    let most = MAX - 3000;
+    assert_eq!(size(most), Some(none + encoded(most)));
+    // Below the limit it leaves no room for the part's headers.
+    assert!(encoded(MAX) + none > i64::MAX as u64);
+    assert_eq!(size(MAX), None);
     assert_eq!(size(MAX + 1), None);
     // The bytes sent are as many, a line ending only between two.
     for n in [57, 58, 114] {

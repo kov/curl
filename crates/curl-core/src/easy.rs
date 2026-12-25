@@ -742,8 +742,10 @@ impl Easy {
         to.upload =
             crate::options::UploadSource::Bytes(TryArc::try_new(crate::options::copy(query)?)?);
         to.method = crate::options::Method::Post;
-        to.http.headers =
-            crate::options::UserHeaders::new([&b"Content-Type: application/dns-message"[..]])?;
+        to.http.headers = crate::options::UserHeaders::new([
+            &b"Accept: application/dns-message"[..],
+            b"Content-Type: application/dns-message",
+        ])?;
         let maybe_https = !url.is_some_and(|u| {
             u.get(..5)
                 .is_some_and(|scheme| scheme.eq_ignore_ascii_case(b"http:"))

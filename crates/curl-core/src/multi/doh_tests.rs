@@ -107,8 +107,8 @@ fn a_name_resolves_over_doh() {
     assert_eq!(message(&mut m), Some(Ok(())));
     assert_eq!(message(&mut m), None, "a probe leaves no message");
     assert_eq!(m.census().counts.current, 1, "the probes went");
-    let head = "POST /dns HTTP/1.1\r\nHost: 127.0.0.1:53\r\nAccept: */*\r\n\
-                Content-Type: application/dns-message\r\nContent-Length: 26\r\n\r\n";
+    let head = "POST /dns HTTP/1.1\r\nHost: 127.0.0.1:53\r\n\
+                Accept: application/dns-message\r\nContent-Type: application/dns-message\r\nContent-Length: 26\r\n\r\n";
     let query = |kind: u8| {
         let mut q = head.as_bytes().to_vec();
         q.extend_from_slice(b"\0\0\x01\0\0\x01\0\0\0\0\0\0\x03foo\x04test\0\0");

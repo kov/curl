@@ -213,3 +213,29 @@ fn a_failure_of_minus_one_traces_the_session_s_list() {
     assert_eq!(r, Err(ErrorKind::SslConnectError));
     assert!(has(&notes, "info: Failed to get ECHConfigs"), "{notes:#?}");
 }
+
+/// No session is resumed where ECH is asked for, GREASE too: not the
+/// cache's, which is dropped, nor one given, and the handshake is made in
+/// full.
+#[test]
+fn ech_resumes_no_session() {
+    for (mode, resumed) in [
+        (EchMode::Off, &["resume(given)"][..]),
+        (EchMode::Grease, &[]),
+        (EchMode::Try, &[]),
+        (EchMode::Hard, &[]),
+    ] {
+        let id = identity(|i| i.options.ech = ech(mode, Some("QUJD"), None));
+        let lib = Fake::new(World::default());
+        let shared = TlsShared::testing();
+        let mut s = session(lib, &id, Alpn::None, &shared);
+        let mut kept = Kept::new();
+        let wire = Wire::default();
+        let given = TlsTicket::new(b"given".to_vec(), 0x0304, None, 0, 0);
+        let r = TlsIo::testing_given(&id, HOST, &mut kept, &wire, Some(given), |io| {
+            s.handshake(io).map(|shaken| shaken.as_handshake())
+        });
+        assert_eq!(r, Ok(Handshake::Done), "{mode:?}");
+        assert_eq!(lib.w().made("resume("), resumed, "{mode:?}");
+    }
+}

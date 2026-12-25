@@ -782,15 +782,17 @@ impl<W: Wolfssl> Session<W> {
     }
 
     /// Resume `ticket`, if it has a session and the transfer offers what
-    /// it agreed by ALPN (`wssl_apply_session`): whether it did. A TLS 1.3
-    /// session the transfer may send early data under puts the handshake
-    /// off for it (`wssl_on_session_reuse`).
+    /// it agreed by ALPN (`wssl_apply_session`): whether it did. None is
+    /// under Encrypted Client Hello: wolfSSL cannot encrypt a hello that
+    /// resumes. A TLS 1.3 session the transfer may send early data under
+    /// puts the handshake off for it (`wssl_on_session_reuse`).
     fn apply_session(&mut self, io: &mut TlsCx<'_>, ticket: &TlsTicket) -> bool {
         let offered = match ticket.alpn_name() {
             None => true,
             Some(_) => ticket.chosen().is_some_and(|c| self.alpn.offers(c)),
         };
-        let Some(data) = ticket.ticket().filter(|_| offered) else {
+        let resumes = offered && !self.identity.options.ech.enabled();
+        let Some(data) = ticket.ticket().filter(|_| resumes) else {
             return false;
         };
         match self.ssl().resume(data) {

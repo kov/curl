@@ -483,3 +483,11 @@ witness: curl-wolfssl tests::a_revocation_list_is_loaded_before_the_handshake
         if self.identity.options.crl_file.is_some() || io.configures_context() {
 --- new
         if io.configures_context() {
+
+=== a session is resumed under ECH, which wolfSSL cannot encrypt the hello of
+file: crates/curl-wolfssl/src/session.rs
+witness: curl-wolfssl tests::ech::ech_resumes_no_session
+--- old
+        let resumes = offered && !self.identity.options.ech.enabled();
+--- new
+        let resumes = offered;

@@ -823,9 +823,16 @@ impl ShimEasy {
                 Home::Detached(easy) => Ok(f(HomeRef::Detached(easy))),
                 // Its own handler running, the transfer is reached through
                 // what that handler was lent.
-                &mut Home::Alone(Some((frame, id))) => {
+                // Held out meanwhile, so that a callback `f` runs in turn
+                // cannot reach it through the same frame.
+                Home::Alone(lent @ Some(_)) => {
+                    let (frame, id) = lent.take().expect("matched as lent");
                     drop(home);
-                    Ok(f(HomeRef::Frame(frame, id)))
+                    // Panics abort, so the restore below always runs.
+                    let r = f(HomeRef::Frame(frame, id));
+                    let was = self.home.replace(Home::Alone(Some((frame, id))));
+                    assert!(matches!(was, Home::Alone(None)), "taken out above");
+                    Ok(r)
                 }
                 // Being added, the transfer is in neither place: a callback
                 // the add runs cannot reach it.

@@ -742,3 +742,19 @@ witness: curl-core proto::http::tests::rtsp::rtsps_is_rtsp_over_tls
             b"rtsps" if cx.easy().libraries().tls.is_some() => ProtoState::Http(
 --- new
             b"rtsps" => ProtoState::Http(
+
+=== a lone handle's transfer stays in reach while a call uses it
+file: crates/curl-sys-abi/src/easy.rs
+witness: curl-sys-abi handle_tests::a_callback_within_a_callback_s_call_is_refused_a_lone_handle
+--- old
+                    let (frame, id) = lent.take().expect("matched as lent");
+                    drop(home);
+                    // Panics abort, so the restore below always runs.
+                    let r = f(HomeRef::Frame(frame, id));
+                    let was = self.home.replace(Home::Alone(Some((frame, id))));
+                    assert!(matches!(was, Home::Alone(None)), "taken out above");
+                    Ok(r)
+--- new
+                    let (frame, id) = (*lent).expect("matched as lent");
+                    drop(home);
+                    Ok(f(HomeRef::Frame(frame, id)))

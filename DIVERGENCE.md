@@ -1445,9 +1445,13 @@ so: weaknesses kept because C has them.
   part's free or seek function as the old tree goes) get `CURLM_RECURSIVE_API_CALL` from
   `curl_multi_assign`, `curl_multi_info_read` or the notify switches, and
   `CURLE_RECURSIVE_API_CALL` from `curl_easy_pause`, `curl_easy_setopt` or `curl_easy_getinfo`
-  of a handle of that multi, as any call inside a multi call is. C answers them: read from the
+  of a handle of that multi, as any call inside a multi call is. So do the same calls of a handle
+  in no multi, from a function that a call made by its own debug function runs as it is reset or
+  cleaned up. C answers them: read from the
   code, these calls may recurse there (`lib/api.c`), and nothing C holds is borrowed. Pinned by
-  `a_call_holds_the_frame_it_reached` (`crates/curl-sys-abi/src/gate/mod.rs`).
+  `a_call_holds_the_frame_it_reached` (`crates/curl-sys-abi/src/gate/mod.rs`) and
+  `a_callback_within_a_callback_s_call_is_refused_a_lone_handle`
+  (`crates/curl-sys-abi/src/handle_tests.rs`).
 
 ## State C hands the application
 

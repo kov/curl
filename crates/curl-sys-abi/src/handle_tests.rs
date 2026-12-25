@@ -4326,6 +4326,76 @@ fn reset_tells_the_debug_function_the_readers_go() {
     unsafe { curl_easy_cleanup(c) };
 }
 
+/// The handle whose reset calls its debug function, and what the lock
+/// function that function's own call runs was answered.
+#[cfg(feature = "c-ares")]
+static NESTED: curl_alloc::Lock<(usize, Vec<c_int>)> = curl_alloc::Lock::new((0, Vec::new()));
+
+/// A call a callback makes on a handle in no multi holds the handle's
+/// transfer: a callback of that call's own is refused it, as in a multi,
+/// where it could free what the call is using. Here the reset's debug
+/// function writes the cookies to their file, under the lock of the share
+/// that keeps them, whose function names another file.
+#[cfg(feature = "c-ares")]
+#[test]
+fn a_callback_within_a_callback_s_call_is_refused_a_lone_handle() {
+    use crate::share::{curl_share_cleanup, curl_share_init, curl_share_setopt};
+    unsafe extern "C" fn flushes(
+        c: *mut CURL,
+        _: ffi::curl_infotype,
+        data: *mut c_char,
+        size: usize,
+        _: *mut c_void,
+    ) -> c_int {
+        // SAFETY: the `size` bytes the library gives at `data`.
+        let line = unsafe { core::slice::from_raw_parts(data.cast::<u8>(), size) };
+        if line.ends_with(b"client_reset, clear readers\n") {
+            NESTED.lock().unwrap().0 = c as usize;
+            pointer(c, ffi::CURLOPT_COOKIELIST, c"FLUSH".as_ptr().cast_mut());
+            NESTED.lock().unwrap().0 = 0;
+        }
+        0
+    }
+    unsafe extern "C" fn names_a_jar(
+        _: *mut CURL,
+        _: ffi::curl_lock_data,
+        _: ffi::curl_lock_access,
+        _: *mut c_void,
+    ) {
+        let c = NESTED.lock().unwrap().0;
+        if c != 0 {
+            let jar = c"/nonexistent/another".as_ptr().cast_mut();
+            let got = pointer(c as *mut CURL, ffi::CURLOPT_COOKIEJAR, jar);
+            NESTED.lock().unwrap().1.push(got.0 as c_int);
+        }
+    }
+    let mut seen = Seen::default();
+    let c = refused_tracing(b"read", flushes, &mut seen);
+    let sh = curl_share_init();
+    let lock: ffi::curl_lock_function = Some(names_a_jar);
+    let unlock: ffi::curl_unlock_function = Some(quiet_unlock);
+    // SAFETY: a live share and handle, the functions and the data the
+    // options take, then neither used again.
+    unsafe {
+        let lock = lock.map_or(ptr::null_mut(), |f| f as *mut c_void);
+        let unlock = unlock.map_or(ptr::null_mut(), |f| f as *mut c_void);
+        curl_share_setopt(sh, ffi::CURLSHOPT_LOCKFUNC, lock);
+        curl_share_setopt(sh, ffi::CURLSHOPT_UNLOCKFUNC, unlock);
+        let cookies = ffi::CURL_LOCK_DATA_COOKIE.0 as c_int;
+        curl_share_setopt(sh, ffi::CURLSHOPT_SHARE, cookies);
+        assert_eq!(pointer(c, ffi::CURLOPT_SHARE, sh), CURLE_OK);
+        let jar = c"/nonexistent/one".as_ptr().cast_mut();
+        assert_eq!(pointer(c, ffi::CURLOPT_COOKIEJAR, jar), CURLE_OK);
+        crate::easy::curl_easy_reset(c);
+        let answers = std::mem::take(&mut NESTED.lock().unwrap().1);
+        assert!(!answers.is_empty(), "the flush locks the cookies");
+        let recursive = CURLE_RECURSIVE_API_CALL.0 as c_int;
+        assert!(answers.iter().all(|a| *a == recursive), "{answers:?}");
+        curl_easy_cleanup(c);
+        assert_eq!(curl_share_cleanup(sh), ffi::CURLSHE_OK);
+    }
+}
+
 /// What a part's free function is given: the handle being reset, taken as
 /// it is first called, and what that answered.
 struct Freeing {

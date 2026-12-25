@@ -177,9 +177,23 @@ impl<G: Rustls> Session<G> {
             .expect("made at the handshake's first step")
     }
 
-    /// The configuration's versions and suites (`init_config_builder`).
+    /// The configuration's suites (`init_provider`), then its versions
+    /// (`init_config_builder`).
     fn config_builder(&self, io: &mut TlsIo<'_>) -> Result<G::Builder, ErrorKind> {
         let o = &self.identity.options;
+        let suites = self
+            .lib
+            .suites()
+            .map_err(|OutOfMemory| ErrorKind::OutOfMemory)?;
+        let selected = curl_core::tls::suites::select(
+            io,
+            "rustls",
+            &suites,
+            |s| s.id,
+            |s| s.tls13,
+            o.ciphers.as_deref(),
+            o.tls13_ciphers.as_deref(),
+        )?;
         let mut versions = [TLS1_2, TLS1_3];
         let mut len = 2;
         match o.min_version {
@@ -209,19 +223,6 @@ impl<G: Rustls> Session<G> {
             len = 1;
             io.info(format_args!("rustls: ECH enabled, forcing TLSv1.3"));
         }
-        let suites = self
-            .lib
-            .suites()
-            .map_err(|OutOfMemory| ErrorKind::OutOfMemory)?;
-        let selected = curl_core::tls::suites::select(
-            io,
-            "rustls",
-            &suites,
-            |s| s.id,
-            |s| s.tls13,
-            o.ciphers.as_deref(),
-            o.tls13_ciphers.as_deref(),
-        )?;
         self.lib
             .builder(&selected, &versions[..len])
             .map_err(|OutOfMemory| ErrorKind::OutOfMemory)

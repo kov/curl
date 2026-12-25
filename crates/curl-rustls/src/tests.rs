@@ -311,6 +311,14 @@ fn the_cipher_lists_choose_as_c_chooses() {
         "fail: SslCipher: rustls: no supported cipher in list"
     ));
     assert_eq!(set, None);
+    // The suites are chosen before the versions are looked at.
+    let id = identity(|id| {
+        id.options.ciphers = Some(b"BOGUS".to_vec());
+        id.options.tls13_ciphers = Some(b"".to_vec());
+        id.options.max_version = TlsMaxVersion::Tls1_1;
+    });
+    let (r, notes, _) = shake(World::one_round(), &id);
+    assert_eq!(r, Err(ErrorKind::SslCipher), "{notes:#?}");
 }
 
 /// The peer is checked as C checks it: not at all where not asked, by

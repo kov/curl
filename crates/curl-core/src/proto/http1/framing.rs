@@ -856,10 +856,12 @@ impl Meta {
             && !self.ignore_body
         {
             // C compares its size, -1 for one not known, with its offset.
-            let whole = match from {
-                Resume::At(from) => self.size == Some(from.get()),
-                Resume::AtEnd => self.size.is_none(),
-            };
+            // A 206's is a part's, and says nothing of the document's.
+            let whole = status.code != 206
+                && match from {
+                    Resume::At(from) => self.size == Some(from.get()),
+                    Resume::AtEnd => self.size.is_none(),
+                };
             if !whole {
                 return (note, Err(FramingError::CannotResume));
             }

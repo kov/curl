@@ -2113,3 +2113,11 @@ features: test-util debug-hooks
             for note in notes.iter().filter(|note| !note.of_body()) {
 --- new
             for note in notes.iter() {
+
+=== a 206 as long as the offset resumed at is the whole document
+file: crates/curl-core/src/proto/http1/framing.rs
+witness: curl-core proto::http::tests::a_resumed_get_takes_only_the_rest
+--- old
+            let whole = status.code != 206
+--- new
+            let whole = true

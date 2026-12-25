@@ -1154,6 +1154,18 @@ fn a_resumed_get_takes_only_the_rest() {
         resume,
     );
     assert_eq!((ran.result, ran.seen.body()), (Ok(()), b"abc".to_vec()));
+    // A part of another range, its size the offset asked for by chance
+    // (test 4035).
+    let ran = run(
+        "/",
+        b"HTTP/1.1 206 P\r\nContent-Range: bytes 3-20/21\r\nContent-Length: 18\r\n\r\n",
+        false,
+        resume,
+    );
+    assert_eq!(
+        (ran.result, ran.seen.body()),
+        (Err(ErrorKind::RangeError), Vec::new())
+    );
     let ran = run(
         "/",
         b"HTTP/1.1 200 OK\r\nContent-Length: 18\r\n\r\n",

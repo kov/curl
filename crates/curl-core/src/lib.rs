@@ -22,6 +22,7 @@ mod deliver;
 pub mod doh;
 pub mod easy;
 pub mod error;
+pub mod filename;
 pub mod gss;
 pub mod handler;
 mod hash;

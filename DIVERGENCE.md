@@ -446,14 +446,19 @@ so: weaknesses kept because C has them.
 
 ## Names C lists that leave the directory
 
-- **On Windows, a wildcard match skips a listed name with a backslash or a colon.** An
-  application that saves each file by the name `CURLOPT_CHUNK_BGN_FUNCTION` gives it, as the
+- **On Windows, a wildcard match skips a listed name with a backslash or a colon, and a device's.**
+  An application that saves each file by the name `CURLOPT_CHUNK_BGN_FUNCTION` gives it, as the
   documentation's example does, would let the FTP server name a file in another directory or on
-  another drive. Such a name is dropped as one with a slash is, on every platform and in C; C
-  reads the slash alone (`ftp_pl_insert_finfo`), and no file of such a name can be made on
-  Windows. Elsewhere both are bytes of a name like any other. `.` and `..` are listed, as in C.
-  Not run on C (curl/curl#24649). Pinned by `a_name_that_leaves_the_directory_is_not_kept`
-  (`crates/curl-core/src/proto/ftp/list/tests.rs`).
+  another drive, or have the file written to a device. Such a name is dropped as one with a slash
+  is, on every platform and in C; C reads the slash alone (`ftp_pl_insert_finfo`), and no file of a
+  name with either byte can be made on Windows. A device's is what the tool's own names are checked
+  for (`curl_core::filename::device`, C's `prefix_reserved`): `NUL`, `CON`, `COM1` and the like,
+  alone or with an extension. Older versions of Windows open the device for `aux.c` too; on
+  Windows 11 it is a file like any other, and is skipped all the same. Elsewhere all are names like
+  any other. `.` and `..` are listed, as in C. Run on the C build on Windows 11 2026-12-26: it lists
+  `NUL`, `nul.txt`, `aux.c`, `COM1`, `..\b`, `C:c` and `d:s` (curl/curl#24649). Pinned by
+  `a_name_that_leaves_the_directory_is_not_kept` (`crates/curl-core/src/proto/ftp/list/tests.rs`)
+  and `a_listed_name_is_a_file_of_the_directory` (`crates/curl-core/src/filename.rs`).
 
 ## Sizes C holds RTP to none of
 

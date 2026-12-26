@@ -80,8 +80,8 @@ impl Matching {
         let pattern = &self.pattern;
         let full = self.listing.feed(bytes, &mut |name| {
             let matched = match &handler {
-                Some(h) => h.matches(&mut TransferCx::new(cx), pattern, name),
-                None => curl_os::fnmatch::fnmatch(pattern, name).map(|m| match m {
+                Some(h) => h.matches(&mut TransferCx::new(cx), pattern, name.bytes()),
+                None => curl_os::fnmatch::fnmatch(pattern, name.bytes()).map(|m| match m {
                     curl_os::fnmatch::Matched::Match => Matched::Match,
                     curl_os::fnmatch::Matched::NoMatch => Matched::NoMatch,
                     curl_os::fnmatch::Matched::Fail => Matched::Fail,

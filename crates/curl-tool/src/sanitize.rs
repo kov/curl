@@ -7,6 +7,7 @@
 //! everywhere.
 
 use curl_alloc::{OutOfMemory, TryVec as _};
+use curl_core::filename::{Platform, device};
 
 /// What a name may keep (`SANITIZE_ALLOW_*`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -76,7 +77,7 @@ pub(crate) fn sanitize(name: &[u8], allow: Allow) -> Result<Vec<u8>, Unfit> {
     };
     for b in &mut target[from..] {
         let banned = (1..=31).contains(b)
-            || (!allow.path && matches!(*b, b':' | b'/' | b'\\'))
+            || (!allow.path && Platform::Windows.separates(*b))
             || b"|<>\"?*".contains(b);
         if banned {
             *b = b'_';
@@ -104,37 +105,6 @@ pub(crate) fn sanitize(name: &[u8], allow: Allow) -> Result<Vec<u8>, Unfit> {
     Ok(target)
 }
 
-/// How long the reserved device name `name` starts with is, if it starts
-/// with one (`prefix_reserved`). `COM` and `LPT` take a digit from 1 to 9,
-/// or a superscript 1, 2 or 3 in Latin-1 or UTF-8, which Windows takes
-/// for one.
-fn prefix_reserved(name: &[u8]) -> usize {
-    let starts = |prefix: &[u8]| {
-        name.len() >= prefix.len() && name[..prefix.len()].eq_ignore_ascii_case(prefix)
-    };
-    let at = |i: usize| name.get(i).copied().unwrap_or(0);
-    if starts(b"COM") || starts(b"LPT") {
-        if (b'1'..=b'9').contains(&at(3)) {
-            return 4;
-        }
-        let len = if at(3) == 0xc2 { 4 } else { 3 };
-        return match at(len) {
-            0xb9 | 0xb2 | 0xb3 => len + 1,
-            _ => 0,
-        };
-    }
-    if [b"CON", b"PRN", b"AUX", b"NUL"]
-        .into_iter()
-        .any(|p| starts(p))
-    {
-        return 3;
-    }
-    if starts(b"CLOCK$") {
-        return 6;
-    }
-    0
-}
-
 /// Where the last component of `path` starts (`curlx_basename`).
 fn basename(path: &[u8]) -> usize {
     path.iter()
@@ -153,32 +123,19 @@ fn rename_if_reserved(mut name: Vec<u8>, path: bool) -> Result<Vec<u8>, OutOfMem
     let mut base = basename(&name);
     let mut at = Some(0);
     while let Some(p) = at {
-        let mut x = prefix_reserved(&name[p..]);
-        if x != 0 {
-            while name.get(p + x) == Some(&b' ') {
-                x += 1;
-            }
-            let rename = match name.get(p + x) {
-                Some(b'.') => {
-                    name[p + x] = b'_';
-                    false
-                }
-                Some(b':') if !path => {
-                    name[p + x] = b'_';
-                    false
-                }
-                Some(b':') | None => true,
-                Some(_) => false,
-            };
-            if rename {
-                let mut renamed = Vec::new();
-                renamed.try_reserve_exact(name.len() + 1)?;
-                renamed.try_extend_from_slice(&name[..p])?;
-                renamed.try_push(b'_')?;
-                renamed.try_extend_from_slice(&name[p..])?;
-                name = renamed;
-                if p == 0 {
-                    base = basename(&name);
+        if let Some(end) = device(&name[p..]) {
+            match name.get_mut(p + end) {
+                Some(b) if *b == b'.' || !path => *b = b'_',
+                _ => {
+                    let mut renamed = Vec::new();
+                    renamed.try_reserve_exact(name.len() + 1)?;
+                    renamed.try_extend_from_slice(&name[..p])?;
+                    renamed.try_push(b'_')?;
+                    renamed.try_extend_from_slice(&name[p..])?;
+                    name = renamed;
+                    if p == 0 {
+                        base = basename(&name);
+                    }
                 }
             }
         }

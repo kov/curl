@@ -15,6 +15,7 @@ use std::collections::VecDeque;
 use curl_alloc::TryVec as _;
 
 use crate::error::ErrorKind;
+use crate::filename::{ListedName, Platform};
 use crate::handler::{FileInfo, FileType};
 
 /// The longest a line may grow (`MAX_FTPLIST_BUFFER`): its buffer holds
@@ -318,7 +319,7 @@ impl Listing {
     pub(crate) fn feed(
         &mut self,
         bytes: &[u8],
-        matches: &mut dyn FnMut(&[u8]) -> Result<bool, ErrorKind>,
+        matches: &mut dyn FnMut(ListedName<'_>) -> Result<bool, ErrorKind>,
     ) -> Option<Full> {
         if self.error.is_some() {
             return None;
@@ -346,7 +347,7 @@ impl Listing {
     fn byte(
         &mut self,
         c: u8,
-        matches: &mut dyn FnMut(&[u8]) -> Result<bool, ErrorKind>,
+        matches: &mut dyn FnMut(ListedName<'_>) -> Result<bool, ErrorKind>,
     ) -> Result<(), ErrorKind> {
         let line = match &mut self.line {
             Some(line) => line,
@@ -402,7 +403,7 @@ impl Listing {
     fn unix(
         &mut self,
         c: u8,
-        matches: &mut dyn FnMut(&[u8]) -> Result<bool, ErrorKind>,
+        matches: &mut dyn FnMut(ListedName<'_>) -> Result<bool, ErrorKind>,
     ) -> Result<(), ErrorKind> {
         // The line so far, this byte among it: never empty, so C's tests
         // that it is not (`&& len`) always pass, and are left out.
@@ -668,7 +669,7 @@ impl Listing {
     /// A Unix line's name ended with the line.
     fn unix_name_ends(
         &mut self,
-        matches: &mut dyn FnMut(&[u8]) -> Result<bool, ErrorKind>,
+        matches: &mut dyn FnMut(ListedName<'_>) -> Result<bool, ErrorKind>,
     ) -> Result<(), ErrorKind> {
         self.cut(self.item_end()?)?;
         self.offsets.filename = self.item_offset;
@@ -682,7 +683,7 @@ impl Listing {
         link: Link,
         c: u8,
         len: usize,
-        matches: &mut dyn FnMut(&[u8]) -> Result<bool, ErrorKind>,
+        matches: &mut dyn FnMut(ListedName<'_>) -> Result<bool, ErrorKind>,
     ) -> Result<(), ErrorKind> {
         let eol = c == b'\r' || c == b'\n';
         let next = match link {
@@ -749,7 +750,7 @@ impl Listing {
 
     fn target_ends(
         &mut self,
-        matches: &mut dyn FnMut(&[u8]) -> Result<bool, ErrorKind>,
+        matches: &mut dyn FnMut(ListedName<'_>) -> Result<bool, ErrorKind>,
     ) -> Result<(), ErrorKind> {
         self.cut(self.item_end()?)?;
         self.offsets.symlink_target = self.item_offset;
@@ -763,7 +764,7 @@ impl Listing {
     fn nt(
         &mut self,
         c: u8,
-        matches: &mut dyn FnMut(&[u8]) -> Result<bool, ErrorKind>,
+        matches: &mut dyn FnMut(ListedName<'_>) -> Result<bool, ErrorKind>,
     ) -> Result<(), ErrorKind> {
         // As in `unix`, never empty.
         let len = self.line().buf.len();
@@ -854,7 +855,7 @@ impl Listing {
     /// and, for a link, its target points once (`ftp_pl_insert_finfo`).
     fn insert(
         &mut self,
-        matches: &mut dyn FnMut(&[u8]) -> Result<bool, ErrorKind>,
+        matches: &mut dyn FnMut(ListedName<'_>) -> Result<bool, ErrorKind>,
     ) -> Result<(), ErrorKind> {
         let line = self.line.take().expect("a line was read");
         let entry = Entry {
@@ -862,8 +863,11 @@ impl Listing {
             at: self.offsets,
         };
         let info = entry.info();
-        let keep = !leaves(info.name, cfg!(windows))
-            && matches(info.name)?
+        // C refuses a slash alone (curl/curl#24649, DIVERGENCE.md).
+        let Some(name) = ListedName::new(info.name, Platform::HERE) else {
+            return Ok(());
+        };
+        let keep = matches(name)?
             && !info
                 .target
                 .is_some_and(|t| t.windows(4).any(|w| w == b" -> "));
@@ -881,16 +885,6 @@ impl Listing {
         }
         Ok(())
     }
-}
-
-/// Whether a file made by the listed `name` could be made outside the
-/// directory asked for: a real file's name has no slash, nor, on
-/// `windows`, a backslash or a colon, which separate directories, drives
-/// and streams there. C refuses the slash alone (curl/curl#24649,
-/// DIVERGENCE.md).
-fn leaves(name: &[u8], windows: bool) -> bool {
-    name.iter()
-        .any(|&b| b == b'/' || (windows && matches!(b, b'\\' | b':')))
 }
 
 #[cfg(test)]

@@ -63,7 +63,7 @@ use crate::time::{Instant, TimeLimit};
 use crate::tls::{TlsNative, TlsWait, Watch};
 use crate::trace::{self, Ip};
 use crate::upload::{self, Readers};
-use crate::url::{self, GetOptions, ParseOptions, Part, SetOptions, Url};
+use crate::url::{self, GetOptions, OwnPort, ParseOptions, Part, SetOptions, Url};
 use crate::version::Protocol;
 
 use super::cx::{DriveCx, EngineRest, EventCx, TransferCalls, TransferCx};
@@ -199,8 +199,8 @@ fn prereq<H: Host>(cx: &mut StepCx<'_, H>) -> Result<(), ErrorKind> {
 /// What the requests followed so far change for the next.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Course {
-    /// `Options::port` no longer applies: a redirect led to an absolute
-    /// URL (`state.allow_port` cleared).
+    /// `Options::port` no longer applies: a redirect told the port it led
+    /// to (`state.allow_port` cleared).
     port_dropped: bool,
     /// A `Location:` was followed, so each request from here on is
     /// limited to the redirect protocols (`state.this_is_a_follow`).
@@ -217,7 +217,9 @@ impl Course {
         !self.port_dropped
     }
 
-    fn drop_port(&mut self) {
+    /// A redirect told its port, which it is reached on. A request made
+    /// again on the same URL has no such word to show.
+    fn drop_port(&mut self, _: OwnPort) {
         self.port_dropped = true;
     }
 
@@ -249,15 +251,14 @@ pub(crate) enum AfterRequest {
     /// answer to await.
     Retry(Result<(), ErrorKind>),
     /// The response's `Location:`, as the server gave it, is followed
-    /// (C's `FOLLOW_REDIR`); `code` is the response's. A `reload` asks
-    /// for the same URL again, to answer a challenge or drop `Expect:`:
-    /// counted as a redirect, as C counts it, but no redirect for what
-    /// the next request may reach (`this_is_a_follow`).
-    Follow {
-        location: Vec<u8>,
-        code: u16,
-        reload: bool,
-    },
+    /// (C's `FOLLOW_REDIR`); `code` is the response's.
+    Redirect { location: Vec<u8>, code: u16 },
+    /// The request is made again, to answer a challenge or without its
+    /// `Expect:`, on the URL it had (C's `FOLLOW_REDIR` too, to
+    /// `state.url`): counted as a redirect, as C counts it, but none for
+    /// where the next request goes or what it may reach
+    /// (`this_is_a_follow`).
+    Again,
     /// The transfer is over; where the response's `Location:`, as the
     /// server gave it, would have led is kept for the application (C's
     /// `FOLLOW_FAKE`).
@@ -493,7 +494,7 @@ impl Done {
         self.result.is_ok()
             && matches!(
                 self.next,
-                AfterRequest::Retry(_) | AfterRequest::Follow { .. }
+                AfterRequest::Retry(_) | AfterRequest::Redirect { .. } | AfterRequest::Again
             )
     }
 
@@ -938,7 +939,9 @@ impl TransferState {
                 return Some((MState::Failed, Err(*e)));
             }
             TransferState::Done(d) => match d.next {
-                AfterRequest::Follow { .. } | AfterRequest::Unfollowed(_) => MState::Follow,
+                AfterRequest::Redirect { .. }
+                | AfterRequest::Again
+                | AfterRequest::Unfollowed(_) => MState::Follow,
                 AfterRequest::Retry(_) => MState::Retry,
                 AfterRequest::Complete | AfterRequest::Nothing => MState::Done,
             },
@@ -2498,12 +2501,7 @@ fn step_state<H: Host>(
                             if done && should_retry(run, &x, true) {
                                 (TransferState::Retry(x, RetryCause::Empty), Wake::Again)
                             } else if done {
-                                match x.proto.exchanged(
-                                    cx,
-                                    &run.url,
-                                    x.origin.as_deref(),
-                                    &mut run.http,
-                                ) {
+                                match x.proto.exchanged(cx, x.origin.as_deref(), &mut run.http) {
                                     Ok(next) => (
                                         TransferState::Finish(Finishing {
                                             x,
@@ -2678,20 +2676,11 @@ fn end_request<H: Host>(
     }
     let next = match (&d.next, d.result, d.proto.as_mut()) {
         (AfterRequest::Retry(_), Ok(()), Some(proto)) => retry_leg(run, cx, proto),
-        (
-            AfterRequest::Follow {
-                location,
-                code,
-                reload,
-            },
-            Ok(()),
-            Some(proto),
-        ) => {
-            if !reload {
-                run.course.follow();
-            }
-            follow_leg(run, cx, proto, location, *code, *reload)
+        (AfterRequest::Redirect { location, code }, Ok(()), Some(proto)) => {
+            run.course.follow();
+            follow_leg(run, cx, proto, Onward::To(location, *code))
         }
+        (AfterRequest::Again, Ok(()), Some(proto)) => follow_leg(run, cx, proto, Onward::Again),
         // The download has more to get: its next request starts from
         // INIT.
         _ if more && d.result.is_ok() => {

@@ -1661,29 +1661,28 @@ impl ProtoState {
     }
 
     /// The exchange is complete: what follows it, as the protocol
-    /// decides at its end (C's `req.newurl` and `req.location`). `url` is
-    /// the request's, `origin` the connection's peer, and `http` what
-    /// HTTP's next request takes.
+    /// decides at its end (C's `req.newurl` and `req.location`). `origin`
+    /// is the connection's peer, and `http` what HTTP's next request
+    /// takes.
     pub(crate) fn exchanged<H: Host>(
         &mut self,
         cx: &mut StepCx<'_, H>,
-        url: &[u8],
         origin: Option<&Peer>,
         http: &mut Inherited,
     ) -> Result<AfterRequest, ErrorKind> {
         match *self {
-            ProtoState::Http(ref mut r) => r.exchanged(cx, url, origin, http),
+            ProtoState::Http(ref mut r) => r.exchanged(cx, origin, http),
             _ => Ok(AfterRequest::Complete),
         }
     }
 
-    /// The next request is one a `code` redirect leads to, "Issue another
-    /// request" said: what the protocol changes of it, `method` among it
+    /// The next request is one a redirect leads to, `code` its response's,
+    /// or, without one, the same made again; "Issue another request" said: what the protocol changes of it, `method` among it
     /// (`Curl_http_follow`). Whether it switched to GET.
     pub(crate) fn redirected<H: Host>(
         &self,
         cx: &mut StepCx<'_, H>,
-        code: u16,
+        code: Option<u16>,
         method: &mut Method,
         http: &mut Inherited,
     ) -> bool {

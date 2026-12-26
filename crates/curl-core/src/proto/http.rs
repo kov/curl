@@ -155,12 +155,11 @@ impl Versions {
     }
 }
 
-/// What a final response's challenges offered and led to, its code, and
-/// the origin the request authenticated with.
+/// What a final response's challenges offered and led to, and the
+/// origin the request authenticated with.
 struct Challenged<'r> {
     offered: Offered,
     act: AuthAct,
-    code: u16,
     origin: &'r Peer,
 }
 
@@ -1064,19 +1063,18 @@ impl Request {
     /// challenges are taken out, for the handle to keep.
     fn auth(&mut self) -> Option<Challenged<'_>> {
         let head = self.head.as_mut()?;
-        let code = head.status()?.code;
+        head.status()?;
         let act = *head.meta().auth();
         Some(Challenged {
             offered: head.meta_mut().take_challenges(),
             act,
-            code,
             origin: self.base.peer(),
         })
     }
 
     /// What the complete exchange leads to, decided at its end: a 417 to
     /// an `Expect: 100-continue` or a challenge the request can answer
-    /// has it made again, as a redirect to `url`, its own; a redirect
+    /// has it made again; a redirect
     /// followed is followed; a `Location:` not followed is left for the
     /// engine to keep (C's `req.newurl` and `req.location`, which
     /// `http_on_response` and `Curl_http_auth_act` set as the head
@@ -1087,34 +1085,23 @@ impl Request {
     pub(crate) fn exchanged<H: Host>(
         &mut self,
         cx: &mut StepCx<'_, H>,
-        url: &[u8],
         proxy: Option<&Peer>,
         inherited: &mut Inherited,
     ) -> Result<AfterRequest, ErrorKind> {
-        // A 417 has the request made again without `Expect`, as a
-        // redirect to its own URL.
+        // A 417 has the request made again without `Expect`.
         if self
             .head
             .as_ref()
             .is_some_and(|h| h.meta().expect_refused())
         {
             inherited.no_expect = true;
-            let mut location = Vec::new();
-            location
-                .try_extend_from_slice(url)
-                .map_err(|_| ErrorKind::OutOfMemory)?;
-            return Ok(AfterRequest::Follow {
-                location,
-                code: 417,
-                reload: true,
-            });
+            return Ok(AfterRequest::Again);
         }
         // A 401 or 407 whose challenge the request can answer has it made
         // again.
         if let Some(Challenged {
             offered,
             act,
-            code,
             origin,
         }) = self.auth()
         {
@@ -1132,15 +1119,7 @@ impl Request {
                 .apply(&act, offered, origin, proxy, sspi)
                 .map_err(|OutOfMemory| ErrorKind::OutOfMemory)?;
             if act.again() {
-                let mut location = Vec::new();
-                location
-                    .try_extend_from_slice(url)
-                    .map_err(|_| ErrorKind::OutOfMemory)?;
-                return Ok(AfterRequest::Follow {
-                    location,
-                    code,
-                    reload: true,
-                });
+                return Ok(AfterRequest::Again);
             }
         }
         let copied = |location: &[u8]| {
@@ -1150,10 +1129,9 @@ impl Request {
             Ok(copy)
         };
         if let Some((location, code)) = self.follow() {
-            return Ok(AfterRequest::Follow {
+            return Ok(AfterRequest::Redirect {
                 location: copied(location)?,
                 code,
-                reload: false,
             });
         }
         Ok(match self.location() {
@@ -3593,13 +3571,14 @@ impl Request {
     }
 }
 
-/// The next request is one a `code` redirect leads to, "Issue another
-/// request" said (`Curl_http_follow`): a custom method asked only of the
-/// first URL is dropped, and the method switches to GET where the code
-/// and `CURLOPT_POSTREDIR` say (`follow_switch_get`). Whether it switched.
+/// The next request is one a redirect leads to, `code` its response's, or,
+/// without one, the same made again; "Issue another request" said
+/// (`Curl_http_follow`): a custom method asked only of the first URL is
+/// dropped, and the method switches to GET where the code and
+/// `CURLOPT_POSTREDIR` say (`follow_switch_get`). Whether it switched.
 pub(crate) fn redirected<H: Host>(
     cx: &mut StepCx<'_, H>,
-    code: u16,
+    code: Option<u16>,
     method: &mut Method,
     inherited: &mut Inherited,
 ) -> bool {
@@ -3613,11 +3592,13 @@ pub(crate) fn redirected<H: Host>(
         );
     }
     let http = &cx.easy().options().http;
-    let switched = follow::switches_to_get(code, *method, http.post_redirect);
-    if switched {
-        switch_to_get(cx, code, method, inherited);
+    match code {
+        Some(code) if follow::switches_to_get(code, *method, http.post_redirect) => {
+            switch_to_get(cx, code, method, inherited);
+            true
+        }
+        _ => false,
     }
-    switched
 }
 
 /// The next request asks for a GET (`http_switch_to_get`): traced and the

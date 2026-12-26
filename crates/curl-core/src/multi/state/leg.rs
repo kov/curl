@@ -407,17 +407,34 @@ pub(super) fn keep_redirect_url<H: Host>(
     Ok(())
 }
 
-/// A redirect is followed (`Curl_http_follow`, `FOLLOW_REDIR`): counted,
-/// `location` resolved against the request's URL, and a leg started for
+/// Where a request made after a response goes (`Curl_http_follow`,
+/// `FOLLOW_REDIR`).
+#[derive(Clone, Copy)]
+pub(super) enum Onward<'a> {
+    /// To the location a redirect gave, with its code.
+    To(&'a [u8], u16),
+    /// To the request's own URL again.
+    Again,
+}
+
+/// A redirect is followed, or the request made again: counted, the
+/// location resolved against the request's URL, and a leg started for
 /// it. Past the limit, where it leads is kept and the transfer fails.
 pub(super) fn follow_leg<H: Host>(
     run: &mut Run,
     cx: &mut StepCx<'_, H>,
     proto: &mut ProtoState,
-    location: &[u8],
-    code: u16,
-    reload: bool,
+    onward: Onward<'_>,
 ) -> TransferState {
+    // The URL it had, resolved as a location is.
+    let mut own = Vec::new();
+    let location = match onward {
+        Onward::To(location, _) => location,
+        Onward::Again => match own.try_extend_from_slice(&run.url) {
+            Ok(()) => &own[..],
+            Err(OutOfMemory) => return TransferState::Init.fail(ErrorKind::OutOfMemory),
+        },
+    };
     let options = cx.easy().options();
     let path_as_is = options.url_rules.path_as_is;
     let max = options.http.max_redirects.get();
@@ -465,7 +482,7 @@ pub(super) fn follow_leg<H: Host>(
             Err(e) => return TransferState::Init.fail(e),
         }
     }
-    let url = match follow::resolve(base, location, path_as_is) {
+    let (url, own_port) = match follow::resolve(base, location, path_as_is) {
         Ok(url) => url,
         Err(e) => {
             let kind = url_error(e);
@@ -473,11 +490,17 @@ pub(super) fn follow_leg<H: Host>(
             return TransferState::Init.fail(trace::fail(cx, kind, why));
         }
     };
-    // An absolute URL redirected to is reached on its own port; any other
-    // response has the same URL requested again.
-    if code / 100 == 3 && url::is_absolute(location) {
-        run.course.drop_port();
-    }
+    // A redirect that tells its port is reached on it; a request made
+    // again goes where it went.
+    let code = match onward {
+        Onward::To(_, code) => {
+            if let Some(own_port) = own_port {
+                run.course.drop_port(own_port);
+            }
+            Some(code)
+        }
+        Onward::Again => None,
+    };
     let text = match url.get(Part::Url, GetOptions::NONE) {
         Ok(text) => text,
         Err(e) => return TransferState::Init.fail(url_error(e)),
@@ -497,9 +520,10 @@ pub(super) fn follow_leg<H: Host>(
         return TransferState::Init.fail(e);
     }
     // Parsed again for its leg, as every request's URL is: a location
-    // followed from its text, spaces refused, a reload from the URL as
-    // it was (`this_is_a_follow`).
-    let url = match parse_url(&text, cx.easy().options(), reload) {
+    // followed from its text, spaces refused, one asked for again from
+    // the URL as it was (`this_is_a_follow`).
+    let again = matches!(onward, Onward::Again);
+    let url = match parse_url(&text, cx.easy().options(), again) {
         Ok(url) => url,
         Err(UrlRefused::Rejected(e)) => {
             let why = format_args!("URL rejected: {e}");

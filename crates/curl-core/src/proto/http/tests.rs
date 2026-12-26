@@ -4707,6 +4707,21 @@ fn the_application_s_port_holds_until_an_absolute_redirect() {
     );
 }
 
+/// A redirect that gives a port, though no scheme, goes to that port, not
+/// to the application's; the C build goes to the application's.
+#[test]
+fn a_redirect_with_a_port_and_no_scheme_goes_to_that_port() {
+    let (mut m, talk, _) = server(&[&redirect(302, "//127.0.0.1:1/c"), OK], false);
+    let ran = get(&mut m, "/a", talk, |o| {
+        o.set_url(Some(b"http://127.0.0.1:2/a")).unwrap();
+        o.port = std::num::NonZeroU16::new(PORT);
+        o.http.follow = Follow::All;
+    });
+    assert_eq!(ran.result, Err(ErrorKind::CouldntConnect));
+    let trying = "  Trying 127.0.0.1:1...\n".to_string();
+    assert!(ran.seen.text().contains(&trying), "{:?}", ran.seen.text());
+}
+
 /// The application's port goes where the request goes, not into the URL
 /// a 401's retry traces, the report keeps and a referer names: the C
 /// build traces `'http://127.0.0.1:1/a'` there, its `state.url` read back
@@ -8921,8 +8936,8 @@ fn a_redirect_weighs_the_body_once_at_its_location() {
     }
 }
 
-/// A location without a scheme keeps the port the application applies,
-/// though it names a host: the C build follows `//127.0.0.1/b` on the
+/// A location without a scheme or a port keeps the port the application
+/// applies, though it names a host: the C build follows `//127.0.0.1/b` on the
 /// applied port too, its URL showing none.
 #[test]
 fn a_location_without_a_scheme_keeps_the_applied_port() {

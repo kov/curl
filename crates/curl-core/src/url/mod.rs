@@ -506,6 +506,13 @@ pub(crate) const fn known_index(scheme: &[u8]) -> Option<usize> {
     None
 }
 
+/// The location followed says which port it leads to: a whole URL, its
+/// scheme's if it gives none, or `//` and a host with a port. Any other
+/// leaves the port to what it came from. Made only by resolving one
+/// ([`Url::follow`]).
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct OwnPort(());
+
 /// Whether `url` starts with a scheme and `:` (`Curl_is_absolute_url`,
 /// not guessing).
 pub(crate) fn is_absolute(url: &[u8]) -> bool {
@@ -913,6 +920,19 @@ impl Url {
         self.set_with(what, value, opts, None)
     }
 
+    /// Follow `location` from this URL: `set` it as the whole URL, and
+    /// say whether it told the port it leads to.
+    pub(crate) fn follow(
+        &mut self,
+        location: &[u8],
+        opts: SetOptions,
+    ) -> Result<Option<OwnPort>, UrlErrorKind> {
+        if location.len() > MAX_INPUT {
+            return Err(UrlErrorKind::MalformedInput);
+        }
+        self.set_url(location, opts, None)
+    }
+
     /// `set`, the host of a URL a relative one is resolved against
     /// converted by `idn` where the options ask, as `get_with` returns it.
     pub fn set_with(
@@ -931,7 +951,7 @@ impl Url {
         }
         if what == Part::Url {
             // Looked through for a zero byte as it is parsed.
-            return self.set_url(value, opts, idn);
+            return self.set_url(value, opts, idn).map(|_| ());
         }
         // C sees a NUL-terminated string.
         if value.contains(&0) {
@@ -1024,14 +1044,14 @@ impl Url {
         url: &[u8],
         opts: SetOptions,
         idn: Option<&dyn Idn>,
-    ) -> Result<(), UrlErrorKind> {
+    ) -> Result<Option<OwnPort>, UrlErrorKind> {
         if url.is_empty() {
             // The same URL without its fragment (RFC 3986 section
             // 5.2.2), if this one is whole.
             return match self.get_with(Part::Url, opts.get, idn) {
                 Ok(_) => {
                     self.fragment = None;
-                    Ok(())
+                    Ok(None)
                 }
                 Err(UrlErrorKind::OutOfMemory) => Err(UrlErrorKind::OutOfMemory),
                 Err(_) => Err(UrlErrorKind::MalformedInput),
@@ -1039,7 +1059,8 @@ impl Url {
         }
         let scheme = scheme_of(url, opts.parse.guessing());
         if scheme.is_some() {
-            return self.replace(url, scheme, opts.parse);
+            self.replace(url, scheme, opts.parse)?;
+            return Ok(Some(OwnPort(())));
         }
         // Empty separators are kept: they change where the relative URL
         // goes.
@@ -1052,13 +1073,21 @@ impl Url {
             Ok(base) => self.resolve(&base, url, opts.parse),
             Err(UrlErrorKind::OutOfMemory) => Err(UrlErrorKind::OutOfMemory),
             // Not whole: nothing to be relative to.
-            Err(_) => self.replace(url, None, opts.parse),
+            Err(_) => {
+                self.replace(url, None, opts.parse)?;
+                Ok(Some(OwnPort(())))
+            }
         }
     }
 
     /// `redirect_url`: `rel` resolved against `base`, this URL as text,
     /// replaces this one.
-    fn resolve(&mut self, base: &[u8], rel: &[u8], opts: ParseOptions) -> Result<(), UrlErrorKind> {
+    fn resolve(
+        &mut self,
+        base: &[u8],
+        rel: &[u8],
+        opts: ParseOptions,
+    ) -> Result<Option<OwnPort>, UrlErrorKind> {
         let scheme = self
             .scheme
             .as_ref()
@@ -1108,7 +1137,8 @@ impl Url {
             path_as_is: false,
             ..opts
         };
-        self.replace(&url, scheme_of(&url, opts.guessing()), opts)
+        self.replace(&url, scheme_of(&url, opts.guessing()), opts)?;
+        Ok((new_host && self.port.is_some()).then_some(OwnPort(())))
     }
 
     /// `url_append_query`: `q` after the query there and a `&`, unless it
@@ -3317,7 +3347,7 @@ mod tests {
                 }
             }
             let copy = u.try_clone().unwrap();
-            if let Ok(followed) = crate::proto::http1::follow::resolve(copy, &location, path_as_is) {
+            if let Ok((followed, _)) = crate::proto::http1::follow::resolve(copy, &location, path_as_is) {
                 read_all(&followed, gopts);
             }
             let copy = u.try_clone().unwrap();

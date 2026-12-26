@@ -3,7 +3,7 @@
 
 use crate::error::{ErrorKind, UrlErrorKind, url_error};
 use crate::options::{Method, PostRedir};
-use crate::url::{GetOptions, ParseOptions, Part, SetOptions, Url};
+use crate::url::{GetOptions, OwnPort, ParseOptions, Part, SetOptions, Url};
 
 /// What an HTTP request takes from the requests of its transfer before
 /// it, beyond the method and the first origin, which any protocol's
@@ -108,12 +108,13 @@ fn read_back() -> GetOptions {
 
 /// `location` resolved against `base`, the request's URL, for a redirect
 /// followed (`follow_parse_url`, `FOLLOW_REDIR`): what needs it encoded,
-/// spaces allowed, and only a scheme this build knows.
+/// spaces allowed, and only a scheme this build knows; and whether it
+/// told the port it leads to.
 pub(crate) fn resolve(
     mut base: Url,
     location: &[u8],
     path_as_is: bool,
-) -> Result<Url, UrlErrorKind> {
+) -> Result<(Url, Option<OwnPort>), UrlErrorKind> {
     let follow = SetOptions {
         parse: ParseOptions {
             url_encode: true,
@@ -123,8 +124,8 @@ pub(crate) fn resolve(
         },
         ..SetOptions::NONE
     };
-    base.set(Part::Url, Some(location), follow)?;
-    Ok(base)
+    let port = base.follow(location, follow)?;
+    Ok((base, port))
 }
 
 /// Whether a redirect with `code` turns a request with `method` into a
@@ -181,9 +182,31 @@ mod tests {
         assert_eq!(from("http://h/x", b"foo://u:p@h/a/../b"), "foo://h/b");
     }
 
+    /// A location tells the port it leads to as a whole URL, or after `//`
+    /// and a host; any other leaves it to where it came from.
+    #[test]
+    fn a_location_tells_its_port_or_leaves_it() {
+        for (location, tells) in [
+            ("http://h2/x", true),
+            ("http:/x", true),
+            ("//h2:9000/x", true),
+            ("//h2:80/x", true),
+            ("//h2/x", false),
+            ("/x", false),
+            ("x//h2:9000", false),
+            ("?a=//h2", false),
+            ("#f", false),
+            ("", false),
+        ] {
+            let base = Url::parse(b"http://h/a", ParseOptions::NONE).unwrap();
+            let (_, port) = resolve(base, location.as_bytes(), false).unwrap();
+            assert_eq!(port.is_some(), tells, "{location}");
+        }
+    }
+
     fn followed(location: &[u8], path_as_is: bool) -> String {
         let base = Url::parse(b"http://h/x", ParseOptions::NONE).unwrap();
-        let url = resolve(base, location, path_as_is).unwrap();
+        let (url, _) = resolve(base, location, path_as_is).unwrap();
         String::from_utf8(url.get(Part::Url, GetOptions::NONE).unwrap()).unwrap()
     }
 

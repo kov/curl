@@ -997,8 +997,17 @@ witness: curl-core proto::http::tests::the_application_s_port_holds_until_an_abs
 file: crates/curl-core/src/multi/state/leg.rs
 witness: curl-core proto::http::tests::the_application_s_port_holds_until_an_absolute_redirect
 --- old
-        run.course.drop_port();
+                run.course.drop_port(own_port);
 --- new
+                let _ = own_port;
+
+=== a location with a port after // goes to the application's port
+file: crates/curl-core/src/url/mod.rs
+witness: curl-core proto::http::tests::a_redirect_with_a_port_and_no_scheme_goes_to_that_port
+--- old
+        Ok((new_host && self.port.is_some()).then_some(OwnPort(())))
+--- new
+        Ok(None)
 
 === a host name over 65535 bytes is looked up
 file: crates/curl-core/src/multi/state/leg.rs
@@ -1397,9 +1406,16 @@ witness: curl-core proto::http::tests::a_post_asked_chunked_as_its_request_is_bu
 file: crates/curl-core/src/multi/state/leg.rs
 witness: curl-core proto::http::tests::a_417_retry_keeps_the_application_s_port
 --- old
-    if code / 100 == 3 && url::is_absolute(location) {
+        Onward::Again => None,
+    };
 --- new
-    if !matches!(code, 401 | 407) && url::is_absolute(location) {
+        Onward::Again => {
+            if let Some(own_port) = own_port {
+                run.course.drop_port(own_port);
+            }
+            None
+        }
+    };
 
 === the application's port is told as the URL's
 file: crates/curl-core/src/multi/state/leg.rs
@@ -1546,21 +1562,21 @@ witness: curl-core proto::http::tests::a_netrc_file_is_read_before_the_protocol_
 file: crates/curl-core/src/multi/state.rs
 witness: curl-core proto::http::tests::a_401_answered_is_no_redirect_for_the_protocols
 --- old
-            if !reload {
-                run.course.follow();
+        (AfterRequest::Again, Ok(()), Some(proto)) => follow_leg(run, cx, proto, Onward::Again),
 --- new
-            if !reload || *reload {
-                run.course.follow();
+        (AfterRequest::Again, Ok(()), Some(proto)) => {
+            run.course.follow();
+            follow_leg(run, cx, proto, Onward::Again)
+        }
 
 === a followed Location is not held to the redirect protocols
 file: crates/curl-core/src/multi/state.rs
 witness: curl-core proto::http::tests::a_redirect_goes_only_where_the_option_lets_it
 --- old
-            if !reload {
-                run.course.follow();
+            run.course.follow();
+            follow_leg(run, cx, proto, Onward::To(location, *code))
 --- new
-            if *reload {
-                run.course.follow();
+            follow_leg(run, cx, proto, Onward::To(location, *code))
 
 === the pre-request handler is never told
 file: crates/curl-core/src/multi/state.rs
@@ -1734,7 +1750,7 @@ file: crates/curl-core/src/multi/state/leg.rs
 witness: curl-core proto::http::tests::a_redirect_to_a_user_with_a_space_resolves_and_is_refused
 features: test-util debug-hooks
 --- old
-    let url = match parse_url(&text, cx.easy().options(), reload) {
+    let url = match parse_url(&text, cx.easy().options(), again) {
 --- new
     let url = match parse_url(&text, cx.easy().options(), true) {
 
@@ -2153,6 +2169,13 @@ features: test-util,debug-hooks
 file: crates/curl-core/src/multi/state/leg.rs
 witness: curl-core proto::http::tests::a_probe_let_through_is_made_again_on_the_application_s_port
 --- old
-    if code / 100 == 3 && url::is_absolute(location) {
+        Onward::Again => None,
+    };
 --- new
-    if url::is_absolute(location) {
+        Onward::Again => {
+            if let Some(own_port) = own_port {
+                run.course.drop_port(own_port);
+            }
+            None
+        }
+    };

@@ -1313,6 +1313,17 @@ so: weaknesses kept because C has them.
   `a_redirect_s_ftp_server_is_sent_no_account_or_alternative`
   (`crates/curl-core/src/proto/ftp/tests.rs`).
 
+## Redirects C sends to the application's port
+
+- **A redirect to `//host:port/` goes to that port.** `CURLOPT_PORT` goes over the port of each
+  request until a redirect gives an absolute URL. C takes only one with a scheme for that
+  (`Curl_is_absolute_url`), so with the option set `Location: //host:9000/x` is requested on the
+  application's port, while the trace and `CURLINFO_EFFECTIVE_URL` say 9000. Here a location that
+  gives a port is reached on it, with a scheme or not. One that names a host alone
+  (`//host/x`) keeps the application's port, as in C. Run on the C build 2026-12-26. Pinned by
+  `a_redirect_with_a_port_and_no_scheme_goes_to_that_port` and
+  `a_location_without_a_scheme_keeps_the_applied_port` (`crates/curl-core/src/proto/http/tests.rs`).
+
 ## Proxy headers C takes for the server's
 
 - **`--etag-save` saves no ETag from a proxy's answer to `CONNECT`.** C's tool saves the ETag of

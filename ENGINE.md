@@ -940,7 +940,8 @@ pub(crate) struct Run {              // created at add, dropped at removal
     first: FirstOrigin,              // the first request's origin (state.initial_origin)
     asked: AskedBy,                  // the application, or a push: never retried (set.never_retry)
     method: Method,                  // the method, as a redirect changed it (state.httpreq)
-    allow_port: bool,                // CURLOPT_PORT still applies (state.allow_port)
+    course: Course,                  // whether a redirect was followed, and one told its own port,
+                                     // so that CURLOPT_PORT applies no more (state.allow_port)
     http: follow::Inherited,         // what HTTP's next request takes, HTTP's alone: HTTP/1.0
                                      // seen, Expect refused, the custom method dropped
 }
@@ -1077,7 +1078,8 @@ enum Ending { Ahead, Waiting { premature: bool }, Cut }  // multi_done not begun
 enum Reached { Short, Exchanged }     // Exchanged: the exchange ran to its end
 pub(crate) enum AfterRequest { Complete, Nothing, // Nothing: a wildcard download with no more to get
                                Retry(Result<(), ErrorKind>),  // what the protocol's end is told
-                               Follow { location: Vec<u8>, code: u16, reload: bool },
+                               Redirect { location: Vec<u8>, code: u16 },
+                               Again,     // the same URL: a challenge answered, or without `Expect:`
                                Unfollowed(Vec<u8>) }  // a place noted, not gone to (FOLLOW_FAKE)
                                                   // the protocol's `exchanged` decides it
 pub(crate) struct Completed { outcome: Result<(), ErrorKind> }  // its message: the Tally's
@@ -5245,7 +5247,7 @@ credentials, or kept as given if it does not resolve, into `report.redirect_url`
 A Location is followed when it came with a 3xx and following is on (C's `req.newurl`), decided
 by the head parser as it takes the line and handed to the engine by HTTP's `exchanged` (§3.1). Its body is not delivered: on a connection that closes
 the response ends at its head (`Framing::Abandoned`), on a kept one the body is read and dropped.
-A complete exchange ends `Done { next: AfterRequest::Follow(location) }`; the Done step releases
+A complete exchange ends `Done { next: AfterRequest::Redirect }`; the Done step releases
 the connection first, then `follow_leg` checks the limit (past it, FOLLOW_FAKE's URL is kept and
 the transfer fails TooManyRedirects), counts the redirect in the report (C's
 `state.followlocation`, which is also what "this is a follow" means), resolves the location as
@@ -5308,7 +5310,8 @@ parsed URL and its text as the text URL (`Curl_pretransfer` into `STRING_SET_URL
 `CURLOPT_URL` leaves reported); it is reached only inside a closure, so no borrow of it outlives
 the read.
 `Options::port` replaces the port of that first URL, and of each leg after, until a redirect
-leads to an absolute URL (`Run::allow_port`); as C sets it only in `state.uh`, it goes into
+tells its own: a whole URL, or `//host:port`, and never a request made again
+(`Course::drop_port`, which takes the resolver's word for it, `url::OwnPort`); as C sets it only in `state.uh`, it goes into
 where the request goes and what a relative redirect resolves against (`request_url`), never into
 `Run::url`, so the URL a retry traces, the report keeps and a referer names is the one asked for. The referer a request sends is the report's (`state.referer`): the application's, copied
 at the transfer's start, until a redirect followed with AUTOREFERER replaces it with the URL it

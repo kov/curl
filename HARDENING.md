@@ -111,7 +111,11 @@ So:
   type and named in the comparison with its reason (the login options, `RouteCold::login_options`,
   a login property upstream documents as not affecting reuse);
 - a requirement the connection did not meet (a host key check, the SASL mechanisms allowed)
-  gets a new connection, even where C reuses; the login options are not such a requirement.
+  gets a new connection, even where C reuses; the login options are not such a requirement;
+- a connection a library makes for itself (libldap's own, `proto/ldap/local.rs`) is handed every
+  setting the transfer has for its peer. The checks on our own connections do not run on it, so a
+  setting the library cannot take, or refuses, fails the transfer before anything secret is
+  sent (`refuse_ungivable`).
 
 The same holds for every cache shared between transfers: whatever shaped a cached CA store,
 TLS session or pooled connection is part of what the cache is keyed and compared by, or the

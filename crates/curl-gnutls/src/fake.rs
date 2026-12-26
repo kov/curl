@@ -65,6 +65,8 @@ pub(crate) struct World {
     pub(crate) early_accepted: bool,
     pub(crate) max_early: usize,
     pub(crate) data: &'static [u8],
+    /// The NewSessionTicket message each ticket comes in.
+    pub(crate) ticket: &'static [u8],
     pub(crate) chain: Option<Vec<&'static [u8]>>,
     pub(crate) status: Result<u32, Rc>,
     pub(crate) stapled: Stapled,
@@ -96,6 +98,7 @@ impl Default for World {
             early_accepted: false,
             max_early: 0,
             data: b"",
+            ticket: b"\0\0\x0e\x10ticket",
             chain: Some(vec![LEAF]),
             status: Ok(0),
             stapled: Stapled::Status(sys::GNUTLS_OCSP_CERT_GOOD as u32),
@@ -327,10 +330,15 @@ impl FakeSession {
                     return bytes.len() as isize;
                 }
                 Act::Hook(kind, incoming) => {
+                    let (version, msg) = {
+                        let w = self.w();
+                        (w.version, w.ticket)
+                    };
+                    call.handshake_message_due(kind, version, msg);
                     if call.handshake_message(kind, incoming) {
-                        let (data, version, early) = {
+                        let (data, early) = {
                             let w = self.w();
-                            (w.data.to_vec(), w.version, w.max_early)
+                            (w.data.to_vec(), w.max_early)
                         };
                         let chain = self.w().chain.clone().map(Vec::into_iter);
                         call.keep_ticket(library::Saved {

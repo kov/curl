@@ -16,6 +16,7 @@
 use std::ffi::CStr;
 use std::fmt;
 use std::io;
+use std::time::Duration;
 
 use curl_core::conn::io::{Recv, Sent};
 use curl_core::error::ErrorKind;
@@ -350,6 +351,10 @@ pub(crate) struct Call<'s, 'a, C> {
     pub(crate) alpn: Option<Chosen>,
     /// A QUIC session's transport parameters, for the sessions it keeps.
     pub(crate) quic_params: Option<QuicParams<'s>>,
+    /// How long the last session ticket the peer sent is good for, if it
+    /// said (`ticket_life`): the session is had once the library handled
+    /// the message, or before TLS 1.3 at the end of the handshake.
+    pub(crate) life: Option<Duration>,
 }
 
 impl<C> Call<'_, '_, C> {
@@ -440,6 +445,15 @@ impl<C> Call<'_, '_, C> {
         moved
     }
 
+    /// The library is about to handle the handshake message `msg` of type
+    /// `kind`, in a connection of `version`: what a session ticket says of
+    /// its lifetime is read here, as the library does not tell it.
+    pub(crate) fn handshake_message_due(&mut self, kind: u32, version: i32, msg: &[u8]) {
+        if kind == crate::sys::GNUTLS_HANDSHAKE_NEW_SESSION_TICKET {
+            self.life = ticket_life(version, msg);
+        }
+    }
+
     /// The library handled a handshake message of type `kind`, the
     /// peer's if `incoming` (`gtls_handshake_cb`; over QUIC,
     /// `quic_gtls_handshake_cb`): whether it is a session ticket the
@@ -466,7 +480,7 @@ impl<C> Call<'_, '_, C> {
             Some(params) => (Some(Chosen::H3), params()),
             None => (self.alpn, None),
         };
-        keep_ticket(self.io.cx(), saved, alpn, params);
+        keep_ticket(self.io.cx(), saved, self.life, alpn, params);
     }
 
     /// The library tells of a secret (`keylog_callback`): written with
@@ -524,6 +538,16 @@ pub(crate) fn chain_until<'c>(chain: Option<impl Iterator<Item = &'c [u8]>>) -> 
         .fold(PeerUntil::UNSEEN, PeerUntil::and_cert)
 }
 
+/// How long the peer says the ticket it sent in the NewSessionTicket
+/// message `msg`, with no handshake header, is good for: its first field,
+/// in seconds, which before TLS 1.3 may be 0 for no word of it (RFC 8446
+/// 4.6.1, RFC 5077 3.3).
+pub(crate) fn ticket_life(version: i32, msg: &[u8]) -> Option<Duration> {
+    let secs = u32::from_be_bytes(*msg.first_chunk::<4>()?);
+    (secs != 0 || version >= crate::sys::GNUTLS_TLS1_3)
+        .then(|| Duration::from_secs(u64::from(secs)))
+}
+
 /// A session the library gave to resume.
 pub(crate) struct Saved {
     /// The library's form of it, empty if it gave none.
@@ -536,13 +560,15 @@ pub(crate) struct Saved {
     pub(crate) peer_until: PeerUntil,
 }
 
-/// Keep the session `saved`, agreed `alpn`, with the QUIC transport
+/// Keep the session `saved`, good for `life` if its peer said how long
+/// (`ticket_life`), agreed `alpn`, with the QUIC transport
 /// parameters `params`, if any, in the transfer's cache
 /// (`Curl_gtls_cache_session`), unless it keeps none or the library gave
 /// none.
 pub(crate) fn keep_ticket(
     io: &mut TlsCx<'_>,
     saved: Saved,
+    life: Option<Duration>,
     alpn: Option<Chosen>,
     params: Option<Vec<u8>>,
 ) {
@@ -560,13 +586,11 @@ pub(crate) fn keep_ticket(
         "get session id (len={}, alpn={name}, earlymax={early_max}) and store in cache",
         data.len()
     ));
-    let ticket = TlsTicket::new(
-        data,
-        ietf_version(version),
-        alpn,
-        early_max,
-        Expiry::NotSaid,
-    );
+    let expiry = match life {
+        Some(life) => Expiry::after(io.unix_time(), life),
+        None => Expiry::NotSaid,
+    };
+    let ticket = TlsTicket::new(data, ietf_version(version), alpn, early_max, expiry);
     let ticket = match params {
         Some(params) => ticket.with_quic_params(params),
         None => ticket,

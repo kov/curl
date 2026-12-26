@@ -433,18 +433,17 @@ unsafe extern "C" fn pull(p: *mut c_void, buf: *mut c_void, len: usize) -> isize
     answer(session, moved)
 }
 
-/// The library handled a handshake message (`gtls_handshake_cb`): a
-/// session ticket is kept.
+/// The library is about to handle a handshake message, which says how long
+/// a session ticket is good for; or handled one (`gtls_handshake_cb`): a
+/// session ticket is kept. Only the first is handed the message whole: a
+/// TLS 1.3 ticket's has been read up to its extensions by the second.
 unsafe extern "C" fn hook(
     session: sys::gnutls_session_t,
     htype: c_uint,
     when: c_uint,
     incoming: c_uint,
-    _msg: *const sys::gnutls_datum_t,
+    msg: *const sys::gnutls_datum_t,
 ) -> c_int {
-    if when == 0 {
-        return 0;
-    }
     // SAFETY: the session the library calls back for.
     let p = unsafe { sys::gnutls_transport_get_ptr(session) };
     // SAFETY: called back during `with_call` or `drive`, or with no call:
@@ -452,6 +451,17 @@ unsafe extern "C" fn hook(
     let Some(slot) = (unsafe { slot_of(p) }) else {
         return 0;
     };
+    if when == 0 {
+        // SAFETY: the library's datum, or null, alive for the callback.
+        let msg = unsafe { msg.as_ref() }.map_or(&[][..], |m| {
+            // SAFETY: as above.
+            unsafe { datum(m) }
+        });
+        // SAFETY: the session, inside its callback.
+        let version = unsafe { sys::gnutls_protocol_get_version(session) };
+        slot.call.handshake_message_due(htype, version, msg);
+        return 0;
+    }
     if slot.call.handshake_message(htype, incoming != 0) {
         // Out of memory, the session is not kept, as C goes on without.
         // SAFETY: the session, inside its callback.
@@ -674,7 +684,7 @@ impl library::Session for Session {
             sys::gnutls_handshake_set_hook_function(
                 s,
                 sys::GNUTLS_HANDSHAKE_ANY,
-                sys::GNUTLS_HOOK_POST,
+                sys::GNUTLS_HOOK_BOTH,
                 Some(hook),
             );
         }
@@ -692,7 +702,7 @@ impl library::Session for Session {
                 sys::gnutls_handshake_set_hook_function(
                     s,
                     sys::GNUTLS_HANDSHAKE_ANY,
-                    sys::GNUTLS_HOOK_POST,
+                    sys::GNUTLS_HOOK_BOTH,
                     Some(hook),
                 );
             }
@@ -1173,8 +1183,19 @@ impl library::Cert for Cert {
 #[cfg(test)]
 mod tests {
     use curl_alloc::TryArc;
+    use curl_core::conn::io::Recv;
     use curl_core::options::{ColdGroup as _, TlsOptions};
-    use curl_core::tls::{CaDefaults, Kept, TlsIdentity, TlsIo, TlsOrigin, Wire};
+    use curl_core::tls::{
+        Alpn, CaDefaults, Kept, Shaken, TlsIdentity, TlsIo, TlsOrigin, TlsPeer, TlsPeerKind,
+        TlsSession as _, TlsShared, Wire,
+    };
+    use openssl::asn1::Asn1Time;
+    use openssl::ec::{EcGroup, EcKey};
+    use openssl::hash::MessageDigest;
+    use openssl::nid::Nid;
+    use openssl::pkey::PKey;
+    use openssl::ssl::{Ssl, SslContext, SslMethod, SslStream, SslVersion};
+    use openssl::x509::{X509, X509Name};
 
     use super::*;
     use crate::library::{Call, Gnutls as _, IoResult, Reach, Session as _};
@@ -1213,6 +1234,7 @@ mod tests {
                 io_result: IoResult::Ok,
                 trust: None,
                 trust_ready: true,
+                life: None,
                 keylog: None,
                 alpn: None,
                 quic_params: None,
@@ -1222,5 +1244,111 @@ mod tests {
         // An alert record: a warning, close_notify.
         let sent = wire.sent();
         assert_eq!((sent[0], &sent[3..]), (21, &[0, 2, 1, 0][..]), "{sent:?}");
+    }
+
+    /// The server's end of `Wire`: reads what the client sent, from the
+    /// `usize`th byte on.
+    struct Far<'w>(&'w Wire, usize);
+
+    impl std::io::Read for Far<'_> {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            let sent = self.0.sent();
+            let n = buf.len().min(sent.len() - self.1);
+            if n == 0 {
+                return Err(std::io::ErrorKind::WouldBlock.into());
+            }
+            buf[..n].copy_from_slice(&sent[self.1..self.1 + n]);
+            self.1 += n;
+            Ok(n)
+        }
+    }
+
+    impl std::io::Write for Far<'_> {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.0.incoming.lock().unwrap().extend(buf);
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    /// An OpenSSL server of `version` alone, with a certificate it signed
+    /// itself.
+    fn server(version: SslVersion) -> SslContext {
+        let key = PKey::from_ec_key(
+            EcKey::generate(&EcGroup::from_curve_name(Nid::X9_62_PRIME256V1).unwrap()).unwrap(),
+        )
+        .unwrap();
+        let mut name = X509Name::builder().unwrap();
+        name.append_entry_by_text("CN", "example.com").unwrap();
+        let name = name.build();
+        let mut cert = X509::builder().unwrap();
+        cert.set_version(2).unwrap();
+        cert.set_subject_name(&name).unwrap();
+        cert.set_issuer_name(&name).unwrap();
+        cert.set_pubkey(&key).unwrap();
+        cert.set_not_before(&Asn1Time::days_from_now(0).unwrap())
+            .unwrap();
+        cert.set_not_after(&Asn1Time::days_from_now(30).unwrap())
+            .unwrap();
+        cert.sign(&key, MessageDigest::sha256()).unwrap();
+        let mut ctx = SslContext::builder(SslMethod::tls_server()).unwrap();
+        ctx.set_min_proto_version(Some(version)).unwrap();
+        ctx.set_max_proto_version(Some(version)).unwrap();
+        ctx.set_certificate(&cert.build()).unwrap();
+        ctx.set_private_key(&key).unwrap();
+        ctx.build()
+    }
+
+    /// The library hands the hook a ticket's message whole before it
+    /// handles it, not after: an OpenSSL server's tickets are kept for the
+    /// two hours it says, not the day of one that does not say, nor for
+    /// what the bytes left of the message would read as.
+    #[test]
+    #[cfg_attr(miri, ignore = "calls GnuTLS")]
+    fn a_real_ticket_is_kept_as_long_as_its_server_says() {
+        for version in [SslVersion::TLS1_3, SslVersion::TLS1_2] {
+            let mut id = TlsIdentity::for_tests(
+                false,
+                false,
+                TlsOptions::NONE,
+                CaDefaults::NONE,
+                TlsOrigin::First,
+            );
+            id.options.session_cache = true;
+            let id = TryArc::try_new(id).unwrap();
+            let peer = TlsPeer {
+                name: b"example.com",
+                kind: TlsPeerKind::Name,
+                port: 443,
+                early_data: false,
+                ech_configs: None,
+            };
+            let shared = TlsShared::testing();
+            let mut client =
+                crate::session::Session::new(&Real, &id, &peer, Alpn::Http11, &shared, None)
+                    .unwrap();
+            let wire = Wire::default();
+            let mut kept = Kept::new();
+            let ctx = server(version);
+            let mut server = SslStream::new(Ssl::new(&ctx).unwrap(), Far(&wire, 0)).unwrap();
+            let (mut near, mut far) = (false, false);
+            for _ in 0..10 {
+                near = near
+                    || TlsIo::testing(&id, b"example.com", &mut kept, &wire, |io| {
+                        matches!(client.handshake(io).unwrap(), Shaken::Done(_))
+                    });
+                far = far || server.accept().is_ok();
+            }
+            assert!(near && far, "{version:?}: {:#?}", kept.notes.0);
+            // TLS 1.3's tickets come after the handshake.
+            let mut buf = [0u8; 8];
+            let valid = TlsIo::testing(&id, b"example.com", &mut kept, &wire, |io| {
+                assert!(matches!(client.recv(io, &mut buf), Ok(Recv::WouldBlock)));
+                io.take_session().map(|t| t.valid_until())
+            });
+            assert_eq!(valid, Some(7200), "{version:?}: {:#?}", kept.notes.0);
+        }
     }
 }

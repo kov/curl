@@ -1642,6 +1642,17 @@ so: weaknesses kept because C has them.
   (`crates/curl-core/src/proto/http/tests.rs`) and
   `the_application_s_authorization_is_the_route_s`
   (`crates/curl-core/src/proto/http1/tunnel/tests.rs`).
+- **A GnuTLS ticket is kept only as long as its server says it is good.** GnuTLS tells an
+  application nothing of a ticket's lifetime, and C keeps each as one with none given, for a day.
+  Past the server's word GnuTLS does not offer the ticket, but a handshake put off to send early
+  data under it (`CURLSSLOPT_EARLYDATA`) then fails: `gnutls_handshake()` answers `The request is
+  invalid` and the transfer ends with 35. Here the lifetime is read from the NewSessionTicket
+  message before GnuTLS handles it, and the transfer after it makes a full handshake. Measured
+  2026-12-26 with GnuTLS 3.8.13 and a TLS 1.3 server whose tickets live 2 seconds, two transfers 5
+  seconds apart with `--tls-earlydata`: C fails the second with 35; within the lifetime both send
+  their early data. Pinned by `a_ticket_is_kept_as_long_as_its_peer_says_it_is_good`
+  (`crates/curl-gnutls/src/tests.rs`) and, over the real library,
+  `a_real_ticket_is_kept_as_long_as_its_server_says` (`src/gnutls.rs`).
 - **A TLS session is not resumed past the certificates that verified its peer.** A resumed
   session shows no certificate, and gives new sessions in turn, so C goes on accepting a server
   whose certificate has expired as long as it keeps reconnecting. Here a session is kept no

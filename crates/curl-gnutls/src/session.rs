@@ -11,6 +11,7 @@
 use std::ffi::CStr;
 use std::io;
 use std::num::NonZeroUsize;
+use std::time::Duration;
 
 use curl_alloc::{OutOfMemory, TryArc, TryVec as _};
 use curl_core::conn::io::Recv;
@@ -79,6 +80,9 @@ pub(crate) struct Session<G: Gnutls> {
     made: Option<Instant>,
     /// The credentials' anchors are set up (`trust_setup`).
     pub(crate) trust_ready: bool,
+    /// How long the last session ticket the peer sent is good for, if it
+    /// said (`Call::life`).
+    life: Option<Duration>,
     pub(crate) identity: TryArc<TlsIdentity>,
     /// What the library keeps for the multi, until the trust is set up.
     shared: Option<TlsShared>,
@@ -130,6 +134,7 @@ impl<G: Gnutls> Session<G> {
             creds: None,
             made: None,
             trust_ready: false,
+            life: None,
             identity: identity.clone(),
             shared: Some(shared.clone()),
             names,
@@ -201,6 +206,7 @@ impl<G: Gnutls> Session<G> {
             creds,
             made,
             trust_ready,
+            life,
             identity,
             shared,
             keylog,
@@ -223,6 +229,7 @@ impl<G: Gnutls> Session<G> {
             io_result: IoResult::Ok,
             trust: Some(&mut setup),
             trust_ready: *trust_ready,
+            life: *life,
             keylog,
             alpn: *negotiated,
             quic_params: None,
@@ -230,6 +237,7 @@ impl<G: Gnutls> Session<G> {
         let r = op(gs, &mut call);
         let (ready, result) = (call.trust_ready, call.io_result);
         *trust_ready = ready;
+        *life = call.life;
         if ready {
             self.shared = None;
         }
@@ -662,7 +670,7 @@ impl<G: Gnutls> Session<G> {
                 early_max: early,
                 peer_until: until,
             };
-            library::keep_ticket(io, saved, self.negotiated, None);
+            library::keep_ticket(io, saved, self.life, self.negotiated, None);
         }
         Ok(checked)
     }

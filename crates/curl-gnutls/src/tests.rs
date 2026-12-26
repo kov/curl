@@ -1516,6 +1516,8 @@ fn a_session_kept_is_good_as_long_as_its_peer_s_chain() {
             version,
             data: b"ticket",
             chain: Some(chain.to_vec()),
+            // Good for a day, as one that does not say is.
+            ticket: b"",
             ..World::default()
         });
         let shared = TlsShared::testing();
@@ -1584,6 +1586,43 @@ fn ticket_13(lib: &'static Fake, id: &TryArc<TlsIdentity>, kept: &mut Kept, shar
     let mut buf = [0u8; 8];
     let r = with_io(&mut s, id, kept, &wire, |s, io| s.recv(io, &mut buf));
     assert!(matches!(r, Ok(Recv::WouldBlock)));
+}
+
+/// A ticket is kept for as long as its peer says it is good, which GnuTLS
+/// tells only in the message the ticket comes in; TLS 1.2 may say it does
+/// not say, and a message cut short does not. A handshake that resumes one
+/// past it and sends early data fails (DIVERGENCE.md).
+#[test]
+fn a_ticket_is_kept_as_long_as_its_peer_says_it_is_good() {
+    let kept_until = |ticket: &'static [u8]| {
+        let lib = Fake::new(World {
+            alpn: b"h2",
+            data: b"ticket-13",
+            ticket,
+            ..World::default()
+        });
+        let shared = TlsShared::testing();
+        let id = identity(|i| i.options.session_cache = true);
+        let mut kept = Kept::new();
+        ticket_13(lib, &id, &mut kept, &shared);
+        TlsIo::testing(&id, HOST, &mut kept, &Wire::default(), |io| {
+            io.take_session()
+        })
+        .expect("kept")
+        .valid_until()
+    };
+    assert_eq!(kept_until(b"\0\0\0\x02ticket"), 2);
+    assert_eq!(kept_until(b"\0\0\x0e\x10ticket"), 3600);
+    let day = 24 * 60 * 60;
+    assert_eq!(kept_until(b"\0\0\x0e"), day, "none said");
+
+    use crate::library::ticket_life;
+    let (tls12, tls13) = (sys::GNUTLS_TLS1_3 - 1, sys::GNUTLS_TLS1_3);
+    let secs = |s| Some(std::time::Duration::from_secs(s));
+    assert_eq!(ticket_life(tls13, b"\0\0\0\0"), secs(0));
+    assert_eq!(ticket_life(tls12, b"\0\0\0\0"), None);
+    assert_eq!(ticket_life(tls12, b"\0\0\0\x05"), secs(5));
+    assert_eq!(ticket_life(tls13, b"\xff\xff\xff\xff"), secs(0xffff_ffff));
 }
 
 /// A session a peer gives before it is checked is kept only once it is:

@@ -120,6 +120,7 @@ where
             io_result: IoResult::Ok,
             trust: None,
             trust_ready: s.trust_ready,
+            life: None,
             keylog,
             alpn: Some(Chosen::H3),
             quic_params: Some(params),

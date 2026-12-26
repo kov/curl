@@ -315,3 +315,41 @@ witness: curl-gnutls tests::early_data_waits_where_the_library_does_and_goes_on_
 --- new
                 if n == sys::GNUTLS_E_AGAIN as isize {
                     return Ok(Shook::Waits(On::Recv.into()));
+
+=== a GnuTLS ticket is kept a day whatever its peer says
+file: crates/curl-gnutls/src/library.rs
+witness: curl-gnutls tests::a_ticket_is_kept_as_long_as_its_peer_says_it_is_good
+--- old
+        Some(life) => Expiry::after(io.unix_time(), life),
+--- new
+        Some(_) => Expiry::NotSaid,
+
+=== a GnuTLS ticket's lifetime is read from what the library left of its message
+file: crates/curl-gnutls/src/gnutls.rs
+witness: curl-gnutls gnutls::tests::a_real_ticket_is_kept_as_long_as_its_server_says
+--- old
+        slot.call.handshake_message_due(htype, version, msg);
+        return 0;
+    }
+--- new
+        let _ = (version, msg);
+        return 0;
+    }
+    if htype == sys::GNUTLS_HANDSHAKE_NEW_SESSION_TICKET {
+        // SAFETY: as above.
+        let msg = unsafe { msg.as_ref() }.map_or(&[][..], |m| {
+            // SAFETY: as above.
+            unsafe { datum(m) }
+        });
+        // SAFETY: as above.
+        let version = unsafe { sys::gnutls_protocol_get_version(session) };
+        slot.call.handshake_message_due(htype, version, msg);
+    }
+
+=== a GnuTLS ticket's lifetime is lost by the end of a TLS 1.2 handshake
+file: crates/curl-gnutls/src/session.rs
+witness: curl-gnutls gnutls::tests::a_real_ticket_is_kept_as_long_as_its_server_says
+--- old
+        *life = call.life;
+--- new
+        *life = None;

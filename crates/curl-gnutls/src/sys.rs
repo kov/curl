@@ -99,7 +99,8 @@ pub(crate) const GNUTLS_X509_FMT_PEM: c_int = 1;
 pub(crate) const GNUTLS_ALPN_MANDATORY: c_uint = 1;
 pub(crate) const GNUTLS_HANDSHAKE_ANY: c_uint = c_uint::MAX;
 pub(crate) const GNUTLS_HANDSHAKE_NEW_SESSION_TICKET: c_uint = 4;
-pub(crate) const GNUTLS_HOOK_POST: c_int = 1;
+/// Before the library handles a handshake message, and after.
+pub(crate) const GNUTLS_HOOK_BOTH: c_int = -1;
 pub(crate) const GNUTLS_SFLAGS_EARLY_DATA: c_uint = 1 << 10;
 pub(crate) const GNUTLS_VERIFY_ALLOW_X509_V1_CA_CRT: c_uint = 0;
 
@@ -454,7 +455,7 @@ mod tests {
             GNUTLS_ALPN_MANDATORY.into(),
             GNUTLS_HANDSHAKE_ANY.into(),
             GNUTLS_HANDSHAKE_NEW_SESSION_TICKET.into(),
-            GNUTLS_HOOK_POST.into(),
+            GNUTLS_HOOK_BOTH.into(),
             GNUTLS_SFLAGS_EARLY_DATA.into(),
             GNUTLS_VERIFY_ALLOW_X509_V1_CA_CRT.into(),
             GNUTLS_CERT_INVALID.into(),

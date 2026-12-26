@@ -28,6 +28,8 @@ cc = "1.10.0"
 [dev-dependencies]
 # The multi's clock, given as the tests give it.
 curl-core = { path = "../curl-core", features = ["test-util"] }
+# The server a real ticket comes from.
+openssl = "0.10.82"
 
 [lints]
 workspace = true

@@ -24,6 +24,7 @@ use curl_core::ldap::{
     MsgId, NoName, Opened, OwnFailure, Scope, Search, SspiMethod, UrlError, Version, WinBind,
     WinLdapSession, parse_url_low,
 };
+use curl_core::options::Zeroed;
 use windows_sys::Win32::Networking::Ldap as sys;
 use windows_sys::Win32::Security::Authentication::Identity::{
     SEC_WINNT_AUTH_IDENTITY_EXA, SEC_WINNT_AUTH_IDENTITY_EXW, SEC_WINNT_AUTH_IDENTITY_VERSION,
@@ -364,11 +365,11 @@ impl WinLdapSession for Session {
                     // A login C cannot convert fails as if memory ran out.
                     let (Ok(Some(user)), Ok(Some(password))) = (
                         wide_terminated(c_text(user)),
-                        wide_terminated(c_text(password)),
+                        wide_terminated(c_text(password)).map(|p| p.map(Zeroed::new)),
                     ) else {
                         return NO_MEMORY;
                     };
-                    let Ok(mut identity) = Identity::new(&user, &password) else {
+                    let Ok(mut identity) = Identity::new(&user, &password[..]) else {
                         return NO_MEMORY;
                     };
                     let mut c = identity.wide();
@@ -477,7 +478,8 @@ impl Unit for u16 {}
 struct Identity<T: Unit> {
     user: Vec<T>,
     domain: Vec<T>,
-    password: Vec<T>,
+    /// Zeroed as it goes (`Curl_sspi_free_identity`).
+    password: Zeroed<Vec<T>>,
 }
 
 impl<T: Unit> Identity<T> {
@@ -500,7 +502,7 @@ impl<T: Unit> Identity<T> {
         Ok(Identity {
             user: z(user)?,
             domain: z(domain)?,
-            password: z(password)?,
+            password: Zeroed::new(z(password)?),
         })
     }
 }
@@ -552,15 +554,6 @@ impl Identity<u16> {
 fn c_text<T: Copy + Default + PartialEq>(s: &[T]) -> &[T] {
     let end = s.iter().position(|&u| u == T::default()).unwrap_or(s.len());
     &s[..end]
-}
-
-impl<T: Unit> Drop for Identity<T> {
-    /// The password wiped, as C's `Curl_sspi_free_identity` wipes it.
-    fn drop(&mut self) {
-        self.password.fill(T::default());
-        // Kept from being optimised away as a write never read.
-        core::hint::black_box(&self.password);
-    }
 }
 
 /// A string the library made, freed as it is dropped: the ANSI calls'

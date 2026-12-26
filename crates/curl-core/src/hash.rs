@@ -368,6 +368,57 @@ impl<B: AsMut<[u8]>> Drop for Secret<B> {
     }
 }
 
+/// What can be overwritten with zeroes where it is.
+pub trait Zero {
+    fn zero(&mut self);
+}
+
+impl<T: Copy + Default> Zero for Vec<T> {
+    fn zero(&mut self) {
+        self.fill(T::default());
+        // Kept from being optimised away as a write never read.
+        std::hint::black_box(self);
+    }
+}
+
+impl<Z: Zero> Zero for &mut Z {
+    fn zero(&mut self) {
+        (**self).zero();
+    }
+}
+
+/// A secret in the form a system's library takes it, bytes ended by a
+/// zero or UTF-16 units, zeroed as it is dropped where [`Secret`] holds
+/// bytes alone. Made at its whole length: its units are lent, in place,
+/// and it does not grow.
+pub struct Zeroed<Z: Zero>(Z);
+
+impl<Z: Zero> Zeroed<Z> {
+    pub fn new(units: Z) -> Zeroed<Z> {
+        Zeroed(units)
+    }
+}
+
+impl<T: Copy + Default> std::ops::Deref for Zeroed<Vec<T>> {
+    type Target = [T];
+
+    fn deref(&self) -> &[T] {
+        &self.0
+    }
+}
+
+impl<T: Copy + Default> std::ops::DerefMut for Zeroed<Vec<T>> {
+    fn deref_mut(&mut self) -> &mut [T] {
+        &mut self.0
+    }
+}
+
+impl<Z: Zero> Drop for Zeroed<Z> {
+    fn drop(&mut self) {
+        self.0.zero();
+    }
+}
+
 /// Compared as secrets are, every byte whatever the first difference
 /// (`Curl_timestrcmp`): what a URL holds is compared whole.
 impl PartialEq for Secret<Vec<u8>> {
@@ -632,6 +683,21 @@ mod tests {
         let mut grown = vec![7u8; 5];
         drop(Secret::new(&mut grown));
         assert_eq!(grown, [0; 5]);
+    }
+
+    /// A secret's units for a system library are zeroed as they are
+    /// dropped, bytes or UTF-16.
+    #[test]
+    fn a_library_s_secret_is_zeroed_as_it_is_dropped() {
+        let mut bytes = b"pass\0".to_vec();
+        drop(Zeroed::new(&mut bytes));
+        assert_eq!(bytes, [0; 5]);
+        let mut wide: Vec<u16> = "p\u{e9}ss\0".encode_utf16().collect();
+        drop(Zeroed::new(&mut wide));
+        assert_eq!(wide, [0; 5]);
+        let mut lent = Zeroed::new(vec![1u16, 2]);
+        lent[0] = 3;
+        assert_eq!(lent[..], [3, 2]);
     }
 
     /// A secret made of parts, or grown in its room, stays where it was

@@ -23,7 +23,7 @@ use crate::time::TimeLimit;
 use crate::url::SharedUrl;
 
 pub use crate::auth::gate::ForOrigin;
-pub use crate::hash::Secret;
+pub use crate::hash::{Secret, Zero, Zeroed};
 pub use crate::proto::http1::request::{UserHeaders, Version as HttpVersion};
 
 /// Every option of a transfer. The default sets nothing and allocates

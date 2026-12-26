@@ -10,6 +10,7 @@ use core::ffi::c_void;
 use core::ptr::{self, NonNull};
 
 use curl_alloc::{OutOfMemory, TryVec as _};
+use curl_core::options::Zeroed;
 use windows_sys::Win32::Security::Authentication::Identity as id;
 use windows_sys::Win32::Security::Credentials::SecHandle;
 
@@ -34,6 +35,8 @@ const WRAP_NO_ENCRYPT: u32 = 0x8000_0001;
 /// Text in the build's form, ended by a zero: the ANSI code page's bytes,
 /// or UTF-16 in the Unicode build. Made only by `Text::new`, so its form
 /// is the build's, it ends in its zero, and SSPI's `u32` counts it.
+/// Zeroed as it goes, whatever it is: the password an identity gives is
+/// one (`Curl_sspi_free_identity`).
 pub struct Text {
     form: Form,
     /// Its length in characters, the zero not counted.
@@ -41,8 +44,8 @@ pub struct Text {
 }
 
 enum Form {
-    Ansi(Vec<u8>),
-    Wide(Vec<u16>),
+    Ansi(Zeroed<Vec<u8>>),
+    Wide(Zeroed<Vec<u16>>),
 }
 
 impl Text {
@@ -61,14 +64,14 @@ impl Text {
                 w.try_push(unit)?;
             }
             w.try_push(0)?;
-            Form::Wide(w)
+            Form::Wide(Zeroed::new(w))
         } else {
             let mut a = Vec::new();
             a.try_reserve_exact(text.len() + 1)
                 .map_err(|_| OutOfMemory)?;
             a.try_extend_from_slice(text)?;
             a.try_push(0)?;
-            Form::Ansi(a)
+            Form::Ansi(Zeroed::new(a))
         };
         let n = match &form {
             Form::Ansi(t) => t.len(),

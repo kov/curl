@@ -387,6 +387,7 @@ impl Request {
             Some(OwnFailure::NoMemory) => ErrorKind::OutOfMemory,
             Some(OwnFailure::ServerDown) => ErrorKind::RecvError,
             Some(OwnFailure::TimedOut) => ErrorKind::OperationTimedout,
+            Some(OwnFailure::Flooded) => ErrorKind::TooLarge,
             None => super::map_error(code, otherwise),
         }
     }

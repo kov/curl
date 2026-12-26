@@ -188,6 +188,97 @@ fn an_answer_is_waited_for_as_long_as_it_is_let() {
     server.join().unwrap();
 }
 
+/// A server that answers each request with `notices` bytes or so nobody
+/// asked for (message 0), then `answer`'s; it stops as the client goes.
+fn floods(notices: usize, answer: fn(u8, u8) -> Vec<u8>) -> (u16, std::thread::JoinHandle<()>) {
+    use std::io::Write as _;
+    let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let server = std::thread::spawn(move || {
+        let (mut s, _) = curl_core::test_server::accept(&listener);
+        let notice = ldap_message(0, &result_op(0x78, 0, &[b'x'; 90]));
+        let block = notice.repeat(64);
+        while let Some((op, content)) = read_message(&mut s) {
+            for _ in 0..notices / block.len() {
+                if s.write_all(&block).is_err() {
+                    return;
+                }
+            }
+            if s.write_all(&answer(op, id_of(&content))).is_err() {
+                return;
+            }
+        }
+    });
+    (port, server)
+}
+
+/// What a server sends that was not asked for is let go of, up to
+/// `MOST_IN_A_CALL` in each call that waits for its answer; one that sends
+/// more fails the call, and is told apart from one that went.
+#[test]
+fn a_server_that_floods_a_call_fails_it() {
+    let answer = |op, id| match op {
+        0x60 => ldap_message(id, &result_op(0x61, 0, b"")),
+        0x63 => ldap_message(id, &result_op(0x65, 0, b"")),
+        // STARTTLS refused.
+        0x77 => ldap_message(id, &result_op(0x78, 52, b"")),
+        _ => Vec::new(),
+    };
+    type Call = fn(&mut dyn OpenLdapSession) -> Code;
+    let calls: [(&str, Call, Code); 5] = [
+        ("bind", |s| s.simple_bind(None, None), Code::SUCCESS),
+        (
+            "sasl",
+            |s| s.sasl_bind(Mech::Sasl(b"X"), None).0,
+            Code::SUCCESS,
+        ),
+        ("starttls", |s| s.start_tls(), Code(52)),
+        (
+            "whole",
+            |s| s.search_whole(&search()).map_or_else(|c| c, |(c, _)| c),
+            Code::SUCCESS,
+        ),
+        (
+            "answer",
+            |s| {
+                let id = s.search(&search()).unwrap();
+                match s.answer(id, Some(Duration::from_secs(30))) {
+                    Answer::End(code) | Answer::Failed(code) => code,
+                    other => panic!("{}", named(&other)),
+                }
+            },
+            Code::SUCCESS,
+        ),
+    ];
+    for (name, call, fine) in calls {
+        // Twice under the most in a call, as each call has its own.
+        let (port, server) = floods(MOST_IN_A_CALL / 4 * 3, answer);
+        let mut session = open(port);
+        session.set_version(Version::V3);
+        assert_eq!(call(&mut *session), fine, "{name}");
+        assert_eq!(call(&mut *session), fine, "{name}, again");
+        drop(session);
+        server.join().unwrap();
+
+        let (port, server) = floods(MOST_IN_A_CALL * 2, answer);
+        let mut session = open(port);
+        session.set_version(Version::V3);
+        let code = call(&mut *session);
+        assert_eq!(
+            LEGACY.own_failure(code),
+            Some(OwnFailure::Flooded),
+            "{name}"
+        );
+        assert_eq!(
+            LEGACY.describe(code),
+            b"The server sent too much without answering"
+        );
+        assert_eq!(session.diagnostic(), None, "{name}");
+        drop(session);
+        server.join().unwrap();
+    }
+}
+
 /// The TLS options `lib/ldap.c` sets are taken, but for a CA file on
 /// macOS: Apple's library refuses one whatever it names
 /// (`LDAP_OPT_ERROR`), so C's `ldaps:` with the peer verified fails

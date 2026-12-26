@@ -128,6 +128,7 @@ impl Local for FakeLocal {
             -10 => Some(OwnFailure::NoMemory),
             -1 => Some(OwnFailure::ServerDown),
             -5 => Some(OwnFailure::TimedOut),
+            -1000 => Some(OwnFailure::Flooded),
             _ => None,
         }
     }
@@ -646,6 +647,7 @@ fn a_refused_bind_fails_as_its_code_says() {
         (login, 53, ErrorKind::LoginDenied),
         (URL, -1, ErrorKind::RecvError),
         (URL, -5, ErrorKind::OperationTimedout),
+        (URL, -1000, ErrorKind::TooLarge),
         (URL, -10, ErrorKind::OutOfMemory),
     ] {
         let ran = run(url, false, |w| w.binds = vec![Code(code)], |_| {});

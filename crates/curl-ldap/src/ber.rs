@@ -57,7 +57,7 @@ pub(crate) fn entry_op(dn: &[u8], attrs: &[(&[u8], &[&[u8]])]) -> Vec<u8> {
 
 /// One LDAP message read off `s`: its operation's tag and the whole
 /// message; none at the end.
-fn read_message(s: &mut TcpStream) -> Option<(u8, Vec<u8>)> {
+pub(crate) fn read_message(s: &mut TcpStream) -> Option<(u8, Vec<u8>)> {
     let mut head = [0u8; 2];
     if s.read_exact(&mut head).is_err() {
         return None;
@@ -79,7 +79,7 @@ fn read_message(s: &mut TcpStream) -> Option<(u8, Vec<u8>)> {
 }
 
 /// The id of the message `content` is.
-fn id_of(content: &[u8]) -> u8 {
+pub(crate) fn id_of(content: &[u8]) -> u8 {
     assert_eq!((content[0], content[1]), (0x02, 1), "a one-byte id");
     content[2]
 }

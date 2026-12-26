@@ -7,6 +7,7 @@
 #![allow(unsafe_code)]
 #![cfg_attr(test, allow(clippy::disallowed_methods, clippy::disallowed_macros))]
 
+use core::cell::Cell;
 use core::ffi::{CStr, c_char, c_int, c_void};
 use core::marker::PhantomData;
 use core::ptr;
@@ -41,6 +42,16 @@ pub fn version() -> &'static str {
     common::version(&WORDS, "", "LDAP/1")
 }
 
+/// The most a server may send in one call of the library's, which ends
+/// with the first message it waits for: all it reads meanwhile, it keeps.
+/// Far past any answer's, whose messages are held to 256 KiB each, and
+/// past the hundreds of thousands of notices a server may send unasked.
+/// What a search finds is read a message a call, and has no such end.
+const MOST_IN_A_CALL: usize = 8 * 1024 * 1024;
+
+/// The server sent more than `MOST_IN_A_CALL`: no code of the library's.
+const FLOODED: Code = Code(-1000);
+
 /// A parameter the library could not be given (`LDAP_PARAM_ERROR`).
 const PARAM_ERROR: Code = Code(-9);
 
@@ -58,6 +69,9 @@ impl Local for Legacy {
     }
 
     fn describe(&self, code: Code) -> &'static [u8] {
+        if code == FLOODED {
+            return b"The server sent too much without answering";
+        }
         common::describe(code)
     }
 
@@ -66,6 +80,7 @@ impl Local for Legacy {
             Code::NO_MEMORY => Some(OwnFailure::NoMemory),
             Code(sys::LDAP_SERVER_DOWN) => Some(OwnFailure::ServerDown),
             Code(sys::LDAP_TIMEOUT) => Some(OwnFailure::TimedOut),
+            FLOODED => Some(OwnFailure::Flooded),
             _ => None,
         }
     }
@@ -89,8 +104,8 @@ impl Local for Legacy {
         if ld.is_null() {
             return Err(Opened::Refused);
         }
-        // A box that cannot be made drops the session, which frees it.
-        let session = Session { ld };
+        // A session or a box that cannot be made frees the library's.
+        let session = Session::new(ld).map_err(|OutOfMemory| Opened::OutOfMemory)?;
         match curl_alloc::try_box(session) {
             Ok(b) => Ok(LocalSession::OpenLdap(b)),
             Err(OutOfMemory) => Err(Opened::OutOfMemory),
@@ -102,14 +117,93 @@ impl Local for Legacy {
 #[derive(Debug)]
 struct Session {
     ld: *mut sys::LDAP,
+    /// What its layer counts by; the layer goes as the session is unbound.
+    meter: Box<Meter>,
 }
 
 // SAFETY: a session is the library's alone and reached only through
-// `&mut self`, so by one thread at a time; libldap keeps no session in
-// a thread's own storage.
+// `&mut self`, so by one thread at a time, and so is its meter, which only
+// its own calls read; libldap keeps no session in a thread's own storage.
 unsafe impl Send for Session {}
 
+/// How much more the server may send in the call under way.
+#[derive(Debug)]
+struct Meter {
+    left: Cell<usize>,
+    /// It sent more, which the library was told is the connection's end.
+    flooded: Cell<bool>,
+}
+
 impl Session {
+    /// The session `ld`, what it reads metered; freed if that fails.
+    fn new(ld: *mut sys::LDAP) -> Result<Session, OutOfMemory> {
+        let meter = curl_alloc::try_box(Meter {
+            left: Cell::new(MOST_IN_A_CALL),
+            flooded: Cell::new(false),
+        });
+        let Ok(meter) = meter else {
+            // SAFETY: a live session, freed once.
+            unsafe { sys::ldap_unbind_s(ld) };
+            return Err(OutOfMemory);
+        };
+        let session = Session { ld, meter };
+        let sb = session.sockbuf().ok_or(OutOfMemory)?;
+        // SAFETY: the session's buffer; a layer that lives as the program
+        // does; the meter, in a box the session keeps until the layer is
+        // gone. The library makes a record of it, or has no memory to.
+        let rc = unsafe {
+            sys::ber_sockbuf_add_io(
+                sb,
+                (&raw const METERED).cast_mut(),
+                sys::LBER_SBIOD_LEVEL_PROVIDER + 1,
+                ptr::from_ref::<Meter>(&session.meter)
+                    .cast_mut()
+                    .cast::<c_void>(),
+            )
+        };
+        if rc == 0 {
+            Ok(session)
+        } else {
+            Err(OutOfMemory)
+        }
+    }
+
+    /// The buffer the session reads and writes through
+    /// (`LDAP_OPT_SOCKBUF`), its own from the start to the end.
+    fn sockbuf(&self) -> Option<*mut sys::Sockbuf> {
+        let mut sb: *mut sys::Sockbuf = ptr::null_mut();
+        // SAFETY: a live session, and where the buffer's address goes.
+        let rc = unsafe {
+            sys::ldap_get_option(
+                self.ld,
+                sys::LDAP_OPT_SOCKBUF,
+                (&raw mut sb).cast::<c_void>(),
+            )
+        };
+        (rc == sys::LDAP_OPT_SUCCESS && !sb.is_null()).then_some(sb)
+    }
+
+    /// Run `call`, which waits for the server, letting it send
+    /// `MOST_IN_A_CALL`; then let go of the notices it sent unasked.
+    fn metered<T>(&mut self, call: impl FnOnce(*mut sys::LDAP) -> T) -> T {
+        self.meter.left.set(MOST_IN_A_CALL);
+        let came = call(self.ld);
+        // None queued is no failure.
+        // SAFETY: a live session; a message the call gave is another's,
+        // and stays.
+        unsafe { sys::ldap_msgdelete(self.ld, sys::LDAP_RES_UNSOLICITED) };
+        came
+    }
+
+    /// The code `rc` a call gave, or why it failed if the server sent too
+    /// much.
+    fn code(&self, rc: c_int) -> Code {
+        match rc != sys::LDAP_SUCCESS && self.meter.flooded.get() {
+            true => FLOODED,
+            false => Code(rc),
+        }
+    }
+
     /// Set `option` to the number `value` (an `int *`), as C does: the
     /// library's answer.
     fn set_int(&mut self, option: c_int, value: c_int) -> c_int {
@@ -138,7 +232,7 @@ impl Session {
                 (&raw mut rc).cast::<c_void>(),
             )
         };
-        Code(rc)
+        self.code(rc)
     }
 
     /// The message `res`, or NULL, to be read as entries.
@@ -196,18 +290,9 @@ impl OpenLdapSession for Session {
     }
 
     fn set_max_incoming(&mut self, max: usize) {
-        let mut sb: *mut sys::Sockbuf = ptr::null_mut();
-        // SAFETY: a live session, and where the buffer's address goes.
-        let rc = unsafe {
-            sys::ldap_get_option(
-                self.ld,
-                sys::LDAP_OPT_SOCKBUF,
-                (&raw mut sb).cast::<c_void>(),
-            )
-        };
-        if rc != sys::LDAP_OPT_SUCCESS || sb.is_null() {
+        let Some(sb) = self.sockbuf() else {
             return;
-        }
+        };
         let mut max = sys::ber_len_t::try_from(max).expect("a length in memory");
         // SAFETY: the session's buffer, and the option's length.
         unsafe {
@@ -252,8 +337,11 @@ impl OpenLdapSession for Session {
     }
 
     fn start_tls(&mut self) -> Code {
-        // SAFETY: a live session, and no controls.
-        Code(unsafe { sys::ldap_start_tls_s(self.ld, ptr::null_mut(), ptr::null_mut()) })
+        let rc = self.metered(|ld| {
+            // SAFETY: a live session, and no controls.
+            unsafe { sys::ldap_start_tls_s(ld, ptr::null_mut(), ptr::null_mut()) }
+        });
+        self.code(rc)
     }
 
     fn simple_bind(&mut self, user: Option<&[u8]>, password: Option<&[u8]>) -> Code {
@@ -270,8 +358,11 @@ impl OpenLdapSession for Session {
             (Err(c), _) | (_, Err(c)) => return c,
         };
         let c = |z: &Option<Vec<u8>>| z.as_ref().map_or(ptr::null(), |z| z.as_ptr().cast());
-        // SAFETY: a live session, and NULL or C strings the call reads.
-        Code(unsafe { sys::ldap_simple_bind_s(self.ld, c(&user), c(&password)) })
+        let rc = self.metered(|ld| {
+            // SAFETY: a live session, and NULL or C strings the call reads.
+            unsafe { sys::ldap_simple_bind_s(ld, c(&user), c(&password)) }
+        });
+        self.code(rc)
     }
 
     fn sasl_bind(&mut self, mech: Mech<'_>, cred: Option<&[u8]>) -> (Code, Option<Vec<u8>>) {
@@ -294,9 +385,9 @@ impl OpenLdapSession for Session {
         // SAFETY: a live session; no name; NULL or a C string; NULL or a
         // value the library only reads; no controls; where the server's
         // credentials go.
-        let rc = unsafe {
+        let rc = self.metered(|ld| unsafe {
             sys::ldap_sasl_bind_s(
-                self.ld,
+                ld,
                 ptr::null(),
                 name.as_ref().map_or(ptr::null(), |n| n.as_ptr().cast()),
                 bv.as_mut().map_or(ptr::null_mut(), ptr::from_mut),
@@ -304,9 +395,10 @@ impl OpenLdapSession for Session {
                 ptr::null_mut(),
                 &raw mut servercred,
             )
-        };
+        });
+        let rc = self.code(rc);
         if servercred.is_null() {
-            return (Code(rc), None);
+            return (rc, None);
         }
         // SAFETY: not NULL, a value the library made, freed below.
         let bv = unsafe { &*servercred };
@@ -318,13 +410,17 @@ impl OpenLdapSession for Session {
         // after.
         unsafe { sys::ber_bvfree(servercred) };
         match copied {
-            None => (Code(rc), None),
-            Some(Ok(())) => (Code(rc), Some(copy)),
+            None => (rc, None),
+            Some(Ok(())) => (rc, Some(copy)),
             Some(Err(OutOfMemory)) => (Code::NO_MEMORY, None),
         }
     }
 
     fn diagnostic(&mut self) -> Option<Vec<u8>> {
+        // The library was told of an end that was not one.
+        if self.meter.flooded.get() {
+            return None;
+        }
         let mut said: *mut c_char = ptr::null_mut();
         // SAFETY: a live session, and where the string goes.
         unsafe {
@@ -351,9 +447,9 @@ impl OpenLdapSession for Session {
         // SAFETY: a live session; NULL or C strings, and NULL or a
         // NULL-terminated list of them, which the library only reads;
         // where the answer goes.
-        let rc = unsafe {
+        let rc = self.metered(|ld| unsafe {
             sys::ldap_search_s(
-                self.ld,
+                ld,
                 c.dn(),
                 scope_number(search.scope),
                 c.filter(),
@@ -361,9 +457,9 @@ impl OpenLdapSession for Session {
                 0,
                 &raw mut res,
             )
-        };
+        });
+        let code = self.code(rc);
         let found = self.found(res);
-        let code = Code(rc);
         if !matches!(
             code,
             Code::SUCCESS | Code::SIZELIMIT_EXCEEDED | Code::NO_RESULTS_RETURNED
@@ -423,20 +519,15 @@ impl LocalCalls for Session {
         let mut res: *mut sys::LDAPMessage = ptr::null_mut();
         // SAFETY: a live session; NULL or how long to wait; where the
         // message goes.
-        let kind = unsafe {
+        let kind = self.metered(|ld| unsafe {
             sys::ldap_result(
-                self.ld,
+                ld,
                 id.0,
                 sys::LDAP_MSG_ONE,
                 tv.as_mut().map_or(ptr::null_mut(), ptr::from_mut),
                 &raw mut res,
             )
-        };
-        // The notices the server sent unasked go as they come, so that a
-        // server cannot grow them without end. None queued is no failure.
-        // SAFETY: a live session; the message read above is another's,
-        // and stays.
-        unsafe { sys::ldap_msgdelete(self.ld, sys::LDAP_RES_UNSOLICITED) };
+        });
         if kind == 0 {
             return Answer::TimedOut;
         }
@@ -465,6 +556,109 @@ impl LocalCalls for Session {
         // As C, the answer is not looked at: the session is let go of next.
         // SAFETY: a live session.
         unsafe { sys::ldap_abandon(self.ld, id.0) };
+    }
+}
+
+/// The layer that counts what a session reads, over the socket's and under
+/// TLS's, a `Meter` its private pointer. The rest goes to the layer below.
+static METERED: sys::Sockbuf_IO = sys::Sockbuf_IO {
+    sbi_setup: metered_setup,
+    sbi_remove: metered_remove,
+    sbi_ctrl: metered_ctrl,
+    sbi_read: metered_read,
+    sbi_write: metered_write,
+    sbi_close: metered_close,
+};
+
+unsafe extern "C" fn metered_setup(sbiod: *mut sys::Sockbuf_IO_Desc, arg: *mut c_void) -> c_int {
+    // SAFETY: the library's descriptor of the layer being put on.
+    unsafe { (*sbiod).sbiod_pvt = arg };
+    0
+}
+
+unsafe extern "C" fn metered_remove(sbiod: *mut sys::Sockbuf_IO_Desc) -> c_int {
+    // SAFETY: the library's descriptor of the layer being taken off.
+    unsafe { (*sbiod).sbiod_pvt = ptr::null_mut() };
+    0
+}
+
+/// Nothing of its own to close: the library closes each layer itself.
+unsafe extern "C" fn metered_close(_: *mut sys::Sockbuf_IO_Desc) -> c_int {
+    0
+}
+
+/// The layer below, and its calls; none before the session connects.
+///
+/// # Safety
+/// `sbiod` is the library's descriptor of a layer on a live buffer.
+unsafe fn below<'a>(
+    sbiod: *mut sys::Sockbuf_IO_Desc,
+) -> Option<(*mut sys::Sockbuf_IO_Desc, &'a sys::Sockbuf_IO)> {
+    // SAFETY: as the caller says.
+    let next = unsafe { (*sbiod).sbiod_next };
+    if next.is_null() {
+        return None;
+    }
+    // SAFETY: a descriptor of the same buffer.
+    let io = unsafe { (*next).sbiod_io };
+    // SAFETY: its layer's calls, which the library keeps as long.
+    Some((next, unsafe { &*io }))
+}
+
+unsafe extern "C" fn metered_ctrl(
+    sbiod: *mut sys::Sockbuf_IO_Desc,
+    opt: c_int,
+    arg: *mut c_void,
+) -> c_int {
+    // SAFETY: the library's descriptor of this layer.
+    match unsafe { below(sbiod) } {
+        // SAFETY: the layer below's own call, as the library makes it.
+        Some((next, io)) => unsafe { (io.sbi_ctrl)(next, opt, arg) },
+        None => 0,
+    }
+}
+
+unsafe extern "C" fn metered_read(
+    sbiod: *mut sys::Sockbuf_IO_Desc,
+    buf: *mut c_void,
+    len: sys::ber_len_t,
+) -> sys::ber_slen_t {
+    // SAFETY: the library's descriptor of this layer.
+    let meter = unsafe { (*sbiod).sbiod_pvt }.cast::<Meter>();
+    // SAFETY: null, or the session's meter, which outlives the layer.
+    let meter = unsafe { meter.as_ref() };
+    // SAFETY: the library's descriptor of this layer.
+    let (Some(meter), Some((next, io))) = (meter, unsafe { below(sbiod) }) else {
+        return 0;
+    };
+    let left = meter.left.get();
+    if left == 0 {
+        meter.flooded.set(true);
+    }
+    if meter.flooded.get() {
+        // The connection's end, which the library asks nothing more of.
+        return 0;
+    }
+    let len = len.min(sys::ber_len_t::try_from(left).unwrap_or(sys::ber_len_t::MAX));
+    // SAFETY: the layer below's own call, and the library's buffer, of at
+    // least `len` bytes.
+    let got = unsafe { (io.sbi_read)(next, buf, len) };
+    if let Ok(n) = usize::try_from(got) {
+        meter.left.set(left.saturating_sub(n));
+    }
+    got
+}
+
+unsafe extern "C" fn metered_write(
+    sbiod: *mut sys::Sockbuf_IO_Desc,
+    buf: *mut c_void,
+    len: sys::ber_len_t,
+) -> sys::ber_slen_t {
+    // SAFETY: the library's descriptor of this layer.
+    match unsafe { below(sbiod) } {
+        // SAFETY: the layer below's own call, and the library's bytes.
+        Some((next, io)) => unsafe { (io.sbi_write)(next, buf, len) },
+        None => -1,
     }
 }
 

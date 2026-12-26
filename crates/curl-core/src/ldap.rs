@@ -277,6 +277,8 @@ pub enum OwnFailure {
     ServerDown,
     /// `LDAP_TIMEOUT`.
     TimedOut,
+    /// The server sent more than it may without answering.
+    Flooded,
 }
 
 /// The URL a [`Local`] library is handed: the whole of it as the

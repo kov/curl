@@ -174,9 +174,9 @@ witness: curl-ldap local::tests::an_answer_is_waited_for_as_long_as_it_is_let
 file: crates/curl-ldap/src/local.rs
 witness: curl-ldap local::tests::a_sasl_bind_gives_the_server_s_credentials
 --- old
-            Some(Ok(())) => (Code(rc), Some(copy)),
+            Some(Ok(())) => (rc, Some(copy)),
 --- new
-            Some(Ok(())) => (Code(rc), None),
+            Some(Ok(())) => (rc, None),
 
 === a SASL login a synchronous server ends before its challenge fails as a reply without one
 file: crates/curl-core/src/proto/ldap/local.rs
@@ -236,3 +236,19 @@ features: test-util debug-hooks
 --- new
         let tls = &cx.easy().options().tls;
         let verify_peer
+
+=== a server may send a call of libldap's without end
+file: crates/curl-ldap/src/local.rs
+witness: curl-ldap local::tests::a_server_that_floods_a_call_fails_it
+--- old
+        self.meter.left.set(MOST_IN_A_CALL);
+--- new
+        self.meter.left.set(usize::MAX);
+
+=== a server that floods a call is taken for one that went
+file: crates/curl-ldap/src/local.rs
+witness: curl-ldap local::tests::a_server_that_floods_a_call_fails_it
+--- old
+        meter.flooded.set(true);
+--- new
+        meter.flooded.set(false);

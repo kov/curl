@@ -1213,6 +1213,17 @@ so: weaknesses kept because C has them.
   `the_version_names_the_rustls_linked` (`crates/curl-rustls/src/tests/real.rs`), which also
   ties the rustls named to the one in `Cargo.lock`.
 
+## A trust store C claims and does not load
+
+- **mbedTLS is not built with the system's certificates as its default trust.** With
+  `CURL_CA_NATIVE`, C's build looks for no CA bundle and its version output lists `NativeCA`, with
+  mbedTLS as with any TLS library, but `lib/vtls/mbedtls.c` never reads `native_ca_store`: such a
+  build has no default trust unless it is given a bundle by hand, and fails to verify every server
+  where no CA is named. Here the
+  `native-ca` and `mbedtls` features together fail the build and say why. C's side is read from
+  its source, not run. Held by a `compile_error!` in `crates/curl-backends/src/tls.rs`; no test
+  builds the pair.
+
 ## Hashes C takes from its TLS library
 
 - **Every build has MD5 and SHA-256, Rustls's and one without TLS among them.** C has no hashes

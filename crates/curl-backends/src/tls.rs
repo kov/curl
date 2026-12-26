@@ -60,6 +60,13 @@ compile_error!(
     not(any(feature = "openssl", feature = "quiche"))
 ))]
 compile_error!("OpenSSL with a QUIC library: the `openssl` or the `quiche` feature");
+// C builds this, and claims the feature for a store it never loads
+// (DIVERGENCE.md).
+#[cfg(all(feature = "native-ca", feature = "mbedtls"))]
+compile_error!(
+    "mbedTLS cannot load the system's certificates: leave out the `native-ca` feature, for a CA \
+     bundle found on this machine or named by CURL_BUILD_CA_BUNDLE, or choose another TLS library"
+);
 
 /// Whether C's global init opens the key log (`ossl_init`, `wssl_init`):
 /// the other libraries open it as each session or configuration is made

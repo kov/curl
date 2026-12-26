@@ -53,7 +53,8 @@ libidn2 = ["curl-idn2/libidn2"]
 # `USE_APPLE_SECTRUST`).
 apple-sectrust = ["curl-openssl?/apple-sectrust"]
 # The system's own store of certificates is the default trust store where
-# a transfer names none (C's `CURL_CA_NATIVE`).
+# a transfer names none (C's `CURL_CA_NATIVE`). Refused with mbedTLS, which
+# loads no such store.
 native-ca = ["curl-core/native-ca", "curl-openssl?/native-ca", "curl-gnutls?/native-ca", "curl-rustls?/native-ca", "curl-wolfssl?/native-ca"]
 # OpenSSL's configuration file is never read (C's
 # `CURL_DISABLE_OPENSSL_AUTO_LOAD_CONFIG`).

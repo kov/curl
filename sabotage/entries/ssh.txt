@@ -575,9 +575,9 @@ witness: curl-core proto::ssh::tests::a_host_is_missing_only_from_a_known_hosts_
 --- new
             if *b == b'\r' {
 
-=== a marker line of the known-hosts file is taken for the host's
+=== a marker line of the known-hosts file is asked of libssh as an entry
 file: crates/curl-core/src/proto/ssh/mod.rs
-witness: curl-core proto::ssh::tests::a_host_is_missing_only_from_a_known_hosts_file_searched_whole
+witness: curl-core proto::ssh::tests::a_key_taken_in_place_of_the_file_s_replaces_its_entry
 --- old
     (!matches!(entry.first(), None | Some(b'#' | b'@'))).then_some(entry)
 --- new

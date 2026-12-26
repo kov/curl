@@ -358,12 +358,9 @@ witness: curl-core proto::ssh::libssh2::tests::a_known_hosts_file_read_in_part_n
 file: crates/curl-core/src/proto/ssh/libssh2.rs
 witness: curl-core proto::ssh::libssh2::tests::a_known_hosts_file_read_in_part_neither_misses_a_host_nor_is_written
 --- old
-                        KnownRead::InPart | KnownRead::Unread | KnownRead::Unsearched => {
-                            trace::info_with(
+                    match sc.known_read {
 --- new
-                        _ if sc.session().knownhost_writefile(&file).is_ok() => {}
-                        KnownRead::InPart | KnownRead::Unread | KnownRead::Unsearched => {
-                            trace::info_with(
+                    match KnownRead::Whole {
 
 === a known-hosts file that does not open is taken for none
 file: crates/curl-core/src/proto/ssh/hostkey.rs

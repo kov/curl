@@ -79,3 +79,38 @@ for `xfer_recv` and the layers' `recv` to take a `&mut Budget` whose `spend()` f
 "yield" once the pass has done its share, so a loop without a bound cannot call a read. It
 touches every receive call site, and a hunt over the tree (2026-12) found no open instance, so it
 waits until the class produces another defect; that defect is the place to start.
+
+## An IMAP URL's parameters are parsed as what they are
+
+`UID=1%3A*` in an `imap:` URL becomes `UID FETCH 1:*`: the decoded `UID`, `MAILINDEX`, `SECTION`
+and `PARTIAL` go into the command as they are (`fetch` and `parse_path` in
+`crates/curl-core/src/proto/imap.rs`; curl/curl#24347, open). C does the same, and delivers the
+first message alone.
+
+- **The shape.** A `MessageNumber` over `NonZeroU32`, a `Partial` of an offset and a length, and a
+  `Section` made only from RFC 3501 section text, so no raw text of the URL reaches a command.
+- **What it waits for.** Curl's own decision: ranges work today, and refusing them departs from C.
+
+## A tunnel's CONNECT is built from the route alone
+
+`connect_head` (`crates/curl-core/src/multi/state/tunnel.rs`) reads the application's proxy headers
+and user agent from the options, so what a tunnel was asked for with and what the pool compares
+can drift apart. The part that mattered, `Proxy-Authorization`, is on the route and compared
+(curl/curl#24598, `DIVERGENCE.md`). The fix is to lend `connect_head` the route and no options, as
+`LoginCx` does for logins. The headers not compared stay named as such.
+
+## A size limit belongs to what is delivered
+
+`CURLOPT_MAXFILESIZE` is weighed in the HTTP/1 framing beside the decision whether a body is read
+at all (`crates/curl-core/src/proto/http1/framing.rs`). A redirect whose body is not read no longer
+fails for its size (curl/curl#24480), but one whose `Content-Length` does not fit 63 bits still
+does, as in C. The fix is one function, given the length and the limit once the body is known to be
+delivered, with a length that overflows as one of its cases. Accepting that redirect departs
+from C. It fails closed today.
+
+## A peer's scope says where it came from
+
+An IPv6 scope is a number whose 0 means both "none given" and "the default"
+(`crates/curl-core/src/conn/mod.rs`, `connect.rs`); a zone that names no interface was once read as
+0 (curl/curl#24381). The fix is an enum: not given, default, a `NonZeroU32` scope, or an unknown
+name, which connects nowhere. No behaviour changes.

@@ -274,3 +274,12 @@ openssl-fork: quiche
             Err(e) => return Err(BodyRefused::Other(h3_code(e))),
 --- new
             Err(_) => 0,
+
+=== quiche's packet room is the largest UDP payload
+file: crates/curl-quiche/src/lib.rs
+witness: curl-quiche a_packet_larger_than_udp_carries_is_passed_over
+openssl-fork: quiche
+--- old
+        packet.try_resize(PACKET_MAX, 0)?;
+--- new
+        packet.try_resize(65527, 0)?;

@@ -125,8 +125,8 @@ use super::layer::{
 use crate::components::Component;
 use crate::error::{AGAIN_NUMBER, ErrorKind};
 use crate::http3::{
-    CloseKind, ConnEvent, Connection, Event, Expiry, Flavour, H3Error, Heard, Layer, QuicError,
-    StreamEvent, StreamId, SubmitFailed,
+    CloseKind, ConnEvent, Connection, Event, Expiry, Flavour, H3Error, Heard, Layer, PACKET_MAX,
+    QuicError, StreamEvent, StreamId, SubmitFailed,
 };
 use crate::lent::Lent;
 use crate::time::{Instant, SharedClock};
@@ -170,10 +170,6 @@ pub(crate) const STREAM_WINDOW_INITIAL: u64 = 32 * 1024;
 
 /// The most packets one look at the socket reads (`progress_ingress`).
 const MAX_PACKETS: usize = 1000;
-
-/// The most a datagram through a tunnel is read into
-/// (`QUIC_TUNNEL_INBUF_SIZE`): more than any datagram's payload.
-const TUNNEL_ROOM: usize = 64 * 1024;
 
 /// The most a packet that closes the connection is
 /// (`NGTCP2_MAX_UDP_PAYLOAD_SIZE`).
@@ -1759,7 +1755,7 @@ impl Quic {
         }
         // At least C's 64 KiB, and as large as the path's largest
         // datagram, grown as that is (`QUIC_TUNNEL_INBUF_SIZE`).
-        let want = TUNNEL_ROOM.max(self.conn.path_max_payload());
+        let want = PACKET_MAX.max(self.conn.path_max_payload());
         if self.tunnel_room.len() < want {
             self.tunnel_room = Vec::new();
             self.tunnel_room = new_room(want)?;

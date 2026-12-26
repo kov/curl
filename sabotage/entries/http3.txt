@@ -1019,7 +1019,7 @@ file: crates/curl-core/src/conn/quic.rs
 witness: curl-core one_quic_receive_room_per_multi
 features: test-util,debug-hooks
 --- old
-        let want = TUNNEL_ROOM.max(self.conn.path_max_payload());
+        let want = PACKET_MAX.max(self.conn.path_max_payload());
 --- new
         let want = (BATCH * SLOT).max(self.conn.path_max_payload());
 
@@ -1027,9 +1027,9 @@ features: test-util,debug-hooks
 file: crates/curl-core/src/conn/quic.rs
 witness: curl-core conn::quic::tests::a_tunnel_receives_in_its_own_room_and_a_socket_in_the_multis
 --- old
-        let want = TUNNEL_ROOM.max(self.conn.path_max_payload());
+        let want = PACKET_MAX.max(self.conn.path_max_payload());
 --- new
-        let want = TUNNEL_ROOM;
+        let want = PACKET_MAX;
 
 === a paused transfer waits to write for its QUIC connection's unsent packets
 file: crates/curl-core/src/conn/pool.rs

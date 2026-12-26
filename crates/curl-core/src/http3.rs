@@ -502,13 +502,20 @@ impl From<OutOfMemory> for ConnectFailed {
     }
 }
 
+/// The most a packet handed to [`Connection::read_packets`] is: the room a
+/// datagram through a tunnel is read into (`QUIC_TUNNEL_INBUF_SIZE`),
+/// larger than any UDP payload. A proxy may still fill it, as a capsule's
+/// length is its own to choose: a library that copies a packet makes its
+/// room of this size.
+pub const PACKET_MAX: usize = 64 * 1024;
+
 /// A client connection, QUIC's and HTTP/3's together.
 pub trait Connection: fmt::Debug + Send {
     /// Feed it `packets`, those of one datagram `from` the peer, received
     /// at `now` with ECN bits `ecn`, one after the other
     /// (`ngtcp2_conn_read_pkt` on each): what it read is told to `events`,
     /// in order. The first packet it fails to read is the last read, and
-    /// its failure the call's.
+    /// its failure the call's. None is larger than [`PACKET_MAX`].
     fn read_packets(
         &mut self,
         cx: &mut TlsCx<'_>,

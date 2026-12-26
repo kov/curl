@@ -30,8 +30,8 @@ use curl_alloc::{OutOfMemory, TryVec as _, try_box};
 use curl_core::error::ErrorKind;
 use curl_core::http3::{
     BodyRefused, ClientSetup, CloseError, CloseKind, ConnEvent, ConnectFailed, EarlyStart, Event,
-    Events, Expiry, Flavour, H3Error, H3Failed, Heard, Http3, Layer, QuicError, StreamEvent,
-    StreamId, SubmitFailed, Took,
+    Events, Expiry, Flavour, H3Error, H3Failed, Heard, Http3, Layer, PACKET_MAX, QuicError,
+    StreamEvent, StreamId, SubmitFailed, Took,
 };
 use curl_core::time::Instant;
 use curl_core::tls::{DriveCall, QuicSession, TlsCx, TlsKind};
@@ -114,8 +114,6 @@ const MAX_HEAD: u64 = 300 * 1024;
 const CHUNK: usize = 16 * 1024;
 const BODY_ROOM: usize = 128 * 1024;
 const _: () = assert!(BODY_ROOM == 8 * CHUNK);
-/// A packet's room: the largest UDP payload.
-const PACKET: usize = 65527;
 
 /// The id quiche gave a stream it opened.
 fn quiche_id(stream: StreamId) -> u64 {
@@ -335,7 +333,7 @@ impl Connection {
         let mut scid = [0u8; quiche::MAX_CONN_ID_LEN];
         curl_os::random::fill(&mut scid).map_err(|_| ConnectFailed::Refused)?;
         let mut packet = Vec::new();
-        packet.try_resize(PACKET, 0)?;
+        packet.try_resize(PACKET_MAX, 0)?;
         let ssl = tls
             .quiche()
             .expect("checked as it was handed")

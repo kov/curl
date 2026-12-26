@@ -19,7 +19,7 @@ use std::time::{Duration, Instant as StdInstant};
 use common::{Dir, Told, certs, flush, refs, request, run, take_one, with_client};
 use curl_core::error::ErrorKind;
 use curl_core::http3::{
-    BodyRefused, CloseError, CloseKind, Connection, Expiry, Layer, QuicError, StreamId,
+    BodyRefused, CloseError, CloseKind, Connection, Expiry, Layer, PACKET_MAX, QuicError, StreamId,
     SubmitFailed,
 };
 
@@ -570,6 +570,25 @@ fn a_field_curl_refuses_is_said_and_left_out() {
         ],
         "{notes:#?}"
     );
+}
+
+/// A datagram a proxy's capsule carried may be larger than any UDP
+/// payload, up to the room one is read into: as nothing quiche can
+/// decrypt, it is passed over, and the connection goes on.
+#[test]
+fn a_packet_larger_than_udp_carries_is_passed_over() {
+    let ((), _) = connected("large", Serve::default(), |conn, cx, over, server, told| {
+        for len in [65527, 65528, 65530, PACKET_MAX] {
+            let packet = vec![0x40; len];
+            let now = over.clock.now();
+            conn.read_packets(cx, now, server.addr, 0, packet.chunks(len), &mut |_, e| {
+                told.hear(e)
+            })
+            .unwrap();
+        }
+        get(conn, cx, over, server.addr, told);
+        assert_eq!(told.body, b"hello");
+    });
 }
 
 /// Once the peer said GOAWAY, it allows no more streams, and a request

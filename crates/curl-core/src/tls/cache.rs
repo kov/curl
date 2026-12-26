@@ -48,9 +48,6 @@ enum Until {
     Any,
     /// Seconds since 1970.
     At(i64),
-    /// An imported session's, which comes with no word of them: as long
-    /// as it was good itself, unless a certificate is seen.
-    Imported(i64),
 }
 
 impl PeerUntil {
@@ -76,7 +73,7 @@ impl PeerUntil {
     fn and_end(self, end: Option<i64>) -> PeerUntil {
         let end = end.unwrap_or(i64::MIN);
         PeerUntil(Until::At(match self.0 {
-            Until::Any | Until::Imported(_) => end,
+            Until::Any => end,
             Until::At(t) => t.min(end),
         }))
     }
@@ -87,14 +84,14 @@ impl PeerUntil {
     pub fn or(self, resumed: PeerUntil) -> PeerUntil {
         match self.0 {
             Until::Any => resumed,
-            Until::At(_) | Until::Imported(_) => self,
+            Until::At(_) => self,
         }
     }
 
     fn unix(self) -> Option<i64> {
         match self.0 {
             Until::Any => None,
-            Until::At(t) | Until::Imported(t) => Some(t),
+            Until::At(t) => Some(t),
         }
     }
 
@@ -284,9 +281,10 @@ impl Kept {
     }
 
     /// It was imported at `now`, no word of its peer's certificates with
-    /// it.
+    /// it: its peer is trusted as long as it was good itself, which may be
+    /// for the end of one that a resumption does not show.
     fn imported(&mut self, now: i64) {
-        self.0.peer_until = PeerUntil(Until::Imported(match self.0.expiry {
+        self.0.peer_until = PeerUntil(Until::At(match self.0.expiry {
             Expiry::Unknown => now + DEFAULT_LIFETIME,
             Expiry::At(t) => t.get(),
         }));

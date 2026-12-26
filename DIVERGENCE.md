@@ -1524,8 +1524,8 @@ so: weaknesses kept because C has them.
   past that the handshake is made in full, and fails as a new process's would. With OpenSSL the
   whole chain the peer was verified by counts, and with mbedTLS every certificate it checked;
   with wolfSSL, AWS-LC, BoringSSL and LibreSSL, the server's own. A session imported
-  (`curl_easy_ssls_import`) comes with no such word: over a library that does not show its
-  certificate, what follows from it lasts as long as it did. A peer not verified is held to
+  (`curl_easy_ssls_import`) comes with no such word: what follows from it lasts no longer than
+  it did, though the library shows a certificate that is good for longer. A peer not verified is held to
   nothing. Schannel keeps its sessions itself, and they are as C's. Measured 2026-12-25 with a
   certificate that lives 5 seconds, over TLS 1.2 and 1.3: C's build resumes past its end with
   OpenSSL, AWS-LC, BoringSSL, mbedTLS and wolfSSL, and fails with 60 with GnuTLS, which checks a

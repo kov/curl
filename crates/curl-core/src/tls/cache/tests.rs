@@ -512,7 +512,8 @@ fn lifetimes_are_cut_to_the_most_a_version_is_kept() {
 /// all: their word goes on with it, to a copy and to those it gives
 /// (curl/curl#24465, DIVERGENCE.md). One imported comes with no word of
 /// them, and is good for what follows from it as long as it was itself,
-/// unless a certificate is seen.
+/// though a certificate good for longer is seen: the one that ends first
+/// may be another of the chain's.
 #[test]
 fn a_session_does_not_outlive_its_peer_s_certificate() {
     let mut cache = SessionCache::new(25);
@@ -541,7 +542,7 @@ fn a_session_does_not_outlive_its_peer_s_certificate() {
     assert_eq!(sooner.and_not_after(0x17, b"491231235959Z"), sooner);
     assert_eq!(
         from.peer_until().and_not_after(0x17, b"491231235959Z"),
-        seen
+        from.peer_until()
     );
     assert_eq!(PeerUntil::ANY.or(sooner), sooner, "resumed");
     assert_eq!(seen.or(sooner), seen, "in full");

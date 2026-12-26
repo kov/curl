@@ -289,3 +289,12 @@ features: test-util debug-hooks
             .retain(|s| !s.expired(now) && !s.peer_until.past(now));
 --- new
             .retain(|s| !s.expired(now));
+
+=== an imported session's peer is trusted as long as the certificate seen
+file: crates/curl-core/src/tls/cache.rs
+witness: curl-core tls::cache::tests::a_session_does_not_outlive_its_peer_s_certificate
+features: test-util debug-hooks
+--- old
+            Until::At(t) => t.min(end),
+--- new
+            Until::At(t) => t.max(end),

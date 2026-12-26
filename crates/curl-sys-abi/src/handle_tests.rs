@@ -9985,6 +9985,62 @@ fn a_copy_s_hsts_reader_is_handed_the_copy() {
     unsafe { curl_easy_cleanup(d) };
 }
 
+/// The copy is no handle to call until it is whole: a perform or a
+/// cleanup of it from its HSTS reader, called as it is made, is refused
+/// and leaves it as it was, as C sets a copy's magic last
+/// (`curl_easy_duphandle`).
+#[test]
+fn a_copy_is_no_handle_until_it_is_made() {
+    unsafe extern "C" fn read(
+        easy: *mut CURL,
+        _e: *mut ffi::curl_hstsentry,
+        data: *mut c_void,
+    ) -> ffi::CURLSTScode {
+        // SAFETY: the test's vector, alive through the calls.
+        let answers = unsafe { &mut *data.cast::<Vec<CURLcode>>() };
+        let mut url: *mut c_char = ptr::null_mut();
+        // SAFETY: the copy being made, which none of these may use.
+        unsafe {
+            answers.push(curl_easy_perform(easy));
+            curl_easy_cleanup(easy);
+            answers.push(long(easy, ffi::CURLOPT_MAXREDIRS, 3));
+            answers.push(curl_easy_getinfo(
+                easy,
+                ffi::CURLINFO_EFFECTIVE_URL,
+                &raw mut url,
+            ));
+        }
+        ffi::CURLSTS_DONE
+    }
+    let (path, url) = file("hsts-copy", b"hello");
+    let mut answers: Vec<CURLcode> = Vec::new();
+    let data = &raw mut answers;
+    let c = curl_easy_init();
+    let f: ffi::curl_hstsread_callback = Some(read);
+    long(c, ffi::CURLOPT_HSTS_CTRL, ffi::CURLHSTS_ENABLE);
+    // SAFETY: a function of the option's type.
+    let fp = unsafe { core::mem::transmute::<ffi::curl_hstsread_callback, *mut c_void>(f) };
+    assert_eq!(pointer(c, ffi::CURLOPT_HSTSREADFUNCTION, fp), CURLE_OK);
+    assert_eq!(pointer(c, ffi::CURLOPT_HSTSREADDATA, data), CURLE_OK);
+    pointer(c, ffi::CURLOPT_URL, url.as_ptr().cast_mut());
+    function(c, ffi::CURLOPT_WRITEFUNCTION, sink as WriteFn as *const ());
+    // SAFETY: live handles, then not used again; `answers` read once no
+    // call runs.
+    unsafe {
+        let d = easy::curl_easy_duphandle(c);
+        assert!(!d.is_null());
+        assert_eq!(*data, [CURLE_BAD_FUNCTION_ARGUMENT; 3]);
+        assert_eq!(
+            pointer(d, ffi::CURLOPT_HSTSREADFUNCTION, ptr::null_mut::<c_void>()),
+            CURLE_OK
+        );
+        assert_eq!(curl_easy_perform(d), CURLE_OK, "whole once made");
+        curl_easy_cleanup(d);
+        curl_easy_cleanup(c);
+    }
+    std::fs::remove_file(path).unwrap();
+}
+
 /// `CURLOPT_ALTSVC_CTRL` refuses no bits at all; with
 /// `CURLALTSVC_READONLYFILE` the file `CURLOPT_ALTSVC` names is read and
 /// not written as the handle goes, and without it, it is.

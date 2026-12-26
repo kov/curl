@@ -204,3 +204,11 @@ witness: curl-sys-abi gate::tests::a_debug_line_with_nothing_lent_makes_the_mult
             None if self.calls.get() == 0 => Ok(Reach::Direct(Direct(()))),
 --- new
             None if self.depth.get() == 0 => Ok(Reach::Direct(Direct(()))),
+
+=== a copy is a handle before it is whole
+file: crates/curl-sys-abi/src/easy.rs
+witness: curl-sys-abi handle_tests::a_copy_is_no_handle_until_it_is_made
+--- old
+            magic: Cell::new(0),
+--- new
+            magic: Cell::new(MAGIC),

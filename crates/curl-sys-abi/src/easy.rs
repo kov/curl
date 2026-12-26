@@ -315,12 +315,25 @@ impl ShimEasy {
             return Err(e);
         }
         // SAFETY: just made, and reached only through this pointer.
-        *unsafe { shim.as_ref() }.home.borrow_mut() = Home::Detached(easy);
+        unsafe { shim.as_ref() }.settle(easy);
         Ok(shim)
     }
 
+    /// Give a handle made by [`homeless`](ShimEasy::homeless) its `Easy`,
+    /// from which on it is one the application may call: the only place
+    /// its magic is set.
+    fn settle(&self, easy: Box<Easy>) {
+        *self.home.borrow_mut() = Home::Detached(easy);
+        self.magic.set(MAGIC);
+    }
+
     /// A handle with the C side `c` and no `Easy` yet (`Home::Nowhere`),
-    /// freed by `Box::from_raw` until it has one.
+    /// freed by `Box::from_raw` until it has one ([`settle`]). A callback
+    /// given it meanwhile, as a copy's HSTS reader is, has its calls on it
+    /// refused, as C's copy has no magic until it is whole
+    /// (`curl_easy_duphandle`).
+    ///
+    /// [`settle`]: ShimEasy::settle
     fn homeless(c: CSide) -> Result<NonNull<ShimEasy>, OutOfMemory> {
         let shim = try_box(ShimEasy::empty(false, c.ccb, c.set))?;
         if !c.httppost.is_null() {
@@ -407,7 +420,7 @@ impl ShimEasy {
         }
         // SAFETY: just made, and reached only through this pointer.
         let shim = unsafe { child.as_ref() };
-        *shim.home.borrow_mut() = Home::Detached(easy);
+        shim.settle(easy);
         // Linked to the master's share as C sets it (`CURLOPT_SHARE`).
         if let Some(share) = parent.share.get() {
             // SAFETY: the parent's share, live while the parent holds it.
@@ -461,7 +474,7 @@ impl ShimEasy {
         }
         // SAFETY: just made, and reached only through this pointer.
         let shim = unsafe { child.as_ref() };
-        *shim.home.borrow_mut() = Home::Detached(easy);
+        shim.settle(easy);
         // Linked to the parent's share as C links it
         // (`Curl_share_easy_link`).
         if let Some(share) = parent.share.get() {
@@ -651,7 +664,7 @@ impl ShimEasy {
 
     fn empty(internal: bool, ccb: CCallbacks, set: CSettings) -> ShimEasy {
         ShimEasy {
-            magic: Cell::new(MAGIC),
+            magic: Cell::new(0),
             internal: Cell::new(internal),
             stack: EasyStack::default(),
             home: RefCell::new(Home::Nowhere),
@@ -1211,7 +1224,7 @@ pub unsafe extern "C" fn curl_easy_duphandle(curl: *mut CURL) -> *mut CURL {
         return ptr::null_mut();
     };
     // SAFETY: just made, and reached only through this pointer.
-    *unsafe { dup.as_ref() }.home.borrow_mut() = Home::Detached(copy);
+    unsafe { dup.as_ref() }.settle(copy);
     // The copy posts a copy of the tree, its own (`Curl_mime_duppart`).
     if crate::mime::duplicate(easy, dup).is_err() {
         // SAFETY: just made, and handed to no one.

@@ -6667,6 +6667,48 @@ fn a_connection_is_reused_only_by_a_transfer_asking_its_proxy_line() {
     }
 }
 
+/// A connection to a proxy serves only a transfer that would dial the
+/// proxy in the same IPv6 scope, the request forwarded or tunnelled: in
+/// another, the proxy's address is another host's.
+#[test]
+fn a_proxy_s_connection_is_reused_only_in_the_scope_it_was_dialled_in() {
+    let nine = std::num::NonZeroU32::new(9);
+    let ten = std::num::NonZeroU32::new(10);
+    for (first, second, connects) in [
+        (nine, nine, 0),
+        (None, None, 0),
+        (nine, ten, 1),
+        (nine, None, 1),
+        (None, nine, 1),
+    ] {
+        for tunnel in [false, true] {
+            let ask = |scope| {
+                move |o: &mut Options| {
+                    o.set_url(Some(b"http://origin.example/")).unwrap();
+                    o.set_proxy_url(Some(format!("127.0.0.1:{PORT}").into_bytes()))
+                        .unwrap();
+                    o.proxy.make_mut().unwrap().tunnel = tunnel;
+                    o.address_scope = scope;
+                }
+            };
+            let replies: &[&[u8]] = if tunnel {
+                &[TUNNEL_UP, OK, OK]
+            } else {
+                &[OK, OK]
+            };
+            let talk = Conversation::replies(replies, false);
+            let other = Conversation::replies(replies, false);
+            let mut m = serving(Peer::Accepts, &[&talk, &other]);
+            let ran = get(&mut m, "/", talk.clone(), ask(first));
+            assert_eq!(ran.result, Ok(()));
+            let ran = get_with(&mut m, ran.easy, "/", talk.clone(), ask(second));
+            let case = format!("{first:?} then {second:?}, tunnel {tunnel}");
+            assert_eq!(ran.result, Ok(()), "{case}");
+            assert_eq!(ran.easy.report().connects(), connects, "{case}");
+        }
+    }
+}
+
 /// An address the application gives is said as both ends, its family
 /// IPv6 unless it is an IPv4 address (test 3220); the ports stay the
 /// socket's.

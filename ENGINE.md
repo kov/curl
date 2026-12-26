@@ -2845,7 +2845,8 @@ the origin's host (`excluded`, unit 1614's cases); an empty proxy turns the envi
 `ProxyRoute { kind, peer, creds, forward, pre }` joins the route, the SOCKS pre-proxy in front of
 an HTTP one shared (`TryArc`), as few routes have one, and two routes match only through
 the same proxy, compared without its scheme, as the same user and the same way
-(`proxy_info_matches`, `origin_is_proxy`). A plain HTTP request goes whole to an HTTP proxy
+(`proxy_info_matches`, `origin_is_proxy`), dialed in the same IPv6 scope
+(`CURLOPT_ADDRESS_SCOPE`). A plain HTTP request goes whole to an HTTP proxy
 (`forward`): the route's origin is then the proxy's peer, so one connection serves any origin
 through it and the traces name the proxy, and the request names the whole URL without its
 fragment or credentials (`Request::forward`, made from the `Url` before it goes to the report)

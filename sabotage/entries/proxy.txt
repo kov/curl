@@ -1523,3 +1523,11 @@ features: test-util,debug-hooks
         let redialed
 --- new
         let redialed
+
+=== a proxy's connection is reused in another IPv6 scope
+file: crates/curl-core/src/conn/mod.rs
+witness: curl-core proto::http::tests::a_proxy_s_connection_is_reused_only_in_the_scope_it_was_dialled_in
+features: test-util debug-hooks
+--- old
+            && (proxy.is_none() || cold.scope == want_cold.scope)
+--- new

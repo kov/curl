@@ -265,6 +265,9 @@ impl Route {
         let cold = have.cold.as_deref().unwrap_or(none);
         let want_cold = want.cold.as_deref().unwrap_or(none);
         proxy.as_ref().map(ProxyRoute::key) == want_proxy.as_ref().map(ProxyRoute::key)
+            // The proxy is dialled in the scope asked for, which its key
+            // does not carry.
+            && (proxy.is_none() || cold.scope == want_cold.scope)
             // An HTTPS proxy's TLS made with every setting the transfer's
             // would be (`url_match_proxy_use`'s `Curl_ssl_conn_config_match`).
             && same_tls(
@@ -603,7 +606,8 @@ impl RouteCold {
             // `Route::reaches`, before C's notes of what the search saw.
             ip: _,
             // The origin's peer is made in it (`Peer::scoped`), and
-            // compared there.
+            // compared there; a proxy's is not, and `Route::suits`
+            // compares it.
             scope: _,
             delegation,
             proxy_delegation,

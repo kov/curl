@@ -1677,7 +1677,8 @@ impl ProtoState {
     }
 
     /// The next request is one a redirect leads to, `code` its response's,
-    /// or, without one, the same made again; "Issue another request" said: what the protocol changes of it, `method` among it
+    /// or, without one, the same made again; "Issue another request"
+    /// said: what the protocol changes of it, `method` among it
     /// (`Curl_http_follow`). Whether it switched to GET.
     pub(crate) fn redirected<H: Host>(
         &self,

@@ -1891,12 +1891,12 @@ fn a_key_taken_in_place_of_the_file_s_replaces_its_entry() {
     assert_eq!(*seen.lock().unwrap(), [KeyMatch::Mismatch]);
     assert!(!said.contains("WARNING: writing"), "{said}");
     // The fake adds nothing; what is left is the file without the entry,
-    // its last line given its end.
+    // its last line given its end; on Windows written as text, as
+    // libssh2 writes it.
     let left = std::fs::read_to_string(&kh).unwrap();
-    assert_eq!(
-        left,
-        "# mine\n127.0.0.1 ssh-rsa KEEP\n\nother ssh-ed25519 X\n@revoked * ssh-ed25519 Y\n"
-    );
+    let kept = "# mine\n127.0.0.1 ssh-rsa KEEP\n\nother ssh-ed25519 X\n@revoked * ssh-ed25519 Y\n";
+    let eol = if cfg!(windows) { "\r\n" } else { "\n" };
+    assert_eq!(left, kept.replace('\n', eol));
     // Only entries are asked of the library, and the key is added after.
     let names: Vec<_> = calls.iter().filter(|c| c.starts_with("names ")).collect();
     assert_eq!(names.len(), 3, "{calls:?}");

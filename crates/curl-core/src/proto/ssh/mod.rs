@@ -3392,7 +3392,8 @@ fn known_entry(line: &[u8]) -> Option<&[u8]> {
 /// what a key the application takes in their place replaces, before it is
 /// added (libssh2's machine, `knownhost_del_found` then
 /// `knownhost_writefile`). Every other line, comments and markers
-/// included, is kept as it was, the last given its line end; a file that
+/// included, is kept, the last given its line end. It is read and written
+/// as text, so on Windows each line ends as Windows ends one. A file that
 /// does not open has nothing to drop. The new file takes the old one's
 /// place only once written whole; a symbolic link stays one, the file it
 /// leads to replaced.

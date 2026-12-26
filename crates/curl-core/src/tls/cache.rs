@@ -78,6 +78,15 @@ impl PeerUntil {
         }))
     }
 
+    /// The sooner of the two.
+    #[must_use]
+    pub fn and(self, other: PeerUntil) -> PeerUntil {
+        match other.0 {
+            Until::Any => self,
+            Until::At(t) => self.and_end(Some(t)),
+        }
+    }
+
     /// What this handshake saw, or if it saw no certificate, what is known
     /// of the session it resumed.
     #[must_use]

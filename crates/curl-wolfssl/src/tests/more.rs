@@ -81,6 +81,7 @@ fn a_given_session_keeps_the_cache_s_untaken() {
                 timeout: 300,
                 early_max: 0,
                 seen: PeerUntil::ANY,
+                resumed: false,
             }),
             Act::Return(1, 0),
         ],
@@ -352,14 +353,15 @@ fn the_session_binds_no_channel() {
 }
 
 /// A session kept of a resumed connection is good no longer than the peer
-/// of the one it resumed is trusted; one of a full handshake no longer
+/// of the one it resumed is trusted, nor than the certificate the library
+/// shows of it; one of a full handshake no longer
 /// than the certificate seen there (curl/curl#24465, DIVERGENCE.md). The
 /// fixture's time is 0.
 #[test]
 fn a_session_kept_is_good_as_long_as_its_peer_s_certificate() {
     let minute = PeerUntil::ANY.and_not_after(0x17, b"700101000100Z");
     let later = PeerUntil::ANY.and_not_after(0x17, b"700101000200Z");
-    let kept_until = |seen: PeerUntil, given: PeerUntil| {
+    let kept_until = |seen: PeerUntil, given: PeerUntil, resumed: bool| {
         let lib = Fake::new(World::default());
         lib.w().scripts = vec![(
             "connect",
@@ -370,6 +372,7 @@ fn a_session_kept_is_good_as_long_as_its_peer_s_certificate() {
                     timeout: 300,
                     early_max: 0,
                     seen,
+                    resumed,
                 }),
                 Act::Return(1, 0),
             ],
@@ -386,7 +389,10 @@ fn a_session_kept_is_good_as_long_as_its_peer_s_certificate() {
         assert_eq!(r, Ok(Handshake::Done));
         TlsIo::testing(&id, HOST, &mut kept, &wire, |io| io.take_session()).map(|t| t.valid_until())
     };
-    assert_eq!(kept_until(PeerUntil::ANY, PeerUntil::ANY), Some(300));
-    assert_eq!(kept_until(PeerUntil::ANY, minute), Some(60), "resumed");
-    assert_eq!(kept_until(later, minute), Some(120), "seen");
+    let any = PeerUntil::ANY;
+    assert_eq!(kept_until(any, any, true), Some(300));
+    assert_eq!(kept_until(any, minute, true), Some(60), "none seen");
+    assert_eq!(kept_until(later, minute, true), Some(60), "the rest ends");
+    assert_eq!(kept_until(minute, later, true), Some(60), "its own ends");
+    assert_eq!(kept_until(later, minute, false), Some(120), "a full one");
 }

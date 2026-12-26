@@ -1264,6 +1264,7 @@ fn ticket(der: &'static [u8], early_max: u32) -> Act {
         timeout: 300,
         early_max,
         seen: PeerUntil::ANY,
+        resumed: false,
     })
 }
 
@@ -1342,6 +1343,7 @@ fn sessions_that_fail_say_so() {
         timeout: 300,
         early_max: 0,
         seen: PeerUntil::ANY,
+        resumed: false,
     };
     assert_eq!(keep(lib, &mut kept, made(b"one")), Ok(Handshake::Done));
     let mut s = session(lib, &id, Alpn::None, &shared);

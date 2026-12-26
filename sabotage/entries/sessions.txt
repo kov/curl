@@ -298,3 +298,11 @@ features: test-util debug-hooks
             Until::At(t) => t.min(end),
 --- new
             Until::At(t) => t.max(end),
+
+=== over wolfSSL, a certificate a resumption shows takes the place of what bounds it
+file: crates/curl-wolfssl/src/library.rs
+witness: curl-wolfssl tests::more::a_session_kept_is_good_as_long_as_its_peer_s_certificate
+--- old
+                    true => seen.and(self.state.offered),
+--- new
+                    true => seen.or(self.state.offered),

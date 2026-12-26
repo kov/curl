@@ -828,6 +828,8 @@ unsafe extern "C" fn new_session(
     let version = unsafe { sys::wolfSSL_version(ssl) };
     // SAFETY: the session object, as above.
     let seen = unsafe { peer_until(ssl) };
+    // SAFETY: the session object, read.
+    let resumed = unsafe { sys::wolfSSL_session_reused(ssl) } != 0;
     call.new_session(NewSession::Made {
         der,
         version: u16::try_from(version).unwrap_or_default(),
@@ -836,6 +838,7 @@ unsafe extern "C" fn new_session(
         timeout: i64::from(timeout),
         early_max,
         seen,
+        resumed,
     });
     0
 }

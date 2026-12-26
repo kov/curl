@@ -260,6 +260,7 @@ unsafe extern "C" {
     pub(crate) fn wolfSSL_shutdown(ssl: *mut WOLFSSL) -> c_int;
     pub(crate) fn wolfSSL_get_shutdown(ssl: *const WOLFSSL) -> c_int;
     pub(crate) fn wolfSSL_pending(ssl: *mut WOLFSSL) -> c_int;
+    pub(crate) fn wolfSSL_session_reused(ssl: *mut WOLFSSL) -> c_int;
     pub(crate) fn wolfSSL_get_peer_certificate(ssl: *mut WOLFSSL) -> *mut WOLFSSL_X509;
     pub(crate) fn wolfSSL_X509_get_pubkey_buffer(
         x509: *mut WOLFSSL_X509,

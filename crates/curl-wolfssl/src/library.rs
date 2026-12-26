@@ -412,6 +412,8 @@ pub(crate) enum NewSession {
         early_max: u32,
         /// Until when the peer's certificate is good, if it is at hand.
         seen: PeerUntil,
+        /// The handshake resumed the session offered.
+        resumed: bool,
     },
     /// Its length could not be had, or it would not be written: the
     /// number the library answered, as C's unsigned length reads it.
@@ -589,6 +591,7 @@ impl Call<'_, '_> {
                 timeout,
                 early_max,
                 seen,
+                resumed,
             } => {
                 let until = self.io.cx().unix_time().saturating_add(timeout);
                 let early = usize::try_from(early_max).unwrap_or(usize::MAX);
@@ -597,7 +600,12 @@ impl Call<'_, '_> {
                     Some(params) => ticket.with_quic_params(params),
                     None => ticket,
                 };
-                let peer_until = seen.or(self.state.offered);
+                // The certificate a resumed session shows is its peer's
+                // own: what was known of the rest of the chain holds too.
+                let peer_until = match resumed {
+                    true => seen.and(self.state.offered),
+                    false => seen.or(self.state.offered),
+                };
                 self.io.cx().keep_session(ticket, peer_until);
             }
         }

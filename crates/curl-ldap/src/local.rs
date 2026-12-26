@@ -130,7 +130,8 @@ unsafe impl Send for Session {}
 #[derive(Debug)]
 struct Meter {
     left: Cell<usize>,
-    /// It sent more, which the library was told is the connection's end.
+    /// The call under way ran `left` to zero, so the library was told its
+    /// connection ended; cleared when the next call starts, as `left` is.
     flooded: Cell<bool>,
     pace: Pace,
 }
@@ -185,6 +186,7 @@ impl Session {
     /// `MOST_IN_A_CALL`; then let go of the notices it sent unasked.
     fn metered<T>(&mut self, call: impl FnOnce(*mut sys::LDAP) -> T) -> T {
         self.meter.left.set(MOST_IN_A_CALL);
+        self.meter.flooded.set(false);
         self.meter.pace.start();
         let came = call(self.ld);
         // None queued is no failure.

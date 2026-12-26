@@ -512,17 +512,16 @@ impl<G: Mbedtls> Session<G> {
     }
 
     /// Move the handshake on, then check the pinned key and take what the
-    /// peer chose (`mbed_connect_step2`): the check, once done.
-    fn step2(&mut self, io: &mut TlsIo<'_>) -> Result<Option<Checked>, ErrorKind> {
+    /// peer chose (`mbed_connect_step2`): the check, once done, or what
+    /// it waits for.
+    fn step2(&mut self, io: &mut TlsIo<'_>) -> Result<Result<Checked, On>, ErrorKind> {
         let rc = self.call(io, |c, call| c.handshake(call));
         match rc {
             sys::MBEDTLS_ERR_SSL_WANT_READ => {
-                self.waits = TlsWait::Recv;
-                return Ok(None);
+                return Ok(Err(On::Recv));
             }
             sys::MBEDTLS_ERR_SSL_WANT_WRITE => {
-                self.waits = TlsWait::Send;
-                return Ok(None);
+                return Ok(Err(On::Send));
             }
             sys::MBEDTLS_ERR_X509_CERT_VERIFY_FAILED => {
                 return Err(io.fail(
@@ -565,7 +564,7 @@ impl<G: Mbedtls> Session<G> {
             self.negotiated = curl_core::tls::alpn_negotiated(io, None, chosen)?;
         }
         io.info(format_args!("SSL connected"));
-        Ok(Some(checked))
+        Ok(Ok(checked))
     }
 
     /// Keep the connection's session in the transfer's cache, if it keeps
@@ -613,10 +612,10 @@ impl<G: Mbedtls> Session<G> {
             self.step = Step::Two;
         }
         if self.step == Step::Two {
-            let Some(checked) = self.step2(io)? else {
-                return Ok(Shaken::Waiting);
-            };
-            self.step = Step::Three(checked);
+            match self.step2(io)? {
+                Ok(checked) => self.step = Step::Three(checked),
+                Err(on) => return Ok(Shaken::Waiting(on.into())),
+            }
         }
         // TLS 1.3 tells of its sessions as they come.
         if self.conn().version() <= sys::MBEDTLS_SSL_VERSION_TLS1_2 {
@@ -723,7 +722,6 @@ where
         if let Step::Done(checked) = &self.step {
             return Ok(Shaken::Done(checked.clone()));
         }
-        self.waits = TlsWait::Nothing;
         self.connect(io)
     }
 

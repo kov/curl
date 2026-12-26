@@ -17,11 +17,11 @@ use curl_core::error::ErrorKind;
 use curl_core::options::{EchMode, TlsMaxVersion, TlsMinVersion};
 use curl_core::tls::pin::{self, Pin, Pinned};
 use curl_core::tls::{
-    Alpn, BindingNotes, Chosen, Deferred, Farewell, Goodbye, Handshake, On, QuicContextSetup,
-    RecvFailed, SendFailed, SharedKeyLog, Text, TlsCx, TlsIdentity, TlsIo, TlsNative, TlsPeer,
-    TlsPeerKind, TlsSent, TlsSession, TlsShared, TlsTicket, TlsWait,
+    Alpn, BindingNotes, Chosen, Deferred, Farewell, Goodbye, On, QuicContextSetup, RecvFailed,
+    SendFailed, SharedKeyLog, Text, TlsCx, TlsIdentity, TlsIo, TlsNative, TlsPeer, TlsPeerKind,
+    TlsSent, TlsSession, TlsShared, TlsTicket, TlsWait,
 };
-use curl_core::tls::{Checked, LibraryAnswer, PeerName, Residuals, Shaken};
+use curl_core::tls::{Checked, LibraryAnswer, PeerName, Residuals, ShakeWait, Shaken, Shook};
 
 use crate::library::{
     AGAIN, AlpnGot, Call, Ctx as _, FileType, IoResult, IoState, NoCtx, PeerKey, Rc, Reach, Resume,
@@ -324,7 +324,7 @@ impl<W: Wolfssl> Session<W> {
         } else {
             self.ssl().error(rc)
         };
-        if fatal(detail, self.state.result == IoResult::Again) {
+        if fatal(detail, matches!(self.state.result, IoResult::Again(_))) {
             self.dead = Some(Fatal { detail, kind });
         }
         (rc, detail)
@@ -876,7 +876,7 @@ impl<W: Wolfssl> Session<W> {
         io: &mut TlsIo<'_>,
         early: &[u8],
         mut sent: usize,
-    ) -> Result<Handshake, ErrorKind> {
+    ) -> Result<Shook, ErrorKind> {
         self.state.result = IoResult::Ok;
         while sent < early.len() {
             let rest = &early[sent..];
@@ -893,13 +893,18 @@ impl<W: Wolfssl> Session<W> {
             ));
             if rc < 0 {
                 self.early = Early::Sending(sent);
-                if matches!(
-                    err,
-                    sys::WOLFSSL_ERROR_NONE
-                        | sys::WOLFSSL_ERROR_WANT_READ
-                        | sys::WOLFSSL_ERROR_WANT_WRITE
-                ) {
-                    return Ok(Handshake::Waiting);
+                match err {
+                    sys::WOLFSSL_ERROR_WANT_READ => return Ok(Shook::Waits(On::Recv.into())),
+                    sys::WOLFSSL_ERROR_WANT_WRITE => return Ok(Shook::Waits(On::Send.into())),
+                    sys::WOLFSSL_ERROR_NONE => {
+                        // The library names no direction: the one that
+                        // would have blocked, or none did.
+                        return Ok(Shook::Waits(match self.state.result {
+                            IoResult::Again(on) => on.into(),
+                            IoResult::Ok | IoResult::Failed(_) => ShakeWait::Now,
+                        }));
+                    }
+                    _ => {}
                 }
                 let words = self.lib.strerror(err.cast_unsigned());
                 io.trace(format_args!("SSL send early data, error: '{words}'({err})"));
@@ -912,13 +917,12 @@ impl<W: Wolfssl> Session<W> {
             "SSL sending {} bytes of early data",
             early.len()
         ));
-        Ok(Handshake::Done)
+        Ok(Shook::Done)
     }
 
     /// Move the handshake on (`wssl_handshake`): done, waiting, or failed
     /// as the library's detail of its answer says.
-    fn handshake_step(&mut self, io: &mut TlsIo<'_>) -> Result<Handshake, ErrorKind> {
-        self.waits = TlsWait::Nothing;
+    fn handshake_step(&mut self, io: &mut TlsIo<'_>) -> Result<Shook, ErrorKind> {
         let mut ret = self.call(io, |ssl, call| ssl.connect(call));
         // Where the ClientHello went without a read, the store is set up
         // for the certificate to come.
@@ -995,17 +999,11 @@ impl<W: Wolfssl> Session<W> {
             }
         }
         if ret == sys::WOLFSSL_SUCCESS {
-            return Ok(Handshake::Done);
+            return Ok(Shook::Done);
         }
         match detail {
-            sys::WOLFSSL_ERROR_WANT_READ => {
-                self.waits = TlsWait::Recv;
-                Ok(Handshake::Waiting)
-            }
-            sys::WOLFSSL_ERROR_WANT_WRITE => {
-                self.waits = TlsWait::Send;
-                Ok(Handshake::Waiting)
-            }
+            sys::WOLFSSL_ERROR_WANT_READ => Ok(Shook::Waits(On::Recv.into())),
+            sys::WOLFSSL_ERROR_WANT_WRITE => Ok(Shook::Waits(On::Send.into())),
             sys::DOMAIN_NAME_MISMATCH => {
                 // Neither the names nor the common name can be let off
                 // alone.
@@ -1028,7 +1026,7 @@ impl<W: Wolfssl> Session<W> {
                     "CA signer not available for verification, continuing anyway"
                 ));
                 self.named = Named::LetOff;
-                Ok(Handshake::Done)
+                Ok(Shook::Done)
             }
             sys::CRL_CERT_REVOKED | sys::CRL_MISSING | sys::CRL_CERT_DATE_ERR if cfg!(have_crl) => {
                 let why = match detail {
@@ -1054,7 +1052,7 @@ impl<W: Wolfssl> Session<W> {
                     Err(ErrorKind::SslConnectError)
                 }
                 IoResult::Failed(kind) => Err(kind),
-                IoResult::Again => Ok(Handshake::Waiting),
+                IoResult::Again(on) => Ok(Shook::Waits(on.into())),
                 // What ECH's failure comes to: the session's list traced,
                 // as C traces it in the hope of the retry configurations,
                 // which the library does not give.
@@ -1167,8 +1165,8 @@ impl<W: Wolfssl> Session<W> {
                 return Ok(Shaken::Deferred(deferred));
             }
             let outcome = match self.handshake_step(io) {
-                Ok(Handshake::Waiting) => return Ok(Shaken::Waiting),
-                Ok(Handshake::Done) => Ok(()),
+                Ok(Shook::Waits(on)) => return Ok(Shaken::Waiting(on)),
+                Ok(Shook::Done) => Ok(()),
                 Err(kind) => Err(kind),
             };
             self.step = Step::Three(outcome);
@@ -1439,7 +1437,7 @@ impl<W: Wolfssl> TlsSession for Session<W> {
             io.trace(format_args!("wssl_recv(len={len}) -> AGAIN"));
             return Ok(Recv::WouldBlock);
         }
-        if self.state.result == IoResult::Again {
+        if matches!(self.state.result, IoResult::Again(_)) {
             io.trace(format_args!("wssl_recv(len={len}) -> AGAIN"));
             return Ok(Recv::WouldBlock);
         }
@@ -1476,7 +1474,7 @@ impl<W: Wolfssl> TlsSession for Session<W> {
         } else if matches!(
             err,
             sys::WOLFSSL_ERROR_WANT_READ | sys::WOLFSSL_ERROR_WANT_WRITE
-        ) || self.state.result == IoResult::Again
+        ) || matches!(self.state.result, IoResult::Again(_))
         {
             (Ok(TlsSent::WouldBlock), AGAIN, 0)
         } else {
@@ -1541,9 +1539,9 @@ impl<W: Wolfssl> TlsSession for Session<W> {
             self.early = Early::Sending(0);
         }
         if let Early::Sending(sent) = self.early
-            && self.send_early(io, early, sent)? == Handshake::Waiting
+            && let Shook::Waits(on) = self.send_early(io, early, sent)?
         {
-            return Ok(Shaken::Waiting);
+            return Ok(Shaken::Waiting(on));
         }
         self.handshake(io)
     }

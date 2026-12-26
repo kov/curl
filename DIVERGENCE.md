@@ -722,6 +722,22 @@ so: weaknesses kept because C has them.
   (`crates/curl-openssl/tests/peer/goodbye.rs`) and `a_goodbye_not_taken_is_said_again`
   (`crates/curl-mbedtls/src/tests.rs`).
 
+## Handshakes C stalls
+
+- **A GnuTLS handshake goes on at once after a warning alert.** At a warning, `cf_gtls_handshake`
+  says it in the trace and returns not done with no `io_need`: the transfer polls no socket for
+  TLS, and goes on only when something else runs it. Over a plain connection the rest of the
+  server's flight wakes it; through an HTTPS proxy, where the alert and the flight come in one
+  record of the proxy's TLS, the flight is already read and nothing does. C's tool then loses a
+  second for each alert, its longest wait, and an application driven by events hangs until its
+  connect timeout or the server closes. Here the next step runs at once, one alert a step. Measured
+  2026-12-26 with such a proxy, TLS 1.2 and 1.3: C's tool takes 1.0 second more for each alert,
+  and with `--test-event` it ends only at the time allowed (28), or as the proxy closes. OpenSSL,
+  mbedTLS and Rustls read on past a warning by themselves. Pinned by `a_handshake_a_warning_interrupts_goes_on_at_once`
+  (`crates/curl-core/src/proto/http/tests/tls_hands.rs`),
+  `a_handshake_waits_as_it_says_or_runs_again_at_once` (`crates/curl-core/src/conn/tls.rs`) and
+  `a_failed_handshake_says_why` (`crates/curl-gnutls/src/tests.rs`).
+
 ## Goodbyes C stalls
 
 - **A goodbye over mbedTLS or Rustls that read data reads on.** After its close_notify a

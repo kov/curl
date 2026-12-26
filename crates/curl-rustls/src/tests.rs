@@ -10,8 +10,8 @@ use curl_core::options::{
 };
 use curl_core::tls::TlsSent;
 use curl_core::tls::{
-    Alpn, CaDefaults, Chosen, Farewell, Goodbye, Handshake, Kept, On, SharedKeyLog, TlsIdentity,
-    TlsIo, TlsPeer, TlsPeerKind, TlsSession as _, TlsWait,
+    Alpn, CaDefaults, Chosen, Farewell, Goodbye, Handshake, Kept, On, Shaken, SharedKeyLog,
+    TlsIdentity, TlsIo, TlsPeer, TlsPeerKind, TlsSession as _, TlsWait,
 };
 
 use crate::fake::{Ev, Fake, Wire, World};
@@ -756,21 +756,15 @@ fn the_handshake_waits_and_fails_as_c_s() {
         room: Some(0),
         ..Wire::default()
     };
-    let r = with_io(&mut s, &id, &mut kept, &wire, |s, io| {
-        s.handshake(io).map(|shaken| shaken.as_handshake())
-    });
-    assert_eq!(r, Ok(Handshake::Waiting));
-    assert_eq!(s.waits(), TlsWait::Send);
+    let r = with_io(&mut s, &id, &mut kept, &wire, |s, io| s.handshake(io));
+    assert_eq!(r, Ok(Shaken::Waiting(On::Send.into())));
     assert!(has(&kept.notes.0, "trace: cf_send: EAGAIN after 0 bytes"));
     assert!(has(&kept.notes.0, "trace: rustls_send(len=0) -> 81, 0"));
     assert!(has(&kept.notes.0, "trace: writing would block"));
     // Then the reply would.
     let wire = Wire::default();
-    let r = with_io(&mut s, &id, &mut kept, &wire, |s, io| {
-        s.handshake(io).map(|shaken| shaken.as_handshake())
-    });
-    assert_eq!(r, Ok(Handshake::Waiting));
-    assert_eq!(s.waits(), TlsWait::Recv);
+    let r = with_io(&mut s, &id, &mut kept, &wire, |s, io| s.handshake(io));
+    assert_eq!(r, Ok(Shaken::Waiting(On::Recv.into())));
     assert!(has(&kept.notes.0, "trace: cr_connect, state=2"));
     assert!(has(
         &kept.notes.0,
@@ -784,11 +778,8 @@ fn the_handshake_waits_and_fails_as_c_s() {
         room: Some(0),
         ..Wire::with(b"reply")
     };
-    let r = with_io(&mut s, &id, &mut kept, &wire, |s, io| {
-        s.handshake(io).map(|shaken| shaken.as_handshake())
-    });
-    assert_eq!(r, Ok(Handshake::Waiting));
-    assert_eq!(s.waits(), TlsWait::Send);
+    let r = with_io(&mut s, &id, &mut kept, &wire, |s, io| s.handshake(io));
+    assert_eq!(r, Ok(Shaken::Waiting(On::Send.into())));
     let wire = Wire::default();
     let r = with_io(&mut s, &id, &mut kept, &wire, |s, io| {
         s.handshake(io).map(|shaken| shaken.as_handshake())

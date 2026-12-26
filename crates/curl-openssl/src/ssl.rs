@@ -18,8 +18,8 @@ use curl_core::error::ErrorKind;
 use curl_core::options::{SslOptions, TlsMaxVersion, TlsMinVersion};
 use curl_core::tls::{
     Alpn, BlockedWrite, CaDefaults, Checked, Chosen, Deferred, DriveCall, Farewell, FreshQuicTls,
-    Goodbye, Handshake, Hashes, KeyLog, On, PeerUntil, QuicContextSetup, QuicTls, QuicheTls,
-    RecordWait, RecvFailed, Retry, SendFailed, Shaken, SharedKeyLog, SystemStore, TlsBackend,
+    Goodbye, Hashes, KeyLog, On, PeerUntil, QuicContextSetup, QuicTls, QuicheTls, RecordWait,
+    RecvFailed, Retry, SendFailed, ShakeWait, Shaken, SharedKeyLog, Shook, SystemStore, TlsBackend,
     TlsCx, TlsIdentity, TlsIo, TlsKind, TlsNative, TlsPeer, TlsPeerKind, TlsSent, TlsSession,
     TlsShared, TlsSupport, TlsTicket, TlsWait,
 };
@@ -1132,8 +1132,7 @@ impl Session {
     }
 
     /// Move the handshake on (`ossl_connect_step2`).
-    fn step2(&mut self, io: &mut TlsIo<'_>) -> Result<Handshake, ErrorKind> {
-        self.waits = TlsWait::Nothing;
+    fn step2(&mut self, io: &mut TlsIo<'_>) -> Result<Shook, ErrorKind> {
         // SAFETY: the thread's error queue.
         unsafe { openssl_sys::ERR_clear_error() };
         // SAFETY: the session's SSL, its BIO reaching `io`.
@@ -1155,7 +1154,7 @@ impl Session {
             if !self.alpn.wire().is_empty() {
                 self.negotiated(io)?;
             }
-            return Ok(Handshake::Done);
+            return Ok(Shook::Done);
         }
         let ssl = self.ssl();
         // SAFETY: the SSL and what its call returned.
@@ -1164,19 +1163,16 @@ impl Session {
         match detail {
             openssl_sys::SSL_ERROR_WANT_READ => {
                 io.trace(format_args!("SSL_connect() -> want recv"));
-                self.waits = TlsWait::Recv;
-                return Ok(Handshake::Waiting);
+                return Ok(Shook::Waits(On::Recv.into()));
             }
             openssl_sys::SSL_ERROR_WANT_WRITE => {
                 io.trace(format_args!("SSL_connect() -> want send"));
-                self.waits = TlsWait::Send;
-                return Ok(Handshake::Waiting);
+                return Ok(Shook::Waits(On::Send.into()));
             }
             #[cfg(not(boringssl_like))]
             SSL_ERROR_WANT_ASYNC => {
                 io.trace(format_args!("SSL_connect() -> want async"));
-                self.waits = TlsWait::Recv;
-                return Ok(Handshake::Waiting);
+                return Ok(Shook::Waits(On::Recv.into()));
             }
             // LibreSSL and the forks have no such answer, which C's build
             // then does not know (`#ifdef SSL_ERROR_WANT_RETRY_VERIFY`).
@@ -1187,7 +1183,7 @@ impl Session {
                 // handshake goes on once the application unpauses it.
                 io.trace(format_args!("SSL_connect() -> want retry_verify"));
                 io.pause_recv();
-                return Ok(Handshake::Waiting);
+                return Ok(Shook::Waits(ShakeWait::Application));
             }
             _ => {}
         }
@@ -1365,12 +1361,7 @@ impl Session {
     /// build of them sends none of (`HAVE_OPENSSL_EARLYDATA` unset): a
     /// session allows none (`ffi::SSL_SESSION_get_max_early_data`).
     #[cfg(boringssl_like)]
-    fn write_early(
-        &mut self,
-        _: &mut TlsIo<'_>,
-        _: &[u8],
-        _: usize,
-    ) -> Result<Handshake, ErrorKind> {
+    fn write_early(&mut self, _: &mut TlsIo<'_>, _: &[u8], _: usize) -> Result<Shook, ErrorKind> {
         unreachable!("a handshake is put off for early data only where a session allows it")
     }
 
@@ -1382,7 +1373,7 @@ impl Session {
         io: &mut TlsIo<'_>,
         early: &[u8],
         mut sent: usize,
-    ) -> Result<Handshake, ErrorKind> {
+    ) -> Result<Shook, ErrorKind> {
         while sent < early.len() {
             let mut written = 0usize;
             let rest = &early[sent..];
@@ -1401,16 +1392,10 @@ impl Session {
                 let err = unsafe { openssl_sys::SSL_get_error(self.ssl().as_ptr(), rc) };
                 let errno = errno_of(below);
                 return match err {
-                    openssl_sys::SSL_ERROR_WANT_READ => {
-                        self.waits = TlsWait::Recv;
-                        Ok(Handshake::Waiting)
-                    }
-                    openssl_sys::SSL_ERROR_WANT_WRITE => {
-                        self.waits = TlsWait::Send;
-                        Ok(Handshake::Waiting)
-                    }
+                    openssl_sys::SSL_ERROR_WANT_READ => Ok(Shook::Waits(On::Recv.into())),
+                    openssl_sys::SSL_ERROR_WANT_WRITE => Ok(Shook::Waits(On::Send.into())),
                     openssl_sys::SSL_ERROR_SYSCALL if below == Below::Again => {
-                        Ok(Handshake::Waiting)
+                        Ok(Shook::Waits(On::Send.into()))
                     }
                     openssl_sys::SSL_ERROR_SYSCALL => {
                         // SAFETY: the thread's error queue, its earliest
@@ -1467,7 +1452,7 @@ impl Session {
             early.len()
         ));
         self.early = Early::Sent;
-        Ok(Handshake::Done)
+        Ok(Shook::Done)
     }
 
     /// Resume `ticket` on `ssl`, if the library takes it and, for a peer
@@ -1761,7 +1746,6 @@ impl Session {
     /// The handshake as far as it goes (`ossl_connect`), one put off for
     /// early data waiting for `early`, which it then writes first.
     fn connect(&mut self, io: &mut TlsIo<'_>, early: Option<&[u8]>) -> Result<Shaken, ErrorKind> {
-        self.waits = TlsWait::Nothing;
         if self.step == Step::Init {
             io.trace(format_args!("ossl_connect, step1"));
             self.step1(io)?;
@@ -1778,13 +1762,13 @@ impl Session {
                 }
             }
             if let Early::Sending(sent) = self.early
-                && self.write_early(io, early.unwrap_or_default(), sent)? == Handshake::Waiting
+                && let Shook::Waits(on) = self.write_early(io, early.unwrap_or_default(), sent)?
             {
-                return Ok(Shaken::Waiting);
+                return Ok(Shaken::Waiting(on));
             }
             match self.step2(io)? {
-                Handshake::Waiting => return Ok(Shaken::Waiting),
-                Handshake::Done => self.step = Step::Check,
+                Shook::Waits(on) => return Ok(Shaken::Waiting(on)),
+                Shook::Done => self.step = Step::Check,
             }
         }
         io.trace(format_args!("ossl_connect, step3"));

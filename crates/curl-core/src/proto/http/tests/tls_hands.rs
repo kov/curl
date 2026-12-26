@@ -239,6 +239,35 @@ fn a_handshake_paused_for_the_application_waits_for_its_word() {
     assert_eq!(backend.log().handshakes, 1);
 }
 
+/// A handshake's step that waits for nothing outside it, as GnuTLS's at a
+/// warning alert, has the multi run its transfer again at once, one step
+/// a pass, and not at its next look at every transfer: what it goes on
+/// with is held where no socket tells of it.
+#[test]
+fn a_handshake_a_warning_interrupts_goes_on_at_once() {
+    let (backend, libraries) = library(FakeTls::warned().unwrap());
+    let [welcome, response] = [WELCOME.to_vec(), fake::records(OK).unwrap()];
+    let talk = Conversation::replies(&[&welcome, &response], false);
+    let mut m = serving(Peer::Accepts, &[&talk]);
+    let id = m.add(https(&libraries, |_| {}), (), &mut NoEvents).unwrap();
+    // Up to the pass that reads the peer's flight and stops there.
+    let mut passes = 0;
+    while m.timeout() != Some(std::time::Duration::ZERO) || passes == 0 {
+        assert!(passes < 20, "no pass is due at once");
+        assert_eq!(backend.log().handshakes, 0, "still under way");
+        m.perform(&mut NoEvents).unwrap();
+        passes += 1;
+    }
+    assert_eq!(talk.received(), fake::HELLO, "stopped at the warning");
+    assert_eq!(backend.log().handshakes, 0, "the step was given up");
+    m.perform(&mut NoEvents).unwrap();
+    assert_eq!(backend.log().handshakes, 1, "gone on with in one pass");
+    assert_eq!(
+        drive_to_completion(&mut m, id, &mut NoEvents).unwrap(),
+        Ok(())
+    );
+}
+
 /// A progress handler that notes what the transfer reaches each call.
 struct Watching(Notes);
 

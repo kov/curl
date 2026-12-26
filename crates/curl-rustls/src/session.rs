@@ -842,14 +842,12 @@ impl<G: Rustls> Session<G> {
             self.state = State::Negotiating;
         }
         loop {
-            self.waits = TlsWait::Nothing;
             if !self.conn().is_handshaking() {
                 // The library says it is done before it has sent its
                 // Finished: it is let write once more.
                 self.set_negotiated_alpn(io);
                 if self.flush_records(io)? == Flushed::Again {
-                    self.waits = TlsWait::Send;
-                    return Ok(Shaken::Waiting);
+                    return Ok(Shaken::Waiting(On::Send.into()));
                 }
                 self.complete(io)?;
                 let checked = checked(io)?;
@@ -867,8 +865,7 @@ impl<G: Rustls> Session<G> {
                 io.trace(format_args!("rustls_connection wants us to write_tls."));
                 if self.flush_records(io)? == Flushed::Again {
                     io.trace(format_args!("writing would block"));
-                    self.waits = TlsWait::Send;
-                    return Ok(Shaken::Waiting);
+                    return Ok(Shaken::Waiting(On::Send.into()));
                 }
             }
             if wants_read {
@@ -883,8 +880,7 @@ impl<G: Rustls> Session<G> {
                     Ok(Some(_)) => {}
                     Ok(None) => {
                         io.trace(format_args!("reading would block"));
-                        self.waits = TlsWait::Recv;
-                        return Ok(Shaken::Waiting);
+                        return Ok(Shaken::Waiting(On::Recv.into()));
                     }
                     Err(ErrorKind::RecvError) => return Err(ErrorKind::SslConnectError),
                     Err(kind) => return Err(kind),

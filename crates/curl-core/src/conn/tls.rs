@@ -17,8 +17,8 @@ use crate::components::Component;
 use crate::conn::layer::LayerCalls as _;
 use crate::error::ErrorKind;
 use crate::tls::{
-    Checked, Farewell, OwnSessions, Published, RecvFailed, SendFailed, SessionPeer, Shaken, TlsIo,
-    TlsSent, TlsSession, TlsTicket, TlsWait, Watch,
+    Checked, Farewell, OwnSessions, Published, RecvFailed, SendFailed, SessionPeer, ShakeWait,
+    Shaken, TlsIo, TlsSent, TlsSession, TlsTicket, TlsWait, Watch,
 };
 
 pub(crate) struct TlsLayer {
@@ -51,13 +51,17 @@ pub(crate) struct TlsLayer {
 /// `earlydata_skip`). Only an open session is read from or written to.
 #[derive(Debug)]
 enum PeerState {
-    /// The handshake goes on.
-    Shaking,
+    /// The handshake goes on, waiting for `on` once begun.
+    Shaking { on: Option<ShakeWait> },
     /// It is put off until the first bytes are sent, of which `most` may
     /// go early: done as far as the connection goes.
     Awaiting { most: usize },
-    /// It goes on, `early` going first as early data.
-    Going { early: Vec<u8> },
+    /// It goes on, `early` going first as early data, waiting for `on`
+    /// once begun.
+    Going {
+        early: Vec<u8>,
+        on: Option<ShakeWait>,
+    },
     /// It is done and the peer checked, as `checked` says. If the peer
     /// took early data, the sends after start again with `early[at..]`,
     /// which went already, and are taken without sending them
@@ -84,7 +88,7 @@ impl PeerState {
     /// The handshake is done as far as the connection goes (C's
     /// `cf->connected`).
     fn connected(&self) -> bool {
-        !matches!(self, PeerState::Shaking)
+        !matches!(self, PeerState::Shaking { .. })
     }
 }
 
@@ -104,6 +108,17 @@ fn opened(
         format_args!("internal: a check made for another session"),
     );
     PeerState::Failed(kind)
+}
+
+/// A handshake that waits for nothing outside it goes on as soon as the
+/// multi next runs: its transfer is marked to run again, as no socket
+/// tells of it.
+fn run_again(cx: &mut dyn LayerCx, wait: ShakeWait) {
+    if wait == ShakeWait::Now
+        && let Some(transfer) = cx.transfer()
+    {
+        transfer.mark_dirty();
+    }
 }
 
 impl TlsLayer {
@@ -130,16 +145,23 @@ impl TlsLayer {
             peer,
             own,
             filter,
-            peer_state: PeerState::Shaking,
+            peer_state: PeerState::Shaking { on: None },
             farewell: None,
         })?)
     }
 
-    /// What it waits for on the socket: its goodbye, once begun, or else
-    /// its session.
+    /// What it waits for on the socket: its goodbye, once begun; its
+    /// handshake, while it goes on; or else its session's last read or
+    /// write.
     fn waits(&self) -> TlsWait {
         match self.farewell {
-            None => self.session.waits(),
+            None => match &self.peer_state {
+                PeerState::Shaking { on } | PeerState::Going { on, .. } => {
+                    on.map_or(TlsWait::Nothing, TlsWait::from)
+                }
+                PeerState::Awaiting { .. } | PeerState::Failed(_) => TlsWait::Nothing,
+                PeerState::Open { .. } | PeerState::Broken => self.session.waits(),
+            },
             Some(Farewell::Done) => TlsWait::Nothing,
             Some(Farewell::Waits(on)) => on.into(),
             // Run again at once, whatever the socket says; and it reads.
@@ -198,10 +220,10 @@ impl TlsLayer {
             peer_state,
             ..
         } = self;
-        let bytes = match peer_state {
-            PeerState::Going { early } => early,
+        let (bytes, on) = match peer_state {
+            PeerState::Going { early, on } => (early, on),
             PeerState::Open { .. } => return Ok(true),
-            PeerState::Failed(_) | PeerState::Broken | PeerState::Shaking => {
+            PeerState::Failed(_) | PeerState::Broken | PeerState::Shaking { .. } => {
                 return Err(io::ErrorKind::Other.into());
             }
             PeerState::Awaiting { .. } => unreachable!("given its early data first"),
@@ -214,13 +236,17 @@ impl TlsLayer {
         let mut io = TlsIo::new(below, cx, early, *filter, peer, own);
         let shaken = session.handshake_early(&mut io, bytes);
         let (code, done) = match &shaken {
-            Ok(Shaken::Waiting) => (0, 0),
+            Ok(Shaken::Waiting(_)) => (0, 0),
             Ok(Shaken::Done(_) | Shaken::Deferred(_)) => (0, 1),
             Err(kind) => (kind.number(), 0),
         };
         cx.of(*filter, format_args!("cf_connect() -> {code}, done={done}"));
         match shaken {
-            Ok(Shaken::Waiting) => Ok(false),
+            Ok(Shaken::Waiting(wait)) => {
+                *on = Some(wait);
+                run_again(cx, wait);
+                Ok(false)
+            }
             Ok(Shaken::Done(checked)) => {
                 let n = bytes.len();
                 let sent = i64::try_from(n).expect("at most what a session allows");
@@ -288,7 +314,7 @@ impl Part<Below<'_>> for TlsLayer {
     /// goes: it goes on as the connection is used.
     fn connect(&mut self, cx: &mut dyn LayerCx, below: Below<'_>) -> Result<Handshake, ErrorKind> {
         match self.peer_state {
-            PeerState::Shaking => {}
+            PeerState::Shaking { .. } => {}
             PeerState::Awaiting { .. }
             | PeerState::Going { .. }
             | PeerState::Open { .. }
@@ -307,7 +333,11 @@ impl Part<Below<'_>> for TlsLayer {
             self.peer_state = PeerState::Failed(kind);
         })?;
         match shaken {
-            Shaken::Waiting => Ok(Handshake::Waiting),
+            Shaken::Waiting(wait) => {
+                self.peer_state = PeerState::Shaking { on: Some(wait) };
+                run_again(cx, wait);
+                Ok(Handshake::Waiting)
+            }
             Shaken::Deferred(deferred) => {
                 self.peer_state = PeerState::Awaiting {
                     most: deferred.most,
@@ -397,7 +427,7 @@ impl Part<Below<'_>> for TlsLayer {
                 PeerState::Awaiting { .. } | PeerState::Going { .. } => {
                     Some(LayerAnswer::TlsDeferred)
                 }
-                PeerState::Shaking
+                PeerState::Shaking { .. }
                 | PeerState::Open { .. }
                 | PeerState::Failed(_)
                 | PeerState::Broken => None,
@@ -424,7 +454,10 @@ impl Layer for TlsLayer {
         buf: &mut [u8],
     ) -> io::Result<Recv> {
         if let PeerState::Awaiting { .. } = self.peer_state {
-            self.peer_state = PeerState::Going { early: Vec::new() };
+            self.peer_state = PeerState::Going {
+                early: Vec::new(),
+                on: None,
+            };
         }
         if !self.go_on(cx, below.reborrow())? {
             return Ok(Recv::WouldBlock);
@@ -465,7 +498,7 @@ impl Layer for TlsLayer {
                 let line = format_args!("ssl_cf_set_earlydata(len={n}) -> {n}");
                 cx.of(self.filter, line);
             }
-            self.peer_state = PeerState::Going { early };
+            self.peer_state = PeerState::Going { early, on: None };
         }
         if !self.go_on(cx, below.reborrow())? {
             return Ok(Sent::WouldBlock);
@@ -553,16 +586,17 @@ mod tests {
     use super::*;
     use crate::conn::io::{Conversation, FakeNet, Peer};
     use crate::time::ManualClock;
+    use crate::tls::{Kept, On};
 
-    /// A session that holds bytes, or not, waits as it is told, and has
-    /// its handshake done or not.
-    struct Holding(bool, TlsWait, bool);
+    /// A session that holds bytes, or not, waits as it is told, and whose
+    /// handshake waits for what it is told, or is done.
+    struct Holding(bool, TlsWait, Option<ShakeWait>);
 
     impl TlsSession for Holding {
         fn handshake(&mut self, io: &mut TlsIo<'_>) -> Result<Shaken, ErrorKind> {
             Ok(match self.2 {
-                true => Shaken::Done(Checked::testing(io)),
-                false => Shaken::Waiting,
+                None => Shaken::Done(Checked::testing(io)),
+                Some(on) => Shaken::Waiting(on),
             })
         }
         fn recv(&mut self, _: &mut TlsIo<'_>, _: &mut [u8]) -> Result<Recv, RecvFailed> {
@@ -622,7 +656,7 @@ mod tests {
             assert!(shaken.is_ok());
             (before, top.data_pending(Below::new(rest, &*socket)))
         };
-        let done = true;
+        let done = None;
         assert_eq!(
             pending(Holding(false, TlsWait::Nothing, done), b""),
             (false, false)
@@ -635,23 +669,91 @@ mod tests {
             pending(Holding(false, TlsWait::Nothing, done), b"early"),
             (false, true)
         );
-        let shaking = Holding(true, TlsWait::Recv, false);
+        let shaking = Holding(true, TlsWait::Recv, Some(On::Recv.into()));
         assert_eq!(pending(shaking, b"early"), (false, false));
         let waits = |w| {
             let peer = crate::tls::SessionPeer::testing();
-            let layer = TlsLayer::boxed(
-                try_box(Holding(false, w, true)).unwrap(),
+            let mut layer = TlsLayer::boxed(
+                try_box(Holding(false, w, None)).unwrap(),
                 Vec::new(),
                 peer,
                 crate::tls::OwnSessions::default(),
                 Component::Ssl,
             )
             .unwrap();
+            let done = layer.connect(&mut Noting(None), Below::new(&mut [], &*socket));
+            assert_eq!(done, Ok(Handshake::Done));
             layer.adjust_pollset(Events::IN)
         };
         assert_eq!(waits(TlsWait::Nothing), Events::IN);
         assert_eq!(waits(TlsWait::Send), Events::OUT);
         assert_eq!(waits(TlsWait::Recv), Events::IN);
+    }
+
+    /// The transfer of a handshake under way waits on what the handshake
+    /// said it waits for, whatever the session says of its records; one
+    /// that waits for nothing outside it has the transfer run again at
+    /// once, each time, and one that waits for the application does not.
+    #[test]
+    fn a_handshake_waits_as_it_says_or_runs_again_at_once() {
+        let clock = ManualClock::new().unwrap();
+        let at = std::net::SocketAddr::from(([127, 0, 0, 1], 1));
+        let mut net = FakeNet::new(clock)
+            .with_peer(at, Peer::Accepts)
+            .with_conversation(at, Conversation::new(b"", false));
+        let socket = crate::conn::io::dial(&mut net, at);
+        let boxed = |session: Box<dyn TlsSession>| {
+            let peer = crate::tls::SessionPeer::testing();
+            TlsLayer::boxed(
+                session,
+                Vec::new(),
+                peer,
+                OwnSessions::default(),
+                Component::Ssl,
+            )
+            .unwrap()
+        };
+        let noting = || {
+            let mut cx = Kept::new();
+            cx.context = Some(crate::tls::ContextHandler::default());
+            cx
+        };
+        let marked = |cx: &Kept| cx.context.as_ref().expect("given").marked;
+        for (on, said, marks) in [
+            (On::Recv.into(), Some(Events::IN), 0),
+            (On::Send.into(), Some(Events::OUT), 0),
+            (ShakeWait::Now, None, 1),
+            (ShakeWait::Application, None, 0),
+        ] {
+            // Its first handshake.
+            let other = TlsWait::Send;
+            let mut layer = boxed(try_box(Holding(false, other, Some(on))).unwrap());
+            assert_eq!(layer.pollset_said(), None, "not begun");
+            let mut cx = noting();
+            for n in 1..=2 {
+                let went = layer.connect(&mut cx, Below::new(&mut [], &*socket));
+                assert_eq!(went, Ok(Handshake::Waiting));
+                assert_eq!(layer.pollset_said(), said, "{on:?}");
+                assert_eq!(marked(&cx), n * marks, "{on:?}");
+            }
+            // One put off, as its first bytes are sent.
+            let mut layer = boxed(
+                try_box(Deferring {
+                    most: 4,
+                    waits: Some(on),
+                    ..Deferring::default()
+                })
+                .unwrap(),
+            );
+            let mut cx = noting();
+            let went = layer.connect(&mut cx, Below::new(&mut [], &*socket));
+            assert_eq!(went, Ok(Handshake::Done), "put off");
+            assert_eq!(layer.pollset_said(), None, "put off");
+            let sent = layer.send(&mut cx, Below::new(&mut [], &*socket), b"abcd");
+            assert!(matches!(sent, Ok(Sent::WouldBlock)));
+            assert_eq!(layer.pollset_said(), said, "{on:?}, early");
+            assert_eq!(marked(&cx), marks, "{on:?}, early");
+        }
     }
 
     /// A session whose handshake is put off for `most` bytes of early
@@ -665,7 +767,7 @@ mod tests {
         most: usize,
         takes: bool,
         fails: bool,
-        waits: bool,
+        waits: Option<ShakeWait>,
         quiet: bool,
         unsaid: bool,
         going: bool,
@@ -694,8 +796,8 @@ mod tests {
             if self.fails {
                 return Err(ErrorKind::SslConnectError);
             }
-            if std::mem::take(&mut self.waits) {
-                return Ok(Shaken::Waiting);
+            if let Some(on) = self.waits.take() {
+                return Ok(Shaken::Waiting(on));
             }
             Ok(Shaken::Done(Checked::testing(io)))
         }
@@ -1195,7 +1297,7 @@ mod tests {
         let session = Deferring {
             most: 4,
             takes: true,
-            waits: true,
+            waits: Some(On::Recv.into()),
             quiet: true,
             ..Deferring::default()
         };
@@ -1220,7 +1322,7 @@ mod tests {
         let session = Deferring {
             most: 4,
             takes: true,
-            waits: true,
+            waits: Some(On::Recv.into()),
             quiet: true,
             ..Deferring::default()
         };
@@ -1342,7 +1444,7 @@ mod tests {
             }
             Ok(match &self.0 {
                 Some(other) => Shaken::Done(Checked::testing_for(other)),
-                None => Shaken::Waiting,
+                None => Shaken::Waiting(On::Recv.into()),
             })
         }
         fn recv(&mut self, _: &mut TlsIo<'_>, buf: &mut [u8]) -> Result<Recv, RecvFailed> {

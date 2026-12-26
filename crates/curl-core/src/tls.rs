@@ -433,7 +433,7 @@ impl fmt::Debug for dyn TlsBackend {
 /// what it waits for when it cannot go on.
 pub trait TlsSession: Send {
     /// Move the handshake on: done, its peer checked; put off for early
-    /// data; or waiting for what `waits` says. Once done, each call after
+    /// data; or waiting, and what for. Once done, each call after
     /// is done with the same check.
     fn handshake(&mut self, io: &mut TlsIo<'_>) -> Result<Shaken, ErrorKind>;
 
@@ -460,9 +460,10 @@ pub trait TlsSession: Send {
     /// in what it returns: `waits` is not asked for it.
     fn shutdown(&mut self, io: &mut TlsIo<'_>, goodbye: Goodbye) -> Result<Farewell, ErrorKind>;
 
-    /// What its last handshake, read or send that could not go on waits
-    /// for on the socket (C's `io_need`): to read, or to write, which it
-    /// may need while it reads.
+    /// What its last read or send that could not go on waits for on the
+    /// socket (C's `io_need`): to read, or to write, which it may need
+    /// while it reads. A handshake under way says what it waits for in
+    /// what it returns: this is not asked for it.
     fn waits(&self) -> TlsWait;
 
     /// It holds bytes it read and has not given out, which a poll of the
@@ -1088,11 +1089,54 @@ pub fn as_c(bytes: &[u8]) -> &std::ffi::CStr {
     std::ffi::CStr::from_bytes_until_nul(bytes).expect("made by `c_string`")
 }
 
+/// What a handshake under way waits for before its next step. There is
+/// no way to say it waits, and for nothing, which would leave its transfer
+/// waiting for the multi's next look at every one of them, a second, or
+/// an application's event loop for ever.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ShakeWait {
+    /// The socket.
+    Socket(On),
+    /// Nothing outside the session: the next step is to come at once, as
+    /// what it goes on with may be held by the session or the layers
+    /// below, where a poll of the socket cannot see it. The step gave the
+    /// multi's other transfers their turn.
+    Now,
+    /// The application, which has the transfer paused until it answers:
+    /// unpausing it runs the next step.
+    Application,
+}
+
+impl From<On> for ShakeWait {
+    fn from(on: On) -> ShakeWait {
+        ShakeWait::Socket(on)
+    }
+}
+
+impl From<ShakeWait> for TlsWait {
+    /// What of it the socket is watched for.
+    fn from(wait: ShakeWait) -> TlsWait {
+        match wait {
+            ShakeWait::Socket(on) => on.into(),
+            ShakeWait::Now | ShakeWait::Application => TlsWait::Nothing,
+        }
+    }
+}
+
+/// What a library's step of a handshake, or of sending its early data,
+/// came to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[must_use]
+pub enum Shook {
+    Done,
+    Waits(ShakeWait),
+}
+
 /// Where a session's handshake is, as a call moving it on leaves it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Shaken {
-    /// It waits for what the session's `waits` says.
-    Waiting,
+    /// It waits for this.
+    Waiting(ShakeWait),
     /// It is put off to send early data in it
     /// (`ssl_connection_deferred`): done as far as the connection goes,
     /// it goes on as the first bytes are sent, and its peer is checked
@@ -1107,7 +1151,7 @@ impl Shaken {
     /// off, as it is once over.
     pub fn as_handshake(&self) -> Handshake {
         match self {
-            Shaken::Waiting => Handshake::Waiting,
+            Shaken::Waiting(_) => Handshake::Waiting,
             Shaken::Deferred(_) | Shaken::Done(_) => Handshake::Done,
         }
     }
@@ -1712,6 +1756,8 @@ pub struct ContextHandler {
     pub handed: usize,
     /// The handler it was last asked to hand a context to.
     pub through: Option<Handler<dyn TlsContextHandler>>,
+    /// How many times it was marked to run again at once.
+    pub marked: usize,
     /// The transfer's report, where the chain is asked for
     /// (`CURLOPT_CERTINFO`).
     pub report: Option<crate::report::TransferReport>,
@@ -1743,7 +1789,9 @@ impl crate::conn::layer::ForTransfer for ContextHandler {
 
     fn stop_recv(&mut self) {}
 
-    fn mark_dirty(&mut self) {}
+    fn mark_dirty(&mut self) {
+        self.marked += 1;
+    }
 
     fn seconds_since_1970(&self) -> i64 {
         0

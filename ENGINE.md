@@ -3572,14 +3572,15 @@ impl TlsShared {                                   // the library's per-multi st
     pub fn with<T: Any + Send, R>(&self, make: impl FnOnce() -> T, f: impl FnOnce(&mut T) -> R)
         -> Result<Option<R>, OutOfMemory>;         // none: another library's state is there
 }
-pub enum Shaken { Waiting, Deferred(Deferred), Done(Checked) }  // as a call leaves the handshake
+pub enum Shaken { Waiting(ShakeWait), Deferred(Deferred), Done(Checked) } // as a call leaves it
+pub enum ShakeWait { Socket(On), Now, Application }  // never nothing ("What a handshake waits for")
 pub trait TlsSession: Send {                       // one connection's TLS, never Sync
     fn handshake(&mut self, io: &mut TlsIo<'_>) -> Result<Shaken, ErrorKind>;
     fn handshake_early(&mut self, io: &mut TlsIo<'_>, early: &[u8]) -> Result<Shaken, ErrorKind>;
     fn recv(&mut self, io: &mut TlsIo<'_>, buf: &mut [u8]) -> io::Result<Recv>;
     fn send(&mut self, io: &mut TlsIo<'_>, bytes: &[u8]) -> io::Result<Sent>;
     fn shutdown(&mut self, io: &mut TlsIo<'_>) -> Result<Handshake, ErrorKind>;
-    fn waits(&self) -> TlsWait;                    // Nothing, Recv or Send: C's io_need
+    fn waits(&self) -> TlsWait;                    // of its records: Nothing, Recv or Send
     fn pending(&self) -> bool;                     // decrypted bytes not yet read
     fn native(&self) -> Option<TlsNative<'_>>;     // the library's objects, once made
     fn chosen(&self) -> Option<Chosen>;           // what the peer chose by ALPN, once done
@@ -3886,6 +3887,16 @@ library says it is done (`DriveCall::handshake_done`). The TLS layer's state
 open session is read from, written to or said goodbye (`ssl_cf_shutdown`); one made for
 another fails the handshake (`PeerFailedVerification`, `internal: a check made for another
 session`).
+
+**What a handshake waits for** is in what its step returns (`Shaken::Waiting(ShakeWait)`, also of
+one sending its early data), and the layer's `Shaking` and `Going` keep it to answer the pollset
+with; the session's `waits` is asked only of an open session, about its records. A `ShakeWait` is a
+way of the socket (`On`); `Application`, where OpenSSL's verification waits for the application's
+word (`SSL_ERROR_WANT_RETRY_VERIFY`), the transfer's receiving paused until then; or `Now`, where
+the step ended with nothing outside it to wait for, as GnuTLS's does at a warning alert: the layer
+marks the transfer to run again at once (`ForTransfer::mark_dirty`), as what came with the alert may
+be held by the layers below, where no socket tells of it. A GnuTLS step takes one alert, so a peer
+that sends them without end has one step a pass, and the connect timeout still ends it.
 
 **The client's certificate** (`cert.rs`, `client_cert`) is loaded into the context before the
 session is made, when a certificate, a blob or a type is set: PEM as a chain (from a file, or

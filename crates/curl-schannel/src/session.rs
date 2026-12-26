@@ -22,7 +22,7 @@ use curl_core::tls::{
     Alpn, BindingNotes, Chosen, Farewell, Goodbye, On, RecvFailed, SendFailed, TlsCx, TlsIdentity,
     TlsIo, TlsNative, TlsPeer, TlsPeerKind, TlsSent, TlsSession, TlsShared, TlsWait,
 };
-use curl_core::tls::{Checked, PeerName, Residuals, Shaken};
+use curl_core::tls::{Checked, PeerName, Residuals, ShakeWait, Shaken};
 use curl_os::error::ErrorText;
 
 use crate::client;
@@ -1149,7 +1149,12 @@ fn send_once(io: &mut TlsIo<'_>, bytes: &[u8]) -> Option<usize> {
 impl TlsSession for Session {
     fn handshake(&mut self, io: &mut TlsIo<'_>) -> Result<Shaken, ErrorKind> {
         if !self.connect(io)? {
-            return Ok(Shaken::Waiting);
+            return Ok(Shaken::Waiting(match self.need {
+                Need::Recv => On::Recv.into(),
+                Need::Send => On::Send.into(),
+                // A step made with nothing to wait for goes on at once.
+                Need::None => ShakeWait::Now,
+            }));
         }
         match &self.step {
             Step::Done(checked) => Ok(Shaken::Done(checked.clone())),

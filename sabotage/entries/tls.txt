@@ -709,11 +709,11 @@ witness: curl-core conn::tls::tests::only_a_session_checked_for_its_own_peer_is_
 file: crates/curl-core/src/conn/tls.rs
 witness: curl-core conn::tls::tests::only_a_session_checked_for_its_own_peer_is_read_or_written
 --- old
-            PeerState::Failed(_) | PeerState::Broken | PeerState::Shaking => {
+            PeerState::Failed(_) | PeerState::Broken | PeerState::Shaking { .. } => {
                 return Err(io::ErrorKind::Other.into());
             }
 --- new
-            PeerState::Shaking => return Ok(true),
+            PeerState::Shaking { .. } => return Ok(true),
             PeerState::Failed(_) | PeerState::Broken => return Err(io::ErrorKind::Other.into()),
 
 === a QUIC connection takes a check made for another session
@@ -741,7 +741,7 @@ witness: curl-core conn::tls::tests::only_a_session_whose_handshake_is_done_is_s
         if !matches!(self.peer_state, PeerState::Open { .. }) {
 --- new
         // after, which C's says goodbye to.
-        if matches!(self.peer_state, PeerState::Shaking) {
+        if matches!(self.peer_state, PeerState::Shaking { .. }) {
 
 === a certificate name with a trailing dot names the host without it
 file: crates/curl-core/src/tls/hostcheck.rs
@@ -1026,12 +1026,12 @@ witness: curl-core conn::tls::tests::a_session_whose_read_or_write_failed_is_ask
 file: crates/curl-core/src/conn/tls.rs
 witness: curl-core conn::tls::tests::a_session_whose_read_or_write_failed_is_asked_nothing_more
 --- old
-            PeerState::Failed(_) | PeerState::Broken | PeerState::Shaking => {
+            PeerState::Failed(_) | PeerState::Broken | PeerState::Shaking { .. } => {
                 return Err(io::ErrorKind::Other.into());
             }
 --- new
             PeerState::Broken => return Ok(true),
-            PeerState::Failed(_) | PeerState::Shaking => {
+            PeerState::Failed(_) | PeerState::Shaking { .. } => {
                 return Err(io::ErrorKind::Other.into());
             }
 
@@ -1161,3 +1161,19 @@ features: test-util,debug-hooks
 --- new
         // Only an open session says goodbye, as in `shutdown`.
         if let PeerState::Broken = self.peer_state {
+
+=== a handshake that is to go on at once waits for the multi's next look
+file: crates/curl-core/src/conn/tls.rs
+witness: curl-core proto::http::tests::tls_hands::a_handshake_a_warning_interrupts_goes_on_at_once
+--- old
+        transfer.mark_dirty();
+--- new
+        let _ = transfer;
+
+=== a handshake sending its early data keeps nothing of what it waits for
+file: crates/curl-core/src/conn/tls.rs
+witness: curl-core conn::tls::tests::a_handshake_waits_as_it_says_or_runs_again_at_once
+--- old
+                *on = Some(wait);
+--- new
+                let _ = on;

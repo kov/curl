@@ -8,8 +8,8 @@ use curl_core::error::ErrorKind;
 use curl_core::options::{CaSetting, ColdGroup as _, TlsMaxVersion, TlsMinVersion, TlsOptions};
 use curl_core::tls::TlsSent;
 use curl_core::tls::{
-    Alpn, CaDefaults, Chosen, Farewell, Goodbye, Handshake, Kept, On, TlsIdentity, TlsIo, TlsPeer,
-    TlsPeerKind, TlsSession as _, TlsWait,
+    Alpn, CaDefaults, Chosen, Farewell, Goodbye, Handshake, Kept, On, Shaken, TlsIdentity, TlsIo,
+    TlsPeer, TlsPeerKind, TlsSession as _, TlsWait,
 };
 
 use crate::fake::{Act, Fake, Wire, World};
@@ -405,11 +405,8 @@ fn the_handshake_waits_and_fails_as_c_s() {
     let mut s = session(lib, &id, Alpn::None);
     let mut kept = Kept::new();
     let wire = Wire::default();
-    let r = with_io(&mut s, &id, &mut kept, &wire, |s, io| {
-        s.handshake(io).map(|shaken| shaken.as_handshake())
-    });
-    assert_eq!(r, Ok(Handshake::Waiting));
-    assert_eq!(s.waits(), TlsWait::Recv);
+    let r = with_io(&mut s, &id, &mut kept, &wire, |s, io| s.handshake(io));
+    assert_eq!(r, Ok(Shaken::Waiting(On::Recv.into())));
     let wire = Wire::with(b"world");
     let r = with_io(&mut s, &id, &mut kept, &wire, |s, io| {
         s.handshake(io).map(|shaken| shaken.as_handshake())

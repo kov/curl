@@ -447,7 +447,7 @@ witness: curl-wolfssl tests::nothing_is_asked_of_wolfssl_after_its_fatal_answer
 file: crates/curl-wolfssl/src/session.rs
 witness: curl-wolfssl tests::nothing_is_asked_of_wolfssl_after_its_fatal_answer
 --- old
-        if fatal(detail, self.state.result == IoResult::Again) {
+        if fatal(detail, matches!(self.state.result, IoResult::Again(_))) {
 --- new
         if fatal(detail, false) {
 
@@ -499,3 +499,12 @@ witness: curl-wolfssl tests::the_goodbye_is_said_as_c_says_it
                     true => Farewell::Reading,
 --- new
                     true => Farewell::Waits(On::Recv),
+
+=== wolfSSL's early data that names no way to wait always runs again at once
+file: crates/curl-wolfssl/src/session.rs
+witness: curl-wolfssl tests::early_data_waits_fails_and_is_rejected_as_c_s
+--- old
+                            IoResult::Again(on) => on.into(),
+                            IoResult::Ok | IoResult::Failed(_) => ShakeWait::Now,
+--- new
+                            _ => ShakeWait::Now,

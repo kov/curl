@@ -18,9 +18,9 @@ use curl_core::error::ErrorKind;
 use curl_core::options::TlsMaxVersion;
 use curl_core::time::Instant;
 use curl_core::tls::{
-    Alpn, BindingNotes, Chosen, Deferred, Farewell, Goodbye, Handshake, On, RecvFailed, SendFailed,
-    Shaken, SharedKeyLog, TlsCx, TlsIdentity, TlsIo, TlsNative, TlsPeer, TlsSent, TlsSession,
-    TlsShared, TlsTicket, TlsWait, Took,
+    Alpn, BindingNotes, Chosen, Deferred, Farewell, Goodbye, On, RecvFailed, SendFailed, ShakeWait,
+    Shaken, SharedKeyLog, Shook, TlsCx, TlsIdentity, TlsIo, TlsNative, TlsPeer, TlsSent,
+    TlsSession, TlsShared, TlsTicket, TlsWait, Took,
 };
 
 use crate::library::{
@@ -622,8 +622,13 @@ impl<G: Gnutls> Session<G> {
     }
 
     /// Move the handshake on (`cf_gtls_handshake`).
-    fn handshake_step(&mut self, io: &mut TlsIo<'_>) -> Result<Handshake, ErrorKind> {
-        self.waits = TlsWait::Nothing;
+    ///
+    /// A warning ends the step, and the next runs at once: what came with
+    /// it may be held by the layers below, where the socket tells of none
+    /// of it. One alert a step, so a peer that sends them without end
+    /// keeps the multi from no other transfer, nor the transfer from its
+    /// timeouts.
+    fn handshake_step(&mut self, io: &mut TlsIo<'_>) -> Result<Shook, ErrorKind> {
         let (rc, result) = self.call(io, |gs, call| gs.handshake(call));
         if !self.trust_ready {
             // The ClientHello went out without a read: the trust is set
@@ -633,12 +638,7 @@ impl<G: Gnutls> Session<G> {
         let lib = self.lib;
         let gs = self.gs.as_mut().expect("made at the first step");
         if rc == sys::GNUTLS_E_AGAIN || rc == sys::GNUTLS_E_INTERRUPTED {
-            self.waits = if gs.wants_write() {
-                TlsWait::Send
-            } else {
-                TlsWait::Recv
-            };
-            return Ok(Handshake::Waiting);
+            return Ok(Shook::Waits(self.direction().into()));
         }
         if rc < 0 && !lib.is_fatal(rc) {
             let alert = if rc == sys::GNUTLS_E_WARNING_ALERT_RECEIVED {
@@ -648,7 +648,7 @@ impl<G: Gnutls> Session<G> {
             };
             let why = alert.unwrap_or_else(|| lib.strerror(rc));
             io.info(format_args!("gnutls_handshake() warning: {}", Text(why)));
-            return Ok(Handshake::Waiting);
+            return Ok(Shook::Waits(ShakeWait::Now));
         }
         if rc < 0
             && let Some(kind) = result.failure()
@@ -667,7 +667,7 @@ impl<G: Gnutls> Session<G> {
                 format_args!("GnuTLS, handshake failed: {}", Text(why)),
             ));
         }
-        Ok(Handshake::Done)
+        Ok(Shook::Done)
     }
 
     /// The handshake's outcome said (`Curl_gtls_report_handshake`).
@@ -705,7 +705,7 @@ impl<G: Gnutls> Session<G> {
         io: &mut TlsIo<'_>,
         early: &[u8],
         mut sent: usize,
-    ) -> Result<Handshake, ErrorKind> {
+    ) -> Result<Shook, ErrorKind> {
         while sent < early.len() {
             let rest = &early[sent..];
             let (n, result) = self.call(io, |gs, call| gs.send_early(call, rest));
@@ -716,7 +716,7 @@ impl<G: Gnutls> Session<G> {
             if n < 0 {
                 self.early = Early::Sending(sent);
                 if n == sys::GNUTLS_E_AGAIN as isize {
-                    return Ok(Handshake::Waiting);
+                    return Ok(Shook::Waits(self.direction().into()));
                 }
                 return Err(result.failure().unwrap_or(ErrorKind::SendError));
             }
@@ -733,7 +733,7 @@ impl<G: Gnutls> Session<G> {
             early.len()
         ));
         self.early = Early::Sent;
-        Ok(Handshake::Done)
+        Ok(Shook::Done)
     }
 
     /// The library's direction, as what the session waits for.
@@ -885,10 +885,9 @@ where
         if let Step::Done(checked) = &self.step {
             return Ok(Shaken::Done(checked.clone()));
         }
-        self.waits = TlsWait::Nothing;
         let done = self.connect(io);
         match &done {
-            Ok(Shaken::Waiting) => {}
+            Ok(Shaken::Waiting(_)) => {}
             Ok(Shaken::Done(_) | Shaken::Deferred(_)) => {
                 io.trace(format_args!("gtls_connect_common() -> 0, done=1"));
             }
@@ -1044,14 +1043,13 @@ where
 
     fn handshake_early(&mut self, io: &mut TlsIo<'_>, early: &[u8]) -> Result<Shaken, ErrorKind> {
         assert!(self.deferred.is_some(), "a handshake put off");
-        self.waits = TlsWait::Nothing;
         if self.early == Early::None {
             self.early = Early::Sending(0);
         }
         if let Early::Sending(sent) = self.early
-            && self.send_early(io, early, sent)? == Handshake::Waiting
+            && let Shook::Waits(on) = self.send_early(io, early, sent)?
         {
-            return Ok(Shaken::Waiting);
+            return Ok(Shaken::Waiting(on));
         }
         self.handshake(io)
     }
@@ -1100,8 +1098,8 @@ impl<G: Gnutls> Session<G> {
                 return Ok(Shaken::Deferred(deferred));
             }
             match self.handshake_step(io)? {
-                Handshake::Waiting => return Ok(Shaken::Waiting),
-                Handshake::Done => self.step = Step::Check,
+                Shook::Waits(on) => return Ok(Shaken::Waiting(on)),
+                Shook::Done => self.step = Step::Check,
             }
         }
         self.report_handshake(io);

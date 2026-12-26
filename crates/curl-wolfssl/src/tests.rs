@@ -11,8 +11,8 @@ use curl_core::options::{
     CaCache, CaSetting, ColdGroup as _, SslOptions, TlsMaxVersion, TlsMinVersion, TlsOptions,
 };
 use curl_core::tls::{
-    Alpn, CaDefaults, Farewell, Goodbye, Handshake, Kept, NamedBy, On, Shaken, SharedKeyLog,
-    TlsIdentity, TlsIo, TlsPeer, TlsPeerKind, TlsSession as _, TlsShared, TlsTicket, TlsWait,
+    Alpn, CaDefaults, Farewell, Goodbye, Handshake, Kept, NamedBy, On, ShakeWait, Shaken,
+    SharedKeyLog, TlsIdentity, TlsIo, TlsPeer, TlsPeerKind, TlsSession as _, TlsShared, TlsTicket,
 };
 use curl_core::tls::{PeerUntil, TlsSent};
 
@@ -655,17 +655,15 @@ fn the_handshake_waits_and_fails_as_c_s() {
         let mut s = session(lib, id, Alpn::None, &shared);
         let mut kept = Kept::new();
         let wire = Wire::default();
-        let r = with_io(&mut s, id, &mut kept, &wire, |s, io| {
-            s.handshake(io).map(|shaken| shaken.as_handshake())
-        });
-        (r, s.waits(), kept.notes.0)
+        let r = with_io(&mut s, id, &mut kept, &wire, |s, io| s.handshake(io));
+        (r, kept.notes.0)
     };
     let id = plain();
-    let (r, waits, notes) = detail(-1, sys::WOLFSSL_ERROR_WANT_READ, &id);
-    assert_eq!((r, waits), (Ok(Handshake::Waiting), TlsWait::Recv));
+    let (r, notes) = detail(-1, sys::WOLFSSL_ERROR_WANT_READ, &id);
+    assert_eq!(r, Ok(Shaken::Waiting(On::Recv.into())));
     assert!(has(&notes, "trace: wolfSSL_connect() -> -1, detail=2"));
-    let (r, waits, _) = detail(-1, sys::WOLFSSL_ERROR_WANT_WRITE, &id);
-    assert_eq!((r, waits), (Ok(Handshake::Waiting), TlsWait::Send));
+    let (r, _) = detail(-1, sys::WOLFSSL_ERROR_WANT_WRITE, &id);
+    assert_eq!(r, Ok(Shaken::Waiting(On::Send.into())));
     let fails = [
         (
             sys::DOMAIN_NAME_MISMATCH,
@@ -709,14 +707,14 @@ fn the_handshake_waits_and_fails_as_c_s() {
         ),
     ];
     for (code, kind, line) in fails {
-        let (r, _, notes) = detail(-1, code, &id);
+        let (r, notes) = detail(-1, code, &id);
         assert_eq!(r, Err(kind), "{code}");
         assert!(has(&notes, line), "{notes:#?}");
     }
     // A signer missing, not verified: on with a word.
     let lax = identity(|id| id.verify_peer = false);
-    let (r, _, notes) = detail(-1, sys::ASN_NO_SIGNER_E, &lax);
-    assert_eq!(r, Ok(Handshake::Done));
+    let (r, notes) = detail(-1, sys::ASN_NO_SIGNER_E, &lax);
+    assert!(matches!(r, Ok(Shaken::Done(_))), "{r:?}");
     assert!(has(
         &notes,
         "info: CA signer not available for verification, continuing anyway"
@@ -1557,20 +1555,46 @@ fn early_data_waits_fails_and_is_rejected_as_c_s() {
         early_rejected: true,
         ..early
     });
-    lib.w().scripts = vec![
-        (
-            "write_early",
-            vec![Act::Return(-1, sys::WOLFSSL_ERROR_WANT_WRITE)],
-        ),
-        ("write_early", vec![Act::Return(3, 0)]),
-    ];
+    let none = sys::WOLFSSL_ERROR_NONE;
+    let full = Wire {
+        room: Some(0),
+        ..Wire::default()
+    };
     let wire = Wire::default();
-    let r = with_io(&mut s, &id, &mut kept, &wire, |s, io| {
-        s.handshake_early(io, b"early")
-            .map(|shaken| shaken.as_handshake())
-    });
-    assert_eq!(r, Ok(Handshake::Waiting));
-    assert!(s.deferred().is_none());
+    for (acts, wire, on) in [
+        (
+            vec![Act::Return(-1, sys::WOLFSSL_ERROR_WANT_WRITE)],
+            &wire,
+            On::Send.into(),
+        ),
+        (
+            vec![Act::Return(-1, sys::WOLFSSL_ERROR_WANT_READ)],
+            &wire,
+            On::Recv.into(),
+        ),
+        // Where the library names no way, the one that would have
+        // blocked, or at once if none did.
+        (
+            vec![Act::Try(On::Send), Act::Return(-1, none)],
+            &full,
+            On::Send.into(),
+        ),
+        (
+            vec![Act::Try(On::Recv), Act::Return(-1, none)],
+            &wire,
+            On::Recv.into(),
+        ),
+        (vec![Act::Return(-1, none)], &wire, ShakeWait::Now),
+    ] {
+        lib.w().scripts = vec![("write_early", acts)];
+        lib.w().calls.retain(|c| !c.starts_with("write_early"));
+        let r = with_io(&mut s, &id, &mut kept, wire, |s, io| {
+            s.handshake_early(io, b"early")
+        });
+        assert_eq!(r, Ok(Shaken::Waiting(on)));
+        assert!(s.deferred().is_none());
+    }
+    lib.w().scripts = vec![("write_early", vec![Act::Return(3, 0)])];
     let r = with_io(&mut s, &id, &mut kept, &wire, |s, io| {
         s.handshake_early(io, b"early")
             .map(|shaken| shaken.as_handshake())

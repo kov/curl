@@ -33,10 +33,10 @@ use std::ptr::NonNull;
 use curl_alloc::{OutOfMemory, TryArc, TryVec as _, try_box};
 
 use super::{
-    Alpn, CaDefaults, Checked, Chosen, DriveCall, Farewell, Goodbye, Handshake, On, PeerUntil,
-    QuicContextSetup, QuicTls, RecvFailed, SendFailed, Shaken, SystemStore, TLS1_3, TlsBackend,
-    TlsCx, TlsIdentity, TlsIo, TlsNative, TlsPeer, TlsPeerKind, TlsSent, TlsSession, TlsShared,
-    TlsTicket, TlsWait,
+    Alpn, CaDefaults, Checked, Chosen, DriveCall, Farewell, Goodbye, On, PeerUntil,
+    QuicContextSetup, QuicTls, RecvFailed, SendFailed, ShakeWait, Shaken, Shook, SystemStore,
+    TLS1_3, TlsBackend, TlsCx, TlsIdentity, TlsIo, TlsNative, TlsPeer, TlsPeerKind, TlsSent,
+    TlsSession, TlsShared, TlsTicket, TlsWait,
 };
 use crate::conn::io::{Recv, Sent};
 use crate::error::ErrorKind;
@@ -71,10 +71,12 @@ const ASKED: usize = 32;
 #[derive(Debug)]
 pub struct FakeTls {
     log: TryArc<Lock<FakeLog>>,
-    /// Each session stops the transfer receiving once, as the peer's
-    /// flight is read, as a verification the application finishes later
-    /// does (`SSL_ERROR_WANT_RETRY_VERIFY`).
-    pause: bool,
+    /// Each session's handshake waits once for this, as the peer's flight
+    /// is read: for the application, the transfer's receiving stopped, as
+    /// a verification it finishes later does
+    /// (`SSL_ERROR_WANT_RETRY_VERIFY`), or for nothing, as a warning alert
+    /// does.
+    halts: Option<ShakeWait>,
     /// Each session's peer agrees by ALPN to the first protocol offered.
     agree: bool,
     /// The first session's peer agrees to HTTP/1.1 all the same.
@@ -285,7 +287,7 @@ impl FakeTls {
         };
         Ok(FakeTls {
             log: TryArc::try_new(Lock::new(log))?,
-            pause: false,
+            halts: None,
             agree: false,
             agree_late: false,
             tickets: false,
@@ -454,7 +456,17 @@ impl FakeTls {
     /// application unpauses it.
     pub fn pausing() -> Result<FakeTls, OutOfMemory> {
         Ok(FakeTls {
-            pause: true,
+            halts: Some(ShakeWait::Application),
+            ..FakeTls::new()?
+        })
+    }
+
+    /// The same, each session ending one step of its handshake as the
+    /// peer's flight is read, the next to come at once, as GnuTLS's does
+    /// at a warning alert.
+    pub fn warned() -> Result<FakeTls, OutOfMemory> {
+        Ok(FakeTls {
+            halts: Some(ShakeWait::Now),
             ..FakeTls::new()?
         })
     }
@@ -609,7 +621,7 @@ impl TlsBackend for FakeTls {
             log: self.log.clone(),
             number,
             made: false,
-            pause: self.pause,
+            halts: self.halts,
             tickets: self.tickets,
             ticket_due: self.tickets_late,
             early: self.early,
@@ -682,8 +694,9 @@ struct FakeSession {
     /// set its context up: its `body`, which `native` points at, as its
     /// context is its `out`.
     made: bool,
-    /// It is to pause the transfer's receiving as the welcome is read.
-    pause: bool,
+    /// As the welcome is read, its handshake is to wait once for this,
+    /// the transfer's receiving paused where it is the application.
+    halts: Option<ShakeWait>,
     /// It resumes a ticket kept and gives one to keep.
     tickets: bool,
     /// The early data the ticket it gives allows.
@@ -945,13 +958,13 @@ impl FakeSession {
     /// checked, as the fake's peer is never checked.
     fn shaken(&mut self, io: &mut TlsIo<'_>, early: &[u8]) -> Result<Shaken, ErrorKind> {
         Ok(match self.shake(io, early)? {
-            Handshake::Waiting => Shaken::Waiting,
-            Handshake::Done => Shaken::Done(Checked::testing(io)),
+            Shook::Waits(on) => Shaken::Waiting(on),
+            Shook::Done => Shaken::Done(Checked::testing(io)),
         })
     }
 
     /// The handshake, `early` sent after the hello where it was put off.
-    fn shake(&mut self, io: &mut TlsIo<'_>, early: &[u8]) -> Result<Handshake, ErrorKind> {
+    fn shake(&mut self, io: &mut TlsIo<'_>, early: &[u8]) -> Result<Shook, ErrorKind> {
         let failed = |_: io::Error| ErrorKind::SslConnectError;
         loop {
             match self.stage {
@@ -959,8 +972,7 @@ impl FakeSession {
                     let flushed = Self::flight(io, HELLO, &mut sent).map_err(failed)?;
                     self.stage = Stage::Hello(sent);
                     if let Flushed::Blocked = flushed {
-                        self.waits = TlsWait::Send;
-                        return Ok(Handshake::Waiting);
+                        return Ok(Shook::Waits(On::Send.into()));
                     }
                     self.stage = match self.deferred {
                         Some(_) => Stage::Early(0),
@@ -969,8 +981,7 @@ impl FakeSession {
                 }
                 Stage::Early(taken) => {
                     if let Flushed::Blocked = self.flush(io).map_err(failed)? {
-                        self.waits = TlsWait::Send;
-                        return Ok(Handshake::Waiting);
+                        return Ok(Shook::Waits(On::Send.into()));
                     }
                     if taken == early.len() {
                         self.early_taken = taken;
@@ -1003,15 +1014,17 @@ impl FakeSession {
                             } else {
                                 Stage::Welcome(to)
                             };
-                            if to == WELCOME.len() && std::mem::take(&mut self.pause) {
-                                self.waits = TlsWait::Nothing;
-                                io.pause_recv();
-                                return Ok(Handshake::Waiting);
+                            if to == WELCOME.len()
+                                && let Some(on) = self.halts.take()
+                            {
+                                if on == ShakeWait::Application {
+                                    io.pause_recv();
+                                }
+                                return Ok(Shook::Waits(on));
                             }
                         }
                         Recv::WouldBlock => {
-                            self.waits = TlsWait::Recv;
-                            return Ok(Handshake::Waiting);
+                            return Ok(Shook::Waits(On::Recv.into()));
                         }
                         Recv::Eof => return Err(ErrorKind::SslConnectError),
                     }
@@ -1020,8 +1033,7 @@ impl FakeSession {
                     let flushed = Self::flight(io, FINISHED, &mut sent).map_err(failed)?;
                     self.stage = Stage::Finished(sent);
                     if let Flushed::Blocked = flushed {
-                        self.waits = TlsWait::Send;
-                        return Ok(Handshake::Waiting);
+                        return Ok(Shook::Waits(On::Send.into()));
                     }
                     self.stage = Stage::Open;
                     self.waits = TlsWait::Nothing;
@@ -1030,9 +1042,9 @@ impl FakeSession {
                         self.give_ticket(io)
                             .map_err(|OutOfMemory| ErrorKind::OutOfMemory)?;
                     }
-                    return Ok(Handshake::Done);
+                    return Ok(Shook::Done);
                 }
-                Stage::Open | Stage::Closing(_) | Stage::Closed => return Ok(Handshake::Done),
+                Stage::Open | Stage::Closing(_) | Stage::Closed => return Ok(Shook::Done),
             }
         }
     }

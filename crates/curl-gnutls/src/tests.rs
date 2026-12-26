@@ -13,8 +13,8 @@ use curl_core::options::{
 use curl_core::tls::TlsSent;
 use curl_core::tls::{
     Alpn, CaDefaults, Chosen, DriveCall, Farewell, Goodbye, Handshake, Kept, On, QuicContextSetup,
-    QuicTls as _, SharedKeyLog, TlsCx, TlsIdentity, TlsIo, TlsPeer, TlsPeerKind, TlsSession as _,
-    TlsShared, TlsTicket, TlsWait,
+    QuicTls as _, ShakeWait, Shaken, SharedKeyLog, TlsCx, TlsIdentity, TlsIo, TlsPeer, TlsPeerKind,
+    TlsSession as _, TlsShared, TlsTicket,
 };
 
 use crate::fake::{Act, Fake, LEAF, MINUTE, Wire, World};
@@ -269,11 +269,8 @@ fn the_trust_is_loaded_at_the_first_read_after_the_client_hello() {
     let mut s = session(lib, &id, Alpn::Http11, &shared);
     let mut kept = Kept::new();
     let wire = Wire::default();
-    let r = with_io(&mut s, &id, &mut kept, &wire, |s, io| {
-        s.handshake(io).map(|shaken| shaken.as_handshake())
-    });
-    assert_eq!(r, Ok(Handshake::Waiting));
-    assert_eq!(s.waits(), TlsWait::Recv);
+    let r = with_io(&mut s, &id, &mut kept, &wire, |s, io| s.handshake(io));
+    assert_eq!(r, Ok(Shaken::Waiting(On::Recv.into())));
     assert_eq!(wire.sent(), b"hello");
     let calls = lib.w().calls.clone();
     assert!(
@@ -318,11 +315,8 @@ fn a_session_waiting_to_write_says_so() {
         room: Some(0),
         ..Wire::default()
     };
-    let r = with_io(&mut s, &id, &mut kept, &wire, |s, io| {
-        s.handshake(io).map(|shaken| shaken.as_handshake())
-    });
-    assert_eq!(r, Ok(Handshake::Waiting));
-    assert_eq!(s.waits(), TlsWait::Send);
+    let r = with_io(&mut s, &id, &mut kept, &wire, |s, io| s.handshake(io));
+    assert_eq!(r, Ok(Shaken::Waiting(On::Send.into())));
     assert!(
         has(&kept.notes.0, "trace: gtls_push(len=5) -> 81, 0"),
         "{:#?}",
@@ -1167,13 +1161,27 @@ fn a_failed_handshake_says_why() {
         &notes,
         "fail: SslConnectError: GnuTLS, handshake failed: an error"
     ));
-    // A warning goes on.
+    // A warning goes on, the next step to come at once: one a step.
     let world = World {
-        scripts: vec![("handshake", vec![Act::Return(-16)])],
+        scripts: vec![
+            ("handshake", vec![Act::Return(-16)]),
+            ("handshake", vec![Act::Return(-16)]),
+        ],
         ..World::default()
     };
-    let (r, notes, _) = shake(world, &plain());
-    assert_eq!(r, Ok(Handshake::Waiting));
+    let lib = Fake::new(world);
+    let shared = TlsShared::testing();
+    let id = plain();
+    let mut s = session(lib, &id, Alpn::Http11, &shared);
+    let mut kept = Kept::new();
+    for steps in 1..=2 {
+        let r = with_io(&mut s, &id, &mut kept, &Wire::default(), |s, io| {
+            s.handshake(io)
+        });
+        assert_eq!(r, Ok(Shaken::Waiting(ShakeWait::Now)));
+        assert_eq!(lib.w().made("handshake").len(), steps);
+    }
+    let notes = kept.notes.0;
     assert!(
         has(&notes, "info: gnutls_handshake() warning: Handshake failed"),
         "{notes:#?}"
@@ -1693,13 +1701,12 @@ fn early_data_waits_where_the_library_does_and_goes_on_from_there() {
     assert_eq!(r, Ok(Handshake::Done));
     lib.w().scripts = vec![
         ("send_early", vec![Act::Return(2)]),
-        ("send_early", vec![Act::Return(-28)]),
+        ("send_early", vec![Act::WantsWrite(true), Act::Return(-28)]),
     ];
     let r = with_io(&mut s, &id, &mut kept, &wire, |s, io| {
         s.handshake_early(io, b"GET /")
-            .map(|shaken| shaken.as_handshake())
     });
-    assert_eq!(r, Ok(Handshake::Waiting));
+    assert_eq!(r, Ok(Shaken::Waiting(On::Send.into())));
     assert!(has(&kept.notes.0, "trace: gtls_send_earlydata(len=5) -> 2"));
     assert!(has(
         &kept.notes.0,

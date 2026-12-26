@@ -21,7 +21,9 @@ use core::fmt;
 use curl_alloc::{OutOfMemory, TryArc};
 use curl_core::conn::io::{Recv, Sent};
 use curl_core::error::ErrorKind;
-use curl_core::tls::{Checked, Chosen, DriveCall, PeerUntil, Text, TlsCx, TlsIo, TlsTicket, Took};
+use curl_core::tls::{
+    Checked, Chosen, DriveCall, On, PeerUntil, Text, TlsCx, TlsIo, TlsTicket, Took,
+};
 
 /// `CURLE_AGAIN`, as the trace numbers a call that would block.
 pub(crate) const AGAIN: u16 = 81;
@@ -365,7 +367,8 @@ pub(crate) trait Ssl: Send {
 pub(crate) enum IoResult {
     #[default]
     Ok,
-    Again,
+    /// It would have blocked, that way.
+    Again(On),
     Failed(ErrorKind),
 }
 
@@ -374,7 +377,7 @@ impl IoResult {
     pub(crate) fn number(self) -> u16 {
         match self {
             IoResult::Ok => 0,
-            IoResult::Again => AGAIN,
+            IoResult::Again(_) => AGAIN,
             IoResult::Failed(kind) => kind.number(),
         }
     }
@@ -483,7 +486,7 @@ impl Call<'_, '_> {
                 Ok(Sent::Bytes(n)) => {
                     Took::of(bytes, n.get()).map_or(failed, |t| (IoResult::Ok, t))
                 }
-                Ok(Sent::WouldBlock) => (IoResult::Again, Took::NONE),
+                Ok(Sent::WouldBlock) => (IoResult::Again(On::Send), Took::NONE),
                 Err(_) => failed,
             }
         };
@@ -495,7 +498,7 @@ impl Call<'_, '_> {
         ));
         match result {
             IoResult::Ok => Moved::Bytes(took),
-            IoResult::Again => Moved::Again,
+            IoResult::Again(_) => Moved::Again,
             IoResult::Failed(_) => Moved::Failed,
         }
     }
@@ -529,7 +532,7 @@ impl Call<'_, '_> {
             // word: failed, never passed on.
             Ok(Recv::Data(n)) => Took::of(buf, n.get()).map_or(failed, |t| (IoResult::Ok, t)),
             Ok(Recv::Eof) => (IoResult::Ok, Took::NONE),
-            Ok(Recv::WouldBlock) => (IoResult::Again, Took::NONE),
+            Ok(Recv::WouldBlock) => (IoResult::Again(On::Recv), Took::NONE),
             Err(_) => failed,
         };
         let n = took.len();
@@ -545,7 +548,7 @@ impl Call<'_, '_> {
                 }
                 Moved::Bytes(took)
             }
-            IoResult::Again => Moved::Again,
+            IoResult::Again(_) => Moved::Again,
             IoResult::Failed(_) => Moved::Failed,
         }
     }

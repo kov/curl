@@ -297,3 +297,21 @@ witness: curl-gnutls tests::a_session_kept_is_good_as_long_as_its_peer_s_chain
 let until = library::chain_until(gs.peers());
 --- new
 let until = curl_core::tls::PeerUntil::ANY;
+
+=== a GnuTLS handshake waits for the socket after a warning alert
+file: crates/curl-gnutls/src/session.rs
+witness: curl-gnutls tests::a_failed_handshake_says_why
+--- old
+            return Ok(Shook::Waits(ShakeWait::Now));
+--- new
+            return Ok(Shook::Waits(On::Recv.into()));
+
+=== GnuTLS's early data that would block waits to read
+file: crates/curl-gnutls/src/session.rs
+witness: curl-gnutls tests::early_data_waits_where_the_library_does_and_goes_on_from_there
+--- old
+                if n == sys::GNUTLS_E_AGAIN as isize {
+                    return Ok(Shook::Waits(self.direction().into()));
+--- new
+                if n == sys::GNUTLS_E_AGAIN as isize {
+                    return Ok(Shook::Waits(On::Recv.into()));

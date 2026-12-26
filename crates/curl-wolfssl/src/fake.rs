@@ -12,7 +12,7 @@ use std::sync::Arc;
 use curl_alloc::{OutOfMemory, TryArc};
 use curl_core::error::ErrorKind;
 pub(crate) use curl_core::tls::Wire;
-use curl_core::tls::{Checked, DriveCall, TlsCx};
+use curl_core::tls::{Checked, DriveCall, On, TlsCx};
 
 use crate::library::{
     self, AlpnGot, Call, FileType, Moved, NewSession, NoCtx, PeerKey, Rc, Resume, Tls12Keys, Words,
@@ -31,6 +31,8 @@ pub(crate) enum Act {
     Push(&'static [u8]),
     /// It reads up to this many bytes: none, the call waits.
     Pull(usize),
+    /// It moves a byte this way, or would block, and goes on whichever.
+    Try(On),
     /// It hands the caller of a read these bytes, decrypted.
     Deliver(&'static [u8]),
     /// It tells of a new session.
@@ -471,6 +473,12 @@ impl FakeSsl {
                             Moved::Again => break 'run (-1, sys::WOLFSSL_ERROR_WANT_READ),
                             Moved::Failed | Moved::Refused => break 'run (-1, SOCKET_ERROR_E),
                         }
+                    }
+                    Act::Try(On::Send) => {
+                        call.send(b"x");
+                    }
+                    Act::Try(On::Recv) => {
+                        call.recv(&mut [0]);
                     }
                     Act::Deliver(bytes) => {
                         let buf = buf.as_deref_mut().expect("a read");

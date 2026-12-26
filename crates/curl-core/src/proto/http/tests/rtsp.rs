@@ -460,6 +460,131 @@ fn rtp_is_held_to_the_size_limit_and_the_write_size() {
     }
 }
 
+/// An RTP handler that pauses receiving from inside its first call, and
+/// keeps what it is given.
+#[derive(Clone, Default)]
+struct PausesFirst(Rtp);
+
+impl WriteHandler for PausesFirst {
+    fn write(&self, cx: &mut crate::handler::WriteCx<'_>, message: &[u8]) -> Write {
+        if self.0.got().is_empty() {
+            let me = cx.me();
+            cx.pause(me, crate::deliver::PauseRequest::RECV).unwrap();
+        }
+        self.0.write(cx, message)
+    }
+}
+
+/// RTP already read when the application pauses is held with the body, in
+/// the order it came, and given when the transfer goes on: to the
+/// interleave handler a message at a time; to the write handler, between
+/// the pieces of one message too, and the rest of it stays the write
+/// handler's though an interleave handler is set meanwhile.
+#[test]
+fn rtp_that_comes_during_a_pause_is_held() {
+    let mut long = b"$\x00\x9c\x40".to_vec();
+    long.resize(40_004, b'x');
+    let head = b"RTSP/1.0 200 OK\r\nCSeq: 1\r\n\
+                 Transport: RTP/AVP/TCP;interleaved=0-1\r\nContent-Length: 1\r\n\r\n";
+    let cut = [&head[..], &long, b"$\x01\x00\x02XYZ"].concat();
+    for (interleave, reply, first, rest) in [
+        (true, INTERLEAVED, 7, vec![6, 4, 5]),
+        (false, &cut[..], 16_384, vec![16_384, 7_236, 1]),
+    ] {
+        let (mut m, _talk) = rtsp_server(&[reply], false, usize::MAX);
+        let pauses = PausesFirst::default();
+        let (seen, meanwhile) = (Seen::default(), Rtp::default());
+        let mut e = Easy::new();
+        let o = e.options_mut();
+        o.set_url(Some(format!("rtsp://127.0.0.1:{PORT}/s").as_bytes()))
+            .unwrap();
+        o.limits.total = crate::time::TimeLimit::from_millis(10_000);
+        let handler = Some(Handler::write(pauses.clone()).unwrap());
+        if interleave {
+            o.small.make_mut().unwrap().interleave = handler;
+            o.callbacks.write = Some(Handler::write(seen.clone()).unwrap());
+        } else {
+            o.callbacks.write = handler;
+        }
+        let id = m.add(Box::new(e), (), &mut NoEvents).unwrap();
+        while pauses.0.got().is_empty() {
+            let ended = crate::multi::drive_round(&mut m, id, &mut NoEvents).unwrap();
+            assert_eq!(ended, None, "{interleave}");
+        }
+        for _ in 0..3 {
+            m.perform(&mut NoEvents).unwrap();
+        }
+        let lens = |rtp: &Rtp| rtp.got().iter().map(Vec::len).collect::<Vec<_>>();
+        assert_eq!(lens(&pauses.0), [first], "{interleave}: held");
+        assert_eq!(seen.body(), b"", "{interleave}: the body with it");
+        if !interleave {
+            let mut easy = m.easy_mut(id).unwrap();
+            let small = &mut easy.options_mut().small;
+            small.make_mut().unwrap().interleave = Some(Handler::write(meanwhile.clone()).unwrap());
+        }
+        m.pause(id, crate::deliver::PauseRequest::CONT, &mut NoEvents)
+            .unwrap();
+        assert_eq!(
+            drive_to_completion(&mut m, id, &mut NoEvents).unwrap(),
+            Ok(())
+        );
+        assert_eq!(lens(&pauses.0)[1..], rest, "{interleave}: given");
+        if interleave {
+            assert_eq!(seen.body(), b"hello");
+        } else {
+            assert_eq!(meanwhile.got(), [&b"$\x01\x00\x02XY"[..]]);
+        }
+    }
+}
+
+/// An interleave handler set from inside the write handler's first piece of
+/// an RTP message gets the messages after it, whole, and none of its rest.
+#[test]
+fn an_rtp_message_ends_with_the_handler_it_began_with() {
+    #[derive(Clone, Default)]
+    struct Hands(Rtp, Rtp);
+    impl WriteHandler for Hands {
+        fn write(&self, cx: &mut crate::handler::WriteCx<'_>, piece: &[u8]) -> Write {
+            let me = cx.me();
+            let small = &mut cx.options_mut(me).unwrap().small;
+            small.make_mut().unwrap().interleave = Some(Handler::write(self.1.clone()).unwrap());
+            self.0.write(cx, piece)
+        }
+    }
+    let mut long = b"$\x00\x9c\x40".to_vec();
+    long.resize(40_004, b'x');
+    let head = b"RTSP/1.0 200 OK\r\nCSeq: 1\r\n\
+                 Transport: RTP/AVP/TCP;interleaved=0-1\r\nContent-Length: 1\r\n\r\n";
+    let hands = Hands::default();
+    let to = hands.clone();
+    let (ran, _) = rtsp(&[&[&head[..], &long, b"$\x01\x00\x02XYZ"].concat()], |o| {
+        o.small.make_mut().unwrap().interleave = None;
+        o.callbacks.write = Some(Handler::write(to).unwrap());
+    });
+    assert_eq!(ran.result, Ok(()));
+    let lens: Vec<_> = hands.0.got().iter().map(Vec::len).collect();
+    assert_eq!(lens, [16_384, 16_384, 7_236, 1]);
+    assert_eq!(hands.1.got(), [&b"$\x01\x00\x02XY"[..]]);
+}
+
+/// A handler that asks for a pause as its answer to RTP fails the request
+/// (`rtp_client_write`).
+#[test]
+fn an_rtp_handler_may_not_ask_for_a_pause() {
+    struct Asks;
+    impl WriteHandler for Asks {
+        fn write(&self, _: &mut crate::handler::WriteCx<'_>, _: &[u8]) -> Write {
+            Write::Pause
+        }
+    }
+    let (ran, _) = rtsp(&[INTERLEAVED], |o| {
+        o.small.make_mut().unwrap().interleave = Some(Handler::write(Asks).unwrap());
+    });
+    assert_eq!(ran.result, Err(ErrorKind::WriteError));
+    let said = "Cannot pause RTP\n".to_string();
+    assert!(ran.seen.text().contains(&said), "{:?}", ran.seen.text());
+}
+
 /// A response numbered other than its request fails it, once it is
 /// read (`rtsp_done`).
 #[test]

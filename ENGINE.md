@@ -1014,10 +1014,11 @@ adapters, which hold a handle's pointer and the application's userdata, are decl
 Sync` on C's contract that one thread at a time uses a handle.
 
 The write and header handlers take a `WriteCx`, a `TransferCx` (which it derefs to) that only
-`deliver` makes: no other code can call them, so the pause and the size limit, checked there,
-hold for every piece of output. RTSP's RTP goes the same way (`deliver::rtp`), under the same
-limit, whole to the interleave handler and in pieces to the write handler; a pause fails it, as
-in C's `rtp_client_write`.
+`deliver/give.rs` makes: no other code can call them, so the pause, the cut and the size limit,
+applied by its one entry (`give`), hold for every piece of output. RTSP's RTP is output of its own
+kind (`OutKind::Rtp`, `Pipeline::rtp`): whole to the interleave handler or in pieces to the write
+handler, held in its place among the rest while the application has paused receiving. A handler
+that answers it by asking for a pause fails the transfer, as in C's `rtp_client_write`.
 
 `TransferCx` names no `Host`: the handlers live in an `Easy`, which has none. It wraps a
 crate-private object-safe trait, `TransferCalls`, which the step context implements for each
@@ -5507,7 +5508,7 @@ a copy of the handle starts afresh). No length is no body; a length overrides th
 of one unless the application asked for none. What is read goes through the RTP filter
 (`rtsp_rtp_write_resp`, `rtsp_filter_rtp`): outside a head, `$`, a channel the handle named and a
 two-byte length make a message for the interleave handler (else the write handler, through
-`deliver::rtp`), anything else
+`Pipeline::rtp`), anything else
 is body as far as the body is due and dropped past it, and `RTSP/` outside a body stops the
 filter for the head parser; reading stops once the body is whole, what is unread left on the
 connection for the next request. The connection's end cuts a body short (18); a head it cuts

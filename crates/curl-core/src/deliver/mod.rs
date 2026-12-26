@@ -3,11 +3,13 @@
 //! the order of its fields.
 
 mod decode;
+mod give;
 mod held;
 mod lines;
 mod pause;
 mod ws;
 
+pub use give::WriteCx;
 pub use pause::PauseRequest;
 pub(crate) use pause::{Directions, Lifts, Pause, RecvPause};
 
@@ -16,53 +18,22 @@ use curl_alloc::TryVec;
 use crate::coding::{Decoder, Sink};
 use crate::components::Component;
 use crate::error::ErrorKind;
-use crate::handler::{DebugKind, HeaderOrigin, Write};
+use crate::handler::{DebugKind, HeaderOrigin};
 use crate::lent::Lent;
+use crate::multi::Host;
 use crate::multi::state::StepCx;
-use crate::multi::{Host, TransferCx};
 use crate::progress::rate::Way;
 use crate::proto::ftp::Matching;
 use crate::proto::http1::fields::MAX_HEADERS as MAX_HEAD_BYTES;
 use crate::report::Timer;
 use crate::trace::{self, Code};
 use decode::{Gate, Onward};
+use give::{Took, give};
 use held::{HeldOutput, OutKind};
 use lines::LineEnds;
 
 /// The most body a write handler is given at once (`CURL_MAX_WRITE_SIZE`).
 pub(crate) const MAX_WRITE: usize = 16384;
-
-/// What a write or header handler is given: the transfer as its handlers
-/// see it ([`TransferCx`], which this derefs to). Only delivery makes one,
-/// so only delivery, which holds output under a pause and checks the
-/// size limit, calls those handlers. No one else can make one:
-///
-/// ```compile_fail,E0423
-/// fn make(cx: curl_core::multi::TransferCx<'_>) -> curl_core::handler::WriteCx<'_> {
-///     curl_core::handler::WriteCx(cx)
-/// }
-/// ```
-pub struct WriteCx<'a>(TransferCx<'a>);
-
-impl<'a> WriteCx<'a> {
-    fn new(calls: &'a mut dyn crate::multi::cx::TransferCalls) -> WriteCx<'a> {
-        WriteCx(TransferCx::new(calls))
-    }
-}
-
-impl<'a> core::ops::Deref for WriteCx<'a> {
-    type Target = TransferCx<'a>;
-
-    fn deref(&self) -> &TransferCx<'a> {
-        &self.0
-    }
-}
-
-impl core::ops::DerefMut for WriteCx<'_> {
-    fn deref_mut(&mut self) -> &mut Self::Target {
-        &mut self.0
-    }
-}
 
 /// Where a protocol's output comes from (C's `PROTOPT_NONETWORK`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -703,6 +674,29 @@ impl Pipeline {
         Ok(())
     }
 
+    /// Deliver an RTP message an RTSP connection carried, which is no part
+    /// of the body, to the interleave handler whole, else to the write
+    /// handler, in pieces of at most what it is ever given. It counts
+    /// toward the size limit as a body does; C counts it toward none, and
+    /// gives the write handler a message of up to 65539 bytes at once
+    /// (curl/curl#23804, DIVERGENCE.md). What comes while the application
+    /// has paused receiving is held in its place among the output; neither
+    /// handler may ask for a pause of its own (`rtp_client_write`).
+    pub(crate) fn rtp<H: Host>(
+        &mut self,
+        cx: &mut StepCx<'_, H>,
+        message: &[u8],
+    ) -> Result<(), ErrorKind> {
+        if message.is_empty() {
+            return Err(trace::fail(
+                cx,
+                ErrorKind::WriteError,
+                format_args!("Cannot write a 0 size RTP packet."),
+            ));
+        }
+        self.onward(cx, OutKind::Rtp, message)
+    }
+
     /// The response ended (`CLIENTWRITE_EOS`): a body of a known size must
     /// be whole. The end is traced as body of no bytes (`cw_raw_write`).
     pub(crate) fn end<H: Host>(&mut self, cx: &mut StepCx<'_, H>) -> Result<(), ErrorKind> {
@@ -1090,7 +1084,7 @@ impl WriteType {
             HeaderOrigin::Trailer => Self::TRAILER,
         };
         match kind {
-            OutKind::Body | OutKind::EmptyBody => Self::BODY,
+            OutKind::Body | OutKind::EmptyBody | OutKind::Rtp | OutKind::RtpRest => Self::BODY,
             OutKind::Info => WriteType(Self::INFO),
             OutKind::Header(o) => WriteType(Self::HEADER | origin(o)),
             OutKind::Status(o) => WriteType(Self::HEADER | Self::STATUS | origin(o)),
@@ -1163,6 +1157,8 @@ impl<H: Host> Onward for Past<'_, '_, H> {
             OutKind::EmptyBody => unreachable!("only a WebSocket's frames are empty body"),
             // Never body, whatever is included (`cw_out_write`).
             OutKind::Info => out.header(cx, bytes, kind, pausable),
+            // None of the response's, whose codings are not its.
+            OutKind::Rtp | OutKind::RtpRest => out.rtp(cx, bytes, kind, pausable),
             OutKind::Header(_) | OutKind::Status(_) | OutKind::ConnectTrailer => {
                 // An included line is body, to be held and replayed with it.
                 if self.include_all || cx.easy().options().output.include_header {
@@ -1199,20 +1195,6 @@ impl<H: Host> Sink for Client<'_, '_, H> {
 /// before output it was to be given: output stops at once and is held.
 fn handler_paused<H: Host>(cx: &StepCx<'_, H>) -> bool {
     cx.pause().recv == RecvPause::Held
-}
-
-/// The application paused receiving, from a handler or outside one, and
-/// output is about to go to it: none goes until it unpauses, what there
-/// is held as when a handler asks for a pause (the documented
-/// `CURLPAUSE_RECV`), a protocol without a network's too, though no
-/// handler of its output may ask for a pause. Asked only with output to
-/// hold, so that what is held is never nothing.
-fn app_paused<H: Host>(cx: &mut StepCx<'_, H>) -> bool {
-    if cx.pause().recv == RecvPause::Stopped {
-        cx.pause_mut().recv = RecvPause::Held;
-        return true;
-    }
-    false
 }
 
 /// The body as received, before any decoding, to the debug handler of a
@@ -1378,6 +1360,18 @@ impl ClientOut {
         self.fail_on(result)
     }
 
+    /// Give an RTP message; held after what is held.
+    fn rtp<H: Host>(
+        &mut self,
+        cx: &mut StepCx<'_, H>,
+        message: &[u8],
+        kind: OutKind,
+        pausable: bool,
+    ) -> Result<(), ErrorKind> {
+        let result = self.write(cx, kind, message, pausable);
+        self.fail_on(result)
+    }
+
     /// Replay held output until it is all delivered or a handler pauses
     /// again (`cw_out_do_flush`). Output that failed before fails still.
     fn flush<H: Host>(&mut self, cx: &mut StepCx<'_, H>, pausable: bool) -> Result<(), ErrorKind> {
@@ -1410,12 +1404,13 @@ impl ClientOut {
                 self.replay(cx, pausable)
             }
             OutState::Direct => {
-                let took = deliver(cx, kind, bytes, pausable, self.listing.as_deref_mut())?;
+                let took = give(cx, kind, bytes, pausable, self.listing.as_deref_mut())?;
                 if let Took::Part(delivered) = took {
                     // What is left, an empty body's write among it.
                     let mut held = HeldOutput::default();
                     buffering(cx, bytes.len() - delivered, 0);
-                    held.append(kind, &bytes[delivered..])?;
+                    let left = if delivered > 0 { kind.rest() } else { kind };
+                    held.append(left, &bytes[delivered..])?;
                     self.state = OutState::Held(held);
                 }
                 Ok(())
@@ -1437,7 +1432,7 @@ impl ClientOut {
                 break;
             };
             let n = bytes.len();
-            match deliver(cx, kind, bytes, pausable, self.listing.as_deref_mut())? {
+            match give(cx, kind, bytes, pausable, self.listing.as_deref_mut())? {
                 Took::All => held.consume(n),
                 // An empty body's write not taken stays held.
                 Took::Part(0) => {}
@@ -1477,7 +1472,7 @@ impl ClientOut {
 /// What C's output writer buffers `kind` as (`cw_out_type`).
 fn out_type(kind: OutKind) -> u8 {
     match kind {
-        OutKind::Body => 1,
+        OutKind::Body | OutKind::Rtp | OutKind::RtpRest => 1,
         OutKind::EmptyBody => 2,
         OutKind::Header(_) | OutKind::Status(_) | OutKind::ConnectTrailer | OutKind::Info => 3,
     }
@@ -1492,242 +1487,6 @@ fn buffering<H: Host>(cx: &mut StepCx<'_, H>, len: usize, held: usize) {
             held::MAX_HELD
         ),
     );
-}
-
-/// What a handler's answer comes to as C's callback returns it, traced
-/// after each call (`cw_out_cb_write`): the bytes it took, or
-/// `CURL_WRITEFUNC_PAUSE` or `CURL_WRITEFUNC_ERROR`. The check is
-/// inlined where the handler is called, and only a line traced is made.
-#[inline]
-fn wrote<H: Host>(cx: &mut StepCx<'_, H>, kind: OutKind, len: usize, w: Write) {
-    if trace::traces(cx, Component::Write) {
-        wrote_traced(cx, kind, len, w);
-    }
-}
-
-#[inline(never)]
-fn wrote_traced<H: Host>(cx: &mut StepCx<'_, H>, kind: OutKind, len: usize, w: Write) {
-    let what = match kind {
-        OutKind::Body | OutKind::EmptyBody => "body",
-        OutKind::Header(_) | OutKind::Status(_) | OutKind::ConnectTrailer | OutKind::Info => {
-            "header"
-        }
-    };
-    let otype = out_type(kind);
-    let took: u64 = match w {
-        Write::Accepted => len as u64,
-        Write::Took(took) => took as u64,
-        Write::Pause => 0x1000_0001,
-        Write::Fail => 0xffff_ffff,
-    };
-    write_trace(
-        cx,
-        format_args!("[OUT] wrote {len} {what} bytes, type={otype:x} -> {took}"),
-    );
-}
-
-/// Whether `len` more bytes stay within the size the transfer may
-/// receive (`CURLOPT_MAXFILESIZE_LARGE`), what the handlers took so far
-/// counted.
-fn room_for<H: Host>(cx: &mut StepCx<'_, H>, len: usize) -> Result<(), ErrorKind> {
-    let easy = cx.easy();
-    // Body bytes delivered, included header lines among them (C's
-    // `progress.deliver`).
-    let so_far = easy.report().sizes().delivered();
-    if let Some(max) = easy.options().flow.max_filesize
-        && len as u64 > max.get().saturating_sub(so_far)
-    {
-        return Err(trace::fail(
-            cx,
-            ErrorKind::FilesizeExceeded,
-            format_args!("Would have exceeded max file size"),
-        ));
-    }
-    Ok(())
-}
-
-/// Give an RTSP connection's RTP message to the interleave handler whole,
-/// else to the write handler, in pieces of at most what it is ever given:
-/// a pause fails it (`rtp_client_write`). It counts toward the size limit
-/// as a body does. C counts it toward none, and gives the write handler a
-/// message of up to 65539 bytes at once (curl/curl#23804, DIVERGENCE.md).
-pub(crate) fn rtp<H: Host>(cx: &mut StepCx<'_, H>, message: &[u8]) -> Result<(), ErrorKind> {
-    if message.is_empty() {
-        return Err(trace::fail(
-            cx,
-            ErrorKind::WriteError,
-            format_args!("Cannot write a 0 size RTP packet."),
-        ));
-    }
-    let options = cx.easy().options();
-    let (handler, most) = match &options.small.interleave {
-        Some(interleave) => (Some(interleave.clone()), message.len()),
-        None => (options.callbacks.write.clone(), MAX_WRITE),
-    };
-    for piece in message.chunks(most) {
-        room_for(cx, piece.len())?;
-        if let Some(handler) = &handler {
-            match handler.write(&mut WriteCx::new(cx), piece) {
-                Write::Accepted => {}
-                Write::Took(n) if n == piece.len() => {}
-                Write::Pause => {
-                    return Err(trace::fail(
-                        cx,
-                        ErrorKind::WriteError,
-                        format_args!("Cannot pause RTP"),
-                    ));
-                }
-                Write::Took(_) | Write::Fail => {
-                    return Err(trace::fail(
-                        cx,
-                        ErrorKind::WriteError,
-                        format_args!("Failed writing RTP data"),
-                    ));
-                }
-            }
-        }
-        cx.report_mut().sizes_mut().delivered += piece.len() as u64;
-    }
-    Ok(())
-}
-
-/// How much of an entry the handlers took.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Took {
-    All,
-    /// This much, fewer bytes than it holds or, of an empty body, its
-    /// write not taken: a pause stopped it.
-    Part(usize),
-}
-
-/// Give `bytes` to the handler for `kind`, body in pieces, until a handler
-/// pauses; how much it took. A paused piece is not taken: it is given
-/// again, whole, when the transfer goes on (`cw_out_ptr_flush`), an empty
-/// body's write as well.
-fn deliver<H: Host>(
-    cx: &mut StepCx<'_, H>,
-    kind: OutKind,
-    bytes: &[u8],
-    pausable: bool,
-    listing: Option<&mut Matching>,
-) -> Result<Took, ErrorKind> {
-    match kind {
-        OutKind::Body => {
-            let n = deliver_body(cx, bytes, pausable, listing)?;
-            Ok(if n == bytes.len() {
-                Took::All
-            } else {
-                Took::Part(n)
-            })
-        }
-        OutKind::EmptyBody => {
-            if app_paused(cx) {
-                return Ok(Took::Part(0));
-            }
-            let Some(handler) = cx.easy().options().callbacks.write.clone() else {
-                return Ok(Took::All);
-            };
-            let reasons = cx.easy().report().reasons();
-            let w = handler.write(&mut WriteCx::new(cx), &[]);
-            wrote(cx, kind, 0, w);
-            Ok(if verdict(cx, w, 0, reasons, pausable)? {
-                Took::All
-            } else {
-                Took::Part(0)
-            })
-        }
-        OutKind::Header(_) | OutKind::Status(_) | OutKind::ConnectTrailer | OutKind::Info => {
-            if app_paused(cx) {
-                return Ok(Took::Part(0));
-            }
-            // A line protocol's lines are told as a head's.
-            let origin = kind.origin().unwrap_or(HeaderOrigin::Header);
-            let Some(handler) = cx.easy().options().callbacks.header.clone() else {
-                return Ok(Took::All);
-            };
-            let reasons = cx.easy().report().reasons();
-            let w = handler.header(&mut WriteCx::new(cx), bytes, origin);
-            wrote(cx, kind, bytes.len(), w);
-            Ok(if verdict(cx, w, bytes.len(), reasons, pausable)? {
-                Took::All
-            } else {
-                Took::Part(0)
-            })
-        }
-    }
-}
-
-fn deliver_body<H: Host>(
-    cx: &mut StepCx<'_, H>,
-    bytes: &[u8],
-    pausable: bool,
-    mut listing: Option<&mut Matching>,
-) -> Result<usize, ErrorKind> {
-    let mut delivered = 0;
-    for piece in bytes.chunks(MAX_WRITE) {
-        if app_paused(cx) {
-            break;
-        }
-        let easy = cx.easy();
-        let handler = easy.options().callbacks.write.clone();
-        if handler.is_none() && listing.is_none() {
-            return Ok(bytes.len());
-        }
-        let reasons = easy.report().reasons();
-        room_for(cx, piece.len())?;
-        let w = match (listing.as_deref_mut(), handler) {
-            (Some(listing), _) => {
-                listing.take(cx, piece);
-                Write::Accepted
-            }
-            (None, Some(handler)) => handler.write(&mut WriteCx::new(cx), piece),
-            (None, None) => unreachable!("one of them takes the body"),
-        };
-        wrote(cx, OutKind::Body, piece.len(), w);
-        if !verdict(cx, w, piece.len(), reasons, pausable)? {
-            break;
-        }
-        cx.report_mut().sizes_mut().delivered += piece.len() as u64;
-        delivered += piece.len();
-    }
-    Ok(delivered)
-}
-
-/// Whether the handler took what it was given; a pause holds the output
-/// from here on. A handler that failed with a reason of its own, given
-/// since the transfer had `reasons`, is not given another.
-fn verdict<H: Host>(
-    cx: &mut StepCx<'_, H>,
-    w: Write,
-    len: usize,
-    reasons: u32,
-    pausable: bool,
-) -> Result<bool, ErrorKind> {
-    match w {
-        Write::Accepted => Ok(true),
-        Write::Took(took) if took == len => Ok(true),
-        Write::Took(took) => Err(trace::fail(
-            cx,
-            ErrorKind::WriteError,
-            format_args!("Failure writing output to destination, passed {len} returned {took}"),
-        )),
-        Write::Pause if !pausable => Err(trace::fail(
-            cx,
-            ErrorKind::WriteError,
-            format_args!("Write callback asked for PAUSE when not supported"),
-        )),
-        Write::Pause => {
-            cx.pause_mut().recv = RecvPause::Held;
-            write_trace(cx, format_args!("[OUT] PAUSE requested by client"));
-            Ok(false)
-        }
-        Write::Fail if cx.easy().report().reasons() != reasons => Err(ErrorKind::WriteError),
-        Write::Fail => Err(trace::fail(
-            cx,
-            ErrorKind::WriteError,
-            format_args!("client returned ERROR on write of {len} bytes"),
-        )),
-    }
 }
 
 #[cfg(test)]

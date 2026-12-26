@@ -488,7 +488,7 @@ witness: curl-core proto::file::tests::a_file_sized_past_what_it_reads_is_done
     sized.size - sized.from > read && file.metadata().is_ok_and(|m| m.len() <= sized.size)
 
 === a file's output goes on while the application pauses
-file: crates/curl-core/src/deliver/mod.rs
+file: crates/curl-core/src/deliver/give.rs
 witness: curl-core proto::file::tests::a_file_is_held_while_the_application_pauses
 features: test-util,debug-hooks
 --- old

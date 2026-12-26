@@ -367,7 +367,7 @@ impl<H: Host> RtpOut for Delivered<'_, '_, H> {
     }
 
     fn packet(&mut self, _: u8, message: &[u8]) -> Result<(), ErrorKind> {
-        crate::deliver::rtp(self.cx, message)
+        self.pipeline.rtp(self.cx, message)
     }
 
     fn note(&mut self, args: fmt::Arguments<'_>) {

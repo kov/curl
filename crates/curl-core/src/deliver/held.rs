@@ -29,15 +29,43 @@ pub(crate) enum OutKind {
     /// The header handler, a line of a line protocol's answer, which is
     /// of no head (`CLIENTWRITE_INFO`).
     Info,
+    /// The interleave handler, else the write handler: an RTP message, one
+    /// per entry.
+    Rtp,
+    /// The write handler: the rest of an RTP message it has part of.
+    RtpRest,
 }
 
 impl OutKind {
     /// Whose head a line is of; none for body.
     pub(crate) fn origin(self) -> Option<HeaderOrigin> {
         match self {
-            OutKind::Body | OutKind::EmptyBody | OutKind::Info => None,
+            OutKind::Body
+            | OutKind::EmptyBody
+            | OutKind::Info
+            | OutKind::Rtp
+            | OutKind::RtpRest => None,
             OutKind::Header(origin) | OutKind::Status(origin) => Some(origin),
             OutKind::ConnectTrailer => Some(HeaderOrigin::Connect),
+        }
+    }
+
+    pub(crate) fn is_rtp(self) -> bool {
+        matches!(self, OutKind::Rtp | OutKind::RtpRest)
+    }
+
+    /// Whether its bytes count toward the size the transfer may receive.
+    pub(crate) fn counts(self) -> bool {
+        self == OutKind::Body || self.is_rtp()
+    }
+
+    /// What is left of output of this kind that a handler took part of: an
+    /// RTP message begun with the write handler ends with it, whatever
+    /// handler is set meanwhile.
+    pub(crate) fn rest(self) -> OutKind {
+        match self {
+            OutKind::Rtp => OutKind::RtpRest,
+            kind => kind,
         }
     }
 }
@@ -132,6 +160,9 @@ impl HeldOutput {
         let e = &mut self.entries[self.first];
         assert!(n <= e.range.len(), "consumed no more than the entry");
         e.range.start += n;
+        if n > 0 {
+            e.kind = e.kind.rest();
+        }
         self.held -= n;
         if e.range.is_empty() {
             self.first += 1;

@@ -457,12 +457,13 @@ so: weaknesses kept because C has them.
 
 ## Sizes C holds RTP to none of
 
-- **Interleaved RTP counts toward the size limit, and the write handler gets it in pieces of
-  16384 bytes at most.** What an RTSP connection carries between responses goes to the
-  interleave handler a message at a time, as in C, and to the write handler, where there is no
-  other, cut as a body is. Either way it counts toward `CURLOPT_MAXFILESIZE`, and a transfer that
-  goes past it fails with 63. C counts none of it, and hands the write handler a message whole,
-  up to 65539 bytes where its documentation promises no more than `CURL_MAX_WRITE_SIZE`; an
+- **Interleaved RTP counts toward the size limit, and the write handler gets it in pieces of 16384
+  bytes at most.** What an RTSP connection carries between responses goes to the interleave
+  handler a message at a time, as in C, and to the write handler, where there is no other, cut as
+  a body is. Either way it counts toward `CURLOPT_MAXFILESIZE`, and a transfer that goes past it
+  fails with 63. The pieces of a message are as a body's in this too: one after a pause is held
+  until the transfer goes on. C counts none of it, and hands the write handler a message whole, up
+  to 65539 bytes where its documentation promises no more than `CURL_MAX_WRITE_SIZE`; an
   application that relies on that is overrun. Measured 2026-12-25 with a limit of 100000: C
   delivers 196617 bytes in three calls of 65539, and ends with 0 (curl/curl#23804). Pinned by
   `rtp_is_held_to_the_size_limit_and_the_write_size`

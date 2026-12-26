@@ -196,19 +196,12 @@ witness: curl-core proto::http::tests::ws::a_decode_failure_in_a_replay_fails_th
                     self.buf = Ok(ChunkQueue::new(CHUNK_SIZE, 1));
 
 === an empty frame's write paused on is taken as given
-file: crates/curl-core/src/deliver/mod.rs
+file: crates/curl-core/src/deliver/give.rs
 witness: curl-core proto::http::tests::ws::an_empty_frame_paused_on_is_given_again
 --- old
-            wrote(cx, kind, 0, w);
-            Ok(if verdict(cx, w, 0, reasons, pausable)? {
-                Took::All
-            } else {
-                Took::Part(0)
-            })
+    let taken = verdict(cx, kind, w, piece.len(), reasons, pausable)?;
 --- new
-            wrote(cx, kind, 0, w);
-            verdict(cx, w, 0, reasons, pausable)?;
-            Ok(Took::All)
+    let taken = verdict(cx, kind, w, piece.len(), reasons, pausable)? || piece.is_empty();
 
 === a held empty frame not taken on replay is dropped
 file: crates/curl-core/src/deliver/mod.rs

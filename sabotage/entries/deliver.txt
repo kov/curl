@@ -3,21 +3,21 @@
 # client writers.
 
 === a handler's replacement of itself is undone after its call
-file: crates/curl-core/src/deliver/mod.rs
+file: crates/curl-core/src/deliver/give.rs
 witness: curl-core deliver::tests::a_handler_replaced_inside_its_own_call_takes_the_next_piece
 --- old
-            (None, Some(handler)) => handler.write(&mut WriteCx::new(cx), piece),
+                (_, Some(handler)) => handler.write(&mut WriteCx::new(cx), piece),
 --- new
-            (None, Some(handler)) => {
-                let mut tcx = WriteCx::new(cx);
-                let w = handler.write(&mut tcx, piece);
-                let me = tcx.me();
-                tcx.options_mut(me).unwrap().callbacks.write = Some(handler);
-                w
-            }
+                (_, Some(handler)) => {
+                    let mut tcx = WriteCx::new(cx);
+                    let w = handler.write(&mut tcx, piece);
+                    let me = tcx.me();
+                    tcx.options_mut(me).unwrap().callbacks.write = Some(handler);
+                    w
+                }
 
 === a write handler's failure is ignored
-file: crates/curl-core/src/deliver/mod.rs
+file: crates/curl-core/src/deliver/give.rs
 witness: curl-core deliver::tests::a_failed_write_fails_the_transfer
 --- old
         Write::Accepted => Ok(true),
@@ -49,22 +49,17 @@ pub(crate) const MAX_WRITE: usize = 16384;
 pub(crate) const MAX_WRITE: usize = 65536;
 
 === header lines are cut into pieces like the body
-file: crates/curl-core/src/deliver/mod.rs
+file: crates/curl-core/src/deliver/give.rs
 witness: curl-core deliver::tests::a_header_line_goes_out_whole
 --- old
-                Took::Part(0)
-            })
-        }
-        OutKind::Header(_) | OutKind::Status(_) | OutKind::ConnectTrailer | OutKind::Info => {
+        | OutKind::Header(_)
+        | OutKind::Status(_)
+        | OutKind::ConnectTrailer
+        | OutKind::Info => true,
 --- new
-                Took::Part(0)
-            })
-        }
-        OutKind::Header(_) | OutKind::Status(_) if bytes.len() > MAX_WRITE => {
-            deliver(cx, kind, &bytes[..MAX_WRITE], pausable, None)?;
-            deliver(cx, kind, &bytes[MAX_WRITE..], pausable, None)
-        }
-        OutKind::Header(_) | OutKind::Status(_) | OutKind::ConnectTrailer | OutKind::Info => {
+        | OutKind::ConnectTrailer
+        | OutKind::Info => true,
+        OutKind::Header(_) | OutKind::Status(_) => false,
 
 === an included header line reaches the header handler first
 file: crates/curl-core/src/deliver/mod.rs
@@ -97,13 +92,12 @@ witness: curl-core deliver::tests::a_body_over_the_size_limit_is_cut_at_the_limi
         let allowed = wanted;
 
 === included header lines do not count against the size limit
-file: crates/curl-core/src/deliver/mod.rs
+file: crates/curl-core/src/deliver/give.rs
 witness: curl-core deliver::tests::included_headers_count_against_the_size_limit
 --- old
-        cx.report_mut().sizes_mut().delivered += piece.len() as u64;
-        delivered += piece.len();
+    if taken && kind.counts() {
 --- new
-        delivered += piece.len();
+    if taken && kind.is_rtp() {
 
 === bytes are traced without verbose
 file: crates/curl-core/src/trace.rs
@@ -196,7 +190,7 @@ witness: curl-core deliver::tests::a_receive_pause_holds_the_rest_of_the_write_u
             if sends && cx.pause().send_paused() {
 
 === a pause is honoured where none is supported
-file: crates/curl-core/src/deliver/mod.rs
+file: crates/curl-core/src/deliver/give.rs
 witness: curl-core deliver::tests::a_pause_where_none_is_supported_fails_the_write
 --- old
         Write::Pause if !pausable => Err(trace::fail(
@@ -313,7 +307,7 @@ witness: curl-core pausing_and_replaying_survives_every_allocation_failing
             self.entries
 
 === a handler that gave its reason is given a second
-file: crates/curl-core/src/deliver/mod.rs
+file: crates/curl-core/src/deliver/give.rs
 witness: curl-core deliver::tests::a_handler_s_own_reason_is_the_only_one
 --- old
         Write::Fail if cx.easy().report().reasons() != reasons => Err(ErrorKind::WriteError),
@@ -394,7 +388,7 @@ pub trait WriteHandler: Send + Sync {
 pub trait WriteHandler: Sync {
 
 === a handler's short count is taken as all
-file: crates/curl-core/src/deliver/mod.rs
+file: crates/curl-core/src/deliver/give.rs
 witness: curl-core deliver::tests::a_short_count_fails_with_c_s_reason
 --- old
         Write::Took(took) if took == len => Ok(true),
@@ -456,7 +450,7 @@ witness: curl-core proto::http::tests::write_trace::an_empty_reply_s_output_has_
             made: false,
 
 === the application's receive pause lets output under way go on
-file: crates/curl-core/src/deliver/mod.rs
+file: crates/curl-core/src/deliver/give.rs
 witness: curl-core deliver::tests::a_receive_pause_holds_the_rest_of_the_write_under_way
 --- old
     if cx.pause().recv == RecvPause::Stopped {
@@ -505,22 +499,54 @@ features: test-util,debug-hooks
             while false {
 
 === RTSP's RTP counts toward no size limit
-file: crates/curl-core/src/deliver/mod.rs
+file: crates/curl-core/src/deliver/give.rs
 witness: curl-core proto::http::tests::rtsp::rtp_is_held_to_the_size_limit_and_the_write_size
 features: test-util,debug-hooks
 --- old
-        cx.report_mut().sizes_mut().delivered += piece.len() as u64;
-    }
-    Ok(())
+    if taken && kind.counts() {
 --- new
-    }
-    Ok(())
+    if taken && kind == OutKind::Body {
 
 === the write handler is given RTP larger than its most
-file: crates/curl-core/src/deliver/mod.rs
+file: crates/curl-core/src/deliver/give.rs
 witness: curl-core proto::http::tests::rtsp::rtp_is_held_to_the_size_limit_and_the_write_size
 features: test-util,debug-hooks
 --- old
-(options.callbacks.write.clone(), MAX_WRITE),
+        OutKind::Rtp => cx.easy().options().small.interleave.is_some(),
 --- new
-(options.callbacks.write.clone(), message.len()),
+        OutKind::Rtp => true,
+
+=== RTP is given to its handler while the application pauses
+file: crates/curl-core/src/deliver/give.rs
+witness: curl-core proto::http::tests::rtsp::rtp_that_comes_during_a_pause_is_held
+features: test-util,debug-hooks
+--- old
+        if app_paused(cx) {
+--- new
+        if !kind.is_rtp() && app_paused(cx) {
+
+=== the rest of a held RTP message goes to an interleave handler set since
+file: crates/curl-core/src/deliver/mod.rs
+witness: curl-core proto::http::tests::rtsp::rtp_that_comes_during_a_pause_is_held
+features: test-util,debug-hooks
+--- old
+if delivered > 0 { kind.rest() } else { kind };
+--- new
+kind;
+
+=== an RTP message begun with the write handler goes on with another
+file: crates/curl-core/src/deliver/give.rs
+witness: curl-core proto::http::tests::rtsp::an_rtp_message_ends_with_the_handler_it_began_with
+features: test-util,debug-hooks
+--- old
+        kind = kind.rest();
+--- new
+
+=== a handler of RTP may ask for a pause
+file: crates/curl-core/src/deliver/give.rs
+witness: curl-core proto::http::tests::rtsp::an_rtp_handler_may_not_ask_for_a_pause
+features: test-util,debug-hooks
+--- old
+        w if kind.is_rtp() => Err(trace::fail(
+--- new
+        w if kind.is_rtp() && w != Write::Pause => Err(trace::fail(

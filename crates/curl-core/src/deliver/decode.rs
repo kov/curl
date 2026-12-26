@@ -157,6 +157,8 @@ fn piece(kind: OutKind, len: usize) -> usize {
         | OutKind::Header(_)
         | OutKind::Status(_)
         | OutKind::ConnectTrailer
-        | OutKind::Info => len,
+        | OutKind::Info
+        | OutKind::Rtp
+        | OutKind::RtpRest => len,
     }
 }

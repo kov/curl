@@ -506,25 +506,40 @@ const _: ffi::proto::curl_mime_headers = curl_mime_headers;
 /// Start over the parts of `mime` a request reached since they last
 /// started over, as a tree attached anew is (`mime_subparts_seek`), as the
 /// core does as a request starts: whether all could be.
-fn rewind_tree(mime: &ShimMime) -> bool {
+///
+/// A part's seek function is the application's, and may add parts to the
+/// tree it is in: nothing of the tree is borrowed across it, each part
+/// found in the list anew, one added meanwhile included, as C follows its
+/// list.
+///
+/// # Safety
+///
+/// `mime` is a live tree no unique reference is held to.
+unsafe fn rewind_tree(mime: NonNull<ShimMime>) -> bool {
     let mut ok = true;
-    for &p in &mime.parts {
-        // SAFETY: a tree's parts live as long as it does.
-        let p = unsafe { p.as_ref() };
-        if !p.reached.get() {
+    let mut at = 0;
+    // SAFETY: as the caller guarantees; the borrow ends here, before
+    // anything calls out.
+    while let Some(&p) = unsafe { mime.as_ref() }.parts.get(at) {
+        at += 1;
+        // SAFETY: a tree's parts live as long as it does; the borrow ends
+        // before anything calls out.
+        let part = unsafe { p.as_ref() };
+        if !part.reached.get() {
             continue;
         }
-        let over = match &p.content {
+        let over = match part.content {
             // Nothing to start over, where C fails (DIVERGENCE.md).
             PartContent::None | PartContent::Data(_) => true,
             // Not a regular file: no way back.
-            PartContent::File(f) => f.size().is_some(),
+            PartContent::File(ref f) => f.size().is_some(),
             PartContent::Callback(cb) => seek(cb),
             // SAFETY: as above, for its subparts.
-            PartContent::Subparts(sub) => rewind_tree(unsafe { sub.as_ref() }),
+            PartContent::Subparts(sub) => unsafe { rewind_tree(sub) },
         };
         if over {
-            p.reached.set(false);
+            // SAFETY: as above, borrowed anew.
+            unsafe { p.as_ref() }.reached.set(false);
         }
         ok &= over;
     }
@@ -533,7 +548,7 @@ fn rewind_tree(mime: &ShimMime) -> bool {
 
 /// Start a callback part over with its seek function
 /// (`mime_part_rewind`): whether it could be.
-fn seek(cb: &Callback) -> bool {
+fn seek(cb: Callback) -> bool {
     let Some(seek) = cb.seek else {
         return false;
     };
@@ -648,15 +663,15 @@ unsafe fn attachable(
     tree: NonNull<ShimMime>,
     root: Option<NonNull<ShimMime>>,
 ) -> Result<NonNull<ShimMime>, NotAttachable> {
-    // SAFETY: as the caller guarantees.
-    let t = unsafe { &mut *tree.as_ptr() };
-    if t.parent != Parent::None {
+    // SAFETY: as the caller guarantees; the borrow ends here.
+    if unsafe { tree.as_ref() }.parent != Parent::None {
         return Err(NotAttachable::Attached);
     }
     if root == Some(tree) {
         return Err(NotAttachable::Itself);
     }
-    if !rewind_tree(t) {
+    // SAFETY: as the caller guarantees, nothing borrowed.
+    if !unsafe { rewind_tree(tree) } {
         return Err(NotAttachable::Rewind);
     }
     Ok(tree)
@@ -1224,7 +1239,7 @@ impl ReadHandler for PartAdapter {
 
 impl Rewind for PartAdapter {
     fn rewind(&self, cx: &mut TransferCx<'_>) -> Result<(), RewindFailed> {
-        let ok = Adapter(self.easy).call(cx, || seek(&self.cb));
+        let ok = Adapter(self.easy).call(cx, || seek(self.cb));
         if ok { Ok(()) } else { Err(RewindFailed) }
     }
 }
@@ -1823,6 +1838,60 @@ mod tests {
             assert_eq!(post(c, m), CURLE_SEND_FAIL_REWIND);
             curl_mime_free(m);
             curl_easy_cleanup(c);
+        }
+    }
+
+    /// A seek function may add parts to the tree being started over, as
+    /// many as move its list: the parts after it are still started over,
+    /// and so is one added that was read, as C follows its list.
+    #[test]
+    fn a_seek_function_may_add_parts_to_its_tree() {
+        thread_local! {
+            static MIME: Cell<*mut curl_mime> = const { Cell::new(ptr::null_mut()) };
+            static SEEKS: Cell<u32> = const { Cell::new(0) };
+        }
+        unsafe extern "C" fn read(_: *mut c_char, _: usize, _: usize, _: *mut c_void) -> usize {
+            0
+        }
+        /// A part of the tree, as if a request had read it.
+        unsafe fn read_part() {
+            // SAFETY: the test's live tree, nothing of it borrowed.
+            unsafe {
+                let p = curl_mime_addpart(MIME.with(Cell::get));
+                assert_eq!(
+                    curl_mime_data_cb(p, -1, Some(read), Some(seek), None, ptr::null_mut()),
+                    CURLE_OK
+                );
+                (*p.cast::<super::ShimPart>()).reached.set(true);
+            }
+        }
+        unsafe extern "C" fn seek(
+            _: *mut c_void,
+            _: ffi::curl_off_t,
+            _: core::ffi::c_int,
+        ) -> core::ffi::c_int {
+            SEEKS.with(|s| s.set(s.get() + 1));
+            if SEEKS.with(Cell::get) == 1 {
+                for _ in 0..64 {
+                    // SAFETY: called by the test, which holds the tree.
+                    unsafe { read_part() };
+                }
+            }
+            ffi::CURL_SEEKFUNC_OK
+        }
+        let c = curl_easy_init();
+        // SAFETY: a live handle and tree throughout.
+        unsafe {
+            let m = curl_mime_init(ptr::null_mut());
+            MIME.with(|t| t.set(m));
+            read_part();
+            read_part();
+            assert_eq!(post(c, m), CURLE_OK);
+            assert_eq!(SEEKS.with(Cell::get), 2 + 64);
+            let tree = &*m.cast::<ShimMime>();
+            assert!(tree.parts.iter().all(|p| !p.as_ref().reached.get()));
+            curl_easy_cleanup(c);
+            curl_mime_free(m);
         }
     }
 

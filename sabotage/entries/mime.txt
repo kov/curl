@@ -159,12 +159,10 @@ witness: curl-sys-abi mime::tests::a_copied_handle_posts_a_copy_of_the_tree
 file: crates/curl-sys-abi/src/mime.rs
 witness: curl-sys-abi mime::tests::a_tree_read_before_is_rewound_when_posted
 --- old
-        let p = unsafe { p.as_ref() };
-        if !p.reached.get() {
+        if !part.reached.get() {
             continue;
         }
 --- new
-        let p = unsafe { p.as_ref() };
 
 === a post set again keeps the head lines last sent
 file: crates/curl-sys-abi/src/mime.rs
@@ -432,3 +430,12 @@ witness: curl-core mime::tests::a_form_past_c_s_largest_size_is_of_unknown_size
     a.checked_add(b).filter(|&n| n <= i64::MAX as u64)
 --- new
     a.checked_add(b)
+
+=== a tree's part list is held across its parts' seek functions
+file: crates/curl-sys-abi/src/mime.rs
+witness: curl-sys-abi mime::tests::a_seek_function_may_add_parts_to_its_tree
+--- old
+    while let Some(&p) = unsafe { mime.as_ref() }.parts.get(at) {
+--- new
+    let parts = &unsafe { mime.as_ref() }.parts[..];
+    while let Some(&p) = parts.get(at) {

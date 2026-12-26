@@ -53,17 +53,12 @@ witness: curl-core proto::ldap::local::tests::a_search_ends_as_its_code_says
 file: crates/curl-core/src/proto/ldap/local.rs
 witness: curl-core proto::ldap::local::tests::an_ldaps_session_speaks_tls_from_the_start
 --- old
-            RequireCert::Demand
-        } else {
-            RequireCert::Never
-        };
-        if let Err(rc) = s.set_require_cert(require) {
+        self.give_require_cert(cx, s, require)?;
+        if let Err(rc) = s.set_tls_hard() {
 --- new
-            RequireCert::Never
-        } else {
-            RequireCert::Never
-        };
-        if let Err(rc) = s.set_require_cert(require) {
+        self.give_require_cert(cx, s, RequireCert::Never)?;
+        let _ = require;
+        if let Err(rc) = s.set_tls_hard() {
 
 === TLS required over ldap: is not refused by a WinLDAP session
 file: crates/curl-core/src/proto/ldap/local.rs
@@ -100,9 +95,11 @@ witness: curl-core proto::ldap::local::tests::a_bind_is_tried_in_version_2_where
 file: crates/curl-core/src/proto/ldap/local.rs
 witness: curl-core proto::ldap::local::tests::an_ldaps_session_speaks_tls_from_the_start
 --- old
-        if let Err(rc) = s.new_tls_context() {
+        self.give_tls_context(cx, s)
+    }
 --- new
-        if let Err(rc) = Ok::<(), Code>(()) {
+        Ok(())
+    }
 
 === a STARTTLS refused where TLS is required is passed over
 file: crates/curl-core/src/proto/ldap/local.rs
@@ -116,10 +113,14 @@ witness: curl-core proto::ldap::local::tests::tls_asked_for_over_ldap_upgrades_t
 file: crates/curl-core/src/proto/ldap/local.rs
 witness: curl-core proto::ldap::local::tests::tls_asked_for_over_ldap_upgrades_the_session
 --- old
-        let _refused = s.set_require_cert(require);
+        self.give_require_cert(cx, s, require)?;
+        self.give_tls_context(cx, s)?;
+        let rc = s.start_tls();
 --- new
-        let _refused = s.set_require_cert(RequireCert::Never);
+        self.give_require_cert(cx, s, RequireCert::Never)?;
         let _ = require;
+        self.give_tls_context(cx, s)?;
+        let rc = s.start_tls();
 
 === a search that takes the transfer's time is not given up
 file: crates/curl-core/src/proto/ldap/local.rs
@@ -203,3 +204,35 @@ features: test-util debug-hooks
 let ssl = conn.origin_tls();
 --- new
 let ssl = conn.any_tls();
+
+=== a pinned key libldap cannot be given is passed over
+file: crates/curl-core/src/proto/ldap/local.rs
+witness: curl-core proto::ldap::local::tests::a_tls_setting_the_library_cannot_be_given_fails_before_the_login
+features: test-util debug-hooks
+--- old
+        (pinned_key.is_some(), "CURLOPT_PINNEDPUBLICKEY"),
+--- new
+        (pinned_key.is_some() && false, "CURLOPT_PINNEDPUBLICKEY"),
+
+=== an upgrade goes on without the CA file libldap refused
+file: crates/curl-core/src/proto/ldap/local.rs
+witness: curl-core proto::ldap::local::tests::a_tls_setting_the_library_refuses_fails_the_upgrade
+features: test-util debug-hooks
+--- old
+            if let Some(ca) = identity.and_then(|i| i.ca_file()) {
+                self.give_ca_file(cx, s, ca)?;
+--- new
+            if let Some(ca) = identity.and_then(|i| i.ca_file()) {
+                let _ = self.give_ca_file(cx, s, ca);
+
+=== an ldaps session goes on without a setting libldap cannot be given
+file: crates/curl-core/src/proto/ldap/local.rs
+witness: curl-core proto::ldap::local::tests::a_tls_setting_the_library_cannot_be_given_fails_before_the_login
+features: test-util debug-hooks
+--- old
+        self.refuse_ungivable(cx, identity)?;
+        let tls = &cx.easy().options().tls;
+        let verify_peer
+--- new
+        let tls = &cx.easy().options().tls;
+        let verify_peer

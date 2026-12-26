@@ -42,6 +42,8 @@ struct World {
     start_tls: Code,
     /// What a new TLS context comes to.
     tls_context: Result<(), Code>,
+    /// What naming a CA file gives.
+    ca_file: Result<(), Code>,
     /// The mechanisms the server's root offers, or the code the search for
     /// them fails with.
     mechs: Result<Vec<Vec<u8>>, Code>,
@@ -70,6 +72,7 @@ impl Default for World {
             others: 0,
             start_tls: Code::SUCCESS,
             tls_context: Ok(()),
+            ca_file: Ok(()),
             mechs: Ok(Vec::new()),
             sasl: Vec::new(),
             diagnostic: None,
@@ -191,7 +194,7 @@ impl OpenLdapSession for FakeSession {
 
     fn set_ca_file(&mut self, path: &[u8]) -> Result<(), Code> {
         self.call(format!("ca {}", String::from_utf8_lossy(path)));
-        Ok(())
+        self.0.lock().unwrap().ca_file
     }
 
     fn set_require_cert(&mut self, require: RequireCert) -> Result<(), Code> {
@@ -1323,4 +1326,97 @@ fn an_https_proxy_s_tls_is_not_the_ldap_server_s() {
         "{:?}",
         ran.calls
     );
+}
+
+/// A setting that says which peer to accept, and that libldap cannot be
+/// given, fails the transfer before the library connects, upgraded or TLS
+/// from the start, though TLS were only tried: the login would go to a
+/// peer the setting refuses. Without peer verification only what is asked
+/// of the peer's key or its status counts.
+#[test]
+fn a_tls_setting_the_library_cannot_be_given_fails_before_the_login() {
+    use crate::options::{CaSetting, TlsOptions};
+    let given = || Some(b"x".to_vec());
+    type Set = fn(&mut TlsOptions, Option<Vec<u8>>);
+    let settings: [(&str, Set, bool); 6] = [
+        ("CURLOPT_PINNEDPUBLICKEY", |t, x| t.pinned_key = x, true),
+        (
+            "CURLOPT_CAINFO_BLOB",
+            |t, x| t.ca_blob = CaSetting::Given(x.unwrap()),
+            false,
+        ),
+        ("CURLOPT_CRLFILE", |t, x| t.crl_file = x, false),
+        ("CURLOPT_ISSUERCERT", |t, x| t.issuer_cert = x, false),
+        ("CURLOPT_ISSUERCERT", |t, x| t.issuer_cert_blob = x, false),
+        (
+            "CURLOPT_SSL_VERIFYSTATUS",
+            |t, _| t.verify_status = true,
+            true,
+        ),
+    ];
+    for (option, set, unverified_too) in settings {
+        for (url, ssl) in [
+            (URL, UseSsl::Try),
+            (URL, UseSsl::All),
+            ("ldaps://127.0.0.1:PORT/dc=x", UseSsl::None),
+        ] {
+            for verified in [true, false] {
+                let ran = run(
+                    url,
+                    true,
+                    |_| {},
+                    |o| {
+                        o.line.make_mut().unwrap().use_ssl = ssl;
+                        o.tls.verify_peer = verified;
+                        let t = o.tls.options.make_mut().unwrap();
+                        t.ca_file = CaSetting::Given(b"/ca.pem".to_vec());
+                        set(t, given());
+                    },
+                );
+                let case = format!("{option} {url} {ssl:?} {verified}: {}", ran.said);
+                let tls_or_login = |c: &String| c == "starttls" || c.starts_with("bind");
+                // The transfer's own connection checks an `ldaps:` peer
+                // first, and fails there for what the peer has not.
+                if url != URL && ran.calls.is_empty() {
+                    assert!(ran.result.is_err(), "{case}");
+                    continue;
+                }
+                if verified || unverified_too {
+                    assert_eq!(ran.result, Err(ErrorKind::NotBuiltIn), "{case}");
+                    let said =
+                        format!("LDAP local: {option} is not supported by the LDAP library\n");
+                    assert!(ran.said.contains(&said), "{case}");
+                    assert!(!ran.calls.iter().any(tls_or_login), "{case}");
+                } else {
+                    assert_eq!(ran.result, Ok(()), "{case}");
+                }
+            }
+        }
+    }
+}
+
+/// A CA file or a TLS context the library refuses fails an upgrade before
+/// it is asked for, as it does an `ldaps:` session, though TLS were only
+/// tried: the library's own defaults would check the peer instead.
+#[test]
+fn a_tls_setting_the_library_refuses_fails_the_upgrade() {
+    type Refuse = fn(&mut World);
+    let refusals: [(Refuse, &str); 2] = [
+        (|w| w.ca_file = Err(Code(-1)), "setting PEM CA cert"),
+        (|w| w.tls_context = Err(Code(-1)), "creating TLS context"),
+    ];
+    for (refuse, what) in refusals {
+        for ssl in [UseSsl::Try, UseSsl::All] {
+            let ran = run(URL, true, refuse, |o| {
+                o.line.make_mut().unwrap().use_ssl = ssl;
+                o.tls.options.make_mut().unwrap().ca_file =
+                    crate::options::CaSetting::Given(b"/ca.pem".to_vec());
+            });
+            assert_eq!(ran.result, Err(ErrorKind::SslCertproblem), "{}", ran.said);
+            let said = format!("LDAP local: ERROR {what}: Other\n");
+            assert!(ran.said.contains(&said), "{}", ran.said);
+            let went_on = |c: &String| c == "starttls" || c.starts_with("bind");
+            assert!(!ran.calls.iter().any(went_on), "{:?}", ran.calls);
+        }
+    }
 }

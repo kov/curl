@@ -24,12 +24,70 @@ use crate::ldap::{
 use crate::multi::Host;
 use crate::multi::state::StepCx;
 use crate::multi::timers::TimeLeft;
-use crate::options::UseSsl;
+use crate::options::{CaSetting, TlsOptions, UseSsl};
 use crate::proto::login::Talk as _;
 use crate::proto::ready::ConnReady;
 use crate::proto::{Connect, DoPhase, DoStep, Waiting};
+use crate::tls::TlsIdentity;
 use crate::trace;
 use crate::url::{GetOptions, Part, Url};
+
+/// The first of `tls`'s settings that says which peer to accept and that
+/// libldap cannot be given, by its option's name: whatever the peer is
+/// checked for, its key; where it is `verified`, what its certificate is
+/// checked with beyond a file of authorities. A setting added to
+/// `TlsOptions` has to be sorted here.
+fn ungivable(tls: &TlsOptions, verified: bool) -> Option<&'static str> {
+    let TlsOptions {
+        pinned_key,
+        ca_blob,
+        crl_file,
+        issuer_cert,
+        issuer_cert_blob,
+        verify_status,
+        // Given (`ca_file`), or leaving it out trusts fewer peers, not
+        // more, or no other.
+        ca_file: _,
+        ca_path: _,
+        ca_cache: _,
+        ssl_options: _,
+        // How the two speak, not whom to.
+        min_version: _,
+        max_version: _,
+        ciphers: _,
+        tls13_ciphers: _,
+        curves: _,
+        signature_algorithms: _,
+        alpn: _,
+        session_cache: _,
+        engine: _,
+        engine_default: _,
+        context: _,
+        ech: _,
+        // Who we are: a server that needs to know refuses us.
+        cert: _,
+        cert_blob: _,
+        cert_type: _,
+        key: _,
+        key_blob: _,
+        key_type: _,
+        key_password: _,
+    } = tls;
+    let set = [
+        (pinned_key.is_some(), "CURLOPT_PINNEDPUBLICKEY"),
+        (
+            verified && matches!(ca_blob, CaSetting::Given(_)),
+            "CURLOPT_CAINFO_BLOB",
+        ),
+        (verified && crl_file.is_some(), "CURLOPT_CRLFILE"),
+        (
+            verified && (issuer_cert.is_some() || issuer_cert_blob.is_some()),
+            "CURLOPT_ISSUERCERT",
+        ),
+        (*verify_status, "CURLOPT_SSL_VERIFYSTATUS"),
+    ];
+    set.into_iter().find(|(is, _)| *is).map(|(_, name)| name)
+}
 
 /// How long the library's connect may take where the transfer's time has
 /// no limit (`ldap_timeout`).
@@ -493,19 +551,18 @@ impl Request {
             .conn()
             .net_route()
             .and_then(|route| route.upgrade().map(|t| &**t));
+        self.refuse_ungivable(cx, identity)?;
         let tls = &cx.easy().options().tls;
-        // An option the library refuses is passed over, as in C: the
-        // upgrade then fails or checks the peer as the library would.
         let require = if identity.map_or(tls.verify_peer, |i| i.verify_peer) {
             if let Some(ca) = identity.and_then(|i| i.ca_file()) {
-                let _refused = s.set_ca_file(ca);
+                self.give_ca_file(cx, s, ca)?;
             }
             RequireCert::Demand
         } else {
             RequireCert::Never
         };
-        let _refused = s.set_require_cert(require);
-        let _refused = s.new_tls_context();
+        self.give_require_cert(cx, s, require)?;
+        self.give_tls_context(cx, s)?;
         let rc = s.start_tls();
         cx.report_mut().set_reply_code(rc.0);
         if rc != Code::SUCCESS && use_ssl != UseSsl::Try {
@@ -532,6 +589,7 @@ impl Request {
             .conn()
             .net_route()
             .and_then(|route| route.start_tls().map(|t| &**t));
+        self.refuse_ungivable(cx, identity)?;
         let tls = &cx.easy().options().tls;
         let verify_peer = identity.map_or(tls.verify_peer, |i| i.verify_peer);
         let require = if verify_peer {
@@ -554,30 +612,12 @@ impl Request {
                 ));
             };
             trace::info_with(cx, &[b"LDAP local: using PEM CA cert: ", ca]);
-            if let Err(rc) = s.set_ca_file(ca) {
-                return Err(trace::fail_with(
-                    cx,
-                    ErrorKind::SslCertproblem,
-                    &[
-                        b"LDAP local: ERROR setting PEM CA cert: ",
-                        library.describe(rc),
-                    ],
-                ));
-            }
+            self.give_ca_file(cx, s, ca)?;
             RequireCert::Demand
         } else {
             RequireCert::Never
         };
-        if let Err(rc) = s.set_require_cert(require) {
-            return Err(trace::fail_with(
-                cx,
-                ErrorKind::SslCertproblem,
-                &[
-                    b"LDAP local: ERROR setting cert verify mode: ",
-                    library.describe(rc),
-                ],
-            ));
-        }
+        self.give_require_cert(cx, s, require)?;
         if let Err(rc) = s.set_tls_hard() {
             return Err(trace::fail_with(
                 cx,
@@ -588,17 +628,75 @@ impl Request {
                 ],
             ));
         }
-        if let Err(rc) = s.new_tls_context() {
-            return Err(trace::fail_with(
+        self.give_tls_context(cx, s)
+    }
+
+    /// Fail if the peer is to be accepted by a setting libldap has no way
+    /// to be given: it would connect without it, and be given the login.
+    fn refuse_ungivable<H: Host>(
+        &self,
+        cx: &mut StepCx<'_, H>,
+        identity: Option<&TlsIdentity>,
+    ) -> Result<(), ErrorKind> {
+        let tls = &cx.easy().options().tls;
+        let refused = match identity {
+            Some(i) => ungivable(&i.options, i.verify_peer),
+            None => ungivable(&tls.options, tls.verify_peer),
+        };
+        match refused {
+            None => Ok(()),
+            Some(option) => Err(trace::fail(
                 cx,
-                ErrorKind::SslCertproblem,
-                &[
-                    b"LDAP local: ERROR creating TLS context: ",
-                    library.describe(rc),
-                ],
-            ));
+                ErrorKind::NotBuiltIn,
+                format_args!("LDAP local: {option} is not supported by the LDAP library"),
+            )),
         }
-        Ok(())
+    }
+
+    /// Have the library trust the certificates in the file `ca`.
+    fn give_ca_file<H: Host>(
+        &self,
+        cx: &mut StepCx<'_, H>,
+        s: &mut dyn OpenLdapSession,
+        ca: &[u8],
+    ) -> Result<(), ErrorKind> {
+        let given = s.set_ca_file(ca);
+        self.given(cx, given, b"LDAP local: ERROR setting PEM CA cert: ")
+    }
+
+    fn give_require_cert<H: Host>(
+        &self,
+        cx: &mut StepCx<'_, H>,
+        s: &mut dyn OpenLdapSession,
+        require: RequireCert,
+    ) -> Result<(), ErrorKind> {
+        let given = s.set_require_cert(require);
+        let error = b"LDAP local: ERROR setting cert verify mode: ";
+        self.given(cx, given, error)
+    }
+
+    /// Have the library make a TLS context of the options given it.
+    fn give_tls_context<H: Host>(
+        &self,
+        cx: &mut StepCx<'_, H>,
+        s: &mut dyn OpenLdapSession,
+    ) -> Result<(), ErrorKind> {
+        let given = s.new_tls_context();
+        self.given(cx, given, b"LDAP local: ERROR creating TLS context: ")
+    }
+
+    /// A TLS setting the library refused fails the transfer, `error` said
+    /// before the library's words for why.
+    fn given<H: Host>(
+        &self,
+        cx: &mut StepCx<'_, H>,
+        given: Result<(), Code>,
+        error: &[u8],
+    ) -> Result<(), ErrorKind> {
+        given.map_err(|rc| {
+            let why = [error, self.library.describe(rc)];
+            trace::fail_with(cx, ErrorKind::SslCertproblem, &why)
+        })
     }
 
     /// Set WinLDAP's session to speak TLS, the system's store checking

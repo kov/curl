@@ -1298,6 +1298,14 @@ witness: curl-core conn::h3proxy::tests::the_end_of_what_goes_is_a_send_of_none_
 --- new
         let took = if false {
 
+=== the capsule layer's shutdown is done with its last capsule held
+file: crates/curl-core/src/conn/capsule.rs
+witness: curl-core conn::capsule::tests::a_shutdown_waits_for_the_last_capsule_to_go
+--- old
+            Ok(false) => Ok(Parting::Waiting),
+--- new
+            Ok(false) => Ok(Parting::Done),
+
 === the capsule layer drops the end of what goes
 file: crates/curl-core/src/conn/capsule.rs
 witness: curl-core conn::capsule::tests::the_end_of_what_goes_is_a_capsule_of_no_datagram

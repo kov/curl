@@ -374,11 +374,13 @@ impl Part<Below<'_>> for CapsuleLayer {
         whole || (self.ended && !held.is_empty()) || below.data_pending()
     }
 
-    /// What it holds to send goes, as far as it can now
-    /// (`cf_capsule_shutdown`).
+    /// What it holds to send goes first, waiting for the layers below to
+    /// take all of it: the last of it may say the QUIC connection over it
+    /// closed (`cf_capsule_shutdown`).
     fn shutdown(&mut self, cx: &mut dyn LayerCx, below: Below<'_>) -> Result<Parting, ErrorKind> {
         match self.send_held(cx, below) {
-            Ok(_) => Ok(Parting::Done),
+            Ok(true) => Ok(Parting::Done),
+            Ok(false) => Ok(Parting::Waiting),
             Err(_) => Err(self.failure.unwrap_or(ErrorKind::SendError)),
         }
     }
@@ -721,6 +723,24 @@ mod tests {
             script.lock().unwrap().stuck = false;
             call(&mut |c, below, cx| assert!(c.flush(cx, below).unwrap()));
         });
+    }
+
+    /// A shutdown with a capsule still held waits for it to go, asking to
+    /// write meanwhile, and is done once it went.
+    #[test]
+    fn a_shutdown_waits_for_the_last_capsule_to_go() {
+        let script = Arc::new(Lock::new(Script::default()));
+        script.lock().unwrap().takes.extend([2, 0, 1, 0]);
+        over(&script, |call| {
+            call(&mut |c, mut below, cx| {
+                c.send(cx, below.reborrow(), b"close").unwrap();
+                assert_eq!(c.shutdown(cx, below.reborrow()), Ok(Parting::Waiting));
+                assert_eq!(c.adjust_pollset(Events::NONE), Events::OUT);
+                assert_eq!(c.shutdown(cx, below), Ok(Parting::Done));
+                assert_eq!(c.adjust_pollset(Events::NONE), Events::NONE);
+            });
+        });
+        assert_eq!(script.lock().unwrap().sent, capsule(b"close"));
     }
 
     /// The end of what goes, with no bytes, is a capsule of an empty

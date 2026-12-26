@@ -1,7 +1,7 @@
 use super::*;
 use curl_alloc::TryArc;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 use crate::conn::io::{Events, FakeNet, Net, PollFd, Waker};
 use crate::options::{IpVersion, Options};
@@ -100,6 +100,66 @@ fn completions_are_read_in_id_order() {
             added_ever: 6
         }
     );
+}
+
+/// Clears its transfer's URL as it hears the line `on` starts.
+struct ClearsUrl {
+    on: &'static [u8],
+    cleared: Arc<AtomicBool>,
+}
+
+impl crate::handler::DebugHandler for ClearsUrl {
+    fn debug(
+        &self,
+        cx: &mut crate::multi::TransferCx<'_>,
+        kind: crate::handler::DebugKind,
+        data: &[u8],
+    ) {
+        if kind == crate::handler::DebugKind::Text && data.starts_with(self.on) {
+            let me = cx.me();
+            let options = cx.options_mut(me).expect("the transfer's own");
+            options.set_url(None).unwrap();
+            self.cleared.store(true, Ordering::Relaxed);
+        }
+    }
+}
+
+/// A debug handler that clears the URL after the transfer found one,
+/// before it is parsed or, refused, before it is reported, leaves a
+/// transfer with none: it fails as one that never had any. The C ABI's
+/// debug function may not change its handle.
+#[test]
+fn a_url_cleared_as_the_transfer_starts_is_none() {
+    for (url, on) in [
+        (
+            "http://127.0.0.1:1/",
+            &b"WARNING: failed to open cookie file"[..],
+        ),
+        ("http://exa mple/", b"[MULTI] [INIT] -> [SETUP]"),
+    ] {
+        let (mut m, _clock) = networked();
+        let mut e = easy(url);
+        let components = crate::components::Components::new().unwrap();
+        components.configure(b"multi");
+        e.set_components(Some(components));
+        let cleared = Arc::new(AtomicBool::new(false));
+        let clears = ClearsUrl {
+            on,
+            cleared: cleared.clone(),
+        };
+        let o = e.options_mut();
+        o.output.verbose = true;
+        let cookies = o.http.cookies.make_mut().unwrap();
+        cookies.files.push(b"/nonexistent/cookies").unwrap();
+        o.callbacks
+            .rare
+            .set(|r| &mut r.debug, Some(Handler::debug(clears).unwrap()))
+            .unwrap();
+        let id = m.add(Box::new(e), (), &mut NoEvents).unwrap();
+        let result = drive_to_completion(&mut m, id, &mut NoEvents).unwrap();
+        assert!(cleared.load(Ordering::Relaxed), "{url}: not cleared");
+        assert_eq!(result, Err(ErrorKind::UrlMalformat), "{url}");
+    }
 }
 
 /// Completions are read lowest row first, not in the order they came:

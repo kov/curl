@@ -29,11 +29,7 @@ pub(super) fn pretransfer<H: Host>(
         None => cx.easy().options().url().is_none(),
     };
     if unset {
-        return Err(trace::fail(
-            cx,
-            ErrorKind::UrlMalformat,
-            format_args!("No URL set"),
-        ));
+        return Err(no_url(cx));
     }
     // Its text is the text URL from here on, as C keeps it in
     // `STRING_SET_URL`: what a refused `CURLOPT_URL` leaves reported.
@@ -82,12 +78,22 @@ pub(super) fn pretransfer<H: Host>(
     if let Some(copy) = shared {
         return copy.map(|url| Ok(ParsedUrl::own(url))).map_err(url_error);
     }
+    // The options' as it is now: the handlers called since it was looked
+    // for may have changed it, or cleared it.
     let options = cx.easy().options();
-    match parse_url(options.url().expect("checked above"), options, false) {
+    let Some(text) = options.url() else {
+        return Err(no_url(cx));
+    };
+    match parse_url(text, options, false) {
         Ok(url) => Ok(Ok(url)),
         Err(UrlRefused::Rejected(e)) => Ok(Err(e)),
         Err(UrlRefused::Failed(kind)) => Err(kind),
     }
+}
+
+/// The transfer has no URL (`Curl_pretransfer`).
+fn no_url<H: Host>(cx: &mut StepCx<'_, H>) -> ErrorKind {
+    trace::fail(cx, ErrorKind::UrlMalformat, format_args!("No URL set"))
 }
 
 /// What a transfer reads before its first request: the cookie files, the
@@ -138,12 +144,13 @@ pub(super) fn refuse_leg<H: Host>(
     if let Err(kind) = open_leg(run, cx, false, received) {
         return TransferState::Init.fail(kind);
     }
-    // Reported as C's `state.url` holds it, the text given.
+    // Reported as C's `state.url` holds it, the text given, unless a
+    // handler cleared it as the leg started.
     let options = cx.easy().options();
-    let (given, path_as_is) = (
-        options.url().expect("pretransfer found one"),
-        options.url_rules.path_as_is,
-    );
+    let path_as_is = options.url_rules.path_as_is;
+    let Some(given) = options.url() else {
+        return TransferState::Init.fail(no_url(cx));
+    };
     let mut kept = Vec::new();
     if kept.try_extend_from_slice(given).is_err()
         || cx.report_mut().set_url_given(&kept, path_as_is).is_err()

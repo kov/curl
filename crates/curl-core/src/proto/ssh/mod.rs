@@ -1887,90 +1887,28 @@ impl Request {
                 return;
             }
         };
-        // The size as C reads it, a signed number.
-        let sized = attrs.and_then(|a| a.size).filter(|&stated| stated != 0);
-        let mut size: i64;
-        // The request's size, -1 if unknown (`req.size`).
-        let mut req_size: i64;
-        match sized {
-            None => {
-                // The server does not say, or the file is empty.
-                req_size = -1;
-                self.base.pipeline.announce_size(cx, None);
-                size = 0;
-            }
-            Some(stated) => {
-                size = stated as i64;
-                if size < 0 {
-                    let kind = trace::fail(
-                        cx,
-                        ErrorKind::BadDownloadResume,
-                        format_args!("Bad file size ({size})"),
-                    );
-                    sc.goto_error(cx, kind);
-                    return;
-                }
-                if let Some(range) = self.range.as_deref() {
-                    let (from, len) = match path::range(range, size) {
-                        Ok(r) => r,
-                        Err(e) => {
-                            match e {
-                                RangeError::Beyond { from, size } => trace::fail(
-                                    cx,
-                                    ErrorKind::RangeError,
-                                    format_args!("Offset ({from}) was beyond file size ({size})"),
-                                ),
-                                RangeError::Backwards => trace::fail(
-                                    cx,
-                                    ErrorKind::RangeError,
-                                    format_args!("Bad range: start offset larger than end offset"),
-                                ),
-                                RangeError::Silent => ErrorKind::RangeError,
-                            };
-                            sc.goto_error(cx, ErrorKind::RangeError);
-                            return;
-                        }
-                    };
-                    if let Err(status) = sc.session().seek(from.unsigned_abs()) {
-                        sc.goto_close(cx, status);
-                        return;
-                    }
-                    size = len;
-                }
-                req_size = size;
-                self.base
-                    .pipeline
-                    .announce_size(cx, Some(size.unsigned_abs()));
-            }
-        }
-        if let Some(resume) = self.resume {
-            let from = match download_from(resume, size) {
-                Ok(from) => from,
-                Err(said) => {
-                    let kind = trace::fail(
-                        cx,
-                        ErrorKind::BadDownloadResume,
-                        format_args!("Offset ({said}) was beyond file size ({size})"),
-                    );
-                    sc.goto_error(cx, kind);
-                    return;
-                }
-            };
-            req_size = size - from;
-            let announced = u64::try_from(req_size).ok();
-            self.base.pipeline.announce_size(cx, announced);
-            if let Err(status) = sc.session().seek(from.unsigned_abs()) {
-                sc.goto_close(cx, status);
+        let stated = attrs.and_then(|a| a.size);
+        let span = match span(cx, self.range.as_deref(), self.resume, stated) {
+            Ok(span) => span,
+            Err(kind) => {
+                sc.goto_error(cx, kind);
                 return;
             }
+        };
+        if let Some(from) = span.from
+            && let Err(status) = sc.session().seek(from)
+        {
+            sc.goto_close(cx, status);
+            return;
         }
-        if req_size == 0 {
+        self.base.pipeline.announce_size(cx, span.len);
+        if span.len == Some(0) {
             self.xfer_setup(cx, Directions::default());
             trace::info(cx, format_args!("File already completely downloaded"));
             sc.to(cx, State::Stop);
             return;
         }
-        self.receive(cx, u64::try_from(req_size).ok());
+        self.receive(cx, span.len);
         sc.reading = None;
         sc.to(cx, State::Stop);
     }
@@ -3325,6 +3263,70 @@ impl super::Phases for Request {
     fn waits(&self, _: Waiting, line: Option<&LineConn>) -> Events {
         Self::pollset(Directions::default(), line)
     }
+}
+
+/// The part of a file an SFTP download reads.
+struct Span {
+    /// Where it starts, if not at the file's start.
+    from: Option<u64>,
+    /// How long it is, if the server said the file's size.
+    len: Option<u64>,
+}
+
+/// The part of a file of `stated` bytes, if the server says so and not 0,
+/// that a transfer asks for by `range` and `resume`, for both machines
+/// (`sftp_download_stat`). The range is weighed first, as C does, which
+/// asks for a resume point as the range from it too (`setup_range`); the
+/// resume point then says the part, against the file's whole size. C's
+/// libssh machine weighs it against what the range left (DIVERGENCE.md).
+fn span<H: Host>(
+    cx: &mut StepCx<'_, H>,
+    range: Option<&[u8]>,
+    resume: Option<Resume>,
+    stated: Option<u64>,
+) -> Result<Span, ErrorKind> {
+    // As C reads it, a signed number, 0 for none.
+    let stated = stated.filter(|&n| n != 0).map(|n| n as i64);
+    if let Some(size) = stated.filter(|&n| n < 0) {
+        return Err(trace::fail(
+            cx,
+            ErrorKind::BadDownloadResume,
+            format_args!("Bad file size ({size})"),
+        ));
+    }
+    let mut part = (0, stated);
+    if let (Some(range), Some(size)) = (range, stated) {
+        let (from, len) = path::range(range, size).map_err(|e| match e {
+            RangeError::Beyond { from, size } => trace::fail(
+                cx,
+                ErrorKind::RangeError,
+                format_args!("Offset ({from}) was beyond file size ({size})"),
+            ),
+            RangeError::Backwards => trace::fail(
+                cx,
+                ErrorKind::RangeError,
+                format_args!("Bad range: start offset larger than end offset"),
+            ),
+            RangeError::Silent => ErrorKind::RangeError,
+        })?;
+        part = (from, Some(len));
+    }
+    if let Some(resume) = resume {
+        let size = stated.unwrap_or(0);
+        let from = download_from(resume, size).map_err(|said| {
+            trace::fail(
+                cx,
+                ErrorKind::BadDownloadResume,
+                format_args!("Offset ({said}) was beyond file size ({size})"),
+            )
+        })?;
+        part = (from, Some(size - from));
+    }
+    let (from, len) = part;
+    Ok(Span {
+        from: Some(from.unsigned_abs()).filter(|&n| n != 0),
+        len: len.map(i64::unsigned_abs),
+    })
 }
 
 /// Where a download of a file of `size` bytes starts from `resume`

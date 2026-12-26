@@ -20,7 +20,7 @@ use std::time::Duration;
 use curl_alloc::{TryArc, TryVec as _};
 
 use super::hostkey::{Evidence, HostVerified, KnownRead, LookedUp, Matched};
-use super::path::{self, Home, RangeError};
+use super::path::{self, Home};
 use super::{
     Keys, QuoteRun, Quotes, Request, S_IFLNK, S_IFMT, SshSetup, c_string, copy, quote_command,
 };
@@ -2454,76 +2454,22 @@ impl Request {
             Err(_) => None,
             Ok(a) => Some(a),
         };
-        // The request's size, -1 if unknown (`req.size`), set unknown as
-        // the DO starts.
-        let mut req_size: i64 = -1;
-        let sized = attrs.filter(|a| a.flags.has(AttrFlags::SIZE) && a.filesize != 0);
-        // The size the resume point is read against (`attrs.filesize`).
-        let filesize: i64 = match sized {
-            None => {
-                self.base.pipeline.announce_size(cx, None);
-                0
-            }
-            Some(a) => {
-                let mut size = a.filesize as i64;
-                if size < 0 {
-                    return Err(Halt::Fail(trace::fail(
-                        cx,
-                        ErrorKind::BadDownloadResume,
-                        format_args!("Bad file size ({size})"),
-                    )));
-                }
-                if let Some(range) = self.range.as_deref() {
-                    let (from, len) = match path::range(range, size) {
-                        Ok(r) => r,
-                        Err(e) => {
-                            match e {
-                                RangeError::Beyond { from, size } => trace::fail(
-                                    cx,
-                                    ErrorKind::RangeError,
-                                    format_args!("Offset ({from}) was beyond file size ({size})"),
-                                ),
-                                RangeError::Backwards => trace::fail(
-                                    cx,
-                                    ErrorKind::RangeError,
-                                    format_args!("Bad range: start offset larger than end offset"),
-                                ),
-                                RangeError::Silent => ErrorKind::RangeError,
-                            };
-                            return Err(Halt::Fail(ErrorKind::RangeError));
-                        }
-                    };
-                    sc.session().sftp_seek(from.unsigned_abs());
-                    size = len;
-                }
-                req_size = size;
-                self.base
-                    .pipeline
-                    .announce_size(cx, Some(size.unsigned_abs()));
-                a.filesize as i64
-            }
-        };
-        if let Some(resume) = self.resume {
-            let from = super::download_from(resume, filesize).map_err(|said| {
-                Halt::Fail(trace::fail(
-                    cx,
-                    ErrorKind::BadDownloadResume,
-                    format_args!("Offset ({said}) was beyond file size ({filesize})"),
-                ))
-            })?;
-            req_size = filesize - from;
-            self.base
-                .pipeline
-                .announce_size(cx, u64::try_from(req_size).ok());
-            sc.session().sftp_seek(from.unsigned_abs());
+        let stated = attrs
+            .filter(|a| a.flags.has(AttrFlags::SIZE))
+            .map(|a| a.filesize);
+        let span =
+            super::span(cx, self.range.as_deref(), self.resume, stated).map_err(Halt::Fail)?;
+        if let Some(from) = span.from {
+            sc.session().sftp_seek(from);
         }
-        if req_size == 0 {
+        self.base.pipeline.announce_size(cx, span.len);
+        if span.len == Some(0) {
             self.xfer_setup(cx, Directions::default());
             trace::info(cx, format_args!("SSH: file already completely downloaded"));
             sc.to(cx, State::Stop);
             return Ok(());
         }
-        self.receive(cx, u64::try_from(req_size).ok());
+        self.receive(cx, span.len);
         sc.to(cx, State::Stop);
         Ok(())
     }

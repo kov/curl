@@ -1213,6 +1213,17 @@ so: weaknesses kept because C has them.
   `the_version_names_the_rustls_linked` (`crates/curl-rustls/src/tests/real.rs`), which also
   ties the rustls named to the one in `Cargo.lock`.
 
+## A resume point C applies twice
+
+- **An SFTP download over libssh resumes with all that is left of the file.** C asks for a resume
+  point as the range from it, and its libssh machine then weighs the point against what that range
+  left, not against the file (`myssh_in_SFTP_DOWNLOAD_STAT`): of a file of 100 bytes resumed at 40
+  it gets 20 of the 60 missing and ends with 0, resumed at 50 it gets none and ends with 0, and
+  past the middle it fails with 36. Its libssh2 machine weighs it against the file, as both do
+  here (`span`, `crates/curl-core/src/proto/ssh/mod.rs`). Run on C's libssh build against sshd
+  2026-12-26. Pinned by `a_resumed_download_gives_the_rest_of_the_file`
+  (`crates/curl-core/src/proto/ssh/tests.rs`).
+
 ## A trust store C claims and does not load
 
 - **mbedTLS is not built with the system's certificates as its default trust.** With

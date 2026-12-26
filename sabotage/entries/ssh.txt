@@ -624,3 +624,11 @@ witness: curl-core proto::ssh::tests::a_known_hosts_file_is_replaced_whole_throu
 --- new
     let written = std::str::from_utf8(&real).map(|real| std::fs::write(real, &kept));
     matches!(written, Ok(Ok(()))).then_some(()).ok_or(Failed)
+
+=== a resume point is weighed against what the range from it left
+file: crates/curl-core/src/proto/ssh/mod.rs
+witness: curl-core proto::ssh::tests::a_resumed_download_gives_the_rest_of_the_file
+--- old
+        let size = stated.unwrap_or(0);
+--- new
+        let size = part.1.unwrap_or(0);

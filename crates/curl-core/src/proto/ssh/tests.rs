@@ -1291,13 +1291,13 @@ fn a_download_from_the_end_starts_at_its_last_byte() {
     assert_eq!(super::download_from(at(11), 10), Err(11));
 }
 
-/// A resumed download is asked for as the range from its resume point,
-/// and the resume point is applied again to what the range left, as C
-/// applies both (`setup_range`, `myssh_in_SFTP_DOWNLOAD_STAT`): from 3 of
-/// ten bytes, four come, as C's libssh build gives them. A point at the
-/// end or past it, or the last byte's (`-1`), is a range error.
+/// A resumed download gives the file from its resume point to its end,
+/// wherever the point is: C's libssh build weighs it against what is left
+/// after it, and from 3 of ten bytes gives four (DIVERGENCE.md). A point
+/// at the end or past it, or the last byte's (`-1`), is a range error, as
+/// in C, which asks for the range from it first (`setup_range`).
 #[test]
-fn a_resumed_download_applies_its_point_as_c_does() {
+fn a_resumed_download_gives_the_rest_of_the_file() {
     use crate::options::Resume;
     let resumed = |at: Resume| {
         run(
@@ -1307,9 +1307,11 @@ fn a_resumed_download_applies_its_point_as_c_does() {
         )
     };
     let from = |n| Resume::At(crate::options::ResumeOffset::new(n).unwrap());
-    let (result, body, said, _) = resumed(from(3));
-    assert_eq!(result, Ok(()), "{said}");
-    assert_eq!(body, b"3456");
+    for n in 1..10 {
+        let (result, body, said, _) = resumed(from(n));
+        assert_eq!(result, Ok(()), "{n}: {said}");
+        assert_eq!(body, b"0123456789"[usize::try_from(n).unwrap()..], "{n}");
+    }
     for at in [from(10), from(11), Resume::AtEnd] {
         let (result, body, said, _) = resumed(at);
         assert_eq!(result, Err(ErrorKind::RangeError), "{at:?}: {said}");
@@ -1318,22 +1320,6 @@ fn a_resumed_download_applies_its_point_as_c_does() {
     let (_, _, said, _) = resumed(from(11));
     assert!(
         said.contains("Offset (11) was beyond file size (10)\n"),
-        "{said}"
-    );
-    // Past the middle, the point is compared with what the range left,
-    // as C compares it: at it, nothing is left to get; past it, the point
-    // is beyond.
-    let (result, body, said, _) = resumed(from(5));
-    assert_eq!(result, Ok(()), "{said}");
-    assert!(body.is_empty());
-    assert!(
-        said.contains("File already completely downloaded\n"),
-        "{said}"
-    );
-    let (result, _, said, _) = resumed(from(6));
-    assert_eq!(result, Err(ErrorKind::BadDownloadResume), "{said}");
-    assert!(
-        said.contains("Offset (6) was beyond file size (4)\n"),
         "{said}"
     );
 }

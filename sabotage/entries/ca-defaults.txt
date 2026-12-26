@@ -7,3 +7,12 @@ witness: curl-build tests::certificates_are_looked_for_where_cmake_looks
         && var("CARGO_CFG_WINDOWS").is_none()
 --- new
         && true
+
+=== a CA setting that is not text is passed over for one found
+file: crates/curl-build/src/lib.rs
+witness: curl-build tests::a_setting_that_is_not_text_fails_the_build
+--- old
+        None | Some("") => panic!
+--- new
+        None => Setting::Auto,
+        Some("") => panic!

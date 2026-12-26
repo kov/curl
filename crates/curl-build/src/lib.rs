@@ -162,11 +162,20 @@ enum Setting {
 
 fn setting(name: &str) -> Setting {
     println!("cargo::rerun-if-env-changed={name}");
-    match std::env::var(name).as_deref() {
-        Err(_) | Ok("auto") => Setting::Auto,
-        Ok("none") => Setting::None,
-        Ok("") => panic!("Invalid value of {name}. Use 'none', 'auto' or a path."),
-        Ok(path) => Setting::Set(path.into()),
+    setting_of(name, std::env::var_os(name))
+}
+
+/// The setting `name` with `value`: one that is not text cannot be
+/// written to the source, and fails the build like the empty one.
+fn setting_of(name: &str, value: Option<std::ffi::OsString>) -> Setting {
+    let Some(value) = value else {
+        return Setting::Auto;
+    };
+    match value.to_str() {
+        Some("auto") => Setting::Auto,
+        Some("none") => Setting::None,
+        None | Some("") => panic!("Invalid value of {name}. Use 'none', 'auto' or a path."),
+        Some(path) => Setting::Set(path.into()),
     }
 }
 
@@ -260,5 +269,23 @@ mod tests {
         for feature in ["CARGO_FEATURE_APPLE_SECTRUST", "CARGO_FEATURE_NATIVE_CA"] {
             assert!(!of(&[linux, ("TARGET", linux.1), (feature, "1")]));
         }
+    }
+
+    #[test]
+    fn a_setting_is_none_auto_or_a_path() {
+        let of = |value: &str| setting_of("X", Some(value.into()));
+        assert!(matches!(setting_of("X", None), Setting::Auto));
+        assert!(matches!(of("auto"), Setting::Auto));
+        assert!(matches!(of("none"), Setting::None));
+        assert!(matches!(of("/a/b"), Setting::Set(p) if p == "/a/b"));
+    }
+
+    /// A path that is not text is refused, not passed over for one found.
+    #[cfg(unix)]
+    #[test]
+    #[should_panic(expected = "Invalid value of X")]
+    fn a_setting_that_is_not_text_fails_the_build() {
+        use std::os::unix::ffi::OsStringExt as _;
+        setting_of("X", Some(std::ffi::OsString::from_vec(b"/a\xff".to_vec())));
     }
 }

@@ -4862,7 +4862,9 @@ range and resume point, and the body read or sent.
   shutdown's drain makes it nonblocking first, as C's does.
 - **The connect** is the session's: the host key checked against the fingerprints, the
   known-hosts file and the key handler, then the logins in C's order of fallbacks, then
-  SFTP's subsystem and home directory. What the connection is set up with is its route's
+  SFTP's subsystem and home directory. A key handler is told that the host is missing from the
+  known-hosts file only of a file searched whole (`hostkey::Matched`, both machines'); one that
+  does not open, or has a line for the host with no key to compare, fails the connect. What the connection is set up with is its route's
   `SshSetup` (`RouteCold::ssh`), its first transfer's: the key files, what the host key is
   checked against, the ways to log in and compression; the set-up reads it from there, never
   from a later transfer's options. A connection serves only a transfer with the same key files

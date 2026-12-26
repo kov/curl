@@ -197,21 +197,19 @@ witness: curl-core proto::ssh::tests::a_download_that_ends_empty_on_a_reused_con
 file: crates/curl-core/src/proto/ssh/mod.rs
 witness: curl-core proto::ssh::tests::the_known_hosts_file_and_the_key_handler_decide
 --- old
-            KnownHosts::Other | KnownHosts::Changed | KnownHosts::Unrecognised => {
+            KnownHosts::Other | KnownHosts::Changed | KnownHosts::Unrecognised => LookedUp::Differs,
 --- new
-            KnownHosts::Other => KeyMatch::Missing,
-            KnownHosts::Changed | KnownHosts::Unrecognised => {
+            KnownHosts::Other => LookedUp::NotFound(KnownRead::Whole),
+            KnownHosts::Changed | KnownHosts::Unrecognised => LookedUp::Differs,
 
 === a known-hosts state libssh names that the binding does not reads as missing
 file: crates/curl-core/src/proto/ssh/mod.rs
 witness: curl-core proto::ssh::tests::the_known_hosts_file_and_the_key_handler_decide
 --- old
-            KnownHosts::Other | KnownHosts::Changed | KnownHosts::Unrecognised => {
-                KeyMatch::Mismatch
+            KnownHosts::Other | KnownHosts::Changed | KnownHosts::Unrecognised => LookedUp::Differs,
 --- new
-            KnownHosts::Unrecognised => KeyMatch::Missing,
-            KnownHosts::Other | KnownHosts::Changed => {
-                KeyMatch::Mismatch
+            KnownHosts::Unrecognised => LookedUp::NotFound(KnownRead::Whole),
+            KnownHosts::Other | KnownHosts::Changed => LookedUp::Differs,
 
 === a key is taken unchecked though a known-hosts file is set
 file: crates/curl-core/src/proto/ssh/hostkey.rs
@@ -427,24 +425,24 @@ witness: curl-core proto::ssh::tests::the_known_hosts_file_and_the_key_handler_d
 file: crates/curl-core/src/proto/ssh/mod.rs
 witness: curl-core proto::ssh::tests::a_key_the_file_cannot_be_given_is_fine_with_a_warning
 --- old
-            trace::info_with(cx, &[b"WARNING: writing ", c_string(file), b" failed"]);
+            trace::info_with(cx, &[b"WARNING: writing ", file, b" failed"]);
         }
 --- new
-            trace::info_with(cx, &[b"WARNING: writing ", c_string(file), b" failed"]);
+            trace::info_with(cx, &[b"WARNING: writing ", file, b" failed"]);
             return None;
         }
 
 === a line of a key of another type names the server's key
 file: crates/curl-libssh/src/lib.rs
-witness: curl-libssh tests::a_line_names_the_server_s_key_type_as_libssh_matches_it
+witness: curl-libssh tests::a_known_hosts_line_is_the_host_s_as_libssh_matches_it
 --- old
-                && unsafe { sys::ssh_key_type(e.publickey) } == offered
+            } else if unsafe { sys::ssh_key_type(e.publickey) } == offered {
 --- new
-                && unsafe { sys::ssh_key_type(e.publickey) } != -1
+            } else if unsafe { sys::ssh_key_type(e.publickey) } != -1 {
 
 === libssh's machine names the host without its port off port 22
 file: crates/curl-libssh/src/lib.rs
-witness: curl-libssh tests::a_line_names_the_server_s_key_type_as_libssh_matches_it
+witness: curl-libssh tests::a_known_hosts_line_is_the_host_s_as_libssh_matches_it
 --- old
         let made = if port == 22 {
 --- new
@@ -454,7 +452,7 @@ witness: curl-libssh tests::a_line_names_the_server_s_key_type_as_libssh_matches
 file: crates/curl-core/src/proto/ssh/mod.rs
 witness: curl-core proto::ssh::tests::a_key_taken_in_place_of_the_file_s_replaces_its_entry
 --- old
-                drop_known_entries(sc.session(), c_string(file)).is_ok()
+                drop_known_entries(sc.session()).is_ok()
                     && sc.session().update_known_hosts() == Rc::Ok
 --- new
                 sc.session().update_known_hosts() == Rc::Ok
@@ -534,3 +532,95 @@ witness: curl-core proto::ssh::tests::a_listing_without_its_body_passes_through_
         self.ways.recv = true;
 --- new
         self.ways.recv = false;
+
+=== a host libssh found no entry for is missing whatever the file says
+file: crates/curl-core/src/proto/ssh/mod.rs
+witness: curl-core proto::ssh::tests::a_host_is_missing_only_from_a_known_hosts_file_searched_whole
+--- old
+                LookedUp::NotFound(known_read(sc.session()))
+--- new
+                LookedUp::NotFound(KnownRead::Whole)
+
+=== a known-hosts file libssh cannot open is searched whole
+file: crates/curl-core/src/proto/ssh/mod.rs
+witness: curl-core proto::ssh::tests::a_host_is_missing_only_from_a_known_hosts_file_searched_whole
+--- old
+        Ok(Ok(FileText::Unread) | Err(_)) => return KnownRead::Unread,
+--- new
+        Ok(Ok(FileText::Unread) | Err(_)) => return KnownRead::Whole,
+
+=== no known-hosts file refuses every host over libssh
+file: crates/curl-core/src/proto/ssh/mod.rs
+witness: curl-core proto::ssh::tests::a_host_is_missing_only_from_a_known_hosts_file_searched_whole
+--- old
+        Ok(Ok(FileText::Absent)) => return KnownRead::Whole,
+--- new
+        Ok(Ok(FileText::Absent)) => return KnownRead::Unread,
+
+=== a line for the host whose key libssh cannot read is passed over
+file: crates/curl-core/src/proto/ssh/mod.rs
+witness: curl-core proto::ssh::tests::a_host_is_missing_only_from_a_known_hosts_file_searched_whole
+--- old
+            Ok(KnownLine::OtherHost) => {}
+            Ok(KnownLine::SameType | KnownLine::OtherType | KnownLine::Unreadable) => {
+--- new
+            Ok(KnownLine::OtherHost | KnownLine::Unreadable) => {}
+            Ok(KnownLine::SameType | KnownLine::OtherType) => {
+
+=== a line for the host with tabs between its fields is passed over
+file: crates/curl-core/src/proto/ssh/mod.rs
+witness: curl-core proto::ssh::tests::a_host_is_missing_only_from_a_known_hosts_file_searched_whole
+--- old
+            if *b == b'\t' {
+--- new
+            if *b == b'\r' {
+
+=== a marker line of the known-hosts file is taken for the host's
+file: crates/curl-core/src/proto/ssh/mod.rs
+witness: curl-core proto::ssh::tests::a_host_is_missing_only_from_a_known_hosts_file_searched_whole
+--- old
+    (!matches!(entry.first(), None | Some(b'#' | b'@'))).then_some(entry)
+--- new
+    (!matches!(entry.first(), None | Some(b'#'))).then_some(entry)
+
+=== a search of the known hosts that failed says the host is missing
+file: crates/curl-core/src/proto/ssh/mod.rs
+witness: curl-core proto::ssh::tests::a_host_is_missing_only_from_a_known_hosts_file_searched_whole
+--- old
+            KnownHosts::Error => LookedUp::NotFound(KnownRead::Unsearched),
+--- new
+            KnownHosts::Error => LookedUp::NotFound(KnownRead::Whole),
+
+=== another host's line libssh cannot read counts as the host's
+file: crates/curl-libssh/src/lib.rs
+witness: curl-libssh tests::a_known_hosts_line_is_the_host_s_as_libssh_matches_it
+--- old
+                sys::SSH_AGAIN => KnownLine::OtherHost,
+--- new
+                sys::SSH_AGAIN => KnownLine::Unreadable,
+
+=== a host's line libssh cannot read counts as another host's
+file: crates/curl-libssh/src/lib.rs
+witness: curl-libssh tests::a_known_hosts_line_is_the_host_s_as_libssh_matches_it
+--- old
+                _ => KnownLine::Unreadable,
+--- new
+                _ => KnownLine::OtherHost,
+
+=== a known-hosts file replaced through a symbolic link takes the link's place
+file: crates/curl-core/src/proto/ssh/mod.rs
+witness: curl-core proto::ssh::tests::a_known_hosts_file_is_replaced_whole_through_its_link
+--- old
+    crate::save::replace(&real, &kept).map_err(|_| Failed)
+--- new
+    let _ = real;
+    crate::save::replace(&file, &kept).map_err(|_| Failed)
+
+=== a known-hosts file is emptied before its new text is written
+file: crates/curl-core/src/proto/ssh/mod.rs
+witness: curl-core proto::ssh::tests::a_known_hosts_file_is_replaced_whole_through_its_link
+--- old
+    crate::save::replace(&real, &kept).map_err(|_| Failed)
+--- new
+    let written = std::str::from_utf8(&real).map(|real| std::fs::write(real, &kept));
+    matches!(written, Ok(Ok(()))).then_some(()).ok_or(Failed)

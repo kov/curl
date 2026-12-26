@@ -9,12 +9,12 @@ use std::sync::Arc;
 use super::*;
 use crate::conn::io::{Conversation, FakeNet, Peer as Net};
 use crate::easy::Easy;
-use crate::handler::{DebugHandler, Write as Wrote, WriteHandler};
+use crate::handler::{DebugHandler, KeyMatch, Write as Wrote, WriteHandler};
 use crate::id::ArenaPolicy;
 use crate::libraries::{Libraries, SharedLibraries};
 use crate::multi::{Env, Multi, NoEvents, TransferCx, TransferId, drive_to_completion};
 use crate::options::Options;
-use crate::ssh::{Attrs, Failed, KnownKey, Refused, Session, Ssh};
+use crate::ssh::{Attrs, Failed, KnownKey, KnownLine, Refused, Session, Ssh};
 use crate::time::ManualClock;
 use curl_alloc::OutOfMemory;
 
@@ -38,6 +38,8 @@ struct World {
     calls: Vec<String>,
     /// What the known-hosts file says of the server's key.
     known: Option<KnownHosts>,
+    /// The known-hosts file set.
+    known_file: Vec<u8>,
     /// The keyboard-interactive login asks one question, the password.
     asks: bool,
     /// Every file opened to write is refused as missing.
@@ -232,7 +234,8 @@ impl Session for FakeSession {
         self.w().call("set_user", &[user]);
         Ok(())
     }
-    fn set_known_hosts(&mut self, _: &[u8]) -> Result<(), Refused> {
+    fn set_known_hosts(&mut self, file: &[u8]) -> Result<(), Refused> {
+        self.w().known_file = file.to_vec();
         Ok(())
     }
     fn set_port(&mut self, port: u16) -> Result<(), Refused> {
@@ -297,10 +300,20 @@ impl Session for FakeSession {
             Rc::Ok
         }
     }
-    fn names_the_server_s_key_type(&mut self, line: &[u8]) -> Result<bool, Failed> {
+    fn known_hosts_file(&mut self) -> Result<Vec<u8>, Failed> {
+        Ok(self.w().known_file.clone())
+    }
+    fn known_line(&mut self, line: &[u8]) -> Result<KnownLine, Failed> {
         self.w().call("names", &[line]);
         // The server's key is an Ed25519 one, for this host alone.
-        Ok(line.starts_with(b"127.0.0.1 ssh-ed25519 "))
+        let Some(key) = line.strip_prefix(b"127.0.0.1 ") else {
+            return Ok(KnownLine::OtherHost);
+        };
+        Ok(match key.split(|&b| b == b' ').next() {
+            Some(b"ssh-ed25519") => KnownLine::SameType,
+            Some(b"ssh-rsa") => KnownLine::OtherType,
+            _ => KnownLine::Unreadable,
+        })
     }
     fn auth_none(&mut self) -> Auth {
         if self.w().waits("auth_none") {
@@ -1709,15 +1722,144 @@ fn the_known_hosts_file_and_the_key_handler_decide() {
         "{calls:?}"
     );
     // A key of another type, or a state libssh names that the binding
-    // does not, is a mismatch, as C's `myssh_is_known` reads it; an
-    // error reading the file is a missing key.
+    // does not, is a mismatch, as C's `myssh_is_known` reads it.
     let (result, said, _, seen) = checked(KnownHosts::Other, Some(V::Reject));
     assert_eq!(result, Err(ErrorKind::PeerFailedVerification), "{said}");
     assert_eq!(seen, [KeyMatch::Mismatch]);
     let (_, said, _, seen) = checked(KnownHosts::Unrecognised, Some(V::Reject));
     assert_eq!(seen, [KeyMatch::Mismatch], "{said}");
-    let (_, said, _, seen) = checked(KnownHosts::Error, Some(V::Reject));
-    assert_eq!(seen, [KeyMatch::Missing], "{said}");
+}
+
+/// The host is said to be missing from the known-hosts file only where
+/// the file was searched whole and no line of it is the host's: one that
+/// does not open, or that has a line for the host with a key libssh does
+/// not read, ends the connection before the key handler is asked. No file
+/// is an empty one, and another host's line, a marker's or a comment does
+/// not count.
+#[test]
+fn a_host_is_missing_only_from_a_known_hosts_file_searched_whole() {
+    use crate::handler::KeyVerdict as V;
+    let dir = std::env::temp_dir().join(format!("curl-ssh-missing-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("dir")).unwrap();
+    let checked = |state: KnownHosts, file: &str| {
+        let w = world_with(&[("/home/u/f", "x")], |w| w.known = Some(state));
+        let seen = Arc::new(Lock::new(Vec::new()));
+        let handler = crate::handler::Handler::ssh_key(Decides(V::Fine, seen.clone())).unwrap();
+        let path = dir.join(file).to_str().unwrap().as_bytes().to_vec();
+        let (result, _, said, _) = run_in(&w, "sftp://u@127.0.0.1:PORT/~/f", |o| {
+            let ssh = o.ssh.make_mut().unwrap();
+            ssh.known_hosts = Some(path);
+            ssh.key_handler = Some(handler);
+        });
+        let seen = seen.lock().unwrap().clone();
+        (result, said, seen)
+    };
+    let missing = |state, file: &str| {
+        let (result, said, seen) = checked(state, file);
+        assert_eq!(result, Ok(()), "{file}: {said}");
+        assert_eq!(seen, [KeyMatch::Missing], "{file}: {said}");
+    };
+    let refused = |state, file: &str, why: &str| {
+        let (result, said, seen) = checked(state, file);
+        assert_eq!(
+            result,
+            Err(ErrorKind::PeerFailedVerification),
+            "{file}: {said}"
+        );
+        assert_eq!(seen, [], "{file}");
+        assert!(said.contains(why), "{file}: {said}");
+    };
+    for (name, text) in [
+        ("empty", ""),
+        ("comments", "# 127.0.0.1 ssh-dss AAAA\n\n  # mine\n"),
+        (
+            "others",
+            "other ssh-dss AAAA\nother\n@revoked 127.0.0.1 ssh-dss AAAA\n",
+        ),
+        ("dss", "other ssh-ed25519 X\n127.0.0.1 ssh-dss AAAA\n"),
+        ("last", "127.0.0.1 ssh-dss AAAA"),
+        ("tabs", "\t127.0.0.1\tssh-ed25519\tX\n"),
+        ("listed", "127.0.0.1 ssh-ed25519 X\n"),
+        ("another", "127.0.0.1 ssh-rsa X\n"),
+    ] {
+        std::fs::write(dir.join(name), text).unwrap();
+    }
+    for state in [KnownHosts::Unknown, KnownHosts::NotFound] {
+        for file in ["none", "none/none", "empty", "comments", "others"] {
+            missing(state, file);
+        }
+        for file in ["dss", "last", "tabs", "listed", "another"] {
+            refused(state, file, "that could be parsed");
+        }
+        refused(state, "dir", "does not open");
+    }
+    refused(KnownHosts::Error, "none", "the search failed");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        let mode = |m| std::fs::Permissions::from_mode(m);
+        std::fs::set_permissions(dir.join("empty"), mode(0)).unwrap();
+        // A user the mode does not bind reads it anyway.
+        if std::fs::read(dir.join("empty")).is_err() {
+            refused(KnownHosts::Unknown, "empty", "does not open");
+        }
+        missing(KnownHosts::Unknown, "/dev/null");
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// The known-hosts file an entry is taken out of keeps its mode, and is
+/// replaced only by one written whole: where that cannot be made, it is
+/// left as it was, the key fine with a warning. A symbolic link stays one,
+/// and the file it leads to is replaced.
+#[cfg(unix)]
+#[test]
+fn a_known_hosts_file_is_replaced_whole_through_its_link() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let mode = |m| std::fs::Permissions::from_mode(m);
+    let dir = std::env::temp_dir().join(format!("curl-ssh-link-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("real")).unwrap();
+    let real = dir.join("real/known_hosts");
+    let link = dir.join("link");
+    std::os::unix::fs::symlink("real/known_hosts", &link).unwrap();
+    let text = "127.0.0.1 ssh-ed25519 OLD\nother ssh-ed25519 X\n";
+    let replace = || {
+        std::fs::write(&real, text).unwrap();
+        std::fs::set_permissions(&real, mode(0o640)).unwrap();
+        let w = world_with(&[("/home/u/f", "x")], |w| {
+            w.known = Some(KnownHosts::Changed)
+        });
+        let v = crate::handler::KeyVerdict::FineReplace;
+        let seen = Arc::new(Lock::new(Vec::new()));
+        let handler = crate::handler::Handler::ssh_key(Decides(v, seen)).unwrap();
+        let path = link.to_str().unwrap().as_bytes().to_vec();
+        let (result, _, said, _) = run_in(&w, "sftp://u@127.0.0.1:PORT/~/f", |o| {
+            let ssh = o.ssh.make_mut().unwrap();
+            ssh.known_hosts = Some(path);
+            ssh.key_handler = Some(handler);
+        });
+        assert_eq!(result, Ok(()), "{said}");
+        said
+    };
+    let said = replace();
+    assert!(!said.contains("WARNING: writing"), "{said}");
+    assert!(link.symlink_metadata().unwrap().is_symlink());
+    assert_eq!(
+        std::fs::read_to_string(&real).unwrap(),
+        "other ssh-ed25519 X\n"
+    );
+    assert_eq!(real.metadata().unwrap().permissions().mode() & 0o777, 0o640);
+    std::fs::set_permissions(dir.join("real"), mode(0o500)).unwrap();
+    // A user the mode does not bind writes there anyway.
+    if std::fs::write(dir.join("real/probe"), "").is_err() {
+        let said = replace();
+        assert!(said.contains("WARNING: writing"), "{said}");
+        assert_eq!(std::fs::read_to_string(&real).unwrap(), text);
+    }
+    std::fs::set_permissions(dir.join("real"), mode(0o700)).unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 /// A key the key handler takes in place of the known-hosts file's

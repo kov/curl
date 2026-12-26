@@ -1712,7 +1712,7 @@ so: weaknesses kept because C has them.
   file from its own list of entries, so comments and lines it cannot read are lost; here they
   are kept. Read from the code. Pinned by `a_key_taken_in_place_of_the_file_s_replaces_its_entry`
   (`crates/curl-core/src/proto/ssh/tests.rs`) and
-  `a_line_names_the_server_s_key_type_as_libssh_matches_it` (`crates/curl-libssh/src/tests.rs`).
+  `a_known_hosts_line_is_the_host_s_as_libssh_matches_it` (`crates/curl-libssh/src/tests.rs`).
 - **A key the known-hosts file could not be given is still fine with libssh.** A key handler
   answering `CURLKHSTAT_FINE_ADD_TO_FILE` asks for the key to be taken and added; where adding
   it to the file fails, C's libssh backend refuses the connection (`lib/vssh/libssh.c`

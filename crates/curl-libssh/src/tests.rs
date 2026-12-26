@@ -453,11 +453,12 @@ fn the_host_key_is_the_server_s_and_known_as_the_file_says() {
     sshd.ends();
 }
 
-/// A line names the server's key where libssh matches it to the host,
-/// hashed or not, with a key of the type the server offered: not another
-/// host's, another port's, or a key of another type.
+/// A line is the host's where libssh matches it to the host, hashed or
+/// not, with a key of the type the server offered, one of another type,
+/// or none libssh reads; another host's or port's is not, whatever is
+/// wrong with it.
 #[test]
-fn a_line_names_the_server_s_key_type_as_libssh_matches_it() {
+fn a_known_hosts_line_is_the_host_s_as_libssh_matches_it() {
     let (sshd, ours) = Sshd::serving();
     let known = sshd.dir.join("known_hosts");
     let mut session = sshd.connected(&ours, &known);
@@ -477,28 +478,82 @@ fn a_line_names_the_server_s_key_type_as_libssh_matches_it() {
     };
     let other = key_of("user.pub");
     let ecdsa = key_of("ecdsa.pub");
-    let named = |line: String, s: &mut Box<dyn Session>| {
-        s.names_the_server_s_key_type(line.as_bytes()).unwrap()
-    };
-    assert!(named(format!("localhost {other}"), &mut session));
-    assert!(named(
-        format!("otherhost,localhost {other} a comment"),
-        &mut session
-    ));
-    assert!(!named(format!("otherhost {other}"), &mut session));
-    assert!(!named(format!("[localhost]:2222 {other}"), &mut session));
-    assert!(!named(format!("localhost {ecdsa}"), &mut session));
-    assert!(!named("localhost ssh-ed25519 !!".to_owned(), &mut session));
+    let line_is = |line: String, s: &mut Box<dyn Session>| s.known_line(line.as_bytes()).unwrap();
+    assert_eq!(
+        line_is(format!("localhost {other}"), &mut session),
+        KnownLine::SameType
+    );
+    assert_eq!(
+        line_is(
+            format!("otherhost,localhost {other} a comment"),
+            &mut session
+        ),
+        KnownLine::SameType
+    );
+    assert_eq!(
+        line_is(format!("otherhost {other}"), &mut session),
+        KnownLine::OtherHost
+    );
+    assert_eq!(
+        line_is(format!("[localhost]:2222 {other}"), &mut session),
+        KnownLine::OtherHost
+    );
+    assert_eq!(
+        line_is(format!("localhost {ecdsa}"), &mut session),
+        KnownLine::OtherType
+    );
+    assert_eq!(
+        line_is("localhost ssh-ed25519 !!".to_owned(), &mut session),
+        KnownLine::Unreadable
+    );
+    for key in ["", " ssh-dss AAAAB3NzaC1kc3M=", " nosuchtype AAAA"] {
+        assert_eq!(
+            line_is(format!("localhost{key}"), &mut session),
+            KnownLine::Unreadable,
+            "{key}"
+        );
+        assert_eq!(
+            line_is(format!("otherhost{key}"), &mut session),
+            KnownLine::OtherHost,
+            "{key}"
+        );
+    }
     // A hashed name, as `ssh-keygen -H` writes it.
     std::fs::write(&known, format!("localhost {other}\n")).unwrap();
     keygen(&["-q", "-H", "-f"], &known);
     let hashed = std::fs::read_to_string(&known).unwrap();
     assert!(hashed.starts_with("|1|"), "{hashed}");
-    assert!(named(hashed.trim_end().to_owned(), &mut session));
+    assert_eq!(
+        line_is(hashed.trim_end().to_owned(), &mut session),
+        KnownLine::SameType
+    );
     // On another port, the name is `[host]:port`, in lower case.
     session.set_port(2222).unwrap();
-    assert!(named(format!("[LOCALHOST]:2222 {other}"), &mut session));
-    assert!(!named(format!("localhost {other}"), &mut session));
+    assert_eq!(
+        line_is(format!("[LOCALHOST]:2222 {other}"), &mut session),
+        KnownLine::SameType
+    );
+    assert_eq!(
+        line_is(format!("localhost {other}"), &mut session),
+        KnownLine::OtherHost
+    );
+    session.disconnect();
+    drop(session);
+    drop(ours);
+    sshd.ends();
+}
+
+/// The known-hosts file is named as libssh reads it, its escapes
+/// expanded.
+#[test]
+fn the_known_hosts_file_is_named_with_its_escapes_expanded() {
+    let (sshd, ours) = Sshd::serving();
+    let mut session = sshd.connected(&ours, &sshd.dir.join("known-%h"));
+    let want = sshd.dir.join("known-localhost");
+    assert_eq!(
+        session.known_hosts_file().unwrap(),
+        want.to_str().unwrap().as_bytes()
+    );
     session.disconnect();
     drop(session);
     drop(ours);

@@ -339,15 +339,12 @@ witness: curl-core proto::ssh::libssh2::tests::scp_s_channel_as_c_drives_it
             }
 
 === a host missing from a known-hosts file read in part is asked about
-file: crates/curl-core/src/proto/ssh/libssh2.rs
+file: crates/curl-core/src/proto/ssh/hostkey.rs
 witness: curl-core proto::ssh::libssh2::tests::a_known_hosts_file_read_in_part_neither_misses_a_host_nor_is_written
 --- old
-            KnownRead::InPart => Some([
-                b"SSH: host not found in the part of known hosts file ",
-                b" that could be parsed",
-            ]),
+            LookedUp::NotFound(KnownRead::Whole) => KeyMatch::Missing,
 --- new
-            KnownRead::InPart => None,
+            LookedUp::NotFound(KnownRead::Whole | KnownRead::InPart) => KeyMatch::Missing,
 
 === a known-hosts file cut at a broken line is taken as whole
 file: crates/curl-core/src/proto/ssh/libssh2.rs
@@ -361,20 +358,15 @@ witness: curl-core proto::ssh::libssh2::tests::a_known_hosts_file_read_in_part_n
 file: crates/curl-core/src/proto/ssh/libssh2.rs
 witness: curl-core proto::ssh::libssh2::tests::a_known_hosts_file_read_in_part_neither_misses_a_host_nor_is_written
 --- old
-                        KnownRead::InPart | KnownRead::Unread => trace::info_with(
-                            cx,
-                            &[
-                                b"WARNING: not writing ",
-                                &file,
-                                b", it was not read to its end",
-                            ],
-                        ),
-                        KnownRead::Whole => {
+                        KnownRead::InPart | KnownRead::Unread | KnownRead::Unsearched => {
+                            trace::info_with(
 --- new
-                        KnownRead::InPart | KnownRead::Unread | KnownRead::Whole => {
+                        _ if sc.session().knownhost_writefile(&file).is_ok() => {}
+                        KnownRead::InPart | KnownRead::Unread | KnownRead::Unsearched => {
+                            trace::info_with(
 
 === a known-hosts file that does not open is taken for none
-file: crates/curl-core/src/proto/ssh/libssh2.rs
+file: crates/curl-core/src/proto/ssh/hostkey.rs
 witness: curl-core proto::ssh::libssh2::tests::a_known_hosts_file_that_does_not_open_neither_misses_a_host_nor_is_written
 --- old
             _ => KnownRead::Unread,
@@ -382,7 +374,7 @@ witness: curl-core proto::ssh::libssh2::tests::a_known_hosts_file_that_does_not_
             _ => KnownRead::Whole,
 
 === a known-hosts file that is not there refuses every host
-file: crates/curl-core/src/proto/ssh/libssh2.rs
+file: crates/curl-core/src/proto/ssh/hostkey.rs
 witness: curl-core proto::ssh::libssh2::tests::a_known_hosts_file_that_does_not_open_neither_misses_a_host_nor_is_written
 --- old
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => KnownRead::Whole,

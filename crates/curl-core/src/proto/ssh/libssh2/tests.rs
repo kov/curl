@@ -10,7 +10,9 @@ use std::sync::Arc;
 use super::*;
 use crate::conn::io::{Conversation, FakeNet, Peer as Net};
 use crate::easy::Easy;
-use crate::handler::{DebugHandler, Handler, SshHostKeyHandler, Write as Wrote, WriteHandler};
+use crate::handler::{
+    DebugHandler, Handler, KeyMatch, SshHostKeyHandler, Write as Wrote, WriteHandler,
+};
 use crate::id::ArenaPolicy;
 use crate::libraries::{Libraries, SharedLibraries};
 use crate::multi::{Env, Multi, NoEvents, TransferCx, drive_to_completion};

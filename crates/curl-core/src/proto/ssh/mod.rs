@@ -32,22 +32,23 @@ use crate::conn::line::LineConn;
 use crate::conn::{ConnLease, RouteCold, Scheme};
 use crate::deliver::{self, Directions, Expect, Pause, Pipeline, Reach};
 use crate::error::{ErrorKind, url_error};
-use crate::handler::{DebugKind, KeyMatch, KeyVerdict};
+use crate::handler::{DebugKind, KeyVerdict};
+use crate::hsts::{FileText, read_file};
 use crate::multi::Host;
 use crate::multi::state::{AfterRequest, StepCx};
 use crate::options::{CreateDirs, Resume, SshAuthTypes, TakenCursor};
 use crate::progress::rate::Way;
 use crate::report::Timer;
 use crate::ssh::{
-    Aio, AttrChange, AttrsError, Auth, Blocking, Failed, KeyType, KnownHosts, Methods, NotDone,
-    OpenMode, PollFlags, Rc, ScpRequest, ScpWay, Session, SftpStatus,
+    Aio, AttrChange, AttrsError, Auth, Blocking, Failed, KeyType, KnownHosts, KnownLine, Methods,
+    NotDone, OpenMode, PollFlags, Rc, ScpRequest, ScpWay, Session, SftpStatus,
 };
 use crate::trace;
 use crate::upload::Upload;
 use crate::upload::chain::{Body, WireSize};
 use crate::upload::sending::{Outlet, Sending};
 use crate::url::{GetOptions, Part, Url};
-use hostkey::{Evidence, HostAsk, HostVerified};
+use hostkey::{Evidence, HostAsk, HostVerified, KnownRead, LookedUp, Matched};
 use path::{Home, RangeError};
 
 /// What an SCP or SFTP connection is set up with, as its first transfer
@@ -1303,11 +1304,23 @@ impl Request {
                 Some(_) => return None,
             },
         };
-        let matched = match state {
-            KnownHosts::Ok => KeyMatch::Ok,
-            KnownHosts::NotFound | KnownHosts::Unknown | KnownHosts::Error => KeyMatch::Missing,
-            KnownHosts::Other | KnownHosts::Changed | KnownHosts::Unrecognised => {
-                KeyMatch::Mismatch
+        let file = c_string(ssh.known_hosts.as_deref().unwrap_or_default());
+        let matched = match Matched::of(match state {
+            KnownHosts::Ok => LookedUp::Same,
+            KnownHosts::NotFound | KnownHosts::Unknown => {
+                LookedUp::NotFound(known_read(sc.session()))
+            }
+            KnownHosts::Error => LookedUp::NotFound(KnownRead::Unsearched),
+            KnownHosts::Other | KnownHosts::Changed | KnownHosts::Unrecognised => LookedUp::Differs,
+        }) {
+            Ok(matched) => matched,
+            Err([before, after]) => {
+                trace::fail_with(
+                    cx,
+                    ErrorKind::PeerFailedVerification,
+                    &[before, file, after],
+                );
+                return None;
             }
         };
         let Some(handler) = handler else {
@@ -1317,7 +1330,8 @@ impl Request {
         if key.kind == KeyType::Other {
             return None;
         }
-        let verdict = handler.check(
+        let verdict = matched.ask(
+            &*handler,
             &mut crate::multi::TransferCx::new(cx),
             known.as_ref().map(|(b, kind)| crate::handler::HostKey {
                 key: b,
@@ -1329,16 +1343,14 @@ impl Request {
                 encoding: crate::handler::KeyEncoding::Base64,
                 kind: key.kind,
             },
-            matched,
         );
         let verified = HostVerified::of(Evidence::KeyHandler(verdict))?;
         // The file's entry of the key's type is replaced, as libssh2's
         // machine replaces it; C's libssh machine refuses the key
         // (DIVERGENCE.md).
-        let file = ssh.known_hosts.as_deref().unwrap_or_default();
         let written = match verdict {
             KeyVerdict::FineReplace => {
-                drop_known_entries(sc.session(), c_string(file)).is_ok()
+                drop_known_entries(sc.session()).is_ok()
                     && sc.session().update_known_hosts() == Rc::Ok
             }
             KeyVerdict::FineAddToFile => sc.session().update_known_hosts() == Rc::Ok,
@@ -1348,7 +1360,7 @@ impl Request {
         // as libssh2's machine takes it; C's libssh machine refuses it
         // (DIVERGENCE.md).
         if !written {
-            trace::info_with(cx, &[b"WARNING: writing ", c_string(file), b" failed"]);
+            trace::info_with(cx, &[b"WARNING: writing ", file, b" failed"]);
         }
         Some(verified)
     }
@@ -3331,44 +3343,71 @@ fn download_from(resume: Resume, size: i64) -> Result<i64, i64> {
 #[cfg(test)]
 mod tests;
 
-/// Write the known-hosts file `file` again without its entries for the
-/// server's host of the type of key the server offered, as libssh
-/// matches them: what a key the application takes in their place
-/// replaces, before it is added (libssh2's machine,
-/// `knownhost_del_found` then `knownhost_writefile`). Every other line,
-/// comments and markers included, is kept as it was, the last given its
-/// line end; a file that does not open has nothing to drop.
-fn drop_known_entries(session: &mut dyn Session, file: &[u8]) -> Result<(), Failed> {
-    use std::io::{Read as _, Write as _};
-    let text = fs::with_c_name(file, |name| {
-        let Ok(mut f) = fs::open_read(name) else {
-            return Ok(None);
+/// How much of the known-hosts file was searched for the server's host,
+/// where libssh found no entry for it: all of it if no line of the file,
+/// read here, is the host's. Another host's line does not count, whatever
+/// is wrong with it.
+fn known_read(session: &mut dyn Session) -> KnownRead {
+    let text = match session.known_hosts_file().map(|file| read_file(&file)) {
+        Ok(Ok(FileText::Text(text))) => text,
+        Ok(Ok(FileText::Absent)) => return KnownRead::Whole,
+        Ok(Ok(FileText::Unread) | Err(_)) => return KnownRead::Unread,
+        Err(Failed) => return KnownRead::Unsearched,
+    };
+    for line in text.split_inclusive(|&b| b == b'\n') {
+        let Some(entry) = known_entry(line) else {
+            continue;
         };
-        let mut text = Vec::new();
-        let mut chunk = [0u8; 4096];
-        loop {
-            match f.read(&mut chunk) {
-                Ok(0) => return Ok(Some(text)),
-                Ok(n) => text
-                    .try_extend_from_slice(&chunk[..n])
-                    .map_err(|_| std::io::Error::from(std::io::ErrorKind::OutOfMemory))?,
-                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
-                Err(e) => return Err(e),
+        // libssh parts the fields at spaces alone, OpenSSH at tabs too.
+        let mut spaced = Vec::new();
+        if spaced.try_extend_from_slice(entry).is_err() {
+            return KnownRead::Unsearched;
+        }
+        for b in &mut spaced {
+            if *b == b'\t' {
+                *b = b' ';
             }
         }
-    })
-    .map_err(|_| Failed)?;
-    let Some(text) = text else {
-        return Ok(());
+        match session.known_line(&spaced) {
+            Ok(KnownLine::OtherHost) => {}
+            Ok(KnownLine::SameType | KnownLine::OtherType | KnownLine::Unreadable) => {
+                return KnownRead::InPart;
+            }
+            Err(Failed) => return KnownRead::Unsearched,
+        }
+    }
+    KnownRead::Whole
+}
+
+/// The entry in a known-hosts file's `line`, up to a zero byte, without
+/// the blanks around it; none in a blank line, a comment or a marker's
+/// line, which libssh passes over.
+fn known_entry(line: &[u8]) -> Option<&[u8]> {
+    let entry = c_string(line).trim_ascii();
+    (!matches!(entry.first(), None | Some(b'#' | b'@'))).then_some(entry)
+}
+
+/// Write the known-hosts file again without its entries for the server's
+/// host of the type of key the server offered, as libssh matches them:
+/// what a key the application takes in their place replaces, before it is
+/// added (libssh2's machine, `knownhost_del_found` then
+/// `knownhost_writefile`). Every other line, comments and markers
+/// included, is kept as it was, the last given its line end; a file that
+/// does not open has nothing to drop. The new file takes the old one's
+/// place only once written whole; a symbolic link stays one, the file it
+/// leads to replaced.
+fn drop_known_entries(session: &mut dyn Session) -> Result<(), Failed> {
+    let file = session.known_hosts_file()?;
+    let text = match read_file(&file).map_err(|_| Failed)? {
+        FileText::Text(text) => text,
+        FileText::Absent | FileText::Unread => return Ok(()),
     };
     let mut kept = Vec::new();
     let mut dropped = false;
     for line in text.split_inclusive(|&b| b == b'\n') {
-        let bare = line.strip_suffix(b"\n").unwrap_or(line);
-        let entry = bare.trim_ascii_start();
-        // libssh reads no entry from a blank line, a comment or a marker.
-        let named = !(entry.is_empty() || entry[0] == b'#' || entry[0] == b'@')
-            && session.names_the_server_s_key_type(bare)?;
+        let named = known_entry(line).is_some()
+            && session.known_line(c_string(line.strip_suffix(b"\n").unwrap_or(line)))?
+                == KnownLine::SameType;
         if named {
             dropped = true;
             continue;
@@ -3385,9 +3424,8 @@ fn drop_known_entries(session: &mut dyn Session, file: &[u8]) -> Result<(), Fail
     if !dropped {
         return Ok(());
     }
-    fs::with_c_name(file, |name| {
-        let mut f = fs::open_write(name, fs::Keep::Nothing, 0o666)?;
-        f.write_all(&kept)
-    })
-    .map_err(|_| Failed)
+    let real = fs::with_c_name(&file, |name| fs::real_path(name, crate::options::copy))
+        .map_err(|_| Failed)?
+        .map_err(|_| Failed)?;
+    crate::save::replace(&real, &kept).map_err(|_| Failed)
 }

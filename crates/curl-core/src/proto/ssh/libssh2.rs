@@ -19,7 +19,7 @@ use std::time::Duration;
 
 use curl_alloc::{TryArc, TryVec as _};
 
-use super::hostkey::{Evidence, HostVerified};
+use super::hostkey::{Evidence, HostVerified, KnownRead, LookedUp, Matched};
 use super::path::{self, Home, RangeError};
 use super::{
     Keys, QuoteRun, Quotes, Request, S_IFLNK, S_IFMT, SshSetup, c_string, copy, quote_command,
@@ -32,7 +32,7 @@ use crate::conn::mux::Carrier;
 use crate::conn::{ConnLease, RouteCold};
 use crate::deliver::{self, Directions};
 use crate::error::ErrorKind;
-use crate::handler::{DebugKind, HostKey, KeyEncoding, KeyMatch, KeyVerdict};
+use crate::handler::{DebugKind, HostKey, KeyEncoding, KeyVerdict};
 use crate::multi::Host;
 use crate::multi::state::{AfterRequest, StepCx};
 use crate::options::{CreateDirs, Resume, SshAuthTypes};
@@ -229,49 +229,6 @@ pub(crate) struct Ssh2Conn {
     slash: usize,
     /// The upload's directories were made once (`secondCreateDirs`).
     second_create_dirs: bool,
-}
-
-/// How the known-hosts file was read into the session's collection
-/// (`kh_partial`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum KnownRead {
-    /// To its end, or not at all as there is no file. A host the
-    /// collection lacks is not in the file.
-    Whole,
-    /// Up to a line that does not parse. A host the collection lacks may
-    /// be listed after it, and writing the collection back would drop
-    /// what is.
-    InPart,
-    /// Not at all: there is one, and it does not open. Any host may be
-    /// listed in it, and writing the collection back would drop them all.
-    Unread,
-}
-
-impl KnownRead {
-    /// Of `file`, which does not open: there is none only if the system
-    /// says so.
-    fn unopened(file: &[u8]) -> KnownRead {
-        match curl_os::fs::with_c_name(file, curl_os::fs::stat) {
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => KnownRead::Whole,
-            _ => KnownRead::Unread,
-        }
-    }
-
-    /// Why a host the collection lacks is not known to be missing from the
-    /// file, said around the file's name; none if it is.
-    fn unsure(self) -> Option<[&'static [u8]; 2]> {
-        match self {
-            KnownRead::Whole => None,
-            KnownRead::InPart => Some([
-                b"SSH: host not found in the part of known hosts file ",
-                b" that could be parsed",
-            ]),
-            KnownRead::Unread => Some([
-                b"SSH: host not looked for in known hosts file ",
-                b", which does not open",
-            ]),
-        }
-    }
 }
 
 /// What C's trace says, from a transfer's step or from a connection's
@@ -1862,29 +1819,30 @@ impl Request {
                                 shown,
                             ],
                         );
-                        if check == Check::NotFound
-                            && let Some([before, after]) = sc.known_read.unsure()
-                        {
-                            let e = trace::fail_with(
-                                cx,
-                                ErrorKind::PeerFailedVerification,
-                                &[before, &file, after],
-                            );
-                            sc.to(cx, State::SessionFree);
-                            return Err(Halt::Fail(e));
-                        }
-                        let matched = match check {
-                            Check::Match => KeyMatch::Ok,
-                            Check::Mismatch => KeyMatch::Mismatch,
-                            Check::NotFound => KeyMatch::Missing,
-                            Check::Failure => KeyMatch::Failure,
+                        let matched = match Matched::of(match check {
+                            Check::Match => LookedUp::Same,
+                            Check::Mismatch => LookedUp::Differs,
+                            Check::NotFound => LookedUp::NotFound(sc.known_read),
+                            Check::Failure => LookedUp::Failed,
+                        }) {
+                            Ok(matched) => matched,
+                            Err([before, after]) => {
+                                let e = trace::fail_with(
+                                    cx,
+                                    ErrorKind::PeerFailedVerification,
+                                    &[before, &file, after],
+                                );
+                                sc.to(cx, State::SessionFree);
+                                return Err(Halt::Fail(e));
+                            }
                         };
                         let kt = key_type(kind);
                         match handler {
                             // C's own: a match alone is fine (`sshkeycallback`).
-                            None if matched == KeyMatch::Ok => KeyVerdict::Fine,
+                            None if matched.is_same() => KeyVerdict::Fine,
                             None => KeyVerdict::Reject,
-                            Some(handler) => handler.check(
+                            Some(handler) => matched.ask(
+                                &*handler,
                                 &mut crate::multi::TransferCx::new(cx),
                                 known.as_deref().map(|k| HostKey {
                                     key: k,
@@ -1896,7 +1854,6 @@ impl Request {
                                     encoding: KeyEncoding::Raw,
                                     kind: kt,
                                 },
-                                matched,
                             ),
                         }
                     }
@@ -1945,14 +1902,16 @@ impl Request {
                     );
                 } else if verdict != KeyVerdict::Fine {
                     match sc.known_read {
-                        KnownRead::InPart | KnownRead::Unread => trace::info_with(
-                            cx,
-                            &[
-                                b"WARNING: not writing ",
-                                &file,
-                                b", it was not read to its end",
-                            ],
-                        ),
+                        KnownRead::InPart | KnownRead::Unread | KnownRead::Unsearched => {
+                            trace::info_with(
+                                cx,
+                                &[
+                                    b"WARNING: not writing ",
+                                    &file,
+                                    b", it was not read to its end",
+                                ],
+                            )
+                        }
                         KnownRead::Whole => {
                             if sc.session().knownhost_writefile(&file).is_err() {
                                 trace::info_with(cx, &[b"WARNING: writing ", &file, b" failed"]);

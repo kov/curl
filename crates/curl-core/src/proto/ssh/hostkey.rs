@@ -5,7 +5,8 @@
 
 use curl_alloc::OutOfMemory;
 
-use crate::handler::{Handler, KeyMatch, KeyVerdict, SshHostKeyHandler, SshKeyHandler};
+use crate::handler::{Handler, HostKey, KeyMatch, KeyVerdict, SshHostKeyHandler, SshKeyHandler};
+use crate::multi::TransferCx;
 use crate::options::Ssh;
 
 /// What a transfer asks the server's host key be checked against: kept
@@ -56,6 +57,105 @@ impl HostAsk {
     }
 }
 
+/// How much of the known-hosts file the library's search for a host
+/// covered.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum KnownRead {
+    /// All of it, or there is no file. A host not found is not in the
+    /// file.
+    Whole,
+    /// Not all: a line does not parse. For libssh2, which stops at the
+    /// first such line, the host may be listed after it; for libssh, the
+    /// line is one for the host. Writing back what was read would drop
+    /// the rest.
+    InPart,
+    /// None: there is one, and it does not open. Any host may be listed
+    /// in it, and writing it anew would drop them all.
+    Unread,
+    /// The library failed before it looked.
+    Unsearched,
+}
+
+impl KnownRead {
+    /// Of `file`, which does not open: there is none only if the system
+    /// says so.
+    pub(super) fn unopened(file: &[u8]) -> KnownRead {
+        match curl_os::fs::with_c_name(file, curl_os::fs::stat) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => KnownRead::Whole,
+            _ => KnownRead::Unread,
+        }
+    }
+}
+
+/// What the search of the known-hosts file for the server's key gave.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum LookedUp {
+    /// The host is listed with the key.
+    Same,
+    /// The host is listed with another key.
+    Differs,
+    /// The host was not found in as much of the file as was read.
+    NotFound(KnownRead),
+    /// The library failed at it, as the key handler is told.
+    Failed,
+}
+
+/// How the server's key compares with the known-hosts file's: what a key
+/// handler is asked with, and what decides without one. Made only by
+/// `of`, so that no host is said to be missing from a file that was not
+/// searched whole.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Matched(KeyMatch);
+
+impl Matched {
+    /// Of what the search gave; for a host not found in a file not read
+    /// whole, why it is not known to be missing, said around the file's
+    /// name.
+    pub(super) fn of(found: LookedUp) -> Result<Matched, [&'static [u8]; 2]> {
+        Ok(Matched(match found {
+            LookedUp::Same => KeyMatch::Ok,
+            LookedUp::Differs => KeyMatch::Mismatch,
+            LookedUp::Failed => KeyMatch::Failure,
+            LookedUp::NotFound(KnownRead::Whole) => KeyMatch::Missing,
+            LookedUp::NotFound(KnownRead::InPart) => {
+                return Err([
+                    b"SSH: host not found in the part of known hosts file ",
+                    b" that could be parsed",
+                ]);
+            }
+            LookedUp::NotFound(KnownRead::Unread) => {
+                return Err([
+                    b"SSH: host not looked for in known hosts file ",
+                    b", which does not open",
+                ]);
+            }
+            LookedUp::NotFound(KnownRead::Unsearched) => {
+                return Err([
+                    b"SSH: host not looked for in known hosts file ",
+                    b", the search failed",
+                ]);
+            }
+        }))
+    }
+
+    /// Whether the file has the key.
+    pub(super) fn is_same(self) -> bool {
+        self.0 == KeyMatch::Ok
+    }
+
+    /// Ask the application's key handler about the key `offered`, the
+    /// file's being `known`.
+    pub(super) fn ask(
+        self,
+        handler: &dyn SshKeyHandler,
+        cx: &mut TransferCx<'_>,
+        known: Option<HostKey<'_>>,
+        offered: HostKey<'_>,
+    ) -> KeyVerdict {
+        handler.check(cx, known, offered, self.0)
+    }
+}
+
 /// The server's host key was checked as the transfer asks, as `how` says.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct HostVerified(HostCheck);
@@ -92,7 +192,7 @@ pub(super) enum Evidence<'a> {
     HostKeyHandler(bool),
     /// How the key compared with the known-hosts file's, with no key
     /// handler to decide.
-    KnownHosts(KeyMatch),
+    KnownHosts(Matched),
     /// What the key handler decided against the known-hosts file
     /// (`CURLOPT_SSH_KEYFUNCTION`).
     KeyHandler(KeyVerdict),
@@ -132,9 +232,7 @@ impl HostVerified {
                 found.eq_ignore_ascii_case(want).then_some(HostCheck::Md5)
             }
             Evidence::HostKeyHandler(took) => took.then_some(HostCheck::Handler),
-            Evidence::KnownHosts(matched) => {
-                (matched == KeyMatch::Ok).then_some(HostCheck::KnownHosts)
-            }
+            Evidence::KnownHosts(matched) => matched.is_same().then_some(HostCheck::KnownHosts),
             Evidence::KeyHandler(verdict) => match verdict {
                 KeyVerdict::Fine | KeyVerdict::FineAddToFile | KeyVerdict::FineReplace => {
                     Some(HostCheck::KnownHosts)
@@ -172,9 +270,14 @@ mod tests {
         assert_eq!(of(Evidence::HostKeyHandler(true)), Some(HostCheck::Handler));
         assert_eq!(of(Evidence::HostKeyHandler(false)), None);
         let known = Some(HostCheck::KnownHosts);
-        assert_eq!(of(Evidence::KnownHosts(KeyMatch::Ok)), known);
-        for m in [KeyMatch::Mismatch, KeyMatch::Missing, KeyMatch::Failure] {
-            assert_eq!(of(Evidence::KnownHosts(m)), None, "{m:?}");
+        let matched = |found| Evidence::KnownHosts(Matched::of(found).unwrap());
+        assert_eq!(of(matched(LookedUp::Same)), known);
+        for m in [
+            LookedUp::Differs,
+            LookedUp::NotFound(KnownRead::Whole),
+            LookedUp::Failed,
+        ] {
+            assert_eq!(of(matched(m)), None, "{m:?}");
         }
         for v in [
             KeyVerdict::Fine,
@@ -185,6 +288,16 @@ mod tests {
         }
         for v in [KeyVerdict::Reject, KeyVerdict::Defer] {
             assert_eq!(of(Evidence::KeyHandler(v)), None, "{v:?}");
+        }
+    }
+
+    /// A host is missing only from a file searched whole.
+    #[test]
+    fn a_host_is_missing_only_from_a_file_searched_whole() {
+        let of = |read| Matched::of(LookedUp::NotFound(read));
+        assert_eq!(of(KnownRead::Whole), Ok(Matched(KeyMatch::Missing)));
+        for read in [KnownRead::InPart, KnownRead::Unread, KnownRead::Unsearched] {
+            assert!(of(read).is_err(), "{read:?}");
         }
     }
 

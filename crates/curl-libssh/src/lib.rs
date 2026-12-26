@@ -18,8 +18,8 @@ use std::os::windows::io::{BorrowedSocket, FromRawSocket as _, IntoRawSocket as 
 use curl_alloc::{OutOfMemory, TryVec as _};
 use curl_core::ssh::{
     Aio, AttrChange, Attrs, AttrsError, Auth, Blocking, Failed, HostKey, KeyType, KnownHosts,
-    KnownKey, Methods, NotDone, OpenMode, PollFlags, Rc, Refused, ScpRequest, ScpWay, Session,
-    SftpStatus, Ssh,
+    KnownKey, KnownLine, Methods, NotDone, OpenMode, PollFlags, Rc, Refused, ScpRequest, ScpWay,
+    Session, SftpStatus, Ssh,
 };
 
 /// libssh, as C's build uses it.
@@ -581,7 +581,21 @@ impl Session for Libsession {
         rc(unsafe { sys::ssh_session_update_known_hosts(self.session) })
     }
 
-    fn names_the_server_s_key_type(&mut self, line: &[u8]) -> Result<bool, Failed> {
+    fn known_hosts_file(&mut self) -> Result<Vec<u8>, Failed> {
+        let mut file = ptr::null_mut();
+        // SAFETY: the session, and an out-pointer libssh sets to a string
+        // of its own.
+        let rc = unsafe {
+            sys::ssh_options_get(self.session, sys::SSH_OPTIONS_KNOWNHOSTS, &raw mut file)
+        };
+        let file = LibsshString(file);
+        match file.copied() {
+            Ok(Some(file)) if rc == sys::SSH_OK => Ok(file),
+            _ => Err(Failed),
+        }
+    }
+
+    fn known_line(&mut self, line: &[u8]) -> Result<KnownLine, Failed> {
         let mut key = ptr::null_mut();
         // SAFETY: the session, and an out-pointer libssh sets to a key of
         // its own.
@@ -605,19 +619,26 @@ impl Session for Libsession {
             )
         };
         if entry.is_null() {
-            return Ok(false);
+            return Ok(match rc {
+                sys::SSH_AGAIN => KnownLine::OtherHost,
+                _ => KnownLine::Unreadable,
+            });
         }
-        let named = {
+        let read = {
             // SAFETY: the entry libssh made, alive until freed below.
             let e = unsafe { &*entry };
-            // SAFETY: the entry's key, which libssh made, when it has one.
-            rc == sys::SSH_OK
-                && !e.publickey.is_null()
-                && unsafe { sys::ssh_key_type(e.publickey) } == offered
+            if rc != sys::SSH_OK || e.publickey.is_null() {
+                KnownLine::Unreadable
+            // SAFETY: the entry's key, which libssh made.
+            } else if unsafe { sys::ssh_key_type(e.publickey) } == offered {
+                KnownLine::SameType
+            } else {
+                KnownLine::OtherType
+            }
         };
         // SAFETY: the entry libssh made, freed once, here.
         unsafe { sys::ssh_knownhosts_entry_free(entry) };
-        Ok(named)
+        Ok(read)
     }
 
     fn auth_none(&mut self) -> Auth {

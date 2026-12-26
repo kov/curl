@@ -228,6 +228,21 @@ pub enum KnownHosts {
     Unrecognised,
 }
 
+/// What a line of the known-hosts file is to the server's host, as the
+/// library matches and reads it (`ssh_known_hosts_parse_line`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum KnownLine {
+    /// Not an entry for the host.
+    OtherHost,
+    /// The host's, with a key of the type the server offered.
+    SameType,
+    /// The host's, with a key of another type.
+    OtherType,
+    /// The host's, with no key the library can read: broken, or of a type
+    /// it does not take.
+    Unreadable,
+}
+
 /// A known-hosts file's key for the server, as the session looked it up.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct KnownKey {
@@ -343,12 +358,12 @@ pub trait Session: fmt::Debug + Send {
     fn known_host(&mut self) -> (KnownHosts, Option<Result<KnownKey, Failed>>);
     /// Add the server's key to the known-hosts file.
     fn update_known_hosts(&mut self) -> Rc;
-    /// Whether `line`, one of the known-hosts file's without its line
-    /// end, is an entry for the server's host, as the library matches
-    /// it, of the type of the key the server offered: one a key the
-    /// application takes in its place replaces
-    /// (`ssh_known_hosts_parse_line`). `Err` if the library failed.
-    fn names_the_server_s_key_type(&mut self, line: &[u8]) -> Result<bool, Failed>;
+    /// The known-hosts file the library reads: the one set, the escapes
+    /// it takes in a name (`%d`) expanded.
+    fn known_hosts_file(&mut self) -> Result<Vec<u8>, Failed>;
+    /// What `line`, one of the known-hosts file's without its line end,
+    /// is to the server's host. `Err` if it could not be asked.
+    fn known_line(&mut self, line: &[u8]) -> Result<KnownLine, Failed>;
 
     // The logins (`ssh_userauth_*`), each as the user set.
 

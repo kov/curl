@@ -402,7 +402,7 @@ struct Hooks {
     mark: Option<crate::conn::io::SocketOption>,
     /// The port the URL names, if not the server's.
     url_port: Option<u16>,
-    /// The time the configurer takes, on the transfer's clock.
+    /// The time the configurer and the closer each take, on the transfer's clock.
     takes: std::time::Duration,
     clock: ManualClock,
     set: Arc<Lock<Vec<crate::conn::io::RawSocket>>>,
@@ -447,6 +447,7 @@ impl crate::handler::SocketConfigurer for Hooks {
 
 impl crate::handler::SocketCloser for Hooks {
     fn close(&self, socket: crate::conn::io::SocketKey) {
+        self.clock.advance(self.takes);
         self.closed.lock().unwrap().push(socket.get());
     }
 }
@@ -620,14 +621,15 @@ fn a_configurer_failing_a_socket_aborts_as_c() {
 }
 
 /// How long the connect took is counted to when it failed, the time the
-/// application's callbacks took in the same call among it.
+/// application's callbacks took among it: the closer's too, called in the
+/// step that finds the failure.
 #[test]
 fn a_failed_connect_counts_the_time_its_own_call_took() {
     let h = hooked(Peer::Refuses, |h| {
         h.takes = std::time::Duration::from_millis(700);
     });
     assert_eq!(h.ran.result, Err(ErrorKind::CouldntConnect));
-    let failed = format!("Failed to connect to 127.0.0.1:{PORT} after 700 ms: ");
+    let failed = format!("Failed to connect to 127.0.0.1:{PORT} after 1400 ms: ");
     let lines = socket_lines(&h.ran);
     assert!(lines.iter().any(|l| l.starts_with(&failed)), "{lines:#?}");
 }

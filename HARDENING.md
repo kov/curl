@@ -44,6 +44,14 @@ callback's answer), it gives two answers that only agree by timing. A connection
 handler is the one its pooled identity holds, read as the identity is made, not read again
 from the transfer's options as the context is set up (`TlsCx::configure_context`).
 
+### A kept answer ends with what made it true
+
+An answer kept for later (a verdict, a remembered state, a file's text) outlives what it was
+true of unless its end is kept with it. A resumed session was trusted after the certificate that
+vouched for it had expired; a `.netrc` read for one transfer served the next. A kept verdict
+holds the end of its evidence (`PeerUntil`, which keeping a TLS session requires), and a kept
+state is taken out before the act that makes it false and put back only by that act's success.
+
 ### No permissive sentinel
 
 An absent or zero value that means "allowed" (`None` for "any origin", `0` for "all", `-1` for
@@ -162,6 +170,13 @@ and Schannel abort. A call that blocks either takes nothing or reports what it t
 library keeps the duty, it refuses a retry that breaks it, and the core refuses a count larger
 than the bytes it handed down (`TlsLayer::send`).
 
+### A step that can wait is under way until it is done
+
+"Asked for" is not "done". A handshake or a goodbye that would block was marked as made, and the
+next step passed over it: a renegotiation was left half done, a goodbye never sent. A step's
+state says under way, with what it waits for, and only the call that ends it says done. A result
+that can be `Waiting` is matched on it, never taken as `Ok(_)`.
+
 ### The peer does not choose how long we work
 
 Every loop driven by peer input returns to the multi after bounded work, and every wait taken
@@ -176,6 +191,13 @@ Nor does a deadline bound a loop inside one step: the step's clock (`cx.now()`) 
 timeout passes in it. A loop a peer can keep going counts its laps and gives the step back, as the
 readers do at `MAX_READS`. And a wait is timed from where it begins: every branch that enters it
 restarts its timer first.
+
+### A limit comes after the decision it depends on
+
+A cut made before the ranking, or a size weighed before it is known whether the body is wanted,
+gives the limit's answer to the wrong question: a search for cookies stopped at its cap in the
+order they were stored, so a sibling host's pushed out the host's own, and a redirect whose body
+is never read failed for its size. Rank first, then cut; decide what is delivered, then weigh it.
 
 ### A failure is not a count
 
@@ -214,6 +236,18 @@ passes only as the one value it gives for a pass: `LibraryAnswer::of` takes the 
 value, and every other answer is a mismatch. A check that validates a value
 returns the validated value, so a caller has nothing to use after an `Err`: `alpn_negotiated`
 returns the protocol to speak, and no backend sets one itself.
+
+A protection refused is not tried again with less. A second, looser try names the one failure it
+is for, and every other failure ends the attempt: a host name IDNA refused was converted again by
+older rules, and a login went on when NTLM could not be ruled out.
+
+### A library's behaviour inside a call is tested, not assumed
+
+What a foreign library does within one call (its own loops, what it buffers, the features it
+cannot combine) shows in no signature: a goodbye read for as long as the peer sent, a session
+resumed under ECH crashed. A scripted library does not have the real one's faults. Such a case is
+a test against the real library, run over every backend that offers the feature, and a fault
+found in one backend is looked for in the others in the same change.
 
 ### An unsafe module's safe surface is sound in any order
 
@@ -298,6 +332,14 @@ header values, the SOCKS authentication request); the buffers a password is perc
 into, by `Url::set` and `Url::get`, which grow before they are made secrets; on Windows, the
 text reader's chunk a `.netrc` file passes through; and the copies the tool and the C shim hand
 out.
+
+### Text enters another syntax through a type
+
+Text from a URL, a script or a peer that becomes part of a command, an option's syntax or a path
+is parsed into what it may be there, or quoted for it, by the only constructor of the type that
+goes in: a server's file name with a backslash is a path on Windows, and a word starting with `@`
+names a file. Text used as a key is brought to one form, and doing that twice changes nothing
+(`CookiePath`).
 
 ### Nothing is destroyed before what replaces it is in hand
 
@@ -384,7 +426,17 @@ Sweep the tree for the patterns above, without waiting for a report:
 - a `RefCell` borrow, or a `&mut` into the core, held across a call into application code;
 - a reference held across a foreign call that may call back;
 - a call that may block after taking input, and what it asks of the caller's retry;
+- `Ok(_)` over a result that can be `Waiting`, and a flag set before the call it records;
+- `is_err()` followed only by a trace, and an `if let Ok(..)` chain with no `else`, on a check;
+- a second, looser try after a refusal, and an arm that answers OK without acting;
+- a kept answer with no end, and what a failed load leaves for a later save;
+- a cap applied before the ranking or the decision it depends on;
+- a decision taken from a URL's text beside the parser, and outside text put in a command or path;
+- tests, comments and `DIVERGENCE.md` entries that state a permissive result as right;
 - comments that claim a property a test does not check.
+
+A pattern added here is searched for over the whole tree when it is added: code older than a rule
+was never written to it.
 
 Every review includes a critique of what the last round landed, as a step, not an option: one
 read-only pass over the round's fixes, since each fix is a new design and its gaps are the next

@@ -1,6 +1,7 @@
 export const meta = {
   name: 'hardening-review',
   description: 'Idiom audit of the whole Rust tree against HARDENING.md, each finding verified at its lines',
+  whenToUse: 'Step 8 of UPSTREAM.md. Optional args {root: a frozen checkout to read, focus: extra words for every reviewer}',
   phases: [
     { title: 'Review', detail: 'one reviewer per area, read-only' },
     { title: 'Verify', detail: 'one skeptic per area re-reads every finding' },
@@ -8,7 +9,7 @@ export const meta = {
   ],
 }
 
-const ROOT = '/home/kov/Projects/curl'
+const ROOT = (args && args.root) || '/home/kov/Projects/curl'
 const C = `${ROOT}/crates`
 
 const AREAS = [
@@ -46,7 +47,8 @@ Rules:
 - Say whether C behaves the same where you can tell from ${ROOT}/lib/ (C source is there); mark
   "same as C" or "Rust only" or "unknown".
 - Skip findings already recorded as deliberate in ${ROOT}/DIVERGENCE.md unless the record is wrong.
-- Do not pad: an area with three real findings reports three. Prefer reachable over theoretical.`
+- Do not pad: an area with three real findings reports three. Prefer reachable over theoretical.
+${(args && args.focus) || ''}`
 
 const FINDINGS = {
   type: 'object',

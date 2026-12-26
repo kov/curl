@@ -340,6 +340,32 @@ fn a_coded_body_cut_short_fails_at_its_end() {
     assert!(!text.iter().any(|l| l.starts_with("Brotli")), "{text:?}");
 }
 
+/// A transfer coding cut short fails the transfer as a content coding
+/// does, whether chunks or the close ended the body, and before the
+/// content codings are told, as C flushes its writers in their order.
+#[test]
+fn a_transfer_coded_body_cut_short_fails_at_its_end() {
+    let chunked = b"HTTP/1.1 200 OK\r\nTransfer-Encoding: gzip, chunked\r\n\
+        Content-Encoding: br\r\n\r\n3\r\nabc\r\n0\r\n\r\n";
+    let closing = b"HTTP/1.1 200 OK\r\nTransfer-Encoding: gzip\r\nContent-Encoding: br\r\n\r\nabc";
+    for reply in [&chunked[..], closing] {
+        let (mut m, talk, _) = server(&[reply], true);
+        let ran = get_with(&mut m, cutting(), "/", talk, |o| {
+            transfer_coded(o);
+            all(o);
+        });
+        assert_eq!(ran.result, Err(ErrorKind::BadContentEncoding));
+        assert_eq!(ran.seen.body(), b"abc");
+        let text = ran.seen.text();
+        assert!(
+            text.iter()
+                .any(|l| l == "Gzip stream ended before completion\n"),
+            "{text:?}"
+        );
+        assert!(!text.iter().any(|l| l.starts_with("Brotli")), "{text:?}");
+    }
+}
+
 /// A transfer that ends while a pause holds its body in front of the
 /// decoders does not tell them the body ended: they have not been given
 /// it (`cw_pause_flush`'s `eos && !ctx->buf`).

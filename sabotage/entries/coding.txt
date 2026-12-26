@@ -230,6 +230,14 @@ pub(crate) fn end(chain: &mut [Box<dyn Decoder>], last: &mut dyn Sink) -> Result
 pub(crate) fn end(chain: &mut [Box<dyn Decoder>], last: &mut dyn Sink) -> Result<(), ErrorKind> {
     match chain.split_first_mut() {
 
+=== a transfer coding is not told the body ended
+file: crates/curl-core/src/deliver/mod.rs
+witness: curl-core proto::http::tests::coding::a_transfer_coded_body_cut_short_fails_at_its_end
+--- old
+                decode::end(transfer, &mut Counted { cx, pipeline })
+--- new
+                decode::end(&mut transfer[..0], &mut Counted { cx, pipeline })
+
 === a coded body cut short ends the transfer well
 file: crates/curl-core/src/multi/state.rs
 witness: curl-core proto::http::tests::coding::a_coded_body_cut_short_fails_at_its_end

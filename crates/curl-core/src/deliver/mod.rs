@@ -467,23 +467,31 @@ impl Pipeline {
     /// `Curl_client_flush`).
     pub(crate) fn done<H: Host>(&mut self, cx: &mut StepCx<'_, H>) -> Result<(), ErrorKind> {
         write_trace(cx, format_args!("[OUT] done"));
-        // The chain flushed with the end, the WebSocket's writer first
-        // (`ws_cw_flush`).
+        let result = self.flush_ended(cx);
+        let code = result.map_or_else(ErrorKind::number, |()| 0);
+        write_trace(cx, format_args!("client_flush(eos=1) -> {code}"));
+        result
+    }
+
+    /// The chain flushed with the end: the transfer codings, then the
+    /// WebSocket's writer (`ws_cw_flush`), then the content codings, the
+    /// first to fail failing the rest.
+    fn flush_ended<H: Host>(&mut self, cx: &mut StepCx<'_, H>) -> Result<(), ErrorKind> {
+        if self.codings.is_some() {
+            Lent::with(self, Pipeline::transfer_codings, |pipeline, transfer| {
+                decode::end(transfer, &mut Counted { cx, pipeline })
+            })
+            .expect("the transfer codings run one pass at a time")?;
+        }
         if self.codings.as_ref().is_some_and(|c| c.ws.is_some()) {
             write_trace(cx, format_args!("[ws] flush"));
         }
         let pausable = self.pausable();
-        let result = match self.codings.as_deref_mut() {
-            Some(c) => {
-                let out = &mut self.out;
-                decode::end(&mut c.content.0, &mut Client { cx, out, pausable })
-            }
-            None => Ok(()),
+        if let Some(c) = self.codings.as_deref_mut() {
+            let out = &mut self.out;
+            decode::end(&mut c.content.0, &mut Client { cx, out, pausable })?;
         }
-        .and_then(|()| self.out.wrote_nothing());
-        let code = result.map_or_else(ErrorKind::number, |()| 0);
-        write_trace(cx, format_args!("client_flush(eos=1) -> {code}"));
-        result
+        self.out.wrote_nothing()
     }
 
     #[cfg(any(debug_assertions, test))]

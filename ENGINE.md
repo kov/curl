@@ -321,8 +321,9 @@ curl-core/src/
                              frames sent; frame.rs, the codec; sendbuf.rs, the send buffer,
                              counting what is taken out of it
     ftp.rs, ftp/             FTP and FTPS (ftp.c): the control connection's machine; data.rs,
-                             the data connection; path.rs, port.rs, reply.rs; list.rs and
-                             wildcard.rs, a wildcard download's listing and walk
+                             the data connection; memory.rs, what a connection knows of its
+                             server's directory and type; path.rs, port.rs, reply.rs; list.rs
+                             and wildcard.rs, a wildcard download's listing and walk
     imap.rs, pop3.rs, smtp.rs
                              IMAP, POP3 and SMTP (imap.c, pop3.c, smtp.c): each one's login,
                              commands and body

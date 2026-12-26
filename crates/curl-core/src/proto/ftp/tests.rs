@@ -7913,6 +7913,210 @@ fn a_reused_connection_changes_directory_from_its_entry_path() {
     assert_eq!(each[3], "CWD /home\r\nEPSV\r\nSIZE f\r\nRETR f\r\n");
 }
 
+/// The answers to `EPSV`, `SIZE` and `RETR` of a file of five bytes.
+const FILE_OF_FIVE: [&[u8]; 3] = [
+    b"229 Entering Extended Passive Mode (|||8022|)\r\n",
+    b"213 5\r\n",
+    b"150 here\r\n226 done\r\n",
+];
+
+/// Sets a transfer's options.
+type Sets<'a> = &'a dyn Fn(&mut Options);
+
+/// Transfers one after another over the connection `talk`, each of a URL
+/// with options set on it: what each came to and sent. A connection made
+/// for one of them after the first is of a server that says no more than
+/// its greeting.
+fn in_turn(
+    talk: &Conversation,
+    transfers: &[(&str, Sets<'_>)],
+) -> Vec<(Result<(), ErrorKind>, String)> {
+    let next = Conversation::replies(&[b"220 hi\r\n"], true).greeting();
+    let files: Vec<Conversation> = transfers.iter().map(|_| data(b"hello")).collect();
+    let files: Vec<&Conversation> = files.iter().collect();
+    let mut m = serving(&[talk, &next], &files);
+    let mut before = 0;
+    let mut each = Vec::new();
+    for (url, set) in transfers {
+        let (id, _, _) = added(&mut m, url, |o| set(o));
+        let result = drive_to_completion(&mut m, id, &mut NoEvents).unwrap();
+        m.remove(id, &mut NoEvents).unwrap();
+        let sent = received(talk);
+        each.push((result, sent[before..].to_owned()));
+        before = sent.len();
+    }
+    each
+}
+
+/// A directory the server refused to make is not where the connection is:
+/// the next transfer to it changes into it again. C remembers it, and gets
+/// the file from where the refusal left it (DIVERGENCE.md).
+#[test]
+fn a_directory_not_made_is_not_remembered() {
+    let mut then: Vec<&'static [u8]> = vec![b"550 no d\r\n", b"550 not made\r\n"];
+    then.extend_from_slice(&[b"250 home\r\n", b"250 in d\r\n"]);
+    then.extend_from_slice(&[FILE_OF_FIVE[0], b"200 binary\r\n"]);
+    then.extend_from_slice(&FILE_OF_FIVE[1..]);
+    let talk = logged_in(&then);
+    let makes = |o: &mut Options| {
+        o.line.make_mut().unwrap().ftp.create_dirs = crate::options::CreateDirs::Create;
+    };
+    let url = "ftp://127.0.0.1:PORT/d/f";
+    let each = in_turn(&talk, &[(url, &makes), (url, &makes)]);
+    assert_eq!(each[0].0, Err(ErrorKind::RemoteAccessDenied));
+    assert!(
+        each[0].1.ends_with("PWD\r\nCWD d\r\nMKD d\r\n"),
+        "{}",
+        each[0].1
+    );
+    assert_eq!(
+        each[1],
+        (
+            Ok(()),
+            "CWD /\r\nCWD d\r\nEPSV\r\nTYPE I\r\nSIZE f\r\nRETR f\r\n".to_owned()
+        )
+    );
+}
+
+/// A type the server refused is asked for again by the next transfer, not
+/// taken for set, which would give a file converted. C notes it as sent
+/// (DIVERGENCE.md).
+#[test]
+fn a_type_refused_is_asked_for_again() {
+    let mut then: Vec<&'static [u8]> = vec![FILE_OF_FIVE[0], b"500 not now\r\n"];
+    then.extend_from_slice(&[FILE_OF_FIVE[0], b"200 binary\r\n"]);
+    then.extend_from_slice(&FILE_OF_FIVE[1..]);
+    then.extend_from_slice(&FILE_OF_FIVE);
+    let talk = logged_in(&then);
+    let plain = |_: &mut Options| {};
+    let each = in_turn(&talk, &[(URL, &plain), (URL, &plain), (URL, &plain)]);
+    assert_eq!(each[0].0, Err(ErrorKind::FtpCouldntSetType));
+    assert!(each[0].1.ends_with("EPSV\r\nTYPE I\r\n"), "{}", each[0].1);
+    let sent = "EPSV\r\nTYPE I\r\nSIZE f\r\nRETR f\r\n";
+    assert_eq!(each[1], (Ok(()), sent.to_owned()));
+    let sent = "EPSV\r\nSIZE f\r\nRETR f\r\n";
+    assert_eq!(each[2], (Ok(()), sent.to_owned()), "once taken, it is set");
+}
+
+/// After a command of the application's that may have changed directory,
+/// before the transfer or after it, the next goes back to where the login
+/// started before its own commands: it finds what it would on a new
+/// connection, the same command given again included. The transfer it was
+/// given for goes where it led, as in C, and a command that changes
+/// nothing costs none (DIVERGENCE.md).
+#[test]
+fn a_transfer_starts_from_home_after_a_command_that_may_have_left_it() {
+    let first = |then: &[&'static [u8]]| {
+        let mut all: Vec<&'static [u8]> = vec![b"250 ok\r\n", FILE_OF_FIVE[0], b"200 binary\r\n"];
+        all.extend_from_slice(&FILE_OF_FIVE[1..]);
+        all.extend_from_slice(then);
+        logged_in(&all)
+    };
+    let quotes = |cmd: &'static [u8]| {
+        move |o: &mut Options| o.line.make_mut().unwrap().quote.set([cmd]).unwrap()
+    };
+    let plain = |_: &mut Options| {};
+    let whole = "EPSV\r\nTYPE I\r\nSIZE f\r\nRETR f\r\n";
+    // The type was set after the command, and is known.
+    let known = "EPSV\r\nSIZE f\r\nRETR f\r\n";
+    let mut home: Vec<&'static [u8]> = vec![b"250 home\r\n"];
+    home.extend_from_slice(&FILE_OF_FIVE);
+    // Given once: the next transfer is where its URL says.
+    let talk = first(&home);
+    let each = in_turn(&talk, &[(URL, &quotes(b"CWD d")), (URL, &plain)]);
+    let sent = format!("PWD\r\nCWD d\r\n{whole}");
+    assert!(each[0].1.ends_with(&sent), "{}", each[0].1);
+    assert_eq!(each[1], (Ok(()), format!("CWD /\r\n{known}")));
+    // Given to both: each is where it leads from home.
+    let mut again = home.clone();
+    again.insert(1, b"250 in d\r\n");
+    let talk = first(&again);
+    let each = in_turn(&talk, &[(URL, &quotes(b"CWD d")), (URL, &quotes(b"CWD d"))]);
+    assert_eq!(each[1], (Ok(()), format!("CWD /\r\nCWD d\r\n{known}")));
+    // To a directory: from home, as on a new connection.
+    let mut into = home.clone();
+    into.insert(1, b"250 in e\r\n");
+    let talk = first(&into);
+    let to_e = "ftp://127.0.0.1:PORT/e/f";
+    let each = in_turn(&talk, &[(URL, &quotes(b"CWD d")), (to_e, &plain)]);
+    assert_eq!(each[1], (Ok(()), format!("CWD /\r\nCWD e\r\n{known}")));
+    // After the transfer.
+    let mut then: Vec<&'static [u8]> = vec![FILE_OF_FIVE[0], b"200 binary\r\n"];
+    then.extend_from_slice(&FILE_OF_FIVE[1..]);
+    then.push(b"250 up\r\n");
+    then.extend_from_slice(&home);
+    let talk = logged_in(&then);
+    let after = |o: &mut Options| {
+        let line = o.line.make_mut().unwrap();
+        line.postquote.set([&b"CDUP"[..]]).unwrap();
+    };
+    let each = in_turn(&talk, &[(URL, &after), (URL, &plain)]);
+    assert!(each[0].1.ends_with("RETR f\r\nCDUP\r\n"), "{}", each[0].1);
+    assert_eq!(each[1], (Ok(()), format!("CWD /\r\n{known}")));
+    // A type given is set over.
+    let talk = first(&FILE_OF_FIVE);
+    let each = in_turn(&talk, &[(URL, &plain_type), (URL, &plain)]);
+    assert!(
+        each[0].1.contains("PWD\r\nTYPE A\r\nEPSV\r\nTYPE I\r\n"),
+        "{}",
+        each[0].1
+    );
+    assert_eq!(
+        each[1].1, "EPSV\r\nSIZE f\r\nRETR f\r\n",
+        "set by the first"
+    );
+    let mut both: Vec<&'static [u8]> = vec![b"200 text\r\n", FILE_OF_FIVE[0], b"200 binary\r\n"];
+    both.extend_from_slice(&FILE_OF_FIVE[1..]);
+    let talk = first(&both);
+    let each = in_turn(&talk, &[(URL, &plain_type), (URL, &plain_type)]);
+    assert_eq!(each[1], (Ok(()), format!("TYPE A\r\n{whole}")));
+    // One that changes nothing.
+    let talk = first(&FILE_OF_FIVE);
+    let each = in_turn(&talk, &[(URL, &quotes(b"SITE CHMOD 644 f")), (URL, &plain)]);
+    assert_eq!(each[1], (Ok(()), known.to_owned()));
+    // The way home refused.
+    let talk = first(&[b"550 gone\r\n"]);
+    let each = in_turn(&talk, &[(URL, &quotes(b"CWD d")), (URL, &plain)]);
+    assert_eq!(
+        each[1],
+        (Err(ErrorKind::RemoteAccessDenied), "CWD /\r\n".to_owned())
+    );
+}
+
+/// Gives `TYPE A` before the transfer.
+fn plain_type(o: &mut Options) {
+    let line = o.line.make_mut().unwrap();
+    line.quote.set([&b"TYPE A"[..]]).unwrap();
+}
+
+/// A connection the application may have logged in anew, or led astray
+/// where the login never said where it started, serves no transfer after:
+/// the next makes its own.
+#[test]
+fn a_connection_with_no_way_home_is_not_used_again() {
+    let transfer: [&[u8]; 5] = [
+        b"250 ok\r\n",
+        FILE_OF_FIVE[0],
+        b"200 binary\r\n",
+        FILE_OF_FIVE[1],
+        FILE_OF_FIVE[2],
+    ];
+    for (pwd, cmd) in [
+        (&b"257 \"/\" is it\r\n"[..], &b"REIN"[..]),
+        (b"500 no PWD\r\n", b"CWD d"),
+    ] {
+        let mut replies: Vec<&'static [u8]> = LOGIN_AND_SETUP[..3].to_vec();
+        replies.push(pwd);
+        replies.extend_from_slice(&transfer);
+        let talk = Conversation::replies(&replies, false).greeting();
+        let quotes = |o: &mut Options| o.line.make_mut().unwrap().quote.set([cmd]).unwrap();
+        let each = in_turn(&talk, &[(URL, &quotes), (URL, &|_: &mut Options| {})]);
+        assert_eq!(each[0].0, Ok(()), "{}", each[0].1);
+        assert_eq!(each[1].1, "", "{}", cmd.escape_ascii());
+        assert!(each[1].0.is_err(), "the other server says nothing more");
+    }
+}
+
 /// A control connection closes saying nothing, whether it can still be
 /// trusted or not: C's disconnect says no `QUIT` (`ftp_disconnect`). Here one
 /// given up after a failure that left it in doubt, one kept and closed

@@ -1682,7 +1682,7 @@ file: crates/curl-core/src/proto/ftp.rs
 witness: curl-core proto::ftp::tests::a_text_download_has_the_platform_s_line_ends
 features: test-util,debug-hooks
 --- old
-            if pc.transfer_type == Some(b'A') {
+            if self.text {
 --- new
             if false {
 
@@ -1691,9 +1691,9 @@ file: crates/curl-core/src/proto/ftp.rs
 witness: curl-core proto::ftp::tests::a_text_download_has_the_platform_s_line_ends
 features: test-util,debug-hooks
 --- old
-            if pc.transfer_type == Some(b'A') {
+            if self.text {
 --- new
-            if pc.transfer_type.is_some() {
+            if true {
 
 === a text download that ends with a CR loses its last line end
 file: crates/curl-core/src/deliver/mod.rs
@@ -1810,3 +1810,71 @@ features: test-util,debug-hooks
         socket.or(self.route.destination().scope())
 --- new
         self.route.destination().scope()
+
+=== a directory not reached is remembered
+file: crates/curl-core/src/proto/ftp.rs
+witness: curl-core proto::ftp::tests::a_directory_not_made_is_not_remembered
+--- old
+            let dir = self.cwd_done.then(||
+--- new
+            let dir = true.then(||
+
+=== a type is known set as it is asked for
+file: crates/curl-core/src/proto/ftp/memory.rs
+witness: curl-core proto::ftp::tests::a_type_refused_is_asked_for_again
+--- old
+        self.kind = Type::Asked(kind);
+--- new
+        self.kind = Type::Set(kind);
+
+=== a command before a transfer changes nothing remembered
+file: crates/curl-core/src/proto/ftp.rs
+witness: curl-core proto::ftp::tests::a_transfer_starts_from_home_after_a_command_that_may_have_left_it
+--- old
+            pc.memory.commanded(&cmd);
+            send(cx, pc, carrier, &[&cmd])?;
+--- new
+            send(cx, pc, carrier, &[&cmd])?;
+
+=== a command after a transfer changes nothing remembered
+file: crates/curl-core/src/proto/ftp.rs
+witness: curl-core proto::ftp::tests::a_transfer_starts_from_home_after_a_command_that_may_have_left_it
+--- old
+            pc.memory.commanded(&cmd);
+            send(cx, pc, &mut carrier, &[&cmd])?;
+--- new
+            send(cx, pc, &mut carrier, &[&cmd])?;
+
+=== a directory a command led on from is remembered
+file: crates/curl-core/src/proto/ftp/memory.rs
+witness: curl-core proto::ftp::memory::tests::what_is_remembered_is_what_the_server_said
+--- old
+        self.dir = dir.filter(|_| !self.astray);
+--- new
+        self.dir = dir;
+
+=== a way home refused is taken for home
+file: crates/curl-core/src/proto/ftp.rs
+witness: curl-core proto::ftp::tests::a_transfer_starts_from_home_after_a_command_that_may_have_left_it
+--- old
+            State::Home => {
+                if code / 100 != 2 {
+--- new
+            State::Home => {
+                if code == 0 {
+
+=== a connection with no way home serves another transfer
+file: crates/curl-core/src/proto/ftp.rs
+witness: curl-core proto::ftp::tests::a_connection_with_no_way_home_is_not_used_again
+--- old
+        if pc.memory.spent() || lost {
+--- new
+        if pc.memory.spent() || (lost && pc.server_os.is_some()) {
+
+=== a connection logged in anew serves another transfer
+file: crates/curl-core/src/proto/ftp.rs
+witness: curl-core proto::ftp::tests::a_connection_with_no_way_home_is_not_used_again
+--- old
+        if pc.memory.spent() || lost {
+--- new
+        if lost {

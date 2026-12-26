@@ -1224,6 +1224,34 @@ so: weaknesses kept because C has them.
   2026-12-26. Pinned by `a_resumed_download_gives_the_rest_of_the_file`
   (`crates/curl-core/src/proto/ssh/tests.rs`).
 
+## What C remembers of an FTP server
+
+What an FTP connection knows of its server's directory and type, to leave out commands on the next
+transfer, is one value here (`ftp::memory::Memory`): set by an answer that says so, and dropped by
+a command that may change it. Run on the C build 2026-12-26, each case on one connection.
+
+- **A directory the server refused to make is not remembered.** With
+  `CURLOPT_FTP_CREATE_MISSING_DIRS` at 1, `CWD x` and `MKD x` both refused leave C believing that
+  the connection is in `x`: the first transfer fails with 9, and the next to the same directory
+  gets its file from where the connection is and ends with 0. Here the next changes directory again.
+  Pinned by `a_directory_not_made_is_not_remembered`.
+- **A type the server refused is not remembered.** C notes the type as it sends `TYPE`: after a
+  refusal, which fails that transfer with 17, the next sends none, gets its file in the type the
+  server is in, text at first, and ends with 0. Here it is asked for again. Pinned by
+  `a_type_refused_is_asked_for_again`.
+- **A transfer after a command that may have changed directory starts from where the login did.**
+  After `-Q "CWD d"`, C gets the next transfer's file from `d` too, whose URL says nothing of it,
+  and given for both transfers, a relative one leads the second to `d/d`. Here the next transfer
+  sends `CWD` to the entry path first, then its own commands, and finds what it would on a new
+  connection. The transfer a command is given for goes where it leads, as in C. After a
+  `TYPE` of the application's the type is sent again; C leaves the next transfer in it. After
+  `REIN` or a login, or where the login did not say where it started, the connection serves no other
+  transfer. A command known to change neither (`SITE`, `DELE`, `NOOP` and the like) costs nothing.
+  Pinned by `a_transfer_starts_from_home_after_a_command_that_may_have_left_it` and
+  `a_connection_with_no_way_home_is_not_used_again`.
+
+All tests are in `crates/curl-core/src/proto/ftp/tests.rs`.
+
 ## A trust store C claims and does not load
 
 - **mbedTLS is not built with the system's certificates as its default trust.** With

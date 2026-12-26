@@ -7,6 +7,7 @@
 
 mod data;
 mod list;
+mod memory;
 mod path;
 mod port;
 mod reply;
@@ -75,6 +76,9 @@ pub(crate) enum State {
     RetrPrequote,
     StorPrequote,
     ListPrequote,
+    /// `CWD` to where the login started, before a transfer's own commands
+    /// ([`go_home`]). C has no such state.
+    Home,
     Cwd,
     Mkd,
     Mdtm,
@@ -115,7 +119,7 @@ impl State {
             State::RetrPrequote => "RETR_PREQUOTE",
             State::StorPrequote => "STOR_PREQUOTE",
             State::ListPrequote => "LIST_PREQUOTE",
-            State::Cwd => "CWD",
+            State::Home | State::Cwd => "CWD",
             State::Mkd => "MKD",
             State::Mdtm => "MDTM",
             State::Type => "TYPE",
@@ -164,12 +168,11 @@ enum Passive {
 pub(crate) struct FtpConn {
     pp: Pingpong,
     state: State,
-    /// The type the server was last set to (`transfertype`).
-    transfer_type: Option<u8>,
+    /// The type the server is set to and the directory the last transfer
+    /// ended in, as far as they are known (`transfertype`, `prevpath`).
+    memory: memory::Memory,
     /// Where the login left it (`entrypath`).
     entry_path: Option<Vec<u8>>,
-    /// The directory the last transfer ended in (`prevpath`).
-    prev_path: Option<Vec<u8>>,
     /// The server's system, once asked (`server_os`).
     server_os: Option<Vec<u8>>,
     /// Passive data connections are asked for with `EPSV`
@@ -414,10 +417,11 @@ pub(crate) struct Request {
     /// The size of the upload, less what a resume skips
     /// (`state.infilesize`).
     infilesize: Option<u64>,
-    /// The directories are reached already (`cwddone`).
+    /// The directories are reached (`cwddone`): from the start, or once the
+    /// walk to them ended well.
     cwd_done: bool,
-    /// A `CWD` failed (`cwdfail`).
-    cwd_fail: bool,
+    /// The data is text, its line ends the platform's to be (`TYPE A`).
+    text: bool,
     /// The `CWD`s sent (`cwdcount`).
     cwd_count: usize,
     /// A `MKD` was tried for the directory a `CWD` failed for (`count2`
@@ -566,7 +570,7 @@ impl Request {
             initiating: false,
             infilesize: options.upload.size(),
             cwd_done: false,
-            cwd_fail: false,
+            text: false,
             cwd_count: 0,
             mkd_tried: false,
             mkd_may_fail: 0,
@@ -842,9 +846,8 @@ impl Request {
         let pc = FtpConn {
             pp: Pingpong::new(cx.now()),
             state: State::Stop,
-            transfer_type: None,
+            memory: memory::Memory::default(),
             entry_path: None,
-            prev_path: None,
             server_os: None,
             use_epsv: setup.use_epsv,
             use_eprt: setup.use_eprt,
@@ -1063,6 +1066,17 @@ impl Request {
                 }
                 let state = pc.state;
                 self.quote(cx, pc, carrier, false, state)
+            }
+            State::Home => {
+                if code / 100 != 2 {
+                    return Err(trace::fail(
+                        cx,
+                        ErrorKind::RemoteAccessDenied,
+                        format_args!("Server denied you to change to the given directory"),
+                    ));
+                }
+                pc.memory.home();
+                self.quote(cx, pc, carrier, true, State::Quote)
             }
             State::Cwd => self.cwd_resp(cx, pc, carrier, code),
             State::Mkd => {
@@ -1547,6 +1561,17 @@ fn connected<H: Host>(cx: &mut LoginCx<'_, '_, H>, pc: &mut FtpConn) {
     );
 }
 
+/// `CWD` to where the login started, as an application's command may have
+/// led the connection anywhere: what a transfer finds is then what it finds
+/// on a new connection, its own commands' doing included.
+fn go_home<H: Host>(cx: &mut StepCx<'_, H>, pc: &mut FtpConn, carrier: &mut Carrier<'_>) -> Step {
+    let entry = pc.entry_path.as_deref();
+    let entry = copied(entry.expect("one with no way home was closed"))?;
+    send(cx, pc, carrier, &[b"CWD ", &entry])?;
+    set_state(cx, pc, State::Home);
+    Ok(())
+}
+
 /// What a transfer's commands before its data connection are: the
 /// states that reach its directory, ask of its file and set its type
 /// (ftp.c's DO phase).
@@ -1570,7 +1595,6 @@ impl Request {
         pc: &mut FtpConn,
         reused: bool,
     ) -> Step {
-        self.cwd_fail = false;
         let method = cx.easy().options().line.ftp.method;
         self.parsed = Some(match Path::parse(&self.encoded, method) {
             Ok(path) => path,
@@ -1598,7 +1622,7 @@ impl Request {
         } else {
             // A new connection is in its entry path.
             let old = if reused {
-                pc.prev_path.as_deref()
+                pc.memory.dir()
             } else {
                 Some(&b""[..])
             };
@@ -1644,6 +1668,7 @@ impl Request {
         if let Some((cmd, may_fail)) = next {
             self.quote_may_fail = may_fail;
             let cmd = cmd?;
+            pc.memory.commanded(&cmd);
             send(cx, pc, carrier, &[&cmd])?;
             set_state(cx, pc, instate);
             return Ok(());
@@ -1696,17 +1721,22 @@ impl Request {
             Some(entry) if self.reused && !absolute => {
                 self.cwd_count = 0;
                 let entry = copied(entry)?;
+                pc.memory.leave();
                 send(cx, pc, carrier, &[b"CWD ", &entry])?;
                 set_state(cx, pc, State::Cwd);
                 Ok(())
             }
             _ if self.path().depth() > 0 => {
                 self.cwd_count = 1;
+                pc.memory.leave();
                 send(cx, pc, carrier, &[b"CWD ", self.path().dir(0)])?;
                 set_state(cx, pc, State::Cwd);
                 Ok(())
             }
-            _ => self.mdtm(cx, pc, carrier),
+            _ => {
+                self.cwd_done = true;
+                self.mdtm(cx, pc, carrier)
+            }
         }
     }
 
@@ -1735,8 +1765,6 @@ impl Request {
                 set_state(cx, pc, State::Mkd);
                 return Ok(());
             }
-            // Not remembered as where the connection is.
-            self.cwd_fail = true;
             return Err(trace::fail(
                 cx,
                 ErrorKind::RemoteAccessDenied,
@@ -1745,6 +1773,7 @@ impl Request {
         }
         self.mkd_tried = false;
         if self.cwd_count >= self.path().depth() {
+            self.cwd_done = true;
             return self.mdtm(cx, pc, carrier);
         }
         self.cwd_count += 1;
@@ -1849,7 +1878,7 @@ impl Request {
         carrier: &mut Carrier<'_>,
     ) -> Step {
         let want = if self.prefer_ascii { b'A' } else { b'I' };
-        if self.no_body && self.path().file().is_some() && pc.transfer_type != Some(want) {
+        if self.no_body && self.path().file().is_some() && !pc.memory.is_set(want) {
             self.transfer = Transfer::Info;
             self.nb_type(cx, pc, carrier, self.prefer_ascii, State::Type)
         } else {
@@ -1868,13 +1897,14 @@ impl Request {
         state: State,
     ) -> Step {
         let want = if ascii { b'A' } else { b'I' };
-        if pc.transfer_type == Some(want) {
+        self.text = ascii;
+        if pc.memory.is_set(want) {
             set_state(cx, pc, state);
             return self.type_resp(cx, pc, carrier, 200, state);
         }
+        pc.memory.type_asked(want);
         send(cx, pc, carrier, &[b"TYPE ", &[want]])?;
         set_state(cx, pc, state);
-        pc.transfer_type = Some(want);
         Ok(())
     }
 
@@ -1894,6 +1924,7 @@ impl Request {
                 format_args!("Could not set desired mode"),
             ));
         }
+        pc.memory.type_taken();
         if code != 200 {
             trace::info(
                 cx,
@@ -2628,7 +2659,7 @@ impl Request {
                 max: self.max_download,
                 ..Expect::default()
             });
-            if pc.transfer_type == Some(b'A') {
+            if self.text {
                 self.base.pipeline.text_lines()?;
             }
             self.receive.start();
@@ -2858,7 +2889,10 @@ impl Request {
         lease: &mut ConnLease,
     ) -> Result<DoStep, ErrorKind> {
         self.know_control(lease)?;
-        self.reused = lease.conn().reused();
+        // One that may be astray goes home first, and is then as one just
+        // logged in.
+        let astray = ftp_of(lease).0.memory.astray();
+        self.reused = lease.conn().reused() && !astray;
         self.do_more = false;
         let reused = self.reused;
         {
@@ -2883,7 +2917,11 @@ impl Request {
             if self.no_body {
                 self.transfer = Transfer::Info;
             }
-            self.quote(cx, pc, &mut carrier, true, State::Quote)
+            if astray {
+                go_home(cx, pc, &mut carrier)
+            } else {
+                self.quote(cx, pc, &mut carrier, true, State::Quote)
+            }
         };
         let done = started.and_then(|()| self.run(cx, lease));
         let done = match done {
@@ -3215,8 +3253,6 @@ impl Request {
         if harmless && !premature {
             return Ok(());
         }
-        // Not remembered: the connection goes.
-        self.cwd_fail = true;
         trace::of(
             cx,
             Component::Ftp,
@@ -3237,7 +3273,7 @@ impl Request {
         let method = cx.easy().options().line.ftp.method;
         if result.is_err() {
             let (pc, _) = ftp_of(lease);
-            pc.prev_path = None;
+            pc.memory.leave();
             lease.get().mark_close();
             return;
         }
@@ -3245,13 +3281,10 @@ impl Request {
         if let Some(path) = &self.parsed
             && !(method == FtpMethod::NoCwd && path.absolute())
         {
-            pc.prev_path = if self.cwd_fail {
-                None
-            } else {
-                copied(path.working_dir(method)).ok()
-            };
+            let dir = self.cwd_done.then(|| copied(path.working_dir(method)));
+            pc.memory.reached(dir.and_then(Result::ok));
         }
-        if let Some(prev) = pc.prev_path.as_deref() {
+        if let Some(prev) = pc.memory.dir() {
             let prev = copied(prev).unwrap_or_default();
             trace::info_with(cx, &[b"Remembering we are in directory \"", &prev, b"\""]);
         }
@@ -3505,6 +3538,7 @@ impl Request {
         let cmd = cmd.strip_prefix(b"*").unwrap_or(cmd);
         let sent = copied(cmd).and_then(|cmd| {
             let (pc, mut carrier) = ftp_of(lease);
+            pc.memory.commanded(&cmd);
             send(cx, pc, &mut carrier, &[&cmd])?;
             pc.pp.restart_response_timer(cx.now());
             Ok(())
@@ -3573,6 +3607,12 @@ impl Request {
     ) -> Finish {
         let (pc, _) = ftp_of(lease);
         let state = pc.state.name();
+        // One the application's commands may have logged in anew, or led
+        // astray with no way back known, serves no other transfer.
+        let lost = pc.memory.astray() && pc.entry_path.is_none();
+        if pc.memory.spent() || lost {
+            lease.get().mark_close();
+        }
         let code = result.err().map_or(0, ErrorKind::number);
         trace::of(
             cx,

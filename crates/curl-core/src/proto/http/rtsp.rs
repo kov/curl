@@ -50,6 +50,9 @@ pub(crate) struct Rtsp {
     /// The application asked for no body (`set.opt_no_body`), which a
     /// body announced does not override.
     app_no_body: bool,
+    /// The server closed the connection, and that ended the response
+    /// (`req.eos_written`).
+    ended: bool,
 }
 
 impl Rtsp {
@@ -60,7 +63,13 @@ impl Rtsp {
             cseq_recv: 0,
             no_body: false,
             app_no_body,
+            ended: false,
         }
+    }
+
+    /// The server closed the connection as the response was read.
+    pub(super) fn saw_end(&mut self) {
+        self.ended = true;
     }
 
     pub(super) fn receives(&self) -> bool {
@@ -1170,7 +1179,8 @@ impl Request {
     }
 
     /// The request is over and fine as HTTP judges it: its CSeq must be
-    /// the one its response said (`rtsp_done`).
+    /// the one its response said, and a receive must not have met the
+    /// connection's end (`rtsp_done`).
     pub(super) fn rtsp_done<H: Host>(
         &self,
         cx: &mut StepCx<'_, H>,
@@ -1200,6 +1210,13 @@ impl Request {
                 cx,
                 format_args!("Got an RTP Receive with a CSeq of {}", rtsp.cseq_recv),
             );
+        }
+        if rtsp.receives() && rtsp.ended {
+            return Err(trace::fail(
+                cx,
+                ErrorKind::RecvError,
+                format_args!("Server prematurely closed the RTSP connection."),
+            ));
         }
         Ok(())
     }

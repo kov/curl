@@ -2708,6 +2708,9 @@ impl Request {
                     };
                     deliver::write_resp(cx, 0, true, ended);
                     ended?;
+                    if let Some(rtsp) = self.rtsp.as_mut() {
+                        rtsp.saw_end();
+                    }
                     self.stage = Stage::Done;
                 }
                 Ok(Recv::Data(_)) => {

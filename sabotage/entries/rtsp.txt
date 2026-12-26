@@ -220,3 +220,11 @@ witness: curl-core proto::http::tests::rtsp::a_session_an_interim_head_names_is_
                     if let Some(fin) = final_head {
 --- new
                     if let Some(fin) = final_head.or(FinalHead::of(200)) {
+
+=== a receive is fine though the server closed
+file: crates/curl-core/src/proto/http/rtsp.rs
+witness: curl-core proto::http::tests::rtsp::a_receive_fails_as_the_server_closes
+--- old
+        if rtsp.receives() && rtsp.ended {
+--- new
+        if false {

@@ -718,6 +718,41 @@ fn a_receive_reads_rtp_alone() {
     );
 }
 
+/// A RECEIVE that meets the connection's end fails, and tells the
+/// application that the stream is over (`rtsp_done`): checked against the
+/// C build with a server that closes. RTP that comes first ends a receive
+/// of its own.
+#[test]
+fn a_receive_fails_as_the_server_closes() {
+    let clock = ManualClock::new().unwrap();
+    let at = SocketAddr::from(([127, 0, 0, 1], PORT));
+    let talk = Conversation::new(b"", true).greeting();
+    let net = FakeNet::new(clock.clone())
+        .with_peer(at, Peer::Accepts)
+        .with_conversation(at, talk.clone());
+    let env = Env {
+        clock: Box::new(clock.clone()),
+        net: Box::new(net),
+        arena: ArenaPolicy::new(16, 0).unwrap(),
+        waker: None,
+    };
+    let mut m = Multi::with_env(env).unwrap();
+    let ran = get_with(&mut m, Easy::new(), "/s", talk, |o| {
+        let url = format!("rtsp://127.0.0.1:{PORT}/s");
+        o.set_url(Some(url.as_bytes())).unwrap();
+        o.small.make_mut().unwrap().rtsp_request = RtspRequest::Receive;
+    });
+    assert_eq!(ran.result, Err(ErrorKind::RecvError));
+    let text = ran.seen.text();
+    let said = text
+        .iter()
+        .position(|l| l == "Got an RTP Receive with a CSeq of 0\n");
+    let failed = text
+        .iter()
+        .position(|l| l == "Server prematurely closed the RTSP connection.\n");
+    assert!(said.is_some() && said < failed, "{text:?}");
+}
+
 /// The options of each kind of request, and the request C's build sends
 /// with them to a server answering each with its CSeq (requests checked
 /// against the C build with the same options, no user agent).

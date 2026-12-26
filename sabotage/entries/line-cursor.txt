@@ -44,13 +44,13 @@ features: test-util
 --- old
     let mut walk = LiveCursor::start();
     loop {
-        let opened = {
+        let name = {
             let files = &cx.easy().options().http.cookies.files;
 --- new
     let mut walk = LiveCursor::start();
     let taken = cx.easy().options().http.cookies.files.shared();
     loop {
-        let opened = {
+        let name = {
             let files = &taken;
 
 === an SFTP quote run ends at its next command, as if a callback had emptied its list

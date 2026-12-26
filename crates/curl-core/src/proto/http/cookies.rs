@@ -15,6 +15,7 @@ use crate::cookie::{Jar, LoadError, Loading, Source, SuffixCheck};
 use crate::easy::{Easy, JarUse};
 use crate::error::ErrorKind;
 use crate::handler::Handler;
+use crate::hsts::AllRead;
 use crate::multi::Host;
 use crate::multi::state::StepCx;
 use crate::options::LiveCursor;
@@ -123,7 +124,7 @@ fn read_files<H: Host>(cx: &mut StepCx<'_, H>) -> Result<(), ErrorKind> {
     let new_session = cx.easy().options().http.cookies.new_session;
     let mut walk = LiveCursor::start();
     loop {
-        let opened = {
+        let name = {
             let files = &cx.easy().options().http.cookies.files;
             let Some(name) = walk.current(files) else {
                 return Ok(());
@@ -138,10 +139,14 @@ fn read_files<H: Host>(cx: &mut StepCx<'_, H>) -> Result<(), ErrorKind> {
             // debug handler changes them.
             let mut named = Vec::new();
             named.try_extend_from_slice(name).map_err(oom)?;
-            read_named(name).map_err(load_failed)?.map(|t| (named, t))
+            named
         };
-        match opened {
-            Ok((name, text)) => {
+        let easy = cx.easy_mut();
+        on_jar(easy, |jar| jar.reading(&name))
+            .unwrap_or(Ok(()))
+            .map_err(oom)?;
+        match read_named(&name).map_err(load_failed)? {
+            Named::Text(text) => {
                 let file = Loading {
                     name: &name,
                     new_session,
@@ -149,8 +154,22 @@ fn read_files<H: Host>(cx: &mut StepCx<'_, H>) -> Result<(), ErrorKind> {
                 };
                 load_text(cx, file, &text)?;
             }
-            Err(said) => trace::info_line(cx, &said),
+            Named::NotOpened(said, none) => {
+                if let Some(all) = none {
+                    on_jar(easy, |jar| jar.all_read(&name, all));
+                }
+                trace::info_line(cx, &said);
+            }
         }
+    }
+}
+
+/// Run `f` on the jar the handle uses, untold: the walk of the files is
+/// told. None if its jar is off.
+fn on_jar<R>(easy: &mut Easy, f: impl FnOnce(&mut Jar) -> R) -> Option<R> {
+    match easy.shared(Kind::Cookies) {
+        Some(share) => share.cookies().as_mut().map(f),
+        None => easy.own_jar().map(f),
     }
 }
 
@@ -185,10 +204,7 @@ fn load_text<H: Host>(
             said.lines(|parts| held.hold(parts));
         })
     };
-    let loaded = match easy.shared(Kind::Cookies) {
-        Some(share) => share.cookies().as_mut().map(read),
-        None => easy.own_jar().map(read),
-    };
+    let loaded = on_jar(easy, read);
     easy.set_cookies = set;
     let told = suffixes.as_ref().map_or(Ok(()), |s| s.tell());
     drop(suffixes);
@@ -280,7 +296,8 @@ impl Held {
 /// A cookie file, as it was opened.
 enum Opened {
     File(std::fs::File),
-    Missing,
+    /// It does not open: with what shows so, that there is none.
+    Not(Option<AllRead>),
     Directory,
 }
 
@@ -297,8 +314,9 @@ fn open(name: &[u8]) -> Result<Opened, OutOfMemory> {
             Err(_) => Err(std::io::ErrorKind::InvalidInput.into()),
         }
     };
-    let Ok(file) = file else {
-        return Ok(Opened::Missing);
+    let file = match file {
+        Ok(file) => file,
+        Err(e) => return Ok(Opened::Not(AllRead::of_none(&e))),
     };
     if file.metadata().is_ok_and(|m| m.is_dir()) {
         return Ok(Opened::Directory);
@@ -315,21 +333,35 @@ fn load_failed(e: LoadError) -> ErrorKind {
     }
 }
 
-/// The text of the cookie file `name`, or the warning C traces when it
-/// is no file or cannot be opened (`cookie_load`). The name is not empty.
-pub(crate) fn read_named(name: &[u8]) -> Result<Result<Vec<u8>, trace::Line>, LoadError> {
+/// What a cookie file's name gave.
+#[expect(
+    clippy::large_enum_variant,
+    reason = "taken apart where it is returned to, never kept"
+)]
+pub(crate) enum Named {
+    Text(Vec<u8>),
+    /// It is a directory or does not open: the warning C traces, and what
+    /// shows that there is none, if so.
+    NotOpened(trace::Line, Option<AllRead>),
+}
+
+/// The text of the cookie file `name`, if it opens (`cookie_load`). The
+/// name is not empty.
+pub(crate) fn read_named(name: &[u8]) -> Result<Named, LoadError> {
     Ok(match open(name)? {
-        Opened::File(mut file) => Ok(read_all(&mut file)?),
-        Opened::Missing => Err(trace::line_with(&[
-            b"WARNING: failed to open cookie file \"",
-            name,
-            b"\"",
-        ])),
-        Opened::Directory => Err(trace::line_with(&[
-            b"WARNING: cookie filename points to a directory: \"",
-            name,
-            b"\"",
-        ])),
+        Opened::File(mut file) => Named::Text(read_all(&mut file)?),
+        Opened::Not(none) => Named::NotOpened(
+            trace::line_with(&[b"WARNING: failed to open cookie file \"", name, b"\""]),
+            none,
+        ),
+        Opened::Directory => Named::NotOpened(
+            trace::line_with(&[
+                b"WARNING: cookie filename points to a directory: \"",
+                name,
+                b"\"",
+            ]),
+            None,
+        ),
     })
 }
 
@@ -643,8 +675,10 @@ mod tests {
         std::fs::write(&file, &text).unwrap();
         let name = |p: &std::path::Path| p.as_os_str().as_encoded_bytes().to_vec();
         let read = |p: &std::path::Path| match read_named(&name(p)).unwrap() {
-            Ok(text) => Ok(text),
-            Err(line) => Err(String::from_utf8(line.ended().bytes().to_vec()).unwrap()),
+            Named::Text(text) => Ok(text),
+            Named::NotOpened(line, _) => {
+                Err(String::from_utf8(line.ended().bytes().to_vec()).unwrap())
+            }
         };
         assert_eq!(read(&file), Ok(text.into_bytes()));
         let dir_name = dir.display();

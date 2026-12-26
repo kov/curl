@@ -734,3 +734,60 @@ features: test-util,debug-hooks
 --- new
                 (bar, limited) = (Some(cut), Some(by));
                 break;
+
+=== a jar is saved over a cookie file it was not read from to the end
+file: crates/curl-core/src/easy.rs
+witness: curl-core proto::http::tests::a_jar_is_saved_only_over_a_cookie_file_read_to_its_end
+--- old
+            if to != b"-" && !jar.may_replace(to) {
+--- new
+            if false && to != b"-" && !jar.may_replace(to) {
+
+=== a cookie file cut at a line too long counts as all read
+file: crates/curl-core/src/hsts.rs
+witness: curl-core proto::http::tests::a_jar_is_saved_only_over_a_cookie_file_read_to_its_end
+--- old
+            _ => Err(LoadError::TooLarge),
+        }
+    }
+}
+
+impl<'a> Iterator for FileLines<'a> {
+--- new
+            _ => Ok(AllRead(())),
+        }
+    }
+}
+
+impl<'a> Iterator for FileLines<'a> {
+
+=== a cookie file that does not open counts as one that is not there
+file: crates/curl-core/src/hsts.rs
+witness: curl-core proto::http::tests::a_jar_is_saved_only_over_a_cookie_file_read_to_its_end
+--- old
+        (why.kind() == std::io::ErrorKind::NotFound).then_some(AllRead(()))
+--- new
+        (why.kind() != std::io::ErrorKind::OutOfMemory).then_some(AllRead(()))
+
+=== a cookie file is known by the name it was read by alone
+file: crates/curl-core/src/cookie.rs
+witness: curl-core proto::http::tests::a_jar_is_saved_only_over_a_cookie_file_read_to_its_end
+--- old
+        let same = |n: &Vec<u8>| n == to || id(to).is_some_and(|to| id(n) == Some(to));
+--- new
+        let same = |n: &Vec<u8>| n == to && id(to).is_none_or(|to| id(n) == Some(to));
+
+=== a transfer reads a cookie file without saying it began
+file: crates/curl-core/src/proto/http/cookies.rs
+witness: curl-core proto::http::tests::a_jar_is_saved_only_over_a_cookie_file_read_to_its_end
+--- old
+        on_jar(easy, |jar| jar.reading(&name))
+--- new
+        on_jar(easy, |_| Ok(()))
+
+=== a jar whose cookies were cleared still spares a file cut short
+file: crates/curl-core/src/cookie.rs
+witness: curl-core proto::http::tests::a_jar_is_saved_only_over_a_cookie_file_read_to_its_end
+--- old
+        self.files_cut = Vec::new();
+--- new

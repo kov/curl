@@ -1009,6 +1009,18 @@ so: weaknesses kept because C has them.
   Pinned by `a_file_not_read_whole_is_not_written_over`
   (`crates/curl-core/src/proto/http/tests/hsts.rs`) and
   `a_long_line_fails_and_a_directory_adds_nothing` (`crates/curl-core/src/altsvc/tests.rs`).
+- **A cookie jar is not saved over a cookie file it was not read from to the end.** With one file
+  as both `CURLOPT_COOKIEFILE` and `CURLOPT_COOKIEJAR` (`-b jar -c jar`), C writes the jar over it
+  whatever became of the read. Measured on the C build 2026-12-26: a file that does not open for
+  reading (mode 0200) is left with the transfer's cookies alone, and one with a line longer than
+  C reads (8,000,000 bytes) with those before the line. Here the file is left as it was, and the
+  save fails: `CURLOPT_COOKIELIST` "FLUSH" traces C's warning of a failed save, saying "it was not
+  read to its end", and the save as the handle goes says nothing, as any failed there. The file is
+  known by any name that leads to it. A jar saved to another file, one that is not there, one read
+  whole since, and a file the handle was never told to read are written as in C, and so is any once
+  "ALL" has cleared the jar's cookies. Pinned by
+  `a_jar_is_saved_only_over_a_cookie_file_read_to_its_end`
+  (`crates/curl-core/src/proto/http/tests.rs`).
 
 ## Handles C closes inside a read
 

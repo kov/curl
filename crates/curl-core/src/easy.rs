@@ -268,14 +268,15 @@ impl EasyView<'_> {
                     && let Some(name) = self.easy.options.http.cookies.save_to()
                 {
                     let why = match e {
-                        save::SaveError::OutOfMemory => ErrorKind::OutOfMemory,
-                        save::SaveError::Write => ErrorKind::WriteError,
+                        save::SaveError::OutOfMemory => ErrorKind::OutOfMemory.message(),
+                        save::SaveError::Write => ErrorKind::WriteError.message(),
+                        save::SaveError::NotAllRead => "it was not read to its end",
                     };
                     let parts: [&[u8]; 4] = [
                         b"WARNING: failed to save cookies in ",
                         name,
                         b": ",
-                        why.message().as_bytes(),
+                        why.as_bytes(),
                     ];
                     notes(trace::line_with(&parts).ended().bytes());
                 }
@@ -1575,6 +1576,7 @@ impl Easy {
     /// `notes` hears each line C would trace, its end included: a file
     /// that cannot be opened, then what each file's lines say, in turn.
     pub fn reload_cookies(&mut self, mut notes: impl FnMut(&[u8])) -> Result<(), LoadError> {
+        use crate::proto::http::cookies::{Named, read_named};
         let cookies = &self.options.http.cookies;
         if cookies.files.is_empty() {
             return Ok(());
@@ -1591,13 +1593,19 @@ impl Easy {
                     // is not there is warned of. Either starts the jar.
                     let text = match name.is_empty() {
                         true => None,
-                        false => match crate::proto::http::cookies::read_named(name)? {
-                            Ok(text) => Some(text),
-                            Err(warning) => {
-                                notes(warning.ended().bytes());
-                                None
+                        false => {
+                            jar.reading(name)?;
+                            match read_named(name)? {
+                                Named::Text(text) => Some(text),
+                                Named::NotOpened(warning, none) => {
+                                    if let Some(all) = none {
+                                        jar.all_read(name, all);
+                                    }
+                                    notes(warning.ended().bytes());
+                                    None
+                                }
                             }
-                        },
+                        }
                     };
                     let Some(text) = text else {
                         jar.start();
@@ -1694,16 +1702,23 @@ impl Easy {
     /// Write the cookie jar to `Cookies::save_to`, `-` standard output
     /// (`Curl_flush_cookies`): the share's, if it keeps the cookies, else
     /// the handle's own. A jar no transfer has started since its files
-    /// were read is not written, as they may not all have been. Nothing to
-    /// write is no failure.
+    /// were read is not written, as they may not all have been, nor is one
+    /// over a cookie file it was not read from to the end
+    /// (`SaveError::NotAllRead`). Nothing to write is no failure.
     pub fn save_cookies(&mut self) -> Result<(), SaveError> {
         let Some(to) = self.options.http.cookies.save_to() else {
             self.watch_shared_jar();
             return Ok(());
         };
-        let save = |jar: &mut Jar| match jar.running() {
-            true => write_jar(jar, to),
-            false => Ok(()),
+        let save = |jar: &mut Jar| {
+            if !jar.running() {
+                return Ok(());
+            }
+            // Standard output is no file the jar was read from.
+            if to != b"-" && !jar.may_replace(to) {
+                return Err(SaveError::NotAllRead);
+            }
+            write_jar(jar, to)
         };
         let written = match self.with_shared_jar(save) {
             Ok(written) => written,

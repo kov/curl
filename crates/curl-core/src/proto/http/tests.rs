@@ -5362,6 +5362,120 @@ fn a_jar_that_cannot_be_saved_is_warned_of() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// A jar is not saved over a cookie file it was not read from to the
+/// end, by whichever name: one with a line too long, whose cookies after
+/// it the jar lacks, or one that does not open. It is saved to any other
+/// file, to one that was not there, and to one read whole since; and once
+/// its cookies are cleared, those of the file with them.
+#[test]
+fn a_jar_is_saved_only_over_a_cookie_file_read_to_its_end() {
+    let dir = std::env::temp_dir().join(format!("curl-jar-cut-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("dir")).unwrap();
+    let name = |file: &str| dir.join(file).as_os_str().as_encoded_bytes().to_vec();
+    let line = |c: &str| format!("example.com\tFALSE\t/\tFALSE\t0\t{c}\t1\n");
+    let whole = line("old");
+    let cut = format!("{whole}#{}\n{}", "x".repeat(8_000_001), line("late"));
+    std::fs::write(dir.join("whole"), &whole).unwrap();
+    std::fs::write(dir.join("cut"), &cut).unwrap();
+    // The jar read from `from`, given a cookie and saved to `to`.
+    let reads = |e: &mut Easy, from: &str, to: &str| {
+        let cookies = e.options_mut().http.cookies.make_mut().unwrap();
+        cookies.files.push(&name(from)).unwrap();
+        cookies.set_save_to(Some(name(to)));
+        e.reload_cookies(|_| {}).is_ok()
+    };
+    let saves = |e: &mut Easy| {
+        e.add_cookie(line("new").trim_end().as_bytes(), |_| {})
+            .unwrap();
+        let mut notes = Vec::new();
+        let done = e
+            .view()
+            .jar_command(crate::easy::JarCommand::Save, |l| notes.push(l.to_vec()));
+        (done.is_ok(), String::from_utf8(notes.concat()).unwrap())
+    };
+    let holds = |file: &str, cookies: &[&str]| {
+        let text = as_saved(std::fs::read_to_string(dir.join(file)).unwrap());
+        let got: Vec<_> = text.lines().filter_map(|l| l.split('\t').nth(5)).collect();
+        assert_eq!(got, cookies, "{file}");
+    };
+    let refused = |e: &mut Easy, to: &str| {
+        let (done, notes) = saves(e);
+        assert!(!done, "{to}");
+        assert_eq!(
+            notes,
+            format!(
+                "WARNING: failed to save cookies in {}: it was not read to its end\n",
+                dir.join(to).display()
+            )
+        );
+    };
+
+    let mut e = Easy::new();
+    assert!(reads(&mut e, "whole", "whole"));
+    assert_eq!(saves(&mut e), (true, String::new()));
+    holds("whole", &["new", "old"]);
+    let mut e = Easy::new();
+    assert!(reads(&mut e, "none", "none"));
+    assert_eq!(saves(&mut e), (true, String::new()));
+    holds("none", &["new"]);
+
+    let mut e = Easy::new();
+    assert!(!reads(&mut e, "cut", "cut"));
+    refused(&mut e, "cut");
+    assert!(std::fs::read_to_string(dir.join("cut")).unwrap() == cut);
+    // Another spelling of its name.
+    let cookies = e.options_mut().http.cookies.make_mut().unwrap();
+    cookies.set_save_to(Some(name("dir/../cut")));
+    refused(&mut e, "dir/../cut");
+    assert!(std::fs::read_to_string(dir.join("cut")).unwrap() == cut);
+    // Another file is not one it was read from.
+    let cookies = e.options_mut().http.cookies.make_mut().unwrap();
+    cookies.set_save_to(Some(name("other")));
+    assert_eq!(saves(&mut e), (true, String::new()));
+    holds("other", &["new", "old"]);
+    // Read whole since.
+    std::fs::write(dir.join("cut"), &whole).unwrap();
+    assert!(reads(&mut e, "cut", "cut"));
+    assert_eq!(saves(&mut e), (true, String::new()));
+    holds("cut", &["new", "old"]);
+    // Its cookies cleared, as the application asked.
+    std::fs::write(dir.join("cut"), &cut).unwrap();
+    let mut e = Easy::new();
+    assert!(!reads(&mut e, "cut", "cut"));
+    e.clear_cookies().unwrap();
+    assert_eq!(saves(&mut e), (true, String::new()));
+    holds("cut", &["new"]);
+
+    let mut e = Easy::new();
+    assert!(reads(&mut e, "dir", "dir"));
+    refused(&mut e, "dir");
+
+    // As a transfer reads it, one that does not open.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        let mode = |m| std::fs::Permissions::from_mode(m);
+        let shut = dir.join("shut");
+        std::fs::write(&shut, &whole).unwrap();
+        std::fs::set_permissions(&shut, mode(0o200)).unwrap();
+        // A user the mode does not bind reads it anyway.
+        if std::fs::read(&shut).is_err() {
+            let (mut m, talk, _) = server(&[SETS_A_COOKIE], false);
+            let mut ran = get(&mut m, "/a", talk, |o| {
+                let cookies = o.http.cookies.make_mut().unwrap();
+                cookies.files.push(&name("shut")).unwrap();
+                cookies.set_save_to(Some(name("shut")));
+            });
+            assert_eq!(ran.result, Ok(()));
+            refused(&mut ran.easy, "shut");
+            std::fs::set_permissions(&shut, mode(0o600)).unwrap();
+            holds("shut", &["old"]);
+        }
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 /// Handles given a share that keeps cookies use its jar: a cookie one
 /// stores, the other lists and saves; a share that does not keep them
 /// leaves each its own.

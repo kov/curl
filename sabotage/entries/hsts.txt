@@ -93,9 +93,9 @@ witness: curl-sys-abi handle_tests::a_copy_s_hsts_reader_is_handed_the_copy
 file: crates/curl-core/src/hsts.rs
 witness: curl-core hsts::tests::unit3200_hsts_line_fits_c_s_buffer
 --- old
-        if line.len() + usize::from(!line.ends_with(b"\n")) < limit {
+        if line.len() + usize::from(!line.ends_with(b"\n")) >= self.limit {
 --- new
-        if line.len() + usize::from(!line.ends_with(b"\n")) <= limit {
+        if line.len() + usize::from(!line.ends_with(b"\n")) > self.limit {
 
 === a backslash in a quoted directive value keeps no quote after it
 file: crates/curl-core/src/hsts.rs
@@ -109,10 +109,16 @@ witness: curl-core hsts::tests::a_quoted_value_keeps_an_escaped_quote
 file: crates/curl-core/src/hsts.rs
 witness: curl-core hsts::tests::unit3200_get_line
 --- old
-            failed = true;
-            Some(Err(LoadError::TooLarge))
+            return None;
+        }
+        self.rest = &self.rest[line.len()..];
+        Some(line)
 --- new
-            Some(Err(LoadError::TooLarge))
+            self.rest = &self.rest[line.len()..];
+            return self.next();
+        }
+        self.rest = &self.rest[line.len()..];
+        Some(line)
 
 === a full cache drops its newest entry, not its oldest, for one more
 file: crates/curl-core/src/hsts.rs
@@ -239,7 +245,7 @@ is_dir()) {
         return Ok(FileText::Unread);
 --- new
 is_dir()) {
-        return Ok(FileText::Absent);
+        return Ok(FileText::Text(Vec::new()));
 
 === a copy of the handle forgets the HSTS files named for it
 file: crates/curl-core/src/easy.rs

@@ -355,7 +355,9 @@ to cut it (`Sending::read_first`). A source that fails at once leaves the target
 What is written back over a file is all that was in it. A cache of hosts or services knows which
 files it read to their end (`WholeFiles`), and only those are replaced as it is saved: one never
 read, or read as far as a line it could not take, would come back with entries missing, and the
-hosts lost are then asked for in clear text.
+hosts lost are then asked for in clear text. The cookie jar, which may be written to a file it
+never read, knows the files it began to read and did not finish, and leaves those. Either is told
+that a file is all read only with the `AllRead` its last line gives.
 
 ### A record is checked, not trusted
 

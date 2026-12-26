@@ -11,6 +11,7 @@ use std::cmp::Ordering;
 
 use curl_alloc::{OutOfMemory, TryArc, TryVec as _};
 
+use crate::hsts::{AllRead, file_lines};
 use crate::url::{find_any, find_byte, has_control, is_ip_address};
 use expiry::Expiry;
 
@@ -489,6 +490,10 @@ pub(crate) struct Jar {
     /// The files read into it, which no transfer reads again (`loaded`,
     /// `loaded_nosession`).
     files_read: Vec<FileRead>,
+    /// The files whose reading began and has not since reached their end:
+    /// they may hold cookies the jar does not, and writing it to one
+    /// would drop those.
+    files_cut: Vec<Vec<u8>>,
 }
 
 /// A cookie file read into the jar.
@@ -521,6 +526,7 @@ impl Default for Jar {
             running: false,
             new_session: false,
             files_read: Vec::new(),
+            files_cut: Vec::new(),
         }
     }
 }
@@ -535,9 +541,38 @@ impl Jar {
             .any(|f| f.name == name && (new_session || !f.without_session))
     }
 
+    /// The file `name` is about to be read: until
+    /// [`all_read`](Jar::all_read), the jar is not saved to it.
+    pub(crate) fn reading(&mut self, name: &[u8]) -> Result<(), OutOfMemory> {
+        if self.files_cut.iter().any(|n| n == name) {
+            return Ok(());
+        }
+        let mut copy = Vec::new();
+        copy.try_extend_from_slice(name)?;
+        self.files_cut.try_push(copy)
+    }
+
+    /// The file `name` holds no cookie line the jar was not given, as its
+    /// reading shows.
+    pub(crate) fn all_read(&mut self, name: &[u8], _: AllRead) {
+        self.files_cut.retain(|n| n != name);
+    }
+
+    /// Whether the jar may be written to the file `to`: not over one its
+    /// reading did not reach the end of, whatever name either has.
+    pub(crate) fn may_replace(&self, to: &[u8]) -> bool {
+        use curl_os::fs;
+        if self.files_cut.is_empty() {
+            return true;
+        }
+        let id = |name: &[u8]| fs::with_c_name(name, fs::stat).ok().and_then(|s| s.id());
+        let same = |n: &Vec<u8>| n == to || id(to).is_some_and(|to| id(n) == Some(to));
+        !self.files_cut.iter().any(same)
+    }
+
     /// Read the text of the file `file` names into the jar, as
     /// [`load`](Jar::load) does, and remember that it was read. One whose
-    /// load fails is read again next time.
+    /// load fails is read again next time, and not written over till then.
     pub(crate) fn load_file(
         &mut self,
         file: Loading<'_>,
@@ -552,7 +587,8 @@ impl Jar {
             new_session,
             trusted,
         } = file;
-        self.load(text, new_session, trusted, suffixes, now, set, said)?;
+        let all = self.load(text, new_session, trusted, suffixes, now, set, said)?;
+        self.all_read(name, all);
         if !self.has_read(name, new_session) {
             let mut copy = Vec::new();
             copy.try_extend_from_slice(name)?;
@@ -602,18 +638,11 @@ impl Jar {
         now: i64,
         set: &mut u8,
         mut said: impl FnMut(&Said<'_>),
-    ) -> Result<(), LoadError> {
+    ) -> Result<AllRead, LoadError> {
         self.new_session = new_session;
         self.running = false;
-        let mut result = Ok(());
-        for line in crate::hsts::file_lines(text, FILE_LINE_LIMIT) {
-            let line = match line {
-                Ok(line) => line,
-                Err(e) => {
-                    result = Err(e.into());
-                    break;
-                }
-            };
+        let mut lines = file_lines(text, FILE_LINE_LIMIT);
+        for line in &mut lines {
             let line = match strip_prefix_ignore_case(line, b"Set-Cookie:") {
                 Some(rest) => Line::Header(trim_start(rest)),
                 None => Line::Netscape(line),
@@ -624,7 +653,7 @@ impl Jar {
         }
         self.sweep(now);
         self.running = true;
-        result
+        Ok(lines.end()?)
     }
 
     /// Store a line the application gives (`CURLOPT_COOKIELIST`): a
@@ -890,14 +919,16 @@ impl Jar {
         Ok(())
     }
 
-    /// Forget every cookie, and that any file was read: the next transfer
-    /// reads them again (`Curl_cookie_clearall`).
+    /// Forget every cookie, those of a file not all read among them, and
+    /// that any file was read: the next transfer reads them again
+    /// (`Curl_cookie_clearall`).
     pub(crate) fn clear(&mut self) {
         for bucket in &mut self.buckets {
             *bucket = Vec::new();
         }
         self.count = 0;
         self.files_read = Vec::new();
+        self.files_cut = Vec::new();
     }
 
     /// Forget the cookies that last the session, and that the files they

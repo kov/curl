@@ -292,6 +292,19 @@ impl From<OutOfMemory> for LoadError {
     }
 }
 
+/// That a file was read to its end, every line of it, or that there is
+/// none: nothing it holds is left out of what was read into. Made only by
+/// [`FileLines::end`] and from the error that says there is no file.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct AllRead(());
+
+impl AllRead {
+    /// Of a file that does not open, if `why` is that there is none.
+    pub(crate) fn of_none(why: &std::io::Error) -> Option<AllRead> {
+        (why.kind() == std::io::ErrorKind::NotFound).then_some(AllRead(()))
+    }
+}
+
 /// The files a cache was read from whole, the last read last: the only
 /// ones it may be written back to, as writing replaces the file. One not
 /// read yet, or whose reading stopped short, holds entries the cache does
@@ -315,8 +328,8 @@ impl WholeFiles {
         Ok(name)
     }
 
-    /// The file `reading` named was read to its end, or there is none.
-    pub(crate) fn read(&mut self, name: Vec<u8>) -> Result<(), OutOfMemory> {
+    /// The file `reading` named is all read, as the reading shows.
+    pub(crate) fn read(&mut self, name: Vec<u8>, _: AllRead) -> Result<(), OutOfMemory> {
         self.names.try_push(name)?;
         self.forgotten = false;
         Ok(())
@@ -343,7 +356,7 @@ impl WholeFiles {
 pub(crate) enum FileText {
     Text(Vec<u8>),
     /// There is no such file: nothing of it is left out.
-    Absent,
+    Absent(AllRead),
     /// It could not be opened, or is a directory: C passes it over.
     Unread,
 }
@@ -359,8 +372,7 @@ pub(crate) fn read_file(path: &[u8]) -> Result<FileText, LoadError> {
     };
     let file = match curl_os::fs::open_read(path) {
         Ok(file) => file,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(FileText::Absent),
-        Err(_) => return Ok(FileText::Unread),
+        Err(e) => return Ok(AllRead::of_none(&e).map_or(FileText::Unread, FileText::Absent)),
     };
     if file.metadata().is_ok_and(|m| m.is_dir()) {
         return Ok(FileText::Unread);
@@ -381,27 +393,41 @@ pub(crate) fn read_file(path: &[u8]) -> Result<FileText, LoadError> {
 
 /// The lines of a file's `text` as `Curl_get_line` reads them into a
 /// buffer limited to `limit` bytes, each with its newline but a last one
-/// without, where C adds it; a line that does not fit, with the newline
-/// C would add and the zero that ends the buffer's string, is
-/// `TooLarge` and the last.
-pub(crate) fn file_lines(
-    text: &[u8],
+/// without, where C adds it. A line that does not fit, with the newline
+/// C would add and the zero that ends the buffer's string, stops them:
+/// whether all were given, [`FileLines::end`] says.
+pub(crate) fn file_lines(text: &[u8], limit: usize) -> FileLines<'_> {
+    FileLines { rest: text, limit }
+}
+
+/// The lines of a file's text not given yet.
+pub(crate) struct FileLines<'a> {
+    rest: &'a [u8],
     limit: usize,
-) -> impl Iterator<Item = Result<&[u8], LoadError>> {
-    let mut lines = text.split_inclusive(|&b| b == b'\n');
-    let mut failed = false;
-    std::iter::from_fn(move || {
-        if failed {
+}
+
+impl FileLines<'_> {
+    /// The lines were taken as far as they go: that the file is all read,
+    /// or `TooLarge` if a line that does not fit stopped them.
+    pub(crate) fn end(self) -> Result<AllRead, LoadError> {
+        match self.rest {
+            [] => Ok(AllRead(())),
+            _ => Err(LoadError::TooLarge),
+        }
+    }
+}
+
+impl<'a> Iterator for FileLines<'a> {
+    type Item = &'a [u8];
+
+    fn next(&mut self) -> Option<&'a [u8]> {
+        let line = self.rest.split_inclusive(|&b| b == b'\n').next()?;
+        if line.len() + usize::from(!line.ends_with(b"\n")) >= self.limit {
             return None;
         }
-        let line = lines.next()?;
-        if line.len() + usize::from(!line.ends_with(b"\n")) < limit {
-            Some(Ok(line))
-        } else {
-            failed = true;
-            Some(Err(LoadError::TooLarge))
-        }
-    })
+        self.rest = &self.rest[line.len()..];
+        Some(line)
+    }
 }
 
 /// An entry given by the application that could not be taken.
@@ -527,11 +553,12 @@ impl Hsts {
         let name = self.files.reading(path)?;
         let text = match read_file(path)? {
             FileText::Text(text) => text,
-            FileText::Absent => Vec::new(),
+            FileText::Absent(all) => return Ok(self.files.read(name, all)?),
             FileText::Unread => return Ok(()),
         };
-        for line in file_lines(&text, MAX_LINE) {
-            let line = line?.trim_ascii_start();
+        let mut lines = file_lines(&text, MAX_LINE);
+        for line in &mut lines {
+            let line = line.trim_ascii_start();
             if line.first() == Some(&b'#') || line.len() <= 1 {
                 continue;
             }
@@ -542,7 +569,7 @@ impl Hsts {
                 }
             }
         }
-        Ok(self.files.read(name)?)
+        Ok(self.files.read(name, lines.end()?)?)
     }
 
     /// Keep what the application's reader gives, until it says no more
@@ -1076,17 +1103,18 @@ mod tests {
         ];
         assert_eq!(files.len(), read.len());
         for (i, (file, want)) in files.iter().zip(read).enumerate() {
-            let got: Vec<Option<Vec<u8>>> = file_lines(file.str(), 4096)
-                .map(|l| {
-                    l.ok().map(|l| {
-                        let mut l = l.to_vec();
-                        if !l.ends_with(b"\n") {
-                            l.push(b'\n');
-                        }
-                        l
-                    })
-                })
-                .collect();
+            let mut lines = file_lines(file.str(), 4096);
+            let mut got: Vec<Option<Vec<u8>>> = Vec::new();
+            for line in &mut lines {
+                let mut line = line.to_vec();
+                if !line.ends_with(b"\n") {
+                    line.push(b'\n');
+                }
+                got.push(Some(line));
+            }
+            if lines.end().is_err() {
+                got.push(None);
+            }
             let want: Vec<Option<Vec<u8>>> = want.iter().map(|l| l.map(<[u8]>::to_vec)).collect();
             assert_eq!(got, want, "case {i}");
         }

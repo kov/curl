@@ -249,11 +249,11 @@ impl AltSvc {
         let name = self.files.reading(path)?;
         let text = match read_file(path)? {
             FileText::Text(text) => text,
-            FileText::Absent => Vec::new(),
+            FileText::Absent(all) => return Ok(self.files.read(name, all)?),
             FileText::Unread => return Ok(()),
         };
-        for line in file_lines(&text, MAX_LINE) {
-            let line = line?;
+        let mut lines = file_lines(&text, MAX_LINE);
+        for line in &mut lines {
             let blanks = line
                 .iter()
                 .take_while(|&&b| b == b' ' || b == b'\t')
@@ -272,7 +272,7 @@ impl AltSvc {
                 self.add_line(&ended, now)?;
             }
         }
-        Ok(self.files.read(name)?)
+        Ok(self.files.read(name, lines.end()?)?)
     }
 
     /// Keep a file's line, unless it cannot be read, names a version not

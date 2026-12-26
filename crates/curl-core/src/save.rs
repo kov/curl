@@ -18,6 +18,9 @@ pub enum SaveError {
     OutOfMemory,
     /// It could not be opened, written or renamed (`CURLE_WRITE_ERROR`).
     Write,
+    /// It holds what was not read from it, and would be lost: it is left
+    /// as it was.
+    NotAllRead,
 }
 
 impl From<OutOfMemory> for SaveError {

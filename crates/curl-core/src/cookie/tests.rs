@@ -603,7 +603,9 @@ fn a_file_s_line_too_long_stops_it() {
             file.extend_from_slice(after);
         }
         let mut jar = Jar::default();
-        let loaded = jar.load(&file, false, false, None, NOW, &mut 0, |_| {});
+        let loaded = jar
+            .load(&file, false, false, None, NOW, &mut 0, |_| {})
+            .map(drop);
         let want: &[&str] = match ok {
             true => {
                 assert_eq!(loaded, Ok(()), "{len} bytes, last {last}");

@@ -3350,7 +3350,7 @@ mod tests;
 fn known_read(session: &mut dyn Session) -> KnownRead {
     let text = match session.known_hosts_file().map(|file| read_file(&file)) {
         Ok(Ok(FileText::Text(text))) => text,
-        Ok(Ok(FileText::Absent)) => return KnownRead::Whole,
+        Ok(Ok(FileText::Absent(_))) => return KnownRead::Whole,
         Ok(Ok(FileText::Unread) | Err(_)) => return KnownRead::Unread,
         Err(Failed) => return KnownRead::Unsearched,
     };
@@ -3400,7 +3400,7 @@ fn drop_known_entries(session: &mut dyn Session) -> Result<(), Failed> {
     let file = session.known_hosts_file()?;
     let text = match read_file(&file).map_err(|_| Failed)? {
         FileText::Text(text) => text,
-        FileText::Absent | FileText::Unread => return Ok(()),
+        FileText::Absent(_) | FileText::Unread => return Ok(()),
     };
     let mut kept = Vec::new();
     let mut dropped = false;

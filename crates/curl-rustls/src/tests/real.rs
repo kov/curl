@@ -11,8 +11,8 @@ use curl_core::conn::io::Recv;
 use curl_core::error::ErrorKind;
 use curl_core::options::CaSetting;
 use curl_core::tls::{
-    Alpn, Chosen, ContextHandler, Goodbye, Handshake, Kept, SharedKeyLog, TlsBackend as _,
-    TlsIdentity, TlsIo, TlsPeer, TlsPeerKind, TlsSession as _,
+    Alpn, Chosen, ContextHandler, Farewell, Goodbye, Handshake, Kept, On, SharedKeyLog,
+    TlsBackend as _, TlsIdentity, TlsIo, TlsPeer, TlsPeerKind, TlsSession as _,
 };
 use rcgen::{BasicConstraints, CertificateParams, DnType, IsCa, Issuer, KeyPair};
 use rustls::pki_types::pem::PemObject as _;
@@ -240,22 +240,22 @@ fn a_session_talks_to_a_rustls_server() {
     let r = TlsIo::testing(&id, b"localhost", &mut kept, &wire, |io| {
         s.shutdown(io, Goodbye::Mutual)
     });
-    assert_eq!(r, Ok(Handshake::Waiting));
+    assert_eq!(r, Ok(Farewell::Waits(On::Recv)));
     carry(&wire, &mut server);
     // The server has the client's close_notify: its text has ended.
     assert_eq!(server.reader().read(&mut got).unwrap(), 0);
     server.send_close_notify();
     carry(&wire, &mut server);
-    let mut r = Ok(Handshake::Waiting);
+    let mut r = Ok(Farewell::Waits(On::Recv));
     for _ in 0..3 {
         r = TlsIo::testing(&id, b"localhost", &mut kept, &wire, |io| {
             s.shutdown(io, Goodbye::Mutual)
         });
-        if r != Ok(Handshake::Waiting) {
+        if r != Ok(Farewell::Waits(On::Recv)) {
             break;
         }
     }
-    assert_eq!(r, Ok(Handshake::Done), "{:#?}", kept.notes.0);
+    assert_eq!(r, Ok(Farewell::Done), "{:#?}", kept.notes.0);
 }
 
 /// A server the CA did not vouch for, or vouched for under another name,

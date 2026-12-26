@@ -14,7 +14,7 @@ use curl_alloc::{OutOfMemory, TryVec as _};
 use super::RecvFailed;
 use super::buf::RecvBuf;
 use super::io::{Events, Recv, Sent};
-use super::layer::{Below, Handshake, Layer, LayerAnswer, LayerCx, LayerQuery};
+use super::layer::{Below, Layer, LayerAnswer, LayerCx, LayerQuery, Parting};
 use super::part::Part;
 use crate::components::Component;
 use crate::conn::layer::LayerCalls as _;
@@ -376,9 +376,9 @@ impl Part<Below<'_>> for CapsuleLayer {
 
     /// What it holds to send goes, as far as it can now
     /// (`cf_capsule_shutdown`).
-    fn shutdown(&mut self, cx: &mut dyn LayerCx, below: Below<'_>) -> Result<Handshake, ErrorKind> {
+    fn shutdown(&mut self, cx: &mut dyn LayerCx, below: Below<'_>) -> Result<Parting, ErrorKind> {
         match self.send_held(cx, below) {
-            Ok(_) => Ok(Handshake::Done),
+            Ok(_) => Ok(Parting::Done),
             Err(_) => Err(self.failure.unwrap_or(ErrorKind::SendError)),
         }
     }

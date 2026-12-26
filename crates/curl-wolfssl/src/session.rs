@@ -17,9 +17,9 @@ use curl_core::error::ErrorKind;
 use curl_core::options::{EchMode, TlsMaxVersion, TlsMinVersion};
 use curl_core::tls::pin::{self, Pin, Pinned};
 use curl_core::tls::{
-    Alpn, BindingNotes, Chosen, Deferred, Goodbye, Handshake, QuicContextSetup, RecvFailed,
-    SendFailed, SharedKeyLog, Text, TlsCx, TlsIdentity, TlsIo, TlsNative, TlsPeer, TlsPeerKind,
-    TlsSent, TlsSession, TlsShared, TlsTicket, TlsWait,
+    Alpn, BindingNotes, Chosen, Deferred, Farewell, Goodbye, Handshake, On, QuicContextSetup,
+    RecvFailed, SendFailed, SharedKeyLog, Text, TlsCx, TlsIdentity, TlsIo, TlsNative, TlsPeer,
+    TlsPeerKind, TlsSent, TlsSession, TlsShared, TlsTicket, TlsWait,
 };
 use curl_core::tls::{Checked, LibraryAnswer, PeerName, Residuals, Shaken};
 
@@ -1202,11 +1202,11 @@ impl<W: Wolfssl> Session<W> {
         }
     }
 
-    /// The goodbye (`wssl_shutdown`): `Ok(true)` once over. The library's
-    /// fatal answer ends it, nothing asked of the library after, as
-    /// curl/curl#24307 ends C's: to the read for the peer's, the goodbye
-    /// is over unsaid; to ours, it fails.
-    fn goodbye(&mut self, io: &mut TlsIo<'_>, goodbye: Goodbye) -> Result<bool, ErrorKind> {
+    /// The goodbye (`wssl_shutdown`). The library's fatal answer ends it,
+    /// nothing asked of the library after, as curl/curl#24307 ends C's: to
+    /// the read for the peer's, the goodbye is over unsaid; to ours, it
+    /// fails.
+    fn goodbye(&mut self, io: &mut TlsIo<'_>, goodbye: Goodbye) -> Result<Farewell, ErrorKind> {
         let mut buf = [0u8; 1024];
         if !self.ssl().sent_shutdown() {
             // Ours not begun: did the peer say its own already?
@@ -1219,18 +1219,18 @@ impl<W: Wolfssl> Session<W> {
                 io.trace(format_args!(
                     "SSL shutdown, fatal recv before send: '{words}'({err})"
                 ));
-                return Ok(true);
+                return Ok(Farewell::Done);
             }
             if nread == 0 && err == sys::WOLFSSL_ERROR_ZERO_RETURN {
                 if !goodbye.sends() {
                     io.trace(format_args!("SSL shutdown received, not sending"));
-                    return Ok(true);
+                    return Ok(Farewell::Done);
                 }
                 if !io.peer_alive() {
                     // It closed after its own: it does not wait for ours.
                     io.trace(format_args!("peer closed connection"));
                     self.state.peer_closed = true;
-                    return Ok(true);
+                    return Ok(Farewell::Done);
                 }
             }
         }
@@ -1238,12 +1238,11 @@ impl<W: Wolfssl> Session<W> {
             let (rc, err) = self.records(io, ErrorKind::RecvError, |ssl, call| ssl.shutdown(call));
             if rc == 1 {
                 io.trace(format_args!("SSL shutdown finished"));
-                return Ok(true);
+                return Ok(Farewell::Done);
             }
             if err == sys::WOLFSSL_ERROR_WANT_WRITE {
                 io.trace(format_args!("SSL shutdown still wants to send"));
-                self.waits = TlsWait::Send;
-                return Ok(false);
+                return Ok(Farewell::Waits(On::Send));
             }
             if self.dead.is_some() {
                 let words = self.lib.strerror(err.cast_unsigned());
@@ -1254,12 +1253,11 @@ impl<W: Wolfssl> Session<W> {
             }
             // Ours sent, the peer's is read for.
         }
-        let mut err = sys::WOLFSSL_ERROR_NONE;
+        let (mut nread, mut err) = (0, sys::WOLFSSL_ERROR_NONE);
         for _ in 0..10 {
-            let (nread, detail) = self.records(io, ErrorKind::RecvError, |ssl, call| {
+            (nread, err) = self.records(io, ErrorKind::RecvError, |ssl, call| {
                 ssl.read(call, &mut buf)
             });
-            err = detail;
             if nread <= 0 {
                 break;
             }
@@ -1267,17 +1265,18 @@ impl<W: Wolfssl> Session<W> {
         match err {
             sys::WOLFSSL_ERROR_ZERO_RETURN => {
                 io.trace(format_args!("SSL shutdown received"));
-                Ok(true)
+                Ok(Farewell::Done)
             }
             sys::WOLFSSL_ERROR_NONE | sys::WOLFSSL_ERROR_WANT_READ => {
                 io.trace(format_args!("SSL shutdown sent, want receive"));
-                self.waits = TlsWait::Recv;
-                Ok(false)
+                Ok(match nread > 0 {
+                    true => Farewell::Reading,
+                    false => Farewell::Waits(On::Recv),
+                })
             }
             sys::WOLFSSL_ERROR_WANT_WRITE => {
                 io.trace(format_args!("SSL shutdown send blocked"));
-                self.waits = TlsWait::Send;
-                Ok(false)
+                Ok(Farewell::Waits(On::Send))
             }
             _ => {
                 let words = self.lib.strerror(err.cast_unsigned());
@@ -1493,9 +1492,9 @@ impl<W: Wolfssl> TlsSession for Session<W> {
         got
     }
 
-    fn shutdown(&mut self, io: &mut TlsIo<'_>, goodbye: Goodbye) -> Result<Handshake, ErrorKind> {
+    fn shutdown(&mut self, io: &mut TlsIo<'_>, goodbye: Goodbye) -> Result<Farewell, ErrorKind> {
         if self.ssl.is_none() || self.shut {
-            return Ok(Handshake::Done);
+            return Ok(Farewell::Done);
         }
         self.waits = TlsWait::Nothing;
         if let Some(fatal) = self.dead {
@@ -1509,17 +1508,11 @@ impl<W: Wolfssl> TlsSession for Session<W> {
                 "SSL shutdown, fatal error before: '{words}'({err})"
             ));
             self.shut = true;
-            return Ok(Handshake::Done);
+            return Ok(Farewell::Done);
         }
         let done = self.goodbye(io, goodbye);
-        self.shut = !matches!(done, Ok(false));
-        done.map(|done| {
-            if done {
-                Handshake::Done
-            } else {
-                Handshake::Waiting
-            }
-        })
+        self.shut = matches!(done, Ok(Farewell::Done) | Err(_));
+        done
     }
 
     fn waits(&self) -> TlsWait {

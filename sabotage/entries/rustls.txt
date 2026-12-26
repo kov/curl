@@ -107,7 +107,15 @@ file: crates/curl-rustls/src/session.rs
 witness: curl-rustls tests::a_goodbye_after_a_blocked_send_flushes_alone
 --- old
         match self.flush_records(io) {
-            Ok(Flushed::Again) => {
+            Ok(Flushed::Again) => return Ok(Farewell::Waits(On::Send)),
 --- new
         match self.send_plain(io, &[]).map(|r| r.0) {
-            Ok(Flushed::Again) => {
+            Ok(Flushed::Again) => return Ok(Farewell::Waits(On::Send)),
+
+=== a rustls goodbye among the peer's data waits for the socket
+file: crates/curl-rustls/src/session.rs
+witness: curl-rustls tests::the_goodbye_is_c_s
+--- old
+            Ok(Got::Bytes(_)) => Ok(Farewell::Reading),
+--- new
+            Ok(Got::Bytes(_)) => Ok(Farewell::Waits(On::Recv)),

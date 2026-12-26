@@ -239,7 +239,7 @@ fn the_goodbye_answers_each_read_as_c_does() {
             s.shutdown(io, goodbye)
         });
         let calls = lib.w().calls.clone();
-        (r, s.waits(), kept.notes.0, calls)
+        (r, kept.notes.0, calls)
     };
     let wire = Wire::default();
     // Nothing read is not the peer's goodbye.
@@ -247,14 +247,14 @@ fn the_goodbye_answers_each_read_as_c_does() {
         scripts: vec![("read", vec![Act::Return(0, sys::WOLFSSL_ERROR_WANT_READ)])],
         ..World::default()
     };
-    let (_, _, notes, _) = shut(nothing, Goodbye::Heard, &wire);
+    let (_, notes, _) = shut(nothing, Goodbye::Heard, &wire);
     assert!(!has(&notes, "trace: SSL shutdown received, not sending"));
     // The peer's goodbye read, the peer still there: ours is sent.
     let peers = || World {
         scripts: vec![("read", vec![Act::Return(0, sys::WOLFSSL_ERROR_ZERO_RETURN)])],
         ..World::default()
     };
-    let (_, _, notes, calls) = shut(peers(), Goodbye::Mutual, &wire);
+    let (_, notes, calls) = shut(peers(), Goodbye::Mutual, &wire);
     assert!(!has(&notes, "trace: peer closed connection"));
     assert!(calls.iter().any(|c| c == "shutdown"));
     // Ours sent, the last read's answers.
@@ -263,19 +263,19 @@ fn the_goodbye_answers_each_read_as_c_does() {
         scripts: vec![("shutdown", vec![Act::Return(0, 0)]), ("read", acts)],
         ..World::default()
     };
-    let (r, _, notes, _) = shut(
+    let (r, notes, _) = shut(
         last(vec![Act::Return(0, sys::WOLFSSL_ERROR_ZERO_RETURN)]),
         Goodbye::Mutual,
         &wire,
     );
-    assert_eq!(r, Ok(Handshake::Done));
+    assert_eq!(r, Ok(Farewell::Done));
     assert!(has(&notes, "trace: SSL shutdown received"));
-    let (r, waits, notes, _) = shut(
+    let (r, notes, _) = shut(
         last(vec![Act::Return(-1, sys::WOLFSSL_ERROR_WANT_WRITE)]),
         Goodbye::Mutual,
         &wire,
     );
-    assert_eq!((r, waits), (Ok(Handshake::Waiting), TlsWait::Send));
+    assert_eq!(r, Ok(Farewell::Waits(On::Send)));
     assert!(has(&notes, "trace: SSL shutdown send blocked"));
 }
 

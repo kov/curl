@@ -14,7 +14,7 @@ use curl_alloc::OutOfMemory;
 use super::buf::HeldBytes;
 use super::h2proxy::Answer;
 use super::io::{Events, Recv, Sent, Socket};
-use super::layer::{Alive, Below, Handshake, Layer, LayerAnswer, LayerCx, LayerQuery, Part};
+use super::layer::{Alive, Below, Layer, LayerAnswer, LayerCx, LayerQuery, Part, Parting};
 use super::quic::{Quic, QuicIo, RecvRoom, SocketIo, Via};
 use crate::components::Component;
 use crate::conn::layer::LayerCalls as _;
@@ -790,11 +790,11 @@ impl Part<Below<'_>> for H3Proxy {
 
     /// Close the connection, as far as the socket takes the packets now
     /// (`cf_h3_proxy_shutdown`, `Curl_cf_ngtcp2_cmn_shutdown`).
-    fn shutdown(&mut self, cx: &mut dyn LayerCx, below: Below<'_>) -> Result<Handshake, ErrorKind> {
+    fn shutdown(&mut self, cx: &mut dyn LayerCx, below: Below<'_>) -> Result<Parting, ErrorKind> {
         let socket = below.socket();
         Ok(match self.call(cx, socket, |quic, over| quic.close(over)) {
-            true => Handshake::Done,
-            false => Handshake::Waiting,
+            true => Parting::Done,
+            false => Parting::Waiting,
         })
     }
 

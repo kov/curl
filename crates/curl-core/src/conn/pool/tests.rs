@@ -2195,9 +2195,9 @@ impl crate::conn::layer::Part<crate::conn::layer::Below<'_>> for Pieces {
         &mut self,
         _: &mut dyn crate::conn::layer::LayerCx,
         _: crate::conn::layer::Below<'_>,
-    ) -> Result<crate::conn::layer::Handshake, crate::error::ErrorKind> {
+    ) -> Result<crate::conn::layer::Parting, crate::error::ErrorKind> {
         self.shut.store(true, std::sync::atomic::Ordering::Relaxed);
-        Ok(crate::conn::layer::Handshake::Done)
+        Ok(crate::conn::layer::Parting::Done)
     }
 
     fn data_pending(&self, _: crate::conn::layer::Below<'_>) -> bool {

@@ -27,6 +27,10 @@ pub(crate) const TESTS: &[(&str, fn())] = &[
         "a_goodbye_the_socket_would_not_take_is_sent_once_it_does",
         a_goodbye_the_socket_would_not_take_is_sent_once_it_does,
     ),
+    (
+        "a_goodbye_reads_past_what_the_peer_still_sends",
+        a_goodbye_reads_past_what_the_peer_still_sends,
+    ),
 ];
 
 /// A server for one connection answering one GET with `BODY`, the
@@ -89,6 +93,63 @@ fn a_goodbye_the_socket_would_not_take_is_sent_once_it_does() {
     let got = waits::get_over(plan, "localhost", at, trusting(&certs));
     assert_eq!(got.result, Ok(()), "{:#?}", got.seen.lines);
     assert!(server.join().unwrap(), "no close_notify came");
+}
+
+/// The server answers the client's close_notify with far more data than
+/// one call of a goodbye reads, then its own: the client reads on to that,
+/// a call a pass, and closes with nothing left unread, which would reset
+/// the connection.
+fn a_goodbye_reads_past_what_the_peer_still_sends() {
+    let certs = certs("goodbye-late-data", "localhost", &["localhost"]);
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let at = listener.local_addr().unwrap();
+    let mut acceptor = SslAcceptor::mozilla_intermediate_v5(SslMethod::tls()).unwrap();
+    acceptor.set_private_key(&certs.key).unwrap();
+    acceptor.set_certificate(&certs.cert).unwrap();
+    let acceptor = acceptor.build();
+    let server = std::thread::spawn(move || {
+        let (tcp, _) = curl_core::test_server::accept(&listener);
+        tcp.set_read_timeout(Some(std::time::Duration::from_secs(10)))
+            .unwrap();
+        let mut tls = acceptor.accept(tcp).unwrap();
+        let mut got = Vec::new();
+        let mut buf = [0u8; 4096];
+        while !got.windows(4).any(|w| w == b"\r\n\r\n") {
+            let n = tls.read(&mut buf).unwrap();
+            assert_ne!(n, 0, "the request is cut short");
+            got.extend_from_slice(&buf[..n]);
+        }
+        let head = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n", BODY.len());
+        tls.write_all(head.as_bytes()).unwrap();
+        tls.write_all(BODY).unwrap();
+        while matches!(tls.read(&mut buf), Ok(n) if n > 0) {}
+        assert!(tls.get_shutdown().contains(ShutdownState::RECEIVED));
+        tls.write_all(&[b'x'; 200 * 1024])?;
+        tls.shutdown().map_err(std::io::Error::other)?;
+        // The connection's end: closed, or reset.
+        tls.get_mut().read(&mut buf)
+    });
+    let mut m = multi(try_box(SystemClock::new()).unwrap());
+    let set = |o: &mut Options| {
+        trusting(&certs)(o);
+        o.limits.reuse.forbid = true;
+    };
+    let got = get_in(&mut m, "https", "localhost", at, set, false);
+    assert_eq!(got.result, Ok(()), "{:#?}", got.seen.lines);
+    // Its connection goes on closing in the multi.
+    let from = std::time::Instant::now();
+    loop {
+        m.perform(&mut NoEvents).unwrap();
+        let mut open = 0;
+        m.sockets(&mut NoEvents, |_, _| open += 1).unwrap();
+        if open == 0 {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    let took = from.elapsed();
+    assert_eq!(server.join().unwrap().unwrap(), 0, "closed, not reset");
+    assert!(took < std::time::Duration::from_millis(1900), "{took:?}");
 }
 
 /// The server's close_notify comes first, with its socket left open:

@@ -21,12 +21,24 @@ use crate::components::Component;
 use crate::error::{AGAIN_NUMBER, ErrorKind};
 use crate::time::Instant;
 
-/// What a layer's handshake, or its shutdown, came to.
+/// What a layer's handshake came to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Handshake {
     Done,
     /// It waits for the socket.
     Waiting,
+}
+
+/// What one pass of a goodbye came to: a session's, a layer's, or the
+/// layers' together.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Parting {
+    Done,
+    /// It waits for what its pollset says.
+    Waiting,
+    /// It read all that one pass reads, and there may be more where a
+    /// poll of the socket cannot see it: the next pass is to run at once.
+    Again,
 }
 
 /// Whether a connection seems usable, as its layers and its socket say
@@ -560,7 +572,7 @@ pub(crate) trait Layer: for<'a> Part<Below<'a>> + Send + fmt::Debug {
         _cx: &mut dyn LayerCx,
         _below: Below<'_>,
         _goodbye: crate::tls::Goodbye,
-    ) -> Option<Result<Handshake, ErrorKind>> {
+    ) -> Option<Result<Parting, ErrorKind>> {
         None
     }
 }
@@ -1003,9 +1015,9 @@ impl LayerStack {
         traced: Option<Component>,
         kept: Option<&SocketKept>,
         goodbye: crate::tls::Goodbye,
-    ) -> Result<Handshake, ErrorKind> {
+    ) -> Result<Parting, ErrorKind> {
         let Some(layers) = self.layers.as_deref_mut() else {
-            return Ok(Handshake::Done);
+            return Ok(Parting::Done);
         };
         for at in (0..layers.len()).rev() {
             let (below, top) = layers.split_at_mut(at);
@@ -1018,12 +1030,12 @@ impl LayerStack {
             let Some(r) = top[0].clear_tls(cx, below, goodbye) else {
                 continue;
             };
-            if r != Ok(Handshake::Waiting) {
+            if matches!(r, Ok(Parting::Done) | Err(_)) {
                 drop(layers.remove(at));
             }
             return r;
         }
-        Ok(Handshake::Done)
+        Ok(Parting::Done)
     }
 
     /// Shut its layers down over `socket` from the top, past the `shut`
@@ -1040,7 +1052,7 @@ impl LayerStack {
         cx: &mut dyn LayerCx,
         chain: Option<&super::chain::Chain>,
         shut: &mut ShutLayers,
-    ) -> Result<Handshake, ErrorKind> {
+    ) -> Result<Parting, ErrorKind> {
         let layers = self
             .layers
             .as_deref_mut()
@@ -1069,11 +1081,11 @@ impl LayerStack {
                 }
             };
             match top[0].shutdown(cx, below) {
-                Ok(Handshake::Waiting) => {
+                Ok(waits @ (Parting::Waiting | Parting::Again)) => {
                     said(cx, format_args!("shut down not done yet"));
-                    return Ok(Handshake::Waiting);
+                    return Ok(waits);
                 }
-                Ok(Handshake::Done) => said(cx, format_args!("shut down successfully")),
+                Ok(Parting::Done) => said(cx, format_args!("shut down successfully")),
                 Err(kind) => {
                     let code = kind.number();
                     said(cx, format_args!("shut down failed with {code}"));
@@ -1083,7 +1095,7 @@ impl LayerStack {
             shut.done += 1;
             passed(cx, layers.len() - shut.done);
         }
-        Ok(Handshake::Done)
+        Ok(Parting::Done)
     }
 
     /// What the layers not shut down yet wait on, `shut` from the top
@@ -1160,17 +1172,17 @@ impl Part<Below<'_>> for Lingering {
         }
     }
 
-    fn shutdown(&mut self, cx: &mut dyn LayerCx, below: Below<'_>) -> Result<Handshake, ErrorKind> {
+    fn shutdown(&mut self, cx: &mut dyn LayerCx, below: Below<'_>) -> Result<Parting, ErrorKind> {
         self.shutting = true;
         match &mut self.how {
-            Linger::Passes(0) => Ok(Handshake::Done),
+            Linger::Passes(0) => Ok(Parting::Done),
             Linger::Passes(n) => {
                 *n -= 1;
-                Ok(Handshake::Waiting)
+                Ok(Parting::Waiting)
             }
             Linger::UntilPeer => match below.recv(cx, &mut [0u8; 64]) {
-                Ok(Recv::WouldBlock) => Ok(Handshake::Waiting),
-                Ok(Recv::Data(_) | Recv::Eof) => Ok(Handshake::Done),
+                Ok(Recv::WouldBlock) => Ok(Parting::Waiting),
+                Ok(Recv::Data(_) | Recv::Eof) => Ok(Parting::Done),
                 Err(_) => Err(ErrorKind::RecvError),
             },
         }

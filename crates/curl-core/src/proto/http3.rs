@@ -2,7 +2,7 @@
 //! the session a connection dialed over QUIC has from its handshake on.
 
 use crate::conn::io::Events;
-use crate::conn::layer::{Alive, Handshake, LayerCx};
+use crate::conn::layer::{Alive, LayerCx, Parting};
 use crate::conn::layer::{LayerAnswer, LayerQuery};
 use crate::conn::mux::{Carrier, Routes};
 use crate::conn::part::{Lower as _, Part};
@@ -110,12 +110,12 @@ impl<'a> Part<Carrier<'a>> for H3Conn {
         &mut self,
         cx: &mut dyn LayerCx,
         mut below: Carrier<'a>,
-    ) -> Result<Handshake, ErrorKind> {
+    ) -> Result<Parting, ErrorKind> {
         let mut lone = Lone { cx };
         let quic = &mut self.quic;
         Ok(match below.quic_call(&mut lone, |io| quic.close(io)) {
-            true => Handshake::Done,
-            false => Handshake::Waiting,
+            true => Parting::Done,
+            false => Parting::Waiting,
         })
     }
 

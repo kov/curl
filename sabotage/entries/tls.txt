@@ -78,11 +78,18 @@ witness: curl-core proto::http::tests::tls::a_read_asks_the_session_for_the_tran
 file: crates/curl-core/src/conn/tls.rs
 witness: curl-core multi::shutdown_tests::a_tls_connection_says_goodbye_as_it_closes
 --- old
-        let r = self.call(cx, below, |session, io| {
-            session.shutdown(io, crate::tls::Goodbye::Mutual)
-        });
+        let r = self.part(cx, below, crate::tls::Goodbye::Mutual);
 --- new
-        let r: Result<Handshake, ErrorKind> = Ok(Handshake::Done);
+        let r: Result<Parting, ErrorKind> = Ok(Parting::Done);
+
+=== a goodbye waits for what its session's last read waited for
+file: crates/curl-core/src/conn/tls.rs
+witness: curl-core conn::tls::tests::a_goodbye_not_over_says_what_it_goes_on_with
+features: test-util
+--- old
+        match self.farewell {
+--- new
+        match self.farewell.filter(|_| false) {
 
 === https is built in without a TLS library
 file: crates/curl-core/src/proto/mod.rs

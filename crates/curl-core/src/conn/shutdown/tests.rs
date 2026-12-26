@@ -26,12 +26,12 @@ impl crate::conn::layer::Part<crate::conn::layer::Below<'_>> for Logged {
         &mut self,
         _: &mut dyn crate::conn::layer::LayerCx,
         _: crate::conn::layer::Below<'_>,
-    ) -> Result<Handshake, crate::error::ErrorKind> {
+    ) -> Result<Parting, crate::error::ErrorKind> {
         self.log.lock().unwrap().push(self.name);
         if std::mem::replace(&mut self.waited, true) {
-            Ok(Handshake::Done)
+            Ok(Parting::Done)
         } else {
-            Ok(Handshake::Waiting)
+            Ok(Parting::Waiting)
         }
     }
 }
@@ -99,7 +99,7 @@ fn layers_shut_down_from_the_top_one_at_a_time() {
                 .unwrap(),
         );
     }
-    use Handshake::{Done, Waiting};
+    use Parting::{Done, Waiting};
     assert_eq!(tries, [Waiting, Waiting, Done]);
     assert_eq!(*log.lock().unwrap(), ["top", "top", "bottom", "bottom"]);
     assert_eq!(shut.done, 2);
@@ -117,11 +117,11 @@ impl crate::conn::layer::Part<crate::conn::layer::Below<'_>> for Awaits {
         &mut self,
         cx: &mut dyn crate::conn::layer::LayerCx,
         below: crate::conn::layer::Below<'_>,
-    ) -> Result<Handshake, crate::error::ErrorKind> {
+    ) -> Result<Parting, crate::error::ErrorKind> {
         let mut buf = [0u8; 8];
         match below.recv(cx, &mut buf) {
-            Ok(crate::conn::io::Recv::WouldBlock) => Ok(Handshake::Waiting),
-            Ok(_) => Ok(Handshake::Done),
+            Ok(crate::conn::io::Recv::WouldBlock) => Ok(Parting::Waiting),
+            Ok(_) => Ok(Parting::Done),
             Err(_) => Err(crate::error::ErrorKind::RecvError),
         }
     }
@@ -178,10 +178,10 @@ fn a_shutdown_reads_through_the_socket_s_knobs() {
         net.close(stream.into_socket());
         (r, reads)
     };
-    assert_eq!(shut_down(SocketKnobs::NONE), (Ok(Handshake::Done), 2));
+    assert_eq!(shut_down(SocketKnobs::NONE), (Ok(Parting::Done), 2));
     let blocked = SocketKnobs::from_given(GivenKnobs {
         rblock: Some(b"100"),
         ..GivenKnobs::default()
     });
-    assert_eq!(shut_down(blocked), (Ok(Handshake::Waiting), 0));
+    assert_eq!(shut_down(blocked), (Ok(Parting::Waiting), 0));
 }

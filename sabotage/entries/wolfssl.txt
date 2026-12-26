@@ -409,7 +409,7 @@ witness: curl-wolfssl tests::nothing_is_asked_of_wolfssl_after_its_fatal_answer
 --- old
                     "SSL shutdown, fatal recv before send: '{words}'({err})"
                 ));
-                return Ok(true);
+                return Ok(Farewell::Done);
 --- new
                     "SSL shutdown, fatal recv before send: '{words}'({err})"
                 ));
@@ -491,3 +491,11 @@ witness: curl-wolfssl tests::ech::ech_resumes_no_session
         let resumes = offered && !self.identity.options.ech.enabled();
 --- new
         let resumes = offered;
+
+=== a wolfSSL goodbye among the peer's data waits for the socket
+file: crates/curl-wolfssl/src/session.rs
+witness: curl-wolfssl tests::the_goodbye_is_said_as_c_says_it
+--- old
+                    true => Farewell::Reading,
+--- new
+                    true => Farewell::Waits(On::Recv),

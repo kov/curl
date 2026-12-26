@@ -8,8 +8,8 @@ use curl_core::error::ErrorKind;
 use curl_core::options::{CaSetting, ColdGroup as _, TlsMaxVersion, TlsMinVersion, TlsOptions};
 use curl_core::tls::TlsSent;
 use curl_core::tls::{
-    Alpn, CaDefaults, Chosen, Goodbye, Handshake, Kept, TlsIdentity, TlsIo, TlsPeer, TlsPeerKind,
-    TlsSession as _, TlsWait,
+    Alpn, CaDefaults, Chosen, Farewell, Goodbye, Handshake, Kept, On, TlsIdentity, TlsIo, TlsPeer,
+    TlsPeerKind, TlsSession as _, TlsWait,
 };
 
 use crate::fake::{Act, Fake, Wire, World};
@@ -860,9 +860,8 @@ fn the_goodbye_is_said_once_and_the_peer_s_awaited() {
     let r = with_io(&mut s, &id, &mut kept, &wire, |s, io| {
         s.shutdown(io, Goodbye::Mutual)
     });
-    assert_eq!(r, Ok(Handshake::Waiting));
+    assert_eq!(r, Ok(Farewell::Waits(On::Recv)));
     assert!(has(&kept.notes.0, "trace: mbedtls_shutdown, need RECV"));
-    assert_eq!(s.waits(), TlsWait::Recv);
     lib.w().scripts = vec![(
         "read",
         vec![Act::Return(sys::MBEDTLS_ERR_SSL_PEER_CLOSE_NOTIFY)],
@@ -870,14 +869,14 @@ fn the_goodbye_is_said_once_and_the_peer_s_awaited() {
     let r = with_io(&mut s, &id, &mut kept, &wire, |s, io| {
         s.shutdown(io, Goodbye::Mutual)
     });
-    assert_eq!(r, Ok(Handshake::Done));
+    assert_eq!(r, Ok(Farewell::Done));
     assert!(has(&kept.notes.0, "trace: mbedtls_shutdown done"));
     assert_eq!(lib.w().made("close_notify").len(), 1);
     // Over, it is not said again.
     let r = with_io(&mut s, &id, &mut kept, &wire, |s, io| {
         s.shutdown(io, Goodbye::Mutual)
     });
-    assert_eq!(r, Ok(Handshake::Done));
+    assert_eq!(r, Ok(Farewell::Done));
     assert_eq!(lib.w().made("read(").len(), 3);
 }
 
@@ -890,10 +889,10 @@ fn a_goodbye_not_taken_is_said_again() {
     let wire = Wire::default();
     let mut kept = Kept::new();
     for (answer, waits, said, reads) in [
-        (sys::MBEDTLS_ERR_SSL_WANT_WRITE, TlsWait::Send, 1, 0),
-        (sys::MBEDTLS_ERR_SSL_WANT_WRITE, TlsWait::Send, 2, 0),
-        (0, TlsWait::Recv, 3, 2),
-        (0, TlsWait::Recv, 3, 4),
+        (sys::MBEDTLS_ERR_SSL_WANT_WRITE, On::Send, 1, 0),
+        (sys::MBEDTLS_ERR_SSL_WANT_WRITE, On::Send, 2, 0),
+        (0, On::Recv, 3, 2),
+        (0, On::Recv, 3, 4),
     ] {
         lib.w().scripts = vec![
             ("close_notify", vec![Act::Return(answer)]),
@@ -903,7 +902,7 @@ fn a_goodbye_not_taken_is_said_again() {
         let r = with_io(&mut s, &id, &mut kept, &wire, |s, io| {
             s.shutdown(io, Goodbye::Mutual)
         });
-        assert_eq!((r, s.waits()), (Ok(Handshake::Waiting), waits));
+        assert_eq!(r, Ok(Farewell::Waits(waits)));
         assert_eq!(lib.w().made("close_notify").len(), said);
         assert_eq!(lib.w().made("read(").len(), reads);
     }
@@ -920,6 +919,6 @@ fn a_session_never_set_up_says_no_goodbye() {
     let r = with_io(&mut s, &id, &mut kept, &wire, |s, io| {
         s.shutdown(io, Goodbye::Mutual)
     });
-    assert_eq!(r, Ok(Handshake::Done));
+    assert_eq!(r, Ok(Farewell::Done));
     assert!(lib.w().calls.is_empty());
 }

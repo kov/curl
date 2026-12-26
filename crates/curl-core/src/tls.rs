@@ -455,12 +455,14 @@ pub trait TlsSession: Send {
     fn send<'b>(&mut self, io: &mut TlsIo<'_>, bytes: &'b [u8]) -> Result<TlsSent<'b>, SendFailed>;
 
     /// Move the goodbye on: the peer's close_notify read for, and ours
-    /// sent unless `goodbye` says only the peer's.
-    fn shutdown(&mut self, io: &mut TlsIo<'_>, goodbye: Goodbye) -> Result<Handshake, ErrorKind>;
+    /// sent unless `goodbye` says only the peer's. One call reads a
+    /// bounded amount of what the peer still sends. What it waits for is
+    /// in what it returns: `waits` is not asked for it.
+    fn shutdown(&mut self, io: &mut TlsIo<'_>, goodbye: Goodbye) -> Result<Farewell, ErrorKind>;
 
-    /// What its last call that could not go on waits for on the socket
-    /// (C's `io_need`): to read, or to write, which it may need while it
-    /// reads.
+    /// What its last handshake, read or send that could not go on waits
+    /// for on the socket (C's `io_need`): to read, or to write, which it
+    /// may need while it reads.
     fn waits(&self) -> TlsWait;
 
     /// It holds bytes it read and has not given out, which a poll of the
@@ -778,6 +780,41 @@ impl Goodbye {
     /// Ours is sent.
     pub fn sends(self) -> bool {
         self == Goodbye::Mutual
+    }
+}
+
+/// What one call moving a session's goodbye on came to. One that is not
+/// over says what it goes on with: there is no way to say it waits, and
+/// for nothing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[must_use]
+pub enum Farewell {
+    /// It is over: the goodbye is said, or cannot be.
+    Done,
+    /// It goes on once the socket can do this.
+    Waits(On),
+    /// The peer's data was read and dropped for as long as one call reads,
+    /// and each read gave some: the next call is to come at once, as what
+    /// is left may be inside the library, where a poll of the socket
+    /// cannot see it.
+    Reading,
+}
+
+/// What a step that waits needs of the socket: never nothing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum On {
+    /// To read.
+    Recv,
+    /// To write.
+    Send,
+}
+
+impl From<On> for TlsWait {
+    fn from(on: On) -> TlsWait {
+        match on {
+            On::Recv => TlsWait::Recv,
+            On::Send => TlsWait::Send,
+        }
     }
 }
 

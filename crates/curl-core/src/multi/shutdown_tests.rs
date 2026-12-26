@@ -650,7 +650,14 @@ fn room_for_a_host_closes_that_host_s_closing_connection() {
 /// A multi over a server at port 4 holding `talk`, and the fake TLS
 /// library a handle speaks to it with.
 fn over_tls(talk: &Conversation) -> (Multi, Wire, &'static crate::tls::fake::FakeTls) {
-    let clock = ManualClock::new().unwrap();
+    over_tls_at(talk, ManualClock::new().unwrap())
+}
+
+/// `over_tls`, its time `clock`'s.
+fn over_tls_at(
+    talk: &Conversation,
+    clock: ManualClock,
+) -> (Multi, Wire, &'static crate::tls::fake::FakeTls) {
     let at = SocketAddr::from(([127, 0, 0, 1], 4));
     let fake = FakeNet::new(clock.clone())
         .with_peer(at, Peer::Accepts)
@@ -706,6 +713,54 @@ fn a_tls_connection_says_goodbye_as_it_closes() {
     assert!(talk.received().ends_with(crate::tls::fake::CLOSE));
     assert_eq!((tls.log().closes_sent, tls.log().closes_heard), (1, 1));
     assert_eq!(m.shutdowns.len(), 0);
+    assert_eq!(wire.closed(), [1000]);
+}
+
+/// A goodbye that read all one call reads, more held inside the library,
+/// is moved on in the next pass at once: no poll of the socket, which has
+/// nothing, says there is more. C's over mbedTLS and Rustls waits for
+/// nothing there, until its time is out (DIVERGENCE.md).
+#[test]
+fn a_tls_goodbye_reads_on_what_its_library_holds() {
+    use crate::tls::fake::{FakeTls, WELCOME, records};
+    // The peer says nothing more: what the library holds is all there is.
+    let talk = Conversation::replies(&[WELCOME, &records(OK).unwrap()], false);
+    let (mut m, wire, _) = over_tls(&talk);
+    let tls: &'static FakeTls = Box::leak(Box::new(FakeTls::holding(3).unwrap()));
+    let mut ev = Rec::default();
+    let id = m.add(closing_tls(tls), (), &mut ev).unwrap();
+    by_perform(&mut m, id, &mut ev);
+    // The pass that closed it read once.
+    for left in [2, 1, 0] {
+        assert_eq!(m.shutdowns.len(), 1, "{left} calls of data left");
+        assert_eq!(m.timeout(), Some(Duration::ZERO), "{left} calls left");
+        m.perform(&mut ev).unwrap();
+    }
+    assert_eq!(m.shutdowns.len(), 0);
+    assert_eq!(wire.closed(), [1000]);
+}
+
+/// A peer that never stops sending holds up nothing but its own
+/// connection's close, and that no longer than a shutdown may take: each
+/// pass reads for one call and returns.
+#[test]
+fn a_peer_sending_without_end_keeps_a_goodbye_its_time_only() {
+    use crate::tls::fake::{FakeTls, WELCOME, records};
+    let talk = Conversation::replies(&[WELCOME, &records(OK).unwrap()], false);
+    let clock = ManualClock::new().unwrap();
+    let (mut m, wire, _) = over_tls_at(&talk, clock.clone());
+    let tls: &'static FakeTls = Box::leak(Box::new(FakeTls::holding(u32::MAX).unwrap()));
+    let mut ev = Rec::default();
+    let id = m.add(closing_tls(tls), (), &mut ev).unwrap();
+    by_perform(&mut m, id, &mut ev);
+    clock.advance(Duration::from_millis(1999));
+    for _ in 0..50 {
+        m.perform(&mut ev).unwrap();
+    }
+    assert_eq!(m.shutdowns.len(), 1, "within its time");
+    clock.advance(Duration::from_millis(2));
+    m.perform(&mut ev).unwrap();
+    assert_eq!(m.shutdowns.len(), 0, "out of time");
     assert_eq!(wire.closed(), [1000]);
 }
 

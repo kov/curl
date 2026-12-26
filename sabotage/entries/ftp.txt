@@ -145,11 +145,11 @@ file: crates/curl-core/src/conn/layer.rs
 witness: curl-core proto::ftp::tests::a_passive_ccc_hears_the_server_s_goodbye_and_says_none
 features: test-util debug-hooks
 --- old
-            if r != Ok(Handshake::Waiting) {
+            if matches!(r, Ok(Parting::Done) | Err(_)) {
                 drop(layers.remove(at));
             }
 --- new
-            if r != Ok(Handshake::Waiting) {}
+            if matches!(r, Ok(Parting::Done) | Err(_)) {}
 
 === a control connection whose state is unknown serves the next transfer
 file: crates/curl-core/src/proto/ftp.rs
@@ -309,16 +309,30 @@ witness: curl-core proto::ftp::tests::an_active_protected_data_connection_waits_
 file: crates/curl-core/src/proto/ftp.rs
 witness: curl-core proto::ftp::tests::a_ccc_s_shutdown_stalls_no_other_transfer
 --- old
-            Ok(crate::tls::Handshake::Waiting) => {
-                self.due = Some(deadline);
-                Ok(())
-            }
-            Ok(crate::tls::Handshake::Done) => {
-                self.clearing = None;
+            Ok(came @ (Parting::Waiting | Parting::Again)) => {
+                let read_on = came == Parting::Again;
 --- new
-            Ok(crate::tls::Handshake::Waiting) => self.clear_tls(cx, pc, carrier),
-            Ok(crate::tls::Handshake::Done) => {
-                self.clearing = None;
+            Ok(Parting::Waiting) => self.clear_tls(cx, pc, carrier),
+            Ok(came @ Parting::Again) => {
+                let read_on = came == Parting::Again;
+
+=== a CCC that read on waits for the socket to say more came
+file: crates/curl-core/src/proto/ftp.rs
+witness: curl-core proto::ftp::tests::a_ccc_reads_on_what_its_library_holds
+features: test-util
+--- old
+                let read_on = came == Parting::Again;
+--- new
+                let read_on = came == Parting::Done;
+
+=== a data connection's goodbye that read on waits for the socket
+file: crates/curl-core/src/proto/ftp/data.rs
+witness: curl-core proto::ftp::tests::an_upload_s_goodbye_reads_on_what_its_library_holds
+features: test-util
+--- old
+        if came == Parting::Again {
+--- new
+        if came == Parting::Done {
 
 === a data connection's next attempt arms no timer
 file: crates/curl-core/src/multi/state/connecting.rs
@@ -774,9 +788,9 @@ file: crates/curl-core/src/proto/ftp/data.rs
 witness: curl-core proto::ftp::tests::an_upload_s_goodbye_never_answered_ends_once_its_time_is_out
 features: test-util
 --- old
-            cx.side_shutdown_in(left);
+        cx.side_shutdown_in(left);
 --- new
-            let _ = left;
+        let _ = left;
 
 === FTP's filter is left out of the chain its login connects
 file: crates/curl-core/src/conn/chain.rs
@@ -1531,9 +1545,9 @@ file: crates/curl-core/src/proto/ftp/data.rs
 witness: curl-core proto::ftp::tests::the_data_connection_goes_through_the_socks_proxy
 features: test-util
 --- old
-stream.shutdown(cx, socket, Some(chain), &mut shut.layers)?
+stream.shutdown(cx, socket, Some(chain), &mut shut.layers)
 --- new
-stream.shutdown(cx, socket, Some(&*chain).filter(|_| false), &mut shut.layers)?
+stream.shutdown(cx, socket, Some(&*chain).filter(|_| false), &mut shut.layers)
 
 === a data connection's tunnel goes unsaid
 file: crates/curl-core/src/proto/ftp/data.rs

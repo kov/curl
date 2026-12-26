@@ -14,7 +14,7 @@ use curl_core::error::ErrorKind;
 use curl_core::options::{TlsMaxVersion, TlsMinVersion};
 use curl_core::tls::pin::{self, Pin};
 use curl_core::tls::{
-    Alpn, BindingNotes, BlockedWrite, Chosen, Goodbye, Handshake, RecvFailed, Retry, SendFailed,
+    Alpn, BindingNotes, BlockedWrite, Chosen, Farewell, Goodbye, On, RecvFailed, Retry, SendFailed,
     Text, TlsCx, TlsIdentity, TlsIo, TlsNative, TlsPeer, TlsPeerKind, TlsSent, TlsSession,
     TlsTicket, TlsWait,
 };
@@ -630,8 +630,8 @@ impl<G: Mbedtls> Session<G> {
         Ok(Shaken::Done(checked))
     }
 
-    /// The goodbye (`mbedtls_shutdown`): `Ok(true)` once over.
-    fn goodbye(&mut self, io: &mut TlsIo<'_>, goodbye: Goodbye) -> Result<bool, ErrorKind> {
+    /// The goodbye (`mbedtls_shutdown`).
+    fn goodbye(&mut self, io: &mut TlsIo<'_>, goodbye: Goodbye) -> Result<Farewell, ErrorKind> {
         if !self.sent_shutdown {
             // Only once.
             self.sent_shutdown = true;
@@ -643,14 +643,12 @@ impl<G: Mbedtls> Session<G> {
                 self.sent_shutdown = rc != sys::MBEDTLS_ERR_SSL_WANT_WRITE;
                 match rc {
                     0 => {}
-                    sys::MBEDTLS_ERR_SSL_PEER_CLOSE_NOTIFY => return Ok(true),
+                    sys::MBEDTLS_ERR_SSL_PEER_CLOSE_NOTIFY => return Ok(Farewell::Done),
                     sys::MBEDTLS_ERR_SSL_WANT_READ => {
-                        self.waits = TlsWait::Recv;
-                        return Ok(false);
+                        return Ok(Farewell::Waits(On::Recv));
                     }
                     sys::MBEDTLS_ERR_SSL_WANT_WRITE => {
-                        self.waits = TlsWait::Send;
-                        return Ok(false);
+                        return Ok(Farewell::Waits(On::Send));
                     }
                     rc => {
                         io.trace(format_args!("mbedtls_shutdown error {}", Hex(rc)));
@@ -677,18 +675,16 @@ impl<G: Mbedtls> Session<G> {
         }
         if rc > 0 {
             io.trace(format_args!("mbedtls_shutdown, still getting data"));
-            Ok(false)
+            Ok(Farewell::Reading)
         } else if rc == 0 || rc == sys::MBEDTLS_ERR_SSL_PEER_CLOSE_NOTIFY {
             io.trace(format_args!("mbedtls_shutdown done"));
-            Ok(true)
+            Ok(Farewell::Done)
         } else if rc == sys::MBEDTLS_ERR_SSL_WANT_READ {
             io.trace(format_args!("mbedtls_shutdown, need RECV"));
-            self.waits = TlsWait::Recv;
-            Ok(false)
+            Ok(Farewell::Waits(On::Recv))
         } else if rc == sys::MBEDTLS_ERR_SSL_WANT_WRITE {
             io.trace(format_args!("mbedtls_shutdown, need SEND"));
-            self.waits = TlsWait::Send;
-            Ok(false)
+            Ok(Farewell::Waits(On::Send))
         } else {
             io.trace(format_args!("mbedtls_shutdown error {}", Hex(rc)));
             Err(ErrorKind::RecvError)
@@ -861,20 +857,14 @@ where
         }
     }
 
-    fn shutdown(&mut self, io: &mut TlsIo<'_>, goodbye: Goodbye) -> Result<Handshake, ErrorKind> {
+    fn shutdown(&mut self, io: &mut TlsIo<'_>, goodbye: Goodbye) -> Result<Farewell, ErrorKind> {
         if !self.initialized || self.shut {
-            return Ok(Handshake::Done);
+            return Ok(Farewell::Done);
         }
         self.waits = TlsWait::Nothing;
         let done = self.goodbye(io, goodbye);
-        self.shut = !matches!(done, Ok(false));
-        done.map(|done| {
-            if done {
-                Handshake::Done
-            } else {
-                Handshake::Waiting
-            }
-        })
+        self.shut = matches!(done, Ok(Farewell::Done) | Err(_));
+        done
     }
 
     fn waits(&self) -> TlsWait {

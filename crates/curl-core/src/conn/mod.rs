@@ -2446,11 +2446,11 @@ impl Conn {
     pub(crate) fn goodbye(
         &mut self,
         cx: &mut dyn LayerCx,
-    ) -> Result<layer::Handshake, crate::error::ErrorKind> {
+    ) -> Result<layer::Parting, crate::error::ErrorKind> {
         use part::Part as _;
         match self.split() {
             (Some(session), Some(carrier)) => session.shutdown(cx, carrier),
-            _ => Ok(layer::Handshake::Done),
+            _ => Ok(layer::Parting::Done),
         }
     }
 

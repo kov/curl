@@ -694,3 +694,13 @@ witness: curl-openssl a_goodbye_the_socket_would_not_take_is_sent_once_it_does
 (sent() == 0 || self.notify_held)
 --- new
 (sent() == 0)
+
+=== an OpenSSL goodbye among the peer's data ends there
+file: crates/curl-openssl/src/ssl.rs
+witness: curl-openssl a_goodbye_reads_past_what_the_peer_still_sends
+--- old
+                Farewell::Reading
+            }
+--- new
+                Farewell::Done
+            }

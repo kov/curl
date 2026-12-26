@@ -16,6 +16,7 @@ use curl_alloc::TryArc;
 use crate::components::Component;
 use crate::conn::chain::{Chain, SetupPoint};
 use crate::conn::io::{Closer, Events, Net, Remote, Sock, Socket, SocketKey};
+use crate::conn::layer::Parting;
 use crate::conn::mux::Carrier;
 use crate::conn::shutdown::ConnSettings;
 use crate::conn::{ConnNumber, Dial, NetRoute, Peer, Stream};
@@ -783,21 +784,23 @@ impl DataConn {
             trace::info(cx, format_args!("shutdown timeout"));
             return Err(ErrorKind::OperationTimedout);
         }
-        let done = cx.as_second(|cx| {
+        let came = cx.as_second(|cx| {
             if !started {
                 crate::multi::mstate::trace(
                     cx,
                     format_args!("shutdown start on secondary connection"),
                 );
             }
-            Ok::<_, ErrorKind>(
-                stream.shutdown(cx, socket, Some(chain), &mut shut.layers)? == Handshake::Done,
-            )
+            stream.shutdown(cx, socket, Some(chain), &mut shut.layers)
         })?;
-        if !done {
-            cx.side_shutdown_in(left);
+        if came == Parting::Done {
+            return Ok(true);
         }
-        Ok(done)
+        if came == Parting::Again {
+            cx.mark_dirty();
+        }
+        cx.side_shutdown_in(left);
+        Ok(false)
     }
 
     /// Close it at once for the transfer (`Curl_conn_cf_discard_all`),

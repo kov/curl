@@ -12,7 +12,7 @@ use curl_alloc::OutOfMemory;
 use super::knobs::SocketKnobs;
 use super::layer::{
     Alive, Handshake, Layer, LayerAnswer, LayerCalls as _, LayerCx, LayerQuery, LayerStack,
-    SocketKept,
+    Parting, SocketKept,
 };
 use super::{RecvBuf, RecvFailed};
 use crate::components::Component;
@@ -118,7 +118,7 @@ impl Stream {
         cx: &mut dyn LayerCx,
         traced: Option<Component>,
         goodbye: crate::tls::Goodbye,
-    ) -> Result<Handshake, ErrorKind> {
+    ) -> Result<Parting, ErrorKind> {
         self.layers
             .clear_tls(self.socket.socket(), cx, traced, Some(&self.kept), goodbye)
     }
@@ -267,14 +267,13 @@ impl Stream {
         traced: Component,
         chain: Option<&super::chain::Chain>,
         shut: &mut super::layer::ShutLayers,
-    ) -> Result<Handshake, ErrorKind> {
+    ) -> Result<Parting, ErrorKind> {
         let (socket, kept) = (self.socket.socket(), Some(&self.kept));
-        if self
+        let layers = self
             .layers
-            .shutdown(socket, kept, traced, cx, chain, shut)?
-            == Handshake::Waiting
-        {
-            return Ok(Handshake::Waiting);
+            .shutdown(socket, kept, traced, cx, chain, shut)?;
+        if layers != Parting::Done {
+            return Ok(layers);
         }
         // The socket's own shutdown, said in its name as C's filter says
         // it (`cf_socket_shutdown`, `Curl_cshutdn_try_once_idx`).
@@ -282,7 +281,7 @@ impl Stream {
         cx.of(traced, format_args!("cf_socket_shutdown, fd={fd}"));
         self.drain();
         cx.of(traced, format_args!("shut down successfully"));
-        Ok(Handshake::Done)
+        Ok(Parting::Done)
     }
 
     /// What it waits on while it shuts down, `shut` of its layers done:

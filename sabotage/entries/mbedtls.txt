@@ -137,3 +137,11 @@ witness: curl-mbedtls tests::a_goodbye_not_taken_is_said_again
                 self.sent_shutdown = rc != sys::MBEDTLS_ERR_SSL_WANT_WRITE;
 --- new
                 self.sent_shutdown = true;
+
+=== an mbedTLS goodbye among the peer's data waits for the socket
+file: crates/curl-mbedtls/src/session.rs
+witness: curl-mbedtls tests::more::the_goodbye_reads_past_what_still_comes
+--- old
+            Ok(Farewell::Reading)
+--- new
+            Ok(Farewell::Waits(On::Recv))

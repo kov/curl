@@ -1881,7 +1881,8 @@ its removal from the multi among them: one owner and one closer, so no later tra
 connection can reach it, and one left unclosed is a socket dropped, which panics. FTP's `CCC` takes the control
 connection's own TLS off again (`LayerStack::clear_tls`, `Curl_ssl_cfilter_remove`): its
 session's goodbye is moved on (`tls::Goodbye`, mutual when active, only the server's read when
-passive) without blocking, in the time a shutdown has, and its layer goes once the goodbye is
+passive) without blocking, a try as the socket is ready or at once after one that read on
+(`Parting::Again`), in the time a shutdown has, and its layer goes once the goodbye is
 over or has failed; what follows on the connection, its end among it, is in clear.
 
 A QUIC connection dialed straight to its peer is `Transport::Datagram`: its socket alone
@@ -4269,10 +4270,18 @@ nothing more once GOAWAY is out, so a connection whose transfers are done takes 
 HTTP/3 session's goodbye is not waited on: the datagram connection closes after the pass.
 
 **Shutdown.** A TLS layer's `shutdown` is its session's: the discard's one try, then the
-multi's `ShutdownSet` until the peer's goodbye or the connection's 2 s. OpenSSL's is
-`ossl_shutdown` with C's `send_shutdown` set, once, and only after a handshake that was done: it
-reads first for a close_notify the peer sent, and sends nothing to a peer that closed after it;
-else it sends close_notify (`SSL_shutdown`) and reads for the peer's, waiting as the read or the
+multi's `ShutdownSet` until the peer's goodbye or the connection's 2 s. What a call of it came
+to is a `tls::Farewell`: done, waiting on a named way of the socket (`On`, which has no
+"nothing"), or `Reading`, the peer's data read for as long as one call reads. The layer keeps it
+as what it waits for in place of its session's `waits`. After `Reading` the pass is
+`Parting::Again`, and the next runs at once, as what is left may be inside the library: the set
+is marked dirty (`Tried::Again`), or the transfer whose data connection or `CCC` it is. Each pass
+reads a bounded amount and the shutdown's time still ends it, so a peer that never stops sending
+holds up nothing else.
+
+OpenSSL's is `ossl_shutdown` with C's `send_shutdown` set, once, and only after a handshake that
+was done: it reads first for a close_notify the peer sent, and sends nothing to a peer that
+closed after it; else it sends close_notify (`SSL_shutdown`) and reads for the peer's, waiting as the read or the
 send says; a read that fails ends it. An aborted transfer's connection is terminated by §4.6's
 discard and says nothing, as a goodbye would tell the server the transfer went well. So
 close_notify goes on every graceful close, as the reference sends it: after the server's own

@@ -10,7 +10,7 @@
 //! connection asks its pieces from the top: the session, then the layers.
 
 use super::io::Events;
-use super::layer::{Alive, Handshake, LayerAnswer, LayerCx, LayerQuery};
+use super::layer::{Alive, Handshake, LayerAnswer, LayerCx, LayerQuery, Parting};
 use crate::components::Component;
 use crate::error::ErrorKind;
 
@@ -53,8 +53,8 @@ pub(crate) trait Part<B: Lower> {
     /// Move its goodbye on: say it to the peer, which may take more than
     /// one pass (TLS's close_notify), or a frame that goes as it can
     /// (HTTP/2's GOAWAY).
-    fn shutdown(&mut self, _cx: &mut dyn LayerCx, _below: B) -> Result<Handshake, ErrorKind> {
-        Ok(Handshake::Done)
+    fn shutdown(&mut self, _cx: &mut dyn LayerCx, _below: B) -> Result<Parting, ErrorKind> {
+        Ok(Parting::Done)
     }
 
     /// Send the peer what keeps the connection alive, if it has such a

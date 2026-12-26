@@ -13,7 +13,7 @@ use crate::bufq::{ChunkQueue, Passed};
 use crate::components::Component;
 use crate::conn::io::{Events, Recv, Sent};
 use crate::conn::layer::LayerCalls as _;
-use crate::conn::layer::{Alive, Handshake, LayerCx, Lower as _, Part as ConnPart};
+use crate::conn::layer::{Alive, LayerCx, Lower as _, Part as ConnPart, Parting};
 use crate::conn::mux::{Carrier, Routes};
 use crate::error::ErrorKind;
 use crate::error::UrlErrorKind;
@@ -860,20 +860,20 @@ impl<'a> ConnPart<Carrier<'a>> for H2Conn {
         &mut self,
         cx: &mut dyn LayerCx,
         mut below: Carrier<'a>,
-    ) -> Result<Handshake, ErrorKind> {
+    ) -> Result<Parting, ErrorKind> {
         if self.shut {
-            return Ok(Handshake::Done);
+            return Ok(Parting::Done);
         }
         let passed = self.shutdown_pass(cx, &mut below);
         self.shut = passed != Ok(false);
         match passed {
             Ok(true) => {
                 cx.of(Component::Http2, format_args!("shut down successfully"));
-                Ok(Handshake::Done)
+                Ok(Parting::Done)
             }
             Ok(false) => {
                 cx.of(Component::Http2, format_args!("shut down not done yet"));
-                Ok(Handshake::Waiting)
+                Ok(Parting::Waiting)
             }
             Err(kind) => {
                 let code = kind.number();

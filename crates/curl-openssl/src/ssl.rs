@@ -17,11 +17,11 @@ use curl_core::conn::io::Recv;
 use curl_core::error::ErrorKind;
 use curl_core::options::{SslOptions, TlsMaxVersion, TlsMinVersion};
 use curl_core::tls::{
-    Alpn, BlockedWrite, CaDefaults, Checked, Chosen, Deferred, DriveCall, FreshQuicTls, Goodbye,
-    Handshake, Hashes, KeyLog, PeerUntil, QuicContextSetup, QuicTls, QuicheTls, RecordWait,
-    RecvFailed, Retry, SendFailed, Shaken, SharedKeyLog, SystemStore, TlsBackend, TlsCx,
-    TlsIdentity, TlsIo, TlsKind, TlsNative, TlsPeer, TlsPeerKind, TlsSent, TlsSession, TlsShared,
-    TlsSupport, TlsTicket, TlsWait,
+    Alpn, BlockedWrite, CaDefaults, Checked, Chosen, Deferred, DriveCall, Farewell, FreshQuicTls,
+    Goodbye, Handshake, Hashes, KeyLog, On, PeerUntil, QuicContextSetup, QuicTls, QuicheTls,
+    RecordWait, RecvFailed, Retry, SendFailed, Shaken, SharedKeyLog, SystemStore, TlsBackend,
+    TlsCx, TlsIdentity, TlsIo, TlsKind, TlsNative, TlsPeer, TlsPeerKind, TlsSent, TlsSession,
+    TlsShared, TlsSupport, TlsTicket, TlsWait,
 };
 use curl_os::error::ErrorText;
 use openssl_sys::{SSL, SSL_CTX, SSL_SESSION};
@@ -1993,21 +1993,17 @@ impl TlsSession for Session {
 
     /// The goodbye (`ossl_shutdown`): only for a handshake that was
     /// done, once; the bytes it holds are given up as it waits or ends.
-    fn shutdown(&mut self, io: &mut TlsIo<'_>, goodbye: Goodbye) -> Result<Handshake, ErrorKind> {
+    fn shutdown(&mut self, io: &mut TlsIo<'_>, goodbye: Goodbye) -> Result<Farewell, ErrorKind> {
         if !self.step.done() || self.shut {
-            return Ok(Handshake::Done);
+            return Ok(Farewell::Done);
         }
         self.waits = TlsWait::Nothing;
-        let done = self.goodbye(io, goodbye);
-        self.shut = done;
-        if done || self.waits != TlsWait::Nothing {
+        let came = self.goodbye(io, goodbye);
+        self.shut = came == Farewell::Done;
+        if came != Farewell::Reading {
             self.flags.input_pending = false;
         }
-        Ok(if done {
-            Handshake::Done
-        } else {
-            Handshake::Waiting
-        })
+        Ok(came)
     }
 
     fn waits(&self) -> TlsWait {
@@ -2281,9 +2277,8 @@ impl Session {
     /// One try at the goodbye (`ossl_shutdown`): the peer's close_notify
     /// read first if it came, which ends one that sends none, and nothing
     /// sent to a peer that closed after it; then ours, unless `goodbye`
-    /// sends none, then the peer's waited for. Done, or waiting for what
-    /// `waits` says.
-    fn goodbye(&mut self, io: &mut TlsIo<'_>, goodbye: Goodbye) -> bool {
+    /// sends none, then the peer's waited for.
+    fn goodbye(&mut self, io: &mut TlsIo<'_>, goodbye: Goodbye) -> Farewell {
         let ssl = self.ssl().as_ptr();
         let mut buf = [0u8; 1024];
         let mut read = |s: &mut Session, io: &mut TlsIo<'_>| s.read_into(io, &mut buf);
@@ -2311,18 +2306,18 @@ impl Session {
                 // OpenSSL forbids any more I/O after these; a peer's
                 // close_notify is `SSL_ERROR_ZERO_RETURN`, below.
                 fatal(io, "fatal recv before send", err, below);
-                return true;
+                return Farewell::Done;
             }
             if matches!((nread, err), (0, openssl_sys::SSL_ERROR_ZERO_RETURN)) {
                 if !goodbye.sends() {
                     io.trace(format_args!("SSL shutdown received, not sending"));
-                    return true;
+                    return Farewell::Done;
                 }
                 if !io.peer_alive() {
                     // It closed after its close_notify: it wants none of ours.
                     self.flags.peer_closed = true;
                     io.trace(format_args!("peer closed connection"));
-                    return true;
+                    return Farewell::Done;
                 }
             }
         }
@@ -2338,7 +2333,7 @@ impl Session {
             self.notify_held = false;
             if rc == 1 {
                 io.trace(format_args!("SSL shutdown finished"));
-                return true;
+                return Farewell::Done;
             }
             // Nought is a shutdown still under way, which OpenSSL has no
             // error for.
@@ -2348,14 +2343,13 @@ impl Session {
                     openssl_sys::SSL_ERROR_WANT_WRITE => {
                         io.trace(format_args!("SSL shutdown still wants to send"));
                         self.notify_held = true;
-                        self.waits = TlsWait::Send;
-                        return false;
+                        return Farewell::Waits(On::Send);
                     }
                     openssl_sys::SSL_ERROR_WANT_READ => {}
                     // No more I/O on the session after the others.
                     err => {
                         fatal(io, "ignore send error", err, below);
-                        return true;
+                        return Farewell::Done;
                     }
                 }
             }
@@ -2378,7 +2372,7 @@ impl Session {
             // a passive CCC is documented not to send: DIVERGENCE.md.
             openssl_sys::SSL_ERROR_ZERO_RETURN if !goodbye.sends() => {
                 io.trace(format_args!("SSL shutdown received, not sending"));
-                true
+                Farewell::Done
             }
             openssl_sys::SSL_ERROR_ZERO_RETURN => {
                 // SAFETY: the session's SSL, its BIO reaching `io`.
@@ -2388,17 +2382,20 @@ impl Session {
                 } else {
                     io.trace(format_args!("SSL shutdown not received, but closed"));
                 }
-                true
+                Farewell::Done
             }
-            openssl_sys::SSL_ERROR_NONE | openssl_sys::SSL_ERROR_WANT_READ => {
+            // Data, ten reads of it.
+            openssl_sys::SSL_ERROR_NONE => {
                 io.trace(format_args!("SSL shutdown sent, want receive"));
-                self.waits = TlsWait::Recv;
-                false
+                Farewell::Reading
+            }
+            openssl_sys::SSL_ERROR_WANT_READ => {
+                io.trace(format_args!("SSL shutdown sent, want receive"));
+                Farewell::Waits(On::Recv)
             }
             openssl_sys::SSL_ERROR_WANT_WRITE => {
                 io.trace(format_args!("SSL shutdown send blocked"));
-                self.waits = TlsWait::Send;
-                false
+                Farewell::Waits(On::Send)
             }
             err => {
                 // It closed without its close_notify.
@@ -2417,7 +2414,7 @@ impl Session {
                         text::ssl_error(err)
                     ));
                 }
-                true
+                Farewell::Done
             }
         }
     }

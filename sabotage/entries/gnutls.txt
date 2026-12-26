@@ -249,16 +249,13 @@ witness: curl-gnutls tests::a_renegotiation_is_refused
 --- new
             let _not = &self;
 
-=== a goodbye among the peer's data waits for nothing
+=== a GnuTLS goodbye among the peer's data waits for the socket
 file: crates/curl-gnutls/src/session.rs
-witness: curl-gnutls tests::a_goodbye_waits_to_read_past_the_peer_s_data
+witness: curl-gnutls tests::a_goodbye_reads_past_the_peer_s_data_ten_reads_at_a_time
 --- old
-            self.waits = TlsWait::Recv;
-            Ok(false)
-        } else if nread == 0 {
+            Ok(Farewell::Reading)
 --- new
-            Ok(false)
-        } else if nread == 0 {
+            Ok(Farewell::Waits(On::Recv))
 
 === early data is prepared for a session resumed that asks for none
 file: crates/curl-gnutls/src/session.rs

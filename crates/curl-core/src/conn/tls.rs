@@ -12,13 +12,13 @@ use std::num::NonZeroUsize;
 use curl_alloc::{OutOfMemory, TryVec as _, try_box};
 
 use super::io::{Events, Recv, Sent};
-use super::layer::{Below, Handshake, Layer, LayerAnswer, LayerCx, LayerQuery, Part};
+use super::layer::{Below, Handshake, Layer, LayerAnswer, LayerCx, LayerQuery, Part, Parting};
 use crate::components::Component;
 use crate::conn::layer::LayerCalls as _;
 use crate::error::ErrorKind;
 use crate::tls::{
-    Checked, OwnSessions, Published, RecvFailed, SendFailed, SessionPeer, Shaken, TlsIo, TlsSent,
-    TlsSession, TlsTicket, TlsWait, Watch,
+    Checked, Farewell, OwnSessions, Published, RecvFailed, SendFailed, SessionPeer, Shaken, TlsIo,
+    TlsSent, TlsSession, TlsTicket, TlsWait, Watch,
 };
 
 pub(crate) struct TlsLayer {
@@ -40,6 +40,10 @@ pub(crate) struct TlsLayer {
     /// HTTPS proxy's (`SSL-PROXY`).
     filter: Component,
     peer_state: PeerState,
+    /// What its goodbye came to when last moved on, once begun: from then
+    /// on the layer waits for what that says, whatever its session's last
+    /// read or write waited for.
+    farewell: Option<Farewell>,
 }
 
 /// Where the session's handshake and the check of its peer are (C's
@@ -127,7 +131,37 @@ impl TlsLayer {
             own,
             filter,
             peer_state: PeerState::Shaking,
+            farewell: None,
         })?)
+    }
+
+    /// What it waits for on the socket: its goodbye, once begun, or else
+    /// its session.
+    fn waits(&self) -> TlsWait {
+        match self.farewell {
+            None => self.session.waits(),
+            Some(Farewell::Done) => TlsWait::Nothing,
+            Some(Farewell::Waits(on)) => on.into(),
+            // Run again at once, whatever the socket says; and it reads.
+            Some(Farewell::Reading) => TlsWait::Recv,
+        }
+    }
+
+    /// Move the open session's goodbye on, as `goodbye` says.
+    fn part(
+        &mut self,
+        cx: &mut dyn LayerCx,
+        below: Below<'_>,
+        goodbye: crate::tls::Goodbye,
+    ) -> Result<Parting, ErrorKind> {
+        let came = self.call(cx, below, |session, io| session.shutdown(io, goodbye));
+        // One that failed is over.
+        self.farewell = Some(came.unwrap_or(Farewell::Done));
+        came.map(|farewell| match farewell {
+            Farewell::Done => Parting::Done,
+            Farewell::Waits(_) => Parting::Waiting,
+            Farewell::Reading => Parting::Again,
+        })
     }
 
     /// Call `f` with the session and what it reaches for one call; what
@@ -293,7 +327,7 @@ impl Part<Below<'_>> for TlsLayer {
     /// What the session waits for replaces what the transfer wants
     /// (`Curl_ssl_adjust_pollset`'s `set_out_only` and `set_in_only`).
     fn adjust_pollset(&self, wanted: Events) -> Events {
-        match self.session.waits() {
+        match self.waits() {
             TlsWait::Nothing => wanted,
             TlsWait::Recv => Events::IN,
             TlsWait::Send => Events::OUT,
@@ -302,7 +336,7 @@ impl Part<Below<'_>> for TlsLayer {
 
     /// What the session waits for, said as C's filter says it.
     fn pollset_said(&self) -> Option<Events> {
-        match self.session.waits() {
+        match self.waits() {
             TlsWait::Nothing => None,
             TlsWait::Recv => Some(Events::IN),
             TlsWait::Send => Some(Events::OUT),
@@ -330,19 +364,17 @@ impl Part<Below<'_>> for TlsLayer {
         Some(self.filter)
     }
 
-    fn shutdown(&mut self, cx: &mut dyn LayerCx, below: Below<'_>) -> Result<Handshake, ErrorKind> {
+    fn shutdown(&mut self, cx: &mut dyn LayerCx, below: Below<'_>) -> Result<Parting, ErrorKind> {
         // Only a session whose handshake is done says goodbye; one still
         // shaking, put off or failed is left as it is, unsaid
         // (`ssl_cf_shutdown`), and so is one whose read or write failed
         // after, which C's says goodbye to.
         if !matches!(self.peer_state, PeerState::Open { .. }) {
-            return Ok(Handshake::Done);
+            return Ok(Parting::Done);
         }
-        let r = self.call(cx, below, |session, io| {
-            session.shutdown(io, crate::tls::Goodbye::Mutual)
-        });
+        let r = self.part(cx, below, crate::tls::Goodbye::Mutual);
         let (code, done) = match &r {
-            Ok(done) => (0, u8::from(*done == Handshake::Done)),
+            Ok(came) => (0, u8::from(*came == Parting::Done)),
             Err(kind) => (kind.number(), 0),
         };
         cx.of(
@@ -358,10 +390,8 @@ impl Part<Below<'_>> for TlsLayer {
             LayerQuery::TlsNative if origin => Some(LayerAnswer::TlsNative(&self.natives)),
             LayerQuery::TlsNative => None,
             LayerQuery::Alpn => Some(LayerAnswer::Alpn(self.session.chosen(), self.filter)),
-            LayerQuery::TlsWaits if origin => Some(LayerAnswer::TlsWaits(self.session.waits())),
-            LayerQuery::ProxyTlsWaits if !origin => {
-                Some(LayerAnswer::TlsWaits(self.session.waits()))
-            }
+            LayerQuery::TlsWaits if origin => Some(LayerAnswer::TlsWaits(self.waits())),
+            LayerQuery::ProxyTlsWaits if !origin => Some(LayerAnswer::TlsWaits(self.waits())),
             LayerQuery::TlsWaits | LayerQuery::ProxyTlsWaits => None,
             LayerQuery::TlsDeferred if origin => match self.peer_state {
                 PeerState::Awaiting { .. } | PeerState::Going { .. } => {
@@ -506,15 +536,15 @@ impl Layer for TlsLayer {
         cx: &mut dyn LayerCx,
         below: Below<'_>,
         goodbye: crate::tls::Goodbye,
-    ) -> Option<Result<Handshake, ErrorKind>> {
+    ) -> Option<Result<Parting, ErrorKind>> {
         if self.filter != Component::Ssl {
             return None;
         }
         // Only an open session says goodbye, as in `shutdown`.
         if !matches!(self.peer_state, PeerState::Open { .. }) {
-            return Some(Ok(Handshake::Done));
+            return Some(Ok(Parting::Done));
         }
-        Some(self.call(cx, below, |session, io| session.shutdown(io, goodbye)))
+        Some(self.part(cx, below, goodbye))
     }
 }
 
@@ -545,8 +575,8 @@ mod tests {
             &mut self,
             _: &mut TlsIo<'_>,
             _: crate::tls::Goodbye,
-        ) -> Result<Handshake, ErrorKind> {
-            Ok(Handshake::Done)
+        ) -> Result<Farewell, ErrorKind> {
+            Ok(Farewell::Done)
         }
         fn waits(&self) -> TlsWait {
             self.1
@@ -688,9 +718,9 @@ mod tests {
             &mut self,
             _: &mut TlsIo<'_>,
             _: crate::tls::Goodbye,
-        ) -> Result<Handshake, ErrorKind> {
+        ) -> Result<Farewell, ErrorKind> {
             assert!(!self.unsaid, "a goodbye said before the handshake is done");
-            Ok(Handshake::Done)
+            Ok(Farewell::Done)
         }
         fn waits(&self) -> TlsWait {
             TlsWait::Nothing
@@ -833,6 +863,7 @@ mod tests {
     struct Answering {
         recv: Ends,
         send: Ends,
+        farewell: Farewell,
         reached: std::sync::Arc<curl_alloc::Lock<Vec<&'static str>>>,
     }
 
@@ -893,9 +924,9 @@ mod tests {
             &mut self,
             _: &mut TlsIo<'_>,
             _: crate::tls::Goodbye,
-        ) -> Result<Handshake, ErrorKind> {
+        ) -> Result<Farewell, ErrorKind> {
             self.reach("shutdown");
-            Ok(Handshake::Done)
+            Ok(self.farewell)
         }
         fn waits(&self) -> TlsWait {
             TlsWait::Nothing
@@ -922,11 +953,29 @@ mod tests {
         answering_over(None, recv, send, f)
     }
 
+    /// `answering`, the session's goodbye coming to `farewell`.
+    fn saying(
+        farewell: Farewell,
+        f: impl FnOnce(&mut dyn Layer, Below<'_>, &mut Noting),
+    ) -> Vec<&'static str> {
+        answered(None, Ends::Fine, Ends::Fine, farewell, f)
+    }
+
     /// `answering`, the layer over `under` if there is one.
     fn answering_over(
         under: Option<Box<dyn Layer>>,
         recv: Ends,
         send: Ends,
+        f: impl FnOnce(&mut dyn Layer, Below<'_>, &mut Noting),
+    ) -> Vec<&'static str> {
+        answered(under, recv, send, Farewell::Done, f)
+    }
+
+    fn answered(
+        under: Option<Box<dyn Layer>>,
+        recv: Ends,
+        send: Ends,
+        farewell: Farewell,
         f: impl FnOnce(&mut dyn Layer, Below<'_>, &mut Noting),
     ) -> Vec<&'static str> {
         let clock = ManualClock::new().unwrap();
@@ -939,6 +988,7 @@ mod tests {
         let session = Answering {
             recv,
             send,
+            farewell,
             reached: std::sync::Arc::clone(&reached),
         };
         let mut layers: Vec<Box<dyn Layer>> = under.into_iter().collect();
@@ -967,9 +1017,9 @@ mod tests {
         assert!(layer.recv(cx, below.reborrow(), &mut out).is_err());
         assert!(layer.send(cx, below.reborrow(), b"ab").is_err());
         assert!(!layer.data_pending(below.reborrow()));
-        assert_eq!(layer.shutdown(cx, below.reborrow()), Ok(Handshake::Done));
+        assert_eq!(layer.shutdown(cx, below.reborrow()), Ok(Parting::Done));
         let cleared = layer.clear_tls(cx, below, crate::tls::Goodbye::Mutual);
-        assert_eq!(cleared, Some(Ok(Handshake::Done)));
+        assert_eq!(cleared, Some(Ok(Parting::Done)));
         // Its connection serves no request again, and the failure was
         // the transfer's as it came: none is kept to name.
         assert_eq!(layer.query(LayerQuery::Spent), Some(LayerAnswer::Spent));
@@ -990,6 +1040,7 @@ mod tests {
         let session = Answering {
             recv: Ends::Fine,
             send: Ends::Fine,
+            farewell: Farewell::Done,
             reached: std::sync::Arc::clone(&reached),
         };
         let mut layer = TlsLayer::boxed(
@@ -1002,7 +1053,7 @@ mod tests {
         .unwrap();
         let below = Below::new(&mut [], &*socket);
         let cleared = layer.clear_tls(&mut Noting(None), below, crate::tls::Goodbye::Mutual);
-        assert_eq!(cleared, Some(Ok(Handshake::Done)));
+        assert_eq!(cleared, Some(Ok(Parting::Done)));
         assert!(!reached.lock().unwrap().contains(&"shutdown"));
     }
 
@@ -1056,7 +1107,7 @@ mod tests {
             let got = layer.recv(cx, below.reborrow(), &mut out).unwrap();
             assert_eq!(got, Recv::Data(NonZeroUsize::MIN));
             assert_eq!(layer.query(LayerQuery::Spent), None);
-            assert_eq!(layer.shutdown(cx, below), Ok(Handshake::Done));
+            assert_eq!(layer.shutdown(cx, below), Ok(Parting::Done));
         });
         assert_eq!(reached, ["recv", "recv", "shutdown"]);
         let reached = answering(Ends::Fine, Ends::FailsOnce, |layer, mut below, cx| {
@@ -1064,7 +1115,7 @@ mod tests {
             let sent = layer.send(cx, below.reborrow(), b"ab").unwrap();
             assert_eq!(sent, Sent::Bytes(NonZeroUsize::new(2).unwrap()));
             assert_eq!(layer.query(LayerQuery::Spent), None);
-            assert_eq!(layer.shutdown(cx, below), Ok(Handshake::Done));
+            assert_eq!(layer.shutdown(cx, below), Ok(Parting::Done));
         });
         assert_eq!(reached, ["send", "send", "shutdown"]);
     }
@@ -1078,9 +1129,30 @@ mod tests {
             let sent = layer.send(cx, below.reborrow(), b"ab").unwrap();
             assert_eq!(sent, Sent::Bytes(NonZeroUsize::new(2).unwrap()));
             assert_eq!(layer.query(LayerQuery::Spent), None);
-            assert_eq!(layer.shutdown(cx, below), Ok(Handshake::Done));
+            assert_eq!(layer.shutdown(cx, below), Ok(Parting::Done));
         });
         assert_eq!(reached, ["send", "send", "shutdown"]);
+    }
+
+    /// A goodbye not over waits for what it says itself, not for what the
+    /// session's last read or write did, and one that read on is to run
+    /// again at once.
+    #[test]
+    fn a_goodbye_not_over_says_what_it_goes_on_with() {
+        use crate::tls::On;
+        for (farewell, parting, events) in [
+            (Farewell::Waits(On::Send), Parting::Waiting, Events::OUT),
+            (Farewell::Waits(On::Recv), Parting::Waiting, Events::IN),
+            (Farewell::Reading, Parting::Again, Events::IN),
+        ] {
+            let reached = saying(farewell, |layer, below, cx| {
+                assert_eq!(layer.adjust_pollset(Events::NONE), Events::NONE);
+                assert_eq!(layer.shutdown(cx, below), Ok(parting));
+                assert_eq!(layer.adjust_pollset(Events::NONE), events);
+                assert_eq!(layer.pollset_said(), Some(events));
+            });
+            assert_eq!(reached, ["shutdown"]);
+        }
     }
 
     /// A session put off is said no goodbye, nor is one whose handshake
@@ -1093,7 +1165,7 @@ mod tests {
             ..Deferring::default()
         };
         deferring(unsaid, |layer, below, cx| {
-            assert_eq!(layer.shutdown(cx, below), Ok(Handshake::Done));
+            assert_eq!(layer.shutdown(cx, below), Ok(Parting::Done));
         });
         let failed = Deferring {
             most: 4,
@@ -1103,7 +1175,7 @@ mod tests {
         };
         deferring(failed, |layer, mut below, cx| {
             assert!(layer.send(cx, below.reborrow(), b"ab").is_err());
-            assert_eq!(layer.shutdown(cx, below), Ok(Handshake::Done));
+            assert_eq!(layer.shutdown(cx, below), Ok(Parting::Done));
         });
         let open = Deferring {
             most: 4,
@@ -1111,7 +1183,7 @@ mod tests {
         };
         deferring(open, |layer, mut below, cx| {
             layer.send(cx, below.reborrow(), b"ab").unwrap();
-            assert_eq!(layer.shutdown(cx, below), Ok(Handshake::Done));
+            assert_eq!(layer.shutdown(cx, below), Ok(Parting::Done));
         });
     }
 
@@ -1288,8 +1360,8 @@ mod tests {
             &mut self,
             _: &mut TlsIo<'_>,
             _: crate::tls::Goodbye,
-        ) -> Result<Handshake, ErrorKind> {
-            Ok(Handshake::Done)
+        ) -> Result<Farewell, ErrorKind> {
+            Ok(Farewell::Done)
         }
         fn waits(&self) -> TlsWait {
             TlsWait::Nothing

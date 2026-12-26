@@ -14,7 +14,7 @@ use curl_core::options::{EchMode, TlsMaxVersion, TlsMinVersion};
 use curl_core::report::CertInfo;
 use curl_core::tls::pin::{self, Pin};
 use curl_core::tls::{
-    Alpn, BindingNotes, Chosen, Goodbye, Handshake, RecvFailed, SendFailed, SharedKeyLog, Text,
+    Alpn, BindingNotes, Chosen, Farewell, Goodbye, On, RecvFailed, SendFailed, SharedKeyLog, Text,
     TlsIdentity, TlsIo, TlsNative, TlsPeer, TlsSent, TlsSession, TlsWait,
 };
 use curl_core::tls::{Checked, PeerName, Residual, Residuals, Shaken, TlsCx};
@@ -893,8 +893,8 @@ impl<G: Rustls> Session<G> {
         }
     }
 
-    /// The goodbye (`cr_shutdown`): `Ok(true)` once over.
-    fn goodbye(&mut self, io: &mut TlsIo<'_>, goodbye: Goodbye) -> Result<bool, ErrorKind> {
+    /// The goodbye (`cr_shutdown`).
+    fn goodbye(&mut self, io: &mut TlsIo<'_>, goodbye: Goodbye) -> Result<Farewell, ErrorKind> {
         if !self.sent_shutdown {
             // Only once.
             self.sent_shutdown = true;
@@ -903,10 +903,7 @@ impl<G: Rustls> Session<G> {
             }
         }
         match self.flush_records(io) {
-            Ok(Flushed::Again) => {
-                self.waits = TlsWait::Send;
-                return Ok(false);
-            }
+            Ok(Flushed::Again) => return Ok(Farewell::Waits(On::Send)),
             Ok(Flushed::Done) => {}
             Err(kind) => {
                 io.trace(format_args!("shutdown send failed: {}", kind.number()));
@@ -922,16 +919,14 @@ impl<G: Rustls> Session<G> {
             }
         }
         match last {
-            Ok(Got::Again) => {
-                self.waits = TlsWait::Recv;
-                Ok(false)
-            }
+            Ok(Got::Again) => Ok(Farewell::Waits(On::Recv)),
             Err(kind) => {
                 io.trace(format_args!("shutdown, error: {}", kind.number()));
                 Err(kind)
             }
             // The peer's close_notify read: done.
-            Ok(Got::Bytes(n)) => Ok(n == 0),
+            Ok(Got::Bytes(0)) => Ok(Farewell::Done),
+            Ok(Got::Bytes(_)) => Ok(Farewell::Reading),
         }
     }
 }
@@ -1015,20 +1010,14 @@ impl<G: Rustls> TlsSession for Session<G> {
         }
     }
 
-    fn shutdown(&mut self, io: &mut TlsIo<'_>, goodbye: Goodbye) -> Result<Handshake, ErrorKind> {
+    fn shutdown(&mut self, io: &mut TlsIo<'_>, goodbye: Goodbye) -> Result<Farewell, ErrorKind> {
         if self.conn.is_none() || self.shut {
-            return Ok(Handshake::Done);
+            return Ok(Farewell::Done);
         }
         self.waits = TlsWait::Nothing;
         let done = self.goodbye(io, goodbye);
-        self.shut = !matches!(done, Ok(false));
-        done.map(|done| {
-            if done {
-                Handshake::Done
-            } else {
-                Handshake::Waiting
-            }
-        })
+        self.shut = matches!(done, Ok(Farewell::Done) | Err(_));
+        done
     }
 
     fn waits(&self) -> TlsWait {

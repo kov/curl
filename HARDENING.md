@@ -175,7 +175,10 @@ than the bytes it handed down (`TlsLayer::send`).
 "Asked for" is not "done". A handshake or a goodbye that would block was marked as made, and the
 next step passed over it: a renegotiation was left half done, a goodbye never sent. A step's
 state says under way, with what it waits for, and only the call that ends it says done. A result
-that can be `Waiting` is matched on it, never taken as `Ok(_)`.
+that can be `Waiting` is matched on it, never taken as `Ok(_)`. What it waits for is in the result,
+in a type with no "nothing": two TLS backends returned "not done" with no wait set, and the goodbye
+stalled until its time was out. `tls::Farewell` waits on a way of the socket or says it read on,
+which runs it again: bytes already inside a library make no socket event.
 
 ### The peer does not choose how long we work
 

@@ -7,7 +7,7 @@ use crate::conn::io::Events;
 use crate::conn::io::{Recv, Sent};
 use crate::libraries::{Libraries, Library, SharedLibraries};
 use crate::tls::fake::{self, CLOSE, FINISHED, FakeTls, HELLO, WELCOME};
-use crate::tls::{Handshake, TlsPeerKind, fake::FakeLog};
+use crate::tls::{TlsPeerKind, fake::FakeLog};
 use curl_alloc::TryArc;
 use std::io;
 
@@ -1226,8 +1226,8 @@ impl crate::tls::TlsSession for SayingSession {
         &mut self,
         _: &mut crate::tls::TlsIo<'_>,
         _: crate::tls::Goodbye,
-    ) -> Result<Handshake, ErrorKind> {
-        Ok(Handshake::Done)
+    ) -> Result<crate::tls::Farewell, ErrorKind> {
+        Ok(crate::tls::Farewell::Done)
     }
 
     fn waits(&self) -> crate::tls::TlsWait {

@@ -19,7 +19,7 @@ use curl_core::options::{SslOptions, TlsMaxVersion, TlsMinVersion};
 use curl_core::time::Instant;
 use curl_core::tls::pin::{self, Pin};
 use curl_core::tls::{
-    Alpn, BindingNotes, Chosen, Goodbye, Handshake, RecvFailed, SendFailed, TlsCx, TlsIdentity,
+    Alpn, BindingNotes, Chosen, Farewell, Goodbye, On, RecvFailed, SendFailed, TlsCx, TlsIdentity,
     TlsIo, TlsNative, TlsPeer, TlsPeerKind, TlsSent, TlsSession, TlsShared, TlsWait,
 };
 use curl_core::tls::{Checked, PeerName, Residuals, Shaken};
@@ -1232,22 +1232,15 @@ impl TlsSession for Session {
         TlsSent::of(bytes, plain)
     }
 
-    fn shutdown(&mut self, io: &mut TlsIo<'_>, goodbye: Goodbye) -> Result<Handshake, ErrorKind> {
+    fn shutdown(&mut self, io: &mut TlsIo<'_>, goodbye: Goodbye) -> Result<Farewell, ErrorKind> {
         // C's Schannel sends its close_notify whatever it is asked.
         let _ = goodbye;
         if self.shut {
-            return Ok(Handshake::Done);
+            return Ok(Farewell::Done);
         }
         let r = self.goodbye(io);
-        let done = matches!(r, Ok(true));
-        self.shut = r.is_err() || done;
-        r.map(|done| {
-            if done {
-                Handshake::Done
-            } else {
-                Handshake::Waiting
-            }
-        })
+        self.shut = matches!(r, Ok(Farewell::Done) | Err(_));
+        r
     }
 
     fn waits(&self) -> TlsWait {
@@ -1285,8 +1278,8 @@ impl TlsSession for Session {
 }
 
 impl Session {
-    /// `schannel_shutdown`, once: done, or waiting as `need` says.
-    fn goodbye(&mut self, io: &mut TlsIo<'_>) -> Result<bool, ErrorKind> {
+    /// `schannel_shutdown`, once.
+    fn goodbye(&mut self, io: &mut TlsIo<'_>) -> Result<Farewell, ErrorKind> {
         self.need = Need::None;
         if self.ctx.is_some() {
             let host = Text(&self.host);
@@ -1296,9 +1289,8 @@ impl Session {
             ));
         }
         if self.ctx.is_none() {
-            return Ok(true);
+            return Ok(Farewell::Done);
         }
-        let mut done = false;
         if let Some(cred) = &self.cred
             && !self.goodbye_sent
             && !self.goodbye_made
@@ -1343,12 +1335,11 @@ impl Session {
                 None => Flushed::Done,
             };
             if flushed == Flushed::Waiting {
-                self.need = Need::Send;
-                return Ok(false);
+                return Ok(Farewell::Waits(On::Send));
             }
             if flushed == Flushed::Failed {
                 if self.closed {
-                    return Ok(true);
+                    return Ok(Farewell::Done);
                 }
                 let code = ErrorKind::SendError.number();
                 return Err(io.fail(
@@ -1358,24 +1349,23 @@ impl Session {
             }
             self.goodbye = None;
             self.goodbye_sent = true;
-            done = true;
         }
+        // Ours is sent, which ends it, or there are no credentials to make
+        // it with: nothing is waited for. What the peer sent is read once
+        // all the same.
         if self.cred.is_some() && !self.close_notify && !self.closed {
             let mut buf = [0u8; 1024];
             let r = self.read(io, &mut buf);
             // What was read is dropped, as C's buffer is.
             let got = self.give(&mut buf).is_some();
-            match r {
-                _ if got => {}
-                Res::Err(kind) => {
-                    let code = kind.number();
-                    io.trace(format_args!("SSL shutdown, error {code}"));
-                    return Err(ErrorKind::RecvError);
-                }
-                Res::Ok if self.closed => done = true,
-                Res::Ok | Res::Again => self.need = Need::Recv,
+            if let Res::Err(kind) = r
+                && !got
+            {
+                let code = kind.number();
+                io.trace(format_args!("SSL shutdown, error {code}"));
+                return Err(ErrorKind::RecvError);
             }
         }
-        Ok(done)
+        Ok(Farewell::Done)
     }
 }

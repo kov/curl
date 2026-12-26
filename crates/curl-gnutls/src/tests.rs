@@ -12,9 +12,9 @@ use curl_core::options::{
 };
 use curl_core::tls::TlsSent;
 use curl_core::tls::{
-    Alpn, CaDefaults, Chosen, DriveCall, Goodbye, Handshake, Kept, QuicContextSetup, QuicTls as _,
-    SharedKeyLog, TlsCx, TlsIdentity, TlsIo, TlsPeer, TlsPeerKind, TlsSession as _, TlsShared,
-    TlsTicket, TlsWait,
+    Alpn, CaDefaults, Chosen, DriveCall, Farewell, Goodbye, Handshake, Kept, On, QuicContextSetup,
+    QuicTls as _, SharedKeyLog, TlsCx, TlsIdentity, TlsIo, TlsPeer, TlsPeerKind, TlsSession as _,
+    TlsShared, TlsTicket, TlsWait,
 };
 
 use crate::fake::{Act, Fake, LEAF, MINUTE, Wire, World};
@@ -1885,7 +1885,7 @@ fn no_goodbye_is_said_before_the_handshake_is_done() {
     let r = with_io(&mut s, &id, &mut kept, &wire, |s, io| {
         s.shutdown(io, Goodbye::Mutual)
     });
-    assert_eq!(r, Ok(Handshake::Done));
+    assert_eq!(r, Ok(Farewell::Done));
     assert!(lib.w().made("bye").is_empty(), "{:#?}", lib.w().calls);
 }
 
@@ -1898,32 +1898,32 @@ fn the_goodbye_is_sent_then_the_peer_s_read_for() {
     let r = with_io(&mut s, &id, &mut kept, &wire, |s, io| {
         s.shutdown(io, Goodbye::Mutual)
     });
-    assert_eq!(r, Ok(Handshake::Waiting));
+    assert_eq!(r, Ok(Farewell::Waits(On::Recv)));
     assert!(has(&kept.notes.0, "trace: SSL shutdown, gnutls_bye EAGAIN"));
     lib.w().scripts = vec![("recv", vec![Act::Return(-28)])];
     let r = with_io(&mut s, &id, &mut kept, &wire, |s, io| {
         s.shutdown(io, Goodbye::Mutual)
     });
-    assert_eq!(r, Ok(Handshake::Waiting));
+    assert_eq!(r, Ok(Farewell::Waits(On::Recv)));
     assert_eq!(lib.w().made("bye").len(), 2);
     let r = with_io(&mut s, &id, &mut kept, &wire, |s, io| {
         s.shutdown(io, Goodbye::Mutual)
     });
-    assert_eq!(r, Ok(Handshake::Done));
+    assert_eq!(r, Ok(Farewell::Done));
     assert_eq!(lib.w().made("bye").len(), 2);
     // Over, it is not done again.
     let calls = lib.w().calls.len();
     let r = with_io(&mut s, &id, &mut kept, &wire, |s, io| {
         s.shutdown(io, Goodbye::Mutual)
     });
-    assert_eq!(r, Ok(Handshake::Done));
+    assert_eq!(r, Ok(Farewell::Done));
     assert_eq!(lib.w().calls.len(), calls);
     // Only the peer's read for: none sent.
     let (mut s, lib, id) = connected(World::default());
     let r = with_io(&mut s, &id, &mut kept, &wire, |s, io| {
         s.shutdown(io, Goodbye::Heard)
     });
-    assert_eq!(r, Ok(Handshake::Done));
+    assert_eq!(r, Ok(Farewell::Done));
     assert!(lib.w().made("bye").is_empty());
     let (mut s, lib, id) = connected(World::default());
     lib.w().scripts = vec![("bye", vec![Act::Return(-9)])];
@@ -1937,11 +1937,11 @@ fn the_goodbye_is_sent_then_the_peer_s_read_for() {
     ));
 }
 
-/// A peer still sending data has its goodbye waited for: ten reads at a
-/// time, then a wait for the connection to be readable, not another try
-/// at once.
+/// A peer still sending data has its goodbye read for ten reads at a
+/// time, then again: it is not over, and names no wait of the socket, as
+/// what is left may be inside the library.
 #[test]
-fn a_goodbye_waits_to_read_past_the_peer_s_data() {
+fn a_goodbye_reads_past_the_peer_s_data_ten_reads_at_a_time() {
     let (mut s, lib, id) = connected(World::default());
     lib.w().scripts = (0..11).map(|_| ("recv", vec![Act::Return(5)])).collect();
     let mut kept = Kept::new();
@@ -1951,10 +1951,9 @@ fn a_goodbye_waits_to_read_past_the_peer_s_data() {
             s.shutdown(io, Goodbye::Mutual)
         })
     };
-    assert_eq!(shut(&mut s), Ok(Handshake::Waiting));
-    assert_eq!(s.waits(), TlsWait::Recv);
+    assert_eq!(shut(&mut s), Ok(Farewell::Reading));
     assert_eq!(lib.w().made("recv").len(), 10);
-    assert_eq!(shut(&mut s), Ok(Handshake::Done));
+    assert_eq!(shut(&mut s), Ok(Farewell::Done));
     assert_eq!(lib.w().made("bye").len(), 1);
 }
 
@@ -2170,23 +2169,21 @@ fn a_goodbye_waits_for_what_the_library_waits_for_and_reads_what_comes() {
     let r = with_io(&mut s, &id, &mut kept, &wire, |s, io| {
         s.shutdown(io, Goodbye::Mutual)
     });
-    assert_eq!(r, Ok(Handshake::Waiting));
-    assert_eq!(s.waits(), TlsWait::Send);
+    assert_eq!(r, Ok(Farewell::Waits(On::Send)));
     lib.w().wants_write = false;
     lib.w().scripts = vec![("recv", vec![Act::Return(-28)])];
     let r = with_io(&mut s, &id, &mut kept, &wire, |s, io| {
         s.shutdown(io, Goodbye::Mutual)
     });
-    assert_eq!(r, Ok(Handshake::Waiting));
-    assert_eq!(s.waits(), TlsWait::Recv);
-    // Data still coming after ten reads: it waits for more.
+    assert_eq!(r, Ok(Farewell::Waits(On::Recv)));
+    // Data still coming after ten reads: it reads on.
     lib.w().scripts = (0..10)
         .map(|_| ("recv", vec![Act::Deliver(b"x")]))
         .collect();
     let r = with_io(&mut s, &id, &mut kept, &wire, |s, io| {
         s.shutdown(io, Goodbye::Mutual)
     });
-    assert_eq!(r, Ok(Handshake::Waiting));
+    assert_eq!(r, Ok(Farewell::Reading));
     assert!(lib.w().scripts.is_empty());
     lib.w().scripts = vec![("recv", vec![Act::Return(-9)])];
     let r = with_io(&mut s, &id, &mut kept, &wire, |s, io| {

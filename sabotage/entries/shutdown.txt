@@ -162,12 +162,12 @@ witness: curl-core multi::shutdown_tests::cleanup_closes_every_connection_throug
 file: crates/curl-core/src/conn/layer.rs
 witness: curl-core conn::shutdown::tests::layers_shut_down_from_the_top_one_at_a_time
 --- old
-                Ok(Handshake::Waiting) => {
+                Ok(waits @ (Parting::Waiting | Parting::Again)) => {
                     said(cx, format_args!("shut down not done yet"));
-                    return Ok(Handshake::Waiting);
+                    return Ok(waits);
                 }
 --- new
-                Ok(Handshake::Waiting) => {
+                Ok(Parting::Waiting | Parting::Again) => {
                     said(cx, format_args!("shut down not done yet"));
                 }
 
@@ -360,10 +360,11 @@ witness: curl-core multi::shutdown_tests::a_protocol_says_its_goodbye_once
         let session = self.conn.goodbye(&mut cx);
         if let Transport::Stream(_) = self.conn.transport {
             match session {
-                Ok(Handshake::Waiting) if self.once => return Tried::Cut,
-                Ok(Handshake::Waiting) if self.conn.goodbye_reads_held() => return Tried::Again,
-                Ok(Handshake::Waiting) => return Tried::Waiting,
-                Ok(Handshake::Done) => {}
+                Ok(Parting::Waiting | Parting::Again) if self.once => return Tried::Cut,
+                Ok(Parting::Again) => return Tried::Again,
+                Ok(Parting::Waiting) if self.conn.goodbye_reads_held() => return Tried::Again,
+                Ok(Parting::Waiting) => return Tried::Waiting,
+                Ok(Parting::Done) => {}
                 Err(_) => return Tried::Done,
             }
         }
@@ -372,8 +373,9 @@ witness: curl-core multi::shutdown_tests::a_protocol_says_its_goodbye_once
         match &mut self.conn.transport {
             Transport::Stream(stream) => {
                 match stream.shutdown(&mut cx, socket, chain.as_ref(), &mut self.shut) {
-                    Ok(Handshake::Waiting) if self.once => Tried::Cut,
-                    Ok(Handshake::Waiting) => Tried::Waiting,
+                    Ok(Parting::Waiting | Parting::Again) if self.once => Tried::Cut,
+                    Ok(Parting::Again) => Tried::Again,
+                    Ok(Parting::Waiting) => Tried::Waiting,
 --- new
         if self.awaits_answer(&mut cx) {
             return Tried::Waiting;
@@ -384,10 +386,11 @@ witness: curl-core multi::shutdown_tests::a_protocol_says_its_goodbye_once
         let session = self.conn.goodbye(&mut cx);
         if let Transport::Stream(_) = self.conn.transport {
             match session {
-                Ok(Handshake::Waiting) if self.once => return Tried::Cut,
-                Ok(Handshake::Waiting) if self.conn.goodbye_reads_held() => return Tried::Again,
-                Ok(Handshake::Waiting) => return Tried::Waiting,
-                Ok(Handshake::Done) => {}
+                Ok(Parting::Waiting | Parting::Again) if self.once => return Tried::Cut,
+                Ok(Parting::Again) => return Tried::Again,
+                Ok(Parting::Waiting) if self.conn.goodbye_reads_held() => return Tried::Again,
+                Ok(Parting::Waiting) => return Tried::Waiting,
+                Ok(Parting::Done) => {}
                 Err(_) => return Tried::Done,
             }
         }
@@ -396,8 +399,9 @@ witness: curl-core multi::shutdown_tests::a_protocol_says_its_goodbye_once
         match &mut self.conn.transport {
             Transport::Stream(stream) => {
                 match stream.shutdown(&mut cx, socket, chain.as_ref(), &mut self.shut) {
-                    Ok(Handshake::Waiting) if self.once => Tried::Cut,
-                Ok(Handshake::Waiting) => { self.say_goodbye(&mut cx, clock, false); Tried::Waiting }
+                    Ok(Parting::Waiting | Parting::Again) if self.once => Tried::Cut,
+                    Ok(Parting::Again) => Tried::Again,
+                Ok(Parting::Waiting) => { self.say_goodbye(&mut cx, clock, false); Tried::Waiting }
 
 === a layer's shutdown does not say what its socket does
 file: crates/curl-core/src/conn/layer.rs
@@ -501,9 +505,9 @@ witness: curl-core multi::shutdown_tests::a_share_s_evicted_connection_waits_in_
 file: crates/curl-core/src/conn/shutdown.rs
 witness: curl-core multi::shutdown_tests::a_share_s_evicted_connection_waits_in_the_set_for_its_answer
 --- old
-                Ok(Handshake::Waiting) if self.once => Tried::Cut,
+                Ok(Parting::Waiting | Parting::Again) if self.once => Tried::Cut,
 --- new
-                Ok(Handshake::Waiting) if false => Tried::Cut,
+                Ok(Parting::Waiting | Parting::Again) if false => Tried::Cut,
 
 === a connection closed with no multi does not wait for its goodbye's answer
 file: crates/curl-core/src/conn/shutdown.rs
@@ -643,9 +647,9 @@ file: crates/curl-core/src/conn/shutdown.rs
 witness: curl-core conn::pool::tests::unit2642_an_h2_shutdown_reads_once_a_pass_and_runs_again_for_held_input
 features: test-util
 --- old
-                Ok(Handshake::Waiting) if self.conn.goodbye_reads_held() => return Tried::Again,
+                Ok(Parting::Waiting) if self.conn.goodbye_reads_held() => return Tried::Again,
 --- new
-                Ok(Handshake::Waiting) if self.conn.goodbye_reads_held() => return Tried::Waiting,
+                Ok(Parting::Waiting) if self.conn.goodbye_reads_held() => return Tried::Waiting,
 
 === a shutdown to run again at once does not make the set dirty
 file: crates/curl-core/src/conn/shutdown.rs
@@ -661,9 +665,9 @@ file: crates/curl-core/src/conn/shutdown.rs
 witness: curl-core conn::pool::tests::an_h2_shutdown_waits_for_the_peer_before_its_layers
 features: test-util
 --- old
-                Ok(Handshake::Waiting) => return Tried::Waiting,
+                Ok(Parting::Waiting) => return Tried::Waiting,
 --- new
-                Ok(Handshake::Waiting) => {}
+                Ok(Parting::Waiting) => {}
 
 === a waiting HTTP/2 shutdown polls nothing for its session
 file: crates/curl-core/src/conn/shutdown.rs
@@ -758,3 +762,23 @@ features: test-util,debug-hooks
 --- new
         let _ = n;
         self.closing
+
+=== a goodbye that read on what its TLS library holds waits for the socket
+file: crates/curl-core/src/conn/shutdown.rs
+witness: curl-core multi::shutdown_tests::a_tls_goodbye_reads_on_what_its_library_holds
+features: test-util
+--- old
+                    Ok(Parting::Again) => Tried::Again,
+--- new
+                    Ok(Parting::Again) => Tried::Waiting,
+
+=== a goodbye whose peer sends without end outlives its time
+file: crates/curl-core/src/conn/shutdown.rs
+witness: curl-core multi::shutdown_tests::a_peer_sending_without_end_keeps_a_goodbye_its_time_only
+features: test-util
+--- old
+        } else if self.left_ms(now) < 0 {
+            if let Some(t) = trace {
+--- new
+        } else if false {
+            if let Some(t) = trace {

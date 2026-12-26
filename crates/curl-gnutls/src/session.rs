@@ -18,9 +18,9 @@ use curl_core::error::ErrorKind;
 use curl_core::options::TlsMaxVersion;
 use curl_core::time::Instant;
 use curl_core::tls::{
-    Alpn, BindingNotes, Chosen, Deferred, Goodbye, Handshake, RecvFailed, SendFailed, Shaken,
-    SharedKeyLog, TlsCx, TlsIdentity, TlsIo, TlsNative, TlsPeer, TlsSent, TlsSession, TlsShared,
-    TlsTicket, TlsWait, Took,
+    Alpn, BindingNotes, Chosen, Deferred, Farewell, Goodbye, Handshake, On, RecvFailed, SendFailed,
+    Shaken, SharedKeyLog, TlsCx, TlsIdentity, TlsIo, TlsNative, TlsPeer, TlsSent, TlsSession,
+    TlsShared, TlsTicket, TlsWait, Took,
 };
 
 use crate::library::{
@@ -737,17 +737,13 @@ impl<G: Gnutls> Session<G> {
     }
 
     /// The library's direction, as what the session waits for.
-    fn direction(&mut self) -> TlsWait {
+    fn direction(&mut self) -> On {
         let gs = self.gs.as_mut().expect("made at the first step");
-        if gs.wants_write() {
-            TlsWait::Send
-        } else {
-            TlsWait::Recv
-        }
+        if gs.wants_write() { On::Send } else { On::Recv }
     }
 
-    /// The goodbye (`gtls_shutdown`): `Ok(true)` once over.
-    fn goodbye(&mut self, io: &mut TlsIo<'_>, goodbye: Goodbye) -> Result<bool, ErrorKind> {
+    /// The goodbye (`gtls_shutdown`).
+    fn goodbye(&mut self, io: &mut TlsIo<'_>, goodbye: Goodbye) -> Result<Farewell, ErrorKind> {
         let lib = self.lib;
         if !self.sent_shutdown {
             self.sent_shutdown = true;
@@ -755,9 +751,8 @@ impl<G: Gnutls> Session<G> {
                 let (rc, _) = self.call(io, |gs, call| gs.bye(call));
                 if rc == sys::GNUTLS_E_AGAIN || rc == sys::GNUTLS_E_INTERRUPTED {
                     io.trace(format_args!("SSL shutdown, gnutls_bye EAGAIN"));
-                    self.waits = self.direction();
                     self.sent_shutdown = false;
-                    return Ok(false);
+                    return Ok(Farewell::Waits(self.direction()));
                 }
                 if rc != 0 {
                     io.trace(format_args!(
@@ -777,17 +772,13 @@ impl<G: Gnutls> Session<G> {
             }
         }
         if nread > 0 {
-            // Still data coming in: the peer's goodbye is looked for
-            // again once more has come.
-            self.waits = TlsWait::Recv;
-            Ok(false)
+            Ok(Farewell::Reading)
         } else if nread == 0 {
-            Ok(true)
+            Ok(Farewell::Done)
         } else if nread == sys::GNUTLS_E_AGAIN as isize
             || nread == sys::GNUTLS_E_INTERRUPTED as isize
         {
-            self.waits = self.direction();
-            Ok(false)
+            Ok(Farewell::Waits(self.direction()))
         } else {
             let rc = Rc::try_from(nread).unwrap_or(Rc::MIN);
             io.trace(format_args!(
@@ -1026,20 +1017,14 @@ where
         }
     }
 
-    fn shutdown(&mut self, io: &mut TlsIo<'_>, goodbye: Goodbye) -> Result<Handshake, ErrorKind> {
+    fn shutdown(&mut self, io: &mut TlsIo<'_>, goodbye: Goodbye) -> Result<Farewell, ErrorKind> {
         if self.gs.is_none() || self.shut || !self.step.done() {
-            return Ok(Handshake::Done);
+            return Ok(Farewell::Done);
         }
         self.waits = TlsWait::Nothing;
         let done = self.goodbye(io, goodbye);
-        self.shut = !matches!(done, Ok(false));
-        done.map(|done| {
-            if done {
-                Handshake::Done
-            } else {
-                Handshake::Waiting
-            }
-        })
+        self.shut = matches!(done, Ok(Farewell::Done) | Err(_));
+        done
     }
 
     fn waits(&self) -> TlsWait {

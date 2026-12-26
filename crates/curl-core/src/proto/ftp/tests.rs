@@ -2455,6 +2455,55 @@ fn an_upload_s_goodbye_never_answered_ends_once_its_time_is_out() {
     assert!(!said.contains("Broken server"), "{said}");
 }
 
+/// An upload's data connection, its goodbye reading what the peer sent
+/// before, held inside the library, reads on at once: the socket has
+/// nothing more to wake it, and it is over well within its time.
+#[test]
+fn an_upload_s_goodbye_reads_on_what_its_library_holds() {
+    use crate::tls::fake::{self, FakeTls, WELCOME};
+    let tls = |plain: &[u8]| fake::records(plain).unwrap();
+    let control = [
+        WELCOME.to_vec(),
+        tls(b"220 hi\r\n"),
+        tls(b"331 password?\r\n"),
+        tls(b"230 in\r\n"),
+        tls(b"200 PBSZ\r\n"),
+        tls(b"200 PROT\r\n"),
+        tls(b"257 \"/\" is it\r\n"),
+        tls(b"229 Entering Extended Passive Mode (|||8022|)\r\n"),
+        tls(b"200 binary\r\n"),
+        tls(b"150 go on\r\n226 stored\r\n"),
+    ];
+    let control: Vec<&[u8]> = control.iter().map(Vec::as_slice).collect();
+    let control = Conversation::replies(&control, false).per_send();
+    let file = Conversation::replies(&[WELCOME], false).per_send();
+    let (mut m, _, clock) = clocked(&[&control], &[&file]);
+    let backend: &'static FakeTls = Box::leak(Box::new(FakeTls::holding(3).unwrap()));
+    let mut e = Easy::new();
+    e.set_libraries(
+        SharedLibraries::new(Libraries {
+            tls: Some(Library::Static(backend)),
+            ..Libraries::NONE
+        })
+        .unwrap(),
+    );
+    let url = "ftps://127.0.0.1:PORT/f";
+    let (id, _, text) = added_tracing(&mut m, url, e, b"all", |o| {
+        o.method = crate::options::Method::Upload;
+        o.upload = crate::options::UploadSource::Bytes(
+            curl_alloc::TryArc::try_new(b"up".to_vec()).unwrap(),
+        );
+    });
+    let start = crate::time::Clock::now(&clock);
+    let result = crate::multi::drive_within(&mut m, id, 20, &mut NoEvents).unwrap();
+    let said = text.text();
+    assert_eq!(result, Ok(()), "{said}");
+    let took = crate::time::Clock::now(&clock).since(start);
+    assert!(took < std::time::Duration::from_secs(1), "{took:?} {said}");
+    assert_eq!(said.matches("[SSL-1] shut down not done yet\n").count(), 3);
+    assert!(!said.contains("shutdown timeout"), "{said}");
+}
+
 /// An upload whose reader gives its end in a read of its own sends that
 /// end alone through FTP's filter, which answers AGAIN until the data
 /// connection's shutdown is done (`cf_ftp_send`), and the upload is sent
@@ -2798,6 +2847,17 @@ fn cleared_with(
     after_ccc: &[u8],
     set: impl FnOnce(&mut Options),
 ) -> (Result<(), ErrorKind>, Vec<u8>, String, std::time::Duration) {
+    let backend = crate::tls::fake::FakeTls::ticketing().unwrap();
+    cleared_by(backend, ccc, after_ccc, set)
+}
+
+/// The same, over the TLS library `backend`.
+fn cleared_by(
+    backend: crate::tls::fake::FakeTls,
+    ccc: Ccc,
+    after_ccc: &[u8],
+    set: impl FnOnce(&mut Options),
+) -> (Result<(), ErrorKind>, Vec<u8>, String, std::time::Duration) {
     use crate::tls::fake::{self, FakeTls, WELCOME};
     let tls = |plain: &[u8]| fake::records(plain).unwrap();
     let control = [
@@ -2823,7 +2883,7 @@ fn cleared_with(
     let file: Vec<&[u8]> = file.iter().map(Vec::as_slice).collect();
     let file = Conversation::replies(&file, true).per_send();
     let (mut m, _, clock) = clocked(&[&control], &[&file]);
-    let backend: &'static FakeTls = Box::leak(Box::new(FakeTls::ticketing().unwrap()));
+    let backend: &'static FakeTls = Box::leak(Box::new(backend));
     let libraries = SharedLibraries::new(Libraries {
         tls: Some(Library::Static(backend)),
         ..Libraries::NONE
@@ -2949,6 +3009,20 @@ fn an_active_ccc_says_its_goodbye_too() {
         format!("CCC\r\n{close}PWD\r\nEPSV\r\nTYPE I\r\nSIZE f\r\nRETR f\r\n"),
         "{said}"
     );
+}
+
+/// After `CCC`, what the library holds of the server's, its close_notify
+/// at the end, is read on at once, with nothing on the socket to wait
+/// for: the login goes on in clear.
+#[test]
+fn a_ccc_reads_on_what_its_library_holds() {
+    use crate::tls::fake::{self, FakeTls};
+    let ccc = fake::records(b"200 CCC\r\n").unwrap();
+    let backend = FakeTls::holding(3).unwrap();
+    let (result, sent, said, took) = cleared_by(backend, Ccc::Passive, &ccc, |_| {});
+    assert_eq!(result, Ok(()), "{said}");
+    assert!(took < std::time::Duration::from_secs(1), "{took:?} {said}");
+    assert!(after_ccc(&sent).starts_with("CCC\r\nPWD\r\n"), "{said}");
 }
 
 /// A server that never says its close_notify fails the transfer once

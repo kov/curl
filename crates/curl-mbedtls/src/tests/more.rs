@@ -72,8 +72,8 @@ fn a_given_session_is_resumed_before_the_cache_s() {
     ));
 }
 
-/// The goodbye reads what the peer still sends, up to ten records, and
-/// waits as the library says.
+/// The goodbye reads what the peer still sends, up to ten reads a
+/// call, and is called again then; it waits as the library says.
 #[test]
 fn the_goodbye_reads_past_what_still_comes() {
     let shut = |scripts: Vec<Vec<Act>>| {
@@ -85,32 +85,31 @@ fn the_goodbye_reads_past_what_still_comes() {
             s.shutdown(io, Goodbye::Mutual)
         });
         let reads = lib.w().made("read(").len();
-        (r, kept.notes.0, reads, s.waits())
+        (r, kept.notes.0, reads)
     };
     // Data, ten times over: it is still coming.
-    let (r, notes, reads, _) = shut(vec![vec![Act::Deliver(b"x")]; 10]);
-    assert_eq!(r, Ok(Handshake::Waiting));
+    let (r, notes, reads) = shut(vec![vec![Act::Deliver(b"x")]; 10]);
+    assert_eq!(r, Ok(Farewell::Reading));
     assert_eq!(reads, 10);
     assert!(has(&notes, "trace: mbedtls_shutdown, still getting data"));
     // Data, then the end.
-    let (r, notes, reads, _) = shut(vec![vec![Act::Deliver(b"x")], vec![Act::Return(0)]]);
-    assert_eq!(r, Ok(Handshake::Done));
+    let (r, notes, reads) = shut(vec![vec![Act::Deliver(b"x")], vec![Act::Return(0)]]);
+    assert_eq!(r, Ok(Farewell::Done));
     assert_eq!(reads, 2);
     assert!(has(&notes, "trace: mbedtls_shutdown done"));
     // A wait to read is asked again at once; a wait to write waits.
-    let (r, _, reads, _) = shut(vec![
+    let (r, _, reads) = shut(vec![
         vec![Act::Return(sys::MBEDTLS_ERR_SSL_WANT_READ)],
         vec![Act::Return(sys::MBEDTLS_ERR_SSL_PEER_CLOSE_NOTIFY)],
     ]);
-    assert_eq!(r, Ok(Handshake::Done));
+    assert_eq!(r, Ok(Farewell::Done));
     assert_eq!(reads, 2);
-    let (r, notes, reads, waits) = shut(vec![vec![Act::Return(sys::MBEDTLS_ERR_SSL_WANT_WRITE)]]);
-    assert_eq!(r, Ok(Handshake::Waiting));
+    let (r, notes, reads) = shut(vec![vec![Act::Return(sys::MBEDTLS_ERR_SSL_WANT_WRITE)]]);
+    assert_eq!(r, Ok(Farewell::Waits(On::Send)));
     assert_eq!(reads, 1);
-    assert_eq!(waits, TlsWait::Send);
     assert!(has(&notes, "trace: mbedtls_shutdown, need SEND"));
     // Any other answer fails it.
-    let (r, notes, _, _) = shut(vec![vec![Act::Return(-0x7100)]]);
+    let (r, notes, _) = shut(vec![vec![Act::Return(-0x7100)]]);
     assert_eq!(r, Err(ErrorKind::RecvError));
     assert!(has(&notes, "trace: mbedtls_shutdown error -0x7100"));
 }

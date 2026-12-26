@@ -330,7 +330,7 @@ fn a_tunnel_whose_session_ended_is_dead_and_says_no_goodbye() {
         assert!(notes.0.contains(&said), "{:?}", notes.0);
         let shut = p.shutdown(&mut notes, Below::new(&mut layers, &socket));
         if ended {
-            assert_eq!(shut, Ok(Handshake::Done));
+            assert_eq!(shut, Ok(Parting::Done));
             assert!(!p.sent_goaway);
         } else {
             assert!(shut.is_ok(), "{shut:?}");

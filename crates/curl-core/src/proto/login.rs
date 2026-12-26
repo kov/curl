@@ -106,6 +106,11 @@ impl<H: Host> LoginCx<'_, '_, H> {
         self.cx.now()
     }
 
+    /// As `StepCx::mark_dirty`.
+    pub(crate) fn mark_dirty(&mut self) {
+        self.cx.mark_dirty();
+    }
+
     pub(crate) fn report(&self) -> &TransferReport {
         self.cx.easy().report()
     }

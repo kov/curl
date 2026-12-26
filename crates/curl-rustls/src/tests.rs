@@ -10,8 +10,8 @@ use curl_core::options::{
 };
 use curl_core::tls::TlsSent;
 use curl_core::tls::{
-    Alpn, CaDefaults, Chosen, Goodbye, Handshake, Kept, SharedKeyLog, TlsIdentity, TlsIo, TlsPeer,
-    TlsPeerKind, TlsSession as _, TlsWait,
+    Alpn, CaDefaults, Chosen, Farewell, Goodbye, Handshake, Kept, On, SharedKeyLog, TlsIdentity,
+    TlsIo, TlsPeer, TlsPeerKind, TlsSession as _, TlsWait,
 };
 
 use crate::fake::{Ev, Fake, Wire, World};
@@ -1145,13 +1145,13 @@ fn a_goodbye_after_a_blocked_send_flushes_alone() {
     let r = with_io(&mut s, &id, &mut kept, &blocked, |s, io| {
         s.shutdown(io, Goodbye::Mutual)
     });
-    assert_eq!(r, Ok(Handshake::Waiting));
+    assert_eq!(r, Ok(Farewell::Waits(On::Send)));
     assert!(has(&kept.notes.0, "trace: rustls_send(len=0) -> 81, 0"));
     let wire = Wire::default();
     let r = with_io(&mut s, &id, &mut kept, &wire, |s, io| {
         s.shutdown(io, Goodbye::Mutual)
     });
-    assert_eq!(r, Ok(Handshake::Waiting), "{:#?}", kept.notes.0);
+    assert_eq!(r, Ok(Farewell::Waits(On::Recv)), "{:#?}", kept.notes.0);
     assert!(!has(&kept.notes.0, "fail: BadFunctionArgument"));
     // The send's retry counts what the library took, and adds none.
     let sent = with_io(&mut s, &id, &mut kept, &wire, |s, io| s.send(io, b"abcdef"));
@@ -1172,7 +1172,7 @@ fn the_goodbye_is_c_s() {
     let r = with_io(&mut s, &id, &mut kept, &wire, |s, io| {
         s.shutdown(io, Goodbye::Mutual)
     });
-    assert_eq!(r, Ok(Handshake::Done));
+    assert_eq!(r, Ok(Farewell::Done));
     let wire = Wire::with(b"x");
     with_io(&mut s, &id, &mut kept, &wire, |s, io| {
         s.handshake(io).map(|shaken| shaken.as_handshake())
@@ -1185,14 +1185,12 @@ fn the_goodbye_is_c_s() {
     let r = with_io(&mut s, &id, &mut kept, &blocked, |s, io| {
         s.shutdown(io, Goodbye::Mutual)
     });
-    assert_eq!(r, Ok(Handshake::Waiting));
-    assert_eq!(s.waits(), TlsWait::Send);
+    assert_eq!(r, Ok(Farewell::Waits(On::Send)));
     let wire = Wire::default();
     let r = with_io(&mut s, &id, &mut kept, &wire, |s, io| {
         s.shutdown(io, Goodbye::Mutual)
     });
-    assert_eq!(r, Ok(Handshake::Waiting));
-    assert_eq!(s.waits(), TlsWait::Recv);
+    assert_eq!(r, Ok(Farewell::Waits(On::Recv)));
     assert_eq!(wire.sent(), b"close_notify");
     assert_eq!(lib.w().made("send_close_notify").len(), 1);
     lib.w().processes.push_back(vec![Ev::CloseNotify]);
@@ -1200,7 +1198,7 @@ fn the_goodbye_is_c_s() {
     let r = with_io(&mut s, &id, &mut kept, &wire, |s, io| {
         s.shutdown(io, Goodbye::Mutual)
     });
-    assert_eq!(r, Ok(Handshake::Done));
+    assert_eq!(r, Ok(Farewell::Done));
     // The end is read ten times over, as C reads it.
     let ends = lines(&kept.notes.0, "trace: rustls_recv(len=1024) -> 0, 0");
     assert_eq!(ends.len(), 10);
@@ -1209,7 +1207,7 @@ fn the_goodbye_is_c_s() {
     let r = with_io(&mut s, &id, &mut kept, &wire, |s, io| {
         s.shutdown(io, Goodbye::Mutual)
     });
-    assert_eq!(r, Ok(Handshake::Done));
+    assert_eq!(r, Ok(Farewell::Done));
     assert_eq!(lib.w().calls.len(), calls);
 
     // Only the peer's waited for: none is sent.
@@ -1230,11 +1228,11 @@ fn the_goodbye_is_c_s() {
     let r = with_io(&mut s, &id, &mut kept, &wire, |s, io| {
         s.shutdown(io, Goodbye::Heard)
     });
-    assert_eq!(r, Ok(Handshake::Waiting));
+    assert_eq!(r, Ok(Farewell::Waits(On::Recv)));
     let r = with_io(&mut s, &id, &mut kept, &wire, |s, io| {
         s.shutdown(io, Goodbye::Heard)
     });
-    assert_eq!(r, Ok(Handshake::Done));
+    assert_eq!(r, Ok(Farewell::Done));
     assert!(lib.w().made("send_close_notify").is_empty());
     assert_eq!(wire.sent(), b"");
 
@@ -1256,9 +1254,10 @@ fn the_goodbye_is_c_s() {
     let r = with_io(&mut s, &id, &mut kept, &wire, |s, io| {
         s.shutdown(io, Goodbye::Mutual)
     });
-    assert_eq!(r, Ok(Handshake::Done));
+    assert_eq!(r, Ok(Farewell::Done));
 
-    // Data that keeps coming leaves it waiting.
+    // Data that keeps coming is read ten reads a call, and the goodbye
+    // read on for as long as the library has some.
     let lib = Fake::new(World::one_round());
     let mut s = session(lib, &id, Alpn::None);
     let mut kept = Kept::new();
@@ -1268,10 +1267,16 @@ fn the_goodbye_is_c_s() {
     })
     .unwrap();
     lib.w().plain = vec![b'z'; 20 * 1024];
-    let r = with_io(&mut s, &id, &mut kept, &wire, |s, io| {
-        s.shutdown(io, Goodbye::Mutual)
-    });
-    assert_eq!(r, Ok(Handshake::Waiting));
+    for came in [
+        Farewell::Reading,
+        Farewell::Reading,
+        Farewell::Waits(On::Recv),
+    ] {
+        let r = with_io(&mut s, &id, &mut kept, &wire, |s, io| {
+            s.shutdown(io, Goodbye::Mutual)
+        });
+        assert_eq!(r, Ok(came));
+    }
 
     // A send that fails ends it.
     let lib = Fake::new(World::one_round());

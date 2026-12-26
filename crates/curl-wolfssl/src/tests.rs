@@ -11,8 +11,8 @@ use curl_core::options::{
     CaCache, CaSetting, ColdGroup as _, SslOptions, TlsMaxVersion, TlsMinVersion, TlsOptions,
 };
 use curl_core::tls::{
-    Alpn, CaDefaults, Goodbye, Handshake, Kept, NamedBy, Shaken, SharedKeyLog, TlsIdentity, TlsIo,
-    TlsPeer, TlsPeerKind, TlsSession as _, TlsShared, TlsTicket, TlsWait,
+    Alpn, CaDefaults, Farewell, Goodbye, Handshake, Kept, NamedBy, On, Shaken, SharedKeyLog,
+    TlsIdentity, TlsIo, TlsPeer, TlsPeerKind, TlsSession as _, TlsShared, TlsTicket, TlsWait,
 };
 use curl_core::tls::{PeerUntil, TlsSent};
 
@@ -1825,18 +1825,17 @@ fn the_goodbye_is_said_as_c_says_it() {
         let r = with_io(&mut s, &id, &mut kept, wire, |s, io| {
             s.shutdown(io, goodbye)
         });
-        let w = s.waits();
         let r2 = with_io(&mut s, &id, &mut kept, wire, |s, io| {
             s.shutdown(io, goodbye)
         });
         let calls = lib.w().calls.clone();
-        (r, w, r2, kept.notes.0, calls)
+        (r, r2, kept.notes.0, calls)
     };
     let wire = Wire::default();
     // Ours sent and over at once.
-    let (r, _, r2, notes, calls) = shut(World::default(), Goodbye::Mutual, &wire);
-    assert_eq!(r, Ok(Handshake::Done));
-    assert_eq!(r2, Ok(Handshake::Done));
+    let (r, r2, notes, calls) = shut(World::default(), Goodbye::Mutual, &wire);
+    assert_eq!(r, Ok(Farewell::Done));
+    assert_eq!(r2, Ok(Farewell::Done));
     assert!(has(&notes, "trace: wolfSSL_read, nread=-1, err=2"));
     assert!(has(&notes, "trace: SSL shutdown finished"));
     assert_eq!(calls.iter().filter(|c| *c == "shutdown").count(), 1);
@@ -1845,8 +1844,8 @@ fn the_goodbye_is_said_as_c_says_it() {
         scripts: vec![("read", vec![Act::Return(0, sys::WOLFSSL_ERROR_ZERO_RETURN)])],
         ..World::default()
     };
-    let (r, _, _, notes, calls) = shut(peers, Goodbye::Heard, &wire);
-    assert_eq!(r, Ok(Handshake::Done));
+    let (r, _, notes, calls) = shut(peers, Goodbye::Heard, &wire);
+    assert_eq!(r, Ok(Farewell::Done));
     assert!(has(&notes, "trace: SSL shutdown received, not sending"));
     assert!(!calls.iter().any(|c| c == "shutdown"));
     // Ours waits to be written.
@@ -1857,8 +1856,8 @@ fn the_goodbye_is_said_as_c_says_it() {
         )],
         ..World::default()
     };
-    let (r, w, _, notes, _) = shut(blocked, Goodbye::Mutual, &wire);
-    assert_eq!((r, w), (Ok(Handshake::Waiting), TlsWait::Send));
+    let (r, _, notes, _) = shut(blocked, Goodbye::Mutual, &wire);
+    assert_eq!(r, Ok(Farewell::Waits(On::Send)));
     assert!(has(&notes, "trace: SSL shutdown still wants to send"));
     // Ours sent, the peer's awaited.
     let sent = World {
@@ -1866,11 +1865,12 @@ fn the_goodbye_is_said_as_c_says_it() {
         scripts: vec![("shutdown", vec![Act::Return(0, 0)])],
         ..World::default()
     };
-    let (r, w, _, notes, _) = shut(sent, Goodbye::Mutual, &wire);
-    assert_eq!((r, w), (Ok(Handshake::Waiting), TlsWait::Recv));
+    let (r, _, notes, _) = shut(sent, Goodbye::Mutual, &wire);
+    assert_eq!(r, Ok(Farewell::Waits(On::Recv)));
     assert!(has(&notes, "trace: SSL shutdown sent, want receive"));
     assert!(!has(&notes, "trace: wolfSSL_read, nread=-1, err=2"));
-    // Records still coming are read past, ten at most.
+    // Records still coming are read past, ten at most a call: it is
+    // called again then.
     let mut acts = vec![("shutdown", vec![Act::Return(0, 0)])];
     for _ in 0..12 {
         acts.push(("read", vec![Act::Deliver(b"x")]));
@@ -1880,7 +1880,8 @@ fn the_goodbye_is_said_as_c_says_it() {
         scripts: acts,
         ..World::default()
     };
-    let (_, _, _, _, calls) = shut(more, Goodbye::Mutual, &wire);
+    let (r, _, _, calls) = shut(more, Goodbye::Mutual, &wire);
+    assert_eq!(r, Ok(Farewell::Reading));
     assert_eq!(calls.iter().filter(|c| c.starts_with("read(")).count(), 10);
     // A failure: traced, and over.
     let failing = World {
@@ -1891,9 +1892,9 @@ fn the_goodbye_is_said_as_c_says_it() {
         ],
         ..World::default()
     };
-    let (r, _, r2, notes, _) = shut(failing, Goodbye::Mutual, &wire);
+    let (r, r2, notes, _) = shut(failing, Goodbye::Mutual, &wire);
     assert_eq!(r, Err(ErrorKind::RecvError));
-    assert_eq!(r2, Ok(Handshake::Done));
+    assert_eq!(r2, Ok(Farewell::Done));
     assert!(has(
         &notes,
         "trace: SSL shutdown, error: 'error state on socket'(-308)"
@@ -1911,7 +1912,7 @@ fn a_session_never_set_up_says_no_goodbye() {
     let r = with_io(&mut s, &id, &mut kept, &wire, |s, io| {
         s.shutdown(io, Goodbye::Mutual)
     });
-    assert_eq!(r, Ok(Handshake::Done));
+    assert_eq!(r, Ok(Farewell::Done));
     assert!(lib.w().calls.is_empty());
     assert!(s.native().is_none());
 }
@@ -1934,7 +1935,7 @@ fn nothing_is_asked_of_wolfssl_after_its_fatal_answer() {
     let r = with_io(&mut s, &id, &mut kept, &wire, |s, io| {
         s.shutdown(io, Goodbye::Mutual)
     });
-    assert_eq!(r, Ok(Handshake::Done), "{:#?}", kept.notes.0);
+    assert_eq!(r, Ok(Farewell::Done), "{:#?}", kept.notes.0);
     assert_eq!(lib.w().calls[before..].to_vec(), ["read(1024)"]);
     assert_eq!(lib.w().after_fatal, 0);
     assert!(has(
@@ -1953,7 +1954,7 @@ fn nothing_is_asked_of_wolfssl_after_its_fatal_answer() {
             s.shutdown(io, Goodbye::Mutual),
         )
     });
-    assert_eq!((r, r2), (Err(ErrorKind::RecvError), Ok(Handshake::Done)));
+    assert_eq!((r, r2), (Err(ErrorKind::RecvError), Ok(Farewell::Done)));
     assert_eq!(lib.w().calls[before..].to_vec(), ["read(1024)", "shutdown"]);
     assert_eq!(lib.w().after_fatal, 0);
     assert!(has(
@@ -1988,7 +1989,7 @@ fn nothing_is_asked_of_wolfssl_after_its_fatal_answer() {
             )
         });
         assert!(recv.is_err() && send.is_err(), "{call}");
-        assert_eq!(shut, Ok(Handshake::Done), "{call}");
+        assert_eq!(shut, Ok(Farewell::Done), "{call}");
         assert!(!s.pending(), "{call}");
         assert_eq!(lib.w().calls.len(), before, "{call}");
         assert_eq!(lib.w().after_fatal, 0, "{call}");
@@ -2098,13 +2099,12 @@ fn a_blocked_goodbye_is_sent_as_the_library_retries_it() {
     let r = with_io(&mut s, &id, &mut kept, &full, |s, io| {
         s.shutdown(io, Goodbye::Mutual)
     });
-    assert_eq!(r, Ok(Handshake::Waiting));
-    assert_eq!(s.waits(), TlsWait::Send);
+    assert_eq!(r, Ok(Farewell::Waits(On::Send)));
     let wire = Wire::default();
     let r = with_io(&mut s, &id, &mut kept, &wire, |s, io| {
         s.shutdown(io, Goodbye::Mutual)
     });
-    assert_eq!(r, Ok(Handshake::Done), "{:#?}", kept.notes.0);
+    assert_eq!(r, Ok(Farewell::Done), "{:#?}", kept.notes.0);
     assert_eq!(wire.sent(), b"notifynotify");
     assert!(
         has(&kept.notes.0, "trace: bio_write(len=12) -> 0, 12"),

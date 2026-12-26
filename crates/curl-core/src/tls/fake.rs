@@ -33,9 +33,10 @@ use std::ptr::NonNull;
 use curl_alloc::{OutOfMemory, TryArc, TryVec as _, try_box};
 
 use super::{
-    Alpn, CaDefaults, Checked, Chosen, DriveCall, Goodbye, Handshake, PeerUntil, QuicContextSetup,
-    QuicTls, RecvFailed, SendFailed, Shaken, SystemStore, TLS1_3, TlsBackend, TlsCx, TlsIdentity,
-    TlsIo, TlsNative, TlsPeer, TlsPeerKind, TlsSent, TlsSession, TlsShared, TlsTicket, TlsWait,
+    Alpn, CaDefaults, Checked, Chosen, DriveCall, Farewell, Goodbye, Handshake, On, PeerUntil,
+    QuicContextSetup, QuicTls, RecvFailed, SendFailed, Shaken, SystemStore, TLS1_3, TlsBackend,
+    TlsCx, TlsIdentity, TlsIo, TlsNative, TlsPeer, TlsPeerKind, TlsSent, TlsSession, TlsShared,
+    TlsTicket, TlsWait,
 };
 use crate::conn::io::{Recv, Sent};
 use crate::error::ErrorKind;
@@ -58,6 +59,8 @@ pub const CA_FILE: &str = "/fake/ca-bundle.crt";
 pub const RECORD: usize = 4096;
 /// A record's header: `[`, four hex digits, `]`.
 const HEADER: usize = 6;
+/// The records one call of a goodbye reads past.
+pub const GOODBYE_RECORDS: usize = 10;
 /// The names a log keeps whole, the rest cut.
 const NAME: usize = 64;
 /// The receives a log keeps the sizes of.
@@ -109,6 +112,9 @@ pub struct FakeTls {
     /// Each session says a send took a byte more than it was given, as
     /// a library breaking its contract would.
     oversends: bool,
+    /// The calls of each session's goodbye that read data the session
+    /// holds already, before it finds the peer's goodbye held too.
+    holds: u32,
 }
 
 /// When a fake QUIC session gives its ticket to keep: as its handshake
@@ -294,6 +300,17 @@ impl FakeTls {
             record_wait: crate::tls::RecordWait::Plain,
             sticky: false,
             oversends: false,
+            holds: 0,
+        })
+    }
+
+    /// The same, each session holding what the peer sent to its end where
+    /// a poll of the socket cannot see it: `calls` calls of its goodbye
+    /// read data of it, and the next the peer's goodbye.
+    pub fn holding(calls: u32) -> Result<FakeTls, OutOfMemory> {
+        Ok(FakeTls {
+            holds: calls,
+            ..FakeTls::new()?
         })
     }
 
@@ -625,6 +642,7 @@ impl TlsBackend for FakeTls {
             plain: 0..0,
             sticky: self.sticky,
             oversends: self.oversends,
+            holds: self.holds,
             fed: false,
             peer_closed: false,
             out: [0; HEADER + RECORD],
@@ -699,6 +717,8 @@ struct FakeSession {
     sticky: bool,
     /// It says a send took a byte more than it was given.
     oversends: bool,
+    /// The calls of its goodbye still to read data it holds.
+    holds: u32,
     /// Its last read gave bytes.
     fed: bool,
     /// The peer said goodbye.
@@ -882,7 +902,7 @@ impl TlsSession for FakeSession {
         TlsSent::of(bytes, n)
     }
 
-    fn shutdown(&mut self, io: &mut TlsIo<'_>, goodbye: Goodbye) -> Result<Handshake, ErrorKind> {
+    fn shutdown(&mut self, io: &mut TlsIo<'_>, goodbye: Goodbye) -> Result<Farewell, ErrorKind> {
         self.goodbye(io, goodbye)
     }
 
@@ -1097,12 +1117,14 @@ impl FakeSession {
         Ok(n)
     }
 
-    fn goodbye(&mut self, io: &mut TlsIo<'_>, goodbye: Goodbye) -> Result<Handshake, ErrorKind> {
+    fn goodbye(&mut self, io: &mut TlsIo<'_>, goodbye: Goodbye) -> Result<Farewell, ErrorKind> {
+        self.waits = TlsWait::Nothing;
+        let mut records = 0;
         loop {
             match self.stage {
                 // No goodbye before the handshake is done.
                 Stage::Hello(_) | Stage::Early(_) | Stage::Welcome(_) | Stage::Finished(_) => {
-                    return Ok(Handshake::Done);
+                    return Ok(Farewell::Done);
                 }
                 // A goodbye is said back to the peer's too, unless only
                 // the peer's is waited for.
@@ -1113,28 +1135,31 @@ impl FakeSession {
                         Self::flight(io, CLOSE, &mut sent).map_err(|_| ErrorKind::SendError)?;
                     self.stage = Stage::Closing(sent);
                     if let Flushed::Blocked = flushed {
-                        self.waits = TlsWait::Send;
-                        return Ok(Handshake::Waiting);
+                        return Ok(Farewell::Waits(On::Send));
                     }
                     self.log().closes_sent += 1;
                     self.stage = Stage::Closed;
                 }
                 Stage::Closed => {
                     if self.peer_closed {
-                        self.waits = TlsWait::Nothing;
-                        return Ok(Handshake::Done);
+                        return Ok(Farewell::Done);
+                    }
+                    if let Some(left) = self.holds.checked_sub(1) {
+                        self.holds = left;
+                        self.peer_closed = left == 0;
+                        return Ok(Farewell::Reading);
+                    }
+                    if records == GOODBYE_RECORDS {
+                        return Ok(Farewell::Reading);
                     }
                     // Records still coming are read past, as a
                     // goodbye's read for the peer's does.
+                    records += 1;
                     match self.read_record(io) {
                         Ok(None) => self.plain = 0..0,
-                        Ok(Some(Recv::WouldBlock)) => {
-                            self.waits = TlsWait::Recv;
-                            return Ok(Handshake::Waiting);
-                        }
+                        Ok(Some(Recv::WouldBlock)) => return Ok(Farewell::Waits(On::Recv)),
                         Ok(Some(Recv::Eof | Recv::Data(_))) | Err(_) => {
-                            self.waits = TlsWait::Nothing;
-                            return Ok(Handshake::Done);
+                            return Ok(Farewell::Done);
                         }
                     }
                 }

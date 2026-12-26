@@ -5,7 +5,7 @@
 //! session by matching.
 
 use super::io::Recv;
-use super::layer::{Alive, Handshake, LayerAnswer, LayerCx, LayerQuery, Lower, Part};
+use super::layer::{Alive, LayerAnswer, LayerCx, LayerQuery, Lower, Part, Parting};
 use super::{Datagrams, RecvBuf, RecvFailed, Stream};
 use crate::components::Component;
 use crate::error::ErrorKind;
@@ -141,11 +141,7 @@ impl<'a> Part<Carrier<'a>> for Session {
         }
     }
 
-    fn shutdown(
-        &mut self,
-        cx: &mut dyn LayerCx,
-        below: Carrier<'a>,
-    ) -> Result<Handshake, ErrorKind> {
+    fn shutdown(&mut self, cx: &mut dyn LayerCx, below: Carrier<'a>) -> Result<Parting, ErrorKind> {
         match self {
             Session::H2(h2) => h2.shutdown(cx, below),
             Session::H3(h3) => h3.shutdown(cx, below),

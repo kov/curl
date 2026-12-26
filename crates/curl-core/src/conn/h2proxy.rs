@@ -12,7 +12,7 @@ use curl_alloc::{OutOfMemory, TryVec as _};
 
 use super::buf::HeldBytes;
 use super::io::{Events, Recv, Sent};
-use super::layer::{Alive, Below, Handshake, Layer, LayerAnswer, LayerCx, LayerQuery, Part};
+use super::layer::{Alive, Below, Layer, LayerAnswer, LayerCx, LayerQuery, Part, Parting};
 use crate::bufq::{ChunkQueue, Passed};
 use crate::components::Component;
 use crate::conn::layer::LayerCalls as _;
@@ -930,12 +930,12 @@ impl Part<Below<'_>> for H2Proxy {
         &mut self,
         cx: &mut dyn LayerCx,
         mut below: Below<'_>,
-    ) -> Result<Handshake, ErrorKind> {
+    ) -> Result<Parting, ErrorKind> {
         if self.tunnel.state != TunnelState::Established
             || self.session.ended().is_some()
             || self.conn_closed
         {
-            return Ok(Handshake::Done);
+            return Ok(Parting::Done);
         }
         if !self.sent_goaway {
             if let Err(e) = self.session.goaway(H2Error::NO_ERROR, b"shutdown\0") {
@@ -955,8 +955,8 @@ impl Part<Below<'_>> for H2Proxy {
         }
         match result {
             Err(e) => Err(e.kind()),
-            Ok(()) if self.conn_closed || self.over() => Ok(Handshake::Done),
-            Ok(()) => Ok(Handshake::Waiting),
+            Ok(()) if self.conn_closed || self.over() => Ok(Parting::Done),
+            Ok(()) => Ok(Parting::Waiting),
         }
     }
 

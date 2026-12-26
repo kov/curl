@@ -716,6 +716,24 @@ so: weaknesses kept because C has them.
   (`crates/curl-openssl/tests/peer/goodbye.rs`) and `a_goodbye_not_taken_is_said_again`
   (`crates/curl-mbedtls/src/tests.rs`).
 
+## Goodbyes C stalls
+
+- **A goodbye over mbedTLS or Rustls that read data reads on.** After its close_notify a
+  connection reads for the server's, ten reads of 1 KB a pass. When all ten gave data, C's
+  `mbedtls_shutdown` and `cr_shutdown` return not done with no `io_need`: the closing connection
+  polls no socket, and stays in the multi until its shutdown's 2 seconds are out. Here, and over
+  every TLS library, the next pass runs at once and reads on: the server's close_notify ends it,
+  or the 2 seconds do if the server never stops. Its pollset says `POLLIN` meanwhile
+  (`[SSL] adjust_pollset`), as C's says over GnuTLS, OpenSSL and wolfSSL. Measured 2026-12-26
+  against a TLS server that answers the client's close_notify with 400,000 bytes and then its
+  own, `CURL_GRACEFUL_SHUTDOWN=2000`: C's tool ends 2.06 seconds after it starts over mbedTLS and
+  2.08 over Rustls, and in 0.06 over the other three; here all five end within 0.08. An FTPS
+  upload whose data connection meets the same server does not stall in C, whose transfer still
+  polls to write. Pinned by `a_tls_goodbye_reads_on_what_its_library_holds`
+  (`crates/curl-core/src/multi/shutdown_tests.rs`), `the_goodbye_reads_past_what_still_comes`
+  (`crates/curl-mbedtls/src/tests/more.rs`) and `the_goodbye_is_c_s`
+  (`crates/curl-rustls/src/tests.rs`).
+
 ## Shutdowns C fails
 
 - **An FTP control connection is shut down politely as the multi closes it.** C shuts the

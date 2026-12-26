@@ -19,7 +19,7 @@ use std::time::Duration;
 use curl_alloc::{OutOfMemory, TryVec as _};
 
 use super::io::{Events, Net, Socket, SocketKey, SocketPoll};
-use super::layer::Handshake;
+use super::layer::Parting;
 use super::line::Goodbye;
 use super::{Conn, ConnNumber, Peer, Route, TlsWants, Transport};
 use crate::components::Component;
@@ -100,9 +100,9 @@ pub(crate) enum Tried {
     Done,
     /// Its layers wait for the socket.
     Waiting,
-    /// Its session waits, holding input already that a poll of the socket
-    /// cannot see: the next pass is to run at once, as C marks its
-    /// internal handle dirty.
+    /// It waits, holding input already that a poll of the socket cannot
+    /// see, its session's or its TLS library's: the next pass is to run
+    /// at once, as C marks its internal handle dirty.
     Again,
     /// Its layers wait, but it closes all the same, unfinished (`once`):
     /// what a try says only within, as `Done`.
@@ -304,10 +304,11 @@ impl Shutting {
         let session = self.conn.goodbye(&mut cx);
         if let Transport::Stream(_) = self.conn.transport {
             match session {
-                Ok(Handshake::Waiting) if self.once => return Tried::Cut,
-                Ok(Handshake::Waiting) if self.conn.goodbye_reads_held() => return Tried::Again,
-                Ok(Handshake::Waiting) => return Tried::Waiting,
-                Ok(Handshake::Done) => {}
+                Ok(Parting::Waiting | Parting::Again) if self.once => return Tried::Cut,
+                Ok(Parting::Again) => return Tried::Again,
+                Ok(Parting::Waiting) if self.conn.goodbye_reads_held() => return Tried::Again,
+                Ok(Parting::Waiting) => return Tried::Waiting,
+                Ok(Parting::Done) => {}
                 Err(_) => return Tried::Done,
             }
         }
@@ -316,9 +317,10 @@ impl Shutting {
         match &mut self.conn.transport {
             Transport::Stream(stream) => {
                 match stream.shutdown(&mut cx, socket, chain.as_ref(), &mut self.shut) {
-                    Ok(Handshake::Waiting) if self.once => Tried::Cut,
-                    Ok(Handshake::Waiting) => Tried::Waiting,
-                    Ok(Handshake::Done) | Err(_) => Tried::Done,
+                    Ok(Parting::Waiting | Parting::Again) if self.once => Tried::Cut,
+                    Ok(Parting::Again) => Tried::Again,
+                    Ok(Parting::Waiting) => Tried::Waiting,
+                    Ok(Parting::Done) | Err(_) => Tried::Done,
                 }
             }
             // A datagram socket is not drained: C reads the dangling bytes

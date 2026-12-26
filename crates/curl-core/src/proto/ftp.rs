@@ -36,7 +36,7 @@ use crate::conn::io::{Recv, Sent};
 use std::net::{IpAddr, SocketAddr};
 
 use crate::conn::io::{Closer, Events, InterfaceAddress, Remote, Sock, Socket};
-use crate::conn::layer::{LayerAnswer, LayerQuery, Lower as _};
+use crate::conn::layer::{LayerAnswer, LayerQuery, Lower as _, Parting};
 use crate::conn::line::LineConn;
 use crate::conn::mux::Carrier;
 use crate::conn::{ConnLease, Held, NetRoute, Peer, RouteCold};
@@ -331,6 +331,16 @@ impl Data {
     }
 }
 
+/// The control connection's TLS being shut down after `CCC`.
+#[derive(Clone, Copy, Debug)]
+struct Clearing {
+    /// The instant it is over at the latest.
+    deadline: Instant,
+    /// The last try read all one pass reads: the next does not wait for
+    /// the socket.
+    read_on: bool,
+}
+
 #[derive(Debug)]
 pub(crate) struct Request {
     pub(super) base: super::base::RequestBase,
@@ -373,7 +383,7 @@ pub(crate) struct Request {
     upgrading: Option<UpgradeReady>,
     /// The control connection's TLS is being shut down after `CCC`, until
     /// this instant at the latest.
-    clearing: Option<Instant>,
+    clearing: Option<Clearing>,
     /// The server is about to move the data, and the data connection is
     /// not up yet, its TLS still being made, or, for an active one, the
     /// server not connected back (`wait_data_conn`): DO_MORE waits for it.
@@ -1149,7 +1159,10 @@ impl Request {
                         format_args!("shutdown and remove SSL, start"),
                     );
                     let time = crate::conn::shutdown::ConnSettings::DEFAULT.shutdown_time();
-                    self.clearing = Some(cx.now().after(time));
+                    self.clearing = Some(Clearing {
+                        deadline: cx.now().after(time),
+                        read_on: false,
+                    });
                     return self.clear_tls(cx, pc, carrier);
                 }
                 pwd(cx, pc, carrier)
@@ -1304,18 +1317,19 @@ impl Request {
         pc: &mut FtpConn,
         carrier: &mut Carrier<'_>,
     ) -> Step {
-        let deadline = self.clearing.expect("clearing after CCC");
+        let Clearing { deadline, read_on } = self.clearing.expect("clearing after CCC");
         let goodbye = match setup_of(&pc.cold).ccc {
             Ccc::Active => crate::tls::Goodbye::Mutual,
             Ccc::Passive | Ccc::None => crate::tls::Goodbye::Heard,
         };
         // A try once what it waited for is there, as C's poll returns
-        // ready: on any other wake it waits on.
+        // ready: on any other wake it waits on. One that read on goes on.
         let ready = match carrier.stream_mut().query(LayerQuery::TlsWaits) {
             Some(LayerAnswer::TlsWaits(TlsWait::Recv)) => carrier.ready_now(Events::IN),
             Some(LayerAnswer::TlsWaits(TlsWait::Send)) => carrier.ready_now(Events::OUT),
             _ => true,
         };
+        let ready = read_on || ready;
         // Out of time, the connection fails with its TLS on, and is closed
         // without the goodbye a failed connection never says.
         let cleared = if cx.now() >= deadline {
@@ -1324,17 +1338,22 @@ impl Request {
                 format_args!("SSL shutdown timeout"),
             ))
         } else if !ready {
-            Ok(crate::tls::Handshake::Waiting)
+            Ok(Parting::Waiting)
         } else {
             let traced = Some(carrier.socket_component());
             carrier.stream_mut().clear_tls(cx, traced, goodbye)
         };
         match cleared {
-            Ok(crate::tls::Handshake::Waiting) => {
+            Ok(came @ (Parting::Waiting | Parting::Again)) => {
+                let read_on = came == Parting::Again;
+                if read_on {
+                    cx.mark_dirty();
+                }
+                self.clearing = Some(Clearing { deadline, read_on });
                 self.due = Some(deadline);
                 Ok(())
             }
-            Ok(crate::tls::Handshake::Done) => {
+            Ok(Parting::Done) => {
                 self.clearing = None;
                 self.due = None;
                 pwd(cx, pc, carrier)

@@ -1765,10 +1765,9 @@ file: crates/curl-core/src/proto/ftp.rs
 witness: curl-core proto::ftp::tests::a_data_connection_is_made_in_the_control_connection_s_scope
 features: test-util debug-hooks
 --- old
-        let origin = Peer::new(self.base.peer().scheme(), host, port, None)
-            .in_scope_of(control.route.destination());
+            Peer::new(self.base.peer().scheme(), host.name, port, None).in_scope(host.scope);
 --- new
-        let origin = Peer::new(self.base.peer().scheme(), host, port, None);
+            Peer::new(self.base.peer().scheme(), host.name, port, None);
 
 === DONE reads an endless answer in one step
 file: crates/curl-core/src/proto/ftp.rs
@@ -1778,3 +1777,12 @@ features: test-util debug-hooks
             if laps == MAX_READS {
 --- new
             if laps == u32::MAX {
+
+=== the data connection's scope is only the URL's
+file: crates/curl-core/src/proto/ftp.rs
+witness: curl-core proto::ftp::tests::a_data_connection_is_made_in_the_scope_the_control_connection_found
+features: test-util,debug-hooks
+--- old
+        socket.or(self.route.destination().scope())
+--- new
+        self.route.destination().scope()

@@ -34,6 +34,7 @@ use crate::components::Component;
 use crate::conn::RecvFailed;
 use crate::conn::io::{Recv, Sent};
 use std::net::{IpAddr, SocketAddr};
+use std::num::NonZeroU32;
 
 use crate::conn::io::{Closer, Events, InterfaceAddress, Remote, Sock, Socket};
 use crate::conn::layer::{LayerAnswer, LayerQuery, Lower as _, Parting};
@@ -244,6 +245,28 @@ struct Control {
     local: Option<SocketAddr>,
     /// It goes through a proxy (`Curl_conn_is_tunneling`).
     tunnels: bool,
+}
+
+/// Where a passive data connection goes: a host, and the IPv6 scope its
+/// address is of, which only what is known of the control connection
+/// tells, as no answer of the server's names one.
+struct DataHost {
+    name: Vec<u8>,
+    scope: Option<NonZeroU32>,
+}
+
+impl Control {
+    /// The scope its peer's address is of: its own socket's, however it
+    /// was found (the URL's zone, the resolver's answer, a local
+    /// interface's), else the one the peer is named in. Through a proxy
+    /// the socket's is the proxy's, and says nothing of the server's.
+    fn scope(&self) -> Option<NonZeroU32> {
+        let socket = match self.remote_addr {
+            Some(SocketAddr::V6(a)) if !self.tunnels => NonZeroU32::new(a.scope_id()),
+            _ => None,
+        };
+        socket.or(self.route.destination().scope())
+    }
 }
 
 /// Where DONE is.
@@ -2072,22 +2095,26 @@ impl Request {
     /// The control connection's address, for a passive data connection
     /// to go to; through a proxy's tunnel, the origin's name
     /// (`ftp_control_addr_dup`).
-    fn control_addr<H: Host>(&self, cx: &mut StepCx<'_, H>) -> Result<Vec<u8>, ErrorKind> {
+    fn control_addr<H: Host>(&self, cx: &mut StepCx<'_, H>) -> Result<DataHost, ErrorKind> {
         let control = self
             .control
             .as_ref()
             .expect("DO knows its control connection");
-        if control.tunnels {
-            return copied(self.base.peer().shown());
-        }
-        match control.remote.as_deref() {
-            Some(remote) => copied(remote),
-            None => Err(trace::fail(
+        let name = if control.tunnels {
+            copied(self.base.peer().shown())?
+        } else if let Some(remote) = control.remote.as_deref() {
+            copied(remote)?
+        } else {
+            return Err(trace::fail(
                 cx,
                 ErrorKind::FtpCantGetHost,
                 format_args!("unable to get peername of DATA connection"),
-            )),
-        }
+            ));
+        };
+        Ok(DataHost {
+            name,
+            scope: control.scope(),
+        })
     }
 
     /// The data connection, if there is one, moved on as far as it goes
@@ -2180,9 +2207,12 @@ impl Request {
                     self.control_addr(cx)?
                 } else {
                     let [a, b, c, d, ..] = ip;
-                    curl_alloc::try_format(format_args!("{a}.{b}.{c}.{d}"))
-                        .map_err(|_| ErrorKind::OutOfMemory)?
-                        .into_bytes()
+                    DataHost {
+                        name: curl_alloc::try_format(format_args!("{a}.{b}.{c}.{d}"))
+                            .map_err(|_| ErrorKind::OutOfMemory)?
+                            .into_bytes(),
+                        scope: None,
+                    }
                 };
                 (host, port)
             }
@@ -2209,7 +2239,7 @@ impl Request {
         cx: &mut StepCx<'_, H>,
         pc: &mut FtpConn,
         carrier: &Carrier<'_>,
-        host: Vec<u8>,
+        host: DataHost,
         port: u16,
     ) -> Step {
         let control = self
@@ -2222,8 +2252,8 @@ impl Request {
             return Err(ErrorKind::NotBuiltIn);
         }
         let mut route = control.route.clone();
-        let origin = Peer::new(self.base.peer().scheme(), host, port, None)
-            .in_scope_of(control.route.destination());
+        let origin =
+            Peer::new(self.base.peer().scheme(), host.name, port, None).in_scope(host.scope);
         // A peer the control connection goes to in the origin's place,
         // the data connection does too, at the new port.
         route.via = match route.via.as_deref() {

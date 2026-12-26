@@ -1803,11 +1803,11 @@ impl Peer {
         }
     }
 
-    /// The peer, in the IPv6 scope `other` is in: a second connection's
-    /// beside the first (`conn->scope_id`).
-    pub(crate) fn in_scope_of(self, other: &Peer) -> Peer {
+    /// The peer, in the IPv6 scope `scope`: a second connection's beside
+    /// the first.
+    pub(crate) fn in_scope(self, scope: Option<NonZeroU32>) -> Peer {
         Peer {
-            scope: other.scope,
+            scope: scope.map_or(0, NonZeroU32::get),
             ..self
         }
     }

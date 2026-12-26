@@ -9222,3 +9222,40 @@ fn a_data_connection_is_made_in_the_control_connection_s_scope() {
     let data = format!("Trying [fe80::1]:{DATA_PORT} scope_id=4...");
     assert!(said.contains(&data), "{said}");
 }
+
+/// The data connection goes where the control connection went when it was
+/// the resolver, or a local interface, that gave the server's address its
+/// scope: no zone in the URL says it.
+#[test]
+fn a_data_connection_is_made_in_the_scope_the_control_connection_found() {
+    use crate::conn::io::ScopedIp;
+    use std::net::{Ipv6Addr, SocketAddrV6};
+    let ip = Ipv6Addr::new(0xfe80, 0, 0, 0, 0, 0, 0, 1);
+    let scope = std::num::NonZeroU32::new;
+    for (resolved, found) in [(scope(4), 4), (None, 3)] {
+        let at = |port| SocketAddr::V6(SocketAddrV6::new(ip, port, 0, found));
+        let clock = ManualClock::new().unwrap();
+        let control = control(&[b"150 here\r\n226 done\r\n"]);
+        let net = FakeNet::new(clock.clone())
+            .with_peer(at(PORT), Net::Accepts)
+            .with_peer(at(DATA_PORT), Net::Accepts)
+            .with_conversation(at(PORT), control)
+            .with_conversation(at(DATA_PORT), data(b"hello"))
+            .with_scoped_name("ll.test", &[ScopedIp::V6(ip, resolved)])
+            .with_link_local_scope(scope(3).unwrap());
+        let env = Env {
+            clock: Box::new(clock),
+            net: Box::new(net),
+            arena: ArenaPolicy::new(16, 0).unwrap(),
+            waker: None,
+        };
+        let mut m = Multi::with_env(env).unwrap();
+        let (id, body, text) = added(&mut m, "ftp://ll.test:PORT/f", |_| {});
+        let result = drive_to_completion(&mut m, id, &mut NoEvents).unwrap();
+        let said = text.text();
+        assert_eq!(result, Ok(()), "{said}");
+        assert_eq!(body.0.lock().unwrap()[..], *b"hello");
+        let data = format!("Trying [fe80::1]:{DATA_PORT} scope_id={found}...");
+        assert!(said.contains(&data), "{said}");
+    }
+}

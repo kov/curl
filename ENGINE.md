@@ -1991,6 +1991,8 @@ the step's end for a setup waiting past the race (§3.4).
   else, for a link-local address, that of the interface the socket binds to by name
   (`interface_scope_id`), or the first non-loopback interface's (`Net::link_local_scope`,
   `get_scope_id`), which `Progress::Trying` carries for its trace.
+  FTP's passive data connection is made in the scope the control connection's socket is in, however
+  it was found (`DataHost`, made by `Control::scope`).
 - **What decides an attempt** is its `Link`, as C's transport table gives each attempt its
   filter (`cf-ip-happy.c`): a TCP or Unix socket's connect; a QUIC connection's handshake
   (`Curl_cf_quic_create`); or, to an HTTP/3 proxy, the tunnel over the QUIC connection to it

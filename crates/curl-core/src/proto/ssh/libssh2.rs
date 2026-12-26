@@ -235,13 +235,43 @@ pub(crate) struct Ssh2Conn {
 /// (`kh_partial`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum KnownRead {
-    /// To its end, or not at all: there is no file, or it does not open.
-    /// A host the collection lacks is not in the file.
+    /// To its end, or not at all as there is no file. A host the
+    /// collection lacks is not in the file.
     Whole,
     /// Up to a line that does not parse. A host the collection lacks may
     /// be listed after it, and writing the collection back would drop
     /// what is.
     InPart,
+    /// Not at all: there is one, and it does not open. Any host may be
+    /// listed in it, and writing the collection back would drop them all.
+    Unread,
+}
+
+impl KnownRead {
+    /// Of `file`, which does not open: there is none only if the system
+    /// says so.
+    fn unopened(file: &[u8]) -> KnownRead {
+        match curl_os::fs::with_c_name(file, curl_os::fs::stat) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => KnownRead::Whole,
+            _ => KnownRead::Unread,
+        }
+    }
+
+    /// Why a host the collection lacks is not known to be missing from the
+    /// file, said around the file's name; none if it is.
+    fn unsure(self) -> Option<[&'static [u8]; 2]> {
+        match self {
+            KnownRead::Whole => None,
+            KnownRead::InPart => Some([
+                b"SSH: host not found in the part of known hosts file ",
+                b" that could be parsed",
+            ]),
+            KnownRead::Unread => Some([
+                b"SSH: host not looked for in known hosts file ",
+                b", which does not open",
+            ]),
+        }
+    }
 }
 
 /// What C's trace says, from a transfer's step or from a connection's
@@ -1022,6 +1052,7 @@ impl Request {
                 Ok(()) => {}
                 Err(Code::FILE) => {
                     trace::info_with(cx, &[b"SSH: failed to read known hosts from ", &known]);
+                    known_read = KnownRead::unopened(&known);
                 }
                 Err(_) => {
                     trace::info_with(cx, &[b"SSH: failed to parse known hosts from ", &known]);
@@ -1831,15 +1862,13 @@ impl Request {
                                 shown,
                             ],
                         );
-                        if check == Check::NotFound && sc.known_read == KnownRead::InPart {
+                        if check == Check::NotFound
+                            && let Some([before, after]) = sc.known_read.unsure()
+                        {
                             let e = trace::fail_with(
                                 cx,
                                 ErrorKind::PeerFailedVerification,
-                                &[
-                                    b"SSH: host not found in the part of known hosts file ",
-                                    &file,
-                                    b" that could be parsed",
-                                ],
+                                &[before, &file, after],
                             );
                             sc.to(cx, State::SessionFree);
                             return Err(Halt::Fail(e));
@@ -1916,7 +1945,7 @@ impl Request {
                     );
                 } else if verdict != KeyVerdict::Fine {
                     match sc.known_read {
-                        KnownRead::InPart => trace::info_with(
+                        KnownRead::InPart | KnownRead::Unread => trace::info_with(
                             cx,
                             &[
                                 b"WARNING: not writing ",

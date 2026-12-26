@@ -2414,6 +2414,57 @@ fn a_known_hosts_file_read_in_part_neither_misses_a_host_nor_is_written() {
     }
 }
 
+/// A known-hosts file that is there and does not open may list any host.
+/// Every host is refused with the key handler not asked, whatever it would
+/// say, and the file, whose hosts the collection lacks, is not written.
+/// One that is not there lists none, and is made with the host asked for.
+#[test]
+fn a_known_hosts_file_that_does_not_open_neither_misses_a_host_nor_is_written() {
+    use KeyVerdict as V;
+    let there = concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml");
+    for (file, lists) in [
+        (there, true),
+        (concat!(env!("CARGO_MANIFEST_DIR"), "/none"), false),
+    ] {
+        for verdict in [V::Fine, V::FineAddToFile, V::FineReplace] {
+            let told = Arc::new(Lock::new(Vec::new()));
+            let handler = Handler::ssh_key(Verdict(verdict, told.clone())).unwrap();
+            let (r, _, said, calls) = over(
+                "x",
+                URL,
+                |w| {
+                    w.known_kind = None;
+                    w.fails = vec![("knownhost_readfile", Code::FILE)];
+                },
+                |o| {
+                    let ssh = o.ssh.make_mut().unwrap();
+                    ssh.known_hosts = Some(file.as_bytes().to_vec());
+                    ssh.key_handler = Some(handler);
+                },
+            );
+            let case = format!("{file} {verdict:?}: {said}");
+            let line = format!("SSH: failed to read known hosts from {file}");
+            assert!(said.contains(&line), "{case}");
+            let refused =
+                format!("SSH: host not looked for in known hosts file {file}, which does not open");
+            assert_eq!(said.contains(&refused), lists, "{case}");
+            assert_eq!(told.lock().unwrap().len(), usize::from(!lists), "{case}");
+            let has = |name: &str| calls.iter().any(|c| c.starts_with(name));
+            assert_eq!(
+                has("knownhost_writefile"),
+                !lists && verdict != V::Fine,
+                "{case}"
+            );
+            let want = if lists {
+                Err(ErrorKind::PeerFailedVerification)
+            } else {
+                Ok(())
+            };
+            assert_eq!(r, want, "{case}");
+        }
+    }
+}
+
 /// The server's key against the file, each check's outcome told to the
 /// key handler with the keys, its verdict done as C does it: added to
 /// the collection, written to the file, the old entry dropped, or

@@ -8,6 +8,10 @@ publish.workspace = true
 links = "wolfssl"
 
 [features]
+# The system's own store of certificates is the default trust store where
+# a transfer names none (C's `CURL_CA_NATIVE`), and no CA bundle or
+# directory is looked for at build.
+native-ca = ["curl-core/native-ca"]
 # The debug build's memory tracker, which the library's own BIO method,
 # made at the global init, is kept out of.
 debug-hooks = ["curl-alloc/debug-hooks"]

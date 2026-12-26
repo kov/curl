@@ -96,3 +96,21 @@ witness: curl-openssl native::tests::the_blocked_emudhra_names_are_left_out
             || BLOCKED_PREFIXES
                 .iter()
                 .any(|p| name.windows(p.len()).any(|w| w == *p))
+
+=== wolfSSL's native-ca build keeps the system's store for transfers that ask
+file: crates/curl-wolfssl/src/lib.rs
+witness: curl-wolfssl tests::the_system_store_is_the_default_only_in_the_native_ca_build
+features: native-ca
+--- old
+            system: if cfg!(feature = "native-ca") {
+--- new
+            system: if cfg!(any()) {
+
+=== rustls's native-ca build keeps the system's store for transfers that ask
+file: crates/curl-rustls/src/lib.rs
+witness: curl-rustls tests::the_system_store_is_the_default_only_in_the_native_ca_build
+features: native-ca
+--- old
+            system: if cfg!(feature = "native-ca") {
+--- new
+            system: if cfg!(any()) {

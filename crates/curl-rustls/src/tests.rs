@@ -1616,3 +1616,25 @@ fn a_chain_past_c_s_most_fails() {
         "{notes:#?}"
     );
 }
+
+#[test]
+fn the_system_store_is_the_default_only_in_the_native_ca_build() {
+    use curl_core::tls::TlsBackend as _;
+    let defaults = crate::Rustls::new().ca_defaults();
+    // None of its own named.
+    let id = identity(|i| {
+        i.ca_defaults = defaults;
+        i.options.ca_blob = CaSetting::Default;
+    });
+    let (_, notes, calls) = shake(World::one_round(), &id);
+    let native = cfg!(feature = "native-ca");
+    assert_eq!(
+        calls.contains(&"platform".to_owned()),
+        native,
+        "{notes:#?} {calls:#?}"
+    );
+    if native {
+        // No bundle looked for, as CMake looks for none.
+        assert_eq!((defaults.file, defaults.path), (None, None));
+    }
+}

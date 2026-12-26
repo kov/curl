@@ -2234,3 +2234,22 @@ fn the_session_hands_out_the_library_s_objects() {
     });
     assert!(s.pending());
 }
+
+#[test]
+fn the_system_store_is_the_default_only_in_the_native_ca_build() {
+    use curl_core::tls::TlsBackend as _;
+    let defaults = crate::WolfSsl::new().ca_defaults();
+    let id = identity(|i| i.ca_defaults = defaults);
+    let (r, notes, calls) = shake(World::default(), &id);
+    assert_eq!(r, Ok(Handshake::Done), "{notes:#?}");
+    let native = cfg!(feature = "native-ca");
+    assert_eq!(
+        calls.contains(&"system_ca".to_owned()),
+        native,
+        "{calls:#?}"
+    );
+    if native {
+        // No bundle looked for, as CMake looks for none.
+        assert_eq!((defaults.file, defaults.path), (None, None));
+    }
+}

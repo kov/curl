@@ -495,3 +495,11 @@ witness: curl-core proto::ws::tests::a_receive_answers_127_pings
         let WsConn {
 --- new
         let WsConn {
+
+=== a body sent before the 101 is read as the WebSocket's
+file: crates/curl-core/src/proto/http.rs
+witness: curl-core proto::http::tests::ws::a_request_asked_chunked_sends_its_last_chunk_and_switches
+--- old
+            (Some(body), None) => body.read(cx, dest, pausable, trailer_block),
+--- new
+            (Some(_), None) => Err(ErrorKind::SendError),

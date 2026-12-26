@@ -2128,20 +2128,18 @@ impl Request {
         if announced {
             trace::debug_info(cx, format_args!("cr_exp100_read, pass through"));
         }
-        // A WebSocket's is read with its connection lent: its frames are
-        // encoded there, and the read handler may start one. A request
-        // without a body reads C's null reader, which ends at once
+        // Once the connection speaks WebSocket, the body is read with it
+        // lent: its frames are encoded there, and the read handler may
+        // start one. Before its 101 a WebSocket's request may have a body
+        // too, the last chunk of one asked chunked. A request without a
+        // body reads C's null reader, which ends at once
         // (`Curl_creader_set_null`).
-        let got = match body {
-            None => Ok(upload::Readout { n: 0, eos: true }),
-            Some(body) if self.websocket.is_some() => {
-                let conn = lease
-                    .get()
-                    .ws_lend()
-                    .expect("a WebSocket's connection speaks it");
+        let got = match (body, lease.get().ws_lend()) {
+            (None, _) => Ok(upload::Readout { n: 0, eos: true }),
+            (Some(body), Some(conn)) => {
                 cx.lending_ws(conn, |cx| body.read(cx, dest, pausable, trailer_block))
             }
-            Some(body) => body.read(cx, dest, pausable, trailer_block),
+            (Some(body), None) => body.read(cx, dest, pausable, trailer_block),
         };
         upload::client_read(cx, len, &got);
         let got = got?;

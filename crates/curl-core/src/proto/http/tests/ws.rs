@@ -143,6 +143,43 @@ fn an_upload_goes_as_binary_frames() {
     assert_eq!(unmasked(frames_sent(&ran)), (0x82, b"abc".to_vec()));
 }
 
+/// A `Transfer-Encoding: chunked` of the application's own on a
+/// WebSocket's request gives it a body of no chunks, sent behind the head
+/// before the connection switched, as C sends it; the upload after the
+/// 101 goes in frames, and a transfer that only connects does so.
+#[test]
+fn a_request_asked_chunked_sends_its_last_chunk_and_switches() {
+    let chunked = |o: &mut Options| {
+        o.http.headers = UserHeaders::new([&b"Transfer-Encoding: chunked"[..]]).unwrap();
+    };
+    let ran = ws(b"\x81\x02hi\x88\x00", chunked);
+    assert_eq!(ran.result, Ok(()), "{:#?}", ran.seen.text());
+    assert_eq!(ran.seen.body(), b"hi");
+    let sent = frames_sent(&ran);
+    assert!(sent.starts_with(b"0\r\n\r\n"), "{sent:x?}");
+
+    let (mut m, talk) = upload_server(1);
+    let ran = get(&mut m, "/", talk, |o| {
+        let url = format!("ws://127.0.0.1:{PORT}/");
+        o.set_url(Some(url.as_bytes())).unwrap();
+        o.method = Method::Upload;
+        o.upload = Stream::new(b"abc").source(false);
+        chunked(o);
+    });
+    assert_eq!(ran.result, Ok(()), "{:#?}", ran.seen.text());
+    let frame = frames_sent(&ran)
+        .strip_prefix(b"0\r\n\r\n")
+        .expect("a last chunk");
+    assert_eq!(unmasked(frame), (0x82, b"abc".to_vec()));
+
+    let ran = ws(b"", |o| {
+        chunked(o);
+        o.connect_only = crate::options::ConnectOnly::WebSocket;
+    });
+    assert_eq!(ran.result, Ok(()), "{:#?}", ran.seen.text());
+    assert_eq!(frames_sent(&ran), b"0\r\n\r\n");
+}
+
 /// A read handler that starts a text frame of what it reads, the
 /// frame's whole length named first (`curl_ws_start_frame`), keeping
 /// what `curl_ws_meta` said as it first read.

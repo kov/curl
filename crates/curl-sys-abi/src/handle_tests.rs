@@ -534,7 +534,7 @@ fn tls_options_are_kept_as_c_keeps_them() {
     };
     let (file, path) = crate::version::ca_defaults();
     // C's CMake build looks for none on Windows, nor where the system's
-    // store is the default (`CURL_CA_BUNDLE` and `CURL_CA_PATH` unset).
+    // store is the default (`CURL_BUILD_CA_BUNDLE` and `CURL_BUILD_CA_PATH` unset).
     assert_eq!(
         !file.is_null() || !path.is_null(),
         cfg!(not(any(

@@ -846,7 +846,8 @@ fn a_missing_ca_file_fails_as_a_bad_file_twice_said() {
 /// The bundle CMake finds for the C build, the first of its list that
 /// exists, unless the build was told where to look.
 fn cmake_s_bundle() -> Option<String> {
-    if option_env!("CURL_CA_BUNDLE").is_some() || option_env!("CURL_CA_PATH").is_some() {
+    if option_env!("CURL_BUILD_CA_BUNDLE").is_some() || option_env!("CURL_BUILD_CA_PATH").is_some()
+    {
         return curl_openssl::OPENSSL.ca_defaults().file.map(str::to_owned);
     }
     [

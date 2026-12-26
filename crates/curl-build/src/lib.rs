@@ -135,9 +135,18 @@ const BUNDLES: &[&str] = &[
 /// The directory CMake looks in for certificates stored one per file.
 const CA_PATH: &str = "/etc/ssl/certs";
 
+/// The environment variables that set the build's default CA bundle and
+/// path. CMake is given its settings by hand, under names that a shell may
+/// hold for another use: the tool reads `CURL_CA_BUNDLE` as it runs. Taken
+/// from the builder's environment under such a name, one would become the
+/// default of everyone who uses the build.
+const BUILD_BUNDLE: &str = "CURL_BUILD_CA_BUNDLE";
+const BUILD_PATH: &str = "CURL_BUILD_CA_PATH";
+
 /// Decide where the TLS library looks for certificates to trust when a
 /// transfer names none, as CMake decides it for the C build
-/// (CMakeLists.txt's `CURL_CA_BUNDLE` and `CURL_CA_PATH`, the same for
+/// (CMakeLists.txt's `CURL_CA_BUNDLE` and `CURL_CA_PATH`, here
+/// [`BUILD_BUNDLE`] and [`BUILD_PATH`] in the environment, the same for
 /// every library that takes a bundle), and write it to `ca.rs` in the
 /// build's output directory, for the crate to include: `CA_BUNDLE` and
 /// `CA_PATH`.
@@ -160,9 +169,21 @@ enum Setting {
     Set(String),
 }
 
-fn setting(name: &str) -> Setting {
-    println!("cargo::rerun-if-env-changed={name}");
-    setting_of(name, std::env::var_os(name))
+/// The build's CA bundle and path as `var`, its environment, sets them.
+fn settings(var: impl Fn(&str) -> Option<std::ffi::OsString>) -> (Setting, Setting) {
+    (
+        setting_of(BUILD_BUNDLE, var(BUILD_BUNDLE)),
+        setting_of(BUILD_PATH, var(BUILD_PATH)),
+    )
+}
+
+/// What to tell a builder whose environment `var` has a setting under
+/// CMake's name for it and not under ours, `name`: that it sets nothing.
+fn passed_over(name: &str, var: impl Fn(&str) -> Option<std::ffi::OsString>) -> Option<String> {
+    let cmake = name.replace("_BUILD_", "_");
+    (var(name).is_none() && var(&cmake).is_some()).then(|| {
+        format!("{cmake} is not read by the build: set {name} to choose the default it names")
+    })
 }
 
 /// The setting `name` with `value`: one that is not text cannot be
@@ -198,8 +219,13 @@ fn searches(var: impl Fn(&str) -> Option<std::ffi::OsString>) -> bool {
 /// being looked for.
 pub fn ca_defaults() -> (Option<String>, Option<String>) {
     let searches = searches(|name| std::env::var_os(name));
-    let bundle = setting("CURL_CA_BUNDLE");
-    let path = setting("CURL_CA_PATH");
+    for name in [BUILD_BUNDLE, BUILD_PATH] {
+        println!("cargo::rerun-if-env-changed={name}");
+        if let Some(why) = passed_over(name, |name| std::env::var_os(name)) {
+            println!("cargo::warning={why}");
+        }
+    }
+    let (bundle, path) = settings(|name| std::env::var_os(name));
     let find_bundle = matches!(bundle, Setting::Auto) && searches;
     let find_path = matches!(path, Setting::Auto) && searches;
     let mut bundle = match bundle {
@@ -269,6 +295,32 @@ mod tests {
         for feature in ["CARGO_FEATURE_APPLE_SECTRUST", "CARGO_FEATURE_NATIVE_CA"] {
             assert!(!of(&[linux, ("TARGET", linux.1), (feature, "1")]));
         }
+    }
+
+    /// What the builder's shell holds for the tool sets no default of the
+    /// build's: it is told of, where nothing else is set, and passed over.
+    #[test]
+    fn the_tool_s_variable_sets_no_default() {
+        let old = |name: &str| {
+            ["CURL_CA_BUNDLE", "CURL_CA_PATH"]
+                .contains(&name)
+                .then(|| "/shell".into())
+        };
+        assert!(matches!(settings(old), (Setting::Auto, Setting::Auto)));
+        let told = passed_over(BUILD_BUNDLE, old).unwrap();
+        assert!(told.starts_with("CURL_CA_BUNDLE is not read"), "{told}");
+        let told = passed_over(BUILD_PATH, old).unwrap();
+        assert!(told.starts_with("CURL_CA_PATH is not read"), "{told}");
+        let both = |name: &str| match name {
+            "CURL_BUILD_CA_BUNDLE" => Some("/bundle".into()),
+            "CURL_BUILD_CA_PATH" => Some("/path".into()),
+            _ => old(name),
+        };
+        let (bundle, path) = settings(both);
+        assert!(matches!(bundle, Setting::Set(b) if b == "/bundle"));
+        assert!(matches!(path, Setting::Set(p) if p == "/path"));
+        assert_eq!(passed_over(BUILD_BUNDLE, both), None);
+        assert_eq!(passed_over(BUILD_BUNDLE, |_| None), None);
     }
 
     #[test]

@@ -16,3 +16,19 @@ witness: curl-build tests::a_setting_that_is_not_text_fails_the_build
 --- new
         None => Setting::Auto,
         Some("") => panic!
+
+=== the bundle a shell names for the tool becomes the build's default
+file: crates/curl-build/src/lib.rs
+witness: curl-build tests::the_tool_s_variable_sets_no_default
+--- old
+const BUILD_BUNDLE: &str = "CURL_BUILD_CA_BUNDLE";
+--- new
+const BUILD_BUNDLE: &str = "CURL_CA_BUNDLE";
+
+=== the path a shell holds under CMake's name becomes the build's default
+file: crates/curl-build/src/lib.rs
+witness: curl-build tests::the_tool_s_variable_sets_no_default
+--- old
+const BUILD_PATH: &str = "CURL_BUILD_CA_PATH";
+--- new
+const BUILD_PATH: &str = "CURL_CA_PATH";

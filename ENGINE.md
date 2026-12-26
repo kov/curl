@@ -3812,8 +3812,9 @@ The process-wide crypto provider rustls-ffi installs is a value made where each 
 
 **Verification.** The CA default is decided at build time as CMake decides it
 (CMakeLists.txt:1475), by the library's build script through curl-build's `write_ca_defaults`,
-the same for each library that takes a bundle: `CURL_CA_BUNDLE` and `CURL_CA_PATH` from the
-environment (`none`, `auto` or a path; anything that is not text fails the build), else found on
+the same for each library that takes a bundle: `CURL_BUILD_CA_BUNDLE` and `CURL_BUILD_CA_PATH` from
+the environment (`none`, `auto` or a path; anything that is not text fails the build; CMake's own
+names, one of which the tool reads as it runs, set nothing and are warned of), else found on
 the building machine unless it builds for another or for Windows: the first of CMake's five bundles
 that exists (`/etc/ssl/certs/ca-certificates.crt` here), and `/etc/ssl/certs` as the path if it
 holds hashed certificates (`xxxxxxxx.0`; none here); one set explicitly stops the other being

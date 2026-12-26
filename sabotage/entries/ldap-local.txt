@@ -252,3 +252,11 @@ witness: curl-ldap local::tests::a_server_that_floods_a_call_fails_it
         meter.flooded.set(true);
 --- new
         meter.flooded.set(false);
+
+=== a library that connects itself is told of more messages as it reads one
+file: crates/curl-ldap/src/local.rs
+witness: curl-ldap local::tests::messages_held_below_come_one_at_a_time
+--- old
+is_some_and(|m| m.pace.holds())
+--- new
+is_some_and(|m| m.pace.holds() && false)

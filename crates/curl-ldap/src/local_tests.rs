@@ -279,6 +279,45 @@ fn a_server_that_floods_a_call_fails_it() {
     }
 }
 
+/// Messages held by a layer below, as TLS's holds a record's, are handed to
+/// the library one at a time, and what it waits for is found after them.
+/// The layer here is the library's own that reads ahead, which macOS's
+/// older OpenLDAP does not export (`ber_sockbuf_io_readahead`); the pacing
+/// itself is checked on every platform by `common`'s `pace_holds_once`.
+#[cfg(target_os = "linux")]
+#[test]
+fn messages_held_below_come_one_at_a_time() {
+    unsafe extern "C" {
+        static mut ber_sockbuf_io_readahead: sys::Sockbuf_IO;
+    }
+    let (port, server) = floods(64 * 110 * 3, |op, id| match op {
+        0x60 => ldap_message(id, &result_op(0x61, 0, b"")),
+        _ => Vec::new(),
+    });
+    // SAFETY: a C string.
+    let ld = unsafe { sys::ldap_init(c"127.0.0.1".as_ptr(), port.into()) };
+    assert!(!ld.is_null());
+    let mut session = Session::new(ld).unwrap();
+    let sb = session.sockbuf().unwrap();
+    // SAFETY: the session's buffer, the library's layer, with the room it
+    // chooses.
+    let rc = unsafe {
+        sys::ber_sockbuf_add_io(
+            sb,
+            &raw mut ber_sockbuf_io_readahead,
+            sys::LBER_SBIOD_LEVEL_PROVIDER + 2,
+            ptr::null_mut(),
+        )
+    };
+    assert_eq!(rc, 0);
+    session.set_version(Version::V3);
+    for _ in 0..2 {
+        assert_eq!(session.simple_bind(None, None), Code::SUCCESS);
+    }
+    drop(session);
+    server.join().unwrap();
+}
+
 /// The TLS options `lib/ldap.c` sets are taken, but for a CA file on
 /// macOS: Apple's library refuses one whatever it names
 /// (`LDAP_OPT_ERROR`), so C's `ldaps:` with the peer verified fails

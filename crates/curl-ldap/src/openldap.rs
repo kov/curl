@@ -14,7 +14,7 @@ use std::os::fd::{AsRawFd as _, BorrowedFd};
 
 use curl_alloc::{OutOfMemory, TryVec as _};
 
-use crate::common::{self, CSearch, bytes, copied, scope_number, terminated};
+use crate::common::{self, CSearch, Pace, bytes, copied, scope_number, terminated};
 use crate::sys;
 use curl_core::ldap::{
     Attribute, Code, Kind, Ldap, Mech, Message, MsgId, Refused, Search, Session, SessionFailed,
@@ -70,7 +70,12 @@ struct Slot {
     /// given those bytes again, whole, before any other
     /// (`li->send_blocked`).
     send_blocked: Cell<bool>,
+    pace: Pace,
 }
+
+/// How many messages that answer nothing asked one call reads past, before
+/// the other transfers have their turn.
+const PASSED_AT_ONCE: usize = 64;
 
 /// A session: C's `ldapconninfo`'s `ld`.
 struct Libsession {
@@ -125,6 +130,7 @@ impl Libsession {
         let slot = match curl_alloc::try_box(Slot {
             wire: Cell::new(None),
             send_blocked: Cell::new(false),
+            pace: Pace::default(),
         }) {
             Ok(slot) => slot,
             Err(OutOfMemory) => return nomem,
@@ -189,6 +195,7 @@ impl Libsession {
             core::mem::transmute::<*mut (dyn Wire + '_), *mut (dyn Wire + 'static)>(wire)
         };
         self.slot.wire.set(Some(wire));
+        self.slot.pace.start();
         let r = f(self.ld);
         self.slot.wire.set(None);
         r
@@ -378,7 +385,7 @@ impl Session for Libsession {
             tv_sec: 0,
             tv_usec: 0,
         };
-        let rc = self.with(wire, |ld| {
+        let mut look = |ld| {
             // SAFETY: a live session, no time to wait, and where the
             // message goes.
             let rc =
@@ -391,7 +398,14 @@ impl Session for Libsession {
             // another's, and stays.
             unsafe { sys::ldap_msgdelete(ld, sys::LDAP_RES_UNSOLICITED) };
             rc
-        });
+        };
+        let mut rc = self.with(wire, &mut look);
+        for _ in 0..PASSED_AT_ONCE {
+            if rc != 0 || !self.slot.pace.held() {
+                break;
+            }
+            rc = self.with(wire, &mut look);
+        }
         let failed = (rc < 0).then_some(Code(rc));
         if msg.is_null() {
             return failed.map_or(Ok(None), Err);
@@ -679,6 +693,10 @@ unsafe extern "C" fn layer_ctrl(
         return 0;
     }
     // SAFETY: the library's descriptor of this layer.
+    if unsafe { slot_of(sbiod) }.is_some_and(|slot| slot.pace.holds()) {
+        return 0;
+    }
+    // SAFETY: the library's descriptor of this layer.
     match unsafe { wire_of(sbiod) } {
         Some(wire) => c_int::from(wire.ready()),
         None => 0,
@@ -697,7 +715,12 @@ unsafe extern "C" fn layer_read(
     let len = usize::try_from(len).expect("a length in memory");
     // SAFETY: the library's buffer of `len` bytes, for the call.
     let buf = unsafe { core::slice::from_raw_parts_mut(buf.cast::<u8>(), len) };
-    match wire.recv(buf) {
+    let got = wire.recv(buf);
+    // SAFETY: the library's descriptor of this layer.
+    if let Some(slot) = unsafe { slot_of(sbiod) } {
+        slot.pace.read(matches!(got, Ok(n) if n > 0));
+    }
+    match got {
         Ok(n) => sys::ber_slen_t::try_from(n).expect("no more than asked"),
         Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => failing(EWOULDBLOCK),
         Err(_) => -1,

@@ -6,6 +6,7 @@
 #![allow(unsafe_code)]
 #![cfg_attr(test, allow(clippy::disallowed_methods, clippy::disallowed_macros))]
 
+use core::cell::Cell;
 use core::ffi::{CStr, c_char, c_int, c_void};
 use core::ptr;
 use std::sync::OnceLock;
@@ -268,3 +269,44 @@ impl CSearch {
 #[cfg(test)]
 #[path = "common_tests.rs"]
 mod tests;
+
+/// Hands the library one message at a time. After each it reads, it asks
+/// its layers whether more is there, to go on at once with the next; the
+/// first such answer after a read is no, so that it ends its look and comes
+/// back to the start of its loop, where it asks again and gets the truth.
+#[derive(Debug, Default)]
+pub(crate) struct Pace {
+    /// The last read gave bytes, and nothing was asked since.
+    read: Cell<bool>,
+    /// The library was told no in this call.
+    held: Cell<bool>,
+}
+
+impl Pace {
+    /// A call of the library's starts: what it asks first is of no read.
+    pub(crate) fn start(&self) {
+        self.read.set(false);
+        self.held.set(false);
+    }
+
+    /// A read gave bytes, or not.
+    pub(crate) fn read(&self, gave: bool) {
+        self.read.set(gave);
+    }
+
+    /// Whether to answer that nothing more is there.
+    pub(crate) fn holds(&self) -> bool {
+        let holds = self.read.replace(false);
+        self.held.set(self.held.get() || holds);
+        holds
+    }
+
+    /// The library was told no in this call: a message it did not return
+    /// may not be the last there. Read only by the async path's loop that
+    /// reads past a run of notices; the Local path's synchronous calls
+    /// loop within the library, so it is dead where that path is alone.
+    #[cfg_attr(not(openldap), allow(dead_code))]
+    pub(crate) fn held(&self) -> bool {
+        self.held.get()
+    }
+}

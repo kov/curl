@@ -27,6 +27,7 @@ fn the_declarations_are_the_headers() {
         LBER_SB_OPT_SET_MAX_INCOMING.into(),
         LBER_SB_OPT_SET_FD.into(),
         LBER_SBIOD_LEVEL_PROVIDER.into(),
+        LBER_SBIOD_LEVEL_APPLICATION.into(),
         LDAP_URL_SUCCESS.into(),
         LDAP_URL_ERR_MEM.into(),
         n(size_of::<berval>()),
@@ -148,4 +149,29 @@ fn strings_for_the_library_are_allocated_at_their_size() {
             ptr::null_mut(),
         ]
     );
+}
+
+/// The pacing a session gives the library: after a message is read, the
+/// first ask of "is more there?" is answered no, so the library ends its
+/// look and the session's loop reads the next; a call that was told no is
+/// known to have held a message back. Portable, so the Local path's pacing
+/// is checked where its read-ahead integration test cannot build.
+#[test]
+fn pace_holds_once() {
+    let pace = Pace::default();
+    pace.start();
+    // No read yet: nothing is held back.
+    assert!(!pace.holds());
+    assert!(!pace.held());
+    // A read gave a message: the next ask is told no, once.
+    pace.read(true);
+    assert!(pace.holds());
+    assert!(!pace.holds());
+    assert!(pace.held());
+    // A read that gave nothing holds nothing.
+    pace.read(false);
+    assert!(!pace.holds());
+    // A new call forgets it.
+    pace.start();
+    assert!(!pace.held());
 }

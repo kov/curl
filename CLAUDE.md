@@ -77,8 +77,8 @@ Allowed to use unsafe, each opting in with `#![allow(unsafe_code)]`:
   socket, the I/O layer it reads and writes the connection's layers through, its messages, and
   the declarations of the functions they call.
 - `crates/curl-ldap/src/local.rs`: libldap's session over a connection of its own, as
-  `lib/ldap.c` drives it, the entries of its search, and the I/O layer that counts
-  what a call of it reads.
+  `lib/ldap.c` drives it, the entries of its search, and the I/O layers that
+  count what a call of it reads and hand it a message at a time.
 - `crates/curl-ldap/src/common.rs`: libldap's URL parser, its words for a code, its version,
   and the strings and values passed to and from it, for both of the above.
 - `crates/curl-ldap/src/win.rs`: WinLDAP's session as `lib/ldap.c` drives it on Windows,

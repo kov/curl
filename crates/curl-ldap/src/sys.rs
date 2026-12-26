@@ -122,6 +122,7 @@ pub(crate) const LBER_SB_OPT_DATA_READY: c_int = 8;
 pub(crate) const LBER_SB_OPT_SET_MAX_INCOMING: c_int = 14;
 pub(crate) const LBER_SB_OPT_SET_FD: c_int = 2;
 pub(crate) const LBER_SBIOD_LEVEL_PROVIDER: c_int = 10;
+pub(crate) const LBER_SBIOD_LEVEL_APPLICATION: c_int = 30;
 pub(crate) const LDAP_URL_SUCCESS: c_int = 0x00;
 pub(crate) const LDAP_URL_ERR_MEM: c_int = 0x01;
 pub(crate) const LDAP_URL_ERR_BADSCOPE: c_int = 0x08;
@@ -345,4 +346,4 @@ unsafe extern "C" {
 }
 
 /// How many values and layouts `csrc/layout.c` gives.
-pub(crate) const LAYOUT_LEN: usize = 80;
+pub(crate) const LAYOUT_LEN: usize = 81;

@@ -279,6 +279,34 @@ fn notices_sent_unasked_are_let_go() {
     assert_eq!(left, None, "a notice kept");
 }
 
+/// Many notices that come together are read past, one at a time, to the
+/// answer behind them; past `PASSED_AT_ONCE` of them the call ends, and the
+/// next goes on.
+#[test]
+fn notices_that_come_together_are_read_past_one_at_a_time() {
+    let (mut session, _ends) = wired();
+    let mut wire = Bytes::default();
+    let notice = ldap_message(0, &result_op(0x78, 0, b"text"));
+    let mut bound = |notices: usize| {
+        let id = session
+            .bind(&mut wire, None, Mech::Simple, Some(b""))
+            .unwrap();
+        wire.incoming = notice.repeat(notices);
+        wire.incoming
+            .extend_from_slice(&ldap_message(id.0 as u8, &result_op(0x61, 0, b"")));
+        let mut calls = 1;
+        while session.result(&mut wire, id).unwrap().is_none() {
+            calls += 1;
+            assert!(calls < 100, "never answered");
+        }
+        assert!(wire.incoming.is_empty(), "all read");
+        calls
+    };
+    assert_eq!(bound(0), 1);
+    assert_eq!(bound(3), 1);
+    assert!(bound(20 * PASSED_AT_ONCE) > 1);
+}
+
 /// A session as the connect leaves it, and its socket's two ends, which
 /// it polls and must find open.
 fn wired() -> (Box<dyn Session>, (UnixStream, UnixStream)) {

@@ -19,7 +19,7 @@ use curl_core::ldap::{
     NoName, OpenLdapSession, Opened, OwnFailure, RequireCert, Search, UrlError, Version,
 };
 
-use crate::common::{self, CSearch, bytes, scope_number, terminated};
+use crate::common::{self, CSearch, Pace, bytes, scope_number, terminated};
 use crate::sys;
 
 /// libldap, as `lib/ldap.c` drives it.
@@ -132,6 +132,7 @@ struct Meter {
     left: Cell<usize>,
     /// It sent more, which the library was told is the connection's end.
     flooded: Cell<bool>,
+    pace: Pace,
 }
 
 impl Session {
@@ -140,6 +141,7 @@ impl Session {
         let meter = curl_alloc::try_box(Meter {
             left: Cell::new(MOST_IN_A_CALL),
             flooded: Cell::new(false),
+            pace: Pace::default(),
         });
         let Ok(meter) = meter else {
             // SAFETY: a live session, freed once.
@@ -147,25 +149,21 @@ impl Session {
             return Err(OutOfMemory);
         };
         let session = Session { ld, meter };
-        let sb = session.sockbuf().ok_or(OutOfMemory)?;
+        session.put(&raw const METERED, sys::LBER_SBIOD_LEVEL_PROVIDER + 1)?;
+        session.put(&raw const PACED, sys::LBER_SBIOD_LEVEL_APPLICATION)?;
+        Ok(session)
+    }
+
+    /// Put `layer`, one of this module's, on the session at `level`.
+    fn put(&self, layer: *const sys::Sockbuf_IO, level: c_int) -> Result<(), OutOfMemory> {
+        let sb = self.sockbuf().ok_or(OutOfMemory)?;
+        let meter = ptr::from_ref::<Meter>(&self.meter).cast_mut();
         // SAFETY: the session's buffer; a layer that lives as the program
         // does; the meter, in a box the session keeps until the layer is
         // gone. The library makes a record of it, or has no memory to.
-        let rc = unsafe {
-            sys::ber_sockbuf_add_io(
-                sb,
-                (&raw const METERED).cast_mut(),
-                sys::LBER_SBIOD_LEVEL_PROVIDER + 1,
-                ptr::from_ref::<Meter>(&session.meter)
-                    .cast_mut()
-                    .cast::<c_void>(),
-            )
-        };
-        if rc == 0 {
-            Ok(session)
-        } else {
-            Err(OutOfMemory)
-        }
+        let rc =
+            unsafe { sys::ber_sockbuf_add_io(sb, layer.cast_mut(), level, meter.cast::<c_void>()) };
+        if rc == 0 { Ok(()) } else { Err(OutOfMemory) }
     }
 
     /// The buffer the session reads and writes through
@@ -187,6 +185,7 @@ impl Session {
     /// `MOST_IN_A_CALL`; then let go of the notices it sent unasked.
     fn metered<T>(&mut self, call: impl FnOnce(*mut sys::LDAP) -> T) -> T {
         self.meter.left.set(MOST_IN_A_CALL);
+        self.meter.pace.start();
         let came = call(self.ld);
         // None queued is no failure.
         // SAFETY: a live session; a message the call gave is another's,
@@ -570,6 +569,59 @@ static METERED: sys::Sockbuf_IO = sys::Sockbuf_IO {
     sbi_close: metered_close,
 };
 
+/// The layer that hands the library a message at a time (`Pace`), over
+/// TLS's, which may hold more of them. The rest goes to the layer below.
+static PACED: sys::Sockbuf_IO = sys::Sockbuf_IO {
+    sbi_setup: metered_setup,
+    sbi_remove: metered_remove,
+    sbi_ctrl: paced_ctrl,
+    sbi_read: paced_read,
+    sbi_write: metered_write,
+    sbi_close: metered_close,
+};
+
+/// The meter of the session a layer of ours is on, if it is on.
+///
+/// # Safety
+/// `sbiod` is the library's descriptor of such a layer.
+unsafe fn meter_of<'a>(sbiod: *mut sys::Sockbuf_IO_Desc) -> Option<&'a Meter> {
+    // SAFETY: as the caller says.
+    let meter = unsafe { (*sbiod).sbiod_pvt }.cast::<Meter>();
+    // SAFETY: null, or the session's meter, which outlives the layer.
+    unsafe { meter.as_ref() }
+}
+
+unsafe extern "C" fn paced_ctrl(
+    sbiod: *mut sys::Sockbuf_IO_Desc,
+    opt: c_int,
+    arg: *mut c_void,
+) -> c_int {
+    // SAFETY: the library's descriptor of this layer.
+    let meter = unsafe { meter_of(sbiod) };
+    if opt == sys::LBER_SB_OPT_DATA_READY && meter.is_some_and(|m| m.pace.holds()) {
+        return 0;
+    }
+    // SAFETY: as the library called this layer.
+    unsafe { metered_ctrl(sbiod, opt, arg) }
+}
+
+unsafe extern "C" fn paced_read(
+    sbiod: *mut sys::Sockbuf_IO_Desc,
+    buf: *mut c_void,
+    len: sys::ber_len_t,
+) -> sys::ber_slen_t {
+    // SAFETY: the library's descriptor of this layer.
+    let meter = unsafe { meter_of(sbiod) };
+    // SAFETY: as above.
+    let (Some(meter), Some((next, io))) = (meter, unsafe { below(sbiod) }) else {
+        return 0;
+    };
+    // SAFETY: the layer below's own call, and the library's buffer.
+    let got = unsafe { (io.sbi_read)(next, buf, len) };
+    meter.pace.read(got > 0);
+    got
+}
+
 unsafe extern "C" fn metered_setup(sbiod: *mut sys::Sockbuf_IO_Desc, arg: *mut c_void) -> c_int {
     // SAFETY: the library's descriptor of the layer being put on.
     unsafe { (*sbiod).sbiod_pvt = arg };
@@ -624,10 +676,8 @@ unsafe extern "C" fn metered_read(
     len: sys::ber_len_t,
 ) -> sys::ber_slen_t {
     // SAFETY: the library's descriptor of this layer.
-    let meter = unsafe { (*sbiod).sbiod_pvt }.cast::<Meter>();
-    // SAFETY: null, or the session's meter, which outlives the layer.
-    let meter = unsafe { meter.as_ref() };
-    // SAFETY: the library's descriptor of this layer.
+    let meter = unsafe { meter_of(sbiod) };
+    // SAFETY: as above.
     let (Some(meter), Some((next, io))) = (meter, unsafe { below(sbiod) }) else {
         return 0;
     };

@@ -222,3 +222,36 @@ features: test-util,debug-hooks
         if said == sasl::Code::Continue && lc.sasl.wants_challenge() && servercred.is_none() {
 --- new
         if lc.sasl.wants_challenge() && servercred.is_none() {
+
+=== the library is told of more messages as it reads one
+file: crates/curl-ldap/src/openldap.rs
+witness: curl-ldap openldap::tests::notices_that_come_together_are_read_past_one_at_a_time
+--- old
+is_some_and(|slot| slot.pace.holds())
+--- new
+is_some_and(|slot| slot.pace.holds() && false)
+
+=== a read ends at the first notice, the answer behind it left
+file: crates/curl-ldap/src/openldap.rs
+witness: curl-ldap openldap::tests::notices_that_come_together_are_read_past_one_at_a_time
+--- old
+            if rc != 0 || !self.slot.pace.held() {
+--- new
+            if rc != 0 || self.slot.pace.held() {
+
+=== a call reads past notices for as long as they come
+file: crates/curl-ldap/src/openldap.rs
+witness: curl-ldap openldap::tests::notices_that_come_together_are_read_past_one_at_a_time
+--- old
+const PASSED_AT_ONCE: usize = 64;
+--- new
+const PASSED_AT_ONCE: usize = usize::MAX / 64;
+
+=== the first ask after a read is answered no
+file: crates/curl-ldap/src/common.rs
+witness: curl-ldap common::tests::pace_holds_once
+--- old
+        let holds = self.read.replace(false);
+--- new
+        let holds = false;
+        self.read.set(false);

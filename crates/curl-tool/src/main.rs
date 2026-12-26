@@ -11,6 +11,7 @@ use crate::tlslib::version_info as version;
 use curl_alloc::OutOfMemory;
 use curl_core::error::ErrorKind;
 
+mod arena;
 mod bar;
 mod config;
 mod easysrc;

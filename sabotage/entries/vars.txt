@@ -36,16 +36,6 @@ witness: curl-tool vars::tests::takes_a_byte_range_as_c_does
 --- new
                 &text[start as usize..last as usize]
 
-=== a word whose expansion waits for room is passed over
-file: crates/curl-tool/src/options/parse.rs
-witness: curl-tool options::parse::tests::keeps_every_expansion_for_the_parse
---- old
-                    if let Ok((flow, used_next)) = &step
-                        && !matches!(flow, Flow::Grow)
-                    {
---- new
-                    if let Ok((_, used_next)) = &step {
-
 === an expanded secret has its word of the command line wiped
 file: crates/curl-tool/src/options/parse.rs
 witness: curl-tool options::parse::tests::keeps_every_expansion_for_the_parse

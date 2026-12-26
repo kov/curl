@@ -92,9 +92,6 @@ pub(crate) enum Flow<'a> {
         name: &'a [u8],
         proxy: bool,
     },
-    /// An expanded argument needs more room than the parse has: the word
-    /// is read again once there is (never from `apply`).
-    Grow,
 }
 
 /// What the command line asked to be shown.

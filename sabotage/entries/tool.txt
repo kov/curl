@@ -1240,10 +1240,10 @@ witness: curl-tool reads_headers_from_a_file
 file: crates/curl-tool/src/options/parse.rs
 witness: curl-tool a_header_file_that_does_not_open_fails
 --- old
-                            msgs.error(&[b"Failed to open ", name]);
-                            ParamError::ReadError
+                msgs.error(&[b"Failed to open ", name]);
+                ParamError::ReadError
 --- new
-                            ParamError::ReadError
+                ParamError::ReadError
 
 === a file whose read fails is read as ending there
 file: crates/curl-tool/src/slurp.rs
@@ -2276,7 +2276,7 @@ witness: curl-tool options::parse::tests::a_bare_word_starting_with_an_at_sign_i
                         added.map(|()| (Flow::Continue, false))
 --- new
                         let line = &mut self.line;
-                        getparameter(b"--url", i, Some(arg), line, &mut self.room, msgs, wipe)
+                        getparameter(b"--url", i, Some(arg), line, &mut self.texts, msgs, wipe)
                             .map(|(flow, _)| (flow, false))
 
 === curlinfo says a build whose TLS library reads revocation lists has none, and test 313 is skipped

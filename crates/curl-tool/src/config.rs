@@ -9,6 +9,8 @@
 
 use curl_alloc::{OutOfMemory, TryVec};
 
+use crate::arena::Keeper;
+
 /// Whether the command line lets the default configuration file be read:
 /// not if its first argument starts with `-q` or is `--disable`.
 pub(crate) fn reads_curlrc(argv: &[Vec<u8>]) -> bool {
@@ -190,7 +192,7 @@ const MAX_LINE: usize = 10 * 1024 * 1024;
 
 /// One line of a configuration file: an option, with or without its
 /// dashes, and what follows it.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Entry<'t> {
     /// The line's number, from 1, as C counts them: blank lines and
     /// comments are counted too.
@@ -243,8 +245,12 @@ struct Spans {
 
 /// The entries of `text`, a configuration file's bytes. Blank lines and
 /// those whose first byte not a blank is `#` are passed over. A quoted
-/// argument is undone in place, as it is never longer than the quoted.
-pub(crate) fn entries(text: &mut [u8]) -> Result<Vec<Entry<'_>>, Unread> {
+/// argument is undone in place, as it is never longer than the quoted;
+/// then the text is kept in `texts`, where the entries borrow it.
+pub(crate) fn entries<'t>(
+    mut text: Vec<u8>,
+    texts: &mut Keeper<'t, Vec<u8>>,
+) -> Result<Vec<Entry<'t>>, Unread> {
     let mut spans = Vec::new();
     let mut start = 0;
     let mut number = 0;
@@ -267,7 +273,7 @@ pub(crate) fn entries(text: &mut [u8]) -> Result<Vec<Entry<'_>>, Unread> {
         let first = text[start..line_end].iter().position(|b| !is_blank(*b));
         number += 1;
         if first.is_some_and(|at| text[start + at] != b'#')
-            && let Some(span) = entry(text, start, line_end, number)
+            && let Some(span) = entry(&mut text, start, line_end, number)
         {
             spans
                 .try_push(span)
@@ -275,7 +281,9 @@ pub(crate) fn entries(text: &mut [u8]) -> Result<Vec<Entry<'_>>, Unread> {
         }
         start = end + 1;
     }
-    let text: &[u8] = text;
+    let text: &'t [u8] = texts
+        .keep(text)
+        .map_err(|OutOfMemory| Unread::OutOfMemory)?;
     let mut entries = Vec::new();
     entries
         .try_reserve_exact(spans.len())
@@ -420,6 +428,7 @@ fn unquote(text: &mut [u8], from: usize, end: usize) -> (usize, usize) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::arena::Arena;
 
     fn find(vars: &[(&str, &str)], files: &[&str]) -> Option<String> {
         find_with_home(vars, None, files)
@@ -612,8 +621,8 @@ mod tests {
     }
 
     fn read(text: &str) -> Vec<(usize, String, Option<String>, &'static [Warning])> {
-        let mut text = text.as_bytes().to_vec();
-        entries(&mut text)
+        let texts = Arena::new();
+        entries(text.as_bytes().to_vec(), &mut texts.keeper())
             .unwrap()
             .iter()
             .map(|e| {
@@ -733,7 +742,7 @@ mod tests {
             if newline {
                 text.push(b'\n');
             }
-            entries(&mut text).map(|e| e.len())
+            entries(text, &mut Arena::new().keeper()).map(|e| e.len())
         };
         assert_eq!(read(max - 2, true), Ok(1));
         assert_eq!(read(max - 1, true), Err(Unread::TooLong));
@@ -877,12 +886,12 @@ mod tests {
         /// any file of URLs gives its lines or refuses one.
         #[test]
         fn any_file_is_read_or_refused(text in crate::untrusted::input(WORDS, FILES, 40)) {
-            let mut text = text;
             for url in url_lines(&text).flatten() {
                 proptest::prop_assert!(url.len() < URL_LINE_BUFFER);
             }
             let lines = text.split_inclusive(|&b| b == b'\n').count();
-            if let Ok(entries) = entries(&mut text) {
+            let texts = Arena::new();
+            if let Ok(entries) = entries(text, &mut texts.keeper()) {
                 for pair in entries.windows(2) {
                     proptest::prop_assert!(pair[0].number < pair[1].number);
                 }

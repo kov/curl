@@ -66,6 +66,23 @@ fn curl(dir: &Scratch, args: &[&str]) -> Run {
 
 const REFUSED: &str = "curl: (1) Protocol \"http\" is disabled\n";
 
+/// Files of headers, of URLs and of options may be named any number of
+/// times, each read and none taking stack for the rest of the run.
+#[test]
+fn any_number_of_files_may_be_named() {
+    let dir = Scratch::new("many-files");
+    std::fs::write(dir.0.join("head"), "X-A: 1\n").unwrap();
+    std::fs::write(dir.0.join("urls"), "# none\n").unwrap();
+    std::fs::write(dir.0.join("one"), "header = \"X-B: 2\"\n").unwrap();
+    let many = "header = \"@head\"\nurl = \"@urls\"\nconfig = \"one\"\n".repeat(4000);
+    std::fs::write(dir.0.join("many"), many).unwrap();
+    let run = curl(&dir, &["-K", "many"]);
+    assert_eq!(run.code, 1, "{}", run.stderr);
+    for (header, times) in [("X-A: 1", 4000), ("X-B: 2", 4000)] {
+        assert_eq!(run.source.matches(header).count(), times, "{header}");
+    }
+}
+
 /// `--false-start` is still a boolean, so `--no-false-start` is taken
 /// too, and either is warned of as deprecated and does nothing more.
 #[test]

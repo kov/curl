@@ -7,6 +7,7 @@ use curl_alloc::{OutOfMemory, TryVec as _, try_format};
 
 use super::apply::{CommandLine, Flow, Request, Value, apply};
 use super::{ArgKind, MAX_OPTION_LEN, ParamError, Spec, find_long, find_short, number};
+use crate::arena::{Arena, Keeper};
 use crate::config::{self, Entry, Unread};
 use crate::msgs::Messages;
 use crate::slurp::{As, ReadFailed};
@@ -34,9 +35,9 @@ const CONFIG_LEVELS: u32 = 5;
 /// `--help`, when `then` is called. Arguments of options holding secrets
 /// are passed to `wipe` once read, as C's `cleanarg` overwrites them.
 ///
-/// A configuration file is read as `--config` names it, and its text kept
-/// until `then` returns: what was parsed borrows from it as it does from
-/// `argv`.
+/// A file is read as an option names it, and its text kept until `then`
+/// returns: what was parsed borrows from it as it does from `argv`, and
+/// from what `--expand-` options expanded to.
 pub(crate) fn parse<'a, R>(
     argv: &'a [Vec<u8>],
     curlrc: Option<&'a [u8]>,
@@ -44,11 +45,22 @@ pub(crate) fn parse<'a, R>(
     wipe: Wipe<'_>,
     then: impl for<'p> FnOnce(Result<Parsed<'p>, ParamError>, &mut Messages) -> R,
 ) -> R {
-    let parser = match Parser::new(argv) {
-        Ok(parser) => parser,
-        Err(e) => return then(Err(e), msgs),
-    };
-    let step = match curlrc {
+    let texts = Arena::new();
+    let parsed = parse_with(argv, curlrc, texts.keeper(), msgs, wipe);
+    then(parsed, msgs)
+}
+
+/// `parse`, the texts read kept by `texts`: one step after another,
+/// however many files are named.
+fn parse_with<'a>(
+    argv: &'a [Vec<u8>],
+    curlrc: Option<&'a [u8]>,
+    texts: Keeper<'a, Vec<u8>>,
+    msgs: &mut Messages,
+    wipe: Wipe<'_>,
+) -> Result<Parsed<'a>, ParamError> {
+    let parser = Parser::new(argv, texts)?;
+    let mut step = match curlrc {
         Some(name) => Step::Read(
             parser,
             Wanted {
@@ -59,23 +71,26 @@ pub(crate) fn parse<'a, R>(
         ),
         None => parser.drive(msgs, wipe),
     };
-    go_on(step, msgs, wipe, then)
+    loop {
+        step = match step {
+            Step::Done(parsed) => return parsed,
+            Step::Read(parser, wanted) => parser.read_config(&wanted, msgs, wipe),
+            Step::ReadUrls(parser, name) => parser.read_urls(name, msgs, wipe),
+            Step::ReadHeaders(parser, name, proxy) => parser.read_headers(name, proxy, msgs, wipe),
+        };
+    }
 }
 
-/// Parse `argv` as `parse` does, but for files to read: none may be
-/// named. For tests.
+/// Parse `argv` as `parse` does, for a test to look at past the parse:
+/// what it reads and expands stays allocated.
 #[cfg(test)]
 pub(crate) fn parse_args<'a>(
     argv: &'a [Vec<u8>],
     msgs: &mut Messages,
     wipe: Wipe<'_>,
 ) -> Result<Parsed<'a>, ParamError> {
-    match Parser::new(argv)?.drive(msgs, wipe) {
-        Step::Done(parsed) => parsed,
-        Step::Read(..) | Step::ReadUrls(..) | Step::ReadHeaders(..) | Step::Grow(..) => {
-            panic!("a file to read was named, or an argument expanded")
-        }
-    }
+    let texts: &'static Arena<Vec<u8>> = Box::leak(Box::new(Arena::new()));
+    parse_with(argv, None, texts.keeper(), msgs, wipe)
 }
 
 /// Where the parse is.
@@ -88,8 +103,6 @@ enum Step<'a> {
     /// It goes on once the headers in this file are read (`parse_header`),
     /// for the proxy or not.
     ReadHeaders(Parser<'a>, &'a [u8], bool),
-    /// It goes on once there is room for the argument it expanded.
-    Grow(Parser<'a>),
 }
 
 /// A configuration file to read.
@@ -99,134 +112,6 @@ struct Wanted<'a> {
     levels: u32,
     /// It is the default file, whose failure is ignored.
     curlrc: bool,
-}
-
-/// Read each configuration file the parse wants, then give `then` its
-/// result. Each file's text lives in a frame of its own, for as long as
-/// what is parsed after it.
-fn go_on<'a, R>(
-    step: Step<'a>,
-    msgs: &mut Messages,
-    wipe: Wipe<'_>,
-    then: impl for<'p> FnOnce(Result<Parsed<'p>, ParamError>, &mut Messages) -> R,
-) -> R {
-    let (parser, wanted) = match step {
-        Step::Done(parsed) => return then(parsed, msgs),
-        Step::Read(parser, wanted) => (parser, wanted),
-        Step::Grow(parser) => {
-            // Twice the room there was, so that the frames this takes
-            // grow only with the logarithm of what is expanded.
-            let needed = parser.room.pending.as_ref().map_or(0, Vec::len);
-            let size = needed.max(parser.room.size.saturating_mul(2)).max(MIN_ROOM);
-            let mut buf = Vec::new();
-            if buf.try_reserve_exact(size).is_err() {
-                let step = parser.fail_to_grow(msgs);
-                return go_on(step, msgs, wipe, then);
-            }
-            #[allow(clippy::disallowed_methods, reason = "reserved above")]
-            buf.resize(size, 0);
-            // What is parsed from here borrows the new room.
-            let mut parser: Parser<'_> = parser;
-            parser.room.spare = &mut buf[..];
-            parser.room.size = size;
-            let step = parser.drive(msgs, wipe);
-            return go_on(step, msgs, wipe, then);
-        }
-        Step::ReadUrls(parser, name) => {
-            let text = match crate::slurp::read(name, As::Binary, Mode::TEXT) {
-                Ok(text) => text,
-                // Any failure is one to read the file.
-                Err(_) => {
-                    let step = parser.fail(ParamError::ReadError, msgs);
-                    return go_on(step, msgs, wipe, then);
-                }
-            };
-            // What is parsed from here borrows the file's text.
-            let mut parser: Parser<'_> = parser;
-            let added = config::url_lines(&text).try_for_each(|url| {
-                let url = url.map_err(|_| ParamError::ReadError)?;
-                let op = parser.line.current();
-                op.add_url(url, true, msgs)
-                    .map_err(|_| ParamError::ReadError)
-            });
-            let step = match added {
-                Ok(()) => parser.drive(msgs, wipe),
-                Err(e) => parser.fail(e, msgs),
-            };
-            return go_on(step, msgs, wipe, then);
-        }
-        Step::ReadHeaders(parser, name, proxy) => {
-            let text = match crate::slurp::read(name, As::Binary, Mode::TEXT) {
-                Ok(text) => text,
-                Err(e) => {
-                    let e = match e {
-                        ReadFailed::Open => {
-                            msgs.error(&[b"Failed to open ", name]);
-                            ParamError::ReadError
-                        }
-                        ReadFailed::Read => ParamError::ReadError,
-                        ReadFailed::OutOfMemory => ParamError::NoMem,
-                    };
-                    let step = parser.fail(e, msgs);
-                    return go_on(step, msgs, wipe, then);
-                }
-            };
-            // What is parsed from here borrows the file's text; each line
-            // is a header as it is, unchecked.
-            let mut parser: Parser<'_> = parser;
-            let added = config::header_lines(&text).try_for_each(|header| {
-                let header = header.map_err(|_| ParamError::ReadError)?;
-                let op = parser.line.current();
-                let list = if proxy {
-                    &mut op.proxy_headers
-                } else {
-                    &mut op.headers
-                };
-                list.try_push(header).map_err(ParamError::from)
-            });
-            let step = match added {
-                Ok(()) => parser.drive(msgs, wipe),
-                Err(e) => parser.fail(e, msgs),
-            };
-            return go_on(step, msgs, wipe, then);
-        }
-    };
-    let mut text = match crate::slurp::read(wanted.name, As::Binary, Mode::TEXT) {
-        Ok(text) => text,
-        Err(e) => {
-            let e = match e {
-                ReadFailed::OutOfMemory => ParamError::NoMem,
-                ReadFailed::Open | ReadFailed::Read => ParamError::ReadError,
-            };
-            let step = unread(parser, &wanted, e, msgs, wipe);
-            return go_on(step, msgs, wipe, then);
-        }
-    };
-    let entries = match config::entries(&mut text) {
-        Ok(entries) => entries,
-        Err(e) => {
-            let e = match e {
-                Unread::OutOfMemory => ParamError::NoMem,
-                Unread::TooLong => ParamError::ReadError,
-            };
-            let step = unread(parser, &wanted, e, msgs, wipe);
-            return go_on(step, msgs, wipe, then);
-        }
-    };
-    // What is parsed from here borrows the file's text.
-    let mut parser: Parser<'_> = parser;
-    let file = Source::File {
-        name: wanted.name,
-        entries: &entries,
-        at: 0,
-        levels: wanted.levels,
-        curlrc: wanted.curlrc,
-    };
-    let step = match parser.sources.try_push(file) {
-        Ok(()) => parser.drive(msgs, wipe),
-        Err(OutOfMemory) => parser.fail(ParamError::NoMem, msgs),
-    };
-    go_on(step, msgs, wipe, then)
 }
 
 /// Where the parse goes when `wanted` cannot be read: on without it if it
@@ -254,41 +139,13 @@ fn shown_name(name: &[u8]) -> &[u8] {
     if name == b"-" { b"<stdin>" } else { name }
 }
 
-/// The least room made for expanded arguments.
-const MIN_ROOM: usize = 4096;
-
-/// Where the arguments `--expand-` options expand to are kept, for as
-/// long as what is parsed: the unused end of a buffer in a frame of
-/// `go_on`'s. One that does not fit waits here while a larger buffer is
-/// made, and its word is read again.
-#[derive(Default)]
-struct Room<'a> {
-    spare: &'a mut [u8],
-    /// The size of the buffer `spare` is the end of.
-    size: usize,
-    /// An expansion waiting for room.
-    pending: Option<Vec<u8>>,
-}
-
-impl<'a> Room<'a> {
-    /// `text` kept for the rest of the parse, or given back if there is
-    /// no room for it.
-    fn place(&mut self, text: Vec<u8>) -> Result<&'a [u8], Vec<u8>> {
-        if text.len() > self.spare.len() {
-            return Err(text);
-        }
-        let (used, rest) = std::mem::take(&mut self.spare).split_at_mut(text.len());
-        used.copy_from_slice(&text);
-        self.spare = rest;
-        Ok(used)
-    }
-}
-
 /// The command line being read, and where from.
 struct Parser<'a> {
     argv: &'a [Vec<u8>],
     line: CommandLine<'a>,
-    room: Room<'a>,
+    /// Where the files read and the arguments `--expand-` options expand
+    /// to are kept, for as long as what is parsed.
+    texts: Keeper<'a, Vec<u8>>,
     /// The command line, then each configuration file being read from
     /// it, the innermost last.
     sources: Vec<Source<'a>>,
@@ -305,7 +162,7 @@ enum Source<'a> {
     },
     File {
         name: &'a [u8],
-        entries: &'a [Entry<'a>],
+        entries: Vec<Entry<'a>>,
         /// The next entry.
         at: usize,
         levels: u32,
@@ -314,7 +171,7 @@ enum Source<'a> {
 }
 
 impl<'a> Parser<'a> {
-    fn new(argv: &'a [Vec<u8>]) -> Result<Parser<'a>, ParamError> {
+    fn new(argv: &'a [Vec<u8>], texts: Keeper<'a, Vec<u8>>) -> Result<Parser<'a>, ParamError> {
         let mut sources = Vec::new();
         sources.try_push(Source::Args {
             at: 1,
@@ -324,9 +181,101 @@ impl<'a> Parser<'a> {
         Ok(Parser {
             argv,
             line: CommandLine::new()?,
-            room: Room::default(),
+            texts,
             sources,
         })
+    }
+
+    /// The configuration file `wanted` read, its options next.
+    fn read_config(mut self, wanted: &Wanted<'a>, msgs: &mut Messages, wipe: Wipe<'_>) -> Step<'a> {
+        let text = match crate::slurp::read(wanted.name, As::Binary, Mode::TEXT) {
+            Ok(text) => text,
+            Err(e) => {
+                let e = match e {
+                    ReadFailed::OutOfMemory => ParamError::NoMem,
+                    ReadFailed::Open | ReadFailed::Read => ParamError::ReadError,
+                };
+                return unread(self, wanted, e, msgs, wipe);
+            }
+        };
+        let entries = match config::entries(text, &mut self.texts) {
+            Ok(entries) => entries,
+            Err(e) => {
+                let e = match e {
+                    Unread::OutOfMemory => ParamError::NoMem,
+                    Unread::TooLong => ParamError::ReadError,
+                };
+                return unread(self, wanted, e, msgs, wipe);
+            }
+        };
+        let file = Source::File {
+            name: wanted.name,
+            entries,
+            at: 0,
+            levels: wanted.levels,
+            curlrc: wanted.curlrc,
+        };
+        match self.sources.try_push(file) {
+            Ok(()) => self.drive(msgs, wipe),
+            Err(OutOfMemory) => self.fail(ParamError::NoMem, msgs),
+        }
+    }
+
+    /// The URLs in the file `name` added, the words after its option next.
+    fn read_urls(mut self, name: &'a [u8], msgs: &mut Messages, wipe: Wipe<'_>) -> Step<'a> {
+        // Any failure is one to read the file.
+        let added = crate::slurp::read(name, As::Binary, Mode::TEXT)
+            .map_err(|_| ParamError::ReadError)
+            .and_then(|text| {
+                let text = self.texts.keep(text)?;
+                config::url_lines(text).try_for_each(|url| {
+                    let url = url.map_err(|_| ParamError::ReadError)?;
+                    let op = self.line.current();
+                    op.add_url(url, true, msgs)
+                        .map_err(|_| ParamError::ReadError)
+                })
+            });
+        match added {
+            Ok(()) => self.drive(msgs, wipe),
+            Err(e) => self.fail(e, msgs),
+        }
+    }
+
+    /// The headers in the file `name` added, for the proxy or not, the
+    /// words after its option next.
+    fn read_headers(
+        mut self,
+        name: &'a [u8],
+        proxy: bool,
+        msgs: &mut Messages,
+        wipe: Wipe<'_>,
+    ) -> Step<'a> {
+        let read = crate::slurp::read(name, As::Binary, Mode::TEXT).map_err(|e| match e {
+            ReadFailed::Open => {
+                msgs.error(&[b"Failed to open ", name]);
+                ParamError::ReadError
+            }
+            ReadFailed::Read => ParamError::ReadError,
+            ReadFailed::OutOfMemory => ParamError::NoMem,
+        });
+        let added = read.and_then(|text| {
+            let text = self.texts.keep(text)?;
+            // Each line is a header as it is, unchecked.
+            config::header_lines(text).try_for_each(|header| {
+                let header = header.map_err(|_| ParamError::ReadError)?;
+                let op = self.line.current();
+                let list = if proxy {
+                    &mut op.proxy_headers
+                } else {
+                    &mut op.headers
+                };
+                list.try_push(header).map_err(ParamError::from)
+            })
+        });
+        match added {
+            Ok(()) => self.drive(msgs, wipe),
+            Err(e) => self.fail(e, msgs),
+        }
     }
 
     /// Read words until the end, an error, or a configuration file to
@@ -356,7 +305,7 @@ impl<'a> Parser<'a> {
                         } else {
                             let next = self.argv.get(i + 1).map(Vec::as_slice);
                             let line = &mut self.line;
-                            getparameter(arg, i, next, line, &mut self.room, msgs, wipe)
+                            getparameter(arg, i, next, line, &mut self.texts, msgs, wipe)
                         }
                     } else {
                         // A URL as it is: `@file` names a file of them only
@@ -367,10 +316,7 @@ impl<'a> Parser<'a> {
                         let added = self.line.current().add_url(arg, false, msgs);
                         added.map(|()| (Flow::Continue, false))
                     };
-                    // A word to read again is not passed.
-                    if let Ok((flow, used_next)) = &step
-                        && !matches!(flow, Flow::Grow)
-                    {
+                    if let Ok((_, used_next)) = &step {
                         *at = i + 1 + usize::from(*used_next);
                     }
                     match step {
@@ -389,17 +335,15 @@ impl<'a> Parser<'a> {
                     levels,
                     curlrc,
                 }) => {
-                    let (name, entries, levels) = (*name, *entries, *levels);
-                    let Some(entry) = entries.get(*at) else {
+                    let (name, levels) = (*name, *levels);
+                    let Some(&entry) = entries.get(*at) else {
                         // The default file read whole is noted.
                         self.line.read_curlrc |= *curlrc;
                         self.sources.pop();
                         continue;
                     };
                     *at += 1;
-                    // Not again when the entry is read again.
-                    let again = self.room.pending.is_some();
-                    for warning in entry.warnings.iter().filter(|_| !again) {
+                    for warning in entry.warnings {
                         if let Ok(number) = try_format(format_args!(":{} Option '", entry.number)) {
                             msgs.warn(&[
                                 shown_name(name),
@@ -415,15 +359,11 @@ impl<'a> Parser<'a> {
                         0,
                         argument,
                         &mut self.line,
-                        &mut self.room,
+                        &mut self.texts,
                         msgs,
                         &mut |_, _| {},
                     );
-                    if let Ok((Flow::Grow, _)) = step {
-                        *at -= 1;
-                    }
                     match step {
-                        Ok((Flow::Grow, _)) => Ok(Flow::Grow),
                         // Help is shown as it is asked for, and the parse
                         // goes on (`tool_help` in `getparameter`); what else
                         // a file asks to be shown is not. The argument of
@@ -471,7 +411,6 @@ impl<'a> Parser<'a> {
                 Ok((Flow::Headers { name, proxy }, _)) => {
                     return Step::ReadHeaders(self, name, proxy);
                 }
-                Ok((Flow::Grow, _)) => return Step::Grow(self),
                 Ok((Flow::Config(name), levels)) => {
                     // Each file read uses up a level (`C_CONFIG`).
                     if levels == 0 {
@@ -503,15 +442,6 @@ impl<'a> Parser<'a> {
             return Step::Done(Err(report(msgs, b":", ParamError::ContdispResumeFrom)));
         }
         Step::Done(Ok(Parsed::Run(self.line)))
-    }
-
-    /// Fail for want of room for the word to be read again, which a
-    /// configuration file has already stepped back over.
-    fn fail_to_grow(mut self, msgs: &mut Messages) -> Step<'a> {
-        if let Some(Source::File { at, .. }) = self.sources.last_mut() {
-            *at += 1;
-        }
-        self.fail(ParamError::NoMem, msgs)
     }
 
     /// Report `e`, met reading the innermost source: each file reading it
@@ -607,7 +537,7 @@ fn getparameter<'a>(
     index: usize,
     mut next: Option<&'a [u8]>,
     line: &mut CommandLine<'a>,
-    room: &mut Room<'a>,
+    texts: &mut Keeper<'a, Vec<u8>>,
     msgs: &mut Messages,
     wipe: Wipe<'_>,
 ) -> Result<(Flow<'a>, bool), ParamError> {
@@ -647,19 +577,8 @@ fn getparameter<'a>(
             if !spec.kind.takes_argument() {
                 return Err(ParamError::ExpandError);
             }
-            // Read again, the word was expanded already.
-            let text = match room.pending.take() {
-                Some(text) => Some(text),
-                None => line.global.variables.expand(given, msgs)?,
-            };
-            if let Some(text) = text {
-                match room.place(text) {
-                    Ok(placed) => next = Some(placed),
-                    Err(text) => {
-                        room.pending = Some(text);
-                        return Ok((Flow::Grow, false));
-                    }
-                }
+            if let Some(text) = line.global.variables.expand(given, msgs)? {
+                next = Some(texts.keep(text)?);
                 expanded = true;
             }
         }
@@ -1836,9 +1755,9 @@ mod tests {
         );
     }
 
-    /// Expanded arguments live as long as the parse, however many need
-    /// more room; one that needs none is the word itself, wiped if
-    /// secret, and an expanded secret is not (only C's copy is).
+    /// Expanded arguments live as long as the parse, however many; one
+    /// with nothing to expand is the word itself, wiped if secret, and an
+    /// expanded secret is not (only C's copy is).
     #[test]
     fn keeps_every_expansion_for_the_parse() {
         let long = "x".repeat(3000);
@@ -1875,23 +1794,7 @@ mod tests {
         assert_eq!(wiped, [(406, 0)]);
     }
 
-    /// An expansion that fills what is left of the room exactly fits.
-    #[test]
-    fn an_expansion_fits_the_room_to_its_last_byte() {
-        let mut buf = [0u8; 4];
-        let mut room = Room {
-            spare: &mut buf[..],
-            size: 4,
-            pending: None,
-        };
-        assert_eq!(room.place(b"ab".to_vec()), Ok(&b"ab"[..]));
-        assert_eq!(room.place(b"cde".to_vec()), Err(b"cde".to_vec()));
-        assert_eq!(room.place(b"cd".to_vec()), Ok(&b"cd"[..]));
-        assert_eq!(room.place(b"e".to_vec()), Err(b"e".to_vec()));
-    }
-
-    /// In a configuration file too, an entry whose expansion waits for
-    /// room is read again, warned of once.
+    /// In a configuration file too, each entry warned of once.
     #[test]
     fn keeps_every_expansion_of_a_config_file() {
         let long = "x".repeat(3000);
@@ -1931,47 +1834,6 @@ mod tests {
             file.name()
         );
         assert_eq!(said.matches(&warning).count(), 1, "{said}");
-    }
-
-    /// Room that cannot be had fails the entry that wanted it, the one a
-    /// configuration file stepped back over.
-    #[test]
-    fn a_failed_room_names_the_entry_that_wanted_it() {
-        let argv: Vec<Vec<u8>> = ["curl", "-K", "f"]
-            .iter()
-            .map(|a| a.as_bytes().to_vec())
-            .collect();
-        let entry = |number, option| Entry {
-            number,
-            option,
-            argument: None,
-            warnings: &[],
-        };
-        let entries = [entry(3, &b"a"[..]), entry(7, b"b"), entry(9, b"c")];
-        let said = crate::msgs::captured(|mut msgs| {
-            let mut parser = Parser::new(&argv).unwrap();
-            if let Some(Source::Args { word, .. }) = parser.sources.last_mut() {
-                *word = 1;
-            }
-            parser
-                .sources
-                .try_push(Source::File {
-                    name: b"f",
-                    entries: &entries,
-                    at: 1,
-                    levels: 1,
-                    curlrc: false,
-                })
-                .unwrap();
-            assert!(matches!(
-                parser.fail_to_grow(&mut msgs),
-                Step::Done(Err(ParamError::NoMem))
-            ));
-        });
-        assert!(
-            said.starts_with("curl: f:7 config file option 'b' out of memory\n"),
-            "{said}"
-        );
     }
 
     /// A variable set again is noted when a trace was asked for before

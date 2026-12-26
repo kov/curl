@@ -4,9 +4,11 @@
 file: crates/curl-sys-abi/src/gate/mod.rs
 witness: curl-sys-abi gate::tests::admits_as_api_c
 --- old
-        let outer = self.frame.replace(Some(frame));
+        if frame.is_some() {
+            self.frame.set(frame);
+        }
 --- new
-        let outer = self.frame.get();
+        let _ = frame;
 
 === an easy call that may not recurse runs while its multi is busy
 file: crates/curl-sys-abi/src/gate/mod.rs
@@ -57,10 +59,10 @@ witness: curl-sys-abi gate::tests::limits_the_depth
             return Err(Recursive);
         }
         self.depth.set(self.depth.get() + 1);
-        if let Reach::Frame(_) = reach {
+        self.calls.set(self.calls.get() + 1);
 --- new
         self.depth.set(self.depth.get() + 1);
-        if let Reach::Frame(_) = reach {
+        self.calls.set(self.calls.get() + 1);
 
 === a callback lends no frame to its multi
 file: crates/curl-sys-abi/src/callbacks.rs
@@ -183,10 +185,22 @@ witness: curl-sys-abi gate::tests::a_call_holds_the_frame_it_reached
             let _ = &self.frame;
         }
 
-=== a debug line under a notification lets in what only the notification may call
+=== a debug line with nothing lent leaves its multi idle
 file: crates/curl-sys-abi/src/gate/mod.rs
-witness: curl-sys-abi gate::tests::a_debug_line_under_a_notification_is_not_it
+witness: curl-sys-abi gate::tests::a_debug_line_with_nothing_lent_makes_the_multi_busy
 --- old
-        let outer_notify = self.notify_at.replace(None);
+        self.callback(None, 1, f)
 --- new
-        let outer_notify = self.notify_at.get();
+        let depth = self.depth.get();
+        self.callback(None, 1, || {
+            self.depth.set(depth);
+            f()
+        })
+
+=== a call under a debug line with nothing lent finds the core taken
+file: crates/curl-sys-abi/src/gate/mod.rs
+witness: curl-sys-abi gate::tests::a_debug_line_with_nothing_lent_makes_the_multi_busy
+--- old
+            None if self.calls.get() == 0 => Ok(Reach::Direct(Direct(()))),
+--- new
+            None if self.depth.get() == 0 => Ok(Reach::Direct(Direct(()))),

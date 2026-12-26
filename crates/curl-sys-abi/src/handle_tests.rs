@@ -4128,6 +4128,79 @@ fn a_debug_line_outside_a_transfer_lets_in_only_reads() {
     }
 }
 
+/// What a debug function outside a transfer got from the multi its handle
+/// is in.
+struct AsksMulti {
+    multi: *mut ffi::CURLM,
+    refused: Vec<ffi::CURLMcode>,
+}
+
+unsafe extern "C" fn debug_asks_multi(
+    _h: *mut CURL,
+    _kind: ffi::curl_infotype,
+    _ptr: *mut c_char,
+    _n: usize,
+    data: *mut c_void,
+) -> c_int {
+    // SAFETY: the test passes an `AsksMulti`.
+    let asks = unsafe { &mut *data.cast::<AsksMulti>() };
+    if asks.multi.is_null() {
+        return 0;
+    }
+    let (mut running, mut left, mut wait) = (0, 0, 0);
+    // SAFETY: a live multi, which the refused cleanup leaves so.
+    unsafe {
+        asks.refused.extend([
+            crate::multi::curl_multi_cleanup(asks.multi),
+            crate::multi::curl_multi_perform(asks.multi, &raw mut running),
+            crate::multi::curl_multi_timeout(asks.multi, &raw mut wait),
+        ]);
+        // One that may recurse is let in, and finds no message.
+        assert!(crate::multi::curl_multi_info_read(asks.multi, &raw mut left).is_null());
+    }
+    0
+}
+
+/// The multi may not be cleaned up or driven from the debug function a
+/// setopt outside any transfer calls: refused, as C refuses what may not
+/// recurse with a callback on the multi's stack, and the multi lives on.
+#[test]
+fn a_debug_line_outside_a_transfer_keeps_its_multi() {
+    use crate::multi::{curl_multi_add_handle, curl_multi_init, curl_multi_remove_handle};
+    let mut asks = AsksMulti {
+        multi: ptr::null_mut(),
+        refused: Vec::new(),
+    };
+    let data = &raw mut asks;
+    let c = curl_easy_init();
+    long(c, ffi::CURLOPT_VERBOSE, 1);
+    function(
+        c,
+        ffi::CURLOPT_DEBUGFUNCTION,
+        debug_asks_multi as DebugFn as *const (),
+    );
+    pointer(c, ffi::CURLOPT_DEBUGDATA, data);
+    // SAFETY: a live handle and multi, then neither used again; `asks`
+    // reached only through `data`.
+    unsafe {
+        let m = curl_multi_init();
+        assert_eq!(curl_multi_add_handle(m, c), CURLM_OK);
+        (*data).multi = m;
+        let bad = ffi::CURLE_BAD_FUNCTION_ARGUMENT;
+        assert_eq!(long(c, ffi::CURLOPT_SSLVERSION, 999), bad);
+        (*data).multi = ptr::null_mut();
+        let refused = core::mem::take(&mut (*data).refused);
+        assert!(!refused.is_empty());
+        assert!(
+            refused.iter().all(|&r| r == ffi::CURLM_RECURSIVE_API_CALL),
+            "{refused:?}"
+        );
+        assert_eq!(curl_multi_remove_handle(m, c), CURLM_OK);
+        curl_easy_cleanup(c);
+        assert_eq!(crate::multi::curl_multi_cleanup(m), CURLM_OK);
+    }
+}
+
 /// The trace goes to the debug function, with the handle, else to the
 /// STDERR stream after `* `.
 #[test]

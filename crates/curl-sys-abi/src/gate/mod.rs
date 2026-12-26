@@ -473,6 +473,10 @@ pub(crate) struct Recursive;
 pub(crate) struct MultiStack {
     /// API calls under way on the multi and callbacks running inside them.
     depth: Cell<u8>,
+    /// Of those, the API calls alone (`MultiEntry`), which may have the
+    /// core borrowed: a callback with nothing lent and no call under it
+    /// leaves the core free, though the multi is busy.
+    calls: Cell<u8>,
     /// The innermost callback's context.
     frame: Cell<Option<Frame>>,
     /// Callbacks running that let in only read-only easy calls: socket,
@@ -523,6 +527,7 @@ impl Drop for MultiEntry<'_> {
                 "a callback lent inside a call returned its frame"
             );
         }
+        self.stack.calls.set(self.stack.calls.get() - 1);
         self.stack.depth.set(self.stack.depth.get() - 1);
     }
 }
@@ -567,6 +572,7 @@ impl MultiStack {
             return Err(Recursive);
         }
         self.depth.set(self.depth.get() + 1);
+        self.calls.set(self.calls.get() + 1);
         if let Reach::Frame(_) = reach {
             self.frame.set(None);
         }
@@ -585,7 +591,7 @@ impl MultiStack {
     fn reach(&self) -> Result<Reach, Recursive> {
         match self.frame.get() {
             Some(frame) => Ok(Reach::Frame(frame)),
-            None if self.depth.get() == 0 => Ok(Reach::Direct(Direct(()))),
+            None if self.calls.get() == 0 => Ok(Reach::Direct(Direct(()))),
             None => Err(Recursive),
         }
     }
@@ -610,45 +616,48 @@ impl MultiStack {
 
     /// Run `f`, a debug callback made with nothing of the handle lent (a
     /// line traced outside a transfer while the handle is in the multi):
-    /// it lets in only read-only easy calls, and a notify callback under
-    /// it is no longer the innermost, as C's pushed on the multi's call
-    /// stack (`lib/curl_trc.c`, `mapi_in_ntfy_cb`).
+    /// it counts as any callback does, so a multi call that may not
+    /// recurse is refused, the multi's cleanup among them; it lets in only
+    /// read-only easy calls, and, one deeper than a notify callback
+    /// under it, none of what only that may make, as C's pushed on the
+    /// multi's call stack (`lib/curl_trc.c`, `mapi_in_ntfy_cb`).
     pub(crate) fn debug_unlent<R>(&self, f: impl FnOnce() -> R) -> R {
-        self.readonly.set(self.readonly.get() + 1);
-        let outer_notify = self.notify_at.replace(None);
-        // Panics abort, so the restore below always runs.
-        let r = f();
-        self.notify_at.set(outer_notify);
-        self.readonly.set(self.readonly.get() - 1);
-        r
+        self.callback(None, 1, f)
     }
 
     /// As `lend`, for `callback`: the debug callback, as the event
     /// callbacks, lets in only read-only easy calls.
     pub(crate) fn lend_as<R>(&self, frame: Frame, callback: Callback, f: impl FnOnce() -> R) -> R {
-        let counted = self.depth.get() < MULTI_MAX_DEPTH;
-        if counted {
-            self.depth.set(self.depth.get() + 1);
-        }
         let readonly = match (frame, callback) {
             (_, Callback::Debug) | (Frame::Event(_), _) => 1,
             (Frame::Transfer(_) | Frame::Notify(_), _) => 0,
         };
+        self.callback(Some(frame), readonly, f)
+    }
+
+    /// Run `f`, a callback of the application's: the one way any is
+    /// called, so none runs uncounted, short of the limit. It is lent
+    /// `frame` or, without one, what the callback around it was;
+    /// `readonly` is 1 if it lets in only read-only easy calls.
+    fn callback<R>(&self, frame: Option<Frame>, readonly: u8, f: impl FnOnce() -> R) -> R {
+        let outer_depth = self.depth.get();
+        let depth = (outer_depth + 1).min(MULTI_MAX_DEPTH);
+        self.depth.set(depth);
         self.readonly.set(self.readonly.get() + readonly);
-        let notify_at = match frame {
-            Frame::Notify(_) => Some(self.depth.get()),
-            Frame::Event(_) | Frame::Transfer(_) => self.notify_at.get(),
-        };
-        let outer_notify = self.notify_at.replace(notify_at);
-        let outer = self.frame.replace(Some(frame));
+        let outer_notify = self.notify_at.get();
+        if let Some(Frame::Notify(_)) = frame {
+            self.notify_at.set(Some(depth));
+        }
+        let outer = self.frame.get();
+        if frame.is_some() {
+            self.frame.set(frame);
+        }
         // Panics abort, so the restore below always runs.
         let r = f();
         self.frame.set(outer);
         self.notify_at.set(outer_notify);
         self.readonly.set(self.readonly.get() - readonly);
-        if counted {
-            self.depth.set(self.depth.get() - 1);
-        }
+        self.depth.set(outer_depth);
         r
     }
 }
@@ -858,6 +867,32 @@ mod tests {
             });
             assert!(m.enter(MultiCall::AddHandle).is_ok());
         });
+    }
+
+    /// A debug line traced with nothing running on the multi makes it
+    /// busy, as C's callback on its call stack does: what may not recurse
+    /// is refused, cleanup above all, while the core stays free for a
+    /// call that may.
+    #[test]
+    fn a_debug_line_with_nothing_lent_makes_the_multi_busy() {
+        let m = MultiStack::default();
+        m.debug_unlent(|| {
+            assert!(m.busy());
+            for call in [
+                MultiCall::Cleanup,
+                MultiCall::Perform,
+                MultiCall::AddHandle,
+                MultiCall::Setopt,
+            ] {
+                assert_eq!(m.enter(call).err(), Some(Recursive), "{call:?}");
+            }
+            let info = m.enter(MultiCall::InfoRead).unwrap();
+            assert!(matches!(info.reach, Reach::Direct(_)));
+            // The core is that call's while it runs.
+            m.debug_unlent(|| assert_eq!(m.hold().err(), Some(Recursive)));
+        });
+        assert!(!m.busy());
+        assert!(m.enter(MultiCall::Cleanup).is_ok());
     }
 
     /// A call that may recurse, made from a callback that a call made

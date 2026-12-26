@@ -183,11 +183,9 @@ Where a report is a weakness C keeps, the rewrite may do the safe thing (`HARDEN
 
 ## 8. Review
 
-Run the two reviews of `HARDENING.md` once the ports land:
+Run these two once the ports land. The review of what would have prevented the reports waits
+for the close (step 9), when every report that hit is known:
 
-- **What would have prevented it**, over the affected rows: the root cause, the language feature
-  or design that would have made it impossible here, and the class, searched for across the
-  tree.
 - **The critique of the last round**: one read-only pass over the fixes the previous catch-up
   and this one's ports landed (`HARDENING.md`, the review method), each finding re-read at
   its lines.
@@ -224,6 +222,15 @@ push does not waive them: say which has not run, and ask again.
 - Before a push that touches `cfg`-gated code: Windows clippy over the workspace.
 - Before a push: grep the unpushed messages and the `DIVERGENCE.md` diff for each open register
   entry's identifiers, with a positive control; the reports sent.
+- The prevention review (`HARDENING.md`, "What would have prevented it"), once the items above
+  have shown everything the catch-up missed or was hit by: the `prevention-review` workflow
+  (`.claude/workflows/prevention-review.js`) over every ported and every affected row, the
+  advisories' among them. A ported row whose defect was in our code counts as a hit, shipped or
+  not: the aim is fewer hits at each catch-up, not only quick ports. It gives, by our own
+  history, how many were present, how many a type or a design would have stopped and how many
+  nothing would; the structural changes, ranked; and the same idiom still open elsewhere. The
+  owner picks the changes; those not made now go to `BACKLOG.md`. It holds back no push. The
+  counts go on the page, beside the last catch-up's.
 - What is left undone listed for the next catch-up; the rest of the `build/` notes deleted,
   their conclusions landed.
 - A new private page for the owner, published last: the CVE analysis as it stands after this

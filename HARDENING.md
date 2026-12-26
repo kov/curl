@@ -340,7 +340,7 @@ treating it as secret; do not default to secrecy.
 
 ## Reviews
 
-Two kinds, run as a pair after each batch of upstream security reports and at the end of a
+Two kinds, both run after each batch of upstream security reports and at the end of a
 large piece of work.
 
 ### What would have prevented it
@@ -348,8 +348,9 @@ large piece of work.
 For each upstream vulnerability report and security fix (GitHub issues labelled `vuln:*`,
 disclosed HackerOne reports, upstream's fix commits):
 
-1. Is the rewrite affected? Reproduce it on both legs; a claim read from the code is labelled as
-   such.
+1. Is the rewrite affected, or was it until a port fixed it? Reproduce it on both legs; a claim
+   read from the code is labelled as such. Whether a ported fix's defect was ever here is read
+   from our own history, at the port's parent, never inferred from C having had it.
 2. The root cause in one line.
 3. What language feature or design would have made it impossible here.
 4. Whether the C idiom behind it is needed for C's observable behaviour, or internal shape only.

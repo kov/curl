@@ -644,6 +644,14 @@ impl Request {
     /// once. A transfer that wants nothing has no filter asked
     /// (`Curl_cfchain_adjust_pollset`).
     pub(crate) fn control_interest(&self, transfer: Events, line: Option<&LineConn>) -> Events {
+        // Defensive, and C's shape (`Curl_cfchain_adjust_pollset` asks the
+        // chain only when the pollset already holds a socket). For FTP it
+        // changes nothing observable and has no witness: a reachable empty
+        // `transfer` always means the data connection is up and the control
+        // idle, which the `Stop` arm below already answers `NONE`, and
+        // `line` is never `None` here, since an FTP transfer keeps an FTP
+        // state. Removing it is an equivalent mutant, so it has no sabotage
+        // entry.
         if transfer.is_empty() {
             return Events::NONE;
         }

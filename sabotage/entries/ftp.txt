@@ -1232,17 +1232,6 @@ witness: curl-core proto::ftp::tests::an_upload_waits_for_its_data_connection_al
 --- new
                     let filtered = transfer;
 
-=== a paused FTP transfer still polls its control connection
-file: crates/curl-core/src/proto/ftp.rs
-witness: curl-core proto::ftp::tests::a_paused_upload_polls_neither_of_its_connections
---- old
-        if transfer.is_empty() {
-            return Events::NONE;
-        }
-        match line {
---- new
-        match line {
-
 === the wait for the server to connect ignores the connect limit
 file: crates/curl-core/src/proto/ftp/data.rs
 witness: curl-core proto::ftp::tests::the_wait_for_the_server_to_connect_ends_as_c_s_does

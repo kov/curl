@@ -132,6 +132,14 @@ so: weaknesses kept because C has them.
   `a_data_read_that_would_block_waits_whatever_the_control_tls_says`
   (`crates/curl-core/src/proto/ftp/tests.rs`).
 
+- **A SOCKS proxy's answers are read as they come while the destination's name resolves.** With
+  `socks4` or `socks5`, whose destination is looked up here, C holds the whole handshake back
+  until the lookup ends, and the proxy's socket, readable meanwhile, wakes the transfer over
+  and over: measured 2026-12-25, some 400 rounds in one lookup. Here each answer is read as it
+  comes, and the handshake waits for the name only where it needs the address. The bytes sent
+  are the same. Pinned by `a_late_socks_target_is_asked_before_the_setup_is_entered`
+  (`crates/curl-core/src/proto/http/tests/setup_trace.rs`).
+
 ## Waits C puts off
 
 - **A resolve's sooner wait is not replaced by an older one's.** While a connection is set up,
@@ -428,6 +436,13 @@ so: weaknesses kept because C has them.
   none. Measured against the C build with a libcurl program making four OPTIONS requests on
   one handle. Pinned by `a_session_an_interim_head_names_is_not_kept`
   (`crates/curl-core/src/proto/http/tests/rtsp.rs`).
+
+- **Output to a terminal is a matter of its own transfer.** The tool's C keeps "the output is a
+  terminal" for the whole run (`global->isatty`), so in `curl URL --next -i -o file URL2` at a
+  terminal it saves `file`'s header lines with the terminal's codes for bold in them, and draws
+  no progress meter for it. Here the file holds the header lines as they came, and the meter is
+  drawn. Measured 2026-12-25 on both builds. Pinned by
+  `output_to_a_terminal_leaves_later_transfers_theirs` (`crates/curl-tool/tests/transfers.rs`).
 
 ## Names C lists that leave the directory
 
@@ -821,6 +836,53 @@ so: weaknesses kept because C has them.
   signaled by SSL ctx callback`. Pinned by `a_function_s_code_is_the_transfer_s_if_it_can_be`
   (`crates/curl-sys-abi/src/tls.rs`) and `the_ssl_ctx_function_s_code_fails_the_transfer`
   (`crates/curl-sys-abi/src/tls_tests.rs`).
+
+## Requests C makes again, or does not
+
+- **An RTSP receive is not made again over TLS.** Where the server closes a reused `rtsps:`
+  connection as a `CURL_RTSPREQ_RECEIVE` waits on it, C says "Connection died, retrying a fresh
+  connect", makes a second connection, on which a receive has nothing to send, and fails with 56
+  as that ends. Over `rtsp:` it makes none. Here neither does, and both fail with 56 at the
+  first connection's end. Measured 2026-12-25 on both builds. Pinned by
+  `a_receive_over_tls_makes_no_fresh_connection` (`crates/curl-core/src/proto/http/tests/rtsp.rs`).
+- **A request whose send fails on a reused connection is made again.** A connection may have
+  closed as it was reused, so a request that got nothing back over it is made again on a fresh
+  one. Since upstream e66a4e99ff, C does so where the end is read but not where the request's
+  own send fails: it goes from DO to RETRY to FAILED, and the transfer fails with 55. Here it is
+  made again, as C's was before. Measured 2026-12-25 with a `send` that fails with `EPIPE`.
+  Pinned by `a_reused_connection_that_died_is_retried_on_a_fresh_one`
+  (`crates/curl-core/src/proto/ftp/tests.rs`).
+- **An abort as a reused connection proves dead ends the transfer.** Where the progress callback
+  asks to stop at the very call made as the connection's end is read, C drops it and makes the
+  request again (`mstate_process_performing` looks at the retry before the result). Here the
+  transfer ends with 42. An abort at the call after it, the dead request's last, is dropped on
+  both, as C asks nothing of `multi_done` there. Measured 2026-12-25 on both builds, the call
+  after read from the code. Pinned by
+  `an_abort_as_a_reused_connection_proves_dead_ends_the_transfer`
+  (`crates/curl-core/src/proto/http/tests.rs`).
+
+## LDAP's TLS as C starts it
+
+- **`ldaps:` with TLS asked for starts none inside its own.** Since upstream 558428bbd2, C sends
+  a STARTTLS inside the TLS of an `ldaps:` connection where `CURLOPT_USE_SSL` (`--ssl`,
+  `--ssl-reqd`) is set; as the server refuses it, C goes on in version 2 of the protocol or
+  fails. Here the session binds at once, as C's did before. Run on C 2026-12-25. Pinned by
+  `ldaps_starts_no_tls_inside_its_own` (`crates/curl-core/src/proto/ldap/tests.rs`).
+- **An accepted STARTTLS completes.** Since the same commit, C fails with 7 where the TLS
+  handshake after STARTTLS takes more than one step. Here the handshake is waited for, and the
+  session goes on over TLS. Run on C 2026-12-25. Pinned by
+  `an_accepted_starttls_upgrades_the_connection` (`crates/curl-core/src/proto/ldap/tests.rs`).
+
+## Raw bytes C reads as a request
+
+- **A connect-only handle's bytes go as they are over HTTP/2 too.** With `CURLOPT_CONNECT_ONLY`,
+  `curl_easy_send` and `curl_easy_recv` move the connection's own bytes. Where the connection
+  speaks HTTP/2, C passes them through its HTTP/2 filter, which reads what is sent as an
+  HTTP/1.1 request and opens a stream for it; measured 2026-12-25 against nghttpd, its
+  `curl_easy_recv` then fails with 56 as the response's headers come, so no response reaches the
+  application. Here they are sent and received untouched. runtests 1995, which expects the
+  filter's lines, fails for it. Pinned by `raw_bytes_go_past_http2`
+  (`crates/curl-core/src/proto/http/tests/h2.rs`).
 
 ## A tunnel C asks for and cannot use
 

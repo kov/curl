@@ -433,3 +433,16 @@ witness: curl-core proto::ssh::tests::a_resumed_upload_is_stored_as_c_stores_it
                 cx.speedometer_mut().starts_at(at);
 --- new
                 let _ = at;
+
+=== an abort at the pass that finds a reused connection dead is dropped
+file: crates/curl-core/src/multi/state.rs
+witness: curl-core proto::http::tests::an_abort_as_a_reused_connection_proves_dead_ends_the_transfer
+--- old
+                    match progress::check(cx, done) {
+                        Err(e) => {
+--- new
+                    match progress::check(cx, done) {
+                        Err(_) if done && should_retry(run, &x, true) => {
+                            (TransferState::Retry(x, RetryCause::Empty), Wake::Again)
+                        }
+                        Err(e) => {

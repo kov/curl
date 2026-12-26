@@ -255,3 +255,20 @@ witness: curl-core proto::http::tests::a_socks5_proxy_refusing_ipv6_is_asked_for
             entry(cx, racing);
             *entered = true;
             return racing;
+
+=== the proxy's answers wait for the destination's name
+file: crates/curl-core/src/multi/state/socks.rs
+witness: curl-core proto::http::tests::setup_trace::a_late_socks_target_is_asked_before_the_setup_is_entered
+--- old
+    loop {
+        let h = socks(&mut s.handshake);
+        let dialed = s.machine.dialed().stream();
+        if !h.to_send().is_empty() {
+--- new
+    loop {
+        if s.machine.target_pending() {
+            return Ok(Ran::Blocked);
+        }
+        let h = socks(&mut s.handshake);
+        let dialed = s.machine.dialed().stream();
+        if !h.to_send().is_empty() {

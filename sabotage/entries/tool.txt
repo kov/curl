@@ -2373,3 +2373,12 @@ witness: curl-tool skips_an_existing_output_file
             if !skip && let Ok(code)
 --- new
             if let Ok(code)
+
+=== a later transfer to a file is a terminal's too
+file: crates/curl-tool/src/operate.rs
+witness: curl-tool output_to_a_terminal_leaves_later_transfers_theirs
+features: debug-hooks
+--- old
+    let terminal = to_stdout && output_expected(url, upload.is_some()) && stdout_is_terminal();
+--- new
+    let terminal = output_expected(url, upload.is_some()) && stdout_is_terminal();

@@ -446,3 +446,17 @@ witness: curl-core proto::http::tests::connect_only::a_handle_that_used_its_conn
         if how != Removal::Taken || !attached {
 --- new
         if how != Removal::Taken || attached {
+
+=== raw bytes are refused where HTTP/2 was asked for
+file: crates/curl-core/src/multi/raw.rs
+witness: curl-core proto::http::tests::h2::raw_bytes_go_past_http2
+--- old
+    } = around;
+    if !easy.options().connect_only.reserves() {
+        let why = format_args!("CONNECT_ONLY is required");
+--- new
+    } = around;
+    if !easy.options().connect_only.reserves()
+        || easy.options().http.version == crate::options::HttpVersion::Http2Prior
+    {
+        let why = format_args!("CONNECT_ONLY is required");

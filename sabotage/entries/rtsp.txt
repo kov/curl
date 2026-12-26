@@ -228,3 +228,11 @@ witness: curl-core proto::http::tests::rtsp::a_receive_fails_as_the_server_close
         if rtsp.receives() && rtsp.ended {
 --- new
         if false {
+
+=== a receive over TLS is made again on a fresh connection
+file: crates/curl-core/src/proto/http/rtsp.rs
+witness: curl-core proto::http::tests::rtsp::a_receive_over_tls_makes_no_fresh_connection
+--- old
+        !self.receives() && !self.no_body && !ended
+--- new
+        !self.no_body && (self.receives() || !ended)

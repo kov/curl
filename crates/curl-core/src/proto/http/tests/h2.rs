@@ -42,6 +42,34 @@ fn h2_get(replies: &[&[u8]], path: &str, set: impl FnOnce(&mut Options)) -> (Ran
     (ran, talk)
 }
 
+/// A handle that only connected sends and receives its connection's bytes
+/// themselves, though HTTP/2 was asked for. The C build reads what is sent
+/// as a request, which it makes a stream of, and gives back no response of
+/// it (runtests 1995).
+#[test]
+fn raw_bytes_go_past_http2() {
+    let talk = Conversation::replies(&[b"raw answer"], false).per_send();
+    let mut m = serving(Peer::Accepts, &[&talk]);
+    let mut e = Easy::new();
+    e.set_libraries(with_h2());
+    let o = e.options_mut();
+    let url = format!("http://127.0.0.1:{PORT}/");
+    o.set_url(Some(url.as_bytes())).unwrap();
+    o.http.version = HttpVersion::Http2Prior;
+    o.connect_only = crate::options::ConnectOnly::Yes;
+    let id = m.add(Box::new(e), (), &mut NoEvents).unwrap();
+    let result = drive_to_completion(&mut m, id, &mut NoEvents).unwrap();
+    assert_eq!(result, Ok(()));
+    let raw = b"GET / HTTP/1.1\r\nHost: x\r\n\r\n";
+    let sent = m.send_raw(id, raw, &mut |_, _| {}).unwrap();
+    assert_eq!(sent, Ok(crate::multi::raw::RawIo::Bytes(raw.len())));
+    assert_eq!(talk.received(), raw);
+    let mut buf = [0; 64];
+    let got = m.recv_raw(id, &mut buf, &mut |_, _| {}).unwrap();
+    assert_eq!(got, Ok(crate::multi::raw::RawIo::Bytes(10)));
+    assert_eq!(&buf[..10], b"raw answer");
+}
+
 const RESPONSE: &[u8] = b"S\nH 1 0\n:status: 200\ncontent-length: 5\nx-a: b\n\nD 1 5 1\nhello";
 
 /// A target in absolute form gives the stream's scheme, authority and

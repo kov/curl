@@ -859,7 +859,9 @@ fn a_socks5_target_is_looked_up_as_the_handshake_first_waits() {
 fn a_late_socks_target_is_asked_before_the_setup_is_entered() {
     let clock = ManualClock::new().unwrap();
     let replies: [&[u8]; 3] = [b"\x05\x00", SOCKS5_GRANTED, OK];
-    let talk = Conversation::replies(&replies, false).per_send();
+    let talk = Conversation::replies(&replies, false)
+        .per_send()
+        .late_replies();
     let late = crate::conn::io::Late::new();
     let at = std::net::SocketAddr::from(([127, 0, 0, 1], PORT));
     let net = records_as_built(FakeNet::new(clock.clone()).with_peer(at, Peer::Accepts))
@@ -892,6 +894,9 @@ fn a_late_socks_target_is_asked_before_the_setup_is_entered() {
         }
     };
     run(&mut m);
+    // The proxy's answer to the offer is read as it comes, not once the
+    // name is known, as C reads it.
+    assert_eq!(talk.answered(), 1);
     late.release();
     let result = drive_to_completion(&mut m, id, &mut NoEvents).unwrap();
     let said: Vec<String> = seen

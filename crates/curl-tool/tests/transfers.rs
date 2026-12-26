@@ -1436,6 +1436,26 @@ fn refuses_binary_output_to_a_terminal() {
     assert_eq!((r.code, &r.stdout[..]), (0, &b"a\0b"[..]));
 }
 
+/// A transfer to the terminal leaves nothing for one of a later `--next`
+/// group, to a file: its headers are saved plain and its meter is drawn.
+/// The C build saves them with the terminal's codes and draws none.
+#[cfg(feature = "debug-hooks")]
+#[test]
+fn output_to_a_terminal_leaves_later_transfers_theirs() {
+    let s = Scratch::new("tty-next");
+    s.write("a", b"a\n");
+    s.write("b", b"b\n");
+    let out = s.path("out");
+    let (a, b) = (s.url("a"), s.url("b"));
+    let args = [&a, "--next", "-i", "-o", &out, &b];
+    let r = curl_env(&s, &args, &[("CURL_ISATTY", "1")]);
+    assert_eq!((r.code, &r.stdout[..]), (0, &b"a\n"[..]));
+    let saved = std::fs::read(&out).unwrap();
+    assert!(saved.starts_with(b"Content-Length: 2\r\n"), "{saved:?}");
+    assert!(saved.ends_with(b"\r\n\r\nb\n"), "{saved:?}");
+    assert!(r.stderr.contains("% Total"), "{:?}", r.stderr);
+}
+
 /// On Windows standard output is a terminal when it is a character
 /// device, as the C library's `isatty` tells it: binary output to `NUL`
 /// is refused too, as C's curl.exe refuses it.

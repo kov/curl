@@ -1552,6 +1552,54 @@ fn a_request_over_a_reused_connection_that_died_is_made_again() {
     );
 }
 
+/// An abort asked for at the progress call that finds a reused connection
+/// dead ends the transfer, and no request is made again. The C build drops
+/// it and makes the request again (`mstate_process_performing`). One at the
+/// next call, the dead request's last, is dropped as in C, which asks
+/// nothing of `multi_done` there; one at any other ends the transfer.
+#[test]
+fn an_abort_as_a_reused_connection_proves_dead_ends_the_transfer() {
+    let run = |abort_at: u32| {
+        let (first, fresh) = (answers_once(), Conversation::new(OK, false));
+        let mut m = serving(Peer::Accepts, &[&first, &fresh]);
+        assert_eq!(get(&mut m, "/a", first, |_| {}).result, Ok(()));
+        let aborts = AbortsAt {
+            calls: Arc::default(),
+            abort_at,
+        };
+        let ran = get(&mut m, "/b", fresh, |o| {
+            o.progress =
+                crate::options::Progress::Handler(Handler::progress(aborts.clone()).unwrap());
+        });
+        let retried = ran
+            .seen
+            .text()
+            .iter()
+            .any(|l| l.starts_with("Connection died, retrying"));
+        (ran.result, aborts.calls.get(), retried)
+    };
+    let (result, calls, retried) = run(0);
+    assert_eq!((result, retried), (Ok(()), true));
+    let mut dropped = Vec::new();
+    let mut before = 0;
+    for at in 1..=calls {
+        let (result, called, retried) = run(at);
+        if result == Ok(()) {
+            dropped.push(at);
+            continue;
+        }
+        assert_eq!(
+            (result, called),
+            (Err(ErrorKind::AbortedByCallback), at),
+            "aborted at call {at} of {calls}"
+        );
+        before += u32::from(!retried);
+    }
+    // Each call up to the one that found it dead ends the transfer with no
+    // retry said, and the next is the one dropped.
+    assert_eq!(dropped, [before + 1]);
+}
+
 /// A fresh connection that closes with nothing back is not tried again:
 /// the reply is empty.
 #[test]

@@ -753,6 +753,52 @@ fn a_receive_fails_as_the_server_closes() {
     assert!(said.is_some() && said < failed, "{text:?}");
 }
 
+/// A RECEIVE over a reused `rtsps:` connection that closes as it waits
+/// fails there, as one over `rtsp:` does on both. The C build makes a
+/// fresh connection, on which it sends nothing, and fails as that ends.
+#[test]
+fn a_receive_over_tls_makes_no_fresh_connection() {
+    use crate::libraries::{Libraries, Library, SharedLibraries};
+    use crate::tls::fake::{self, FakeTls, WELCOME};
+    let backend: &'static FakeTls = Box::leak(Box::new(FakeTls::new().unwrap()));
+    let tls = SharedLibraries::new(Libraries {
+        tls: Some(Library::Static(backend)),
+        ..Libraries::NONE
+    })
+    .unwrap();
+    let options = fake::records(b"RTSP/1.0 200 OK\r\nCSeq: 1\r\n\r\n").unwrap();
+    // The end comes as the test says, the RECEIVE waiting.
+    let talk = Conversation::replies(&[WELCOME, &options, b""], true)
+        .volunteering(1)
+        .held();
+    talk.allow(2);
+    let spare = Conversation::replies(&[WELCOME], true);
+    let mut m = serving(Peer::Accepts, &[&talk, &spare]);
+    let url = format!("rtsps://127.0.0.1:{PORT}/s");
+    let mut e = Easy::new();
+    e.set_libraries(tls);
+    let ran = get_with(&mut m, e, "/s", talk.clone(), |o| {
+        o.set_url(Some(url.as_bytes())).unwrap();
+        o.small.make_mut().unwrap().rtsp_request = RtspRequest::Options;
+    });
+    assert_eq!(ran.result, Ok(()));
+    let mut e = ran.easy;
+    e.options_mut().small.make_mut().unwrap().rtsp_request = RtspRequest::Receive;
+    let id = m.add(Box::new(e), (), &mut NoEvents).unwrap();
+    for _ in 0..5 {
+        m.perform(&mut NoEvents).unwrap();
+    }
+    talk.allow(3);
+    let result = drive_to_completion(&mut m, id, &mut NoEvents).unwrap();
+    assert_eq!(result, Err(ErrorKind::RecvError));
+    let text = ran.seen.text();
+    let has = |line: &str| text.iter().any(|l| l.starts_with(line));
+    assert!(has("Reusing existing rtsps:"), "{text:?}");
+    assert!(has("Server prematurely closed"), "{text:?}");
+    assert!(!has("Connection died"), "{text:?}");
+    assert_eq!(spare.received(), b"");
+}
+
 /// The options of each kind of request, and the request C's build sends
 /// with them to a server answering each with its CSeq (requests checked
 /// against the C build with the same options, no user agent).

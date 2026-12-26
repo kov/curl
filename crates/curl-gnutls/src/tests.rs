@@ -17,7 +17,7 @@ use curl_core::tls::{
     TlsTicket, TlsWait,
 };
 
-use crate::fake::{Act, Fake, Wire, World};
+use crate::fake::{Act, Fake, LEAF, MINUTE, Wire, World};
 use crate::library::Stapled;
 use crate::quic::QuicSession;
 use crate::session::Session;
@@ -133,7 +133,7 @@ fn a_handshake_makes_the_session_as_gtls_c_does() {
         ]
     );
     assert!(
-        calls.contains(&"import(leaf-der, Der)".to_owned()),
+        calls.contains(&format!("import({}, Der)", String::from_utf8_lossy(LEAF))),
         "{calls:#?}"
     );
     assert!(calls.contains(&"matches_host(example.com)".to_owned()));
@@ -1496,6 +1496,39 @@ fn no_session_is_kept_or_resumed_without_the_cache_nor_resumed_under_verifystatu
         assert_eq!(r, Ok(Handshake::Done));
     }
     assert!(lib.w().made("set_data").is_empty());
+}
+
+/// A session is kept no longer than every certificate its peer showed is
+/// good, given after the handshake or, before TLS 1.3, in it. One whose
+/// peer showed a certificate that does not read is not resumed.
+#[test]
+fn a_session_kept_is_good_as_long_as_its_peer_s_chain() {
+    let kept_until = |version, chain: &[&'static [u8]]| {
+        let lib = Fake::new(World {
+            version,
+            data: b"ticket",
+            chain: Some(chain.to_vec()),
+            ..World::default()
+        });
+        let shared = TlsShared::testing();
+        let id = identity(|i| i.options.session_cache = true);
+        let mut kept = Kept::new();
+        ticket_13(lib, &id, &mut kept, &shared);
+        TlsIo::testing(&id, HOST, &mut kept, &Wire::default(), |io| {
+            io.take_session()
+        })
+        .map(|t| t.valid_until())
+    };
+    for version in [sys::GNUTLS_TLS1_2, sys::GNUTLS_TLS1_3] {
+        assert_eq!(kept_until(version, &[LEAF]), Some(86_400), "its own end");
+        assert_eq!(kept_until(version, &[MINUTE]), Some(60));
+        assert_eq!(
+            kept_until(version, &[LEAF, MINUTE]),
+            Some(60),
+            "an issuer's"
+        );
+        assert_eq!(kept_until(version, &[LEAF, b"junk"]), None);
+    }
 }
 
 /// A session kept for the peer is not resumed by a transfer that has the

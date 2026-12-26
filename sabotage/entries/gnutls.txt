@@ -283,3 +283,20 @@ witness: curl-gnutls gnutls::tests::the_goodbye_waits_for_none_from_the_peer
         self.with_call(call, |s| unsafe { sys::gnutls_bye(s, sys::GNUTLS_SHUT_WR) })
 --- new
         self.with_call(call, |s| unsafe { sys::gnutls_bye(s, 0) })
+
+=== a GnuTLS session is kept past its peer's certificates
+file: crates/curl-gnutls/src/library.rs
+witness: curl-gnutls tests::a_session_kept_is_good_as_long_as_its_peer_s_chain
+--- old
+    io.keep_session(ticket, peer_until);
+--- new
+    let _ = peer_until;
+    io.keep_session(ticket, PeerUntil::ANY);
+
+=== a GnuTLS session before TLS 1.3 is kept past its peer's certificates
+file: crates/curl-gnutls/src/session.rs
+witness: curl-gnutls tests::a_session_kept_is_good_as_long_as_its_peer_s_chain
+--- old
+let until = library::chain_until(gs.peers());
+--- new
+let until = curl_core::tls::PeerUntil::ANY;

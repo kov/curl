@@ -1522,8 +1522,8 @@ so: weaknesses kept because C has them.
   whose certificate has expired as long as it keeps reconnecting. Here a session is kept no
   longer than the certificate is good, and so are those given by a connection that resumed it;
   past that the handshake is made in full, and fails as a new process's would. With OpenSSL the
-  whole chain the peer was verified by counts, and with mbedTLS every certificate it checked;
-  with wolfSSL, AWS-LC, BoringSSL and LibreSSL, the server's own. A session imported
+  whole chain the peer was verified by counts, with mbedTLS every certificate it checked, and with GnuTLS
+  every one the server showed; with wolfSSL, AWS-LC, BoringSSL and LibreSSL, the server's own. A session imported
   (`curl_easy_ssls_import`) comes with no such word: what follows from it lasts no longer than
   it did, though the library shows a certificate that is good for longer. A peer not verified is held to
   nothing. Schannel keeps its sessions itself, and they are as C's. Measured 2026-12-25 with a
@@ -1533,7 +1533,8 @@ so: weaknesses kept because C has them.
   `no_session_outlives_the_certificates_of_its_peer`
   (`crates/curl-openssl/tests/peer/resume.rs`),
   `a_session_does_not_outlive_its_peer_s_certificate`
-  (`crates/curl-core/src/tls/cache/tests.rs`) and
+  (`crates/curl-core/src/tls/cache/tests.rs`),
+  `a_session_kept_is_good_as_long_as_its_peer_s_chain` (`curl-gnutls`) and
   `a_session_kept_is_good_as_long_as_its_peer_s_certificate` (`curl-mbedtls` and
   `curl-wolfssl`).
 - **A TLS connection made under an `SSL_CTX` function serves only transfers with the same

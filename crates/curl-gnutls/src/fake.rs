@@ -74,6 +74,16 @@ pub(crate) struct World {
     pub(crate) pulled: Vec<u8>,
 }
 
+/// As little of a certificate as reads as one, good until the end of 2049.
+pub(crate) const LEAF: &[u8] =
+    b"\x30\x37\x30\x30\x02\x01\x01\x30\x00\x30\x00\x30\x1e\x17\x0d700101000000Z\
+    \x17\x0d491231235959Z\x30\x00\x30\x05\x30\x00\x03\x01\x00\x30\x00\x03\x01\x00";
+
+/// The same, good until a minute into 1970.
+pub(crate) const MINUTE: &[u8] =
+    b"\x30\x37\x30\x30\x02\x01\x01\x30\x00\x30\x00\x30\x1e\x17\x0d700101000000Z\
+    \x17\x0d700101000100Z\x30\x00\x30\x05\x30\x00\x03\x01\x00\x30\x00\x03\x01\x00";
+
 impl Default for World {
     fn default() -> World {
         World {
@@ -86,7 +96,7 @@ impl Default for World {
             early_accepted: false,
             max_early: 0,
             data: b"",
-            chain: Some(vec![b"leaf-der"]),
+            chain: Some(vec![LEAF]),
             status: Ok(0),
             stapled: Stapled::Status(sys::GNUTLS_OCSP_CERT_GOOD as u32),
             leaf: Leaf {
@@ -322,7 +332,8 @@ impl FakeSession {
                             let w = self.w();
                             (w.data.to_vec(), w.version, w.max_early)
                         };
-                        call.keep_ticket(data, version, early);
+                        let chain = self.w().chain.clone().map(Vec::into_iter);
+                        call.keep_ticket(data, version, early, library::chain_until(chain));
                     }
                 }
                 Act::Secret(label) => {

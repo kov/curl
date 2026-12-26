@@ -683,7 +683,8 @@ impl<G: Gnutls> Session<G> {
         if gs.version() < sys::GNUTLS_TLS1_3 && io.caches_sessions() {
             let data = gs.data()?;
             let (version, early) = (gs.version(), gs.max_early_data());
-            library::keep_ticket(io, data, version, early, self.negotiated);
+            let until = library::chain_until(gs.peers());
+            library::keep_ticket(io, data, version, early, until, self.negotiated);
         }
         Ok(checked)
     }

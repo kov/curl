@@ -460,7 +460,9 @@ unsafe extern "C" fn hook(
             let version = unsafe { sys::gnutls_protocol_get_version(session) };
             // SAFETY: as above.
             let early = unsafe { sys::gnutls_record_get_max_early_data_size(session) };
-            slot.call.keep_ticket(data, version, early);
+            // SAFETY: as above; its chain read here and let go.
+            let until = library::chain_until(unsafe { peers_of(session) });
+            slot.call.keep_ticket(data, version, early, until);
         }
     }
     0
@@ -514,6 +516,28 @@ unsafe fn datum<'a>(d: &sys::gnutls_datum_t) -> &'a [u8] {
         }
         _ => &[],
     }
+}
+
+/// The chain the peer of `session` showed, DER, its own certificate
+/// first; none if it showed none (`gnutls_certificate_get_peers`).
+///
+/// # Safety
+/// `session` is a live session, which lives and handles no message as long
+/// as `'a`.
+unsafe fn peers_of<'a>(
+    session: sys::gnutls_session_t,
+) -> Option<impl ExactSizeIterator<Item = &'a [u8]> + Clone> {
+    let mut n: c_uint = 0;
+    // SAFETY: as the caller says; the list is the session's own.
+    let list = unsafe { sys::gnutls_certificate_get_peers(session, &mut n) };
+    if list.is_null() {
+        return None;
+    }
+    let n = usize::try_from(n).expect("a count");
+    // SAFETY: `n` datums at `list`, the session's, as the caller says.
+    let list = unsafe { core::slice::from_raw_parts(list, n) };
+    // SAFETY: each a datum the session holds, as above.
+    Some(list.iter().map(|d| unsafe { datum(d) }))
 }
 
 /// The session to resume `session` gives, copied, empty if it has none
@@ -831,18 +855,8 @@ impl library::Session for Session {
     }
 
     fn peers(&self) -> Option<impl ExactSizeIterator<Item = &[u8]> + Clone> {
-        let mut n: c_uint = 0;
-        // SAFETY: the session; the list is its own.
-        let list = unsafe { sys::gnutls_certificate_get_peers(self.s(), &mut n) };
-        if list.is_null() {
-            return None;
-        }
-        let n = usize::try_from(n).expect("a count");
-        // SAFETY: `n` datums at `list`, the session's while it is
-        // borrowed.
-        let list = unsafe { core::slice::from_raw_parts(list, n) };
-        // SAFETY: each a datum the session holds, as above.
-        Some(list.iter().map(|d| unsafe { datum(d) }))
+        // SAFETY: the session, borrowed as long as its chain is.
+        unsafe { peers_of(self.s()) }
     }
 
     fn verify_peers(&self) -> Result<u32, Rc> {

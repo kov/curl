@@ -1,3 +1,4 @@
+use super::pin::{self, Pin};
 use super::*;
 use crate::auth::gate::SameOrigin;
 use crate::options::{
@@ -535,8 +536,9 @@ fn a_session_is_a_proxy_s_as_its_layer_is() {
     let peer =
         SessionPeer::new(&identity, &origin, None, &"test", crate::conn::Dial::Stream).unwrap();
     let mut notes = Notes::default();
+    let mut own = OwnSessions::default();
     for component in Component::ALL {
-        let cx = TlsCx::new(&mut notes, component, &peer);
+        let cx = TlsCx::new(&mut notes, component, &peer, &mut own);
         let proxy = matches!(component, Component::SslProxy | Component::H3Proxy);
         assert_eq!(cx.for_proxy(), proxy, "{component:?}");
     }
@@ -966,7 +968,7 @@ impl QuicheTls for Forwarded {
 /// through the `QuicSession` that holds it.
 #[test]
 fn a_quic_session_says_what_its_session_says() {
-    let ticket = TlsTicket::new(b"ticket".to_vec(), 0x0304, None, 0, 0);
+    let ticket = TlsTicket::new(b"ticket".to_vec(), 0x0304, None, 0, Expiry::NotSaid);
     let mut s = QuicSession::new(Box::new(Forwarded {
         early: Some(ticket),
         unverified: Some(ErrorKind::PeerFailedVerification),
@@ -989,4 +991,102 @@ fn a_quic_session_says_what_its_session_says() {
         s.quiche().expect("one quiche takes over").unverified(cx)
     });
     assert_eq!(failed, None);
+}
+
+/// A session goes to the cache only with the check of its connection's
+/// peer: one given before it is held, the latest of them, and kept as the
+/// check is made; one whose peer is not found to be checked is kept by
+/// nothing, and neither is one its connection's failed check forgets.
+#[test]
+fn a_session_is_kept_only_once_its_peer_is_checked() {
+    let id = || {
+        TryArc::try_new(identity(|i| {
+            i.options.session_cache = true;
+            i.verify_host = false;
+        }))
+        .unwrap()
+    };
+    let ticket = |name: &[u8]| TlsTicket::new(name.to_vec(), TLS1_3, None, 0, Expiry::NotSaid);
+    let checks = |cx: &mut TlsCx<'_>, by| {
+        let Pin::NotAsked(pin) = pin::of(cx) else {
+            panic!("nothing pinned")
+        };
+        let name = PeerName::not_asked(cx);
+        Checked::new(cx, by, pin, name, Residuals::NONE).map(|_| ())
+    };
+    let taken = |cx: &mut TlsCx<'_>| {
+        let t = cx.take_session()?;
+        Some((t.ticket()?.to_vec(), t.sectrust()))
+    };
+    let run = |f: &dyn Fn(&mut TlsCx<'_>)| {
+        TlsCx::testing_kept(&id(), b"example.com", &mut Kept::new(), |_, cx| f(cx));
+    };
+    let until = PeerUntil::UNSEEN;
+    run(&|cx| {
+        cx.keep_session(ticket(b"first"), until);
+        cx.keep_session(ticket(b"last"), until);
+        assert_eq!(taken(cx), None, "not checked yet");
+        checks(cx, VerifiedBy::Library).unwrap();
+        assert_eq!(taken(cx), Some((b"last".to_vec(), false)), "checked");
+        assert_eq!(taken(cx), None, "one held");
+        cx.keep_session(ticket(b"after"), until);
+        assert_eq!(taken(cx), Some((b"after".to_vec(), false)));
+    });
+    // Who verified the peer goes with it.
+    run(&|cx| {
+        cx.keep_session(ticket(b"held"), until);
+        checks(cx, VerifiedBy::SecTrust).unwrap();
+        assert_eq!(taken(cx), Some((b"held".to_vec(), true)));
+    });
+    // A check that fails keeps none, then or after one that passes.
+    run(&|cx| {
+        cx.keep_session(ticket(b"held"), until);
+        assert!(checks(cx, VerifiedBy::Nobody).is_err());
+        cx.forget_sessions();
+        assert_eq!(taken(cx), None);
+        checks(cx, VerifiedBy::Library).unwrap();
+        assert_eq!(taken(cx), None, "forgotten");
+    });
+}
+
+/// Whether a handshake is put off for early data is decided in one place:
+/// by what its session allows, and by the protocol it was made for, which
+/// the transfer must offer; what is held to send has its most.
+#[test]
+fn early_data_goes_where_the_session_and_the_offer_allow_it() {
+    let id = TryArc::try_new(identity(|_| {})).unwrap();
+    let decide = |alpn, made_for, most| {
+        let ticket = TlsTicket::new(b"t".to_vec(), TLS1_3, made_for, 9, Expiry::NotSaid);
+        let mut notes = Notes::default();
+        let d = TlsCx::testing(&id, b"example.com", &mut notes, |_, cx| {
+            Deferred::decide(cx, alpn, &ticket, NonZeroUsize::new(most))
+        });
+        (d, notes.0)
+    };
+    let (d, notes) = decide(Alpn::H2Http11, Some(Chosen::H2), 100);
+    let most = |most| {
+        Some(Deferred {
+            most,
+            alpn: Chosen::H2,
+        })
+    };
+    assert_eq!(d, most(100));
+    assert_eq!(
+        notes,
+        [
+            "info: SSL session allows 100 bytes of early data, reusing ALPN 'h2'",
+            "info: ALPN: deferred handshake for early data using 'h2'."
+        ]
+    );
+    let (d, _) = decide(Alpn::H2Http11, Some(Chosen::H2), 1 << 20);
+    assert_eq!(d, most(64 * 1024), "the most held");
+    let none = "trace: SSL session does not allow earlydata";
+    let other = "trace: SSL session has different ALPN, no early data";
+    for (alpn, made_for, allows, why) in [
+        (Alpn::H2Http11, Some(Chosen::H2), 0, none),
+        (Alpn::Http11, Some(Chosen::H2), 100, other),
+        (Alpn::H2Http11, None, 100, other),
+    ] {
+        assert_eq!(decide(alpn, made_for, allows), (None, vec![why.to_owned()]));
+    }
 }

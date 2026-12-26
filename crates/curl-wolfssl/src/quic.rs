@@ -8,7 +8,7 @@
 //! is done (`Curl_vquic_report_handshake`, `Curl_vquic_tls_verify_peer`).
 
 use curl_core::error::ErrorKind;
-use curl_core::tls::{Checked, LibraryAnswer, PeerName, Residuals};
+use curl_core::tls::{Checked, LibraryAnswer, PeerName, Residuals, VerifiedBy};
 use curl_core::tls::{
     Chosen, DriveCall, QuicContextSetup, QuicTls, TlsCx, TlsIdentity, TlsNative, TlsPeerKind,
     TlsTicket,
@@ -64,7 +64,7 @@ fn check_peer<S: Ssl>(
         PeerName::not_asked(cx)
     };
     let pin = session::verify_pinned(ssl, cx)?;
-    Checked::new(cx, pin, name, Residuals::NONE)
+    Checked::new(cx, VerifiedBy::Library, pin, name, Residuals::NONE)
 }
 
 impl<W: Wolfssl> QuicTls for QuicSession<W> {

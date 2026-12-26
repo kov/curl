@@ -20,7 +20,7 @@ use std::io;
 use curl_core::conn::io::{Recv, Sent};
 use curl_core::error::ErrorKind;
 use curl_core::tls::{
-    Checked, Chosen, DriveCall, KeyLog, PeerUntil, TlsCx, TlsIo, TlsTicket, Took,
+    Checked, Chosen, DriveCall, Expiry, KeyLog, PeerUntil, TlsCx, TlsIo, TlsTicket, Took,
 };
 
 use curl_core::tls::Text;
@@ -461,36 +461,12 @@ impl<C> Call<'_, '_, C> {
     /// Keep the session the library has (`cf_gtls_update_session_id`);
     /// over QUIC, made for HTTP/3 and with the connection's transport
     /// parameters, where they encode (`quic_gtls_handshake_cb`).
-    pub(crate) fn keep_ticket(
-        &mut self,
-        data: Vec<u8>,
-        version: i32,
-        early_max: usize,
-        peer_until: PeerUntil,
-    ) {
-        match self.quic_params.as_mut() {
-            Some(params) => {
-                let params = params();
-                let cx = self.io.cx();
-                keep_ticket_with(
-                    cx,
-                    data,
-                    version,
-                    early_max,
-                    peer_until,
-                    Some(Chosen::H3),
-                    params,
-                );
-            }
-            None => keep_ticket(
-                self.io.cx(),
-                data,
-                version,
-                early_max,
-                peer_until,
-                self.alpn,
-            ),
-        }
+    pub(crate) fn keep_ticket(&mut self, saved: Saved) {
+        let (alpn, params) = match self.quic_params.as_mut() {
+            Some(params) => (Some(Chosen::H3), params()),
+            None => (self.alpn, None),
+        };
+        keep_ticket(self.io.cx(), saved, alpn, params);
     }
 
     /// The library tells of a secret (`keylog_callback`): written with
@@ -545,35 +521,37 @@ pub(crate) fn chain_until<'c>(chain: Option<impl Iterator<Item = &'c [u8]>>) -> 
     chain
         .into_iter()
         .flatten()
-        .fold(PeerUntil::ANY, PeerUntil::and_cert)
+        .fold(PeerUntil::UNSEEN, PeerUntil::and_cert)
 }
 
-/// Keep the session `data` of a connection of `version` allowing
-/// `early_max` bytes of early data, agreed `alpn`, its peer trusted until
-/// `peer_until`, in the transfer's cache (`Curl_gtls_cache_session`), unless it keeps none or the library
-/// gave none.
+/// A session the library gave to resume.
+pub(crate) struct Saved {
+    /// The library's form of it, empty if it gave none.
+    pub(crate) data: Vec<u8>,
+    /// Its connection's version, as the library numbers it.
+    pub(crate) version: i32,
+    /// The bytes of early data it allows.
+    pub(crate) early_max: usize,
+    /// Until when its peer is trusted.
+    pub(crate) peer_until: PeerUntil,
+}
+
+/// Keep the session `saved`, agreed `alpn`, with the QUIC transport
+/// parameters `params`, if any, in the transfer's cache
+/// (`Curl_gtls_cache_session`), unless it keeps none or the library gave
+/// none.
 pub(crate) fn keep_ticket(
     io: &mut TlsCx<'_>,
-    data: Vec<u8>,
-    version: i32,
-    early_max: usize,
-    peer_until: PeerUntil,
-    alpn: Option<Chosen>,
-) {
-    keep_ticket_with(io, data, version, early_max, peer_until, alpn, None);
-}
-
-/// `keep_ticket`, the session kept with the QUIC transport parameters
-/// `params`, if any.
-fn keep_ticket_with(
-    io: &mut TlsCx<'_>,
-    data: Vec<u8>,
-    version: i32,
-    early_max: usize,
-    peer_until: PeerUntil,
+    saved: Saved,
     alpn: Option<Chosen>,
     params: Option<Vec<u8>>,
 ) {
+    let Saved {
+        data,
+        version,
+        early_max,
+        peer_until,
+    } = saved;
     if data.is_empty() {
         return;
     }
@@ -582,7 +560,13 @@ fn keep_ticket_with(
         "get session id (len={}, alpn={name}, earlymax={early_max}) and store in cache",
         data.len()
     ));
-    let ticket = TlsTicket::new(data, ietf_version(version), alpn, early_max, 0);
+    let ticket = TlsTicket::new(
+        data,
+        ietf_version(version),
+        alpn,
+        early_max,
+        Expiry::NotSaid,
+    );
     let ticket = match params {
         Some(params) => ticket.with_quic_params(params),
         None => ticket,

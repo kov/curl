@@ -18,8 +18,8 @@ use curl_core::error::ErrorKind;
 use curl_core::options::TlsMaxVersion;
 use curl_core::time::Instant;
 use curl_core::tls::{
-    Alpn, BindingNotes, Chosen, Deferred, Farewell, Goodbye, On, RecvFailed, SendFailed, ShakeWait,
-    Shaken, SharedKeyLog, Shook, TlsCx, TlsIdentity, TlsIo, TlsNative, TlsPeer, TlsSent,
+    Alpn, BindingNotes, Chosen, Deferred, Expiry, Farewell, Goodbye, On, RecvFailed, SendFailed,
+    ShakeWait, Shaken, SharedKeyLog, Shook, TlsCx, TlsIdentity, TlsIo, TlsNative, TlsPeer, TlsSent,
     TlsSession, TlsShared, TlsTicket, TlsWait, Took,
 };
 
@@ -31,9 +31,6 @@ use crate::sys;
 use crate::trust;
 use crate::verify;
 use curl_core::tls::{Checked, Text};
-
-/// The most early data a handshake holds to send (`CURL_SSL_EARLY_MAX`).
-const EARLY_MOST: usize = 64 * 1024;
 
 /// What the library says of a session that allows no early data, and of
 /// one it cannot tell (gnutls/gnutls#1619).
@@ -387,7 +384,7 @@ impl<G: Gnutls> Session<G> {
                     ticket.version,
                     ticket.chosen(),
                     gs.max_early_data(),
-                    0,
+                    Expiry::NotSaid,
                 );
                 let mut params = Vec::new();
                 params
@@ -398,43 +395,18 @@ impl<G: Gnutls> Session<G> {
             }
             return Ok(true);
         }
-        if self.early_data
-            && let Some(chosen) = ticket.chosen()
-        {
+        if self.early_data && ticket.chosen().is_some() {
             // `gtls_on_session_reuse`: what the library says the session
             // allows, which it cannot tell from none.
             let most = gs.max_early_data();
-            let allowed = most != 0 && most != EARLY_UNKNOWN;
-            self.defer(allowed, most, chosen, io);
+            let most = NonZeroUsize::new(most).filter(|&n| n.get() != EARLY_UNKNOWN);
+            self.deferred = Deferred::decide(io, self.alpn, ticket, most);
+            if let Some(d) = self.deferred {
+                self.negotiated = Some(d.alpn);
+                self.restricted = Some(d.alpn);
+            }
         }
         Ok(true)
-    }
-
-    /// Put the handshake off for early data, resuming a session that
-    /// allows `most` bytes of it, if `allowed`, and agreed `chosen` by
-    /// ALPN, if the transfer offers it (`Curl_on_session_reuse`).
-    fn defer(&mut self, allowed: bool, most: usize, chosen: Chosen, io: &mut TlsCx<'_>) {
-        if !allowed {
-            io.trace(format_args!("SSL session does not allow earlydata"));
-        } else if !self.alpn.offers(chosen) {
-            io.trace(format_args!(
-                "SSL session has different ALPN, no early data"
-            ));
-        } else {
-            let name = chosen.name();
-            io.info(format_args!(
-                "SSL session allows {most} bytes of early data, reusing ALPN '{name}'"
-            ));
-            self.deferred = Some(Deferred {
-                most: most.min(EARLY_MOST),
-                alpn: chosen,
-            });
-            self.negotiated = Some(chosen);
-            io.info(format_args!(
-                "ALPN: deferred handshake for early data using '{name}'."
-            ));
-            self.restricted = Some(chosen);
-        }
     }
 
     /// Make the library's credentials and session (`gtls_client_init`),
@@ -684,7 +656,13 @@ impl<G: Gnutls> Session<G> {
             let data = gs.data()?;
             let (version, early) = (gs.version(), gs.max_early_data());
             let until = library::chain_until(gs.peers());
-            library::keep_ticket(io, data, version, early, until, self.negotiated);
+            let saved = library::Saved {
+                data,
+                version,
+                early_max: early,
+                peer_until: until,
+            };
+            library::keep_ticket(io, saved, self.negotiated, None);
         }
         Ok(checked)
     }

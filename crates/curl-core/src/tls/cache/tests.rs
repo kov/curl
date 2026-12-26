@@ -361,7 +361,13 @@ fn unit3304_client_settings_in_the_key() {
 }
 
 fn ticket(version: u16, valid_until: i64) -> TlsTicket {
-    TlsTicket::new(b"der".to_vec(), version, None, 0, valid_until)
+    TlsTicket::new(
+        b"der".to_vec(),
+        version,
+        None,
+        0,
+        Expiry::from_unix(valid_until),
+    )
 }
 
 /// What the cache does is traced as C traces it.
@@ -450,7 +456,7 @@ fn a_peer_keeps_its_two_newest_tickets_while_they_are_good() {
 fn a_session_without_a_ticket_is_not_kept() {
     let mut cache = SessionCache::new(5);
     let p = peer(|_| {});
-    let none = TlsTicket::new(Vec::new(), TLS1_3, None, 0, 0);
+    let none = TlsTicket::new(Vec::new(), TLS1_3, None, 0, Expiry::NotSaid);
     assert_eq!(none.ticket(), None);
     cache.put(&p, none, NOW, &mut say_nothing()).unwrap();
     assert!(cache.take(&p, NOW, &mut say_nothing()).is_none());
@@ -528,7 +534,7 @@ fn a_session_does_not_outlive_its_peer_s_certificate() {
     assert!(put(given.try_clone().unwrap(), NOW - 1), "until it");
     assert!(put(ticket(TLS1_3, NOW + 500), NOW), "no word of one");
     assert!(!put(given, NOW + 61), "kept past it");
-    let from_0 = ticket(TLS1_3, NOW + 500).with_peer_until(PeerUntil::ANY.and_cert(b""));
+    let from_0 = ticket(TLS1_3, NOW + 500).with_peer_until(PeerUntil::UNSEEN.and_cert(b""));
     assert!(!put(from_0, NOW), "a certificate that does not read");
 
     let mut cache = SessionCache::new(25);
@@ -536,7 +542,7 @@ fn a_session_does_not_outlive_its_peer_s_certificate() {
     let from = cache.take(&p, NOW, &mut say_nothing()).unwrap();
     assert!(!from.peer_until().past(NOW + 60) && from.peer_until().past(NOW + 61));
 
-    let seen = PeerUntil::ANY.and_not_after(0x17, b"491231235959Z");
+    let seen = PeerUntil::UNSEEN.and_not_after(0x17, b"491231235959Z");
     let sooner = seen.and_not_after(0x17, b"400101000000Z");
     assert_eq!(sooner, until(2_208_988_800));
     assert_eq!(sooner.and_not_after(0x17, b"491231235959Z"), sooner);
@@ -544,7 +550,7 @@ fn a_session_does_not_outlive_its_peer_s_certificate() {
         from.peer_until().and_not_after(0x17, b"491231235959Z"),
         from.peer_until()
     );
-    assert_eq!(PeerUntil::ANY.or(sooner), sooner, "resumed");
+    assert_eq!(PeerUntil::UNSEEN.or(sooner), sooner, "resumed");
     assert_eq!(seen.or(sooner), seen, "in full");
 }
 
@@ -694,7 +700,13 @@ pub(crate) fn c_made_session() -> (Vec<u8>, Vec<u8>) {
 
 /// A session of `valid_until`, of `version`, for the import tests.
 fn imported(version: u16, valid_until: i64) -> TlsTicket {
-    TlsTicket::new(b"ticket".to_vec(), version, None, 0, valid_until)
+    TlsTicket::new(
+        b"ticket".to_vec(),
+        version,
+        None,
+        0,
+        Expiry::from_unix(valid_until),
+    )
 }
 
 /// `s`, which has a ticket, as a cache keeps it.
@@ -921,7 +933,13 @@ fn a_cache_of_no_slot_keeps_nothing() {
 #[test]
 fn an_export_says_what_an_import_takes() {
     let mut cache = SessionCache::new(5);
-    let early = TlsTicket::new(b"der".to_vec(), TLS1_3, Some(Chosen::H2), 9, NOW + 5);
+    let early = TlsTicket::new(
+        b"der".to_vec(),
+        TLS1_3,
+        Some(Chosen::H2),
+        9,
+        Expiry::from_unix(NOW + 5),
+    );
     import_by_key(&mut cache, b"k:G", early);
     let out = exported(&mut cache);
     assert_eq!((out.peers, out.tickets.len(), out.failed), (1, 1, None));
@@ -1000,8 +1018,8 @@ fn what_is_confidential_or_local_stays() {
 #[test]
 fn an_export_stops_at_what_will_not_pack() {
     let mut cache = SessionCache::new(5);
-    let before_1970 = TlsTicket::new(vec![1], TLS1_3, None, 0, -1);
-    assert_eq!(before_1970.expiry, Expiry::Unknown);
+    let before_1970 = TlsTicket::new(vec![1], TLS1_3, None, 0, Expiry::from_unix(-1));
+    assert_eq!(before_1970.expiry, Expiry::NotSaid);
     import_by_key(&mut cache, b"a:G", imported(TLS1_3, 0));
     import_by_key(&mut cache, b"b:G", before_1970);
     let out = exported(&mut cache);
@@ -1009,11 +1027,11 @@ fn an_export_stops_at_what_will_not_pack() {
     let dates: Vec<_> = out.tickets.iter().map(|t| t.view().valid_until).collect();
     assert_eq!(dates, [0, 0]);
     assert_eq!(Expiry::from_wire(1 << 63), None, "past 63 bits");
-    assert_eq!(Expiry::from_wire(0), Some(Expiry::Unknown));
+    assert_eq!(Expiry::from_wire(0), Some(Expiry::NotSaid));
 
     let mut cache = SessionCache::new(5);
     import_by_key(&mut cache, b"a:G", imported(TLS1_3, 0));
-    let big = TlsTicket::new(vec![0; 20000], TLS1_3, None, 0, 0);
+    let big = TlsTicket::new(vec![0; 20000], TLS1_3, None, 0, Expiry::NotSaid);
     import_by_key(&mut cache, b"b:G", big);
     let out = exported(&mut cache);
     assert_eq!(out.tickets.len(), 1);
@@ -1046,7 +1064,7 @@ fn a_peer_s_key_is_written_once_and_its_name_is_the_origin_s() {
 /// unset unless said, so a resumption knows how the peer was checked.
 #[test]
 fn a_ticket_keeps_whether_sectrust_verified_its_peer() {
-    let made = TlsTicket::new(b"s".to_vec(), TLS1_3, None, 0, 0);
+    let made = TlsTicket::new(b"s".to_vec(), TLS1_3, None, 0, Expiry::NotSaid);
     assert!(!made.sectrust());
     let marked = made.with_sectrust(true);
     assert!(marked.sectrust());

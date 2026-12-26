@@ -333,7 +333,12 @@ impl FakeSession {
                             (w.data.to_vec(), w.version, w.max_early)
                         };
                         let chain = self.w().chain.clone().map(Vec::into_iter);
-                        call.keep_ticket(data, version, early, library::chain_until(chain));
+                        call.keep_ticket(library::Saved {
+                            data,
+                            version,
+                            early_max: early,
+                            peer_until: library::chain_until(chain),
+                        });
                     }
                 }
                 Act::Secret(label) => {

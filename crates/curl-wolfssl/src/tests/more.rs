@@ -6,7 +6,7 @@
 use super::*;
 use crate::session::CipherList;
 use curl_core::tls::TlsSent;
-use curl_core::tls::{Chosen, ContextHandler};
+use curl_core::tls::{Chosen, ContextHandler, Expiry};
 
 /// The application's context callback gets the context with its trust
 /// store set up, before the session object is made; its refusal fails
@@ -80,7 +80,7 @@ fn a_given_session_keeps_the_cache_s_untaken() {
                 version: 0x0303,
                 timeout: 300,
                 early_max: 0,
-                seen: PeerUntil::ANY,
+                seen: PeerUntil::UNSEEN,
                 resumed: false,
             }),
             Act::Return(1, 0),
@@ -91,7 +91,7 @@ fn a_given_session_keeps_the_cache_s_untaken() {
         s.handshake(io).map(|shaken| shaken.as_handshake())
     });
     assert_eq!(r, Ok(Handshake::Done));
-    let given = TlsTicket::new(b"given".to_vec(), 0x0304, None, 0, 0);
+    let given = TlsTicket::new(b"given".to_vec(), 0x0304, None, 0, Expiry::NotSaid);
     let mut s = session(lib, &id, Alpn::None, &shared);
     let r = TlsIo::testing_given(&id, HOST, &mut kept, &wire, Some(given), |io| {
         s.handshake(io).map(|shaken| shaken.as_handshake())
@@ -120,20 +120,23 @@ fn a_session_is_resumed_only_where_its_protocol_is_offered() {
     let h2 = || Chosen::named(b"h2");
     assert_eq!(
         resumed(
-            TlsTicket::new(b"t".to_vec(), 0x0304, h2(), 0, 0),
+            TlsTicket::new(b"t".to_vec(), 0x0304, h2(), 0, Expiry::NotSaid),
             Alpn::H2Http11
         ),
         1
     );
     assert_eq!(
         resumed(
-            TlsTicket::new(b"t".to_vec(), 0x0304, h2(), 0, 0),
+            TlsTicket::new(b"t".to_vec(), 0x0304, h2(), 0, Expiry::NotSaid),
             Alpn::Http11
         ),
         0
     );
     assert_eq!(
-        resumed(TlsTicket::new(Vec::new(), 0x0304, None, 0, 0), Alpn::None),
+        resumed(
+            TlsTicket::new(Vec::new(), 0x0304, None, 0, Expiry::NotSaid),
+            Alpn::None
+        ),
         0
     );
 }
@@ -359,8 +362,8 @@ fn the_session_binds_no_channel() {
 /// fixture's time is 0.
 #[test]
 fn a_session_kept_is_good_as_long_as_its_peer_s_certificate() {
-    let minute = PeerUntil::ANY.and_not_after(0x17, b"700101000100Z");
-    let later = PeerUntil::ANY.and_not_after(0x17, b"700101000200Z");
+    let minute = PeerUntil::UNSEEN.and_not_after(0x17, b"700101000100Z");
+    let later = PeerUntil::UNSEEN.and_not_after(0x17, b"700101000200Z");
     let kept_until = |seen: PeerUntil, given: PeerUntil, resumed: bool| {
         let lib = Fake::new(World::default());
         lib.w().scripts = vec![(
@@ -381,7 +384,8 @@ fn a_session_kept_is_good_as_long_as_its_peer_s_certificate() {
         let shared = TlsShared::testing();
         let mut kept = Kept::new();
         let wire = Wire::default();
-        let given = TlsTicket::new(b"given".to_vec(), 0x0304, None, 0, 0).with_peer_until(given);
+        let given = TlsTicket::new(b"given".to_vec(), 0x0304, None, 0, Expiry::NotSaid)
+            .with_peer_until(given);
         let mut s = session(lib, &id, Alpn::None, &shared);
         let r = TlsIo::testing_given(&id, HOST, &mut kept, &wire, Some(given), |io| {
             s.handshake(io).map(|shaken| shaken.as_handshake())
@@ -389,7 +393,7 @@ fn a_session_kept_is_good_as_long_as_its_peer_s_certificate() {
         assert_eq!(r, Ok(Handshake::Done));
         TlsIo::testing(&id, HOST, &mut kept, &wire, |io| io.take_session()).map(|t| t.valid_until())
     };
-    let any = PeerUntil::ANY;
+    let any = PeerUntil::UNSEEN;
     assert_eq!(kept_until(any, any, true), Some(300));
     assert_eq!(kept_until(any, minute, true), Some(60), "none seen");
     assert_eq!(kept_until(later, minute, true), Some(60), "the rest ends");

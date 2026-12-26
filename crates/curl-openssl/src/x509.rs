@@ -21,7 +21,7 @@ use crate::ffi;
 use crate::sys::PACKAGE;
 use curl_core::tls::hostcheck::{self, CertName, NameMatch};
 use curl_core::tls::pin::{self, Pin};
-use curl_core::tls::{Checked, PeerName, Residuals};
+use curl_core::tls::{Checked, PeerName, Residuals, VerifiedBy};
 
 /// A certificate this crate holds a reference to, freed as it goes.
 pub(crate) struct Cert(NonNull<X509>);
@@ -807,7 +807,7 @@ fn resumed(ssl: NonNull<SSL>, offered: Option<Offered>, io: &mut TlsCx<'_>) -> O
 pub(crate) fn peer_until(ssl: NonNull<SSL>, offered: PeerUntil) -> PeerUntil {
     // SAFETY: the session's SSL.
     let mut until = match unsafe { openssl_sys::SSL_session_reused(ssl.as_ptr()) } {
-        0 => PeerUntil::ANY,
+        0 => PeerUntil::UNSEEN,
         _ => offered,
     };
     // SAFETY: the session's SSL; a reference to the certificate, freed as
@@ -857,8 +857,8 @@ unsafe fn and_cert(until: PeerUntil, cert: *mut X509) -> PeerUntil {
 /// did not verify it, Apple's SecTrust may (`sectrust`), a resumed
 /// session's peer trusted if its session's was. A session `offered` and
 /// not resumed is checked as a new one. Gives the check, its name matched
-/// by curl-core, and whether SecTrust verified the peer
-/// (`sectrust_verified`).
+/// by curl-core, saying whether SecTrust verified the peer
+/// (`sectrust_verified`), as the sessions it gives are kept with.
 pub(crate) fn check_peer(
     ssl: NonNull<SSL>,
     identity: &TlsIdentity,
@@ -866,7 +866,7 @@ pub(crate) fn check_peer(
     kind: TlsPeerKind,
     offered: Option<Offered>,
     io: &mut TlsCx<'_>,
-) -> Result<(Checked, bool), ErrorKind> {
+) -> Result<Checked, ErrorKind> {
     let resumed = resumed(ssl, offered, io);
     let reused = resumed.is_some();
     let from_sectrust = resumed.is_some_and(|r| r.from_sectrust);
@@ -882,7 +882,7 @@ pub(crate) fn check_peer(
             && let Pin::NotAsked(pin) = pin::of(io)
         {
             let name = PeerName::not_asked(io);
-            return Ok((Checked::new(io, pin, name, Residuals::NONE)?, false));
+            return Checked::new(io, VerifiedBy::Nobody, pin, name, Residuals::NONE);
         }
         return Err(io.fail(
             ErrorKind::PeerFailedVerification,
@@ -961,8 +961,12 @@ pub(crate) fn check_peer(
             }
         }
     };
-    let checked = Checked::new(io, pin, name, Residuals::NONE)?;
-    Ok((checked, by_sectrust))
+    let by = match (by_sectrust, trusted) {
+        (true, _) => VerifiedBy::SecTrust,
+        (false, true) => VerifiedBy::Library,
+        (false, false) => VerifiedBy::Nobody,
+    };
+    Checked::new(io, by, pin, name, Residuals::NONE)
 }
 
 /// What Apple's SecTrust is asked of a new session's peer's status.

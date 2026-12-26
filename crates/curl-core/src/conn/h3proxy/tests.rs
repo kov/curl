@@ -499,7 +499,16 @@ fn proxy(script: &Arc<Lock<Script>>) -> (H3Proxy, ManualClock) {
         crate::tls::SessionPeer::new(&identity, &origin, None, &"test", crate::conn::Dial::Quic)
             .unwrap();
     let shared = SharedClock::new(Box::new(clock.clone())).unwrap();
-    let quic = Quic::new(conn, peer, remote, shared, H3P, Flavour::Ngtcp2).unwrap();
+    let quic = Quic::new(
+        conn,
+        peer,
+        Default::default(),
+        remote,
+        shared,
+        H3P,
+        Flavour::Ngtcp2,
+    )
+    .unwrap();
     (H3Proxy::new(Box::new(quic), false), clock)
 }
 

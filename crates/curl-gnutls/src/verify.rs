@@ -11,7 +11,9 @@ use curl_core::date::HttpDate;
 use curl_core::error::ErrorKind;
 use curl_core::report::CertInfo;
 use curl_core::tls::pin::{self, Pin, PinAsk, Pinned};
-use curl_core::tls::{Checked, LibraryAnswer, PeerName, Residuals, TlsCx, TlsIdentity, x509};
+use curl_core::tls::{
+    Checked, LibraryAnswer, PeerName, Residuals, TlsCx, TlsIdentity, VerifiedBy, x509,
+};
 
 use crate::library::{Cert as _, Format, Gnutls, Session as _, Stapled, as_c, c_string, strerror};
 use crate::sys;
@@ -76,11 +78,13 @@ pub(crate) fn verify_server<G: Gnutls>(
         }
         io.set_certinfo(Some(info))?;
     }
-    if identity.verify_peer {
+    let verified = if identity.verify_peer {
         verify_cert(lib, session, identity, io)?;
+        VerifiedBy::Library
     } else {
         io.info(format_args!("  SSL certificate verification SKIPPED"));
-    }
+        VerifiedBy::Nobody
+    };
     let Ok(mut cert) = lib.cert() else {
         io.verified(NO_CERTIFICATE);
         return Err(io.fail(
@@ -140,7 +144,7 @@ pub(crate) fn verify_server<G: Gnutls>(
             }
         },
     };
-    let checked = Checked::new(io, pin, name, Residuals::NONE)?;
+    let checked = Checked::new(io, verified, pin, name, Residuals::NONE)?;
     describe(lib, &cert, io);
     Ok(checked)
 }

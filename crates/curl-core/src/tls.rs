@@ -15,6 +15,7 @@ use std::ffi::c_void;
 use std::fmt;
 use std::io;
 use std::net::Ipv4Addr;
+use std::num::NonZeroUsize;
 use std::ptr::NonNull;
 
 use curl_alloc::{OutOfMemory, TryArc, TryVec as _, try_box};
@@ -33,8 +34,8 @@ use crate::time::Instant;
 pub use crate::conn::layer::Handshake;
 pub(crate) use cache::SessionCache;
 pub(crate) use cache::unpack as unpack_session;
-pub use cache::{PeerUntil, SessionExport, SessionFor, SessionPeer, TLS1_3, TlsTicket};
-pub use checked::{Checked, LibraryAnswer, NamedBy, PeerName, Residual, Residuals};
+pub use cache::{Expiry, PeerUntil, SessionExport, SessionFor, SessionPeer, TLS1_3, TlsTicket};
+pub use checked::{Checked, LibraryAnswer, NamedBy, PeerName, Residual, Residuals, VerifiedBy};
 pub use keylog::{KeyLog, SharedKeyLog};
 pub use store::StoreCache;
 
@@ -1168,6 +1169,46 @@ pub struct Deferred {
     pub alpn: Chosen,
 }
 
+/// The most early data a handshake holds to send (`CURL_SSL_EARLY_MAX`).
+const EARLY_MOST: usize = 64 * 1024;
+
+impl Deferred {
+    /// Whether the handshake resuming `ticket` is put off to send early
+    /// data in it, said as C says it (`Curl_on_session_reuse`): where the
+    /// session allows `most` bytes of it, if any, and the transfer's offer
+    /// `alpn` has the protocol the session was made for, which early data
+    /// is sent in. The backend asks where the transfer asked for early
+    /// data and its library may send some; the answer is made here alone.
+    pub fn decide(
+        io: &mut TlsCx<'_>,
+        alpn: Alpn,
+        ticket: &TlsTicket,
+        most: Option<NonZeroUsize>,
+    ) -> Option<Deferred> {
+        let Some(most) = most.map(NonZeroUsize::get) else {
+            io.trace(format_args!("SSL session does not allow earlydata"));
+            return None;
+        };
+        let Some(chosen) = ticket.chosen().filter(|&c| alpn.offers(c)) else {
+            io.trace(format_args!(
+                "SSL session has different ALPN, no early data"
+            ));
+            return None;
+        };
+        let name = chosen.name();
+        io.info(format_args!(
+            "SSL session allows {most} bytes of early data, reusing ALPN '{name}'"
+        ));
+        io.info(format_args!(
+            "ALPN: deferred handshake for early data using '{name}'."
+        ));
+        Some(Deferred {
+            most: most.min(EARLY_MOST),
+            alpn: chosen,
+        })
+    }
+}
+
 /// What a TLS peer's name is: an address names no server (no SNI).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TlsPeerKind {
@@ -1220,9 +1261,8 @@ pub struct TlsCx<'a> {
     component: Component,
     /// Who the connection's sessions are kept for.
     peer: &'a SessionPeer,
-    /// What the connection keeps of its sessions apart from the cache,
-    /// for a session over a stream.
-    own: Option<&'a mut OwnSessions>,
+    /// What the connection keeps of its sessions apart from the cache.
+    own: &'a mut OwnSessions,
 }
 
 /// What a connection's TLS keeps of its sessions apart from the cache
@@ -1236,6 +1276,13 @@ pub(crate) struct OwnSessions {
     keeps_latest: bool,
     latest: Option<TlsTicket>,
     given: Option<TlsTicket>,
+    /// The check of the connection's peer, once made: no session goes to
+    /// the cache without it.
+    checked: Option<Checked>,
+    /// The latest session given before the check, as TLS 1.2 gives its
+    /// own in the handshake, and until when its peer is trusted: kept once
+    /// the check is made, and never if it is not.
+    held: Option<(TlsTicket, PeerUntil)>,
 }
 
 impl OwnSessions {
@@ -1243,8 +1290,8 @@ impl OwnSessions {
     pub(crate) fn new(keeps_latest: bool, given: Option<TlsTicket>) -> OwnSessions {
         OwnSessions {
             keeps_latest,
-            latest: None,
             given,
+            ..OwnSessions::default()
         }
     }
 
@@ -1480,7 +1527,7 @@ impl TlsCx<'_> {
     /// connection's, to resume before any of the cache's
     /// (`Curl_ssl_get_cf_session`): given once.
     pub fn take_given_session(&mut self) -> Option<TlsTicket> {
-        let given = self.own.as_deref_mut().and_then(|own| own.given.take())?;
+        let given = self.own.given.take()?;
         let now = self.cx.unix_time();
         (!given.peer_until().past(now)).then_some(given)
     }
@@ -1502,24 +1549,45 @@ impl TlsCx<'_> {
         taken
     }
 
-    /// Keep `ticket` in the transfer's cache, if the connection keeps its
-    /// sessions (`Curl_ssl_scache_put`), no longer than its peer is
-    /// trusted, `peer_until`, where the peer is verified at all. Out of
-    /// memory, it is said, and the transfer goes on without it.
+    /// Keep `ticket`, which the connection's peer gave, in the transfer's
+    /// cache, if the connection keeps its sessions (`Curl_ssl_scache_put`),
+    /// no longer than its peer is trusted, `peer_until`, where the peer is
+    /// verified at all. One given before the peer is checked is held until
+    /// it is ([`Checked::new`]), and goes with the connection if it never
+    /// is. Out of memory, it is said, and the transfer goes on without it.
     pub fn keep_session(&mut self, ticket: TlsTicket, peer_until: PeerUntil) {
         if !self.peer.keeps() {
             return;
         }
-        let ticket = ticket.with_peer_until(match self.peer.identity().verify_peer {
-            true => peer_until,
-            false => PeerUntil::ANY,
-        });
+        match &self.own.checked {
+            Some(checked) if checked.is_for(self.peer) => {
+                let ticket = ticket.vouched(checked, peer_until);
+                self.put_session(ticket);
+            }
+            Some(_) | None => self.own.held = Some((ticket, peer_until)),
+        }
+    }
+
+    /// The connection's peer is `checked`: its sessions are kept from now
+    /// on, and the one held is.
+    fn peer_checked(&mut self, checked: &Checked) {
+        self.own.checked = Some(checked.clone());
+        if let Some((ticket, peer_until)) = self.own.held.take() {
+            self.keep_session(ticket, peer_until);
+        }
+    }
+
+    /// Put `ticket`, whose peer was checked, in the transfer's cache.
+    fn put_session(&mut self, ticket: TlsTicket) {
+        if !self.peer.keeps() {
+            return;
+        }
         // Out of memory, the copy is not kept and the cache's is
         // (`Curl_ssl_session_dup`).
-        if let Some(own) = self.own.as_deref_mut().filter(|own| own.keeps_latest)
+        if self.own.keeps_latest
             && let Ok(copy) = ticket.try_clone()
         {
-            own.latest = Some(copy);
+            self.own.latest = Some(copy);
         }
         let now = self.cx.unix_time();
         let peer = self.peer;
@@ -1541,11 +1609,12 @@ impl TlsCx<'_> {
 
     /// Give back a session taken that was not resumed, or was: one before
     /// TLS 1.3 is kept again, one of TLS 1.3 dropped, as a ticket is not to
-    /// serve two connections (RFC 8446 C.4, `Curl_ssl_scache_return`).
+    /// serve two connections (RFC 8446 C.4, `Curl_ssl_scache_return`). It
+    /// was taken from the cache, which holds none but of a peer checked,
+    /// and goes back as it was.
     pub fn return_session(&mut self, ticket: Option<TlsTicket>) {
         if let Some(t) = ticket.filter(|t| t.version < TLS1_3) {
-            let peer_until = t.peer_until();
-            self.keep_session(t, peer_until);
+            self.put_session(t);
         }
     }
 
@@ -1576,8 +1645,9 @@ impl TlsCx<'_> {
     }
 
     /// Forget the sessions kept for the connection's peer, as its check
-    /// failed (`Curl_ssl_scache_remove_all`).
+    /// failed (`Curl_ssl_scache_remove_all`), and one it gave before.
     pub fn forget_sessions(&mut self) {
+        self.own.held = None;
         let peer = self.peer;
         self.cx.with_tls_sessions(&mut |cache, cx| {
             cache.remove_all(peer, &mut |line| cx.say_line(Component::Ssls, line));
@@ -1597,10 +1667,7 @@ impl<'a> TlsIo<'a> {
         TlsIo {
             below,
             early,
-            cx: TlsCx {
-                own: Some(own),
-                ..TlsCx::new(cx, component, peer)
-            },
+            cx: TlsCx::new(cx, component, peer, own),
         }
     }
 }
@@ -1725,6 +1792,10 @@ impl crate::conn::layer::Failures for Notes {
 pub struct Kept {
     pub notes: Notes,
     sessions: SessionCache,
+    /// What the connection keeps of its sessions from one call to the
+    /// next, as its layer does: a test of a second connection's sessions
+    /// before its check gives it an identity of its own.
+    own: OwnSessions,
     /// The transfer is verbose: a library asking is told so, where
     /// `Notes` alone says it is not.
     pub verbose: bool,
@@ -1739,6 +1810,7 @@ impl Kept {
         Kept {
             notes: Notes::default(),
             sessions: SessionCache::new(SessionCache::PEERS),
+            own: OwnSessions::default(),
             verbose: false,
             context: None,
         }
@@ -1900,7 +1972,7 @@ impl TlsCx<'_> {
         notes: &mut Notes,
         f: impl FnOnce(&TlsShared, &mut TlsCx<'_>) -> R,
     ) -> R {
-        TlsCx::testing_over(identity, host, notes, f)
+        TlsCx::testing_over(identity, host, notes, &mut OwnSessions::default(), f)
     }
 
     /// `testing`, the sessions kept in `kept`, which also notes what it
@@ -1911,20 +1983,24 @@ impl TlsCx<'_> {
         kept: &mut Kept,
         f: impl FnOnce(&TlsShared, &mut TlsCx<'_>) -> R,
     ) -> R {
-        TlsCx::testing_over(identity, host, kept, f)
+        let mut own = std::mem::take(&mut kept.own);
+        let r = TlsCx::testing_over(identity, host, kept, &mut own, f);
+        kept.own = own;
+        r
     }
 
     fn testing_over<R>(
         identity: &TryArc<TlsIdentity>,
         host: &[u8],
         notes: &mut dyn LayerCx,
+        own: &mut OwnSessions,
         f: impl FnOnce(&TlsShared, &mut TlsCx<'_>) -> R,
     ) -> R {
         let origin = testing_origin(host);
         let peer = SessionPeer::new(identity, &origin, None, &"test", crate::conn::Dial::Quic)
             .expect("memory for a test");
         let shared = TlsShared::new().expect("memory for a test");
-        let mut cx = TlsCx::new(notes, Component::Ssl, &peer);
+        let mut cx = TlsCx::new(notes, Component::Ssl, &peer, own);
         f(&shared, &mut cx)
     }
 }
@@ -1960,10 +2036,15 @@ impl TlsIo<'_> {
         let peer = SessionPeer::new(identity, &origin, None, &"test", crate::conn::Dial::Stream)
             .expect("memory for a test");
         let mut early = Vec::new();
-        let mut own = OwnSessions::new(false, given);
+        let mut own = OwnSessions {
+            given,
+            ..std::mem::take(&mut kept.own)
+        };
         let below = Below::bare(socket, None);
         let mut io = TlsIo::new(below, kept, &mut early, Component::Ssl, &peer, &mut own);
-        f(&mut io)
+        let r = f(&mut io);
+        kept.own = own;
+        r
     }
 }
 
@@ -1992,12 +2073,13 @@ impl<'a> TlsCx<'a> {
         cx: &'a mut dyn LayerCx,
         component: Component,
         peer: &'a SessionPeer,
+        own: &'a mut OwnSessions,
     ) -> TlsCx<'a> {
         TlsCx {
             cx,
             component,
             peer,
-            own: None,
+            own,
         }
     }
 

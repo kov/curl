@@ -14,7 +14,7 @@ use curl_core::tls::{
     Alpn, CaDefaults, Farewell, Goodbye, Handshake, Kept, NamedBy, On, ShakeWait, Shaken,
     SharedKeyLog, TlsIdentity, TlsIo, TlsPeer, TlsPeerKind, TlsSession as _, TlsShared, TlsTicket,
 };
-use curl_core::tls::{PeerUntil, TlsSent};
+use curl_core::tls::{Expiry, PeerUntil, TlsSent};
 
 use crate::fake::{Act, Fake, SOCKET_ERROR_E, Wire, World};
 use crate::library::{
@@ -1261,7 +1261,7 @@ fn ticket(der: &'static [u8], early_max: u32) -> Act {
         version: 0x0304,
         timeout: 300,
         early_max,
-        seen: PeerUntil::ANY,
+        seen: PeerUntil::UNSEEN,
         resumed: false,
     })
 }
@@ -1340,7 +1340,7 @@ fn sessions_that_fail_say_so() {
         version: 0x0303,
         timeout: 300,
         early_max: 0,
-        seen: PeerUntil::ANY,
+        seen: PeerUntil::UNSEEN,
         resumed: false,
     };
     assert_eq!(keep(lib, &mut kept, made(b"one")), Ok(Handshake::Done));
@@ -1429,7 +1429,7 @@ fn a_given_session_is_resumed_before_the_cache_s() {
     let shared = TlsShared::testing();
     let mut kept = Kept::new();
     let wire = Wire::default();
-    let given = TlsTicket::new(b"given".to_vec(), 0x0304, None, 0, 0);
+    let given = TlsTicket::new(b"given".to_vec(), 0x0304, None, 0, Expiry::NotSaid);
     let mut s = session(lib, &id, Alpn::None, &shared);
     let r = TlsIo::testing_given(&id, HOST, &mut kept, &wire, Some(given), |io| {
         s.handshake(io).map(|shaken| shaken.as_handshake())

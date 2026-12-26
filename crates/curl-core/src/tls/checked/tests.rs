@@ -39,7 +39,7 @@ fn the_pin_is_read_from_the_session_s_identity() {
         let p = not_asked(cx);
         assert!(!p.matched());
         let name = PeerName::by_handshake(cx);
-        let c = Checked::new(cx, p, name, Residuals::NONE).unwrap();
+        let c = Checked::new(cx, VerifiedBy::Library, p, name, Residuals::NONE).unwrap();
         assert!(!c.pinned());
     });
     // The SHA-256 of `spki`, in base64.
@@ -55,7 +55,7 @@ fn the_pin_is_read_from_the_session_s_identity() {
         };
         let p = ask.check(cx, spki).unwrap();
         let name = PeerName::not_asked(cx);
-        let c = Checked::new(cx, p, name, Residuals::NONE).unwrap();
+        let c = Checked::new(cx, VerifiedBy::Library, p, name, Residuals::NONE).unwrap();
         assert!(c.pinned());
         let Pin::Asked(ask) = pin::of(cx) else {
             panic!("a key pinned")
@@ -84,12 +84,19 @@ fn a_token_of_another_session_fails_closed() {
     TlsCx::testing(&ours, b"example.com", &mut notes, |_, cx| {
         let name = PeerName::by_handshake(cx);
         assert_eq!(
-            Checked::new(cx, theirs.0, name, Residuals::NONE).unwrap_err(),
+            Checked::new(cx, VerifiedBy::Library, theirs.0, name, Residuals::NONE).unwrap_err(),
             ErrorKind::PeerFailedVerification
         );
         let pin = not_asked(cx);
         assert_eq!(
-            Checked::new(cx, pin, theirs.1.into(), Residuals::NONE).unwrap_err(),
+            Checked::new(
+                cx,
+                VerifiedBy::Library,
+                pin,
+                theirs.1.into(),
+                Residuals::NONE
+            )
+            .unwrap_err(),
             ErrorKind::PeerFailedVerification
         );
         let LibraryAnswer::Matched(name) = theirs.2 else {
@@ -97,7 +104,7 @@ fn a_token_of_another_session_fails_closed() {
         };
         let pin = not_asked(cx);
         assert_eq!(
-            Checked::new(cx, pin, name, Residuals::NONE).unwrap_err(),
+            Checked::new(cx, VerifiedBy::Library, pin, name, Residuals::NONE).unwrap_err(),
             ErrorKind::PeerFailedVerification
         );
     });
@@ -131,12 +138,12 @@ fn a_name_not_checked_fails_closed_where_it_is_asked() {
             let case = (verify_peer, verify_host);
             let pin = not_asked(cx);
             let name = PeerName::not_asked(cx);
-            let r = Checked::new(cx, pin, name, Residuals::NONE);
+            let r = Checked::new(cx, VerifiedBy::Library, pin, name, Residuals::NONE);
             assert_eq!(r.is_ok(), !verify_host, "{case:?}");
             let follows = Residuals::NONE.host_check_follows_chain(cx);
             let pin = not_asked(cx);
             let name = PeerName::not_asked(cx);
-            let r = Checked::new(cx, pin, name, follows);
+            let r = Checked::new(cx, VerifiedBy::Library, pin, name, follows);
             assert_eq!(r.is_ok(), !verify_host || !verify_peer, "{case:?}");
             assert!(
                 hostcheck::check(cx, CertName::Dns(b"*.com")).is_none(),
@@ -144,17 +151,18 @@ fn a_name_not_checked_fails_closed_where_it_is_asked() {
             );
             let pin = not_asked(cx);
             let name = hostcheck::check(cx, CertName::Dns(b"EXAMPLE.com")).unwrap();
-            let c = Checked::new(cx, pin, name.into(), Residuals::NONE).unwrap();
+            let c =
+                Checked::new(cx, VerifiedBy::Library, pin, name.into(), Residuals::NONE).unwrap();
             assert_eq!(c.named(), NamedBy::Core);
             let LibraryAnswer::Matched(name) = LibraryAnswer::of(cx, true, true) else {
                 panic!("the answer for a match")
             };
             let pin = not_asked(cx);
-            let c = Checked::new(cx, pin, name, Residuals::NONE).unwrap();
+            let c = Checked::new(cx, VerifiedBy::Library, pin, name, Residuals::NONE).unwrap();
             assert_eq!(c.named(), NamedBy::Library);
             let pin = not_asked(cx);
             let name = PeerName::by_handshake(cx);
-            let c = Checked::new(cx, pin, name, Residuals::NONE).unwrap();
+            let c = Checked::new(cx, VerifiedBy::Library, pin, name, Residuals::NONE).unwrap();
             // A handshake matched the name only where it was asked to.
             let by = if verify_host {
                 NamedBy::Handshake
@@ -255,7 +263,7 @@ fn a_check_is_for_its_own_identity() {
     let c = with(&id, b"example.com", |cx| {
         let pin = not_asked(cx);
         let name = PeerName::by_handshake(cx);
-        Checked::new(cx, pin, name, Residuals::NONE).unwrap()
+        Checked::new(cx, VerifiedBy::Library, pin, name, Residuals::NONE).unwrap()
     });
     assert!(c.is_for(&mine));
     assert!(!c.is_for(&theirs));
@@ -303,6 +311,7 @@ fn checks_are_equal_only_where_all_they_say_is() {
     let id = identity(true, true, None);
     let check = |id: &TryArc<TlsIdentity>, pinned, named| Checked {
         identity: id.clone(),
+        verified: VerifiedBy::Library,
         pinned,
         named,
     };
@@ -314,9 +323,16 @@ fn checks_are_equal_only_where_all_they_say_is() {
     for other in [NamedBy::Core, NamedBy::Handshake, NamedBy::NotAsked] {
         assert_ne!(base, check(&id, false, other));
     }
+    for verified in [VerifiedBy::SecTrust, VerifiedBy::Nobody] {
+        let other = Checked {
+            verified,
+            ..base.clone()
+        };
+        assert_ne!(base, other);
+    }
     assert_eq!(
         format!("{:?}", check(&id, true, NamedBy::Core)),
-        "Checked { pinned: true, named: Core, .. }"
+        "Checked { verified: Library, pinned: true, named: Core, .. }"
     );
 }
 
@@ -328,4 +344,32 @@ fn a_residual_kept_twice_is_kept() {
         .with(Residual::HostCheckFollowsChain);
     assert!(r.has(Residual::HostCheckFollowsChain));
     assert!(!Residuals::NONE.has(Residual::HostCheckFollowsChain));
+}
+
+/// A check nobody verified the peer for fails closed where it is to be
+/// verified; where it is not, whoever says they did, nobody's word is
+/// kept.
+#[test]
+fn a_peer_nobody_verified_fails_closed_where_it_is_asked() {
+    for by in [
+        VerifiedBy::Library,
+        VerifiedBy::SecTrust,
+        VerifiedBy::Nobody,
+    ] {
+        with(&identity(true, false, None), b"example.com", |cx| {
+            let (pin, name) = (not_asked(cx), PeerName::not_asked(cx));
+            let r = Checked::new(cx, by, pin, name, Residuals::NONE);
+            match by {
+                VerifiedBy::Nobody => {
+                    assert_eq!(r.unwrap_err(), ErrorKind::PeerFailedVerification);
+                }
+                _ => assert_eq!(r.unwrap().verified(), by),
+            }
+        });
+        with(&identity(false, false, None), b"example.com", |cx| {
+            let (pin, name) = (not_asked(cx), PeerName::not_asked(cx));
+            let r = Checked::new(cx, by, pin, name, Residuals::NONE);
+            assert_eq!(r.unwrap().verified(), VerifiedBy::Nobody);
+        });
+    }
 }

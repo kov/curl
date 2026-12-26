@@ -759,7 +759,7 @@ unsafe fn peer_until(ssl: *mut sys::WOLFSSL) -> PeerUntil {
     // SAFETY: as the caller says; a certificate of its own, freed below.
     let x = unsafe { sys::wolfSSL_get_peer_certificate(ssl) };
     if x.is_null() {
-        return PeerUntil::ANY;
+        return PeerUntil::UNSEEN;
     }
     let mut len: c_int = 0;
     // SAFETY: the certificate; its DER, alive while it is.
@@ -767,9 +767,9 @@ unsafe fn peer_until(ssl: *mut sys::WOLFSSL) -> PeerUntil {
     let until = match usize::try_from(len) {
         Ok(n) if !der.is_null() => {
             // SAFETY: the `n` bytes the library says are there.
-            PeerUntil::ANY.and_cert(unsafe { core::slice::from_raw_parts(der, n) })
+            PeerUntil::UNSEEN.and_cert(unsafe { core::slice::from_raw_parts(der, n) })
         }
-        _ => PeerUntil::ANY.and_cert(&[]),
+        _ => PeerUntil::UNSEEN.and_cert(&[]),
     };
     // SAFETY: the certificate just had, freed once.
     unsafe { sys::wolfSSL_X509_free(x) };

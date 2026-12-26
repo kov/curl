@@ -231,7 +231,13 @@ fn ech_resumes_no_session() {
         let mut s = session(lib, &id, Alpn::None, &shared);
         let mut kept = Kept::new();
         let wire = Wire::default();
-        let given = TlsTicket::new(b"given".to_vec(), 0x0304, None, 0, 0);
+        let given = TlsTicket::new(
+            b"given".to_vec(),
+            0x0304,
+            None,
+            0,
+            curl_core::tls::Expiry::NotSaid,
+        );
         let r = TlsIo::testing_given(&id, HOST, &mut kept, &wire, Some(given), |io| {
             s.handshake(io).map(|shaken| shaken.as_handshake())
         });

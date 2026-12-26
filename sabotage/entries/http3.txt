@@ -1383,9 +1383,9 @@ file: crates/curl-core/src/conn/quic.rs
 witness: curl-core proto::http::tests::h3_trace::a_request_goes_as_early_data_under_a_session_resumed
 --- old
         conn.get_mut()
-            .early_data_decided(&mut TlsCx::new(cx, component, peer), early)
+            .early_data_decided(&mut TlsCx::new(cx, component, peer, own), early)
 --- new
-        let _ = (conn, peer, component, early);
+        let _ = (conn, peer, own, component, early);
         Ok(())
 
 === an OpenSSL QUIC session sending early data offers every protocol

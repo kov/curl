@@ -11,17 +11,18 @@ use core::ffi::{c_int, c_long};
 use core::ptr::{self, NonNull};
 use std::io;
 use std::num::NonZeroUsize;
+use std::time::Duration;
 
 use curl_alloc::{OutOfMemory, TryArc, TryVec as _, try_box};
 use curl_core::conn::io::Recv;
 use curl_core::error::ErrorKind;
 use curl_core::options::{SslOptions, TlsMaxVersion, TlsMinVersion};
 use curl_core::tls::{
-    Alpn, BlockedWrite, CaDefaults, Checked, Chosen, Deferred, DriveCall, Farewell, FreshQuicTls,
-    Goodbye, Hashes, KeyLog, On, PeerUntil, QuicContextSetup, QuicTls, QuicheTls, RecordWait,
-    RecvFailed, Retry, SendFailed, ShakeWait, Shaken, SharedKeyLog, Shook, SystemStore, TlsBackend,
-    TlsCx, TlsIdentity, TlsIo, TlsKind, TlsNative, TlsPeer, TlsPeerKind, TlsSent, TlsSession,
-    TlsShared, TlsSupport, TlsTicket, TlsWait,
+    Alpn, BlockedWrite, CaDefaults, Checked, Chosen, Deferred, DriveCall, Expiry, Farewell,
+    FreshQuicTls, Goodbye, Hashes, KeyLog, On, PeerUntil, QuicContextSetup, QuicTls, QuicheTls,
+    RecordWait, RecvFailed, Retry, SendFailed, ShakeWait, Shaken, SharedKeyLog, Shook, SystemStore,
+    TlsBackend, TlsCx, TlsIdentity, TlsIo, TlsKind, TlsNative, TlsPeer, TlsPeerKind, TlsSent,
+    TlsSession, TlsShared, TlsSupport, TlsTicket, TlsWait,
 };
 use curl_os::error::ErrorText;
 use openssl_sys::{SSL, SSL_CTX, SSL_SESSION};
@@ -1327,36 +1328,7 @@ unsafe fn report_handshake(ssl: NonNull<SSL>, io: &mut TlsCx<'_>) {
     ));
 }
 
-/// The most early data a handshake holds to send (`CURL_SSL_EARLY_MAX`).
-const EARLY_MOST: usize = 64 * 1024;
-
 impl Session {
-    /// Put the handshake off for early data, resuming a session that
-    /// allows `most` bytes of it and agreed `chosen` by ALPN, if the
-    /// transfer offers it (`Curl_on_session_reuse`).
-    fn defer(&mut self, most: usize, chosen: Option<Chosen>, io: &mut TlsCx<'_>) {
-        let offered = chosen.filter(|&c| self.alpn.offers(c));
-        if most == 0 {
-            io.trace(format_args!("SSL session does not allow earlydata"));
-        } else if let Some(chosen) = offered {
-            let name = chosen.name();
-            io.info(format_args!(
-                "SSL session allows {most} bytes of early data, reusing ALPN '{name}'"
-            ));
-            self.deferred = Some(Deferred {
-                most: most.min(EARLY_MOST),
-                alpn: chosen,
-            });
-            io.info(format_args!(
-                "ALPN: deferred handshake for early data using '{name}'."
-            ));
-        } else {
-            io.trace(format_args!(
-                "SSL session has different ALPN, no early data"
-            ));
-        }
-    }
-
     /// Over the forks, no handshake is put off for early data, which C's
     /// build of them sends none of (`HAVE_OPENSSL_EARLYDATA` unset): a
     /// session allows none (`ffi::SSL_SESSION_get_max_early_data`).
@@ -1515,7 +1487,8 @@ impl Session {
                     if self.quic {
                         self.quic_early = true;
                     } else {
-                        self.defer(ticket.earlydata_max, ticket.chosen(), io);
+                        let most = NonZeroUsize::new(ticket.earlydata_max);
+                        self.deferred = Deferred::decide(io, self.alpn, ticket, most);
                     }
                 }
             }
@@ -1577,21 +1550,21 @@ pub(crate) unsafe fn ticket_of(
         clippy::useless_conversion,
         reason = "a `long` is 32 bits on some targets"
     )]
-    let timeout = i64::from(timeout);
+    let timeout = u64::try_from(i64::from(timeout)).unwrap_or(0);
     Ok(TlsTicket::new(
         der,
         u16::try_from(version).unwrap_or(0),
         alpn,
         usize::try_from(early).unwrap_or(usize::MAX),
-        io.unix_time().saturating_add(timeout),
+        Expiry::after(io.unix_time(), Duration::from_secs(timeout)),
     ))
 }
 
 /// Keep the session of the finished handshake of `ssl` again, now that
 /// SecTrust has verified its peer. Before TLS 1.3 the library gave it
-/// out during the handshake, and it was kept as one whose peer nothing
-/// verified, which none may resume; kept again, it takes that one's
-/// place. TLS 1.3's come after the check.
+/// out during the handshake, before ALPN's choice was recorded; kept
+/// again, it takes that one's place, which is held until the check that
+/// follows is made. TLS 1.3's come after the check.
 pub(crate) fn keep_verified_session(ssl: NonNull<SSL>, io: &mut TlsCx<'_>) {
     let ssl = ssl.as_ptr();
     // SAFETY: the session's SSL, its handshake done.
@@ -1610,8 +1583,8 @@ pub(crate) fn keep_verified_session(ssl: NonNull<SSL>, io: &mut TlsCx<'_>) {
     // Out of memory, the session is not kept, as C goes on without it.
     if let Ok(ticket) = ticket {
         // A handshake that resumed is not kept again here.
-        let peer_until = NonNull::new(ssl).map(|ssl| x509::peer_until(ssl, PeerUntil::ANY));
-        io.keep_session(ticket.with_sectrust(true), peer_until.unwrap_or_default());
+        let peer_until = NonNull::new(ssl).map(|ssl| x509::peer_until(ssl, PeerUntil::UNSEEN));
+        io.keep_session(ticket, peer_until.unwrap_or_default());
     }
 }
 
@@ -1781,10 +1754,7 @@ impl Session {
             io,
         );
         let checked = match checked {
-            Ok((checked, sectrust)) => {
-                self.flags.sectrust_verified = sectrust;
-                checked
-            }
+            Ok(checked) => checked,
             Err(kind) => {
                 // The sessions kept for the peer go with it.
                 io.forget_sessions();
@@ -2221,10 +2191,7 @@ impl DriveCall for Check<'_> {
         };
         // SAFETY: a `Check` lives only inside `drive`'s call, whose slot
         // is the SSL's BIO's while it runs, on this thread.
-        let (checked, sectrust) = unsafe { bio::with_cx(ssl, check) }?;
-        // SAFETY: as above, the check's borrow of the slot over.
-        unsafe { bio::set_sectrust(ssl, sectrust) };
-        Ok(checked)
+        unsafe { bio::with_cx(ssl, check) }
     }
 
     fn with_cx(&mut self, f: &mut dyn FnMut(&mut TlsCx<'_>)) {

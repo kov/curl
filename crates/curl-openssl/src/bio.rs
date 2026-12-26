@@ -48,9 +48,6 @@ pub(crate) struct Flags {
     pub(crate) input_pending: bool,
     /// The connection below ended (`peer_closed`).
     pub(crate) peer_closed: bool,
-    /// Apple's SecTrust verified the peer (`sectrust_verified`), which the
-    /// sessions it gives are kept with.
-    pub(crate) sectrust_verified: bool,
     /// Until when the peer of the session offered to resume is trusted.
     pub(crate) offered_until: PeerUntil,
     /// The handshake is done as the connection counts it, the protocol
@@ -257,17 +254,6 @@ unsafe fn slot_of_ssl<'r>(ssl: *const SSL) -> Option<&'r mut Slot<'r, 'r>> {
     unsafe { slot_of(bio) }
 }
 
-/// Note that Apple's SecTrust verified the peer of the call under way on
-/// `ssl`, or not: the sessions it gives after are kept saying so.
-///
-/// # Safety
-/// As `with_cx`.
-pub(crate) unsafe fn set_sectrust(ssl: NonNull<SSL>, verified: bool) {
-    // SAFETY: as the caller says.
-    let slot = unsafe { slot_of_ssl(ssl.as_ptr()) }.expect("called during a call into the library");
-    slot.flags.sectrust_verified = verified;
-}
-
 /// Run `f` with the transfer the call under way on `ssl` reaches.
 ///
 /// # Safety
@@ -330,7 +316,8 @@ pub(crate) fn log_tls12_secret(ssl: NonNull<SSL>, log: &KeyLog) -> bool {
 }
 
 /// The peer gave a session to resume (`ossl_new_session_cb`): kept in the
-/// transfer's cache as the library's DER of it. The library keeps its
+/// transfer's cache as the library's DER of it, once the peer is checked,
+/// which TLS 1.2's comes before. The library keeps its
 /// own (0: not taken).
 pub(crate) unsafe extern "C" fn new_session(ssl: *mut SSL, session: *mut SSL_SESSION) -> c_int {
     // SAFETY: the library calls back during a call on `ssl`.
@@ -354,10 +341,9 @@ pub(crate) unsafe extern "C" fn new_session(ssl: *mut SSL, session: *mut SSL_SES
             Some(params) => ticket.with_quic_params(params),
             None => ticket,
         };
-        let ticket = ticket.with_sectrust(slot.flags.sectrust_verified);
         let peer_until = match NonNull::new(ssl) {
             Some(ssl) => crate::x509::peer_until(ssl, slot.flags.offered_until),
-            None => PeerUntil::ANY,
+            None => PeerUntil::UNSEEN,
         };
         slot.io.cx().keep_session(ticket, peer_until);
     }

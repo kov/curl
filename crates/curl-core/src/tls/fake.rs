@@ -29,17 +29,21 @@ use std::fmt;
 use std::io;
 use std::num::NonZeroUsize;
 use std::ptr::NonNull;
+use std::time::Duration;
 
 use curl_alloc::{OutOfMemory, TryArc, TryVec as _, try_box};
 
 use super::{
-    Alpn, CaDefaults, Checked, Chosen, DriveCall, Farewell, Goodbye, On, PeerUntil,
+    Alpn, CaDefaults, Checked, Chosen, DriveCall, Expiry, Farewell, Goodbye, On, PeerUntil,
     QuicContextSetup, QuicTls, RecvFailed, SendFailed, ShakeWait, Shaken, Shook, SystemStore,
     TLS1_3, TlsBackend, TlsCx, TlsIdentity, TlsIo, TlsNative, TlsPeer, TlsPeerKind, TlsSent,
     TlsSession, TlsShared, TlsTicket, TlsWait,
 };
 use crate::conn::io::{Recv, Sent};
 use crate::error::ErrorKind;
+
+/// How long its tickets are good for.
+const TWO_HOURS: Duration = Duration::from_secs(7200);
 
 /// The client's first flight.
 pub const HELLO: &[u8] = b"FAKETLS HELLO\r\n\r\n";
@@ -553,7 +557,10 @@ impl TlsBackend for FakeTls {
                 let mut kept = Vec::new();
                 kept.try_extend_from_slice(params)
                     .map_err(|OutOfMemory| ErrorKind::OutOfMemory)?;
-                Some(TlsTicket::new(Vec::new(), 0x0304, alpn, most, 0).with_quic_params(kept))
+                Some(
+                    TlsTicket::new(Vec::new(), 0x0304, alpn, most, Expiry::NotSaid)
+                        .with_quic_params(kept),
+                )
             }
             _ => None,
         };
@@ -1054,9 +1061,9 @@ impl FakeSession {
     fn give_ticket(&mut self, io: &mut TlsIo<'_>) -> Result<(), OutOfMemory> {
         let mut ticket = Vec::new();
         ticket.try_extend_from_slice(TICKET)?;
-        let until = io.unix_time() + 7200;
+        let until = Expiry::after(io.unix_time(), TWO_HOURS);
         let ticket = TlsTicket::new(ticket, TLS1_3, self.agreed, self.early, until);
-        io.keep_session(ticket, PeerUntil::ANY);
+        io.keep_session(ticket, PeerUntil::UNSEEN);
         Ok(())
     }
 
@@ -1315,9 +1322,9 @@ impl FakeQuicSession {
         self.tickets = None;
         let mut ticket = Vec::new();
         if ticket.try_extend_from_slice(TICKET).is_ok() {
-            let until = cx.unix_time() + 7200;
+            let until = Expiry::after(cx.unix_time(), TWO_HOURS);
             let ticket = TlsTicket::new(ticket, TLS1_3, Some(Chosen::H3), 0, until);
-            cx.keep_session(ticket, PeerUntil::ANY);
+            cx.keep_session(ticket, PeerUntil::UNSEEN);
         }
     }
 }

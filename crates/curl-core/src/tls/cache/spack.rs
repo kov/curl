@@ -90,9 +90,9 @@ pub(crate) fn unpack(blob: &[u8]) -> Result<Kept, ErrorKind> {
         alpn: None,
         earlydata_max: 0,
         quic_params: Vec::new(),
-        expiry: Expiry::Unknown,
+        expiry: Expiry::NotSaid,
         sectrust: false,
-        peer_until: PeerUntil::ANY,
+        peer_until: PeerUntil::UNSEEN,
     };
     while let [tag, rest @ ..] = r.0 {
         r.0 = rest;

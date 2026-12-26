@@ -160,6 +160,12 @@ fn decided(
     lib.w().calls[before..].to_vec()
 }
 
+/// The QUIC library says the handshake is done, which checks the peer: a
+/// ticket is kept only then.
+fn checks(dc: &mut dyn DriveCall) {
+    dc.handshake_done().expect("a peer that checks");
+}
+
 /// The ALPN offers among `calls`.
 fn offers(calls: &[String]) -> Vec<&str> {
     calls
@@ -179,7 +185,7 @@ fn a_quic_ticket_is_kept_for_h3_with_its_transport_parameters_and_resumed() {
     let id = plain();
     let mut kept = Kept::new();
     let mut s = quic(lib, &id, &mut kept, false, &|_| Ok(())).unwrap();
-    drive(&mut s, &id, &mut kept, HOST, Some(b"tp"), &mut |_| {});
+    drive(&mut s, &id, &mut kept, HOST, Some(b"tp"), &mut checks);
     // Resumed for a transfer sending early data: the ticket is the QUIC
     // library's to decide on, with its parameters, and the offer waits
     // for its word.
@@ -223,7 +229,7 @@ fn a_quic_ticket_no_early_data_goes_under_offers_every_protocol() {
         let mut kept = Kept::new();
         lib.w().scripts = vec![("drive", vec![ticket(b"ticket-q", early_max)])];
         let mut s = quic(lib, &id, &mut kept, false, &|_| Ok(())).unwrap();
-        drive(&mut s, &id, &mut kept, HOST, params, &mut |_| {});
+        drive(&mut s, &id, &mut kept, HOST, params, &mut checks);
         let before = lib.w().calls.len();
         let mut s = quic(lib, &id, &mut kept, true, &|_| Ok(())).unwrap();
         let calls = lib.w().calls[before..].to_vec();
@@ -239,7 +245,7 @@ fn a_quic_ticket_no_early_data_goes_under_offers_every_protocol() {
     let mut kept = Kept::new();
     lib.w().scripts = vec![("drive", vec![ticket(b"ticket-q", 0xFFFF_FFFF)])];
     let mut s = quic(lib, &id, &mut kept, false, &|_| Ok(())).unwrap();
-    drive(&mut s, &id, &mut kept, HOST, Some(b"tp"), &mut |_| {});
+    drive(&mut s, &id, &mut kept, HOST, Some(b"tp"), &mut checks);
     let before = lib.w().calls.len();
     let s = quic(lib, &id, &mut kept, false, &|_| Ok(())).unwrap();
     let calls = lib.w().calls[before..].to_vec();

@@ -462,7 +462,12 @@ unsafe extern "C" fn hook(
             let early = unsafe { sys::gnutls_record_get_max_early_data_size(session) };
             // SAFETY: as above; its chain read here and let go.
             let until = library::chain_until(unsafe { peers_of(session) });
-            slot.call.keep_ticket(data, version, early, until);
+            slot.call.keep_ticket(library::Saved {
+                data,
+                version,
+                early_max: early,
+                peer_until: until,
+            });
         }
     }
     0

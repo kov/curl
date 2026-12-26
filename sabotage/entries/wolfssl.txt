@@ -47,20 +47,17 @@ witness: curl-wolfssl tests::the_multi_keeps_the_store_while_it_may
 file: crates/curl-wolfssl/src/library.rs
 witness: curl-wolfssl tests::sessions_are_kept_and_resumed
 --- old
-                let ticket = TlsTicket::new(der, version, self.alpn, early, until);
+                    TlsTicket::new(der, version, self.alpn, early, Expiry::after(now, life));
 --- new
-                let ticket = TlsTicket::new(der, version, None, early, until);
+                    TlsTicket::new(der, version, None, early, Expiry::after(now, life));
 
 === early data offers every protocol, not the session's
 file: crates/curl-wolfssl/src/session.rs
 witness: curl-wolfssl tests::a_session_allowing_early_data_puts_the_handshake_off
 --- old
-            "ALPN: deferred handshake for early data using '{name}'."
-        ));
-        self.restricted = Some(chosen);
+        self.restricted = Some(d.alpn);
 --- new
-            "ALPN: deferred handshake for early data using '{name}'."
-        ));
+        self.restricted = None;
 
 === an address that does not match the certificate is not said to
 file: crates/curl-wolfssl/src/session.rs

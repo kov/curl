@@ -17,10 +17,11 @@
 
 use std::any::Any;
 use std::fmt;
+use std::time::Duration;
 
 use curl_alloc::{OutOfMemory, TryArc, TryVec as _};
 
-use super::{Chosen, SetupRef, TlsIdentity};
+use super::{Checked, Chosen, SetupRef, TlsIdentity, VerifiedBy};
 use crate::conn::{Dial, Peer};
 use crate::error::ErrorKind;
 use crate::hash::{Hash as _, Sha256, hmac_sha256};
@@ -51,9 +52,13 @@ enum Until {
 }
 
 impl PeerUntil {
-    /// Nothing known of the peer's certificates, or a library that checks
-    /// them again as it resumes.
-    pub const ANY: PeerUntil = PeerUntil(Until::Any);
+    /// No certificate of the peer's was seen, by a handshake that resumed
+    /// or by none yet: what one that is ends it.
+    pub const UNSEEN: PeerUntil = PeerUntil(Until::Any);
+
+    /// Nobody verified the peer, nor was asked to: no certificate's end
+    /// ends a trust there is none of.
+    pub const UNVERIFIED: PeerUntil = PeerUntil(Until::Any);
 
     /// The same, and no longer than the DER certificate `der` is good.
     /// One whose end cannot be read ends at once: its peer's sessions are
@@ -155,14 +160,14 @@ impl TicketAlpn {
 }
 
 impl TlsTicket {
-    /// A session the library made, good until `valid_until`, in seconds
-    /// since 1970 (`Curl_ssl_session_create`).
+    /// A session the library made, good until `expiry`
+    /// (`Curl_ssl_session_create`).
     pub fn new(
         data: Vec<u8>,
         version: u16,
         alpn: Option<Chosen>,
         earlydata_max: usize,
-        valid_until: i64,
+        expiry: Expiry,
     ) -> TlsTicket {
         TlsTicket {
             ticket: Ticket::new(data),
@@ -170,9 +175,9 @@ impl TlsTicket {
             alpn: alpn.map(TicketAlpn::Known),
             earlydata_max,
             quic_params: Vec::new(),
-            expiry: Expiry::from_unix(valid_until),
+            expiry,
             sectrust: false,
-            peer_until: PeerUntil::ANY,
+            peer_until: PeerUntil::UNSEEN,
         }
     }
 
@@ -186,7 +191,8 @@ impl TlsTicket {
     }
 
     /// The same, its peer verified by Apple's SecTrust or not.
-    pub fn with_sectrust(self, sectrust: bool) -> TlsTicket {
+    #[cfg(test)]
+    pub(crate) fn with_sectrust(self, sectrust: bool) -> TlsTicket {
         TlsTicket { sectrust, ..self }
     }
 
@@ -196,8 +202,22 @@ impl TlsTicket {
     }
 
     /// The same, its peer trusted until `peer_until`.
+    #[cfg(any(test, feature = "test-util"))]
     pub fn with_peer_until(self, peer_until: PeerUntil) -> TlsTicket {
         TlsTicket { peer_until, ..self }
+    }
+
+    /// The same, given by a peer the connection it came on `checked`: its
+    /// peer trusted until `peer_until` on the word of who verified it.
+    pub(crate) fn vouched(self, checked: &Checked, peer_until: PeerUntil) -> TlsTicket {
+        TlsTicket {
+            sectrust: checked.verified() == VerifiedBy::SecTrust,
+            peer_until: match checked.verified() {
+                VerifiedBy::Library | VerifiedBy::SecTrust => peer_until,
+                VerifiedBy::Nobody => PeerUntil::UNVERIFIED,
+            },
+            ..self
+        }
     }
 
     /// Until when its peer is trusted without a certificate.
@@ -294,7 +314,7 @@ impl Kept {
     /// for the end of one that a resumption does not show.
     fn imported(&mut self, now: i64) {
         self.0.peer_until = PeerUntil(Until::At(match self.0.expiry {
-            Expiry::Unknown => now + DEFAULT_LIFETIME,
+            Expiry::NotSaid => now + DEFAULT_LIFETIME,
             Expiry::At(t) => t.get(),
         }));
     }
@@ -324,20 +344,29 @@ impl Ticket {
     }
 }
 
-/// When a session is no longer good: none known, or a second since 1970
-/// past 0, as 63 bits hold it.
+/// When a session is no longer good, by its own word: a second since 1970
+/// past 0, as 63 bits hold it, or none said, which is no time at all.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Expiry {
-    Unknown,
+pub enum Expiry {
+    /// Its library does not say, nor did its peer: it is kept for a day
+    /// at most ([`DEFAULT_LIFETIME`]).
+    NotSaid,
     At(std::num::NonZeroI64),
 }
 
 impl Expiry {
+    /// Good for `life` from `now`, in seconds since 1970.
+    pub fn after(now: i64, life: Duration) -> Expiry {
+        let secs = i64::try_from(life.as_secs()).unwrap_or(i64::MAX);
+        let at = now.saturating_add(secs).max(1);
+        Expiry::At(std::num::NonZeroI64::new(at).expect("at least 1"))
+    }
+
     /// 0 or less is none known, as a TLS library says it.
     pub(crate) fn from_unix(secs: i64) -> Expiry {
         match std::num::NonZeroI64::new(secs) {
             Some(t) if secs > 0 => Expiry::At(t),
-            _ => Expiry::Unknown,
+            _ => Expiry::NotSaid,
         }
     }
 
@@ -349,7 +378,7 @@ impl Expiry {
     /// In seconds since 1970, 0 for none known, as it goes out.
     pub(crate) fn unix(self) -> i64 {
         match self {
-            Expiry::Unknown => 0,
+            Expiry::NotSaid => 0,
             Expiry::At(t) => t.get(),
         }
     }
@@ -930,7 +959,7 @@ impl SessionCache {
             return Ok(());
         };
         let until = match s.expiry {
-            Expiry::Unknown => now + DEFAULT_LIFETIME,
+            Expiry::NotSaid => now + DEFAULT_LIFETIME,
             Expiry::At(t) => t.get(),
         };
         let most = if s.version == TLS1_3 {

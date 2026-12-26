@@ -18,7 +18,7 @@ use curl_core::tls::{
     Text, TlsCx, TlsIdentity, TlsIo, TlsNative, TlsPeer, TlsPeerKind, TlsSent, TlsSession,
     TlsTicket, TlsWait,
 };
-use curl_core::tls::{Checked, PeerName, PeerUntil, Residuals, Shaken};
+use curl_core::tls::{Checked, Expiry, PeerName, PeerUntil, Residuals, Shaken, VerifiedBy};
 
 use crate::library::{
     AGAIN, Call, Conn as _, Hex, LowHex, Mbedtls, Rc, Resume, Saved, as_c, c_string,
@@ -100,8 +100,8 @@ impl<G: Mbedtls> Session<G> {
             shut: false,
             send_blocked: None,
             negotiated: None,
-            seen: PeerUntil::ANY,
-            offered: PeerUntil::ANY,
+            seen: PeerUntil::UNSEEN,
+            offered: PeerUntil::UNSEEN,
         })
     }
 
@@ -557,7 +557,7 @@ impl<G: Mbedtls> Session<G> {
         // The library matched the name in the handshake, its verify
         // callback keeping the name's failure where the host is checked.
         let name = PeerName::by_handshake(io);
-        let checked = Checked::new(io, pin, name, Residuals::NONE)?;
+        let checked = Checked::new(io, VerifiedBy::Library, pin, name, Residuals::NONE)?;
         if self.alpn != Alpn::None {
             let conn = self.conn.as_ref().expect("made at the first step");
             let chosen = conn.alpn_selected().unwrap_or_default();
@@ -598,7 +598,8 @@ impl<G: Mbedtls> Session<G> {
             }
             Saved::Data(data) => {
                 let version = u16::try_from(self.conn().version()).unwrap_or_default();
-                let ticket = TlsTicket::new(data, version, self.negotiated, 0, 0);
+                // The library does not say how long it is good.
+                let ticket = TlsTicket::new(data, version, self.negotiated, 0, Expiry::NotSaid);
                 io.keep_session(ticket, self.seen.or(self.offered));
                 Ok(())
             }

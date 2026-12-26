@@ -17,12 +17,13 @@
 
 use core::ffi::CStr;
 use core::fmt;
+use core::time::Duration;
 
 use curl_alloc::{OutOfMemory, TryArc};
 use curl_core::conn::io::{Recv, Sent};
 use curl_core::error::ErrorKind;
 use curl_core::tls::{
-    Checked, Chosen, DriveCall, On, PeerUntil, Text, TlsCx, TlsIo, TlsTicket, Took,
+    Checked, Chosen, DriveCall, Expiry, On, PeerUntil, Text, TlsCx, TlsIo, TlsTicket, Took,
 };
 
 /// `CURLE_AGAIN`, as the trace numbers a call that would block.
@@ -596,9 +597,11 @@ impl Call<'_, '_> {
                 seen,
                 resumed,
             } => {
-                let until = self.io.cx().unix_time().saturating_add(timeout);
+                let now = self.io.cx().unix_time();
+                let life = Duration::from_secs(u64::try_from(timeout).unwrap_or(0));
                 let early = usize::try_from(early_max).unwrap_or(usize::MAX);
-                let ticket = TlsTicket::new(der, version, self.alpn, early, until);
+                let ticket =
+                    TlsTicket::new(der, version, self.alpn, early, Expiry::after(now, life));
                 let ticket = match self.quic_params.as_mut().and_then(|params| params()) {
                     Some(params) => ticket.with_quic_params(params),
                     None => ticket,

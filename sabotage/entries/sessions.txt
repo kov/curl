@@ -306,3 +306,35 @@ witness: curl-wolfssl tests::more::a_session_kept_is_good_as_long_as_its_peer_s_
                     true => seen.and(self.state.offered),
 --- new
                     true => seen.or(self.state.offered),
+
+=== a session is kept before its peer is checked
+file: crates/curl-core/src/tls.rs
+witness: curl-core tls::tests::a_session_is_kept_only_once_its_peer_is_checked
+--- old
+            Some(_) | None => self.own.held = Some((ticket, peer_until)),
+--- new
+            Some(_) | None => self.put_session(ticket),
+
+=== a session held for its peer's check outlives the check that failed
+file: crates/curl-core/src/tls.rs
+witness: curl-core tls::tests::a_session_is_kept_only_once_its_peer_is_checked
+--- old
+        self.own.held = None;
+--- new
+
+=== a peer nobody verified passes its check
+file: crates/curl-core/src/tls/checked.rs
+witness: curl-core tls::checked::tests::a_peer_nobody_verified_fails_closed_where_it_is_asked
+--- old
+        let why = if verified == VerifiedBy::Nobody && identity.verify_peer {
+--- new
+        let why = if false {
+
+=== early data is sent in a protocol the transfer does not offer
+file: crates/curl-core/src/tls.rs
+witness: curl-core tls::tests::early_data_goes_where_the_session_and_the_offer_allow_it
+--- old
+        let Some(chosen) = ticket.chosen().filter(|&c| alpn.offers(c)) else {
+--- new
+        let _ = alpn;
+        let Some(chosen) = ticket.chosen() else {

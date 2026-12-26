@@ -49,8 +49,9 @@ from the transfer's options as the context is set up (`TlsCx::configure_context`
 An answer kept for later (a verdict, a remembered state, a file's text) outlives what it was
 true of unless its end is kept with it. A resumed session was trusted after the certificate that
 vouched for it had expired; a `.netrc` read for one transfer served the next. A kept verdict
-holds the end of its evidence (`PeerUntil`, which keeping a TLS session requires), and a kept
-state is taken out before the act that makes it false and put back only by that act's success.
+holds the end of its evidence (`PeerUntil`, which keeping a TLS session requires, as it does the
+`Checked` proof of its peer), and a kept state is taken out before the act that makes it false
+and put back only by that act's success.
 
 ### No permissive sentinel
 

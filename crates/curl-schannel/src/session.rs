@@ -22,7 +22,7 @@ use curl_core::tls::{
     Alpn, BindingNotes, Chosen, Farewell, Goodbye, On, RecvFailed, SendFailed, TlsCx, TlsIdentity,
     TlsIo, TlsNative, TlsPeer, TlsPeerKind, TlsSent, TlsSession, TlsShared, TlsWait,
 };
-use curl_core::tls::{Checked, PeerName, Residuals, ShakeWait, Shaken};
+use curl_core::tls::{Checked, PeerName, Residuals, ShakeWait, Shaken, VerifiedBy};
 use curl_os::error::ErrorText;
 
 use crate::client;
@@ -759,7 +759,7 @@ impl Session {
             // the host is checked.
             PeerName::by_handshake(io)
         };
-        let checked = Checked::new(io, pin, name, Residuals::NONE)?;
+        let checked = Checked::new(io, VerifiedBy::Library, pin, name, Residuals::NONE)?;
         if complete {
             self.step = Step::Three(checked);
         }

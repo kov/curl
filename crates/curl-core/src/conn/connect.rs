@@ -2169,8 +2169,9 @@ impl ConnectMachine {
         };
         let ech = record.as_deref().and_then(|r| r.ech_for(origin.port()));
         let peer = crate::tls::TlsPeer::of(origin, early_data, ech);
+        let mut own = crate::tls::OwnSessions::default();
         let tls = {
-            let mut tcx = crate::tls::TlsCx::new(cx, component, &kept_for);
+            let mut tcx = crate::tls::TlsCx::new(cx, component, &kept_for, &mut own);
             let setup = |ctx: crate::tls::FreshQuicTls<'_>| h3.setup_tls_context(ctx);
             backend.quic_session(identity, &peer, &making.shared, &setup, &mut tcx)
         };
@@ -2220,6 +2221,7 @@ impl ConnectMachine {
         let mut quic = Quic::new(
             conn,
             kept_for,
+            own,
             remote,
             making.clock.clone(),
             component,

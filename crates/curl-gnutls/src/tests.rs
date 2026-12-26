@@ -12,9 +12,9 @@ use curl_core::options::{
 };
 use curl_core::tls::TlsSent;
 use curl_core::tls::{
-    Alpn, CaDefaults, Chosen, DriveCall, Farewell, Goodbye, Handshake, Kept, On, QuicContextSetup,
-    QuicTls as _, ShakeWait, Shaken, SharedKeyLog, TlsCx, TlsIdentity, TlsIo, TlsPeer, TlsPeerKind,
-    TlsSession as _, TlsShared, TlsTicket,
+    Alpn, CaDefaults, Chosen, DriveCall, Expiry, Farewell, Goodbye, Handshake, Kept, On,
+    QuicContextSetup, QuicTls as _, ShakeWait, Shaken, SharedKeyLog, TlsCx, TlsIdentity, TlsIo,
+    TlsPeer, TlsPeerKind, TlsSession as _, TlsShared, TlsTicket,
 };
 
 use crate::fake::{Act, Fake, LEAF, MINUTE, Wire, World};
@@ -1586,6 +1586,52 @@ fn ticket_13(lib: &'static Fake, id: &TryArc<TlsIdentity>, kept: &mut Kept, shar
     assert!(matches!(r, Ok(Recv::WouldBlock)));
 }
 
+/// A session a peer gives before it is checked is kept only once it is:
+/// one that fails its check leaves none.
+#[test]
+fn a_session_given_in_the_handshake_is_kept_once_its_peer_is_checked() {
+    let given = |status: u32| {
+        let lib = Fake::new(World {
+            data: b"ticket-12",
+            chain: Some(vec![LEAF]),
+            status: Ok(status),
+            scripts: vec![(
+                "handshake",
+                vec![
+                    Act::Hook(sys::GNUTLS_HANDSHAKE_NEW_SESSION_TICKET, true),
+                    Act::Return(0),
+                ],
+            )],
+            ..World::default()
+        });
+        let shared = TlsShared::testing();
+        let id = identity(|i| {
+            i.options.session_cache = true;
+            i.verify_peer = true;
+        });
+        let mut kept = Kept::new();
+        let mut s = session(lib, &id, Alpn::Http11, &shared);
+        let r = with_io(&mut s, &id, &mut kept, &Wire::default(), |s, io| {
+            s.handshake(io).map(|shaken| shaken.as_handshake())
+        });
+        let taken = TlsIo::testing(&id, HOST, &mut kept, &Wire::default(), |io| {
+            io.take_session()
+        });
+        (r.is_ok(), taken.is_some(), kept.notes.0)
+    };
+    let (ok, kept, notes) = given(0);
+    assert_eq!((ok, kept), (true, true), "{notes:#?}");
+    // `GNUTLS_CERT_INVALID`.
+    let (ok, kept, notes) = given(1 << 1);
+    assert_eq!((ok, kept), (false, false), "{notes:#?}");
+    assert!(
+        notes
+            .iter()
+            .any(|n| n.starts_with("trace: get session id (len=9, alpn=-,")),
+        "one was given: {notes:#?}"
+    );
+}
+
 #[test]
 fn a_tls_1_3_ticket_is_kept_with_its_protocol_and_early_data_sent_in_it() {
     let world = World {
@@ -1816,7 +1862,13 @@ fn the_library_is_told_of_early_data_only_where_it_may_go() {
         }
         .unwrap();
         let chosen = if quic { Chosen::H3 } else { Chosen::H2 };
-        let ticket = TlsTicket::new(b"ticket-13".to_vec(), 0x304, Some(chosen), 1000, 0);
+        let ticket = TlsTicket::new(
+            b"ticket-13".to_vec(),
+            0x304,
+            Some(chosen),
+            1000,
+            Expiry::NotSaid,
+        );
         let mut kept = Kept::new();
         let made = TlsCx::testing_kept(&id, HOST, &mut kept, |_, cx| s.apply_session(cx, &ticket));
         assert_eq!(made, Ok(true));
@@ -2471,15 +2523,22 @@ fn a_quic_ticket_is_kept_for_h3_with_its_transport_parameters_and_resumed() {
     let world = World {
         data: b"ticket-q",
         max_early: 0xFFFF_FFFF,
-        scripts: vec![(
-            "drive",
-            vec![
-                Act::Hook(2, true),
-                Act::Hook(sys::GNUTLS_HANDSHAKE_NEW_SESSION_TICKET, true),
-                // A second, for the second session resumed below.
-                Act::Hook(sys::GNUTLS_HANDSHAKE_NEW_SESSION_TICKET, true),
-            ],
-        )],
+        scripts: vec![
+            (
+                "drive",
+                // The peer is checked as the handshake ends, before any ticket.
+                Vec::new(),
+            ),
+            (
+                "drive",
+                vec![
+                    Act::Hook(2, true),
+                    Act::Hook(sys::GNUTLS_HANDSHAKE_NEW_SESSION_TICKET, true),
+                    // A second, for the second session resumed below.
+                    Act::Hook(sys::GNUTLS_HANDSHAKE_NEW_SESSION_TICKET, true),
+                ],
+            ),
+        ],
         ..World::default()
     };
     let lib = Fake::new(world);
@@ -2491,6 +2550,9 @@ fn a_quic_ticket_is_kept_for_h3_with_its_transport_parameters_and_resumed() {
             .calls
             .contains(&"quic_hook(tickets=true)".to_owned())
     );
+    drive(&mut s, &id, &mut kept, Some(b"tp"), &mut |call| {
+        call.handshake_done().expect("a peer that checks");
+    });
     drive(&mut s, &id, &mut kept, Some(b"tp"), &mut |_| {});
     for line in [
         "trace: SSL message: <- ServerHello [2]",

@@ -650,9 +650,9 @@ witness: curl-core tls::tests::another_origin_s_tls_has_none_of_the_client_s_ide
 file: crates/curl-core/src/tls/checked.rs
 witness: curl-core tls::checked::tests::a_token_of_another_session_fails_closed
 --- old
-        let why = if !pin.is_for(&identity) {
+        } else if !pin.is_for(&identity) {
 --- new
-        let why = if !pin.is_for(&identity) && pin.matched() {
+        } else if !pin.is_for(&identity) && pin.matched() {
 
 === a check takes a name matched for another session's identity
 file: crates/curl-core/src/tls/checked.rs

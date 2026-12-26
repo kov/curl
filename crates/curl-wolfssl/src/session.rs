@@ -21,7 +21,9 @@ use curl_core::tls::{
     SendFailed, SharedKeyLog, Text, TlsCx, TlsIdentity, TlsIo, TlsNative, TlsPeer, TlsPeerKind,
     TlsSent, TlsSession, TlsShared, TlsTicket, TlsWait,
 };
-use curl_core::tls::{Checked, LibraryAnswer, PeerName, Residuals, ShakeWait, Shaken, Shook};
+use curl_core::tls::{
+    Checked, LibraryAnswer, PeerName, Residuals, ShakeWait, Shaken, Shook, VerifiedBy,
+};
 
 use crate::library::{
     AGAIN, AlpnGot, Call, Ctx as _, FileType, IoResult, IoState, NoCtx, PeerKey, Rc, Reach, Resume,
@@ -29,9 +31,6 @@ use crate::library::{
 };
 use crate::sys;
 use crate::trust::TrustStore;
-
-/// The most early data a handshake holds to send (`CURL_SSL_EARLY_MAX`).
-const EARLY_MOST: usize = 64 * 1024;
 
 /// The longest cipher list C builds (`MAX_CIPHER_LEN`): its buffer holds
 /// one byte less, with room for the zero.
@@ -835,36 +834,17 @@ impl<W: Wolfssl> Session<W> {
     }
 
     /// Put the handshake off for early data, resuming `ticket`, whose
-    /// session the library says allows `most` bytes of it, if it allows
-    /// any and the transfer offers what it agreed (`Curl_on_session_reuse`):
-    /// the offer restricted to that, and the library told the most the
-    /// ticket allows.
+    /// session the library says allows `most` bytes of it, if it may be
+    /// sent ([`Deferred::decide`]): the offer restricted to what the
+    /// ticket agreed, and the library told the most it allows.
     fn defer(&mut self, io: &mut TlsCx<'_>, ticket: &TlsTicket, most: u32) {
-        let chosen = ticket.chosen().filter(|&c| self.alpn.offers(c));
-        let most = usize::try_from(most).unwrap_or(usize::MAX);
-        if most == 0 {
-            io.trace(format_args!("SSL session does not allow earlydata"));
-            return;
-        }
-        let Some(chosen) = chosen else {
-            io.trace(format_args!(
-                "SSL session has different ALPN, no early data"
-            ));
+        let most = NonZeroUsize::new(usize::try_from(most).unwrap_or(usize::MAX));
+        self.deferred = Deferred::decide(io, self.alpn, ticket, most);
+        let Some(d) = self.deferred else {
             return;
         };
-        let name = chosen.name();
-        io.info(format_args!(
-            "SSL session allows {most} bytes of early data, reusing ALPN '{name}'"
-        ));
-        self.deferred = Some(Deferred {
-            most: most.min(EARLY_MOST),
-            alpn: chosen,
-        });
-        self.negotiated = Some(chosen);
-        io.info(format_args!(
-            "ALPN: deferred handshake for early data using '{name}'."
-        ));
-        self.restricted = Some(chosen);
+        self.negotiated = Some(d.alpn);
+        self.restricted = Some(d.alpn);
         let edmax = u32::try_from(ticket.earlydata_max).unwrap_or(u32::MAX);
         self.ssl().max_early_data(edmax);
     }
@@ -1110,15 +1090,16 @@ impl<W: Wolfssl> Session<W> {
     fn check_peer(&mut self, io: &mut TlsCx<'_>) -> Result<Checked, ErrorKind> {
         let ssl = self.ssl.as_ref().expect("made at the first step");
         let pin = verify_pinned(ssl, io)?;
-        let (name, residuals) = match std::mem::replace(&mut self.named, Named::Unknown) {
-            Named::Found(name) => (name, Residuals::NONE),
+        let (name, residuals, verified) = match std::mem::replace(&mut self.named, Named::Unknown) {
+            Named::Found(name) => (name, Residuals::NONE, VerifiedBy::Library),
             Named::LetOff => (
                 PeerName::not_asked(io),
                 Residuals::NONE.host_check_follows_chain(io),
+                VerifiedBy::Nobody,
             ),
-            Named::Unknown => (PeerName::not_asked(io), Residuals::NONE),
+            Named::Unknown => (PeerName::not_asked(io), Residuals::NONE, VerifiedBy::Nobody),
         };
-        Checked::new(io, pin, name, residuals)
+        Checked::new(io, verified, pin, name, residuals)
     }
 
     /// What the peer chose of the ALPN offer, if one was made

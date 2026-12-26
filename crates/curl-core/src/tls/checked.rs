@@ -3,7 +3,7 @@
 //! be the host's (`PeerName`), each bound to the session's identity; a
 //! name left unchecked is let through only where the backend says its
 //! check follows the chain (`Residuals`). The checks a
-//! library makes (the chain, the status, the issuer, the name where the
+//! library makes (the chain, which it is asked who made, the status, the issuer, the name where the
 //! library matches it) are not proved here: their tests, sabotage entries
 //! and the peer-name case table (`inventory/measure/peername.py`) guard
 //! them.
@@ -32,6 +32,19 @@ impl Residual {
             Residual::HostCheckFollowsChain => 1,
         }
     }
+}
+
+/// Who verified the peer's chain, as a backend tells [`Checked::new`]:
+/// what a session it gives is later resumed on the word of.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum VerifiedBy {
+    /// The TLS library.
+    Library,
+    /// Apple's SecTrust, where the library did not (`sectrust_verified`).
+    SecTrust,
+    /// Nobody: a check only for a session whose peer is not to be
+    /// verified.
+    Nobody,
 }
 
 /// The residuals of one check, as its backend gives them to
@@ -183,6 +196,7 @@ impl LibraryAnswer {
 /// ```compile_fail
 /// let c = curl_core::tls::Checked {
 ///     identity: unimplemented!(),
+///     verified: curl_core::tls::VerifiedBy::Library,
 ///     pinned: true,
 ///     named: curl_core::tls::NamedBy::Core,
 /// };
@@ -205,24 +219,33 @@ impl LibraryAnswer {
 #[derive(Clone)]
 pub struct Checked {
     identity: TryArc<TlsIdentity>,
+    verified: VerifiedBy,
     pinned: bool,
     named: NamedBy,
 }
 
 impl Checked {
-    /// The check of a session: its pin `pin`, its peer's name `name`,
-    /// with the backend's `residuals`. Fails closed if a token is not this
-    /// session's, or if the identity asks for the name to be checked and
-    /// `name` says it was not, unless the residuals say the backend's
-    /// check follows the chain.
+    /// The check of a session: who verified its peer's chain, its pin
+    /// `pin`, its peer's name `name`, with the backend's `residuals`.
+    /// Fails closed if a token is not this session's, if the identity asks
+    /// for the peer to be verified and nobody did, or for the name to be
+    /// checked and `name` says it was not, unless the residuals say the
+    /// backend's check follows the chain.
+    ///
+    /// From here on the connection keeps the sessions its peer gives, and
+    /// the one it gave before, during the handshake
+    /// (`TlsCx::keep_session`).
     pub fn new(
         io: &mut TlsCx<'_>,
+        verified: VerifiedBy,
         pin: Pinned,
         name: PeerName,
         residuals: Residuals,
     ) -> Result<Checked, ErrorKind> {
         let identity = io.identity().clone();
-        let why = if !pin.is_for(&identity) {
+        let why = if verified == VerifiedBy::Nobody && identity.verify_peer {
+            Some("the peer was not verified")
+        } else if !pin.is_for(&identity) {
             Some("a pin checked for another session")
         } else if !name.is_for(&identity) {
             Some("a name matched for another session")
@@ -240,11 +263,24 @@ impl Checked {
                 format_args!("internal: {why}"),
             ));
         }
-        Ok(Checked {
+        let checked = Checked {
+            // Asked for nothing, a library that verified the peer anyway
+            // is not to be trusted on it: it let a failure pass.
+            verified: match identity.verify_peer {
+                true => verified,
+                false => VerifiedBy::Nobody,
+            },
             pinned: pin.matched(),
             identity,
             named: name.by,
-        })
+        };
+        io.peer_checked(&checked);
+        Ok(checked)
+    }
+
+    /// Who verified the peer's chain.
+    pub fn verified(&self) -> VerifiedBy {
+        self.verified
     }
 
     /// The pinned key was compared and matched; else none was pinned.
@@ -271,12 +307,15 @@ impl Checked {
     /// One for the session `io` works for, of no check: for the tests of
     /// what takes one.
     #[cfg(any(test, feature = "test-util"))]
-    pub fn testing(io: &TlsCx<'_>) -> Checked {
-        Checked {
+    pub fn testing(io: &mut TlsCx<'_>) -> Checked {
+        let checked = Checked {
             identity: io.identity().clone(),
+            verified: VerifiedBy::Nobody,
             pinned: false,
             named: NamedBy::NotAsked,
-        }
+        };
+        io.peer_checked(&checked);
+        checked
     }
 
     /// One of no check for the session of `peer`, which need not be the
@@ -285,6 +324,7 @@ impl Checked {
     pub(crate) fn testing_for(peer: &SessionPeer) -> Checked {
         Checked {
             identity: peer.identity().clone(),
+            verified: VerifiedBy::Nobody,
             pinned: false,
             named: NamedBy::NotAsked,
         }
@@ -296,6 +336,7 @@ impl Checked {
 impl PartialEq for Checked {
     fn eq(&self, other: &Checked) -> bool {
         TryArc::ptr_eq(&self.identity, &other.identity)
+            && self.verified == other.verified
             && self.pinned == other.pinned
             && self.named == other.named
     }
@@ -306,6 +347,7 @@ impl Eq for Checked {}
 impl fmt::Debug for Checked {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Checked")
+            .field("verified", &self.verified)
             .field("pinned", &self.pinned)
             .field("named", &self.named)
             .finish_non_exhaustive()

@@ -130,7 +130,7 @@ use crate::http3::{
 };
 use crate::lent::Lent;
 use crate::time::{Instant, SharedClock};
-use crate::tls::{Published, SessionPeer, TlsCx, Watch};
+use crate::tls::{OwnSessions, Published, SessionPeer, TlsCx, Watch};
 use crate::trace::{Code, Ip};
 
 /// The room the packets to send are collected in (`NW_CHUNK_SIZE`, one
@@ -535,6 +535,8 @@ pub(crate) struct Quic {
     flavour: Flavour,
     /// Who its TLS sessions are kept for, the context of its TLS's.
     peer: SessionPeer,
+    /// What it keeps of its sessions apart from the cache.
+    own: OwnSessions,
     remote: SocketAddr,
     out: Out,
     state: State,
@@ -561,12 +563,13 @@ impl std::fmt::Debug for Quic {
 
 impl Quic {
     /// The connection `conn`, to `remote`, whose TLS's sessions are kept
-    /// for `peer`, its connect started now on `clock`, traced as
+    /// for `peer`, with what `own` holds of them, its connect started now on `clock`, traced as
     /// `component`'s and as `flavour`, its library's, says. Where its
     /// datagrams go each call's context says.
     pub(crate) fn new(
         conn: Box<dyn Connection>,
         peer: SessionPeer,
+        own: OwnSessions,
         remote: SocketAddr,
         clock: SharedClock,
         component: Component,
@@ -583,6 +586,7 @@ impl Quic {
             conn,
             flavour,
             peer,
+            own,
             remote,
             out: Out {
                 bytes,
@@ -703,9 +707,11 @@ impl Quic {
     ) -> Result<(), ErrorKind> {
         let early = self.decide_early(cx, ticket)?;
         let component = self.state.component;
-        let Quic { conn, peer, .. } = self;
+        let Quic {
+            conn, peer, own, ..
+        } = self;
         conn.get_mut()
-            .early_data_decided(&mut TlsCx::new(cx, component, peer), early)
+            .early_data_decided(&mut TlsCx::new(cx, component, peer, own), early)
     }
 
     /// Whether early data goes under `ticket`: the connection set up for
@@ -874,9 +880,13 @@ impl Quic {
             let ran = {
                 let flavour = self.flavour;
                 let Quic {
-                    conn, peer, state, ..
+                    conn,
+                    peer,
+                    own,
+                    state,
+                    ..
                 } = self;
-                let mut tcx = TlsCx::new(cx, state.component, peer);
+                let mut tcx = TlsCx::new(cx, state.component, peer, own);
                 conn.get_mut()
                     .handle_expiry(&mut tcx, now, &mut |tcx, e| state.heard(tcx, flavour, e))
             };
@@ -1329,9 +1339,13 @@ impl Quic {
         let done = {
             let flavour = self.flavour;
             let Quic {
-                conn, peer, state, ..
+                conn,
+                peer,
+                own,
+                state,
+                ..
             } = self;
-            let mut tcx = TlsCx::new(cx, state.component, peer);
+            let mut tcx = TlsCx::new(cx, state.component, peer, own);
             conn.get_mut()
                 .egress_done(&mut tcx, now, &mut |tcx, e| state.heard(tcx, flavour, e))
         };
@@ -1460,6 +1474,7 @@ impl Quic {
             let Quic {
                 conn,
                 peer,
+                own,
                 state,
                 out,
                 ..
@@ -1467,7 +1482,7 @@ impl Quic {
             let Ok(room) = out.room(max) else {
                 return Err(ErrorKind::OutOfMemory);
             };
-            let mut tcx = TlsCx::new(cx, state.component, peer);
+            let mut tcx = TlsCx::new(cx, state.component, peer, own);
             conn.get_mut()
                 .write_packet(&mut tcx, now, room, &mut |tcx, e| {
                     state.heard(tcx, flavour, e)
@@ -1700,9 +1715,11 @@ impl Quic {
     pub(crate) fn ingress(&mut self, cx: &mut dyn QuicIo) -> Result<(), ErrorKind> {
         {
             let component = self.state.component;
-            let Quic { conn, peer, .. } = self;
+            let Quic {
+                conn, peer, own, ..
+            } = self;
             conn.get_mut()
-                .before_recv(&mut TlsCx::new(cx, component, peer))?;
+                .before_recv(&mut TlsCx::new(cx, component, peer, own))?;
         }
         let mut read = match cx.via() {
             Via::Layers(below) => self.ingress_through(below),
@@ -1723,9 +1740,13 @@ impl Quic {
         let done = {
             let flavour = self.flavour;
             let Quic {
-                conn, peer, state, ..
+                conn,
+                peer,
+                own,
+                state,
+                ..
             } = self;
-            let mut tcx = TlsCx::new(cx, state.component, peer);
+            let mut tcx = TlsCx::new(cx, state.component, peer, own);
             conn.get_mut()
                 .ingress_done(&mut tcx, &mut |tcx, e| state.heard(tcx, flavour, e))
         };
@@ -1958,9 +1979,13 @@ impl Quic {
         let read = {
             let flavour = self.flavour;
             let Quic {
-                conn, peer, state, ..
+                conn,
+                peer,
+                own,
+                state,
+                ..
             } = self;
-            let mut tcx = TlsCx::new(cx, state.component, peer);
+            let mut tcx = TlsCx::new(cx, state.component, peer, own);
             let packets = bytes.chunks(size.get());
             conn.get_mut()
                 .read_packets(&mut tcx, now, from, d.ecn, packets, &mut |tcx, e| {
@@ -2442,7 +2467,16 @@ pub(crate) mod tests {
         };
         let shared = SharedClock::new(Box::new(clock)).unwrap();
         (
-            Quic::new(conn, peer, remote, shared, Component::Http3, flavour).unwrap(),
+            Quic::new(
+                conn,
+                peer,
+                OwnSessions::default(),
+                remote,
+                shared,
+                Component::Http3,
+                flavour,
+            )
+            .unwrap(),
             cx,
         )
     }
@@ -3025,11 +3059,12 @@ pub(crate) mod tests {
             };
             let Quic {
                 peer,
+                own,
                 state,
                 flavour,
                 ..
             } = q;
-            let mut tcx = TlsCx::new(cx, state.component, peer);
+            let mut tcx = TlsCx::new(cx, state.component, peer, own);
             state.heard(&mut tcx, *flavour, &Event::Connection(event));
         };
         let script = Script::new();

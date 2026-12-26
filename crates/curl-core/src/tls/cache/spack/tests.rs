@@ -196,7 +196,7 @@ fn a_corrupt_blob_is_only_ever_an_answer() {
 /// past its length field a bad argument, as is early data past 32 bits.
 #[test]
 fn what_does_not_fit_is_refused_as_c_refuses_it() {
-    let made = |n: usize| TlsTicket::new(vec![b'x'; n], TLS13, None, 0, 1);
+    let made = |n: usize| TlsTicket::new(vec![b'x'; n], TLS13, None, 0, Expiry::from_unix(1));
     let kept = |s: TlsTicket| Kept::of(s).ok().unwrap();
     let sized = |n: usize| kept(made(n));
     // The rest of the blob is 1+1+2 before and 3+9 after; a zero byte ends it.

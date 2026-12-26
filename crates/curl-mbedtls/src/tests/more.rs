@@ -6,7 +6,7 @@
 
 use super::*;
 use curl_core::tls::TlsSent;
-use curl_core::tls::{PeerUntil, TlsTicket};
+use curl_core::tls::{Expiry, PeerUntil, TlsTicket};
 
 /// The client's certificate blob and a key blob that cannot sign fail as
 /// C's do.
@@ -59,7 +59,7 @@ fn a_given_session_is_resumed_before_the_cache_s() {
         s.handshake(io).map(|shaken| shaken.as_handshake())
     });
     assert_eq!(r, Ok(Handshake::Done));
-    let given = curl_core::tls::TlsTicket::new(b"given".to_vec(), 0x0304, None, 0, 0);
+    let given = curl_core::tls::TlsTicket::new(b"given".to_vec(), 0x0304, None, 0, Expiry::NotSaid);
     let mut s = session(lib, &id, Alpn::None);
     let r = TlsIo::testing_given(&id, HOST, &mut kept, &wire, Some(given), |io| {
         s.handshake(io).map(|shaken| shaken.as_handshake())
@@ -318,8 +318,9 @@ fn a_session_kept_is_good_as_long_as_its_peer_s_certificate() {
         let mut kept = Kept::new();
         let wire = Wire::default();
         let given = given.then(|| {
-            let until = PeerUntil::ANY.and_not_after(0x17, b"700101000100Z");
-            TlsTicket::new(b"given".to_vec(), 0x0303, None, 0, 0).with_peer_until(until)
+            let until = PeerUntil::UNSEEN.and_not_after(0x17, b"700101000100Z");
+            TlsTicket::new(b"given".to_vec(), 0x0303, None, 0, Expiry::NotSaid)
+                .with_peer_until(until)
         });
         let mut s = session(lib, &id, Alpn::None);
         let r = TlsIo::testing_given(&id, HOST, &mut kept, &wire, given, |io| {

@@ -3614,7 +3614,8 @@ impl TlsIo<'_> {                                   // what a library's BIO and c
     pub fn unix_time(&self) -> i64;                // time(NULL), a ticket's lifetime's start
     pub fn caches_sessions(&self) -> bool;         // Curl_ssl_scache_use
     pub fn take_session(&mut self) -> Option<TlsTicket>;   // Curl_ssl_scache_take
-    pub fn keep_session(&mut self, t: TlsTicket, until: PeerUntil); // Curl_ssl_scache_put; no
+    pub fn keep_session(&mut self, t: TlsTicket, until: PeerUntil); // Curl_ssl_scache_put, once
+                                                   // the peer is Checked, held until then; no
                                                    // later than the peer's certificates are good
     pub fn return_session(&mut self, t: Option<TlsTicket>); // Curl_ssl_scache_return
     pub fn forget_sessions(&mut self);             // Curl_ssl_scache_remove_all
@@ -4022,9 +4023,15 @@ unless the status is to be checked (`ossl_init_session_and_alpns`: `SSL reusing 
 ALPN '-'`, `SSL verify result: 0`, or why it was not), and keeps each session the library
 tells of (`SSL_CTX_sess_set_new_cb`, `SSL_SESS_CACHE_NO_INTERNAL`) as its DER through the BIO's
 slot: before TLS 1.3 at the handshake's end, TLS 1.3's NewSessionTicket messages as the
-transfer reads its response. A peer that fails its check has its sessions forgotten. A ticket
-arriving while a connection says goodbye has no transfer to be kept for and is dropped; C
-keeps it in the multi's cache through its internal handle (not built, MILESTONES.md). The trace is C's under `ssls`.
+transfer reads its response. A session goes to the cache only with the check of its connection's
+peer: `OwnSessions` holds one given before it, and `Checked::new`, which alone makes a check,
+has it kept, with who verified the peer (`VerifiedBy`: the library, SecTrust or nobody) and
+until when (`PeerUntil`) that word is good. How long the session itself is good is an `Expiry`,
+`NotSaid` where its library does not say. Whether a handshake is put off to send early data is
+decided by `Deferred::decide` for every library. A peer that fails its check has its sessions
+forgotten. A ticket arriving while a connection says goodbye has no transfer to be kept for and
+is dropped; C keeps it in the multi's cache through its internal handle (not built,
+MILESTONES.md). The trace is C's under `ssls`.
 
 **Import and export** (`SSLS-EXPORT`, `curl_easy_ssls_import`, `curl_easy_ssls_export`,
 `--ssl-sessions`). `Easy::ssls_import` and `Multi::ssls_import` reach the cache a transfer of the

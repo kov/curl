@@ -518,7 +518,7 @@ features: test-util
             side::tls_added(cx, chain.with_tls(false));
 --- new
         } else {
-            self.name.late.end();
+            self.name.resolves.end();
             side::tls_added(cx, chain.with_tls(false));
 
 === the data connection's setup does not wait on its resolve's sockets

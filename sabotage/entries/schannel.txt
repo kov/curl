@@ -64,3 +64,16 @@ witness: curl-schannel plain::tests::records_are_read_in_order_in_any_parts
 --- old
         self.bytes.drain(..self.read);
 --- new
+
+=== Schannel's goodbye goes in the middle of a record half sent
+file: crates/curl-schannel/src/session.rs
+witness: curl-schannel a_goodbye_waits_for_a_record_half_sent
+platform: windows
+--- old
+        // renegotiation's token.
+        match self.flush_record(io) {
+            Ok(true) => {}
+--- new
+        // renegotiation's token.
+        match Ok::<bool, io::Error>(true) {
+            Ok(true) => {}

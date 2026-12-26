@@ -33,7 +33,7 @@ use openssl::ec::{EcGroup, EcKey};
 use openssl::hash::MessageDigest;
 use openssl::nid::Nid;
 use openssl::pkey::PKey;
-use openssl::ssl::{SslAcceptor, SslMethod};
+use openssl::ssl::{ShutdownState, SslAcceptor, SslMethod};
 use openssl::x509::{X509, X509Extension, X509Name};
 
 static LIBRARIES: Libraries = Libraries {
@@ -178,9 +178,10 @@ fn serve() -> (SocketAddr, JoinHandle<Vec<u8>>) {
     serve_named(None)
 }
 
-/// As `serve`, the certificate's subject alternative names, if any, the
-/// DER of a `GeneralNames` sequence.
-fn serve_named(alt_names: Option<&[u8]>) -> (SocketAddr, JoinHandle<Vec<u8>>) {
+/// What accepts a TLS connection with a certificate of its own, whose
+/// subject alternative names are, if any, the DER of a `GeneralNames`
+/// sequence.
+fn acceptor(alt_names: Option<&[u8]>) -> SslAcceptor {
     let group = EcGroup::from_curve_name(Nid::X9_62_PRIME256V1).unwrap();
     let key = PKey::from_ec_key(EcKey::generate(&group).unwrap()).unwrap();
     let mut name = X509Name::builder().unwrap();
@@ -206,12 +207,17 @@ fn serve_named(alt_names: Option<&[u8]>) -> (SocketAddr, JoinHandle<Vec<u8>>) {
     }
     cert.sign(&key, MessageDigest::sha256()).unwrap();
     let cert = cert.build();
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let at = listener.local_addr().unwrap();
     let mut acceptor = SslAcceptor::mozilla_intermediate_v5(SslMethod::tls()).unwrap();
     acceptor.set_private_key(&key).unwrap();
     acceptor.set_certificate(&cert).unwrap();
-    let acceptor = acceptor.build();
+    acceptor.build()
+}
+
+/// As `serve`, the certificate's names as `acceptor` has them.
+fn serve_named(alt_names: Option<&[u8]>) -> (SocketAddr, JoinHandle<Vec<u8>>) {
+    let acceptor = acceptor(alt_names);
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let at = listener.local_addr().unwrap();
     let server = std::thread::spawn(move || {
         let (tcp, _) = curl_core::test_server::accept(&listener);
         // A handshake the client gives up is the client's failure to say.
@@ -306,6 +312,81 @@ fn a_record_half_sent_is_waited_for_by_the_multi() {
     let spun = seen.spun.load(Ordering::Relaxed);
     assert!(waits > 0, "no record was left half sent");
     assert!(spun < waits, "{spun} of {waits} waits tried again in place");
+}
+
+/// A connection closed with a record half sent sends the rest of it before
+/// its goodbye: the server, which refused the body before its end, reads
+/// whole records and then a close_notify, never a close_notify in the
+/// middle of a record.
+#[test]
+fn a_goodbye_waits_for_a_record_half_sent() {
+    let acceptor = acceptor(None);
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let at = listener.local_addr().unwrap();
+    let server = std::thread::spawn(move || {
+        let (tcp, _) = curl_core::test_server::accept(&listener);
+        let mut tls = acceptor.accept(tcp).unwrap();
+        let mut got = Vec::new();
+        let mut buf = [0u8; 16384];
+        let mut answered = false;
+        loop {
+            match tls.read(&mut buf) {
+                // The end may be the connection's alone, a record cut.
+                Ok(0) | Err(_) => {
+                    return (got, tls.get_shutdown().contains(ShutdownState::RECEIVED));
+                }
+                Ok(n) => got.extend_from_slice(&buf[..n]),
+            }
+            let head = got.windows(4).position(|w| w == b"\r\n\r\n");
+            if !answered && head.is_some_and(|at| got.len() > at + 4) {
+                answered = true;
+                // The client goes on to its next records meanwhile, one of
+                // which the answer finds half sent.
+                std::thread::sleep(Duration::from_millis(5));
+                tls.write_all(b"HTTP/1.1 413 No\r\nContent-Length: 2\r\n\r\nok")
+                    .unwrap();
+            }
+        }
+    });
+    let seen = Arc::new(Seen::default());
+    let env = Env {
+        clock: try_box(SystemClock::new()).unwrap(),
+        net: try_box(Choppy(SystemNet::default(), seen.clone())).unwrap(),
+        arena: ArenaPolicy::new(16, 0).unwrap(),
+        waker: None,
+    };
+    let mut m: Multi = Multi::with_env(env).unwrap();
+    // Too little for the transfer to wait for a 100 response.
+    let posted: Vec<u8> = (0..900_000u32).map(|i| (i % 251) as u8).collect();
+    let mut easy = Easy::new();
+    easy.set_libraries(SharedLibraries::of_static(&LIBRARIES));
+    let o = easy.options_mut();
+    let url = format!("https://localhost:{}/", at.port());
+    o.set_url(Some(url.as_bytes())).unwrap();
+    o.ip_version = IpVersion::V4;
+    o.tls.verify_peer = false;
+    o.tls.verify_host = false;
+    o.method = Method::Post;
+    o.upload = UploadSource::Bytes(TryArc::try_new(posted.clone()).unwrap());
+    let body = Arc::new(Lock::new(Vec::new()));
+    o.callbacks.write = Some(Handler::write(Body(body.clone())).unwrap());
+    let id = m.add(try_box(easy).unwrap(), (), &mut NoEvents).unwrap();
+    let result = curl_core::multi::drive_to_completion(&mut m, id, &mut NoEvents).unwrap();
+    assert_eq!(result, Ok::<(), ErrorKind>(()));
+    assert_eq!(&*body.lock().unwrap(), b"ok");
+    // The connection shuts down as the multi is driven on.
+    let end = std::time::Instant::now() + Duration::from_secs(5);
+    while !server.is_finished() && std::time::Instant::now() < end {
+        m.perform(&mut NoEvents).unwrap();
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    drop(m);
+    let (got, said_goodbye) = server.join().unwrap();
+    assert!(said_goodbye, "no close_notify came whole");
+    let at = got.windows(4).position(|w| w == b"\r\n\r\n").unwrap() + 4;
+    let sent = &got[at..];
+    assert!(sent.len() < posted.len(), "all of the body went");
+    assert!(sent == &posted[..sent.len()], "the body arrived changed");
 }
 
 /// A send retried after one that left its record half sent, with fewer

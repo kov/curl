@@ -910,6 +910,16 @@ impl Session {
                     format_args!("schannel: renegotiation timeout"),
                 ));
             }
+            // A record half sent goes whole first, as C's sends block until
+            // it did: a token behind part of it would be read as its rest.
+            match self.flush_record(io) {
+                Ok(true) => {}
+                Ok(false) => {
+                    self.reneg = Some((start, need));
+                    return Ok(false);
+                }
+                Err(_) => break Err(ErrorKind::SendError),
+            }
             self.need = need;
             match self.connect(io) {
                 Ok(true) => break Ok(()),
@@ -1290,6 +1300,14 @@ impl Session {
         }
         if self.ctx.is_none() {
             return Ok(Farewell::Done);
+        }
+        // A record half sent goes whole before the goodbye, as before a
+        // renegotiation's token.
+        match self.flush_record(io) {
+            Ok(true) => {}
+            Ok(false) => return Ok(Farewell::Waits(On::Send)),
+            Err(_) if self.closed => return Ok(Farewell::Done),
+            Err(_) => return Err(ErrorKind::SendError),
         }
         if let Some(cred) = &self.cred
             && !self.goodbye_sent

@@ -288,11 +288,11 @@ so: weaknesses kept because C has them.
   1.3's tickets take every connection through it), so every other transfer of the multi waits
   for the peer meanwhile. Here the session keeps what is left of the record, or where the
   renegotiation stands, says what it waits for, and is called again once the socket is ready:
-  the rest of the record goes before anything else, and the renegotiation's own time limit and
-  failure text are C's. The bytes on the wire are C's; the waits are not timed against C's
+  the rest of the record goes before anything else, a renegotiation's token and the goodbye
+  among them, and the renegotiation's own time limit and failure text are C's. The bytes on the wire are C's; the waits are not timed against C's
   build. The renegotiation's wait has no test of its own. Pinned by
-  `a_record_half_sent_is_waited_for_by_the_multi` (`crates/curl-schannel/tests/peer.rs`,
-  Windows only).
+  `a_record_half_sent_is_waited_for_by_the_multi` and `a_goodbye_waits_for_a_record_half_sent`
+  (`crates/curl-schannel/tests/peer.rs`, Windows only).
 
 - **The wait for TLS to end after FTP's `CCC` leaves the multi's other transfers moving.** C
   waits in `Curl_ssl_cfilter_remove` (`vtls_shutdown_blocking`), so every other transfer of the

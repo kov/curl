@@ -953,7 +953,7 @@ witness: curl-core proto::http::tests::a_forwarded_ftp_url_after_http_on_its_por
 --- new
         let mut first = crate::auth::gate::FirstOrigin::inherited(base.first().clone());
         let origins = first.lend(&peer, false);
-        let base = RequestBase::new(super::Addressed { peer, origins }, Pipeline::collecting());
+        let base = RequestBase::new(super::Addressed { peer, origins, method: base.method() }, Pipeline::collecting());
 
 === a forwarded request sends the proxy's lines though they are the origin's
 file: crates/curl-core/src/options/mod.rs

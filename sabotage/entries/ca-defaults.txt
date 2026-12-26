@@ -1,0 +1,9 @@
+# The build's default trust store (crates/curl-build).
+
+=== a build for Windows looks for certificates under /etc
+file: crates/curl-build/src/lib.rs
+witness: curl-build tests::certificates_are_looked_for_where_cmake_looks
+--- old
+        && var("CARGO_CFG_WINDOWS").is_none()
+--- new
+        && true

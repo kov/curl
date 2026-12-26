@@ -3804,15 +3804,15 @@ The process-wide crypto provider rustls-ffi installs is a value made where each 
 
 **Verification.** The CA default is decided at build time as CMake decides it
 (CMakeLists.txt:1475), by the library's build script through curl-build's `write_ca_defaults`,
-the same for each library that takes a bundle: `CURL_CA_BUNDLE` and `CURL_CA_PATH`
-from the environment (`none`, `auto` or a path), else found on the building machine unless it
-builds for another: the first of CMake's five bundles that exists
-(`/etc/ssl/certs/ca-certificates.crt` here), and `/etc/ssl/certs` as the path if it holds
-hashed certificates (`xxxxxxxx.0`; none here); one set explicitly stops the other being looked
-for; no fallback to OpenSSL's own paths. They are `&'static str` (`TlsBackend::ca_defaults`),
-so a handle holds no CA string until the application sets one, and `CURLINFO_CAINFO` returns
-the constant whatever the handle set, as C's does. The tool
-reads `CURL_CA_BUNDLE`, `SSL_CERT_DIR` and `SSL_CERT_FILE` as tool_operate.c does.
+the same for each library that takes a bundle: `CURL_CA_BUNDLE` and `CURL_CA_PATH` from the
+environment (`none`, `auto` or a path), else found on the building machine unless it builds for
+another or for Windows: the first of CMake's five bundles that exists
+(`/etc/ssl/certs/ca-certificates.crt` here), and `/etc/ssl/certs` as the path if it holds hashed
+certificates (`xxxxxxxx.0`; none here); one set explicitly stops the other being looked for; no
+fallback to OpenSSL's own paths. They are `&'static str` (`TlsBackend::ca_defaults`), so a handle
+holds no CA string until the application sets one, and `CURLINFO_CAINFO` returns the constant
+whatever the handle set, as C's does. The tool reads `CURL_CA_BUNDLE`, `SSL_CERT_DIR` and
+`SSL_CERT_FILE` as tool_operate.c does.
 **The certificate reader** (`tls::x509`, x509asn1.c) reads a DER certificate as C's light ASN.1
 reader does, for the libraries that hand the peer's over whole (Schannel): its parts for
 pinning, and its fields as text for `CURLINFO_CERTINFO` and the leaf's verbose lines

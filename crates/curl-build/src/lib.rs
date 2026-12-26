@@ -170,20 +170,29 @@ fn setting(name: &str) -> Setting {
     }
 }
 
+/// Whether CMake looks for a bundle or path on this machine, `var` the
+/// build script's environment: not where it builds for another machine
+/// or for Windows, where `/etc` is a directory of the current drive that
+/// any user may make, nor where the system's store is the default trust
+/// store (`NOT CMAKE_CROSSCOMPILING AND NOT WIN32 AND NOT
+/// USE_APPLE_SECTRUST AND NOT CURL_CA_NATIVE`).
+fn searches(var: impl Fn(&str) -> Option<std::ffi::OsString>) -> bool {
+    var("TARGET") == var("HOST")
+        && var("CARGO_CFG_WINDOWS").is_none()
+        && var("CARGO_FEATURE_APPLE_SECTRUST").is_none()
+        && var("CARGO_FEATURE_NATIVE_CA").is_none()
+}
+
 /// The CA bundle and path as CMake decides them: each from the
-/// environment if set there, else found on this machine unless it
-/// builds for another; a bundle or path set explicitly stops the other
+/// environment if set there, else found on this machine where CMake
+/// looks (`searches`); a bundle or path set explicitly stops the other
 /// being looked for.
 pub fn ca_defaults() -> (Option<String>, Option<String>) {
-    // CMake looks for neither where the system's store is the default
-    // trust store (`NOT USE_APPLE_SECTRUST AND NOT CURL_CA_NATIVE`).
-    let cross = std::env::var("TARGET").ok() != std::env::var("HOST").ok()
-        || std::env::var_os("CARGO_FEATURE_APPLE_SECTRUST").is_some()
-        || std::env::var_os("CARGO_FEATURE_NATIVE_CA").is_some();
+    let searches = searches(|name| std::env::var_os(name));
     let bundle = setting("CURL_CA_BUNDLE");
     let path = setting("CURL_CA_PATH");
-    let find_bundle = matches!(bundle, Setting::Auto) && !cross;
-    let find_path = matches!(path, Setting::Auto) && !cross;
+    let find_bundle = matches!(bundle, Setting::Auto) && searches;
+    let find_path = matches!(path, Setting::Auto) && searches;
     let mut bundle = match bundle {
         Setting::Set(b) => Some(b),
         Setting::None | Setting::Auto => None,
@@ -222,4 +231,34 @@ fn hashed_certificates(dir: &str) -> bool {
                 .bytes()
                 .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The machine is searched for certificates only in a build for
+    /// itself, and never in one for Windows, native or not.
+    #[test]
+    fn certificates_are_looked_for_where_cmake_looks() {
+        let of = |vars: &[(&str, &str)]| {
+            searches(|name| {
+                vars.iter()
+                    .find(|(n, _)| *n == name)
+                    .map(|(_, value)| value.into())
+            })
+        };
+        let linux = ("HOST", "x86_64-unknown-linux-gnu");
+        let windows = ("HOST", "x86_64-pc-windows-msvc");
+        assert!(of(&[linux, ("TARGET", linux.1)]));
+        assert!(!of(&[linux, ("TARGET", "aarch64-unknown-linux-gnu")]));
+        assert!(!of(&[
+            windows,
+            ("TARGET", windows.1),
+            ("CARGO_CFG_WINDOWS", "")
+        ]));
+        for feature in ["CARGO_FEATURE_APPLE_SECTRUST", "CARGO_FEATURE_NATIVE_CA"] {
+            assert!(!of(&[linux, ("TARGET", linux.1), (feature, "1")]));
+        }
+    }
 }

@@ -1028,15 +1028,23 @@ fn say_incomplete<H: Host>(route: &NetRoute, cx: &mut StepCx<'_, H>) {
     );
 }
 
+/// Who answers what is asked of the transfer's records: DoH if it wants
+/// it, as its addresses are.
+fn record_source<H: Host>(cx: &StepCx<'_, H>) -> crate::conn::Source {
+    let easy = cx.easy();
+    easy.names_source(easy.options().doh.url.is_some())
+}
+
 /// The origin's record looked for in the cache, under the share's lock
 /// when the share keeps names (`Curl_dnscache_get`); one gone stale is
 /// dropped and said to be.
 fn cached<H: Host>(route: &NetRoute, cx: &mut StepCx<'_, H>) -> HttpsLookup {
     let peer = route.target();
     let max_age = cx.easy().options().limits.reuse.dns_max_age;
+    let asker = record_source(cx);
     let kept = cx.rest.kept(cx.me, Kind::Names);
     let (_, mut names) = cx.rest.net_names(cx.me, kept.as_ref());
-    let found = names.section(|d| d.lookup_https((peer.name(), peer.port()), max_age));
+    let found = names.section(|d| d.lookup_https((peer.name(), peer.port()), asker, max_age));
     if matches!(found, HttpsLookup::Stale) {
         trace::info(cx, format_args!("Hostname in DNS cache was stale, zapped"));
     }
@@ -1132,10 +1140,11 @@ fn answered<H: Host>(
             started(cx, 0);
         }
     }
+    let source = record_source(cx);
     let kept = cx.rest.kept(cx.me, Kind::Names);
     let (_, mut names) = cx.rest.net_names(cx.me, kept.as_ref());
     names
-        .section(|d| d.put_https(name, port, record.cloned(), negative))
+        .section(|d| d.put_https((name, port), (record.cloned(), source), negative))
         .map_err(|_| ErrorKind::OutOfMemory)?;
     if negative {
         done(cx);

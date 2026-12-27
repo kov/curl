@@ -129,6 +129,52 @@ fn a_name_resolves_over_doh() {
     assert_eq!(m.census().counts.current, 0);
 }
 
+/// A name one transfer had from the resolver is asked for again over DoH
+/// by a transfer that wants DoH, whose answer is the address it goes to;
+/// a third, like the second, is served from the cache.
+#[test]
+fn a_name_the_resolver_answered_is_asked_for_over_doh() {
+    let clock = ManualClock::new().unwrap();
+    let plain = SocketAddr::from(([127, 0, 0, 9], 80));
+    let ok = |text: &str| {
+        let reply =
+            format!("HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{text}");
+        Conversation::new(reply.as_bytes(), true)
+    };
+    let (theirs, second, third) = (ok("no"), ok("ok"), ok("ok"));
+    let net = FakeNet::new(clock.clone())
+        .with_name("foo.test", &[plain.ip()])
+        .with_peer(plain, Peer::Accepts)
+        .with_conversation(plain, theirs.clone())
+        .with_peer(SERVER.into(), Peer::Accepts)
+        .with_conversation(
+            SERVER.into(),
+            Conversation::new(&http(&no_records()), false),
+        )
+        .with_conversation(SERVER.into(), Conversation::new(&http(&a_answer()), false))
+        .with_peer(at(80), Peer::Accepts)
+        .with_conversation(at(80), second.clone())
+        .with_conversation(at(80), third.clone());
+    let mut m = multi_over(net, &clock);
+    let mut first = asking("http://foo.test/1");
+    first.options_mut().doh.make_mut().unwrap().url = None;
+    for easy in [
+        first,
+        asking("http://foo.test/2"),
+        asking("http://foo.test/3"),
+    ] {
+        m.add(easy, (), &mut NoEvents).unwrap();
+        run(&mut m, &clock);
+        assert_eq!(message(&mut m), Some(Ok(())));
+    }
+    for (conversation, line) in [(theirs, "GET /1 "), (second, "GET /2 "), (third, "GET /3 ")] {
+        assert!(
+            conversation.received().starts_with(line.as_bytes()),
+            "{line}"
+        );
+    }
+}
+
 /// Its master removed while they run, the probes go with it, and what was
 /// its row names another transfer: none reaches that one.
 #[test]

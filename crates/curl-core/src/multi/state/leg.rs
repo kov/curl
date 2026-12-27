@@ -4,7 +4,7 @@
 use super::*;
 use crate::auth::gate::CredentialGate;
 use crate::auth::http::Side;
-use crate::conn::{OriginTls, RouteTls};
+use crate::conn::{OriginTls, RouteTls, Source};
 use crate::proto::http1::request::OwnProxyAuth;
 
 /// C's pretransfer, once per transfer: the option's URL parsed for the
@@ -324,7 +324,7 @@ fn read_entry<H: Host>(cx: &mut StepCx<'_, H>, line: &[u8]) -> Result<(), ErrorK
             Some((answer, drawn)) => {
                 let discarded = dns.remove(name, port);
                 let put = match drawn {
-                    Ok(_) => dns.add(answer.clone(), port, permanent),
+                    Ok(_) => dns.add((answer.clone(), Source::Unasked), port, permanent),
                     Err(OutOfMemory) => Err(OutOfMemory),
                 };
                 (discarded, put)
@@ -336,7 +336,10 @@ fn read_entry<H: Host>(cx: &mut StepCx<'_, H>, line: &[u8]) -> Result<(), ErrorK
             {
                 Ok(answer) => {
                     let discarded = dns.remove(name, port);
-                    (discarded, dns.add(answer, port, permanent))
+                    (
+                        discarded,
+                        dns.add((answer, Source::Unasked), port, permanent),
+                    )
                 }
                 Err(OutOfMemory) => (false, Err(OutOfMemory)),
             },

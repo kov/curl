@@ -40,7 +40,8 @@ pub(crate) use connect::{
 };
 pub(crate) use connect_to::{BadVia, via};
 pub(crate) use dns::{
-    Answer, BadEntry, DnsCache, Holds, HttpsLookup, ListEntry, Names, address, parse_entry, shuffle,
+    Answer, BadEntry, DnsCache, Holds, HttpsLookup, ListEntry, Names, SettingsDigest, Source,
+    address, parse_entry, shuffle,
 };
 pub(crate) use pool::{
     Acquired, AddLimits, ConnLease, Connected, Finish, Full, Home, Limit, Pool, PoolNote, Released,

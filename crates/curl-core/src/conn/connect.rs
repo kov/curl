@@ -23,7 +23,7 @@ use super::bind::{BindFailed, BindName, BindTo, bind_local, where_to_bind};
 use super::chain::SetupPoint;
 #[cfg(test)]
 use super::dns::DnsCache;
-use super::dns::{Answer, Lookup, Names};
+use super::dns::{Answer, Lookup, Names, Source};
 use super::h3proxy::H3Proxy;
 use super::io::{
     Closer, Connect, DnsRefused, DnsResolve, Events, Family, Net, Partial, Remote, Resolve,
@@ -412,6 +412,10 @@ pub(crate) trait ConnCx: LayerCx {
     /// The transfer wants its names resolved over DoH (`set.doh`).
     fn wants_doh(&self) -> bool;
 
+    /// Who answers the transfer's names, and with what settings: DoH if
+    /// `doh`, else its resolver library or the network's resolver.
+    fn source(&self, doh: bool) -> Source;
+
     /// Put `addrs` in a random order, with the handle's random bytes, if
     /// the transfer asks for it (`CURLOPT_DNS_SHUFFLE_ADDRESSES`), as the
     /// entry they go in is made (`dnsc_entry_assign_addr`); whether they
@@ -684,6 +688,10 @@ impl ConnCx for Plain<'_> {
 
     fn wants_doh(&self) -> bool {
         false
+    }
+
+    fn source(&self, _: bool) -> Source {
+        Source::Resolver
     }
 
     fn shuffle(&mut self, _: &mut [ScopedIp]) -> Result<bool, OutOfMemory> {
@@ -4080,6 +4088,8 @@ pub(super) struct Pending<V = Via> {
     /// Whether the cache had a stale answer.
     found: fn(Asked) -> Found,
     keep_negative: bool,
+    /// Who answers it.
+    source: Source,
     queried: Queried,
     /// When the resolve was asked.
     asked: Instant,
@@ -4099,6 +4109,9 @@ pub(super) struct Pending<V = Via> {
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Looks {
     holder: Holder,
+    /// Who the transfer has its names answered by: what an answer kept
+    /// must serve.
+    asker: Source,
     wildcard: bool,
     max_age: Option<Duration>,
 }
@@ -4202,6 +4215,7 @@ impl<V: Into<Via>> Pending<V> {
             family,
             found,
             keep_negative,
+            source,
             queried,
             asked,
             looks,
@@ -4213,6 +4227,7 @@ impl<V: Into<Via>> Pending<V> {
             family,
             found,
             keep_negative,
+            source,
             queried,
             asked,
             looks,
@@ -4460,6 +4475,7 @@ impl Pending {
             family: self.family,
             found: self.found,
             keep_negative: self.keep_negative,
+            source: self.source,
             queued: self.queued(),
             over_doh: self.over_doh(),
             library,
@@ -4545,13 +4561,14 @@ impl Pending {
     pub(super) fn take(mut self, (name, port): (&[u8], u16), cx: &mut dyn ConnCx) -> Taken {
         let Looks {
             holder,
+            asker,
             wildcard,
             max_age,
         } = self.looks;
         let family = self.family;
         let looked = cx
             .names()
-            .section(|c| c.lookup((name, port), family, wildcard, max_age));
+            .section(|c| c.lookup((name, port), (family, asker), wildcard, max_age));
         let queries = family_queries(family);
         match looked {
             Lookup::Found(answer) => {
@@ -4862,8 +4879,10 @@ fn start<V: Backend>(
     let now = cx.now();
     let ipv6 = cx.ipv6_works();
     let (wildcard, max_age) = (setup.wildcard, setup.max_age);
+    let asker = cx.source(cx.wants_doh());
     let looks = Looks {
         holder,
+        asker,
         wildcard,
         max_age,
     };
@@ -4871,7 +4890,7 @@ fn start<V: Backend>(
     // lock (`Curl_dnscache_get`, `hostip_resolv`).
     let (found, stale): (fn(Asked) -> Found, bool) = match cx
         .names()
-        .section(|c| c.lookup((name, port), family, wildcard, max_age))
+        .section(|c| c.lookup((name, port), (family, asker), wildcard, max_age))
     {
         Lookup::Found(answer) => {
             say_found_cached(queries, (name, port), cx);
@@ -4904,7 +4923,7 @@ fn start<V: Backend>(
             format_args!("[{queries}] hostip_resolv started -> 0"),
         );
         cx.names()
-            .section(|c| c.put(answer.clone(), port, false))
+            .section(|c| c.put((answer.clone(), Source::Unasked), port, false))
             .map_err(oom)?;
         say_cached_entry(queries, (name, port), cx);
         return Ok(Looked::Found(answer, found(Asked::Shortcut)));
@@ -4913,6 +4932,13 @@ fn start<V: Backend>(
     // resolver library is not asked for IPv6 alone.
     let doh = V::doh(cx);
     let over_doh = doh.is_some();
+    // A blocking resolve never goes over DoH, whatever the transfer
+    // wants: its answer is not DoH's.
+    let source = if over_doh == cx.wants_doh() {
+        asker
+    } else {
+        cx.source(over_doh)
+    };
     if over_doh || (cx.has_dns_library() && !(family == Family::V6 && !ipv6)) {
         // DoH's resolve is told before its record is made; a library's
         // after, once its settings are taken (`Curl_async_getaddrinfo`).
@@ -4993,6 +5019,7 @@ fn start<V: Backend>(
             family,
             found,
             keep_negative,
+            source,
             asked: now,
             looks,
             live: None,
@@ -5027,6 +5054,7 @@ fn start<V: Backend>(
         family,
         found,
         keep_negative,
+        source,
         queued: None,
         over_doh: false,
         library: false,
@@ -5048,6 +5076,7 @@ fn start<V: Backend>(
                 family,
                 found,
                 keep_negative,
+                source,
                 asked: now,
                 looks,
                 live: None,
@@ -5241,6 +5270,8 @@ pub(super) struct Keeping {
     /// Whether the cache had a stale answer.
     found: fn(Asked) -> Found,
     keep_negative: bool,
+    /// Who answered.
+    source: Source,
     queued: Option<Queued>,
     over_doh: bool,
     /// A library's or DoH's, which says its own lines, not the network's
@@ -5266,6 +5297,7 @@ pub(super) fn settle(
         family,
         found,
         keep_negative,
+        source,
         queued,
         over_doh,
         library,
@@ -5306,7 +5338,7 @@ pub(super) fn settle(
             let none = Answer::of(name, Vec::new(), family).map_err(oom)?;
             let none = TryArc::try_new(none).map_err(oom)?;
             cx.names()
-                .section(|c| c.put(none, port, false))
+                .section(|c| c.put((none, source), port, false))
                 .map_err(oom)?;
             return Err(refused(why, cx));
         }
@@ -5314,7 +5346,7 @@ pub(super) fn settle(
     };
     let answer = TryArc::try_new(answer).map_err(oom)?;
     cx.names()
-        .section(|c| c.put(answer.clone(), port, false))
+        .section(|c| c.put((answer.clone(), source), port, false))
         .map_err(oom)?;
     let asked = if says_its_own {
         Asked::Doh
@@ -5415,11 +5447,13 @@ mod tests {
             family: Family::Any,
             found: Found::Resolved,
             keep_negative: false,
+            source: Source::Resolver,
             queried: Queried { v6: true, v4: true },
             record: None,
             asked: ManualClock::new().unwrap().now(),
             looks: Looks {
                 holder: Holder::Addresses(crate::multi::state::ConnRank::First),
+                asker: Source::Resolver,
                 wildcard: false,
                 max_age: None,
             },

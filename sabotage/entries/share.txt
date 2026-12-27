@@ -680,14 +680,14 @@ witness: curl-core proto::ftp::tests::a_lookup_s_lines_fall_about_the_share_s_lo
 features: test-util debug-hooks
 --- old
         cx.names()
-            .section(|c| c.put(answer.clone(), port, false))
+            .section(|c| c.put((answer.clone(), Source::Unasked), port, false))
             .map_err(oom)?;
         say_cached_entry(queries, (name, port), cx);
         return Ok(Looked::Found(answer, found(Asked::Shortcut)));
 --- new
         say_cached_entry(queries, (name, port), cx);
         cx.names()
-            .section(|c| c.put(answer.clone(), port, false))
+            .section(|c| c.put((answer.clone(), Source::Unasked), port, false))
             .map_err(oom)?;
         return Ok(Looked::Found(answer, found(Asked::Shortcut)));
 

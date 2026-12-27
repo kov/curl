@@ -23,9 +23,9 @@ file: crates/curl-core/src/multi/state/https.rs
 witness: curl-core proto::http::tests::https_trace::an_https_setup_to_a_name_waits_for_its_record_once
 features: test-util
 --- old
-        .section(|d| d.put_https(name, port, record.cloned(), negative))
+        .section(|d| d.put_https((name, port), (record.cloned(), source), negative))
 --- new
-        .section(|_| Ok::<(), curl_alloc::OutOfMemory>(()))
+        .section(|_| Ok::<(), curl_alloc::OutOfMemory>(drop(source)))
 
 === a name's HTTPS record answers for its addresses
 file: crates/curl-core/src/conn/dns.rs

@@ -17,6 +17,41 @@ use curl_alloc::{OutOfMemory, TryArc, TryVec as _};
 use crate::conn::io::{Family, ScopedIp};
 use crate::time::Instant;
 
+/// What tells the settings names are asked with from others: the first
+/// half of their SHA-256.
+pub(crate) type SettingsDigest = [u8; 16];
+
+/// Who answered a name, and with what settings: an answer kept serves only
+/// a transfer whose names are answered alike, so that one that has its
+/// names answered over DoH is given none that came over plain DNS, nor
+/// one another DoH server gave.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Source {
+    /// Nobody was asked: the application gave the answer
+    /// (`CURLOPT_RESOLVE`), or the name says it itself. It serves all.
+    Unasked,
+    /// The network's resolver, which has no settings.
+    Resolver,
+    /// A resolver library, set as the digest says; none set at all.
+    Library(Option<SettingsDigest>),
+    /// DoH, its server and how that is asked and trusted as the digest
+    /// says. With none, what decides the trust has no name to tell it by,
+    /// and the answer serves no other lookup.
+    Doh(Option<SettingsDigest>),
+}
+
+impl Source {
+    /// Whether an answer from here serves a transfer whose names `asker`
+    /// answers.
+    fn serves(self, asker: Source) -> bool {
+        match self {
+            Source::Unasked => true,
+            Source::Doh(None) => false,
+            Source::Resolver | Source::Library(_) | Source::Doh(Some(_)) => self == asker,
+        }
+    }
+}
+
 /// The addresses a name stands for, in the order they were found (C's
 /// `Curl_dns_entry`); none for a name the resolver said does not exist.
 #[derive(Debug)]
@@ -325,17 +360,17 @@ impl Dated<'_> {
     pub(crate) fn lookup(
         &mut self,
         key: (&[u8], u16),
-        family: Family,
+        asked: (Family, Source),
         wildcard: bool,
         max_age: Option<Duration>,
     ) -> Lookup {
-        self.cache.lookup(key, family, wildcard, max_age, self.now)
+        self.cache.lookup(key, asked, wildcard, max_age, self.now)
     }
 
     /// Keep `answer` for its name and `port` from now, as `DnsCache::put`.
     pub(crate) fn put(
         &mut self,
-        answer: TryArc<Answer>,
+        answer: (TryArc<Answer>, Source),
         port: u16,
         permanent: bool,
     ) -> Result<bool, OutOfMemory> {
@@ -346,7 +381,7 @@ impl Dated<'_> {
     /// `DnsCache::add`, where nothing is kept for them.
     pub(crate) fn add(
         &mut self,
-        answer: TryArc<Answer>,
+        answer: (TryArc<Answer>, Source),
         port: u16,
         permanent: bool,
     ) -> Result<(), OutOfMemory> {
@@ -373,21 +408,21 @@ impl Dated<'_> {
     pub(crate) fn lookup_https(
         &mut self,
         key: (&[u8], u16),
+        asker: Source,
         max_age: Option<Duration>,
     ) -> HttpsLookup {
-        self.cache.lookup_https(key, max_age, self.now)
+        self.cache.lookup_https(key, asker, max_age, self.now)
     }
 
     /// Keep what a name has of an HTTPS record from now, as
     /// `DnsCache::put_https`.
     pub(crate) fn put_https(
         &mut self,
-        name: &[u8],
-        port: u16,
-        record: Option<TryArc<HttpsRecord>>,
+        key: (&[u8], u16),
+        record: (Option<TryArc<HttpsRecord>>, Source),
         negative: bool,
     ) -> Result<(), OutOfMemory> {
-        self.cache.put_https(name, port, record, negative, self.now)
+        self.cache.put_https(key, record, negative, self.now)
     }
 
     /// Drop the entries older than `max_age` by now, as `DnsCache::prune`.
@@ -513,6 +548,8 @@ struct Entry {
     added: Instant,
     /// Given by the application without `+`: it never goes stale.
     permanent: bool,
+    /// Who said so.
+    source: Source,
     /// The record, for an entry that says the name has one.
     record: Option<TryArc<HttpsRecord>>,
     /// It says the name does not exist, or has no HTTPS record: it ages
@@ -556,21 +593,23 @@ pub(crate) enum Lookup {
 
 impl DnsCache {
     /// What is kept for `name` and `port`, or for any name on the port if
-    /// `wildcard` (`fetch_entry`), if it answers for `family`: an entry
-    /// older than `max_age` is dropped, none for ever.
+    /// `wildcard` (`fetch_entry`), if it answers for `family` and its
+    /// source serves `asker`: an entry older than `max_age` is dropped,
+    /// none for ever.
     fn lookup(
         &mut self,
         (name, port): (&[u8], u16),
-        family: Family,
+        (family, asker): (Family, Source),
         wildcard: bool,
         max_age: Option<Duration>,
         now: Instant,
     ) -> Lookup {
         let mut probe = Probe(name, port, Keeps::Addresses);
-        let mut found = self.entries.get_key_value(probe.key());
+        let served = |found: &(&Key, &Entry)| found.1.source.serves(asker);
+        let mut found = self.entries.get_key_value(probe.key()).filter(served);
         if found.is_none() && wildcard {
             probe.0 = b"*";
-            found = self.entries.get_key_value(probe.key());
+            found = self.entries.get_key_value(probe.key()).filter(served);
         }
         let Some((key, entry)) = found else {
             return Lookup::Missing;
@@ -624,13 +663,13 @@ impl DnsCache {
     /// was kept for them; whether something was.
     fn put(
         &mut self,
-        answer: TryArc<Answer>,
+        (answer, source): (TryArc<Answer>, Source),
         port: u16,
         now: Instant,
         permanent: bool,
     ) -> Result<bool, OutOfMemory> {
         let replaced = self.remove(&answer.name, port);
-        self.add(answer, port, now, permanent)?;
+        self.add((answer, source), port, now, permanent)?;
         Ok(replaced)
     }
 
@@ -638,7 +677,7 @@ impl DnsCache {
     /// kept for them.
     fn add(
         &mut self,
-        answer: TryArc<Answer>,
+        (answer, source): (TryArc<Answer>, Source),
         port: u16,
         now: Instant,
         permanent: bool,
@@ -654,6 +693,7 @@ impl DnsCache {
             Entry {
                 added: now,
                 permanent,
+                source,
                 record: None,
                 says_no,
             },
@@ -689,6 +729,7 @@ impl DnsCache {
         let entry = self.entries.get_mut(probe.key()).expect("found above");
         entry.added = now;
         entry.permanent = permanent;
+        entry.source = Source::Unasked;
         true
     }
 
@@ -699,16 +740,19 @@ impl DnsCache {
         self.entries.remove(probe.key()).is_some()
     }
 
-    /// What is kept of the HTTPS record of `name` and `port`: an entry
-    /// older than `max_age` is dropped, none for ever.
+    /// What is kept of the HTTPS record of `name` and `port`, if its
+    /// source serves `asker`: an entry older than `max_age` is dropped,
+    /// none for ever.
     fn lookup_https(
         &mut self,
         (name, port): (&[u8], u16),
+        asker: Source,
         max_age: Option<Duration>,
         now: Instant,
     ) -> HttpsLookup {
         let probe = Probe(name, port, Keeps::Https);
-        let Some(entry) = self.entries.get(probe.key()) else {
+        let entry = self.entries.get(probe.key());
+        let Some(entry) = entry.filter(|e| e.source.serves(asker)) else {
             return HttpsLookup::Missing;
         };
         if let Some(max_age) = max_age
@@ -726,9 +770,8 @@ impl DnsCache {
     /// row.
     fn put_https(
         &mut self,
-        name: &[u8],
-        port: u16,
-        record: Option<TryArc<HttpsRecord>>,
+        (name, port): (&[u8], u16),
+        (record, source): (Option<TryArc<HttpsRecord>>, Source),
         negative: bool,
         now: Instant,
     ) -> Result<(), OutOfMemory> {
@@ -748,6 +791,7 @@ impl DnsCache {
             Entry {
                 added: now,
                 permanent: false,
+                source,
                 record,
                 says_no: negative,
             },
@@ -1025,6 +1069,7 @@ mod tests {
     use crate::time::{Clock as _, ManualClock};
 
     const MAX_AGE: Option<Duration> = Some(Duration::from_secs(60));
+    const PLAIN: Source = Source::Resolver;
 
     fn ip(s: &str) -> ScopedIp {
         ScopedIp::from(s.parse::<IpAddr>().unwrap())
@@ -1086,7 +1131,7 @@ mod tests {
         let two = [ip("1.1.1.1"), ip("::1")];
         let mut cache = DnsCache::default();
         let a = answer(b"a.test", &two, Family::Any);
-        cache.put(a.clone(), 1, now, true).unwrap();
+        cache.put((a.clone(), PLAIN), 1, now, true).unwrap();
         let renew = |cache: &mut DnsCache, name: &[u8], port, addrs: &[ScopedIp]| {
             cache.renew((name, port), addrs.iter().map(|a| a.ip()), later, false)
         };
@@ -1104,7 +1149,7 @@ mod tests {
         assert!(renew(&mut cache, b"a.test", 1, &two));
         assert_eq!(TryArc::count(&a), 2, "the same answer kept");
         let look = |cache: &mut DnsCache, at| {
-            cache.lookup((b"a.test", 1), Family::Any, false, MAX_AGE, at)
+            cache.lookup((b"a.test", 1), (Family::Any, PLAIN), false, MAX_AGE, at)
         };
         assert!(matches!(
             look(&mut cache, now.after(Duration::from_secs(100))),
@@ -1118,13 +1163,18 @@ mod tests {
             "not for good"
         );
         cache
-            .put(answer(b"v4.test", &two[..1], Family::V4), 1, now, false)
+            .put(
+                (answer(b"v4.test", &two[..1], Family::V4), PLAIN),
+                1,
+                now,
+                false,
+            )
             .unwrap();
         assert!(!renew(&mut cache, b"v4.test", 1, &two[..1]), "one family's");
         let mut shuffled = Answer::new(b"s.test", two.to_vec()).unwrap();
         shuffled.mark_shuffled();
         cache
-            .put(TryArc::try_new(shuffled).unwrap(), 1, now, false)
+            .put((TryArc::try_new(shuffled).unwrap(), PLAIN), 1, now, false)
             .unwrap();
         assert!(!renew(&mut cache, b"s.test", 1, &two), "shuffled");
         // An entry gives no scope: an answer in one is not the one it
@@ -1132,14 +1182,83 @@ mod tests {
         let link_local = Ipv6Addr::new(0xfe80, 0, 0, 0, 0, 0, 0, 1);
         let scoped = [ScopedIp::V6(link_local, std::num::NonZeroU32::new(2))];
         cache
-            .put(answer(b"ll.test", &scoped, Family::Any), 1, now, false)
+            .put(
+                (answer(b"ll.test", &scoped, Family::Any), PLAIN),
+                1,
+                now,
+                false,
+            )
             .unwrap();
         let bare = [ScopedIp::V6(link_local, None)];
         assert!(!renew(&mut cache, b"ll.test", 1, &bare), "in a scope");
         cache
-            .put(answer(b"none.test", &[], Family::Any), 1, now, false)
+            .put(
+                (answer(b"none.test", &[], Family::Any), PLAIN),
+                1,
+                now,
+                false,
+            )
             .unwrap();
         assert!(!renew(&mut cache, b"none.test", 1, &[]), "no addresses");
+    }
+
+    /// An answer, or a record, serves only a transfer whose names are
+    /// answered alike; the application's serves all, and so does one it
+    /// takes over. A `*` entry answers where the name's own does not serve.
+    #[test]
+    fn an_answer_serves_only_who_is_answered_alike() {
+        let now = ManualClock::new().unwrap().now();
+        let sources = [
+            Source::Resolver,
+            Source::Library(None),
+            Source::Library(Some([1; 16])),
+            Source::Library(Some([2; 16])),
+            Source::Doh(Some([1; 16])),
+            Source::Doh(Some([2; 16])),
+        ];
+        let answer =
+            |name: &[u8]| TryArc::try_new(Answer::new(name, vec![ip("1.2.3.4")]).unwrap()).unwrap();
+        for by in sources {
+            for asker in sources {
+                let mut cache = DnsCache::default();
+                let key = (&b"a.test"[..], 443);
+                cache.put((answer(b"a.test"), by), 443, now, false).unwrap();
+                cache.put_https(key, (None, by), false, now).unwrap();
+                let look = |cache: &mut DnsCache, wildcard| {
+                    cache.lookup(key, (Family::Any, asker), wildcard, MAX_AGE, now)
+                };
+                let alike = by == asker;
+                assert_eq!(
+                    matches!(look(&mut cache, false), Lookup::Found(_)),
+                    alike,
+                    "{by:?} for {asker:?}"
+                );
+                let record = cache.lookup_https(key, asker, MAX_AGE, now);
+                assert_eq!(
+                    record == HttpsLookup::Found(None),
+                    alike,
+                    "{by:?} {asker:?}"
+                );
+                assert_eq!(record == HttpsLookup::Missing, !alike, "{by:?} {asker:?}");
+                let any = (answer(b"*"), Source::Unasked);
+                cache.put(any, 443, now, true).unwrap();
+                let Lookup::Found(found) = look(&mut cache, true) else {
+                    panic!("{by:?} for {asker:?}");
+                };
+                assert_eq!(found.name() == b"a.test", alike, "{by:?} for {asker:?}");
+                // Taken over by the application, it serves all.
+                assert!(cache.renew(key, [ip("1.2.3.4").ip()].into_iter(), now, true));
+                assert!(matches!(look(&mut cache, false), Lookup::Found(_)));
+            }
+        }
+        let mut cache = DnsCache::default();
+        let own = Source::Doh(None);
+        cache.put((answer(b"a.test"), own), 1, now, false).unwrap();
+        let asked = (Family::Any, own);
+        assert!(matches!(
+            cache.lookup((b"a.test", 1), asked, false, MAX_AGE, now),
+            Lookup::Missing
+        ));
     }
 
     /// unit3271's names past what C's key holds: a name is found under
@@ -1152,11 +1271,11 @@ mod tests {
         let mut cache = DnsCache::default();
         let answer = |name: &[u8]| TryArc::try_new(Answer::new(name, vec![ip("1.2.3.4")]).unwrap());
         cache
-            .put(answer(&long[..255]).unwrap(), 80, now, false)
+            .put((answer(&long[..255]).unwrap(), PLAIN), 80, now, false)
             .unwrap();
         let found = |cache: &mut DnsCache, name: &[u8]| {
             matches!(
-                cache.lookup((name, 80), Family::Any, false, None, now),
+                cache.lookup((name, 80), (Family::Any, PLAIN), false, None, now),
                 Lookup::Found(_)
             )
         };
@@ -1165,7 +1284,9 @@ mod tests {
             "a longer name is not a shorter one's"
         );
         let mut cache = DnsCache::default();
-        cache.put(answer(&long).unwrap(), 80, now, false).unwrap();
+        cache
+            .put((answer(&long).unwrap(), PLAIN), 80, now, false)
+            .unwrap();
         assert!(found(&mut cache, &long), "the whole long name");
         let mut upper = long.clone();
         upper[0] = b'A';
@@ -1419,13 +1540,14 @@ mod tests {
         };
         let mut cache = DnsCache::default();
         cache
-            .put(answer(b"a", vec![ip("1.2.3.4")]), 1, now, false)
+            .put((answer(b"a", vec![ip("1.2.3.4")]), PLAIN), 1, now, false)
             .unwrap();
         cache
-            .put(answer(b"none", Vec::new()), 1, now, false)
+            .put((answer(b"none", Vec::new()), PLAIN), 1, now, false)
             .unwrap();
-        let mut look =
-            |name: &[u8], max_age, at| cache.lookup((name, 1), Family::Any, false, max_age, at);
+        let mut look = |name: &[u8], max_age, at| {
+            cache.lookup((name, 1), (Family::Any, PLAIN), false, max_age, at)
+        };
         let half = now.after(Duration::from_secs(30));
         assert!(matches!(look(b"a", MAX_AGE, half), Lookup::Found(_)));
         assert!(matches!(look(b"none", MAX_AGE, half), Lookup::Stale));
@@ -1436,16 +1558,16 @@ mod tests {
             Lookup::Stale
         ));
         cache
-            .put(answer(b"a", vec![ip("1.2.3.4")]), 1, now, false)
+            .put((answer(b"a", vec![ip("1.2.3.4")]), PLAIN), 1, now, false)
             .unwrap();
         cache.prune(years, None);
         assert!(matches!(
-            cache.lookup((b"a", 1), Family::Any, false, MAX_AGE, now),
+            cache.lookup((b"a", 1), (Family::Any, PLAIN), false, MAX_AGE, now),
             Lookup::Found(_)
         ));
         cache.prune(now, Some(Duration::ZERO));
         assert!(matches!(
-            cache.lookup((b"a", 1), Family::Any, false, MAX_AGE, now),
+            cache.lookup((b"a", 1), (Family::Any, PLAIN), false, MAX_AGE, now),
             Lookup::Missing
         ));
     }
@@ -1460,14 +1582,14 @@ mod tests {
             |name: &[u8]| TryArc::try_new(Answer::new(name, vec![ip("1.2.3.4")]).unwrap()).unwrap();
         let mut cache = DnsCache::default();
         let at = |s| start.after(Duration::from_secs(s));
-        cache.put(answer(b"p"), 1, at(0), true).unwrap();
-        cache.put(answer(b"a"), 1, at(60), false).unwrap();
-        cache.put(answer(b"b"), 1, at(80), false).unwrap();
-        cache.put(answer(b"c"), 1, at(90), false).unwrap();
+        cache.put((answer(b"p"), PLAIN), 1, at(0), true).unwrap();
+        cache.put((answer(b"a"), PLAIN), 1, at(60), false).unwrap();
+        cache.put((answer(b"b"), PLAIN), 1, at(80), false).unwrap();
+        cache.put((answer(b"c"), PLAIN), 1, at(90), false).unwrap();
         cache.prune_to(at(100), MAX_AGE, 2);
         let mut kept = |name: &[u8]| {
             matches!(
-                cache.lookup((name, 1), Family::Any, false, None, at(100)),
+                cache.lookup((name, 1), (Family::Any, PLAIN), false, None, at(100)),
                 Lookup::Found(_)
             )
         };
@@ -1488,27 +1610,31 @@ mod tests {
         let now = clock.now();
         let mut cache = DnsCache::default();
         let addrs = TryArc::try_new(Answer::new(b"a.test", vec![ip("1.2.3.4")]).unwrap()).unwrap();
-        cache.put(addrs.clone(), 443, now, false).unwrap();
+        cache.put((addrs.clone(), PLAIN), 443, now, false).unwrap();
         let https = |cache: &mut DnsCache, name: &[u8], port, at| {
-            cache.lookup_https((name, port), MAX_AGE, at)
+            cache.lookup_https((name, port), PLAIN, MAX_AGE, at)
         };
         assert!(matches!(
             https(&mut cache, b"a.test", 443, now),
             HttpsLookup::Missing
         ));
-        cache.put_https(b"a.test", 443, None, true, now).unwrap();
+        cache
+            .put_https((b"a.test", 443), (None, PLAIN), true, now)
+            .unwrap();
         assert_eq!(TryArc::count(&addrs), 3, "the addresses' answer");
         assert_eq!(
             https(&mut cache, b"A.TEST", 443, now),
             HttpsLookup::Found(None)
         );
         assert_eq!(https(&mut cache, b"a.test", 80, now), HttpsLookup::Missing);
-        match cache.lookup((b"a.test", 443), Family::Any, false, MAX_AGE, now) {
+        match cache.lookup((b"a.test", 443), (Family::Any, PLAIN), false, MAX_AGE, now) {
             Lookup::Found(found) => assert_eq!(found.addrs(), [ip("1.2.3.4")]),
             _ => panic!("the addresses stay"),
         }
         // Kept again, it replaces what was kept.
-        cache.put_https(b"a.test", 443, None, true, now).unwrap();
+        cache
+            .put_https((b"a.test", 443), (None, PLAIN), true, now)
+            .unwrap();
         assert_eq!(TryArc::count(&addrs), 3);
         let half = now.after(Duration::from_secs(30));
         assert_eq!(https(&mut cache, b"a.test", 443, half), HttpsLookup::Stale);
@@ -1517,19 +1643,21 @@ mod tests {
             HttpsLookup::Missing
         );
         assert!(matches!(
-            cache.lookup((b"a.test", 443), Family::Any, false, MAX_AGE, half),
+            cache.lookup((b"a.test", 443), (Family::Any, PLAIN), false, MAX_AGE, half),
             Lookup::Found(_)
         ));
         // A name with no addresses kept has its record kept alone, and
         // forgetting addresses leaves it.
-        cache.put_https(b"b.test", 443, None, true, now).unwrap();
+        cache
+            .put_https((b"b.test", 443), (None, PLAIN), true, now)
+            .unwrap();
         assert!(!cache.remove(b"b.test", 443));
         assert_eq!(
             https(&mut cache, b"b.test", 443, now),
             HttpsLookup::Found(None)
         );
         assert!(matches!(
-            cache.lookup((b"b.test", 443), Family::Any, false, MAX_AGE, now),
+            cache.lookup((b"b.test", 443), (Family::Any, PLAIN), false, MAX_AGE, now),
             Lookup::Missing
         ));
     }
@@ -1544,50 +1672,81 @@ mod tests {
         let answer =
             |name: &[u8]| TryArc::try_new(Answer::new(name, vec![ip("1.2.3.4")]).unwrap()).unwrap();
         let mut cache = DnsCache::default();
-        assert!(!cache.put(answer(b"Example.com"), 80, now, false).unwrap());
+        assert!(
+            !cache
+                .put((answer(b"Example.com"), PLAIN), 80, now, false)
+                .unwrap()
+        );
         assert!(matches!(
-            cache.lookup((b"example.COM", 80), Family::Any, false, MAX_AGE, now),
+            cache.lookup(
+                (b"example.COM", 80),
+                (Family::Any, PLAIN),
+                false,
+                MAX_AGE,
+                now
+            ),
             Lookup::Found(_)
         ));
         assert!(matches!(
-            cache.lookup((b"example.com", 81), Family::Any, false, MAX_AGE, now),
+            cache.lookup(
+                (b"example.com", 81),
+                (Family::Any, PLAIN),
+                false,
+                MAX_AGE,
+                now
+            ),
             Lookup::Missing
         ));
         assert!(
-            cache.put(answer(b"example.com"), 80, now, false).unwrap(),
+            cache
+                .put((answer(b"example.com"), PLAIN), 80, now, false)
+                .unwrap(),
             "replaced"
         );
-        assert!(!cache.put(answer(b"*"), 81, now, true).unwrap());
+        assert!(!cache.put((answer(b"*"), PLAIN), 81, now, true).unwrap());
         assert!(matches!(
-            cache.lookup((b"other", 81), Family::Any, false, MAX_AGE, now),
+            cache.lookup((b"other", 81), (Family::Any, PLAIN), false, MAX_AGE, now),
             Lookup::Missing
         ));
-        let Lookup::Found(any) = cache.lookup((b"other", 81), Family::Any, true, MAX_AGE, now)
+        let Lookup::Found(any) =
+            cache.lookup((b"other", 81), (Family::Any, PLAIN), true, MAX_AGE, now)
         else {
             panic!("the wildcard");
         };
         assert_eq!(any.name(), b"*");
         let later = now.after(MAX_AGE.unwrap());
         assert!(matches!(
-            cache.lookup((b"example.com", 80), Family::Any, false, MAX_AGE, later),
+            cache.lookup(
+                (b"example.com", 80),
+                (Family::Any, PLAIN),
+                false,
+                MAX_AGE,
+                later
+            ),
             Lookup::Stale
         ));
         assert!(matches!(
-            cache.lookup((b"example.com", 80), Family::Any, false, MAX_AGE, later),
+            cache.lookup(
+                (b"example.com", 80),
+                (Family::Any, PLAIN),
+                false,
+                MAX_AGE,
+                later
+            ),
             Lookup::Missing
         ));
         assert!(
             matches!(
-                cache.lookup((b"*", 81), Family::Any, false, MAX_AGE, later),
+                cache.lookup((b"*", 81), (Family::Any, PLAIN), false, MAX_AGE, later),
                 Lookup::Found(_)
             ),
             "for good"
         );
-        assert!(cache.put(answer(b"a"), 1, now, false).is_ok());
+        assert!(cache.put((answer(b"a"), PLAIN), 1, now, false).is_ok());
         cache.prune(later, MAX_AGE);
         assert!(
             matches!(
-                cache.lookup((b"a", 1), Family::Any, false, MAX_AGE, now),
+                cache.lookup((b"a", 1), (Family::Any, PLAIN), false, MAX_AGE, now),
                 Lookup::Missing
             ),
             "pruned"
@@ -1609,17 +1768,32 @@ mod tests {
         };
         let mut cache = DnsCache::default();
         cache
-            .put(answer(b"*", "1.1.1.1", Family::Any), 80, now, false)
+            .put(
+                (answer(b"*", "1.1.1.1", Family::Any), PLAIN),
+                80,
+                now,
+                false,
+            )
             .unwrap();
         cache
-            .put(answer(b"Own.test", "2.2.2.2", Family::Any), 80, now, false)
+            .put(
+                (answer(b"Own.test", "2.2.2.2", Family::Any), PLAIN),
+                80,
+                now,
+                false,
+            )
             .unwrap();
         cache
-            .put(answer(b"v6.test", "::1", Family::V6), 80, now, false)
+            .put(
+                (answer(b"v6.test", "::1", Family::V6), PLAIN),
+                80,
+                now,
+                false,
+            )
             .unwrap();
         let mut look = |name: &[u8], port, family, at| match cache.lookup(
             (name, port),
-            family,
+            (family, PLAIN),
             true,
             MAX_AGE,
             at,
@@ -1636,14 +1810,16 @@ mod tests {
             None,
             "its own entry, not the wildcard"
         );
-        cache.put_https(b"*", 80, None, false, now).unwrap();
+        cache
+            .put_https((b"*", 80), (None, PLAIN), false, now)
+            .unwrap();
         assert_eq!(
-            cache.lookup_https((b"other", 80), MAX_AGE, now),
+            cache.lookup_https((b"other", 80), PLAIN, MAX_AGE, now),
             HttpsLookup::Missing
         );
         let later = now.after(MAX_AGE.unwrap());
         assert!(matches!(
-            cache.lookup((b"other", 80), Family::Any, true, MAX_AGE, later),
+            cache.lookup((b"other", 80), (Family::Any, PLAIN), true, MAX_AGE, later),
             Lookup::Stale
         ));
         assert!(!cache.remove(b"*", 80), "gone as it went stale");

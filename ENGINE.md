@@ -3370,7 +3370,12 @@ needs a build that overrides DNS, which the threaded oracle is not.
 `DnsCache` is in the multi's `Caches`, or a share's (section 4.6.1): a hash map keyed by name, in
 any case, port and kind (addresses or HTTPS-RR), as C hashes `name:port`; a lookup probes it with
 a borrowed key, the `*` wildcard a second probe only when wildcards are on. Each key holds a `TryRc<Answer>` that the connect machine using it shares, recording
-the family asked (`dns_queries`): an answer for one family is no answer for both.
+the family asked (`dns_queries`): an answer for one family is no answer for both. Each entry
+records too who answered it (`Source`): the network's resolver, a resolver library with its
+settings, or DoH with its server and what decides how that is found and trusted
+(`Easy::names_source`), the settings as a digest. It serves only a transfer whose names are
+answered alike; to another it is not there, and the other's answer takes its place. What nobody
+was asked for, a `CURLOPT_RESOLVE` entry's or an address's own, serves all.
 That a setup's DNS filter holds its entry (C's `cf_dns_ctx.dns`, the entry's count of users)
 is the transfer's `Holds`, a bit for each filter: the first hop's addresses and the SOCKS
 target's, on the transfer's connection and its second. A filter holds its entry from the moment

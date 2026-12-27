@@ -664,6 +664,10 @@ impl<H: Host> ConnCx for DriveCx<'_, '_, H> {
         self.step.easy().options().doh.url.is_some()
     }
 
+    fn source(&self, doh: bool) -> crate::conn::Source {
+        self.step.easy().names_source(doh)
+    }
+
     fn shuffle(&mut self, addrs: &mut [crate::conn::io::ScopedIp]) -> Result<bool, OutOfMemory> {
         super::state::shuffle(self.step, addrs)
     }

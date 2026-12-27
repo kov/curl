@@ -42,7 +42,7 @@ file: crates/curl-core/src/conn/connect.rs
 witness: curl-core multi::tests::connections_are_numbered_in_their_traces
 --- old
         cx.names()
-            .section(|c| c.put(answer.clone(), port, false))
+            .section(|c| c.put((answer.clone(), Source::Unasked), port, false))
             .map_err(oom)?;
         say_cached_entry(queries, (name, port), cx);
 --- new
@@ -78,9 +78,9 @@ witness: curl-core multi::tests::a_bad_resolve_entry_fails_the_transfer
 file: crates/curl-core/src/conn/connect.rs
 witness: curl-core multi::tests::the_resolver_s_answers_are_kept
 --- old
-                .section(|c| c.put(none, port, false))
+                .section(|c| c.put((none, source), port, false))
 --- new
-                .section(|_| Ok::<(), OutOfMemory>(drop((none, port))))
+                .section(|_| Ok::<(), OutOfMemory>(drop((none, port, source))))
 
 === an answer for one family answers for both
 file: crates/curl-core/src/conn/dns.rs
@@ -1468,3 +1468,36 @@ witness: curl-tool a_refused_resolve_is_said_as_c_says_it
                     let vital = matches!(holder, Holder::Addresses(_));
 --- new
                     let vital = true;
+
+=== an answer serves a transfer whose names another answers
+file: crates/curl-core/src/conn/dns.rs
+witness: curl-core multi::doh_tests::a_name_the_resolver_answered_is_asked_for_over_doh
+--- old
+            Source::Resolver | Source::Library(_) | Source::Doh(Some(_)) => self == asker,
+--- new
+            Source::Resolver | Source::Library(_) | Source::Doh(Some(_)) => {
+                self == asker || true
+            }
+
+=== a record serves a transfer whose names another answers
+file: crates/curl-core/src/conn/dns.rs
+witness: curl-core conn::dns::tests::an_answer_serves_only_who_is_answered_alike
+--- old
+        let Some(entry) = entry.filter(|e| e.source.serves(asker)) else {
+--- new
+        let Some(entry) = entry.filter(|e| e.source.serves(asker) || true) else {
+
+=== an answer the application takes over is still another's
+file: crates/curl-core/src/conn/dns.rs
+witness: curl-core conn::dns::tests::an_answer_serves_only_who_is_answered_alike
+--- old
+        entry.source = Source::Unasked;
+--- new
+
+=== a DoH server's answer serves who trusts it otherwise
+file: crates/curl-core/src/easy.rs
+witness: curl-core easy::tests::every_setting_of_who_answers_names_is_told_apart
+--- old
+            told.bytes(on.then_some(b""));
+--- new
+            let _ = on;

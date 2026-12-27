@@ -644,7 +644,13 @@ fn through_a_library_a_record_kept_meanwhile_closes_the_resolve_first() {
             let now = m.clock.now();
             let cache = &mut m.caches.dns;
             crate::conn::Names::Own { cache, now }
-                .section(|d| d.put_https(b"late.test", 443, None, true))
+                .section(|d| {
+                    d.put_https(
+                        (b"late.test", 443),
+                        (None, crate::conn::Source::Library(None)),
+                        true,
+                    )
+                })
                 .unwrap();
         },
         |_, _| {},

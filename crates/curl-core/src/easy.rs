@@ -11,15 +11,17 @@ use crate::auth::http::Auth;
 use crate::coding::Decoders;
 use crate::components::Components;
 use crate::conn::pool::Pool;
+use crate::conn::{SettingsDigest, Source};
 use crate::cookie::{Jar, LoadError, Loading, NeverAsked, SuffixCheck};
 use crate::error::{Error, ErrorKind, MultiErrorKind};
 use crate::handler::{Handler, WriteHandler};
+use crate::hash::{Hash as _, Sha256};
 use crate::hsts::{Hsts, LoadError as CacheLoadError};
 use crate::libraries::{Libraries, SharedLibraries};
 use crate::multi::raw::Around;
 use crate::multi::{AddError, Ids, Multi, MultiKind, NoEvents, WaitMode};
 use crate::multi::{EventTable, TransferId, drive_by_events_with};
-use crate::options::{Lines, Options};
+use crate::options::{CaSetting, DnsOptions, Doh, Lines, Options};
 use crate::report::TransferReport;
 use crate::save;
 
@@ -631,6 +633,44 @@ impl OwnMulti for Own {
 /// How long a perform waits for something to happen before looking again.
 const POLL: Duration = Duration::from_millis(1000);
 
+/// Settings told one after another, each after whether it is set and its
+/// length, so that no two lists of them read alike.
+#[derive(Default)]
+struct Told(Sha256);
+
+impl Told {
+    fn digest(self) -> SettingsDigest {
+        let whole = self.0.finish();
+        *whole.first_chunk().expect("a digest is longer")
+    }
+
+    fn bytes(&mut self, setting: Option<&[u8]>) {
+        match setting {
+            None => self.0.update(&[0]),
+            Some(b) => {
+                self.0.update(&[1]);
+                self.0.update(&b.len().to_ne_bytes());
+                self.0.update(b);
+            }
+        }
+    }
+
+    /// Whether any is set.
+    fn dns(&mut self, options: &DnsOptions) -> bool {
+        let DnsOptions {
+            servers,
+            interface,
+            local_ip4,
+            local_ip6,
+        } = options;
+        let all = [servers, interface, local_ip4, local_ip6];
+        for setting in all {
+            self.bytes(setting.as_deref());
+        }
+        all.into_iter().any(Option::is_some)
+    }
+}
+
 impl Easy {
     pub fn new() -> Easy {
         Easy::default()
@@ -802,6 +842,64 @@ impl Easy {
         let auto = crate::options::SslOptions::AUTO_CLIENT_CERT.bits();
         t.ssl_options = crate::options::SslOptions::from_bits(f.ssl_options.bits() & !auto);
         Ok(probe)
+    }
+
+    /// Who answers this handle's names, and with what settings: DoH if
+    /// `doh`, asked as `doh_probe` asks it, else its resolver library, or
+    /// the network's resolver without one.
+    pub(crate) fn names_source(&self, doh: bool) -> Source {
+        if doh {
+            return Source::Doh(self.doh_digest());
+        }
+        match self.libraries.dns {
+            Some(_) => {
+                let mut told = Told::default();
+                let set = told.dns(&self.options.dns);
+                Source::Library(set.then(|| told.digest()))
+            }
+            None => Source::Resolver,
+        }
+    }
+
+    /// What tells one DoH server, and how it is found and trusted, from
+    /// another: each setting `doh_probe` gives a probe that decides who
+    /// answers it. None where a context handler that names no setup of
+    /// its own decides the trust.
+    fn doh_digest(&self) -> Option<SettingsDigest> {
+        let mut told = Told::default();
+        let Doh {
+            url,
+            verify_peer,
+            verify_host,
+            verify_status,
+        } = &*self.options.doh;
+        told.bytes(url.as_deref());
+        for on in [verify_peer, verify_host, verify_status] {
+            told.bytes(on.then_some(b""));
+        }
+        told.dns(&self.options.dns);
+        let tls = &*self.options.tls.options;
+        for ca in [&tls.ca_file, &tls.ca_path, &tls.ca_blob] {
+            match ca {
+                CaSetting::Default => told.bytes(None),
+                CaSetting::Unset => {
+                    told.bytes(Some(b"unset"));
+                    told.bytes(None);
+                }
+                CaSetting::Given(given) => {
+                    told.bytes(Some(b"given"));
+                    told.bytes(Some(given));
+                }
+            }
+        }
+        told.bytes(tls.crl_file.as_deref());
+        told.bytes(tls.curves.as_deref());
+        told.bytes(Some(&tls.ssl_options.bits().to_ne_bytes()));
+        match &tls.context {
+            None => told.bytes(None),
+            Some(handler) => told.bytes(Some(&handler.setup_key()?.get().to_ne_bytes())),
+        }
+        Some(told.digest())
     }
 
     /// A handle with the same options (`curl_easy_duphandle`).
@@ -1941,6 +2039,63 @@ mod tests {
     use crate::time::{ManualClock, TimeLimit};
     use crate::url::{ParseOptions, Url};
     use crate::version::Protocol;
+
+    /// Each setting that decides who answers a handle's names over DoH, and
+    /// each a resolver library is told, tells its answers from another's;
+    /// a context handler that names no setup of its own has no digest.
+    #[test]
+    fn every_setting_of_who_answers_names_is_told_apart() {
+        use crate::options::{CaSetting, Options, SslOptions};
+        type Change = fn(&mut Options);
+        let changes: [Change; 17] = [
+            |_| {},
+            |o| o.doh.make_mut().unwrap().url = Some(b"https://b/".to_vec()),
+            |o| o.doh.make_mut().unwrap().verify_peer = false,
+            |o| o.doh.make_mut().unwrap().verify_host = false,
+            |o| o.doh.make_mut().unwrap().verify_status = true,
+            |o| o.dns.make_mut().unwrap().servers = Some(b"x".to_vec()),
+            |o| o.dns.make_mut().unwrap().interface = Some(b"x".to_vec()),
+            |o| o.dns.make_mut().unwrap().local_ip4 = Some(b"x".to_vec()),
+            |o| o.dns.make_mut().unwrap().local_ip6 = Some(b"x".to_vec()),
+            |o| o.tls.options.make_mut().unwrap().ca_file = CaSetting::Unset,
+            |o| o.tls.options.make_mut().unwrap().ca_file = CaSetting::Given(b"x".to_vec()),
+            |o| o.tls.options.make_mut().unwrap().ca_path = CaSetting::Given(b"x".to_vec()),
+            |o| o.tls.options.make_mut().unwrap().ca_blob = CaSetting::Given(b"x".to_vec()),
+            |o| o.tls.options.make_mut().unwrap().crl_file = Some(b"x".to_vec()),
+            |o| o.tls.options.make_mut().unwrap().curves = Some(b"x".to_vec()),
+            |o| o.tls.options.make_mut().unwrap().ssl_options = SslOptions::NO_REVOKE,
+            |o| o.tls.options.make_mut().unwrap().ssl_options = SslOptions::NATIVE_CA,
+        ];
+        let sources: Vec<Source> = changes
+            .iter()
+            .map(|change| {
+                let mut easy = Easy::new();
+                easy.options.doh.make_mut().unwrap().url = Some(b"https://a/".to_vec());
+                change(&mut easy.options);
+                easy.names_source(true)
+            })
+            .collect();
+        for (i, a) in sources.iter().enumerate() {
+            for (j, b) in sources.iter().enumerate() {
+                assert_eq!(a == b, i == j, "{i} against {j}");
+            }
+        }
+        struct Unnamed;
+        impl crate::handler::TlsContextHandler for Unnamed {
+            fn configure(
+                &self,
+                _: &mut crate::multi::TransferCx<'_>,
+                _: curl_tls_native::TlsNative<'_>,
+            ) -> Result<(), ErrorKind> {
+                Ok(())
+            }
+        }
+        let mut easy = Easy::new();
+        easy.options.tls.options.make_mut().unwrap().context =
+            Some(Handler::tls_context(Unnamed).unwrap());
+        assert_eq!(easy.names_source(true), Source::Doh(None));
+        assert_eq!(easy.names_source(false), Source::Resolver);
+    }
 
     /// A pushed transfer's handle takes its parent's libraries, trace
     /// components, share and the share's watch, the very ones and not

@@ -174,3 +174,12 @@ witness: curl-core multi::tests::a_connection_s_scope_is_the_one_it_was_begun_wi
         scope: options.address_scope,
 --- new
         scope: None,
+
+=== an interface named with a host is bound to the host alone where it cannot be
+file: crates/curl-core/src/conn/bind.rs
+witness: curl-core proto::http::tests::bind_trace::an_interface_with_a_host_that_cannot_be_bound_to_fails
+features: test-util
+--- old
+            Err(error) if host_in => return Err(interface_failed(cx, name, &error)),
+--- new
+            Err(_) if host_in => {}

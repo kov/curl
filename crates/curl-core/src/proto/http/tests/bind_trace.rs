@@ -411,7 +411,10 @@ fn a_host_s_name_is_bound_to_as_resolved() {
 #[test]
 fn an_interface_with_a_host_binds_to_both() {
     let ran = bound(
-        |n| n.with_device("eth9"),
+        |n| {
+            n.with_device("eth9")
+                .with_interface("eth9", IpAddr::from([127, 0, 0, 7]), 0)
+        },
         interface("ifhost!eth9!127.0.0.7"),
     );
     assert_eq!(ran.result, Ok(()));
@@ -427,6 +430,17 @@ fn an_interface_with_a_host_binds_to_both() {
             [TCP] local address 127.0.0.7 port 40000"
         ))
     );
+}
+
+/// An interface named with a host that cannot be bound to fails the
+/// connection, though the host's address can be: it would leave by
+/// whatever interface leads there.
+#[test]
+fn an_interface_with_a_host_that_cannot_be_bound_to_fails() {
+    let ran = bound(|n| n, interface("ifhost!eth9!127.0.0.7"));
+    assert_eq!(ran.result, Err(ErrorKind::InterfaceFailed));
+    let wanted = format!("Could not bind to interface 'eth9' with errno {NO_DEVICE}");
+    assert!(bind_lines(&ran).contains(&wanted), "{:?}", bind_lines(&ran));
 }
 
 /// An interface bound to by its name leaves its port to be bound to all

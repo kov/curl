@@ -356,7 +356,23 @@ pub(super) fn where_to_bind(
                 return Ok(BindTo::Port);
             }
             Ok(()) => {}
+            // Asked for with the host: the host's address alone would let
+            // the connection leave by another interface.
+            Err(error) if host_in => return Err(interface_failed(cx, name, &error)),
             Err(error) => by_name = Some(error),
+        }
+    }
+    // Where none is bound to by its name, one named with a host must be
+    // there at least.
+    #[cfg(not(target_os = "linux"))]
+    if let Some(name) = iface.filter(|_| host_in) {
+        let v6 = remote.is_ipv6();
+        let remote_scope = ipv6_scope(remote.ip());
+        if let InterfaceAddress::NotFound(left) =
+            cx.net().interface_address(name, v6, remote_scope, scope_id)
+        {
+            let error = io::Error::from_raw_os_error(left);
+            return Err(interface_failed(cx, name, &error));
         }
     }
     if let Some(name) = iface.filter(|_| !host_in) {
@@ -370,17 +386,7 @@ pub(super) fn where_to_bind(
                 // which the lookup leaves as it was. This reason replaces
                 // any given before (`state.errorbuf` cleared).
                 let error = by_name.unwrap_or_else(|| io::Error::from_raw_os_error(left));
-                cx.socket_failed(&error);
-                cx.reset_fail();
-                let n = error.raw_os_error().unwrap_or(0);
-                let n = Text::<32>::clipped(format_args!("' with errno {n}: ")).0;
-                cx.fail_with(&[
-                    b"Could not bind to interface '",
-                    name,
-                    n.bytes(),
-                    ErrorText::of(&error).as_bytes(),
-                ]);
-                return Err(BindFailed::Failed(ErrorKind::InterfaceFailed));
+                return Err(interface_failed(cx, name, &error));
             }
             InterfaceAddress::NotFound(_) => {}
             InterfaceAddress::OtherFamily => return Err(BindFailed::OtherFamily),
@@ -402,6 +408,21 @@ pub(super) fn where_to_bind(
     let host = host.expect("what is no interface's is a host's");
     names.bind.ask(cx, host, dialing)?;
     Ok(BindTo::Name)
+}
+
+/// The interface `name` asked for cannot be bound to, for `error`.
+fn interface_failed(cx: &mut dyn ConnCx, name: &[u8], error: &io::Error) -> BindFailed {
+    cx.socket_failed(error);
+    cx.reset_fail();
+    let n = error.raw_os_error().unwrap_or(0);
+    let n = Text::<32>::clipped(format_args!("' with errno {n}: ")).0;
+    cx.fail_with(&[
+        b"Could not bind to interface '",
+        name,
+        n.bytes(),
+        ErrorText::of(error).as_bytes(),
+    ]);
+    BindFailed::Failed(ErrorKind::InterfaceFailed)
 }
 
 /// Bind `socket`, about to connect to `remote`, `to` what it is to be

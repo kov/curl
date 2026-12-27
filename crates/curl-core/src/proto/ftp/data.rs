@@ -9,6 +9,8 @@
 //! connection, and no later transfer on it, can reach a data connection its
 //! own transfer is done with.
 
+use std::net::IpAddr;
+
 use crate::handler::{Configured, SocketPurpose, SocketToSet};
 use crate::multi::TransferCx;
 use curl_alloc::TryArc;
@@ -40,6 +42,45 @@ pub(crate) struct DataTls {
     pub(crate) origin: TryArc<Peer>,
     pub(crate) via: Option<TryArc<Peer>>,
     pub(crate) resume: Option<crate::tls::TlsTicket>,
+}
+
+/// Whom an active data connection is accepted from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Caller {
+    /// The server, at the address the control connection reached: a
+    /// connection from any other is a stranger's, which would be given the
+    /// upload or have its bytes taken for the download.
+    Server(IpAddr),
+    /// The control connection says nothing of the server's address: it
+    /// goes through a proxy, or over a Unix socket. Any is taken.
+    Unknown,
+}
+
+impl Caller {
+    pub(crate) fn server(ip: IpAddr) -> Caller {
+        Caller::Server(ip.to_canonical())
+    }
+
+    /// Whether a connection from `from` is taken: one whose address
+    /// cannot be told is not the server's.
+    fn is(self, from: Option<IpAddr>) -> bool {
+        match self {
+            Caller::Server(ip) => from.is_some_and(|from| from.to_canonical() == ip),
+            Caller::Unknown => true,
+        }
+    }
+}
+
+/// The socket an active data connection is awaited on.
+#[derive(Debug)]
+struct Awaiting {
+    sock: Sock,
+    caller: Caller,
+    /// The last stranger turned away.
+    stranger: Option<IpAddr>,
+    /// Since when, and for how long (`cf_tcp_accept`).
+    since: crate::time::Instant,
+    wait: std::time::Duration,
 }
 
 /// How far the data connection's shutdown got.
@@ -74,13 +115,8 @@ pub(crate) struct DataConn {
 enum Phase {
     /// Being set up: its first hop dialed, then the handshakes over it.
     Connecting(ConnectMachine, SideSetup),
-    /// Listening for the server to connect, for `wait` from `since`
-    /// (`cf_tcp_accept`).
-    Listening {
-        sock: Sock,
-        since: crate::time::Instant,
-        wait: std::time::Duration,
-    },
+    /// Listening for the server to connect.
+    Listening(Awaiting),
     /// Connected, its TLS made if `shaken`; until then, the peer it is
     /// said to be connected to once it is made.
     Up {
@@ -160,13 +196,13 @@ impl DataConn {
         })
     }
 
-    /// One accepted on `sock`, listening for `wait` from `since`; protected by
-    /// `tls` once connected, if given. The socket accepted is closed by the
-    /// library, never the application's closer (`cf_socket_close`'s
-    /// `!ctx->accepted`).
+    /// One accepted from `caller` on `sock`, listening for `wait` from
+    /// `since`; protected by `tls` once connected, if given. The socket
+    /// accepted is closed by the library, never the application's closer
+    /// (`cf_socket_close`'s `!ctx->accepted`).
     pub(crate) fn listening<H: Host>(
         cx: &mut StepCx<'_, H>,
-        sock: Sock,
+        (sock, caller): (Sock, Caller),
         tls: Option<DataTls>,
         since: crate::time::Instant,
         wait: std::time::Duration,
@@ -181,7 +217,13 @@ impl DataConn {
             );
         });
         DataConn {
-            phase: Some(Phase::Listening { sock, since, wait }),
+            phase: Some(Phase::Listening(Awaiting {
+                sock,
+                caller,
+                stranger: None,
+                since,
+                wait,
+            })),
             name: DataName::default(),
             tls,
             socket: Component::TcpAccept,
@@ -192,7 +234,7 @@ impl DataConn {
     /// Whether it listens for the server to connect
     /// (`Curl_conn_is_tcp_listen`).
     pub(crate) fn listens(&self) -> bool {
-        matches!(self.phase, Some(Phase::Listening { .. }))
+        matches!(self.phase, Some(Phase::Listening(_)))
     }
 
     /// Move the connect on as far as it goes now, the handshakes over it
@@ -356,33 +398,38 @@ impl DataConn {
                         }
                     }
                 }
-                Phase::Listening { sock, since, wait } => {
+                Phase::Listening(mut awaiting) => {
                     // Its timer, or the transfer's connect limit or
                     // overall time, wakes it when the wait is over, judged
                     // on the clock read now, as C's `Curl_pgrs_now` reads it.
                     let now = cx.clock_now();
                     let left = cx.time_left_connecting_at(limited, now);
-                    if accept_over(left, now.ms_since(since), wait) {
+                    let waited = now.ms_since(awaiting.since);
+                    if accept_over(left, waited, awaiting.wait) {
                         // The chain that failed is named, and its socket
                         // left for the transfer's end to close, as C's
                         // filter stays in place (`cf_tcp_accept_connect`).
-                        let failed = Chain::listening(sock.key(), self.tls.is_some());
+                        let failed = Chain::listening(awaiting.sock.key(), self.tls.is_some());
                         *chain = Some(failed.on(cx.rank()));
-                        self.phase = Some(Phase::Listening { sock, since, wait });
-                        return Err(trace::fail(
-                            cx,
-                            ErrorKind::FtpAcceptTimeout,
-                            format_args!("Accept timeout occurred while waiting server connect"),
-                        ));
+                        let stranger = awaiting.stranger;
+                        self.phase = Some(Phase::Listening(awaiting));
+                        let kind = ErrorKind::FtpAcceptTimeout;
+                        let why = "Accept timeout occurred while waiting server connect";
+                        return Err(match stranger {
+                            None => trace::fail(cx, kind, format_args!("{why}")),
+                            Some(ip) => {
+                                trace::fail(cx, kind, format_args!("{why}, one from {ip} refused"))
+                            }
+                        });
                     }
                     let accept = Component::TcpAccept;
-                    let (fd, ip, port) = listens_at(&sock);
+                    let (fd, ip, port) = listens_at(&awaiting.sock);
                     trace::of(
                         cx,
                         accept,
                         format_args!("Checking for incoming on fd={fd} ip={ip}:{port}"),
                     );
-                    let accepted = match sock.socket().accept() {
+                    let accepted = match awaiting.sock.socket().accept() {
                         Ok(None) => {
                             trace::of(cx, accept, format_args!("socket_check -> 0"));
                             trace::of(
@@ -391,20 +438,20 @@ impl DataConn {
                                 format_args!("nothing heard from the server yet"),
                             );
                             // Its TLS, if it is to have any, is above.
-                            let chain = Chain::listening(sock.key(), self.tls.is_some());
+                            let chain = Chain::listening(awaiting.sock.key(), self.tls.is_some());
                             side::call_waits(cx, chain.top().unwrap_or(accept));
-                            self.phase = Some(Phase::Listening { sock, since, wait });
+                            self.phase = Some(Phase::Listening(awaiting));
                             return Ok(Reached::Connecting);
                         }
                         Ok(Some(accepted)) => accepted,
                         Err(e) if e.kind() == std::io::ErrorKind::OutOfMemory => {
-                            self.phase = Some(Phase::Listening { sock, since, wait });
+                            self.phase = Some(Phase::Listening(awaiting));
                             return Err(ErrorKind::OutOfMemory);
                         }
                         Err(e) => {
-                            let failed = Chain::listening(sock.key(), self.tls.is_some());
+                            let failed = Chain::listening(awaiting.sock.key(), self.tls.is_some());
                             *chain = Some(failed.on(cx.rank()));
-                            self.phase = Some(Phase::Listening { sock, since, wait });
+                            self.phase = Some(Phase::Listening(awaiting));
                             let why = curl_os::error::ErrorText::of(&e);
                             return Err(trace::fail_with(
                                 cx,
@@ -418,11 +465,30 @@ impl DataConn {
                         cx,
                         format_args!("Ready to accept data connection from server"),
                     );
+                    let from = accepted.peer_addr().ok();
+                    if !awaiting.caller.is(from.map(|a| a.ip())) {
+                        // A stranger's, closed at once: the server's is
+                        // waited for still, looked for at the next step,
+                        // the time it has left looked at first.
+                        close_in(cx, Sock::new(accepted, Closer::System));
+                        awaiting.stranger = from.map(|a| a.ip()).or(awaiting.stranger);
+                        trace::info(
+                            cx,
+                            format_args!(
+                                "Refused data connection from {}, not the server's address",
+                                trace::Ip(from.map(|a| a.ip()))
+                            ),
+                        );
+                        let chain = Chain::listening(awaiting.sock.key(), self.tls.is_some());
+                        side::call_waits(cx, chain.top().unwrap_or(accept));
+                        self.phase = Some(Phase::Listening(awaiting));
+                        return Ok(Reached::Connecting);
+                    }
                     trace::info(cx, format_args!("Connection accepted from server"));
                     // The listening socket goes, the accepted one in its
                     // place.
-                    close_in(cx, sock);
-                    let peer = accepted.peer_addr().ok().map(Remote::Inet);
+                    close_in(cx, awaiting.sock);
+                    let peer = from.map(Remote::Inet);
                     let sock = Sock::new(accepted, Closer::System);
                     if let Some(remote) = peer.as_ref() {
                         let fd = sock.key().get();
@@ -663,10 +729,7 @@ impl DataConn {
     pub(crate) fn reached(&self) -> Reached {
         match self.phase.as_ref() {
             Some(
-                Phase::Connecting(..)
-                | Phase::Listening { .. }
-                | Phase::Refused(_)
-                | Phase::Failed(_),
+                Phase::Connecting(..) | Phase::Listening(_) | Phase::Refused(_) | Phase::Failed(_),
             )
             | None => Reached::Connecting,
             Some(Phase::Up { shaken: false, .. }) => Reached::Ip,
@@ -697,7 +760,9 @@ impl DataConn {
     ) -> impl Iterator<Item = (&dyn Socket, Events)> {
         let (racing, up) = match self.phase.as_ref() {
             Some(Phase::Connecting(m, side)) => (Some(side.pollset(m)), None),
-            Some(Phase::Listening { sock, .. }) => (None, Some((sock.socket(), Events::IN))),
+            Some(Phase::Listening(Awaiting { sock, .. })) => {
+                (None, Some((sock.socket(), Events::IN)))
+            }
             Some(Phase::Up { stream, shaken, .. }) => {
                 let events = match self.shut {
                     Some(shut) => stream.shutdown_pollset(shut.layers.done, Events::NONE),
@@ -751,7 +816,9 @@ impl DataConn {
                 let tunneled = proxy.is_some_and(|p| p.tunnels());
                 (SideTls::of(|q| stream.query(q), tunneled), stream.socket())
             }
-            Phase::Listening { sock, .. } => return Some(SideSays::Listening(sock.key())),
+            Phase::Listening(Awaiting { sock, .. }) => {
+                return Some(SideSays::Listening(sock.key()));
+            }
             Phase::Refused(_) | Phase::Failed(_) => return None,
         };
         Some(SideSays::TlsWaits(socket.key(), tls?))
@@ -846,7 +913,7 @@ impl DataConn {
                     let left = if *shaken { chain.reduced() } else { *chain };
                     (Some(left), Some(stream.socket().key().get()))
                 }
-                Some(Phase::Listening { sock, .. } | Phase::Refused(sock)) => {
+                Some(Phase::Listening(Awaiting { sock, .. }) | Phase::Refused(sock)) => {
                     (None, Some(sock.key().get()))
                 }
                 Some(Phase::Connecting(machine, setup)) => {
@@ -879,7 +946,7 @@ impl DataConn {
         self.name.resolves.end();
         match self.phase.take() {
             Some(Phase::Connecting(machine, _)) => machine.close(net),
-            Some(Phase::Listening { sock, .. } | Phase::Refused(sock)) => net.close(sock),
+            Some(Phase::Listening(Awaiting { sock, .. }) | Phase::Refused(sock)) => net.close(sock),
             Some(Phase::Up { stream, .. }) => net.close(stream.into_socket()),
             Some(Phase::Failed(_)) | None => {}
         }
@@ -968,6 +1035,26 @@ mod tests {
     use crate::time::ManualClock;
     use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering};
+
+    /// The server is known by its address in either form a socket gives
+    /// it, a connection whose address cannot be told is not its, and
+    /// through a proxy any is taken.
+    #[test]
+    fn a_caller_is_the_server_only_at_its_address() {
+        let ip = |s: &str| s.parse::<IpAddr>().unwrap();
+        let v4 = Caller::server(ip("192.0.2.1"));
+        assert!(v4.is(Some(ip("192.0.2.1"))));
+        assert!(v4.is(Some(ip("::ffff:192.0.2.1"))));
+        assert!(!v4.is(Some(ip("192.0.2.2"))));
+        assert!(!v4.is(None));
+        let mapped = Caller::server(ip("::ffff:192.0.2.1"));
+        assert!(mapped.is(Some(ip("192.0.2.1"))));
+        let v6 = Caller::server(ip("2001:db8::1"));
+        assert!(v6.is(Some(ip("2001:db8::1"))));
+        assert!(!v6.is(Some(ip("2001:db8::2"))));
+        assert!(Caller::Unknown.is(Some(ip("192.0.2.2"))));
+        assert!(Caller::Unknown.is(None));
+    }
 
     /// unit2606's chain, as the FTP data connection: up and not shutting
     /// down, its layers are asked what to wait for only if the transfer

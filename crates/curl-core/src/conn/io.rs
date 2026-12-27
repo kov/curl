@@ -1679,6 +1679,8 @@ pub struct FakeNet {
     /// listen on its address (port 0), from its peer's address, so long
     /// after it listens.
     incoming: Vec<(IpAddr, SocketAddr, Conversation, Duration)>,
+    /// Who connects ahead of the next of those, to the same socket.
+    strangers: Vec<(IpAddr, SocketAddr, Conversation)>,
     /// The scope of its interface with a link-local address, if it has one.
     link_local: Option<NonZeroU32>,
     /// Whether IPv6 works, as a multi's probe finds.
@@ -1871,6 +1873,7 @@ impl FakeNet {
             next_resolve: 0,
             conversations: Vec::new(),
             incoming: Vec::new(),
+            strangers: Vec::new(),
             link_local: None,
             ipv6: true,
             knobs: super::knobs::SocketKnobs::NONE,
@@ -2129,6 +2132,16 @@ impl FakeNet {
         self
     }
 
+    /// Someone who connects to the next socket opened to listen on `ip`,
+    /// from `from`, as soon as it listens, ahead of the server
+    /// `with_incoming` has connect there, and says `talk`.
+    pub fn with_stranger(mut self, ip: IpAddr, from: SocketAddr, talk: &Conversation) -> FakeNet {
+        self.strangers
+            .try_push((ip, from, talk.clone()))
+            .expect("a test's connections fit");
+        self
+    }
+
     /// `with_peer`, at an address on the network or a Unix socket.
     pub(crate) fn with_peer_at(mut self, addr: Remote, peer: Peer) -> FakeNet {
         self.peers
@@ -2258,9 +2271,27 @@ impl Net for FakeNet {
                     talk,
                     after,
                     at: None,
+                    then: None,
                 })
             }
             None => None,
+        };
+        let stranger = listens_on.and_then(|ip| self.strangers.iter().position(|i| i.0 == ip));
+        let incoming = match stranger {
+            Some(at) => {
+                let (_, from, talk) = self.strangers.remove(at);
+                let accepted = self.open_number(talk.clone())?;
+                let then = incoming.map(try_box).transpose();
+                Some(Incoming {
+                    key: accepted,
+                    from,
+                    talk,
+                    after: Duration::ZERO,
+                    at: None,
+                    then: then.map_err(|_| io::ErrorKind::OutOfMemory)?,
+                })
+            }
+            None => incoming,
         };
         // The port the kernel would have picked.
         let port = 40000 + u16::try_from(key.0 - FIRST_FAKE).expect("a test opens few sockets");
@@ -2383,6 +2414,8 @@ struct Incoming {
     /// listens.
     after: Duration,
     at: Option<Instant>,
+    /// Who connects after it, once it is accepted.
+    then: Option<Box<Incoming>>,
 }
 
 #[cfg(any(test, feature = "test-util"))]
@@ -2630,7 +2663,11 @@ impl Socket for FakeSocket {
         {
             return Ok(None);
         }
-        let incoming = waiting.take().expect("checked above");
+        let mut incoming = waiting.take().expect("checked above");
+        *waiting = incoming.then.take().map(|then| Incoming {
+            at: Some(now.after(then.after)),
+            ..*then
+        });
         drop(waiting);
         let local = self.end_here()?;
         let socket = FakeSocket {

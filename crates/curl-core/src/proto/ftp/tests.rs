@@ -4496,6 +4496,123 @@ fn an_active_download_accepts_the_server_s_connection() {
     assert_eq!(counted.open(), 1, "only the control connection is left");
 }
 
+/// A connection to the socket an active transfer listens on from an
+/// address other than the server's is closed at once, given nothing of an
+/// upload and nothing read of it for a download, and the server's, which
+/// comes after, is the one the data moves on.
+#[test]
+fn a_stranger_s_data_connection_is_turned_away() {
+    let stranger = SocketAddr::from(([10, 0, 0, 9], 20));
+    let run = |upload: bool| {
+        let mut replies = ACTIVE_LOGIN_AND_SETUP.to_vec();
+        if upload {
+            // No `SIZE` before a `STOR`.
+            replies.pop();
+        }
+        replies.push(b"150 here\r\n226 done\r\n");
+        let control = Conversation::replies(&replies, false).greeting();
+        let talk: &[&[u8]] = if upload { &[] } else { &[b"hello"] };
+        let data = Conversation::replies(talk, !upload).greeting();
+        let theirs = Conversation::replies(&[b"EVIL!"], true).greeting();
+        let (mut m, counted) = serving_active_with(&[&control], &[&data], ACCEPT_AFTER, |net| {
+            net.with_stranger(ACTIVE_FROM.ip(), stranger, &theirs)
+        });
+        let (id, body, text) = added(&mut m, URL, |o| {
+            o.line.make_mut().unwrap().ftp.port = Some(b"-".to_vec());
+            if upload {
+                o.method = crate::options::Method::Upload;
+                o.upload = crate::options::UploadSource::Bytes(
+                    curl_alloc::TryArc::try_new(b"secret".to_vec()).unwrap(),
+                );
+            }
+        });
+        let result = drive_to_completion(&mut m, id, &mut NoEvents).unwrap();
+        let said = text.text();
+        assert_eq!(result, Ok(()), "{said}");
+        let refused = "Refused data connection from 10.0.0.9, not the server's address\n";
+        assert_eq!(said.matches(refused).count(), 1, "{said}");
+        assert_eq!(theirs.received(), b"", "{said}");
+        assert_eq!(counted.open(), 1, "only the control connection is left");
+        (body.0.lock().unwrap().clone(), data.received())
+    };
+    assert_eq!(run(false), (b"hello".to_vec(), Vec::new()));
+    assert_eq!(run(true).1, b"secret");
+}
+
+/// Through a proxy the control connection reaches the proxy, whose
+/// address says nothing of the server's: whoever connects back is taken.
+#[test]
+fn through_a_proxy_the_server_s_address_is_not_known() {
+    let talk = {
+        let greeted = [TUNNELED, ACTIVE_LOGIN_AND_SETUP[0]].concat();
+        let mut replies: Vec<&[u8]> = vec![&greeted];
+        replies.extend_from_slice(&ACTIVE_LOGIN_AND_SETUP[1..]);
+        replies.push(b"150 here\r\n226 done\r\n");
+        Conversation::replies(&replies, false).per_send()
+    };
+    let data = Conversation::replies(&[b"hello"], true).greeting();
+    let at = SocketAddr::from(([127, 0, 0, 1], PROXY_PORT));
+    let clock = ManualClock::new().unwrap();
+    let net = FakeNet::new(clock.clone())
+        .with_peer(at, Net::Accepts)
+        .with_conversation(at, talk)
+        .with_incoming(
+            at.ip(),
+            SocketAddr::from(([10, 0, 0, 9], 20)),
+            &data,
+            ACCEPT_AFTER,
+        );
+    let mut m = Multi::with_env(Env {
+        clock: Box::new(clock),
+        net: Box::new(Counted(Arc::new(Lock::new(net)))),
+        arena: ArenaPolicy::new(16, 0).unwrap(),
+        waker: None,
+    })
+    .unwrap();
+    let (id, body, text) = added(&mut m, URL, |o| {
+        o.line.make_mut().unwrap().ftp.port = Some(b"-".to_vec());
+        o.set_proxy_url(Some(format!("http://127.0.0.1:{PROXY_PORT}").into_bytes()))
+            .unwrap();
+        o.proxy.make_mut().unwrap().tunnel = true;
+    });
+    let result = drive_to_completion(&mut m, id, &mut NoEvents).unwrap();
+    let said = text.text();
+    assert_eq!(result, Ok(()), "{said}");
+    assert_eq!(*body.0.lock().unwrap(), b"hello");
+}
+
+/// With strangers alone to connect, the wait for the server ends at its
+/// time as ever, and says that one was turned away.
+#[test]
+fn the_accept_timeout_names_the_stranger_turned_away() {
+    let mut replies = ACTIVE_LOGIN_AND_SETUP.to_vec();
+    replies.push(b"150 here\r\n");
+    let control = Conversation::replies(&replies, false).greeting();
+    let theirs = Conversation::replies(&[b"EVIL!"], true).greeting();
+    let (mut m, _) = serving_active_with(&[&control], &[], ACCEPT_AFTER, |net| {
+        net.with_stranger(
+            ACTIVE_FROM.ip(),
+            SocketAddr::from(([10, 0, 0, 9], 20)),
+            &theirs,
+        )
+    });
+    let (id, body, text) = added(&mut m, URL, |o| {
+        let line = o.line.make_mut().unwrap();
+        line.ftp.port = Some(b"-".to_vec());
+        line.ftp.accept_timeout = crate::time::TimeLimit::from_millis(1000);
+    });
+    let result = drive_to_completion(&mut m, id, &mut NoEvents).unwrap();
+    let said = text.text();
+    assert_eq!(result, Err(ErrorKind::FtpAcceptTimeout), "{said}");
+    assert!(
+        said.contains(
+            "Accept timeout occurred while waiting server connect, one from 10.0.0.9 refused\n"
+        ),
+        "{said}"
+    );
+    assert_eq!(*body.0.lock().unwrap(), b"");
+}
+
 /// An active data connection accepted whose TLS is still being made is
 /// not available yet, as C says it (`ftp_state_get_resp`): the command
 /// is done with after, the transfer waits for it all, and once it is

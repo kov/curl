@@ -1270,10 +1270,12 @@ witness: curl-core proto::ftp::tests::an_accept_out_of_time_is_closed_at_the_tra
 features: test-util debug-hooks
 --- old
                         *chain = Some(failed.on(cx.rank()));
-                        self.phase = Some(Phase::Listening { sock, since, wait });
+                        let stranger = awaiting.stranger;
+                        self.phase = Some(Phase::Listening(awaiting));
 --- new
                         let _ = failed;
-                        self.phase = Some(Phase::Listening { sock, since, wait });
+                        let stranger = awaiting.stranger;
+                        self.phase = Some(Phase::Listening(awaiting));
 
 === the wait for the server to connect that ran out of time closes its socket at once
 file: crates/curl-core/src/proto/ftp/data.rs
@@ -1281,10 +1283,12 @@ witness: curl-core proto::ftp::tests::an_accept_out_of_time_is_closed_at_the_tra
 features: test-util debug-hooks
 --- old
                         *chain = Some(failed.on(cx.rank()));
-                        self.phase = Some(Phase::Listening { sock, since, wait });
+                        let stranger = awaiting.stranger;
+                        self.phase = Some(Phase::Listening(awaiting));
 --- new
                         *chain = Some(failed.on(cx.rank()));
-                        close_in(cx, sock);
+                        let stranger = awaiting.stranger;
+                        close_in(cx, awaiting.sock);
 
 === a data connection that failed is dropped with its socket unsaid
 file: crates/curl-core/src/proto/ftp.rs
@@ -1370,9 +1374,11 @@ witness: curl-core proto::ftp::tests::a_data_connection_s_socks_destination_is_a
 file: crates/curl-core/src/proto/ftp/data.rs
 witness: curl-core proto::ftp::tests::an_active_download_accepts_the_server_s_connection
 --- old
-            Phase::Listening { sock, .. } => return Some(SideSays::Listening(sock.key())),
+            Phase::Listening(Awaiting { sock, .. }) => {
+                return Some(SideSays::Listening(sock.key()));
+            }
 --- new
-            Phase::Listening { .. } => return None,
+            Phase::Listening(_) => return None,
 
 === an accepted data connection's TLS is said to go over setup filters
 file: crates/curl-core/src/multi/state/side.rs
@@ -1444,9 +1450,9 @@ witness: curl-core proto::ftp::tests::an_active_offer_falls_back_from_eprt_to_po
         if let Some(old) = self.data.take_open() {
             old.discard(cx);
         }
-        let data = DataConn::listening(cx, listening, tls, since, timeout);
+        let data = DataConn::listening(cx, (listening, caller), tls, since, timeout);
 --- new
-        let data = DataConn::listening(cx, listening, tls, since, timeout);
+        let data = DataConn::listening(cx, (listening, caller), tls, since, timeout);
         if let Some(old) = self.data.take_open() {
             old.discard(cx);
         }
@@ -1878,3 +1884,27 @@ witness: curl-core proto::ftp::tests::a_connection_with_no_way_home_is_not_used_
         if pc.memory.spent() || lost {
 --- new
         if lost {
+
+=== a stranger's connection is taken for the server's data
+file: crates/curl-core/src/proto/ftp/data.rs
+witness: curl-core proto::ftp::tests::a_stranger_s_data_connection_is_turned_away
+--- old
+                    if !awaiting.caller.is(from.map(|a| a.ip())) {
+--- new
+                    if !awaiting.caller.is(from.map(|a| a.ip())) && false {
+
+=== a caller whose address cannot be told is taken for the server
+file: crates/curl-core/src/proto/ftp/data.rs
+witness: curl-core proto::ftp::data::tests::a_caller_is_the_server_only_at_its_address
+--- old
+            Caller::Server(ip) => from.is_some_and(|from| from.to_canonical() == ip),
+--- new
+            Caller::Server(ip) => from.is_none_or(|from| from.to_canonical() == ip),
+
+=== a proxy's address is taken for the server's
+file: crates/curl-core/src/proto/ftp.rs
+witness: curl-core proto::ftp::tests::through_a_proxy_the_server_s_address_is_not_known
+--- old
+            Some(at) if !self.tunnels => Caller::server(at.ip()),
+--- new
+            Some(at) => Caller::server(at.ip()),

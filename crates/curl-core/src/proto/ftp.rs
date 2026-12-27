@@ -19,7 +19,7 @@ pub(crate) use wildcard::{Matching, Wildcard};
 
 use curl_alloc::{TryArc, TryVec as _};
 
-use self::data::{DataConn, DataTls, Reached};
+use self::data::{Caller, DataConn, DataTls, Reached};
 use self::path::{Path, PathError, TypeCode};
 use super::login::{LoginCx, Talk};
 use super::pingpong::drive::{self, Read, Reader};
@@ -269,6 +269,15 @@ impl Control {
             _ => None,
         };
         socket.or(self.route.destination().scope())
+    }
+
+    /// Whom the server's data connection comes from when it connects
+    /// back: the address this one reached, unless that is a proxy's.
+    fn calls_back_from(&self) -> Caller {
+        match self.remote_addr {
+            Some(at) if !self.tunnels => Caller::server(at.ip()),
+            _ => Caller::Unknown,
+        }
     }
 }
 
@@ -3806,12 +3815,17 @@ impl Request {
         );
         let since = cx.now();
         self.connect_start.get_or_insert(since);
+        let caller = self
+            .control
+            .as_ref()
+            .expect("DO knows its control connection")
+            .calls_back_from();
         let listening = sock.take().expect("a socket listens");
         // One before it goes first (`Curl_cfchain_reset`).
         if let Some(old) = self.data.take_open() {
             old.discard(cx);
         }
-        let data = DataConn::listening(cx, listening, tls, since, timeout);
+        let data = DataConn::listening(cx, (listening, caller), tls, since, timeout);
         match curl_alloc::try_box_or_back(data) {
             Ok(data) => self.data = Data::Open(data),
             Err(data) => {

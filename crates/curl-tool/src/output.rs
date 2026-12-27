@@ -82,7 +82,7 @@ pub(crate) struct Stream {
     #[cfg(windows)]
     utf8seq: [u8; 5],
     /// The files the run's transfers write under a name a server gave.
-    pub(crate) server_named: Option<ServerNamed>,
+    server_named: ServerNamed,
     /// The file this transfer opened, if a regular file, kept once it is
     /// closed: what `--remove-on-error` may remove.
     opened: Option<fs::FileId>,
@@ -131,23 +131,27 @@ impl ServerNamed {
     }
 
     /// `id` is opened under a name the user gave: any transfer writing it
-    /// under a server's name writes it no more.
-    fn take_back(&self, id: fs::FileId) {
+    /// under a server's name writes it no more. Whether one held it.
+    fn take_back(&self, id: fs::FileId) -> bool {
+        let mut held_so = false;
         self.list().retain(|(held, taken)| {
             if *held == id {
                 taken.store(true, Ordering::Relaxed);
+                held_so = true;
             }
             *held != id
         });
+        held_so
     }
 
     /// `file` is opened under a name the user gave for another of the
     /// transfer's outputs (`--dump-header`, `--etag-save`, `%output{}`):
-    /// taken back as an output file is.
-    pub(crate) fn take_back_file(&self, file: &File) {
-        if let Some(id) = fs::status_of(file).ok().and_then(|s| s.id()) {
-            self.take_back(id);
-        }
+    /// taken back as an output file is. Whether a transfer held it.
+    pub(crate) fn take_back_file(&self, file: &File) -> bool {
+        fs::status_of(file)
+            .ok()
+            .and_then(|s| s.id())
+            .is_some_and(|id| self.take_back(id))
     }
 
     /// The transfer whose flag is `taken` closed its file.
@@ -460,17 +464,27 @@ impl FileName {
 
 impl Output {
     /// Output to standard output.
-    pub(crate) fn stdout(stdout: &Stdout, msgs: Messages) -> Result<Output, OutOfMemory> {
-        Output::new(Target::Stdout(stdout.clone()), msgs)
+    pub(crate) fn stdout(
+        stdout: &Stdout,
+        run: &ServerNamed,
+        msgs: Messages,
+    ) -> Result<Output, OutOfMemory> {
+        Output::new(Target::Stdout(stdout.clone()), run, msgs)
     }
 
     /// Output dropped.
-    pub(crate) fn null(msgs: Messages) -> Result<Output, OutOfMemory> {
-        Output::new(Target::Null, msgs)
+    pub(crate) fn null(run: &ServerNamed, msgs: Messages) -> Result<Output, OutOfMemory> {
+        Output::new(Target::Null, run, msgs)
     }
 
-    /// Output to the file `name`, not opened yet.
-    pub(crate) fn file(name: &[u8], msgs: Messages) -> Result<Output, OutOfMemory> {
+    /// Output to the file `name`, not opened yet: whenever it is, it is
+    /// taken back from a transfer of `run` writing it under a server's
+    /// name.
+    pub(crate) fn file(
+        name: &[u8],
+        run: &ServerNamed,
+        msgs: Messages,
+    ) -> Result<Output, OutOfMemory> {
         let mut owned = Vec::new();
         owned.try_extend_from_slice(name)?;
         owned.try_push(0)?;
@@ -479,11 +493,12 @@ impl Output {
                 name: FileName::Given(owned),
                 file: None,
             },
+            run,
             msgs,
         )
     }
 
-    fn new(target: Target, msgs: Messages) -> Result<Output, OutOfMemory> {
+    fn new(target: Target, run: &ServerNamed, msgs: Messages) -> Result<Output, OutOfMemory> {
         let stream = Stream {
             target,
             bytes: 0,
@@ -501,7 +516,7 @@ impl Output {
             after_blank: true,
             #[cfg(windows)]
             utf8seq: [0; 5],
-            server_named: None,
+            server_named: run.clone(),
             opened: None,
             taken: None,
             msgs,
@@ -703,6 +718,17 @@ impl Stream {
         let name = name.bytes();
         match fs::open_write(Stream::c_name(name), Keep::Everything, NEW_FILE_MODE) {
             Ok(f) => {
+                // What it holds is a server's, not the start of the
+                // user's download, which nothing is added to.
+                if self.server_named.take_back_file(&f) {
+                    let shown = &name[..name.len() - 1];
+                    self.msgs.error(&[
+                        b"cannot resume '",
+                        shown,
+                        b"': another transfer is writing it under a name a server gave",
+                    ]);
+                    return false;
+                }
                 // The offset resumed from, the file's size only for
                 // `-C -` (`outs->init = config->resume_from`).
                 self.init = from;
@@ -777,10 +803,8 @@ impl Stream {
     /// name a server gave, held for the run, or else taken back from any
     /// transfer that holds it so. False if it could not be held.
     fn opened_now(&mut self) -> bool {
-        if let Some(run) = &self.server_named
-            && let Some(taken) = &self.taken
-        {
-            run.release(&taken.flag);
+        if let Some(taken) = &self.taken {
+            self.server_named.release(&taken.flag);
         }
         // The file it replaces may have been taken back unsaid.
         self.say_taken_back();
@@ -795,14 +819,14 @@ impl Stream {
         let from_server = matches!(name, FileName::FromServer(_));
         let sink = file.get_mut();
         self.opened = fs::status_of(&sink.file).ok().and_then(|s| s.id());
-        let (Some(id), Some(run)) = (self.opened, &self.server_named) else {
+        let Some(id) = self.opened else {
             return true;
         };
         if !from_server {
-            run.take_back(id);
+            self.server_named.take_back(id);
             return true;
         }
-        match run.hold(id) {
+        match self.server_named.hold(id) {
             Ok(flag) => {
                 sink.taken = Some(flag.clone());
                 self.taken = Some(Taken { flag, said: false });
@@ -1025,8 +1049,8 @@ impl Stream {
     /// held could be written, and if it could, the proof that the ETag
     /// may now be written (`EtagSave::commit`).
     pub(crate) fn close(&mut self) -> Result<Closed, stdio::Failed> {
-        if let (Some(run), Some(taken)) = (&self.server_named, &self.taken) {
-            run.release(&taken.flag);
+        if let Some(taken) = &self.taken {
+            self.server_named.release(&taken.flag);
         }
         // Released, it is taken back no more: said now if it was, also
         // when nothing was written after.
@@ -1789,7 +1813,7 @@ mod tests {
     const NULL_DEVICE: &[u8] = if cfg!(windows) { b"NUL" } else { b"/dev/null" };
 
     fn to_terminal() -> Output {
-        let out = Output::file(NULL_DEVICE, quiet()).unwrap();
+        let out = Output::file(NULL_DEVICE, &ServerNamed::new().unwrap(), quiet()).unwrap();
         out.stream().terminal = true;
         out
     }
@@ -1798,7 +1822,7 @@ mod tests {
     /// whether shown or not: an interim response's are forgotten.
     #[test]
     fn counts_the_last_responses_header_lines() {
-        let out = Output::null(quiet()).unwrap();
+        let out = Output::null(&ServerNamed::new().unwrap(), quiet()).unwrap();
         let mut s = out.stream();
         let lines: [&[u8]; 7] = [
             b"HTTP/1.1 100 Continue\r\n",
@@ -1831,7 +1855,7 @@ mod tests {
     fn a_status_line_with_a_colon_is_no_header() {
         let http = Some(Protocol::Http);
         let lines: [&[u8]; 3] = [b"HTTP/1.1 503 Error: later\r\n", b"A: 1\r\n", b"\r\n"];
-        let out = Output::null(quiet()).unwrap();
+        let out = Output::null(&ServerNamed::new().unwrap(), quiet()).unwrap();
         let mut s = out.stream();
         for line in lines {
             assert_eq!(
@@ -1872,7 +1896,7 @@ mod tests {
         let mut s = out.stream();
         s.binary_ok = true;
         assert_eq!(s.body(b"\0"), Write::Accepted);
-        let out = Output::null(quiet()).unwrap();
+        let out = Output::null(&ServerNamed::new().unwrap(), quiet()).unwrap();
         assert_eq!(out.stream().body(b"\0"), Write::Accepted);
     }
 
@@ -1904,7 +1928,12 @@ mod tests {
         let dir = scratch("cd");
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("url-name");
-        let out = Output::file(path.as_os_str().as_encoded_bytes(), quiet()).unwrap();
+        let out = Output::file(
+            path.as_os_str().as_encoded_bytes(),
+            &ServerNamed::new().unwrap(),
+            quiet(),
+        )
+        .unwrap();
         {
             let mut s = out.stream();
             s.show_headers = true;
@@ -1947,7 +1976,12 @@ mod tests {
         );
         assert!(!dir.join("moved").exists() && !path.exists());
         // A second time the name is taken: the file stays.
-        let out = Output::file(path.as_os_str().as_encoded_bytes(), quiet()).unwrap();
+        let out = Output::file(
+            path.as_os_str().as_encoded_bytes(),
+            &ServerNamed::new().unwrap(),
+            quiet(),
+        )
+        .unwrap();
         out.stream().name_from_header =
             Some(FromHeader::new(Some(dir.as_os_str().as_encoded_bytes())).unwrap());
         let line = b"Content-Disposition: inline; filename=final\r\n";
@@ -1973,7 +2007,12 @@ mod tests {
         std::fs::write(&path, b"precious").unwrap();
         let http = Some(Protocol::Http);
         let setup = || {
-            let out = Output::file(path.as_os_str().as_encoded_bytes(), quiet()).unwrap();
+            let out = Output::file(
+                path.as_os_str().as_encoded_bytes(),
+                &ServerNamed::new().unwrap(),
+                quiet(),
+            )
+            .unwrap();
             {
                 let mut s = out.stream();
                 s.show_headers = true;
@@ -2045,7 +2084,12 @@ mod tests {
     fn a_resume_short_of_the_end_starts_at_its_offset() {
         let path = scratch("resumed-short");
         std::fs::write(&path, b"abcde").unwrap();
-        let out = Output::file(path.as_os_str().as_encoded_bytes(), quiet()).unwrap();
+        let out = Output::file(
+            path.as_os_str().as_encoded_bytes(),
+            &ServerNamed::new().unwrap(),
+            quiet(),
+        )
+        .unwrap();
         let mut s = out.stream();
         assert!(s.open_to_append(2));
         assert_eq!(s.start(), 2);
@@ -2060,7 +2104,12 @@ mod tests {
     fn throws_away_or_keeps_what_an_attempt_wrote() {
         let path = scratch("retried");
         std::fs::write(&path, b"held").unwrap();
-        let out = Output::file(path.as_os_str().as_encoded_bytes(), quiet()).unwrap();
+        let out = Output::file(
+            path.as_os_str().as_encoded_bytes(),
+            &ServerNamed::new().unwrap(),
+            quiet(),
+        )
+        .unwrap();
         let mut s = out.stream();
         assert!(s.open_to_append(4));
         assert_eq!(s.start(), 4);
@@ -2081,7 +2130,12 @@ mod tests {
         // was cut, not where the last write left off.
         drop(s);
         let path = scratch("retried-new");
-        let out = Output::file(path.as_os_str().as_encoded_bytes(), quiet()).unwrap();
+        let out = Output::file(
+            path.as_os_str().as_encoded_bytes(),
+            &ServerNamed::new().unwrap(),
+            quiet(),
+        )
+        .unwrap();
         let mut s = out.stream();
         assert_eq!(s.body(b"partial"), Write::Accepted);
         assert!(s.throw_away());
@@ -2093,7 +2147,7 @@ mod tests {
     /// What is kept may end only before C's largest offset.
     #[test]
     fn keeps_up_to_the_largest_offset() {
-        let out = Output::null(quiet()).unwrap();
+        let out = Output::null(&ServerNamed::new().unwrap(), quiet()).unwrap();
         let mut s = out.stream();
         let max = i64::MAX as u64;
         (s.init, s.bytes) = (max - 5, 4);
@@ -2106,7 +2160,7 @@ mod tests {
     /// device keeps it.
     #[test]
     fn throws_away_only_from_a_regular_file() {
-        let out = Output::file(NULL_DEVICE, quiet()).unwrap();
+        let out = Output::file(NULL_DEVICE, &ServerNamed::new().unwrap(), quiet()).unwrap();
         let mut s = out.stream();
         assert_eq!(s.body(b"abc"), Write::Accepted);
         assert!(s.throw_away());
@@ -2121,7 +2175,12 @@ mod tests {
         let dir = scratch("removable");
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("out");
-        let out = Output::file(path.as_os_str().as_encoded_bytes(), quiet()).unwrap();
+        let out = Output::file(
+            path.as_os_str().as_encoded_bytes(),
+            &ServerNamed::new().unwrap(),
+            quiet(),
+        )
+        .unwrap();
         let mut s = out.stream();
         assert!(matches!(s.body(b"part"), Write::Accepted));
         assert!(s.close().is_ok());
@@ -2250,7 +2309,12 @@ mod tests {
     /// terminal or not.
     fn shown(lines: &[&[u8]], protocol: Option<Protocol>, styled: bool) -> Vec<u8> {
         let path = scratch(&format!("{protocol:?}-{styled}"));
-        let out = Output::file(path.as_os_str().as_encoded_bytes(), quiet()).unwrap();
+        let out = Output::file(
+            path.as_os_str().as_encoded_bytes(),
+            &ServerNamed::new().unwrap(),
+            quiet(),
+        )
+        .unwrap();
         {
             let mut s = out.stream();
             s.show_headers = true;
@@ -2279,7 +2343,7 @@ mod tests {
         let name = path.as_os_str().as_encoded_bytes();
         let stdout = Stdout::new().unwrap();
         for (fresh, line) in [(true, &b"A: 1\r\n"[..]), (false, b"B: 2\r\n")] {
-            let out = Output::null(quiet()).unwrap();
+            let out = Output::null(&ServerNamed::new().unwrap(), quiet()).unwrap();
             assert!(
                 out.dump_to(name, fresh, &stdout, &ServerNamed::new().unwrap())
                     .is_ok()
@@ -2292,7 +2356,7 @@ mod tests {
         }
         assert_eq!(std::fs::read(&path).unwrap(), b"A: 1\r\nB: 2\r\n");
         std::fs::remove_file(&path).unwrap();
-        let out = Output::null(quiet()).unwrap();
+        let out = Output::null(&ServerNamed::new().unwrap(), quiet()).unwrap();
         let missing = scratch("no/such/dir");
         assert!(matches!(
             out.dump_to(
@@ -2303,6 +2367,41 @@ mod tests {
             ),
             Err(DumpFailed::Open)
         ));
+    }
+
+    /// A download is not resumed onto a file a server named for another
+    /// transfer of the run, whose bytes are not the start of it: the file
+    /// is taken back, nothing is added to it, and the resume fails, said.
+    /// One no transfer holds is.
+    #[test]
+    fn a_server_named_file_is_not_resumed_onto() {
+        let path = scratch("resume-taken");
+        let _ = std::fs::remove_file(&path);
+        let name = path.as_os_str().as_encoded_bytes();
+        let run = ServerNamed::new().unwrap();
+        let said = crate::msgs::captured(|msgs| {
+            let served = Output::file(name, &run, msgs).unwrap();
+            {
+                let mut s = served.stream();
+                let Target::File { name: n, .. } = &mut s.target else {
+                    unreachable!("made a file");
+                };
+                *n = FileName::FromServer(std::mem::take(n.bytes_mut()));
+                assert_eq!(s.body(b"server's"), Write::Accepted);
+                assert!(s.flush().is_ok());
+            }
+            let out = Output::file(name, &run, msgs).unwrap();
+            assert!(!out.stream().open_to_append(8));
+            assert!(!out.stream().is_open_file());
+            let mut s = served.stream();
+            assert!(s.taken_back());
+            assert!(s.close().is_ok());
+            // Held by none now.
+            assert!(out.stream().open_to_append(8));
+        });
+        assert!(said.contains("curl: cannot resume '"), "{said}");
+        assert_eq!(std::fs::read(&path).unwrap(), b"server's");
+        std::fs::remove_file(&path).unwrap();
     }
 
     /// A header dump opened under the name the user gave takes its file
@@ -2316,19 +2415,18 @@ mod tests {
         let name = path.as_os_str().as_encoded_bytes();
         let run = ServerNamed::new().unwrap();
         let said = crate::msgs::captured(|msgs| {
-            let served = Output::file(name, msgs).unwrap();
+            let served = Output::file(name, &run, msgs).unwrap();
             {
                 let mut s = served.stream();
                 let Target::File { name: n, .. } = &mut s.target else {
                     unreachable!("made a file");
                 };
                 *n = FileName::FromServer(std::mem::take(n.bytes_mut()));
-                s.server_named = Some(run.clone());
                 assert_eq!(s.body(b"server's"), Write::Accepted);
                 assert!(s.flush().is_ok());
                 assert!(!s.taken_back());
             }
-            let out = Output::null(msgs).unwrap();
+            let out = Output::null(&run, msgs).unwrap();
             let stdout = Stdout::new().unwrap();
             assert!(out.dump_to(name, true, &stdout, &run).is_ok());
             let mut s = served.stream();
@@ -2359,14 +2457,13 @@ mod tests {
         let name = path.as_os_str().as_encoded_bytes();
         let run = ServerNamed::new().unwrap();
         let said = crate::msgs::captured(|msgs| {
-            let served = Output::file(name, msgs).unwrap();
+            let served = Output::file(name, &run, msgs).unwrap();
             {
                 let mut s = served.stream();
                 let Target::File { name: n, .. } = &mut s.target else {
                     unreachable!("made a file");
                 };
                 *n = FileName::FromServer(std::mem::take(n.bytes_mut()));
-                s.server_named = Some(run.clone());
                 assert_eq!(s.body(b"server's"), Write::Accepted);
                 assert!(s.flush().is_ok());
                 assert!(!s.taken_back());
@@ -2401,7 +2498,7 @@ mod tests {
     #[test]
     fn dumps_headers_short_to_a_full_device() {
         let stdout = Stdout::new().unwrap();
-        let out = Output::null(quiet()).unwrap();
+        let out = Output::null(&ServerNamed::new().unwrap(), quiet()).unwrap();
         assert!(
             out.dump_to(b"/dev/full", true, &stdout, &ServerNamed::new().unwrap())
                 .is_ok()
@@ -2426,13 +2523,13 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn remembers_a_failed_write() {
-        let out = Output::file(b"/dev/full", quiet()).unwrap();
+        let out = Output::file(b"/dev/full", &ServerNamed::new().unwrap(), quiet()).unwrap();
         let mut s = out.stream();
         assert!(s.create());
         assert!(!s.failed());
         assert_eq!(s.body(&[b'x'; 16384]), Write::Took(0));
         assert!(s.failed());
-        let out = Output::file(NULL_DEVICE, quiet()).unwrap();
+        let out = Output::file(NULL_DEVICE, &ServerNamed::new().unwrap(), quiet()).unwrap();
         let mut s = out.stream();
         assert_eq!(s.body(&[b'x'; 16384]), Write::Accepted);
         assert!(!s.failed());
@@ -2475,7 +2572,12 @@ mod tests {
     fn writes_a_linked_location_as_c_does() {
         let written = |value: &[u8], vte: Option<&[u8]>| {
             let path = scratch("linked");
-            let out = Output::file(path.as_os_str().as_encoded_bytes(), quiet()).unwrap();
+            let out = Output::file(
+                path.as_os_str().as_encoded_bytes(),
+                &ServerNamed::new().unwrap(),
+                quiet(),
+            )
+            .unwrap();
             {
                 let mut s = out.stream();
                 assert!(s.create());
@@ -2569,7 +2671,7 @@ mod tests {
                     }
                 }
             }
-            let out = Output::null(quiet()).unwrap();
+            let out = Output::null(&ServerNamed::new().unwrap(), quiet()).unwrap();
             let mut s = out.stream();
             s.name_from_header = Some(FromHeader::new(Some(b"dir")).unwrap());
             s.show_headers = show;

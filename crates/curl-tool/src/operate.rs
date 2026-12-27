@@ -1169,9 +1169,9 @@ fn create<'a, 'l>(run: &Shared<'_, '_>, item: Item<'a, '_, 'l>) -> Made<'a, 'l> 
         (output, _) => output,
     };
     let made = match output {
-        Output::Null => output::Output::null(msgs),
-        _ if to_stdout => output::Output::stdout(run.stdout, msgs),
-        Output::File(name) => output::Output::file(name, msgs),
+        Output::Null => output::Output::null(&run.server_named, msgs),
+        _ if to_stdout => output::Output::stdout(run.stdout, &run.server_named, msgs),
+        Output::File(name) => output::Output::file(name, &run.server_named, msgs),
         Output::Unset | Output::Stdout | Output::Remote => unreachable!("standard output"),
     };
     let Ok(out) = made else {
@@ -1372,7 +1372,6 @@ fn create<'a, 'l>(run: &Shared<'_, '_>, item: Item<'a, '_, 'l>) -> Made<'a, 'l> 
         stream.no_buffer = op.no_buffer;
         stream.clobber = op.clobber;
         stream.etag_save = etag_save;
-        stream.server_named = Some(run.server_named.clone());
         // `--remote-header-name` names only a file `--remote-name` names
         // (`setup_header_cb`).
         if op.remote_header_name && output_is_remote {
@@ -4926,7 +4925,7 @@ mod tests {
             stdin: OnceCell::new(),
             library_text: OnceCell::new(),
         };
-        let out = output::Output::null(msgs).unwrap();
+        let out = output::Output::null(&run.server_named, msgs).unwrap();
         let post = op.post.as_deref().filter(|_| !op.get);
         let upload = op.nodes.first().and_then(|n| match n.upload {
             Upload::File(file) => Some(file),
@@ -5594,8 +5593,12 @@ mod tests {
         );
         let path = &path.0;
         std::fs::write(path, b"held").unwrap();
-        let out =
-            output::Output::file(path.as_os_str().as_encoded_bytes(), Messages::new()).unwrap();
+        let out = output::Output::file(
+            path.as_os_str().as_encoded_bytes(),
+            &output::ServerNamed::new().unwrap(),
+            Messages::new(),
+        )
+        .unwrap();
         assert!(out.stream().open_to_append(4));
         let mut op = Operation {
             resume: Some(Resume::FromOutput),
@@ -5680,7 +5683,12 @@ mod tests {
         // so the harness's output gets none of it.
         let out_file = Removed(path.with_extension("out"));
         let stdout = Stdout::to(std::fs::File::create(&out_file.0).unwrap());
-        let to_stdout = output::Output::stdout(&stdout, Messages::new()).unwrap();
+        let to_stdout = output::Output::stdout(
+            &stdout,
+            &output::ServerNamed::new().unwrap(),
+            Messages::new(),
+        )
+        .unwrap();
         assert_eq!(
             to_stdout.stream().body(b"x"),
             curl_core::handler::Write::Accepted

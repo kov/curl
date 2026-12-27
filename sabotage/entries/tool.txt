@@ -2140,11 +2140,9 @@ file: crates/curl-tool/src/output.rs
 witness: curl-tool output::tests::a_dump_file_is_taken_back_from_a_server_named_one
 features: debug-hooks
 --- old
-        if let Some(id) = fs::status_of(file).ok().and_then(|s| s.id()) {
-            self.take_back(id);
-        }
+            .is_some_and(|id| self.take_back(id))
 --- new
-        let _ = file;
+            .is_some_and(|_| false)
 
 === a server-named transfer taken back says so again at each failed write and at its close
 file: crates/curl-tool/src/output.rs
@@ -2382,3 +2380,11 @@ features: debug-hooks
     let terminal = to_stdout && output_expected(url, upload.is_some()) && stdout_is_terminal();
 --- new
     let terminal = output_expected(url, upload.is_some()) && stdout_is_terminal();
+
+=== a download is resumed onto a file a server named for another transfer
+file: crates/curl-tool/src/output.rs
+witness: curl-tool output::tests::a_server_named_file_is_not_resumed_onto
+--- old
+                if self.server_named.take_back_file(&f) {
+--- new
+                if self.server_named.take_back_file(&f) && false {

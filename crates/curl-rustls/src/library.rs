@@ -203,6 +203,10 @@ pub(crate) trait Conn: Send {
     /// (`rustls_connection_get_peer_certificate`,
     /// `rustls_certificate_get_der`): none past the last.
     fn peer_cert(&self, i: usize) -> Option<&[u8]>;
+    /// The public key the peer proved to hold in the handshake, as the DER
+    /// of its SubjectPublicKeyInfo: its certificate's as the library itself
+    /// reads it. None without a certificate it can read.
+    fn peer_key(&self) -> Option<Vec<u8>>;
 }
 
 /// What a read or write of the connection answers the library.

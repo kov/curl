@@ -304,6 +304,67 @@ fn a_server_not_vouched_for_fails_verification() {
     assert_eq!(r, Ok(Handshake::Done), "{:#?}", kept.notes.0);
 }
 
+/// The peer's key must be the one pinned, by its hash or as a file of it,
+/// whether or not the peer is verified, over TLS 1.3 and 1.2: another
+/// key fails the handshake as not the one pinned.
+#[test]
+#[cfg_attr(miri, ignore)]
+fn the_pinned_key_must_be_the_peer_s() {
+    let pki = pki(&["localhost"]);
+    let file = |name: &str, key: &KeyPair| {
+        let path = std::env::temp_dir().join(format!("curl-rustls-{name}-{}", std::process::id()));
+        std::fs::write(&path, key.public_key_pem()).unwrap();
+        path.to_str().unwrap().as_bytes().to_vec()
+    };
+    let own = file("own-key", &KeyPair::from_pem(&pki.key).unwrap());
+    let other = file("other-key", &KeyPair::generate().unwrap());
+    let handshake = |pin: &[u8], verify: bool, tls12: bool| {
+        let mut server = serve(&pki, &[]);
+        let ca = pki.ca.clone().into_bytes();
+        let pin = pin.to_vec();
+        let id = identity(move |id| {
+            id.options.ca_blob = CaSetting::Given(ca);
+            id.options.pinned_key = Some(pin);
+            id.verify_peer = verify;
+            id.verify_host = verify;
+            if tls12 {
+                id.options.max_version = curl_core::options::TlsMaxVersion::Tls1_2;
+            }
+        });
+        let mut s = session(&id, b"localhost", Alpn::None);
+        let mut kept = Kept::new();
+        let r = shake(&mut s, &id, &mut kept, &Wire::default(), &mut server);
+        (r, kept.notes.0)
+    };
+    let mut hash = None;
+    for (verify, tls12) in [(true, false), (true, true), (false, false), (false, true)] {
+        let case = (verify, tls12);
+        let (r, said) = handshake(&own, verify, tls12);
+        assert_eq!(r, Ok(Handshake::Done), "{case:?}: {said:#?}");
+        for wrong in [
+            &other[..],
+            b"sha256//AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+        ] {
+            let (r, said) = handshake(wrong, verify, tls12);
+            assert_eq!(r, Err(ErrorKind::SslPinnedpubkeynotmatch), "{case:?}");
+            assert_eq!(
+                lines(&said, "fail: "),
+                ["fail: SslPinnedpubkeynotmatch: SSL: public key does not match pinned public key"],
+                "{case:?}"
+            );
+            let said = lines(&said, "info:  public key hash: ");
+            hash = said.first().map(|l| (*l).to_owned()).or(hash);
+        }
+    }
+    let hash = hash.expect("a hash compared is said");
+    let pin = hash.strip_prefix("info:  public key hash: ").unwrap();
+    let (r, said) = handshake(pin.as_bytes(), false, false);
+    assert_eq!(r, Ok(Handshake::Done), "{said:#?}");
+    for path in [own, other] {
+        std::fs::remove_file(String::from_utf8(path).unwrap()).unwrap();
+    }
+}
+
 /// Each pair of `CURLOPT_SSL_VERIFYPEER` and `CURLOPT_SSL_VERIFYHOST`
 /// against a certificate the CA vouched for under another name: the name
 /// is checked with the chain, whatever the host option says, and neither

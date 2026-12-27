@@ -1277,6 +1277,16 @@ All tests are in `crates/curl-core/src/proto/ftp/tests.rs`.
   (`crates/curl-tool/src/bin/curlinfo.rs`), and by the suite's tests needing `md5` or `sha256`
   on the Rustls leg.
 
+## A pin C's Rustls build cannot check
+
+- **A pinned public key is checked over Rustls.** C's Rustls backend has no pinning: it does not
+  claim `SSLSUPP_PINNEDPUBKEY`, and `CURLOPT_PINNEDPUBLICKEY` answers `CURLE_NOT_BUILT_IN`. Here
+  it is taken, for the server and an HTTPS proxy, by hash or by file, and compared with the key the
+  handshake's signature was verified with, as Rustls itself reads it from the certificate, whether
+  or not the peer is verified: another key fails the transfer with 90. Read from
+  `lib/vtls/rustls.c` and `lib/setopt.c`. Pinned by `the_pinned_key_must_be_the_peer_s`
+  (`crates/curl-rustls/src/tests/real.rs`).
+
 ## Files C empties before it knows their name
 
 - **`-O -J` empties no file while the server may still name another.** A response whose

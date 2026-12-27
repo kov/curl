@@ -31,6 +31,7 @@ use rustls::pki_types::{
     CertificateDer, CertificateRevocationListDer, EchConfigListBytes, PrivateKeyDer, ServerName,
     UnixTime,
 };
+use rustls::server::ParsedCertificate;
 use rustls::sign::{CertifiedKey, SigningKey};
 use rustls::{
     ClientConfig, ClientConnection, DigitallySignedStruct, KeyLog, ProtocolVersion, RootCertStore,
@@ -576,5 +577,11 @@ impl crate::library::Conn for Conn {
             .peer_certificates()
             .and_then(|c| c.get(i))
             .map(|c| c.as_ref())
+    }
+
+    fn peer_key(&self) -> Option<Vec<u8>> {
+        let leaf = self.0.peer_certificates()?.first()?;
+        let cert = ParsedCertificate::try_from(leaf).ok()?;
+        Some(cert.subject_public_key_info().as_ref().to_vec())
     }
 }

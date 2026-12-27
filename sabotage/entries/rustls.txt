@@ -127,3 +127,12 @@ witness: curl-rustls tests::a_full_read_leaves_the_text_pending
         self.data_in_pending && self.conn().unread()
 --- new
         self.data_in_pending
+
+=== the whole certificate is compared with the pinned key
+file: crates/curl-rustls/src/rustls.rs
+witness: curl-rustls tests::real::the_pinned_key_must_be_the_peer_s
+--- old
+        Some(cert.subject_public_key_info().as_ref().to_vec())
+--- new
+        let _ = cert;
+        Some(leaf.as_ref().to_vec())

@@ -104,6 +104,22 @@ fn shake(
     shake_with(world, id, b"server-hello")
 }
 
+/// A peer whose certificate the library cannot read a key from matches no
+/// pinned key.
+#[test]
+fn a_peer_without_a_key_fails_the_pin() {
+    let id = identity(|id| id.options.pinned_key = Some(b"sha256//x=".to_vec()));
+    let (r, notes, _) = shake(World::one_round(), &id);
+    assert_eq!(r, Err(ErrorKind::SslPinnedpubkeynotmatch));
+    assert!(
+        has(
+            &notes,
+            "fail: SslPinnedpubkeynotmatch: rustls: failed to read the peer's public key"
+        ),
+        "{notes:#?}"
+    );
+}
+
 fn has(notes: &[String], line: &str) -> bool {
     notes.iter().any(|n| n == line)
 }

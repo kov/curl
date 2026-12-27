@@ -117,17 +117,12 @@ fn an_option_that_narrows_trust_is_never_ignored() {
         (
             vec!["--pinnedpubkey", pin],
             no("a pinned public key"),
-            rustls,
+            false,
         ),
         (
             vec!["--proxy-pinnedpubkey", pin],
             no("a pinned public key"),
-            rustls,
-        ),
-        (
-            vec!["-k", "--pinnedpubkey", pin],
-            no("a pinned public key"),
-            rustls,
+            false,
         ),
         (
             vec!["--sigalgs", "ECDSA+SHA256"],

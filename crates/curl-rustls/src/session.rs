@@ -20,7 +20,7 @@ use curl_core::tls::{
 use curl_core::tls::{Checked, PeerName, Residual, Residuals, Shaken, TlsCx, VerifiedBy};
 
 use crate::files::{self, Read};
-use crate::library::{Call, Conn as _, Errno, Plain, Rustls, TLS1_2, TLS1_3};
+use crate::library::{Call, Conn, Errno, Plain, Rustls, TLS1_2, TLS1_3};
 use crate::result::Code;
 
 /// Where a connection's handshake is (`ssl_connection_state`), by C's
@@ -850,7 +850,7 @@ impl<G: Rustls> Session<G> {
                     return Ok(Shaken::Waiting(On::Send.into()));
                 }
                 self.complete(io)?;
-                let checked = checked(io)?;
+                let checked = checked(self.conn.as_ref(), io)?;
                 self.state = State::Complete;
                 return Ok(Shaken::Done(checked));
             }
@@ -954,14 +954,29 @@ fn copy_blob(
 }
 
 /// The peer checked as its handshake ends: the library matched its name
-/// with its chain, or, verifying neither, neither. No key is pinned, which
-/// the library has no support for.
-fn checked(io: &mut TlsCx<'_>) -> Result<Checked, ErrorKind> {
-    let Pin::NotAsked(pin) = pin::of(io) else {
-        return Err(io.fail(
-            ErrorKind::NotBuiltIn,
-            format_args!("rustls: no pinned public key support"),
-        ));
+/// with its chain, or, verifying neither, neither. The key it proved to
+/// hold is the one pinned, if one is, whether or not it is verified.
+fn checked<C: Conn>(conn: Option<&C>, io: &mut TlsCx<'_>) -> Result<Checked, ErrorKind> {
+    let pin = match pin::of(io) {
+        Pin::NotAsked(pin) => pin,
+        Pin::Asked(ask) => {
+            let Some(key) = conn.and_then(Conn::peer_key) else {
+                return Err(io.fail(
+                    ErrorKind::SslPinnedpubkeynotmatch,
+                    format_args!("rustls: failed to read the peer's public key"),
+                ));
+            };
+            match ask.check(io, &key) {
+                Ok(pin) => pin,
+                Err(kind @ ErrorKind::SslPinnedpubkeynotmatch) => {
+                    return Err(io.fail(
+                        kind,
+                        format_args!("SSL: public key does not match pinned public key"),
+                    ));
+                }
+                Err(kind) => return Err(kind),
+            }
+        }
     };
     let residuals = Residuals::NONE.host_check_follows_chain(io);
     // The verifier, set with the server's name where the peer is
@@ -982,7 +997,7 @@ impl<G: Rustls> TlsSession for Session<G> {
     /// session's settings, which do not change.
     fn handshake(&mut self, io: &mut TlsIo<'_>) -> Result<Shaken, ErrorKind> {
         if self.state == State::Complete {
-            return Ok(Shaken::Done(checked(io)?));
+            return Ok(Shaken::Done(checked(self.conn.as_ref(), io)?));
         }
         self.connect(io)
     }

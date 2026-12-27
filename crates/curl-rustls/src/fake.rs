@@ -447,6 +447,10 @@ impl library::Conn for FakeConn {
     fn peer_cert(&self, i: usize) -> Option<&[u8]> {
         self.w().certs.get(i).copied()
     }
+
+    fn peer_key(&self) -> Option<Vec<u8>> {
+        self.w().certs.first().map(|c| [b"key of ", *c].concat())
+    }
 }
 
 impl Drop for FakeConn {

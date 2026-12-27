@@ -72,15 +72,15 @@ impl Rustls {
 /// What C's Rustls build has (`Curl_ssl_rustls.supports`): a CA blob,
 /// HTTPS proxies, a cipher list and TLS 1.3's suites, the chain reported
 /// a revocation list and Encrypted Client Hello, whose HPKE the provider
-/// here, aws-lc-rs's, always has. Not a CA path, the CA cache, pinning, the
-/// context callback, curves, signature algorithms, an issuer, the
+/// here, aws-lc-rs's, always has; and a pinned key, which C's lacks. Not a
+/// CA path, the CA cache, the context callback, curves, signature algorithms, an issuer, the
 /// stapled status (no `cert_status_request`) or engines.
 pub(crate) const SUPPORT: TlsSupport = TlsSupport {
     ca_path: false,
     ca_blob: true,
     ca_cache: false,
     cert_info: true,
-    pinned_key: false,
+    pinned_key: true,
     context_handler: false,
     https_proxy: true,
     ciphers: true,

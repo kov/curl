@@ -53,7 +53,7 @@ file: crates/curl-core/src/proto/smtp.rs
 witness: curl-core proto::smtp::tests::over_the_wire::an_address_with_a_line_end_is_refused
 features: test-util
 --- old
-    if given.iter().any(|&b| b == b'\r' || b == b'\n') {
+    if ends_line(given) {
 --- new
     if given.iter().any(|&b| b == b'\0') {
 

@@ -632,3 +632,13 @@ witness: curl-core proto::ssh::tests::a_resumed_download_gives_the_rest_of_the_f
         let size = stated.unwrap_or(0);
 --- new
         let size = part.1.unwrap_or(0);
+
+=== a listing over libssh never gives the others their turn
+file: crates/curl-core/src/proto/ssh/mod.rs
+witness: curl-core proto::ssh::tests::a_long_listing_gives_the_others_their_turn
+features: test-util
+--- old
+        self.entry_read(cx);
+        // An entry libssh read with no name
+--- new
+        // An entry libssh read with no name

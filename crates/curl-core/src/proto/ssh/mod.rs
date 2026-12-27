@@ -643,6 +643,9 @@ fn sftp_failure(status: SftpStatus) -> ErrorKind {
 /// A mode's type bits, and a link's (`SSH_S_IFMT`, `SSH_S_IFLNK`).
 const S_IFMT: u32 = 0o170_000;
 const S_IFLNK: u32 = 0o120_000;
+/// The most directory entries a listing's step reads before it gives the
+/// others their turn (`SFTP_READDIR_MAX_ENTRIES`).
+const SFTP_READDIR_MAX_ENTRIES: u32 = 1000;
 
 /// A transfer over SCP or SFTP (`struct SSHPROTO` and the request's
 /// state).
@@ -1146,6 +1149,11 @@ impl Request {
                     sc.next = None;
                     sc.to(cx, State::Stop);
                 }
+            }
+            // A state that gave the others their turn ends the run as one
+            // that waits does.
+            if std::mem::take(&mut self.yielded) {
+                flow = Flow::Again;
             }
             if flow == Flow::Again || sc.state == State::Stop {
                 break;
@@ -1759,6 +1767,19 @@ impl Request {
         sc.to(cx, State::SftpReaddir);
     }
 
+    /// A directory entry was read, over either library. A server sending
+    /// them faster than they are read never has a call wait: every so many
+    /// the step ends, to run again at once, so that the transfer's timeout
+    /// is checked and other transfers run.
+    fn entry_read<H: Host>(&mut self, cx: &mut StepCx<'_, H>) {
+        self.readdir_count += 1;
+        if self.readdir_count >= SFTP_READDIR_MAX_ENTRIES {
+            self.readdir_count = 0;
+            self.yielded = true;
+            cx.mark_dirty();
+        }
+    }
+
     /// `SSH_SFTP_READDIR`: the next entry, its name alone for a list of
     /// names, else its `ls -l` line, a link's target to add to it.
     fn sftp_readdir<H: Host>(&mut self, cx: &mut StepCx<'_, H>, sc: &mut SshConn) {
@@ -1785,6 +1806,7 @@ impl Request {
             sc.to(cx, State::SftpReaddirDone);
             return;
         };
+        self.entry_read(cx);
         // An entry libssh read with no name, as from a server answering
         // the SFTP init with a newer version than it parses, fails.
         let Some(name) = attrs.name.as_deref() else {

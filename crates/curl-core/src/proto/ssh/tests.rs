@@ -1263,6 +1263,35 @@ fn a_listing_s_nameless_entry_fails_it() {
     );
 }
 
+/// A listing whose entries come as fast as they are read ends its step
+/// every 1000 entries, run again at once, and lists them all: as names,
+/// as `ls -l` lines, and as links.
+#[test]
+fn a_long_listing_gives_the_others_their_turn() {
+    for (list_only, link) in [(true, false), (false, false), (false, true)] {
+        let w = world_with(&[], |w| {
+            w.trace_ssh = true;
+            for i in 0..2500 {
+                let path = format!("/d/f{i:04}").into_bytes();
+                if link {
+                    w.links.push((path, b"to".to_vec()));
+                } else {
+                    w.files.push((path, b"abc".to_vec()));
+                }
+            }
+        });
+        let (result, body, said, _) = run_in(&w, "sftp://u@127.0.0.1:PORT/d/", |o| {
+            o.line.make_mut().unwrap().list_only = list_only;
+        });
+        let case = (list_only, link);
+        assert_eq!(result, Ok(()), "{case:?}: {said}");
+        assert_eq!(body.iter().filter(|&&b| b == b'\n').count(), 2500);
+        let listing = &said[said.find("[SSH_SFTP_READDIR").unwrap()..];
+        let cut = listing.matches("statemachine() -> 0, block=1\n").count();
+        assert_eq!(cut, 2, "{case:?}: {listing}");
+    }
+}
+
 /// A range asks for its part of the file only.
 #[test]
 fn a_range_reads_its_part() {

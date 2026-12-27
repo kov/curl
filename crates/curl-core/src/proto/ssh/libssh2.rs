@@ -307,10 +307,6 @@ fn scp_closed(_: Closed) -> Ran {
     Ok(())
 }
 
-/// The most directory entries a listing's step reads before it gives the
-/// others their turn (`SFTP_READDIR_MAX_ENTRIES`).
-const SFTP_READDIR_MAX_ENTRIES: u32 = 1000;
-
 /// The failure a failed SFTP call's status makes
 /// (`sftp_libssh2_error_to_CURLE`): `LIBSSH2_FX_OK`, the server having
 /// said nothing of it, is a failure too, of SSH's.
@@ -2363,15 +2359,7 @@ impl Request {
             }
             Ok(Some(entry)) => entry,
         };
-        // A server sending entries faster than they are read never has a
-        // call wait: every so many the step ends, to run again at once, so
-        // the transfer's timeout is checked and other transfers run.
-        self.readdir_count += 1;
-        if self.readdir_count >= SFTP_READDIR_MAX_ENTRIES {
-            self.readdir_count = 0;
-            self.yielded = true;
-            cx.mark_dirty();
-        }
+        self.entry_read(cx);
         if list_only {
             let name = copy(entry.name)?;
             self.base.pipeline.body(cx, &name)?;

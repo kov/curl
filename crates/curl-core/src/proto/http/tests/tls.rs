@@ -1493,6 +1493,25 @@ fn a_transfer_checking_the_peer_s_status_resumes_no_session() {
     assert_eq!(backend.log().resumed, 0, "kept, never resumed");
 }
 
+/// A transfer given a revocation list, for its peer or for its HTTPS
+/// proxy, resumes no session it kept: a resumed handshake shows no
+/// certificate to look up in it, and the list may name the peer's by now.
+#[test]
+fn a_transfer_with_a_revocation_list_resumes_no_session() {
+    let (backend, libraries) = ticketing();
+    let talks = answering(3);
+    let refs: Vec<&Conversation> = talks.iter().collect();
+    let mut m = serving(Peer::Accepts, &refs);
+    for (i, talk) in talks.iter().enumerate() {
+        let got = get_tls(&mut m, &libraries, "/", talk.clone(), |o| {
+            o.limits.reuse.fresh = true;
+            o.tls.options.make_mut().unwrap().crl_file = Some(b"crl.pem".to_vec());
+        });
+        assert_eq!(got.result, Ok(()), "transfer {i}");
+    }
+    assert_eq!(backend.log().resumed, 0, "kept, never resumed");
+}
+
 /// The cache traces what it does under `ssls`, as C traces it.
 #[test]
 fn the_session_cache_traces_its_uses() {

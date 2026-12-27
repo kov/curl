@@ -728,10 +728,9 @@ witness: curl-core conn::quic::tests::a_quic_check_made_for_another_session_fail
 file: crates/curl-core/src/tls.rs
 witness: curl-core proto::http::tests::tls::a_transfer_checking_the_peer_s_status_resumes_no_session
 --- old
-        if self.peer.identity().options.verify_status {
-            return None;
-        }
+        if options.verify_status || options.crl_file.is_some() {
 --- new
+        if options.crl_file.is_some() {
 
 === a session whose handshake is not done is said goodbye
 file: crates/curl-core/src/conn/tls.rs
@@ -1177,3 +1176,11 @@ witness: curl-core conn::tls::tests::a_handshake_waits_as_it_says_or_runs_again_
                 *on = Some(wait);
 --- new
                 let _ = on;
+
+=== the cache gives a session to resume to a transfer with a revocation list
+file: crates/curl-core/src/tls.rs
+witness: curl-core proto::http::tests::tls::a_transfer_with_a_revocation_list_resumes_no_session
+--- old
+        if options.verify_status || options.crl_file.is_some() {
+--- new
+        if options.verify_status {

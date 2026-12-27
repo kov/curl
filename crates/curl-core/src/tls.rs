@@ -1525,7 +1525,9 @@ impl TlsCx<'_> {
 
     /// The session of the connection this one serves, FTP's control
     /// connection's, to resume before any of the cache's
-    /// (`Curl_ssl_get_cf_session`): given once.
+    /// (`Curl_ssl_get_cf_session`): given once. It vouches for the peer as
+    /// that connection does, which looked it up in any revocation list
+    /// named, and some servers take a data connection only with it.
     pub fn take_given_session(&mut self) -> Option<TlsTicket> {
         let given = self.own.given.take()?;
         let now = self.cx.unix_time();
@@ -1535,9 +1537,12 @@ impl TlsCx<'_> {
     /// A session to resume, taken from the transfer's cache
     /// (`Curl_ssl_scache_take`). None where the peer's stapled status is
     /// to be checked, as a resumed session's peer staples none
-    /// (`ossl_init_session_and_alpns`, `gtls_client_init`).
+    /// (`ossl_init_session_and_alpns`, `gtls_client_init`), nor where a
+    /// revocation list is named, which a resumed handshake does not look
+    /// the peer up in.
     pub fn take_session(&mut self) -> Option<TlsTicket> {
-        if self.peer.identity().options.verify_status {
+        let options = &self.peer.identity().options;
+        if options.verify_status || options.crl_file.is_some() {
             return None;
         }
         let now = self.cx.unix_time();

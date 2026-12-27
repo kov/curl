@@ -863,7 +863,9 @@ impl Jar {
                 continue;
             }
             let domain_matches = match co.domain() {
-                None => true,
+                // For an address, whichever: a name is never the host it
+                // was given by.
+                None => is_ip || host.is_empty(),
                 Some(d) if co.tailmatch && !is_ip => tailmatch(d, host),
                 Some(d) => host.eq_ignore_ascii_case(d),
             };

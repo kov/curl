@@ -592,9 +592,25 @@ witness: curl-core proto::http::tests::a_cookie_without_a_domain_is_sent_to_an_e
 file: crates/curl-core/src/cookie.rs
 witness: curl-core cookie::tests::a_cookie_without_a_domain_goes_to_every_address
 --- old
-                None => true,
+                None => is_ip || host.is_empty(),
 --- new
                 None => false,
+
+=== a cookie with no domain goes to a name in its bucket
+file: crates/curl-core/src/cookie.rs
+witness: curl-core cookie::tests::a_cookie_without_a_domain_goes_to_every_address
+--- old
+                None => is_ip || host.is_empty(),
+--- new
+                None => true,
+
+=== a cookie with no domain does not go to an empty host
+file: crates/curl-core/src/cookie.rs
+witness: curl-core proto::http::tests::a_cookie_without_a_domain_is_sent_to_an_empty_host
+--- old
+                None => is_ip || host.is_empty(),
+--- new
+                None => is_ip,
 
 === an address looks for its cookies where a name would
 file: crates/curl-core/src/cookie.rs

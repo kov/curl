@@ -741,8 +741,7 @@ fn matches_hosts_paths_and_security_as_c() {
 
 /// A cookie with no domain, from a cookie file or the application's list,
 /// goes to every host named by an address, IPv4 or IPv6, and to no host
-/// named by a name: it is kept in the bucket every address hashes to
-/// (`cookiehash`). This is curl/curl#24048's behaviour, closed upstream as
+/// named by a name, whichever bucket the name's cookies are in. This is curl/curl#24048's behaviour, closed upstream as
 /// not a bug, and kept on purpose as C has it (DIVERGENCE.md, "Residuals
 /// shared with C").
 #[test]
@@ -772,6 +771,16 @@ fn a_cookie_without_a_domain_goes_to_every_address() {
     for host in [&b"localhost"[..], b"example.com"] {
         assert!(sent(&jar, host, b"/", false).is_empty());
     }
+    let mut beside = 0;
+    for i in 0..500 {
+        let host = format!("www.site{i}.com");
+        beside += usize::from(bucket(Some(host.as_bytes())) == bucket(None));
+        assert!(
+            sent(&jar, host.as_bytes(), b"/", false).is_empty(),
+            "{host}"
+        );
+    }
+    assert!(beside > 0, "a name is looked for in their bucket");
 }
 
 #[test]

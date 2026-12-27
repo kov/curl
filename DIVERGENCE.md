@@ -1887,9 +1887,8 @@ deliberate difference and is the owner's call.
   provider's context is not tested.
 
 - **A cookie with no domain goes to every address.** A cookie a cookie file or
-  `CURLOPT_COOKIELIST` gives without a domain is kept where every address hashes to, and is sent
-  to every host named by an IPv4 or IPv6 address, whichever server it was meant for; to no host
-  named by a name. Reported as curl/curl#24048 and closed upstream as not a bug; kept as C has it
+  `CURLOPT_COOKIELIST` gives without a domain is sent to every host named by an IPv4 or IPv6
+  address, whichever server it was meant for, and here to no host named by a name. Reported as curl/curl#24048 and closed upstream as not a bug; kept as C has it
   by the owner's decision. Measured against the C build with `-b` and a file holding
   `Set-Cookie: nodomain=1; path=/`: both send `Cookie: nodomain=1` to `http://127.0.0.1:<port>/`
   and none to `http://localhost:<port>/`. Pinned by

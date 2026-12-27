@@ -114,3 +114,13 @@ An IPv6 scope is a number whose 0 means both "none given" and "the default"
 (`crates/curl-core/src/conn/mod.rs`, `connect.rs`); a zone that names no interface was once read as
 0 (curl/curl#24381). The fix is an enum: not given, default, a `NonZeroU32` scope, or an unknown
 name, which connects nowhere. No behaviour changes.
+
+## A mail's dot after a bare line feed
+
+To watch for, not to do. SMTP doubles a dot that starts a line of a mail's body, and a line starts
+after a bare LF as after a CRLF (`MailEnd`, `crates/curl-core/src/upload/chain.rs`). A server that
+takes only a CRLF for a line's end does not take that dot out again, so a mail sent from a file with
+Unix line ends could arrive with a dot too many at the start of such a line, and a signature over it
+could fail. If a report of either comes, this is the change to look at: `LineAt::AfterBareLf` is the
+one place that decides it, and `--crlf` (`CURLOPT_CRLF`), which sends every line with a CRLF, avoids
+it. The other ways out are to send each bare LF as a CRLF, or to refuse it.

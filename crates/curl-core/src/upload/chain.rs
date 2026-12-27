@@ -153,23 +153,54 @@ type Stage<'s, H> = dyn FnMut(&mut StepCx<'_, H>, &mut [u8]) -> Result<Readout, 
 /// What ends an SMTP mail body: CRLF, a dot, CRLF (`SMTP_EOB`).
 const MAIL_END: &[u8; 5] = b"\r\n.\r\n";
 
-/// How much of [`MAIL_END`] is matched before a dot is added: a line's
-/// start and its dot (`SMTP_EOB_FIND_LEN`).
-const DOT_AT_START: usize = 3;
+/// What the bytes of a mail's body so far end with (`n_eob`), as far as
+/// the next one's meaning takes it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum LineAt {
+    /// Within a line.
+    Within,
+    /// A CR, which an LF after it ends the line with.
+    Cr,
+    /// The start of a line: the body's, or after a CRLF.
+    Start,
+    /// After an LF with no CR before it: the start of a line to a server
+    /// that takes one for a line's end, and no line's end where the body
+    /// is to end after a CRLF.
+    AfterBareLf,
+    /// The dot that starts a line, to be doubled.
+    Dot,
+}
+
+impl LineAt {
+    fn after(self, b: u8) -> LineAt {
+        match (self, b) {
+            (LineAt::Cr, b'\n') => LineAt::Start,
+            (_, b'\n') => LineAt::AfterBareLf,
+            (_, b'\r') => LineAt::Cr,
+            (LineAt::Start | LineAt::AfterBareLf, b'.') => LineAt::Dot,
+            _ => LineAt::Within,
+        }
+    }
+}
 
 /// A mail body as SMTP's `DATA` sends it (`cr_eob_read`): a dot that
-/// starts a line doubled, and the body ended with a line of a single
-/// dot, after a CRLF of its own unless the body ends with one. What it
-/// gives that it changed waits in its buffer for the reads after; a read
-/// with nothing to change goes on as it is.
+/// starts a line doubled, after a bare LF as after a CRLF, so that a
+/// server that takes either for a line's end finds the body's end only
+/// where it is; and the body ended with a line of a single dot, after a
+/// CRLF of its own unless the body ends with one. What it gives that it
+/// changed waits in its buffer for the reads after; a read with nothing
+/// to change goes on as it is.
+///
+/// A server that takes only a CRLF for a line's end leaves the dot added
+/// after a bare LF in the mail: whether any does is watched for
+/// (`BACKLOG.md`, "A mail's dot after a bare line feed").
 #[derive(Debug)]
 pub(crate) struct MailEnd {
     /// What was changed and not yet given, from `at` on.
     buf: Vec<u8>,
     at: usize,
-    /// How much of [`MAIL_END`] the bytes so far end with (`n_eob`): the
-    /// body's first byte starts a line, as if after a CRLF.
-    matched: usize,
+    /// Where in a line the bytes so far end: the body's first starts one.
+    line: LineAt,
     /// The source ended (`read_eos`).
     read_eos: bool,
     /// The end's line was added (`processed_eos`).
@@ -187,7 +218,7 @@ impl Default for MailEnd {
         MailEnd {
             buf: Vec::new(),
             at: 0,
-            matched: 2,
+            line: LineAt::Start,
             read_eos: false,
             ended: false,
             eos: false,
@@ -231,7 +262,7 @@ impl MailEnd {
             let read = &dest[..got.n];
             if !read.is_empty() {
                 if self.passes(read) {
-                    // Nothing matched and no line's end to start a match:
+                    // Within a line, and no line's end in it:
                     // given as it came, its end said with the next read.
                     return Ok(Readout {
                         n: got.n,
@@ -268,10 +299,10 @@ impl MailEnd {
         &self.buf[self.at..]
     }
 
-    /// Whether `read` goes on unchanged: no part of the end is matched
-    /// and nothing in it starts one.
+    /// Whether `read` goes on unchanged: it goes on within a line, and
+    /// nothing in it may end one.
     fn passes(&self, read: &[u8]) -> bool {
-        self.matched == 0 && !read.contains(&MAIL_END[0])
+        self.line == LineAt::Within && !read.iter().any(|b| matches!(b, b'\r' | b'\n'))
     }
 
     /// Take `read` into the buffer, a dot added before what follows a
@@ -281,25 +312,19 @@ impl MailEnd {
         self.compact();
         // A dot at most for each in the read, and one more before its
         // first byte where the last read ended on a line's starting dot.
-        let carried = usize::from(self.matched >= DOT_AT_START);
+        let carried = usize::from(self.line == LineAt::Dot);
         let dots = read.iter().filter(|&&b| b == b'.').count() + carried;
         self.buf
             .try_reserve(read.len() + dots)
             .map_err(|_| ErrorKind::OutOfMemory)?;
         for &b in read {
-            if self.matched >= DOT_AT_START {
+            if self.line == LineAt::Dot {
                 if let Some(growth) = self.growth {
                     self.growth = Some(growth.checked_sub(1).ok_or(ErrorKind::TooLarge)?);
                 }
                 self.buf.try_push(b'.').expect("reserved");
-                self.matched = 0;
             }
-            if b != MAIL_END[self.matched] {
-                self.matched = 0;
-            }
-            if b == MAIL_END[self.matched] {
-                self.matched += 1;
-            }
+            self.line = self.line.after(b);
             self.buf.try_push(b).expect("reserved");
         }
         Ok(())
@@ -310,10 +335,10 @@ impl MailEnd {
     /// starts with one, or the whole end.
     fn end(&mut self) -> Result<(), OutOfMemory> {
         self.compact();
-        let end: &[u8] = match self.matched {
-            2 => &MAIL_END[2..],
-            DOT_AT_START => b".\r\n.\r\n",
-            _ => MAIL_END,
+        let end: &[u8] = match self.line {
+            LineAt::Start => &MAIL_END[2..],
+            LineAt::Dot => b".\r\n.\r\n",
+            LineAt::Within | LineAt::Cr | LineAt::AfterBareLf => MAIL_END,
         };
         self.buf.try_extend_from_slice(end)?;
         self.ended = true;
@@ -663,18 +688,19 @@ mod tests {
         out
     }
 
-    /// What RFC 5321 makes of `body` (section 4.5.2), as C ends it: each
-    /// dot that starts a line doubled, then a line of a single dot, after
-    /// a CRLF unless the body is empty or ends with one.
+    /// What RFC 5321 makes of `body` (section 4.5.2), a bare LF taken to
+    /// end a line too: each dot that starts a line doubled, then a line of
+    /// a single dot, after a CRLF unless the body is empty or ends with
+    /// one.
     fn stuffed(body: &[u8]) -> Vec<u8> {
         let mut out = Vec::new();
         let mut line_start = true;
-        for (i, &b) in body.iter().enumerate() {
+        for &b in body {
             if b == b'.' && line_start {
                 out.push(b'.');
             }
             out.push(b);
-            line_start = b == b'\n' && i > 0 && body[i - 1] == b'\r';
+            line_start = b == b'\n';
         }
         if !body.is_empty() && !body.ends_with(b"\r\n") {
             out.extend_from_slice(b"\r\n");
@@ -695,7 +721,11 @@ mod tests {
             (b"a\r\n.", b"a\r\n..\r\n.\r\n"),
             (b".a\r\n", b"..a\r\n.\r\n"),
             (b"\r\n.\r\n", b"\r\n..\r\n.\r\n"),
-            (b"a\n.b", b"a\n.b\r\n.\r\n"),
+            (b"a\n.b", b"a\n..b\r\n.\r\n"),
+            (b"a\n.", b"a\n..\r\n.\r\n"),
+            (b"a\n.\nb", b"a\n..\nb\r\n.\r\n"),
+            (b"a\n.\r\nb", b"a\n..\r\nb\r\n.\r\n"),
+            (b"a\r.b", b"a\r.b\r\n.\r\n"),
             (b"a\r\n..b", b"a\r\n...b\r\n.\r\n"),
         ] {
             assert_eq!(ended(body, body.len().max(1), 64), want, "{body:?}");
@@ -747,10 +777,11 @@ mod tests {
     }
 
     /// However the body comes and however little room each read has, its
-    /// dots are escaped as RFC 5321 says and it ends as C ends it.
+    /// dots are escaped and it ends the same.
     #[test]
     fn a_mail_s_dots_are_escaped_however_its_reads_cut_it() {
-        let bodies: [&[u8]; 7] = [
+        let bodies: [&[u8]; 8] = [
+            b"unix\n.\n.dot\n\n..\nend\n.",
             b"line\r\n.dot\r\n..two\r\nend.\r\n.",
             b".\r\n.\r\n.\r\n",
             b"\r\r\n.\n.\r.\r\n.x",

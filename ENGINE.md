@@ -4517,7 +4517,7 @@ length a head says of the body (HTTP's `Content-Length` and `Content-Range` tota
 body is made before its head, and a size of the source cannot be said in its place. RTSP and
 SCP refuse a converted body, whose length they must say.
 SMTP's end of body is the `MailEnd` stage (C's `cr_eob`), after the line conversion: a dot that
-starts a line is doubled, however the reads cut it, and the body ends with CRLF `.` CRLF, or the
+starts a line, after a CRLF or a bare LF, is doubled, however the reads cut it, and the body ends with CRLF `.` CRLF, or the
 part of it the body's last bytes do not already give. FTP's ASCII uploads (`--crlf`,
 `--use-ascii`, `;type=a`) go through the same line conversion (`Body::sent`).
 

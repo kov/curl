@@ -1792,14 +1792,14 @@ fn a_submitter_in_utf8_says_smtputf8() {
 }
 
 /// A body's bare line ends go as they are unless conversion is asked
-/// for.
+/// for, a dot after one doubled as after any line's end.
 #[test]
 fn a_body_s_line_ends_are_converted_only_when_asked() {
     let talk = mailing(&[]);
     let ran = transfer(&mut serving(&[&talk]), URL, mail(b"a\n.b\n"));
     assert_eq!(ran.result, Ok(()), "{}", ran.text);
     assert!(
-        received(&talk).ends_with("DATA\r\na\n.b\n\r\n.\r\n"),
+        received(&talk).ends_with("DATA\r\na\n..b\n\r\n.\r\n"),
         "{}",
         received(&talk)
     );

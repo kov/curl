@@ -2,26 +2,40 @@
 file: crates/curl-core/src/upload/chain.rs
 witness: curl-core upload::chain::tests::a_mail_s_end_is_the_line_its_body_calls_for
 --- old
-            DOT_AT_START => b".\r\n.\r\n",
+            LineAt::Dot => b".\r\n.\r\n",
 --- new
-            DOT_AT_START => MAIL_END,
+            LineAt::Dot => MAIL_END,
 
 === a dot that starts a line of a mail body goes undoubled
 file: crates/curl-core/src/upload/chain.rs
 witness: curl-core upload::chain::tests::a_mail_s_dots_are_escaped_however_its_reads_cut_it
 --- old
                 self.buf.try_push(b'.').expect("reserved");
-                self.matched = 0;
 --- new
-                self.matched = 0;
 
 === a read of a mail body with a line's end in it goes on unchanged
 file: crates/curl-core/src/upload/chain.rs
 witness: curl-core upload::chain::tests::a_mail_s_dots_are_escaped_however_its_reads_cut_it
 --- old
-        self.matched == 0 && !read.contains(&MAIL_END[0])
+        self.line == LineAt::Within && !read.iter().any(|b| matches!(b, b'\r' | b'\n'))
 --- new
-        self.matched == 0
+        self.line == LineAt::Within
+
+=== a dot after a bare line feed of a mail body goes undoubled
+file: crates/curl-core/src/upload/chain.rs
+witness: curl-core upload::chain::tests::a_mail_s_end_is_the_line_its_body_calls_for
+--- old
+            (LineAt::Start | LineAt::AfterBareLf, b'.') => LineAt::Dot,
+--- new
+            (LineAt::Start, b'.') => LineAt::Dot,
+
+=== a mail body ending with a bare line feed ends as after a CRLF
+file: crates/curl-core/src/upload/chain.rs
+witness: curl-core upload::chain::tests::a_mail_s_end_is_the_line_its_body_calls_for
+--- old
+            (_, b'\n') => LineAt::AfterBareLf,
+--- new
+            (_, b'\n') => LineAt::Start,
 
 === a copy of the options loses the mail's recipients
 file: crates/curl-core/src/options/mod.rs
@@ -414,7 +428,7 @@ witness: curl-core proto::smtp::tests::over_the_wire::quit_awaiting_its_answer_i
 file: crates/curl-core/src/upload/chain.rs
 witness: curl-core a_mail_s_dots_survive_every_allocation_failing
 --- old
-        let carried = usize::from(self.matched >= DOT_AT_START);
+        let carried = usize::from(self.line == LineAt::Dot);
 --- new
         let carried = 0;
 

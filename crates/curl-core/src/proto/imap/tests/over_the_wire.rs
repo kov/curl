@@ -377,14 +377,13 @@ fn a_custom_command_s_literal_is_its_body() {
     }
 }
 
-/// A custom command's literal still to come when its line is read has
-/// the answer after it read as the transfer ends, a refusal failing it;
-/// one that came whole with its line has none read (`imap_done`'s
-/// `maxdownload`).
+/// A custom `FETCH`'s answer is read after its literal as the transfer
+/// ends, a refusal failing it, whether the literal came whole with its
+/// line or in pieces.
 #[test]
-fn a_custom_command_s_answer_is_read_only_after_a_literal_still_to_come() {
+fn a_custom_fetch_s_answer_is_read_after_its_literal() {
     let answered = b"* 1 FETCH (BODY[] {10}\r\nhello worl)\r\nA003 NO later\r\n";
-    for (n, result) in [(3, Err(ErrorKind::WeirdServerReply)), (64, Ok(()))] {
+    for n in [3, 64] {
         let talk = Conversation::replies(&[GREETING, CAPABILITY, LOGGED_IN, answered], false)
             .greeting()
             .giving(NonZeroUsize::new(n).unwrap());
@@ -392,8 +391,144 @@ fn a_custom_command_s_answer_is_read_only_after_a_literal_still_to_come() {
         let ran = transfer(&mut m, &plain(), "imap://u:p@127.0.0.1:PORT/", |o| {
             o.http.custom.make_mut().unwrap().method = Some(b"FETCH 1 BODY[]".to_vec());
         });
-        assert_eq!(ran.result, result, "{n}");
+        assert_eq!(ran.result, Err(ErrorKind::WeirdServerReply), "{n}");
         assert_eq!(ran.body, b"* 1 FETCH (BODY[] {10}\r\nhello worl", "{n}");
+    }
+}
+
+/// A custom command's literal is read whole whatever untagged lines came
+/// before it, however it comes: what a line of it says ends nothing. So
+/// it is for an empty one.
+#[test]
+fn a_literal_after_other_untagged_lines_is_read_whole() {
+    let message = "Subject: x\r\n\r\nA003 NO planted\r\nlast line\r\n";
+    let before = "* 1 FETCH (FLAGS (\\Seen))\r\n* 2 FETCH (FLAGS ())\r\n";
+    for message in [message, ""] {
+        let line = format!("* 1 FETCH (BODY[] {{{}}}\r\n", message.len());
+        let answered = format!("{before}{line}{message})\r\nA003 OK done\r\n");
+        for n in [1, 3, 7, 60, 64, 100, 120, 4096] {
+            let talk = Conversation::replies(
+                &[GREETING, CAPABILITY, LOGGED_IN, answered.as_bytes()],
+                false,
+            )
+            .greeting()
+            .giving(NonZeroUsize::new(n).unwrap());
+            let mut m = serving(&[&talk]);
+            let ran = transfer(&mut m, &plain(), "imap://u:p@127.0.0.1:PORT/", |o| {
+                o.http.custom.make_mut().unwrap().method = Some(b"FETCH 1 BODY[]".to_vec());
+            });
+            assert_eq!(ran.result, Ok(()), "{n}: {}", ran.text);
+            assert_eq!(
+                String::from_utf8_lossy(&ran.body),
+                format!("{before}{line}{message}"),
+                "{n}"
+            );
+        }
+    }
+}
+
+/// A literal in the answer to a listing, a search or a custom command
+/// that fetches nothing is part of its line: the lines after it are
+/// listed too, what the literal says ends nothing, and the command's own
+/// answer is the transfer's. One of a line the command does not read is
+/// passed over.
+#[test]
+fn a_literal_in_a_listing_is_part_of_its_line() {
+    let listed = "* LIST () \"/\" {16}\r\nA003 NO x\r\n\"b{9}\r\n* LIST () \"/\" second\r\n";
+    let passed = "* 1 FETCH (X {11}\r\n* LIST no\r\n)\r\n";
+    let whole = format!("{passed}{listed}");
+    let url = "imap://u:p@127.0.0.1:PORT/";
+    for custom in [None, Some("LIST \"\" *"), Some("list \"\" *")] {
+        for (answer, result) in [("OK", Ok(())), ("NO refused", Err(ErrorKind::QuoteError))] {
+            for n in [1, 3, 64, 4096] {
+                let answered = format!("{whole}A003 {answer}\r\n");
+                let talk = Conversation::replies(
+                    &[GREETING, CAPABILITY, LOGGED_IN, answered.as_bytes()],
+                    false,
+                )
+                .greeting()
+                .giving(NonZeroUsize::new(n).unwrap());
+                let mut m = serving(&[&talk]);
+                let ran = transfer(&mut m, &plain(), url, |o| {
+                    if let Some(custom) = custom {
+                        o.http.custom.make_mut().unwrap().method = Some(custom.into());
+                    }
+                });
+                let case = (custom, answer, n);
+                assert_eq!(ran.result, result, "{case:?}: {}", ran.text);
+                assert_eq!(String::from_utf8_lossy(&ran.body), listed, "{case:?}");
+            }
+        }
+    }
+}
+
+/// What followed a literal is read before the connection serves another
+/// transfer: the next one's body is its own.
+#[test]
+fn nothing_after_a_literal_is_left_to_the_next_transfer() {
+    let cases: [(&str, &[u8], &[u8]); 2] = [
+        (
+            "FETCH 1 BODY[]",
+            b"* 1 FETCH (BODY[] {2}\r\nhi)\r\n* 7 FETCH (FLAGS ())\r\nA003 OK\r\n",
+            b"* 2 FETCH (FLAGS ())\r\nA004 OK\r\n",
+        ),
+        (
+            "LIST \"\" *",
+            b"* LIST () \"/\" {2}\r\nhi\r\n* LIST () \"/\" stale\r\nA003 OK\r\n",
+            b"* LIST () \"/\" own\r\nA004 OK\r\n",
+        ),
+    ];
+    for (custom, first, second) in cases {
+        let talk = Conversation::replies(&[GREETING, CAPABILITY, LOGGED_IN, first, second], false)
+            .greeting();
+        let mut m = serving(&[&talk]);
+        let mut ask = || {
+            transfer(&mut m, &plain(), "imap://u:p@127.0.0.1:PORT/", |o| {
+                o.http.custom.make_mut().unwrap().method = Some(custom.into());
+            })
+        };
+        assert_eq!(ask().result, Ok(()), "{custom}");
+        let ran = ask();
+        assert_eq!(ran.result, Ok(()), "{custom}: {}", ran.text);
+        let own = second.strip_suffix(b"A004 OK\r\n").unwrap();
+        assert_eq!(ran.body, own, "{custom}");
+        // One connection served both.
+        assert!(has(&talk.received(), b"A004 "), "{custom}");
+    }
+}
+
+/// A message fetched with no body wanted is passed over to its end,
+/// however it comes: no line of it is taken for the command's answer, and
+/// the next transfer is served after it.
+#[test]
+fn a_message_no_body_is_wanted_of_is_passed_over_whole() {
+    let message = "Subject: x\r\n\r\nA004 OK planted\r\nlast line\r\n";
+    let fetched = format!(
+        "* 1 FETCH (BODY[] {{{}}}\r\n{message})\r\nA004 NO gone\r\n",
+        message.len()
+    );
+    for n in [3, 26, 40, 4096] {
+        let talk = Conversation::replies(
+            &[
+                GREETING,
+                CAPABILITY,
+                LOGGED_IN,
+                SELECTED,
+                fetched.as_bytes(),
+            ],
+            false,
+        )
+        .greeting()
+        .giving(NonZeroUsize::new(n).unwrap());
+        let mut m = serving(&[&talk]);
+        let ran = transfer(&mut m, &plain(), FETCH_URL, |o| o.method = Method::Head);
+        // The answer read is the command's own, a refusal.
+        assert_eq!(
+            ran.result,
+            Err(ErrorKind::WeirdServerReply),
+            "{n}: {}",
+            ran.text
+        );
     }
 }
 

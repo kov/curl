@@ -134,10 +134,21 @@ pub(crate) trait Ends {
 
     fn ends(&self, line: &[u8]) -> Option<Self::Reply>;
 
+    /// `reply` is the last the command under way is answered with, or the
+    /// greeting: the server owes nothing more. One of several, or a
+    /// go-ahead, is not, and leaves the connection mid-exchange.
+    fn completes(&self, reply: Self::Reply) -> bool;
+
     /// The size of the literal `line` announces at its end, whose bytes
     /// follow as they are, no line of them a reply: IMAP's `{N}`, where
     /// the state frames them. None where the protocol has none.
     fn literal(&self, _line: &[u8]) -> Option<u64> {
+        None
+    }
+
+    /// What a line of a literal announced by a reply is, where the state
+    /// reads it as part of that reply; none where it is passed over.
+    fn in_literal(&self) -> Option<Self::Reply> {
         None
     }
 }
@@ -322,9 +333,12 @@ pub(crate) struct Pingpong {
     scan: Scan,
     /// Bytes pushed since the last reply ended (`nread_resp`).
     pushed: usize,
-    /// The bytes of a literal still to come, which end no reply
+    /// The bytes of a literal still to come, which end no command
     /// ([`Ends::literal`]).
     literal: u64,
+    /// The line that announced it was a reply the state reads
+    /// ([`Ends::in_literal`]).
+    literal_read: bool,
     send: Vec<u8>,
     sent: Sent,
     /// When the server's time to answer started: the last bytes sent or
@@ -336,7 +350,7 @@ pub(crate) struct Pingpong {
     pending: bool,
     /// Whose turn it is: the server's from the start, from each command
     /// wholly sent and from a go-ahead that awaits a reply; ours from each
-    /// reply read whole.
+    /// reply that completes its command ([`Ends::completes`]).
     turn: Turn,
 }
 
@@ -358,6 +372,7 @@ impl Pingpong {
             scan: Scan::Starved,
             pushed: 0,
             literal: 0,
+            literal_read: false,
             send: Vec::new(),
             sent: Sent::Idle,
             response: now,
@@ -485,23 +500,39 @@ impl Pingpong {
                 let at = usize::try_from(inside).expect("no more than the line");
                 self.literal = ends.literal(&line[at..]).unwrap_or(0);
             }
+            if let Some(reply) = ends.in_literal().filter(|_| self.literal_read) {
+                self.scan = Scan::Reply(length);
+                let size = ReplySize(std::mem::take(&mut self.pushed));
+                return Ok(Event::Reply { line, reply, size });
+            }
             self.scan = Scan::Line(length);
             return Ok(Event::Line(line));
         }
         match ends.ends(line) {
             Some(reply) => {
                 self.scan = Scan::Reply(length);
-                self.turn = Turn::Ours;
+                if ends.completes(reply) {
+                    self.turn = Turn::Ours;
+                }
                 let size = ReplySize(std::mem::take(&mut self.pushed));
                 self.literal = ends.literal(line).unwrap_or(0);
+                self.literal_read = true;
                 Ok(Event::Reply { line, reply, size })
             }
             None => {
                 self.scan = Scan::Line(length);
                 self.literal = ends.literal(line).unwrap_or(0);
+                self.literal_read = false;
                 Ok(Event::Line(line))
             }
         }
+    }
+
+    /// The next `left` bytes are the rest of a literal no one is to read:
+    /// passed over as they come, no line of them taken for a reply.
+    pub(crate) fn pass_over(&mut self, left: u64) {
+        self.literal = left;
+        self.literal_read = false;
     }
 
     /// Whether bytes are held that [`next`](Self::next) has not looked

@@ -94,8 +94,10 @@ file: crates/curl-core/src/proto/pingpong.rs
 witness: curl-core proto::pingpong::tests::a_reply_found_in_held_bytes_has_read_nothing
 --- old
                 let size = ReplySize(std::mem::take(&mut self.pushed));
+                self.literal = ends.literal(line).unwrap_or(0);
 --- new
                 let size = ReplySize(self.pushed);
+                self.literal = ends.literal(line).unwrap_or(0);
 
 === a command may reach 64 KiB, its zero byte not counted
 file: crates/curl-core/src/proto/pingpong.rs

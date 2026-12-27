@@ -22,6 +22,12 @@ impl Ends for Ftp {
             _ => None,
         }
     }
+
+    /// Any: the answer after a transfer's go-ahead is awaited by the
+    /// transfer ([`Pingpong::awaits_answer`](super::Pingpong::awaits_answer)).
+    fn completes(&self, _: ReplyCode) -> bool {
+        true
+    }
 }
 
 /// The number ASCII digits say.

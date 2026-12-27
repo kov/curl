@@ -47,6 +47,13 @@ impl Ends for Smtp {
         }
         (fourth == b'-' && self.continuations).then_some(SmtpReply::Continuation)
     }
+
+    fn completes(&self, reply: SmtpReply) -> bool {
+        match reply {
+            SmtpReply::Final(_) => true,
+            SmtpReply::Continuation => false,
+        }
+    }
 }
 
 #[cfg(test)]

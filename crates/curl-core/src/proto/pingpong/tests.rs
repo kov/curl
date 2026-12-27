@@ -864,3 +864,61 @@ fn the_back_and_forth_rests_only_between_a_reply_and_a_command() {
     pp.awaits_answer();
     assert_eq!(pp.rest(), Rest::Owes(Owed::Reply));
 }
+
+/// A reply that does not complete its command leaves the connection owed
+/// the rest: IMAP's untagged lines and go-ahead, a line of a list POP3's
+/// `CAPA` or SMTP's `EHLO` answers with, and a SASL challenge.
+#[test]
+fn a_reply_that_completes_no_command_leaves_the_rest_owed() {
+    use crate::conn::line::{Owed, Rest};
+    fn rests<E: Ends>(ends: &E, lines: &[(&[u8], bool)]) {
+        let mut pp = Pingpong::new(at(0));
+        for (line, rest) in lines {
+            pp.push(line).unwrap();
+            assert!(matches!(pp.next(ends), Ok(Event::Reply { .. })));
+            let want = if *rest {
+                Rest::AtRest
+            } else {
+                Rest::Owes(Owed::Reply)
+            };
+            assert_eq!(pp.rest(), want, "{}", line.escape_ascii());
+        }
+    }
+    let imap = |tag, continuations| Imap {
+        tag,
+        untagged: Untagged::Any,
+        continuations,
+        literals: Literals::Ignored,
+    };
+    let tag = Tag::command(crate::conn::ConnNumber::for_tests(0), 3);
+    rests(
+        &imap(tag, Continuations::Expected),
+        &[
+            (b"* 1 EXISTS\r\n", false),
+            (b"+ go\r\n", false),
+            (b"A003 OK\r\n", true),
+        ],
+    );
+    rests(
+        &imap(tag, Continuations::Unexpected),
+        &[(b"+ go\r\n", false), (b"A003 NO\r\n", true)],
+    );
+    rests(
+        &imap(Tag::GREETING, Continuations::Unexpected),
+        &[(b"* PREAUTH hi\r\n", true)],
+    );
+    rests(
+        &Pop3 { capa: true },
+        &[(b"+OK\r\n", false), (b"TOP\r\n", false), (b".\r\n", true)],
+    );
+    rests(
+        &Pop3 { capa: false },
+        &[(b"+ abc\r\n", false), (b"-ERR no\r\n", true)],
+    );
+    rests(
+        &Smtp {
+            continuations: true,
+        },
+        &[(b"250-SIZE\r\n", false), (b"250 HELP\r\n", true)],
+    );
+}

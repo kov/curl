@@ -57,14 +57,16 @@ features: test-util
             Ok(false) => Finish::Waiting,
             Err(_) => Finish::Done(Ok(())),
 
-=== a custom command's literal still to come has no answer read after it
+=== a custom FETCH's literal has no answer read after it
 file: crates/curl-core/src/proto/imap.rs
-witness: curl-core proto::imap::tests::over_the_wire::a_custom_command_s_answer_is_read_only_after_a_literal_still_to_come
+witness: curl-core proto::imap::tests::over_the_wire::a_custom_fetch_s_answer_is_read_after_its_literal
 features: test-util
 --- old
-            if self.receive.is_receiving() && self.asked.custom.is_some() {
+            // the transfer ends.
+            self.last = Final::Fetch;
 --- new
-            if false {
+            // the transfer ends.
+            self.last = Final::None;
 
 === a mailbox whose UIDVALIDITY changed is fetched from
 file: crates/curl-core/src/proto/imap.rs
@@ -352,3 +354,61 @@ features: test-util debug-hooks
         if self.last != Final::None {
 --- new
         if self.last == Final::Fetch {
+
+=== a custom FETCH's literal that came whole has no answer read after it
+file: crates/curl-core/src/proto/imap.rs
+witness: curl-core proto::imap::tests::over_the_wire::a_custom_fetch_s_answer_is_read_after_its_literal
+features: test-util
+--- old
+            // the transfer ends.
+            self.last = Final::Fetch;
+--- new
+            // the transfer ends.
+            if left > 0 {
+                self.last = Final::Fetch;
+            }
+
+=== the lines before a literal are counted into its size
+file: crates/curl-core/src/proto/imap.rs
+witness: curl-core proto::imap::tests::over_the_wire::a_literal_after_other_untagged_lines_is_read_whole
+features: test-util
+--- old
+        let size = self.base.pipeline.bytecount().saturating_add(left);
+--- new
+        let size = left;
+
+=== a listing's literal is looked through for the tag
+file: crates/curl-core/src/proto/imap.rs
+witness: curl-core proto::imap::tests::over_the_wire::a_literal_in_a_listing_is_part_of_its_line
+features: test-util
+--- old
+if self.custom_fetch().is_none() => Literals::Listed,
+--- new
+if self.custom_fetch().is_none() => Literals::Ignored,
+
+=== the literal of a line a listing does not read is listed
+file: crates/curl-core/src/proto/pingpong.rs
+witness: curl-core proto::imap::tests::over_the_wire::a_literal_in_a_listing_is_part_of_its_line
+features: test-util
+--- old
+            if let Some(reply) = ends.in_literal().filter(|_| self.literal_read) {
+--- new
+            if let Some(reply) = ends.in_literal() {
+
+=== a message no body is wanted of is looked through for the tag
+file: crates/curl-core/src/proto/imap.rs
+witness: curl-core proto::imap::tests::over_the_wire::a_message_no_body_is_wanted_of_is_passed_over_whole
+features: test-util
+--- old
+                pc.pp.pass_over(left);
+--- new
+                let _ = left;
+
+=== an untagged line leaves the connection at rest
+file: crates/curl-core/src/proto/pingpong.rs
+witness: curl-core proto::pingpong::tests::a_reply_that_completes_no_command_leaves_the_rest_owed
+features: test-util
+--- old
+                if ends.completes(reply) {
+--- new
+                if ends.completes(reply) || true {

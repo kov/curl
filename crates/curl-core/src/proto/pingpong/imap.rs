@@ -86,6 +86,10 @@ pub(crate) enum Literals {
     /// of it taken for the command's tagged reply (#22865: C looks for
     /// the tag in a message's lines).
     Framed,
+    /// The untagged lines of a listing are read, and a literal one
+    /// announces is part of its line: its own lines are read as the
+    /// listing's, none taken for the command's tagged reply.
+    Listed,
 }
 
 /// IMAP's replies, in the state the transfer is in.
@@ -149,14 +153,32 @@ impl Ends for Imap<'_> {
         // imap.c:400: a literal while only the tagged reply is waited for.
         match self.literals {
             Literals::Refused if find_literal(line).is_some() => Some(ImapReply::ExtraLiteral),
-            Literals::Refused | Literals::Ignored | Literals::Framed => None,
+            Literals::Refused | Literals::Ignored | Literals::Framed | Literals::Listed => None,
+        }
+    }
+
+    /// Only the tagged reply ends a command.
+    fn completes(&self, reply: ImapReply) -> bool {
+        match reply {
+            ImapReply::Ok | ImapReply::Preauth | ImapReply::NotOk => true,
+            ImapReply::Untagged
+            | ImapReply::Continuation
+            | ImapReply::UnexpectedContinuation
+            | ImapReply::ExtraLiteral => false,
         }
     }
 
     fn literal(&self, line: &[u8]) -> Option<u64> {
         match self.literals {
-            Literals::Framed => literal_at_end(line),
+            Literals::Framed | Literals::Listed => literal_at_end(line),
             Literals::Refused | Literals::Ignored => None,
+        }
+    }
+
+    fn in_literal(&self) -> Option<ImapReply> {
+        match self.literals {
+            Literals::Listed => Some(ImapReply::Untagged),
+            Literals::Framed | Literals::Refused | Literals::Ignored => None,
         }
     }
 }

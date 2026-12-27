@@ -49,6 +49,13 @@ impl Ends for Pop3 {
             None
         }
     }
+
+    fn completes(&self, reply: Pop3Reply) -> bool {
+        match reply {
+            Pop3Reply::Ok | Pop3Reply::Err => true,
+            Pop3Reply::More => false,
+        }
+    }
 }
 
 #[cfg(test)]

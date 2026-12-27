@@ -592,6 +592,7 @@ impl Request {
             let literals = match pc.state {
                 State::FetchFinal => Literals::Refused,
                 State::List if self.custom_fetch_listing() => Literals::Framed,
+                State::List | State::Search if self.custom_fetch().is_none() => Literals::Listed,
                 _ => Literals::Ignored,
             };
             let ends = Imap {
@@ -1130,7 +1131,8 @@ impl Request {
 
     /// A line of the answer to `LIST`, `SEARCH` or the application's
     /// command, or its end (`imap_state_listsearch_resp`): each untagged
-    /// line is body, and a literal one announces is read as body too.
+    /// line is body, and so is a literal one announces, which for a
+    /// `FETCH` is read as the transfer's and its answer after it.
     fn listsearch<H: Host>(
         &mut self,
         cx: &mut StepCx<'_, H>,
@@ -1143,6 +1145,9 @@ impl Request {
         }
         if code == ImapReply::Untagged {
             let line = pc.pp.reply_line().expect("a reply was given out");
+            if self.custom_fetch().is_none() {
+                return self.base.pipeline.body(cx, line);
+            }
             let len = line.len();
             let to_cr = line.iter().position(|&b| b == b'\r').unwrap_or(len);
             let Some(size) = literal(&line[..to_cr]) else {
@@ -1167,14 +1172,13 @@ impl Request {
             } else {
                 pc.pp.consume_after_reply(0);
             }
-            let size = size.saturating_add(len as u64);
-            self.base.pipeline.announce_size(cx, Some(size));
-            self.receive(cx, pc, size);
-            // A literal still to come is fetched, its answer after it
-            // read as the transfer ends (`imap_done`'s `maxdownload`).
-            if self.receive.is_receiving() && self.asked.custom.is_some() {
-                self.last = Final::Fetch;
-            }
+            let left = size - chunk as u64;
+            let whole = self.base.pipeline.bytecount().saturating_add(left);
+            self.base.pipeline.announce_size(cx, Some(whole));
+            self.receive(cx, pc, left);
+            // The command's answer comes after the literal, and is read as
+            // the transfer ends.
+            self.last = Final::Fetch;
             set_state(cx, pc, State::Stop);
             return Ok(());
         }
@@ -1188,20 +1192,7 @@ impl Request {
     /// The application's command is a `FETCH` or `UID FETCH` of a range
     /// or a list of messages (`is_custom_fetch_listing`).
     fn custom_fetch_listing(&self) -> bool {
-        let (Some(custom), Some(params)) = (&self.asked.custom, &self.asked.custom_params) else {
-            return false;
-        };
-        let rest: &[u8] = if custom.eq_ignore_ascii_case(b"FETCH") {
-            params
-        } else if custom.eq_ignore_ascii_case(b"UID")
-            && params.len() >= 7
-            && params[..7].eq_ignore_ascii_case(b" FETCH ")
-        {
-            &params[6..]
-        } else {
-            return false;
-        };
-        let Some(rest) = rest.strip_prefix(b" ") else {
+        let Some(rest) = self.custom_fetch().and_then(|r| r.strip_prefix(b" ")) else {
             return false;
         };
         let digits = rest.iter().take_while(|b| b.is_ascii_digit()).count();
@@ -1209,11 +1200,29 @@ impl Request {
         matches!(rest.get(digits), Some(b':' | b','))
     }
 
-    /// The literal's `size` bytes of body are to be read, as many as
-    /// are delivered already counted (`maxdownload`): none left, nothing
-    /// is (`Curl_xfer_setup_nop`).
-    fn receive<H: Host>(&mut self, cx: &mut StepCx<'_, H>, pc: &mut ImapConn, size: u64) {
-        pc.no_socket = self.base.pipeline.bytecount() == size;
+    /// The parameters of the application's command, its space first, if it
+    /// is a `FETCH` or `UID FETCH`.
+    fn custom_fetch(&self) -> Option<&[u8]> {
+        let custom = self.asked.custom.as_deref()?;
+        let params = self.asked.custom_params.as_deref().unwrap_or_default();
+        if custom.eq_ignore_ascii_case(b"FETCH") {
+            Some(params)
+        } else if custom.eq_ignore_ascii_case(b"UID")
+            && params.len() >= 7
+            && params[..7].eq_ignore_ascii_case(b" FETCH ")
+        {
+            Some(&params[6..])
+        } else {
+            None
+        }
+    }
+
+    /// The `left` bytes of a literal still to come are to be read as
+    /// body, after what was delivered already, lines before the literal
+    /// among it: none left, nothing is (`Curl_xfer_setup_nop`).
+    fn receive<H: Host>(&mut self, cx: &mut StepCx<'_, H>, pc: &mut ImapConn, left: u64) {
+        pc.no_socket = left == 0;
+        let size = self.base.pipeline.bytecount().saturating_add(left);
         let ways = crate::deliver::Directions {
             recv: !pc.no_socket,
             send: false,
@@ -1307,6 +1316,7 @@ impl Request {
         trace::info(cx, format_args!("Found {size} bytes to download"));
         self.base.pipeline.announce_size(cx, Some(size));
         self.last = Final::Fetch;
+        let mut left = size;
         let after = pc.pp.after_reply().unwrap_or_default();
         if !after.is_empty() {
             let chunk = usize::try_from(size).map_or(after.len(), |s| s.min(after.len()));
@@ -1321,13 +1331,13 @@ impl Request {
                 .map_err(|_| ErrorKind::OutOfMemory)?;
             pc.pp.consume_after_reply(chunk);
             self.base.pipeline.body(cx, &held)?;
-            let left = size - chunk as u64;
+            left -= chunk as u64;
             trace::info(
                 cx,
                 format_args!("Written {chunk} bytes, {left} bytes are left for transfer"),
             );
         }
-        self.receive(cx, pc, size);
+        self.receive(cx, pc, left);
         set_state(cx, pc, State::Stop);
         Ok(())
     }
@@ -1789,6 +1799,13 @@ impl Request {
         if self.no_body {
             crate::multi::mstate::xfer_setup(cx, crate::deliver::Directions::default());
             pc.no_socket = true;
+            // A literal not read is still to come before the command's
+            // answer.
+            if self.receive.is_receiving() {
+                let size = self.receive.size().unwrap_or_default();
+                let left = size.saturating_sub(self.base.pipeline.bytecount());
+                pc.pp.pass_over(left);
+            }
             self.receive.stop();
             self.sending = None;
         }

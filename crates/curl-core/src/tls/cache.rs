@@ -1435,10 +1435,11 @@ fn write_key(
         curves,
         signature_algorithms,
         pinned_key,
+        // Keyed below, as where the client's identity comes from.
+        engine: _,
         // The handle's, or none of a session's: C keys none of them.
         alpn: _,
         ca_cache: _,
-        engine: _,
         engine_default: _,
         session_cache: _,
         context: _,
@@ -1523,6 +1524,9 @@ fn write_key(
                 out.bytes(&[b.to_ascii_uppercase()]);
             }
         }
+    }
+    if let Some(engine) = identity.view().identity_engine() {
+        text(out, "ENGINE", engine);
     }
     // Made under a context handler: kept for transfers whose handler sets
     // contexts up the same way, and, the key naming it in this process

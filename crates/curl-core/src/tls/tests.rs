@@ -130,6 +130,42 @@ fn every_setting_tells_two_identities_apart() {
     }
 }
 
+/// Two clients whose certificate or key is named alike and comes from
+/// different engines are two identities, a proxy's told by the origin's
+/// engine, which it uses; with neither, the engine tells none apart.
+#[test]
+fn the_engine_an_identity_comes_from_tells_it_apart() {
+    type Give = fn(&mut TlsOptions);
+    let gives: [Give; 4] = [
+        |o| o.cert = text("id"),
+        |o| o.cert_blob = text("id"),
+        |o| o.key = text("id"),
+        |o| o.key_blob = text("id"),
+    ];
+    let from = |give: Option<Give>, engine: Option<&str>| {
+        identity(|i| {
+            if let Some(give) = give {
+                give(&mut i.options);
+            }
+            i.options.engine = engine.and_then(text);
+        })
+    };
+    for give in gives {
+        let one = from(Some(give), Some("one"));
+        assert_eq!(one, from(Some(give), Some("one")));
+        assert_ne!(one, from(Some(give), Some("two")));
+        assert_ne!(one, from(Some(give), None));
+        // An HTTPS proxy's client, from the origin's engine.
+        let tls = handle(&from(Some(give), None));
+        let origins = ["one", "two"].map(|engine| from(None, Some(engine)).options);
+        let views = [0, 1].map(|i| TlsView::proxy(&tls, &origins[i], one.ca_defaults));
+        assert!(!views[0].same(&views[1]));
+        assert!(views[0].same(&views[0].made().expect("memory").view()));
+        assert!(!views[1].same(&views[0].made().expect("memory").view()));
+    }
+    assert_eq!(from(None, Some("one")), from(None, Some("two")));
+}
+
 /// The options of a handle that has `id`'s settings.
 fn handle(id: &TlsIdentity) -> Tls {
     let mut tls = Tls::NONE;

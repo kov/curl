@@ -3923,7 +3923,8 @@ made again only when the chain differs; the tool asks for it whenever `-w` is gi
 `%{certs}` and `%{num_certs}`. A resumed session skips it, as its chain is not sent.
 
 **Engines and providers** (`engine.rs`, `CURLOPT_SSLENGINE` and `_DEFAULT`, handle fields in
-`TlsOptions` the identity does not compare) are selected first in `step1`, as
+`TlsOptions`; the identity compares the engine, and a session's key holds it, where the client has
+a certificate or key, which its engine may be what names, `TlsView::identity_engine`) are selected first in `step1`, as
 `ossl_set_engine`: an engine of that id, started (66 if it will not start), else a provider
 `name[:properties]` loaded into a library context of the session's own with `base` beside it
 (53 if it cannot be; 43 for no name or one over 128), the context then made in it

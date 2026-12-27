@@ -338,3 +338,11 @@ witness: curl-core tls::tests::early_data_goes_where_the_session_and_the_offer_a
 --- new
         let _ = alpn;
         let Some(chosen) = ticket.chosen() else {
+
+=== a session is kept without the engine its client's key came from
+file: crates/curl-core/src/tls/cache.rs
+witness: curl-core tls::cache::tests::a_key_holds_every_setting_a_session_must_share
+--- old
+        text(out, "ENGINE", engine);
+--- new
+        let _ = engine;

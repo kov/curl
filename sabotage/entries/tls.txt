@@ -1208,3 +1208,18 @@ witness: curl-core conn::pool::tests::a_connection_with_bytes_received_and_left_
                 input_pending: input_pending || !self.rx.filled().is_empty(),
 --- new
                 input_pending,
+
+=== a client's key is taken for another engine's of the same name
+file: crates/curl-core/src/tls.rs
+witness: curl-core tls::tests::the_engine_an_identity_comes_from_tells_it_apart
+--- old
+            && self.identity_engine() == other.identity_engine()
+--- new
+
+=== a proxy's client is told by its own options' engine, which it does not use
+file: crates/curl-core/src/tls.rs
+witness: curl-core tls::tests::the_engine_an_identity_comes_from_tells_it_apart
+--- old
+        self.first_only(self.origin.unwrap_or(o).engine.as_deref())
+--- new
+        self.first_only(o.engine.as_deref())

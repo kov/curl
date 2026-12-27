@@ -2497,6 +2497,17 @@ impl<'a> TlsView<'a> {
         }
     }
 
+    /// The engine or provider the client's certificate and key may come
+    /// from, where they are named by an id only it knows: none where the
+    /// client presents neither. The handle's, an HTTPS proxy's TLS's too.
+    pub(crate) fn identity_engine(&self) -> Option<&'a [u8]> {
+        let o = self.options;
+        let presents =
+            o.cert.is_some() || o.cert_blob.is_some() || o.key.is_some() || o.key_blob.is_some();
+        self.first_only(self.origin.unwrap_or(o).engine.as_deref())
+            .filter(|_| presents)
+    }
+
     /// The curves offered: none for a proxy's.
     fn curves(&self) -> Option<&'a [u8]> {
         match self.origin {
@@ -2664,9 +2675,10 @@ impl<'a> TlsView<'a> {
             alpn: _,
             // The handle's too, read as the store is set up.
             ca_cache: _,
-            // The handle's (`STRING_SSL_ENGINE`, `engine_default`), read
-            // as the context is made.
+            // The handle's (`STRING_SSL_ENGINE`), compared below as where
+            // the client's identity comes from (`identity_engine`).
             engine: _,
+            // The handle's: who computes, not who the client is.
             engine_default: _,
             // The connection's, but C matches no connection by it: a
             // transfer that keeps no session may reuse one that does.
@@ -2710,6 +2722,7 @@ impl<'a> TlsView<'a> {
                 self.first_only(key_password.as_deref()),
                 other.first_only(o.key_password.as_deref()),
             )
+            && self.identity_engine() == other.identity_engine()
             && same_name(ciphers.as_deref(), o.ciphers.as_deref())
             && same_name(tls13_ciphers.as_deref(), o.tls13_ciphers.as_deref())
             && same_name(self.curves(), other.curves())

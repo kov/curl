@@ -146,6 +146,7 @@ fn a_key_holds_every_setting_a_session_must_share() {
         o.key = Some(b"/client.key".to_vec());
         o.cert_type = Some(b"pem".to_vec());
         o.key_type = Some(b"der".to_vec());
+        o.engine = Some(b"tpm".to_vec());
     });
     let abc = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
     let (ca, ca_path, crl) = (
@@ -162,7 +163,7 @@ fn a_key_holds_every_setting_a_session_must_share() {
              CIPHER13-22:TLS_AES_128_GCM_SHA256:CURVES-6:X25519:SIGALGS-7:ed25519:\
              {ca}:{ca_path}:{crl}:{issuer}:\
              CAInfoBlob-{abc}:CertBlob-{abc}:Pinned-9:sha256//x:{cert}:\
-             {cert_key}:CT-3:PEM:KT-3:DER:IMPL-13:OpenSSL/3.5.9:G"
+             {cert_key}:CT-3:PEM:KT-3:DER:ENGINE-3:tpm:IMPL-13:OpenSSL/3.5.9:G"
         )
     );
 }

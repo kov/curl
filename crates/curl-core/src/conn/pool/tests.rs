@@ -919,8 +919,16 @@ fn a_connection_with_bytes_received_and_left_is_not_reused() {
                 &mut notes,
             )
             .unwrap();
-        assert_eq!(matches!(got, Acquired::Reused(_)), reused, "{got:?}");
+        let (again, lease) = match got {
+            Acquired::Reused(lease) => (true, lease),
+            Acquired::New(lease) => (false, lease),
+            Acquired::Wait(why) => panic!("{why:?}"),
+        };
+        let done = Finish::default();
+        pool.release(&Home::Multi, lease, done, UNLIMITED, &mut net, now);
+        assert_eq!(again, reused);
         assert_eq!(notes.contains(&PoolNote::InputPending), !reused);
+        pool.close_idle(&mut net, now);
     }
 }
 

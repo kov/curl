@@ -203,8 +203,8 @@ fn open_leg<H: Host>(
 /// The transfer asks nothing of TLS its library cannot do, or none
 /// where the handle has no TLS library: else it is not built in. C
 /// refuses such an option as it is set (`Curl_ssl_supports` in
-/// `curl_easy_setopt`), and so do the shim and the tool; the options
-/// here have no setter to refuse them, so the transfer fails before it
+/// `curl_easy_setopt`), and so does the shim; the tool leaves to this
+/// what a transfer must not go on without. The options here have no setter to refuse them, so the transfer fails before it
 /// does anything, whatever its URL, as C's would have done without it.
 /// Checked here, once per transfer, it holds for every connection the
 /// transfer makes or reuses, STARTTLS and QUIC too.

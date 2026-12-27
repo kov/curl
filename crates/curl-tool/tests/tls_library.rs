@@ -1,15 +1,10 @@
-//! What the tool says of the options its TLS library lacks: with
-//! Schannel, C's tool warns that the proxy's CA path and the TLS 1.3
-//! suites are ignored, and passes over the rest it lacks without a word
-//! and without writing them to `--libcurl`'s program; with GnuTLS, the
-//! same of the TLS 1.3 suites, the curves, the signature algorithms and
-//! the engine; with OpenSSL, which has them, it says nothing and writes
-//! them all, but for what its fork lacks: LibreSSL the signature
-//! algorithms, and BoringSSL the TLS 1.3 suites, warned of, and the
-//! stapled status.
-//!
-//! The expectations are the C tool's: `CURL_TOOL_UNDER_TEST` names
-//! another tool to run them on.
+//! What the tool does with the options its TLS library lacks: one that
+//! narrows whom the transfer trusts fails it, the TLS 1.3 suites are
+//! warned of as ignored, in C's words, and the curves and the engine are
+//! passed over without a word and without being written to `--libcurl`'s
+//! program. With OpenSSL, which has them all, none fails and all are
+//! written, but for what its fork lacks: LibreSSL the signature
+//! algorithms, and BoringSSL the TLS 1.3 suites and the stapled status.
 
 #![allow(clippy::disallowed_methods, clippy::disallowed_macros)]
 
@@ -72,20 +67,131 @@ fn fork() -> Fork {
     }
 }
 
-/// `--capath` (which the proxy's takes too) and `--tls13-ciphers` are
-/// warned of as ignored, in C's words, where Schannel is the library;
-/// `--tls13-ciphers` alone where GnuTLS or BoringSSL is
-/// (`HAVE_SSL_CTX_SET_CIPHERSUITES`), and `--capath` alone where Rustls
-/// is.
+/// Whether a transfer with `args` failed for what its library lacks,
+/// saying `what`; else it was tried, and its file not found.
+fn refused(args: &[&str], what: &str) -> bool {
+    let mut args = args.to_vec();
+    args.push("file:///this/file/is/not/there");
+    let said = stderr(&args);
+    let refused = said.contains(what);
+    assert!(refused != said.contains("curl: (37)"), "{args:?}: {said}");
+    refused
+}
+
+/// An option that narrows whom a transfer trusts, or how its peer may
+/// prove itself, fails the transfer where the TLS library lacks it, for
+/// the peer and for an HTTPS proxy. Where the library has it, the transfer
+/// is tried.
+#[test]
+fn an_option_that_narrows_trust_is_never_ignored() {
+    // A file that is there, as the tool checks a revocation list is.
+    let crl = concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml");
+    let fork = fork();
+    let schannel = cfg!(feature = "schannel");
+    let rustls = cfg!(feature = "rustls");
+    // wolfSSL as it was built.
+    let info = Command::new(env!("CARGO_BIN_EXE_curlinfo"))
+        .output()
+        .unwrap();
+    let info = String::from_utf8(info.stdout).unwrap();
+    assert!(info.contains("crlfile: "), "{info}");
+    let no_crl = schannel || (cfg!(feature = "wolfssl") && info.contains("crlfile: OFF"));
+    let no_sigalgs = schannel
+        || cfg!(any(
+            feature = "gnutls",
+            feature = "mbedtls",
+            feature = "wolfssl"
+        ))
+        || rustls
+        || fork == Fork::LibreSsl;
+    let no_status = schannel
+        || cfg!(any(feature = "mbedtls", feature = "wolfssl"))
+        || rustls
+        || fork == Fork::BoringSsl;
+    let pin = "sha256//AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=";
+    let no = |what: &str| format!("curl: (4) The TLS library has no support for {what}");
+    let path = |option: &str| format!("curl: {option} is not supported by libcurl with ");
+    for (args, what, lacks) in [
+        (vec!["--crlfile", crl], no("a CRL file"), no_crl),
+        (vec!["--proxy-crlfile", crl], no("a CRL file"), no_crl),
+        (
+            vec!["--pinnedpubkey", pin],
+            no("a pinned public key"),
+            rustls,
+        ),
+        (
+            vec!["--proxy-pinnedpubkey", pin],
+            no("a pinned public key"),
+            rustls,
+        ),
+        (
+            vec!["-k", "--pinnedpubkey", pin],
+            no("a pinned public key"),
+            rustls,
+        ),
+        (
+            vec!["--sigalgs", "ECDSA+SHA256"],
+            no("signature algorithms"),
+            no_sigalgs,
+        ),
+        (
+            vec!["--cert-status"],
+            no("certificate status checks"),
+            no_status,
+        ),
+        (
+            vec!["--doh-cert-status"],
+            no("certificate status checks"),
+            no_status,
+        ),
+        (
+            vec!["--capath", "nowhere"],
+            path("--capath"),
+            schannel || rustls,
+        ),
+        (
+            vec!["--proxy-capath", "nowhere"],
+            path("--proxy-capath"),
+            schannel || rustls,
+        ),
+    ] {
+        assert_eq!(refused(&args, &what), lacks, "{args:?}");
+    }
+}
+
+/// A CA path the library cannot take fails the transfer with the code of
+/// one that holds no certificates, 77, which curl's own suite takes.
+#[test]
+#[cfg(any(feature = "schannel", feature = "rustls"))]
+fn a_ca_path_the_library_cannot_take_fails_as_a_bad_one() {
+    let tool = PathBuf::from(env!("CARGO_BIN_EXE_curl"));
+    let out = Command::new(tool)
+        .args([
+            "-q",
+            "--capath",
+            "nowhere",
+            "file:///this/file/is/not/there",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(77));
+}
+
+/// `--tls13-ciphers` is warned of as ignored, in C's words, where
+/// Schannel, GnuTLS or BoringSSL (`HAVE_SSL_CTX_SET_CIPHERSUITES`) is the
+/// library, and so is a CA path the environment names for the proxy where
+/// Rustls is: Schannel reads none from the environment. The transfer is
+/// tried all the same.
 #[test]
 fn options_the_library_lacks_are_warned_of() {
-    let said = stderr(&[
-        "--capath",
-        "nowhere",
-        "--tls13-ciphers",
-        "TLS_AES_128_GCM_SHA256",
-        "file:///this/file/is/not/there",
-    ]);
+    let (_, said) = run_env(
+        &[
+            "--tls13-ciphers",
+            "TLS_AES_128_GCM_SHA256",
+            "file:///this/file/is/not/there",
+        ],
+        &[("SSL_CERT_DIR", "nowhere")],
+    );
     // A warning is wrapped at the terminal's width, each line after the
     // first a `Warning: ` of its own: joined again here.
     let said = said.replace("\r\n", "\n").replace("\nWarning: ", " ");
@@ -113,7 +219,7 @@ fn options_the_library_lacks_are_warned_of() {
             format!(
                 "ignoring setting the CA path for the proxy, not supported by libcurl with {library}"
             ),
-            cfg!(any(feature = "schannel", feature = "rustls")),
+            cfg!(feature = "rustls"),
         ),
         (
             format!("ignoring --tls13-ciphers, not supported by libcurl with {library}"),
@@ -128,62 +234,39 @@ fn options_the_library_lacks_are_warned_of() {
             assert!(!said.contains(what), "{what}: {said}");
         }
     }
-    // The transfer is tried all the same: the file is not found.
     assert!(said.contains("curl: (37)"), "{said}");
 }
 
-/// The options Schannel, GnuTLS, mbedTLS or wolfSSL lacks that C's tool says nothing of
-/// are set nowhere and left out of the program `--libcurl` writes, as
-/// libcurl refuses them; OpenSSL takes them all, and they are written.
-/// LibreSSL takes all but the signature algorithms
-/// (`HAVE_SSL_CTX_SET1_SIGALGS`), and BoringSSL all but the stapled
-/// status (`OPENSSL_NO_OCSP`).
+/// The curves and the engine are set nowhere and left out of the program
+/// `--libcurl` writes where the library lacks them, as C's tool leaves
+/// them, without a word; OpenSSL takes both, and they are written.
 #[test]
 fn options_the_library_lacks_are_not_written() {
-    // A file that is there, as the tool checks a revocation list is.
-    let crl = concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml");
-    let fork = fork();
     let (program, said) = run(&[
         "--libcurl",
         "-",
-        "--crlfile",
-        crl,
         "--curves",
         "X25519",
-        "--sigalgs",
-        "ECDSA+SHA256",
-        "--cert-status",
         "--engine",
         "none",
         "file:///this/file/is/not/there",
     ]);
-    for option in [
-        "CURLOPT_CRLFILE",
-        "CURLOPT_PROXY_CRLFILE",
-        "CURLOPT_SSL_EC_CURVES",
-        "CURLOPT_SSL_SIGNATURE_ALGORITHMS",
-        "CURLOPT_SSL_VERIFYSTATUS",
-        "CURLOPT_SSLENGINE",
+    let no_engine = cfg!(any(
+        feature = "schannel",
+        feature = "gnutls",
+        feature = "mbedtls",
+        feature = "rustls",
+        feature = "wolfssl"
+    ));
+    let no_curves = no_engine && !cfg!(feature = "wolfssl");
+    for (option, lacks) in [
+        ("CURLOPT_SSL_EC_CURVES", no_curves),
+        ("CURLOPT_SSLENGINE", no_engine),
     ] {
         let written = program.contains(&format!("curl_easy_setopt(curl, {option},"));
-        let gnutls_lacks = matches!(
-            option,
-            "CURLOPT_SSL_EC_CURVES" | "CURLOPT_SSL_SIGNATURE_ALGORITHMS" | "CURLOPT_SSLENGINE"
-        );
-        let mbedtls_lacks = gnutls_lacks || option == "CURLOPT_SSL_VERIFYSTATUS";
-        let wolfssl_lacks = (mbedtls_lacks && option != "CURLOPT_SSL_EC_CURVES")
-            || matches!(option, "CURLOPT_CRLFILE" | "CURLOPT_PROXY_CRLFILE");
-        let lacks = cfg!(feature = "schannel")
-            || (cfg!(feature = "gnutls") && gnutls_lacks)
-            || (cfg!(any(feature = "mbedtls", feature = "rustls")) && mbedtls_lacks)
-            || (cfg!(feature = "wolfssl") && wolfssl_lacks)
-            || (option == "CURLOPT_SSL_SIGNATURE_ALGORITHMS" && fork == Fork::LibreSsl)
-            || (option == "CURLOPT_SSL_VERIFYSTATUS" && fork == Fork::BoringSsl);
         assert_eq!(written, !lacks, "{option}: {program}");
     }
-    // Neither is warned of.
     assert!(!said.contains("ignoring"), "{said}");
-    // And the program is written all the same.
     assert!(program.contains("curl_easy_perform"), "{program}");
 }
 

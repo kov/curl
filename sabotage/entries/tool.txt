@@ -1647,15 +1647,15 @@ witness: curl-tool operate::tests::transfers_share_one_library_text_sink
 file: crates/curl-tool/src/operate.rs
 witness: curl-tool options_the_library_lacks_are_warned_of
 --- old
-        if s.tls_has(|t| t.ca_path) {
+        if takes_path {
 --- new
         if s.tls_has(|t| t.ech) {
 
-=== OpenSSL's build leaves the revocation list out of --libcurl's program
+=== OpenSSL's build leaves the curves out of --libcurl's program
 file: crates/curl-tool/src/operate.rs
 witness: curl-tool options_the_library_lacks_are_not_written
 --- old
-    if s.tls_has(|t| t.crl_file) {
+    if s.tls_has(|t| t.curves) {
 --- new
     if s.tls_has(|t| t.ech) {
 

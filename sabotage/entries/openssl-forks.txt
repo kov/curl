@@ -59,9 +59,9 @@ openssl-fork: boringssl
 --- new
     tls13_ciphers: true,
 
-=== the tool over BoringSSL writes the stapled status C's tool leaves out
+=== the tool over BoringSSL goes on without the stapled status asked for
 file: crates/curl-openssl/src/ssl.rs
-witness: curl-tool options_the_library_lacks_are_not_written
+witness: curl-tool an_option_that_narrows_trust_is_never_ignored
 openssl-fork: boringssl
 --- old
     cert_status: !cfg!(no_ocsp),

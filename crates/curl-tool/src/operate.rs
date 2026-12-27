@@ -2391,14 +2391,28 @@ fn setopts(
 /// Where the certificates to trust are (`ssl_ca_setopts`): as given, or
 /// as the environment says (`cacertpaths`) unless the peer goes
 /// unverified, or the TLS library trusts the system's store by itself
-/// (Schannel: `win32_using_schannel`). A CA path the library cannot take
-/// is passed over, the proxy's with a warning.
+/// (Schannel: `win32_using_schannel`). A CA path given that the library
+/// cannot take fails the transfer, which would trust other certificates,
+/// as a path that holds none does; the environment's, which is not this
+/// command's, is passed over with a warning.
 fn ssl_ca_setopts(
     s: &mut Setopt<'_>,
     op: &Operation<'_>,
     msgs: &Messages,
 ) -> Result<(), ErrorKind> {
     let tls = &op.tls;
+    let takes_path = s.tls_has(|t| t.ca_path);
+    for (given, name) in [
+        (tls.capath.is_some(), &b"--capath"[..]),
+        (tls.proxy.capath.is_some(), b"--proxy-capath"),
+    ] {
+        if given && !takes_path {
+            with_library(|library| {
+                msgs.error(&[name, b" is not supported by libcurl with ", library]);
+            });
+            return Err(ErrorKind::SslCacertBadfile);
+        }
+    }
     let (mut cacert, mut capath) = (
         tls.cacert.as_deref().map(Cow::Borrowed),
         tls.capath.as_deref().map(Cow::Borrowed),
@@ -2444,7 +2458,7 @@ fn ssl_ca_setopts(
         })?;
     }
     if let Some(path) = capath.as_deref()
-        && s.tls_has(|t| t.ca_path)
+        && takes_path
     {
         s.str("CURLOPT_CAPATH", Some(path), |o| {
             o.tls.options.make_mut().map_err(oom)?.ca_path =
@@ -2454,7 +2468,7 @@ fn ssl_ca_setopts(
     }
     // The proxy's is `--capath`'s unless it has its own (C's #1257).
     if let Some(path) = tls.proxy.capath.or(capath.as_deref()) {
-        if s.tls_has(|t| t.ca_path) {
+        if takes_path {
             s.str("CURLOPT_PROXY_CAPATH", Some(path), |o| {
                 proxy_tls(o)?.ca_path =
                     options::CaSetting::Given(copy(easysrc::c_string(path)).map_err(oom)?);
@@ -2470,17 +2484,21 @@ fn ssl_ca_setopts(
 /// What C's tool warns of some of the options the TLS library lacks:
 /// `ignoring <what>, not supported by libcurl with Schannel`.
 fn warn_ignored(msgs: &Messages, what: &str) {
-    // A warning that cannot be made is not said.
-    if let Ok(library) = try_format(format_args!("{}", crate::tlslib::version())) {
-        // The library's name, up to its first space, as `ssl_backend`
-        // cuts it.
-        let library = library.split(' ').next().unwrap_or_default();
+    with_library(|library| {
         msgs.warn(&[
             b"ignoring ",
             what.as_bytes(),
             b", not supported by libcurl with ",
-            library.as_bytes(),
+            library,
         ]);
+    });
+}
+
+/// Give `say` the TLS library's name, up to its first space, as
+/// `ssl_backend` cuts it. A line that cannot be made is not said.
+fn with_library(say: impl FnOnce(&[u8])) {
+    if let Ok(library) = try_format(format_args!("{}", crate::tlslib::version())) {
+        say(library.split(' ').next().unwrap_or_default().as_bytes());
     }
 }
 
@@ -2490,44 +2508,31 @@ fn proxy_tls(o: &mut options::Options) -> Result<&mut options::TlsOptions, Error
     proxy.tls.options.make_mut().map_err(oom)
 }
 
-/// The TLS options (`ssl_setopts`).
+/// The TLS options (`ssl_setopts`). One that narrows whom the transfer
+/// trusts, or how the peer may prove itself (a revocation list, a pinned
+/// key, a stapled status, the signature algorithms), is set whether the
+/// TLS library has it or not: the transfer then fails, as it could not
+/// check what it was asked to. The others are passed over where the
+/// library lacks them, some with a warning (`warn_ignored`).
 fn ssl_setopts(s: &mut Setopt<'_>, op: &Operation<'_>, msgs: &Messages) -> Result<(), ErrorKind> {
     let tls = &op.tls;
     let proxy = &tls.proxy;
-    if s.tls_has(|t| t.crl_file) {
-        string_setopt(s, "CURLOPT_CRLFILE", tls.crlfile, |t| &mut t.crl_file)?;
-        // The proxy's is `--crlfile`'s unless it has its own.
-        proxy_string_setopt(
-            s,
-            "CURLOPT_PROXY_CRLFILE",
-            proxy.crlfile.or(tls.crlfile),
-            |t| &mut t.crl_file,
-        )?;
-    }
-    let pins = s.tls_has(|t| t.pinned_key);
-    if pins {
-        string_setopt(s, "CURLOPT_PINNEDPUBLICKEY", tls.pinned_key, |t| {
-            &mut t.pinned_key
-        })?;
-        proxy_string_setopt(s, "CURLOPT_PROXY_PINNEDPUBLICKEY", proxy.pinned_key, |t| {
-            &mut t.pinned_key
-        })?;
-    } else {
-        if tls.pinned_key.is_some() {
-            warn_ignored(msgs, "--pinnedpubkey");
-        }
-        if proxy.pinned_key.is_some() {
-            warn_ignored(msgs, "--proxy-pinnedpubkey");
-        }
-    }
+    string_setopt(s, "CURLOPT_CRLFILE", tls.crlfile, |t| &mut t.crl_file)?;
+    // The proxy's is `--crlfile`'s unless it has its own.
+    let crl = proxy.crlfile.or(tls.crlfile);
+    proxy_string_setopt(s, "CURLOPT_PROXY_CRLFILE", crl, |t| &mut t.crl_file)?;
+    string_setopt(s, "CURLOPT_PINNEDPUBLICKEY", tls.pinned_key, |t| {
+        &mut t.pinned_key
+    })?;
+    proxy_string_setopt(s, "CURLOPT_PROXY_PINNEDPUBLICKEY", proxy.pinned_key, |t| {
+        &mut t.pinned_key
+    })?;
     if s.tls_has(|t| t.curves) {
         string_setopt(s, "CURLOPT_SSL_EC_CURVES", tls.curves, |t| &mut t.curves)?;
     }
-    if s.tls_has(|t| t.signature_algorithms) {
-        string_setopt(s, "CURLOPT_SSL_SIGNATURE_ALGORITHMS", tls.sigalgs, |t| {
-            &mut t.signature_algorithms
-        })?;
-    }
+    string_setopt(s, "CURLOPT_SSL_SIGNATURE_ALGORITHMS", tls.sigalgs, |t| {
+        &mut t.signature_algorithms
+    })?;
     if op.write_out.is_some() && s.tls_has(|t| t.cert_info) {
         // For `%{certs}` and `%{num_certs}`, whatever the format says.
         s.long("CURLOPT_CERTINFO", 1, |o| {
@@ -2582,14 +2587,13 @@ fn ssl_setopts(s: &mut Setopt<'_>, op: &Operation<'_>, msgs: &Messages) -> Resul
             Ok(())
         })?;
     }
-    let stapled = s.tls_has(|t| t.cert_status);
-    if tls.cert_status && stapled {
+    if tls.cert_status {
         s.long("CURLOPT_SSL_VERIFYSTATUS", 1, |o| {
             o.tls.options.make_mut().map_err(oom)?.verify_status = true;
             Ok(())
         })?;
     }
-    if tls.doh_cert_status && stapled {
+    if tls.doh_cert_status {
         s.long("CURLOPT_DOH_SSL_VERIFYSTATUS", 1, |o| {
             o.doh.make_mut().map_err(oom)?.verify_status = true;
             Ok(())

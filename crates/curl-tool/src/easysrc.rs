@@ -440,7 +440,9 @@ impl<'a> Setopt<'a> {
     /// Whether the build's TLS library has what `needs` picks of what it
     /// can do (libcurl's `Curl_ssl_supports`). An option asking for what
     /// it lacks is not built in: libcurl refuses it, and C's tool passes
-    /// it over (`setopt_bad`), setting nothing and writing nothing.
+    /// it over (`setopt_bad`), setting nothing and writing nothing. Asked
+    /// of the options that may be passed over here, not of those that
+    /// narrow whom the transfer trusts.
     pub(crate) fn tls_has(&self, needs: fn(&TlsSupport) -> bool) -> bool {
         needs(&crate::tlslib::support())
     }

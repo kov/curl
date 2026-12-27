@@ -310,9 +310,9 @@ file: crates/curl-core/src/save.rs
 witness: curl-sys-abi handle_tests::flushes_a_jar_named_long_without_copying_the_name
 features: debug-hooks
 --- old
-    let renamed = written.and_then(|()| Ok(fs::rename(&temp, &target)?));
+                let renamed = write_text(file, text).and_then(|()| Ok(fs::rename(&temp, &target)?));
 --- new
-    let renamed = written.and_then(|()| {
+                let renamed = write_text(file, text).and_then(|()| {
         use std::os::unix::ffi::OsStrExt as _;
         let (from, to) = (temp.to_bytes(), target.to_bytes());
         Ok(std::fs::rename(std::ffi::OsStr::from_bytes(from), std::ffi::OsStr::from_bytes(to))?)

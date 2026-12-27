@@ -3194,15 +3194,13 @@ fn a_session_file_s_failures_end_as_c_s_do() {
     assert_eq!(std::fs::read(s.0.join("new")).unwrap(), b"");
 }
 
-/// The session file is written through a stream's buffer and its close
-/// is not looked at, as C's is not (`tool_ssls_save`): what fits in the
-/// buffer fails, if at all, only as the file closes, unsaid, and the run
-/// succeeds; past the buffer, a write that fails fails the save, warned
-/// of for the session it was writing. Here a file size limit fails the
-/// writes past its first block.
+/// The session file is written whole beside the one it replaces: a
+/// write that fails, however little there is to write, is said and fails
+/// the save, and the sessions kept before are still there. Here a file
+/// size limit fails the writes past its first block.
 #[cfg(unix)]
 #[test]
-fn a_session_file_fails_only_as_the_buffer_is_written() {
+fn a_session_file_not_written_whole_is_left_as_it_was() {
     fn base64(bytes: &[u8]) -> String {
         const A: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
         let mut out = String::new();
@@ -3258,31 +3256,47 @@ fn a_session_file_fails_only_as_the_buffer_is_written() {
             err: out.stderr,
         }
     };
-    // 1671 bytes with the head, held whole in a buffer of a block.
-    s.write("few", lines(3).as_bytes());
-    let r = limited(&["--no-progress-meter", "--ssl-sessions", "few", &src]);
-    assert_eq!((r.code, &r.stderr[..]), (0, ""));
-    let kept = s.read("few");
-    assert!((512..=1024).contains(&kept.len()), "{}", kept.len());
-    assert!(kept.starts_with(b"# Your SSL session cache."));
-    // 10409 bytes: the buffer is written as it fills, and fails.
-    s.write("many", lines(20).as_bytes());
-    let r = limited(&["--no-progress-meter", "--ssl-sessions", "many", &src]);
-    assert_eq!(r.code, 23, "{}", r.stderr);
-    assert!(
-        r.stderr
-            .contains("Warning: Warning: error saving SSL session for"),
-        "{}",
-        r.stderr
-    );
+    // 1671 and 10409 bytes with the head.
+    for (name, n) in [("few", 3), ("many", 20)] {
+        let held = lines(n);
+        s.write(name, held.as_bytes());
+        let r = limited(&["--no-progress-meter", "--ssl-sessions", name, &src]);
+        assert_eq!(r.code, 23, "{}", r.stderr);
+        let said = format!("Warning: Failed writing SSL session file {name}, left as it was\n");
+        assert_eq!(r.stderr, said);
+        assert_eq!(s.read(name), held.as_bytes(), "{name}");
+    }
+    // Nothing is left beside them.
+    assert_eq!(std::fs::read_dir(&s.0).unwrap().count(), 3);
+}
+
+/// A session file the tool makes is its owner's alone, whatever the
+/// umask lets others have; one that is there keeps its mode.
+#[cfg(unix)]
+#[test]
+fn a_session_file_is_made_for_its_owner_alone() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let s = Scratch::new("ssl-sessions-mode");
+    s.write("src", b"x");
+    let src = s.url("src");
+    let mode = || {
+        let meta = std::fs::metadata(s.0.join("sessions")).unwrap();
+        meta.permissions().mode() & 0o777
+    };
+    let args = ["--no-progress-meter", "--ssl-sessions", "sessions", &src];
+    assert_eq!(curl(&s, &args).code, 0);
+    assert_eq!(mode(), 0o600);
+    let shared = std::fs::Permissions::from_mode(0o640);
+    std::fs::set_permissions(s.0.join("sessions"), shared).unwrap();
+    assert_eq!(curl(&s, &args).code, 0);
+    assert_eq!(mode(), 0o640);
 }
 
 /// A close C does not look at (its `fclose` unchecked) fails unsaid, and
 /// the run's result stays what it was: `--libcurl`'s program,
-/// `--dump-header`'s file, the files `%output{}` names and the
-/// `--ssl-sessions` file, as the C build does with `close(2)` failing.
-/// The output file's close, which C checks, fails the transfer under the
-/// same fault.
+/// `--dump-header`'s file and the files `%output{}` names, as the C build
+/// does with `close(2)` failing. The output file's close, which C checks,
+/// fails the transfer under the same fault.
 #[cfg(feature = "debug-hooks")]
 #[test]
 fn closes_c_does_not_look_at_fail_unsaid() {
@@ -3293,12 +3307,11 @@ fn closes_c_does_not_look_at_fail_unsaid() {
     let r = curl_env(&s, &["-sS", "-o", "out", &src], &fail);
     let said = "curl: curl: (23) Failed writing body\n";
     assert_eq!((r.code, &r.stderr[..]), (23, said));
-    let cases: [(&[&str], &str); 5] = [
+    let cases: [(&[&str], &str); 4] = [
         (&["--libcurl", "prog"], "prog"),
         (&["-D", "heads"], "heads"),
         (&["-w", "%output{wo}w"], "wo"),
         (&["-w", "%output{wo}w%output{>>wo}o%{stdout}"], "wo"),
-        (&["--ssl-sessions", "sessions"], "sessions"),
     ];
     for (args, file) in cases {
         let r = curl_env(&s, &[&["-sS"], args, &[&src]].concat(), &fail);

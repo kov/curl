@@ -3,7 +3,10 @@
 //! renamed over it once complete, so that a reader never sees half of
 //! one. A file that is not a regular one is written in place.
 
+#[cfg(unix)]
 use std::ffi::CStr;
+use std::ffi::CString;
+use std::fs::File;
 use std::io::{self, Write as _};
 #[cfg(unix)]
 use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
@@ -49,43 +52,97 @@ pub enum CacheFile {
 /// How many random letters and digits name the file written first.
 const TEMP_NAME: usize = 40;
 
-/// Write `text` to the file at `path`, in place of what it held. On
-/// Windows C looks at no file there first: it always writes a new one
-/// and renames it over, in text mode. A write that fails, its close
-/// included (a write the kernel held may fail only then), fails the
-/// save and leaves the target as it was (`cookie_output`,
-/// `Curl_hsts_save`, `Curl_altsvc_save`).
+/// What a new file is made with, before the umask, as `fopen` makes it.
+const SHARED: u32 = 0o666;
+
+/// Write `text` to the file at `path`, in place of what it held
+/// (`cookie_output`, `Curl_hsts_save`, `Curl_altsvc_save`).
 pub(crate) fn replace(path: &[u8], text: &[u8]) -> Result<(), SaveError> {
-    let target = c_path(path)?;
-    // Opened as C's `fopen(.., "a")` opens it: made if missing, what it
-    // holds kept until the new file replaces it; a file that is not a
-    // regular one is written after what it holds.
+    Replacing::open(path, SHARED)?.write(text)
+}
+
+/// A file about to be written whole in place of what it holds: all that
+/// is opened for it is, and it still holds what it held. On Windows C
+/// looks at no file there first: it always writes a new one and renames
+/// it over, in text mode.
+#[must_use = "what was made to write it is left behind unless it is written"]
+#[derive(Debug)]
+pub struct Replacing(To);
+
+#[derive(Debug)]
+enum To {
+    /// Not a regular file: written after what it holds.
     #[cfg(unix)]
-    let was = {
-        let file = fs::open_append(&target, 0o666)?;
+    InPlace(File),
+    /// A new file, `temp`, to be renamed over `target`.
+    Beside {
+        file: File,
+        temp: CString,
+        target: CString,
+    },
+}
+
+impl Replacing {
+    /// The file at `path`, made if missing, for its owner alone: what is
+    /// written to it is secret. One that is there keeps its mode.
+    pub fn private(path: &[u8]) -> Result<Replacing, SaveError> {
+        Replacing::open(path, 0o600)
+    }
+
+    /// The file at `path`, made with `mode`, before the umask, if missing:
+    /// opened as C's `fopen(.., "a")` opens it, what it holds kept until
+    /// the new file replaces it.
+    #[cfg(unix)]
+    fn open(path: &[u8], mode: u32) -> Result<Replacing, SaveError> {
+        let target = c_path(path)?;
+        let file = fs::open_append(&target, mode)?;
         let was = file.metadata()?;
         if !was.is_file() {
-            let mut out = Writer::new(file, Mode::TEXT);
-            out.write_all(text)?;
-            return Ok(fs::close(out.into_inner())?);
+            return Ok(Replacing(To::InPlace(file)));
         }
-        was
-    };
-    let temp = temp_beside(path)?;
-    #[cfg(unix)]
-    let written = write_temp(&temp, &was, text);
-    #[cfg(windows)]
-    let written = write_temp(&temp, text);
-    let renamed = written.and_then(|()| Ok(fs::rename(&temp, &target)?));
-    if renamed.is_err() {
-        let _ = fs::remove(&temp);
+        let temp = temp_beside(path)?;
+        let file = make_temp(&temp, &was)?;
+        Ok(Replacing(To::Beside { file, temp, target }))
     }
-    renamed
+
+    /// The same; Windows has no mode to make it with.
+    #[cfg(windows)]
+    fn open(path: &[u8], _: u32) -> Result<Replacing, SaveError> {
+        let target = c_path(path)?;
+        let temp = temp_beside(path)?;
+        let file = fs::open_write(&temp, Keep::Absent, 0o600)?;
+        Ok(Replacing(To::Beside { file, temp, target }))
+    }
+
+    /// Write `text` to it. A write that fails, its close included (a
+    /// write the kernel held may fail only then), fails the save and
+    /// leaves a regular file as it was.
+    pub fn write(self, text: &[u8]) -> Result<(), SaveError> {
+        match self.0 {
+            #[cfg(unix)]
+            To::InPlace(file) => write_text(file, text),
+            To::Beside { file, temp, target } => {
+                let renamed = write_text(file, text).and_then(|()| Ok(fs::rename(&temp, &target)?));
+                if renamed.is_err() {
+                    let _ = fs::remove(&temp);
+                }
+                renamed
+            }
+        }
+    }
+}
+
+/// Write `text` to `file` and close it, as text (`FOPEN_WRITETEXT`): on
+/// Windows each line feed after a carriage return.
+fn write_text(file: File, text: &[u8]) -> Result<(), SaveError> {
+    let mut out = Writer::new(file, Mode::TEXT);
+    out.write_all(text)?;
+    Ok(fs::close(out.into_inner())?)
 }
 
 /// A random name for the file written first, in the directory of `path`,
 /// the root's for a file directly under it (`dirslash`).
-fn temp_beside(path: &[u8]) -> Result<std::ffi::CString, SaveError> {
+fn temp_beside(path: &[u8]) -> Result<CString, SaveError> {
     let dir = dir_of(path);
     let mut temp = Vec::new();
     // One allocation, whatever the name's length.
@@ -102,33 +159,25 @@ fn temp_beside(path: &[u8]) -> Result<std::ffi::CString, SaveError> {
     c_path(&temp)
 }
 
-/// Write `text` to a new file at `temp`, with the mode of the file it is
-/// to replace if the same user and group own them.
+/// A new file at `temp`, with the mode of the file it is to replace if
+/// the same user and group own them.
 #[cfg(unix)]
-fn write_temp(temp: &CStr, was: &std::fs::Metadata, text: &[u8]) -> Result<(), SaveError> {
+fn make_temp(temp: &CStr, was: &std::fs::Metadata) -> Result<File, SaveError> {
     let file = fs::open_write(temp, Keep::Absent, 0o600)?;
-    let new = file.metadata()?;
+    let new = match file.metadata() {
+        Ok(new) => new,
+        Err(e) => {
+            let _ = fs::remove(temp);
+            return Err(e.into());
+        }
+    };
     if new.uid() == was.uid() && new.gid() == was.gid() {
         // A mode that cannot be copied leaves the new file's 0600, as C
         // lets it (`fchmod`'s failure ignored).
         file.set_permissions(std::fs::Permissions::from_mode(was.mode()))
             .ok();
     }
-    // As text (`FOPEN_WRITETEXT`), which is binary here.
-    let mut out = Writer::new(file, Mode::TEXT);
-    out.write_all(text)?;
-    Ok(fs::close(out.into_inner())?)
-}
-
-/// Write `text` to a new file at `temp`, readable and writable, in text
-/// mode as C's `fdopen(.., "wt")` writes it: each line feed after a
-/// carriage return. Windows has no mode to copy (`HAVE_FCHMOD`).
-#[cfg(windows)]
-fn write_temp(temp: &CStr, text: &[u8]) -> Result<(), SaveError> {
-    let file = fs::open_write(temp, Keep::Absent, 0o600)?;
-    let mut out = Writer::new(file, Mode::TEXT);
-    out.write_all(text)?;
-    Ok(fs::close(out.into_inner())?)
+    Ok(file)
 }
 
 /// What C puts after the directory a temporary file is made in
@@ -174,7 +223,7 @@ fn alphanumeric(out: &mut [u8]) -> Result<(), SaveError> {
     Ok(())
 }
 
-fn c_path(path: &[u8]) -> Result<std::ffi::CString, SaveError> {
+fn c_path(path: &[u8]) -> Result<CString, SaveError> {
     let mut v = Vec::new();
     v.try_reserve_exact(path.len() + 1)
         .map_err(|_| SaveError::OutOfMemory)?;
@@ -182,7 +231,7 @@ fn c_path(path: &[u8]) -> Result<std::ffi::CString, SaveError> {
     // A name with a zero byte in it names no file. The vector has room
     // for the zero byte `new` adds, so it does not grow.
     #[allow(clippy::disallowed_methods)]
-    std::ffi::CString::new(v).map_err(|_| SaveError::Write)
+    CString::new(v).map_err(|_| SaveError::Write)
 }
 
 #[cfg(test)]
@@ -243,7 +292,8 @@ mod tests {
         let target = dir.join("jar");
         std::fs::write(&target, "x").unwrap();
         let temp = temp_beside(target.as_os_str().as_encoded_bytes()).unwrap();
-        write_temp(&temp, &std::fs::metadata(&target).unwrap(), b"new").unwrap();
+        let file = make_temp(&temp, &std::fs::metadata(&target).unwrap()).unwrap();
+        write_text(file, b"new").unwrap();
         assert_eq!(std::fs::read(&target).unwrap(), b"x");
         let temp = temp.into_string().unwrap();
         assert_eq!(std::fs::read(temp).unwrap(), b"new");
@@ -300,6 +350,30 @@ mod tests {
         assert_eq!(mode, 0o640);
         // Nothing is left beside it.
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A private file is made for its owner alone, whatever the umask
+    /// lets others have, and one that is there keeps the mode it was
+    /// given.
+    #[cfg(unix)]
+    #[test]
+    fn a_private_file_is_made_for_its_owner_alone() {
+        let dir = scratch("private");
+        let path = dir.join("sessions");
+        let bytes = path.as_os_str().as_encoded_bytes();
+        let mode = || std::fs::metadata(&path).unwrap().mode() & 0o777;
+        Replacing::private(bytes).unwrap().write(b"one").unwrap();
+        assert_eq!(
+            (std::fs::read(&path).unwrap(), mode()),
+            (b"one".to_vec(), 0o600)
+        );
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o640)).unwrap();
+        Replacing::private(bytes).unwrap().write(b"two").unwrap();
+        assert_eq!(
+            (std::fs::read(&path).unwrap(), mode()),
+            (b"two".to_vec(), 0o640)
+        );
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

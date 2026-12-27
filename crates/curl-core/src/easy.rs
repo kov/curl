@@ -23,7 +23,7 @@ use crate::options::{Lines, Options};
 use crate::report::TransferReport;
 use crate::save;
 
-pub use crate::save::{CacheFile, SaveError};
+pub use crate::save::{CacheFile, Replacing, SaveError};
 use crate::share::{Kind, Share, ShareInUse, ShareLock, watched};
 use crate::time::SystemClock;
 use crate::trace;

@@ -181,6 +181,10 @@ fn main() {
             a_get_through_an_https_proxy_stays_within_its_allocation_budget,
         ),
         (
+            "bytes_past_a_body_are_not_the_next_transfer_s",
+            bytes_past_a_body_are_not_the_next_transfer_s,
+        ),
+        (
             "a_resumed_get_stays_within_its_allocation_budget",
             a_resumed_get_stays_within_its_allocation_budget,
         ),
@@ -1352,6 +1356,97 @@ fn a_get_through_an_https_proxy_stays_within_its_allocation_budget() {
         "a GET through an HTTPS proxy made {n} allocations, over the HTTP proxy's {base} \
          and its {HTTPS_PROXY_GET_EXTRA}"
     );
+}
+
+/// A connection whose records go out together, at the next flush, so that
+/// its peer reads them ahead of the one it asks for.
+#[derive(Debug)]
+struct Together(std::net::TcpStream, Vec<u8>);
+
+impl Read for Together {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        self.flush()?;
+        self.0.read(buf)
+    }
+}
+
+impl std::io::Write for Together {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.1.extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.0.write_all(&std::mem::take(&mut self.1))
+    }
+}
+
+/// What the server sends past a body in the same record, or in a record of
+/// its own the library read ahead, closes the connection: the next
+/// transfer is not given it. A connection with no more than the body is
+/// used again, the flag its reads leave set notwithstanding.
+fn bytes_past_a_body_are_not_the_next_transfer_s() {
+    const PLANTED: &[u8] = b"HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\nevil";
+    let certs = certs("past", "localhost", &["localhost"]);
+    let ca = track::untracked(|| certs.ca_file.to_str().unwrap().as_bytes().to_vec());
+    for (records, connections) in [
+        (vec![BODY.to_vec()], 1),
+        (vec![[BODY, PLANTED].concat()], 2),
+        (vec![BODY.to_vec(), PLANTED.to_vec()], 2),
+    ] {
+        let mut acceptor = SslAcceptor::mozilla_intermediate_v5(SslMethod::tls()).unwrap();
+        acceptor.set_private_key(&certs.key).unwrap();
+        acceptor.set_certificate(&certs.cert).unwrap();
+        let acceptor = acceptor.build();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let at = listener.local_addr().unwrap();
+        let server = std::thread::spawn(move || {
+            let (mut asked, mut taken) = (0, 0);
+            while asked < 2 {
+                let (tcp, _) = curl_core::test_server::accept(&listener);
+                let mut tls = acceptor.accept(Together(tcp, Vec::new())).unwrap();
+                taken += 1;
+                while asked < 2 {
+                    let mut got = Vec::new();
+                    let mut buf = [0u8; 4096];
+                    while !got.ends_with(b"\r\n\r\n") {
+                        match tls.read(&mut buf) {
+                            Ok(0) | Err(_) => break,
+                            Ok(n) => got.extend_from_slice(&buf[..n]),
+                        }
+                    }
+                    if got.is_empty() {
+                        break;
+                    }
+                    asked += 1;
+                    let head = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n", BODY.len());
+                    tls.write_all(head.as_bytes()).unwrap();
+                    for record in &records {
+                        tls.write_all(record).unwrap();
+                    }
+                    tls.flush().unwrap();
+                }
+            }
+            taken
+        });
+        let mut m = multi(try_box(SystemClock::new()).unwrap());
+        for _ in 0..2 {
+            let ca = ca.clone();
+            let got = get_in(
+                &mut m,
+                "https",
+                "localhost",
+                at,
+                |o| {
+                    o.tls.options.make_mut().unwrap().ca_file = CaSetting::Given(ca);
+                },
+                false,
+            );
+            assert_eq!(got.result, Ok(()));
+            assert_eq!(got.seen.body, BODY);
+        }
+        assert_eq!(server.join().unwrap(), connections);
+    }
 }
 
 /// How many fewer allocations a second HTTPS GET in a multi makes than

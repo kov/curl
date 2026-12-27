@@ -1483,7 +1483,8 @@ fn a_ca_file_named_outside_utf8_fails_as_i_o() {
     assert!(lines(&calls, "roots").is_empty());
 }
 
-/// A read that fills the buffer leaves the library's text pending.
+/// A read that fills the buffer leaves the library's text pending, for all
+/// the session knows: before another transfer reads, the library is asked.
 #[test]
 fn a_full_read_leaves_the_text_pending() {
     let lib = Fake::new(World::one_round());
@@ -1501,6 +1502,13 @@ fn a_full_read_leaves_the_text_pending() {
     assert_eq!(got.unwrap(), Recv::Data(4.try_into().unwrap()));
     assert!(s.pending());
     assert_eq!(lib.w().made("read("), ["read(4)"]);
+    let mut unread = || with_io(&mut s, &id, &mut kept, &wire, |s, io| s.unread(io));
+    assert!(!unread(), "all was read");
+    lib.w().plain = b"e".to_vec();
+    assert!(unread(), "a byte is left");
+    lib.w().plain.clear();
+    lib.w().close_notify = true;
+    assert!(unread(), "the peer said goodbye");
 }
 
 /// Records written before one blocks are counted in what is said, and a

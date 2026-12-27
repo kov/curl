@@ -119,3 +119,11 @@ witness: curl-rustls tests::the_goodbye_is_c_s
             Ok(Got::Bytes(_)) => Ok(Farewell::Reading),
 --- new
             Ok(Got::Bytes(_)) => Ok(Farewell::Waits(On::Recv)),
+
+=== a rustls session with all read says bytes are left
+file: crates/curl-rustls/src/session.rs
+witness: curl-rustls tests::a_full_read_leaves_the_text_pending
+--- old
+        self.data_in_pending && self.conn().unread()
+--- new
+        self.data_in_pending

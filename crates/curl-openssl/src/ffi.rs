@@ -514,6 +514,27 @@ pub(crate) unsafe fn SSL_CTX_set_read_ahead(ctx: *mut SSL_CTX, yes: bool) {
     };
 }
 
+/// `SSL_has_pending`: whether the library holds bytes it read, worked
+/// through or not. LibreSSL, whose older releases lack it, may.
+///
+/// # Safety
+/// `ssl` is an SSL.
+pub(crate) unsafe fn SSL_has_pending(ssl: *const SSL) -> bool {
+    #[cfg(libressl)]
+    {
+        let _ = ssl;
+        true
+    }
+    #[cfg(not(libressl))]
+    {
+        unsafe extern "C" {
+            fn SSL_has_pending(ssl: *const SSL) -> c_int;
+        }
+        // SAFETY: as the caller says.
+        unsafe { SSL_has_pending(ssl) != 0 }
+    }
+}
+
 /// `SSL_CTX_set_mode`: `SSL_MODE_ACCEPT_MOVING_WRITE_BUFFER`, the one
 /// mode C sets.
 ///

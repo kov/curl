@@ -1473,6 +1473,37 @@ fn the_next_connection_to_a_peer_resumes_a_session_its_multi_kept() {
     assert_eq!(run(&mut m, 4, &no_cache), 1, "keeping none: none taken");
 }
 
+/// What a server sends past a response's body is not the next transfer's,
+/// though the socket is empty and it waits in the TLS session: the
+/// connection is not used again. One whose session only may hold more, as
+/// OpenSSL's filter says after each read (`input_pending`), is.
+#[test]
+fn a_connection_with_bytes_left_in_its_tls_is_not_reused() {
+    let backend: &'static FakeTls = Box::leak(Box::new(FakeTls::sticky_pending().unwrap()));
+    let libraries = SharedLibraries::new(Libraries {
+        tls: Some(Library::Static(backend)),
+        ..Libraries::NONE
+    })
+    .unwrap();
+    let head = b"HTTP/1.1 200 OK\r\nContent-Length: 3\r\n\r\n";
+    let response = |body: &[u8]| {
+        let records = [head, body].map(|r| fake::records(r).unwrap());
+        records.concat()
+    };
+    let planted = [b"ok\n", OK].concat();
+    for (body, reused) in [(&b"ok\n"[..], true), (&planted, false)] {
+        let next = response(b"ok\n");
+        let first = Conversation::replies(&[WELCOME, &response(body), &next], false);
+        let fresh = Conversation::replies(&[WELCOME, &next], false);
+        let mut m = serving(Peer::Accepts, &[&first, &fresh]);
+        for (path, talk) in [("/a", &first), ("/b", if reused { &first } else { &fresh })] {
+            let got = get_tls(&mut m, &libraries, path, talk.clone(), |_| {});
+            assert_eq!(got.result, Ok(()), "{path}: {:?}", got.seen.text());
+        }
+        assert_eq!(fresh.received().is_empty(), reused);
+    }
+}
+
 /// A transfer checking its peer's stapled status resumes no session it
 /// kept, whatever its library: a resumed session's peer staples none
 /// (`ossl_init_session_and_alpns`, `gtls_client_init`).

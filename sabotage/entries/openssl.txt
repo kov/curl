@@ -703,3 +703,23 @@ witness: curl-openssl a_goodbye_reads_past_what_the_peer_still_sends
 --- new
                 Farewell::Done
             }
+
+=== records OpenSSL read ahead are not looked at before a connection is reused
+file: crates/curl-openssl/src/ssl.rs
+witness: curl-openssl bytes_past_a_body_are_not_the_next_transfer_s
+--- old
+        if !unsafe { ffi::SSL_has_pending(ssl) } {
+--- new
+        if true {
+
+=== OpenSSL's flag closes a connection with nothing left to read
+file: crates/curl-openssl/src/ssl.rs
+witness: curl-openssl bytes_past_a_body_are_not_the_next_transfer_s
+--- old
+        if !self.flags.input_pending {
+            return false;
+        }
+--- new
+        if self.flags.input_pending {
+            return true;
+        }

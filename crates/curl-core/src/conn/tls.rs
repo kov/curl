@@ -12,7 +12,9 @@ use std::num::NonZeroUsize;
 use curl_alloc::{OutOfMemory, TryVec as _, try_box};
 
 use super::io::{Events, Recv, Sent};
-use super::layer::{Below, Handshake, Layer, LayerAnswer, LayerCx, LayerQuery, Part, Parting};
+use super::layer::{
+    Alive, Below, Handshake, Layer, LayerAnswer, LayerCx, LayerQuery, Part, Parting,
+};
 use crate::components::Component;
 use crate::conn::layer::LayerCalls as _;
 use crate::error::ErrorKind;
@@ -388,6 +390,23 @@ impl Part<Below<'_>> for TlsLayer {
             return !self.early.is_empty() || below.data_pending();
         }
         !self.early.is_empty() || self.session.pending() || below.data_pending()
+    }
+
+    /// What the session received and has not given out is input pending
+    /// as what waits on the socket is: the next transfer would read it as
+    /// its own.
+    fn is_alive(&mut self, cx: &mut dyn LayerCx, mut below: Below<'_>) -> Alive {
+        let alive = below.reborrow().alive(cx);
+        let idle = Alive::Alive {
+            input_pending: false,
+        };
+        if alive != idle || !matches!(self.peer_state, PeerState::Open { .. }) {
+            return alive;
+        }
+        let unread = self.call(cx, below, |session, io| session.unread(io));
+        Alive::Alive {
+            input_pending: unread || !self.early.is_empty(),
+        }
     }
 
     fn filter(&self) -> Option<Component> {

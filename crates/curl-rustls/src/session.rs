@@ -1026,6 +1026,10 @@ impl<G: Rustls> TlsSession for Session<G> {
         self.data_in_pending
     }
 
+    fn unread(&mut self, _io: &mut TlsIo<'_>) -> bool {
+        self.data_in_pending && self.conn().unread()
+    }
+
     fn chosen(&self) -> Option<Chosen> {
         self.negotiated
     }

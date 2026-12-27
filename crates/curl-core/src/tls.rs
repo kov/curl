@@ -471,6 +471,16 @@ pub trait TlsSession: Send {
     /// socket cannot see.
     fn pending(&self) -> bool;
 
+    /// The peer sent more than was read, or closed, as far as the bytes
+    /// received tell: an open session asked while its connection is idle
+    /// and nothing waits on the socket, before another transfer is given
+    /// it. Unlike [`pending`](Self::pending) it is never a maybe, which
+    /// would close every connection. A session whose `pending` is one
+    /// looks for itself, through `io` if it must.
+    fn unread(&mut self, _io: &mut TlsIo<'_>) -> bool {
+        self.pending()
+    }
+
     /// What the peer chose of the ALPN offer, once the handshake is over
     /// and if it chose (`connssl->negotiated.alpn`); while a handshake is
     /// put off, what the session it resumes chose.

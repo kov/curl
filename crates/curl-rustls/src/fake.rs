@@ -405,6 +405,11 @@ impl library::Conn for FakeConn {
         }
     }
 
+    fn unread(&mut self) -> bool {
+        let w = self.w();
+        !w.plain.is_empty() || w.close_notify || w.eof || w.read_fails.is_some()
+    }
+
     fn write(&mut self, bytes: &[u8]) -> Result<usize, Code> {
         let mut w = self.w();
         w.answer("write", format!("write({})", bytes.len()))?;

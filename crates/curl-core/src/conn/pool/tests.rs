@@ -1,4 +1,5 @@
 use super::*;
+use crate::conn::buf::RecvBuf;
 use crate::conn::connect::Plain;
 use crate::conn::io::{Conversation, Events, FakeNet, Peer, Readiness, Recv, Remote, Sent};
 use crate::conn::layer::Silent;
@@ -890,6 +891,37 @@ fn a_search_tries_the_transfer_s_last_connection_first() {
         );
     }
     pool.close_idle(&mut net, now);
+}
+
+/// What a connection received and its last transfer left is something to
+/// read, though nothing waits on its socket: a search closes it.
+#[test]
+fn a_connection_with_bytes_received_and_left_is_not_reused() {
+    let (mut net, clock) = net();
+    let now = clock.now();
+    for (left, reused) in [(&b""[..], true), (b"x", false)] {
+        let mut pool = Pool::new().unwrap();
+        let mut lease = new(&mut pool, &Home::Multi, tcp(1), &mut net, now);
+        up(&mut lease, &mut net, now);
+        *lease.get().rx_mut() = RecvBuf::holding(left.to_vec());
+        let done = Finish::default();
+        pool.release(&Home::Multi, lease, done, UNLIMITED, &mut net, now);
+        let limits = AddLimits::default();
+        let mut notes = Vec::new();
+        let got = pool
+            .acquire(
+                &Home::Multi,
+                tcp(1),
+                RULES,
+                limits,
+                &mut net,
+                now,
+                &mut notes,
+            )
+            .unwrap();
+        assert_eq!(matches!(got, Acquired::Reused(_)), reused, "{got:?}");
+        assert_eq!(notes.contains(&PoolNote::InputPending), !reused);
+    }
 }
 
 /// An idle connection with something to read, or idle or alive too long,

@@ -3638,7 +3638,9 @@ implements it over the `Box<dyn TlsSession>` a library makes: `connect` is the h
 `recv` and `send` pass the caller's buffer and length as they are, `adjust_pollset` replaces
 what the transfer wants with what the session waits for (`Curl_ssl_adjust_pollset`'s
 `set_out_only` and `set_in_only`: OUT while a read must write), `data_pending` is the session's
-`pending` and the early bytes, `is_alive` passes down, and `shutdown` is the session's. A
+`pending` and the early bytes, `is_alive` asks below and then the session's `unread`, which is
+exact where `pending` may be a maybe, so that bytes left in it are input pending, and `shutdown`
+is the session's. A
 library's error is its `ErrorKind`, and it gives the text it fails with itself (`TlsIo::fail`,
 C's failf), as C's filters each give theirs: a read or a send through a session that said why
 it failed is not said for again by HTTP, and a socket failing under a session is said first,

@@ -1968,6 +1968,38 @@ impl TlsSession for Session {
         self.flags.input_pending
     }
 
+    /// The library reads records ahead, and what it has read may be a
+    /// ticket, which is nothing to read: where it holds more than text, a
+    /// look at the next byte makes it work through it.
+    fn unread(&mut self, io: &mut TlsIo<'_>) -> bool {
+        if !self.flags.input_pending {
+            return false;
+        }
+        let ssl = self.ssl().as_ptr();
+        // SAFETY: the SSL.
+        if unsafe { openssl_sys::SSL_pending(ssl) } > 0 {
+            return true;
+        }
+        // SAFETY: the SSL.
+        if !unsafe { ffi::SSL_has_pending(ssl) } {
+            return false;
+        }
+        // SAFETY: the thread's error queue.
+        unsafe { openssl_sys::ERR_clear_error() };
+        let mut next = [0u8; 1];
+        let room = next.as_mut_ptr();
+        // SAFETY: the SSL, and a byte of room at `room`, not otherwise used
+        // during the call.
+        let (n, _) = self.call(io, |ssl| unsafe {
+            openssl_sys::SSL_peek(ssl, room.cast(), 1)
+        });
+        // SAFETY: the SSL and what its call returned.
+        let why = unsafe { openssl_sys::SSL_get_error(ssl, n) };
+        // Anything but a wait for more to come: text, the peer's goodbye,
+        // or a failure the next read would meet.
+        why != openssl_sys::SSL_ERROR_WANT_READ
+    }
+
     /// What the peer chose, which is none before the handshake chose it,
     /// but for one put off: what the session resumed chose.
     fn chosen(&self) -> Option<Chosen> {

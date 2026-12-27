@@ -234,13 +234,19 @@ impl Stream {
     }
 
     /// Whether the connection seems usable, as its layers and its socket
-    /// say. Nothing received waits unused on one that is idle: its last
-    /// request used everything it read. Its socket's answer is traced as
-    /// `traced`.
+    /// say, what was received and not used being input pending as well. Its
+    /// socket's answer is traced as `traced`.
     pub(crate) fn is_alive(&mut self, cx: &mut dyn LayerCx, traced: Component) -> Alive {
-        self.layers
+        let alive = self
+            .layers
             .over(self.socket.socket(), Some(traced), Some(&self.kept))
-            .alive(cx)
+            .alive(cx);
+        match alive {
+            Alive::Alive { input_pending } => Alive::Alive {
+                input_pending: input_pending || !self.rx.filled().is_empty(),
+            },
+            Alive::Changed | Alive::Dead => alive,
+        }
     }
 
     /// What was received and not used.

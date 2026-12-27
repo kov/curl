@@ -534,6 +534,13 @@ impl crate::library::Conn for Conn {
         })
     }
 
+    fn unread(&mut self) -> bool {
+        quiet(|| match io::BufRead::fill_buf(&mut self.0.reader()) {
+            Ok(_) => true,
+            Err(e) => e.kind() != io::ErrorKind::WouldBlock,
+        })
+    }
+
     fn write(&mut self, bytes: &[u8]) -> Result<usize, Code> {
         quiet(|| io::Write::write(&mut self.0.writer(), bytes).map_err(|_| Code::Io))
     }

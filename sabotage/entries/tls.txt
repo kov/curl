@@ -1184,3 +1184,27 @@ witness: curl-core proto::http::tests::tls::a_transfer_with_a_revocation_list_re
         if options.verify_status || options.crl_file.is_some() {
 --- new
         if options.verify_status {
+
+=== a connection whose TLS session holds unread bytes is reused
+file: crates/curl-core/src/conn/tls.rs
+witness: curl-core proto::http::tests::tls::a_connection_with_bytes_left_in_its_tls_is_not_reused
+--- old
+            input_pending: unread || !self.early.is_empty(),
+--- new
+            input_pending: (unread && false) || !self.early.is_empty(),
+
+=== a TLS session that only may hold bytes closes its connection
+file: crates/curl-core/src/conn/tls.rs
+witness: curl-core proto::http::tests::tls::a_connection_with_bytes_left_in_its_tls_is_not_reused
+--- old
+        let unread = self.call(cx, below, |session, io| session.unread(io));
+--- new
+        let unread = self.call(cx, below, |session, _| session.pending());
+
+=== a connection with bytes received and left is reused
+file: crates/curl-core/src/conn/stream.rs
+witness: curl-core conn::pool::tests::a_connection_with_bytes_received_and_left_is_not_reused
+--- old
+                input_pending: input_pending || !self.rx.filled().is_empty(),
+--- new
+                input_pending,

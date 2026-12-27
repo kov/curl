@@ -954,6 +954,10 @@ impl TlsSession for FakeSession {
         !self.plain.is_empty() || (self.sticky && self.fed)
     }
 
+    fn unread(&mut self, _io: &mut TlsIo<'_>) -> bool {
+        !self.plain.is_empty()
+    }
+
     fn native(&self) -> Option<TlsNative<'_>> {
         let session = self.made.then(|| NonNull::from(&self.body).cast());
         Some(TlsNative::other(NonNull::from(&self.out).cast(), session))

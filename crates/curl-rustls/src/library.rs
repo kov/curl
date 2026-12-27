@@ -182,6 +182,9 @@ pub(crate) trait Conn: Send {
     fn is_handshaking(&self) -> bool;
     /// `rustls_connection_read` into `buf`.
     fn read(&mut self, buf: &mut [u8]) -> Plain;
+    /// A read would give text, the peer's goodbye or a failure, and not
+    /// [`Plain::Empty`]. It takes nothing.
+    fn unread(&mut self) -> bool;
     /// `rustls_connection_write` of `bytes`: how many it took.
     fn write(&mut self, bytes: &[u8]) -> Result<usize, Code>;
     /// `rustls_connection_send_close_notify`.

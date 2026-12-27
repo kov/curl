@@ -450,3 +450,12 @@ features: test-util
 --- new
             auth_offered: false,
             no_socket: false,
+
+=== a recipient's line end goes on in the application's command
+file: crates/curl-core/src/proto/smtp.rs
+witness: curl-core proto::smtp::tests::over_the_wire::a_recipient_with_a_line_end_is_refused_in_every_command
+features: test-util
+--- old
+        if ends_line(&copy) {
+--- new
+        if ends_line(&copy) && self.custom.is_none() {

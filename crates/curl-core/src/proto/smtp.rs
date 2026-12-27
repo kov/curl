@@ -223,7 +223,7 @@ enum AddressError {
 /// closing one kept, the host after the first `@` converted to ASCII if
 /// it can be, else sent as it is (RFC 6531 section 3.2).
 fn mailbox(given: &[u8], idn: Option<&dyn Idn>) -> Result<Mailbox, AddressError> {
-    if given.iter().any(|&b| b == b'\r' || b == b'\n') {
+    if ends_line(given) {
         return Err(AddressError::LineEnd);
     }
     let (mut local, suffix): (&[u8], &[u8]) = match given.strip_prefix(b"<") {
@@ -262,6 +262,20 @@ fn mailbox(given: &[u8], idn: Option<&dyn Idn>) -> Result<Mailbox, AddressError>
     })
 }
 
+/// `address` holds a CR or LF.
+fn ends_line(address: &[u8]) -> bool {
+    address.iter().any(|&b| b == b'\r' || b == b'\n')
+}
+
+/// An address that holds a CR or LF fails the transfer, said as C says it.
+fn address_refused<H: Host>(cx: &mut StepCx<'_, H>) -> ErrorKind {
+    trace::fail(
+        cx,
+        ErrorKind::BadFunctionArgument,
+        format_args!("Refusing to send email address with a CR or LF"),
+    )
+}
+
 /// [`mailbox`], its refusal said as C says it.
 fn parse_address<H: Host>(
     cx: &mut StepCx<'_, H>,
@@ -269,11 +283,7 @@ fn parse_address<H: Host>(
     idn: Option<&dyn Idn>,
 ) -> Result<Mailbox, ErrorKind> {
     mailbox(given, idn).map_err(|e| match e {
-        AddressError::LineEnd => trace::fail(
-            cx,
-            ErrorKind::BadFunctionArgument,
-            format_args!("Refusing to send email address with a CR or LF"),
-        ),
+        AddressError::LineEnd => address_refused(cx),
         AddressError::OutOfMemory => ErrorKind::OutOfMemory,
     })
 }
@@ -973,13 +983,17 @@ impl Request {
     }
 
     /// The recipient the request is at, copied; none past the last.
-    fn recipient<H: Host>(&self, cx: &StepCx<'_, H>) -> Result<Option<Vec<u8>>, ErrorKind> {
+    fn recipient<H: Host>(&self, cx: &mut StepCx<'_, H>) -> Result<Option<Vec<u8>>, ErrorKind> {
         let Some(rcpt) = self.rcpts.current(&cx.easy().options().line.mail_rcpt) else {
             return Ok(None);
         };
         let mut copy = Vec::new();
         copy.try_extend_from_slice(rcpt)
             .map_err(|_| ErrorKind::OutOfMemory)?;
+        // Whatever command it goes in, it is no more than that command's.
+        if ends_line(&copy) {
+            return Err(address_refused(cx));
+        }
         Ok(Some(copy))
     }
 

@@ -588,6 +588,40 @@ fn an_address_with_a_line_end_is_refused() {
     assert_eq!(received(&talk), "EHLO 900\r\n");
 }
 
+/// A recipient with a line's end in it is refused before any command goes
+/// with it, whichever command it is for: `VRFY`, the application's own,
+/// or a mail's `RCPT TO`.
+#[test]
+fn a_recipient_with_a_line_end_is_refused_in_every_command() {
+    for rcpt in [&b"r@b\r\nRSET"[..], b"r@b\nRSET", b"r@b\rRSET", b"r@b\r\n"] {
+        for custom in [None, Some(&b"VRFY"[..]), Some(b"EXPN")] {
+            let talk = mailing(&[]);
+            let ran = transfer(&mut serving(&[&talk]), URL, |o| {
+                o.line.make_mut().unwrap().mail_rcpt.set([rcpt]).unwrap();
+                if let Some(custom) = custom {
+                    o.http.custom.make_mut().unwrap().method = Some(custom.to_vec());
+                }
+            });
+            let case = (rcpt.escape_ascii().to_string(), custom);
+            assert_eq!(ran.result, Err(ErrorKind::BadFunctionArgument), "{case:?}");
+            assert!(
+                ran.text
+                    .contains("Refusing to send email address with a CR or LF"),
+                "{case:?}: {}",
+                ran.text
+            );
+            assert_eq!(received(&talk), "EHLO 900\r\n", "{case:?}");
+        }
+        let talk = mailing(&[]);
+        let ran = transfer(&mut serving(&[&talk]), URL, |o| {
+            mail(b"x")(o);
+            o.line.make_mut().unwrap().mail_rcpt.set([rcpt]).unwrap();
+        });
+        assert_eq!(ran.result, Err(ErrorKind::BadFunctionArgument));
+        assert!(!received(&talk).contains("RCPT"), "{}", received(&talk));
+    }
+}
+
 /// The server's SMTPUTF8 is said for a mailbox in UTF-8, in the sender
 /// or any recipient, and only where the server offers it.
 #[test]

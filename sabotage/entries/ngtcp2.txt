@@ -86,3 +86,55 @@ witness: curl-ngtcp2 an_unfinished_request_is_reset_at_its_response_s_end
     if !reset.get() || true {
         return 0;
     }
+
+=== refused early data is not sent again
+file: crates/curl-ngtcp2/src/lib.rs
+witness: curl-ngtcp2 refused_early_data_is_sent_again
+--- old
+        && !accepted
+--- new
+        && !accepted
+        && false
+
+=== early data is said taken without asking the TLS library
+file: crates/curl-ngtcp2/src/lib.rs
+witness: curl-ngtcp2 refused_early_data_is_sent_again
+--- old
+unsafe { &mut *lent.call }.early_data_accepted()
+--- new
+{
+        let _ = lent;
+        true
+    }
+
+=== a request sent again has its window at first
+file: crates/curl-ngtcp2/src/lib.rs
+witness: curl-ngtcp2 refused_early_data_is_sent_again
+--- old
+extend_stream(inner, id, request.window)
+--- new
+extend_stream(inner, id, 0)
+
+=== a body sent again goes on from where it was refused
+file: crates/curl-ngtcp2/src/lib.rs
+witness: curl-ngtcp2 refused_early_data_is_sent_again
+--- old
+        state.bodies.iter_mut().for_each(Body::rewind);
+--- new
+
+
+=== a request cancelled is sent again
+file: crates/curl-ngtcp2/src/lib.rs
+witness: curl-ngtcp2 refused_early_data_is_sent_again
+--- old
+            request.live = false;
+--- new
+            request.live = true;
+
+=== a stream opens under the id of a request refused
+file: crates/curl-ngtcp2/src/lib.rs
+witness: curl-ngtcp2 refused_early_data_past_the_server_s_streams_is_refused
+--- old
+unsafe { (*inner).unopened = true };
+--- new
+unsafe { (*inner).unopened = false };

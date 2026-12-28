@@ -754,7 +754,9 @@ class TestUpload:
         # depending on cpu load, the amount of early data might differ.
         # when the server is slow, we might send more. when curl is slow,
         # we might send less before the server handshakes.
-        assert 0 < earlydata[1] <= (upload_size + 1024), f'{earlydata}\n{r.dump_logs()}'
+        # over h3, negative where the server refused it, as nghttpx may
+        sent = abs(earlydata[1]) if proto == 'h3' else earlydata[1]
+        assert 0 < sent <= (upload_size + 1024), f'{earlydata}\n{r.dump_logs()}'
 
     def check_downloads(self, client, r, source: list[str], count: int,
                         complete: bool = True):

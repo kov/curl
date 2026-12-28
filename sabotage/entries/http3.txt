@@ -1274,10 +1274,10 @@ features: test-util debug-hooks
 file: crates/curl-core/src/proto/http/h3.rs
 witness: curl-core proto::http::tests::h3_trace::a_sibling_runs_for_its_stream_s_close_and_not_for_its_body
 --- old
-        StreamEvent::Unblocked => was_blocked,
+        StreamEvent::Unblocked | StreamEvent::Reopened { .. } => was_blocked,
         _ => false,
 --- new
-        StreamEvent::Unblocked => was_blocked,
+        StreamEvent::Unblocked | StreamEvent::Reopened { .. } => was_blocked,
         _ => true,
 
 === a sibling whose stream closed in another's step is not run
@@ -1292,9 +1292,10 @@ witness: curl-core proto::http::tests::h3_trace::a_sibling_runs_for_its_stream_s
 file: crates/curl-core/src/proto/http/h3.rs
 witness: curl-core proto::http::tests::h3_trace::a_sibling_runs_for_its_stream_s_close_and_not_for_its_body
 --- old
-        StreamEvent::Unblocked => was_blocked,
+        StreamEvent::Unblocked | StreamEvent::Reopened { .. } => was_blocked,
 --- new
         StreamEvent::Unblocked => false,
+        StreamEvent::Reopened { .. } => was_blocked,
 
 === a datagram the kernel joined is read as one packet
 file: crates/curl-core/src/conn/quic.rs
@@ -2059,3 +2060,32 @@ features: test-util
                 self.ended |= ours;
 --- new
                 self.ended |= false && ours;
+
+=== a request sent again has its sending over
+file: crates/curl-core/src/proto/http/h3.rs
+witness: curl-core proto::http::tests::h3_trace::an_upload_unfinished_as_an_error_ends_is_reset
+features: test-util,debug-hooks
+--- old
+                s.send_closed = !body;
+                s.flow_blocked = false;
+--- new
+                let _ = body;
+                s.flow_blocked = false;
+
+=== a sibling sent again waits on its old stream's flow
+file: crates/curl-core/src/proto/http/h3.rs
+witness: curl-core proto::http::tests::h3_trace::a_sibling_runs_for_its_stream_s_close_and_not_for_its_body
+features: test-util,debug-hooks
+--- old
+        StreamEvent::Unblocked | StreamEvent::Reopened { .. } => was_blocked,
+--- new
+        StreamEvent::Unblocked => was_blocked,
+
+=== a tunnel opened again waits on its old stream's flow
+file: crates/curl-core/src/conn/h3proxy.rs
+witness: curl-core conn::h3proxy::tests::a_tunnel_opened_again_is_not_blocked
+features: test-util
+--- old
+                    *flow_blocked = false;
+--- new
+                    let _ = flow_blocked;

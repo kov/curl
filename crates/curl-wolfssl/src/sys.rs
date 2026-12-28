@@ -74,6 +74,7 @@ pub(crate) const WOLFSSL_ALPN_CONTINUE_ON_MISMATCH: u8 = 2;
 pub(crate) const WOLFSSL_LOAD_FLAG_IGNORE_ERR: u32 = 1;
 pub(crate) const WOLFSSL_SENT_SHUTDOWN: c_int = 1;
 pub(crate) const WOLFSSL_EARLY_DATA_REJECTED: c_int = 1;
+pub(crate) const WOLFSSL_EARLY_DATA_ACCEPTED: c_int = 2;
 pub(crate) const WOLFSSL_BIO_MEMORY: c_int = 4;
 pub(crate) const WOLFSSL_BIO_FLAG_READ: c_int = 0x02;
 pub(crate) const WOLFSSL_BIO_FLAG_WRITE: c_int = 0x04;
@@ -92,7 +93,7 @@ pub(crate) const ED25519_SIG_SIZE: usize = 64;
 
 unsafe extern "C" {
     // The headers' values, from `csrc/layout.c`.
-    pub(crate) static curl_wolfssl_values: [i64; 38];
+    pub(crate) static curl_wolfssl_values: [i64; 39];
 
     pub(crate) fn wolfSSL_Init() -> c_int;
     pub(crate) fn wolfSSL_Cleanup() -> c_int;
@@ -346,7 +347,7 @@ mod tests {
     // Reads a table C defines, which Miri cannot.
     #[cfg_attr(miri, ignore)]
     fn the_declared_values_are_the_headers() {
-        let ours: [i64; 38] = [
+        let ours: [i64; 39] = [
             WOLFSSL_SUCCESS as i64,
             WOLFSSL_ERROR_NONE as i64,
             WOLFSSL_ERROR_WANT_READ as i64,
@@ -366,6 +367,7 @@ mod tests {
             WOLFSSL_LOAD_FLAG_IGNORE_ERR as i64,
             WOLFSSL_SENT_SHUTDOWN as i64,
             WOLFSSL_EARLY_DATA_REJECTED as i64,
+            WOLFSSL_EARLY_DATA_ACCEPTED as i64,
             WOLFSSL_BIO_MEMORY as i64,
             WOLFSSL_BIO_FLAG_READ as i64,
             WOLFSSL_BIO_FLAG_WRITE as i64,

@@ -46,6 +46,9 @@ pub enum Told {
     QuicClosed(i64, u64),
     Blocked(i64),
     Unblocked(i64),
+    /// A stream was opened again as its early data was refused, with a
+    /// body if so.
+    Reopened(i64, bool),
     /// The peer acknowledged this much of the request's body, which it
     /// lets go; more of it to hand is handed as it next writes.
     Acked(usize),
@@ -439,6 +442,10 @@ impl FakeConnection {
                             buffered,
                         };
                         told_to(call, events, stream(0, read))
+                    }
+                    Told::Reopened(s, body) => {
+                        let again = StreamEvent::Reopened { body: *body };
+                        told_to(call, events, stream(*s, again))
                     }
                     Told::SendEnded(s) => told_to(call, events, stream(*s, StreamEvent::SendEnded)),
                     Told::PeerEnded(s) => {

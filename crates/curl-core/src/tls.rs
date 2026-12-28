@@ -745,6 +745,10 @@ pub trait DriveCall {
     /// (`QuicheTls`) checks without reporting. The check, if it passed.
     fn handshake_done(&mut self) -> Result<Checked, ErrorKind>;
 
+    /// Whether the peer took the early data sent, as the TLS library, which
+    /// alone read its answer, says once the handshake is done.
+    fn early_data_accepted(&mut self) -> bool;
+
     /// Run `f` with the transfer the call reaches.
     fn with_cx(&mut self, f: &mut dyn FnMut(&mut TlsCx<'_>));
 }

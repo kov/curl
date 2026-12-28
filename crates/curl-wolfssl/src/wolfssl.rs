@@ -608,6 +608,13 @@ impl DriveCall for Driving<'_, '_, '_> {
         (self.check)(ssl, call.io.cx())
     }
 
+    fn early_data_accepted(&mut self) -> bool {
+        // SAFETY: as above.
+        let p = unsafe { &*self.ssl }.p();
+        // SAFETY: the session object, its handshake done.
+        unsafe { sys::wolfSSL_get_early_data_status(p) == sys::WOLFSSL_EARLY_DATA_ACCEPTED }
+    }
+
     fn with_cx(&mut self, f: &mut dyn FnMut(&mut TlsCx<'_>)) {
         // SAFETY: as above: the QUIC library's callbacks, which alone
         // call this, run one at a time, and none of wolfSSL's callbacks,

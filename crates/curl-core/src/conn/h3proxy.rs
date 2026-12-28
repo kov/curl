@@ -318,6 +318,19 @@ impl Tunnel {
                 }
                 Heard::Fine
             }
+            StreamEvent::Reopened { .. } => {
+                let id = stream.0;
+                cx.of(
+                    H3P,
+                    format_args!("[{id}] early data refused, request sent again"),
+                );
+                if let Life::Open { flow_blocked, .. } = &mut self.life
+                    && ours
+                {
+                    *flow_blocked = false;
+                }
+                Heard::Fine
+            }
             // C's proxy sets no stream's user data, so a refused stream is
             // no known one (`cb_recv_stream_data`).
             // A tunnel ended by the peer is not reset for what it still

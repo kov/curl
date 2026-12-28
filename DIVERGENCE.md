@@ -374,6 +374,20 @@ so: weaknesses kept because C has them.
   C build. Pinned by `an_upload_downgraded_to_http_1_1_is_sent_again_from_its_start`
   (`crates/curl-tool/tests/http.rs`).
 
+- **HTTP/3 early data a server refuses is said refused and sent again.** A server that has lost
+  the ticket's key, or refuses early data, says so in its TLS handshake. ngtcp2 is to be told by
+  its caller, whose crypto for OpenSSL, GnuTLS and wolfSSL does not tell it; C does not, asks
+  ngtcp2, and says the early data accepted (`CURLINFO_EARLYDATA_SENT_T` and `%{tls_earlydata}`
+  positive). The request then goes only as ngtcp2 takes its packets for lost, and where the
+  server offers less than the ticket remembers, as one run again with smaller windows does,
+  ngtcp2 fails the connection: 55, `ERR_PROTO`. Measured 2026-12-28 against nghttpx restarted
+  between two transfers with `--tls-earlydata`, over all three libraries. The rewrite asks the
+  TLS library, reports the count negative, as over TCP, and sends the requests again from the
+  start on the same connection, as RFC 9001, section 4.6.2, has a client do, saying "early data
+  refused, request sent again" of each stream in the HTTP/3 trace. Pinned by
+  `refused_early_data_is_sent_again` and
+  `refused_early_data_past_the_server_s_streams_is_refused` (`crates/curl-ngtcp2/tests/caddy.rs`).
+
 ## Options C loses
 
 - **`--silent` keeps an upload of standard input without blocking quiet.** `curl -s -T . URL`

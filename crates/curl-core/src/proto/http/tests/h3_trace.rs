@@ -2637,16 +2637,19 @@ fn an_upload_cut_short_never_ends_its_body() {
 /// An upload unfinished as an error response ends is reset, so that the
 /// stream closes and the transfer ends with the response, as the C build
 /// does against a server that never stops the upload
-/// (`cb_h3_end_stream`); not one that ended, nor under a response that is
-/// no error, which may want the rest.
+/// (`cb_h3_end_stream`); not one that ended, unless it was begun again
+/// since, its early data refused; nor under a response that is no error,
+/// which may want the rest.
 #[test]
 fn an_upload_unfinished_as_an_error_ends_is_reset() {
     let long = vec![b'x'; 100_000];
-    for (status, body, resets) in [
-        ("400", &long[..], true),
-        ("300", &long, true),
-        ("299", &long, false),
-        ("400", b"hello", false),
+    for (status, body, again, resets) in [
+        ("400", &long[..], None, true),
+        ("300", &long, None, true),
+        ("299", &long, None, false),
+        ("400", b"hello", None, false),
+        ("400", b"hello", Some(true), true),
+        ("400", b"hello", Some(false), false),
     ] {
         let script = post_script(b"no\n", 1);
         {
@@ -2666,13 +2669,19 @@ fn an_upload_unfinished_as_an_error_ends_is_reset() {
                 reply.truncate(closed);
             }
             reply.insert(closed, Told::PeerEnded(0));
+            if let Some(body) = again {
+                reply.insert(0, Told::Reopened(0, body));
+            }
         }
         let ran = h3_with(&script, 1, |o| {
             o.method = Method::Post;
             o.upload = bytes(body);
             o.http.keep_sending_on_error = true;
         });
-        let what = format!("{status}, {} bytes", body.len());
+        let what = format!("{status}, {} bytes, again {again:?}", body.len());
+        let said = lines(&ran, &["[HTTP/3] [0] early data refused"]);
+        let line = "[HTTP/3] [0] early data refused, request sent again";
+        assert_eq!(said, vec![line; usize::from(again.is_some())], "{what}");
         assert_eq!(
             script.lock().unwrap().sends_reset.len(),
             usize::from(resets),
@@ -6396,6 +6405,9 @@ fn a_sibling_runs_for_its_stream_s_close_and_not_for_its_body() {
     assert!(sibling_ran, "run for its flow unblocked: {after:#?}");
     let (sibling_ran, _, after) = ran(vec![Told::Unblocked(4)]);
     assert!(!sibling_ran, "not run, never blocked: {after:#?}");
+    // Opened again, its stream is blocked no longer.
+    let (sibling_ran, _, after) = ran(vec![Told::Blocked(4), Told::Reopened(4, true)]);
+    assert!(sibling_ran, "run for its stream opened again: {after:#?}");
 }
 
 /// The transfers on one connection wait on its socket together: a wait

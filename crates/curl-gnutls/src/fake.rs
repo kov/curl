@@ -378,6 +378,10 @@ impl DriveCall for Driving<'_, '_, '_> {
         (self.check)(self.session, self.call.io.cx())
     }
 
+    fn early_data_accepted(&mut self) -> bool {
+        self.session.w().early_accepted
+    }
+
     fn with_cx(&mut self, f: &mut dyn FnMut(&mut TlsCx<'_>)) {
         f(self.call.io.cx());
     }

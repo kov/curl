@@ -376,6 +376,12 @@ impl DriveCall for Driving<'_, '_, '_, '_> {
         (self.check)(session, slot.call.io.cx())
     }
 
+    fn early_data_accepted(&mut self) -> bool {
+        // SAFETY: as above.
+        let session = unsafe { &mut *self.session };
+        library::Session::early_data_accepted(session)
+    }
+
     fn with_cx(&mut self, f: &mut dyn FnMut(&mut TlsCx<'_>)) {
         // SAFETY: as above: the QUIC library's callbacks, which alone
         // call this, run one at a time, and none of GnuTLS's callbacks,

@@ -5,6 +5,7 @@
 #![allow(clippy::disallowed_methods, clippy::disallowed_macros)]
 
 use std::cell::RefCell;
+use std::collections::BTreeMap;
 use std::net::{SocketAddr, UdpSocket};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -13,8 +14,8 @@ use std::time::{Duration, Instant as StdInstant};
 use curl_alloc::TryArc;
 use curl_core::error::ErrorKind;
 use curl_core::http3::{
-    ClientSetup, ConnEvent, Connection, EarlyStart, Event, Expiry, Heard, Http3, Layer, QlogDir,
-    QuicError, StreamEvent, StreamId,
+    ClientSetup, ConnEvent, Connection, EarlyStart, Event, Expiry, H3Error, Heard, Http3, Layer,
+    QlogDir, QuicError, StreamEvent, StreamId, SubmitFailed,
 };
 use curl_core::options::{CaSetting, ColdGroup as _, FileMode, TlsOptions};
 use curl_core::time::SystemClock;
@@ -179,7 +180,7 @@ fn certs_for(dir: &Path, client_only: bool) {
 /// fails, and is started again on other ports.
 fn caddy(dir: &Path) -> (Server, SocketAddr) {
     for _ in 0..10 {
-        let (mut server, port) = caddy_once(dir);
+        let (mut server, port) = caddy_once(dir, free_port());
         if wait_bound(&mut server, port) {
             return (server, SocketAddr::from(([127, 0, 0, 1], port)));
         }
@@ -187,14 +188,26 @@ fn caddy(dir: &Path) -> (Server, SocketAddr) {
     panic!("caddy bound no UDP port in ten tries");
 }
 
-/// caddy started on ports free as they were looked for, and its HTTP/3
-/// one.
-fn caddy_once(dir: &Path) -> (Server, u16) {
-    let port = UdpSocket::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port();
+/// caddy run again as [`caddy`] ran it, on the port it had, having
+/// forgotten the keys of the tickets it gave: it refuses early data sent
+/// under one.
+fn caddy_forgetful(dir: &Path, server: Server, addr: SocketAddr) -> Server {
+    drop(server);
+    std::fs::remove_dir_all(dir.join("caddy")).unwrap();
+    let (mut server, port) = caddy_once(dir, addr.port());
+    assert!(wait_bound(&mut server, port), "the port is free again");
+    server
+}
+
+/// A UDP port free as it was looked for.
+fn free_port() -> u16 {
+    let sock = UdpSocket::bind("127.0.0.1:0").unwrap();
+    sock.local_addr().unwrap().port()
+}
+
+/// caddy started with its HTTP/3 port `port`, its others free as they were
+/// looked for.
+fn caddy_once(dir: &Path, port: u16) -> (Server, u16) {
     let tcp = std::net::TcpListener::bind("127.0.0.1:0")
         .unwrap()
         .local_addr()
@@ -207,7 +220,7 @@ fn caddy_once(dir: &Path) -> (Server, u16) {
     let conf = format!(
         "{{\n  http_port {tcp}\n  https_port {port}\n  admin off\n  log default {{\n    level ERROR\n  }}\n  \
          servers :{port} {{\n    protocols h3 h2 h1\n  }}\n}}\n\
-         localhost:{port} {{\n  file_server * {{\n    root {d}/docs\n  }}\n  tls {d}/cert.pem {d}/key.pem\n}}\n"
+         localhost:{port} {{\n  respond /echo {{http.request.body}}\n  file_server * {{\n    root {d}/docs\n  }}\n  tls {d}/cert.pem {d}/key.pem\n}}\n"
     );
     std::fs::write(dir.join("Caddyfile"), conf).unwrap();
     let child = Command::new("caddy")
@@ -301,10 +314,30 @@ struct Told {
     send_reset: Option<Result<(), QuicError>>,
     /// Whether the early data sent was taken, if any was sent.
     early: Option<Option<bool>>,
+    /// What each stream was told.
+    streams: BTreeMap<i64, StreamTold>,
 }
 
 impl Told {
     fn hear(&mut self, event: &Event<'_>) -> Heard {
+        if let Event::Stream(id, ref event) = *event {
+            match *event {
+                StreamEvent::Reopened { body } => {
+                    self.streams.entry(id.0).or_default().reopened = Some(body);
+                }
+                StreamEvent::Header { value, status, .. } if status => {
+                    self.streams.entry(id.0).or_default().status = value.to_vec();
+                }
+                StreamEvent::Data(bytes) => {
+                    let heard = self.streams.entry(id.0).or_default();
+                    heard.body.extend_from_slice(bytes);
+                }
+                StreamEvent::Closed(error) => {
+                    self.streams.entry(id.0).or_default().closed = Some(error);
+                }
+                _ => {}
+            }
+        }
         match *event {
             Event::Connection(ConnEvent::HandshakeDone {
                 ref checked,
@@ -1050,4 +1083,245 @@ fn a_resumed_session_sends_its_get_as_early_data() {
     );
     assert_eq!(told.status.as_deref(), Some(&b"200"[..]));
     assert_eq!(told.body, BODY);
+}
+
+/// `n` as a QUIC variable-length integer of eight bytes.
+fn varint8(n: u64) -> [u8; 8] {
+    (n | 3 << 62).to_be_bytes()
+}
+
+/// The transport parameters `params`, those of `raised` said to be the
+/// value beside them: what a server remembers it said before it was run
+/// again with less.
+fn raise(params: &[u8], raised: &[(u64, u64)]) -> Vec<u8> {
+    let mut out = Vec::new();
+    let mut left = params;
+    while !left.is_empty() {
+        let start = left;
+        let (id, rest) = varint(left);
+        let (len, rest) = varint(rest);
+        let (_, rest) = take(rest, len);
+        if !raised.iter().any(|&(r, _)| r == id) {
+            out.extend_from_slice(&start[..start.len() - rest.len()]);
+        }
+        left = rest;
+    }
+    for &(id, value) in raised {
+        out.extend_from_slice(&varint8(id));
+        out.extend_from_slice(&varint8(8));
+        out.extend_from_slice(&varint8(value));
+    }
+    out
+}
+
+/// What a stream was told of.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct StreamTold {
+    reopened: Option<bool>,
+    status: Vec<u8>,
+    body: Vec<u8>,
+    closed: Option<H3Error>,
+}
+
+/// Resume a session with a caddy that has forgotten it, sending as early
+/// data, under its parameters `raised`, the requests `submit` makes, until
+/// `sent` says enough of them went, before anything is read; then run the
+/// connection until `count` streams closed: what each stream was
+/// told, whether the early data was said taken, and what `after` made of
+/// the connection.
+#[cfg(not(crypto = "boringssl"))]
+fn refused_early<R>(
+    test: &str,
+    raised: &[(u64, u64)],
+    count: usize,
+    submit: impl FnOnce(&mut dyn Connection, &str),
+    sent: impl Fn(&dyn Connection, &Told) -> bool,
+    after: impl FnOnce(&mut dyn Connection) -> R,
+) -> (BTreeMap<i64, StreamTold>, Option<Option<bool>>, R) {
+    let dir = Dir(std::env::temp_dir().join(format!("curl-ngtcp2-{test}-{}", std::process::id())));
+    std::fs::create_dir_all(&dir.0).unwrap();
+    certs(&dir.0);
+    let (server, addr) = caddy(&dir.0);
+    let ca = dir.0.join("ca.pem").into_os_string().into_encoded_bytes();
+    let identity = TryArc::try_new(TlsIdentity::for_tests(
+        true,
+        true,
+        TlsOptions {
+            ca_file: CaSetting::Given(ca),
+            ..TlsOptions::NONE
+        },
+        CaDefaults::NONE,
+        curl_core::tls::TlsOrigin::First,
+    ))
+    .unwrap();
+    let peer = TlsPeer {
+        name: b"localhost",
+        port: addr.port(),
+        kind: TlsPeerKind::Name,
+        early_data: true,
+        ech_configs: None,
+    };
+    let authority = authority(addr);
+    let mut kept = Kept::new();
+    TlsCx::testing_kept(&identity, b"localhost", &mut kept, |shared, cx| {
+        let clock = SystemClock::new();
+        let connect = |cx: &mut TlsCx<'_>| {
+            let setup_tls = |ctx: curl_core::tls::FreshQuicTls<'_>| NGTCP2.setup_tls_context(ctx);
+            let tls = tls().quic_session(&identity, &peer, shared, &setup_tls, cx);
+            let tls = tls.unwrap();
+            let params = tls.early_data().map(|t| t.quic_params.clone());
+            let sock = UdpSocket::bind("127.0.0.1:0").unwrap();
+            sock.connect(addr).unwrap();
+            let setup = ClientSetup {
+                local: sock.local_addr().unwrap(),
+                remote: addr,
+                now: clock.now(),
+                handshake_timeout: Duration::from_secs(10),
+                max_window: 100 * 10 * 1024 * 1024,
+                stream_window: 32 * 1024,
+                qlog: None,
+            };
+            let conn = NGTCP2.client(&setup, QuicSession::new(tls)).unwrap();
+            (conn, sock, params)
+        };
+        {
+            let (mut conn, sock, params) = connect(cx);
+            assert!(params.is_none(), "nothing to resume yet");
+            let over = Over {
+                sock: &sock,
+                clock: &clock,
+                sent: RefCell::default(),
+            };
+            let mut told = Told::default();
+            run(&mut *conn, cx, &over, &mut told, |t| t.checked.is_some()).unwrap();
+            let fields: [(&[u8], &[u8]); 4] = [
+                (b":method", b"GET"),
+                (b":scheme", b"https"),
+                (b":authority", authority.as_bytes()),
+                (b":path", b"/data.txt"),
+            ];
+            conn.submit_request(&fields, false).unwrap();
+            run(&mut *conn, cx, &over, &mut told, |t| t.closed).unwrap();
+        }
+        let _server = caddy_forgetful(&dir.0, server, addr);
+        let (mut conn, sock, params) = connect(cx);
+        let params = params.expect("the session resumed allows early data");
+        conn.set_early_params(&raise(&params, raised)).unwrap();
+        assert!(matches!(conn.start_early(), Ok(EarlyStart::Started)));
+        conn.early_data_decided(cx, true).unwrap();
+        submit(&mut *conn, &authority);
+        let over = Over {
+            sock: &sock,
+            clock: &clock,
+            sent: RefCell::default(),
+        };
+        let mut told = Told::default();
+        let deadline = StdInstant::now() + Duration::from_secs(10);
+        while !sent(&*conn, &told) {
+            assert!(StdInstant::now() < deadline, "no early data went");
+            // Its packets are paced.
+            flush(&mut *conn, cx, &over, &mut told).unwrap();
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert_eq!(told.early, None, "sent before the handshake's end");
+        run(&mut *conn, cx, &over, &mut told, |t| {
+            t.streams.values().filter(|s| s.closed.is_some()).count() == count
+        })
+        .unwrap();
+        let after = after(&mut *conn);
+        (told.streams, told.early, after)
+    })
+}
+
+/// The requests of early data the server refuses are sent again on the
+/// same connection, each on a stream of the id it had: a body from its
+/// start, a stream's window opened as far as it was, one cancelled not
+/// asked for again. The server offers less than the ticket remembers,
+/// which a client that kept its early streams would fail the connection
+/// for (`conn_validate_early_transport_params_limits`).
+#[test]
+#[cfg(not(crypto = "boringssl"))]
+fn refused_early_data_is_sent_again() {
+    // More than a stream's window at first, both ways.
+    let body: Vec<u8> = (0..100_000u32).map(|i| b'a' + (i % 23) as u8).collect();
+    const MAX_DATA: u64 = 0x04;
+    let raised = [(MAX_DATA, 1 << 30)];
+    let submit = |conn: &mut dyn Connection, authority: &str| {
+        let fields = |method: &'static [u8], path: &'static [u8]| {
+            [
+                (&b":method"[..], method),
+                (b":scheme", b"https"),
+                (b":authority", authority.as_bytes()),
+                (b":path", path),
+            ]
+            .map(|(n, v)| (n.to_vec(), v.to_vec()))
+        };
+        let mut send = |method, path, body| {
+            let fields = fields(method, path);
+            let fields = fields.each_ref().map(|(n, v)| (&n[..], &v[..]));
+            conn.submit_request(&fields, body).unwrap()
+        };
+        let cancelled = send(b"GET", b"/data.txt", false);
+        let post = send(b"POST", b"/echo", true);
+        let get = send(b"GET", b"/data.txt", false);
+        assert_eq!([cancelled, post, get], [0, 4, 8].map(StreamId));
+        let priority = curl_core::options::Priority::default();
+        assert_eq!(conn.set_priority(get, priority), Ok(()));
+        assert!(conn.set_priority(StreamId(400), priority).is_err());
+        conn.cancel(cancelled, H3Error::REQUEST_CANCELLED);
+        assert!(conn.write_body(post, &body, true).unwrap().ended);
+        conn.extend_stream_window(post, 1 << 20);
+    };
+    // Some of the body went, so it is to be sent again from its start.
+    let sent = |conn: &dyn Connection, _: &Told| conn.body_in_flight(StreamId(4)) > 0;
+    let (streams, early, ()) = refused_early("refused", &raised, 2, submit, sent, |_| ());
+    assert_eq!(early, Some(Some(false)));
+    let answered = |body: &[u8], sent| StreamTold {
+        reopened: Some(sent),
+        status: b"200".to_vec(),
+        body: body.to_vec(),
+        closed: Some(H3Error::NO_ERROR),
+    };
+    let post = &streams[&4];
+    assert_eq!(post.body.len(), body.len());
+    assert_eq!(*post, answered(&body, true));
+    assert_eq!(streams[&8], answered(BODY, false));
+    assert!(streams.get(&0).is_none_or(|s| *s == StreamTold::default()));
+}
+
+/// Where the server lets fewer streams be opened than were for the early
+/// data it refused, the requests past them are told refused, to be made
+/// again elsewhere, and the connection opens no other stream, which would
+/// have the id of one of them.
+#[test]
+#[cfg(not(crypto = "boringssl"))]
+fn refused_early_data_past_the_server_s_streams_is_refused() {
+    const MAX_STREAMS_BIDI: u64 = 0x08;
+    const SENT: usize = 300;
+    let submit = |conn: &mut dyn Connection, authority: &str| {
+        for _ in 0..SENT {
+            let fields: [(&[u8], &[u8]); 4] = [
+                (b":method", b"GET"),
+                (b":scheme", b"https"),
+                (b":authority", authority.as_bytes()),
+                (b":path", b"/data.txt"),
+            ];
+            conn.submit_request(&fields, false).unwrap();
+        }
+    };
+    let raised = [(MAX_STREAMS_BIDI, 1000)];
+    let sent = |_: &dyn Connection, told: &Told| told.send_ended;
+    let (streams, early, after) = refused_early("fewer", &raised, SENT, submit, sent, |conn| {
+        conn.submit_request(&[(b":method", b"GET")], false)
+    });
+    assert_eq!(early, Some(Some(false)));
+    let refused = |s: &&StreamTold| s.closed == Some(H3Error::REQUEST_REJECTED);
+    let count = streams.values().filter(refused).count();
+    assert!((1..SENT).contains(&count), "{count} refused");
+    for (i, heard) in streams.values().enumerate() {
+        let sent_again = i < SENT - count;
+        assert_eq!(heard.reopened, sent_again.then_some(false), "{i}");
+        assert_eq!(heard.body, if sent_again { BODY } else { b"" }, "{i}");
+    }
+    assert!(matches!(after, Err(SubmitFailed::NoStream)));
 }

@@ -274,7 +274,7 @@ impl<H: Host> LayerCx for H3Step<'_, '_, H> {
 fn wakes_sibling(event: &StreamEvent<'_>, was_blocked: bool) -> bool {
     match event {
         StreamEvent::HeadersDone | StreamEvent::Closed(_) => true,
-        StreamEvent::Unblocked => was_blocked,
+        StreamEvent::Unblocked | StreamEvent::Reopened { .. } => was_blocked,
         _ => false,
     }
 }
@@ -980,6 +980,16 @@ impl Request {
                     }
                     s.flow_blocked = false;
                 }
+                Heard::Fine
+            }
+            StreamEvent::Reopened { body } => {
+                trace::of(
+                    cx,
+                    h3,
+                    format_args!("[{id}] early data refused, request sent again"),
+                );
+                s.send_closed = !body;
+                s.flow_blocked = false;
                 Heard::Fine
             }
             StreamEvent::SendEnded => {

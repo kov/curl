@@ -576,7 +576,8 @@ class TestDownload:
         elif proto == 'h2':
             assert earlydata[1] == 127, f'{earlydata}'
         elif proto == 'h3':
-            assert earlydata[1] == 109, f'{earlydata}'
+            # negative where the server refused it, as nghttpx may
+            assert abs(earlydata[1]) == 109, f'{earlydata}'
 
     @pytest.mark.skipif(condition=Env.curl_uses_lib('libressl'), reason='LibreSSL unreliable here')
     @pytest.mark.skipif(condition=Env.curl_uses_lib('mbedtls'), reason='mbedTLS unreliable here')

@@ -700,6 +700,25 @@ fn a_tunnel_whose_stream_is_over_is_dead() {
     }
 }
 
+/// A tunnel whose `CONNECT` went as early data the proxy refused is no
+/// longer held back by the flow control of the stream it had; another
+/// stream's opening again is none of its own.
+#[test]
+fn a_tunnel_opened_again_is_not_blocked() {
+    for (stream, blocked) in [(0, false), (4, true)] {
+        let script = Script::new();
+        let (mut p, _clock) = proxy(&script);
+        p.tunnel.life = open(0, true);
+        let mut notes = Notes::default();
+        let again = StreamEvent::Reopened { body: true };
+        p.tunnel.heard(&mut notes, StreamId(stream), &again);
+        let Life::Open { flow_blocked, .. } = p.tunnel.life else {
+            panic!("the tunnel stays open");
+        };
+        assert_eq!(flow_blocked, blocked, "{stream}");
+    }
+}
+
 /// A layer that counts the times it is asked to keep its connection up.
 #[derive(Debug, Default)]
 struct Kept(Arc<std::sync::atomic::AtomicUsize>);

@@ -2219,6 +2219,18 @@ impl DriveCall for Check<'_> {
         unsafe { bio::with_cx(ssl, check) }
     }
 
+    /// None is sent over the forks.
+    fn early_data_accepted(&mut self) -> bool {
+        #[cfg(boringssl_like)]
+        return false;
+        #[cfg(not(boringssl_like))]
+        // SAFETY: the session's SSL, alive while the check is, its
+        // handshake done.
+        unsafe {
+            ffi::SSL_get_early_data_status(self.ssl.as_ptr()) == ffi::SSL_EARLY_DATA_ACCEPTED
+        }
+    }
+
     fn with_cx(&mut self, f: &mut dyn FnMut(&mut TlsCx<'_>)) {
         let slot = self.slot.expect("lent as the call starts");
         // SAFETY: as above: inside `drive`'s call, which lent the slot,

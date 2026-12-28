@@ -447,6 +447,12 @@ impl Body {
         }
     }
 
+    /// None of what was handed reached the peer: all of it is handed again.
+    fn rewind(&mut self) {
+        assert_eq!(self.acked, 0, "refused bytes are not acknowledged");
+        self.in_flight = 0;
+    }
+
     /// The bytes not yet handed, as pieces for the library: how many
     /// pieces and bytes, at most `vecs.len()` pieces.
     fn hand(&mut self, vecs: &mut [sys::nghttp3_vec]) -> (usize, usize) {
@@ -475,6 +481,193 @@ impl Body {
     }
 }
 
+/// A request sent as early data: what sending it again on a stream of the
+/// same id takes, its body aside, which is held until acknowledged
+/// ([`Body`]).
+struct EarlyRequest {
+    stream: i64,
+    /// Its fields' names and values, one after the other, and their
+    /// lengths.
+    bytes: Vec<u8>,
+    lens: Vec<(usize, usize)>,
+    body: bool,
+    /// What its window was opened by.
+    window: u64,
+    /// The priority told of it since.
+    priority: Option<String>,
+    /// The HTTP/3 library took it, and it was not cancelled.
+    live: bool,
+}
+
+impl EarlyRequest {
+    /// The request with `fields`, its stream not yet open.
+    fn of(fields: &[(&[u8], &[u8])], body: bool) -> Result<EarlyRequest, OutOfMemory> {
+        let (mut bytes, mut lens) = (Vec::new(), Vec::new());
+        lens.try_reserve_exact(fields.len())?;
+        bytes.try_reserve_exact(fields.iter().map(|(n, v)| n.len() + v.len()).sum())?;
+        for (name, value) in fields {
+            bytes.try_extend_from_slice(name)?;
+            bytes.try_extend_from_slice(value)?;
+            lens.try_push((name.len(), value.len()))?;
+        }
+        Ok(EarlyRequest {
+            stream: -1,
+            bytes,
+            lens,
+            body,
+            window: 0,
+            priority: None,
+            live: false,
+        })
+    }
+
+    fn fields(&self) -> impl ExactSizeIterator<Item = (&[u8], &[u8])> {
+        let mut left = &self.bytes[..];
+        self.lens.iter().map(move |&(name, value)| {
+            let (n, rest) = left.split_at(name);
+            let (v, rest) = rest.split_at(value);
+            left = rest;
+            (n, v)
+        })
+    }
+}
+
+/// `fields` as the HTTP/3 library takes them, which copies them.
+fn nva_of<'f>(
+    fields: impl ExactSizeIterator<Item = (&'f [u8], &'f [u8])>,
+) -> Result<Vec<sys::nghttp3_nv>, OutOfMemory> {
+    let mut nva = Vec::new();
+    nva.try_reserve_exact(fields.len())?;
+    for (name, value) in fields {
+        nva.try_push(sys::nghttp3_nv {
+            name: name.as_ptr(),
+            value: value.as_ptr(),
+            namelen: name.len(),
+            valuelen: value.len(),
+            flags: sys::NGHTTP3_NV_FLAG_NONE,
+        })?;
+    }
+    Ok(nva)
+}
+
+/// Give the HTTP/3 connection `h3` the request `nva`, whose fields are
+/// alive, to send on `stream`, with a body if `body`: its answer.
+fn submit(h3: *mut sys::nghttp3_conn, stream: i64, nva: &[sys::nghttp3_nv], body: bool) -> c_int {
+    let reader = sys::nghttp3_data_reader {
+        read_data: Some(h3_read_req_body),
+    };
+    let dr = if body {
+        ptr::from_ref(&reader)
+    } else {
+        ptr::null()
+    };
+    // SAFETY: the HTTP/3 connection, the fields, which it copies, and the
+    // reader, which it copies.
+    unsafe {
+        sys::nghttp3_conn_submit_request(h3, stream, nva.as_ptr(), nva.len(), dr, ptr::null_mut())
+    }
+}
+
+/// The peer refused the early data that carried `requests`: QUIC forgets
+/// every stream of it, HTTP/3 begins again with the peer's own limits, and
+/// each request is sent from the start on a stream of the id it had, as a
+/// client must (RFC 9001, section 4.6.2). One the peer's limit no longer
+/// lets open is told refused, which its transfer makes again elsewhere.
+///
+/// # Safety
+/// As `tell`'s, and from none of the HTTP/3 library's callbacks.
+unsafe fn send_again(inner: *mut Inner, requests: Vec<EarlyRequest>) -> Result<(), H3Failed> {
+    let quic_failed = |rv| H3Failed {
+        why: "error sending refused early data again",
+        detail: Some(quic_error("", rv).text),
+        out_of_memory: rv == sys::NGTCP2_ERR_NOMEM,
+    };
+    let no_memory = || quic_failed(sys::NGTCP2_ERR_NOMEM);
+    // SAFETY: the state, no reference into it held, as below.
+    let conn = unsafe { asking(inner, Ask::Sound) }.map_err(quic_failed)?;
+    // SAFETY: the connection, its handshake done. Its streams go, and with
+    // them what they point at of the HTTP/3 connection and the bodies.
+    let rv = unsafe { sys::ngtcp2_conn_tls_early_data_rejected(conn) };
+    // SAFETY: the state, the call returned.
+    match unsafe { answered(inner, rv, Ends::Fatal) } {
+        0 => {}
+        rv => return Err(quic_failed(rv)),
+    }
+    // The old one stays until there is another: where none can be made the
+    // connection ends, and what is asked of it meanwhile finds one.
+    let h3 = init_h3(inner)?;
+    // SAFETY: the state, no other reference into it held.
+    let old = unsafe { core::mem::replace(&mut (*inner).h3, h3) };
+    // SAFETY: the HTTP/3 connection that was the state's, freed once, no
+    // call of it under way.
+    unsafe { sys::nghttp3_conn_del(old) };
+    {
+        // SAFETY: the state, no other reference into it held.
+        let state = unsafe { &mut *inner };
+        let live = |s| requests.iter().any(|r| r.live && r.stream == s);
+        state.bodies.retain(|b| live(b.stream));
+        state.bodies.iter_mut().for_each(Body::rewind);
+    }
+    for request in &requests {
+        let id = request.stream;
+        // SAFETY: as above.
+        let conn = unsafe { asking(inner, Ask::Sound) }.map_err(quic_failed)?;
+        let mut sid = -1;
+        // SAFETY: the connection, and an out pointer.
+        let rv = unsafe { sys::ngtcp2_conn_open_bidi_stream(conn, &mut sid, ptr::null_mut()) };
+        // SAFETY: the state, the call returned.
+        let rv = unsafe { answered(inner, rv, Ends::Fatal) };
+        let opened = rv == 0;
+        assert!(!opened || sid == id, "streams open again in their order");
+        if !opened {
+            if rv <= sys::NGTCP2_ERR_FATAL {
+                return Err(quic_failed(rv));
+            }
+            // SAFETY: the state, no other reference into it held.
+            unsafe { (*inner).unopened = true };
+        }
+        let nva = nva_of(request.fields()).map_err(|_| no_memory())?;
+        if opened && request.live && submit(h3, id, &nva, request.body) == 0 {
+            // SAFETY: as above.
+            unsafe { extend_stream(inner, id, request.window) };
+            if let Some(value) = &request.priority {
+                // Refused, it is dropped, as the option drops it.
+                // SAFETY: the HTTP/3 connection, and the value, which it
+                // copies.
+                unsafe {
+                    sys::nghttp3_conn_set_client_stream_priority(
+                        h3,
+                        id,
+                        value.as_ptr(),
+                        value.len(),
+                    )
+                };
+            }
+            let event = StreamEvent::Reopened { body: request.body };
+            // SAFETY: inside the call, holding nothing of the state.
+            unsafe { tell_stream(inner, id, event) };
+            continue;
+        }
+        if opened {
+            // A stream no request is on, opened for the ones after it to
+            // have their ids.
+            // SAFETY: the connection.
+            let rv = unsafe {
+                sys::ngtcp2_conn_shutdown_stream(conn, 0, id, H3Error::REQUEST_CANCELLED.0)
+            };
+            // SAFETY: the state, the call returned.
+            unsafe { answered(inner, rv, Ends::Fatal) };
+        }
+        // SAFETY: the state, no other reference into it held.
+        unsafe { (*inner).bodies.retain(|b| b.stream != id) };
+        if request.live {
+            // SAFETY: inside the call, holding nothing of the state.
+            unsafe { tell_stream(inner, id, StreamEvent::Closed(H3Error::REQUEST_REJECTED)) };
+        }
+    }
+    Ok(())
+}
+
 /// What the libraries' callbacks reach: the connection's state, and what
 /// a call lends.
 struct Inner {
@@ -489,8 +682,12 @@ struct Inner {
     /// What the connection closes with (`last_error`).
     last_error: sys::ngtcp2_ccerr,
     local: Addr,
-    /// Early data is sent (`use_earlydata`).
-    early: bool,
+    /// Early data is sent (`use_earlydata`), and these requests with it,
+    /// until the handshake says whether the peer took them.
+    early: Option<Vec<EarlyRequest>>,
+    /// A request sent as early data could not be opened again: the next
+    /// stream would have the id the caller knows it by, so none is opened.
+    unopened: bool,
     /// What ngtcp2 still lets be asked of the connection.
     contract: Contract,
     /// The file ngtcp2 writes the connection's qlog to (`qlogfd`), until
@@ -967,7 +1164,8 @@ impl Connection {
             // SAFETY: all zeroes is a valid value; set below.
             last_error: unsafe { core::mem::zeroed() },
             local: Addr::new(setup.local),
-            early: false,
+            early: None,
+            unopened: false,
             contract: Contract::Sound,
             qlog,
         })?;
@@ -1107,6 +1305,14 @@ impl Connection {
     fn h3(&self) -> *mut sys::nghttp3_conn {
         // SAFETY: the state, which no callback touches between calls.
         unsafe { (*self.inner.ptr()).h3 }
+    }
+
+    /// What is kept of the request on `stream`, sent as early data the
+    /// peer has not yet answered for.
+    fn early_request(&mut self, stream: StreamId) -> Option<&mut EarlyRequest> {
+        // SAFETY: the state, between calls.
+        let early = unsafe { &mut (*self.inner.ptr()).early };
+        early.as_mut()?.iter_mut().find(|r| r.stream == stream.0)
     }
 
     /// Run `op`, a call into the libraries, inside the session's drive,
@@ -1351,7 +1557,7 @@ impl curl_core::http3::Connection for Connection {
         #[cfg(not(crypto = "ossl"))]
         let _ = ssl;
         // SAFETY: as above.
-        unsafe { (*p).early = true };
+        unsafe { (*p).early = Some(Vec::new()) };
         Ok(EarlyStart::Started)
     }
 
@@ -1491,19 +1697,22 @@ impl curl_core::http3::Connection for Connection {
     ) -> Result<StreamId, SubmitFailed> {
         let h3 = self.h3();
         assert!(!h3.is_null(), "a request goes once the connection is up");
-        let mut nva = Vec::new();
-        nva.try_reserve_exact(fields.len())
-            .map_err(|_| SubmitFailed::OutOfMemory)?;
-        for &(name, value) in fields {
-            let pushed = nva.try_push(sys::nghttp3_nv {
-                name: name.as_ptr(),
-                value: value.as_ptr(),
-                namelen: name.len(),
-                valuelen: value.len(),
-                flags: sys::NGHTTP3_NV_FLAG_NONE,
-            });
-            pushed.expect("reserved above");
+        let p = self.inner.ptr();
+        // SAFETY: the state, read and copied.
+        if unsafe { (*p).unopened } {
+            return Err(SubmitFailed::NoStream);
         }
+        let nva = nva_of(fields.iter().copied()).map_err(|_| SubmitFailed::OutOfMemory)?;
+        // SAFETY: the state, between calls.
+        let early = unsafe { &mut (*p).early };
+        let kept = early
+            .as_mut()
+            .map(|requests| {
+                requests.try_reserve(1)?;
+                EarlyRequest::of(fields, body)
+            })
+            .transpose()
+            .map_err(|_| SubmitFailed::OutOfMemory)?;
         // SAFETY: the state, between calls.
         let bodies = unsafe { &mut (*self.inner.ptr()).bodies };
         if body {
@@ -1519,14 +1728,6 @@ impl curl_core::http3::Connection for Connection {
         if unsafe { answered(self.inner.ptr(), rv, Ends::Fatal) } != 0 {
             return Err(SubmitFailed::NoStream);
         }
-        let reader = sys::nghttp3_data_reader {
-            read_data: Some(h3_read_req_body),
-        };
-        let dr = if body {
-            ptr::from_ref(&reader)
-        } else {
-            ptr::null()
-        };
         if body {
             let pushed = bodies.try_push(Body {
                 stream: sid,
@@ -1538,11 +1739,14 @@ impl curl_core::http3::Connection for Connection {
             });
             pushed.expect("reserved above");
         }
-        // SAFETY: the HTTP/3 connection, the fields, which it copies, and
-        // the reader, which it copies.
-        let rc = unsafe {
-            sys::nghttp3_conn_submit_request(h3, sid, nva.as_ptr(), nva.len(), dr, ptr::null_mut())
-        };
+        let rc = submit(h3, sid, &nva, body);
+        // Kept whether the HTTP/3 library took it or not: its stream is
+        // open, and counts among the ids to open again.
+        if let (Some(mut kept), Some(requests)) = (kept, early.as_mut()) {
+            kept.stream = sid;
+            kept.live = rc == 0;
+            requests.try_push(kept).expect("reserved above");
+        }
         let stream = StreamId(sid);
         match rc {
             0 => {}
@@ -1602,7 +1806,12 @@ impl curl_core::http3::Connection for Connection {
         match unsafe {
             sys::nghttp3_conn_set_client_stream_priority(h3, stream.0, value.as_ptr(), value.len())
         } {
-            0 => Ok(()),
+            0 => {
+                if let Some(request) = self.early_request(stream) {
+                    request.priority = Some(value);
+                }
+                Ok(())
+            }
             rc => Err(h3_error(CALL, rc)),
         }
     }
@@ -1619,6 +1828,9 @@ impl curl_core::http3::Connection for Connection {
         if let Some(body) = body_of(bodies, stream.0) {
             body.cancelled = true;
         }
+        if let Some(request) = self.early_request(stream) {
+            request.live = false;
+        }
         if let Ok(conn) = self.asked(Ask::Sound) {
             // SAFETY: the connection; a stream gone already is refused,
             // which C ignores.
@@ -1629,6 +1841,9 @@ impl curl_core::http3::Connection for Connection {
     }
 
     fn extend_stream_window(&mut self, stream: StreamId, n: u64) {
+        if let Some(request) = self.early_request(stream) {
+            request.window += n;
+        }
         // SAFETY: the state, between calls.
         unsafe { extend_stream(self.inner.ptr(), stream.0, n) };
     }
@@ -1816,6 +2031,12 @@ unsafe extern "C" fn handshake_completed(
     // SAFETY: as above; not inside its own `with_cx`.
     let checked = unsafe { &mut *lent.call }.handshake_done();
     let failed = checked.is_err();
+    // SAFETY: the state, no other reference into it held.
+    let early = unsafe { (*inner).early.take() };
+    // Asked of the TLS library: ngtcp2 knows of a refusal only what its
+    // crypto or its caller tells it, and most of its cryptos tell nothing.
+    // SAFETY: as for the check.
+    let accepted = early.is_some() && unsafe { &mut *lent.call }.early_data_accepted();
     // SAFETY: inside the call, holding nothing of the state.
     let sound = unsafe { asking(inner, Ask::Sound) }.ok();
     // SAFETY: the connection; its peer's parameters, which a completed
@@ -1830,23 +2051,26 @@ unsafe extern "C" fn handshake_completed(
         checked,
         max_udp_payload,
         initial_max_data,
-        // SAFETY: the state, read and copied.
-        early_data: unsafe { (*inner).early }.then(|| {
-            // Not asked, not rejected, as C's refused call answers.
-            sound.is_none_or(|conn| {
-                // SAFETY: the connection.
-                let rejected = unsafe { sys::ngtcp2_conn_get_tls_early_data_rejected2(conn) };
-                rejected == 0
-            })
-        }),
+        early_data: early.as_ref().map(|_| accepted),
     };
     // SAFETY: inside the call, holding nothing of the state.
     let heard = unsafe { tell(inner, Event::Connection(event)) };
     if failed || heard == Heard::Failed {
-        sys::NGTCP2_ERR_CALLBACK_FAILURE
-    } else {
-        0
+        return sys::NGTCP2_ERR_CALLBACK_FAILURE;
     }
+    if let Some(requests) = early
+        && !accepted
+    {
+        // SAFETY: as above; the handshake ends in ngtcp2's reading of a
+        // packet, which has not reached the HTTP/3 library.
+        if let Err(failed) = unsafe { send_again(inner, requests) } {
+            let event = Event::Connection(ConnEvent::H3Failed(failed));
+            // SAFETY: as above.
+            unsafe { tell(inner, event) };
+            return sys::NGTCP2_ERR_CALLBACK_FAILURE;
+        }
+    }
+    0
 }
 
 /// Stream data arrived: the HTTP/3 library reads it, and the windows open

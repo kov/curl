@@ -188,7 +188,8 @@ pub enum ConnEvent {
     /// verdict, a failure of which fails the call under way. The peer's
     /// transport parameters said `max_udp_payload` and `initial_max_data`.
     /// `early_data` says, if early data was sent, whether the peer took
-    /// it.
+    /// it: if not, the library sends its requests again
+    /// (`StreamEvent::Reopened`).
     HandshakeDone {
         checked: Result<crate::tls::Checked, ErrorKind>,
         max_udp_payload: u64,
@@ -254,6 +255,10 @@ pub enum StreamEvent<'a> {
     QuicReset { answer: Result<(), QuicError> },
     /// The peer let the stream send more (`cb_extend_max_stream_data`).
     Unblocked,
+    /// The peer refused the early data, and the stream was opened again,
+    /// under the id it had, to send its request from the start, with a
+    /// body if `body`.
+    Reopened { body: bool },
     /// The stream could not send for the peer's flow control
     /// (`NGTCP2_ERR_STREAM_DATA_BLOCKED`).
     Blocked,

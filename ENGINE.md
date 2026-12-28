@@ -4095,8 +4095,16 @@ HTTP/3 set up, even where OpenSSL then refuses to send it, as C's callback says 
 OpenSSL is asked. Where it goes the ALPN offer is `h3` alone, OpenSSL's replaced, as C restricts
 it then. Sending early data it counts as connected at once, its attempt winning as it
 starts, and the request's bytes taken before the handshake ends are counted; the handshake's
-end tells the transfer whether the peer took them (`Event::HandshakeDone::early_data`,
-`ngtcp2_conn_get_tls_early_data_rejected2`), through the same `early_done`. A connection to an
+end tells the transfer whether the peer took them (`Event::HandshakeDone::early_data`, asked of
+the TLS library, `DriveCall::early_data_accepted`, as ngtcp2 is not told), through the same
+`early_done`. Early data the peer refused is sent again on the same connection (RFC 9001,
+section 4.6.2; `send_again`, `curl-ngtcp2`): ngtcp2 forgets its streams
+(`ngtcp2_conn_tls_early_data_rejected`), nghttp3's session is made anew, and each request opens
+a stream of the id it had, its body from its start, its window and priority as they were, its
+transfer told (`StreamEvent::Reopened`). The binding keeps the requests for it until the
+handshake is done (`EarlyRequest`), and their bodies until acknowledged. One the peer's own limit
+leaves no stream for is told refused, made again on another connection, and this connection opens
+no more. A connection to an
 HTTP/3 proxy whose TLS options ask for early data goes the same way, its tunnel's `CONNECT`
 the early data; its handshake's end keeps the count for the transfer but does not time the
 transfer's TLS (`LayerCalls::proxy_early_done`; C's `CF_TYPE_PROXY`), whether it ends as the

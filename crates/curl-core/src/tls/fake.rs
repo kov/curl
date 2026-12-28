@@ -1407,6 +1407,11 @@ impl DriveCall for FakeDrive<'_, '_> {
         Ok(Checked::testing(self.cx))
     }
 
+    /// The fake HTTP/3 library is scripted with the answer itself.
+    fn early_data_accepted(&mut self) -> bool {
+        unreachable!("the fake HTTP/3 library does not ask")
+    }
+
     fn with_cx(&mut self, f: &mut dyn FnMut(&mut TlsCx<'_>)) {
         f(self.cx);
     }

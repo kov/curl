@@ -418,6 +418,10 @@ impl DriveCall for Driving<'_, '_, '_> {
         (self.check)(self.ssl, self.call.io.cx())
     }
 
+    fn early_data_accepted(&mut self) -> bool {
+        !self.ssl.w().early_rejected
+    }
+
     fn with_cx(&mut self, f: &mut dyn FnMut(&mut TlsCx<'_>)) {
         f(self.call.io.cx());
     }

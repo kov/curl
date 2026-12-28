@@ -479,7 +479,7 @@ unsafe extern "C" {
     ) -> c_int;
     pub(crate) fn ngtcp2_conn_get_streams_uni_left(conn: *mut ngtcp2_conn) -> u64;
     pub(crate) fn ngtcp2_conn_get_tls_alert(conn: *mut ngtcp2_conn) -> u8;
-    pub(crate) fn ngtcp2_conn_get_tls_early_data_rejected2(conn: *const ngtcp2_conn) -> c_int;
+    pub(crate) fn ngtcp2_conn_tls_early_data_rejected(conn: *mut ngtcp2_conn) -> c_int;
     pub(crate) fn ngtcp2_conn_encode_0rtt_transport_params(
         conn: *mut ngtcp2_conn,
         dest: *mut u8,

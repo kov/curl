@@ -718,15 +718,18 @@ impl ForPart {
 }
 
 impl ForPost {
-    /// Make it what the handle at `easy` posts, letting go of what it
-    /// posted.
+    /// Make it what the handle at `easy` posts, then let go of what it
+    /// posted, whose free functions may attach trees of their own.
     fn into_post(self, easy: NonNull<ShimEasy>, posted: &Posted) {
-        // SAFETY: the handle is live while its options are set.
-        detach(unsafe { easy.as_ref() });
+        let own = take_post(posted);
         // SAFETY: checked live by `attachable`, and attached to nothing
         // until now.
         unsafe { (*self.0.as_ptr()).parent = Parent::Easy(easy) };
         posted.mime.set(Some(self.0));
+        if let Some(own) = own {
+            // SAFETY: the handle's own, which nothing names now.
+            unsafe { free_tree(own) };
+        }
     }
 }
 const _: ffi::proto::curl_mime_subparts = curl_mime_subparts;
@@ -885,16 +888,26 @@ pub(crate) unsafe fn set_post(easy: NonNull<ShimEasy>, mime: *mut c_void) -> Res
 /// Let go of what the handle posts: the application's tree unbound, the
 /// handle's own copy freed.
 pub(crate) fn detach(shim: &ShimEasy) {
-    let Some(m) = shim.posted().and_then(|p| p.mime.take()) else {
-        return;
-    };
+    if let Some(own) = shim.posted().and_then(take_post) {
+        // SAFETY: the handle's own, which nothing names now.
+        unsafe { free_tree(own) };
+    }
+}
+
+/// Take from a handle the tree it posts: the application's is unbound,
+/// the handle's own copy given to be freed.
+#[must_use]
+fn take_post(posted: &Posted) -> Option<NonNull<ShimMime>> {
+    let m = posted.mime.take()?;
     // SAFETY: a tree a handle posts is live until freed, which takes it
-    // from the handle first.
+    // from the handle first; the borrow ends here.
     let tree = unsafe { &mut *m.as_ptr() };
     match tree.parent {
-        Parent::Easy(_) => tree.parent = Parent::None,
-        // SAFETY: the handle's own, which nothing else names.
-        Parent::OwnedBy(_) => unsafe { free_tree(m) },
+        Parent::Easy(_) => {
+            tree.parent = Parent::None;
+            None
+        }
+        Parent::OwnedBy(_) => Some(m),
         Parent::None | Parent::Part(_) | Parent::Freeing(_) => {
             unreachable!("a tree a handle posts says so")
         }
@@ -2003,6 +2016,24 @@ mod tests {
             TO.with(|t| t.set(curl_mime_addpart(b)));
             assert_eq!(curl_mime_subparts(p, last), CURLE_OK);
             assert_eq!(INNER.with(Cell::get), CURLE_BAD_FUNCTION_ARGUMENT);
+            // From that of the copy a duplicated handle posted.
+            if handles {
+                let first = curl_mime_init(c);
+                let p = curl_mime_addpart(first);
+                let rc = curl_mime_data_cb(p, -1, Some(read), None, Some(free), ptr::null_mut());
+                assert_eq!(rc, CURLE_OK);
+                assert_eq!(post(c, first), CURLE_OK);
+                let dup = crate::easy::curl_easy_duphandle(c);
+                let next = curl_mime_init(ptr::null_mut());
+                TREE.with(|t| t.set(next));
+                TO.with(|t| t.set(curl_mime_addpart(b)));
+                INNER.with(|i| i.set(CURLE_SEND_FAIL_REWIND));
+                assert_eq!(post(dup, next), CURLE_OK);
+                assert_eq!(INNER.with(Cell::get), CURLE_BAD_FUNCTION_ARGUMENT);
+                curl_easy_cleanup(dup);
+                curl_mime_free(next);
+                curl_mime_free(first);
+            }
             curl_easy_cleanup(c);
             // Each frees what it owns, `a` under `sub`.
             curl_mime_free(sub);

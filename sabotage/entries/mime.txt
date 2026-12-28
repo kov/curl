@@ -457,3 +457,17 @@ witness: curl-sys-abi mime::tests::a_tree_attached_from_inside_has_one_owner
 --- new
         let held = PartContent::None;
         unsafe { clear_content(at) };
+
+=== a tree a handle's own copy frees as it is posted is attached before the handle posts it
+file: crates/curl-sys-abi/src/mime.rs
+witness: curl-sys-abi mime::tests::a_tree_attached_from_inside_has_one_owner
+--- old
+        let own = take_post(posted);
+        // SAFETY: checked live by `attachable`, and attached to nothing
+--- new
+        if let Some(own) = take_post(posted) {
+            // SAFETY: the handle's own.
+            unsafe { free_tree(own) };
+        }
+        let own: Option<NonNull<ShimMime>> = None;
+        // SAFETY: checked live by `attachable`, and attached to nothing

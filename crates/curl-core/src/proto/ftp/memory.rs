@@ -25,15 +25,17 @@ enum Changes {
 /// listings a custom request asks for among them.
 const HARMLESS: &[&[u8]] = &[
     b"ALLO", b"APPE", b"CLNT", b"DELE", b"FEAT", b"HASH", b"HELP", b"MDTM", b"MFMT", b"MKD",
-    b"NOOP", b"OPTS", b"PWD", b"REST", b"RMD", b"RNFR", b"RNTO", b"SITE", b"SIZE", b"STAT",
-    b"SYST", b"XMKD", b"XPWD", b"XRMD", b"LIST", b"MLSD", b"MLST", b"NLST",
+    b"NOOP", b"OPTS", b"PWD", b"RMD", b"RNFR", b"RNTO", b"SITE", b"SIZE", b"STAT", b"SYST",
+    b"XMKD", b"XPWD", b"XRMD", b"LIST", b"MLSD", b"MLST", b"NLST",
 ];
 
 /// The commands after which the connection is not as its login left it,
 /// and nothing sent for the next transfer would make it so: another login,
-/// how data is sent and stored, and how each side of it is protected.
+/// how data is sent and stored, how each side of it is protected, and
+/// where in its file the next transfer starts.
 const LASTING: &[&[u8]] = &[
-    b"ACCT", b"AUTH", b"CCC", b"MODE", b"PASS", b"PBSZ", b"PROT", b"REIN", b"STRU", b"USER",
+    b"ACCT", b"AUTH", b"CCC", b"MODE", b"PASS", b"PBSZ", b"PROT", b"REIN", b"REST", b"SSCN",
+    b"STRU", b"USER",
 ];
 
 /// What `cmd` may change: more than one line, anything; a command not
@@ -180,6 +182,8 @@ mod tests {
             (b"USER other", Changes::Session),
             (b"mode Z", Changes::Session),
             (b"PROT C", Changes::Session),
+            (b"SSCN ON", Changes::Session),
+            (b"rest 100", Changes::Session),
             (b"NOOP\r\nREIN", Changes::Session),
         ] {
             assert_eq!(changes(cmd), what, "{}", cmd.escape_ascii());

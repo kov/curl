@@ -1246,8 +1246,8 @@ a command that may change it. Run on the C build 2026-12-26, each case on one co
   sends `CWD` to the entry path first, then its own commands, and finds what it would on a new
   connection. The transfer a command is given for goes where it leads, as in C. After a
   `TYPE` of the application's the type is sent again; C leaves the next transfer in it. After
-  `REIN` or a login, a command that sets how data is sent, stored or protected (`MODE`, `STRU`,
-  `PROT` and the like), or where the login did not say where it started, the connection serves no
+  `REIN` or a login, a command that sets how data is sent, stored or protected or where a
+  transfer starts (`MODE`, `STRU`, `PROT`, `REST` and the like), or where the login did not say where it started, the connection serves no
   other transfer. A command known to change neither (`SITE`, `DELE`, `NOOP` and the like) costs
   nothing. A directory's custom request (`CURLOPT_CUSTOMREQUEST`) is such a command too, and one
   that lists costs nothing. Pinned by

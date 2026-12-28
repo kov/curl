@@ -4871,6 +4871,36 @@ fn the_address_port_offers_is_resolved_as_the_threaded_resolver_says_it() {
     assert!(queued < started && started < v4 && v4 < failed, "{said}");
 }
 
+/// The address `PORT` offers is the resolver's though the transfer wants
+/// its names over DoH, and is kept as the resolver's: it serves a transfer
+/// that asks the resolver, and none that asks the DoH server.
+#[test]
+fn the_address_port_offers_is_kept_as_the_resolver_s() {
+    let doh = Some(b"http://127.0.0.1:53/dns".to_vec());
+    let mut replies = ACTIVE_LOGIN_AND_SETUP.to_vec();
+    replies.push(b"150 here\r\n226 done\r\n");
+    for (second, served) in [(None, true), (doh.clone(), false)] {
+        let control = [(); 2].map(|()| Conversation::replies(&replies, false).greeting());
+        let data = [(); 2].map(|()| Conversation::replies(&[b"hello"], true).greeting());
+        let names = |net: FakeNet| net.with_name("port.test", &[[127, 0, 0, 1].into()]);
+        let (mut m, _) =
+            serving_active_with(&control.each_ref(), &data.each_ref(), ACCEPT_AFTER, names);
+        let said = [doh.clone(), second].map(|doh| {
+            let (id, _, text) = added_tracing(&mut m, URL, Easy::new(), b"dns", |o| {
+                o.limits.reuse.fresh = true;
+                o.doh.make_mut().unwrap().url = doh;
+                o.line.make_mut().unwrap().ftp.port = Some(b"port.test".to_vec());
+            });
+            let result = drive_to_completion(&mut m, id, &mut NoEvents).unwrap();
+            assert_eq!(result, Ok(()), "{}", text.text());
+            text.text()
+        });
+        let cached = "Hostname port.test was found in DNS cache\n";
+        assert!(!said[0].contains(cached), "{}", said[0]);
+        assert_eq!(said[1].contains(cached), served, "{}", said[1]);
+    }
+}
+
 /// The address `PORT` offers is waited for in place, its resolve telling
 /// the application of the transfer's progress meanwhile, which may stop it
 /// (`Curl_async_await`'s `Curl_pgrsUpdate`): the wait ends after its first

@@ -1083,6 +1083,14 @@ fn a_session_is_kept_only_once_its_peer_is_checked() {
         checks(cx, VerifiedBy::Library).unwrap();
         assert_eq!(taken(cx), None, "forgotten");
     });
+    // A check of another connection's peer keeps none.
+    run(&|cx| {
+        cx.peer_checked(&Checked::testing_for(&SessionPeer::testing()));
+        cx.keep_session(ticket(b"held"), until);
+        assert_eq!(taken(cx), None, "another's check");
+        checks(cx, VerifiedBy::Library).unwrap();
+        assert_eq!(taken(cx), Some((b"held".to_vec(), false)), "its own");
+    });
 }
 
 /// Whether a handshake is put off for early data is decided in one place:

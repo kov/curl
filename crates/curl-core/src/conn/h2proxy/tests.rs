@@ -105,6 +105,47 @@ impl Layer for Under {
     }
 }
 
+/// A tunnel whose proxy closes as its goodbye is said has shut down, its
+/// session wanting to read still; one whose proxy says nothing yet waits.
+#[test]
+fn a_tunnel_s_goodbye_ends_with_its_proxy_s_connection() {
+    use crate::conn::quic::tests::Scripted;
+    use crate::tls::Notes;
+
+    /// Takes what is sent, and has nothing to read, or ends.
+    #[derive(Debug)]
+    struct Taking {
+        ends: bool,
+    }
+
+    impl Part<Below<'_>> for Taking {}
+
+    impl Layer for Taking {
+        fn recv(&mut self, _: &mut dyn LayerCx, _: Below<'_>, _: &mut [u8]) -> io::Result<Recv> {
+            Ok(match self.ends {
+                true => Recv::Eof,
+                false => Recv::WouldBlock,
+            })
+        }
+
+        fn send(&mut self, _: &mut dyn LayerCx, _: Below<'_>, bytes: &[u8]) -> io::Result<Sent> {
+            Ok(Sent::Bytes(bytes.len().try_into().expect("some bytes")))
+        }
+    }
+
+    for (ends, expected) in [(true, Parting::Done), (false, Parting::Waiting)] {
+        let mut p = H2Proxy::open(&crate::http2::fake::FakeH2, 100).unwrap();
+        p.tunnel.state = TunnelState::Established;
+        let socket = Scripted::default();
+        let mut layers: [Box<dyn Layer>; 1] = [Box::new(Taking { ends })];
+        let stream = p.session.submit_request(&[], true, DEFAULT_WEIGHT);
+        p.tunnel.stream = Some(stream.unwrap());
+        let shut = p.shutdown(&mut Notes::default(), Below::new(&mut layers, &socket));
+        assert_eq!(shut, Ok(expected), "ends {ends}");
+        assert!(p.sent_goaway && !p.over());
+    }
+}
+
 /// The end of what goes, with no bytes, is a send of none into the
 /// tunnel, as C's `cf_h2_proxy_send` makes one of `len` 0, ignoring its
 /// `eos`: none held for the stream, the session read and what it holds

@@ -460,6 +460,49 @@ fn rtp_is_held_to_the_size_limit_and_the_write_size() {
     }
 }
 
+/// RTP that no handler takes counts toward the size all the same.
+#[test]
+fn rtp_no_handler_takes_is_held_to_the_size_limit() {
+    let reply = b"RTSP/1.0 200 OK\r\nCSeq: 1\r\n\
+                  Transport: RTP/AVP/TCP;interleaved=0-1\r\nContent-Length: 1\r\n\r\n\
+                  $\x00\x00\x02abx";
+    for (max, result) in [(5, Err(ErrorKind::FilesizeExceeded)), (6, Ok(()))] {
+        let (ran, _) = rtsp(&[reply], |o| {
+            o.flow.make_mut().unwrap().max_filesize = std::num::NonZeroU64::new(max);
+            o.small.make_mut().unwrap().interleave = None;
+            o.callbacks.write = None;
+        });
+        assert_eq!(ran.result, result, "{max}");
+    }
+}
+
+/// What a handler took of RTP is not traced as the body's is: the write
+/// component says each piece of the body, and none of an RTP message.
+#[test]
+fn rtp_given_is_not_traced_as_the_body_is() {
+    let mut e = Easy::new();
+    let components = crate::components::Components::new().unwrap();
+    components.configure(b"write");
+    e.set_components(Some(components));
+    let (ran, rtp) = rtsp_with(e, &[INTERLEAVED], false, usize::MAX, |_| {});
+    assert_eq!(ran.result, Ok(()));
+    assert_eq!(rtp.got().len(), 4);
+    let wrote: Vec<String> = ran
+        .seen
+        .of("text")
+        .iter()
+        .map(|l| String::from_utf8_lossy(l).trim_end().to_owned())
+        .filter(|l| l.starts_with("[WRITE] [OUT] wrote ") && l.contains(" body bytes"))
+        .collect();
+    assert_eq!(
+        wrote,
+        [
+            "[WRITE] [OUT] wrote 2 body bytes, type=1 -> 2",
+            "[WRITE] [OUT] wrote 3 body bytes, type=1 -> 3",
+        ]
+    );
+}
+
 /// An RTP handler that pauses receiving from inside its first call, and
 /// keeps what it is given.
 #[derive(Clone, Default)]

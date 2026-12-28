@@ -4633,6 +4633,19 @@ mod tests {
         assert_eq!(rate_left(1000, 5000), None);
     }
 
+    /// An option the TLS library lacks is said to be ignored, the library
+    /// named without its version.
+    #[test]
+    fn warns_of_an_option_the_library_lacks() {
+        let said = crate::msgs::captured(|msgs| warn_ignored(&msgs, "--ciphers"));
+        let said = said.replace("\nWarning: ", " ");
+        let library = crate::tlslib::version().to_string();
+        let library = library.split(' ').next().unwrap();
+        let expected =
+            format!("Warning: ignoring --ciphers, not supported by libcurl with {library}\n");
+        assert_eq!(said, expected);
+    }
+
     /// `--rate` waits what is left of its time, noted when tracing.
     #[test]
     fn waits_for_the_rate_and_says_so() {

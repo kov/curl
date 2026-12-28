@@ -3037,6 +3037,14 @@ mod tests {
             u.set(Part::Path, Some(b"/a\0b"), none),
             Err(UrlErrorKind::MalformedInput)
         );
+        // A URL followed is held to the same.
+        let whole = |n: usize| format!("http://i{}", show(&path(n - 8))).into_bytes();
+        let mut u = Url::parse(b"http://h/", ParseOptions::NONE).unwrap();
+        assert!(u.follow(&whole(MAX_INPUT), none).is_ok());
+        assert!(matches!(
+            u.follow(&whole(MAX_INPUT + 1), none),
+            Err(UrlErrorKind::MalformedInput)
+        ));
     }
 
     /// A relative URL set over a whole one is resolved against it as C

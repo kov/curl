@@ -1796,3 +1796,11 @@ witness: curl-core proto::http::tests::h2::an_error_response_finds_the_last_byte
 --- new
         self.upload_done(cx, true);
     }
+
+=== a tunnel whose proxy closed as it said goodbye is waited for
+file: crates/curl-core/src/conn/h2proxy.rs
+witness: curl-core conn::h2proxy::tests::a_tunnel_s_goodbye_ends_with_its_proxy_s_connection
+--- old
+            Ok(()) if self.conn_closed || self.over() => Ok(Parting::Done),
+--- new
+            Ok(()) if self.over() => Ok(Parting::Done),

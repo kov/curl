@@ -2449,6 +2449,7 @@ mod tests {
         // Its lines are cut to the terminal's width, wherever that falls.
         let said = said.replace("\ncurl: ", "");
         assert_eq!(said.matches("cannot resume '").count(), 2, "{said}");
+        assert!(!said.contains('\0'), "the name without its end: {said:?}");
         assert_eq!(std::fs::read(&path).unwrap(), b"server's");
         std::fs::remove_file(&path).unwrap();
     }

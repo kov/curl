@@ -673,7 +673,15 @@ mod tests {
             let before = top.data_pending(Below::new(rest, &*socket));
             let shaken = top.connect(&mut Noting(None), Below::new(rest, &*socket));
             assert!(shaken.is_ok());
-            (before, top.data_pending(Below::new(rest, &*socket)))
+            let after = top.data_pending(Below::new(rest, &*socket));
+            // Before another transfer is given it, as input it would read.
+            assert_eq!(
+                top.is_alive(&mut Noting(None), Below::new(rest, &*socket)),
+                Alive::Alive {
+                    input_pending: after
+                }
+            );
+            (before, after)
         };
         let done = None;
         assert_eq!(
@@ -1214,6 +1222,26 @@ mod tests {
             },
         );
         assert_eq!(reached, ["recv"]);
+    }
+
+    /// An open session's connection is as alive as what is below it, and
+    /// its session is asked what it holds unread only of one with nothing
+    /// to read: a dead one stays dead.
+    #[test]
+    fn an_open_session_is_as_alive_as_what_is_below_it() {
+        use crate::conn::layer::testing::dying;
+        let idle = Alive::Alive {
+            input_pending: false,
+        };
+        for (under, expected, asked) in [
+            (Some(dying()), Alive::Dead, vec![]),
+            (None, idle, vec!["pending"]),
+        ] {
+            let reached = answering_over(under, Ends::Fine, Ends::Fine, |layer, below, cx| {
+                assert_eq!(layer.is_alive(cx, below), expected);
+            });
+            assert_eq!(reached, asked, "{expected:?}");
+        }
     }
 
     /// A read or write that fails with an error the library documents as

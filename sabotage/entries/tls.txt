@@ -1223,3 +1223,19 @@ witness: curl-core tls::tests::the_engine_an_identity_comes_from_tells_it_apart
         self.first_only(self.origin.unwrap_or(o).engine.as_deref())
 --- new
         self.first_only(o.engine.as_deref())
+
+=== a session is kept on a check of another connection's peer
+file: crates/curl-core/src/tls.rs
+witness: curl-core tls::tests::a_session_is_kept_only_once_its_peer_is_checked
+--- old
+            Some(checked) if checked.is_for(self.peer) => {
+--- new
+            Some(checked) if checked.is_for(self.peer) || self.peer.keeps() => {
+
+=== an open TLS session over a dead connection is alive
+file: crates/curl-core/src/conn/tls.rs
+witness: curl-core conn::tls::tests::an_open_session_is_as_alive_as_what_is_below_it
+--- old
+        if alive != idle || !matches!(self.peer_state, PeerState::Open { .. }) {
+--- new
+        if alive != idle && !matches!(self.peer_state, PeerState::Open { .. }) {

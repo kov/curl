@@ -1512,3 +1512,11 @@ witness: curl-core multi::doh_tests::a_record_is_kept_as_from_the_server_asked
     let source = [source, record_source(cx)][1];
     let negative = matches!(came, Came::Negative);
     let complete
+
+=== a blocking resolve's answer is kept as from the DoH server its transfer names
+file: crates/curl-core/src/conn/connect.rs
+witness: curl-core proto::ftp::tests::the_address_port_offers_is_kept_as_the_resolver_s
+--- old
+    let source = if over_doh || cx.wants_doh() {
+--- new
+    let source = if over_doh {

@@ -920,7 +920,7 @@ so: weaknesses kept because C has them.
   speaks HTTP/2, C passes them through its HTTP/2 filter, which reads what is sent as an
   HTTP/1.1 request and opens a stream for it; measured 2026-12-25 against nghttpd, its
   `curl_easy_recv` then fails with 56 as the response's headers come, so no response reaches the
-  application. Here they are sent and received untouched. runtests 1995, which expects the
+  application. Here they are sent and received untouched. Test 1995, which expects the
   filter's lines, fails for it. Pinned by `raw_bytes_go_past_http2`
   (`crates/curl-core/src/proto/http/tests/h2.rs`).
 

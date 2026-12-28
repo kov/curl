@@ -16,23 +16,32 @@ enum Changes {
     Dir,
     /// Either, for all that is known of the command.
     Either,
-    /// Who is logged in, and with that all the rest.
-    Login,
+    /// What nothing sets back: who is logged in, and with that all the
+    /// rest, or how the server sends and stores data.
+    Session,
 }
 
-/// The commands that change neither the directory nor the type.
+/// The commands that change neither the directory nor the type, the
+/// listings a custom request asks for among them.
 const HARMLESS: &[&[u8]] = &[
     b"ALLO", b"APPE", b"CLNT", b"DELE", b"FEAT", b"HASH", b"HELP", b"MDTM", b"MFMT", b"MKD",
     b"NOOP", b"OPTS", b"PWD", b"REST", b"RMD", b"RNFR", b"RNTO", b"SITE", b"SIZE", b"STAT",
-    b"SYST", b"XMKD", b"XPWD", b"XRMD",
+    b"SYST", b"XMKD", b"XPWD", b"XRMD", b"LIST", b"MLSD", b"MLST", b"NLST",
 ];
 
-/// What `cmd` may change. More than one line, or a command not known, may
-/// change anything short of the login.
+/// The commands after which the connection is not as its login left it,
+/// and nothing sent for the next transfer would make it so: another login,
+/// how data is sent and stored, and how each side of it is protected.
+const LASTING: &[&[u8]] = &[
+    b"ACCT", b"AUTH", b"CCC", b"MODE", b"PASS", b"PBSZ", b"PROT", b"REIN", b"STRU", b"USER",
+];
+
+/// What `cmd` may change: more than one line, anything; a command not
+/// known, the directory and the type.
 fn changes(cmd: &[u8]) -> Changes {
     let cmd = cmd.trim_ascii();
     if cmd.iter().any(|b| matches!(b, b'\r' | b'\n')) {
-        return Changes::Login;
+        return Changes::Session;
     }
     let verb = cmd.split(|&b| b == b' ').next().unwrap_or_default();
     let is = |name: &[u8]| verb.eq_ignore_ascii_case(name);
@@ -40,11 +49,8 @@ fn changes(cmd: &[u8]) -> Changes {
         Changes::Nothing
     } else if is(b"TYPE") {
         Changes::Type
-    } else if [&b"REIN"[..], b"USER", b"PASS", b"ACCT"]
-        .into_iter()
-        .any(is)
-    {
-        Changes::Login
+    } else if LASTING.iter().any(|name| is(name)) {
+        Changes::Session
     } else if [&b"CWD"[..], b"CDUP", b"XCWD", b"XCUP"].into_iter().any(is) {
         Changes::Dir
     } else {
@@ -74,8 +80,8 @@ pub(super) struct Memory {
     /// another directory than any transfer knows: the next goes back to
     /// the one the login started in before it does anything else.
     astray: bool,
-    /// One may have changed who is logged in: no other transfer is to use
-    /// the connection.
+    /// One may have changed what nothing sets back ([`LASTING`]): no other
+    /// transfer is to use the connection.
     spent: bool,
 }
 
@@ -124,7 +130,7 @@ impl Memory {
                 self.kind = Type::Unknown;
                 self.stray();
             }
-            Changes::Login => {
+            Changes::Session => {
                 self.kind = Type::Unknown;
                 self.stray();
                 self.spent = true;
@@ -169,9 +175,12 @@ mod tests {
             (b"XCUP", Changes::Dir),
             (b"NOOPS", Changes::Either),
             (b"", Changes::Either),
-            (b"rein", Changes::Login),
-            (b"USER other", Changes::Login),
-            (b"NOOP\r\nREIN", Changes::Login),
+            (b"MLSD d", Changes::Nothing),
+            (b"rein", Changes::Session),
+            (b"USER other", Changes::Session),
+            (b"mode Z", Changes::Session),
+            (b"PROT C", Changes::Session),
+            (b"NOOP\r\nREIN", Changes::Session),
         ] {
             assert_eq!(changes(cmd), what, "{}", cmd.escape_ascii());
         }

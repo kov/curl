@@ -8220,6 +8220,7 @@ fn a_connection_with_no_way_home_is_not_used_again() {
     ];
     for (pwd, cmd) in [
         (&b"257 \"/\" is it\r\n"[..], &b"REIN"[..]),
+        (b"257 \"/\" is it\r\n", b"MODE Z"),
         (b"500 no PWD\r\n", b"CWD d"),
     ] {
         let mut replies: Vec<&'static [u8]> = LOGIN_AND_SETUP[..3].to_vec();
@@ -8232,6 +8233,45 @@ fn a_connection_with_no_way_home_is_not_used_again() {
         assert_eq!(each[1].1, "", "{}", cmd.escape_ascii());
         assert!(each[1].0.is_err(), "the other server says nothing more");
     }
+}
+
+/// A custom listing command is the application's like any other: one that
+/// changes directory sends the next transfer home first, and one that
+/// lists costs it nothing.
+#[test]
+fn a_custom_request_may_leave_home_too() {
+    let dir = "ftp://127.0.0.1:PORT/";
+    let custom = |cmd: &'static [u8]| {
+        move |o: &mut Options| {
+            o.http.custom.make_mut().unwrap().method = Some(cmd.to_vec());
+        }
+    };
+    let plain = |_: &mut Options| {};
+    let passive = FILE_OF_FIVE[0];
+    let mut replies: Vec<&'static [u8]> =
+        vec![passive, b"200 text\r\n", b"250 in d\r\n", b"250 home\r\n"];
+    replies.extend_from_slice(&[passive, b"200 binary\r\n"]);
+    replies.extend_from_slice(&FILE_OF_FIVE[1..]);
+    let talk = logged_in(&replies);
+    let each = in_turn(&talk, &[(dir, &custom(b"CWD d")), (URL, &plain)]);
+    assert_eq!(
+        each[0].0,
+        Err(ErrorKind::FtpCouldntRetrFile),
+        "{}",
+        each[0].1
+    );
+    assert!(each[0].1.ends_with("TYPE A\r\nCWD d\r\n"), "{}", each[0].1);
+    let whole = "EPSV\r\nTYPE I\r\nSIZE f\r\nRETR f\r\n";
+    assert_eq!(each[1], (Ok(()), format!("CWD /\r\n{whole}")));
+    // A listing.
+    let mut replies: Vec<&'static [u8]> =
+        vec![passive, b"200 text\r\n", b"150 here\r\n226 done\r\n"];
+    replies.extend_from_slice(&[passive, b"200 binary\r\n"]);
+    replies.extend_from_slice(&FILE_OF_FIVE[1..]);
+    let talk = logged_in(&replies);
+    let each = in_turn(&talk, &[(dir, &custom(b"MLSD")), (URL, &plain)]);
+    assert!(each[0].1.ends_with("TYPE A\r\nMLSD\r\n"), "{}", each[0].1);
+    assert_eq!(each[1], (Ok(()), whole.to_owned()));
 }
 
 /// A control connection closes saying nothing, whether it can still be

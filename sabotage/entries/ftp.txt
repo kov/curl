@@ -1908,3 +1908,20 @@ witness: curl-core proto::ftp::tests::through_a_proxy_the_server_s_address_is_no
             Some(at) if !self.tunnels => Caller::server(at.ip()),
 --- new
             Some(at) => Caller::server(at.ip()),
+
+=== a custom request that changes directory is not remembered
+file: crates/curl-core/src/proto/ftp.rs
+witness: curl-core proto::ftp::tests::a_custom_request_may_leave_home_too
+--- old
+                pc.memory.commanded(custom);
+                custom
+--- new
+                custom
+
+=== a connection whose data the application set otherwise is used again
+file: crates/curl-core/src/proto/ftp/memory.rs
+witness: curl-core proto::ftp::tests::a_connection_with_no_way_home_is_not_used_again
+--- old
+    b"ACCT", b"AUTH", b"CCC", b"MODE", b"PASS",
+--- new
+    b"ACCT", b"AUTH", b"CCC", b"PASS",

@@ -2380,8 +2380,12 @@ impl Request {
         carrier: &mut Carrier<'_>,
     ) -> Step {
         let options = cx.easy().options();
-        let cmd: &[u8] = match options.http.custom.method.as_deref() {
-            Some(custom) => custom,
+        let custom = options.http.custom.method.as_deref();
+        let cmd: &[u8] = match custom {
+            Some(custom) => {
+                pc.memory.commanded(custom);
+                custom
+            }
             None if self.list_only => b"NLST",
             None => b"LIST",
         };

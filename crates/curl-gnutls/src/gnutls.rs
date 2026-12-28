@@ -1036,6 +1036,10 @@ impl Session {
 /// the library has it (`MAX_OCSP_VALIDITY_SECS`).
 const OPEN_STATUS_SECS: i64 = 15 * 24 * 60 * 60;
 
+/// How far a clock here may be behind the one a status is dated by, as the
+/// OpenSSL backend allows: a status staples as soon as it is issued.
+const CLOCK_SKEW_SECS: i64 = 300;
+
 /// Whether a status issued at `issued` and good until `until`, if it says,
 /// is in date `now`. Each is in seconds since 1970, and -1 where the
 /// status has none.
@@ -1051,7 +1055,7 @@ fn is_current(issued: i64, until: i64, now: std::time::SystemTime) -> bool {
         -1 => issued.saturating_add(OPEN_STATUS_SECS),
         until => until,
     };
-    issued != -1 && (issued..=until).contains(&now)
+    issued != -1 && issued <= now.saturating_add(CLOCK_SKEW_SECS) && now <= until
 }
 
 /// Whether `issuer`'s key signed `cert`, and `issuer`, or one it lets sign
@@ -1601,7 +1605,8 @@ mod tests {
     }
 
     /// A status is in date from when it was issued until the next is due,
-    /// or for 15 days where it does not say.
+    /// or for 15 days where it does not say; from five minutes before, as
+    /// a clock here may be slow.
     #[test]
     fn a_status_is_in_date_from_its_issue_until_the_next() {
         let day = 24 * 60 * 60;
@@ -1610,7 +1615,8 @@ mod tests {
         for (issued, until, current) in [
             (now, now, true),
             (now - day, now + day, true),
-            (now + 1, now + day, false),
+            (now + 300, now + day, true),
+            (now + 301, now + day, false),
             (now - day, now - 1, false),
             (now - 15 * day, -1, true),
             (now - 15 * day - 1, -1, false),
@@ -1620,7 +1626,7 @@ mod tests {
             assert_eq!(is_current(issued, until, at), current, "{issued} {until}");
         }
         let before = std::time::UNIX_EPOCH - std::time::Duration::from_secs(1);
-        assert!(!is_current(0, now, before));
+        assert!(!is_current(0, now, before), "a clock before 1970");
     }
 
     /// A stapled status counts only if it verifies, whether or not the peer

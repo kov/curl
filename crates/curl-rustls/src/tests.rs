@@ -1484,13 +1484,18 @@ fn a_ca_file_named_outside_utf8_fails_as_i_o() {
         .into_vec();
     name.extend_from_slice(b"\xff.pem");
     let path = std::path::Path::new(std::ffi::OsStr::from_bytes(&name));
-    std::fs::write(path, b"CA").unwrap();
+    // Apple's file system takes no such name, and has no such file: the
+    // name is refused before the file is looked for.
+    let made = std::fs::write(path, b"CA");
+    assert!(made.is_ok() || cfg!(target_os = "macos"), "{made:?}");
     let id = identity(|id| {
         id.options.ca_blob = CaSetting::Default;
         id.options.ca_file = CaSetting::Given(name.clone());
     });
     let (r, notes, calls) = shake(World::one_round(), &id);
-    std::fs::remove_file(path).unwrap();
+    if made.is_ok() {
+        std::fs::remove_file(path).unwrap();
+    }
     assert_eq!(r, Err(ErrorKind::SslCacertBadfile));
     assert!(has(
         &notes,

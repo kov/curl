@@ -1793,11 +1793,15 @@ fn a_read_answers_as_c_s() {
 #[test]
 fn a_write_answers_as_c_s() {
     let (mut s, lib, id) = connected(World::default());
+    let send_of =
+        |s: &mut Session<Fake>, acts: Option<Vec<Act>>, wire: &Wire, of: &'static [u8]| {
+            lib.w().scripts = acts.into_iter().map(|a| ("write", a)).collect();
+            let mut kept = Kept::new();
+            let r = with_io(s, &id, &mut kept, wire, |s, io| s.send(io, of));
+            (r.map_err(|e| sent_failed(&e)), kept.notes.0)
+        };
     let send = |s: &mut Session<Fake>, acts: Option<Vec<Act>>, wire: &Wire| {
-        lib.w().scripts = acts.into_iter().map(|a| ("write", a)).collect();
-        let mut kept = Kept::new();
-        let r = with_io(s, &id, &mut kept, wire, |s, io| s.send(io, b"0123456789"));
-        (r.map_err(|e| sent_failed(&e)), kept.notes.0)
+        send_of(s, acts, wire, b"0123456789")
     };
     let wire = Wire::default();
     let (r, notes) = send(&mut s, None, &wire);
@@ -1810,6 +1814,23 @@ fn a_write_answers_as_c_s() {
     );
     assert!(matches!(r, Ok(TlsSent::WouldBlock)));
     assert!(has(&notes, "trace: wssl_send(len=10) -> 81, 0"));
+    // The library may hold any of it, so the next send is of no fewer.
+    assert_eq!(s.holds(), 10);
+    let (r, notes) = send_of(&mut s, None, &wire, b"012345678");
+    assert_eq!(r, Err("refused"));
+    assert!(has(
+        &notes,
+        "fail: BadFunctionArgument: re-send data shorter than previously"
+    ));
+    assert_eq!(s.holds(), 10);
+    let (r, _) = send(&mut s, None, &wire);
+    assert!(matches!(r, Ok(s) if s.count() == 10));
+    assert_eq!(s.holds(), 0);
+    // Nothing taken is nothing taken, whatever says so.
+    let none = vec![Act::Return(0, sys::WOLFSSL_ERROR_WANT_WRITE)];
+    let (r, _) = send(&mut s, Some(none), &wire);
+    assert!(matches!(r, Ok(TlsSent::WouldBlock)));
+    assert_eq!(s.holds(), 10);
     // A wait below the library's own error.
     let full = Wire {
         room: Some(0),

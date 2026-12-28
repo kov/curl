@@ -132,6 +132,9 @@ pub(crate) struct Session<W: Wolfssl> {
     restricted: Option<Chosen>,
     step: Step,
     waits: TlsWait,
+    /// How long a send the library did not finish was, or 0: it keeps the
+    /// records of some of it, and does not say of how much.
+    held: usize,
     pub(crate) state: IoState,
     /// The goodbye is over or failed (the filter's `shutdown`).
     shut: bool,
@@ -207,6 +210,7 @@ impl<W: Wolfssl> Session<W> {
             restricted: None,
             step: Step::One,
             waits: TlsWait::Nothing,
+            held: 0,
             state: IoState::default(),
             shut: false,
             dead: None,
@@ -1448,7 +1452,13 @@ impl<W: Wolfssl> TlsSession for Session<W> {
             io.trace(format_args!("wssl_send(len={len}) -> {code}, 0"));
             return Err(self.send_failed());
         }
+        if len < self.held {
+            let why = format_args!("re-send data shorter than previously");
+            io.fail(ErrorKind::BadFunctionArgument, why);
+            return Err(SendFailed::Refused(said()));
+        }
         let (n, err) = self.records(io, ErrorKind::SendError, |ssl, call| ssl.write(call, given));
+        self.held = if n > 0 { 0 } else { given.len() };
         let (got, code, written) = if n > 0 {
             let n = usize::try_from(n).expect("positive");
             (TlsSent::of(given, n), 0, n)
@@ -1492,6 +1502,10 @@ impl<W: Wolfssl> TlsSession for Session<W> {
         let done = self.goodbye(io, goodbye);
         self.shut = matches!(done, Ok(Farewell::Done) | Err(_));
         done
+    }
+
+    fn holds(&self) -> usize {
+        self.held
     }
 
     fn waits(&self) -> TlsWait {

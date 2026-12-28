@@ -1302,6 +1302,25 @@ fn a_send_takes_what_the_library_took_until_it_would_wait() {
         "{notes:#?}"
     );
     assert_eq!(lib.w().made("send(").last(), Some(&"send(7)"));
+    // GnuTLS may hold the seven, so the next send is of no fewer.
+    assert_eq!(s.holds(), 7);
+    let (r, notes) = send(&mut s, vec![], b"345678");
+    assert_eq!(r, Err("refused"));
+    assert!(
+        has(
+            &notes,
+            "fail: BadFunctionArgument: re-send data shorter than previously"
+        ),
+        "{notes:#?}"
+    );
+    assert_eq!(lib.w().made("send(").last(), Some(&"send(7)"));
+    // A send holds at most a record.
+    let (r, _) = send(&mut s, vec![vec![Act::Return(-28)]], &[b'r'; 20_000]);
+    assert!(matches!(r, Ok(TlsSent::WouldBlock)));
+    assert_eq!(s.holds(), 16_384);
+    let (r, _) = send(&mut s, vec![], &[b'r'; 20_000]);
+    assert!(matches!(r, Ok(s) if s.count() == 20_000), "{r:?}");
+    assert_eq!(s.holds(), 0);
     let (r, notes) = send(&mut s, vec![vec![Act::Return(-28)]], b"0123456789");
     assert!(matches!(r, Ok(TlsSent::WouldBlock)));
     assert!(
@@ -1348,6 +1367,7 @@ fn a_send_failed_but_not_fatally_may_be_made_again() {
         send(&mut s, vec![vec![Act::Return(interrupted)]]),
         Err("retryable")
     );
+    assert_eq!(s.holds(), 10);
     let some_went = vec![vec![Act::Return(4)], vec![Act::Return(interrupted)]];
     assert_eq!(send(&mut s, some_went), Err("fatal"));
     assert_eq!(send(&mut s, vec![vec![Act::Return(-9)]]), Err("fatal"));

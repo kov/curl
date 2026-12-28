@@ -1258,6 +1258,10 @@ impl TlsSession for Session {
         r
     }
 
+    fn holds(&self) -> usize {
+        self.sending.map_or(0, |(_, _, plain)| plain)
+    }
+
     fn waits(&self) -> TlsWait {
         match self.need {
             Need::None => TlsWait::Nothing,

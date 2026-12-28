@@ -14,9 +14,8 @@ use curl_core::error::ErrorKind;
 use curl_core::options::{TlsMaxVersion, TlsMinVersion};
 use curl_core::tls::pin::{self, Pin};
 use curl_core::tls::{
-    Alpn, BindingNotes, BlockedWrite, Chosen, Farewell, Goodbye, On, RecvFailed, Retry, SendFailed,
-    Text, TlsCx, TlsIdentity, TlsIo, TlsNative, TlsPeer, TlsPeerKind, TlsSent, TlsSession,
-    TlsTicket, TlsWait,
+    Alpn, BindingNotes, Chosen, Farewell, Goodbye, On, RecvFailed, SendFailed, Text, TlsCx,
+    TlsIdentity, TlsIo, TlsNative, TlsPeer, TlsPeerKind, TlsSent, TlsSession, TlsTicket, TlsWait,
 };
 use curl_core::tls::{Checked, Expiry, PeerName, PeerUntil, Residuals, Shaken, VerifiedBy};
 
@@ -61,8 +60,8 @@ pub(crate) struct Session<G: Mbedtls> {
     sent_shutdown: bool,
     shut: bool,
     /// A write that would have blocked: the library wants the same again
-    /// (`send_blocked`, `send_blocked_len`; here its bytes too).
-    send_blocked: Option<BlockedWrite>,
+    /// (`send_blocked`, `send_blocked_len`); its length, 0 for none.
+    send_blocked: usize,
     /// What ALPN agreed (`connssl->negotiated.alpn`).
     negotiated: Option<Chosen>,
     /// Until when the certificates the handshake checked are good, and
@@ -98,7 +97,7 @@ impl<G: Mbedtls> Session<G> {
             waits: TlsWait::Nothing,
             sent_shutdown: false,
             shut: false,
-            send_blocked: None,
+            send_blocked: 0,
             negotiated: None,
             seen: PeerUntil::UNSEEN,
             offered: PeerUntil::UNSEEN,
@@ -769,7 +768,7 @@ where
         }
     }
 
-    /// A send refused for bytes other than the blocked one's is the
+    /// A send refused for fewer bytes than the blocked one's is the
     /// caller's error; one that fails is retryable as a read is, the
     /// bytes it was given then kept as a blocked write's, for mbedTLS
     /// wants the call made again with them.
@@ -778,15 +777,12 @@ where
             self.waits = TlsWait::Nothing;
             let mut len = bytes.len();
             // The library wants a write that would have blocked made again
-            // with as many bytes, the same, or it loses some; with others
-            // it sends the ones it took for them.
-            if let Some(blocked) = self.send_blocked {
-                if let Err(why) = blocked.again(bytes) {
-                    let why = match why {
-                        Retry::Shorter => "re-send data shorter than previously",
-                        Retry::Other => "re-send data differs from previously",
-                    };
-                    io.fail(ErrorKind::BadFunctionArgument, format_args!("{why}"));
+            // with as many bytes, or it loses some.
+            if self.send_blocked > 0 {
+                let blocked = self.send_blocked;
+                if len < blocked {
+                    let why = format_args!("re-send data shorter than previously");
+                    io.fail(ErrorKind::BadFunctionArgument, why);
                     io.trace(format_args!(
                         "mbedtls_ssl_write(len={len}) -> {}, 0",
                         ErrorKind::BadFunctionArgument.number()
@@ -794,14 +790,13 @@ where
                     return Err(SendFailed::Refused(said()));
                 }
                 io.trace(format_args!(
-                    "mbedtls_ssl_write(len={len}) -> previously blocked on {} bytes",
-                    blocked.len()
+                    "mbedtls_ssl_write(len={len}) -> previously blocked on {blocked} bytes"
                 ));
-                len = blocked.len();
+                len = blocked;
             }
             let n = self.call(io, |c, call| c.write(call, &bytes[..len]));
             let (got, code, written) = if n >= 0 {
-                self.send_blocked = None;
+                self.send_blocked = 0;
                 let n = usize::try_from(n).expect("not negative");
                 (TlsSent::of(&bytes[..len], n), 0, n)
             } else {
@@ -827,9 +822,7 @@ where
                 match wait {
                     Some(wait) => {
                         self.waits = wait;
-                        if self.send_blocked.is_none() {
-                            self.send_blocked = Some(BlockedWrite::of(&bytes[..len]));
-                        }
+                        self.send_blocked = len;
                         (Ok(TlsSent::WouldBlock), AGAIN, 0)
                     }
                     None if fatal(n) => (
@@ -838,9 +831,7 @@ where
                         0,
                     ),
                     None => {
-                        if self.send_blocked.is_none() {
-                            self.send_blocked = Some(BlockedWrite::of(&bytes[..len]));
-                        }
+                        self.send_blocked = len;
                         (
                             Err(SendFailed::Retryable(said())),
                             ErrorKind::SendError.number(),
@@ -864,6 +855,10 @@ where
         let done = self.goodbye(io, goodbye);
         self.shut = matches!(done, Ok(Farewell::Done) | Err(_));
         done
+    }
+
+    fn holds(&self) -> usize {
+        self.send_blocked
     }
 
     fn waits(&self) -> TlsWait {

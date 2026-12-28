@@ -736,7 +736,7 @@ fn sent_failed(e: &curl_core::tls::SendFailed) -> &'static str {
 }
 
 /// A write that would block is made again whole, as the library wants;
-/// a shorter one is refused, and one of other bytes.
+/// a shorter one is refused.
 #[test]
 fn a_blocked_write_is_made_again_whole() {
     let (mut s, lib, id) = connected(World::default());
@@ -765,14 +765,8 @@ fn a_blocked_write_is_made_again_whole() {
         &notes,
         "fail: BadFunctionArgument: re-send data shorter than previously"
     ));
-    // As many, but others: the library would send the blocked ones.
-    let (r, notes) = send(&mut s, vec![], b"abcdefghij");
-    assert_eq!(r, Err("refused"));
-    assert!(has(
-        &notes,
-        "fail: BadFunctionArgument: re-send data differs from previously"
-    ));
-    assert!(has(&notes, "trace: mbedtls_ssl_write(len=10) -> 43, 0"));
+    assert!(has(&notes, "trace: mbedtls_ssl_write(len=4) -> 43, 0"));
+    assert_eq!(s.holds(), 10);
     let (r, notes) = send(&mut s, vec![], b"0123456789abc");
     assert!(matches!(r, Ok(s) if s.count() == 10), "{r:?}");
     assert!(has(
@@ -781,6 +775,7 @@ fn a_blocked_write_is_made_again_whole() {
     ));
     assert_eq!(lib.w().made("write(").last(), Some(&"write(10)"));
     // Unblocked, the next write is as long as asked.
+    assert_eq!(s.holds(), 0);
     let (r, _) = send(&mut s, vec![], b"0123456789abc");
     assert!(matches!(r, Ok(s) if s.count() == 13), "{r:?}");
     assert_eq!(lib.w().made("write(").last(), Some(&"write(13)"));

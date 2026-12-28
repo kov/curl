@@ -169,7 +169,8 @@ A send that would block after the library took some bytes leaves the caller an u
 give the same bytes again. A shorter retry made rustls count bytes the caller no longer held,
 and Schannel abort. A call that blocks either takes nothing or reports what it took; where a
 library keeps the duty, it refuses a retry that breaks it, and the core refuses a count larger
-than the bytes it handed down (`TlsLayer::send`).
+than the bytes it handed down, or a retry of other bytes than the library holds (`TlsLayer::send`,
+`TlsSession::holds`).
 
 ### A step that can wait is under way until it is done
 

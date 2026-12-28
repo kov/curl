@@ -3586,6 +3586,7 @@ pub trait TlsSession: Send {                       // one connection's TLS, neve
     fn handshake_early(&mut self, io: &mut TlsIo<'_>, early: &[u8]) -> Result<Shaken, ErrorKind>;
     fn recv(&mut self, io: &mut TlsIo<'_>, buf: &mut [u8]) -> io::Result<Recv>;
     fn send(&mut self, io: &mut TlsIo<'_>, bytes: &[u8]) -> io::Result<Sent>;
+    fn holds(&self) -> usize;                      // bytes of the last send taken, not counted
     fn shutdown(&mut self, io: &mut TlsIo<'_>) -> Result<Handshake, ErrorKind>;
     fn waits(&self) -> TlsWait;                    // of its records: Nothing, Recv or Send
     fn pending(&self) -> bool;                     // decrypted bytes not yet read

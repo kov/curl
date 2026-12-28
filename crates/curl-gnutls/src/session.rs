@@ -37,6 +37,9 @@ use curl_core::tls::{Checked, Text};
 /// one it cannot tell (gnutls/gnutls#1619).
 const EARLY_UNKNOWN: usize = 0xFFFF_FFFF;
 
+/// The most bytes one TLS record carries, and so one send by GnuTLS.
+const RECORD_MOST: usize = 16384;
+
 /// How far a session's handshake has come (`connecting_state`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Step {
@@ -93,6 +96,9 @@ pub(crate) struct Session<G: Gnutls> {
     restricted: Option<Chosen>,
     step: Step,
     waits: TlsWait,
+    /// How much of the last send GnuTLS may hold in a record not sent
+    /// whole, or 0: it does not say.
+    held: usize,
     /// The goodbye was sent (`sent_shutdown`), and it is over or failed
     /// (the filter's `shutdown`).
     sent_shutdown: bool,
@@ -142,6 +148,7 @@ impl<G: Gnutls> Session<G> {
             restricted: None,
             step: Step::Init,
             waits: TlsWait::Nothing,
+            held: 0,
             sent_shutdown: false,
             shut: false,
             keylog,
@@ -955,6 +962,12 @@ where
             Again,
             Failed(ErrorKind, bool),
         }
+        if bytes.len() < self.held {
+            let why = format_args!("re-send data shorter than previously");
+            io.fail(ErrorKind::BadFunctionArgument, why);
+            return Err(SendFailed::Refused(said()));
+        }
+        self.held = 0;
         let mut written = 0usize;
         let mut ended = Ended::Sent;
         while written < bytes.len() {
@@ -972,6 +985,7 @@ where
                 };
                 written += took.len();
             } else if n == sys::GNUTLS_E_AGAIN as isize {
+                self.held = rest.len().min(RECORD_MOST);
                 // What was sent is sent; else the send waits.
                 if written == 0 {
                     ended = Ended::Again;
@@ -980,6 +994,7 @@ where
             } else {
                 let rc = Rc::try_from(n).unwrap_or(Rc::MIN);
                 let usable = written == 0 && !self.lib.is_fatal(rc);
+                self.held = rest.len().min(RECORD_MOST);
                 let kind = result.failure().unwrap_or(ErrorKind::SendError);
                 ended = Ended::Failed(kind, usable);
                 break;
@@ -1010,6 +1025,10 @@ where
         let done = self.goodbye(io, goodbye);
         self.shut = matches!(done, Ok(Farewell::Done) | Err(_));
         done
+    }
+
+    fn holds(&self) -> usize {
+        self.held
     }
 
     fn waits(&self) -> TlsWait {

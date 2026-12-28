@@ -815,11 +815,11 @@ witness: curl-core tls::cache::tests::a_session_made_under_a_context_handler_wit
 
 === a blocked write's retry with other bytes is taken for it
 file: crates/curl-core/src/tls/blocked.rs
-witness: curl-core tls::blocked::tests::a_retry_is_the_blocked_bytes_or_refused
+witness: curl-core tls::blocked::tests::a_retry_starts_with_the_bytes_taken
 --- old
-        if digest(again) != self.digest {
+            .is_some_and(|again| digest(again) != self.digest)
 --- new
-        if false {
+            .is_some_and(|again| digest(again) != self.digest && false)
 
 === a connection's context is handed to no handler where its identity holds one
 file: crates/curl-core/src/tls.rs
@@ -964,9 +964,7 @@ file: crates/curl-mbedtls/src/session.rs
 witness: curl-mbedtls tests::a_write_in_progress_may_be_made_again_with_the_same_bytes
 --- old
                     None => {
-                        if self.send_blocked.is_none() {
-                            self.send_blocked = Some(BlockedWrite::of(&bytes[..len]));
-                        }
+                        self.send_blocked = len;
 --- new
                     None => {
 
@@ -1247,3 +1245,30 @@ witness: curl-core tls::tests::a_session_is_kept_only_once_its_peer_is_checked
                 VerifiedBy::Library | VerifiedBy::SecTrust => peer_until,
 --- new
                 VerifiedBy::Library | VerifiedBy::SecTrust => self.peer_until,
+
+=== a retry of a blocked write with other bytes reaches the library
+file: crates/curl-core/src/conn/tls.rs
+witness: curl-core conn::tls::tests::a_send_of_other_bytes_than_the_library_holds_is_refused
+features: test-util
+--- old
+        if self.held.is_some_and(|held| held.differs(given)) {
+--- new
+        if self.held.is_some_and(|held| held.differs(given)) && false {
+
+=== what is held is looked for among the bytes counted
+file: crates/curl-core/src/conn/tls.rs
+witness: curl-core conn::tls::tests::a_send_of_other_bytes_than_the_library_holds_is_refused
+features: test-util
+--- old
+            self.held = BlockedWrite::of(given, counted, holds);
+--- new
+            self.held = BlockedWrite::of(given, 0 * counted, holds);
+
+=== a refused send forgets what is held
+file: crates/curl-core/src/conn/tls.rs
+witness: curl-core conn::tls::tests::a_send_refused_leaves_what_is_held
+features: test-util
+--- old
+        if !matches!(sent, Err(SendFailed::Refused(_))) {
+--- new
+        if !matches!(sent, Err(SendFailed::Fatal(_))) {

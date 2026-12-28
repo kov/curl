@@ -18,6 +18,7 @@ use super::layer::{
 use crate::components::Component;
 use crate::conn::layer::LayerCalls as _;
 use crate::error::ErrorKind;
+use crate::tls::blocked::BlockedWrite;
 use crate::tls::{
     Checked, Farewell, OwnSessions, Published, RecvFailed, SendFailed, SessionPeer, ShakeWait,
     Shaken, TlsIo, TlsSent, TlsSession, TlsTicket, TlsWait, Watch,
@@ -42,6 +43,9 @@ pub(crate) struct TlsLayer {
     /// HTTPS proxy's (`SSL-PROXY`).
     filter: Component,
     peer_state: PeerState,
+    /// What the session's library took of the last send and did not count
+    /// as sent: the next is to start with it.
+    held: Option<BlockedWrite>,
     /// What its goodbye came to when last moved on, once begun: from then
     /// on the layer waits for what that says, whatever its session's last
     /// read or write waited for.
@@ -148,6 +152,7 @@ impl TlsLayer {
             own,
             filter,
             peer_state: PeerState::Shaking { on: None },
+            held: None,
             farewell: None,
         })?)
     }
@@ -546,7 +551,23 @@ impl Layer for TlsLayer {
             return Ok(Sent::Bytes(skip.expect("a send has bytes")));
         }
         let given = &bytes[skipped..];
-        let sent = match self.call(cx, below, |session, io| session.send(io, given)) {
+        // Of other bytes than its library holds, the session would say
+        // that they went, and send the held ones.
+        if self.held.is_some_and(|held| held.differs(given)) {
+            let why = format_args!("re-send data differs from previously");
+            cx.fails(ErrorKind::BadFunctionArgument, why);
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
+        let (sent, holds) = self.call(cx, below, |session, io| {
+            let sent = session.send(io, given);
+            (sent, session.holds())
+        });
+        // Refused, the session took nothing, and holds what it held.
+        if !matches!(sent, Err(SendFailed::Refused(_))) {
+            let counted = sent.as_ref().map_or(0, |sent| sent.count());
+            self.held = BlockedWrite::of(given, counted, holds);
+        }
+        let sent = match sent {
             Ok(sent) => Ok(sent),
             Err(SendFailed::Refused(e) | SendFailed::Retryable(e)) => Err(e),
             Err(SendFailed::Fatal(e)) => {
@@ -630,6 +651,9 @@ mod tests {
             _: crate::tls::Goodbye,
         ) -> Result<Farewell, ErrorKind> {
             Ok(Farewell::Done)
+        }
+        fn holds(&self) -> usize {
+            0
         }
         fn waits(&self) -> TlsWait {
             self.1
@@ -851,6 +875,9 @@ mod tests {
             assert!(!self.unsaid, "a goodbye said before the handshake is done");
             Ok(Farewell::Done)
         }
+        fn holds(&self) -> usize {
+            0
+        }
         fn waits(&self) -> TlsWait {
             TlsWait::Nothing
         }
@@ -985,6 +1012,8 @@ mod tests {
         FailsOnce,
         /// It is refused as the caller's error, once.
         Refused,
+        /// A send counts so many bytes, holding as many more, once.
+        Takes(usize, usize),
     }
 
     /// A session open from its handshake whose reads and writes end as
@@ -992,6 +1021,7 @@ mod tests {
     struct Answering {
         recv: Ends,
         send: Ends,
+        held: usize,
         farewell: Farewell,
         reached: std::sync::Arc<curl_alloc::Lock<Vec<&'static str>>>,
     }
@@ -1022,7 +1052,7 @@ mod tests {
                     io.fail(ErrorKind::RecvError, format_args!("warning alert"));
                     Err(RecvFailed::Retryable(io::ErrorKind::Other.into()))
                 }
-                Ends::Refused => unreachable!("a read is not refused"),
+                Ends::Refused | Ends::Takes(..) => unreachable!("no read ends so"),
             }
         }
         fn send<'b>(
@@ -1031,8 +1061,18 @@ mod tests {
             bytes: &'b [u8],
         ) -> Result<TlsSent<'b>, SendFailed> {
             self.reach("send");
+            if bytes.len() < self.held {
+                return Err(SendFailed::Refused(io::ErrorKind::Other.into()));
+            }
             match std::mem::replace(&mut self.send, Ends::Fine) {
-                Ends::Fine => Ok(TlsSent::all(bytes)),
+                Ends::Fine => {
+                    self.held = 0;
+                    Ok(TlsSent::all(bytes))
+                }
+                Ends::Takes(counted, held) => {
+                    self.held = held;
+                    TlsSent::of(bytes, counted)
+                }
                 Ends::Fails => {
                     self.send = Ends::Fails;
                     io.fail(ErrorKind::SendError, format_args!("bad record mac"));
@@ -1056,6 +1096,9 @@ mod tests {
         ) -> Result<Farewell, ErrorKind> {
             self.reach("shutdown");
             Ok(self.farewell)
+        }
+        fn holds(&self) -> usize {
+            self.held
         }
         fn waits(&self) -> TlsWait {
             TlsWait::Nothing
@@ -1117,6 +1160,7 @@ mod tests {
         let session = Answering {
             recv,
             send,
+            held: 0,
             farewell,
             reached: std::sync::Arc::clone(&reached),
         };
@@ -1137,6 +1181,54 @@ mod tests {
         assert_eq!(shaken, Ok(Handshake::Done));
         f(&mut **top, Below::new(rest, &*socket), &mut cx);
         std::mem::take(&mut *reached.lock().unwrap())
+    }
+
+    /// A send that starts with other bytes than the library holds of the
+    /// last is refused before the session is asked, whatever its library:
+    /// it would say these went, and send the ones it holds, as C's do. The
+    /// refusal leaves the connection to be sent on with the right ones.
+    #[test]
+    fn a_send_of_other_bytes_than_the_library_holds_is_refused() {
+        // Blocked with four held; then with one counted and three held.
+        for (takes, first, rest) in [
+            (Ends::Takes(0, 4), Sent::WouldBlock, &b"abcd"[..]),
+            (
+                Ends::Takes(1, 3),
+                Sent::Bytes(NonZeroUsize::MIN),
+                &b"bcd"[..],
+            ),
+        ] {
+            let calls = answering(Ends::Fine, takes, |layer, mut below, cx| {
+                let sent = layer.send(cx, below.reborrow(), b"abcdef").unwrap();
+                assert_eq!(sent, first);
+                let mut other = rest.to_vec();
+                *other.last_mut().unwrap() = b'x';
+                for _ in 0..2 {
+                    let refused = layer.send(cx, below.reborrow(), &other).unwrap_err();
+                    assert_eq!(refused.kind(), io::ErrorKind::InvalidInput);
+                }
+                // Those, and more after them, go; then any.
+                let more = [rest, b"yz"].concat();
+                let sent = layer.send(cx, below.reborrow(), &more).unwrap();
+                assert!(matches!(sent, Sent::Bytes(n) if n.get() == more.len()));
+                assert!(layer.send(cx, below, b"other").is_ok());
+            });
+            assert_eq!(calls, ["send", "send", "send"]);
+        }
+    }
+
+    /// A send its session refuses, for fewer bytes than its library
+    /// holds, leaves the layer to refuse other bytes still.
+    #[test]
+    fn a_send_refused_leaves_what_is_held() {
+        answering(Ends::Fine, Ends::Takes(0, 4), |layer, mut below, cx| {
+            assert_eq!(
+                layer.send(cx, below.reborrow(), b"abcd").unwrap(),
+                Sent::WouldBlock
+            );
+            assert!(layer.send(cx, below.reborrow(), b"ab").is_err());
+            assert!(layer.send(cx, below, b"abcx").is_err());
+        });
     }
 
     /// Read, write, ask what is pending, say goodbye and clear the TLS of
@@ -1169,6 +1261,7 @@ mod tests {
         let session = Answering {
             recv: Ends::Fine,
             send: Ends::Fine,
+            held: 0,
             farewell: Farewell::Done,
             reached: std::sync::Arc::clone(&reached),
         };
@@ -1511,6 +1604,9 @@ mod tests {
             _: crate::tls::Goodbye,
         ) -> Result<Farewell, ErrorKind> {
             Ok(Farewell::Done)
+        }
+        fn holds(&self) -> usize {
+            0
         }
         fn waits(&self) -> TlsWait {
             TlsWait::Nothing

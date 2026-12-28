@@ -1,54 +1,35 @@
-//! A write a TLS library could not finish, which it wants made again.
+//! A write a TLS library could not finish, which is to be made again.
 
 use std::hash::{DefaultHasher, Hasher as _};
 
-/// A write a TLS library took and could not finish: it wants the same
-/// write made again, with at least as many bytes, the first of them the
-/// same, and sends what it took whatever it is given then. Kept as their
-/// length and a digest of them, so that a retry with other bytes is
+/// What a TLS library took of a write it could not finish: it sends that
+/// whatever it is given next, and counts it as sent then. Kept as its
+/// length and a digest of it, so that a retry with other bytes is
 /// refused rather than reported as sent.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct BlockedWrite {
+pub(crate) struct BlockedWrite {
     len: usize,
     digest: u64,
 }
 
-/// Why a retry of a blocked write is refused.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Retry {
-    /// Fewer bytes than were blocked.
-    Shorter,
-    /// As many or more, but not the ones that were blocked.
-    Other,
-}
-
 impl BlockedWrite {
-    /// The write of `bytes` that could not finish.
-    pub fn of(bytes: &[u8]) -> BlockedWrite {
-        BlockedWrite {
+    /// The `held` bytes after the `counted` ones of `given`, what the
+    /// library was given; as many of them as there are.
+    pub(crate) fn of(given: &[u8], counted: usize, held: usize) -> Option<BlockedWrite> {
+        let rest = given.get(counted..)?;
+        let bytes = &rest[..held.min(rest.len())];
+        (!bytes.is_empty()).then(|| BlockedWrite {
             len: bytes.len(),
             digest: digest(bytes),
-        }
+        })
     }
 
-    /// How many bytes it was.
-    pub fn len(self) -> usize {
-        self.len
-    }
-
-    /// Whether it was of no bytes.
-    pub fn is_empty(self) -> bool {
-        self.len == 0
-    }
-
-    /// The bytes of `given` to write again: as many as were blocked, if
-    /// they are the ones that were.
-    pub fn again(self, given: &[u8]) -> Result<&[u8], Retry> {
-        let again = given.get(..self.len).ok_or(Retry::Shorter)?;
-        if digest(again) != self.digest {
-            return Err(Retry::Other);
-        }
-        Ok(again)
+    /// Whether `given` starts with other bytes than the ones taken. Fewer
+    /// than were taken cannot tell: the session refuses those.
+    pub(crate) fn differs(self, given: &[u8]) -> bool {
+        given
+            .get(..self.len)
+            .is_some_and(|again| digest(again) != self.digest)
     }
 }
 
@@ -62,21 +43,24 @@ fn digest(bytes: &[u8]) -> u64 {
 mod tests {
     use super::*;
 
-    /// A retry goes with the blocked bytes from what it is given, as
-    /// many or more; fewer, or others, are refused. A write of no bytes
-    /// is an empty one.
+    /// A retry starts with the bytes taken, which follow the ones
+    /// counted; whether fewer are the same is not told. Nothing taken is
+    /// no blocked write.
     #[test]
-    fn a_retry_is_the_blocked_bytes_or_refused() {
-        let b = BlockedWrite::of(b"01234");
-        assert_eq!(b.len(), 5);
-        assert!(!b.is_empty());
-        assert!(BlockedWrite::of(b"").is_empty());
-        assert_eq!(b.again(b"01234"), Ok(&b"01234"[..]));
-        assert_eq!(b.again(b"0123456789"), Ok(&b"01234"[..]));
-        assert_eq!(b.again(b"0123"), Err(Retry::Shorter));
-        assert_eq!(b.again(b""), Err(Retry::Shorter));
-        assert_eq!(b.again(b"01235"), Err(Retry::Other));
-        assert_eq!(b.again(b"x1234abc"), Err(Retry::Other));
-        assert_eq!(BlockedWrite::of(b"").again(b"any"), Ok(&b""[..]));
+    fn a_retry_starts_with_the_bytes_taken() {
+        let b = BlockedWrite::of(b"ab01234xyz", 2, 5).unwrap();
+        assert!(!b.differs(b"01234"));
+        assert!(!b.differs(b"0123456789"));
+        assert!(b.differs(b"01235"));
+        assert!(b.differs(b"x1234abc"));
+        assert!(b.differs(b"ab012"));
+        assert!(!b.differs(b"0123"));
+        // No more is held than was given.
+        let b = BlockedWrite::of(b"ab01234", 2, 500).unwrap();
+        assert!(!b.differs(b"01234any"));
+        assert!(b.differs(b"01235any"));
+        assert_eq!(BlockedWrite::of(b"01234", 2, 0), None);
+        assert_eq!(BlockedWrite::of(b"01234", 5, 3), None);
+        assert_eq!(BlockedWrite::of(b"01234", 6, 3), None);
     }
 }

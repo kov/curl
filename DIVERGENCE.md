@@ -1556,21 +1556,23 @@ All tests are in `crates/curl-core/src/proto/ftp/tests.rs`.
   a send that would block. Here such a send fails with a send error and the session is not
   asked to send it. Pinned by `other_bytes_than_went_early_are_refused`
   (`crates/curl-core/src/conn/tls.rs`).
-- **A send after one that blocked in OpenSSL or mbedTLS that gives other bytes fails.** The
-  library has taken a write that would block, and wants it made again with as many bytes, the
-  same ones. C checks the length alone (`blocked_ssl_write_len` in `ossl_send`,
-  `send_blocked_len` in `mbed_send`), so a retry of as many other bytes is reported as sent
-  while the library sends the blocked ones in their place. Here the blocked write keeps a
-  digest of its bytes beside its length, and a retry with others fails as a shorter one does,
-  "re-send data differs from previously", the blocked write kept for a retry made right.
-  Measured 2026-11-24 with `curl_easy_send` on a connection whose peer had stopped reading:
-  after the send that blocked, a retry of 16384 other bytes returned 0 with 16384 sent on C's
-  release build with OpenSSL, and its peer then read only the blocked bytes; the rewrite's
-  returned 55
-  (`CURLE_SEND_ERROR`), as both return for a shorter retry. Pinned by
-  `a_blocked_write_is_made_again_whole_and_a_shorter_one_refused`
-  (`crates/curl-openssl/src/tests.rs`) and `a_blocked_write_is_made_again_whole`
-  (`crates/curl-mbedtls/src/tests.rs`).
+- **A send after one that blocked in the TLS library that gives other bytes fails.** The
+  library has taken a write that would block, and sends those bytes whatever the next send
+  gives. C checks the length of the next alone, and over OpenSSL and mbedTLS only
+  (`blocked_ssl_write_len` in `ossl_send`, `send_blocked_len` in `mbed_send`), so other bytes
+  are reported as sent while the library sends the blocked ones in their place. Here the
+  core's TLS layer keeps a digest of what the library holds (`TlsSession::holds`), over every
+  TLS library, and refuses a send that starts with anything else, "re-send data differs from
+  previously", before the library is asked; what it holds is kept for a retry made right. One
+  shorter than what it holds is refused by each library's session. wolfSSL and GnuTLS do not
+  say how much of a blocked send they hold: the whole of it counts over wolfSSL, as much as a
+  record takes over GnuTLS. Measured 2026-11-24 with `curl_easy_send` on a connection whose
+  peer had stopped reading: after the send that blocked, a retry of 16384 other bytes returned
+  0 with 16384 sent on C's release build with OpenSSL, and its peer then read only the blocked
+  bytes; the rewrite's returned 55 (`CURLE_SEND_ERROR`), as both return for a shorter retry.
+  Over the other libraries C's is read from the code. Pinned by
+  `a_send_of_other_bytes_than_the_library_holds_is_refused`
+  (`crates/curl-core/src/conn/tls.rs`).
 
 ## Handles C adds from inside themselves
 

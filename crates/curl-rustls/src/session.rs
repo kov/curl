@@ -1033,6 +1033,10 @@ impl<G: Rustls> TlsSession for Session<G> {
         done
     }
 
+    fn holds(&self) -> usize {
+        self.plain_out_buffered
+    }
+
     fn waits(&self) -> TlsWait {
         self.waits
     }

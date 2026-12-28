@@ -18,11 +18,11 @@ use curl_core::conn::io::Recv;
 use curl_core::error::ErrorKind;
 use curl_core::options::{SslOptions, TlsMaxVersion, TlsMinVersion};
 use curl_core::tls::{
-    Alpn, BlockedWrite, CaDefaults, Checked, Chosen, Deferred, DriveCall, Expiry, Farewell,
-    FreshQuicTls, Goodbye, Hashes, KeyLog, On, PeerUntil, QuicContextSetup, QuicTls, QuicheTls,
-    RecordWait, RecvFailed, Retry, SendFailed, ShakeWait, Shaken, SharedKeyLog, Shook, SystemStore,
-    TlsBackend, TlsCx, TlsIdentity, TlsIo, TlsKind, TlsNative, TlsPeer, TlsPeerKind, TlsSent,
-    TlsSession, TlsShared, TlsSupport, TlsTicket, TlsWait,
+    Alpn, CaDefaults, Checked, Chosen, Deferred, DriveCall, Expiry, Farewell, FreshQuicTls,
+    Goodbye, Hashes, KeyLog, On, PeerUntil, QuicContextSetup, QuicTls, QuicheTls, RecordWait,
+    RecvFailed, SendFailed, ShakeWait, Shaken, SharedKeyLog, Shook, SystemStore, TlsBackend, TlsCx,
+    TlsIdentity, TlsIo, TlsKind, TlsNative, TlsPeer, TlsPeerKind, TlsSent, TlsSession, TlsShared,
+    TlsSupport, TlsTicket, TlsWait,
 };
 use curl_os::error::ErrorText;
 use openssl_sys::{SSL, SSL_CTX, SSL_SESSION};
@@ -236,7 +236,7 @@ impl OpenSsl {
             step: Step::Init,
             flags: Flags::default(),
             waits: TlsWait::Nothing,
-            blocked_write: None,
+            blocked_write: 0,
             agreed: None,
             shut: false,
             notify_held: false,
@@ -403,9 +403,9 @@ struct Session {
     step: Step,
     flags: Flags,
     waits: TlsWait,
-    /// A write the library could not finish, which it must be given
-    /// again (`blocked_ssl_write_len`, its length; here its bytes too).
-    blocked_write: Option<BlockedWrite>,
+    /// How long a write the library could not finish was, which it must
+    /// be given again, or 0 (`blocked_ssl_write_len`).
+    blocked_write: usize,
     /// What ALPN agreed, once the handshake's choice was accepted
     /// (`connssl->negotiated.alpn`), if a protocol this build speaks.
     agreed: Option<Chosen>,
@@ -522,18 +522,17 @@ extern "C" fn verify_continues(_: c_int, _: *mut openssl_sys::X509_STORE_CTX) ->
     1
 }
 
-/// The bytes of `given` the library is to write, after a write that
-/// could not finish, `blocked`: those again, as the library wants a
-/// blocked write made again whole. Fewer given is the caller's bug, and
-/// is refused as C's build without debug checks refuses it (`ossl_send`):
-/// a connection's user must not abort the process. Others given are
-/// refused too, where C's library sends the blocked ones for them. The
-/// blocked write is kept either way, so that a retry made right still
-/// goes.
-pub(crate) fn to_write(blocked: Option<BlockedWrite>, given: &[u8]) -> Result<&[u8], Retry> {
+/// The bytes of `given` the library is to write, after a write of
+/// `blocked` bytes that could not finish, or 0: those again, as the
+/// library wants a blocked write made again whole. Fewer given is the
+/// caller's bug, and is refused, as C's build without debug checks
+/// refuses it (`ossl_send`): a connection's user must not abort the
+/// process. The blocked write is kept then, so that a retry made right
+/// still goes.
+pub(crate) fn to_write(blocked: usize, given: &[u8]) -> Option<&[u8]> {
     match blocked {
-        Some(blocked) => blocked.again(given),
-        None => Ok(given),
+        0 => Some(given),
+        blocked => given.get(..blocked),
     }
 }
 
@@ -1840,24 +1839,14 @@ impl TlsSession for Session {
         unsafe { openssl_sys::ERR_clear_error() };
         self.waits = TlsWait::Nothing;
         let given = &bytes[..bytes.len().min(c_int::MAX as usize)];
-        let mine = match to_write(self.blocked_write, given) {
-            Ok(mine) => mine,
-            Err(Retry::Shorter) => {
-                io.fail(
-                    ErrorKind::BadFunctionArgument,
-                    format_args!("re-send data shorter than previously"),
-                );
-                return Err(SendFailed::Refused(said(0)));
-            }
-            Err(Retry::Other) => {
-                io.fail(
-                    ErrorKind::BadFunctionArgument,
-                    format_args!("re-send data differs from previously"),
-                );
-                return Err(SendFailed::Refused(said(0)));
-            }
+        let Some(mine) = to_write(self.blocked_write, given) else {
+            io.fail(
+                ErrorKind::BadFunctionArgument,
+                format_args!("re-send data shorter than previously"),
+            );
+            return Err(SendFailed::Refused(said(0)));
         };
-        self.blocked_write = None;
+        self.blocked_write = 0;
         let len = c_int::try_from(mine.len()).expect("at most c_int::MAX");
         let from = mine.as_ptr();
         // SAFETY: the SSL, and `len` bytes at `from`, the caller's.
@@ -1887,16 +1876,16 @@ impl TlsSession for Session {
         match err {
             openssl_sys::SSL_ERROR_WANT_READ => {
                 self.waits = TlsWait::Recv;
-                self.blocked_write = Some(BlockedWrite::of(mine));
+                self.blocked_write = mine.len();
                 Ok(TlsSent::WouldBlock)
             }
             openssl_sys::SSL_ERROR_WANT_WRITE => {
-                self.blocked_write = Some(BlockedWrite::of(mine));
+                self.blocked_write = mine.len();
                 Ok(TlsSent::WouldBlock)
             }
             openssl_sys::SSL_ERROR_SYSCALL => {
                 if below == Below::Again {
-                    self.blocked_write = Some(BlockedWrite::of(mine));
+                    self.blocked_write = mine.len();
                     return Ok(TlsSent::WouldBlock);
                 }
                 // SAFETY: the thread's error queue, its earliest taken.
@@ -1958,6 +1947,10 @@ impl TlsSession for Session {
             self.flags.input_pending = false;
         }
         Ok(came)
+    }
+
+    fn holds(&self) -> usize {
+        self.blocked_write
     }
 
     fn waits(&self) -> TlsWait {

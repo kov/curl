@@ -39,7 +39,7 @@ pub use checked::{Checked, LibraryAnswer, NamedBy, PeerName, Residual, Residuals
 pub use keylog::{KeyLog, SharedKeyLog};
 pub use store::StoreCache;
 
-mod blocked;
+pub(crate) mod blocked;
 pub(crate) mod cache;
 pub mod checked;
 pub mod hostcheck;
@@ -50,7 +50,6 @@ pub mod suites;
 mod took;
 pub mod x509;
 
-pub use blocked::{BlockedWrite, Retry};
 pub use took::{SentBytes, TlsSent, Took};
 
 /// A test double: a TLS library of text lines and scrambled records.
@@ -448,12 +447,20 @@ pub trait TlsSession: Send {
     /// Send from `bytes`, which is not empty: how many of them went,
     /// made from them ([`TlsSent::of`]), so never more than their length.
     /// A library that took bytes on a send that would block
-    /// counts them on the next, which the caller makes with the same
-    /// bytes first; given fewer, it refuses (`SendFailed::Refused`),
-    /// never counting them as sent from a buffer that does not hold them,
-    /// and the caller may send again. A send that fails otherwise says
-    /// whether the session may be written to again, as a read does.
+    /// counts them on the next, which its layer makes with the same
+    /// bytes first (`holds`); given fewer, it refuses
+    /// (`SendFailed::Refused`), never counting them as sent from a buffer
+    /// that does not hold them, and the caller may send again. A send
+    /// that fails otherwise says whether the session may be written to
+    /// again, as a read does.
     fn send<'b>(&mut self, io: &mut TlsIo<'_>, bytes: &'b [u8]) -> Result<TlsSent<'b>, SendFailed>;
+
+    /// How many bytes of the last send the library holds without having
+    /// counted them as sent, the ones after those it did count: it sends
+    /// them whatever it is given next, and counts them then. The most it
+    /// may hold, where it does not say; none if a send may start with
+    /// anything.
+    fn holds(&self) -> usize;
 
     /// Move the goodbye on: the peer's close_notify read for, and ours
     /// sent unless `goodbye` says only the peer's. One call reads a

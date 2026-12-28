@@ -946,6 +946,11 @@ impl TlsSession for FakeSession {
         self.binding_of(notes)
     }
 
+    fn holds(&self) -> usize {
+        // What it takes of a send it counts at once.
+        0
+    }
+
     fn waits(&self) -> TlsWait {
         self.waits
     }

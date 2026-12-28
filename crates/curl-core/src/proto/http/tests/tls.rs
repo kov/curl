@@ -1230,6 +1230,10 @@ impl crate::tls::TlsSession for SayingSession {
         Ok(crate::tls::Farewell::Done)
     }
 
+    fn holds(&self) -> usize {
+        0
+    }
+
     fn waits(&self) -> crate::tls::TlsWait {
         crate::tls::TlsWait::Nothing
     }

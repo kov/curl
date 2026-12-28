@@ -174,10 +174,10 @@ witness: curl-gnutls tests::the_name_is_checked_whether_or_not_the_chain_is
 file: crates/curl-gnutls/src/quic.rs
 witness: curl-gnutls tests::a_quic_peer_s_pinned_key_is_checked_though_it_is_not_verified
 --- old
-            let checked = session::check_peer(lib, gs, identity, names, cx);
+            let checked = session::check_peer(lib, gs, identity, lists, names, cx);
 --- new
             let checked = match identity.verify_peer {
-                true => session::check_peer(lib, gs, identity, names, cx).map(|_| ()),
+                true => session::check_peer(lib, gs, identity, lists, names, cx).map(|_| ()),
                 false => Ok(()),
             };
 
@@ -390,3 +390,20 @@ witness: curl-gnutls gnutls::tests::a_stapled_status_counts_only_if_it_verifies
     rc >= 0 && why == 0
 --- new
     rc >= 0 || why == 0
+
+=== a revocation list out of date passes a certificate
+file: crates/curl-gnutls/src/verify.rs
+witness: curl-gnutls gnutls::tests::a_revocation_list_out_of_date_fails_verification
+--- old
+        && lists.out_of_date(chain, now)
+--- new
+        && (false && lists.out_of_date(chain, now))
+
+=== the revocation lists loaded with the trust are forgotten
+file: crates/curl-gnutls/src/session.rs
+witness: curl-gnutls gnutls::tests::a_revocation_list_out_of_date_fails_verification
+--- old
+            *lists = trust::setup(lib, identity, shared, creds, made, cx, set)?;
+--- new
+            let _ = lists;
+            trust::setup(lib, identity, shared, creds, made, cx, set)?;

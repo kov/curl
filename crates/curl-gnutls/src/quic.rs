@@ -125,10 +125,10 @@ where
             alpn: Some(Chosen::H3),
             quic_params: Some(params),
         };
-        let (identity, names) = (&s.identity, &s.names);
+        let (identity, lists, names) = (&s.identity, &s.lists, &s.names);
         let mut check = |gs: &mut G::Session, cx: &mut TlsCx<'_>| {
             session::report_handshake(gs, cx);
-            let checked = session::check_peer(lib, gs, identity, names, cx);
+            let checked = session::check_peer(lib, gs, identity, lists, names, cx);
             if checked.is_err() {
                 // No session of a peer that fails its check is resumed.
                 cx.forget_sessions();

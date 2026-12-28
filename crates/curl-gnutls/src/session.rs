@@ -31,6 +31,7 @@ use crate::library::{
 use crate::sys;
 use crate::trust;
 use crate::verify;
+use curl_core::tls::x509::RevocationLists;
 use curl_core::tls::{Checked, Text};
 
 /// What the library says of a session that allows no early data, and of
@@ -81,6 +82,8 @@ pub(crate) struct Session<G: Gnutls> {
     creds: Option<TryArc<G::Creds>>,
     /// When the credentials were made (`shared_creds->time`).
     made: Option<Instant>,
+    /// The revocation lists loaded with the anchors.
+    pub(crate) lists: RevocationLists,
     /// The credentials' anchors are set up (`trust_setup`).
     pub(crate) trust_ready: bool,
     /// How long the last session ticket the peer sent is good for, if it
@@ -139,6 +142,7 @@ impl<G: Gnutls> Session<G> {
             gs: None,
             creds: None,
             made: None,
+            lists: RevocationLists::default(),
             trust_ready: false,
             life: None,
             identity: identity.clone(),
@@ -183,7 +187,7 @@ impl<G: Gnutls> Session<G> {
         let creds = self.creds.as_mut().expect("made with the session");
         let made = self.made.expect("made with the credentials");
         let mut set = |c: &G::Creds| gs.credentials(c);
-        trust::setup(
+        self.lists = trust::setup(
             self.lib,
             &self.identity,
             self.shared.as_ref(),
@@ -212,6 +216,7 @@ impl<G: Gnutls> Session<G> {
             gs,
             creds,
             made,
+            lists,
             trust_ready,
             life,
             identity,
@@ -226,7 +231,8 @@ impl<G: Gnutls> Session<G> {
         let made = made.expect("made with the credentials");
         let shared = shared.as_ref();
         let mut setup = |cx: &mut TlsCx<'_>, set: library::SetCreds<'_, G::Creds>| {
-            trust::setup(lib, identity, shared, creds, made, cx, set)
+            *lists = trust::setup(lib, identity, shared, creds, made, cx, set)?;
+            Ok(())
         };
         let keylog = keylog
             .as_deref()
@@ -666,7 +672,7 @@ impl<G: Gnutls> Session<G> {
     /// 1.3 gives later (`gtls_verifyserver`).
     fn verify_server(&mut self, io: &mut TlsCx<'_>) -> Result<Checked, ErrorKind> {
         let gs = self.gs.as_mut().expect("made at the first step");
-        let checked = check_peer(self.lib, gs, &self.identity, &self.names, io)?;
+        let checked = check_peer(self.lib, gs, &self.identity, &self.lists, &self.names, io)?;
         if gs.version() < sys::GNUTLS_TLS1_3 && io.caches_sessions() {
             let data = gs.data()?;
             let (version, early) = (gs.version(), gs.max_early_data());
@@ -803,11 +809,13 @@ pub(crate) fn report_handshake<S: library::Session>(gs: &mut S, io: &mut TlsCx<'
 }
 
 /// The peer of the library's session `gs`, called `names`, checked with
-/// `identity`'s settings (`Curl_gtls_verifyserver`).
+/// `identity`'s settings and the revocation `lists` loaded for them
+/// (`Curl_gtls_verifyserver`).
 pub(crate) fn check_peer<G: Gnutls>(
     lib: &G,
     gs: &mut G::Session,
     identity: &TlsIdentity,
+    lists: &RevocationLists,
     names: &Names,
     io: &mut TlsCx<'_>,
 ) -> Result<Checked, ErrorKind> {
@@ -816,7 +824,7 @@ pub(crate) fn check_peer<G: Gnutls>(
         sni: names.sni(),
     };
     let now = io.unix_time();
-    verify::verify_server(lib, gs, identity, &peer, now, io)
+    verify::verify_server(lib, gs, identity, lists, &peer, now, io)
 }
 
 /// The names of a session's peer (`struct ssl_peer`), kept together:

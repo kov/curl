@@ -15,7 +15,7 @@ use curl_core::tls::{
     Checked, LibraryAnswer, PeerName, Residuals, TlsCx, TlsIdentity, VerifiedBy, x509,
 };
 
-use crate::library::{Cert as _, Format, Gnutls, Session as _, Stapled, as_c, c_string, strerror};
+use crate::library::{Cert as _, Format, Gnutls, Session, Stapled, as_c, c_string, strerror};
 use crate::sys;
 use curl_core::tls::Text;
 
@@ -40,11 +40,13 @@ pub(crate) struct Peer<'a> {
 
 /// Check the peer of `session`, its handshake done, as `identity` asks
 /// (`Curl_gtls_verifyserver`), at `now` in seconds since 1970: the check,
-/// GnuTLS matching the name.
+/// GnuTLS matching the name; `lists` are the revocation lists it checked
+/// the chain against.
 pub(crate) fn verify_server<G: Gnutls>(
     lib: &G,
     session: &G::Session,
     identity: &TlsIdentity,
+    lists: &x509::RevocationLists,
     peer: &Peer<'_>,
     now: i64,
     io: &mut TlsCx<'_>,
@@ -79,7 +81,7 @@ pub(crate) fn verify_server<G: Gnutls>(
         io.set_certinfo(Some(info))?;
     }
     let verified = if identity.verify_peer {
-        verify_cert(lib, session, identity, io)?;
+        verify_cert(session, identity, lists, now, io)?;
         VerifiedBy::Library
     } else {
         io.info(format_args!("  SSL certificate verification SKIPPED"));
@@ -150,14 +152,17 @@ pub(crate) fn verify_server<G: Gnutls>(
 }
 
 /// GnuTLS's verdict on the chain (`gtls_verify_cert`), its status bits
-/// the verify result.
-fn verify_cert<G: Gnutls>(
-    _lib: &G,
-    session: &G::Session,
+/// the verify result. A certificate it found good by a revocation list
+/// past its next update, `now`, is not: one revoked since may not be on
+/// it.
+fn verify_cert<S: Session>(
+    session: &S,
     identity: &TlsIdentity,
+    lists: &x509::RevocationLists,
+    now: i64,
     io: &mut TlsCx<'_>,
 ) -> Result<(), ErrorKind> {
-    let status = match session.verify_peers() {
+    let mut status = match session.verify_peers() {
         Ok(status) => status,
         Err(rc) => {
             io.verified(rc);
@@ -167,6 +172,12 @@ fn verify_cert<G: Gnutls>(
             ));
         }
     };
+    if status & sys::GNUTLS_CERT_INVALID == 0
+        && let Some(chain) = session.peers()
+        && lists.out_of_date(chain, now)
+    {
+        status |= sys::GNUTLS_CERT_INVALID | sys::GNUTLS_CERT_REVOCATION_DATA_SUPERSEDED;
+    }
     io.verified(status);
     if status & sys::GNUTLS_CERT_INVALID == 0 {
         io.info(format_args!("  SSL certificate verified by GnuTLS"));
@@ -184,6 +195,8 @@ fn verify_cert<G: Gnutls>(
     } else if status & sys::GNUTLS_CERT_INVALID_OCSP_STATUS != 0 {
         kind = ErrorKind::SslInvalidcertstatus;
         "OCSP status response is invalid"
+    } else if status & sys::GNUTLS_CERT_REVOCATION_DATA_SUPERSEDED != 0 {
+        "certificate revocation list has expired"
     } else {
         "certificate error, no details available"
     };

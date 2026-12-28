@@ -11,6 +11,7 @@ use std::sync::Arc;
 
 use curl_core::error::ErrorKind;
 pub(crate) use curl_core::tls::Wire;
+use curl_core::tls::x509::RevocationLists;
 use curl_core::tls::{Checked, DriveCall, TlsCx};
 
 use crate::library::{self, Call, Format, Moved, Rc, Stapled};
@@ -254,8 +255,12 @@ impl library::Creds for FakeCreds {
     fn trust_dir(&self, dir: &CStr) -> Rc {
         lock(&self.0).answer("trust_dir", format!("trust_dir({})", text(dir)), 0)
     }
-    fn crl_file(&self, file: &CStr) -> Rc {
-        lock(&self.0).answer("crl_file", format!("crl_file({})", text(file)), 0)
+    fn crl_file(&self, file: &CStr) -> Result<(Rc, RevocationLists), Rc> {
+        let rc = lock(&self.0).answer("crl_file", format!("crl_file({})", text(file)), 0);
+        if rc < 0 {
+            return Err(rc);
+        }
+        Ok((rc, RevocationLists::default()))
     }
     fn pkcs12_file(&self, file: &CStr, password: &CStr) -> Rc {
         lock(&self.0).answer(

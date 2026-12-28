@@ -9,6 +9,7 @@ use curl_alloc::{OutOfMemory, TryArc};
 use curl_core::error::ErrorKind;
 use curl_core::options::CaCache;
 use curl_core::time::Instant;
+use curl_core::tls::x509::RevocationLists;
 use curl_core::tls::{StoreCache, TlsCx, TlsIdentity, TlsShared};
 
 use crate::library::{Creds as _, Gnutls, Rc, as_c, c_string, strerror};
@@ -53,7 +54,7 @@ pub(crate) fn setup<G: Gnutls>(
     made: Instant,
     io: &mut TlsCx<'_>,
     set: &mut dyn FnMut(&G::Creds) -> Rc,
-) -> Result<(), ErrorKind> {
+) -> Result<RevocationLists, ErrorKind> {
     let criteria = cacheable(identity);
     let cached = if criteria {
         shared.and_then(|s| taken::<G::Creds>(s, identity, io.now()))
@@ -71,15 +72,16 @@ pub(crate) fn setup<G: Gnutls>(
                 format_args!("gnutls_credentials_set() failed: {}", strerror(lib, rc)),
             ));
         }
-        return Ok(());
+        // None name a revocation list (`cacheable`).
+        return Ok(RevocationLists::default());
     }
     io.trace(format_args!("loading trust anchors and CRLs"));
-    populate(lib, identity, creds, io)?;
+    let lists = populate(lib, identity, creds, io)?;
     if criteria && let Some(shared) = shared {
         // Out of memory, they are not kept, as C goes on without.
         let _ = keep(shared, identity, creds, made);
     }
-    Ok(())
+    Ok(lists)
 }
 
 /// The multi's credentials, if they are good for `identity` at `now`
@@ -112,13 +114,14 @@ fn keep<C: 'static + Send + Sync>(
 }
 
 /// Load what the session trusts into `creds` (`gtls_populate_creds`),
-/// which it alone holds.
+/// which it alone holds; the revocation lists among it are given back, to be
+/// looked at as the peer is verified (`verify::verify_cert`).
 pub(crate) fn populate<G: Gnutls>(
     lib: &G,
     identity: &TlsIdentity,
     creds: &TryArc<G::Creds>,
     io: &mut TlsCx<'_>,
-) -> Result<(), ErrorKind> {
+) -> Result<RevocationLists, ErrorKind> {
     assert_eq!(
         TryArc::count(creds),
         1,
@@ -126,7 +129,7 @@ pub(crate) fn populate<G: Gnutls>(
     );
     if !identity.verify_peer {
         io.info(format_args!("SSL Trust: peer verification disabled"));
-        return Ok(());
+        return Ok(RevocationLists::default());
     }
     let mut empty = true;
     io.info(format_args!("SSL Trust Anchors:"));
@@ -215,20 +218,20 @@ pub(crate) fn populate<G: Gnutls>(
     }
     if let Some(crl) = identity.options.crl_file.as_deref() {
         let name = c_string(crl)?;
-        let rc = creds.crl_file(as_c(&name));
-        if rc < 0 {
-            return Err(io.fail(
+        let (count, lists) = creds.crl_file(as_c(&name)).map_err(|rc| {
+            io.fail(
                 ErrorKind::SslCrlBadfile,
                 format_args!(
                     "error reading CRL file {} ({})",
                     Text(crl),
                     strerror(lib, rc)
                 ),
-            ));
-        }
-        io.info(format_args!("  CRLfile: {rc} CRL in {}", Text(crl)));
+            )
+        })?;
+        io.info(format_args!("  CRLfile: {count} CRL in {}", Text(crl)));
+        return Ok(lists);
     }
-    Ok(())
+    Ok(RevocationLists::default())
 }
 
 /// What a failed source adds when another gave anchors.

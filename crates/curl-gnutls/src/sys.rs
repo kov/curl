@@ -83,6 +83,8 @@ pub(crate) const GNUTLS_E_NO_CERTIFICATE_FOUND: c_int = -49;
 pub(crate) const GNUTLS_E_SHORT_MEMORY_BUFFER: c_int = -51;
 pub(crate) const GNUTLS_E_INTERRUPTED: c_int = -52;
 pub(crate) const GNUTLS_E_REQUESTED_DATA_NOT_AVAILABLE: c_int = -56;
+pub(crate) const GNUTLS_E_FILE_ERROR: c_int = -64;
+pub(crate) const GNUTLS_E_ASN1_DER_ERROR: c_int = -69;
 
 pub(crate) const GNUTLS_CLIENT: c_uint = 1 << 1;
 pub(crate) const GNUTLS_FORCE_CLIENT_CERT: c_uint = 1 << 9;
@@ -111,6 +113,7 @@ pub(crate) const GNUTLS_CERT_SIGNER_NOT_FOUND: c_uint = 1 << 6;
 pub(crate) const GNUTLS_CERT_INSECURE_ALGORITHM: c_uint = 1 << 8;
 pub(crate) const GNUTLS_CERT_NOT_ACTIVATED: c_uint = 1 << 9;
 pub(crate) const GNUTLS_CERT_EXPIRED: c_uint = 1 << 10;
+pub(crate) const GNUTLS_CERT_REVOCATION_DATA_SUPERSEDED: c_uint = 1 << 12;
 pub(crate) const GNUTLS_CERT_INVALID_OCSP_STATUS: c_uint = 1 << 20;
 pub(crate) const GNUTLS_CERT_PURPOSE_MISMATCH: c_uint = 1 << 18;
 pub(crate) const GNUTLS_DT_KEY_PURPOSE_OID: c_uint = 2;
@@ -181,9 +184,9 @@ unsafe extern "C" {
         ca_dir: *const c_char,
         format: c_int,
     ) -> c_int;
-    pub(crate) fn gnutls_certificate_set_x509_crl_file(
+    pub(crate) fn gnutls_certificate_set_x509_crl_mem(
         res: gnutls_certificate_credentials_t,
-        crlfile: *const c_char,
+        crl: *const gnutls_datum_t,
         format: c_int,
     ) -> c_int;
     pub(crate) fn gnutls_certificate_set_x509_simple_pkcs12_file(
@@ -444,7 +447,7 @@ unsafe extern "C" {
 }
 
 /// How many values `csrc/layout.c` gives.
-pub(crate) const LAYOUT_LEN: usize = 61;
+pub(crate) const LAYOUT_LEN: usize = 64;
 
 #[cfg(test)]
 mod tests {
@@ -467,6 +470,8 @@ mod tests {
             GNUTLS_E_SHORT_MEMORY_BUFFER.into(),
             GNUTLS_E_INTERRUPTED.into(),
             GNUTLS_E_REQUESTED_DATA_NOT_AVAILABLE.into(),
+            GNUTLS_E_FILE_ERROR.into(),
+            GNUTLS_E_ASN1_DER_ERROR.into(),
             GNUTLS_CLIENT.into(),
             GNUTLS_FORCE_CLIENT_CERT.into(),
             GNUTLS_ENABLE_EARLY_DATA.into(),
@@ -491,6 +496,7 @@ mod tests {
             GNUTLS_CERT_INSECURE_ALGORITHM.into(),
             GNUTLS_CERT_NOT_ACTIVATED.into(),
             GNUTLS_CERT_EXPIRED.into(),
+            GNUTLS_CERT_REVOCATION_DATA_SUPERSEDED.into(),
             GNUTLS_CERT_INVALID_OCSP_STATUS.into(),
             GNUTLS_CERT_PURPOSE_MISMATCH.into(),
             GNUTLS_DT_KEY_PURPOSE_OID.into(),

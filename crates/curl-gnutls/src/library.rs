@@ -25,6 +25,7 @@ use curl_core::tls::{
 };
 
 use curl_core::tls::Text;
+use curl_core::tls::x509::RevocationLists;
 
 /// `CURLE_AGAIN`, as the trace numbers a call that would block.
 pub(crate) const AGAIN: u16 = 81;
@@ -80,8 +81,9 @@ pub(crate) trait Creds: Send + Sync + 'static {
     fn trust_file(&self, file: &CStr) -> Rc;
     /// `gnutls_certificate_set_x509_trust_dir`, of PEM.
     fn trust_dir(&self, dir: &CStr) -> Rc;
-    /// `gnutls_certificate_set_x509_crl_file`, of PEM.
-    fn crl_file(&self, file: &CStr) -> Rc;
+    /// `gnutls_certificate_set_x509_crl_file`, of PEM: how many lists it
+    /// loaded, and who issued each and until when it is good; or why none.
+    fn crl_file(&self, file: &CStr) -> Result<(Rc, RevocationLists), Rc>;
     /// `gnutls_certificate_set_x509_simple_pkcs12_file`, of DER.
     fn pkcs12_file(&self, file: &CStr, password: &CStr) -> Rc;
     /// `gnutls_certificate_set_x509_key_file2`, with the key encryptions

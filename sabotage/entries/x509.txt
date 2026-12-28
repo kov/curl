@@ -94,3 +94,44 @@ witness: curl-core tls::hostcheck::tests::unit1397_host_checks
     if is_address(host) || host.first() == Some(&b'.') {
 --- new
     if host.first() == Some(&b'.') {
+
+=== one revocation list out of date outweighs another of its issuer
+file: crates/curl-core/src/tls/x509/crl.rs
+witness: curl-core tls::x509::crl::tests::a_list_is_good_until_its_next_is_due
+features: test-util
+--- old
+of_issuer.peek().is_some() && of_issuer.all(past)
+--- new
+of_issuer.peek().is_some() && of_issuer.any(past)
+
+=== only the peer's own issuer's revocation list counts
+file: crates/curl-core/src/tls/x509/crl.rs
+witness: curl-core tls::x509::crl::tests::the_lists_that_count_are_the_chain_s_issuers
+features: test-util
+--- old
+                    reached |= 1 << i;
+--- new
+                    let _ = i;
+
+=== a decoy of an issuer's name hides its out-of-date list
+file: crates/curl-core/src/tls/x509/crl.rs
+witness: curl-core tls::x509::crl::tests::the_lists_that_count_are_the_chain_s_issuers
+features: test-util
+--- old
+                    reached |= 1 << i;
+--- new
+                    reached |= 1 << i;
+                    break;
+
+=== a certificate that does not read passes an out-of-date list
+file: crates/curl-core/src/tls/x509/crl.rs
+witness: curl-core tls::x509::crl::tests::the_lists_that_count_are_the_chain_s_issuers
+features: test-util
+--- old
+                let Some(next) = parse(next) else {
+                    return true;
+                };
+--- new
+                let Some(next) = parse(next) else {
+                    continue;
+                };

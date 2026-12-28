@@ -17,9 +17,11 @@
 use core::cell::Cell;
 use core::ffi::{CStr, c_char, c_int, c_uint, c_void};
 use core::ptr::{self, NonNull};
+use std::io::Read as _;
 
 use curl_alloc::TryVec as _;
 use curl_core::error::ErrorKind;
+use curl_core::tls::x509::RevocationLists;
 use curl_core::tls::{Checked, DriveCall, TlsCx, TlsKind, TlsNative};
 
 use crate::library::{self, Call, Format, Moved, Rc, Stapled};
@@ -231,14 +233,31 @@ impl library::Creds for Creds {
         }
     }
 
-    fn crl_file(&self, file: &CStr) -> Rc {
-        // SAFETY: the credentials and a C string.
-        unsafe {
-            sys::gnutls_certificate_set_x509_crl_file(
+    fn crl_file(&self, file: &CStr) -> Result<(Rc, RevocationLists), Rc> {
+        // Read once: what is checked here is what the library was given.
+        let mut pem = Vec::new();
+        curl_os::fs::open_read(file)
+            .and_then(|mut f| f.read_to_end(&mut pem))
+            .map_err(|_| sys::GNUTLS_E_FILE_ERROR)?;
+        let datum = sys::gnutls_datum_t {
+            data: pem.as_ptr().cast_mut(),
+            size: c_uint::try_from(pem.len()).map_err(|_| sys::GNUTLS_E_FILE_ERROR)?,
+        };
+        // SAFETY: the credentials and `size` bytes the library only reads.
+        let rc = unsafe {
+            sys::gnutls_certificate_set_x509_crl_mem(
                 self.0.as_ptr(),
-                file.as_ptr(),
+                &datum,
                 sys::GNUTLS_X509_FMT_PEM,
             )
+        };
+        if rc < 0 {
+            return Err(rc);
+        }
+        match RevocationLists::from_pem(&pem) {
+            Ok(Some(lists)) => Ok((rc, lists)),
+            Ok(None) => Err(sys::GNUTLS_E_ASN1_DER_ERROR),
+            Err(curl_alloc::OutOfMemory) => Err(sys::GNUTLS_E_SHORT_MEMORY_BUFFER),
         }
     }
 
@@ -1744,5 +1763,160 @@ mod tests {
             }
         }
         std::fs::remove_file(&trusted).unwrap();
+    }
+
+    /// The PEM revocation list of `ca`, naming the certificates of the
+    /// serial numbers `revoked`, its next due as `until`, a `UTCTime`.
+    fn revocations(ca: &(PKey<Private>, X509), revoked: &[u8], until: &str) -> Vec<u8> {
+        let der = |tag: u8, parts: &[&[u8]]| {
+            let content = parts.concat();
+            let len = u16::try_from(content.len()).unwrap().to_be_bytes();
+            [&[tag, 0x82][..], &len, &content].concat()
+        };
+        let when = |t: &str| [&[0x17, 13][..], t.as_bytes()].concat();
+        // ECDSA with SHA-256.
+        let how = [0x30, 10, 6, 8, 0x2a, 0x86, 0x48, 0xce, 0x3d, 4, 3, 2];
+        let named: Vec<u8> = revoked
+            .iter()
+            .flat_map(|&serial| der(0x30, &[&[2, 1, serial], &when("200101000000Z")]))
+            .collect();
+        let named = if named.is_empty() {
+            named
+        } else {
+            der(0x30, &[&named])
+        };
+        let tbs = der(
+            0x30,
+            &[
+                &[2, 1, 1],
+                &how,
+                &ca.1.subject_name().to_der().unwrap(),
+                &when("200101000000Z"),
+                &when(until),
+                &named,
+            ],
+        );
+        let mut signer = Signer::new(MessageDigest::sha256(), &ca.0).unwrap();
+        let signature = signer.sign_oneshot_to_vec(&tbs).unwrap();
+        let list = der(0x30, &[&tbs, &how, &der(3, &[&[0], &signature])]);
+        let text = openssl::base64::encode_block(&list);
+        let lines: Vec<&str> = text
+            .as_bytes()
+            .chunks(64)
+            .map(|l| std::str::from_utf8(l).unwrap())
+            .collect();
+        format!(
+            "-----BEGIN X509 CRL-----\n{}\n-----END X509 CRL-----\n",
+            lines.join("\n")
+        )
+        .into_bytes()
+    }
+
+    /// The peer is checked against the revocation list, one past its next
+    /// update failing it: it may lack a certificate revoked since. The
+    /// test's time of day is the start of 1970.
+    #[test]
+    #[cfg_attr(miri, ignore = "calls GnuTLS")]
+    fn a_revocation_list_out_of_date_fails_verification() {
+        let ca = issue("a CA", 1, None);
+        let own = issue("example.com", 2, Some(&ca));
+        let other = issue("another CA", 1, None);
+        let file = |name: &str| {
+            std::env::temp_dir().join(format!("curl-gnutls-crl-{}-{name}", std::process::id()))
+        };
+        let (trusted, listed) = (file("ca.pem"), file("crl.pem"));
+        std::fs::write(&trusted, ca.1.to_pem().unwrap()).unwrap();
+        let failed = |why| {
+            Some((
+                ErrorKind::PeerFailedVerification,
+                format!("SSL certificate verification failed: {why}. "),
+            ))
+        };
+        let expired = failed("certificate revocation list has expired");
+        for (name, list, why) in [
+            ("in date", revocations(&ca, &[], "400101000000Z"), None),
+            (
+                "revoked",
+                revocations(&ca, &[2], "400101000000Z"),
+                failed("certificate error, no details available"),
+            ),
+            (
+                "out of date",
+                revocations(&ca, &[], "600101000000Z"),
+                expired,
+            ),
+            (
+                "another's, out of date",
+                revocations(&other, &[], "600101000000Z"),
+                None,
+            ),
+            (
+                "no list",
+                b"-----BEGIN X509 CRL-----\nMAA=\n-----END X509 CRL-----\n".to_vec(),
+                Some((ErrorKind::SslCrlBadfile, "error reading CRL file".into())),
+            ),
+        ] {
+            std::fs::write(&listed, list).unwrap();
+            let mut id = TlsIdentity::for_tests(
+                true,
+                false,
+                TlsOptions::NONE,
+                CaDefaults::NONE,
+                TlsOrigin::First,
+            );
+            id.options.ca_file = CaSetting::Given(trusted.to_str().unwrap().into());
+            id.options.crl_file = Some(listed.to_str().unwrap().into());
+            let id = TryArc::try_new(id).unwrap();
+            let peer = TlsPeer {
+                name: b"example.com",
+                kind: TlsPeerKind::Name,
+                port: 443,
+                early_data: false,
+                ech_configs: None,
+            };
+            let shared = TlsShared::testing();
+            let mut client =
+                crate::session::Session::new(&Real, &id, &peer, Alpn::Http11, &shared, None)
+                    .unwrap();
+            let wire = Wire::default();
+            let mut kept = Kept::new();
+            let mut ctx = SslContext::builder(SslMethod::tls_server()).unwrap();
+            ctx.set_certificate(&own.1).unwrap();
+            ctx.set_private_key(&own.0).unwrap();
+            let mut server =
+                SslStream::new(Ssl::new(&ctx.build()).unwrap(), Far(&wire, 0)).unwrap();
+            let mut came = None;
+            for _ in 0..10 {
+                came = TlsIo::testing(&id, b"example.com", &mut kept, &wire, |io| {
+                    match client.handshake(io) {
+                        Ok(Shaken::Done(_)) => Some(Ok(())),
+                        Ok(_) => None,
+                        Err(e) => Some(Err(e)),
+                    }
+                });
+                if came.is_some() {
+                    break;
+                }
+                let _ = server.accept();
+            }
+            let notes = &kept.notes.0;
+            let came = came.expect("the handshake ends");
+            assert_eq!(
+                came.err(),
+                why.as_ref().map(|(k, _)| *k),
+                "{name}: {notes:#?}"
+            );
+            if let Some((_, why)) = why {
+                assert!(
+                    notes
+                        .iter()
+                        .any(|n| n.starts_with("fail: ") && n.contains(&why)),
+                    "{name}: {notes:#?}"
+                );
+            }
+        }
+        for f in [trusted, listed] {
+            std::fs::remove_file(f).unwrap();
+        }
     }
 }

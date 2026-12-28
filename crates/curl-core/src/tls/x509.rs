@@ -4,8 +4,10 @@
 //! public key can be pinned. A certificate is the peer's, and so read at
 //! the trust boundary: what does not read is refused, never trusted.
 
+mod crl;
 mod info;
 
+pub use crl::RevocationLists;
 pub use info::certinfo;
 
 /// The most bytes an element may span (`CURL_ASN1_MAX`).
@@ -29,11 +31,12 @@ pub struct Element<'a> {
 /// The element at the start of `der`, and what follows it
 /// (`getASN1Element`); none if it does not read.
 pub fn element(der: &[u8]) -> Option<(Element<'_>, &[u8])> {
-    element_at(der, 0)
+    element_within(der, 0, MOST)
 }
 
-fn element_at(der: &[u8], depth: usize) -> Option<(Element<'_>, &[u8])> {
-    if der.is_empty() || der[0] == 0 || der.len() > MOST || depth >= DEEPEST {
+/// `element`, in `depth` others and `der` of at most `most` bytes.
+fn element_within(der: &[u8], depth: usize, most: usize) -> Option<(Element<'_>, &[u8])> {
+    if der.is_empty() || der[0] == 0 || der.len() > most || depth >= DEEPEST {
         return None;
     }
     let b = der[0];
@@ -59,7 +62,7 @@ fn element_at(der: &[u8], depth: usize) -> Option<(Element<'_>, &[u8])> {
             let start = rest;
             let mut at = rest;
             while !at.is_empty() && at[0] != 0 {
-                at = element_at(at, depth + 1)?.1;
+                at = element_within(at, depth + 1, most)?.1;
             }
             if at.len() < 2 || at[1] != 0 {
                 return None;
@@ -313,6 +316,17 @@ pub fn host_name_holds_zero(der: &[u8]) -> Option<bool> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// No element is read of more bytes than a certificate may have, though
+    /// it is itself small.
+    #[test]
+    fn an_element_of_too_many_bytes_does_not_read() {
+        let mut der = vec![0; MOST];
+        der[..3].copy_from_slice(b"\x04\x01x");
+        assert_eq!(element(&der).map(|(e, _)| e.content), Some(&b"x"[..]));
+        der.push(0);
+        assert_eq!(element(&der), None);
+    }
 
     /// A certificate's time as RFC 5280 writes it: in UTC, to the second,
     /// a `UTCTime`'s year from 1950; any other is none.

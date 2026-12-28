@@ -4953,7 +4953,13 @@ range and resume point, and the body read or sent.
   socket: its receive and send callbacks take from and give to them, and after each call that
   would wait the machine moves them to and from the connection's layers (`pump`), each piece
   traced as data as C's `ssh_tls_recv` and `ssh_tls_send` trace it, and makes the call again
-  if anything moved.
+  if anything moved. Over the socket the receive callback is ours too (`socket_recv`), reading
+  straight into libssh2's buffer. Both callbacks count what they read, and refuse once a share
+  of it came (`ssh2::Share`, 1 MiB), as libssh2 reads on inside one call for as long as packets
+  come: the call answers that it would wait, `Session2::share_spent` says why, and the step
+  ends with the transfer marked to run again at once, its limits checked first; the goodbye
+  looks at its clock and goes on. The refusal begins the next share, so that no call site has
+  one to begin.
 
 ### 5.9 DICT and Gopher
 

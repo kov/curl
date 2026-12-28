@@ -136,6 +136,16 @@ so: weaknesses kept because C has them.
   `a_file_refused_again_is_not_tried_again` and `missing_directories_are_made_once`
   (`crates/curl-core/src/proto/ssh/tests.rs`).
 
+- **An SSH server's flood does not hold a transfer past its time limit, over libssh2.** libssh2
+  reads on inside one call for as long as packets come, those it drops (`SSH_MSG_IGNORE`) among
+  them, and C, whose limits are checked between its steps, waits for the call. Measured
+  2026-12-28 with libssh2 1.11.1, `-m 3` and a server that sends 32000-byte packets for 40 s in
+  place of answering: C gave up after 6 to 17 s directly, and after 29 to 40 s through an HTTPS
+  proxy; the flood's end is the only bound. Here a call stops once the session read 1 MiB, the
+  limits are checked, and it goes on. Pinned by `a_flood_does_not_hold_a_call`
+  (`crates/curl-libssh2/src/tests.rs`) and `every_call_that_waits_is_made_again`
+  (`crates/curl-core/src/proto/ssh/libssh2/tests.rs`).
+
 ## Waits C spins through
 
 - **An FTPS download waits on its data connection while the file's bytes are late.** A data

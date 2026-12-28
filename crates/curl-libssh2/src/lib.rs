@@ -17,9 +17,12 @@ use curl_alloc::{OutOfMemory, TryVec as _};
 use curl_core::ssh2::{
     AttrFlags, Attrs, Blocking, Check, Code, Crypto, DirEntry, Failed, FreeFailed, Fx, Gave,
     HostKeyType, Identity, KeyForm, KnownEntry, KnownKeyType, Let, OpenMode, Pipes, PollFlags,
-    Session2, Ssh2, Statvfs, Took,
+    Session2, Share, Ssh2, Statvfs, Took,
 };
+use curl_os::net::{Recv, recv_on};
 use curl_os::socket::BorrowedSocket;
+#[cfg(windows)]
+use curl_os::socket::RawSocket;
 
 /// libssh2, as C's build uses it.
 #[derive(Debug)]
@@ -114,12 +117,14 @@ const PATH_MAX: usize = 1024;
 
 /// What the session's callbacks reach through its abstract pointer, which
 /// names this from the session's making to its freeing: the password the
-/// keyboard-interactive callback answers with, and the pipes the send and
-/// receive callbacks use once they are set.
+/// keyboard-interactive callback answers with, the pipes the send and
+/// receive callbacks use once they are set, and what the receive callback,
+/// over them or the socket, may read before it stops.
 #[derive(Debug, Default)]
 struct Shared {
     password: Vec<u8>,
     pipes: Option<Pipes>,
+    share: Share,
 }
 
 /// A session and what it has open, each NULL until made: C's `ssh_conn`'s
@@ -323,8 +328,45 @@ unsafe fn shared<'a>(abstract_: *mut *mut c_void) -> &'a mut Shared {
     unsafe { &mut *named.cast::<Shared>() }
 }
 
+/// The receive callback over the connection's socket, as libssh2's own
+/// (`_libssh2_recv`), straight into the library's buffer, but for the
+/// session's share: `-EAGAIN` while nothing came, or once it was read.
+unsafe extern "C" fn socket_recv(
+    socket: sys::libssh2_socket_t,
+    buffer: *mut c_void,
+    length: usize,
+    _flags: c_int,
+    abstract_: *mut *mut c_void,
+) -> isize {
+    // SAFETY: as `shared` says.
+    let share = unsafe { &mut shared(abstract_).share };
+    if length == 0 {
+        return 0;
+    }
+    if !share.allows() {
+        return -(libc::EAGAIN as isize);
+    }
+    // SAFETY: libssh2 passes room for `length` bytes.
+    let buf = unsafe { core::slice::from_raw_parts_mut(buffer.cast::<u8>(), length) };
+    #[cfg(windows)]
+    let socket = RawSocket::try_from(socket).expect("a SOCKET is pointer-wide");
+    // SAFETY: the connection's socket, which the handshake was lent and
+    // which stays open while the session lives.
+    let socket = unsafe { BorrowedSocket::borrow_raw(socket) };
+    match recv_on(socket, buf) {
+        Ok(Recv::Data(n)) => {
+            share.took(n.get());
+            isize::try_from(n.get()).expect("at most the buffer's length")
+        }
+        Ok(Recv::Eof) => 0,
+        Ok(Recv::WouldBlock) => -(libc::EAGAIN as isize),
+        Err(_) => -1,
+    }
+}
+
 /// The receive callback over the session's pipes (`ssh_tls_recv`): what
-/// came for it, or `-EAGAIN` while nothing has.
+/// came for it, or `-EAGAIN` while nothing has, or once its share was
+/// read.
 unsafe extern "C" fn pipe_recv(
     _socket: sys::libssh2_socket_t,
     buffer: *mut c_void,
@@ -333,17 +375,23 @@ unsafe extern "C" fn pipe_recv(
     abstract_: *mut *mut c_void,
 ) -> isize {
     // SAFETY: as `shared` says.
-    let shared = unsafe { shared(abstract_) };
-    let Some(pipes) = shared.pipes.as_mut() else {
+    let Shared { pipes, share, .. } = unsafe { shared(abstract_) };
+    let Some(pipes) = pipes.as_mut() else {
         return -1;
     };
     if length == 0 {
         return 0;
     }
+    if !share.allows() {
+        return -(libc::EAGAIN as isize);
+    }
     // SAFETY: libssh2 passes room for `length` bytes.
     let buf = unsafe { core::slice::from_raw_parts_mut(buffer.cast::<u8>(), length) };
     match pipes.take(buf) {
-        Took::Bytes(n) => isize::try_from(n).expect("at most the buffer's length"),
+        Took::Bytes(n) => {
+            share.took(n);
+            isize::try_from(n).expect("at most the buffer's length")
+        }
         Took::Wait => -(libc::EAGAIN as isize),
         Took::End => 0,
         Took::Broken => -1,
@@ -383,6 +431,23 @@ impl Libsession {
         // SAFETY: made by `Box::into_raw` and freed only on drop; no
         // callback reaches it while no call of the session's runs.
         unsafe { &mut *self.shared }
+    }
+
+    /// Have the session receive by `recv` from now on.
+    fn receive_by(&mut self, recv: sys::recv_func) {
+        // SAFETY: the callback of the type `LIBSSH2_CALLBACK_RECV` says,
+        // cast to the generic type libssh2 takes and casts back before
+        // calling.
+        let recv = unsafe { core::mem::transmute::<sys::recv_func, sys::libssh2_cb_generic>(recv) };
+        // SAFETY: the session libssh2 made, and a callback that reaches
+        // the `Shared` its abstract pointer names.
+        let _before = unsafe {
+            sys::libssh2_session_callback_set2(
+                self.session(),
+                sys::LIBSSH2_CALLBACK_RECV,
+                Some(recv),
+            )
+        };
     }
 
     fn session(&self) -> *mut sys::LIBSSH2_SESSION {
@@ -701,6 +766,9 @@ impl Session2 for Libsession {
         let raw = curl_os::socket::raw(socket);
         #[cfg(windows)]
         let raw = sys::libssh2_socket_t::try_from(raw).expect("a SOCKET is pointer-wide");
+        if self.shared().pipes.is_none() {
+            self.receive_by(socket_recv);
+        }
         // SAFETY: the session libssh2 made, and the connection's open
         // socket, which outlives the session, as the connection frees its
         // SSH state before it closes its socket.
@@ -709,24 +777,12 @@ impl Session2 for Libsession {
 
     fn use_pipes(&mut self) {
         self.shared().pipes = Some(Pipes::default());
-        let recv: sys::recv_func = pipe_recv;
+        self.receive_by(pipe_recv);
         let send: sys::send_func = pipe_send;
-        // SAFETY: the callback of the type `LIBSSH2_CALLBACK_RECV` says,
-        // cast to the generic type libssh2 takes and casts back before
-        // calling.
-        let recv = unsafe { core::mem::transmute::<sys::recv_func, sys::libssh2_cb_generic>(recv) };
-        // SAFETY: as above, of `LIBSSH2_CALLBACK_SEND`'s type.
+        // SAFETY: as `receive_by`'s, of `LIBSSH2_CALLBACK_SEND`'s type.
         let send = unsafe { core::mem::transmute::<sys::send_func, sys::libssh2_cb_generic>(send) };
         // SAFETY: the session libssh2 made, and a callback that reads the
         // pipes of the `Shared` its abstract pointer names.
-        let _before = unsafe {
-            sys::libssh2_session_callback_set2(
-                self.session(),
-                sys::LIBSSH2_CALLBACK_RECV,
-                Some(recv),
-            )
-        };
-        // SAFETY: as above.
         let _before = unsafe {
             sys::libssh2_session_callback_set2(
                 self.session(),
@@ -738,6 +794,10 @@ impl Session2 for Libsession {
 
     fn pipes(&mut self) -> Option<&mut Pipes> {
         self.shared().pipes.as_mut()
+    }
+
+    fn share_spent(&mut self) -> bool {
+        self.shared().share.take_spent()
     }
 
     fn host_key(&self) -> Option<(&[u8], HostKeyType)> {

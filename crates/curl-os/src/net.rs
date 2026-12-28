@@ -20,12 +20,16 @@
 #![allow(unsafe_code)]
 
 use std::io::{self, Read as _, Write as _};
+use std::mem::ManuallyDrop;
 #[cfg(target_os = "linux")]
 use std::mem::MaybeUninit;
 use std::net::{IpAddr, Shutdown, SocketAddr, TcpStream, UdpSocket as StdUdpSocket};
 use std::num::{NonZeroU32, NonZeroUsize};
 #[cfg(unix)]
 use std::os::fd::{AsFd, AsRawFd as _, BorrowedFd, FromRawFd, IntoRawFd, OwnedFd, RawFd};
+
+#[cfg(unix)]
+use crate::socket::BorrowedSocket;
 
 /// How a connect started.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -65,6 +69,22 @@ pub struct TcpSocket(TcpStream, FastOpen);
 type FastOpen = std::sync::atomic::AtomicBool;
 #[cfg(not(target_vendor = "apple"))]
 type FastOpen = ();
+
+/// Receive into `buf`, which must not be empty, on a stream socket a
+/// library was lent, as [`TcpSocket::recv`] does on its own.
+pub fn recv_on(socket: BorrowedSocket<'_>, buf: &mut [u8]) -> io::Result<Recv> {
+    assert!(!buf.is_empty(), "a receive needs room");
+    let socket = crate::socket::raw(socket);
+    // SAFETY: the socket is open while it is borrowed, and is not closed
+    // here, as the stream is never dropped.
+    #[cfg(unix)]
+    let stream = unsafe { TcpStream::from_raw_fd(socket) };
+    // SAFETY: as above.
+    #[cfg(windows)]
+    let stream = unsafe { std::os::windows::io::FromRawSocket::from_raw_socket(socket) };
+    let stream: ManuallyDrop<TcpStream> = ManuallyDrop::new(stream);
+    received((&*stream).read(buf))
+}
 
 impl TcpSocket {
     fn new(stream: TcpStream) -> TcpSocket {

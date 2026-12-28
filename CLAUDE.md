@@ -70,9 +70,9 @@ Allowed to use unsafe, each opting in with `#![allow(unsafe_code)]`:
 - `crates/curl-libssh/src/lib.rs` and `src/sys.rs`: libssh's session over the connection's
   socket, its SCP channel and SFTP session, and the declarations of the functions they call.
 - `crates/curl-libssh2/src/lib.rs` and `src/sys.rs`: libssh2's session over the connection's
-  socket, its known-hosts collection and agent, the keyboard-interactive callback, the send
-  and receive callbacks over an HTTPS proxy's TLS, its SCP channel and SFTP session, and the
-  declarations of the functions they call.
+  socket, its known-hosts collection and agent, the keyboard-interactive callback, the
+  receive callback over the socket, and it and the send callback over an HTTPS proxy's TLS,
+  its SCP channel and SFTP session, and the declarations of the functions they call.
 - `crates/curl-ldap/src/openldap.rs` and `src/sys.rs`: libldap's session over the connection's
   socket, the I/O layer it reads and writes the connection's layers through, its messages, and
   the declarations of the functions they call.
@@ -168,7 +168,8 @@ Allowed to use unsafe, each opting in with `#![allow(unsafe_code)]`:
   in each, and finding a file along the system's search path (`SearchPath`); names converted
   to and from UTF-16 in the ANSI code page, or as UTF-8 in the Unicode build.
 - `crates/curl-os/src/net.rs`: opening, setting and connecting sockets, listening and
-  accepting on one, adopting one the application opened, connecting with fast open on macOS
+  accepting on one, adopting one the application opened, receiving on one a library was lent,
+  connecting with fast open on macOS
   (`connectx`), the room a batch of datagrams is received into, left unwritten until the kernel
   writes it, and the machine's host name; on Windows through Winsock, and starting it
   (`WSAStartup`).

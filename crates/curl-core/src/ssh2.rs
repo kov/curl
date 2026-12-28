@@ -51,6 +51,59 @@ pub struct Pipes {
     broken: bool,
 }
 
+/// How much a session reads before it stops for its transfer to run
+/// again. libssh2 reads on inside one call for as long as packets come,
+/// whatever they are, so a server that sends without end what no one
+/// waits for (`SSH_MSG_IGNORE`) would hold the call past every limit of
+/// the transfer's. The receive callback, which every byte goes through,
+/// refuses once [`Share::BYTES`] came since it last refused: the call
+/// answers that it would wait, and the transfer, whose limits are checked
+/// first, is run again at once (`Session2::share_spent`).
+#[derive(Debug)]
+pub struct Share {
+    left: usize,
+    spent: bool,
+}
+
+impl Default for Share {
+    fn default() -> Share {
+        Share {
+            left: Share::BYTES,
+            spent: false,
+        }
+    }
+}
+
+impl Share {
+    /// More than a call reads for a body, so that few steps end for it.
+    pub const BYTES: usize = 1024 * 1024;
+    /// What a receive counts for at least, as small ones cost their call.
+    const LEAST: usize = 1024;
+
+    /// For the session's receive callback, before it receives: whether it
+    /// may. A refusal starts the next share.
+    pub fn allows(&mut self) -> bool {
+        if self.left > 0 {
+            return true;
+        }
+        *self = Share {
+            spent: true,
+            ..Share::default()
+        };
+        false
+    }
+
+    /// It received `n` bytes.
+    pub fn took(&mut self, n: usize) {
+        self.left = self.left.saturating_sub(n.max(Share::LEAST));
+    }
+
+    /// Whether it refused since this was last asked.
+    pub fn take_spent(&mut self) -> bool {
+        std::mem::take(&mut self.spent)
+    }
+}
+
 /// What the session's receive callback answers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Took {
@@ -457,6 +510,10 @@ pub trait Session2: fmt::Debug + Send {
     fn use_pipes(&mut self);
     /// The pipes it reads and writes through, once it does.
     fn pipes(&mut self) -> Option<&mut Pipes>;
+    /// Whether a call stopped, since this was last asked, for having read
+    /// its [`Share`]: nothing need come for it to go on, so its transfer
+    /// is run again rather than left to wait.
+    fn share_spent(&mut self) -> bool;
     /// The server's host key, raw, and its type
     /// (`libssh2_session_hostkey`).
     fn host_key(&self) -> Option<(&[u8], HostKeyType)>;

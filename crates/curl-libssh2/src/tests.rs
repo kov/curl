@@ -1,4 +1,5 @@
 use super::*;
+use curl_os::socket::AsSocket as _;
 use std::mem::{offset_of, size_of};
 
 /// A known-hosts entry's key, checked in base64 as the collection gave
@@ -60,6 +61,67 @@ fn a_known_hosts_file_cut_at_a_broken_line_is_not_one_that_does_not_open() {
     assert_eq!(entries.len(), 1);
     assert_eq!(missing, Err(Code::FILE));
     assert_eq!(Code::FILE.0, sys::LIBSSH2_ERROR_FILE);
+}
+
+/// A server that sends without end what the handshake reads past, lines
+/// before its banner, does not hold the call: it stops once the session
+/// read its share, says so, and leaves the rest unread, over the socket
+/// and over the pipes alike. One that waits for the server says it does
+/// not stop for that.
+#[test]
+fn a_flood_does_not_hold_a_call() {
+    use std::io::{Read as _, Write as _};
+    let flood = b"not a banner\n".repeat(400);
+    for piped in [false, true] {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let mut ours = std::net::TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let (mut peer, _) = listener.accept().unwrap();
+        ours.set_nonblocking(true).unwrap();
+        let mut s = LIBSSH2.session().unwrap();
+        s.set_blocking(Blocking::No);
+        if piped {
+            s.use_pipes();
+        }
+        assert_eq!(s.pipes().is_some(), piped);
+        let socket = |of: &std::net::TcpStream| {
+            // SAFETY: the test's own socket, open to its end.
+            unsafe { BorrowedSocket::borrow_raw(curl_os::socket::raw(of.borrow_socket())) }
+        };
+        let lent = socket(&ours);
+        let again = Err(Code::EAGAIN);
+        // What the core does between calls, for the pipes.
+        let fill = |s: &mut Box<dyn Session2>, bytes: &[u8]| {
+            let Some(pipes) = s.pipes() else { return };
+            let out = pipes.outbound().len();
+            pipes.sent(out);
+            if pipes.wanted().is_some() {
+                pipes.room(bytes.len()).unwrap().copy_from_slice(bytes);
+                pipes.came(bytes.len());
+            }
+        };
+        assert_eq!(s.handshake(Some(lent)), again);
+        assert!(!s.share_spent(), "nothing came");
+        peer.write_all(&flood).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        // A call or two sends our banner first.
+        let mut spent = false;
+        for _ in 0..5 {
+            fill(&mut s, &flood);
+            assert_eq!(s.handshake(Some(lent)), again);
+            spent = s.share_spent();
+            if spent {
+                break;
+            }
+        }
+        assert!(spent, "piped {piped}: it never stopped");
+        if !piped {
+            let mut rest = vec![0; flood.len()];
+            let left = ours.read(&mut rest).unwrap();
+            assert!(left > 0, "it read all there was");
+        }
+        // The next call goes on where it stopped.
+        assert_eq!(s.handshake(Some(lent)), again);
+    }
 }
 
 /// The values and layouts `sys.rs` declares are the headers', in

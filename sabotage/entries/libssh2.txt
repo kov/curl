@@ -377,3 +377,69 @@ witness: curl-core proto::ssh::libssh2::tests::a_known_hosts_file_that_does_not_
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => KnownRead::Whole,
 --- new
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => KnownRead::Unread,
+
+=== a run stopped by its share waits for the peer
+file: crates/curl-core/src/proto/ssh/libssh2.rs
+witness: curl-core proto::ssh::libssh2::tests::every_call_that_waits_is_made_again
+features: test-util,debug-hooks
+--- old
+            if matches!(ran, Err(Halt::Again)) && sc.share_spent() {
+                cx.mark_dirty();
+--- new
+            if matches!(ran, Err(Halt::Again)) && sc.share_spent() {
+
+=== a body's read stopped by its share waits for the peer
+file: crates/curl-core/src/proto/ssh/libssh2.rs
+witness: curl-core proto::ssh::libssh2::tests::every_call_that_waits_is_made_again
+features: test-util,debug-hooks
+--- old
+                return Ok(ProtoStep::AtReadLimit);
+            }
+            if read
+--- new
+                return Ok(ProtoStep::Blocked);
+            }
+            if read
+
+=== a write stopped by its share waits for the peer
+file: crates/curl-core/src/proto/ssh/libssh2.rs
+witness: curl-core proto::ssh::libssh2::tests::a_write_stopped_by_its_share_goes_on_at_once
+features: test-util,debug-hooks
+--- old
+            if wrote == Err(Code::EAGAIN) && sc.share_spent() {
+                cx.mark_dirty();
+--- new
+            if wrote == Err(Code::EAGAIN) && sc.share_spent() {
+
+=== an SSH session over the socket reads without a share
+file: crates/curl-libssh2/src/lib.rs
+witness: curl-libssh2 tests::a_flood_does_not_hold_a_call
+--- old
+    if !share.allows() {
+        return -(libc::EAGAIN as isize);
+    }
+    // SAFETY: libssh2 passes room for `length` bytes.
+    let buf = unsafe { core::slice::from_raw_parts_mut(buffer.cast::<u8>(), length) };
+    #[cfg(windows)]
+--- new
+    // SAFETY: libssh2 passes room for `length` bytes.
+    let buf = unsafe { core::slice::from_raw_parts_mut(buffer.cast::<u8>(), length) };
+    #[cfg(windows)]
+
+=== an SSH session over pipes reads without a share
+file: crates/curl-libssh2/src/lib.rs
+witness: curl-libssh2 tests::a_flood_does_not_hold_a_call
+--- old
+            share.took(n);
+            isize
+--- new
+            isize
+
+=== a small SSH receive counts for its bytes alone
+file: crates/curl-core/src/ssh2.rs
+witness: curl-core proto::ssh::libssh2::tests::a_share_is_refused_once_it_was_read
+features: test-util,debug-hooks
+--- old
+self.left.saturating_sub(n.max(Share::LEAST))
+--- new
+self.left.saturating_sub(n)

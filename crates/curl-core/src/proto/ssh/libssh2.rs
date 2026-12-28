@@ -471,6 +471,12 @@ impl Ssh2Conn {
             .is_some_and(|s| pump(s, cx, carrier))
     }
 
+    /// Whether a call that would wait does for having read its share
+    /// (`Session2::share_spent`).
+    fn share_spent(&mut self) -> bool {
+        self.session.as_deref_mut().is_some_and(|s| s.share_spent())
+    }
+
     /// What the session waits for, if a call would have (`block`)
     /// (`ssh_block2waitfor`).
     fn block2waitfor(&mut self, block: bool) {
@@ -718,6 +724,8 @@ impl Ssh2Conn {
             };
             let moved = self.pump(cx, below);
             match ran {
+                // The caller looks at its clock, then comes back.
+                Err(Halt::Again) if self.share_spent() => break,
                 Err(Halt::Again) if moved => {}
                 Err(Halt::Again) => {
                     block = true;
@@ -1078,6 +1086,12 @@ impl Request {
                 if ran.is_ok() {
                     ran = Err(Halt::Again);
                 }
+                break;
+            }
+            // Its share read, the run ends for the transfer's limits to
+            // be checked, and goes on at once.
+            if matches!(ran, Err(Halt::Again)) && sc.share_spent() {
+                cx.mark_dirty();
                 break;
             }
             // A session over pipes waits on them: once bytes move, the
@@ -2611,6 +2625,9 @@ impl Request {
             } else {
                 s.channel_read(buf)
             };
+            if read == Err(Code::EAGAIN) && sc.share_spent() {
+                return Ok(ProtoStep::AtReadLimit);
+            }
             if read == Err(Code::EAGAIN) && sc.pump(cx, carrier) {
                 reads -= 1;
                 continue;
@@ -3374,6 +3391,10 @@ impl Ssh2Outlet<'_> {
                 s.channel_write(bytes)
             };
             let moved = sc.pump(cx, &mut self.carrier);
+            if wrote == Err(Code::EAGAIN) && sc.share_spent() {
+                cx.mark_dirty();
+                break wrote;
+            }
             if wrote != Err(Code::EAGAIN) || !moved {
                 break wrote;
             }

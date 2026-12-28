@@ -50,6 +50,10 @@ struct World {
     waiting: Vec<&'static str>,
     /// Every call answers that it waits the first time it is made.
     wait_all: bool,
+    /// A call waits for having read its share, not for the peer; and
+    /// whether one did since that was asked.
+    spends: bool,
+    share_spent: bool,
     waited: Vec<&'static str>,
     /// The calls, by name, that fail with the code the next time; and the
     /// SFTP status some of them leave.
@@ -129,6 +133,8 @@ impl Default for World {
             absent: Vec::new(),
             waiting: Vec::new(),
             wait_all: false,
+            spends: false,
+            share_spent: false,
             waited: Vec::new(),
             fails: Vec::new(),
             leaves: Vec::new(),
@@ -184,6 +190,12 @@ impl World {
 
     /// Whether `name`'s call answers that it waits, this time.
     fn waits(&mut self, name: &'static str) -> bool {
+        let waits = self.waits_for_peer(name);
+        self.share_spent |= waits && self.spends;
+        waits
+    }
+
+    fn waits_for_peer(&mut self, name: &'static str) -> bool {
         if self.stuck.contains(&name) {
             self.call("waits", &[name.as_bytes()]);
             let waited = self
@@ -436,6 +448,9 @@ impl Session2 for FakeSession {
     }
     fn pipes(&mut self) -> Option<&mut Pipes> {
         self.pipes.as_mut()
+    }
+    fn share_spent(&mut self) -> bool {
+        std::mem::take(&mut self.w().share_spent)
     }
     fn host_key(&self) -> Option<(&[u8], HostKeyType)> {
         // The key is the world's; it lives as long as the test does.
@@ -1766,7 +1781,8 @@ fn the_states_are_traced_by_c_s_names() {
 /// Each call that would wait is made again, the same, and the run comes
 /// to what it comes to without the waits: the waits are all that differ
 /// in what the library is asked, each way of logging in and the goodbye
-/// among it.
+/// among it. A call that stopped for having read its share is made again
+/// with no time passing, as nothing need come for it.
 #[test]
 fn every_call_that_waits_is_made_again() {
     type Set = fn(&mut Options);
@@ -1854,32 +1870,38 @@ fn every_call_that_waits_is_made_again() {
         };
         let plain = world_with(&[("/home/u/f", "body")], world);
         let (r1, b1, s1, c1) = run_in(&plain, url, set);
-        let waits = world_with(&[("/home/u/f", "body")], |w| {
-            world(w);
-            w.wait_all = true;
-        });
-        let (r2, b2, s2, c2) = run_in(&waits, url, set);
-        assert_eq!(r1, r2, "{url}: {s1}\n---\n{s2}");
-        // A wait is never said as a failure by the transfer's states: no
-        // line carries libssh2's number for it. (Freeing the session as it
-        // closes says any failure, a wait's too, as C's `sshc_cleanup`.)
-        assert!(!s2.contains("-37"), "{url}: {s2}");
-        assert_eq!(b1, b2, "{url}");
-        let mut c2: Vec<_> = c2
-            .into_iter()
-            .filter(|c| !c.starts_with("waits "))
-            .collect();
-        // An agent's login that waits asks for its identity again, the
-        // same one, as C's does (`SSH_AUTH_AGENT`).
-        c2.dedup_by(|a, b| a == b && a == "agent_get_identity");
-        assert_eq!(c1, c2, "{url}");
-        let (p, q) = (plain.lock().unwrap(), waits.lock().unwrap());
-        assert_eq!(p.files, q.files, "{url}");
-        assert_eq!(p.set, q.set, "{url}");
-        assert!(
-            q.calls.iter().filter(|c| c.starts_with("waits ")).count() > 5,
-            "{url}"
-        );
+        for spends in [false, true] {
+            let waits = world_with(&[("/home/u/f", "body")], |w| {
+                world(w);
+                w.wait_all = true;
+                w.spends = spends;
+            });
+            let (r2, b2, s2, c2) = run_in(&waits, url, set);
+            assert_eq!(r1, r2, "{url}: {s1}\n---\n{s2}");
+            // A wait is never said as a failure by the transfer's states: no
+            // line carries libssh2's number for it. (Freeing the session as it
+            // closes says any failure, a wait's too, as C's `sshc_cleanup`.)
+            assert!(!s2.contains("-37"), "{url}: {s2}");
+            assert_eq!(b1, b2, "{url}");
+            let mut c2: Vec<_> = c2
+                .into_iter()
+                .filter(|c| !c.starts_with("waits "))
+                .collect();
+            // An agent's login that waits asks for its identity again, the
+            // same one, as C's does (`SSH_AUTH_AGENT`).
+            c2.dedup_by(|a, b| a == b && a == "agent_get_identity");
+            assert_eq!(c1, c2, "{url}");
+            let (p, q) = (plain.lock().unwrap(), waits.lock().unwrap());
+            assert_eq!(p.files, q.files, "{url}");
+            assert_eq!(p.set, q.set, "{url}");
+            assert!(
+                q.calls.iter().filter(|c| c.starts_with("waits ")).count() > 5,
+                "{url}"
+            );
+            let ended = |w: &World| crate::time::Clock::now(w.clock.as_ref().unwrap());
+            let waited = ended(&q).since(ended(&p));
+            assert_eq!(waited.is_zero(), spends, "{url}: {waited:?}");
+        }
     }
 }
 
@@ -4397,6 +4419,26 @@ fn the_goodbye_waits_a_second_at_most() {
     );
 }
 
+/// The goodbye waits on the socket for a call that waits for the peer, and
+/// not for one that stopped for having read its share, which it makes
+/// again at once.
+#[test]
+fn the_goodbye_waits_for_the_peer_alone() {
+    for (spends, block) in [(false, 1), (true, 0)] {
+        let w = world_with(&[("/home/u/f", "x")], |w| {
+            w.trace_ssh = true;
+            w.waiting = vec!["disconnect"];
+            w.spends = spends;
+        });
+        let (r, _, said, calls) = run_in(&w, URL, |o| o.limits.reuse.forbid = true);
+        assert_eq!(r, Ok(()), "{said}");
+        assert!(calls.iter().any(|c| c == "disconnect"), "{calls:?}");
+        let said = w.lock().unwrap().internal.said();
+        let line = format!("[SSH_SESSION_DISCONNECT] statemachine() -> 0, block={block}");
+        assert!(said.contains(&line), "{spends}: {said}");
+    }
+}
+
 /// A broken SCP download's channel, still open as the connection closes,
 /// is freed by the goodbye, its wait waited on.
 #[test]
@@ -4797,6 +4839,61 @@ fn a_transfer_removed_midway_gives_its_close_up() {
             internal.contains("* Disconnect timed out\n"),
             timed_out,
             "{url}: {internal}"
+        );
+    }
+}
+
+/// A session's share is refused once it was read, and once: the next
+/// begins there. A small receive counts for more than its bytes, so that
+/// a peer sending a byte at a time is stopped too.
+#[test]
+fn a_share_is_refused_once_it_was_read() {
+    use crate::ssh2::Share;
+    for (each, receives) in [
+        (Share::BYTES, 1),
+        (Share::BYTES - 1, 2),
+        (32 * 1024, Share::BYTES / (32 * 1024)),
+        (1, 1024),
+    ] {
+        let mut share = Share::default();
+        for _ in 0..2 {
+            for i in 0..receives {
+                assert!(share.allows(), "receive {i} of {each} bytes");
+                share.took(each);
+            }
+            assert!(!share.take_spent(), "not refused yet");
+            assert!(!share.allows(), "past {receives} of {each} bytes");
+            assert!(share.take_spent());
+            assert!(!share.take_spent(), "said once");
+        }
+    }
+}
+
+/// A write that stopped for having read its share goes on with no time
+/// passing, as nothing need come for it; one that waits for the peer does
+/// not go on until it is told to.
+#[test]
+fn a_write_stopped_by_its_share_goes_on_at_once() {
+    let waited = |spends: bool, url: &str, waiting: Vec<&'static str>| {
+        let w = world_with(&[("/home/u/f", "")], |w| {
+            w.waiting = waiting;
+            w.spends = spends;
+        });
+        let start = crate::time::Clock::now(&ManualClock::new().unwrap());
+        let (result, _, said, _) = run_in(&w, url, |o| uploads(o, b"up"));
+        assert_eq!(result, Ok(()), "{said}");
+        let w = w.lock().unwrap();
+        crate::time::Clock::now(w.clock.as_ref().unwrap()).since(start)
+    };
+    for url in [URL, "scp://u@127.0.0.1:PORT/home/u/f"] {
+        let (peer, share) = (
+            waited(false, url, vec!["write"]),
+            waited(true, url, vec!["write"]),
+        );
+        assert_eq!(
+            (peer.is_zero(), share.is_zero()),
+            (false, true),
+            "{url}: {peer:?} {share:?}"
         );
     }
 }

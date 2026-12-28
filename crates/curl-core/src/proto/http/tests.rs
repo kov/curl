@@ -5482,7 +5482,7 @@ fn a_jar_is_saved_only_over_a_cookie_file_read_to_its_end() {
     assert!(!reads(&mut e, "cut", "cut"));
     assert!(!reads(&mut e, "after", "after"));
     refused(&mut e, "after");
-    holds("after", &["old"]);
+    assert_eq!(std::fs::read_to_string(dir.join("after")).unwrap(), whole);
     let cookies = e.options_mut().http.cookies.make_mut().unwrap();
     cookies.set_save_to(Some(name("cut")));
     refused(&mut e, "cut");
@@ -5496,7 +5496,7 @@ fn a_jar_is_saved_only_over_a_cookie_file_read_to_its_end() {
     });
     assert!(ran.result.is_err());
     refused(&mut ran.easy, "after");
-    holds("after", &["old"]);
+    assert_eq!(std::fs::read_to_string(dir.join("after")).unwrap(), whole);
     // Its cookies cleared, as the application asked.
     let mut e = Easy::new();
     assert!(!reads(&mut e, "cut", "cut"));

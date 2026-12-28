@@ -583,23 +583,15 @@ pub unsafe extern "C" fn curl_mime_subparts(
         unsafe { clear_content(at) };
         return CURLE_OK;
     };
-    // Not under itself: its root is the topmost tree above the part.
-    let mut root = p.mime;
-    // SAFETY: a part's tree and the parts trees are attached to outlive
-    // them.
-    while let Parent::Part(up) = unsafe { root.as_ref() }.parent {
-        // SAFETY: as above.
-        root = unsafe { up.as_ref() }.mime;
-    }
-    // SAFETY: as the caller guarantees.
-    let ready = match unsafe { attachable_under(sub, root) } {
+    // The part itself, not a pointer made from `p`: the write through `p`
+    // would invalidate one.
+    let at = NonNull::new(part.cast::<ShimPart>()).expect("a part was found at it");
+    // SAFETY: as the caller guarantees; `p` is borrowed no more.
+    let ready = match unsafe { attachable_under(sub, at) } {
         Ok(ready) => ready,
         Err(NotAttachable::Attached | NotAttachable::Itself) => return CURLE_BAD_FUNCTION_ARGUMENT,
         Err(NotAttachable::Rewind) => return CURLE_SEND_FAIL_REWIND,
     };
-    // The part itself, not a pointer made from `p`: the write through `p`
-    // would invalidate one.
-    let at = NonNull::new(part.cast::<ShimPart>()).expect("a part was found at it");
     // SAFETY: as the caller guarantees; `p` is borrowed no more.
     unsafe { ready.into_subparts(at) };
     CURLE_OK
@@ -609,7 +601,8 @@ pub unsafe extern "C" fn curl_mime_subparts(
 /// checks): attached to nothing, not the root of the part's tree, and
 /// rewound. Only [`attachable_under`] makes one, and only what takes it
 /// lets go of what the part held, so nothing is let go of for a tree
-/// that is then refused.
+/// that is then refused. Nothing of the application's runs while there is
+/// one, so what was checked still holds as it is attached.
 #[must_use]
 struct ForPart(NonNull<ShimMime>);
 
@@ -630,69 +623,97 @@ enum NotAttachable {
     Rewind,
 }
 
-/// Check `tree` may go under a part of the tree `root` heads.
+/// Check `tree` may go under the part at `at`.
 ///
 /// # Safety
 ///
-/// `tree` is a live tree, and `root` the live root of the part's tree.
+/// `tree` is a live tree and `at` a live part, no reference to either
+/// held.
 unsafe fn attachable_under(
     tree: NonNull<ShimMime>,
-    root: NonNull<ShimMime>,
+    at: NonNull<ShimPart>,
 ) -> Result<ForPart, NotAttachable> {
     // SAFETY: as the caller guarantees.
-    unsafe { attachable(tree, Some(root)) }.map(ForPart)
+    unsafe { attachable(tree, Some(at)) }.map(ForPart)
+}
+
+/// The topmost tree above the part at `at`.
+///
+/// # Safety
+///
+/// `at` is a live part no unique reference is held to.
+unsafe fn root_of(at: NonNull<ShimPart>) -> NonNull<ShimMime> {
+    // SAFETY: as the caller guarantees.
+    let mut root = unsafe { at.as_ref() }.mime;
+    // SAFETY: a part's tree and the parts trees are attached to outlive
+    // them.
+    while let Parent::Part(up) = unsafe { root.as_ref() }.parent {
+        // SAFETY: as above.
+        root = unsafe { up.as_ref() }.mime;
+    }
+    root
 }
 
 /// Check `tree` may be what a handle posts.
 ///
 /// # Safety
 ///
-/// `tree` is a live tree.
+/// `tree` is a live tree no reference is held to.
 unsafe fn attachable_to_post(tree: NonNull<ShimMime>) -> Result<ForPost, NotAttachable> {
     // SAFETY: as the caller guarantees.
     unsafe { attachable(tree, None) }.map(ForPost)
 }
 
-/// Check `tree` may be taken, under the tree `root` heads if a part takes
-/// it, in C's order: attached, its own root, rewound.
+/// Check `tree` may be taken, by the part at `at` if one takes it, in C's
+/// order: attached, its own root, rewound. A part's seek function, which
+/// starts it over, may attach any tree meanwhile, so where the tree is and
+/// where the part is are asked again after it.
 ///
 /// # Safety
 ///
-/// `tree` is a live tree, and `root` the live root of the part's tree.
+/// `tree` is a live tree and `at` a live part, no reference to either
+/// held.
 unsafe fn attachable(
     tree: NonNull<ShimMime>,
-    root: Option<NonNull<ShimMime>>,
+    at: Option<NonNull<ShimPart>>,
 ) -> Result<NonNull<ShimMime>, NotAttachable> {
-    // SAFETY: as the caller guarantees; the borrow ends here.
-    if unsafe { tree.as_ref() }.parent != Parent::None {
-        return Err(NotAttachable::Attached);
-    }
-    if root == Some(tree) {
-        return Err(NotAttachable::Itself);
-    }
+    let free = || {
+        // SAFETY: as the caller guarantees; the borrow ends here.
+        if unsafe { tree.as_ref() }.parent != Parent::None {
+            return Err(NotAttachable::Attached);
+        }
+        // SAFETY: as the caller guarantees.
+        if at.is_some_and(|at| unsafe { root_of(at) } == tree) {
+            return Err(NotAttachable::Itself);
+        }
+        Ok(())
+    };
+    free()?;
     // SAFETY: as the caller guarantees, nothing borrowed.
     if !unsafe { rewind_tree(tree) } {
         return Err(NotAttachable::Rewind);
     }
+    free()?;
     Ok(tree)
 }
 
 impl ForPart {
-    /// Make it the subparts of the part at `at`, letting go of what the
-    /// part held.
+    /// Make it the subparts of the part at `at`, then let go of what the
+    /// part held, whose free function may attach trees of its own.
     ///
     /// # Safety
     ///
     /// `at` is a live part no reference is held to.
     unsafe fn into_subparts(self, at: NonNull<ShimPart>) {
         // SAFETY: as the caller guarantees.
-        unsafe { clear_content(at) };
+        let held = unsafe { take_content(at) };
         // SAFETY: checked live by `attachable`, and attached to nothing
         // until now.
         unsafe { (*self.0.as_ptr()).parent = Parent::Part(at) };
-        // SAFETY: as the caller guarantees, the part borrowed only now,
-        // after the application's free function ran.
+        // SAFETY: as the caller guarantees.
         unsafe { (*at.as_ptr()).content = PartContent::Subparts(self.0) };
+        // SAFETY: taken from the part just now, nothing borrowed.
+        unsafe { release(held) };
     }
 }
 
@@ -1892,6 +1913,100 @@ mod tests {
             assert!(tree.parts.iter().all(|p| !p.as_ref().reached.get()));
             curl_easy_cleanup(c);
             curl_mime_free(m);
+        }
+    }
+
+    /// A seek or free function that attaches the tree elsewhere, while it is
+    /// being attached, leaves it with one owner: the first is refused where
+    /// the second came before it, and the second where it came after.
+    #[test]
+    fn a_tree_attached_from_inside_has_one_owner() {
+        thread_local! {
+            static TREE: Cell<*mut curl_mime> = const { Cell::new(ptr::null_mut()) };
+            static TO: Cell<*mut curl_mimepart> = const { Cell::new(ptr::null_mut()) };
+            static INNER: Cell<ffi::CURLcode> = const { Cell::new(CURLE_SEND_FAIL_REWIND) };
+        }
+        /// Attach the tree to the part, once.
+        fn attach() {
+            let to = TO.with(|t| t.replace(ptr::null_mut()));
+            if !to.is_null() {
+                // SAFETY: the test's live tree and part.
+                let rc = unsafe { curl_mime_subparts(to, TREE.with(Cell::get)) };
+                INNER.with(|i| i.set(rc));
+            }
+        }
+        unsafe extern "C" fn read(_: *mut c_char, _: usize, _: usize, _: *mut c_void) -> usize {
+            0
+        }
+        unsafe extern "C" fn seek(
+            _: *mut c_void,
+            _: ffi::curl_off_t,
+            _: core::ffi::c_int,
+        ) -> core::ffi::c_int {
+            attach();
+            ffi::CURL_SEEKFUNC_OK
+        }
+        unsafe extern "C" fn free(_: *mut c_void) {
+            attach();
+        }
+        // Miri cannot make a handle: its TLS library is foreign code.
+        let handles = !cfg!(miri);
+        let c = if handles {
+            curl_easy_init()
+        } else {
+            ptr::null_mut()
+        };
+        // SAFETY: live trees, parts and a handle throughout.
+        unsafe {
+            // A tree whose one part a request has read.
+            let read_tree = || {
+                let sub = curl_mime_init(ptr::null_mut());
+                let p = curl_mime_addpart(sub);
+                let rc = curl_mime_data_cb(p, -1, Some(read), Some(seek), None, ptr::null_mut());
+                assert_eq!(rc, CURLE_OK);
+                (*p.cast::<super::ShimPart>()).reached.set(true);
+                TREE.with(|t| t.set(sub));
+                sub
+            };
+            let (a, b) = (
+                curl_mime_init(ptr::null_mut()),
+                curl_mime_init(ptr::null_mut()),
+            );
+            // From the seek function, to a part and to a handle.
+            for posts in [false, true].into_iter().filter(|p| handles || !p) {
+                let sub = read_tree();
+                TO.with(|t| t.set(curl_mime_addpart(b)));
+                let outer = if posts {
+                    post(c, sub)
+                } else {
+                    curl_mime_subparts(curl_mime_addpart(a), sub)
+                };
+                assert_eq!(INNER.with(Cell::get), CURLE_OK);
+                assert_eq!(outer, CURLE_BAD_FUNCTION_ARGUMENT);
+            }
+            // The part's own tree, put under the one being attached to it.
+            let sub = read_tree();
+            let under = curl_mime_addpart(sub);
+            TREE.with(|t| t.set(a));
+            TO.with(|t| t.set(under));
+            assert_eq!(
+                curl_mime_subparts(curl_mime_addpart(a), sub),
+                CURLE_BAD_FUNCTION_ARGUMENT
+            );
+            assert_eq!(INNER.with(Cell::get), CURLE_OK);
+            // From the free function of what the part held.
+            let last = curl_mime_init(ptr::null_mut());
+            TREE.with(|t| t.set(last));
+            let p = curl_mime_addpart(sub);
+            let rc = curl_mime_data_cb(p, -1, Some(read), None, Some(free), ptr::null_mut());
+            assert_eq!(rc, CURLE_OK);
+            TO.with(|t| t.set(curl_mime_addpart(b)));
+            assert_eq!(curl_mime_subparts(p, last), CURLE_OK);
+            assert_eq!(INNER.with(Cell::get), CURLE_BAD_FUNCTION_ARGUMENT);
+            curl_easy_cleanup(c);
+            // Each frees what it owns, `a` under `sub`.
+            curl_mime_free(sub);
+            curl_mime_free(b);
         }
     }
 

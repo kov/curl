@@ -143,9 +143,9 @@ witness: curl-core proto::http::tests::a_mime_post_types_its_head_with_the_bound
 file: crates/curl-sys-abi/src/mime.rs
 witness: curl-sys-abi mime::tests::a_tree_is_attached_once
 --- old
-    if root == Some(tree) {
+        if at.is_some_and(|at| unsafe { root_of(at) } == tree) {
 --- new
-    if false {
+        if false {
 
 === a handle's tree is copied one level deeper than C copies
 file: crates/curl-sys-abi/src/mime.rs
@@ -362,7 +362,7 @@ witness: curl-sys-abi mime::tests::a_refused_tree_leaves_the_handle_posting_its_
 file: crates/curl-sys-abi/src/mime.rs
 witness: curl-sys-abi mime::tests::a_tree_is_attached_once
 --- old
-    let ready = match unsafe { attachable_under(sub, root) } {
+    let ready = match unsafe { attachable_under(sub, at) } {
 --- new
     let ready = match unsafe { attachable_to_post(sub) } {
 
@@ -439,3 +439,21 @@ witness: curl-sys-abi mime::tests::a_seek_function_may_add_parts_to_its_tree
 --- new
     let parts = &unsafe { mime.as_ref() }.parts[..];
     while let Some(&p) = parts.get(at) {
+
+=== a tree a seek function attached elsewhere is attached again
+file: crates/curl-sys-abi/src/mime.rs
+witness: curl-sys-abi mime::tests::a_tree_attached_from_inside_has_one_owner
+--- old
+    free()?;
+    Ok(tree)
+--- new
+    Ok(tree)
+
+=== what a part held is let go of before the tree it takes says so
+file: crates/curl-sys-abi/src/mime.rs
+witness: curl-sys-abi mime::tests::a_tree_attached_from_inside_has_one_owner
+--- old
+        let held = unsafe { take_content(at) };
+--- new
+        let held = PartContent::None;
+        unsafe { clear_content(at) };

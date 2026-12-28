@@ -4109,8 +4109,7 @@ pub(super) struct Pending<V = Via> {
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Looks {
     holder: Holder,
-    /// Who the transfer has its names answered by: what an answer kept
-    /// must serve.
+    /// Who was asked: what an answer kept meanwhile must serve.
     asker: Source,
     wildcard: bool,
     max_age: Option<Duration>,
@@ -4880,12 +4879,6 @@ fn start<V: Backend>(
     let ipv6 = cx.ipv6_works();
     let (wildcard, max_age) = (setup.wildcard, setup.max_age);
     let asker = cx.source(cx.wants_doh());
-    let looks = Looks {
-        holder,
-        asker,
-        wildcard,
-        max_age,
-    };
     // What the cache had, said once it has been looked in, outside its
     // lock (`Curl_dnscache_get`, `hostip_resolv`).
     let (found, stale): (fn(Asked) -> Found, bool) = match cx
@@ -4942,6 +4935,12 @@ fn start<V: Backend>(
     // `asker`: the lines said since, and the application's function, may
     // have changed the settings.
     let source = cx.source(over_doh);
+    let looks = Looks {
+        holder,
+        asker: source,
+        wildcard,
+        max_age,
+    };
     if over_doh || (cx.has_dns_library() && !(family == Family::V6 && !ipv6)) {
         let via = if let Some(doh) = doh {
             cx.doh_start(name, family).map(doh)

@@ -253,6 +253,20 @@ mod tests {
     use super::*;
     use crate::options::ColdGroup as _;
 
+    /// A known-hosts file that does not open is none only where there is
+    /// no such file: one that cannot even be looked for may list any host.
+    #[test]
+    fn a_known_hosts_file_is_missing_only_if_the_system_says_so() {
+        let dir = std::env::temp_dir();
+        let missing = dir.join(format!("curl-no-known-hosts-{}", std::process::id()));
+        let missing = missing.as_os_str().as_encoded_bytes();
+        assert_eq!(KnownRead::unopened(missing), KnownRead::Whole);
+        let too_long = vec![b'k'; 100_000];
+        assert_eq!(KnownRead::unopened(&too_long), KnownRead::Unread);
+        let there = dir.as_os_str().as_encoded_bytes();
+        assert_eq!(KnownRead::unopened(there), KnownRead::Unread);
+    }
+
     /// A fingerprint is taken only where it is the one given, SHA-256's
     /// up to its padding, MD5's in either case; a handler's answer and
     /// the known-hosts file's match only where they say fine; each says

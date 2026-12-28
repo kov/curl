@@ -642,3 +642,11 @@ features: test-util
         // An entry libssh read with no name
 --- new
         // An entry libssh read with no name
+
+=== a known-hosts file that cannot be looked for is taken for none
+file: crates/curl-core/src/proto/ssh/hostkey.rs
+witness: curl-core proto::ssh::hostkey::tests::a_known_hosts_file_is_missing_only_if_the_system_says_so
+--- old
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => KnownRead::Whole,
+--- new
+            Err(_) => KnownRead::Whole,

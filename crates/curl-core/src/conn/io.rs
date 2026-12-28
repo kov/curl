@@ -1681,6 +1681,8 @@ pub struct FakeNet {
     incoming: Vec<(IpAddr, SocketAddr, Conversation, Duration)>,
     /// Who connects ahead of the next of those, to the same socket.
     strangers: Vec<(IpAddr, SocketAddr, Conversation)>,
+    /// How each `accept` of a connection come in fails, if it does.
+    accepts_fail: Option<io::ErrorKind>,
     /// The scope of its interface with a link-local address, if it has one.
     link_local: Option<NonZeroU32>,
     /// Whether IPv6 works, as a multi's probe finds.
@@ -1874,6 +1876,7 @@ impl FakeNet {
             conversations: Vec::new(),
             incoming: Vec::new(),
             strangers: Vec::new(),
+            accepts_fail: None,
             link_local: None,
             ipv6: true,
             knobs: super::knobs::SocketKnobs::NONE,
@@ -2142,6 +2145,12 @@ impl FakeNet {
         self
     }
 
+    /// The connections come in fail to be accepted, with `kind`.
+    pub fn with_accepts_failing(mut self, kind: io::ErrorKind) -> FakeNet {
+        self.accepts_fail = Some(kind);
+        self
+    }
+
     /// `with_peer`, at an address on the network or a Unix socket.
     pub(crate) fn with_peer_at(mut self, addr: Remote, peer: Peer) -> FakeNet {
         self.peers
@@ -2323,6 +2332,7 @@ impl Net for FakeNet {
             wire,
             listening: std::sync::atomic::AtomicBool::new(false),
             incoming: curl_alloc::Lock::new(incoming),
+            accepts_fail: self.accepts_fail,
             from: None,
         };
         Ok(try_box(socket).map_err(|_| io::ErrorKind::OutOfMemory)?)
@@ -2398,6 +2408,8 @@ struct FakeSocket {
     listening: std::sync::atomic::AtomicBool,
     /// The connection that comes in once it listens, until accepted.
     incoming: curl_alloc::Lock<Option<Incoming>>,
+    /// How its `accept` of one fails, if it does.
+    accepts_fail: Option<io::ErrorKind>,
     /// Where an accepted socket's peer connected from.
     from: Option<SocketAddr>,
 }
@@ -2663,6 +2675,9 @@ impl Socket for FakeSocket {
         {
             return Ok(None);
         }
+        if let Some(kind) = self.accepts_fail {
+            return Err(kind.into());
+        }
         let mut incoming = waiting.take().expect("checked above");
         *waiting = incoming.then.take().map(|then| Incoming {
             at: Some(now.after(then.after)),
@@ -2685,6 +2700,7 @@ impl Socket for FakeSocket {
             wire: incoming.talk,
             listening: std::sync::atomic::AtomicBool::new(false),
             incoming: curl_alloc::Lock::new(None),
+            accepts_fail: None,
             from: Some(incoming.from),
         };
         Ok(Some(

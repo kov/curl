@@ -4959,6 +4959,32 @@ fn the_wait_for_the_address_port_offers_may_be_stopped() {
     assert!(gone < at_in(&said, "multi_done: status"), "{said}");
 }
 
+/// The server's connection come in and not accepted fails the transfer,
+/// saying why; for want of memory, as any want of it does.
+#[test]
+fn a_connection_that_cannot_be_accepted_fails_the_transfer() {
+    use std::io::ErrorKind as Io;
+    for (kind, result, says) in [
+        (Io::PermissionDenied, ErrorKind::FtpAcceptFailed, true),
+        (Io::OutOfMemory, ErrorKind::OutOfMemory, false),
+    ] {
+        let mut replies = ACTIVE_LOGIN_AND_SETUP.to_vec();
+        replies.push(b"150 here\r\n");
+        let control = Conversation::replies(&replies, false).greeting();
+        let data = Conversation::replies(&[b"hello"], true).greeting();
+        let failing = |net: FakeNet| net.with_accepts_failing(kind);
+        let (mut m, _) = serving_active_with(&[&control], &[&data], ACCEPT_AFTER, failing);
+        let (id, _, text) = added_tracing(&mut m, URL, Easy::new(), b"", |o| {
+            o.line.make_mut().unwrap().ftp.port = Some(b"-".to_vec());
+        });
+        let ended = drive_to_completion(&mut m, id, &mut NoEvents).unwrap();
+        let said = text.text();
+        assert_eq!(ended, Err(result), "{said}");
+        let why = "Error accept()ing server connect: ";
+        assert_eq!(said.contains(why), says, "{said}");
+    }
+}
+
 /// Where `line` is in `said`, which must hold it.
 fn at_in(said: &str, line: &str) -> usize {
     said.find(line)

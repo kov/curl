@@ -1095,7 +1095,7 @@ fn route_cold<H: Host>(
         ssh: proto.take_ssh_setup(),
         login_setup,
         login_options,
-        haproxy: haproxy(options)?,
+        haproxy: haproxy(options),
         socks: socks5.then(|| {
             let auth = options.proxy.socks5_auth;
             crate::conn::SocksSetup {
@@ -1113,7 +1113,7 @@ fn route_cold<H: Host>(
 
 /// The PROXY protocol's line a connection made for the transfer sends,
 /// if it sends one.
-fn haproxy(options: &crate::options::Options) -> Result<Option<crate::conn::Haproxy>, OutOfMemory> {
+fn haproxy(options: &crate::options::Options) -> Option<crate::conn::Haproxy> {
     // Every option by name, so that one added does not compile until it
     // is said to set the connection up or not.
     let crate::options::Proxy {
@@ -1121,11 +1121,9 @@ fn haproxy(options: &crate::options::Options) -> Result<Option<crate::conn::Hapr
         haproxy_client_ip,
         ..
     } = &*options.proxy;
-    if !*haproxy {
-        return Ok(None);
-    }
-    let client = haproxy_client_ip.as_deref().map(copy_bytes).transpose()?;
-    Ok(Some(crate::conn::Haproxy { client }))
+    haproxy.then_some(crate::conn::Haproxy {
+        client: *haproxy_client_ip,
+    })
 }
 
 /// A copy of `bytes`.

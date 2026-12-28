@@ -5,7 +5,7 @@
 //! connection is open.
 
 use std::io::Write as _;
-use std::net::{Ipv4Addr, SocketAddr};
+use std::net::SocketAddr;
 
 use curl_alloc::{OutOfMemory, TryVec as _};
 
@@ -16,6 +16,7 @@ use crate::conn::Handshook;
 use crate::conn::io::{Events, Remote, Sent};
 use crate::error::ErrorKind;
 use crate::multi::Host;
+use crate::options::ClientIp;
 use crate::proto::http1::request::decimal;
 
 /// The line being sent.
@@ -39,7 +40,7 @@ impl Preface {
 fn line(
     remote: &Remote,
     local: Option<SocketAddr>,
-    client: Option<&[u8]>,
+    client: Option<&ClientIp>,
 ) -> Result<Vec<u8>, OutOfMemory> {
     let Remote::Inet(remote) = *remote else {
         let mut out = Vec::new();
@@ -57,11 +58,7 @@ fn line(
         usize::try_from(cursor.position()).expect("within the buffer")
     };
     let (src, dst, v6) = match client {
-        // The family is IPv4's only if the address is one (`Curl_is_ipv4addr`).
-        Some(ip) => {
-            let v4 = std::str::from_utf8(ip).is_ok_and(|s| s.parse::<Ipv4Addr>().is_ok());
-            (ip, ip, !v4)
-        }
+        Some(ip) => (ip.as_bytes(), ip.as_bytes(), ip.is_ipv6()),
         None => {
             let s = text(&mut src, local.map(|l| l.ip()));
             let d = text(&mut dst, Some(remote.ip()));
@@ -101,7 +98,7 @@ pub(super) fn start<H: Host>(
     _: &mut StepCx<'_, H>,
 ) -> Result<Wake, Failure> {
     let (remote, local) = s.machine.dialed().ends();
-    let client = lent.route.haproxy().and_then(|h| h.client.as_deref());
+    let client = lent.route.haproxy().and_then(|h| h.client.as_ref());
     let preface = line(&remote, local, client)
         .and_then(|line| try_box(Handshake::Haproxy(Preface { line, sent: 0 })));
     match preface {

@@ -55,7 +55,7 @@ use std::num::NonZeroU32;
 use curl_alloc::{OutOfMemory, TryArc, TryVec as _};
 
 use crate::idn::{Idn, NameRefused};
-use crate::options::{IpVersion, ProxyType};
+use crate::options::{ClientIp, IpVersion, ProxyType};
 use crate::proto::http1::request::OwnProxyAuth;
 use crate::report::ResponseVersion;
 use crate::tls::{TlsIdentity, TlsView};
@@ -405,7 +405,7 @@ pub(crate) struct SocksSetup {
 /// connection's own addresses, if given (`CURLOPT_HAPROXY_CLIENT_IP`).
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct Haproxy {
-    pub(crate) client: Option<Vec<u8>>,
+    pub(crate) client: Option<ClientIp>,
 }
 
 /// What an FTP connection logged in and set up with, beyond its

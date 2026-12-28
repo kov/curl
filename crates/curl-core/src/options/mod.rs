@@ -505,6 +505,48 @@ impl ProxyGeneration {
     }
 }
 
+/// The address of a client, as the PROXY protocol's line says it: an IPv4
+/// or IPv6 address in text, as it was given, and nothing else, so that no
+/// line's end or space in it can end the line or move its fields.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct ClientIp {
+    text: [u8; ClientIp::MOST],
+    len: u8,
+}
+
+impl ClientIp {
+    /// The longest address: IPv6's six groups, then an IPv4 address.
+    const MOST: usize = 45;
+
+    /// `text` if it is an address; none otherwise.
+    pub fn parse(text: &[u8]) -> Option<ClientIp> {
+        std::str::from_utf8(text)
+            .ok()?
+            .parse::<std::net::IpAddr>()
+            .ok()?;
+        let mut kept = ClientIp {
+            text: [0; ClientIp::MOST],
+            len: u8::try_from(text.len()).ok()?,
+        };
+        kept.text.get_mut(..text.len())?.copy_from_slice(text);
+        Some(kept)
+    }
+
+    pub fn as_bytes(&self) -> &[u8] {
+        &self.text[..usize::from(self.len)]
+    }
+
+    pub fn is_ipv6(&self) -> bool {
+        self.as_bytes().contains(&b':')
+    }
+}
+
+impl std::fmt::Debug for ClientIp {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}", self.as_bytes().escape_ascii())
+    }
+}
+
 /// The proxy transfers go through, and which go direct.
 #[derive(Debug)]
 pub struct Proxy {
@@ -573,7 +615,7 @@ pub struct Proxy {
     pub haproxy: bool,
     /// The address it says, as source and destination both, in place of
     /// the connection's (`CURLOPT_HAPROXY_CLIENT_IP`).
-    pub haproxy_client_ip: Option<Vec<u8>>,
+    pub haproxy_client_ip: Option<ClientIp>,
     /// How an HTTPS proxy's TLS is set up and the proxy checked
     /// (`CURLOPT_PROXY_SSL_VERIFYPEER`, `CURLOPT_PROXY_CAINFO` and the
     /// rest, C's `set.proxy_ssl`). Of its options, the ones C keeps on the
@@ -673,7 +715,7 @@ impl Proxy {
             headers: self.headers.shared(),
             unified_headers: self.unified_headers,
             haproxy: self.haproxy,
-            haproxy_client_ip: self.haproxy_client_ip.as_deref().map(copy).transpose()?,
+            haproxy_client_ip: self.haproxy_client_ip,
             tls: self.tls.try_clone()?,
         })
     }
@@ -3906,6 +3948,36 @@ mod tests {
     }
 
     /// A copy keeps the mail's sender, recipients and submitter.
+    /// A client's address is an address's text, kept as given, and nothing
+    /// beside it.
+    #[test]
+    fn a_client_s_address_is_an_address_alone() {
+        let longest = "0000:0000:0000:0000:0000:ffff:255.255.255.255";
+        for (text, v6) in [
+            ("192.168.1.1", false),
+            ("2001:DB8::", true),
+            ("::ffff:1.2.3.4", true),
+            (longest, true),
+        ] {
+            let ip = ClientIp::parse(text.as_bytes()).unwrap();
+            assert_eq!((ip.as_bytes(), ip.is_ipv6()), (text.as_bytes(), v6));
+        }
+        for text in [
+            &b""[..],
+            b"1.2.3.4 ",
+            b" 1.2.3.4",
+            b"1.2.3.4\r\nGET / HTTP/1.1",
+            b"1.2.3.4 5.6.7.8",
+            b"1.2.3",
+            b"[::1]",
+            b"fe80::1%eth0",
+            b"unknown",
+            b"\xff",
+        ] {
+            assert_eq!(ClientIp::parse(text), None, "{}", text.escape_ascii());
+        }
+    }
+
     #[test]
     fn a_copy_keeps_the_mail_options() {
         let mut o = Options::default();

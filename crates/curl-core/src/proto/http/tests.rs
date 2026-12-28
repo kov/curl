@@ -6815,11 +6815,12 @@ fn a_new_connection_sends_the_proxy_protocol_s_line_first() {
 /// the connection whatever either asked.
 #[test]
 fn a_connection_is_reused_only_by_a_transfer_asking_its_proxy_line() {
+    use crate::options::ClientIp;
     let ask = |line: bool, client: Option<&'static str>| {
         move |o: &mut Options| {
             let p = o.proxy.make_mut().unwrap();
             p.haproxy = line;
-            p.haproxy_client_ip = client.map(|c| c.as_bytes().to_vec());
+            p.haproxy_client_ip = client.map(|c| ClientIp::parse(c.as_bytes()).unwrap());
         }
     };
     let cases = [
@@ -6912,11 +6913,12 @@ fn a_proxy_s_connection_is_reused_only_in_the_scope_it_was_dialled_in() {
 /// socket's.
 #[test]
 fn the_proxy_protocol_s_line_says_the_address_given() {
+    use crate::options::ClientIp;
     for (ip, family) in [("2a04:4e42::347", "TCP6"), ("192.168.1.1", "TCP4")] {
         let (mut m, talk, _) = server(&[OK], false);
         let ran = get(&mut m, "/", talk, |o| {
             o.proxy.make_mut().unwrap().haproxy = true;
-            o.proxy.make_mut().unwrap().haproxy_client_ip = Some(ip.as_bytes().to_vec());
+            o.proxy.make_mut().unwrap().haproxy_client_ip = ClientIp::parse(ip.as_bytes());
         });
         let (line, _) = first_line(&ran.request);
         let want = format!("PROXY {family} {ip} {ip} ");

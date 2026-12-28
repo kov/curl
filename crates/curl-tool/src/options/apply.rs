@@ -1350,6 +1350,9 @@ pub(crate) fn apply<'a>(
             if ip.is_empty() {
                 return Err(ParamError::BlankString);
             }
+            if curl_core::options::ClientIp::parse(ip).is_none() {
+                return Err(ParamError::BadUse);
+            }
             line.current().haproxy_clientip = Some(ip);
         }
         Opt::SuppressConnectHeaders => line.current().suppress_connect_headers = value.toggle(),

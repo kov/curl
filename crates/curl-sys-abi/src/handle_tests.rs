@@ -6784,7 +6784,12 @@ fn proxy_options_are_checked_as_in_c() {
         assert_eq!(unified(c), want, "{v}");
     }
     // A client address turns the PROXY protocol on, and clearing it off.
-    let haproxy = |c| options(c, |o| (o.proxy.haproxy, o.proxy.haproxy_client_ip.clone()));
+    let haproxy = |c| {
+        options(c, |o| {
+            let ip = o.proxy.haproxy_client_ip;
+            (o.proxy.haproxy, ip.map(|ip| ip.as_bytes().to_vec()))
+        })
+    };
     assert_eq!(
         pointer(
             c,
@@ -6794,6 +6799,14 @@ fn proxy_options_are_checked_as_in_c() {
         CURLE_OK
     );
     assert_eq!(haproxy(c), (true, Some(b"1.2.3.4".to_vec())));
+    // What is no address is refused, and the one set stays.
+    for bad in [c"", c"1.2.3.4\r\nGET / HTTP/1.1", c"1.2.3.4 5.6.7.8"] {
+        assert_eq!(
+            pointer(c, ffi::CURLOPT_HAPROXY_CLIENT_IP, bad.as_ptr().cast_mut()),
+            CURLE_BAD_FUNCTION_ARGUMENT
+        );
+        assert_eq!(haproxy(c), (true, Some(b"1.2.3.4".to_vec())), "{bad:?}");
+    }
     long(c, ffi::CURLOPT_HAPROXYPROTOCOL, 1);
     assert_eq!(
         pointer(c, ffi::CURLOPT_HAPROXY_CLIENT_IP, ptr::null_mut::<c_char>()),
@@ -8983,7 +8996,7 @@ fn clearing_an_option_makes_no_group() {
         pointer(c, ffi::CURLOPT_PROXY, ptr::null_mut::<c_char>());
         pointer(c, ffi::CURLOPT_HAPROXY_CLIENT_IP, ptr::null_mut::<c_char>());
         assert_eq!(options(c, |o| o.proxy.url().map(<[u8]>::to_vec)), None);
-        assert_eq!(options(c, |o| o.proxy.haproxy_client_ip.clone()), None);
+        assert_eq!(options(c, |o| o.proxy.haproxy_client_ip), None);
         assert!(!options(c, |o| o.proxy.haproxy), "the protocol is off");
         // SAFETY: a live handle, not used again.
         unsafe { curl_easy_cleanup(c) };

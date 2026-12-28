@@ -2094,7 +2094,8 @@ the step's end for a setup waiting past the race (§3.4).
   carried to the `Conn`. Reuse compares the pre-proxy too.
 - **The PROXY line** goes over `Dialed`, after any proxy's handshake, if the route sends one
   (`RouteCold::haproxy`, `multi/state/haproxy.rs`, `cf-haproxy.c`), with the addresses of the
-  socket to the first hop or the client address it names. The route's is the transfer's as it
+  socket to the first hop or the client address it names, which is an address and nothing else
+  (`options::ClientIp`). The route's is the transfer's as it
   was routed: an option changed from a callback mid-setup does not change it, where C reads it
   as the setup reaches that stage (`cf_setup_add_haproxy`). A reused connection sends none, and
   serves only a transfer asking for the same line or none (deliberate differences,

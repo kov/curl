@@ -335,9 +335,19 @@ witness: curl-core proto::http::tests::a_new_connection_sends_the_proxy_protocol
 file: crates/curl-core/src/multi/state/haproxy.rs
 witness: curl-core proto::http::tests::the_proxy_protocol_s_line_says_the_address_given
 --- old
-            (ip, ip, !v4)
+        Some(ip) => (ip.as_bytes(), ip.as_bytes(), ip.is_ipv6()),
 --- new
-            (ip, ip, false)
+        Some(ip) => (ip.as_bytes(), ip.as_bytes(), false),
+
+=== a client's address is kept without being read as one
+file: crates/curl-core/src/options/mod.rs
+witness: curl-core options::tests::a_client_s_address_is_an_address_alone
+--- old
+            .parse::<std::net::IpAddr>()
+            .ok()?;
+--- new
+            .parse::<std::net::IpAddr>()
+            .ok();
 
 === the PROXY line's family is not the socket's
 file: crates/curl-core/src/multi/state/haproxy.rs

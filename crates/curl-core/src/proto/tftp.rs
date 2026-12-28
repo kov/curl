@@ -55,14 +55,44 @@ impl Event {
     const TIMEOUT: Event = Event(7);
 }
 
-/// Where the exchange is (`tftp_state_t`), its number as C's trace says
-/// it.
+/// Where the exchange is (`tftp_state_t`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum State {
-    Start = 0,
-    Rx = 1,
-    Tx = 2,
-    Fin = 3,
+    Start,
+    Rx(Receiving),
+    Tx(Sending),
+    Fin,
+}
+
+impl State {
+    /// Its number, as C's trace says it.
+    fn number(self) -> i32 {
+        match self {
+            State::Start => 0,
+            State::Rx(_) => 1,
+            State::Tx(_) => 2,
+            State::Fin => 3,
+        }
+    }
+}
+
+/// How far a download is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Receiving {
+    /// No block came: the server may still say its options, again too.
+    Agreeing,
+    /// A block came, and what was agreed stands.
+    Blocks,
+}
+
+/// Which block of an upload was sent last. Its number does not say: it
+/// wraps.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Sending {
+    /// One more follows, or none was sent.
+    More,
+    /// The last, shorter than a block: its ACK ends the upload.
+    Last,
 }
 
 /// Why the exchange ended badly (`tftp_error_t`): the server's code, or
@@ -415,7 +445,7 @@ impl Request {
         };
         self.retry_max = (timeout / 5).clamp(3, 50);
         self.retry_time = (timeout / self.retry_max).max(1);
-        let state = self.state as i32;
+        let state = self.state.number();
         let (retry, max) = (self.retry_time, self.retry_max);
         trace::info(
             cx,
@@ -482,11 +512,15 @@ impl Request {
                 trace::debug_info(cx, format_args!("TFTP_STATE_START"));
                 self.send_first(cx, lease, event)
             }
-            State::Rx => {
+            State::Rx(at) => {
                 trace::debug_info(cx, format_args!("TFTP_STATE_RX"));
+                if event == Event::OACK && at == Receiving::Blocks {
+                    // Late or sent again: it says nothing any more.
+                    return Ok(());
+                }
                 self.rx(cx, lease, event)
             }
-            State::Tx => {
+            State::Tx(_) => {
                 trace::debug_info(cx, format_args!("TFTP_STATE_TX"));
                 // An OACK repeated while the first block waits for its
                 // ACK sends that block again, as a time-out would; any
@@ -626,7 +660,7 @@ impl Request {
         event: Event,
     ) -> Result<(), ErrorKind> {
         trace::info(cx, format_args!("Connected for transmit"));
-        self.state = State::Tx;
+        self.state = State::Tx(Sending::More);
         self.set_timeouts(cx)?;
         self.tx(cx, lease, event)
     }
@@ -638,7 +672,7 @@ impl Request {
         event: Event,
     ) -> Result<(), ErrorKind> {
         trace::info(cx, format_args!("Connected for receive"));
-        self.state = State::Rx;
+        self.state = State::Rx(Receiving::Agreeing);
         self.set_timeouts(cx)?;
         self.rx(cx, lease, event)
     }
@@ -676,7 +710,7 @@ impl Request {
                 self.state = if self.rbytes < self.blksize + 4 {
                     State::Fin
                 } else {
-                    State::Rx
+                    State::Rx(Receiving::Blocks)
                 };
                 self.rx_time = cx.unix_time();
                 Ok(())
@@ -686,7 +720,6 @@ impl Request {
                 self.retries = 0;
                 self.head(Event::ACK, 0);
                 self.send(cx, lease, 4)?;
-                self.state = State::Rx;
                 self.rx_time = cx.unix_time();
                 Ok(())
             }
@@ -762,11 +795,11 @@ impl Request {
                 }
                 self.retries = 0;
                 self.head(Event::DATA, self.block);
-                if self.block > 1 && self.sbytes < self.blksize {
+                if self.state == State::Tx(Sending::Last) {
                     self.state = State::Fin;
                     return Ok(());
                 }
-                self.fill(cx)?;
+                self.state = State::Tx(self.fill(cx)?);
                 self.send(cx, lease, 4 + self.sbytes)?;
                 self.written += self.sbytes as u64;
                 cx.report_mut().sizes_mut().upload += self.sbytes as u64;
@@ -810,7 +843,7 @@ impl Request {
 
     /// The next block's data, read until the block is full or the upload
     /// gives no more: a block shorter than the block size ends it.
-    fn fill<H: Host>(&mut self, cx: &mut StepCx<'_, H>) -> Result<(), ErrorKind> {
+    fn fill<H: Host>(&mut self, cx: &mut StepCx<'_, H>) -> Result<Sending, ErrorKind> {
         let blksize = self.blksize;
         self.spacket.truncate(4);
         self.spacket
@@ -828,8 +861,11 @@ impl Request {
             match got {
                 Ok(Readout { n, .. }) => {
                     self.sbytes += n;
-                    if self.sbytes >= blksize || n == 0 {
-                        break Ok(());
+                    if self.sbytes >= blksize {
+                        break Ok(Sending::More);
+                    }
+                    if n == 0 {
+                        break Ok(Sending::Last);
                     }
                 }
                 Err(e) => break Err(e),
@@ -851,7 +887,7 @@ impl Request {
         };
         // Sending, an answer is at most an OACK, which may be longer than
         // the block size agreed: room for the size asked, or the default.
-        let room = if self.state == State::Tx {
+        let room = if matches!(self.state, State::Tx(_)) {
             self.requested_blksize.max(BLKSIZE_DEFAULT) + 4
         } else {
             self.blksize + 4
@@ -929,8 +965,8 @@ impl Request {
                 }
             }
             Event::ACK => {}
-            // Sending, its options were taken already.
-            Event::OACK if self.state == State::Tx => {}
+            // Its options were taken already, or came too late to be.
+            Event::OACK if matches!(self.state, State::Tx(_) | State::Rx(Receiving::Blocks)) => {}
             Event::OACK => {
                 let uploading = self.upload;
                 let requested = self.requested_blksize;

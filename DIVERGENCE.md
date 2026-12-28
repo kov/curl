@@ -16,6 +16,11 @@ so: weaknesses kept because C has them.
   on any (`mqtt_doing`): against a broker that answers `CONNECT` with it, a publish exits 0
   with nothing published. Run on the C build too. Pinned by
   `a_disconnect_before_the_answer_fails` (`crates/curl-core/src/proto/mqtt/tests.rs`).
+- **A TFTP options acknowledgement after the first block is ignored.** Once a block has come,
+  a repeated `OACK`, which UDP may deliver, changes nothing. C's `tftp_rx` sets its block back
+  to 0 and acknowledges the options again, so the server's next block 1 is written a second
+  time, and the transfer succeeds with a file that is not the server's. Run on the C build
+  too. Pinned by `an_oack_after_a_block_is_ignored` (`crates/curl-core/src/proto/tftp/tests.rs`).
 - **An upload that cannot be read fails.** `curl -T dir URL`, or any upload whose file fails a
   read, exits 26 (`CURLE_READ_ERROR`). C's tool takes the failed read for the end of the file,
   sends what it has (nothing, for a directory) and exits 0. A sample of 161 shell scripts on
@@ -524,6 +529,13 @@ so: weaknesses kept because C has them.
 
 ## Input C misreads
 
+- **A TFTP upload ends with its last block, whatever that block's number.** Block numbers wrap
+  after 65535. C knows the last block's acknowledgement by a number above 1 and a short block
+  (`tftp_tx`), so an upload whose last block is numbered 65535 or 0, 33.5 MB in blocks of 512
+  bytes, sends an empty block more, which a server that has the whole file does not answer,
+  and times out. Here the state says whether the last block was sent. Run on the C build too.
+  Pinned by `an_upload_whose_last_block_s_number_wraps_ends`
+  (`crates/curl-core/src/proto/tftp/tests.rs`).
 - **A literal in the answer to a custom IMAP FETCH of several messages ends nothing.** A
   `CURLOPT_CUSTOMREQUEST` of `FETCH` or `UID FETCH` with a range or a list of messages has its
   untagged lines read one by one, and C looks for the command's tag at the start of each, the

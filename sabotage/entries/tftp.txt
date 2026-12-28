@@ -186,3 +186,30 @@ features: test-util
             LineEnds::Converted if ascii => LineEnds::Netascii,
 --- new
             LineEnds::Converted => LineEnds::Netascii,
+
+=== an OACK after a block starts the count again
+file: crates/curl-core/src/proto/tftp.rs
+witness: curl-core proto::tftp::tests::over_the_wire::an_oack_after_a_block_is_ignored
+features: test-util
+--- old
+                if event == Event::OACK && at == Receiving::Blocks {
+--- new
+                if event == Event::OACK && at != Receiving::Blocks {
+
+=== an OACK after a block sets the block size
+file: crates/curl-core/src/proto/tftp.rs
+witness: curl-core proto::tftp::tests::over_the_wire::an_oack_after_a_block_is_ignored
+features: test-util
+--- old
+            Event::OACK if matches!(self.state, State::Tx(_) | State::Rx(Receiving::Blocks)) => {}
+--- new
+            Event::OACK if matches!(self.state, State::Tx(_)) => {}
+
+=== an upload's end is told by its last block's number
+file: crates/curl-core/src/proto/tftp.rs
+witness: curl-core proto::tftp::tests::over_the_wire::an_upload_whose_last_block_s_number_wraps_ends
+features: test-util
+--- old
+                if self.state == State::Tx(Sending::Last) {
+--- new
+                if self.state == State::Tx(Sending::Last) && self.block > 1 {

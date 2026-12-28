@@ -301,6 +301,45 @@ mod over_the_wire {
         assert_eq!(said, [&b"\0\x01f\0octet\0"[..], &ack(1)].concat());
     }
 
+    /// The options are said before the first block: an OACK sent again
+    /// before it is acknowledged again, and one after a block changes
+    /// nothing, neither the block awaited nor the block size. C starts
+    /// again at block 1, which it then delivers twice, as success.
+    #[test]
+    fn an_oack_after_a_block_is_ignored() {
+        let oack = b"\0\x06blksize\x008\0";
+        let small = |o: &mut Options| {
+            o.small.make_mut().unwrap().tftp_blksize = Some(TftpBlockSize::clamped(16));
+        };
+        let (said, ran) = fetch(
+            &[oack, oack, &data(1, b"12345678"), &data(2, b"end")],
+            small,
+        );
+        assert_eq!(ran.result, Some(Ok(())), "{}", ran.text);
+        assert_eq!(ran.body, b"12345678end");
+        assert!(said.ends_with(&[ack(0), ack(0), ack(1), ack(2)].concat()));
+        // Nothing answers the late one: the ACK sent last goes again once
+        // the server is overdue.
+        let bigger = b"\0\x06blksize\x0016\0";
+        let talk = Conversation::replies(
+            &[
+                oack,
+                &data(1, b"12345678"),
+                bigger,
+                &data(1, b"12345678"),
+                &data(2, b"abcdefgh"),
+                &data(3, b"end"),
+            ],
+            false,
+        )
+        .per_send();
+        let (said, ran) = against(talk, "tftp://127.0.0.1:PORT/f", small);
+        assert_eq!(ran.result, Some(Ok(())), "{}", ran.text);
+        assert_eq!(ran.body, b"12345678abcdefghend");
+        let acks = [ack(0), ack(1), ack(1), ack(1), ack(2), ack(3)].concat();
+        assert!(said.ends_with(&acks), "{}", said.escape_ascii());
+    }
+
     /// A block shorter than the size agreed ends the download: one of
     /// 512 bytes, of a transfer agreed at 600.
     #[test]
@@ -461,6 +500,29 @@ mod over_the_wire {
             "{}",
             ran.text
         );
+    }
+
+    /// An upload ends as its last block is acknowledged, whatever number
+    /// its count of blocks wrapped to. C, at a last block of 65535 or 0,
+    /// sends one more to a server that has finished, and times out.
+    #[test]
+    fn an_upload_whose_last_block_s_number_wraps_ends() {
+        for blocks in [65_534u32, 65_535, 65_536, 65_537] {
+            let mut replies = vec![b"\0\x06blksize\x008\0".to_vec()];
+            replies.extend((1..=blocks).map(|n| ack(n as u16)));
+            let replies: Vec<&[u8]> = replies.iter().map(Vec::as_slice).collect();
+            let talk = Conversation::replies(&replies, false).per_send();
+            let body = vec![b'w'; (blocks as usize - 1) * 8 + 3];
+            let total = body.len() as u64;
+            let (said, ran) = against(talk, "tftp://127.0.0.1:PORT/f", |o| {
+                o.method = Method::Upload;
+                o.upload = UploadSource::Bytes(curl_alloc::TryArc::try_new(body).unwrap());
+                o.small.make_mut().unwrap().tftp_blksize = Some(TftpBlockSize::clamped(8));
+            });
+            assert_eq!(ran.result, Some(Ok(())), "{blocks}");
+            assert_eq!(ran.counted.1, total, "{blocks}");
+            assert!(said.ends_with(&data(blocks as u16, b"www")), "{blocks}");
+        }
     }
 
     /// What an upload of `body` to `f` and `mode` sends, `crlf` set or not.

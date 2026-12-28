@@ -1509,4 +1509,14 @@ exclude_re = [
     # which the runs here are made with, the arm and the one after it say
     # the same; the tests without it expect none (`socks_expected`).
     'curl-core/src/multi/state/socks\.rs:.*: delete match arm SocksLine::State\(\.\.\) in say$',
+    # A code of 0 is `SUCCESS`, which the arm before takes.
+    'curl-ldap/src/local\.rs:.*: replace > with >= in <impl OpenLdapSession for Session>::start_tls$',
+    # libssh sets its out-pointer, NULL before, only where it returns
+    # `SSH_OK`, and an entry it then gives has its key: neither half of
+    # either check is ever false alone.
+    'curl-libssh/src/lib\.rs:.*: replace match guard rc == sys::SSH_OK with true in <impl Session for Libsession>::known_hosts_file$',
+    'curl-libssh/src/lib\.rs:.*: replace \|\| with && in <impl Session for Libsession>::known_line$',
+    # Text OpenSSL holds decrypted is found by the look at the next byte
+    # too, which this count only saves.
+    'curl-openssl/src/ssl\.rs:.*: replace > with < in <impl TlsSession for Session>::unread$',
 ]

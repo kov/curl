@@ -542,6 +542,13 @@ so: weaknesses kept because C has them.
   and times out. Here the state says whether the last block was sent. Run on the C build too.
   Pinned by `an_upload_whose_last_block_s_number_wraps_ends`
   (`crates/curl-core/src/proto/tftp/tests.rs`).
+- **A protocol the server chose by ALPN must be one that was offered.** Another fails the
+  handshake with `CURLE_SSL_CONNECT_ERROR` (35). RFC 7301 has the server choose from the
+  offer, and TLS libraries check it, each as it sees fit; C passes on what the library
+  answers (`Curl_alpn_set_negotiated`). Where the transfer offers nothing, a choice is
+  accepted as in C: the application may have made an offer in its `CURLOPT_SSL_CTX_FUNCTION`.
+  Not run on C. Pinned by `a_protocol_not_offered_is_refused`
+  (`crates/curl-core/src/tls/tests.rs`).
 - **A literal in the answer to a custom IMAP FETCH of several messages ends nothing.** A
   `CURLOPT_CUSTOMREQUEST` of `FETCH` or `UID FETCH` with a range or a list of messages has its
   untagged lines read one by one, and C looks for the command's tag at the start of each, the

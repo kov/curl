@@ -1272,3 +1272,12 @@ features: test-util
         if !matches!(sent, Err(SendFailed::Refused(_))) {
 --- new
         if !matches!(sent, Err(SendFailed::Fatal(_))) {
+
+=== a protocol the peer chose outside the offer is spoken
+file: crates/curl-core/src/tls.rs
+witness: curl-core tls::tests::a_protocol_not_offered_is_refused
+features: test-util
+--- old
+    if offer != Alpn::None && offer.names().all(|name| name != chosen) {
+--- new
+    if offer == Alpn::None && offer.names().any(|name| name != chosen) {

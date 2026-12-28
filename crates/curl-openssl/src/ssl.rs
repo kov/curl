@@ -1287,7 +1287,7 @@ impl Session {
     /// again.
     fn negotiated(&mut self, io: &mut TlsCx<'_>) -> Result<(), ErrorKind> {
         let asked = self.deferred.map(|d| d.alpn.name().as_bytes());
-        self.agreed = curl_core::tls::alpn_negotiated(io, asked, self.selected())?;
+        self.agreed = curl_core::tls::alpn_negotiated(io, self.alpn, asked, self.selected())?;
         Ok(())
     }
 }

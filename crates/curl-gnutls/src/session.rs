@@ -687,7 +687,7 @@ impl<G: Gnutls> Session<G> {
         let gs = self.gs.as_mut().expect("made at the first step");
         let chosen = gs.alpn_selected();
         let asked = self.deferred.map(|d| d.alpn.name().as_bytes());
-        self.negotiated = curl_core::tls::alpn_negotiated(io, asked, chosen)?;
+        self.negotiated = curl_core::tls::alpn_negotiated(io, self.alpn, asked, chosen)?;
         Ok(())
     }
 

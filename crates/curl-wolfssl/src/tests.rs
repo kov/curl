@@ -1310,6 +1310,7 @@ fn sessions_are_kept_and_resumed() {
     assert_eq!(calls[resume + 1], "alpn(h2,http/1.1)");
     // Not offering what it agreed: not resumed.
     let mut s = session(lib, &id, Alpn::Http11, &shared);
+    lib.w().alpn = AlpnGot::Chose(b"http/1.1".to_vec());
     let r = with_io(&mut s, &id, &mut kept, &wire, |s, io| {
         s.handshake(io).map(|shaken| shaken.as_handshake())
     });

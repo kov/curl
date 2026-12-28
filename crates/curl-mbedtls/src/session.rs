@@ -560,7 +560,7 @@ impl<G: Mbedtls> Session<G> {
         if self.alpn != Alpn::None {
             let conn = self.conn.as_ref().expect("made at the first step");
             let chosen = conn.alpn_selected().unwrap_or_default();
-            self.negotiated = curl_core::tls::alpn_negotiated(io, None, chosen)?;
+            self.negotiated = curl_core::tls::alpn_negotiated(io, self.alpn, None, chosen)?;
         }
         io.info(format_args!("SSL connected"));
         Ok(Ok(checked))

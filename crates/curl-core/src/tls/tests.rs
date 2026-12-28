@@ -619,23 +619,23 @@ fn sni_names_a_host_in_lower_case_without_its_dot() {
 #[test]
 fn the_protocol_chosen_is_said_and_refused_as_c_does() {
     let id = TryArc::try_new(identity(|_| {})).unwrap();
-    let run = |asked: Option<&[u8]>, chosen: &[u8]| {
+    let run = |offer: Alpn, asked: Option<&[u8]>, chosen: &[u8]| {
         let mut notes = Notes::default();
         let r = TlsCx::testing(&id, b"example.com", &mut notes, |_, cx| {
-            alpn_negotiated(cx, asked, chosen)
+            alpn_negotiated(cx, offer, asked, chosen)
         });
         (r, notes.0)
     };
-    let (r, notes) = run(None, b"h2");
+    let (r, notes) = run(Alpn::H2Http11, None, b"h2");
     assert_eq!(r, Ok(Some(Chosen::H2)));
     assert_eq!(notes, ["info: ALPN: server accepted h2"]);
-    let (r, notes) = run(None, b"");
+    let (r, notes) = run(Alpn::H2Http11, None, b"");
     assert_eq!(r, Ok(None));
     assert_eq!(
         notes,
         ["info: ALPN: server did not agree on a protocol. Uses default."]
     );
-    let (r, notes) = run(None, b"h\0");
+    let (r, notes) = run(Alpn::H2Http11, None, b"h\0");
     assert_eq!(r, Err(ErrorKind::SslConnectError));
     assert_eq!(
         notes,
@@ -643,14 +643,15 @@ fn the_protocol_chosen_is_said_and_refused_as_c_does() {
             "fail: SslConnectError: ALPN: server selected protocol contains NUL. Refusing to continue."
         ]
     );
-    let (r, notes) = run(Some(b"h2"), b"h2");
+    let (r, notes) = run(Alpn::H2Http11, Some(b"h2"), b"h2");
     assert_eq!(r, Ok(Some(Chosen::H2)));
     assert_eq!(notes, ["info: ALPN: server confirmed to use 'h2'"]);
-    // A name this build does not speak is accepted, and none to speak.
-    let (r, notes) = run(None, b"spdy/3");
+    // A name this build does not speak, of an offer the application
+    // made, is accepted, and none to speak.
+    let (r, notes) = run(Alpn::None, None, b"spdy/3");
     assert_eq!(r, Ok(None));
     assert_eq!(notes, ["info: ALPN: server accepted spdy/3"]);
-    let (r, notes) = run(Some(b"h2"), b"http/1.1");
+    let (r, notes) = run(Alpn::H2Http11, Some(b"h2"), b"http/1.1");
     assert_eq!(r, Err(ErrorKind::SslConnectError));
     assert_eq!(
         notes,
@@ -658,7 +659,7 @@ fn the_protocol_chosen_is_said_and_refused_as_c_does() {
             "fail: SslConnectError: ALPN: asked for 'h2' from previous session, but server selected 'http/1.1'. Refusing to continue."
         ]
     );
-    let (r, notes) = run(Some(b"h2"), b"");
+    let (r, notes) = run(Alpn::H2Http11, Some(b"h2"), b"");
     assert_eq!(r, Err(ErrorKind::SslConnectError));
     assert_eq!(
         notes,
@@ -666,6 +667,43 @@ fn the_protocol_chosen_is_said_and_refused_as_c_does() {
             "fail: SslConnectError: ALPN: asked for 'h2' from previous session, but server did not confirm it. Refusing to continue."
         ]
     );
+}
+
+/// A choice outside the offer is refused, whether the library checked it
+/// or not. C takes the library's word, and speaks what was chosen.
+#[test]
+fn a_protocol_not_offered_is_refused() {
+    let id = TryArc::try_new(identity(|_| {})).unwrap();
+    let run = |offer: Alpn, chosen: &[u8]| {
+        let mut notes = Notes::default();
+        let r = TlsCx::testing(&id, b"example.com", &mut notes, |_, cx| {
+            alpn_negotiated(cx, offer, None, chosen)
+        });
+        (r, notes.0)
+    };
+    for (offer, chosen) in [
+        (Alpn::Http11, &b"h2"[..]),
+        (Alpn::Http11, b"h3"),
+        (Alpn::Http11, b"http/1.0"),
+        (Alpn::H2Http11, b"h3"),
+        (Alpn::H2Http11, b"spdy/3"),
+        (Alpn::H2, b"http/1.1"),
+        (Alpn::H3, b"h2"),
+    ] {
+        let (r, notes) = run(offer, chosen);
+        assert_eq!(r, Err(ErrorKind::SslConnectError), "{offer:?}");
+        let name = str::from_utf8(chosen).unwrap();
+        let why = format!(
+            "fail: SslConnectError: ALPN: server selected '{name}', which was not offered. \
+             Refusing to continue."
+        );
+        assert_eq!(notes, [why]);
+    }
+    assert_eq!(run(Alpn::Http10, b"http/1.1").0, Ok(Some(Chosen::Http11)));
+    assert_eq!(run(Alpn::Http10, b"http/1.0").0, Ok(Some(Chosen::Http10)));
+    assert_eq!(run(Alpn::H3, b"h3").0, Ok(Some(Chosen::H3)));
+    // Offered as C's HTTP/3 offers it, and not spoken.
+    assert_eq!(run(Alpn::H3, b"h3-29").0, Ok(None));
 }
 
 /// A C string is the bytes and one zero after them, read back up to the

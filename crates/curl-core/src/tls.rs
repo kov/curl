@@ -928,7 +928,7 @@ pub enum Chosen {
 
 impl Chosen {
     /// The protocol whose ALPN name is `name`, if one this build offers;
-    /// a library checks the peer chose of the offer.
+    /// that the peer chose of the offer is `alpn_negotiated`'s to check.
     pub fn named(name: &[u8]) -> Option<Chosen> {
         match name {
             b"http/1.1" => Some(Chosen::Http11),
@@ -1023,13 +1023,17 @@ pub fn sni_unlowered(name: &[u8], kind: TlsPeerKind) -> Option<&[u8]> {
 /// said, and refused where it may not be (`Curl_alpn_set_negotiated`):
 /// a session that asked for `asked` alone, as the session it resumed
 /// agreed, needs the peer to choose it again; a name with a zero byte in
-/// it is no name. What to speak, once accepted: the protocol agreed, if
+/// it is no name; and one that is not of `offer` was not the peer's to
+/// choose, whether the library checked it or not. Where nothing was
+/// offered, a name chosen is of an offer the application gave the
+/// library itself, through its context. What to speak, once accepted: the protocol agreed, if
 /// it is one this build offers, which the session keeps as negotiated;
 /// none if the peer chose nothing, or a name this build does not speak.
 /// Only an accepted choice gives one, so no session keeps a protocol the
 /// check refused.
 pub fn alpn_negotiated(
     cx: &mut TlsCx<'_>,
+    offer: Alpn,
     asked: Option<&[u8]>,
     chosen: &[u8],
 ) -> Result<Option<Chosen>, ErrorKind> {
@@ -1065,6 +1069,15 @@ pub fn alpn_negotiated(
         return Err(cx.fail(
             ErrorKind::SslConnectError,
             format_args!("ALPN: server selected protocol contains NUL. Refusing to continue."),
+        ));
+    }
+    if offer != Alpn::None && offer.names().all(|name| name != chosen) {
+        return Err(cx.fail(
+            ErrorKind::SslConnectError,
+            format_args!(
+                "ALPN: server selected '{}', which was not offered. Refusing to continue.",
+                Text(chosen)
+            ),
         ));
     }
     cx.info(format_args!("ALPN: server accepted {}", Text(chosen)));

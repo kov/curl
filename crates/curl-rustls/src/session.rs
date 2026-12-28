@@ -788,7 +788,7 @@ impl<G: Rustls> Session<G> {
         // `cr_set_negotiated_alpn` is void: a choice `Curl_alpn_set_negotiated`
         // refuses is said, and the handshake goes on with what was agreed
         // before, if anything; only an accepted one is kept.
-        if let Ok(agreed) = curl_core::tls::alpn_negotiated(io, asked, chosen) {
+        if let Ok(agreed) = curl_core::tls::alpn_negotiated(io, self.alpn, asked, chosen) {
             self.negotiated = agreed;
         }
     }

@@ -849,7 +849,7 @@ impl Session {
     /// a renegotiation's must be what was agreed before.
     fn set_negotiated(&mut self, io: &mut TlsCx<'_>, proto: &[u8]) -> Result<(), ErrorKind> {
         let asked = self.negotiated.map(|c| c.name().as_bytes());
-        self.negotiated = curl_core::tls::alpn_negotiated(io, asked, proto)?;
+        self.negotiated = curl_core::tls::alpn_negotiated(io, self.alpn, asked, proto)?;
         Ok(())
     }
 

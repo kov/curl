@@ -1954,6 +1954,7 @@ fn a_session_of_a_protocol_not_offered_is_not_resumed() {
     let mut kept = Kept::new();
     ticket_13(lib, &id, &mut kept, &shared);
     let mut s = session(lib, &id, Alpn::Http11, &shared);
+    lib.w().alpn = b"http/1.1";
     let wire = Wire::default();
     let r = with_io(&mut s, &id, &mut kept, &wire, |s, io| {
         s.handshake(io).map(|shaken| shaken.as_handshake())

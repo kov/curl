@@ -17,7 +17,7 @@ enum Changes {
     /// Either, for all that is known of the command.
     Either,
     /// What nothing sets back: who is logged in, and with that all the
-    /// rest, or how the server sends and stores data.
+    /// rest, or how the server sends and stores data, and from where.
     Session,
 }
 
@@ -34,8 +34,8 @@ const HARMLESS: &[&[u8]] = &[
 /// how data is sent and stored, how each side of it is protected, and
 /// where in its file the next transfer starts.
 const LASTING: &[&[u8]] = &[
-    b"ACCT", b"AUTH", b"CCC", b"MODE", b"PASS", b"PBSZ", b"PROT", b"REIN", b"REST", b"SSCN",
-    b"STRU", b"USER",
+    b"ACCT", b"AUTH", b"CCC", b"MODE", b"PASS", b"PBSZ", b"PROT", b"RANG", b"REIN", b"REST",
+    b"SSCN", b"STRU", b"USER",
 ];
 
 /// What `cmd` may change: more than one line, anything; a command not
@@ -184,6 +184,7 @@ mod tests {
             (b"PROT C", Changes::Session),
             (b"SSCN ON", Changes::Session),
             (b"rest 100", Changes::Session),
+            (b"RANG 1 2", Changes::Session),
             (b"NOOP\r\nREIN", Changes::Session),
         ] {
             assert_eq!(changes(cmd), what, "{}", cmd.escape_ascii());

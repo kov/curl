@@ -142,7 +142,8 @@ fn read_files<H: Host>(cx: &mut StepCx<'_, H>) -> Result<(), ErrorKind> {
             named
         };
         let easy = cx.easy_mut();
-        on_jar(easy, |jar| jar.reading(&name))
+        let files = easy.options().http.cookies.files.shared();
+        on_jar(easy, |jar| jar.will_read(&files, new_session))
             .unwrap_or(Ok(()))
             .map_err(oom)?;
         match read_named(&name).map_err(load_failed)? {

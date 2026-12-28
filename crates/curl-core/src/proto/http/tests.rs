@@ -5475,8 +5475,29 @@ fn a_jar_is_saved_only_over_a_cookie_file_read_to_its_end() {
     assert!(reads(&mut e, "cut", "cut"));
     assert_eq!(saves(&mut e), (true, String::new()));
     holds("cut", &["new", "old"]);
-    // Its cookies cleared, as the application asked.
+    // Nor one named after it, which the reading did not come to.
     std::fs::write(dir.join("cut"), &cut).unwrap();
+    std::fs::write(dir.join("after"), &whole).unwrap();
+    let mut e = Easy::new();
+    assert!(!reads(&mut e, "cut", "cut"));
+    assert!(!reads(&mut e, "after", "after"));
+    refused(&mut e, "after");
+    holds("after", &["old"]);
+    let cookies = e.options_mut().http.cookies.make_mut().unwrap();
+    cookies.set_save_to(Some(name("cut")));
+    refused(&mut e, "cut");
+    // As a transfer reads them.
+    let (mut m, talk, _) = server(&[SETS_A_COOKIE], false);
+    let mut ran = get(&mut m, "/a", talk, |o| {
+        let cookies = o.http.cookies.make_mut().unwrap();
+        cookies.files.push(&name("cut")).unwrap();
+        cookies.files.push(&name("after")).unwrap();
+        cookies.set_save_to(Some(name("after")));
+    });
+    assert!(ran.result.is_err());
+    refused(&mut ran.easy, "after");
+    holds("after", &["old"]);
+    // Its cookies cleared, as the application asked.
     let mut e = Easy::new();
     assert!(!reads(&mut e, "cut", "cut"));
     e.clear_cookies().unwrap();

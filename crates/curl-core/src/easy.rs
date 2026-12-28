@@ -1686,6 +1686,7 @@ impl Easy {
         let mut set = self.set_cookies;
         let loaded = self
             .with_jar(true, |jar| {
+                jar.will_read(&files, new_session)?;
                 files.try_for_each(|name| -> Result<(), LoadError> {
                     // An empty name reads nothing; each other one that
                     // is not there is warned of. Either starts the jar.

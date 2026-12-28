@@ -1037,7 +1037,8 @@ so: weaknesses kept because C has them.
   reading (mode 0200) is left with the transfer's cookies alone, and one with a line longer than
   C reads (8,000,000 bytes) with those before the line. Here the file is left as it was, and the
   save fails: `CURLOPT_COOKIELIST` "FLUSH" traces C's warning of a failed save, saying "it was not
-  read to its end", and the save as the handle goes says nothing, as any failed there. The file is
+  read to its end", and the save as the handle goes says nothing, as any failed there. So is a
+  file named after one that cannot be read, which stops the reading of them all. The file is
   known by any name that leads to it. A jar saved to another file, one that is not there, one read
   whole since, and a file the handle was never told to read are written as in C, and so is any once
   "ALL" has cleared the jar's cookies. Pinned by

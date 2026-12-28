@@ -12,6 +12,7 @@ use std::cmp::Ordering;
 use curl_alloc::{OutOfMemory, TryArc, TryVec as _};
 
 use crate::hsts::{AllRead, file_lines};
+use crate::options::Lines;
 use crate::url::{find_any, find_byte, has_control, is_ip_address};
 use expiry::Expiry;
 
@@ -558,6 +559,22 @@ impl Jar {
         self.files_read
             .iter()
             .any(|f| f.name == name && (new_session || !f.without_session))
+    }
+
+    /// The files `names` are about to be read, one after the other: until
+    /// each is, the jar is not saved to it, though the walk stops before
+    /// it. One already read whole has its cookies in the jar.
+    pub(crate) fn will_read(
+        &mut self,
+        names: &Lines,
+        new_session: bool,
+    ) -> Result<(), OutOfMemory> {
+        names.try_for_each(|name| {
+            if name.is_empty() || self.has_read(name, new_session) {
+                return Ok(());
+            }
+            self.reading(name)
+        })
     }
 
     /// The file `name` is about to be read: until

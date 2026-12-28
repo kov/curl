@@ -797,9 +797,24 @@ witness: curl-core proto::http::tests::a_jar_is_saved_only_over_a_cookie_file_re
 file: crates/curl-core/src/proto/http/cookies.rs
 witness: curl-core proto::http::tests::a_jar_is_saved_only_over_a_cookie_file_read_to_its_end
 --- old
-        on_jar(easy, |jar| jar.reading(&name))
+        on_jar(easy, |jar| jar.will_read(&files, new_session))
 --- new
         on_jar(easy, |_| Ok(()))
+
+=== a jar is saved over a cookie file after the one that could not be read
+file: crates/curl-core/src/easy.rs
+witness: curl-core proto::http::tests::a_jar_is_saved_only_over_a_cookie_file_read_to_its_end
+--- old
+                jar.will_read(&files, new_session)?;
+--- new
+
+=== a transfer says only of the cookie file it is at that it is to be read
+file: crates/curl-core/src/proto/http/cookies.rs
+witness: curl-core proto::http::tests::a_jar_is_saved_only_over_a_cookie_file_read_to_its_end
+--- old
+        on_jar(easy, |jar| jar.will_read(&files, new_session))
+--- new
+        on_jar(easy, |jar| jar.reading(&name))
 
 === a jar whose cookies were cleared still spares a file cut short
 file: crates/curl-core/src/cookie.rs

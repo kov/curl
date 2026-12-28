@@ -301,3 +301,13 @@ witness: curl-core proto::http::tests::alt_svc::an_ipv6_alternative_is_reached_b
 --- new
         if false {
             let mut given
+
+=== an alt-svc line whose date does not read is dropped
+file: crates/curl-core/src/altsvc.rs
+witness: curl-core altsvc::tests::a_line_that_does_not_read_is_written_back
+--- old
+        let Ok(expires) = crate::date::parse(date) else {
+            return self.unread.keep(line);
+--- new
+        let Ok(expires) = crate::date::parse(date) else {
+            return Ok(());

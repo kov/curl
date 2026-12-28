@@ -259,6 +259,8 @@ pub struct Hsts {
     entries: Entries,
     /// The files whose every entry it was given.
     files: WholeFiles,
+    /// Their lines that did not read as one.
+    unread: UnreadLines,
 }
 
 /// Why a `Strict-Transport-Security:` header was not taken.
@@ -302,6 +304,35 @@ impl AllRead {
     /// Of a file that does not open, if `why` is that there is none.
     pub(crate) fn of_none(why: &std::io::Error) -> Option<AllRead> {
         (why.kind() == std::io::ErrorKind::NotFound).then_some(AllRead(()))
+    }
+}
+
+/// The lines of a cache's files that say something it could not read, an
+/// entry damaged or of a kind it does not know: written back with its own,
+/// as the file it writes takes the place of the one they are in. Each once,
+/// however often its file is read.
+#[derive(Debug, Default)]
+pub(crate) struct UnreadLines(Vec<Vec<u8>>);
+
+impl UnreadLines {
+    /// Keep `line`, with the newline it is written back with.
+    pub(crate) fn keep(&mut self, line: &[u8]) -> Result<(), OutOfMemory> {
+        let line = line.strip_suffix(b"\n").unwrap_or(line);
+        if self.0.iter().any(|l| l.strip_suffix(b"\n") == Some(line)) {
+            return Ok(());
+        }
+        let mut kept = Vec::new();
+        kept.try_reserve(line.len() + 1)?;
+        kept.try_extend_from_slice(line)?;
+        kept.try_push(b'\n')?;
+        self.0.try_push(kept)
+    }
+
+    /// Write them to the end of `out`, a file's text.
+    pub(crate) fn write(&self, out: &mut Vec<u8>) -> Result<(), OutOfMemory> {
+        self.0
+            .iter()
+            .try_for_each(|line| out.try_extend_from_slice(line))
     }
 }
 
@@ -444,6 +475,14 @@ impl From<OutOfMemory> for BadEntry {
     }
 }
 
+/// When an entry whose date is `date` expires; none if it does not read.
+fn expiry(date: &[u8]) -> Option<i64> {
+    match date {
+        b"unlimited" => Some(UNLIMITED),
+        date => crate::date::parse(date).ok(),
+    }
+}
+
 /// `name` without one trailing dot.
 fn undotted(name: &[u8]) -> &[u8] {
     name.strip_suffix(b".").unwrap_or(name)
@@ -523,11 +562,8 @@ impl Hsts {
         if entry.expire.len() > MAX_DATE_LEN {
             return Err(BadEntry::Date);
         }
-        let expires = match entry.expire {
-            b"unlimited" => UNLIMITED,
-            // One that cannot be read has expired already.
-            date => crate::date::parse(date).unwrap_or(0),
-        };
+        // One that cannot be read has expired already.
+        let expires = expiry(entry.expire).unwrap_or(0);
         if expires <= now {
             return Ok(());
         }
@@ -545,10 +581,11 @@ impl Hsts {
     }
 
     /// Read the entries of the file at `path`, which once read whole is
-    /// the one written back; lines that cannot be read are passed over, and a file
-    /// that cannot be opened, or is a directory, adds nothing
-    /// (`hsts_load`). A file that cannot be read, or has a line longer
-    /// than C's buffer, fails.
+    /// the one written back; a line that cannot be read, or whose date
+    /// cannot, is no entry and is written back as it is, and a file that
+    /// cannot be opened, or is a directory, adds nothing (`hsts_load`). A
+    /// file that cannot be read, or has a line longer than C's buffer,
+    /// fails.
     pub fn load(&mut self, path: &[u8], now: i64) -> Result<(), LoadError> {
         let name = self.files.reading(path)?;
         let text = match read_file(path)? {
@@ -562,11 +599,12 @@ impl Hsts {
             if line.first() == Some(&b'#') || line.len() <= 1 {
                 continue;
             }
-            if let Some(entry) = file_line(line) {
-                match self.add(entry, now) {
+            match file_line(line).filter(|entry| expiry(entry.expire).is_some()) {
+                None => self.unread.keep(line)?,
+                Some(entry) => match self.add(entry, now) {
                     Ok(()) | Err(BadEntry::Date) => {}
                     Err(BadEntry::OutOfMemory) => return Err(LoadError::OutOfMemory),
-                }
+                },
             }
         }
         Ok(self.files.read(name, lines.end()?)?)
@@ -612,8 +650,8 @@ impl Hsts {
     }
 
     /// The text of the file the cache is written as, every entry a line
-    /// (`Curl_hsts_save`); one whose date `gmtime` cannot hold is left
-    /// out.
+    /// (`Curl_hsts_save`), then the lines that did not read; an entry whose
+    /// date `gmtime` cannot hold is left out.
     pub fn text(&self) -> Result<Vec<u8>, OutOfMemory> {
         let mut out = Vec::new();
         out.try_extend_from_slice(
@@ -629,6 +667,7 @@ impl Hsts {
                 out.try_extend_from_slice(part)?;
             }
         }
+        self.unread.write(&mut out)?;
         Ok(out)
     }
 
@@ -1051,6 +1090,35 @@ mod tests {
             };
             assert_eq!(hosts, kept, "{len} bytes, last {last}");
         }
+        std::fs::remove_file(&path).unwrap();
+    }
+
+    /// A file's lines that do not read, an entry's whose date is damaged or
+    /// one that is no entry, are written back as they were, each once
+    /// however often the file is read; an entry that expired goes.
+    #[test]
+    fn a_line_that_does_not_read_is_written_back() {
+        let path = std::env::temp_dir().join(format!("curl-core-unread-{}", std::process::id()));
+        let at = path.as_os_str().as_encoded_bytes();
+        let unread = "bad.example \"2099123x 10:00:00\"\n\
+                      cut.example \"20991231 10:0\n\
+                      new.example \"20991231 10:00:00\" 7\n";
+        let text = format!(
+            "# a comment\n\nold.example \"20010101 10:00:00\"\n{unread}one.example \"20991231 10:00:00\"\nlast"
+        );
+        std::fs::write(&path, text).unwrap();
+        let mut h = Hsts::default();
+        h.load(at, NOW).unwrap();
+        h.load(at, NOW).unwrap();
+        assert_eq!(names(&h).len(), 1);
+        assert!(!h.applies(b"bad.example", NOW));
+        assert_eq!(h.file(None), Some(at));
+        let saved = String::from_utf8(h.text().unwrap()).unwrap();
+        let lines: String = saved.split_inclusive('\n').skip(2).collect();
+        assert_eq!(
+            lines,
+            format!("one.example \"20991231 10:00:00\"\n{unread}last\n")
+        );
         std::fs::remove_file(&path).unwrap();
     }
 

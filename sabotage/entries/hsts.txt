@@ -266,3 +266,27 @@ features: test-util debug-hooks
         self.forgotten = true;
 --- new
         self.names.retain(|n| n != path);
+
+=== a line whose date does not read is taken for one that expired
+file: crates/curl-core/src/hsts.rs
+witness: curl-core hsts::tests::a_line_that_does_not_read_is_written_back
+--- old
+            match file_line(line).filter(|entry| expiry(entry.expire).is_some()) {
+--- new
+            match file_line(line) {
+
+=== the lines that did not read are left out of the file written
+file: crates/curl-core/src/hsts.rs
+witness: curl-core hsts::tests::a_line_that_does_not_read_is_written_back
+--- old
+            .try_for_each(|line| out.try_extend_from_slice(line))
+--- new
+            .try_for_each(|_| out.try_extend_from_slice(b""))
+
+=== a line that did not read is kept each time its file is
+file: crates/curl-core/src/hsts.rs
+witness: curl-core hsts::tests::a_line_that_does_not_read_is_written_back
+--- old
+        if self.0.iter().any(|l| l.strip_suffix(b"\n") == Some(line)) {
+--- new
+        if false {

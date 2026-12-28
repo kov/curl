@@ -5464,7 +5464,8 @@ makes one of its own. Which it uses is one value (`HstsUse`: off, its own, the s
 share's let go with its own if made since), changed only by these calls and the share's coming
 and going. The files named are the handle's (C's `state.hstslist`),
 surviving all this, and read into whichever cache it uses; with none they are not read
-(DIVERGENCE.md). Every use goes through `Easy::with_hsts` or `read_hsts`, under the share's
+(DIVERGENCE.md). A line of theirs that does not read is no entry, and is written back after the
+entries as it was (`UnreadLines`, which the alt-svc cache has too). Every use goes through `Easy::with_hsts` or `read_hsts`, under the share's
 mutex and untold; only the walk of the files, `Easy::with_hsts_told`, is told, `Single`, and
 that whenever the share keeps a cache, even with the handle using its own, as C's lock asks only
 what the share keeps. The application's reader and writer run out of the mutex: each entry a

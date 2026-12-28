@@ -173,7 +173,11 @@ fn unit1654_load_parse_save() {
          h2 example.org 80 h2 example.com 443 \"20190124 22:36:21\" 0 0\n\
          h2 example.net 80 h2 example.net 443 \"20190124 22:37:21\" 0 0\n\
          h2 test.se 443 h2 test2.se 443 \"20190124 22:37:21\" 0 0\n\
-         h2 test.se 443 h2 test3.se 443 \"20190124 22:36:21\" 0 0\n"
+         h2 test.se 443 h2 test3.se 443 \"20190124 22:36:21\" 0 0\n\
+         bad example.com 443 h3 shiny.example.com 8443 \"20191231 00:00:00\" 0 0\n\
+         h2 example.com 443 h3 ../../admin?x= 8443 \"20191231 00:00:00\" 0 0\n\
+         rubbish\n",
+        "then, where C drops them, the lines that did not read"
     );
 }
 
@@ -454,6 +458,27 @@ fn a_long_line_fails_and_a_directory_adds_nothing() {
     std::fs::write(&good.0, vec![b'x'; MAX_LINE + 1]).unwrap();
     assert_eq!(a.load(good.name(), NOW), Err(LoadError::TooLarge));
     assert_eq!(a.file(Some(good.name())), None);
+}
+
+/// A file's lines that do not read, damaged, with a date that does not or
+/// of a version not known, are written back as they were, each once however
+/// often the file is read; an alternative that expired goes.
+#[test]
+fn a_line_that_does_not_read_is_written_back() {
+    let good = "h1 a 1 h2 b 2 \"20991231 00:00:00\" 0 0\n";
+    let unread = "h1 a 1 h2 b 2 \"2099123x 00:00:00\" 0 0\n\
+                  h1 a 1 h2 b\n\
+                  h1 a 1 h9 b 2 \"20991231 00:00:00\" 0 0\n";
+    let old = "h1 a 1 h2 c 2 \"20010101 00:00:00\" 0 0\n";
+    let file = Temp::new("unread", format!("# c\n{old}{unread}{good}").as_bytes());
+    let mut a = AltSvc::default();
+    a.load(file.name(), NOW).unwrap();
+    a.load(file.name(), NOW).unwrap();
+    assert_eq!(a.file(None), Some(file.name()));
+    let saved = String::from_utf8(a.text().unwrap()).unwrap();
+    let lines: String = saved.split_inclusive('\n').skip(2).collect();
+    // An alternative is kept each time it is read, as in C.
+    assert_eq!(lines, format!("{good}{good}{unread}"));
 }
 
 /// A file's line: a host as long as C reads one is kept, one longer is

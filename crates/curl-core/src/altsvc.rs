@@ -7,7 +7,9 @@
 use curl_alloc::{OutOfMemory, TryVec as _};
 
 use crate::date::HttpDate;
-use crate::hsts::{FileText, LoadError, WholeFiles, file_lines, quoted_word, read_file};
+use crate::hsts::{
+    FileText, LoadError, UnreadLines, WholeFiles, file_lines, quoted_word, read_file,
+};
 use crate::save::CacheFile;
 
 /// The most entries kept: past it, the oldest goes (`MAX_ALTSVC_ENTRIES`).
@@ -140,6 +142,8 @@ pub struct AltSvc {
     entries: Vec<Entry>,
     /// The files whose every entry it was given.
     files: WholeFiles,
+    /// Their lines that did not read as one.
+    unread: UnreadLines,
     ctrl: AltSvcCtrl,
 }
 
@@ -148,6 +152,7 @@ impl Default for AltSvc {
         AltSvc {
             entries: Vec::new(),
             files: WholeFiles::default(),
+            unread: UnreadLines::default(),
             ctrl: AltSvcCtrl::DEFAULT,
         }
     }
@@ -275,8 +280,9 @@ impl AltSvc {
         Ok(self.files.read(name, lines.end()?)?)
     }
 
-    /// Keep a file's line, unless it cannot be read, names a version not
-    /// known, or has expired by `now` (`altsvc_add`):
+    /// Keep a file's line, unless it has expired by `now` (`altsvc_add`);
+    /// one that cannot be read, or names a version not known, is no entry
+    /// and is written back as it is:
     /// `h2 example.com 443 h3 shiny.example.com 8443 "20191231 10:00:00" 1 0`.
     fn add_line(&mut self, line: &[u8], now: i64) -> Result<(), OutOfMemory> {
         let mut c = Cursor::new(line);
@@ -307,15 +313,16 @@ impl AltSvc {
         let Some((src_alpn, src_host, src_port, dst_alpn, dst_host, dst_port, date, persist)) =
             field()
         else {
-            return Ok(());
+            return self.unread.keep(line);
         };
-        // One that cannot be read has expired already.
-        let expires = crate::date::parse(date).unwrap_or(0);
+        let Ok(expires) = crate::date::parse(date) else {
+            return self.unread.keep(line);
+        };
         if now >= expires {
             return Ok(());
         }
         let (Some(src_alpn), Some(dst_alpn)) = (Alpn::of(src_alpn), Alpn::of(dst_alpn)) else {
-            return Ok(());
+            return self.unread.keep(line);
         };
         let port = |n: i64| u16::try_from(n).expect("read no larger than 65535");
         self.create(
@@ -477,6 +484,7 @@ impl AltSvc {
                 out.try_extend_from_slice(part)?;
             }
         }
+        self.unread.write(&mut out)?;
         Ok(out)
     }
 
@@ -486,6 +494,7 @@ impl AltSvc {
         AltSvc {
             entries: Vec::new(),
             files: WholeFiles::default(),
+            unread: UnreadLines::default(),
             ctrl: self.ctrl,
         }
     }

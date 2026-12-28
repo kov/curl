@@ -14,7 +14,10 @@ use curl_core::tls::{
     Alpn, Chosen, ContextHandler, Farewell, Goodbye, Handshake, Kept, On, SharedKeyLog,
     TlsBackend as _, TlsIdentity, TlsIo, TlsPeer, TlsPeerKind, TlsSession as _,
 };
-use rcgen::{BasicConstraints, CertificateParams, DnType, IsCa, Issuer, KeyPair};
+use rcgen::{
+    BasicConstraints, CertificateParams, CertificateRevocationListParams, DnType, IsCa, Issuer,
+    KeyIdMethod, KeyPair, SerialNumber,
+};
 use rustls::pki_types::pem::PemObject as _;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer};
 use rustls::{ServerConfig, ServerConnection};
@@ -35,6 +38,27 @@ struct Pki {
     key: String,
     /// A client's certificate and key the CA signed, as PEM.
     client: (String, String),
+    issuer: Issuer<'static, KeyPair>,
+}
+
+impl Pki {
+    /// The CA's list of the certificates it revoked, as PEM: none of them,
+    /// the next list due as the year `due` starts.
+    fn revokes_none(&self, due: i32) -> Vec<u8> {
+        CertificateRevocationListParams {
+            this_update: rcgen::date_time_ymd(2020, 1, 1),
+            next_update: rcgen::date_time_ymd(due, 1, 1),
+            crl_number: SerialNumber::from(1),
+            issuing_distribution_point: None,
+            revoked_certs: Vec::new(),
+            key_identifier_method: KeyIdMethod::Sha256,
+        }
+        .signed_by(&self.issuer)
+        .unwrap()
+        .pem()
+        .unwrap()
+        .into_bytes()
+    }
 }
 
 fn pki(names: &[&str]) -> Pki {
@@ -67,6 +91,7 @@ fn pki(names: &[&str]) -> Pki {
         cert: cert.pem(),
         key: key.serialize_pem(),
         client: (client.pem(), client_key.serialize_pem()),
+        issuer,
     }
 }
 
@@ -302,6 +327,43 @@ fn a_server_not_vouched_for_fails_verification() {
     let wire = Wire::default();
     let r = shake(&mut s, &id, &mut kept, &wire, &mut server);
     assert_eq!(r, Ok(Handshake::Done), "{:#?}", kept.notes.0);
+}
+
+/// A revocation list serves until its next is due: one past that may lack
+/// a revocation since, and fails the handshake.
+#[test]
+#[cfg_attr(miri, ignore)]
+fn a_revocation_list_out_of_date_fails_verification() {
+    let pki = pki(&["localhost"]);
+    for (due, fine) in [(2099, true), (2021, false)] {
+        let path =
+            std::env::temp_dir().join(format!("curl-rustls-crl-{}-{due}", std::process::id()));
+        std::fs::write(&path, pki.revokes_none(due)).unwrap();
+        let (ca, crl) = (pki.ca.clone().into_bytes(), path.to_str().unwrap().into());
+        let id = identity(move |id| {
+            id.options.ca_blob = CaSetting::Given(ca);
+            id.options.crl_file = Some(crl);
+        });
+        let mut server = serve(&pki, &[]);
+        let mut s = session(&id, b"localhost", Alpn::None);
+        let mut kept = Kept::new();
+        let wire = Wire::default();
+        let r = shake(&mut s, &id, &mut kept, &wire, &mut server);
+        std::fs::remove_file(&path).unwrap();
+        let notes = &kept.notes.0;
+        if fine {
+            assert_eq!(r, Ok(Handshake::Done), "{notes:#?}");
+        } else {
+            // Not one of rustls-ffi's certificate errors.
+            assert_eq!(r, Err(ErrorKind::SslConnectError), "{notes:#?}");
+            assert!(
+                notes
+                    .iter()
+                    .any(|n| n.starts_with("fail: ") && n.contains("evocation")),
+                "{notes:#?}"
+            );
+        }
+    }
 }
 
 /// The peer's key must be the one pinned, by its hash or as a file of it,

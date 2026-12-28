@@ -297,6 +297,8 @@ impl crate::library::Rustls for Real {
         quiet(|| {
             let built = WebPkiServerVerifier::builder_with_provider(Arc::new(roots), provider())
                 .with_crls(crls.unwrap_or_default())
+                // One past its `nextUpdate` may lack a later revocation.
+                .enforce_revocation_expiration()
                 .build()
                 .map_err(map_verifier_builder_error)?;
             Ok(built as Arc<dyn ServerCertVerifier>)

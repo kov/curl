@@ -136,3 +136,11 @@ witness: curl-rustls tests::real::the_pinned_key_must_be_the_peer_s
 --- new
         let _ = cert;
         Some(leaf.as_ref().to_vec())
+
+=== a revocation list past its next update is used
+file: crates/curl-rustls/src/rustls.rs
+witness: curl-rustls tests::real::a_revocation_list_out_of_date_fails_verification
+--- old
+                .enforce_revocation_expiration()
+--- new
+                .allow_unknown_revocation_status()

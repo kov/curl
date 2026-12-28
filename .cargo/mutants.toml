@@ -1519,4 +1519,23 @@ exclude_re = [
     # Text OpenSSL holds decrypted is found by the look at the next byte
     # too, which this count only saves.
     'curl-openssl/src/ssl\.rs:.*: replace > with < in <impl TlsSession for Session>::unread$',
+    # wolfSSL's read gives 0 only for a connection closed, whose error is
+    # neither of this arm's: what it gives here is more or less than 0.
+    'curl-wolfssl/src/session\.rs:.*: replace > with >= in Session<W>::goodbye$',
+    # Room asked for ahead of the bytes, each push after it fallible and
+    # growing it by itself.
+    'curl-tool/src/sanitize\.rs:.*: replace \+ with [-*] in rename_if_reserved$',
+    'curl-core/src/hsts\.rs:.*: replace \+ with [-*] in UnreadLines::keep$',
+    # An address's debug form, which nothing prints.
+    'curl-core/src/options/mod\.rs:.*: replace <impl std::fmt::Debug for ClientIp>::fmt -> std::fmt::Result with Ok\(Default::default\(\)\)$',
+    # Windows' own `open`: not built elsewhere, where the other's mutant
+    # does not compile. The tests that save a file run on Windows.
+    'curl-core/src/save\.rs:.*: replace Replacing::open -> Result<Replacing, SaveError> with Ok\(Default::default\(\)\)$',
+    # Only a protocol's goodbye that awaits an answer sets `once`, and a
+    # connection whose protocol says one has no session to say another. (By
+    # column: the guard on the session's goodbye, not the layers'.)
+    'curl-core/src/conn/shutdown\.rs:\d+:58: replace match guard self\.once with false in Shutting::run_once$',
+    # A listing is matched only for FTP, which has no RTP: of this arm's
+    # kinds it is given the body alone.
+    'curl-core/src/deliver/give\.rs:.*: replace match guard kind == OutKind::Body with true in give_piece$',
 ]

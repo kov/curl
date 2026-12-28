@@ -207,6 +207,9 @@ struct Tunnel {
     /// its chunks have room for.
     send: ChunkQueue,
     closed: bool,
+    /// The proxy ended it, as it does when the origin closed: nothing
+    /// more comes, though the stream is closed only once we end it too.
+    ended: bool,
     /// The code it closed with, and whether the proxy reset it.
     error: H2Error,
     reset: bool,
@@ -222,6 +225,7 @@ impl Tunnel {
             recv: HeldBytes::default(),
             send: ChunkQueue::new(CHUNK, SEND_CHUNKS),
             closed: false,
+            ended: false,
             error: H2Error::NO_ERROR,
             reset: false,
         }
@@ -278,10 +282,14 @@ impl Tunnel {
                     Err(OutOfMemory) => Heard::Failed,
                 }
             }
-            Event::HeadersDone { ref stream, .. } => {
+            Event::HeadersDone {
+                ref stream,
+                end_stream,
+            } => {
                 if !ours(stream) {
                     return Ok(Heard::Failed);
                 }
+                self.ended |= end_stream;
                 let Some(answer) = &self.answer else {
                     return Ok(Heard::Failed);
                 };
@@ -317,8 +325,14 @@ impl Tunnel {
                 Heard::Fine
             }
             Event::WindowUpdate { stream: None } => Heard::Fine,
-            Event::DataEnd { ref stream }
-            | Event::WindowUpdate {
+            Event::DataEnd { ref stream } => {
+                if !ours(stream) {
+                    return Ok(Heard::Failed);
+                }
+                self.ended = true;
+                Heard::Fine
+            }
+            Event::WindowUpdate {
                 stream: Some(ref stream),
             } => {
                 if ours(stream) {
@@ -894,7 +908,9 @@ impl Part<Below<'_>> for H2Proxy {
             || below.data_pending()
     }
 
-    /// Alive while the layers below are and the session is not over: what
+    /// Alive while the layers below are, the session is not over and the
+    /// tunnel's stream carries both ways still, as a socket the peer
+    /// closed is not alive though it could be written to: what
     /// an idle connection was sent, the proxy's frames, is read; input is
     /// pending where the tunnel holds data the origin sent; the answer is
     /// traced (`cf_h2_proxy_is_alive`).
@@ -902,7 +918,11 @@ impl Part<Below<'_>> for H2Proxy {
         let answer = if self.session.ended().is_some() {
             Alive::Dead
         } else {
-            self.connisalive(cx, below)
+            match self.connisalive(cx, below) {
+                // Asked once what waited was read: it may say so.
+                Alive::Alive { .. } if self.tunnel_over() => Alive::Dead,
+                answer => answer,
+            }
         };
         let (alive, pending) = match answer {
             Alive::Dead => (false, false),
@@ -1078,6 +1098,22 @@ impl H2Proxy {
             },
             other => other,
         }
+    }
+
+    /// The tunnel's stream is ended, closed or reset, or one the proxy
+    /// said by GOAWAY that it will not serve.
+    fn tunnel_over(&self) -> bool {
+        let Tunnel {
+            stream,
+            closed,
+            ended,
+            reset,
+            ..
+        } = self.tunnel;
+        let refused = self
+            .goaway
+            .is_some_and(|last| stream.is_some_and(|s| last.0 < s.0));
+        closed || ended || reset || refused
     }
 
     /// The tunnel holds data the origin sent, which an idle connection to

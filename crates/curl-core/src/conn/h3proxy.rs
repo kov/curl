@@ -53,6 +53,9 @@ pub(crate) enum TunnelState {
 #[derive(Debug)]
 struct Tunnel {
     life: Life,
+    /// The proxy ended it, as it does when the origin closed: nothing
+    /// more comes, though the stream closes only once we end it too.
+    ended: bool,
     state: TunnelState,
     answer: Answering,
     /// Its DATA, not read by the layer above yet.
@@ -112,6 +115,7 @@ impl Tunnel {
     fn new() -> Tunnel {
         Tunnel {
             life: Life::Unopened,
+            ended: false,
             state: TunnelState::Init,
             answer: Answering::Waiting,
             recv: HeldBytes::default(),
@@ -318,9 +322,11 @@ impl Tunnel {
             // no known one (`cb_recv_stream_data`).
             // A tunnel ended by the peer is not reset for what it still
             // sends (`cf-ngtcp2-proxy.c` sets no `end_stream`).
-            StreamEvent::SendEnded
-            | StreamEvent::PeerEnded { .. }
-            | StreamEvent::SendReset { .. } => Heard::Fine,
+            StreamEvent::PeerEnded { .. } => {
+                self.ended |= ours;
+                Heard::Fine
+            }
+            StreamEvent::SendEnded | StreamEvent::SendReset { .. } => Heard::Fine,
             StreamEvent::QuicReset { .. } | StreamEvent::Consumed(_) | StreamEvent::ReadFailed => {
                 Heard::Fine
             }
@@ -753,8 +759,9 @@ impl Part<Below<'_>> for H3Proxy {
         self.origin_data_held() || below.data_pending()
     }
 
-    /// Alive while the connection may be used, its socket is, and what
-    /// waits on it reads (`Curl_cf_ngtcp2_cmn_conn_is_alive`); input is
+    /// Alive while the connection may be used, its socket is, what waits
+    /// on it reads (`Curl_cf_ngtcp2_cmn_conn_is_alive`), and the tunnel's
+    /// stream carries both ways still, as the HTTP/2 tunnel's; input is
     /// pending exactly when the tunnel holds data, which a connection to
     /// be reused must not have, as the HTTP/2 tunnel's is.
     fn is_alive(&mut self, cx: &mut dyn LayerCx, mut below: Below<'_>) -> Alive {
@@ -777,6 +784,8 @@ impl Part<Below<'_>> for H3Proxy {
             alive => alive,
         };
         match alive {
+            // Asked once what waited was read: it may say so.
+            Alive::Alive { .. } if self.tunnel.ended || self.tunnel_closed() => Alive::Dead,
             Alive::Alive { .. } => Alive::Alive {
                 input_pending: self.origin_data_held(),
             },

@@ -676,6 +676,30 @@ fn a_tunnel_holding_the_origin_s_data_has_input_pending() {
     }
 }
 
+/// An idle tunnel whose stream the proxy ended or closed is dead though
+/// its connection goes on, as the HTTP/2 tunnel's; another stream's end
+/// is none of its own.
+#[test]
+fn a_tunnel_whose_stream_is_over_is_dead() {
+    let reset = std::cell::Cell::new(false);
+    for (stream, event, dead) in [
+        (0, StreamEvent::PeerEnded { reset: &reset }, true),
+        (4, StreamEvent::PeerEnded { reset: &reset }, false),
+        (0, StreamEvent::Closed(H3Error::NO_ERROR), true),
+        (4, StreamEvent::Closed(H3Error::NO_ERROR), false),
+    ] {
+        let script = Script::new();
+        let (mut p, _clock) = proxy(&script);
+        p.tunnel.life = open(0, false);
+        let mut notes = Notes::default();
+        p.tunnel.heard(&mut notes, StreamId(stream), &event);
+        let socket = Scripted::default();
+        let mut layers: [Box<dyn Layer>; 1] = [Box::new(Under { pending: false })];
+        let alive = p.is_alive(&mut notes, Below::new(&mut layers, &socket));
+        assert_eq!(alive == Alive::Dead, dead, "{stream} {event:?}");
+    }
+}
+
 /// A layer that counts the times it is asked to keep its connection up.
 #[derive(Debug, Default)]
 struct Kept(Arc<std::sync::atomic::AtomicUsize>);

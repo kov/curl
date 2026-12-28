@@ -298,6 +298,76 @@ fn a_tunnel_holding_the_origin_s_data_has_input_pending() {
     }
 }
 
+/// An idle tunnel whose stream the proxy ended, closed, reset or refused
+/// is dead though its session goes on, as a socket the origin closed is,
+/// so that no transfer is sent into it. C's is alive, and the first send
+/// over it fails.
+#[test]
+fn a_tunnel_whose_stream_is_over_is_dead() {
+    use crate::conn::quic::tests::Scripted;
+    use crate::tls::Notes;
+    let stream = StreamId(1);
+    let no_error = H2Error::NO_ERROR;
+    let cancel = H2Error(8);
+    for (event, dead) in [
+        (
+            Event::WindowUpdate {
+                stream: Some(stream),
+            },
+            false,
+        ),
+        (Event::DataEnd { stream }, true),
+        (
+            Event::HeadersDone {
+                stream,
+                end_stream: true,
+            },
+            true,
+        ),
+        (
+            Event::HeadersDone {
+                stream,
+                end_stream: false,
+            },
+            false,
+        ),
+        (
+            Event::Closed {
+                stream,
+                error: no_error,
+            },
+            true,
+        ),
+        (
+            Event::Reset {
+                stream,
+                error: cancel,
+            },
+            true,
+        ),
+    ] {
+        let mut p = H2Proxy::open(&crate::http2::fake::FakeH2, 100).unwrap();
+        p.tunnel.state = TunnelState::Established;
+        p.tunnel.stream = Some(stream);
+        p.tunnel.answer = Some(Answer::new(200));
+        assert_eq!(p.tunnel.heard(&event), Ok(Heard::Fine));
+        let socket = Scripted::default();
+        let mut layers: [Box<dyn Layer>; 1] = [Box::new(Under)];
+        let alive = p.is_alive(&mut Notes::default(), Below::new(&mut layers, &socket));
+        assert_eq!(alive == Alive::Dead, dead, "{event:?}");
+    }
+    for (last, dead) in [(0, true), (1, false)] {
+        let mut p = H2Proxy::open(&crate::http2::fake::FakeH2, 100).unwrap();
+        p.tunnel.state = TunnelState::Established;
+        p.tunnel.stream = Some(stream);
+        p.goaway = Some(StreamId(last));
+        let socket = Scripted::default();
+        let mut layers: [Box<dyn Layer>; 1] = [Box::new(Under)];
+        let alive = p.is_alive(&mut Notes::default(), Below::new(&mut layers, &socket));
+        assert_eq!(alive == Alive::Dead, dead, "last {last}");
+    }
+}
+
 /// A read has data pending where the session's input holds bytes, or an
 /// established tunnel holds what the origin sent; what a tunnel not yet
 /// established holds is the proxy's answer, which no read gives

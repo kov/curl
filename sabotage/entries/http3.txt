@@ -2050,3 +2050,12 @@ features: test-util,debug-hooks
 reset.set(!s.send_closed && s.status >= 300)
 --- new
 reset.set(!s.send_closed)
+
+=== an idle HTTP/3 proxy tunnel the proxy ended is alive
+file: crates/curl-core/src/conn/h3proxy.rs
+witness: curl-core conn::h3proxy::tests::a_tunnel_whose_stream_is_over_is_dead
+features: test-util
+--- old
+                self.ended |= ours;
+--- new
+                self.ended |= false && ours;

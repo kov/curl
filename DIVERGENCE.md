@@ -1479,6 +1479,13 @@ All tests are in `crates/curl-core/src/proto/ftp/tests.rs`.
 
 ## Connections C keeps mid-exchange
 
+- **A connection through an HTTP/2 or HTTP/3 proxy whose tunnel has ended is not reused.** A
+  proxy ends the tunnel's stream when the origin closes its connection. The connection to the
+  proxy lives on, and C asks only after that one (`cf_h2_proxy_is_alive`,
+  `Curl_cf_ngtcp2_cmn_conn_is_alive`), so the next transfer takes a connection whose origin is
+  gone, and fails or is made again. Here it is dead, as a socket its peer closed is. Not run
+  on C. Pinned by `a_tunnel_whose_stream_is_over_is_dead`
+  (`crates/curl-core/src/conn/h2proxy/tests.rs` and `crates/curl-core/src/conn/h3proxy/tests.rs`).
 - **A connection whose protocol is mid-exchange is closed, not kept.** As a request ends, its
   connection is asked where its exchange stands (`LineConn::rest`). One with a ping-pong
   command partly sent or its reply owed, or an SSH state machine short of its stop, closes, whichever exit left it so; a libssh2 machine a failure stopped where it would let go a file or a channel that was never opened owes nothing, and is kept. C keeps such a connection unless that

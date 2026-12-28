@@ -1804,3 +1804,12 @@ witness: curl-core conn::h2proxy::tests::a_tunnel_s_goodbye_ends_with_its_proxy_
             Ok(()) if self.conn_closed || self.over() => Ok(Parting::Done),
 --- new
             Ok(()) if self.over() => Ok(Parting::Done),
+
+=== an idle HTTP/2 proxy tunnel the proxy ended is alive
+file: crates/curl-core/src/conn/h2proxy.rs
+witness: curl-core conn::h2proxy::tests::a_tunnel_whose_stream_is_over_is_dead
+features: test-util
+--- old
+        closed || ended || reset || refused
+--- new
+        closed || (ended && reset) || reset || refused

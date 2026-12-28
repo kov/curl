@@ -1915,6 +1915,7 @@ fn the_library_is_told_of_early_data_only_where_it_may_go() {
         let calls = &lib.w().calls;
         let told: Vec<_> = calls.iter().filter(|c| c.starts_with("session(")).collect();
         assert_eq!(told, [flags], "quic {quic}, early {early}");
+        assert_eq!(s.deferred().is_some(), early && !quic);
         let resumed = calls.iter().any(|c| c.starts_with("set_data("));
         assert!(resumed, "{calls:#?}");
     }

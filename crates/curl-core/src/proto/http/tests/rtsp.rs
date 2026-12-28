@@ -537,6 +537,37 @@ fn rtp_that_comes_during_a_pause_is_held() {
     }
 }
 
+/// An RTP message held before any of it was given is whole: it goes to an
+/// interleave handler set during the pause, and not to the write handler.
+#[test]
+fn an_rtp_message_held_whole_goes_to_the_handler_set_since() {
+    let reply = b"RTSP/1.0 200 OK\r\nCSeq: 1\r\n\
+                  Transport: RTP/AVP/TCP;interleaved=0-1\r\nContent-Length: 1\r\n\r\n\
+                  $\x00\x00\x02ab$\x01\x00\x02XYZ";
+    let (mut m, _talk) = rtsp_server(&[reply], false, usize::MAX);
+    let (pauses, since) = (PausesFirst::default(), Rtp::default());
+    let mut e = Easy::new();
+    let o = e.options_mut();
+    o.set_url(Some(format!("rtsp://127.0.0.1:{PORT}/s").as_bytes()))
+        .unwrap();
+    o.limits.total = crate::time::TimeLimit::from_millis(10_000);
+    o.callbacks.write = Some(Handler::write(pauses.clone()).unwrap());
+    let id = m.add(Box::new(e), (), &mut NoEvents).unwrap();
+    while pauses.0.got().is_empty() {
+        let ended = crate::multi::drive_round(&mut m, id, &mut NoEvents).unwrap();
+        assert_eq!(ended, None);
+    }
+    let mut easy = m.easy_mut(id).unwrap();
+    let small = &mut easy.options_mut().small;
+    small.make_mut().unwrap().interleave = Some(Handler::write(since.clone()).unwrap());
+    m.pause(id, crate::deliver::PauseRequest::CONT, &mut NoEvents)
+        .unwrap();
+    let ended = drive_to_completion(&mut m, id, &mut NoEvents).unwrap();
+    assert_eq!(ended, Ok(()));
+    assert_eq!(pauses.0.got(), [&b"$\x00\x00\x02ab"[..], b"Z"]);
+    assert_eq!(since.got(), [&b"$\x01\x00\x02XY"[..]]);
+}
+
 /// An interleave handler set from inside the write handler's first piece of
 /// an RTP message gets the messages after it, whole, and none of its rest.
 #[test]

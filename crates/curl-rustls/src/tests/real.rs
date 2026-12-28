@@ -261,6 +261,21 @@ fn a_session_talks_to_a_rustls_server() {
         }
     }
     assert_eq!(text, b"HTTP/1.1 200 OK\r\n");
+    // Read whole, nothing of it is left, also by a read that it fills and
+    // that cannot tell; read in part, the rest is.
+    let mut left = |s: &mut Session<Real>, room: usize| {
+        let mut buf = [0u8; 64];
+        TlsIo::testing(&id, b"localhost", &mut kept, &wire, |io| {
+            let _ = s.recv(io, &mut buf[..room]);
+            s.unread(io)
+        })
+    };
+    assert!(!left(&mut s, 64));
+    server.writer().write_all(b"more").unwrap();
+    carry(&wire, &mut server);
+    assert!(left(&mut s, 1));
+    assert!(left(&mut s, 1));
+    assert!(!left(&mut s, 2));
     // The goodbye: ours goes, the server's comes back.
     let r = TlsIo::testing(&id, b"localhost", &mut kept, &wire, |io| {
         s.shutdown(io, Goodbye::Mutual)

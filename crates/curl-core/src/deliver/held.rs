@@ -271,6 +271,18 @@ mod tests {
         assert_eq!(h.front(), Some((OutKind::Body, &b"cdefgh"[..])));
     }
 
+    /// An RTP message none of which was taken is whole still; once some
+    /// was, what is left is the rest of one, which its handler alone gets.
+    #[test]
+    fn an_rtp_message_partly_delivered_is_the_rest_of_one() {
+        let mut h = HeldOutput::default();
+        h.append(OutKind::Rtp, b"$\x00\x00\x01a").unwrap();
+        h.consume(0);
+        assert_eq!(h.front(), Some((OutKind::Rtp, &b"$\x00\x00\x01a"[..])));
+        h.consume(4);
+        assert_eq!(h.front(), Some((OutKind::RtpRest, &b"a"[..])));
+    }
+
     #[test]
     fn at_most_64_mib_is_held_counting_what_is_left() {
         let mut h = HeldOutput::default();

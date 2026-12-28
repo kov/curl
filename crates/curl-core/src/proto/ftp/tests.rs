@@ -9614,6 +9614,33 @@ fn a_data_connection_is_made_in_the_control_connection_s_scope() {
     assert!(said.contains(&data), "{said}");
 }
 
+/// The scope a control connection's socket is in is the server's, unless
+/// it goes through a proxy, whose own scope is none of the server's.
+#[test]
+fn a_proxy_s_scope_is_not_the_server_s() {
+    use std::net::{Ipv6Addr, SocketAddrV6};
+    let ip = Ipv6Addr::new(0xfe80, 0, 0, 0, 0, 0, 0, 1);
+    for (tunnels, scope) in [(false, std::num::NonZeroU32::new(4)), (true, None)] {
+        let origin =
+            crate::conn::Peer::new(crate::conn::Scheme::HTTP, b"f.test".to_vec(), PORT, None);
+        let control = super::Control {
+            route: crate::conn::NetRoute {
+                origin: curl_alloc::TryArc::try_new(origin).unwrap(),
+                via: None,
+                proxy: None,
+                tls: None,
+                cold: None,
+            },
+            number: crate::conn::ConnNumber::for_tests(0),
+            remote: None,
+            remote_addr: Some(SocketAddrV6::new(ip, PORT, 0, 4).into()),
+            local: None,
+            tunnels,
+        };
+        assert_eq!(control.scope(), scope, "tunnels {tunnels}");
+    }
+}
+
 /// The data connection goes where the control connection went when it was
 /// the resolver, or a local interface, that gave the server's address its
 /// scope: no zone in the URL says it.

@@ -832,6 +832,7 @@ fn the_stapled_status_is_asked_for_and_checked_under_verifystatus() {
             Stapled::SingleUnparsed,
             "failed to parse OCSP response for peer cert",
         ),
+        (Stapled::Unverified, "OCSP response verification failed"),
         (
             Stapled::Status(sys::GNUTLS_OCSP_CERT_REVOKED as u32),
             "peer certificate is revoked",

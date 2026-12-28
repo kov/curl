@@ -949,6 +949,9 @@ impl library::Session for Session {
         if rc < 0 {
             return Stapled::SingleUnparsed;
         }
+        if status == sys::GNUTLS_OCSP_CERT_GOOD as c_uint && !self.vouched(&resp, cert) {
+            return Stapled::Unverified;
+        }
         Stapled::Status(status)
     }
 
@@ -978,6 +981,81 @@ impl library::Session for Session {
         // borrowed from `self`, it lives while the loan does.
         unsafe { curl_core::tls::LentQuicTls::new(self.native()) }
     }
+}
+
+impl Session {
+    /// Whether `resp`, the status the peer stapled for `cert`, its own, is
+    /// in date and signed for the certificate's issuer.
+    ///
+    /// The library checks a status, its dates among it, as it verifies the
+    /// peer, which is done here again for its answer on the status alone,
+    /// as the peer may not have been verified. The issuer is the one whose
+    /// key signed the certificate.
+    fn vouched(&self, resp: &Ocsp, cert: &Cert) -> bool {
+        use crate::library::{Cert as _, Gnutls as _, Session as _};
+        // What the peer's verification says is `verify_cert`'s to weigh.
+        if self.verify_peers().is_err() {
+            return false;
+        }
+        // SAFETY: the session, and no flags.
+        if unsafe { sys::gnutls_ocsp_status_request_is_checked(self.s(), 0) } == 0 {
+            return false;
+        }
+        let shown = self.peers().into_iter().flatten().any(|der| {
+            Real.cert().is_ok_and(|mut issuer| {
+                issuer.import(der, Format::Der) == 0 && signed_for(resp, cert, issuer.0.as_ptr())
+            })
+        });
+        shown
+            || self
+                .trusted_issuer(cert)
+                .is_some_and(|issuer| signed_for(resp, cert, issuer))
+    }
+
+    /// The issuer of `cert` among the certificates the session trusts, by
+    /// name; the credentials' own, which live as long as the session.
+    fn trusted_issuer(&self, cert: &Cert) -> Option<sys::gnutls_x509_crt_t> {
+        let mut creds = ptr::null_mut();
+        // SAFETY: the session, and a pointer to fill in with the
+        // credentials it was given, which it does not own.
+        let rc = unsafe {
+            sys::gnutls_credentials_get(self.s(), sys::GNUTLS_CRD_CERTIFICATE, &mut creds)
+        };
+        if rc < 0 || creds.is_null() {
+            return None;
+        }
+        let mut issuer = ptr::null_mut();
+        // SAFETY: the certificate credentials, the certificate, and a
+        // pointer to fill in with one of the credentials' own, as no flag
+        // asks for a copy.
+        let rc = unsafe {
+            sys::gnutls_certificate_get_issuer(creds.cast(), cert.0.as_ptr(), &mut issuer, 0)
+        };
+        (rc >= 0 && !issuer.is_null()).then_some(issuer)
+    }
+}
+
+/// Whether `issuer`'s key signed `cert`, and `issuer`, or one it lets sign
+/// statuses, signed `resp`. When either certificate is valid is not asked:
+/// that is the peer's verification's.
+///
+/// `issuer` is a live certificate, made here or the credentials' own.
+fn signed_for(resp: &Ocsp, cert: &Cert, issuer: sys::gnutls_x509_crt_t) -> bool {
+    let flags = sys::GNUTLS_VERIFY_ALLOW_X509_V1_CA_CRT
+        | sys::GNUTLS_VERIFY_DISABLE_TIME_CHECKS
+        | sys::GNUTLS_VERIFY_DISABLE_TRUSTED_TIME_CHECKS;
+    let mut status: c_uint = 0;
+    // SAFETY: two live certificates, the second as a list of one, and the
+    // status to fill in.
+    let rc =
+        unsafe { sys::gnutls_x509_crt_verify(cert.0.as_ptr(), &issuer, 1, flags, &mut status) };
+    if rc < 0 || status != 0 {
+        return false;
+    }
+    let mut why: c_uint = 0;
+    // SAFETY: the response, the issuer, and the reasons to fill in.
+    let rc = unsafe { sys::gnutls_ocsp_resp_verify_direct(resp.0, issuer, &mut why, 0) };
+    rc >= 0 && why == 0
 }
 
 /// An OCSP response the library made, deinitialised as it goes.
@@ -1184,17 +1262,21 @@ impl library::Cert for Cert {
 mod tests {
     use curl_alloc::TryArc;
     use curl_core::conn::io::Recv;
-    use curl_core::options::{ColdGroup as _, TlsOptions};
+    use curl_core::error::ErrorKind;
+    use curl_core::options::{CaSetting, ColdGroup as _, TlsOptions};
     use curl_core::tls::{
         Alpn, CaDefaults, Kept, Shaken, TlsIdentity, TlsIo, TlsOrigin, TlsPeer, TlsPeerKind,
         TlsSession as _, TlsShared, Wire,
     };
     use openssl::asn1::Asn1Time;
+    use openssl::bn::BigNum;
     use openssl::ec::{EcGroup, EcKey};
     use openssl::hash::MessageDigest;
     use openssl::nid::Nid;
-    use openssl::pkey::PKey;
+    use openssl::pkey::{PKey, Private};
+    use openssl::sign::Signer;
     use openssl::ssl::{Ssl, SslContext, SslMethod, SslStream, SslVersion};
+    use openssl::x509::extension::BasicConstraints;
     use openssl::x509::{X509, X509Name};
 
     use super::*;
@@ -1350,5 +1432,269 @@ mod tests {
             });
             assert_eq!(valid, Some(7200), "{version:?}: {:#?}", kept.notes.0);
         }
+    }
+    /// A key, and a certificate of it for `name`, signed by `issuer` or by
+    /// itself.
+    fn issue(
+        name: &str,
+        serial: u32,
+        issuer: Option<&(PKey<Private>, X509)>,
+    ) -> (PKey<Private>, X509) {
+        let key = PKey::from_ec_key(
+            EcKey::generate(&EcGroup::from_curve_name(Nid::X9_62_PRIME256V1).unwrap()).unwrap(),
+        )
+        .unwrap();
+        let mut subject = X509Name::builder().unwrap();
+        subject.append_entry_by_text("CN", name).unwrap();
+        let subject = subject.build();
+        let mut cert = X509::builder().unwrap();
+        cert.set_version(2).unwrap();
+        cert.set_serial_number(&BigNum::from_u32(serial).unwrap().to_asn1_integer().unwrap())
+            .unwrap();
+        cert.set_subject_name(&subject).unwrap();
+        cert.set_issuer_name(issuer.map_or(&subject, |(_, c)| c.subject_name()))
+            .unwrap();
+        cert.set_pubkey(&key).unwrap();
+        // The tests' clock is at 0, the library's is not: good by either.
+        cert.set_not_before(&Asn1Time::from_unix(0).unwrap())
+            .unwrap();
+        cert.set_not_after(&Asn1Time::days_from_now(30).unwrap())
+            .unwrap();
+        if issuer.is_none() {
+            let ca = BasicConstraints::new().critical().ca().build().unwrap();
+            cert.append_extension(ca).unwrap();
+        }
+        cert.sign(issuer.map_or(&key, |(k, _)| k), MessageDigest::sha256())
+            .unwrap();
+        (key, cert.build())
+    }
+
+    /// The content of the DER element `der` starts with, as its place in it.
+    fn element(der: &[u8]) -> std::ops::Range<usize> {
+        let short = usize::from(der[1]);
+        let (head, len) = match short.checked_sub(0x80) {
+            None => (2, short),
+            Some(n) => (
+                2 + n,
+                der[2..2 + n]
+                    .iter()
+                    .fold(0, |len, &b| len << 8 | usize::from(b)),
+            ),
+        };
+        head..head + len
+    }
+
+    /// `status`, as `ca` signed it, issued in 2020 and good until 2021, and
+    /// signed again.
+    fn backdated(mut status: Vec<u8>, ca: &PKey<Private>) -> Vec<u8> {
+        // The response's status, then its type and the response itself in
+        // an octet string.
+        let mut at = element(&status).start;
+        at += element(&status[at..]).end;
+        at += element(&status[at..]).start;
+        at += element(&status[at..]).start;
+        at += element(&status[at..]).end;
+        at += element(&status[at..]).start;
+        at += element(&status[at..]).start;
+        // What is signed, how, and the signature, after a bit string's
+        // count of unused bits.
+        let signed = at..at + element(&status[at..]).end;
+        let how = signed.end + element(&status[signed.end..]).end;
+        let bits = element(&status[how..]);
+        let signature = how + bits.start + 1..how + bits.end;
+        // When it was made, issued, and is good until: `YYYY...Z` each.
+        let times: Vec<usize> = (signed.start..=signed.end - 17)
+            .filter(|&i| status[i..].starts_with(&[0x18, 0x0f]) && status[i + 16] == b'Z')
+            .collect();
+        assert_eq!(times.len(), 3);
+        status[times[1] + 2..][..4].copy_from_slice(b"2020");
+        status[times[2] + 2..][..4].copy_from_slice(b"2021");
+        // A signature's length varies: until one takes the other's place.
+        for _ in 0..1000 {
+            let mut signer = Signer::new(MessageDigest::sha256(), ca).unwrap();
+            let new = signer.sign_oneshot_to_vec(&status[signed.clone()]).unwrap();
+            if new.len() == signature.len() {
+                status[signature].copy_from_slice(&new);
+                return status;
+            }
+        }
+        panic!("no signature of {} bytes", signature.len());
+    }
+
+    /// The status the `openssl` command's responder gives of `cert`, which
+    /// `ca` issued: good, or `revoked`, and signed by `signer`.
+    fn status(
+        tag: &str,
+        cert: &X509,
+        ca: &X509,
+        signer: &(PKey<Private>, X509),
+        revoked: bool,
+    ) -> Vec<u8> {
+        let file = |name: &str, bytes: &[u8]| {
+            let path = std::env::temp_dir().join(format!(
+                "curl-gnutls-status-{}-{tag}-{name}",
+                std::process::id()
+            ));
+            std::fs::write(&path, bytes).unwrap();
+            path.into_os_string().into_string().unwrap()
+        };
+        let cert = file("cert.pem", &cert.to_pem().unwrap());
+        let ca = file("ca.pem", &ca.to_pem().unwrap());
+        let signer_cert = file("signer.pem", &signer.1.to_pem().unwrap());
+        let signer_key = file("signer.key", &signer.0.private_key_to_pem_pkcs8().unwrap());
+        let line = if revoked {
+            "R\t400101000000Z\t240101000000Z\t02\tunknown\t/CN=example.com\n"
+        } else {
+            "V\t400101000000Z\t\t02\tunknown\t/CN=example.com\n"
+        };
+        let index = file("index.txt", line.as_bytes());
+        let (req, resp) = (file("req.der", b""), file("resp.der", b""));
+        let asks = ["-issuer", &ca, "-cert", &cert, "-no_nonce", "-reqout", &req];
+        let answers = [
+            "-index",
+            &index,
+            "-rsigner",
+            &signer_cert,
+            "-rkey",
+            &signer_key,
+            "-CA",
+            &ca,
+            "-reqin",
+            &req,
+            "-respout",
+            &resp,
+            "-ndays",
+            "5",
+        ];
+        for args in [&asks[..], &answers[..]] {
+            let out = std::process::Command::new("openssl")
+                .arg("ocsp")
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "{out:?}");
+        }
+        let status = std::fs::read(&resp).unwrap();
+        for f in [cert, ca, signer_cert, signer_key, index, req, resp] {
+            std::fs::remove_file(f).unwrap();
+        }
+        status
+    }
+
+    /// A stapled status counts only if it verifies, whether or not the peer
+    /// is verified: signed for whoever's key signed the peer's certificate,
+    /// and in date.
+    #[test]
+    #[cfg_attr(miri, ignore = "calls GnuTLS")]
+    fn a_stapled_status_counts_only_if_it_verifies() {
+        let ca = issue("a CA", 1, None);
+        let own = issue("example.com", 2, Some(&ca));
+        let stranger = issue("a CA", 1, None);
+        let of = |tag, signer, revoked| status(tag, &own.1, &ca.1, signer, revoked);
+        let good = of("good", &ca, false);
+        let revoked = of("revoked", &ca, true);
+        let forged = of("forged", &stranger, false);
+        let old = backdated(good.clone(), &ca.0);
+        const FAILED: &str = "OCSP response verification failed";
+        let trusted = std::env::temp_dir().join(format!("curl-gnutls-ca-{}", std::process::id()));
+        std::fs::write(&trusted, ca.1.to_pem().unwrap()).unwrap();
+        // The status, the CA shown after the peer's certificate, whether
+        // the peer is verified, and what is said of the failure.
+        for (name, status, shown, verify, why) in [
+            ("good", &good, Some(&ca.1), false, None),
+            ("good, verified", &good, Some(&ca.1), true, None),
+            ("good, CA not shown", &good, None, true, None),
+            ("good, issuer unknown", &good, None, false, Some(FAILED)),
+            (
+                "revoked",
+                &revoked,
+                Some(&ca.1),
+                false,
+                Some("peer certificate is revoked"),
+            ),
+            ("forged", &forged, Some(&ca.1), false, Some(FAILED)),
+            (
+                "forged, its CA shown",
+                &forged,
+                Some(&stranger.1),
+                false,
+                Some(FAILED),
+            ),
+            (
+                "forged, its CA shown, verified",
+                &forged,
+                Some(&stranger.1),
+                true,
+                Some(FAILED),
+            ),
+            ("out of date", &old, Some(&ca.1), false, Some(FAILED)),
+        ] {
+            let mut id = TlsIdentity::for_tests(
+                verify,
+                false,
+                TlsOptions::NONE,
+                CaDefaults::NONE,
+                TlsOrigin::First,
+            );
+            id.options.verify_status = true;
+            id.options.ca_file = CaSetting::Given(trusted.to_str().unwrap().as_bytes().to_vec());
+            let id = TryArc::try_new(id).unwrap();
+            let peer = TlsPeer {
+                name: b"example.com",
+                kind: TlsPeerKind::Name,
+                port: 443,
+                early_data: false,
+                ech_configs: None,
+            };
+            let mut client = crate::session::Session::new(
+                &Real,
+                &id,
+                &peer,
+                Alpn::Http11,
+                &TlsShared::testing(),
+                None,
+            )
+            .unwrap();
+            let wire = Wire::default();
+            let mut kept = Kept::new();
+            let mut ctx = SslContext::builder(SslMethod::tls_server()).unwrap();
+            ctx.set_certificate(&own.1).unwrap();
+            ctx.set_private_key(&own.0).unwrap();
+            if let Some(shown) = shown {
+                ctx.add_extra_chain_cert(shown.clone()).unwrap();
+            }
+            let status = status.clone();
+            ctx.set_status_callback(move |ssl| {
+                ssl.set_ocsp_status(&status).unwrap();
+                Ok(true)
+            })
+            .unwrap();
+            let mut server =
+                SslStream::new(Ssl::new(&ctx.build()).unwrap(), Far(&wire, 0)).unwrap();
+            let mut came = None;
+            for _ in 0..10 {
+                came = TlsIo::testing(&id, b"example.com", &mut kept, &wire, |io| {
+                    match client.handshake(io) {
+                        Ok(Shaken::Done(_)) => Some(Ok(())),
+                        Ok(_) => None,
+                        Err(e) => Some(Err(e)),
+                    }
+                });
+                if came.is_some() {
+                    break;
+                }
+                let _ = server.accept();
+            }
+            let notes = format!("{name}: {:#?}", kept.notes.0);
+            // Verified, the library may fail the peer for its status first.
+            match (why, came.expect("the handshake ends")) {
+                (None, came) => assert_eq!(came, Ok(()), "{notes}"),
+                (Some(why), came) => {
+                    assert_eq!(came, Err(ErrorKind::SslInvalidcertstatus), "{notes}");
+                    assert!(kept.notes.0.iter().any(|n| n.ends_with(why)), "{notes}");
+                }
+            }
+        }
+        std::fs::remove_file(&trusted).unwrap();
     }
 }

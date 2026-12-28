@@ -186,7 +186,8 @@ pub(crate) trait Session: Send {
     /// error.
     fn verify_peers(&self) -> Result<u32, Rc>;
     /// The stapled status checked for `cert` (`gtls_verify_ocsp_status`'s
-    /// calls).
+    /// calls): one that says it good is verified, whether or not the peer
+    /// is.
     fn stapled_status(&self, cert: &Self::Cert) -> Stapled;
     /// The session's own object, as both the session and the context,
     /// for the application (`CURLINFO_TLS_SSL_PTR`) and the QUIC library.
@@ -220,6 +221,9 @@ pub(crate) enum Stapled {
     NotForPeer,
     /// The part for the peer's certificate does not read.
     SingleUnparsed,
+    /// It says the certificate is good, and that did not verify: it is out
+    /// of date, or not signed for the certificate's issuer.
+    Unverified,
     /// The certificate's status: `GNUTLS_OCSP_CERT_*`.
     Status(u32),
 }

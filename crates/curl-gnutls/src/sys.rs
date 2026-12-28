@@ -103,6 +103,8 @@ pub(crate) const GNUTLS_HANDSHAKE_NEW_SESSION_TICKET: c_uint = 4;
 pub(crate) const GNUTLS_HOOK_BOTH: c_int = -1;
 pub(crate) const GNUTLS_SFLAGS_EARLY_DATA: c_uint = 1 << 10;
 pub(crate) const GNUTLS_VERIFY_ALLOW_X509_V1_CA_CRT: c_uint = 0;
+pub(crate) const GNUTLS_VERIFY_DISABLE_TIME_CHECKS: c_uint = 1 << 6;
+pub(crate) const GNUTLS_VERIFY_DISABLE_TRUSTED_TIME_CHECKS: c_uint = 1 << 7;
 
 pub(crate) const GNUTLS_CERT_INVALID: c_uint = 1 << 1;
 pub(crate) const GNUTLS_CERT_SIGNER_NOT_FOUND: c_uint = 1 << 6;
@@ -320,7 +322,29 @@ unsafe extern "C" {
         session: gnutls_session_t,
         response: *mut gnutls_datum_t,
     ) -> c_int;
+    pub(crate) fn gnutls_ocsp_status_request_is_checked(
+        session: gnutls_session_t,
+        flags: c_uint,
+    ) -> c_uint;
+    pub(crate) fn gnutls_credentials_get(
+        session: gnutls_session_t,
+        kind: c_int,
+        cred: *mut *mut c_void,
+    ) -> c_int;
+    pub(crate) fn gnutls_certificate_get_issuer(
+        sc: gnutls_certificate_credentials_t,
+        cert: gnutls_x509_crt_t,
+        issuer: *mut gnutls_x509_crt_t,
+        flags: c_uint,
+    ) -> c_int;
 
+    pub(crate) fn gnutls_x509_crt_verify(
+        cert: gnutls_x509_crt_t,
+        ca_list: *const gnutls_x509_crt_t,
+        ca_list_length: c_uint,
+        flags: c_uint,
+        verify: *mut c_uint,
+    ) -> c_int;
     pub(crate) fn gnutls_x509_crt_init(cert: *mut gnutls_x509_crt_t) -> c_int;
     pub(crate) fn gnutls_x509_crt_deinit(cert: gnutls_x509_crt_t);
     pub(crate) fn gnutls_x509_crt_import(
@@ -382,6 +406,12 @@ unsafe extern "C" {
         data: *const gnutls_datum_t,
     ) -> c_int;
     pub(crate) fn gnutls_ocsp_resp_get_status(resp: gnutls_ocsp_resp_t) -> c_int;
+    pub(crate) fn gnutls_ocsp_resp_verify_direct(
+        resp: gnutls_ocsp_resp_t,
+        issuer: gnutls_x509_crt_t,
+        verify: *mut c_uint,
+        flags: c_uint,
+    ) -> c_int;
     pub(crate) fn gnutls_ocsp_resp_check_crt(
         resp: gnutls_ocsp_resp_t,
         indx: c_uint,
@@ -418,7 +448,7 @@ unsafe extern "C" {
 }
 
 /// How many values `csrc/layout.c` gives.
-pub(crate) const LAYOUT_LEN: usize = 59;
+pub(crate) const LAYOUT_LEN: usize = 61;
 
 #[cfg(test)]
 mod tests {
@@ -458,6 +488,8 @@ mod tests {
             GNUTLS_HOOK_BOTH.into(),
             GNUTLS_SFLAGS_EARLY_DATA.into(),
             GNUTLS_VERIFY_ALLOW_X509_V1_CA_CRT.into(),
+            GNUTLS_VERIFY_DISABLE_TIME_CHECKS.into(),
+            GNUTLS_VERIFY_DISABLE_TRUSTED_TIME_CHECKS.into(),
             GNUTLS_CERT_INVALID.into(),
             GNUTLS_CERT_SIGNER_NOT_FOUND.into(),
             GNUTLS_CERT_INSECURE_ALGORITHM.into(),

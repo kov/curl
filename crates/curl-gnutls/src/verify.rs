@@ -284,6 +284,7 @@ fn stapled<S: crate::library::Session>(
         Stapled::NotSuccessful => "OCSP response basic part is not successful",
         Stapled::NotForPeer => "OCSP does not carry status for peer cert",
         Stapled::SingleUnparsed => "failed to parse OCSP response for peer cert",
+        Stapled::Unverified => "OCSP response verification failed",
     };
     Err(io.fail(ErrorKind::SslInvalidcertstatus, format_args!("{why}")))
 }

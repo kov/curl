@@ -1154,6 +1154,10 @@ fn requires_what_prefixes_promise() {
         &b"__Secure-a=1"[..],
         b"__Host-b=1; secure; path=/x",
         b"__Host-c=1; secure; domain=example.com",
+        b"__secure-a=1",
+        b"__SECURE-a=1",
+        b"__host-b=1; secure; path=/x",
+        b"__hOST-c=1; secure; domain=example.com",
     ] {
         assert!(
             jar.set_by(line, secure, None, NOW, &mut n)
@@ -1161,14 +1165,24 @@ fn requires_what_prefixes_promise() {
                 .is_none()
         );
     }
-    for line in [&b"__Secure-a=1; secure"[..], b"__Host-b=1; secure; path=/"] {
+    for line in [
+        &b"__Secure-a=1; secure"[..],
+        b"__Host-b=1; secure; path=/",
+        b"__secure-c=1; secure",
+        b"__HOST-d=1; secure; path=/",
+        b"__Hos=1",
+    ] {
         assert!(
             jar.set_by(line, secure, None, NOW, &mut n)
                 .unwrap()
                 .is_some()
         );
     }
-    assert_eq!(jar.len(), 2);
+    assert_eq!(jar.len(), 5);
+    // In a file, a prefix is one as written.
+    assert_eq!(Prefix::of_filed(b"__secure-a"), Prefix::None);
+    assert_eq!(Prefix::of_filed(b"__Secure-a"), Prefix::Secure);
+    assert_eq!(Prefix::of_filed(b"__Host-a"), Prefix::Host);
 }
 
 #[test]
@@ -1867,6 +1881,13 @@ fn read_header<'a>(
     }
 }
 
+/// What a row of unit3308 wants where C takes a prefix as written alone:
+/// here it is one in any case.
+const ANY_CASE: [(&str, &str); 2] = [
+    ("__secure- lowercase not prefix", "T3308_PFX_SEC"),
+    ("__host- lowercase not prefix", "T3308_PFX_HOST"),
+];
+
 /// unit3308: `parse_cookie_header`'s table, read from the C test, with a
 /// list of public suffixes and without one.
 #[test]
@@ -1929,6 +1950,7 @@ fn unit3308_reads_each_header_as_c() {
             .filter_map(|&(set, flag)| set.then_some(flag))
             .collect();
             let mut want = want;
+            want.extend(ANY_CASE.iter().filter(|c| c.0 == desc).map(|c| c.1));
             want.sort_unstable();
             let mut got = got;
             got.sort_unstable();

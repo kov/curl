@@ -807,3 +807,19 @@ witness: curl-core proto::http::tests::a_jar_is_saved_only_over_a_cookie_file_re
 --- old
         self.files_cut = Vec::new();
 --- new
+
+=== a cookie set with its prefix in another case promises nothing
+file: crates/curl-core/src/cookie.rs
+witness: curl-core cookie::tests::requires_what_prefixes_promise
+--- old
+                .is_some_and(|start| start.eq_ignore_ascii_case(prefix))
+--- new
+                .is_some_and(|start| start == prefix)
+
+=== a cookie file's prefix is one in any case
+file: crates/curl-core/src/cookie.rs
+witness: curl-core cookie::tests::requires_what_prefixes_promise
+--- old
+        if name.starts_with(b"__Secure-") {
+--- new
+        if name.to_ascii_lowercase().starts_with(b"__secure-") {

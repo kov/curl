@@ -183,7 +183,26 @@ enum Prefix {
 }
 
 impl Prefix {
-    fn of(name: &[u8]) -> Prefix {
+    /// What `name` promises as a server or the application sets it, in any
+    /// case (RFC 6265bis, section 5.4): a server that takes a cookie's name
+    /// in any case takes one that broke a promise for one that kept it.
+    fn of_set(name: &[u8]) -> Prefix {
+        let starts = |prefix: &[u8]| {
+            name.get(..prefix.len())
+                .is_some_and(|start| start.eq_ignore_ascii_case(prefix))
+        };
+        if starts(b"__Secure-") {
+            Prefix::Secure
+        } else if starts(b"__Host-") {
+            Prefix::Host
+        } else {
+            Prefix::None
+        }
+    }
+
+    /// What `name` promises in a cookie file, the user's own: as written,
+    /// letter for letter (test 2311).
+    fn of_filed(name: &[u8]) -> Prefix {
         if name.starts_with(b"__Secure-") {
             Prefix::Secure
         } else if name.starts_with(b"__Host-") {
@@ -1016,7 +1035,7 @@ impl Jar {
                         return Ok(Parsed::Dropped(None));
                     }
                     name = field;
-                    co.prefix = Prefix::of(field);
+                    co.prefix = Prefix::of_filed(field);
                 }
                 6 => value = field,
                 _ => {}
@@ -1131,7 +1150,7 @@ fn header_cookie<'a>(
                     value: val.len(),
                 })));
             }
-            co.prefix = Prefix::of(name);
+            co.prefix = Prefix::of_set(name);
             name_value = Some((name, val));
         } else if name.eq_ignore_ascii_case(b"secure") {
             if !source.secure() {

@@ -225,7 +225,24 @@ pub fn ca_defaults() -> (Option<String>, Option<String>) {
             println!("cargo::warning={why}");
         }
     }
-    let (bundle, path) = settings(|name| std::env::var_os(name));
+    let first_bundle = || BUNDLES.iter().find(|b| Path::new(b).exists());
+    defaults(
+        settings(|name| std::env::var_os(name)),
+        searches,
+        || first_bundle().map(|b| b.to_string()),
+        || hashed_certificates(CA_PATH),
+    )
+}
+
+/// The CA bundle and path from their settings, `bundle` and `path`:
+/// what is left to be found is, if the build `searches`, by `find` and
+/// `has_path`, unless the other is set.
+fn defaults(
+    (bundle, path): (Setting, Setting),
+    searches: bool,
+    find: impl FnOnce() -> Option<String>,
+    has_path: impl FnOnce() -> bool,
+) -> (Option<String>, Option<String>) {
     let find_bundle = matches!(bundle, Setting::Auto) && searches;
     let find_path = matches!(path, Setting::Auto) && searches;
     let mut bundle = match bundle {
@@ -239,12 +256,9 @@ pub fn ca_defaults() -> (Option<String>, Option<String>) {
     let skip = (bundle.is_some() && find_path) || (path.is_some() && find_bundle);
     if !skip {
         if find_bundle {
-            bundle = BUNDLES
-                .iter()
-                .find(|b| Path::new(b).exists())
-                .map(|b| b.to_string());
+            bundle = find();
         }
-        if find_path && hashed_certificates(CA_PATH) {
+        if find_path && has_path() {
             path = Some(CA_PATH.into());
         }
     }
@@ -294,6 +308,43 @@ mod tests {
         ]));
         for feature in ["CARGO_FEATURE_APPLE_SECTRUST", "CARGO_FEATURE_NATIVE_CA"] {
             assert!(!of(&[linux, ("TARGET", linux.1), (feature, "1")]));
+        }
+    }
+
+    /// Each is found only where it is left to be and the build searches,
+    /// and neither where the other is set.
+    #[test]
+    fn what_is_set_stops_the_search_for_the_other() {
+        let of = |bundle: &str, path: &str, searches| {
+            let setting = |s: &str| setting_of("X", Some(s.into()));
+            let (bundle, path) = defaults(
+                (setting(bundle), setting(path)),
+                searches,
+                || Some("found".into()),
+                || true,
+            );
+            format!(
+                "{} {}",
+                bundle.unwrap_or("-".into()),
+                path.unwrap_or("-".into())
+            )
+        };
+        for (bundle, path, searches, both) in [
+            ("auto", "auto", true, "found /etc/ssl/certs"),
+            ("auto", "auto", false, "- -"),
+            ("/b", "auto", true, "/b -"),
+            ("auto", "/p", true, "- /p"),
+            ("/b", "/p", true, "/b /p"),
+            ("/b", "auto", false, "/b -"),
+            ("none", "auto", true, "- /etc/ssl/certs"),
+            ("auto", "none", true, "found -"),
+            ("none", "none", true, "- -"),
+        ] {
+            assert_eq!(
+                of(bundle, path, searches),
+                both,
+                "{bundle} {path} {searches}"
+            );
         }
     }
 

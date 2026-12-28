@@ -4938,13 +4938,10 @@ fn start<V: Backend>(
         return Err(vetoed::<V>(queries, (name, port), None, cx));
     }
     // A blocking resolve never goes over DoH, whatever the transfer
-    // wants: its answer is not DoH's. DoH's settings are read once the
-    // application's function, which may change them, has run.
-    let source = if over_doh || cx.wants_doh() {
-        cx.source(over_doh)
-    } else {
-        asker
-    };
+    // wants: its answer is not DoH's. Who is asked is read here, not
+    // `asker`: the lines said since, and the application's function, may
+    // have changed the settings.
+    let source = cx.source(over_doh);
     if over_doh || (cx.has_dns_library() && !(family == Family::V6 && !ipv6)) {
         let via = if let Some(doh) = doh {
             cx.doh_start(name, family).map(doh)

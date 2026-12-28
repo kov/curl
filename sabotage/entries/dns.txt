@@ -1517,6 +1517,6 @@ witness: curl-core multi::doh_tests::a_record_is_kept_as_from_the_server_asked
 file: crates/curl-core/src/conn/connect.rs
 witness: curl-core proto::ftp::tests::the_address_port_offers_is_kept_as_the_resolver_s
 --- old
-    let source = if over_doh || cx.wants_doh() {
+    let source = cx.source(over_doh);
 --- new
-    let source = if over_doh {
+    let source = asker;

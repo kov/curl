@@ -888,6 +888,69 @@ fn an_origins_record_is_asked_for_and_its_versions_chosen() {
     );
 }
 
+/// A record is kept as from the server that was asked for it, though the
+/// application names another while the query is out: it serves a transfer
+/// that asks the first, and none that asks the second.
+#[test]
+fn a_record_is_kept_as_from_the_server_asked() {
+    let other = SocketAddr::from(([127, 0, 0, 2], 53));
+    for (asks, served) in [(URL, true), (&b"http://127.0.0.2:53/dns"[..], false)] {
+        let clock = ManualClock::new().unwrap();
+        let mut record = vec![0, 0, 0x81, 0x80, 0, 1, 0, 1, 0, 0, 0, 0];
+        record.extend_from_slice(b"\x05_8443\x06_https\x03foo\x04test\x00\x00\x41\x00\x01");
+        record.extend_from_slice(b"\xc0\x0c\x00\x41\x00\x01\x00\x00\x00\x37\x00\x0a");
+        record.extend_from_slice(b"\x00\x01\x00\x00\x01\x00\x03\x02h2");
+        let mut net = FakeNet::new(clock.clone())
+            .with_peer(SERVER.into(), Peer::Accepts)
+            .with_peer(other, Peer::Silent)
+            .with_peer(at(8443), Peer::Silent);
+        for answer in [record, no_records(), a_answer()] {
+            net = net.with_conversation(SERVER.into(), Conversation::new(&http(&answer), false));
+        }
+        let mut m = multi_over(net, &clock);
+        let tls: &'static _ = Box::leak(Box::new(crate::tls::fake::FakeTls::new().unwrap()));
+        let secure = |lines: &Lines| {
+            let mut easy = asking("https://foo.test:8443/x");
+            easy.set_libraries(
+                crate::libraries::SharedLibraries::new(crate::libraries::Libraries {
+                    tls: Some(crate::libraries::Library::Static(tls)),
+                    ..crate::libraries::Libraries::NONE
+                })
+                .unwrap(),
+            );
+            let o = easy.options_mut();
+            o.output.verbose = true;
+            let debug = crate::handler::Handler::debug(lines.clone()).unwrap();
+            o.callbacks.rare.set(|r| &mut r.debug, Some(debug)).unwrap();
+            easy
+        };
+        let (first, second) = (Lines::default(), Lines::default());
+        let known = |lines: &Lines| {
+            let lines = lines.0.lock().unwrap();
+            lines.iter().any(|l| l.starts_with("HTTPS-RR foo.test"))
+        };
+        let id = m.add(secure(&first), (), &mut NoEvents).unwrap();
+        m.perform(&mut NoEvents).unwrap();
+        assert!(!known(&first), "the query is out");
+        m.easy_mut(id)
+            .unwrap()
+            .options_mut()
+            .doh
+            .make_mut()
+            .unwrap()
+            .url = Some(b"http://127.0.0.2:53/dns".to_vec());
+        run(&mut m, &clock);
+        // Copied, as a failure must not hold the lock the handler takes.
+        let said = |lines: &Lines| lines.0.lock().unwrap().clone();
+        assert!(known(&first), "{:?}", said(&first));
+        let mut easy = secure(&second);
+        easy.options_mut().doh.make_mut().unwrap().url = Some(asks.to_vec());
+        m.add(easy, (), &mut NoEvents).unwrap();
+        run(&mut m, &clock);
+        assert_eq!(known(&second), served, "{:?}", said(&second));
+    }
+}
+
 /// A record answered before the addresses chooses the first attempt, as
 /// C's `connect, init` takes what the DNS filter has: its probe ends first.
 #[test]

@@ -4932,19 +4932,20 @@ fn start<V: Backend>(
     // resolver library is not asked for IPv6 alone.
     let doh = V::doh(cx);
     let over_doh = doh.is_some();
+    // DoH's resolve is told before its record is made; a library's
+    // after, once its settings are taken (`Curl_async_getaddrinfo`).
+    if over_doh && cx.announce_resolve().is_err() {
+        return Err(vetoed::<V>(queries, (name, port), None, cx));
+    }
     // A blocking resolve never goes over DoH, whatever the transfer
-    // wants: its answer is not DoH's.
-    let source = if over_doh == cx.wants_doh() {
-        asker
-    } else {
+    // wants: its answer is not DoH's. DoH's settings are read once the
+    // application's function, which may change them, has run.
+    let source = if over_doh || cx.wants_doh() {
         cx.source(over_doh)
+    } else {
+        asker
     };
     if over_doh || (cx.has_dns_library() && !(family == Family::V6 && !ipv6)) {
-        // DoH's resolve is told before its record is made; a library's
-        // after, once its settings are taken (`Curl_async_getaddrinfo`).
-        if over_doh && cx.announce_resolve().is_err() {
-            return Err(vetoed::<V>(queries, (name, port), None, cx));
-        }
         let via = if let Some(doh) = doh {
             cx.doh_start(name, family).map(doh)
         } else {

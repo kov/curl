@@ -805,9 +805,9 @@ witness: curl-core multi::socket_tests::a_library_s_resolve_is_run_again_when_it
 file: crates/curl-core/src/multi/state/connecting.rs
 witness: curl-core multi::socket_tests::a_library_s_resolve_is_run_again_when_it_says
 --- old
-            Some(RecordLookup::Library(r)) => Some(Some(now.after(r.due(left).min(left)))),
+            Some(RecordLookup::Library(r, _)) => Some(Some(now.after(r.due(left).min(left)))),
 --- new
-            Some(RecordLookup::Library(_)) => Some(None),
+            Some(RecordLookup::Library(_, _)) => Some(None),
 
 === a DNS filter connected keeps its resolve's record
 file: crates/curl-core/src/multi/state/names.rs
@@ -1031,7 +1031,7 @@ witness: curl-core proto::http::tests::https_trace::a_record_had_at_the_start_s_
 features: test-util
 --- old
         if let Some(found) = look_in_start(route, &mut lookup, cx)? {
-            return taken_by_library(route, found, Taken::InStart, lookup, cx);
+            return taken_by_library(route, found, (Taken::InStart, source), lookup, cx);
         }
 --- new
         // Not looked at inside the start.
@@ -1041,10 +1041,10 @@ file: crates/curl-core/src/multi/state/https.rs
 witness: curl-tool a_record_failed_as_it_is_asked_is_taken_at_the_next_look
 --- old
             if let Some(found) = look_at_library(route, &mut lookup, cx)? {
-                return taken_by_library(route, found, Taken::Later, lookup, cx);
+                return taken_by_library(route, found, (Taken::Later, source), lookup, cx);
             }
 --- new
-            if let Some(RecordLookup::Library(resolve)) = &mut lookup {
+            if let Some(RecordLookup::Library(resolve, _)) = &mut lookup {
                 resolve.perform().map_err(|_| ErrorKind::OutOfMemory)?;
                 cx.libraries_closed();
                 if resolve.ongoing().0 > 0 {
@@ -1501,3 +1501,14 @@ witness: curl-core easy::tests::every_setting_of_who_answers_names_is_told_apart
             told.bytes(on.then_some(b""));
 --- new
             let _ = on;
+
+=== an HTTPS record is kept as from whoever the options name as it comes
+file: crates/curl-core/src/multi/state/https.rs
+witness: curl-core multi::doh_tests::a_record_is_kept_as_from_the_server_asked
+--- old
+    let negative = matches!(came, Came::Negative);
+    let complete
+--- new
+    let source = [source, record_source(cx)][1];
+    let negative = matches!(came, Came::Negative);
+    let complete

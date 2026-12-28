@@ -343,11 +343,11 @@ features: debug-hooks
 file: crates/curl-core/src/multi/state/connecting.rs
 witness: curl-core multi::doh_tests::a_record_still_asked_for_goes_as_the_chain_connects
 --- old
-            Some(RecordLookup::Doh(_)) => {
+            Some(RecordLookup::Doh(_, _)) => {
                 trace::of(cx, Component::Dns, format_args!("[DoH] probe done"));
             }
 --- new
-            Some(RecordLookup::Doh(_)) => {}
+            Some(RecordLookup::Doh(_, _)) => {}
 
 === a name's resolve over DoH is not looked at right after its start
 file: crates/curl-core/src/conn/connect.rs
@@ -363,10 +363,10 @@ witness: curl-core multi::doh_tests::the_resolves_lines_are_c_s
 file: crates/curl-core/src/multi/state/https.rs
 witness: curl-core multi::doh_tests::the_resolves_lines_are_c_s
 --- old
-        if let Some(RecordLookup::Doh(doh)) = &lookup {
+        if let Some(RecordLookup::Doh(doh, _)) = &lookup {
             say_lookup(route, false, cx);
 --- new
-        if let Some(RecordLookup::Doh(doh)) = &lookup
+        if let Some(RecordLookup::Doh(doh, _)) = &lookup
             && false
         {
             say_lookup(route, false, cx);

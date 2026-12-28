@@ -1114,7 +1114,7 @@ fn multi_done<H: Host>(
                 }
                 Holder::Record => record
                     .take()
-                    .is_some_and(|r| matches!(*r, connecting::RecordLookup::Doh(_))),
+                    .is_some_and(|r| matches!(*r, connecting::RecordLookup::Doh(_, _))),
                 _ => false,
             });
             if let Some(proto) = d.proto.as_mut() {
@@ -1483,7 +1483,7 @@ impl TransferState {
                     Some(other) if leads => [Some(other), Some(lead)],
                     other => [Some(lead), other],
                 };
-                if let Some(connecting::RecordLookup::Library(r)) = c.record_lookup.as_deref() {
+                if let Some(connecting::RecordLookup::Library(r, _)) = c.record_lookup.as_deref() {
                     for (s, events) in r.wants() {
                         set.add(&**s, *events)?;
                     }
@@ -1776,7 +1776,7 @@ impl Run {
 /// and each attempt's.
 fn resolver_sockets(c: &Connecting) -> Result<Vec<SocketKey>, OutOfMemory> {
     let mut keys = Vec::new();
-    if let Some(connecting::RecordLookup::Library(r)) = c.record_lookup.as_deref() {
+    if let Some(connecting::RecordLookup::Library(r, _)) = c.record_lookup.as_deref() {
         for (s, _) in r.wants() {
             keys.try_push(s.key())?;
         }

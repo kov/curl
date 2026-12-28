@@ -21,7 +21,7 @@ use super::{Attempt, Connecting, SetupLend, StepCx};
 use crate::components::Component;
 use crate::conn::asyncs::Holder;
 use crate::conn::{ConnectMachine, Dial, NetRoute, Reply};
-use crate::conn::{HttpsLookup, address};
+use crate::conn::{HttpsLookup, Source as Answerer, address};
 use crate::doh::RecordAnswer;
 use crate::doh::{HttpsRecord, RecordAlpn};
 use crate::error::ErrorKind;
@@ -436,12 +436,13 @@ pub(super) fn connect_call<H: Host>(
                 return Ok(());
             }
             let lookup = c.record_lookup.as_deref_mut().expect("looked at above");
+            let source = lookup.source();
             let (found, doh) = match lookup {
-                RecordLookup::Doh(lookup) => {
+                RecordLookup::Doh(lookup, _) => {
                     say_lookup(&c.route, false, cx);
                     (lookup.https(), true)
                 }
-                RecordLookup::Library(resolve) => {
+                RecordLookup::Library(resolve, _) => {
                     say_lookup(&c.route, false, cx);
                     resolve.perform().map_err(|_| ErrorKind::OutOfMemory)?;
                     cx.libraries_closed();
@@ -464,7 +465,7 @@ pub(super) fn connect_call<H: Host>(
                 cx.easy_mut()
                     .asyncs
                     .answered_by_library(crate::conn::asyncs::Holder::Record);
-                if let Some(RecordLookup::Library(r)) = c.record_lookup.as_deref() {
+                if let Some(RecordLookup::Library(r, _)) = c.record_lookup.as_deref() {
                     let status = r.status();
                     trace::of(
                         cx,
@@ -486,12 +487,14 @@ pub(super) fn connect_call<H: Host>(
             };
             // The cache was looked in just above, once, as C's take looks
             // (`Curl_resolv_take_result`).
-            answer_came(c, cx, came, doh, false)
+            let taken = if doh { Taken::OverDoh } else { Taken::Later };
+            answer_came(c, cx, came, (taken, source), false)
         }
         // Asked for where nothing answers, the first attempt started, it
         // is known to be none; the TLS's filter, the session made, too.
         (_, Record::Pending) if c.https.is_none_or(|h| h.first.is_some()) => {
-            answer_came(c, cx, Came::Negative, false, true)
+            let source = cx.easy().names_source(false);
+            answer_came(c, cx, Came::Negative, (Taken::Later, source), true)
         }
         (_, Record::Pending | Record::Known) => Ok(()),
     }
@@ -566,7 +569,7 @@ fn answer_came<H: Host>(
     c: &mut Connecting,
     cx: &mut StepCx<'_, H>,
     came: Came,
-    doh: bool,
+    taken: (Taken, Answerer),
     look: bool,
 ) -> Result<(), ErrorKind> {
     let found = if look {
@@ -578,7 +581,6 @@ fn answer_came<H: Host>(
         found_since(&c.route, kept.as_ref(), &mut c.record_lookup, cx);
         c.record = kept;
     } else {
-        let taken = if doh { Taken::OverDoh } else { Taken::Later };
         answered(&c.route, &came, taken, cx)?;
         if let Came::Record(record) = came {
             c.record = Some(record);
@@ -790,15 +792,18 @@ fn look_up<H: Host>(
         if (over_doh || unanswered) && crate::multi::cx::announce_resolve(cx).is_err() {
             return record_vetoed(route, unanswered, cx);
         }
+        // Who is asked, read with the settings it is asked with, after the
+        // application's function may have changed them.
+        let source = cx.easy().names_source(over_doh);
         let lookup = if over_doh {
             match crate::multi::doh::start_https(cx, name, peer.port()) {
-                Ok(lookup) => Some(RecordLookup::Doh(lookup)),
+                Ok(lookup) => Some(RecordLookup::Doh(lookup, source)),
                 Err(e) => return Err(e.kind()),
             }
         } else {
             use crate::conn::io::DnsRefused;
             match crate::multi::dns::start(cx, name, peer.port(), None) {
-                Some(Ok(resolve)) => Some(RecordLookup::Library(resolve)),
+                Some(Ok(resolve)) => Some(RecordLookup::Library(resolve, source)),
                 Some(Err(DnsRefused::OutOfMemory)) => return Err(ErrorKind::OutOfMemory),
                 Some(Err(DnsRefused::Stopped)) => return record_vetoed(route, true, cx),
                 // Settings it refuses fail the record's start, which the
@@ -832,7 +837,7 @@ fn look_up<H: Host>(
         names::async_kept(cx, Holder::Record).map_err(oom)?;
         let mut lookup = lookup;
         if let Some(found) = look_in_start(route, &mut lookup, cx)? {
-            return taken_by_library(route, found, Taken::InStart, lookup, cx);
+            return taken_by_library(route, found, (Taken::InStart, source), lookup, cx);
         }
         // The resolver answers later (`CURLE_AGAIN`).
         let again = crate::error::AGAIN_NUMBER;
@@ -857,17 +862,17 @@ fn look_up<H: Host>(
             found_since(route, kept.as_ref(), &mut lookup, cx);
             return Ok((Record::Known, kept, None));
         }
-        if matches!(lookup, Some(RecordLookup::Library(_))) {
+        if matches!(lookup, Some(RecordLookup::Library(_, _))) {
             say_lookup(route, false, cx);
             // Its answer is taken if the library has it by now, as one
             // it had as it was asked (`hostip_resolv_take_result`).
             if let Some(found) = look_at_library(route, &mut lookup, cx)? {
-                return taken_by_library(route, found, Taken::Later, lookup, cx);
+                return taken_by_library(route, found, (Taken::Later, source), lookup, cx);
             }
         }
         // DoH's is looked at as well, its probe only just added: not
         // answered (`Curl_doh_take_result`).
-        if let Some(RecordLookup::Doh(doh)) = &lookup {
+        if let Some(RecordLookup::Doh(doh, _)) = &lookup {
             say_lookup(route, false, cx);
             assert!(doh.https().is_none(), "a probe just added has not ended");
             say_incomplete(route, cx);
@@ -944,7 +949,7 @@ fn look_in_start<H: Host>(
     lookup: &mut Option<RecordLookup>,
     cx: &mut StepCx<'_, H>,
 ) -> Result<Option<(RecordAnswer, i32)>, ErrorKind> {
-    let Some(RecordLookup::Library(resolve)) = lookup else {
+    let Some(RecordLookup::Library(resolve, _)) = lookup else {
         return Ok(None);
     };
     if resolve.ongoing().0 == 0 {
@@ -961,7 +966,7 @@ fn look_in_start<H: Host>(
 fn taken_by_library<H: Host>(
     route: &NetRoute,
     (found, status): (RecordAnswer, i32),
-    taken: Taken,
+    taken: (Taken, Answerer),
     lookup: Option<RecordLookup>,
     cx: &mut StepCx<'_, H>,
 ) -> Result<LookedUp, ErrorKind> {
@@ -1001,7 +1006,7 @@ fn look_at_library<H: Host>(
     lookup: &mut Option<RecordLookup>,
     cx: &mut StepCx<'_, H>,
 ) -> Result<Option<(RecordAnswer, i32)>, ErrorKind> {
-    let Some(RecordLookup::Library(resolve)) = lookup else {
+    let Some(RecordLookup::Library(resolve, _)) = lookup else {
         return Ok(None);
     };
     resolve.perform().map_err(|_| ErrorKind::OutOfMemory)?;
@@ -1030,7 +1035,7 @@ fn say_incomplete<H: Host>(route: &NetRoute, cx: &mut StepCx<'_, H>) {
 
 /// Who answers what is asked of the transfer's records: DoH if it wants
 /// it, as its addresses are.
-fn record_source<H: Host>(cx: &StepCx<'_, H>) -> crate::conn::Source {
+fn record_source<H: Host>(cx: &StepCx<'_, H>) -> Answerer {
     let easy = cx.easy();
     easy.names_source(easy.options().doh.url.is_some())
 }
@@ -1081,12 +1086,12 @@ enum Taken {
     InStart,
 }
 
-/// The answer came, a record or none, kept as the name's
+/// The answer came from `source`, a record or none, kept as the name's
 /// (`Curl_dnsc_mk_https`, `Curl_dnscache_add_negative`).
 fn answered<H: Host>(
     route: &NetRoute,
     came: &Came,
-    taken: Taken,
+    (taken, source): (Taken, Answerer),
     cx: &mut StepCx<'_, H>,
 ) -> Result<(), ErrorKind> {
     let peer = route.target();
@@ -1140,7 +1145,6 @@ fn answered<H: Host>(
             started(cx, 0);
         }
     }
-    let source = record_source(cx);
     let kept = cx.rest.kept(cx.me, Kind::Names);
     let (_, mut names) = cx.rest.net_names(cx.me, kept.as_ref());
     names

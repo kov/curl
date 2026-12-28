@@ -6,11 +6,21 @@ use crate::conn::asyncs::Holder;
 use crate::conn::{BindLook, LateLook, SetupNames};
 use crate::options::IpVersion;
 
-/// Who is asked for an origin's HTTPS record.
+/// Who is asked for an origin's HTTPS record, with the settings it was
+/// asked with: the options may be set anew before the answer, which is
+/// kept as theirs who gave it.
 #[derive(Debug)]
 pub(crate) enum RecordLookup {
-    Doh(crate::multi::doh::Lookup),
-    Library(Box<dyn crate::conn::io::DnsResolve>),
+    Doh(crate::multi::doh::Lookup, crate::conn::Source),
+    Library(Box<dyn crate::conn::io::DnsResolve>, crate::conn::Source),
+}
+
+impl RecordLookup {
+    pub(super) fn source(&self) -> crate::conn::Source {
+        match self {
+            RecordLookup::Doh(_, source) | RecordLookup::Library(_, source) => *source,
+        }
+    }
 }
 
 /// A request whose connection is being set up.
@@ -732,8 +742,8 @@ fn async_due<H: Host>(
 ) -> Option<Instant> {
     let running = match holder {
         Holder::Record => match c.record_lookup.as_deref() {
-            Some(RecordLookup::Library(r)) => Some(Some(now.after(r.due(left).min(left)))),
-            Some(RecordLookup::Doh(_)) => Some(None),
+            Some(RecordLookup::Library(r, _)) => Some(Some(now.after(r.due(left).min(left)))),
+            Some(RecordLookup::Doh(_, _)) => Some(None),
             None => None,
         },
         // The name's, above the attempts: the setup's once its race
@@ -2615,10 +2625,10 @@ fn up_now<H: Host>(
     let filters = names::Filters::of(head, target);
     names::connected(cx, ConnRank::First, filters, |cx, holder| match holder {
         Holder::Record => match lookup.take().map(|l| *l) {
-            Some(RecordLookup::Doh(_)) => {
+            Some(RecordLookup::Doh(_, _)) => {
                 trace::of(cx, Component::Dns, format_args!("[DoH] probe done"));
             }
-            Some(RecordLookup::Library(resolve)) => {
+            Some(RecordLookup::Library(resolve, _)) => {
                 drop(resolve);
                 cx.libraries_closed();
             }

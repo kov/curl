@@ -261,9 +261,9 @@ witness: curl-core proto::http::tests::h3_trace::a_name_s_https_record_is_looked
             found_since(route, kept.as_ref(), &mut lookup, cx);
             return Ok((Record::Known, kept, None));
         }
-        if matches!(lookup, Some(RecordLookup::Library(_))) {
+        if matches!(lookup, Some(RecordLookup::Library(_, _))) {
 --- new
-        if matches!(lookup, Some(RecordLookup::Library(_))) {
+        if matches!(lookup, Some(RecordLookup::Library(_, _))) {
 
 === an HTTPS record kept by another transfer meanwhile is kept again
 file: crates/curl-core/src/multi/state/https.rs
@@ -444,19 +444,19 @@ witness: curl-core proto::http::tests::https_trace::a_record_s_resolve_failing_o
 file: crates/curl-core/src/multi/state/https.rs
 witness: curl-core proto::http::tests::https_trace::an_https_setup_to_a_name_waits_for_its_record_once
 --- old
-        if matches!(lookup, Some(RecordLookup::Library(_))) {
+        if matches!(lookup, Some(RecordLookup::Library(_, _))) {
             say_lookup(route, false, cx);
 --- new
-        if matches!(lookup, Some(RecordLookup::Library(_))) {
+        if matches!(lookup, Some(RecordLookup::Library(_, _))) {
 
 === a library's record is not looked for again as its answer is taken
 file: crates/curl-core/src/multi/state/https.rs
 witness: curl-core proto::http::tests::https_trace::an_https_setup_to_a_name_waits_for_its_record_once
 --- old
-                RecordLookup::Library(resolve) => {
+                RecordLookup::Library(resolve, _) => {
                     say_lookup(&c.route, false, cx);
 --- new
-                RecordLookup::Library(resolve) => {
+                RecordLookup::Library(resolve, _) => {
 
 === the second attempt is chosen before the addresses of the same call are taken
 file: crates/curl-core/src/multi/state/https.rs
@@ -522,9 +522,9 @@ file: crates/curl-core/src/multi/state/https.rs
 witness: curl-core proto::http::tests::https_trace::a_record_s_lines_fall_about_the_share_s_locks_as_c_s
 features: test-util debug-hooks
 --- old
-            answer_came(c, cx, came, doh, false)
+            answer_came(c, cx, came, (taken, source), false)
 --- new
-            answer_came(c, cx, came, doh, true)
+            answer_came(c, cx, came, (taken, source), true)
 
 === a first attempt failed once dialed takes the name's resolve from the second
 file: crates/curl-core/src/multi/state/connecting.rs

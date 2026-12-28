@@ -1538,4 +1538,14 @@ exclude_re = [
     # A listing is matched only for FTP, which has no RTP: of this arm's
     # kinds it is given the body alone.
     'curl-core/src/deliver/give\.rs:.*: replace match guard kind == OutKind::Body with true in give_piece$',
+    # The fake TLS session counts what it takes of a send at once, and
+    # nothing asks its QUIC call after early data: test code, no behaviour.
+    'curl-core/src/tls/fake\.rs:.*: replace <impl TlsSession for FakeSession>::holds -> usize with 1$',
+    'curl-core/src/tls/fake\.rs:.*: replace <impl DriveCall for FakeDrive<.*>>::early_data_accepted -> bool with (true|false)$',
+    # The room an early request's fields are asked for ahead, each push
+    # after it fallible and growing it by itself; and its stream before one
+    # is open, set as it opens and never read before.
+    'curl-ngtcp2/src/lib\.rs:.*: (replace \+ with [-*]|delete -) in EarlyRequest::of$',
+    # Two flags of one bit each, not the same.
+    'curl-gnutls/src/verify\.rs:.*: replace \| with \^ in verify_cert$',
 ]

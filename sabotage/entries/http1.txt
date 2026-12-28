@@ -595,3 +595,11 @@ witness: curl-core proto::http::tests::write_trace::a_chunked_body_refused_fails
                         pipeline.decoded(cx, data).map_err(|e| refused(cx, e))?;
 --- new
                         pipeline.decoded(cx, data)?;
+
+=== bytes after a chunked body leave its connection to be used again
+file: crates/curl-core/src/deliver/mod.rs
+witness: curl-core proto::http::tests::bytes_after_the_chunks_close_the_connection
+--- old
+        self.accountant.close |= n > 0;
+--- new
+        let _ = n;

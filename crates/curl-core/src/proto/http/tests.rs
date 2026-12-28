@@ -911,6 +911,27 @@ fn bytes_after_the_chunks_are_left_over() {
     assert_eq!(leftovers(&ran), Vec::<String>::new());
 }
 
+/// A connection that showed bytes after a chunked body's last chunk is
+/// not used again: the rest of them, come late, would be read as the next
+/// response. One that showed none is.
+#[test]
+fn bytes_after_the_chunks_close_the_connection() {
+    let chunked = "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n2\r\nok\r\n0\r\n\r\n";
+    for (extra, connects) in [("", 0), ("H", 1), ("\r\n", 1)] {
+        let first = format!("{chunked}{extra}");
+        // The first connection's conversation answers both requests if it
+        // is reused; a second connection has its own.
+        let talk = Conversation::replies(&[first.as_bytes(), OK], false);
+        let other = Conversation::replies(&[OK], false);
+        let mut m = serving(Peer::Accepts, &[&talk, &other]);
+        let ran = get(&mut m, "/a", talk.clone(), |_| {});
+        assert_eq!(ran.result, Ok(()), "{extra:?}");
+        let ran = get_with(&mut m, ran.easy, "/b", talk.clone(), |_| {});
+        assert_eq!(ran.result, Ok(()), "{extra:?}");
+        assert_eq!(ran.easy.report().connects(), connects, "{extra:?}");
+    }
+}
+
 /// Counts its calls, aborting at the one numbered `abort_at`.
 #[derive(Clone, Default)]
 struct AbortsAt {

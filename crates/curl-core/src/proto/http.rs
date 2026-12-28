@@ -3411,6 +3411,7 @@ impl Request {
                 Some(ChunkEvent::Done) => {
                     write_trace(cx, format_args!("http_chunk, response complete"));
                     let left = piece.len() - used;
+                    pipeline.left_over(left);
                     if left > 0 {
                         trace::info(cx, format_args!("Leftovers after chunking: {left} bytes"));
                     }

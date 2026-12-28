@@ -5222,7 +5222,8 @@ fn decide_framing(meta: &ResponseMeta, method: &Method<'_>, opts: &FramingOption
   "… in chunked-encoding"; the input ending first is 18. A failure delivering data or a trailer
   (the header store refusing a colon-less fold, say) is reported by the driver as the delivery's
   own error, then "Failed reading the chunked-encoded stream"; input left after the end is traced
-  as "Leftovers after chunking: N bytes".
+  as "Leftovers after chunking: N bytes", and the connection is not used again
+  (`Pipeline::left_over`).
 - The status line: `HTTP/1.[01] DDD` and anything after, `HTTP/2 DDD ` and `HTTP/3 DDD `; a bad
   1.x subversion or an unknown major version is 1, another major version than the request's is
   8, and any other line starting `HTTP/` in some case is a 200 in HTTP/1.0 (the HTTP200ALIASES

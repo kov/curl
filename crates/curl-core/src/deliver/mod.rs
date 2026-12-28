@@ -531,6 +531,15 @@ impl Pipeline {
         self.accountant.close
     }
 
+    /// `n` bytes came after the body's own end, which its framing showed
+    /// (a chunked body's last chunk): the connection is not used again if
+    /// there are any, as after a body longer than its `Content-Length`,
+    /// since more of them may be on their way, to be read as the next
+    /// response.
+    pub(crate) fn left_over(&mut self, n: usize) {
+        self.accountant.close |= n > 0;
+    }
+
     /// Body bytes delivered (C's `req.bytecount`).
     pub(crate) fn bytecount(&self) -> u64 {
         self.accountant.bytecount

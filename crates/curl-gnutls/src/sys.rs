@@ -322,10 +322,6 @@ unsafe extern "C" {
         session: gnutls_session_t,
         response: *mut gnutls_datum_t,
     ) -> c_int;
-    pub(crate) fn gnutls_ocsp_status_request_is_checked(
-        session: gnutls_session_t,
-        flags: c_uint,
-    ) -> c_uint;
     pub(crate) fn gnutls_credentials_get(
         session: gnutls_session_t,
         kind: c_int,

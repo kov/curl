@@ -930,7 +930,8 @@ impl library::Session for Session {
             return Stapled::NotForPeer;
         }
         let mut status: c_uint = 0;
-        // SAFETY: the response, and only the status asked for.
+        let (mut issued, mut until): (sys::time_t, sys::time_t) = (-1, -1);
+        // SAFETY: the response, and the status and its dates to fill in.
         let rc = unsafe {
             sys::gnutls_ocsp_resp_get_single(
                 resp.0,
@@ -940,8 +941,8 @@ impl library::Session for Session {
                 ptr::null_mut(),
                 ptr::null_mut(),
                 &mut status,
-                ptr::null_mut(),
-                ptr::null_mut(),
+                &mut issued,
+                &mut until,
                 ptr::null_mut(),
                 ptr::null_mut(),
             )
@@ -949,7 +950,13 @@ impl library::Session for Session {
         if rc < 0 {
             return Stapled::SingleUnparsed;
         }
-        if status == sys::GNUTLS_OCSP_CERT_GOOD as c_uint && !self.vouched(&resp, cert) {
+        #[allow(
+            clippy::useless_conversion,
+            reason = "`time_t` is 32 bits on some systems"
+        )]
+        let current = is_current(issued.into(), until.into(), std::time::SystemTime::now());
+        if status == sys::GNUTLS_OCSP_CERT_GOOD as c_uint && !(current && self.vouched(&resp, cert))
+        {
             return Stapled::Unverified;
         }
         Stapled::Status(status)
@@ -985,22 +992,12 @@ impl library::Session for Session {
 
 impl Session {
     /// Whether `resp`, the status the peer stapled for `cert`, its own, is
-    /// in date and signed for the certificate's issuer.
-    ///
-    /// The library checks a status, its dates among it, as it verifies the
-    /// peer, which is done here again for its answer on the status alone,
-    /// as the peer may not have been verified. The issuer is the one whose
-    /// key signed the certificate.
+    /// signed for the certificate's issuer: the one whose key signed the
+    /// certificate, among those the peer showed and those trusted. Asked of
+    /// this one status, whether or not the peer is verified: what the
+    /// library says of statuses is of the whole chain's.
     fn vouched(&self, resp: &Ocsp, cert: &Cert) -> bool {
         use crate::library::{Cert as _, Gnutls as _, Session as _};
-        // What the peer's verification says is `verify_cert`'s to weigh.
-        if self.verify_peers().is_err() {
-            return false;
-        }
-        // SAFETY: the session, and no flags.
-        if unsafe { sys::gnutls_ocsp_status_request_is_checked(self.s(), 0) } == 0 {
-            return false;
-        }
         let shown = self.peers().into_iter().flatten().any(|der| {
             Real.cert().is_ok_and(|mut issuer| {
                 issuer.import(der, Format::Der) == 0 && signed_for(resp, cert, issuer.0.as_ptr())
@@ -1033,6 +1030,28 @@ impl Session {
         };
         (rc >= 0 && !issuer.is_null()).then_some(issuer)
     }
+}
+
+/// How long a status that does not say when the next comes is believed, as
+/// the library has it (`MAX_OCSP_VALIDITY_SECS`).
+const OPEN_STATUS_SECS: i64 = 15 * 24 * 60 * 60;
+
+/// Whether a status issued at `issued` and good until `until`, if it says,
+/// is in date `now`. Each is in seconds since 1970, and -1 where the
+/// status has none.
+fn is_current(issued: i64, until: i64, now: std::time::SystemTime) -> bool {
+    let Some(now) = now
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()
+        .and_then(|d| i64::try_from(d.as_secs()).ok())
+    else {
+        return false;
+    };
+    let until = match until {
+        -1 => issued.saturating_add(OPEN_STATUS_SECS),
+        until => until,
+    };
+    issued != -1 && (issued..=until).contains(&now)
 }
 
 /// Whether `issuer`'s key signed `cert`, and `issuer`, or one it lets sign
@@ -1579,6 +1598,29 @@ mod tests {
             std::fs::remove_file(f).unwrap();
         }
         status
+    }
+
+    /// A status is in date from when it was issued until the next is due,
+    /// or for 15 days where it does not say.
+    #[test]
+    fn a_status_is_in_date_from_its_issue_until_the_next() {
+        let day = 24 * 60 * 60;
+        let now: i64 = 1_000 * day;
+        let at = std::time::UNIX_EPOCH + std::time::Duration::from_secs(now.unsigned_abs());
+        for (issued, until, current) in [
+            (now, now, true),
+            (now - day, now + day, true),
+            (now + 1, now + day, false),
+            (now - day, now - 1, false),
+            (now - 15 * day, -1, true),
+            (now - 15 * day - 1, -1, false),
+            (-1, now + day, false),
+            (-1, -1, false),
+        ] {
+            assert_eq!(is_current(issued, until, at), current, "{issued} {until}");
+        }
+        let before = std::time::UNIX_EPOCH - std::time::Duration::from_secs(1);
+        assert!(!is_current(0, now, before));
     }
 
     /// A stapled status counts only if it verifies, whether or not the peer

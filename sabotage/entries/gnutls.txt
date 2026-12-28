@@ -357,17 +357,17 @@ witness: curl-gnutls gnutls::tests::a_real_ticket_is_kept_as_long_as_its_server_
 file: crates/curl-gnutls/src/gnutls.rs
 witness: curl-gnutls gnutls::tests::a_stapled_status_counts_only_if_it_verifies
 --- old
-        if status == sys::GNUTLS_OCSP_CERT_GOOD as c_uint && !self.vouched(&resp, cert) {
+c_uint && !(current && self.vouched(&resp, cert))
 --- new
-        if false && !self.vouched(&resp, cert) {
+c_uint && !current
 
-=== a stapled status is good though the library did not check it
+=== a stapled status past its dates counts
 file: crates/curl-gnutls/src/gnutls.rs
 witness: curl-gnutls gnutls::tests::a_stapled_status_counts_only_if_it_verifies
 --- old
-        if unsafe { sys::gnutls_ocsp_status_request_is_checked(self.s(), 0) } == 0 {
+c_uint && !(current && self.vouched(&resp, cert))
 --- new
-        if false {
+c_uint && !self.vouched(&resp, cert)
 
 === a status's issuer is not asked to have signed the certificate
 file: crates/curl-gnutls/src/gnutls.rs

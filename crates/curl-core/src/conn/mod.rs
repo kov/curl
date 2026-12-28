@@ -383,6 +383,11 @@ pub(crate) struct RouteCold {
     /// How its SOCKS5 proxy may log the user in, if it goes through one;
     /// a transfer reusing it must allow the same.
     pub(crate) socks: Option<SocksSetup>,
+    /// Who its names are answered by, where that is DoH
+    /// (`Source::Doh`): a transfer that has its names answered so is not
+    /// sent to an address another resolver gave. None over another
+    /// resolver, or where there is no name to answer.
+    pub(crate) doh: Option<Source>,
 }
 
 /// How a SOCKS5 proxy may log the user in, as a connection's first
@@ -538,6 +543,7 @@ impl RouteCold {
         login_options: None,
         haproxy: None,
         socks: None,
+        doh: None,
     };
 
     /// The rare part of a route, `cold`, or what a route without it has.
@@ -575,6 +581,7 @@ impl RouteCold {
             login_options,
             haproxy,
             socks,
+            doh,
         } = self;
         *ip == IpVersion::Any
             && scope.is_none()
@@ -589,6 +596,7 @@ impl RouteCold {
             && login_options.is_none()
             && haproxy.is_none()
             && socks.is_none()
+            && doh.is_none()
     }
 
     /// Whether a connection of a route with `self` and the origin's TLS
@@ -627,6 +635,7 @@ impl RouteCold {
             login_options: _,
             haproxy,
             socks,
+            doh,
         } = self;
         let RouteCold {
             ip: _,
@@ -642,6 +651,7 @@ impl RouteCold {
             login_options: _,
             haproxy: want_haproxy,
             socks: want_socks,
+            doh: want_doh,
         } = want;
         let (upgrade, want_upgrade) = (tls.upgrade, want_tls.upgrade);
         let (tls, want_tls) = (tls.start, want_tls.start);
@@ -709,6 +719,10 @@ impl RouteCold {
             // A SOCKS5 proxy logged in one way serves only a transfer that
             // allows the same ways. C compares neither the ways nor NEC's.
             && socks == want_socks
+            // A transfer that has its names answered over DoH takes only a
+            // connection whose name the same server answered. One that
+            // does not takes any.
+            && want_doh.is_none_or(|asker| doh.is_some_and(|by| by.serves(asker)))
     }
 
     /// The rare part of a route that takes only addresses of `ip`, none
@@ -3180,6 +3194,7 @@ mod tests {
                         login_options: None,
                         haproxy: None,
                         socks: None,
+                        doh: None,
                     })
                     .unwrap(),
                 ),
@@ -3645,6 +3660,7 @@ mod tests {
                         login_options: None,
                         haproxy: None,
                         socks: None,
+                        doh: None,
                     })
                     .unwrap()
                 }),

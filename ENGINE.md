@@ -2788,13 +2788,13 @@ Built so far: `enum Route { Local, Net(NetRoute) }`, with `NetRoute { origin, vi
 cold }`; `tls` is the origin's TLS, from the start (`OriginTls::Start`, a scheme
 with `PROTOPT_SSL`) or the STARTTLS upgrade's (`OriginTls::Upgrade`), each a `RouteTls`:
 `Wanted` on a transfer's route, `Made` on a connection's (§4.9); `cold` is `RouteCold { ip,
-delegation, proxy_delegation, local, login, use_ssl, ftp, ssh, login_setup, login_options, haproxy, socks }` behind one shared pointer, none when a route
+delegation, proxy_delegation, local, login, use_ssl, ftp, ssh, login_setup, login_options, haproxy, socks, doh }` behind one shared pointer, none when a route
 has none of it, as few do (it keeps every connection's slot at C's size): the `IpVersion`
 other than any (`NetRoute::ip`), the GSS-API delegation to the origin and to the proxy, the local end, the credentials a connection logs in with for a scheme without
 `PROTOPT_CREDSPERREQUEST` (moved there from the request, which then holds none), the
 `CURLOPT_USE_SSL` level, what FTP and SSH set up with (FTP's account, `CCC`, `AUTH` order
 and `EPSV`/`EPRT`), how a SASL connection logs in (`LoginSetup`: the mechanisms allowed, the
-initial response; and apart from it the login options), the PROXY line and the SOCKS5 logins. Each is taken
+initial response; and apart from it the login options), the PROXY line, the SOCKS5 logins, and who answers its names where that is DoH. Each is taken
 as the leg starts, and a connection's set-up reads it there, never from the transfer's options,
 where C reads some later (DIVERGENCE.md). `Peer` is C's
 `struct Curl_peer`: the `Scheme` (its row in the scheme table, below), the host as the URL names it, the port, the IPv6 zone and its scope (a

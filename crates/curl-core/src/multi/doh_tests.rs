@@ -175,6 +175,77 @@ fn a_name_the_resolver_answered_is_asked_for_over_doh() {
     }
 }
 
+/// A connection kept from a transfer whose names the resolver answered
+/// serves none that wants DoH: that one asks its server, and goes where it
+/// says. One made over DoH serves a transfer asking the same server, and
+/// one that wants no DoH; not one asking another. A connection to an
+/// address, which nobody answered, serves all.
+#[test]
+fn a_connection_another_resolver_found_does_not_serve_doh() {
+    let clock = ManualClock::new().unwrap();
+    let plain = SocketAddr::from(([127, 0, 0, 9], 80));
+    let ok = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok";
+    let kept = || Conversation::replies(&[ok.as_bytes(); 4], false).per_send();
+    let other: SocketAddr = ([127, 0, 0, 1], 54).into();
+    let (first, second, third) = (kept(), kept(), kept());
+    let mut net = FakeNet::new(clock.clone())
+        .with_name("foo.test", &[plain.ip()])
+        .with_peer(plain, Peer::Accepts)
+        .with_conversation(plain, first.clone())
+        .with_peer(at(80), Peer::Accepts)
+        .with_conversation(at(80), second.clone())
+        .with_conversation(at(80), third.clone());
+    for server in [SERVER.into(), other] {
+        net = net
+            .with_peer(server, Peer::Accepts)
+            .with_conversation(server, Conversation::new(&http(&no_records()), false))
+            .with_conversation(server, Conversation::new(&http(&a_answer()), false));
+    }
+    let mut m = multi_over(net, &clock);
+    let over = |url: &str, doh: Option<&[u8]>| {
+        let mut easy = asking(url);
+        easy.options_mut().doh.make_mut().unwrap().url = doh.map(<[u8]>::to_vec);
+        easy
+    };
+    for (easy, conversation, line) in [
+        (over("http://foo.test/1", None), &first, "GET /1 "),
+        (over("http://foo.test/2", Some(URL)), &second, "GET /2 "),
+        (over("http://foo.test/3", Some(URL)), &second, "GET /3 "),
+        (
+            over("http://foo.test/4", Some(b"http://127.0.0.1:54/dns")),
+            &third,
+            "GET /4 ",
+        ),
+    ] {
+        m.add(easy, (), &mut NoEvents).unwrap();
+        run(&mut m, &clock);
+        assert_eq!(message(&mut m), Some(Ok(())), "{line}");
+        let sent = conversation.received();
+        let sent = String::from_utf8_lossy(&sent);
+        assert!(sent.contains(line), "{line}: {sent}");
+    }
+    // Without DoH, any does.
+    m.add(over("http://foo.test/5", None), (), &mut NoEvents)
+        .unwrap();
+    run(&mut m, &clock);
+    assert_eq!(message(&mut m), Some(Ok(())));
+    let clock = ManualClock::new().unwrap();
+    let talk = kept();
+    let net = FakeNet::new(clock.clone())
+        .with_peer(at(80), Peer::Accepts)
+        .with_conversation(at(80), talk.clone());
+    let mut m = multi_over(net, &clock);
+    for doh in [None, Some(URL)] {
+        m.add(over("http://127.0.0.1/a", doh), (), &mut NoEvents)
+            .unwrap();
+        run(&mut m, &clock);
+        assert_eq!(message(&mut m), Some(Ok(())));
+    }
+    let sent = talk.received();
+    let asked = String::from_utf8_lossy(&sent).matches("GET /a ").count();
+    assert_eq!(asked, 2, "one connection for both");
+}
+
 /// Its master removed while they run, the probes go with it, and what was
 /// its row names another transfer: none reaches that one.
 #[test]

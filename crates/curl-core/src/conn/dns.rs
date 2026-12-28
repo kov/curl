@@ -43,7 +43,7 @@ pub(crate) enum Source {
 impl Source {
     /// Whether an answer from here serves a transfer whose names `asker`
     /// answers.
-    fn serves(self, asker: Source) -> bool {
+    pub(super) fn serves(self, asker: Source) -> bool {
         match self {
             Source::Unasked => true,
             Source::Doh(None) => false,

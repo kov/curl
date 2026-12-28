@@ -511,3 +511,12 @@ witness: curl-core multi::doh_tests::a_probe_inherits_only_cs_list
 --- new
         t.verify_status =
             from.doh.verify_status && !url.is_some_and(|u| u.starts_with(b"http:"));
+
+=== a connection found by another resolver serves a transfer over DoH
+file: crates/curl-core/src/conn/mod.rs
+witness: curl-core multi::doh_tests::a_connection_another_resolver_found_does_not_serve_doh
+features: test-util
+--- old
+            && want_doh.is_none_or(|asker| doh.is_some_and(|by| by.serves(asker)))
+--- new
+            && want_doh.is_none_or(|_| true || doh.is_some())

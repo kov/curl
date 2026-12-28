@@ -977,7 +977,17 @@ fn set_out<H: Host>(run: &mut Run, cx: &mut StepCx<'_, H>, url: ParsedUrl) -> Tr
             return TransferState::Init.fail(kind);
         }
     };
-    let cold = match route_cold(cx, &mut proto, socks5, haproxy) {
+    // Who answers the names it is to look up, its first proxy's and the
+    // peer's past it, which a SOCKS proxy may be given the address of. An
+    // address is none.
+    let past = via.as_ref().unwrap_or(&origin);
+    let first_hop = proxy.as_ref().map_or(past, |p| p.first_peer_shared());
+    let named = [first_hop, past]
+        .iter()
+        .any(|peer| crate::conn::literal(peer.name()).is_none());
+    let easy = cx.easy();
+    let doh = (named && easy.options().doh.url.is_some()).then(|| easy.names_source(true));
+    let cold = match route_cold(cx, &mut proto, socks5, haproxy, doh) {
         Ok(cold) => cold,
         Err(OutOfMemory) => return TransferState::Init.fail(ErrorKind::OutOfMemory),
     };
@@ -1039,6 +1049,7 @@ fn route_cold<H: Host>(
     proto: &mut ProtoState,
     socks5: bool,
     haproxy: Option<crate::conn::Haproxy>,
+    doh: Option<Source>,
 ) -> Result<Option<TryArc<crate::conn::RouteCold>>, OutOfMemory> {
     let options = cx.easy().options();
     let local = options.sockets.local.try_clone()?;
@@ -1113,6 +1124,7 @@ fn route_cold<H: Host>(
                 nec: options.proxy.socks5_gssapi_nec,
             }
         }),
+        doh,
     };
     if cold.is_empty() {
         return Ok(None);

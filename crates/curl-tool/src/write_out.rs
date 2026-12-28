@@ -463,7 +463,7 @@ fn write_to(format: &[u8], facts: &Facts<'_>, stdout: &mut dyn Write, stderr: &m
                 };
                 if let Ok(file) = fs::with_c_name(name, |c| fs::open_write(c, keep, 0o666)) {
                     if let Some(run) = facts.server_named {
-                        run.take_back_file(&file);
+                        run.take_back_file(&file, keep);
                     }
                     to.set(To::File(TextFile(file)));
                 }

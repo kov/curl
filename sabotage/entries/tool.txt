@@ -2140,7 +2140,7 @@ file: crates/curl-tool/src/output.rs
 witness: curl-tool output::tests::a_dump_file_is_taken_back_from_a_server_named_one
 features: debug-hooks
 --- old
-            .map_or(TakenBack::Users, |id| self.take_back(id))
+            .map_or(TakenBack::Users, |id| self.take_back(id, keep))
 --- new
             .map_or(TakenBack::Users, |_| TakenBack::Users)
 
@@ -2227,7 +2227,7 @@ file: crates/curl-tool/src/output.rs
 witness: curl-tool output::tests::an_etag_file_is_taken_back_from_a_server_named_one
 features: debug-hooks
 --- old
-                    run.take_back_file(&file);
+                    run.take_back_file(&file, Keep::Everything);
                     EtagTarget::File(file)
 --- new
                     EtagTarget::File(file)
@@ -2385,9 +2385,9 @@ features: debug-hooks
 file: crates/curl-tool/src/output.rs
 witness: curl-tool output::tests::a_server_named_file_is_not_resumed_onto
 --- old
-                let why: &[u8] = match self.server_named.take_back_file(&f) {
+                let why: &[u8] = match self.server_named.take_back_file(&f, Keep::Everything) {
 --- new
-                let why: &[u8] = match (self.server_named.take_back_file(&f), TakenBack::Users).1 {
+                let why: &[u8] = match (self.server_named.take_back_file(&f, Keep::Everything), TakenBack::Users).1 {
 
 === a download is resumed onto a file a server named once its transfer closed it
 file: crates/curl-tool/src/output.rs
@@ -2396,3 +2396,11 @@ witness: curl-tool output::tests::a_server_named_file_is_not_resumed_onto
             (false, Ok(_)) => TakenBack::Written,
 --- new
             (false, Ok(_)) => TakenBack::Users,
+
+=== a server-named file refused once, or added to, is the user's to resume onto
+file: crates/curl-tool/src/output.rs
+witness: curl-tool output::tests::a_server_named_file_is_not_resumed_onto
+--- old
+            && keep != Keep::Everything
+--- new
+            && (keep != Keep::Everything || held_so || !held_so)

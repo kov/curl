@@ -108,7 +108,7 @@ struct Taken {
 /// transfers write at once, and a server could otherwise name the file
 /// another of them writes, writing over it. And those written so and
 /// closed since, which hold what a server sent until one is opened under a
-/// name the user gave. C's tool keeps no such list.
+/// name the user gave and emptied. C's tool keeps no such list.
 #[derive(Clone)]
 pub(crate) struct ServerNamed(TryArc<Lock<Held>>);
 
@@ -153,10 +153,11 @@ impl ServerNamed {
         Ok(taken)
     }
 
-    /// `id` is opened under a name the user gave: any transfer writing it
-    /// under a server's name writes it no more, and it is the user's. What
+    /// `id` is opened under a name the user gave, `keep` of it kept: any
+    /// transfer writing it under a server's name writes it no more, and
+    /// it is the user's unless it still holds what the server sent. What
     /// it was until now.
-    fn take_back(&self, id: fs::FileId) -> TakenBack {
+    fn take_back(&self, id: fs::FileId, keep: Keep) -> TakenBack {
         let mut list = self.list();
         let mut held_so = false;
         list.open.retain(|(held, taken)| {
@@ -167,7 +168,9 @@ impl ServerNamed {
             *held != id
         });
         let written = list.written.binary_search(&id);
-        if let Ok(at) = written {
+        if let Ok(at) = written
+            && keep != Keep::Everything
+        {
             list.written.remove(at);
         }
         match (held_so, written) {
@@ -178,13 +181,14 @@ impl ServerNamed {
     }
 
     /// `file` is opened under a name the user gave for another of the
-    /// transfer's outputs (`--dump-header`, `--etag-save`, `%output{}`):
-    /// taken back as an output file is. What it was until now.
-    pub(crate) fn take_back_file(&self, file: &File) -> TakenBack {
+    /// transfer's outputs (`--dump-header`, `--etag-save`, `%output{}`),
+    /// `keep` of it kept: taken back as an output file is. What it was
+    /// until now.
+    pub(crate) fn take_back_file(&self, file: &File, keep: Keep) -> TakenBack {
         fs::status_of(file)
             .ok()
             .and_then(|s| s.id())
-            .map_or(TakenBack::Users, |id| self.take_back(id))
+            .map_or(TakenBack::Users, |id| self.take_back(id, keep))
     }
 
     /// The transfer whose flag is `taken` closed its file.
@@ -277,7 +281,7 @@ impl EtagSave {
         } else {
             match fs::with_c_name(name, |c| fs::open_write(c, Keep::Everything, NEW_FILE_MODE)) {
                 Ok(file) => {
-                    run.take_back_file(&file);
+                    run.take_back_file(&file, Keep::Everything);
                     EtagTarget::File(file)
                 }
                 Err(_) => {
@@ -601,7 +605,7 @@ impl Output {
                 };
                 match fs::open_write(c_name, keep, NEW_FILE_MODE) {
                     Ok(file) => {
-                        server_named.take_back_file(&file);
+                        server_named.take_back_file(&file, keep);
                         DumpTarget::File(Stdio::new(file))
                     }
                     Err(_) => {
@@ -753,7 +757,7 @@ impl Stream {
             Ok(f) => {
                 // What it holds is a server's, not the start of the
                 // user's download, which nothing is added to.
-                let why: &[u8] = match self.server_named.take_back_file(&f) {
+                let why: &[u8] = match self.server_named.take_back_file(&f, Keep::Everything) {
                     TakenBack::Users => b"",
                     TakenBack::Held => {
                         b"': another transfer is writing it under a name a server gave"
@@ -861,7 +865,8 @@ impl Stream {
             return true;
         };
         if !from_server {
-            self.server_named.take_back(id);
+            // One resumed onto was no server's; any other is emptied.
+            self.server_named.take_back(id, Keep::Nothing);
             return true;
         }
         match self.server_named.hold(id) {
@@ -2247,16 +2252,16 @@ mod tests {
         let held = ServerNamed::new().unwrap();
         let (taken_a, taken_b) = (held.hold(a).unwrap(), held.hold(b).unwrap());
         let taken_c = held.hold(c).unwrap();
-        held.take_back(a);
+        held.take_back(a, Keep::Nothing);
         assert!(taken_a.load(Ordering::Relaxed));
         assert!(!taken_b.load(Ordering::Relaxed));
-        held.take_back(b);
+        held.take_back(b, Keep::Nothing);
         assert!(taken_b.load(Ordering::Relaxed));
         assert!(!taken_c.load(Ordering::Relaxed));
         let taken_d = held.hold(a).unwrap();
         held.release(&taken_c);
         assert_eq!(held.list().open.len(), 1);
-        held.take_back(a);
+        held.take_back(a, Keep::Nothing);
         assert!(taken_d.load(Ordering::Relaxed));
         assert!(held.list().open.is_empty());
         std::fs::remove_dir_all(&dir).unwrap();
@@ -2418,6 +2423,7 @@ mod tests {
         let _ = std::fs::remove_file(&path);
         let name = path.as_os_str().as_encoded_bytes();
         let run = ServerNamed::new().unwrap();
+        let stdout = Stdout::new().unwrap();
         let said = crate::msgs::captured(|msgs| {
             let served = Output::file(name, &run, msgs).unwrap();
             {
@@ -2436,8 +2442,14 @@ mod tests {
             assert!(s.taken_back());
             assert!(s.close().is_ok());
             drop(s);
-            // The user's now.
-            assert!(out.stream().open_to_append(8));
+            // It holds what it did, and is refused again, though another
+            // output of a transfer added to it.
+            drop(EtagSave::open(name, &stdout, &run, &msgs).unwrap());
+            assert!(!out.stream().open_to_append(8));
+            // The user's once emptied.
+            assert_eq!(out.stream().body(b"user's"), Write::Accepted);
+            assert!(out.stream().close().is_ok());
+            assert!(out.stream().open_to_append(6));
             assert!(out.stream().close().is_ok());
             // Written under a server's name again, and closed.
             let id = fs::status_of(&File::open(&path).unwrap()).unwrap().id();
@@ -2448,9 +2460,9 @@ mod tests {
         });
         // Its lines are cut to the terminal's width, wherever that falls.
         let said = said.replace("\ncurl: ", "");
-        assert_eq!(said.matches("cannot resume '").count(), 2, "{said}");
+        assert_eq!(said.matches("cannot resume '").count(), 3, "{said}");
         assert!(!said.contains('\0'), "the name without its end: {said:?}");
-        assert_eq!(std::fs::read(&path).unwrap(), b"server's");
+        assert_eq!(std::fs::read(&path).unwrap(), b"user's");
         std::fs::remove_file(&path).unwrap();
     }
 

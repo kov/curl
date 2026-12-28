@@ -1239,3 +1239,11 @@ witness: curl-core conn::tls::tests::an_open_session_is_as_alive_as_what_is_belo
         if alive != idle || !matches!(self.peer_state, PeerState::Open { .. }) {
 --- new
         if alive != idle && !matches!(self.peer_state, PeerState::Open { .. }) {
+
+=== a session is kept without until when its peer is trusted
+file: crates/curl-core/src/tls/cache.rs
+witness: curl-core tls::tests::a_session_is_kept_only_once_its_peer_is_checked
+--- old
+                VerifiedBy::Library | VerifiedBy::SecTrust => peer_until,
+--- new
+                VerifiedBy::Library | VerifiedBy::SecTrust => self.peer_until,

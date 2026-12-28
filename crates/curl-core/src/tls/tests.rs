@@ -1068,6 +1068,16 @@ fn a_session_is_kept_only_once_its_peer_is_checked() {
         cx.keep_session(ticket(b"after"), until);
         assert_eq!(taken(cx), Some((b"after".to_vec(), false)));
     });
+    // Until when the peer is trusted goes with it, held before the check
+    // or not.
+    run(&|cx| {
+        let ends = PeerUntil::UNSEEN.and_not_after(0x17, b"491231235959Z");
+        cx.keep_session(ticket(b"held"), ends);
+        checks(cx, VerifiedBy::Library).unwrap();
+        assert_eq!(cx.take_session().unwrap().peer_until(), ends);
+        cx.keep_session(ticket(b"after"), ends);
+        assert_eq!(cx.take_session().unwrap().peer_until(), ends);
+    });
     // Who verified the peer goes with it.
     run(&|cx| {
         cx.keep_session(ticket(b"held"), until);

@@ -9,6 +9,13 @@ so: weaknesses kept because C has them.
 
 ## Failures C reports as success
 
+- **An MQTT broker that disconnects before it did what it was asked fails the transfer.** A
+  `DISCONNECT` ends a subscription in success, once the broker accepted it. One that comes
+  before the broker accepted the connection or the subscription fails here with
+  `CURLE_WEIRD_SERVER_REPLY` (8), "Broker disconnected before it answered". C ends in success
+  on any (`mqtt_doing`): against a broker that answers `CONNECT` with it, a publish exits 0
+  with nothing published. Run on the C build too. Pinned by
+  `a_disconnect_before_the_answer_fails` (`crates/curl-core/src/proto/mqtt/tests.rs`).
 - **An upload that cannot be read fails.** `curl -T dir URL`, or any upload whose file fails a
   read, exits 26 (`CURLE_READ_ERROR`). C's tool takes the failed read for the end of the file,
   sends what it has (nothing, for a directory) and exits 0. A sample of 161 shell scripts on

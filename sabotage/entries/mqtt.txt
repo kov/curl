@@ -135,3 +135,12 @@ features: test-util debug-hooks
 let posts = self.base.method() == Method::Post
 --- new
 let posts = cx.easy().options().method == Method::Post
+
+=== a DISCONNECT ends the exchange as success whatever was awaited
+file: crates/curl-core/src/proto/mqtt.rs
+witness: curl-core proto::mqtt::tests::a_disconnect_before_the_answer_fails
+features: test-util
+--- old
+                if self.next != State::PubWait {
+--- new
+                if self.next == State::Unset {

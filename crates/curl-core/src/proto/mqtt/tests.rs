@@ -218,6 +218,37 @@ fn a_subscription_reads_until_disconnect() {
     );
 }
 
+/// A server that says DISCONNECT before it answered the CONNECT or the
+/// SUBSCRIBE did not do what was asked, and the transfer fails. C ends
+/// it as success, nothing published or subscribed to.
+#[test]
+fn a_disconnect_before_the_answer_fails() {
+    let told = "Broker disconnected before it answered\n";
+    let refused = |ran: &Ran| {
+        assert_eq!(
+            ran.result,
+            Some(Err(ErrorKind::WeirdServerReply)),
+            "{}",
+            ran.text
+        );
+        assert!(ran.text.contains(told), "{}", ran.text);
+    };
+    refused(&subscribed(DISCONNECT).1);
+    // A PINGRESP before it changes nothing.
+    refused(&subscribed(&then(&[b"\xd0\x00", DISCONNECT])).1);
+    for post in [false, true] {
+        let talk = Conversation::replies(&[DISCONNECT], true).per_send();
+        let (said, ran) = against(talk, "mqtt://127.0.0.1:PORT/topic", |o| {
+            if post {
+                posting(b"hello")(o);
+            }
+        });
+        refused(&ran);
+        // The CONNECT alone.
+        assert_eq!(said.len(), 26);
+    }
+}
+
 /// A PUBLISH may come before the SUBACK.
 #[test]
 fn a_publish_may_come_before_the_suback() {

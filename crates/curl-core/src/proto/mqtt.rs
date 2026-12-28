@@ -811,6 +811,15 @@ impl Request {
         match self.first_byte {
             MSG_DISCONNECT => {
                 trace::info(cx, format_args!("Got DISCONNECT"));
+                // The end only once subscribed: a server that leaves
+                // sooner did nothing it was asked for.
+                if self.next != State::PubWait {
+                    return Err(trace::fail(
+                        cx,
+                        ErrorKind::WeirdServerReply,
+                        format_args!("Broker disconnected before it answered"),
+                    ));
+                }
                 self.go(cx, State::First, State::First);
                 Ok(true)
             }

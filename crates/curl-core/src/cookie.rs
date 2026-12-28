@@ -595,14 +595,21 @@ impl Jar {
     }
 
     /// Whether the jar may be written to the file `to`: not over one its
-    /// reading did not reach the end of, whatever name either has.
+    /// reading did not reach the end of, whatever name either has. One
+    /// that is not there has nothing to lose.
     pub(crate) fn may_replace(&self, to: &[u8]) -> bool {
         use curl_os::fs;
         if self.files_cut.is_empty() {
             return true;
         }
-        let id = |name: &[u8]| fs::with_c_name(name, fs::stat).ok().and_then(|s| s.id());
-        let same = |n: &Vec<u8>| n == to || id(to).is_some_and(|to| id(n) == Some(to));
+        let id = |name: &[u8]| fs::with_c_name(name, fs::stat).map(|s| s.id());
+        let to_id = match id(to) {
+            Ok(id) => id,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return true,
+            Err(_) => None,
+        };
+        let same =
+            |n: &Vec<u8>| n == to || to_id.is_some_and(|to| id(n).is_ok_and(|n| n == Some(to)));
         !self.files_cut.iter().any(same)
     }
 

@@ -5475,7 +5475,14 @@ fn a_jar_is_saved_only_over_a_cookie_file_read_to_its_end() {
     assert!(reads(&mut e, "cut", "cut"));
     assert_eq!(saves(&mut e), (true, String::new()));
     holds("cut", &["new", "old"]);
-    // Nor one named after it, which the reading did not come to.
+    // Nor one named after it that is not there.
+    std::fs::write(dir.join("cut"), &cut).unwrap();
+    let mut e = Easy::new();
+    assert!(!reads(&mut e, "cut", "cut"));
+    assert!(!reads(&mut e, "missing", "missing"));
+    assert_eq!(saves(&mut e), (true, String::new()));
+    holds("missing", &["new", "old"]);
+    // But not over one that is, which the reading did not come to.
     std::fs::write(dir.join("cut"), &cut).unwrap();
     std::fs::write(dir.join("after"), &whole).unwrap();
     let mut e = Easy::new();

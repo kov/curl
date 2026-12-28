@@ -789,9 +789,9 @@ witness: curl-core proto::http::tests::a_jar_is_saved_only_over_a_cookie_file_re
 file: crates/curl-core/src/cookie.rs
 witness: curl-core proto::http::tests::a_jar_is_saved_only_over_a_cookie_file_read_to_its_end
 --- old
-        let same = |n: &Vec<u8>| n == to || id(to).is_some_and(|to| id(n) == Some(to));
+            |n: &Vec<u8>| n == to || to_id.is_some_and(|to| id(n).is_ok_and(|n| n == Some(to)));
 --- new
-        let same = |n: &Vec<u8>| n == to && id(to).is_none_or(|to| id(n) == Some(to));
+            |n: &Vec<u8>| n == to && to_id.is_none_or(|to| id(n).is_ok_and(|n| n == Some(to)));
 
 === a transfer reads a cookie file without saying it began
 file: crates/curl-core/src/proto/http/cookies.rs
@@ -838,3 +838,10 @@ witness: curl-core cookie::tests::requires_what_prefixes_promise
         if name.starts_with(b"__Secure-") {
 --- new
         if name.to_ascii_lowercase().starts_with(b"__secure-") {
+
+=== a jar is not saved to a file named after one cut short, though it is not there
+file: crates/curl-core/src/cookie.rs
+witness: curl-core proto::http::tests::a_jar_is_saved_only_over_a_cookie_file_read_to_its_end
+--- old
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return true,
+--- new

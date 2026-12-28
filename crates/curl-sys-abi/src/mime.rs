@@ -854,7 +854,7 @@ pub(crate) enum Refused {
 }
 
 /// `CURLOPT_MIMEPOST`: the handle posts `mime`, the application's, or
-/// nothing (`setopt_mimepost`). What it posted before is let go of first.
+/// nothing (`setopt_mimepost`), and what it posted before is let go of.
 ///
 /// # Safety
 ///

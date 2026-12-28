@@ -106,16 +106,34 @@ struct Taken {
 /// its transfer: a transfer of the same run that opens one under a name
 /// the user gave sets it, and the file is that transfer's. Parallel
 /// transfers write at once, and a server could otherwise name the file
-/// another of them writes, writing over it. C's tool keeps no such list.
+/// another of them writes, writing over it. And those written so and
+/// closed since, which hold what a server sent until one is opened under a
+/// name the user gave. C's tool keeps no such list.
 #[derive(Clone)]
 pub(crate) struct ServerNamed(TryArc<Lock<Held>>);
 
-/// Each file held, with its transfer's flag.
-type Held = Vec<(fs::FileId, TryArc<AtomicBool>)>;
+#[derive(Default)]
+struct Held {
+    /// Each file held, with its transfer's flag.
+    open: Vec<(fs::FileId, TryArc<AtomicBool>)>,
+    /// Each file written under a server's name in the run, in order.
+    written: Vec<fs::FileId>,
+}
+
+/// What a file opened under a name the user gave was to the run.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum TakenBack {
+    /// No server had named it.
+    Users,
+    /// A transfer was writing it under a server's name.
+    Held,
+    /// One had written it, and closed it.
+    Written,
+}
 
 impl ServerNamed {
     pub(crate) fn new() -> Result<ServerNamed, OutOfMemory> {
-        Ok(ServerNamed(TryArc::try_new(Lock::new(Vec::new()))?))
+        Ok(ServerNamed(TryArc::try_new(Lock::new(Held::default()))?))
     }
 
     fn list(&self) -> curl_alloc::LockGuard<'_, Held> {
@@ -126,37 +144,52 @@ impl ServerNamed {
     /// was taken back.
     fn hold(&self, id: fs::FileId) -> Result<TryArc<AtomicBool>, OutOfMemory> {
         let taken = TryArc::try_new(AtomicBool::new(false))?;
-        self.list().try_push((id, taken.clone()))?;
+        let mut list = self.list();
+        if let Err(at) = list.written.binary_search(&id) {
+            list.written.try_push(id)?;
+            list.written[at..].rotate_right(1);
+        }
+        list.open.try_push((id, taken.clone()))?;
         Ok(taken)
     }
 
     /// `id` is opened under a name the user gave: any transfer writing it
-    /// under a server's name writes it no more. Whether one held it.
-    fn take_back(&self, id: fs::FileId) -> bool {
+    /// under a server's name writes it no more, and it is the user's. What
+    /// it was until now.
+    fn take_back(&self, id: fs::FileId) -> TakenBack {
+        let mut list = self.list();
         let mut held_so = false;
-        self.list().retain(|(held, taken)| {
+        list.open.retain(|(held, taken)| {
             if *held == id {
                 taken.store(true, Ordering::Relaxed);
                 held_so = true;
             }
             *held != id
         });
-        held_so
+        let written = list.written.binary_search(&id);
+        if let Ok(at) = written {
+            list.written.remove(at);
+        }
+        match (held_so, written) {
+            (true, _) => TakenBack::Held,
+            (false, Ok(_)) => TakenBack::Written,
+            (false, Err(_)) => TakenBack::Users,
+        }
     }
 
     /// `file` is opened under a name the user gave for another of the
     /// transfer's outputs (`--dump-header`, `--etag-save`, `%output{}`):
-    /// taken back as an output file is. Whether a transfer held it.
-    pub(crate) fn take_back_file(&self, file: &File) -> bool {
+    /// taken back as an output file is. What it was until now.
+    pub(crate) fn take_back_file(&self, file: &File) -> TakenBack {
         fs::status_of(file)
             .ok()
             .and_then(|s| s.id())
-            .is_some_and(|id| self.take_back(id))
+            .map_or(TakenBack::Users, |id| self.take_back(id))
     }
 
     /// The transfer whose flag is `taken` closed its file.
     fn release(&self, taken: &TryArc<AtomicBool>) {
-        self.list().retain(|(_, t)| !TryArc::ptr_eq(t, taken));
+        self.list().open.retain(|(_, t)| !TryArc::ptr_eq(t, taken));
     }
 }
 
@@ -720,13 +753,18 @@ impl Stream {
             Ok(f) => {
                 // What it holds is a server's, not the start of the
                 // user's download, which nothing is added to.
-                if self.server_named.take_back_file(&f) {
+                let why: &[u8] = match self.server_named.take_back_file(&f) {
+                    TakenBack::Users => b"",
+                    TakenBack::Held => {
+                        b"': another transfer is writing it under a name a server gave"
+                    }
+                    TakenBack::Written => {
+                        b"': another transfer wrote it under a name a server gave"
+                    }
+                };
+                if !why.is_empty() {
                     let shown = &name[..name.len() - 1];
-                    self.msgs.error(&[
-                        b"cannot resume '",
-                        shown,
-                        b"': another transfer is writing it under a name a server gave",
-                    ]);
+                    self.msgs.error(&[b"cannot resume '", shown, why]);
                     return false;
                 }
                 // The offset resumed from, the file's size only for
@@ -2217,10 +2255,10 @@ mod tests {
         assert!(!taken_c.load(Ordering::Relaxed));
         let taken_d = held.hold(a).unwrap();
         held.release(&taken_c);
-        assert_eq!(held.list().len(), 1);
+        assert_eq!(held.list().open.len(), 1);
         held.take_back(a);
         assert!(taken_d.load(Ordering::Relaxed));
-        assert!(held.list().is_empty());
+        assert!(held.list().open.is_empty());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -2371,8 +2409,9 @@ mod tests {
 
     /// A download is not resumed onto a file a server named for another
     /// transfer of the run, whose bytes are not the start of it: the file
-    /// is taken back, nothing is added to it, and the resume fails, said.
-    /// One no transfer holds is.
+    /// is taken back, nothing is added to it, and the resume fails, said,
+    /// whether that transfer still writes it or has closed it. One the user
+    /// named since is.
     #[test]
     fn a_server_named_file_is_not_resumed_onto() {
         let path = scratch("resume-taken");
@@ -2396,10 +2435,20 @@ mod tests {
             let mut s = served.stream();
             assert!(s.taken_back());
             assert!(s.close().is_ok());
-            // Held by none now.
+            drop(s);
+            // The user's now.
             assert!(out.stream().open_to_append(8));
+            assert!(out.stream().close().is_ok());
+            // Written under a server's name again, and closed.
+            let id = fs::status_of(&File::open(&path).unwrap()).unwrap().id();
+            let flag = run.hold(id.unwrap()).unwrap();
+            run.release(&flag);
+            let out = Output::file(name, &run, msgs).unwrap();
+            assert!(!out.stream().open_to_append(8));
         });
-        assert!(said.contains("curl: cannot resume '"), "{said}");
+        // Its lines are cut to the terminal's width, wherever that falls.
+        let said = said.replace("\ncurl: ", "");
+        assert_eq!(said.matches("cannot resume '").count(), 2, "{said}");
         assert_eq!(std::fs::read(&path).unwrap(), b"server's");
         std::fs::remove_file(&path).unwrap();
     }

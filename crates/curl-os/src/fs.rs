@@ -257,7 +257,7 @@ pub fn with_c_name<T>(name: &[u8], f: impl FnOnce(&CStr) -> io::Result<T>) -> io
 /// Which file a file is: its volume and its number there (`st_dev` and
 /// `st_ino`; on Windows the volume's serial number and the file's index),
 /// the same whatever name it is reached by.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct FileId {
     volume: u64,
     index: u64,

@@ -2073,7 +2073,7 @@ witness: curl-tool output::tests::takes_back_and_releases_only_the_file_named
 file: crates/curl-tool/src/output.rs
 witness: curl-tool output::tests::takes_back_and_releases_only_the_file_named
 --- old
-        self.list().retain(|(_, t)| !TryArc::ptr_eq(t, taken));
+        self.list().open.retain(|(_, t)| !TryArc::ptr_eq(t, taken));
 --- new
         let _ = taken;
 
@@ -2081,9 +2081,9 @@ witness: curl-tool output::tests::takes_back_and_releases_only_the_file_named
 file: crates/curl-tool/src/output.rs
 witness: curl-tool output::tests::takes_back_and_releases_only_the_file_named
 --- old
-        self.list().retain(|(_, t)| !TryArc::ptr_eq(t, taken));
+        self.list().open.retain(|(_, t)| !TryArc::ptr_eq(t, taken));
 --- new
-        self.list().retain(|(_, t)| TryArc::ptr_eq(t, taken));
+        self.list().open.retain(|(_, t)| TryArc::ptr_eq(t, taken));
 
 === a failed transfer's ETag is saved
 file: crates/curl-tool/src/operate.rs
@@ -2140,9 +2140,9 @@ file: crates/curl-tool/src/output.rs
 witness: curl-tool output::tests::a_dump_file_is_taken_back_from_a_server_named_one
 features: debug-hooks
 --- old
-            .is_some_and(|id| self.take_back(id))
+            .map_or(TakenBack::Users, |id| self.take_back(id))
 --- new
-            .is_some_and(|_| false)
+            .map_or(TakenBack::Users, |_| TakenBack::Users)
 
 === a server-named transfer taken back says so again at each failed write and at its close
 file: crates/curl-tool/src/output.rs
@@ -2385,6 +2385,14 @@ features: debug-hooks
 file: crates/curl-tool/src/output.rs
 witness: curl-tool output::tests::a_server_named_file_is_not_resumed_onto
 --- old
-                if self.server_named.take_back_file(&f) {
+                let why: &[u8] = match self.server_named.take_back_file(&f) {
 --- new
-                if self.server_named.take_back_file(&f) && false {
+                let why: &[u8] = match (self.server_named.take_back_file(&f), TakenBack::Users).1 {
+
+=== a download is resumed onto a file a server named once its transfer closed it
+file: crates/curl-tool/src/output.rs
+witness: curl-tool output::tests::a_server_named_file_is_not_resumed_onto
+--- old
+            (false, Ok(_)) => TakenBack::Written,
+--- new
+            (false, Ok(_)) => TakenBack::Users,
